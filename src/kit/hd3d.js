@@ -623,6 +623,18 @@ export const HD = {
    */
   shadowCache: true, shadowTiles: true, shadowCheck: false, shadowOne: true,
   /**
+   * A sun that is aimed a little further round every frame (gs.sky's Sky with a speed, a game's own clock calling
+   * sun.aim()) turns in steps of this many degrees: its light and shadows stay where they are until it has been aimed
+   * that far away, then turn all the way at once (a bigger change, such as a cut to another time of day, is taken at
+   * once too). A shadow map is only kept from frame to frame while its light points the same way, so a sun that turned
+   * every frame had every shadow drawn again every frame, tiles or not. A tenth of a degree is 24 seconds of a real
+   * day: a ten-minute game day takes a step six times a second. At a step the shadow of a 10 m wall moves about 3 cm
+   * with the sun half way up the sky (more under a low sun, and for taller things): about a texel of the map, where a
+   * shadow's soft edge is several wide. 0: the sun turns at every change, as it used to (tests). sun.step sets it
+   * for one sun (a game with long shadows at dusk may want less, one with a heavy map more).
+   */
+  sunStep: .1,
+  /**
    * Ray traced reflections (v.reflect() on WebGPU; hd3d-gpu-trace.js). traced: null traces on the best phones
    * (speed.js's 'top' class) on high and ultra, true wherever the chip can (tests), false never: screen-space
    * reflections then, as on every other phone. traceTris: triangles the traced copy of the level's still things
@@ -4585,7 +4597,9 @@ function mount(cv, c, view) {
  * most of the map is kept from frame to frame: shadow-tiles.js). For big
  * outdoor levels use s.fit(view, { far, ground }) each frame instead: the shadow then covers just what
  * the camera can see, out to `far` metres, and gets sharper the narrower the view (a zoomed scope gets
- * crisp shadows where it looks). s.aim(x, y, z) points it (the direction towards the sun).
+ * crisp shadows where it looks). s.aim(x, y, z) points it (the direction towards the sun); aimed a little
+ * further round every frame, it turns in small steps (HD.sunStep, or s.step for this sun), so its shadows are
+ * kept between them.
  * Cascades: s.fit(view, { far: 300, near: 40 }) adds a second, much sharper shadow over the first 40 m
  * (high and ultra tiers, with v.air() on), so the grass at your feet and the far hills both get theirs.
  */
@@ -5349,7 +5363,7 @@ function remember(o, sig, key, mat, g) {
     ids: arr ? mat.map(m => m.id) : null, vs: arr ? mat.map(matVer) : null });
 }
 export function sun(col = '#fff2d8', i = 3, size = 18, dir = [-.45, 1, .35]) {
-  const s = new DirectionalLight(col, i), c = s.shadow.camera, d = new Vector3(...dir).normalize();
+  const s = new DirectionalLight(col, i), c = s.shadow.camera, d = new Vector3(...dir).normalize(), want = d.clone();
   s.castShadow = true; c.left = c.bottom = -size; c.right = c.top = size; c.near = 1; c.far = 120;
   s.shadow.bias = -.0004; s.shadow.normalBias = .04; s.shadow.radius = 2;
   s.setTier = T => { s.tierShadow = T.shadow; s.castShadow = T.shadow > 0; if (T.shadow && s.shadow.mapSize.x !== T.shadow * 2) shadowSize(s.shadow, T.shadow * 2); };
@@ -5358,7 +5372,16 @@ export function sun(col = '#fff2d8', i = 3, size = 18, dir = [-.45, 1, .35]) {
   // pcss); deg is the sun's width in the sky (the real sun is .5; 2 reads as a soft summer day). WebGL
   // phones get an evenly softer edge. Call it when making the sun, before the first frame.
   s.softShadows = (deg = 2) => { s.gsSoft = deg; s.shadow.radius = 2 + Math.min(3, deg * .75); if (s.nearLight) { s.nearLight.gsSoft = deg; s.nearLight.shadow.radius = s.shadow.radius; } return s; };
-  s.aim = (x, y, z) => { if (x?.isVector3) d.copy(x); else d.set(x, y, z); d.normalize(); return s; };
+  // Where the sun is wanted (s.want), and where the light and its shadows point (s.dir, what follow() and fit() place
+  // it by): the second turns to the first in steps (HD.sunStep says why), and at once the first time it is aimed.
+  s.want = want; s.step = null;   // (step: degrees for this sun; null takes HD.sunStep, 0 turns at every change)
+  let aimed = false;
+  s.aim = (x, y, z) => {
+    if (x?.isVector3) want.copy(x); else want.set(x, y, z); want.normalize();
+    const step = s.step ?? HD.sunStep ?? 0;
+    if (!aimed || !(step > 0) || !(want.dot(d) > Math.cos(step * Math.PI / 180))) { d.copy(want); aimed = true; }
+    return s;
+  };
   s.follow = (x, y, z) => {
     if (s.fitted) { s.fitted = false; c.left = c.bottom = -size; c.right = c.top = size; c.near = 1; c.far = 120; c.updateProjectionMatrix(); s.shadow.bias = -.0004; s.shadow.normalBias = .04; }
     if (HD.shadowTiles === false) {

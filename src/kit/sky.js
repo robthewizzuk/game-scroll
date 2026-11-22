@@ -223,10 +223,15 @@ export class Sky {
     } else if (this.mat.uniforms?.pSun) { this.mat.uniforms.pSun.value.z = 0; this.view.shaftsAt = null; }
     if (this.stars) this.stars.material.opacity = this.night * .9;
     if (this.light && this.sunLight) {
-      this.sunLight.color.copy(this.sunCol); this.sunLight.intensity = this.base.sun * sunI;
-      this.sunLight.aim?.(lightDir);   // a gs.hd sun() keeps the direction for follow() and fit()
-      const tgt = this.sunLight.target?.position ?? new Vector3(), d = this.sunLight.position.distanceTo(tgt) || 10;
-      this.sunLight.position.copy(tgt).addScaledVector(lightDir, d);
+      const L = this.sunLight;
+      L.color.copy(this.sunCol); L.intensity = this.base.sun * sunI;
+      L.aim?.(lightDir);   // a gs.hd sun() keeps the direction for follow() and fit(), and turns to it in small steps (HD.sunStep)
+      // (so the light is placed along the way it points now, which is not always the way just asked for, and is left
+      // alone while that puts it where it is already: put back a last bit off, it is a light that moved, and every
+      // shadow map it has kept is drawn again)
+      const ld = L.dir?.isVector3 ? L.dir : lightDir, tgt = L.target?.position ?? new Vector3(), d = L.position.distanceTo(tgt) || 10;
+      const at = (this._at ||= new Vector3()).copy(tgt).addScaledVector(ld, d);
+      if (at.distanceToSquared(L.position) > 1e-12 * d * d) L.position.copy(at);
     }
     // clouds: lit by the sun's colour on top, the sky's own darker colour underneath
     if (this.cloudLight) this.cLit.copy(this.cloudLight); else this.cLit.copy(this.sunCol).lerp(C('#ffffff'), .55).multiplyScalar(.95 - this.night * .8);

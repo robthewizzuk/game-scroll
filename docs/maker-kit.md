@@ -2459,7 +2459,8 @@ marks (`find('P')`). Rows of the same block merge, so a big map is a few meshes.
 makes it solid in `gs.physics3d`; `height(x, z)` gives the floor height for a `Kart`.
 
 **Sky and weather** (`gs.sky`): `Sky(view, { time, speed })` moves the sun through the day, colours
-the sky, sun, fill light and fog, and brings out stars (`physical: true` uses three.js's physical
+the sky, sun, fill light and fog, and brings out stars (a `gs.hd.sun()` it moves turns a tenth of a degree
+at a time, so its shadows are kept between steps: no need to step the clock yourself) (`physical: true` uses three.js's physical
 sky for Next Gen). `clouds: 0..1` adds drifting clouds lit by the sun, and on Next Gen `env: true`
 lights the scene's reflections from the sky; with `v.air()` their shadows cross the ground (see
 [nextgen-3d.md](nextgen-3d.md#outdoor-worlds-sun-air-sky-and-grade)). `Weather(view, { kind: 'rain' | 'snow' | 'storm' })` falls around the camera;

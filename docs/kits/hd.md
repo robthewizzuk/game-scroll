@@ -26,6 +26,11 @@ a light hit, 40 a heavy one); `v.health` (0..1) below a half drains the colour a
 that quickens as it falls; `v.aiming` (0..1) softens the edges round the middle (a `gs.camera.GunRig` sets it as it aims).
 All three are numbers in the finishing pass, the same on WebGPU and WebGL, and build no shader when they change.
 
+**A sun that moves through the day turns in steps.** Aim the sun as often as you like (`sun.aim(dir)` every frame, or a
+`gs.sky.Sky` with a `speed`): its light and shadows turn a tenth of a degree at a time, because a shadow map is kept
+from frame to frame only while its light points the same way. Do not step the clock or the aim yourself. `sun.step`
+(degrees) sets another step for one sun: less for long shadows at dusk, more for a heavy map, 0 for every change.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it

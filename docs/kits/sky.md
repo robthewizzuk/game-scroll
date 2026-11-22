@@ -39,7 +39,8 @@ From `src/gamescroll.d.ts` (`SkyPart`), where every option and field is describe
 From [Game kits](../maker-kit.md#game-kits):
 
 **Sky and weather** (`gs.sky`): `Sky(view, { time, speed })` moves the sun through the day, colours
-the sky, sun, fill light and fog, and brings out stars (`physical: true` uses three.js's physical
+the sky, sun, fill light and fog, and brings out stars (a `gs.hd.sun()` it moves turns a tenth of a degree
+at a time, so its shadows are kept between steps: no need to step the clock yourself) (`physical: true` uses three.js's physical
 sky for Next Gen). `clouds: 0..1` adds drifting clouds lit by the sun, and on Next Gen `env: true`
 lights the scene's reflections from the sky; with `v.air()` their shadows cross the ground (see
 [nextgen-3d.md](nextgen-3d.md#outdoor-worlds-sun-air-sky-and-grade)). `Weather(view, { kind: 'rain' | 'snow' | 'storm' })` falls around the camera;
@@ -152,17 +153,17 @@ More in docs/maker-kit.md: "Ground that takes marks", "A yard, a street or a squ
 
 3 games use it (`node scripts/examples.mjs gs.sky` lists them). The shortest:
 
-`src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 200 lines):
+`src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 223 lines):
 
 ```js
 const { City, Gps } = gs.city;
 const { Sky } = gs.sky;
 // …
-  v.film = { halation: .3, grain: 1.3, fringe: .015 }; v.flare = { strength: .3, threshold: .45, dirt: .35, tint: [1, .86, .7] };
+  v.film = { halation: .3, grain: 1.3, fringe: .015 }; v.flare = { strength: .18, threshold: .65, dirt: .25, tint: [1, .86, .7] };
   sky = new Sky(v, { time: 17.9, speed: 0, stars: 200, sun: light, physical: true, fog: true });
 // …
-      city.avoid(p, 1.4);
-      city.update(dt, p); sky.update(dt);
+      city.avoid(_p, 1.4);
+      city.update(dt, _p); sky.update(dt);
 ```
 
 `src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
