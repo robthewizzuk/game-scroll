@@ -8,58 +8,58 @@ Monster attacks with telegraphs, hurt reactions (flinch, stagger, knocked down) 
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`MonstersPart`, line 2882), where every option and field is described.
+From `src/gamescroll.d.ts` (`MonstersPart`), where every option and field is described.
 
-- `Moveset: new (body: Loose, o?: { attacks?: (string | MonsterAttack)[]; radius?: number; reach?: number | null; keep?: number; rest?: [number, number]; skill?: Skill | …` A monster's attacks: names from ATTACKS or specs. (:2884)
-  - `list: MonsterAttack[]` (:2855)
-  - `radius: number` (:2855)
-  - `reach: number` (:2855)
-  - `keep: number` (:2855)
-  - `skill: Skill | number` (:2855)
-  - `stats: Stats | null` (:2855)
-  - `unit: MagicUnit | null` (:2855)
-  - `face: number` (:2855)
-  - `cools: Record<string, number>` (:2855)
-  - `readonly now: AttackNow | null` The attack under way (phase, part, shape for the telegraph), or null. (:2857)
-  - `readonly pos: P3` (:2857)
-  - `set(attacks: (string | MonsterAttack)[]): this` (:2858)
-  - `on(ev: 'start' | 'active' | 'recover' | 'end' | 'stop' | 'hit' | 'blocked' | 'miss' | 'shoot' | 'fail', fn: (e: Loose) => void): this` (:2859)
-  - `can(name: string, target?: Loose): true | 'unknown' | 'busy' | 'cooling' | 'range' | 'side' | 'health'` (:2860)
-  - `start(name: string, target?: Loose): AttackNow` (:2861)
-  - `stop(why?: string): boolean` (:2861)
-  - `hurt(power?: number, o?: { poise?: number }): boolean` It was hit (power 0..1): a hard enough one breaks a windup. (:2863)
-  - `stunFor(seconds: number): void` (:2863)
-  - `update(dt: number, target?: Loose, targets?: Loose[]): { walk: P3; speed: number; face: number; pose: { name: string; at: number } | null; move: P3; attack: AttackNow …` Thinks, moves the attack on and hits. (:2865)
-- `Hurt: new (creature: Loose, o?: { ground?: ((x: number, z: number) => number) | null; weight?: number; poise?: number; sturdy?: number; move?: boolean; getUp?: number;…` How a creature (gs.models.creature, or anything on a gs.poses Rig) takes a hit, over its rig's own pose. (:2886)
-  - `state: 'steady' | 'flinch' | 'stagger' | 'down' | 'rising' | 'dead'` (:2868)
-  - `readonly busy: boolean` (:2868)
-  - `readonly dead: boolean` (:2868)
-  - `slide: P3` (:2868)
-  - `weight: number` (:2868)
-  - `poise: number` (:2868)
-  - `sturdy: number` (:2868)
-  - `on(ev: 'hit' | 'down' | 'up' | 'dead', fn: (e: Loose) => void): this` (:2869)
-  - `hit(push?: P3, o?: { power?: number | null }): this` A hit: push in metres a second along the blow, power 0..1 (a flinch, a stagger back, knocked down). (:2871)
-  - `die(push?: P3): this` (:2871)
-  - `reset(): this` (:2871)
-  - `update(dt: number): this` After the rig's own update each frame. (:2873)
-- `Boss: new (o: { stats: Stats; phases?: Boss['phases']; moves?: Moveset | null; poise?: { max?: number; recover?: number; stun?: number } | null; enrage?: number; rage?…` A boss fight in phases by health, with a roar between, poise that breaks into a stagger and an enrage timer. (:2888)
-  - `stats: Stats` (:2876)
-  - `phases: { below?: number; name?: string; attacks?: (string | MonsterAttack)[]; buff?: StatBuff; pause?: number; summon?: { count: number; kind?: string }; [k: string]:…` (:2876)
-  - `moves: Moveset | null` (:2876)
-  - `readonly index: number` (:2877)
-  - `readonly phase: { below?: number; name?: string; [k: string]: Loose }` (:2877)
-  - `readonly part: number` (:2877)
-  - `readonly poiseLeft: number` (:2877)
-  - `readonly changing: boolean` (:2877)
-  - `readonly enraged: boolean` (:2877)
-  - `readonly dead: boolean` (:2877)
-  - `readonly t: number` (:2877)
-  - `on(ev: 'phase' | 'staggered' | 'enraged' | 'summon' | 'calm' | 'dead', fn: (e: Loose) => void): this` (:2878)
-  - `poise(n: number): this` (:2879)
-  - `update(dt: number): { type: 'phase' | 'staggered' | 'enraged' | 'summon' | 'calm' | 'dead'; [k: string]: Loose }[]` (:2880)
-- `ATTACKS: Readonly<Record<string, MonsterAttack>>` bite, claw, swipe, tail, sweep, stomp, slam, charge, pounce, breath, spit, roar. (:2890)
-- `inShape(shape: Partial<AttackShape>, x: number, z: number, r?: number): boolean` (:2891)
+- `Moveset: new (body: Loose, o?: { attacks?: (string | MonsterAttack)[]; radius?: number; reach?: number | null; keep?: number; rest?: [number, number]; skill?: Skill | …` A monster's attacks: names from ATTACKS or specs.
+  - `list: MonsterAttack[]`
+  - `radius: number`
+  - `reach: number`
+  - `keep: number`
+  - `skill: Skill | number`
+  - `stats: Stats | null`
+  - `unit: MagicUnit | null`
+  - `face: number`
+  - `cools: Record<string, number>`
+  - `readonly now: AttackNow | null` The attack under way (phase, part, shape for the telegraph), or null.
+  - `readonly pos: P3`
+  - `set(attacks: (string | MonsterAttack)[]): this`
+  - `on(ev: 'start' | 'active' | 'recover' | 'end' | 'stop' | 'hit' | 'blocked' | 'miss' | 'shoot' | 'fail', fn: (e: Loose) => void): this`
+  - `can(name: string, target?: Loose): true | 'unknown' | 'busy' | 'cooling' | 'range' | 'side' | 'health'`
+  - `start(name: string, target?: Loose): AttackNow`
+  - `stop(why?: string): boolean`
+  - `hurt(power?: number, o?: { poise?: number }): boolean` It was hit (power 0..1): a hard enough one breaks a windup.
+  - `stunFor(seconds: number): void`
+  - `update(dt: number, target?: Loose, targets?: Loose[]): { walk: P3; speed: number; face: number; pose: { name: string; at: number } | null; move: P3; attack: AttackNow …` Thinks, moves the attack on and hits.
+- `Hurt: new (creature: Loose, o?: { ground?: ((x: number, z: number) => number) | null; weight?: number; poise?: number; sturdy?: number; move?: boolean; getUp?: number;…` How a creature (gs.models.creature, or anything on a gs.poses Rig) takes a hit, over its rig's own pose.
+  - `state: 'steady' | 'flinch' | 'stagger' | 'down' | 'rising' | 'dead'`
+  - `readonly busy: boolean`
+  - `readonly dead: boolean`
+  - `slide: P3`
+  - `weight: number`
+  - `poise: number`
+  - `sturdy: number`
+  - `on(ev: 'hit' | 'down' | 'up' | 'dead', fn: (e: Loose) => void): this`
+  - `hit(push?: P3, o?: { power?: number | null }): this` A hit: push in metres a second along the blow, power 0..1 (a flinch, a stagger back, knocked down).
+  - `die(push?: P3): this`
+  - `reset(): this`
+  - `update(dt: number): this` After the rig's own update each frame.
+- `Boss: new (o: { stats: Stats; phases?: Boss['phases']; moves?: Moveset | null; poise?: { max?: number; recover?: number; stun?: number } | null; enrage?: number; rage?…` A boss fight in phases by health, with a roar between, poise that breaks into a stagger and an enrage timer.
+  - `stats: Stats`
+  - `phases: { below?: number; name?: string; attacks?: (string | MonsterAttack)[]; buff?: StatBuff; pause?: number; summon?: { count: number; kind?: string }; [k: string]:…`
+  - `moves: Moveset | null`
+  - `readonly index: number`
+  - `readonly phase: { below?: number; name?: string; [k: string]: Loose }`
+  - `readonly part: number`
+  - `readonly poiseLeft: number`
+  - `readonly changing: boolean`
+  - `readonly enraged: boolean`
+  - `readonly dead: boolean`
+  - `readonly t: number`
+  - `on(ev: 'phase' | 'staggered' | 'enraged' | 'summon' | 'calm' | 'dead', fn: (e: Loose) => void): this`
+  - `poise(n: number): this`
+  - `update(dt: number): { type: 'phase' | 'staggered' | 'enraged' | 'summon' | 'calm' | 'dead'; [k: string]: Loose }[]`
+- `ATTACKS: Readonly<Record<string, MonsterAttack>>` bite, claw, swipe, tail, sweep, stomp, slam, charge, pounce, breath, spit, roar.
+- `inShape(shape: Partial<AttackShape>, x: number, z: number, r?: number): boolean`
 
 ## From the maker kit
 

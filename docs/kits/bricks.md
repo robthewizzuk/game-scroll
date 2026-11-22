@@ -8,15 +8,15 @@ Toy bricks in 3D.
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`BricksPart`, line 1692), where every option and field is described.
+From `src/gamescroll.d.ts` (`BricksPart`), where every option and field is described.
 
-- `BRICK: Loose` (:1692)
-- `BRICK_KEYS: Loose` (:1692)
-- `STUD: Loose` (:1692)
-- `brick: Loose` (:1692)
-- `brick3d: Loose` (:1692)
-- `stud: Loose` (:1692)
-- `stud3d: Loose` (:1692)
+- `BRICK: Loose`
+- `BRICK_KEYS: Loose`
+- `STUD: Loose`
+- `brick: Loose`
+- `brick3d: Loose`
+- `stud: Loose`
+- `stud3d: Loose`
 
 ## In real games
 

@@ -1,0 +1,189 @@
+// What the PR check would run for what you changed, in one command: npm run check-changed
+//
+// The Game PR check (.github/workflows/game-pr-check.yml) decides from the changed files which of its jobs have
+// anything to check. That table lives here, so the workflow and this command give the same answer: the workflow asks
+// this file (--github), and you ask it before you push, instead of finding out from a red check ten minutes later.
+//
+//   npm run check-changed                 run the quick part here (the "check" job's steps, the kit test parts that reach
+//                                         your changes, and the whole game check for each game you changed), then list
+//                                         the slower jobs the PR check will also run, with their commands
+//   npm run check-changed -- --plan       only say what would run, here and on GitHub
+//   npm run check-changed -- --slow       run the slower jobs here too (many minutes: they are split over machines there)
+//   npm run check-changed -- --only app   run one slower job here (its name from the list; several: --only app,talk)
+//   --since <ref>                         compare with another commit or branch (default: origin/main)
+//
+// A pass prints one line a step; a failure prints the end of that step's output and the command to run it again.
+// Changed files are the ones that differ from where your branch left origin/main, committed or not, plus new files.
+//
+// Adding a slower check to the workflow: give it a row in SLOW (which files it is for, what it runs). `--verify`
+// (a step of the "check" job) fails when a command here is no longer in the workflow, or a job there has no row here.
+import { spawn, execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), WORKFLOW = join(ROOT, '.github', 'workflows', 'game-pr-check.yml');
+
+// ---- the table ----------------------------------------------------------------------------------------------------
+// The PR check runs at all only when one of these changed (the workflow's `paths`).
+const RUNS_FOR = /^(src\/|scripts\/|package(-lock)?\.json$|\.nvmrc$|\.github\/|workers\/|public\/|site\/|index\.html$|vite\.config\.js$|\.env)/;
+// Every slower job also runs when the packages, the workflow or the shared browser setup change.
+const EVERY = 'package(-lock)?\\.json|\\.github/(workflows/game-pr-check\\.yml|actions/)';
+// Which files each slower part is for (regular expressions on the path, from its start).
+const PARTS = {
+  // the Worker and the licence list: the guards' mutation check
+  guards: 'workers/hearts/|src/licences\\.js|scripts/(licence-check|mutants)\\.mjs',
+  // frame generation, the 3D kit's WebGPU path, SGSR 2, frame pacing, shaders made ahead and their checks
+  framegen: 'src/kit/(framegen|hd3d|hd3d-gpu|hd3d-gpu-trace|trace-guard|sgsr2|speed|particles-gpu|power|gpu|toon3d)\\.js|src/detail-(tour|scenes)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|src/kit/pipes\\.js|scripts/(framegen-test|upscale-compare|close-up|look-compare|gpu-loss|shader-replay)',
+  // the upscalers on WebGPU
+  'sgsr-webgpu': 'src/kit/(framegen|hd3d|hd3d-gpu|sgsr2|speed|particles-gpu|power|gpu|toon3d)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|scripts/upscale-compare',
+  // the upscaler on WebGL (the WebGPU-only files, hd3d-gpu.js, framegen.js, particles-gpu.js and power.js, never reach it)
+  'sgsr-webgl': 'src/kit/(hd3d|sgsr2|speed|gpu|toon3d)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|scripts/upscale-compare',
+  // the app shell, the sound and the 2D looks
+  app: 'src/(main|saves|soundtrack|sfx|gamescroll|game-modules|util|tour|detail-tour|detail-scenes|qa|perf|playstats|hearts|polyfill|update)\\.js|src/kit/(sound|voice-fx|acoustics|instruments|compose|foley|awake|rhythm|lazy|cleanup|tick|progress|fontlib|font-files|pixel|gfx|materials2d|sketch|icons|icon-data)\\.js|scripts/(app-test\\.cjs|sound-test)|index\\.html|vite\\.config\\.js',
+  // the app shell, the tour and the engine test scenes
+  'app-scenes': 'src/(main|saves|gamescroll|game-modules|util|tour|detail-tour|detail-scenes|qa|perf|playstats|hearts|polyfill)\\.js|src/kit/(awake|lazy|cleanup|tick|progress|crowd)\\.js|scripts/app-test\\.cjs|index\\.html|vite\\.config\\.js',
+  // the feed, the link code and the games catalogue; and the web version (src/web.js, the board kit's AR chip, Settings)
+  'share-link': 'src/(main|share|remote|web|settings|style)\\.(js|css)|src/kit/tabletop\\.js|scripts/(share-link|build-games|web-test)\\.mjs|index\\.html|vite\\.config\\.js',
+  // the desktop app's built-in voice (Pocket TTS 7M), its file, casting and the speech path in sound.js
+  talk: 'src/kit/(talk|talk-worker|talk-pack|talk-files|pocket-tts|gemm|voices|voice-fx|voice-pitch|voice-human|say-words|sound|cutscene)\\.js|src/desktop\\.js|scripts/(talk-pack\\.|talk-test\\.|talk-voices/)|vite\\.config\\.js',
+};
+// Shared code runs inside every game, so a change there also plays a sample of games (scripts/pick-games.mjs).
+const SHARED = /^(src\/|public\/|index\.html|vite\.config\.js|package(-lock)?\.json|\.nvmrc|\.env|scripts\/(smoke|fold|sweep|stream-smoke|build-games|pick-games|ar-floor)\.|\.github\/workflows\/game-pr-check\.yml)/, NOT_SHARED = /^src\/(games\/|licences\.js)/;
+// The AR kit, its phone bridge or its test scene changed: also play the pretend-room scenes.
+const AR = /^(src\/kit\/(ar3d|ar-floor|ar-room|native-ar)\.js|src\/games\/ar-lab\.js|scripts\/(ar-floor\.cjs|lib\/fake-native-ar\.js))$/;
+
+// The "check" job's steps: always run, quick. (`here`: what this command runs instead, where that is narrower.)
+const QUICK = [
+  ['games build', 'npm run games'],
+  ['app build', 'npm run build'],
+  ['licences', 'npm run licences'],
+  ['types cover gs', 'npm run types-check'],
+  ['kit guides', 'node scripts/kit-guides.mjs --check'],
+  ['steering list', 'node scripts/steer.mjs'],
+  ['games use gs', 'npm run game-types -- --self-test && npm run game-types'],
+  ['templates', 'node scripts/new-game.mjs "zz-template-$s" --style "$s" --creator CI', templates],
+  ['unique self-test', 'npm run unique -- --self-test'],
+  ['kit tests', 'npm run kit-test', 'node scripts/kit-test.mjs --changed'],
+  ['tiny brains', 'npm run brains'],
+  ['ranking', 'npm run recommend'],
+  ['website', 'npm run site'],
+];
+// The slower jobs: the part of the table that turns each on, and what it runs (as the workflow spells it).
+// `github`: roughly how long the job takes there, measured 2026-11; this machine is usually quicker.
+const SLOW = [
+  { job: 'guards', part: 'guards', github: 'about 2 min', run: ['(cd workers/hearts && npm ci && npx wrangler d1 migrations apply game-scroll-hearts --local)', 'node scripts/mutants.mjs'] },
+  { job: 'framegen', part: 'framegen', github: 'about 6 min', run: ['node scripts/framegen-test.cjs --check', 'node scripts/close-up.cjs', 'PICK=dust node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu'] },
+  { job: 'gpu-recovery', part: 'framegen', github: 'about 5 min', run: ['npm run build:bundled', 'node scripts/gpu-loss.cjs gravity-grip bumper-bowl && node scripts/gpu-loss.cjs gravity-grip --when feed && node scripts/gpu-loss.cjs --when traced', 'node scripts/shader-replay.cjs paint-run bunker-breakout --runs 2'] },
+  { job: 'sgsr', part: 'sgsr-webgpu', github: '3 machines, 4 to 6 min each',
+    run: ['still,camera-moves,box-moves', '=anti-aliasing,=anti-aliasing-still,textured-still', '=anti-aliasing-box,textured-camera'].map(s => `node scripts/upscale-compare.cjs --webgpu --scenes '${s}'`),
+    verify: ["node scripts/upscale-compare.cjs --webgpu --scenes '${{ matrix.scenes }}'", "scenes: 'still,camera-moves,box-moves'", "scenes: '=anti-aliasing,=anti-aliasing-still,textured-still'", "scenes: '=anti-aliasing-box,textured-camera'"] },
+  { job: 'sgsr-webgl', part: 'sgsr-webgl', github: 'about 5 min', run: ['node scripts/upscale-compare.cjs --warm 80 --modes plain,sgsr2,sgsr2-plain'] },
+  { job: 'talk', part: 'talk', github: 'about 4 min', run: ['npm run talk-test -- --browser'] },
+  { job: 'app', part: 'app', github: 'about 9 min', run: ['npm run build:bundled', 'node scripts/app-test.cjs -scenes', 'node scripts/sound-test.cjs'] },
+  { job: 'app-scenes', part: 'app-scenes', github: 'about 12 min', run: ['npm run build:bundled', 'node scripts/app-test.cjs scenes'] },
+  { job: 'share-link', part: 'share-link', github: 'about 3 min', run: ['node scripts/share-link.mjs', 'node scripts/web-test.mjs'] },
+];
+// Jobs of the workflow that are not in SLOW, and why (for --verify).
+const OTHER_JOBS = { check: 'QUICK', plan: 'this file', play: 'the games, below', 'code-flags': 'the game check' };
+
+// ---- what changed -------------------------------------------------------------------------------------------------
+const argv = process.argv.slice(2), flag = n => argv.includes(n), value = n => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : null; };
+const git = (...a) => execFileSync('git', a, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+function changedFiles(githubBase) {
+  if (githubBase) return git('diff', '--name-only', `${githubBase}...HEAD`).split('\n').filter(Boolean);   // as the PR check sees it: what is committed
+  let base = ''; for (const ref of value('--since') ? [value('--since')] : ['origin/main', 'main']) { try { base = git('merge-base', ref, 'HEAD'); break; } catch { /* next */ } }
+  if (!base) { console.error('check-changed: no origin/main to compare with (git fetch origin main, or --since <ref>)'); process.exit(1); }
+  return [...new Set([...git('diff', '--name-only', base).split('\n'), ...git('ls-files', '--others', '--exclude-standard').split('\n')].filter(Boolean))];
+}
+function plan(files) {
+  const on = name => files.some(f => new RegExp(`^(${PARTS[name]}|${EVERY})`).test(f));
+  const parts = Object.fromEntries(Object.keys(PARTS).map(n => [n, on(n)]));
+  const games = files.filter(f => /^src\/games\/[a-z0-9-]+\.js$/.test(f) && existsSync(join(ROOT, f))).map(f => f.slice(10, -3));
+  const shared = files.filter(f => SHARED.test(f) && !NOT_SHARED.test(f));
+  return { runs: files.some(f => RUNS_FOR.test(f)), parts, games, shared, ar: files.some(f => AR.test(f)) };
+}
+
+// ---- for the workflow ---------------------------------------------------------------------------------------------
+if (flag('--github')) {   // the plan job: one answer a part, written where the other jobs read it
+  const p = plan(changedFiles(value('--github'))), out = process.env.GITHUB_OUTPUT;
+  for (const [name, yes] of [...Object.entries(p.parts), ['ar', p.ar]]) { if (yes && out) appendFileSync(out, `${name}=true\n`); console.log(`${yes ? 'yes ' : 'no  '} ${name}`); }
+  process.exit(0);
+}
+if (flag('--shared')) { console.log(plan(changedFiles(value('--shared'))).shared.join('\n')); process.exit(0); }   // the plan job: the shared files changed
+if (flag('--verify')) {   // the check job: this table and the workflow still say the same
+  const yml = readFileSync(WORKFLOW, 'utf8'), bad = [];
+  for (const [name, cmd] of QUICK) if (!yml.includes(cmd)) bad.push(`the "check" job no longer runs: ${cmd}   (QUICK, "${name}")`);
+  for (const s of SLOW) for (const cmd of s.verify || s.run) if (!yml.includes(cmd)) bad.push(`the "${s.job}" job no longer runs: ${cmd}`);
+  for (const s of SLOW) if (!new RegExp(`^  ${s.job}:[\\s\\S]{0,200}?needs\\.plan\\.outputs\\.${s.part} == 'true'`, 'm').test(yml)) bad.push(`the "${s.job}" job is not turned on by the plan's "${s.part}" answer`);
+  for (const n of Object.keys(PARTS)) if (!yml.includes(`${n}: \${{ steps.parts.outputs.${n} }}`)) bad.push(`the plan job has no output for the part "${n}"`);
+  const jobs = [...yml.slice(yml.indexOf('\njobs:')).matchAll(/^  ([a-z][a-z0-9-]*):\s*$/gm)].map(m => m[1]);
+  for (const j of jobs) if (!OTHER_JOBS[j] && !SLOW.some(s => s.job === j)) bad.push(`the workflow's job "${j}" has no row in SLOW (scripts/check-changed.mjs), so npm run check-changed does not know of it`);
+  if (bad.length) { console.log('scripts/check-changed.mjs and .github/workflows/game-pr-check.yml are out of step:\n  ' + bad.join('\n  ')); process.exit(1); }
+  console.log(`check-changed: its table matches the workflow (${QUICK.length} quick steps, ${SLOW.length} slower jobs)`); process.exit(0);
+}
+
+// ---- here -----------------------------------------------------------------------------------------------------------
+const files = changedFiles(), P = plan(files), PLAN = flag('--plan'), only = (value('--only') || '').split(',').filter(Boolean);
+const unknown = only.filter(n => n !== 'play' && n !== 'ar' && !SLOW.some(s => s.job === n));
+if (unknown.length) { console.error(`check-changed: no slower job called ${unknown.join(', ')} (${[...SLOW.map(s => s.job), 'play', 'ar'].join(', ')})`); process.exit(1); }
+const secs = ms => (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + ' s';
+function sh(cmd) {
+  return new Promise(res => {
+    const t = Date.now(), child = spawn('bash', ['-c', cmd], { cwd: ROOT, env: { ...process.env, RUNNER_TEMP: process.env.RUNNER_TEMP || tmpdir() }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = ''; child.stdout.on('data', d => out += d); child.stderr.on('data', d => out += d);
+    child.on('close', code => res({ ok: code === 0, out: out.trimEnd(), ms: Date.now() - t }));
+  });
+}
+async function templates() {   // the starter templates make games that pass the lint and the types, and build
+  const styles = ['phone', 'pocket', 'color', 'advance', 'console', 'nextgen', 'ar', 'board'], ids = styles.map(s => 'zz-template-' + s);
+  try {
+    return await sh(styles.map(s => `node scripts/new-game.mjs zz-template-${s} --style ${s} --creator CI > /dev/null`).join(' && ') + ` && node scripts/game-lint.mjs ${ids.join(' ')} && node scripts/game-types.mjs ${ids.join(' ')} && node scripts/build-games.mjs "$RUNNER_TEMP/zz-templates" > /dev/null`);
+  } finally { for (const id of ids) rmSync(join(ROOT, 'src', 'games', id + '.js'), { force: true }); }
+}
+let failed = 0; const t0 = Date.now();
+async function step(name, cmd, note = '') {
+  const r = typeof cmd === 'function' ? await cmd() : await sh(cmd);
+  const last = r.out.split('\n').pop() || '';
+  console.log(`${r.ok ? 'pass' : 'FAIL'}  ${name.padEnd(18)} ${secs(r.ms).padStart(6)}${note ? '  ' + note : r.ok && /^kit tests:/.test(last) ? '  ' + last.replace(/^kit tests: /, '') : ''}`);
+  if (!r.ok) { failed++; const lines = r.out.split('\n'); console.log((lines.length > 40 ? ['…', ...lines.slice(-40)] : lines).map(l => '      ' + (l.length > 400 ? l.slice(0, 400) + '…' : l)).join('\n')); if (typeof cmd === 'string') console.log(`      again: ${cmd}`); }
+  return r;
+}
+const sweepable = id => { const t = readFileSync(join(ROOT, 'src', 'games', id + '.js'), 'utf8'); return /era: *'console'/.test(t) || (/era: *'(nextgen|board)'/.test(t) && P.games.includes(id)); };
+
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+console.log(`check-changed: ${count(files.length, 'file')} changed${P.games.length ? ` (${count(P.games.length, 'game')}: ${P.games.join(', ')})` : ''}${files.length && !P.runs ? ': none that the PR check runs for (it skips changes to docs alone)' : ''}`);
+if (!files.length) process.exit(0);
+
+// the slower jobs that have something to check
+const slow = SLOW.filter(s => P.parts[s.part]).map(s => ({ ...s }));
+let sample = [];
+if (P.shared.length) {
+  const picked = (await sh('node scripts/pick-games.mjs 3')).out.split(/\s+/).filter(Boolean); sample = [...new Set([...picked, ...P.games])];
+  const sweep = sample.filter(sweepable);
+  slow.unshift({ job: 'play', github: '3 machines, 3 to 6 min each', why: `shared code changed, so ${sample.length} engine-heavy games are played`, run: ['npm run build:bundled', `node scripts/smoke.cjs ${sample.join(' ')}`, `node scripts/stream-smoke.mjs ${sample.join(' ')}`, `node scripts/fold.cjs ${sample.join(' ')}`, ...(sweep.length ? [`node scripts/sweep.cjs ${sweep.join(' ')}`] : [])] });
+}
+if (P.ar) slow.push({ job: 'ar', github: 'in the play job', run: ['npm run build:bundled', 'node scripts/ar-floor.cjs'] });
+
+if (PLAN) {
+  console.log(P.runs ? `\nhere (npm run check-changed):\n${QUICK.map(([n, cmd, mine]) => `  ${n.padEnd(18)} ${typeof mine === 'string' ? mine : cmd.replace(/"zz-template-\$s".*/, '(each style)')}`).join('\n')}${P.games.map(g => `\n  game ${g.padEnd(13)} node scripts/check.mjs ${g}`).join('')}` : '\nhere: the kit guides check only');
+} else {
+  const since = value('--since') ? ` --since ${value('--since')}` : '';
+  if (P.runs) for (const [name, cmd, mine] of QUICK) await step(name, typeof mine === 'string' ? mine + (name === 'kit tests' ? since : '') : mine || cmd);
+  else await step('kit guides', 'node scripts/kit-guides.mjs --check');
+  for (const g of P.games) {   // the whole game check: lint, types, unique, build, smoke, streamed, fold, sweep, playtest, lazy tricks, speed
+    const r = await step('game ' + g, `node scripts/check.mjs ${g}`); if (r.ok) { const w = r.out.split('\n').filter(l => /^WARN/.test(l)).map(l => l.split(/\s+/)[1]); if (w.length) console.log(`      warnings: ${w.join(', ')} (node scripts/check.mjs ${g})`); }
+  }
+  if (P.games.length) await step('brains in games', `node scripts/brain-check.mjs --games ${P.games.join(' ')}`);
+}
+const here = flag('--slow') ? slow : slow.filter(s => only.includes(s.job));
+if (!PLAN) for (const s of here) for (const cmd of s.run) await step(s.job, cmd, cmd.length > 90 ? cmd.slice(0, 87) + '…' : cmd);
+const later = slow.filter(s => !here.includes(s) || PLAN);
+if (later.length) {
+  console.log(`\nThe PR check will also run ${count(later.length, 'slower job')} for these changes (here: --slow for all, --only <name> for one):`);
+  for (const s of later) console.log(`  ${s.job.padEnd(13)} on GitHub: ${s.github}${s.why ? '; ' + s.why : ''}${PLAN ? '\n' + s.run.map(c => '      ' + (c.length > 200 ? c.slice(0, 197) + '…' : c)).join('\n') : ''}`);
+  if (!PLAN) console.log('  (--plan lists what each runs)');
+} else if (P.runs && !PLAN) console.log('\nThe PR check runs no slower job for these changes.');
+if (!PLAN) console.log(`\ncheck-changed: ${failed ? `${failed} FAILED` : 'all passed'} in ${secs(Date.now() - t0)}`);
+process.exit(failed ? 1 : 0);

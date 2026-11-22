@@ -8,25 +8,25 @@
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`Level3dPart`, line 3453), where every option and field is described.
+From `src/gamescroll.d.ts` (`Level3dPart`), where every option and field is described.
 
-- `Level3D: new (text: string, o?: { size?: number; wall?: number; step?: number; floor?: number; water?: number; look?: Record<string, Loose> | ((ch: string) => Loose); …` (:3453)
-  - `grid: string[]` (:3447)
-  - `rows: number` (:3447)
-  - `cols: number` (:3447)
-  - `size: number` (:3447)
-  - `group: Loose` (:3447)
-  - `marks: Record<string, Level3DCell[]>` (:3447)
-  - `blocks: Loose[]` (:3447)
-  - `ch(col: number, row: number): string` (:3448)
-  - `cell(col: number, row: number): Level3DCell` (:3448)
-  - `at(x: number, z: number): { col: number; row: number; ch: string }` (:3448)
-  - `height(x: number, z: number): number | null` (:3449)
-  - `walkable(col: number, row: number): boolean` (:3449)
-  - `find(ch: string): Level3DCell[]` (:3449)
-  - `solid(world: Loose, o?: Loose): Loose[]` (:3450)
-  - `readonly blocked: (col: number, row: number) => boolean` (:3450)
-  - `dispose(): void` (:3450)
+- `Level3D: new (text: string, o?: { size?: number; wall?: number; step?: number; floor?: number; water?: number; look?: Record<string, Loose> | ((ch: string) => Loose); …`
+  - `grid: string[]`
+  - `rows: number`
+  - `cols: number`
+  - `size: number`
+  - `group: Loose`
+  - `marks: Record<string, Level3DCell[]>`
+  - `blocks: Loose[]`
+  - `ch(col: number, row: number): string`
+  - `cell(col: number, row: number): Level3DCell`
+  - `at(x: number, z: number): { col: number; row: number; ch: string }`
+  - `height(x: number, z: number): number | null`
+  - `walkable(col: number, row: number): boolean`
+  - `find(ch: string): Level3DCell[]`
+  - `solid(world: Loose, o?: Loose): Loose[]`
+  - `readonly blocked: (col: number, row: number) => boolean`
+  - `dispose(): void`
 
 ## From the maker kit
 

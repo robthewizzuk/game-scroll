@@ -8,30 +8,30 @@ Team sports AI: pitches, formations, marking, passing and shooting.
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`SportsPart`, line 3320), where every option and field is described.
+From `src/gamescroll.d.ts` (`SportsPart`), where every option and field is described.
 
-- `Pitch: new (o?: { w?: number; h?: number; goal?: number; x?: number; y?: number }) => SportsPitch` (:3321)
-  - `w: number` (:3310)
-  - `h: number` (:3310)
-  - `goal: number` (:3310)
-  - `x: number` (:3310)
-  - `y: number` (:3310)
-  - `goalFor(side: 0 | 1): { x: number; y: number; half: number }` (:3310)
-  - `toPitch(side: 0 | 1, u: number, v: number): { x: number; y: number }` (:3310)
-  - `upfield(side: 0 | 1, p: { x: number; y: number }): number` (:3310)
-- `Team: new (pitch: SportsPitch, side: 0 | 1, o?: { formation?: string | [number, number][]; skill?: Skill; shootRange?: number | null; keeper?: boolean | null; players?…` (:3322)
-  - `pitch: SportsPitch` (:3313)
-  - `side: 0 | 1` (:3313)
-  - `skill: Skill` (:3313)
-  - `keeper: boolean` (:3313)
-  - `shootRange: number` (:3313)
-  - `players: Loose[]` (:3313)
-  - `chaser: Loose` (:3313)
-  - `plan: Map<Loose, SportsAct>` (:3313)
-  - `readonly coach: Coach | null` With coach: about the last choice of the one with the ball ('shoot' | 'pass' | 'dribble'): team.coach.correct('pass'), team.coach.avoid('shoot'), team.coach.recalled. (:3315)
-  - `home(p: Loose, ball: { x: number; y: number }): { x: number; y: number }` (:3316)
-  - `think(world: { ball: { x: number; y: number; vx?: number; vy?: number; owner?: Loose }; mates?: Loose[]; foes?: Loose[] }, dt?: number): Map<Loose, SportsAct>` (:3317)
-  - `kick(p: { x: number; y: number }, at: { x: number; y: number }, power: number): { x: number; y: number; power: number }` (:3318)
+- `Pitch: new (o?: { w?: number; h?: number; goal?: number; x?: number; y?: number }) => SportsPitch`
+  - `w: number`
+  - `h: number`
+  - `goal: number`
+  - `x: number`
+  - `y: number`
+  - `goalFor(side: 0 | 1): { x: number; y: number; half: number }`
+  - `toPitch(side: 0 | 1, u: number, v: number): { x: number; y: number }`
+  - `upfield(side: 0 | 1, p: { x: number; y: number }): number`
+- `Team: new (pitch: SportsPitch, side: 0 | 1, o?: { formation?: string | [number, number][]; skill?: Skill; shootRange?: number | null; keeper?: boolean | null; players?…`
+  - `pitch: SportsPitch`
+  - `side: 0 | 1`
+  - `skill: Skill`
+  - `keeper: boolean`
+  - `shootRange: number`
+  - `players: Loose[]`
+  - `chaser: Loose`
+  - `plan: Map<Loose, SportsAct>`
+  - `readonly coach: Coach | null` With coach: about the last choice of the one with the ball ('shoot' | 'pass' | 'dribble'): team.coach.correct('pass'), team.coach.avoid('shoot'), team.coach.recalled.
+  - `home(p: Loose, ball: { x: number; y: number }): { x: number; y: number }`
+  - `think(world: { ball: { x: number; y: number; vx?: number; vy?: number; owner?: Loose }; mates?: Loose[]; foes?: Loose[] }, dt?: number): Map<Loose, SportsAct>`
+  - `kick(p: { x: number; y: number }, at: { x: number; y: number }, power: number): { x: number; y: number; power: number }`
 
 ## From the maker kit
 

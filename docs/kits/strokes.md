@@ -8,27 +8,27 @@ Drawn shapes: smoothed finger lines, a shape recogniser, lines into physics.
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`StrokesPart`, line 3377), where every option and field is described.
+From `src/gamescroll.d.ts` (`StrokesPart`), where every option and field is described.
 
-- `SHAPES: readonly string[]` (:3378)
-- `Stroke: new (o?: { smooth?: number; gap?: number }) => Stroke` (:3379)
-  - `points: Pt[]` (:3372)
-  - `length: number` (:3372)
-  - `readonly first: Pt` (:3372)
-  - `readonly last: Pt` (:3372)
-  - `readonly closed: boolean` (:3372)
-  - `readonly turns: number` (:3372)
-  - `readonly bounds: { x: number; y: number; w: number; h: number; cx: number; cy: number }` (:3373)
-  - `add(x: number, y: number): Stroke` (:3374)
-  - `simplify(tolerance?: number): Pt[]` (:3374)
-  - `resample(n?: number): Pt[]` (:3374)
-  - `draw(c: Ctx, o?: { width?: number; color?: string; cap?: CanvasLineCap }): void` (:3375)
-- `Shapes: new (names?: readonly string[], o?: { n?: number; sure?: number }) => { add(name: string, points: Pt[]): Loose; match(points: Pt[], o?: { min?: number }): { na…` (:3380)
-- `toPhysics(phys: Loose, points: Pt[], o?: { thick?: number; fixed?: boolean; [k: string]: Loose }): Loose` (:3383)
-- `pathLength(p: Pt[]): number` (:3384)
-- `bounds(p: Pt[]): { x: number; y: number; w: number; h: number; cx: number; cy: number }` (:3384)
-- `resample(p: Pt[], n?: number): Pt[]` (:3384)
-- `simplify(p: Pt[], tol?: number): Pt[]` (:3384)
+- `SHAPES: readonly string[]`
+- `Stroke: new (o?: { smooth?: number; gap?: number }) => Stroke`
+  - `points: Pt[]`
+  - `length: number`
+  - `readonly first: Pt`
+  - `readonly last: Pt`
+  - `readonly closed: boolean`
+  - `readonly turns: number`
+  - `readonly bounds: { x: number; y: number; w: number; h: number; cx: number; cy: number }`
+  - `add(x: number, y: number): Stroke`
+  - `simplify(tolerance?: number): Pt[]`
+  - `resample(n?: number): Pt[]`
+  - `draw(c: Ctx, o?: { width?: number; color?: string; cap?: CanvasLineCap }): void`
+- `Shapes: new (names?: readonly string[], o?: { n?: number; sure?: number }) => { add(name: string, points: Pt[]): Loose; match(points: Pt[], o?: { min?: number }): { na…`
+- `toPhysics(phys: Loose, points: Pt[], o?: { thick?: number; fixed?: boolean; [k: string]: Loose }): Loose`
+- `pathLength(p: Pt[]): number`
+- `bounds(p: Pt[]): { x: number; y: number; w: number; h: number; cx: number; cy: number }`
+- `resample(p: Pt[], n?: number): Pt[]`
+- `simplify(p: Pt[], tol?: number): Pt[]`
 
 ## From the maker kit
 

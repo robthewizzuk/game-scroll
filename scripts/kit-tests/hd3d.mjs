@@ -1,0 +1,120 @@
+// Kit test part "hd3d": node scripts/kit-test.mjs hd3d   (every part: npm run kit-test)
+import assert from 'node:assert/strict';
+
+// effects that step down by their own cost (hd3d.js pickEffect): the most chip time saved for the picture lost, among effects that take a real share of the chip
+{
+  const { pickEffect } = await import('../../src/kit/hd3d.js');
+  const on = new Set(['ao', 'bloom', 'reflections', 'light shafts']);
+  assert.equal(pickEffect(on, {}, 12, { scene: 6, ao: 2.5, bloom: 1.2, reflections: 1.8, 'light shafts': .2 }), 'ao', 'the costliest effect first');
+  assert.equal(pickEffect(on, { ao: 2 }, 12, { scene: 6, ao: 2.5, bloom: 1.2, reflections: 1.8 }), 'reflections', 'one at its smallest is passed over');
+  assert.equal(pickEffect(on, {}, 12, { scene: 11, ao: .4, bloom: .3 }), null, 'none takes a real share: the resolution steps instead');
+  assert.equal(pickEffect(new Set(['bloom']), {}, 12, { scene: 6, ao: 3, bloom: 2 }), 'bloom', 'only an effect the frame drew');
+  assert.equal(pickEffect(on, {}, 12, { scene: 6, ao: 1.6, bloom: 3, reflections: 1.5 }), 'ao', 'bloom costs most but shows: one that shows nothing goes first');
+  assert.equal(pickEffect(on, { ao: 2, reflections: 2 }, 12, { scene: 6, ao: 1.6, bloom: 3, reflections: 1.5 }), 'bloom', 'and bloom once nothing else can step');
+  assert.equal(pickEffect(on, { reflections: 1 }, 12, { scene: 6, ao: 1.6, reflections: 1.5 }), 'ao', 'what a step saves: from 1 to .7 51% of its time, from .7 to .5 49% of what it takes at .7');
+  assert.equal(pickEffect(on, { reflections: 1 }, 12, { scene: 6, ao: 1.4, reflections: 1.5 }), 'reflections', 'so near enough the time it takes now');
+  assert.equal(pickEffect(on, {}, null, null), 'ao', 'where the chip doesn\'t say: a fixed order, the costliest that shows least first');
+  assert.equal(pickEffect(on, { ao: 1, reflections: 1 }, null, null), 'light shafts', 'one step each');
+  assert.equal(pickEffect(on, { ao: 1, reflections: 1, 'light shafts': 1 }, null, null), 'bloom', 'bloom last');
+  assert.equal(pickEffect(new Set(['ao']), { ao: 1 }, null, null), null, 'then the resolution');
+  console.log('gs.hd effects that step down by their own cost ok');
+}
+
+// the chip's own times are checked against the time its frames took (hd3d.js chipFits): Apple's chips time each pass
+// from stage boundaries, so a chain of passes overlap and add up to more than the frames take
+{
+  const { chipFits } = await import('../../src/kit/hd3d.js');
+  assert.ok(chipFits(9, 16.7) && chipFits(16, 16.7) && chipFits(34, 16.7), 'a chip busy for its whole frame, or a read that lags a frame or overlaps on a software chip, fits');
+  assert.ok(!chipFits(225, 16.7) && !chipFits(70, 33.3), 'over twice the time the frames took does not (the MacBook Air M5: 225 ms a 16.7 ms frame)');
+  assert.ok(chipFits(2.3, .2) && !chipFits(2.5, .2), 'a tiny frame is given 2 ms of slack');
+  console.log('gs.hd chip times that don\'t fit their frames are spotted ok');
+  // where a game's tier starts and when it may climb (hd3d.js startTier, mayClimb): a computer goes above its class's start
+  // only on the chip's own say-so (Rob's MacBook Air M5, 2026-11-14: Long Shadow started on ultra again, settled there the run before)
+  const { startTier, mayClimb } = await import('../../src/kit/hd3d.js');
+  assert.equal(startTier(null, 'top', false), 2); assert.equal(startTier(null, 'low', false), 1); assert.equal(startTier(null, 'top', true), 2, 'a top computer starts on high, as a top phone does');
+  assert.equal(startTier({ tier: 1 }, 'top', true), 1, 'a game that settled lower starts there');
+  assert.equal(startTier({ tier: 3 }, 'top', true), 2, 'a computer\'s ultra saved without the chip showing room (an earlier version, or a Mac) starts on high');
+  assert.equal(startTier({ tier: 3, room: true }, 'top', true), 3, 'ultra climbed to with room is taken up again');
+  assert.equal(startTier({ tier: 2 }, 'low', true), 1, 'a low computer\'s high, the same');
+  assert.equal(startTier({ tier: 3 }, 'top', false), 2, 'a phone never starts above high');
+  assert.ok(mayClimb(1, 'top', true, false) && !mayClimb(2, 'top', true, false) && mayClimb(2, 'top', true, true), 'a computer climbs past its start only with room');
+  assert.ok(mayClimb(1, 'low', false, false), 'a phone climbs by its frames alone, as before');
+  // the highest tier between rounds (hd3d.js capFor): a computer warm (a fanless laptop) or on its battery plays as a phone
+  const { capFor } = await import('../../src/kit/hd3d.js');
+  assert.equal(capFor(false, false, false), 2, 'a phone: high'); assert.equal(capFor(false, true, false), 1, 'a hot phone: medium');
+  assert.equal(capFor(true, false, false), 3, 'a computer: ultra (with room)');
+  assert.equal(capFor(true, true, false), 1, 'a warm computer (a MacBook Air after minutes of 3D): medium, as a hot phone');
+  assert.equal(capFor(true, false, true), 2, 'a laptop on its battery: high');
+  console.log('gs.hd tiers start and climb ok');
+  // the sizes a frame is drawn at (hd3d.js frameSizes, pickSize): the final picture follows the 3D's own size, and
+  // the 3D has a floor (Rob's Fold unfolded, 2026-11-14: 486 x 311 blown up four times, the upscaler twice the scene's cost)
+  const { frameSizes, pickSize } = await import('../../src/kit/hd3d.js');
+  const px = s => s.pw * s.ph, out = s => s.fw * s.fh, FOLD = [2446, 1848], PHONE = [1080, 2340];
+  { const s = frameSizes(...PHONE, 1.3e6); assert.ok(s.fw === 1080 && s.fh === 2340 && Math.abs(px(s) - 1.3e6) < 2e4, 'a phone keeping up on high: the screen\'s own size from the tier\'s pixels'); }
+  { const s = frameSizes(...FOLD, 1.3e6); assert.ok(s.fw === 2446 && s.fh === 1848, 'the Fold unfolded on high, keeping up: under twice the 3D\'s size, so untouched'); }
+  { const s = frameSizes(...PHONE, .5e6); assert.ok(Math.abs(s.fw / s.pw - 2) < .02 && Math.abs(s.fw / s.fh - 1080 / 2340) < .01, 'low on a phone: the final picture twice the 3D\'s size, the same shape'); }
+  { const s = frameSizes(...FOLD, .5e6, 3, 0, true); assert.ok(px(s) >= .39e6 && out(s) <= px(s) * 4.1, 'low at its last step on the Fold: the 3D keeps its floor and the final picture is four times it at most (it was 486 x 311 into 1937 x 1239)'); }
+  { const a = frameSizes(...FOLD, .85e6, 1, 0, true), b = frameSizes(...FOLD, .85e6, 2, 0, true), c = frameSizes(...FOLD, .85e6, 2, 2, true);
+    assert.ok(px(b) < px(a) * .75 && out(b) < out(a) * .8, 'a resolution step takes the final picture down with the 3D');
+    assert.ok(px(c) === px(b) && out(c) < out(b) * .6, 'the final picture\'s own steps leave the 3D as it is'); }
+  { const s = frameSizes(300, 300, .5e6, 3, 2, true); assert.ok(s.pw === 300 && s.fw === 300, 'a small card is drawn whole: the floor never asks for more than there is'); }
+  assert.equal(pickSize(...FOLD, .5e6, 1, 0, 11.6, { upscale: 5.9, scene: 3, show: .4 }), 'out', 'the upscaler twice the scene\'s cost: the final picture steps first');
+  assert.equal(pickSize(...FOLD, 1.3e6, 0, 0, 14, { upscale: 1.5, scene: 9, show: .3 }), 'lvl', 'the scene is the cost: the 3D steps');
+  assert.equal(pickSize(...FOLD, .5e6, 1, 2, 9, { upscale: 4, scene: 3 }), null, 'low at its floor with the final picture at its last step: neither (the tier, or the frame rate)');
+  assert.equal(pickSize(...FOLD, 1.3e6, 1, 2, 12, { upscale: 5, scene: 5 }), 'lvl', 'the final picture at its last step: the 3D');
+  assert.equal(pickSize(...PHONE, .5e6, 0, 0, null, null), 'out', 'where the chip doesn\'t say: the final picture while it is over one and a half times the 3D\'s size');
+  assert.equal(pickSize(...PHONE, 1.3e6, 0, 0, null, null), 'lvl', 'and the 3D where it is not');
+  // drawn only as big as the picture's detail needs (detail-size.js): the power law's sums, the size it picks, and
+  // how it moves (down slowly in tenths, up at once, never under its least)
+  {
+    const D = await import('../../src/kit/detail-size.js'), { DS } = D, keep = { ...DS };
+    const close = (a, b, e, m) => assert.ok(Math.abs(a - b) < e, `${m}: ${a} vs ${b}`);
+    // an octave ratio of .5: each octave above the drawn one holds half the one below
+    close(D.missing(.01, .02, 1, 1), .01 * .5 / Math.log(2), 1e-9, 'drawn at half size, the octave just above it as the power law sums it (between e1 s and e1)');
+    close(D.missing(.01, .02, 30, 30), .01 / Math.log(2), 1e-6, 'drawn far smaller, all the octaves above: e1 / ln(1 / s)');
+    assert.equal(D.missing(.01, .02, 1, 0), 0, 'drawn at the final size, nothing is missed');
+    assert.ok(D.lossDb(.004, .01, .5, 1) < D.lossDb(.004, .01, .5, .5), 'drawn smaller than when measured, more is lost');
+    for (const [e1, e2, r] of [[2e-4, 6e-4, .85], [1e-3, 1.5e-3, .7], [5e-5, 4e-4, .6]]) {
+      const k = D.sizeFor(e1, e2, r, 36), n = Math.log2(1 / r);
+      if (k < 1) close(D.lossDb(e1, e2, n, Math.log2(1 / k)), 36, .01, 'the size picked misses just the target');
+    }
+    assert.ok(D.sizeFor(.02, .021, .5, 36) > .95, 'a picture full of detail at every octave: about the final size');
+    assert.ok(D.sizeFor(1e-6, 1e-4, .85, 36) < .3, 'a picture with almost none: far smaller');
+    assert.equal(D.sizeFor(0, 0, .8), .8, 'a flat picture (nothing measured): as drawn');
+    assert.equal(D.sizeFor(1e-3, 1e-3 / 1.19, .85, 36), 1, 'a pattern at the pixel\'s own size (the village\'s bricks: the finest octave holding more than the one below): the full size, the power law doesn\'t hold');
+    // the meter's bytes: 16-bit logs of e1 and e2, two bytes each
+    const enc = e => { const c = Math.min(1, Math.max(0, (Math.log2(Math.max(e, 2 ** -32)) + 32) / 32)) * 255; return [Math.floor(c), Math.round((c % 1) * 255)]; };
+    { const px = new Uint8Array(8); px.set([...enc(1e-3), ...enc(4e-3), ...enc(3e-3), ...enc(2e-3)]); const [a, b] = D.fromPixels(px);
+      close(a / 2e-3, 1, .01, 'e1 back as the mean over the blocks'); close(b / 3e-3, 1, .01, 'e2 back'); }
+    assert.deepEqual(D.fromPixels(new Uint8Array(4)), [0, 0], 'a flat block reads as none');
+    // moving: from the quality steps' full size, a picture with little detail is drawn smaller a step at a time
+    Object.assign(DS, { on: true, k: 1, use: 1, least: .6 });
+    const flat = [1e-5, 1e-3], seen = [];
+    for (let i = 0; i < 30; i++) seen.push(D.measured(...flat, .8 * DS.use, .8));
+    assert.ok(seen[0] === 1 && seen.every((v, i) => !i || v <= seen[i - 1]), 'down, never at once');
+    assert.ok(seen.every(v => Math.abs(v * 10 - Math.round(v * 10)) < 1e-9), 'in tenths, so the pictures behind are made again now and then');
+    assert.equal(seen.at(-1), .6, 'and never under the least share');
+    assert.equal(D.measured(.02, .021, .8 * .6, .8), 1, 'detail back: up at once');
+    DS.on = false; assert.equal(D.measured(...flat, .8, .8), 1, 'off: the quality steps\' size');
+    D.resetSize(); Object.assign(DS, keep);
+  }
+  console.log('gs.hd picture-led size ok');
+  // the steps themselves (hd3d.js stepsRun): Rob's Fold run again, low at the first resolution step, the chip 11.6 ms a frame
+  // in the middle and 22 at its worst, the upscaler 5.9 of it
+  const { stepsRun } = await import('../../src/kit/hd3d.js');
+  const slow = { v: 'slow', g: 11.6, worst: 22, parts: { upscale: 5.9, scene: 3, show: .4, effects: .9 } }, fast = { v: 'fast', g: 6, worst: 8, parts: { upscale: 2, scene: 3 } };
+  assert.deepEqual(stepsRun([slow, slow, slow, slow, slow, slow], { cw: 2446, ch: 1848, tier: 0, lvl: 1 }), ['', 'out 1', '', 'out 2', '', ''], 'the Fold on low: the final picture gives two steps, the 3D stays at its floor (it gave two more, to 486 x 311)');
+  assert.deepEqual(stepsRun([slow, slow], { cw: 2446, ch: 1848, tier: 2 }), ['', 'out 1'], 'a chip whose average is under three quarters of the budget but whose worst reading is over it is what holds the game up');
+  assert.deepEqual(stepsRun([{ ...slow, worst: 12 }, { ...slow, worst: 12 }], { cw: 2446, ch: 1848, tier: 2 }), ['', 'tier 1'], 'a chip with room all through the window: the CPU holds it up, and the picture\'s size is left alone');
+  { const scene = { v: 'slow', g: 15, worst: 19, parts: { upscale: 1.6, scene: 10, show: .3 } };
+    assert.deepEqual(stepsRun([scene, scene, scene, scene], { cw: 1080, ch: 2340, tier: 2 }), ['', 'lvl 1', '', 'lvl 2'], 'a scene that is the cost: the 3D steps, and takes the final picture with it'); }
+  assert.deepEqual(stepsRun([...Array(8).fill(fast), ...Array(8).fill(fast)], { cw: 2446, ch: 1848, tier: 2, lvl: 1, out: 1 }).filter(Boolean), ['lvl 0', 'out 0'], 'climbing back: the 3D\'s own pixels first, then the final picture');
+  // Rob's folded Fold on medium (2026-11-15): every size step taken, the chip 13.1 ms a frame in the middle and 22 at its worst.
+  // Low is wanted from the next round, and saved at once: a mission left mid-round starts on low next time
+  { const sp = await import('../../src/kit/speed.js'), fold = { v: 'slow', g: 13.1, worst: 22.3, parts: { scene: 7.2, upscale: 1.8, skinning: 1.6, shadows: 1.2, show: .19 } };
+    assert.deepEqual(stepsRun([fold, fold, fold], { cw: 1247, ch: 1971, tier: 1, lvl: 3, out: 2, game: { id: 'kt-want' } }), ['', 'tier 0', ''], 'every size step taken: the tier below is wanted');
+    const s = sp.settledFor('kt-want'); assert.ok(s && s.tier === 0 && s.lvl === 1 && s.out === 0, 'and saved at once, with the sizes the tier starts from: ' + JSON.stringify(s));
+    stepsRun([fold, fold], { cw: 1247, ch: 1971, tier: 1, lvl: 0, out: 0, game: { id: 'kt-want2' } });
+    assert.equal(sp.settledFor('kt-want2')?.tier, 1, 'a size step on the way saves the tier being drawn, not one below'); }
+  console.log('gs.hd frame sizes: the final picture follows the 3D, the 3D keeps a floor ok');
+}

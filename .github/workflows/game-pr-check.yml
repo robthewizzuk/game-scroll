@@ -16,6 +16,9 @@
 # with read-only permissions and no secrets, so it is safe for pull requests from forks. See CONTRIBUTING.md
 # and docs/testing.md ("The PR check").
 #
+# Which files each slower job is for is one table in scripts/check-changed.mjs: "plan" asks it, and so does
+# `npm run check-changed` on a contributor's machine before a push, so both give the same answer.
+#
 # Speed: GitHub gives this repository about 20 machines at once, shared by every open pull request. A job
 # with nothing to do is skipped by "plan"'s answer before it gets a machine, and the slow browser checks are
 # split so no one job takes much over 8 minutes. The browser setup is in .github/actions/browser.
@@ -90,6 +93,11 @@ jobs:
       - name: Kit tests (physics, AI, maths)
         run: npm run kit-test
 
+      # (scripts/check-changed.mjs holds which files each slower job below is for, and lists what each runs so that
+      # `npm run check-changed` can say and run the same before a push: a job or command changed here and not there fails)
+      - name: The local check-changed table matches this workflow
+        run: node scripts/check-changed.mjs --verify
+
       - name: Tiny Brains cruelty test (weak players still win, guard rails hold)
         run: npm run brains
 
@@ -108,7 +116,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
-      ar: ${{ steps.plan.outputs.ar }}
+      ar: ${{ steps.parts.outputs.ar }}
       guards: ${{ steps.parts.outputs.guards }}
       framegen: ${{ steps.parts.outputs.framegen }}
       sgsr-webgpu: ${{ steps.parts.outputs.sgsr-webgpu }}
@@ -130,27 +138,9 @@ jobs:
         id: parts
         env:
           BASE: ${{ github.base_ref }}
-        run: |
-          files=$(git diff --name-only "origin/$BASE...HEAD")
-          # (every part also runs when the packages, this file or the shared browser setup change)
-          all='|package(-lock)?\.json|\.github/(workflows/game-pr-check\.yml|actions/)'
-          part() { if echo "$files" | grep -qE "^($2$all)"; then echo "$1=true" >> "$GITHUB_OUTPUT"; echo "yes  $1"; else echo "no   $1"; fi; }
-          # the Worker and the licence list: the guards' mutation check
-          part guards 'workers/hearts/|src/licences\.js|scripts/(licence-check|mutants)\.mjs'
-          # frame generation, the 3D kit's WebGPU path, SGSR 2, frame pacing, shaders made ahead and their checks
-          part framegen 'src/kit/(framegen|hd3d|hd3d-gpu|hd3d-gpu-trace|trace-guard|sgsr2|speed|particles-gpu|power|gpu|toon3d)\.js|src/detail-(tour|scenes)\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\.js|src/kit/pipes\.js|scripts/(framegen-test|upscale-compare|close-up|look-compare|gpu-loss|shader-replay)'
-          # the upscalers on WebGPU
-          part sgsr-webgpu 'src/kit/(framegen|hd3d|hd3d-gpu|sgsr2|speed|particles-gpu|power|gpu|toon3d)\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\.js|scripts/upscale-compare'
-          # the upscaler on WebGL (the WebGPU-only files, hd3d-gpu.js, framegen.js, particles-gpu.js and power.js, never reach it)
-          part sgsr-webgl 'src/kit/(hd3d|sgsr2|speed|gpu|toon3d)\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\.js|scripts/upscale-compare'
-          # the app shell, the sound and the 2D looks
-          part app 'src/(main|saves|soundtrack|sfx|gamescroll|game-modules|util|tour|detail-tour|detail-scenes|qa|perf|playstats|hearts|polyfill|update)\.js|src/kit/(sound|voice-fx|acoustics|instruments|compose|foley|awake|rhythm|lazy|cleanup|tick|progress|fontlib|font-files|pixel|gfx|materials2d|sketch|icons|icon-data)\.js|scripts/(app-test\.cjs|sound-test)|index\.html|vite\.config\.js'
-          # the app shell, the tour and the engine test scenes
-          part app-scenes 'src/(main|saves|gamescroll|game-modules|util|tour|detail-tour|detail-scenes|qa|perf|playstats|hearts|polyfill)\.js|src/kit/(awake|lazy|cleanup|tick|progress|crowd)\.js|scripts/app-test\.cjs|index\.html|vite\.config\.js'
-          # the feed, the link code and the games catalogue; and the web version (src/web.js, the board kit's AR chip, Settings)
-          part share-link 'src/(main|share|remote|web|settings|style)\.(js|css)|src/kit/tabletop\.js|scripts/(share-link|build-games|web-test)\.mjs|index\.html|vite\.config\.js'
-          # the desktop app's built-in voice (Pocket TTS 7M), its file, casting and the speech path in sound.js
-          part talk 'src/kit/(talk|talk-worker|talk-pack|talk-files|pocket-tts|gemm|voices|voice-fx|voice-pitch|voice-human|say-words|sound|cutscene)\.js|src/desktop\.js|scripts/(talk-pack\.|talk-test\.|talk-voices/)|vite\.config\.js'
+        # (the table of which files each part is for is in scripts/check-changed.mjs, so that `npm run check-changed`
+        # gives the same answers before a push; it also answers `ar`: the AR kit, its phone bridge or its test scene)
+        run: node scripts/check-changed.mjs --github "origin/$BASE"
 
       - name: Pick the games
         id: plan
@@ -161,9 +151,7 @@ jobs:
           changed=$(echo "$files" | grep -E '^src/games/[a-z0-9-]+\.js$' | while read -r f; do [ -f "$f" ] && basename "$f" .js; done | tr '\n' ' ')
           # Shared code runs inside every game, so a change there also plays a sample: from each style, the
           # 3 games that use the most engine parts (scripts/pick-games.mjs), plus the changed games.
-          shared=$(echo "$files" | grep -E '^(src/|public/|index\.html|vite\.config\.js|package(-lock)?\.json|\.nvmrc|\.env|scripts/(smoke|fold|sweep|stream-smoke|build-games|pick-games|ar-floor)\.|\.github/workflows/game-pr-check\.yml)' | grep -vE '^src/(games/|licences\.js)' || true)
-          # The AR kit, its phone bridge or its test scene changed: also play the pretend-room scenes (scripts/ar-floor.cjs).
-          if echo "$files" | grep -qE '^(src/kit/(ar3d|ar-floor|ar-room|native-ar)\.js|src/games/ar-lab\.js|scripts/(ar-floor\.cjs|lib/fake-native-ar\.js))$'; then echo "ar=true" >> "$GITHUB_OUTPUT"; fi
+          shared=$(node scripts/check-changed.mjs --shared "origin/$BASE")
           # Sweep (fast-forwarded long play at odd sizes): Console games, and Next Gen and Board games the PR changes
           # (Next Gen draws in software here, so sweeping all of them would take too long).
           sweepable() { grep -qE "era: *'console'" "src/games/$1.js" || { grep -qE "era: *'(nextgen|board)'" "src/games/$1.js" && case " $changed " in *" $1 "*) true;; *) false;; esac; }; }

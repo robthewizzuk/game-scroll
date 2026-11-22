@@ -10,43 +10,43 @@ Guide: [Mounts](../maker-kit.md#mounts).
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`MountsPart`, line 3064), where every option and field is described.
+From `src/gamescroll.d.ts` (`MountsPart`), where every option and field is described.
 
-- `Mount: new (beast: Loose, o?: { world?: Loose; ground?: (x: number, z: number) => number; fly?: boolean; saddle?: false | { colour?: string; dark?: string; blanket?: s…` A creature to ride. o: world (found), ground(x, z) without one, fly, saddle (false, or { colour, dark, blanket }), reins (false), turn, stamina (seconds of gallop), jump (metres), seat (metres back from the middle of… (:3066)
-  - `beast: Loose` The creature. (:3025)
-  - `speeds: Record<MountGait | 'fly', number>` Metres a second each gait runs at (and fly for a flyer). (:3027)
-  - `speed: number` (:3028)
-  - `yaw: number` (:3028)
-  - `gait: MountGait` (:3028)
-  - `want: MountGait` The gait it is urged to (stick forward runs up to it). (:3030)
-  - `air: boolean` (:3031)
-  - `flying: boolean` (:3031)
-  - `flies: boolean` (:3031)
-  - `onGround: boolean` (:3031)
-  - `stamina: number` 0..1: the gallop spends it; tired at 0 (no gallop until it is back over a third). (:3033)
-  - `tired: boolean` (:3033)
-  - `posture: number` How the rider sits: 0 deep in the saddle .. (:3035)
-  - `events: MountEvent[]` (:3036)
-  - `readonly rider: Loose` Who is in the saddle or getting on. (:3038)
-  - `seats: Record<string, Loose>` The saddle seat ({ saddle: { who, point, ... (:3040)
-  - `readonly trips: { person: Loose; kind: string; step: string; done: boolean; then(fn: (t: Loose) => void): Loose }[]` The walks on and off in progress. (:3042)
-  - `on(type: MountEvent['type'], fn: (e: MountEvent) => void): Mount` (:3043)
-  - `place(x?: number, y?: number, z?: number, turn?: number): Mount` (:3044)
-  - `enter(person: Loose, o?: { walk?: number }): Loose` Someone walks to its left side and gets on (person.vehicle is the mount from then). (:3046)
-  - `exit(): Loose` Whoever is on gets off and stands beside it. (:3048)
-  - `putIn(person: Loose): Mount` Puts someone in the saddle at once / takes them off at once. (:3050)
-  - `takeOut(person: Loose): Loose` (:3050)
-  - `ride(dt: number, input?: MountInput): Mount` Each frame: moves it, plays its gait and sits the rider. (:3052)
-  - `urge(): Mount` (:3053)
-  - `rein(): Mount` (:3053)
-  - `takeOff(): void` (:3054)
-  - `strike(side?: 'left' | 'right' | 'front', o?: { power?: number; time?: number }): boolean` A blow from the saddle (its hit comes as a 'strike' event, harder at speed). (:3056)
-  - `shoot(dir?: XYZ | null, o?: { time?: number }): boolean` Looses an arrow from the saddle (a 'shoot' event). (:3058)
-  - `steerTo(x: number, z: number, o?: { stop?: number; gait?: MountGait }): { x: number; y: number }` A stick that takes it towards a point: pass to ride(). (:3060)
-  - `pack(): { x: number; y: number; z: number; r: number; s: number }` (:3061)
-  - `unpack(d: Loose): Mount` (:3061)
-  - `remove(): void` (:3062)
-- `GAITS: readonly MountGait[]` (:3067)
+- `Mount: new (beast: Loose, o?: { world?: Loose; ground?: (x: number, z: number) => number; fly?: boolean; saddle?: false | { colour?: string; dark?: string; blanket?: s…` A creature to ride. o: world (found), ground(x, z) without one, fly, saddle (false, or { colour, dark, blanket }), reins (false), turn, stamina (seconds of gallop), jump (metres), seat (metres back from the middle of…
+  - `beast: Loose` The creature.
+  - `speeds: Record<MountGait | 'fly', number>` Metres a second each gait runs at (and fly for a flyer).
+  - `speed: number`
+  - `yaw: number`
+  - `gait: MountGait`
+  - `want: MountGait` The gait it is urged to (stick forward runs up to it).
+  - `air: boolean`
+  - `flying: boolean`
+  - `flies: boolean`
+  - `onGround: boolean`
+  - `stamina: number` 0..1: the gallop spends it; tired at 0 (no gallop until it is back over a third).
+  - `tired: boolean`
+  - `posture: number` How the rider sits: 0 deep in the saddle ..
+  - `events: MountEvent[]`
+  - `readonly rider: Loose` Who is in the saddle or getting on.
+  - `seats: Record<string, Loose>` The saddle seat ({ saddle: { who, point, ...
+  - `readonly trips: { person: Loose; kind: string; step: string; done: boolean; then(fn: (t: Loose) => void): Loose }[]` The walks on and off in progress.
+  - `on(type: MountEvent['type'], fn: (e: MountEvent) => void): Mount`
+  - `place(x?: number, y?: number, z?: number, turn?: number): Mount`
+  - `enter(person: Loose, o?: { walk?: number }): Loose` Someone walks to its left side and gets on (person.vehicle is the mount from then).
+  - `exit(): Loose` Whoever is on gets off and stands beside it.
+  - `putIn(person: Loose): Mount` Puts someone in the saddle at once / takes them off at once.
+  - `takeOut(person: Loose): Loose`
+  - `ride(dt: number, input?: MountInput): Mount` Each frame: moves it, plays its gait and sits the rider.
+  - `urge(): Mount`
+  - `rein(): Mount`
+  - `takeOff(): void`
+  - `strike(side?: 'left' | 'right' | 'front', o?: { power?: number; time?: number }): boolean` A blow from the saddle (its hit comes as a 'strike' event, harder at speed).
+  - `shoot(dir?: XYZ | null, o?: { time?: number }): boolean` Looses an arrow from the saddle (a 'shoot' event).
+  - `steerTo(x: number, z: number, o?: { stop?: number; gait?: MountGait }): { x: number; y: number }` A stick that takes it towards a point: pass to ride().
+  - `pack(): { x: number; y: number; z: number; r: number; s: number }`
+  - `unpack(d: Loose): Mount`
+  - `remove(): void`
+- `GAITS: readonly MountGait[]`
 
 ## From the maker kit
 

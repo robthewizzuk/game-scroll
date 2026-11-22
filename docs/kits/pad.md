@@ -8,12 +8,12 @@ Game controllers: analog sticks, triggers, buttons, rumble.
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`PadPart`, line 594), where every option and field is described.
+From `src/gamescroll.d.ts` (`PadPart`), where every option and field is described.
 
-- `pad(i?: number): PadState | null` (:594)
-- `pads(): PadState[]` (:594)
-- `rumble(strength?: number, ms?: number, i?: number): void` (:594)
-- `padConnected(): boolean` (:594)
+- `pad(i?: number): PadState | null`
+- `pads(): PadState[]`
+- `rumble(strength?: number, ms?: number, i?: number): void`
+- `padConnected(): boolean`
 
 ## From the maker kit
 

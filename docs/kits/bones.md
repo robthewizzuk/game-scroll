@@ -8,31 +8,31 @@
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`BonesPart`, line 1635), where every option and field is described.
+From `src/gamescroll.d.ts` (`BonesPart`), where every option and field is described.
 
-- `Rig: typeof Rig` (:1635)
-  - `constructor(o?: { x?: number; y?: number; scale?: number; flip?: boolean })` (:1622)
-  - `x: number` (:1623)
-  - `y: number` (:1623)
-  - `scale: number` (:1623)
-  - `flip: boolean` (:1623)
-  - `playing: string | null` (:1623)
-  - `bone(name: string, o?: { parent?: string; at?: number; len?: number; angle?: number; z?: number; wobble?: { stiff?: number; damp?: number }; min?: number; max?: number…` (:1624)
-  - `get(name: string): Bone | undefined` (:1625)
-  - `pose(angles: Record<string, number>, o?: { rest?: boolean }): this` (:1626)
-  - `snapshot(): Record<string, number>` (:1626)
-  - `blend(a: Record<string, number>, b: Record<string, number>, t: number): this` (:1627)
-  - `clip(name: string, c: { len: number; loop?: boolean; keys: Record<string, [number, number][]>; ease?: (t: number) => number; events?: [number, string][] }): this` (:1628)
-  - `play(name: string, o?: { fade?: number; speed?: number; from?: number }): this` (:1629)
-  - `stop(): this` (:1629)
-  - `on(ev: string, fn: (rig: Rig, clip?: string) => void): this` (:1629)
-  - `update(dt: number): this` (:1630)
-  - `solve(dt?: number): this` (:1630)
-  - `world(name: string): Bone['w'] | null` (:1630)
-  - `kick(name: string, amount?: number): this` (:1630)
-  - `reach(upper: string, lower: string, tx: number, ty: number, o?: { bend?: 1 | -1; weight?: number }): boolean` (:1631)
-  - `look(name: string, tx: number, ty: number, weight?: number): this` (:1632)
-  - `draw(c: Ctx, fn: (c: Ctx, bone: Bone, w: Bone['w']) => void): this` (:1633)
+- `Rig: typeof Rig`
+  - `constructor(o?: { x?: number; y?: number; scale?: number; flip?: boolean })`
+  - `x: number`
+  - `y: number`
+  - `scale: number`
+  - `flip: boolean`
+  - `playing: string | null`
+  - `bone(name: string, o?: { parent?: string; at?: number; len?: number; angle?: number; z?: number; wobble?: { stiff?: number; damp?: number }; min?: number; max?: number…`
+  - `get(name: string): Bone | undefined`
+  - `pose(angles: Record<string, number>, o?: { rest?: boolean }): this`
+  - `snapshot(): Record<string, number>`
+  - `blend(a: Record<string, number>, b: Record<string, number>, t: number): this`
+  - `clip(name: string, c: { len: number; loop?: boolean; keys: Record<string, [number, number][]>; ease?: (t: number) => number; events?: [number, string][] }): this`
+  - `play(name: string, o?: { fade?: number; speed?: number; from?: number }): this`
+  - `stop(): this`
+  - `on(ev: string, fn: (rig: Rig, clip?: string) => void): this`
+  - `update(dt: number): this`
+  - `solve(dt?: number): this`
+  - `world(name: string): Bone['w'] | null`
+  - `kick(name: string, amount?: number): this`
+  - `reach(upper: string, lower: string, tx: number, ty: number, o?: { bend?: 1 | -1; weight?: number }): boolean`
+  - `look(name: string, tx: number, ty: number, weight?: number): this`
+  - `draw(c: Ctx, fn: (c: Ctx, bone: Bone, w: Bone['w']) => void): this`
 
 ## From the maker kit
 

@@ -10,35 +10,35 @@ Game objects: add, tag, hit tests between tags, near, nearest, reuse; parent and
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`ThingsPart`, line 970), where every option and field is described.
+From `src/gamescroll.d.ts` (`ThingsPart`), where every option and field is described.
 
-- `Node: typeof Node` (:971)
-  - `constructor(o?: { x?: number; y?: number; angle?: number; scale?: number; r?: number; w?: number; h?: number; [k: string]: Loose })` (:961)
-  - `x: number` (:962)
-  - `y: number` (:962)
-  - `angle: number` (:962)
-  - `scale: number` (:962)
-  - `visible: boolean` (:962)
-  - `r?: number` (:962)
-  - `w?: number` (:962)
-  - `h?: number` (:962)
-  - `readonly wx: number` (:963)
-  - `readonly wy: number` (:963)
-  - `readonly wangle: number` (:963)
-  - `readonly wscale: number` (:963)
-  - `parent: Node | null` (:964)
-  - `children: Node[]` (:964)
-  - `add<T extends Node>(child: T): T` (:965)
-  - `remove<T extends Node>(child: T): T` (:965)
-  - `attach(parent: Node | null): this` (:965)
-  - `update(): this` (:965)
-  - `toWorld(x: number, y: number): XY` (:966)
-  - `toLocal(x: number, y: number): XY` (:966)
-  - `hit(x: number, y: number): boolean` (:966)
-  - `pick(x: number, y: number): Node | null` (:966)
-  - `each(fn: (n: Node) => void): this` (:967)
-  - `draw(c: Ctx, fn: (c: Ctx, n: Node) => void): this` (:967)
-- `Things: new (o?: { plane?: 'xy' | 'xz'; cell?: number }) => { add<T extends object>(obj: T, ...tags: string[]): T & Thing; reuse<T extends object>(tag: string, make?: …` (:972)
+- `Node: typeof Node`
+  - `constructor(o?: { x?: number; y?: number; angle?: number; scale?: number; r?: number; w?: number; h?: number; [k: string]: Loose })`
+  - `x: number`
+  - `y: number`
+  - `angle: number`
+  - `scale: number`
+  - `visible: boolean`
+  - `r?: number`
+  - `w?: number`
+  - `h?: number`
+  - `readonly wx: number`
+  - `readonly wy: number`
+  - `readonly wangle: number`
+  - `readonly wscale: number`
+  - `parent: Node | null`
+  - `children: Node[]`
+  - `add<T extends Node>(child: T): T`
+  - `remove<T extends Node>(child: T): T`
+  - `attach(parent: Node | null): this`
+  - `update(): this`
+  - `toWorld(x: number, y: number): XY`
+  - `toLocal(x: number, y: number): XY`
+  - `hit(x: number, y: number): boolean`
+  - `pick(x: number, y: number): Node | null`
+  - `each(fn: (n: Node) => void): this`
+  - `draw(c: Ctx, fn: (c: Ctx, n: Node) => void): this`
+- `Things: new (o?: { plane?: 'xy' | 'xz'; cell?: number }) => { add<T extends object>(obj: T, ...tags: string[]): T & Thing; reuse<T extends object>(tag: string, make?: …`
 
 ## From the maker kit
 

@@ -13,75 +13,75 @@ milliseconds. `T.puff()` and `T.particles()` make their particles with the table
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`TabletopPart`, line 1195), where every option and field is described.
+From `src/gamescroll.d.ts` (`TabletopPart`), where every option and field is described.
 
-- `Table: new (api: GameApi, o?: TableOptions) => TableT` One board, played in a 3D room or in AR: the table, camera, picking, moves, dice. (:1197)
-  - `board: Loose` Add the board and pieces here, in board units: the board's top is y = 0, the player sits at +z. (:1106)
-  - `anchor: Loose` (:1107)
-  - `room: Loose` (:1107)
-  - `lamp: Loose` (:1107)
-  - `span: number` (:1108)
-  - `real: number` (:1108)
-  - `base: number` (:1108)
-  - `t: number` Seconds of game time on the table's clock. (:1110)
-  - `mode: '3d' | 'ar'` (:1111)
-  - `W: number` (:1111)
-  - `H: number` (:1111)
-  - `readonly v: Loose` The view on screen now: a gs.hd HDView (3D) or a gs.ar ARView (AR). (:1113)
-  - `v3: Loose` The 3D room's view (always there) and AR's (null until AR is first tapped). (:1115)
-  - `va: Loose | null` (:1115)
-  - `readonly hidden: boolean` True while AR's own screens are up: hide your HUD. (:1117)
-  - `readonly busy: boolean` True while a run() turn is still playing out. (:1119)
-  - `readonly tall: boolean` True on a tall screen (a phone held upright), false on a wide one (an unfolded phone). (:1121)
-  - `onTier(fn: (tier: Loose) => void): TableT` (:1122)
-  - `reset(): TableT` From the game's reset(): drops moves still playing and puts the camera home. (:1124)
-  - `stop(): TableT` Stops the camera (before api.over() in AR). (:1126)
-  - `update(dt: number): boolean` First in update(dt). False while the game should wait (AR is finding the floor). (:1128)
-  - `tween(dur: number, fn: ((k: number, raw: number) => void) | null, o?: { ease?: TableEase; delay?: number }): Promise<void>` (:1129)
-  - `wait(s: number): Promise<void>` (:1130)
-  - `until<V>(p: Promise<V> | V): Promise<V>` A promise from elsewhere, dropped if the round is reset meanwhile. (:1132)
-  - `run(fn: () => unknown): void` Plays a turn written as an async function; busy is true while it runs. (:1134)
-  - `think<S = Loose, M = Loose>(search: Loose, state: S, o?: { time?: number; depth?: number; skill?: Skill; mode?: 'minimax' | 'mcts'; rng?: number | string | (() => numb…` A gs.solve.Search opponent's move, thought about a little each frame. (:1136)
-  - `hop(obj: Loose, to: BoardPoint, o?: { h?: number; time?: number; sound?: boolean; spin?: number; ease?: TableEase }): Promise<void>` (:1137)
-  - `slide(obj: Loose, to: BoardPoint, o?: { time?: number; ease?: TableEase; sound?: boolean }): Promise<void>` (:1138)
-  - `drop(obj: Loose, o?: { from?: number; time?: number; sound?: boolean }): Promise<void>` (:1139)
-  - `pop(obj: Loose, o?: { by?: number; time?: number }): Promise<void>` (:1140)
-  - `shake(amount?: number): TableT` (:1141)
-  - `crumble(mesh: Loose, o?: { pieces?: number; push?: number; from?: { x: number; z: number } | null; life?: number }): Promise<void>` Breaks a piece into rubble that tumbles and fades. (:1143)
-  - `puff(p: BoardPoint, o?: { col?: string; n?: number; speed?: number; size?: number; life?: number; up?: number; grav?: number; glow?: boolean }): TableT` A burst of dust (or, with glow, sparks) at a board point. (:1145)
-  - `lookAt(p: BoardPoint, o?: { zoom?: number | null; yaw?: number | null; pitch?: number | null }): TableT` (:1146)
-  - `lookHome(h?: { yaw?: number; pitch?: number; zoom?: number; look?: [number, number, number] } | null): TableT` (:1147)
-  - `frame(w: number, d: number): TableT` The area the camera keeps on screen, in board units. (:1149)
-  - `setMode(mode: '3d' | 'ar'): TableT` (:1150)
-  - `onMode(fn: (mode: '3d' | 'ar') => void): TableT` (:1151)
-  - `draw(c: CanvasRenderingContext2D, W: number, H: number): void` (:1152)
-  - `hud(c: CanvasRenderingContext2D, W: number, H: number, extra?: TableChip[]): void` The kit's chips (AR / 3D, View, Move) and messages, last in draw(); extra: your own chips. (:1154)
-  - `say(text: string, secs?: number): TableT` (:1155)
-  - `strip(c: CanvasRenderingContext2D, W: number, list: { name: string; col?: string; score?: number | string | null; note?: string }[], turn?: number, o?: { y?: number | …` The players along the top; returns the y just below. (:1157)
-  - `status(c: CanvasRenderingContext2D, W: number, y: number, text: string, col?: string): number` (:1158)
-  - `down(x: number, y: number, id?: number): boolean` Pass the game's touches through these. (:1160)
-  - `claim(id?: number): TableT` The game is dragging something itself with this touch: the kit won't turn the view with it. (:1162)
-  - …9 more in `TableT` (:1104)
-- `thinkSlice(cls?: 'top' | 'mid' | 'low', hz?: number): number` The milliseconds a frame Table.think() thinks for when no slice is given: a share of the frame by phone class (top .24, mid .2, low .15), 0.8 to 4. (:1199)
-- `ROOMS: Record<RoomName, RoomLook>` (:1200)
-- `sounds: Record<'clack' | 'tick' | 'clink' | 'rattle' | 'slide' | 'thud' | 'flip' | 'chime' | 'gong', (v?: number) => void>` Table sounds, each with a volume 0..1. (:1202)
-- `slab(o?: { w?: number; d?: number; thick?: number; rim?: number; wood?: string; px?: number; paint?: ((g: Loose, size: number) => void) | null; rough?: number; strengt…` A board: a slab with a top painted in code and a wooden rim, its top at y = 0. (:1204)
-- `decal(w: number, d: number, draw: (c: CanvasRenderingContext2D, w: number, h: number) => void, o?: { px?: number; lift?: number; rough?: number; glow?: number }): Loose` A flat picture lying on the board; mesh.userData.redraw(fn) paints it again. (:1206)
-- `wood(colour?: string, o?: { repeat?: [number, number]; clear?: number }): Loose` Polished wood with a straight grain, made in code (a material). (:1208)
-- `die(size?: number, o?: { body?: string; pips?: string; rough?: number }): Loose` (:1209)
-- `pawn(col?: PieceLook, o?: { r?: number; h?: number; [pbr: string]: Loose }): Loose` (:1210)
-- `disc(col?: PieceLook, o?: { r?: number; h?: number; [pbr: string]: Loose }): Loose` (:1211)
-- `stone(col?: PieceLook, o?: { r?: number; [pbr: string]: Loose }): Loose` (:1212)
-- `ring(col?: string, o?: { r?: number; w?: number; glow?: number }): Loose` (:1213)
-- `dot(col?: string, o?: { r?: number; glow?: number }): Loose` (:1214)
-- `eyes(col?: PieceLook, o?: { y?: number; z?: number; gap?: number; r?: number; glow?: number }): Loose` A pair of glowing eyes to add to a piece. (:1216)
-- `chessman(kind: 'p' | 'r' | 'n' | 'b' | 'q' | 'k', col?: PieceLook, o?: Record<string, Loose>): Loose` (:1217)
-- `fuse(group: Loose): Loose` Joins the meshes in a group that share a material into one mesh each. (:1219)
-- `COLOURS: { readonly players: readonly string[]; readonly light: string; readonly dark: string }` (:1220)
-- `shade(col: string, k: number): string` (:1221)
-- `EASE: Record<'linear' | 'in' | 'out' | 'inOut' | 'back' | 'bounce', (k: number) => number>` (:1222)
-- `Chess: (new (fen?: string | null) => ChessT) & { LEVELS: readonly { name: string; depth: number; time: number }[] }` Chess rules (chess.js) and a computer opponent; make it in make() or reset(). (:1224)
-- `loadChess(): Promise<Loose>` (:1225)
+- `Table: new (api: GameApi, o?: TableOptions) => TableT` One board, played in a 3D room or in AR: the table, camera, picking, moves, dice.
+  - `board: Loose` Add the board and pieces here, in board units: the board's top is y = 0, the player sits at +z.
+  - `anchor: Loose`
+  - `room: Loose`
+  - `lamp: Loose`
+  - `span: number`
+  - `real: number`
+  - `base: number`
+  - `t: number` Seconds of game time on the table's clock.
+  - `mode: '3d' | 'ar'`
+  - `W: number`
+  - `H: number`
+  - `readonly v: Loose` The view on screen now: a gs.hd HDView (3D) or a gs.ar ARView (AR).
+  - `v3: Loose` The 3D room's view (always there) and AR's (null until AR is first tapped).
+  - `va: Loose | null`
+  - `readonly hidden: boolean` True while AR's own screens are up: hide your HUD.
+  - `readonly busy: boolean` True while a run() turn is still playing out.
+  - `readonly tall: boolean` True on a tall screen (a phone held upright), false on a wide one (an unfolded phone).
+  - `onTier(fn: (tier: Loose) => void): TableT`
+  - `reset(): TableT` From the game's reset(): drops moves still playing and puts the camera home.
+  - `stop(): TableT` Stops the camera (before api.over() in AR).
+  - `update(dt: number): boolean` First in update(dt). False while the game should wait (AR is finding the floor).
+  - `tween(dur: number, fn: ((k: number, raw: number) => void) | null, o?: { ease?: TableEase; delay?: number }): Promise<void>`
+  - `wait(s: number): Promise<void>`
+  - `until<V>(p: Promise<V> | V): Promise<V>` A promise from elsewhere, dropped if the round is reset meanwhile.
+  - `run(fn: () => unknown): void` Plays a turn written as an async function; busy is true while it runs.
+  - `think<S = Loose, M = Loose>(search: Loose, state: S, o?: { time?: number; depth?: number; skill?: Skill; mode?: 'minimax' | 'mcts'; rng?: number | string | (() => numb…` A gs.solve.Search opponent's move, thought about a little each frame.
+  - `hop(obj: Loose, to: BoardPoint, o?: { h?: number; time?: number; sound?: boolean; spin?: number; ease?: TableEase }): Promise<void>`
+  - `slide(obj: Loose, to: BoardPoint, o?: { time?: number; ease?: TableEase; sound?: boolean }): Promise<void>`
+  - `drop(obj: Loose, o?: { from?: number; time?: number; sound?: boolean }): Promise<void>`
+  - `pop(obj: Loose, o?: { by?: number; time?: number }): Promise<void>`
+  - `shake(amount?: number): TableT`
+  - `crumble(mesh: Loose, o?: { pieces?: number; push?: number; from?: { x: number; z: number } | null; life?: number }): Promise<void>` Breaks a piece into rubble that tumbles and fades.
+  - `puff(p: BoardPoint, o?: { col?: string; n?: number; speed?: number; size?: number; life?: number; up?: number; grav?: number; glow?: boolean }): TableT` A burst of dust (or, with glow, sparks) at a board point.
+  - `lookAt(p: BoardPoint, o?: { zoom?: number | null; yaw?: number | null; pitch?: number | null }): TableT`
+  - `lookHome(h?: { yaw?: number; pitch?: number; zoom?: number; look?: [number, number, number] } | null): TableT`
+  - `frame(w: number, d: number): TableT` The area the camera keeps on screen, in board units.
+  - `setMode(mode: '3d' | 'ar'): TableT`
+  - `onMode(fn: (mode: '3d' | 'ar') => void): TableT`
+  - `draw(c: CanvasRenderingContext2D, W: number, H: number): void`
+  - `hud(c: CanvasRenderingContext2D, W: number, H: number, extra?: TableChip[]): void` The kit's chips (AR / 3D, View, Move) and messages, last in draw(); extra: your own chips.
+  - `say(text: string, secs?: number): TableT`
+  - `strip(c: CanvasRenderingContext2D, W: number, list: { name: string; col?: string; score?: number | string | null; note?: string }[], turn?: number, o?: { y?: number | …` The players along the top; returns the y just below.
+  - `status(c: CanvasRenderingContext2D, W: number, y: number, text: string, col?: string): number`
+  - `down(x: number, y: number, id?: number): boolean` Pass the game's touches through these.
+  - `claim(id?: number): TableT` The game is dragging something itself with this touch: the kit won't turn the view with it.
+  - …9 more in `TableT`
+- `thinkSlice(cls?: 'top' | 'mid' | 'low', hz?: number): number` The milliseconds a frame Table.think() thinks for when no slice is given: a share of the frame by phone class (top .24, mid .2, low .15), 0.8 to 4.
+- `ROOMS: Record<RoomName, RoomLook>`
+- `sounds: Record<'clack' | 'tick' | 'clink' | 'rattle' | 'slide' | 'thud' | 'flip' | 'chime' | 'gong', (v?: number) => void>` Table sounds, each with a volume 0..1.
+- `slab(o?: { w?: number; d?: number; thick?: number; rim?: number; wood?: string; px?: number; paint?: ((g: Loose, size: number) => void) | null; rough?: number; strengt…` A board: a slab with a top painted in code and a wooden rim, its top at y = 0.
+- `decal(w: number, d: number, draw: (c: CanvasRenderingContext2D, w: number, h: number) => void, o?: { px?: number; lift?: number; rough?: number; glow?: number }): Loose` A flat picture lying on the board; mesh.userData.redraw(fn) paints it again.
+- `wood(colour?: string, o?: { repeat?: [number, number]; clear?: number }): Loose` Polished wood with a straight grain, made in code (a material).
+- `die(size?: number, o?: { body?: string; pips?: string; rough?: number }): Loose`
+- `pawn(col?: PieceLook, o?: { r?: number; h?: number; [pbr: string]: Loose }): Loose`
+- `disc(col?: PieceLook, o?: { r?: number; h?: number; [pbr: string]: Loose }): Loose`
+- `stone(col?: PieceLook, o?: { r?: number; [pbr: string]: Loose }): Loose`
+- `ring(col?: string, o?: { r?: number; w?: number; glow?: number }): Loose`
+- `dot(col?: string, o?: { r?: number; glow?: number }): Loose`
+- `eyes(col?: PieceLook, o?: { y?: number; z?: number; gap?: number; r?: number; glow?: number }): Loose` A pair of glowing eyes to add to a piece.
+- `chessman(kind: 'p' | 'r' | 'n' | 'b' | 'q' | 'k', col?: PieceLook, o?: Record<string, Loose>): Loose`
+- `fuse(group: Loose): Loose` Joins the meshes in a group that share a material into one mesh each.
+- `COLOURS: { readonly players: readonly string[]; readonly light: string; readonly dark: string }`
+- `shade(col: string, k: number): string`
+- `EASE: Record<'linear' | 'in' | 'out' | 'inOut' | 'back' | 'bounce', (k: number) => number>`
+- `Chess: (new (fen?: string | null) => ChessT) & { LEVELS: readonly { name: string; depth: number; time: number }[] }` Chess rules (chess.js) and a computer opponent; make it in make() or reset().
+- `loadChess(): Promise<Loose>`
 
 ## From the maker kit
 

@@ -8,23 +8,23 @@ Platformer and top-down movement with coyote time, jump buffer, wall jumps and t
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`MoversPart`, line 1524), where every option and field is described.
+From `src/gamescroll.d.ts` (`MoversPart`), where every option and field is described.
 
-- `Platformer: new (o?: { x?: number; y?: number; w?: number; h?: number; jump?: number; jumpTime?: number; run?: number; accel?: number; airAccel?: number; stop?: number…` (:1525)
-  - `x: number` (:1523)
-  - `y: number` (:1523)
-  - `w: number` (:1523)
-  - `h: number` (:1523)
-  - `vx: number` (:1523)
-  - `vy: number` (:1523)
-  - `onGround: boolean` (:1523)
-  - `facing: number` (:1523)
-  - `hit: Partial<TileHit>` (:1523)
-  - `readonly left: number` (:1523)
-  - `readonly right: number` (:1523)
-  - `readonly top: number` (:1523)
-  - `readonly bottom: number` (:1523)
-- `TopDown: new (o?: { x?: number; y?: number; w?: number; h?: number; speed?: number; accel?: number; stop?: number }) => MoverBase & { speed: number; state: 'idle' | 'w…` (:1532)
+- `Platformer: new (o?: { x?: number; y?: number; w?: number; h?: number; jump?: number; jumpTime?: number; run?: number; accel?: number; airAccel?: number; stop?: number…`
+  - `x: number`
+  - `y: number`
+  - `w: number`
+  - `h: number`
+  - `vx: number`
+  - `vy: number`
+  - `onGround: boolean`
+  - `facing: number`
+  - `hit: Partial<TileHit>`
+  - `readonly left: number`
+  - `readonly right: number`
+  - `readonly top: number`
+  - `readonly bottom: number`
+- `TopDown: new (o?: { x?: number; y?: number; w?: number; h?: number; speed?: number; accel?: number; stop?: number }) => MoverBase & { speed: number; state: 'idle' | 'w…`
 
 ## From the maker kit
 

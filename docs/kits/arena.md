@@ -8,29 +8,29 @@ Car football: an arena, a ball car, chasing the ball.
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`ArenaPart`, line 3878), where every option and field is described.
+From `src/gamescroll.d.ts` (`ArenaPart`), where every option and field is described.
 
-- `Arena: new (world: Loose, o?: { w?: number; l?: number; h?: number; curve?: number; segments?: number; goal?: { w?: number; h?: number; d?: number }; ball?: Loose; bal…` (:3879)
-- `BallCar: new (world: Loose, mesh: Loose, o?: { team?: number; at?: P3; wheels?: Loose[]; power?: number; steer?: number; top?: number; boostTop?: number; maxBoost?: nu…` (:3884)
-  - `team: number` (:3874)
-  - `boost: number` (:3874)
-  - `maxBoost: number` (:3874)
-  - `readonly pos: P3` (:3874)
-  - `readonly vel: P3` (:3874)
-  - `readonly rot: Loose` (:3874)
-  - `readonly speed: number` (:3874)
-  - `readonly grounded: boolean` (:3874)
-  - `readonly boosting: boolean` (:3874)
-  - `readonly forward: P3` (:3875)
-  - `readonly up: P3` (:3875)
-  - `readonly right: P3` (:3875)
-  - `readonly upsideDown: boolean` (:3875)
-  - `control(i: { throttle?: number; steer?: number; brake?: boolean; boost?: boolean; jump?: boolean; pitch?: number; yaw?: number; roll?: number }): BallCar` (:3876)
-  - `update(dt: number): BallCar` (:3876)
-  - `spawn(s: P3 & { facing?: number }): BallCar` (:3876)
-  - `rightUp(): BallCar` (:3876)
-  - `remove(): void` (:3876)
-- `chaseBall(car: BallCar, arena: Loose, o?: { skill?: Skill }): { throttle: number; steer: number; boost: boolean; jump: boolean }` (:3885)
+- `Arena: new (world: Loose, o?: { w?: number; l?: number; h?: number; curve?: number; segments?: number; goal?: { w?: number; h?: number; d?: number }; ball?: Loose; bal…`
+- `BallCar: new (world: Loose, mesh: Loose, o?: { team?: number; at?: P3; wheels?: Loose[]; power?: number; steer?: number; top?: number; boostTop?: number; maxBoost?: nu…`
+  - `team: number`
+  - `boost: number`
+  - `maxBoost: number`
+  - `readonly pos: P3`
+  - `readonly vel: P3`
+  - `readonly rot: Loose`
+  - `readonly speed: number`
+  - `readonly grounded: boolean`
+  - `readonly boosting: boolean`
+  - `readonly forward: P3`
+  - `readonly up: P3`
+  - `readonly right: P3`
+  - `readonly upsideDown: boolean`
+  - `control(i: { throttle?: number; steer?: number; brake?: boolean; boost?: boolean; jump?: boolean; pitch?: number; yaw?: number; roll?: number }): BallCar`
+  - `update(dt: number): BallCar`
+  - `spawn(s: P3 & { facing?: number }): BallCar`
+  - `rightUp(): BallCar`
+  - `remove(): void`
+- `chaseBall(car: BallCar, arena: Loose, o?: { skill?: Skill }): { throttle: number; steer: number; boost: boolean; jump: boolean }`
 
 ## From the maker kit
 

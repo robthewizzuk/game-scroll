@@ -8,99 +8,99 @@ Tiny Brains: on-device learning opponents and helpers, with guard rails, correct
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`BrainsPart`, line 2453), where every option and field is described.
+From `src/gamescroll.d.ts` (`BrainsPart`), where every option and field is described.
 
-- `Net: typeof TinyNet` (:2454)
-  - `constructor(sizes: number[], seed?: number)` (:2185)
-  - `readonly sizes: number[]` (:2186)
-  - `readonly shape: string` (:2186)
-  - `readonly length: number` (:2186)
-  - `w: Float32Array` (:2186)
-  - `run(x: ArrayLike<number>): Float32Array` Probabilities for inputs x (reused array). (:2188)
-  - `learn(x: ArrayLike<number>, toward: number, amount: number, ran?: boolean): this` Makes `toward` more likely for x by `amount` (negative: less likely). (:2190)
-  - `copy(): TinyNet` (:2191)
-  - `pack(): string` (:2192)
-  - `static unpack(s: string): TinyNet | null` (:2193)
-- `Brain: typeof Brain` (:2455)
-  - `constructor(api: GameApi | null, opts: BrainOptions)` (:2240)
-  - `net: TinyNet` (:2241)
-  - `skill: number` (:2241)
-  - `trust: number` (:2241)
-  - `winRate: number` (:2241)
-  - `steps: number` (:2241)
-  - `readonly action: number | string` The last action (its name when actions is a list). (:2243)
-  - `act(see: number[], dt?: number): number` Picks an action for what it sees (numbers about -1..1), every frame. (:2245)
-  - `feel(x?: number): void` A moment that made the round exciting (about -1..1). (:2247)
-  - `result(playerWon: boolean): void` End of a duel or round: did the player win? (:2249)
-  - `winChance(skill?: number): number` The player's learned chance of winning a round at a skill level (default: the current one). (:2251)
-  - `reset(): this` Forgets what it learned. (:2253)
-  - `style: string | Record<string, number> | undefined` The personality it's playing; set a name or a mix ({ bold: .7, sneaky: .3 }). (:2255)
-  - `readonly telling: { action: number | string; left: number; t: number } | null` During a wind-up (tells): what it's about to do. (:2257)
-  - `unsure: number` How torn its last decision was, 0..1. (:2259)
-  - `fun: number` How fun rounds have looked lately (-1..1), and its learned lean (-0.3..0.3). (:2261)
-  - `lean: number` (:2261)
-  - `rounds: number` (:2261)
-  - `watch(see: number[], action: number | string, amount?: number): this` Learns from a move someone showed it (teach by playing). (:2263)
-  - `correct(see: ArrayLike<number>, action: number | string): this` "In this spot the right move was this": correct(see, action), or correct(action) for the spot it last decided on. (:2270)
-  - `correct(action: number | string): this` (:2271)
-  - `avoid(see: ArrayLike<number>, action: number | string): this` "In this spot, not that": avoid(see, action), avoid(action) for the spot it last decided on, or avoid() for whatever it just did there. (:2277)
-  - `avoid(action?: number | string): this` (:2278)
-  - `readonly recalled: { action: number | string; not: boolean; like: number } | null` After act(): the correction that shaped the move it just chose ({ action, not: it leaned away, like: 0..1 how alike the spot was }), or null. (:2280)
-  - `readonly remembered: { action: number | string; better: number } | null` After act(), with the memory option: the move its memory chose over the one it would have made ({ action, better: how much more exciting it expects, in typical feel()s }), or null. (:2282)
-  - `uncorrect(action?: number | string): this` Forgets the corrections given while running (all, or one action's); the maker's own stay. (:2284)
-  - `readonly corrections: ([number[], number | string] | [number[], number | string, false])[]` Every correction it holds, as [see, action] ("not this": [see, action, false]); copy them into the corrections option to keep them in the game. (:2286)
-  - `readonly heed: number` How far it trusts its corrections, 0..2: full while they agree, less when examples close together name different moves. (:2288)
-  - `pack(): string` The brain as text (for start). (:2290)
-- `Wave: new (brain: Brain, o?: { change?: number }) => { mind(o?: { style?: string }): BrainMind; /** How much the live minds disagree on these inputs, 0..1. */ unsure(s…` Every enemy in a wave is an experiment: wave.mind() per enemy (each with its own reaction time and action), mind.done() when it leaves. (:2457)
-- `Predict: typeof Predict` Learns the player's habits and guesses their next move (board, card, rhythm, turn games). (:2459)
-  - `constructor(api: GameApi | null, opts: { moves: number | string[]; name?: string; learn?: number })` (:2436)
-  - `see(move: number | string): this` The player made a move. (:2438)
-  - `guess(): number | string | null` The most likely next move, or null before any moves. (:2440)
-  - `chances(): Float64Array` A chance for each move (adds up to 1). (:2442)
-  - `readonly sure: number` How sure the guess is, 0..1. (:2444)
-  - `right: number` How often its guesses came true lately, 0..1. (:2446)
-  - `seen: number` Moves seen. (:2448)
-  - `forget(): this` Forgets every habit. (:2450)
-- `Player: typeof Player` (:2460)
-  - `constructor(api: GameApi | null)` (:2294)
-  - `readonly skill: number` (:2295)
-  - `readonly reaction: number` (:2295)
-  - `readonly aim: number` (:2295)
-  - `get(kind: string, fallback?: number): number` (:2296)
-  - `count(kind: string): number` (:2296)
-  - `note(kind: string, value: number): this` (:2296)
-  - `clear(): this` (:2296)
-- `Dial: typeof Dial` (:2461)
-  - `constructor(api: GameApi | null, opts?: DialOptions)` (:2306)
-  - `constructor(opts?: DialOptions)` (:2307)
-  - `name: string` (:2308)
-  - `skill: number` The dial, 0..1 (within range). (:2310)
-  - `winRate: number` The player's win rate, smoothed, and the rate it steers to. (:2312)
-  - `readonly target: number` (:2312)
-  - `rounds: number` Results seen. (:2314)
-  - `valueOf(): number` (:2315)
-  - `level(n?: number): number` The dial as a level 1..n (default 5). (:2317)
-  - `result(playerWon: boolean | 'draw' | number): this` The end of a game or round: did the player win? (:2319)
-  - `winChance(skill?: number): number` The player's learned chance of winning at a skill (default: the current one). (:2321)
-  - `forget(): this` Forgets what it learned about this player. (:2323)
-- `Coach: typeof Coach` (:2462)
-  - `constructor(api: GameApi | null, opts?: CoachOptions)` (:2346)
-  - `constructor(opts?: CoachOptions)` (:2347)
-  - `name: string` (:2348)
-  - `shape(inputs: number, actions: string[] | number): this` What it looks at and what it can say. (:2350)
-  - `pick<T extends number | string>(see: ArrayLike<number>, usual: T | T[]): T` The move to make on inputs `see`: `usual` (the rules' choice; or a list, best first, of the moves that can be made here), unless corrections in spots like this one say otherwise. (:2352)
-  - `correct(action: number | string): this` "In this spot the right move was this": for the spot it last picked on, or one of your own. (:2354)
-  - `correct(see: ArrayLike<number>, action: number | string): this` (:2354)
-  - `avoid(action?: number | string): this` "In this spot, not that": avoid() is about what it last picked (so name the move when teaching the same thing twice). (:2356)
-  - `avoid(see: ArrayLike<number>, action: number | string): this` (:2356)
-  - `readonly recalled: { action: number | string; not: boolean; like: number } | null` After pick(): the correction that shaped it, or null. (:2358)
-  - `uncorrect(action?: number | string): this` Forgets the corrections given while running (all, or one action's); the maker's own stay. (:2360)
-  - `readonly corrections: ([number[], number | string] | [number[], number | string, false])[]` Every correction it holds, as [see, action] ("not this": [see, action, false]). (:2362)
-  - `readonly heed: number` How far it trusts its corrections, 0..2. (:2364)
-  - `lean(see: ArrayLike<number>): Float32Array | null` What its examples say about a spot, per action: above 0 towards it, below 0 away (null: nothing like it). (:2366)
-- `Examples: typeof Examples` (:2463)
-  - `constructor(api: GameApi | null, opts?: ExamplesOptions)` (:2384)
-- …more: `BrainsPart` at src/gamescroll.d.ts:2453
+- `Net: typeof TinyNet`
+  - `constructor(sizes: number[], seed?: number)`
+  - `readonly sizes: number[]`
+  - `readonly shape: string`
+  - `readonly length: number`
+  - `w: Float32Array`
+  - `run(x: ArrayLike<number>): Float32Array` Probabilities for inputs x (reused array).
+  - `learn(x: ArrayLike<number>, toward: number, amount: number, ran?: boolean): this` Makes `toward` more likely for x by `amount` (negative: less likely).
+  - `copy(): TinyNet`
+  - `pack(): string`
+  - `static unpack(s: string): TinyNet | null`
+- `Brain: typeof Brain`
+  - `constructor(api: GameApi | null, opts: BrainOptions)`
+  - `net: TinyNet`
+  - `skill: number`
+  - `trust: number`
+  - `winRate: number`
+  - `steps: number`
+  - `readonly action: number | string` The last action (its name when actions is a list).
+  - `act(see: number[], dt?: number): number` Picks an action for what it sees (numbers about -1..1), every frame.
+  - `feel(x?: number): void` A moment that made the round exciting (about -1..1).
+  - `result(playerWon: boolean): void` End of a duel or round: did the player win?
+  - `winChance(skill?: number): number` The player's learned chance of winning a round at a skill level (default: the current one).
+  - `reset(): this` Forgets what it learned.
+  - `style: string | Record<string, number> | undefined` The personality it's playing; set a name or a mix ({ bold: .7, sneaky: .3 }).
+  - `readonly telling: { action: number | string; left: number; t: number } | null` During a wind-up (tells): what it's about to do.
+  - `unsure: number` How torn its last decision was, 0..1.
+  - `fun: number` How fun rounds have looked lately (-1..1), and its learned lean (-0.3..0.3).
+  - `lean: number`
+  - `rounds: number`
+  - `watch(see: number[], action: number | string, amount?: number): this` Learns from a move someone showed it (teach by playing).
+  - `correct(see: ArrayLike<number>, action: number | string): this` "In this spot the right move was this": correct(see, action), or correct(action) for the spot it last decided on.
+  - `correct(action: number | string): this`
+  - `avoid(see: ArrayLike<number>, action: number | string): this` "In this spot, not that": avoid(see, action), avoid(action) for the spot it last decided on, or avoid() for whatever it just did there.
+  - `avoid(action?: number | string): this`
+  - `readonly recalled: { action: number | string; not: boolean; like: number } | null` After act(): the correction that shaped the move it just chose ({ action, not: it leaned away, like: 0..1 how alike the spot was }), or null.
+  - `readonly remembered: { action: number | string; better: number } | null` After act(), with the memory option: the move its memory chose over the one it would have made ({ action, better: how much more exciting it expects, in typical feel()s }), or null.
+  - `uncorrect(action?: number | string): this` Forgets the corrections given while running (all, or one action's); the maker's own stay.
+  - `readonly corrections: ([number[], number | string] | [number[], number | string, false])[]` Every correction it holds, as [see, action] ("not this": [see, action, false]); copy them into the corrections option to keep them in the game.
+  - `readonly heed: number` How far it trusts its corrections, 0..2: full while they agree, less when examples close together name different moves.
+  - `pack(): string` The brain as text (for start).
+- `Wave: new (brain: Brain, o?: { change?: number }) => { mind(o?: { style?: string }): BrainMind; /** How much the live minds disagree on these inputs, 0..1. */ unsure(s…` Every enemy in a wave is an experiment: wave.mind() per enemy (each with its own reaction time and action), mind.done() when it leaves.
+- `Predict: typeof Predict` Learns the player's habits and guesses their next move (board, card, rhythm, turn games).
+  - `constructor(api: GameApi | null, opts: { moves: number | string[]; name?: string; learn?: number })`
+  - `see(move: number | string): this` The player made a move.
+  - `guess(): number | string | null` The most likely next move, or null before any moves.
+  - `chances(): Float64Array` A chance for each move (adds up to 1).
+  - `readonly sure: number` How sure the guess is, 0..1.
+  - `right: number` How often its guesses came true lately, 0..1.
+  - `seen: number` Moves seen.
+  - `forget(): this` Forgets every habit.
+- `Player: typeof Player`
+  - `constructor(api: GameApi | null)`
+  - `readonly skill: number`
+  - `readonly reaction: number`
+  - `readonly aim: number`
+  - `get(kind: string, fallback?: number): number`
+  - `count(kind: string): number`
+  - `note(kind: string, value: number): this`
+  - `clear(): this`
+- `Dial: typeof Dial`
+  - `constructor(api: GameApi | null, opts?: DialOptions)`
+  - `constructor(opts?: DialOptions)`
+  - `name: string`
+  - `skill: number` The dial, 0..1 (within range).
+  - `winRate: number` The player's win rate, smoothed, and the rate it steers to.
+  - `readonly target: number`
+  - `rounds: number` Results seen.
+  - `valueOf(): number`
+  - `level(n?: number): number` The dial as a level 1..n (default 5).
+  - `result(playerWon: boolean | 'draw' | number): this` The end of a game or round: did the player win?
+  - `winChance(skill?: number): number` The player's learned chance of winning at a skill (default: the current one).
+  - `forget(): this` Forgets what it learned about this player.
+- `Coach: typeof Coach`
+  - `constructor(api: GameApi | null, opts?: CoachOptions)`
+  - `constructor(opts?: CoachOptions)`
+  - `name: string`
+  - `shape(inputs: number, actions: string[] | number): this` What it looks at and what it can say.
+  - `pick<T extends number | string>(see: ArrayLike<number>, usual: T | T[]): T` The move to make on inputs `see`: `usual` (the rules' choice; or a list, best first, of the moves that can be made here), unless corrections in spots like this one say otherwise.
+  - `correct(action: number | string): this` "In this spot the right move was this": for the spot it last picked on, or one of your own.
+  - `correct(see: ArrayLike<number>, action: number | string): this`
+  - `avoid(action?: number | string): this` "In this spot, not that": avoid() is about what it last picked (so name the move when teaching the same thing twice).
+  - `avoid(see: ArrayLike<number>, action: number | string): this`
+  - `readonly recalled: { action: number | string; not: boolean; like: number } | null` After pick(): the correction that shaped it, or null.
+  - `uncorrect(action?: number | string): this` Forgets the corrections given while running (all, or one action's); the maker's own stay.
+  - `readonly corrections: ([number[], number | string] | [number[], number | string, false])[]` Every correction it holds, as [see, action] ("not this": [see, action, false]).
+  - `readonly heed: number` How far it trusts its corrections, 0..2.
+  - `lean(see: ArrayLike<number>): Float32Array | null` What its examples say about a spot, per action: above 0 towards it, below 0 away (null: nothing like it).
+- `Examples: typeof Examples`
+  - `constructor(api: GameApi | null, opts?: ExamplesOptions)`
+- …more: `BrainsPart` in src/gamescroll.d.ts
 
 ## From the maker kit
 

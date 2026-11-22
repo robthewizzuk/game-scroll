@@ -8,40 +8,40 @@ Falling sand: liquids, fire, lava, ground that blasts into holes.
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`SandPart`, line 3278), where every option and field is described.
+From `src/gamescroll.d.ts` (`SandPart`), where every option and field is described.
 
-- `M: SandMaterials` (:3278)
-  - `readonly EMPTY: 0` (:3270)
-  - `readonly WALL: 1` (:3270)
-  - `readonly DIRT: 2` (:3270)
-  - `readonly WOOD: 3` (:3270)
-  - `readonly SAND: 4` (:3270)
-  - `readonly WATER: 5` (:3270)
-  - `readonly OIL: 6` (:3270)
-  - `readonly FIRE: 7` (:3270)
-  - `readonly SMOKE: 8` (:3270)
-  - `readonly ACID: 9` (:3270)
-  - `readonly STEAM: 10` (:3270)
-  - `readonly LAVA: 11` (:3270)
-  - `readonly STONE: 12` (:3270)
-- `Sand: new (w?: number, h?: number, o?: { seed?: number }) => Sand` (:3278)
-  - `w: number` (:3272)
-  - `h: number` (:3272)
-  - `rate: number` (:3272)
-  - `bg: [number, number, number, number]` (:3272)
-  - `t: Uint8Array` (:3272)
-  - `get(x: number, y: number): number` (:3273)
-  - `set(x: number, y: number, m: number): void` (:3273)
-  - `solid(x: number, y: number): boolean` (:3273)
-  - `inside(x: number, y: number): boolean` (:3273)
-  - `fill(fn: (x: number, y: number) => number): Sand` (:3274)
-  - `paint(x: number, y: number, r: number, m: number, o?: { over?: boolean; chance?: number }): Sand` (:3274)
-  - `blast(x: number, y: number, r: number, o?: { fire?: boolean }): number` (:3275)
-  - `count(m: number, x?: number, y?: number, w?: number, h?: number): number` (:3275)
-  - `update(dt: number): Sand` (:3276)
-  - `step(): void` (:3276)
-  - `colour(m: number, rgbv: [number, number, number, number]): Sand` (:3276)
-  - `picture(bg?: [number, number, number, number]): HTMLCanvasElement | OffscreenCanvas` (:3276)
+- `M: SandMaterials`
+  - `readonly EMPTY: 0`
+  - `readonly WALL: 1`
+  - `readonly DIRT: 2`
+  - `readonly WOOD: 3`
+  - `readonly SAND: 4`
+  - `readonly WATER: 5`
+  - `readonly OIL: 6`
+  - `readonly FIRE: 7`
+  - `readonly SMOKE: 8`
+  - `readonly ACID: 9`
+  - `readonly STEAM: 10`
+  - `readonly LAVA: 11`
+  - `readonly STONE: 12`
+- `Sand: new (w?: number, h?: number, o?: { seed?: number }) => Sand`
+  - `w: number`
+  - `h: number`
+  - `rate: number`
+  - `bg: [number, number, number, number]`
+  - `t: Uint8Array`
+  - `get(x: number, y: number): number`
+  - `set(x: number, y: number, m: number): void`
+  - `solid(x: number, y: number): boolean`
+  - `inside(x: number, y: number): boolean`
+  - `fill(fn: (x: number, y: number) => number): Sand`
+  - `paint(x: number, y: number, r: number, m: number, o?: { over?: boolean; chance?: number }): Sand`
+  - `blast(x: number, y: number, r: number, o?: { fire?: boolean }): number`
+  - `count(m: number, x?: number, y?: number, w?: number, h?: number): number`
+  - `update(dt: number): Sand`
+  - `step(): void`
+  - `colour(m: number, rgbv: [number, number, number, number]): Sand`
+  - `picture(bg?: [number, number, number, number]): HTMLCanvasElement | OffscreenCanvas`
 
 ## From the maker kit
 

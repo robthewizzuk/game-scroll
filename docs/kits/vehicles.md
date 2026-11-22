@@ -8,43 +8,43 @@ Arcade cars and karts that drift and boost, laps, a ready-made rival driver.
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`VehiclesPart`, line 3430), where every option and field is described.
+From `src/gamescroll.d.ts` (`VehiclesPart`), where every option and field is described.
 
-- `Car: new (o?: WheelsOpts & { x?: number; y?: number; angle?: number; /** A 2D Physics to drive in, solid. Left out: the one the game made before the car; false: none. …` world: a gs.physics Physics with no gravity (top-down) to drive in, solid; size: [length, width]; mass (kg: how hard it shoves). (:3432)
-  - `x: number` (:3395)
-  - `y: number` (:3395)
-  - `angle: number` (:3395)
-  - `vx: number` (:3395)
-  - `vy: number` (:3395)
-  - `crash: { thing: Loose; nx: number; ny: number; speed: number } | null` In a physics world: what it ran into this frame (a wall, a car; not the cones it shoves), else null. (:3397)
-  - `thing?: Loose` (:3397)
-  - `update(dt: number, input?: DriveInput): Car` (:3398)
-  - `bump(nx?: number, ny?: number, o?: { keep?: number }): Car` (:3398)
-  - `point(forward: number, right?: number): XY` (:3398)
-- `Kart: new (o?: WheelsOpts & { x?: number; y?: number; z?: number; heading?: number; gravity?: number; hop?: number; /** A World3D to drive in, solid. Left out: the one…` world: a gs.physics3d World3D to drive in, solid; size: [width, height, length] (metres); clear: the gap under it (kerbs and ramp lips lower pass under); fall: the y it counts as fallen out. (:3434)
-  - `x: number` (:3401)
-  - `y: number` (:3401)
-  - `z: number` (:3401)
-  - `heading: number` (:3401)
-  - `vx: number` (:3401)
-  - `vy: number` (:3401)
-  - `vz: number` (:3401)
-  - `onGround: boolean` (:3401)
-  - `lean: number` (:3401)
-  - `pitch: number` (:3401)
-  - `airTime: number` (:3401)
-  - `landed: boolean` (:3401)
-  - `fell: boolean` (:3401)
-  - `impact?: number` (:3401)
-  - `crash: { thing: Loose; normal: P3; point: P3; speed: number } | null` In a World3D: what it ran into this frame ({ thing, normal, point, speed }) or null; rider: its body there (a World3D rider). (:3403)
-  - `rider?: Loose` (:3403)
-  - `hop(): Kart` (:3404)
-  - `update(dt: number, input?: DriveInput, ground?: ((x: number, z: number) => number | null) | null): Kart` (:3404)
-  - `bump(nx?: number, nz?: number, o?: { keep?: number }): Kart` (:3404)
-  - `place(obj: Loose): Kart` (:3404)
-  - `moveTo(x: number, y: number, z: number, heading?: number): Kart` Puts it straight at x, y, z (its underside), turned to heading, with nothing in between. (:3406)
-- `Driver: { new (api: GameApi | null, o?: { name?: string; skill?: Skill; learn?: boolean; save?: boolean; rng?: () => number }): Driver; new (o?: { name?: string; skill…` A ready-made rival driver. (:3440)
-- `Laps: new (points: Pt[], o?: { radius?: number; laps?: number }) => { points: Pt[]; laps: number; racers: Loose[]; join<T>(r: T): T; update<T>(r: T): T; places<T = Loo…` (:3441)
+- `Car: new (o?: WheelsOpts & { x?: number; y?: number; angle?: number; /** A 2D Physics to drive in, solid. Left out: the one the game made before the car; false: none. …` world: a gs.physics Physics with no gravity (top-down) to drive in, solid; size: [length, width]; mass (kg: how hard it shoves).
+  - `x: number`
+  - `y: number`
+  - `angle: number`
+  - `vx: number`
+  - `vy: number`
+  - `crash: { thing: Loose; nx: number; ny: number; speed: number } | null` In a physics world: what it ran into this frame (a wall, a car; not the cones it shoves), else null.
+  - `thing?: Loose`
+  - `update(dt: number, input?: DriveInput): Car`
+  - `bump(nx?: number, ny?: number, o?: { keep?: number }): Car`
+  - `point(forward: number, right?: number): XY`
+- `Kart: new (o?: WheelsOpts & { x?: number; y?: number; z?: number; heading?: number; gravity?: number; hop?: number; /** A World3D to drive in, solid. Left out: the one…` world: a gs.physics3d World3D to drive in, solid; size: [width, height, length] (metres); clear: the gap under it (kerbs and ramp lips lower pass under); fall: the y it counts as fallen out.
+  - `x: number`
+  - `y: number`
+  - `z: number`
+  - `heading: number`
+  - `vx: number`
+  - `vy: number`
+  - `vz: number`
+  - `onGround: boolean`
+  - `lean: number`
+  - `pitch: number`
+  - `airTime: number`
+  - `landed: boolean`
+  - `fell: boolean`
+  - `impact?: number`
+  - `crash: { thing: Loose; normal: P3; point: P3; speed: number } | null` In a World3D: what it ran into this frame ({ thing, normal, point, speed }) or null; rider: its body there (a World3D rider).
+  - `rider?: Loose`
+  - `hop(): Kart`
+  - `update(dt: number, input?: DriveInput, ground?: ((x: number, z: number) => number | null) | null): Kart`
+  - `bump(nx?: number, nz?: number, o?: { keep?: number }): Kart`
+  - `place(obj: Loose): Kart`
+  - `moveTo(x: number, y: number, z: number, heading?: number): Kart` Puts it straight at x, y, z (its underside), turned to heading, with nothing in between.
+- `Driver: { new (api: GameApi | null, o?: { name?: string; skill?: Skill; learn?: boolean; save?: boolean; rng?: () => number }): Driver; new (o?: { name?: string; skill…` A ready-made rival driver.
+- `Laps: new (points: Pt[], o?: { radius?: number; laps?: number }) => { points: Pt[]; laps: number; racers: Loose[]; join<T>(r: T): T; update<T>(r: T): T; places<T = Loo…`
 
 ## From the maker kit
 
@@ -158,21 +158,21 @@ const { Car } = gs.vehicles;
       if (other) { hitT = 1; city.cars.bump(other); car.bump(); time -= 3; say('Crash! -3s', '#ff7060'); sounds.boom(); haptic('heavy'); fx.shake(6); 
 ```
 
-`src/games/solis-bay.js` (Solis Bay, Next Gen · Action, 872 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4739 lines):
 
 ```js
-const { Metro, Gps, Wanted } = gs.city;
+const { Metro, Gps, Wanted, Interiors, City } = gs.city;
 const { Car } = gs.vehicles;
 // …
-    inCar = true;
+    const makoBonus = activeLead.name === 'Mako';
     carCtrl = new Car({
 // …
-        carCtrl.grip = K.carGrip;
-        carCtrl.update(sdt, { throttle, steer: sx, brake: actAlt });
+        carCtrl.grip = K.carGrip * activeCarProfile.gripMult * (makoBonus ? 1.12 : 1);
+        carCtrl.update(sdt, carInput);
 // …
           }
-          carCtrl.bump(nx / len, nz / len, { keep: 0.45 });
+          carCtrl.bump(nx / len, nz / len, BUMP_OPTS);
 // …
-            metro.cars.bump(hitCar);
+            if (Math.abs(carCtrl.speed) > 8) activeCarMesh.harm?.(clamp((Math.abs(carCtrl.speed) - 7) * 0.012, 0.04, 0.16));
             carCtrl.bump();
 ```

@@ -8,31 +8,31 @@ Haptics, tilt, shake, compass, mic, camera and the phone's other sensors, each w
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`DevicePart`, line 433), where every option and field is described.
+From `src/gamescroll.d.ts` (`DevicePart`), where every option and field is described.
 
-- `steps(): { count: number; new: number; perMinute: number } | null` Steps walked since the round started (null until the step counter runs and the player allowed it). (:435)
-- `pressure(): { hPa: number; height: number } | null` Air pressure and height change (metres) since the round started. (:437)
-- `light(): { lux: number; dark: boolean } | null` The room's light (Android; some browsers). (:439)
-- `near(): boolean | null` Something right over the top of the phone (Android). (:441)
-- `hasSensor(kind: 'steps' | 'pressure' | 'light' | 'near'): boolean | null` Does this phone have it? (:443)
-- `haptic(kind?: HapticKind): void` (:444)
-- `buzz(pattern: (number | boolean)[], short?: number, long?: number, gap?: number): void` Morse-like buzz pattern: 0 short, 1 long. (:446)
-- `canBuzz(): boolean` (:447)
-- `hapticPattern(events: HapticEvent[] | keyof typeof HAPTIC_NAMES | string, o?: { len?: number; strength?: number }): number` Rich haptics: taps (no len) and buzzes (len s) with strength and sharpness 0..1, `to` fades a buzz, at in seconds. (:449)
-- `HAPTICS: Readonly<Record<string, (o: { len?: number; strength?: number }) => HapticEvent[]>>` Ready-made patterns: tap, thud, heartbeat, explosion, charge, engine, rain, rumble, success, fail. (:451)
-- `stopHaptics(): void` (:452)
-- `want(feature: string): void` Ask for a sensor before Play: 'motion', 'mic', 'camera'... (:454)
-- `tilt(): XY | null` Tilt -1..1 on each axis, or null when there's no sensor (give a touch fallback). (:456)
-- `calibrateTilt(): void` (:457)
-- `onMotion(cb: (m: Loose) => void): () => void` (:458)
-- `onShake(cb: (strength: number) => void): () => void` cb(strength) on each shake: about 28 (a light shake) to 70 and more (a hard one). (:460)
-- `orientation(): Loose` (:461)
-- `heading(): number | null` Compass heading in degrees, or null. (:463)
-- `faceDown(): boolean | null` (:464)
-- `startMic(): Promise<Mic | null>` The mic (call from a tap): level(), pitch() -> { hz, note, midi, clarity } | null, blow(), clapped(), whistle(), stop(); or null if refused. (:466)
-- `stopMic(): void` (:467)
-- `startCamera(): Promise<Loose>` (:468)
-- `stopCamera(): void` (:469)
+- `steps(): { count: number; new: number; perMinute: number } | null` Steps walked since the round started (null until the step counter runs and the player allowed it).
+- `pressure(): { hPa: number; height: number } | null` Air pressure and height change (metres) since the round started.
+- `light(): { lux: number; dark: boolean } | null` The room's light (Android; some browsers).
+- `near(): boolean | null` Something right over the top of the phone (Android).
+- `hasSensor(kind: 'steps' | 'pressure' | 'light' | 'near'): boolean | null` Does this phone have it?
+- `haptic(kind?: HapticKind): void`
+- `buzz(pattern: (number | boolean)[], short?: number, long?: number, gap?: number): void` Morse-like buzz pattern: 0 short, 1 long.
+- `canBuzz(): boolean`
+- `hapticPattern(events: HapticEvent[] | keyof typeof HAPTIC_NAMES | string, o?: { len?: number; strength?: number }): number` Rich haptics: taps (no len) and buzzes (len s) with strength and sharpness 0..1, `to` fades a buzz, at in seconds.
+- `HAPTICS: Readonly<Record<string, (o: { len?: number; strength?: number }) => HapticEvent[]>>` Ready-made patterns: tap, thud, heartbeat, explosion, charge, engine, rain, rumble, success, fail.
+- `stopHaptics(): void`
+- `want(feature: string): void` Ask for a sensor before Play: 'motion', 'mic', 'camera'...
+- `tilt(): XY | null` Tilt -1..1 on each axis, or null when there's no sensor (give a touch fallback).
+- `calibrateTilt(): void`
+- `onMotion(cb: (m: Loose) => void): () => void`
+- `onShake(cb: (strength: number) => void): () => void` cb(strength) on each shake: about 28 (a light shake) to 70 and more (a hard one).
+- `orientation(): Loose`
+- `heading(): number | null` Compass heading in degrees, or null.
+- `faceDown(): boolean | null`
+- `startMic(): Promise<Mic | null>` The mic (call from a tap): level(), pitch() -> { hz, note, midi, clarity } | null, blow(), clapped(), whistle(), stop(); or null if refused.
+- `stopMic(): void`
+- `startCamera(): Promise<Loose>`
+- `stopCamera(): void`
 
 ## From the maker kit
 
@@ -90,6 +90,22 @@ so cast first and keep `pitch` near 1. `voices()` resolves to what this phone ha
 **Timing** is most of a line's character. An array is said part by part, with pauses in seconds
 between, and a part can have its own delivery: `say(['Bold.', .3, 'Visionary.', .5, { text: 'Rectangular.', rate: .85 }], { voice: 'woman' })`.
 
+**Mood and manner.** `say('Get out of my shop!', { voice: 'man', mood: 'angry' })`: `'angry'`, `'happy'`,
+`'scared'` or `'sad'`. The app's built-in voice says it as its own speaker sounds in that mood (higher or lower,
+faster or slower, louder or softer, as actors move them); the phone's voices move pitch, pace and
+loudness only. `casual: .6` makes a character chat rather than read: now and then a "well," or "um," or "I - I",
+the same ones each time the line is said. A line that answers another drifts a little toward its liveliness and
+pace, as people in a conversation do: a `Cutscene` gives each line the one before it, or pass
+`after: { text, voice }` yourself. A `Cutscene` step takes `sayMood` (a step with `mood: 'smile'` is said happy).
+
+**Like a person, by itself.** An answer to a line still being said waits its turn, then comes in about a fifth of a
+second after it (now and then a short or heated answer a moment early). Write the sounds people make as
+`'[sigh] I suppose so.'`, `'[gasp] Behind you!'`, `'[hmm] Maybe.'` (these three go before the line) and
+`'[laugh] Got you!'`; `sounds: true` lets a mood add them now and then. A line ending in "!" is said with urgency. `'You did *what*?'` or `'I said NOW.'` stresses the
+word (the built-in voice says it higher, longer and louder; the stars aren't said). A character remembers its last
+few lines, so a line it says again soon (a guard's "Halt!") comes out another of its four ways (`take: 0..3` to
+choose). Over a loud game, voices speak up as people do: a little higher, slower and louder (`effort: 0..1` to set it).
+
 **A shaped voice** makes the same phone voice into a character: `say('Door three is opening.', { voice: 'woman', fx: 'tannoy' })`,
 `say('Copy that.', { voice: 'man', size: 1.15, fx: 'radio' })`. `size` is the build of the speaker: 1.15 is a
 bigger person (deeper in every way, at the same pace), .85 a smaller one (.6 to 1.6). `fx` is what the voice
@@ -107,26 +123,6 @@ pitch and no `fx`; `shaped()` says which (true once a line has played shaped, fa
 before the first try). A shaped line starts a moment later than a plain one, because the phone writes all of
 it first: open with a short pause (`say([.2, 'Ah. A door.'], { fx: 'tannoy' })`), which is when the kit
 gets the line ready. A line said again starts at once.
-
-**Timelines** (`gs.juice.Timeline`, anime.js; loads on first use, so make it in `make()` or `reset()`):
-steps one after another, together or staggered, in seconds and driven by your `dt` so they pause
-with the game. `new Timeline({ ease: 'outBack' }).to(title, { y: 120, duration: .5 }).to(stars, { s: 1, duration: .3, delay: stagger(.1) }, '+=.1').call(fn, .6)`,
-then `tl.update(dt)`; `done`, `seek()`, `pause()`, `speed`, `loop: true`. For a single number, `Tweens` is still the lightest.
-
-**Paths** (`gs.paths`): `new Path(points, { loop, kind: 'smooth' | 'line' | 'bezier' })` in 2D or 3D, measured
-so `Follower(path, { speed, end: 'loop' | 'pingpong' | 'stop' })` moves at a steady speed. `at(d)`,
-`offset(d, side)` (lanes, kerbs), `nearest(x, y)` (snap onto the track), `spaced(step)` (coins along a
-route) and `trace(c)` (stroke it your way).
-
-**Auto-tiling** (`map.edges(tx, ty, same)` on `gs.tiles.TileMap`): which neighbours join, as a 4-bit
-`mask` (16 pieces) or the 47-piece `blob` (`BLOB_MASKS` lists them), so drawn-in-code walls, paths and
-water pick the right edge and corner pieces.
-
-**2D bone characters** (`gs.bones.Rig`): cut-out figures of parts that hang off each other. `bone()`
-adds parts (with `wobble` for ears, tails and hair that lag and swing), `pose()` and `blend()` set
-angles, `clip()` + `play()` run keyframes with events (`on('step')`), `reach(upper, lower, x, y)` is
-two-bone IK (a hand on a ledge, a foot on the ground), `look()` turns a head, `kick()` jolts a wobbly
-part, and `draw(c, fn)` calls you for each part already moved and turned into place.
 
 More in docs/maker-kit.md: "Feel, sound, touch and 2D animation (round 9)", "Steps, air pressure, light, proximity", "The real world: sun, moon, battery, headphones".
 

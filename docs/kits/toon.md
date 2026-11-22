@@ -10,19 +10,19 @@ Guide: [Classic Console 3D guide](../console-3d.md).
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`ToonPart`, line 1651), where every option and field is described.
+From `src/gamescroll.d.ts` (`ToonPart`), where every option and field is described.
 
-- `View: new (o?: ToonViewOptions) => Loose` (:1652)
-- `G: Loose` (:1652)
-- `part: Loose` (:1652)
-- `grp: Loose` (:1652)
-- `blob: Loose` (:1652)
-- `toon: Loose` (:1652)
-- `flat: Loose` (:1652)
-- `dude: Loose` (:1652)
-- `has3D(): boolean` (:1652)
-- `THREE: Loose` (:1652)
-- `figure(o?: { h?: number; body?: string; skin?: string; legs?: string; shoes?: string; hair?: string | null; eyes?: string | null }): Loose & { rig: RigT }` A jointed cel-shaded person h units tall (best 24 or more) with the gs.poses joints: figure().rig.play('walk'), rig.update(dt, { speed }) each frame. (:1654)
+- `View: new (o?: ToonViewOptions) => Loose`
+- `G: Loose`
+- `part: Loose`
+- `grp: Loose`
+- `blob: Loose`
+- `toon: Loose`
+- `flat: Loose`
+- `dude: Loose`
+- `has3D(): boolean`
+- `THREE: Loose`
+- `figure(o?: { h?: number; body?: string; skin?: string; legs?: string; shoes?: string; hair?: string | null; eyes?: string | null }): Loose & { rig: RigT }` A jointed cel-shaded person h units tall (best 24 or more) with the gs.poses joints: figure().rig.play('walk'), rig.update(dt, { speed }) each frame.
 
 ## In real games
 

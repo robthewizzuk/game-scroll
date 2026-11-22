@@ -16,48 +16,48 @@ Gunshots from `gs.combat` (`weaponSound`, a `Loadout`, the city's police) are re
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`SoundPart`, line 161), where every option and field is described.
+From `src/gamescroll.d.ts` (`SoundPart`), where every option and field is described.
 
-- `sfx(f?: number, d?: number, type?: OscillatorType, vol?: number, slide?: number): void` One beep: frequency, duration (s), wave, volume, pitch slide (Hz). (:163)
-- `sounds: Record<SoundName, SoundFx>` Ready-made sounds (98): sounds.coin(), sounds.step()... (:175)
-- `freq(note: string | number): number` A note name ('C5', 'F#3') to Hz. (:177)
-- `tone(f: number | string, o?: { len?: number; wave?: OscillatorType; vol?: number; slide?: number; attack?: number; hold?: number; wobble?: [number, number]; at?: numbe…` One note. hold: seconds at full volume before it fades (0: fades from the start, like a pluck). (:179)
-- `noise(len?: number, o?: { vol?: number; from?: number; to?: number; filter?: BiquadFilterType; q?: number; at?: number; when?: number; attack?: number; hold?: number; …` (:180)
-- `space(o?: { seconds?: number; decay?: number; wet?: number; bright?: number; pre?: number }): { in: AudioNode; tail: AudioNode; set(o: { wet?: number; bright?: number …` The sound of a place: a reverb made in code. (:182)
-- `bed(o?: { vol?: number; from?: number; filter?: BiquadFilterType; q?: number; gusts?: number; out?: AudioNode }): { set(o: { vol?: number; from?: number; q?: number },…` A steady background of noise (wind, rain, a river) that glides with set(); stops with the round, quiet while paused. (:184)
-- `notes(seq: string, o?: { len?: number; gap?: number; wave?: OscillatorType; vol?: number; at?: number }): number` Plays a tune like 'C5 E5 G5 - C6' ('-' is a rest). (:186)
-- `follow(song: Loose, o?: { calm?: number; ease?: number; tempo?: [number, number]; pace?: number; brain?: Brain }): { readonly tension: number; readonly speed: number; …` Living music: the tune follows the play (tension from close calls, settles, a loss calms it, tempo leans to the player's pace). (:188)
-- `compose(o?: { mood?: MusicMood; seed?: string | number; tempo?: number; key?: string; bars?: 4 | 8 }): { tempo: number; swing: number; layers: Record<string, number>; …` Writes an original looping tune from a mood and a seed (same seed, same tune): pass it to music(). (:190)
-- `MOODS: Record<string, Loose>` (:191)
-- `Radio: new (o?: { stations?: RadioStation[]; seed?: string; ai?: { ask(prompt: string, o?: { fallback?: string }): Promise<string> | string } | null; on?: boolean; sta…` A car radio: stations of original songs from compose(), each with a made-up DJ who talks between songs (say()), adverts, idents and the game's own news. (:198)
-- `STATIONS: RadioStation[]` The five stations that come with Radio (all made up). (:211)
-- `ADVERTS: string[]` The made-up adverts the stations play. (:213)
-- `music(o?: { tempo?: number; vol?: number; swing?: number; lead?: string; bass?: string; drums?: string; layers?: Record<string, number>; set?: MusicSet; voices?: Recor…` Background music from patterns; start it in update(), not reset(). (:219)
-- `score(o?: { mood?: 'tense' | 'heroic' | 'dark' | 'sad' | 'chase' | 'explore'; key?: string; tempo?: number | null; seed?: number; vol?: number }): { /** Starts with th…` A film score (rendered, not played note by note): stems made once in the background while the round loads (a low drone, strings, an ostinato pulse, ticks, big drums, brass and a high lift), all looping together and… (:229)
-- `Ears: new (o?: { ref?: number; max?: number; rolloff?: number; hrtf?: boolean; flat?: boolean; space?: { tail: AudioNode } | null; send?: number; /** What stands in th…` 3D sound: the listener follows the camera; sounds play at points in the world (HRTF in headphones). (:250)
-- `Foley: FoleyClass` The sounds a world makes by itself, with nothing more to call than update() each frame: things that knock into each other in a gs.physics3d World3D sound of what they are made of (a body's `sound` option, else read… (:274)
-  - `new (o?: { ears?: Loose; world?: Loose; marks?: Loose; weather?: Loose; land?: Loose; splashes?: boolean; breaks?: boolean; link?: boolean; ground?: ((x: number, z: nu…` ears, world, marks, weather, land: left out, each is the one the game made (found again when the game makes a new one, as a World3D each round); false: none. (:386)
-  - `readonly materials: FoleyMaterial[]` (:387)
-  - `readonly engines: FoleyEngine[]` (:388)
-  - `materialOf(obj: Loose): FoleyMaterial | null` What a mesh or group is made of, as Foley hears it (userData.sound, its material's recipe or name); null if nothing says. (:390)
-- `acoustics: { caster(level: SoundLevel | null, o?: { flat?: boolean }): SoundCast | null; blocked(cast: SoundCast | null, ear: { x: number; y: number; z?: number }, sou…` The sums behind sound that knows the level, for your own sounds and subtitles (no audio): caster(level) makes one question of any level (cast(from, dir, max) => metres to the first solid thing, or Infinity),… (:280)
-- `zzfx(...params: number[]): void` ZzFX sound from its numbers (zzfx.micro). (:287)
-- `zsound(...params: number[]): () => void` (:288)
-- `Tone(): Loose` Tone.js (lazy: call it in make() or reset()). (:290)
-- `expectTune(o?: { set?: MusicSet; voices?: Record<string, VoiceName | KitName | 'chip'>; [part: string]: Loose }): void` Says a tune like this (music()'s options) will play later, so its instruments are made ahead under the round's loading screen (a car radio's stations do this). (:292)
-- `prepareTunes(): void` Makes the instruments expectTune() asked for now (the app calls it behind a round's loading screen). (:294)
-- `instrument(name: VoiceName, o?: { vol?: number }): { name: string; play(note: string | number, o?: { len?: number; vol?: number; at?: number }): Loose; free(): void }` One instrument to play yourself (lazy: make it in make() or reset()): instrument('epiano').play('C4', { len: .4 }). (:296)
-- `SETS: Record<MusicSet, Record<string, string> | null>` Which voice plays each part in each set, and the voices and drum kits themselves (their settings, read only). (:298)
-- `VOICES: Record<VoiceName, Loose>` (:299)
-- `KITS: Record<KitName, Loose>` (:300)
-- `delay(): number` Seconds between a sound being played and the player hearing it (the phone's output, Bluetooth included where it says). (:302)
-- `mixer: { volume(name: string, v: number, fade?: number): Loose; duck(name?: string, to?: number, hold?: number, back?: number): Loose; room(r?: 'none' | 'room' | 'hall…` Channels ('sfx', 'music', 'voice' or your own), ducking, room echo and muffle. (:304)
-- `say(text: string | SayPart[], o?: { pitch?: number; rate?: number; volume?: number; lang?: string | string[]; voice?: SayVoice | null; onWord?: (at: number) => void; s…` Speaks a line with the phone's own voices (text to speech). (:336)
-- `prepare(text: string | SayPart[], o?: { pitch?: number; rate?: number; volume?: number; lang?: string | string[]; voice?: SayVoice | null; size?: number | null; fx?: S…` Writes a line to sound ahead of time with the built-in voice, so a say() with the same words and options starts at once (a cutscene's next lines while this one plays; a Cutscene does its actors' lines itself). (:342)
-- `voices(): Promise<{ name: string; lang: string; kind: 'woman' | 'man' | null }[]>` The voices this phone has to cast from (joke voices left out). (:344)
-- `stopTalking(): void` (:345)
-- `talking(): boolean` (:346)
-- `shaped(): boolean | null` Whether lines with a size or fx are being shaped: true once one has played that way, false where the phone can't (and in a browser), null before the first try. (:348)
+- `sfx(f?: number, d?: number, type?: OscillatorType, vol?: number, slide?: number): void` One beep: frequency, duration (s), wave, volume, pitch slide (Hz).
+- `sounds: Record<SoundName, SoundFx>` Ready-made sounds (98): sounds.coin(), sounds.step()...
+- `freq(note: string | number): number` A note name ('C5', 'F#3') to Hz.
+- `tone(f: number | string, o?: { len?: number; wave?: OscillatorType; vol?: number; slide?: number; attack?: number; hold?: number; wobble?: [number, number]; at?: numbe…` One note. hold: seconds at full volume before it fades (0: fades from the start, like a pluck).
+- `noise(len?: number, o?: { vol?: number; from?: number; to?: number; filter?: BiquadFilterType; q?: number; at?: number; when?: number; attack?: number; hold?: number; …`
+- `space(o?: { seconds?: number; decay?: number; wet?: number; bright?: number; pre?: number }): { in: AudioNode; tail: AudioNode; set(o: { wet?: number; bright?: number …` The sound of a place: a reverb made in code.
+- `bed(o?: { vol?: number; from?: number; filter?: BiquadFilterType; q?: number; gusts?: number; out?: AudioNode }): { set(o: { vol?: number; from?: number; q?: number },…` A steady background of noise (wind, rain, a river) that glides with set(); stops with the round, quiet while paused.
+- `notes(seq: string, o?: { len?: number; gap?: number; wave?: OscillatorType; vol?: number; at?: number }): number` Plays a tune like 'C5 E5 G5 - C6' ('-' is a rest).
+- `follow(song: Loose, o?: { calm?: number; ease?: number; tempo?: [number, number]; pace?: number; brain?: Brain }): { readonly tension: number; readonly speed: number; …` Living music: the tune follows the play (tension from close calls, settles, a loss calms it, tempo leans to the player's pace).
+- `compose(o?: { mood?: MusicMood; seed?: string | number; tempo?: number; key?: string; bars?: 4 | 8 }): { tempo: number; swing: number; layers: Record<string, number>; …` Writes an original looping tune from a mood and a seed (same seed, same tune): pass it to music().
+- `MOODS: Record<string, Loose>`
+- `Radio: new (o?: { stations?: RadioStation[]; seed?: string; ai?: { ask(prompt: string, o?: { fallback?: string }): Promise<string> | string } | null; on?: boolean; sta…` A car radio: stations of original songs from compose(), each with a made-up DJ who talks between songs (say()), adverts, idents and the game's own news.
+- `STATIONS: RadioStation[]` The five stations that come with Radio (all made up).
+- `ADVERTS: string[]` The made-up adverts the stations play.
+- `music(o?: { tempo?: number; vol?: number; swing?: number; lead?: string; bass?: string; drums?: string; layers?: Record<string, number>; set?: MusicSet; voices?: Recor…` Background music from patterns; start it in update(), not reset().
+- `score(o?: { mood?: 'tense' | 'heroic' | 'dark' | 'sad' | 'chase' | 'explore'; key?: string; tempo?: number | null; seed?: number; vol?: number }): { /** Starts with th…` A film score (rendered, not played note by note): stems made once in the background while the round loads (a low drone, strings, an ostinato pulse, ticks, big drums, brass and a high lift), all looping together and…
+- `Ears: new (o?: { ref?: number; max?: number; rolloff?: number; hrtf?: boolean; flat?: boolean; space?: { tail: AudioNode } | null; send?: number; /** What stands in th…` 3D sound: the listener follows the camera; sounds play at points in the world (HRTF in headphones).
+- `Foley: FoleyClass` The sounds a world makes by itself, with nothing more to call than update() each frame: things that knock into each other in a gs.physics3d World3D sound of what they are made of (a body's `sound` option, else read…
+  - `new (o?: { ears?: Loose; world?: Loose; marks?: Loose; weather?: Loose; land?: Loose; splashes?: boolean; breaks?: boolean; link?: boolean; ground?: ((x: number, z: nu…` ears, world, marks, weather, land: left out, each is the one the game made (found again when the game makes a new one, as a World3D each round); false: none.
+  - `readonly materials: FoleyMaterial[]`
+  - `readonly engines: FoleyEngine[]`
+  - `materialOf(obj: Loose): FoleyMaterial | null` What a mesh or group is made of, as Foley hears it (userData.sound, its material's recipe or name); null if nothing says.
+- `acoustics: { caster(level: SoundLevel | null, o?: { flat?: boolean }): SoundCast | null; blocked(cast: SoundCast | null, ear: { x: number; y: number; z?: number }, sou…` The sums behind sound that knows the level, for your own sounds and subtitles (no audio): caster(level) makes one question of any level (cast(from, dir, max) => metres to the first solid thing, or Infinity),…
+- `zzfx(...params: number[]): void` ZzFX sound from its numbers (zzfx.micro).
+- `zsound(...params: number[]): () => void`
+- `Tone(): Loose` Tone.js (lazy: call it in make() or reset()).
+- `expectTune(o?: { set?: MusicSet; voices?: Record<string, VoiceName | KitName | 'chip'>; [part: string]: Loose }): void` Says a tune like this (music()'s options) will play later, so its instruments are made ahead under the round's loading screen (a car radio's stations do this).
+- `prepareTunes(): void` Makes the instruments expectTune() asked for now (the app calls it behind a round's loading screen).
+- `instrument(name: VoiceName, o?: { vol?: number }): { name: string; play(note: string | number, o?: { len?: number; vol?: number; at?: number }): Loose; free(): void }` One instrument to play yourself (lazy: make it in make() or reset()): instrument('epiano').play('C4', { len: .4 }).
+- `SETS: Record<MusicSet, Record<string, string> | null>` Which voice plays each part in each set, and the voices and drum kits themselves (their settings, read only).
+- `VOICES: Record<VoiceName, Loose>`
+- `KITS: Record<KitName, Loose>`
+- `delay(): number` Seconds between a sound being played and the player hearing it (the phone's output, Bluetooth included where it says).
+- `mixer: { volume(name: string, v: number, fade?: number): Loose; duck(name?: string, to?: number, hold?: number, back?: number): Loose; room(r?: 'none' | 'room' | 'hall…` Channels ('sfx', 'music', 'voice' or your own), ducking, room echo and muffle.
+- `say(text: string | SayPart[], o?: { pitch?: number; rate?: number; volume?: number; lang?: string | string[]; voice?: SayVoice | null; onWord?: (at: number) => void; s…` Speaks a line with the phone's own voices (text to speech).
+- `prepare(text: string | SayPart[], o?: { pitch?: number; rate?: number; volume?: number; lang?: string | string[]; voice?: SayVoice | null; size?: number | null; fx?: S…` Writes a line to sound ahead of time with the built-in voice, so a say() with the same words and options starts at once (a cutscene's next lines while this one plays; a Cutscene does its actors' lines itself).
+- `voices(): Promise<{ name: string; lang: string; kind: 'woman' | 'man' | null }[]>` The voices this phone has to cast from (joke voices left out).
+- `stopTalking(): void`
+- `talking(): boolean`
+- `shaped(): boolean | null` Whether lines with a size or fx are being shaped: true once one has played that way, false where the phone can't (and in a browser), null before the first try.
 
 ## From the maker kit
 
