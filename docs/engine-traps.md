@@ -65,6 +65,11 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   the flare read the sharp bloom with no limit and wrapped round the picture's edge (a lamp near the middle drew
   three white copies of itself across the floor). After a change, look at real games too: a lamp near the middle
   of the view, a white thing in the sun, a big glowing thing close to the camera.
+- To find what makes a thing too bright in a running game, switch the sources off one at a time, through the
+  view: `__hdView.envI = 0` for the reflections and `__hdView.placeLamps = () => {}` before setting the lamps'
+  `intensity` to 0. Set straight on the scene they come back the next frame (the view sets
+  `scene.environmentIntensity` and the lamp pool every frame). Gravity Grip's white car backs survived the lamps
+  and the headlight going off: they were the studio's ceiling panel, mirrored.
 
 ## Depth is reversed on WebGPU
 

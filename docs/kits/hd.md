@@ -27,6 +27,18 @@ bare bulb seen small. A big glowing thing close to the camera needs less than a 
 all of it; `v.film`'s halation and streaks and `v.flare`'s ghosts are made from the same light, and a ghost is always
 a faint soft blob, never a copy of the lamp ([docs/look-rules.md](../look-rules.md), `src/kit/bloom.js`).
 
+**Light that belongs to the place.** Three things that read as stray light, each found in a game in November 2026:
+- *Indoors or underground, make the reflections from the place.* Until a game says otherwise the reflections are the
+  kit's studio, which has a bright ceiling panel. In a tunnel, a cave or a bunker, anything glossy (a lacquered car, a
+  polished panel, glass) mirrors that panel as a white band, and a lower `env` barely dims it. Build a small scene of
+  the place, a dim shell with a few bright bands in its own colours, and pass it to `v.envFrom(scene)`
+  (`src/games/gravity-grip.js`). Outdoors a `gs.sky` Sky with `env: true` does this for you.
+- *Light in the air has no edge.* An additive cone under a lamp has a hard outline and reads as a solid thing. For one
+  light use `v.beams`. For many lamps paint a soft shape on a card that turns to face the camera each frame, brightest
+  by the lamp and gone before the floor, and fade it out close up (`src/games/bunker-breakout.js`).
+- *Particles from something fast keep its speed.* Exhaust or sparks left standing where they were made become a row
+  of glowing balls behind the car. Give each most of its maker's velocity (`vx`, `vy`, `vz`).
+
 **The screen reacts to play.** `v.hit(damage)` pulses the edges red and splits and drains the colours for a moment (10
 a light hit, 40 a heavy one); `v.health` (0..1) below a half drains the colour and closes the edges in with a heartbeat
 that quickens as it falls; `v.aiming` (0..1) softens the edges round the middle (a `gs.camera.GunRig` sets it as it aims).
