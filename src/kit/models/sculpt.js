@@ -5,8 +5,12 @@
 // The number work is sculpt-arrays.js; while a card loads it runs in a background worker (jobs.js),
 // so sculpting doesn't hold the feed still.
 // Kit use only: games reach it as gs.models.sculpt.
-import { BufferGeometry, BufferAttribute } from 'three';
-import { sculptArrays } from './sculpt-arrays.js';
+import { BufferGeometry, BufferAttribute, Group, Mesh, MeshStandardMaterial, Color } from 'three';
+import { sculptArrays, sculptMultiArrays, isMultiSculpt } from './sculpt-arrays.js';
+import { material } from './materials.js';
+import { RECIPES } from './recipes.js';
+import { graphMeta } from './graph.js';
+import { wear } from './wear.js';
 import { pause, built, need, loading } from '../slices.js';
 import { run, canRun } from '../jobs.js';
 
@@ -19,26 +23,113 @@ function geometry({ P, N, U, C, I }) {
   return g;
 }
 
+const geometriesOf = res => (res?.parts || []).map(p => ({ slot: p.slot, geo: geometry(p) }));
+
+// Shared helper for resolving a slot material spec (Three Material, recipe name, [name, opts], or Option B blend graph),
+// falling back cleanly to MeshStandardMaterial in headless Node runs where DOM Canvas is absent.
+const matCache = new Map();
+export function resolveMat(spec, hasCol = false) {
+  if (!spec) {
+    const key = hasCol ? '__default_vc' : '__default';
+    if (!matCache.has(key)) matCache.set(key, new MeshStandardMaterial({ color: '#ffffff', roughness: .58, metalness: .08, vertexColors: hasCol }));
+    return matCache.get(key);
+  }
+  if (spec.isMaterial) return spec;
+  if (typeof document === 'undefined') {
+    const key = 'headless|' + JSON.stringify(spec) + '|' + hasCol;
+    if (matCache.has(key)) return matCache.get(key);
+    let col = '#cccccc', metal = 0, rough = .6, glow = 0;
+    if (typeof spec === 'string' && RECIPES[spec]) {
+      const R = RECIPES[spec]; col = R.look?.colour ?? '#cccccc'; metal = R.metal ? .85 : 0; glow = R.emissive ? (R.look?.glowAmt ?? 1.5) : 0;
+    } else if (Array.isArray(spec)) {
+      const [n, opt = {}] = spec, R = RECIPES[n];
+      col = opt.colour ?? opt.color ?? R?.look?.colour ?? '#cccccc';
+      metal = opt.metal ?? (R?.metal ? .85 : 0);
+      rough = opt.rough ?? .6;
+      glow = opt.glow ?? (R?.emissive ? (opt.glowAmt ?? 1.5) : 0);
+    } else if (typeof spec === 'object') {
+      if (typeof spec.recipe === 'string' && RECIPES[spec.recipe]) {
+        const R = RECIPES[spec.recipe]; col = spec.colour ?? spec.color ?? R.look?.colour ?? '#cccccc';
+        metal = spec.metal ?? (R.metal ? .85 : 0); glow = spec.glow ?? (R.emissive ? 1.5 : 0);
+      } else {
+        const meta = graphMeta(spec);
+        metal = meta.metal ? .6 : 0;
+        glow = meta.emissive ? (spec.glow ?? 1.5) : (spec.glow ?? 0);
+      }
+    }
+    const m = new MeshStandardMaterial({ color: new Color(col), roughness: rough, metalness: metal, vertexColors: hasCol });
+    if (glow) { m.emissive = new Color('#ffffff'); m.emissiveIntensity = glow; }
+    matCache.set(key, m);
+    return m;
+  }
+  if (typeof spec === 'string') return material(spec);
+  if (Array.isArray(spec)) return material(spec[0], spec[1] || {});
+  if (typeof spec === 'object') {
+    if (typeof spec.recipe === 'string' && !spec.blend && !spec.heightBlend && !spec.layers && !spec.surface && !spec.col) {
+      const { recipe, ...rest } = spec; return material(recipe, rest);
+    }
+    return material(spec);
+  }
+  return resolveMat(null, hasCol);
+}
+
+function buildGroup(parts, o = {}) {
+  const { materials, wear: wr = false, shadows = true, receiveShadow = true, name = 'sculpt' } = o;
+  const g = new Group();
+  g.name = name;
+  g.userData.slots = [];
+  parts.forEach((p, idx) => {
+    const slot = p.slot;
+    const raw = Array.isArray(materials)
+      ? (typeof slot === 'number' ? materials[slot] : undefined) ?? materials[idx] ?? materials[0]
+      : materials && typeof materials === 'object'
+        ? materials[slot] ?? materials[String(slot)] ?? materials[idx] ?? materials.default
+        : null;
+    const mat = resolveMat(raw, !!p.geo.attributes.color);
+    const mesh = new Mesh(p.geo, mat);
+    mesh.name = String(slot);
+    mesh.userData.materialSlot = slot;
+    mesh.castShadow = !!shadows;
+    mesh.receiveShadow = !!receiveShadow;
+    if (wr) wear(mesh, { split: false, ...(typeof wr === 'object' ? wr : {}) });
+    g.add(mesh);
+    g.userData.slots.push(slot);
+  });
+  return g;
+}
+
 /**
- * A mesh (BufferGeometry: position, normal, uv in metres, and colour when a shape has one) from shapes
- * melted together: each { ball: r } | { box: [w, h, d], round } | { cylinder: [r, h], round } |
- * { torus: [R, r] } | { cone: [r, h] } | { capsule: [[x, y, z], [x, y, z]], r }, with at [x, y, z], rot
- * [x, y, z] (radians), scale (number or [x, y, z]), blend (how softly it melts in, metres), cut (true:
- * carved away) and colour. Or a function (x, y, z) => distance with options.bounds [[min], [max]].
- * Options: blend (.08), res (cells along the longest side, 48; up to 128), colour (for shapes with none).
- * Make sculpts while loading (make() or reset()): about 0.1 s each on a phone. The same shapes again give
- * back the same geometry, shared (clone it before changing it).
+ * A mesh (BufferGeometry) or multi-material Group (when shapes specify `material_slot_id`/`slot`, `rigid`,
+ * or `extrude`, or options set `materials` / `group`) built from SDF primitives and un-voxelized rigid/extruded
+ * silhouettes: `{ ball: r } | { box: [w, h, d], round } | { cylinder: [r, h], round } | { torus: [R, r] } |
+ * { cone: [r, h] } | { capsule: [[x,y,z], [x,y,z]], r } | { extrude: [[x,y], ...], depth, bevel, taper, holes }`
+ * (add `rigid: true` on any primitive for crisp un-voxelized polygons).
+ * Options: blend (.08), res (cells along the longest side, 48; up to 128), colour, materials (array or map by slot),
+ * wear (wear() options), group (force Group return).
+ * Plain single-slot SDF calls continue returning a shared BufferGeometry (clone before changing it).
  */
 const made = new Map();   // the same shapes asked for again: the same geometry (shared, so don't change it)
 const keep = (key, g) => { if (made.size >= 48 && !loading()) made.delete(made.keys().next().value); made.set(key, g); return g; };   // (a loading card keeps all it has made: it is asked for them again next pass)
 export function sculpt(shapes, o = {}) {
   if (typeof shapes === 'function') return geometry(sculptArrays(shapes, o));   // (a function can't be sent to a worker)
-  const key = JSON.stringify([shapes, o]);
-  // while a card loads: sculpted in a background worker, the card waiting for it (slices.js need)
-  const w = need('Models', 'sculpt|' + key, () => !made.has(key) && canRun() && run('sculpt', { shapes, o }).then(a => made.get(key) || keep(key, geometry(a))));
-  if (w) return w;
-  const g = made.get(key); if (g) return g;
-  pause('Models');
-  const geo = keep(key, geometry(sculptArrays(shapes, o))); built();
-  return geo;
+  if (!isMultiSculpt(shapes, o)) {
+    const key = JSON.stringify([shapes, o]);
+    // while a card loads: sculpted in a background worker, the card waiting for it (slices.js need)
+    const w = need('Models', 'sculpt|' + key, () => !made.has(key) && canRun() && run('sculpt', { shapes, o }).then(a => made.get(key) || keep(key, geometry(a))));
+    if (w) return w;
+    const g = made.get(key); if (g) return g;
+    pause('Models');
+    const geo = keep(key, geometry(sculptArrays(shapes, o))); built();
+    return geo;
+  }
+  const geoOpts = { blend: o.blend ?? .08, res: o.res ?? 48, bounds: o.bounds ?? null, colour: o.colour ?? o.color ?? '#ffffff', uvTile: o.uvTile ?? 1 };
+  const geoKey = 'multi|' + JSON.stringify([shapes, geoOpts]);
+  const w = need('Models', 'sculpt|' + geoKey, () => !made.has(geoKey) && canRun() && run('sculpt', { shapes, o: { ...geoOpts, multi: true } }).then(a => made.get(geoKey) || keep(geoKey, geometriesOf(a))));
+  if (w) return buildGroup(w, o);
+  let parts = made.get(geoKey);
+  if (!parts) {
+    pause('Models');
+    parts = keep(geoKey, geometriesOf(sculptMultiArrays(shapes, geoOpts))); built();
+  }
+  return buildGroup(parts, o);
 }

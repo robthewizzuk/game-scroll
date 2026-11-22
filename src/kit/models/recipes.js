@@ -347,5 +347,125 @@ export const RECIPES = {
       return { col: O.mulc(k.colour, O.sub(O.add(.97, O.mul(n, .04)), O.mul(dip, .07))), rough: O.add(.48, O.add(O.mul(dip, .16), O.mul(n, .06))), metal: 0, h: O.clamp(O.sub(O.add(.7, O.mul(n, .1)), O.mul(dip, .55))) };
     },
   },
+  // painted stripes / hazard bands / banners: crisp directional bands with optional wear (count across tile, angle in 45° steps, ratio of stripe width)
+  stripes: {
+    metal: true, P: 4, look: { colour: '#d8382e', stripe: '#f2e8cf', under: '#64686e', wear: .2, count: 4, angle: 1, ratio: .42 },
+    nums: { wear: 1, count: 1, angle: 1, ratio: 1 },
+    f(O, p, k) {
+      const cnt = Math.max(1, Math.min(16, Math.round(Number.isFinite(k.count) ? k.count : 4)));
+      const th = (Number.isFinite(k.angle) ? k.angle : 1) * Math.PI / 4;
+      const ca = Math.cos(th), sa = Math.sin(th), sc = Math.max(Math.abs(ca), Math.abs(sa), 1e-4);
+      let ix = Math.round((ca / sc) * cnt), iy = Math.round((sa / sc) * cnt);
+      if (!ix && !iy) ix = cnt;
+      const t = O.fract(O.mul(O.add(O.mul(O.x(p), ix), O.mul(O.y(p), iy)), .25));
+      const hw = Math.max(.04, Math.min(.45, Number.isFinite(k.ratio) ? k.ratio : .42)) * .5;
+      const mask = O.sub(1, O.smooth(hw - .03, hw + .03, O.abs(O.sub(t, .5))));
+      const d = paintDmg(O, p, Math.max(0, Math.min(1, Number.isFinite(k.wear) ? k.wear : .2)), 42), fine = O.fbm(O.scale(p, 16), 64, 2, 11);
+      let col = O.mulc(O.mixc(k.colour, k.stripe, mask), O.add(.92, O.mul(fine, .1)));
+      col = O.mixc(col, k.under, O.mul(d.stain, .25));
+      col = O.mixc(col, k.under, d.chip);
+      return { col, rough: O.add(O.mix(.34, .44, mask), O.mul(d.chip, .2)), metal: O.mul(d.chip, .65), h: O.clamp(O.add(.55, O.sub(O.mul(mask, .12), O.mul(d.chip, .3)))) };
+    },
+  },
+  // repeating geometric emblems & metallic crests (style 0 diamond, 1 star, 2 chevron, 3 solar ring; count per tile, polish 0..1)
+  emblem: {
+    metal: true, P: 4, look: { colour: '#25334a', emblem: '#e2b84b', trim: '#9aa4b2', count: 2, style: 0, polish: .75 },
+    nums: { count: 1, style: 1, polish: 1 },
+    f(O, p, k) {
+      const n = Math.max(1, Math.min(8, Math.round(Number.isFinite(k.count) ? k.count : 2)));
+      const st = ((Math.round(Number.isFinite(k.style) ? k.style : 0) % 4) + 4) % 4;
+      const pol = Math.max(0, Math.min(1, Number.isFinite(k.polish) ? k.polish : .75));
+      const q = O.scale(p, n / 4), fx = O.sub(O.fract(O.x(q)), .5), fy = O.sub(O.fract(O.y(q)), .5);
+      const ax = O.abs(fx), ay = O.abs(fy), r = O.sqrt(O.add(O.mul(fx, fx), O.mul(fy, fy)));
+      let shape;
+      if (st === 0) shape = O.sub(1, O.smooth(.24, .28, O.add(ax, ay)));
+      else if (st === 1) shape = O.sub(1, O.smooth(.115, .14, O.min(O.add(O.mul(ax, .35), ay), O.add(ax, O.mul(ay, .35)))));
+      else if (st === 2) {
+        const c1 = O.abs(O.sub(O.add(fy, O.mul(ax, .65)), .14)), c2 = O.abs(O.sub(O.add(fy, O.mul(ax, .65)), -.06));
+        shape = O.mul(O.sub(1, O.smooth(.04, .062, O.min(c1, c2))), O.sub(1, O.smooth(.3, .34, ax)));
+      } else shape = O.max(O.sub(1, O.smooth(.032, .052, O.abs(O.sub(r, .24)))), O.sub(1, O.smooth(.075, .1, r)));
+      const frame = O.sub(1, O.smooth(.014, .032, O.abs(O.sub(O.max(ax, ay), .42)))), bg = O.fbm(O.scale(p, 8), 32, 3, 21);
+      let col = O.mixc(O.mulc(k.colour, O.add(.86, O.mul(bg, .2))), k.trim, frame);
+      col = O.mixc(col, k.emblem, shape);
+      const foil = O.max(shape, O.mul(frame, .8));
+      return { col, rough: O.mix(.66, .14 + (1 - pol) * .3, foil), metal: O.max(O.mul(shape, .95), O.mul(frame, .75)), h: O.clamp(O.add(.42, O.add(O.mul(shape, .42), O.add(O.mul(frame, .22), O.mul(bg, .06))))) };
+    },
+  },
+  // overlapping dragon/fish/armor scales: seamless even-row stagger, central keel ridge and pale rim tips
+  scales: {
+    P: 4, look: { colour: '#2f6e54', dark: '#17382b', tip: '#64b88a', density: 4, sheen: .45 },
+    nums: { density: 1, sheen: 1 },
+    f(O, p, k) {
+      const cols = Math.max(2, Math.min(12, Math.round(Number.isFinite(k.density) ? k.density : 4))), rows = cols * 2;
+      const sh = Math.max(0, Math.min(1, Number.isFinite(k.sheen) ? k.sheen : .45));
+      const ux = O.mul(O.x(p), cols / 4), vy = O.mul(O.y(p), rows / 4), iy = O.floor(vy), fy = O.fract(vy);
+      const row = dr => {
+        const r = O.mod(O.add(iy, dr), rows), par = O.mod(r, 2);
+        const cu = O.sub(ux, O.mul(par, .5)), colIdx = O.mod(O.floor(cu), cols);
+        const dx = O.sub(O.fract(cu), .5), dy = O.sub(O.sub(fy, dr), .5);
+        const d = O.sqrt(O.add(O.mul(O.mul(dx, dx), 2.97), O.mul(O.mul(dy, dy), 1.29)));
+        return {
+          m: O.sub(1, O.smooth(.86, .98, d)), id: O.rand(colIdx, r, 71),
+          rim: O.smooth(.45, .92, d), ridge: O.sub(1, O.smooth(0, .18, O.abs(dx))),
+          h: O.clamp(O.add(.25, O.sub(O.mul(O.sub(1, d), .55), O.mul(O.smooth(.45, .92, d), .25)))),
+        };
+      };
+      const r1 = row(1), r0 = row(0), rm1 = row(-1);
+      let id = O.mix(r1.id, r0.id, r0.m), rim = O.mix(r1.rim, r0.rim, r0.m), ridge = O.mix(r1.ridge, r0.ridge, r0.m), hh = O.mix(r1.h, r0.h, r0.m);
+      id = O.mix(id, rm1.id, rm1.m); rim = O.mix(rim, rm1.rim, rm1.m); ridge = O.mix(ridge, rm1.ridge, rm1.m); hh = O.mix(hh, rm1.h, rm1.m);
+      const micro = O.fbm(O.scale(p, 8), 32, 2, 73);
+      let col = O.mixc(k.dark, k.colour, O.clamp(O.add(.35, O.add(O.mul(id, .4), O.mul(O.sub(1, rim), .3)))));
+      col = O.mixc(col, k.tip, O.clamp(O.add(O.mul(rim, .55), O.mul(ridge, .35 * sh))));
+      col = O.mulc(col, O.add(.92, O.mul(micro, .12)));
+      return { col, rough: O.clamp(O.sub(.56 - sh * .28, O.mul(ridge, .12)), .08, .92), metal: 0, h: hh };
+    },
+  },
+  // crystalline / ice / quartz facets: dual Voronoi fractures, bright facet ridges and frost veils
+  crystal: {
+    P: 4, look: { colour: '#6ac4f0', deep: '#1b4b7a', edge: '#d8f4ff', density: 3, polish: .85, frost: .4 },
+    nums: { density: 1, polish: 1, frost: 1 },
+    f(O, p, k) {
+      const m = Math.max(1, Math.min(6, Math.round(Number.isFinite(k.density) ? k.density : 3)));
+      const pol = Math.max(0, Math.min(1, Number.isFinite(k.polish) ? k.polish : .85));
+      const frAmt = Math.max(0, Math.min(1, Number.isFinite(k.frost) ? k.frost : .4));
+      const c1 = O.cells(O.scale(p, m), 4 * m, 81, .92), c2 = O.cells(O.scale(p, m * 2), 8 * m, 83, .85);
+      const frN = O.fbm(O.scale(p, 4), 16, 4, 85), facet = O.mix(c1.id, c2.id, .35);
+      const ridge = O.sub(1, O.smooth(0, .09, c1.e)), crack = O.mul(O.sub(1, O.smooth(0, .05, c2.e)), .55);
+      const glints = O.max(ridge, crack), fr = O.mul(O.smooth(.44, .78, O.add(frN, O.mul(ridge, .3))), frAmt);
+      let col = O.mixc(k.deep, k.colour, O.clamp(O.add(.15, O.mul(facet, .85))));
+      col = O.mixc(col, k.edge, O.clamp(O.max(O.mul(glints, .85), O.mul(fr, .7))));
+      return { col, rough: O.clamp(O.add(O.mix(.05 + (1 - pol) * .35, .58, O.max(glints, fr)), O.mul(frN, .06)), .04, .95), metal: 0, h: O.clamp(O.add(.42, O.sub(O.mul(c1.d, .45), O.mul(ridge, .32)))) };
+    },
+  },
+  // carved dark stone slabs inlaid with glowing magical runes (sets emissive map & emissiveNode close up)
+  runes: {
+    emissive: true, P: 4, look: { colour: '#2a2d36', dark: '#15171e', rune: '#38e8ff', density: 2, glowAmt: 1.6 },
+    nums: { density: 1, glowAmt: 1 },
+    f(O, p, k) {
+      const cols = Math.max(1, Math.min(6, Math.round(Number.isFinite(k.density) ? k.density : 2)));
+      const glowOn = (Number.isFinite(k.glowAmt) ? k.glowAmt : 1.6) > 0 ? 1 : 0;
+      const q = O.scale(p, cols / 4), cx = O.mod(O.floor(O.x(q)), cols), cy = O.mod(O.floor(O.y(q)), cols);
+      const fx = O.sub(O.fract(O.x(q)), .5), fy = O.sub(O.fract(O.y(q)), .5), ax = O.abs(fx), ay = O.abs(fy);
+      const gate = (d, s, th) => O.mix(.5, d, O.step(th, O.rand(cx, cy, s)));
+      const dSpine = gate(O.max(ax, O.sub(ay, .24)), 91, .18);
+      const dTop = gate(O.max(O.sub(ax, .14), O.abs(O.add(fy, .2))), 92, .45);
+      const dBot = gate(O.max(O.sub(ax, .14), O.abs(O.sub(fy, .2))), 93, .45);
+      const u1 = O.mul(O.add(fx, fy), .7071), v1 = O.mul(O.sub(fx, fy), .7071);
+      const dD1 = gate(O.max(O.sub(O.abs(u1), .16), O.abs(v1)), 94, .42);
+      const dD2 = gate(O.max(O.sub(O.abs(v1), .16), O.abs(u1)), 95, .42);
+      const dFrame = gate(O.abs(O.sub(O.max(O.mul(O.add(ax, ay), .72), O.max(ax, ay)), .36)), 96, .55);
+      const d = O.min(O.min(O.min(dSpine, dTop), O.min(dBot, dD1)), O.min(dD2, dFrame));
+      const carve = O.sub(1, O.smooth(.018, .05, d)), core = O.sub(1, O.smooth(.006, .034, d));
+      const pulse = O.add(.65, O.mul(O.rand(cx, cy, 97), .35)), n = O.fbm(O.scale(p, 2), 8, 4, 99);
+      const stone = O.mixc(k.dark, k.colour, O.clamp(O.add(.35, O.mul(n, .65))));
+      return {
+        col: O.mixc(stone, k.rune, O.mul(carve, .85)),
+        rough: O.clamp(O.mix(.88, .28, core), .15, .96),
+        metal: 0,
+        h: O.clamp(O.sub(O.add(.55, O.mul(n, .25)), O.mul(carve, .45))),
+        emit: O.mulc(k.rune, O.mul(O.mul(core, pulse), glowOn)),
+      };
+    },
+  },
 };
 export const NAMES = Object.keys(RECIPES);

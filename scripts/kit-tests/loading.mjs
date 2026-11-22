@@ -68,14 +68,19 @@ import assert from 'node:assert/strict';
   assert.ok(flat >= 51 && flat <= 54 && edge > flat + 10, 'surfaceMath: the small copies are rougher only where the bumps under them disagree (' + flat + ' on the flat, ' + edge + ' at the step)');
   assert.equal(surfaceMath(new Uint8ClampedArray(12 * 12 * 4), new Uint8ClampedArray(12 * 12 * 4), 12, 2).mips, null, 'surfaceMath: no small copies for a size that does not halve evenly');
   // a recipe painted as plain numbers (what the worker runs) repeats exactly and changes with the seed
-  const { paintRecipe } = await import('../../src/kit/models/recipe-paint.js'), { JS } = await import('../../src/kit/models/ops.js'), { RECIPES } = await import('../../src/kit/models/recipes.js');
-  const K = {}; for (const k in RECIPES.planks.look) K[k] = JS.rgb(RECIPES.planks.look[k]);
+  const { paintRecipe } = await import('../../src/kit/models/recipe-paint.js'), { JS } = await import('../../src/kit/models/ops.js'), { RECIPES, lookK } = await import('../../src/kit/models/recipes.js');
+  const K = lookK(RECIPES.planks, RECIPES.planks.look, JS);
   const p1 = paintRecipe('planks', K, 32, 0), p2 = paintRecipe('planks', K, 32, 0), p3 = paintRecipe('planks', K, 32, 9);
   assert.ok(p1.col.length === 32 * 32 * 4 && p1.col.every((v, i) => v === p2.col[i]) && p1.h.some((v, i) => v !== p3.h[i]) && p1.m.every((v, i) => i % 4 === 3 ? v === 255 : v === 0), 'paintRecipe: the same every time, another pattern for another seed');
+  const Kr = lookK(RECIPES.runes, RECIPES.runes.look, JS), pr = paintRecipe('runes', Kr, 32, 0);
+  assert.ok(pr.e && pr.e.length === 32 * 32 * 4 && pr.e.some((v, i) => i % 4 !== 3 && v > 0), 'paintRecipe: runes recipe outputs emissive pixel buffer');
   // a sculpt as plain arrays (what the worker runs) is the mesh gs.models.sculpt gives
-  const { sculptArrays } = await import('../../src/kit/models/sculpt-arrays.js'), { sculpt } = await import('../../src/kit/models/sculpt.js');
+  const { sculptArrays, sculptAnyArrays } = await import('../../src/kit/models/sculpt-arrays.js'), { sculpt } = await import('../../src/kit/models/sculpt.js');
   const sh = [{ ball: .3 }, { ball: .2, at: [.3, 0, 0] }], arr = sculptArrays(sh, { res: 16 }), geo = sculpt(sh, { res: 16 });
   assert.ok(arr.P.length === geo.attributes.position.array.length && arr.P.every((v, i) => v === geo.attributes.position.array[i]) && arr.I.length === geo.index.count && arr.C === null, 'sculptArrays: the same mesh as sculpt()');
+  const mSh = [{ box: [.2, .2, .2], slot: 0 }, { extrude: [[0, 0], [.2, .1], [0, .3], [-.2, .1]], depth: .02, slot: 1 }];
+  const mArr = sculptAnyArrays(mSh, { res: 16 }), mGrp = sculpt(mSh, { res: 16 });
+  assert.ok(mArr.multi && mArr.parts.length === 2 && mGrp.children.length === 2 && mArr.parts[1].P.length === mGrp.children[1].geometry.attributes.position.array.length, 'sculptAnyArrays: multi-slot matches sculpt()');
   // the workers' line (jobs.js): what a loading card waits for goes ahead of sounds, and sounds never hold every worker
   {
     const { pool } = await import('../../src/kit/jobs.js'), had = globalThis.Worker; globalThis.Worker = function () {};   // (a pool is off where there are no workers at all)

@@ -1497,7 +1497,7 @@ function seeThrough(r, w, h) {
  * A PBR material. col: base colour; rough/metal 0..1; glow: emissive strength (values above 1
  * bloom); tex: a surface() set; rep: texture repeat [u, v]. Extra options pass to three.js.
  */
-export function pbr(col = '#ffffff', { rough = .6, metal = 0, glow = 0, glowCol, tex, rep, clear = 0, sss, depth = 0, aniso = 0, anisoDir = 0, film = 0, glass, wet = 0, porosity, ...o } = {}) {
+export function pbr(col = '#ffffff', { rough = .6, metal = 0, glow, glowCol, tex, rep, clear = 0, sss, depth = 0, aniso = 0, anisoDir = 0, film = 0, glass, wet = 0, porosity, ...o } = {}) {
   const M = clear || o.sheen || sss || aniso || film || glass || wet ? MeshPhysicalMaterial : MeshStandardMaterial;
   const m = new M({ color: col, roughness: rough, metalness: metal, ...o });
   if (clear) { m.clearcoat = clear; m.clearcoatRoughness = .15; }
@@ -1521,6 +1521,7 @@ export function pbr(col = '#ffffff', { rough = .6, metal = 0, glow = 0, glowCol,
   if (tex) {
     const t = rep ? tex.repeat(rep[0], rep[1]) : tex;
     m.map = t.map; m.normalMap = t.normal; m.roughnessMap = t.rough; if (t.metal) { m.metalnessMap = t.metal; }
+    if (t.emissive && glow !== 0) { m.emissiveMap = t.emissive; if (!glow) { m.emissive = new Color(glowCol || '#ffffff'); m.emissiveIntensity = 1; } }
     m.normalScale.set(t.ns ?? 1, t.ns ?? 1);
     // depth (in texture widths, e.g. .04): parallax occlusion mapping on WebGPU, the bumps' raised parts
     // standing up and hiding what's behind them as you look across the surface (bricks, cobbles, planks);
@@ -1542,19 +1543,20 @@ const CPU = { willReadFrequently: true };
  * rough). The kit turns the height layer into a normal map. Returns { map, normal, rough,
  * repeat(u, v) } where repeat() returns a copy with that tiling.
  */
-export function surface(size, paint, { strength = 2.5, metal = false, worker = null } = {}) {
+export function surface(size, paint, { strength = 2.5, metal = false, emissive = false, worker = null } = {}) {
   // (worker, kit use: ['recipe', data], a job that paints the same layers as paint() off the main thread)
   const mk = () => { const c = document.createElement('canvas'); c.width = c.height = size; return c; };
   const C = mk(), Hc = mk(), Rc = mk(), N = mk(), g = { col: C.getContext('2d', CPU), h: Hc.getContext('2d', CPU), r: Rc.getContext('2d', CPU), size };
   N.getContext('2d', CPU);
   g.h.fillStyle = '#808080'; g.h.fillRect(0, 0, size, size); g.r.fillStyle = '#999'; g.r.fillRect(0, 0, size, size);
   const Mc = metal ? mk() : null; if (Mc) { g.m = Mc.getContext('2d', CPU); g.m.fillStyle = '#000'; g.m.fillRect(0, 0, size, size); }   // (metal: white = metal; its blue is what three reads)
+  const Ec = emissive ? mk() : null; if (Ec) { g.e = Ec.getContext('2d', CPU); g.e.fillStyle = '#000'; g.e.fillRect(0, 0, size, size); }
   const tx = (cv, srgb, pack = true) => { const t = new CanvasTexture(cv); t.wrapS = t.wrapT = RepeatWrapping; t.colorSpace = srgb ? SRGBColorSpace : NoColorSpace; t.anisotropy = 4; t.minFilter = LinearMipmapLinearFilter; if (pack) t.userData.gsPack = srgb ? 'srgb' : 'linear'; return t; };
   // core: what every copy of this set shares. nf (the normals as numbers) and rd (the roughness pixels)
   // are there once the number work is done; until then `wait` is its promise and `open` every texture
   // made so far, to be marked changed when the pixels arrive.
   const core = { size, strength, nf: null, rd: null, wait: null, open: [], g, N };
-  const base = { map: tx(C, true), normal: tx(N), rough: tx(Rc, false, false), height: tx(Hc), size, core, ...(Mc ? { metal: tx(Mc) } : {}), canvases: { col: C, h: Hc, r: Rc, ...(Mc ? { m: Mc } : {}) } };
+  const base = { map: tx(C, true), normal: tx(N), rough: tx(Rc, false, false), height: tx(Hc), size, core, ...(Mc ? { metal: tx(Mc) } : {}), ...(Ec ? { emissive: tx(Ec, true) } : {}), canvases: { col: C, h: Hc, r: Rc, ...(Mc ? { m: Mc } : {}), ...(Ec ? { e: Ec } : {}) } };
   for (const k of TEX) if (base[k]) core.open.push([k, base[k]]);
   noteHeight(base.normal, base.height, core);   // (which height picture a material's bumps came from, and whether it is painted yet: real surface detail reads it, relief.js)
   // The number work (height -> normal map, rougher small copies of the roughness map) is four fifths of
@@ -1580,13 +1582,13 @@ export function surface(size, paint, { strength = 2.5, metal = false, worker = n
   };
   return { ...base, repeat: set };
 }
-const TEX = ['map', 'normal', 'rough', 'height', 'metal'];
+const TEX = ['map', 'normal', 'rough', 'height', 'metal', 'emissive'];
 // a surface's number work is in (r), or couldn't be done in a worker (null: done here from the canvases)
 function bakeDone(core, r) {
   if (core.nf) return;
   const { size, g, N } = core, put = (ctx, d) => ctx.putImageData(new ImageData(d, size, size), 0, 0);
   if (!r) { if (core.paint) core.paint(g); r = surfaceMath(g.h.getImageData(0, 0, size, size).data, g.r.getImageData(0, 0, size, size).data, size, core.strength); }
-  else if (r.layers) { put(g.col, r.layers.col); put(g.h, r.layers.h); put(g.r, r.layers.r); if (g.m) put(g.m, r.layers.m); }   // (painted in the worker)
+  else if (r.layers) { put(g.col, r.layers.col); put(g.h, r.layers.h); put(g.r, r.layers.r); if (g.m && r.layers.m) put(g.m, r.layers.m); if (g.e && r.layers.e) put(g.e, r.layers.e); }   // (painted in the worker)
   put(N.getContext('2d'), r.out);
   core.nf = r.nf; core.rd = r.rd;
   const mips = r.mips && mipCanvases(r.mips);
@@ -1625,7 +1627,7 @@ export function detail(big, fine, { times = 4, strength = .7 } = {}) {
   noteHeight(base.normal, base.height);
   const set = (u, v, b = base) => {
     if (u === 1 && v === 1) return { ...b, repeat: set };
-    const cl = { ...b }; for (const k of ['map', 'normal', 'rough', 'height']) if (b[k]) { cl[k] = b[k].clone(); cl[k].repeat.set(u, v); cl[k].needsUpdate = true; }
+    const cl = { ...b }; for (const k of TEX) if (b[k]) { cl[k] = b[k].clone(); cl[k].repeat.set(u, v); cl[k].needsUpdate = true; }
     noteHeight(cl.normal, cl.height);
     return { ...cl, repeat: set };
   };
