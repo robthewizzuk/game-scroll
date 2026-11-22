@@ -195,7 +195,7 @@ async function music(b) {
   await p.game(CASUAL, { music: { mood: 'heroic', vol: .6 } }); await p.waitForTimeout(300); await p.evaluate(() => __gs.start());
   await p.waitForFunction(() => __gs.soundtrack.now && __gs.soundtrack.now.tuned, null, { timeout: 30000 }).catch(() => {});
   a = await now(p);
-  check(a && a.playing && a.set === 'orchestra' && a.tuned, 'a phone-style game with a heroic tune gets the orchestra, once its instruments are in', JSON.stringify(a));
+  check(a && a.playing && a.set === 'style' && ['cinematic', 'march', 'rock'].includes(a.style) && a.tuned, 'a phone-style game with a heroic tune gets a heroic style played by its own band, once its instruments are in', JSON.stringify(a));
   await p.game(PIXEL, {}); await p.waitForTimeout(400);
   check(await now(p) === null, 'leaving the game stops it');
   await p.done();

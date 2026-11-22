@@ -1,0 +1,39 @@
+<!doctype html><meta charset="utf-8"><title>music samples</title>
+<script type="module">
+// Plays a game's soundtrack the way the app does (gs.sound.compose + music() + the app's soundtrack) for
+// a number of seconds while a pretend round climbs to its goal, and records what the player would hear.
+// scripts/music-samples.cjs drives it and turns the recording into an mp3.
+// ?mood=chase&style=funk&set=band&seed=my-game&seconds=40&bars=8&retro=1
+const q = new URLSearchParams(location.search), seconds = +(q.get('seconds') || 40);
+try {
+  const snd = await import('/src/kit/sound.js'), { audio } = await import('/src/sfx.js'), { soundtrack } = await import('/src/soundtrack.js');
+  const a = audio(); await a.ctx.resume();
+  for (let i = 0; i < 5; i++) try { snd.Tone(); break; } catch (e) { if (e.kitLoading) await e.kitLoading; else throw e; }
+  const music = { mood: q.get('mood') || 'happy' };
+  for (const k of ['style', 'set', 'key', 'form']) if (q.get(k)) music[k] = q.get(k);
+  if (q.get('bars')) music.bars = +q.get('bars');
+  if (q.get('tempo')) music.tempo = +q.get('tempo');
+  const def = { id: q.get('seed') || 'music-sample', music, retro: q.get('retro') === '1' };
+  const dest = a.ctx.createMediaStreamDestination(); a.end.connect(dest);
+  const rec = new MediaRecorder(dest.stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 256000 }), chunks = [];
+  rec.ondataavailable = e => chunks.push(e.data);
+  soundtrack.prepare(def);
+  await new Promise(r => setTimeout(r, 300));
+  rec.start(); soundtrack.start(def);
+  const goal = 100, t0 = performance.now(); let last = t0, score = 0, nextScore = 2.5;
+  await new Promise(done => {
+    const iv = setInterval(() => {
+      const now = performance.now(), t = (now - t0) / 1000, dt = (now - last) / 1000; last = now;
+      if (t > nextScore) { score = Math.min(goal, score + goal / Math.max(1, (seconds - 4) / 2.5)); nextScore += 2.5; soundtrack.tap(); }
+      soundtrack.update(dt, score, goal);
+      if (t > seconds) { clearInterval(iv); done(); }
+    }, 50);
+  });
+  window.info = soundtrack.now;
+  soundtrack.stop(); await new Promise(r => setTimeout(r, 600));
+  rec.stop(); await new Promise(r => { rec.onstop = r; });
+  const buf = new Uint8Array(await new Blob(chunks).arrayBuffer());
+  let s = ''; for (let i = 0; i < buf.length; i += 32768) s += String.fromCharCode(...buf.subarray(i, i + 32768));
+  window.result = { ok: true, webm: btoa(s), info: window.info };
+} catch (e) { window.result = { ok: false, error: String(e && e.stack || e) }; }
+</script>

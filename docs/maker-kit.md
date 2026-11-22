@@ -411,24 +411,36 @@ tune.start(); tune.speed(1.2); tune.stop();
   fades (an alarm, a horn); `wobble: [times a second, cents]` is vibrato.
 - **`music({ tempo, lead, bass, pad, arp, drums, vol, swing })`**: a looping tune. Each part is a
   line of eighth-note steps: a note, `.` for a rest, `-` to hold the note before. Drums: `k` kick,
-  `s` snare, `h` hi-hat, `c` crash (several at once: `kh`). Parts can be different lengths.
+  `s` snare, `h` hi-hat, `c` crash, `o` open hi-hat, `r` ride, `t` tom (one after another falls in
+  pitch: a fill), `p` clap, `b` rim or clave, `g` a soft ghost snare (several at once: `kh`). Parts can be
+  different lengths. `accent: [1, .7, .85, .7, ...]` makes some steps of a bar stronger, `loopFrom` is the step
+  it goes back to at its end (a song's intro plays once), and `fx: { space, echo, steps, pump, tone }` with
+  `mix: { lead: { pan, space, echo }, ... }` give it a room (the mixer's echo tail made in code, kept apart from
+  the world's echo), an echo on the beat, stereo, and pumping under the kick. `compose()` writes all of these.
 - **Instruments**: `music({ set: 'band', ... })` plays the same tune on real-sounding instruments
   made in code (Tone.js; no sound files). Sets: `'chip'` (square and triangle waves, the default),
   `'synth'` (saw lead, sub bass, warm pad, 808 drums), `'band'` (electric piano, bass guitar, organ, a
   drum kit) and `'orchestra'` (flute, cello, strings, harp, timpani). Swap single parts with
   `voices: { lead: 'bell', drums: 'kit' }`: `saw` `sub` `warm` `pulse` `epiano` `bassguitar` `organ`
-  `pick` `flute` `cello` `strings` `harp` `brass` `bell` `kalimba` `marimba` `steelpan`, drum kits
-  `kit` `808` `concert`. The instruments load the first time a tune asks for them; it plays in the
-  chip sound until they're in (`song.tuned` says when). Every set comes out about as loud as the others.
+  `pick` `flute` `cello` `strings` `harp` `brass` `bell` `kalimba` `marimba` `steelpan` `pluck` `guitar`
+  (overdriven) `chug` (a rhythm guitar) `clav` `upright` (bass) `vibes` `nylon` (guitar) `reed` (accordion,
+  melodica) `supersaw` `acid` `glass` (a soft FM pad) `pizz` (plucked strings) `whistle` `horn` `tuba`
+  `square`, drum kits `kit` `808` `concert` `rock` `brush` (jazz) `electro` `lofi` `hand` (hand drums, shaker,
+  claves). `set: 'style'` plays a `compose()` style's own band. The instruments load the first time a tune
+  asks for them; it plays in the chip sound until they're in (`song.tuned` says when). Every set comes out
+  about as loud as the others.
 - **`instrument('kalimba')`**: one of those voices to play yourself, for a piano, a xylophone or a
   rhythm game: `const k = instrument('kalimba'); k.play('C5', { len: .4, vol: .8 });`. Make it in
   `make()` or `reset()` (it loads first).
-- **A soundtrack in one line**: `music: 'chase'` in the definition and the app plays an original tune
-  under each round, written from that mood and the game's id (so every game gets its own). It builds
+- **A soundtrack in one line**: `music: 'chase'` in the definition and the app plays an original song
+  under each round, written from that mood and the game's id (so every game gets its own): a short intro,
+  verses, choruses with a hook, a bridge and a last chorus, in a style that suits the mood. It builds
   as the score nears the goal, lifts when the player scores, leans its tempo to how fast they tap,
   holds on the pause screen and stops when the round ends. Moods: `happy` `calm` `tense` `spooky`
-  `heroic` `sad` `silly` `chase` `puzzle`. Pixel styles get the chip sound and the others a set to
-  suit the mood, or say more: `music: { mood: 'heroic', set: 'orchestra', vol: .8, tempo: 120, key: 'D', bars: 8 }`.
+  `heroic` `sad` `silly` `chase` `puzzle` `dreamy` `groovy` `epic` `mystery`. Name the style if you like
+  (`pop` `rock` `funk` `disco` `jazz` `bossa` `reggae` `waltz` `electro` `lofi` `arcade` `cinematic`
+  `ambient` `jig` `march` `shuffle`). Pixel styles get the chip sound and the others the style's own
+  band, or say more: `music: { mood: 'heroic', style: 'march', set: 'orchestra', vol: .8, tempo: 120, key: 'D', bars: 8 }`.
   A game with its own `music()` calls leaves the field out.
 - Start your own music in `update()`, not in `reset()` (reset also runs while the game waits in the
   feed). The app stops all music when a round ends or the player moves to another game.
@@ -3401,23 +3413,41 @@ is the same on every phone.
 
 ## Music composer
 
-`gs.sound.compose({ mood, seed })` writes an original looping tune: chords from the mood's
-progressions, a bass line, pads, an arpeggio, drums, and a melody built from a two-bar idea that comes
-back fitted to the next chords and ends on the home note. The same seed always gives the same tune, so
-use your game's id and every game gets its own soundtrack. Moods: `happy`, `calm`, `tense`, `spooky`,
-`heroic`, `sad`, `silly`, `chase`, `puzzle`. `tempo`, `key` ('D', 'Bb') and `bars: 8` (a second half
-that answers the first) are optional.
+`gs.sound.compose({ mood, style, seed })` writes an original song, about a minute and a half long: a
+two-bar intro, then verse, chorus, verse, chorus, bridge and a last chorus (jazz, bossa and waltz go A A B A;
+electro builds and drops), and round again from the first verse. Each section has its own chord
+progression, groove and arrangement, and drum fills lead from one to the next. The chords are three voices
+led smoothly from chord to chord (sevenths and ninths in the styles that want them), the bass follows the
+style (pumping, walking, boogie, reggae's off-beat, an octave disco line), and the melody is built from a
+two-bar idea per section that comes back fitted to the next chords and is answered: the chorus has a hook it
+says three times, and the last chorus has the same hook (in the brighter moods sometimes a whole tone up).
+Under the chorus a second line sings a third below; under a verse it holds each chord's third.
+
+The same seed always gives the same song, so use your game's id and every game gets its own soundtrack.
+Moods: `happy`, `calm`, `tense`, `spooky`, `heroic`, `sad`, `silly`, `chase`, `puzzle`, `dreamy`, `groovy`,
+`epic`, `mystery`. Styles (`gs.sound.STYLES`): `pop`, `rock`, `funk`, `disco`, `jazz`, `bossa`, `reggae`,
+`waltz` (3/4), `electro`, `lofi`, `arcade`, `cinematic`, `ambient`, `jig` (6/8), `march`, `shuffle`; left out,
+the seed picks one that suits the mood. `tempo` (beats a minute), `key` ('D', 'Bb') and `bars: 4 | 8` (a
+short loop instead of a song) are optional.
 
 ```js
-const tune = music(compose({ mood: 'chase', seed: 'my-game' }));
+const tune = music(compose({ mood: 'chase', seed: 'my-game' }));                               // chip sound
+const tune = music({ ...compose({ mood: 'calm', style: 'bossa', seed: 'my-game' }), set: 'style' });  // its own band
 update(dt) { if (!tune.playing) tune.start(); tune.intensity(danger); }   // arpeggio, busier drums, harmony
 ```
+
+Each style names its own band in `sound.voices` (bossa: flute, nylon guitar, upright bass, hand drums), its
+room and echo in `sound.fx` (reggae's long echo, lofi's dull top, electro pumping under the kick) and where each
+part sits in `sound.mix`; `set: 'style'` plays them, another set keeps the room and echo with its own
+instruments, and `'chip'` stays dry. Listen to any of them with `node scripts/music-samples.cjs <out dir>
+name=mood:style` (an mp3 of the soundtrack as a round plays it).
 
 For a tune that simply plays under the rounds and follows the action, put `music: 'chase'` in the
 definition instead (see [Sound](#sound)): the app does all of this for you.
 
 It returns music()'s parts with `layers: { arp, drums2, lead2 }`, so `intensity()` and `follow()` build
-it up. `info` has the key, mode and chords, plus `win` and `lose` jingles for `notes()` in the same key.
+it up. `info` has the style, key, mode, beats a minute, sections and chords, plus `win` and `lose` jingles for
+`notes()` in the same key.
 Music theory (scales and modes) comes from Tonal (MIT).
 
 ## Car radio

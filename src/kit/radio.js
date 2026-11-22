@@ -27,15 +27,15 @@ import { own } from './cleanup.js';
 
 // ---- the stations that come with it (all made up)
 export const STATIONS = [
-  { name: 'Kerbside 88', freq: '88.1', mood: 'happy', set: 'synth', tagline: 'Hits for the road.', talk: .8,
+  { name: 'Kerbside 88', freq: '88.1', mood: 'happy', style: 'pop', set: 'style', tagline: 'Hits for the road.', talk: .8,
     dj: { name: 'Dee Luxe', voice: 'woman', take: 0, pitch: 1.06, rate: 1.06, persona: 'a bubbly, upbeat pop DJ', sign: ['Keep it sunny, drivers.', 'Windows down, volume up.'] } },
-  { name: 'Owl Hours', freq: '92.4', mood: 'calm', set: 'band', voices: { lead: 'epiano' }, tagline: 'Slow songs for long roads.', talk: .6,
+  { name: 'Owl Hours', freq: '92.4', mood: 'calm', style: 'lofi', set: 'style', voices: { lead: 'epiano' }, tagline: 'Slow songs for long roads.', talk: .6,
     dj: { name: 'Marlow Quill', voice: 'man', take: 0, pitch: .9, rate: .9, persona: 'a calm, velvet-voiced late-night DJ', sign: ['Easy does it.', 'Mind how you go.'] } },
-  { name: 'Redline 104', freq: '104.7', mood: 'chase', set: 'synth', tagline: 'Fast music. Faster cars.', talk: .7,
+  { name: 'Redline 104', freq: '104.7', mood: 'chase', style: 'electro', set: 'style', tagline: 'Fast music. Faster cars.', talk: .7,
     dj: { name: 'Volt', voice: 'man', take: 1, pitch: 1.1, rate: 1.12, persona: 'a hyped, fast-talking dance DJ', sign: ['Foot down!', 'No brakes on this one.'] } },
-  { name: 'Gilded 97', freq: '97.3', mood: 'heroic', set: 'orchestra', tagline: 'The grand sound of the city.', talk: .5,
+  { name: 'Gilded 97', freq: '97.3', mood: 'heroic', style: 'cinematic', set: 'style', tagline: 'The grand sound of the city.', talk: .5,
     dj: { name: 'Hesper Vane', voice: 'woman', take: 1, pitch: .96, rate: .94, persona: 'a grand, slightly posh classical presenter', sign: ['Simply splendid.', 'Do sit back.'] } },
-  { name: 'Honk 101', freq: '101.1', mood: 'silly', set: 'chip', tagline: 'Beep beep, it\'s Honk!', talk: 1,
+  { name: 'Honk 101', freq: '101.1', mood: 'silly', style: 'arcade', set: 'chip', tagline: 'Beep beep, it\'s Honk!', talk: 1,
     dj: { name: 'Bonnie Klaxon', voice: 'woman', take: 2, pitch: 1.18, rate: 1.1, persona: 'a giggly, silly cartoon DJ who loves car horns', sign: ['Honk if you love it!', 'Toot toot!'] } },
 ];
 
@@ -97,13 +97,13 @@ const talkTime = text => .6 + text.length * .065;   // about how long a line tak
 
 /** A made-up song: title, artist, the tune's seed and how long it plays. */
 function songOf(st, r, n) {
-  const seed = `${st.seed}|song${n}`, tune = compose({ mood: st.mood, seed, bars: 8 }), loop = tune.tempo ? 8 * 8 * 60 / tune.tempo / 2 : 16;
+  const seed = `${st.seed}|song${n}`, tune = compose({ mood: st.mood, style: st.style, seed, bars: 8 }), loop = tune.tempo ? tune.lead.split(' ').length * 60 / tune.tempo / 2 : 16;
   return { title: r.pick(TITLES)(r), artist: r.pick(ARTISTS)(r), seed, tune, loops: r.int(4, 5), loop, get len() { return this.loops * this.loop; } };
 }
 
 export class Radio {
   /**
-   * stations: your own list ({ name, freq, mood, set, voices, tagline, talk (0..1, how chatty), dj: { name,
+   * stations: your own list ({ name, freq, mood, style (compose()'s), set ('style': the style's own band), voices, tagline, talk (0..1, how chatty), dj: { name,
    * voice: 'woman' | 'man', take, pitch, rate, persona, sign: [catch phrases] } }), or leave it for the five
    * that come with it. seed: a different seed, different songs. ai: a gs.phoneai PhoneAI (or anything with
    * ask(prompt, { fallback })) to write the DJs' lines. on: start with a station playing (false: off).
@@ -119,7 +119,7 @@ export class Radio {
     this.index = Math.max(0, Math.min(this.stations.length - 1, station | 0));
     for (const st of this.stations) this.prime(st);
     // the stations' instruments, made under the round's loading screen (a song, or the bed under a break)
-    for (const st of this.stations) { const s = st.seg.kind === 'song' ? st.seg.song : st.after.song; expectTune({ ...s.tune, set: st.set || 'chip', voices: st.voices || null }); expectTune({ pad: s.tune.pad || 'C4', pad2: 'C4', set: st.set || 'chip' }); }
+    for (const st of this.stations) { const s = st.seg.kind === 'song' ? st.seg.song : st.after.song; expectTune({ ...s.tune, set: st.set || 'chip', voices: st.voices || null }); expectTune({ pad: s.tune.pad || 'C4', pad2: 'C4', pad3: 'C4', sound: s.tune.sound, set: st.set || 'chip' }); }
     own(this);
   }
   // ---- a station's own clock: a song, a break, a song... each made one step ahead
@@ -306,7 +306,7 @@ export class Radio {
     if (this.track) this.stopTune();
     const nx = seg.next?.song?.tune;
     if (ch && nx && (!this.bed || !this.bed.playing)) {   // a soft bed of the next song's chords under the DJ
-      this.bed?.stop(); this.bed = music({ tempo: nx.tempo, pad: nx.pad, pad2: nx.pad2, set: st.set || 'chip', out: ch.input, vol: .3 }).start();
+      this.bed?.stop(); this.bed = music({ tempo: nx.tempo, pad: nx.pad, pad2: nx.pad2, pad3: nx.pad3, sound: nx.sound, set: st.set || 'chip', out: ch.input, vol: .3 }).start();
     }
     this.talk(st, seg);
   }

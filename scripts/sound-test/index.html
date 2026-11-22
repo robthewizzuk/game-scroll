@@ -74,7 +74,7 @@ try {
   }
 
   if (part === 'band') {
-    const SLOT = 3; offline(SLOT * 60);
+    const SLOT = 3; offline(SLOT * 130);
     const snd = await import('/src/kit/sound.js'), { audio } = await import('/src/sfx.js'), I = await import('/src/kit/instruments.js');
     const a = audio(), T = await import('tone');
     T.setContext(a.ctx);
@@ -82,19 +82,32 @@ try {
     // the chip voices music() plays, for comparison: [wave, volume] and the note each part is tried at
     const ROLE = { lead: ['square', .028, 'C5'], bass: ['triangle', .07, 'C2'], pad: ['sine', .03, 'E4'], arp: ['square', .018, 'G5'] };
     const roleOf = {}; for (const set of Object.values(I.SETS)) if (set) for (const [role, v] of Object.entries(set)) if (role !== 'drums') roleOf[v] = role;
+    for (const [v, d] of Object.entries(I.VOICES)) if (!roleOf[v] && d.role) roleOf[v] = d.role;   // (the styles' voices say their part)
     const voices = Object.keys(I.VOICES), jobs = [], labels = [];
     for (const [role, [wave, vol, n]] of Object.entries(ROLE)) { labels.push('chip ' + role); jobs.push(() => snd.tone(n, { len: .45, wave, vol, out: bus, attack: role === 'pad' ? .05 : .005 })); }
     for (const v of voices) { const role = roleOf[v] || 'lead'; labels.push(`${v} (${role})`); jobs.push(() => { const i = I.makeVoice(T, v, bus); i.play(snd.freq(ROLE[role][2]), .45, a.ctx.currentTime + .02, 1); }); }
-    const CHIP = { k: () => snd.tone(150, { len: .12, wave: 'sine', vol: .14, slide: -110, out: bus }), s: () => snd.noise(.12, { vol: .07, from: 5000, to: 1500, filter: 'bandpass', q: .7, out: bus }), h: () => snd.noise(.03, { vol: .03, from: 9000, to: 7000, filter: 'highpass', out: bus }), c: () => snd.noise(.4, { vol: .03, from: 9000, to: 4000, filter: 'highpass', out: bus }) };
-    for (const d of 'kshc') { labels.push('chip drum ' + d); jobs.push(CHIP[d]); }
-    for (const kit of Object.keys(I.KITS)) for (const d of 'kshc') { labels.push(`${kit} ${d}`); jobs.push(() => { const k = I.makeKit(T, kit, bus); k.hit(d, a.ctx.currentTime + .02, 1); }); }
+    // (the chip drums as music() plays them: src/kit/sound.js DRUM)
+    const CHIP = {
+      k: () => snd.tone(150, { len: .12, wave: 'sine', vol: .14, slide: -110, out: bus }), s: () => snd.noise(.12, { vol: .07, from: 5000, to: 1500, filter: 'bandpass', q: .7, out: bus }),
+      h: () => snd.noise(.03, { vol: .03, from: 9000, to: 7000, filter: 'highpass', out: bus }), c: () => snd.noise(.4, { vol: .03, from: 9000, to: 4000, filter: 'highpass', out: bus }),
+      o: () => snd.noise(.16, { vol: .028, from: 9000, to: 6500, filter: 'highpass', out: bus }), r: () => { snd.noise(.22, { vol: .028, from: 6000, to: 5000, filter: 'bandpass', q: 2, out: bus }); snd.tone(3100, { len: .2, wave: 'sine', vol: .006, out: bus }); },
+      t: () => snd.tone(190, { len: .18, wave: 'sine', vol: .12, slide: -70, out: bus }), p: () => { for (let i = 0; i < 3; i++) snd.noise(i < 2 ? .012 : .1, { vol: .12, from: 1700, to: 1200, filter: 'bandpass', q: 1.2, at: i * .011, out: bus }); },
+      b: () => snd.tone(1900, { len: .035, wave: 'triangle', vol: .05, out: bus }),
+    };
+    const DR = Object.keys(CHIP).join('');
+    for (const d of DR) { labels.push('chip drum ' + d); jobs.push(CHIP[d]); }
+    const drumsOf = kit => [...new Set(['k', 's', 'h', 'c', ...Object.keys(I.KITS[kit])])];
+    for (const kit of Object.keys(I.KITS)) for (const d of drumsOf(kit)) { labels.push(`${kit} ${d}`); jobs.push(() => { const k = I.makeKit(T, kit, bus); k.hit(d, a.ctx.currentTime + .02, 1); }); }
     const r = await render(a, jobs, SLOT);
     const by = {}; labels.forEach((l, i) => { by[l] = r[i]; note(`${l.padEnd(22)} peak ${db(r[i].pre)} dB  rms ${db(r[i].rms)} dB  ${r[i].len.toFixed(2)} s`); });
     const bad = [];
     for (const v of voices) { const role = roleOf[v] || 'lead', m = by[`${v} (${role})`], ref = by['chip ' + role]; const k = m.rms / ref.rms; if (!(m.pre > .004 && m.pre < .3) || !(k > .3 && k < 2)) bad.push(`${v} ${k.toFixed(2)}x chip ${role}`); }
     ok(!bad.length, 'every instrument sounds, at about the level of the chip voice for its part' + (bad.length ? ': ' + bad.join('; ') : ''));
     const badd = [];
-    for (const kit of Object.keys(I.KITS)) for (const d of 'kshc') { const m = by[`${kit} ${d}`], ref = by['chip drum ' + d], k = m.pre / ref.pre; if (!(m.pre > .004 && m.pre < .3) || !(k > .3 && k < 2.2)) badd.push(`${kit} ${d} ${k.toFixed(2)}x`); }
+    for (const kit of Object.keys(I.KITS)) for (const d of drumsOf(kit)) { const m = by[`${kit} ${d}`], ref = by['chip drum ' + d], k = m.pre / ref.pre; if (!(m.pre > .004 && m.pre < .3) || !(k > .3 && k < 2.2)) badd.push(`${kit} ${d} ${k.toFixed(2)}x`); }
+    // every drum letter plays in every kit (its own, or one standing in)
+    const missing = []; for (const kit of Object.keys(I.KITS)) { const k = I.makeKit(T, kit, bus); for (const d of DR + 'g') if (!k.has(d)) missing.push(kit + ' ' + d); k.dispose(); }
+    ok(!missing.length, 'every kit plays every drum letter' + (missing.length ? ': not ' + missing.join(', ') : ''));
     ok(!badd.length, 'every drum sounds, at about the level of the chip drums' + (badd.length ? ': ' + badd.join('; ') : ''));
     ok(Object.keys(I.SETS).join() === 'chip,synth,band,orchestra' && Object.values(I.SETS).every(s => !s || ['lead', 'bass', 'pad', 'arp'].every(p => I.VOICES[s[p]]) && I.KITS[s.drums]), 'each set names a real voice for every part');
     ok(I.voiceFor('band', 'lead2') === 'epiano' && I.voiceFor('chip', 'lead') === null && I.voiceFor('band', 'drums2') === 'kit' && I.voiceFor('synth', 'lead', { lead: 'bell' }) === 'bell' && I.voiceFor('band', 'pad', { pad: 'chip' }) === null && I.voiceFor('band', 'lead', { lead: 'nope' }) === null, 'voiceFor: parts, numbered parts, swaps');
@@ -147,7 +160,7 @@ try {
     const peakNow = () => { an.getFloatTimeDomainData(td); let m = 0; for (const v of td) m = Math.max(m, Math.abs(v)); return m; };
     const levels = {};
     for (const set of ['chip', 'synth', 'band', 'orchestra']) {
-      const tune = snd.music({ ...compose({ mood: 'chase', seed: 'sound-test' }), set }); tune.start().intensity(1, .05);
+      const tune = snd.music({ ...compose({ mood: 'chase', seed: 'sound-test' }), set }); tune.start(tune.loopFrom).intensity(1, .05);   // (from the first verse: past the intro)
       for (let i = 0; i < 100 && !tune.tuned; i++) await wait(50);
       await wait(700); let pk = 0, sum = 0, n = 0; const e = performance.now() + 2600;
       while (performance.now() < e) { pk = Math.max(pk, peakNow()); const l = loud(); sum += l * l; n++; await wait(30); }
