@@ -5,7 +5,7 @@ const { clamp, rnd } = gs.util;
 const { HDView, Particles, pbr, rbox, surface, speckle, spot, THREE } = gs.hd;
 const { perCopy, freeCopies } = gs.props;
 const {
-  Group, Mesh, InstancedMesh, Object3D, Vector3, Matrix4, Color, CatmullRomCurve3, TubeGeometry, CylinderGeometry, TorusGeometry,
+  Group, Mesh, InstancedMesh, Object3D, Vector3, Matrix4, Color, CatmullRomCurve3, TubeGeometry, CylinderGeometry, TorusGeometry, Scene, SphereGeometry,
   OctahedronGeometry, PlaneGeometry, BoxGeometry, ConeGeometry, MeshBasicMaterial, BackSide, DoubleSide, AdditiveBlending, CanvasTexture, SRGBColorSpace,
 } = THREE;
 
@@ -40,8 +40,8 @@ function looks() {
     tube: pbr('#ffffff', { tex: tube, rough: 1, metal: .45, side: BackSide }),
     neon: [pbr('#20e0ff', { glow: 2.4 }), pbr('#ff2a8a', { glow: 2.4 })], ring: pbr('#ffe8c0', { glow: 1.8 }), ringFrame: pbr('#30343c', { rough: .3, metal: .9 }),
     barrier: pbr('#e8e8e8', { rough: .4, clear: .6 }), hazard: pbr('#ff3a20', { glow: 3 }),
-    boost: new MeshBasicMaterial({ color: new Color(.4, 3, 4), transparent: true, opacity: .9, depthWrite: false, blending: AdditiveBlending, side: DoubleSide }),
-    crystal: pbr('#ffd040', { glow: 3, rough: .1, metal: .3 }),
+    boost: new MeshBasicMaterial({ color: new Color(.22, 1.7, 2.3), transparent: true, opacity: .9, depthWrite: false, blending: AdditiveBlending, side: DoubleSide }),
+    crystal: pbr('#ffd040', { glow: 1.5, rough: .1, metal: .3 }),
     tyre: pbr('#141414', { rough: .55 }), rim: pbr('#c8ccd4', { rough: .2, metal: 1 }), glass: pbr('#101820', { rough: .05, metal: .8, clear: 1 }),
     carbon: pbr('#1a1c20', { rough: .35, metal: .5, clear: .6 }), head: pbr('#ffffff', { glow: 3 }), tail: pbr('#ff2020', { glow: 2.5 }),
     flame: new MeshBasicMaterial({ color: new Color(4, 2, .8), transparent: true, opacity: .8, depthWrite: false, blending: AdditiveBlending }),
@@ -122,6 +122,14 @@ function make(api) {
     const { m, G } = looks();
     v = new HDView({ bg: '#05060c', fog: .012, env: .45, sky: '#6080c0', ground: '#201018', amb: .3, fov: 70 }).lampLights(26);
     v.exposure = 1.0; v.bloom = .55;
+    // reflections of the tunnel itself: its dim lining, the two neon lines and a ring's warm glow, as bands round a shell.
+    // (The kit's studio has a bright ceiling panel: mirrored in the cars' lacquer and the lining's polished panels, it
+    // shone white on every car's back and all down the tube.)
+    const es = new Scene(); es.add(new Mesh(new SphereGeometry(40, 24, 12), new MeshBasicMaterial({ color: new Color(.3, .34, .45), side: BackSide })));
+    for (const [r, g, b, rx, rz] of [[.3, 3.4, 4, .5, .2], [4, .5, 1.6, -.6, 1.1], [3, 2.6, 1.9, 1.4, -.5]]) {
+      const band = new Mesh(new TorusGeometry(30, .6, 6, 48), new MeshBasicMaterial({ color: new Color(r, g, b) })); band.rotation.set(rx, 0, rz); es.add(band);
+    }
+    v.envFrom(es);
     // racing through light: anamorphic streaks off the tube's lamps, a touch of grain
     v.film = { halation: .3, grain: 1.2, fringe: .02, streaks: .4, streakLength: .25 };
     head = spot('#e8f0ff', 60, 60, .45); v.scene.add(head, head.target); v.onTier(T => head.setTier(T));
@@ -266,14 +274,20 @@ function make(api) {
     if (state === 'fin' && stT > 2.8) { state = 'over'; api.over(); }
     fx(dt);
   }
-  const C_BOOST = [1, 3, 6], C_EXH = [5, 2.4, .8], C_STRK = [1.2, 1.4, 2];
-  const exhOpt = { x: 0, y: 0, z: 0, life: .18, size: .25, col: C_EXH, ease: 2 };
+  const EXH_KEEP = .85;   // how much of its car's speed an exhaust puff keeps (1: it stays at the tail pipe, 0: it is left on the road)
+  const C_BOOST = [.7, 2.1, 4.2], C_EXH = [3.2, 1.5, .5], C_STRK = [1.2, 1.4, 2];
+  const exhOpt = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: .18, size: .22, col: C_EXH, ease: 2 };
   const strkOpt = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: .5, size: .05, col: C_STRK, a: .7 };
   function fx(dt) {
     add.update(dt); smoke.update(dt);
     // exhaust flames + speed streaks
     for (const c of cars) {
-      if (Math.random() < dt * (c.boost > 0 || (c === me && nitro.on && nitro.v > 0) ? 60 : 18)) { at(c.d - 2.1, c.a, .6, pos, upv); exhOpt.x = pos.x; exhOpt.y = pos.y; exhOpt.z = pos.z; exhOpt.col = c.boost > 0 ? C_BOOST : C_EXH; add.emit(exhOpt); }
+      if (Math.random() < dt * (c.boost > 0 || (c === me && nitro.on && nitro.v > 0) ? 60 : 18)) {
+        // (a puff keeps most of its car's speed, so the exhaust is a short flame behind the car: left standing where it
+        //  was made, each puff was a glowing ball on the road and a fast car trailed a row of them)
+        at(c.d - 2.1, c.a, .6, pos, upv); tangent(c.d, fw); const k = c.sp * EXH_KEEP; exhOpt.x = pos.x; exhOpt.y = pos.y; exhOpt.z = pos.z; exhOpt.vx = fw.x * k; exhOpt.vy = fw.y * k; exhOpt.vz = fw.z * k;
+        exhOpt.col = c.boost > 0 ? C_BOOST : C_EXH; add.emit(exhOpt);
+      }
     }
     if (me.sp > 30 && Math.random() < dt * 40) { at(me.d + rnd(15, 40), rnd(-Math.PI, Math.PI), rnd(.1, 2), pos, upv); tangent(me.d, fw); strkOpt.x = pos.x; strkOpt.y = pos.y; strkOpt.z = pos.z; strkOpt.vx = -fw.x * 30; strkOpt.vy = -fw.y * 30; strkOpt.vz = -fw.z * 30; add.emit(strkOpt); }
   }
@@ -297,8 +311,8 @@ function make(api) {
     at(me.d + 12, me.a, 1.1, camLook);
     v.cam.position.set(camPos.x + rnd(-sh, sh), camPos.y + rnd(-sh, sh), camPos.z + rnd(-sh, sh)); v.cam.up.copy(camUp); v.cam.lookAt(camLook);
     const fov = 68 + clamp((me.sp - 40) * .5, 0, 18); if (Math.abs(v.cam.fov - fov) > .2) { v.cam.fov += (fov - v.cam.fov) * .2; v.cam.updateProjectionMatrix(); }
-    // headlights: a shadow-casting spot just ahead of the car
-    at(me.d + 1.5, me.a, 1.6, pos); head.position.copy(pos); at(me.d + 25, me.a, .2, pos); head.target.position.copy(pos); head.target.updateMatrixWorld();
+    // headlights: a shadow-casting spot at the car's nose (above the bonnet, where it was, it lit the car's own back to white)
+    at(me.d + 2.35, me.a, .7, pos); head.position.copy(pos); at(me.d + 25, me.a, .2, pos); head.target.position.copy(pos); head.target.updateMatrixWorld();
     v.placeLamps(ringSpots, v.cam.position.x, v.cam.position.y, v.cam.position.z, t);
     v.hurt = shake * .5;
   }

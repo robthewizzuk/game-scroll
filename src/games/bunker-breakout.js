@@ -22,6 +22,7 @@ const {
 
 let W = 300, H = 300;
 const CS = 2, WH = 2.7, EYE = 1.45;     // cell size, wall height, eye height (metres)
+const SHAFT_W = 2.5;                     // how wide a lamp's light in the air is at the floor (metres)
 
 /* ---------- shared look: textures, materials, shapes (built once, on first draw) ---------- */
 let M = null;
@@ -127,11 +128,19 @@ function looks() {
     glove: pbr('#2a2420', { rough: .55, clear: .2 }), sleeve: pbr('#2e3a4a', { rough: .9 }), polymer: pbr('#1c1e21', { rough: .6 }),
     ko: pbr('#ffd640', { glow: 4 }),
   };
-  // fake light shafts under lamps: additive cone, bright at the top, fading out
-  const gc = document.createElement('canvas'); gc.width = 4; gc.height = 64; const gx = gc.getContext('2d'), gr = gx.createLinearGradient(0, 0, 0, 64);
-  gr.addColorStop(0, '#000'); gr.addColorStop(.25, '#444'); gr.addColorStop(1, '#fff'); gx.fillStyle = gr; gx.fillRect(0, 0, 4, 64);
-  m.shaft = new MeshBasicMaterial({ color: new Color('#ffc880').multiplyScalar(.045), alphaMap: new CanvasTexture(gc), transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, forceSinglePass: true });
-  m.beam = new MeshBasicMaterial({ color: new Color('#30ff7a').multiplyScalar(.045), alphaMap: m.shaft.alphaMap, transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, forceSinglePass: true });
+  // light in the air under a lamp and over the lift: a soft shape painted on a card that turns to face the player,
+  // brightest by its light and gone before the far end (a cone with a hard edge and a bright foot read as a thing, not as light)
+  const air = (w0, w1) => {           // w0, w1: half widths (0..1 of the card) at the light and at the far end
+    const gc = document.createElement('canvas'); gc.width = 64; gc.height = 128; const gx = gc.getContext('2d'), gi = gx.createImageData(64, 128);
+    for (let y = 0; y < 128; y++) for (let x = 0; x < 64; x++) {
+      const d = y / 127, u = Math.abs((x + .5) / 32 - 1) / (w0 + (w1 - w0) * d), a = u < 1 ? (1 - u * u) ** 2 * (1 - d) ** 1.5 * Math.min(1, d * 12) : 0, o = (y * 64 + x) * 4;
+      gi.data[o] = gi.data[o + 1] = gi.data[o + 2] = a * 255; gi.data[o + 3] = 255;
+    }
+    gx.putImageData(gi, 0, 0);
+    return new CanvasTexture(gc);
+  };
+  const glowCard = (col, k, w0, w1) => new MeshBasicMaterial({ color: new Color(col).multiplyScalar(k), alphaMap: air(w0, w1), transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
+  m.shaft = glowCard('#ffc880', .4, .16, 1); m.beam = glowCard('#30ff7a', .3, .8, .55);
   // muzzle flash star and bullet holes
   const fc = document.createElement('canvas'); fc.width = fc.height = 64; const fx = fc.getContext('2d');
   const fg = fx.createRadialGradient(32, 32, 0, 32, 32, 32); fg.addColorStop(0, '#fff'); fg.addColorStop(.25, '#ffd080'); fg.addColorStop(1, '#0000'); fx.fillStyle = fg;
@@ -429,13 +438,13 @@ function make(api) {
     }
     L.doorIx = new Map(doors.map(d => [d.y * S + d.x, d]));
     // lamps: instanced fittings + light shafts
-    const N = L.lamps.length, shades = new InstancedMesh(G.shade, m.shade, N), bulbs = new InstancedMesh(G.ball, m.bulb, N), shafts = new InstancedMesh(G.cone, m.shaft, N), mx = new Object3D();
+    const N = L.lamps.length, shades = new InstancedMesh(G.shade, m.shade, N), bulbs = new InstancedMesh(G.ball, m.bulb, N), shafts = new InstancedMesh(G.plane, m.shaft, N), mx = new Object3D(), white = new Color(1, 1, 1);
     L.lamps.forEach((l, i) => {
       mx.position.set(l.x, WH - .1, l.z); mx.scale.set(1, 1, 1); mx.rotation.set(0, 0, 0); mx.updateMatrix(); shades.setMatrixAt(i, mx.matrix);
       mx.position.y = WH - .2; mx.scale.setScalar(.08); mx.updateMatrix(); bulbs.setMatrixAt(i, mx.matrix);
-      mx.position.y = (WH - .2) / 2 + .1; mx.scale.set(1.15, WH - .25, 1.15); mx.updateMatrix(); shafts.setMatrixAt(i, mx.matrix);
+      mx.position.y = (WH - .2) / 2 + .1; mx.scale.set(SHAFT_W, WH - .25, 1); mx.updateMatrix(); shafts.setMatrixAt(i, mx.matrix); shafts.setColorAt(i, white);
     });
-    shades.castShadow = false; shafts.renderOrder = 4; world.add(shades, bulbs, shafts); L.bulbs = bulbs;
+    shades.castShadow = false; shafts.renderOrder = 4; shafts.frustumCulled = false; world.add(shades, bulbs, shafts); L.bulbs = bulbs; L.shafts = shafts; L.mx = mx; L.tint = new Color();
     // pipes along some corridor ceilings, for depth
     for (let k = 0; k < 6; k++) { const r = L.rooms[k % L.rooms.length]; const pp = P(G.cyl, m.pipe, { sx: .07, sy: r.w * CS, sz: .07, rz: Math.PI / 2, cast: false }); pp.position.set((r.x + r.w / 2) * CS, WH - .12, r.y * CS + .2 + (k % 2) * .2); world.add(pp); }
     // props
@@ -455,7 +464,7 @@ function make(api) {
     // the lift: glowing ring, light beam, sign
     const ex = { x: (L.exitR.cx + .5) * CS, z: (L.exitR.cy + .5) * CS }; L.exit = ex;
     const ring = P(G.torus, m.green, { s: .75, rx: Math.PI / 2, y: .05, cast: false }), pad = P(G.cyl, m.greenDim, { sx: .8, sy: .04, sz: .8, y: .02, cast: false });
-    const beam = new Mesh(G.cone, m.beam); beam.scale.set(.8, WH, .8); beam.position.y = WH / 2; beam.rotation.x = Math.PI; beam.renderOrder = 4;
+    const beam = new Mesh(G.plane, m.beam); beam.scale.set(1.9, -(WH - .1), 1); beam.position.y = (WH - .1) / 2 + .05; beam.renderOrder = 4; L.beam = beam;   // (upside down: brightest at the ring)
     const sign = P(G.plane, m.sign, { sx: 1, sy: .38, y: 2.1, cast: false }); sign.material.side = DoubleSide;
     const lift = new Group(); lift.position.set(ex.x, 0, ex.z); lift.add(ring, pad, beam, sign); world.add(lift); L.lift = lift; L.sign = sign; L.ring = ring;
     exitL.position.set(ex.x, 1.2, ex.z); exitL.intensity = 3;
@@ -796,6 +805,15 @@ function make(api) {
     }
     for (const p of pickups) if (!p.got) { p.m.rotation.y = t * 1.6; p.m.position.y = .45 + Math.sin(t * 2.4 + p.x) * .06; }
     L.ring.rotation.z = t; L.ring.scale.setScalar(.75 + Math.sin(t * 4) * .04); L.sign.lookAt(v.cam.position.x, 2.1, v.cam.position.z);
+    // the light in the air under each lamp faces the player, and fades out close up (it is a card: walked through, it would pop)
+    const mx = L.mx, cx = cam.position.x, cz = cam.position.z; mx.position.y = (WH - .2) / 2 + .1; mx.scale.set(SHAFT_W, WH - .25, 1);
+    for (let i = 0; i < L.lamps.length; i++) {
+      const l = L.lamps[i], dx = cx - l.x, dz = cz - l.z;
+      mx.position.x = l.x; mx.position.z = l.z; mx.rotation.set(0, Math.atan2(dx, dz), 0); mx.updateMatrix(); L.shafts.setMatrixAt(i, mx.matrix);
+      L.shafts.setColorAt(i, L.tint.setScalar(clamp((Math.hypot(dx, dz) - .8) / 1.4, 0, 1)));
+    }
+    L.shafts.instanceMatrix.needsUpdate = true; L.shafts.instanceColor.needsUpdate = true;
+    L.beam.rotation.y = Math.atan2(cx - L.lift.position.x, cz - L.lift.position.z);
     v.hurt = Math.max(hurtT * .9, pl.hp < 30 && !pl.dead ? .35 + Math.sin(t * 5) * .15 : 0, deadK * .8);
   }
   const CROSS = [[1, 0], [-1, 0], [0, 1], [0, -1]], HITX = [[1, 1], [-1, 1], [1, -1], [-1, -1]];
