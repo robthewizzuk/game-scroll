@@ -1,5 +1,5 @@
 // Checks the frame lab (src/framelab.js): turns it on, plays a 2D game and a Next Gen game (on WebGPU where
-// the test browser has it), records, runs A/B, Shimmer, FG check, Half check and Subgroups check, folds and unfolds (Galaxy Z Fold 8
+// the test browser has it), records, runs A/B, Shimmer, Half check and Subgroups check, folds and unfolds (Galaxy Z Fold 8
 // sizes) and makes the report. Fails on any page error or a tool that doesn't produce its result.
 //   npm run build:bundled && node scripts/framelab-test.cjs [--shots dir] [--report file.html] [2d-id] [3d-id]
 // Timings here are software 3D and mean nothing; this checks that the tools work, not how fast games are.
@@ -126,6 +126,60 @@ const SIZES = { cover: { width: 374, height: 591 }, inner: { width: 549, height:
   check(!!sh && await p.evaluate(() => __hd.sgsrTune === true), 'shimmer scan: ' + sh); await shot('shimmer');
   await p.evaluate(() => document.querySelector('.fl-view [data-a="x"]')?.click());
 
+  if (gpu && info.backend === 'webgpu') {
+    // half precision (src/kit/half.js): this browser's WebGPU has none, so it says so; pretending it had (drawn in full)
+    // tries the switch, the chain built again each way and the Half check's report
+    const no = await p.evaluate(() => __hd.info.half);
+    check(/no half/.test(no), 'half precision: this chip has none and says so: ' + no);
+    await p.evaluate(() => { __hd.halfPretend = true; }); await play(800);
+    await p.evaluate(async () => (await __gs.lab(true)).half());
+    const hc = await p.evaluate(async () => { const L = await __gs.lab(true); const s = L.shots[L.shots.length - 1]; return { notes: s && s.kind === 'half' ? s.notes : [], half: __hd.half, info: __hd.info.half }; });
+    console.log('   Half check: ' + hc.notes.join(' | '));
+    check(/chip time a frame: full [\d.]+ ms, half [\d.]+ ms/.test(hc.notes[0] || '') && hc.notes.some(n => /^  \w[\w ]*: full/.test(n)) && hc.half === true && /^half/.test(hc.info), 'Half check times full and half by pass and puts the switch back');
+    if (hc.notes.length) await shot('half-check');
+    await p.evaluate(() => { document.querySelector('.fl-view [data-a="x"]')?.click(); __hd.halfPretend = false; });
+    // effects spread over frames (src/kit/hd3d-gpu-spread.js): the Spread check times every sample against spread and puts the switch back
+    const spread = await p.evaluate(() => __hd.info.spread);
+    if (spread) {
+      await p.evaluate(async () => (await __gs.lab(true)).spread());
+      const sc = await p.evaluate(async () => { const L = await __gs.lab(true); const s = L.shots[L.shots.length - 1]; return { notes: s && s.kind === 'spread' ? s.notes : [], on: __hd.spread, info: __hd.info.spread }; });
+      console.log('   Spread check: ' + sc.notes.join(' | '));
+      check(/chip time a frame: every sample [\d.]+ ms, spread [\d.]+ ms/.test(sc.notes[0] || '') && sc.notes.some(n => /^  \w[\w ]*: every sample/.test(n)) && sc.on === true && !!sc.info, 'Spread check times every sample and spread by pass and puts the switch back');
+      if (sc.notes.length) await shot('spread-check');
+      await p.evaluate(() => { document.querySelector('.fl-view [data-a="x"]')?.click(); });
+    } else console.log('SKIP Spread check (nothing spread in this game at this tier: ' + JSON.stringify(spread) + ')');
+    // the sky's marched clouds (src/kit/hd3d-gpu-sky.js): the Clouds check times painted against marched and puts the switch back
+    const sky = await p.evaluate(() => __hd.info.sky);
+    if (/clouds/.test(sky || '')) {
+      await p.evaluate(async () => (await __gs.lab(true)).clouds());
+      const cc = await p.evaluate(async () => { const L = await __gs.lab(true); const s = L.shots[L.shots.length - 1]; return { notes: s && s.kind === 'clouds' ? s.notes : [], on: __hd.clouds }; });
+      console.log('   Clouds check: ' + cc.notes.join(' | '));
+      check(/chip time a frame: painted [\d.]+ ms, marched [\d.]+ ms/.test(cc.notes[0] || '') && cc.on === true, 'Clouds check times painted and marched clouds and puts the switch back');
+      if (cc.notes.length) await shot('clouds-check');
+      await p.evaluate(() => { document.querySelector('.fl-view [data-a="x"]')?.click(); });
+    } else console.log('SKIP Clouds check (no marched clouds in this game at this tier: ' + JSON.stringify(sky) + ')');
+    // WebGPU subgroups in the kit's compute passes (src/kit/subgroups.js): the report says whether the chip has them, and the Subgroups check times plain against subgroups and puts the switch back
+    const sub = await p.evaluate(() => __hd.info.subgroups);
+    check(/^(on|off)/.test(sub || ''), 'the chip says whether it has subgroups: ' + sub);
+    if (/^on/.test(sub || '')) {
+      await p.evaluate(async () => (await __gs.lab(true)).subgroups());
+      const gc = await p.evaluate(async () => { const L = await __gs.lab(true); const s = L.shots[L.shots.length - 1]; return { notes: s && s.kind === 'subgroups' ? s.notes : [], on: __hd.subgroups }; });
+      console.log('   Subgroups check: ' + gc.notes.join(' | '));
+      check(/chip time a frame: plain [\d.]+ ms, subgroups [\d.]+ ms/.test(gc.notes[0] || '') && gc.on === true, 'Subgroups check times plain and subgroups and puts the switch back');
+      if (gc.notes.length) await shot('subgroups-check');
+      await p.evaluate(() => { document.querySelector('.fl-view [data-a="x"]')?.click(); });
+    } else console.log('SKIP Subgroups check (none on this chip: ' + JSON.stringify(sub) + ')');
+  }
+
+  await p.evaluate(async () => (await __gs.lab(true)).rec(false));
+  const sum3 = await p.evaluate(async () => (await __gs.lab(true)).summary());
+  console.log('   ' + sum3.split('\n').join('\n   '));
+  check(/avg [\d.]+ fps/.test(sum3), `${id3d}: recording summary`);
+  check(/\nQuality steps: (no window of frames counted|\d+ windows \(\d+ slow, \d+ ok, \d+ fast\))/.test(sum3), `${id3d}: the quality steps' windows and what they did are in the summary`);
+  const html = await p.evaluate(async () => (await __gs.lab(true)).html());
+  check(html.length > 5000 && html.includes('Frame lab report'), `report made (${(html.length / 1048576).toFixed(2)} MB)`);
+  if (reportFile) fs.writeFileSync(reportFile, html);
+  // the report page itself draws without errors
   const rp = await ctx.newPage(), rerr = []; rp.on('pageerror', e => rerr.push(e.message));
   await rp.setContent(html); await rp.waitForTimeout(400); check(!rerr.length && await rp.evaluate(() => document.querySelectorAll('canvas').length >= 4), 'report page draws its charts' + (rerr.length ? ': ' + rerr.join('; ') : ''));
   if (shots) await rp.screenshot({ path: path.join(shots, 'report.png'), fullPage: true }); await rp.close();
