@@ -658,14 +658,14 @@ fingerprint that misses something a text depends on: the wrong text would then b
   the check.
 - **Launch 3** uses them: the round must start, with no error from the chip or the page, the store still on,
   and a kept text used for at least `--least` (60%) of the builds.
-- **Launch 4** turns the third kept text away as one that did not fit (`TEXTS.spoil`), as the slots guard would:
+- **Launch 4** turns the first kept text away as one that did not fit (`TEXTS.spoil`), as the slots guard would:
   the store must switch itself off and that shader be built by three after all on the same builder (`again` 1),
   with no error from three or the chip. Without this a turned-away replay draws its object with three's
   plain grey material until the next start.
 
 The pull request check runs it on one small game (`gpu-recovery`, when a 3D kit file changes). The **Shader
-texts** workflow (`.github/workflows/shader-texts.yml`) runs every Next Gen, Board, AR and Classic Console game in
-eight parts, when `texts.js` or the check changes and from "Run workflow" on any branch: run it before
+texts** workflow (`.github/workflows/shader-texts.yml`) runs every Next Gen, Board and AR game in six
+parts, when `texts.js` or the check changes and from "Run workflow" on any branch: run it before
 `TEXTS.proved` moves to a new three.js, and before a release that changed a lot of the 3D kits.
 
 In the app one kept text in `TEXTS.audit` (20) is checked the same way on the phone itself, on another twentieth

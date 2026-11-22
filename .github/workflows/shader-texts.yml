@@ -1,5 +1,5 @@
 # Shader texts kept between starts (src/kit/texts.js): are they the texts three.js writes, in every 3D game that
-# draws with WebGPU? Each Next Gen, Board, AR and Classic Console game is started four times on one browser
+# draws with WebGPU? Each Next Gen, Board and AR game is started four times on one browser
 # profile: every kept text that is met again is written afresh and compared, then they are used, then one is
 # turned away and three must build it after all (scripts/texts-check.cjs, docs/testing.md). Hours of machine time
 # in all, so it runs when the store or its check changes, not on every pull request (there the "gpu-recovery" job
@@ -25,8 +25,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6, 7, 8]
-    name: kept texts (${{ matrix.part }} of 8)
+        part: [1, 2, 3, 4, 5, 6]
+    name: kept texts (${{ matrix.part }} of 6)
     steps:
       - uses: actions/checkout@v7
 
@@ -37,7 +37,7 @@ jobs:
         run: npm run build:bundled
 
       - name: Every kept text is the text three writes, and they are used
-        run: node scripts/texts-check.cjs --eras nextgen,board,ar,console --part ${{ matrix.part }}/8 --json "$RUNNER_TEMP/texts-${{ matrix.part }}.json"
+        run: node scripts/texts-check.cjs --eras nextgen,board,ar --part ${{ matrix.part }}/6 --json "$RUNNER_TEMP/texts-${{ matrix.part }}.json"
 
       - name: Keep the counts
         if: ${{ !cancelled() }}

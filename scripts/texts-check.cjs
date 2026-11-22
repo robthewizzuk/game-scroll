@@ -5,11 +5,11 @@
 //      and the same registrations, or the fingerprint missed something the text is written from. One difference fails.
 //   3. the kept texts are used: the round starts, nothing throws, the graphics chip refuses nothing, the store has
 //      not switched itself off, and at least --least of the builds (60%) took a kept text.
-//   4. the third kept text used is turned away as one that does not fit (TEXTS.spoil): the store switches itself off,
+//   4. the first kept text used is turned away as one that does not fit (TEXTS.spoil): the store switches itself off,
 //      that shader is built by three after all, on the same builder, and the round starts with nothing refused.
 // Usage: npm run build:bundled && node scripts/texts-check.cjs [ids...] [--least 0.6] [--json file] [--shots dir]
-//   no ids: long-shadow and solis-bay; --all: every Next Gen game; --eras nextgen,board,ar,console: every game of those
-//   kinds (one that draws with WebGL here is passed over);
+//   no ids: long-shadow and solis-bay; --all: every Next Gen game; --eras nextgen,board,ar: every game of those kinds
+//   (one with no shader of the Next Gen WebGPU renderer, drawn with WebGL here or a Classic Console game, is passed over);
 //   --part 2/8: the second eighth of them (the workflow's machines take a part each)
 //   --shots dir: a picture of each game's first frames of play on launch 3 beside one with the store off (to look at:
 //                a round is not the same twice, so they are not compared by number; scripts/look-compare.cjs
@@ -38,7 +38,7 @@ const path = require('path'), fs = require('fs'), os = require('os');
       await p.goto(`http://localhost:${port}/`); await p.waitForFunction(() => window.__gs, null, { timeout: 60000 });
       if (every && !ids.length) ids = await p.evaluate(eras => __gs.GAMES.filter(g => eras.includes(g.era)).map(g => g.id), eras);
       await p.evaluate(async mode => {
-        const T = __gs.texts.TEXTS; T.audit = 0; T.verify = mode === 'verify'; T.on = mode !== 'off'; T.spoil = mode === 'spoil' ? 3 : 0;
+        const T = __gs.texts.TEXTS; T.audit = 0; T.verify = mode === 'verify'; T.on = mode !== 'off'; T.spoil = mode === 'spoil' ? 1 : 0;
         while (!window.__gpu) await new Promise(r => setTimeout(r, 50)); window.__gpu.pick('webgpu'); await window.__gpu.ready();
       }, mode);
       if (!id) return null;
@@ -63,7 +63,7 @@ const path = require('path'), fs = require('fs'), os = require('os');
     try {
       const a = await launch(dir, id, 'on');
       // (a game that draws with WebGL here builds no WGSL: nothing to keep. Asked for by name, that is a failure)
-      if (!a.builds && !a.off && every) { console.log(`${id}: no shader built on WebGPU (drawn with ${a.backend || 'WebGL'} here): nothing to keep`); out.push({ id, a }); fs.rmSync(dir, { recursive: true, force: true }); continue; }
+      if (!a.builds && !a.off && every) { console.log(`${id}: no shader of the Next Gen WebGPU renderer (drawn with ${a.backend || 'WebGL'} here): nothing to keep`); out.push({ id, a }); fs.rmSync(dir, { recursive: true, force: true }); continue; }
       const b = await launch(dir, id, 'verify'), c = await launch(dir, id, 'on', shots && path.join(shots, id + '-kept.png'));
       const d = await launch(dir, id, 'spoil');
       if (shots) { const d2 = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-texts-')); await launch(d2, id, 'off', path.join(shots, id + '-off.png')); fs.rmSync(d2, { recursive: true, force: true }); }
@@ -74,11 +74,11 @@ const path = require('path'), fs = require('fs'), os = require('os');
       if (b.wrong) why.push(`${b.wrong} of ${b.audits} kept texts were not what three wrote the second time: ${b.why.slice(0, 6).join('; ')}`);
       if (!b.audits) why.push('launch 2 met none of the kept texts again');
       if (share < least) why.push(`launch 3 used a kept text for ${c.hits} of ${c.builds} builds (${Math.round(share * 100)}%, under ${Math.round(least * 100)}%)`);
-      if (d.again !== 1 || !/spoiled for a test/.test(d.off)) why.push(`launch 4: a kept text turned away was not built by three after all (${d.again} built again, the store says "${d.off}")`);
+      if (c.hits && (d.again !== 1 || !/spoiled for a test/.test(d.off))) why.push(`launch 4: a kept text turned away was not built by three after all (${d.again} built again, the store says "${d.off}")`);
       for (const e of d.errs) if (/validation|WGSL|TSL:/i.test(e)) why.push('launch 4 said: ' + e.slice(0, 200));
       for (const r of [a, b, c]) for (const e of r.errs) if (/Kept shader text|validation|WGSL|TSL:/i.test(e)) why.push('said: ' + e.slice(0, 200));
       console.log(`${id}: launch 1 wrote ${a.builds} shaders and kept ${a.kept} (${a.unfit} fit no replay); launch 2 wrote ${b.audits} kept ones again: ${b.wrong} differ, ${b.misses} not found; launch 3 used ${c.hits} kept texts for ${c.builds} builds (${c.early} skipped the checking too), wrote ${c.misses}; launch 4 turned one away and three built it (${d.builds} builds, ${d.hits} from kept text before it)`);
-      console.log(`   Play to round ${[a, b, c].map(r => (r.round / 1000).toFixed(0) + ' s').join(', ')} (software drawing: not a phone's seconds) · builds held the main thread ${a.ms}, ${b.ms}, ${c.ms} ms (${d.ms} in launch 4, where the store is off from the third shader on): fingerprints ${a.printMs}, ${b.printMs}, ${c.printMs}, noting what a build leaves ${a.keepMs}, ${b.keepMs}, ${c.keepMs}, putting kept texts back ${a.backMs}, ${b.backMs}, ${c.backMs}`);
+      console.log(`   Play to round ${[a, b, c].map(r => (r.round / 1000).toFixed(0) + ' s').join(', ')} (software drawing: not a phone's seconds) · builds held the main thread ${a.ms}, ${b.ms}, ${c.ms} ms (${d.ms} in launch 4, where the store is off from the first kept text on): fingerprints ${a.printMs}, ${b.printMs}, ${c.printMs}, noting what a build leaves ${a.keepMs}, ${b.keepMs}, ${c.keepMs}, putting kept texts back ${a.backMs}, ${b.backMs}, ${c.backMs}`);
       if (a.unfits.length) console.log('   Fit no replay because: ' + a.unfits.slice(0, 8).join(' · ').slice(0, 400));
       for (const e of [...new Set([...a.errs, ...b.errs, ...c.errs])].slice(0, 5)) console.log('   ! ' + e.slice(0, 220));
       out.push({ id, a, b, c, d });

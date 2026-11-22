@@ -30,7 +30,7 @@ class Builder {
   constructor(parts, material = { type: 'MeshStandardMaterial', roughness: .5, metalness: 0, side: 0, transparent: false }) {
     if (parts.madeFrom) parts = parts.madeFrom;   // (made again from its object and its renderer, as three makes one)
     Object.assign(this, { parts, material, object: { type: 'Mesh', receiveShadow: true, madeFrom: parts }, geometry: { attributes: { position: { itemSize: 3, array: new Float32Array(3) } } }, camera: {}, context: {}, scene: {} });
-    this.renderer = { getRenderTarget: () => null, getMRT: () => null, backend: {} };
+    this.renderer = R0;
     this.nodes = new Set(); this.sequentialNodes = new Set(); this.flowNodes = { vertex: [], fragment: [] };
     this.uniforms = { index: 0, made: [] }; this.attributes = []; this.bufferAttributes = []; this.chaining = [];
     this.updateNodes = []; this.updateBeforeNodes = []; this.updateAfterNodes = [];
@@ -54,8 +54,9 @@ class Builder {
   async buildAsync() { for (const [st, f] of this._stages()) { this.setBuildStage(st); this.setShaderStage('fragment'); f?.(this); await null; } this.setBuildStage(null); this.setShaderStage(null); this._code(); return this; }
 }
 const W = { REVISION: TEXTS.proved, WGSLNodeBuilder: Builder }, dev = { features: new Set(['a']), limits: {}, addEventListener(k, f) { this.onErr = f; } };
+const R0 = { getRenderTarget: () => null, getMRT: () => null, backend: { device: dev } };
 TEXTS.code = 'test'; TEXTS.audit = 0;
-keepTexts({ backend: { device: dev } }, W);
+keepTexts(R0, W);
 assert.equal(TEXT_STATS.off, '', 'the store is on');
 const outOf = b => JSON.stringify([b.vertexShader, b.fragmentShader, b.sorted, b.uniforms.made.map(u => [u.name, u.type, u.stage, [...b.nodes].indexOf(u.node)]), b.attributes, b.bufferAttributes.map(a => [a.name, a.type, [...b.nodes].indexOf(a.node)]), b.updateNodes.map(n => [...b.nodes].indexOf(n)), b.uniforms.index]);
 
@@ -152,6 +153,20 @@ const early = o => { const g = graph(o); return { ...g, salt: o?.salt, generate:
   const mk = firstBy => { const g = graph({ k: 43 }); return { ...g, firstBy, generate: b => { b.getUniformFromNode(g.colour, 'color', 'fragment'); } }; };
   new Builder(mk('')).build(); const w = writes; new Builder(mk('_ofAnother')).build();
   assert.equal(writes, w, 'used'); assert.equal(TEXT_STATS.off, '');
+}
+// a clustered lights node: a lamp more or less in its grid is the same text; another light outside the grid is not
+{
+  const L = (type, o = {}) => ({ isObject3D: true, isLight: true, type, castShadow: false, ...o });
+  const fpOf = (grid, own) => { const g = graph({ k: 44 }); g.nodes.unshift(N('LightsNode', { isClusteredLightsNode: true, _lights: [...own, ...grid], materialLights: own, clusteredLights: grid, _lightSortOrder: grid.map((_, i) => i) })); const b = new Builder(g); b._stages(); return _t.print(b)[0]; };
+  const sun = L('DirectionalLight', { castShadow: true }), lamp = () => L('PointLight');
+  assert.equal(fpOf([lamp(), lamp()], [sun]), fpOf([lamp(), lamp(), lamp()], [sun]), 'a lamp more in the grid: the same');
+  assert.notEqual(fpOf([lamp()], [sun]), fpOf([lamp()], [sun, L('SpotLight', { castShadow: true })]), 'a shadowed light more: another');
+  assert.notEqual(fpOf([lamp()], [sun]), fpOf([], [sun]), 'no lamps at all: another');
+}
+// a builder of a renderer the store was not given (the Classic Console one shares three's builder): three's own, untouched
+{
+  const was = TEXT_STATS.builds, other = new Builder(early()); other.renderer = { getRenderTarget: () => null, getMRT: () => null, backend: {} };
+  const w = writes; other.build(); assert.equal(writes, w + 1, 'written by three'); assert.equal(TEXT_STATS.builds, was, 'and not counted'); assert.equal(other.gsT, undefined);
 }
 // a kept text that does not fit after all (its slots come out another way): the store goes off, and that build is
 // three's own, on the same builder, as if nothing had been tried

@@ -126,6 +126,16 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   The order itself is by name, then kind, then node id (`sameText` in `gpu.js`), and most of three's light and
   shadow values have no name: which of two lights was met first decides their order in the text, so the order
   of those ids (never the ids) is in the fingerprint (`blockOrder`).
+- A small game builds its first shaders within a frame or two of the graphics device being made. Its kept texts
+  read from IndexedDB only after that came too late, and the check's later starts found a quarter of them
+  (Lighthouse Watch 9 of 34). The row is now read while the device is made, and while a sleeping card is looked at.
+- The lamps in a clustered grid are a picture the shader reads, and three keys a shader by the other lights alone:
+  `_lights`, `clusteredLights` and `_lightSortOrder` on a clustered lights node are left out of the fingerprint (only whether there are
+  any). In it, a game that places its lamps by chance (Gravity Grip: 24 or 26) gave every lit shader a new
+  fingerprint at each start.
+- The Classic Console renderer shares three's `WGSLNodeBuilder` (and its prototype, which the store wraps) with
+  other settings (forward depth, no `sameText`). The store only takes builders of a renderer it was given
+  (`renderer.gsTexts`, which is also that renderer's own facts in the fingerprint).
 - A build that throws makes three draw that object with a plain `NodeMaterial` and say "THREE.TSL: Error" once:
   nothing else shows. A kept text turned away after its registrations were made (the slots guard) must not throw:
   the builder is made new in place and three builds it (`finish`, `TEXT_STATS.again`; launch 4 of the check).

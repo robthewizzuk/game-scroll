@@ -162,13 +162,17 @@ function val(v, d, live) {
 // a node's own fields. Nodes of one class nearly always have the same fields in the same order: the names (with the
 // node's type and its class's name: the kit's own node classes share three's type names) are hashed once for each
 // such list, and found again by comparing the names themselves.
+const GRID = new Set(['_lights', 'clusteredLights', '_lightSortOrder', 'gsAny']);   // (a clustered lights node's lamps, their order this frame, and whether any is the kit's)
 const shapes = new Map();   // class -> [{ ks, h, how }]: how[i] 0 read, 1 left out, 2 filled in each frame
 function shape(n, ks) {
   const C = n.constructor; let all = shapes.get(C);
   if (all !== undefined) for (let j = 0; j < all.length; j++) { const sh = all[j], q = sh.ks; if (q.length !== ks.length) continue; let i = 0; while (i < q.length && q[i] === ks[i]) i++; if (i === q.length) return sh; }
   // (left-out fields are not in the names either: the kit hangs gsScene on a lights node before or after three hangs its listeners;
   // an inspector node's name is a label for three's debugger, with a light's id in it)
-  const how = Uint8Array.from(ks, k => SKIP.has(k) || k === 'name' && n.isInspectorNode === true ? 1 : LIVE.has(k) ? 2 : 0);
+  // (a clustered lights node: the lamps in its grid are a picture the shader reads, not text; three keys its shaders by
+  // the other lights alone (LightsNode.customCacheKey: materialLights), so a lamp more or less is the same text)
+  const cl = n.isClusteredLightsNode === true;
+  const how = Uint8Array.from(ks, k => SKIP.has(k) || k === 'name' && n.isInspectorNode === true || cl && GRID.has(k) ? 1 : LIVE.has(k) ? 2 : 0);
   const sh = { ks, h: strHash((typeof n.type === 'string' ? n.type : '') + '\n' + (C?.name || '') + '\n' + ks.filter((k, i) => how[i] !== 1).join('\n')), how, was: new Array(ks.length).fill(null), wasH: new Float64Array(ks.length) };
   if (all === undefined) shapes.set(C, all = []);
   if (all.length < 12) all.push(sh);
@@ -191,6 +195,7 @@ function node(n) {
     else if (typeof v === 'string') { if (v === was[i]) mixN(wasH[i]); else { let h = strs.get(v); if (h === undefined) { if (strs.size > 60000) strs.clear(); strs.set(v, h = strHash(v)); } was[i] = v; wasH[i] = h; mixN(h); } }
     else val(v, 0, false);
   }
+  if (n.isClusteredLightsNode === true) { mix(41); mix(n._lights?.length > 0 ? 1 : 0); mix(n.clusteredLights?.length > 0 ? 1 : 0); }
   if (vs !== null) noted.push(ks, vs);
 }
 // the material being built: its switches as three's own key reads them (a number is on or off: its amount is a uniform)
@@ -259,7 +264,7 @@ function print(b, note = false) {
   H[0] = 0x2545f491; H[1] = 0x9e3779b9;
   list = new Map(); extra = new Map(); pending = []; utils = b.renderer?.backend?.utils || null;
   const tr = TEXTS.trace; if (tr) tr('build', b);
-  mixS(base); mixS(String(TEXTS.also() || '')); if (tr) tr('base and kit settings');
+  mixS(b.renderer?.gsTexts || base); mixS(String(TEXTS.also() || '')); if (tr) tr('base and kit settings');
   let i = 0; for (const n of b.nodes) list.set(n, i++);
   mat(b.material); if (tr) tr('material'); drawn(b); if (tr) tr('drawn');
   mix(70); val(b.context, 0, false); if (tr) tr('context');
@@ -312,7 +317,9 @@ function printMore(b, T) {
 const same = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
 const active = () => TEXTS.on && !TEXT_STATS.off && !!P;
 function start(b) {
-  if (!active() || b.material === null || b.material === undefined || b.gsT) return null;
+  // (only the renderers keepTexts was given: the Next Gen one. The Classic Console renderer shares three's builder but
+  // has other settings and a few small shaders, and builds as three does)
+  if (!active() || b.material === null || b.material === undefined || b.gsT || typeof b.renderer?.gsTexts !== 'string') return null;
   TEXT_STATS.builds++;
   return b.gsT = { s: 0, fp1: '', fp2: '', n1: 0, n2: 0, snap1: null, snap2: null, flags1: 0, flags2: 0, shot1: null, shot2: null, want: null, regs: [], cut: 0, hit: null, nodes: null, check: null, done: false };
 }
@@ -389,7 +396,9 @@ function trap(b, T, st) {
   }
 }
 function use(b, T, rec) {
-  const G = front; if (G) { const e = G.recs.get(T.fp1); if (e) e.miss = 0; else { G.recs.set(T.fp1, { rec, miss: 0 }); G.dirty = true; } }
+  // (met: in every game read in that holds it, and the game in front holds it from now on)
+  for (const x of games.values()) { const e = x.recs.get(T.fp1); if (e) e.miss = 0; }
+  const G = front; if (G && !G.recs.has(T.fp1)) { G.recs.set(T.fp1, { rec, miss: 0 }); G.dirty = true; } else if (!G) orphan(T.fp1, rec);
   if (TEXTS.verify || TEXTS.audit > 0 && (rec.k + salt) % TEXTS.audit === 0) { T.check = rec; return; }   // (written again, and compared at its end)
   // nothing of the builder is touched unless the record fits it
   if (b.nodes.size !== rec.n) return;
@@ -473,8 +482,12 @@ function end(b, T) {
   if (!rec) { TEXT_STATS.unfit++; return; }
   rec.v = b.vertexShader; rec.f = b.fragmentShader; rec.k = strHash(T.fp1) % 9973;
   mem.set(T.fp1, rec); TEXT_STATS.kept++;
-  const G = front; if (G) { G.recs.set(T.fp1, { rec, miss: 0 }); G.dirty = true; }
+  const G = front; if (G) { G.recs.set(T.fp1, { rec, miss: 0 }); G.dirty = true; } else orphan(T.fp1, rec);
 }
+// built with no game in front yet (the first card of a start, a Classic Console game, builds as it is made): the game
+// put in front next takes them
+let orphans = new Map();
+function orphan(fp, rec) { if (orphans.size < TEXTS.MOST) orphans.set(fp, rec); }
 
 /**
  * gpu.js: the WebGPU renderer, once made (and the new one after a loss). W: three's WebGPU build.
@@ -487,7 +500,7 @@ export function keepTexts(r, W) {
   if (!TEXTS.code) { TEXT_STATS.off ||= 'no code version (not a build)'; return; }
   let f = []; try { f = [...dev.features].sort(); } catch (e) { /* none */ }
   const L = dev.limits || {};
-  base = [V, TEXTS.code, W.REVISION, f.join(','), L.maxSampledTexturesPerShaderStage, L.maxColorAttachmentBytesPerSample, L.maxStorageBufferBindingSize > 134217728 ? 1 : 0, r.reversedDepthBuffer ? 1 : 0, r.logarithmicDepthBuffer ? 1 : 0, r.coordinateSystem, r.backend.compatibilityMode ? 1 : 0, r.gsHdr ? 1 : 0, r.gsPixelBytes | 0, typeof navigator !== 'undefined' && navigator.gpu?.getPreferredCanvasFormat?.() || ''].join('|');
+  base = [V, TEXTS.code, W.REVISION, f.join(','), L.maxSampledTexturesPerShaderStage, L.maxColorAttachmentBytesPerSample, L.maxStorageBufferBindingSize > 134217728 ? 1 : 0, r.reversedDepthBuffer ? 1 : 0, r.logarithmicDepthBuffer ? 1 : 0, r.coordinateSystem, r.backend.compatibilityMode ? 1 : 0, r.gsHdr ? 1 : 0, r.gsPixelBytes | 0, typeof navigator !== 'undefined' && navigator.gpu?.getPreferredCanvasFormat?.() || ''].join('|'); r.gsTexts = base;
   try { dev.addEventListener('uncapturederror', e => { if (TEXT_STATS.hits > 0 && e?.error && (typeof GPUValidationError === 'undefined' || e.error instanceof GPUValidationError)) poison('the graphics chip refused a shader: ' + String(e.error.message || '').slice(0, 160)); }); } catch (e) { /* no events: the other guards stand */ }
   if (!proto.gsTexts) {
     const c = { build: proto.build, buildAsync: proto.buildAsync, sbs: proto.setBuildStage, guf: proto.getUniformFromNode, ga: proto.getAttribute, gbf: proto.getBufferAttributeFromNode };
@@ -562,13 +575,16 @@ const wasOff = () => offRead ||= (async () => { const db = await open(), e = db 
 function row(id) { let G = games.get(id); if (!G) games.set(id, G = { id, recs: new Map(), loaded: false, dirty: false, loading: null }); return G; }
 function load(G) {
   return G.loading ||= (async () => {
-    await ready; await wasOff();
-    if (!active()) { G.loaded = true; return; }
-    const db = await open(), e = db && await tx(db, 'readonly', s => s.get(G.id));
+    // (the row is read and unpacked while the graphics device is still being made: a small game's first shaders are
+    // built within a frame or two of it, and a row read only after that was too late for them)
+    const read = (async () => { if (!TEXTS.on || typeof indexedDB === 'undefined') return null; const db = await open(), e = db && await tx(db, 'readonly', s => s.get(G.id)); return e && e.v === V ? [e.base, JSON.parse(await unsqueeze(e.data))] : null; })().catch(() => null);
+    await Promise.all([ready, wasOff()]);
+    const e = await read;
     G.loaded = true;
+    if (!active()) return;
     try {
-      if (!e || e.v !== V || e.base !== base || TEXT_STATS.off) return;
-      const got = JSON.parse(await unsqueeze(e.data));
+      if (!e || e[0] !== base || TEXT_STATS.off) return;
+      const got = e[1];
       for (const [fp, r] of got.recs || []) {
         if (G.recs.has(fp)) continue;
         const rec = mem.get(fp) || { at: r.at, p2: r.p2 || '', n: r.n, reg: r.reg, set: r.set, g: r.g, v: got.texts[r.v], f: got.texts[r.f], k: r.k | 0 };
@@ -604,15 +620,19 @@ function save(G) {
 export function openTexts(id) {
   if (!TEXTS.on || typeof indexedDB === 'undefined') return;
   const G = front = row(String(id)); load(G);
+  if (orphans.size) { for (const [fp, rec] of orphans) if (!G.recs.has(fp)) G.recs.set(fp, { rec, miss: 0 }); G.dirty = true; orphans = new Map(); }
   // (the texts of the games before the last two are let go of: they are read again when their card comes back)
   if (games.size > 2) for (const [k, x] of games) { if (games.size <= 2) break; if (x === G) continue; save(x); if (!x.dirty) { games.delete(k); for (const [fp, e] of x.recs) { let held = false; for (const y of games.values()) if (y.recs.has(fp)) { held = true; break; } if (!held && mem.get(fp) === e.rec) mem.delete(fp); } } }
 }
+/** The app: a game whose shaders may be built soon (its card is on screen, or a Classic Console card made in the
+ * feed) is read in now, without being put in front: what is built from here on is still the front game's. */
+export function peekTexts(id) { if (TEXTS.on && typeof indexedDB !== 'undefined') load(row(String(id))); }
 /** pipes.js: a round has ended, a card has gone, or the app is being put away: what is new is written down. */
 export function saveTexts() { for (const G of games.values()) save(G); return Promise.all([...saving]); }
 /** Tests: wait for the game's kept texts to be read in. */
 export const textsRead = id => load(row(String(id)));
 /** Tests: every kept text forgotten, here and on the phone (and the store on again). */
-export async function forgetTexts() { mem.clear(); games.clear(); front = null; TEXT_STATS.off = ''; offRead = null; const db = await open(); if (db) await tx(db, 'readwrite', s => s.clear()); }
+export async function forgetTexts() { mem.clear(); games.clear(); orphans = new Map(); front = null; TEXT_STATS.off = ''; offRead = null; const db = await open(); if (db) await tx(db, 'readwrite', s => s.clear()); }
 /** What is kept now (tests, the frame lab). */
 export function textStats() { return { ...TEXT_STATS, why: [...TEXT_STATS.why], unfits: [...TEXT_STATS.unfits], ms: Math.round(TEXT_STATS.ms), printMs: Math.round(TEXT_STATS.printMs), keepMs: Math.round(TEXT_STATS.keepMs), backMs: Math.round(TEXT_STATS.backMs), held: mem.size, front: front ? { id: front.id, kept: front.recs.size, loaded: front.loaded } : null }; }
 /** Tests: the fingerprint parts, for the kit test. */

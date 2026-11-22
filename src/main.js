@@ -63,7 +63,7 @@ import { update } from './update.js';
 import { onGpuLoss, gpuMending, glStats, webgpu as webgpuNow, gpuWait, GPU_AT_PLAY } from './kit/gpu.js';
 import { covers } from './covers.js';
 import { PIPES, primePipes, releasePipes, playingPipes, pipeStats, pipeNotes, savePipes, forgetPipes } from './kit/pipes.js';
-import { TEXTS, textStats, saveTexts, forgetTexts, textsRead, _t as textsInside } from './kit/texts.js';
+import { TEXTS, textStats, saveTexts, forgetTexts, textsRead, peekTexts, _t as textsInside } from './kit/texts.js';
 // (the Mac and Windows app has a mouse wheel and arrow keys, not a thumb)
 const NEXT_CUE=consoleMode?'Press ↓ for the next game · A plays':desktop?'Scroll or press ↓ for the next game':'Swipe up for the next game';
 import BUNDLED,{fresh as FRESH} from 'virtual:bundled-games';
@@ -1012,7 +1012,7 @@ function setActive(s){
   if(prev&&prev.state==='playing')resetSlide(prev,true);
   else if(prev&&prev.state!=='ready')whenCalm(()=>{if(prev!==active&&prev.state!=='ready'&&!prev.dropped)resetSlide(prev)});
   // what its rounds made in play before is made again, in the background, while it is on screen (src/kit/pipes.js)
-  if(prev)releasePipes(prev);if(!s.asleep&&(usesHD(s.def)||s.def.era==='console'))primePipes(s,s.def.id);   // (a sleeping card's are made on Play: wake)
+  if(prev)releasePipes(prev);if(!s.asleep&&(usesHD(s.def)||s.def.era==='console'))primePipes(s,s.def.id);else if(usesHD(s.def))peekTexts(s.def.id);   // (a sleeping card's are made on Play: wake; its kept shader texts are read in now, while it is looked at)
   finishCard(s);feed.classList.remove('locked');active=s;speed.game=s.def;s.dirty=true;if(STREAM)remote.touch(s.def.id);if(!guest)playstats.shown(s.def.id);perf.shown(s.def.id);showTweaks(s);
   if(!s.asleep)whenCalm(()=>{if(s===active)soundtrack.ready(s.def)});   // a soundtrack with instruments: have them in before Play (a sleeping card: on Play)
   // the last card (playNow, a short feed): top up now, else when the swipe has settled
