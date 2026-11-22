@@ -134,6 +134,8 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 
 ## GSSR's history
 
+- **A history that has just started again is worth less than a settled one.** GSSR's blend trusted it fully from its first frame, so after a cut the soft first frame (the small picture alone) outweighed each new frame four or five to one and showed for 16 frames and more. Count the frames since the start (the cut check's pixel does: w) and let a young history count as part uncovered (`S2_YOUNG`).
+
 - **The app starts WebGPU on the first Play of a 3D game** (`main.js` `GPU_AT_PLAY`, `gpu.js` `gpuWait`), not as the 3D
   parts load. Anything else that draws 3D in the app (the phone test tour's engine test scenes) calls `gpuWait()`
   itself first: until 2026-11-22 the tour did not, so a tour opened before any 3D game drew everything with WebGL and
