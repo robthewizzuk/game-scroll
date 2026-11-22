@@ -8,50 +8,50 @@ Rapier 3D physics: bodies, level collisions, walking characters, ragdolls, vehic
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`Physics3dPart`, line 1800), where every option and field is described.
+From `src/gamescroll.d.ts` (`Physics3dPart`), where every option and field is described.
 
-- `World3D: new (o?: { gravity?: number | XYZ; smooth?: boolean; link?: boolean }) => World3DT` gravity: metres a second² (negative is down) or { x, y, z }; smooth: meshes drawn between ticks (tick: 60 games). (:1802)
-  - `readonly bodies: Body3D[]` (:1759)
-  - `readonly movers: Mover3D[]` (:1759)
-  - `readonly riders: Rider3D[]` (:1759)
-  - `readonly vehicles: Vehicle3D[]` (:1759)
-  - `readonly at: XYZ` Where Rapier's own centre is (x and z): see centre(). (:1760)
-  - `ball(mesh: Loose, r?: number, o?: Body3DOptions): Body3D` (:1761)
-  - `box(mesh: Loose, w?: number, h?: number, d?: number, o?: Body3DOptions): Body3D` A box of full size w × h × d. (:1762)
-  - `capsule(mesh: Loose, radius?: number, height?: number, o?: Body3DOptions): Body3D` An upright capsule; height includes the round ends. (:1763)
-  - `hull(mesh: Loose, o?: Body3DOptions): Body3D` A dynamic body shaped like the mesh's outline. (:1764)
-  - `shape(mesh: Loose, spec: { box?: number[]; ball?: number; capsule?: number[]; hull?: number[] | XYZ[]; off?: XYZ; turn?: Loose }, o?: Body3DOptions): Body3D` A body of a plain shape: { box: [w, h, d] } | { ball: r } | { capsule: [r, h] } | { hull: points }, with off and turn. (:1766)
-  - `shapes(list?: Loose[], o?: Body3DOptions): Body3D & { add(shape: Loose): Loose; drop(part: Loose): void; set(part: Loose, at: XYZ, turn?: number | Loose): void }` Many still shapes in one fixed body (lamp posts, tree trunks): each a shape() spec with at, turn and part. (:1768)
-  - `ground(mesh: Loose, o?: Body3DOptions): Body3D` Makes a mesh (and everything inside it) solid and fixed: the level. (:1769)
-  - `heights(o: { data: ArrayLike<number>; cols: number; rows: number; x?: number; z?: number; width: number; depth?: number }, o2?: Body3DOptions): Body3D` Solid ground from a grid of (cols + 1) × (rows + 1) heights. (:1770)
-  - `floor(y?: number, o?: Body3DOptions): Body3D` A flat endless floor at height y. (:1771)
-  - `mover(mesh: Loose, o?: { radius?: number; height?: number; step?: number; slope?: number; gravity?: number; at?: XYZ }): Mover3D` A walking character: radius, height, step (tallest step), slope (degrees), at. (:1772)
-  - `rider(o?: { box?: number[]; ball?: number; capsule?: number[]; round?: number; at?: XYZ; turn?: number; lift?: number; step?: number; slope?: number; snap?: number; ma…` Something your code moves, solid: one of box [w, h, l], ball r, capsule [r, h]. (:1774)
-  - `floorAt(x: number, y?: number, z?: number, reach?: number, not?: Body3D | Mover3D | Rider3D | null): number | null` The height of the first solid thing under (x, z) at or below y + reach, or null. (:1775)
-  - `vehicle(mesh: Loose, o?: { w?: number; h?: number; l?: number; density?: number; wheels?: Loose[]; radius?: number; rest?: number; travel?: number; stiffness?: number;…` A car with suspension: chassis w, h, l, wheel meshes, power, grip, steer, at; bike: true for a motorbike. (:1777)
-  - `hinge(a: Body3D | null, b: Body3D | null, p: XYZ, axis?: XYZ, o?: { min?: number; max?: number; motor?: number; strength?: number }): Joint3D` A hinge at p about axis (default y: a door); min/max (radians), motor. (:1778)
-  - `pin(a: Body3D | null, b: Body3D | null, p: XYZ): Joint3D` Ball and socket at p. (:1779)
-  - `weld(a: Body3D | null, b: Body3D | null): Joint3D` Glues b to a where they are now. (:1780)
-  - `spring(a: Body3D | null, b: Body3D | null, pa: XYZ, pb: XYZ, o?: { stiffness?: number; damping?: number; length?: number }): Joint3D` (:1781)
-  - `leash(a: Body3D | null, b: Body3D | null, pa: XYZ, pb: XYZ, length?: number): Joint3D` (:1782)
-  - `remove(thing: Body3D | Mover3D | Rider3D | Vehicle3D): void` (:1783)
-  - `clear(): void` (:1783)
-  - `ragdoll(root: Loose, o?: { limbs?: Loose[]; push?: number[] | XYZ; [k: string]: Loose }): Ragdoll3D` A character goes floppy: a gs.poses-rigged person (figure, person, gs.models.human) as one jointed body, or a Group with limbs. (:1785)
-  - `ray(from: XYZ, dir: XYZ, max?: number, filter?: Loose): RayHit3D | null` The first thing along a ray from `from` in direction dir, up to max metres. (:1786)
-  - `sweep(shape: { ball?: number; box?: number[]; capsule?: number[] }, from: XYZ, move: XYZ, o?: { still?: boolean; not?: Loose; turn?: Loose }): { thing: Body3D | null; …` The first thing a moving { ball } / { box } / { capsule } meets. (:1788)
-  - `around(lo: XYZ, hi: XYZ, pad?: number): Loose[]` The shapes in a box of the world, for outOf(). (:1789)
-  - `outOf(p: XYZ, r: number, shapes: Loose[], from?: XYZ | null): { x: number; y: number; z: number; nx: number; ny: number; nz: number; depth: number; thing: Body3D } | null` Keeps a point of radius r out of the shapes from around(): null if clear. (:1790)
-  - `near(p: XYZ, radius: number): Body3D[]` Every body within radius of a point. (:1791)
-  - `blast(p: XYZ, radius: number, strength?: number): void` Throws everything near p outward (metres a second at the centre). (:1792)
-  - `onHit(fn: (a: Loose, b: Loose, speed: number, contact: { readonly at: XYZ | null; readonly normal: XYZ | null }) => void): this` fn(a, b, speed, contact) when two things start touching; contact.at, contact.normal. (:1793)
-  - `centre(x: number, z: number): void` Keeps the bodies in Rapier about (x, z) (the world does it by itself from the view). (:1794)
-  - `inner(p: XYZ): XYZ` (:1795)
-  - `outer(p: XYZ): XYZ` (:1795)
-  - `step(dt: number): void` Moves the world on by dt seconds and puts the meshes where their bodies are. (:1796)
-  - `free(): void` Free the engine's memory (the app does it when the card leaves the feed). (:1797)
-  - `world: Loose` Rapier's own world. (:1798)
-- `loadPhysics3D(): Promise<Loose>` (:1803)
-- `physics3DReady(): boolean` (:1803)
+- `World3D: new (o?: { gravity?: number | XYZ; smooth?: boolean; link?: boolean }) => World3DT` gravity: metres a second² (negative is down) or { x, y, z }; smooth: meshes drawn between ticks (tick: 60 games).
+  - `readonly bodies: Body3D[]`
+  - `readonly movers: Mover3D[]`
+  - `readonly riders: Rider3D[]`
+  - `readonly vehicles: Vehicle3D[]`
+  - `readonly at: XYZ` Where Rapier's own centre is (x and z): see centre().
+  - `ball(mesh: Loose, r?: number, o?: Body3DOptions): Body3D`
+  - `box(mesh: Loose, w?: number, h?: number, d?: number, o?: Body3DOptions): Body3D` A box of full size w × h × d.
+  - `capsule(mesh: Loose, radius?: number, height?: number, o?: Body3DOptions): Body3D` An upright capsule; height includes the round ends.
+  - `hull(mesh: Loose, o?: Body3DOptions): Body3D` A dynamic body shaped like the mesh's outline.
+  - `shape(mesh: Loose, spec: { box?: number[]; ball?: number; capsule?: number[]; hull?: number[] | XYZ[]; off?: XYZ; turn?: Loose }, o?: Body3DOptions): Body3D` A body of a plain shape: { box: [w, h, d] } | { ball: r } | { capsule: [r, h] } | { hull: points }, with off and turn.
+  - `shapes(list?: Loose[], o?: Body3DOptions): Body3D & { add(shape: Loose): Loose; drop(part: Loose): void; set(part: Loose, at: XYZ, turn?: number | Loose): void }` Many still shapes in one fixed body (lamp posts, tree trunks): each a shape() spec with at, turn and part.
+  - `ground(mesh: Loose, o?: Body3DOptions): Body3D` Makes a mesh (and everything inside it) solid and fixed: the level.
+  - `heights(o: { data: ArrayLike<number>; cols: number; rows: number; x?: number; z?: number; width: number; depth?: number }, o2?: Body3DOptions): Body3D` Solid ground from a grid of (cols + 1) × (rows + 1) heights.
+  - `floor(y?: number, o?: Body3DOptions): Body3D` A flat endless floor at height y.
+  - `mover(mesh: Loose, o?: { radius?: number; height?: number; step?: number; slope?: number; gravity?: number; at?: XYZ }): Mover3D` A walking character: radius, height, step (tallest step), slope (degrees), at.
+  - `rider(o?: { box?: number[]; ball?: number; capsule?: number[]; round?: number; at?: XYZ; turn?: number; lift?: number; step?: number; slope?: number; snap?: number; ma…` Something your code moves, solid: one of box [w, h, l], ball r, capsule [r, h].
+  - `floorAt(x: number, y?: number, z?: number, reach?: number, not?: Body3D | Mover3D | Rider3D | null): number | null` The height of the first solid thing under (x, z) at or below y + reach, or null.
+  - `vehicle(mesh: Loose, o?: { w?: number; h?: number; l?: number; density?: number; wheels?: Loose[]; radius?: number; rest?: number; travel?: number; stiffness?: number;…` A car with suspension: chassis w, h, l, wheel meshes, power, grip, steer, at; bike: true for a motorbike.
+  - `hinge(a: Body3D | null, b: Body3D | null, p: XYZ, axis?: XYZ, o?: { min?: number; max?: number; motor?: number; strength?: number }): Joint3D` A hinge at p about axis (default y: a door); min/max (radians), motor.
+  - `pin(a: Body3D | null, b: Body3D | null, p: XYZ): Joint3D` Ball and socket at p.
+  - `weld(a: Body3D | null, b: Body3D | null): Joint3D` Glues b to a where they are now.
+  - `spring(a: Body3D | null, b: Body3D | null, pa: XYZ, pb: XYZ, o?: { stiffness?: number; damping?: number; length?: number }): Joint3D`
+  - `leash(a: Body3D | null, b: Body3D | null, pa: XYZ, pb: XYZ, length?: number): Joint3D`
+  - `remove(thing: Body3D | Mover3D | Rider3D | Vehicle3D): void`
+  - `clear(): void`
+  - `ragdoll(root: Loose, o?: { limbs?: Loose[]; push?: number[] | XYZ; [k: string]: Loose }): Ragdoll3D` A character goes floppy: a gs.poses-rigged person (figure, person, gs.models.human) as one jointed body, or a Group with limbs.
+  - `ray(from: XYZ, dir: XYZ, max?: number, filter?: Loose): RayHit3D | null` The first thing along a ray from `from` in direction dir, up to max metres.
+  - `sweep(shape: { ball?: number; box?: number[]; capsule?: number[] }, from: XYZ, move: XYZ, o?: { still?: boolean; not?: Loose; turn?: Loose }): { thing: Body3D | null; …` The first thing a moving { ball } / { box } / { capsule } meets.
+  - `around(lo: XYZ, hi: XYZ, pad?: number): Loose[]` The shapes in a box of the world, for outOf().
+  - `outOf(p: XYZ, r: number, shapes: Loose[], from?: XYZ | null): { x: number; y: number; z: number; nx: number; ny: number; nz: number; depth: number; thing: Body3D } | null` Keeps a point of radius r out of the shapes from around(): null if clear.
+  - `near(p: XYZ, radius: number): Body3D[]` Every body within radius of a point.
+  - `blast(p: XYZ, radius: number, strength?: number): void` Throws everything near p outward (metres a second at the centre).
+  - `onHit(fn: (a: Loose, b: Loose, speed: number, contact: { readonly at: XYZ | null; readonly normal: XYZ | null }) => void): this` fn(a, b, speed, contact) when two things start touching; contact.at, contact.normal.
+  - `centre(x: number, z: number): void` Keeps the bodies in Rapier about (x, z) (the world does it by itself from the view).
+  - `inner(p: XYZ): XYZ`
+  - `outer(p: XYZ): XYZ`
+  - `step(dt: number): void` Moves the world on by dt seconds and puts the meshes where their bodies are.
+  - `free(): void` Free the engine's memory (the app does it when the card leaves the feed).
+  - `world: Loose` Rapier's own world.
+- `loadPhysics3D(): Promise<Loose>`
+- `physics3DReady(): boolean`
 
 ## From the maker kit
 
@@ -166,7 +166,7 @@ More in docs/maker-kit.md: "Worlds, craft, soft things, cards and menus", "Big w
 
 ## In real games
 
-2 games use it (`node scripts/examples.mjs gs.physics3d` lists them). The shortest:
+3 games use it (`node scripts/examples.mjs gs.physics3d` lists them). The shortest:
 
 `src/games/totem-drop.js` (Totem Drop, floor, 837 lines):
 

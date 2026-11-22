@@ -8,30 +8,30 @@ Rivers with currents, waterfalls, whirlpools, lava and floods that fill hollows.
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`FlowPart`, line 3288), where every option and field is described.
+From `src/gamescroll.d.ts` (`FlowPart`), where every option and field is described.
 
-- `Streams: new (o?: { space?: '2d' | '3d' }) => On<Loose> & { list: Loose[]; river(path: Loose, o?: FlowOptions): FlowStream; pool(at: { x: number; y?: number; z?: numbe…` Rivers, pools, whirlpools: current that carries things, waterfalls, lava and acid that hurt. (:3290)
-- `Flood: new (o?: { size?: number; cells?: number; x?: number; z?: number; y?: number | null; ground?: (x: number, z: number) => number; edges?: 'wall' | 'drain'; damp?:…` Shallow water that floods: spreads, runs downhill, fills hollows. (:3296)
-  - `N: number` (:3283)
-  - `size: number` (:3283)
-  - `l: number` (:3283)
-  - `D: Float32Array` (:3283)
-  - `B: Float32Array` (:3283)
-  - `edges: 'wall' | 'drain'` (:3283)
-  - `rate: number` (:3283)
-  - `ground(fn: (x: number, z: number) => number): FloodPart` (:3284)
-  - `pour(x: number, z: number, rate?: number, r?: number): { x: number; z: number; rate: number; r: number }` (:3284)
-  - `drain(x: number, z: number, rate?: number, r?: number): Loose` (:3284)
-  - `remove(src: Loose): FloodPart` (:3284)
-  - `rain(rate: number): FloodPart` (:3285)
-  - `add(x: number, z: number, volume: number, r?: number): FloodPart` (:3285)
-  - `depth(x: number, z: number): number` (:3285)
-  - `wet(x: number, z: number, deep?: number): boolean` (:3285)
-  - `level(x: number, z: number): number` (:3285)
-  - `current(x: number, z: number): { x: number; z: number; speed: number }` (:3286)
-  - `volume(): number` (:3286)
-  - `update(dt: number): FloodPart` (:3286)
-  - `step(h: number): void` (:3286)
+- `Streams: new (o?: { space?: '2d' | '3d' }) => On<Loose> & { list: Loose[]; river(path: Loose, o?: FlowOptions): FlowStream; pool(at: { x: number; y?: number; z?: numbe…` Rivers, pools, whirlpools: current that carries things, waterfalls, lava and acid that hurt.
+- `Flood: new (o?: { size?: number; cells?: number; x?: number; z?: number; y?: number | null; ground?: (x: number, z: number) => number; edges?: 'wall' | 'drain'; damp?:…` Shallow water that floods: spreads, runs downhill, fills hollows.
+  - `N: number`
+  - `size: number`
+  - `l: number`
+  - `D: Float32Array`
+  - `B: Float32Array`
+  - `edges: 'wall' | 'drain'`
+  - `rate: number`
+  - `ground(fn: (x: number, z: number) => number): FloodPart`
+  - `pour(x: number, z: number, rate?: number, r?: number): { x: number; z: number; rate: number; r: number }`
+  - `drain(x: number, z: number, rate?: number, r?: number): Loose`
+  - `remove(src: Loose): FloodPart`
+  - `rain(rate: number): FloodPart`
+  - `add(x: number, z: number, volume: number, r?: number): FloodPart`
+  - `depth(x: number, z: number): number`
+  - `wet(x: number, z: number, deep?: number): boolean`
+  - `level(x: number, z: number): number`
+  - `current(x: number, z: number): { x: number; z: number; speed: number }`
+  - `volume(): number`
+  - `update(dt: number): FloodPart`
+  - `step(h: number): void`
 
 ## From the maker kit
 

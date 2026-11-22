@@ -8,7 +8,7 @@
 // (with their examples) and the shortest real games that use it. So a new method shows up by itself.
 //
 //   node scripts/kit-guides.mjs              remake every page's lower half, docs/kits/README.md and AGENTS.md's index
-//   node scripts/kit-guides.mjs physics      print one kit's page as it would be now (npm run kit physics)
+//   node scripts/kit-guides.mjs physics      print one kit's page as it would be now, with each member's line in the types (npm run kit physics)
 //   node scripts/kit-guides.mjs --check      say which pages are out of date (exit 1), for the PR check
 //   node scripts/kit-guides.mjs --new <kit>  start a page for a new part of gs
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -115,13 +115,18 @@ function inGames(kit) {
 }
 
 // ---- one page's lower half
+// The pages in the repo carry no line numbers: a line added to src/gamescroll.d.ts moved the numbers on every page
+// after it, so each change to the types rewrote a hundred pages. A page printed for reading now (npm run kit <name>)
+// has them, since they are right at that moment.
+let LINES = false;
+const lineNote = line => LINES ? ` (:${line})` : '';
 function lower(kit) {
   const k = KITS.find(x => x.kit === kit), out = [MARK, ''];
   const T = TYPES.get(k.type);
-  out.push(`## What's in it`, '', `From \`src/gamescroll.d.ts\`${T ? ` (\`${k.type}\`, line ${T.line})` : ''}, where every option and field is described.`, '');
+  out.push(`## What's in it`, '', `From \`src/gamescroll.d.ts\`${T ? ` (\`${k.type}\`${LINES ? `, line ${T.line}` : ''})` : ''}, where every option and field is described.`, '');
   const list = T ? T.members : [{ name: kit, sig: `${kit}: ${k.type}`, doc: k.doc, line: GS.line }];
   let n = 0; const MAX = 90, seen = new Set();
-  const say = (m, ind = '') => { n++; out.push(`${ind}- \`${m.sig.length > 170 ? m.sig.slice(0, 167) + '…' : m.sig}\`${m.doc ? ' ' + firstSentence(m.doc) : ''} (:${m.line})`); };
+  const say = (m, ind = '') => { n++; out.push(`${ind}- \`${m.sig.length > 170 ? m.sig.slice(0, 167) + '…' : m.sig}\`${m.doc ? ' ' + firstSentence(m.doc) : ''}${lineNote(m.line)}`); };
   for (const m of list) {
     if (n >= MAX) break;
     say(m);
@@ -129,10 +134,10 @@ function lower(kit) {
     if (sub && !seen.has(sub) && sub !== k.type) {
       seen.add(sub); const S = TYPES.get(sub);
       for (const s of S.members.slice(0, 45)) { if (n >= MAX) break; say(s, '  '); }
-      if (S.members.length > 45) out.push(`  - …${S.members.length - 45} more in \`${sub}\` (:${S.line})`);
+      if (S.members.length > 45) out.push(`  - …${S.members.length - 45} more in \`${sub}\`${lineNote(S.line)}`);
     }
   }
-  if (n >= MAX) out.push(`- …more: \`${k.type}\` at src/gamescroll.d.ts:${T?.line}`);
+  if (n >= MAX) out.push(`- …more: \`${k.type}\` in src/gamescroll.d.ts${LINES ? ':' + T?.line : ''}`);
   const bits = guideBits(kit);
   if (bits.length) {
     out.push('', '## From the maker kit', '');
@@ -186,6 +191,7 @@ if (NEW) {
 if (one) {
   const kit = one.replace(/^gs\./, '').split('.')[0];
   if (!KITS.find(k => k.kit === kit)) { console.error(`no gs.${kit} (kits: ${KITS.map(k => k.kit).join(' ')})`); process.exit(1); }
+  LINES = true;
   console.log((upper(kit) || `# gs.${kit}\n\n(no page yet: node scripts/kit-guides.mjs --new ${kit})\n\n`) + lower(kit));
   process.exit(0);
 }

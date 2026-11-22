@@ -8,45 +8,45 @@ Particles, shake, pop-ups, flash, hit-stop and tweens by hand; Timeline for sequ
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`JuicePart`, line 528), where every option and field is described.
+From `src/gamescroll.d.ts` (`JuicePart`), where every option and field is described.
 
-- `Juice: typeof Juice` (:529)
-  - `constructor(o?: { pixel?: boolean; max?: number; font?: string; size?: number; color?: string })` (:512)
-  - `burst(x: number, y: number, o?: BurstOpts): this` (:513)
-  - `emit(x: number, y: number, vx: number, vy: number, o?: BurstOpts): this` (:514)
-  - `shake(amount: number): this` (:515)
-  - `pop(x: number, y: number, text: string, o?: { color?: string; size?: number; font?: string; life?: number; rise?: number }): this` A line of text that pops up and rises: font is a CSS family (the Juice's own by default), life seconds (.9), rise how far it rises (30). (:517)
-  - `tween(obj: object, props: object, dur: number, ease?: (t: number) => number, delay?: number): Loose` (:518)
-  - `flash(color?: string, a?: number, dur?: number): this` (:519)
-  - `freeze(sec?: number): this` Hit-stop: freeze the action for a moment. (:521)
-  - `readonly frozen: boolean` (:522)
-  - `update(dt: number): void` (:523)
-  - `begin(c: Ctx): void` (:524)
-  - `end(c: Ctx, W?: number, H?: number): void` (:525)
-  - `clear(): void` (:526)
-- `Particles: Loose` (:530)
-- `Popups: Loose` (:530)
-- `Shake: Loose` (:530)
-- `Tweens: Loose` (:530)
-- `ease: Record<string, (t: number) => number>` (:531)
-- `lerp(a: number, b: number, t: number): number` (:532)
-- `approach(cur: number, target: number, rate: number, dt: number): number` Smoothly approach target (frame-rate independent). (:534)
-- `pulse(t: number, period?: number): number` (:535)
-- `Timeline: new (o?: { loop?: boolean | number; alternate?: boolean; ease?: string | ((t: number) => number); duration?: number }) => Timeline` Steps in order, together and staggered (anime.js, lazy: make it in make() or reset()). (:537)
-  - `to(targets: object | object[], params: { duration?: number; delay?: number | Loose; ease?: string | ((t: number) => number); [k: string]: Loose }, position?: number | …` (:542)
-  - `call(fn: () => void, position?: number | string): this` (:543)
-  - `label(name: string, position?: number | string): this` (:544)
-  - `update(dt: number): this` (:545)
-  - `play(): this` (:545)
-  - `pause(): this` (:545)
-  - `seek(t: number): this` (:545)
-  - `restart(): this` (:545)
-  - `readonly duration: number` (:546)
-  - `readonly done: boolean` (:546)
-  - `time: number` (:546)
-  - `speed: number` (:546)
-  - `playing: boolean` (:546)
-- `stagger(each: number, o?: { from?: 'first' | 'center' | 'last' | number; start?: number; [k: string]: Loose }): Loose` A delay that grows along a list of targets: stagger(.1). (:539)
+- `Juice: typeof Juice`
+  - `constructor(o?: { pixel?: boolean; max?: number; font?: string; size?: number; color?: string })`
+  - `burst(x: number, y: number, o?: BurstOpts): this`
+  - `emit(x: number, y: number, vx: number, vy: number, o?: BurstOpts): this`
+  - `shake(amount: number): this`
+  - `pop(x: number, y: number, text: string, o?: { color?: string; size?: number; font?: string; life?: number; rise?: number }): this` A line of text that pops up and rises: font is a CSS family (the Juice's own by default), life seconds (.9), rise how far it rises (30).
+  - `tween(obj: object, props: object, dur: number, ease?: (t: number) => number, delay?: number): Loose`
+  - `flash(color?: string, a?: number, dur?: number): this`
+  - `freeze(sec?: number): this` Hit-stop: freeze the action for a moment.
+  - `readonly frozen: boolean`
+  - `update(dt: number): void`
+  - `begin(c: Ctx): void`
+  - `end(c: Ctx, W?: number, H?: number): void`
+  - `clear(): void`
+- `Particles: Loose`
+- `Popups: Loose`
+- `Shake: Loose`
+- `Tweens: Loose`
+- `ease: Record<string, (t: number) => number>`
+- `lerp(a: number, b: number, t: number): number`
+- `approach(cur: number, target: number, rate: number, dt: number): number` Smoothly approach target (frame-rate independent).
+- `pulse(t: number, period?: number): number`
+- `Timeline: new (o?: { loop?: boolean | number; alternate?: boolean; ease?: string | ((t: number) => number); duration?: number }) => Timeline` Steps in order, together and staggered (anime.js, lazy: make it in make() or reset()).
+  - `to(targets: object | object[], params: { duration?: number; delay?: number | Loose; ease?: string | ((t: number) => number); [k: string]: Loose }, position?: number | …`
+  - `call(fn: () => void, position?: number | string): this`
+  - `label(name: string, position?: number | string): this`
+  - `update(dt: number): this`
+  - `play(): this`
+  - `pause(): this`
+  - `seek(t: number): this`
+  - `restart(): this`
+  - `readonly duration: number`
+  - `readonly done: boolean`
+  - `time: number`
+  - `speed: number`
+  - `playing: boolean`
+- `stagger(each: number, o?: { from?: 'first' | 'center' | 'last' | number; start?: number; [k: string]: Loose }): Loose` A delay that grows along a list of targets: stagger(.1).
 
 ## From the maker kit
 

@@ -8,99 +8,99 @@ Fighting games: motion inputs, frame data, hit boxes, cancels, 3D melee, a ready
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`FightPart`, line 3190), where every option and field is described.
+From `src/gamescroll.d.ts` (`FightPart`), where every option and field is described.
 
-- `Melee: new (body: Loose, o?: { moves?: Record<string, MeleeMove>; radius?: number; height?: number; lock?: number; turn?: number; react?: Loose; buffer?: number; weapo…` Melee between people in a 3D world: body an Object3D (position, rotation.y) or { x, y, z, yaw }. (:3198)
-  - `body: Loose` (:3174)
-  - `moves: Record<string, MeleeMove>` (:3174)
-  - `radius: number` (:3174)
-  - `height: number` (:3174)
-  - `hp: number` (:3174)
-  - `maxHp: number` (:3174)
-  - `react: Loose` (:3174)
-  - `weapon: MeleeArm | null` (:3174)
-  - `shield: MeleeShield | null` (:3175)
-  - `parryWindow: number` (:3175)
-  - `armour: number | 'auto' | { high?: number; mid?: number; low?: number }` (:3175)
-  - `guardPose: string` The pose for its guard ('guard', 'armed', 'shieldUp', 'spearGuard'); the guard knocked aside (seconds left); left open after a parry (seconds left). (:3176)
-  - `guardDown: number` (:3176)
-  - `open: number` (:3176)
-  - `readonly parrying: boolean` The guard was raised in time to parry what lands now. (:3177)
-  - `protect(height?: 'high' | 'mid' | 'low', edge?: 'cut' | 'point' | 'blunt'): number` How much of a blow at a height with an edge its armour takes, 0..1. (:3178)
-  - `move: MeleeMove | null` (:3179)
-  - `name: string | null` (:3179)
-  - `frame: number` (:3179)
-  - `stun: number` (:3179)
-  - `guard: boolean` (:3179)
-  - `target: Loose` (:3179)
-  - `combo: number` (:3179)
-  - `hits: MeleeHit[]` (:3179)
-  - `walk: { x: number; z: number }` After update: metres a second to move the body by (stepping in, a dodge), the yaw to turn to (or null), the pose for gs.poses and how far through it (rig.play(m.pose, { at: m.at, fade: .06 })). (:3181)
-  - `facing: number | null` (:3181)
-  - `pose: string | null` (:3181)
-  - `at: number` (:3181)
-  - `readonly pos: P3` (:3182)
-  - `readonly yaw: number` (:3182)
-  - `readonly phase: 'start' | 'active' | 'recover' | 'stun' | 'dodge' | 'block' | 'idle'` (:3182)
-  - `readonly busy: boolean` (:3182)
-  - `readonly untouchable: boolean` (:3182)
-  - `attack(button: string | null | undefined): MeleeT` Presses a button ('light', 'heavy', 'low', 'push'): kept a moment, so a press early in a combo counts. (:3184)
-  - `block(on?: boolean): MeleeT` (:3184)
-  - `dodge(dir: { x: number; z: number }): boolean` (:3184)
-  - `pick(foes: Loose[]): Loose` (:3185)
-  - `start(name: string): boolean` (:3185)
-  - `stats(m: MeleeMove): MeleeMove` (:3185)
-  - `reset(): MeleeT` (:3185)
-  - `update(dt: number, foes?: Loose[]): MeleeHit[]` Steps the frames, takes buffered presses, turns and steps in onto the foe locked on to, and returns what landed this frame. (:3187)
-  - `on(ev: 'start' | 'active' | 'end' | 'hit' | 'blocked' | 'parried' | 'hurt' | 'block' | 'parry' | 'dodge', fn: (...a: Loose[]) => void): MeleeT` (:3188)
-- `Brawler: new (o?: { skill?: Skill | number; speed?: number; rng?: () => number; mean?: number }) => { skill: Loose; think(dt: number, me: MeleeT, foe: MeleeT): { walk:…` A ready-made 3D brawler: think(dt, me, foe) gives { walk, face, attack, block, dodge } for your game to do. (:3200)
-- `FISTS: Record<string, MeleeMove>` Fists and feet: jab, cross, hook, uppercut (light chain), kick, knee (heavy), sweep (low: trips), shove (push: unblockable). (:3202)
-- `SWINGS: Record<string, MeleeMove>` Swinging something held: swing, backhand, overhead, jabWith, sweep. (:3204)
-- `BLADES: Record<string, MeleeMove>` A one-handed sword (or a dagger): slash, cutBack, chop (light chain), thrust (heavy), lowCut (low), bash (push, with a shield), shove. (:3206)
-- `AXES: Record<string, MeleeMove>` An axe or a mace: hack, hackBack, cleave (puts them down), hook (low: pulls the guard aside), bash, shove. (:3208)
-- `SPEARS: Record<string, MeleeMove>` A spear: thrust, thrust2, lunge (heavy), sweep (low: trips), shaft (push). (:3210)
-- `STAVES: Record<string, MeleeMove>` A staff: swing, backhand, overhead, jab (heavy), sweep, shaft. (:3212)
-- `MOVESETS: Record<'FISTS' | 'SWINGS' | 'BLADES' | 'AXES' | 'SPEARS' | 'STAVES', Record<string, MeleeMove>>` The move sets by name. (:3214)
-- `ARMS: Record<'bat' | 'pipe' | 'wrench' | 'baton' | 'sword' | 'longsword' | 'dagger' | 'axe' | 'mace' | 'spear' | 'staff', MeleeArm>` Each weapon's numbers for Melee (gs.combat's ARSENAL melee entries are these). (:3216)
-- `SHIELD: MeleeShield` How a shield guards by default. (:3218)
-  - `arc: number` (:3170)
-  - `chip: number` (:3170)
-  - `parry: number` (:3170)
-- `Reader: new (o?: { window?: number; buffer?: number; dead?: number }) => FightReader` (:3219)
-  - `window: number` (:3157)
-  - `buffer: number` (:3157)
-  - `dead: number` (:3157)
-  - `readonly dir: number` (:3157)
-  - `feed(x: number, y: number, buttons?: Record<string, boolean>, dt?: number, facing?: number): FightReader` (:3157)
-  - `take(b: string): boolean` (:3157)
-  - `holding(b: string): boolean` (:3157)
-  - `did(cmd: string): boolean` (:3157)
-  - `special(moves: Record<string, FightMove>): string | null` (:3157)
-  - `clear(): void` (:3157)
-- `Fighter: new (moves: Record<string, FightMove>, o?: { x?: number; y?: number; facing?: number; hurt?: FBox[]; hp?: number }) => Fighter` (:3220)
-  - `moves: Record<string, FightMove>` (:3159)
-  - `x: number` (:3159)
-  - `y: number` (:3159)
-  - `facing: number` (:3159)
-  - `hp: number` (:3159)
-  - `maxHp: number` (:3159)
-  - `move: string | null` (:3159)
-  - `frame: number` (:3159)
-  - `stun: number` (:3159)
-  - `stop: number` (:3159)
-  - `blocking: boolean` (:3159)
-  - `blockLow?: boolean` (:3159)
-  - `readonly phase: 'start' | 'active' | 'recover' | 'stun' | 'idle'` (:3160)
-  - `readonly busy: boolean` (:3160)
-  - `on(ev: 'start' | 'active' | 'end' | 'hit' | 'blocked' | 'hurt' | 'block', fn: (...a: Loose[]) => void): Fighter` (:3161)
-  - `canCancel(name: string): boolean` (:3162)
-  - `start(name: string): boolean` (:3162)
-  - `update(dt: number): Fighter` (:3162)
-  - `hitboxes(): { x: number; y: number; w: number; h: number }[]` (:3162)
-  - `hurtboxes(): { x: number; y: number; w: number; h: number }[]` (:3162)
-- `clash(a: Fighter, b: Fighter): { move: FightMove; name: string; blocked: boolean; x: number; y: number } | null` (:3221)
-- `Opponent: new (api?: GameApi | null, o?: { name?: string; skill?: Skill; /** false: it never learns the player. */ learn?: boolean; rng?: () => number }) => FightOpponent` new Opponent(api, { name, skill, learn, rng }) in make(); join(its fighter, the player's) each round; think(dt) each frame. (:3223)
-- …more: `FightPart` at src/gamescroll.d.ts:3190
+- `Melee: new (body: Loose, o?: { moves?: Record<string, MeleeMove>; radius?: number; height?: number; lock?: number; turn?: number; react?: Loose; buffer?: number; weapo…` Melee between people in a 3D world: body an Object3D (position, rotation.y) or { x, y, z, yaw }.
+  - `body: Loose`
+  - `moves: Record<string, MeleeMove>`
+  - `radius: number`
+  - `height: number`
+  - `hp: number`
+  - `maxHp: number`
+  - `react: Loose`
+  - `weapon: MeleeArm | null`
+  - `shield: MeleeShield | null`
+  - `parryWindow: number`
+  - `armour: number | 'auto' | { high?: number; mid?: number; low?: number }`
+  - `guardPose: string` The pose for its guard ('guard', 'armed', 'shieldUp', 'spearGuard'); the guard knocked aside (seconds left); left open after a parry (seconds left).
+  - `guardDown: number`
+  - `open: number`
+  - `readonly parrying: boolean` The guard was raised in time to parry what lands now.
+  - `protect(height?: 'high' | 'mid' | 'low', edge?: 'cut' | 'point' | 'blunt'): number` How much of a blow at a height with an edge its armour takes, 0..1.
+  - `move: MeleeMove | null`
+  - `name: string | null`
+  - `frame: number`
+  - `stun: number`
+  - `guard: boolean`
+  - `target: Loose`
+  - `combo: number`
+  - `hits: MeleeHit[]`
+  - `walk: { x: number; z: number }` After update: metres a second to move the body by (stepping in, a dodge), the yaw to turn to (or null), the pose for gs.poses and how far through it (rig.play(m.pose, { at: m.at, fade: .06 })).
+  - `facing: number | null`
+  - `pose: string | null`
+  - `at: number`
+  - `readonly pos: P3`
+  - `readonly yaw: number`
+  - `readonly phase: 'start' | 'active' | 'recover' | 'stun' | 'dodge' | 'block' | 'idle'`
+  - `readonly busy: boolean`
+  - `readonly untouchable: boolean`
+  - `attack(button: string | null | undefined): MeleeT` Presses a button ('light', 'heavy', 'low', 'push'): kept a moment, so a press early in a combo counts.
+  - `block(on?: boolean): MeleeT`
+  - `dodge(dir: { x: number; z: number }): boolean`
+  - `pick(foes: Loose[]): Loose`
+  - `start(name: string): boolean`
+  - `stats(m: MeleeMove): MeleeMove`
+  - `reset(): MeleeT`
+  - `update(dt: number, foes?: Loose[]): MeleeHit[]` Steps the frames, takes buffered presses, turns and steps in onto the foe locked on to, and returns what landed this frame.
+  - `on(ev: 'start' | 'active' | 'end' | 'hit' | 'blocked' | 'parried' | 'hurt' | 'block' | 'parry' | 'dodge', fn: (...a: Loose[]) => void): MeleeT`
+- `Brawler: new (o?: { skill?: Skill | number; speed?: number; rng?: () => number; mean?: number }) => { skill: Loose; think(dt: number, me: MeleeT, foe: MeleeT): { walk:…` A ready-made 3D brawler: think(dt, me, foe) gives { walk, face, attack, block, dodge } for your game to do.
+- `FISTS: Record<string, MeleeMove>` Fists and feet: jab, cross, hook, uppercut (light chain), kick, knee (heavy), sweep (low: trips), shove (push: unblockable).
+- `SWINGS: Record<string, MeleeMove>` Swinging something held: swing, backhand, overhead, jabWith, sweep.
+- `BLADES: Record<string, MeleeMove>` A one-handed sword (or a dagger): slash, cutBack, chop (light chain), thrust (heavy), lowCut (low), bash (push, with a shield), shove.
+- `AXES: Record<string, MeleeMove>` An axe or a mace: hack, hackBack, cleave (puts them down), hook (low: pulls the guard aside), bash, shove.
+- `SPEARS: Record<string, MeleeMove>` A spear: thrust, thrust2, lunge (heavy), sweep (low: trips), shaft (push).
+- `STAVES: Record<string, MeleeMove>` A staff: swing, backhand, overhead, jab (heavy), sweep, shaft.
+- `MOVESETS: Record<'FISTS' | 'SWINGS' | 'BLADES' | 'AXES' | 'SPEARS' | 'STAVES', Record<string, MeleeMove>>` The move sets by name.
+- `ARMS: Record<'bat' | 'pipe' | 'wrench' | 'baton' | 'sword' | 'longsword' | 'dagger' | 'axe' | 'mace' | 'spear' | 'staff', MeleeArm>` Each weapon's numbers for Melee (gs.combat's ARSENAL melee entries are these).
+- `SHIELD: MeleeShield` How a shield guards by default.
+  - `arc: number`
+  - `chip: number`
+  - `parry: number`
+- `Reader: new (o?: { window?: number; buffer?: number; dead?: number }) => FightReader`
+  - `window: number`
+  - `buffer: number`
+  - `dead: number`
+  - `readonly dir: number`
+  - `feed(x: number, y: number, buttons?: Record<string, boolean>, dt?: number, facing?: number): FightReader`
+  - `take(b: string): boolean`
+  - `holding(b: string): boolean`
+  - `did(cmd: string): boolean`
+  - `special(moves: Record<string, FightMove>): string | null`
+  - `clear(): void`
+- `Fighter: new (moves: Record<string, FightMove>, o?: { x?: number; y?: number; facing?: number; hurt?: FBox[]; hp?: number }) => Fighter`
+  - `moves: Record<string, FightMove>`
+  - `x: number`
+  - `y: number`
+  - `facing: number`
+  - `hp: number`
+  - `maxHp: number`
+  - `move: string | null`
+  - `frame: number`
+  - `stun: number`
+  - `stop: number`
+  - `blocking: boolean`
+  - `blockLow?: boolean`
+  - `readonly phase: 'start' | 'active' | 'recover' | 'stun' | 'idle'`
+  - `readonly busy: boolean`
+  - `on(ev: 'start' | 'active' | 'end' | 'hit' | 'blocked' | 'hurt' | 'block', fn: (...a: Loose[]) => void): Fighter`
+  - `canCancel(name: string): boolean`
+  - `start(name: string): boolean`
+  - `update(dt: number): Fighter`
+  - `hitboxes(): { x: number; y: number; w: number; h: number }[]`
+  - `hurtboxes(): { x: number; y: number; w: number; h: number }[]`
+- `clash(a: Fighter, b: Fighter): { move: FightMove; name: string; blocked: boolean; x: number; y: number } | null`
+- `Opponent: new (api?: GameApi | null, o?: { name?: string; skill?: Skill; /** false: it never learns the player. */ learn?: boolean; rng?: () => number }) => FightOpponent` new Opponent(api, { name, skill, learn, rng }) in make(); join(its fighter, the player's) each round; think(dt) each frame.
+- …more: `FightPart` in src/gamescroll.d.ts
 
 ## From the maker kit
 

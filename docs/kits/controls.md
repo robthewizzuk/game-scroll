@@ -13,22 +13,22 @@ they are drawn now, for a game that draws its own controls.
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`ControlsPart`, line 574), where every option and field is described.
+From `src/gamescroll.d.ts` (`ControlsPart`), where every option and field is described.
 
-- `Stick: new (o?: { x?: number; y?: number; r?: number; floating?: boolean; zone?: number[]; dead?: number; axis?: 'both' | 'x' | 'y'; color?: string }) => Control & { x…` Virtual thumbstick: x, y (-1..1), mag, angle, active; r its reach (change it as the screen changes); cx, cy where its ring is (where the finger landed, for a floating one) and kx, ky its knob, for a game that draws… (:576)
-  - `wants(x: number, y: number): boolean` (:573)
-  - `release(): void` (:573)
-  - `down(x: number, y: number, id?: number): boolean` (:573)
-  - `move(x: number, y: number, pressed: boolean, id?: number): boolean` (:573)
-  - `up(x: number, y: number, id?: number): boolean` (:573)
-  - `draw(c: Ctx, o?: Loose): void` (:573)
-- `Button: new (o?: { x?: number; y?: number; r?: number; label?: string; zone?: number[]; color?: string }) => Control & { isDown: boolean; readonly heldFor: number; pre…` Round button: isDown, pressed() once per press, released(), heldFor. (:578)
-- `Gestures: new (o?: Loose) => Loose` Tap, double tap, hold and swipe. (:580)
-- `TwoFingers: new (o?: { zone?: number[]; one?: Loose; minScale?: number; minTurn?: number; pinch?: (scale: number, x: number, y: number) => void; twist?: (angle: number…` Pinch, twist and two-finger pan (one-finger touches go to `one`). (:582)
-- `Keys: new () => { key(k: string, isDown: boolean): void; held(k: string): boolean; axis(): XY; clear(): void }` Keyboard state: keys.held('ArrowLeft'), keys.axis(). (:584)
-- `route(...controls: Loose[]): { down: Game['down']; move: Game['move']; up: Game['up'] }` Hands each finger to the first control that wants it. (:586)
-- `twoThumb(W: number, H: number, o?: { right?: 'stick' | string[]; r?: number }): Loose` Left stick plus a right stick (right: 'stick') or named buttons (right: ['A', 'B']). (:588)
-- `onScreen(): boolean` Whether on-screen sticks and buttons are drawn now: always on a phone; on a games handheld (a ROG Ally: real controls, played through key()) only for a few seconds after a touch. (:590)
+- `Stick: new (o?: { x?: number; y?: number; r?: number; floating?: boolean; zone?: number[]; dead?: number; axis?: 'both' | 'x' | 'y'; color?: string }) => Control & { x…` Virtual thumbstick: x, y (-1..1), mag, angle, active; r its reach (change it as the screen changes); cx, cy where its ring is (where the finger landed, for a floating one) and kx, ky its knob, for a game that draws…
+  - `wants(x: number, y: number): boolean`
+  - `release(): void`
+  - `down(x: number, y: number, id?: number): boolean`
+  - `move(x: number, y: number, pressed: boolean, id?: number): boolean`
+  - `up(x: number, y: number, id?: number): boolean`
+  - `draw(c: Ctx, o?: Loose): void`
+- `Button: new (o?: { x?: number; y?: number; r?: number; label?: string; zone?: number[]; color?: string }) => Control & { isDown: boolean; readonly heldFor: number; pre…` Round button: isDown, pressed() once per press, released(), heldFor.
+- `Gestures: new (o?: Loose) => Loose` Tap, double tap, hold and swipe.
+- `TwoFingers: new (o?: { zone?: number[]; one?: Loose; minScale?: number; minTurn?: number; pinch?: (scale: number, x: number, y: number) => void; twist?: (angle: number…` Pinch, twist and two-finger pan (one-finger touches go to `one`).
+- `Keys: new () => { key(k: string, isDown: boolean): void; held(k: string): boolean; axis(): XY; clear(): void }` Keyboard state: keys.held('ArrowLeft'), keys.axis().
+- `route(...controls: Loose[]): { down: Game['down']; move: Game['move']; up: Game['up'] }` Hands each finger to the first control that wants it.
+- `twoThumb(W: number, H: number, o?: { right?: 'stick' | string[]; r?: number }): Loose` Left stick plus a right stick (right: 'stick') or named buttons (right: ['A', 'B']).
+- `onScreen(): boolean` Whether on-screen sticks and buttons are drawn now: always on a phone; on a games handheld (a ROG Ally: real controls, played through key()) only for a few seconds after a touch.
 
 ## From the maker kit
 

@@ -8,70 +8,70 @@ Turn-based fights: fighters, turn order, types, statuses, items, XP, loot, a rea
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`BattlePart`, line 2549), where every option and field is described.
+From `src/gamescroll.d.ts` (`BattlePart`), where every option and field is described.
 
-- `Fighter: new (o?: { name?: string; hp?: number; atk?: number; def?: number; spd?: number; luck?: number; type?: string | null; level?: number; [k: string]: Loose }) =>…` (:2550)
-  - `moves: Record<string, FightMove>` (:3159)
-  - `x: number` (:3159)
-  - `y: number` (:3159)
-  - `facing: number` (:3159)
-  - `hp: number` (:3159)
-  - `maxHp: number` (:3159)
-  - `move: string | null` (:3159)
-  - `frame: number` (:3159)
-  - `stun: number` (:3159)
-  - `stop: number` (:3159)
-  - `blocking: boolean` (:3159)
-  - `blockLow?: boolean` (:3159)
-  - `readonly phase: 'start' | 'active' | 'recover' | 'stun' | 'idle'` (:3160)
-  - `readonly busy: boolean` (:3160)
-  - `on(ev: 'start' | 'active' | 'end' | 'hit' | 'blocked' | 'hurt' | 'block', fn: (...a: Loose[]) => void): Fighter` (:3161)
-  - `canCancel(name: string): boolean` (:3162)
-  - `start(name: string): boolean` (:3162)
-  - `update(dt: number): Fighter` (:3162)
-  - `hitboxes(): { x: number; y: number; w: number; h: number }[]` (:3162)
-  - `hurtboxes(): { x: number; y: number; w: number; h: number }[]` (:3162)
-- `Battle: new (sides: Fighter[][], o?: { types?: Record<string, Record<string, number>>; statuses?: Record<string, Loose>; rng?: () => number; crit?: number; spread?: bo…` (:2551)
-  - `sides: Fighter[][]` (:2537)
-  - `log: Loose[]` (:2537)
-  - `readonly fighters: Fighter[]` (:2537)
-  - `readonly turn: Fighter | null` (:2537)
-  - `readonly over: number | null` (:2537)
-  - `on(ev: string, fn: (e: Loose) => void): Battle` (:2538)
-  - `sideOf(f: Fighter): number` (:2538)
-  - `foes(f: Fighter): Fighter[]` (:2538)
-  - `friends(f: Fighter): Fighter[]` (:2538)
-  - `next(): Fighter | null` (:2539)
-  - `preview(by: Fighter, target: Fighter, move?: BattleMove): number` (:2539)
-  - `damage(by: Fighter, target: Fighter, move?: BattleMove, roll?: boolean): { amount: number; crit: boolean; miss: boolean; effect: number; [k: string]: Loose }` (:2540)
-  - `act(by: Fighter, o?: { move?: BattleMove | null; item?: Loose; target?: Fighter | null; wait?: boolean }): Loose` (:2541)
-  - `inflict(target: Fighter, status: string, turns?: number): Loose` (:2542)
-  - `useItem(by: Fighter, item: string, target?: Fighter): Loose` (:2542)
-  - `endTurn(f: Fighter): Loose` (:2542)
-- `Bag: new (defs?: Record<string, Loose>, o?: { slots?: number; stack?: number }) => Bag` (:2552)
-  - `defs: Record<string, Loose>` (:2545)
-  - `items: Map<string, number>` (:2545)
-  - `add(id: string, n?: number): number` (:2546)
-  - `take(id: string, n?: number): boolean` (:2546)
-  - `count(id: string): number` (:2546)
-  - `has(id: string, n?: number): boolean` (:2546)
-  - `readonly list: { id: string; n: number; def: Loose; bag: Bag }[]` (:2547)
-  - `save(): Record<string, number>` (:2547)
-  - `load(data: Record<string, number> | null): Bag` (:2547)
-- `Opponent: new (api?: GameApi | null, o?: { name?: string; skill?: Skill; /** The side it plays (1). */ side?: number; /** Turns it plays ahead (2). */ ahead?: number; …` new Opponent(api, { name, skill, side, ahead, learn, rng, score }) in make(); join(fight) each fight; fight.act(fight.turn, foe.pick()). (:2554)
-  - `skill: Skill` 0..1, or a gs.brains.Dial. (:2520)
-  - `side: number` The side it plays. (:2520)
-  - `join(fight: Battle): BattleOpponent` Watches a fight, so every turn the other side takes teaches it. (:2522)
-  - `pick(by?: Fighter | null, moves?: BattleMove[] | Record<string, BattleMove> | null, o?: { items?: Loose[] | null; fight?: Battle }): BattleChoice` The turn to take for `by` (the fight's turn by default), ready for fight.act(by, choice). (:2524)
-  - `options: BattleChoice[]` Every choice the last pick() weighed, best first. (:2526)
-  - `expect(low?: number): number[]` What it expects the player to do next when their weakest fighter is at `low` (0..1 of its health): chances for hit, big, heal, status, buff, wait. (:2528)
-  - `see(by: Fighter, choice: BattleChoice, fight?: Battle): BattleOpponent` A fighter on the other side took a turn (join() has the fight tell it). (:2530)
-  - `result(playerWon: boolean | 'draw' | number): BattleOpponent` The end of a fight: did the player win? (:2532)
-  - `forget(): BattleOpponent` Forgets how the player fights. (:2534)
-- `xpFor(level: number, o?: { base?: number; power?: number }): number` (:2555)
-- `levelFor(xp: number, o?: { base?: number; power?: number }): number` (:2555)
-- `gainXp(f: Fighter, xp: number, o?: { growth?: Record<string, number>; curve?: { base?: number; power?: number } }): number` Adds XP and levels up (stats grow by growth per level). (:2557)
-- `loot<T extends { w?: number }>(table: T[], rng?: () => number): T` Picks an entry from a weighted table: [{ id: 'coin', w: 10 }, { id: 'gem', w: 1 }]. (:2559)
+- `Fighter: new (o?: { name?: string; hp?: number; atk?: number; def?: number; spd?: number; luck?: number; type?: string | null; level?: number; [k: string]: Loose }) =>…`
+  - `moves: Record<string, FightMove>`
+  - `x: number`
+  - `y: number`
+  - `facing: number`
+  - `hp: number`
+  - `maxHp: number`
+  - `move: string | null`
+  - `frame: number`
+  - `stun: number`
+  - `stop: number`
+  - `blocking: boolean`
+  - `blockLow?: boolean`
+  - `readonly phase: 'start' | 'active' | 'recover' | 'stun' | 'idle'`
+  - `readonly busy: boolean`
+  - `on(ev: 'start' | 'active' | 'end' | 'hit' | 'blocked' | 'hurt' | 'block', fn: (...a: Loose[]) => void): Fighter`
+  - `canCancel(name: string): boolean`
+  - `start(name: string): boolean`
+  - `update(dt: number): Fighter`
+  - `hitboxes(): { x: number; y: number; w: number; h: number }[]`
+  - `hurtboxes(): { x: number; y: number; w: number; h: number }[]`
+- `Battle: new (sides: Fighter[][], o?: { types?: Record<string, Record<string, number>>; statuses?: Record<string, Loose>; rng?: () => number; crit?: number; spread?: bo…`
+  - `sides: Fighter[][]`
+  - `log: Loose[]`
+  - `readonly fighters: Fighter[]`
+  - `readonly turn: Fighter | null`
+  - `readonly over: number | null`
+  - `on(ev: string, fn: (e: Loose) => void): Battle`
+  - `sideOf(f: Fighter): number`
+  - `foes(f: Fighter): Fighter[]`
+  - `friends(f: Fighter): Fighter[]`
+  - `next(): Fighter | null`
+  - `preview(by: Fighter, target: Fighter, move?: BattleMove): number`
+  - `damage(by: Fighter, target: Fighter, move?: BattleMove, roll?: boolean): { amount: number; crit: boolean; miss: boolean; effect: number; [k: string]: Loose }`
+  - `act(by: Fighter, o?: { move?: BattleMove | null; item?: Loose; target?: Fighter | null; wait?: boolean }): Loose`
+  - `inflict(target: Fighter, status: string, turns?: number): Loose`
+  - `useItem(by: Fighter, item: string, target?: Fighter): Loose`
+  - `endTurn(f: Fighter): Loose`
+- `Bag: new (defs?: Record<string, Loose>, o?: { slots?: number; stack?: number }) => Bag`
+  - `defs: Record<string, Loose>`
+  - `items: Map<string, number>`
+  - `add(id: string, n?: number): number`
+  - `take(id: string, n?: number): boolean`
+  - `count(id: string): number`
+  - `has(id: string, n?: number): boolean`
+  - `readonly list: { id: string; n: number; def: Loose; bag: Bag }[]`
+  - `save(): Record<string, number>`
+  - `load(data: Record<string, number> | null): Bag`
+- `Opponent: new (api?: GameApi | null, o?: { name?: string; skill?: Skill; /** The side it plays (1). */ side?: number; /** Turns it plays ahead (2). */ ahead?: number; …` new Opponent(api, { name, skill, side, ahead, learn, rng, score }) in make(); join(fight) each fight; fight.act(fight.turn, foe.pick()).
+  - `skill: Skill` 0..1, or a gs.brains.Dial.
+  - `side: number` The side it plays.
+  - `join(fight: Battle): BattleOpponent` Watches a fight, so every turn the other side takes teaches it.
+  - `pick(by?: Fighter | null, moves?: BattleMove[] | Record<string, BattleMove> | null, o?: { items?: Loose[] | null; fight?: Battle }): BattleChoice` The turn to take for `by` (the fight's turn by default), ready for fight.act(by, choice).
+  - `options: BattleChoice[]` Every choice the last pick() weighed, best first.
+  - `expect(low?: number): number[]` What it expects the player to do next when their weakest fighter is at `low` (0..1 of its health): chances for hit, big, heal, status, buff, wait.
+  - `see(by: Fighter, choice: BattleChoice, fight?: Battle): BattleOpponent` A fighter on the other side took a turn (join() has the fight tell it).
+  - `result(playerWon: boolean | 'draw' | number): BattleOpponent` The end of a fight: did the player win?
+  - `forget(): BattleOpponent` Forgets how the player fights.
+- `xpFor(level: number, o?: { base?: number; power?: number }): number`
+- `levelFor(xp: number, o?: { base?: number; power?: number }): number`
+- `gainXp(f: Fighter, xp: number, o?: { growth?: Record<string, number>; curve?: { base?: number; power?: number } }): number` Adds XP and levels up (stats grow by growth per level).
+- `loot<T extends { w?: number }>(table: T[], rng?: () => number): T` Picks an entry from a weighted table: [{ id: 'coin', w: 10 }, { id: 'gem', w: 1 }].
 
 ## From the maker kit
 

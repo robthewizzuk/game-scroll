@@ -10,70 +10,70 @@ Guide: [Towns that live](../maker-kit.md#towns-that-live).
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`TownPart`, line 3079), where every option and field is described.
+From `src/gamescroll.d.ts` (`TownPart`), where every option and field is described.
 
-- `Clock: new (o?: { hour?: number; day?: number; speed?: number; dawn?: number; dusk?: number; sky?: Loose | false; link?: boolean }) => WorldClock` The world's time of day: hour, day, night, dark (0..1), wait()/sleep() to pass time, every(hour, fn). (:3081)
-  - `time: number` (:2957)
-  - `speed: number` (:2957)
-  - `dawn: number` (:2957)
-  - `dusk: number` (:2957)
-  - `readonly waiting: boolean` (:2957)
-  - `hour: number` (:2957)
-  - `readonly day: number` (:2957)
-  - `readonly night: boolean` (:2957)
-  - `readonly dark: number` (:2957)
-  - `readonly part: 'night' | 'dawn' | 'morning' | 'noon' | 'afternoon' | 'evening'` (:2958)
-  - `set(hour: number, day?: number): WorldClock` (:2959)
-  - `until(hour: number | 'dawn' | 'dusk'): number` (:2959)
-  - `wait(hours: number, o?: { over?: number }): Promise<WorldClock>` (:2960)
-  - `sleep(hour?: number | 'dawn' | 'dusk', o?: { over?: number }): Promise<WorldClock>` (:2960)
-  - `every(hour: number | 'dawn' | 'dusk', fn: (day: number) => void): () => void` (:2961)
-  - `update(dt: number): WorldClock` (:2961)
-  - `pack(): Loose` (:2961)
-  - `unpack(d: Loose): WorldClock` (:2961)
-- `plan(o?: TownPlanOptions): TownPlan` A village or a castle town laid out from a seed, as plain data (gs.city.Town builds it in 3D). (:3083)
-- `route(plan: TownPlan, from: { x: number; z: number }, to: { x: number; z: number }): { x: number; z: number }[]` A way through a town along its roads, from one spot to another. (:3085)
-- `Folk: new (plan: TownPlan, o?: { count?: number; clock?: WorldClock; seed?: number; speed?: number; crowd?: Loose; moves?: { walk?: string; idle?: string; sit?: string…` Townsfolk who live their day by the clock: sleep, work, eat, drink at the inn, chat on the square; they hide when monsters are about. (:3087)
-  - `people: TownPerson[]` (:2964)
-  - `town: TownPlan` (:2964)
-  - `speed: number` (:2964)
-  - `update(dt: number): TownFolk` (:2965)
-  - `settle(): TownFolk` (:2965)
-  - `hold(p: TownPerson, seconds?: number, face?: { x: number; z: number } | null): TownPerson` (:2965)
-  - `near(x: number, z: number, r?: number): TownPerson[]` (:2966)
-  - `at(building: number | TownBuilding): TownPerson[]` (:2966)
-  - `of(job: string): TownPerson[]` (:2966)
-  - `rest(hours?: number | 'dawn' | 'dusk', where?: { x: number; z: number } | null): { ok: boolean; why?: string; hours?: number; done?: Promise<WorldClock> }` (:2967)
-  - `on(ev: 'arrive' | 'slot', fn: (p: TownPerson) => void): TownFolk` (:2968)
-  - `pack(): Loose` (:2968)
-  - `unpack(d: Loose): TownFolk` (:2968)
-- `Shop: new (o?: { name?: string; stock?: Record<string, { price: number; count?: number; restock?: number }>; hours?: [number, number]; clock?: WorldClock; keeper?: Tow…` A shop with opening hours, stock that restocks each morning, buying and selling; faction: whose shop, priced by a gs.rpg Reputation's standing with it (found by itself); price: your own, which wins. (:3089)
-  - `name: string` (:2971)
-  - `money: number` (:2971)
-  - `stock: Record<string, { price: number; count: number; restock: number }>` (:2971)
-  - `readonly open: boolean` (:2971)
-  - `keeper: TownPerson | null` (:2971)
-  - `priceOf(id: string, o?: { selling?: boolean }): number | null` (:2972)
-  - `restock(): TownShop` (:2972)
-  - `buy(id: string, n?: number, wallet?: { money: number }, inventory?: Inventory | null): { ok: boolean; cost?: number; why?: string }` (:2973)
-  - `sell(id: string, n?: number, wallet?: { money: number }, inventory?: Inventory | null): { ok: boolean; paid?: number; why?: string }` (:2974)
-  - `pack(): Loose` (:2975)
-  - `unpack(d: Loose): TownShop` (:2975)
-- `Night: new (plan: TownPlan, o?: { clock?: WorldClock; kinds?: (string | { kind: string; weight?: number; speed?: number; sense?: number })[]; every?: number; max?: num…` Monsters that come in from the wild at night, keep off torches, hunt the hero when near and go at dawn. (:3091)
-  - `monsters: NightMonster[]` (:2979)
-  - `readonly active: boolean` (:2979)
-  - `readonly time: boolean` (:2979)
-  - `update(dt: number, hero?: { x: number; z: number } | null): TownNight` (:2980)
-  - `near(x: number, z: number, r?: number): NightMonster[]` (:2980)
-  - `lit(x: number, z: number): boolean` (:2980)
-  - `spawn(hero?: { x: number; z: number } | null): NightMonster | null` (:2981)
-  - `kill(m: NightMonster): TownNight` (:2981)
-  - `clear(): TownNight` (:2981)
-  - `on(ev: 'spawn' | 'gone', fn: (m: NightMonster) => void): TownNight` (:2982)
-  - `pack(): Loose` (:2982)
-  - `unpack(d: Loose): TownNight` (:2982)
-- `readonly ROUTINES: Record<string, TownSlot[]>` Each kind of townsperson's day. (:3093)
-- `between(h: number, a: number, b: number): boolean` Is hour h in [a, b), wrapping midnight? (:3095)
+- `Clock: new (o?: { hour?: number; day?: number; speed?: number; dawn?: number; dusk?: number; sky?: Loose | false; link?: boolean }) => WorldClock` The world's time of day: hour, day, night, dark (0..1), wait()/sleep() to pass time, every(hour, fn).
+  - `time: number`
+  - `speed: number`
+  - `dawn: number`
+  - `dusk: number`
+  - `readonly waiting: boolean`
+  - `hour: number`
+  - `readonly day: number`
+  - `readonly night: boolean`
+  - `readonly dark: number`
+  - `readonly part: 'night' | 'dawn' | 'morning' | 'noon' | 'afternoon' | 'evening'`
+  - `set(hour: number, day?: number): WorldClock`
+  - `until(hour: number | 'dawn' | 'dusk'): number`
+  - `wait(hours: number, o?: { over?: number }): Promise<WorldClock>`
+  - `sleep(hour?: number | 'dawn' | 'dusk', o?: { over?: number }): Promise<WorldClock>`
+  - `every(hour: number | 'dawn' | 'dusk', fn: (day: number) => void): () => void`
+  - `update(dt: number): WorldClock`
+  - `pack(): Loose`
+  - `unpack(d: Loose): WorldClock`
+- `plan(o?: TownPlanOptions): TownPlan` A village or a castle town laid out from a seed, as plain data (gs.city.Town builds it in 3D).
+- `route(plan: TownPlan, from: { x: number; z: number }, to: { x: number; z: number }): { x: number; z: number }[]` A way through a town along its roads, from one spot to another.
+- `Folk: new (plan: TownPlan, o?: { count?: number; clock?: WorldClock; seed?: number; speed?: number; crowd?: Loose; moves?: { walk?: string; idle?: string; sit?: string…` Townsfolk who live their day by the clock: sleep, work, eat, drink at the inn, chat on the square; they hide when monsters are about.
+  - `people: TownPerson[]`
+  - `town: TownPlan`
+  - `speed: number`
+  - `update(dt: number): TownFolk`
+  - `settle(): TownFolk`
+  - `hold(p: TownPerson, seconds?: number, face?: { x: number; z: number } | null): TownPerson`
+  - `near(x: number, z: number, r?: number): TownPerson[]`
+  - `at(building: number | TownBuilding): TownPerson[]`
+  - `of(job: string): TownPerson[]`
+  - `rest(hours?: number | 'dawn' | 'dusk', where?: { x: number; z: number } | null): { ok: boolean; why?: string; hours?: number; done?: Promise<WorldClock> }`
+  - `on(ev: 'arrive' | 'slot', fn: (p: TownPerson) => void): TownFolk`
+  - `pack(): Loose`
+  - `unpack(d: Loose): TownFolk`
+- `Shop: new (o?: { name?: string; stock?: Record<string, { price: number; count?: number; restock?: number }>; hours?: [number, number]; clock?: WorldClock; keeper?: Tow…` A shop with opening hours, stock that restocks each morning, buying and selling; faction: whose shop, priced by a gs.rpg Reputation's standing with it (found by itself); price: your own, which wins.
+  - `name: string`
+  - `money: number`
+  - `stock: Record<string, { price: number; count: number; restock: number }>`
+  - `readonly open: boolean`
+  - `keeper: TownPerson | null`
+  - `priceOf(id: string, o?: { selling?: boolean }): number | null`
+  - `restock(): TownShop`
+  - `buy(id: string, n?: number, wallet?: { money: number }, inventory?: Inventory | null): { ok: boolean; cost?: number; why?: string }`
+  - `sell(id: string, n?: number, wallet?: { money: number }, inventory?: Inventory | null): { ok: boolean; paid?: number; why?: string }`
+  - `pack(): Loose`
+  - `unpack(d: Loose): TownShop`
+- `Night: new (plan: TownPlan, o?: { clock?: WorldClock; kinds?: (string | { kind: string; weight?: number; speed?: number; sense?: number })[]; every?: number; max?: num…` Monsters that come in from the wild at night, keep off torches, hunt the hero when near and go at dawn.
+  - `monsters: NightMonster[]`
+  - `readonly active: boolean`
+  - `readonly time: boolean`
+  - `update(dt: number, hero?: { x: number; z: number } | null): TownNight`
+  - `near(x: number, z: number, r?: number): NightMonster[]`
+  - `lit(x: number, z: number): boolean`
+  - `spawn(hero?: { x: number; z: number } | null): NightMonster | null`
+  - `kill(m: NightMonster): TownNight`
+  - `clear(): TownNight`
+  - `on(ev: 'spawn' | 'gone', fn: (m: NightMonster) => void): TownNight`
+  - `pack(): Loose`
+  - `unpack(d: Loose): TownNight`
+- `readonly ROUTINES: Record<string, TownSlot[]>` Each kind of townsperson's day.
+- `between(h: number, a: number, b: number): boolean` Is hour h in [a, b), wrapping midnight?
 
 ## From the maker kit
 

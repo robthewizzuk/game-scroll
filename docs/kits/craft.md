@@ -10,11 +10,11 @@ Give `Boat` and `Hover` a `gs.models.vehicle('boat' | 'helicopter')` as `vehicle
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`CraftPart`, line 5537), where every option and field is described.
+From `src/gamescroll.d.ts` (`CraftPart`), where every option and field is described.
 
-- `Plane: new (o?: { at?: P3; heading?: number; speed?: number; power?: number; lift?: number; drag?: number; stall?: number; top?: number; turn?: [number, number, number…` Arcade-true flight. Events this frame in events[]: 'stall', 'land', 'touch', 'crash', 'takeoff'. (:5539)
-- `Boat: new (water?: { height?(x: number, z: number): number; normal?(x: number, z: number): P3; [k: string]: Loose } | null, o?: { at?: P3; heading?: number; power?: nu…` water: anything with height(x, z) (a gs.outdoors Water or Sea, gs.flow level(x, z), a function's object); null, or the options in its place: the newest Water or Sea the game made; world: a World3D, solid: it shoves… (:5545)
-- `Hover: new (o?: { at?: P3; heading?: number; climb?: number; speed?: number; accel?: number; turn?: number; tilt?: number; gravity?: number; ground?: ((x: number, z: n…` (:5551)
+- `Plane: new (o?: { at?: P3; heading?: number; speed?: number; power?: number; lift?: number; drag?: number; stall?: number; top?: number; turn?: [number, number, number…` Arcade-true flight. Events this frame in events[]: 'stall', 'land', 'touch', 'crash', 'takeoff'.
+- `Boat: new (water?: { height?(x: number, z: number): number; normal?(x: number, z: number): P3; [k: string]: Loose } | null, o?: { at?: P3; heading?: number; power?: nu…` water: anything with height(x, z) (a gs.outdoors Water or Sea, gs.flow level(x, z), a function's object); null, or the options in its place: the newest Water or Sea the game made; world: a World3D, solid: it shoves…
+- `Hover: new (o?: { at?: P3; heading?: number; climb?: number; speed?: number; accel?: number; turn?: number; tilt?: number; gravity?: number; ground?: ((x: number, z: n…`
 
 ## From the maker kit
 
@@ -60,4 +60,23 @@ From [Vehicles made in code](../maker-kit.md#vehicles-made-in-code):
 
 ## In real games
 
-No game uses `gs.craft` yet: the examples above are what there is.
+1 game uses it (`node scripts/examples.mjs gs.craft` lists them). The shortest:
+
+`src/games/solis-bay.js` (Solis Bay, mover, 4739 lines):
+
+```js
+const { Car } = gs.vehicles;
+const { Boat, Hover } = gs.craft;
+// …
+      if (boatCtrl?.rider) boatCtrl.rider.remove();
+      boatCtrl = new Boat(metro.water, { at: SLIP_POS, heading: SLIP_POS.heading, world, vehicle: boatMesh, power: 12, top: 21 });
+// …
+      const heliGroundY = metro.ground(HELI_POS.x, HELI_POS.z);
+      heliCtrl = new Hover({
+// …
+        const heliDown = !modalOpen && (pad.buttons.AIM.isDown || keys.held('Shift') || keys.held('z') || keys.held('Z'));
+        heliCtrl.update(sdt, {
+// …
+        boatInput.steer = Math.abs(sx) > 0.05 ? Math.sign(sx) * Math.pow(Math.abs(sx), 1.25) : 0;
+        boatCtrl.update(sdt, boatInput);
+```

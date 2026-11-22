@@ -10,97 +10,97 @@ RPG story systems: levels and skill trees, reputation with factions, quests with
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`RpgPart`, line 2673), where every option and field is described.
+From `src/gamescroll.d.ts` (`RpgPart`), where every option and field is described.
 
-- `xpTo(level: number, o?: { base?: number; power?: number }): number` XP needed in all to reach a level: base * (level - 1)^power (100, 1.5). (:2675)
-- `Growth: new (stats?: Stats | null, o?: { attributes?: Record<string, number>; derive?: Record<string, (attrs: Record<string, number>, g: Growth) => number>; tree?: Rec…` new Growth(stats, { attributes, derive, tree, curve, cap, points, skills, most, refill }) in reset(). (:2677)
-  - `stats: Stats | null` (:2608)
-  - `level: number` (:2608)
-  - `xp: number` (:2608)
-  - `points: number` Unspent attribute points. (:2608)
-  - `skillPoints: number` Unspent skill points. (:2608)
-  - `attrs: Record<string, number>` (:2609)
-  - `ranks: Record<string, number>` (:2609)
-  - `cap: number` (:2609)
-  - `on(ev: 'xp' | 'level' | 'raise' | 'learn' | 'respec', fn: (...a: Loose[]) => void): this` (:2610)
-  - `need(level: number): number` XP needed in all for a level. (:2611)
-  - `readonly next: number` XP in all for the next level (Infinity at the cap). (:2612)
-  - `readonly part: number` 0..1 of the way to the next level. (:2613)
-  - `gain(n: number, why?: string | null): number` Gives XP; returns the levels gained (pools filled on a level up unless refill: false). (:2614)
-  - `attr(name: string): number` (:2615)
-  - `raise(name: string, n?: number): boolean` Spends points on an attribute; false if short or at its top. (:2615)
-  - `rank(id: string): number` (:2616)
-  - `has(id: string, rank?: number): boolean` (:2616)
-  - `can(id: string): { ok: boolean; why: 'ranks' | 'level' | 'needs' | 'excluded' | 'points' | null; needs: string[]; cost: number }` (:2617)
-  - `learn(id: string): boolean` Learns a skill's next rank; false if can() says no. (:2618)
-  - `readonly nodes: GrowthNode[]` Every skill, for drawing the tree. (:2619)
-  - `respec(o?: { keep?: 'attributes' | null }): this` Gives back every point spent (keep: 'attributes' keeps those). (:2620)
-  - `gear(slot: string, spec: { add?: Record<string, number>; mul?: Record<string, number>; tags?: string[] } | null): this` A piece of gear's numbers on a slot, or null to take them off. (:2621)
-  - `wear(inv: Inventory): this` Follows a gs.items Inventory: what is in its equip slots counts, from its defs' stats: { add, mul }. (:2622)
-  - `parts(stat: string): { add: number; mul: number }` What attributes, skills and gear add to a stat and multiply it by. (:2623)
-  - `value(stat: string, base?: number): number` A stat now (the Stats' own, or worked out from base with no Stats). (:2624)
-  - `restart(level?: number, xp?: number | null): this` (:2625)
-  - `pack(): Loose` (:2625)
-  - `unpack(d: Loose): this` (:2625)
-- `Reputation: new (o?: { axes?: Record<string, [number, number, number?] | { min?: number; max?: number; start?: number; fade?: number }>; factions?: Record<string, RepF…` new Reputation({ axes, factions, deeds, share, inner, good, fame, titles, ranks }) in reset(). (:2679)
-  - `on(ev: 'change' | 'rank' | 'deed' | 'paid', fn: (...a: Loose[]) => void): this` (:2630)
-  - `get(axis: string): number` (:2631)
-  - `lean(axis: string): number` An axis -1..1 (0..1 for one that starts at its bottom). (:2631)
-  - `with(faction: string): number` A faction's standing, -100..100. (:2632)
-  - `rank(faction: string): string` 'hated' | 'disliked' | 'neutral' | 'liked' | 'loved' (or your ranks). (:2633)
-  - `bounty(faction: string): number` (:2634)
-  - `pay(faction: string): number` Pays a bounty off; returns it. (:2634)
-  - `done(id: string): number` Times a deed was done. (:2635)
-  - `move(key: string, by: number, why?: string | null): this` (:2636)
-  - `did(id: string, o?: { seen?: boolean | string[]; by?: number; spec?: Record<string, number> | null }): Record<string, number>` The hero did a deed. seen: true (everyone), false (nobody: only inner axes move) or the factions that saw. (:2638)
-  - `update(dt: number): void` (:2639)
-  - `mood(faction: string): RepMood` How someone of a faction meets the hero. (:2640)
-  - `price(base: number, faction?: string | null, o?: { sell?: boolean; spread?: number }): number` A price from a faction (dearer when disliked, cheaper when liked); sell: what they pay the hero. (:2641)
-  - `title(): string | null` (:2642)
-  - `vars(): Record<string, number | string>` Every number flat, for a conversation's variables. (:2642)
-  - `log: { id: string; seen: boolean }[]` (:2643)
-  - `restart(): this` (:2643)
-  - `pack(): Loose` (:2643)
-  - `unpack(d: Loose): this` (:2643)
-- `Flags: new (start?: Record<string, Loose>, o?: { link?: boolean }) => Flags` new Flags({ ...start }) in reset(): the world's own facts by name. (:2681)
-  - `on(ev: 'change', fn: (name: string, value: Loose, was: Loose) => void): this` (:2646)
-  - `get(name: string, fallback?: Loose): Loose` (:2647)
-  - `has(name: string): boolean` Set and not false, 0 or ''. (:2647)
-  - `set(name: string, value?: Loose): this` false or null takes it out. (:2648)
-  - `add(name: string, n?: number): number` Adds to a number; returns it. (:2648)
-  - `count(prefix?: string): number` How many set flags start with this. (:2649)
-  - `readonly all: Record<string, Loose>` (:2649)
-  - `pack(): Record<string, Loose>` (:2650)
-  - `unpack(d: Loose): this` (:2650)
-- `Quests: new (table: Record<string, QuestDef>, o?: { rep?: Reputation | null; grow?: Growth | null; inv?: Inventory | null; flags?: Flags | null; keep?: number; link?: …` new Quests({ id: { name, stages, rewards, needs } }) in reset(); finds the game's Reputation, Growth, Inventory and Flags. (:2683)
-  - `on(ev: 'start' | 'stage' | 'count' | 'end' | 'fail' | 'reward', fn: (...a: Loose[]) => void): this` (:2657)
-  - `table: Record<string, QuestDef>` (:2658)
-  - `journal: JournalLine[]` (:2658)
-  - `pinned: string | null` (:2658)
-  - `restart(): this` (:2659)
-  - `stage(id: string): string` Its stage ('' when not running). (:2659)
-  - `is(id: string, stage: string): boolean` (:2659)
-  - `active(id: string): boolean` (:2660)
-  - `ended(id: string): string | null` How it ended, or null. (:2660)
-  - `failed(id: string): boolean` (:2660)
-  - `can(id: string): boolean` Not running, not done (unless repeat) and its needs met: 'quest:id', 'quest:id=way', 'flag:name', '!...' or a function. (:2661)
-  - `start(id: string, stage?: string | null): boolean` (:2662)
-  - `to(id: string, stage: string): this` Moves it to a stage; an end stage ends it. (:2662)
-  - `end(id: string, way?: string): this` (:2663)
-  - `fail(id: string): this` (:2663)
-  - `count(what: string, n?: number): number` Counts n of something for each running stage that counts it; returns how many stages moved on. (:2664)
-  - `progress(id: string): { n: number; of: number }` (:2665)
-  - `update(dt: number, player?: Loose): this` Each frame: stages with reach (near at) or when move on. (:2666)
-  - `pin(id: string | null): this` (:2667)
-  - `readonly markers: { at: P3; kind: 'quest'; text: string; icon: string | null; pinned: boolean; quest: string }[]` (:2667)
-  - `list(): { active: QuestLine[]; done: QuestLine[]; failed: QuestLine[] }` (:2668)
-  - `vars(): Record<string, string>` quest_<id>: its stage or end, for a conversation. (:2669)
-  - `pack(): Loose` (:2670)
-  - `unpack(d: Loose): this` (:2670)
-  - `readonly rep: Reputation | null` (:2671)
-  - `readonly grow: Growth | null` (:2671)
-  - `readonly inv: Inventory | null` (:2671)
-  - `readonly flags: Flags | null` (:2671)
+- `xpTo(level: number, o?: { base?: number; power?: number }): number` XP needed in all to reach a level: base * (level - 1)^power (100, 1.5).
+- `Growth: new (stats?: Stats | null, o?: { attributes?: Record<string, number>; derive?: Record<string, (attrs: Record<string, number>, g: Growth) => number>; tree?: Rec…` new Growth(stats, { attributes, derive, tree, curve, cap, points, skills, most, refill }) in reset().
+  - `stats: Stats | null`
+  - `level: number`
+  - `xp: number`
+  - `points: number` Unspent attribute points.
+  - `skillPoints: number` Unspent skill points.
+  - `attrs: Record<string, number>`
+  - `ranks: Record<string, number>`
+  - `cap: number`
+  - `on(ev: 'xp' | 'level' | 'raise' | 'learn' | 'respec', fn: (...a: Loose[]) => void): this`
+  - `need(level: number): number` XP needed in all for a level.
+  - `readonly next: number` XP in all for the next level (Infinity at the cap).
+  - `readonly part: number` 0..1 of the way to the next level.
+  - `gain(n: number, why?: string | null): number` Gives XP; returns the levels gained (pools filled on a level up unless refill: false).
+  - `attr(name: string): number`
+  - `raise(name: string, n?: number): boolean` Spends points on an attribute; false if short or at its top.
+  - `rank(id: string): number`
+  - `has(id: string, rank?: number): boolean`
+  - `can(id: string): { ok: boolean; why: 'ranks' | 'level' | 'needs' | 'excluded' | 'points' | null; needs: string[]; cost: number }`
+  - `learn(id: string): boolean` Learns a skill's next rank; false if can() says no.
+  - `readonly nodes: GrowthNode[]` Every skill, for drawing the tree.
+  - `respec(o?: { keep?: 'attributes' | null }): this` Gives back every point spent (keep: 'attributes' keeps those).
+  - `gear(slot: string, spec: { add?: Record<string, number>; mul?: Record<string, number>; tags?: string[] } | null): this` A piece of gear's numbers on a slot, or null to take them off.
+  - `wear(inv: Inventory): this` Follows a gs.items Inventory: what is in its equip slots counts, from its defs' stats: { add, mul }.
+  - `parts(stat: string): { add: number; mul: number }` What attributes, skills and gear add to a stat and multiply it by.
+  - `value(stat: string, base?: number): number` A stat now (the Stats' own, or worked out from base with no Stats).
+  - `restart(level?: number, xp?: number | null): this`
+  - `pack(): Loose`
+  - `unpack(d: Loose): this`
+- `Reputation: new (o?: { axes?: Record<string, [number, number, number?] | { min?: number; max?: number; start?: number; fade?: number }>; factions?: Record<string, RepF…` new Reputation({ axes, factions, deeds, share, inner, good, fame, titles, ranks }) in reset().
+  - `on(ev: 'change' | 'rank' | 'deed' | 'paid', fn: (...a: Loose[]) => void): this`
+  - `get(axis: string): number`
+  - `lean(axis: string): number` An axis -1..1 (0..1 for one that starts at its bottom).
+  - `with(faction: string): number` A faction's standing, -100..100.
+  - `rank(faction: string): string` 'hated' | 'disliked' | 'neutral' | 'liked' | 'loved' (or your ranks).
+  - `bounty(faction: string): number`
+  - `pay(faction: string): number` Pays a bounty off; returns it.
+  - `done(id: string): number` Times a deed was done.
+  - `move(key: string, by: number, why?: string | null): this`
+  - `did(id: string, o?: { seen?: boolean | string[]; by?: number; spec?: Record<string, number> | null }): Record<string, number>` The hero did a deed. seen: true (everyone), false (nobody: only inner axes move) or the factions that saw.
+  - `update(dt: number): void`
+  - `mood(faction: string): RepMood` How someone of a faction meets the hero.
+  - `price(base: number, faction?: string | null, o?: { sell?: boolean; spread?: number }): number` A price from a faction (dearer when disliked, cheaper when liked); sell: what they pay the hero.
+  - `title(): string | null`
+  - `vars(): Record<string, number | string>` Every number flat, for a conversation's variables.
+  - `log: { id: string; seen: boolean }[]`
+  - `restart(): this`
+  - `pack(): Loose`
+  - `unpack(d: Loose): this`
+- `Flags: new (start?: Record<string, Loose>, o?: { link?: boolean }) => Flags` new Flags({ ...start }) in reset(): the world's own facts by name.
+  - `on(ev: 'change', fn: (name: string, value: Loose, was: Loose) => void): this`
+  - `get(name: string, fallback?: Loose): Loose`
+  - `has(name: string): boolean` Set and not false, 0 or ''.
+  - `set(name: string, value?: Loose): this` false or null takes it out.
+  - `add(name: string, n?: number): number` Adds to a number; returns it.
+  - `count(prefix?: string): number` How many set flags start with this.
+  - `readonly all: Record<string, Loose>`
+  - `pack(): Record<string, Loose>`
+  - `unpack(d: Loose): this`
+- `Quests: new (table: Record<string, QuestDef>, o?: { rep?: Reputation | null; grow?: Growth | null; inv?: Inventory | null; flags?: Flags | null; keep?: number; link?: …` new Quests({ id: { name, stages, rewards, needs } }) in reset(); finds the game's Reputation, Growth, Inventory and Flags.
+  - `on(ev: 'start' | 'stage' | 'count' | 'end' | 'fail' | 'reward', fn: (...a: Loose[]) => void): this`
+  - `table: Record<string, QuestDef>`
+  - `journal: JournalLine[]`
+  - `pinned: string | null`
+  - `restart(): this`
+  - `stage(id: string): string` Its stage ('' when not running).
+  - `is(id: string, stage: string): boolean`
+  - `active(id: string): boolean`
+  - `ended(id: string): string | null` How it ended, or null.
+  - `failed(id: string): boolean`
+  - `can(id: string): boolean` Not running, not done (unless repeat) and its needs met: 'quest:id', 'quest:id=way', 'flag:name', '!...' or a function.
+  - `start(id: string, stage?: string | null): boolean`
+  - `to(id: string, stage: string): this` Moves it to a stage; an end stage ends it.
+  - `end(id: string, way?: string): this`
+  - `fail(id: string): this`
+  - `count(what: string, n?: number): number` Counts n of something for each running stage that counts it; returns how many stages moved on.
+  - `progress(id: string): { n: number; of: number }`
+  - `update(dt: number, player?: Loose): this` Each frame: stages with reach (near at) or when move on.
+  - `pin(id: string | null): this`
+  - `readonly markers: { at: P3; kind: 'quest'; text: string; icon: string | null; pinned: boolean; quest: string }[]`
+  - `list(): { active: QuestLine[]; done: QuestLine[]; failed: QuestLine[] }`
+  - `vars(): Record<string, string>` quest_<id>: its stage or end, for a conversation.
+  - `pack(): Loose`
+  - `unpack(d: Loose): this`
+  - `readonly rep: Reputation | null`
+  - `readonly grow: Growth | null`
+  - `readonly inv: Inventory | null`
+  - `readonly flags: Flags | null`
 
 ## From the maker kit
 
@@ -231,7 +231,7 @@ More in docs/maker-kit.md: "Companions".
 
 ## In real games
 
-1 game uses it (`node scripts/examples.mjs gs.rpg` lists them). The shortest:
+2 games use it (`node scripts/examples.mjs gs.rpg` lists them). The shortest:
 
 `src/games/critter-quest.js` (Critter Quest, Advance · RPG, 1254 lines):
 
@@ -253,4 +253,17 @@ const { Quests } = gs.rpg;
 // …
       for (const f of party) f.hp = f.maxHp, f.statuses.clear();
       if (quests.is('log', 'back')) return say(['A FULL LOGBOOK! WONDERFUL WORK.', 'HERE: 3 JARS AND 2 BERRIES. NOW, ON TO THE SEALS!'], () => quests.
+```
+
+`src/games/solis-bay.js` (Solis Bay, mover, 4739 lines):
+
+```js
+const { arm, Pouch, Pickups, Health, DriveBy, Markers, Explosives, Shots, ARSENAL, weaponSound } = gs.combat;
+const { Reputation } = gs.rpg;
+// …
+    const crewId = g.crew?.id;
+    if (rep && crewId) rep.did('crewKo', { seen: [crewId] });
+// …
+
+      rep = new Reputation({
 ```

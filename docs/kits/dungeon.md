@@ -10,47 +10,47 @@ Guide: [Dungeons](../maker-kit.md#dungeons).
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`DungeonPart`, line 3069), where every option and field is described.
+From `src/gamescroll.d.ts` (`DungeonPart`), where every option and field is described.
 
-- `Dungeon: new (view: Loose, o: { map: string | { text: string; rooms?: Loose[] }; seed?: number; size?: number; height?: number; dress?: boolean; ceiling?: boolean; at?…` A dungeon map (gs.gen's dungeon(), cave() or maze(), or text) built in a Next Gen view: walls, doors, a locked door and its key, a lever gate, plates, traps, chests, a secret wall, torches; solid in the World3D. (:3071)
-  - `layout: DungeonLayout` (:3009)
-  - `rules: DungeonRulesT` (:3009)
-  - `things: DungeonThing[]` (:3009)
-  - `group: Loose` (:3009)
-  - `start: { x: number; y: number; z: number }` (:3009)
-  - `exit: { x: number; y: number; z: number } | null` (:3009)
-  - `solid: Loose` (:3009)
-  - `on(ev: DungeonEvent, fn: (thing: DungeonThing, more?: Loose) => void): Dungeon3D` (:3010)
-  - `update(dt?: number, hero?: { x: number; z: number } | { position: { x: number; z: number } } | ({ x: number; z: number })[] | null): Dungeon3D` Each frame: the hero's position (or several: companions, anything heavy) presses plates, fires traps and fills in the map; doors, gates and lids move to match. (:3012)
-  - `use(what: DungeonThing | { x: number; z: number } | { position: { x: number; z: number } }, o?: { inventory?: DungeonInventory | null }): DungeonUse` (:3013)
-  - `near(p: { x: number; z: number } | { position: { x: number; z: number } }, r?: number): DungeonThing[]` (:3014)
-  - `cellAt(p: { x: number; z: number }): { col: number; row: number; ch: string } | null` (:3014)
-  - `spot(t: DungeonThing | { col: number; row: number }): { x: number; y: number; z: number }` (:3015)
-  - `find(mark: string): { x: number; y: number; z: number }[]` (:3015)
-  - `drawMap(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, o?: { at?: { x: number; z: number } | null; turn?: number; all?: boolean; colours?: Re…` (:3016)
-  - `settle(dt: number): void` (:3017)
-  - `pack(): Loose` (:3017)
-  - `unpack(d: Loose): Dungeon3D` (:3017)
-  - `remove(): void` (:3017)
-- `layout(map: string | { text: string; rooms?: Loose[] }, o?: { size?: number; seed?: number; dress?: boolean }): DungeonLayout` The map read and dressed, as plain data (no 3D). (:3073)
-- `DungeonRules: new (layout: DungeonLayout, o?: { loot?: (chest: DungeonThing) => { id: string; n: number }[]; trapRearm?: number }) => DungeonRulesT` The rules alone (what is open, found and taken): for a 2D game or a test. (:3075)
-  - `L: DungeonLayout` (:3002)
-  - `things: DungeonThing[]` (:3002)
-  - `seen: Uint8Array` (:3002)
-  - `solved: Set<string>` (:3002)
-  - `on(ev: DungeonEvent, fn: (thing: DungeonThing, more?: Loose) => void): DungeonRulesT` (:3003)
-  - `cellAt(x: number, z: number): { col: number; row: number; ch: string } | null` (:3003)
-  - `open(col: number, row: number): boolean` (:3003)
-  - `near(x: number, z: number, r?: number): DungeonThing[]` (:3004)
-  - `spot(t: DungeonThing): { x: number; z: number }` (:3004)
-  - `use(what: DungeonThing | { x: number; z: number }, o?: { inventory?: DungeonInventory | null }): DungeonUse` (:3004)
-  - `check(group: string): void` (:3005)
-  - `step(dt: number, feet?: { x: number; z: number }[]): void` (:3005)
-  - `see(x: number, z: number): void` (:3005)
-  - `find(mark: string): { col: number; row: number; x: number; z: number }[]` (:3005)
-  - `pack(): Loose` (:3006)
-  - `unpack(d: Loose): DungeonRulesT` (:3006)
-- `LEGEND: Record<string, DungeonKind>` The map letters: D door, K locked, G gate, V lever, O plate, C chest, X trap, H secret, T torch, P pillar, B barrel, R crate. (:3077)
+- `Dungeon: new (view: Loose, o: { map: string | { text: string; rooms?: Loose[] }; seed?: number; size?: number; height?: number; dress?: boolean; ceiling?: boolean; at?…` A dungeon map (gs.gen's dungeon(), cave() or maze(), or text) built in a Next Gen view: walls, doors, a locked door and its key, a lever gate, plates, traps, chests, a secret wall, torches; solid in the World3D.
+  - `layout: DungeonLayout`
+  - `rules: DungeonRulesT`
+  - `things: DungeonThing[]`
+  - `group: Loose`
+  - `start: { x: number; y: number; z: number }`
+  - `exit: { x: number; y: number; z: number } | null`
+  - `solid: Loose`
+  - `on(ev: DungeonEvent, fn: (thing: DungeonThing, more?: Loose) => void): Dungeon3D`
+  - `update(dt?: number, hero?: { x: number; z: number } | { position: { x: number; z: number } } | ({ x: number; z: number })[] | null): Dungeon3D` Each frame: the hero's position (or several: companions, anything heavy) presses plates, fires traps and fills in the map; doors, gates and lids move to match.
+  - `use(what: DungeonThing | { x: number; z: number } | { position: { x: number; z: number } }, o?: { inventory?: DungeonInventory | null }): DungeonUse`
+  - `near(p: { x: number; z: number } | { position: { x: number; z: number } }, r?: number): DungeonThing[]`
+  - `cellAt(p: { x: number; z: number }): { col: number; row: number; ch: string } | null`
+  - `spot(t: DungeonThing | { col: number; row: number }): { x: number; y: number; z: number }`
+  - `find(mark: string): { x: number; y: number; z: number }[]`
+  - `drawMap(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, o?: { at?: { x: number; z: number } | null; turn?: number; all?: boolean; colours?: Re…`
+  - `settle(dt: number): void`
+  - `pack(): Loose`
+  - `unpack(d: Loose): Dungeon3D`
+  - `remove(): void`
+- `layout(map: string | { text: string; rooms?: Loose[] }, o?: { size?: number; seed?: number; dress?: boolean }): DungeonLayout` The map read and dressed, as plain data (no 3D).
+- `DungeonRules: new (layout: DungeonLayout, o?: { loot?: (chest: DungeonThing) => { id: string; n: number }[]; trapRearm?: number }) => DungeonRulesT` The rules alone (what is open, found and taken): for a 2D game or a test.
+  - `L: DungeonLayout`
+  - `things: DungeonThing[]`
+  - `seen: Uint8Array`
+  - `solved: Set<string>`
+  - `on(ev: DungeonEvent, fn: (thing: DungeonThing, more?: Loose) => void): DungeonRulesT`
+  - `cellAt(x: number, z: number): { col: number; row: number; ch: string } | null`
+  - `open(col: number, row: number): boolean`
+  - `near(x: number, z: number, r?: number): DungeonThing[]`
+  - `spot(t: DungeonThing): { x: number; z: number }`
+  - `use(what: DungeonThing | { x: number; z: number }, o?: { inventory?: DungeonInventory | null }): DungeonUse`
+  - `check(group: string): void`
+  - `step(dt: number, feet?: { x: number; z: number }[]): void`
+  - `see(x: number, z: number): void`
+  - `find(mark: string): { col: number; row: number; x: number; z: number }[]`
+  - `pack(): Loose`
+  - `unpack(d: Loose): DungeonRulesT`
+- `LEGEND: Record<string, DungeonKind>` The map letters: D door, K locked, G gate, V lever, O plate, C chest, X trap, H secret, T torch, P pillar, B barrel, R crate.
 
 ## From the maker kit
 

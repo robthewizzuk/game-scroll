@@ -8,26 +8,26 @@ Idle game maths: rising prices, big numbers, money earned while away.
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`IdlePart`, line 3331), where every option and field is described.
+From `src/gamescroll.d.ts` (`IdlePart`), where every option and field is described.
 
-- `cost(base: number, growth: number, owned?: number, n?: number): number` (:3332)
-- `afford(base: number, growth: number, owned: number, money: number, max?: number): number` (:3332)
-- `short(n: number, digits?: number): string` (:3333)
-- `curve(level: number, levels: number, from: number, to: number, power?: number): number` (:3333)
-- `Earner: new (defs?: Record<string, Loose>, money?: number) => Earner` (:3334)
-  - `defs: Record<string, { base: number; growth?: number; rate?: number; [k: string]: Loose }>` (:3327)
-  - `owned: Record<string, number>` (:3327)
-  - `money: number` (:3327)
-  - `mult: number` (:3327)
-  - `readonly perSecond: number` (:3327)
-  - `add(id: string, def: { base: number; growth?: number; rate?: number; [k: string]: Loose }): Earner` (:3328)
-  - `price(id: string, n?: number): number` (:3328)
-  - `canBuy(id: string, n?: number): boolean` (:3328)
-  - `buy(id: string, n?: number): boolean` (:3328)
-  - `update(dt: number): Earner` (:3329)
-  - `catchUp(seconds: number, share?: number): number` (:3329)
-  - `save(): Loose` (:3329)
-  - `load(d: Loose): Earner` (:3329)
+- `cost(base: number, growth: number, owned?: number, n?: number): number`
+- `afford(base: number, growth: number, owned: number, money: number, max?: number): number`
+- `short(n: number, digits?: number): string`
+- `curve(level: number, levels: number, from: number, to: number, power?: number): number`
+- `Earner: new (defs?: Record<string, Loose>, money?: number) => Earner`
+  - `defs: Record<string, { base: number; growth?: number; rate?: number; [k: string]: Loose }>`
+  - `owned: Record<string, number>`
+  - `money: number`
+  - `mult: number`
+  - `readonly perSecond: number`
+  - `add(id: string, def: { base: number; growth?: number; rate?: number; [k: string]: Loose }): Earner`
+  - `price(id: string, n?: number): number`
+  - `canBuy(id: string, n?: number): boolean`
+  - `buy(id: string, n?: number): boolean`
+  - `update(dt: number): Earner`
+  - `catchUp(seconds: number, share?: number): number`
+  - `save(): Loose`
+  - `load(d: Loose): Earner`
 
 ## From the maker kit
 

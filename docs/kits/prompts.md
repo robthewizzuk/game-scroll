@@ -8,9 +8,9 @@ Quick-time prompts.
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`PromptsPart`, line 3835), where every option and field is described.
+From `src/gamescroll.d.ts` (`PromptsPart`), where every option and field is described.
 
-- `Prompts: new (o?: { radius?: number; swipe?: number }) => On<Loose> & { active: boolean; timeScale: number; passed: number; readonly now: Prompt | null; readonly left:…` (:3836)
+- `Prompts: new (o?: { radius?: number; swipe?: number }) => On<Loose> & { active: boolean; timeScale: number; passed: number; readonly now: Prompt | null; readonly left:…`
 
 ## From the maker kit
 

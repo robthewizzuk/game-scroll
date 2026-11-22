@@ -8,11 +8,11 @@
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`Nav3dPart`, line 1917), where every option and field is described.
+From `src/gamescroll.d.ts` (`Nav3dPart`), where every option and field is described.
 
-- `NavMesh3D: new (objects: Loose | Loose[], o?: { radius?: number; height?: number; climb?: number; slope?: number; cell?: number; maxEdge?: number }) => { path(a: Loose…` (:1918)
-- `loadNav3D(): Promise<Loose>` (:1923)
-- `nav3DReady(): boolean` (:1923)
+- `NavMesh3D: new (objects: Loose | Loose[], o?: { radius?: number; height?: number; climb?: number; slope?: number; cell?: number; maxEdge?: number }) => { path(a: Loose…`
+- `loadNav3D(): Promise<Loose>`
+- `nav3DReady(): boolean`
 
 ## From the maker kit
 
