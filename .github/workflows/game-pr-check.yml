@@ -384,7 +384,7 @@ jobs:
           - { part: 'webgpu 1', scenes: 'still,camera-moves,box-moves' }
           - { part: 'webgpu 2', scenes: '=anti-aliasing,=anti-aliasing-still,textured-still' }
           - { part: 'webgpu 3', scenes: '=anti-aliasing-box,textured-camera' }
-          - { part: 'webgpu 4', scenes: 'pane-moves' }
+          - { part: 'webgpu 4', scenes: 'pane-moves,smoke-drifts,rain-falls' }
     name: sgsr (${{ matrix.part }})
     steps:
       - uses: actions/checkout@v7

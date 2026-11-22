@@ -1839,7 +1839,7 @@ const normalOut = skip => new PerMaterial(m => drawnOver(m) ? vec4(0) : vec4(pac
  * (half the bytes; the alpha only says whether a pixel takes ambient occlusion) and the motion in two channels (its other
  * two were never read: SGSR 2 and motion blur read x and y), and the see-through mask in one channel of 8 bits where it
  * had four of 16 (a byte a pixel for eight: only its x is read, how much of the pixel see-through things cover, 0..1,
- * and GSSR takes anything over .6 as covered). Both still blend by the alpha their shaders write (gsOut4, below).
+ * and GSSR switches its hold off behind anything over .6: sgsr2Gpu). Both still blend by the alpha their shaders write (gsOut4, below).
  * Before the pass is first drawn (the formats are what its pipelines are built for).
  */
 function slimPictures(sp, { normals, motion, mask }) {
@@ -2344,13 +2344,14 @@ function sgsr1Gpu(src) {
 // (S2_TAPS, the shader's order), a colour box from their mean and spread, the history clamped to it, then
 // blended. so: this pixel's centre from the nearest small pixel's; hist: the history read at where this
 // pixel was; m: the motion's length in pixels, the depth clip, the history's weight where nothing moved, a
-// cut (1); see: how see-through (the new frame counts for at least this); tuned: our two changes (sgsr2Gpu).
+// cut (1); see: see-through things (x: how much our hold and settling are off, and how much of the learned blend
+// gives way to the hand-written one; y: the new frame counts for at least this); tuned: our two changes (sgsr2Gpu).
 // Each step is the same as the TSL it was written from, in the same order (the build machine's pictures
 // came out the same); only the smallest number divided by is bigger in half (HEPS).
 const S2_TAPS = [[0, 1], [1, 0], [-1, 0], [0, 0], [0, -1]];
 // GSSR's quick path for still pixels (Rob's pick 13 of 2026-11-15): their history is read once, not five times (hd3d-gpu-motion.js sharpStill). on: 0 for a test
 export const QS = { on: uniform(1).setGroup(TSL.renderGroup) };
-const S2_SIG = `(c0: vec3<f32>, c1: vec3<f32>, c2: vec3<f32>, c3: vec3<f32>, c4: vec3<f32>, so: vec2<f32>, hist: vec4<f32>, m: vec4<f32>, sr: vec2<f32>, see: f32, tuned: f32, lockc: f32)`;
+const S2_SIG = `(c0: vec3<f32>, c1: vec3<f32>, c2: vec3<f32>, c3: vec3<f32>, c4: vec3<f32>, so: vec2<f32>, hist: vec4<f32>, m: vec4<f32>, sr: vec2<f32>, see: vec2<f32>, tuned: f32, lockc: f32)`;
 // (everything up to the blend: the same in the hand-written pass and the learned one)
 const S2_HEAD = `  let mlen = hf(min(m.x, 1e4)); let df = hf(m.y); let start = hf(m.z); let reset = hf(m.w);
   let biasmax = hf(sr.x); let biasmin = max(hf(1.0), biasmax * hf(0.3) + hf(0.3));
@@ -2365,7 +2366,7 @@ ${S2_TAPS.map(([x, y], i) => `  { let c = hf3(c${i}); let o = s + hf2(${x.toFixe
   let upc = clamp(scw / sw, bmin - hf(0.075), bmax + hf(0.075)); let upw = sw * hf(${1 / 3});
   let hc = hf3(hist.rgb);
   var held = hf(1.0);
-  if (tuned > 0.5) { held = min(clamp(hf(hist.a), hf(0.0), hf(1.0)) * hf(${(S2_HOLD - 1).toFixed(1)}) + hf(1.0), mix(hf(${S2_HOLD.toFixed(1)}), hf(1.0), clamp(mlen * hf(10.0), hf(0.0), hf(1.0)))); }
+  if (tuned > 0.5) { held = min(clamp(hf(hist.a), hf(0.0), hf(1.0)) * hf(${(S2_HOLD - 1).toFixed(1)}) + hf(1.0), mix(hf(${S2_HOLD.toFixed(1)}), hf(1.0), max(hf(see.x), clamp(mlen * hf(10.0), hf(0.0), hf(1.0))))); }
   var base = held * (hf(1.0) - df);
   base = min(base, mix(base, upw * hf(10.0), clamp(mlen * hf(10.0), hf(0.0), hf(1.0))));
   base = min(base, mix(base, upw, clamp(mlen * hf(0.05), hf(0.0), hf(1.0))));
@@ -2377,12 +2378,13 @@ ${S2_TAPS.map(([x, y], i) => `  { let c = hf3(c${i}); let o = s + hf2(${x.toFixe
   let h = mix(clamped, hc, lerpC);
   let ba = mix(min(base, hf(0.1)), base, lerpC);
   let own = upw / max(hf(HEPS), ba + upw);
-  let a = max(clamp(own + reset, hf(0.0), hf(1.0)), hf(see));
+  let a = max(clamp(own + reset, hf(0.0), hf(1.0)), hf(see.y));
 `;
 const S2_UP = halfFn('gsS2Up', `${S2_SIG} -> vec4<f32> {
 ${S2_HEAD}  var settled = hf(1.0);
   if (tuned > 0.5) { settled = select(clamp((held + upw - hf(1.0)) / hf(${(S2_HOLD - 1).toFixed(1)}), hf(0.0), hf(1.0)), hf(0.0), a > own + hf(1e-4)); }
   if (tuned > 1.5) { settled = settled * (hf(1.0) - df); }
+  settled = settled * (hf(1.0) - hf(see.x));   // (nothing settles behind a see-through thing)
   return vec4<f32>(vec3<f32>(mix(h, upc, a)), f32(settled));
 }`);
 // GSSR's learned blend (gssr-net.js): the same maths up to the blend, then the network's seventeen inputs, the
@@ -2398,7 +2400,7 @@ const S2_FEAT = `  let spr = max(max(vr.x, vr.y), vr.z);
   let dif = abs(hc - upc); let difm = max(max(dif.x, dif.y), dif.z);
   let r6 = outd / (spr + hf(0.01)); let r7 = difm / (spr + hf(0.01));
   let x0 = log2(hf(1.0) + mlen) * hf(0.25); let x1 = df; let x2 = upw; let x3 = clamp(hf(hist.a), hf(0.0), hf(1.0));
-  let x4 = hf(see); let x5 = spr / (spr + hf(0.03)); let x6 = r6 / (hf(1.0) + r6); let x7 = r7 / (hf(1.0) + r7);
+  let x4 = hf(see.x) * hf(0.9); let x5 = spr / (spr + hf(0.03)); let x6 = r6 / (hf(1.0) + r6); let x7 = r7 / (hf(1.0) + r7);
   let x8 = dot(upc, hf3(${LUM_K.join(', ')})); let x9 = biasmax - hf(1.0); let x10 = clamp(own, hf(0.0), hf(1.0)); let x11 = start;
   let lk = hf3(${LUM_K.join(', ')}); let cl = dot(cen, lk);
   let r12 = (dot(upc, lk) - cl) / (spr + hf(0.01)); let r13 = (dot(hc, lk) - cl) / (spr + hf(0.01)); let r15 = dot(bmax - bmin, lk) / (spr + hf(0.01));
@@ -2418,11 +2420,15 @@ ${out === 'px' ? `${netText(net, 'wgsl')}
   let ownc = clamp(own, hf(0.001), hf(0.999)); let lc = clamp(lerpC, hf(0.01), hf(0.99));
   let an = ownc / (ownc + (hf(1.0) - ownc) * exp(-z0)); let tn = lc / (lc + (hf(1.0) - lc) * exp(-z1));
   let hn = mix(clamped, hc, tn);
-  let a2 = max(clamp(an + reset, hf(0.0), hf(1.0)), hf(see));
+  let a2 = max(clamp(an + reset, hf(0.0), hf(1.0)), hf(see.y));
   let sv = clamp((held + upw - hf(1.0)) / hf(${(S2_HOLD - 1).toFixed(1)}), hf(0.0), hf(1.0));
   var settled = select(sv, hf(0.0), a > own + hf(1e-4) || an > own + (hf(1.0) - own) * hf(0.5));
   if (tuned > 1.5) { settled = settled * (hf(1.0) - df); }
-  return vec4<f32>(vec3<f32>(mix(hn, cur, a2)), f32(settled));` : `  return ${S2_PROBE[out]};`}
+  settled = settled * (hf(1.0) - hf(see.x));
+  // (behind see-through things the network never learned: while the new frame was floored there its answer made no
+  // difference, and left to itself it kept a moving pane's edge a frame late. There the hand-written blend stands,
+  // but for where the new frame is floored (see.y: the network's own new frame, as it always was there))
+  return vec4<f32>(vec3<f32>(mix(mix(hn, cur, a2), mix(h, upc, a), hf(see.x) * (hf(1.0) - hf(see.y) * hf(${(1 / .9).toFixed(4)})))), f32(settled));` : `  return ${S2_PROBE[out]};`}
 }`));
   return S2_NETS.get(k);
 }
@@ -2508,7 +2514,14 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
     let M = camM, rea = float(0);
     // with each thing's own motion: that of the nearest surface round it (edges move with what's in front), less the
     // change in jitter; where nothing was drawn (the sky), the camera's move
-    if (mo) { M = select(nz.lessThan(1 - 1e-6), mo.vel.load(near).xy.sub(U.jd), camM); rea = mo.rea.load(P).x; }
+    // and the see-through mask: how much of the small pixel see-through things cover, in the lower half of the number
+    // (0 .. .5), and 1 where it is covered whole (rain, snow, steam: marked userData.reactive, or anything thick
+    // enough). The upscale pass reads this between small pixels: beside a whole streak it reads as part cover, which
+    // is right (the streak has just arrived there or is about to), and a pane's cover never reads as whole
+    if (mo) {
+      M = select(nz.lessThan(1 - 1e-6), mo.vel.load(near).xy.sub(U.jd), camM);
+      const c = mo.rea.load(P).x; rea = mix(c.mul(.5), 1, smoothstep(.85, .95, c));
+    }
     // disocclusion (FSR 3.1's, ffx_fsr3upscaler_prepare_reactivity.h ComputeDisocclusions, read from last frame's
     // own depth where FSR builds it from this frame's): where last frame had something nearer at the place this
     // pixel came from, this surface was hidden behind it then, so the history there holds the thing in front
@@ -2597,7 +2610,14 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
   const inputs = () => {
     let lockOut = float(0);
     const H = screenUV, J = clamp(H.add(U.jit.div(U.rs)), 0, 1), IP = ivec2(J.mul(U.rs)), hi = ivec2(U.rs).sub(1);
-    const mda = mdc.sample(J), M = mda.xy, see = mo ? smoothstep(.1, .6, mda.w).mul(.9) : float(0);
+    const mda = mdc.sample(J), M = mda.xy;
+    // see-through things (the mask as the convert step leaves it: the cover halved, or 1 for whole): our hold, locks
+    // and settling are off behind them, as for anything that moves (seeOff), and the new frame counts for most (see)
+    // only where they are whole (rain and steam, marked userData.reactive) or, below, on the frame one arrives over a
+    // settled pixel (nothing settles behind one, so a settled history is of the place without it). A floor on the
+    // new frame wherever they covered a tenth or more threw the history away behind every pane, water and puff of
+    // smoke, every frame: what showed through was drawn jagged and shimmered (scripts/upscale-compare.cjs pane-moves)
+    const seeOff = mo ? smoothstep(.05, .3, mda.w) : float(0), see = mo ? smoothstep(.5, .7, mda.w).mul(.9) : float(0);
     // shading change (FSR 3.1's): where a patch of the picture as a whole grew brighter or darker since last frame
     // (a shadow or a light moving over it, something moving that has no motion of its own), the most of three
     // patch sizes; counted as somewhere uncovered: the history there is no good
@@ -2615,7 +2635,10 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
     // five nearest small pixels, and the rest of the pass's maths in half where the chip has it (S2_UP)
     const so = vec2(IP).add(.5).sub(U.jit).sub(H.mul(U.rs));
     const L = (x, y) => low.load(clamp(IP.add(ivec2(x, y)), ivec2(0, 0), hi)).rgb;
-    const args = { so, hist, m: vec4(mlen, df, start, U.reset), sr: U.sr, see, tuned: tuned ? float(1).add(U.fsr.w) : float(0), lockc: float(0) };
+    // (arrived: the history is more settled than it could be had the thing been there last frame, when its settled
+    // count would have been cut to 1 - seeOff at most)
+    const arrive = mo ? smoothstep(.05, .5, seeOff).mul(smoothstep(0, .2, hist.a.sub(float(1).sub(seeOff)))).mul(.9) : float(0);
+    const args = { so, hist, m: vec4(mlen, df, start, U.reset), sr: U.sr, see: vec2(seeOff, max(see, arrive)), tuned: tuned ? float(1).add(U.fsr.w) : float(0), lockc: float(0) };
     S2_TAPS.forEach(([x, y], i) => { args['c' + i] = L(x, y); });
     // (the locks off: the flicker hold alone holds a pixel, and no thin thing is looked for)
     if (tuned && !lockOn) args.lockc = inst.mul(select(U.fsr2.z.greaterThan(.5), smoothstep(.25, .5, hist.a), float(1)));
@@ -2626,7 +2649,7 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
       // slowly, and at once where something uncovers the place or it is see-through
       const inside = pu.x.greaterThanEqual(0).and(pu.y.greaterThanEqual(0)).and(pu.x.lessThanEqual(1)).and(pu.y.lessThanEqual(1));
       const was = select(inside.and(U.reset.lessThan(.5)), lockT.sample(prevUV).x, float(0));
-      const dec = max(see, df), held = max(was.sub(dec.mul(2)), 0);
+      const dec = max(seeOff, df), held = max(was.sub(dec.mul(2)), 0);
       // (the flicker hold only where the pixel has settled, as FSR's only where it has gathered a few frames: not
       // just behind something moving)
       args.lockc = max(clamp(held.sub(1), 0, 1).mul(U.fsr.y), inst.mul(select(U.fsr2.z.greaterThan(.5), smoothstep(.25, .5, hist.a), float(1))));
@@ -2644,7 +2667,7 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
       const thin = select(ridge.and(flat.not()), float(1).sub(lo.div(max(hi2, 1e-6))), float(0));
       // the lock goes on the screen pixel this frame's small pixel landed in (FSR: ComputeHrPosFromLrPos)
       const here = abs(so.x).lessThanEqual(U.rs.x.div(U.os.x).mul(.5)).and(abs(so.y).lessThanEqual(U.rs.y.div(U.os.y).mul(.5)));
-      const add = select(here, thin, float(0)).mul(float(1).sub(see));
+      const add = select(here, thin, float(0)).mul(float(1).sub(seeOff));
       lockOut = max(min(held.add(add), 2).sub(U.lockDec.mul(float(1).sub(dec))), 0).mul(U.fsr.y);
     }
     return { args, lock: lockOut };

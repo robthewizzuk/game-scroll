@@ -52,7 +52,34 @@ const pose = f => { const a = f * .004; v.cam.position.set(Math.sin(a) * 9, 4, M
 // leaves a trail where it was. Hidden in the other runs.
 const pane = new T.Mesh(new T.PlaneGeometry(1.8, 1.5), gs.hd.pbr('#2f7fe8', { rough: .5 })); pane.material.transparent = true; pane.material.opacity = .55; pane.material.depthWrite = false;
 pane.position.set(-3, .85, 2.7); pane.visible = false; v.scene.add(pane);
-const place = (f, what = 'box') => { if (what === 'pane') { pane.position.x = -3 + f * .05; mover.position.x = -3; } else mover.position.x = -3 + f * .05; };
+// smoke that drifts across in front of the fence (smoke-drifts): three faint discs that overlap, a third see-through
+// each, so the mask reads a part cover (about .3 to .65) and nowhere whole: what shows through must stay as steady
+// and as sharp as beside them. And rain (rain-falls): thin faint streaks, somewhere new every frame, marked whole
+// (userData.reactive, as gs.sky.Weather marks its own): they come from the new frame or they are averaged away.
+// Both are placed by the frame's number alone, so the reference and every mode draw the same ones. Hidden in the other runs.
+const smoke = new T.Group(); smoke.visible = false; v.scene.add(smoke);
+{ const m = new T.MeshBasicMaterial({ color: '#d8dce0', transparent: true, opacity: .3, depthWrite: false });
+  for (let i = 0; i < 3; i++) { const d = new T.Mesh(new T.CircleGeometry(.75, 40), m); d.position.set(i * .7, .8 + (i % 2) * .25, 2.6 + i * .02); smoke.add(d); } }
+const RAIN = 70, rain = new T.Mesh(new T.BufferGeometry(), new T.MeshBasicMaterial({ color: '#a8c0e0', transparent: true, opacity: .55, depthWrite: false, side: T.DoubleSide }));
+{ const I = new Uint16Array(RAIN * 6); for (let i = 0; i < RAIN; i++) I.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3], i * 6);
+  rain.geometry.setAttribute('position', new T.BufferAttribute(new Float32Array(RAIN * 12), 3)); rain.geometry.setIndex(new T.BufferAttribute(I, 1));
+  const m = rain.material, k = m.customProgramCacheKey; m.userData.reactive = true; m.customProgramCacheKey = function () { return k.call(this) + '|reactive'; };
+  rain.frustumCulled = false; rain.visible = false; v.scene.add(rain); }
+const frac = x => x - Math.floor(x);
+const fall = f => {
+  const P = rain.geometry.attributes.position.array;
+  for (let i = 0; i < RAIN; i++) {
+    const x = -3.4 + frac(i * .6180339) * 6.8, z = 2.3 + frac(i * .7548777) * 1.4, y = 3 - frac(i * .5698403 + f * .11) * 3.2, o = i * 12;
+    P.set([x - .02, y, z, x + .02, y, z, x - .02, y - .32, z, x + .02, y - .32, z], o);   // (about two of the small picture's pixels wide, as the weather's own)
+  }
+  rain.geometry.attributes.position.needsUpdate = true;
+};
+const place = (f, what = 'box') => {
+  mover.position.x = what === 'box' ? -3 + f * .05 : -3;
+  if (what === 'pane') pane.position.x = -3 + f * .05;
+  if (what === 'smoke') smoke.position.x = -2.2 + f * .03;
+  if (what === 'rain') fall(f);
+};
 // a lamp low over the ground that moves (lamp-moves): the light on the ground changes with nothing there moving,
 // as under a torch or headlights (no motion to follow: SGSR 2 must see the change itself). Dark in the other runs.
 const lamp = new T.PointLight('#ffd9a0', 0, 6, 2); lamp.position.set(-3, .5, 3); v.scene.add(lamp);
@@ -87,15 +114,20 @@ const out = { scale: K, scenes: {} }, shots = {}, LAST = 8, tick = () => new Pro
 const MODES = Q.get('modes')?.split(','), AA = ['native', 'aa', 'aa-hand', 'aa-plain'].filter(m => !MODES || MODES.includes(m));
 const run = async (name, frames, moveCam, moveBox, modes = MODES?.filter(m => !/^(native|aa)/.test(m)) || ['plain', 'sgsr1', 'sgsr2', 'sgsr2-hand', 'sgsr2-plain'], moveLamp = false) => {
   if (ONLY && !ONLY.some(s => s[0] === '=' ? name === s.slice(1) : name.startsWith(s))) return;
-  const what = moveBox === 'pane' ? 'pane' : 'box'; pane.visible = what === 'pane';
+  const what = typeof moveBox === 'string' ? moveBox : 'box'; pane.visible = what === 'pane'; smoke.visible = what === 'smoke'; rain.visible = what === 'rain';
   const at = f => { pose(moveCam ? f : 0); place(moveBox ? f : 0, what); shine(moveLamp ? f : 0, moveLamp); };
   set('full'); at(frames - LAST); draw(); await tick(); await tick();   // (a resized WebGPU canvas shows the old picture until the next frame)
   for (let i = 0; i < 120 && v.shadersLeft > 0; i++) { draw(); await tick(); }   // (and its shaders built: see below)
   const refs = [], thin = [], moving = [], B = moveBox || moveLamp ? 12 : 0, drawn = async () => { draw(); if (GPU) { await tick(); draw(); } return draw(); };
   for (let f = frames - LAST - B; f <= frames; f++) {
     at(f); const d = await drawn(); refs.push(d);
+    if (Q.has('shots') && f === frames) shots[name + '.full'] = c.toDataURL();   // (saved here: after the modes have run a WebGPU canvas reads back blank)
     if (f >= frames - LAST) { fence.visible = false; thin.push(differ(d, await drawn())); fence.visible = true; }
     if (B && f >= frames - LAST) moving.push(differ(d, refs[refs.length - 1 - B]));
+    // (and where the mover's score is taken, as a picture)
+    if (Q.has('shots') && f === frames) {
+      if (B) { const m = moving[moving.length - 1], mc = document.createElement('canvas'); mc.width = c.width; mc.height = c.height; const mx = mc.getContext('2d'), id = mx.createImageData(c.width, c.height); for (let j = 0; j < m.length; j++) { id.data[j * 4] = id.data[j * 4 + 1] = id.data[j * 4 + 2] = m[j] * 255; id.data[j * 4 + 3] = 255; } mx.putImageData(id, 0, 0); shots[name + '.moving'] = mc.toDataURL(); }
+    }
     await tick();
   }
   refs.splice(0, B);
@@ -122,8 +154,7 @@ const run = async (name, frames, moveCam, moveBox, modes = MODES?.filter(m => !/
       await tick();
     }
   }
-  if (Q.has('shots')) { set('full'); at(frames); draw(); await tick(); draw(); shots[name + '.full'] = c.toDataURL(); }
-  shine(0, false); pane.visible = false;
+  shine(0, false); pane.visible = smoke.visible = rain.visible = false;
   out.scenes[name] = res;
 };
 try {
@@ -132,6 +163,8 @@ try {
   await run('box-moves', 40, false, true);
   await run('lamp-moves', 40, false, false, undefined, true);
   await run('pane-moves', 40, false, 'pane', (MODES || ['plain', 'sgsr2', 'sgsr2-hand']).filter(m => !/^(native|aa)/.test(m)));
+  await run('smoke-drifts', 40, false, 'smoke', (MODES || ['plain', 'sgsr2', 'sgsr2-hand', 'sgsr2-plain']).filter(m => !/^(native|aa)/.test(m)));
+  await run('rain-falls', 40, false, 'rain', (MODES || ['plain', 'sgsr2', 'sgsr2-hand', 'sgsr2-plain']).filter(m => !/^(native|aa)/.test(m)));
   await run('anti-aliasing', 24, true, false, AA);
   await run('anti-aliasing-still', 24, false, false, AA);
   await run('anti-aliasing-box', 40, false, true, AA);

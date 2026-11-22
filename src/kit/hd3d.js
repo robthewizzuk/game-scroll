@@ -561,7 +561,7 @@ export const HD = {
    */
   get origin() { return ORIGIN_SET.far; }, set origin(m) { ORIGIN_SET.far = Math.max(0, +m || 0); },
   get originAt() { return ORIGIN_SET.at; }, set originAt(p) { ORIGIN_SET.at = p || null; },
-  info: { skin: null, subgroups: '', gpuMs: null, gpuOff: false, gpuCompute: 0, gpuParts: null, gpuSteps: null, calls: 0, tris: 0, cpu: 0, shadows: false, upscaled: false, backend: 'webgl', webgl: '', still: false, rw: 0, rh: 0, ow: 0, oh: 0, trace: null, refl: '', origin: null, half: 'full', spread: '', sky: '', gssrNet: '' },
+  info: { skin: null, subgroups: '', gpuMs: null, gpuOff: false, gpuCompute: 0, gpuParts: null, gpuSteps: null, see: 0, calls: 0, tris: 0, cpu: 0, shadows: false, upscaled: false, backend: 'webgl', webgl: '', still: false, rw: 0, rh: 0, ow: 0, oh: 0, trace: null, refl: '', origin: null, half: 'full', spread: '', sky: '', gssrNet: '' },
   /** Things needing a shader not built yet wait (hidden) at most this long while it builds in the background (v.holdNew); hold = false: build it in the frame instead. */
   holdMs: 500, hold: true,
   /** WebGPU: a shader the view's frame would build is left out of that frame and built in the background (nowait.js). Unset: on while hold is; true / false: on / off whatever hold says. Never on a view's first frame. */
@@ -648,6 +648,13 @@ export const HD = {
   grain: null,
   /** Tests and the frame lab's A/B: false draws SGSR 2 as Qualcomm's shader has it, without our changes (hd3d-gpu.js sgsr2Gpu, sgsr2.js), and on WebGPU with the tier's MSAA under it. */
   sgsrTune: true,
+  /**
+   * WebGL: false leaves out GSSR's see-through mask (sgsr2.js SeePass: glass, water, smoke, sparks and rain drawn once more into a picture
+   * of their own, so the upscaler knows where they are: nothing settles behind them and rain is not averaged away), to measure what it
+   * costs. WebGPU's scene pass writes its mask beside the picture.
+   * HD.info.see says how many things the last frame's mask drew (0: none in view, no mask drawn).
+   */
+  seeMask: true,
   /** Tests: true has WebGPU's scene pass write each pixel's motion for SGSR 2 off the card too (screenshots, scripts/upscale-compare.cjs), as it does for the game on the card. */
   motion: false,
   /**
@@ -1953,8 +1960,9 @@ const airOf = o => { if (o.material) { if (Array.isArray(o.material)) for (const
 /* ---------- particles ---------- */
 const PV = `attribute float size; attribute vec4 tint; varying vec4 vT; uniform float scale;
   void main(){ vT = tint; vec4 mv = modelViewMatrix * vec4(position, 1.); gl_PointSize = size * scale / max(.05, -mv.z); gl_Position = projectionMatrix * mv; }`;
-const PF = `varying vec4 vT; uniform float soft; void main(){ vec2 d = gl_PointCoord - .5; float r = dot(d, d) * 4.; if (r > 1.) discard;
-  float a = soft > .5 ? (1. - r) * (1. - r) : smoothstep(1., .3, r); gl_FragColor = vec4(vT.rgb, vT.a * a); }`;
+// (seeWhole: 1 only while GSSR's see-through mask is drawn, for puffs marked reactive: whole wherever they show at all, sgsr2.js SeePass)
+const PF = `varying vec4 vT; uniform float soft; uniform float seeWhole; void main(){ vec2 d = gl_PointCoord - .5; float r = dot(d, d) * 4.; if (r > 1.) discard;
+  float a = soft > .5 ? (1. - r) * (1. - r) : smoothstep(1., .3, r); gl_FragColor = vec4(vT.rgb, min(vT.a * a * (1. + 49. * seeWhole), 1.)); }`;
 /**
  * A pool of camera-facing soft particles, drawn in view v (new Particles(v, ...)). additive: true for sparks / fire / glints (colours
  * above 1 bloom), false for smoke and dust. p.emit({ x, y, z, vx, vy, vz, life, size, grow,
@@ -1973,7 +1981,8 @@ export class Particles {
     g.setAttribute('position', new BufferAttribute(new Float32Array(max * 3), 3));
     g.setAttribute('size', new BufferAttribute(new Float32Array(max), 1));
     g.setAttribute('tint', new BufferAttribute(new Float32Array(max * 4), 4));
-    this.mat = new ShaderMaterial({ vertexShader: PV, fragmentShader: PF, transparent: true, depthWrite: false, blending: additive ? AdditiveBlending : NormalBlending, uniforms: { scale: { value: 300 }, soft: { value: additive ? 0 : 1 } } });
+    this.mat = new ShaderMaterial({ vertexShader: PV, fragmentShader: PF, transparent: true, depthWrite: false, blending: additive ? AdditiveBlending : NormalBlending, uniforms: { scale: { value: 300 }, soft: { value: additive ? 0 : 1 }, seeWhole: { value: 0 } } });
+    this.mat.userData.reactive = !!reactive;
     this.pts = new Points(g, this.mat); this.pts.frustumCulled = false; this.pts.renderOrder = 5; view.scene.add(this.pts); view.parts.push(this);
     this.pts.userData.gsTwin = true;   // on WebGPU, hd3d-gpu.js draws them instead (gpuParticles)
     this.view = view; this.soft = !additive;   // (soft ones, smoke and dust, take the light of the lamps and flashes near them)
@@ -3977,6 +3986,8 @@ export class HDView {
       // SGSR 2 reads the scene's depth straight after it's drawn
       const passes = this._passes ||= []; passes.length = 0;
       passes.push(first);
+      // (its see-through mask, drawn straight after the scene: sgsr2.js SeePass)
+      if (s2 && HD.seeMask !== false) { s2.seePass.scene = this.scene; s2.seePass.camera = this.cam; passes.push(s2.seePass); }
       if (s2) passes.push(s2.convertPass);
       passes.push(P.ao);
       for (let i = 0; i < ex.length; i++) passes.push(ex[i]);
@@ -4017,6 +4028,7 @@ export class HDView {
     if (pm >= 0) enter('3D: drawing');   // (on WebGL the shadow maps are drawn in here too)
     fadeOn(this, null, r, !!s2, baking || off);   // (things changing detail level: drawn dithered, lod-fade.js)
     try { cp.render(); } finally { showAll(this); lodBack(this); fadeBack(this); this.scene.matrixWorldAutoUpdate = mwa; s2?.end(this.cam); if (pm >= 0) leave(pm); }
+    HD.info.see = s2 && HD.seeMask !== false ? s2.seePass.drawn : 0;   // (how many see-through things GSSR's mask drew, sgsr2.js SeePass)
     if (!baking && !off) { HD.info.calls = r.info.render.calls; HD.info.tris = r.info.render.triangles; (this.drew ||= [0, 0])[0] = HD.info.tris; this.drew[1] = HD.info.calls; HD.info.cpu = performance.now() - now; HD.info.shadows = shadows; HD.info.upscaled = s2 ? 'sgsr2' : up && 'sgsr1'; HD.info.backend = 'webgl'; HD.info.webgl = this._gpuWhy || ''; HD.info.detail = detailStats; HD.info.trace = null; HD.info.half = ''; HD.info.refl = ssr ? 'screen' : ''; }
     }
     if (direct) { flushGPU('frame'); c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, c.canvas.width, c.canvas.height); c.restore(); return; }   // (the frame's passes go to the chip now, together: submit.js)

@@ -68,6 +68,15 @@ const fs = require('fs'), path = require('path');
       if (a.error > b.error * 1.03 + .03 && !name.startsWith('lamp')) bad.push(`${name}: ${ours} error ${a.error} is worse than the shader as it was (${b.error})`);
       if (r.ref.flicker < .3 && a.flicker > b.flicker * 1.05 + .02) bad.push(`${name}: ${ours} flicker ${a.flicker} is worse than the shader as it was (${b.flicker})`);
     }
+    // the see-through mask (WebGPU: beside the scene's picture, hd3d-gpu-motion.js motionMRT; WebGL: a pass of its own,
+    // sgsr2.js SeePass): where the pane moved, GSSR with our changes is about as close to the reference as the shader as
+    // it was. With no mask a settled pixel's history showed the pane a frame or two late there (WebGL before it had
+    // one: 8.35 against 7.16, a sixth further; with it 6.50 against 6.37, and on WebGPU the hand-written blend 6.56
+    // against 6.43). The learned blend on WebGPU (tier 2, sgsr2-plain among the modes) does NOT pass this: 7.24. Its
+    // loss is in the strip the pane has just left, where nothing is see-through any more and it gathers more slowly
+    // than the hand-written blend (12.05 against 10.5 there, and the same on main before the mask's rule changed):
+    // not the mask's doing, and left failing here until the learned blend is fixed or dropped (docs/engine-traps.md)
+    if (name === 'pane-moves' && r.sgsr2 && r['sgsr2-plain'] && r.sgsr2.moving > r['sgsr2-plain'].moving * 1.08) bad.push(`${name}: where the pane moved SGSR 2 (${r.sgsr2.moving}) is further from the reference than the shader as it was (${r['sgsr2-plain'].moving}): the see-through mask is not reaching it`);
     // sharper textures under SGSR 2 (WebGPU) really are closer to the reference than the textures as drawn
     // (by a clear step: they were 11% closer or more when this was written, so a three.js update that
     // quietly stops them being read sharper fails here)
