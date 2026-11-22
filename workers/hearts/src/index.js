@@ -238,11 +238,15 @@ async function getPerf(env, ctx, req, page) {
 async function share(env, req) {
   const url = new URL(req.url);
   if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
+  // The address on its own is no game link: it is the one people type and pass on, so it goes straight to the
+  // web version's feed (with no web version, a page that says what Game Scroll is, not "that link didn't work").
+  const home = url.pathname === '/';
+  if (home && env.WEB_PLAY_URL) return new Response(null, { status: 302, headers: { Location: env.WEB_PLAY_URL, 'Cache-Control': 'public, max-age=300', 'Referrer-Policy': 'no-referrer' } });
   const id = idFromPath(url.pathname);
   const cat = id ? await gameIds(env) : null;
   const game = shareGame(id && cat ? cat.get(id) : null);
   // The catalogue couldn't be read just now: the links keep the game, and the app works out whether it exists.
-  return new Response(sharePage(game, { webUrl: env.WEB_PLAY_URL || '', id: id && !cat ? id : '' }), {
+  return new Response(sharePage(game, { webUrl: env.WEB_PLAY_URL || '', id: id && !cat ? id : '', ogUrl: env.OG_URL || '', siteUrl: env.SITE_URL || '', home }), {
     status: id && !game && cat ? 404 : 200,
     headers: {
       'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300', 'X-Content-Type-Options': 'nosniff',

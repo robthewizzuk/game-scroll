@@ -2,6 +2,8 @@
 
 A vertical feed of quick mini games: swipe up for the next one, tap to play. Built for iOS and Android with [Capacitor](https://capacitorjs.com), with every game written as a small HTML5 canvas module.
 
+**Play it now in your browser: https://play.game-scroll.com** (nothing to install). The apps are beta builds for now: [game-scroll.com/#get](https://game-scroll.com/#get) lists them, with what each device asks before installing one.
+
 ## Run it
 
 ```bash
@@ -42,7 +44,7 @@ On a games handheld running SteamOS (ROG Ally, Steam Deck, Legion Go), add the A
 
 ### Web version on GitHub Pages
 
-Every push to `main` also builds the web version (`npm run build:web`) and publishes it to https://robthewizzuk.github.io/game-scroll/ (`.github/workflows/web-pages.yml`), for trying Game Scroll without installing it. It is the same app, with the heavy parts left to the apps (`src/web.js`): Next Gen and AR games are left out of the feed and never downloaded in the browser, but stay in the feed menu, where picking them says to get the app, with download links; board games play on their table in 3D, without the AR chip. Shared links' "Play in your browser" opens it (not for Next Gen and AR games). One-time setup: Settings > Pages > Source: **GitHub Actions**. Check it with `npm run web-test`.
+Every push to `main` also builds the web version (`npm run build:web`) and publishes it to https://robthewizzuk.github.io/game-scroll/ (`.github/workflows/web-pages.yml`), for trying Game Scroll without installing it. It is the same app, with the heavy parts left to the apps (`src/web.js`): Next Gen and AR games are left out of the feed and never downloaded in the browser, but stay in the feed menu, where picking them says to get the app, with download links; board games play on their table in 3D, without the AR chip. https://play.game-scroll.com on its own goes there, and it is the main button on the website and on shared links' pages (`play.game-scroll.com/<id>`; a Next Gen or AR game's page leads with the app). Each shared link previews with a picture of its game, made by playing the game when the website is built (`scripts/og-images.cjs`, `npm run og <id>` to see one). The QA panel (the frame lab, the test tour, everyone's play numbers) is off in the web version unless its address has `?qa`. One-time setup: Settings > Pages > Source: **GitHub Actions**. Check it with `npm run web-test`.
 
 ## Website and store listings
 

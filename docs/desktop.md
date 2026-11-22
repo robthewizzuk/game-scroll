@@ -250,7 +250,7 @@ from the app's files (`protocol.handle` in `desktop/main.cjs`): the games host, 
 policy already allow it, and saves belong to that address, so they stay put between versions. Saves live in
 `~/Library/Application Support/Game Scroll` (Mac), `%APPDATA%\Game Scroll` (Windows) and `~/.config/Game Scroll` (Linux).
 
-**Links.** The `gamescroll://` links on shared-game pages ("Open in Game Scroll") open the desktop app at that
+**Links.** The `gamescroll://` links on shared-game pages ("Open in the Game Scroll app") open the desktop app at that
 game, as on the phones. Links out of the app open in the browser; the window itself never leaves the app.
 
 **Locked down.** The page has no Node.js (context isolation, a sandboxed renderer, a preload that hands it

@@ -3,7 +3,9 @@
 //   - Next Gen and AR games are never in the feed and their files never downloaded; the feed menu still
 //     lists them, and picking one, or opening a link to one of the games, says to get the app, with links;
 //   - a board game plays in 3D, with no AR note on its card and no AR chip in its round;
-//   - a Phone game plays as usual, and Settings has no AR test.
+//   - a Phone game plays as usual, and Settings has no AR test;
+//   - the QA panel (testers' tools, everyone's play numbers) is not on the logo or in My games, except with ?qa;
+//   - the "get the app" box says its builds are betas that aren't signed.
 //   node scripts/web-test.mjs [--keep]      (about a minute; builds what it needs)
 //   --app builds the ordinary app instead, to see the checks fail where the web version differs.
 import { execFileSync } from 'node:child_process';
@@ -41,7 +43,7 @@ const host = serve(GAMES, 4198, true), app = serve(APP, 4197, false, '/game-scro
 const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-async function visit(id) {
+async function visit(id, more = '') {   // more: the rest of the address's query, such as 'qa'
   const ctx = await browser.newContext({ ...devices['Pixel 7'], deviceScaleFactor: 1 });
   // every text drawn on a 2D canvas (the board kit's AR chip is drawn there)
   await ctx.addInitScript(() => {
@@ -51,7 +53,8 @@ async function visit(id) {
   const p = await ctx.newPage(), errs = [];
   p.on('pageerror', e => errs.push(e.message));
   fetched.length = 0;
-  await p.goto(SITE + (id ? '?g=' + id : ''));
+  const q = [id ? 'g=' + id : '', more].filter(Boolean).join('&');
+  await p.goto(SITE + (q ? '?' + q : ''));
   await p.waitForFunction(() => window.__gs && __gs.active, null, { timeout: 60000 });
   return { ctx, p, errs };
 }
@@ -63,11 +66,14 @@ const APP_ONLY = new Set(JSON.parse(readFileSync(join(GAMES, 'manifest.json'), '
 const feedIds = p => p.evaluate(() => [...document.querySelectorAll('#feed .slide')].map(e => e._s?.def.id));
 // the "get the app" box: open, with download links to the apps
 async function getApp(p, bad, what) {
-  const r = await p.evaluate(() => { const d = document.querySelector('dialog.get-dlg'); return d && d.open ? { text: d.textContent, links: [...d.querySelectorAll('a')].map(a => a.href) } : null; });
+  const r = await p.evaluate(() => { const d = document.querySelector('dialog.get-dlg'); return d && d.open ? { text: d.textContent, links: [...d.querySelectorAll('.get-app a')].map(a => a.href), note: d.querySelector('.get-note')?.textContent || '', more: d.querySelector('.get-note a')?.href || '' } : null; });
   if (!r) { bad.push(`${what}: no "get the app" box`); return; }
-  if (!/Get the app/.test(r.text)) bad.push(`${what}: the box doesn't say to get the app ("${r.text.slice(0, 100)}")`);
+  if (!/Get the beta app/.test(r.text)) bad.push(`${what}: the box doesn't say to get the app ("${r.text.slice(0, 100)}")`);
   if (r.links.length < 4 || !r.links.every(l => l.startsWith('https://github.com/robthewizzuk/game-scroll/'))) bad.push(`${what}: download links ${r.links.join(', ') || 'none'}`);
   if (!r.links[0]?.includes('android-latest')) bad.push(`${what}: an Android phone is not offered the Android app first`);
+  // the builds are betas from GitHub, not store apps: the box says so before anybody installs one
+  if (!/beta/i.test(r.note) || !/aren’t signed/.test(r.note)) bad.push(`${what}: the box doesn't say its builds are betas that aren't signed ("${r.note.slice(0, 100)}")`);
+  if (r.more !== 'https://game-scroll.com/#get') bad.push(`${what}: no link to the website's list of the builds (${r.more || 'none'})`);
   await p.evaluate(() => document.querySelector('dialog.get-dlg')?.close());
 }
 
@@ -143,6 +149,33 @@ const tests = {
     const settings = await v.p.evaluate(() => document.body.textContent);
     if (!/Frame rate/.test(settings)) bad.push('Settings did not open');
     else if (/AR test/.test(settings)) bad.push('Settings has the AR test');
+    bad.push(...v.errs.map(e => 'page error: ' + e));
+    await v.ctx.close(); return bad;
+  },
+  async 'the QA panel is not on the logo or in My games, except with ?qa'() {
+    const bad = [];
+    // what a tap on the logo and the ♥ My games sheet give
+    const look = async v => {
+      await v.p.click('.logo', { force: true }); await sleep(300);
+      const logo = await v.p.evaluate(() => { const d = document.querySelector('dialog.qa-panel:not(.mine)'); const open = !!d?.open; d?.close(); return open; });
+      await v.p.click('#mine'); await sleep(300);
+      const mine = await v.p.evaluate(() => { const d = document.querySelector('dialog.qa-panel.mine'); return { open: !!d?.open, qa: !!d?.querySelector('.mine-qa'), text: d?.textContent || '' }; });
+      return { logo, mine };
+    };
+    let v = await visit(PHONE), r = await look(v);
+    if (r.logo) bad.push('a tap on the logo opens the QA panel');
+    if (!r.mine.open) bad.push('My games did not open');
+    if (r.mine.qa || /QA report/.test(r.mine.text)) bad.push('My games has the QA report button');
+    bad.push(...v.errs.map(e => 'page error: ' + e));
+    await v.ctx.close();
+    v = await visit(PHONE, 'qa'); r = await look(v);
+    if (!r.logo) bad.push('with ?qa, a tap on the logo does not open the QA panel');
+    if (!r.mine.qa) bad.push('with ?qa, My games has no QA report button');
+    else {
+      await v.p.click('.mine-qa'); await sleep(300);
+      const text = await v.p.evaluate(() => document.querySelector('dialog.qa-panel:not(.mine)')?.textContent || '');
+      if (!/Copy report/.test(text) || !/Frame lab/.test(text)) bad.push('with ?qa, the QA report button does not open the QA panel');
+    }
     bad.push(...v.errs.map(e => 'page error: ' + e));
     await v.ctx.close(); return bad;
   },
