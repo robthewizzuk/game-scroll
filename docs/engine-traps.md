@@ -58,6 +58,10 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   two passes of a list. A storage buffer is 4 bytes bigger than you asked for: leave a margin under the device's limit.
 - With shadows off (the lowest tier), `hd3d-gpu.js` patches three's `ShadowNode.setup` to answer `float(1)`. Without
   it a shadow catcher draws dark all over ("Invalid generated code, expected a float"): keep the patch.
+- **A view that has not drawn yet does not know its renderer** (`v._onGpu` is undefined until its first frame). Code
+  a game can reach from `make()` must not take that for WebGL: ask `gpuFor(v)` first, and while `gpuMending()` leave
+  the work to the first frame. `envFrom()` didn't, so a game that set its own reflections in `make()` made the WebGL
+  renderer for a view WebGPU draws, and baked them twice.
 
 **Bloom, flare and film**
 
@@ -153,6 +157,10 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 
 ## Tests and checks
 
+- **A game PR does not run the engine's slower checks, but those checks play games.** `gpu-recovery` plays Gravity
+  Grip and Bumper Bowl, `shader-replay` Paint Run and Bunker Breakout. A change to one of those games can turn the
+  check red on main unseen (2026-11-22: Gravity Grip's own reflections), and the next engine PR finds it. Run the
+  failing step on main before looking for the cause in your own change.
 - **On a build machine's software renderer the chip is always behind.** A frame takes it 150 ms, so a rule that
   goes by the chip having finished its work in a refresh or two never passes there, and a gap of a quarter of a
   second between frames, a pause on a phone, is every frame. A test of such a rule has to switch it off or widen
@@ -193,6 +201,9 @@ test's own steps. Known ones:
 - A check that reads the app's waiting reports after 60 s finds none: the app drops them at its 60 s send.
 - The engine test scenes' timed run takes far longer when every frame is slow: that is the machine, not the scene.
 - "Async render pipeline creation failed" lines in look runs appear at random on main too.
+- The look compare's `bloom` scene, drawn on WebGPU after a dozen other scenes in one page, can measure a step before
+  its change shows (a flare ghost of +0.0, or "a lamp's glow just beside it is 0.0"): 3 of 5 such runs, on main as
+  well. On its own (`PICK=bloom`, as the PR check runs it) it gave the same numbers every time.
 - The look compare's `fx-parts` scene does not repeat on WebGPU: the same code checked against its own saved
   picture says CHANGED about every other run (up to half a percent of the pixels alone, 4% with another
   browser run beside it). `PICK=fx-parts` a few times before believing it.
