@@ -207,7 +207,7 @@ export class MetroCars {
     if (T !== 'ways') return T.take(c, o);
     const W = this.m.ways.traffic, car = W.fleet ? W.fleet.real(c) : vehicle('car', { style: 'saloon', colour: '#' + c.colour.getHexString() });
     car.position.set(c.x, c.y, c.z); car.rotation.y = c.heading + Math.PI; this.m.group.add(car); car.updateMatrixWorld(true);
-    if (o.driver !== false && car.putIn) { const who = cityDriver(c.id); this.m.group.add(who); car.putIn(who, 'driver'); }
+    if (o.driver !== false && car.putIn) { const who = cityDriver(c.id, this.m.lean); this.m.group.add(who); car.putIn(who, 'driver'); }
     const at = { x: c.x, z: c.z }; this.m.event({ kind: 'carjack', at, car: c, vehicle: car, by: o.by ?? null, police: false, parked: false });
     W.takeOut(c, this.m.focus);
     return car;

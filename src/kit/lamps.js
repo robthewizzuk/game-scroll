@@ -140,6 +140,7 @@ export function lampLightAt(lit, x, y, z, out) {
 }
 const DOWN = new Vector3(0, -1, 0), V = new Vector3(), W = new Vector3(), SHADOW_ANGLE = 1.15;
 const KIND = { point: 0, tube: 1, rect: 2 };
+const restKey = (ti, many, gpu) => 1 + ti * 4 + (gpu ? 2 : 0) + (many ? 1 : 0);
 const vec = (d, x, y, z) => Array.isArray(d) ? V.set(d[0], d[1], d[2]) : V.set(d.x ?? x, d.y ?? y, d.z ?? z);
 // (a camera looking straight up or down has no "up" of its own: north is up then, the same for a shadow's slot and a shape)
 const AIM = new Vector3();
@@ -170,14 +171,35 @@ export class LampPool {
   }
   /** The pool lights made by lampLights(): the round ones, made before any frame (they are what a game turns off by day). */
   adopt(l) { l.userData.gsLamp ||= { slot: -1, shape: -1, kind: 0, reach: this.dist, a: new Vector3(), ha: 0, b: new Vector3(), hb: 0, m: new Matrix4(), proj: false, texel: 0, want: false, slotOf: null, pic: null, held: null, cell: -1 }; this.points.push(l); }
+  // how many lamps get a light
+  // (WebGL, a pool made only for flashes (HDView.wantFlashes): its one light, so a game with no lamps pays for one more light, not four)
+  most(T, many, gpu) { return gpu && many ? T.lights * 8 : Math.min(T.lights, 4, !gpu && this.only ? this.only : 4); }
+  /**
+   * The pool's dark lights put as place() leaves them, before a lamp is ever placed and again when the tier or the
+   * renderer changes (HDView calls it every frame: it does nothing until one does). lampLights() makes four lights
+   * whatever the tier, and place() hides the ones past the tier's number: on WebGL with a tier of two or three that was
+   * a light going at the first lamp or flash placed, which for a city is dusk or the first shot, mid-round, and every
+   * lit shader in view was built again in that frame (Solis Bay's speed check: 35 shaders and a 4 s frame, 2026-11-22).
+   * It never makes a light, and never shows one a game hid.
+   */
+  rest(T, ti, many, gpu) {
+    const k = restKey(ti, many, gpu); if (this.restK === k) return; this.restK = k;
+    const nMax = this.most(T, many, gpu);
+    // (it shows only what the pool itself hid, gsLamp.rested: a game may hide its lamps by day to pay for none, as Long Shadow does)
+    for (const l of this.view.lamps) {
+      if (l.intensity > 0) continue;
+      const L = l.userData.gsLamp, show = !gpu && (l.isSpotLight || this.points.indexOf(l) < nMax);
+      if (!show && l.visible) { l.visible = false; if (L) L.rested = true; }
+      else if (show && !l.visible && L?.rested) { l.visible = true; L.rested = false; }
+    }
+  }
   /**
    * The frame's lamps (HDView.placeLamps). T: the tier (ti its index); many: clustered lights (WebGPU) light 8 times
    * as many; gpu: drawn on WebGPU (shadows in the atlas, shapes, tubes and signs) or WebGL (three's own lights).
    */
   place(spots, x, y, z, t, T, ti, many, gpu) {
     const v = this.view, shadowOn = T.shadow > 0; this.gpu = gpu;
-    // (WebGL, a pool made only for flashes (HDView.wantFlashes): its one light, so a game with no lamps pays for one more light, not four)
-    const nMax = gpu && many ? T.lights * 8 : Math.min(T.lights, 4, !gpu && this.only ? this.only : 4);
+    const nMax = this.most(T, many, gpu); this.restK = restKey(ti, many, gpu);
     // the nearest first, by how far each is (a spot's rank shrinks that: a flash goes before the lamps round it)
     const near = this.near ||= [], nearPool = this._nearPool ||= []; near.length = 0; let nI = 0;
     // (a spot turned right down, i 0, takes no light: a car's headlights fading out as it goes past the cars drawn whole)
@@ -286,7 +308,7 @@ export class LampPool {
           const zn = s.near || .1; if (l.shadow.camera.near !== zn) { l.shadow.camera.near = zn; l.shadow.camera.updateProjectionMatrix(); }
         }
       }
-      l.visible = true;
+      l.visible = true; L.rested = false;
     }
     // (a spot that lost its light starts from dark when it gets one again)
     for (const s of was.keys()) if (!cur.has(s)) F.set(s, 0);
@@ -295,7 +317,7 @@ export class LampPool {
     for (const l of v.lamps) {
       if (taken.has(l)) continue;
       l.intensity = 0; const L = l.userData.gsLamp; if (L) { L.want = false; L.shape = -1; L.kind = 0; L.slot = -1; L.pic = null; }
-      l.visible = !gpu && (l.isSpotLight || this.points.indexOf(l) < nMax);
+      l.visible = !gpu && (l.isSpotLight || this.points.indexOf(l) < nMax); if (L) L.rested = !l.visible;
     }
     // (WebGPU's spot lights carry neither: three would light them outside the clusters, each with a map and a shader of its own)
     for (const l of this.cones) { l.castShadow = !gpu && shadowOn; if (gpu && l.map) l.map = null; }

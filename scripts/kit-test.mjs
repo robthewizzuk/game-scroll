@@ -9197,6 +9197,29 @@ console.log('physics ok');
   P2.place([flash, { ...flash, x: 16 }], 15, 1, 0, 0, T, 2, true, true);
   assert.ok(v2.lamps.filter(l => l.intensity > 0).length === 2, 'WebGPU: every flash is lit (clustered lights)');
   console.log('light from effects: flashes before the lamps round them, one light for flashes alone on WebGL, their light on particles ok');
+  // The dark lights rest as place() leaves them from the first frame (HDView.lampLights makes four whatever the tier:
+  // on a tier of three the first lamp or flash of a round took one away, and three built every lit shader again)
+  const seen = v => v.lamps.filter(l => l.visible).length, T3L = { lights: 3, shadow: 512 };
+  const v5 = view(), P5 = new LampPool(v5, 26);
+  for (let i = 0; i < 4; i++) { const l = new THREE.PointLight('#ffd8a0', 0, 26, 1.6); v5.scene.add(l); v5.lamps.push(l); P5.adopt(l); }
+  assert.equal(seen(v5), 4, 'as made: four lights');
+  P5.rest(T3L, 1, false, false);
+  assert.equal(seen(v5), 3, 'WebGL on a tier of three lights: three shown before any lamp is placed');
+  P5.place([flash], 15, 1, 0, 0, T3L, 1, false, false);
+  assert.ok(seen(v5) === 3 && v5.lamps.filter(l => l.intensity > 0).length === 1, 'the first flash placed changes no light count');
+  P5.place([], 15, 1, 0, 1, T3L, 1, false, false); P5.rest(T3L, 1, false, false);
+  assert.ok(seen(v5) === 3 && !v5.lamps.some(l => l.intensity > 0), 'nor does the flash going out');
+  P5.rest(T, 2, false, false); assert.equal(seen(v5), 4, 'a tier of four (between rounds): the fourth shows again');
+  P5.rest({ lights: 2, shadow: 0 }, 0, false, false); assert.equal(seen(v5), 2, 'a tier of two: two');
+  P5.rest(T, 2, true, true); assert.equal(seen(v5), 0, 'WebGPU: dark lights are hidden (clustered lights build nothing)');
+  const v6 = view(), P6 = new LampPool(v6, 7); P6.only = 1; { const l = new THREE.PointLight('#ffb060', 0, 8, 1.6); v6.scene.add(l); v6.lamps.push(l); P6.adopt(l); }
+  P6.rest(T, 2, false, false); assert.ok(seen(v6) === 1 && v6.lamps.length === 1, 'a pool for flashes alone rests with its one light');
+  // (a game that hides its lamps by day, to pay for no lights: the pool at rest leaves them hidden, whatever the tier)
+  const v7 = view(), P7 = new LampPool(v7, 6.5);
+  for (let i = 0; i < 4; i++) { const l = new THREE.PointLight('#ffd8a0', 0, 6.5, 1.6); l.visible = false; v7.scene.add(l); v7.lamps.push(l); P7.adopt(l); }
+  P7.rest(T3L, 1, false, false); P7.rest(T, 2, false, false);
+  assert.equal(seen(v7), 0, 'lamps a game hid stay hidden');
+  console.log('lamp pool at rest: the tier\'s number of lights from the first frame, none coming or going with the first lamp ok');
   // lamps that swap which is lit ease in and out instead of popping (Parcel Dash's car lights flickered on a Galaxy Z Fold)
   const v3 = view(), P3 = new LampPool(v3, 10), T3 = { lights: 1, shadow: 0 }, row3 = [0, 10, 20, 30, 40, 50, 60, 70, 80].map(x => ({ x, y: 2, z: 0, i: 6 }));
   P3.place(row3, 0, 2, 0, 0, T3, 0, true, true);

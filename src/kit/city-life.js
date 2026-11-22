@@ -216,17 +216,24 @@ export function fromCar(L, car) {
 /** How many full people at once, by the phone's speed. */
 export const FULL = { top: 3, mid: 2, low: 1 };
 const PROMOTE = 6.5, DEMOTE = 11;   // metres from the camera
+/**
+ * A full person who costs less (City option lean, for a game short of frame time): kept at the middle level of detail
+ * with no fade between levels, and without planted steps, breathing, idle shifts and the body's follow-through.
+ */
+export function leanBody(body) {
+  body.lod = 1; body.userData.noFade = true;
+  if (body.rig) body.rig.steps = false;
+  if (body.breath) body.breath.on = false;
+  if (body.idle) body.idle.on = false;
+  if (body.rig?.follow) body.rig.follow.amount = 0;
+  return body;
+}
 /** One of the crowd as a full person in the same place: a twin of the crowd's figure with Reactions. */
 export function promote(L, p) {
   if (p.full || !L.crowd || !L.folk) return p.full || null;
   const src = L.folk[p.kind], m = L.members[L.list.indexOf(p)]; if (!src || !m) return null;
   const body = src.twin(); addMoves(body.rig);
-  body.lod = 1;
-  body.userData.noFade = true;
-  if (body.rig) body.rig.steps = false;
-  if (body.breath) body.breath.on = false;
-  if (body.idle) body.idle.on = false;
-  if (body.rig?.follow) body.rig.follow.amount = 0;
+  if (L.city.opts?.lean) leanBody(body);
   body.scale.setScalar(L.sizes[p.kind] * p.h); body.position.set(p.x, L.yOf(p), p.z); body.rotation.y = p.heading;
   L.city.group.add(body);
   const react = new Reactions(body, { rest: 1.1 + L.R() * .8 });
@@ -266,7 +273,8 @@ export function fullStep(L, dt) {
     const sp = dt > 0 ? Math.hypot(p.x - ox, p.z - oz) / dt : 0; f.speed += (Math.min(sp, 7) - f.speed) * Math.min(1, dt * 8);
     B.rotation.y += wrap(p.heading - B.rotation.y) * Math.min(1, dt * 9);
     const move = p.act ? p.act.move : null;
-    const calm = R.state === 'steady' && !R.own && !(R.guardT > 0) && !(R.ik > 0);
+    // (a lean city's calm people are posed every other frame, with both frames' time)
+    const calm = !!L.city.opts?.lean && R.state === 'steady' && !R.own && !(R.guardT > 0) && !(R.ik > 0);
     f.rigDt = (f.rigDt || 0) + dt;
     if (!calm || (f.rigTick = (f.rigTick || 0) ^ 1)) {
       const rdt = f.rigDt; f.rigDt = 0;

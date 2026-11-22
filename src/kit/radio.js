@@ -282,9 +282,9 @@ export class Radio {
   get muffle() { return 650 * Math.pow(9000 / 650, this.inside) / (1 + this.distance * .04); }
   play() {
     const ch = this.speakers(), st = this.station, seg = st.seg;
-    if (ch && ch.ctx.state === 'running') {
+    if (ch && ch.ctx.state === 'running') {   // (sent when it has changed, and all the way down to silence)
       const lv = this.level, hz = this.muffle, t = ch.ctx.currentTime;
-      if (Math.abs(lv - ch.lastLv) > .002) { ch.gain.gain.cancelScheduledValues(t); ch.gain.gain.setTargetAtTime(lv, t, .08); ch.lastLv = lv; }
+      if (Math.abs(lv - ch.lastLv) > .002 || (lv === 0 && ch.lastLv !== 0)) { ch.gain.gain.cancelScheduledValues(t); ch.gain.gain.setTargetAtTime(lv, t, .08); ch.lastLv = lv; }
       if (Math.abs(hz - ch.lastHz) > 5) { ch.body.frequency.cancelScheduledValues(t); ch.body.frequency.setTargetAtTime(hz, t, .08); ch.lastHz = hz; }
     }
     if (this.switching > 0) return;

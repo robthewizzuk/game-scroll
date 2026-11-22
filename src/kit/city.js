@@ -1028,7 +1028,7 @@ export class Traffic {
     const car = takenCar(this, c);
     this.fleet?.freeSlot(c);   // (its far copy's place, for the next car added)
     this.city.group.add(car); car.updateMatrixWorld(true);
-    if (driver && !c.police && !c.empty) { const who = cityDriver(c.id ?? c.slot ?? 0); this.city.group.add(who); car.putIn(who, 'driver'); }
+    if (driver && !c.police && !c.empty) { const who = cityDriver(c.id ?? c.slot ?? 0, this.city.opts.lean); this.city.group.add(who); car.putIn(who, 'driver'); }
     this.city.event({ kind: 'carjack', at: { x: c.x, z: c.z }, car: c, vehicle: car, by, police: !!c.police, parked: false });
     return car;
   }
@@ -1088,7 +1088,8 @@ const FOLK = [
   { seed: 36, sex: 'f', hairStyle: 'short', body: '#e0b84a', legs: '#24324f', strands: false },
 ];
 /** One of the city's people as a full person (gs.models human), for the wheel of a car taken from the traffic. */
-export const cityDriver = (i = 0) => { const h = human(FOLK[Math.abs(i | 0) % FOLK.length]); h.lod = 1; h.userData.noFade = true; return h; };
+// (lean: City option lean, the person kept at the middle level of detail with no fade between levels)
+export const cityDriver = (i = 0, lean = false) => { const h = human(FOLK[Math.abs(i | 0) % FOLK.length]); if (lean) { h.lod = 1; h.userData.noFade = true; } return h; };
 /** The sculpted people a city's pavements are full of, as one gs.props Crowd (a big city's districts share one: gs.city Metro); its folk and sizes are the figures it was made from (city-life.js promote). */
 export function cityCrowd(view) {
   const folk = FOLK.map(o => { const h = human(o); addMoves(h.rig); return h; }), sizes = folk.map(h => h.scale.y || 1);
@@ -1357,11 +1358,11 @@ export class City {
    */
   static *over(view, o = {}) { const c = new City(view, { ...o, steps: true }); yield* c.steps; c.steps = null; return c; }
   *making(view, { seed = 1, blocks = 6, style = 'downtown', side = 'right', traffic = 1, people = 1, night = null, sky = null, lamps = true, sound = true, at = null, detail = 260, occlude = true,
-    rooms = true, fleet = !!view.placeLamps, crowd = !!view.placeLamps, dress = true, parked = !!view.placeLamps, paint = !!view.placeLamps, walls = true, far = false, keep = 600, field = true, link = true, steps = false, doors = true, sea = false, shared = false, ...over } = {}) {
+    rooms = true, fleet = !!view.placeLamps, crowd = !!view.placeLamps, dress = true, parked = !!view.placeLamps, paint = !!view.placeLamps, walls = true, far = false, keep = 600, field = true, link = true, steps = false, doors = true, sea = false, shared = false, lean = false, ...over } = {}) {
     // (links.js: with no night and no sky given, the city follows the Sky the game made, until the game sets city.night itself)
     this.links = linksFor(view, link); this.links?.join('city', this); this.seeksSky = sky == null && night == null && !!this.links; night ??= 0;
     this.view = view; this.seed = seed; this.sky = sky || null; this.lampsOn = lamps; this.soundOn = sound; this.detail = detail; this.keep = keep == null ? Infinity : +keep;
-    this.opts = { rooms, doors: !!doors, fleet: fleet && traffic > 0, crowd: crowd && people > 0, dress, parked, paint, walls, far: far ? (far === true ? 6000 : +far) : 0, style: typeof style === 'string' ? style : 'downtown', shared };
+    this.opts = { rooms, doors: !!doors, fleet: fleet && traffic > 0, crowd: crowd && people > 0, dress, parked, paint, walls, far: far ? (far === true ? 6000 : +far) : 0, style: typeof style === 'string' ? style : 'downtown', shared, lean: !!lean };
     this.sharedCrowd = crowd instanceof Crowd ? crowd : null; this.sharedPaint = paint instanceof GroundPaint ? paint : null;   // (a big city's districts share one of each: gs.city Metro)
     if (this.opts.crowd && !this.sharedCrowd) human.need(FOLK);   // (the city's people are sculpted first, in the background: the app makes the game again once they are)
     this.plan = layout({ seed, blocks, style, side, ...over }); const P = this.plan, S = P.style;

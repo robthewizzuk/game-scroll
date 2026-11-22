@@ -1793,18 +1793,17 @@ uniform sampler2D gsMirror; uniform mat4 gsMirVP; uniform vec4 gsMirOn;
 #endif
 float gsH12(vec2 p){ vec3 a = fract(p.xyx * .1031); a += dot(a, a.yzx + 33.33); return fract((a.x + a.y) * a.z); }
 float gsVN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(gsH12(i), gsH12(i + vec2(1., 0.)), f.x), mix(gsH12(i + vec2(0., 1.)), gsH12(i + vec2(1., 1.)), f.x), f.y); }
-float gsFBM(vec2 p){ return gsVN(p) * .65 + gsVN(p * 2.13 + vec2(17.3, 9.1)) * .35; }
 float gsInside(vec4 c){ vec3 p = c.xyz / c.w; vec2 e = min(p.xy, 1. - p.xy); return p.z > 0. && p.z < 1. ? smoothstep(0., gsCasc.z, min(e.x, e.y)) : 0.; }
 float gsShadeAt(vec3 wp){
   vec2 c = wp.xz + gsOrigin.xz + gsSun.xz / max(gsSun.y, .15) * (gsCloud.z - wp.y);
-  float n = gsFBM((c / gsCloud.w + gsDrift) * 4.);
+  float n = texture2D(gsNoise, c / gsCloud.w + gsDrift).r;
   return 1. - gsCloud.y * smoothstep(1. - gsCloud.x, 1.12 - gsCloud.x * .6, n);
 }
 vec3 gsAir(vec3 col, vec3 wp){
   vec3 rd = wp - cameraPosition; float t = length(rd); rd /= max(t, 1e-3);
   float haze = 1. - exp(-t * gsHaze);
   float k = rd.y * gsMist.y, fy = gsMist.x * exp(-gsMist.y * (cameraPosition.y - gsMist.z)) * (abs(k) < 1e-4 ? t : (1. - exp(-t * k)) / k);
-  float n = gsFBM((wp.xz + gsOrigin.xz) * .012 + gsDrift * 3.4);
+  float n = texture2D(gsNoise, (wp.xz + gsOrigin.xz) * .006 + gsDrift * 1.7).a;
   float mist = 1. - exp(-max(fy, 0.) * mix(1., .35 + n * 1.3, gsMist.w));
   float s = max(dot(rd, gsSun), 0.);
   return mix(col, mix(gsAirC, gsAirSun, pow(s, 6.) * .9), 1. - (1. - haze) * (1. - mist));
@@ -1822,7 +1821,7 @@ const AIR_WET = `#ifdef USE_FOG
 #ifndef GS_NO_SETTLE
   if (gsAirOn > .5 && gsRain.z > 0.) {   // the world's own variation (air.macro): a few metres across, tone and roughness drift, so no two walls are alike and a repeat doesn't show
     vec3 gsMp = gsW + gsOrigin; vec2 gsMq = vec2(gsMp.x + gsMp.y * .6, gsMp.z - gsMp.y * .4);
-    float gsM = (gsFBM(gsMq * .36) * .6 + gsVN(gsMq * .046) * .4 - .5) * gsRain.z;
+    float gsM = (texture2D(gsNoise, gsMq * .09).r * .6 + texture2D(gsNoise, gsMq * .023).a * .4 - .5) * gsRain.z;
     diffuseColor.rgb *= 1. + gsM * .45; roughnessFactor = clamp(roughnessFactor + gsM * .25, .02, 1.);
   }
 #endif
@@ -1868,17 +1867,17 @@ const AIR_WET = `#ifdef USE_FOG
     float gsGv = 0.;
 #endif
     if (gsWx.y + gsWx.z > 0. || gsGv * gsWx.x > 0.) {
-      float gsN2 = gsVN(gsT * .084) * .4, gsFlat = smoothstep(.97, .995, gg.y) * gsOpen;
+      vec4 gsN1 = texture2D(gsNoise, gsT * .05); float gsN2 = texture2D(gsNoise, gsT * .021).r * .4, gsFlat = smoothstep(.97, .995, gg.y) * gsOpen;
       // the puddles (Saltline's way, 2026-11-16): one water level (pl, rising as it rains on) against how low the ground lies, with a
       // shore that wanders at 40, 15 and 5 cm (the finer only near), so one gradient runs from standing water through a soaked band
       // and a damp halo to dry; and water left in the joints and cracks of painted ground
       vec2 gsTm = mod(gsT, 512.); float gsD = length(cameraPosition - gsW), gsF2 = 1. - smoothstep(18., 45., gsD), gsF3 = 1. - smoothstep(6., 16., gsD);
       float sn1 = gsVN(gsTm * 2.5 + 3.), shore = sn1 * .5 + mix(.5, gsVN(gsTm * 6.7 + 17.), gsF2) * .3 + mix(.5, gsVN(gsTm * 20. + 9.), gsF3) * .2;
-      float pl = mix(.86, .55, gsWx.z), dep = gsFBM(gsT * .22) * .6 + gsN2 - pl + (shore - .5) * .045 + max(gsGv, 0.) * .022 + min(gsGv, 0.) * .012, on = step(1e-6, gsWx.z) * gsFlat;
+      float pl = mix(.86, .55, gsWx.z), dep = gsN1.b * .6 + gsN2 - pl + (shore - .5) * .045 + max(gsGv, 0.) * .022 + min(gsGv, 0.) * .012, on = step(1e-6, gsWx.z) * gsFlat;
       float p = smoothstep(0., .03, dep) * on, deep = smoothstep(0., .14, dep);
       float soak = smoothstep(-(.01 + .03 * sn1 * sn1), 0., dep) * on, halo = smoothstep(-.085, -.004, dep) * on * (.75 + .25 * shore);
       float film = clamp(max(gsGv, 0.) * max(gsWx.x * gsOpen, soak), 0., 1.) * gsFlat;
-      float sn = gsFBM(gsT * .18 + vec2(31., 13.)) * .6 + gsVN(gsT * .084 + vec2(7., 19.)) * .4, lim = mix(.97, .55, gsWx.y);
+      float sn = gsN1.g * .6 + gsN2, lim = mix(.97, .55, gsWx.y);
       float s = step(1e-6, gsWx.y) * smoothstep(lim, lim + .14, gg.y + (sn - .5) * .22) * smoothstep(0., .3, gsWx.y * 1.2 - sn * .6) * gsOpen;
       roughnessFactor = mix(roughnessFactor, roughnessFactor * .68, halo); roughnessFactor = mix(roughnessFactor, .2, soak * .85); roughnessFactor = mix(roughnessFactor, .1, film * .8);
       roughnessFactor = mix(mix(roughnessFactor, .03, p), .85, s); metalnessFactor *= 1. - s;
@@ -3763,9 +3762,10 @@ export class HDView {
     if (occJob && ch.sp && drawn) { occJob.pad = s2 || o.msaa ? 1 : 0; (ch.occM ||= G.fx.depthMeter(r)).read(ch.sp.getTexture('depth'), occJob, occBack); }
     if (this.eye && !baking && !off && ch.sp) this.eyeRead(() => (ch.eyeM ||= G.fx.eyeMeter(r)).read(ch.sp.getTexture('output')));
     if (ls?.afWant && !baking && !off && ch.lensN?.on) this.lensRead(() => ch.lensN.readAF(r));   // (v.lens autofocus: the distance under the spot)
-    // how busy each part of the picture is, for the next frame's contact shadow steps and soft shadow taps (sunmask-gpu.js BUSY: visual masking)
+    // how busy each part of the picture is, for the next frame's contact shadow steps (sunmask-gpu.js BUSY: visual masking;
+    // the soft shadows' taps no longer read it, hd3d-gpu.js pcss, so with no contact shadows it is not drawn)
     if (!baking && !off && ch.sp && G.fx.BUSY) {
-      if ((o.sunMask || (s2 && T.shadow > 0)) && HD.mask !== false && G.fx.BUSY.on) { try { (ch.busyM ||= G.fx.busyMeter(r)).draw(ch.sp.getTexture('output'), r.toneMappingExposure); } catch (e) { ch.busyM?.off(); } }
+      if (o.sunMask && HD.mask !== false && G.fx.BUSY.on) { try { (ch.busyM ||= G.fx.busyMeter(r)).draw(ch.sp.getTexture('output'), r.toneMappingExposure); } catch (e) { ch.busyM?.off(); } }
       else ch.busyM?.off();
     }
     // the picture's own detail now and then, for the size the frames after are drawn at (detail-size.js; one reading at a time)
@@ -3938,6 +3938,8 @@ export class HDView {
     }
     const T = tier();
     if (this.tierSeen !== HD.tier) { this.tierSeen = HD.tier; this.tierFn?.(T); }
+    // (the lamp pool's dark lights as this tier keeps them, before anything is built for them: LampPool.rest)
+    if (this.lampPool && !baking) { const LG = gpuFor(this); this.lampPool.rest(T, HD.tier, HD.manyLights !== false && !!LG?.r.gsClustered, !!LG); }
     if (!baking && !off) this.flashFrame(now);
     // The final picture (upscaler, last effects, the copy onto the card) is the screen's own size. On a big
     // screen (a foldable opened up) that's twice a phone's pixels and the resolution steps can't lighten it,
