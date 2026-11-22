@@ -2851,6 +2851,10 @@ export class HDView {
   envFrom(scene, o = {}) {
     // kept, so the view can make them again on the other renderer (WebGL / WebGPU) when it moves
     this.envSrc = { scene, o, n: (this.envSrc?.n || 0) + 1, tex: null };
+    // A view that has not drawn yet asks which renderer will draw it. (It was taken for WebGL's: a game's envFrom() in
+    // make() made the WebGL renderer for a view WebGPU draws, baked there, and was baked again on WebGPU at its first
+    // frame.) While a lost device is being made again there is none to ask: the first frame bakes it (envFor).
+    if (this._onGpu === undefined) { if (gpuMending()) { this.env = null; return null; } gpuFor(this); }
     const G = this._onGpu && webgpu();
     return G ? this.gpuEnvBake(G) : this.glEnvBake();
   }
