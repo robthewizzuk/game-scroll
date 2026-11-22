@@ -933,7 +933,7 @@ export class Traffic {
     if (this.bars) this.drawBars(night);
     if (this.fleet) return this.drawFleet(night, dt);
     // each car keeps its own slot (its place in the list) in both the car and the van mesh, drawn as
-    // nothing in the one it isn't: three works out motion (frame generation, SGSR 2) from what each slot
+    // nothing in the one it isn't: three works out motion (SGSR 2, motion blur) from what each slot
     // held last frame, so packing the cars of a kind together gave every car after one that came back
     // as the other kind its neighbour's motion
     this.list.forEach((c, i) => {

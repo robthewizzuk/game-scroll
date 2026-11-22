@@ -96,30 +96,6 @@ functions, real dice, pieces made in code and chess. The guide, with the options
 
 11 games use it (`node scripts/examples.mjs gs.tabletop` lists them). The shortest:
 
-`src/games/tower-four.js` (Tower Four, Board · Strategy, 153 lines):
-
-```js
-const { Dial } = gs.brains;
-const { Table, slab, ring, fuse, sounds } = gs.tabletop;
-// …
-  function setup() {
-    T = new Table(api, { span: 7.6, room: 'study', pitch: 38, yaw: 24, look: [0, 1.25, 0], minPitch: 8, frame: [6.6, 6.2] });
-    T.board.add(slab({ w: 5.6, d: 5.6, rim: .2, thick: .42, wood: '#5e3a20', paint(g, S) {      // a walnut block with a ring let in round each peg
-// …
-    }
-    T.board.add(fuse(pegs));
-// …
-    lit = WHO.map(w => pbr(w.col, { rough: .1, clear: 1, glow: 1.5 }));
-    marks = Array.from({ length: 16 }, (_, p) => { const r = ring('#ffe08a', { r: .5, w: .022, glow: .5 }), q = peg(p); r.position.set(q.x, .02, q.z);
-// …
-    m.position.y = from;
-    await T.tween(.2 + (from - y) * .05, k => { m.position.y = from + (y - from) * k; }, { ease: 'in' });
-    m.position.y = y; sounds.clink(1.2); sounds.clack(.5); haptic(who ? 'light' : 'medium');
-// …
-    state = 'done';
-    if (line) { for (const cell of line) beads.get(cell).material = lit[s.win]; const mid = seat(line[1]), end = seat(line[2]); T.puff({ x: (mid.x + e
-```
-
 `src/games/tavern-dice.js` (Tavern Dice, Board · Dice, 160 lines):
 
 ```js
@@ -140,4 +116,30 @@ const { Table, slab, ring, dot, sounds } = gs.tabletop;
 // …
         state = 'pick'; sel = new Set(); show();
         ({ take, stop } = await T.until(new Promise(res => { decide = res; })));
+```
+
+`src/games/tile-isles.js` (Tile Isles, Board · Tiles, 162 lines):
+
+```js
+const { rng } = gs.math;
+const { Table, slab, dot, fuse, sounds } = gs.tabletop;
+// …
+  function setup() {
+    T = new Table(api, { span: 9, room: 'sunroom', pitch: 61, frame: [8.9, 8.1] });
+// …
+    cells = map.list; home = map.at(0, 0); cells.forEach((c, i) => { c.data.i = i; c.data.near = map.neighbours(c); });
+    T.board.add(slab({ w: 8.3, d: 7.5, rim: .25, wood: '#b08a5a', rough: .3, paint(g, Z) {         // the sea chart: water, and a faint space for ever
+// …
+      if (t === LAKE) { const rim = new Mesh(new CylinderGeometry(R, R, .1, 6), sand); rim.position.y = .05; rim.scale.set(1.001, 1, 1.001); g.add(rim
+      const f = fuse(g); f.userData.h = .3; return f;
+// …
+    });
+    marks = cells.map(c => { const d = dot('#ffffff', { r: .13, glow: .7 }); d.position.set(c.x, .02, c.y); d.visible = false; T.board.add(d); return 
+// …
+    const m = stand(c, t); placed.push(c.data.i, t);
+    await T.drop(m, { from: 2.4, time: .34 });
+    T.puff({ x: c.x, y: .1, z: c.y }, { n: 8, speed: 1.3, size: .3, col: '#eaf6ff' });
+// …
+    score += n; api.score(score); pops.push({ x: c.x, z: c.y, text: '+' + n, t: 0 });
+    if (n >= 5) { sounds.chime(.8); haptic('success'); } else if (n >= 3) sounds.clink(1.2);
 ```

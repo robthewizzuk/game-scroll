@@ -122,10 +122,10 @@ That picks where 3D games start and how fast they run:
 | --- | --- | --- | --- |
 | top (Fold 8, recent iPhone Pro) | high | 60 fps | screen rate |
 | mid (Pixel 10a's Mali-G715) | medium, climbs to high where frames show room | 60 fps | screen rate |
-| low | medium | 30 fps, with 30 more made (WebGPU) | 60 fps |
+| low | medium | 30 fps | 60 fps |
 
-A phone's 3D game that can't hold 60 draws 30 and frame generation makes the other 30 (see Frame
-generation); a computer runs 3D at its screen's rate (see `src/kit/speed.js`).
+A phone's 3D game is locked at that rate: it plays at 30 only where its maker asks or the phone can't
+hold 60 (see [Frame rate](#frame-rate)); a computer runs 3D at its screen's rate.
 
 Play never climbs above **high**: on ultra the Fold 8 got hot and throttled within a minute in every
 3D game, and then stuttered (frame lab reports, 2026-11-10). Ultra is still there for `HD.force = 3`
@@ -143,7 +143,7 @@ heated by the work done in it and cooling in proportion to how much warmer than 
 The three numbers are fitted live for each phone (least squares over 15-second windows of the headroom
 read every 3 seconds in play) and kept for next time. From them, `heat.ahead`: at the load full quality
 makes, the phone would be warm within 90 seconds, so the game takes the hot steps now (the first
-resolution step, one tier lower from the next round, frame generation's power saving); and `heat.cap`:
+resolution step, one tier lower from the next round); and `heat.cap`:
 between rounds a game draws no higher than the tier whose load would settle under the warm line, so it
 doesn't climb to one it would only give up again (never more than a tier at a time). Where the phone
 doesn't say its headroom (iPhone, older Android, the web) only the reactive steps work.
@@ -353,7 +353,7 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   about 12 bytes a drawn pixel less memory, for the same picture. `__hd.info.gpuParts.upscale` now
   counts all of SGSR 2's passes (two of them used to be counted as `effects`).
 - WebGPU times each frame on the graphics chip where the phone allows it (`__hd.info.gpuMs`: every
-  pass since the last real frame, the made frames and other compute work included, which
+  pass since the last frame, compute work included, which
   `__hd.info.gpuCompute` gives on its own; `__hd.info.gpuParts` says where it went, in milliseconds a
   frame: `scene`, `shadows`, `ao`, `bloom`, `upscale`, `effects`, `show`, `compute`). The quality steps use it: a frame slowed by the CPU
   doesn't give up resolution (it wouldn't help), and a GPU with plenty of room gets sharpness back sooner.
@@ -452,7 +452,7 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
     middle of the world, so a crowd draws nothing in them and then draws itself into the same picture
     with a material that knows the poses. The contact-shadow pass leaves crowds out.
   - WebGPU: the same as nodes (`crowd-gpu.js`), with each member's place and pose at the last frame
-    drawn for frame generation, SGSR 2 and motion blur. "Last frame" goes by the frames the view draws,
+    drawn for SGSR 2 and motion blur. "Last frame" goes by the frames the view draws,
     not by `update()` calls, so a game on a fixed tick that updates twice between frames, or not at all,
     is still right.
   - 300 people and dogs walking in a field (software renderer): 750 draws, 1.35 million triangles and
@@ -525,7 +525,7 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   stay half floats). The volumetric light's one number takes 2 bytes and motion blur's fastest move a tile 4.
   In the town at 1080 x 2340 with depth of field, motion blur, beams and shafts on, those pictures go from
   19.1 MB to 9.5 MB, and every pass that draws or reads one moves half the bytes. The scene's own picture,
-  GSSR's, frame generation's and traced reflections' keep four channels.
+  GSSR's and traced reflections' keep four channels.
   The 3D canvas is opaque to the page while a view fills it, so the browser
   shows it without blending it over what is behind (AR views, which show the camera through it, turn that
   off for their own frames; `HD.info.canvas`). Depth is kept reversed in 32-bit floats on WebGPU, so far
@@ -608,7 +608,7 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   the picture's width each way (.2); **flicker** (0) wavers the exposure from frame to frame like old film.
   `'anamorphic'` adds streaks, `'old'` heavy grain, strong halation and flicker; an object starts from
   `'film'`. Halation and streaks are made from the bloom's pictures, so they need bloom (the tiers that
-  draw it); grain and flicker go on as each refresh is shown, so with frame generation they stay fresh.
+  draw it); grain and flicker go on in the last pass, as the picture is shown.
   Off by default: each game picks its own look. Pair it with `v.lut = 'film'` and `v.tone = 'aces'` for a
   whole film look.
 - `v.liveBounce = 'screen' | 'voxel' | 'traced' | { kind, strength, res, box }` (WebGPU, high and ultra): light
@@ -634,7 +634,7 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   is still and at least `from` metres off (150) goes in: plain meshes and plain sets of copies, opaque,
   not skinned, not moving. Each picture keeps its depth, so near things, people and anything far that
   moves are drawn live in front of it or behind it as the scene has them, and fog, see-through things,
-  the upscaler and frame generation treat it as the scene. One picture is drawn again every `every` (6)
+  and the upscaler treat it as the scene. One picture is drawn again every `every` (6)
   frames, so light changes reach it within half a second or so. It stands in only while the camera
   stays within `slack` metres (a fiftieth of `from`) of where the pictures were drawn and doesn't zoom
   in past their sharpness (`res`, 1024 pixels a picture at most): walking on or looking through a
@@ -717,11 +717,11 @@ screen, and three's own ask for them in the round finds them made (the chip keep
 ask with the same description; three writes some shaders a little differently from one launch to the next, and
 those are still made in play). Nothing for a game to do; a game played more than its first round gains most. `__gs.pipes.stats()` says what was noted and made ahead, and `node scripts/shader-replay.cjs [ids]`
 plays a game twice in two launches of the browser and checks the second made ahead what the first made in play.
-`__hd.info` reports `{ calls, tris, cpu, shadows, upscaled, backend, framegen, refl }` for the last frame (`refl`: `'traced'`, `'screen'` or `''`, the reflections it drew). The 3D frame is rendered at the tier's pixel count (and lower while the phone struggles), then upscaled to the card's full resolution with **Snapdragon Game Super Resolution 2** (Qualcomm's temporal upscaler, `src/kit/sgsr2.js`): the camera is nudged by a fraction of a pixel each frame and each new small frame is blended into the full-size picture of the frames before, moved by the camera's own move. That gives a sharper, steadier picture than one frame can, and it also runs at full size as anti-aliasing (grass, leaves, wires and thin poles stop shimmering; FXAA is off then). Things that move fast across a still camera can leave a short soft trail (there are no per-object motion vectors), so a view can set `v.upscaler = 'sgsr1'` to use **SGSR 1** (`src/kit/sgsr.js`, one frame, edge-aware sharpening). AR views and frames with screen-space reflections use SGSR 1 too, and `HD.upscaler = 'sgsr1'` switches every view. `HD.upscale = false` shows the plain stretched picture for comparison, and `node scripts/upscale-compare.cjs` scores plain, SGSR 1 and SGSR 2 against a supersampled picture (`--webgpu` for the WebGPU path, which has its own TSL versions of both). SGSR 2 has two changes of ours to Qualcomm's upscale pass, on WebGPU (`hd3d-gpu.js` `sgsr2Gpu`) and on WebGL (`sgsr2.js`): the history is read sharply (Catmull-Rom) instead of bilinearly, which was softening it a little every frame the camera moved, and a pixel that stays put lets its history count for more (up to four times), so a still picture shimmers less. `__hd.sgsrTune = false` draws it as it was, and the comparison draws both and fails if ours comes out worse. In the app ours is called **GSSR** (Game Scroll Super Resolution; the code keeps `sgsr2`), and frame generation **GSFG** (Game Scroll Frame Generation). GSSR also has two of AMD FSR 3.1's tricks (MIT, FidelityFX SDK), on both backends: thin things (a ridge in brightness one small pixel wide) gain a **lock**, which keeps their history where this frame's few pixels missed them, and a **flicker hold**: a small pixel whose brightness goes up, down and up again (it matches one of the three frames before last better than last frame, on the same side) keeps its history once it has settled, as FSR's luma instability does. Measured with the comparison, camera still after 80 frames: thin things flicker 14% less (1.06 to 0.91), a moving box 3% less, no worse anywhere from a fresh start. Two more are built and measured but left off, as switches for tests: FSR 3.1's **disocclusion** (from last frame's depth, a jitter step apart) cut a settled picture's thin flicker by a quarter but made a fresh start's thin things 40% further from the true picture, and its **shading change** (the change in brightness of a patch since last frame) only stopped a moving light's trail when made so strong that jittering thin things flickered three times as much. `__hd.sgsrFsr = [clip, locks, own depth, unsettle, shading, flicker, gate]` sets them for a test (`sgsr2.js` `FSR_X` has the defaults; the comparison's `sgsr2-x0100011` modes are the same digits). GSSR also has a **learned blend** (`src/kit/gssr-net.js`): a small network (17 inputs, layers of 16 and 12, written into the shader as plain sums, about 500 multiply-adds a small pixel) decides, pixel by pixel, how much of the history to keep, how much raw history to keep outside the colour box, and how far to pull this frame's colour toward the box's middle, on top of the hand-written blend (its last layer starts at zero, so an untrained net draws the hand-written one). It sees what the hand-written blend sees (how far the pixel moved, depth change, how far the history sits outside the box, the box's size, how settled the pixel is, the subpixel offset, the lock) and was trained on the engine's own scenes against the same pictures drawn at twice the size: `node scripts/gssr-train.cjs --out dir [--seeds 60] [--net w.json]` draws scenes and writes samples (a round with `--net` draws with that net, so it learns from its own mistakes), and `python3 scripts/gssr-train.py dir [dir2] --out w.json --write` trains (numpy only) and writes the weights into `gssr-net.js`, checking itself on scenes it did not train on. Training also counts any change to a still pixel beyond the hand-written blend's change as a cost, so it does not buy accuracy with shimmer. On WebGPU, on scenes it never saw at 1.5x from a fresh start: a textured still picture 6% closer to the true one (4.99 to 4.71) and shimmering 43% less, a still plain one shimmering 43% less, a moving camera 6% closer, a moving box 2% closer, thin things 8 to 14% further off (the locks and flicker hold still apply), about 5% more upscale time in the software renderer. It is on for WebGPU and off on WebGL: it was trained with each thing's own motion, which WebGL's GSSR does not have, and there a moving box's trail came out 30% longer. `HD.gssrNet = false` draws the hand-written blend everywhere, an object (weights as the trainer writes them) uses that net on both, and `HD.info.gssrNet` names the net drawn (`''` for none). Building it found a bug in the locks: they were made in a lazily-built shader function and never written, so on WebGPU FSR 3.1's locks only started working with this change. On WebGPU, textures under SGSR 2 are read as the screen's size would read them, not as the small picture does (a mip bias of log2(drawn width / screen width), the value FSR 2 and DLSS ask for too): the small picture's mip level is too soft for the screen it is built up to, and the jitter and history settle the finer detail. WebGPU samplers have no bias, so each texture's node is given one through three.js's hook on the renderer's context (`hd3d-gpu.js` `sharpMips`), with no shader patched and nothing added to the cost of a texture read: every standard material's maps get it, and the kit's own shaders that read textures elsewhere (parallax, scattered and position-laid recipes) scale their gradients to match. On the comparison's textured scene the picture came out 8 to 9% closer to the true one at 1.5x and 10 to 11% at 1.8x, with a little more flicker when nothing moves; half a mip level sharper again was closer still with more shimmer, so it stops at the usual value. (Scaling every texture's uv gradients instead was 11 to 16% closer, but explicit gradients are a slower kind of texture read: 15 to 20% of a frame in the software renderer, not measured on a phone, so the bias it is. three has no hook for a bias, so it is handed to the texture's node for the one read three makes after asking for gradients; if a three.js update changes that, textures go back to being read as drawn and the comparison's textured runs fail.) `__hd.mipBias = false` reads textures as drawn (a number adds that many mip levels on top). WebGL keeps the textures as drawn: WebGL 2 has no sampler bias, and the only other way is patching three's shaders. The 2D HUD is always drawn at
+`__hd.info` reports `{ calls, tris, cpu, shadows, upscaled, backend, still, refl }` for the last frame (`refl`: `'traced'`, `'screen'` or `''`, the reflections it drew). The 3D frame is rendered at the tier's pixel count (and lower while the phone struggles), then upscaled to the card's full resolution with **Snapdragon Game Super Resolution 2** (Qualcomm's temporal upscaler, `src/kit/sgsr2.js`): the camera is nudged by a fraction of a pixel each frame and each new small frame is blended into the full-size picture of the frames before, moved by the camera's own move. That gives a sharper, steadier picture than one frame can, and it also runs at full size as anti-aliasing (grass, leaves, wires and thin poles stop shimmering; FXAA is off then). Things that move fast across a still camera can leave a short soft trail (there are no per-object motion vectors), so a view can set `v.upscaler = 'sgsr1'` to use **SGSR 1** (`src/kit/sgsr.js`, one frame, edge-aware sharpening). AR views and frames with screen-space reflections use SGSR 1 too, and `HD.upscaler = 'sgsr1'` switches every view. `HD.upscale = false` shows the plain stretched picture for comparison, and `node scripts/upscale-compare.cjs` scores plain, SGSR 1 and SGSR 2 against a supersampled picture (`--webgpu` for the WebGPU path, which has its own TSL versions of both). SGSR 2 has two changes of ours to Qualcomm's upscale pass, on WebGPU (`hd3d-gpu.js` `sgsr2Gpu`) and on WebGL (`sgsr2.js`): the history is read sharply (Catmull-Rom) instead of bilinearly, which was softening it a little every frame the camera moved, and a pixel that stays put lets its history count for more (up to four times), so a still picture shimmers less. `__hd.sgsrTune = false` draws it as it was, and the comparison draws both and fails if ours comes out worse. In the app ours is called **GSSR** (Game Scroll Super Resolution; the code keeps `sgsr2`). GSSR also has two of AMD FSR 3.1's tricks (MIT, FidelityFX SDK), on both backends: thin things (a ridge in brightness one small pixel wide) gain a **lock**, which keeps their history where this frame's few pixels missed them, and a **flicker hold**: a small pixel whose brightness goes up, down and up again (it matches one of the three frames before last better than last frame, on the same side) keeps its history once it has settled, as FSR's luma instability does. Measured with the comparison, camera still after 80 frames: thin things flicker 14% less (1.06 to 0.91), a moving box 3% less, no worse anywhere from a fresh start. Two more are built and measured but left off, as switches for tests: FSR 3.1's **disocclusion** (from last frame's depth, a jitter step apart) cut a settled picture's thin flicker by a quarter but made a fresh start's thin things 40% further from the true picture, and its **shading change** (the change in brightness of a patch since last frame) only stopped a moving light's trail when made so strong that jittering thin things flickered three times as much. `__hd.sgsrFsr = [clip, locks, own depth, unsettle, shading, flicker, gate]` sets them for a test (`sgsr2.js` `FSR_X` has the defaults; the comparison's `sgsr2-x0100011` modes are the same digits). GSSR also has a **learned blend** (`src/kit/gssr-net.js`): a small network (17 inputs, layers of 16 and 12, written into the shader as plain sums, about 500 multiply-adds a small pixel) decides, pixel by pixel, how much of the history to keep, how much raw history to keep outside the colour box, and how far to pull this frame's colour toward the box's middle, on top of the hand-written blend (its last layer starts at zero, so an untrained net draws the hand-written one). It sees what the hand-written blend sees (how far the pixel moved, depth change, how far the history sits outside the box, the box's size, how settled the pixel is, the subpixel offset, the lock) and was trained on the engine's own scenes against the same pictures drawn at twice the size: `node scripts/gssr-train.cjs --out dir [--seeds 60] [--net w.json]` draws scenes and writes samples (a round with `--net` draws with that net, so it learns from its own mistakes), and `python3 scripts/gssr-train.py dir [dir2] --out w.json --write` trains (numpy only) and writes the weights into `gssr-net.js`, checking itself on scenes it did not train on. Training also counts any change to a still pixel beyond the hand-written blend's change as a cost, so it does not buy accuracy with shimmer. On WebGPU, on scenes it never saw at 1.5x from a fresh start: a textured still picture 6% closer to the true one (4.99 to 4.71) and shimmering 43% less, a still plain one shimmering 43% less, a moving camera 6% closer, a moving box 2% closer, thin things 8 to 14% further off (the locks and flicker hold still apply), about 5% more upscale time in the software renderer. It is on for WebGPU and off on WebGL: it was trained with each thing's own motion, which WebGL's GSSR does not have, and there a moving box's trail came out 30% longer. `HD.gssrNet = false` draws the hand-written blend everywhere, an object (weights as the trainer writes them) uses that net on both, and `HD.info.gssrNet` names the net drawn (`''` for none). Building it found a bug in the locks: they were made in a lazily-built shader function and never written, so on WebGPU FSR 3.1's locks only started working with this change. On WebGPU, textures under SGSR 2 are read as the screen's size would read them, not as the small picture does (a mip bias of log2(drawn width / screen width), the value FSR 2 and DLSS ask for too): the small picture's mip level is too soft for the screen it is built up to, and the jitter and history settle the finer detail. WebGPU samplers have no bias, so each texture's node is given one through three.js's hook on the renderer's context (`hd3d-gpu.js` `sharpMips`), with no shader patched and nothing added to the cost of a texture read: every standard material's maps get it, and the kit's own shaders that read textures elsewhere (parallax, scattered and position-laid recipes) scale their gradients to match. On the comparison's textured scene the picture came out 8 to 9% closer to the true one at 1.5x and 10 to 11% at 1.8x, with a little more flicker when nothing moves; half a mip level sharper again was closer still with more shimmer, so it stops at the usual value. (Scaling every texture's uv gradients instead was 11 to 16% closer, but explicit gradients are a slower kind of texture read: 15 to 20% of a frame in the software renderer, not measured on a phone, so the bias it is. three has no hook for a bias, so it is handed to the texture's node for the one read three makes after asking for gradients; if a three.js update changes that, textures go back to being read as drawn and the comparison's textured runs fail.) `__hd.mipBias = false` reads textures as drawn (a number adds that many mip levels on top). WebGL keeps the textures as drawn: WebGL 2 has no sampler bias, and the only other way is patching three's shaders. The 2D HUD is always drawn at
 
 **Only the detail that shows** (WebGPU, `src/kit/detail-size.js`, `sunmask-gpu.js` `BUSY`). While GSSR is already building the picture up (the drawn picture under 90% of the screen's width), every twelfth frame a 32 × 32 read of the finished picture says how much fine detail it holds: each pixel against its 2 × 2 block, each 2 × 2 against its 4 × 4. Real pictures lose detail by a power law from one size to the next, so those two numbers foretell how much a smaller drawn picture would lose (in dB, against a target of 38), and a soft picture (fog, night, a plain wall close up) is drawn smaller, in steps of a tenth, down slowly and back up at once. Detail that doesn't fall off with size (brick at the pixel's own size) has no power law to go by, and the size stays. It never draws under the tier's least pixels or upscales more than 2.5 times each side; `HD.info.detailSize` is `{ k, want, db }` (null when it isn't sizing) and `HD.detailSize = false` turns it off. On the village test scene the foretold loss matched the drawn one to 1 to 2 dB where the gate lets it size. **Visual masking** uses the last frame too: a busy patch hides noise (the eye's threshold for a pattern rises with the contrast around it, as (C/c0)^0.7), so where the last frame at an eighth of its size is busy, contact shadows march fewer steps (12, at least 6) and soft sun shadows take fewer taps (at least 3 finds and 4 filters, only while their taps turn under GSSR's history). `HD.mask = false` turns it off.
 
-**Half precision (WebGPU).** On a graphics chip that has half precision (WebGPU's `shader-f16`: most phones' chips), the kit's own passes work their colour maths in 16-bit numbers, which take half the room in the chip's registers and run up to twice as fast on phone chips: SGSR 2's upscale, the sharp picture reads in SGSR 2's history and frame generation, smoke and fire (`gs.gas`), and the grade and sun glare. Places, depth, motion and texture positions stay in full precision. Qualcomm's own SGSR 2 shader works its upscale this way too (and the WebGL version, `sgsr2.js`, already did). three.js's shading language has only full-precision numbers, so these are WGSL functions in `src/kit/half.js` `halfFn`, written once: compiled with `f16` where the chip has it and with `f32` everywhere else (the build machine's WebGPU has none, so its pictures test the same maths in full). As WebGPU starts, each one is compiled on its own in half; one the chip won't compile is drawn in full and named in `HD.info.half` (`'half'`, `'half (but not: ...)'`, `'full (switched off)'`, `'full (no half on this chip)'`). `HD.half = false` draws everything in full (the frame lab's A/B and Half check switch it to compare pictures and the chip's time). Left in full on purpose: volumetric light (its march is mostly places in metres, which stay full anyway, and at the strongest `glow` the bright ring round a light came out 10% off in half), light shafts and frame generation's optical flow (reads, not maths: half saves nothing there), and three.js's own passes (AO, reflections, bloom: changing them means patching three's shaders). `node scripts/half-check.mjs` compiles every half function with naga in both precisions.
+**Half precision (WebGPU).** On a graphics chip that has half precision (WebGPU's `shader-f16`: most phones' chips), the kit's own passes work their colour maths in 16-bit numbers, which take half the room in the chip's registers and run up to twice as fast on phone chips: SGSR 2's upscale, the sharp picture reads in SGSR 2's history, smoke and fire (`gs.gas`), and the grade and sun glare. Places, depth, motion and texture positions stay in full precision. Qualcomm's own SGSR 2 shader works its upscale this way too (and the WebGL version, `sgsr2.js`, already did). three.js's shading language has only full-precision numbers, so these are WGSL functions in `src/kit/half.js` `halfFn`, written once: compiled with `f16` where the chip has it and with `f32` everywhere else (the build machine's WebGPU has none, so its pictures test the same maths in full). As WebGPU starts, each one is compiled on its own in half; one the chip won't compile is drawn in full and named in `HD.info.half` (`'half'`, `'half (but not: ...)'`, `'full (switched off)'`, `'full (no half on this chip)'`). `HD.half = false` draws everything in full (the frame lab's A/B and Half check switch it to compare pictures and the chip's time). Left in full on purpose: volumetric light (its march is mostly places in metres, which stay full anyway, and at the strongest `glow` the bright ring round a light came out 10% off in half), light shafts (reads, not maths: half saves nothing there), and three.js's own passes (AO, reflections, bloom: changing them means patching three's shaders). `node scripts/half-check.mjs` compiles every half function with naga in both precisions.
 full resolution on top. `v.onTier(T => ...)` lets a game react (for example `spotLight.setTier(T)`).
 
 Rules of thumb:
@@ -733,6 +733,40 @@ Rules of thumb:
   games share one, and the Classic kit has its own.
 - Build textures once per game module (lazily, on first draw), not per round.
 - `window.__hd.force = 0..3` pins a tier for tests and screenshots.
+
+## Frame rate
+
+A 3D game (Next Gen, AR, Board) runs at a **locked** rate on a phone: 60 frames a second, or 30. Every frame is
+drawn; none are made between (`src/kit/speed.js`).
+
+- **60** is where a phone's 3D game starts (a low phone's at 30), on a 60 Hz screen and on a 120 Hz one.
+  A phone never picks 120 for 3D by itself: on 120 the Fold 8 got hot within minutes and then stuttered.
+- **30 by the maker:** `fps: 30` in a game's definition locks it at 30 on every phone (a heavy scene
+  that should look its best and never try for 60). `fps: 60` is the default and need not be written.
+- **Holding 60:** while frames come late it is the picture that gives, not the rate: an effect drawn
+  smaller, then the final picture or the 3D's own a step smaller, then one tier lower from the next
+  round (above). Once the lower tier is waiting for the round's end and frames are still late, nothing
+  else can give before then, so the rest of that round plays at a steady 30 in place of a 60 that
+  stutters (`speed.js` `holdRound`; not remembered: 60 is tried again on the lower tier).
+- **30 where the phone can't hold 60:** on the lowest tier with every size step taken, the game steps
+  to 30 (`stepDown`) and **keeps it**: it does not climb back to 60 when frames turn easy (`stepUp`
+  is false for a phone's 3D game), because a rate that goes back and forth is not a locked one. At 30
+  the picture and the tier climb back as far as the frames allow. The step is remembered for that game
+  for a day (with the tier and sizes it settled on), then 60 is tried again.
+- **The player's pick:** Settings › Frame rate (Auto, 30, 60, 120) pins a rate for every game and wins
+  over the steps; a game never runs above its own `fps`.
+- **Heat and battery saver** lower a phone's picture (above), not its rate. A laptop on its battery plays 3D near 60.
+- **A computer** runs 3D at its screen's rate ('mid' and 'low' computers near 60 and 30) and steps by
+  whole refreshes, down and back up. A top games handheld holds 3D to 60; a mid one plays as a phone.
+- **2D games** run at the screen's rate on a phone (60 on a low one) and step 120 to 60 and back.
+- **The screen's rate:** phone screens pick their own rate (LTPO screens like the Fold's step between
+  120, 60 and lower) and a web page can't ask for one, so the app asks through `plugins/screen-rate`
+  (`src/kit/screenrate.js`, Android) while a round is played: the slowest rate the game's frames fit
+  evenly, never below 60 (a game at 60 or 30 asks for 60, which saves battery; a 2D game at 120 asks
+  for 120). Between rounds the phone decides. It's a wish: Samsung's Motion smoothness, battery saver
+  and Game Booster can still overrule it. On iPhone the web view draws near 60 frames a second on
+  120 Hz ProMotion screens; the plugin turns that off with WebKit's own switch (private API, so
+  `GSHighRefreshWebView` = NO in `ios/App/App/Info.plist` puts the cap back if App Review objects).
 
 ## Multi-touch
 
@@ -1086,201 +1120,39 @@ the scene (the sun, glows, sparks, glints, bloom) goes past it, up to about twic
 stopping at white. `HD.info.hdr` says whether it's on. Nothing to do in a game: brighter `glow` values and
 bloom simply show brighter on those screens.
 
-### Frame generation
+### Motion, still pictures and cuts
 
-On WebGPU, a Next Gen or AR game that draws fewer frames than a fast screen shows gets made frames on
-the refreshes in between, so it moves at the screen's rate (`src/kit/framegen.js`): 60 frames a
-second on a 120 Hz screen gets one made frame between each pair, 40 gets two, 30 gets three, and a
-90 Hz screen fills its odd refreshes the same way. It's not a neural network: every pixel moves along
-its own motion (three's per-pixel velocity, so moving things move, not just the camera), depth
-decides what's in front, and gaps that open behind moving things are filled from the background
-round them. The method follows AMD FSR 3's frame interpolation (MIT) and Mob-FGSR (SIGGRAPH 2024),
-written fresh as WebGPU compute. It runs after SGSR 2 at the screen's size, takes SGSR 2's camera
-jitter back out of the motion, and costs a few milliseconds of compute instead of a whole extra frame.
+On WebGPU a Next Gen view draws, beside its picture, how far each pixel moved since the last frame (three's
+per-pixel velocity, so moving things count, not just the camera) and a mask of what is see-through
+(`src/kit/hd3d-gpu-motion.js`). SGSR 2 reads both and motion blur the motion. The mask and SGSR 2's
+motion are drawn only while SGSR 2 is the upscaler: a view on SGSR 1 (AR views, `v.upscaler = 'sgsr1'`)
+draws the motion only where it has motion blur on.
 
-- **What motion vectors miss** (a shadow sliding over still ground, a scrolling texture, a reflection,
-  a picture moving on a screen in the world) is read from the pictures too: an optical flow, worked out
-  once per pair of real frames by matching blocks coarse to fine, as FSR 3 does. It's only searched
-  where the game's own motion doesn't already match the picture (most of a frame does, so it costs
-  little), and to a screen pixel, so a small thing moving unlike what's round it is found. It's used per
-  pixel only where it matches both real frames clearly better than the game's own motion, with both ends
-  on the same surface. Where what it finds is a mix of the two real frames there (a shadow's soft edge
-  half way across a pixel), the made pixel is that mix, by how far the flow says the edge has got: a
-  still floor under a moving shadow keeps its texture exactly and isn't dragged along, only its light
-  moves.
-- **Cuts are found by themselves:** the same pass compares the two frames' brightness spread and how
-  well anything matches; after a cut the made frames show the nearer real frame instead of mixing two
-  scenes (the commonest frame gen complaint after ghosting).
-- **Big gaps** that open behind fast things are filled from a small pyramid of the made frame that
-  favours the far side (the background), instead of a smear from the edge.
-  The filling is done by the pass that draws the made frame to the screen, as it reads each pixel, so a
-  made frame has no pass of its own for it and no finished picture kept: one pass over the screen and one
-  screen-sized picture less for every made frame.
-- **Still pixels cost one read:** where nothing moves between the two real frames (a still camera's still
-  things, most of a board game) a made pixel is the real frames' own pixel, read as it is; the sharp
-  filter's five reads a frame are kept for what moves.
-- **As sharp as real frames:** both real frames are read with a sharp 5-tap filter, so made frames don't
-  look softer than the real ones between them (no "shimmer" from sharp, soft, sharp).
-- **Pacing by the clock:** each refresh works out which moment it shows from its own time, so a refresh
-  the phone skips doesn't hold the picture back a step that then jumps.
-- **Camera turns are exact.** The camera's turn and zoom between frames are worked out from its pose
-  (a rotation of the picture), not guessed from pixels, so a fast pan lands where the real frame
-  would. What's left (things moving, the camera sliding) follows a curve through the last three real
-  frames, so things going round a bend don't cut the corner.
-- **Fresh aim.** Each made frame can turn to where the camera points *now*, from the newest touch,
-  instead of where it pointed at the last real frame, so looking and steering answer at the screen's
-  rate. Camera rigs (`gs.camera`) and AR views do it by themselves; a game with its own camera says
-  how with `v.aimNow(cam => { cam.rotation.y = lookAngle; })`: point the camera from the input the
-  game has already taken (a look angle a finger moved), without moving the game on. The camera is put
-  back straight after.
-- **When:** Settings › Frame generation (on devices with WebGPU). **Auto** (the default) on a phone: a 3D game
-  draws 60 frames a second and none are made (Rob, 2026-11-15: "aim for 60fps without frame gen but drop to
-  30 fps using frame gen to hit 60 where needed"). Where it can't hold 60, it draws 30 and a made frame goes
-  between each pair, 30 → 60's way (below): the 3D kit takes that step for a game held up by the processor at
-  once, and for one held up by the graphics chip once an effect and the picture are a step smaller, before a
-  lower tier or a smaller picture still, where the real frame and the made one fit two refreshes by the
-  chip's times at 60 drawn (`frameGenCould`, `speed.js thirtyFor`). Once it runs, the chip's times no longer
-  decide (below: a phone clocks its chip down, so they say how low the clock is, not whether the frames fit). A low phone starts there, and so does any 3D game while the phone
-  is warm, heating up, in battery saver, or under 20% battery and not charging (`src/kit/power.js`; it holds a
-  minute after the reason goes). It goes back to 60 drawn once the chip's times show a real frame under eight
-  tenths of a 60 Hz refresh, and to 60 at once if the frames made between don't come (then the other steps
-  take over). Auto never fills above 60 on a phone. (Before, Auto only filled screens of 90 Hz and up where a
-  real frame and a made one each fit one refresh at the screen's top rate, 7.5 ms at 120 Hz, which no Next Gen
-  game's real frame does on the Fold 8: so it never came on there.) On a computer Auto fills to the screen's
-  rate as before. Always draws half the screen's rate and makes the rest; Off. A pinned frame rate turns it off.
-  **30 → 60** plays 3D games the way consoles do: about 30 real frames a second (a whole number of
-  refreshes apart: 28.8 on a 144 Hz screen) and a made frame between each pair, on a 60 Hz screen too
-  (the only pick that fills one), and a faster screen is asked for 60 Hz. The frame between is made first
-  and each real frame is given two refreshes of the graphics chip (pace **lead**, below), so a game can draw
-  more per frame than at 60. A real frame's own code (update and draw) still has one refresh, since the
-  refresh between needs the phone's main thread too. Where that refresh keeps not coming (a game whose code
-  takes about a whole 60 Hz refresh, like Long Shadow on the Fold), the game asks the screen for 120 Hz
-  instead (`speed.js` `frameGenSlack`, remembered for it): the same two pictures for each real frame, the
-  one due between shown on the middle refresh, or on the one after if the real frame's code ran over. If
-  that misses too, or most of its made frames are dropped with the chip behind, it pauses for the game and
-  is tried again: after half a minute, then two minutes, then eight (`frameGenPause`; before 2026-11-22 it
-  stayed off until the app was closed). Settings' GSFG line and the frame lab say what was tried before.
-- **Screen rate:** phone screens pick their own rate (LTPO screens like the Fold's step between 120,
-  60 and lower) and a web page can't ask for one, so the app asks through `plugins/screen-rate`
-  (`src/kit/screenrate.js`, Android) while a round is played: the fastest rate that's a whole number of
-  refreshes per real frame when frame generation fills in (60 fps on a 144 Hz screen asks for 120), so
-  the phone can't drop the card to 60 Hz and turn it off; the game's own rate otherwise (a game at 60 or
-  30 asks for 60, which saves battery). Between rounds the phone decides. It's a wish: Samsung's Motion
-  smoothness, battery saver and Game Booster can still overrule it. On iPhone the web view draws near
-  60 frames a second on 120 Hz ProMotion screens, which left no refreshes for frame generation; the
-  plugin turns that off with WebKit's own switch (private API, so `GSHighRefreshWebView` = NO in
-  `ios/App/App/Info.plist` puts the cap back if App Review objects).
-- **Stutter shield:** a game drawing every refresh whose frames start coming late (two late in a
-  second) gets frame generation at once for two seconds, so the refreshes it would miss show made
-  frames instead of the same frame twice. It can't help a hitch that holds the whole app up (nothing
-  is shown then), only a run of slow frames.
-- **A refresh each:** a refresh's picture reaches the screen only once all the work sent in it is done
-  (the chip has one queue), so what counts is the work in each refresh, not in each pair. Blend has two
-  paces (`speed.js` `frameGenPaceOf`): **after** makes a frame on the real frame's own refresh (the least
-  delay, where the chip has room for both, by its timestamps), **first** shows the last real frame there
-  and makes every frame on a refresh of its own (a refresh later). **lead** (30 → 60's) makes and shows the
-  frame between the last two real frames *first*, on the newest real frame's own refresh and before any of
-  that frame is drawn (`GpuChain.leadAhead`, called at the top of the view's draw: ahead of the new frame's
-  skinning, shadow maps and sky too, not only its scene pass); all of the new frame's work is sent to the chip
-  in a task after the browser has handed that picture over (`submit.js` `deferSends`), and the refresh between
-  shows the last real frame as it is. So the made frame has a refresh of the chip with nothing ahead of it, and
-  the real frame has what is left of that refresh and the next. Uploads, read backs and `onSubmittedWorkDone` that would have sent the held
-  passes early wait their turn instead, in order; the next refresh's code sends whatever still waits first.
-  The quality steps take the two refreshes as the real frame's room (`frameGenRoom`). The CPU still has one
-  refresh for a real frame's code (the refresh between needs the main thread too). The price is one 60 Hz
-  refresh more between a moment and its picture than **early**, the order before it (`HD.fgPace = 'early'`,
-  the tour's "blended before"): the last real frame shown first, the new frame's work sent after it, and
-  the made frame on the refresh between, behind its own real frame on the chip. That only holds while the
-  chip keeps a fast clock, which a phone does not (next point). Unknown times start on first.
-- **Dropped only when the chip is behind:** a made frame is dropped (the screen keeps what it shows; a real
-  frame never is) only while the chip has not finished work it was handed more than a 60 Hz refresh
-  before, by its own word (`onSubmittedWorkDone`; `GpuChain.mark`, `behind`). Until 2026-11-22 it was dropped
-  when the chip's *times* said it would come late, and 30 → 60 was turned off by the same times. But a
-  phone clocks its chip down until the work fills the time it is given: on the Fold 8 the same forest frame
-  took the chip 6.6 ms drawn 120 times a second, 12.6 ms at 60 and 20.8 ms at 30. So at 30 drawn every made
-  frame looked late, dropping them left the chip idle and its clock down, and 1770 of 1800 were dropped in
-  a scene where the same frames with none dropped ran at 111 pictures a second. A made frame's own time
-  (`speed.cost.made`) is now only taken from spells with none dropped (with drops, the work done once a
-  pair was divided among the few still made: 11.4 ms read for frames that take 5).
-- **Only where it fits** (a computer's Auto; a phone's goes by two 60 Hz refreshes, above): Auto makes frames only where a real frame and a made frame each fit a refresh
-  by the chip's times (`frameGenFits`; 8.3 ms at 120 Hz), so it can't rescue a game whose real frames
-  take the chip longer than that; it helps one held back by the phone's processor, and saves power and
-  heat. Unknown times are tried. A game at 120 that slows down steps to 60 with frames made between
-  before its picture loses sharpness, where they'd fit (`frameGenCould`), and goes back to 120 only with
-  room in a refresh. The chip's times count only from frames that kept it busy: a phone clocks its chip
-  down at half rate (`speed.cost`).
-- **Pacing per phone:** if the refreshes in between keep not coming on after, that game switches to
-  first on that phone (remembered with the game's settled frame rate); if they still don't come, or most
-  made frames are dropped with the chip behind, frame generation pauses for that game and is tried again
-  (half a minute, two minutes, then eight; short again once it has held for a minute). Ahead
-  only guesses one frame per real frame: with two or three to make (a game at 30 on a 120 Hz screen) they
-  are blended, because guesses that far past the newest frame smear a running figure, unless ahead is
-  picked in Settings or by the game's own `frameGen: 'ahead'`.
-- **Easy tiles the quick way:** once a pair, each 8 x 8 tile of the screen is sorted: where nothing is
-  see-through, nothing uncovers, the optical flow agrees with the game's motion and the newest frame
-  moved back along it matches the last one, the made frame is a plain read along the motion; the rest
-  take the full way. Made frames don't clear or copy the motion pictures (only the holes are filled).
-- **How:** blend (the default) makes the frames between the last two real frames and shows them
-  before the newest, so each real frame shows a little later (half a frame at 60 on 120 Hz, about
-  8 ms), with the fewest flaws. Ahead guesses past the newest, so nothing is delayed; edges round fast
-  things are a little softer. A reflex or rhythm game can ask for it with `frameGen: 'ahead'` in its
-  definition, and `frameGen: false` turns it off for a game (a look that flickers on purpose, a
-  picture that changes in ways motion can't follow).
-- **See-through things** (transparent materials: glass, water, smoke) have no single motion, so the
-  background's motion is kept under them and the made frame shows them from the newest real frame,
-  unmoved, so they never smear or show twice, unless moving them with what's behind them matches the
-  last real frame clearly better (smoke as the camera moves past it: the ground seen through it keeps
-  moving with the rest of the ground). **Glowing sparks** (added-light particles that say how
-  they move, as `GPUParticles` do) are moved along their own motion where the last frame shows the
-  same spark where it came from, so sparks fly at the screen's rate; where sparks cross or flare up
-  they stay as drawn. Smoke isn't moved along its own motion: that dragged the ground behind it along,
-  which looked worse than leaving it.
-- **Still pictures:** when nothing on screen changed for three frames in a row (the GPU compares a
-  sample of pixels; the camera, the hurt flash and the last touch are checked too), the 3D view shows
-  its last picture again instead of drawing, and draws one frame in six to look again.
-- **With SGSR 2:** SGSR 2 uses the same per-pixel motion (so moving things stop leaving soft trails)
-  and the see-through mask (glass and sparks don't smear into its history), whether frame generation
-  is on or not. Frame generation leaves the 3D's size as it is (it used to draw each real frame with
-  1.6 times the pixels, but the made frames take part of that time and a phone like the Fold is held
-  back by its pixels). At moving edges the made frame picks, of the motions round each screen
-  pixel, the one both real frames agree on, so upscaled edges stay sharp. Motion blur is cut by the
-  number of refreshes each real frame covers, so it isn't doubled.
-- **The HUD** is drawn on the card's own canvas over the 3D, so it is never warped. Vignette, grain
-  and the hurt flash go on as each refresh is shown, so they stay put and the grain stays even.
+- **With SGSR 2:** the per-pixel motion stops moving things leaving soft trails in its history, and the
+  see-through mask keeps glass, smoke and sparks from smearing into it.
 - **Motion comes from what three drew last frame**, so it has to be the same thing in the same place:
   - Instances that move every frame keep each thing in the same slot (instance index) from frame to
     frame; packing a list afresh (a splice, a filter, the visible ones first) gives things each
-    other's motion, and they break up in made frames. Hide a slot with a zero scale instead.
+    other's motion, and they smear. Hide a slot with a zero scale instead.
     gs.props and gs.city's traffic do this.
   - A material that moves its own points (`positionNode`: sway, waves) also moves `positionPrevious`
     by where they were last frame, as `looks.leaves` does on WebGPU (hd3d-gpu.js `lastFrame()`).
   - A thing that jumps somewhere new (a respawn) shows wrong motion for one frame: do it off screen.
-- **Size changes are cheap:** the frame generator's shaders take every size as a uniform, so a
-  resolution step mid-round reuses them instead of stalling to build new ones; the stutter shield
-  never changes the resolution.
-- **Memory:** the made frame and its unfilled copy are kept in 8 bits a channel when the screen is
-  not HDR (the picture is already finished screen colour by then, and it scored the same as 16 bits
-  on every test scene), which halves those two screen-size stores: about 34 MB on an unfolded Fold.
-  The motion and depth stores at the drawn size are the larger part and stay as they are. An HDR
-  screen keeps 16 bits throughout.
-- **Cuts:** after a cut nothing is made until two new real frames. Another view drawing, a pause and
-  big camera jumps (turning more than 20 degrees, moving 8 metres or zooming by a quarter in one frame) are found by themselves;
-  call `v.cut()` when the camera switches somewhere new in a smaller step (it also restarts SGSR 2).
+- **Still pictures:** when nothing on screen changed for three frames in a row (the GPU compares a
+  sample of pixels; the camera, the hurt flash and the last touch are checked too), the 3D view shows
+  its last picture again instead of drawing, and draws one frame in six to look again
+  (`__hd.info.still`; `__hd.still = false` draws every frame).
+- **The HUD** is drawn on the card's own canvas over the 3D. Vignette, grain and the hurt flash go on in
+  the last pass, as the picture is shown.
+- **Cuts:** call `v.cut()` when the camera switches somewhere new (a teleport, another camera, a replay):
+  the next frame starts fresh instead of building on the last (SGSR 2's history, the effects spread over
+  frames, motion blur). Another view drawing, a new size and a long pause are found by themselves.
 
-`__hd.info.framegen` says which way it ran last frame ('blend', 'ahead' or false), `fgSteps` the
-refreshes per real frame, `fgMs` the CPU time to queue it and `still` whether the last refresh
-showed a still picture again. `node scripts/framegen-test.cjs [--mode ahead] [--steps 3] [--hard]`
-scores made frames against the truth on test scenes (moving things, things going round in circles,
-a camera turning round the scene and on the spot, glass, sparks, smoke, SGSR 2's jitter; `--kinds shapes`
-for blend shapes (morph targets, as fur and faces use them) on still things; `--kinds
-shadow,scroll,cut` for a moving shadow, a scrolling texture and a cut, `--kinds sweep,sweep-strafe,mirror,unmarked`
-for a long shadow sweeping past, reflections in a pool and a picture moving on a screen, with `--query '&flow=0'`,
-`&fill=0` or `&sharp=0` to compare without the optical flow, the gap pyramid or the sharp filter, and `&tint` with
-`--shots dir` to see where the optical flow moved pixels), and
-`node scripts/framegen-test.cjs --check` runs every suite against `scripts/framegen-test/baseline.json`
-(the PR check does this when frame generation's code changes; `--save` after a change meant to move
-the numbers). `npm run build:bundled && node scripts/framegen-games.cjs [id ...] [--shots dir]` plays
-the Next Gen and AR games with it on and checks every made frame sits between the real frames round it.
+(Until 2026-11-22 the kit also made frames between the drawn ones from these pictures, "GSFG", in
+`src/kit/framegen.js`. It was taken out: without a neural network a made frame took a phone's graphics
+chip about two thirds of a drawn frame's time, a web view can't fill in a frame that came late, and every
+test scene held 60 without it on the Fold 8. git has the code, with its optical flow and its check for
+cuts. `v.aimNow()` is still there for the games that call it, and does nothing.)
 
 ## Lots of particles
 
@@ -1446,8 +1318,7 @@ works on instanced meshes and on WebGL and WebGPU alike.
   picks its detail level by distance, and packs the ones that pass into a list drawn with one indirect
   draw per level. The CPU only sends the copies again when the game moves, hides or recolours one, so a
   forest of 6,000 trees costs about 2 ms of CPU a frame instead of 6. Games don't change anything.
-  `__hd.gpuCull` is `'auto'` (the default), `true` (every kind) or `false` (always the CPU). It is off while
-  frame generation runs, because frame generation needs each copy to keep its place in the list. While
+  `__hd.gpuCull` is `'auto'` (the default), `true` (every kind) or `false` (always the CPU). While
   occlusion culling (above) is at work, the same pass also asks the depth picture whether each copy in view
   is wholly behind something nearer, the way the CPU asks it, and the camera leaves those out; each level's
   list keeps them after the camera's part, so their shadows still fall past the end of a wall and a lamp's or
@@ -1458,24 +1329,22 @@ works on instanced meshes and on WebGL and WebGPU alike.
   trusted a little less round where they are). A copy fading between detail levels is never hidden while it fades.
   A kind with a list of materials stays on the CPU.
 - Subgroups (WebGPU, Chrome and Android from 144): where the graphics chip has them, the kit's own compute
-  passes that pack lists or add up counts (GPU culling, frame generation's counts) let a group of threads
+  passes that pack lists or add up counts (GPU culling) let a group of threads
   take their places or add their numbers with one add between them instead of one each. The pictures and
   counts are the same with them and without. `__hd.subgroups = false` builds them the plain way;
   `__hd.info.subgroups` says which it is and the chip's subgroup size, and the frame lab's Subgroups check
   times both. The fluid's sums stay plain: its drops are not in cell order, so a group's threads rarely add
   to the same cell (one add in five saved at best). Copies that move every
   frame should be plain meshes anyway; on the GPU path a moved copy gets no motion blur for that frame.
-  On the CPU path (smaller kinds, and every kind while frame generation runs) each copy keeps its place
+  On the CPU path (smaller kinds, and every kind with `__hd.gpuCull = false`) each copy keeps its place
   in the list while it stays in view, and only the copies that came in, left, changed level or were
   changed by the game are sent to the graphics chip again: a still camera sends nothing. (Every list
   used to go up whole each frame, and three.js's copy of it for motion with it: for a forest of 22,000
   that was 430 KB a frame, now about 5 KB while flying over it, and filling the lists took 2.1 ms a
   frame, now 1.5.) A copy that takes a new place in a list (it came into view, or changed detail level in
-  the middle of the picture) is put into last frame's list where it stands as well, so frame generation
-  and SGSR 2 see it move with the camera like everything round it. Before, its motion came from
-  whatever had held that place, and a made frame smeared it across the screen: in the frame generation
-  check's `copies` scene, where a zoom changes the level of every copy in the middle distance at once,
-  3.2% of the made picture was broken, now 0.13% (a plain strafe: 0.12%).
+  the middle of the picture) is put into last frame's list where it stands as well, so SGSR 2 and motion
+  blur see it move with the camera like everything round it. Before, its motion came from whatever had
+  held that place.
 - Detail levels fade into each other instead of popping (`src/kit/lod-fade.js`), as Godot's and Bevy's
   visibility ranges and Unity's LOD cross-fade do. While a person or an animal (`gs.models.human`,
   `creature`) changes level, and on WebGPU while a `gs.props` copy does, both levels are drawn for 0.4 s,
@@ -1584,7 +1453,7 @@ const leafLook = looks.leaves(leafMaterial, { wind: .6 });      // sway, sun glo
 a particle fluid (MLS-MPM) whose drops fall, pile up, slosh round solid things and settle level. With
 WebGPU it runs as compute passes on the graphics chip with tens of thousands of drops (40,000 on a top
 phone), drawn from the same buffers as lit round cards that read as one smooth body, with foam where
-the liquid is thin or fast; they cast and take shadows and carry motion for frame generation. On WebGL
+the liquid is thin or fast; they cast and take shadows and carry motion for SGSR 2. On WebGL
 the same steps run in JavaScript with 300 to 1,400 bigger drops drawn as beads, so a game plays the
 same on both and only looks finer on WebGPU.
 

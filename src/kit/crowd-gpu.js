@@ -1,7 +1,7 @@
 // gs.props.Crowd on WebGPU: crowd.js's 'crowd' look as nodes (hd3d-gpu.js gpuLooks.crowd).
 // A vertex takes its pose from two rows of the kind's texture of bone places (three texels a bone: the
 // rows of its 3 by 4 matrix), is turned, sized and put where its member stands, and does the same with
-// last frame's numbers for the motion three works out (frame generation, SGSR 2, motion blur).
+// last frame's numbers for the motion three works out (SGSR 2, motion blur).
 // The shadow maps draw it with the same nodes: three hands a material's positionNode to its shadow pass.
 import { Fn, If, attribute, textureLoad, ivec2, int, vec3, vec4, dot, cos, sin, normalize, positionLocal, positionPrevious, normalLocal, tangentLocal } from 'three/tsl';
 

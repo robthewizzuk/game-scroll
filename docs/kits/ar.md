@@ -22,32 +22,6 @@ From `src/gamescroll.d.ts` (`ArPart`), where every option and field is described
 
 16 games use it (`node scripts/examples.mjs gs.ar` lists them). The shortest:
 
-`src/games/ghost-torch.js` (Ghost Torch, AR · Spooky, 119 lines):
-
-```js
-const { Particles, pbr, THREE } = gs.hd;
-const { ARView, arNote } = gs.ar;
-// …
-  function setup() {
-    v = new ARView();
-// …
-      if (!v) setup();
-      v.off(); v.recenter();
-// …
-    update(dt) {
-      v.live(); if (v.calibrating) return;   // finding or lining up the floor: the round waits
-// …
-        place(gh);
-        const [sx, sy, z] = v.toScreen(gh.m.position.x, gh.m.position.y, gh.m.position.z);
-// …
-          drop(gh); ghosts.splice(ghosts.indexOf(gh), 1);
-          if (candles <= 0) { ended = true; v.off(); sounds.lose(); api.over(); }
-// …
-    draw(c) {
-      v.look();
-      v.draw(c, W, H);
-```
-
 `src/games/echo-drums.js` (Echo Drums, AR · Memory, 130 lines):
 
 ```js
@@ -68,6 +42,32 @@ const { ARView, arNote, FLOOR } = gs.ar;
 // …
     update(dt) {
       v.live(); if (v.calibrating) return;   // finding or lining up the floor: the round waits
+// …
+    draw(c) {
+      v.look();
+      v.draw(c, W, H);
+```
+
+`src/games/ghost-torch.js` (Ghost Torch, AR · Spooky, 138 lines):
+
+```js
+const { Particles, pbr, THREE } = gs.hd;
+const { ARView, arNote } = gs.ar;
+// …
+  function setup() {
+    v = new ARView();
+// …
+      if (!v) setup();
+      v.off(); v.recenter();
+// …
+    update(dt) {
+      v.live(); if (v.calibrating) return;   // finding or lining up the floor: the round waits
+// …
+        place(gh);
+        const [sx, sy, z] = v.toScreen(gh.m.position.x, gh.m.position.y, gh.m.position.z);
+// …
+          drop(gh); ghosts.splice(i, 1);
+          if (candles <= 0) { ended = true; v.off(); sounds.lose(); api.over(); }
 // …
     draw(c) {
       v.look();

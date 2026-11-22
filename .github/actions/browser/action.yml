@@ -4,7 +4,7 @@
 # so with the browser cached nothing more is installed; a first run (or WebKit) installs the system packages.
 # The version is pinned (it used to be the newest on npm): a new release missed the cache in every job at once
 # (each then downloaded the browser and installed system packages, and all but one failed to save it), and a
-# new browser can move the picture checks' numbers (framegen-test's baseline, upscale-compare). Move it on in a
+# new browser can move the picture checks' numbers (upscale-compare, look-compare). Move it on in a
 # pull request of its own.
 name: Node and a test browser
 description: setup-node with the npm cache, npm ci, and Playwright with cached browsers

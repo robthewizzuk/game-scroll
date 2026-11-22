@@ -52,22 +52,22 @@ Board games get this in one line: `await table.think(search, state, { time, skil
 
 5 games use it (`node scripts/examples.mjs gs.solve` lists them). The shortest:
 
-`src/games/tower-four.js` (Tower Four, Board · Strategy, 153 lines):
-
-```js
-const { haptic } = gs.device;
-const { Search } = gs.solve;
-// …
-const best = (c, who) => { let n = 0; for (const l of LINES) { let a = 0, b = 0; for (const i of l) { if (c[i] === who) a++; else if (c[i]) b++; } if 
-const brain = new Search({ moves, play: (s, m) => { const n = play(s, m); return { c: n.c, t: n.t, win: n.win }; }, turn: s => s.t, over: s => s.win >
-```
-
-`src/games/mancala.js` (Mancala, Board · Strategy, 170 lines):
+`src/games/tower-four.js` (Tower Four, Board · Strategy, 180 lines):
 
 ```js
 const { haptic } = gs.device;
 const { Search } = gs.solve;
 // …
 }
+const brain = new Search({ moves, play, turn: s => s.t, over: s => s.win >= 0, score: worth });
+```
+
+`src/games/mancala.js` (Mancala, Board · Strategy, 182 lines):
+
+```js
+const { haptic } = gs.device;
+const { Search } = gs.solve;
+// …
+const EMPTY_MOVES = [];
 const brain = new Search({
 ```

@@ -56,10 +56,9 @@ Optional definition fields: `tick: 60` (fixed tick), `music: 'chase'` (a soundtr
 `touch: 'fine'` (`move()` gets every reading of the finger, several a frame: drawing and tracing games), `lcd: true` (pixel styles: an old handheld screen's grid and ghosting), `maxW` / `maxH` (fluid size), `reward`, `shop`.
 Optional game methods: `snapshot()` / `restore(data)` (keep a round across hot reload), `fx(dt)` (effects behind the game-over screen), `resize(w, h)`
 (fluid games with `maxW`, `maxH`), `debug(c)`, `pause()`, `resume()`.
-Next Gen and AR: on a phone a 3D game aims for 60; where it can't hold 60 (and on low, warm or power-saving phones) the app
-draws 30 and frame generation (GSFG) makes the other 30, by itself; `frameGen: 'ahead'`
-(no added delay) or `frameGen: false` in the definition, `view.cut()` after a camera jump, and
-`view.aimNow(cam => ...)` for a game turning its own camera from touch (gs.camera rigs already do).
+Next Gen, AR and Board: on a phone a 3D game is locked at 60 frames a second; `fps: 30` in the definition locks a heavy
+one at 30 instead, and a game the phone can't hold at 60 is stepped down to 30 by itself and stays there (low phones
+always play 3D at 30). Call `view.cut()` after a camera jump.
 
 The app draws the start and game-over screens and the score. The game only draws play.
 On a Next Gen, AR or Board game, the card in the feed is only a picture (the game's last round on this phone, or a

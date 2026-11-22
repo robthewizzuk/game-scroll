@@ -66,7 +66,12 @@ const NOTHING = NOTHING_V;
 let state;   // (the renderer's state while a pass of ours draws)
 
 // gs.gas's light volume: each place that reads it has a node of its own, all pointed at the gas's volume each frame (sunGas)
-const NONE3 = new Data3DTexture(new Uint8Array([255, 0, 0, 255]), 1, 1, 1); NONE3.needsUpdate = true;
+// (read between its cells: a shader is written for the picture its node holds when it is first built, and for one
+// with nearest filters three writes a read of the one cell (textureLoad) that stays when the gas's own volume is put
+// in its place. The smoke's shadow then lay on the ground in blocks a light cell wide: 30 cm at a phone's cell count)
+const NONE3 = new Data3DTexture(new Uint8Array([255, 0, 0, 255]), 1, 1, 1); NONE3.minFilter = NONE3.magFilter = LinearFilter; NONE3.needsUpdate = true;
+/** (tests) The stand-in volume the smoke's shadow is read from while there is no gas. */
+export const gasNone = NONE3;
 const GAS_NODES = [];
 /**
  * How much sun gets through gs.gas's smoke to a point p (in the drawing's space, as the camera is: origin.js): where the
@@ -201,7 +206,7 @@ function smoothMaterial() {
 }
 
 /**
- * Draws this frame's mask from its depth picture (after the scene's pass: hd3d-gpu.js realFrame). o: { owner (the
+ * Draws this frame's mask from its depth picture (after the scene's pass: hd3d-gpu.js liveFrame). o: { owner (the
  * view), contact: { length, thickness, out } or null, far: whether the map of heights is in use, L (the way to the
  * sun), box (the sun's shadow matrix) or null, caps: binned capsules (sunCaps) or null }.
  */

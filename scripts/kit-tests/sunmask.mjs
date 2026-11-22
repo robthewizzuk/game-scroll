@@ -38,3 +38,12 @@ import assert from 'node:assert/strict';
   assert.ok(H.ready, 'then the window is whole again');
   console.log('finer sun shadows: people and animals as capsules, their shadows behind them and none beside or on themselves, a grid of the squares they fall across, the map of heights\' tiles ok');
 }
+
+// the smoke's shadow on the ground (sunmask-gpu.js gasSunAt): the volume that stands in while there is no gas is read
+// between its cells, as the gas's own light volume is. A shader is written for the picture its node holds when it is
+// first built, and for one with nearest filters three writes a read of one cell, which stays when the gas's volume
+// takes its place: the shadow then lies on the ground in blocks a light cell wide (the Fold's yard, 2026-11-22)
+{
+  const { gasNone } = await import('../../src/kit/sunmask-gpu.js'), { NearestFilter } = await import('three/webgpu');
+  assert.ok(gasNone.minFilter !== NearestFilter && gasNone.magFilter !== NearestFilter, 'the stand-in for a gas\'s light volume is read between its cells, so the smoke\'s shadow is too');
+}

@@ -17,8 +17,8 @@
 //
 // From the fit:
 //   heat.ahead   at the load full quality makes, the phone would reach the warm line (WARM) within LOOK seconds:
-//                the 3D kit takes its hot steps now (one resolution step, one tier lower from the next round), frame
-//                generation's power saving starts (power.saving: 'the phone is heating up'), and big bright areas are
+//                the 3D kit takes its hot steps now (one resolution step, one tier lower from the next round), power
+//                saving starts (power.saving: 'the phone is heating up'), and big bright areas are
 //                dimmed a little on OLED screens (oled()). It lets go once full quality wouldn't reach it for a while.
 //   heat.cap(rel)   the highest quality tier the phone can hold for as long as it is played (where it would settle
 //                below LINE), so a game doesn't climb to a tier it would only have to give up again, hot.

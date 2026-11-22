@@ -28,9 +28,8 @@
 // Subgroups (subgroups.js; HD.subgroups): where the chip has them, a subgroup's threads take their places in
 // a list with one add between them instead of one each.
 //
-// The packed lists change order every frame, so three's motion for each copy (frame generation, SGSR 2,
-// motion blur) is taken from the same list ("last frame" = this frame): right for still things, which is
-// what gs.props are; hd3d.js keeps the CPU lists (stable slots) while frame generation runs.
+// The packed lists change order every frame, so three's motion for each copy (SGSR 2, motion blur) is taken
+// from the same list ("last frame" = this frame): right for still things, which is what gs.props are.
 // Each pass binds at most seven storage buffers (WebGPU lets a pass have eight; three asks for no more); the
 // pyramid is a texture.
 // Not for: multi-material meshes (an indirect draw is one draw).

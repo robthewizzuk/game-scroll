@@ -38,7 +38,7 @@ From [Car radio](../maker-kit.md#car-radio):
 
 1 game uses it (`node scripts/examples.mjs gs.phoneai` lists them). The shortest:
 
-`src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 200 lines):
+`src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 223 lines):
 
 ```js
 const { icon } = gs.icons;

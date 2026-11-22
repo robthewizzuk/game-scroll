@@ -39,7 +39,7 @@ try {
   const grab = () => x.getImageData(0, 0, W, H).data.slice();
   // how far apart two pictures are: mean difference (0..255), share of pixels off by more than 24, the most any is off
   const apart = (a, b) => { let sum = 0, big = 0, most = 0; const n = a.length / 4; for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])); sum += d; if (d > 24) big++; if (d > most) most = d; } return { mean: +(sum / n).toFixed(2), big: +(big / n * 100).toFixed(2), most }; };
-  // the still-frame check's own measure (framegen.js StillCheck): a sixteenth of the pixels, brightness changed by more than 2/255
+  // the still-frame check's own measure (hd3d-gpu-motion.js StillCheck): a sixteenth of the pixels, brightness changed by more than 2/255
   const changed = (a, b) => { let n = 0, m = 0; for (let y = 2; y < H; y += 4) for (let xx = 2; xx < W; xx += 4) { const i = (y * W + xx) * 4, la = .2126 * a[i] + .7152 * a[i + 1] + .0722 * a[i + 2], lb = .2126 * b[i] + .7152 * b[i + 1] + .0722 * b[i + 2]; m++; if (Math.abs(la - lb) > 2) n++; } return +(n / m * 100).toFixed(2); };
   const pic = px => { const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d'), im = g.createImageData(W, H); im.data.set(px); g.putImageData(im, 0, 0); return cv.toDataURL(); };
   const diffPic = (a, b) => { const d = new Uint8ClampedArray(a.length); for (let i = 0; i < a.length; i += 4) { const e = Math.min(255, 6 * Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]))); d[i] = e; d[i + 1] = e >> 1; d[i + 3] = 255; } return pic(d); };

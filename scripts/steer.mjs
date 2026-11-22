@@ -67,9 +67,9 @@ steerWith([{ id: 'a', when: { chip: 'Adreno' }, do: { webgpu: false, tier: 2 } }
 sure(into.webgpu === false && into.tier === 2 && into.rules.join() === 'a,b,d' && into.games.get('long-shadow')?.tier === 1 && into.games.get('long-shadow')?.hide === true && into.fps === undefined, 'what the knobs end up as (the lowest tier wins, a game\'s own apart)');
 // and as the kits read them (src/kit/steering.js): the device's knobs, with a game's own on top
 const { STEER, steerFor, capKlass, resetSteer } = await import('../src/kit/steering.js');
-steerWith([{ id: 'a', when: { chip: 'Adreno' }, do: { tier: 2, klass: 'mid', fps: 90 } }, { id: 'b', when: { chip: 'Adreno', game: 'long-shadow' }, do: { tier: 1, klass: 'low', frameGen: false } }], fold, STEER);
+steerWith([{ id: 'a', when: { chip: 'Adreno' }, do: { tier: 2, klass: 'mid', fps: 90 } }, { id: 'b', when: { chip: 'Adreno', game: 'long-shadow' }, do: { tier: 1, klass: 'low', traced: false } }], fold, STEER);
 const ls = steerFor('long-shadow'), other = steerFor('mini-golf');
-sure(ls.tier === 1 && ls.klass === 'low' && ls.fps === 90 && ls.frameGen === false && other.tier === 2 && other.frameGen === true && other.webgpu === true && capKlass('top') === 'mid' && capKlass('low') === 'low', 'what a kit reads for one game and for the others');
+sure(ls.tier === 1 && ls.klass === 'low' && ls.fps === 90 && ls.traced === false && other.tier === 2 && other.traced === true && other.webgpu === true && capKlass('top') === 'mid' && capKlass('low') === 'low', 'what a kit reads for one game and for the others');
 resetSteer();
 sure(steerFor('long-shadow').tier === null && capKlass('top') === 'top' && STEER.rules.length === 0, 'no rules: every knob as the kits would choose');
 

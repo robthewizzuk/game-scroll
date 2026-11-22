@@ -389,7 +389,7 @@ if (!setup.gsSkin) {
   NodeMaterial.prototype.setupPosition.gsSkin = true;
 }
 
-// Motion (frame generation, SGSR 2, motion blur) of a thing that moved as a whole. three keeps where each thing was
+// Motion (SGSR 2, motion blur) of a thing that moved as a whole. three keeps where each thing was
 // a frame ago by the draw, not by the frame: a mesh of several materials (a person: skin, eyes, teeth, clothes) is
 // several draws, and every draw after the first took "a frame ago" to be where it is now. three's own skinning
 // leans on that by chance: it poses the frame before's points with the bones of then but against where the mesh is

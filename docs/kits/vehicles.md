@@ -139,7 +139,7 @@ update(dt) {
 
 2 games use it (`node scripts/examples.mjs gs.vehicles` lists them). The shortest:
 
-`src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 200 lines):
+`src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 223 lines):
 
 ```js
 const { Sky } = gs.sky;
@@ -148,17 +148,17 @@ const { Car } = gs.vehicles;
       const st = city.spot('street', { near: city.start, max: 60, rnd: R }) || city.road(0, 0);
       car = new Car({ x: st.x, y: st.z, angle: Math.PI / 2 - st.heading, top: 21, accel: 13, brakes: 32, turn: 2.3, roll: .35, grip: 7, reverse: .35 }
 // …
-      const braking = pad.buttons.BRAKE.isDown;
-      car.update(dt, { throttle: pad.left.active || k.x || k.y ? Math.max(-1, Math.min(1, -sy * 1.4 + (pad.left.active ? .35 : 0))) : 0, steer: sx, br
+      _ctrl.steer = sx; _ctrl.brake = braking || keys.held(' ');
+      car.update(dt, _ctrl);
 // …
-      const p = { x: car.x, z: car.y }, wall = city.collide(p, 1.15, .5);
-      if (wall) { const nx = p.x - car.x, nz = p.z - car.y, l = Math.hypot(nx, nz) || 1; car.x = p.x; car.y = p.z; if (Math.abs(car.speed) > 6) { soun
+      _p.x = car.x; _p.z = car.y; const wall = city.collide(_p, 1.15, .5);
+      if (wall) { const nx = _p.x - car.x, nz = _p.z - car.y, l = Math.hypot(nx, nz) || 1; car.x = _p.x; car.y = _p.z; if (Math.abs(car.speed) > 6) { 
 // …
-      const other = hitT <= 0 && city.cars.hit(p, 1.1);
+      const other = hitT <= 0 && city.cars.hit(_p, 1.1);
       if (other) { hitT = 1; city.cars.bump(other); car.bump(); time -= 3; say('Crash! -3s', '#ff7060'); sounds.boom(); haptic('heavy'); fx.shake(6); 
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4739 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
 
 ```js
 const { Metro, Gps, Wanted, Interiors, City } = gs.city;

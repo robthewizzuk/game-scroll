@@ -62,22 +62,11 @@ const fwd = rig.forward(), right = rig.right();     // "stick up = away from the
 Settings (also `rig.set({...})`): `distance`, `height`, `side`, `look`, `lag`, `lead`, `fov`, `walls`,
 `pitchMin`, `pitchMax`, `rail` (a `THREE.Curve`), `at` (for `fixed`). Characters face +z.
 
-From [Speed budget](../maker-kit.md#speed-budget):
-
-**Next Gen and AR on fast screens.** With WebGPU on, a 3D game the phone can't draw at the screen's
-rate (90, 120 or 144 Hz) gets made frames between its real ones (frame generation), so it still moves
-at the screen's rate; the same happens while the phone is warm or low on battery. Nothing to do in the
-game. `frameGen: 'ahead'` in the definition guesses ahead instead of blending (no added delay, for
-reflex and rhythm games), `frameGen: false` turns it off, and `v.cut()` after a camera jump starts it
-(and the upscaler) fresh. A game that turns its own camera from touch can add
-`v.aimNow(cam => { cam.rotation.y = lookAngle; })` so made frames turn with the finger at the screen's
-rate (`gs.camera` rigs do this already). Details: [docs/nextgen-3d.md](nextgen-3d.md#frame-generation).
-
 ## In real games
 
 1 game uses it (`node scripts/examples.mjs gs.camera` lists them). The shortest:
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4739 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
 
 ```js
 const { Cover3D, TakeCover } = gs.tactics;

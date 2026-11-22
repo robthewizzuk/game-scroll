@@ -63,10 +63,7 @@ export class CameraRig {
     this.step = 0; this.roll = 0; this.landed = 0; this.grounded = true; this.lastVy = 0; this.dip = new Spring({ freq: 2.6, damp: .6 });
     this.links = linksFor(view?.isCamera ? null : view, o.link); this.links?.join('rig', this);   // (links.js)
     this.mode = mode; this.cfg = { ...MODES[mode], ...o };
-    this.targetYaw = 0; this.lastTarget = new Vector3(); this.vel = new Vector3(); this.yawSeen = 0; this.pitchSeen = 0;
-    // frame generation's fresh aim: a Next Gen view turns its made frames by the look the finger has
-    // already changed (unless the game set its own with view.aimNow)
-    if (view?.aimNow && !view.aimFn) view.aimNow(cam => this.fresh(cam));
+    this.targetYaw = 0; this.lastTarget = new Vector3(); this.vel = new Vector3();
   }
   get cam() { return this.view?.isCamera ? this.view : this.view.cam; }
   set(o) { Object.assign(this.opts, o); Object.assign(this.cfg, o); return this; }
@@ -154,16 +151,6 @@ export class CameraRig {
     const hit = _ray.intersectObjects(walls, true)[0];
     if (hit) pos.copy(aim).addScaledVector(_d, Math.max(.1, hit.distance - margin));
   }
-  // Fresh aim (frame generation, hd3d.js aimNow): the camera turned by however much rig.yaw and
-  // rig.pitch changed since update() (a game that turns them as the finger moves gets made frames that
-  // follow the finger at the screen's rate). A turn only: in chase and orbit the camera's swing round the
-  // target is left to the next real frame.
-  fresh(cam) {
-    if (!this.started) return;
-    const dy = this.yaw - this.yawSeen, dp = MathUtils.clamp(this.pitch, this.opts.pitchMin, this.opts.pitchMax) - this.pitchSeen;
-    if (dy) cam.rotateOnWorldAxis(_up, dy);
-    if (dp) cam.rotateX(dp);
-  }
   update(dt, target) {
     this.t += dt;
     const cam = this.cam, tp = target.position || target;
@@ -219,7 +206,6 @@ export class CameraRig {
     if (this.recY || sx) cam.rotateOnWorldAxis(_up, -this.recY + sx);
     if (this.recP || sy) cam.rotateX(this.recP + sy);
     if (this.roll || sr) cam.rotateZ(this.roll + sr);
-    this.yawSeen = this.yaw; this.pitchSeen = this.pitch;
     if (cam.isPerspectiveCamera) {
       const base = this.cfg.fov ?? this.opts.fov ?? (this.baseFov ??= cam.fov);
       let f = base + (this.opts.fovSprint ?? 0) * this.runK * m;

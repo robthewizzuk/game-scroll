@@ -115,6 +115,16 @@ import assert from 'node:assert/strict';
     assert.deepEqual(stepsRun([fold, fold, fold], { cw: 1247, ch: 1971, tier: 1, lvl: 3, out: 2, game: { id: 'kt-want' } }), ['', 'tier 0', ''], 'every size step taken: the tier below is wanted');
     const s = sp.settledFor('kt-want'); assert.ok(s && s.tier === 0 && s.lvl === 1 && s.out === 0, 'and saved at once, with the sizes the tier starts from: ' + JSON.stringify(s));
     stepsRun([fold, fold], { cw: 1247, ch: 1971, tier: 1, lvl: 0, out: 0, game: { id: 'kt-want2' } });
-    assert.equal(sp.settledFor('kt-want2')?.tier, 1, 'a size step on the way saves the tier being drawn, not one below'); }
+    assert.equal(sp.settledFor('kt-want2')?.tier, 1, 'a size step on the way saves the tier being drawn, not one below');
+    // with that tier waiting for the round's end and the frames still late, nothing else can give: the rest of the round at a
+    // steady 30 (speed.js holdRound), let go when the run ends and never saved
+    const k0 = sp.speed.klass; sp.speed.klass = 'top';
+    try {
+      const held = { id: 'kt-held', era: 'nextgen' };
+      assert.deepEqual(stepsRun([fold, fold, fold, fold, fold, fold], { cw: 1247, ch: 1971, tier: 1, lvl: 3, out: 2, game: held }), ['', 'tier 0', '', 'round at 30', '', ''], 'a 3D game on a phone: the round goes on at 30, once');
+      assert.equal(sp.fpsFor(held), 60, 'and 60 is tried again after'); assert.equal(sp.settledFor('kt-held')?.fps, undefined, 'no frame rate saved');
+      assert.deepEqual(stepsRun([fold, fold, fold, fold], { cw: 1247, ch: 1971, tier: 0, lvl: 3, out: 2, game: { id: 'kt-low30', era: 'nextgen' } }).length, 4);
+      assert.equal(sp.settledFor('kt-low30')?.fps, 30, 'on the lowest tier with every size step taken, 30 is the step left, and that one is kept');
+    } finally { sp.speed.klass = k0; } }
   console.log('gs.hd frame sizes: the final picture follows the 3D, the 3D keeps a floor ok');
 }

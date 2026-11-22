@@ -76,14 +76,14 @@ const { CoverMap, Squad } = gs.tactics;
       squad.call(s, 'moving');
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4739 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
 
 ```js
 const { Reputation } = gs.rpg;
 const { Cover3D, TakeCover } = gs.tactics;
 // …
-    inside = new Interiors(metro, { world, link: false, reach: 3.0, people: 1, auto: true, seed: 77 });
-    cover = new Cover3D({ world, ms: 0.25, space: 2.0, floors: 1, cell: 4 });
+    // a whole 4 m square's rays)
+    cover = new Cover3D({ world, ms: 0.25, space: 2.0, floors: 1, cell: 2 });
     hide = new TakeCover(cover);
 // …
     hipShoulder = false;

@@ -18,7 +18,7 @@ import { RHO, K, VMAX, LO, IN, SKIN, REACH, RAD, SOLIDS, SINKS, PUSHES, bulk, FL
 const MULT = 4194304, FAR = 480;   // fixed point: 22 bits after the point, sums up to +-512
 const SPAWN = 2048;                // new drops sent up in one go
 
-// where a drop is drawn now, and (when the frame keeps motion: frame generation, SGSR 2, motion blur) where it was
+// where a drop is drawn now, and (when the frame keeps motion: SGSR 2, motion blur) where it was
 class DropPlace extends Node {
   constructor(now, before) { super('vec3'); this.now = now; this.before = before; }
   setup(builder) { if (builder.needsPreviousData?.()) positionPrevious.assign(this.before); return this.now; }

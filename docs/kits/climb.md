@@ -46,7 +46,7 @@ From [Cliffs, caves and overhangs](../maker-kit.md#cliffs-caves-and-overhangs):
 
 1 game uses it (`node scripts/examples.mjs gs.climb` lists them). The shortest:
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4739 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
 
 ```js
 const { Boat, Hover } = gs.craft;

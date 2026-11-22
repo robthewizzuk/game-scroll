@@ -1,5 +1,4 @@
-// Battery and heat, for frame generation's power saving (src/kit/speed.js fgSaving), the heat model
-// (src/kit/heat.js) and the frame lab: how warm the phone is (Android's thermal status and headroom, iPhone's
+// Battery and heat, for the heat model (src/kit/heat.js), the 3D kit's hot steps and the frame lab: how warm the phone is (Android's thermal status and headroom, iPhone's
 // thermal state: plugins/power-state), whether its own power saving mode is on, and the battery (Capacitor
 // Device; on Android also the battery's current and voltage, so the power it draws). Asked every 15 s while the
 // app is in front, every 3 s while a round is played (the heat model wants the headroom often: pace()), and every
