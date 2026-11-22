@@ -34,6 +34,11 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   Not for a per-material uniform, and skip texture nodes (`setGroup` moves their binding).
 - Never point a built material's texture node at a different texture object: unchanged things keep the old binding.
   Keep one texture and resize it in place.
+- A texture node's shader is written for the texture it holds when it is first built. For a stand-in with nearest
+  filters (a new `DataTexture` or `Data3DTexture` has them) three writes a read of one texel (`textureLoad`) in place
+  of a filtered sample, and that stays when a linear texture is put in its place. Give a stand-in the filters of what
+  it stands in for (`NONE3` in `sunmask-gpu.js`: until it had them, a gas's shadow lay on the ground in blocks a light
+  cell wide).
 - A kit render target resized with no light change leaves still things bound to the destroyed texture ("Destroyed
   texture used in a submit", and the frame is dropped). three refreshes them only when a light's `shadow.mapSize`
   changes: see `AtlasMark` in `lamps-gpu.js` for the way round it.
