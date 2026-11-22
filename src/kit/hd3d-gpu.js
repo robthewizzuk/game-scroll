@@ -2852,9 +2852,10 @@ export class GpuChain {
     // last touches, so the refreshes in between can show made frames (framegen.js), a still scene can be
     // shown again without drawing it, and frame generation can come and go without rebuilding the chain.
     // fg: the generator; sched: where the refreshes since the newest real frame stand; fgWin: how often a
-    // refresh between real frames didn't come, and how many made frames were dropped as late; realDone: when the
-    // chip finishes the newest real frame (sent()); cost: the chip's time for a real and a made frame (hd3d.js); still: the still-picture check
-    this.fg = null; this.sched = null; this.fgMode = null; this.fgWin = { real: 0, missed: 0, made: 0, dropped: 0 }; this.realDone = null; this.cost = null; this.still = null; this.lastShown = null;
+    // refresh between real frames didn't come, and how many made frames were dropped with the chip behind; marks:
+    // what was handed to the chip lately and whether it has finished it (mark()); led: what leadAhead() put on this
+    // refresh before the real frame was drawn; still: the still-picture check
+    this.fg = null; this.sched = null; this.fgMode = null; this.fgWin = { real: 0, missed: 0, made: 0, dropped: 0 }; this.marks = []; this.midMark = null; this.onDone = null; this.led = null; this.ledAsked = false; this.still = null; this.lastShown = null;
     this.warp = uniform(new Matrix3()); this.aim = null; this.aimBase = newPose(); this.aimAt = -1e9;
     // gs.fx3d's screen effects (hd3d-gpu-fx.js): the slots they take in the chain, and reflections (v.reflect())
     this.fxSlots = []; this.fxR = []; this.fxN = []; this.fxK = 1; this.xKey = ''; this.reflOn = false; this.tracer = null;
@@ -3322,18 +3323,39 @@ export class GpuChain {
   // frame on the refreshes between, so no refresh holds more than one frame's work, a refresh later. A
   // refresh's picture reaches the screen only once all the work sent in it is done (one queue on the
   // chip), so what counts is the work in each refresh, not in each pair.
-  // 'early' (30 → 60) is 'first' with the real frame's refresh shown before the real frame is drawn (the last real
-  // frame needs nothing from it), and the real frame's work sent once that refresh's picture is handed over
-  // (submit.js deferSends): it has that refresh and the next on the chip, where 'first' gives it one.
+  // 'early' (30 → 60 as it was) is 'first' with the real frame's refresh shown before the real frame is drawn (the last
+  // real frame needs nothing from it), and the real frame's work sent once that refresh's picture is handed over
+  // (submit.js deferSends): it has that refresh and the next on the chip, where 'first' gives it one. But the frame
+  // made between waits behind its own real frame on the chip, so the two share the time left after the real frame's
+  // code, and a phone clocks its chip down until the work fills the time it is given (the Fold 8's Adreno 840,
+  // 2026-11-22: the same real frame 6.6 ms drawn 120 times a second, 12.6 ms at 60, 20.8 ms at 30): the made frame
+  // then comes late however light the scene.
+  // 'lead' (30 → 60 now) turns the order round. The frame between the last two real frames is made and shown FIRST,
+  // on the newest real frame's refresh and before that frame is drawn; the refresh between then shows the last real
+  // frame as it is. Nothing is ahead of the made frame on the chip (its pair was finished a refresh ago, and it goes
+  // before any of the new frame's work, its shadow maps, skinning and sky too: leadAhead, called at the top of the
+  // view's draw) and it has a refresh to itself; the real frame, all of it sent once the made frame's picture is
+  // handed over, has what is left of that refresh and the next. Each has its own time whatever the chip's clock, at
+  // the price of one 60 Hz refresh more between a moment and its picture. On a faster screen (120 Hz, speed.js
+  // frameGenSlack) the pictures change on the same two beats, with a spare refresh after each.
   realFrame(o, f) {
     const r = this.r, sp = this.sp, fgo = o.mrt ? o.fg : null, cam = this.cam;
+    this.onDone = o.done || null;
+    // lead: the frame between the last two real frames went first ('made'), or nothing new with the chip behind
+    // ('held'): at the top of the view's draw (leadAhead), or here for a caller that didn't ask
+    const led = this.ledAsked ? this.led : this.leadAhead(fgo);
+    this.ledAsked = false; this.led = null;
     if (!fgo && this.fg?.frames) { this.fg.reset(); this.sched = null; }
-    // the last pair's newest frame becomes the next pair's last (when no refresh between did it)
+    // (early: blend with its last two real frames on the chip, so its refresh can be shown before this frame is drawn)
+    const early = !led && !!fgo && fgo.pace === 'early' && fgo.mode !== 'ahead' && !fgo.reset && this.fgMode === 'blend' && !!this.sched && !!this.fg?.ready && !!this.lastColor;
+    // the last pair's newest frame becomes the next pair's last (when no refresh between did it, nor lead after its made frame)
     if (fgo && this.owe && !fgo.reset) this.fg.keep();
     this.owe = false;
-    // early: the last real frame on this refresh now (as 'first' shows it), then the real frame's work after the refresh
-    const early = !!fgo && fgo.pace === 'early' && fgo.mode !== 'ahead' && !fgo.reset && this.fgMode === 'blend' && !!this.sched && !!this.fg?.ready && !!this.lastColor;
-    if (early) { this.showFrame(this.lastColor, 1); this.early = deferSends(); } else this.early = false;
+    // early: the last real frame on this refresh now (as 'first' shows it), and what is sent from here on goes after
+    // this refresh's picture is handed over (lead: from leadAhead on)
+    if (early) { this.showFrame(this.lastColor, 1); this.early = deferSends(); this.midMark = this.mark('real'); }
+    else if (!led) this.early = false;
+    this.topSent = !!led || early;
     // particles' own motion is measured from the camera as the last real frame drew it
     fgPrevVP.value.copy(this.vpLast ||= cam.projectionMatrix.clone().multiply(cam.matrixWorldInverse));
     // the frame's picture, and the last frame's: two pictures taking turns (SGSR 2's own two, or ours), so
@@ -3355,11 +3377,11 @@ export class GpuChain {
     this.vpLast.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     this.lastColor = color;
     if (o.still) (this.still ||= new StillCheck(r)).check(color, o.fw, o.fh);
-    if (!fgo) { this.fgMode = null; this.showFrame(color, null); return 'real'; }
+    if (!fgo) { this.fgMode = null; this.showFrame(color, null); return (this.topKind = 'real'); }
     const fg = this.fg ||= new FrameGen(r);
     const mode = fgo.mode === 'ahead' ? 'ahead' : 'blend';
     if (fgo.reset || mode !== this.fgMode) { fg.reset(); this.sched = null; }
-    this.fgMode = mode; fg.parts = !!fgo.parts; fg.U.quick.value = fgo.quick === false ? 0 : 1; this.cost = fgo.cost || null; this.drop = fgo.drop !== false;
+    this.fgMode = mode; fg.parts = !!fgo.parts; fg.U.quick.value = fgo.quick === false ? 0 : 1; this.drop = fgo.drop !== false;
     const vel = sp.getTexture('velocity');
     this.U.gk.value = vel.image.width / o.fw;
     // (the picture is tone mapped and in sRGB by now: in 0..1 unless the screen is HDR, where it goes past white)
@@ -3370,21 +3392,50 @@ export class GpuChain {
     const S = this.sched, steps = Math.max(1, fgo.steps || 2), ms = 1000 / (fgo.hz || 120);
     let gap = S ? Math.round((o.now - S.at) / ms) : 0;
     if (!(gap >= 1 && gap <= 6)) gap = Math.max(1, Math.round(steps));
-    if (S) { this.fgWin.real++; if (S.k < gap - 1) this.fgWin.missed++; }   // refreshes in that gap showed nothing new
-    const n = Math.max(1, Math.ceil(steps - .01)), first = mode === 'blend' && (fgo.pace === 'first' || fgo.pace === 'early');
-    this.sched = { at: o.now, ms, gap, k: 0, first, D: mode === 'ahead' ? 0 : first ? n : Math.max(1, n - 1), one: !!fgo.one && first && n > 2, madeOne: false };
+    // a refresh between that was needed showed nothing new (it didn't come): lead's, the one for the last real frame;
+    // with one frame made between (30 → 60 on a faster screen), the one it was due on; else the last of the gap
+    if (S) { this.fgWin.real++; if (S.lead ? !S.shown : S.one ? !S.tried : S.k < gap - 1) this.fgWin.missed++; }
+    const n = Math.max(1, Math.ceil(steps - .01)), ahead = mode === 'ahead', first = !ahead && (fgo.pace === 'first' || fgo.pace === 'early'), leads = !ahead && fgo.pace === 'lead';
+    // (lead: half, the refresh the last real frame is shown from, and shown, that it has been; tried: one's made frame was due on a refresh that came)
+    this.sched = { at: o.now, ms, gap, k: 0, first, lead: leads, half: Math.max(1, Math.round(n / 2)), shown: false, D: ahead ? 0 : first || leads ? n : Math.max(1, n - 1), one: !!fgo.one && first && n > 2, madeOne: false, tried: false };
     this.owe = true;
     // fresh aim: where the input pointed the camera for this frame (a later change is the finger's own)
     const base = this.aim && fg.ready ? this.aim() : null; if (base) copyPose(base, this.aimBase);
-    // (early: this refresh already shows the last real frame)
-    return early ? 'real' : this.showAt(0);
+    // (lead: this refresh already shows the frame between, or keeps what it showed; early: the last real frame)
+    return (this.topKind = led || (early ? 'real' : this.showAt(0)));
   }
+  /**
+   * 30 → 60's 'lead' pace, before anything of a real frame is made (hd3d.js drawGPU's top): makes and shows the frame
+   * between the last two real frames, and puts whatever is sent from here on off until this refresh's picture is
+   * handed over (submit.js deferSends). Asked later, at the scene's pass, the made frame stood on the chip behind the
+   * new frame's shadow maps, skinning and sky, and waited for the code that makes them.
+   * fgo: this frame's frame generation options (realFrame's o.fg), or null. Returns 'made'; 'held' (the chip is
+   * behind: the screen keeps what it shows); or null, not the next frame of a lead pair.
+   */
+  leadAhead(fgo) {
+    this.ledAsked = true; this.led = null;
+    if (!fgo || fgo.pace !== 'lead' || fgo.mode === 'ahead' || fgo.reset || this.fgMode !== 'blend' || !this.sched || !this.fg?.ready || !this.lastColor || !this.owe) return null;
+    const led = this.leadFrame(fgo);
+    this.fg.keep(); this.owe = false;
+    this.early = deferSends();
+    if (led === 'made') this.midMark = this.mark('made');
+    return (this.led = led);
+  }
+  // lead's made frame, halfway between the last two real frames, before the next one is drawn. With the chip behind
+  // (behind()) it is not made: the screen keeps what it shows, and the refresh between shows the last real frame.
+  leadFrame(fgo) {
+    if (fgo.drop !== false && this.behind()) { this.dropOne(); return 'held'; }
+    this.fg.make(.5, false); this.showMade(.5); this.fgWin.made++;
+    return 'made';
+  }
+  dropOne() { this.fgWin.dropped++; this.drops = (this.drops || 0) + 1; this.r.gsDropped = (this.r.gsDropped || 0) + 1; }
   // the moment due k refreshes after the newest real frame: the newest, the last, or a made one
   showAt(k) {
     const S = this.sched, fg = this.fg, t = 1 + (k - S.D) / S.gap;
     if (!fg.ready || Math.abs(t - 1) < .02) { this.showFrame(this.lastColor, 1); return 'real'; }
-    // (first: the real frame's own refresh only ever shows the last real frame, even after a late one)
-    if (t < .02 || (S.first && k === 0)) { this.showFrame(fg.prev, 0); return 'real'; }
+    // (first: the real frame's own refresh only ever shows the last real frame, even after a late one; lead's too,
+    // where its made frame could not go first: the pair's second frame, a round's start)
+    if (t < .02 || ((S.first || S.lead) && k === 0)) { this.showFrame(fg.prev, 0); return 'real'; }
     if (t > 2.6) return false;   // too far past the newest to guess: the screen keeps what it has
     // (the made frame's gaps are filled as it is drawn to the screen: FrameGen.shown, no pass or picture of their own)
     fg.make(t, false); this.showMade(t); return 'made';
@@ -3398,13 +3449,22 @@ export class GpuChain {
   between(last = true, now = null) {
     const S = this.sched; if (!S || !this.fg) return false;
     S.k = refreshesSince(S, now);
+    // lead: the frame between was made on the real frame's own refresh; the refreshes between show the last real
+    // frame as it is, once, from the middle one (or the first after it to come). The newest is kept by the next
+    // real frame's refresh, after its made frame.
+    if (S.lead) {
+      if (S.shown || S.k < S.half || !this.fg.ready) return false;
+      this.showFrame(this.fg.prev, 0); S.shown = true;
+      return 'real';
+    }
     // one (30 → 60 on a faster screen): the one frame made between is shown from the middle refresh (or the first
     // after it to come); the screen keeps the last real frame before it and the made frame after it, so 60
     // different pictures a second, with a spare refresh for a real frame whose code ran over
     const hold = S.one && S.k < S.D && (S.k < S.D / 2 || S.madeOne);
-    // a made frame that can't be ready for the refresh after this one (the chip still on the real frame) is
-    // dropped: the screen keeps what it shows, and the next real frame isn't held up behind it
-    if (!hold && this.drop && this.dueMade(S) && this.late(now)) { this.fgWin.dropped++; this.drops = (this.drops || 0) + 1; return false; }
+    if (!hold && S.one) S.tried = true;
+    // a made frame due while the chip is behind is dropped: the screen keeps what it shows, and the next real
+    // frame isn't held up behind it
+    if (!hold && this.drop && this.dueMade(S) && this.behind()) { this.dropOne(); return false; }
     const shown = hold ? false : this.showAt(S.k);
     if (shown === 'made') { this.fgWin.made++; S.madeOne = true; }
     if (last && this.owe) { this.fg.keep(); this.owe = false; }
@@ -3413,27 +3473,44 @@ export class GpuChain {
   // the moment due at refresh S.k is one to make (not the newest or the last real frame, nor too far past to guess)
   dueMade(S) { const t = 1 + (S.k - S.D) / S.gap; return this.fg.ready && Math.abs(t - 1) >= .02 && t >= .02 && t <= 2.6 && !(S.first && S.k === 0); }
   /**
-   * Whether a frame made now would miss the next refresh: the chip hasn't finished the newest real frame (sent()),
-   * and by the chip's times (this.cost, ms: { real, made }) it won't be free in time to make one too. Without the
-   * chip's times (a phone that doesn't tell them) nothing is dropped: hd3d.js's miss check decides.
+   * The chip is behind: work it was handed more than a 60 Hz refresh ago is still unfinished, by its own word
+   * (mark()). The one thing a made frame is dropped for: what the chip has done, never what its times predict.
+   * (A made frame used to be dropped when the chip's times said it would come late. A phone clocks its chip down
+   * to fill the time it is given, so with nothing made the times stretch, every made frame looks late, and dropping
+   * them keeps the chip idle and its clock down: the Fold 8, 2026-11-22, dropped 1770 of 1800 in the forest, where
+   * the same frames with none dropped ran at 111 pictures a second.) A chip that doesn't say (no
+   * onSubmittedWorkDone) drops nothing: hd3d.js's check of the refreshes between decides.
    */
-  late(now) {
-    const d = this.realDone, c = this.cost;
-    if (!d || d.done || now == null || !(c?.real > 0) || !(c.made > 0)) return false;
-    const free = Math.max(now, d.sent, d.start + c.real);
-    return free + c.made > now + d.rf * .9;
+  behind(now = performance.now()) {
+    for (const m of this.marks) if (!m.done && now - m.at > BEHIND_MS && now - m.at < 1000) return true;
+    return false;
   }
-  /** After a real frame's work is all sent (drawGPU's end): start is when its drawing began, rf the screen's refresh in ms. */
-  sent(start, rf) {
-    const dev = this.r.backend?.device; if (!dev?.queue?.onSubmittedWorkDone || !this.sched) { this.realDone = null; return; }
-    const d = this.realDone = { start, sent: performance.now(), rf, done: false };
-    dev.queue.onSubmittedWorkDone().then(() => { d.done = true; }, () => { d.done = true; });
+  /**
+   * Notes what was just handed to the chip and hears when the chip has finished it (WebGPU's onSubmittedWorkDone).
+   * kind: 'real' | 'made', a picture put on the screen with it; 'work', a real frame's work sent after its refresh's
+   * picture (lead, early). The mark: { kind, at: when it was handed over, done: when the chip finished (0: not yet;
+   * heard no sooner than the page's code lets it be), busy: the frame's code ran on until then (a picture sent before
+   * the rest of its frame) }, told to onDone (o.done: HD.fgDone, the phone test tour) once finished.
+   */
+  mark(kind) {
+    const q = this.r.backend?.device?.queue; if (typeof q?.onSubmittedWorkDone !== 'function') return null;
+    const m = { kind, at: performance.now(), done: 0, busy: 0 }, L = this.marks;
+    L.push(m); if (L.length > 12) L.shift();
+    const fin = () => { m.done = performance.now(); if (kind !== 'work') this.onDone?.(m); };
+    try { q.onSubmittedWorkDone().then(fin, fin); } catch (e) { m.done = m.at; }
+    return m;
+  }
+  /** After a real frame's work is all handed over (drawGPU's end). */
+  sent() {
+    if (this.midMark) { this.midMark.busy = performance.now(); this.midMark = null; }
+    // (the refresh's picture went with the frame's work, unless it was sent ahead of it: lead, early)
+    this.mark(this.topSent ? 'work' : this.topKind === 'made' ? 'made' : 'real');
   }
   /** Shows the last real frame again (a still scene that isn't drawn this refresh). */
   showLast() { if (!this.lastColor) return false; this.warp.value.identity(); this.show(this.lastColor); return true; }
   /**
    * Since it was last asked: miss, how often out of the real frames the refresh between them didn't come; dropped,
-   * the share of the frames due to be made that were dropped as late (both 0..1). Then starts counting again.
+   * the share of the frames due to be made that were dropped with the chip behind (both 0..1). Then starts counting again.
    */
   missRate() {
     const w = this.fgWin, out = { miss: w.real ? w.missed / w.real : 0, dropped: w.made + w.dropped ? w.dropped / (w.made + w.dropped) : 0 };
@@ -3483,5 +3560,7 @@ export class GpuChain {
     this.busyM?.dispose(); this.dsM?.dispose(); this.busyM = this.dsM = null;   // (the visual masking map and the detail meter, hd3d.js)
   }
 }
+// (behind(): work handed to the chip longer ago than this, a 60 Hz refresh, and still unfinished means it is behind)
+const BEHIND_MS = 1000 / 60;
 const AIM_POSE = newPose(), AIM_HOLD = 150;   // fresh aim: the pose a frame was made for; ms the input counts as turning the camera after it last did
 export { gpuSparks } from './particles-gpu.js';

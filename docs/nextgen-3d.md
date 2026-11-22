@@ -1131,8 +1131,9 @@ jitter back out of the motion, and costs a few milliseconds of compute instead o
   30 fps using frame gen to hit 60 where needed"). Where it can't hold 60, it draws 30 and a made frame goes
   between each pair, 30 → 60's way (below): the 3D kit takes that step for a game held up by the processor at
   once, and for one held up by the graphics chip once an effect and the picture are a step smaller, before a
-  lower tier or a smaller picture still, where the real frame and the made one fit two refreshes
-  (`frameGenCould`, `speed.js thirtyFor`). A low phone starts there, and so does any 3D game while the phone
+  lower tier or a smaller picture still, where the real frame and the made one fit two refreshes by the
+  chip's times at 60 drawn (`frameGenCould`, `speed.js thirtyFor`). Once it runs, the chip's times no longer
+  decide (below: a phone clocks its chip down, so they say how low the clock is, not whether the frames fit). A low phone starts there, and so does any 3D game while the phone
   is warm, heating up, in battery saver, or under 20% battery and not charging (`src/kit/power.js`; it holds a
   minute after the reason goes). It goes back to 60 drawn once the chip's times show a real frame under eight
   tenths of a 60 Hz refresh, and to 60 at once if the frames made between don't come (then the other steps
@@ -1142,16 +1143,16 @@ jitter back out of the motion, and costs a few milliseconds of compute instead o
   rate as before. Always draws half the screen's rate and makes the rest; Off. A pinned frame rate turns it off.
   **30 → 60** plays 3D games the way consoles do: about 30 real frames a second (a whole number of
   refreshes apart: 28.8 on a 144 Hz screen) and a made frame between each pair, on a 60 Hz screen too
-  (the only pick that fills one), and a faster screen is asked for 60 Hz. Each real frame is given two
-  refreshes of the graphics chip (pace **early**, below), so a game can draw more per frame than at 60.
-  A real frame's own code (update and draw) still has one refresh, since the refresh for the frame made
-  between needs the phone's main thread too. Where that refresh keeps coming too late (a game whose code
+  (the only pick that fills one), and a faster screen is asked for 60 Hz. The frame between is made first
+  and each real frame is given two refreshes of the graphics chip (pace **lead**, below), so a game can draw
+  more per frame than at 60. A real frame's own code (update and draw) still has one refresh, since the
+  refresh between needs the phone's main thread too. Where that refresh keeps not coming (a game whose code
   takes about a whole 60 Hz refresh, like Long Shadow on the Fold), the game asks the screen for 120 Hz
-  instead (`speed.js` `frameGenSlack`, remembered for it). It still makes one frame between each pair, shown
-  on the middle refresh, or on the one after if the real frame's code ran over: still 60 different pictures
-  a second. If that misses too, it switches off for the game until the app restarts (pace first, a real
-  frame's work in one refresh, is only tried on a screen with no 120 Hz: at 120 that refresh is 8 ms).
-  Settings' GSFG line and the frame lab say what was tried before it went off.
+  instead (`speed.js` `frameGenSlack`, remembered for it): the same two pictures for each real frame, the
+  one due between shown on the middle refresh, or on the one after if the real frame's code ran over. If
+  that misses too, or most of its made frames are dropped with the chip behind, it pauses for the game and
+  is tried again: after half a minute, then two minutes, then eight (`frameGenPause`; before 2026-11-22 it
+  stayed off until the app was closed). Settings' GSFG line and the frame lab say what was tried before.
 - **Screen rate:** phone screens pick their own rate (LTPO screens like the Fold's step between 120,
   60 and lower) and a web page can't ask for one, so the app asks through `plugins/screen-rate`
   (`src/kit/screenrate.js`, Android) while a round is played: the fastest rate that's a whole number of
@@ -1170,17 +1171,30 @@ jitter back out of the motion, and costs a few milliseconds of compute instead o
   (the chip has one queue), so what counts is the work in each refresh, not in each pair. Blend has two
   paces (`speed.js` `frameGenPaceOf`): **after** makes a frame on the real frame's own refresh (the least
   delay, where the chip has room for both, by its timestamps), **first** shows the last real frame there
-  and makes every frame on a refresh of its own (a refresh later). **early** (30 → 60's) is first with the
-  last real frame shown on the real frame's refresh *before* the new one is drawn, and the new one's work
-  sent to the chip in a task after the browser has handed that refresh's picture over (`submit.js`
-  `deferSends`): the picture shown goes out on time, and the real frame has that refresh and the next,
-  shared with the frame made after it, instead of one. Uploads, read backs and `onSubmittedWorkDone` that
-  would have sent its passes early wait their turn instead, in order; the next refresh's code sends
-  whatever still waits first. A game whose frames come late that way goes back to first, and the quality
-  steps take the two refreshes as the real frame's room (`frameGenRoom`). The CPU still has one refresh
-  for a real frame's code (the made frame's refresh needs the main thread too). Unknown times start on first. A made
-  frame that can't be ready for the next refresh (the chip is still on the real frame) is dropped, so it
-  never holds up the next real frame; a real frame is never dropped.
+  and makes every frame on a refresh of its own (a refresh later). **lead** (30 → 60's) makes and shows the
+  frame between the last two real frames *first*, on the newest real frame's own refresh and before any of
+  that frame is drawn (`GpuChain.leadAhead`, called at the top of the view's draw: ahead of the new frame's
+  skinning, shadow maps and sky too, not only its scene pass); all of the new frame's work is sent to the chip
+  in a task after the browser has handed that picture over (`submit.js` `deferSends`), and the refresh between
+  shows the last real frame as it is. So the made frame has a refresh of the chip with nothing ahead of it, and
+  the real frame has what is left of that refresh and the next. Uploads, read backs and `onSubmittedWorkDone` that would have sent the held
+  passes early wait their turn instead, in order; the next refresh's code sends whatever still waits first.
+  The quality steps take the two refreshes as the real frame's room (`frameGenRoom`). The CPU still has one
+  refresh for a real frame's code (the refresh between needs the main thread too). The price is one 60 Hz
+  refresh more between a moment and its picture than **early**, the order before it (`HD.fgPace = 'early'`,
+  the tour's "blended before"): the last real frame shown first, the new frame's work sent after it, and
+  the made frame on the refresh between, behind its own real frame on the chip. That only holds while the
+  chip keeps a fast clock, which a phone does not (next point). Unknown times start on first.
+- **Dropped only when the chip is behind:** a made frame is dropped (the screen keeps what it shows; a real
+  frame never is) only while the chip has not finished work it was handed more than a 60 Hz refresh
+  before, by its own word (`onSubmittedWorkDone`; `GpuChain.mark`, `behind`). Until 2026-11-22 it was dropped
+  when the chip's *times* said it would come late, and 30 → 60 was turned off by the same times. But a
+  phone clocks its chip down until the work fills the time it is given: on the Fold 8 the same forest frame
+  took the chip 6.6 ms drawn 120 times a second, 12.6 ms at 60 and 20.8 ms at 30. So at 30 drawn every made
+  frame looked late, dropping them left the chip idle and its clock down, and 1770 of 1800 were dropped in
+  a scene where the same frames with none dropped ran at 111 pictures a second. A made frame's own time
+  (`speed.cost.made`) is now only taken from spells with none dropped (with drops, the work done once a
+  pair was divided among the few still made: 11.4 ms read for frames that take 5).
 - **Only where it fits** (a computer's Auto; a phone's goes by two 60 Hz refreshes, above): Auto makes frames only where a real frame and a made frame each fit a refresh
   by the chip's times (`frameGenFits`; 8.3 ms at 120 Hz), so it can't rescue a game whose real frames
   take the chip longer than that; it helps one held back by the phone's processor, and saves power and
@@ -1188,9 +1202,10 @@ jitter back out of the motion, and costs a few milliseconds of compute instead o
   before its picture loses sharpness, where they'd fit (`frameGenCould`), and goes back to 120 only with
   room in a refresh. The chip's times count only from frames that kept it busy: a phone clocks its chip
   down at half rate (`speed.cost`).
-- **Pacing per phone:** if the refreshes in between keep coming late on after, that game switches to
+- **Pacing per phone:** if the refreshes in between keep not coming on after, that game switches to
   first on that phone (remembered with the game's settled frame rate); if they still don't come, or most
-  made frames are dropped as late, frame generation turns off for that game until the app restarts. Ahead
+  made frames are dropped with the chip behind, frame generation pauses for that game and is tried again
+  (half a minute, two minutes, then eight; short again once it has held for a minute). Ahead
   only guesses one frame per real frame: with two or three to make (a game at 30 on a 120 Hz screen) they
   are blended, because guesses that far past the newest frame smear a running figure, unless ahead is
   picked in Settings or by the game's own `frameGen: 'ahead'`.

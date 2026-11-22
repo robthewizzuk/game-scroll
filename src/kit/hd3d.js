@@ -90,7 +90,7 @@ import { MIRROR, mirrorCamera, mirrorCam, depthOf } from './mirror.js';
 const MIR_CC = new Color();
 import { memory } from './memory.js';
 import { getready, waitsOn } from './getready.js';
-import { speed, phoneClass, fpsFor, stepDown, stepUp, settle, settledFor, frameGenFor, frameGenPick, frameGenFailed, frameGenReady, frameGenPace, frameGenSlack, frameGenOne, frameGenRoom, frameGenPaceOf, frameGenCould, frameGenSteps, screenHz, qualityVerdict, chipCost } from './speed.js';
+import { speed, phoneClass, fpsFor, stepDown, stepUp, settle, settledFor, frameGenFor, frameGenPick, frameGenPause, frameGenHeld, frameGenReady, frameGenPace, frameGenSlack, frameGenOne, frameGenRoom, frameGenPaceOf, frameGenCould, frameGenSteps, screenHz, qualityVerdict, chipCost } from './speed.js';
 import { desktop, handheld } from '../desktop.js';
 
 export * as THREE from 'three';
@@ -350,8 +350,8 @@ function gpuTime(r, full = true) {
   if (!be?.trackTimestamp || HD.info.gpuOff) return;
   gpuParts(r);
   if (GT.busy) return;
-  const n = GT.n, made = r.gsMade || 0, kept = GT.full, by = {}, now = performance.now(), wall = GT.at ? (now - GT.at) / n : 0;
-  GT.n = 0; r.gsMade = 0; GT.full = true; GT.busy = true; GT.at = now;
+  const n = GT.n, made = r.gsMade || 0, lost = r.gsDropped || 0, kept = GT.full, by = {}, now = performance.now(), wall = GT.at ? (now - GT.at) / n : 0;
+  GT.n = 0; r.gsMade = 0; r.gsDropped = 0; GT.full = true; GT.busy = true; GT.at = now;
   // (a read that brought nothing new leaves three's list as it was: its frames list is a new one after each real read)
   const read = type => {
     const pool = be.timestampQueryPool?.[type], was = pool?.frames;
@@ -366,7 +366,7 @@ function gpuTime(r, full = true) {
     });
   };
   Promise.all([read('render'), read('compute')]).then(([draw, comp]) => {
-    if (!(draw > 0)) { GT.n += n; r.gsMade = (r.gsMade || 0) + made; GT.full &&= kept; GT.at = now - wall * n; return; }   // nothing read: those frames count towards the next read
+    if (!(draw > 0)) { GT.n += n; r.gsMade = (r.gsMade || 0) + made; r.gsDropped = (r.gsDropped || 0) + lost; GT.full &&= kept; GT.at = now - wall * n; return; }   // nothing read: those frames count towards the next read
     const f = (draw + comp) / n;
     if (!made && wall > 0 && wall < 250) {
       GT.fits.push(chipFits(f, wall)); if (GT.fits.length > 10) GT.fits.shift();
@@ -375,10 +375,15 @@ function gpuTime(r, full = true) {
     HD.info.gpuMs = f; HD.info.gpuCompute = comp / n; heat.chip(f);   // (the heat model's load: heat.js)
     let fg = 0; for (const k in by) if (k === 'fg' || k.startsWith('fg:')) fg += by[k];
     for (const k in by) by[k] /= n; HD.info.gpuParts = by;
-    const real = f - fg / n; HD.info.gpuReal = real; HD.info.fgGpu = fg / n; HD.info.madeMs = made && fg > 0 ? fg / made : null;
+    // a made frame's own time: frame generation's chip time shared among the frames made, where none was dropped.
+    // (With frames dropped, the work done once a pair, the motion and the keeping, was shared among the few still
+    // made, and the chip was left idle: the Fold, 2026-11-22, read 11.4 ms a made frame, 10.1 of it keeping, for
+    // frames that take 5; and that figure was what dropped them.)
+    const madeMs = made && fg > 0 && !lost ? fg / made : null;
+    const real = f - fg / n; HD.info.gpuReal = real; HD.info.fgGpu = fg / n; HD.info.madeMs = madeMs;
     if (f < 100) { Q.gsum += f; Q.gcnt++; if (f > Q.gmax) Q.gmax = f; }
-    // what frame generation's checks go by (speed.js frameGenFits, GpuChain.late): eased, for the game being played
-    if (real > 0 && real < 100) chipCost(speed.game?.id, kept ? real : null, made && fg > 0 ? fg / made : null);
+    // what frame generation's checks go by (speed.js frameGenFits, frameGenRoom): eased, for the game being played
+    if (real > 0 && real < 100) chipCost(speed.game?.id, kept && !lost ? real : null, madeMs);
   }, () => {}).finally(() => { GT.busy = false; });
 }
 function chipOff() {
@@ -722,6 +727,8 @@ export const HD = {
   set frameGen(v) { speed.forceFrameGen = v || null; }, get frameGen() { return speed.forceFrameGen; },
   /** Tests and the frame lab (src/framelab.js): fgTap(kind, canvas, when) runs after each frame frame generation puts on the screen ('real' | 'made'; when: 'frame' | 'between'), while the canvas still holds it. */
   fgTap: null,
+  /** The phone test tour (src/detail-tour.js): fgDone(mark) runs when the graphics chip has finished the work behind a picture put on the screen ({ kind: 'real' | 'made', at: when it was handed over, done: when the chip finished, busy: the frame's code ran on until then, or 0 }, ms as performance.now(); hd3d-gpu.js GpuChain.mark). WebGPU, the game on screen. */
+  fgDone: null,
   /** A gap between real frames longer than this (ms) counts as a pause: frame generation starts afresh. Tests on slow software GPUs raise it. */
   fgGap: 250,
   /** Tests: run the refresh between now (where the test browser is too slow to have one), as the feed does on a refresh it skips. */
@@ -3500,6 +3507,29 @@ export class HDView {
     // anything below draws or builds a shader for them; they are posed once the world's matrices are this frame's (below)
     ONE_SUBMIT.on = HD.oneSubmit !== false; ONE_SUBMIT.early = HD.submitEarly !== false; if (!baking && !off) { HD.info.submits = ONE_SUBMIT.sent - (HD.sentAt ?? ONE_SUBMIT.sent); HD.sentAt = ONE_SUBMIT.sent; }   // (submit.js: the frame before's)
     G.fx.SUB.on = HD.subgroups !== false; HD.info.subgroups = G.fx.subgroupsInfo(r);   // (subgroups.js: passes built from now on use them or not)
+    // frame generation (speed.js says when, framegen.js makes the frames, hd3d-gpu.js shows them): for the game being
+    // played. Worked out before anything of the frame is drawn. It starts again after a cut (another view drew,
+    // v.cut(), a pause, the camera jumping): the frames either side of one don't belong together.
+    const how = live ? frameGenFor(speed.game) : false, steps = how ? frameGenSteps(speed.game) : 1;
+    // (the scene's pass writes each pixel's motion and the see-through mask while frame generation could come on for
+    // this game, so it can start without rebuilding the chain, or SGSR 2 can use them)
+    const mrt = (live || HD.motion === true) && (!!s2 || frameGenReady(speed.game));
+    let fg = null;
+    if (how) {
+      this.cam.updateMatrixWorld();
+      const m = cameraMove(this.cam, this._fgCam); this._fgCam = m.last;
+      // pace: blend's (speed.js frameGenPaceOf; HD.fgPace for tests and the tour's runs); quick: the quick way for easy
+      // tiles (HD.fgQuick false: off); parts: frame generation's chip time by step (the tour); drop: a made frame is
+      // dropped while the chip is behind (HD.fgDrop false: never)
+      speed.outMpx = r.domElement.width * r.domElement.height / 1e6;
+      fg = { mode: how, pace: HD.fgPace || frameGenPaceOf(speed.game, steps), quick: HD.fgQuick !== false, parts: !!HD.fgParts, drop: HD.fgDrop !== false, one: frameGenOne(),
+        reset: lastView !== this || this._cut || m.jumped || now - (this._fgT || 0) > HD.fgGap, jd: [0, 0], jit: [0, 0], steps, hz: screenHz() }; this._fgT = now;
+    } else this._fgCam = null;
+    // 30 → 60's 'lead' pace: the frame between the last two real frames is made and shown NOW, before any of this
+    // frame's passes exist, and everything the frame sends from here on goes to the chip after this refresh's picture
+    // is handed over (GpuChain.leadAhead). Made at the scene's pass, it stood on the chip behind this frame's skinning,
+    // shadow maps and sky and waited for the code that makes them, on the one refresh it has.
+    if (live) ch.leadAhead(mrt ? fg : null);
     const SK = G.fx.skinPool(r);
     if (SK) { SK.set(HD.gpuSkin !== false); SK.list(this.scene, eachShown); }
     try { this.envMaker?.(); } catch (e) { /* the studio reflections stay */ }
@@ -3640,8 +3670,6 @@ export class HDView {
     this._volUsed ||= !!this.beams; this._mbUsed ||= !!this.motionBlur;
     o.volOn = this._volUsed && T.ao > 0 && T.shadow > 0; o.vol = o.volOn && this.beams ? beamsFrame(this) : null;
     const mbm = blurFrame(this, lastView !== this || this._cut); o.mbOn = this._mbUsed && T.ao > 0; o.mb = o.mbOn ? mbm : null;
-    // frame generation (speed.js says when, framegen.js makes the frames, hd3d-gpu.js shows them): for the game being played
-    const how = live ? frameGenFor(speed.game) : false, steps = how ? frameGenSteps(speed.game) : 1;
     // with frames made in between, each one shown is a fraction of a real frame's move apart: blur that much
     if (mbm && how) mbm.mb.x /= steps;
     if (this.glare > 0 || (o.shaftsOn && this.shafts > 0)) {
@@ -3707,18 +3735,6 @@ export class HDView {
     const empty = []; eachShown(this.scene, o => { if (o.isInstancedMesh && (!o.count || !o.instanceMatrix.count)) empty.push(o); });
     for (const e of empty) e.visible = false;
     const cut = lastView !== this || this._cut; lastView = this; this._cut = false; if (TEST) window.__hdView = this;
-    // Frame generation starts again after a cut (another view drew, v.cut(), a pause, the camera
-    // jumping): the frames either side of one don't belong together.
-    let fg = null;
-    if (how) {
-      this.cam.updateMatrixWorld();
-      const m = cameraMove(this.cam, this._fgCam); this._fgCam = m.last;
-      // pace: blend's, by the chip's times (speed.js frameGenPaceOf; HD.fgPace for tests); quick: the quick way for easy
-      // tiles (HD.fgQuick false: off, for the tour's run as before); parts: frame generation's chip time by step (the tour)
-      speed.outMpx = o.fw * o.fh / 1e6;
-      fg = { mode: how, pace: HD.fgPace || frameGenPaceOf(speed.game, steps), quick: HD.fgQuick !== false, parts: !!HD.fgParts, drop: HD.fgDrop !== false, cost: speed.cost, one: frameGenOne(),
-        reset: cut || m.jumped || now - (this._fgT || 0) > HD.fgGap, jd: [0, 0], jit: [0, 0], steps, hz: screenHz() }; this._fgT = now;
-    } else this._fgCam = null;
     if (s2) { o.s2 = GS2 ||= new SgsrFrame(); o.s2.begin(this.cam, pw, ph, o.fw, o.fh, this, now, cut, true); o.s2.fsr = HD.sgsrFsr || null; }   // WebGPU pictures count rows from the top
     // SGSR 2 moves the camera by a fraction of a pixel each frame (its jitter) and three's motion picture
     // includes the change: SGSR 2 and frame generation take it back out (in NDC: x right, y up, so rows down are minus)
@@ -3728,7 +3744,7 @@ export class HDView {
     } else this._fgJ = null;
     // the scene's pass writes each pixel's motion and the see-through mask while frame generation could
     // come on for this game (so it can start without rebuilding the chain) or SGSR 2 can use them
-    o.live = live; o.mrt = (live || HD.motion === true) && (!!s2 || frameGenReady(speed.game)); o.still = live && HD.still !== false; o.fg = fg; o.now = now;
+    o.live = live; o.mrt = mrt; o.still = live && HD.still !== false; o.fg = fg; o.now = now; o.done = live ? HD.fgDone : null;
     // finer sun shadows: what goes into this frame's sun mask (drawn after the scene), and whether this frame reads the last one
     if (pm >= 0) enter('3D: sun mask'); o.sunMask = this.sunMaskFrame(G, r, T, baking || off, cut); if (pm >= 0) leave(pm);
     // (effects spread over frames: a cut starts them from this frame alone)
@@ -3756,7 +3772,6 @@ export class HDView {
     else { G.fx.SKY.on.value = 0; G.fx.SKY.shadeOn.value = 0; }
     HD.info.sky = sky ? sky.info : '';
     if (pm >= 0) enter('3D: drawing');
-    const drawAt = performance.now();
     fadeOn(this, G, r, !!s2, baking || off);   // (things changing detail level: drawn dithered, lod-fade.js)
     sendEarly('before the scene');   // (skinning, compute, the kit's shadow maps and the sky's pictures go to the chip now, to be drawn while the scene is encoded: submit.js)
     if (nw) nw.begin();
@@ -3787,29 +3802,32 @@ export class HDView {
       let p; try { p = (ch.dsM ||= G.fx.detailMeter(r)).read(ch.sp.getTexture('output'), r.toneMappingExposure); } catch (e) { p = null; }
       Promise.resolve(p).then(px => { if (px) { const [e1, e2] = fromPixels(px); measured(e1, e2, ds.r, ds.full); } }, () => {}).finally(() => { DSR.busy = false; });
     }
+    // (lead with the chip behind: 'held', nothing new on this refresh; frame generation is on all the same)
     const made = !!fg && !!shown;
-    if (made && HD.fgTap) { flushGPU('frame'); HD.fgTap(shown, r.domElement, 'frame'); }
+    if (made && shown !== 'held' && HD.fgTap) { flushGPU('frame'); HD.fgTap(shown, r.domElement, 'frame'); }
     // the refreshes after this one that the feed skips show the moments due then (last: the next draws a real frame)
-    speed.between = made ? (last = true, now = null) => { const k = ch.between(last, now); flushGPU('frame'); if (k) HD.fgTap?.(k, r.domElement, 'between'); return k; } : null;
-    // the refreshes between kept not coming, or their frames were dropped as late (the phone is too busy to make
-    // them in time): blend's 'after' pace puts a made frame on the real frame's refresh, so first try 'first' (each
-    // refresh one frame's work); then stop for this game. (Not while it is forced on: a test, or the engine test
-    // scenes' frame generation runs, which time it as it is.)
-    // 30 → 60 tries a spare refresh first: the screen at 120 Hz, the frame between shown on the middle refresh or the
-    // one after (a real frame whose code runs past a 60 Hz refresh pushes the refresh for the frame between out)
+    speed.between = made ? (last = true, now = null) => { const k = ch.between(last, now); flushGPU('frame'); if (k) { ch.mark(k); HD.fgTap?.(k, r.domElement, 'between'); } return k; } : null;
+    // Every 90 real frames, what frame generation did with them (not while it is forced on: a test, or the engine
+    // test scenes' runs, which time it as it is). The refreshes between kept not coming (the page's own code ran
+    // past them): 30 → 60 asks for a spare refresh, the screen at 120 Hz and its two pictures on the same beats
+    // (speed.js frameGenSlack); blend's 'after' pace, which puts a made frame on the real frame's refresh, goes to
+    // 'first' (each refresh one frame's work). Most of its frames dropped with the chip behind (GpuChain.behind), or
+    // nothing left to try: it stops for this game for a while and is tried again (speed.js frameGenPause: half a
+    // minute, then longer). It used to stay off until the app was closed, on one bad three seconds.
     if (made && ch.fgWin.real >= 90 && !speed.forceFrameGen) {
-      const { miss, dropped } = ch.missRate(), id = speed.game?.id, after = how === 'blend' && (fg.pace === 'after' || fg.pace === 'early');
-      const why = `${Math.round(miss * 100)}% of the refreshes between didn’t come${dropped ? `, ${Math.round(dropped * 100)}% of the frames between were late` : ''}${fg.pace ? `, pace ${fg.pace} at ${Math.round(screenHz())} Hz` : ''}`;
-      if ((miss > .08 || dropped > .5) && frameGenSlack(id, why)) console.info(`Frame generation: 30 → 60 asks for a faster screen for this game, so the frame between has a spare refresh (${why})`);
-      else if (miss > .3 || dropped > .5 || (miss > .08 && !(after && frameGenPace(id, why)))) { if (!speed.shield) { frameGenFailed(id, why); console.info(`Frame generation off for this game: the phone is too busy for the frames between (${why})`); } }
-      else if (miss > .08) console.info(fg.pace === 'early' ? `Frame generation: real frames back to one refresh of the chip for this game, its frames came late with two (${why})` : `Frame generation: each made frame on a refresh of its own for this game, its refreshes were too full (${why})`);
+      const { miss, dropped } = ch.missRate(), id = speed.game?.id, after = how === 'blend' && fg.pace === 'after';
+      const why = `${Math.round(miss * 100)}% of the refreshes between didn’t come${dropped ? `, ${Math.round(dropped * 100)}% of the frames between were dropped with the chip behind` : ''}${fg.pace ? `, pace ${fg.pace} at ${Math.round(screenHz())} Hz` : ''}`;
+      if (miss > .08 && !(dropped > .5) && frameGenSlack(id, why)) console.info(`Frame generation: 30 → 60 asks for a faster screen for this game, so its pictures have a spare refresh each (${why})`);
+      else if (miss > .3 || dropped > .5 || (miss > .08 && !(after && frameGenPace(id, why)))) { if (!speed.shield) { const secs = frameGenPause(id, why); console.info(`Frame generation paused for this game for ${secs} s: the phone is too busy for the frames between (${why})`); } }
+      else if (miss > .08) console.info(`Frame generation: each made frame on a refresh of its own for this game, its refreshes were too full (${why})`);
+      else frameGenHeld(id);
     }
-    if (made) ch.sent(drawAt, 1000 / screenHz());
+    if (made || (live && HD.fgDone)) ch.sent();
     if (!baking && !off) {
       gpuTime(r, !!how || fpsFor(speed.game) >= screenHz() * .9);
       { const C = G.fx.SHADOW_COST; HD.info.shTris = (HD.info.shTris || 0) + C[0]; HD.info.shCalls = (HD.info.shCalls || 0) + C[1]; C[0] = C[1] = 0; }
       HD.info.calls = r.info.render.drawCalls; HD.info.tris = r.info.render.triangles; (this.drew ||= [0, 0])[0] = HD.info.tris; this.drew[1] = HD.info.calls; HD.info.cpu = performance.now() - now; HD.info.shadows = T.shadow > 0; HD.info.upscaled = s2 ? 'sgsr2' : up ? 'sgsr1' : false; HD.info.backend = 'webgpu'; HD.info.hdr = !!r.gsHdr; HD.info.detail = detailStats;
-      HD.info.framegen = made ? how : false; HD.info.fgMs = made ? ch.fg.stats.ms : 0; HD.info.fgSteps = made ? steps : 0; HD.info.fgPace = made && how === 'blend' ? (fg.pace === 'early' && !ch.early ? 'first' : fg.pace) : null; HD.info.fgDrops = ch.drops || 0;
+      HD.info.framegen = made ? how : false; HD.info.fgMs = made ? ch.fg.stats.ms : 0; HD.info.fgSteps = made ? steps : 0; HD.info.fgPace = made && how === 'blend' ? ((fg.pace === 'early' || fg.pace === 'lead') && !ch.topSent ? 'first' : fg.pace) : null; HD.info.fgDrops = ch.drops || 0; HD.info.fgHeld = shown === 'held';
       // (the phone test tour: the share of tiles that took the quick way, read back now and then)
       if (made && HD.fgParts && (this._fgEasyN = (this._fgEasyN || 0) + 1) % 30 === 0) ch.fg.easyShare().then(v => { if (v != null) HD.info.fgEasy = v; }, () => {});
     }

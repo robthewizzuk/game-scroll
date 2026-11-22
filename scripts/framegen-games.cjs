@@ -6,10 +6,12 @@
 // within the last real step of the frame it was made from.
 // Uses SwiftShader's Vulkan driver, so it runs without a GPU; the headless screen is 60 Hz, so here
 // the games draw 30 real frames a second and frame generation makes the other 30.
-//   npm run build:bundled && node scripts/framegen-games.cjs [id ...] [--mode blend|ahead] [--pace after|first|early] [--shots dir] [--feed] [--jobs n] [--play s]
+//   npm run build:bundled && node scripts/framegen-games.cjs [id ...] [--mode blend|ahead] [--pace after|first|early|lead] [--shots dir] [--feed] [--jobs n] [--play s]
 // Without ids it plays every Next Gen and AR game that draws on WebGPU. --jobs: browsers playing at
 // once (default: half the CPUs; each SwiftShader uses several); --play: seconds of play per game (5); --pace: blend's
-// pace for every game (HD.fgPace; early is 30 → 60's: the real frame's refresh shown first, its work sent after it).
+// pace for every game (HD.fgPace; lead is 30 → 60's: the frame between made and shown first, on the real frame's
+// refresh, and the last real frame on the refresh between; early is the order before it: the last real frame shown
+// first, the real frame's work sent after it and the made frame behind that).
 const { chromium, devices } = require('playwright');
 const fs = require('fs'), path = require('path'), os = require('os');
 (async () => {
@@ -29,8 +31,8 @@ const fs = require('fs'), path = require('path'), os = require('os');
     p.on('pageerror', e => w.errs.push(e.message));
     p.on('console', m => {
       const t = m.text();
-      // (the kit turning frame generation off for a game whose refreshes between keep not coming: expected here, as SwiftShader is slow)
-      if (/^Frame generation off/.test(t)) { w.offs++; return; }
+      // (the kit pausing frame generation for a game whose refreshes between keep not coming: expected here, as SwiftShader is slow)
+      if (/^Frame generation (off|paused)/.test(t)) { w.offs++; return; }
       if ((m.type() === 'error' && !/^Failed to load resource/.test(t)) || /WebGPU did not start|WebGPU:/.test(t) || (m.type() === 'warning' && /frame generation/i.test(t))) w.errs.push(t);
     });
     await p.goto('http://localhost:4186/'); await p.waitForFunction(() => window.__gs, null, { timeout: 20000 }); await p.waitForTimeout(400);
@@ -42,7 +44,9 @@ const fs = require('fs'), path = require('path'), os = require('os');
     // (and real frames come seconds apart in the heaviest games here: not a pause, as it would be on a phone)
     // fresh aim off: it turns frames to where the newest touch points, and the random touches here jump
     // about, so frames wouldn't sit between their neighbours (scripts/framegen-test.cjs checks the turn itself)
-    await p.evaluate(pace => { __hd.force = 0; __hd.scale = .45; __hd.direct = true; __hd.fgGap = 3000; __hd.aim = false; if (pace) __hd.fgPace = pace; }, pace);
+    // (a made frame is dropped while the chip is behind, more than a 60 Hz refresh of work unfinished, which a software
+    // renderer always is: off here, so there are made frames to look at)
+    await p.evaluate(pace => { __hd.force = 0; __hd.scale = .45; __hd.direct = true; __hd.fgGap = 3000; __hd.fgDrop = false; __hd.aim = false; if (pace) __hd.fgPace = pace; }, pace);
     return w;
   };
   const first = await open();
