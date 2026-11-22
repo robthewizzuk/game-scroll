@@ -125,6 +125,8 @@ function copy(p) {
 // file's numbers, which are now the sliders'). Works from a phone on the dev server too.
 async function save(card, p, gui) {
   const id = card.def?.id, changes = {};
+  // A test driving the browser taps at random and lands on this button: it must not write numbers into a game.
+  if (navigator.webdriver) { console.info('knobs: not saved from a browser a test is driving'); return; }
   for (const { name, spec, values } of p.folders) for (const k of Object.keys(spec)) if (typeof spec[k] !== 'function') changes[name + '.' + k] = values[k];
   const btn = gui.controllers.find(c => c.property === 'Save to file');
   try {

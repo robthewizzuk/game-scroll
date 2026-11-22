@@ -33,8 +33,9 @@ const v4 = (a = 0, b = 0, c = 0, d = 0) => ({ value: new Vector4(a, b, c, d) });
  */
 export function carPaint(m, { flakes = 0, dirt = 0, wet = 0, seed = 0, size = [4.5, 1.45, .18] } = {}) {
   const U = { gsCpA: v4(flakes, dirt, wet, (seed * 7.31) % 61), gsCpB: v4(size[0], size[1], size[2], 0), gsCpX: { value: [0, 1, 2, 3].map(() => new Vector4(0, 0, 0, 0)) }, gsCpXK: v4() };
+  m.userData.gsCarPaint = U;   // (what its WebGPU version reads when this material is drawn: every car's paint shares one shader there)
   lookPatch(m, 'carpaint', {
-    uniforms: U,
+    uniforms: U, gpuKey: '',
     vertexHead: VERT_HEAD,
     vertex: [['#include <begin_vertex>', 'after', VERT]],
     fragmentHead: COMMON + PAINT_HEAD,
@@ -58,8 +59,9 @@ export function carGlass(m, { see = .4, dirt = 0, wet = 0, seed = 0, size = [4.5
     gsCgA: v4(dirt, wet, see, (seed * 3.17) % 53), gsCgS: v4(...screen), gsCpB: v4(size[0], size[1], size[2], 0),
     gsCgH: { value: [0, 1, 2, 3].map(() => new Vector4(0, 0, 0, 0)) }, gsCgK: v4(),
   };
+  m.userData.gsCarGlass = U;   // (as gsCarPaint: one shader for see-through glass, one for a lamp's)
   lookPatch(m, 'carglass', {
-    uniforms: U,
+    uniforms: U, gpuKey: see > 0 ? 'see' : 'solid',
     vertexHead: VERT_HEAD,
     vertex: [['#include <begin_vertex>', 'after', VERT]],
     fragmentHead: COMMON + GLASS_HEAD,
@@ -76,7 +78,7 @@ export function carGlass(m, { see = .4, dirt = 0, wet = 0, seed = 0, size = [4.5
 export function ownLook(m) {
   const ud = m.userData; m.userData = {};   // (three copies userData through JSON)
   let c; try { c = m.clone(); } finally { m.userData = ud; }
-  c.userData = { ...ud }; delete c.userData.gsLooks;
+  c.userData = { ...ud }; delete c.userData.gsLooks; delete c.userData.gsCarPaint; delete c.userData.gsCarGlass;
   for (const n of looksOf(m)) {
     const s = lookSpec(m, n); if (!s) continue;
     if (n === 'carpaint' || n === 'carglass') {

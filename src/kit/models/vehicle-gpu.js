@@ -2,7 +2,8 @@
 // dirt, scrapes, rain beading) and 'carglass' (see-through glass, cracks and holes, a broken lamp, a dirty film
 // with the wipers' fans, drops). The same sums as the WebGL version: change both.
 // Kit use only.
-import { Fn, If, Discard, attribute, uniformArray, positionView, normalView, modelViewMatrix, materialRoughness, materialMetalness, materialEmissive, materialClearcoat,
+import { Vector4 } from 'three';
+import { Fn, If, Discard, attribute, uniform, positionView, normalView, modelViewMatrix, materialRoughness, materialMetalness, materialEmissive, materialClearcoat,
   materialClearcoatRoughness, materialOpacity, vec2, vec3, vec4, float, floor, fract, abs, min, max, clamp, dot, cross, normalize, length, smoothstep, step, mix, select,
   atan, sqrt, pow, fwidth } from 'three/tsl';
 
@@ -25,27 +26,33 @@ const DROP = Fn(([p, n, density, k]) => {
 }).setLayout({ name: 'gsCpDrop', type: 'vec3', inputs: [{ name: 'p', type: 'vec3' }, { name: 'n', type: 'vec3' }, { name: 'density', type: 'float' }, { name: 'k', type: 'float' }] });
 
 const XYZW = ['x', 'y', 'z', 'w'];
+// A car's own numbers, read from the material being drawn (vehicle-looks.js puts them on it: userData.gsCarPaint,
+// gsCarGlass). So every car's paint is one shader here, built once, where reading each car's own { value }s made a
+// shader each, the same text built again for every car that drove into view (Solis Bay: 11 in 40 s of traffic, a
+// second or two each on the test machine). (i: one of an array of them)
+const NONE = new Vector4(0, 0, 0, 0);
+const own = (set, k, i) => uniform(new Vector4()).onObjectUpdate(({ material }) => { const v = material?.userData?.[set]?.[k]?.value; return (i === undefined ? v : v?.[i]) ?? NONE; });
 // what both looks start from: the car's own point and normal, metres a pixel, how wet, and the surface's two directions in view space
-function base(u, live) {
+function base(ownWet) {
   const p = attribute('position', 'vec3'), n = normalize(attribute('normal', 'vec3')).toVar('gsCpN'), fpm = length(fwidth(p)).toVar('gsCpFpm');
   const tObj = select(abs(n.y).lessThan(.95), cross(vec3(0, 1, 0), n), vec3(1, 0, 0)), tv = modelViewMatrix.mul(vec4(tObj, 0)).xyz;
   const N = normalView, T = normalize(tv.sub(N.mul(dot(tv, N))).add(1e-6)).toVar('gsCpT'), B = cross(N, T).toVar('gsCpB');
   const tl = normalize(tObj.add(1e-6)).toVar('gsCpTo');
-  const own = u.gsCpA ? live(u.gsCpA).z : live(u.gsCgA).y, wet = max(own, 0).toVar('gsCpWet');   // (the car's own: the weather's rain beads it through the view's air, gpuWet)
+  const wet = max(ownWet, 0).toVar('gsCpWet');   // (the car's own: the weather's rain beads it through the view's air, gpuWet)
   return { p, n, fpm, T, B, N, tl, wet };
 }
 
-/** m: a car's paint (still a classic material); s: its look; o: the mesh; afterColor, live: hd3d-gpu.js's. */
-export function carPaintLook(m, s, o, { afterColor, live }) {
+/** m: a car's paint (still a classic material); s: its look; o: the mesh; afterColor: hd3d-gpu.js's. */
+export function carPaintLook(m, s, o, { afterColor }) {
   if (!s) return;   // (a copy made without the look's settings)
-  const u = s.uniforms, A = live(u.gsCpA), SZ = live(u.gsCpB), XK = live(u.gsCpXK), X = uniformArray(u.gsCpX.value, 'vec4');
-  const { p, n, fpm, T, B, N, tl, wet } = base(u, live);
+  const P = 'gsCarPaint', A = own(P, 'gsCpA'), SZ = own(P, 'gsCpB'), XK = own(P, 'gsCpXK'), X = [0, 1, 2, 3].map(i => own(P, 'gsCpX', i));
+  const { p, n, fpm, T, B, N, tl, wet } = base(A.z);
   // dirt and scrapes: (dust film, road grime, primer showing, bare metal)
   const S = Fn(() => {
     const f = float(0).toVar(), g = float(0).toVar(), sc = float(0).toVar(), ba = float(0).toVar();
     If(XK.x.add(XK.y).add(XK.z).add(XK.w).greaterThan(0), () => {
       for (let i = 0; i < 4; i++) {
-        const h = X.element(i);
+        const h = X[i];
         If(h.w.greaterThan(0), () => {
           const d = length(p.sub(h.xyz)).div(h.w).toVar();
           If(d.lessThan(1), () => {
@@ -112,16 +119,16 @@ export function carPaintLook(m, s, o, { afterColor, live }) {
   }
 }
 
-/** m: a car's glass or lamp (still a classic material); s: its look; o: the mesh; afterColor, live: hd3d-gpu.js's. */
-export function carGlassLook(m, s, o, { afterColor, live }) {
+/** m: a car's glass or lamp (still a classic material); s: its look; o: the mesh; afterColor: hd3d-gpu.js's. */
+export function carGlassLook(m, s, o, { afterColor }) {
   if (!s) return;
-  const u = s.uniforms, A = live(u.gsCgA), SC = live(u.gsCgS), SZ = live(u.gsCpB), K = live(u.gsCgK), Hs = uniformArray(u.gsCgH.value, 'vec4');
-  const { p, n, fpm, T, B, wet } = base(u, live), lamp = step(A.z, 0);
+  const u = s.uniforms, G = 'gsCarGlass', A = own(G, 'gsCgA'), SC = own(G, 'gsCgS'), SZ = own(G, 'gsCpB'), K = own(G, 'gsCgK'), Hs = [0, 1, 2, 3].map(i => own(G, 'gsCgH', i));
+  const { p, n, fpm, T, B, wet } = base(A.y), lamp = step(A.z, 0);
   // the hits: (cracks, how dark a broken lamp is); a holed pane is gone near its hit
   const HT = Fn(() => {
     const crack = float(0).toVar(), dark = float(0).toVar();
     for (let i = 0; i < 4; i++) {
-      const h = Hs.element(i), kind = K[XYZW[i]];
+      const h = Hs[i], kind = K[XYZW[i]];
       If(h.w.greaterThan(0), () => {
         const v = p.sub(h.xyz), d = length(v).toVar(), r = h.w;
         const t = select(abs(n.y).lessThan(.95), normalize(cross(vec3(0, 1, 0), n)), vec3(1, 0, 0)), b = cross(n, t), g = vec2(dot(v, t), dot(v, b));
@@ -176,7 +183,7 @@ export function carGlassLook(m, s, o, { afterColor, live }) {
   m.roughnessNode = mix(select(drop.greaterThan(0), float(.04), mix(materialRoughness, float(.8), FM)), float(.55), crack);
   m.normalNode = normalize(normalView.add(DR.xyz));
   m.emissiveNode = materialEmissive.mul(float(1).sub(dark));
-  if (u.gsCgA.value.z > 0) {   // see-through glass: its opacity by the angle (and where it is cracked, dirty or wet)
+  if (u.gsCgA.value.z > 0) {   // see-through glass (vehicle-looks.js gives it a shader of its own: gpuKey): its opacity by the angle (and where it is cracked, dirty or wet)
     const nv = clamp(dot(normalize(normalView.add(DR.xyz)), normalize(positionView.negate())), 0, 1), fr = pow(float(1).sub(nv), 4);
     const a0 = select(drop.greaterThan(0), max(A.z, DR.w.mul(.4).add(.25)), A.z);
     m.opacityNode = clamp(max(a0.add(float(1).sub(a0).mul(fr).mul(.85)), max(crack.mul(.9), FM)), 0, 1);
