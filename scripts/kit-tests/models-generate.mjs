@@ -140,8 +140,9 @@ import * as T from 'three';
   const matsOf = o => { const m = new Set(); o.traverse(x => { if (x.isMesh) m.add(x.material); }); return m; };
   const plainCar = assemble({ domain: 'vehicle', kind: 'car', seed: 2 }), skinned = assemble({ domain: 'vehicle', kind: 'car', seed: 2, materials: ['cobbles', 'paint'] });
   const was = [], now = []; plainCar.traverse(x => { if (x.isMesh) was.push(x.material); }); skinned.traverse(x => { if (x.isMesh) now.push(x.material); });
-  const changed = now.filter((m, i) => m !== was[i]).length, from = new Set(was.filter((m, i) => m !== now[i]));
-  assert.ok(changed > 0 && from.size === 1 && matsOf(skinned).size > 3, `a re-skin takes the car's main material only, wherever it is (${changed} of ${now.length} parts, ${from.size} material before)`);
+  const names = []; skinned.traverse(x => { if (x.isMesh) names.push(x.name); });
+  const changed = names.filter((n, k) => now[k] !== was[k]), paints = names.filter(n => n === 'paint').length;
+  assert.ok(changed.length === paints && changed.every(n => n === 'paint') && new Set(now.filter((m, k) => names[k] === 'paint')).size === 1 && matsOf(skinned).size > 3, `a re-skin takes the car's body (its paint, doors and all) and nothing else (${changed.length} of ${now.length} parts: ${[...new Set(changed)]})`);
   assert.ok(!('wear' in decodeSpec(encodeSpec({ domain: 'prop', kind: 'crate' }))), 'a tensor with no wear in it asks for none: a builder keeps its own ageing (wear: false would take it off)');
   // seeded variation stretches the shape, and the points and parts on it move with it
   const tipped = assemble({ domain: 'sculpt', seed: 7, res: 16, shapes: [{ box: [.2, 1, .2], at: [0, .5, 0], rigid: true }], points: { tip: [0, 1, 0] }, parts: [{ as: 'cap', at: [0, 1, 0], res: 12, shapes: [{ ball: .05 }] }] });
@@ -195,6 +196,9 @@ import * as T from 'three';
   assert.ok(sPolice.domain === 'vehicle' && sPolice.options?.style === 'police' && !sPolice.materials && sPolice.suggested && !sPolice.colour, 'police car: the police style with its own materials and colours');
   assert.ok(sRed.options?.style === 'sports' && /^#/.test(sRed.colour), 'red sports car: the sports style in the colour asked for');
   assert.ok(generate.spec('police car', { seed: 3, reskin: true }).materials, 'reskin: true puts the network\'s materials on');
+  const sRust = generate.spec('rusty barrel', { seed: 3 });
+  assert.ok(sRust.materials?.main && !Array.isArray(sRust.materials), 'a surface named in the prompt (rusty barrel) goes on the main material only');
+  assert.ok(!generate.spec('red brick house', { seed: 3 }).materials, 'not when the builder is made of it already (a brick house)');
 
   const sDragon = generate.spec('emerald dragon', { seed: 11 });
   assert.equal(sDragon.domain, 'creature', 'dragon routes to creature domain');

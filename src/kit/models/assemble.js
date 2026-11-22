@@ -428,15 +428,16 @@ const withColours = new WeakMap();   // (a part with vertex colours, its wear, k
 function applyReskin(root, matMap) {
   if (!matMap) return;
   const meshes = []; root.traverse(o => { if (o.isMesh && !Array.isArray(o.material)) meshes.push(o); });
-  let main = null;
-  if (matMap.main) {
+  // the main material: a builder's body by its name (a vehicle's paint, doors and all), or else what covers most of it
+  let main = null; const BODY = /^(paint|body|wall|hull)$/, bodies = new Set(meshes.filter(m => BODY.test(m.name)).map(m => m.material));
+  if (matMap.main && !bodies.size) {
     const by = new Map(); root.updateMatrixWorld(true);
     for (const m of meshes) { const s = new Vector3(); m.matrixWorld.decompose(_d, new Quaternion(), s); by.set(m.material, (by.get(m.material) || 0) + areaOf(m.geometry) * Math.abs(s.x * s.y)); }
     let most = -1; for (const [mat, a] of by) if (a > most) { most = a; main = mat; }
   }
   for (const m of meshes) {
     const key = m.userData.materialSlot ?? m.name;
-    let mat = (key !== '' && key !== undefined ? matMap[key] : undefined) ?? (main && m.material === main ? matMap.main : undefined) ?? matMap.default;
+    let mat = (key !== '' && key !== undefined ? matMap[key] : undefined) ?? (matMap.main && (bodies.size ? bodies.has(m.material) : m.material === main) ? matMap.main : undefined) ?? matMap.default;
     if (!mat) continue;
     if (m.geometry.attributes.color && !mat.vertexColors) { let c = withColours.get(mat); if (!c) { c = mat.clone(); c.vertexColors = true; withColours.set(mat, c); } mat = c; }
     m.material = mat;

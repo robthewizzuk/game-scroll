@@ -50,7 +50,7 @@ try {
     const it = items[i], x = i % cols, y = Math.floor(i / cols) * rowsPer, t0 = performance.now();
     const obj = await again(() => M.generate(it.input, { seed, ...(Q.get('uv') ? { uvTile: +Q.get('uv') } : {}) })), ms = performance.now() - t0, S = obj.userData.generatedSpec;
     const what = S.domain + (S.kind ? ':' + S.kind : '') + (S.freeform ? ' freeform' : '') + '  ' + (S.confidence ?? '');
-    const mats = (S.materials || S.suggested || []).map(m => typeof m === 'string' ? m : Array.isArray(m) ? m[0] : Object.keys(m).find(k => k !== 'glow' && k !== 'bias')).join(', ');
+    const mats = [].concat(S.materials ? (Array.isArray(S.materials) ? S.materials : Object.entries(S.materials).map(([k, m]) => k + ':' + (Array.isArray(m) ? m[0] : m))) : (S.suggested || []).map(m => '(' + (Array.isArray(m) ? m[0] : m) + ')')).map(m => typeof m === 'string' ? m : Array.isArray(m) ? m[0] : Object.keys(m).find(k => k !== 'glow' && k !== 'bias')).join(', ');
     let meshes = 0; obj.traverse(o => { if (o.isMesh) meshes++; });
     info.push(`${it.label.padEnd(30)} ${what.padEnd(28)} ${String(tris(obj)).padStart(6)} tris ${String(meshes).padStart(3)} meshes ${ms.toFixed(0).padStart(5)} ms  ${mats}`);
     await shoot(obj, x, y, [it.label, what, mats]);

@@ -377,18 +377,26 @@ function buildFinalSpec(input, o = {}, inferred = null) {
  */
 // Words that name a colour outright (from the dataset's colours, without the ones that also name a stuff: steel, ice, oak...)
 const COLOUR_WORD = /\b(crimson|red|scarlet|ruby|azure|blue|cobalt|sapphire|emerald|green|jade|viridian|golden|gold|gilded|amber|yellow|cyan|aqua|violet|purple|amethyst|silver|chrome|white|obsidian|black|ebony|copper|bronze|orange|brown|walnut|tan)\b/i;
+// Words that name what a thing is made of or covered in (the dataset's finishes, without wood: the wooden props are already wood)
+const SURFACE_WORD = /\b(rust|rusty|rusted|corroded|runic|runes?|crystal|crystalline|quartz|dragonscale|scaled|scales|reptile|striped|stripes|hazard|emblem|heraldic|crested|metallic|metal|forged|stone|granite|marble|brick|masonry|concrete|cement)\b/i;
 const promptOf = input => typeof input === 'string' ? input : (input && typeof input === 'object' && !ArrayBuffer.isView(input) && typeof (input.prompt ?? input.text) === 'string' ? input.prompt ?? input.text : '');
 /**
  * A builder's thing (prop, weapon, vehicle, building, fort, creature, tree) keeps the builder's own materials, made for
- * each of its parts (a car's glass, tyres and lamps, a crate's planks and its ageing): the network's materials go on it
- * only with reskin: true (then onto its main material alone). A colour named in the prompt is the builder's own colour
+ * each of its parts (a car's glass, tyres and lamps, a crate's planks and its ageing). A surface named in the prompt
+ * ('rusty barrel', 'stone car') puts the network's first material on its main material only; reskin: true puts all
+ * of them on (by slot, the first also on the main material), reskin: false none. A colour named in the prompt is the builder's own colour
  * (a weapon's: its polymer parts), and a vehicle's style named in it (police, taxi, jet, fire...) is its style. What
  * the network picked is kept on the spec as suggested.
  */
 function builderSpec(spec, input, o) {
   if (spec.domain === 'sculpt') return spec;
   const text = promptOf(input), out = { ...spec };
-  if (!o.reskin) { if (out.materials) out.suggested = out.materials; delete out.materials; }
+  // a surface named in the prompt ('rusty barrel', 'stone car') goes on the builder's main material, the rest of it
+  // its own (a barrel's hoops stay iron); not when the builder is already made of it (a brick house)
+  const said = text.match(SURFACE_WORD), asked = o.reskin ?? (!!said && !String(out.kind || '').includes(said[1].toLowerCase().replace(/(ic|ed|y|s)$/, '')));
+  if (out.materials) out.suggested = out.materials;
+  if (asked && out.materials?.length) out.materials = o.reskin ? out.materials : { main: out.materials[0] };
+  else delete out.materials;
   if (!COLOUR_WORD.test(text) && o.colour === undefined && o.color === undefined) delete out.colour;
   else if (out.domain === 'weapon' && out.colour) { out.finish = out.colour; delete out.colour; }
   if (out.domain === 'vehicle' && out.kind) {

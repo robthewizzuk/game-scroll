@@ -1608,7 +1608,8 @@ wear(wall, { moss: .7 });                                                    // 
   a sculpt given as a list of shapes is made in a background worker and the card waits for it (one
   given as a distance function is made on the spot: a function can't be sent to a worker).
 - **`assemble(spec, o)`**, **`decodeSpec(tensor320)`**, **`encodeSpec(spec)`**, **`ASSEMBLE_SCHEMA`**: unified Option A + B + C 3D assembler and 320-float NPU tensor bridge. Pass an `AssetSpec` combining custom multi-slot/extruded `sculpt` (plus built-in `extrude` profile names `'blade'`, `'dagger'`, `'axe'`, `'wing'`, `'fin'`, `'shield'`, `'crystal'`, `'crest'`) and blend-graph `materials`, or pick an Option C domain (`domain: 'prop' | 'weapon' | 'vehicle' | 'building' | 'fort' | 'creature' | 'tree'`, `kind`, `materials` re-skinning, recursive sub-`parts`, `wear`, `anchor: 'origin' | 'bottom' | 'center'`, `targetSize`, `points`) — or pass a normalized 320-float `[0..1]` tensor from on-device NPU/ONNX inference directly to `assemble(vec)` / `decodeSpec(vec)`. A builder's `materials` go on by name: an object
-  by part or slot name (`{ body: 'paint' }`), `main` (the material covering most of it, wherever it is used) or
+  by part or slot name (`{ body: 'paint' }`), `main` (its body: the parts named paint, body, wall or hull, or else the
+  material covering most of it, wherever it is used) or
   `default` (every part); an array is by slot, its first also `main` (a building's or fort's `main` is its `wall`).
   Parts nobody named keep the builder's own materials. Seeded variation (`vary`, on with a seed) stretches a sculpt's
   proportions and moves its `points` and `parts` with it, so a grip or a tip stays on the shape. A sculpt's textures
@@ -1617,9 +1618,10 @@ wear(wall, { moss: .7 });                                                    // 
   What it picks from a builder (a prop, weapon, vehicle, building, fort, creature or tree) keeps that builder's own
   materials, made part by part (a car's glass, tyres and lamps, a crate's planks and its ageing): a colour named in the
   prompt is the builder's colour (`'red sports car'`; a weapon's polymer parts), a vehicle style named in it is its style
-  (`'police car'`, `'fire truck'`, `'double decker bus'`), and `wear` words (rusty, mossy, snowy) age it. The network's
-  own materials for it are on the spec as `suggested`; `{ reskin: true }` puts them on, on the builder's main material
-  only. Sculpts it makes have their textures repeat 4 times a metre (`uvTile: .25`), so runes, scales and stripes show
+  (`'police car'`, `'fire truck'`, `'double decker bus'`), and `wear` words (rusty, mossy, snowy) age it. A surface named
+  in it (`'rusty barrel'`, `'stone car'`, `'runic chest'`) goes on the builder's main material only (a vehicle's paint,
+  a building's walls), the rest keeping its own: the barrel's hoops stay iron, a police car its stripes. The network's
+  own materials are on the spec as `suggested`; `{ reskin: true }` puts all of them on, `{ reskin: false }` none. Sculpts it makes have their textures repeat 4 times a metre (`uvTile: .25`), so runes, scales and stripes show
   on a sword or a shield. What it knows: its training prompts (`scripts/gen3d-model/build-dataset.mjs`); a word it never
   saw (`'taxi'` alone) can land on an odd thing, and a drawing alone is right about 7 times in 10.
   To look at what it makes: `node scripts/gen3d-model/sheet.cjs out.png "prompts=police car|glowing rune sword" [sketch=sword,star] [plain] [zoom=2] [--webgpu]`.
