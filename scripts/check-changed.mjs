@@ -35,7 +35,7 @@ const PARTS = {
   // the Worker and the licence list: the guards' mutation check
   guards: 'workers/hearts/|src/licences\\.js|scripts/(licence-check|mutants)\\.mjs',
   // the 3D kit's WebGPU path, SGSR 2, frame pacing, shaders made ahead and their checks
-  gpu3d: 'src/kit/(hd3d|hd3d-gpu|hd3d-gpu-motion|hd3d-gpu-trace|trace-guard|sgsr2|speed|particles-gpu|power|gpu|toon3d|bloom)\\.js|src/detail-(tour|scenes)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|src/kit/pipes\\.js|scripts/(upscale-compare|close-up|look-compare|gpu-loss|shader-replay)',
+  gpu3d: 'src/kit/(hd3d|hd3d-gpu|hd3d-gpu-motion|hd3d-gpu-trace|trace-guard|sgsr2|speed|particles-gpu|power|gpu|toon3d|bloom)\\.js|src/detail-(tour|scenes)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|src/kit/(pipes|texts)\\.js|scripts/(upscale-compare|close-up|look-compare|gpu-loss|shader-replay|texts-check)',
   // the upscalers on WebGPU
   'sgsr-webgpu': 'src/kit/(hd3d|hd3d-gpu|hd3d-gpu-motion|sgsr2|speed|particles-gpu|power|gpu|toon3d)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|scripts/upscale-compare',
   // the upscaler on WebGL (the WebGPU-only files, hd3d-gpu.js, hd3d-gpu-motion.js, particles-gpu.js and power.js, never reach it)
@@ -76,7 +76,7 @@ const QUICK = [
 const SLOW = [
   { job: 'guards', part: 'guards', github: 'about 2 min', run: ['(cd workers/hearts && npm ci && npx wrangler d1 migrations apply game-scroll-hearts --local)', 'node scripts/mutants.mjs'] },
   { job: 'looks-3d', part: 'gpu3d', github: 'about 4 min', run: ['node scripts/close-up.cjs', 'PICK=dust node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu', 'PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu && PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look-gl"'] },
-  { job: 'gpu-recovery', part: 'gpu3d', github: 'about 5 min', run: ['npm run build:bundled', 'node scripts/gpu-loss.cjs gravity-grip bumper-bowl && node scripts/gpu-loss.cjs gravity-grip --when feed && node scripts/gpu-loss.cjs --when traced', 'node scripts/shader-replay.cjs paint-run bunker-breakout --runs 2'] },
+  { job: 'gpu-recovery', part: 'gpu3d', github: 'about 5 min', run: ['npm run build:bundled', 'node scripts/gpu-loss.cjs gravity-grip bumper-bowl && node scripts/gpu-loss.cjs gravity-grip --when feed && node scripts/gpu-loss.cjs --when traced', 'node scripts/shader-replay.cjs paint-run bunker-breakout --runs 2', 'node scripts/texts-check.cjs bunker-breakout'] },
   { job: 'sgsr', part: 'sgsr-webgpu', github: '3 machines, 4 to 6 min each',
     run: ['still,camera-moves,box-moves', '=anti-aliasing,=anti-aliasing-still,textured-still', '=anti-aliasing-box,textured-camera'].map(s => `node scripts/upscale-compare.cjs --webgpu --scenes '${s}'`),
     verify: ["node scripts/upscale-compare.cjs --webgpu --scenes '${{ matrix.scenes }}'", "scenes: 'still,camera-moves,box-moves'", "scenes: '=anti-aliasing,=anti-aliasing-still,textured-still'", "scenes: '=anti-aliasing-box,textured-camera'"] },

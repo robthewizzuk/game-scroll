@@ -1,0 +1,49 @@
+# Shader texts kept between starts (src/kit/texts.js): are they the texts three.js writes, in every 3D game that
+# draws with WebGPU? Each Next Gen, Board, AR and Classic Console game is started four times on one browser
+# profile: every kept text that is met again is written afresh and compared, then they are used, then one is
+# turned away and three must build it after all (scripts/texts-check.cjs, docs/testing.md). Hours of machine time
+# in all, so it runs when the store or its check changes, not on every pull request (there the "gpu-recovery" job
+# runs one small game). "Run workflow" runs it on any branch: do that before TEXTS.proved moves to a new three.js.
+name: Shader texts
+
+on:
+  pull_request:
+    paths: ['src/kit/texts.js', 'scripts/texts-check.cjs', '.github/workflows/shader-texts.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shader-texts-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  texts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
+    name: kept texts (${{ matrix.part }} of 8)
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Node, packages and the test browser
+        uses: ./.github/actions/browser
+
+      - name: Build the app with games inside
+        run: npm run build:bundled
+
+      - name: Every kept text is the text three writes, and they are used
+        run: node scripts/texts-check.cjs --eras nextgen,board,ar,console --part ${{ matrix.part }}/8 --json "$RUNNER_TEMP/texts-${{ matrix.part }}.json"
+
+      - name: Keep the counts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: shader-texts-${{ matrix.part }}
+          path: ${{ runner.temp }}/texts-${{ matrix.part }}.json
+          if-no-files-found: ignore
+          retention-days: 14

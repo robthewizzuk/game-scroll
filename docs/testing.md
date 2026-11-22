@@ -615,7 +615,8 @@ the profile. Compare launches and counts, and the main thread's own time in the 
 ```bash
 npm run build:bundled
 node scripts/texts-check.cjs                      # Long Shadow and Solis Bay, each started four times on one browser profile
-node scripts/texts-check.cjs --all --json t.json  # every Next Gen game (hours: a job for a night, or before TEXTS.proved moves)
+node scripts/texts-check.cjs --all --json t.json  # every Next Gen game (hours here: the "Shader texts" workflow runs every 3D game on GitHub)
+node scripts/texts-check.cjs --eras board,ar --part 1/4   # every game of those kinds, a quarter of them
 node scripts/texts-check.cjs solis-bay --shots /tmp/texts   # and a picture of the round with kept texts beside one without
 ```
 
@@ -638,12 +639,17 @@ fingerprint that misses something a text depends on: the wrong text would then b
   with no error from three or the chip. Without this a turned-away replay draws its object with three's
   plain grey material until the next start.
 
+The pull request check runs it on one small game (`gpu-recovery`, when a 3D kit file changes). The **Shader
+texts** workflow (`.github/workflows/shader-texts.yml`) runs every Next Gen, Board, AR and Classic Console game in
+eight parts, when `texts.js` or the check changes and from "Run workflow" on any branch: run it before
+`TEXTS.proved` moves to a new three.js, and before a release that changed a lot of the 3D kits.
+
 In the app one kept text in `TEXTS.audit` (20) is checked the same way on the phone itself, on another twentieth
 each start, and one difference throws every kept text away and leaves the store off until the next update
 (`textStats().off` says why; so does the phone tour's report). The store is also off on the dev server (no code
 version to key by), and on any three.js other than `TEXTS.proved`: after an update of three, read
 `NodeBuilder.build` and `WGSLNodeBuilder.buildCode` again for anything new that happens between the stages, run
-`--all`, then move `TEXTS.proved` (the kit test fails until then, with these words).
+the Shader texts workflow on the branch, then move `TEXTS.proved` (the kit test fails until then, with these words).
 
 ## Play on a 3D game: the loading screen before a round
 

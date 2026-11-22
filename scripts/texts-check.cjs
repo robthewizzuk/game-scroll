@@ -8,7 +8,9 @@
 //   4. the third kept text used is turned away as one that does not fit (TEXTS.spoil): the store switches itself off,
 //      that shader is built by three after all, on the same builder, and the round starts with nothing refused.
 // Usage: npm run build:bundled && node scripts/texts-check.cjs [ids...] [--least 0.6] [--json file] [--shots dir]
-//   no ids: long-shadow and solis-bay; --all: every Next Gen game
+//   no ids: long-shadow and solis-bay; --all: every Next Gen game; --eras nextgen,board,ar,console: every game of those
+//   kinds (one that draws with WebGL here is passed over);
+//   --part 2/8: the second eighth of them (the workflow's machines take a part each)
 //   --shots dir: a picture of each game's first frames of play on launch 3 beside one with the store off (to look at:
 //                a round is not the same twice, so they are not compared by number; scripts/look-compare.cjs
 //                TEXTS=1 compares the still scenes)
@@ -18,12 +20,12 @@ const { chromium } = require('playwright');
 const path = require('path'), fs = require('fs'), os = require('os');
 (async () => {
   const args = process.argv.slice(2), opt = n => { const i = args.indexOf(n); return i >= 0 ? args.splice(i, 2)[1] : null; }, flag = n => { const i = args.indexOf(n); if (i >= 0) args.splice(i, 1); return i >= 0; };
-  const least = +(opt('--least') || .6), json = opt('--json'), shots = opt('--shots'), every = flag('--all'), port = +(process.env.PORT || 4197);
+  const least = +(opt('--least') || .6), json = opt('--json'), shots = opt('--shots'), all = flag('--all'), eras = (opt('--eras') || (all ? 'nextgen' : '')).split(',').filter(Boolean), every = eras.length > 0, part = opt('--part'), port = +(process.env.PORT || 4197);
   let ids = args.filter(a => !a.startsWith('--'));
   const server = await (await import('vite')).preview({ preview: { port, strictPort: true }, ...(process.env.OUT ? { build: { outDir: path.resolve(process.env.OUT) } } : {}) });
   const icd = path.join(path.dirname(chromium.executablePath()), 'vk_swiftshader_icd.json');
   if (shots) fs.mkdirSync(shots, { recursive: true });
-  const all = []; let bad = 0;
+  const out = []; let bad = 0;
   const launch = async (dir, id, mode, shot) => {
     const ctx = await chromium.launchPersistentContext(dir, {
       args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--use-angle=vulkan', '--enable-features=Vulkan'], env: { ...process.env, VK_ICD_FILENAMES: icd },
@@ -34,7 +36,7 @@ const path = require('path'), fs = require('fs'), os = require('os');
     p.on('console', m => { if (m.type() === 'error' || /Kept shader text|WGSL|validation/i.test(m.text())) errs.push(m.text()); });
     try {
       await p.goto(`http://localhost:${port}/`); await p.waitForFunction(() => window.__gs, null, { timeout: 60000 });
-      if (every && !ids.length) ids = await p.evaluate(() => __gs.GAMES.filter(g => g.era === 'nextgen').map(g => g.id));
+      if (every && !ids.length) ids = await p.evaluate(eras => __gs.GAMES.filter(g => eras.includes(g.era)).map(g => g.id), eras);
       await p.evaluate(async mode => {
         const T = __gs.texts.TEXTS; T.audit = 0; T.verify = mode === 'verify'; T.on = mode !== 'off'; T.spoil = mode === 'spoil' ? 3 : 0;
         while (!window.__gpu) await new Promise(r => setTimeout(r, 50)); window.__gpu.pick('webgpu'); await window.__gpu.ready();
@@ -53,15 +55,20 @@ const path = require('path'), fs = require('fs'), os = require('os');
     } finally { await ctx.close(); }
   };
   if (every && !ids.length) { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-texts-')); await launch(dir, null, 'on'); fs.rmSync(dir, { recursive: true, force: true }); }
+  if (every && !ids.length) { console.log(`texts-check: no game of ${eras.join(', ')}`); process.exit(1); }
   if (!ids.length) ids = ['long-shadow', 'solis-bay'];
+  if (part) { const [i, n] = part.split('/').map(Number); ids = ids.sort().filter((_, k) => k % n === i - 1); console.log(`part ${i} of ${n}: ${ids.join(', ')}`); }
   for (const id of ids) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-texts-'));
     try {
-      const a = await launch(dir, id, 'on'), b = await launch(dir, id, 'verify'), c = await launch(dir, id, 'on', shots && path.join(shots, id + '-kept.png'));
+      const a = await launch(dir, id, 'on');
+      // (a game that draws with WebGL here builds no WGSL: nothing to keep. Asked for by name, that is a failure)
+      if (!a.builds && !a.off && every) { console.log(`${id}: no shader built on WebGPU (drawn with ${a.backend || 'WebGL'} here): nothing to keep`); out.push({ id, a }); fs.rmSync(dir, { recursive: true, force: true }); continue; }
+      const b = await launch(dir, id, 'verify'), c = await launch(dir, id, 'on', shots && path.join(shots, id + '-kept.png'));
       const d = await launch(dir, id, 'spoil');
       if (shots) { const d2 = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-texts-')); await launch(d2, id, 'off', path.join(shots, id + '-off.png')); fs.rmSync(d2, { recursive: true, force: true }); }
       const share = c.builds ? c.hits / c.builds : 0, why = [];
-      if (a.backend !== 'webgpu') why.push(`drawn with ${a.backend}, not WebGPU`);
+      if (!a.builds) why.push(`no shader built on WebGPU (drawn with ${a.backend || 'WebGL'})`);
       if (a.off || b.off || c.off) why.push('the store is off: ' + (a.off || b.off || c.off));
       if (!a.kept) why.push('launch 1 kept nothing');
       if (b.wrong) why.push(`${b.wrong} of ${b.audits} kept texts were not what three wrote the second time: ${b.why.slice(0, 6).join('; ')}`);
@@ -74,13 +81,13 @@ const path = require('path'), fs = require('fs'), os = require('os');
       console.log(`   Play to round ${[a, b, c].map(r => (r.round / 1000).toFixed(0) + ' s').join(', ')} (software drawing: not a phone's seconds) · builds held the main thread ${a.ms}, ${b.ms}, ${c.ms} ms: fingerprints ${a.printMs}, ${b.printMs}, ${c.printMs}, noting what a build leaves ${a.keepMs}, ${b.keepMs}, ${c.keepMs}, putting kept texts back ${a.backMs}, ${b.backMs}, ${c.backMs}`);
       if (a.unfits.length) console.log('   Fit no replay because: ' + a.unfits.slice(0, 8).join(' · ').slice(0, 400));
       for (const e of [...new Set([...a.errs, ...b.errs, ...c.errs])].slice(0, 5)) console.log('   ! ' + e.slice(0, 220));
-      all.push({ id, a, b, c, d });
+      out.push({ id, a, b, c, d });
       if (why.length) { bad++; console.log(`FAIL ${id}: ${[...new Set(why)].join(' · ')}`); }
     } catch (e) { bad++; console.log(`FAIL ${id}: ${String(e.message).split('\n')[0]}`); }
     fs.rmSync(dir, { recursive: true, force: true });
   }
   server.httpServer.close();
-  if (json) fs.writeFileSync(json, JSON.stringify(all, null, 1));
+  if (json) fs.writeFileSync(json, JSON.stringify(out, null, 1));
   console.log(bad ? `texts-check: ${bad} failed` : `texts-check: ${ids.join(', ')} ok (every kept text is the text three writes, and they are used)`);
   process.exit(bad ? 1 : 0);
 })();

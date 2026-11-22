@@ -367,6 +367,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: node scripts/shader-replay.cjs paint-run bunker-breakout --runs 2
 
+      # (the shader texts three.js wrote, kept on the phone and put back at the next start: src/kit/texts.js. Four launches on
+      # one profile: every kept text met again is written afresh and compared, then they are used, then one is turned away
+      # and three must build it after all. The big games are run by hand before a release: docs/testing.md. scripts/texts-check.cjs)
+      - name: Shader text kept between starts is the text three writes
+        if: ${{ !cancelled() }}
+        run: node scripts/texts-check.cjs bunker-breakout
+
   # The upscalers against the same scene drawn at twice the size (scripts/upscale-compare.cjs): SGSR 2 no
   # worse than a plain stretch, and our changes to it no worse than Qualcomm's shader as it was; on WebGPU
   # also the sharper textures under it. The WebGPU run is split in three by scene (about 5 to 7 minutes each
