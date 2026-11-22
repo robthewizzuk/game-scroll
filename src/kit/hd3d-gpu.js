@@ -41,6 +41,7 @@ export { HALF, halfCheck, halfInfo, halfTexts } from './half.js';
 export { SUB, subgroupsInfo } from './subgroups.js';
 import { RECIPES, lookK } from './models/recipes.js';
 import { seeded } from './models/materials.js';
+import { compileGraph, graphMeta } from './models/graph.js';
 import { oitPass } from 'three/examples/jsm/tsl/display/OITPassNode.js';
 import { dropsNode, DROPS_N } from './lens-drops.js';
 import { BLOOM, bloomOver, flareGhosts } from './bloom.js';
@@ -1638,7 +1639,7 @@ const hash21 = q => fract(sin(dot(q, vec2(127.1, 311.7))).mul(43758.5453));
 // the close-up look's share of a pixel by the baked texels it covers: all of it up to half a texel, none from one texel
 const NEAR_FADE = [.5, 1];
 function recipeTwin(gm) {
-  const R = gm.userData.recipe, REC = RECIPES[R.name], Cls = gm.isMeshPhysicalMaterial ? MeshPhysicalNodeMaterial : MeshStandardNodeMaterial;
+  const R = gm.userData.recipe, META = R.graph ? graphMeta(R.graph) : RECIPES[R.name], Cls = gm.isMeshPhysicalMaterial ? MeshPhysicalNodeMaterial : MeshStandardNodeMaterial;
   const copy = () => { const m = new Cls(); for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k]; return m; };
   const rp = gm.map.repeat, solidK = R.solid ? (typeof R.solid === 'number' ? R.solid : 2) : 0, plain = !solidK && !R.scatter;
   const ax = abs(NW), useX = ax.x.greaterThan(ax.y).and(ax.x.greaterThan(ax.z)), useY = ax.y.greaterThan(ax.z);
@@ -1652,11 +1653,13 @@ function recipeTwin(gm) {
   const look = t => (R.scatter ? four((dx, dy) => read(t, moved(dx, dy))) : read(t, q));
   // (laid on by position or scattered: the kit reads the textures; by the mesh's UVs three reads them itself)
   const B = plain ? null : { col: look(gm.map), rough: look(gm.roughnessMap).g, metal: gm.metalnessMap ? look(gm.metalnessMap).b : float(1),
+    ...(gm.emissiveMap ? { emit: look(gm.emissiveMap).rgb } : {}),
     n: bumpN(look(gm.userData.recipeHeight || gm.map).r, gm.normalScale.x * .06 * (solidK || 1), TSL.normalView) };
   if (B) {
     far.colorNode = B.col.mul(materialColor);
     far.roughnessNode = B.rough.mul(materialRoughness);
     if (gm.metalnessMap) far.metalnessNode = B.metal.mul(TSL.materialMetalness);
+    if (B.emit) { far.emissiveNode = B.emit.mul(materialEmissive); far.emissiveMap = null; }
     far.normalNode = B.n;
     far.map = far.roughnessMap = far.metalnessMap = far.normalMap = null;
   }
@@ -1669,21 +1672,25 @@ function recipeTwin(gm) {
   // pixels the textures are stretched over. A floor the camera stands on is close-up at its feet and
   // baked further off. The recipe is read where the textures were painted from (the same tile, and with
   // scatter the same four moved tiles), so the two looks lie on top of each other where they fade.
-  const near = copy(), O = seeded(tslOps(TSL), R.seed), K = lookK(REC, R.look, O);
+  const near = copy(), Oraw = tslOps(TSL), O = R.graph ? Oraw : seeded(Oraw, R.seed), graphFn = R.graph ? compileGraph(R.graph, Oraw, R.seed) : null, K = graphFn ? null : lookK(META, R.look, O);
   const num = v => (typeof v === 'number' ? float(v) : v), ref = TSL.materialReference;
   // (painted from the top row down, and a texture's v runs up: the recipe's y is turned over)
-  const rec = qq => { const t = fract(qq); return REC.f(O, vec2(t.x, t.y.oneMinus()).mul(REC.P), K); };
+  const rec = qq => { const t = fract(qq), pt = vec2(t.x, t.y.oneMinus()).mul(META.P); return graphFn ? graphFn(pt) : META.f(O, pt, K); };
   const recs = R.scatter ? [rec(moved(0, 0)), rec(moved(1, 0)), rec(moved(0, 1)), rec(moved(1, 1))] : [rec(q)];
   const part = k => (R.scatter ? four((dx, dy) => num(recs[dx + dy * 2][k])) : num(recs[0][k]));
   // baked texels to a pixel of the screen, along the way the tiles are squeezed most (under SGSR 2: of the picture it builds)
   const per = max(length(dFdx(q)), length(dFdy(q))).mul(MIP_K).mul(gm.map.image?.width || 256), w = smoothstep(NEAR_FADE[0], NEAR_FADE[1], per).oneMinus();
   const col = sRGBTransferEOTF(part('col')), rough = part('rough').clamp(0, 1), metal = part('metal').clamp(0, 1);
-  const bent = bumpN(part('h'), gm.normalScale.x * .05 * (solidK || 1 / Math.max(rp.x, rp.y)) * REC.P / 4, TSL.normalView);
+  const hasEmit = !!gm.emissiveMap && !!META.emissive;
+  const emitLin = hasEmit ? sRGBTransferEOTF(part('emit').clamp(0, 1)) : null;
+  const bent = bumpN(part('h'), gm.normalScale.x * .05 * (solidK || 1 / Math.max(rp.x, rp.y)) * META.P / 4, TSL.normalView);
   // (the colour's alpha is a plain 1, as it was: three reads it for the shadow pass, which then drops the rest)
   if (B) {
     near.colorNode = vec4(mix(B.col.rgb, col, w), 1).mul(materialColor);
     near.roughnessNode = mix(B.rough, rough, w).mul(materialRoughness);
-    near.metalnessNode = mix(B.metal, metal, w).mul(TSL.materialMetalness);
+    if (gm.metalnessMap) near.metalnessNode = mix(B.metal, metal, w).mul(TSL.materialMetalness);
+    if (B.emit && emitLin) { near.emissiveNode = mix(B.emit, emitLin, w).mul(materialEmissive); near.emissiveMap = null; }
+    else if (B.emit) { near.emissiveNode = B.emit.mul(materialEmissive); near.emissiveMap = null; }
     near.normalNode = normalize(mix(B.n, bent, w));
     near.map = near.roughnessMap = near.metalnessMap = near.normalMap = null;
   } else {
@@ -1692,6 +1699,7 @@ function recipeTwin(gm) {
     near.colorNode = vec4(mix(materialColor.rgb, col.mul(ref('color', 'color', near)), w), 1);
     near.roughnessNode = mix(materialRoughness, rough.mul(ref('roughness', 'float', near)), w);
     near.metalnessNode = mix(TSL.materialMetalness, metal.mul(ref('metalness', 'float', near)), w);
+    if (emitLin) near.emissiveNode = mix(materialEmissive, emitLin.mul(ref('emissive', 'color', near)).mul(ref('emissiveIntensity', 'float', near)), w);
     near.normalNode = normalize(mix(TSL.materialNormal, bent, w));
   }
   near.name = (gm.name || 'recipe') + ':near';

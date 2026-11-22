@@ -5018,11 +5018,54 @@ export interface CityEvent { kind: 'crash' | 'wreck' | 'knock' | 'call' | 'bang'
 /** gs.city's police (Wanted): a unit is one police car and its officers. */
 export interface WantedUnit { car: CityCar; tactic: 'chase' | 'ram' | 'cutoff' | 'block' | 'hang'; officers: Loose[]; roadblock?: boolean; blocked?: boolean }
 /** gs.models: things made in code for Next Gen scenes (no image or model files). */
+export type ExtrudeProfileName = 'blade' | 'dagger' | 'axe' | 'wing' | 'fin' | 'shield' | 'crystal' | 'crest';
 export interface SculptShape {
-  ball?: number; box?: [number, number, number]; cylinder?: [number, number]; torus?: [number, number]; cone?: [number, number];
+  ball?: number; box?: [number, number, number]; cylinder?: [number, number] | [number, number, number]; torus?: [number, number]; cone?: [number, number];
   capsule?: [[number, number, number], [number, number, number]]; r?: number; round?: number;
   at?: [number, number, number]; rot?: [number, number, number]; scale?: number | [number, number, number];
   blend?: number; cut?: boolean; colour?: string; color?: string;
+  material_slot_id?: string | number; materialSlot?: string | number; slot?: string | number; material?: string | number; mat?: string | number;
+  rigid?: boolean | number | [number, number, number];
+  extrude?: [number, number][] | ExtrudeProfileName; depth?: number; bevel?: number; holes?: [number, number][][]; taper?: number | { amount?: number }; curveSegments?: number; seg?: number; arc?: number; tubSeg?: number;
+}
+export interface BlendGraphLimits { readonly maxDepth: number; readonly maxNodes: number; readonly maxOctaves: number; readonly maxRecipes: number; readonly minPeriod: number; readonly maxPeriod: number }
+export interface BlendGraphMeta { P: number; metal: boolean; emissive: boolean; recipes: string[]; nodes: number; depth: number }
+export type BlendGraphSlotSpec = string | [string, Record<string, Loose>?] | BlendGraph;
+export interface BlendGraph {
+  P?: number; glow?: number; recipe?: string;
+  blend?: [BlendGraph | string, BlendGraph | string, Loose?];
+  mix?: [BlendGraph | string, BlendGraph | string, Loose?];
+  heightBlend?: [BlendGraph | string, BlendGraph | string, Loose?, number?];
+  bias?: number; contrast?: number;
+  layers?: ({ surface?: BlendGraph | string; material?: BlendGraph | string; mask?: Loose; height?: number; contrast?: number } & Record<string, Loose>)[];
+  base?: BlendGraph | string;
+  surface?: { col?: Loose; h?: Loose; rough?: Loose; metal?: Loose; emit?: Loose };
+  [k: string]: Loose;
+}
+export interface AssemblePartSpec extends AssetSpec { as?: string; at?: [number, number, number]; rot?: [number, number, number]; scale?: number | [number, number, number] }
+export interface AssetSpec {
+  domain?: 'sculpt' | 'prop' | 'weapon' | 'vehicle' | 'building' | 'fort' | 'creature' | 'tree';
+  kind?: string; prop?: string; weapon?: string; vehicle?: string; building?: string; fort?: string; creature?: string; tree?: string;
+  seed?: number; blend?: number; res?: number; bounds?: [[number, number, number], [number, number, number]];
+  colour?: string; color?: string; wear?: boolean | Record<string, Loose>; finish?: string; style?: string;
+  anchor?: 'origin' | 'bottom' | 'center'; targetSize?: number; name?: string;
+  materials?: BlendGraphSlotSpec[] | Record<string, BlendGraphSlotSpec>;
+  shapes?: SculptShape[] | ((x: number, y: number, z: number) => number);
+  parts?: AssemblePartSpec[]; points?: Record<string, [number, number, number]>; options?: Record<string, Loose>;
+  /** Seeded variation of a sculpt's proportions (on when seed > 0; its points and parts move with it). */
+  vary?: boolean;
+  /** A sculpt's texture repeat: metres of the shape a tile covers (.25: 4 a metre). */
+  uvTile?: number;
+  /** generate(): the network's materials for a builder's thing, not put on unless reskin: true. */
+  suggested?: BlendGraphSlotSpec[];
+  [k: string]: Loose;
+}
+export interface AssembleSchema {
+  readonly version: number; readonly tensorSize: number; readonly domains: readonly string[];
+  readonly domainKinds: Readonly<Record<string, readonly string[]>>;
+  readonly recipes: readonly string[]; readonly profiles: readonly ExtrudeProfileName[];
+  readonly primitiveKinds: readonly string[]; readonly maskKinds: readonly string[]; readonly anchors: readonly ('origin' | 'bottom' | 'center')[];
+  readonly layout: { readonly header: { readonly offset: number; readonly length: number }; readonly slots: { readonly offset: number; readonly count: number; readonly stride: number }; readonly primitives: { readonly offset: number; readonly count: number; readonly stride: number } };
 }
 /**
  * A weapon in someone's hands (gs.models.human, a gs.poses person or figure): each frame after rig.update(), update(dt, { how, pitch, yaw })
@@ -5064,8 +5107,16 @@ export interface CharacterCreator {
   options(): Loose; pack(): Loose; unpack(d: Loose): CharacterCreator;
 }
 export interface ModelsPart {
-  /** A material from a recipe: 'wood' | 'planks' | 'bark' | 'brick' | 'stone' | 'cobbles' | 'tiles' | 'concrete' | 'metal' | 'rust' | 'paint' (worn paint on metal: chips to the undercoat, stains, rust runs) | 'hull' (welded plates, heavily worn) | 'corrugated' (sheet with ribs, rust down the valleys) | 'asphalt' | 'epoxy' (a painted floor) | 'galvanised' | 'diamond' (tread plate) | 'brushed' | 'gunmetal' | 'polymer' | 'plastic' | 'tarp' | 'cardboard' | 'rubber' | 'carbon' | 'fabric' | 'leather' | 'marble' | 'dirt' | 'sand' | 'snow' | 'thatch' | 'skin' (pores and fine lines) | 'palm' (a palm trunk: rings, leaf scars, fibres). Options: the recipe's colours (colour, dark, mortar, gap, rust, deep, under, vein, grout, stone, scuff, grime, white, dust), wear (0..1 on paint, hull and corrugated: how far the paint is chipped and rusted), seed, repeat [u, v], size (texture pixels, 256), depth (parallax, WebGPU); WebGPU: closeUp (sharp detail near the camera, default on), solid (laid on by world position, metres per tile), scatter (no visible repeat). Others go to gs.hd.pbr. */
-  material(name: string, o?: { colour?: string; color?: string; wear?: number; seed?: number; repeat?: [number, number]; size?: number; depth?: number; closeUp?: boolean; solid?: boolean | number; scatter?: boolean; [k: string]: Loose }): Loose;
+  /** A material from a recipe or bounded blend graph: 'wood' | 'planks' | 'bark' | 'brick' | 'stone' | 'cobbles' | 'tiles' | 'concrete' | 'metal' | 'rust' | 'paint' (worn paint on metal: chips to the undercoat, stains, rust runs) | 'hull' (welded plates, heavily worn) | 'corrugated' (sheet with ribs, rust down the valleys) | 'asphalt' | 'epoxy' (a painted floor) | 'galvanised' | 'diamond' (tread plate) | 'brushed' | 'gunmetal' | 'polymer' | 'plastic' | 'tarp' | 'cardboard' | 'rubber' | 'carbon' | 'fabric' | 'leather' | 'marble' | 'dirt' | 'sand' | 'snow' | 'thatch' | 'skin' (pores and fine lines) | 'palm' (a palm trunk: rings, leaf scars, fibres) | 'stripes' | 'emblem' | 'scales' | 'crystal' | 'runes' (glowing incised stone runes), or a BlendGraph object (`{ heightBlend }`, `{ blend }`, `{ layers }`, `{ surface }`). Options: the recipe's colours/numbers, wear, seed, repeat [u, v], size (256), depth, closeUp, solid, scatter; others go to gs.hd.pbr. */
+  material(nameOrGraph: string | BlendGraph, o?: { colour?: string; color?: string; wear?: number; seed?: number; repeat?: [number, number]; size?: number; depth?: number; closeUp?: boolean; solid?: boolean | number; scatter?: boolean; [k: string]: Loose }): Loose;
+  /** Safe, bounded PBR blend graph without eval or new Function (`{ blend }`, `{ heightBlend }`, `{ layers }`, `{ recipe }`, `{ surface }`, procedural scalar/color masks), evaluated identically in workers and WebGPU shaders. `.validate(g)`, `.hash(g)`, `.meta(g)`, `.limits`. */
+  materialGraph: {
+    (spec: BlendGraph, o?: { seed?: number; repeat?: [number, number]; size?: number; depth?: number; closeUp?: boolean; solid?: boolean | number; scatter?: boolean; [k: string]: Loose }): Loose;
+    validate(spec: BlendGraph): { ok: boolean; meta?: BlendGraphMeta; error?: string };
+    hash(spec: BlendGraph): string;
+    meta(spec: BlendGraph): BlendGraphMeta;
+    readonly limits: BlendGraphLimits;
+  };
   /** The recipe names. */
   readonly materials: readonly string[];
   /** Ages a mesh in place (and returns it), from its own shape: outer edges rubbed lighter, creases and the part near the ground grimy, moss or snow on what faces up. Baked once into vertex colours (free to draw). edges, dirt, moss, snow 0..1; ground: metres up from its bottom that get dirty (.4); edgeColour, dirtColour, mossColour; seed; split (false: don't add corners first). */
@@ -5074,8 +5125,24 @@ export interface ModelsPart {
   prop(name: 'crate' | 'barrel' | 'drum' | 'pallet' | 'table' | 'chair' | 'bench' | 'shelf' | 'lamp' | 'fence' | 'sign' | 'bucket' | 'sack' | 'chest' | 'cone' | 'bin' | 'door' | 'pipe' | 'stall' | 'well' | 'anvil' | 'torch' | 'lever' | 'bed' | 'hay' | 'signboard' | 'container' | 'crane' | 'barrier' | 'waterbarrier' | 'mesh' | 'oildrum' | 'pallets' | 'reel' | 'cable' | 'bollard' | 'skip', o?: { seed?: number; size?: number; colour?: string; color?: string; wear?: false | Record<string, Loose>; tile?: number; lit?: number }): Loose;
   /** The prop names. */
   readonly props: readonly string[];
-  /** A mesh from soft shapes melted together or carved away, made with surface nets: each { ball: r } | { box: [w, h, d], round } | { cylinder: [r, h], round } | { torus: [R, r] } | { cone: [r, h] } | { capsule: [[x, y, z], [x, y, z]], r }, with at, rot, scale, blend (metres), cut, colour (vertex colours: use a material with vertexColors). Or a distance function (x, y, z) => d with o.bounds. Options: blend (.08), res (48, up to 128), colour. Returns a BufferGeometry (shared for the same shapes: clone before changing). */
-  sculpt(shapes: SculptShape[] | ((x: number, y: number, z: number) => number), o?: { blend?: number; res?: number; bounds?: [[number, number, number], [number, number, number]]; colour?: string; color?: string }): Loose;
+  /** A mesh (BufferGeometry) from soft SDF shapes, or a multi-material THREE.Group when shapes use `material_slot_id` / `slot`, `rigid: true` (un-voxelized box/ball/cylinder/cone/torus/capsule), or `{ extrude: [[x, y], ...], depth, bevel, holes, taper }` (thin blades/wings/fins), or when `o.materials` / `o.group` is set. Plain SDF shapes return a shared BufferGeometry; multi-material calls return a Group of per-slot Meshes whose cached BufferGeometries reuse across re-skins. */
+  sculpt(shapes: SculptShape[] | ((x: number, y: number, z: number) => number), o?: { blend?: number; res?: number; bounds?: [[number, number, number], [number, number, number]]; colour?: string; color?: string; materials?: BlendGraphSlotSpec[] | Record<string, BlendGraphSlotSpec>; wear?: boolean | Record<string, Loose>; group?: boolean; uvTile?: number; shadows?: boolean; receiveShadow?: boolean; name?: string }): Loose;
+  /** Unified Option A + B + C procedural/hybrid 3D builder: accepts an `AssetSpec` (custom multi-slot/extruded `sculpt` + blend-graph `materials`, or Option C `domain` builder `prop`/`weapon`/`vehicle`/`building`/`fort`/`creature`/`tree` with `materials` by part name, `main` or `default` (an array: by slot, its first also `main`; parts nobody named keep the builder's own), nested `parts`, `wear`, `anchor`, `targetSize`, `points`) or a normalized 320-float tensor from on-device NPU/ONNX inference. */
+  assemble(spec: AssetSpec | Float32Array | number[], o?: Partial<AssetSpec>): Loose;
+  /** Decodes a normalized [0..1] 320-float NPU/ONNX output tensor into a deterministic Option A+B+C `AssetSpec`. */
+  decodeSpec(vec: Float32Array | number[], o?: { seed?: number }): AssetSpec;
+  /** Encodes an Option A+B+C `AssetSpec` into a normalized [0..1] `Float32Array(320)` tensor matching `ASSEMBLE_SCHEMA`. */
+  encodeSpec(spec?: AssetSpec): Float32Array;
+  /** Versioned schema describing the 320-float NPU tensor layout, supported domains, recipes, extrude profiles and mask kinds. */
+  readonly ASSEMBLE_SCHEMA: AssembleSchema;
+  /** Generates a 3D asset (`THREE.Group`) live on-device from a text prompt, 2D sketch strokes (`[[{x, y}]]`), or `{ prompt, sketch, seed }`. Lazy-loads compact ~416 KB int8 weights on first call (`await generate.load()` to preload). Supports `{ mode: 'freeform' }` (or `'auto'` fallback on novel sketches) to extrude arbitrary 2D strokes directly into a beveled 3D sculpt. A builder's thing (prop, weapon, vehicle...) keeps the builder's own materials: a colour named in the prompt is its colour, a vehicle style named (police, taxi, fire, jet...) its style, a surface named in it ('rusty barrel', 'stone car') goes on its main material only; the network's materials are on the spec as `suggested`, all go on with `reskin: true`, none with `reskin: false`. Sculpts' textures repeat 4 times a metre (`uvTile`, .25). */
+  generate: {
+    (input: string | { x: number; y: number }[][] | { points: { x: number; y: number }[] }[] | Float32Array | { prompt?: string; text?: string; sketch?: { x: number; y: number }[][] | Float32Array; strokes?: { x: number; y: number }[][]; seed?: number }, o?: { seed?: number; temperature?: number; mode?: 'auto' | 'archetype' | 'freeform'; freeformThreshold?: number; depth?: number; bevel?: number; vary?: boolean; reskin?: boolean; uvTile?: number; options?: Record<string, Loose>; targetSize?: number; anchor?: 'origin' | 'bottom' | 'center'; wear?: boolean | Record<string, Loose>; colour?: string; color?: string; res?: number; blend?: number; name?: string }): Loose;
+    spec(input: Loose, o?: Loose): AssetSpec;
+    tensor(input: Loose, o?: Loose): Float32Array;
+    load(): Promise<Loose>;
+    readonly ready: boolean;
+  };
   /**
    * A tree or plant grown in code with the bark recipe and leaves drawn in code that sway and glow with the sun behind. A Group, foot at y = 0; the same options again give a copy sharing shapes and materials.
    * EZ-Tree kinds (branches that split, bend and taper): 'oak' | 'ash' | 'aspen' | 'pine' | 'bush'; size 'small' | 'medium' | 'large' (its shape).
