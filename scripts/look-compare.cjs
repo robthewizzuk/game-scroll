@@ -6,6 +6,9 @@
 //   add --webgpu to draw on WebGPU (SwiftShader's Vulkan driver here): `save base` then
 //   `check base --webgpu` compares the WebGPU path with WebGL scene by scene.
 //   PICK=materials,gpu-pcss draws only those scenes (index.html SCENES).
+//   TEXTS=1 (with PICK and --webgpu) draws each picked scene twice and takes the second drawing, whose shaders come
+//   from the texts kept of the first (src/kit/texts.js): `save base --webgpu`, then `TEXTS=1 ... check base --webgpu`
+//   is the look with kept shader texts against the look without. Fails if no kept text was used.
 //   ONLY=<tier> draws one Next Gen tier; Q=feat=-shafts,-props (see index.html) turns outdoor pieces off
 //   on both runs, to find which one makes a difference.
 const { chromium } = require('playwright');
@@ -22,11 +25,17 @@ const DETAILED = new Set(['trees', 'buildings', 'wear', 'props']);
     ? { args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--use-angle=vulkan', '--enable-features=Vulkan'], env: { ...process.env, VK_ICD_FILENAMES: icd } }
     : { args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] }), p = await b.newPage();
   const errs = [], warns = new Set(); p.on('pageerror', e => errs.push(e.message)); p.on('console', m => { if ((m.type() === 'warning' || m.type() === 'error') && (process.env.ALLWARN || /THREE|WebGPU|[Dd]evice|memory/.test(m.text()))) warns.add(m.text().slice(0, 300)); });
-  await p.goto('http://localhost:' + (process.env.PORT || 4183) + '/scripts/look-compare/?' + (gpu ? 'gpu&' : '') + (process.env.ONLY ? 'only=' + process.env.ONLY : '') + (process.env.Q ? '&' + process.env.Q : '') + (process.env.PICK ? '&pick=' + process.env.PICK : '')); await p.waitForFunction(() => window.result, null, { timeout: 1200000 });
+  await p.goto('http://localhost:' + (process.env.PORT || 4183) + '/scripts/look-compare/?' + (gpu ? 'gpu&' : '') + (process.env.ONLY ? 'only=' + process.env.ONLY : '') + (process.env.Q ? '&' + process.env.Q : '') + (process.env.PICK ? '&pick=' + process.env.PICK : '') + (process.env.TEXTS ? '&texts' : '')); await p.waitForFunction(() => window.result, null, { timeout: 1200000 });
   const res = await p.evaluate(() => window.result);
   if (res.error || errs.length) { for (const w of warns) console.log('warning:', w); console.log('FAIL', res.error || errs.join('\n')); process.exit(1); }
   for (const w of warns) console.log('three.js warning:', w);
   const backends = res.backends || {}; delete res.backends;
+  const kept = res.texts; delete res.texts;
+  if (process.env.TEXTS) {
+    if (!kept || !gpu || !process.env.PICK) { console.log('FAIL TEXTS=1 needs PICK and --webgpu'); process.exit(1); }
+    console.log(`kept shader texts: ${kept.hits} of ${kept.builds} builds took one (${kept.kept} kept, ${kept.unfit} fit no replay)${kept.off ? '; the store switched itself off: ' + kept.off : ''}`);
+    if (kept.off || !kept.hits) { console.log('FAIL no kept text was used: the pictures prove nothing about them'); process.exit(1); }
+  }
   fs.mkdirSync(dir, { recursive: true });
   let bad = 0;
   for (const [name, url] of Object.entries(res)) {
@@ -34,7 +43,7 @@ const DETAILED = new Set(['trees', 'buildings', 'wear', 'props']);
     if (mode === 'save') { fs.writeFileSync(file, png); console.log('saved', file, backends[name] ? '(' + backends[name] + ')' : ''); continue; }
     if (!fs.existsSync(file)) { console.log('MISSING', file); bad++; continue; }
     // gpu-...: scenes of features that are fuller on WebGPU (WebGL draws a lighter stand-in), so only same-backend runs compare them
-    if (gpu && name.startsWith('gpu-')) { console.log(`skip  ${name}: WebGPU draws more than WebGL here by design`); fs.writeFileSync(path.join(dir, name + '.new.png'), png); continue; }
+    if (gpu && name.startsWith('gpu-') && !process.env.TEXTS) { console.log(`skip  ${name}: WebGPU draws more than WebGL here by design`); fs.writeFileSync(path.join(dir, name + '.new.png'), png); continue; }
     const old = 'data:image/png;base64,' + fs.readFileSync(file).toString('base64');
     const d = await p.evaluate(async ([a, c]) => {
       const load = u => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = u; });

@@ -5,12 +5,18 @@
 // later, WebGPU against WebGL) pixel by pixel. Everything here is seeded: no randomness, no time.
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU, prepareConsoleGPU, setHdr } from '../../src/kit/gpu.js';
+import { TEXTS, textStats } from '../../src/kit/texts.js';
 import '@fontsource/rubik/latin-400.css'; import '@fontsource/rubik/latin-700.css'; import '@fontsource/press-start-2p/latin-400.css';   // the app's own fonts (3D text)
 // ?hdr: WebGPU's HDR output on (a half-float, extended-range canvas), as on an HDR phone screen
 if (new URLSearchParams(location.search).has('hdr')) setHdr(true);
 // ?gpu: draw on WebGPU (look-compare.cjs --webgpu), to compare with a set saved on WebGL
 const GPU = new URLSearchParams(location.search).has('gpu');
 setGpuPick(GPU ? 'webgpu' : 'webgl');
+// ?texts (look-compare.cjs TEXTS=1, with PICK and --webgpu): each picked scene is drawn twice, and the picture is the
+// second drawing, whose shaders are put back from the texts kept of the first (src/kit/texts.js; the store is off on
+// the dev server without this). Checked against a set saved without it, that is the look with kept texts against the look without.
+const KEPT = GPU && new URLSearchParams(location.search).has('texts');
+if (KEPT) { TEXTS.code = 'look-compare'; TEXTS.audit = 0; }
 await loadParts();
 if (GPU && !(await prepareGPU() && await prepareConsoleGPU())) { window.result = { error: 'WebGPU did not start in this browser' }; throw new Error(window.result.error); }
 const T = gs.THREE, out = {}, backends = {};
@@ -1044,7 +1050,7 @@ async function shadowOffScene() {
 }
 const SCENES = { ...Object.fromEntries(Object.entries(CONSOLE).map(([n, k]) => [n, () => consoleScene(k)])), 'shadow-off': () => shadowOffScene(), 'nextgen-tier3': () => nextgen(3), 'dark-tier3': () => dark(3), bloom: () => bloomScene(), 'pulse-two': () => pulseTwoScene(), 'fx-text': () => fxScene('text'), 'fx-parts': () => fxScene('parts'), 'fx-outline': () => fxScene('outline'), 'fx-pixelate': () => fxScene('pixelate'), 'fx-trails': () => fxScene('trails'), 'gpu-fx-glitch': () => fxScene('glitch'), 'gpu-fx-reflect': () => fxScene('reflect'), dust: () => dustScene(), 'fx-probe': () => fxScene('probe'), river: () => riverScene(), flood: () => floodScene(), 'gpu-fluid': () => fluidScene(), 'gpu-grains': () => grainScene(), 'gpu-gas': () => gasScene(), city: () => cityScene(), 'outdoor-tier1': () => outdoor(1), 'outdoor-tier3': () => outdoor(3), 'outdoor-physical': () => outdoor(3, true), 'gpu-cull': () => cullScene(true), 'gpu-cull-cpu': () => cullScene(false), area: () => areaScene(), 'gpu-sss': () => sssScene(), 'gpu-oit': () => oitScene(), flare: () => flareScene(), film: () => filmScene(), 'film-old': () => filmScene('old'), 'gpu-pom': () => pomScene(), batch: () => batchScene(), materials: () => materialsScene(), 'gpu-pcss': () => pcssScene(), rain: () => rainScene(), 'gpu-fog': () => fogScene(), 'gpu-mblur': () => objBlurScene(), 'gpu-gi-none': () => giScene(null), 'gpu-gi-screen': () => giScene('screen'), 'gpu-gi-voxel': () => giScene('voxel'), recipes: () => recipesScene(), 'yard-dusk': () => yardScene('rainy dusk'), 'yard-golden': () => yardScene('golden hour'), 'yard-overcast': () => yardScene('overcast'), 'yard-night': () => yardScene('night rain'), 'yard-fog': () => yardScene('fog'), 'gpu-recipes-near': () => recipesScene(true), wear: () => wearScene(), props: () => propsScene(), sculpt: () => sculptScene(), trees: () => treesScene(), buildings: () => buildingsScene(), humans: () => humansScene(), creatures: () => creaturesScene() };
 const PICK = new URLSearchParams(location.search).get('pick');
-if (PICK) try { for (const n of PICK.split(',')) if (n === 'beams') { const [pics, be] = await beamsScene(); [out['beams-sun'], out['beams-lamp'], out['motion-blur']] = pics; backends['beams-sun'] = backends['beams-lamp'] = backends['motion-blur'] = be; } else [out[n], backends[n]] = await SCENES[n](); } catch (e) { out.error = String(e && e.stack || e); }
+if (PICK) try { for (const n of PICK.split(',').flatMap(n => KEPT ? [n, n] : [n])) if (n === 'beams') { const [pics, be] = await beamsScene(); [out['beams-sun'], out['beams-lamp'], out['motion-blur']] = pics; backends['beams-sun'] = backends['beams-lamp'] = backends['motion-blur'] = be; } else [out[n], backends[n]] = await SCENES[n](); } catch (e) { out.error = String(e && e.stack || e); }
 else try {
   const only = new URLSearchParams(location.search).get('only');
   for (const t of only ? [+only] : [0, 1, 2, 3]) [out['nextgen-tier' + t], backends['nextgen-tier' + t]] = await nextgen(t);
@@ -1097,5 +1103,6 @@ else try {
 } catch (e) { out.error = String(e && e.stack || e); }
 window.__hd.force = null;
 out.backends = backends;
+if (KEPT) out.texts = textStats();
 window.result = out;
 </script>
