@@ -2482,7 +2482,19 @@ function firstFrame(c, reset, low, J, rs) {
         sum = sum.add(v.mul(wx[i].mul(wy[j])));
         if ((i === 1 || i === 2) && (j === 1 || j === 2)) { lo = lo ? min(lo, v) : v; top = top ? max(top, v) : v; }
       }
-      o.assign(vec4(clamp(sum, lo, top), o.a));
+      const cr = clamp(sum, lo, top);
+      // (and the stairs along its edges smoothed, as sgsr2.js FIRST: the edge's way from the brightness slope over the
+      // 3 x 3 small pixels round the place, and the picture averaged along it, more where the edge is clear)
+      const C = ivec2(floor(p.add(.5))), LW = vec3(.299, .587, .114);
+      const l = [...Array(9)].map((_, k) => dot(low.load(clamp(C.add(ivec2(k % 3 - 1, Math.floor(k / 3) - 1)), ivec2(0, 0), hi)).rgb, LW));
+      const g = vec2(l[2].add(l[5].mul(2)).add(l[8]).sub(l[0]).sub(l[3].mul(2)).sub(l[6]), l[6].add(l[7].mul(2)).add(l[8]).sub(l[0]).sub(l[1].mul(2)).sub(l[2]));
+      const gl = length(g), span = max(max(max(l[1], l[3]), max(l[5], l[7])), l[4]).sub(min(min(min(l[1], l[3]), min(l[5], l[7])), l[4]));
+      const t = vec2(g.y.negate(), g.x).div(max(gl, 1e-4));
+      const bl = q => { const Q = ivec2(floor(q)), fq = q.sub(floor(q)), at = (x, y) => low.load(clamp(Q.add(ivec2(x, y)), ivec2(0, 0), hi)).rgb;
+        return mix(mix(at(0, 0), at(1, 0), fq.x), mix(at(0, 1), at(1, 1), fq.x), fq.y); };
+      let acc = cr; for (const d of [-1.5, -.75, .75, 1.5]) acc = acc.add(bl(p.add(t.mul(d))));
+      const k = select(gl.lessThan(1e-4), float(0), smoothstep(.04, .2, span).mul(clamp(gl.div(max(span.mul(4), 1e-4)), 0, 1)));
+      o.assign(vec4(mix(cr, acc.div(5), k), o.a));
     });
     return o;
   })();

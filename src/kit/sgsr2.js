@@ -357,7 +357,23 @@ const UPSCALE = /* glsl */`
       sum += v * wx[i] * wy[j];
       if (i > 0 && i < 3 && j > 0 && j < 3) { lo = min(lo, v); top = max(top, v); }
     }
-    return clamp(sum, lo, top);
+    vec3 cr = clamp(sum, lo, top);
+    // (and the stairs along its edges smoothed: the small picture has none of its own smoothing, so an edge is a stair of
+    // small pixels. Across the edge the brightness changes; along it, it should not. The edge's way from the brightness
+    // slope over the 3 x 3 small pixels round the place, and the picture averaged along it, more where the edge is clear)
+    float l[9]; ivec2 C = ivec2(floor(p + 0.5));
+    for (int k = 0; k < 9; k++) l[k] = dot(texelFetch(InputColor, clamp(C + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), hi), 0).rgb, vec3(0.299, 0.587, 0.114));
+    vec2 g = vec2(l[2] + 2.0 * l[5] + l[8] - l[0] - 2.0 * l[3] - l[6], l[6] + 2.0 * l[7] + l[8] - l[0] - 2.0 * l[1] - l[2]);
+    float gl = length(g), span = max(max(max(l[1], l[3]), max(l[5], l[7])), l[4]) - min(min(min(l[1], l[3]), min(l[5], l[7])), l[4]);
+    if (gl < 1.0e-4) return cr;
+    vec2 t = vec2(-g.y, g.x) / gl; vec3 acc = cr; float n = 1.0;
+    for (int k = 1; k <= 2; k++) for (int sgn = -1; sgn <= 1; sgn += 2) {
+      highp vec2 q = p + t * (float(k) * 0.75 * float(sgn)); ivec2 Q = ivec2(floor(q)); vec2 fq = q - floor(q);
+      vec3 a = texelFetch(InputColor, clamp(Q, ivec2(0), hi), 0).rgb, b2 = texelFetch(InputColor, clamp(Q + ivec2(1, 0), ivec2(0), hi), 0).rgb;
+      vec3 c2 = texelFetch(InputColor, clamp(Q + ivec2(0, 1), ivec2(0), hi), 0).rgb, d = texelFetch(InputColor, clamp(Q + ivec2(1, 1), ivec2(0), hi), 0).rgb;
+      acc += mix(mix(a, b2, fq.x), mix(c2, d, fq.x), fq.y); n += 1.0;
+    }
+    return mix(cr, acc / n, smoothstep(0.04, 0.2, span) * clamp(gl / max(4.0 * span, 1.0e-4), 0.0, 1.0));
   }
   // the history read sharply: Catmull-Rom in 5 reads (the middle 2 x 2 in one, and the four edges)
   vec4 sharpHistory(highp vec2 uv) {
