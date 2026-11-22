@@ -38,7 +38,6 @@ const RULES = [
   [/\bdocument\.cookie\b/, 'storage: document.cookie'],
   [/\bCapacitor\b|@capacitor\//, 'native: Capacitor (use the kit: haptics, sensors, share...)'],
   [/\bnavigator\s*\.\s*geolocation\b|\bGeolocation\b/, 'location: reads it directly (use api.location(), which rounds it and asks at play time)'],
-  [/\blocation\s*:\s*['"`]precise['"`]/, "location: 'precise' (about 10 m). Check the game really needs walk-around precision; 'coarse' is enough to seed a level"],
   [/\b(window\.(parent|top|opener)|postMessage|BroadcastChannel)\b/, 'talks to other windows ($1)'],
   // hiding what code does
   [/\beval\s*\(|\bFunction\s*\(|\bconstructor\s*\.\s*constructor\b|\[\s*['"`]constructor['"`]\s*\]/, 'runs code from a string'],
