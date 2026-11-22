@@ -109,6 +109,8 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 - The crowd test page's `pin()` must mirror `bake()` in `crowd.js`.
 - **The speed report on 3D games** times only 30 to 40 updates under software graphics, so its p95 swings. Do not
   run other browser tests while it times.
+- **A big 3D game loads three times slower when four browsers share the machine** (33 s alone, 93 s with four, on a
+  4-core machine under software graphics). A check that plays several games at once gives loading that much time.
 - **A failure that only happens on GitHub** is usually a timing race: the runner is about 1.8 times slower. Bring it
   out here by slowing the page's CPU 3 times over CDP (`Emulation.setCPUThrottlingRate`).
 - Never assert how long a random game lasts, and test time-limited code with a `now` clock you control.
