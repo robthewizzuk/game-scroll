@@ -25,6 +25,7 @@
 // Kit use only: games never see this. The app says which card is on screen and when its round is played.
 import { waitsOn } from './getready.js';
 import { built } from './prof.js';
+import { openTexts, saveTexts } from './texts.js';
 
 const DB = 'gs-pipes', STORE = 'games', V = 1;
 // free(): the app says whether making them may go on now. The card on screen's pipelines are made a few at a
@@ -126,6 +127,7 @@ function record(id) {
 
 /** The app: a card of this game is the one on screen. What its rounds made before is made now, in the background. */
 export function primePipes(card, id) {
+  openTexts(id);   // (the shader texts kept for this game are read in, and the ones written from now on are its: texts.js)
   if (!PIPES.on || cards.has(card)) return;
   const H = { id, keys: new Set(), used: new Set(), made: new Map(), left: 0, dev: null, played: 0 };
   cards.set(card, H); front = H;
@@ -205,13 +207,13 @@ export function playingPipes(card, warm = false) {
   card ||= null; warm = !!card && !!warm;
   if (card === playingCard && warm === playingWarm) return;
   const now = performance.now(), was = playingCard, W = was && cards.get(was);
-  if (W) { if (!playingWarm) W.played += now - playingAt; const R = recs.get(W.id); if (R?.dirty) save(W.id); }
+  if (W) { if (!playingWarm) W.played += now - playingAt; const R = recs.get(W.id); if (R?.dirty) save(W.id); if (card !== was) saveTexts(); }
   playingCard = card; playingAt = now; playingWarm = warm;
 }
 
 // What the loading screen waits a little for: the card on screen's pipelines still being made
 waitsOn(() => front && front.left > 0 ? { soft: front.left, what: 'Shaders' } : null);
-if (typeof addEventListener === 'function') addEventListener('visibilitychange', () => { if (document.hidden) for (const R of recs.values()) if (R.dirty) save(R.id); });
+if (typeof addEventListener === 'function') addEventListener('visibilitychange', () => { if (document.hidden) { for (const R of recs.values()) if (R.dirty) save(R.id); saveTexts(); } });
 
 /* ---------- kept on this phone ---------- */
 let dbp = null;

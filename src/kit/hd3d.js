@@ -57,6 +57,7 @@ import { surfaceMath, roughMipsMath } from './surface-math.js';
 import { run as runJob, canRun as canRunJob } from './jobs.js';
 import { copyFrame, webgpu, setGpuPick, prepareGPU, gpuMending, onGpuLoss, loseGPU, gpuLosses, canvasShows, OPAQUE, SEND_CHANGED, ONE_WRITE } from './gpu.js';
 import { noWaitFrame, NOWAIT, NOWAIT_STATS } from './nowait.js';
+import { TEXTS } from './texts.js';
 import { packing } from './pack.js';
 import { ONE_SUBMIT, flushGPU, sendEarly } from './submit.js';
 import { steerFor } from './steering.js';
@@ -701,6 +702,8 @@ export const HD = {
   direct: typeof navigator === 'undefined' || !navigator.webdriver,
 };
 Object.defineProperty(HD, 'fxStep', { enumerable: false }); Object.defineProperty(HD, 'traceAgain', { enumerable: false });   // (a test lever: left out of the read-only view games get)
+// A shader's text can be written from any of the kit's settings: the fingerprint of a kept text holds them (texts.js)
+{ const ks = Object.entries(Object.getOwnPropertyDescriptors(HD)).filter(([k, d]) => 'value' in d && k !== 'direct' && k !== 'scale' && (d.value === null || typeof d.value !== 'function' && typeof d.value !== 'object')).map(([k]) => k); TEXTS.also = () => { let s = HD.tier + '|'; for (const k of ks) { const v = HD[k]; s += (v === null || typeof v !== 'object' ? v : '{}') + ','; } try { s += JSON.stringify(steered()); } catch (e) { /* no rules */ } return s; }; }
 const tier = () => TIERS[HD.tier];
 // Reflections ray traced: not switched off (HD.traced, the steering list), not after ray tracing lost this phone's
 // graphics chip (trace-guard.js), and on the best phones, or wherever it is asked for outright (HD.traced = true)

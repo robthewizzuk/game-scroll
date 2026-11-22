@@ -145,6 +145,20 @@ export function sculptVersions(read = f => readFileSync(f, 'utf8')) {
   return { __GS_SCULPT_HUMAN__: JSON.stringify(of('src/kit/models/human-shapes.js')), __GS_SCULPT_CREATURE__: JSON.stringify(of('src/kit/models/creature-shapes.js')) };
 }
 
+// The shader texts a phone keeps from one start to the next (src/kit/texts.js) are only right for the code that
+// wrote them: the kits build each shader's parts, and three.js writes the text. So a build is given a hash of all
+// the shared code (everything under src but the games, which make no shader parts themselves) and of the
+// packages installed: any change to either and every kept text is left behind. The dev server gives none, and
+// the store stays off there (a file edited under it must never be drawn with a text from before the edit).
+export function codeVersion(read = f => readFileSync(f, 'utf8')) {
+  const files = [], walk = d => { for (const e of readdirSync(d, { withFileTypes: true })) { const f = resolve(d, e.name); if (e.isDirectory()) { if (f !== resolve('src/games')) walk(f); } else if (/\.(js|mjs|json)$/.test(e.name)) files.push(f); } };
+  walk(resolve('src'));
+  const h = createHash('sha256');
+  for (const f of files.sort()) { h.update(f.slice(resolve('src').length)); h.update('\0'); h.update(read(f)); h.update('\0'); }
+  for (const f of ['package-lock.json', 'node_modules/three/package.json']) if (existsSync(resolve(f))) h.update(f === 'package-lock.json' ? read(resolve(f)) : JSON.parse(read(resolve(f))).version);
+  return { __GS_CODE__: JSON.stringify(h.digest('hex').slice(0, 16)) };
+}
+
 // Build label for crash and stutter reports (src/perf.js): CI run number (the Android
 // versionName is 1.0.<run>) plus the commit, e.g. "1.0.57 a1b2c3d".
 function buildLabel() {
@@ -206,7 +220,7 @@ export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
   return {
     base: './',
-    define: { __APP_BUILD__: JSON.stringify(buildLabel()), ...(command === 'build' ? sculptVersions() : {}) },
+    define: { __APP_BUILD__: JSON.stringify(buildLabel()), ...(command === 'build' ? { ...sculptVersions(), ...codeVersion() } : {}) },
     plugins: [ezTreeInCode(), rapierWasmFiles(), bundledGames(!!env.VITE_GAMES_URL), hotGames(), mlFiles(!!env.VITE_GAMES_URL), csp(env)],
   };
 });

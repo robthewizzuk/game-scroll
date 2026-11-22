@@ -81,6 +81,29 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   `scene.environmentIntensity` and the lamp pool every frame). Gravity Grip's white car backs survived the lamps
   and the headlight going off: they were the studio's ceiling panel, mirrored.
 
+**Shader text kept between starts (`src/kit/texts.js`)**
+
+- three writes a shader's text and decides its slots in one pass. While `generate` writes the WGSL it also registers
+  each uniform, picture and vertex list (`getUniformFromNode`, `getAttribute`, `getBufferAttributeFromNode`), and
+  the bind groups are made from those. A kept text handed back alone gives a shader with nothing bound: the
+  registrations have to be made again, in the same order, on this start's own nodes. `setup` cannot be skipped at
+  all (it makes the nodes that hold the live links to this start's materials, lights and pictures), and it is
+  about 45% of a build's time.
+- Nodes join a build after `setup`. three sets a node up the first time something reaches it, and for many that is
+  during `analyze` or `generate` (the node list grew after setup in 177 of Long Shadow's 184 builds). A fingerprint
+  taken after setup has to read through to nodes that are not in `builder.nodes` yet, and a build where a node
+  that takes a slot appears only while the text is written cannot be replayed (about 1 in 8: they are counted as
+  `unfit` and built as before).
+- `for (const k in node)` walks the few hundred TSL chaining methods three puts on `Node.prototype` (they are
+  enumerable). Reading a node's own fields is `Object.keys(node)`: the other took 20 minutes for one game's builds.
+- three's own key for a built shader (`getMaterialCacheKey`, `getDynamicCacheKey`) holds ids handed out in this
+  session, so it cannot name anything kept on the phone.
+- A function's text is a fair stand-in for a TSL function only inside one build of the app: the fingerprint
+  holds the build's code version (`codeVersion` in `vite.config.js`) beside it, and a value a TSL function reads
+  from outside itself (a kit setting it closes over) must be told to the store (`TEXTS.also` in `hd3d.js`), or
+  two different texts get one fingerprint. `node scripts/texts-check.cjs` is what finds that: run it after adding
+  a setting a node's code reads.
+
 ## Depth is reversed on WebGPU
 
 The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane and 0 at the far one (`REVERSED` in

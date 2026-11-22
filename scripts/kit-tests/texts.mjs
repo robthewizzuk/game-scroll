@@ -1,0 +1,127 @@
+// Kit test part "texts": node scripts/kit-test.mjs texts   (every part: npm run kit-test)
+// Shader text kept between starts (src/kit/texts.js). The real thing is proved in a browser on WebGPU
+// (scripts/texts-check.cjs); here its rules are checked with a made-up builder that has three's stages.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const { TEXTS, TEXT_STATS, keepTexts, _t } = await import('../../src/kit/texts.js');
+
+// three.js: the revision the store was proved on is the one installed (after an update of three, prove it again:
+// npm run build:bundled && node scripts/texts-check.cjs --all, then set TEXTS.proved)
+{
+  const rev = JSON.parse(readFileSync(new URL('../../node_modules/three/package.json', import.meta.url), 'utf8')).version.split('.')[1];
+  assert.equal(TEXTS.proved, rev, `three.js is now r${rev}: the kept shader texts were proved on r${TEXTS.proved}, and stay off until they are proved again (scripts/texts-check.cjs --all, then TEXTS.proved in src/kit/texts.js)`);
+}
+
+// the build's code version (vite.config.js codeVersion): any shared file counts, a game does not
+{
+  const { codeVersion } = await import('../../vite.config.js'), read = f => readFileSync(f, 'utf8');
+  const now = codeVersion(), plus = name => codeVersion(f => read(f) + (f.endsWith(name) ? '\n// a line more' : ''));
+  assert.match(JSON.parse(now.__GS_CODE__), /^[0-9a-f]{16}$/);
+  assert.deepEqual(codeVersion(), now, 'the same from the same files');
+  for (const f of ['kit/hd3d.js', 'kit/texts.js', 'kit/models/wear.js', 'main.js', 'gamescroll.js']) assert.notEqual(plus(f).__GS_CODE__, now.__GS_CODE__, `a line added to src/${f} is another version`);
+}
+
+// a made-up builder with three's stages: setup makes the nodes, analyze and generate register what takes a slot,
+// and the text is written from the constants
+const N = (type, o = {}) => ({ isNode: true, type, updateType: 'none', updateBeforeType: 'none', updateAfterType: 'none', name: '', ...o });
+let writes = 0;
+class Builder {
+  constructor(parts, material = { type: 'MeshStandardMaterial', roughness: .5, metalness: 0, side: 0, transparent: false }) {
+    Object.assign(this, { parts, material, object: { type: 'Mesh', receiveShadow: true }, geometry: { attributes: { position: { itemSize: 3, array: new Float32Array(3) } } }, camera: {}, context: {}, scene: {} });
+    this.renderer = { getRenderTarget: () => null, getMRT: () => null, backend: {} };
+    this.nodes = new Set(); this.sequentialNodes = new Set(); this.flowNodes = { vertex: [], fragment: [] };
+    this.uniforms = { index: 0, made: [] }; this.attributes = []; this.bufferAttributes = []; this.chaining = [];
+    this.updateNodes = []; this.updateBeforeNodes = []; this.updateAfterNodes = [];
+    this.buildStage = null; this.shaderStage = null; this.sorted = false; this.objectSpecific = false; this.hardwareClipping = false;
+  }
+  setBuildStage(s) { this.buildStage = s; } setShaderStage(s) { this.shaderStage = s; }
+  getUniformFromNode(n, type, stage, name = null) { for (const u of this.uniforms.made) if (u.node === n) return u; const u = { name: name || 'nodeUniform' + this.uniforms.index, type, node: n, stage: stage ?? this.shaderStage }; this.uniforms.index++; this.uniforms.made.push(u); return u; }
+  getAttribute(name, type) { for (const a of this.attributes) if (a.name === name) return a; const a = { name, type }; this.attributes.push(a); return a; }
+  getBufferAttributeFromNode(n, type, name = null) { for (const a of this.bufferAttributes) if (a.node === n) return a; const i = this.uniforms.index++, a = { name: name || 'nodeAttribute' + i, type, node: n }; this.bufferAttributes.push(a); return a; }
+  sortBindingGroups() { this.sorted = true; }
+  buildUpdateNodes() { for (const n of this.nodes) if (n.updateType !== 'none') this.updateNodes.push(n); for (const n of this.sequentialNodes) { if (n.updateBeforeType !== 'none') this.updateBeforeNodes.push(n); if (n.updateAfterType !== 'none') this.updateAfterNodes.push(n); } }
+  _stages() {
+    for (const n of this.parts.nodes) this.nodes.add(n);
+    this.flowNodes.fragment.push(this.parts.nodes[this.parts.nodes.length - 1]);
+    return [['analyze', this.parts.analyze], ['generate', this.parts.generate]];
+  }
+  _code() { writes++; this.sortBindingGroups(); this.vertexShader = 'v:' + this.attributes.map(a => a.name).join(); this.fragmentShader = 'f:' + [...this.nodes].filter(n => n.isConstNode).map(n => n.value).join() + ':' + this.uniforms.made.map(u => u.name).join() + (this.parts.salt || ''); this.buildUpdateNodes(); }
+  build() { for (const [st, f] of this._stages()) { this.setBuildStage(st); this.setShaderStage('fragment'); f?.(this); } this.setBuildStage(null); this.setShaderStage(null); this._code(); return this; }
+  async buildAsync() { for (const [st, f] of this._stages()) { this.setBuildStage(st); this.setShaderStage('fragment'); f?.(this); await null; } this.setBuildStage(null); this.setShaderStage(null); this._code(); return this; }
+}
+const W = { REVISION: TEXTS.proved, WGSLNodeBuilder: Builder }, dev = { features: new Set(['a']), limits: {}, addEventListener(k, f) { this.onErr = f; } };
+TEXTS.code = 'test'; TEXTS.audit = 0;
+keepTexts({ backend: { device: dev } }, W);
+assert.equal(TEXT_STATS.off, '', 'the store is on');
+const outOf = b => JSON.stringify([b.vertexShader, b.fragmentShader, b.sorted, b.uniforms.made.map(u => [u.name, u.type, u.stage, [...b.nodes].indexOf(u.node)]), b.attributes, b.bufferAttributes.map(a => [a.name, a.type, [...b.nodes].indexOf(a.node)]), b.updateNodes.map(n => [...b.nodes].indexOf(n)), b.uniforms.index]);
+
+// a shader's parts: a uniform colour, a constant, a picture, a list of numbers a point, a node updated each frame
+const tex = (o = {}) => ({ isTexture: true, minFilter: 1006, magFilter: 1006, wrapS: 1001, type: 1009, format: 1023, colorSpace: '', image: { width: 64 }, ...o });
+const graph = (o = {}) => {
+  const colour = N('UniformNode', { isInputNode: true, nodeType: 'color', value: { isColor: true, r: o.r ?? 1, g: 0, b: 0 } }), k = N('ConstNode', { isInputNode: true, isConstNode: true, nodeType: 'float', value: o.k ?? .5 });
+  const map = N('TextureNode', { isInputNode: true, nodeType: 'vec4', value: tex(o.tex) }), time = N('UniformNode', { isInputNode: true, nodeType: 'float', value: o.t ?? 0, updateType: 'frame' });
+  const buf = N('BufferAttributeNode', { isBufferAttributeNode: true, bufferType: 'vec3', value: new Float32Array(o.n ?? 6) }), inner = N('ConstNode', { isInputNode: true, isConstNode: true, nodeType: 'float', value: o.inner ?? 2 });
+  const mul = N('OperatorNode', { op: '*', aNode: colour, bNode: k, cNode: inner }), out = N('OperatorNode', { op: '+', aNode: mul, bNode: map, cNode: time, dNode: buf });
+  return { nodes: [colour, k, map, time, buf, mul, out], colour, k, map, time, buf, inner };
+};
+const early = o => { const g = graph(o); return { ...g, salt: o?.salt, generate: b => { b.getUniformFromNode(g.colour, 'color', 'fragment'); b.getAttribute('position', 'vec3'); b.getUniformFromNode(g.map, 'texture', 'fragment', 'map'); b.getBufferAttributeFromNode(g.buf, 'vec3'); b.getUniformFromNode(g.time, 'float', 'vertex'); } }; };
+
+// the first build is three's own, and is kept; the same parts again take the kept text and register the same things in the same order
+{
+  const a = new Builder(early()).build(); assert.equal(writes, 1); assert.equal(TEXT_STATS.kept, 1, 'kept');
+  const b = new Builder(early()).build();
+  assert.equal(writes, 1, 'the second build wrote nothing'); assert.equal(TEXT_STATS.hits, 1); assert.equal(TEXT_STATS.early, 1, 'and skipped the checking too');
+  assert.equal(outOf(b), outOf(a), 'a replay gives three what the real build gave it');
+  assert.equal(b.buildStage, null); assert.equal(b.shaderStage, null);
+  const c = await new Builder(early()).buildAsync(); assert.equal(writes, 1); assert.equal(outOf(c), outOf(a), 'the same through three\'s build in steps');
+}
+// what a text is written from is in the fingerprint; what is only filled in each frame is not
+{
+  const hits = TEXT_STATS.hits, same = o => { const w = writes; new Builder(early(o)).build(); return writes === w; };
+  assert.ok(same({ r: .2 }), 'a uniform\'s value: the same text'); assert.ok(same({ t: 99 }), 'the time: the same text'); assert.ok(same({ n: 600 }), 'a longer list of points: the same text');
+  assert.ok(same({ tex: { image: { width: 2048 } } }), 'a bigger picture: the same text');
+  assert.equal(TEXT_STATS.hits, hits + 4);
+  assert.ok(!same({ k: .75 }), 'another constant: another text'); assert.ok(!same({ inner: 3 }), 'another constant in a node not built yet: another text');
+  assert.ok(!same({ tex: { minFilter: 1003, magFilter: 1003 } }), 'a picture filtered another way: another text'); assert.ok(!same({ tex: { isDepthTexture: true } }), 'a depth picture: another text');
+  const w = writes; new Builder(early(), { type: 'MeshStandardMaterial', roughness: .9, metalness: 0, side: 0, transparent: false }).build(); assert.equal(writes, w, 'a material\'s amount is a uniform');
+  new Builder(early(), { type: 'MeshStandardMaterial', roughness: .5, metalness: .3, side: 0, transparent: false }).build(); assert.equal(writes, w + 1, 'a material\'s switch going on is another text');
+  new Builder(early(), { type: 'MeshStandardMaterial', roughness: .5, metalness: 0, side: 2, transparent: false }).build(); assert.equal(writes, w + 2, 'so is its side');
+  const b = new Builder(early()); b.geometry.attributes.position = { itemSize: 3, array: new Int16Array(3), normalized: true }; b.build(); assert.equal(writes, w + 3, 'points held as short whole numbers: another text');
+  const made = () => { const x = new Builder(early()); x._stages(); return x; }, p = _t.print(made()), q = _t.print(made());
+  assert.equal(p[0], q[0], 'the same parts made twice: the same fingerprint (no id, no order of making, in it)');
+}
+// a uniform three makes while it checks: kept at the later stop (the writing is skipped, the checking is not)
+{
+  const mk = () => { const g = graph({ k: 11 }), late = N('UniformNode', { isInputNode: true, nodeType: 'float', value: 1 }); return { ...g, analyze: b => { b.nodes.add(late); b.getUniformFromNode(late, 'float', 'fragment'); }, generate: b => { b.getUniformFromNode(g.colour, 'color', 'fragment'); } }; };
+  const was = { ...TEXT_STATS }, a = new Builder(mk()).build(), w = writes, b = new Builder(mk()).build();
+  assert.equal(writes, w, 'not written again'); assert.equal(TEXT_STATS.hits, was.hits + 1); assert.equal(TEXT_STATS.early, was.early, 'at the later stop'); assert.equal(outOf(b), outOf(a));
+}
+// a uniform three makes while it writes, or a node whose updates begin then: never kept, always three's own build
+{
+  const mk = () => { const g = graph({ k: 12 }), late = N('UniformNode', { isInputNode: true, nodeType: 'float', value: 1 }); return { ...g, generate: b => { b.nodes.add(late); b.getUniformFromNode(late, 'float', 'fragment'); } }; };
+  const was = { ...TEXT_STATS }; new Builder(mk()).build(); const w = writes; new Builder(mk()).build();
+  assert.equal(writes, w + 1, 'written each time'); assert.equal(TEXT_STATS.unfit, was.unfit + 2); assert.equal(TEXT_STATS.kept, was.kept);
+  const mk2 = () => { const g = graph({ k: 13 }); return { ...g, generate: b => { g.k.updateType = 'render'; } }; };
+  new Builder(mk2()).build(); const w2 = writes; new Builder(mk2()).build(); assert.equal(writes, w2 + 1, 'a node that starts to be updated while the text is written: never kept');
+  const mk3 = () => { const g = graph({ k: 14 }); return { ...g, generate: b => { b.objectSpecific = true; } }; };
+  new Builder(mk3()).build(); const w3 = writes; new Builder(mk3()).build(); assert.equal(writes, w3 + 1, 'a build\'s switch set while the text is written: never kept');
+}
+// the check's mode: a kept text is written again and compared, and a text that came out different is counted
+{
+  TEXTS.verify = true;
+  const was = { ...TEXT_STATS }, w = writes; new Builder(early()).build();
+  assert.equal(writes, w + 1, 'written again'); assert.equal(TEXT_STATS.audits, was.audits + 1); assert.equal(TEXT_STATS.wrong, was.wrong, 'and the same');
+  new Builder(early({ salt: '!' })).build();   // (the same parts, another text: something the fingerprint cannot see)
+  assert.equal(TEXT_STATS.wrong, was.wrong + 1, 'a text that differs is counted'); assert.match(TEXT_STATS.why.join(), /fragment text differs/); assert.equal(TEXT_STATS.off, '', 'the check only counts');
+  TEXTS.verify = false;
+}
+// in the app, one kept text in TEXTS.audit is checked that way, and one difference turns the store off
+{
+  TEXTS.audit = 1;
+  const w = writes; new Builder(early()).build(); assert.equal(writes, w + 1, 'audited: written by three'); assert.equal(TEXT_STATS.off, '');
+  const warn = console.warn; console.warn = () => {}; new Builder(early({ salt: '!' })).build(); console.warn = warn;
+  assert.match(TEXT_STATS.off, /not what three writes now/, 'a difference turns the store off');
+  const h = TEXT_STATS.hits; new Builder(early()).build(); new Builder(early()).build(); assert.equal(TEXT_STATS.hits, h, 'off: every build is three\'s own');
+}
+console.log('texts ok');
