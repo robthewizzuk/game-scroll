@@ -6,7 +6,7 @@
 // a loading screen after Play (its first frames and its first update, before the round starts), the fill-ins for
 // old WebViews, that a test build sends no play stats or crash reports, that the QA panel and its report hold only this
 // player's own numbers, and updates from Google Play.
-// Usage: npm run build:bundled && node scripts/app-test.cjs [awake|touch|pixels|music|saves|fonts|looks|tour|scenes|framegen|loading|ready|oldweb|reports|qa|updates ...]
+// Usage: npm run build:bundled && node scripts/app-test.cjs [awake|touch|pixels|music|saves|fonts|looks|tour|scenes|loading|ready|oldweb|reports|qa|updates ...]
 //   (no names: every part; -scenes or any -name: every part but those; SHOTS=<dir> saves a picture of every font and look).
 //   scenes (the engine test scenes, about 6 of the 11 minutes on GitHub) runs as a job of its own there.
 const { chromium } = require('playwright');
@@ -651,7 +651,7 @@ async function tour(b) {
   // the sheet in the QA panel: choose, start, watch the bar, stop, read the report
   await p.click('.logo'); await p.click('.qa-tour'); await p.waitForSelector('dialog.tour[open]');
   const sheet = await p.evaluate(() => ({ opts: [...document.querySelectorAll('.tour-set option')].map(o => o.textContent), est: document.querySelector('.tour-est').textContent, qa: !!document.querySelector('dialog.qa-panel:not(.tour)'), full: document.querySelector('.tour-full').checked, loud: document.querySelector('.tour-loud').checked }));
-  check(sheet.opts.length === 6 && sheet.opts[3] === 'Engine test scenes (21)' && sheet.opts[4] === 'Ray tracing only (1)' && sheet.opts[5] === 'GSFG frame generation (4)' && sheet.full && !sheet.loud && /^3D games \(\d+\)$/.test(sheet.opts[0]) && /games, about \d+ min/.test(sheet.est) && !sheet.qa, 'the QA panel\'s Phone test tour button opens the sheet, with what it will play and how long it takes', JSON.stringify(sheet));
+  check(sheet.opts.length === 5 && sheet.opts[3] === 'Engine test scenes (21)' && sheet.opts[4] === 'Ray tracing only (1)' && !sheet.opts.some(o => /frame generation/i.test(o)) && sheet.full && !sheet.loud && /^3D games \(\d+\)$/.test(sheet.opts[0]) && /games, about \d+ min/.test(sheet.est) && !sheet.qa, 'the QA panel\'s Phone test tour button opens the sheet, with what it will play and how long it takes', JSON.stringify(sheet));
   if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/tour-sheet.png' });
   await p.selectOption('.tour-set', 'all'); await p.selectOption('.tour-secs', '10');
   const est = await p.evaluate(() => document.querySelector('.tour-est').textContent);
@@ -679,12 +679,6 @@ async function tour(b) {
   const rtRep = await p.evaluate(() => document.querySelector('.tour-text').value);
   check(/^Game Scroll engine test scenes, ray tracing · .* · STOPPED after 1 of 1 scenes\n/.test(rtRep) && /\nHALL · ray traced reflections · /.test(rtRep) && !/\n(VALLEY|FOREST|TOWN) · /.test(rtRep),
     'started from the sheet, ray tracing alone flies only the hall, and its report says so', rtRep.slice(0, 400));
-  await p.click('dialog.tour[open] .qa-x');
-  await p.click('.logo'); await p.click('.qa-tour'); await p.waitForSelector('dialog.tour[open]');
-  await p.selectOption('.tour-set', 'framegen');
-  const sheet3 = await p.evaluate(() => ({ est: document.querySelector('.tour-est').textContent, ticks: [...document.querySelectorAll('.tour-tick')].map(t => getComputedStyle(t).display), name: document.querySelector('.tour-set option[value="framegen"]')?.textContent }));
-  check(sheet3.name === 'GSFG frame generation (4)' && /^Four of the engine test scenes, each flown through for \d+ seconds five ways: .* blended as before, blended as now and then ahead: about \d+ min/.test(sheet3.est) && sheet3.ticks.every(d => d === 'none'),
-    'the sheet also offers frame generation, timed in four of the engine test scenes', JSON.stringify(sheet3));
   await p.click('dialog.tour[open] .qa-x');
   await p.done();
 }
@@ -812,7 +806,7 @@ async function scenes(b) {
     'while they run the feed is empty, the scenes draw on a stage of their own with the 3D canvas under it, quality is pinned and the screen is kept on', JSON.stringify({ seen: sc.seen, steps: sc.steps }));
   check(!sc.after.stage && !sc.after.touring && sc.after.force == null && sc.after.active === 'bunker-breakout' && !sc.after.awake && !sc.after.msg,
     'afterwards the stage is gone, quality is the phone\'s own again and the feed is back on the game it was on', JSON.stringify(sc.after));
-  check(/^Game Scroll engine test scenes · \d{4}-\d\d-\d\d \d\d:\d\d UTC · build /.test(sc.text) && /\nPHONE: .* Hz · /.test(sc.text) && /\nPICTURE: WebG(L|PU).* · quality (medium|high), pinned · 3D drawn at \d+ x \d+, shown at \d+ x \d+.* · GSFG off · 1\.5 s a run · scenes at 0\.1 of full size/.test(sc.text)
+  check(/^Game Scroll engine test scenes · \d{4}-\d\d-\d\d \d\d:\d\d UTC · build /.test(sc.text) && /\nPHONE: .* Hz · /.test(sc.text) && /\nPICTURE: WebG(L|PU).* · quality (medium|high), pinned · 3D drawn at \d+ x \d+, shown at \d+ x \d+.* · 1\.5 s a run · scenes at 0\.1 of full size/.test(sc.text)
     && /\nVALLEY · cluster detail · [\d,]+ triangles in 55 meshes · made in /.test(sc.text) && /\n  every triangle +\d+ fps · worst 1% \d+ fps · longest \d+ ms · chip .* · code [\d.]+ ms \([a-z ]+ [\d.]+(, [a-z ]+ [\d.]+)*\) · [\d,]+ triangles in [\d,]+ draws/.test(sc.text)
     && /\n  cluster detail +\d+ fps .* · ready in [\d.]+ (ms|s) · \d+ mesh(es)? drawn in clusters · /.test(sc.text) && /\n  = cluster detail against every triangle: .*[\d.]+ times fewer triangles/.test(sc.text) && /\nFOREST · detail for copies · /.test(sc.text) && /\nVILLAGE · real surface detail · /.test(sc.text),
     'the report names the phone, the picture and every run with its numbers', sc.text);
@@ -858,59 +852,7 @@ async function scenes(b) {
   check(rt.keys.join() === 'hall' && !rt.error && (rtGpu ? rt.modes.length === 4 && !rt.note : rt.modes.length === 2 && /^Ray tracing needs WebGPU/.test(rt.note) && rt.text.includes(rt.note)) && rt.modes.every(m => +m.split(':')[1] > 3)
     && /^Game Scroll engine test scenes, ray tracing · /.test(rt.text) && /\nHALL · ray traced reflections · a polished hall of 6 pillars and figures, /.test(rt.text) && /\n  = (from the screen against no reflections|reflections from the screen against none): /.test(rt.text) && rt.active === 'bunker-breakout',
     'ray tracing alone flies only the hall, with the engine test scenes\' report', JSON.stringify(rt));
-  // frame generation's runs need WebGPU: drawn with WebGL, the report says so and nothing is flown
-  const noFg = await q.evaluate(async () => { const r = await __gs.tour({ scenes: true, framegen: true, seconds: 1, size: .1 }); return { n: r.scenes.length, note: r.note || '', text: r.text, active: __gs.active?.def.id }; });
-  check(noFg.n === 0 && /^Frame generation needs WebGPU/.test(noFg.note) && /^Game Scroll engine test scenes, GSFG frame generation · /.test(noFg.text) && noFg.text.includes(noFg.note) && noFg.active === 'bunker-breakout',
-    'frame generation\'s runs, where the 3D is drawn with WebGL, say there was nothing to time', JSON.stringify(noFg));
   await q.done();
-}
-
-// Frame generation's runs in the engine test scenes (src/detail-tour.js), on a browser with WebGPU on its
-// software renderer: the square with its people as one crowd, five ways. Its frames come far too slowly for a
-// beat, so every other refresh is one between real frames (alternate), whatever the clock says.
-async function framegenScenes() {
-  const path = require('path'), icd = path.join(path.dirname(chromium.executablePath()), 'vk_swiftshader_icd.json');
-  const g = await chromium.launch({ args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--use-angle=vulkan', '--enable-features=Vulkan', '--autoplay-policy=no-user-gesture-required'], env: { ...process.env, VK_ICD_FILENAMES: icd } });
-  const q = await open(g, { width: 240, height: 320, dpr: 1 });
-  await q.game('bunker-breakout');
-  const fg = await q.evaluate(async () => {
-    // (a real frame more than a quarter of a second after the last counts as a pause, and frame generation starts
-    // afresh: on a slow build machine every frame is that late, so nothing was ever made: the gap is raised for the run.
-    // And a made frame is dropped while the chip is behind, which a software renderer taking 150 ms a frame always
-    // is: that is turned off for the run, so there are made frames to check)
-    __hd.direct = true; const steps = [], gap = __hd.fgGap, drop = __hd.fgDrop; __hd.fgGap = 5000; __hd.fgDrop = false;
-    const res = await __gs.tour({ scenes: true, framegen: true, alternate: true, seconds: 2, size: .1, only: ['square'], onStep(s) { steps.push(`${s.i + 1}/${s.n} ${s.game.title}: ${s.what}`); } });
-    __hd.direct = false; __hd.fgGap = gap; __hd.fgDrop = drop; await new Promise(r => setTimeout(r, 400));
-    const s = res.scenes[0];
-    return { text: res.text, steps, error: s?.error, modes: (s?.modes || []).map(m => ({ key: m.key, name: m.name, frames: m.frames, pictures: m.pictures, drawn: m.drawn, how: m.how, backend: m.backend, pace: m.pace, madeMs: m.madeMs, dropped: m.dropped, easy: m.easy, screen: m.screen })), done: __hd.fgDone, active: __gs.active?.def.id, stage: !!document.querySelector('.tour-stage') };
-  });
-  const M = k => fg.modes.find(m => m.key === k) || {};
-  check(!fg.error && fg.modes.map(m => m.key).join() === 'every,half,before,blend,ahead' && fg.modes.every(m => m.frames > 3 && m.pictures >= 3 && m.backend === 'webgpu'),
-    'frame generation is timed in the square five ways: as many drawn as the phone draws, 30 a second, and 30 with a frame between each pair blended as before, blended as now, then made ahead', JSON.stringify(fg.modes));
-  check(M('half').pictures === M('half').drawn && !M('half').how && M('before').how === 'blend' && M('blend').how === 'blend' && M('ahead').how === 'ahead' && ['before', 'blend', 'ahead'].every(k => M(k).pictures > M(k).drawn * 1.5),
-    'with none made only the drawn frames are new pictures; blended and ahead, the refreshes between show made frames', JSON.stringify(fg.modes));
-  check(M('before').pace === 'early' && M('blend').pace === 'lead' && (M('blend').madeMs == null) === (M('before').madeMs == null) && ['before', 'blend', 'ahead'].every(k => M(k).name.startsWith('30 ')) && M('half').name === '30 drawn, none made',
-    'the runs with frames made are 30 → 60: blended before in the old order (the made frame behind its real frame), as now with the made frame first', JSON.stringify(fg.modes));
-  // (the chip says when it has finished each picture: every run that got enough of them says how many were ready for
-  // the next refresh; on a test machine's software renderer few are, which is not what is checked here)
-  const scr = fg.modes.filter(m => m.screen);
-  check(fg.done == null && scr.every(m => m.screen.fps > 0 && m.screen.low > 0 && m.screen.n.real > 0 && m.screen.ok.real <= m.screen.n.real && m.screen.ok.made <= m.screen.n.made && (['before', 'blend', 'ahead'].includes(m.key) ? m.screen.n.made > 0 : m.screen.n.made === 0))
-    && (!scr.length || /ready for the next refresh: (\d+% of \d+ made frames, )?\d+% of \d+ real ones.* · by the chip's finish \d+ pictures a second on screen, worst 1% \d+/.test(fg.text)),
-    'each run says how many of its pictures the chip had finished for the next refresh, made frames only where frames are made', JSON.stringify({ done: String(fg.done), scr: scr.map(m => [m.key, m.screen]) }));
-  const told = !/chip time not told/.test(fg.text);
-  check(/^Game Scroll engine test scenes, GSFG frame generation · /.test(fg.text) && /\nPICTURE: WebGPU · .* · GSFG as each run says, for a \d+ Hz screen · /.test(fg.text)
-    && /\n  30 drawn, 30 blended +\d+ pictures a second \(\d+ drawn\) · worst 1% \d+ · longest \d+ ms · .*the made frame first, each real frame given two refreshes \(30 → 60\) · .*code [\d.]+ ms · 3D at \d+ x \d+ · screen \d+ Hz/.test(fg.text)
-    && /\n  30 \+ 30 blended before +\d+ pictures a second \(\d+ drawn\) · .*the made frame behind its real frame, each real frame given two refreshes \(30 → 60, the old order\) · /.test(fg.text)
-    && (!told || (/\n  \d+ drawn, \d+ blended +.*chip [\d.]+ ms a drawn frame \(.*made frames [\d.]+.*\) · a made frame [\d.]+ ms \(.*picture [\d.]+.*\)/.test(fg.text)
-      && /\n  = a made frame: [\d.]+ ms blended before, [\d.]+ ms blended, [\d.]+ ms ahead of chip time/.test(fg.text)))
-    && /\n  = \d+ drawn, \d+ blended against \d+ \+ \d+ blended before: \d+ pictures a second against \d+ · worst 1% \d+ against \d+/.test(fg.text)
-    && /\n  = \d+ drawn, \d+ ahead against \d+ drawn, none made: \d+ pictures a second against \d+ · /.test(fg.text),
-    'the report says what a made frame costs the chip and where, sets blend as now against blend before, and both against drawing frames alone', fg.text);
-  check(/five ways: as many frames drawn as this class of phone draws a Next Gen game \(60 a second on a top phone\); 30 drawn and nothing made; and 30 drawn with a frame made between each pair/.test(fg.text) && /ready for the next refresh: of the pictures sent/.test(fg.text) && !/dropped as late|that would come late/.test(fg.text),
-    'and its last lines say what the five ways are now, and what "ready for the next refresh" means', fg.text.slice(-1600));
-  check(fg.active === 'bunker-breakout' && !fg.stage && fg.steps.some(t => /^4\/5 Square · \d+ drawn, \d+ blended: getting ready$/.test(t)), 'afterwards the feed is back on the game it was on', JSON.stringify({ active: fg.active, stage: fg.stage, steps: fg.steps }));
-  if (process.env.SHOTS) require('fs').writeFileSync(process.env.SHOTS + '/framegen-report.txt', fg.text);
-  await q.done(); await g.close();
 }
 
 /* ---------- a big 3D game is made a little each frame, each pass on a fresh copy of its file ---------- */
@@ -1436,7 +1378,7 @@ async function updates(b) {
 (async () => {
   const server = await (await import('vite')).preview({ preview: { port: 4184 } });
   const b = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), only = process.argv.slice(2);
-  const parts = { awake, touch, pixels, music, saves, fonts, looks, tour, scenes, framegen: framegenScenes, loading, ready, asleep, oldweb, reports, qa, updates };
+  const parts = { awake, touch, pixels, music, saves, fonts, looks, tour, scenes, loading, ready, asleep, oldweb, reports, qa, updates };
   const unknown = only.map(n => n.replace(/^-/, '')).filter(n => !parts[n]);
   if (unknown.length) { console.log(`no part called ${unknown.join(', ')}: the parts are ${Object.keys(parts).join(', ')}`); process.exit(1); }
   const want = only.filter(n => !n.startsWith('-')), skip = only.filter(n => n.startsWith('-')).map(n => n.slice(1));

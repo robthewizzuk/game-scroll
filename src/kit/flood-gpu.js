@@ -49,7 +49,7 @@ export function gpuFlood(flood, look) {
   const nx = hL.sub(hR).div(select(vi_.greaterThan(0).and(vi_.lessThan(N - 1)), float(2 * l), float(l))), nz = hU.sub(hD).div(select(vj.greaterThan(0).and(vj.lessThan(N - 1)), float(2 * l), float(l)));
   const p = attribute('position', 'vec3');
   // (where the pass writes motion, a frame ago's point is the surface too: left at the flat mesh's own height, the
-  // whole depth of the water counted as motion, and SGSR 2 and frame generation dragged opaque water and lava with it.
+  // whole depth of the water counted as motion, and SGSR 2 dragged opaque water and lava with it.
   // How far the surface itself rose in a frame isn't kept: a few millimetres)
   m.positionNode = Fn(builder => { const at = vec3(p.x, surf(vi), p.z); if (builder.needsPreviousData()) positionPrevious.assign(at); return at; })();
   m.normalNode = normalize(transformNormalToView(varying(normalize(vec3(nx, 1, nz)), 'vFloodN')));

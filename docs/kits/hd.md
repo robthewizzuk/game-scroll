@@ -91,6 +91,19 @@ From [3D extras](../maker-kit.md#3d-extras):
   makes the same particles every time (replays). These are small effects (tens to hundreds of dots,
   moved by the kit and drawn in two draw calls); for thousands, Next Gen has `gs.hd.GPUParticles`.
 
+From [Game kits](../maker-kit.md#game-kits):
+
+**Sky and weather** (`gs.sky`): `Sky(view, { time, speed })` moves the sun through the day, colours
+the sky, sun, fill light and fog, and brings out stars (a `gs.hd.sun()` it moves turns a tenth of a degree
+at a time, so its shadows are kept between steps: no need to step the clock yourself) (`physical: true` uses three.js's physical
+sky for Next Gen). `clouds: 0..1` adds drifting clouds lit by the sun, and on Next Gen `env: true`
+lights the scene's reflections from the sky; with `v.air()` their shadows cross the ground (see
+[nextgen-3d.md](nextgen-3d.md#outdoor-worlds-sun-air-sky-and-grade)). `Weather(view, { kind: 'rain' | 'snow' | 'storm' })` falls around the camera;
+storms flash lightning, and `onFlash(far)` is your cue for thunder. In AR the camera feed is the sky,
+so use `Weather` alone. Given the level (`Weather(view, { level: world })`) it changes the world too: rain and
+snow stop at roofs, the open ground gets wet and puddled and dries again, and snow settles and melts: see
+[Weather that changes the world](#weather-that-changes-the-world).
+
 From [Feel, sound, touch and 2D animation (round 9)](../maker-kit.md#feel-sound-touch-and-2d-animation-round-9):
 
 **Next Gen extras** (`gs.hd` HDView): `v.decal(mesh, point, normal, { size, colour, paint, life })` puts a
@@ -103,24 +116,6 @@ past whatever blocks the sky (not on the lowest tier).
 ## In real games
 
 39 games use it (`node scripts/examples.mjs gs.hd` lists them). The shortest:
-
-`src/games/ghost-torch.js` (Ghost Torch, AR · Spooky, 119 lines):
-
-```js
-const { Gestures } = gs.controls;
-const { Particles, pbr, THREE } = gs.hd;
-// …
-    v = new ARView();
-    sparks = new Particles(v, { max: 400, additive: true });
-    geo = { head: new THREE.SphereGeometry(.2, 20, 14), skirt: new THREE.ConeGeometry(.2, .38, 20, 1, true), eye: new THREE.SphereGeometry(.035, 8, 6)
-// …
-  function ghostMesh() {
-    const m = new THREE.Group();
-    const mat = pbr('#e8f0ff', { glow: .8, rough: .4, transparent: true, opacity: .1, depthWrite: false });
-    const head = new THREE.Mesh(geo.head, mat); head.position.y = .1;
-    const skirt = new THREE.Mesh(geo.skirt, mat); skirt.rotation.x = Math.PI; skirt.position.y = -.1;
-    const eyeMat = new THREE.MeshBasicMaterial({ color: '#101020', transparent: true, opacity: .1 });
-```
 
 `src/games/echo-drums.js` (Echo Drums, AR · Memory, 130 lines):
 
@@ -138,4 +133,22 @@ const { Particles, pbr, rbox, THREE } = gs.hd;
       const skin = new THREE.Mesh(new THREE.CylinderGeometry(.21, .21, .02, 28), skinMat); skin.position.y = .5;
       const legs = new THREE.Mesh(rbox(.06, .5, .06, .02), pbr('#30303a', { metal: .6, rough: .4 })); legs.position.y = -.25;
       grp.add(body, rim, skin, legs); grp.traverse(o => { o.castShadow = true; });
+```
+
+`src/games/ghost-torch.js` (Ghost Torch, AR · Spooky, 138 lines):
+
+```js
+const { Gestures } = gs.controls;
+const { Particles, pbr, THREE } = gs.hd;
+// …
+    v = new ARView();
+    sparks = new Particles(v, { max: 400, additive: true });
+    geo = { head: new THREE.SphereGeometry(.2, 20, 14), skirt: new THREE.ConeGeometry(.2, .38, 20, 1, true), eye: new THREE.SphereGeometry(.035, 8, 6)
+// …
+    for (let i = 0; i < 8; i++) {
+      const m = new THREE.Group();
+      const mat = pbr('#e8f0ff', { glow: .8, rough: .4, transparent: true, opacity: .1, depthWrite: false });
+      const head = new THREE.Mesh(geo.head, mat); head.position.y = .1;
+      const skirt = new THREE.Mesh(geo.skirt, mat); skirt.rotation.x = Math.PI; skirt.position.y = -.1;
+      const eyeMat = new THREE.MeshBasicMaterial({ color: '#101020', transparent: true, opacity: .1 });
 ```

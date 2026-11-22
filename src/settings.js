@@ -4,9 +4,8 @@ import { fmt } from './util.js';
 import { playstats } from './playstats.js';
 import { HEARTS_URL } from './hearts.js';
 import { nativeARSupported } from './kit/native-ar.js';
-import { fpsPick, setFpsPick, autoFps, phoneClass, screenHz, frameGenPick, setFrameGenPick, frameGenHow, setFrameGenHow, frameGenStatus, speed } from './kit/speed.js';
+import { fpsPick, setFpsPick, autoFps, phoneClass, screenHz, computer } from './kit/speed.js';
 import { geoSettings } from './geo.js';
-import { hasWebGPU } from './kit/gpu.js';
 import { OPEN_SOURCE, OTHER_PARTS } from './licences.js';
 import { feedBrain, resetRecommendations } from './feedsignals.js';
 import { desktop, handheld, consoleMode } from './desktop.js';
@@ -48,9 +47,6 @@ function updatesRow() {
  *  Sound & haptics live in their own sheet (the 🔊 button, src/feel.js), not here. */
 export function openSettings({ stream, cached, clear, arTest }) {
   const el = document.createElement('dialog'); el.className = 'qa-panel settings';
-  // Frame generation shows on devices that have WebGPU (3D games always use it there; asked once, so it can appear a moment later)
-  let webgpuHere = null;
-  hasWebGPU().then(v => { webgpuHere = v; if (el.open) render(); });
   document.body.appendChild(el);
   const render = note => {
     const c = cached();
@@ -72,17 +68,9 @@ export function openSettings({ stream, cached, clear, arTest }) {
       </section>
       <section class="set-row">
         <h3>Frame rate</h3>
-        <p class="qa-help">Auto picks by ${dev}: on this one ${Math.round(Math.min(autoFps({ era: 'nextgen' }), screenHz()))} fps for 3D games and ${Math.round(Math.min(autoFps({}), screenHz()))} fps for the rest (${{ top: 'a top-end', mid: 'a mid-range', low: 'an entry-level' }[phoneClass()]} ${dev} with a ${screenHz()} Hz screen), and 3D games step down if the ${dev} can't keep up. A lower rate saves battery and keeps the ${dev} cooler.</p>
+        <p class="qa-help">Auto picks by ${dev}: on this one ${Math.round(Math.min(autoFps({ era: 'nextgen' }), screenHz()))} fps for 3D games and ${Math.round(Math.min(autoFps({}), screenHz()))} fps for the rest (${{ top: 'a top-end', mid: 'a mid-range', low: 'an entry-level' }[phoneClass()]} ${dev} with a ${screenHz()} Hz screen). ${computer() ? `3D games step down if the ${dev} can't keep up` : `A 3D game keeps its rate locked: it plays at 30 only where its maker asks, or where the ${dev} can't hold 60 even with a smaller picture`}. A lower rate saves battery and keeps the ${dev} cooler.</p>
         <div class="qa-actions set-fps">${['auto', 120, 60, 30].map(v => `<button data-fps="${v}"${fpsPick() === v ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"'}${v !== 'auto' && v > screenHz() ? ' disabled' : ''}>${v === 'auto' ? 'Auto' : v === 30 ? '30 · battery saver' : v}</button>`).join('')}</div>
       </section>
-      ${webgpuHere ? `<section class="set-row">
-        <h3>GSFG frame generation</h3>
-        <p class="qa-help">When a 3D game draws fewer frames than a fast screen shows (90, 120 or 144 Hz), make the ones in between so it moves at the screen's rate. Auto does it for games that can't reach the screen's rate, and for any 3D game while the phone is warm, in battery saver or low on battery, or through a busy moment that would stutter. Always draws half the frames (or fewer) of every 3D game and makes the rest (cooler, more detail). 30 → 60 plays 3D games the way consoles do: 30 real frames a second, GSFG makes one between each pair, and each real frame gets two refreshes of the graphics chip, on a 60 Hz screen too (a faster screen is asked for 60). Needs Frame rate on Auto.</p>
-        <div class="qa-actions set-fps set-fg" role="group" aria-label="GSFG frame generation">${[['auto', 'Auto'], ['always', 'Always'], ['thirty', '30 → 60'], ['off', 'Off']].map(([v, n]) => `<button data-fg="${v}"${frameGenPick() === v ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"'}>${n}</button>`).join('')}</div>
-        <p class="qa-help">Blend makes the frames between the last two (the fewest flaws; each real frame shows a moment later). Ahead guesses past the newest (no delay; edges a little softer when things move fast). Game's choice is blend unless a game asks for ahead, or the phone can't keep up with blend in that game.</p>
-        <div class="qa-actions set-fps set-fg-how" role="group" aria-label="How frames are made">${[['game', 'Game’s choice'], ['blend', 'Blend'], ['ahead', 'Ahead']].map(([v, n]) => `<button data-how="${v}"${frameGenHow() === v ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"'}>${n}</button>`).join('')}</div>
-        <p class="qa-help set-fg-now"><b>Now:</b> ${frameGenStatus(speed.game)}</p>
-      </section>` : ''}
       ${consoleMode || padConnected() ? `<section class="set-row set-pad">
         <h3>Controller</h3>
         <p class="qa-help">In the feed: ↑ ↓ the previous or next game, A plays, Y hearts it, X says how to play, LB and RB change the feed, View goes to the top bar and the game's buttons. In menus: move with the d-pad or left stick, A presses, B goes back, the right stick scrolls. Playing: Menu pauses, and the game's own buttons. Games played by touch get a pointer: the left stick moves it and A taps; L3 or R3 turns it on or off in any game.${handheld ? ` The ${handheld.name}'s touch screen works too.` : ''}</p>
@@ -130,9 +118,7 @@ export function openSettings({ stream, cached, clear, arTest }) {
     el.querySelector('.set-ar')?.addEventListener('click', () => { el.close(); arTest(); });
     el.querySelector('.set-quit')?.addEventListener('click', () => desktop.quit());
     el.querySelector('.set-check')?.addEventListener('click', () => { el.close(); import('./handheld.js').then(m => m.handheldCheck()); });
-    el.querySelectorAll('.set-fps button[data-fps]').forEach(b => b.addEventListener('click', () => { setFpsPick(b.dataset.fps); render(); }));   // (the frame generation rows share the look)
-    el.querySelectorAll('.set-fg button').forEach(b => b.addEventListener('click', () => { setFrameGenPick(b.dataset.fg); render(); }));
-    el.querySelectorAll('.set-fg-how button').forEach(b => b.addEventListener('click', () => { setFrameGenHow(b.dataset.how); render(); }));
+    el.querySelectorAll('.set-fps button[data-fps]').forEach(b => b.addEventListener('click', () => { setFpsPick(b.dataset.fps); render(); }));
     el.querySelector('.set-loc').addEventListener('change', e => { geoSettings.enabled = e.target.checked; });
     el.querySelector('.set-stats')?.addEventListener('change', e => { playstats.enabled = e.target.checked; });
     el.querySelector('.set-forget')?.addEventListener('click', () => { resetRecommendations(); render(); });

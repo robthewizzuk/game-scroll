@@ -201,7 +201,7 @@ const { Gun, Health, Explosives } = gs.combat;
   function drumHit(b) { if (b.gone) return; boom.light(b, true); }
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4739 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
 
 ```js
 const { Swimmer } = gs.climb;

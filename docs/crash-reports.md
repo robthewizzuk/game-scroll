@@ -144,7 +144,7 @@ match on. A game that loses its chip often on one kind of phone is the thing to 
 ## Chips and phones to steer
 
 Some phones, graphics chips, drivers and browser versions misbehave with one part of the engine:
-WebGPU, an HDR screen, frame generation, ray traced reflections. The **steering list**
+WebGPU, an HDR screen, ray traced reflections. The **steering list**
 (`src/steer-list.js`; how it works: `src/steer.js`) turns that part off on those devices only, as
 Unity 6.6's device filtering does. It is built into the app and sent out in the catalogue too, so a
 new rule reaches phones with the next catalogue, from their next start, without a new app.
@@ -197,7 +197,6 @@ And what it can set (each only turns something off or down):
 | `klass: 'mid'` or `'low'` | the device counts as no better than that: frame rates, starting quality, what the kits turn on |
 | `tier: 0`..`3` | the Next Gen quality tier goes no higher (0 low, 3 ultra) |
 | `fps: 60` | no game runs faster than this (24 or more) |
-| `frameGen: false` | no frame generation |
 | `traced: false` | no ray traced reflections |
 | `half: false` | the kit's passes stay in full precision |
 | `pack: false` | textures made in code are not packed into the chip's compressed formats |

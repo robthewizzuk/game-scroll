@@ -100,20 +100,24 @@ const { Keys } = gs.controls;
     reset() { rungs = []; height = 0; flood = -3; score = 0; t = 0; side = 0; slip = 0; dead = 0; combo = 0; started = false; beat = 0; keys.clear(); 
 ```
 
-`src/games/ghost-torch.js` (Ghost Torch, AR · Spooky, 119 lines):
+`src/games/lantern-maze.js` (Lantern Maze, Pocket · Maze, 120 lines):
 
 ```js
-const { Juice } = gs.juice;
-const { Gestures } = gs.controls;
+const { sfx, sounds } = gs.sound;
+const { Gestures, Keys } = gs.controls;
 // …
-  let v, geo, ghosts, sparks, score, candles, t, spawnT, on, ended;
-  const g = new Gestures({
+  let n, walls, px, py, ex, ey, glow, oil, wisps, level, score, t, seen, dead, moveT, banner, lightR;
+  const g = new Gestures({ tap: () => flare(), swipe: dir => step(dir) });
+  const keys = new Keys();
 // …
-      for (const gh of ghosts || []) drop(gh);
-      ghosts = []; score = 0; candles = 3; t = 0; spawnT = 0; on = false; ended = false; sparks.clear(); fx.clear(); g.release();
+  return {
+    reset() { level = 1; score = 0; t = 0; dead = 0; moveT = 0; g.release(); keys.clear(); feel.clear(); newLevel(); },
 // …
-    // the AR kit gets touches first: its floor panels (Skip, Done, the Floor chip) use them
-    down: (x, y, id) => { if (!v?.input?.('down', x, y, id)) g.down(x, y, id); },
-    move: (x, y, p, id) => { if (!v?.input?.('move', x, y, id, p)) g.move(x, y, p, id); },
-    up: (x, y, id) => { if (!v?.input?.('up', x, y, id)) g.up(x, y, id); },
+    update(dt) {
+      feel.update(dt); g.update(); if (feel.frozen) return;
+// …
+    },
+    down: (x, y, id) => g.down(x, y, id),
+    move: (x, y, p, id) => g.move(x, y, p, id),
+    up: (x, y, id) => g.up(x, y, id),
 ```

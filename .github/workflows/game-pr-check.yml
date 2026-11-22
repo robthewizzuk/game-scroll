@@ -9,7 +9,7 @@
 # storage or native features (scripts/game-lint.mjs), and lists changed files outside src/games/ that need
 # a careful read, gives kit hints (advice) on changed games, and checks that changed games are not near-copies
 # of games already here (scripts/unique.mjs). More jobs run only when their parts change: a mutation check of
-# the server and licence guards, frame generation quality ("framegen"), a lost graphics chip and shaders made
+# the server and licence guards, the 3D looks on WebGPU ("looks-3d"), a lost graphics chip and shaders made
 # ahead ("gpu-recovery"), the upscalers ("sgsr", three WebGPU parts and the WebGL one side by side), the app
 # and sound checks ("app") and the engine test scenes ("app-scenes"), and a shared game link check. The maths
 # probe across JavaScript engines (a warning, never red) runs after merging instead (maths-probe.yml). Runs
@@ -118,7 +118,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       ar: ${{ steps.parts.outputs.ar }}
       guards: ${{ steps.parts.outputs.guards }}
-      framegen: ${{ steps.parts.outputs.framegen }}
+      gpu3d: ${{ steps.parts.outputs.gpu3d }}
       sgsr-webgpu: ${{ steps.parts.outputs.sgsr-webgpu }}
       sgsr-webgl: ${{ steps.parts.outputs.sgsr-webgl }}
       app: ${{ steps.parts.outputs.app }}
@@ -305,15 +305,13 @@ jobs:
       - name: Every guard is reached by a test
         run: node scripts/mutants.mjs
 
-  # Frame generation quality: made frames scored against the scene really drawn at that moment, in 19
-  # suites (blend, ahead, two frames between, hard cases, upscaled...), each scene no worse than
-  # scripts/framegen-test/baseline.json; recipe materials up close; and see-through things over the ground.
-  # WebGPU in software (SwiftShader), so no GPU needed. Runs when frame generation, the 3D kit's WebGPU path,
-  # SGSR 2, the frame pacing or the checks change. A lost graphics chip and shaders made ahead, on the same
-  # changes, are "gpu-recovery" below and the upscalers "sgsr", each on machines of their own.
-  framegen:
+  # The 3D looks on WebGPU: recipe materials up close, see-through things over the ground, and what blooms.
+  # WebGPU in software (SwiftShader), so no GPU needed. Runs when the 3D kit's WebGPU path, SGSR 2, the frame
+  # pacing or the checks change. A lost graphics chip and shaders made ahead, on the same changes, are
+  # "gpu-recovery" below and the upscalers "sgsr", each on machines of their own.
+  looks-3d:
     needs: plan
-    if: needs.plan.outputs.framegen == 'true'
+    if: needs.plan.outputs.gpu3d == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -322,12 +320,8 @@ jobs:
       - name: Node, packages and the test browser
         uses: ./.github/actions/browser
 
-      - name: Made frames no worse than the baseline
-        run: node scripts/framegen-test.cjs --check
-
       # (gs.models.material's close-up look on WebGPU: never hidden while its shader comes in, steady far off, sharp up close)
       - name: Recipe materials up close
-        if: ${{ !cancelled() }}
         run: node scripts/close-up.cjs
 
       # (dust, smoke and glows are drawn over the scene: the ground round each puff is shaded as it is without it,
@@ -344,11 +338,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu && PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look-gl"
 
-  # A lost graphics chip and shaders made ahead, on the same changes as framegen (split from it so neither
+  # A lost graphics chip and shaders made ahead, on the same changes as looks-3d (split from it so neither
   # job takes much over 7 minutes).
   gpu-recovery:
     needs: plan
-    if: needs.plan.outputs.framegen == 'true'
+    if: needs.plan.outputs.gpu3d == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

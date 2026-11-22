@@ -1,7 +1,7 @@
 # Frame lab
 
 Digital Foundry-style analysis of how a game really runs on a phone: frame times and pacing, 1% and
-0.1% lows, what caused each hitch, the 3D's real resolution and upscaler, frame generation, heat and
+0.1% lows, what caused each hitch, the 3D's real resolution and upscaler, heat and
 CPU clocks over time, and picture comparisons you can zoom into. It is for finding problems nobody
 has noticed yet, on the phone where they happen (the test browser draws 3D in software, so its timings
 mean nothing: [testing.md](testing.md)).
@@ -24,14 +24,12 @@ since the one before:
 
 | Colour | Means |
 | --- | --- |
-| green | a real frame the game drew |
-| magenta | a frame made by frame generation |
+| green | a frame the game drew |
 | red | a stutter: at least 1.5 times the beat and a whole refresh late |
 | grey | not in play (the card waiting, game over) |
 
-The dashed line is the beat the game should hold (the game's frame rate, or every refresh while
-frame generation is on), the dotted line twice that. The **strip** above the bars has one cell per
-screen refresh: green real, magenta made, dark nothing new, red a refresh the phone skipped. A 60 fps
+The dashed line is the beat the game should hold (the game's frame rate), the dotted line twice that. The **strip** above the bars has one cell per
+screen refresh: green a frame, dark nothing new, red a refresh the phone skipped. A 60 fps
 game on a 120 Hz screen shows green, dark, green, dark; a 60 fps game on a 90 Hz screen shows uneven
 gaps, and its pacing number drops. Letters over the graph mark events: **S** shaders built, **X**
 textures uploaded, **G** heap fell (garbage collection), **Q** quality tier, resolution step or final picture step changed,
@@ -48,10 +46,9 @@ The numbers, over the last 5 seconds:
   rate, the screen size.
 - 3D games: backend (WebGPU or WebGL), quality tier and resolution step, the **3D's own size → the
   final picture's size** (the resolution counter, straight from the 3D kit, so no pixel counting
-  needed), the upscaler (SGSR 1 or 2), frame generation (mode, frames made per real one, its cost)
-  and why it's on or off, CPU time of the game's `update()`, `draw()` and the 3D render, GPU time
-  (`HD.info.gpuMs`: every pass for a real frame and the frames made after it, with the compute
-  share in brackets: frame generation, GPU particles, culling), draw calls and triangles, and which
+  needed), the upscaler (SGSR 1 or 2), CPU time of the game's `update()`, `draw()` and the 3D render, GPU time
+  (`HD.info.gpuMs`: every pass of a frame, with the compute
+  share in brackets: GPU particles, culling), draw calls and triangles, and which
   effects are drawn smaller by their cost ("smaller: ao 50%, bloom 70%"; see docs/nextgen-3d.md).
 - **CPU by part** (ms a frame, biggest first): where the phone's CPU time goes by part of the engine,
   so "physics 3D 1.2 · poses 0.8 · crowds 0.4 · 3D render 4.1 · 3D: shadows 0.8 · 3D: drawing 2.1 ·
@@ -138,20 +135,18 @@ pause), so the recording's summary counts freezes on their own, with the worst.
 | --- | --- |
 | **● Rec** | Records up to 60 s of every refresh, hitch and phone reading. Tap again to stop. |
 | **Freeze** | Stops the game's clock but keeps drawing: the picture settles and nothing moves. |
-| **Tint** | Tints the card magenta on every made frame, so you see frame generation working. |
 | **A/B** | On a frozen frame, two pictures with one setting changed: upscaler off vs on, SGSR 1 vs GSSR (Game Scroll Super Resolution: our tuned SGSR 2), SGSR 2 as Qualcomm has it vs GSSR, textures as drawn vs sharpened under GSSR (WebGPU), WebGL vs WebGPU, half vs full resolution, low vs ultra tier, full vs half precision (the kit's own WebGPU passes in 16-bit numbers, on a chip that has them), every sample vs spread over frames (WebGPU, high and ultra: ambient occlusion, volumetric light and bounce light), the sky as before vs as the big engines draw it (WebGPU: Hillaire's air and marched clouds against the Preetham sky and painted clouds), OLED dimming off vs on (big bright areas a little dimmer, as while the phone saves power). Settings go back afterwards. |
 | **Shimmer** | On a frozen frame, 16 pictures in a row and a heat map of pixels that still change while nothing moves: shimmering edges, upscaler or anti-aliasing jitter. With GSSR it then measures the same frame again as Qualcomm's shader has it, and the notes give both numbers. |
-| **GSFG check** | While you play a WebGPU game: grabs real, made, real frames from GSFG (Game Scroll Frame Generation) and flags made pixels that match neither real frame nearby (ghosting, smears, holes behind moving things). Turns GSFG on for the check if it's off. |
-| **Half** | While you play a WebGPU game on a chip with half precision (`shader-f16`): the chip's own time a frame by pass with the kit's own passes in full precision, then in half, then both again (1 s to settle and 2.5 s of readings each; the chain is built again at each switch), and how much each pass saved. The passes in half: GSSR's upscale, the sharp picture reads in GSSR and GSFG, smoke and fire, the grade and sun glare (`src/kit/half.js`). `HD.info.half` (in the report) says which precision is drawing and any function the chip would not compile in half. |
+| **Half** | While you play a WebGPU game on a chip with half precision (`shader-f16`): the chip's own time a frame by pass with the kit's own passes in full precision, then in half, then both again (1 s to settle and 2.5 s of readings each; the chain is built again at each switch), and how much each pass saved. The passes in half: GSSR's upscale, the sharp picture reads in GSSR, smoke and fire, the grade and sun glare (`src/kit/half.js`). `HD.info.half` (in the report) says which precision is drawing and any function the chip would not compile in half. |
 | **Spread** | While you play a WebGPU game on high or ultra: the chip's time a frame by pass with ambient occlusion, volumetric light and bounce light taking every sample every frame (`HD.spread = false`), then spread over frames (a part of their samples a frame, the frames before filling in: `src/kit/hd3d-gpu-spread.js`), then both again, timed the same way as Half. `HD.info.spread` (in the report) says which are spread. |
 | **Clouds** | While you play a WebGPU game on high or ultra whose sky has clouds: the chip's time a frame by pass with the sky's painted clouds (`HD.clouds = false`), then with real ones marched through (a quarter of the pixels a frame, the frames before filling in, and their shadow a few times a second: `src/kit/hd3d-gpu-sky.js`), then both again, timed the same way as Half. `HD.info.sky` (in the report) says what the sky draws. |
-| **Subgroups** | While you play a WebGPU game on a chip with subgroups (Chrome and Android from 144): the chip's time a frame by pass with the kit's compute passes built the plain way (`HD.subgroups = false`: one add on a shared counter per thread), then with subgroups (one per group of threads: GPU culling and its occlusion test, frame generation's counts; `src/kit/subgroups.js`), then both again, timed the same way as Half. `HD.info.subgroups` (in the report) says whether the chip has them and their size. |
+| **Subgroups** | While you play a WebGPU game on a chip with subgroups (Chrome and Android from 144): the chip's time a frame by pass with the kit's compute passes built the plain way (`HD.subgroups = false`: one add on a shared counter per thread), then with subgroups (one per group of threads: GPU culling and its occlusion test; `src/kit/subgroups.js`), then both again, timed the same way as Half. `HD.info.subgroups` (in the report) says whether the chip has them and their size. |
 | **Submits** | While you play a WebGPU game: the 3D draw's CPU time and the chip's time a frame with each pass sent to the chip by itself, as three.js does (`HD.oneSubmit = false`), then with the frame's passes held and sent in a few goes (`src/kit/submit.js`: before the scene, at the scene's pass and at the end, so the chip works while the code goes on; `HD.submitEarly = false` holds everything to the end), then both again. `HD.info.submits` says how many sends the last frame took. The saving is in the browser's graphics process, which neither time shows, so compare the frame rate and the report's slow frames too. |
 | **Shadow passes** | While you play a WebGPU game with shadows: the chip's time a frame by pass with a kept shadow map written a pass for each step, as it was (`HD.shadowOne = false`), then in as few passes as there can be, one on most frames (the kept copy put back and the moving things drawn over it together), then both again. Each pass loads the whole map into a phone chip's memory and stores it again, so look at "shadows". |
 | **Report** | Shares a self-contained HTML report (Android and iPhone share sheet; a download on the web). |
 | **Copy** | Puts a text summary on the clipboard, to paste into chat. |
 
-The **viewer** (after A/B, Shimmer, GSFG check, Half, Spread, Clouds, Subgroups, Submits or Shadow passes) has Wipe (a slider between the two), Side by side
+The **viewer** (after A/B, Shimmer, Half, Spread, Clouds, Subgroups, Submits or Shadow passes) has Wipe (a slider between the two), Side by side
 (every picture shows the same part, for pixel peeping), Difference (four times the difference),
 Flip (tap to swap), Flags (the heat map over the picture, boxes where flagged pixels gather), and
 zoom 1x to 16x (or pinch, or the mouse wheel) with sharp pixels. Drag to move around.
@@ -163,7 +158,7 @@ One HTML file with everything in it, readable in any browser, phone or desktop:
 - the summary (the same text as Copy)
 - frame time of every picture over the whole recording, with event ticks
 - frame rate and 1% low in one-second windows
-- CPU time per real frame (update, draw, frame generation) and GPU time where known
+- CPU time per frame (update, draw) and GPU time where known
 - CPU by part: the average a frame and the worst frame for each part of the engine
 - the chip by pass: the graphics chip's own time a frame for the scene, its shadows and each pass after
   it (where the phone gives the chip's times: WebGPU with timestamps), and the draws and triangles a frame
@@ -172,7 +167,7 @@ One HTML file with everything in it, readable in any browser, phone or desktop:
   temperature, the heat plan and how much of the recording was stepped down ahead of the heat
 - frame times in screen refreshes (how many pictures took 1, 2, 3... refreshes)
 - every hitch and event with its causes, and the settings at the start and end
-- the pictures from A/B (with a wipe slider), Shimmer and GSFG check, and the Half and Spread checks' times
+- the pictures from A/B (with a wipe slider) and Shimmer, and the Half and Spread checks' times
 
 To send one to Claude: Report, share it to yourself (Drive, email), and attach it in chat; or just
 Copy and paste the summary. `node scripts/budget.cjs --lab <file>` (or `-` with the summary pasted in) turns a
@@ -180,9 +175,8 @@ Report file or Copy text into what to change in the game, the same advice as the
 
 ## How it hooks in
 
-`src/main.js` calls `LAB.tick(now, card, 'frame' | 'between' | 'idle', update ms, draw ms)` each
-refresh, and skips the game's `update()` while frozen. Frame generation's `HD.fgTap` hook (hd3d.js)
-says whether each refresh showed a real or made frame. The 3D kit writes the 3D and final sizes into
+`src/main.js` calls `LAB.tick(now, card, 'frame' | 'idle', update ms, draw ms)` each
+refresh, and skips the game's `update()` while frozen. The 3D kit writes the 3D and final sizes into
 `HD.info.rw`, `rh`, `ow`, `oh`; `src/kit/renderer.js` counts built WebGL programs in `glStats`
 (`src/kit/gpu.js`); `src/kit/power.js` keeps the raw thermal readings. Pictures are grabbed in the
 same frame they're drawn, from every canvas (and the AR camera video) in the card.
@@ -191,4 +185,4 @@ Timing comes from `requestAnimationFrame`, which on Android and iPhone runs on t
 browser doesn't say when a picture actually lit up, so a frame the compositor held back is not seen.
 
 `scripts/framelab-test.cjs` checks the lab itself in the test browser (2D and Next Gen, A/B, Shimmer,
-GSFG check, the Half check (the test browser has no half precision, so it pretends: `HD.halfPretend`), the Spread check, the Clouds check when the game's sky has clouds, the Subgroups check when the chip has them, fold and unfold, effects drawn smaller, memory, the report).
+the Half check (the test browser has no half precision, so it pretends: `HD.halfPretend`), the Spread check, the Clouds check when the game's sky has clouds, the Subgroups check when the chip has them, fold and unfold, effects drawn smaller, memory, the report).

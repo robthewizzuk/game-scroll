@@ -40,7 +40,7 @@ import { boards, rankHTML, openBoard } from './boards.js';
 import { perf, BUILD, engine } from './perf.js';
 import { startSteer, steerState } from './steer.js';
 import { onMemory, forceMemory, memory } from './kit/memory.js';
-import { speed, fpsFor, tick as tickHz, screenHz, frameLate, screenWish, phoneClass, autoFps } from './kit/speed.js';
+import { speed, fpsFor, tick as tickHz, screenHz, screenWish, phoneClass, autoFps } from './kit/speed.js';
 import { keepAwake, awake } from './kit/awake.js';
 import * as fontlib from './kit/fontlib.js';
 import * as pixelKit from './kit/pixel.js';
@@ -78,7 +78,7 @@ const playable = g => STREAM ? remote.def(g) : g;   // null while a streamed gam
 let booted = false;
 if (STREAM) remote.init(meta => { const g = { likes: 300 + hash(meta.id) % 6000, ...meta }; GAMES.push(g); return g; },
   (added, updated) => { if (booted) catalogueChanged(added, updated); });
-// The phone and driver steering list (src/steer.js): what this device is kept off (WebGPU, HDR, frame generation...),
+// The phone and driver steering list (src/steer.js): what this device is kept off (WebGPU, HDR, ray tracing...),
 // matched once at start, from the saved catalogue's list or the app's own. The 3D kit waits for it before it makes
 // its device; a game it hides here leaves the feed if the feed was already up.
 startSteer(STREAM ? remote.steer() : null, BUILD, engine()).then(st => { if (booted && [...st.games.values()].some(g => g.hide)) rebuild(); });
@@ -1126,7 +1126,7 @@ const tourDriver={games:()=>GAMES,active:()=>active,was:null,
   end(){if(!guest)return;guest=null;stay=false;filter=this.was;rebuild()}};
 addEventListener('gs-tour',()=>import('./tour.js').then(m=>m.openTour(tourDriver)));
 addEventListener('keydown',e=>{if(e.key==='F3'){frameLab();e.preventDefault()}});
-let lastT=performance.now(),nextAt=0,realAt=0,stay=false;   // stay: the tour's test scenes are flying, with no card and no round
+let lastT=performance.now(),nextAt=0,stay=false;   // stay: the tour's test scenes are flying, with no card and no round
 // A 2D game on a big screen (a foldable opened up) draws twice a phone's pixels each frame. If it can't keep
 // up (two windows of 45 frames a quarter over the frame budget), its canvas drops to at most LITE_PX and the
 // screen stretches it; after ~6 s of easy frames it goes back to full sharpness (once per visit to the card, so it
@@ -1161,14 +1161,9 @@ function frame(now){
   // averages 60 (a gap check would wait 2 every time: 45 fps). Slack: a slightly early refresh counts.
   const fps=s?fpsFor(s.def):60,step=1000/fps,rf=1000/screenHz();
   if(s){
-    // a refresh between two real frames: a Next Gen or AR game making frames in between (frame generation,
-    // src/kit/framegen.js) shows the moment due then (last: the next refresh draws a real frame)
-    if(now<nextAt-.4*rf){const b=speed.between;if(b)try{b(now+1.4*rf>=nextAt,now)}catch(e){speed.between=null;console.warn('frame generation',e)}if(LAB)LAB.tick(now,s,b?'between':'idle');return}
+    // a refresh between two frames: nothing to draw
+    if(now<nextAt-.4*rf){if(LAB)LAB.tick(now,s,'idle');return}
     nextAt=now-nextAt>step?now+step:nextAt+step;   // fell behind (hidden, a long frame): restart the beat
-    speed.between=null;   // (the 3D kit sets it again while this frame draws)
-    // stutter shield (src/kit/speed.js): a 3D game drawing every refresh whose frame came a refresh or more late
-    const gap=now-realAt;realAt=now;
-    if(s.state==='playing'&&!s.paused&&usesHD(s.def)&&fps>=screenHz()*.9&&gap>1.5*rf&&gap<100)frameLate(now);
     speed.inputAt=lastGameInput;
   }
   let dt=Math.min(Math.max(.033,1.25/fps),(now-lastT)/1000);lastT=now;

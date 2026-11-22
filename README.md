@@ -40,7 +40,7 @@ The same app runs on Mac and Windows (`desktop/`, Electron, which carries the Ch
 [Linux and SteamOS](https://github.com/robthewizzuk/game-scroll/releases/download/desktop-latest/Game-Scroll-linux-x64.AppImage).
 They aren't signed yet, so each computer asks once before opening them. How to open them, run the app from source and what is tuned for computers: [docs/desktop.md](docs/desktop.md).
 
-On a games handheld running SteamOS (ROG Ally, Steam Deck, Legion Go), add the AppImage to Steam as a non-Steam game: it opens full screen in Game Mode, plays 3D games at 60 up to ultra on an Ally (as a phone does on a Steam Deck: 60, or 30 with GSFG making the other 30), takes real touches and is used with the handheld's own controls. Steps: [docs/desktop.md, SteamOS](docs/desktop.md#steamos-rog-ally-steam-deck-and-steam).
+On a games handheld running SteamOS (ROG Ally, Steam Deck, Legion Go), add the AppImage to Steam as a non-Steam game: it opens full screen in Game Mode, plays 3D games at 60 up to ultra on an Ally (as a phone does on a Steam Deck: 60, or 30 where it can't hold 60), takes real touches and is used with the handheld's own controls. Steps: [docs/desktop.md, SteamOS](docs/desktop.md#steamos-rog-ally-steam-deck-and-steam).
 
 ### Web version on GitHub Pages
 
@@ -112,7 +112,7 @@ The app supports folding and unfolding mid-game (tested at Galaxy Z Fold 8 and i
 
 ## 3D on phones
 
-3D games share one renderer: WebGPU where the phone has it, WebGL elsewhere. On a phone a 3D game aims for a steady 60 frames a second; where it can't hold 60, the quality steps take it to 30 drawn and 30 made by frame generation (GSFG), and back to 60 when the frames show room. Low phones, and any phone that is warm or saving power, play at 30 with 30 made. Settings says which and why. In the feed, a Next Gen, AR or Board card is only a picture (its last round on that phone, or a cover); the game is made after Play, under a loading screen that also builds the round's first frames and shaders. More in [docs/nextgen-3d.md](docs/nextgen-3d.md).
+3D games share one renderer: WebGPU where the phone has it, WebGL elsewhere. On a phone a 3D game is locked at 60 frames a second, every one of them drawn; a game whose maker asks (`fps: 30`), or one the phone can't hold at 60 even with a smaller picture, is locked at 30 instead, and low phones play 3D at 30. A warm phone lowers the picture, not the rate. In the feed, a Next Gen, AR or Board card is only a picture (its last round on that phone, or a cover); the game is made after Play, under a loading screen that also builds the round's first frames and shaders. More in [docs/nextgen-3d.md](docs/nextgen-3d.md).
 
 ## Testing
 

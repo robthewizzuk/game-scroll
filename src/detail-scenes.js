@@ -142,8 +142,7 @@ function forest({ gs, HD, size, gpu }) {
     await until(draw, () => levels(kf) && levels(kr));
     return { build: performance.now() - t0, note: levels(kf) && levels(kr) ? `${levels(kf)} simpler levels of a fir, ${levels(kr)} of a rock` : 'the levels did not arrive in time' };
   };
-  // WebGPU picks big sets of copies on the chip, except while frame generation runs: then the CPU picks them.
-  // Both ways are flown there (the second is what a 120 Hz phone does most of the time)
+  // WebGPU picks big sets of copies on the chip; with HD.gpuCull off the CPU picks them. Both ways are flown there
   const modes = gpu ? [
     { key: 'off', name: 'every copy whole', enter() { HD.copies = false; HD.gpuCull = was.cull; } },
     { key: 'on', name: 'detail levels', enter(draw) { HD.gpuCull = was.cull; return withLevels(draw); } },

@@ -181,7 +181,7 @@ const { human, vehicle } = gs.models;
 const folk = kind => PEOPLE[kind] ||= human.all(PEOPLE_SPEC[kind]);
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4739 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
 
 ```js
 const { WorldSave } = gs.missions;

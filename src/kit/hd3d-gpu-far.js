@@ -7,7 +7,7 @@
 //     every pixel looks up its own direction: the point the four pictures hold there is found again from where the
 //     camera is now (a few steps along the camera's own ray), so a camera a few metres from where a picture was drawn
 //     still sees the far world in the right place, and each pixel goes into the scene's depth at that point's own
-//     depth: near things cover it, fog, see-through things, the upscaler and frame generation treat it as the scene.
+//     depth: near things cover it, fog, see-through things, the upscaler treats it as the scene.
 //   - Shown only while it holds up: the camera within a few metres of where the pictures were drawn (moving on, the
 //     far world is drawn live and the pictures are drawn again where the camera settles), and no zooming in past the
 //     pictures' own sharpness (a scope, binoculars: live again).

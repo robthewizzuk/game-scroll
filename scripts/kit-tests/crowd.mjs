@@ -71,7 +71,7 @@ await (await import('../../src/kit/models/field.js')).thinReady;   // the mesh s
   crowd.update(1 / 60); assert.ok(crowd.info.drawn > 150 && K[0].levels.reduce((n, l) => n + l.geo.instanceCount, 0) === crowd.info.drawn && K[0].levels.every(l => l.cap >= l.n), 'the lists grow with the crowd (' + crowd.info.drawn + ' sent)');
   crowd.clear(); crowd.update(0); assert.ok(crowd.list.length === 0 && crowd.info.drawn === 0 && K.every(k => k.levels.every(l => !l.mesh.visible)), 'clear() leaves nothing to draw');
   assert.throws(() => new Crowd({ scene, cam }, { of: [] }), /at least one figure/); assert.throws(() => new Crowd({ scene, cam }, { of: [new THREE.Group()] }), /a rig and a skinned mesh/); assert.throws(() => new Crowd({ scene, cam }, { of: [man], moves: ['nope'] }), /none of the moves/);
-  // "as the last frame drew them" (for frame generation): by the frames a view says it drew, however many updates came between
+  // "as the last frame drew them" (for the motion SGSR 2 and motion blur read): by the frames a view says it drew, however many updates came between
   { const one = crowd.add({ x: 0, z: -5, move: 'idle' }), a = () => K[0].levels[one.c.lv].a; crowd.update(0); crowd.frame();
     one.x = 1; crowd.update(0); one.x = 2; crowd.update(0); assert.deepEqual([a()[0], a()[12]], [2, 0], 'two updates between two frames: the move is from where the last frame drew it');
     crowd.frame(); assert.deepEqual([a()[0], a()[12]], [2, 0], 'the frame that shows the move'); crowd.frame(); assert.deepEqual([a()[0], a()[12]], [2, 2], 'a frame drawn again with no update shows nobody moving');

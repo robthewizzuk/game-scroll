@@ -9,7 +9,7 @@
 // scripts/look-compare.cjs --webgpu draws the same scenes both ways and compares them.
 // Kit use only.
 import { StandardDrawingPipeline, RenderPipeline, PMREMGenerator, UnsignedShortType, UnsignedInt101111Type, RGBFormat, Vector2, Vector3, Vector4, Color, BackSide, Sprite, Group, InstancedMesh, BufferGeometry, Frustum, Sphere, InstancedBufferAttribute as IBA, SpriteNodeMaterial, InstancedBufferAttribute, AdditiveBlending, NormalBlending, Node, BlendMode, MaterialBlending,
-  MeshBasicNodeMaterial, NodeMaterial, Data3DTexture, LinearMipmapLinearFilter, RectAreaLightNode, MeshSSSNodeMaterial, PhysicalLightingModel, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, QuadMesh, MRTNode, OutputStructNode, PMREMNode, CubeRenderTarget, CubeCamera, RenderTarget, Texture, Matrix4, HalfFloatType, FloatType, DepthTexture, NearestFilter, Storage3DTexture, LinearFilter, LessEqualCompare, NoToneMapping, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, SRGBColorSpace, LinearSRGBColorSpace, Matrix3, ShadowNode, DataTexture, RedFormat, RGFormat, UnsignedByteType, NoColorSpace, NodeBuilder, Mesh, BufferAttribute, OrthographicCamera, AlwaysDepth, RepeatWrapping , FramebufferTexture, RGBAFormat, ClampToEdgeWrapping, InterleavedBufferAttribute } from 'three/webgpu';
+  MeshBasicNodeMaterial, NodeMaterial, Data3DTexture, LinearMipmapLinearFilter, RectAreaLightNode, MeshSSSNodeMaterial, PhysicalLightingModel, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, QuadMesh, MRTNode, OutputStructNode, PMREMNode, CubeRenderTarget, CubeCamera, RenderTarget, Texture, Matrix4, HalfFloatType, FloatType, DepthTexture, NearestFilter, Storage3DTexture, LinearFilter, LessEqualCompare, NoToneMapping, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, SRGBColorSpace, LinearSRGBColorSpace, ShadowNode, DataTexture, RedFormat, RGFormat, UnsignedByteType, NoColorSpace, NodeBuilder, Mesh, BufferAttribute, OrthographicCamera, AlwaysDepth, RepeatWrapping , FramebufferTexture, RGBAFormat, ClampToEdgeWrapping, InterleavedBufferAttribute } from 'three/webgpu';
 import {
   pass, mrt, output, velocity, normalView, uniform, texture, screenUV, context, screenCoordinate, screenSize, renderOutput, Fn,
   vec2, vec3, vec4, float, mix, smoothstep, dot, exp, length, max, pow, clamp, log2, fract, sin, abs, select,
@@ -33,7 +33,7 @@ import { FROND } from './looks.js';
 import { SkyGpu, SKY, skyAt, cloudShadeAt, knee, cloudKnee } from './hd3d-gpu-sky.js';
 export { SKY };
 import { eachShown, listPipeline, RIDE } from './scene-list.js';
-import { sendEarly, deferSends } from './submit.js';
+import { sendEarly } from './submit.js';
 import { fwdDepth, noDepth } from './depth-gpu.js';
 import { stillRenderer } from './still.js';
 import { halfFn, halfWanted, halfKey } from './half.js';
@@ -122,7 +122,7 @@ export function traceFits(r) {
 }
 import { S2_HOLD, FSR_X, s2Shape } from './sgsr2.js';
 import { netText, netFor } from './gssr-net.js';
-import { FrameGen, StillCheck, frameGenMRT, seeThrough, fgPrevVP, newPose, copyPose, homography, warpUV, refreshesSince, sharpAt, sharpStill } from './framegen.js';
+import { StillCheck, motionMRT, seeThrough, sharpStill } from './hd3d-gpu-motion.js';
 // where the drawing's centre is in the world (origin.js): patterns made from where a point is add it back
 const ORG = uniform(ORIGIN);
 
@@ -803,8 +803,8 @@ export const gpuLooks = {
     };
     // brushed aside by what walks through (looks.js PART_GLSL; only when given a Marks grass field before first drawn)
     const push = partPush(u), pushAt = push ? (sw, wp) => sw.add(modelWorldMatrixInverse.mul(vec4(push(wp, positionGeometry.y), 0)).xyz) : sw => sw;
-    // the leaves where they swayed to last frame as well, for the motion three works out (frame generation,
-    // SGSR 2): without it every leaf seemed to move by its whole sway each frame, and broke up in made frames
+    // the leaves where they swayed to last frame as well, for the motion three works out (SGSR 2,
+    // motion blur): without it every leaf seemed to move by its whole sway each frame, and smeared
     m.positionNode = Fn(builder => { if (builder.needsPreviousData()) positionPrevious.assign(positionPrevious.add(sway(lastFrame(u.lkTime), kWas, dWas))); return positionLocal.add(pushAt(sway(t, k, dir), wp)); })();
     seeThroughLeaf(m, o, u);
   },
@@ -1063,9 +1063,8 @@ ShadowNode.prototype.setupRenderTarget = function (shadow, builder) {
 // Blend shapes in the motion picture. (three r187 moves a morphing mesh's points by its shapes but leaves
 // where they were a frame ago unmoved by them, so the motion picture held each shape's whole offset every
 // frame, still or not: fur.js's shells, pushed out along the normal by a shape, said they were sinking back
-// into the skin; a face held in a smile said it was going back to rest. SGSR 2, motion blur and frame
-// generation all move pixels by that picture: fur and faces swam and smeared, and frame generation's made
-// frames were worse there than showing the last frame again: scripts/framegen-test.cjs --kinds shapes.)
+// into the skin; a face held in a smile said it was going back to rest. SGSR 2 and motion blur move pixels by
+// that picture: fur and faces swam and smeared.)
 // Where a pass writes motion, a frame ago's points now take the shapes too (three's own morph code run
 // once more, before the skin's bones, which then move both as before). A shape changing between frames
 // (a mouth opening) is not followed as motion: its pixels blend from one frame to the next, as unmarked
@@ -1806,7 +1805,7 @@ export function gpuParticles(parts) {
   const soft = parts.mat.uniforms.soft.value > .5;
   const a = soft ? float(1).sub(r).mul(float(1).sub(r)) : smoothstep(1, .3, r);
   m.colorNode = tn.rgb; m.opacityNode = tn.a.mul(a).mul(select(r.greaterThan(1), float(0), float(1)));
-  // (Particles({ reactive: true }): taken from the new frame by the upscaler, frameGenMRT; its own shader key, as three's leaves userData out)
+  // (Particles({ reactive: true }): taken from the new frame by the upscaler, motionMRT; its own shader key, as three's leaves userData out)
   if (parts.reactive) { m.userData.reactive = true; const k = m.customProgramCacheKey; m.customProgramCacheKey = function () { return k.call(this) + '|reactive'; }; }
   const sp = new Sprite(m); sp.frustumCulled = false; sp.renderOrder = parts.pts.renderOrder; sp.count = 0;
   sp.userData.noAO = true;
@@ -1838,14 +1837,14 @@ const normalOut = skip => new PerMaterial(m => drawnOver(m) ? vec4(0) : vec4(pac
  * The scene pass's pictures in fewer bytes (Rob's Fold, 2026-11-13: three quarters of the chip's frame went on the passes
  * that read the scene's pictures, so bytes read and written a pixel are what it pays for): the normals in 8 bits a channel
  * (half the bytes; the alpha only says whether a pixel takes ambient occlusion) and the motion in two channels (its other
- * two were never read: frame generation, SGSR 2 and motion blur read x and y). The see-through mask keeps four (frame
- * generation reads all of it). Before the pass is first drawn (the formats are what its pipelines are built for).
+ * two were never read: SGSR 2 and motion blur read x and y). The see-through mask keeps four (it blends by its
+ * alpha). Before the pass is first drawn (the formats are what its pipelines are built for).
  */
 function slimPictures(sp, { normals, motion }) {
   if (normals) { const t = sp.getTexture('normal'); t.type = UnsignedByteType; t.colorSpace = NoColorSpace; }
   if (motion) { const t = sp.getTexture('velocity'); t.format = RGFormat; t.userData.gsOut4 = true; }
 }
-// A see-through thing blends into the motion picture by its own blending (frame generation and motion blur: its motion
+// A see-through thing blends into the motion picture by its own blending (SGSR 2 and motion blur: its motion
 // written with no weight, so the motion under it stays), which reads the alpha its shader writes. three gives a
 // shader as many outputs as its target has channels, so with the motion in two channels those pipelines were invalid
 // (WebGPU: "reading alpha but it is missing from fragment output") and three left the things out of every frame drawn
@@ -1888,19 +1887,18 @@ export function noAO(m) { m.mrtNode = new SoftMRT({ output, normal: normalOut(tr
 // filled each frame with the copies in view (a little wider, for their shadows) at that level's distance,
 // from the same matrices, visibility and colours.
 // Each copy keeps its place (slot) in a level's list while it stays in view: three works out motion
-// (frame generation, SGSR 2) from what each slot held last frame, so a list packed afresh every frame gave
-// a tree another tree's motion whenever one came into or left the view (trees and lamps broke up in made
-// frames). A copy that leaves keeps its slot for a few frames (it is off screen or behind a wall, so
+// (SGSR 2, motion blur) from what each slot held last frame, so a list packed afresh every frame gave
+// a tree another tree's motion whenever one came into or left the view (trees and lamps broke up). A copy that leaves keeps its slot for a few frames (it is off screen or behind a wall, so
 // drawing it costs a little and shows nothing), so one coming straight back still has its true motion;
 // a new one takes a free slot while it is still in the margin round the view, and three's list of last
 // frame is told where it stands too, so in its first frame it moves with the camera like everything round it
 // (a copy changing detail level takes a new slot in the middle of the picture: its motion came from whatever
-// held that slot before, and a made frame smeared it across the screen).
+// held that slot before, and it smeared across the screen).
 // Only what changes goes up to the chip: a copy that stays in its slot is not written again (unless the
 // game moved or recoloured a copy: the library's textures say so), and the slots that did change go up as
 // a few short ranges. three keeps "last frame's" list in a copy of each list for motion, sent whole
 // whenever the list changes: it is handed the same ranges a frame later. (Every copy in view written and
-// sent every frame, twice over, was most of what a forest cost while frame generation ran.)
+// sent every frame, twice over, was most of what a forest cost while its motion was written.)
 const PF = new Frustum(), PS = new Sphere(), PM = new Matrix4(), PV = new Vector3(), SF = [];
 const PROP_LINGER = 20;   // frames a copy that left the view keeps its slot
 const PROP_RANGES = 48, PROP_GAP = 6;   // most ranges of changed slots sent for a list in a frame (more: one range over them all); slots apart that still share a range
@@ -2159,7 +2157,7 @@ export function gpuContact(cs) {
 // light, screen-space reflections, the volumetric mix, depth of field (and the real lens's last step), motion blur,
 // gs.fx3d's screen steps and the sun shafts hold a colour in 4 bytes; the volumetric light's one number in 2
 // (r16float) and motion blur's fastest move a tile in 4 (rg16float: a move has a sign). The scene's own picture,
-// GSSR's and frame generation's keep four channels (see-through AR, history weights), and so does anything traced.
+// and GSSR's keep four channels (see-through AR, history weights), and so does anything traced.
 // HDR_SMALL.on: HD.hdrSmall !== false (hd3d.js); the chain is built again when it changes.
 export const HDR_SMALL = { on: true };
 const HALF4 = { depthBuffer: false, type: HalfFloatType }, HDR3 = { depthBuffer: false, type: UnsignedInt101111Type, format: RGBFormat };
@@ -2257,10 +2255,8 @@ function bigChain(src, aoF, P = HALF4) {
 
 /* ---------- the screen effects ---------- */
 // The last touches on the finished picture: vignette, film grain and the hurt flash. t moves the
-// grain on; k is the size of a drawn pixel on the screen (the grain is one drawn pixel big, as before
-// upscaling). With frame generation they go on as each refresh is shown, so the grain is new every
-// refresh (blending two frames' grain would halve it on every other one) and the vignette and the
-// hurt flash stay put instead of moving with the picture.
+// grain on; k is the grain's size (1: a pixel of the screen). The game on screen takes them as its finished
+// picture is shown (GpuChain.show), so a still scene shown again without being drawn keeps its grain alive.
 // v.film (hd3d.js FINAL_EFFECTS grain): the exposure's flicker, and grain that follows the brightness (gLum), comes in
 // clumps of gSize drawn pixels and has a touch of colour (gCol); with no film look it is the fine grey grain as before.
 const grainHash = p => fract(sin(dot(p, vec2(12.9898, 78.233))).mul(43758.5453));
@@ -2326,14 +2322,14 @@ function sgsr1Gpu(src) {
 // picture are drawn at the render size; the upscale is drawn at the screen's size into a history
 // picture, which is copied to the screen and kept for next frame. Pictures here count rows from the
 // top, so this is the shader's REQUEST_NDC_Y_UP variant, and WebGPU depth is already 0..1 like NDC z.
-// mo (when the scene's pass writes them, frameGenMRT): each pixel's own motion and the see-through mask.
+// mo (when the scene's pass writes them, hd3d-gpu-motion.js motionMRT): each pixel's own motion and the see-through mask.
 // With them, things that move by themselves are followed (the shader's motion vector input; without, all
 // motion comes from the depth and the camera's move, so moving things smear), and see-through things
 // (sparks, smoke, glass) lean on the new frame instead of the history, so they leave no trails.
 // tuned (the usual; HD.sgsrTune = false is Qualcomm's shader as it was, for comparing): two changes of
 // ours to the upscale pass, each kept because it measured better (scripts/upscale-compare.cjs), and the
 // same two as the WebGL version's (sgsr2.js):
-// - the history is read sharply (framegen.js sharpAt: Catmull-Rom in 5 reads) where the shader read it
+// - the history is read sharply (hd3d-gpu-motion.js sharpAt: Catmull-Rom in 5 reads) where the shader read it
 //   bilinearly. It is read again every frame the camera moves, and bilinear softens it a little each
 //   time: with the camera moving the picture came out no closer to the full-size one than a plain stretch
 // - a pixel that stays put settles: how long it has been left alone is kept in the history's alpha and
@@ -2349,7 +2345,7 @@ function sgsr1Gpu(src) {
 // Each step is the same as the TSL it was written from, in the same order (the build machine's pictures
 // came out the same); only the smallest number divided by is bigger in half (HEPS).
 const S2_TAPS = [[0, 1], [1, 0], [-1, 0], [0, 0], [0, -1]];
-// GSSR's quick path for still pixels (Rob's pick 13 of 2026-11-15): their history is read once, not five times (framegen.js sharpStill). on: 0 for a test
+// GSSR's quick path for still pixels (Rob's pick 13 of 2026-11-15): their history is read once, not five times (hd3d-gpu-motion.js sharpStill). on: 0 for a test
 export const QS = { on: uniform(1).setGroup(TSL.renderGroup) };
 const S2_SIG = `(c0: vec3<f32>, c1: vec3<f32>, c2: vec3<f32>, c3: vec3<f32>, c4: vec3<f32>, so: vec2<f32>, hist: vec4<f32>, m: vec4<f32>, sr: vec2<f32>, see: f32, tuned: f32, lockc: f32)`;
 // (everything up to the blend: the same in the hand-written pass and the learned one)
@@ -2605,7 +2601,7 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
     // (whether the pixel flickers: the changes picture's z, or the flicker picture's one number)
     const inst = full && flickOn ? sdT.sample(J).level(0).z.mul(U.fsr2.y).mul(float(1).sub(df)) : FL.length ? sdT.sample(J).level(0).x.mul(U.fsr2.y).mul(float(1).sub(df)) : float(0);
     const pu = vec2(M.x.mul(-.5).add(H.x), M.y.mul(.5).add(H.y)), prevUV = clamp(pu, 0, 1);
-    // (a pixel that hasn't moved, as everywhere still under a still camera, reads its history once: framegen.js sharpStill;
+    // (a pixel that hasn't moved, as everywhere still under a still camera, reads its history once: hd3d-gpu-motion.js sharpStill;
     // QS.on false reads it the long way everywhere, for a test)
     const mlen = length(M.mul(U.os)), quick = select(mlen.lessThan(1e-3), QS.on, float(0));
     const hist = tuned ? sharpStill(histT, prevUV, quick, half) : histT.sample(prevUV);
@@ -2699,7 +2695,7 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
       else { const x = f.fsr || FSR_X; U.fsr.value.set(x[0], x[1], x[2] || 0, x[3] || 0); U.fsr2.value.set(x[4] || 0, x[5] || 0, x[6] || 0, 0); }
     },
     // draw (the scene and the small finished picture are drawn on the way, by the nodes the upscale reads);
-    // show = false leaves the screen alone (frame generation shows it, or a made frame, itself)
+    // show = false leaves the screen alone (the game on screen is shown by the chain's own copy: GpuChain.show)
     render(r, show = true) {
       const tm = r.toneMapping, cs = r.outputColorSpace; r.toneMapping = NoToneMapping; r.outputColorSpace = LinearSRGBColorSpace;
       try {
@@ -2830,7 +2826,7 @@ export class GpuChain {
       shaft: uniform(0), shaftTint: uniform(new Color(1, .9, .75)),
       // the mask's start, full and cap brightness and scale (hd3d.js ShaftsPass.bright, from v.shaftsAt)
       shThr: uniform(1.1), shHi: uniform(1.1 * 2.2), shCap: uniform(1e9), shGain: uniform(1),
-      // frame generation's last touches: the grain's own clock and size (touches())
+      // the last touches on the game on screen: the grain's own clock and size (touches())
       gt: uniform(0), gk: uniform(1), grain: uniform(.035),
       // v.film (hd3d.js FinalPass setFilm): lens fringing, the grain's brightness, clumps and colour, flicker; halation and streaks
       fringe: uniform(.012), gLum: uniform(0), gSize: uniform(1), gCol: uniform(0), flick: uniform(0),
@@ -2848,15 +2844,9 @@ export class GpuChain {
     this.AO = { direct: uniform(.225).setGroup(TSL.renderGroup), invProj: uniform(new Matrix4()).setGroup(TSL.renderGroup), k: 1, lastV: new Matrix4(), lastP: new Matrix4(), had: false, ox: 0, oz: 0, cut: false };
     this.aoBack = false;
     this.bloomN = null; this.aoN = null;
-    // the game on screen (live): each real frame is drawn into a picture and shown by a copy that adds the
-    // last touches, so the refreshes in between can show made frames (framegen.js), a still scene can be
-    // shown again without drawing it, and frame generation can come and go without rebuilding the chain.
-    // fg: the generator; sched: where the refreshes since the newest real frame stand; fgWin: how often a
-    // refresh between real frames didn't come, and how many made frames were dropped with the chip behind; marks:
-    // what was handed to the chip lately and whether it has finished it (mark()); led: what leadAhead() put on this
-    // refresh before the real frame was drawn; still: the still-picture check
-    this.fg = null; this.sched = null; this.fgMode = null; this.fgWin = { real: 0, missed: 0, made: 0, dropped: 0 }; this.marks = []; this.midMark = null; this.onDone = null; this.led = null; this.ledAsked = false; this.still = null; this.lastShown = null;
-    this.warp = uniform(new Matrix3()); this.aim = null; this.aimBase = newPose(); this.aimAt = -1e9;
+    // the game on screen (live): each frame is drawn into a picture and shown by a copy that adds the last
+    // touches, so a still scene can be shown again without drawing it. still: the still-picture check
+    this.still = null; this.lastColor = null;
     // gs.fx3d's screen effects (hd3d-gpu-fx.js): the slots they take in the chain, and reflections (v.reflect())
     this.fxSlots = []; this.fxR = []; this.fxN = []; this.fxK = 1; this.xKey = ''; this.reflOn = false; this.tracer = null;
   }
@@ -2872,7 +2862,7 @@ export class GpuChain {
       built('effects chain', why.join(', '));
     }
     this.builtKey = key; this.builtX = this.xKey;
-    this.key = key; this.fg?.reset(); this.sched = null; this.still?.reset();
+    this.key = key; this.still?.reset();
     this.aoN?.dispose?.(); this.dnN?.dispose?.(); this.dnT?.renderTarget?.dispose(); this.bloomN?.dispose(); this.bigN?.dispose(); this.s2?.dispose(); this.s1?.dispose(); this.dofT?.renderTarget?.dispose(); this.shM?.renderTarget?.dispose(); this.shB?.renderTarget?.dispose();
     for (const t of [this.volT, this.baseT, this.mbT]) t?.renderTarget?.dispose();
     this.giN?.dispose?.(); this.giT?.renderTarget?.dispose(); this.giN = this.giT = null;
@@ -2886,8 +2876,6 @@ export class GpuChain {
     // (the scene's pass goes to the chip as soon as it is encoded, with what was held before it: the chip draws the scene
     // while the code encodes the effects, submit.js)
     { const draw = sp.updateBefore; sp.updateBefore = function (frame) { try { return draw.call(this, frame); } finally { sendEarly('scene'); } }; }
-    // frame generation and SGSR 2: the scene's pass also writes each pixel's motion and where see-through things are
-    if (mrtOn && this.clear) { sp.setMRT(frameGenMRT()); slimPictures(sp, { motion: true }); }
     if (this.clear) {
       // AR: just the scene on a see-through background, tone mapped (bloom and the grade would tint the room behind it);
       // with SGSR 1, drawn small and upscaled (tone mapping named outright: drawn outside the pipeline's own)
@@ -2908,8 +2896,8 @@ export class GpuChain {
     // (ray traced, hd3d-gpu-trace.js: each pixel's own mirror colour and smoothness, and whether the traced level holds the thing)
     const reflOn = aoOn && this.reflOn && fit >= (giOn ? 2 : 1), tr = reflOn ? this.tracer : null;
     if (reflOn) nrm.gsRefl = tr ? new PerMaterial(m => drawnOver(m) ? vec4(0) : TR.tracedMRT(m)) : new PerMaterial(m => drawnOver(m) ? vec4(0) : reflMRT(m));
-    // (motion blur alone: velocity for each thing's own move; see-through things leave the motion behind them, as frameGenMRT's do)
-    const pics = mrtOn ? frameGenMRT(nrm) : mbOn ? ownBlend(mrt({ output, velocity: new PerMaterial(m => seeThrough(m) ? vec4(0) : vec4(velocity, 0, 1)), ...nrm }), ['velocity']) : aoOn ? mrt({ output, ...nrm }) : null;
+    // (motion blur alone: velocity for each thing's own move; see-through things leave the motion behind them, as motionMRT's do)
+    const pics = mrtOn ? motionMRT(nrm) : mbOn ? ownBlend(mrt({ output, velocity: new PerMaterial(m => seeThrough(m) ? vec4(0) : vec4(velocity, 0, 1)), ...nrm }), ['velocity']) : aoOn ? mrt({ output, ...nrm }) : null;
     if (pics) { sp.setMRT(ownBlend(pics, Object.keys(nrm))); slimPictures(sp, { normals: !!nrm.normal, motion: mrtOn || mbOn }); }
     // (what reads the normals reads them through this: ambient occlusion and its smoothing, bounce light, reflections)
     this.nrmN = nrm.normal ? sceneNormals(sp) : null;
@@ -3220,13 +3208,12 @@ export class GpuChain {
       A.lastV.copy(cam.matrixWorldInverse); A.lastP.copy(cam.projectionMatrix); A.ox = ORIGIN.x; A.oz = ORIGIN.z; A.had = true; A.cut = false;
     }
   }
-  /** Sets the numbers from the view and tier, then draws. o: { ao (AO resolution, 0 = off), msaa, bloomScale, smooth, bloom, t, hurt, grade, glare, sunUV, sunCol, aspect,
-   *  fg (frame generation: { mode: 'blend' | 'ahead', reset, jd: SGSR 2's jitter change in NDC }) }. With fg, returns what it showed ('real' | 'made'). */
+  /** Sets the numbers from the view and tier, then draws. o: { ao (AO resolution, 0 = off), msaa, bloomScale, smooth, bloom, t, hurt, grade, glare, sunUV, sunCol, aspect }. */
   render(o) {
     // o.s2: SGSR 2's frame numbers (sgsr2.js SgsrFrame): the scene and effects at o.w x o.h, upscaled to o.fw x o.fh
     // (o.s2Plain: Qualcomm's shader as it was, without our changes: see sgsr2Gpu);
     // o.s1: the same sizes, upscaled by SGSR 1. o.live: the game on screen (drawn into a picture and shown);
-    // o.mrt: the scene's pass also writes motion and the see-through mask (frame generation, SGSR 2)
+    // o.mrt: the scene's pass also writes motion and the see-through mask (SGSR 2)
     const f = !this.clear && o.s2 ? o.s2 : null, s1 = !f && !!o.s1, live = !!o.live;
     DRAWN.n++;
     if (o.gi) { this.giRes = o.gi.res; this.giBox = o.gi.box; }
@@ -3301,249 +3288,39 @@ export class GpuChain {
     return this.present(o, f, live);
   }
   present(o, f, live) {
-    if (live) return this.realFrame(o, f);
+    if (live) return this.liveFrame(o, f);
     if (this.s2) { this.s2.light = !!o.s2Light; this.s2.size(o.w, o.h, o.fw, o.fh); this.s2.set(f); this.s2.render(this.r); }
     else this.pp.render();
     if (o.sunMask && this.sp && !this.clear) sunMask(this.r, this.sp.getTextureNode('depth').value, this.cam, o.sunMask);
   }
 
-  /* ---------- the game on screen: real frames, made frames, still frames ---------- */
-  // Each real frame is drawn into a picture (SGSR 2's own, or one of ours) and shown by a copy that adds
-  // the last touches. With frame generation (o.fg: { mode, pace, quick, parts, cost, reset, jd, jit, steps, hz }),
-  // every refresh shows a moment on an even beat: t = 1 + (k - D) / gap, k refreshes after the newest real
-  // frame, which came gap refreshes after the last one. blend shows each moment D refreshes late, so every
-  // moment is between two real frames; ahead (D = 0) shows the newest real frame on its own refresh and
-  // guesses past it after. That covers two, three or four refreshes per real frame, and a screen that isn't
-  // a whole multiple (60 fps on 90 Hz: one or two). The refreshes between are the ones the feed skips
-  // (src/main.js, speed.between).
-  // blend's pace: 'after' (D = 1 at twice the game's rate, 2 at three times...) makes a frame on the real
-  // frame's own refresh, so that refresh holds both (the least delay, for a phone with room for both);
-  // 'first' (D = the refreshes per real frame) shows the last real frame on that refresh and makes every
-  // frame on the refreshes between, so no refresh holds more than one frame's work, a refresh later. A
-  // refresh's picture reaches the screen only once all the work sent in it is done (one queue on the
-  // chip), so what counts is the work in each refresh, not in each pair.
-  // 'early' (30 → 60 as it was) is 'first' with the real frame's refresh shown before the real frame is drawn (the last
-  // real frame needs nothing from it), and the real frame's work sent once that refresh's picture is handed over
-  // (submit.js deferSends): it has that refresh and the next on the chip, where 'first' gives it one. But the frame
-  // made between waits behind its own real frame on the chip, so the two share the time left after the real frame's
-  // code, and a phone clocks its chip down until the work fills the time it is given (the Fold 8's Adreno 840,
-  // 2026-11-22: the same real frame 6.6 ms drawn 120 times a second, 12.6 ms at 60, 20.8 ms at 30): the made frame
-  // then comes late however light the scene.
-  // 'lead' (30 → 60 now) turns the order round. The frame between the last two real frames is made and shown FIRST,
-  // on the newest real frame's refresh and before that frame is drawn; the refresh between then shows the last real
-  // frame as it is. Nothing is ahead of the made frame on the chip (its pair was finished a refresh ago, and it goes
-  // before any of the new frame's work, its shadow maps, skinning and sky too: leadAhead, called at the top of the
-  // view's draw) and it has a refresh to itself; the real frame, all of it sent once the made frame's picture is
-  // handed over, has what is left of that refresh and the next. Each has its own time whatever the chip's clock, at
-  // the price of one 60 Hz refresh more between a moment and its picture. On a faster screen (120 Hz, speed.js
-  // frameGenSlack) the pictures change on the same two beats, with a spare refresh after each.
-  realFrame(o, f) {
-    const r = this.r, sp = this.sp, fgo = o.mrt ? o.fg : null, cam = this.cam;
-    this.onDone = o.done || null;
-    // lead: the frame between the last two real frames went first ('made'), or nothing new with the chip behind
-    // ('held'): at the top of the view's draw (leadAhead), or here for a caller that didn't ask
-    const led = this.ledAsked ? this.led : this.leadAhead(fgo);
-    this.ledAsked = false; this.led = null;
-    if (!fgo && this.fg?.frames) { this.fg.reset(); this.sched = null; }
-    // (early: blend with its last two real frames on the chip, so its refresh can be shown before this frame is drawn)
-    const early = !led && !!fgo && fgo.pace === 'early' && fgo.mode !== 'ahead' && !fgo.reset && this.fgMode === 'blend' && !!this.sched && !!this.fg?.ready && !!this.lastColor;
-    // the last pair's newest frame becomes the next pair's last (when no refresh between did it, nor lead after its made frame)
-    if (fgo && this.owe && !fgo.reset) this.fg.keep();
-    this.owe = false;
-    // early: the last real frame on this refresh now (as 'first' shows it), and what is sent from here on goes after
-    // this refresh's picture is handed over (lead: from leadAhead on)
-    if (early) { this.showFrame(this.lastColor, 1); this.early = deferSends(); this.midMark = this.mark('real'); }
-    else if (!led) this.early = false;
-    this.topSent = !!led || early;
-    // particles' own motion is measured from the camera as the last real frame drew it
-    fgPrevVP.value.copy(this.vpLast ||= cam.projectionMatrix.clone().multiply(cam.matrixWorldInverse));
-    // the frame's picture, and the last frame's: two pictures taking turns (SGSR 2's own two, or ours), so
-    // frame generation reads the last frame where it is instead of copying a screen-sized picture every frame
-    let color, before;
-    if (this.s2) { this.s2.light = !!o.s2Light; this.s2.size(o.w, o.h, o.fw, o.fh); this.s2.set(f); this.s2.render(r, false); color = this.s2.last(); before = this.s2.before(); }
+  /* ---------- the game on screen: drawn frames, still frames ---------- */
+  // Each frame is drawn into a picture (SGSR 2's own, or one of ours) and shown by a copy that adds the last
+  // touches, so a still scene can be shown again without drawing it (showLast).
+  liveFrame(o, f) {
+    const r = this.r, sp = this.sp, cam = this.cam;
+    let color;
+    if (this.s2) { this.s2.light = !!o.s2Light; this.s2.size(o.w, o.h, o.fw, o.fh); this.s2.set(f); this.s2.render(r, false); color = this.s2.last(); }
     else {
-      // (the second picture only once frame generation runs for this view)
-      const mk = () => new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false }), two = this.fgRT ||= [mk()];
-      if (fgo && two.length < 2) two.push(mk());
-      const turn = two.length > 1 ? (this.fgTurn ^= 1) : 0, rt = two[turn]; before = two.length > 1 ? two[turn ^ 1].texture : null;
-      for (const t of two) if (t.width !== o.fw || t.height !== o.fh) t.setSize(o.fw, o.fh);
+      const rt = this.liveRT ||= new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
+      if (rt.width !== o.fw || rt.height !== o.fh) rt.setSize(o.fw, o.fh);
       const was = r.getRenderTarget(); r.setRenderTarget(rt);
       try { this.pp.render(); } finally { r.setRenderTarget(was); }
       color = rt.texture;
     }
     // the sun mask from this frame's depth, for the next frame's sun (sunmask-gpu.js; hd3d.js sunMaskFrame says what goes in it)
     if (o.sunMask) sunMask(r, sp.getTextureNode('depth').value, cam, o.sunMask);
-    this.vpLast.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     this.lastColor = color;
     if (o.still) (this.still ||= new StillCheck(r)).check(color, o.fw, o.fh);
-    if (!fgo) { this.fgMode = null; this.showFrame(color, null); return (this.topKind = 'real'); }
-    const fg = this.fg ||= new FrameGen(r);
-    const mode = fgo.mode === 'ahead' ? 'ahead' : 'blend';
-    if (fgo.reset || mode !== this.fgMode) { fg.reset(); this.sched = null; }
-    this.fgMode = mode; fg.parts = !!fgo.parts; fg.U.quick.value = fgo.quick === false ? 0 : 1; this.drop = fgo.drop !== false;
-    const vel = sp.getTexture('velocity');
-    this.U.gk.value = vel.image.width / o.fw;
-    // (the picture is tone mapped and in sRGB by now: in 0..1 unless the screen is HDR, where it goes past white)
-    fg.real({ color, prevColor: before, eightBit: !r.gsHdr, velocity: vel, reactive: sp.getTexture('reactive'), depth: sp.getTextureNode('depth').value,
-      renderSize: [vel.image.width, vel.image.height], outputSize: [o.fw, o.fh], camera: cam, jitter: fgo.jit, jitterDelta: fgo.jd });
-    // the gap since the last real frame, in refreshes as the screen saw them (one that can't be a refresh
-    // count, like a test's slow frames, counts as the usual one)
-    const S = this.sched, steps = Math.max(1, fgo.steps || 2), ms = 1000 / (fgo.hz || 120);
-    let gap = S ? Math.round((o.now - S.at) / ms) : 0;
-    if (!(gap >= 1 && gap <= 6)) gap = Math.max(1, Math.round(steps));
-    // a refresh between that was needed showed nothing new (it didn't come): lead's, the one for the last real frame;
-    // with one frame made between (30 → 60 on a faster screen), the one it was due on; else the last of the gap
-    if (S) { this.fgWin.real++; if (S.lead ? !S.shown : S.one ? !S.tried : S.k < gap - 1) this.fgWin.missed++; }
-    const n = Math.max(1, Math.ceil(steps - .01)), ahead = mode === 'ahead', first = !ahead && (fgo.pace === 'first' || fgo.pace === 'early'), leads = !ahead && fgo.pace === 'lead';
-    // (lead: half, the refresh the last real frame is shown from, and shown, that it has been; tried: one's made frame was due on a refresh that came)
-    this.sched = { at: o.now, ms, gap, k: 0, first, lead: leads, half: Math.max(1, Math.round(n / 2)), shown: false, D: ahead ? 0 : first || leads ? n : Math.max(1, n - 1), one: !!fgo.one && first && n > 2, madeOne: false, tried: false };
-    this.owe = true;
-    // fresh aim: where the input pointed the camera for this frame (a later change is the finger's own)
-    const base = this.aim && fg.ready ? this.aim() : null; if (base) copyPose(base, this.aimBase);
-    // (lead: this refresh already shows the frame between, or keeps what it showed; early: the last real frame)
-    return (this.topKind = led || (early ? 'real' : this.showAt(0)));
+    this.show(color);
   }
-  /**
-   * 30 → 60's 'lead' pace, before anything of a real frame is made (hd3d.js drawGPU's top): makes and shows the frame
-   * between the last two real frames, and puts whatever is sent from here on off until this refresh's picture is
-   * handed over (submit.js deferSends). Asked later, at the scene's pass, the made frame stood on the chip behind the
-   * new frame's shadow maps, skinning and sky, and waited for the code that makes them.
-   * fgo: this frame's frame generation options (realFrame's o.fg), or null. Returns 'made'; 'held' (the chip is
-   * behind: the screen keeps what it shows); or null, not the next frame of a lead pair.
-   */
-  leadAhead(fgo) {
-    this.ledAsked = true; this.led = null;
-    if (!fgo || fgo.pace !== 'lead' || fgo.mode === 'ahead' || fgo.reset || this.fgMode !== 'blend' || !this.sched || !this.fg?.ready || !this.lastColor || !this.owe) return null;
-    const led = this.leadFrame(fgo);
-    this.fg.keep(); this.owe = false;
-    this.early = deferSends();
-    if (led === 'made') this.midMark = this.mark('made');
-    return (this.led = led);
-  }
-  // lead's made frame, halfway between the last two real frames, before the next one is drawn. With the chip behind
-  // (behind()) it is not made: the screen keeps what it shows, and the refresh between shows the last real frame.
-  leadFrame(fgo) {
-    if (fgo.drop !== false && this.behind()) { this.dropOne(); return 'held'; }
-    this.fg.make(.5, false); this.showMade(.5); this.fgWin.made++;
-    return 'made';
-  }
-  dropOne() { this.fgWin.dropped++; this.drops = (this.drops || 0) + 1; this.r.gsDropped = (this.r.gsDropped || 0) + 1; }
-  // the moment due k refreshes after the newest real frame: the newest, the last, or a made one
-  showAt(k) {
-    const S = this.sched, fg = this.fg, t = 1 + (k - S.D) / S.gap;
-    if (!fg.ready || Math.abs(t - 1) < .02) { this.showFrame(this.lastColor, 1); return 'real'; }
-    // (first: the real frame's own refresh only ever shows the last real frame, even after a late one; lead's too,
-    // where its made frame could not go first: the pair's second frame, a round's start)
-    if (t < .02 || ((S.first || S.lead) && k === 0)) { this.showFrame(fg.prev, 0); return 'real'; }
-    if (t > 2.6) return false;   // too far past the newest to guess: the screen keeps what it has
-    // (the made frame's gaps are filled as it is drawn to the screen: FrameGen.shown, no pass or picture of their own)
-    fg.make(t, false); this.showMade(t); return 'made';
-  }
-  /**
-   * A refresh after a real frame (the feed's skipped refresh): shows the moment due then. last: the next
-   * refresh draws a real frame (so the newest is kept now, on this lighter refresh); now: this refresh's
-   * time (the animation frame's), so a refresh the phone skipped (a busy moment) doesn't hold the picture
-   * back a step, which then jumps when the next real frame comes (stop and go). Returns 'real' | 'made' | false.
-   */
-  between(last = true, now = null) {
-    const S = this.sched; if (!S || !this.fg) return false;
-    S.k = refreshesSince(S, now);
-    // lead: the frame between was made on the real frame's own refresh; the refreshes between show the last real
-    // frame as it is, once, from the middle one (or the first after it to come). The newest is kept by the next
-    // real frame's refresh, after its made frame.
-    if (S.lead) {
-      if (S.shown || S.k < S.half || !this.fg.ready) return false;
-      this.showFrame(this.fg.prev, 0); S.shown = true;
-      return 'real';
-    }
-    // one (30 → 60 on a faster screen): the one frame made between is shown from the middle refresh (or the first
-    // after it to come); the screen keeps the last real frame before it and the made frame after it, so 60
-    // different pictures a second, with a spare refresh for a real frame whose code ran over
-    const hold = S.one && S.k < S.D && (S.k < S.D / 2 || S.madeOne);
-    if (!hold && S.one) S.tried = true;
-    // a made frame due while the chip is behind is dropped: the screen keeps what it shows, and the next real
-    // frame isn't held up behind it
-    if (!hold && this.drop && this.dueMade(S) && this.behind()) { this.dropOne(); return false; }
-    const shown = hold ? false : this.showAt(S.k);
-    if (shown === 'made') { this.fgWin.made++; S.madeOne = true; }
-    if (last && this.owe) { this.fg.keep(); this.owe = false; }
-    return shown;
-  }
-  // the moment due at refresh S.k is one to make (not the newest or the last real frame, nor too far past to guess)
-  dueMade(S) { const t = 1 + (S.k - S.D) / S.gap; return this.fg.ready && Math.abs(t - 1) >= .02 && t >= .02 && t <= 2.6 && !(S.first && S.k === 0); }
-  /**
-   * The chip is behind: work it was handed more than a 60 Hz refresh ago is still unfinished, by its own word
-   * (mark()). The one thing a made frame is dropped for: what the chip has done, never what its times predict.
-   * (A made frame used to be dropped when the chip's times said it would come late. A phone clocks its chip down
-   * to fill the time it is given, so with nothing made the times stretch, every made frame looks late, and dropping
-   * them keeps the chip idle and its clock down: the Fold 8, 2026-11-22, dropped 1770 of 1800 in the forest, where
-   * the same frames with none dropped ran at 111 pictures a second.) A chip that doesn't say (no
-   * onSubmittedWorkDone) drops nothing: hd3d.js's check of the refreshes between decides.
-   */
-  behind(now = performance.now()) {
-    for (const m of this.marks) if (!m.done && now - m.at > BEHIND_MS && now - m.at < 1000) return true;
-    return false;
-  }
-  /**
-   * Notes what was just handed to the chip and hears when the chip has finished it (WebGPU's onSubmittedWorkDone).
-   * kind: 'real' | 'made', a picture put on the screen with it; 'work', a real frame's work sent after its refresh's
-   * picture (lead, early). The mark: { kind, at: when it was handed over, done: when the chip finished (0: not yet;
-   * heard no sooner than the page's code lets it be), busy: the frame's code ran on until then (a picture sent before
-   * the rest of its frame) }, told to onDone (o.done: HD.fgDone, the phone test tour) once finished.
-   */
-  mark(kind) {
-    const q = this.r.backend?.device?.queue; if (typeof q?.onSubmittedWorkDone !== 'function') return null;
-    const m = { kind, at: performance.now(), done: 0, busy: 0 }, L = this.marks;
-    L.push(m); if (L.length > 12) L.shift();
-    const fin = () => { m.done = performance.now(); if (kind !== 'work') this.onDone?.(m); };
-    try { q.onSubmittedWorkDone().then(fin, fin); } catch (e) { m.done = m.at; }
-    return m;
-  }
-  /** After a real frame's work is all handed over (drawGPU's end). */
-  sent() {
-    if (this.midMark) { this.midMark.busy = performance.now(); this.midMark = null; }
-    // (the refresh's picture went with the frame's work, unless it was sent ahead of it: lead, early)
-    this.mark(this.topSent ? 'work' : this.topKind === 'made' ? 'made' : 'real');
-  }
-  /** Shows the last real frame again (a still scene that isn't drawn this refresh). */
-  showLast() { if (!this.lastColor) return false; this.warp.value.identity(); this.show(this.lastColor); return true; }
-  /**
-   * Since it was last asked: miss, how often out of the real frames the refresh between them didn't come; dropped,
-   * the share of the frames due to be made that were dropped with the chip behind (both 0..1). Then starts counting again.
-   */
-  missRate() {
-    const w = this.fgWin, out = { miss: w.real ? w.missed / w.real : 0, dropped: w.made + w.dropped ? w.dropped / (w.made + w.dropped) : 0 };
-    w.real = w.missed = w.made = w.dropped = 0; return out;
-  }
-  // a frame onto the screen; with fresh aim (this.aim: the camera's pose now, from the newest input), turned
-  // from the camera it was made for (the moment t) to where the camera points now. Only while the input is
-  // turning the camera between real frames (a finger looking round, the phone turning in AR): a turn the
-  // game makes in its update (a stick held over) is followed by the made frames' own motion instead.
-  showFrame(tex, t) { this.aimWarp(t); this.show(tex); }
-  // sets the turn (this.warp) for a frame made for the moment t; true when it is turned at all
-  aimWarp(t) {
-    const fresh = this.aim && t != null && this.fg?.ready ? this.aim() : null, now = performance.now(), B = this.aimBase;
-    if (fresh && (fresh.q.angleTo(B.q) > 1e-5 || Math.abs(fresh.fx - B.fx) > 1e-6 * Math.abs(B.fx))) this.aimAt = now;
-    if (fresh && now - this.aimAt < AIM_HOLD) { homography(fresh, this.fg.poseAt(t, AIM_POSE), this.warp.value); return true; }
-    this.warp.value.identity(); return false;
-  }
-  // a made frame onto the screen, its gaps filled on the way (FrameGen.shown), with the last touches as show() gives them
-  showMade(t) {
-    const fg = this.fg, turned = this.aimWarp(t);
-    if (!this.madeQ) {
-      const m = new NodeMaterial(), U = this.U, c = fg.shown(this.warp); m.name = 'Frame gen show made';
-      m.fragmentNode = this.clear ? c : Fn(() => vec4(touches(U, c.rgb, U.gt, U.gk), 1))();
-      this.madeQ = new QuadMesh(m);
-    }
-    fg.showTurned.value = turned ? 1 : 0; this.U.gt.value = (this.U.gt.value + .37) % 10;
-    const r = this.r, tm = r.toneMapping, cs = r.outputColorSpace; r.toneMapping = NoToneMapping; r.outputColorSpace = LinearSRGBColorSpace;
-    try { r.setRenderTarget(null); this.madeQ.render(r); } finally { r.toneMapping = tm; r.outputColorSpace = cs; }
-  }
+  /** Shows the last frame again (a still scene that isn't drawn this refresh). */
+  showLast() { if (!this.lastColor) return false; this.show(this.lastColor); return true; }
   // a picture onto the screen (already tone mapped and in sRGB), with the last touches (AR: as it is, see-through)
   show(tex) {
     if (!this.showQ) {
-      const m = new NodeMaterial(), T = this.showT = texture(tex), U = this.U, at = warpUV(screenUV, this.warp); m.name = 'Frame gen show';
-      m.fragmentNode = this.clear ? T.sample(at) : Fn(() => vec4(touches(U, T.sample(at).rgb, U.gt, U.gk), 1))();
+      const m = new NodeMaterial(), T = this.showT = texture(tex), U = this.U; m.name = 'Show frame';
+      m.fragmentNode = this.clear ? T.sample(screenUV) : Fn(() => vec4(touches(U, T.sample(screenUV).rgb, U.gt, U.gk), 1))();
       this.showQ = new QuadMesh(m);
     }
     this.showT.value = tex; this.U.gt.value = (this.U.gt.value + .37) % 10;
@@ -3554,12 +3331,9 @@ export class GpuChain {
     this.lensN?.dispose(); this.lensN = null;
     this.aoN?.dispose?.(); this.dnN?.dispose?.(); this.dnT?.renderTarget?.dispose(); this.bloomN?.dispose?.(); this.bigN?.dispose?.(); this.s2?.dispose(); this.s1?.dispose(); this.dofT?.renderTarget?.dispose(); this.shM?.renderTarget?.dispose(); this.shB?.renderTarget?.dispose(); for (const t of [this.volT, this.baseT, this.mbT]) t?.renderTarget?.dispose(); this.pp.dispose?.();
     fxDispose(this); reflDispose(this); TR?.traceDispose(this);
-    this.fg?.dispose(); this.still?.dispose(); for (const t of this.fgRT || []) t.dispose(); this.showQ?.material.dispose(); this.madeQ?.material.dispose(); this.fg = this.still = this.fgRT = this.showQ = this.madeQ = null; this.sched = null; this.lastColor = null;
+    this.still?.dispose(); this.liveRT?.dispose(); this.showQ?.material.dispose(); this.still = this.liveRT = this.showQ = null; this.lastColor = null;
     this._bf?.rt.dispose(); this._bf = null;
     this.busyM?.dispose(); this.dsM?.dispose(); this.busyM = this.dsM = null;   // (the visual masking map and the detail meter, hd3d.js)
   }
 }
-// (behind(): work handed to the chip longer ago than this, a 60 Hz refresh, and still unfinished means it is behind)
-const BEHIND_MS = 1000 / 60;
-const AIM_POSE = newPose(), AIM_HOLD = 150;   // fresh aim: the pose a frame was made for; ms the input counts as turning the camera after it last did
 export { gpuSparks } from './particles-gpu.js';

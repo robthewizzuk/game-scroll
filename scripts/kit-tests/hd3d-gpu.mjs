@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 
 // gs.props on WebGPU: each copy keeps its slot in the drawn list while it stays in view (three's motion,
-// for frame generation and SGSR 2, compares each slot with what it held last frame)
+// for SGSR 2 and motion blur, compares each slot with what it held last frame)
 {
   const { gpuProps } = await import('../../src/kit/hd3d-gpu.js');
   const { PerspectiveCamera, Matrix4, BoxGeometry, MeshBasicMaterial } = await import('three');
@@ -28,7 +28,7 @@ import assert from 'node:assert/strict';
   cam.lookAt(0, 0, -10); tw.sync(cam);
   const third = slots();
   for (const x in first) assert.equal(third[x], first[x], `the copy at x = ${x} came back to its slot`);
-  console.log('frame generation: props keep their places on WebGPU ok');
+  console.log('motion: props keep their places on WebGPU ok');
 }
 
 // ...and only the copies that changed go to the graphics chip again (every list used to go up whole each
@@ -58,7 +58,7 @@ import assert from 'node:assert/strict';
   assert.ok(all >= seen * .8, 'a copy the game changed sends the kind\'s list again: ' + all + ' slots');
   tw.sync(cam);
   assert.equal(sent(), 0, 'and then nothing again');
-  // Motion (frame generation, SGSR 2) comes from three's own copy of each list, "last frame's": for a still
+  // Motion (SGSR 2, motion blur) comes from three's own copy of each list, "last frame's": for a still
   // copy it must hold the copy's own place at every draw, the first one in a new slot too (a copy changing
   // detail level takes a slot in another list, in the middle of the picture). three as its renderer treats
   // that copy: sent when its version passes the one last sent (its marked ranges, or whole), then set to

@@ -12,7 +12,7 @@
 // Full Nanite needs mesh shaders or a compute rasteriser, which a web view doesn't have. This draws with
 // ordinary indexed draws through three.js's own multi-range drawing (BatchedMesh's path: one
 // multi-draw call on WebGL, a run of drawIndexed calls on WebGPU), so every standard material, shadows,
-// motion vectors (frame generation, SGSR 2) and the kit's looks work on it unchanged. All the levels use
+// motion vectors (SGSR 2, motion blur) and the kit's looks work on it unchanged. All the levels use
 // the mesh's own points, so it adds an index list about twice the mesh's own and nothing else.
 //
 // Games don't use this file: a Next Gen, AR or Board view finds its big still meshes and draws them this

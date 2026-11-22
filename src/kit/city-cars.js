@@ -16,7 +16,7 @@
 // its glass is a copy in one instanced mesh a style, filled each frame with the parked cars that near.
 //
 // A close-up car is a new object each time one comes close (never one reused from another car): the
-// motion the WebGPU view works out for frame generation and SGSR 2 comes from where a thing was drawn last
+// motion the WebGPU view works out for SGSR 2 and motion blur comes from where a thing was drawn last
 // frame, so a reused one would streak from the last car's place.
 // Kit use only: city.js's Traffic draws through it (City option fleet).
 import { BoxGeometry, BufferAttribute, BufferGeometry, Color, DataTexture, DynamicDrawUsage, Euler, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial,
