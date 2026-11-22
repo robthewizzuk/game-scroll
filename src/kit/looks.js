@@ -51,7 +51,8 @@ const holderId = u => { if (!u || typeof u !== 'object') return 0; let i = HOLDE
 /**
  * Adds a named effect to a material (once). Returns true if it was added now. spec.gpuShared: the
  * effect's WebGPU version reads everything from the material being drawn, so all its materials
- * share one shader there (3D text: a label each).
+ * share one shader there (3D text: a label each). spec.gpuKey (a string): the same, for a look whose
+ * WebGPU version is one of a few shapes (a car's glass, see-through or a lamp's): one shader a shape.
  */
 export function lookPatch(m, name, spec) {
   if (!m) return false;
@@ -59,7 +60,10 @@ export function lookPatch(m, name, spec) {
   if (names.includes(name)) return false;
   EFFECTS.set(name, spec);
   names.push(name);
-  if (!spec.gpuShared) m.gsGpuKey = (m.gsGpuKey || '') + '|' + name + Object.values(spec.uniforms || {}).map(holderId).join('.');
+  // (gpuKey: the look's WebGPU version reads its numbers from the material being drawn too, and this says only which
+  // shape of shader it makes: materials whose looks agree on it share one)
+  if (spec.gpuKey != null) m.gsGpuKey = (m.gsGpuKey || '') + '|' + name + spec.gpuKey;
+  else if (!spec.gpuShared) m.gsGpuKey = (m.gsGpuKey || '') + '|' + name + Object.values(spec.uniforms || {}).map(holderId).join('.');
   let own = SPECS.get(m); if (!own) SPECS.set(m, own = {}); own[name] = spec;
   const base = m.onBeforeCompile, baseKey = m.customProgramCacheKey;
   m.onBeforeCompile = function (sh, r) {

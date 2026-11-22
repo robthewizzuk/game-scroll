@@ -19,5 +19,18 @@ import assert from 'node:assert/strict';
   lookPatch(E, 'testShared', { uniforms: { a: { value: 1 } }, gpuShared: true }); lookPatch(F, 'testShared', { uniforms: { a: { value: 2 } }, gpuShared: true });
   assert.ok(E.gsGpuKey === undefined && F.gsGpuKey === undefined, 'a look that reads from the material being drawn shares one shader (3D text)');
   assert.ok(B.customProgramCacheKey() === C.customProgramCacheKey(), 'WebGL still shares one program between them (its numbers are uniforms there)');
+  const G = new MeshBasicMaterial(), H = new MeshBasicMaterial(), I = new MeshBasicMaterial();
+  lookPatch(G, 'testShape', { uniforms: { a: { value: 1 } }, gpuKey: 'see' }); lookPatch(H, 'testShape', { uniforms: { a: { value: 2 } }, gpuKey: 'see' }); lookPatch(I, 'testShape', { uniforms: { a: { value: 2 } }, gpuKey: 'solid' });
+  assert.ok(G.gsGpuKey === H.gsGpuKey && G.gsGpuKey !== I.gsGpuKey, 'a look of a few shapes that reads its numbers from the material being drawn: one shader a shape');
+  // a car's paint and glass: one shader for every car (their numbers go with the material: models/vehicle-gpu.js)
+  const { carPaint, carGlass, ownLook, lookOf } = await import('../../src/kit/models/vehicle-looks.js');
+  const P1 = new MeshStandardMaterial(), P2 = new MeshStandardMaterial(), L1 = new MeshStandardMaterial(), W1 = new MeshStandardMaterial(), W2 = new MeshStandardMaterial();
+  const U1 = carPaint(P1, { dirt: .5, seed: 1 }), U2 = carPaint(P2, { dirt: .1, seed: 2, size: [3, 1.2, .2] });
+  carGlass(W1, { see: .4, seed: 1 }); carGlass(W2, { see: .3, seed: 2 }); carGlass(L1, { see: -1 });
+  assert.equal(P1.gsGpuKey, P2.gsGpuKey, "two cars' paint: one shader on WebGPU");
+  assert.ok(W1.gsGpuKey === W2.gsGpuKey && W1.gsGpuKey !== L1.gsGpuKey, "glass: one shader for every car's windows, another for lamps");
+  assert.ok(P1.userData.gsCarPaint === U1 && P2.userData.gsCarPaint === U2 && W1.userData.gsCarGlass === lookOf(W1), 'each material carries its own numbers for the shader to read');
+  const P3 = ownLook(P1);
+  assert.ok(P3.userData.gsCarPaint === lookOf(P3) && P3.userData.gsCarPaint !== U1 && P3.gsGpuKey === P1.gsGpuKey, "a car's own copy of its paint (dirt, dents) carries its own numbers and still shares the shader");
   console.log('looks on WebGPU: a key for each material that holds its own numbers ok');
 }

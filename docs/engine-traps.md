@@ -16,6 +16,11 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 
 - A classic material's shader is shared by its settings, not by its nodes. Two materials with the same settings and
   different node code share one shader unless `lookPatch()` gives them a `material.gsGpuKey`.
+- The other side of that: a look whose nodes read each material's own `{ value }` objects (`live()`) makes a shader
+  for every material, the same text built again each time. Solis Bay built a car's paint 11 times in 40 s of traffic,
+  a second or two each on the test machine. A look used by many things reads its numbers from the material being
+  drawn instead (`uniform().onObjectUpdate(({ material }) => ...)`, as `models/vehicle-gpu.js` `own()` and 3D text
+  do) and says only the shape of its shader (`lookPatch` `gpuKey`, or `gpuShared` when there is one shape).
 - Never call `renderer.compileAsync` yourself. Every build goes through `compileGPU()` (`src/kit/hd3d.js`), one at a
   time, and takes its depth and picture kind from the pass it is for (`forPass`). A build made for another kind of
   picture never matches the frame, and the frame then builds its own in the middle of play.
