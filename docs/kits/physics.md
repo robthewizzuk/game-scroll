@@ -2,7 +2,7 @@
 
 Rapier 2D physics: shapes that tumble, joints, ropes, ragdolls, grabbing, walking a hero through the world.
 
-`gs.physics.Physics` (Rapier 2D; lazy): `circle`, `box`, `poly`, `line`, `walls`, `hinge`, `spring`, `rope`, `ragdoll(x, y, { size })`, `weld`, `slider`, `wheel`, `grab`, `ray`, `at`, `blast`, `onHit`, `step(dt)`, `path(c, t)`, `move(box, dx, dy)` (a hero walked through the world: steps, slopes, shoves crates), `tiles(map)` (a TileMap level made solid).
+`gs.physics.Physics` (Rapier 2D; lazy): `circle`, `box`, `poly`, `line`, `walls`, `hinge`, `spring`, `rope`, `ragdoll(x, y, { size })`, `weld`, `slider`, `wheel`, `grab`, `ray`, `at`, `blast`, `onHit` (the speed where they touch, spin counted), `contacts(t)` and `squeeze(t)` (what presses on a thing and how hard it is squeezed: crushing), `step(dt)`, `path(c, t)`, `move(box, dx, dy)` (a hero walked through the world: steps, slopes, shoves crates), `tiles(map)` (a TileMap level made solid).
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
@@ -42,7 +42,9 @@ From `src/gamescroll.d.ts` (`PhysicsPart`), where every option and field is desc
   - `inBox(x: number, y: number, w: number, h: number): PhysicsThing[]` Every thing overlapping the box.
   - `ray(x1: number, y1: number, x2: number, y2: number, filter?: (t: PhysicsThing) => boolean): { thing: PhysicsThing | null; x: number; y: number; nx: number; ny: number;…` The first thing a ray hits, or null.
   - `blast(x: number, y: number, radius: number, strength?: number): void` Throws everything near (x, y) outward.
-  - `onHit(fn: (a: PhysicsThing, b: PhysicsThing, speed: number, x: number, y: number) => void): this` fn(a, b, speed, x, y) when two things start touching; safe to remove things in it.
+  - `onHit(fn: (a: PhysicsThing, b: PhysicsThing, speed: number, x: number, y: number) => void): this` fn(a, b, speed, x, y) when two things start touching; speed: how fast they met where they touch (spin counted: a toppling post meets with its top); safe to remove things in it.
+  - `contacts(t: PhysicsThing, out?: { thing: PhysicsThing; x: number; y: number; nx: number; ny: number; force: number }[]): { thing: PhysicsThing; x: number; y: number; n…` What presses on t after the last step, one for each thing touching it: force (mass × game units a second²; a thing of mass m resting on t pushes about m × gravity), (nx, ny) the way it pushes t, (x, y) where.
+  - `squeeze(t: PhysicsThing): number` How hard t is squeezed between what touches it (the part of their pushes that cancels out; contacts()' units): 0 resting on the ground, about m × gravity with a thing of mass m on top, from above or the sides, asleep…
   - `step(dt: number): void` Moves the world on by dt seconds (once per update).
   - `path(c: CanvasRenderingContext2D, t: PhysicsThing): void` The canvas path of a thing's shape, ready for c.fill() or c.stroke().
   - `debugDraw(c: CanvasRenderingContext2D, color?: string): void` Outlines every thing and joint (from your game's debug(c)).
@@ -103,6 +105,13 @@ debug(c) { phys.debugDraw(c); }
 - **Drag with a finger**: `g = phys.grab(x, y)` in `down`, `g.move(x, y)` in `move`, `g.release()` in `up`.
 - **Ask the world**: `at(x, y)`, `inBox(x, y, w, h)`, `ray(x1, y1, x2, y2)` → `{ thing, x, y, nx, ny, distance }`,
   `blast(x, y, radius, strength)`. Things made this frame show up in these after the next `step()`.
+- **Hits and crushing**: `onHit`'s `speed` is how fast the two met where they touch, spin counted (a toppling post
+  meets with its top, which moves faster than its middle). `contacts(t)` lists what presses on `t` after the last
+  step (`{ thing, x, y, nx, ny, force }`, force in mass × game units a second²), and `squeeze(t)` is how hard `t` is
+  squeezed between them: 0 resting on the ground, about `m × gravity` with a thing of mass `m` on top, the same
+  squeezed from the sides, and it holds while the pile sleeps. A hit hurts by how much it changes a thing's speed
+  (`speed × other.mass / (t.mass + other.mass)`, the whole `speed` against something fixed); something heavy lying on
+  it crushes it (`squeeze(t) > t.mass * gravity * 2`): Sling Smash does both.
 - **Walk a hero through the world**: `phys.move(box, dx, dy, { step, slope, snap, mass, angle, drop })` moves a
   `{ x, y, w, h }` box (or `{ x, y, r }`) as far as the world lets it, the same way a `TileMap`'s `move()` does and with
   the same answer (`{ left, right, up, down, hits }`). It stops at walls and slides along them, walks up steps and slopes,
@@ -138,16 +147,7 @@ line, triangle, square, check, caret, zigzag, heart, star, spiral, wave, cross, 
 points, drawn any size and either way round. `match()` gives `{ name, score, sure }`. `toPhysics()`
 turns a drawn line into a `gs.physics` ramp or a falling object.
 
-From [Fixed game tick](../maker-kit.md#fixed-game-tick):
-
-The frame then shows a moment between two ticks: `draw(c, alpha)` gets how far along it is (0..1; always
-1 without a tick), also on `gs.tick.alpha`. Keep where things were before the update and draw
-`gs.tick.mix(before, now)` (and `gs.tick.turn` for angles) so motion stays smooth on 90 and 120 Hz screens.
-The kits do it for you where they can: `gs.physics` things have `sx`, `sy`, `sangle` (and `phys.path()`
-uses them), and `new World3D({ smooth: true })` moves its meshes between ticks just before each frame
-(aim the camera in `draw()` from the meshes then, so they agree). `gs.tick.rate`, `.on`, `.dt` and
-`.count` (ticks this round) are there too. Physics worlds take exactly one step per tick, so a round
-is the same on every phone.
+More in docs/maker-kit.md: "Fixed game tick".
 
 ## In real games
 

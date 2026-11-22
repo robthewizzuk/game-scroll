@@ -848,7 +848,9 @@ export interface PhysicsWorld {
   /** Every thing overlapping the box. */ inBox(x: number, y: number, w: number, h: number): PhysicsThing[];
   /** The first thing a ray hits, or null. */ ray(x1: number, y1: number, x2: number, y2: number, filter?: (t: PhysicsThing) => boolean): { thing: PhysicsThing | null; x: number; y: number; nx: number; ny: number; distance: number } | null;
   /** Throws everything near (x, y) outward. */ blast(x: number, y: number, radius: number, strength?: number): void;
-  /** fn(a, b, speed, x, y) when two things start touching; safe to remove things in it. */ onHit(fn: (a: PhysicsThing, b: PhysicsThing, speed: number, x: number, y: number) => void): this;
+  /** fn(a, b, speed, x, y) when two things start touching; speed: how fast they met where they touch (spin counted: a toppling post meets with its top); safe to remove things in it. */ onHit(fn: (a: PhysicsThing, b: PhysicsThing, speed: number, x: number, y: number) => void): this;
+  /** What presses on t after the last step, one for each thing touching it: force (mass × game units a second²; a thing of mass m resting on t pushes about m × gravity), (nx, ny) the way it pushes t, (x, y) where. out: a list to fill again. */ contacts(t: PhysicsThing, out?: { thing: PhysicsThing; x: number; y: number; nx: number; ny: number; force: number }[]): { thing: PhysicsThing; x: number; y: number; nx: number; ny: number; force: number }[];
+  /** How hard t is squeezed between what touches it (the part of their pushes that cancels out; contacts()' units): 0 resting on the ground, about m × gravity with a thing of mass m on top, from above or the sides, asleep or not. For crushing: squeeze(t) > t.mass * gravity * 3. */ squeeze(t: PhysicsThing): number;
   /** Moves the world on by dt seconds (once per update). */ step(dt: number): void;
   /** The canvas path of a thing's shape, ready for c.fill() or c.stroke(). */ path(c: CanvasRenderingContext2D, t: PhysicsThing): void;
   /** Outlines every thing and joint (from your game's debug(c)). */ debugDraw(c: CanvasRenderingContext2D, color?: string): void;

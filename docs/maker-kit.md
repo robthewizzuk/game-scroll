@@ -539,6 +539,13 @@ debug(c) { phys.debugDraw(c); }
 - **Drag with a finger**: `g = phys.grab(x, y)` in `down`, `g.move(x, y)` in `move`, `g.release()` in `up`.
 - **Ask the world**: `at(x, y)`, `inBox(x, y, w, h)`, `ray(x1, y1, x2, y2)` → `{ thing, x, y, nx, ny, distance }`,
   `blast(x, y, radius, strength)`. Things made this frame show up in these after the next `step()`.
+- **Hits and crushing**: `onHit`'s `speed` is how fast the two met where they touch, spin counted (a toppling post
+  meets with its top, which moves faster than its middle). `contacts(t)` lists what presses on `t` after the last
+  step (`{ thing, x, y, nx, ny, force }`, force in mass × game units a second²), and `squeeze(t)` is how hard `t` is
+  squeezed between them: 0 resting on the ground, about `m × gravity` with a thing of mass `m` on top, the same
+  squeezed from the sides, and it holds while the pile sleeps. A hit hurts by how much it changes a thing's speed
+  (`speed × other.mass / (t.mass + other.mass)`, the whole `speed` against something fixed); something heavy lying on
+  it crushes it (`squeeze(t) > t.mass * gravity * 2`): Sling Smash does both.
 - **Walk a hero through the world**: `phys.move(box, dx, dy, { step, slope, snap, mass, angle, drop })` moves a
   `{ x, y, w, h }` box (or `{ x, y, r }`) as far as the world lets it, the same way a `TileMap`'s `move()` does and with
   the same answer (`{ left, right, up, down, hits }`). It stops at walls and slides along them, walks up steps and slopes,
