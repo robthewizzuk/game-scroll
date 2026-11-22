@@ -45,12 +45,15 @@ const DB = 'gs-texts', STORE = 'games', V = 1, OFF = '!off';
 /**
  * on: false builds as three does. proved: three's revision this works with. verify: every kept text is written
  * again and compared, none is used (the check). audit: one kept text in this many is checked that way in the app
- * (0: none). log(builder, its notes, the kept record used or null, the record made of it or null): called as each build ends (tests). KEEP: games kept. MOST: builds kept a game. MISS: a build not met in this many readings of its game is
- * dropped. also(): the kit's own settings that a shader may be written from (hd3d.js).
+ * (0: none). log(builder, its notes, the kept record used or null, the record made of it or null): called as each
+ * build ends (tests). trace(what, thing): called through a fingerprint, to find what two starts read differently
+ * (tests; _t.word() is the running word). spoil: the kept text used that many uses from now is turned away as one
+ * that did not fit (tests). KEEP: games kept. MOST: builds kept a game. MISS: a build not met in this many readings
+ * of its game is dropped. also(): the kit's own settings that a shader may be written from (hd3d.js).
  */
-export const TEXTS = { on: true, proved: '187', verify: false, log: null, audit: 20, KEEP: 30, MOST: 900, MISS: 4, also: () => '', code: typeof __GS_CODE__ === 'string' ? __GS_CODE__ : '' };
-/** Counts (tests, the phone tour): builds seen, kept texts used, new ones kept, builds that fit no stop, kept texts written again to compare and the ones that differed (with why), the main thread's ms in three's builds (ms) and in fingerprints (printMs, part of ms; read: the nodes they read), why some builds fit no stop (unfits), and why the store is off. */
-export const TEXT_STATS = { builds: 0, hits: 0, early: 0, misses: 0, kept: 0, unfit: 0, audits: 0, wrong: 0, ms: 0, printMs: 0, read: 0, saves: 0, off: '', why: [], unfits: [] };
+export const TEXTS = { on: true, proved: '187', verify: false, log: null, trace: null, audit: 20, spoil: 0, KEEP: 30, MOST: 900, MISS: 4, also: () => '', code: typeof __GS_CODE__ === 'string' ? __GS_CODE__ : '' };
+/** Counts (tests, the phone tour): builds seen, kept texts used, new ones kept, builds that fit no stop, kept texts written again to compare and the ones that differed (with why), the main thread's ms in three's builds (ms) and, parts of it, in fingerprints (printMs; read: the nodes they read), in noting what a build leaves on its nodes (keepMs) and in putting kept texts back (backMs), kept texts that did not fit and were built by three after all (again), why some builds fit no stop (unfits), and why the store is off. */
+export const TEXT_STATS = { builds: 0, hits: 0, early: 0, misses: 0, kept: 0, unfit: 0, audits: 0, wrong: 0, ms: 0, printMs: 0, keepMs: 0, backMs: 0, read: 0, saves: 0, again: 0, off: '', why: [], unfits: [] };
 
 const STOP = { stop: true };
 let P = null, base = '', salt = Math.random() * 1e9 | 0, readyGo = null;
@@ -61,10 +64,10 @@ let front = null;
 const saving = new Set();
 
 /* ---------- the fingerprint ---------- */
-let A = 0, B = 0;
+const H = new Int32Array(2);   // (the two running words: in a typed array, so that no step makes a number object)
 const F64 = new Float64Array(1), U32 = new Uint32Array(F64.buffer);
-const mix = x => { A = Math.imul(A ^ x, 0x9e3779b1); A = A << 13 | A >>> 19; B = Math.imul(B ^ x, 0x85ebca77); B = B << 17 | B >>> 15; };
-const mix2 = (x, y) => { A = Math.imul(A ^ x, 0x9e3779b1); A = (A << 13 | A >>> 19) ^ y; B = Math.imul(B ^ y, 0x85ebca77); B = (B << 17 | B >>> 15) + x | 0; };   // (two words in one step)
+const mix = x => { const a = Math.imul(H[0] ^ x, 0x9e3779b1), b = Math.imul(H[1] ^ x, 0x85ebca77); H[0] = a << 13 | a >>> 19; H[1] = b << 17 | b >>> 15; };
+const mix2 = (x, y) => { const a = Math.imul(H[0] ^ x, 0x9e3779b1), b = Math.imul(H[1] ^ y, 0x85ebca77); H[0] = (a << 13 | a >>> 19) ^ y; H[1] = (b << 17 | b >>> 15) + x; };   // (two words in one step)
 const num = x => { if ((x | 0) === x) mix2(x, 0x1b873593); else { F64[0] = x; mix(2); mix2(U32[0], U32[1]); } };
 const strs = new Map();
 function strHash(s) {
@@ -86,7 +89,9 @@ function mixF(f) {
   mixN(h);
 }
 
-const SKIP = new Set(['id', 'uuid', '_uuid', 'version', '_cacheKey', '_cacheKeyVersion', '_inspectorNode', 'stackTrace', '_listeners']);
+// (fields no text is written from: three's own book-keeping, and links a frame sets to whatever it draws: ModelNode.object3d,
+// the scene the kit's lights node was asked for)
+const SKIP = new Set(['id', 'uuid', '_uuid', 'version', '_cacheKey', '_cacheKeyVersion', '_inspectorNode', 'stackTrace', '_listeners', 'object3d', 'gsScene']);
 const LIVE = new Set(['value', '_value', 'array']);   // an input's value is filled in each frame: only its kind is in the text
 const TEX_SKIP = new Set(['id', 'uuid', 'name', 'version', 'pmremVersion', 'source', 'image', 'mipmaps', 'userData', 'renderTarget', '_listeners', 'updateRanges', 'onUpdate', 'matrix', 'offset', 'repeat', 'center', 'rotation', 'matrixAutoUpdate', 'needsPMREMUpdate', 'anisotropy']);
 const TEX_IS = ['isDepthTexture', 'isCubeTexture', 'isArrayTexture', 'isDataArrayTexture', 'isCompressedArrayTexture', 'is3DTexture', 'isData3DTexture', 'isDataTexture', 'isVideoTexture', 'isFramebufferTexture', 'isStorageTexture', 'isRenderTargetTexture', 'isCompressedTexture', 'isCanvasTexture', 'isExternalTexture'];
@@ -161,7 +166,10 @@ const shapes = new Map();   // class -> [{ ks, h, how }]: how[i] 0 read, 1 left 
 function shape(n, ks) {
   const C = n.constructor; let all = shapes.get(C);
   if (all !== undefined) for (let j = 0; j < all.length; j++) { const sh = all[j], q = sh.ks; if (q.length !== ks.length) continue; let i = 0; while (i < q.length && q[i] === ks[i]) i++; if (i === q.length) return sh; }
-  const sh = { ks, h: strHash((typeof n.type === 'string' ? n.type : '') + '\n' + (C?.name || '') + '\n' + ks.join('\n')), how: Uint8Array.from(ks, k => SKIP.has(k) ? 1 : LIVE.has(k) ? 2 : 0) };
+  // (left-out fields are not in the names either: the kit hangs gsScene on a lights node before or after three hangs its listeners;
+  // an inspector node's name is a label for three's debugger, with a light's id in it)
+  const how = Uint8Array.from(ks, k => SKIP.has(k) || k === 'name' && n.isInspectorNode === true ? 1 : LIVE.has(k) ? 2 : 0);
+  const sh = { ks, h: strHash((typeof n.type === 'string' ? n.type : '') + '\n' + (C?.name || '') + '\n' + ks.filter((k, i) => how[i] !== 1).join('\n')), how, was: new Array(ks.length).fill(null), wasH: new Float64Array(ks.length) };
   if (all === undefined) shapes.set(C, all = []);
   if (all.length < 12) all.push(sh);
   return sh;
@@ -171,10 +179,19 @@ function node(n) {
   const ks = Object.keys(n), sh = shape(n, ks), how = sh.how;
   mix(40); mixN(sh.h); if (typeof n.type === 'string' && n.type !== n.constructor?.type) mixS(n.type);
   const live = n.isInputNode === true && n.isConstNode !== true || n.isBufferAttributeNode === true;
-  if (noted === null) { for (let i = 0; i < ks.length; i++) { const w = how[i]; if (w !== 1) val(n[ks[i]], 0, live && w === 2); } return; }
-  const vs = new Array(ks.length);
-  for (let i = 0; i < ks.length; i++) { const w = how[i], v = vs[i] = n[ks[i]]; if (w !== 1) val(v, 0, live && w === 2); }
-  noted.push(ks, vs);
+  const vs = noted === null ? null : new Array(ks.length), was = sh.was, wasH = sh.wasH;
+  for (let i = 0; i < ks.length; i++) {
+    const w = how[i], v = n[ks[i]]; if (vs !== null) vs[i] = v;
+    if (w === 1) continue;
+    if (w === 2 && live) { val(v, 0, true); continue; }
+    // (the plain values here, without a call: most of a node's fields are these, and a field's text is most often the one the last node of this kind had)
+    if (v === null) mix(3);
+    else if (v === true) mix(7);
+    else if (v === false) mix(8);
+    else if (typeof v === 'string') { if (v === was[i]) mixN(wasH[i]); else { let h = strs.get(v); if (h === undefined) { if (strs.size > 60000) strs.clear(); strs.set(v, h = strHash(v)); } was[i] = v; wasH[i] = h; mixN(h); } }
+    else val(v, 0, false);
+  }
+  if (vs !== null) noted.push(ks, vs);
 }
 // the material being built: its switches as three's own key reads them (a number is on or off: its amount is a uniform)
 const ENUMS = new Set(['side', 'blending', 'combine', 'normalMapType', 'shadowSide', 'depthFunc', 'alphaHash', 'precision']);
@@ -228,24 +245,26 @@ function drawn(b) {
  */
 function print(b, note = false) {
   const t0 = performance.now(), shot0 = noted = note ? [] : null;
-  A = 0x2545f491; B = 0x9e3779b9;
+  H[0] = 0x2545f491; H[1] = 0x9e3779b9;
   list = new Map(); extra = new Map(); pending = []; utils = b.renderer?.backend?.utils || null;
-  mixS(base); mixS(String(TEXTS.also() || ''));
+  const tr = TEXTS.trace; if (tr) tr('build', b);
+  mixS(base); mixS(String(TEXTS.also() || '')); if (tr) tr('base and kit settings');
   let i = 0; for (const n of b.nodes) list.set(n, i++);
-  mat(b.material); drawn(b);
-  mix(70); val(b.context, 0, false);
-  mix(71); val(b.lightsNode, 0, false); val(b.environmentNode, 0, false); val(b.fogNode, 0, false);
+  mat(b.material); if (tr) tr('material'); drawn(b); if (tr) tr('drawn');
+  mix(70); val(b.context, 0, false); if (tr) tr('context');
+  mix(71); val(b.lightsNode, 0, false); val(b.environmentNode, 0, false); val(b.fogNode, 0, false); if (tr) tr('lights, sky, fog');
   mix(72); const fl = b.flowNodes; if (fl) { val(fl.vertex, 0, false); val(fl.fragment, 0, false); }
   mix(73); mix(list.size);
   const upd = [], before = [], after = [];
-  for (const n of b.nodes) { node(n); if (n.updateType !== 'none') upd.push(n); }
+  for (const n of b.nodes) { node(n); if (tr) tr('node', n); if (n.updateType !== 'none') upd.push(n); }
   noted = null;
-  for (let k = 0; k < pending.length; k++) node(pending[k]);
+  for (let k = 0; k < pending.length; k++) { node(pending[k]); if (tr) tr('node', pending[k]); }
   mix(74); mix(pending.length);
   for (const n of b.sequentialNodes) { if (n.updateBeforeType !== 'none') before.push(n); if (n.updateAfterType !== 'none') after.push(n); }
   mix(b.objectSpecific ? 1 : 0); mix(b.hardwareClipping ? 1 : 0);
-  const fp = (A >>> 0).toString(36) + '.' + (B >>> 0).toString(36) + '.' + list.size.toString(36);
+  const fp = (H[0] >>> 0).toString(36) + '.' + (H[1] >>> 0).toString(36) + '.' + list.size.toString(36);
   TEXT_STATS.read += list.size + pending.length;
+  if (tr) tr('end', fp);
   list = extra = pending = null;
   TEXT_STATS.printMs += performance.now() - t0;
   return [fp, upd, before, after, shot0];
@@ -257,7 +276,7 @@ function print(b, note = false) {
  */
 function printMore(b, T) {
   const t0 = performance.now();
-  A = 0x2545f491; B = 0x9e3779b9;
+  H[0] = 0x2545f491; H[1] = 0x9e3779b9;
   list = new Map(); extra = new Map(); pending = []; utils = b.renderer?.backend?.utils || null;
   mixS(T.fp1); mix(75);
   const upd = [], before = [], after = [];
@@ -269,7 +288,7 @@ function printMore(b, T) {
   for (const g of T.regs) { const at = g[1] ? list.get(g[1]) ?? -1 : -2; if (at >= T.n1 || at === -1) late = true; mixS(g[0]); mix(at); mixS(String(g[2])); mixS(String(g[3])); mixS(String(g[4])); mixS(String(g[5])); }
   for (const n of b.sequentialNodes) { if (n.updateBeforeType !== 'none') before.push(n); if (n.updateAfterType !== 'none') after.push(n); }
   mix(b.objectSpecific ? 1 : 0); mix(b.hardwareClipping ? 1 : 0);
-  const fp = (A >>> 0).toString(36) + '.' + (B >>> 0).toString(36) + '.' + list.size.toString(36);
+  const fp = (H[0] >>> 0).toString(36) + '.' + (H[1] >>> 0).toString(36) + '.' + list.size.toString(36);
   TEXT_STATS.read += list.size - T.n1 + pending.length;
   list = extra = pending = null;
   TEXT_STATS.printMs += performance.now() - t0;
@@ -296,16 +315,20 @@ function slots(b) {
       else s += (x.isSampler ? 'S' : x.isSampledCubeTexture ? 'C' : x.isSampledTexture3D ? 'D' : x.isSampledTexture ? 'T' : x.isStorageBuffer ? 'B' : x.isUniformBuffer ? 'U' : '?') + x.visibility + ':' + (x.access || '') + (x.store ? 's' : '') + ',';
     }
   }
-  return strHash(s);
+  return s;
 }
 // Every node's own fields as they stand at a stop, and what has changed on them by the build's end: [place, field,
-// value] for each plain value set since, or null when something was set that cannot be kept (a node, a list, a
-// function) or a field has gone. Not counted: an input's value (filled in each frame, and a build in steps lets
-// frames go by), three's own book-keeping (SKIP), and a link to one of three's things swapped for another of its
-// kind (a reference node points at whichever mesh was drawn last).
+// value] for each plain value set since, or null when something was set that cannot be kept (a node, a function,
+// a plain object) or a field has gone. Not counted, because a frame sets them again before it reads them (and a
+// build in steps lets frames go by): an input's value, a link to a thing of the scene (ModelNode.object3d is
+// whichever mesh was drawn last; a lights node's list is the frame's lights), and a link to an object swapped
+// for another of its class. Nor three's own book-keeping (SKIP), nor PASSING.
+const PASSING = new Set(['_currentNode']);   // (StackNode: the node being built, left behind when a line of the stack is skipped; read only while the stack is built)
+const ofScene = v => v.isObject3D === true || v.isMaterial === true || v.isBufferGeometry === true || v.isSkeleton === true;
 function shot(b) {
-  const out = [];
+  const t0 = performance.now(), out = [];
   for (const n of b.nodes) { const ks = Object.keys(n), vs = new Array(ks.length); for (let i = 0; i < ks.length; i++) vs[i] = n[ks[i]]; out.push(ks, vs); }
+  TEXT_STATS.keepMs += performance.now() - t0;
   return out;
 }
 const NONE = {};
@@ -319,11 +342,14 @@ function left(b, snap, n) {
     for (let j = 0; j < ks.length; j++) {
       const k = ks[j], v = nd[k]; let old = NONE;
       if (j < ks0.length && ks0[j] === k) { old = vs0[j]; seen++; } else { const q = ks0.indexOf(k); if (q >= 0) { old = vs0[q]; seen++; } }
-      if (v === old || SKIP.has(k) || live && LIVE.has(k)) continue;
+      if (v === old || SKIP.has(k) || PASSING.has(k) || live && LIVE.has(k)) continue;
       const t = typeof v;
       if (v === null || t === 'boolean' || t === 'string' || t === 'number' && Number.isFinite(v)) { out.push([i, k, v]); continue; }
       if (t === 'number' && old !== old && v !== v) continue;   // (not a number, as before)
-      if (t === 'object' && old !== null && typeof old === 'object' && v.isNode !== true && old.isNode !== true && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.getPrototypeOf(old) && Object.getPrototypeOf(v) !== Object.prototype) continue;
+      if (t === 'object' && v.isNode !== true) {
+        if (ofScene(v) || Array.isArray(v) && v.every(x => x !== null && typeof x === 'object' && ofScene(x))) continue;
+        if (old !== null && typeof old === 'object' && old.isNode !== true && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.getPrototypeOf(old) && Object.getPrototypeOf(v) !== Object.prototype) continue;
+      }
       return (unfitWhy = (nd.type || nd.constructor?.name || 'node') + '.' + k + ' was given ' + (v?.isNode ? 'a node' : t === 'object' ? v?.constructor?.name || 'an object' : t), null);
     }
     if (seen !== ks0.length) return (unfitWhy = (nd.type || 'node') + ' lost a field', null);
@@ -359,8 +385,9 @@ function use(b, T, rec) {
   throw STOP;
 }
 // three's build was stopped for a kept text: the registrations it would have made, then the text
+const GIVEN = ['scene', 'material', 'camera', 'lightsNode', 'environmentNode', 'fogNode', 'clippingContext'];   // (NodeManager._createNodeBuilder)
 function finish(b, T, c) {
-  const rec = T.hit, nodes = T.nodes;
+  const rec = T.hit, nodes = T.nodes, t0 = performance.now();
   try {
     c.sbs.call(b, null); b.setShaderStage(null);
     for (const g of rec.set) nodes[g[0]][g[1]] = g[2];
@@ -372,11 +399,22 @@ function finish(b, T, c) {
     }
     b.shaderStage = null;
     b.sortBindingGroups();
-    if (slots(b) !== rec.g) throw new Error('its slots came out another way');
+    const g = slots(b); if (g !== rec.g) { let i = 0; while (g[i] === rec.g[i]) i++; throw new Error('its slots came out another way: ' + g.slice(Math.max(0, i - 60), i + 60) + ' for ' + String(rec.g).slice(Math.max(0, i - 60), i + 60)); }
     b.vertexShader = rec.v; b.fragmentShader = rec.f;
     b.buildUpdateNodes();
-  } catch (e) { poison('a kept text could not be put back: ' + (e?.message || e)); throw e; }
+    if (TEXTS.spoil > 0 && --TEXTS.spoil === 0) throw new Error('spoiled for a test');
+  } catch (e) {
+    // the store goes off, and this build is three's own after all: the half-made builder is made new in place (three
+    // holds on to it), with what three's node manager gave it
+    poison('a kept text could not be put back: ' + (e?.message || e));
+    const f = new b.constructor(b.object, b.renderer), had = GIVEN.map(k => b[k]);
+    for (const k of Object.keys(b)) delete b[k];
+    Object.assign(b, f); GIVEN.forEach((k, i) => { if (had[i] !== undefined) b[k] = had[i]; }); if (b.context) b.context.material = b.material;
+    T.done = true; T.nodes = T.hit = null; b.gsT = T; TEXT_STATS.again++;
+    return null;
+  }
   T.done = true; T.nodes = null; TEXT_STATS.hits++; if (rec.at === 1) TEXT_STATS.early++;
+  TEXT_STATS.backMs += performance.now() - t0;
   if (TEXTS.log) TEXTS.log(b, T, rec);
   return b;
 }
@@ -387,6 +425,7 @@ function end(b, T) {
   const idx = new Map(); let i = 0; for (const n of b.nodes) idx.set(n, i++);
   const final = [b.updateNodes, b.updateBeforeNodes, b.updateAfterNodes], flags = flagsOf(b);
   let set = null, why = '';
+  const t0 = performance.now();
   const fit = (from, n, snap, fl, shot0) => {
     if (fl !== flags || flags & 4) return (why = 'a switch of the build changed', null);
     for (let k = 0; k < 3; k++) if (!same(snap[k], final[k])) return (why = 'a node began to be updated', null);
@@ -402,6 +441,7 @@ function end(b, T) {
   T.shot1 = T.shot2 = null;
   if (rec) rec.g = slots(b);
   else if (TEXT_STATS.unfits.length < 60 && !TEXT_STATS.unfits.includes(why)) TEXT_STATS.unfits.push(why);
+  TEXT_STATS.keepMs += performance.now() - t0;
   if (TEXTS.log) TEXTS.log(b, T, null, rec);
   const old = T.check;
   if (old) {
@@ -443,7 +483,7 @@ export function keepTexts(r, W) {
       const t0 = performance.now();
       try {
         const T = start(this); if (!T) return c.build.call(this);
-        try { c.build.call(this); } catch (e) { if (e !== STOP) { T.done = true; throw e; } return finish(this, T, c); }
+        try { c.build.call(this); } catch (e) { if (e !== STOP) { T.done = true; throw e; } return finish(this, T, c) || c.build.call(this); }
         end(this, T); return this;
       } finally { TEXT_STATS.ms += performance.now() - t0; }
     };
@@ -452,7 +492,7 @@ export function keepTexts(r, W) {
       const give = typeof y === 'function' ? async () => { const t = performance.now(); try { return await y(); } finally { away += performance.now() - t; } } : y;
       try {
         const T = start(this); if (!T) return await c.buildAsync.call(this, give, ...a);
-        try { await c.buildAsync.call(this, give, ...a); } catch (e) { if (e !== STOP) { T.done = true; throw e; } return finish(this, T, c); }
+        try { await c.buildAsync.call(this, give, ...a); } catch (e) { if (e !== STOP) { T.done = true; throw e; } return finish(this, T, c) || await c.buildAsync.call(this, give, ...a); }
         end(this, T); return this;
       } finally { TEXT_STATS.ms += performance.now() - t0 - away; }
     };
@@ -559,6 +599,6 @@ export const textsRead = id => load(row(String(id)));
 /** Tests: every kept text forgotten, here and on the phone (and the store on again). */
 export async function forgetTexts() { mem.clear(); games.clear(); front = null; TEXT_STATS.off = ''; offRead = null; const db = await open(); if (db) await tx(db, 'readwrite', s => s.clear()); }
 /** What is kept now (tests, the frame lab). */
-export function textStats() { return { ...TEXT_STATS, why: [...TEXT_STATS.why], unfits: [...TEXT_STATS.unfits], ms: Math.round(TEXT_STATS.ms), printMs: Math.round(TEXT_STATS.printMs), held: mem.size, front: front ? { id: front.id, kept: front.recs.size, loaded: front.loaded } : null }; }
+export function textStats() { return { ...TEXT_STATS, why: [...TEXT_STATS.why], unfits: [...TEXT_STATS.unfits], ms: Math.round(TEXT_STATS.ms), printMs: Math.round(TEXT_STATS.printMs), keepMs: Math.round(TEXT_STATS.keepMs), backMs: Math.round(TEXT_STATS.backMs), held: mem.size, front: front ? { id: front.id, kept: front.recs.size, loaded: front.loaded } : null }; }
 /** Tests: the fingerprint parts, for the kit test. */
-export const _t = { print, printMore, strHash };
+export const _t = { print, printMore, strHash, word: () => H[0] };

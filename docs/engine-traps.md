@@ -111,6 +111,19 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   from outside itself (a kit setting it closes over) must be told to the store (`TEXTS.also` in `hd3d.js`), or
   two different texts get one fingerprint. `node scripts/texts-check.cjs` is what finds that: run it after adding
   a setting a node's code reads.
+- A fingerprint that reads anything of this start alone finds nothing at the next one, and nothing says so: the
+  texts are simply written again (count `hits` at a second start, not only `kept` at the first). Found so far on
+  nodes: three's debug label of a shadow pass (`InspectorNode.name`, "DirectionalLight Shadow [ ID: 40 ] / Depth",
+  the light's id), `ModelNode.object3d` (whichever mesh was drawn last, or none yet), the scene the kit hangs on
+  its lights node (`gsScene`), and the order of a node's fields when two things add one each (`gsScene` before
+  or after three's `_listeners`): left-out fields are left out of the list of names too. `TEXTS.trace` is called
+  through a fingerprint with the running word; two launches' traces side by side name the first field that differs.
+- A build that throws makes three draw that object with a plain `NodeMaterial` and say "THREE.TSL: Error" once:
+  nothing else shows. A kept text turned away after its registrations were made (the slots guard) must not throw:
+  the builder is made new in place and three builds it (`finish`, `TEXT_STATS.again`; launch 4 of the check).
+- Numbers that pass 31 bits are boxed by Chrome when they are kept in a module's `let`: a hash whose two running
+  words lived there made a little garbage at every step. In an `Int32Array(2)` the same fingerprint is about three
+  times faster in Chrome, and no faster in Node: time such code in the browser.
 
 ## Depth is reversed on WebGPU
 

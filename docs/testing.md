@@ -614,7 +614,7 @@ the profile. Compare launches and counts, and the main thread's own time in the 
 
 ```bash
 npm run build:bundled
-node scripts/texts-check.cjs                      # Long Shadow and Solis Bay, each started three times on one browser profile
+node scripts/texts-check.cjs                      # Long Shadow and Solis Bay, each started four times on one browser profile
 node scripts/texts-check.cjs --all --json t.json  # every Next Gen game (hours: a job for a night, or before TEXTS.proved moves)
 node scripts/texts-check.cjs solis-bay --shots /tmp/texts   # and a picture of the round with kept texts beside one without
 ```
@@ -633,6 +633,10 @@ fingerprint that misses something a text depends on: the wrong text would then b
   the check.
 - **Launch 3** uses them: the round must start, with no error from the chip or the page, the store still on,
   and a kept text used for at least `--least` (60%) of the builds.
+- **Launch 4** turns the third kept text away as one that did not fit (`TEXTS.spoil`), as the slots guard would:
+  the store must switch itself off and that shader be built by three after all on the same builder (`again` 1),
+  with no error from three or the chip. Without this a turned-away replay draws its object with three's
+  plain grey material until the next start.
 
 In the app one kept text in `TEXTS.audit` (20) is checked the same way on the phone itself, on another twentieth
 each start, and one difference throws every kept text away and leaves the store off until the next update
