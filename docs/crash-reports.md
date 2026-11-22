@@ -10,12 +10,12 @@ crash reports**.
 - **Web page:** <https://api.game-scroll.com/perf/report>. Who is reporting, crashes, script errors,
   then smoothness per phone and game. Last 14 days, refreshed every 5 minutes. A game's name opens
   its own page (`/perf/report?game=<id>`): that game's history by phone, day and build.
-- **In the app:** tap the GAME SCROLL logo for the QA panel. Each game shows "this phone" and
-  "everyone" fps / slow frames / freezes, there's a **Crashes & stutters ↗** link to the page above,
-  and **Copy report** now includes the worst stutters and the top crashes and errors. Everyone's
-  numbers are fetched when the panel opens (at most every 30 minutes), not when the app starts.
+- **In the app:** tap the GAME SCROLL logo for the QA panel. It has that phone's own numbers only: each
+  game shows "this phone" fps / slow frames / freezes, and **Copy report** lists the games that stutter
+  most on it. Nobody else's numbers are on the panel or in its report, and the app does not fetch them
+  (`node scripts/app-test.cjs qa` checks this).
 - **Raw JSON:** `GET https://api.game-scroll.com/perf` (up to 2 hours old; refreshed whenever the web page is
-  worked out).
+  worked out). App builds from before 22 November 2026 read it for their QA panel; newer ones don't.
 
 ## What it costs the database
 
@@ -65,7 +65,7 @@ The first table lists every phone model that has sent reports. Not all of them a
 | phone | A real phone or tablet. |
 | web browser | The test website, opened in a browser. Rows from before 13 November 2026 also include our own test scripts, as an "iPhone" at a few frames a second (they draw 3D without a graphics chip). Test builds, `npm run dev` and browsers driven by a script now count for themselves only and send nothing. |
 | emulator | An Android emulator, such as `sdk_gphone64_arm64`. |
-| test robot | The phone itself says a test robot is driving it. Google Play runs every build sent to a testing track on phones of its own (Firebase Test Lab), and Android lets an app ask. These are stored apart from the same phone model in someone's hand, and left out of the "everyone" numbers in the app's QA panel. Android only, and only from apps built after 13 November 2026. |
+| test robot | The phone itself says a test robot is driving it. Google Play runs every build sent to a testing track on phones of its own (Firebase Test Lab), and Android lets an app ask. These are stored apart from the same phone model in someone's hand, and left out of the totals in the raw JSON. Android only, and only from apps built after 13 November 2026. |
 | probably a test robot | A robot from before the app could tell: a phone model that has run a dozen or more builds at six or more a day **and** crashed at least once for every build. A robot is stopped at the end of each run, which the app reports as "app closed while open" when it next starts. A phone that someone installs many builds on in a day has no such crashes, so it stays a phone. |
 
 Test machines are folded shut in the smoothness section, and real phones come first.

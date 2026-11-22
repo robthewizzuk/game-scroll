@@ -5,14 +5,14 @@ import { store, fmt } from './util.js';
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-/** opts: { games, best, play(id), changed(id, r), qa() }. qa: opens the QA panel; null where it is off (the web version without ?qa). */
+/** opts: { games, best, play(id), changed(id, r), qa() }. qa: opens the QA panel. */
 export function openMyGames({ games, best, play, changed, qa }, tab = 'liked') {
   const el = document.createElement('dialog'); el.className = 'qa-panel mine';
   document.body.appendChild(el);
   const render = () => {
     const liked = games.filter(g => rating(g.id) > 0), meh = games.filter(g => rating(g.id) < 0);
     const list = (tab === 'liked' ? liked : meh).sort((a, b) => stats(b.id).secs - stats(a.id).secs || a.title.localeCompare(b.title));
-    el.innerHTML = `<div class="qa-head"><b>MY GAMES</b><span></span>${qa ? '<button class="qa-un mine-qa">QA report</button>' : ''}<button class="qa-x" aria-label="Close">✕</button></div>
+    el.innerHTML = `<div class="qa-head"><b>MY GAMES</b><span></span><button class="qa-un mine-qa">QA report</button><button class="qa-x" aria-label="Close">✕</button></div>
       <div class="mine-tabs" role="tablist">
         <button role="tab" data-t="liked" aria-selected="${tab === 'liked'}">♥ Hearted · ${liked.length}</button>
         <button role="tab" data-t="meh" aria-selected="${tab === 'meh'}">👎 Meh · ${meh.length}</button>
@@ -22,7 +22,7 @@ export function openMyGames({ games, best, play, changed, qa }, tab = 'liked') {
           <button class="qa-un">${tab === 'liked' ? 'Un-heart' : 'Un-Meh'}</button></li>`).join('')}</ul>`
         : `<p class="qa-help">${tab === 'liked' ? 'Tap ♥ on a game in the feed and it shows up here.' : 'Games you Meh are hidden from your feed and listed here, so you can bring them back.'}</p>`}`;
     el.querySelector('.qa-x').onclick = () => el.close();
-    el.querySelector('.mine-qa')?.addEventListener('click', () => { el.close(); qa(); });
+    el.querySelector('.mine-qa').onclick = () => { el.close(); qa(); };
     el.querySelectorAll('[role=tab]').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
     el.querySelectorAll('.mine-play').forEach(b => b.onclick = () => { const id = b.closest('li').dataset.id; el.close(); play(id); });
     el.querySelectorAll('li .qa-un').forEach(b => b.onclick = () => {

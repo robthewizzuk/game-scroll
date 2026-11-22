@@ -36,19 +36,21 @@ import { desktop, handheld } from './desktop.js';
 import { gpuName, chipLabel, onGpuLoss } from './kit/gpu.js';
 import { TRACE } from './kit/trace-guard.js';
 
-const PENDING_KEY = 'gs_perf_pending', LOCAL_KEY = 'gs_perf_local', GLOBAL_KEY = 'gs_perf_global', OPEN_KEY = 'gs_perf_open';
+const PENDING_KEY = 'gs_perf_pending', LOCAL_KEY = 'gs_perf_local', OPEN_KEY = 'gs_perf_open';
 const EXIT_KEY = 'gs_perf_exit', BUILD_KEY = 'gs_perf_build';   // the newest exit record already looked at; the build that ran last
-const SLOW_MS = 25, FREEZE_MS = 70, GAP_MS = 1000, FLUSH_MS = 60_000, LOAD_MS = 30 * 60_000, MAX_ERRORS = 10;
+const SLOW_MS = 25, FREEZE_MS = 70, GAP_MS = 1000, FLUSH_MS = 60_000, MAX_ERRORS = 10;
 export const BUILD = typeof __APP_BUILD__ === 'string' ? __APP_BUILD__ : 'dev';
 
 // r rounds, f frames, ms their time, w work time, sl slow, h freezes, x the longest; hk time with the phone's heat known, hw of it warm, hh hot
 const blank = () => ({ r: 0, f: 0, ms: 0, w: 0, sl: 0, h: 0, x: 0, hk: 0, hw: 0, hh: 0 });
 let pending = store.get(PENDING_KEY, null) || { games: {}, errors: [] };   // not sent yet: games by 'id|form|version'
 let local = store.get(LOCAL_KEY, {}) || {};                                // this phone, all time: id -> counts
-let global = store.get(GLOBAL_KEY, null);                                  // everyone, from GET /perf
+// (Everyone's totals are not fetched by the app: its QA panel holds this phone's numbers only, and everyone's are on
+// the report page, docs/crash-reports.md. The copy a build from before that kept on the phone is dropped.)
+try { localStorage.removeItem('gs_perf_global'); } catch (_) { /* storage unavailable */ }
 // (the Mac and Windows app reports as 'mac' or 'windows', so its numbers aren't taken for a browser's)
 let info = { platform: desktop && (desktop.os === 'mac' || desktop.os === 'windows') ? desktop.os : Capacitor.getPlatform(), model: 'unknown', os: '', app: BUILD };
-let current = '', curVer = '', playing = false, lastFrame = 0, flushing = false, lastLoad = 0, saveT = 0;
+let current = '', curVer = '', playing = false, lastFrame = 0, flushing = false, saveT = 0;
 
 const sending = () => (REAL || !!perf.outbox) && !!HEARTS_URL && playstats.enabled;
 /** The version of a game's file (the short hash from the catalogue), '' for a game built into the app. */
@@ -199,17 +201,7 @@ export const perf = {
 
   /** This phone's numbers for a game: { r, f, ms, w, sl, h, x } or null. */
   local(id) { return local[id]?.f ? local[id] : null; },
-  /** Everyone's totals from the server: { games: [...], errors: [...] } or null. */
-  get global() { return global; },
-  get reportUrl() { return HEARTS_URL ? HEARTS_URL + '/perf/report' : ''; },
   info: () => ({ ...info, form: form() }),
-
-  /** Everyone's totals, for the QA panel only (it is the one place they show), at most every 30 minutes. */
-  async load(force = false) {
-    if (!HEARTS_URL || (!force && Date.now() - lastLoad < LOAD_MS)) return;
-    lastLoad = Date.now();
-    try { const r = await fetch(HEARTS_URL + '/perf'); if (r.ok) { global = await r.json(); store.set(GLOBAL_KEY, global); } } catch (_) {}
-  },
 
   async flush(keepalive = false) {
     if (!sending()) { if (Object.keys(pending.games).length || pending.errors.length) { pending = { games: {}, errors: [] }; store.set(PENDING_KEY, pending); } return; }

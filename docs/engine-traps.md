@@ -94,6 +94,10 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 
 ## Tests and checks
 
+- **`npm run check-changed` compares with `origin/main` as this machine last saw it.** A fresh cloud copy of the
+  repository can hold an older `origin/main` than the commit its branch starts from: the command then counts hundreds
+  of files as changed and plays every game among them (40 minutes for a 13-file change). Its first line says how many
+  files changed: when that is far more than you touched, `git fetch origin main` and run it again.
 - **Ports.** `scripts/detail-test.cjs` listens on a fixed port (4187); other scripts pick from 4186 upward. Run two
   at once and one can load the other's server, and so older code. Use `PORT=4290 node scripts/detail-test.cjs ...`.
 - **At most two heavy browser runs at once** on a 4-core machine. Kit test timing checks and the speed report fail
