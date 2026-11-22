@@ -40,6 +40,7 @@ class Builder {
   getAttribute(name, type) { for (const a of this.attributes) if (a.name === name) return a; const a = { name, type }; this.attributes.push(a); return a; }
   getBufferAttributeFromNode(n, type, name = null) { for (const a of this.bufferAttributes) if (a.node === n) return a; const i = this.uniforms.index++, a = { name: name || 'nodeAttribute' + i, type, node: n }; this.bufferAttributes.push(a); return a; }
   sortBindingGroups() { this.sorted = true; }
+  getBindings() { return [{ name: 'object', bindings: [{ isNodeUniformsGroup: true, visibility: 7, uniforms: this.uniforms.made.filter(u => u.type !== 'texture').map(u => ({ name: u.name, nodeUniform: u })) }, ...this.uniforms.made.filter(u => u.type === 'texture').map(u => ({ isSampledTexture: true, visibility: u.stage === 'vertex' ? 1 : 2 }))] }]; }
   buildUpdateNodes() { for (const n of this.nodes) if (n.updateType !== 'none') this.updateNodes.push(n); for (const n of this.sequentialNodes) { if (n.updateBeforeType !== 'none') this.updateBeforeNodes.push(n); if (n.updateAfterType !== 'none') this.updateAfterNodes.push(n); } }
   _stages() {
     for (const n of this.parts.nodes) this.nodes.add(n);
@@ -90,6 +91,23 @@ const early = o => { const g = graph(o); return { ...g, salt: o?.salt, generate:
   const b = new Builder(early()); b.geometry.attributes.position = { itemSize: 3, array: new Int16Array(3), normalized: true }; b.build(); assert.equal(writes, w + 3, 'points held as short whole numbers: another text');
   const made = () => { const x = new Builder(early()); x._stages(); return x; }, p = _t.print(made()), q = _t.print(made());
   assert.equal(p[0], q[0], 'the same parts made twice: the same fingerprint (no id, no order of making, in it)');
+}
+// a node three makes while it checks and gives a slot while it writes: kept at the later stop too
+{
+  const mk = () => { const g = graph({ k: 31 }), late = N('UniformNode', { isInputNode: true, nodeType: 'float', value: 1 }); return { ...g, analyze: b => { b.nodes.add(late); }, generate: b => { b.getUniformFromNode(late, 'float', 'fragment'); b.getUniformFromNode(g.colour, 'color', 'fragment'); } }; };
+  const was = { ...TEXT_STATS }, a = new Builder(mk()).build(), w = writes, b = new Builder(mk()).build();
+  assert.equal(writes, w, 'not written again'); assert.equal(TEXT_STATS.early, was.early, 'at the later stop'); assert.equal(outOf(b), outOf(a));
+}
+// what the writing leaves on a node is put back by a replay (three marks a picture's node "compared" while it writes, and reads the mark later)
+{
+  const mk = () => { const g = graph({ k: 21 }); return { ...g, generate: b => { b.getUniformFromNode(g.map, 'texture', 'fragment', 'map'); g.map._samplerComparison = true; g.buf.name = 'nodeAttribute7'; } }; };
+  const a = mk(), b = mk(), w = (new Builder(a).build(), writes); new Builder(b).build();
+  assert.equal(writes, w, 'used'); assert.equal(b.map._samplerComparison, true, 'the mark is on the replayed node'); assert.equal(b.buf.name, 'nodeAttribute7');
+  const mk2 = () => { const g = graph({ k: 22 }); return { ...g, generate: b => { g.map.helper = N('ConstNode'); } }; };
+  const u = TEXT_STATS.unfit; new Builder(mk2()).build(); assert.equal(TEXT_STATS.unfit, u + 1, 'a node given another node while the text is written: never kept'); assert.match(TEXT_STATS.unfits.join(), /helper was given a node/);
+  class Thing {}
+  const mk3 = () => { const g = graph({ k: 23 }); g.map.reference = new Thing(); return { ...g, generate: b => { g.time.value = 5; g.colour.value = { isColor: true, r: 0, g: 1, b: 0 }; g.map.reference = new Thing(); } }; };
+  const k = TEXT_STATS.kept; new Builder(mk3()).build(); assert.equal(TEXT_STATS.kept, k + 1, 'an input filled in meanwhile, or a link moved to another thing of its kind, is not a change');
 }
 // a uniform three makes while it checks: kept at the later stop (the writing is skipped, the checking is not)
 {

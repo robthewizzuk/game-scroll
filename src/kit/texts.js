@@ -14,7 +14,10 @@
 //     being drawn into, the device's features, the kit's settings and the app's code version;
 //   - the two texts;
 //   - what three registered while it checked and wrote: each uniform, picture and vertex list, by the place of
-//     its node among the parts, in order.
+//     its node among the parts, in order;
+//   - what the checking and the writing left on the parts themselves (a picture's node is marked "read with a
+//     comparing sampler" while its text is written, and the slot's kind is decided from that mark later): every
+//     field of a node that had another value at the build's end than at the stop.
 // The next time a build has the same fingerprint, three's own code still makes the parts (they hold the live
 // links to this start's materials, lights and pictures: nothing of them can be kept), and then, in place of
 // checking and writing, the same registrations are made again through three's own functions, in the same order,
@@ -22,8 +25,9 @@
 // is also what lets the browser find its own compiled copy again.
 //
 // A build is kept only if a replay of it gives three exactly what the real build gave it: every node that took
-// a slot was there before the stage the replay stops at, and the lists of nodes three updates each frame, and
-// the build's switches, are the same then as at the build's end. Each build is tried at the earlier stop first
+// a slot was there before the stage the replay stops at, the lists of nodes three updates each frame, and
+// the build's switches, are the same then as at the build's end, and nothing was left on a node that cannot be
+// written down (only plain values can). Each build is tried at the earlier stop first
 // (after setup: checking and writing both skipped), then at the later one (after analyze: writing skipped);
 // one that fits neither (three makes some of its uniforms while it writes) is built as before, every time.
 //
@@ -41,12 +45,12 @@ const DB = 'gs-texts', STORE = 'games', V = 1, OFF = '!off';
 /**
  * on: false builds as three does. proved: three's revision this works with. verify: every kept text is written
  * again and compared, none is used (the check). audit: one kept text in this many is checked that way in the app
- * (0: none). KEEP: games kept. MOST: builds kept a game. MISS: a build not met in this many readings of its game is
+ * (0: none). log(builder, its notes, the kept record used or null, the record made of it or null): called as each build ends (tests). KEEP: games kept. MOST: builds kept a game. MISS: a build not met in this many readings of its game is
  * dropped. also(): the kit's own settings that a shader may be written from (hd3d.js).
  */
-export const TEXTS = { on: true, proved: '187', verify: false, audit: 20, KEEP: 30, MOST: 900, MISS: 4, also: () => '', code: typeof __GS_CODE__ === 'string' ? __GS_CODE__ : '' };
-/** Counts (tests, the phone tour): builds seen, kept texts used, new ones kept, builds that fit no stop, kept texts written again to compare and the ones that differed (with why), the main thread's ms in three's builds (ms) and in fingerprints (printMs, part of ms), and why the store is off. */
-export const TEXT_STATS = { builds: 0, hits: 0, early: 0, misses: 0, kept: 0, unfit: 0, audits: 0, wrong: 0, ms: 0, printMs: 0, saves: 0, off: '', why: [] };
+export const TEXTS = { on: true, proved: '187', verify: false, log: null, audit: 20, KEEP: 30, MOST: 900, MISS: 4, also: () => '', code: typeof __GS_CODE__ === 'string' ? __GS_CODE__ : '' };
+/** Counts (tests, the phone tour): builds seen, kept texts used, new ones kept, builds that fit no stop, kept texts written again to compare and the ones that differed (with why), the main thread's ms in three's builds (ms) and in fingerprints (printMs, part of ms; read: the nodes they read), why some builds fit no stop (unfits), and why the store is off. */
+export const TEXT_STATS = { builds: 0, hits: 0, early: 0, misses: 0, kept: 0, unfit: 0, audits: 0, wrong: 0, ms: 0, printMs: 0, read: 0, saves: 0, off: '', why: [], unfits: [] };
 
 const STOP = { stop: true };
 let P = null, base = '', salt = Math.random() * 1e9 | 0, readyGo = null;
@@ -60,21 +64,27 @@ const saving = new Set();
 let A = 0, B = 0;
 const F64 = new Float64Array(1), U32 = new Uint32Array(F64.buffer);
 const mix = x => { A = Math.imul(A ^ x, 0x9e3779b1); A = A << 13 | A >>> 19; B = Math.imul(B ^ x, 0x85ebca77); B = B << 17 | B >>> 15; };
-const num = x => { if ((x | 0) === x) { mix(1); mix(x); } else { F64[0] = x; mix(2); mix(U32[0]); mix(U32[1]); } };
+const mix2 = (x, y) => { A = Math.imul(A ^ x, 0x9e3779b1); A = (A << 13 | A >>> 19) ^ y; B = Math.imul(B ^ y, 0x85ebca77); B = (B << 17 | B >>> 15) + x | 0; };   // (two words in one step)
+const num = x => { if ((x | 0) === x) mix2(x, 0x1b873593); else { F64[0] = x; mix(2); mix2(U32[0], U32[1]); } };
 const strs = new Map();
 function strHash(s) {
   let a = 0x811c9dc5, b = 0x41c6ce57;
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b ^ c, 1597334677); b ^= b >>> 15; }
   return (a >>> 11) * 4294967296 + (b >>> 0);
 }
-const mixN = h => { mix(h / 4294967296 | 0); mix(h | 0); };
+const mixN = h => mix2(h / 4294967296 | 0, h | 0);
 function mixS(s) {
   let h = strs.get(s);
   if (h === undefined) { if (strs.size > 60000) strs.clear(); strs.set(s, h = strHash(s)); }
   mixN(h);
 }
 const fns = new WeakMap();
-function mixF(f) { let h = fns.get(f); if (h === undefined) fns.set(f, h = strHash(Function.prototype.toString.call(f))); mixN(h); }
+// (TSL makes a new function object each time a material is made: the text is looked up before it is hashed again)
+function mixF(f) {
+  let h = fns.get(f);
+  if (h === undefined) { const t = Function.prototype.toString.call(f); h = strs.get(t); if (h === undefined) { if (strs.size > 60000) strs.clear(); strs.set(t, h = strHash(t)); } fns.set(f, h); }
+  mixN(h);
+}
 
 const SKIP = new Set(['id', 'uuid', '_uuid', 'version', '_cacheKey', '_cacheKeyVersion', '_inspectorNode', 'stackTrace', '_listeners']);
 const LIVE = new Set(['value', '_value', 'array']);   // an input's value is filled in each frame: only its kind is in the text
@@ -144,12 +154,27 @@ function val(v, d, live) {
   else if (v.isLight === true) mix(v.castShadow ? 1 : 0);
   else if (v.isObject3D === true) { mix(v.isInstancedMesh ? 1 : 0); mix(v.isSkinnedMesh ? 1 : 0); mix(v.isBatchedMesh ? 1 : 0); }
 }
-// a node's own fields
+// a node's own fields. Nodes of one class nearly always have the same fields in the same order: the names (with the
+// node's type and its class's name: the kit's own node classes share three's type names) are hashed once for each
+// such list, and found again by comparing the names themselves.
+const shapes = new Map();   // class -> [{ ks, h, how }]: how[i] 0 read, 1 left out, 2 filled in each frame
+function shape(n, ks) {
+  const C = n.constructor; let all = shapes.get(C);
+  if (all !== undefined) for (let j = 0; j < all.length; j++) { const sh = all[j], q = sh.ks; if (q.length !== ks.length) continue; let i = 0; while (i < q.length && q[i] === ks[i]) i++; if (i === q.length) return sh; }
+  const sh = { ks, h: strHash((typeof n.type === 'string' ? n.type : '') + '\n' + (C?.name || '') + '\n' + ks.join('\n')), how: Uint8Array.from(ks, k => SKIP.has(k) ? 1 : LIVE.has(k) ? 2 : 0) };
+  if (all === undefined) shapes.set(C, all = []);
+  if (all.length < 12) all.push(sh);
+  return sh;
+}
+let noted = null;   // (while a fingerprint is taken of a build that is likely to be written by three: each node's fields as they stand, for left())
 function node(n) {
-  mix(40); mixS(typeof n.type === 'string' ? n.type : ''); mixS(n.constructor?.name || '');   // (the kit's own node classes share three's type names)
+  const ks = Object.keys(n), sh = shape(n, ks), how = sh.how;
+  mix(40); mixN(sh.h); if (typeof n.type === 'string' && n.type !== n.constructor?.type) mixS(n.type);
   const live = n.isInputNode === true && n.isConstNode !== true || n.isBufferAttributeNode === true;
-  const ks = Object.keys(n);
-  for (let i = 0; i < ks.length; i++) { const k = ks[i]; if (SKIP.has(k)) continue; mixS(k); val(n[k], 0, live && LIVE.has(k)); }
+  if (noted === null) { for (let i = 0; i < ks.length; i++) { const w = how[i]; if (w !== 1) val(n[ks[i]], 0, live && w === 2); } return; }
+  const vs = new Array(ks.length);
+  for (let i = 0; i < ks.length; i++) { const w = how[i], v = vs[i] = n[ks[i]]; if (w !== 1) val(v, 0, live && w === 2); }
+  noted.push(ks, vs);
 }
 // the material being built: its switches as three's own key reads them (a number is on or off: its amount is a uniform)
 const ENUMS = new Set(['side', 'blending', 'combine', 'normalMapType', 'shadowSide', 'depthFunc', 'alphaHash', 'precision']);
@@ -201,8 +226,8 @@ function drawn(b) {
  * The fingerprint of a build as it stands (its parts made so far), and the nodes three would update each frame
  * if the build ended here: [fingerprint, updates, before, after].
  */
-function print(b) {
-  const t0 = performance.now();
+function print(b, note = false) {
+  const t0 = performance.now(), shot0 = noted = note ? [] : null;
   A = 0x2545f491; B = 0x9e3779b9;
   list = new Map(); extra = new Map(); pending = []; utils = b.renderer?.backend?.utils || null;
   mixS(base); mixS(String(TEXTS.also() || ''));
@@ -214,14 +239,41 @@ function print(b) {
   mix(73); mix(list.size);
   const upd = [], before = [], after = [];
   for (const n of b.nodes) { node(n); if (n.updateType !== 'none') upd.push(n); }
+  noted = null;
   for (let k = 0; k < pending.length; k++) node(pending[k]);
   mix(74); mix(pending.length);
   for (const n of b.sequentialNodes) { if (n.updateBeforeType !== 'none') before.push(n); if (n.updateAfterType !== 'none') after.push(n); }
   mix(b.objectSpecific ? 1 : 0); mix(b.hardwareClipping ? 1 : 0);
   const fp = (A >>> 0).toString(36) + '.' + (B >>> 0).toString(36) + '.' + list.size.toString(36);
+  TEXT_STATS.read += list.size + pending.length;
   list = extra = pending = null;
   TEXT_STATS.printMs += performance.now() - t0;
-  return [fp, upd, before, after];
+  return [fp, upd, before, after, shot0];
+}
+/**
+ * The same at the later stop, after three has checked the parts: the first fingerprint, the nodes that have
+ * joined since (each with what it leads to), and what three has registered so far. (Not every node again: what
+ * the checking does to a node follows from the parts the first fingerprint holds.)
+ */
+function printMore(b, T) {
+  const t0 = performance.now();
+  A = 0x2545f491; B = 0x9e3779b9;
+  list = new Map(); extra = new Map(); pending = []; utils = b.renderer?.backend?.utils || null;
+  mixS(T.fp1); mix(75);
+  const upd = [], before = [], after = [];
+  let i = 0; for (const n of b.nodes) { list.set(n, i++); if (n.updateType !== 'none') upd.push(n); }
+  let late = false;   // (a node made since the first stop that takes a slot, or a slot one has taken already: a replay from the first stop is out)
+  i = 0; for (const n of b.nodes) if (i++ >= T.n1) { node(n); if (n.isInputNode === true && n.isConstNode !== true || n.isBufferAttributeNode === true) late = true; }
+  for (let k = 0; k < pending.length; k++) node(pending[k]);
+  mix(76); mix(pending.length);
+  for (const g of T.regs) { const at = g[1] ? list.get(g[1]) ?? -1 : -2; if (at >= T.n1 || at === -1) late = true; mixS(g[0]); mix(at); mixS(String(g[2])); mixS(String(g[3])); mixS(String(g[4])); mixS(String(g[5])); }
+  for (const n of b.sequentialNodes) { if (n.updateBeforeType !== 'none') before.push(n); if (n.updateAfterType !== 'none') after.push(n); }
+  mix(b.objectSpecific ? 1 : 0); mix(b.hardwareClipping ? 1 : 0);
+  const fp = (A >>> 0).toString(36) + '.' + (B >>> 0).toString(36) + '.' + list.size.toString(36);
+  TEXT_STATS.read += list.size - T.n1 + pending.length;
+  list = extra = pending = null;
+  TEXT_STATS.printMs += performance.now() - t0;
+  return [fp, upd, before, after, late];
 }
 
 /* ---------- a build ---------- */
@@ -230,20 +282,69 @@ const active = () => TEXTS.on && !TEXT_STATS.off && !!P;
 function start(b) {
   if (!active() || b.material === null || b.material === undefined || b.gsT) return null;
   TEXT_STATS.builds++;
-  return b.gsT = { s: 0, fp1: '', fp2: '', n1: 0, n2: 0, snap1: null, snap2: null, flags1: 0, flags2: 0, want: null, regs: [], cut: 0, hit: null, nodes: null, check: null, done: false };
+  return b.gsT = { s: 0, fp1: '', fp2: '', n1: 0, n2: 0, snap1: null, snap2: null, flags1: 0, flags2: 0, shot1: null, shot2: null, want: null, regs: [], cut: 0, hit: null, nodes: null, check: null, done: false };
 }
 const flagsOf = b => (b.objectSpecific ? 1 : 0) | (b.hardwareClipping ? 2 : 0) | (b.transforms && b.transforms.length ? 4 : 0);
+// the slots a built shader ended with: each group, each thing bound in it (its kind, which stages see it, how it is
+// read), and a block's members in order. A replay must end with the same, or the kept text would read other slots.
+function slots(b) {
+  let s = '';
+  for (const g of b.getBindings()) {
+    s += '|' + g.name + ':';
+    for (const x of g.bindings) {
+      if (x.isNodeUniformsGroup) { s += 'G' + x.visibility + '('; for (const u of x.uniforms) s += u.name + ' ' + (u.nodeUniform?.type || '') + ','; s += ')'; }
+      else s += (x.isSampler ? 'S' : x.isSampledCubeTexture ? 'C' : x.isSampledTexture3D ? 'D' : x.isSampledTexture ? 'T' : x.isStorageBuffer ? 'B' : x.isUniformBuffer ? 'U' : '?') + x.visibility + ':' + (x.access || '') + (x.store ? 's' : '') + ',';
+    }
+  }
+  return strHash(s);
+}
+// Every node's own fields as they stand at a stop, and what has changed on them by the build's end: [place, field,
+// value] for each plain value set since, or null when something was set that cannot be kept (a node, a list, a
+// function) or a field has gone. Not counted: an input's value (filled in each frame, and a build in steps lets
+// frames go by), three's own book-keeping (SKIP), and a link to one of three's things swapped for another of its
+// kind (a reference node points at whichever mesh was drawn last).
+function shot(b) {
+  const out = [];
+  for (const n of b.nodes) { const ks = Object.keys(n), vs = new Array(ks.length); for (let i = 0; i < ks.length; i++) vs[i] = n[ks[i]]; out.push(ks, vs); }
+  return out;
+}
+const NONE = {};
+function left(b, snap, n) {
+  const out = []; let i = 0;
+  for (const nd of b.nodes) {
+    if (i >= n) break;
+    const ks0 = snap[2 * i], vs0 = snap[2 * i + 1], ks = Object.keys(nd);
+    const live = nd.isInputNode === true && nd.isConstNode !== true || nd.isBufferAttributeNode === true;
+    let seen = 0;
+    for (let j = 0; j < ks.length; j++) {
+      const k = ks[j], v = nd[k]; let old = NONE;
+      if (j < ks0.length && ks0[j] === k) { old = vs0[j]; seen++; } else { const q = ks0.indexOf(k); if (q >= 0) { old = vs0[q]; seen++; } }
+      if (v === old || SKIP.has(k) || live && LIVE.has(k)) continue;
+      const t = typeof v;
+      if (v === null || t === 'boolean' || t === 'string' || t === 'number' && Number.isFinite(v)) { out.push([i, k, v]); continue; }
+      if (t === 'number' && old !== old && v !== v) continue;   // (not a number, as before)
+      if (t === 'object' && old !== null && typeof old === 'object' && v.isNode !== true && old.isNode !== true && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.getPrototypeOf(old) && Object.getPrototypeOf(v) !== Object.prototype) continue;
+      return (unfitWhy = (nd.type || nd.constructor?.name || 'node') + '.' + k + ' was given ' + (v?.isNode ? 'a node' : t === 'object' ? v?.constructor?.name || 'an object' : t), null);
+    }
+    if (seen !== ks0.length) return (unfitWhy = (nd.type || 'node') + ' lost a field', null);
+    i++;
+  }
+  return out;
+}
+let unfitWhy = '';
 // the build has reached a stop: a kept text for it is used (STOP is thrown through three's build), or it goes on
 function trap(b, T, st) {
-  const [fp, upd, before, after] = print(b), snap = [upd, before, after];
+  const [fp, upd, before, after, more] = st === 'analyze' ? print(b, TEXT_STATS.misses >= TEXT_STATS.hits) : printMore(b, T), snap = [upd, before, after];
   if (st === 'analyze') {
     T.s = 1; T.fp1 = fp; T.n1 = b.nodes.size; T.snap1 = snap; T.flags1 = flagsOf(b);
     const rec = mem.get(fp);
     if (rec) { if (rec.at === 1) use(b, T, rec); else T.want = rec; }
+    T.shot1 = more || (T.want ? null : shot(b));   // (three goes on with this build: what it leaves on the nodes from here is noted at its end)
   } else {
     T.s = 2; T.fp2 = fp; T.n2 = b.nodes.size; T.snap2 = snap; T.flags2 = flagsOf(b); T.cut = T.regs.length;
     const rec = T.want; T.want = null;
     if (rec && rec.p2 === fp) use(b, T, rec);
+    if (more || T.shot1 === null || T.flags2 !== T.flags1 || !same(T.snap1[0], upd) || !same(T.snap1[1], before) || !same(T.snap1[2], after)) T.shot2 = shot(b);   // (only when a replay from the first stop is already out)
   }
 }
 function use(b, T, rec) {
@@ -253,6 +354,7 @@ function use(b, T, rec) {
   if (b.nodes.size !== rec.n) return;
   const nodes = [...b.nodes];
   for (const g of rec.reg) if (g[1] >= 0 && (!nodes[g[1]] || nodes[g[1]].type !== g[6])) return;
+  for (const g of rec.set) if (!nodes[g[0]]) return;
   T.hit = rec; T.nodes = nodes;
   throw STOP;
 }
@@ -261,6 +363,7 @@ function finish(b, T, c) {
   const rec = T.hit, nodes = T.nodes;
   try {
     c.sbs.call(b, null); b.setShaderStage(null);
+    for (const g of rec.set) nodes[g[0]][g[1]] = g[2];
     for (const g of rec.reg) {
       b.shaderStage = g[5];
       if (g[0] === 'u') { const u = c.guf.call(b, nodes[g[1]], g[2], g[3], g[4]); if (u.name !== g[4]) throw new Error('a uniform took another name: ' + u.name + ' for ' + g[4]); }
@@ -269,10 +372,12 @@ function finish(b, T, c) {
     }
     b.shaderStage = null;
     b.sortBindingGroups();
+    if (slots(b) !== rec.g) throw new Error('its slots came out another way');
     b.vertexShader = rec.v; b.fragmentShader = rec.f;
     b.buildUpdateNodes();
   } catch (e) { poison('a kept text could not be put back: ' + (e?.message || e)); throw e; }
   T.done = true; T.nodes = null; TEXT_STATS.hits++; if (rec.at === 1) TEXT_STATS.early++;
+  if (TEXTS.log) TEXTS.log(b, T, rec);
   return b;
 }
 // a build three wrote itself has ended: kept, if a replay of it would give three the same
@@ -281,21 +386,28 @@ function end(b, T) {
   if (T.s < 2 || typeof b.vertexShader !== 'string' || typeof b.fragmentShader !== 'string') return;
   const idx = new Map(); let i = 0; for (const n of b.nodes) idx.set(n, i++);
   const final = [b.updateNodes, b.updateBeforeNodes, b.updateAfterNodes], flags = flagsOf(b);
-  const fit = (from, n, snap, fl) => {
-    if (fl !== flags || flags & 4) return null;
-    for (let k = 0; k < 3; k++) if (!same(snap[k], final[k])) return null;
+  let set = null, why = '';
+  const fit = (from, n, snap, fl, shot0) => {
+    if (fl !== flags || flags & 4) return (why = 'a switch of the build changed', null);
+    for (let k = 0; k < 3; k++) if (!same(snap[k], final[k])) return (why = 'a node began to be updated', null);
     const reg = [];
-    for (let k = from; k < T.regs.length; k++) { const g = T.regs[k], at = g[1] ? idx.get(g[1]) : -1; if (g[1] && !(at < n)) return null; reg.push([g[0], at, g[2], g[3], g[4], g[5], g[1] ? g[1].type : '']); }
+    for (let k = from; k < T.regs.length; k++) { const g = T.regs[k], at = g[1] ? idx.get(g[1]) : -1; if (g[1] && !(at < n)) return (why = 'a slot for a node made later: ' + (g[1].type || ''), null); reg.push([g[0], at, g[2], g[3], g[4], g[5], g[1] ? g[1].type : '']); }
+    if (!shot0) return (why = 'not noted at that stop', null);
+    if (!(set = left(b, shot0, n))) return (why = unfitWhy, null);
     return reg;
   };
-  let rec = null, reg = fit(0, T.n1, T.snap1, T.flags1);
-  if (reg) rec = { at: 1, p2: '', n: T.n1, reg };
-  else if ((reg = fit(T.cut, T.n2, T.snap2, T.flags2))) rec = { at: 2, p2: T.fp2, n: T.n2, reg };
+  let rec = null, reg = fit(0, T.n1, T.snap1, T.flags1, T.shot1);
+  if (reg) rec = { at: 1, p2: '', n: T.n1, reg, set };
+  else { const first = why; if ((reg = fit(T.cut, T.n2, T.snap2, T.flags2, T.shot2))) rec = { at: 2, p2: T.fp2, n: T.n2, reg, set }; else if (!T.shot2) why = first; }
+  T.shot1 = T.shot2 = null;
+  if (rec) rec.g = slots(b);
+  else if (TEXT_STATS.unfits.length < 60 && !TEXT_STATS.unfits.includes(why)) TEXT_STATS.unfits.push(why);
+  if (TEXTS.log) TEXTS.log(b, T, null, rec);
   const old = T.check;
   if (old) {
     // a kept text written again: it must be the same text, registered the same way
     TEXT_STATS.audits++;
-    const why = !rec ? 'no longer fits a replay' : old.v !== b.vertexShader ? 'the vertex text differs' : old.f !== b.fragmentShader ? 'the fragment text differs' : old.at !== rec.at || old.n !== rec.n || JSON.stringify(old.reg) !== JSON.stringify(rec.reg) ? 'what it registers differs' : '';
+    const why = !rec ? 'no longer fits a replay' : old.v !== b.vertexShader ? 'the vertex text differs' : old.f !== b.fragmentShader ? 'the fragment text differs' : old.at !== rec.at || old.n !== rec.n || old.g !== rec.g || JSON.stringify(old.reg) !== JSON.stringify(rec.reg) ? 'what it registers differs' : JSON.stringify(old.set) !== JSON.stringify(rec.set) ? 'what it leaves on its nodes differs' : '';
     if (why) {
       TEXT_STATS.wrong++; if (TEXT_STATS.why.length < 40) TEXT_STATS.why.push(`${b.material?.name || b.material?.type || '?'} on ${b.object?.name || b.object?.type || '?'}: ${why}`);
       if (!TEXTS.verify) poison('a kept text was not what three writes now (' + why + ')');
@@ -404,8 +516,8 @@ function load(G) {
       const got = JSON.parse(await unsqueeze(e.data));
       for (const [fp, r] of got.recs || []) {
         if (G.recs.has(fp)) continue;
-        const rec = mem.get(fp) || { at: r.at, p2: r.p2 || '', n: r.n, reg: r.reg, v: got.texts[r.v], f: got.texts[r.f], k: r.k | 0 };
-        if (typeof rec.v !== 'string' || typeof rec.f !== 'string' || !Array.isArray(rec.reg)) continue;
+        const rec = mem.get(fp) || { at: r.at, p2: r.p2 || '', n: r.n, reg: r.reg, set: r.set, g: r.g, v: got.texts[r.v], f: got.texts[r.f], k: r.k | 0 };
+        if (typeof rec.v !== 'string' || typeof rec.f !== 'string' || !Array.isArray(rec.reg) || !Array.isArray(rec.set)) continue;
         if (!mem.has(fp)) mem.set(fp, rec);
         G.recs.set(fp, { rec, miss: (r.miss | 0) + 1 });   // (not met again until a build finds it: use())
       }
@@ -422,7 +534,7 @@ function save(G) {
     if (all.length > TEXTS.MOST) all = all.sort((a, b) => a[1].miss - b[1].miss).slice(0, TEXTS.MOST);
     for (const [fp] of G.recs) if (!all.some(e => e[0] === fp)) G.recs.delete(fp);
     const texts = [], at = new Map(), ix = s => { let i = at.get(s); if (i === undefined) { at.set(s, i = texts.length); texts.push(s); } return i; };
-    const recs = all.map(([fp, e]) => [fp, { at: e.rec.at, p2: e.rec.p2, n: e.rec.n, reg: e.rec.reg, v: ix(e.rec.v), f: ix(e.rec.f), k: e.rec.k, miss: e.miss }]);
+    const recs = all.map(([fp, e]) => [fp, { at: e.rec.at, p2: e.rec.p2, n: e.rec.n, reg: e.rec.reg, set: e.rec.set, g: e.rec.g, v: ix(e.rec.v), f: ix(e.rec.f), k: e.rec.k, miss: e.miss }]);
     const data = await squeeze(JSON.stringify({ texts, recs }));
     const db = await open(); if (!db) return;
     await tx(db, 'readwrite', s => recs.length ? s.put({ v: V, base, t: Date.now(), n: recs.length, data }, G.id) : s.delete(G.id));
@@ -447,6 +559,6 @@ export const textsRead = id => load(row(String(id)));
 /** Tests: every kept text forgotten, here and on the phone (and the store on again). */
 export async function forgetTexts() { mem.clear(); games.clear(); front = null; TEXT_STATS.off = ''; offRead = null; const db = await open(); if (db) await tx(db, 'readwrite', s => s.clear()); }
 /** What is kept now (tests, the frame lab). */
-export function textStats() { return { ...TEXT_STATS, why: [...TEXT_STATS.why], ms: Math.round(TEXT_STATS.ms), printMs: Math.round(TEXT_STATS.printMs), held: mem.size, front: front ? { id: front.id, kept: front.recs.size, loaded: front.loaded } : null }; }
+export function textStats() { return { ...TEXT_STATS, why: [...TEXT_STATS.why], unfits: [...TEXT_STATS.unfits], ms: Math.round(TEXT_STATS.ms), printMs: Math.round(TEXT_STATS.printMs), held: mem.size, front: front ? { id: front.id, kept: front.recs.size, loaded: front.loaded } : null }; }
 /** Tests: the fingerprint parts, for the kit test. */
-export const _t = { print, strHash };
+export const _t = { print, printMore, strHash };

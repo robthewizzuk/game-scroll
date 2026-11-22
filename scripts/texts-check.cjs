@@ -67,6 +67,7 @@ const path = require('path'), fs = require('fs'), os = require('os');
       for (const r of [a, b, c]) for (const e of r.errs) if (/Kept shader text|validation|WGSL|TSL:/i.test(e)) why.push('said: ' + e.slice(0, 200));
       console.log(`${id}: launch 1 wrote ${a.builds} shaders and kept ${a.kept} (${a.unfit} fit no replay); launch 2 wrote ${b.audits} kept ones again: ${b.wrong} differ, ${b.misses} not found; launch 3 used ${c.hits} kept texts for ${c.builds} builds (${c.early} skipped the checking too), wrote ${c.misses}`);
       console.log(`   Play to round ${[a, b, c].map(r => (r.round / 1000).toFixed(0) + ' s').join(', ')} (software drawing: not a phone's seconds) · three's builds held the main thread ${a.ms}, ${b.ms}, ${c.ms} ms, of that fingerprints ${a.printMs}, ${b.printMs}, ${c.printMs} ms`);
+      if (a.unfits.length) console.log('   Fit no replay because: ' + a.unfits.slice(0, 8).join(' · ').slice(0, 400));
       for (const e of [...new Set([...a.errs, ...b.errs, ...c.errs])].slice(0, 5)) console.log('   ! ' + e.slice(0, 220));
       all.push({ id, a, b, c });
       if (why.length) { bad++; console.log(`FAIL ${id}: ${[...new Set(why)].join(' · ')}`); }

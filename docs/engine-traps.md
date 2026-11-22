@@ -94,6 +94,14 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   taken after setup has to read through to nodes that are not in `builder.nodes` yet, and a build where a node
   that takes a slot appears only while the text is written cannot be replayed (about 1 in 8: they are counted as
   `unfit` and built as before).
+- Writing a shader's text leaves marks on the nodes themselves, read later. `TextureNode.generate` sets
+  `_samplerComparison` on a shadow picture's node, and the kind of sampler in the bind group (comparing or not) is
+  decided from that mark when the group is first drawn; `BufferAttributeNode.generate` sets its `name` and
+  `bufferType`. A replay that skipped the first gave every shader that reads a shadow a sampler of the other kind
+  than its pipeline's, and the chip refused the draw ("Bind group layout of pipeline layout does not match"). The
+  texts and the registrations were all right, so comparing those found nothing. The store now notes every node's own
+  fields at the stop, and keeps and puts back whatever plain value differs at the build's end (`left`); a build
+  that leaves anything else on a node (another node, a list) is not kept.
 - `for (const k in node)` walks the few hundred TSL chaining methods three puts on `Node.prototype` (they are
   enumerable). Reading a node's own fields is `Object.keys(node)`: the other took 20 minutes for one game's builds.
 - three's own key for a built shader (`getMaterialCacheKey`, `getDynamicCacheKey`) holds ids handed out in this
