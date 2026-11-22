@@ -118,6 +118,14 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   its lights node (`gsScene`), and the order of a node's fields when two things add one each (`gsScene` before
   or after three's `_listeners`): left-out fields are left out of the list of names too. `TEXTS.trace` is called
   through a fingerprint with the running word; two launches' traces side by side name the first field that differs.
+- A block of values that many shaders share (the 'render' group: lights, shadows, the camera) is ONE bind group,
+  made by whichever shader was built first in this run. `builder.getBindings()` hands every later builder that
+  object, with the first shader's names for the members (`nodeUniform85` where this shader's text says
+  `nodeUniform83`): comparing a build's slots by it turned a good kept text away once in a few launches. The
+  names and the order a shader's own text is written with are in `builder.uniformGroups[name].uniforms`.
+  The order itself is by name, then kind, then node id (`sameText` in `gpu.js`), and most of three's light and
+  shadow values have no name: which of two lights was met first decides their order in the text, so the order
+  of those ids (never the ids) is in the fingerprint (`blockOrder`).
 - A build that throws makes three draw that object with a plain `NodeMaterial` and say "THREE.TSL: Error" once:
   nothing else shows. A kept text turned away after its registrations were made (the slots guard) must not throw:
   the builder is made new in place and three builds it (`finish`, `TEXT_STATS.again`; launch 4 of the check).

@@ -239,6 +239,17 @@ function drawn(b) {
   mix(64); if (cc) { mix(cc.planes?.length | 0); mix(cc.unionPlanes?.length | 0); mix(cc.intersectionPlanes?.length | 0); mix(cc.clipIntersection ? 1 : 0); mix(cc.shadowPass ? 1 : 0); }
   mix(b.scene?.overrideMaterial ? 1 : 0);
 }
+// The values with no name in a block that many shaders share (a light's colour, a shadow's bias: the 'render' group):
+// three lays the block out by its nodes' ids between those (gpu.js sameText puts the names first), and a text is
+// written with that layout. An id is a count of the nodes made so far in this run, so which of two lights was met
+// first decides it: the ORDER of their ids is in the fingerprint (never the ids), and each order has its own text.
+let block = null;
+const inBlock = n => n.isTextureNode !== true && !n.name && n.groupNode != null && n.groupNode.shared === true;
+function blockOrder() {
+  const B = block; block = null;
+  mix(77); mix(B.length);
+  if (B.length > 1) { const by = B.map((n, i) => i).sort((a, b) => B[a].id - B[b].id); for (let i = 0; i < by.length; i++) mix(by[i]); }
+}
 /**
  * The fingerprint of a build as it stands (its parts made so far), and the nodes three would update each frame
  * if the build ended here: [fingerprint, updates, before, after].
@@ -256,10 +267,11 @@ function print(b, note = false) {
   mix(72); const fl = b.flowNodes; if (fl) { val(fl.vertex, 0, false); val(fl.fragment, 0, false); }
   mix(73); mix(list.size);
   const upd = [], before = [], after = [];
-  for (const n of b.nodes) { node(n); if (tr) tr('node', n); if (n.updateType !== 'none') upd.push(n); }
+  block = [];
+  for (const n of b.nodes) { node(n); if (tr) tr('node', n); if (n.updateType !== 'none') upd.push(n); if (n.isUniformNode === true && inBlock(n)) block.push(n); }
   noted = null;
-  for (let k = 0; k < pending.length; k++) { node(pending[k]); if (tr) tr('node', pending[k]); }
-  mix(74); mix(pending.length);
+  for (let k = 0; k < pending.length; k++) { const n = pending[k]; node(n); if (tr) tr('node', n); if (n.isUniformNode === true && inBlock(n)) block.push(n); }
+  mix(74); mix(pending.length); blockOrder(); if (tr) tr('order in shared blocks');
   for (const n of b.sequentialNodes) { if (n.updateBeforeType !== 'none') before.push(n); if (n.updateAfterType !== 'none') after.push(n); }
   mix(b.objectSpecific ? 1 : 0); mix(b.hardwareClipping ? 1 : 0);
   const fp = (H[0] >>> 0).toString(36) + '.' + (H[1] >>> 0).toString(36) + '.' + list.size.toString(36);
@@ -280,11 +292,12 @@ function printMore(b, T) {
   list = new Map(); extra = new Map(); pending = []; utils = b.renderer?.backend?.utils || null;
   mixS(T.fp1); mix(75);
   const upd = [], before = [], after = [];
-  let i = 0; for (const n of b.nodes) { list.set(n, i++); if (n.updateType !== 'none') upd.push(n); }
+  block = [];
+  let i = 0; for (const n of b.nodes) { list.set(n, i++); if (n.updateType !== 'none') upd.push(n); if (n.isUniformNode === true && inBlock(n)) block.push(n); }
   let late = false;   // (a node made since the first stop that takes a slot, or a slot one has taken already: a replay from the first stop is out)
   i = 0; for (const n of b.nodes) if (i++ >= T.n1) { node(n); if (n.isInputNode === true && n.isConstNode !== true || n.isBufferAttributeNode === true) late = true; }
-  for (let k = 0; k < pending.length; k++) node(pending[k]);
-  mix(76); mix(pending.length);
+  for (let k = 0; k < pending.length; k++) { const n = pending[k]; node(n); if (n.isUniformNode === true && inBlock(n)) block.push(n); }
+  mix(76); mix(pending.length); blockOrder();
   for (const g of T.regs) { const at = g[1] ? list.get(g[1]) ?? -1 : -2; if (at >= T.n1 || at === -1) late = true; mixS(g[0]); mix(at); mixS(String(g[2])); mixS(String(g[3])); mixS(String(g[4])); mixS(String(g[5])); }
   for (const n of b.sequentialNodes) { if (n.updateBeforeType !== 'none') before.push(n); if (n.updateAfterType !== 'none') after.push(n); }
   mix(b.objectSpecific ? 1 : 0); mix(b.hardwareClipping ? 1 : 0);
@@ -306,12 +319,14 @@ function start(b) {
 const flagsOf = b => (b.objectSpecific ? 1 : 0) | (b.hardwareClipping ? 2 : 0) | (b.transforms && b.transforms.length ? 4 : 0);
 // the slots a built shader ended with: each group, each thing bound in it (its kind, which stages see it, how it is
 // read), and a block's members in order. A replay must end with the same, or the kept text would read other slots.
+// (A block many shaders share is ONE object, whoever built it first in this run, with that shader's names for its
+// members: the names and the order this shader's text is written with are in the builder's own group.)
 function slots(b) {
   let s = '';
   for (const g of b.getBindings()) {
     s += '|' + g.name + ':';
     for (const x of g.bindings) {
-      if (x.isNodeUniformsGroup) { s += 'G' + x.visibility + '('; for (const u of x.uniforms) s += u.name + ' ' + (u.nodeUniform?.type || '') + ','; s += ')'; }
+      if (x.isNodeUniformsGroup) { s += 'G' + x.visibility + '('; for (const u of (b.uniformGroups?.[g.name] || x).uniforms) s += u.name + ' ' + (u.nodeUniform?.type || '') + ','; s += ')'; }
       else s += (x.isSampler ? 'S' : x.isSampledCubeTexture ? 'C' : x.isSampledTexture3D ? 'D' : x.isSampledTexture ? 'T' : x.isStorageBuffer ? 'B' : x.isUniformBuffer ? 'U' : '?') + x.visibility + ':' + (x.access || '') + (x.store ? 's' : '') + ',';
     }
   }

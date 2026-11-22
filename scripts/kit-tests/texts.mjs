@@ -41,7 +41,8 @@ class Builder {
   getAttribute(name, type) { for (const a of this.attributes) if (a.name === name) return a; const a = { name, type }; this.attributes.push(a); return a; }
   getBufferAttributeFromNode(n, type, name = null) { for (const a of this.bufferAttributes) if (a.node === n) return a; const i = this.uniforms.index++, a = { name: name || 'nodeAttribute' + i, type, node: n }; this.bufferAttributes.push(a); return a; }
   sortBindingGroups() { this.sorted = true; }
-  getBindings() { return [{ name: 'object', bindings: [{ isNodeUniformsGroup: true, visibility: 7, uniforms: this.uniforms.made.filter(u => u.type !== 'texture').map(u => ({ name: u.name, nodeUniform: u })) }, ...this.uniforms.made.filter(u => u.type === 'texture').map(u => ({ isSampledTexture: true, visibility: this.parts.vis || (u.stage === 'vertex' ? 1 : 2) }))] }]; }
+  get uniformGroups() { return { object: { uniforms: this.uniforms.made.filter(u => u.type !== 'texture').map(u => ({ name: u.name, nodeUniform: u })) } }; }
+  getBindings() { return [{ name: 'object', bindings: [{ isNodeUniformsGroup: true, visibility: 7, uniforms: this.uniforms.made.filter(u => u.type !== 'texture').map(u => ({ name: u.name + (this.parts.firstBy || ''), nodeUniform: u })) }, ...this.uniforms.made.filter(u => u.type === 'texture').map(u => ({ isSampledTexture: true, visibility: this.parts.vis || (u.stage === 'vertex' ? 1 : 2) }))] }]; }
   buildUpdateNodes() { for (const n of this.nodes) if (n.updateType !== 'none') this.updateNodes.push(n); for (const n of this.sequentialNodes) { if (n.updateBeforeType !== 'none') this.updateBeforeNodes.push(n); if (n.updateAfterType !== 'none') this.updateAfterNodes.push(n); } }
   _stages() {
     for (const n of this.parts.nodes) this.nodes.add(n);
@@ -135,6 +136,22 @@ const early = o => { const g = graph(o); return { ...g, salt: o?.salt, generate:
   const lab = id => fpOf(g => { g.nodes.unshift(N('InspectorNode', { isInspectorNode: true, name: `Shadow [ ID: ${id} ] / Depth` })); });
   assert.equal(lab(40), lab(118), 'a debug label: the same fingerprint');
   assert.notEqual(fpOf(g => { g.map.name = 'a'; }), fpOf(g => { g.map.name = 'b'; }), 'any other node\'s name is in it');
+}
+// values with no name in a block many shaders share are laid out by their ids: the order of the ids is in the
+// fingerprint (two lights met the other way round: another text), the ids themselves are not
+{
+  const fpOf = (ia, ib, o = {}) => { const g = graph({ k: 42 }), shared = { shared: true }; g.nodes.unshift(N('UniformNode', { isUniformNode: true, isInputNode: true, nodeType: 'color', value: 1, groupNode: shared, id: ia, ...o }), N('UniformNode', { isUniformNode: true, isInputNode: true, nodeType: 'color', value: 2, groupNode: shared, id: ib })); const b = new Builder(g); b._stages(); return _t.print(b)[0]; };
+  assert.equal(fpOf(10, 20), fpOf(300, 4000), 'made in the same order in another run: the same fingerprint');
+  assert.notEqual(fpOf(10, 20), fpOf(20, 10), 'made the other way round: another');
+  assert.equal(fpOf(10, 20, { groupNode: { shared: false } }), fpOf(20, 10, { groupNode: { shared: false } }), 'a value of the shader\'s own block: its id is nothing');
+  assert.equal(fpOf(10, 20, { name: 'sunColour' }), fpOf(20, 10, { name: 'sunColour' }), 'nor a named one\'s: names come first');
+}
+// a block many shaders share is one object, with the names its first builder gave the members: whose it is this run
+// is nothing to a kept text, which is compared by this shader's own names
+{
+  const mk = firstBy => { const g = graph({ k: 43 }); return { ...g, firstBy, generate: b => { b.getUniformFromNode(g.colour, 'color', 'fragment'); } }; };
+  new Builder(mk('')).build(); const w = writes; new Builder(mk('_ofAnother')).build();
+  assert.equal(writes, w, 'used'); assert.equal(TEXT_STATS.off, '');
 }
 // a kept text that does not fit after all (its slots come out another way): the store goes off, and that build is
 // three's own, on the same builder, as if nothing had been tried
