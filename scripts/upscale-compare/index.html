@@ -25,7 +25,8 @@ const v = new gs.hd.HDView({ bg: '#9ab4d0', fog: .002, amb: .3 }), c = document.
 const sun = gs.hd.sun('#fff2d8', 3, 18, [-.45, 1, .35]); v.scene.add(sun, sun.target); v.sun = sun; sun.follow(0, 0, 0);
 const ground = new T.Mesh(new T.PlaneGeometry(60, 60).rotateX(-Math.PI / 2), gs.hd.pbr('#6a7a58', { rough: .9 })); v.scene.add(ground);
 const cols = ['#c44', '#4a8', '#48c', '#cc4', '#a6c'];
-for (let i = 0; i < 5; i++) { const m = new T.Mesh(gs.hd.rbox(1, 1.6, 1), gs.hd.pbr(cols[i], { rough: .3 + i * .1, metal: i % 2 })); m.position.set(-3 + i * 1.5, .8, -i * .7); m.rotation.y = i * .4; v.scene.add(m); }
+const boxes = [];
+for (let i = 0; i < 5; i++) { const m = new T.Mesh(gs.hd.rbox(1, 1.6, 1), gs.hd.pbr(cols[i], { rough: .3 + i * .1, metal: i % 2 })); m.position.set(-3 + i * 1.5, .8, -i * .7); m.rotation.y = i * .4; v.scene.add(m); boxes.push(m); }
 // thin things: a fence of poles and wires, the hard case for any upscaler (scored on their own too: thin)
 const fence = new T.Group(); v.scene.add(fence);
 for (let i = 0; i < 24; i++) { const p = new T.Mesh(new T.BoxGeometry(.04, 1.2, .04), gs.hd.pbr('#eee')); p.position.set(-4 + i * .35, .6, 2); fence.add(p); }
@@ -80,6 +81,18 @@ const place = (f, what = 'box') => {
   if (what === 'smoke') smoke.position.x = -2.2 + f * .03;
   if (what === 'rain') fall(f);
 };
+// What changes at a frame with nothing saying so (no v.cut()): swap, another scene from the same camera (the ground
+// another colour, the boxes somewhere else and other colours: nothing moved, so no motion says the history is of
+// something else); jump, the camera on the other side of the scene; flash, the sun two and a half times as bright
+// for two frames (lightning, an explosion: the same scene, lit differently)
+const GROUND = ['#6a7a58', '#7a4a3a'], BOXC = cols.map(c => new T.Color(c)), BOXC2 = ['#2aa', '#c84', '#a3a', '#3a5', '#888'].map(c => new T.Color(c));
+const event = (ev, f) => {
+  const on = !!ev && f >= ev.at;
+  const sw = on && !!ev.swap; ground.material.color.set(GROUND[sw ? 1 : 0]);
+  boxes.forEach((m, i) => { m.position.set(sw ? 3.4 - i * 1.3 : -3 + i * 1.5, .8, sw ? -2.6 + i * .9 : -i * .7); m.rotation.y = sw ? 1 - i * .3 : i * .4; m.material.color.copy(sw ? BOXC2[i] : BOXC[i]); });
+  if (on && ev.jump) { v.cam.position.set(-6.5, 3, -6.5); v.cam.lookAt(0, 1, 0); v.cam.updateMatrixWorld(); }
+  sun.intensity = on && ev.flash && f < ev.at + 2 ? 7.5 : 3;
+};
 // a lamp low over the ground that moves (lamp-moves): the light on the ground changes with nothing there moving,
 // as under a torch or headlights (no motion to follow: SGSR 2 must see the change itself). Dark in the other runs.
 const lamp = new T.PointLight('#ffd9a0', 0, 6, 2); lamp.position.set(-3, .5, 3); v.scene.add(lamp);
@@ -112,16 +125,17 @@ const differ = (a, b, m = new Uint8Array(a.length / 4)) => { for (let i = 0, j =
 // and where it was 12 frames before (moving: a box that leaves a trail, ghosting, scores worse there)
 const out = { scale: K, scenes: {} }, shots = {}, LAST = 8, tick = () => new Promise(r => requestAnimationFrame(r));
 const MODES = Q.get('modes')?.split(','), AA = ['native', 'aa', 'aa-hand', 'aa-plain'].filter(m => !MODES || MODES.includes(m));
-const run = async (name, frames, moveCam, moveBox, modes = MODES?.filter(m => !/^(native|aa)/.test(m)) || ['plain', 'sgsr1', 'sgsr2', 'sgsr2-hand', 'sgsr2-plain'], moveLamp = false) => {
-  if (ONLY && !ONLY.some(s => s[0] === '=' ? name === s.slice(1) : name.startsWith(s))) return;
+const run = async (name, frames, moveCam, moveBox, modes = MODES?.filter(m => !/^(native|aa)/.test(m)) || ['plain', 'sgsr1', 'sgsr2', 'sgsr2-hand', 'sgsr2-plain'], moveLamp = false, step = null) => {
+  if (ONLY && !ONLY.some(s => s[0] === '=' ? name === s.slice(1) : name.startsWith(s)) || !modes.length) return;
   const what = typeof moveBox === 'string' ? moveBox : 'box'; pane.visible = what === 'pane'; smoke.visible = what === 'smoke'; rain.visible = what === 'rain';
-  const at = f => { pose(moveCam ? f : 0); place(moveBox ? f : 0, what); shine(moveLamp ? f : 0, moveLamp); };
+  const at = f => { pose(moveCam ? f : 0); place(moveBox ? f : 0, what); shine(moveLamp ? f : 0, moveLamp); event(step, f); };
   set('full'); at(frames - LAST); draw(); await tick(); await tick();   // (a resized WebGPU canvas shows the old picture until the next frame)
   for (let i = 0; i < 120 && v.shadersLeft > 0; i++) { draw(); await tick(); }   // (and its shaders built: see below)
   const refs = [], thin = [], moving = [], B = moveBox || moveLamp ? 12 : 0, drawn = async () => { draw(); if (GPU) { await tick(); draw(); } return draw(); };
   for (let f = frames - LAST - B; f <= frames; f++) {
     at(f); const d = await drawn(); refs.push(d);
     if (Q.has('shots') && f === frames) shots[name + '.full'] = c.toDataURL();   // (saved here: after the modes have run a WebGPU canvas reads back blank)
+    if (Q.has('shots') && step && f === step.at) shots[name + '.full.first'] = c.toDataURL();
     if (f >= frames - LAST) { fence.visible = false; thin.push(differ(d, await drawn())); fence.visible = true; }
     if (B && f >= frames - LAST) moving.push(differ(d, refs[refs.length - 1 - B]));
     // (and where the mover's score is taken, as a picture)
@@ -136,21 +150,27 @@ const run = async (name, frames, moveCam, moveBox, modes = MODES?.filter(m => !/
   for (const mode of modes) {
     // (first the mode's shaders: until they are built new things wait hidden (v.holdNew), for more frames on a
     // slower machine, and a run would score a history that had fewer frames of them)
-    set(mode); pose(0); place(0, what); shine(0, moveLamp); let waited = 0; do { draw(); await tick(); } while (v.shadersLeft > 0 && ++waited < 120);
-    v.cut(); let prev = null, flick = 0, e = 0, ms = 0, te = 0, tf = 0, me = 0;   // (a cut: every mode starts from a clean history, whatever ran before it)
+    set(mode); pose(0); place(0, what); shine(0, moveLamp); event(null, 0); let waited = 0; do { draw(); await tick(); } while (v.shadersLeft > 0 && ++waited < 120);
+    v.cut(); let prev = null, flick = 0, e = 0, ms = 0, te = 0, tf = 0, me = 0; const cuts = [];   // (a cut: every mode starts from a clean history, whatever ran before it)
     pose(0); place(0, what); shine(0, moveLamp); for (let i = +(Q.get('warm') || 0); i > 0; i--) { draw(); await tick(); }
     for (let f = 0; f <= frames; f++) {
       at(f);
+      // (a resolution step: from this frame the 3D is drawn smaller, the final picture as it was)
+      if (step?.k && f === step.at && HD.upscale && HD.scale < 1) HD.scale *= step.k;
       const t0 = performance.now(); let d = draw(); ms += performance.now() - t0;
+      // (the cut check's own number for this frame, WebGPU: how far its brightness spread is from last frame's)
+      { const cd = HD.info.upscaled === 'sgsr2' ? await v._cutSeen() : null; if (cd && f > 0) cuts.push(+cd.share.toFixed(3) + (cd.cut ? '!' : '')); }   // (GSSR's cut check, frame by frame: '!' where it called a cut)
       if (f > frames - LAST) {
         const k = f - frames + LAST; flick += err(d, prev) / LAST; e += err(d, refs[k]) / LAST;
         te += errM(d, refs[k], thin[k]) / LAST; tf += errM(d, prev, thin[k]) / LAST; if (B) me += errM(d, refs[k], moving[k]) / LAST;
       }
       prev = d;
       if (f === frames) {
-        res[mode] = { error: +e.toFixed(2), flicker: +flick.toFixed(2), thin: +te.toFixed(2), thinFlicker: +tf.toFixed(2), ...(B ? { moving: +me.toFixed(2) } : {}), waited, ms: +(ms / (frames + 1)).toFixed(1), used: HD.info.upscaled, backend: HD.info.backend, net: HD.info.gssrNet };
+        res[mode] = { error: +e.toFixed(2), flicker: +flick.toFixed(2), thin: +te.toFixed(2), thinFlicker: +tf.toFixed(2), ...(B ? { moving: +me.toFixed(2) } : {}), waited, ms: +(ms / (frames + 1)).toFixed(1), used: HD.info.upscaled, backend: HD.info.backend, net: HD.info.gssrNet, ...(cuts.length ? { cuts, at: step ? step.at : null } : {}) };
         if (Q.has('shots')) shots[name + '.' + mode] = c.toDataURL();
       }
+      // (the first frame after a step or a cut: the one that shows what the history did with it)
+      if (step && f === step.at && Q.has('shots')) shots[name + '.' + mode + '.first'] = c.toDataURL();
       await tick();
     }
   }
@@ -165,6 +185,18 @@ try {
   await run('pane-moves', 40, false, 'pane', (MODES || ['plain', 'sgsr2', 'sgsr2-hand']).filter(m => !/^(native|aa)/.test(m)));
   await run('smoke-drifts', 40, false, 'smoke', (MODES || ['plain', 'sgsr2', 'sgsr2-hand', 'sgsr2-plain']).filter(m => !/^(native|aa)/.test(m)));
   await run('rain-falls', 40, false, 'rain', (MODES || ['plain', 'sgsr2', 'sgsr2-hand', 'sgsr2-plain']).filter(m => !/^(native|aa)/.test(m)));
+  // a resolution step (the quality steps, the picture's own detail: hd3d.js): the 3D a tenth smaller each way from the
+  // first of the frames scored, with the camera still and moving. GSSR's history is the final picture's size and carries on
+  // (GSSR as games have it, the hand-written blend too where the run asks for it, and for the cuts GSSR with its cut check off)
+  { const SM = MODES ? MODES.filter(m => /^sgsr2(-hand)?$/.test(m)) : ['sgsr2'], CM = SM.length ? [...SM, 'sgsr2-x010001110'] : [];
+    await run('size-step-still', 24, false, false, SM, false, { at: 24 - LAST + 1, k: .9 });
+    await run('size-step-camera', 40, true, false, SM, false, { at: 40 - LAST + 1, k: .9 });
+    // a cut nobody called (event() above), from the first of the frames scored: GSSR has to see it for itself
+    // (sgsr2-x010001110: with its cut check off, FSR_X's ninth digit)
+    await run('cut-swap', 24, false, false, CM, false, { at: 24 - LAST + 1, swap: true });
+    await run('cut-jump', 24, false, false, CM, false, { at: 24 - LAST + 1, jump: true });
+    await run('flash', 24, false, false, CM, false, { at: 24 - LAST + 1, flash: true }); }
+  event(null, 0);
   await run('anti-aliasing', 24, true, false, AA);
   await run('anti-aliasing-still', 24, false, false, AA);
   await run('anti-aliasing-box', 40, false, true, AA);

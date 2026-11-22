@@ -132,6 +132,30 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   down further (the Fold 8, 2026-11-22: 41 pictures a second where the old order gave 56). When a design changes
   how long work is meant to take, change every limit that was set by the old length.
 
+## GSSR's history
+
+- **What starts the history again is one key in `SgsrFrame.begin`** (`sgsr2.js`): the final picture's size, another
+  view, a long pause, `v.cut()`. The 3D's own size was in that key until 2026-11-22, so every quality step and every
+  change of the picture's own detail (`detail-size.js`, in tenths) threw the gathered picture away: a still picture went
+  from .67 to 1.14 of 255 from the true one for the frames after. Anything new that resizes the 3D must stay out of it.
+- **A resized picture that is read before it is drawn is zero.** After a size step GSSR's small pictures (motion,
+  brightness history) are new: the ones drawn this frame are fine, the brightness history reads zero for one frame
+  and the flicker hold's "was it ever lit" guard covers it. A new pass that reads last frame's small picture needs
+  the same guard.
+- **One answer for the whole frame is read in the vertex stage.** The cut check's one pixel is read where a pass's
+  three corners are worked out and handed on flat (`TSL.varying`, `flat varying` on WebGL), not once a pixel. On
+  WebGL a `#define reset max(resetU, vCut)` after the uniform's own line keeps the shader's text as it was.
+- **A check that can fire every frame needs a budget.** A picture that changes everywhere each frame (a strobe)
+  would restart the history each frame and never gather anything. The cut check keeps what it has spent beside its
+  answer, in the same pixel, so no read back to the code is needed (`CUT_SPEND`).
+- **Set a per-frame line at 30 frames a second, not 60.** A game at 30 changes twice as much from one frame to the next:
+  the cut check's line was first set from flights at 60 steps a second (an explosion read .33, the coast .17 at most),
+  and at 30 the same flights read .40 to .43 and the line at .4 called cuts on them. `scripts/detail-test/cuts.html`
+  flies at 30 for that reason.
+- **A brightness spread is no cut detector for a game.** Frame generation's first test (the two frames' brightness
+  histograms far apart) fired on a flight through the forest's firs and on any fade: one flat area moving a bin moves
+  the whole spread. Compare the history with the new frame where the motion says it came from instead.
+
 ## WebGL
 
 - A second picture that shares the scene's depth (GSSR's see-through mask, `sgsr2.js` `SeePass`): give the new
@@ -207,6 +231,12 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   trust counts (how many made, how many read) and the main thread's own time in the engine's files.
 
 ## Tests and checks
+
+- **`upscale-compare --shots` saved a blank reference on WebGPU** (sky and vignette only) until 2026-11-22: the
+  reference was drawn again after the last mode, into a canvas that had just changed size. It is now saved inside the
+  reference loop, from the same frame that is scored. A picture saved after a change of size wants a frame in between.
+- **The sgsr jobs run named scenes.** A new run in `scripts/upscale-compare/index.html` is not in the PR check until
+  its name is in the job's matrix (`game-pr-check.yml`, and the same list in `scripts/check-changed.mjs`).
 
 - **A game PR does not run the engine's slower checks, but those checks play games.** `gpu-recovery` plays Gravity
   Grip and Bumper Bowl, `shader-replay` Paint Run and Bunker Breakout. A change to one of those games can turn the

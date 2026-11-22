@@ -176,7 +176,23 @@ function hot(now = performance.now()) { if (power.heat >= 1 || heat.ahead || mem
 // The frame budget follows the game's frame rate (8.3 ms at 120 fps, 16.7 at 60, 33 at 30). At 120
 // fps a struggling game first gives up a little resolution, then drops to 60 fps at full resolution
 // (keeping the picture); at the lowest tier and resolution it can drop to 30.
-const LEVELS = [1, .85, .7, .55];
+// The steps are fine ones (about 8% of each side: until 2026-11-22 they were 1, .85, .7, .55, twice as far apart), so a
+// game that is a little over its frame gives up a little: GSSR's history is the final picture's size and carries on
+// through a step (sgsr2.js SgsrFrame), so a step is a few pixels fewer to gather from and no longer a picture started
+// again. A slow game takes one step, or two at once where the chip's own time says one would not be enough (lvlDown);
+// a climb is one at a time. L_HOT: where a hot phone's round is held and a new tier starts (the old first step);
+// L_TIGHT: where a round goes when the phone is critically short of memory (the old second).
+const LEVELS = [1, .92, .85, .77, .7, .62, .55], L_HOT = 2, L_TIGHT = 4;
+/**
+ * How many resolution steps a slow game takes from step lvl (pure: tests): one, or two where the chip's time a frame
+ * (g, ms; null where it doesn't say) is so far over the budget that one step's pixels would not bring it under.
+ * Where the chip doesn't say, two: the frames are late and nothing says by how much.
+ */
+export function lvlDown(lvl, g, budget) {
+  const last = LEVELS.length - 1; if (lvl >= last) return 0;
+  if (lvl + 1 >= last) return 1;
+  return g == null || g * (LEVELS[lvl + 1] / LEVELS[lvl]) ** 2 > budget ? 2 : 1;
+}
 // Most pixels in the final picture once a game has stepped down (about a phone screen's worth; see draw()). On a
 // computer, from the first frame: a Retina window is three to six times a phone screen's pixels, and the effects
 // after the upscaler (bloom, motion blur, the finish) cost by the final picture's size, whatever the 3D's own is.
@@ -214,7 +230,8 @@ export function frameSizes(cw, ch, px, lvl = 0, out = 0, capped = false) {
  */
 export function pickSize(cw, ch, px, lvl, out, g, parts) {
   const now = frameSizes(cw, ch, px, lvl, out, lvl + out > 0 || desktop);
-  const o = out < UPS.length - 1 ? frameSizes(cw, ch, px, lvl, out + 1, true) : null, l = lvl < LEVELS.length - 1 ? frameSizes(cw, ch, px, lvl + 1, out, true) : null;
+  // (the 3D's own: two of its fine steps, the most a slow game takes at once: near its floor one alone may be too little to count)
+  const o = out < UPS.length - 1 ? frameSizes(cw, ch, px, lvl, out + 1, true) : null, l = lvl < LEVELS.length - 1 ? frameSizes(cw, ch, px, Math.min(LEVELS.length - 1, lvl + 2), out, true) : null;
   const canOut = !!o && o.fw * o.fh < now.fw * now.fh * .9, canLvl = !!l && l.pw * l.ph < now.pw * now.ph * .9;
   if (!canOut || !canLvl) return canOut ? 'out' : canLvl ? 'lvl' : null;
   if (g != null && parts) return (parts.upscale || 0) + (parts.show || 0) >= Math.max(1, g * OUT_SHARE) ? 'out' : 'lvl';
@@ -300,7 +317,7 @@ function startGame(def) {
 // what is drawn and into which picture, the compute list sent), and partOf() files it.
 // HD.info.gpuSteps: the same for the steps inside a part, where its pictures name them (rt.gsStep): GSSR's, as
 // { 'upscale:motion' (each pixel's motion and depth clip), 'upscale:flicker' (the flicker hold's brightness history),
-// 'upscale:blend' (the full-size pass) }. They add up to the part, and nothing steers by them: the tour's GSSR runs tell them.
+// 'upscale:cut' (the cut check's one pixel), 'upscale:blend' (the full-size pass) }. They add up to the part, and nothing steers by them: the tour's GSSR runs tell them.
 // A phone clocks its chip down until the work fills the time it is given (the Fold 8, 2026-11-22: the same frame
 // 6.6 ms drawn 120 times a second, 12.6 ms at 60, 20.8 ms at 30), so these times say how busy the chip is kept, not
 // how fast it could be: docs/engine-traps.md, "The chip's times on a phone".
@@ -432,26 +449,26 @@ function decide(v, now, fps, budget) {
     Q.fast = 0; Q.easy = 0; if (++Q.slow < 2) return; Q.slow = 0; Q.ceilT = now;
     if (now - Q.upT < 20000) Q.hold = Math.min(HOLD_MAX, Q.hold * 2);   // the last climb didn't hold
     // (held up by the CPU above 60: fewer pixels wouldn't help and a lower tier costs the picture, so it's the frame rate that gives first)
-    if (fps > 60 && (Q.lvl >= 1 || cpuBound) && stepDown(Q.game)) { Q.lvl = 0; Q.ceil = 0; Q.fpsT = now; if (now - Q.fpsUpT < 20000) Q.fpsHold = Math.min(8 * 60000, Q.fpsHold * 2); }
+    if (fps > 60 && (Q.lvl >= L_HOT || cpuBound) && stepDown(Q.game)) { Q.lvl = 0; Q.ceil = 0; Q.fpsT = now; if (now - Q.fpsUpT < 20000) Q.fpsHold = Math.min(8 * 60000, Q.fpsHold * 2); }
     // A 3D game is locked at 60 (speed.js): what gives is its picture, an effect drawn smaller, then the final picture or
     // the 3D's own, then the tier. 30 is the last step of all (below), and a game that took it keeps it.
     else if (!cpuBound && fxDown(g)) { /* an effect drawn smaller first */ }
-    else if (!cpuBound && sizeDown(g)) { /* the final picture, or the 3D's own, smaller */ }
+    else if (!cpuBound && sizeDown(g, budget)) { /* the final picture, or the 3D's own, smaller */ }
     // (from the tier being drawn: while hot that is one under the game's own, HD.tier, and a step to the one it already draws would change nothing)
     // (the tier itself waits for the round's end, applyTier; it is saved now, so that a game left mid-round starts on it next time:
     // Long Shadow on the Fold, 2026-11-15, wanted low for a whole minute of a mission at 35 fps, and would have started on medium again)
     // (and with that lower tier waiting and the frames still late, nothing else can give before the round ends: the rest of
     // the round at a steady 30 (speed.js holdRound), let go in applyTier, so 60 is tried again on the lower tier)
     else if (HD.tier > 0) {
-      if (Q.want == null) { Q.tierCeil = HD.tier - 1; Q.want = HD.tier - 1; settle(Q.game?.id, { tier: Q.want, lvl: 1, out: 0 }); }
+      if (Q.want == null) { Q.tierCeil = HD.tier - 1; Q.want = HD.tier - 1; settle(Q.game?.id, { tier: Q.want, lvl: L_HOT, out: 0 }); }
       else if (Q.want < Q.tier && !Q.held && holdRound(Q.game)) Q.held = true;
     }
-    else if (stepDown(Q.game)) { Q.lvl = 1; Q.fpsT = now; }
+    else if (stepDown(Q.game)) { Q.lvl = L_HOT; Q.fpsT = now; }
   } else if (v === 'fast') {
     Q.slow = 0; if (++Q.fast < (gpuRoom && Q.lvl > Q.ceil ? 3 : 8)) return; Q.fast = 0;
     // (while hot the 3D keeps its first step; the tier may still climb from there to what the heat allows, HD.tier:
     // a hot phone used to stay on the tier it had fallen to for as long as it stayed hot)
-    const top = Q.lvl === 0 || (Q.lvl === 1 && hot(now));
+    const top = Q.lvl === 0 || (Q.lvl <= L_HOT && hot(now));
     if (Q.lvl > Q.ceil && !top) { Q.lvl--; Q.upT = now; }
     else if (Q.out > Q.outCeil) { Q.out--; Q.upT = now; }
     else if (Q.lvl === 0 && Q.fxLast.length && now - Q.ceilT > Q.hold && !hot(now)) { fxUp(); Q.upT = now; }
@@ -464,9 +481,15 @@ function decide(v, now, fps, budget) {
   if ((Q.tier !== tier0 || Q.lvl !== lvl0 || Q.out !== out0 || Q.fxLast.length !== fx0) && !(Q.want != null && Q.want < Q.tier)) settle(Q.game?.id, { tier: Q.tier, lvl: Q.lvl, out: Q.out, fx: fxSaved() });
 }
 /** The slow verdict, GPU-bound, with no effect left to draw smaller: the final picture or the 3D's own a step down (pickSize). False if neither can. */
-function sizeDown(g) {
+function sizeDown(g, budget) {
   const k = Q.cw > 0 ? pickSize(Q.cw, Q.ch, TIERS[HD.tier].px, Q.lvl, Q.out, g, HD.info.gpuParts) : Q.lvl < LEVELS.length - 1 ? 'lvl' : null;
-  if (k === 'out') { Q.out++; Q.outCeil = Q.out; } else if (k === 'lvl') { Q.lvl++; Q.ceil = Q.lvl; }
+  if (k === 'out') { Q.out++; Q.outCeil = Q.out; }
+  else if (k === 'lvl') {
+    let n = Math.max(1, lvlDown(Q.lvl, g, budget));
+    // (one step that the 3D's floor leaves too small to count: two)
+    if (n === 1 && Q.cw > 0 && Q.lvl + 2 < LEVELS.length) { const px = TIERS[HD.tier].px, a = frameSizes(Q.cw, Q.ch, px, Q.lvl, Q.out, true), b = frameSizes(Q.cw, Q.ch, px, Q.lvl + 1, Q.out, true); if (!(b.pw * b.ph < a.pw * a.ph * .9)) n = 2; }
+    Q.lvl = Math.min(LEVELS.length - 1, Q.lvl + n); Q.ceil = Q.lvl;
+  }
   return !!k;
 }
 /**
@@ -495,7 +518,7 @@ export function stepsRun(list, o = {}) {
 // game-over screen, the next card) and the round carries on at its lowest resolution until then.
 function applyTier() {
   if (speed.playing()) {   // hot mid-round: the first resolution step (critically short of memory: the second)
-    const l = memory.level >= 3 ? 2 : 1;
+    const l = memory.level >= 3 ? L_TIGHT : L_HOT;
     if (Q.force == null && Q.lvl < l && hot()) { Q.lvl = l; Q.ceil = Math.max(Q.ceil, l); }
     return;
   }
@@ -505,7 +528,7 @@ function applyTier() {
   const drawn = Math.min(Q.tier, Q.capNow ?? CAP), lv = LEVELS[Q.lvl] ** 2;
   Q.capNow = Math.min(capFor(PC, hot(), power.onBattery && !handheld), heat.cap(t => TIERS[t].px / (TIERS[drawn].px * lv), drawn));
   if (Q.want == null) return;
-  const down = Q.want < Q.tier; Q.tier = Q.want; Q.want = null; Q.lvl = 1; Q.ceil = down ? 1 : 0; Q.out = Q.outCeil = 0; Q.sum = Q.cnt = Q.late = Q.slow = Q.fast = 0;
+  const down = Q.want < Q.tier; Q.tier = Q.want; Q.want = null; Q.lvl = L_HOT; Q.ceil = down ? L_HOT : 0; Q.out = Q.outCeil = 0; Q.sum = Q.cnt = Q.late = Q.slow = Q.fast = 0;
   if (!down) Q.room = !!Q.wantRoom;   // (room: climbed while the chip's times showed it; kept on the way down, as that climb was)
   settle(Q.game?.id, { tier: Q.tier, lvl: Q.lvl, out: Q.out, room: Q.room || undefined });
 }
@@ -3772,6 +3795,8 @@ export class HDView {
    * Returns the view.
    */
   cut() { this._cut = true; return this; }
+  /** Tests: what GSSR's cut check saw in the last frame drawn (sgsr2.js): { share: how much of the history missed the new frame (0..1), cut: whether the frame started again for it }; null where the check didn't run. */
+  async _cutSeen() { const ch = this._gpuChain; return ch?.s2?.cutRead ? ch.s2.cutRead(ch.r) : this._s2gl ? this._s2gl[0].cutRead(this._s2gl[1]) : null; }
   /**
    * The 3D canvas belongs to another card now: draw this view's last frame under the HUD already on
    * its canvas (and the camera picture under that, for AR), so the card keeps its picture.
@@ -3897,6 +3922,7 @@ export class HDView {
     const ssr = !G && !this.clearBg && T.ssr && this.reflectors.length > 0;
     const s2on = HD.upscale && !baking && !this.clearBg && !ssr && (this.upscaler ?? HD.upscaler) === 'sgsr2';
     const s2 = s2on && !G ? (P.sgsr2 ||= new SGSR2()) : null;
+    this._s2gl = s2 ? [s2, r] : null;   // (tests: _cutSeen)
     const ow = up || s2on ? fw : pw, oh = up || s2on ? fh : ph;
     const cv = r.domElement; if (cv.width !== ow || cv.height !== oh) r.setSize(ow, oh, false);
     gridRoom(r, this);   // (before this view's first picture of any size: a small one for its card would set the lights' room)

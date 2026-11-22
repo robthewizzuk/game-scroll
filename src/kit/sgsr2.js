@@ -62,10 +62,83 @@ export const S2_HOLD = 4;
 // FSR 3.1's tricks as switches (HD.sgsrFsr, tests): [depth clip: 0 SGSR 2's, 1 the larger of it and disocclusion,
 // 2 disocclusion alone; locks 0/1; disocclusion from each pixel's own depth 1 or the nearest round it 0; settling
 // undone where uncovered 0/1; shading change: how strongly (0 off); flicker hold 0/1; the flicker hold only where
-// the pixel has settled 0/1; the history read sharply 1, or plainly as Qualcomm's shader reads it 0 (left out: 1)]
-export const FSR_X = [0, 1, 0, 0, 0, 1, 1, 1];
+// the pixel has settled 0/1; the history read sharply 1, or plainly as Qualcomm's shader reads it 0 (left out: 1);
+// the cut check 0/1 (left out: 1)]
+export const FSR_X = [0, 1, 0, 0, 0, 1, 1, 1, 1];
+// The cut check (both versions). A cut the game announces (v.cut()), another view or a long pause starts the history
+// again. One nobody announces used to go unseen wherever nothing moved: another scene from the same camera, a light
+// switched on, a flash. The history there counted as good, a settled pixel's four times over, and the old picture
+// showed through the new for the frames after (a scene swapped under a still camera: 2.63 of 255 from the true
+// picture over the next 8 frames against .67 with nothing changed, and 1.18 with the check). Frame generation had a
+// check for this (FSR 3's scene change check: the two frames' brightness spread far apart, or the last frame
+// matching nowhere once moved along the optical flow). This is its second half with the game's own motion in place
+// of the flow, which is what the history is moved by: on a grid of CUT_GRID x CUT_GRID points, the history where each
+// point came from against the new frame's five small pixels there, and a point misses where the history lies outside
+// their range by more than CUT_GAP (in screen colour, 0..1). Where more than S2_CUT of the points that have a history
+// miss, most of it is of something else, and the frame starts again as an announced cut does. (The brightness spread
+// itself was tried and left out: a spread in bins jumps when a flat area moves one bin, as in any fade, and a flight
+// through the forest's firs tripped it on ordinary frames.)
+// What it reads (the engine test scenes flown at 30 steps a second, scripts/detail-test/cuts.html, and the made-up
+// cuts of scripts/upscale-compare, on WebGPU and WebGL alike within a few hundredths): real cuts .58 to .76 (another
+// scene, the camera somewhere else, the sun two and a half times as bright); ordinary flight under .15 in 99 frames of
+// 100, most frames under .02; and single frames between: the camera coming out through a fir .46 to .59 (most of the
+// screen new: a reset is right, and harmless where the line lets one by), an explosion lighting a yard .40 to .43, the coast's jeep leaving the road .28 on
+// WebGPU and .43 on WebGL (the camera's drop over busy sand). The line is at .5, between those and the real cuts:
+// at .4 the last two were called (a moment of rough edges for nothing).
+// A picture that changes that much every frame (a strobe, static) would start again every frame and never gather
+// anything, so the check has a budget: each cut it calls spends CUT_SPEND, a frame gives one back, and it calls none
+// while CUT_SPEND or more is spent. Two close together are let by (a flash going on and off), then one in CUT_SPEND frames.
+export const CUT_GRID = 48, CUT_GAP = .1, S2_CUT = .5, CUT_SPEND = 12;
+/** A half float's 16 bits as a number (tests read the cut check's one pixel). */
+export const fromHalf = h => { const e = (h >> 10) & 31, m = h & 1023, v = e === 0 ? m * 2 ** -24 : e === 31 ? (m ? NaN : Infinity) : (1 + m / 1024) * 2 ** (e - 15); return h & 32768 ? -v : v; };
 
-const VERT = /* glsl */`varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+// (S2_CUT: the cut check's answer, read here once a corner and handed to every pixel as it is)
+const VERT = /* glsl */`varying vec2 vUv;
+  #ifdef S2_CUT
+  uniform highp sampler2D CutCheck; flat varying highp float vCut;
+  #endif
+  void main() {
+    vUv = uv;
+    #ifdef S2_CUT
+    vCut = texelFetch(CutCheck, ivec2(0), 0).r;
+    #endif
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }`;
+// whether the history starts again: a cut announced (resetU) or one the cut check saw (vCut)
+const RESET = /* glsl */`
+  uniform highp float resetU;
+  #ifdef S2_CUT
+  flat varying highp float vCut;
+  #define reset max(resetU, vCut)
+  #else
+  #define reset resetU
+  #endif`;
+// The cut check (the numbers and the why above): one pixel. x: whether this frame is a cut, y: what is spent of the
+// cuts it may call, z: the share of the history that missed
+const CUTCHECK = /* glsl */`
+  precision highp float;
+  precision highp int;
+  uniform highp sampler2D InputColor, MotionDepthClipAlphaBuffer, PrevOutput, CutPrev;
+  uniform vec2 renderSize;
+  uniform float resetU, cutLine;
+  void main() {
+    ivec2 hi = ivec2(renderSize) - 1; float miss = 0.0, had = 0.0;
+    for (int i = 0; i < CUT_GRID * CUT_GRID; i++) {
+      vec2 q = (vec2(float(i % CUT_GRID), float(i / CUT_GRID)) + 0.5) / float(CUT_GRID);
+      ivec2 P = clamp(ivec2(q * renderSize), ivec2(0), hi);
+      vec2 pu = q - 0.5 * texelFetch(MotionDepthClipAlphaBuffer, P, 0).xy;
+      vec3 hc = textureLod(PrevOutput, clamp(pu, 0.0, 1.0), 0.0).rgb, lo = texelFetch(InputColor, P, 0).rgb, top = lo, c;
+      c = texelFetch(InputColor, clamp(P + ivec2(0, 1), ivec2(0), hi), 0).rgb; lo = min(lo, c); top = max(top, c);
+      c = texelFetch(InputColor, clamp(P + ivec2(1, 0), ivec2(0), hi), 0).rgb; lo = min(lo, c); top = max(top, c);
+      c = texelFetch(InputColor, clamp(P + ivec2(-1, 0), ivec2(0), hi), 0).rgb; lo = min(lo, c); top = max(top, c);
+      c = texelFetch(InputColor, clamp(P + ivec2(0, -1), ivec2(0), hi), 0).rgb; lo = min(lo, c); top = max(top, c);
+      vec3 gap = max(max(lo - hc, hc - top), vec3(0.0));
+      if (all(greaterThanEqual(pu, vec2(0.0))) && all(lessThanEqual(pu, vec2(1.0)))) { had += 1.0; if (max(max(gap.x, gap.y), gap.z) > CUT_GAP) miss += 1.0; }
+    }
+    float n = float(CUT_GRID * CUT_GRID), share = had > n * 0.1 ? miss / max(had, 1.0) : 0.0, spent = texelFetch(CutPrev, ivec2(0), 0).g;
+    bool cut = share > cutLine && resetU < 0.5 && spent < CUT_SPEND;
+    gl_FragColor = vec4(cut ? 1.0 : 0.0, cut ? spent + CUT_SPEND : max(spent - 1.0, 0.0), share, 1.0);
+  }`;
 
 // Convert: per low-res pixel, the motion back to last frame (from depth and the camera's move) and how
 // much the depth jumps around it (depth clip: history is less trusted at edges in depth).
@@ -185,7 +258,7 @@ const CAMEFROM = /* glsl */`
   precision highp int;
   uniform highp sampler2D InputColor, MotionDepthClipAlphaBuffer, LumHist;
   uniform vec2 renderSize, jitterMove;
-  uniform float reset;
+  ${RESET}
   float lumOf(vec3 c) { return max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1.0e-4); }
   vec4 cameFrom(ivec2 P, vec2 M) {
     vec2 pu = (vec2(P) + 0.5) / renderSize - 0.5 * M;
@@ -259,7 +332,8 @@ const UPSCALE = /* glsl */`
   uniform mediump sampler2D PrevOutput, MotionDepthClipAlphaBuffer, InputColor, LockHist;
   uniform highp sampler2D Changes;
   uniform highp vec2 renderSize, outputSize, renderSizeRcp, jitterOffset, scaleRatio;
-  uniform highp float minLerpContribution, reset, lockDec;
+  uniform highp float minLerpContribution, lockDec;
+  ${RESET}
   uniform highp vec4 fsrX, fsrY;
   varying highp vec2 vUv;
   // the second picture: each pixel's lock (FSR 3.1's: a thin thing found here stays held)
@@ -476,10 +550,12 @@ const histRT = () => { const t = new WebGLRenderTarget(1, 1, { type: HalfFloatTy
 const depthRT = () => new WebGLRenderTarget(1, 1, { type: HalfFloatType, format: RedFormat, depthBuffer: false, minFilter: NearestFilter, magFilter: NearestFilter });
 // how each small pixel changed since last frame, with smaller copies to read a patch's average
 const changesRT = () => new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter });
+// the cut check's one pixel (kept as it is: no smoothing between two frames' answers)
+const cutRT = () => new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false, minFilter: NearestFilter, magFilter: NearestFilter });
 // the flicker hold alone: the brightness history with whether the pixel flickers beside it (one number)
 const flickRT = () => { const t = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter, count: 2 }); t.textures[1].format = RedFormat; return t; };
-/** Which of GSSR's parts the passes are built with (x: FSR_X's digits): 'dis shade flicker locks sharp' as 0s and 1s. A part that is off is left out of the shaders. */
-export const s2Shape = x => { const v = x || FSR_X; return (v[0] > 0 ? '1' : '0') + (v[4] > 0 ? '1' : '0') + (v[5] > 0 ? '1' : '0') + (v[1] > 0 ? '1' : '0') + (v[7] === 0 ? '0' : '1'); };
+/** Which of GSSR's parts the passes are built with (x: FSR_X's digits): 'dis shade flicker locks sharp cut' as 0s and 1s. A part that is off is left out of the shaders. */
+export const s2Shape = x => { const v = x || FSR_X; return (v[0] > 0 ? '1' : '0') + (v[4] > 0 ? '1' : '0') + (v[5] > 0 ? '1' : '0') + (v[1] > 0 ? '1' : '0') + (v[7] === 0 ? '0' : '1') + (v[8] === 0 ? '0' : '1'); };
 // (what the mask's sampler holds while no mask is drawn)
 const NO_SEE = new DataTexture(new Uint8Array(4), 1, 1); NO_SEE.needsUpdate = true;
 const halton = (i, b) => { let f = 1, r = 0; for (; i > 0; i = Math.floor(i / b)) { f /= b; r += f * (i % b); } return r; };
@@ -557,6 +633,12 @@ class UpscalePass extends Pass {
   render(r, writeBuffer, readBuffer) {
     const s = this.s, u = s.uu, out = s.hist[s.cur];
     s.lu.InputColor.value = readBuffer.texture;
+    // (the cut check first: the passes after it go by its answer)
+    if (s.ct.length) {
+      const x = s.xu; x.InputColor.value = readBuffer.texture; x.PrevOutput.value = s.hist[1 - s.cur].texture; x.CutPrev.value = s.ct[1 - s.cc].texture;
+      s.quad.material = s.cutCheck; r.setRenderTarget(s.ct[s.cc]); s.quad.render(r);
+      s.cutT.value = s.ct[s.cc].texture; s.cc = 1 - s.cc;
+    }
     if (s.sd) {
       s.lu.LumHist.value = s.lh[1 - s.lc].texture;
       s.quad.material = s.changes; r.setRenderTarget(s.sd); s.quad.render(r);
@@ -592,7 +674,11 @@ export class SgsrFrame {
     this.jitters = 8; this.near = .1; this.far = 1000; this.ortho = false;
   }
   begin(cam, pw, ph, ow, oh, view, now, cut = false, yDown = false) {
-    const key = `${pw}x${ph}>${ow}x${oh}`, resized = key !== this.key; this.key = key;
+    // (the history is the final picture's size: it starts again when that changes, and carries on when only the 3D's
+    // own size does, a quality step or the picture's own detail (hd3d.js): the same pixels of the same picture, drawn
+    // from fewer small ones. Restarted there, every step showed: a still picture's error against the full-size one went
+    // from .67 to 1.14 of 255 for the frames after a step of a tenth, and thin things shimmered seven times as much)
+    const key = `${ow}x${oh}`, resized = key !== this.key; this.key = key;
     const reset = cut || resized || this.view !== view || now - this.lastT > SgsrFrame.pause;   // a cut: another view drew in between, or a long pause
     this.view = view; this.lastT = now;
     this.renderSize.set(pw, ph); this.outputSize.set(ow, oh);
@@ -634,17 +720,20 @@ export class SGSR2 {
       cameraNF: { value: new Vector2(.1, 1000) }, jitterMove: { value: new Vector2() }, orthoCam: { value: 0 }, fsrX: { value: new Vector4(FSR_X[0], FSR_X[1], FSR_X[2], FSR_X[3]) },
       SeeMask: { value: NO_SEE }, seeOn: { value: 0 } };
     this.uu = { PrevOutput: { value: null }, MotionDepthClipAlphaBuffer: { value: null }, InputColor: { value: null }, renderSize: this.cu.renderSize, renderSizeRcp: this.cu.renderSizeRcp,
-      outputSize: { value: new Vector2() }, jitterOffset: { value: new Vector2() }, scaleRatio: { value: new Vector2() }, minLerpContribution: { value: 0 }, reset: { value: 1 },
+      outputSize: { value: new Vector2() }, jitterOffset: { value: new Vector2() }, scaleRatio: { value: new Vector2() }, minLerpContribution: { value: 0 }, resetU: { value: 1 }, CutCheck: { value: null },
       LockHist: { value: null }, lockDec: { value: .005 }, fsrX: this.cu.fsrX, Changes: { value: null }, fsrY: { value: new Vector4(FSR_X[4], FSR_X[5], FSR_X[6], 0) } };
-    this.lu = { InputColor: { value: null }, MotionDepthClipAlphaBuffer: { value: null }, LumHist: { value: null }, renderSize: this.cu.renderSize, jitterMove: this.cu.jitterMove, reset: this.uu.reset };
+    this.cutT = this.uu.CutCheck;   // (the cut check's answer for this frame: UpscalePass sets it)
+    this.lu = { InputColor: { value: null }, MotionDepthClipAlphaBuffer: { value: null }, LumHist: { value: null }, renderSize: this.cu.renderSize, jitterMove: this.cu.jitterMove, resetU: this.uu.resetU, CutCheck: this.cutT };
+    this.xu = { InputColor: { value: null }, MotionDepthClipAlphaBuffer: { value: null }, PrevOutput: { value: null }, CutPrev: { value: null }, renderSize: this.cu.renderSize, resetU: this.uu.resetU, cutLine: { value: S2_CUT } };
     this.convert = mat(CONVERT, this.cu); this.upscale = mat(UPSCALE.replace('S2_NET_BODY', ''), this.uu, { S2_TUNED: 1, S2_HOLD: S2_HOLD.toFixed(1) }); this._net = null; this.copy = mat(COPY, { tDiffuse: { value: null } });
     this.depthLin = mat(DEPTHLIN, { InputDepth: this.cu.InputDepth, cameraNF: this.cu.cameraNF, orthoCam: this.cu.orthoCam });
     this.changes = mat(CHANGES, this.lu); this.lumHist = mat(LUMHIST, this.lu); this.flicker = mat(FLICKER, this.lu);
+    this.cutCheck = mat(CUTCHECK, this.xu, { CUT_GRID, CUT_GAP: CUT_GAP.toFixed(3), CUT_SPEND: CUT_SPEND.toFixed(1) }); this.ct = []; this.cc = 0;
     this.quad = new FullScreenQuad(null);
     this.mdc = rt(); this.hist = [histRT(), histRT()]; this.cur = 0; this.pc = 0; this.fsr = null;
     // the pictures of FSR 3.1's tricks, made for the shape in use (shaped()): last frame's depth (pd), the changes
     // (sd) and the brightness history (lh), or the flicker hold's one pair (fl)
-    this.pd = []; this.sd = null; this.lh = []; this.fl = []; this.lc = 0; this.shape = ''; this.lu.MotionDepthClipAlphaBuffer.value = this.mdc.texture;
+    this.pd = []; this.sd = null; this.lh = []; this.fl = []; this.lc = 0; this.shape = ''; this.lu.MotionDepthClipAlphaBuffer.value = this.xu.MotionDepthClipAlphaBuffer.value = this.mdc.texture;
     this.convertPass = new ConvertPass(this); this.upscalePass = new UpscalePass(this);
     /** The see-through mask's pass (WebGL has no second picture from the scene's pass): put before convertPass with its scene and camera set, or left out. */
     this.seePass = new SeePass(this);
@@ -672,7 +761,7 @@ export class SGSR2 {
   // draws two pictures where they were two passes, the motion pass reads last frame's depth nowhere, the upscale
   // reads no patch averages and no smaller copies are made. The picture is the same; a new shape starts the history again.
   shaped(x) {
-    const k = this.tuned ? s2Shape(x) : '00000'; if (k === this.shape) return;
+    const k = this.tuned ? s2Shape(x) : '000000'; if (k === this.shape) return;
     this.shape = k;
     const dis = k[0] === '1', shade = k[1] === '1', flick = k[2] === '1', full = dis || shade;
     for (const t of [...this.pd, this.sd, ...this.lh, ...this.fl]) t?.dispose();
@@ -682,6 +771,9 @@ export class SGSR2 {
     set(this.convert, 'S2_DIS', dis ? 1 : null); set(this.upscale, 'S2_SHADE', shade ? 1 : null); set(this.upscale, 'S2_INST', full && flick ? 'z' : flick ? 'x' : null);
     // (the locks and the sharp history read: on unless a test or the tour's GSSR runs switch one off, to see what it costs)
     set(this.upscale, 'S2_LOCKS', k[3] === '1' ? 1 : null); set(this.upscale, 'S2_SHARP', k[4] === '1' ? 1 : null);
+    // the cut check: its two pictures of a pixel each, and its answer read by every pass that asks whether the history starts again
+    const cut = k[5] === '1'; for (const t of this.ct) t.dispose(); this.ct = cut ? [cutRT(), cutRT()] : [];
+    for (const m of [this.upscale, this.changes, this.lumHist, this.flicker]) set(m, 'S2_CUT', cut ? 1 : null);
     const w = this.mdc.width, h = this.mdc.height; for (const t of [...this.pd, this.sd, ...this.lh, ...this.fl]) t?.setSize(w, h);
     this.f.key = '';
   }
@@ -693,11 +785,17 @@ export class SGSR2 {
     f.begin(cam, pw, ph, ow, oh, view, now, cut);
     cu.renderSize.value.copy(f.renderSize); cu.renderSizeRcp.value.set(1 / pw, 1 / ph); uu.outputSize.value.copy(f.outputSize);
     uu.scaleRatio.value.copy(f.scaleRatio); cu.cameraFovAngleHor.value = f.fovH; cu.clipToPrevClip.value.copy(f.clipToPrevClip);
-    uu.minLerpContribution.value = f.minLerp; uu.reset.value = f.reset; uu.jitterOffset.value.copy(f.jitter);
+    uu.minLerpContribution.value = f.minLerp; uu.resetU.value = f.reset; uu.jitterOffset.value.copy(f.jitter);
     cu.cameraNF.value.set(f.near, f.far); cu.jitterMove.value.copy(f.jitterMove); cu.orthoCam.value = f.ortho ? 1 : 0; uu.lockDec.value = .1 / f.jitters;
     const x = this.tuned ? this.fsr || FSR_X : [0, 0, 0, 0, 0, 0, 0]; cu.fsrX.value.set(x[0], x[1], x[2] || 0, x[3] || 0); uu.fsrY.value.set(x[4] || 0, x[5] || 0, x[6] || 0, 0);
   }
   /** After drawing: the camera without jitter again. */
   end(cam) { this.f.end(cam); }
-  dispose() { for (const t of [this.mdc, ...this.hist, ...this.pd, this.sd, ...this.lh, ...this.fl]) t?.dispose(); for (const m of [this.convert, this.upscale, this.copy, this.depthLin, this.changes, this.lumHist, this.flicker]) m.dispose(); this.quad.dispose(); this.seePass.dispose(); }
+  /** Tests: the cut check's last answer: { share: how much of the history missed the new frame (0..1), cut: whether the frame started again for it }, or null with the check off. */
+  cutRead(r) {
+    if (!this.ct.length) return null;
+    const a = new Uint16Array(4); r.readRenderTargetPixels(this.ct[1 - this.cc], 0, 0, 1, 1, a);
+    return { share: fromHalf(a[2]), cut: fromHalf(a[0]) > .5 };
+  }
+  dispose() { for (const t of [this.mdc, ...this.hist, ...this.pd, this.sd, ...this.lh, ...this.fl, ...this.ct]) t?.dispose(); for (const m of [this.convert, this.upscale, this.copy, this.depthLin, this.changes, this.lumHist, this.flicker, this.cutCheck]) m.dispose(); this.quad.dispose(); this.seePass.dispose(); }
 }
