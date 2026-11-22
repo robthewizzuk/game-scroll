@@ -13,6 +13,26 @@ How to check a change without waiting longer than you need to. Written for peopl
   every change and before them, or you test the old code. `budget.cjs`, `look-compare.cjs` and
   `perf-bench.cjs --profile` run the dev server instead and need no build.
 
+## Before you push: what the PR check would run
+
+`npm run check-changed` reads what you changed (against `origin/main`, committed or not) and runs what the PR check
+would: the quick steps of its `check` job, the kit test parts that reach your changes, and the whole game check for
+each game you changed. Then it names the slower jobs the PR check will also run for those files (frame generation, the
+upscalers, the app test, the sample of games...). One line a step on a pass; on a failure, the end of that step's
+output and the command to run it again.
+
+| Run | What it does |
+| --- | --- |
+| `npm run check-changed` | the quick part here (1 to 2 min, plus 30 s to 3 min for each changed game), then the names of the slower jobs |
+| `npm run check-changed -- --plan` | runs nothing: what would run here, and each slower job's commands |
+| `npm run check-changed -- --only app` | also runs one slower job here (`--only app,talk` for several, `--slow` for all of them: many minutes) |
+| `npm run check-changed -- --since <ref>` | compares with another commit or branch |
+
+Which files turn each slower job on is one table, in `scripts/check-changed.mjs`; the workflow's `plan` job asks the
+same file, so the two cannot disagree. A new slower check gets a row there (`PARTS`: its files; `SLOW`: what it runs)
+and a job in `.github/workflows/game-pr-check.yml` with `if: needs.plan.outputs.<part> == 'true'`; the `check` job's
+"table matches this workflow" step fails when one has it and the other has not.
+
 ## Which check for which change
 
 | You changed | Run | Time |
