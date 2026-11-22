@@ -651,7 +651,7 @@ async function tour(b) {
   // the sheet in the QA panel: choose, start, watch the bar, stop, read the report
   await p.click('.logo'); await p.click('.qa-tour'); await p.waitForSelector('dialog.tour[open]');
   const sheet = await p.evaluate(() => ({ opts: [...document.querySelectorAll('.tour-set option')].map(o => o.textContent), est: document.querySelector('.tour-est').textContent, qa: !!document.querySelector('dialog.qa-panel:not(.tour)'), full: document.querySelector('.tour-full').checked, loud: document.querySelector('.tour-loud').checked }));
-  check(sheet.opts.length === 5 && sheet.opts[3] === 'Engine test scenes (21)' && sheet.opts[4] === 'Ray tracing only (1)' && !sheet.opts.some(o => /frame generation/i.test(o)) && sheet.full && !sheet.loud && /^3D games \(\d+\)$/.test(sheet.opts[0]) && /games, about \d+ min/.test(sheet.est) && !sheet.qa, 'the QA panel\'s Phone test tour button opens the sheet, with what it will play and how long it takes', JSON.stringify(sheet));
+  check(sheet.opts.length === 6 && sheet.opts[3] === 'Engine test scenes (21)' && sheet.opts[4] === 'Ray tracing only (1)' && sheet.opts[5] === 'GSSR upscaling (2)' && !sheet.opts.some(o => /frame generation/i.test(o)) && sheet.full && !sheet.loud && /^3D games \(\d+\)$/.test(sheet.opts[0]) && /games, about \d+ min/.test(sheet.est) && !sheet.qa, 'the QA panel\'s Phone test tour button opens the sheet, with what it will play and how long it takes', JSON.stringify(sheet));
   if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/tour-sheet.png' });
   await p.selectOption('.tour-set', 'all'); await p.selectOption('.tour-secs', '10');
   const est = await p.evaluate(() => document.querySelector('.tour-est').textContent);
@@ -669,6 +669,11 @@ async function tour(b) {
   await p.click('.logo'); await p.click('.qa-tour'); await p.waitForSelector('dialog.tour[open]'); await p.selectOption('.tour-set', 'scenes');
   const sheet2 = await p.evaluate(() => ({ est: document.querySelector('.tour-est').textContent, ticks: [...document.querySelectorAll('.tour-tick')].map(t => getComputedStyle(t).display) }));
   check(/^Twenty-one scenes, each flown through for \d+ seconds .* about \d+ min/.test(sheet2.est) && sheet2.ticks.every(d => d === 'none'), 'choosing the engine test scenes says what they are and hides the boxes that are for games', JSON.stringify(sheet2));
+  // and GSSR's parts, switched off in turn
+  await p.selectOption('.tour-set', 'gssr');
+  const sheet5 = await p.evaluate(() => ({ est: document.querySelector('.tour-est').textContent, ticks: [...document.querySelectorAll('.tour-tick')].map(t => getComputedStyle(t).display), name: document.querySelector('.tour-set').selectedOptions[0].textContent }));
+  check(/^Two of the engine test scenes, each flown through for \d+ seconds seven ways: with GSSR \(the upscaler\) as games have it, with each of its parts switched off in turn, .*: about \d+ min/.test(sheet5.est) && sheet5.ticks.every(d => d === 'none') && sheet5.name === 'GSSR upscaling (2)',
+    'the sheet also offers GSSR\'s parts switched off in turn, in two scenes', JSON.stringify(sheet5));
   // and the ray tracing scene alone (the hall), started from the sheet: the bar names the hall, and Stop gives its report
   await p.selectOption('.tour-set', 'traced');
   const sheet4 = await p.evaluate(() => ({ est: document.querySelector('.tour-est').textContent, ticks: [...document.querySelectorAll('.tour-tick')].map(t => getComputedStyle(t).display) }));
@@ -820,6 +825,21 @@ async function scenes(b) {
   });
   check(/\n  = real against flat: 1\.7 times slower · 1\.8 times more chip time · the same chip work \(the chip ran 1\.7 times slower in this run: go by the work\) · the same triangles/.test(work),
     'set against the passes that do the same work in both runs, a run in which the chip slowed down costs the same work', work);
+  // GSSR's runs at the chip's times by pass: each run's work is its passes against finishing and bloom, so the run in which the
+  // chip ran at half speed (the fourth) says the same as the one beside it, and each part is told as a share of the first
+  const gl = await q.evaluate(async () => {
+    const { sceneLines, gssrWork } = await (await __gs.tourKit()).scenesKit();
+    const run = (key, name, up, k = 1, steps = null) => ({ key, name, frames: 600, fps: 60, low: 55, worst: 20, work: 3, tris: 1000, calls: 50, chip: (8 + up) * k, chipBy: up ? { scene: 5 * k, upscale: up * k, finish: 1.5 * k, bloom: 1 * k, show: .5 * k } : { scene: 6 * k, finish: 1.5 * k, bloom: 1 * k, show: .5 * k }, chipSteps: steps });
+    const modes = [run('games', 'GSSR as games have it', 5, 1, { 'upscale:blend': 4, 'upscale:motion': .6, 'upscale:flicker': .4 }), run('hand', 'hand-written blend', 4), run('plainread', 'and history read plainly', 3.5), run('nolocks', 'or no locks', 3.75, 2), run('noflicker', 'or no flicker hold', 3.5), run('qualcomm', 'Qualcomm\'s SGSR 2', 2.5), run('off', 'no GSSR, stretched', 0)];
+    const blind = modes.map(m => ({ ...m, chip: null, chipBy: null, chipSteps: null }));
+    return { text: sceneLines({ key: 'town', name: 'Town', what: 'shadows in tiles', gssr: true, modes }, 120).join('\n'), work: [gssrWork(modes[0]), gssrWork(modes[3]), gssrWork(modes[6])], blind: sceneLines({ key: 'town', name: 'Town', what: 'shadows in tiles', gssr: true, modes: blind }, 120).join('\n') };
+  });
+  check(gl.work[0] === 2 && gl.work[1] === 1.5 && gl.work[2] === null
+    && gl.text.includes('upscale 5.0 [blend 4.0, motion 0.6, flicker hold 0.4]')
+    && gl.text.includes('\n  = GSSR\'s work (its passes against finishing and bloom): GSSR as games have it 2.00 · hand-written blend 1.60 · and history read plainly 1.40 · or no locks 1.50 · or no flicker hold 1.40 · Qualcomm\'s SGSR 2 1.00')
+    && gl.text.includes('\n  = of GSSR as games have it: the learned blend 20% · the sharp history read 10% · the locks 5% · the flicker hold 10% · Qualcomm\'s SGSR 2 as it was would be 50%')
+    && !/the same triangles|chip time/.test(gl.text) && /\n  = GSSR's parts: not compared \(this phone does not tell the chip's time by pass/.test(gl.blind),
+    'GSSR\'s runs are set against each other by their passes\' share of the passes that stay the same, and each part is told as a share of GSSR', JSON.stringify(gl));
   // one scene alone, on a bigger screen: in a picture that small a brick's depth is under a pixel, and a surface is then drawn as flat as before.
   // Each of its timed frames is held up for over half a second, which is what a slow build machine's are at this size. They are frames
   // all the same: they used to be taken for the phone having gone to another app, the run's clock stood still, and this step ran for
@@ -852,6 +872,16 @@ async function scenes(b) {
   check(rt.keys.join() === 'hall' && !rt.error && (rtGpu ? rt.modes.length === 4 && !rt.note : rt.modes.length === 2 && /^Ray tracing needs WebGPU/.test(rt.note) && rt.text.includes(rt.note)) && rt.modes.every(m => +m.split(':')[1] > 3)
     && /^Game Scroll engine test scenes, ray tracing · /.test(rt.text) && /\nHALL · ray traced reflections · a polished hall of 6 pillars and figures, /.test(rt.text) && /\n  = (from the screen against no reflections|reflections from the screen against none): /.test(rt.text) && rt.active === 'bunker-breakout',
     'ray tracing alone flies only the hall, with the engine test scenes\' report', JSON.stringify(rt));
+  // GSSR's runs: one scene with its system on, seven ways; each run draws with what it says (the last without GSSR), and the 3D kit's switches are as they were afterwards
+  const gr = await q.evaluate(async () => {
+    const steps = [], r = await __gs.tour({ scenes: true, gssr: true, seconds: 1.5, size: .1, only: ['town'], onStep(s) { steps.push(s.n); } });
+    return { keys: r.scenes.map(s => s.key), modes: r.scenes[0]?.modes.map(m => `${m.key}:${m.frames > 3 ? 'ok' : m.frames}:${m.upscaled || ''}`), error: r.scenes[0]?.error, n: [...new Set(steps)], text: r.text, hd: [__hd.gssrNet, __hd.sgsrFsr ?? null, __hd.sgsrTune, __hd.upscale] };
+  });
+  check(gr.keys.join() === 'town' && !gr.error && gr.modes.join() === 'games:ok:sgsr2,hand:ok:sgsr2,plainread:ok:sgsr2,nolocks:ok:sgsr2,noflicker:ok:sgsr2,qualcomm:ok:sgsr2,off:ok:' && gr.n.join() === '7'
+    && /^Game Scroll engine test scenes, GSSR · /.test(gr.text) && /\n  GSSR as games have it +\d+ fps/.test(gr.text) && /\n  no GSSR, stretched +\d+ fps/.test(gr.text) && /\n  = GSSR's (work|parts)/.test(gr.text) && /\nGSSR is the engine's upscaler: /.test(gr.text)
+    && JSON.stringify(gr.hd) === '[true,null,true,true]',
+    'GSSR\'s runs fly one scene seven ways, each drawn with what it says, and leave the 3D kit\'s switches as they were', JSON.stringify(gr));
+  if (process.env.SHOTS) require('fs').writeFileSync(process.env.SHOTS + '/gssr-report.txt', gr.text);
   await q.done();
 }
 

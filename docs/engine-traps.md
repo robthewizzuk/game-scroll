@@ -134,8 +134,35 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 
 ## WebGL
 
+- A second picture that shares the scene's depth (GSSR's see-through mask, `sgsr2.js` `SeePass`): give the new
+  target the scene target's own `depthTexture` (three r187 lets two targets share one). Three things then go wrong
+  quietly. A scene with a coloured `background` clears the depth before it draws: set `scene.background = null` for
+  that draw. A target with MSAA cannot be drawn into again once three has resolved it (the samples are thrown
+  away), so drawing "a little more" into the scene's own target shows nothing at high and ultra. And things picked
+  by a layer need the lights on that layer too, or each material compiles a second program for a scene with no lights.
 - Shadow map compares on the software renderer land on a 1/16 texel grid: a check that sees "blocks of four" may be
   seeing the renderer, not a shadow fault.
+
+## GSSR and see-through things
+
+- A floor on the new frame's weight is a floor on jaggies: the upscaler's whole gain is the frames it has gathered,
+  and a pixel made nine tenths of the newest small frame is a stretched small frame. The see-through mask did that
+  to everything behind glass, water and smoke until 2026-11-22 (docs/nextgen-3d.md). Switch the hold off there and
+  let it gather; floor only what is somewhere new every frame (rain) or has just arrived.
+- A mask read between its pixels halves thin things: a streak one small pixel wide reads .5 at most of the screen's
+  pixels round it, so "whole" cannot be a threshold on the cover in the upscale step (rain faded on the first try).
+  The convert step carries whole things apart from part cover in the one number (cover halved, whole = 1). Do not
+  widen whole things there to make up for it: a pixel's ring round every streak taken from the new frame made the
+  whole rain run 7% worse. The arrival rule already covers the ring, for the one frame the streak comes.
+- "Has a see-through thing just arrived" is read from the settled count: nothing settles behind one (the count is cut
+  to 1 - cover's weight at most), so a history more settled than that is of the place without it. A plain threshold
+  on the count fired every frame behind thin smoke, where the count rests in the middle.
+- The learned blend is later than the hand-written one wherever a pixel starts again with nothing announcing it:
+  under a moving light, and where a see-through thing has just left (`pane-moves` with `--shots`: split the `.moving`
+  mask down the middle and score each half). That strip scores the same on main, so look there before blaming a
+  change to the mask.
+- `scripts/upscale-compare.cjs` with no `--warm` scores a history 30 frames old: nothing has settled, and a rule that
+  reads the settled count (the hold, the arrival frame) shows no effect. The WebGL part of the PR check runs `--warm 80`.
 
 ## Shadows kept from frame to frame
 

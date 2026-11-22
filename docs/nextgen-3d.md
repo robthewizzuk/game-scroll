@@ -351,7 +351,41 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   nothing. As shipped (the flicker hold and the locks) that is one pass over the drawn picture where
   there were two, over two dozen fewer reads for each of its pixels, three fewer for each pixel of the screen and
   about 12 bytes a drawn pixel less memory, for the same picture. `__hd.info.gpuParts.upscale` now
-  counts all of SGSR 2's passes (two of them used to be counted as `effects`).
+  counts all of SGSR 2's passes (two of them used to be counted as `effects`). Two of our own parts have a
+  switch the same way, for measuring what each costs: the locks on thin things (the second digit) and the
+  sharp history read (the eighth; 0 reads the history plainly, as Qualcomm's shader does). With the locks
+  off the history has no lock picture beside it. `__hd.info.gpuSteps` splits GSSR's chip time into its steps
+  (`upscale:motion`, `upscale:flicker`, `upscale:blend`), and the phone test tour's **GSSR upscaling** choice
+  flies two scenes with each part off in turn and says what each comes to on that phone
+  ([testing.md](testing.md), "GSSR's parts on a phone").
+- The see-through mask GSSR reads (how much of each pixel smoke, glass or sparks cover) is one channel of 8
+  bits. It was four of 16, with only the first read: 7 bytes a drawn pixel fewer written and kept.
+- **What GSSR does behind see-through things.** Nothing says where what shows through glass, water or smoke
+  came from, so behind them GSSR's own additions are off (the settle hold, the locks, the flicker hold) and
+  the picture gathers over frames as Qualcomm's shader gathers it. The new frame is taken at once in two
+  places only: things marked whole (`material.userData.reactive`: gs.sky.Weather's rain and snow,
+  `Particles({ reactive: true })` steam; faint, thin and somewhere new every frame, so they would be averaged
+  away) and the one frame a see-through thing arrives over a settled pixel. Until 2026-11-22 the new frame
+  counted for nine tenths wherever a see-through thing covered a tenth of a pixel: everything behind a
+  pane, water or a puff of smoke was drawn from one small frame, jagged, and shimmered (the `pane-moves`
+  run of `scripts/upscale-compare.cjs`: shimmer on the fence behind the pane 5.3 then, 1.3 now, and the whole
+  picture 0.84 from the true one then, 0.78 now; behind drifting smoke, `smoke-drifts`, shimmer 2.4 then, 0.95
+  now, the whole picture the same). What it costs: the edge of drifting smoke shows a little later, about a
+  tenth further from the true picture in the strip the smoke has just crossed, where the old rule kept
+  taking a third of every new frame. Rain is as it was (`rain-falls`). The convert step carries the mask to
+  the upscale step as one number: the cover halved (0 to .5), or 1 where the small pixel is covered whole, so
+  a pane's cover never reads as whole; beside a whole streak it reads as part cover, which is right there (the
+  streak has just arrived or is about to).
+- **WebGL has the mask too** (`sgsr2.js` `SeePass`): three's WebGL materials write one picture, so straight
+  after the scene the see-through things alone are drawn once more, with their own materials, into a picture
+  of bytes that shares the scene's depth; its alpha is the cover. It costs a draw for each see-through thing
+  in view and nothing where there is none (measured on the engine test scenes at high: the town, none in
+  view, the same frame time; the yard, 2 things, 2 draws; the coast's sea and rain, 7 things, 0.8 ms of
+  CPU on the build machine). `__hd.seeMask = false` leaves it out, to measure, and `__hd.info.see` is how
+  many things the last frame's mask drew. Before it the WebGL fallback knew nothing of see-through things:
+  a pane sliding over a settled picture showed a frame or two late (the pane run's moving edge 8.35 from the
+  true picture, 6.50 with the mask), drifting smoke likewise (7.54, then 6.12), and rain was averaged away
+  (`rain-falls`: the picture changed .17 from frame to frame where the true one changes 1.18; 1.08 with the mask).
 - WebGPU times each frame on the graphics chip where the phone allows it (`__hd.info.gpuMs`: every
   pass since the last frame, compute work included, which
   `__hd.info.gpuCompute` gives on its own; `__hd.info.gpuParts` says where it went, in milliseconds a
@@ -1129,7 +1163,8 @@ motion are drawn only while SGSR 2 is the upscaler: a view on SGSR 1 (AR views, 
 draws the motion only where it has motion blur on.
 
 - **With SGSR 2:** the per-pixel motion stops moving things leaving soft trails in its history, and the
-  see-through mask keeps glass, smoke and sparks from smearing into it.
+  see-through mask tells it where glass, smoke and sparks are (their own motion is nobody's: what shows
+  through them stays where it was), so nothing settles behind them and rain is not averaged away.
 - **Motion comes from what three drew last frame**, so it has to be the same thing in the same place:
   - Instances that move every frame keep each thing in the same slot (instance index) from frame to
     frame; packing a list afresh (a splice, a filter, the visible ones first) gives things each

@@ -20,6 +20,10 @@
 // - a pixel that stays put settles: how long it has been left alone is kept in the history's alpha and
 //   makes the history count for more there, up to S2_HOLD times, so a still picture shimmers less on
 //   thin things and edges. Anything that moves, or a cut, starts from the usual again
+// And see-through things (glass, water, smoke, sparks, rain), which three's WebGL materials cannot write beside the
+// picture as WebGPU's scene pass does: SeePass draws them once more for a mask of how much of each pixel they
+// cover, the convert pass carries it, and behind them the upscale pass switches our hold off and lets the picture
+// gather (the rule, and why: hd3d-gpu.js sgsr2Gpu's inputs, docs/nextgen-3d.md)
 //
 // ---------------------------------------------------------------------------------------------------
 // Copyright (c) 2024, Qualcomm Innovation Center, Inc. All rights reserved.
@@ -48,17 +52,18 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // ---------------------------------------------------------------------------------------------------
 
-import { ShaderMaterial, WebGLRenderTarget, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, Vector2, Matrix4, RedFormat, NearestFilter, Vector4 } from 'three';
+import { ShaderMaterial, WebGLRenderTarget, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, Vector2, Matrix4, RedFormat, NearestFilter, Vector4, Color, DataTexture, NormalBlending, NoBlending } from 'three';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { netText } from './gssr-net.js';
+import { thingsOf } from './scene-list.js';
 
 /** How many times more the history counts for in a pixel that has settled (both versions). */
 export const S2_HOLD = 4;
 // FSR 3.1's tricks as switches (HD.sgsrFsr, tests): [depth clip: 0 SGSR 2's, 1 the larger of it and disocclusion,
 // 2 disocclusion alone; locks 0/1; disocclusion from each pixel's own depth 1 or the nearest round it 0; settling
 // undone where uncovered 0/1; shading change: how strongly (0 off); flicker hold 0/1; the flicker hold only where
-// the pixel has settled 0/1]
-export const FSR_X = [0, 1, 0, 0, 0, 1, 1];
+// the pixel has settled 0/1; the history read sharply 1, or plainly as Qualcomm's shader reads it 0 (left out: 1)]
+export const FSR_X = [0, 1, 0, 0, 0, 1, 1, 1];
 
 const VERT = /* glsl */`varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 
@@ -68,6 +73,8 @@ const CONVERT = /* glsl */`
   precision highp float;
   precision highp int;
   uniform highp sampler2D InputDepth, PrevDepth;
+  uniform sampler2D SeeMask;
+  uniform float seeOn;
   uniform mat4 clipToPrevClip;
   uniform vec2 renderSize, renderSizeRcp, cameraNF, jitterMove;
   uniform float cameraFovAngleHor, orthoCam;
@@ -147,7 +154,13 @@ const CONVERT = /* glsl */`
     #else
     float df = depthclip;
     #endif
-    gl_FragColor = vec4(motion, df, 0.0);
+    // how much of the pixel see-through things cover (SeePass below), in the lower half of the number (0 .. .5), and 1
+    // where it is covered whole (rain, snow, steam: marked userData.reactive, or anything thick enough). The upscale
+    // pass reads this between pixels: beside a whole streak it reads as part cover, which is right (the streak has
+    // just arrived there or is about to), and a pane's cover never reads as whole (as hd3d-gpu.js sgsr2Gpu)
+    float see = 0.0;
+    if (seeOn > 0.5) { float c = texelFetch(SeeMask, ivec2(gl_FragCoord.xy), 0).a; see = mix(c * 0.5, 1.0, smoothstep(0.85, 0.95, c)); }
+    gl_FragColor = vec4(motion, df, see);
   }`;
 
 // this frame's depth as distances, kept for the next frame's disocclusion
@@ -290,8 +303,14 @@ const UPSCALE = /* glsl */`
     highp vec2 Jitteruv = clamp(Hruv + jitterOffset * renderSizeRcp, 0.0, 1.0);
     highp ivec2 InputPos = ivec2(Jitteruv * renderSize);
 
-    highp vec3 mda = textureLod(MotionDepthClipAlphaBuffer, Jitteruv, 0.0).xyz;
+    highp vec4 mdaw = textureLod(MotionDepthClipAlphaBuffer, Jitteruv, 0.0);
+    highp vec3 mda = mdaw.xyz;
     highp vec2 Motion = mda.xy;
+    // see-through things (glass, water, smoke, sparks: the mask's coverage, SeePass), as in hd3d-gpu.js sgsr2Gpu:
+    // behind them our hold, locks and settling are off (seeOff), and the new frame counts for most only where they
+    // are whole (see: rain and steam, the convert pass's 1) or have just arrived (below)
+    float seeOff = smoothstep(0.05, 0.3, mdaw.w);
+    float see = smoothstep(0.5, 0.7, mdaw.w) * 0.9;
     highp vec2 PrevUV = clamp(-0.5 * Motion + Hruv, 0.0, 1.0);
     // shading change (FSR 3.1's): where a patch of the picture as a whole grew brighter or darker since last frame
     // (a shadow or a light moving over it), the most of three patch sizes; counted as somewhere uncovered
@@ -308,19 +327,24 @@ const UPSCALE = /* glsl */`
     #else
     float inst = 0.0;
     #endif
-    #ifdef S2_TUNED
+    #if defined(S2_TUNED) && defined(S2_SHARP)
     vec4 History = sharpHistory(PrevUV);
     #else
     vec4 History = textureLod(PrevOutput, PrevUV, 0.0);
     #endif
     vec3 HistoryColor = History.xyz, hc0 = History.xyz;
+    // (the frame a see-through thing arrives: the new frame at once, then it gathers as anywhere. Arrived: the history
+    // is more settled than it could be had the thing been there last frame, its settled count cut to 1 - seeOff at most)
+    see = max(see, smoothstep(0.05, 0.5, seeOff) * smoothstep(0.0, 0.2, History.w - (1.0 - seeOff)) * 0.9);
     // locks (FSR 3.1's, as hd3d-gpu.js sgsr2Gpu): last frame's, worn off where something uncovered the place
     float lockc = 0.0, lockOut = 0.0, lheld = 0.0;
     #ifdef S2_TUNED
+    #ifdef S2_LOCKS
     highp vec2 pu = -0.5 * Motion + Hruv;
     bool inside = all(greaterThanEqual(pu, vec2(0.0))) && all(lessThanEqual(pu, vec2(1.0)));
     float lwas = (inside && reset < 0.5) ? textureLod(LockHist, PrevUV, 0.0).r : 0.0;
-    lheld = max(lwas - depthfactor * 2.0, 0.0);
+    lheld = max(lwas - max(seeOff, depthfactor) * 2.0, 0.0);
+    #endif
     // (the flicker hold only where the pixel has settled, as FSR's only where it has gathered a few frames)
     lockc = max(clamp(lheld - 1.0, 0.0, 1.0) * fsrX.y, inst * (fsrY.z > 0.5 ? smoothstep(0.25, 0.5, History.w) : 1.0));
     #endif
@@ -344,7 +368,7 @@ const UPSCALE = /* glsl */`
     tap(fetch(InputPos), srcpos_srcOutputPos, kernelbias2, curvebias, false);
     tap(fetch(InputPos + ivec2(0, -1)), srcpos_srcOutputPos + vec2(0.0, -1.0), kernelbias2, curvebias, false);
 
-    #ifdef S2_TUNED
+    #if defined(S2_TUNED) && defined(S2_LOCKS)
     {
       // a thin thing (a ridge in brightness one small pixel wide: FSR 3.1's ComputeThinFeatureConfidence) gains a
       // lock on the screen pixel this frame's small pixel landed in
@@ -361,7 +385,7 @@ const UPSCALE = /* glsl */`
       bool blob = (sim[1] && sim[2] && sim[4]) || (sim[2] && sim[3] && sim[5]) || (sim[4] && sim[6] && sim[7]) || (sim[5] && sim[7] && sim[8]);
       float thin = (ridge && !blob) ? 1.0 - lo / max(hi, 1.0e-6) : 0.0;
       bool here = all(lessThanEqual(abs(srcpos_srcOutputPos), 0.5 * renderSize / outputSize));
-      lockOut = max(min(lheld + (here ? thin : 0.0), 2.0) - lockDec * (1.0 - depthfactor), 0.0) * fsrX.y;
+      lockOut = max(min(lheld + (here ? thin * (1.0 - seeOff) : 0.0), 2.0) - lockDec * (1.0 - max(seeOff, depthfactor)), 0.0) * fsrX.y;
     }
     #endif
     rectboxweight = 1.0 / rectboxweight;
@@ -375,7 +399,7 @@ const UPSCALE = /* glsl */`
     // how much more the history counts for where the pixel has settled (its alpha: 0 the usual .. 1 S2_HOLD
     // times); a pixel that moves (a tenth of a pixel is enough) is back to the usual
     #ifdef S2_TUNED
-    float held = min(clamp(History.w, 0.0, 1.0) * (S2_HOLD - 1.0) + 1.0, mix(S2_HOLD, 1.0, clamp(motion_viewport_len * 10.0, 0.0, 1.0)));
+    float held = min(clamp(History.w, 0.0, 1.0) * (S2_HOLD - 1.0) + 1.0, mix(S2_HOLD, 1.0, max(seeOff, clamp(motion_viewport_len * 10.0, 0.0, 1.0))));
     #else
     float held = 1.0;
     #endif
@@ -405,23 +429,23 @@ const UPSCALE = /* glsl */`
 
     float alphasum = max(EPSILON, basealpha + Upsampledcw.w);
     float own = Upsampledcw.w / alphasum;
-    float alpha = clamp(own + reset, 0.0, 1.0);
+    float alpha = max(clamp(own + reset, 0.0, 1.0), see);
     // settles a little more each frame (by the new frame's weight, so only as fast as the picture gathers),
     // and starts again where the new frame was put in over the history (a cut)
     #ifdef S2_TUNED
     float settled = alpha > own + 1.0e-4 ? 0.0 : clamp((held + Upsampledcw.w - 1.0) / (S2_HOLD - 1.0), 0.0, 1.0);
-    settled *= 1.0 - depthfactor * fsrX.w;
+    settled *= (1.0 - depthfactor * fsrX.w) * (1.0 - seeOff);   // (nothing settles behind a see-through thing)
     #else
-    float settled = 1.0;
+    float settled = 1.0 - seeOff;
     #endif
     #ifdef S2_NET
     // GSSR's learned blend (gssr-net.js): the network's seventeen inputs, the network, and its three corrections
-    // (as hd3d-gpu.js s2Net; no see-through mask here)
+    // (as hd3d-gpu.js s2Net)
     float spr = max(max(rectboxvar.x, rectboxvar.y), rectboxvar.z);
     vec3 gap = max(max(rectboxmin - hc0, hc0 - rectboxmax), vec3(0.0)); float outd = max(max(gap.x, gap.y), gap.z);
     vec3 dif = abs(hc0 - Upsampledcw.xyz); float difm = max(max(dif.x, dif.y), dif.z);
     float r6 = outd / (spr + 0.01), r7 = difm / (spr + 0.01);
-    float x0 = log2(1.0 + min(motion_viewport_len, 1.0e4)) * 0.25, x1 = depthfactor, x2 = Upsampledcw.w, x3 = clamp(History.w, 0.0, 1.0), x4 = 0.0;
+    float x0 = log2(1.0 + min(motion_viewport_len, 1.0e4)) * 0.25, x1 = depthfactor, x2 = Upsampledcw.w, x3 = clamp(History.w, 0.0, 1.0), x4 = seeOff * 0.9;
     float x5 = spr / (spr + 0.03), x6 = r6 / (1.0 + r6), x7 = r7 / (1.0 + r7), x8 = dot(Upsampledcw.xyz, vec3(0.2126, 0.7152, 0.0722));
     float x9 = scaleRatio.x - 1.0, x10 = clamp(own, 0.0, 1.0), x11 = startLerpValue;
     vec3 lk = vec3(0.2126, 0.7152, 0.0722); float cl = dot(rectboxcenter, lk);
@@ -433,8 +457,9 @@ S2_NET_BODY
     float ownc = clamp(own, 0.001, 0.999), lc = clamp(lerpcontribution, 0.01, 0.99);
     float an = ownc / (ownc + (1.0 - ownc) * exp(-z0)), tn = lc / (lc + (1.0 - lc) * exp(-z1));
     float sv = clamp((held + Upsampledcw.w - 1.0) / (S2_HOLD - 1.0), 0.0, 1.0);
-    settled = (alpha > own + 1.0e-4 || an > own + (1.0 - own) * 0.5 ? 0.0 : sv) * (1.0 - depthfactor * fsrX.w);
-    gl_FragColor = vec4(mix(mix(clampedcolor, hc0, tn), cur, clamp(an + reset, 0.0, 1.0)), settled);
+    settled = (alpha > own + 1.0e-4 || an > own + (1.0 - own) * 0.5 ? 0.0 : sv) * (1.0 - depthfactor * fsrX.w) * (1.0 - seeOff);
+    // (behind see-through things the hand-written blend stands, as hd3d-gpu.js s2Net)
+    gl_FragColor = vec4(mix(mix(mix(clampedcolor, hc0, tn), cur, max(clamp(an + reset, 0.0, 1.0), see)), mix(HistoryColor, Upsampledcw.xyz, alpha), seeOff * (1.0 - see * 1.1111)), settled);
     #else
     gl_FragColor = vec4(mix(HistoryColor, Upsampledcw.xyz, alpha), settled);
     #endif
@@ -453,8 +478,10 @@ const depthRT = () => new WebGLRenderTarget(1, 1, { type: HalfFloatType, format:
 const changesRT = () => new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter });
 // the flicker hold alone: the brightness history with whether the pixel flickers beside it (one number)
 const flickRT = () => { const t = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter, count: 2 }); t.textures[1].format = RedFormat; return t; };
-/** Which of FSR 3.1's tricks the passes are built with (x: FSR_X's digits): 'dis shade flicker' as 0s and 1s. A trick that is off is left out of the shaders. */
-export const s2Shape = x => { const v = x || FSR_X; return (v[0] > 0 ? '1' : '0') + (v[4] > 0 ? '1' : '0') + (v[5] > 0 ? '1' : '0'); };
+/** Which of GSSR's parts the passes are built with (x: FSR_X's digits): 'dis shade flicker locks sharp' as 0s and 1s. A part that is off is left out of the shaders. */
+export const s2Shape = x => { const v = x || FSR_X; return (v[0] > 0 ? '1' : '0') + (v[4] > 0 ? '1' : '0') + (v[5] > 0 ? '1' : '0') + (v[1] > 0 ? '1' : '0') + (v[7] === 0 ? '0' : '1'); };
+// (what the mask's sampler holds while no mask is drawn)
+const NO_SEE = new DataTexture(new Uint8Array(4), 1, 1); NO_SEE.needsUpdate = true;
 const halton = (i, b) => { let f = 1, r = 0; for (; i > 0; i = Math.floor(i / b)) { f /= b; r += f * (i % b); } return r; };
 const VP = new Matrix4(), INV = new Matrix4();
 
@@ -466,6 +493,63 @@ class ConvertPass extends Pass {
     s.quad.material = s.convert; r.setRenderTarget(s.mdc); s.quad.render(r);
     if (s.pd.length) { s.quad.material = s.depthLin; r.setRenderTarget(s.pd[s.pc]); s.quad.render(r); s.pc = 1 - s.pc; }   // (kept for the next frame's disocclusion, when it is on)
   }
+}
+/** True for a material drawn see-through or with added light (glass, water, smoke, sparks, glows): hd3d-gpu-motion.js seeThrough, for WebGL. */
+const seeMat = m => !!m && !Array.isArray(m) && m.visible !== false && (m.transparent === true || (m.blending !== NormalBlending && m.blending !== NoBlending));
+const shown = (o, root) => { for (;;) { if (!o.visible) return false; if (o === root) return true; o = o.parent; if (!o) return false; } };
+/** The layer the see-through things are on while the mask is drawn (hd3d.js and its kits use 23 to 30). */
+export const SEE_LAYER = 22, SEE_BIT = 1 << SEE_LAYER;
+// The see-through mask on WebGL: straight after the scene, the see-through things alone are drawn once more, with their
+// own materials and blending, into a picture of bytes that shares the scene's depth (so what is behind a wall stays
+// out). What they leave in its alpha is how much of each pixel they cover, which is what WebGPU's scene pass writes
+// beside the picture (hd3d-gpu-motion.js motionMRT's reactive): three's WebGL materials write one picture only. The
+// convert pass carries it to the upscale pass. Without it nothing tells the shader that what shows through a pane,
+// water or smoke has changed, and a settled pixel's history showed the change a frame or two late: the moving pane
+// of scripts/upscale-compare.cjs scored .84 against the shader as it was at .78 (.78 with the mask), and rain was
+// averaged away (rain-falls: a third of the reference's change from frame to frame was left; nine tenths with it).
+// They are picked by layer (the camera sees only SEE_LAYER for this draw, and the lights are put on it too so each
+// material draws with the shader it already has); a thing with several materials is left out (its solid parts would
+// mark themselves). Nothing see-through in view: nothing is drawn and the mask is off for the frame.
+export class SeePass extends Pass {
+  constructor(s) { super(); this.s = s; this.needsSwap = false; this.scene = null; this.camera = null; this.rts = new Map(); this.list = []; this.lights = []; this.whole = []; this.drawn = 0; this.col = new Color(); }
+  render(r, writeBuffer, readBuffer) {
+    const s = this.s, scene = this.scene, cam = this.camera, list = this.list, lights = this.lights, dt = readBuffer.depthTexture;
+    list.length = lights.length = 0; this.drawn = 0;
+    if (!scene || !cam || !dt) return;
+    // (the scene's list of what draws, the material asked first: most frames of most scenes this is the pass's whole cost)
+    const cm = cam.layers.mask, T = thingsOf(scene);
+    for (let i = 0; i < T.length; i++) { const o = T[i]; if (!o.isLight && seeMat(o.material) && (o.layers.mask & cm) && shown(o, scene)) list.push(o); }
+    if (!list.length) return;
+    for (let i = 0; i < T.length; i++) { const o = T[i]; if (o.isLight && (o.layers.mask & cm) && shown(o, scene)) lights.push(o); }
+    // (one picture for each of the composer's two buffers, whichever the scene was drawn into this frame: each has its own depth)
+    const w = readBuffer.width, h = readBuffer.height, key = `${w}x${h}x${readBuffer.samples}`;
+    let t = this.rts.get(dt);
+    if (!t || t.gsKey !== key) { t?.dispose(); t = new WebGLRenderTarget(w, h, { depthTexture: dt, minFilter: NearestFilter, magFilter: NearestFilter }); t.gsKey = key; this.rts.set(dt, t); }
+    const bg = scene.background, auto = r.autoClear, alpha = r.getClearAlpha(), rt0 = r.getRenderTarget(); r.getClearColor(this.col);
+    for (let i = 0; i < list.length; i++) list[i].layers.mask |= SEE_BIT;
+    for (let i = 0; i < lights.length; i++) lights[i].layers.mask |= SEE_BIT;
+    // (things marked whole, userData.reactive: rain, snow, a train's steam, faint and somewhere new every frame. They
+    // cover their pixels entirely for this draw, as WebGPU's mask has them: our own point shader by its seeWhole, any
+    // other material by its opacity)
+    const whole = this.whole; whole.length = 0;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i].material; if (!m.userData.reactive || whole.includes(m)) continue;
+      whole.push(m, m.opacity); if (m.uniforms?.seeWhole) m.uniforms.seeWhole.value = 1; else m.opacity = 1;
+    }
+    // (no background: three clears the depth with a coloured one, and the depth is the scene's own)
+    cam.layers.mask = SEE_BIT; scene.background = null; r.autoClear = false;
+    try { r.setRenderTarget(t); r.setClearColor(0x000000, 0); r.clear(true, false, false); r.render(scene, cam); }
+    finally {
+      cam.layers.mask = cm; scene.background = bg; r.autoClear = auto; r.setClearColor(this.col, alpha); r.setRenderTarget(rt0);
+      for (let i = 0; i < list.length; i++) list[i].layers.mask &= ~SEE_BIT;
+      for (let i = 0; i < lights.length; i++) lights[i].layers.mask &= ~SEE_BIT;
+      for (let i = 0; i < whole.length; i += 2) { const m = whole[i]; if (m.uniforms?.seeWhole) m.uniforms.seeWhole.value = 0; else m.opacity = whole[i + 1]; }
+      whole.length = 0;
+    }
+    s.cu.SeeMask.value = t.texture; s.cu.seeOn.value = 1; this.drawn = list.length;
+    list.length = lights.length = 0;
+  }
+  dispose() { for (const t of this.rts.values()) t.dispose(); this.rts.clear(); }
 }
 // Upscales the finished small picture into the history, then shows it.
 class UpscalePass extends Pass {
@@ -547,7 +631,8 @@ export class SgsrFrame {
 export class SGSR2 {
   constructor() {
     this.cu = { InputDepth: { value: null }, PrevDepth: { value: null }, clipToPrevClip: { value: new Matrix4() }, renderSize: { value: new Vector2() }, renderSizeRcp: { value: new Vector2() }, cameraFovAngleHor: { value: 1 },
-      cameraNF: { value: new Vector2(.1, 1000) }, jitterMove: { value: new Vector2() }, orthoCam: { value: 0 }, fsrX: { value: new Vector4(FSR_X[0], FSR_X[1], FSR_X[2], FSR_X[3]) } };
+      cameraNF: { value: new Vector2(.1, 1000) }, jitterMove: { value: new Vector2() }, orthoCam: { value: 0 }, fsrX: { value: new Vector4(FSR_X[0], FSR_X[1], FSR_X[2], FSR_X[3]) },
+      SeeMask: { value: NO_SEE }, seeOn: { value: 0 } };
     this.uu = { PrevOutput: { value: null }, MotionDepthClipAlphaBuffer: { value: null }, InputColor: { value: null }, renderSize: this.cu.renderSize, renderSizeRcp: this.cu.renderSizeRcp,
       outputSize: { value: new Vector2() }, jitterOffset: { value: new Vector2() }, scaleRatio: { value: new Vector2() }, minLerpContribution: { value: 0 }, reset: { value: 1 },
       LockHist: { value: null }, lockDec: { value: .005 }, fsrX: this.cu.fsrX, Changes: { value: null }, fsrY: { value: new Vector4(FSR_X[4], FSR_X[5], FSR_X[6], 0) } };
@@ -561,6 +646,8 @@ export class SGSR2 {
     // (sd) and the brightness history (lh), or the flicker hold's one pair (fl)
     this.pd = []; this.sd = null; this.lh = []; this.fl = []; this.lc = 0; this.shape = ''; this.lu.MotionDepthClipAlphaBuffer.value = this.mdc.texture;
     this.convertPass = new ConvertPass(this); this.upscalePass = new UpscalePass(this);
+    /** The see-through mask's pass (WebGL has no second picture from the scene's pass): put before convertPass with its scene and camera set, or left out. */
+    this.seePass = new SeePass(this);
     this.f = new SgsrFrame();
   }
   /** Our two changes to the upscale pass on (the usual) or off: Qualcomm's shader as it was. A change builds the shader again and starts the history again. */
@@ -585,7 +672,7 @@ export class SGSR2 {
   // draws two pictures where they were two passes, the motion pass reads last frame's depth nowhere, the upscale
   // reads no patch averages and no smaller copies are made. The picture is the same; a new shape starts the history again.
   shaped(x) {
-    const k = this.tuned ? s2Shape(x) : '000'; if (k === this.shape) return;
+    const k = this.tuned ? s2Shape(x) : '00000'; if (k === this.shape) return;
     this.shape = k;
     const dis = k[0] === '1', shade = k[1] === '1', flick = k[2] === '1', full = dis || shade;
     for (const t of [...this.pd, this.sd, ...this.lh, ...this.fl]) t?.dispose();
@@ -593,13 +680,15 @@ export class SGSR2 {
     if (this.sd) this.sd.texture.generateMipmaps = shade;   // (the smaller copies: only for the shading change)
     const set = (m, key, v) => { if (v == null) delete m.defines[key]; else m.defines[key] = v; m.needsUpdate = true; };
     set(this.convert, 'S2_DIS', dis ? 1 : null); set(this.upscale, 'S2_SHADE', shade ? 1 : null); set(this.upscale, 'S2_INST', full && flick ? 'z' : flick ? 'x' : null);
+    // (the locks and the sharp history read: on unless a test or the tour's GSSR runs switch one off, to see what it costs)
+    set(this.upscale, 'S2_LOCKS', k[3] === '1' ? 1 : null); set(this.upscale, 'S2_SHARP', k[4] === '1' ? 1 : null);
     const w = this.mdc.width, h = this.mdc.height; for (const t of [...this.pd, this.sd, ...this.lh, ...this.fl]) t?.setSize(w, h);
     this.f.key = '';
   }
   /** Before drawing: sizes, the camera's move since last frame, and this frame's jitter on cam. */
   begin(cam, pw, ph, ow, oh, view, now, cut = false) {
     const cu = this.cu, uu = this.uu, f = this.f;
-    this.shaped(this.fsr);
+    this.shaped(this.fsr); cu.seeOn.value = 0;   // (the mask: on for the frame when seePass draws one)
     if (this.mdc.width !== pw || this.mdc.height !== ph || this.hist[0].width !== ow || this.hist[0].height !== oh) { this.mdc.setSize(pw, ph); for (const d of [...this.pd, this.sd, ...this.lh, ...this.fl]) d?.setSize(pw, ph); for (const h of this.hist) h.setSize(ow, oh); }
     f.begin(cam, pw, ph, ow, oh, view, now, cut);
     cu.renderSize.value.copy(f.renderSize); cu.renderSizeRcp.value.set(1 / pw, 1 / ph); uu.outputSize.value.copy(f.outputSize);
@@ -610,5 +699,5 @@ export class SGSR2 {
   }
   /** After drawing: the camera without jitter again. */
   end(cam) { this.f.end(cam); }
-  dispose() { for (const t of [this.mdc, ...this.hist, ...this.pd, this.sd, ...this.lh, ...this.fl]) t?.dispose(); for (const m of [this.convert, this.upscale, this.copy, this.depthLin, this.changes, this.lumHist, this.flicker]) m.dispose(); this.quad.dispose(); }
+  dispose() { for (const t of [this.mdc, ...this.hist, ...this.pd, this.sd, ...this.lh, ...this.fl]) t?.dispose(); for (const m of [this.convert, this.upscale, this.copy, this.depthLin, this.changes, this.lumHist, this.flicker]) m.dispose(); this.quad.dispose(); this.seePass.dispose(); }
 }
