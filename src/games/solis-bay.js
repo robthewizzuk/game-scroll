@@ -596,7 +596,7 @@ function make(api) {
     wear(shack, { edges: 0.6, dirt: 0.5, ground: 0.45, seed: 8 });
     beachPropsGroup.add(shack);
     addYardStaticCollider(shack, shapes);
-    v.decal(shack, [BEACH_LOT.x - 1.82, BEACH_LOT.y + 1.3, BEACH_LOT.z], [-1, 0, 0], mark('logo', { text: 'BAYWATCH', colour: '#1f5fa8', size: 0.8 }));
+    v.decal(shack, [BEACH_LOT.x - 1.82, BEACH_LOT.y + 1.3, BEACH_LOT.z], [-1, 0, 0], mark('logo', { text: 'LIFEGUARD', colour: '#1f5fa8', size: 0.8 }));
     v.decal(shack, [BEACH_LOT.x, BEACH_LOT.y + 1.1, BEACH_LOT.z + 1.52], [0, 0, 1], mark('rust', { size: 0.85 }));
     decalTargetMeshes.push(shack);
 
@@ -669,6 +669,7 @@ function make(api) {
       traffic: trafficScale,
       people: peopleScale,
       crowd: true,
+      lean: true,   // (people seen close at the middle level of detail: this city is a lot for a phone)
       paint: true,
       fleet: true,
       parked: true,
@@ -718,7 +719,9 @@ function make(api) {
     if (warmupFolk) { warmupFolk.lod = 1; warmupFolk.userData.noFade = true; }
 
     inside = new Interiors(metro, { world, link: false, reach: 3.0, people: 1, auto: true, seed: 77 });
-    cover = new Cover3D({ world, ms: 0.25, space: 2.0, floors: 1, cell: 4 });
+    // (squares of 2 m: the same places looked at as with 4 m squares, a quarter of them at a time, so no one frame does
+    // a whole 4 m square's rays)
+    cover = new Cover3D({ world, ms: 0.25, space: 2.0, floors: 1, cell: 2 });
     hide = new TakeCover(cover);
     swim = new Swimmer({ height: 1.8, water: metro.water, world });
     pickups = new Pickups({ reach: 1.9 });
@@ -889,14 +892,14 @@ function make(api) {
 
   const K = gs.tweak('Feel', {
     walkSpeed: [4.8, 2.5, 8, 'walking speed (m/s)'],
-    sprintSpeed: [7.2, 4, 11, 'sprinting speed (m/s)'],
+    sprintSpeed: [5.351, 4, 11, 'sprinting speed (m/s)'],
     carTop: [25, 14, 36, 'top driving speed (m/s)'],
     carAccel: [14.5, 7, 24, 'driving acceleration (m/s^2)'],
-    carTurn: [2.15, 1.2, 3.6, 'steering responsiveness'],
+    carTurn: [3.0816, 1.2, 3.6, 'steering responsiveness'],
     carGrip: [8.2, 4, 13, 'lateral cornering grip'],
     daySpeed: [0.04, 0, 1, 'time-of-day speed (hours per real second)'],
     dropRep: [28, 15, 60, 'Rep earned per mission objective'],
-    escapeRep: [25, 10, 50, 'Rep earned when escaping SBPD pursuit'],
+    escapeRep: [29.24, 10, 50, 'Rep earned when escaping SBPD pursuit'],
   });
 
   // Zero-churn per-slot fitted string cache
@@ -3130,7 +3133,9 @@ function make(api) {
         if (!inCar && !inBoat && !inHeli && !carTrip) {
           if (hide.busy) hide.leave();
           else {
-            cover.around(mover.feet, 6);
+            // (take() feels for the nearest wall with its own rays; looking over the 12 m round the lead first, all in
+            // this frame, was a 13 ms stall on every tap of the cover button. cover.update() below looks it over a
+            // square at a time while the lead is in cover)
             if (hide.take(mover.feet, activeLead.foot.heading)) say('In Cover · AIM to peek', '#8ef5c8', 2.0);
           }
         }
@@ -3503,9 +3508,10 @@ function make(api) {
       else if (!inCar) {
         const fastPhys = carTrip || pulledDrivers.length > 0;
         const activePhys = fastPhys || law.units.length > 0 || law.officers.length > 0 || hasLitBarrel || shots.list.length > 0;
-        if (fastPhys ? (st & 1) === 1 : activePhys ? (st & 3) === 1 : st === 5) {
-          world.step(Math.min(0.033, sdt * (fastPhys ? 2 : activePhys ? 4 : 8)));
-        }
+        // (with nothing fast going on, a sixtieth of a second at a time on twice as many frames: the same world time as
+        // a thirtieth on half of them, which was two steps of the physics in one frame, the slowest frame of every eight)
+        if (fastPhys) { if ((st & 1) === 1) world.step(Math.min(0.033, sdt * 2)); }
+        else if (activePhys ? (st & 1) === 1 : (st & 3) === 3) world.step(Math.min(1 / 60, sdt * (activePhys ? 2 : 4)));
       }
 
       if (!inCar && !inBoat && !inHeli && !carTrip) {
