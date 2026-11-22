@@ -342,6 +342,23 @@ const UPSCALE = /* glsl */`
 
   float FastLanczos(float base) { float y = base - 1.0; float y2 = y * y; float y_temp = 0.75 * y + y2; return y_temp * y2; }
   #ifdef S2_TUNED
+  // FIRST: the first frame after a cut (announced, or seen by the cut check) has no history to gather from, and the
+  // pass's own five small pixels round each screen pixel drew it blocky, stair-stepped along every edge (Rob on his Fold,
+  // 2026-11-22: "much more pixelated than the true picture"). Drawn instead with Catmull-Rom over the small picture's
+  // 4 x 4 pixels round the place, held inside its middle four so edges ring no further than they are
+  // (as hd3d-gpu.js firstFrame). The frames after gather from it as from any other.
+  vec3 firstFrame(highp vec2 uv) {
+    highp vec2 p = uv * renderSize - 0.5, b = floor(p), f = p - b;
+    vec4 wx = vec4(f.x * (f.x * (-0.5 * f.x + 1.0) - 0.5), f.x * f.x * (1.5 * f.x - 2.5) + 1.0, f.x * (f.x * (-1.5 * f.x + 2.0) + 0.5), f.x * f.x * (0.5 * f.x - 0.5));
+    vec4 wy = vec4(f.y * (f.y * (-0.5 * f.y + 1.0) - 0.5), f.y * f.y * (1.5 * f.y - 2.5) + 1.0, f.y * (f.y * (-1.5 * f.y + 2.0) + 0.5), f.y * f.y * (0.5 * f.y - 0.5));
+    ivec2 B = ivec2(b), hi = ivec2(renderSize) - 1; vec3 sum = vec3(0.0), lo = vec3(1e9), top = vec3(-1e9);
+    for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+      vec3 v = texelFetch(InputColor, clamp(B + ivec2(i - 1, j - 1), ivec2(0), hi), 0).rgb;
+      sum += v * wx[i] * wy[j];
+      if (i > 0 && i < 3 && j > 0 && j < 3) { lo = min(lo, v); top = max(top, v); }
+    }
+    return clamp(sum, lo, top);
+  }
   // the history read sharply: Catmull-Rom in 5 reads (the middle 2 x 2 in one, and the four edges)
   vec4 sharpHistory(highp vec2 uv) {
     highp vec2 ts = outputSize, P = uv * ts, c = floor(P - 0.5) + 0.5, f = P - c, f2 = f * f, f3 = f2 * f;
@@ -536,6 +553,9 @@ S2_NET_BODY
     gl_FragColor = vec4(mix(mix(mix(clampedcolor, hc0, tn), cur, max(clamp(an + reset, 0.0, 1.0), see)), mix(HistoryColor, Upsampledcw.xyz, alpha), seeOff * (1.0 - see * 1.1111)), settled);
     #else
     gl_FragColor = vec4(mix(HistoryColor, Upsampledcw.xyz, alpha), settled);
+    #endif
+    #ifdef S2_TUNED
+    if (reset > 0.5) gl_FragColor.rgb = firstFrame(Jitteruv);
     #endif
     gsLock = vec4(lockOut, 0.0, 0.0, 1.0);
   }`;

@@ -2466,6 +2466,27 @@ function sharePictures(steps) {
 // pixel where it was four in two pictures, the motion pass reads last frame's depth nowhere and the upscale reads
 // no patch averages. The sums are the same ones, so the picture is too (upscale-compare: the same scores to within a run's own spread); a switch that changes the shape (HD.sgsrFsr, the
 // frame lab) builds the chain again.
+// The first frame after a cut, smoothly (as sgsr2.js FIRST): Catmull-Rom over the small picture's 4 x 4 pixels round
+// the place (J), held inside its middle four so its edges ring no further than they are. Only where the frame starts
+// again (reset): the sixteen reads are skipped on every other frame.
+function firstFrame(c, reset, low, J, rs) {
+  return Fn(() => {
+    const o = vec4(c).toVar();
+    If(reset.greaterThan(.5), () => {
+      const p = J.mul(rs).sub(.5), b = floor(p), f = p.sub(b), hi = ivec2(rs).sub(1), B = ivec2(b);
+      const wt = t => [t.mul(t.mul(t.mul(-.5).add(1)).sub(.5)), t.mul(t).mul(t.mul(1.5).sub(2.5)).add(1), t.mul(t.mul(t.mul(-1.5).add(2)).add(.5)), t.mul(t).mul(t.mul(.5).sub(.5))];
+      const wx = wt(f.x), wy = wt(f.y);
+      let sum = vec3(0), lo = null, top = null;
+      for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) {
+        const v = low.load(clamp(B.add(ivec2(i - 1, j - 1)), ivec2(0, 0), hi)).rgb;
+        sum = sum.add(v.mul(wx[i].mul(wy[j])));
+        if ((i === 1 || i === 2) && (j === 1 || j === 2)) { lo = lo ? min(lo, v) : v; top = top ? max(top, v) : v; }
+      }
+      o.assign(vec4(clamp(sum, lo, top), o.a));
+    });
+    return o;
+  })();
+}
 function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Shape()) {
   const disOn = tuned && shape[0] === '1', shadeOn = tuned && shape[1] === '1', flickOn = tuned && shape[2] === '1', full = disOn || shadeOn;
   // (the locks and the sharp history read, each on unless a test or the tour's GSSR runs switch it off to see what it costs)
@@ -2703,11 +2724,14 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
       const add = select(here, thin, float(0)).mul(float(1).sub(seeOff));
       lockOut = max(min(held.add(add), 2).sub(U.lockDec.mul(float(1).sub(dec))), 0).mul(U.fsr.y);
     }
-    return { args, lock: lockOut };
+    return { args, lock: lockOut, J };
   };
   const I = inputs();
   // the hand-written blend (S2_UP) or the learned one (s2Net)
-  const upscale = net ? s2Net(net)(I.args, half) : S2_UP(I.args, half);
+  let upscale = net ? s2Net(net)(I.args, half) : S2_UP(I.args, half);
+  // the first frame after a cut (announced, or seen by the cut check) has no history to gather from: the pass's own five
+  // small pixels around each screen pixel drew it blocky. It is drawn smoothly instead (FIRST: sgsr2.js has the why)
+  if (tuned) upscale = firstFrame(upscale, RESET, low, I.J, U.rs);
   const both = c => lockOn ? new OutputStructNode(c, vec4(I.lock, 0, 0, 1)) : c;   // (the picture, and the locks beside it where they are on)
   const upMat = new NodeMaterial(); upMat.fragmentNode = both(upscale); upMat.name = 'SGSR2';
   // Beside the learned blend, the hand-written one from the same inputs into the same pictures (light: hd3d.js asks

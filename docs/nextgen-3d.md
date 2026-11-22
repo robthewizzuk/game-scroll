@@ -347,7 +347,9 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   camera jump (`v.cut()`) starts SGSR 2's history again, and so does a cut nobody announced: each frame GSSR
   checks how much of its history still fits the new frame once moved along the game's own motion (2,304 points,
   one tiny pass), and where most of it misses (another scene from the same camera, a light switched on, a flash)
-  the frame starts again as after `v.cut()`. Ordinary play reads far under its line, and it may call at most two
+  the frame starts again as after `v.cut()`. A frame that starts again has no history to gather from, so it is
+  drawn from the small picture with a smooth Catmull-Rom upscale (`sgsr2.js` FIRST, `hd3d-gpu.js` `firstFrame`), not
+  the pass's own five small pixels round each screen pixel, which drew it blocky along every edge. Ordinary play reads far under its line, and it may call at most two
   cuts close together and then one in twelve frames, so a strobing picture cannot keep the history empty
   (`sgsr2.js`, "The cut check"; `__hd.sgsrFsr`'s ninth digit switches it off). The history is the final
   picture's size and is kept when only the 3D's own size changes (a quality step, the picture's own detail);

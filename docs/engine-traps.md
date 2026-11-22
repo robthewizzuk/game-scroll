@@ -134,6 +134,14 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 
 ## GSSR's history
 
+- **The app starts WebGPU on the first Play of a 3D game** (`main.js` `GPU_AT_PLAY`, `gpu.js` `gpuWait`), not as the 3D
+  parts load. Anything else that draws 3D in the app (the phone test tour's engine test scenes) calls `gpuWait()`
+  itself first: until 2026-11-22 the tour did not, so a tour opened before any 3D game drew everything with WebGL and
+  reported no chip times (Rob's Fold, GSSR's runs).
+- **The first frame after a cut has no history.** The upscale pass's own five small pixels round each screen pixel
+  drew it blocky along every edge (Rob saw it on the cut check's pictures). It is drawn with Catmull-Rom from the
+  small picture instead (`sgsr2.js` FIRST, `hd3d-gpu.js` `firstFrame`); a new way of starting again must keep it.
+
 - **What starts the history again is one key in `SgsrFrame.begin`** (`sgsr2.js`): the final picture's size, another
   view, a long pause, `v.cut()`. The 3D's own size was in that key until 2026-11-22, so every quality step and every
   change of the picture's own detail (`detail-size.js`, in tenths) threw the gathered picture away: a still picture went
