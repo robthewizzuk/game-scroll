@@ -242,5 +242,56 @@ import * as T from 'three';
     const bb = new T.Box3().setFromObject(obj), s = bb.getSize(new T.Vector3());
     assert.ok(obj.children.length > 0 && s.x > 0.1 && s.y > 0.1 && s.z > 0.04, `${lbl} builds non-empty 3D mesh`);
   }
+
+  // the top guesses: things it can make (one domain's kind never paired with another's), best first, sure of a clear prompt
+  const taxi = generate.choices('yellow taxi');
+  assert.ok(taxi.length === 3 && taxi[0].label === 'taxi' && taxi[0].domain === 'vehicle' && taxi[0].confidence > .6 && taxi[0].confidence >= taxi[1].confidence, `yellow taxi: taxi first (${taxi.map(c => c.label).join(', ')})`);
+  assert.ok(taxi[0].spec.options?.style === 'taxi' && taxi[0].spec.colour === '#f0c022', 'its spec is the taxi style in the yellow named, exactly');
+  const { ASSEMBLE_SCHEMA } = await import('../../src/kit/models/assemble.js');
+  for (const c of generate.choices('glowing rune sword', { n: 5 })) assert.ok(c.domain === 'sculpt' || ASSEMBLE_SCHEMA.domainKinds[c.domain].includes(c.kind), `a guess is a kind its domain has (${c.domain}:${c.kind})`);
+  const swordGuess = generate.choices(swordStroke);
+  assert.ok(swordGuess.at(-1).freeform && swordGuess.at(-1).spec.freeform && swordGuess.length === 4, 'a drawing also gets itself made solid as the last choice');
+  for (const c of swordGuess.slice(0, 3)) if (c.domain === 'sculpt') assert.ok(c.spec.shapes.length >= 2, `a sculpt guess has its own archetype's shapes (${c.label})`);
+  const words = generate.known('three pumpkins a barrel');
+  assert.deepEqual(words.unknown, ['three', 'pumpkins'], 'known(): the words it never saw (a plural counts as its word)');
+  assert.ok(words.known.includes('barrel') && generate.known('barrels').unknown.length === 0, 'and the ones it did');
+
+  // more words: everyday names and a vehicle's style from its synonyms
+  for (const [p, dom, kind, style] of [['fire engine', 'vehicle', 'truck', 'fire'], ['a jeep', 'vehicle', 'car', 'jeep'], ['ambulance', 'vehicle', 'car', 'ambulance'], ['double decker bus', 'vehicle', 'bus', 'double'], ['puppy', 'creature', 'dog'], ['treasure chest', 'prop', 'chest'], ['barrels', 'prop', 'barrel']]) {
+    const sp = generate.spec(p, { seed: 3 });
+    assert.ok(sp.domain === dom && sp.kind === kind && (!style || sp.options?.style === style), `"${p}": ${dom}:${kind}${style ? ' ' + style : ''} (got ${sp.domain}:${sp.kind} ${sp.options?.style || ''})`);
+  }
+
+  // a metal named as a colour goes on the metal parts: a golden pistol's slide, not its grip
+  const gp = generate.spec('golden pistol', { seed: 3 });
+  assert.ok(gp.options?.metal === '#d4a537' && !gp.finish && !gp.colour, 'golden pistol: metal gold, polymer as it was');
+  const gun = generate('golden pistol', { seed: 3 }), colourOf = n => gun.getObjectByName(n)?.material.color.getHexString();
+  assert.ok(colourOf('steel') !== generate('pistol', { seed: 3 }).getObjectByName('steel').material.color.getHexString() && colourOf('grip') === generate('pistol', { seed: 3 }).getObjectByName('grip').material.color.getHexString(), 'its slide changes, its grip does not');
+  assert.ok(generate.spec('red and gold pistol', { seed: 3 }).finish === '#c82d2d', 'a colour beside the metal still colours its polymer');
+  assert.equal(generate.spec('golden crown', { seed: 3 }).materials[0][1].colour, '#d4a537', 'a sculpt in a named colour: its main material in it, exactly');
+  assert.equal(generate.spec('golden chest', { seed: 3 }).options?.metal, '#d4a537', 'a golden chest: gold on its metal parts (props.js metal, seen in the picture check)');
+
+  // drawings: half an outline spun round, a fat outline puffed up, a thin one cut out flat
+  const half = [[{ x: 100, y: 10 }, { x: 140, y: 30 }, { x: 160, y: 120 }, { x: 140, y: 190 }, { x: 100, y: 200 }]];
+  const blob = [Array.from({ length: 25 }, (_, i) => ({ x: 100 + Math.cos(i / 24 * 6.283) * 80, y: 100 + Math.sin(i / 24 * 6.283) * 60 }))];
+  const star = [Array.from({ length: 11 }, (_, i) => { const a = i / 10 * 6.283 - 1.571, r = i % 2 ? 20 : 90; return { x: 100 + Math.cos(a) * r, y: 100 + Math.sin(a) * r }; })];
+  assert.ok(generate.strokesToShapes(half)[0].lathe, 'half an outline is spun round (lathe)');
+  assert.ok(generate.strokesToShapes(blob)[0].puff, 'a fat closed outline is puffed up');
+  assert.ok(generate.strokesToShapes(star)[0].extrude, 'a thin one (a star) is cut out flat');
+  assert.ok(generate.strokesToShapes(blob, 1, .16, .026, 'round')[0].lathe && generate.strokesToShapes(blob, 1, .16, .026, 'flat')[0].extrude, 'shape: says which');
+  for (const [lbl, sk] of [['vase', half], ['blob', blob]]) {
+    const g = generate(sk, { mode: 'freeform', res: 20 }), sz = new T.Box3().setFromObject(g).getSize(new T.Vector3());
+    assert.ok(sz.x > .1 && sz.y > .1 && sz.z > .1, `${lbl}: solid in all three directions (${sz.toArray().map(v => v.toFixed(2))})`);
+  }
+
+  // fewer triangles where nothing bends, the same outline
+  const { sculptArrays } = await import('../../src/kit/models/sculpt-arrays.js');
+  const lumpy = [{ ball: .5 }, { ball: .3, at: [.45, .2, 0] }, { box: [.6, .2, .6], at: [0, -.45, 0], round: .05 }];
+  const full = sculptArrays(lumpy, { res: 48 }), thin = sculptArrays(lumpy, { res: 48, simplify: .001 });
+  const ext = A => { const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (let i = 0; i < A.P.length; i++) { lo[i % 3] = Math.min(lo[i % 3], A.P[i]); hi[i % 3] = Math.max(hi[i % 3], A.P[i]); } return [...lo, ...hi]; };
+  assert.ok(thin.I.length < full.I.length / 2, `simplify thins the mesh (${full.I.length / 3} -> ${thin.I.length / 3} triangles)`);
+  assert.ok(ext(full).every((v, i) => Math.abs(v - ext(thin)[i]) < .01), 'and keeps its size');
+  assert.equal(generate.spec('mushroom', { seed: 3 }).simplify, .001, 'a generated sculpt is thinned by a millimetre a metre');
+
   console.log('gs.models: on-device generate() ok');
 }

@@ -5,10 +5,37 @@
 import {
   Euler, Matrix4, Quaternion, Vector3, Vector2, Color,
   BoxGeometry, SphereGeometry, CylinderGeometry, ConeGeometry, TorusGeometry, CapsuleGeometry,
-  ExtrudeGeometry, Shape, Path,
+  ExtrudeGeometry, LatheGeometry, Shape, Path,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { surfaceNets } from 'isosurface';
+import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
+
+// (simplify needs the simplifier in: generate.load() and the worker's job wait for it, so a mesh is the same wherever it is made)
+export const simplifierReady = MeshoptSimplifier.ready;
+let canSimplify = false; MeshoptSimplifier.ready.then(() => { canSimplify = true; }, () => {});
+/**
+ * Fewer triangles where the surface is flat or gently curved: surface nets make even little triangles everywhere,
+ * most of them where nothing bends. error: how far the surface may move, as a share of the mesh's size (.002: a
+ * fifth of a millimetre on a metre-tall thing, under a pixel at any distance a game shows it). The kept corners keep
+ * their positions, normals (the field's own), uvs and colours, so the shading is the same.
+ */
+function thin(A, error) {
+  if (!canSimplify || !(error > 0) || A.I.length < 3000) return A;
+  const [I2] = MeshoptSimplifier.simplify(A.I instanceof Uint32Array ? A.I : new Uint32Array(A.I), A.P, 3, 0, error, []);
+  if (I2.length >= A.I.length * .9) return A;
+  const n = A.P.length / 3, map = new Int32Array(n).fill(-1); let m = 0;
+  for (let i = 0; i < I2.length; i++) if (map[I2[i]] < 0) map[I2[i]] = m++;
+  const P = new Float32Array(m * 3), N = new Float32Array(m * 3), U = new Float32Array(m * 2), C = A.C ? new Float32Array(m * 3) : null;
+  for (let v = 0; v < n; v++) {
+    const w = map[v]; if (w < 0) continue;
+    for (let k = 0; k < 3; k++) { P[w * 3 + k] = A.P[v * 3 + k]; N[w * 3 + k] = A.N[v * 3 + k]; if (C) C[w * 3 + k] = A.C[v * 3 + k]; }
+    U[w * 2] = A.U[v * 2]; U[w * 2 + 1] = A.U[v * 2 + 1];
+  }
+  const I = new (m > 65535 ? Uint32Array : Uint16Array)(I2.length);
+  for (let i = 0; i < I2.length; i++) I[i] = map[I2[i]];
+  return { P, N, U, C, I };
+}
 
 const len3 = (x, y, z) => Math.sqrt(x * x + y * y + z * z), len2 = (x, y) => Math.sqrt(x * x + y * y);
 // signed distance (negative inside) for each kind, in the shape's own space
@@ -33,18 +60,42 @@ const KINDS = {
     return len3(px - bx * t, py - by * t, pz - bz * t) - (s.r ?? .1);
   },
 };
+// signed distance to a closed 2D outline [[x, y], ...] (negative inside)
+function poly2(pts, x, y) {
+  let d = Infinity, sgn = 1;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [ax, ay] = pts[j], [bx, by] = pts[i], ex = bx - ax, ey = by - ay, wx = x - ax, wy = y - ay;
+    const t = Math.max(0, Math.min(1, (wx * ex + wy * ey) / (ex * ex + ey * ey || 1))), qx = wx - ex * t, qy = wy - ey * t;
+    d = Math.min(d, qx * qx + qy * qy);
+    const c1 = y >= ay, c2 = y < by, c3 = ex * wy > ey * wx;
+    if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) sgn = -sgn;
+  }
+  return sgn * Math.sqrt(d);
+}
+// { puff: [[x, y], ...], depth }: an outline blown up like a cushion, round at its edges and thickest (depth) in the
+// middle, as far in as `soft` (its edge's curve: a little more than half the depth, unless said)
+KINDS.puff = (s, x, y, z) => {
+  const d2 = poly2(s.puff, x, y), H = (s.depth ?? .2) / 2;
+  if (d2 >= 0) return len2(d2, Math.abs(z));
+  const E = s.soft ?? H * 2.2, f = Math.min(1, -d2 / E), t = H * Math.sqrt(f * (2 - f));
+  return Math.max(d2, Math.abs(z) - t);
+};
 const kindOf = s => Object.keys(KINDS).find(k => s[k] !== undefined);
 const smin = (a, b, k) => { if (k <= 0) return Math.min(a, b); const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * .25; };
 const smax = (a, b, k) => -smin(-a, -b, k);
 
 export const slotOf = s => s && (s.material_slot_id ?? s.materialSlot ?? s.slot ?? s.material ?? s.mat);
-export const isRigidOrExtrude = s => !!(s && (s.extrude !== undefined || s.rigid));
+export const isRigidOrExtrude = s => !!(s && (s.extrude !== undefined || s.lathe !== undefined || s.rigid));
 export const isMultiSculpt = (shapes, o = {}) => Array.isArray(shapes) && (!!o?.materials || !!o?.group || shapes.some(s => slotOf(s) !== undefined || isRigidOrExtrude(s)));
 
 // how far each shape reaches (for the box the mesh is made in)
 function reach(s) {
   const k = kindOf(s), sc = s.scale ? Math.max(...[].concat(s.scale)) : 1;
   if (k === 'capsule') return { c: s.capsule[0].map((v, i) => (v + s.capsule[1][i]) / 2), r: len3(...s.capsule[0].map((v, i) => v - s.capsule[1][i])) / 2 + (s.r ?? .1) };
+  if (k === 'puff') {
+    let r = 0; for (const [x, y] of s.puff) r = Math.max(r, len2(x, y));   // (round its own middle: a turn keeps it inside)
+    return { c: s.at || [0, 0, 0], r: (r + (s.depth ?? .2) / 2) * sc };
+  }
   const r = k === 'ball' ? s.ball : k === 'box' ? len3(...s.box) / 2 : k === 'cylinder' ? len2(s.cylinder[0], s.cylinder[1] / 2) : k === 'torus' ? s.torus[0] + s.torus[1] : len2(s.cone[0], s.cone[1]);
   return { c: s.at || [0, 0, 0], r: r * sc };
 }
@@ -77,7 +128,7 @@ function prepare(s, blend) {
  * The mesh for shapes (as gs.models.sculpt takes them) as plain arrays: { P (positions), N (normals),
  * U (uvs), C (colours, or null), I (faces) }.
  */
-export function sculptArrays(shapes, { blend = .08, res = 48, bounds = null, colour = '#ffffff', color } = {}) {
+export function sculptArrays(shapes, { blend = .08, res = 48, bounds = null, colour = '#ffffff', color, simplify = 0 } = {}) {
   let field, parts = null;
   if (typeof shapes === 'function') {
     if (!bounds) throw new Error('gs.models.sculpt: a distance function needs bounds: [[x, y, z], [x, y, z]]');
@@ -137,7 +188,7 @@ export function sculptArrays(shapes, { blend = .08, res = 48, bounds = null, col
     flip += fx * N[a * 3] + fy * N[a * 3 + 1] + fz * N[a * 3 + 2] < 0 ? 1 : -1;
   }
   cells.forEach(([a, b, c], t) => { idx[t * 3] = a; idx[t * 3 + 1] = flip > 0 ? c : b; idx[t * 3 + 2] = flip > 0 ? b : c; });
-  return { P, N, U, C, I: idx };
+  return thin({ P, N, U, C, I: idx }, simplify);
 }
 
 /* ---------- Un-voxelized rigid boxes & extruded 2D silhouettes + multi-slot merging ---------- */
@@ -171,6 +222,9 @@ function rigidOrExtrudeArrays(s, { uvTile = 1 } = {}) {
       pos.needsUpdate = true;
       g.computeVertexNormals();
     }
+  } else if (s.lathe !== undefined) {   // { lathe: [[r, y], ...] }: a half outline spun round the upright axis (a vase, a bottle)
+    if (!Array.isArray(s.lathe) || s.lathe.length < 2) throw new Error('gs.models.sculpt: lathe needs >= 2 [radius, y] points');
+    g = new LatheGeometry(s.lathe.map(([r, y]) => new Vector2(Math.max(0, r), y)), Math.max(6, Math.min(64, s.seg ?? 32)));
   } else if (s.box !== undefined || Array.isArray(s.rigid)) {
     const [w, h, d] = s.box ?? s.rigid, r = s.round || 0;
     g = r > 0 ? new RoundedBoxGeometry(w, h, d, s.seg ?? 2, Math.min(r, w / 2, h / 2, d / 2) * .999) : new BoxGeometry(w, h, d);
@@ -199,7 +253,7 @@ function rigidOrExtrudeArrays(s, { uvTile = 1 } = {}) {
     g.translate((v0.x + v1.x) / 2, (v0.y + v1.y) / 2, (v0.z + v1.z) / 2);
     at = [0, 0, 0];
   } else {
-    throw new Error('gs.models.sculpt: rigid/extrude shape needs box, ball, cylinder, cone, torus, capsule, extrude, or rigid dimensions');
+    throw new Error('gs.models.sculpt: rigid/extrude shape needs box, ball, cylinder, cone, torus, capsule, extrude, lathe, or rigid dimensions');
   }
 
   const sc = s.scale === undefined ? [1, 1, 1] : [].concat(s.scale).length === 1 ? [s.scale, s.scale, s.scale] : s.scale;
@@ -270,7 +324,7 @@ function mergeArrayParts(parts, defaultCol = '#ffffff') {
  */
 export function sculptMultiArrays(shapes, o = {}) {
   if (!Array.isArray(shapes)) throw new Error('gs.models.sculpt: multi-material sculpt expects a shapes array');
-  const { blend = .08, res = 48, bounds = null, colour = '#ffffff', color, uvTile = 1 } = o;
+  const { blend = .08, res = 48, bounds = null, colour = '#ffffff', color, uvTile = 1, simplify = 0 } = o;
   const defaultCol = colour ?? color ?? '#ffffff';
   const buckets = new Map(), globalCuts = [];
   const bucket = key => { let b = buckets.get(key); if (!b) buckets.set(key, b = { sdf: [], cuts: [], rigids: [] }); return b; };
@@ -294,7 +348,7 @@ export function sculptMultiArrays(shapes, o = {}) {
     const slotParts = [];
     if (b.sdf.length) {
       const sdfList = [...b.sdf, ...b.cuts, ...globalCuts];
-      const arr = sculptArrays(sdfList, { blend, res, bounds, colour: defaultCol });
+      const arr = sculptArrays(sdfList, { blend, res, bounds, colour: defaultCol, simplify });
       if (uvTile !== 1) for (let i = 0; i < arr.U.length; i++) arr.U[i] /= uvTile;   // (the same tiling as the rigid parts beside it)
       if (arr.P.length > 0 && arr.I.length > 0) slotParts.push(arr);
     }

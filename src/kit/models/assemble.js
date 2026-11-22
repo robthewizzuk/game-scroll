@@ -514,7 +514,7 @@ export function assemble(spec, opts = {}, _depth = 0) {
       ? expandShapes(merged.shapes)
       : typeof merged.shapes === 'function' ? merged.shapes : [];
     const built = (typeof shapes === 'function' || shapes.length)
-      ? sculpt(shapes, { blend, res, bounds, colour: domCol, materials: merged.materials, wear: wr, group: true, name: name || 'asset', uvTile: merged.uvTile ?? .25 })
+      ? sculpt(shapes, { blend, res, bounds, colour: domCol, materials: merged.materials, wear: wr, group: true, name: name || 'asset', uvTile: merged.uvTile ?? .25, ...(merged.simplify ? { simplify: merged.simplify } : {}) })
       : new Group();
     if (built.isBufferGeometry) {
       root = new Group();

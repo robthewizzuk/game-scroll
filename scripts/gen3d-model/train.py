@@ -33,6 +33,9 @@ IN_DIM = int(meta['inDim'])
 FLAGS_OFF = int(meta.get('flagsOffset', IN_DIM - 12))
 OUT_CONT = int(meta['outContDim'])
 CAT_DEFS = meta['catDefs']
+# the item head: one class a (domain, kind) so the network's guesses (generate.choices) are things it can make
+N_ITEMS = int(meta['items'])
+ITEM_OFF = np.array(meta['itemOffsets'], dtype=np.int64)
 NUM_CATS = len(CAT_DEFS)
 OUT_CAT = sum(d['n'] for d in CAT_DEFS)
 
@@ -41,11 +44,13 @@ Y = np.fromfile(os.path.join(DATA, 'Y.f32'), dtype=np.float32).reshape(N, OUT_CO
 C = np.fromfile(os.path.join(DATA, 'C.i32'), dtype=np.int32).reshape(N, NUM_CATS)
 M = np.fromfile(os.path.join(DATA, 'M.f32'), dtype=np.float32).reshape(N, OUT_CONT)
 
+J = (ITEM_OFF[C[:, 0]] + C[:, 1]).astype(np.int64)
+assert J.max() < N_ITEMS
 perm = np.random.permutation(N)
 n_val = max(500, N // 10)
 val_idx, tr_idx = perm[:n_val], perm[n_val:]
-X_tr, Y_tr, C_tr, M_tr = X[tr_idx], Y[tr_idx], C[tr_idx], M[tr_idx]
-X_va, Y_va, C_va, M_va = X[val_idx], Y[val_idx], C[val_idx], M[val_idx]
+X_tr, Y_tr, C_tr, M_tr, J_tr = X[tr_idx], Y[tr_idx], C[tr_idx], M[tr_idx], J[tr_idx]
+X_va, Y_va, C_va, M_va, J_va = X[val_idx], Y[val_idx], C[val_idx], M[val_idx], J[val_idx]
 
 print(f'gen3d-model v3: {len(X_tr)} train, {len(X_va)} val | in={IN_DIM}, hidden={HIDDEN}x3, cont=96+224(proto), cat=400+369(proto)', flush=True)
 
@@ -98,6 +103,7 @@ params = {
   'w3': kaiming(HIDDEN, HIDDEN) * np.float32(0.7), 'b3': np.zeros(HIDDEN, dtype=np.float32),
   'wc_h': kaiming(HIDDEN, 96) * np.float32(0.5), 'bc_h': np.zeros(96, dtype=np.float32),
   'wk_m': kaiming(HIDDEN, 400) * np.float32(0.5), 'bk_m': np.zeros(400, dtype=np.float32),
+  'wj': kaiming(HIDDEN, N_ITEMS) * np.float32(0.5), 'bj': np.zeros(N_ITEMS, dtype=np.float32),
   'wg_c': kaiming(K_KIND, 224) * np.float32(0.3), 'bg_c': np.zeros(224, dtype=np.float32),
   'wg_k': kaiming(K_KIND, 369) * np.float32(0.3), 'bg_k': np.zeros(369, dtype=np.float32),
 }
@@ -137,13 +143,14 @@ def forward(x, p=params):
 
   yc = np.concatenate([yc_h, yc_p], axis=1)
   zk = np.concatenate([zk_m[:, 0:48], zk_p[:, 0:17], zk_m[:, 48:400], zk_p[:, 17:369]], axis=1)
-  return yc, zk, (x, z1, h1, z2, h2, z3, h3, p_kind)
+  zj = h3 @ p['wj'].T + p['bj']
+  return yc, zk, (x, z1, h1, z2, h2, z3, h3, p_kind, zj)
 
-def loss_and_grads(x, y, c, m, act_batch):
+def loss_and_grads(x, y, c, m, act_batch, j):
   B = x.shape[0]
   ar = ARANGE_B if B == BATCH else np.arange(B)
   yc, zk, cache = forward(x)
-  _, z1, h1, z2, h2, z3, h3, p_kind = cache
+  _, z1, h1, z2, h2, z3, h3, p_kind, zj = cache
 
   # Continuous BCE loss weighted by strict active coordinate mask
   yc_c = np.clip(yc, EPS32, ONE32 - EPS32)
@@ -171,6 +178,14 @@ def loss_and_grads(x, y, c, m, act_batch):
     probs *= (act * np.float32(w / denom))[:, None]
     dzk[:, s:e] = probs
 
+  # Item head: one softmax over every (domain, kind)
+  W_ITEM = np.float32(2.6)
+  sj = zj - zj.max(axis=1, keepdims=True)
+  pj = np.exp(sj); pj /= pj.sum(axis=1, keepdims=True)
+  loss_cat += float(-np.log(np.clip(pj[ar, j], EPS32, ONE32)).mean()) * float(W_ITEM)
+  pj[ar, j] -= ONE32
+  dzj = pj * (W_ITEM / np.float32(B))
+
   # Split grads between main (h3) heads and prototype (p_kind) geometry heads
   dzc_h = dzc[:, :96]
   dzc_p = dzc[:, 96:]
@@ -196,7 +211,9 @@ def loss_and_grads(x, y, c, m, act_batch):
   grads['bc_h'] = dzc_h.sum(axis=0)
   grads['wk_m'] = dzk_m.T @ h3
   grads['bk_m'] = dzk_m.sum(axis=0)
-  dh3 = dzc_h @ params['wc_h'] + dzk_m @ params['wk_m']
+  grads['wj'] = dzj.T @ h3
+  grads['bj'] = dzj.sum(axis=0)
+  dh3 = dzc_h @ params['wc_h'] + dzk_m @ params['wk_m'] + dzj @ params['wj']
 
   da3 = dh3 * (z3 > ZERO32)
   grads['w3'] = da3.T @ h2
@@ -219,7 +236,7 @@ PRIM_SLICE = slice(96, 320)
 
 def eval_model(p=params, subset_mask=None):
   sub = np.ones(len(X_va), dtype=bool) if subset_mask is None else subset_mask
-  yc, zk, _ = forward(X_va[sub], p)
+  yc, zk, cache = forward(X_va[sub], p)
   C_sub, Y_sub, M_sub, ACT_sub = C_va[sub], Y_va[sub], M_va[sub], ACT_va[sub]
   metrics = {}
   for idx, name, s, e, _slot, _prim, _w in cat_slices:
@@ -227,6 +244,7 @@ def eval_model(p=params, subset_mask=None):
     if mask.any():
       pred = zk[:, s:e].argmax(axis=1)
       metrics[name] = float((pred[mask] == C_sub[mask, idx]).mean())
+  metrics['item'] = float((cache[-1].argmax(axis=1) == J_va[sub]).mean())
   mae = float((np.abs(yc - Y_sub) * M_sub).sum() / M_sub.sum())
   metrics['wear_mae'] = float(np.abs(yc[:, WEAR_IDX] - Y_sub[:, WEAR_IDX]).mean())
   metrics['col_mae'] = float(np.abs(yc[:, COL_IDX] - Y_sub[:, COL_IDX]).mean())
@@ -246,7 +264,7 @@ for ep in range(EPOCHS):
   for b in range(n_batches):
     step += 1
     sl = ep_idx[b * BATCH:(b + 1) * BATCH]
-    loss, lc, lk, grads = loss_and_grads(X_tr[sl], Y_tr[sl], C_tr[sl], M_tr[sl], ACT_tr[sl])
+    loss, lc, lk, grads = loss_and_grads(X_tr[sl], Y_tr[sl], C_tr[sl], M_tr[sl], ACT_tr[sl], J_tr[sl])
     ep_loss += loss
     prog = step / max(1, total_steps)
     lr = np.float32(LR_MIN + 0.5 * (LR_MAX - LR_MIN) * (1.0 + math.cos(math.pi * prog)))
@@ -255,7 +273,7 @@ for ep in range(EPOCHS):
     inv_b2 = np.float32(1.0 / (1.0 - 0.999 ** step))
     for k, g in grads.items():
       if k == 'wc_h': g = g + WD_WC * params[k]
-      elif k in ('w1', 'w2', 'w3', 'wk_m'): g = g + WD * params[k]
+      elif k in ('w1', 'w2', 'w3', 'wk_m', 'wj'): g = g + WD * params[k]
       m_adam[k] = B1_32 * m_adam[k] + OM_B1_32 * g
       v_adam[k] = B2_32 * v_adam[k] + OM_B2_32 * (g * g)
       m_hat = m_adam[k] * inv_b1
@@ -266,7 +284,7 @@ for ep in range(EPOCHS):
   if (ep + 1) % 2 == 0 or ep == EPOCHS - 1:
     mets, mae = eval_model(params)
     score = (
-      mets.get('domain', 0) + mets.get('kind', 0) + 0.5 * mets.get('s0_recA', 0)
+      mets.get('domain', 0) + mets.get('kind', 0) + mets.get('item', 0) + 0.5 * mets.get('s0_recA', 0)
       - 2.0 * mae - 2.0 * mets.get('wear_mae', 0) - 1.5 * mets.get('col_mae', 0) - 5.0 * mets.get('prim_mae', 0)
     )
     if score > best_score:
@@ -275,7 +293,7 @@ for ep in range(EPOCHS):
     dt = time.time() - t0
     print(
       f'epoch {ep+1:2d}/{EPOCHS} ({dt:4.1f}s) loss {ep_loss/n_batches:.3f} | '
-      f'dom {mets.get("domain",0)*100:5.1f}% kind {mets.get("kind",0)*100:5.1f}% '
+      f'dom {mets.get("domain",0)*100:5.1f}% kind {mets.get("kind",0)*100:5.1f}% item {mets.get("item",0)*100:5.1f}% '
       f'rec0 {mets.get("s0_recA",0)*100:5.1f}% prim0 {mets.get("p0_kind",0)*100:5.1f}% '
       f'wear {mets.get("wear_mae",0):.4f} col {mets.get("col_mae",0):.4f} prim {mets.get("prim_mae",0):.4f}',
       flush=True
@@ -285,7 +303,7 @@ if best_params is not None:
   params = best_params
 
 # Quantize trunk & main heads to per-row int8; keep 33 KB sculpt geometry head wg_c + 1D biases in exact float32!
-ORDER = ['w1', 'b1', 'w2', 'b2', 'w3', 'b3', 'wc_h', 'bc_h', 'wk_m', 'bk_m', 'wg_c', 'bg_c', 'wg_k', 'bg_k']
+ORDER = ['w1', 'b1', 'w2', 'b2', 'w3', 'b3', 'wc_h', 'bc_h', 'wk_m', 'bk_m', 'wg_c', 'bg_c', 'wg_k', 'bg_k', 'wj', 'bj']
 layers_meta = []
 blob = bytearray()
 scales_f32 = []
@@ -319,7 +337,7 @@ m_both = eval_model(q_params, has_text & has_sketch)
 
 print(
   f'v3 int8 quantized ({total_bytes/1024:.1f} KB): '
-  f'dom {q_mets.get("domain",0)*100:.1f}% kind {q_mets.get("kind",0)*100:.1f}% '
+  f'dom {q_mets.get("domain",0)*100:.1f}% kind {q_mets.get("kind",0)*100:.1f}% item {q_mets.get("item",0)*100:.1f}% '
   f'rec0 {q_mets.get("s0_recA",0)*100:.1f}% prim0 {q_mets.get("p0_kind",0)*100:.1f}% '
   f'wear {q_mets.get("wear_mae",0):.4f} col {q_mets.get("col_mae",0):.4f} prim {q_mets.get("prim_mae",0):.4f} cont {q_mae:.4f}',
   flush=True
@@ -329,7 +347,7 @@ print(
   f'prim {m_text[0].get("prim_mae",0):.4f} | '
   f'both dom {m_both[0].get("domain",0)*100:.1f}% kind {m_both[0].get("kind",0)*100:.1f}% '
   f'prim {m_both[0].get("prim_mae",0):.4f} | '
-  f'sketch-only dom {m_sketch[0].get("domain",0)*100:.1f}% kind {m_sketch[0].get("kind",0)*100:.1f}%',
+  f'sketch-only dom {m_sketch[0].get("domain",0)*100:.1f}% kind {m_sketch[0].get("kind",0)*100:.1f}% item {m_sketch[0].get("item",0)*100:.1f}%',
   flush=True
 )
 
@@ -343,6 +361,8 @@ model_obj = {
   'hidden': HIDDEN,
   'outCont': OUT_CONT,
   'outCat': OUT_CAT,
+  'items': N_ITEMS,
+  'words': ' '.join(meta.get('vocab', [])),
   'layers': layers_meta,
   'data': base64.b64encode(bytes(blob)).decode('ascii'),
   'scales': base64.b64encode(scales_bytes).decode('ascii'),
@@ -360,6 +380,7 @@ def _summ(mm):
   return {
     'domainAcc': round(mm[0].get('domain', 0), 4),
     'kindAcc': round(mm[0].get('kind', 0), 4),
+    'itemAcc': round(mm[0].get('item', 0), 4),
     'rec0Acc': round(mm[0].get('s0_recA', 0), 4),
     'prim0Acc': round(mm[0].get('p0_kind', 0), 4),
     'wearMAE': round(mm[0].get('wear_mae', 0), 4),
@@ -465,6 +486,7 @@ nodes = b''.join([
   _node('Slice', ['zk_p', 'i0', 'i17', 'ax1'], ['zkp_0'], 'slice_kp0'),
   _node('Slice', ['zk_p', 'i17', 'i369', 'ax1'], ['zkp_1'], 'slice_kp1'),
   _node('Concat', ['yc_h', 'yc_p', 'zkm_0', 'zkp_0', 'zkm_1', 'zkp_1'], ['output'], 'concat_out', _attr_i('axis', 1)),
+  _node('Gemm', ['h3', 'wj', 'bj'], ['items'], 'gemm_items', _attr_i('transB', 1)),
 ])
 graph = (
   nodes
@@ -472,6 +494,7 @@ graph = (
   + inits
   + _bytes(11, _value_info('input', [1, IN_DIM]))
   + _bytes(12, _value_info('output', [1, OUT_CONT + OUT_CAT]))
+  + _bytes(12, _value_info('items', [1, N_ITEMS]))
 )
 opset = _bytes(8, _str(1, '') + _i64(2, 17))
 model_proto = _i64(1, 8) + _str(2, 'game-scroll') + _i64(4, 3) + _bytes(7, graph) + opset

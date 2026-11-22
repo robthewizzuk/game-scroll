@@ -34,8 +34,9 @@ const LOOKS = {
 };
 const shared = new Map();
 // (where there is no page to paint the materials' pictures on, a worker or a test: plain ones in their colours)
-const matOf = (look, finish) => {
-  const [name, o] = LOOKS[look], key = look + (finish || ''), opt = { ...o, ...(finish && (look === 'poly' || look === 'field') ? { colour: finish, under: finish } : {}) };
+const SHOWN_METAL = new Set(['steel', 'blued', 'bright', 'blade', 'iron', 'bronze', 'brass']);   // (the metal a weapon shows: not its dark works or glass)
+const matOf = (look, finish, metal) => {
+  const [name, o] = LOOKS[look], gilt = metal && SHOWN_METAL.has(look), key = look + (finish || '') + (gilt ? metal : ''), opt = { ...o, ...(finish && (look === 'poly' || look === 'field') ? { colour: finish, under: finish } : {}), ...(gilt ? { colour: metal } : {}) };
   if (!shared.has(key) && name === 'plain') shared.set(key, new MeshStandardMaterial({ color: opt.colour, roughness: .62, metalness: 0, name: look }));
   if (!shared.has(key)) shared.set(key, typeof document === 'undefined' ? new MeshStandardMaterial({ color: opt.colour, metalness: name === 'metal' ? .9 : 0, roughness: .5, name: look }) : material(name, opt));
   return shared.get(key);
@@ -291,16 +292,17 @@ export const WEAPON_KINDS = Object.keys(KINDS);
 const made = new Map();
 /**
  * A weapon made in code: kind 'pistol' | 'revolver' | 'smg' | 'shotgun' | 'rifle' | 'sniper' | 'launcher' | 'grenade' |
- * 'bat' | 'pipe' | 'wrench' | 'baton'. Options: finish (the colour of its polymer parts), seed. The same weapon asked
+ * 'bat' | 'pipe' | 'wrench' | 'baton'. Options: finish (the colour of its polymer parts), metal (the colour of the metal
+ * it shows: '#d4a537' a golden pistol's slide, a golden sword's blade; not its dark works), seed. The same weapon asked
  * for again shares its shapes and materials. Returns a Group with points (see the top) and wield(person).
  */
-export function weapon(kind = 'pistol', { finish = null, seed = 0, shadows = true, style = null } = {}) {
+export function weapon(kind = 'pistol', { finish = null, metal = null, seed = 0, shadows = true, style = null } = {}) {
   const K = KINDS[kind]; if (!K) throw new Error(`gs.models.weapon: no weapon '${kind}' (try ${WEAPON_KINDS.join(', ')})`);
-  const key = JSON.stringify([kind, finish, seed, style]);
+  const key = JSON.stringify([kind, finish, seed, style, metal]);
   let m = made.get(key);
   if (!m) {
     const b = new Build(), pts = K.make(b, rngOf(seed + 1), style || undefined), parts = [];
-    for (const [slot, geos] of b.slots) { const g = boxUV(mergeGeometries(geos, false), .25); for (const x of geos) x.dispose(); parts.push({ geo: g, mat: matOf(slot, finish), slot }); }
+    for (const [slot, geos] of b.slots) { const g = boxUV(mergeGeometries(geos, false), .25); for (const x of geos) x.dispose(); parts.push({ geo: g, mat: matOf(slot, finish, metal), slot }); }
     made.set(key, m = { parts, pts });
   }
   const out = new Group(); out.name = 'weapon:' + kind;
@@ -311,7 +313,7 @@ export function weapon(kind = 'pistol', { finish = null, seed = 0, shadows = tru
     const o = new Object3D(); o.name = name; o.position.set(...at); out.add(o); out.points[name] = o;
   }
   out.userData.weapon = { kind, hands: K.hands, long: !!K.long, melee: !!K.melee, length: m.pts.length, upright: !!m.pts.upright, side: K.side || 'R', held: K.held || null, style: style || null };
-  if (m.pts.live) m.pts.live(out, look => matOf(look, finish));
+  if (m.pts.live) m.pts.live(out, look => matOf(look, finish, metal));
   out.wield = person => new Wield(person, out);
   return out;
 }

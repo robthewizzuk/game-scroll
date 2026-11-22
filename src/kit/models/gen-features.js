@@ -39,6 +39,19 @@ export const CAT_DEFS = (() => {
 
 export const OUT_CAT_DIM = CAT_DEFS.reduce((a, d) => a + d.n, 0); // 769
 
+// The sculpt archetypes in the order the dataset numbers them (a sculpt's `kind` index); build-dataset.mjs checks it.
+export const SCULPT_KINDS = Object.freeze(['sword', 'dagger', 'axe', 'shield', 'crystal', 'crown', 'monolith', 'portal',
+  'wingtotem', 'mushroom', 'hammer', 'staff', 'trident', 'chalice', 'potion', 'lantern', 'cauldron', 'hourglass', 'key',
+  'helm', 'bell', 'anchor', 'rocket', 'golem', 'pillar', 'gravestone', 'campfire', 'gemstone']);
+
+/** Every thing the network can name, one entry a (domain, kind): the sculpt archetypes, then each builder's kinds in
+ * the schema's order. The item head (`wj`) gives one score each, so guesses never pair one domain with another's kind. */
+export function itemList(domains, domainKinds) {
+  const out = SCULPT_KINDS.map((kind, k) => ({ domain: 'sculpt', d: 0, kind, k }));
+  domains.forEach((domain, d) => { if (d) (domainKinds[domain] || []).forEach((kind, k) => out.push({ domain, d, kind, k })); });
+  return out;
+}
+
 function fnv1a(str, seed = 0x811c9dc5) {
   let h = seed >>> 0;
   for (let i = 0; i < str.length; i++) {
