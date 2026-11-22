@@ -1,0 +1,80 @@
+// Kit test part "loading": node scripts/kit-test.mjs loading   (every part: npm run kit-test)
+import assert from 'node:assert/strict';
+
+// loading without holding the feed still (src/kit/slices.js): pause() lets a frame go by once a pass has
+// used its share, need() waits for a worker's answer, later() keeps the card waiting for work left behind
+{
+  const slices = await import('../../src/kit/slices.js');
+  const busy = ms => { const t = performance.now(); while (performance.now() - t < ms); };
+  const seen = []; slices.onPass(x => seen.push(x));
+  // outside a card's making, builders just build
+  slices.pause('Models'); assert.equal(slices.need('Models', 'k', () => Promise.resolve(1)), undefined, 'need: nothing to wait for outside a pass');
+  assert.equal(slices.later(Promise.resolve()), false, 'later: not taken on outside a pass'); assert.equal(slices.loading(), false);
+  // a pass: the first heavy build always goes ahead; once the share is spent the next one waits for a frame
+  const card = {}; slices.begin(card, 5); assert.equal(slices.loading(), true);
+  slices.pause('Models'); busy(8); slices.built();
+  let t = null; try { slices.pause('Textures'); } catch (e) { t = e; }
+  assert.ok(t?.kitLoading instanceof Promise && t.what === 'Textures' && t.name === 'StillLoading', 'pause: the share is spent, so the next build waits (as a library that is not in yet does)');
+  assert.equal(slices.end(card, false), null); assert.equal(slices.loading(), false);
+  await t.kitLoading;
+  // the next pass: the game's own code takes a moment to get back here (12 ms), so the pass builds at
+  // least that long before it waits again: loading in passes never costs twice the work
+  // (a short build then a long one, so a busy test machine that stalls the test for a moment doesn't change the answer)
+  slices.begin(card, 5); busy(12); slices.pause('Models'); busy(3); slices.built(); slices.pause('Models'); busy(40); slices.built();
+  t = null; try { slices.pause('Models'); } catch (e) { t = e; } assert.ok(t?.kitLoading, 'pause: a pass builds at least as long as the game\'s own code ran, then waits');
+  slices.end(card, false);
+  assert.ok(seen.length === 2 && seen[1].built === 2 && seen[1].own >= 11 && seen[1].own < 30 && seen[1].ms >= 54 && !seen[1].off && seen[1].card === card, 'the pass is reported: ' + JSON.stringify({ ...seen[1], card: 0 }));
+  // a build inside another build (a prop that needs a material) never stops: the outer one has to finish
+  slices.begin(card, 5); slices.pause('Models'); busy(20); slices.pause('Textures'); busy(20); slices.built(); slices.pause('Textures'); slices.built(); slices.built();
+  t = null; try { slices.pause('Models'); } catch (e) { t = e; } assert.ok(t?.kitLoading, 'pause: a build inside a build goes ahead, and the next one outside waits');
+  slices.end(card, false);
+  // a game whose own code is the slow part (40 ms before it asks the kit for anything heavy): stopping
+  // would mean running that again every pass, so it is made in one go from there
+  slices.begin(card, 5); busy(40); slices.pause('Models'); busy(8); slices.built(); slices.pause('Models'); busy(8); slices.built(); slices.pause('Models'); slices.built();
+  assert.equal(slices.need('Models', 'slow', () => new Promise(() => {})), undefined, 'need: no waiting either once the card is made in one go');
+  assert.equal(slices.end(card, true), null); assert.ok(seen[seen.length - 1].off && seen[seen.length - 1].made, 'a pass with 40 ms of the game\'s own code is not stopped');
+  // a whole pass (not on a fresh copy of the game: nothing of it may be left half made): never stopped
+  const cw = {}; slices.begin(cw, 5, true); slices.pause('Models'); busy(8); slices.built(); slices.pause('Models'); slices.built();
+  assert.equal(slices.need('Models', 'whole', () => new Promise(() => {})), undefined, 'need: a whole pass does not wait');
+  assert.equal(slices.later(Promise.resolve()), true, 'later: a whole pass still leaves work with the workers'); await slices.end(cw, true);
+  // need(): waits for the answer, hands it over on the next pass, gives up on a job that failed
+  const c2 = {}; let give; const answer = new Promise(r => { give = r; });
+  slices.begin(c2); t = null; try { slices.need('Models', 'a', () => answer); } catch (e) { t = e; } slices.end(c2, false);
+  assert.ok(t?.kitLoading && t.what === 'Models', 'need: the card waits for the worker'); give(42); await t.kitLoading;
+  slices.begin(c2); assert.equal(slices.need('Models', 'a', () => { throw new Error('asked twice'); }), 42, 'need: the answer is there on the next pass');
+  t = null; try { slices.need('Models', 'b', () => Promise.reject(new Error('worker'))); } catch (e) { t = e; } slices.end(c2, false); await t.kitLoading;
+  slices.begin(c2); assert.equal(slices.need('Models', 'a', null), 42); assert.equal(slices.need('Models', 'b', () => Promise.resolve(1)), undefined, 'need: a job that failed is made here');
+  assert.equal(slices.need('Models', 'c', () => null), undefined, 'need: no worker for it, made here'); slices.end(c2, true);
+  // a game that asks for something different every pass must not wait for ever
+  const c3 = {}; slices.begin(c3); t = null; try { slices.need('Path map', 'level-1', () => Promise.resolve('one')); } catch (e) { t = e; } slices.end(c3, false); await t.kitLoading;
+  slices.begin(c3); assert.equal(slices.need('Path map', 'level-2', () => { throw new Error('should not start'); }), undefined, 'need: last pass\'s answer was not wanted again, so no more waiting for that name');
+  assert.equal(slices.need('Path map', 'level-3', () => Promise.resolve('x')), undefined); slices.end(c3, true);
+  // later(): the card is told to wait until the work left behind is in
+  const c4 = {}; let finish; const work = new Promise(r => { finish = r; });
+  slices.begin(c4); assert.equal(slices.later(work), true); const wait = slices.end(c4, true);
+  assert.ok(wait instanceof Promise, 'later: the game is made, but the card waits'); let settled = false; wait.then(() => { settled = true; });
+  await new Promise(r => setTimeout(r, 5)); assert.equal(settled, false); finish(); await wait;
+  slices.begin(c4); assert.equal(slices.end(c4, true), null, 'nothing left to wait for');
+  slices.onPass(null);
+  // the number work itself (surface-math.js): unit normals, flat where the height is flat, and the rougher small copies
+  const { surfaceMath } = await import('../../src/kit/surface-math.js');
+  const S = 16, hd = new Uint8ClampedArray(S * S * 4), rd = new Uint8ClampedArray(S * S * 4).fill(51);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) hd[(y * S + x) * 4] = x < 8 ? 0 : 255;   // a step up half way across
+  const m = surfaceMath(hd, rd, S, 2);
+  let unit = true; for (let i = 0; i < S * S; i++) unit &&= Math.abs(Math.hypot(m.nf[i * 3], m.nf[i * 3 + 1], m.nf[i * 3 + 2]) - 1) < 1e-5;
+  assert.ok(unit && m.nf[(3 * S + 3) * 3 + 2] === 1 && m.nf[(3 * S + 8) * 3] < -.9 && m.out[(3 * S + 3) * 4 + 2] === 255, 'surfaceMath: unit normals, flat on the flat, leaning at the step');
+  assert.ok(m.mips.length === 4 && m.mips[0].length === 8 * 8 * 4 && m.mips[3].length === 4, 'surfaceMath: a smaller roughness copy for each halving');
+  const flat = m.mips[0][(3 * 8 + 2) * 4], edge = m.mips[0][(3 * 8 + 4) * 4];
+  assert.ok(flat >= 51 && flat <= 54 && edge > flat + 10, 'surfaceMath: the small copies are rougher only where the bumps under them disagree (' + flat + ' on the flat, ' + edge + ' at the step)');
+  assert.equal(surfaceMath(new Uint8ClampedArray(12 * 12 * 4), new Uint8ClampedArray(12 * 12 * 4), 12, 2).mips, null, 'surfaceMath: no small copies for a size that does not halve evenly');
+  // a recipe painted as plain numbers (what the worker runs) repeats exactly and changes with the seed
+  const { paintRecipe } = await import('../../src/kit/models/recipe-paint.js'), { JS } = await import('../../src/kit/models/ops.js'), { RECIPES } = await import('../../src/kit/models/recipes.js');
+  const K = {}; for (const k in RECIPES.planks.look) K[k] = JS.rgb(RECIPES.planks.look[k]);
+  const p1 = paintRecipe('planks', K, 32, 0), p2 = paintRecipe('planks', K, 32, 0), p3 = paintRecipe('planks', K, 32, 9);
+  assert.ok(p1.col.length === 32 * 32 * 4 && p1.col.every((v, i) => v === p2.col[i]) && p1.h.some((v, i) => v !== p3.h[i]) && p1.m.every((v, i) => i % 4 === 3 ? v === 255 : v === 0), 'paintRecipe: the same every time, another pattern for another seed');
+  // a sculpt as plain arrays (what the worker runs) is the mesh gs.models.sculpt gives
+  const { sculptArrays } = await import('../../src/kit/models/sculpt-arrays.js'), { sculpt } = await import('../../src/kit/models/sculpt.js');
+  const sh = [{ ball: .3 }, { ball: .2, at: [.3, 0, 0] }], arr = sculptArrays(sh, { res: 16 }), geo = sculpt(sh, { res: 16 });
+  assert.ok(arr.P.length === geo.attributes.position.array.length && arr.P.every((v, i) => v === geo.attributes.position.array[i]) && arr.I.length === geo.index.count && arr.C === null, 'sculptArrays: the same mesh as sculpt()');
+  console.log('loading: pause, need and later; a surface\'s number work, a recipe and a sculpt as plain arrays ok');
+}
