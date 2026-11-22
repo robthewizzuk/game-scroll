@@ -18,99 +18,99 @@ Made-up cities: streets, lit buildings with rooms to walk into, traffic and peop
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`CityPart`, line 5223), where every option and field is described.
+From `src/gamescroll.d.ts` (`CityPart`), where every option and field is described.
 
-- `City: new (view: Loose, o?: { seed?: number; blocks?: number | [number, number]; style?: CityStyleName | Record<string, Loose>; side?: 'right' | 'left'; /** The trees …` A made-up city from a seed, in a gs.hd HDView (or any view with .scene and .cam). (:5228)
-  - `plan: CityPlan` (:5452)
-  - `group: Loose` (:5452)
-  - `seed: number` (:5452)
-  - `start: CitySpot` (:5452)
-  - `t: number` (:5452)
-  - `water: CityWater | null` The city's water (its shore and ponds) as one thing that swimmers, boats and the rain find; a Metro's district: the Metro's. (:5453)
-  - `sea: Loose | null` With { sea }: the gs.outdoors Sea drawn for it. (:5453)
-  - `far: { count: number; lampCount: number; readonly triangles: number; readonly draws: number; group: Loose } | null` With { far }: the city to the horizon (stand-ins, far lamps and land), else null. (:5455)
-  - `night: number` 0 day .. 1 night: windows, shop signs, street lamps and car lights. (:5457)
-  - `cars: { list: CityCar[]; /** Cars within r, nearest first: o.parked adds the kerbside parked cars ({ parked: true }), police: false leaves police cars out, moving: fal…` The traffic: cars that keep to their lanes, change lanes, overtake, swerve round what is in the way, pull over for sirens, and crash. (:5459)
-  - `parkedNear(x: number, z: number, r: number): CityCar[]` The parked cars along the kerbs within r of x, z ({ parked: true }), nearest first. (:5478)
-  - `unpark(car: CityCar, o?: { by?: Loose }): VehicleT | null` A parked car taken off the kerb (out of the props, its body dropped): a gs.models vehicle where it stood, and a 'carjack' event. (:5479)
-  - `people: { list: CityPerson[]; near(p: { x: number; z?: number; y?: number }, r: number): CityPerson[]; hit(p: { x: number; z?: number; y?: number }, r?: number): CityP…` The people in the street: walking, waiting and crossing, sitting on benches, on the phone, chatting, looking in windows, going in at doors; they jump out of the way, gather to look at a crash and phone the police;… (:5481)
-  - `events: CityEvent[]` What happened last frame (crashes, wrecks, knocks, calls, bangs, and anything a game or kit added with event()). (:5492)
-  - `event(e: CityEvent): CityWorld` Adds something that happened, for everything that reads city.events next frame. (:5494)
-  - `props: PropsPart['Props'] extends new (...a: Loose[]) => infer P ? P : Loose` (:5495)
-  - `reset(focus?: { x: number; z: number }): CityWorld` (:5496)
-  - `update(dt: number, focus?: { x: number; z?: number; y?: number }): CityWorld` (:5497)
-  - `avoid(p: { x: number; z?: number; y?: number; vx?: number; vz?: number; v?: number; heading?: number }, r?: number): CityWorld` Cars brake for this point (radius r) this frame and swerve round it; with vx, vz (or v and heading) cars and people get out of its way. (:5499)
-  - `warm(): CityWorld` Builds every chunk now (otherwise they're built a few a frame, nearest first). (:5501)
-  - `signal(node: CityPlan['nodes'][number], axis: 'x' | 'z', t?: number): 'g' | 'a' | 'r'` Traffic light state for traffic along axis at a junction: 'g' | 'a' | 'r'. (:5503)
-  - `signalLeft(node: CityPlan['nodes'][number], axis: 'x' | 'z', t?: number): number` (:5504)
-  - `buildingAt(x: number, z: number): CityBuilding | null` (:5505)
-  - `ground(x: number, z: number): number` (:5506)
-  - `collide(p: { x: number; z?: number; y?: number }, r?: number, y?: number): CityBuilding | CityParkedCar | null` Pushes a circle out of the buildings and parked cars (changes p); the building (or parked car) touched, or null. (:5508)
-  - `door(b: CityBuilding, open?: number | boolean): number` Opens (1 or true) or shuts (0) building b's front door: it swings over the next frames, and after solid(world) it stops being solid while open. (:5510)
-  - `doors: { open(b: CityBuilding): number; set(b: CityBuilding, want: number): void } | null` Every building's front door (null with { doors: false }): open(b) says how far open, 0..1. (:5512)
-  - `indoor: { x: number; y: number; z: number; col?: string; i?: number; reach?: number }[] | null` Lamp spots lit by day and by night along with the street's (gs.city Interiors sets them for the rooms near the player). (:5514)
-  - `parked: CityParkedCar[]` The parked cars (empty without the parked option). (:5516)
-  - `ray(from: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, far?: number): { point: { x: number; y: number; z: number }; normal: { x: numb…` (:5517)
-  - `road(x: number, z: number, heading?: number | null): { x: number; z: number; heading: number; edge: Loose; lane: number; s: number; d: number }` The nearest point in a lane. (:5519)
-  - `route(a: { x: number; z?: number; y?: number }, b: { x: number; z?: number; y?: number }): { points: [number, number][]; path: Loose; length: number; nodes: CityPlan['…` (:5520)
-  - `spot(kind?: 'door' | 'rooftop' | 'corner' | 'street' | 'pavement' | 'park', o?: { near?: { x: number; z?: number; y?: number } | null; min?: number; max?: number; rnd?…` (:5521)
-  - `occluders(near?: { x: number; z?: number; y?: number } | null, r?: number): { x0: number; x1: number; z0: number; z1: number; y0: number; y1: number }[]` Building boxes for occlusion culling (optionally only those within r of near). (:5523)
-  - `walls(): Loose[]` (:5524)
-  - `solid(world: Loose, o?: { buildings?: boolean; floor?: boolean; furniture?: boolean; parked?: boolean; cars?: number; people?: number; within?: number; /** true: a car…` The city solid in a gs.physics3d World3D: buildings and kerbs, street furniture (trunks, posts, benches, bins, roof tanks), parked cars, and bodies for the nearest `cars` and `people` that move with them (refreshed… (:5530)
-  - `freed: number` How many blocks' chunks have been let go behind the player (keep). (:5532)
-  - `drawMap(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, o?: { at?: { x: number; z?: number; y?: number }; range?: number; turn?: number; colou…` (:5533)
-  - `mapPoint(p: { x: number; z?: number; y?: number }): [number, number]` (:5534)
-  - `dispose(): void` (:5535)
-- `Metro: new (view: Loose, o?: { seed?: number; /** How many (4), or styles, or { style, blocks, seed, name }; the first is the middle. */ districts?: number | (string |…` One big city of districts side by side (a downtown, an old town, suburbs, a harbour on the south edge with the sea past it), joined by roads across open land. (:5247)
-  - `water: CityWater | null` The water of every district and between them (rivers, the bay, the sea), as one: what swimmers, boats and the rain find. (:5362)
-  - `sea: Loose | null` With { sea }: the gs.outdoors Sea drawn for it. (:5362)
-  - `districts: CityDistrict[]` (:5363)
-  - `connectors: CityRoad[]` (:5363)
-  - `bounds: { x0: number; x1: number; z0: number; z1: number }` (:5363)
-  - `start: { x: number; z: number }` (:5363)
-  - `night: number` (:5363)
-  - `ring: CityRoad | null` The highway round the city (null with highway: false), and the slip roads up to it. (:5364)
-  - `ramps: CityRoad[]` (:5364)
-  - `ways: { river: Loose; roads: CityRoad[]; landAt(x: number, z: number): number; natural(x: number, z: number): number; hills(x: number, z: number): number; near(x: numb…` The land and roads between the districts: river { axis, c, from, to }, landAt(x, z), natural(x, z) (before the roads), hills(x, z), near(x, z, reach) the nearest road point, roads (every one), traffic (its cars: list). (:5366)
-  - `indoor: { x: number; y: number; z: number; col?: string; i?: number; reach?: number }[] | null` Lamp spots lit by day and by night in every district (gs.city Interiors sets them). (:5367)
-  - `readonly cities: CityWorld[]` The made districts. (:5368)
-  - `readonly city: CityWorld | null` The made district the player is in, or null on the roads between. (:5368)
-  - `making: CityDistrict | null` The district being made a step at a time, or null. (:5369)
-  - `cars: Omit<CityWorld['cars'], 'take' | 'near'> & { near(p: { x: number; z?: number; y?: number }, r: number, o?: { parked?: boolean; police?: boolean; moving?: boolean…` Every car of the city, as a City's cars: each made district's traffic, the cars on the roads between (the connectors, slip roads and highway: they pull over for sirens, crash into World3D bodies after solid(world),… (:5376)
-  - `people: CityWorld['people']` Every made district's people, as a City's (near and witness nearest first across districts). (:5384)
-  - `events: CityEvent[]` What happened last frame in every made district and on the roads between (crashes, wrecks, carjacks, calls...). (:5385)
-  - `event(e: CityEvent): CityMetro` Adds something that happened: to the made district at e.at, else to the big city's own, for everything that reads events next frame. (:5386)
-  - `readonly ears: Loose | null` What hears the city's sounds: the district's Ears, or the big city's own on the roads between. (:5387)
-  - `planOf(edge: Loose): Loose | null` The plan (a district's) a road edge belongs to, or null. (:5388)
-  - `switchTo(at: { x: number; z?: number; y?: number }, o?: { reset?: boolean }): CityMetro` The player somewhere else at once (a second lead, a taxi ride, a cutscene): the districts far from there are let go first (a half made one too), then the ones there are made now (under a fade or loading screen), and… (:5394)
-  - `update(dt: number, focus?: { x: number; z?: number; y?: number }): CityMetro` (:5395)
-  - `reset(focus?: { x: number; z: number }): CityMetro` (:5395)
-  - `prepare(at?: { x: number; z?: number; y?: number }): CityMetro` Makes now every district the player at `at` wants (from reset(), under the loading screen). (:5396)
-  - `districtAt(x: number, z: number, margin?: number): CityDistrict | null` (:5397)
-  - `route(a: { x: number; z?: number; y?: number }, b: { x: number; z?: number; y?: number }): { points: [number, number][]; path: Loose; length: number; legs: ({ district…` A driving route across districts and the roads between: as City.route(), plus its legs in order. (:5399)
-  - `road(x: number, z: number, heading?: number | null): Loose` The nearest point in a lane: as City.road(), plus district, or road (between districts) with back (driving from its second district); heading (radians) picks the side going that way. (:5401)
-  - `along(r: CityRoad, s: number, out?: Loose): { x: number; y: number; z: number; dx: number; dz: number; kind: number; grade: number }` A point s metres along a road between districts, a slip road or the highway { x, y, z, dx, dz, kind, grade }, and the middle of its lane k (back: driving from its second end). (:5403)
-  - `lanePos(r: CityRoad, k: number, s: number, back?: boolean, out?: Loose): { x: number; y: number; z: number; dx: number; dz: number; grade: number }` (:5403)
-  - `ground(x: number, z: number, y?: number): number` The ground at x, z: in a district as City.ground(); between them the road or the land, under height y when given (under a bridge, the land; in a tunnel, the road). (:5405)
-  - `roadY(x: number, z: number): number` The height of the road at x, z (on a bridge its deck, in a tunnel its floor), else the land: for things drawn on the road. (:5406)
-  - `avoid(p: { x: number; z?: number; y?: number }, r?: number): CityMetro` (:5407)
-  - `buildingAt(x: number, z: number): CityBuilding | null` (:5407)
-  - `collide(p: { x: number; z?: number; y?: number }, r?: number, y?: number): CityBuilding | Loose | null` (:5408)
-  - `ray(from: P3, dir: P3, far?: number): { point: P3; normal: P3; dist: number; building: CityBuilding } | null` (:5408)
-  - `spot(kind?: 'door' | 'rooftop' | 'corner' | 'street' | 'pavement' | 'park', o?: { in?: string; near?: { x: number; z?: number; y?: number } | null; min?: number; max?:…` A spot in a made district (in: its name), or for 'street' also a lane of the roads between ({ x, y, z, heading, road, lane, s, back }). (:5410)
-  - `occluders(near?: { x: number; z?: number; y?: number } | null, r?: number): { x0: number; x1: number; z0: number; z1: number; y0: number; y1: number }[]` (:5411)
-  - `walls(): Loose[]` (:5411)
-  - `solid(world: Loose, o?: { furniture?: boolean; parked?: boolean; cars?: number; people?: number; within?: number }): CityMetro` Solid in a World3D: the ground, and each made district as City.solid() (one made later is made solid as it is made). (:5412)
-  - `drawMap(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, o?: { at?: { x: number; z?: number; y?: number }; range?: number; turn?: number; colou…` (:5413)
-  - `mapPoint(p: { x: number; z?: number; y?: number }): [number, number]` (:5414)
-  - `dispose(): void` (:5415)
-- `routeOn(plan: CityPlan, a: { x: number; z?: number; y?: number }, b: { x: number; z?: number; y?: number }): { points: [number, number][]; path: Loose; length: number;…` A driving route across a plan's roads (from layout()), with no 3D: as City.route(). (:5255)
-- `roadOn(plan: CityPlan, x: number, z: number): { x: number; z: number; heading: number; edge: Loose; lane: number; s: number; d: number }` The nearest point in a lane of a plan's roads: as City.road(). (:5257)
-- `Gps: new (city: CityWorld | CityMetro, o?: { /** Metres off the route before it is worked out again (18). */ off?: number; /** Seconds between routes worked out anyway…` Finding the way round a City or a Metro: a route to where the player is going that follows them (worked out again when they leave it), the next turn, markers (a game's own, and those of anything watched, such as… (:5263)
-  - `route: { points: [number, number][]; path: Loose; length: number; at: number[]; turns: { s: number; x: number; z: number; turn: 'left' | 'right'; angle: number }[]; to…` (:5420)
-  - `left: number` Metres to go along the route; how far along it the player is (s); there yet. (:5421)
-  - `s: number` (:5421)
-- …more: `CityPart` at src/gamescroll.d.ts:5223
+- `City: (new (view: Loose, o?: { seed?: number; blocks?: number | [number, number]; style?: CityStyleName | Record<string, Loose>; side?: 'right' | 'left'; /** The trees…` A made-up city from a seed, in a gs.hd HDView (or any view with .scene and .cam).
+- `Metro: new (view: Loose, o?: { seed?: number; /** How many (4), or styles, or { style, blocks, seed, name }; the first is the middle. */ districts?: number | (string |…` One big city of districts side by side (a downtown, an old town, suburbs, a harbour on the south edge with the sea past it), joined by roads across open land.
+  - `water: CityWater | null` The water of every district and between them (rivers, the bay, the sea), as one: what swimmers, boats and the rain find.
+  - `sea: Loose | null` With { sea }: the gs.outdoors Sea drawn for it.
+  - `districts: CityDistrict[]`
+  - `connectors: CityRoad[]`
+  - `bounds: { x0: number; x1: number; z0: number; z1: number }`
+  - `start: { x: number; z: number }`
+  - `night: number`
+  - `ring: CityRoad | null` The highway round the city (null with highway: false), and the slip roads up to it.
+  - `ramps: CityRoad[]`
+  - `ways: { river: Loose; roads: CityRoad[]; landAt(x: number, z: number): number; natural(x: number, z: number): number; hills(x: number, z: number): number; near(x: numb…` The land and roads between the districts: river { axis, c, from, to }, landAt(x, z), natural(x, z) (before the roads), hills(x, z), near(x, z, reach) the nearest road point, roads (every one), traffic (its cars: list).
+  - `indoor: { x: number; y: number; z: number; col?: string; i?: number; reach?: number }[] | null` Lamp spots lit by day and by night in every district (gs.city Interiors sets them).
+  - `readonly cities: CityWorld[]` The made districts.
+  - `readonly city: CityWorld | null` The made district the player is in, or null on the roads between.
+  - `making: CityDistrict | null` The district being made a step at a time, or null.
+  - `cars: Omit<CityWorld['cars'], 'take' | 'near'> & { near(p: { x: number; z?: number; y?: number }, r: number, o?: { parked?: boolean; police?: boolean; moving?: boolean…` Every car of the city, as a City's cars: each made district's traffic, the cars on the roads between (the connectors, slip roads and highway: they pull over for sirens, crash into World3D bodies after solid(world),…
+  - `people: CityWorld['people']` Every made district's people, as a City's (near and witness nearest first across districts).
+  - `events: CityEvent[]` What happened last frame in every made district and on the roads between (crashes, wrecks, carjacks, calls...).
+  - `event(e: CityEvent): CityMetro` Adds something that happened: to the made district at e.at, else to the big city's own, for everything that reads events next frame.
+  - `readonly ears: Loose | null` What hears the city's sounds: the district's Ears, or the big city's own on the roads between.
+  - `planOf(edge: Loose): Loose | null` The plan (a district's) a road edge belongs to, or null.
+  - `switchTo(at: { x: number; z?: number; y?: number }, o?: { reset?: boolean }): CityMetro` The player somewhere else at once (a second lead, a taxi ride, a cutscene): the districts far from there are let go first (a half made one too), then the ones there are made now (under a fade or loading screen), and…
+  - `update(dt: number, focus?: { x: number; z?: number; y?: number }): CityMetro`
+  - `reset(focus?: { x: number; z: number }): CityMetro`
+  - `prepare(at?: { x: number; z?: number; y?: number }): CityMetro` Makes now every district the player at `at` wants (from reset(), under the loading screen).
+  - `districtAt(x: number, z: number, margin?: number): CityDistrict | null`
+  - `route(a: { x: number; z?: number; y?: number }, b: { x: number; z?: number; y?: number }): { points: [number, number][]; path: Loose; length: number; legs: ({ district…` A driving route across districts and the roads between: as City.route(), plus its legs in order.
+  - `road(x: number, z: number, heading?: number | null): Loose` The nearest point in a lane: as City.road(), plus district, or road (between districts) with back (driving from its second district); heading (radians) picks the side going that way.
+  - `along(r: CityRoad, s: number, out?: Loose): { x: number; y: number; z: number; dx: number; dz: number; kind: number; grade: number }` A point s metres along a road between districts, a slip road or the highway { x, y, z, dx, dz, kind, grade }, and the middle of its lane k (back: driving from its second end).
+  - `lanePos(r: CityRoad, k: number, s: number, back?: boolean, out?: Loose): { x: number; y: number; z: number; dx: number; dz: number; grade: number }`
+  - `ground(x: number, z: number, y?: number): number` The ground at x, z: in a district as City.ground(); between them the road or the land, under height y when given (under a bridge, the land; in a tunnel, the road).
+  - `roadY(x: number, z: number): number` The height of the road at x, z (on a bridge its deck, in a tunnel its floor), else the land: for things drawn on the road.
+  - `avoid(p: { x: number; z?: number; y?: number }, r?: number): CityMetro`
+  - `buildingAt(x: number, z: number): CityBuilding | null`
+  - `collide(p: { x: number; z?: number; y?: number }, r?: number, y?: number): CityBuilding | Loose | null`
+  - `ray(from: P3, dir: P3, far?: number): { point: P3; normal: P3; dist: number; building: CityBuilding } | null`
+  - `spot(kind?: 'door' | 'rooftop' | 'corner' | 'street' | 'pavement' | 'park', o?: { in?: string; near?: { x: number; z?: number; y?: number } | null; min?: number; max?:…` A spot in a made district (in: its name), or for 'street' also a lane of the roads between ({ x, y, z, heading, road, lane, s, back }).
+  - `occluders(near?: { x: number; z?: number; y?: number } | null, r?: number): { x0: number; x1: number; z0: number; z1: number; y0: number; y1: number }[]`
+  - `walls(): Loose[]`
+  - `solid(world: Loose, o?: { furniture?: boolean; parked?: boolean; cars?: number; people?: number; within?: number }): CityMetro` Solid in a World3D: the ground, and each made district as City.solid() (one made later is made solid as it is made).
+  - `drawMap(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, o?: { at?: { x: number; z?: number; y?: number }; range?: number; turn?: number; colou…`
+  - `mapPoint(p: { x: number; z?: number; y?: number }): [number, number]`
+  - `dispose(): void`
+- `routeOn(plan: CityPlan, a: { x: number; z?: number; y?: number }, b: { x: number; z?: number; y?: number }): { points: [number, number][]; path: Loose; length: number;…` A driving route across a plan's roads (from layout()), with no 3D: as City.route().
+- `roadOn(plan: CityPlan, x: number, z: number): { x: number; z: number; heading: number; edge: Loose; lane: number; s: number; d: number }` The nearest point in a lane of a plan's roads: as City.road().
+- `Gps: new (city: CityWorld | CityMetro, o?: { /** Metres off the route before it is worked out again (18). */ off?: number; /** Seconds between routes worked out anyway…` Finding the way round a City or a Metro: a route to where the player is going that follows them (worked out again when they leave it), the next turn, markers (a game's own, and those of anything watched, such as…
+  - `route: { points: [number, number][]; path: Loose; length: number; at: number[]; turns: { s: number; x: number; z: number; turn: 'left' | 'right'; angle: number }[]; to…`
+  - `left: number` Metres to go along the route; how far along it the player is (s); there yet.
+  - `s: number`
+  - `arrived: boolean`
+  - `next: { turn: 'left' | 'right' | 'arrive'; in: number; at: { x: number; z: number } } | null` The next thing to do: turn left or right, keep on to the end, or arrived; in metres, and where.
+  - `waypoint: CityMarker | null` The player's own waypoint (set by tap() on the full map), or null.
+  - `markers: CityMarker[]`
+  - `readonly target: { x: number; z?: number; y?: number } | null`
+  - `readonly opened: boolean`
+  - `routes: number` How many routes it has worked out.
+  - `to(target: { x: number; z?: number; y?: number } | null): CityGps`
+  - `add(m: CityMarker): CityMarker`
+  - `remove(m: CityMarker): CityGps`
+  - `clear(): CityGps`
+  - `watch(source: CityMarker[] | { markers: CityMarker[] }): CityGps` Also shows the markers of something else, read each frame: an array, or anything with .markers (gs.missions Mission or Jobs).
+  - `unwatch(source: Loose): CityGps`
+  - `all(out?: CityMarker[]): CityMarker[]`
+  - `reroute(): void`
+  - `update(dt: number, player: { x: number; z?: number; y?: number; heading?: number }, heading?: number): CityGps` Once a frame: player { x, z } (or a car's x, y) and its heading (radians, atan2(dx, dz)) to turn the minimap.
+  - `ahead(d?: number, out?: Loose): { x: number; z: number } | null` The point d metres along the route ahead of the player (an arrow over the car).
+  - `mini(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, o?: { range?: number; turn?: 'heading' | 'north' | number; round?: boolean; route?: boole…` The minimap: streets round the player in a circle that turns with them, the route, markers (pinned ones held at the edge), the player's arrow.
+  - `open(range?: number): CityGps` The full map, north up: open() (it starts on the player), then map() each frame; pan(dx, dy), zoom(f, x, y) from your gestures, tap(x, y) for a waypoint (again on it clears it).
+  - `close(): CityGps`
+  - `map(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, o?: { colours?: Record<string, string> }): Loose`
+  - `pan(dx: number, dy: number): CityGps`
+  - `zoom(f: number, x?: number, y?: number): CityGps`
+  - `tap(x: number, y: number): CityMarker | null`
+  - `pointAt(x: number, y: number): { x: number; z: number } | null`
+  - `mark(c: CanvasRenderingContext2D, m: CityMarker, x: number, y: number, size: number): void` Draws one marker at a canvas point.
+  - `show(view: Loose, o?: { reach?: number; width?: number; colour?: string; opacity?: number }): CityGps` The way on the road ahead in a view, as glowing arrows; hide() takes it away.
+  - `hide(): CityGps`
+  - `dispose(): void`
+- `metroPlan(o?: { seed?: number; districts?: Loose; between?: [number, number]; side?: 'right' | 'left'; coast?: 'south' | 'bay'; bay?: number; climate?: CityClimate; [s…` Where a big city's districts go, as plain numbers (no view).
+- `CRIMES: Record<string, number>` How bad each crime is, in heat (stars at 1, 4, 9, 16 and 26 heat).
+- `Interiors: new (city: CityWorld | CityMetro, o?: { /** A World3D for the rooms' bodies (the game's own, if left out; false for none). */ world?: Loose | false | null; …` The rooms behind the city's front doors (a City, or every district of a Metro): walk up to one and the room behind it is made, a few pieces a frame (a corner shop, a diner, a bar, a front room, an office lobby, a…
+  - `room: CityRoom | null` The room the player is in, or null.
+  - `entered: boolean` True on the frame the player came in / went out.
+  - `left: boolean`
+  - `rooms: Map<string, CityRoom>` Made rooms, by name.
+  - `near(p: { x: number; z?: number; y?: number }, r?: number): { building: CityBuilding; door: CityDoorway; city: CityWorld; room: CityRoom | null; ready: boolean } | null` The nearest front door to p within r (6): its building, door, city, and room once made (ready).
+  - `at(p: { x: number; z?: number; y?: number }): CityRoom | null` The made room p is in, or null.
+  - `update(dt: number, player: { x: number; z?: number; y?: number }): this` Once a frame, after the city's update: makes the room behind the nearest door, opens and shuts the doors, says where the player is.
+  - `on(name: 'enter' | 'leave' | 'made' | string, fn: (room: CityRoom) => void): this` 'enter' and 'leave' (room) as the player comes in and goes out; 'made' (room) once a room and its people are made.
+- …more: `CityPart` in src/gamescroll.d.ts
 
 ## From the maker kit
 
@@ -235,24 +235,28 @@ const { City, Gps } = gs.city;
       gps.clear(); gps.add(drop); pickTarget(); gps.update(0, { x: car.x, z: car.y, heading: Math.PI / 2 - car.angle });
 ```
 
-`src/games/solis-bay.js` (Solis Bay, Next Gen · Action, 872 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4739 lines):
 
 ```js
-const { Sky } = gs.sky;
-const { Metro, Gps, Wanted } = gs.city;
+const { Sky, Weather } = gs.sky;
+const { Metro, Gps, Wanted, Interiors, City } = gs.city;
+// …
+      dinerPos.z = dinerDoor.z + (dinerDoor.nz || 0) * 1.8;
+      dinerPos.y = metro.ground(dinerPos.x, dinerPos.z);
+// …
+        const sx = (a.x + b.x) * 0.5, sz = (a.z + b.z) * 0.5;
+        const sy = metro.ground(sx, sz);
 // …
 
-  metro = new Metro(v, {
+    metro = new Metro(v, {
+// …
+    v.lampLights?.(26);
+    metro.solid(world, { cars: 2, people: 0, within: 34, furniture: false, parked: true });
+// …
+        if (metro.water?.wet(x, z)) return 'water';
+        const d = metro.districtAt(x, z, 20);
 // …
 
-  gps = new Gps(metro, { off: 20, arrive: 12, icon, colour: '#38f8b0' });
-  law = new Wanted(metro, api, { max: 3, cars: 2, officers: true, brains: false, armed: true, air: false, water: false });
-// …
-    const center = { x: (d.rect.x0 + d.rect.x1) * 0.5, z: (d.rect.z0 + d.rect.z1) * 0.5 };
-    const sp = metro.spot('street', { in: d.name, near: nearPos || center, min: nearPos ? minD : 0, max: maxD, rnd: R });
-    if (sp) return { x: sp.x, y: metro.ground(sp.x, sp.z), z: sp.z, heading: sp.heading || 0 };
-    return { x: center.x, y: metro.ground(center.x, center.z), z: center.z, heading: 0 };
-// …
-      if (activeCarMesh !== hotCoupe) hotCoupe.visible = false;
-      gps.clear().add({ at: targetPos, kind: 'target', text: job.toDistrict, pinned: true });
+    gps = new Gps(metro, { off: 48, arrive: 14, icon, colour: '#38f8b0' });
+    law = new Wanted(metro, api, { max: 5, cars: 3, officers: true, brains: true, armed: true, air: true, water: true });
 ```

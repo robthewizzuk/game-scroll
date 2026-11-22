@@ -12,10 +12,10 @@ foam colours and shader are made with it, so the first splash builds nothing.
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`FluidPart`, line 1304), where every option and field is described.
+From `src/gamescroll.d.ts` (`FluidPart`), where every option and field is described.
 
-- `Fluid: (new (view: Loose, o?: { box?: [number, number, number, number, number, number]; volume?: number; open?: boolean; kind?: FluidKind; colour?: string; foam?: stri…` A liquid in a box of your world: make it once with the scene, and clear() it each round. (:1306)
-- `KINDS: Readonly<Record<FluidKind, { colour: string; foam: string; thick: number; rough: number; glow: number }>>` (:1313)
+- `Fluid: (new (view: Loose, o?: { box?: [number, number, number, number, number, number]; volume?: number; open?: boolean; kind?: FluidKind; colour?: string; foam?: stri…` A liquid in a box of your world: make it once with the scene, and clear() it each round.
+- `KINDS: Readonly<Record<FluidKind, { colour: string; foam: string; thick: number; rough: number; glow: number }>>`
 
 ## From the maker kit
 

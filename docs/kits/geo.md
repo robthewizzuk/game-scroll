@@ -8,13 +8,13 @@ Location maths: distances and bearings between places.
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`GeoPart`, line 926), where every option and field is described.
+From `src/gamescroll.d.ts` (`GeoPart`), where every option and field is described.
 
-- `distance(a: LatLon, b: LatLon): number` (:926)
-- `bearing(a: LatLon, b: LatLon): number` (:926)
-- `offset(p: LatLon, east: number, north: number): LatLon` (:926)
-- `toLocal(origin: LatLon, p: LatLon): XY` (:926)
-- `cellId(p: LatLon, metres?: number): string` (:926)
+- `distance(a: LatLon, b: LatLon): number`
+- `bearing(a: LatLon, b: LatLon): number`
+- `offset(p: LatLon, east: number, north: number): LatLon`
+- `toLocal(origin: LatLon, p: LatLon): XY`
+- `cellId(p: LatLon, metres?: number): string`
 
 ## From the maker kit
 

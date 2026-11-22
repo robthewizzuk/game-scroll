@@ -8,68 +8,68 @@ Crowds that chase, flee, flock and hunt; grid paths; state machines, behaviour t
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`AiPart`, line 2156), where every option and field is described.
+From `src/gamescroll.d.ts` (`AiPart`), where every option and field is described.
 
-- `Crowd: new (...a: Loose[]) => Loose` (:2156)
-- `NavGrid: new (...a: Loose[]) => Loose` (:2156)
-- `Brain: new (...a: Loose[]) => Loose` (:2156)
-- `YUKA: Loose` (:2156)
-- `Swarm: typeof Swarm` (:2156)
-  - `constructor(o?: { count?: number; w?: number; h?: number; speed?: number; sight?: number; separate?: number; align?: number; cohere?: number; wander?: number; edges?: …` (:2137)
-  - `readonly count: number` (:2138)
-  - `living: number` (:2138)
-  - `gpu: boolean` (:2138)
-  - `x: Float32Array` (:2139)
-  - `y: Float32Array` (:2139)
-  - `vx: Float32Array` (:2139)
-  - `vy: Float32Array` (:2139)
-  - `alive: Uint8Array` (:2139)
-  - `speed: number` (:2140)
-  - `sight: number` (:2140)
-  - `separate: number` (:2140)
-  - `align: number` (:2140)
-  - `cohere: number` (:2140)
-  - `wander: number` (:2140)
-  - `edges: 'wrap' | 'bounce'` (:2140)
-  - `ready: Promise<boolean>` Resolves true once it's moving on the GPU (false if it stays on the CPU). (:2142)
-  - `pull(x: number, y: number, o?: { strength?: number; radius?: number }): this` Towards (x, y) this frame; strength < 0 pushes away. (:2144)
-  - `obstacle(x: number, y: number, r: number): this` (:2145)
-  - `clearObstacles(): this` (:2145)
-  - `kill(i: number): this` (:2146)
-  - `revive(i: number, x: number, y: number): this` (:2146)
-  - `place(i: number, x: number, y: number): this` (:2146)
-  - `angle(i: number): number` (:2147)
-  - `near(x: number, y: number, r: number): number[]` Living ones within r of (x, y), as indices. (:2149)
-  - `order(): number` 0 (all over) to 1 (all heading one way). (:2151)
-  - `update(dt: number): this` (:2152)
-  - `sync(): Promise<void>` (:2152)
-  - `dispose(): void` (:2152)
-  - `static max(): number` About how many this phone moves smoothly (8192 with the GPU, 2000 without). (:2154)
-- `Tree: typeof Tree` (:2156)
-  - `constructor(definition: string | object, agent: Record<string, (...a: Loose[]) => Loose>, o?: { seed?: number; /** Corrections (with see): true, or a gs.brains.Coach t…` (:2160)
-  - `static ok: string` (:2161)
-  - `static fail: string` (:2161)
-  - `static run: string` (:2161)
-  - `update(dt: number): this` (:2162)
-  - `reset(): this` (:2162)
-  - `readonly state: 'running' | 'ok' | 'failed'` (:2162)
-  - `path(): string[]` (:2162)
-  - `readonly coach: Coach | null` The coach, when it was given one and a see. (:2164)
-  - `correct(name: string): this` "In a moment like this, do this": makes the built-in condition [Told, "Name"] true in moments like it, so give the tree a branch for it first: sequence { condition [Told, "Flee"] action [Flee] }. (:2166)
-  - `avoid(name?: string): this` "Not that, in a moment like this": the action named (default: the one it last ran) fails at once in moments like it, and the tree goes on to its next branch. (:2168)
-  - `readonly told: { action: string; not: boolean } | null` After update(): what the coach's examples changed this step, or null. (:2170)
-- `Choose: typeof Choose` (:2156)
-  - `constructor(options: Record<string, Consideration | Consideration[] | { score: Consideration | Consideration[]; weight?: number }>, o?: { stick?: number; noise?: numbe…` (:2175)
-  - `pick(...a: Loose[]): string` (:2176)
-  - `scores: Record<string, number>` (:2176)
-  - `current: string | null` (:2176)
-  - `readonly coach: Coach | null` With coach: want.coach.correct('sleep') ("there, it should have wanted sleep"), want.coach.avoid(), want.coach.recalled. (:2178)
-  - `static linear: Consideration` (:2179)
-  - `static quad: Consideration` (:2179)
-  - `static root: Consideration` (:2179)
-  - `static invert: Consideration` (:2179)
-  - `static logistic(mid?: number, k?: number): Consideration` (:2180)
-  - `static step(at?: number): Consideration` (:2180)
+- `Crowd: new (...a: Loose[]) => Loose`
+- `NavGrid: new (...a: Loose[]) => Loose`
+- `Brain: new (...a: Loose[]) => Loose`
+- `YUKA: Loose`
+- `Swarm: typeof Swarm`
+  - `constructor(o?: { count?: number; w?: number; h?: number; speed?: number; sight?: number; separate?: number; align?: number; cohere?: number; wander?: number; edges?: …`
+  - `readonly count: number`
+  - `living: number`
+  - `gpu: boolean`
+  - `x: Float32Array`
+  - `y: Float32Array`
+  - `vx: Float32Array`
+  - `vy: Float32Array`
+  - `alive: Uint8Array`
+  - `speed: number`
+  - `sight: number`
+  - `separate: number`
+  - `align: number`
+  - `cohere: number`
+  - `wander: number`
+  - `edges: 'wrap' | 'bounce'`
+  - `ready: Promise<boolean>` Resolves true once it's moving on the GPU (false if it stays on the CPU).
+  - `pull(x: number, y: number, o?: { strength?: number; radius?: number }): this` Towards (x, y) this frame; strength < 0 pushes away.
+  - `obstacle(x: number, y: number, r: number): this`
+  - `clearObstacles(): this`
+  - `kill(i: number): this`
+  - `revive(i: number, x: number, y: number): this`
+  - `place(i: number, x: number, y: number): this`
+  - `angle(i: number): number`
+  - `near(x: number, y: number, r: number): number[]` Living ones within r of (x, y), as indices.
+  - `order(): number` 0 (all over) to 1 (all heading one way).
+  - `update(dt: number): this`
+  - `sync(): Promise<void>`
+  - `dispose(): void`
+  - `static max(): number` About how many this phone moves smoothly (8192 with the GPU, 2000 without).
+- `Tree: typeof Tree`
+  - `constructor(definition: string | object, agent: Record<string, (...a: Loose[]) => Loose>, o?: { seed?: number; /** Corrections (with see): true, or a gs.brains.Coach t…`
+  - `static ok: string`
+  - `static fail: string`
+  - `static run: string`
+  - `update(dt: number): this`
+  - `reset(): this`
+  - `readonly state: 'running' | 'ok' | 'failed'`
+  - `path(): string[]`
+  - `readonly coach: Coach | null` The coach, when it was given one and a see.
+  - `correct(name: string): this` "In a moment like this, do this": makes the built-in condition [Told, "Name"] true in moments like it, so give the tree a branch for it first: sequence { condition [Told, "Flee"] action [Flee] }.
+  - `avoid(name?: string): this` "Not that, in a moment like this": the action named (default: the one it last ran) fails at once in moments like it, and the tree goes on to its next branch.
+  - `readonly told: { action: string; not: boolean } | null` After update(): what the coach's examples changed this step, or null.
+- `Choose: typeof Choose`
+  - `constructor(options: Record<string, Consideration | Consideration[] | { score: Consideration | Consideration[]; weight?: number }>, o?: { stick?: number; noise?: numbe…`
+  - `pick(...a: Loose[]): string`
+  - `scores: Record<string, number>`
+  - `current: string | null`
+  - `readonly coach: Coach | null` With coach: want.coach.correct('sleep') ("there, it should have wanted sleep"), want.coach.avoid(), want.coach.recalled.
+  - `static linear: Consideration`
+  - `static quad: Consideration`
+  - `static root: Consideration`
+  - `static invert: Consideration`
+  - `static logistic(mid?: number, k?: number): Consideration`
+  - `static step(at?: number): Consideration`
 
 ## From the maker kit
 

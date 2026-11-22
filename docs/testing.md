@@ -13,6 +13,26 @@ How to check a change without waiting longer than you need to. Written for peopl
   every change and before them, or you test the old code. `budget.cjs`, `look-compare.cjs` and
   `perf-bench.cjs --profile` run the dev server instead and need no build.
 
+## Before you push: what the PR check would run
+
+`npm run check-changed` reads what you changed (against `origin/main`, committed or not) and runs what the PR check
+would: the quick steps of its `check` job, the kit test parts that reach your changes, and the whole game check for
+each game you changed. Then it names the slower jobs the PR check will also run for those files (frame generation, the
+upscalers, the app test, the sample of games...). One line a step on a pass; on a failure, the end of that step's
+output and the command to run it again.
+
+| Run | What it does |
+| --- | --- |
+| `npm run check-changed` | the quick part here (1 to 2 min, plus 30 s to 3 min for each changed game), then the names of the slower jobs |
+| `npm run check-changed -- --plan` | runs nothing: what would run here, and each slower job's commands |
+| `npm run check-changed -- --only app` | also runs one slower job here (`--only app,talk` for several, `--slow` for all of them: many minutes) |
+| `npm run check-changed -- --since <ref>` | compares with another commit or branch |
+
+Which files turn each slower job on is one table, in `scripts/check-changed.mjs`; the workflow's `plan` job asks the
+same file, so the two cannot disagree. A new slower check gets a row there (`PARTS`: its files; `SLOW`: what it runs)
+and a job in `.github/workflows/game-pr-check.yml` with `if: needs.plan.outputs.<part> == 'true'`; the `check` job's
+"table matches this workflow" step fails when one has it and the other has not.
+
 ## Which check for which change
 
 | You changed | Run | Time |
@@ -34,9 +54,11 @@ How to check a change without waiting longer than you need to. Written for peopl
 | Feed swiping | `node scripts/feed-jank.cjs [swipes] [--filter nextgen]` (compare before and after, not with a phone) | about a minute |
 | The feed jumping back, or doing 3D work mid-swipe | `node scripts/feed-snapback.cjs [swipes] [--filter nextgen] [--cpu 4]`: finger flicks down the feed, each touch carrying its own time; counts swipes that sprang back or didn't move on, and the Next Gen live frames and loading passes that began while the feed was moving. `RESIZE=0` adds a resize after each flick (`BARS=40`: a real one), `DIRECT=1` puts the 3D canvas on the cards as the phone apps do | about a minute |
 | Shared game links, or how the feed starts (`src/share.js`, `openShared` and `playNow` in `src/main.js`, the catalogue in `src/remote.js`) | `node scripts/share-link.mjs [id]`: opens the streamed web app from a shared link on quick, slow and stale connections (builds what it needs) | about 30 s |
-| The web version (`src/web.js`, Next Gen and AR games out of the feed and "get the app" in the menu, board games without AR, `.github/workflows/web-pages.yml`) | `npm run web-test`: builds the web version and opens it as a visitor would | about 30 s |
+| The web version (`src/web.js`, Next Gen and AR games out of the feed and "get the app" in the menu with its note that the builds are betas, board games without AR, the QA panel only with `?qa`, `.github/workflows/web-pages.yml`) | `npm run web-test`: builds the web version and opens it as a visitor would | about 40 s |
+| Shared links' pages and `play.game-scroll.com` on its own (`workers/hearts/src/sharepage.js`, `share()` in `workers/hearts/src/index.js`) | `cd workers/hearts && npm test`: the buttons (the browser version first; the app first for a Next Gen or AR game), the link-preview tags, the bare address going to the web feed | about 40 s |
+| A game's link-preview picture (`scripts/og-images.cjs`, made when the website is built: `.github/workflows/site.yml`) | `npm run og <id ...> -- --sheet og.png`: plays those games and writes `dist-og/<id>.jpg` (1200 x 630) and one sheet of them to look at; with no ids, every game | about 4 s a 2D game, 10 s or more a 3D one |
 | The Mac and Windows app (`desktop/`, `src/desktop.js`, the computer branches in `src/kit/speed.js` and `src/kit/hd3d.js`) | `npm ci --prefix desktop`, then `npm run desktop:test` (Linux: `xvfb-run -a`): the app's address, what the page can reach, the computer's speed class, a 2D and a Next Gen game, `gamescroll://` links ([docs/desktop.md](desktop.md)) | about 40 s |
-| A kit in `src/kit/` | `npm run kit-test`, then smoke the games that use it (`node scripts/pick-games.mjs` names the best few per style) | 3 s + games |
+| A kit in `src/kit/` | `npm run kit-test -- --changed` (only the parts that reach the files you changed; `npm run kit-test fluid city` runs parts by name, `npm run kit-test` all of them: see [Kit tests](#kit-tests)), then smoke the games that use it (`node scripts/pick-games.mjs` names the best few per style) | a few seconds to 1 min + games |
 | Kits that find each other (`src/kit/links.js`, and the `link` option and the lookups in the kits that use it: `outdoors`, `marks`, `sky`, `water`, `sea`, `cloth`, `gas`, `fluid`, `combat`, `structure`, `reactions`, `foley`, `sound` Ears, `camera`, `city`, `physics`, `physics3d`, `models/trees`, `vehicles`, `craft`, `gadgets`, `destruction`, `regions`, `soft`, `tiles`, `ai`, `senses`, `tactics`, `movers`) | `npm run kit-test` (one set a card, what is given wins, false is none, one wind through cloth, rain, smoke, the sea, sand and particles, weather on water, Foley finding it all, a blast felt by everything, shots, the camera rig), then `node scripts/links.cjs out.png` and again with `--webgpu`: one yard as a game makes it over the same yard with `link: false` on everything, and what each row measured | 90 s + 1 min each |
 | Physics through the kits (`src/kit/physics.js`, `physics2d.js`, `physics3d.js`, and the `world` of `vehicles`, `craft`, `gadgets`, `combat`, `destruction`, `structure`, `arena`, `props`, `city`, `voxels`, `cloth`, `soft`, `flow`, `fluid`, `gas`) | `npm run kit-test` (riders, karts and craft that are solid, a floor that is a true plane, grapples, shots, lobs and barrels, shatter and slice, props, voxels, cloth, dents, rivers; 2D walkers, tile maps, cars, jelly and water; and "no kit is its own physics engine": the simple 2D world's names and numbers, a swept shape, the arena ball's predicted path against the real ball, 3D ropes and sheets over bodies), then `node scripts/rapier.cjs film.png [acts=kart,props,shatter,car,cloth,voxels,blast,city] [cols=6] [cell=300x220] [--webgpu]`: a row a kit doing something in one World3D, a picture every so often along it, and what happened in numbers (the same on both backends: the physics doesn't depend on the drawing). The cloth act is drawn every frame, as on WebGPU the cloth takes its steps when the view draws | 3 s for the tests, then about 2 min a film |
 | How a 3D round starts: the loading screen after Play (`getReady` in `src/main.js`, `src/kit/getready.js`, what the 3D kit says it is still waiting for) | `node scripts/app-test.cjs ready` after a build, then `node scripts/round-start.cjs [id ...] [--webgpu]` (see "Play on a 3D game" below) | 1 min, then about 10 s a game |
@@ -143,6 +165,27 @@ these times were measured on. The maths probe (`math-probe.cjs`, a warning only)
 (`maths-probe.yml`). Pull requests build the Android app ("Google Play", the release build) only when they
 change what Gradle builds (`android/`, `plugins/`, the packages, the NPU files); the debug APK is built on
 main, or by hand with "Run workflow".
+
+## Kit tests
+
+`npm run kit-test` checks the kits in Node, with no browser. Each part is a file in `scripts/kit-tests/` (one kit, or one
+thing a kit does: `fluid`, `city-gps`, `models-face`), run in its own Node, several at once.
+
+| Run | What it does | Time (4 CPUs) |
+| --- | --- | --- |
+| `npm run kit-test` | every part; one line when all pass (the PR check runs this) | about 50 s |
+| `npm run kit-test fluid city` | the named parts (a name, or the start of one: `models` runs every `models-*` part), with their own lines | seconds; `fluid` 33 s, `models-face` 27 s |
+| `npm run kit-test -- --changed` | the parts that reach a file changed since `origin/main` or not yet committed, followed through imports (`--since <ref>` for another base) | seconds to a minute |
+| `npm run kit-test -- --list` | the parts' names (with `--changed`: the ones it would run) | instant |
+
+`-v` prints every part's lines, `--times` the slowest parts, `--jobs N` sets how many run at once. A failure prints the
+part, the failed check's message and its line in the part's own file, and how to run that part again.
+
+A new check goes in the part for its kit, or in a new file in `scripts/kit-tests/` (it is found by itself, nothing to
+register). A part starts with `import assert from 'node:assert/strict';` and loads what it needs itself (2D physics:
+`await loadPhysics()`; the mesh simplifier: `await thinReady`; a kit that asks for a page: the `globalThis.window ??=`
+line the `fluid` part starts with), since no part can lean on what another loaded. Don't assert how long a game of
+chance lasts, and test anything with a time limit against a clock the test moves itself.
 
 ## The AI playtester: can a player reach the goal?
 
@@ -659,6 +702,9 @@ instead of a normal one.
 - `shots.cjs` / `shots3d.cjs` take screenshots at phone and fold sizes for looking at.
 
 ## Habits that save time
+
+What has gone wrong before in the test scripts and pages (ports, waiting, runs that share the machine, checks that
+fail by chance) is in [engine-traps.md](engine-traps.md#tests-and-checks).
 
 - Test the games you changed, not all of them; for engine changes, `pick-games.mjs` gives the few
   per style that use the most of `gs`.

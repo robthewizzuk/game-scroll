@@ -15,3 +15,6 @@ dist-site
 ml-cache/
 qd-data/
 .tune/
+
+# Link-preview pictures, one a game (scripts/og-images.cjs)
+dist-og

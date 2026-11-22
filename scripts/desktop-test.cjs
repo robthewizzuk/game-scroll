@@ -100,7 +100,7 @@ async function dev() {
     await p.evaluate(() => __gs.start()); await p.waitForTimeout(3000);
     const hd = await p.evaluate(async () => { const H = (await __gs.gs()).default.hd.HD; return { name: H.name, rw: H.info.rw, rh: H.info.rh, gpu: __gs.desk().gpu }; }).catch(e => ({ err: e.message }));
     ok(hd.rw > 0 && !errs.length, 'a Next Gen game draws', `${hd.err || ''}${hd.name} tier, ${hd.rw} x ${hd.rh} on ${hd.gpu ? 'WebGPU' : 'WebGL'}${errs.length ? ': ' + errs.join(' | ') : ''}`);
-    // gamescroll:// links (the share page's "Open in Game Scroll"): one while running...
+    // gamescroll:// links (the share page's "Open in the Game Scroll app"): one while running...
     await app.evaluate(({ app }) => { app.emit('open-url', { preventDefault() {} }, 'gamescroll://game/sky-drifter'); });
     const linked = await p.waitForFunction(() => __gs.active && __gs.active.def.id === 'sky-drifter', null, { timeout: 20000 }).then(() => true, () => false);
     ok(linked, 'a gamescroll:// link opens that game');

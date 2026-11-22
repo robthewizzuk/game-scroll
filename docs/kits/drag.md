@@ -8,23 +8,23 @@ Drag and drop: pieces, slots, snapping, reordering lists.
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`DragPart`, line 3324), where every option and field is described.
+From `src/gamescroll.d.ts` (`DragPart`), where every option and field is described.
 
-- `Drag: new (o?: { snap?: number; accept?: (piece: DragThing, slot: DragThing) => boolean; lift?: number; speed?: number; list?: { x: number; y: number; gap?: number; ax…` (:3324)
-  - `pieces: DragThing[]` (:2911)
-  - `slots: DragThing[]` (:2911)
-  - `readonly busy: boolean` (:2911)
-  - `readonly order: DragThing[]` (:2911)
-  - `on(ev: 'pick' | 'over' | 'drop' | 'reject' | 'home' | 'reorder', fn: (...a: Loose[]) => void): Drag` (:2912)
-  - `piece<T extends DragThing>(p: T): T` (:2913)
-  - `slot<T extends DragThing>(s: T): T` (:2913)
-  - `remove(p: DragThing): void` (:2913)
-  - `at(x: number, y: number): DragThing | null` (:2913)
-  - `down(x: number, y: number, id?: number): DragThing | null` (:2914)
-  - `move(x: number, y: number, id?: number): void` (:2914)
-  - `up(x: number, y: number, id?: number): void` (:2914)
-  - `place(p: DragThing, s: DragThing | null): Drag` (:2915)
-  - `update(dt: number): Drag` (:2915)
+- `Drag: new (o?: { snap?: number; accept?: (piece: DragThing, slot: DragThing) => boolean; lift?: number; speed?: number; list?: { x: number; y: number; gap?: number; ax…`
+  - `pieces: DragThing[]`
+  - `slots: DragThing[]`
+  - `readonly busy: boolean`
+  - `readonly order: DragThing[]`
+  - `on(ev: 'pick' | 'over' | 'drop' | 'reject' | 'home' | 'reorder', fn: (...a: Loose[]) => void): Drag`
+  - `piece<T extends DragThing>(p: T): T`
+  - `slot<T extends DragThing>(s: T): T`
+  - `remove(p: DragThing): void`
+  - `at(x: number, y: number): DragThing | null`
+  - `down(x: number, y: number, id?: number): DragThing | null`
+  - `move(x: number, y: number, id?: number): void`
+  - `up(x: number, y: number, id?: number): void`
+  - `place(p: DragThing, s: DragThing | null): Drag`
+  - `update(dt: number): Drag`
 
 ## From the maker kit
 

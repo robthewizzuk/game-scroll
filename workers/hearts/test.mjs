@@ -67,7 +67,22 @@ const rejects = async (p, re) => { await assert.rejects(p, e => re.test(e.messag
   assert.ok(!page.includes('<Golf>') && !page.includes('undefined'));
   assert.match(page, /https:\/\/x\.test\/\?g=mini-golf/);
   assert.match(sharePage(null), /didn’t work/);
-  ok('share pages name the game, escape its text and link to the app and the browser version');
+  // the browser version is the main button (most people a link reaches have no app yet), the app the second
+  assert.match(page, /class="btn primary" href="https:\/\/x\.test\/\?g=mini-golf">Play in your browser</);
+  assert.match(page, /class="btn secondary" href="gamescroll:\/\/game\/mini-golf">Open in the Game Scroll app</);
+  assert.match(page, /href="https:\/\/game-scroll\.com\/#get">Get the app</);
+  // the game's own picture in link previews, once there is a folder of them
+  assert.ok(!page.includes('og:image" content="https://game-scroll.com/og/'));
+  const pic = sharePage(shareGame(entry), { webUrl: 'https://x.test/', ogUrl: 'https://site.test/og/', siteUrl: 'https://site.test/' });
+  assert.match(pic, /<meta property="og:image" content="https:\/\/site\.test\/og\/mini-golf\.jpg">/);
+  assert.match(pic, /<meta name="twitter:card" content="summary_large_image">/);
+  assert.match(pic, /<meta property="og:url" content="https:\/\/play\.game-scroll\.com\/mini-golf">/);
+  assert.match(sharePage(null, { ogUrl: 'https://site.test/og/', siteUrl: 'https://site.test/' }), /og:image" content="https:\/\/site\.test\/img\/og\.png"/);
+  assert.match(sharePage(null, { siteUrl: '' }), /twitter:card" content="summary"/);
+  // the address with no game after it is not a link that failed
+  const home = sharePage(null, { home: true });
+  assert.ok(!/didn’t work/.test(home)); assert.match(home, /Open in the Game Scroll app/); assert.match(home, /Get the app/);
+  ok('share pages name the game, escape its text, lead with the browser version and carry the game\'s picture');
   // the catalogue couldn't be read: the game can't be named, but the links still open it
   const blind = sharePage(null, { webUrl: 'https://x.test/', id: 'mini-golf' });
   assert.match(blind, /gamescroll:\/\/game\/mini-golf/);
@@ -76,7 +91,12 @@ const rejects = async (p, re) => { await assert.rejects(p, e => re.test(e.messag
   assert.ok(!sharePage(null, { webUrl: 'https://x.test/', id: '"><script>' }).includes('<script>'));
   assert.match(sharePage(shareGame({ id: 'mini-golf' }), { webUrl: 'https://x.test/' }), /\?g=mini-golf/);
   // Next Gen and AR games play only in the apps: no "Play in your browser" for them
-  assert.ok(!sharePage({ id: 'long-shadow', title: 'Long Shadow', era: 'nextgen' }, { webUrl: 'https://x.test/' }).includes('Play in your browser'));
+  const big = sharePage({ id: 'long-shadow', title: 'Long Shadow', era: 'nextgen' }, { webUrl: 'https://x.test/' });
+  assert.ok(!big.includes('Play in your browser'));
+  // ...their page leads with the app, and says where to get it
+  assert.match(big, /class="btn primary" href="gamescroll:\/\/game\/long-shadow">Open in the Game Scroll app</);
+  assert.match(big, /class="btn secondary" href="https:\/\/game-scroll\.com\/#get">Get the app</);
+  assert.match(big, /Next Gen games play in the Game Scroll app/);
   assert.ok(!sharePage({ id: 'rift-keeper', title: 'Rift Keeper', era: 'ar' }, { webUrl: 'https://x.test/' }).includes('Play in your browser'));
   assert.match(sharePage({ id: 'tower-four', title: 'Tower Four', era: 'board' }, { webUrl: 'https://x.test/' }), /Play in your browser/);
   assert.equal(shareGame(undefined), null);
@@ -564,7 +584,7 @@ await run({ ENFORCE: 'on' }, async url => {
   let up = true;
   const host = createServer((req, res) => { res.writeHead(up ? 200 : 503, { 'Content-Type': 'application/json' }); res.end(up ? JSON.stringify(catalogue) : ''); });
   await new Promise(r => host.listen(0, '127.0.0.1', r));
-  const vars = { MANIFEST_URL: `http://127.0.0.1:${host.address().port}/manifest.json`, WEB_PLAY_URL: 'https://x.test/' };
+  const vars = { MANIFEST_URL: `http://127.0.0.1:${host.address().port}/manifest.json`, WEB_PLAY_URL: 'https://x.test/', OG_URL: 'https://site.test/og/', SITE_URL: 'https://site.test/' };
   await run(vars, async url => {
     let r = await fetch(url + '/mini-golf'), t = await r.text();
     assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /text\/html/);
@@ -572,7 +592,11 @@ await run({ ENFORCE: 'on' }, async url => {
     assert.match(t, /href="gamescroll:\/\/game\/mini-golf"/); assert.match(t, /href="https:\/\/x\.test\/\?g=mini-golf"/);
     r = await fetch(url + '/taken-down'); t = await r.text();
     assert.equal(r.status, 404); assert.match(t, /didn’t work/); assert.match(t, /href="https:\/\/x\.test\/"/); assert.ok(!t.includes('taken-down'));
-    r = await fetch(url + '/'); assert.equal(r.status, 200); assert.match(await r.text(), /href="gamescroll:\/\/"/);
+    assert.match(t, /class="btn primary" href="https:\/\/x\.test\/">Play in your browser</);
+    r = await fetch(url + '/mini-golf'); t = await r.text();
+    assert.match(t, /og:image" content="https:\/\/site\.test\/og\/mini-golf\.jpg"/);
+    // the address on its own goes straight to the web version's feed
+    r = await fetch(url + '/', { redirect: 'manual' }); assert.equal(r.status, 302); assert.equal(r.headers.get('location'), 'https://x.test/');
     r = await fetch(url + '/mini-golf', { method: 'POST' }); assert.equal(r.status, 405);
     ok('a shared link\'s page names the game and its buttons open that game; a game that has gone gets a page that leads to the feed');
   }, { hostname: 'play.game-scroll.com' });
@@ -582,6 +606,12 @@ await run({ ENFORCE: 'on' }, async url => {
     assert.equal(r.status, 200); assert.match(t, /href="gamescroll:\/\/game\/mini-golf"/); assert.match(t, /href="https:\/\/x\.test\/\?g=mini-golf"/);
     assert.ok(!/didn’t work/.test(t));
     ok('…and when the catalogue can\'t be read the buttons still open the shared game');
+  }, { hostname: 'play.game-scroll.com' });
+  // with no web version, the address on its own is a page about Game Scroll, not "that link didn't work"
+  await run({ ...vars, WEB_PLAY_URL: '' }, async url => {
+    const r = await fetch(url + '/', { redirect: 'manual' }), t = await r.text();
+    assert.equal(r.status, 200); assert.ok(!/didn’t work/.test(t)); assert.match(t, /href="gamescroll:\/\/"/); assert.match(t, /href="https:\/\/site\.test\/#get"/);
+    ok('…and play.game-scroll.com on its own goes to the web feed (or, without one, says what Game Scroll is)');
   }, { hostname: 'play.game-scroll.com' });
   host.close();
 }

@@ -2,6 +2,13 @@
 # builds site/ plus the game list from src/games with scripts/build-site.mjs, then publishes it
 # as the Cloudflare Worker in workers/site.
 #
+# It also makes each game's link-preview picture (game-scroll.com/og/<id>.jpg, shown when a
+# play.game-scroll.com/<id> link is shared): scripts/og-images.cjs plays every game for a few seconds in a
+# headless browser and frames a picture of it. Pictures are kept in the Actions cache by the hash of the
+# game's file, so only new and changed games are played (every game, the first time: about a quarter of an
+# hour). If that step fails or runs out of time the site still deploys, and a link whose picture is missing
+# shows the website's own.
+#
 # One-time setup: the CLOUDFLARE_API_TOKEN repository secret (the same one hearts-worker.yml uses)
 # needs "Workers Scripts: Edit" on the account and "Workers Routes: Edit" + "Zone: Read" on the
 # game-scroll.com zone. The hearts backend already needs exactly these, so nothing should change.
@@ -12,7 +19,7 @@ name: Website (game-scroll.com)
 on:
   push:
     branches: [main]
-    paths: ['site/**', 'src/games/**', 'docs/contributing/**', 'public/icons/**', 'scripts/build-site.mjs', 'workers/site/**', '.github/workflows/site.yml']
+    paths: ['site/**', 'src/games/**', 'src/web.js', 'docs/contributing/**', 'public/icons/**', 'scripts/build-site.mjs', 'scripts/og-images.cjs', 'workers/site/**', '.github/workflows/site.yml']
   workflow_dispatch:
 
 permissions:
@@ -28,20 +35,38 @@ env:
 jobs:
   deploy:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v7
+      - name: Node, packages and the browser that plays the games for their pictures
+        uses: ./.github/actions/browser
+
+      # The pictures made by earlier runs (.og-cache/<id>.<hash of the game's file>.jpg).
+      - name: Pictures made before
+        uses: actions/cache/restore@v6
         with:
-          node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            workers/site/package-lock.json
+          path: .og-cache
+          key: og-pictures
+          restore-keys: og-
+
+      - name: Make each game's link-preview picture
+        id: og
+        continue-on-error: true
+        timeout-minutes: 40
+        run: npm run build:bundled && node scripts/og-images.cjs dist-og --cache .og-cache
+
+      # Saved even when the run is cancelled by a newer push or the step ran out of time, so what was made is
+      # not made again. The key is the pictures themselves: nothing new, nothing saved.
+      - name: Keep the pictures for the next run
+        if: always() && hashFiles('.og-cache/**') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: .og-cache
+          key: og-${{ hashFiles('.og-cache/**') }}
 
       - name: Build the site
-        run: npm ci && node scripts/build-site.mjs
+        run: node scripts/build-site.mjs --og dist-og
 
       - name: Check the token is set
         env:

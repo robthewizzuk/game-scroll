@@ -8,37 +8,37 @@ Real-time stats: buffs and perks that run out, pools that drain and refill, cool
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`StatsPart`, line 2595), where every option and field is described.
+From `src/gamescroll.d.ts` (`StatsPart`), where every option and field is described.
 
-- `Stats: new (stats?: Record<string, number | { base: number; min?: number; max?: number } | { max: number; regen?: number; delay?: number; start?: number; min?: number …` stats: { name: number | { base, min, max } | a pool { max, regen, delay, start, min } }; buffs: the table buff(id) and perk(id) read. (:2597)
-  - `on(ev: 'buff' | 'end' | 'tick' | 'change' | 'empty' | 'full' | 'ready' | 'blocked', fn: (...a: Loose[]) => void): this` (:2572)
-  - `get(name: string): number` A stat with everything on it now ((base + adds) x muls, held to its min and max); a pool's amount. (:2574)
-  - `baseOf(name: string): number` (:2574)
-  - `setBase(name: string, v: number): this` (:2574)
-  - `max(name: string): number` A pool's most ('name.max'). (:2576)
-  - `part(name: string, kind?: 'cool'): number` 0..1: a pool's fill; part(name, 'cool') a cooldown's refill (1 ready); a buff's time left by id. (:2578)
-  - `change(name: string, n: number, why?: string | null): number` Moves a pool (negative takes away; a loss holds off regen for its delay). (:2580)
-  - `spend(name: string, n: number): boolean` (:2581)
-  - `fill(name: string, share?: number): number` (:2581)
-  - `empty(name: string): boolean` (:2581)
-  - `full(name: string): boolean` (:2581)
-  - `buff(id: string, spec?: StatBuff | null, o?: { for?: number; stacks?: number }): StatEffect | null` Puts a buff on by its table name or a spec; null if something on blocks it. (:2583)
-  - `perk(id: string, spec?: StatBuff | null, o?: { stacks?: number }): StatEffect | null` (:2584)
-  - `remove(id: string, why?: string, o?: { dose?: boolean }): boolean` (:2585)
-  - `has(id: string): number` Doses on (0: not on). (:2587)
-  - `is(tag: string): boolean` (:2587)
-  - `readonly buffs: StatEffect[]` (:2587)
-  - `cleanse(fn?: (e: StatEffect) => boolean): number` (:2587)
-  - `cool(name: string, seconds: number, o?: { charges?: number; by?: string | null; start?: number }): this` A cooldown: seconds per use, charges stored, by (a stat that speeds it: 1.25 a quarter quicker). (:2589)
-  - `ready(name: string): boolean` (:2590)
-  - `use(name: string): boolean` (:2590)
-  - `left(name: string): number` (:2590)
-  - `charges(name: string): number` (:2590)
-  - `hurry(name: string, seconds: number, o?: { all?: boolean }): void` (:2591)
-  - `update(dt: number): void` (:2592)
-  - `clear(o?: { perks?: boolean }): this` (:2592)
-  - `pack(): Loose` (:2593)
-  - `unpack(d: Loose): this` (:2593)
+- `Stats: new (stats?: Record<string, number | { base: number; min?: number; max?: number } | { max: number; regen?: number; delay?: number; start?: number; min?: number …` stats: { name: number | { base, min, max } | a pool { max, regen, delay, start, min } }; buffs: the table buff(id) and perk(id) read.
+  - `on(ev: 'buff' | 'end' | 'tick' | 'change' | 'empty' | 'full' | 'ready' | 'blocked', fn: (...a: Loose[]) => void): this`
+  - `get(name: string): number` A stat with everything on it now ((base + adds) x muls, held to its min and max); a pool's amount.
+  - `baseOf(name: string): number`
+  - `setBase(name: string, v: number): this`
+  - `max(name: string): number` A pool's most ('name.max').
+  - `part(name: string, kind?: 'cool'): number` 0..1: a pool's fill; part(name, 'cool') a cooldown's refill (1 ready); a buff's time left by id.
+  - `change(name: string, n: number, why?: string | null): number` Moves a pool (negative takes away; a loss holds off regen for its delay).
+  - `spend(name: string, n: number): boolean`
+  - `fill(name: string, share?: number): number`
+  - `empty(name: string): boolean`
+  - `full(name: string): boolean`
+  - `buff(id: string, spec?: StatBuff | null, o?: { for?: number; stacks?: number }): StatEffect | null` Puts a buff on by its table name or a spec; null if something on blocks it.
+  - `perk(id: string, spec?: StatBuff | null, o?: { stacks?: number }): StatEffect | null`
+  - `remove(id: string, why?: string, o?: { dose?: boolean }): boolean`
+  - `has(id: string): number` Doses on (0: not on).
+  - `is(tag: string): boolean`
+  - `readonly buffs: StatEffect[]`
+  - `cleanse(fn?: (e: StatEffect) => boolean): number`
+  - `cool(name: string, seconds: number, o?: { charges?: number; by?: string | null; start?: number }): this` A cooldown: seconds per use, charges stored, by (a stat that speeds it: 1.25 a quarter quicker).
+  - `ready(name: string): boolean`
+  - `use(name: string): boolean`
+  - `left(name: string): number`
+  - `charges(name: string): number`
+  - `hurry(name: string, seconds: number, o?: { all?: boolean }): void`
+  - `update(dt: number): void`
+  - `clear(o?: { perks?: boolean }): this`
+  - `pack(): Loose`
+  - `unpack(d: Loose): this`
 
 ## From the maker kit
 

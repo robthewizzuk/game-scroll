@@ -8,33 +8,33 @@ Tile levels from text: walls, one-way floors, slopes, marks, moving through them
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`TilesPart`, line 1521), where every option and field is described.
+From `src/gamescroll.d.ts` (`TilesPart`), where every option and field is described.
 
-- `TileMap: typeof TileMap` (:1521)
-  - `constructor(cols: number, rows: number, o?: { size?: number; legend?: Record<string, TileKind>; /** false: it keeps to itself (it finds nothing else the game made, and…` (:1500)
-  - `static fromText(text: string | string[], o?: { size?: number; legend?: Record<string, TileKind>; link?: boolean }): TileMap` '#' wall, '-' one-way, '/' '\' slopes, '.' empty; other letters are marks. (:1502)
-  - `edges(tx: number, ty: number, same?: string | ((ch: string, tx: number, ty: number) => boolean) | null, o?: { edge?: boolean }): TileEdges` Auto-tiling: which neighbours join (same: characters that join, or a test). (:1504)
-  - `cols: number` (:1505)
-  - `rows: number` (:1505)
-  - `size: number` (:1505)
-  - `readonly w: number` (:1505)
-  - `readonly h: number` (:1505)
-  - `marks: { ch: string; tx: number; ty: number; x: number; y: number }[]` (:1506)
-  - `find(ch: string): { ch: string; tx: number; ty: number; x: number; y: number }[]` (:1507)
-  - `clear(ch: string, to?: string): this` (:1508)
-  - `get(tx: number, ty: number): string` (:1509)
-  - `set(tx: number, ty: number, ch: string): this` (:1509)
-  - `info(tx: number, ty: number): TileKind` (:1510)
-  - `at(x: number, y: number): { tx: number; ty: number; ch: string }` (:1510)
-  - `solid(tx: number, ty: number): boolean` (:1511)
-  - `slopeY(tx: number, ty: number, x: number): number | null` (:1511)
-  - `inside(tx: number, ty: number): boolean` (:1512)
-  - `move(box: Box, dx: number, dy: number, o?: { drop?: boolean; stepDown?: number; stepUp?: number }): TileHit` Moves a box (x, y centre) by dx, dy, stopping at walls. (:1514)
-  - `ray(x0: number, y0: number, x1: number, y1: number): { x: number; y: number; tx: number; ty: number } | null` (:1515)
-  - `sees(x0: number, y0: number, x1: number, y1: number): boolean` (:1516)
-  - `walkable(): boolean[][]` (:1517)
-  - `draw(c: Ctx, draw: (c: Ctx, ch: string, x: number, y: number, size: number, tx: number, ty: number) => void, cam?: Camera2D | null, o?: { empty?: boolean }): this` (:1518)
-- `BLOB_MASKS: number[]` The 47 blob-tile masks in order (piece i's 8-bit mask). (:1521)
+- `TileMap: typeof TileMap`
+  - `constructor(cols: number, rows: number, o?: { size?: number; legend?: Record<string, TileKind>; /** false: it keeps to itself (it finds nothing else the game made, and…`
+  - `static fromText(text: string | string[], o?: { size?: number; legend?: Record<string, TileKind>; link?: boolean }): TileMap` '#' wall, '-' one-way, '/' '\' slopes, '.' empty; other letters are marks.
+  - `edges(tx: number, ty: number, same?: string | ((ch: string, tx: number, ty: number) => boolean) | null, o?: { edge?: boolean }): TileEdges` Auto-tiling: which neighbours join (same: characters that join, or a test).
+  - `cols: number`
+  - `rows: number`
+  - `size: number`
+  - `readonly w: number`
+  - `readonly h: number`
+  - `marks: { ch: string; tx: number; ty: number; x: number; y: number }[]`
+  - `find(ch: string): { ch: string; tx: number; ty: number; x: number; y: number }[]`
+  - `clear(ch: string, to?: string): this`
+  - `get(tx: number, ty: number): string`
+  - `set(tx: number, ty: number, ch: string): this`
+  - `info(tx: number, ty: number): TileKind`
+  - `at(x: number, y: number): { tx: number; ty: number; ch: string }`
+  - `solid(tx: number, ty: number): boolean`
+  - `slopeY(tx: number, ty: number, x: number): number | null`
+  - `inside(tx: number, ty: number): boolean`
+  - `move(box: Box, dx: number, dy: number, o?: { drop?: boolean; stepDown?: number; stepUp?: number }): TileHit` Moves a box (x, y centre) by dx, dy, stopping at walls.
+  - `ray(x0: number, y0: number, x1: number, y1: number): { x: number; y: number; tx: number; ty: number } | null`
+  - `sees(x0: number, y0: number, x1: number, y1: number): boolean`
+  - `walkable(): boolean[][]`
+  - `draw(c: Ctx, draw: (c: Ctx, ch: string, x: number, y: number, size: number, tx: number, ty: number) => void, cam?: Camera2D | null, o?: { empty?: boolean }): this`
+- `BLOB_MASKS: number[]` The 47 blob-tile masks in order (piece i's 8-bit mask).
 
 ## From the maker kit
 

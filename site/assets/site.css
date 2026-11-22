@@ -54,6 +54,16 @@ p{margin:0 0 1em}
 .btn small{display:block;font-size:11px;font-weight:500;opacity:.75;margin-bottom:3px}
 .btn .two{display:flex;flex-direction:column;align-items:flex-start;line-height:1}
 .btns{display:flex;flex-wrap:wrap;gap:12px}
+.btn.sm{min-height:42px;padding:0 18px;font-size:15px}
+.hero-note{color:var(--muted);font-size:15px;margin:14px 0 0;max-width:34em}
+/* the beta builds (#get): one card a device, with what that device asks before it installs one */
+.build{display:flex;flex-direction:column;gap:10px}
+.build h3{margin:0}
+.build .chip{align-self:flex-start;margin:0}
+.build p{font-size:15px;flex:1}
+.build .go{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-top:6px}
+.build .go a:not(.btn){font-size:14px;color:var(--muted)}
+.builds-foot{color:var(--muted);font-size:15px;margin:24px 0 0;max-width:52em}
 
 /* hero */
 .hero{position:relative;padding:56px 0 40px;overflow:hidden}

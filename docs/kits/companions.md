@@ -10,38 +10,38 @@ Guide: [Companions](../maker-kit.md#companions).
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`CompanionsPart`, line 2809), where every option and field is described.
+From `src/gamescroll.d.ts` (`CompanionsPart`), where every option and field is described.
 
-- `Companions: new (api: Loose, o?: { hero?: Loose; max?: number; magic?: Loose; reputation?: Loose; coach?: Loose; talk?: number; banter?: number; leaveAt?: number; leav…` api: the game's api (the coach keeps its corrections). (:2811)
-  - `members: Companion[]` (:2789)
-  - `events: CompanionEvent[]` (:2789)
-  - `max: number` (:2789)
-  - `wheel: CompanionWheel` (:2789)
-  - `fighting: boolean` (:2789)
-  - `hero: Loose` (:2789)
-  - `on(type: CompanionEvent['type'] | '*', fn: (e: CompanionEvent) => void): CompanionParty` (:2790)
-  - `join(body: Loose, o?: { name?: string; role?: CompanionRole; stats?: Loose; unit?: Loose; health?: () => number; person?: Loose; spells?: Companion['spells']; likes?: …` Adds one (null when full). (:2792)
-  - `leave(m: Companion): CompanionParty` (:2793)
-  - `clear(): CompanionParty` (:2793)
-  - `find(name: string): Companion | null` (:2793)
-  - `update(dt: number, o?: { foes?: Loose[]; hero?: Loose }): number` Decides for everyone; returns how fast the world runs now (the wheel slows it). (:2795)
-  - `command(id: string, o?: { who?: Companion | null; target?: Loose; at?: Loose; for?: number }): boolean` An order for all (or who): 'attack', 'hold', 'heal', 'focus', 'back', 'follow'. (:2797)
-  - `deed(id: string, o?: { seen?: boolean; by?: number }): CompanionParty` A deed the hero did: those who care like or dislike it (a gs.rpg Reputation's deeds arrive by themselves). (:2799)
-  - `gift(m: Companion, n?: number): CompanionParty` (:2800)
-  - `say(m: Companion, kind: string, o?: { force?: boolean; foe?: Loose }): CompanionEvent | null` (:2801)
-  - `correct(m: Companion, action: CompanionAct): CompanionParty` Tiny Brains coach: "here, this one should have done action". (:2803)
-  - `avoid(m: Companion, action?: CompanionAct): CompanionParty` "Not what you just did, here." (:2805)
-  - `coachFor(role: CompanionRole): Loose` (:2806)
-  - `pack(): Loose[]` (:2807)
-  - `unpack(d: Loose[]): CompanionParty` (:2807)
-- `ACTIONS: readonly CompanionAct[]` (:2812)
-- `ROLES: Readonly<Record<CompanionRole, { keep: number; reach: number; acts: CompanionAct[]; every: Record<string, number>; slot: [number, number]; brave: number }>>` (:2813)
-- `ORDERS: readonly { id: string; label: string; icon: string }[]` (:2814)
-- `MOODS: readonly { id: string; at: number }[]` (:2815)
-- `LINES: Readonly<Record<string, string[]>>` (:2816)
-- `BANTER: readonly [string, string][]` (:2817)
-- `Companion: Loose` (:2818)
-- `Wheel: Loose` (:2818)
+- `Companions: new (api: Loose, o?: { hero?: Loose; max?: number; magic?: Loose; reputation?: Loose; coach?: Loose; talk?: number; banter?: number; leaveAt?: number; leav…` api: the game's api (the coach keeps its corrections).
+  - `members: Companion[]`
+  - `events: CompanionEvent[]`
+  - `max: number`
+  - `wheel: CompanionWheel`
+  - `fighting: boolean`
+  - `hero: Loose`
+  - `on(type: CompanionEvent['type'] | '*', fn: (e: CompanionEvent) => void): CompanionParty`
+  - `join(body: Loose, o?: { name?: string; role?: CompanionRole; stats?: Loose; unit?: Loose; health?: () => number; person?: Loose; spells?: Companion['spells']; likes?: …` Adds one (null when full).
+  - `leave(m: Companion): CompanionParty`
+  - `clear(): CompanionParty`
+  - `find(name: string): Companion | null`
+  - `update(dt: number, o?: { foes?: Loose[]; hero?: Loose }): number` Decides for everyone; returns how fast the world runs now (the wheel slows it).
+  - `command(id: string, o?: { who?: Companion | null; target?: Loose; at?: Loose; for?: number }): boolean` An order for all (or who): 'attack', 'hold', 'heal', 'focus', 'back', 'follow'.
+  - `deed(id: string, o?: { seen?: boolean; by?: number }): CompanionParty` A deed the hero did: those who care like or dislike it (a gs.rpg Reputation's deeds arrive by themselves).
+  - `gift(m: Companion, n?: number): CompanionParty`
+  - `say(m: Companion, kind: string, o?: { force?: boolean; foe?: Loose }): CompanionEvent | null`
+  - `correct(m: Companion, action: CompanionAct): CompanionParty` Tiny Brains coach: "here, this one should have done action".
+  - `avoid(m: Companion, action?: CompanionAct): CompanionParty` "Not what you just did, here."
+  - `coachFor(role: CompanionRole): Loose`
+  - `pack(): Loose[]`
+  - `unpack(d: Loose[]): CompanionParty`
+- `ACTIONS: readonly CompanionAct[]`
+- `ROLES: Readonly<Record<CompanionRole, { keep: number; reach: number; acts: CompanionAct[]; every: Record<string, number>; slot: [number, number]; brave: number }>>`
+- `ORDERS: readonly { id: string; label: string; icon: string }[]`
+- `MOODS: readonly { id: string; at: number }[]`
+- `LINES: Readonly<Record<string, string[]>>`
+- `BANTER: readonly [string, string][]`
+- `Companion: Loose`
+- `Wheel: Loose`
 
 ## From the maker kit
 

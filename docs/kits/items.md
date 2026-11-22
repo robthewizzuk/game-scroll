@@ -8,38 +8,38 @@ Inventories (slots, stacks, equipment) and crafting recipes.
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`ItemsPart`, line 3097), where every option and field is described.
+From `src/gamescroll.d.ts` (`ItemsPart`), where every option and field is described.
 
-- `Inventory: new (defs?: Record<string, ItemDef>, o?: { slots?: number; extra?: Record<string, string>; stack?: number; weight?: number; link?: boolean }) => Inventory` (:3098)
-  - `defs: Record<string, ItemDef>` (:2929)
-  - `slots: (ItemStack | null)[]` (:2929)
-  - `equip: Record<string, ItemStack | null>` (:2929)
-  - `extra: Record<string, string>` (:2929)
-  - `readonly weight: number` (:2929)
-  - `readonly free: number` (:2929)
-  - `on(ev: 'add' | 'take' | 'full' | 'move' | 'sort', fn: (...a: Loose[]) => void): Inventory` (:2930)
-  - `count(id: string): number` (:2931)
-  - `has(id: string, n?: number): boolean` (:2931)
-  - `all(): ItemStack[]` (:2931)
-  - `add(id: string, n?: number): number` (:2931)
-  - `take(id: string, n?: number): boolean` (:2931)
-  - `at(where: number | string): ItemStack | null` (:2932)
-  - `fits(s: ItemStack | null, where: number | string): boolean` (:2932)
-  - `move(from: number | string, to: number | string, n?: number): boolean` (:2932)
-  - `split(from: number | string): number` (:2933)
-  - `sort(by?: ((a: string, b: string) => number) | null): Inventory` (:2933)
-  - `save(): Loose` (:2933)
-  - `load(d: Loose): Inventory` (:2933)
-- `Recipes: new (defs?: Record<string, ItemDef>) => Recipes` (:3099)
-  - `list: Recipe[]` (:2938)
-  - `add(id: string, needs: Record<string, number>, o?: { makes?: number; keep?: string[]; at?: string | null; time?: number; name?: string }): Recipes` (:2939)
-  - `recipe(id: string, inv?: Loose, at?: string | null): Recipe | null` (:2940)
-  - `missing(id: string, inv: Loose, at?: string | null): Record<string, number> | null` (:2940)
-  - `can(inv: Loose, at?: string | null): Recipe[]` (:2941)
-  - `times(id: string, inv: Loose, at?: string | null): number` (:2941)
-  - `uses(item: string): Recipe[]` (:2941)
-  - `make(id: string, inv: Loose, at?: string | null): Recipe | null` (:2941)
-  - `timer: { jobs: CraftJob[]; on(ev: 'done', fn: (r: Recipe, over: number) => void): Loose; progress(job: CraftJob): number; update(dt: number): void; clear(): void }` (:2942)
+- `Inventory: new (defs?: Record<string, ItemDef>, o?: { slots?: number; extra?: Record<string, string>; stack?: number; weight?: number; link?: boolean }) => Inventory`
+  - `defs: Record<string, ItemDef>`
+  - `slots: (ItemStack | null)[]`
+  - `equip: Record<string, ItemStack | null>`
+  - `extra: Record<string, string>`
+  - `readonly weight: number`
+  - `readonly free: number`
+  - `on(ev: 'add' | 'take' | 'full' | 'move' | 'sort', fn: (...a: Loose[]) => void): Inventory`
+  - `count(id: string): number`
+  - `has(id: string, n?: number): boolean`
+  - `all(): ItemStack[]`
+  - `add(id: string, n?: number): number`
+  - `take(id: string, n?: number): boolean`
+  - `at(where: number | string): ItemStack | null`
+  - `fits(s: ItemStack | null, where: number | string): boolean`
+  - `move(from: number | string, to: number | string, n?: number): boolean`
+  - `split(from: number | string): number`
+  - `sort(by?: ((a: string, b: string) => number) | null): Inventory`
+  - `save(): Loose`
+  - `load(d: Loose): Inventory`
+- `Recipes: new (defs?: Record<string, ItemDef>) => Recipes`
+  - `list: Recipe[]`
+  - `add(id: string, needs: Record<string, number>, o?: { makes?: number; keep?: string[]; at?: string | null; time?: number; name?: string }): Recipes`
+  - `recipe(id: string, inv?: Loose, at?: string | null): Recipe | null`
+  - `missing(id: string, inv: Loose, at?: string | null): Record<string, number> | null`
+  - `can(inv: Loose, at?: string | null): Recipe[]`
+  - `times(id: string, inv: Loose, at?: string | null): number`
+  - `uses(item: string): Recipe[]`
+  - `make(id: string, inv: Loose, at?: string | null): Recipe | null`
+  - `timer: { jobs: CraftJob[]; on(ev: 'done', fn: (r: Recipe, over: number) => void): Loose; progress(job: CraftJob): number; update(dt: number): void; clear(): void }`
 
 ## From the maker kit
 

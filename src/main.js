@@ -58,7 +58,7 @@ import { shareGame, onSharedGame } from './share.js';
 import { canFull, isFull, anyFull, enterFull, leaveFull, toggleFull, onFullChange } from './fullscreen.js';
 import { desktop, consoleMode } from './desktop.js';
 import { startHandheld } from './handheld.js';
-import { WEB, appOnly, getAppHTML, webHint } from './web.js';
+import { WEB, appOnly, getAppHTML, webHint, qaOn } from './web.js';
 import { update } from './update.js';
 import { onGpuLoss, gpuMending, glStats, webgpu as webgpuNow, gpuWait, GPU_AT_PLAY } from './kit/gpu.js';
 import { covers } from './covers.js';
@@ -1266,13 +1266,15 @@ onFullChange((s,on)=>{if(!on)requestAnimationFrame(placeBar);if(on)feed.classLis
 hearts.onChange(ids=>slides.forEach(x=>{if(!ids||ids.includes(x.def.id))x.setLike(x.el.querySelector('.like').getAttribute('aria-pressed')==='true')}));
 
 /* top bar */
-const logo=document.querySelector('.logo');logo.setAttribute('role','button');logo.tabIndex=0;logo.title='QA panel';
-logo.onclick=()=>openPanel(GAMES,best);
+// The QA panel (testers' tools and everyone's play numbers) is on the logo in the apps and dev builds; the web version,
+// which anyone can open, has it only with ?qa in its address (src/web.js qaOn).
+const QA=qaOn(),logo=document.querySelector('.logo');
+if(QA){logo.setAttribute('role','button');logo.tabIndex=0;logo.title='QA panel';logo.onclick=()=>openPanel(GAMES,best)}
 const mineBtn=document.createElement('button');mineBtn.className='iconbtn';mineBtn.id='mine';mineBtn.setAttribute('aria-label','My games: hearted and Meh');mineBtn.textContent='♥';
 const muteBtn=document.getElementById('mute');muteBtn.before(mineBtn);
 const setBtn=document.createElement('button');setBtn.className='iconbtn';setBtn.id='settings';setBtn.setAttribute('aria-label','Settings');setBtn.textContent='⚙';
 muteBtn.after(setBtn);setBtn.onclick=()=>openSettings({stream:STREAM,cached:()=>remote.cacheInfo(),clear:()=>Promise.all([remote.clearCache(),covers.clear()]),arTest:WEB?null:()=>playNow('ar-lab')});
-mineBtn.onclick=()=>openMyGames({games:GAMES,best,play:playNow,changed:(id,r)=>{hearts.set(id,r>0);slides.forEach(x=>{if(x.def.id===id)x.setLike(r>0)});rerank()},qa:()=>openPanel(GAMES,best)});
+mineBtn.onclick=()=>openMyGames({games:GAMES,best,play:playNow,changed:(id,r)=>{hearts.set(id,r>0);slides.forEach(x=>{if(x.def.id===id)x.setLike(r>0)});rerank()},qa:QA?()=>openPanel(GAMES,best):null});
 // 🔊 opens the Sound & haptics sheet (sound on/off, volume, music, vibration on/off and strength)
 muteBtn.setAttribute('aria-label','Sound and haptics');
 const paintMute=()=>{muteBtn.textContent=feelIcon()};paintMute();

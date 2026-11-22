@@ -8,14 +8,14 @@ Seeded art made in code: creatures, faces, items, buildings, sprites, names.
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`ArtPart`, line 3305), where every option and field is described.
+From `src/gamescroll.d.ts` (`ArtPart`), where every option and field is described.
 
-- `creature(seed: number, o?: ArtLook): ArtCreature` (:3306)
-- `face(seed: number, o?: { skin?: string; hair?: string }): ArtFace` (:3306)
-- `item(seed: number, kind?: ArtItem['kind'] | null, o?: ArtLook): ArtItem` (:3307)
-- `building(seed: number, o?: ArtLook): ArtBuilding` (:3307)
-- `sprite(seed: number, w?: number, h?: number, colours?: string[], o?: { fill?: number }): ArtSprite` (:3308)
-- `name(seed: number, kind?: 'person' | 'place' | 'thing'): string` (:3308)
+- `creature(seed: number, o?: ArtLook): ArtCreature`
+- `face(seed: number, o?: { skin?: string; hair?: string }): ArtFace`
+- `item(seed: number, kind?: ArtItem['kind'] | null, o?: ArtLook): ArtItem`
+- `building(seed: number, o?: ArtLook): ArtBuilding`
+- `sprite(seed: number, w?: number, h?: number, colours?: string[], o?: { fill?: number }): ArtSprite`
+- `name(seed: number, kind?: 'person' | 'place' | 'thing'): string`
 
 ## From the maker kit
 

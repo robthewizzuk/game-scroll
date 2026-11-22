@@ -8,34 +8,34 @@ Voxel worlds: generate, edit, mesh, ray, move through.
 
 ## What's in it
 
-From `src/gamescroll.d.ts` (`VoxelsPart`, line 1243), where every option and field is described.
+From `src/gamescroll.d.ts` (`VoxelsPart`), where every option and field is described.
 
-- `Voxels: new (o?: { size?: [number, number, number]; chunk?: number; scale?: number; shadows?: boolean; worker?: boolean; rough?: number }) => VoxelWorld` (:1244)
-  - `readonly w: number` (:1228)
-  - `readonly h: number` (:1228)
-  - `readonly d: number` (:1228)
-  - `readonly scale: number` (:1228)
-  - `group: Loose` (:1228)
-  - `readonly meshing: number` (:1228)
-  - `block(name: string, color: string, o?: { see?: boolean }): number` (:1229)
-  - `id(b: string | number): number` (:1229)
-  - `get(x: number, y: number, z: number): number` (:1230)
-  - `solid(x: number, y: number, z: number): boolean` (:1230)
-  - `set(x: number, y: number, z: number, b: string | number): boolean` (:1230)
-  - `fill(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, b: string | number): this` (:1231)
-  - `sphere(cx: number, cy: number, cz: number, r: number, b?: string | number): { changed: number; gone: Record<number, number> }` (:1232)
-  - `top(x: number, z: number): number` (:1233)
-  - `generate(o?: { seed?: string | number; kind?: 'hills' | 'flat' | 'island' | 'caves'; ground?: number; hills?: number; water?: number; trees?: number; caves?: boolean }…` (:1234)
-  - `tree(x: number, y: number, z: number, height?: number): this` (:1235)
-  - `update(limit?: number): number` (:1236)
-  - `build(): this` (:1236)
-  - `ray(from: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, far?: number, o?: { solidOnly?: boolean }): { x: number; y: number; z: number;…` (:1237)
-  - `move(box: { x: number; y: number; z: number; w?: number; h?: number; d?: number }, dx: number, dy: number, dz: number, o?: { step?: number }): { x: boolean; y: boolean…` (:1238)
-  - `pack(): string` (:1239)
-  - `unpack(text: string): this` (:1239)
-  - `dispose(): void` (:1239)
-  - `physics(world: Loose | null): this` The blocks solid in a gs.physics3d World3D (a chunk's ground made again when it changes; water and glass stay open); null takes them out. (:1241)
-- `BLOCKS: Readonly<Record<'air' | 'grass' | 'dirt' | 'stone' | 'sand' | 'water' | 'wood' | 'leaves' | 'snow' | 'brick' | 'glass' | 'lava' | 'gold' | 'coal' | 'plank' | '…` (:1245)
+- `Voxels: new (o?: { size?: [number, number, number]; chunk?: number; scale?: number; shadows?: boolean; worker?: boolean; rough?: number }) => VoxelWorld`
+  - `readonly w: number`
+  - `readonly h: number`
+  - `readonly d: number`
+  - `readonly scale: number`
+  - `group: Loose`
+  - `readonly meshing: number`
+  - `block(name: string, color: string, o?: { see?: boolean }): number`
+  - `id(b: string | number): number`
+  - `get(x: number, y: number, z: number): number`
+  - `solid(x: number, y: number, z: number): boolean`
+  - `set(x: number, y: number, z: number, b: string | number): boolean`
+  - `fill(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, b: string | number): this`
+  - `sphere(cx: number, cy: number, cz: number, r: number, b?: string | number): { changed: number; gone: Record<number, number> }`
+  - `top(x: number, z: number): number`
+  - `generate(o?: { seed?: string | number; kind?: 'hills' | 'flat' | 'island' | 'caves'; ground?: number; hills?: number; water?: number; trees?: number; caves?: boolean }…`
+  - `tree(x: number, y: number, z: number, height?: number): this`
+  - `update(limit?: number): number`
+  - `build(): this`
+  - `ray(from: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, far?: number, o?: { solidOnly?: boolean }): { x: number; y: number; z: number;…`
+  - `move(box: { x: number; y: number; z: number; w?: number; h?: number; d?: number }, dx: number, dy: number, dz: number, o?: { step?: number }): { x: boolean; y: boolean…`
+  - `pack(): string`
+  - `unpack(text: string): this`
+  - `dispose(): void`
+  - `physics(world: Loose | null): this` The blocks solid in a gs.physics3d World3D (a chunk's ground made again when it changes; water and glass stay open); null takes them out.
+- `BLOCKS: Readonly<Record<'air' | 'grass' | 'dirt' | 'stone' | 'sand' | 'water' | 'wood' | 'leaves' | 'snow' | 'brick' | 'glass' | 'lava' | 'gold' | 'coal' | 'plank' | '…`
 
 ## From the maker kit
 
