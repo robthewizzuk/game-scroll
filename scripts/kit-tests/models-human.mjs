@@ -283,3 +283,17 @@ import assert from 'node:assert/strict';
     time(mk(true)); time(mk(false)); const a = time(mk(true)), b = time(mk(false)); assert.ok(a - b < 12, `momentum and follow-through cost ${(a - b).toFixed(1)} microseconds a person an update`); }
   console.log('gs.models: momentum between moves (a joint keeps its speed into the new move, no knee bends back, a cut is a cut) and follow-through (arms, head, rib cage, shoulders; a bag, a canteen, a holster and a pack that swing and bounce; still in a steady walk, at a stroke, far off) ok');
 }
+
+// what a phone keeps of sculpted people (gs-people): by size and by when each was last used, not a count that one big game fills
+{
+  const { outOf } = await import('../../src/kit/models/human.js'), MB = 1048576, at = (t, mb) => ({ t, b: mb * MB });
+  const kept = [['a', at(5, 10)], ['b', at(9, 10)], ['c', at(1, 10)], ['d', at(7, 10)]];
+  assert.deepEqual(outOf(kept, 100 * MB, 600), [], 'all of it fits: nothing goes');
+  assert.deepEqual(outOf(kept, 25 * MB, 600), ['a', 'c'], 'over the size: the ones used longest ago go, the two used last stay');
+  assert.deepEqual(outOf(kept, 100 * MB, 3), ['c'], 'over the count: the oldest goes');
+  assert.deepEqual(outOf([['big', at(9, 400)], ['old', at(1, 1)]], 256 * MB, 600), ['old'], 'the newest stays whatever its size (it was just made, and is about to be used)');
+  assert.deepEqual(outOf([['x', 5], ['y', 9], ['z', at(7, 2)]], 3.6 * MB, 600), ['x'], 'a piece saved before sizes were kept counts as an average one (1.5 MB), by its time');
+  const many = Array.from({ length: 70 }, (_, i) => ['p' + i, at(i, .7)]);
+  assert.deepEqual(outOf(many), [], 'a big game\'s people and the next game\'s are all kept (it was the newest 40 pieces, less than two big games make)');
+  console.log('gs.models: saved people kept by size and last use (the newest always, old records as average ones) ok');
+}

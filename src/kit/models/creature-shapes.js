@@ -502,5 +502,5 @@ export function sculpt(plan) {
   return finish(b.shapes, { cell, bones: weigh(b.chains), keep: [.1, .032, .0075], err: [.002, .008, .03], reach: .1, blend: .02, extra: b.eye.P.length ? b.eye : null });
 }
 export { hashOf };
-/** A number for all of the above as it stands: a saved sculpt made by other workings is not used. */
-export const VERSION = hashOf(stamp() + [finish, kit, weigh, eyeball, seat, eyesOn, horns, run, wing, batWings, build, sculpt, ...Object.values(GENS).map(k => JSON.stringify(k[0]) + k[1])].map(String).join(''));
+/** A number for all of the above as it stands: a saved sculpt made by other workings is not used. (A built app is given it, as people's is: human-shapes.js VERSION.) */
+export const VERSION = typeof __GS_SCULPT_CREATURE__ === 'string' ? __GS_SCULPT_CREATURE__ : hashOf(stamp() + [finish, kit, weigh, eyeball, seat, eyesOn, horns, run, wing, batWings, build, sculpt, ...Object.values(GENS).map(k => JSON.stringify(k[0]) + k[1])].map(String).join(''));

@@ -124,6 +124,7 @@ and a job in `.github/workflows/game-pr-check.yml` with `if: needs.plan.outputs.
 | What one kit's own update costs in code time (no browser, no graphics chip) | `node scripts/kit-bench.mjs [name ...] --json before.json` before, `--vs before.json` after: steps a small set-up of each kit that runs on the CPU (wind, cloth, rain, snow, a pond, marks, smoke and liquid as slow phones run them, a wall that comes apart, physics and its rays, a person's rig and face, particles, a 2D crowd, effects, bullets, sand) and prints microseconds a frame | about 1 min |
 | What a 3D game asks of the chip in the middle of a round (shaders, pipelines, texture uploads) | `node scripts/round-probe.cjs [id ...] [--secs 15]`: starts each round the real way (Play, through the loading screen), plays it, and lists shader text written, pipelines made in a frame, textures uploaded and made, with the kit or game function that asked. WebGPU. No ids: every Next Gen game; name Console, AR and Board games to probe them too (a Console game is watched on its own renderer). An upload that takes long here is the main thread waiting on the chip's process | about a minute a game |
 | Loading (how long a game's making holds the main thread; `src/kit/slices.js`, `jobs.js`, the builders that pause) | `npm run kit-test` and `npm run kit-browser` (the workers' answers against the same work done on the spot), then `node scripts/load-time.cjs [id ...] --json before.json` before, `--vs before.json` after (see below) | about 5 s a game |
+| What is kept on the phone between launches (people's pieces and faces `gs-people`, creatures `gs-creatures`, baked light `gs-light`, recipe textures `gs-bakes`, cluster detail `gs-detail`; their keys, their version numbers, what they keep and throw away; `sculptVersions` in `vite.config.js`) | `npm run kit-test` (a build's number for the sculptors changes only with their own files; what is kept by size; things a skeleton carries left out of the bake), then after a build `node scripts/second-start.cjs [id ...] [--webgpu]`: each game played twice on one browser profile, what each launch made against what it found kept, and it fails when the second launch sculpts, paints, traces or bakes anything again (see below) | about 2 minutes a game |
 | Half precision in the kit's own WebGPU passes (`src/kit/half.js` `halfFn`: SGSR 2's upscale and sharp reads, smoke and fire, the grade) | `node scripts/half-check.mjs`: each half function compiled on its own by naga (the WebGPU shader checker Firefox uses), in half and in full; the build machine's WebGPU has no half precision, so this is the only compile the half versions get before a phone (needs `cargo install naga-cli`; that part skips without); then, in the test browser, the start-up check (`halfCheck`) that draws in full any function a phone's chip won't compile, with no error reported. Then the full-precision pictures: `node scripts/upscale-compare.cjs --webgpu --modes sgsr2` (scores as before), `node scripts/look-compare.cjs check <main's save> --webgpu`, and `node scripts/framelab-test.cjs` for the switch | half a minute; then minutes each |
 | Subgroups in the kit's own WebGPU compute passes (`src/kit/subgroups.js` `claim`, `addUp`: GPU culling's lists) | `node scripts/detail-test.cjs --page cull --webgpu` (the same pictures and lists with `HD.subgroups` off and on; the test browser's chip has subgroups of 4), then `node scripts/framelab-test.cjs` for the frame lab's Subgroups check | about 40 s, then about 3 min |
 | Reversed depth on WebGPU (`REVERSED` in `src/kit/gpu.js`, `src/kit/depth-gpu.js`; any shader that reads a depth picture by hand, writes depth itself or compares against a shadow map, and CPU code that turns a distance into a depth) | `node scripts/detail-test.cjs --page depth --webgpu`: walls a metre apart at 500 m, 3 km and 8 km and cards 2 mm apart at arm's length show only the front one, a view drawn with the upscaler on whose camera is never changed keeps a near card in front of the wall behind it (the camera's projection is turned before the frame, not inside it), and `toScreen()` means what it did; again with `--q depth=forward` (depth as before: the far walls fight, which shows the page can tell) and without `--webgpu`. Then the pages of whatever reads depth (`shadows`, `occlude`, `cull`, `lens`, `spread`, `traced`, `aoback`), and the look scenes saved with `Q=depth=forward` and checked without it. | about 30 s, then minutes each |
@@ -578,6 +579,32 @@ of it was the game's own code (and kit work nobody keeps, such as a texture the 
 part is run again every pass, so a game with more than 30 ms of it is "made in one go" from there.
 The numbers move 10 to 20% between runs, and first-frame costs (shader builds, texture uploads,
 drawing) are not in them: `perf-bench.cjs` and `shader-hold.cjs` measure those.
+
+## What a second launch makes again: second-start
+
+```bash
+npm run build:bundled
+node scripts/second-start.cjs                        # Long Shadow and Solis Bay, each played twice on one browser profile
+node scripts/second-start.cjs long-shadow --webgpu   # one game, on WebGPU (in software: several minutes)
+node scripts/second-start.cjs solis-bay --runs 3 --prof /tmp/second   # three launches, and where the last one's main thread went
+OUT=/tmp/dist-before node scripts/second-start.cjs   # another build
+```
+
+What takes long to make is kept on the phone (IndexedDB) and read back at the next launch: people's sculpted
+pieces and painted faces, creatures, baked light, recipe textures, cluster detail. `load-time.cjs` and
+`round-start.cjs` open a fresh page each time, so they never see whether that works. This one plays the same game
+launch after launch on one profile and prints, for each launch, Play to the round, how long the making held the
+main thread, and what was **made** (jobs handed to the workers by kind, light probes and lightmap texels traced)
+against what is kept. The first launch makes everything; a later one should make nothing, and the script fails
+when the last one does. Two things have made a kept thing useless without any check noticing: a key that is not
+the same at the next launch (things a soldier carries stood a little differently each time, and were part of the
+baked light's key), and a version number that changed with every build (it was a hash of minified code).
+Sounds are not kept: a game's sounds are rendered again each launch, behind the textures in the workers' line
+(`LOW` in `src/kit/jobs.js`), and nothing waits for them.
+
+The seconds are a software renderer's: it takes the processor from the workers, so sculpting and baking read
+several times longer than on a phone, and drawing calls (`drawImage`, `readPixels`, `getProgramInfoLog`) fill
+the profile. Compare launches and counts, and the main thread's own time in the engine's files.
 
 ## Play on a 3D game: the loading screen before a round
 

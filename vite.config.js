@@ -2,6 +2,7 @@ import { defineConfig, loadEnv } from 'vite';
 import { readdirSync, readFileSync, writeFileSync, existsSync, createReadStream, cpSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { gsNeeds, sensorsOf } from './src/game-modules.js';
 
 // virtual:bundled-games = the game modules built into the app.
@@ -118,6 +119,32 @@ function hotGames() {
   };
 }
 
+// What the phone keeps of people and creatures (their sculpted pieces, src/kit/models/human.js and creature.js) is
+// thrown away when the code that sculpts them changes. That code used to say so by a hash of its own functions' text
+// as it runs, and in a built app that text is the minifier's: adding three lines to any other file of the same
+// chunk renamed things inside those functions, the hash changed, and every app update had every person sculpted
+// again (half a minute behind "Loading…" on a big game) though nothing about them had changed. So a build is given
+// the hash of the source files themselves: the sculptor's file and everything it imports, whatever the minifier
+// makes of them. The dev server and the Node tests keep the hash made as the code runs (a file edited under a
+// running dev server must count at once).
+export function sculptVersions(read = f => readFileSync(f, 'utf8')) {
+  const RE = [/(?:import|export)\s[^'";]*?from\s*['"]([^'"]+)['"]/g, /import\s*['"]([^'"]+)['"]/g, /import\(\s*['"]([^'"]+)['"]\s*\)/g];
+  const of = entry => {
+    const seen = new Map(), packs = new Set(), todo = [resolve(entry)];
+    while (todo.length) {
+      const f = todo.pop(); if (seen.has(f) || !existsSync(f)) continue;
+      const src = read(f); seen.set(f, src);
+      for (const re of RE) for (const m of src.matchAll(re)) m[1][0] === '.' ? todo.push(resolve(f, '..', m[1])) : packs.add(m[1].split('/').slice(0, m[1][0] === '@' ? 2 : 1).join('/'));
+    }
+    const h = createHash('sha256');
+    for (const f of [...seen.keys()].sort()) { h.update(f.slice(resolve('src').length)); h.update('\0'); h.update(seen.get(f)); h.update('\0'); }
+    // (and the version of each package they use: three's mesh simplifier decides which points of a piece stay)
+    for (const n of [...packs].sort()) { const pj = resolve('node_modules', n, 'package.json'); h.update(n + '@' + (existsSync(pj) ? JSON.parse(readFileSync(pj, 'utf8')).version : '?') + '\0'); }
+    return h.digest('hex').slice(0, 16);
+  };
+  return { __GS_SCULPT_HUMAN__: JSON.stringify(of('src/kit/models/human-shapes.js')), __GS_SCULPT_CREATURE__: JSON.stringify(of('src/kit/models/creature-shapes.js')) };
+}
+
 // Build label for crash and stutter reports (src/perf.js): CI run number (the Android
 // versionName is 1.0.<run>) plus the commit, e.g. "1.0.57 a1b2c3d".
 function buildLabel() {
@@ -175,11 +202,11 @@ function mlFiles(streamed) {
 }
 
 // Relative base so the build works inside the Capacitor webview and on any static host.
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
   return {
     base: './',
-    define: { __APP_BUILD__: JSON.stringify(buildLabel()) },
+    define: { __APP_BUILD__: JSON.stringify(buildLabel()), ...(command === 'build' ? sculptVersions() : {}) },
     plugins: [ezTreeInCode(), rapierWasmFiles(), bundledGames(!!env.VITE_GAMES_URL), hotGames(), mlFiles(!!env.VITE_GAMES_URL), csp(env)],
   };
 });

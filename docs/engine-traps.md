@@ -7,7 +7,8 @@ fact and what to do about it. Read the part for what you are about to touch; a k
 Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reversed-on-webgpu) ·
 [What is sent to the chip](#what-is-sent-to-the-chip-each-frame) · [WebGL](#webgl) ·
 [Kept shadows](#shadows-kept-from-frame-to-frame) ·
-[Rapier](#rapier-physics) · [Tests and checks](#tests-and-checks) · [Checks that fail by chance](#checks-that-fail-by-chance)
+[Rapier](#rapier-physics) · [Kept between launches](#what-is-kept-between-launches) · [Tests and checks](#tests-and-checks) ·
+[Checks that fail by chance](#checks-that-fail-by-chance)
 
 ## WebGPU and three.js (r187)
 
@@ -154,6 +155,29 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 - A `World3D.mover` drags a ragdoll back to itself: set `mover.mesh = null` first.
 - The floor is a half space. Queries see nothing until the world has stepped once.
 - The character controller's `normal1` points out of the obstacle.
+
+## What is kept between launches
+
+- **A hash of a function's text is the minifier's in a build.** `String(fn)` of the same function differs between
+  two builds that changed only another file of the same chunk (names inside it are handed out chunk-wide). The
+  version number of people's and creatures' kept pieces was such a hash, so every app update had every person
+  sculpted again. A version for something kept on the phone comes from the build, as a hash of the source files
+  (`sculptVersions` in `vite.config.js`): check it by building twice with a line added to an unrelated file.
+- **A kept thing is found again only when its key is the same at the next launch.** Anything that stands a little
+  differently each time a level is made must stay out of the key: a pack or a rifle on a soldier's bone was hashed
+  into the baked light as scenery (each breathes in his own time), no tile's hash ever came back, and Long Shadow
+  traced its whole level on every start. What a skeleton carries is out of the bake now (`inBake` in
+  `bake-light.js`). `node scripts/second-start.cjs` plays a game twice on one profile and says what the second
+  launch made again: run it after touching a key, a version or what goes into a bake.
+- **Kept by size, not by count.** Twenty pieces of people can be 17 MB or 38 MB: a count that suits one game is
+  filled by the next, and each play of one throws out part of the other (`outOf` in `models/human.js`).
+- **What the loading screen waits for goes first in the workers' line.** A big game asks for 70 sounds and 50
+  textures in the same pass; in one line, first come first served, the textures waited behind the sounds while
+  "Loading…" waited for the textures (`LOW` in `jobs.js`: sounds wait, and never take the last worker).
+- **Worker times read in a headless browser are not a phone's.** With no graphics chip the page draws in software
+  on the same cores: Solis Bay's 70 sounds, 2.5 s of rendering in all on their own, read as over 100 s of worker time there, and `readPixels`, `drawImage` and
+  `getProgramInfoLog` fill a CPU profile. Before deciding what to keep, time the work on its own in Node, and
+  trust counts (how many made, how many read) and the main thread's own time in the engine's files.
 
 ## Tests and checks
 
