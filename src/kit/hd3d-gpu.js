@@ -121,7 +121,7 @@ export function traceFits(r) {
   const l = r.backend?.device?.limits; if (!l) return false;
   return Math.min(l.maxStorageBuffersInFragmentStage ?? l.maxStorageBuffersPerShaderStage ?? 0, l.maxStorageBuffersPerShaderStage ?? 0) >= 4;
 }
-import { S2_HOLD, FSR_X, s2Shape, CUT_GRID, CUT_GAP, S2_CUT, CUT_SPEND, fromHalf } from './sgsr2.js';
+import { S2_HOLD, FSR_X, s2Shape, CUT_GRID, CUT_GAP, S2_CUT, CUT_SPEND, S2_YOUNG, fromHalf } from './sgsr2.js';
 import { netText, netFor } from './gssr-net.js';
 import { StillCheck, motionMRT, seeThrough, sharpStill } from './hd3d-gpu-motion.js';
 // where the drawing's centre is in the world (origin.js): patterns made from where a point is add it back
@@ -2474,6 +2474,46 @@ function sharePictures(steps) {
 // pixel where it was four in two pictures, the motion pass reads last frame's depth nowhere and the upscale reads
 // no patch averages. The sums are the same ones, so the picture is too (upscale-compare: the same scores to within a run's own spread); a switch that changes the shape (HD.sgsrFsr, the
 // frame lab) builds the chain again.
+// The first frame after a cut, smoothly (as sgsr2.js FIRST): Catmull-Rom over the small picture's 4 x 4 pixels round
+// the place (J), held inside its middle four so its edges ring no further than they are. Only where the frame starts
+// again (reset): the sixteen reads are skipped on every other frame.
+function firstFrame(c, reset, low, J, rs) {
+  return Fn(() => {
+    const o = vec4(c).toVar();
+    If(reset.greaterThan(.5), () => {
+      const p = J.mul(rs).sub(.5), b = floor(p), f = p.sub(b), hi = ivec2(rs).sub(1), B = ivec2(b);
+      const wt = t => [t.mul(t.mul(t.mul(-.5).add(1)).sub(.5)), t.mul(t).mul(t.mul(1.5).sub(2.5)).add(1), t.mul(t.mul(t.mul(-1.5).add(2)).add(.5)), t.mul(t).mul(t.mul(.5).sub(.5))];
+      const wx = wt(f.x), wy = wt(f.y);
+      let sum = vec3(0), lo = null, top = null;
+      for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) {
+        const v = low.load(clamp(B.add(ivec2(i - 1, j - 1)), ivec2(0, 0), hi)).rgb;
+        sum = sum.add(v.mul(wx[i].mul(wy[j])));
+        if ((i === 1 || i === 2) && (j === 1 || j === 2)) { lo = lo ? min(lo, v) : v; top = top ? max(top, v) : v; }
+      }
+      const cr = clamp(sum, lo, top);
+      // (and the stairs along its edges smoothed, as sgsr2.js FIRST: the edge's way from the structure tensor of the
+      // brightness slope over the 7 x 7 small pixels round the place, and the picture averaged along it 1.5 and 3 small
+      // pixels each way, as much as the slope agrees with itself, cubed)
+      const C = ivec2(floor(p.add(.5))), LW = vec3(.299, .587, .114), lum = q => dot(low.load(clamp(q, ivec2(0, 0), hi)).rgb, LW);
+      const jxx = float(0).toVar(), jyy = float(0).toVar(), jxy = float(0).toVar();
+      Loop(49, ({ i }) => {
+        const dx = i.mod(7).sub(3), dy = i.div(7).sub(3), c = C.add(ivec2(dx, dy));
+        const gx = lum(c.add(ivec2(1, 0))).sub(lum(c.sub(ivec2(1, 0)))).mul(.5), gy = lum(c.add(ivec2(0, 1))).sub(lum(c.sub(ivec2(0, 1)))).mul(.5);
+        const wgt = exp(float(dx.mul(dx).add(dy.mul(dy))).div(-10.58));   // (sigma 2.3 small pixels)
+        jxx.addAssign(wgt.mul(gx).mul(gx)); jyy.addAssign(wgt.mul(gy).mul(gy)); jxy.addAssign(wgt.mul(gx).mul(gy));
+      });
+      const tr = jxx.add(jyy), d = sqrt(jxx.sub(jyy).mul(jxx.sub(jyy)).add(jxy.mul(jxy).mul(4))), c2 = jxx.sub(jyy).div(max(d, 1e-9));
+      const across = vec2(sqrt(max(c2.add(1).mul(.5), 0)), sign(jxy).mul(sqrt(max(float(1).sub(c2).mul(.5), 0)))), t = vec2(across.y.negate(), across.x);
+      const coh = d.div(max(tr, 1e-9));
+      const bl = q => { const Q = ivec2(floor(q)), fq = q.sub(floor(q)), at = (x, y) => low.load(clamp(Q.add(ivec2(x, y)), ivec2(0, 0), hi)).rgb;
+        return mix(mix(at(0, 0), at(1, 0), fq.x), mix(at(0, 1), at(1, 1), fq.x), fq.y); };
+      let acc = cr; for (const s of [-3, -1.5, 1.5, 3]) acc = acc.add(bl(p.add(t.mul(s))));
+      const k = select(d.lessThan(1e-9), float(0), coh.mul(coh).mul(coh).mul(smoothstep(2e-4, 2e-3, tr)));
+      o.assign(vec4(mix(cr, acc.div(5), k), o.a));
+    });
+    return o;
+  })();
+}
 function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Shape()) {
   const disOn = tuned && shape[0] === '1', shadeOn = tuned && shape[1] === '1', flickOn = tuned && shape[2] === '1', full = disOn || shadeOn;
   // (the locks and the sharp history read, each on unless a test or the tour's GSSR runs switch it off to see what it costs)
@@ -2484,14 +2524,14 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
   const low = rtt(fin, 1, 1, { depthBuffer: false }); low.renderTarget.gsPart = 'finish';   // (the finishing pass: hd3d.js gpuTime tells it apart from SGSR 2's own)
   // The cut check (sgsr2.js has the why and the numbers: CUT_GRID, CUT_GAP, S2_CUT, CUT_SPEND). One tiny pass of one
   // pixel, two pictures taking turns: x whether this frame is a cut, y what is left of the cuts it may still call,
-  // z the share of the history that missed (tests read it). The passes read x where their corners are worked out,
+  // z the share of the history that missed (tests read it), w the frames since the history last started again (S2_YOUNG). The passes read x where their corners are worked out,
   // three times a pass, not once a pixel.
   const CT = cutOn ? [0, 1].map(() => { const t = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false, minFilter: NearestFilter, magFilter: NearestFilter }); t.texture.name = 'cut check'; t.gsPart = 'upscale'; t.gsStep = 'cut'; return t; }) : null;
   let cc = 0;
   // (ctT: this frame's answer; ctP: last frame's; ctH: last frame's picture, the history: all three set as each frame draws)
   const ctT = CT ? texture(CT[0].texture) : null, ctP = CT ? texture(CT[1].texture) : null, ctH = CT ? texture(CT[0].texture) : null;
   const ctMat = CT ? new NodeMaterial() : null;
-  const cutV = CT ? TSL.varying(ctT.load(ivec2(0, 0)).x, 'gsS2Cut') : null;
+  const cutV = CT ? TSL.varying(ctT.load(ivec2(0, 0)).x, 'gsS2Cut') : null, ageV = CT ? TSL.varying(ctT.load(ivec2(0, 0)).w, 'gsS2Age') : null;
   // (a cut announced or seen: where the passes below ask whether the history starts again)
   const RESET = cutV ? max(U.reset, cutV) : U.reset;
   // at the render size, two of each taking turns as the history does: SD, how each small pixel changed since last
@@ -2582,7 +2622,7 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
       const share = select(had.greaterThan(CUT_GRID * CUT_GRID * .1), miss.div(max(had, 1)), float(0)), spent = ctP.load(ivec2(0, 0)).y;
       // a cut where most of the history missed, unless the frame starts again anyway or the last cuts are too close behind
       const cut = share.greaterThan(U.cut).and(U.reset.lessThan(.5)).and(spent.lessThan(CUT_SPEND));
-      return vec4(select(cut, float(1), float(0)), select(cut, spent.add(CUT_SPEND), max(spent.sub(1), 0)), share, 1);
+      return vec4(select(cut, float(1), float(0)), select(cut, spent.add(CUT_SPEND), max(spent.sub(1), 0)), share, select(cut.or(U.reset.greaterThan(.5)), float(0), min(ctP.load(ivec2(0, 0)).w.add(1), 64)));
     })();
   }
   // FSR 3.1's shading change and luma instability, at the render size (ffx_fsr3upscaler_shading_change_pyramid.h,
@@ -2664,6 +2704,8 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
     // patch sizes; counted as somewhere uncovered: the history there is no good
     let df = mda.z;
     if (shadeOn) { let shc = float(0); for (const k of [1, 2, 3]) { const v = sdT.sample(J).level(k); shc = max(shc, abs(v.x.mul(v.y))); } df = max(mda.z, clamp(shc.mul(U.fsr2.x), 0, 1)); }
+    // (a young history counts as part uncovered: sgsr2.js S2_YOUNG; the frames since it started again are the cut check's w)
+    if (ageV && tuned) df = max(df, clamp(float(1).sub(ageV.mul(S2_YOUNG)), 0, 1));
     // (whether the pixel flickers: the changes picture's z, or the flicker picture's one number)
     const inst = full && flickOn ? sdT.sample(J).level(0).z.mul(U.fsr2.y).mul(float(1).sub(df)) : FL.length ? sdT.sample(J).level(0).x.mul(U.fsr2.y).mul(float(1).sub(df)) : float(0);
     const pu = vec2(M.x.mul(-.5).add(H.x), M.y.mul(.5).add(H.y)), prevUV = clamp(pu, 0, 1);
@@ -2711,11 +2753,14 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
       const add = select(here, thin, float(0)).mul(float(1).sub(seeOff));
       lockOut = max(min(held.add(add), 2).sub(U.lockDec.mul(float(1).sub(dec))), 0).mul(U.fsr.y);
     }
-    return { args, lock: lockOut };
+    return { args, lock: lockOut, J };
   };
   const I = inputs();
   // the hand-written blend (S2_UP) or the learned one (s2Net)
-  const upscale = net ? s2Net(net)(I.args, half) : S2_UP(I.args, half);
+  let upscale = net ? s2Net(net)(I.args, half) : S2_UP(I.args, half);
+  // the first frame after a cut (announced, or seen by the cut check) has no history to gather from: the pass's own five
+  // small pixels around each screen pixel drew it blocky. It is drawn smoothly instead (FIRST: sgsr2.js has the why)
+  if (tuned) upscale = firstFrame(upscale, RESET, low, I.J, U.rs);
   const both = c => lockOn ? new OutputStructNode(c, vec4(I.lock, 0, 0, 1)) : c;   // (the picture, and the locks beside it where they are on)
   const upMat = new NodeMaterial(); upMat.fragmentNode = both(upscale); upMat.name = 'SGSR2';
   // Beside the learned blend, the hand-written one from the same inputs into the same pictures (light: hd3d.js asks
