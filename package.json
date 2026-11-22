@@ -45,6 +45,7 @@
     "catalogue-test": "node scripts/catalogue-test.mjs",
     "location-test": "vite build --mode bundled && node scripts/location-test.cjs",
     "site": "node scripts/build-site.mjs",
+    "og": "vite build --mode bundled && node scripts/og-images.cjs dist-og",
     "ml": "node scripts/fetch-ml.mjs",
     "kit-test": "node scripts/kit-test.mjs",
     "talk-test": "node scripts/talk-test.mjs",

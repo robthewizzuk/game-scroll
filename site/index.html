@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Game Scroll: scroll games, not videos</title>
-<meta name="description" content="Game Scroll is a feed of {{GAMES}}+ quick, original mini games. Swipe up for the next one, tap to play. Free on iPhone and Android.">
+<meta name="description" content="Game Scroll is a feed of {{GAMES}}+ quick, original mini games. Swipe up for the next one, tap to play. Play free in your browser now; the iPhone and Android apps are in beta.">
 <meta name="theme-color" content="#0c0e12">
 <link rel="canonical" href="https://game-scroll.com/">
 <meta property="og:type" content="website">
@@ -26,7 +26,9 @@
   <div class="wrap">
     <a class="brand" href="/"><img src="/icons/icon-192.png" alt="" width="34" height="34"><span>GAME<br><b>SCROLL</b></span></a>
     <ul>
+      <li><a href="{{PLAY_URL}}">Play</a></li>
       <li class="hide-s"><a href="#styles">Styles</a></li>
+      <li class="hide-s"><a href="#get">Get the app</a></li>
       <li><a href="/make/">Make a game</a></li>
       <li><a href="/support/">Help</a></li>
     </ul>
@@ -40,11 +42,12 @@
       <span class="eyebrow">▲ SWIPE UP · TAP TO PLAY</span>
       <h1>Scroll <span class="grad">games</span>,<br>not videos.</h1>
       <p class="lead">Game Scroll is a feed of quick mini games. Each one takes a second to learn and a minute to play. Don't like it? Swipe up, and the next game is already loaded.</p>
-      <div class="btns">{{STORE_BUTTONS}}</div>
+      <div class="btns">{{PLAY_BUTTON}}{{STORE_BUTTONS}}</div>
+      <p class="hero-note">Nothing to install: the feed opens in this browser. The HD 3D and AR games need the app, and you can <a href="#get">try a beta build</a> today.</p>
       <div class="stats">
         <div class="stat"><b>{{GAMES}}</b><span>games and counting</span></div>
         <div class="stat"><b>8</b><span>styles, pixel to AR</span></div>
-        <div class="stat"><b>Free</b><span>to download and play</span></div>
+        <div class="stat"><b>Free</b><span>to play, here or in the app</span></div>
       </div>
     </div>
     <div class="phone" aria-label="The Game Scroll feed, scrolling from game to game" role="img">
@@ -91,6 +94,17 @@
   </div>
 </section>
 
+<section class="alt" id="get">
+  <div class="wrap">
+    <div class="sec-head">
+      <h2>Get the app: beta builds</h2>
+      <p>The App Store and Google Play versions are on their way. Until then you can install the app yourself, with every game in it, the HD 3D and AR ones too. {{BETA_NOTE}} Each one below says what yours will ask.</p>
+    </div>
+    <div class="grid g3 builds">{{BUILDS}}</div>
+    <p class="builds-foot">Rather not install anything? <a href="{{PLAY_URL}}">Play in your browser</a>: everything but the Next Gen and AR games plays there. The builds are made from the <a href="https://github.com/robthewizzuk/game-scroll">public code</a> on every change, so they are always the newest.</p>
+  </div>
+</section>
+
 <section>
   <div class="wrap">
     <div class="band">
@@ -107,7 +121,7 @@
 <footer>
   <div class="wrap">
     <span>© {{YEAR}} Game Scroll. Made by Rob and the people who build its games.</span>
-    <nav><a href="/make/">Make a game</a><a href="/support/">Help</a><a href="/privacy/">Privacy</a><a href="https://github.com/robthewizzuk/game-scroll">GitHub</a></nav>
+    <nav><a href="{{PLAY_URL}}">Play in your browser</a><a href="/#get">Get the app</a><a href="/make/">Make a game</a><a href="/support/">Help</a><a href="/privacy/">Privacy</a><a href="https://github.com/robthewizzuk/game-scroll">GitHub</a></nav>
   </div>
 </footer>
 </body>

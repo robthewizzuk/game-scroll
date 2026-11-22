@@ -1,9 +1,9 @@
 // Share a game with friends, and open a game someone shared.
 //
 // A shared link looks like https://play.game-scroll.com/<game id>. That page (served by the API
-// Worker, workers/hearts/src/sharepage.js) has an "Open in Game Scroll" button that opens
-// gamescroll://game/<id>, which the app catches here and jumps to that game (the phone apps, and the Mac
-// and Windows app: src/desktop.js). ?g=<id> on the app's own address opens one too (the tests). What the feed then does is openShared in src/main.js (the shared
+// Worker, workers/hearts/src/sharepage.js) leads with "Play in your browser" (the web version, ?g=<id>) and
+// has an "Open in the Game Scroll app" button that opens gamescroll://game/<id>, which the app catches here
+// and jumps to that game (the phone apps, and the Mac and Windows app: src/desktop.js). ?g=<id> on the app's own address opens one too (the tests). What the feed then does is openShared in src/main.js (the shared
 // game goes first; a game that has been taken down gets a note); scripts/share-link.mjs checks it.
 import { Capacitor } from '@capacitor/core';
 import { Share } from '@capacitor/share';

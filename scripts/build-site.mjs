@@ -9,11 +9,18 @@
 // Store links: fill these in once the app is live; while empty the buttons say "Coming soon".
 const APP_STORE_URL = '';   // e.g. https://apps.apple.com/app/id0000000000
 const PLAY_STORE_URL = '';  // e.g. https://play.google.com/store/apps/details?id=com.game_scroll.app
+// The web version's feed: the hero's main button, since it plays at once with nothing to install. The address
+// on its own goes straight to the feed (workers/hearts, share() in src/index.js).
+const PLAY_URL = 'https://play.game-scroll.com/';
+//
+// With --og <dir> the folder of link-preview pictures, one a game (scripts/og-images.cjs makes them from the
+// games), is copied to dist-site/og/, where shared links' pages point (OG_URL in workers/hearts/wrangler.toml).
 
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildGames } from './build-games.mjs';
+import { GET_APP, BETA_NOTE } from '../src/web.js';   // the beta builds: the same list the web version's "get the app" box offers
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SITE = join(ROOT, 'site'), OUT = join(ROOT, 'dist-site');
@@ -38,10 +45,20 @@ const play = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentCol
 const button = (url, icon, store, ghost) => url
   ? `<a class="btn${ghost ? ' ghost' : ''}" href="${url}">${icon}<span class="two"><small>Download on</small>${store}</span></a>`
   : `<span class="btn${ghost ? ' ghost' : ''}" aria-disabled="true">${icon}<span class="two"><small>Coming soon to</small>${store}</span></span>`;
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const tri = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>';
+// one card a build: what it is, what the device asks before installing it, the download and the steps
+const build = b => `<div class="card build" id="get-${b.id}"><h3>${esc(b.label)}</h3><span class="chip">${esc(b.kind)}</span><p>${esc(b.ask)}</p>` +
+  `<div class="go"><a class="btn ghost sm" href="${esc(b.url)}" rel="noopener">${esc(b.go || 'Download')}</a>${b.steps ? `<a href="${esc(b.steps)}" rel="noopener">Install steps</a>` : ''}</div></div>`;
 const fill = {
   GAMES: String(games.length),
   YEAR: String(new Date().getFullYear()),
-  STORE_BUTTONS: button(APP_STORE_URL, apple, 'App Store') + button(PLAY_STORE_URL, play, 'Google Play', true),
+  PLAY_URL,
+  // the browser version first: it is the one button that plays today. A store's button is a ghost until that store has the app.
+  PLAY_BUTTON: `<a class="btn" href="${PLAY_URL}">${tri}<span class="two"><small>No install</small>Play in your browser</span></a>`,
+  STORE_BUTTONS: button(APP_STORE_URL, apple, 'App Store', !APP_STORE_URL) + button(PLAY_STORE_URL, play, 'Google Play', true),
+  BUILDS: GET_APP.map(build).join(''),
+  BETA_NOTE: esc(BETA_NOTE),
   REEL: [1, 2, 3, 4, 5, 6, 1].map((n, i) => `<img src="/img/feed-${n}.jpg" alt="" width="390" height="844"${i ? ' loading="lazy"' : ''}>`).join(''),
 };
 
@@ -53,4 +70,14 @@ const fill = {
   }
 })(OUT);
 
-console.log(`site built: ${games.length} games -> dist-site/`);
+// The games' link-preview pictures (made beforehand by scripts/og-images.cjs): dist-site/og/<id>.jpg
+const ogAt = process.argv.indexOf('--og'), OG = ogAt >= 0 ? resolve(process.argv[ogAt + 1] || '') : '';
+let pics = 0;
+if (OG && existsSync(OG)) {
+  mkdirSync(join(OUT, 'og'), { recursive: true });
+  const ids = new Set(games.map(g => g.id));
+  for (const f of readdirSync(OG)) if (f.endsWith('.jpg') && ids.has(f.slice(0, -4))) { cpSync(join(OG, f), join(OUT, 'og', f)); pics++; }
+  if (pics < games.length) console.log(`note: ${games.length - pics} games have no link-preview picture (their shared links show the website's own)`);
+}
+
+console.log(`site built: ${games.length} games${OG ? `, ${pics} link-preview pictures` : ''} -> dist-site/`);

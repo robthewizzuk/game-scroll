@@ -78,7 +78,7 @@ const GS_TOUCH = !!x11 && DEVICE.gamescope && !process.argv.includes('--gs-touch
 if (!app.requestSingleInstanceLock()) { app.quit(); return; }
 app.setAppUserModelId('com.game_scroll.app');
 
-/* ---------- gamescroll:// links (the "Open in Game Scroll" button on play.game-scroll.com) ---------- */
+/* ---------- gamescroll:// links (the "Open in the Game Scroll app" button on play.game-scroll.com) ---------- */
 // Links wait here until the page takes them (preload.cjs asks when the app starts listening and whenever
 // it is nudged), so one that comes while the window opens or the page loads isn't lost or opened twice.
 const linkIn = argv => argv.find(a => typeof a === 'string' && a.startsWith(SCHEME + '://')) || null;

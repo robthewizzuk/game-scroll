@@ -36,7 +36,13 @@ ANDROID_ALLOW_SIDELOAD = "off"
 #   GOOGLE_SERVICE_ACCOUNT JSON key for the Play Integrity decode API
 # "Play in your browser" on shared-link pages (empty hides the button): the web version on GitHub Pages
 # (src/web.js). Next Gen and AR games never get the button, since they play only in the apps.
+# play.game-scroll.com on its own goes there too.
 WEB_PLAY_URL = "https://robthewizzuk.github.io/game-scroll/"
+# The website: "Get the app" on shared-link pages opens its list of beta builds (#get).
+SITE_URL = "https://game-scroll.com/"
+# The link-preview picture of each game, <OG_URL><id>.jpg: made from the games themselves when the website is
+# built (scripts/og-images.cjs, .github/workflows/site.yml). Empty = shared links show no picture.
+OG_URL = "https://game-scroll.com/og/"
 # The live catalogue, used to accept hearts only for games that exist.
 MANIFEST_URL = "https://assets.game-scroll.com/manifest.json"
 # The repository, so each build on the crash and stutter report links to the commit it was built from (empty = no links).

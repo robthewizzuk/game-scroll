@@ -5,7 +5,7 @@ import { store, fmt } from './util.js';
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-/** opts: { games, best, play(id), changed(id, r), qa() } */
+/** opts: { games, best, play(id), changed(id, r), qa() }. qa: opens the QA panel; null where it is off (the web version without ?qa). */
 export function openMyGames({ games, best, play, changed, qa }, tab = 'liked') {
   const el = document.createElement('dialog'); el.className = 'qa-panel mine';
   document.body.appendChild(el);
