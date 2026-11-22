@@ -129,7 +129,7 @@ update(dt) { clock.update(dt); town.update(dt); folk.update(dt); night.update(dt
 
 3 games use it (`node scripts/examples.mjs gs.props` lists them). The shortest:
 
-`src/games/neon-drift.js` (Neon Drift, Next Gen · Racing, 289 lines):
+`src/games/neon-drift.js` (Neon Drift, Next Gen · Racing, 297 lines):
 
 ```js
 const { HDView, Particles, pbr, rbox, surface, speckle, spot, THREE } = gs.hd;
@@ -142,7 +142,7 @@ const { perCopy, freeCopies } = gs.props;
     for (const o of [bar, ...neon, tw, ...signs, poles, bulbs]) perCopy(o);   // the copies off screen aren't drawn
 ```
 
-`src/games/gravity-grip.js` (Gravity Grip, Next Gen · Racing, 370 lines):
+`src/games/gravity-grip.js` (Gravity Grip, Next Gen · Racing, 396 lines):
 
 ```js
 const { HDView, Particles, pbr, rbox, surface, speckle, spot, THREE } = gs.hd;

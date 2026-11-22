@@ -206,7 +206,7 @@ function smoothMaterial() {
 }
 
 /**
- * Draws this frame's mask from its depth picture (after the scene's pass: hd3d-gpu.js realFrame). o: { owner (the
+ * Draws this frame's mask from its depth picture (after the scene's pass: hd3d-gpu.js liveFrame). o: { owner (the
  * view), contact: { length, thickness, out } or null, far: whether the map of heights is in use, L (the way to the
  * sun), box (the sun's shadow matrix) or null, caps: binned capsules (sunCaps) or null }.
  */

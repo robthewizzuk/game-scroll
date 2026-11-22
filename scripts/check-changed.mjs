@@ -34,11 +34,11 @@ const EVERY = 'package(-lock)?\\.json|\\.github/(workflows/game-pr-check\\.yml|a
 const PARTS = {
   // the Worker and the licence list: the guards' mutation check
   guards: 'workers/hearts/|src/licences\\.js|scripts/(licence-check|mutants)\\.mjs',
-  // frame generation, the 3D kit's WebGPU path, SGSR 2, frame pacing, shaders made ahead and their checks
-  framegen: 'src/kit/(framegen|hd3d|hd3d-gpu|hd3d-gpu-trace|trace-guard|sgsr2|speed|particles-gpu|power|gpu|toon3d|bloom)\\.js|src/detail-(tour|scenes)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|src/kit/pipes\\.js|scripts/(framegen-test|upscale-compare|close-up|look-compare|gpu-loss|shader-replay)',
+  // the 3D kit's WebGPU path, SGSR 2, frame pacing, shaders made ahead and their checks
+  gpu3d: 'src/kit/(hd3d|hd3d-gpu|hd3d-gpu-motion|hd3d-gpu-trace|trace-guard|sgsr2|speed|particles-gpu|power|gpu|toon3d|bloom)\\.js|src/detail-(tour|scenes)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|src/kit/pipes\\.js|scripts/(upscale-compare|close-up|look-compare|gpu-loss|shader-replay)',
   // the upscalers on WebGPU
-  'sgsr-webgpu': 'src/kit/(framegen|hd3d|hd3d-gpu|sgsr2|speed|particles-gpu|power|gpu|toon3d)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|scripts/upscale-compare',
-  // the upscaler on WebGL (the WebGPU-only files, hd3d-gpu.js, framegen.js, particles-gpu.js and power.js, never reach it)
+  'sgsr-webgpu': 'src/kit/(hd3d|hd3d-gpu|hd3d-gpu-motion|sgsr2|speed|particles-gpu|power|gpu|toon3d)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|scripts/upscale-compare',
+  // the upscaler on WebGL (the WebGPU-only files, hd3d-gpu.js, hd3d-gpu-motion.js, particles-gpu.js and power.js, never reach it)
   'sgsr-webgl': 'src/kit/(hd3d|sgsr2|speed|gpu|toon3d)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|scripts/upscale-compare',
   // the app shell, the sound and the 2D looks
   app: 'src/(main|saves|soundtrack|sfx|gamescroll|game-modules|util|tour|detail-tour|detail-scenes|qa|perf|playstats|hearts|polyfill|update)\\.js|src/kit/(sound|voice-fx|acoustics|instruments|compose|foley|awake|rhythm|lazy|cleanup|tick|progress|fontlib|font-files|pixel|gfx|materials2d|sketch|icons|icon-data)\\.js|scripts/(app-test\\.cjs|sound-test)|index\\.html|vite\\.config\\.js',
@@ -75,8 +75,8 @@ const QUICK = [
 // `github`: roughly how long the job takes there, measured 2026-11; this machine is usually quicker.
 const SLOW = [
   { job: 'guards', part: 'guards', github: 'about 2 min', run: ['(cd workers/hearts && npm ci && npx wrangler d1 migrations apply game-scroll-hearts --local)', 'node scripts/mutants.mjs'] },
-  { job: 'framegen', part: 'framegen', github: 'about 6 min', run: ['node scripts/framegen-test.cjs --check', 'node scripts/close-up.cjs', 'PICK=dust node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu', 'PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu && PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look-gl"'] },
-  { job: 'gpu-recovery', part: 'framegen', github: 'about 5 min', run: ['npm run build:bundled', 'node scripts/gpu-loss.cjs gravity-grip bumper-bowl && node scripts/gpu-loss.cjs gravity-grip --when feed && node scripts/gpu-loss.cjs --when traced', 'node scripts/shader-replay.cjs paint-run bunker-breakout --runs 2'] },
+  { job: 'looks-3d', part: 'gpu3d', github: 'about 4 min', run: ['node scripts/close-up.cjs', 'PICK=dust node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu', 'PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu && PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look-gl"'] },
+  { job: 'gpu-recovery', part: 'gpu3d', github: 'about 5 min', run: ['npm run build:bundled', 'node scripts/gpu-loss.cjs gravity-grip bumper-bowl && node scripts/gpu-loss.cjs gravity-grip --when feed && node scripts/gpu-loss.cjs --when traced', 'node scripts/shader-replay.cjs paint-run bunker-breakout --runs 2'] },
   { job: 'sgsr', part: 'sgsr-webgpu', github: '3 machines, 4 to 6 min each',
     run: ['still,camera-moves,box-moves', '=anti-aliasing,=anti-aliasing-still,textured-still', '=anti-aliasing-box,textured-camera'].map(s => `node scripts/upscale-compare.cjs --webgpu --scenes '${s}'`),
     verify: ["node scripts/upscale-compare.cjs --webgpu --scenes '${{ matrix.scenes }}'", "scenes: 'still,camera-moves,box-moves'", "scenes: '=anti-aliasing,=anti-aliasing-still,textured-still'", "scenes: '=anti-aliasing-box,textured-camera'"] },

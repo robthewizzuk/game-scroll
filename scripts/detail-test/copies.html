@@ -6,7 +6,7 @@
 // are moved and hidden, and on WebGPU it checks that copies staying in view are not sent to the chip again.
 //   ?gpu  WebGPU    ?tier=2    ?w=360&h=480    ?rocks=300
 //   ?forest=20000 (--bench): a big forest, levels off and on: triangles, draws, and (WebGPU, copies picked on
-//   the CPU as while frame generation runs) the time spent filling the lists and what is sent each frame
+//   the CPU, HD.gpuCull off) the time spent filling the lists and what is sent each frame
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
 import { clearBuilds } from '../../src/kit/detail.js';
@@ -55,7 +55,7 @@ function scene() {
 const out = {}, info = {}, pix = {}, checks = [];
 // ?forest=20000: a big forest walked through with levels off and on (--bench: numbers, no checks).
 // &size=900 (metres across) &frames=240 &speed=.5 (metres a frame) &own (firs with levels of their own, as a
-// game would give them) &cpucull (WebGPU: copies picked on the CPU, as while frame generation runs)
+// game would give them) &cpucull (WebGPU: copies picked on the CPU, HD.gpuCull off)
 async function forest(N) {
   const size = +(Q.get('size') || 900), frames = +(Q.get('frames') || 240), speed = +(Q.get('speed') || .5), own = Q.has('own');
   if (Q.has('cpucull')) HD.gpuCull = false;

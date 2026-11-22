@@ -39,11 +39,12 @@ The rules for new 3D code until then:
   and `HD.info.webgl` (the reason) show it in tests.
 - Upscaling: both Snapdragon GSRs have TSL versions in `hd3d-gpu.js` (`sgsr2Gpu`, and `sgsr1Gpu` for AR
   and `v.upscaler = 'sgsr1'` views), so no view stretches its picture on WebGPU any more.
-- Frame generation (WebGPU only, `src/kit/framegen.js`): the scene's pass also writes three's per-pixel
-  velocity and a see-through mask (`frameGenMRT()`), the finished frame (SGSR 2's output, or the chain's
-  drawn into a picture) goes to the generator, and `GpuChain.show()` puts a real or made frame on the
-  screen with the vignette, grain and hurt flash. `speed.js` decides when (`frameGenFor`), `main.js`
-  calls `speed.between` on the refreshes it skips. See docs/nextgen-3d.md, Frame generation.
+- Motion (WebGPU only, `src/kit/hd3d-gpu-motion.js`): with SGSR 2 on, the scene's pass also writes three's
+  per-pixel velocity and a see-through mask (`motionMRT()`), which SGSR 2, motion blur, the effects spread over
+  frames and ray regeneration read. The finished frame (SGSR 2's output, or the chain's drawn into a picture) is
+  kept, and `GpuChain.show()` puts it on the screen with the vignette, grain and hurt flash; a scene where
+  nothing changed is shown again from it instead of drawn again (`StillCheck`). (Frame generation, which made
+  frames between drawn ones from the same pictures, was removed on 2026-11-22: docs/nextgen-3d.md, Frame rate.)
 - Checks: `node scripts/look-compare.cjs save base` then `check base --webgpu` compares fixed scenes
   (Next Gen at every tier, a dark room with lamps, a headlight and contact shadows, an outdoor valley)
   between the two; they are within 2.5/255. `npm run build:bundled && node scripts/gpu-games.cjs [--tier n] [--shots dir]`
@@ -74,7 +75,7 @@ passes that load, and the pictures kept for nothing. What the kit does about it 
 - A kit's compute passes of a frame go to the chip as one list (`renderer.compute([a, b, a, b])`: one compute
   pass and one submit, where a call for each made a pass and a submit of its own): the sea's 18 (`sea-gpu.js`),
   a cloth's small step (`cloth-gpu.js`), the flood's and the liquid's steps of a frame (`flood-gpu.js`,
-  `fluid-gpu.js`) and a set of culled copies' up to seven (`props-gpu.js`). The gas, frame generation and the
+  `fluid-gpu.js`) and a set of culled copies' up to seven (`props-gpu.js`). The gas and the
   posed people already did. A list is kept and used again (the chip's times are told apart by the list), and
   nothing between two of its passes may change a uniform: three sends each uniform once for the whole list.
 - A frame's passes go to the chip together (`src/kit/submit.js`, `HD.oneSubmit`, the steering list's `submit`).
@@ -123,7 +124,7 @@ passes that load, and the pictures kept for nothing. What the kit does about it 
   trails) gives its own pictures the type of the picture it reads but not the format, and a trail that fades a
   little each frame needs a half float's steps: its pictures stay half floats (`hd3d-gpu-fx.js`). `sharePictures` shares a picture only between steps of one
   kind, so GSSR's small picture (four channels) no longer takes a step's. Not changed: the scene pass's
-  colour, anything in `hd3d-gpu-trace.js`, GSSR's and frame generation's pictures.
+  colour, anything in `hd3d-gpu-trace.js`, GSSR's pictures.
 - Things that move go to the chip when they change, once (`sendChanged`, `oneWrite` in `src/kit/gpu.js`; `frameWide`
   in `src/kit/hd3d-gpu.js`; `HD.sendChanged`, `HD.oneWrite`). Three faults, each found by counting
   (`gpu-calls.cjs --uploads --uniforms`):
@@ -166,7 +167,7 @@ passes that load, and the pictures kept for nothing. What the kit does about it 
   kit's own readers are turned by hand. In three's projection the reversed depth is exactly 1 minus the
   forward one, so a shader that reads a depth picture takes `fwdDepth()` for the depth as it ran before or
   `noDepth()` for where nothing was drawn (`src/kit/depth-gpu.js`): the depth meter for occlusion culling, the
-  volumetric light, depth of field and the lens, motion blur, smoke and fire, GSSR and frame generation. The
+  volumetric light, depth of field and the lens, motion blur, smoke and fire and GSSR. The
   kept shadow map's copies and slides write depth themselves (far is 0, a slide deeper subtracts), and 3D
   fog's test against the sun's map is turned. Code on the CPU that works depths out itself takes
   `forwardProjection(camera)` (`occlusion.js`); GPU culling's frustum is told the camera is reversed.
@@ -328,7 +329,7 @@ Nothing a game can ask for from `gs.fx3d`, `v.reflect()` or `v.bakeLight()` keep
 
 Checked by `look-compare` (`fx-text`, `fx-parts`, `fx-outline`, `fx-pixelate`, `fx-trails`, `fx-probe`,
 `pulse-two`, `shadow-off` against WebGL; `gpu-fx-glitch` and `gpu-fx-reflect` by eye) and by
-`scripts/framegen-games.cjs`, which fails on any console error.
+`scripts/gpu-games.cjs`, which fails if a game throws on WebGPU.
 
 ## GPU particles
 

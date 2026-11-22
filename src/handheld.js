@@ -8,7 +8,7 @@
 //   the screen, the graphics and the frame rate, in plain lines to read on the handheld itself (Rob can't easily send
 //   logs from it, 2026-11-17).
 import { desktop, handheld, consoleMode } from './desktop.js';
-import { speed, screenHz, computer, bigHandheld, autoFps, fpsPick, frameGenPick } from './kit/speed.js';
+import { speed, screenHz, computer, bigHandheld, autoFps, fpsPick } from './kit/speed.js';
 import { gpuFacts, hasWebGPU, gpuName } from './kit/gpu.js';
 import { power } from './kit/power.js';
 import { perf } from './perf.js';
@@ -109,14 +109,14 @@ export async function checkLines(c) {
     /readback|software/.test(st.webgpu || '') || /off|unavailable/.test(st.webgpu_on_vk_via_gl_interop || '') ? 'Each WebGPU picture is copied the slow way: frame rates stay low however idle the chip looks.' : ''));
   // speed
   const hz = await measureHz(), want = autoFps({ era: 'nextgen' });
-  L.push(ok(bigHandheld() || computer() ? true : null, `Played as: ${bigHandheld() ? `a computer, 3D games at ${Math.round(want)} with nothing made between, up to ultra` : computer() ? 'a computer' : 'a phone: 3D at 60, 30 + GSFG where it can\'t hold 60, up to high'}${handheld ? ` (${handheld.name}, ${handheld.klass} class)` : ''}`));
+  L.push(ok(bigHandheld() || computer() ? true : null, `Played as: ${bigHandheld() ? `a computer, 3D games at ${Math.round(want)}, up to ultra` : computer() ? 'a computer' : 'a phone: 3D at 60, 30 where it can\'t hold 60, up to high'}${handheld ? ` (${handheld.name}, ${handheld.klass} class)` : ''}`));
   if (hz < 5) L.push(ok(null, `Screen rate: not measured now (the engine counts ${Math.round(screenHz())})`));
   else L.push(ok(hz > 55, `Screen rate: ${Math.round(hz)} frames a second reach the page (the engine counts ${Math.round(screenHz())})`, hz <= 55 ? 'Under 60: Steam\'s Performance menu (the … button) may have a frame rate limit or a 40 Hz refresh set.' : ''));
   if (gsc) {
     const lim = gsc.fpsLimit;
     L.push(ok(lim == null ? null : !lim || lim >= 60, `Steam's frame rate limit: ${lim == null ? 'not known' : lim ? `${lim}` : 'off'}${gsc.refresh ? `, screen at ${gsc.refresh} Hz` : ''}`, lim && lim < 60 ? 'Turn it off in Steam\'s Performance menu (the … button) for 60.' : ''));
   }
-  if (fpsPick() !== 'auto' || frameGenPick() !== 'auto') L.push(ok(null, `Settings: frame rate ${fpsPick()}, frame generation ${frameGenPick()} (Auto for both plays as above)`));
+  if (fpsPick() !== 'auto') L.push(ok(null, `Settings: frame rate ${fpsPick()} (Auto plays as above)`));
   // what was played
   let HD = null; try { HD = (await import('./kit/hd3d.js')).HD; } catch (_) { /* no 3D yet */ }
   for (const [id, b] of played) {

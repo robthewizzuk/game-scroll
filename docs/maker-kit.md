@@ -1487,8 +1487,8 @@ score and state. For hitboxes, give your game object a `debug(c)` method that ou
 like in game units; it is drawn on top while hitboxes are on. A physics game can just call
 `phys.debugDraw(c)`.
 
-For how a game runs on a real phone (frame pacing, 1% lows, hitch causes, resolution, upscaler and
-frame generation checks), use the [frame lab](frame-lab.md): F3 in `npm run dev`, or the QA panel on
+For how a game runs on a real phone (frame pacing, 1% lows, hitch causes, resolution and
+upscaler checks), use the [frame lab](frame-lab.md): F3 in `npm run dev`, or the QA panel on
 the phone.
 
 ## Tiny Brains
@@ -1976,14 +1976,12 @@ Shared CI machines vary, so the same code can land either side of the line. A ga
 little over (up to 1.5 times the budget) is played twice more and judged on the middle run; the
 report shows all three times and their spread, so you can tell a real slowdown from a noisy machine.
 
-**Next Gen and AR on fast screens.** With WebGPU on, a 3D game the phone can't draw at the screen's
-rate (90, 120 or 144 Hz) gets made frames between its real ones (frame generation), so it still moves
-at the screen's rate; the same happens while the phone is warm or low on battery. Nothing to do in the
-game. `frameGen: 'ahead'` in the definition guesses ahead instead of blending (no added delay, for
-reflex and rhythm games), `frameGen: false` turns it off, and `v.cut()` after a camera jump starts it
-(and the upscaler) fresh. A game that turns its own camera from touch can add
-`v.aimNow(cam => { cam.rotation.y = lookAngle; })` so made frames turn with the finger at the screen's
-rate (`gs.camera` rigs do this already). Details: [docs/nextgen-3d.md](nextgen-3d.md#frame-generation).
+**Next Gen and AR: a locked frame rate.** On a phone a 3D game runs at a locked 60 frames a second, every one of
+them drawn, whatever the screen's rate. A heavy game says `fps: 30` in its definition to be locked at 30 instead
+(more time for each frame: more detail, a cooler phone); a game the phone can't hold at 60, even after its picture
+has been made smaller, is stepped down to 30 by itself and stays there. `v.cut()` after a camera jump starts the
+upscaler, motion blur and the effects spread over frames afresh. Details:
+[docs/nextgen-3d.md](nextgen-3d.md#frame-rate).
 
 ## 2D cameras, tile levels and movement
 
@@ -3049,7 +3047,7 @@ looks after the rest: a walk or run steps on by the ground the member really cov
 `move` blends in over a quarter of a second; members out of view are not sent to the chip at all; each is
 drawn only as finely as its size on screen needs (the figure's own detail levels, with simpler ones made
 between and after them, down to about 500 triangles); they cast and take shadows on WebGL and WebGPU; and
-frame generation is told how each one moved. `crowd.near(x, z, r)` lists the members round a point and
+the upscaler and motion blur are told how each one moved. `crowd.near(x, z, r)` lists the members round a point and
 `crowd.ray(origin, dir, far)` finds the first one a shot or a tap meets (`{ member, distance, height }`,
 height 0 at the feet and 1 at the top of the head). A move of your own: add it to the figure's rig
 (`figure.rig.add('cheer', keys([...]), { time: 1.2 })`) before the crowd is made, and name it in `moves`.

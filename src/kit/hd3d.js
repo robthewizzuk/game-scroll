@@ -58,7 +58,7 @@ import { run as runJob, canRun as canRunJob } from './jobs.js';
 import { copyFrame, webgpu, setGpuPick, prepareGPU, gpuMending, onGpuLoss, loseGPU, gpuLosses, canvasShows, OPAQUE, SEND_CHANGED, ONE_WRITE } from './gpu.js';
 import { noWaitFrame, NOWAIT, NOWAIT_STATS } from './nowait.js';
 import { packing } from './pack.js';
-import { ONE_SUBMIT, flushGPU, sendEarly, deferring } from './submit.js';
+import { ONE_SUBMIT, flushGPU, sendEarly } from './submit.js';
 import { steerFor } from './steering.js';
 import { traceDrew, traceMay, traceOff, traceLostChip, traceAgain } from './trace-guard.js';
 import { SLIM, isSlim, meshBytes, SKIN_POOLED } from './slim.js';
@@ -91,7 +91,7 @@ import { MIRROR, mirrorCamera, mirrorCam, depthOf } from './mirror.js';
 const MIR_CC = new Color();
 import { memory } from './memory.js';
 import { getready, waitsOn } from './getready.js';
-import { speed, phoneClass, fpsFor, stepDown, stepUp, settle, settledFor, frameGenFor, frameGenPick, frameGenPause, frameGenHeld, frameGenReady, frameGenPace, frameGenSlack, frameGenOne, frameGenRoom, frameGenPaceOf, frameGenCould, frameGenSteps, screenHz, qualityVerdict, chipCost } from './speed.js';
+import { speed, phoneClass, fpsFor, stepDown, stepUp, holdRound, settle, settledFor, qualityVerdict } from './speed.js';
 import { desktop, handheld } from '../desktop.js';
 
 export * as THREE from 'three';
@@ -276,6 +276,7 @@ const fxSaved = () => Object.keys(Q.fx).length ? { ...Q.fx } : null;
 // a new game is on screen: start from where it settled last time, or from the phone's class
 // (and the resolution step it settled on, so a round doesn't start too sharp, stutter and step down again)
 function startGame(def) {
+  if (Q.held) { holdRound(null); Q.held = false; }
   Q.game = def; let s = settledFor(def?.id);
   Q.tier = startTier(s, phoneClass(), PC); Q.room = !!s?.room;
   if (s?.tier != null && Q.tier < Math.min(CAP, s.tier)) s = null;   // (a saved tier not taken up: its resolution and effects were for that tier)
@@ -285,37 +286,33 @@ function startGame(def) {
   Q.fx = {}; Q.fxLast = []; Q.fxPin = false; resetSize();
   for (const k of FX_ORDER) { const n = Math.min(FXS[k].length - 1, s?.fx?.[k] | 0); if (n > 0) { Q.fx[k] = n; for (let i = 0; i < n; i++) Q.fxLast.push(k); } }
 }
-// WebGPU timestamps: three times every pass on the GPU, the picture's and the compute passes' (frame
-// generation, GPU particles, culling), and a read brings back all of them since the last read. Its own
-// answer is only the last refresh's draw passes (a refresh that showed a made frame has next to nothing
-// in it, and with two or three frames between reads the rest were dropped), so the passes are added up
-// here, both kinds, and divided by the frames drawn since: the GPU's time for a real frame and whatever
-// was made after it. (One read at a time: the answer comes back a frame or two later.)
+// WebGPU timestamps: three times every pass on the GPU, the picture's and the compute passes' (GPU particles,
+// culling), and a read brings back all of them since the last read. Its own answer is only the last frame's draw
+// passes (with two or three frames between reads the rest were dropped), so the passes are added up here, both
+// kinds, and divided by the frames drawn since: the GPU's time for a frame. (One read at a time: the answer comes
+// back a frame or two later.)
 // HD.info.gpuParts says where that time went, by what each pass is for: { scene (the game's things), shadows (the
 // shadow maps), ao, bloom, reflections, 'volumetric light', 'light shafts', 'sun mask' (finer sun shadows), 'bounce light', 'depth of field',
 // 'motion blur', 'screen effects' (gs.fx3d's), finish (under an upscaler: the small picture finished, with the
 // ambient occlusion and bloom laid on, graded and tone mapped), upscale (SGSR's own passes), effects (the other passes
-// drawn into pictures of their own), show (the last pass, onto the screen), compute, fg (frame generation's, or with its parts on
-// (HD.fgParts: the phone test tour) 'fg:moving', 'fg:motion', 'fg:picture', 'fg:holes', 'fg:keep') }, in
+// drawn into pictures of their own), show (the last pass, onto the screen), compute }, in
 // milliseconds a frame. three tells its inspector as each pass begins (the name its time comes back under,
 // what is drawn and into which picture, the compute list sent), and partOf() files it.
-// Frame generation's share is split out: HD.info.gpuReal (a real frame's own), HD.info.fgGpu (the frames made
-// after it) and HD.info.madeMs (each made frame's, the pair's own work shared among them). A real frame's time
-// counts only from frames the chip was kept busy for (drawn every refresh, or with frames made between): a phone
-// clocks its chip down at half rate (a real frame took 11.8 ms at 60 against 6.2 at 120 on the Fold, 2026-11-13),
-// and frame generation's checks need the time it takes once it is busy again (speed.cost).
+// A phone clocks its chip down until the work fills the time it is given (the Fold 8, 2026-11-22: the same frame
+// 6.6 ms drawn 120 times a second, 12.6 ms at 60, 20.8 ms at 30), so these times say how busy the chip is kept, not
+// how fast it could be: docs/engine-traps.md, "The chip's times on a phone".
 // The chip can't take longer over its frames than the frames take to come: a chip whose times say it does is
 // timing something else. Apple's (the Mac app, Rob's MacBook Air M5, 2026-11-13) take each pass's start and end at
 // stage boundaries, so a chain of passes overlap (the next one's vertices start while the last is still drawing)
 // and added up they came to 225 ms a frame, bloom's chain of small passes 66 ms of it, while the frames came every
 // 16.7 ms. Each read is checked against the time its frames took; after BAD of the last 10 reads don't fit, the
 // chip's times are left alone for the rest of the session (HD.info.gpuOff: null, as on WebGL, and the quality
-// steps, the effects' sizes and the gas go by frame times). Twice the frames' time (and 2 ms) is let by, and reads
-// with made frames in them aren't judged: a software chip (the tests' SwiftShader) works on several threads, so
-// its times run past its frames now and then (up to 3.7x, 2026-11-13) and well past them while it makes frames.
+// steps, the effects' sizes and the gas go by frame times). Twice the frames' time (and 2 ms) is let by: a
+// software chip (the tests' SwiftShader) works on several threads, so its times run past its frames now and then
+// (up to 3.7x, 2026-11-13).
 export const chipFits = (gpuMs, wallMs) => !(gpuMs > wallMs * 2 + 2);
 const BAD = 6;
-const GT = { n: 0, busy: false, full: true, at: 0, fits: [] }, PARTS = new Map();
+const GT = { n: 0, busy: false, at: 0, fits: [] }, PARTS = new Map();
 function partOf(o, rt) {
   if (rt?.gsPart) return rt.gsPart;   // (a picture marked by who made it: the bloom's, the upscaler's)
   if (o?.isScene) return o.name.startsWith('Shadow Map') ? 'shadows' : 'scene';   // (three names the scene so while it draws a shadow map)
@@ -343,16 +340,15 @@ function codeParts(r) {
   ins.beginCompute = function (uid, nodes) { open('3D: compute'); return bc.call(this, uid, nodes); };
   ins.finishCompute = function (uid) { try { return fc.call(this, uid); } finally { shut(); } };
 }
-// full: this real frame kept the chip busy (drawn every refresh, or with frames made after it)
-function gpuTime(r, full = true) {
+function gpuTime(r) {
   codeParts(r);
-  GT.n++; GT.full &&= full;
+  GT.n++;
   const be = r.backend;
   if (!be?.trackTimestamp || HD.info.gpuOff) return;
   gpuParts(r);
   if (GT.busy) return;
-  const n = GT.n, made = r.gsMade || 0, lost = r.gsDropped || 0, kept = GT.full, by = {}, now = performance.now(), wall = GT.at ? (now - GT.at) / n : 0;
-  GT.n = 0; r.gsMade = 0; r.gsDropped = 0; GT.full = true; GT.busy = true; GT.at = now;
+  const n = GT.n, by = {}, now = performance.now(), wall = GT.at ? (now - GT.at) / n : 0;
+  GT.n = 0; GT.busy = true; GT.at = now;
   // (a read that brought nothing new leaves three's list as it was: its frames list is a new one after each real read)
   const read = type => {
     const pool = be.timestampQueryPool?.[type], was = pool?.frames;
@@ -367,36 +363,21 @@ function gpuTime(r, full = true) {
     });
   };
   Promise.all([read('render'), read('compute')]).then(([draw, comp]) => {
-    if (!(draw > 0)) { GT.n += n; r.gsMade = (r.gsMade || 0) + made; r.gsDropped = (r.gsDropped || 0) + lost; GT.full &&= kept; GT.at = now - wall * n; return; }   // nothing read: those frames count towards the next read
+    if (!(draw > 0)) { GT.n += n; GT.at = now - wall * n; return; }   // nothing read: those frames count towards the next read
     const f = (draw + comp) / n;
-    if (!made && wall > 0 && wall < 250) {
+    if (wall > 0 && wall < 250) {
       GT.fits.push(chipFits(f, wall)); if (GT.fits.length > 10) GT.fits.shift();
       if (GT.fits.filter(x => !x).length >= BAD) { chipOff(); return; }
     }
     HD.info.gpuMs = f; HD.info.gpuCompute = comp / n; heat.chip(f);   // (the heat model's load: heat.js)
-    let fg = 0; for (const k in by) if (k === 'fg' || k.startsWith('fg:')) fg += by[k];
     for (const k in by) by[k] /= n; HD.info.gpuParts = by;
-    // a made frame's own time: frame generation's chip time shared among the frames made, where none was dropped.
-    // (With frames dropped, the work done once a pair, the motion and the keeping, was shared among the few still
-    // made, and the chip was left idle: the Fold, 2026-11-22, read 11.4 ms a made frame, 10.1 of it keeping, for
-    // frames that take 5; and that figure was what dropped them.)
-    const madeMs = made && fg > 0 && !lost ? fg / made : null;
-    const real = f - fg / n; HD.info.gpuReal = real; HD.info.fgGpu = fg / n; HD.info.madeMs = madeMs;
     if (f < 100) { Q.gsum += f; Q.gcnt++; if (f > Q.gmax) Q.gmax = f; }
-    // what frame generation's checks go by (speed.js frameGenFits, frameGenRoom): eased, for the game being played
-    if (real > 0 && real < 100) chipCost(speed.game?.id, kept && !lost ? real : null, madeMs);
   }, () => {}).finally(() => { GT.busy = false; });
 }
 function chipOff() {
-  const I = HD.info; I.gpuOff = true; I.gpuMs = I.gpuParts = I.gpuReal = I.fgGpu = I.madeMs = null; I.gpuCompute = 0; Q.gsum = Q.gcnt = 0;
+  const I = HD.info; I.gpuOff = true; I.gpuMs = I.gpuParts = null; I.gpuCompute = 0; Q.gsum = Q.gcnt = 0;
   console.warn('3D: the graphics chip\'s own times don\'t fit its frames here; the quality steps go by frame times');
 }
-// a game making frames between could draw every refresh instead: its real frames take under .8 of a refresh (unknown: try)
-const roomUp = () => !frameGenFor(Q.game) || !(speed.cost.real > 0) || speed.cost.id !== Q.game?.id || speed.cost.real < frameGenRoom(Q.game);
-// a phone's Auto drew 30 with frames made between (speed.js thirtyFor): back to 60 drawn, nothing made, where a real frame takes the chip
-// under eight tenths of a 60 Hz refresh (unknown: try; a climb that doesn't hold doubles the wait before the next, Q.fpsHold)
-const back60 = () => !(speed.cost.real > 0) || speed.cost.id !== Q.game?.id || speed.cost.real < 800 / 60;
-const autoThirty = () => !!Q.game && frameGenFor(Q.game) && frameGenOne(Q.game) && frameGenPick() === 'auto';
 // The quality steps' own record, for the frame lab's report (Rob's MacBook Air M5, 2026-11-14: Long Shadow stuttered
 // for 26 s before anything was stepped down, and the report couldn't say why): each window of frames (performance.now(),
 // its average gap in ms, frames a refresh or more late, the verdict, what was done about it), the last 400, and the
@@ -443,45 +424,36 @@ function decide(v, now, fps, budget) {
     Q.fast = 0; Q.easy = 0; if (++Q.slow < 2) return; Q.slow = 0; Q.ceilT = now;
     if (now - Q.upT < 20000) Q.hold = Math.min(HOLD_MAX, Q.hold * 2);   // the last climb didn't hold
     // (held up by the CPU above 60: fewer pixels wouldn't help and a lower tier costs the picture, so it's the frame rate that gives first)
-    // (and before the picture loses sharpness when frames made between would take over at 60 and fit: frameGenCould)
-    if (fps > 60 && (Q.lvl >= 1 || cpuBound || frameGenCould(Q.game, 60)) && stepDown(Q.game)) { Q.lvl = 0; Q.ceil = 0; Q.fpsT = now; if (now - Q.fpsUpT < 20000) Q.fpsHold = Math.min(8 * 60000, Q.fpsHold * 2); }
-    // At 60 on a phone (Rob, 2026-11-15: "drop to 30 fps using frame gen to hit 60 where needed", "must also look good"): held
-    // up by the CPU, or with an effect and the picture already a step smaller, a game draws 30 and frame generation makes the
-    // other 30, where the real frame and the one made after it fit two refreshes (speed.js thirtyFor). That comes before a lower
-    // tier or a smaller picture still: the picture keeps its detail and the frames keep coming at 60.
-    else if (thirty60(fps, cpuBound, now)) { /* 30 drawn, 30 made */ }
+    if (fps > 60 && (Q.lvl >= 1 || cpuBound) && stepDown(Q.game)) { Q.lvl = 0; Q.ceil = 0; Q.fpsT = now; if (now - Q.fpsUpT < 20000) Q.fpsHold = Math.min(8 * 60000, Q.fpsHold * 2); }
+    // A 3D game is locked at 60 (speed.js): what gives is its picture, an effect drawn smaller, then the final picture or
+    // the 3D's own, then the tier. 30 is the last step of all (below), and a game that took it keeps it.
     else if (!cpuBound && fxDown(g)) { /* an effect drawn smaller first */ }
-    else if ((Q.lvl >= 1 || Q.out >= 1) && thirty60(fps, true, now)) { /* 30 drawn, 30 made */ }
     else if (!cpuBound && sizeDown(g)) { /* the final picture, or the 3D's own, smaller */ }
     // (from the tier being drawn: while hot that is one under the game's own, HD.tier, and a step to the one it already draws would change nothing)
     // (the tier itself waits for the round's end, applyTier; it is saved now, so that a game left mid-round starts on it next time:
     // Long Shadow on the Fold, 2026-11-15, wanted low for a whole minute of a mission at 35 fps, and would have started on medium again)
-    else if (HD.tier > 0) { if (Q.want == null) { Q.tierCeil = HD.tier - 1; Q.want = HD.tier - 1; settle(Q.game?.id, { tier: Q.want, lvl: 1, out: 0 }); } }
+    // (and with that lower tier waiting and the frames still late, nothing else can give before the round ends: the rest of
+    // the round at a steady 30 (speed.js holdRound), let go in applyTier, so 60 is tried again on the lower tier)
+    else if (HD.tier > 0) {
+      if (Q.want == null) { Q.tierCeil = HD.tier - 1; Q.want = HD.tier - 1; settle(Q.game?.id, { tier: Q.want, lvl: 1, out: 0 }); }
+      else if (Q.want < Q.tier && !Q.held && holdRound(Q.game)) Q.held = true;
+    }
     else if (stepDown(Q.game)) { Q.lvl = 1; Q.fpsT = now; }
   } else if (v === 'fast') {
     Q.slow = 0; if (++Q.fast < (gpuRoom && Q.lvl > Q.ceil ? 3 : 8)) return; Q.fast = 0;
     // (while hot the 3D keeps its first step; the tier may still climb from there to what the heat allows, HD.tier:
     // a hot phone used to stay on the tier it had fallen to for as long as it stayed hot)
     const top = Q.lvl === 0 || (Q.lvl === 1 && hot(now));
-    // (with frames made between, a step up only while a real frame leaves the made one its room: roomUp)
-    if (Q.lvl > Q.ceil && !top && roomUp()) { Q.lvl--; Q.upT = now; }
-    else if (Q.out > Q.outCeil && roomUp()) { Q.out--; Q.upT = now; }
-    // (drawing 30 with frames made between on a phone: 60 drawn again comes first, once the chip's times show room for it)
-    else if (Q.lvl === 0 && Q.out === 0 && autoThirty() && ++Q.easy >= 3 && now - Q.fpsT > Q.fpsHold && !hot(now) && back60() && stepUp(Q.game)) { Q.easy = 0; Q.fpsT = now; Q.fpsUpT = now; }
-    else if (Q.lvl === 0 && Q.fxLast.length && now - Q.ceilT > Q.hold && !hot(now) && roomUp()) { fxUp(); Q.upT = now; }
-    else if (top && Q.out === 0 && Q.want == null && Q.tier < Math.min(Q.tierCeil, Q.capNow) && mayClimb(Q.tier, phoneClass(), PC, gpuRoom) && roomUp()) { Q.want = Q.tier + 1; Q.upT = now; Q.wantRoom = gpuRoom; }
+    if (Q.lvl > Q.ceil && !top) { Q.lvl--; Q.upT = now; }
+    else if (Q.out > Q.outCeil) { Q.out--; Q.upT = now; }
+    else if (Q.lvl === 0 && Q.fxLast.length && now - Q.ceilT > Q.hold && !hot(now)) { fxUp(); Q.upT = now; }
+    else if (top && Q.out === 0 && Q.want == null && Q.tier < Math.min(Q.tierCeil, Q.capNow) && mayClimb(Q.tier, phoneClass(), PC, gpuRoom)) { Q.want = Q.tier + 1; Q.upT = now; Q.wantRoom = gpuRoom; }
     // a long spell of easy frames at the top tier, a while after stepping the frame rate down: try one notch up
-    // (with frames made between, only when a real frame would have room in each refresh: the chip's time, speed.cost)
-    else if (Q.lvl === 0 && Q.tier === CAP && ++Q.easy >= 3 && now - Q.fpsT > Q.fpsHold && roomUp() && stepUp(Q.game)) { Q.easy = 0; Q.fpsT = now; Q.fpsUpT = now; }
+    // (speed.js stepUp: a computer's whole refreshes only. A phone's 3D game that fell from 60 to 30 keeps 30 until
+    // that step is forgotten, a day on: a locked rate, not one that tries 60 again and stutters its way back down)
+    else if (Q.lvl === 0 && Q.tier === CAP && ++Q.easy >= 3 && now - Q.fpsT > Q.fpsHold && stepUp(Q.game)) { Q.easy = 0; Q.fpsT = now; Q.fpsUpT = now; }
   } else { Q.slow = 0; Q.fast = 0; }
   if ((Q.tier !== tier0 || Q.lvl !== lvl0 || Q.out !== out0 || Q.fxLast.length !== fx0) && !(Q.want != null && Q.want < Q.tier)) settle(Q.game?.id, { tier: Q.tier, lvl: Q.lvl, out: Q.out, fx: fxSaved() });
-}
-// 60 -> 30 with frames made between (a phone's Auto, speed.js thirtyFor), where they'd fit (frameGenCould); the
-// picture's steps are kept, and climb back under the wider budget
-function thirty60(fps, cpuBound, now) {
-  if (!(fps > 45 && fps < 61) || !cpuBound || !Q.game || frameGenPick() !== 'auto' || !frameGenCould(Q.game, 30) || !stepDown(Q.game)) return false;
-  Q.fpsT = now; if (now - Q.fpsUpT < 20000) Q.fpsHold = Math.min(8 * 60000, Q.fpsHold * 2);
-  return true;
 }
 /** The slow verdict, GPU-bound, with no effect left to draw smaller: the final picture or the 3D's own a step down (pickSize). False if neither can. */
 function sizeDown(g) {
@@ -493,21 +465,21 @@ function sizeDown(g) {
  * Tests: the quality steps run over a list of windows of frames, each { v: 'slow' | 'fast' | 'ok', g: the chip's ms a
  * frame (or none), worst: its longest reading, parts: HD.info.gpuParts }, for a screen of o.cw x o.ch on tier o.tier
  * from steps o.lvl and o.out, with o.fx the effects drawn. Gives what each window did: 'out 1', 'lvl 2', 'fx',
- * 'tier 1' (wanted, from the next round) or ''. o.game: a definition ({ id }) the steps are saved for (none: nothing saved). The game being played is left as it was.
+ * 'tier 1' (wanted, from the next round), 'round at 30' (speed.js holdRound) or ''. o.game: a definition ({ id }) the steps are saved for (none: nothing saved). The game being played is left as it was.
  */
 export function stepsRun(list, o = {}) {
   const keep = { ...Q, fx: { ...Q.fx }, fxLast: [...Q.fxLast] }, parts0 = HD.info.gpuParts, on0 = new Set(fxOn), did = [];
-  Object.assign(Q, { game: o.game || null, force: null, tier: o.tier ?? 2, capNow: CAP, lvl: o.lvl | 0, ceil: 0, out: o.out | 0, outCeil: 0, cw: o.cw, ch: o.ch, slow: 0, fast: 0, easy: 0, want: null, fx: {}, fxLast: [], ceilT: -1e9, upT: -1e9, hold: HOLD, tierCeil: 3 });
+  Object.assign(Q, { game: o.game || null, force: null, tier: o.tier ?? 2, capNow: CAP, lvl: o.lvl | 0, ceil: 0, out: o.out | 0, outCeil: 0, cw: o.cw, ch: o.ch, slow: 0, fast: 0, easy: 0, want: null, held: false, fx: {}, fxLast: [], ceilT: -1e9, upT: -1e9, hold: HOLD, tierCeil: 3 });
   fxOn = new Set(o.fx || []);
   try {
     let now = performance.now();
     for (const w of list) {
       now += 750; Q.gcnt = w.g != null ? 9 : 0; Q.gsum = (w.g || 0) * 9; Q.gmax = w.worst ?? w.g ?? 0; HD.info.gpuParts = w.parts || null;
-      const was = { lvl: Q.lvl, out: Q.out, fx: Q.fxLast.length, want: Q.want };
+      const was = { lvl: Q.lvl, out: Q.out, fx: Q.fxLast.length, want: Q.want, held: Q.held };
       decide(w.v, now, 60, 1000 / 60);
-      did.push(Q.out !== was.out ? 'out ' + Q.out : Q.lvl !== was.lvl ? 'lvl ' + Q.lvl : Q.fxLast.length !== was.fx ? 'fx' : Q.want !== was.want ? 'tier ' + Q.want : '');
+      did.push(Q.out !== was.out ? 'out ' + Q.out : Q.lvl !== was.lvl ? 'lvl ' + Q.lvl : Q.fxLast.length !== was.fx ? 'fx' : Q.want !== was.want ? 'tier ' + Q.want : Q.held && !was.held ? 'round at 30' : '');
     }
-  } finally { Object.assign(Q, keep); HD.info.gpuParts = parts0; fxOn = on0; }
+  } finally { if (Q.held) holdRound(null); Object.assign(Q, keep); HD.info.gpuParts = parts0; fxOn = on0; }
   return did;
 }
 // A new tier changes which shaders every material needs (shadows, lights, edge smoothing), so three.js
@@ -519,6 +491,7 @@ function applyTier() {
     if (Q.force == null && Q.lvl < l && hot()) { Q.lvl = l; Q.ceil = Math.max(Q.ceil, l); }
     return;
   }
+  if (Q.held) { holdRound(null); Q.held = false; }   // (the round's own 30 ends with the round)
   // between rounds: one tier lower while hot, and no higher than the phone holds (each tier's chip work for these
   // frames as a share of what is drawn now: its pixels at full resolution over the drawn tier's at this step)
   const drawn = Math.min(Q.tier, Q.capNow ?? CAP), lv = LEVELS[Q.lvl] ** 2;
@@ -544,7 +517,7 @@ export const HD = {
   /** Tests and the frame lab: draw this effect smaller by n of its steps now (0: full size), also under HD.force; until the next game. */
   fxStep(name, n) { if (!FXS[name]) throw new Error(`HD.fxStep: no effect '${name}' (${Object.keys(FXS).join(', ')})`); const v = Math.max(0, Math.min(FXS[name].length - 1, n | 0)); Q.fxLast = Q.fxLast.filter(k => k !== name); if (v) { Q.fx[name] = v; for (let i = 0; i < v; i++) Q.fxLast.push(name); } else delete Q.fx[name]; Q.fxPin = true; },
   /** Last frame: draw calls, triangles, milliseconds spent in render() on the CPU, and whether the shadows were redrawn. */
-  /** GPU culling of gs.props copies on WebGPU: 'auto' (sets of GPU_CULL_MIN copies or more), true (every set), false (CPU). Off while frame generation runs. */
+  /** GPU culling of gs.props copies on WebGPU: 'auto' (sets of GPU_CULL_MIN copies or more), true (every set), false (CPU). */
   gpuCull: 'auto',
   /** WebGPU: false gives each full-size effect step (volumetric mix, depth of field, motion blur, the finish under SGSR 2) a picture of its own, to compare; by default a step draws into the picture of the step two back. info.shared: pictures saved so. */
   shareTargets: true,
@@ -580,7 +553,7 @@ export const HD = {
    */
   get origin() { return ORIGIN_SET.far; }, set origin(m) { ORIGIN_SET.far = Math.max(0, +m || 0); },
   get originAt() { return ORIGIN_SET.at; }, set originAt(p) { ORIGIN_SET.at = p || null; },
-  info: { skin: null, subgroups: '', gpuMs: null, gpuOff: false, gpuCompute: 0, gpuParts: null, calls: 0, tris: 0, cpu: 0, shadows: false, upscaled: false, backend: 'webgl', webgl: '', framegen: false, fgMs: 0, fgSteps: 0, still: false, rw: 0, rh: 0, ow: 0, oh: 0, trace: null, refl: '', origin: null, half: 'full', spread: '', sky: '', gssrNet: '' },
+  info: { skin: null, subgroups: '', gpuMs: null, gpuOff: false, gpuCompute: 0, gpuParts: null, calls: 0, tris: 0, cpu: 0, shadows: false, upscaled: false, backend: 'webgl', webgl: '', still: false, rw: 0, rh: 0, ow: 0, oh: 0, trace: null, refl: '', origin: null, half: 'full', spread: '', sky: '', gssrNet: '' },
   /** Things needing a shader not built yet wait (hidden) at most this long while it builds in the background (v.holdNew); hold = false: build it in the frame instead. */
   holdMs: 500, hold: true,
   /** WebGPU: a shader the view's frame would build is left out of that frame and built in the background (nowait.js). Unset: on while hold is; true / false: on / off whatever hold says. Never on a view's first frame. */
@@ -689,7 +662,7 @@ export const HD = {
   sendChanged: true,
   /** WebGPU: the changed numbers of one thing (its matrix, its normal matrix, its pose's place) go to the chip in one call; false: a call for each run of changed numbers, as three does, to compare (gpu.js oneWrite). */
   oneWrite: true,
-  /** The frame lab's switch and tests: false builds the kit's compute passes without WebGPU subgroups where the chip has them (subgroups.js: GPU culling's lists, frame generation's counts, the fluid's sums). HD.info.subgroups says which it is. */
+  /** The frame lab's switch and tests: false builds the kit's compute passes without WebGPU subgroups where the chip has them (subgroups.js: GPU culling's lists, the still-frame check's count, the fluid's sums). HD.info.subgroups says which it is. */
   subgroups: true,
   /**
    * WebGPU: ambient occlusion, volumetric light and live bounce light take a part of their samples each frame, the
@@ -724,16 +697,6 @@ export const HD = {
   mipBias: null,
   /** Tests: draw the 3D at this fraction of the screen's size (null: the tier and frame rate decide). */
   scale: null,
-  /** Tests: frame generation on ('blend' | 'ahead') whatever the screen and settings, or null (speed.js decides). Needs WebGPU and direct. */
-  set frameGen(v) { speed.forceFrameGen = v || null; }, get frameGen() { return speed.forceFrameGen; },
-  /** Tests and the frame lab (src/framelab.js): fgTap(kind, canvas, when) runs after each frame frame generation puts on the screen ('real' | 'made'; when: 'frame' | 'between'), while the canvas still holds it. */
-  fgTap: null,
-  /** The phone test tour (src/detail-tour.js): fgDone(mark) runs when the graphics chip has finished the work behind a picture put on the screen ({ kind: 'real' | 'made', at: when it was handed over, done: when the chip finished, busy: the frame's code ran on until then, or 0 }, ms as performance.now(); hd3d-gpu.js GpuChain.mark). WebGPU, the game on screen. */
-  fgDone: null,
-  /** A gap between real frames longer than this (ms) counts as a pause: frame generation starts afresh. Tests on slow software GPUs raise it. */
-  fgGap: 250,
-  /** Tests: run the refresh between now (where the test browser is too slow to have one), as the feed does on a refresh it skips. */
-  between() { const b = speed.between; speed.between = null; b?.(); },
   /** Show the 3D canvas directly on the card (false: copy each frame into the card's canvas, as tests and screenshots need). */
   direct: typeof navigator === 'undefined' || !navigator.webdriver,
 };
@@ -2223,20 +2186,6 @@ function hashF(i, s, c) { const x = Math.sin(i * 12.9898 + s * 78.233 + c * 37.7
 
 /* ---------- view ---------- */
 const C_WARM = new Color('#ffe2b8'), GV = new Vector3(), GP = new Vector3(), GW = new Vector3(), GQ = new Vector2(), GL = new Vector3(), GH = new Vector3();
-// frame generation: the camera jumped (a teleport, a switch of camera, a snap turn, a scope's zoom)
-// if since the last real frame it moved 8 m, turned more than 20 degrees or zoomed by a quarter. The
-// frames either side don't belong together then, so none is made between them.
-const FG_P = new Vector3(), FG_D = new Vector3(), COS20 = Math.cos(20 * Math.PI / 180);
-// fresh aim (HDView.aimPose): the camera as it was, and its pose now
-const NO_JIT = [0, 0], AIM = { pos: new Vector3(), q0: new Quaternion(), fov: 50, zoom: 1, proj: new Matrix4(), pose: { q: new Quaternion(), fx: 1, fy: 1, cx: 0, cy: 0, persp: true } };
-function cameraMove(cam, last) {
-  cam.getWorldPosition(FG_P); cam.getWorldDirection(FG_D);
-  const zoom = cam.projectionMatrix.elements[5];
-  const jumped = !!last && (FG_P.distanceTo(last.pos) > 8 || FG_D.dot(last.dir) < COS20 || Math.abs(zoom / last.zoom - 1) > .25);
-  last ||= { pos: new Vector3(), dir: new Vector3(), zoom: 1 };
-  last.pos.copy(FG_P); last.dir.copy(FG_D); last.zoom = zoom || 1;
-  return { jumped, last };
-}
 // a grade tint: '#rrggbb', a Color or [r, g, b] (1 = no change)
 const toRGB = (c, out) => { if (c == null) out.set(1, 1, 1); else if (Array.isArray(c)) out.set(c[0], c[1], c[2]); else { const k = c.isColor ? c : new Color(c); out.set(k.r, k.g, k.b); } return out; };
 // decal pictures: drawn once per key and kept (a soft round mark by default)
@@ -2902,6 +2851,10 @@ export class HDView {
   envFrom(scene, o = {}) {
     // kept, so the view can make them again on the other renderer (WebGL / WebGPU) when it moves
     this.envSrc = { scene, o, n: (this.envSrc?.n || 0) + 1, tex: null };
+    // A view that has not drawn yet asks which renderer will draw it. (It was taken for WebGL's: a game's envFrom() in
+    // make() made the WebGL renderer for a view WebGPU draws, baked there, and was baked again on WebGPU at its first
+    // frame.) While a lost device is being made again there is none to ask: the first frame bakes it (envFor).
+    if (this._onGpu === undefined) { if (gpuMending()) { this.env = null; return null; } gpuFor(this); }
     const G = this._onGpu && webgpu();
     return G ? this.gpuEnvBake(G) : this.glEnvBake();
   }
@@ -3487,15 +3440,15 @@ export class HDView {
     const s2 = up && !up.s1 ? up : null;
     // soft sun shadows: fewer taps on a turning pattern while the upscaler's history averages them (hd3d-gpu.js PCSS)
     G.fx.pcssFrame?.(!!s2 && !baking, this._pcssF = (this._pcssF || 0) + 1);
-    // card pictures (bakes) draw with no upscaler and no frame generation, which the chain is built for: one
+    // card pictures (bakes) draw with no upscaler, which the chain is built for: one
     // shared chain flipped between the two and rebuilt all its passes twice whenever the game's card was baked
     const ck = baking ? '_gpuBakeChain' : '_gpuChain';
     const ch = this[ck]?.r === r ? this[ck] : (this[ck] = new G.fx.GpuChain(r, this.scene, this.cam, !!this.clearBg));
-    // the game on screen: drawn into a picture and shown (see GpuChain.realFrame). Nothing on screen has
+    // the game on screen: drawn into a picture and shown (see GpuChain.liveFrame). Nothing on screen has
     // changed for a while (the picture check and the camera agree, and no finger moved): show the last
     // frame again instead of drawing it, and draw for real every few refreshes to look again
     const live = direct && !baking && !off;
-    if (live && this.stillSkip(ch, now)) { speed.between = null; HD.info.still = true; HD.info.cpu = performance.now() - now; return; }
+    if (live && this.stillSkip(ch, now)) { HD.info.still = true; HD.info.cpu = performance.now() - now; return; }
     if (!baking && !off) HD.info.still = false;
     // (the canvas is opaque unless this view lets what is behind it show, AR's camera picture: gpu.js canvasShows)
     OPAQUE.on = HD.opaque !== false; SEND_CHANGED.on = HD.sendChanged !== false; ONE_WRITE.on = HD.oneWrite !== false; { const m = canvasShows(r, !!this.clearBg); if (!baking && !off) HD.info.canvas = m; }
@@ -3504,29 +3457,6 @@ export class HDView {
     // anything below draws or builds a shader for them; they are posed once the world's matrices are this frame's (below)
     ONE_SUBMIT.on = HD.oneSubmit !== false; ONE_SUBMIT.early = HD.submitEarly !== false; if (!baking && !off) { HD.info.submits = ONE_SUBMIT.sent - (HD.sentAt ?? ONE_SUBMIT.sent); HD.sentAt = ONE_SUBMIT.sent; }   // (submit.js: the frame before's)
     G.fx.SUB.on = HD.subgroups !== false; HD.info.subgroups = G.fx.subgroupsInfo(r);   // (subgroups.js: passes built from now on use them or not)
-    // frame generation (speed.js says when, framegen.js makes the frames, hd3d-gpu.js shows them): for the game being
-    // played. Worked out before anything of the frame is drawn. It starts again after a cut (another view drew,
-    // v.cut(), a pause, the camera jumping): the frames either side of one don't belong together.
-    const how = live ? frameGenFor(speed.game) : false, steps = how ? frameGenSteps(speed.game) : 1;
-    // (the scene's pass writes each pixel's motion and the see-through mask while frame generation could come on for
-    // this game, so it can start without rebuilding the chain, or SGSR 2 can use them)
-    const mrt = (live || HD.motion === true) && (!!s2 || frameGenReady(speed.game));
-    let fg = null;
-    if (how) {
-      this.cam.updateMatrixWorld();
-      const m = cameraMove(this.cam, this._fgCam); this._fgCam = m.last;
-      // pace: blend's (speed.js frameGenPaceOf; HD.fgPace for tests and the tour's runs); quick: the quick way for easy
-      // tiles (HD.fgQuick false: off); parts: frame generation's chip time by step (the tour); drop: a made frame is
-      // dropped while the chip is behind (HD.fgDrop false: never)
-      speed.outMpx = r.domElement.width * r.domElement.height / 1e6;
-      fg = { mode: how, pace: HD.fgPace || frameGenPaceOf(speed.game, steps), quick: HD.fgQuick !== false, parts: !!HD.fgParts, drop: HD.fgDrop !== false, one: frameGenOne(),
-        reset: lastView !== this || this._cut || m.jumped || now - (this._fgT || 0) > HD.fgGap, jd: [0, 0], jit: [0, 0], steps, hz: screenHz() }; this._fgT = now;
-    } else this._fgCam = null;
-    // 30 → 60's 'lead' pace: the frame between the last two real frames is made and shown NOW, before any of this
-    // frame's passes exist, and everything the frame sends from here on goes to the chip after this refresh's picture
-    // is handed over (GpuChain.leadAhead). Made at the scene's pass, it stood on the chip behind this frame's skinning,
-    // shadow maps and sky and waited for the code that makes them, on the one refresh it has.
-    if (live) ch.leadAhead(mrt ? fg : null);
     const SK = G.fx.skinPool(r);
     if (SK) { SK.set(HD.gpuSkin !== false); SK.list(this.scene, eachShown); }
     try { this.envMaker?.(); } catch (e) { /* the studio reflections stay */ }
@@ -3577,9 +3507,8 @@ export class HDView {
       const at = G.fx.lampAtlas(r, LP.cols, LP.rows, LP.slotPx, LP); LP.atlasGen = G.fx.lampAtlasInfo().gen;
       for (const p of LP.proxies()) { p.shadow.map = at; shc.push(p.shadow.camera); }
     }
-    // GPU culling (HD.gpuCull): big sets of copies are picked on the chip, except while frame generation runs (it
-    // needs each copy to keep its place in the list from frame to frame: hd3d-gpu.js gpuProps)
-    const gc = HD.gpuCull, gcOk = gc !== false && !(live && frameGenFor(speed.game)), occ = !baking && !off && HD.occlude !== false && !HD.occludeShow;
+    // GPU culling (HD.gpuCull): big sets of copies are picked on the chip (hd3d-gpu.js gpuProps)
+    const gc = HD.gpuCull, gcOk = gc !== false, occ = !baking && !off && HD.occlude !== false && !HD.occludeShow;
     const ocNow = occ ? occlusionNow(this) : null;   // (GPU culling asks the same depth pyramid on the chip: props-gpu.js)
     const fr = baking || off ? null : fadeReady(this, G, r, 'copy');   // (copies changing level fade: lod-fade.js)
     for (const o of this.sets) if (o.userData.gpuHid) o.userData.gpuTwin.sync(this.cam, occ ? copiesHidden(this, o) : null, shc, gcOk && (gc === true || (o._instancesArrayCount || 0) >= GPU_CULL_MIN) ? r : null, fr, ocNow);   // (the sets gpuSwap's walk found)
@@ -3667,8 +3596,6 @@ export class HDView {
     this._volUsed ||= !!this.beams; this._mbUsed ||= !!this.motionBlur;
     o.volOn = this._volUsed && T.ao > 0 && T.shadow > 0; o.vol = o.volOn && this.beams ? beamsFrame(this) : null;
     const mbm = blurFrame(this, lastView !== this || this._cut); o.mbOn = this._mbUsed && T.ao > 0; o.mb = o.mbOn ? mbm : null;
-    // with frames made in between, each one shown is a fraction of a real frame's move apart: blur that much
-    if (mbm && how) mbm.mb.x /= steps;
     if (this.glare > 0 || (o.shaftsOn && this.shafts > 0)) {
       const sd = this.sunDir(GV), cam = this.cam; GP.setFromMatrixPosition(cam.matrixWorld).addScaledVector(sd, 1000).project(cam);
       cam.getWorldDirection(GW);
@@ -3734,14 +3661,14 @@ export class HDView {
     const cut = lastView !== this || this._cut; lastView = this; this._cut = false; if (TEST) window.__hdView = this;
     if (s2) { o.s2 = GS2 ||= new SgsrFrame(); o.s2.begin(this.cam, pw, ph, o.fw, o.fh, this, now, cut, true); o.s2.fsr = HD.sgsrFsr || null; }   // WebGPU pictures count rows from the top
     // SGSR 2 moves the camera by a fraction of a pixel each frame (its jitter) and three's motion picture
-    // includes the change: SGSR 2 and frame generation take it back out (in NDC: x right, y up, so rows down are minus)
+    // includes the change: SGSR 2 takes it back out (in NDC: x right, y up, so rows down are minus)
     if (s2) {
-      const j = o.s2.jitter, x = 2 * j.x / pw, y = -2 * j.y / ph, p = !cut && this._fgJ || [x, y], jd = [x - p[0], y - p[1]]; this._fgJ = [x, y];
-      o.s2.jd = jd; if (fg) { fg.jd = jd; fg.jit = [x, y]; }
-    } else this._fgJ = null;
-    // the scene's pass writes each pixel's motion and the see-through mask while frame generation could
-    // come on for this game (so it can start without rebuilding the chain) or SGSR 2 can use them
-    o.live = live; o.mrt = mrt; o.still = live && HD.still !== false; o.fg = fg; o.now = now; o.done = live ? HD.fgDone : null;
+      const j = o.s2.jitter, x = 2 * j.x / pw, y = -2 * j.y / ph, p = !cut && this._s2J || [x, y], jd = [x - p[0], y - p[1]]; this._s2J = [x, y];
+      o.s2.jd = jd;
+    } else this._s2J = null;
+    // the scene's pass writes each pixel's motion and the see-through mask for SGSR 2 (the passes spread over frames,
+    // ray regeneration and motion blur read the motion too where it is there: hd3d-gpu-motion.js)
+    o.live = live; o.mrt = (live || HD.motion === true) && !!s2; o.still = live && HD.still !== false;
     // finer sun shadows: what goes into this frame's sun mask (drawn after the scene), and whether this frame reads the last one
     if (pm >= 0) enter('3D: sun mask'); o.sunMask = this.sunMaskFrame(G, r, T, baking || off, cut); if (pm >= 0) leave(pm);
     // (effects spread over frames: a cut starts them from this frame alone)
@@ -3751,10 +3678,6 @@ export class HDView {
     // the effects drawn smaller by their cost (FXS), and which this frame draws (for the next step down)
     o.fxK = { reflections: fxK('reflections'), vol: fxK('volumetric light'), shafts: fxK('light shafts') };
     if (!baking && !off) { fxFrame(); if (o.ao > 0) fxOn.add('ao'); if (o.bloom > 0) fxOn.add('bloom'); if (o.refl) fxOn.add('reflections'); if (o.vol) fxOn.add('volumetric light'); if (o.shaft > 0) fxOn.add('light shafts'); if (o.sunMask) fxOn.add('sun mask'); }
-    // fresh aim: made frames turned to where the camera points at the moment they're shown (v.aimNow, AR's own)
-    ch.aim = live && fg && HD.aim !== false && (this.aimFn || this.freshAim) ? () => this.aimPose() : null;
-    this._aimJit = s2 && fg ? fg.jit : null;   // the real frame is shown while SGSR 2's jitter is still on the camera
-    let shown = false;
     // sharper textures while SGSR 2 upscales (hd3d-gpu.js sharpMips): read as the screen's size would read them
     G.fx.mipScale(s2 && HD.mipBias !== false ? Math.min(1, pw / o.fw * 2 ** (HD.mipBias ?? 0)) : 1);
     if (pm >= 0) enter('3D: puddle mirror'); this.mirrorStep(G, r, T, pw, ph, baking || off, nw); if (pm >= 0) leave(pm);
@@ -3772,7 +3695,7 @@ export class HDView {
     fadeOn(this, G, r, !!s2, baking || off);   // (things changing detail level: drawn dithered, lod-fade.js)
     sendEarly('before the scene');   // (skinning, compute, the kit's shadow maps and the sky's pictures go to the chip now, to be drawn while the scene is encoded: submit.js)
     if (nw) nw.begin();
-    try { shown = ch.render(o) || false; HD.info.spread = ch.spread ? ch.spread.trim() : ''; HD.info.shared = ch.shared || 0; } finally { showAll(this); if (farOn) this._far.back(); lodBack(this); fadeBack(this); G.fx.mipScale(1); for (const e of empty) e.visible = true; if (s2) o.s2.end(this.cam); this._aimJit = null; if (nw) { nw.end(); noWaitFrame(r); } if (pm >= 0) leave(pm); }
+    try { ch.render(o); HD.info.spread = ch.spread ? ch.spread.trim() : ''; HD.info.shared = ch.shared || 0; } finally { showAll(this); if (farOn) this._far.back(); lodBack(this); fadeBack(this); G.fx.mipScale(1); for (const e of empty) e.visible = true; if (s2) o.s2.end(this.cam); if (nw) { nw.end(); noWaitFrame(r); } if (pm >= 0) leave(pm); }
     if (pm >= 0) enter('3D: shaders ahead');
     if (!baking && !off && HD.hold !== false) { this.envCheck(r); this.buildAhead(r, ch); }
     if (pm >= 0) leave(pm);
@@ -3799,34 +3722,10 @@ export class HDView {
       let p; try { p = (ch.dsM ||= G.fx.detailMeter(r)).read(ch.sp.getTexture('output'), r.toneMappingExposure); } catch (e) { p = null; }
       Promise.resolve(p).then(px => { if (px) { const [e1, e2] = fromPixels(px); measured(e1, e2, ds.r, ds.full); } }, () => {}).finally(() => { DSR.busy = false; });
     }
-    // (lead with the chip behind: 'held', nothing new on this refresh; frame generation is on all the same)
-    const made = !!fg && !!shown;
-    if (made && shown !== 'held' && HD.fgTap) { flushGPU('frame'); HD.fgTap(shown, r.domElement, 'frame'); }
-    // the refreshes after this one that the feed skips show the moments due then (last: the next draws a real frame)
-    speed.between = made ? (last = true, now = null) => { const k = ch.between(last, now); flushGPU('frame'); if (k) { ch.mark(k); HD.fgTap?.(k, r.domElement, 'between'); } return k; } : null;
-    // Every 90 real frames, what frame generation did with them (not while it is forced on: a test, or the engine
-    // test scenes' runs, which time it as it is). The refreshes between kept not coming (the page's own code ran
-    // past them): 30 → 60 asks for a spare refresh, the screen at 120 Hz and its two pictures on the same beats
-    // (speed.js frameGenSlack); blend's 'after' pace, which puts a made frame on the real frame's refresh, goes to
-    // 'first' (each refresh one frame's work). Most of its frames dropped with the chip behind (GpuChain.behind), or
-    // nothing left to try: it stops for this game for a while and is tried again (speed.js frameGenPause: half a
-    // minute, then longer). It used to stay off until the app was closed, on one bad three seconds.
-    if (made && ch.fgWin.real >= 90 && !speed.forceFrameGen) {
-      const { miss, dropped } = ch.missRate(), id = speed.game?.id, after = how === 'blend' && fg.pace === 'after';
-      const why = `${Math.round(miss * 100)}% of the refreshes between didn’t come${dropped ? `, ${Math.round(dropped * 100)}% of the frames between were dropped with the chip behind` : ''}${fg.pace ? `, pace ${fg.pace} at ${Math.round(screenHz())} Hz` : ''}`;
-      if (miss > .08 && !(dropped > .5) && frameGenSlack(id, why)) console.info(`Frame generation: 30 → 60 asks for a faster screen for this game, so its pictures have a spare refresh each (${why})`);
-      else if (miss > .3 || dropped > .5 || (miss > .08 && !(after && frameGenPace(id, why)))) { if (!speed.shield) { const secs = frameGenPause(id, why); console.info(`Frame generation paused for this game for ${secs} s: the phone is too busy for the frames between (${why})`); } }
-      else if (miss > .08) console.info(`Frame generation: each made frame on a refresh of its own for this game, its refreshes were too full (${why})`);
-      else frameGenHeld(id);
-    }
-    if (made || (live && HD.fgDone)) ch.sent();
     if (!baking && !off) {
-      gpuTime(r, !!how || fpsFor(speed.game) >= screenHz() * .9);
+      gpuTime(r);
       { const C = G.fx.SHADOW_COST; HD.info.shTris = (HD.info.shTris || 0) + C[0]; HD.info.shCalls = (HD.info.shCalls || 0) + C[1]; C[0] = C[1] = 0; }
       HD.info.calls = r.info.render.drawCalls; HD.info.tris = r.info.render.triangles; (this.drew ||= [0, 0])[0] = HD.info.tris; this.drew[1] = HD.info.calls; HD.info.cpu = performance.now() - now; HD.info.shadows = T.shadow > 0; HD.info.upscaled = s2 ? 'sgsr2' : up ? 'sgsr1' : false; HD.info.backend = 'webgpu'; HD.info.hdr = !!r.gsHdr; HD.info.detail = detailStats;
-      HD.info.framegen = made ? how : false; HD.info.fgMs = made ? ch.fg.stats.ms : 0; HD.info.fgSteps = made ? steps : 0; HD.info.fgPace = made && how === 'blend' ? ((fg.pace === 'early' || fg.pace === 'lead') && !ch.topSent ? 'first' : fg.pace) : null; HD.info.fgDrops = ch.drops || 0; HD.info.fgHeld = shown === 'held';
-      // (the phone test tour: the share of tiles that took the quick way, read back now and then)
-      if (made && HD.fgParts && (this._fgEasyN = (this._fgEasyN || 0) + 1) % 30 === 0) ch.fg.easyShare().then(v => { if (v != null) HD.info.fgEasy = v; }, () => {});
     }
     } finally { this.scene.matrixWorldAutoUpdate = worldAuto; }
   }
@@ -3846,35 +3745,14 @@ export class HDView {
     return ch.showLast();
   }
   /**
-   * Fresh aim (frame generation): fn(cam) points the camera where the newest input says, right now,
-   * without moving the game on (as your update() would from it: a look angle a finger already changed).
-   * Each made frame is then turned to that, so aiming and steering answer at the screen's rate, not the
-   * game's. Kit camera rigs (gs.camera) and AR views do it themselves. Returns the view.
+   * (No longer does anything: it pointed the frames frame generation made, which the engine no longer has.
+   * Kept so a game that calls it still runs.) Returns the view.
    */
-  aimNow(fn) { this.aimFn = fn; return this; }
-  // the camera's pose now (framegen.js's pose: facing and projection): fn(cam) runs on the game's camera,
-  // which is put back as it was straight after
-  aimPose() {
-    const cam = this.cam, A = AIM, P = cam.projectionMatrix.elements;
-    A.pos.copy(cam.position); A.q0.copy(cam.quaternion); A.fov = cam.fov; A.zoom = cam.zoom; A.proj.copy(cam.projectionMatrix);
-    let ok = true;
-    try {
-      if (this.aimFn) this.aimFn(cam); else this.freshAim(cam);
-      if (cam.fov !== A.fov || cam.zoom !== A.zoom) cam.updateProjectionMatrix();
-      cam.updateMatrixWorld(); cam.getWorldQuaternion(A.pose.q);
-      const j = this._aimJit || NO_JIT;
-      A.pose.persp = !!cam.isPerspectiveCamera && P[15] === 0; A.pose.fx = P[0]; A.pose.fy = P[5]; A.pose.cx = P[8] + j[0]; A.pose.cy = P[9] + j[1];
-    } catch (_) { ok = false; }
-    finally {
-      cam.position.copy(A.pos); cam.quaternion.copy(A.q0); cam.fov = A.fov; cam.zoom = A.zoom;
-      cam.projectionMatrix.copy(A.proj); cam.projectionMatrixInverse.copy(A.proj).invert(); cam.updateMatrixWorld();
-    }
-    return ok ? A.pose : null;
-  }
+  aimNow(fn) { return this; }
   /**
    * The camera cut to somewhere new (a teleport, another camera, a replay): the next frame starts
-   * fresh instead of building on the last (SGSR 2's history, frame generation). Big jumps are found by
-   * themselves; call this for the rest. Returns the view.
+   * fresh instead of building on the last (GSSR's history, the effects spread over frames, motion blur).
+   * Returns the view.
    */
   cut() { this._cut = true; return this; }
   /**
@@ -3951,7 +3829,7 @@ export class HDView {
       c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, c.canvas.width, c.canvas.height); c.restore();
       return;
     }
-    // (crowds keep their members' numbers as the last frame drew them, for frame generation: gs.props.Crowd)
+    // (crowds keep their members' numbers as the last frame drew them, for the motion GSSR and motion blur read: gs.props.Crowd)
     { const posed = this.scene.userData.gsPosed; if (posed) for (const p of posed) p.frame(); }
     // (each is a whole frame of another card plus a copy: never while a round is played or the feed moves)
     if (!baking && !off) { this.drawnAt = now; liveView(this, now); if (bakes.length && !speed.playing() && !getready.warming && !speed.busy()) { const [v, bc] = bakes.shift(); if (bc.canvas.isConnected && host?.canvas !== bc.canvas) try { v.bake(bc, true); } catch (_) { /* best effort */ } } }   // (one a frame: several at once were one long stall)
@@ -3976,9 +3854,6 @@ export class HDView {
     let fw = c.canvas.width, fh = c.canvas.height;
     const sized = !baking && !off && HD.scale == null && Q.force == null;
     if (sized) { Q.cw = fw; Q.ch = fh; }
-    // (Frame generation leaves the 3D's size as it is. It used to give each real frame 1.6 times the pixels, as its
-    // two refreshes' time, but the made frames take some of that time, and the Fold is held back by its pixels:
-    // the real frame got slower, which is the opposite of what frame generation is for.)
     let pw = fw, ph = fh; const px = baking === 'small' ? Math.min(T.px, PIC_PX) : T.px;
     if (sized) ({ pw, ph, fw, fh } = frameSizes(fw, fh, px, Q.lvl, Q.out, Q.lvl + Q.out > 0 || desktop));
     else { const q = HD.scale ?? Math.min(1, Math.sqrt(px / (pw * ph))) * HD.res; pw = Math.max(16, Math.round(pw * q)); ph = Math.max(16, Math.round(ph * q)); }
@@ -4008,7 +3883,7 @@ export class HDView {
     const ow = up || s2on ? fw : pw, oh = up || s2on ? fh : ph;
     const cv = r.domElement; if (cv.width !== ow || cv.height !== oh) r.setSize(ow, oh, false);
     gridRoom(r, this);   // (before this view's first picture of any size: a small one for its card would set the lights' room)
-    if (!baking && !off) speed.gpu = !!G;   // (frame generation needs the game on screen drawn with WebGPU)
+    if (!baking && !off) speed.gpu = !!G;   // (the game on screen is drawn with WebGPU: the tour and the frame lab say so)
     autoDetail(this, now, !!(baking || off), ph);
     autoCopies(this, ph, now, !!(baking || off));
     if (this.occHid?.size) showAll(this);   // (nothing stays hidden between frames: see occludeStep)
@@ -4016,7 +3891,6 @@ export class HDView {
     else {
     if (this._tb) this.bounceGrid(null, null);   // (traced bounce light is WebGPU's: its grid leaves a WebGL frame's scene)
     if (this._far) { this._far.dispose(); this._far = null; HD.info.far = null; }   // (and the far world's picture: WebGL draws it all live)
-    if (!baking && !off) { speed.between = null; HD.info.framegen = false; }   // (frame generation is WebGPU only)
     gpuSwap(this, null);
     const cp = this.clearBg ? seeThrough(r, pw, ph) : chain(r, pw, ph); if (cp.cw !== pw || cp.ch !== ph) { cp.setSize(pw, ph); cp.cw = pw; cp.ch = ph; }
     if (up) { P.sgsr ||= new ShaderPass(SGSR); P.sgsr.uniforms.ViewportInfo.value = (P.sgsrV ||= new Vector4()).set(1 / pw, 1 / ph, pw, ph); }
@@ -4137,7 +4011,7 @@ export class HDView {
     try { cp.render(); } finally { showAll(this); lodBack(this); fadeBack(this); this.scene.matrixWorldAutoUpdate = mwa; s2?.end(this.cam); if (pm >= 0) leave(pm); }
     if (!baking && !off) { HD.info.calls = r.info.render.calls; HD.info.tris = r.info.render.triangles; (this.drew ||= [0, 0])[0] = HD.info.tris; this.drew[1] = HD.info.calls; HD.info.cpu = performance.now() - now; HD.info.shadows = shadows; HD.info.upscaled = s2 ? 'sgsr2' : up && 'sgsr1'; HD.info.backend = 'webgl'; HD.info.webgl = this._gpuWhy || ''; HD.info.detail = detailStats; HD.info.trace = null; HD.info.half = ''; HD.info.refl = ssr ? 'screen' : ''; }
     }
-    if (direct) { if (!deferring()) flushGPU('frame'); c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, c.canvas.width, c.canvas.height); c.restore(); return; }   // (the frame's passes go to the chip now, together: submit.js; unless they are put off past the refresh, 30 → 60's early pace)
+    if (direct) { flushGPU('frame'); c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, c.canvas.width, c.canvas.height); c.restore(); return; }   // (the frame's passes go to the chip now, together: submit.js)
     c.save(); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
     if (baking) { c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'destination-over'; copyFrame(r, c, 0, 0, ow, oh, 0, 0, c.canvas.width, c.canvas.height); }
     else copyFrame(r, c, 0, 0, ow, oh, 0, 0, w, h);

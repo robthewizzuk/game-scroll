@@ -66,9 +66,8 @@ A newer build: download it over the old file (same name), and Steam starts the n
   second with nothing made between (stepping down in whole refreshes, 60 to 40, where it can't hold it), and its
   battery is no reason to step down (it always is on one); it still steps down where its chips run hot (Linux heat
   reading, `src/kit/power.js`). Until 2026-11-17 it played as a phone, and Rob's Ally ran Parcel Dash at about 30
-  with its processor and graphics a quarter busy. A `mid` handheld (a Steam Deck) plays as a phone: 3D at 60 with
-  nothing made between, 30 with GSFG making the other 30 where it can't hold 60, never above high. 2D games run at
-  the screen's rate (120 on an Ally). A low battery turns on GSFG's power saving as on a phone. Crash and stutter
+  with its processor and graphics a quarter busy. A `mid` handheld (a Steam Deck) plays as a phone: 3D locked at 60,
+  or 30 where it can't hold 60, never above high. 2D games run at the screen's rate (120 on an Ally). Crash and stutter
   reports name the handheld ("ROG Ally X") as the model.
 - **Console mode** (a handheld, or Steam's games mode: gamescope, `--gs-console`): the window opens full screen, and
   the app is drawn bigger to read from a hand's length or a sofa: the screen's height over 640, in quarter steps

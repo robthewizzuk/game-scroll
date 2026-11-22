@@ -72,7 +72,7 @@ app with a fake GPS position.
 
 1 game uses it (`node scripts/examples.mjs gs.geo` lists them). The shortest:
 
-`src/games/treasure-drop.js` (Treasure Drop, AR · Explore · Local, 180 lines):
+`src/games/treasure-drop.js` (Treasure Drop, AR · Explore · Local, 187 lines):
 
 ```js
 const { ARView, arNote, FLOOR } = gs.ar;

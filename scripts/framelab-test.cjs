@@ -1,5 +1,5 @@
 // Checks the frame lab (src/framelab.js): turns it on, plays a 2D game and a Next Gen game (on WebGPU where
-// the test browser has it), records, runs A/B, Shimmer, FG check, Half check and Subgroups check, folds and unfolds (Galaxy Z Fold 8
+// the test browser has it), records, runs A/B, Shimmer, Half check and Subgroups check, folds and unfolds (Galaxy Z Fold 8
 // sizes) and makes the report. Fails on any page error or a tool that doesn't produce its result.
 //   npm run build:bundled && node scripts/framelab-test.cjs [--shots dir] [--report file.html] [2d-id] [3d-id]
 // Timings here are software 3D and mean nothing; this checks that the tools work, not how fast games are.
@@ -69,7 +69,7 @@ const SIZES = { cover: { width: 374, height: 591 }, inner: { width: 549, height:
   await p.evaluate(id => __gs.only(id), id3d);
   await p.waitForFunction(() => __gs.active && !__gs.active.loading, null, { timeout: 60000 });
   const gpu = await p.evaluate(async () => { while (!window.__gpu) await new Promise(r => setTimeout(r, 50)); return !!(await window.__gpu.ready()); });
-  await p.evaluate(() => { __hd.fgGap = 5000; __gs.start(); }); await p.waitForTimeout(1500);
+  await p.evaluate(() => { __gs.start(); }); await p.waitForTimeout(1500);
   await p.evaluate(async () => (await __gs.lab(true)).rec(true));
   await play(4000);
   const info = await p.evaluate(() => ({ ...__hd.info }));
@@ -125,19 +125,6 @@ const SIZES = { cover: { width: 374, height: 591 }, inner: { width: 549, height:
   const sh = await p.evaluate(async () => { const L = await __gs.lab(true); const s = L.shots[L.shots.length - 1]; return s && s.kind === 'shimmer' ? s.notes.slice(0, -1).join('; ') : ''; });
   check(!!sh && await p.evaluate(() => __hd.sgsrTune === true), 'shimmer scan: ' + sh); await shot('shimmer');
   await p.evaluate(() => document.querySelector('.fl-view [data-a="x"]')?.click());
-
-  if (gpu && info.backend === 'webgpu') {
-    // the test browser is too slow to have refreshes between frames: run them by hand, as framegen-games.cjs does
-    await p.evaluate(() => { __hd.direct = true; __hd.scale = .45; __hd.aim = false; const prev = __hd.fgTap; __hd.fgTap = (k, cv, w) => { prev?.(k, cv, w); if (w === 'frame') setTimeout(() => __hd.between(), 0); }; });
-    await p.evaluate(() => { window.__fgDone = false; __gs.lab(true).then(L => L.fg()).then(m => { window.__fgMsg = m; }, e => { window.__fgMsg = 'Error ' + e; }).finally(() => { window.__fgDone = true; }); });
-    for (let i = 0; i < 12 && !await p.evaluate(() => window.__fgDone); i++) await play(1500);
-    await p.waitForFunction(() => window.__fgDone, null, { timeout: 60000 });
-    const fg = await p.evaluate(async () => { const L = await __gs.lab(true); const s = L.shots[L.shots.length - 1]; return s && s.kind === 'fg' ? s.notes[0] : String(window.__fgMsg); });
-    console.log('   FG check: ' + fg);
-    check(!/did not|Error/.test(fg), 'FG check runs');
-    if (/made frames checked/.test(fg)) await shot('fg-check');
-    await p.evaluate(() => { document.querySelector('.fl-view [data-a="x"]')?.click(); __hd.direct = false; __hd.scale = null; __hd.aim = true; });
-  } else console.log('SKIP FG check (no WebGPU in this browser)');
 
   if (gpu && info.backend === 'webgpu') {
     // half precision (src/kit/half.js): this browser's WebGPU has none, so it says so; pretending it had (drawn in full)
@@ -198,7 +185,7 @@ const SIZES = { cover: { width: 374, height: 591 }, inner: { width: 549, height:
   if (shots) await rp.screenshot({ path: path.join(shots, 'report.png'), fullPage: true }); await rp.close();
 
   await p.evaluate(async () => (await __gs.lab(true)).close());
-  check(await p.evaluate(() => !document.querySelector('.fl') && !document.querySelector('.fl-tint')), 'lab closes cleanly');
+  check(await p.evaluate(() => !document.querySelector('.fl')), 'lab closes cleanly');
   check(!errs.length, 'no page errors' + (errs.length ? ':\n   ' + errs.join('\n   ') : ''));
   await b.close(); server.httpServer.close();
   console.log(fails.length ? `${fails.length} failed` : 'all passed'); process.exit(fails.length ? 1 : 0);

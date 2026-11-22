@@ -6,7 +6,7 @@
 // pictures each pass draws into and which it reads, to find the pictures used in only a stretch of the frame:
 // two of one size and kind whose stretches never overlap could be one picture (render-target memory shared
 // between passes, as Frostbite's and Unreal's render graphs do). A picture read before it is drawn in a frame
-// holds something from the frame before (the upscaler's history, frame generation's last picture) and can't be.
+// holds something from the frame before (the upscaler's history, the last frame's sun mask) and can't be.
 // Then the scene is made again as the view was before its memory savings (HD.shadowColour: three's colour picture
 // beside every shadow map's depth; HD.shareTargets = false: each effect step its own picture), and the two must draw
 // the same picture with less memory now.

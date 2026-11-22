@@ -11,8 +11,6 @@ import {
   sin, fract, max, min, select, smoothstep, length, cross, clamp, floor,
 } from 'three/tsl';
 
-import { particleMotion } from './framegen.js';
-
 export const BURSTS = 16, ROWS = 7;   // bursts a frame, vec4 rows each (see hd3d.js GPUParticles.packBurst)
 export const PULLS = 8, PULL_ROWS = 3, FLOW_N = 16;   // pulls at once and their rows; flow field cells along each side
 
@@ -106,8 +104,6 @@ export function gpuSparks(p) {
   const shape = p.additive ? smoothstep(1, .3, r) : float(1).sub(r).mul(float(1).sub(r));
   const fade = pow(float(1).sub(f), ev.w).mul(select(sv.z.greaterThan(.5), min(f.mul(6), 1), float(1)));
   m.opacityNode = cv.a.mul(fade).mul(shape).mul(select(r.greaterThan(1), float(0), float(1))).mul(alive);
-  // frame generation moves each glowing spark along its own last step (framegen.js), so they move at the screen's rate
-  particleMotion(m, pv.xyz, vv.xyz.add(wind).mul(dt).mul(alive));
   const sprite = new Sprite(m); sprite.count = N; sprite.frustumCulled = false; sprite.renderOrder = 5; sprite.userData.noAO = true;
 
   let fresh = true;

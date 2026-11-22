@@ -24,7 +24,7 @@ try { execFileSync(naga, ['--version'], { stdio: 'pipe' }); } catch (_) {
   const home = path.join(os.homedir(), '.cargo', 'bin', 'naga');
   naga = fs.existsSync(home) ? home : null;
 }
-await import('../src/kit/hd3d-gpu.js');   // loads every pass that makes a half function (framegen.js, gas-gpu.js...)
+await import('../src/kit/hd3d-gpu.js');   // loads every pass that makes a half function (hd3d-gpu-motion.js, gas-gpu.js...)
 const { halfTexts } = await import('../src/kit/half.js');
 if (!naga) console.log('SKIP naga: not installed (cargo install naga-cli), so the half-precision shaders were not compiled');
 else {

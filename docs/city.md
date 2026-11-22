@@ -350,7 +350,7 @@ inside.on('enter', room => music(room.kind)).on('leave', () => music('street'));
 - Real cars: each style the city drives is made once and taken apart: its paint, everything else that
   doesn't glow in one material (each surface's roughness and metal read from a small table), its lamps
   and its wheel. The nearest few (about 32 m) are drawn whole, each a new object as it comes close (so
-  frame generation never sees one jump); the others are copies of a simpler shape of about 1,250
+  the upscaler never sees one jump); the others are copies of a simpler shape of about 1,250
   triangles, two draws a style.
 - People are one `gs.props.Crowd`: a few draws for all of them, each drawn as finely as its size on
   screen needs; there are more of them, and closer round the player, than the boxes were.

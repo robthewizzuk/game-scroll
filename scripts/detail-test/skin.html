@@ -150,7 +150,7 @@ try {
     check('walking: each frame posed in the pool is the pose the rig has then', worstWalk <= W * H * .0015, note + 'pixels differ by more than 12 of 255');
   }
 
-  /* ---------- 3. motion (WebGPU): what frame generation, SGSR 2 and motion blur go by ---------- */
+  /* ---------- 3. motion (WebGPU): what SGSR 2 and motion blur go by ---------- */
   if (GPU) {
     const TW = await import('three/webgpu'), { texture, uv, vec4 } = await import('three/tsl');
     S.v.motionBlur = { amount: .001 };   // (the view then draws the picture of how each pixel moved; too little blur to see)

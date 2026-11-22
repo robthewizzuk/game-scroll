@@ -209,14 +209,14 @@ update(dt) { clock.update(dt); town.update(dt); folk.update(dt); night.update(dt
 
 2 games use it (`node scripts/examples.mjs gs.city` lists them). The shortest:
 
-`src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 200 lines):
+`src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 223 lines):
 
 ```js
 const { HDView, pbr, rbox, sun, THREE } = gs.hd;
 const { City, Gps } = gs.city;
 // …
   sky = new Sky(v, { time: 17.9, speed: 0, stars: 200, sun: light, physical: true, fog: true });
-  city = new City(v, { seed: 7, blocks: 6, style: 'downtown', sky, traffic: 1, people: 1 });
+  city = new City(v, { seed: 7, blocks: 5, style: 'downtown', sky, traffic: .65, people: .65, detail: 38 });
 // …
   // the GPS: the way to the drop, worked out again when you leave it, on the minimap, as the next turn and as arrows on the road
   gps = new Gps(city, { icon }); gps.show(v, { reach: 160, width: 1.6, opacity: .8 });
@@ -235,7 +235,7 @@ const { City, Gps } = gs.city;
       gps.clear(); gps.add(drop); pickTarget(); gps.update(0, { x: car.x, z: car.y, heading: Math.PI / 2 - car.angle });
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4739 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
 
 ```js
 const { Sky, Weather } = gs.sky;

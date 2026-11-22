@@ -190,7 +190,7 @@ try {
       hit ? `${hit.distance.toFixed(2)} m, ${hit.height.toFixed(2)} of the way up` : 'missed');
     crowd.clear();
   }
-  /* ---------- 3. WebGPU: how far each pixel of a member moved since the last frame (frame generation, SGSR 2 and motion blur go by it) ---------- */
+  /* ---------- 3. WebGPU: how far each pixel of a member moved since the last frame (SGSR 2 and motion blur go by it) ---------- */
   if (GPU) {
     const TW = await import('three/webgpu'), { texture, uv, vec4 } = await import('three/tsl');
     S.v.motionBlur = { amount: .001 };   // (the view then draws the picture of how each pixel moved; too little blur to see)

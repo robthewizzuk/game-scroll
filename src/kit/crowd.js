@@ -22,7 +22,7 @@
 // What it looks after by itself: a stride that follows how far each one really moved (feet don't slide),
 // a short blend when a move changes, who is in view (the rest are not sent at all), how finely each is
 // drawn for its size on screen (the kind's own detail levels, or simpler shapes made here), shadows on
-// both backends, and where each was last frame for frame generation and SGSR 2.
+// both backends, and where each was last frame for SGSR 2 and motion blur.
 // Not in it: faces, fur and hair strands, hands onto things, feet planted on slopes (give each its
 // ground height as y), and anything else that needs a skeleton: for the one the player is looking at,
 // take a member out (hide it) and stand a real human() in its place.
@@ -417,7 +417,7 @@ export class Crowd {
   // [ax, ay, az, bx, by, bz, r, distance squared from the camera], added to list.
   capsules(list) { for (let i = 0; i < (this.capN || 0); i++) list.push(this.caps[i]); return list; }
   // Kit use: the view says it is about to draw a frame. One drawn with no update() since the last shows nobody moving:
-  // the numbers "as the last frame drew them" become the ones it drew (or frame generation would carry everyone on).
+  // the numbers "as the last frame drew them" become the ones it drew (or SGSR 2 and motion blur would carry everyone on).
   frame() {
     this.hooked = true; if (this.age++ !== 1) return;
     for (const k of this.kinds) for (const lv of k.levels) {

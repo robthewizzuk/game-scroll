@@ -104,7 +104,7 @@ const { Mission } = gs.missions;
       if (me.dead || me.hp <= 0) mission.fail('Wren is down.');
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4739 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
 
 ```js
 const { Impacts, Particles3D } = gs.fx3d;

@@ -300,9 +300,9 @@ Phones must stay smooth: the kit lowers the render resolution and then the quali
 when frames get slow, but keep draw calls low (merge level geometry, `InstancedMesh` for repeated
 props, hide what's beyond the fog). Read [`docs/nextgen-3d.md`](docs/nextgen-3d.md) for the full
 kit, the quality tiers and performance rules. Like Console games, they share one renderer (WebGPU where the phone has it, WebGL elsewhere);
-never create your own. On a phone a 3D game aims for a steady 60 frames a second; where it can't hold 60 the app
-draws 30 and frame generation (GSFG) makes the other 30, and low or warm phones always do. You set none of this,
-but keep frames light: the speed report in `npm run check` measures it against phone budgets. Run `npm run sweep` on Next Gen games too. These appear under
+never create your own. On a phone a 3D game is locked at 60 frames a second; a heavy one can say `fps: 30` in its
+definition to be locked at 30 instead, and a game the phone can't hold at 60 is stepped down to 30 and stays there
+(low phones always play 3D at 30). Keep frames light: the speed report in `npm run check` measures it against phone budgets. Run `npm run sweep` on Next Gen games too. These appear under
 **Next Gen · Console**.
 
 ### AR · 3D
