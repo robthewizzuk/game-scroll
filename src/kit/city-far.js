@@ -145,10 +145,15 @@ export class Skyline {
     this.night = night; this.haze = haze; this.mat.emissiveIntensity = night * 1.1;
     const L = this.lights; if (!L) return;
     const a = Math.max(0, night - .15) / .85, air = v._air?.haze || 0, fog = v.scene.fog?.density || 0, S = this.lamps;
-    L.clear();
+    // (each lamp's dot is made once and after that only its brightness is set: the haze drifts a little every frame, and
+    // hundreds of new dots each frame were the city's biggest garbage in steady play)
+    L.clear(); const D = this.dots ||= [];
     if (a > 0) for (let i = 0; i < S.length; i += 3) {
       const d = S[i + 2], k = a * Math.exp(-d * air) * Math.exp(-((d * fog) ** 2));
-      if (k > .02) L.emit({ x: S[i], y: 7, z: S[i + 1], life: 1e9, size: (2.5 + d * .0018) * (.85 + (i % 7) * .05), col: [1, .78, .48], a: k });
+      if (!(k > .02)) continue;
+      const p = D[i / 3];
+      if (p) { p.x = S[i]; p.y = 7; p.z = S[i + 1]; p.t = 0; p.a = k; L.list.push(p); }
+      else { L.emit({ x: S[i], y: 7, z: S[i + 1], life: 1e9, size: (2.5 + d * .0018) * (.85 + (i % 7) * .05), col: [1, .78, .48], a: k }); D[i / 3] = L.list[L.list.length - 1]; }
     }
     L.update(0);
   }
