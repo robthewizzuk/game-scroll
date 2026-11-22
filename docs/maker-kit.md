@@ -1964,8 +1964,9 @@ to about a mid-range phone, and fails it if:
   frame or round.
 
 Pass or fail, it reports how much of the budget is left, the slowest lines of your file, the garbage
-your code makes each second and where (more than 4 MB a second is a warning: on a phone collections
-show as hitches), memory growth, and for 3D games the draw calls and triangles a frame against low, mid
+made each second and who makes it (your own lines, the engine inside your calls such as `v.render()`, and
+the rest; more than 4 MB a second inside your calls is a warning: on a phone collections show as hitches,
+and the warning says whether it is yours to fix or the engine's), memory growth, and for 3D games the draw calls and triangles a frame against low, mid
 and top phones (estimates, a guide) and any shader built after the round started, by material type.
 Each warning says what to do (`docs/testing.md`, "Speed report"). Pull requests that change a game run
 it automatically. A frame lab recording from a phone (its Report file or Copy text) gets the same advice:

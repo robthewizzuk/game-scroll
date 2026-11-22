@@ -256,9 +256,13 @@ times (about a mid-range phone) and reports:
 - **headroom**: the slow frames (95th percentile) against the budget for its style, how much is left, the
   99th percentile and frames over twice the budget (hitches). Over the budget fails, here and in the PR check.
 - **slowest lines** in the game's own file, from the profiler's line ticks, with their functions.
-- **garbage**: MB made a second, the share from the game's own calls (a kit call counts for the game line
-  that made it), and the functions that make most. Over 4 MB a second from the game is a warning: on a
-  phone it means collections, which show as hitches.
+- **garbage**: MB made a second, split by who made it (`scripts/lib/speed-garbage.cjs`): the game's own lines,
+  with the functions that make most; the engine inside the game's calls (the kit and its libraries, under
+  `v.render()` or a kit's `update()`), with the kit call it is made under and the game's function that calls it;
+  and the rest (sound, the app, the browser). Over 4 MB a second inside the game's calls is a warning: on a
+  phone it means collections, which show as hitches. The warning says whose it is: `garbage` when most is the
+  game's own lines (reuse arrays there), `engine garbage` when most is made by the engine (reusing arrays in the
+  game will not lower it: ask the kit for less, and the rest is the engine's to fix, in its own pull request).
 - **memory** growth over the play (a steady climb fails as a leak).
 - **3D** (Console, Next Gen, AR, Board): draw calls and triangles a frame (average and most), shaders,
   pictures and meshes, which phone classes it fits (low 150 draws / 150k triangles, mid 300 / 400k, top

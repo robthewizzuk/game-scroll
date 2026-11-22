@@ -109,7 +109,7 @@ const TOOLS = [
   },
   {
     name: 'speed_report',
-    description: 'How the game runs on a phone-speed CPU: frame time left against the budget, the slowest lines in the game file, garbage made a second and where, memory growth, and for 3D games draw calls, triangles and shaders built mid-play against low, mid and top phones, each with what to do. Over budget fails.',
+    description: 'How the game runs on a phone-speed CPU: frame time left against the budget, the slowest lines in the game file, garbage made a second split into the game's own lines and the engine inside its calls, memory growth, and for 3D games draw calls, triangles and shaders built mid-play against low, mid and top phones, each with what to do. Over budget fails.',
     inputSchema: { type: 'object', properties: { id: ID }, required: ['id'] },
     run: async ({ id }) => [text(said(await run('budget.cjs', [id])))],
   },

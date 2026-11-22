@@ -5,8 +5,9 @@
 // Runs the dev server, so the names and lines it reports are the real ones from your file.
 //
 // The speed report (every game, pass or fail): how much of the budget is left, the slowest frames
-// (p99 and hitches), the lines of the game's own file that take the most time, the garbage it makes a
-// second and the lines that make it (garbage is what makes a phone stop for a collection: hitches),
+// (p99 and hitches), the lines of the game's own file that take the most time, the garbage made a second
+// and who makes it: the game's own lines, the engine inside the game's calls (under v.render(), a kit's
+// update()) and the rest, each with where (garbage is what makes a phone stop for a collection: hitches),
 // memory growth, how long the card took to be ready, and for 3D games the draw calls, triangles and
 // shaders a frame (counts, the same on a phone as here) against what low, mid and top phones take,
 // with shaders built after the round started. Those are warnings with a fix each: only the frame time,
@@ -40,6 +41,7 @@ const NEAR = 1.5, RUNS = 3;
 // (estimates from the engine's own scenes and the usual guidance for phone chips; Console games draw simply,
 // so they get the low phone's), and no shader built once the round is going (each one is a hitch on a phone).
 const { PHONES, GARBAGE_MB_S, ADVICE, fromLab } = require('./lib/speed-advice.cjs');
+const { garbage, describe } = require('./lib/speed-garbage.cjs');
 const JSONOUT = process.argv.includes('--json');
 
 // --lab <file>: advice from a frame lab recording made on a phone (its Report file or Copy summary; - reads stdin)
@@ -169,11 +171,12 @@ function report(id, r, limit, verdict) {
   if (hitches > Math.max(2, r.n * .02)) W(warn, 'hitches', `${hitches} frames took over ${hitchMs.toFixed(0)} ms`, ADVICE.hitches + ' The slowest lines are where to look.', hotLines(r.profile, own)[0]?.line);
   const lines_ = hotLines(r.profile, own);
   if (lines_.length) lines.push(`slowest lines in ${own}: ` + lines_.map(h => `:${h.line} ${h.pct}%${h.fn ? ' (' + h.fn + ')' : ''}`).join(', '));
+  // whose garbage: the game's own lines, the engine inside the game's calls, the rest (lib/speed-garbage.cjs)
   const g = garbage(r.heapProf, own, r.secs);
   if (g) {
-    const name = t => `${t.fn ? t.fn + '()' : 'the function'} at :${t.line}`;
-    lines.push(`garbage: ${g.mbs.toFixed(1)} MB a second, ${Math.round(g.share * 100)}% from the game's own calls${g.top.length ? `; most in ${g.top.map(t => `${name(t)} ${t.pct}%`).join(', ')}` : ''}`);
-    if (g.mbs * g.share > GARBAGE_MB_S) W(warn, 'garbage', `the game's calls make ${(g.mbs * g.share).toFixed(1)} MB of garbage a second (aim under ${GARBAGE_MB_S})${g.top.length ? ', most in ' + g.top.map(t => `${t.fn ? t.fn + '() at ' : ''}${own}:${t.line}`).join(', ') : ''}`, ADVICE.garbage, g.top[0]?.line);
+    const d = describe(g, own, GARBAGE_MB_S, ADVICE);
+    lines.push(d.line);
+    if (d.warn) W(warn, d.warn.what, d.warn.fact, d.warn.fix, d.warn.line);
   }
   lines.push(`memory: ${r.grow >= 0 ? '+' : ''}${r.grow.toFixed(1)} MB over ${r.secs.toFixed(0)} s of play`);
   let d3 = null;
@@ -194,7 +197,7 @@ function report(id, r, limit, verdict) {
   if (verdict.leak) W(fails, 'memory grows', `memory grew ${r.grow.toFixed(0)} MB in ${r.secs.toFixed(0)} s`, ADVICE.leak);
   if (verdict.few) W(fails, 'too few frames', `only ${r.n} frames were played`, 'Did the game start? Run node scripts/smoke.cjs ' + id + ' to see.');
   for (const w of warn) lines.push(`WARN ${w.what}: ${w.text}`);
-  return { lines, data: { id, ok: verdict.ok, slow: verdict.slow, leak: verdict.leak, few: verdict.few, ms: +r.ms.toFixed(2), budget: +limit.toFixed(2), left: +left.toFixed(2), p99: +r.p99.toFixed(2), hitches, frames: r.n, readyS: +r.readyS.toFixed(1), growMB: +r.grow.toFixed(1), garbageMBs: g ? +g.mbs.toFixed(2) : null, garbageOwn: g ? +g.share.toFixed(2) : null, garbageAt: g?.top || [], slowLines: lines_, d3, fails, warnings: warn } };
+  return { lines, data: { id, ok: verdict.ok, slow: verdict.slow, leak: verdict.leak, few: verdict.few, ms: +r.ms.toFixed(2), budget: +limit.toFixed(2), left: +left.toFixed(2), p99: +r.p99.toFixed(2), hitches, frames: r.n, readyS: +r.readyS.toFixed(1), growMB: +r.grow.toFixed(1), garbageMBs: g ? +g.mbs.toFixed(2) : null, garbageOwn: g ? +g.share.toFixed(2) : null, garbageGameMBs: g ? +g.game.toFixed(2) : null, garbageEngineMBs: g ? +g.engine.toFixed(2) : null, garbageRestMBs: g ? +g.rest.toFixed(2) : null, garbageAt: g?.top || [], garbageEngineAt: g?.engineTop || [], slowLines: lines_, d3, fails, warnings: warn } };
 }
 // The lines of the game's own file with the most samples (V8's line ticks), as a share of all the game file's time.
 function hotLines(profile, own) {
@@ -206,26 +209,6 @@ function hotLines(profile, own) {
   }
   return [...by].sort((a, b) => b[1].n - a[1].n).slice(0, 4).filter(([, v]) => v.n / (total || 1) >= .05).map(([line, v]) => ({ line, pct: Math.round(100 * v.n / total), fn: v.fn || undefined }));
 }
-// Garbage from the sampling heap profile (collected objects included): MB a second, and where in the game file.
-function garbage(hp, own, secs) {
-  if (!hp?.head) return null;
-  let all = 0; const mine = new Map();
-  // each allocation counts for the innermost function of the game's own file on its stack (a kit call the game
-  // made counts for the game's line that called it)
-  const walk = (n, inMine) => {
-    const f = n.callFrame, url = (f.url || '').replace(/\?.*$/, '');
-    const here = url.endsWith('/' + own) ? { line: f.lineNumber + 1, fn: f.functionName || '' } : inMine;
-    const size = (n.selfSize || 0); all += size;
-    if (here) { const k = here.line + ' ' + here.fn, m = mine.get(k) || { ...here, size: 0 }; m.size += size; mine.set(k, m); }
-    for (const c of n.children || []) walk(c, here);
-  };
-  walk(hp.head, null);
-  const ownAll = [...mine.values()].reduce((s, x) => s + x.size, 0);
-  // (V8 gives the line a function starts on, so this names functions, not single lines)
-  return { mbs: all / 1048576 / Math.max(1, secs), share: all ? ownAll / all : 0,
-    top: [...mine.values()].sort((a, b) => b.size - a.size).slice(0, 3).filter(m => m.size / (ownAll || 1) >= .1).map(m => ({ line: m.line, fn: m.fn, pct: Math.round(100 * m.size / ownAll) })) };
-}
-
 // The functions with the most time of their own, for the game file and the kit (not the browser).
 function hot(profile) {
   const self = new Map(), dt = profile.timeDeltas, total = dt.reduce((s, x) => s + x, 0) || 1;
