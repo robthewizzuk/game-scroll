@@ -159,7 +159,9 @@ const SETTLE_V = 2;
 // (fgHow 'ahead' was set by the 3D kit before fgPace: it was making room on the real frame's refresh, which is 'first' now)
 const lasting = s => {
   const k = s?.fgPace || s?.fgHow === 'ahead' ? { fgPace: 'first' } : {};
-  if (s?.fgSlack) k.fgSlack = true;   // (30 → 60's spare refresh: speed.js frameGenSlack)
+  // (30 → 60's spare refresh, frameGenSlack. 2: asked for since made frames stopped being dropped by the chip's times
+  // (2026-11-22); one kept from before, true, came mostly from that rule and is forgotten)
+  if (s?.fgSlack === 2) k.fgSlack = 2;
   return k.fgPace || k.fgSlack ? k : null;
 };
 // A step down in frame rate is forgotten a day after it was taken (fpsAt), however often the picture has
@@ -228,7 +230,10 @@ export const frameGenSteps = def => hz / fpsFor(def);
 /* ---------- frame generation ---------- */
 function okFg(v) { return ['auto', 'always', 'thirty', 'off'].includes(v) ? v : 'auto'; }
 let fgPick = okFg(store.get(FG_KEY, 'auto')), fgHow = store.get(FG_HOW_KEY, 'game');
-const fgFailed = new Set();
+// Frame generation paused for a game (frameGenPause): until when, how many pauses in a row, and how long it has held since
+const fgPaused = new Map(), FG_PAUSE = [30e3, 120e3, 480e3], FG_HELD = 20;
+const clock = () => speed.clock ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+const fgOff = id => { const p = fgPaused.get(id); return !!p && clock() < p.until; };
 /** Settings › Frame generation: 'auto' | 'always' | 'thirty' | 'off'. */
 export const frameGenPick = () => fgPick;
 export function setFrameGenPick(v) { fgPick = FG_PICKS.includes(v) ? v : 'auto'; store.set(FG_KEY, fgPick); }
@@ -244,8 +249,8 @@ const fgMinHz = def => fgPick === 'thirty' || autoPhone(def) ? 60 : FG_HZ;
 /*
  * Auto on a phone (Rob, 2026-11-15): a 3D game draws 60 frames a second with no frames made between, and where it can't
  * hold 60 (the 3D kit stepped it down to 30, a low phone starts there, or the phone is saving power) it draws 30 and
- * frame generation makes one frame between each pair: 30 → 60's way (each real frame given two refreshes of the chip,
- * pace 'early'; the spare refresh at 120 Hz where its code runs late). Auto used to fill only a screen of 90 Hz and up,
+ * frame generation makes one frame between each pair: 30 → 60's way (the frame between made first and each real frame
+ * given two refreshes of the chip, pace 'lead'; a spare refresh at 120 Hz where its code runs late). Auto used to fill only a screen of 90 Hz and up,
  * and only where a real frame and a made one each fit one refresh at the screen's top rate (7.5 ms at 120 Hz), which no
  * Next Gen game's real frame does on the Fold 8: so it never came on there, and a game that couldn't hold 60 went to
  * 30 frames a second with nothing made between, or gave up its picture. Auto fills no higher than 60 on a phone.
@@ -272,17 +277,17 @@ export function slackRate(rates = screen.rates) {
   const ok = (rates || []).filter(r => r >= 110 && Math.abs(r / 60 - Math.round(r / 60)) < .04).sort((a, b) => a - b);
   return ok[0] || 0;
 }
-const slackOn = def => thirtyFor(def) && !!settled[def?.id]?.fgSlack && !!slackRate();
+const slackOn = def => thirtyFor(def) && settled[def?.id]?.fgSlack === 2 && !!slackRate();
 /** 30 → 60 makes one frame between each pair of real ones, whatever the screen's rate (hd3d-gpu.js GpuChain: fgo.one). */
 export const frameGenOne = (def = speed.game) => thirtyFor(def);
 /**
- * The 3D kit found 30 → 60's refresh for the frame made between didn't come in time for this game (its real frame's
- * code ran past a refresh): from now on it asks the screen for slackRate() and shows that frame on the middle
- * refresh or the one after. False if it already does, or the screen has no such rate.
+ * The 3D kit found 30 → 60's refresh between real frames didn't come in time for this game (its real frame's code
+ * ran past a refresh): from now on it asks the screen for slackRate(), and the picture due there is shown on the
+ * middle refresh or the one after. False if it already does, or the screen has no such rate.
  */
 export function frameGenSlack(id, why = '') {
-  if (!id || !thirtyFor(gameOf(id)) || settled[id]?.fgSlack || !slackRate()) return false;
-  settle(id, { fgSlack: true }); note(id, `${slackRate()} Hz${why ? ` after ${why}` : ''}`); return true;
+  if (!id || !thirtyFor(gameOf(id)) || settled[id]?.fgSlack === 2 || !slackRate()) return false;
+  settle(id, { fgSlack: 2 }); note(id, `${slackRate()} Hz${why ? ` after ${why}` : ''}`); return true;
 }
 // the most refreshes per real frame a game that switched itself to ahead still guesses (60 fps on a 144 Hz
 // screen is 2.4); past it the frames between are blended (frameGenFor)
@@ -318,7 +323,7 @@ function fgRate(def) {
 /** Frame generation could come on for this game here (the 3D kit then has the scene write motion, so it can start without a rebuild). */
 export function frameGenReady(def) {
   if (!is3D(def) || def.frameGen === false) return false;
-  return !!speed.forceFrameGen || (steerFor(def.id).frameGen !== false && fgPick !== 'off' && hz >= fgMinHz(def) && pick === 'auto' && !fgFailed.has(def.id));
+  return !!speed.forceFrameGen || (steerFor(def.id).frameGen !== false && fgPick !== 'off' && hz >= fgMinHz(def) && pick === 'auto' && !fgOff(def.id));
 }
 /**
  * Whether the 3D kit makes frames between this game's real ones now: 'blend' | 'ahead' | false.
@@ -329,10 +334,10 @@ export function frameGenFor(def) {
   if (!is3D(def) || def.frameGen === false) return false;
   const how = fgHow !== 'game' ? fgHow : def.frameGen === 'ahead' ? 'ahead' : 'blend';
   if (speed.forceFrameGen) return speed.forceFrameGen === true ? how : speed.forceFrameGen;
-  if (fgPick === 'off' || steerFor(def.id).frameGen === false || !speed.gpu || hz < fgMinHz(def) || fgFailed.has(def.id) || pick !== 'auto') return false;   // a pinned rate is what the screen shows
+  if (fgPick === 'off' || steerFor(def.id).frameGen === false || !speed.gpu || hz < fgMinHz(def) || fgOff(def.id) || pick !== 'auto') return false;   // a pinned rate is what the screen shows
   const real = fgRate(def);
   if (!real) return false;
-  // Auto (not Always or 30 → 60): only where a real frame and a made frame each fit a refresh by the chip's times
+  // Auto (not Always or 30 → 60, the pick or a phone's): only where a real frame and a made frame each fit a refresh by the chip's times
   if (fgPick === 'auto' && !frameGenFits(def, real)) return false;
   // A guess ahead holds for one frame. With two or three to make between real frames (a game at 30 on
   // a 120 Hz screen: the last of them three quarters of a real frame past the newest) a running figure
@@ -346,21 +351,24 @@ export function frameGenFor(def) {
  * already is.
  */
 export function frameGenPace(id, why = '') {
-  if (!id || settled[id]?.fgPace === 'first') return false;   // ('early' falls back to 'first' the same way)
-  // (not 30 → 60 where the screen has a spare refresh: 'first' there would give a real frame one 120 Hz refresh)
-  if (thirtyFor(gameOf(id)) && slackRate()) return false;
+  if (!id || settled[id]?.fgPace === 'first') return false;
+  // (not 30 → 60: its pace, 'lead', already gives every frame a refresh of its own, and the real frame two)
+  if (thirtyFor(gameOf(id))) return false;
   settle(id, { fgPace: 'first' }); note(id, `pace first${why ? ` after ${why}` : ''}`); return true;
 }
 // what frame generation tried for each game this session, for frameGenStatus (the frame lab's GSFG line)
 const fgTrail = new Map();
 const note = (id, t) => { const a = fgTrail.get(id) || []; a.push(t); fgTrail.set(id, a.slice(-4)); };
 /**
- * Blend's pace for this game now (hd3d-gpu.js GpuChain): 'early' (30 → 60) shows the last real frame on the real
- * frame's own refresh before the new one is drawn, and sends the new one's work to the chip once that refresh's
- * picture is handed over (submit.js deferSends), so a real frame has two refreshes of the chip's time; 'after' makes a frame on the real frame's own refresh
- * (the least delay, where the chip has room for both), 'first' shows the last real frame there and makes every
- * frame on a refresh of its own (a refresh later, but no refresh holds two frames' work). steps: refreshes per
- * real frame; one that isn't whole (60 fps on 90 Hz) is always 'after'. speed.pace (tests, the tour) decides for it.
+ * Blend's pace for this game now (hd3d-gpu.js GpuChain): 'lead' (30 → 60) makes and shows the frame between the last
+ * two real frames on the newest real frame's own refresh, before that frame is drawn, sends the new one's work to the
+ * chip once that picture is handed over (submit.js deferSends), and shows the last real frame on the refresh between:
+ * the made frame has a refresh of the chip to itself and the real frame two, whatever the chip's clock, a refresh
+ * later than 'early' (the tour's run of the old order: the last real frame shown first, and the made frame behind
+ * its own real frame on the chip). 'after' makes a frame on the real frame's own refresh (the least delay, where the
+ * chip has room for both), 'first' shows the last real frame there and makes every frame on a refresh of its own (a
+ * refresh later, but no refresh holds two frames' work). steps: refreshes per real frame; one that isn't whole
+ * (60 fps on 90 Hz) is always 'after'. speed.pace (tests, the tour) decides for it.
  */
 let paceWas = '';
 export function frameGenPaceOf(def, steps) {
@@ -368,11 +376,10 @@ export function frameGenPaceOf(def, steps) {
   if (Math.abs(steps - Math.round(steps)) > .05) return (paceWas = 'after');
   const c = speed.cost, made = madeGuess(), rf = 1000 / hz;
   const was = settled[def?.id];
-  // 30 → 60: the real frame's work is sent after its refresh's picture (the last real frame) is handed over, so it has
-  // that refresh and the next on the chip (pace 'early'); unless it came late here before (then 'first')
-  // (a 'first' kept from before the spare refresh was tried, or from Auto, waits until that has been tried too)
-  // (30 → 60 goes from 60 Hz to the spare refresh at 120 Hz, then off; 'first' only on a screen with no spare refresh)
-  if (thirtyFor(def)) return (paceWas = was?.fgPace === 'first' && !slackRate() ? 'first' : 'early');
+  // 30 → 60: always 'lead' (a 'first' kept from an older build, or from Auto, is not for it: 'first' gives the real
+  // frame one refresh of the chip where 'lead' gives it two). It goes from 60 Hz to the spare refresh at 120 Hz where
+  // its refreshes between don't come, then pauses.
+  if (thirtyFor(def)) return (paceWas = 'lead');
   if (was?.fgPace === 'first' || was?.fgHow === 'ahead' || c.id !== (def?.id ?? null) || !(c.nr >= READS) || !(made > 0)) return (paceWas = 'first');
   return (paceWas = c.real + made < rf * (paceWas === 'after' ? .8 : .65) ? 'after' : 'first');
 }
@@ -385,7 +392,8 @@ export function frameGenPaceOf(def, steps) {
 // screen is kept on the phone, so whether to step a game down to frames made between has a figure to go by before
 // it has made any (only that: a guess never keeps frame generation off, or a slow figure kept from an older
 // build would stop it from ever being tried again).
-const FG_COST_KEY = 'gs_fg_cost';
+// (2: the figure kept before 2026-11-22 had the made frames' shared work divided among the few that weren't dropped)
+const FG_COST_KEY = 'gs_fg_cost2';
 let madePerMpx = +store.get(FG_COST_KEY, 0) || 0, costSaved = 0;
 const ease = (a, b) => a > 0 ? a * .8 + b * .2 : b;
 /** The 3D kit read the chip's times (ms; null: not this time) for the game being played. */
@@ -407,6 +415,14 @@ const READS = 3;
  * refresh where the made frame shares the real one's (a rate that isn't a whole number of refreshes). So it
  * can't rescue a game whose real frames take the chip longer than a refresh. True while the times aren't
  * known: it is tried, and the 3D kit turns it off if the refreshes between don't come.
+ *
+ * 30 → 60 while it runs is not judged by the chip's times at all (guess false: true). A phone clocks its chip down
+ * until the work fills the time it is given, so at 30 real frames a second the times say how low the clock is, not
+ * whether the frames fit: the Fold 8's forest, 2026-11-22, read 20.8 ms for a real frame at 30 drawn that takes
+ * 6.6 ms with the chip busy, and by those times 30 → 60 turned itself off, or never came on. What the chip actually
+ * finished decides instead (the 3D kit's check: GpuChain.behind, frameGenPause). Only the question before the step
+ * down to 30 (frameGenCould, guess true: asked at 60 drawn, where a chip that can't keep up is at its full clock and
+ * its times mean what they say) is still answered by them: the real frame and the made one within two 60 Hz refreshes.
  */
 // guess: a made frame's time may come from the figure kept on the phone (see above)
 export function frameGenFits(def, rate = 0, guess = false) {
@@ -414,24 +430,22 @@ export function frameGenFits(def, rate = 0, guess = false) {
   if (c.id !== (def?.id ?? null)) return true;
   const real = c.nr >= READS ? c.real : null, made = c.nm >= READS ? c.made : guess && c.made == null ? madeGuess() : null;
   const n = rate > 0 ? hz / rate : 2, whole = Math.abs(n - Math.round(n)) < .05;
-  // (30 → 60's 'early' pace: the real frame and the frame made after it share the real frame's time, two 60 Hz refreshes)
-  if (whole && rate > 0 && thirtyFor(def, rate) && thirtyPace(def)) { const win = 900 / rate; return !((real || 0) + (made || 0) > win) && !(made > win / 2); }
+  if (whole && rate > 0 && thirtyFor(def, rate)) { if (!guess) return true; const win = 900 / rate; return !((real || 0) + (made || 0) > win) && !(made > win / 2); }
   return whole ? !(real > lim) && !(made > lim) : !((real || 0) + (made || 0) > lim);
 }
 /**
  * The graphics chip's time (ms) a real frame of this game may take before the 3D kit stops raising its quality, with
- * frame generation on (hd3d.js roomUp): eight tenths of a refresh; with 30 → 60's 'early' pace, the real frame and the
- * frame made after it share two refreshes, so about one and six tenths of a refresh less the made frame's time.
+ * frame generation on (hd3d.js roomUp): eight tenths of a refresh; with 30 → 60's pace ('lead'; 'early' the same), the
+ * real frame and the frame made between have two 60 Hz refreshes of the chip, so about one and six tenths of a
+ * refresh less the made frame's time.
  */
 export function frameGenRoom(def) {
-  const rf = 1000 / hz, early = speed.pace ? speed.pace === 'early' : thirtyFor(def) && thirtyPace(def) && frameGenFor(def) === 'blend';
-  return early ? 800 / thirtyRate(hz) - (madeGuess() || rf * .2) : .8 * rf;
+  const rf = 1000 / hz, two = speed.pace ? speed.pace === 'early' || speed.pace === 'lead' : thirtyFor(def) && frameGenFor(def) === 'blend';
+  return two ? 800 / thirtyRate(hz) - (madeGuess() || rf * .2) : .8 * rf;
 }
-// 30 → 60 on 'early' for this game (not fallen back to 'first')
-const thirtyPace = def => !(settled[def?.id]?.fgPace === 'first' && !slackRate());
 /** Auto would make frames between for this game at rate real frames a second, and they'd fit (frameGenFits). */
 export function frameGenCould(def, rate) {
-  if (!is3D(def) || def.frameGen === false || fgPick === 'off' || steerFor(def.id).frameGen === false || !speed.gpu || hz < fgMinHz(def) || fgFailed.has(def.id) || pick !== 'auto') return false;
+  if (!is3D(def) || def.frameGen === false || fgPick === 'off' || steerFor(def.id).frameGen === false || !speed.gpu || hz < fgMinHz(def) || fgOff(def.id) || pick !== 'auto') return false;
   return rate >= 25 && hz / rate >= 1.4 && frameGenFits(def, rate, true);
 }
 /** One line for Settings: whether the game on screen makes frames in between now, and if not, why. */
@@ -443,12 +457,12 @@ export function frameGenStatus(def) {
   if (pick !== 'auto') return `Off while Frame rate is set to ${pick}: set it to Auto.`;
   if (hz < fgMinHz(def)) return `Off: this screen runs at ${hz} Hz, so there are no refreshes in between to fill.${fgPick !== 'thirty' ? ' 30 → 60 fills a 60 Hz screen.' : ''}`;
   if (!speed.gpu) return `Off: ${name} draws with WebGL here (an effect it uses isn’t ready for WebGPU).`;
-  if (fgFailed.has(def.id)) return `Off for ${name} until the app restarts: the phone was too busy for the frames in between${fgWhy.get(def.id) ? ` (${fgWhy.get(def.id)})` : ''}.${fgTrail.get(def.id)?.length ? ` Before that: ${fgTrail.get(def.id).join('; ')}.` : ''}`;
+  if (fgOff(def.id)) { const secs = Math.max(1, Math.ceil((fgPaused.get(def.id).until - clock()) / 1000)); return `Paused for ${name}, and tried again in ${secs > 90 ? `${Math.round(secs / 60)} min` : `${secs} s`}: the phone was too busy for the frames in between${fgWhy.get(def.id) ? ` (${fgWhy.get(def.id)})` : ''}.${fgTrail.get(def.id)?.length ? ` Before that: ${fgTrail.get(def.id).join('; ')}.` : ''}`; }
   const fr = fgRate(def);
-  if (fr && fgPick === 'auto' && !frameGenFits(def, fr)) return thirtyFor(def) ? `Off for ${name}: a real frame and the frame made after it take the graphics chip longer than two refreshes (${(2000 / hz).toFixed(1)} ms), so frames made between would come late.` : `Off for ${name}: a frame takes the graphics chip longer than a refresh holds (${(1000 / hz).toFixed(1)} ms), so frames made between would come late.`;
+  if (fr && fgPick === 'auto' && !frameGenFits(def, fr)) return `Off for ${name}: a frame takes the graphics chip longer than a refresh holds (${(1000 / hz).toFixed(1)} ms), so frames made between would come late.`;
   const how = frameGenFor(def);
   if (how) {
-    const t30 = thirtyFor(def), real = Math.round(fpsFor(def)), why = t30 ? (how === 'blend' && thirtyPace(def) ? ', each real frame given two refreshes of the graphics chip' : '') + (slackOn(def) ? `, the screen at ${hz} Hz so the frame between has a spare refresh` : '') + (fgPick === 'auto' ? (fgSaving() ? `, ${power.why || 'saving power'}` : ', it couldn’t hold 60 here') : '') : fgPick === 'always' ? '' : shieldOn() ? ', riding out a busy moment' : fgSaving() ? `, ${power.why || 'saving power'}` : '';
+    const t30 = thirtyFor(def), real = Math.round(fpsFor(def)), why = t30 ? (how === 'blend' ? ', each real frame given two refreshes of the graphics chip' : '') + (slackOn(def) ? `, the screen at ${hz} Hz so the frame between has a spare refresh` : '') + (fgPick === 'auto' ? (fgSaving() ? `, ${power.why || 'saving power'}` : ', it couldn’t hold 60 here') : '') : fgPick === 'always' ? '' : shieldOn() ? ', riding out a busy moment' : fgSaving() ? `, ${power.why || 'saving power'}` : '';
     return `${name}: draws ${real} frames a second and makes ${t30 ? real : Math.round(hz - real)} more (${how}${why}).`;
   }
   const f = realFps(def);
@@ -457,17 +471,51 @@ export function frameGenStatus(def) {
     : `${name} runs at ${Math.round(f)} frames a second here, too few to fill in between.`;
 }
 /**
- * The 3D kit found the refreshes between real frames didn't come (the phone is too busy): no frame generation for this game until the app restarts.
+ * The 3D kit found the phone too busy for this game's frames between (most of them dropped with the chip behind, or
+ * their refreshes not coming): no frame generation for it for a while, then it is tried again. Half a minute the
+ * first time, two minutes the next, then eight, until it has held for a minute (frameGenHeld). It used to stay off
+ * until the app was closed, whatever had made those three seconds bad. Returns the pause in seconds.
  * (Auto on a phone stepped the game to 30 for the frames made between: without them it goes back to 60, and the 3D kit's other steps
  * take over: 30 frames a second with nothing made between is what a game gets only once nothing else is left.)
  */
-export function frameGenFailed(id, why = '') {
-  if (!id) return;
-  fgFailed.add(id); fgWhy.set(id, why);
+export function frameGenPause(id, why = '') {
+  if (!id) return 0;
+  const p = fgPaused.get(id) || { n: 0, until: 0, held: 0 }, ms = FG_PAUSE[Math.min(p.n, FG_PAUSE.length - 1)];
+  p.until = clock() + ms; p.n++; p.held = 0; fgPaused.set(id, p); fgWhy.set(id, why);
   const def = gameOf(id), s = settled[id];
   if (def && fgPick === 'auto' && autoPhone(def) && s?.fps && s.fps < autoFps(def)) { settled[id] = { ...noFps(s), at: Date.now() }; store.set(SETTLE_KEY, settled); }
+  return ms / 1000;
 }
+/** The 3D kit found this game's frames between made and shown for another three seconds: after a minute of that, its next pause (if any) is a short one again. */
+export function frameGenHeld(id) { const p = fgPaused.get(id); if (p && !fgOff(id) && ++p.held >= FG_HELD) fgPaused.delete(id); }
 const fgWhy = new Map();
+
+/* ---------- when pictures could have reached the screen ---------- */
+/**
+ * When each picture could first be on screen, going by when the chip finished its work (marks: the 3D kit's HD.fgDone,
+ * each { kind, at, done, busy }; stamps: every refresh's time in the run; rf: a refresh in ms; the phone test tour). A picture is taken to
+ * reach the screen on the first refresh after its work was done, counted from the refresh it was sent on; one sent
+ * before the rest of its frame's code (busy) is heard of only when that code ends, so where the code itself ran past
+ * the refresh it says nothing (unsure). → { n, ok: { made, real } (pictures, and those ready for the very next
+ * refresh), unsure, gaps (ms between the refreshes that would have shown something new) }
+ */
+export function onScreen(marks, stamps, rf) {
+  const n = { made: 0, real: 0 }, ok = { made: 0, real: 0 }, at = [];
+  let unsure = 0, i = 0;
+  for (const m of [...marks].sort((a, b) => a.at - b.at)) {
+    while (i + 1 < stamps.length && stamps[i + 1] <= m.at) i++;
+    const s = stamps[i];
+    if (!(s <= m.at) || m.at - s > 250 || !(m.done > 0) || !(m.kind in n)) continue;
+    const slots = Math.max(1, Math.ceil((m.done - s) / rf - .05));
+    if (m.busy && slots > 1 && m.done - m.busy < 2) { unsure++; continue; }
+    n[m.kind]++; if (slots === 1) ok[m.kind]++;
+    at.push(s + slots * rf);
+  }
+  at.sort((a, b) => a - b);
+  const gaps = []; let last = null;
+  for (const t of at) { if (last != null && t - last > rf * .5) gaps.push(t - last); if (last == null || t - last > rf * .5) last = t; }
+  return { n, ok, unsure, gaps };
+}
 
 /* ---------- asking the screen for a rate ---------- */
 /**
@@ -484,9 +532,10 @@ export function screenWant(def) {
   // frame generation could fill in (as frameGenFor, at the screen's fastest rate) and the game runs below it
   const t30 = thirtyFor(def, f);
   const fg = is3D(def) && def.frameGen !== false && (!!speed.forceFrameGen
-    || (fgPick !== 'off' && pick === 'auto' && top >= fgMinHz(def) && speed.gpu && !fgFailed.has(def.id) && (!autoPhone(def) || t30) && (fgPick !== 'auto' || frameGenFits(def, t30 ? thirtyRate(60) : f))));
-  // 30 → 60: 60 Hz (each real frame two refreshes, one of them made), where the screen offers it
-  if (fg && t30 && !speed.forceFrameGen) return (slackOn(def) && slackRate()) || pickRate(screen.rates, 60, false);
+    || (fgPick !== 'off' && pick === 'auto' && top >= fgMinHz(def) && speed.gpu && !fgOff(def.id) && (!autoPhone(def) || t30) && (fgPick !== 'auto' || frameGenFits(def, t30 ? thirtyRate(60) : f))));
+  // 30 → 60: 60 Hz (each real frame two refreshes, one of them made), where the screen offers it (forced on too:
+  // the phone test tour's runs are shown at the rate a game drawn that way gets)
+  if (fg && t30) return (slackOn(def) && slackRate()) || pickRate(screen.rates, 60, false);
   return pickRate(screen.rates, f, fg && f < top * .9);
 }
 /** The feed, every refresh: the game being played (null between rounds, paused, or in the feed). */
@@ -503,10 +552,11 @@ export function screenWish(def) { def ||= speed.standIn; askRate(def ? screenWan
 // inputAt: when a finger, key or pad last moved the game on screen (performance.now(), set by the feed).
 // shield: the stutter shield is on (frameLate()).
 // standIn: a game definition the engine test scenes stand in for while no round is played (the screen's rate is asked for as for it).
+// clock: (tests) the time in ms that frame generation's pauses go by, in place of the page's clock.
 // desktop: running in the Mac and Windows app (src/desktop.js; tests may set it). klass: a class pinned in place of this phone's (tests)
 // handheld: a games handheld's class ('top' | 'mid'; null: not one; src/desktop.js): a 'top' one is played as a computer held
 // to 60 in 3D, a 'mid' one as a phone, though desktop is true
-export const speed = { game: null, offscreen: false, gpu: false, between: null, forceFrameGen: null, pace: null, standIn: null, inputAt: 0, cost: { id: null, real: null, made: null, nr: 0, nm: 0 }, outMpx: 0, busy: () => false, playing: () => false, desktop: !!desktop, handheld: handheld?.klass || null, klass: null };
+export const speed = { game: null, offscreen: false, gpu: false, between: null, forceFrameGen: null, pace: null, standIn: null, clock: null, inputAt: 0, cost: { id: null, real: null, made: null, nr: 0, nm: 0 }, outMpx: 0, busy: () => false, playing: () => false, desktop: !!desktop, handheld: handheld?.klass || null, klass: null };
 /** Played as a computer: the desktop app, but not a 'mid' handheld (a Steam Deck plays as a phone; a top handheld as a computer held to 60 in 3D). */
 export const computer = () => speed.desktop && (!speed.handheld || speed.handheld === 'top');
 /** A top games handheld (a ROG Ally): a computer, but 3D at 60 with nothing made between, and its battery no reason to step down. */
@@ -517,7 +567,7 @@ Object.defineProperty(speed, 'shield', { get: shieldOn });
 export function settle(id, o) {
   if (!id) return;
   const was = settled[id] || {}, now = { ...was, ...o };
-  if (was.tier === now.tier && was.fps === now.fps && was.lvl === now.lvl && (was.out | 0) === (now.out | 0) && was.fgPace === now.fgPace && !!was.fgSlack === !!now.fgSlack && JSON.stringify(was.fx || null) === JSON.stringify(now.fx || null)) return;
+  if (was.tier === now.tier && was.fps === now.fps && was.lvl === now.lvl && (was.out | 0) === (now.out | 0) && was.fgPace === now.fgPace && (was.fgSlack || 0) === (now.fgSlack || 0) && JSON.stringify(was.fx || null) === JSON.stringify(now.fx || null)) return;
   now.at = Date.now(); now.v = SETTLE_V; if (now.fps !== was.fps) now.fpsAt = now.at;   // (when the frame rate was stepped, apart from the rest)
   settled[id] = now; store.set(SETTLE_KEY, settled);
 }

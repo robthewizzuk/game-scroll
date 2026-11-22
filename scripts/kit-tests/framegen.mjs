@@ -171,12 +171,13 @@ globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; glob
   sp.chipCost('kt-new', 5, null); sp.chipCost('kt-new', 5, null);
   assert.equal(sp.frameGenFits({ id: 'kt-new' }, 60), true, 'two reads are not enough to judge');
   // 30 → 60 (a console's way, for the mini console, Rob 2026-11-15): real frames at about 30 a second, GSFG makes the
-  // rest; each real frame is sent after its refresh is handed over (pace early), so it has two refreshes of the chip
+  // rest; the frame between is made first, on the real frame's refresh, and the real frame is sent after that picture
+  // is handed over (pace lead, 2026-11-22), so the made frame has a refresh of the chip and the real frame two
   sp.setFrameGenPick('thirty'); assert.equal(sp.frameGenPick(), 'thirty', 'a pick of its own');
   const g3 = { id: 'kt-thirty', era: 'nextgen' };
   assert.equal(sp.fpsFor(g3), 30, '30 → 60 on a 120 Hz screen: 30 real frames a second');
   assert.equal(sp.frameGenFor(g3), 'blend', 'blended between real frames');
-  assert.equal(sp.frameGenPaceOf(g3, 4), 'early', 'pace early');
+  assert.equal(sp.frameGenPaceOf(g3, 4), 'lead', 'pace lead');
   assert.equal(sp.frameGenFor({ ...g3, frameGen: false }), false, 'a game that turns frame generation off keeps it off');
   screen.rates = [60, 120]; screen.top = 120;
   assert.equal(sp.screenWant(g3), 60, 'a 120 Hz screen is asked for 60');
@@ -187,6 +188,13 @@ globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; glob
   assert.equal(sp.thirtyRate(144), 28.8, '144 Hz: five refreshes a real frame (a whole number, never 4.8)');
   sp.speed.game = heavy; for (let i = 0; i < 3; i++) sp.chipCost(heavy.id, 11, 3);
   assert.equal(sp.frameGenFits(heavy, 30), true, 'an 11 ms real frame and a 3 ms made one share two 8.3 ms refreshes');
+  // (the Fold 8's forest, 2026-11-22: at 30 drawn the chip clocked down until a real frame read 20.8 ms and a made
+  // one 11.4, and by those times 30 → 60 was off; the same frames take 6.6 and 5.2 ms with the chip busy)
+  { const slow = { id: 'kt-clocked-down', era: 'nextgen' }; sp.speed.game = slow; for (let i = 0; i < 4; i++) sp.chipCost(slow.id, 20.8, 11.4);
+    assert.equal(sp.frameGenFits(slow, 30), true, 'while 30 → 60 runs, the chip\'s times (stretched by its clock) never turn it off');
+    assert.equal(sp.frameGenFor(slow), 'blend', 'so it stays on');
+    assert.equal(sp.frameGenFits(slow, 30, true), false, 'only the question before the step down to 30 goes by them');
+    sp.speed.game = heavy; for (let i = 0; i < 3; i++) sp.chipCost(heavy.id, 11, 3); }
   assert.equal(sp.frameGenFor(heavy), 'blend', 'so the town makes frames between at 30');
   assert.ok(sp.frameGenRoom(heavy) > 1000 / 120, 'and the quality steps may give a real frame more than one refresh');
   for (let i = 0, t = 20000; i < 80; i++) sp.tick(t += 1000 / 60);
@@ -194,9 +202,13 @@ globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; glob
   assert.equal(sp.frameGenFor(g3), 'blend', '30 → 60 fills a 60 Hz screen');
   assert.equal(sp.frameGenSteps(g3), 2, 'one made frame for each real one');
   assert.match(sp.frameGenStatus(g3), /draws 30 frames a second and makes 30 more \(blend, each real frame given two refreshes/, 'Settings says so');
-  assert.equal(sp.frameGenPace(g3.id), true, 'its frames came late with two refreshes: back to one');
-  assert.equal(sp.frameGenPaceOf(g3, 2), 'first', 'pace first for it from then on');
-  assert.ok(Math.abs(sp.frameGenRoom(g3) - 800 / 60) < 1e-9, 'and one refresh of room again');
+  assert.equal(sp.frameGenPace(g3.id), false, "30 → 60 has no 'first' to fall back to: lead already gives each frame a refresh of its own");
+  assert.equal(sp.frameGenPaceOf(g3, 2), 'lead', 'pace lead still');
+  assert.ok(sp.frameGenRoom(g3) > 1000 / 60, 'and the real frame keeps its two refreshes of room (less the made frame)');
+  // a forced run (the phone test tour's) asks the screen for what a game drawn that way gets: 60 Hz, not the fastest
+  screen.rates = [60, 120]; screen.top = 120; sp.speed.forceFrameGen = 'blend';
+  assert.equal(sp.screenWant(g3), 60, 'a forced 30 → 60 run on a 120 Hz screen is shown at 60');
+  sp.speed.forceFrameGen = null; screen.rates = []; screen.top = 0;
   // a game whose code runs past a 60 Hz refresh (Long Shadow on the Fold, Rob 2026-11-15): before 'first', a spare
   // refresh: the screen at 120 Hz and the one frame made between shown on the middle refresh or the one after
   const g4 = { id: 'kt-thirty-slow', era: 'nextgen' };
@@ -205,14 +217,16 @@ globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; glob
   screen.rates = [60, 90, 120]; screen.top = 120;
   assert.equal(sp.slackRate(), 120); assert.equal(sp.slackRate([60, 90, 144]), 0, 'only a whole number of 60s');
   sp.settle(g4.id, { fgPace: 'first' });
-  assert.equal(sp.frameGenPaceOf(g4, 2), 'early', "a 'first' from before waits until the spare refresh has been tried");
+  assert.equal(sp.frameGenPaceOf(g4, 2), 'lead', "a 'first' kept from an older build is not for 30 → 60");
+  // (a spare refresh kept from before 2026-11-22, when made frames dropped by the chip's times asked for it, is forgotten)
+  sp.settle(g4.id, { fgSlack: true }); assert.equal(sp.screenWant(g4), 60, 'an old spare refresh does not count');
   assert.equal(sp.screenWant(g4), 60, 'asked for 60 at first');
   assert.equal(sp.frameGenSlack(g4.id), true, 'the frames between came late: a spare refresh');
   assert.equal(sp.frameGenSlack(g4.id), false, 'once');
   assert.equal(sp.screenWant(g4), 120, 'so the screen is asked for 120');
-  assert.equal(sp.frameGenPaceOf(g4, 4), 'early', "pace early on the faster screen, whatever 'first' was kept from before (Parcel Dash, Rob 2026-11-15: 'first' at 120 Hz gives a real frame one 8 ms refresh)");
-  assert.equal(sp.frameGenPace(g4.id, 'x'), false, "and no 'first' to fall back to there: off next");
-  assert.equal(sp.frameGenPaceOf(g4, 4), 'early', 'still early');
+  assert.equal(sp.frameGenPaceOf(g4, 4), 'lead', "pace lead on the faster screen, whatever 'first' was kept from before (Parcel Dash, Rob 2026-11-15: 'first' at 120 Hz gives a real frame one 8 ms refresh)");
+  assert.equal(sp.frameGenPace(g4.id, 'x'), false, "and no 'first' to fall back to there: a pause next");
+  assert.equal(sp.frameGenPaceOf(g4, 4), 'lead', 'still lead');
   for (let i = 0, t = 60000; i < 80; i++) sp.tick(t += 1000 / 120);
   assert.equal(sp.fpsFor(g4), 30, 'still 30 real frames a second');
   assert.match(sp.frameGenStatus(g4), /makes 30 more \(blend, each real frame given two refreshes of the graphics chip, the screen at 120 Hz so the frame between has a spare refresh\)/, 'Settings says so');
@@ -221,15 +235,45 @@ globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; glob
   {
     // GpuChain: one made frame from the middle refresh (2 of 4), or the first after it to come
     const { GpuChain: GC } = await import('../../src/kit/hd3d-gpu.js');
-    const run = ks => { const shown = [], me = { sched: { at: 0, ms: 1000 / 120, gap: 4, k: 0, first: true, D: 4, one: true, madeOne: false }, fg: { ready: true, keep() {} }, fgWin: { made: 0, dropped: 0 }, drop: true, owe: false,
-      dueMade: GC.prototype.dueMade, late: () => false, showAt: k => (shown.push(k), 'made') };
-      for (const k of ks) GC.prototype.between.call(me, false, k * 1000 / 120 + 1); return shown; };
-    assert.deepEqual(run([1, 2, 3]), [2], 'shown on the middle refresh, then kept');
-    assert.deepEqual(run([1, 3]), [3], 'or the one after, when the middle one did not come');
-    assert.deepEqual(run([2, 3, 4]), [2, 4], 'and the next real frame shown on time if it is late');
+    const run = (ks, behind = () => false) => { const shown = [], me = { sched: { at: 0, ms: 1000 / 120, gap: 4, k: 0, first: true, D: 4, one: true, madeOne: false, tried: false }, fg: { ready: true, keep() {} }, fgWin: { made: 0, dropped: 0 }, drop: true, owe: false, r: {},
+      dueMade: GC.prototype.dueMade, dropOne: GC.prototype.dropOne, behind, showAt: k => (shown.push(k), 'made') };
+      for (const k of ks) GC.prototype.between.call(me, false, k * 1000 / 120 + 1); return Object.assign(shown, { me }); };
+    assert.deepEqual([...run([1, 2, 3])], [2], 'shown on the middle refresh, then kept');
+    assert.deepEqual([...run([1, 3])], [3], 'or the one after, when the middle one did not come');
+    assert.deepEqual([...run([2, 3, 4])], [2, 4], 'and the next real frame shown on time if it is late');
+    assert.equal(run([1]).me.sched.tried, false, 'a refresh before the middle is not the made frame\'s');
+    assert.equal(run([1, 2]).me.sched.tried, true, 'the middle one is: its refresh came (the last of the four need not, 2026-11-22: that counted as a miss)');
+    // the chip behind when the made frame is due: dropped, and tried again on the next refresh
+    const late = run([2, 3], (() => { let n = 0; return () => n++ === 0; })());
+    assert.deepEqual([...late], [3], 'dropped while the chip is behind, made on the next refresh once it is not');
+    assert.deepEqual([late.me.fgWin.dropped, late.me.drops, late.me.r.gsDropped], [1, 1, 1], 'and counted: for the check, the report, and the chip\'s times (hd3d.js gpuTime takes no made-frame time from a spell with drops)');
+    // lead (30 → 60 now): the made frame went first, on the real frame's refresh; the refreshes between show the last
+    // real frame as it is, once, from the middle one (or the first after it to come), and keep nothing
+    const led = (ks, n = 2, ready = true) => { const shown = []; let kept = 0; const me = { sched: { at: 0, ms: 1000 / (30 * n), gap: n, k: 0, lead: true, half: n / 2, shown: false, D: n }, fg: { ready, prev: 'last', keep() { kept++; } }, fgWin: { made: 0, dropped: 0 }, drop: true, owe: true,
+      behind: () => true, showFrame: (tex, t) => shown.push([tex, t]) };
+      const out = ks.map(k => GC.prototype.between.call(me, true, k * me.sched.ms + 1)); return { shown, out, kept, me }; };
+    { const L = led([1]); assert.deepEqual([L.shown, L.out, L.kept], [[['last', 0]], ['real'], 0], 'at 60 Hz the refresh between shows the last real frame, whatever the chip is doing, and the newest is not kept yet'); }
+    assert.deepEqual(led([1, 2, 3], 4).out, [false, 'real', false], 'at 120 Hz: from the middle refresh, once');
+    assert.deepEqual(led([1, 3], 4).out, [false, 'real'], 'or the one after');
+    assert.deepEqual(led([1], 2, false).out, [false], 'not before there are two real frames (the picture kept from before a cut is not shown)');
   }
-  sp.frameGenFailed(g4.id, '32% of the refreshes between didn’t come');
-  assert.match(sp.frameGenStatus(g4), /Off for .*32% of the refreshes between.*Before that: 120 Hz/, 'Settings says what was tried before it went off');
+  // the frames between kept failing: a pause, and then it is tried again (it used to be off until the app was closed)
+  sp.speed.clock = 1e6;
+  assert.equal(sp.frameGenPause(g4.id, '32% of the refreshes between didn’t come'), 30, 'half a minute the first time');
+  assert.match(sp.frameGenStatus(g4), /Paused for .*tried again in 30 s.*32% of the refreshes between.*Before that: 120 Hz/, 'Settings says so, and what was tried before');
+  assert.equal(sp.frameGenFor(g4), false, 'none made meanwhile');
+  sp.speed.clock += 30001;
+  assert.equal(sp.frameGenFor(g4), 'blend', 'then it is tried again');
+  assert.equal(sp.frameGenPause(g4.id, 'x'), 120, 'a second pause in a row is two minutes');
+  sp.speed.clock += 120001; assert.equal(sp.frameGenPause(g4.id, 'x'), 480, 'the third eight');
+  sp.speed.clock += 480001; assert.equal(sp.frameGenPause(g4.id, 'x'), 480, 'and no longer than that');
+  assert.match(sp.frameGenStatus(g4), /tried again in 8 min/);
+  sp.speed.clock += 480001;
+  for (let i = 0; i < 19; i++) sp.frameGenHeld(g4.id);
+  assert.equal(sp.frameGenPause(g4.id, 'x'), 480, 'under a minute of holding is not enough to start short again');
+  sp.speed.clock += 480001; for (let i = 0; i < 20; i++) sp.frameGenHeld(g4.id);
+  assert.equal(sp.frameGenPause(g4.id, 'x'), 30, 'after a minute of its frames made and shown, a pause is short again');
+  assert.equal(sp.frameGenFor(g4), false);
   screen.rates = []; screen.top = 0;
   for (let i = 0, t = 80000; i < 80; i++) sp.tick(t += 1000 / 60);
   sp.setFrameGenPick('auto');
@@ -259,12 +303,13 @@ globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; glob
     assert.equal(sp.fpsFor(ph), 30, '30 drawn');
     assert.equal(sp.frameGenFor(ph), 'blend', 'and frame generation makes the other 30');
     assert.equal(sp.frameGenOne(ph), true, 'one made frame between each pair');
-    assert.equal(sp.frameGenPaceOf(ph, 2), 'early', 'each real frame given two refreshes');
+    assert.equal(sp.frameGenPaceOf(ph, 2), 'lead', 'the frame between first, each real frame given two refreshes');
     assert.equal(sp.screenWant(ph), 60, 'the screen still at 60');
     assert.match(sp.frameGenStatus(ph), /draws 30 frames a second and makes 30 more \(blend, each real frame given two refreshes of the graphics chip, it couldn’t hold 60 here\)/, 'Settings says why');
-    sp.speed.game = ph; sp.frameGenFailed(ph.id, 'x');
+    sp.speed.game = ph; sp.frameGenPause(ph.id, 'x');
     assert.equal(sp.fpsFor(ph), 60, 'the frames between didn\'t come: back to 60, for the other steps to take over');
-    assert.equal(sp.frameGenCould(ph, 30), false, 'and no more frames between for it this session');
+    assert.equal(sp.frameGenCould(ph, 30), false, 'and no frames between for it while it is paused');
+    sp.speed.clock += 30001; assert.equal(sp.frameGenCould(ph, 30), true, 'half a minute later the step down to 30 with frames between may be tried again');
     const hv = { id: 'kt-phone-heavy', era: 'nextgen' }; sp.speed.game = hv;
     for (let i = 0; i < 3; i++) sp.chipCost(hv.id, 18, 6);
     assert.equal(sp.frameGenCould(hv, 30), true, 'an 18 ms real frame and a 6 ms made one fit two 60 Hz refreshes');
@@ -277,14 +322,76 @@ globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; glob
     sp.speed.gpu = false; assert.equal(sp.frameGenFor(lo), false, 'or the game draws with WebGL');
     screen.rates = []; screen.top = 0; sp.speed.klass = null; sp.speed.game = null; pw.saving = saving0;
   }
-  // drop a made frame that would come late, never a real one (hd3d-gpu.js GpuChain): the chip still on the real frame
+  sp.speed.clock = null;
+  // drop a made frame only while the chip is behind, by what it has finished and never by what its times predict
+  // (hd3d-gpu.js GpuChain.behind): work handed over more than a 60 Hz refresh ago and still not done
   const { GpuChain } = await import('../../src/kit/hd3d-gpu.js');
-  const late = (d, c, now) => GpuChain.prototype.late.call({ realDone: d, cost: c }, now);
-  const C = { real: 6, made: 7.3 }, rf = 1000 / 120;
-  assert.equal(late({ start: 0, sent: 3, rf, done: false }, C, 8.3), false, 'real frame due done by 6 ms: room for the made one');
-  assert.equal(late({ start: 0, sent: 3, rf, done: false }, { real: 11, made: 7.3 }, 8.3), true, 'still on an 11 ms real frame: dropped');
-  assert.equal(late({ start: 0, sent: 3, rf, done: true }, { real: 11, made: 7.3 }, 8.3), false, 'the chip said it is done: made');
-  assert.equal(late({ start: 0, sent: 3, rf, done: false }, null, 8.3), false, 'no chip times: never dropped (the miss check decides)');
+  const behind = (marks, now) => GpuChain.prototype.behind.call({ marks }, now);
+  assert.equal(behind([], 100), false, 'nothing handed over (or a chip that does not say): never dropped');
+  assert.equal(behind([{ at: 95, done: 0 }], 100), false, 'the real frame sent 5 ms ago and not finished: as it should be');
+  assert.equal(behind([{ at: 60, done: 71 }, { at: 95, done: 0 }], 100), false, 'what was sent before it is done: the chip is keeping up');
+  assert.equal(behind([{ at: 79, done: 0 }, { at: 95, done: 0 }], 100), true, 'work from 21 ms ago still unfinished: behind, the made frame is dropped');
+  assert.equal(behind([{ at: 84, done: 0 }], 100), false, 'under a 60 Hz refresh ago is not behind');
+  assert.equal(behind([{ at: -2000, done: 0 }], 100), false, 'a mark the chip never answered (a lost device) is forgotten after a second');
+  {
+    // mark(): hears from the chip, tells onDone of the pictures (not of a real frame's work sent after its picture)
+    const told = [], waits = [], me = { marks: [], onDone: m => told.push(m.kind), r: { backend: { device: { queue: { onSubmittedWorkDone: () => new Promise(res => waits.push(res)) } } } } };
+    for (const k of ['made', 'work', 'real']) GpuChain.prototype.mark.call(me, k);
+    assert.deepEqual(me.marks.map(m => !!m.done), [false, false, false]);
+    waits[0](); waits[1](); await Promise.resolve(); await Promise.resolve();
+    assert.deepEqual([me.marks.map(m => !!m.done), told], [[true, true, false], ['made']], 'each mark is done when the chip says so');
+    for (let i = 0; i < 20; i++) GpuChain.prototype.mark.call(me, 'real');
+    assert.equal(me.marks.length, 12, 'only the last few are kept');
+    assert.equal(GpuChain.prototype.mark.call({ marks: [], r: {} }, 'real'), null, 'a chip that cannot say: no mark');
+    // sent(): the refresh's picture went with the frame's work, unless it was sent ahead of it (lead, early)
+    const kinds = (topSent, topKind) => { const got = [], mid = { busy: 0 }; GpuChain.prototype.sent.call({ topSent, topKind, midMark: mid, mark: k => got.push(k) }); return [got[0], mid.busy > 0]; };
+    assert.deepEqual(kinds(true, 'made'), ['work', true], 'lead: the made frame was marked when it went; the rest is the real frame\'s work, and the made frame\'s mark knows the code ran on');
+    assert.deepEqual(kinds(false, 'made'), ['made', true], "pace after: the made frame on the real frame's refresh went with it");
+    assert.deepEqual(kinds(false, 'real'), ['real', true]);
+  }
+  {
+    // lead's own refresh (GpuChain.leadFrame): the frame between is made halfway and shown; with the chip behind it is held
+    const calls = [], me = (isBehind) => ({ fg: { make: (t, fill) => calls.push(['make', t, fill]) }, showMade: t => calls.push(['show', t]), fgWin: { made: 0, dropped: 0 }, r: {}, behind: () => isBehind, dropOne: GpuChain.prototype.dropOne });
+    const a = me(false); assert.equal(GpuChain.prototype.leadFrame.call(a, {}), 'made');
+    assert.deepEqual([calls, a.fgWin], [[['make', .5, false], ['show', .5]], { made: 1, dropped: 0 }], 'made at the middle of the pair and shown');
+    const b = me(true); assert.equal(GpuChain.prototype.leadFrame.call(b, {}), 'held', 'the chip behind: nothing new on this refresh');
+    assert.deepEqual([calls.length, b.fgWin, b.r.gsDropped], [2, { made: 0, dropped: 1 }, 1]);
+    const c = me(true); assert.equal(GpuChain.prototype.leadFrame.call(c, { drop: false }), 'made', 'HD.fgDrop false: never dropped');
+    // leadAhead (the top of the view's draw, before any of the real frame's passes): the made frame, then the pair
+    // moves on, and it is marked as handed to the chip; only for the next frame of a lead pair
+    const did = [], pairOf = (over = {}) => ({ fgMode: 'blend', sched: {}, lastColor: {}, owe: true, fg: { ready: true, keep: () => did.push('keep') }, leadFrame: () => (did.push('lead'), 'made'), mark: k => (did.push('mark ' + k), { kind: k }), ...over });
+    const lead = { pace: 'lead', mode: 'blend' }, ahead = (me, fgo) => GpuChain.prototype.leadAhead.call(me, fgo);
+    const p = pairOf(); assert.equal(ahead(p, lead), 'made');
+    assert.deepEqual([did, p.owe, p.led, p.ledAsked, p.midMark], [['lead', 'keep', 'mark made'], false, 'made', true, { kind: 'made' }], 'the frame between first, then the newest real frame becomes the pair\'s last');
+    did.length = 0;
+    const h = pairOf({ leadFrame: () => 'held' }); assert.equal(ahead(h, lead), 'held'); assert.deepEqual(did, ['keep'], 'held with the chip behind: the pair still moves on, and nothing is marked');
+    did.length = 0;
+    for (const [me, fgo, why] of [[pairOf(), null, 'frame generation off'], [pairOf(), { pace: 'early', mode: 'blend' }, 'the old order'], [pairOf(), { pace: 'lead', mode: 'ahead' }, 'ahead'], [pairOf(), { ...lead, reset: true }, 'a cut'],
+      [pairOf({ sched: null }), lead, 'no real frame yet'], [pairOf({ fg: { ready: false } }), lead, 'one real frame only'], [pairOf({ owe: false }), lead, 'the pair already moved on'], [pairOf({ fgMode: 'ahead' }), lead, 'the mode just changed']]) {
+      me.led = 'made'; assert.equal(ahead(me, fgo), null, why); assert.deepEqual([me.led, me.ledAsked], [null, true], why + ': and what the last frame led with is forgotten');
+    }
+    assert.deepEqual(did, [], 'none of those makes a frame');
+  }
+  {
+    // when pictures could have reached the screen, by when the chip finished each (speed.js onScreen: the phone test
+    // tour's "ready for the next refresh" and "by the chip's finish")
+    const rf = 1000 / 60, stamps = [0, 1, 2, 3, 4, 5].map(i => 1000 + i * rf);
+    const mk = (kind, i, sent, done, busy = 0) => ({ kind, at: stamps[i] + sent, done: stamps[i] + done, busy: busy ? stamps[i] + busy : 0 });
+    // lead holding its beat: the made frame sent a millisecond into the real frame's refresh (whose code ran on to
+    // 12 ms, so that is when it is heard of), the last real frame on the refresh between
+    let r = sp.onScreen([mk('made', 0, 1, 12.2, 12), mk('real', 1, 1, 13), mk('made', 2, 1, 12.1, 12), mk('real', 3, 1, 14), mk('made', 4, 1, 12.3, 12)], stamps, rf);
+    assert.deepEqual([r.n, r.ok, r.unsure], [{ made: 3, real: 2 }, { made: 3, real: 2 }, 0], 'every picture ready for the next refresh');
+    assert.ok(r.gaps.length === 4 && r.gaps.every(g => Math.abs(g - rf) < 1e-6), 'and a new picture every refresh');
+    // the old order with the chip clocked down: the made frame done 20 ms after its refresh, so it lands on the
+    // refresh the next real frame's picture lands on, and only one of the two is seen
+    r = sp.onScreen([mk('real', 0, 1, 3), mk('made', 1, 1, 20), mk('real', 2, 1, 5), mk('made', 3, 1, 20), mk('real', 4, 1, 5)], stamps, rf);
+    assert.deepEqual([r.n, r.ok], [{ made: 2, real: 3 }, { made: 0, real: 3 }], 'the made frames were not ready for the next refresh');
+    assert.ok(r.gaps.length === 2 && r.gaps.every(g => Math.abs(g - 2 * rf) < 1e-6), '30 pictures a second on screen, though 60 were sent');
+    // a picture sent before the rest of its frame is heard of when that code ends: code that ran past the refresh says nothing
+    r = sp.onScreen([mk('made', 0, 1, 18.5, 18), mk('made', 2, 1, 21, 12)], stamps, rf);
+    assert.deepEqual([r.n.made, r.ok.made, r.unsure], [1, 0, 1], 'not told apart from a late one, so not counted; one the chip finished well after the code did is late');
+    assert.deepEqual(sp.onScreen([{ kind: 'work', at: 1001, done: 1005 }, { kind: 'real', at: 500, done: 505 }, { kind: 'real', at: 1001, done: 0 }], stamps, rf).n, { made: 0, real: 0 }, 'only pictures the chip finished, sent on a refresh of the run');
+  }
   const due = (S, ready = true) => GpuChain.prototype.dueMade.call({ fg: { ready } }, S);
   assert.equal(due({ k: 1, D: 2, gap: 2, first: true }), true, 'pace first: the refresh between makes a frame');
   assert.equal(due({ k: 0, D: 2, gap: 3, first: true }), false, 'its real frame\'s own refresh never does, even after a late one');
@@ -467,5 +574,5 @@ globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; glob
   assert.equal(sp.qualityVerdict(B, 1, B), 'ok', 'one late frame in a window (a hitch) is not enough');
   assert.equal(sp.qualityVerdict(B, 1, B) === 'fast', false, 'and is never room to climb');
   assert.equal(sp.qualityVerdict(B, 0, B), 'fast', 'on the beat with none late: room to climb');
-  console.log('frame generation: exact camera turns, battery and heat, pacing by the clock, screen rate (also with a busy chip), one guess ahead at most, a refresh each for real and made frames by the chip\'s times, late made frames dropped, stutter-aware quality that starts afresh after a day ok');
+  console.log('frame generation: exact camera turns, battery and heat, pacing by the clock, screen rate (also with a busy chip), one guess ahead at most, a refresh each for real and made frames by the chip\'s times, the frame between first at 30 → 60, made frames dropped only with the chip behind, a pause and another try, stutter-aware quality that starts afresh after a day ok');
 }

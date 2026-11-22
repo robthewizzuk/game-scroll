@@ -90,6 +90,30 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 - Count before and after: `node scripts/gpu-calls.cjs --q "scene=street&size=1&frames=60&seconds=1&tier=2" --uploads --uniforms`.
   Its default flies 30 s in 40 frames, which makes everything change every frame: pass `seconds=1&frames=60`.
 
+## The chip's times on a phone
+
+- **A phone clocks its graphics chip down until the work fills the time it is given.** The chip's own times
+  (WebGPU timestamps: `HD.info.gpuMs`, `speed.cost`) are true at the clock they were read at, and that clock
+  follows the load: on the Fold 8 the same forest frame took the chip 6.6 ms drawn 120 times a second, 12.6 ms
+  at 60 and 20.8 ms at 30 (2026-11-22). So a time read while the chip had little to do says how low its clock
+  was, not whether more work would fit. Never decide "this would come late" or "this does not fit" from them
+  unless the chip was kept busy when they were read (`speed.cost.real` only counts frames that did).
+- **A rule that takes work away on a slow reading keeps the reading slow.** Frame generation dropped a made frame
+  when the times said it would be late; with the frames dropped the chip idled, its clock sank, the times
+  stretched further, and nearly every made frame was dropped from then on. Decide by what the chip has finished
+  (`queue.onSubmittedWorkDone`: `GpuChain.mark` and `behind` in `hd3d-gpu.js`), which is a fact at any clock.
+- **A cost per thing, worked out as a total over a count, goes wrong when the count falls and the shared work
+  does not.** A made frame's time was all of frame generation's chip time over the frames made; once most were
+  dropped, the work done once a pair was divided among the few left (11.4 ms read for frames that take 5).
+  Take such a figure only from a spell where the count is whole (`hd3d.js` `gpuTime`: none dropped).
+- **Work that must be on screen by a refresh needs nothing ahead of it on the chip.** The chip takes what it is
+  sent in order (one queue), so a picture sent behind a real frame's work is ready only when that work is done,
+  however cheap the picture. Send first what is due first (30 → 60's pace `lead` makes its frame between before
+  the new real frame is drawn), and hold the rest back until that picture is handed over (`submit.js` `deferSends`).
+  "Before the real frame" means before all of it: the view sends its skinning, shadow maps and sky to the chip
+  ahead of the scene's pass (`sendEarly('before the scene')`), so a picture made at the scene's pass still stood
+  behind those. The made frame is asked for at the top of `drawGPU` (`GpuChain.leadAhead`).
+
 ## WebGL
 
 - Shadow map compares on the software renderer land on a 1/16 texel grid: a check that sees "blocks of four" may be
@@ -115,6 +139,12 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 - The character controller's `normal1` points out of the obstacle.
 
 ## Tests and checks
+
+- **On a build machine's software renderer the chip is always behind.** A frame takes it 150 ms, so frame
+  generation, which drops a made frame while work handed over more than a 60 Hz refresh ago is unfinished, makes
+  none there. A test that needs made frames sets `__hd.fgDrop = false` (and a large `__hd.fgGap`, or every frame
+  counts as a pause and starts frame generation afresh), as `scripts/app-test.cjs framegen` and
+  `scripts/framegen-games.cjs` do.
 
 - **`npm run check-changed` compares with `origin/main` as this machine last saw it.** A fresh cloud copy of the
   repository can hold an older `origin/main` than the commit its branch starts from: the command then counts hundreds

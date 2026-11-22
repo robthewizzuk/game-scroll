@@ -19,19 +19,21 @@
 //
 // Frame generation (runScenes({ framegen: true }); the tour's "Frame generation" choice) flies a few of the
 // scenes with their system on, five ways: as many frames drawn as this class of phone draws a Next Gen game
-// (every refresh on a top phone), half the screen's rate drawn and nothing made, and half drawn with the
-// refreshes between made: blended as before (the made frame on the real frame's refresh, every tile the full
-// way, none dropped), blended as now (paced by the chip's times, easy tiles the quick way, a late one dropped)
-// and ahead. Each is paced as the app paces a game (src/main.js frame(): a real frame on a steady beat, and
-// on the refreshes between, what speed.between shows), the screen is asked for the rate a game drawn that way
-// would get, and frame generation is forced on or off for the run whatever Settings say. The report counts
-// the pictures that reached a refresh, how many of them were drawn, the chip's time for each drawn frame
-// with the frames made after it, and each made frame's own time by step (HD.fgParts), so it says what a
-// made frame costs, where, and whether frame generation pays.
+// (60 a second on a top phone), 30 drawn and nothing made, and 30 drawn with the frames between made (30 → 60,
+// what a phone's Auto does where a game can't hold 60): blended as before (the old order: the last real frame
+// shown first and the made frame behind its own real frame on the chip), blended as now (the made frame first,
+// on the real frame's refresh) and ahead. Each is paced as the app paces a game (src/main.js frame(): a real
+// frame on a steady beat, and on the refreshes between, what speed.between shows), the screen is asked for the
+// rate a game drawn that way would get, and frame generation is forced on or off for the run whatever Settings
+// say. The report counts the pictures that reached a refresh, how many of them were drawn, the chip's time for
+// each drawn frame with the frames made after it, each made frame's own time by step (HD.fgParts), and, from
+// when the chip finished each picture's work (HD.fgDone), how many were ready for the next refresh and how
+// evenly they could have reached the screen: so it says what a made frame costs, where, whether it comes in
+// time, and whether frame generation pays.
 import gs, { loadParts } from './gamescroll.js';
 import { ownedBy, release } from './kit/cleanup.js';
 import { power } from './kit/power.js';
-import { speed, fpsFor, screenHz, phoneClass } from './kit/speed.js';
+import { speed, fpsFor, screenHz, phoneClass, onScreen } from './kit/speed.js';
 import { screen as display } from './kit/screenrate.js';
 import { webgpu, gpuFacts, gpuLosses } from './kit/gpu.js';
 import { PROF, take, builtSince } from './kit/prof.js';
@@ -62,17 +64,19 @@ function scriptIn(t0, t1) {
 const FG_SCENES = ['town', 'square', 'forest', 'yard'];
 // the scenes ray tracing is set against reflections from the screen and none in (the tour's "Ray tracing only")
 const TRACE_SCENES = ['hall'];
-// frame generation's five runs, for a screen whose fastest rate is top (a stand-in game definition each: fps its
-// beat; hd: the 3D kit's switches for the run, put back after: 'before' is blend as it was before pacing by the
-// chip's times, the quick way for easy tiles and dropping late frames)
-function fgRuns(top) {
-  const half = Math.round(top / 2), rest = top - half;
+// frame generation's five runs (a stand-in game definition each: fps its beat; hd: the 3D kit's switches for the
+// run, put back after). The runs with frames made are 30 → 60, the one way a phone's Auto makes frames (Rob,
+// 2026-11-15: 60 without frame generation, 30 with it where a game can't hold 60); until 2026-11-22 they were
+// half the screen's rate with the rest made, 60 → 120 on a top phone, which no game there is given, and ran as
+// 30 → 60 only when the phone happened to be warm. 'before' is blend in the old order (pace 'early'), 'blend' as
+// games have it now (pace 'lead': hd3d-gpu.js GpuChain.realFrame).
+function fgRuns() {
   return [
-    { key: 'every', name: 'as many as it can', def: { frameGen: false } },   // (named by its beat once run: 120 drawn on a top phone's 120 Hz screen)
-    { key: 'half', name: `${half} drawn, none made`, def: { fps: half, frameGen: false } },
-    { key: 'before', name: `${half} + ${rest} blended before`, def: { fps: half }, force: 'blend', hd: { fgPace: 'after', fgQuick: false, fgDrop: false } },
-    { key: 'blend', name: `${half} drawn, ${rest} blended`, def: { fps: half }, force: 'blend' },
-    { key: 'ahead', name: `${half} drawn, ${rest} ahead`, def: { fps: half }, force: 'ahead' },
+    { key: 'every', name: 'as many as it can', def: { frameGen: false } },   // (named by its beat once run: 60 drawn on a top phone)
+    { key: 'half', name: '30 drawn, none made', def: { fps: 30, frameGen: false } },
+    { key: 'before', name: '30 + 30 blended before', def: { fps: 30 }, force: 'blend', hd: { fgPace: 'early' } },
+    { key: 'blend', name: '30 drawn, 30 blended', def: { fps: 30 }, force: 'blend', hd: { fgPace: 'lead' } },
+    { key: 'ahead', name: '30 drawn, 30 ahead', def: { fps: 30 }, force: 'ahead' },
   ];
 }
 const FG_HD = ['fgPace', 'fgQuick', 'fgDrop', 'fgParts'];
@@ -121,7 +125,8 @@ export async function runScenes(driver, { seconds = 20, size = 1, only = null, o
     pace.next = pace.next && now - pace.next <= step ? pace.next + step : now + step;
     speed.between = null;   // (the 3D kit sets it again while this frame draws)
     S.path(t, S.v.cam); if (!sized) fit(); S.v.render(ctx, W, H);
-    return { now, real: true, pic: true };
+    // (pace lead with the chip behind: the made frame due on this refresh was not made, and the screen keeps what it showed)
+    return { now, real: true, pic: !HD.info.fgHeld };
   };
   // one timed run along the path (pace: frame generation's runs, see beat())
   const fly = async (pace = null) => {
@@ -130,6 +135,8 @@ export async function runScenes(driver, { seconds = 20, size = 1, only = null, o
     // browser saw run long), or neither, the code done long before the frame came: the chip, or the phone
     const frz = { n: 0, kit: 0, other: 0, chip: 0, built: 0, parts: {}, done: 0 }, one = {}, began = HD.info.backend;
     let last = 0, seen = null, away = 0, lastPic = 0, drawn = 0;
+    // (frame generation's runs: every refresh's time, and each picture's work as the chip finishes it)
+    const stamps = [], marks = [], doneWas = HD.fgDone; if (pace) HD.fgDone = m => { if (marks.length < 20000) marks.push(m); };
     HD.info.gpuMs = HD.info.madeMs = HD.info.fgEasy = null; hid = false;
     const drops0 = HD.info.fgDrops || 0;
     // the engine's code by part (prof.js), for each frame timed: on for the run, as it was afterwards
@@ -142,6 +149,7 @@ export async function runScenes(driver, { seconds = 20, size = 1, only = null, o
       let now, isReal = true, pic = true, counted = false;
       if (pace) ({ now, real: isReal, pic } = await beat(pace, t));
       else { S.path(t, S.v.cam); now = await draw(); }
+      if (pace && stamps.length < 20000) stamps.push(now);
       const I = HD.info;
       if (last) {
         const dt = now - last;
@@ -171,7 +179,7 @@ export async function runScenes(driver, { seconds = 20, size = 1, only = null, o
       if (pic) lastPic = now;
       if (!counted) take();   // (as the code's time is a drawn frame's: a made frame's, or one not timed, counts for nothing)
       hid = false; last = now; onPlay?.({ played: t });
-    } } finally { PROF.on = profWas; take(); }
+    } } finally { PROF.on = profWas; take(); HD.fgDone = doneWas; }
     const I = HD.info;
     for (const k in by) by[k] /= chip.length;
     for (const k in codeBy) codeBy[k] /= codeN || 1;
@@ -182,10 +190,13 @@ export async function runScenes(driver, { seconds = 20, size = 1, only = null, o
     if (pace) {
       const secs = dts.reduce((a, b) => a + b, 0) / 1000, p = summarise(gaps, [], budget);
       // (and a made frame's own chip time, a real frame's without the made ones, how blend was paced, how many made
-      // frames were dropped as late, and the share of tiles that took the quick way)
+      // frames were dropped with the chip behind, and the share of tiles that took the quick way)
       const pc = Object.entries(paces).sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+      // (and when the pictures could have reached the screen, by when the chip finished each: onScreen; null where the chip doesn't say)
+      const os = marks.length > 8 ? onScreen(marks, stamps, budget) : null, osp = os?.gaps.length > 8 ? summarise(os.gaps, [], budget) : null;
       Object.assign(res, { fps: p.fps, low: p.low, worst: p.worst, slow: p.slow, freezes: p.freezes, pictures: gaps.length, drawn, drawnFps: secs > 0 ? drawn / secs : 0, refreshes: secs > 0 ? dts.length / secs : 0, work: mean(cpu), hz: screenHz(), how: HD.info.framegen || false,
-        madeMs: made.length ? mean(made) : null, realMs: real.length ? mean(real) : null, pace: pc, dropped: (HD.info.fgDrops || 0) - drops0, easy: easy.length ? mean(easy) : null });
+        madeMs: made.length ? mean(made) : null, realMs: real.length ? mean(real) : null, pace: pc, dropped: (HD.info.fgDrops || 0) - drops0, easy: easy.length ? mean(easy) : null,
+        screen: osp ? { fps: osp.fps, low: osp.low, n: os.n, ok: os.ok, unsure: os.unsure } : null });
     }
     return res;
   };
@@ -196,7 +207,7 @@ export async function runScenes(driver, { seconds = 20, size = 1, only = null, o
     const gpu = !!webgpu(), top = phoneClass() === 'top';
     out.gpu = gpuFacts(); watchLoafs(); lossN = gpuLosses().n;
     // frame generation: WebGPU only; its runs for the screen's fastest rate (what a game asks for while it makes frames)
-    const fgTop = Math.max(display.top || 0, screenHz()), fg = framegen && gpu ? fgRuns(fgTop) : null;
+    const fgTop = Math.max(display.top || 0, screenHz()), fg = framegen && gpu ? fgRuns() : null;
     if (framegen) { out.fgTop = fgTop; if (!gpu) out.note = 'Frame generation needs WebGPU, and this phone draws the 3D with WebGL here, so there was nothing to time.'; }
     if (traced && !gpu) out.note = 'Ray tracing needs WebGPU, and this phone draws the 3D with WebGL here, so the hall was walked with no reflections and with reflections from the screen only.';
     const runsOf = key => fg ? fg.length : key === 'forest' && gpu ? 4 : key === 'town' || key === 'coast' || ((key === 'yard' || key === 'hall' || key === 'square') && gpu) ? 3 : 2, runs = framegen && !gpu ? 0 : list.reduce((n, s) => n + runsOf(s[0]), 0);
@@ -328,9 +339,14 @@ function fgLine(m) {
   const made = m.fps - m.drawnFps > .5;
   const parts = [`${Math.round(m.fps)} pictures a second${made ? ` (${Math.round(m.drawnFps)} drawn)` : ''}`, `worst 1% ${Math.round(m.low)}`, `longest ${Math.round(m.worst)} ms`,
     m.chip != null ? `chip ${m.chip.toFixed(1)} ms a drawn frame${chipBy(fgFold(m.chipBy))}${madeBy(m)}` : 'chip time not told'];
-  // how blend was paced: each made frame on a refresh of its own, or on the real frame's; made frames dropped as late; tiles the quick way
-  if (m.how === 'blend' && m.pace) parts.push(m.pace === 'first' ? 'each frame on a refresh of its own' : m.pace === 'early' ? 'each real frame given two refreshes (30 → 60)' : 'the made frame on the real one\'s refresh');
-  if (m.dropped > 0) parts.push(`${m.dropped} made frames dropped as late`);
+  // how blend was paced: each made frame on a refresh of its own, or on the real frame's; made frames dropped with the chip behind; tiles the quick way
+  if (m.how === 'blend' && m.pace) parts.push(m.pace === 'first' ? 'each frame on a refresh of its own' : m.pace === 'lead' ? 'the made frame first, each real frame given two refreshes (30 → 60)' : m.pace === 'early' ? 'the made frame behind its real frame, each real frame given two refreshes (30 → 60, the old order)' : 'the made frame on the real one\'s refresh');
+  if (m.dropped > 0) parts.push(`${m.dropped} made frames dropped with the chip behind`);
+  // when the chip finished each picture: how many were ready for the next refresh, and how they could have reached the screen
+  if (m.screen) {
+    const S = m.screen, pct = k => S.n[k] ? `${Math.round(100 * S.ok[k] / S.n[k])}% of ${S.n[k]} ${k === 'made' ? 'made frames' : 'real ones'}` : '';
+    parts.push(`ready for the next refresh: ${[pct('made'), pct('real')].filter(Boolean).join(', ')}${S.unsure ? ` (${S.unsure} not told: the code ran past the refresh)` : ''}`, `by the chip's finish ${Math.round(S.fps)} pictures a second on screen, worst 1% ${Math.round(S.low)}`);
+  }
   if (m.easy != null) parts.push(`${Math.round(m.easy * 100)}% of tiles the quick way`);
   parts.push(`code ${m.work.toFixed(1)} ms`, `3D at ${m.rw} x ${m.rh}`, `screen ${m.hz} Hz`);
   if (m.refreshes < m.hz * .9) parts.push(`the page got ${Math.round(m.refreshes)} refreshes a second`);
@@ -417,7 +433,7 @@ export function scenesText(t) {
   if (t.note) lines.push(t.note);
   for (const s of t.scenes) lines.push(...sceneLines(s, hz));
   if (t.framegen) {
-    lines.push('\nEach scene is flown through with its system on, at a pinned quality, five ways: as many frames drawn as this class of phone draws a Next Gen game (every refresh on a top phone); half the screen\'s rate drawn and nothing made; and half drawn with the refreshes between made: blended (between the last two drawn frames) as before (each made frame on its real frame\'s refresh, every part of the picture the full way, none dropped), blended as now (each frame on a refresh of its own unless the chip has room for both, easy parts of the picture the quick way, a made frame that would come late dropped) and ahead (guessed past the newest). Frame generation is forced on or off for each run whatever Settings say, and the screen is asked for the rate a game drawn that way would get. pictures a second: the drawn and made frames that reached a refresh (a refresh that showed the same picture again is not counted), with how many of them were drawn; worst 1% and longest are of the gaps between them. chip: the graphics chip\'s time for each drawn frame with the frames made after it, where the phone tells it; a made frame: its own chip time, and where it went (moving: each pixel along its motion; motion: the optical flow and which tiles are easy, once a pair; picture: putting it together; holes: filling what was uncovered; keeping: the newest frame kept for the next pair); chip time a picture shares a drawn frame\'s time among the pictures it gave. (A phone clocks its chip down at half rate, so frames drawn with none made take it longer.) "the page got": fewer refreshes than the screen\'s rate, where the phone held them back because the chip was behind.');
+    lines.push('\nEach scene is flown through with its system on, at a pinned quality, five ways: as many frames drawn as this class of phone draws a Next Gen game (60 a second on a top phone); 30 drawn and nothing made; and 30 drawn with a frame made between each pair (30 → 60, what Auto does on a phone where a game cannot hold 60): blended (between the last two drawn frames) as before (the old order: the last drawn frame shown first, and the made frame waiting behind its own drawn frame on the chip), blended as now (the made frame first, on the drawn frame\'s refresh and before that frame is drawn, so each has a refresh of the chip to itself) and ahead (guessed past the newest). In all three a made frame is dropped only while the chip has not finished work it was handed more than a 60th of a second before. Frame generation is forced on or off for each run whatever Settings say, and the screen is asked for the rate a game drawn that way would get. pictures a second: the drawn and made frames that were sent to a refresh (a refresh that showed the same picture again is not counted), with how many of them were drawn; worst 1% and longest are of the gaps between them. ready for the next refresh: of the pictures sent, how many the chip had finished in time for the very next refresh (the chip says when it has finished each; a picture not ready is shown a refresh late). by the chip\'s finish: the pictures a second and the worst 1% again, with each picture counted on the first refresh after the chip finished it, which is nearer to what the eye gets than the count of pictures sent. chip: the graphics chip\'s time for each drawn frame with the frames made after it, where the phone tells it; a made frame: its own chip time, and where it went (moving: each pixel along its motion; motion: the optical flow and which tiles are easy, once a pair; picture: putting it together; holes: filling what was uncovered; keeping: the newest frame kept for the next pair); chip time a picture shares a drawn frame\'s time among the pictures it gave. (A phone clocks its chip down at half rate, so frames drawn with none made take it longer.) "the page got": fewer refreshes than the screen\'s rate, where the phone held them back because the chip was behind.');
     return lines.join('\n');
   }
   lines.push('\nEach scene is flown through the same way with the system off, then on, at a pinned quality, so the runs can be compared. A frame rate cannot go above the screen\'s rate. chip: the graphics chip\'s time for a frame, where the phone tells it (WebGPU), and in brackets where it went: scene is the game\'s own things, shadows the shadow maps, AO the soft shading in corners, bloom the glow, finishing the pass that lays those on and grades the small picture, upscale the passes that make the full-size picture from it, reflections the passes that find what shiny things reflect (on the screen, or by sending rays through a copy of the scene), effects the other passes, to screen the last one. chip work: the chip\'s time measured against the passes that do the same work in every run (finishing, upscale, bloom, to screen), so a run in which the phone\'s chip slowed down (hot, or waiting on the code) is compared at the same speed; go by it where the two disagree. freezes: frames that took 70 ms or more, and what held each up: the engine\'s code (its own time for that frame was half the frame or more; with the part most went in), other code (a script the browser saw run that long), or neither: the code was done early and the frame came late all the same, which is the graphics chip or the phone itself. code: the time the engine\'s own code took to draw a frame, and in brackets where it went: scene pass is three\'s work on the game\'s things (finding what is in view, sorting, setting up each draw), shadow maps the same for the shadows, passes the full-screen passes after the scene, the rest the 3D kit\'s own steps that are not named. ready in: how long the system took to build what it needs (kept on the phone afterwards, so a second tour has it at once).');

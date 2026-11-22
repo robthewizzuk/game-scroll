@@ -545,30 +545,37 @@ it once after each start of the app, so a later build can be checked on the same
 Under **Play**, **Frame generation** flies four of those scenes (the town, the square, the forest and the
 yard: houses and shadows, people, thin leaves, smoke and fire) with their system on, five ways each:
 
-- as many frames drawn as this class of phone draws a Next Gen game (every refresh on a top phone),
-- half the screen's rate drawn and nothing made,
-- half drawn with the refreshes between blended as before (each made frame on its real frame's refresh,
-  every tile the full way, none dropped: `HD.fgPace = 'after'`, `HD.fgQuick = false`, `HD.fgDrop = false`),
-- half drawn with the refreshes between blended as now (paced by the chip's times, easy tiles the quick
-  way, a made frame that would come late dropped),
-- half drawn with the refreshes between guessed ahead of the newest.
+- as many frames drawn as this class of phone draws a Next Gen game (60 a second on a top phone),
+- 30 drawn and nothing made,
+- 30 drawn with a frame between each pair blended as before (the old order, `HD.fgPace = 'early'`: the
+  last real frame shown first, the made frame behind its own real frame on the chip),
+- 30 drawn with a frame between each pair blended as now (`HD.fgPace = 'lead'`: the made frame first, on
+  the real frame's refresh, so each has a refresh of the chip to itself),
+- 30 drawn with a frame between each pair guessed ahead of the newest.
+
+The three with frames made are 30 → 60, the one way a phone's Auto makes frames. (Until 2026-11-22 they
+were half the screen's rate with the rest made, 60 → 120 on a top phone, which no game there is given.)
 
 Each run is paced the way the app paces a game (`src/main.js` `frame()`: a real frame on a steady beat,
 and `speed.between` on the refreshes between). Frame generation is forced on or off for the run whatever
 Settings say (`speed.forceFrameGen`), and the screen is asked for the rate a game drawn that way would get
 (`speed.standIn`). Each step of a made frame is timed as a pass of its own (`HD.fgParts`), so the report
-says where a made frame's time goes. About 10 minutes at 20 seconds a run.
+says where a made frame's time goes. The chip also says when it has finished each picture's work
+(`HD.fgDone`, from WebGPU's `onSubmittedWorkDone`), so the report can say how many pictures were ready
+for the very next refresh, and count them again on the refresh each could first have been shown on
+(`speed.js` `onScreen`): "pictures a second" counts what was sent, "by the chip's finish" is nearer to
+what the eye gets. About 10 minutes at 20 seconds a run.
 
 ```
 SQUARE · crowds · 300 people and dogs walking, running and standing in a square · made in 0.4 s
-  120 drawn, none made       112 pictures a second · worst 1% 71 · longest 25 ms · chip 8.1 ms a drawn frame (scene 4.2, …) · code 1.9 ms · 3D at 907 x 1434 · screen 120 Hz
-  60 drawn, none made        60 pictures a second · … · screen 60 Hz
-  60 + 60 blended before     92 pictures a second (50 drawn) · … · chip 13.8 ms a drawn frame (made frames 7.8, …) · a made frame 7.6 ms (picture 2.9, moving 2.2, …) · the made frame on the real one's refresh · …
-  60 drawn, 60 blended       116 pictures a second (58 drawn) · … · chip 10.3 ms a drawn frame (made frames 4.1, …) · a made frame 4.1 ms (…) · each frame on a refresh of its own · 81% of tiles the quick way · …
-  60 drawn, 60 ahead         118 pictures a second (59 drawn) · …
-  = a made frame: 7.6 ms blended before, 4.1 ms blended, 4.0 ms ahead of chip time, against 6.0 ms for a drawn frame with the chip as busy
-  = 60 drawn, 60 blended against 60 + 60 blended before: 116 pictures a second against 92 · worst 1% 80 against 22 · a made frame 4.1 ms against 7.6
-  = 60 drawn, 60 blended against 120 drawn, none made: 116 pictures a second against 112 · worst 1% 80 against 71 · 1.6 times less chip time a picture
+  60 drawn, none made        60 pictures a second · worst 1% 55 · longest 25 ms · chip 12.1 ms a drawn frame (scene 4.2, …) · ready for the next refresh: 96% of 1790 real ones · by the chip's finish 59 pictures a second on screen, worst 1% 30 · code 9.9 ms · 3D at 907 x 1434 · screen 60 Hz
+  30 drawn, none made        30 pictures a second · … · screen 60 Hz
+  30 + 30 blended before     60 pictures a second (30 drawn) · … · chip 24.8 ms a drawn frame (made frames 9.8, …) · a made frame 9.8 ms (picture 4.1, moving 3.6, …) · the made frame behind its real frame, each real frame given two refreshes (30 → 60, the old order) · ready for the next refresh: 22% of 890 made frames, 99% of 895 real ones · by the chip's finish 37 pictures a second on screen, worst 1% 20 · …
+  30 drawn, 30 blended       60 pictures a second (30 drawn) · … · a made frame 9.6 ms (…) · the made frame first, each real frame given two refreshes (30 → 60) · ready for the next refresh: 98% of 892 made frames, 95% of 894 real ones · by the chip's finish 59 pictures a second on screen, worst 1% 30 · 81% of tiles the quick way · …
+  30 drawn, 30 ahead         60 pictures a second (30 drawn) · …
+  = a made frame: 9.8 ms blended before, 9.6 ms blended, 7.9 ms ahead of chip time, against 13.0 ms for a drawn frame with the chip as busy
+  = 30 drawn, 30 blended against 30 + 30 blended before: 60 pictures a second against 60 · worst 1% 55 against 54 · a made frame 9.6 ms against 9.8
+  = 30 drawn, 30 blended against 60 drawn, none made: 60 pictures a second against 60 · worst 1% 55 against 55 · 1.1 times less chip time a picture
 ```
 
 (Made-up numbers, to show the shape.) `pictures a second` counts the drawn and made frames that reached
@@ -586,7 +593,9 @@ time (frame generation is WebGPU only), and the report says so.
 In a test browser, `__gs.tour({ scenes: true, framegen: true, alternate: true, seconds, size, only })`
 runs them (`alternate`: every other refresh is one between real frames, since a software renderer's
 frames come too slowly for a beat); `node scripts/app-test.cjs framegen` runs the square that way on WebGPU's
-software renderer.
+software renderer, with `__hd.fgDrop = false`: a made frame is dropped while the chip is behind, which a
+software renderer always is. `node scripts/framegen-games.cjs <id> --pace lead` plays real games with 30 → 60's
+order and checks that each made frame sits between the real frames shown before and after it.
 
 ## Measuring engine speed: perf-bench
 

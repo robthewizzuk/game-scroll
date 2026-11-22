@@ -875,29 +875,39 @@ async function framegenScenes() {
   await q.game('bunker-breakout');
   const fg = await q.evaluate(async () => {
     // (a real frame more than a quarter of a second after the last counts as a pause, and frame generation starts
-    // afresh: on a slow build machine every frame is that late, so nothing was ever made: the gap is raised for the run)
-    __hd.direct = true; const steps = [], gap = __hd.fgGap; __hd.fgGap = 5000;
+    // afresh: on a slow build machine every frame is that late, so nothing was ever made: the gap is raised for the run.
+    // And a made frame is dropped while the chip is behind, which a software renderer taking 150 ms a frame always
+    // is: that is turned off for the run, so there are made frames to check)
+    __hd.direct = true; const steps = [], gap = __hd.fgGap, drop = __hd.fgDrop; __hd.fgGap = 5000; __hd.fgDrop = false;
     const res = await __gs.tour({ scenes: true, framegen: true, alternate: true, seconds: 2, size: .1, only: ['square'], onStep(s) { steps.push(`${s.i + 1}/${s.n} ${s.game.title}: ${s.what}`); } });
-    __hd.direct = false; __hd.fgGap = gap; await new Promise(r => setTimeout(r, 400));
+    __hd.direct = false; __hd.fgGap = gap; __hd.fgDrop = drop; await new Promise(r => setTimeout(r, 400));
     const s = res.scenes[0];
-    return { text: res.text, steps, error: s?.error, modes: (s?.modes || []).map(m => ({ key: m.key, name: m.name, frames: m.frames, pictures: m.pictures, drawn: m.drawn, how: m.how, backend: m.backend, pace: m.pace, madeMs: m.madeMs, dropped: m.dropped, easy: m.easy })), active: __gs.active?.def.id, stage: !!document.querySelector('.tour-stage') };
+    return { text: res.text, steps, error: s?.error, modes: (s?.modes || []).map(m => ({ key: m.key, name: m.name, frames: m.frames, pictures: m.pictures, drawn: m.drawn, how: m.how, backend: m.backend, pace: m.pace, madeMs: m.madeMs, dropped: m.dropped, easy: m.easy, screen: m.screen })), done: __hd.fgDone, active: __gs.active?.def.id, stage: !!document.querySelector('.tour-stage') };
   });
   const M = k => fg.modes.find(m => m.key === k) || {};
   check(!fg.error && fg.modes.map(m => m.key).join() === 'every,half,before,blend,ahead' && fg.modes.every(m => m.frames > 3 && m.pictures >= 3 && m.backend === 'webgpu'),
-    'frame generation is timed in the square five ways: as many drawn as the phone draws, half of them, and half with the rest blended as before, blended as now, then made ahead', JSON.stringify(fg.modes));
+    'frame generation is timed in the square five ways: as many drawn as the phone draws, 30 a second, and 30 with a frame between each pair blended as before, blended as now, then made ahead', JSON.stringify(fg.modes));
   check(M('half').pictures === M('half').drawn && !M('half').how && M('before').how === 'blend' && M('blend').how === 'blend' && M('ahead').how === 'ahead' && ['before', 'blend', 'ahead'].every(k => M(k).pictures > M(k).drawn * 1.5),
     'with none made only the drawn frames are new pictures; blended and ahead, the refreshes between show made frames', JSON.stringify(fg.modes));
-  check(M('before').pace === 'after' && ['first', 'after', 'early'].includes(M('blend').pace) && (M('blend').madeMs == null) === (M('before').madeMs == null),
-    'blended before puts the made frame on the real one\'s refresh; as now, it is paced by the chip\'s times ("early", 30 → 60, where the chip holds under 45 a second, as a test machine does)', JSON.stringify(fg.modes));
+  check(M('before').pace === 'early' && M('blend').pace === 'lead' && (M('blend').madeMs == null) === (M('before').madeMs == null) && ['before', 'blend', 'ahead'].every(k => M(k).name.startsWith('30 ')) && M('half').name === '30 drawn, none made',
+    'the runs with frames made are 30 → 60: blended before in the old order (the made frame behind its real frame), as now with the made frame first', JSON.stringify(fg.modes));
+  // (the chip says when it has finished each picture: every run that got enough of them says how many were ready for
+  // the next refresh; on a test machine's software renderer few are, which is not what is checked here)
+  const scr = fg.modes.filter(m => m.screen);
+  check(fg.done == null && scr.every(m => m.screen.fps > 0 && m.screen.low > 0 && m.screen.n.real > 0 && m.screen.ok.real <= m.screen.n.real && m.screen.ok.made <= m.screen.n.made && (['before', 'blend', 'ahead'].includes(m.key) ? m.screen.n.made > 0 : m.screen.n.made === 0))
+    && (!scr.length || /ready for the next refresh: (\d+% of \d+ made frames, )?\d+% of \d+ real ones.* · by the chip's finish \d+ pictures a second on screen, worst 1% \d+/.test(fg.text)),
+    'each run says how many of its pictures the chip had finished for the next refresh, made frames only where frames are made', JSON.stringify({ done: String(fg.done), scr: scr.map(m => [m.key, m.screen]) }));
   const told = !/chip time not told/.test(fg.text);
   check(/^Game Scroll engine test scenes, GSFG frame generation · /.test(fg.text) && /\nPICTURE: WebGPU · .* · GSFG as each run says, for a \d+ Hz screen · /.test(fg.text)
-    && /\n  \d+ drawn, \d+ blended +\d+ pictures a second \(\d+ drawn\) · worst 1% \d+ · longest \d+ ms · .*(each frame on a refresh of its own|the made frame on the real one's refresh|each real frame given two refreshes \(30 → 60\)) · .*code [\d.]+ ms · 3D at \d+ x \d+ · screen \d+ Hz/.test(fg.text)
-    && /\n  \d+ \+ \d+ blended before +\d+ pictures a second \(\d+ drawn\) · .*the made frame on the real one's refresh · /.test(fg.text)
+    && /\n  30 drawn, 30 blended +\d+ pictures a second \(\d+ drawn\) · worst 1% \d+ · longest \d+ ms · .*the made frame first, each real frame given two refreshes \(30 → 60\) · .*code [\d.]+ ms · 3D at \d+ x \d+ · screen \d+ Hz/.test(fg.text)
+    && /\n  30 \+ 30 blended before +\d+ pictures a second \(\d+ drawn\) · .*the made frame behind its real frame, each real frame given two refreshes \(30 → 60, the old order\) · /.test(fg.text)
     && (!told || (/\n  \d+ drawn, \d+ blended +.*chip [\d.]+ ms a drawn frame \(.*made frames [\d.]+.*\) · a made frame [\d.]+ ms \(.*picture [\d.]+.*\)/.test(fg.text)
       && /\n  = a made frame: [\d.]+ ms blended before, [\d.]+ ms blended, [\d.]+ ms ahead of chip time/.test(fg.text)))
     && /\n  = \d+ drawn, \d+ blended against \d+ \+ \d+ blended before: \d+ pictures a second against \d+ · worst 1% \d+ against \d+/.test(fg.text)
     && /\n  = \d+ drawn, \d+ ahead against \d+ drawn, none made: \d+ pictures a second against \d+ · /.test(fg.text),
     'the report says what a made frame costs the chip and where, sets blend as now against blend before, and both against drawing frames alone', fg.text);
+  check(/five ways: as many frames drawn as this class of phone draws a Next Gen game \(60 a second on a top phone\); 30 drawn and nothing made; and 30 drawn with a frame made between each pair/.test(fg.text) && /ready for the next refresh: of the pictures sent/.test(fg.text) && !/dropped as late|that would come late/.test(fg.text),
+    'and its last lines say what the five ways are now, and what "ready for the next refresh" means', fg.text.slice(-1600));
   check(fg.active === 'bunker-breakout' && !fg.stage && fg.steps.some(t => /^4\/5 Square · \d+ drawn, \d+ blended: getting ready$/.test(t)), 'afterwards the feed is back on the game it was on', JSON.stringify({ active: fg.active, stage: fg.stage, steps: fg.steps }));
   if (process.env.SHOTS) require('fs').writeFileSync(process.env.SHOTS + '/framegen-report.txt', fg.text);
   await q.done(); await g.close();
