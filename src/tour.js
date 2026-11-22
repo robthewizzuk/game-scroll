@@ -28,6 +28,7 @@ import { rng as makeRng } from './kit/math.js';
 import { screenHz, fpsFor, fpsPick, phoneClass, settledFor, speed } from './kit/speed.js';
 import { gpuName, hasWebGPU, gpuPick } from './kit/gpu.js';
 import { power } from './kit/power.js';
+import { textStats } from './kit/texts.js';
 import { prefs } from './kit/prefs.js';
 
 const SLOW_MS = 25, FREEZE_MS = 70;   // the same lines src/perf.js draws
@@ -235,7 +236,7 @@ export async function phone() {
 /* ---------- one game ---------- */
 async function tourGame(driver, g, o, live) {
   const res = { id: g.id, title: g.title, style: String(g.tag || '').split(' · ')[0] || ERAS[g.era] || '', loaded: false, loadMs: 0, played: 0, rounds: 0, score: 0, errors: [], early: 0, note: '', heat: power.heat };
-  const dts = [], works = [];
+  const dts = [], works = [], texts0 = textStats();
   let roundMs = 0, collecting = false;
   perf.tap = {
     frame(id, dt, work) { if (!collecting || id !== g.id) return; dts.push(dt); works.push(work); if (dt >= FREEZE_MS && roundMs < EARLY_MS) res.early++; roundMs += dt; },
@@ -292,6 +293,7 @@ async function tourGame(driver, g, o, live) {
     const budget = 1000 / fpsFor(s.def);
     Object.assign(res, summarise(dts, works, budget), { target: Math.round(1000 / budget), hz: screenHz() });
     if (is3D(g)) { res.draws = speed.gpu ? 'WebGPU' : 'WebGL'; const q = settledFor(g.id); if (q && q.tier != null) res.tier = `${q.tier}${q.lvl != null ? '/' + q.lvl : ''}`; }
+    { const x = textStats(); if (x.builds > texts0.builds) res.texts = [x.hits - texts0.hits, x.builds - texts0.builds, x.ms - texts0.ms]; if (x.off) res.textsOff = x.off; }   // (shader text kept from an earlier start: kit/texts.js)
     if (res.played < limit * .5 && !o.stopped() && !res.errors.length) res.note = `only ${(res.played / 1000).toFixed(0)} s of play`;
     return res;
   } catch (e) {
@@ -355,6 +357,7 @@ function gameLine(r) {
       `slow ${pct(r.slow)}`, `freezes ${r.freezes}${r.early ? ` (${r.early} as a round started)` : ''}`, `game code ${r.work.toFixed(1)} ms`);
   } else parts.push('no frames timed');
   if (r.draws) parts.push(r.draws + (r.tier ? `, quality ${r.tier}` : '') + (r.full ? ', full screen' : ''));
+  if (r.texts) parts.push(`${r.texts[0]} of ${r.texts[1]} shaders from kept text, ${(r.texts[2] / 1000).toFixed(1)} s building them`);
   parts.push(`${r.rounds} round${r.rounds === 1 ? '' : 's'}, best ${r.score}`);
   if (r.heatAfter) parts.push(`phone ${heatWord(r.heatAfter)}`);
   if (r.note) parts.push(r.note);
@@ -383,6 +386,7 @@ export function reportText(t) {
   const counts = ORDER.filter(v => by(v)).map(v => `${by(v)} ${v}`).join(' · ') || 'none';
   lines.push(`\nGAMES (${n} played for ${t.seconds} s each): ${counts}`,
     ...[...t.games].sort((a, b) => ORDER.indexOf(a.verdict) - ORDER.indexOf(b.verdict)).map(gameLine));
+  const off = t.games.find(r => r.textsOff); if (off) lines.push(`\nKept shader text is off: ${off.textsOff}`);
   lines.push('\nSLOW: under 85% of the frame rate the game aims for. STUTTER: 3 or more freezes (frames of 70 ms or longer) in play, or 1 frame in 20 slow. worst 1%: the frame rate of the slowest hundredth of frames.');
   return lines.join('\n');
 }

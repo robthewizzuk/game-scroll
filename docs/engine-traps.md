@@ -81,6 +81,68 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   `scene.environmentIntensity` and the lamp pool every frame). Gravity Grip's white car backs survived the lamps
   and the headlight going off: they were the studio's ceiling panel, mirrored.
 
+**Shader text kept between starts (`src/kit/texts.js`)**
+
+- three writes a shader's text and decides its slots in one pass. While `generate` writes the WGSL it also registers
+  each uniform, picture and vertex list (`getUniformFromNode`, `getAttribute`, `getBufferAttributeFromNode`), and
+  the bind groups are made from those. A kept text handed back alone gives a shader with nothing bound: the
+  registrations have to be made again, in the same order, on this start's own nodes. `setup` cannot be skipped at
+  all (it makes the nodes that hold the live links to this start's materials, lights and pictures), and it is
+  about 45% of a build's time.
+- Nodes join a build after `setup`. three sets a node up the first time something reaches it, and for many that is
+  during `analyze` or `generate` (the node list grew after setup in 177 of Long Shadow's 184 builds). A fingerprint
+  taken after setup has to read through to nodes that are not in `builder.nodes` yet, and a build where a node
+  that takes a slot appears only while the text is written cannot be replayed (about 1 in 8: they are counted as
+  `unfit` and built as before).
+- Writing a shader's text leaves marks on the nodes themselves, read later. `TextureNode.generate` sets
+  `_samplerComparison` on a shadow picture's node, and the kind of sampler in the bind group (comparing or not) is
+  decided from that mark when the group is first drawn; `BufferAttributeNode.generate` sets its `name` and
+  `bufferType`. A replay that skipped the first gave every shader that reads a shadow a sampler of the other kind
+  than its pipeline's, and the chip refused the draw ("Bind group layout of pipeline layout does not match"). The
+  texts and the registrations were all right, so comparing those found nothing. The store now notes every node's own
+  fields at the stop, and keeps and puts back whatever plain value differs at the build's end (`left`); a build
+  that leaves anything else on a node (another node, a list) is not kept.
+- `for (const k in node)` walks the few hundred TSL chaining methods three puts on `Node.prototype` (they are
+  enumerable). Reading a node's own fields is `Object.keys(node)`: the other took 20 minutes for one game's builds.
+- three's own key for a built shader (`getMaterialCacheKey`, `getDynamicCacheKey`) holds ids handed out in this
+  session, so it cannot name anything kept on the phone.
+- A function's text is a fair stand-in for a TSL function only inside one build of the app: the fingerprint
+  holds the build's code version (`codeVersion` in `vite.config.js`) beside it, and a value a TSL function reads
+  from outside itself (a kit setting it closes over) must be told to the store (`TEXTS.also` in `hd3d.js`), or
+  two different texts get one fingerprint. `node scripts/texts-check.cjs` is what finds that: run it after adding
+  a setting a node's code reads.
+- A fingerprint that reads anything of this start alone finds nothing at the next one, and nothing says so: the
+  texts are simply written again (count `hits` at a second start, not only `kept` at the first). Found so far on
+  nodes: three's debug label of a shadow pass (`InspectorNode.name`, "DirectionalLight Shadow [ ID: 40 ] / Depth",
+  the light's id), `ModelNode.object3d` (whichever mesh was drawn last, or none yet), the scene the kit hangs on
+  its lights node (`gsScene`), and the order of a node's fields when two things add one each (`gsScene` before
+  or after three's `_listeners`): left-out fields are left out of the list of names too. `TEXTS.trace` is called
+  through a fingerprint with the running word; two launches' traces side by side name the first field that differs.
+- A block of values that many shaders share (the 'render' group: lights, shadows, the camera) is ONE bind group,
+  made by whichever shader was built first in this run. `builder.getBindings()` hands every later builder that
+  object, with the first shader's names for the members (`nodeUniform85` where this shader's text says
+  `nodeUniform83`): comparing a build's slots by it turned a good kept text away once in a few launches. The
+  names and the order a shader's own text is written with are in `builder.uniformGroups[name].uniforms`.
+  The order itself is by name, then kind, then node id (`sameText` in `gpu.js`), and most of three's light and
+  shadow values have no name: which of two lights was met first decides their order in the text, so the order
+  of those ids (never the ids) is in the fingerprint (`blockOrder`).
+- A small game builds its first shaders within a frame or two of the graphics device being made. Its kept texts
+  read from IndexedDB only after that came too late, and the check's later starts found a quarter of them
+  (Lighthouse Watch 9 of 34). The row is now read while the device is made, and while a sleeping card is looked at.
+- The lamps in a clustered grid are a picture the shader reads, and three keys a shader by the other lights alone:
+  `_lights`, `clusteredLights` and `_lightSortOrder` on a clustered lights node are left out of the fingerprint (only whether there are
+  any). In it, a game that places its lamps by chance (Gravity Grip: 24 or 26) gave every lit shader a new
+  fingerprint at each start.
+- The Classic Console renderer shares three's `WGSLNodeBuilder` (and its prototype, which the store wraps) with
+  other settings (forward depth, no `sameText`). The store only takes builders of a renderer it was given
+  (`renderer.gsTexts`, which is also that renderer's own facts in the fingerprint).
+- A build that throws makes three draw that object with a plain `NodeMaterial` and say "THREE.TSL: Error" once:
+  nothing else shows. A kept text turned away after its registrations were made (the slots guard) must not throw:
+  the builder is made new in place and three builds it (`finish`, `TEXT_STATS.again`; launch 4 of the check).
+- Numbers that pass 31 bits are boxed by Chrome when they are kept in a module's `let`: a hash whose two running
+  words lived there made a little garbage at every step. In an `Int32Array(2)` the same fingerprint is about three
+  times faster in Chrome, and no faster in Node: time such code in the browser.
+
 ## Depth is reversed on WebGPU
 
 The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane and 0 at the far one (`REVERSED` in
