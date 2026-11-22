@@ -54,6 +54,12 @@ const TOOLS = [
     run: async () => [text(readFileSync(join(ROOT, 'docs', 'feel-words.md'), 'utf8'))],
   },
   {
+    name: 'file_map',
+    description: "A map of a big file made now, so you read the part you need and not the whole file: its classes, functions and big constants with line ranges, sizes and what their comments say (a Markdown file: its headings). With names: everything named like them, where it sits and what is inside it. file empty: the biggest files in the repo.",
+    inputSchema: { type: 'object', properties: { file: { type: 'string', description: "A path from the top of the repo: 'src/kit/hd3d.js', 'src/games/long-shadow.js', 'docs/testing.md' (empty: list the big files)" }, names: { type: 'array', items: { type: 'string' }, description: "Only what is named like these: ['shadow', 'sun']" } } },
+    run: async ({ file, names }) => [text(said(await run('file-map.mjs', file ? [String(file), ...(names || []).map(String)] : ['--big'])))],
+  },
+  {
     name: 'new_game',
     description: 'Starts a new game from the style\'s template: writes src/games/<id>.js, a small working game with a knobs block, to change into the new game. Read AGENTS.md\'s rules first (original, one file, only gs, touch first).',
     inputSchema: { type: 'object', properties: { id: ID, style: { type: 'string', enum: STYLES } }, required: ['id', 'style'] },
@@ -122,7 +128,7 @@ const fail = (id, code, message) => send({ jsonrpc: '2.0', id, error: { code, me
 async function handle(m) {
   const { id, method, params = {} } = m;
   if (method === 'initialize') return reply(id, { protocolVersion: params.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'game-scroll', version: VERSION },
-    instructions: 'Game Scroll: each game is one file in src/games using only gs. Read AGENTS.md for the rules. Before using a part of gs, kit_guide it; find_examples shows real use. Make a game with new_game, check it with check_game until it passes, tune it with knobs, and look with play_and_watch before and after a change.' });
+    instructions: 'Game Scroll: each game is one file in src/games using only gs. Read AGENTS.md for the rules and docs/making-a-game.md before writing a game (docs/engine-work.md before changing shared code). Before using a part of gs, kit_guide it; find_examples shows real use. Make a game with new_game, check it with check_game until it passes, tune it with knobs, and look with play_and_watch before and after a change.' });
   if (method === 'ping') return reply(id, {});
   if (method === 'tools/list') return reply(id, { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
   if (method === 'tools/call') {

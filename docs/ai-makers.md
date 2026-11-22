@@ -32,6 +32,7 @@ engine instead of guessing. Its tools:
 | `kit_guide` | a part of `gs` explained (docs/kits): what to know, its types, examples, the shortest real games using it; no name: the index |
 | `find_examples` | how real games use a part (`Physics.rope`, `Feel.coin`), shortest first, with the lines |
 | `feel_words` | which knob a word like *floaty*, *snappy* or *unfair* moves |
+| `file_map` | a map of a big file made now: its classes and functions with line ranges and what their comments say, or only what is named like a word; no file: the biggest files |
 | `new_game` | a new game from a style's template |
 | `check_game` | every check in one report: each problem's line, code and fix (`quick` for the code checks alone) |
 | `knobs` | a game's feel numbers with ranges; `set` changes them in the file |
@@ -51,12 +52,14 @@ Setting it up (it runs `node scripts/mcp.mjs` in the repo; no packages to instal
 - **VS Code (Copilot agent mode)**: `.vscode/mcp.json`: `{ "servers": { "game-scroll": { "command": "node", "args": ["scripts/mcp.mjs"] } } }`.
 
 Without MCP, the same tools are commands: `npm run kit <name>`, `node scripts/examples.mjs <name>`, `npm run check <id>`,
-`npm run knobs <id>`, `npm run watch <id> [knob changes]`, `npm run speed <id>`, `node scripts/budget.cjs --lab <file>`.
+`npm run knobs <id>`, `npm run watch <id> [knob changes]`, `npm run speed <id>`, `node scripts/budget.cjs --lab <file>`,
+`npm run map <file> [name]`.
 
 ## Chat apps (ChatGPT, Gemini, Claude.ai)
 
 1. Run `npm run ai-prompt pocket > prompt.txt` (or `phone`, `color`, `advance`, `console`, `nextgen`, `ar`, `board`).
-   It joins the request (`docs/ai/game-prompt.md`), the rules and kit (`AGENTS.md`) and a starter template.
+   It joins the request (`docs/ai/game-prompt.md`), the steps and rules (`AGENTS.md`), the game file and styles
+   (`docs/making-a-game.md`), the kit index and a starter template.
 2. Open `prompt.txt`, describe your idea where it says so, and paste the whole thing into the chat.
 3. Save the code it gives you as `src/games/<id>.js` and run the checks:
    ```bash

@@ -17,10 +17,12 @@ const FLOWS = [['fold8-cover', 'fold8-inner', 'fold8-cover'], ['duo-cover', 'duo
     await p.goto(url); await p.waitForFunction(() => window.__gs, null, { timeout: 60000 }); await p.waitForTimeout(300);
     await p.evaluate(id => __gs.only(id), id); await p.waitForTimeout(200);
     // a game whose kit loads on first use (physics, 3D...) can't start until it's in
-    await p.waitForFunction(() => __gs.active && !__gs.active.loading, null, { timeout: 60000 }).catch(() => {});
+    // (a big 3D game takes 33 s alone and three times that when the browsers of a test machine share its cores; one
+    // still loading would not start, and used to be reported as "game was reset")
+    const LOAD_MS = 180000, probs = [];
+    await p.waitForFunction(() => __gs.active && !__gs.active.loading, null, { timeout: LOAD_MS }).catch(() => probs.push(`still loading after ${LOAD_MS / 1000} s`));
     await p.evaluate(() => __gs.start());
-    const probs = [];
-    for (const step of flow.slice(1)) {
+    for (const step of probs.length ? [] : flow.slice(1)) {
       await p.setViewportSize(SIZES[step]); await p.waitForTimeout(400);
       // Software-rendered 3D games can take a few slow frames before the refit lands, so give the
       // layout up to 5 s to settle; a game that never fits still fails.

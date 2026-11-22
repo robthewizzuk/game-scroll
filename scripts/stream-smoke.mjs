@@ -47,7 +47,9 @@ const open = async () => {
 let spare = await open();
 const ids = argv.length ? argv : await spare.p.evaluate(() => __gs.GAMES.map(g => g.id));
 let failed = 0;
-const LOAD_MS = 90000;
+// (measured 2026-11: the biggest 3D game loads in 33 s alone on a 4-core test machine and in 93 s with four browsers
+// loading at once, and GitHub's machines are slower still; a game that never loads still fails, 90 s later than before)
+const LOAD_MS = 180000;
 await pool(ids, n, async () => { const w = spare || await open(); spare = null; return w; }, async (w, id) => {
   const { p } = w; w.errs = []; const errs = w.errs;
   try {

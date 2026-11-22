@@ -14,6 +14,7 @@
     "preview": "vite preview --host",
     "check": "node scripts/check.mjs",
     "check-changed": "node scripts/check-changed.mjs",
+    "map": "node scripts/file-map.mjs",
     "examples": "node scripts/examples.mjs",
     "knobs": "node scripts/knobs.mjs",
     "speed": "node scripts/budget.cjs",
