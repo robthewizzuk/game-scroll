@@ -351,7 +351,15 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   nothing. As shipped (the flicker hold and the locks) that is one pass over the drawn picture where
   there were two, over two dozen fewer reads for each of its pixels, three fewer for each pixel of the screen and
   about 12 bytes a drawn pixel less memory, for the same picture. `__hd.info.gpuParts.upscale` now
-  counts all of SGSR 2's passes (two of them used to be counted as `effects`).
+  counts all of SGSR 2's passes (two of them used to be counted as `effects`). Two of our own parts have a
+  switch the same way, for measuring what each costs: the locks on thin things (the second digit) and the
+  sharp history read (the eighth; 0 reads the history plainly, as Qualcomm's shader does). With the locks
+  off the history has no lock picture beside it. `__hd.info.gpuSteps` splits GSSR's chip time into its steps
+  (`upscale:motion`, `upscale:flicker`, `upscale:blend`), and the phone test tour's **GSSR upscaling** choice
+  flies two scenes with each part off in turn and says what each comes to on that phone
+  ([testing.md](testing.md), "GSSR's parts on a phone").
+- The see-through mask GSSR reads (how much of each pixel smoke, glass or sparks cover) is one channel of 8
+  bits. It was four of 16, with only the first read: 7 bytes a drawn pixel fewer written and kept.
 - WebGPU times each frame on the graphics chip where the phone allows it (`__hd.info.gpuMs`: every
   pass since the last frame, compute work included, which
   `__hd.info.gpuCompute` gives on its own; `__hd.info.gpuParts` says where it went, in milliseconds a

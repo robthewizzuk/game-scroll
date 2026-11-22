@@ -369,7 +369,7 @@ jobs:
 
   # The upscalers against the same scene drawn at twice the size (scripts/upscale-compare.cjs): SGSR 2 no
   # worse than a plain stretch, and our changes to it no worse than Qualcomm's shader as it was; on WebGPU
-  # also the sharper textures under it. The WebGPU run is split in three by scene (about 5 to 7 minutes each
+  # also the sharper textures under it. The WebGPU run is split in four by scene (about 5 to 7 minutes each
   # on GitHub's machines, 20 in one; "=name" is that scene alone); "sgsr (webgl)" is the WebGL fallback's
   # own shader (sgsr2.js), which runs only when a file that reaches WebGL changes.
   sgsr:
@@ -384,6 +384,7 @@ jobs:
           - { part: 'webgpu 1', scenes: 'still,camera-moves,box-moves' }
           - { part: 'webgpu 2', scenes: '=anti-aliasing,=anti-aliasing-still,textured-still' }
           - { part: 'webgpu 3', scenes: '=anti-aliasing-box,textured-camera' }
+          - { part: 'webgpu 4', scenes: 'pane-moves' }
     name: sgsr (${{ matrix.part }})
     steps:
       - uses: actions/checkout@v7

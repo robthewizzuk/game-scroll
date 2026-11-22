@@ -298,6 +298,9 @@ function startGame(def) {
 // drawn into pictures of their own), show (the last pass, onto the screen), compute }, in
 // milliseconds a frame. three tells its inspector as each pass begins (the name its time comes back under,
 // what is drawn and into which picture, the compute list sent), and partOf() files it.
+// HD.info.gpuSteps: the same for the steps inside a part, where its pictures name them (rt.gsStep): GSSR's, as
+// { 'upscale:motion' (each pixel's motion and depth clip), 'upscale:flicker' (the flicker hold's brightness history),
+// 'upscale:blend' (the full-size pass) }. They add up to the part, and nothing steers by them: the tour's GSSR runs tell them.
 // A phone clocks its chip down until the work fills the time it is given (the Fold 8, 2026-11-22: the same frame
 // 6.6 ms drawn 120 times a second, 12.6 ms at 60, 20.8 ms at 30), so these times say how busy the chip is kept, not
 // how fast it could be: docs/engine-traps.md, "The chip's times on a phone".
@@ -312,7 +315,7 @@ function startGame(def) {
 // (up to 3.7x, 2026-11-13).
 export const chipFits = (gpuMs, wallMs) => !(gpuMs > wallMs * 2 + 2);
 const BAD = 6;
-const GT = { n: 0, busy: false, at: 0, fits: [] }, PARTS = new Map();
+const GT = { n: 0, busy: false, at: 0, fits: [] }, PARTS = new Map(), PSTEPS = new Map();
 function partOf(o, rt) {
   if (rt?.gsPart) return rt.gsPart;   // (a picture marked by who made it: the bloom's, the upscaler's)
   if (o?.isScene) return o.name.startsWith('Shadow Map') ? 'shadows' : 'scene';   // (three names the scene so while it draws a shadow map)
@@ -322,7 +325,11 @@ function partOf(o, rt) {
 function gpuParts(r) {
   const ins = r.inspector; if (!ins || ins.gsParts) return; ins.gsParts = true;
   const was = ins.beginRender, wasC = ins.beginCompute;
-  ins.beginRender = function (uid, scene, camera, rt) { if (PARTS.size > 4096) PARTS.clear(); PARTS.set(uid, partOf(scene, rt)); return was?.call(this, uid, scene, camera, rt); };
+  ins.beginRender = function (uid, scene, camera, rt) {
+    if (PARTS.size > 4096) { PARTS.clear(); PSTEPS.clear(); }
+    const part = partOf(scene, rt); PARTS.set(uid, part); if (rt?.gsStep) PSTEPS.set(uid, part + ':' + rt.gsStep);
+    return was?.call(this, uid, scene, camera, rt);
+  };
   ins.beginCompute = function (uid, nodes) { if (PARTS.size > 4096) PARTS.clear(); PARTS.set(uid, nodes?.gsPart || 'compute'); return wasC?.call(this, uid, nodes); };
 }
 // The code's time in three's own renders, by part (prof.js, while the frame lab or the test scenes report is on): each
@@ -347,7 +354,7 @@ function gpuTime(r) {
   if (!be?.trackTimestamp || HD.info.gpuOff) return;
   gpuParts(r);
   if (GT.busy) return;
-  const n = GT.n, by = {}, now = performance.now(), wall = GT.at ? (now - GT.at) / n : 0;
+  const n = GT.n, by = {}, steps = {}, now = performance.now(), wall = GT.at ? (now - GT.at) / n : 0;
   GT.n = 0; GT.busy = true; GT.at = now;
   // (a read that brought nothing new leaves three's list as it was: its frames list is a new one after each real read)
   const read = type => {
@@ -356,8 +363,8 @@ function gpuTime(r) {
     return r.resolveTimestampsAsync(type).then(() => {
       let s = 0;
       if (pool.frames !== was) for (const [uid, ms] of pool.timestamps) {
-        const part = PARTS.get(uid) || (type === 'compute' ? 'compute' : 'effects'); PARTS.delete(uid);
-        if (ms > 0 && ms < 1000) { s += ms; by[part] = (by[part] || 0) + ms; }
+        const part = PARTS.get(uid) || (type === 'compute' ? 'compute' : 'effects'), step = PSTEPS.get(uid); PARTS.delete(uid); PSTEPS.delete(uid);
+        if (ms > 0 && ms < 1000) { s += ms; by[part] = (by[part] || 0) + ms; if (step) steps[step] = (steps[step] || 0) + ms; }
       }
       return s;
     });
@@ -371,11 +378,12 @@ function gpuTime(r) {
     }
     HD.info.gpuMs = f; HD.info.gpuCompute = comp / n; heat.chip(f);   // (the heat model's load: heat.js)
     for (const k in by) by[k] /= n; HD.info.gpuParts = by;
+    for (const k in steps) steps[k] /= n; HD.info.gpuSteps = steps;
     if (f < 100) { Q.gsum += f; Q.gcnt++; if (f > Q.gmax) Q.gmax = f; }
   }, () => {}).finally(() => { GT.busy = false; });
 }
 function chipOff() {
-  const I = HD.info; I.gpuOff = true; I.gpuMs = I.gpuParts = null; I.gpuCompute = 0; Q.gsum = Q.gcnt = 0;
+  const I = HD.info; I.gpuOff = true; I.gpuMs = I.gpuParts = I.gpuSteps = null; I.gpuCompute = 0; Q.gsum = Q.gcnt = 0;
   console.warn('3D: the graphics chip\'s own times don\'t fit its frames here; the quality steps go by frame times');
 }
 // The quality steps' own record, for the frame lab's report (Rob's MacBook Air M5, 2026-11-14: Long Shadow stuttered
@@ -553,7 +561,7 @@ export const HD = {
    */
   get origin() { return ORIGIN_SET.far; }, set origin(m) { ORIGIN_SET.far = Math.max(0, +m || 0); },
   get originAt() { return ORIGIN_SET.at; }, set originAt(p) { ORIGIN_SET.at = p || null; },
-  info: { skin: null, subgroups: '', gpuMs: null, gpuOff: false, gpuCompute: 0, gpuParts: null, calls: 0, tris: 0, cpu: 0, shadows: false, upscaled: false, backend: 'webgl', webgl: '', still: false, rw: 0, rh: 0, ow: 0, oh: 0, trace: null, refl: '', origin: null, half: 'full', spread: '', sky: '', gssrNet: '' },
+  info: { skin: null, subgroups: '', gpuMs: null, gpuOff: false, gpuCompute: 0, gpuParts: null, gpuSteps: null, calls: 0, tris: 0, cpu: 0, shadows: false, upscaled: false, backend: 'webgl', webgl: '', still: false, rw: 0, rh: 0, ow: 0, oh: 0, trace: null, refl: '', origin: null, half: 'full', spread: '', sky: '', gssrNet: '' },
   /** Things needing a shader not built yet wait (hidden) at most this long while it builds in the background (v.holdNew); hold = false: build it in the frame instead. */
   holdMs: 500, hold: true,
   /** WebGPU: a shader the view's frame would build is left out of that frame and built in the background (nowait.js). Unset: on while hold is; true / false: on / off whatever hold says. Never on a view's first frame. */

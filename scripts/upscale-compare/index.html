@@ -46,7 +46,13 @@ const strip = new T.Mesh(new T.PlaneGeometry(8, 2.4).rotateX(-Math.PI / 2), tm('
 const textured = on => { tex.visible = on; ground.visible = !on; };
 v.grade = { saturation: 1.1, contrast: 1.05 };
 const pose = f => { const a = f * .004; v.cam.position.set(Math.sin(a) * 9, 4, Math.cos(a) * 9); v.cam.lookAt(0, 1, 0); v.cam.updateMatrixWorld(); };
-const place = f => { mover.position.x = -3 + f * .05; };
+// a see-through pane that slides across in front of the fence (pane-moves): nothing behind it moves, so its motion is
+// nobody's, and the upscaler knows it is there only by the see-through mask the scene's pass writes (WebGPU:
+// hd3d-gpu-motion.js motionMRT). Without the mask the settled history behind it counts four times over and the pane
+// leaves a trail where it was. Hidden in the other runs.
+const pane = new T.Mesh(new T.PlaneGeometry(1.8, 1.5), gs.hd.pbr('#2f7fe8', { rough: .5 })); pane.material.transparent = true; pane.material.opacity = .55; pane.material.depthWrite = false;
+pane.position.set(-3, .85, 2.7); pane.visible = false; v.scene.add(pane);
+const place = (f, what = 'box') => { if (what === 'pane') { pane.position.x = -3 + f * .05; mover.position.x = -3; } else mover.position.x = -3 + f * .05; };
 // a lamp low over the ground that moves (lamp-moves): the light on the ground changes with nothing there moving,
 // as under a torch or headlights (no motion to follow: SGSR 2 must see the change itself). Dark in the other runs.
 const lamp = new T.PointLight('#ffd9a0', 0, 6, 2); lamp.position.set(-3, .5, 3); v.scene.add(lamp);
@@ -81,7 +87,8 @@ const out = { scale: K, scenes: {} }, shots = {}, LAST = 8, tick = () => new Pro
 const MODES = Q.get('modes')?.split(','), AA = ['native', 'aa', 'aa-hand', 'aa-plain'].filter(m => !MODES || MODES.includes(m));
 const run = async (name, frames, moveCam, moveBox, modes = MODES?.filter(m => !/^(native|aa)/.test(m)) || ['plain', 'sgsr1', 'sgsr2', 'sgsr2-hand', 'sgsr2-plain'], moveLamp = false) => {
   if (ONLY && !ONLY.some(s => s[0] === '=' ? name === s.slice(1) : name.startsWith(s))) return;
-  const at = f => { pose(moveCam ? f : 0); place(moveBox ? f : 0); shine(moveLamp ? f : 0, moveLamp); };
+  const what = moveBox === 'pane' ? 'pane' : 'box'; pane.visible = what === 'pane';
+  const at = f => { pose(moveCam ? f : 0); place(moveBox ? f : 0, what); shine(moveLamp ? f : 0, moveLamp); };
   set('full'); at(frames - LAST); draw(); await tick(); await tick();   // (a resized WebGPU canvas shows the old picture until the next frame)
   for (let i = 0; i < 120 && v.shadersLeft > 0; i++) { draw(); await tick(); }   // (and its shaders built: see below)
   const refs = [], thin = [], moving = [], B = moveBox || moveLamp ? 12 : 0, drawn = async () => { draw(); if (GPU) { await tick(); draw(); } return draw(); };
@@ -97,9 +104,9 @@ const run = async (name, frames, moveCam, moveBox, modes = MODES?.filter(m => !/
   for (const mode of modes) {
     // (first the mode's shaders: until they are built new things wait hidden (v.holdNew), for more frames on a
     // slower machine, and a run would score a history that had fewer frames of them)
-    set(mode); pose(0); place(0); shine(0, moveLamp); let waited = 0; do { draw(); await tick(); } while (v.shadersLeft > 0 && ++waited < 120);
+    set(mode); pose(0); place(0, what); shine(0, moveLamp); let waited = 0; do { draw(); await tick(); } while (v.shadersLeft > 0 && ++waited < 120);
     v.cut(); let prev = null, flick = 0, e = 0, ms = 0, te = 0, tf = 0, me = 0;   // (a cut: every mode starts from a clean history, whatever ran before it)
-    pose(0); place(0); shine(0, moveLamp); for (let i = +(Q.get('warm') || 0); i > 0; i--) { draw(); await tick(); }
+    pose(0); place(0, what); shine(0, moveLamp); for (let i = +(Q.get('warm') || 0); i > 0; i--) { draw(); await tick(); }
     for (let f = 0; f <= frames; f++) {
       at(f);
       const t0 = performance.now(); let d = draw(); ms += performance.now() - t0;
@@ -116,7 +123,7 @@ const run = async (name, frames, moveCam, moveBox, modes = MODES?.filter(m => !/
     }
   }
   if (Q.has('shots')) { set('full'); at(frames); draw(); await tick(); draw(); shots[name + '.full'] = c.toDataURL(); }
-  shine(0, false);
+  shine(0, false); pane.visible = false;
   out.scenes[name] = res;
 };
 try {
@@ -124,6 +131,7 @@ try {
   await run('camera-moves', 40, true, false);
   await run('box-moves', 40, false, true);
   await run('lamp-moves', 40, false, false, undefined, true);
+  await run('pane-moves', 40, false, 'pane', (MODES || ['plain', 'sgsr2', 'sgsr2-hand']).filter(m => !/^(native|aa)/.test(m)));
   await run('anti-aliasing', 24, true, false, AA);
   await run('anti-aliasing-still', 24, false, false, AA);
   await run('anti-aliasing-box', 40, false, true, AA);

@@ -57,8 +57,8 @@ export const S2_HOLD = 4;
 // FSR 3.1's tricks as switches (HD.sgsrFsr, tests): [depth clip: 0 SGSR 2's, 1 the larger of it and disocclusion,
 // 2 disocclusion alone; locks 0/1; disocclusion from each pixel's own depth 1 or the nearest round it 0; settling
 // undone where uncovered 0/1; shading change: how strongly (0 off); flicker hold 0/1; the flicker hold only where
-// the pixel has settled 0/1]
-export const FSR_X = [0, 1, 0, 0, 0, 1, 1];
+// the pixel has settled 0/1; the history read sharply 1, or plainly as Qualcomm's shader reads it 0 (left out: 1)]
+export const FSR_X = [0, 1, 0, 0, 0, 1, 1, 1];
 
 const VERT = /* glsl */`varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 
@@ -308,7 +308,7 @@ const UPSCALE = /* glsl */`
     #else
     float inst = 0.0;
     #endif
-    #ifdef S2_TUNED
+    #if defined(S2_TUNED) && defined(S2_SHARP)
     vec4 History = sharpHistory(PrevUV);
     #else
     vec4 History = textureLod(PrevOutput, PrevUV, 0.0);
@@ -317,10 +317,12 @@ const UPSCALE = /* glsl */`
     // locks (FSR 3.1's, as hd3d-gpu.js sgsr2Gpu): last frame's, worn off where something uncovered the place
     float lockc = 0.0, lockOut = 0.0, lheld = 0.0;
     #ifdef S2_TUNED
+    #ifdef S2_LOCKS
     highp vec2 pu = -0.5 * Motion + Hruv;
     bool inside = all(greaterThanEqual(pu, vec2(0.0))) && all(lessThanEqual(pu, vec2(1.0)));
     float lwas = (inside && reset < 0.5) ? textureLod(LockHist, PrevUV, 0.0).r : 0.0;
     lheld = max(lwas - depthfactor * 2.0, 0.0);
+    #endif
     // (the flicker hold only where the pixel has settled, as FSR's only where it has gathered a few frames)
     lockc = max(clamp(lheld - 1.0, 0.0, 1.0) * fsrX.y, inst * (fsrY.z > 0.5 ? smoothstep(0.25, 0.5, History.w) : 1.0));
     #endif
@@ -344,7 +346,7 @@ const UPSCALE = /* glsl */`
     tap(fetch(InputPos), srcpos_srcOutputPos, kernelbias2, curvebias, false);
     tap(fetch(InputPos + ivec2(0, -1)), srcpos_srcOutputPos + vec2(0.0, -1.0), kernelbias2, curvebias, false);
 
-    #ifdef S2_TUNED
+    #if defined(S2_TUNED) && defined(S2_LOCKS)
     {
       // a thin thing (a ridge in brightness one small pixel wide: FSR 3.1's ComputeThinFeatureConfidence) gains a
       // lock on the screen pixel this frame's small pixel landed in
@@ -453,8 +455,8 @@ const depthRT = () => new WebGLRenderTarget(1, 1, { type: HalfFloatType, format:
 const changesRT = () => new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter });
 // the flicker hold alone: the brightness history with whether the pixel flickers beside it (one number)
 const flickRT = () => { const t = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter, count: 2 }); t.textures[1].format = RedFormat; return t; };
-/** Which of FSR 3.1's tricks the passes are built with (x: FSR_X's digits): 'dis shade flicker' as 0s and 1s. A trick that is off is left out of the shaders. */
-export const s2Shape = x => { const v = x || FSR_X; return (v[0] > 0 ? '1' : '0') + (v[4] > 0 ? '1' : '0') + (v[5] > 0 ? '1' : '0'); };
+/** Which of GSSR's parts the passes are built with (x: FSR_X's digits): 'dis shade flicker locks sharp' as 0s and 1s. A part that is off is left out of the shaders. */
+export const s2Shape = x => { const v = x || FSR_X; return (v[0] > 0 ? '1' : '0') + (v[4] > 0 ? '1' : '0') + (v[5] > 0 ? '1' : '0') + (v[1] > 0 ? '1' : '0') + (v[7] === 0 ? '0' : '1'); };
 const halton = (i, b) => { let f = 1, r = 0; for (; i > 0; i = Math.floor(i / b)) { f /= b; r += f * (i % b); } return r; };
 const VP = new Matrix4(), INV = new Matrix4();
 
@@ -585,7 +587,7 @@ export class SGSR2 {
   // draws two pictures where they were two passes, the motion pass reads last frame's depth nowhere, the upscale
   // reads no patch averages and no smaller copies are made. The picture is the same; a new shape starts the history again.
   shaped(x) {
-    const k = this.tuned ? s2Shape(x) : '000'; if (k === this.shape) return;
+    const k = this.tuned ? s2Shape(x) : '00000'; if (k === this.shape) return;
     this.shape = k;
     const dis = k[0] === '1', shade = k[1] === '1', flick = k[2] === '1', full = dis || shade;
     for (const t of [...this.pd, this.sd, ...this.lh, ...this.fl]) t?.dispose();
@@ -593,6 +595,8 @@ export class SGSR2 {
     if (this.sd) this.sd.texture.generateMipmaps = shade;   // (the smaller copies: only for the shading change)
     const set = (m, key, v) => { if (v == null) delete m.defines[key]; else m.defines[key] = v; m.needsUpdate = true; };
     set(this.convert, 'S2_DIS', dis ? 1 : null); set(this.upscale, 'S2_SHADE', shade ? 1 : null); set(this.upscale, 'S2_INST', full && flick ? 'z' : flick ? 'x' : null);
+    // (the locks and the sharp history read: on unless a test or the tour's GSSR runs switch one off, to see what it costs)
+    set(this.upscale, 'S2_LOCKS', k[3] === '1' ? 1 : null); set(this.upscale, 'S2_SHARP', k[4] === '1' ? 1 : null);
     const w = this.mdc.width, h = this.mdc.height; for (const t of [...this.pd, this.sd, ...this.lh, ...this.fl]) t?.setSize(w, h);
     this.f.key = '';
   }
