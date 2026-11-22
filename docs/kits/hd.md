@@ -21,6 +21,12 @@ marks on things with `v.decal(mesh, point, normal, gs.hd.mark('rust'))` (hazard 
 rust runs, leaks, oil, scorches, cracks, bullet holes, graffiti, each worn by a distress pass). Why and when:
 [docs/look-rules.md](../look-rules.md).
 
+**Glow by numbers.** Bloom takes only the light over about 1, so a white wall in the sun does not glow and a thing
+glows as much as its `glow` says: 1.5 to 3 reads as lit (a sign, a pickup, a marker), 4 to 6 as a lamp, more only for a
+bare bulb seen small. A big glowing thing close to the camera needs less than a small far one. `v.bloom` (.7) scales
+all of it; `v.film`'s halation and streaks and `v.flare`'s ghosts are made from the same light, and a ghost is always
+a faint soft blob, never a copy of the lamp ([docs/look-rules.md](../look-rules.md), `src/kit/bloom.js`).
+
 **The screen reacts to play.** `v.hit(damage)` pulses the edges red and splits and drains the colours for a moment (10
 a light hit, 40 a heavy one); `v.health` (0..1) below a half drains the colour and closes the edges in with a heartbeat
 that quickens as it falls; `v.aiming` (0..1) softens the edges round the middle (a `gs.camera.GunRig` sets it as it aims).

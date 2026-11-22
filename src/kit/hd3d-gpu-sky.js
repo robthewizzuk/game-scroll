@@ -322,7 +322,7 @@ export const SKY = {
 for (const u of Object.values(SKY)) if (u.isUniformNode && !u.isTextureNode) u.setGroup(renderGroup);
 /** The dome's soft knee: the glow round a low sun is bright, but no brighter than a painted sky's (2.5 at most). */
 export function knee(c) { const l = max(c.r, max(c.g, c.b)), e = max(l.sub(1), 0); return c.mul(select(l.greaterThan(1), e.div(e.div(1.5).add(1)).add(1).div(max(l, 1e-4)), float(1))); }
-/** The clouds' soft knee: their light rolls off from .45 towards .76 (brightness as the bloom reads it, which starts at .77). */
+/** The clouds' soft knee: their light rolls off from .45 towards .76 (under where the bloom starts to take light: bloom.js, .75). */
 export function cloudKnee(c) { const l = dot(c, vec3(.2126, .7152, .0722)), e = max(l.sub(.45), 0); return c.mul(select(l.greaterThan(.45), e.div(e.div(.31).add(1)).add(.45).div(max(l, 1e-4)), float(1))); }
 /** The air's colour looking along a world direction d with the sun along s, in the dome's units (SKY.k), for the haze. */
 export function skyAt(d, s) {

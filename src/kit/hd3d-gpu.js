@@ -42,8 +42,8 @@ export { SUB, subgroupsInfo } from './subgroups.js';
 import { RECIPES, lookK } from './models/recipes.js';
 import { seeded } from './models/materials.js';
 import { oitPass } from 'three/examples/jsm/tsl/display/OITPassNode.js';
-import { lensflare } from 'three/examples/jsm/tsl/display/LensflareNode.js';
 import { dropsNode, DROPS_N } from './lens-drops.js';
+import { BLOOM, bloomOver, flareGhosts } from './bloom.js';
 import { SeaFFT } from './sea-gpu.js';
 import { ssgi } from 'three/examples/jsm/tsl/display/SSGINode.js';
 import { vxgi } from 'three/examples/jsm/lighting/vxgi/VXGINode.js';
@@ -2188,10 +2188,10 @@ const NO_FXK = { reflections: 1, vol: 1, shafts: 1 };   // (render(o) without o.
 function bloomChain(src, aoF, P = HALF4) {
   const N = 5, px = [], M = [];
   const lvl = (fn, i) => { const p = uniform(new Vector2(1, 1)); px[i] = p; return fn(p); };
-  // bright parts only (anything brighter than the threshold keeps its full colour, fading in just under it), 4 taps
+  // bright parts only (what of each colour is over the bloom's threshold: bloom.js says why), 4 taps
   M[0] = rtt(hdrOut(lvl(p => {
     // (Karis's average: each tap weighed by 1 / (1 + brightness), so a lone glint doesn't bloom into a flickering square: hd3d.js BRIGHT)
-    const pick = o => { const c = src.sample(uv().add(o.mul(p))).rgb.mul(aoF), l = dot(c, LUM), w = float(1).div(l.add(1)); return vec4(c.mul(smoothstep(.77, .87, l)).mul(w), w); };
+    const pick = o => { const c = src.sample(uv().add(o.mul(p))).rgb.mul(aoF), l = dot(c, LUM), w = float(1).div(l.add(1)); return vec4(c.mul(bloomOver(c)).mul(w), w); };
     const k = pick(vec2(-1, -1)).add(pick(vec2(1, -1))).add(pick(vec2(-1, 1))).add(pick(vec2(1, 1)));
     return vec4(k.rgb.div(k.a), 1);
   }, 0), P), 1, 1, P);
@@ -2209,11 +2209,11 @@ function bloomChain(src, aoF, P = HALF4) {
       .add(at(vec2(p.x.negate(), p.y.negate())).add(at(vec2(p.x, p.y.negate()))).add(at(vec2(p.x.negate(), p.y))).add(at(p)).mul(2));
     return c.div(12);
   };
-  // grow back up: U[i] = M[i] + up(U[i + 1]); the top one is added straight into the final picture
+  // grow back up: U[i] = M[i] + fall * up(U[i + 1]) (bloom.js: each softer level adds a share of itself); the top one is added straight into the final picture
   // (rtt with a size of its own: sized in size() below, not with the screen)
   const Us = []; let U = M[N - 1];
-  for (let i = N - 2; i >= 1; i--) U = Us[i] = rtt(hdrOut(vec4(M[i].sample(uv()).rgb.add(up(U, i)), 1), P), 1, 1, P);
-  const out = M[0].sample(uv()).rgb.add(up(U, 0));
+  for (let i = N - 2; i >= 1; i--) U = Us[i] = rtt(hdrOut(vec4(M[i].sample(uv()).rgb.add(up(U, i).mul(BLOOM.fall)), 1), P), 1, 1, P);
+  const out = M[0].sample(uv()).rgb.add(up(U, 0).mul(BLOOM.fall));
   const nodes = [...M];
   for (const n of [...nodes, ...Us]) if (n?.renderTarget) n.renderTarget.gsPart = 'bloom';   // (hd3d.js gpuTime: the chip's time by pass)
   return {
@@ -3127,12 +3127,11 @@ export class GpuChain {
         for (let i = 1; i <= 6; i++) { const w = Math.exp(-i * .5), o = vec2(U.streakLen.mul(i / 6), 0); st = st.add(Wd.sample(uv.add(o)).rgb.add(Wd.sample(uv.sub(o)).rgb).mul(w)); ws += 2 * w; }
         col = col.add(st.div(ws).mul(U.streakTint).mul(U.streak));
       }
-      // lens flare (v.flare): three's LensflareNode over the bloom, and the lens dirt lit by it (hd3d.js FINAL_EFFECTS flare)
+      // lens flare (v.flare): faint soft ghosts of what blooms, and the lens dirt lit by it (bloom.js; hd3d.js FINAL_EFFECTS flare)
       if (flareOn) {
-        const F = this.F, bl = this.bloomN.out.mul(this.bloomK);
-        this.flareN = lensflare(vec4(bl, 1), { ghostTint: F.tint, threshold: F.th, ghostSamples: 4, ghostSpacing: F.sp, ghostAttenuationFactor: F.fade });
-        const fl = this.flareN.rgb, asp = U.aspect, du = uv.sub(.5).mul(vec2(min(asp, 1), min(float(1).div(asp), 1))).add(.5);
-        col = col.add(fl.mul(F.k)).add(F.dirt.sample(du).rgb.mul(bl.add(fl)).mul(F.dk));
+        const F = this.F, bl = this.bloomN.out.mul(this.bloomK), fl = flareGhosts(this.bloomN.wide, this.bloomK, uv, F);
+        const asp = U.aspect, du = uv.sub(.5).mul(vec2(min(asp, 1), min(float(1).div(asp), 1))).add(.5);
+        col = col.add(fl).add(F.dirt.sample(du).rgb.mul(bl.add(fl)).mul(F.dk));
       }
       // rain on the lens (v.drops: lens-drops.js; hd3d.js FINAL_EFFECTS drops)
       if (dropsOn) col = dropsNode(col, uv, p => src.sample(p).rgb.mul(srcAo).add(this.bloomN.out.mul(this.bloomK)), { ...this.D, aspect: U.aspect });

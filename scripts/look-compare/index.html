@@ -240,6 +240,47 @@ async function oitScene() {
   v.t = 0; v.render(x, 240, 320);
   return [c.toDataURL(), window.__hd.info.backend];
 }
+// What blooms, and how far (src/kit/bloom.js): the scene checks itself, on WebGL and WebGPU. Three pictures side by side,
+// each drawn without and with the effect and the two compared where it matters:
+// - a wall as bright as white paper in the sun must not glow (bloom is for lights, not for white walls);
+// - a lamp must glow, close round itself, and leave the far side of the room dark (no haze over the whole picture);
+// - a lens flare's ghost of the brightest lamp there can be, at the flare's strongest, is still a faint thing.
+async function bloomScene() {
+  window.__hd.force = 3;
+  const v = new HV({ bg: '#000000', fog: 0, env: 0, amb: 0 }), c = document.createElement('canvas'); c.width = 240; c.height = 320; const x = c.getContext('2d');
+  v.cam.position.set(0, 0, 4); v.cam.lookAt(0, 0, 0); v.cam.updateMatrixWorld();
+  // (light of its own only: black paint that glows, so its brightness is the glow's number whatever lights there are)
+  const lit = (w, h, glow) => new T.Mesh(new T.PlaneGeometry(w, h), gs.hd.pbr('#000000', { glow, glowCol: '#ffffff', rough: 1 }));
+  const wall = lit(30, 30, 1), lamp = lit(.5, .5, 8), band = lit(30, 3, 3); band.position.y = 2.06; band.visible = false; v.scene.add(wall, lamp, band);
+  const draw = async (bloom, flare = null) => { v.bloom = bloom; v.flare = flare; for (let i = 0; i < 6; i++) { v.t = 0; v.render(x, 240, 320); await frame(); } return x.getImageData(0, 0, 240, 320); };
+  // the brightness (0..255) round a point of the picture given 0..1 across and down, averaged over a small block (the film grain)
+  const at = (im, u, w, r = 4) => { let s = 0, n = 0; const cx = Math.round(u * 239), cy = Math.round(w * 319); for (let py = cy - r; py <= cy + r; py++) for (let px = cx - r; px <= cx + r; px++) { const i = (py * 240 + px) * 4; s += (im.data[i] + im.data[i + 1] + im.data[i + 2]) / 3; n++; } return s / n; };
+  const big = document.createElement('canvas'); big.width = 720; big.height = 320; const bx = big.getContext('2d'), bad = [];
+  // 1. the white wall
+  lamp.visible = false;
+  const w0 = await draw(0), w1 = await draw(.7); bx.putImageData(w1, 0, 0);
+  const wallUp = at(w1, .5, .5) - at(w0, .5, .5);
+  if (!(wallUp < 8)) bad.push(`a wall as bright as white paper in the sun came out ${wallUp.toFixed(1)} of 255 brighter with bloom (under 8)`);
+  // 2. the lamp: a square a ninth of the picture's width, in the middle
+  wall.visible = false; lamp.visible = true;
+  const l0 = await draw(0), l1 = await draw(.7); bx.putImageData(l1, 240, 0);
+  const near = at(l1, .5 + .085, .5, 2) - at(l0, .5 + .085, .5, 2), far = at(l1, .5 + .4, .5) - at(l0, .5 + .4, .5);
+  if (!(near > 12)) bad.push(`a lamp's glow just beside it is ${near.toFixed(1)} of 255 (over 12: a lamp glows)`);
+  if (!(far < 6)) bad.push(`a lamp's glow reaches ${far.toFixed(1)} of 255 at the far side of the picture (under 6: no haze over everything)`);
+  // (and a big bright thing: a lit sign or a tunnel's wall over the top two fifths of the picture; an eighth of the picture below it is still dark)
+  lamp.visible = false; band.visible = true;
+  const b0 = await draw(0), b1 = await draw(.7), wash = at(b1, .5, .52) - at(b0, .5, .52);
+  band.visible = false; lamp.visible = true;
+  if (!(wash < 30)) bad.push(`a big bright thing's glow is ${wash.toFixed(1)} of 255 an eighth of the picture away from it (under 30: it does not wash the picture out)`);
+  // 3. the flare at its strongest, the lamp as bright as any game makes one, up and left of the middle: its ghosts
+  // fall down and right of the middle, where nothing else is
+  lamp.material.emissiveIntensity = 12; lamp.position.set(-.35, .35, 0); lamp.updateMatrixWorld();
+  const f0 = await draw(.7), f1 = await draw(.7, { strength: 1, threshold: 0, dirt: 0 }); bx.putImageData(f1, 480, 0);
+  let ghost = 0; for (let py = 170; py < 316; py += 2) for (let px = 124; px < 236; px += 2) ghost = Math.max(ghost, at(f1, px / 239, py / 319, 1) - at(f0, px / 239, py / 319, 1));
+  if (!(ghost < 100)) bad.push(`a lens flare's brightest ghost is ${ghost.toFixed(1)} of 255 over the dark (under 100: a ghost is faint)`);
+  if (bad.length) throw new Error('bloom: ' + bad.join('; '));
+  return [big.toDataURL(), `${window.__hd.info.backend}: of 255, a white wall +${wallUp.toFixed(1)}, beside a lamp +${near.toFixed(1)}, far from it +${far.toFixed(1)}, an eighth of the picture below a big bright thing +${wash.toFixed(1)}, the brightest flare ghost +${ghost.toFixed(1)}`];
+}
 // lens flare and dirt (v.flare): bright lamps in the dark, ghosts mirrored through the middle
 async function flareScene() {
   window.__hd.force = 2;
@@ -1001,7 +1042,7 @@ async function shadowOffScene() {
   v.t = 0; v.render(x, 240, 320);
   return [c.toDataURL(), window.__hd.info.backend];
 }
-const SCENES = { ...Object.fromEntries(Object.entries(CONSOLE).map(([n, k]) => [n, () => consoleScene(k)])), 'shadow-off': () => shadowOffScene(), 'pulse-two': () => pulseTwoScene(), 'fx-text': () => fxScene('text'), 'fx-parts': () => fxScene('parts'), 'fx-outline': () => fxScene('outline'), 'fx-pixelate': () => fxScene('pixelate'), 'fx-trails': () => fxScene('trails'), 'gpu-fx-glitch': () => fxScene('glitch'), 'gpu-fx-reflect': () => fxScene('reflect'), dust: () => dustScene(), 'fx-probe': () => fxScene('probe'), river: () => riverScene(), flood: () => floodScene(), 'gpu-fluid': () => fluidScene(), 'gpu-grains': () => grainScene(), 'gpu-gas': () => gasScene(), city: () => cityScene(), 'outdoor-tier1': () => outdoor(1), 'outdoor-tier3': () => outdoor(3), 'outdoor-physical': () => outdoor(3, true), 'gpu-cull': () => cullScene(true), 'gpu-cull-cpu': () => cullScene(false), area: () => areaScene(), 'gpu-sss': () => sssScene(), 'gpu-oit': () => oitScene(), flare: () => flareScene(), film: () => filmScene(), 'film-old': () => filmScene('old'), 'gpu-pom': () => pomScene(), batch: () => batchScene(), materials: () => materialsScene(), 'gpu-pcss': () => pcssScene(), rain: () => rainScene(), 'gpu-fog': () => fogScene(), 'gpu-mblur': () => objBlurScene(), 'gpu-gi-none': () => giScene(null), 'gpu-gi-screen': () => giScene('screen'), 'gpu-gi-voxel': () => giScene('voxel'), recipes: () => recipesScene(), 'yard-dusk': () => yardScene('rainy dusk'), 'yard-golden': () => yardScene('golden hour'), 'yard-overcast': () => yardScene('overcast'), 'yard-night': () => yardScene('night rain'), 'yard-fog': () => yardScene('fog'), 'gpu-recipes-near': () => recipesScene(true), wear: () => wearScene(), props: () => propsScene(), sculpt: () => sculptScene(), trees: () => treesScene(), buildings: () => buildingsScene(), humans: () => humansScene(), creatures: () => creaturesScene() };
+const SCENES = { ...Object.fromEntries(Object.entries(CONSOLE).map(([n, k]) => [n, () => consoleScene(k)])), 'shadow-off': () => shadowOffScene(), 'nextgen-tier3': () => nextgen(3), 'dark-tier3': () => dark(3), bloom: () => bloomScene(), 'pulse-two': () => pulseTwoScene(), 'fx-text': () => fxScene('text'), 'fx-parts': () => fxScene('parts'), 'fx-outline': () => fxScene('outline'), 'fx-pixelate': () => fxScene('pixelate'), 'fx-trails': () => fxScene('trails'), 'gpu-fx-glitch': () => fxScene('glitch'), 'gpu-fx-reflect': () => fxScene('reflect'), dust: () => dustScene(), 'fx-probe': () => fxScene('probe'), river: () => riverScene(), flood: () => floodScene(), 'gpu-fluid': () => fluidScene(), 'gpu-grains': () => grainScene(), 'gpu-gas': () => gasScene(), city: () => cityScene(), 'outdoor-tier1': () => outdoor(1), 'outdoor-tier3': () => outdoor(3), 'outdoor-physical': () => outdoor(3, true), 'gpu-cull': () => cullScene(true), 'gpu-cull-cpu': () => cullScene(false), area: () => areaScene(), 'gpu-sss': () => sssScene(), 'gpu-oit': () => oitScene(), flare: () => flareScene(), film: () => filmScene(), 'film-old': () => filmScene('old'), 'gpu-pom': () => pomScene(), batch: () => batchScene(), materials: () => materialsScene(), 'gpu-pcss': () => pcssScene(), rain: () => rainScene(), 'gpu-fog': () => fogScene(), 'gpu-mblur': () => objBlurScene(), 'gpu-gi-none': () => giScene(null), 'gpu-gi-screen': () => giScene('screen'), 'gpu-gi-voxel': () => giScene('voxel'), recipes: () => recipesScene(), 'yard-dusk': () => yardScene('rainy dusk'), 'yard-golden': () => yardScene('golden hour'), 'yard-overcast': () => yardScene('overcast'), 'yard-night': () => yardScene('night rain'), 'yard-fog': () => yardScene('fog'), 'gpu-recipes-near': () => recipesScene(true), wear: () => wearScene(), props: () => propsScene(), sculpt: () => sculptScene(), trees: () => treesScene(), buildings: () => buildingsScene(), humans: () => humansScene(), creatures: () => creaturesScene() };
 const PICK = new URLSearchParams(location.search).get('pick');
 if (PICK) try { for (const n of PICK.split(',')) if (n === 'beams') { const [pics, be] = await beamsScene(); [out['beams-sun'], out['beams-lamp'], out['motion-blur']] = pics; backends['beams-sun'] = backends['beams-lamp'] = backends['motion-blur'] = be; } else [out[n], backends[n]] = await SCENES[n](); } catch (e) { out.error = String(e && e.stack || e); }
 else try {

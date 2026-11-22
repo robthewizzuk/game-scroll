@@ -336,6 +336,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: PICK=dust node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu
 
+      # (what blooms and how far, and how faint a lens flare's ghosts are, on both renderers: a white wall in the
+      # sun does not glow, a lamp glows close round itself, a big bright thing does not wash the picture out, a
+      # ghost is never a bright copy of its lamp; the scene checks itself, scripts/look-compare/index.html
+      # bloomScene, and the numbers are in src/kit/bloom.js)
+      - name: Bloom is for lights, and a lens flare's ghosts are faint
+        if: ${{ !cancelled() }}
+        run: PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu && PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look-gl"
+
   # A lost graphics chip and shaders made ahead, on the same changes as framegen (split from it so neither
   # job takes much over 7 minutes).
   gpu-recovery:
