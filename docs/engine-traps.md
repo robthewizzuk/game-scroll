@@ -207,3 +207,9 @@ test's own steps. Known ones:
 - The look compare's `fx-parts` scene does not repeat on WebGPU: the same code checked against its own saved
   picture says CHANGED about every other run (up to half a percent of the pixels alone, 4% with another
   browser run beside it). `PICK=fx-parts` a few times before believing it.
+- The frame lab test (`scripts/framelab-test.cjs`, run by hand, in no PR job) on software WebGPU: "with no shader
+  built for it" fails about every other run with "2 shaders built: MeshBasicMaterial". After the tier is forced to
+  ultra a material's pipeline is made again when the material is next drawn, and at about one frame a second one
+  of Bunker Breakout's own materials that shows only now and then can first be drawn in the 1.5 s after the effect
+  step (in one run another was built 5 s before the step). "recording summary" fails there every time ("not enough
+  frames in play"). Both on main as well.
