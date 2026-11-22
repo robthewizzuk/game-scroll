@@ -639,6 +639,8 @@ npm run build:bundled
 node scripts/texts-check.cjs                      # Long Shadow and Solis Bay, each started four times on one browser profile
 node scripts/texts-check.cjs --all --json t.json  # every Next Gen game (hours here: the "Shader texts" workflow runs every 3D game on GitHub)
 node scripts/texts-check.cjs --eras board,ar --part 1/4   # every game of those kinds, a quarter of them
+PICK=materials,humans,city node scripts/look-compare.cjs save /tmp/base --webgpu
+TEXTS=1 PICK=materials,humans,city node scripts/look-compare.cjs check /tmp/base --webgpu   # the same scenes drawn from kept texts
 node scripts/texts-check.cjs solis-bay --shots /tmp/texts   # and a picture of the round with kept texts beside one without
 ```
 
