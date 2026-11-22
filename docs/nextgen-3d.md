@@ -166,7 +166,9 @@ Frame times are averaged over 45-frame windows and compared with the frame budge
 (8.3 ms at 120 fps, 16.7 ms at 60). A window is slow when its average is a quarter over the budget, or
 when two or more of its frames came a whole refresh late (a game averaging 57 fps at 60 that drops a
 frame three times a second stutters visibly, though its average looks fine). After two slow windows the final picture or the render resolution steps down (see below; the resolution's fixed
-levels are 100%, 85%, 70%, 55% of the tier's pixels), then the tier drops. At 120 fps a struggling game first gives up one
+levels are 100%, 92%, 85%, 77%, 70%, 62%, 55% of the tier's size each way: one step where the chip's own time says one
+is enough, two at once where it says not or doesn't say, and a climb is one at a time. GSSR's history carries on
+through a step, so a step shows as a slightly softer picture and not as one started again), then the tier drops. At 120 fps a struggling game first gives up one
 resolution step, then drops to 60 fps at full resolution, keeping the picture; at the lowest tier and
 resolution a 60 fps game can drop to 30. It only climbs back after eight fast windows in a row (on the beat, with no late frames), and
 never above a level that was too slow in the last 30 seconds, so it does not bounce up and down (each
@@ -342,7 +344,14 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   (`v.upscaler = 'sgsr1'`, or `__hd.upscaler = 'sgsr1'`) has the tier's own edge smoothing: MSAA at high
   and ultra, FXAA below. On WebGL the tier's MSAA stays under SGSR 2: without it the picture measured
   about 8% closer to the true one but shimmered more with nothing moving, a trade and not a gain. A
-  camera jump (`v.cut()`) starts SGSR 2's history again. (three.js's TRAA was
+  camera jump (`v.cut()`) starts SGSR 2's history again, and so does a cut nobody announced: each frame GSSR
+  checks how much of its history still fits the new frame once moved along the game's own motion (2,304 points,
+  one tiny pass), and where most of it misses (another scene from the same camera, a light switched on, a flash)
+  the frame starts again as after `v.cut()`. Ordinary play reads far under its line, and it may call at most two
+  cuts close together and then one in twelve frames, so a strobing picture cannot keep the history empty
+  (`sgsr2.js`, "The cut check"; `__hd.sgsrFsr`'s ninth digit switches it off). The history is the final
+  picture's size and is kept when only the 3D's own size changes (a quality step, the picture's own detail);
+  it used to start again there too, a moment of rough edges at every step. (three.js's TRAA was
   here for those views at full size until it measured further from the true picture than SGSR 2 with
   the camera still, moving, and with a thing moving, and almost no view reached it.)
 - SGSR 2's passes are built for the tricks that are switched on. Its extra tricks (the ones after FSR 3.1:
@@ -355,7 +364,7 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   switch the same way, for measuring what each costs: the locks on thin things (the second digit) and the
   sharp history read (the eighth; 0 reads the history plainly, as Qualcomm's shader does). With the locks
   off the history has no lock picture beside it. `__hd.info.gpuSteps` splits GSSR's chip time into its steps
-  (`upscale:motion`, `upscale:flicker`, `upscale:blend`), and the phone test tour's **GSSR upscaling** choice
+  (`upscale:motion`, `upscale:flicker`, `upscale:cut`, `upscale:blend`), and the phone test tour's **GSSR upscaling** choice
   flies two scenes with each part off in turn and says what each comes to on that phone
   ([testing.md](testing.md), "GSSR's parts on a phone").
 - The see-through mask GSSR reads (how much of each pixel smoke, glass or sparks cover) is one channel of 8
@@ -1181,7 +1190,8 @@ draws the motion only where it has motion blur on.
   the last pass, as the picture is shown.
 - **Cuts:** call `v.cut()` when the camera switches somewhere new (a teleport, another camera, a replay):
   the next frame starts fresh instead of building on the last (SGSR 2's history, the effects spread over
-  frames, motion blur). Another view drawing, a new size and a long pause are found by themselves.
+  frames, motion blur). Another view drawing, a new size and a long pause are found by themselves, and GSSR
+  sees a cut it was not told of for its own history (not for the other effects: still call `v.cut()`).
 
 (Until 2026-11-22 the kit also made frames between the drawn ones from these pictures, "GSFG", in
 `src/kit/framegen.js`. It was taken out: without a neural network a made frame took a phone's graphics

@@ -1,0 +1,74 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#000">
+<script type="module">
+// GSSR's cut check (src/kit/sgsr2.js: how much of the history misses the new frame once moved along the game's own
+// motion) along the engine test scenes' flights (src/detail-scenes.js). A flight has fast turns, an explosion, fire,
+// smoke, rain, lamps and water, and no cut, so the check must stay quiet: a cut called on ordinary frames throws the
+// gathered picture away and shows as a moment of rough edges. Each scene is flown at ?rate= steps a second (30: twice
+// a 60 fps game's change from frame to frame, a 30 fps game's own) and the check's number is read every frame.
+// What must hold for each scene: no cut called on an ordinary frame, and all but a hundredth of the frames read under
+// half the line. A cut is right where the camera comes out through something that filled the screen (the forest's
+// flight goes through firs: the frame before is all one fir's side, the frame after the forest, half the screen or
+// more new). Those are told apart by the picture itself, not by the check: the frame before is mostly one flat colour
+// (flat(), over half of it) and the frame after much less so (by a fifth of the screen or more). Measured: the frames
+// before the forest's three .60, .82 and .98 against .29 to .41 after; every other scene's busiest frames .16 to .49,
+// changing by .06 at most.
+//   node scripts/detail-test.cjs --page cuts [--webgpu] [--q "scenes=yard,forest&rate=30&seconds=24&from=0"]
+import gs, { loadParts } from '../../src/gamescroll.js';
+import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
+import { SCENES } from '../../src/detail-scenes.js';
+import { SgsrFrame, S2_CUT } from '../../src/kit/sgsr2.js';
+SgsrFrame.pause = 1e9;   // (the check's number is read from the chip between frames: no pause is a cut)
+const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
+setGpuPick(GPU ? 'webgpu' : 'webgl');
+await loadParts();
+await loadParts(['hd', 'props', 'models', 'poses', 'outdoors', 'sky', 'gas', 'city', 'fx3d', 'THREE']);
+if (GPU && !await prepareGPU()) { window.result = { error: 'WebGPU did not start in this browser' }; throw new Error(window.result.error); }
+const HD = window.__hd, W = +(Q.get('w') || 238), H = +(Q.get('h') || 376);
+const frame = () => new Promise(r => requestAnimationFrame(r));
+HD.force = +(Q.get('tier') ?? 2); HD.scale = +(Q.get('scale') || .67); HD.motion = GPU;
+const c = document.createElement('canvas'); c.width = W; c.height = H; document.body.appendChild(c);
+const x = c.getContext('2d', { willReadFrequently: true });
+const keys = (Q.get('scenes') || 'forest,yard,town,embers,coast').split(','), rate = +(Q.get('rate') || 30), seconds = +(Q.get('seconds') || 24), size = +(Q.get('size') || .5);
+const out = { info: {}, checks: [], out: {} };
+// how much of the picture is one flat colour: the most, of five places' colours, of the pixels within 20 of it on every channel
+const flat = () => {
+  const d = x.getImageData(0, 0, W, H).data; let best = 0;
+  for (const [fx, fy] of [[.25, .25], [.75, .25], [.25, .75], [.75, .75], [.5, .5]]) {
+    const o = (Math.floor(fy * H) * W + Math.floor(fx * W)) * 4, r = d[o], g = d[o + 1], b = d[o + 2]; let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - r) < 20 && Math.abs(d[i + 1] - g) < 20 && Math.abs(d[i + 2] - b) < 20) n++;
+    best = Math.max(best, n / (W * H));
+  }
+  return best;
+};
+try {
+  for (const key of keys) {
+    const sc = SCENES.find(s => s[0] === key); if (!sc) continue;
+    const S = sc[3]({ gs, HD, size, gpu: GPU });
+    const draw = () => { S.v.render(x, W, H); x.getImageData(0, 0, 1, 1); return frame(); };
+    await S.modes[S.modes.length - 1].enter(draw);
+    for (let i = 0; i < 30; i++) { S.path(seconds * i / 30, S.v.cam); await draw(); }   // (the flight once quickly: its shaders)
+    const from = Math.round(+(Q.get('from') || 0) * rate);
+    S.path(from / rate, S.v.cam); for (let i = 0; i < 12; i++) await draw();
+    const ds = [], called = [], through = []; let before = null, worst = -1, fb = flat();
+    for (let i = from; i < seconds * rate; i++) {
+      S.path(i / rate, S.v.cam); await draw();
+      const d = await S.v._cutSeen(), fa = flat();
+      if (d && i > from) {
+        // (a cut where the camera came out through something that filled the screen is right: the rest are not)
+        ds.push(d.share); if (d.cut) (fb > .5 && fb - fa > .2 ? through : called).push(+(i / rate).toFixed(2));
+        if (d.share > worst && before) { worst = d.share; out.out[key + '-before'] = before; out.out[key + '-at'] = c.toDataURL(); out.info[key + ' most at'] = { t: +(i / rate).toFixed(2), share: +d.share.toFixed(3) }; }
+      }
+      before = c.toDataURL(); fb = fa;
+    }
+    const sorted = [...ds].sort((a, b) => a - b), n3 = v => v == null ? null : +v.toFixed(3);
+    const p99 = sorted[Math.floor((sorted.length - 1) * .99)] ?? null;
+    out.info[key] = { frames: ds.length, most: n3(sorted[sorted.length - 1]), p99: n3(p99), mid: n3(sorted[sorted.length >> 1]), top: sorted.slice(-5).map(n3), called, through, used: HD.info.upscaled, backend: HD.info.backend, rw: HD.info.rw, ow: HD.info.ow };
+    out.checks.push({ ok: ds.length > rate && HD.info.upscaled === 'sgsr2', name: `${key}: GSSR ran and its cut check was read`, note: `${ds.length} frames at ${rate} a second, drawn with ${HD.info.upscaled || 'no upscaler'}` });
+    out.checks.push({ ok: called.length === 0, name: `${key}: the flight is not taken for cuts`, note: `a cut called on an ordinary frame at ${called.join(', ') || 'no frame'} (s), of ${ds.length} frames${through.length ? `; and where the camera came out through something at ${through.join(', ')}` : ''}` });
+    out.checks.push({ ok: p99 != null && p99 < S2_CUT * .5, name: `${key}: ordinary frames read far under the line`, note: `99 in 100 under ${n3(p99)}, the most ${n3(sorted[sorted.length - 1])}, of a line at ${S2_CUT}` });
+    try { S.dispose(); } catch (_) { /* a test page */ }
+    await new Promise(r => setTimeout(r, 200));
+  }
+  window.result = out;
+} catch (e) { window.result = { error: e.message + '\n' + e.stack }; }
+</script>

@@ -120,7 +120,7 @@ export function traceFits(r) {
   const l = r.backend?.device?.limits; if (!l) return false;
   return Math.min(l.maxStorageBuffersInFragmentStage ?? l.maxStorageBuffersPerShaderStage ?? 0, l.maxStorageBuffersPerShaderStage ?? 0) >= 4;
 }
-import { S2_HOLD, FSR_X, s2Shape } from './sgsr2.js';
+import { S2_HOLD, FSR_X, s2Shape, CUT_GRID, CUT_GAP, S2_CUT, CUT_SPEND, fromHalf } from './sgsr2.js';
 import { netText, netFor } from './gssr-net.js';
 import { StillCheck, motionMRT, seeThrough, sharpStill } from './hd3d-gpu-motion.js';
 // where the drawing's centre is in the world (origin.js): patterns made from where a point is add it back
@@ -2469,11 +2469,23 @@ function sharePictures(steps) {
 function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Shape()) {
   const disOn = tuned && shape[0] === '1', shadeOn = tuned && shape[1] === '1', flickOn = tuned && shape[2] === '1', full = disOn || shadeOn;
   // (the locks and the sharp history read, each on unless a test or the tour's GSSR runs switch it off to see what it costs)
-  const lockOn = tuned && shape[3] === '1', sharpOn = tuned && shape[4] === '1';
+  const lockOn = tuned && shape[3] === '1', sharpOn = tuned && shape[4] === '1', cutOn = tuned && shape[5] === '1';
   const U = { rs: uniform(new Vector2(1, 1)), os: uniform(new Vector2(1, 1)), jit: uniform(new Vector2()), sr: uniform(new Vector2(1, 1)),
     fov: uniform(1), minLerp: uniform(0), reset: uniform(1), c2p: uniform(new Matrix4()), jd: uniform(new Vector2()),
-    nf: uniform(new Vector2(.1, 1000)), jm: uniform(new Vector2()), ortho: uniform(0), lockDec: uniform(.005), fsr: uniform(new Vector4(...FSR_X.slice(0, 4))), fsr2: uniform(new Vector4(...FSR_X.slice(4), 0)) };
+    nf: uniform(new Vector2(.1, 1000)), jm: uniform(new Vector2()), ortho: uniform(0), lockDec: uniform(.005), fsr: uniform(new Vector4(...FSR_X.slice(0, 4))), fsr2: uniform(new Vector4(...FSR_X.slice(4), 0)), cut: uniform(S2_CUT) };
   const low = rtt(fin, 1, 1, { depthBuffer: false }); low.renderTarget.gsPart = 'finish';   // (the finishing pass: hd3d.js gpuTime tells it apart from SGSR 2's own)
+  // The cut check (sgsr2.js has the why and the numbers: CUT_GRID, CUT_GAP, S2_CUT, CUT_SPEND). One tiny pass of one
+  // pixel, two pictures taking turns: x whether this frame is a cut, y what is left of the cuts it may still call,
+  // z the share of the history that missed (tests read it). The passes read x where their corners are worked out,
+  // three times a pass, not once a pixel.
+  const CT = cutOn ? [0, 1].map(() => { const t = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false, minFilter: NearestFilter, magFilter: NearestFilter }); t.texture.name = 'cut check'; t.gsPart = 'upscale'; t.gsStep = 'cut'; return t; }) : null;
+  let cc = 0;
+  // (ctT: this frame's answer; ctP: last frame's; ctH: last frame's picture, the history: all three set as each frame draws)
+  const ctT = CT ? texture(CT[0].texture) : null, ctP = CT ? texture(CT[1].texture) : null, ctH = CT ? texture(CT[0].texture) : null;
+  const ctMat = CT ? new NodeMaterial() : null;
+  const cutV = CT ? TSL.varying(ctT.load(ivec2(0, 0)).x, 'gsS2Cut') : null;
+  // (a cut announced or seen: where the passes below ask whether the history starts again)
+  const RESET = cutV ? max(U.reset, cutV) : U.reset;
   // at the render size, two of each taking turns as the history does: SD, how each small pixel changed since last
   // frame (x: the change in brightness where it came from, y: its sign, z: whether it flickers, w: its depth as a
   // distance from the camera, read by the next frame), with smaller copies (mipmaps) to read a patch's average;
@@ -2544,6 +2556,27 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
     return vec4(M, df, rea);
   })();
   const mdc = rtt(conv, 1, 1, { depthBuffer: false }); mdc.renderTarget.gsPart = 'upscale'; mdc.renderTarget.gsStep = 'motion';
+  if (ctMat) {
+    ctMat.name = 'GSSR cut check';
+    ctMat.fragmentNode = Fn(() => {
+      const miss = float(0).toVar(), had = float(0).toVar(), hi = ivec2(U.rs).sub(1);
+      Loop(CUT_GRID * CUT_GRID, ({ i }) => {
+        const q = vec2(float(i.mod(CUT_GRID)).add(.5), float(i.div(CUT_GRID)).add(.5)).div(CUT_GRID), P = clamp(ivec2(q.mul(U.rs)), ivec2(0, 0), hi);
+        const M = mdc.load(P).xy, pu = vec2(q.x.sub(M.x.mul(.5)), q.y.add(M.y.mul(.5)));
+        const inside = pu.x.greaterThanEqual(0).and(pu.y.greaterThanEqual(0)).and(pu.x.lessThanEqual(1)).and(pu.y.lessThanEqual(1));
+        const hc = ctH.sample(clamp(pu, 0, 1)).level(0).rgb;
+        let lo = low.load(P).rgb, top = lo;
+        for (const [x, y] of S2_TAPS) if (x || y) { const c = low.load(clamp(P.add(ivec2(x, y)), ivec2(0, 0), hi)).rgb; lo = min(lo, c); top = max(top, c); }
+        const gap = max(max(lo.sub(hc), hc.sub(top)), vec3(0)), far = max(max(gap.x, gap.y), gap.z);
+        had.addAssign(select(inside, float(1), float(0))); miss.addAssign(select(inside.and(far.greaterThan(CUT_GAP)), float(1), float(0)));
+      });
+      // (too few points with a history to go by, the camera turned right round: the motion says so itself, and those pixels start again anyway)
+      const share = select(had.greaterThan(CUT_GRID * CUT_GRID * .1), miss.div(max(had, 1)), float(0)), spent = ctP.load(ivec2(0, 0)).y;
+      // a cut where most of the history missed, unless the frame starts again anyway or the last cuts are too close behind
+      const cut = share.greaterThan(U.cut).and(U.reset.lessThan(.5)).and(spent.lessThan(CUT_SPEND));
+      return vec4(select(cut, float(1), float(0)), select(cut, spent.add(CUT_SPEND), max(spent.sub(1), 0)), share, 1);
+    })();
+  }
   // FSR 3.1's shading change and luma instability, at the render size (ffx_fsr3upscaler_shading_change_pyramid.h,
   // ffx_fsr3upscaler_luma_instability.h). Where this pixel came from last frame (its motion, and last frame's
   // pixels a jitter step apart: U.jm), as a place among last frame's small pixels
@@ -2551,7 +2584,7 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
   const cameFrom = Fn(() => {
     const P = ivec2(screenCoordinate.xy), M = mdc.load(P).xy;
     const pu = vec2(P).add(.5).div(U.rs).add(vec2(M.x.mul(-.5), M.y.mul(.5)));
-    return vec4(pu.mul(U.rs).add(U.jm), select(pu.x.greaterThanEqual(0).and(pu.y.greaterThanEqual(0)).and(pu.x.lessThanEqual(1)).and(pu.y.lessThanEqual(1)).and(U.reset.lessThan(.5)), float(1), float(0)), length(M.mul(.5).mul(vec2(3840, 2160))));
+    return vec4(pu.mul(U.rs).add(U.jm), select(pu.x.greaterThanEqual(0).and(pu.y.greaterThanEqual(0)).and(pu.x.lessThanEqual(1)).and(pu.y.lessThanEqual(1)).and(RESET.lessThan(.5)), float(1), float(0)), length(M.mul(.5).mul(vec2(3840, 2160))));
   });
   // LH: this frame's brightness, then last frame's three (read where this pixel came from)
   const lhMat = new NodeMaterial(); lhMat.name = 'GSSR brightness history';
@@ -2638,7 +2671,7 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
     // (arrived: the history is more settled than it could be had the thing been there last frame, when its settled
     // count would have been cut to 1 - seeOff at most)
     const arrive = mo ? smoothstep(.05, .5, seeOff).mul(smoothstep(0, .2, hist.a.sub(float(1).sub(seeOff)))).mul(.9) : float(0);
-    const args = { so, hist, m: vec4(mlen, df, start, U.reset), sr: U.sr, see: vec2(seeOff, max(see, arrive)), tuned: tuned ? float(1).add(U.fsr.w) : float(0), lockc: float(0) };
+    const args = { so, hist, m: vec4(mlen, df, start, RESET), sr: U.sr, see: vec2(seeOff, max(see, arrive)), tuned: tuned ? float(1).add(U.fsr.w) : float(0), lockc: float(0) };
     S2_TAPS.forEach(([x, y], i) => { args['c' + i] = L(x, y); });
     // (the locks off: the flicker hold alone holds a pixel, and no thin thing is looked for)
     if (tuned && !lockOn) args.lockc = inst.mul(select(U.fsr2.z.greaterThan(.5), smoothstep(.25, .5, hist.a), float(1)));
@@ -2648,7 +2681,7 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
       // history there is kept even where this frame's few pixels missed the thin thing. A lock wears off
       // slowly, and at once where something uncovers the place or it is see-through
       const inside = pu.x.greaterThanEqual(0).and(pu.y.greaterThanEqual(0)).and(pu.x.lessThanEqual(1)).and(pu.y.lessThanEqual(1));
-      const was = select(inside.and(U.reset.lessThan(.5)), lockT.sample(prevUV).x, float(0));
+      const was = select(inside.and(RESET.lessThan(.5)), lockT.sample(prevUV).x, float(0));
       const dec = max(seeOff, df), held = max(was.sub(dec.mul(2)), 0);
       // (the flicker hold only where the pixel has settled, as FSR's only where it has gathered a few frames: not
       // just behind something moving)
@@ -2684,7 +2717,7 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
   if (upLight) { upLight.fragmentNode = both(S2_UP(I.args, half)); upLight.name = 'SGSR2 hand'; }
   const qLight = upLight ? new QuadMesh(upLight) : null; let warmed = false;
   const cpMat = new NodeMaterial(); cpMat.fragmentNode = vec4(outT.sample(screenUV).rgb, 1); cpMat.name = 'SGSR2 out';
-  const qUp = new QuadMesh(upMat), qCp = new QuadMesh(cpMat), qSd = new QuadMesh(sdMat), qLh = new QuadMesh(lhMat), qFl = flMat ? new QuadMesh(flMat) : null;
+  const qUp = new QuadMesh(upMat), qCp = new QuadMesh(cpMat), qSd = new QuadMesh(sdMat), qLh = new QuadMesh(lhMat), qFl = flMat ? new QuadMesh(flMat) : null, qCt = ctMat ? new QuadMesh(ctMat) : null;
   // the training numbers (scripts/gssr-train): drawn after each upscale while asked for, from the same inputs
   // (in full: the network's inputs as the learned pass has them, with or without a network running)
   let probe = null;
@@ -2731,6 +2764,8 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
       const tm = r.toneMapping, cs = r.outputColorSpace; r.toneMapping = NoToneMapping; r.outputColorSpace = LinearSRGBColorSpace;
       try {
         const into = H2[cur], from = H2[1 - cur]; histT.value = from.texture; if (lockT) lockT.value = from.textures[1]; outT.value = into.texture;
+        // (the cut check first: the passes after it go by its answer)
+        if (qCt) { ctH.value = from.texture; ctP.value = CT[1 - cc].texture; r.setRenderTarget(CT[cc]); qCt.render(r); ctT.value = CT[cc].texture; cc = 1 - cc; }
         if (full) {
           prevD.value = SD[1 - sc].texture; sdT.value = SD[sc].texture; lhT.value = LH[1 - sc].texture;
           SD[sc].texture.generateMipmaps = U.fsr2.value.x > 0;   // (the smaller copies: only for the shading change)
@@ -2751,7 +2786,13 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
     last() { return H2[1 - cur].texture; },
     /** The picture the render before that made (it stays until the next render draws over it). */
     before() { return H2[cur].texture; },
-    dispose() { low.dispose(); mdc.dispose(); for (const t of H2) t.dispose(); for (const t of [...SD, ...LH, ...FL]) t.dispose(); upMat.dispose(); upLight?.dispose(); cpMat.dispose(); sdMat.dispose(); lhMat.dispose(); flMat?.dispose(); this.probe = false; },
+    /** Tests: the cut check's last answer: { share: how much of the history missed the new frame (0..1), cut: whether the frame started again for it }, or null with the check off. */
+    async cutRead(r) {
+      if (!CT) return null;
+      const a = await r.readRenderTargetPixelsAsync(CT[1 - cc], 0, 0, 1, 1);
+      return { share: fromHalf(a[2]), cut: fromHalf(a[0]) > .5 };
+    },
+    dispose() { low.dispose(); mdc.dispose(); for (const t of H2) t.dispose(); for (const t of [...SD, ...LH, ...FL]) t.dispose(); CT?.forEach(t => t.dispose()); upMat.dispose(); upLight?.dispose(); cpMat.dispose(); sdMat.dispose(); lhMat.dispose(); flMat?.dispose(); ctMat?.dispose(); this.probe = false; },
   };
 }
 

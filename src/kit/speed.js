@@ -143,15 +143,21 @@ const SETTLE_MS = 24 * 3600 * 1000;
 // What the steps mean changed (2: the final picture has steps of its own and the 3D a floor, 2026-11-14): where a
 // game settled under an older meaning is forgotten, as an old one is (Long Shadow on Rob's Fold had settled on low
 // at its smallest picture, and a hot phone never climbed back from there).
-const SETTLE_V = 2;
+// (3: the 3D's own steps are twice as fine, hd3d.js LEVELS, 2026-11-22. A step saved under 2 is the same size at twice
+// its number, so those are read across and not forgotten: fresh())
+const SETTLE_V = 3;
 // A step down in frame rate is forgotten a day after it was taken (fpsAt), however often the picture has
 // changed since (each change dates the entry again: a game played every day would otherwise keep a step
 // it took once, on an older build or a hot afternoon, for good)
 const fpsOld = (s, now = Date.now()) => s?.fps != null && !(Math.abs(now - (s.fpsAt ?? s.at)) < SETTLE_MS);
 const noFps = s => { const { fps, fpsAt, ...rest } = s; return rest; };
-function fresh(all, now = Date.now()) {
+/** The saved steps still good to start from (pure: tests): a day old at most, and of this meaning or the one before read across. */
+export function fresh(all, now = Date.now()) {
   const out = {};
-  for (const [id, s] of Object.entries(all || {})) { if (s && s.v === SETTLE_V && Math.abs(now - s.at) < SETTLE_MS) out[id] = fpsOld(s, now) ? noFps(s) : s; }
+  for (let [id, s] of Object.entries(all || {})) {
+    if (s && s.v === 2) s = { ...s, v: SETTLE_V, ...(s.lvl != null ? { lvl: s.lvl * 2 } : {}) };
+    if (s && s.v === SETTLE_V && Math.abs(now - s.at) < SETTLE_MS) out[id] = fpsOld(s, now) ? noFps(s) : s;
+  }
   return out;
 }
 let settled = fresh(store.get(SETTLE_KEY, {}));

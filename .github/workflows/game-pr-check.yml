@@ -10,7 +10,7 @@
 # a careful read, gives kit hints (advice) on changed games, and checks that changed games are not near-copies
 # of games already here (scripts/unique.mjs). More jobs run only when their parts change: a mutation check of
 # the server and licence guards, the 3D looks on WebGPU ("looks-3d"), a lost graphics chip and shaders made
-# ahead ("gpu-recovery"), the upscalers ("sgsr", three WebGPU parts and the WebGL one side by side), the app
+# ahead ("gpu-recovery"), the upscalers ("sgsr", five WebGPU parts and the WebGL one side by side), the app
 # and sound checks ("app") and the engine test scenes ("app-scenes"), and a shared game link check. The maths
 # probe across JavaScript engines (a warning, never red) runs after merging instead (maths-probe.yml). Runs
 # with read-only permissions and no secrets, so it is safe for pull requests from forks. See CONTRIBUTING.md
@@ -369,7 +369,7 @@ jobs:
 
   # The upscalers against the same scene drawn at twice the size (scripts/upscale-compare.cjs): SGSR 2 no
   # worse than a plain stretch, and our changes to it no worse than Qualcomm's shader as it was; on WebGPU
-  # also the sharper textures under it. The WebGPU run is split in four by scene (about 5 to 7 minutes each
+  # also the sharper textures under it. The WebGPU run is split in five by scene (about 5 to 7 minutes each
   # on GitHub's machines, 20 in one; "=name" is that scene alone); "sgsr (webgl)" is the WebGL fallback's
   # own shader (sgsr2.js), which runs only when a file that reaches WebGL changes.
   sgsr:
@@ -385,6 +385,7 @@ jobs:
           - { part: 'webgpu 2', scenes: '=anti-aliasing,=anti-aliasing-still,textured-still' }
           - { part: 'webgpu 3', scenes: '=anti-aliasing-box,textured-camera' }
           - { part: 'webgpu 4', scenes: 'pane-moves,smoke-drifts,rain-falls' }
+          - { part: 'webgpu 5', scenes: '=still,size-step,cut-,flash' }
     name: sgsr (${{ matrix.part }})
     steps:
       - uses: actions/checkout@v7
