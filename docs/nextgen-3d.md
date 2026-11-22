@@ -315,13 +315,19 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   - On WebGPU a kept map is written in one pass on most frames: the kept copy's parts are put back in the
     pass that draws the moving things over them (every pass loads the whole map into a phone chip's memory
     and stores it again, so two passes moved it four times). A sun's step takes four where it took seven.
+  - A sun that is aimed a little further round every frame turns in steps (`HD.sunStep`, a tenth of a
+    degree; below, "A sun that moves through the day"), so its tiles are kept between them: any turn of the
+    light starts the tiles again.
   - Switches: `__hd.shadowTiles = false` (the sun moves a shadow texel at a time and its map is drawn
     whenever it does, as it used to be), `__hd.shadowCache = false` (no kept copies at all),
+    `__hd.sunStep = 0` (a sun turns at every change of its aim, as it used to),
     `__hd.shadowOne = false` (WebGPU: a pass for each step of a kept map, as before; the frame lab's
     Shadow passes check times both).
     `node scripts/detail-test.cjs --page shadows` (and `--webgpu`) walks the village both ways and
     checks every frame is the same picture to a pixel or two, and on WebGL that the maps themselves
-    differ only by those stray texels; `--bench` gives the numbers above.
+    differ only by those stray texels; `--bench` gives the numbers above. Its last part (`--q only=sun`
+    for that alone) stands still under a sky whose clock runs: the sun must turn in steps, its map be
+    drawn whole only at a step, and the pictures match shadows drawn whole.
 - On WebGPU the ambient occlusion now draws the same picture twice running. three.js's denoise made its
   noise picture from random numbers, a new one for every view, so two pictures of the same scene
   differed by a few pixels a frame and picture tests there had to allow for it. Every view now reads
@@ -923,6 +929,17 @@ s.fit(v, { far: 600, ground: (x, z) => land.height(x, z) });
   valley: sharp shadows round the target, none wasted on the hills behind). It returns
   `{ width, height, texel }` in metres. `s.aim(x, y, z)` points the sun (towards it); a Sky does that
   for you.
+- **A sun that moves through the day** (a `Sky` with a `speed`, or your own clock calling `s.aim()` every
+  frame) turns in steps of a tenth of a degree: the light and its shadows stay put until the sun has been
+  aimed that far away, then turn all the way (a cut to another time of day is taken at once). The sky's own
+  sun, its colours and the air keep moving smoothly. Why: a shadow map is kept from frame to frame only while
+  its light points the same way, so a sun that turned every frame had every shadow drawn again every frame.
+  In steps, a ten-minute day draws the whole map six times a second where it was sixty, and only what moves
+  in between. At a step the shadow of a 10 m wall moves about 3 cm with the sun half way up the sky (more
+  under a low sun and for taller things): about a texel of the map, where a shadow's soft edge is several
+  wide. So aim the sun every frame if you like, and do not step it yourself. `s.step = .25` sets another
+  step for one sun (less for long shadows at dusk, more for a heavy map; 0: every change); `__hd.sunStep`
+  sets it for all (tests).
 - **Air** (`v.air(o)`): distance haze that warms towards the sun, mist lying low in the valleys, cloud
   shadows drifting over the land and wet streets. The kit adds it to every material in the scene
   before it first draws, so it costs no extra pass. Turn it on when you build the level: a material

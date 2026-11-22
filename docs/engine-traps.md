@@ -6,6 +6,7 @@ fact and what to do about it. Read the part for what you are about to touch; a k
 
 Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reversed-on-webgpu) ·
 [What is sent to the chip](#what-is-sent-to-the-chip-each-frame) · [WebGL](#webgl) ·
+[Kept shadows](#shadows-kept-from-frame-to-frame) ·
 [Rapier](#rapier-physics) · [Tests and checks](#tests-and-checks) · [Checks that fail by chance](#checks-that-fail-by-chance)
 
 ## WebGPU and three.js (r187)
@@ -82,6 +83,15 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 - Shadow map compares on the software renderer land on a 1/16 texel grid: a check that sees "blocks of four" may be
   seeing the renderer, not a shadow fault.
 
+## Shadows kept from frame to frame
+
+- A light that moves or turns by any amount has its kept shadows drawn again: `shadowLights` (`hd3d.js`) knows a light
+  by where it is, and a sun's tiles carry over only while it points the same way. Code that places a light every
+  frame must leave it alone when nothing changed: `target + direction * distance` worked out again lands a last bit
+  off about one time in two (`Sky.apply()` checks before it writes).
+- A sun turned a little every frame is turned through `sun().aim()`, which steps (`HD.sunStep`). Setting its
+  `position` yourself every frame draws every shadow again every frame.
+
 ## Rapier physics
 
 - Ball (spherical) joints get limits and motors through the raw API (`joint.rawSet.jointSetLimits`,
@@ -129,3 +139,6 @@ test's own steps. Known ones:
 - A check that reads the app's waiting reports after 60 s finds none: the app drops them at its 60 s send.
 - The engine test scenes' timed run takes far longer when every frame is slow: that is the machine, not the scene.
 - "Async render pipeline creation failed" lines in look runs appear at random on main too.
+- The look compare's `fx-parts` scene does not repeat on WebGPU: the same code checked against its own saved
+  picture says CHANGED about every other run (up to half a percent of the pixels alone, 4% with another
+  browser run beside it). `PICK=fx-parts` a few times before believing it.

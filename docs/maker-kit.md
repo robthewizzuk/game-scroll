@@ -1964,8 +1964,9 @@ to about a mid-range phone, and fails it if:
   frame or round.
 
 Pass or fail, it reports how much of the budget is left, the slowest lines of your file, the garbage
-your code makes each second and where (more than 4 MB a second is a warning: on a phone collections
-show as hitches), memory growth, and for 3D games the draw calls and triangles a frame against low, mid
+made each second and who makes it (your own lines, the engine inside your calls such as `v.render()`, and
+the rest; more than 4 MB a second inside your calls is a warning: on a phone collections show as hitches,
+and the warning says whether it is yours to fix or the engine's), memory growth, and for 3D games the draw calls and triangles a frame against low, mid
 and top phones (estimates, a guide) and any shader built after the round started, by material type.
 Each warning says what to do (`docs/testing.md`, "Speed report"). Pull requests that change a game run
 it automatically. A frame lab recording from a phone (its Report file or Copy text) gets the same advice:
@@ -2458,7 +2459,8 @@ marks (`find('P')`). Rows of the same block merge, so a big map is a few meshes.
 makes it solid in `gs.physics3d`; `height(x, z)` gives the floor height for a `Kart`.
 
 **Sky and weather** (`gs.sky`): `Sky(view, { time, speed })` moves the sun through the day, colours
-the sky, sun, fill light and fog, and brings out stars (`physical: true` uses three.js's physical
+the sky, sun, fill light and fog, and brings out stars (a `gs.hd.sun()` it moves turns a tenth of a degree
+at a time, so its shadows are kept between steps: no need to step the clock yourself) (`physical: true` uses three.js's physical
 sky for Next Gen). `clouds: 0..1` adds drifting clouds lit by the sun, and on Next Gen `env: true`
 lights the scene's reflections from the sky; with `v.air()` their shadows cross the ground (see
 [nextgen-3d.md](nextgen-3d.md#outdoor-worlds-sun-air-sky-and-grade)). `Weather(view, { kind: 'rain' | 'snow' | 'storm' })` falls around the camera;

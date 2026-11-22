@@ -218,7 +218,7 @@ if (!QUICK) {
       if (!j) step('speed', r.code ? 'fail' : 'warn', r.ms, [problem(undefined, r.out.trim().split('\n').slice(-3).join(' / ') || 'the speed report did not finish', 'Run node scripts/budget.cjs ' + id + ' for the full output.')]);
       else {
         const pr = w => problem(w.line, w.what + ': ' + w.fact, w.fix);
-        const note = `p95 ${j.ms} of ${j.budget} ms (${Math.round(j.left * 100)}% left)${j.garbageMBs != null ? `, ${j.garbageMBs} MB garbage/s` : ''}${j.d3 ? `, ${j.d3.callsMax} draws, ${Math.round(j.d3.trisMax / 1000)}k triangles` : ''}${j.slowLines.length ? `; slowest :${j.slowLines[0].line}${j.slowLines[0].fn ? ' ' + j.slowLines[0].fn + '()' : ''} ${j.slowLines[0].pct}%` : ''} (node scripts/budget.cjs ${id} for the whole report)`;
+        const note = `p95 ${j.ms} of ${j.budget} ms (${Math.round(j.left * 100)}% left)${j.garbageMBs != null ? `, ${j.garbageMBs} MB garbage/s${j.garbageGameMBs != null ? ` (${j.garbageGameMBs} the game's lines, ${j.garbageEngineMBs} the engine for them)` : ''}` : ''}${j.d3 ? `, ${j.d3.callsMax} draws, ${Math.round(j.d3.trisMax / 1000)}k triangles` : ''}${j.slowLines.length ? `; slowest :${j.slowLines[0].line}${j.slowLines[0].fn ? ' ' + j.slowLines[0].fn + '()' : ''} ${j.slowLines[0].pct}%` : ''} (node scripts/budget.cjs ${id} for the whole report)`;
         step('speed', j.ok ? (j.warnings.length ? 'warn' : 'pass') : 'fail', r.ms, [...j.fails, ...j.warnings].map(pr), [note]);
         speed = j;
       }

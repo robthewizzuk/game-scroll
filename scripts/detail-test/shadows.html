@@ -13,6 +13,8 @@
 // than a steep side moved a step of the chip's grid (mapDiff), which is what a tile that was not drawn
 // again looks like. Then: nothing moving draws no shadows at all;
 // one walker puts back only the tiles they cross; and the same again under sun.fit() with its near cascade.
+// Then a sun that creeps round the sky (a Sky with a speed): it turns in small steps (HD.sunStep), its map is drawn
+// whole only at a step, the pictures match shadows drawn whole, and differ little from a sun turned every frame.
 //   ?gpu  WebGPU    ?tier=2    ?w=360&h=480    ?frames=90    ?trace (what each frame's tiles did)
 //   For finding a frame that went wrong (they change what is checked, so the checks' verdicts mean nothing with them):
 //   ?verify       each frame of the tiles walk is drawn again with its shadows whole, and the pixels that differ are listed
@@ -24,7 +26,7 @@
 //   ?at=N  verify frame N only    ?shot=N  keep frame N's pictures    ?warm  trace the warm-up frames
 //   ?big=plain|none  the big mesh not in clusters, or not there    ?nobatch  no static batching    ?hd=pack:false,detail:false  any engine test switch
 //   (a frame's number decides what happens in it: frames=40 or 90 keep the walk as it is, a short walk is another walk)
-//   ?only=resize  just the last check: a sun's map asked for another size
+//   ?only=resize  just the last check: a sun's map asked for another size    ?only=sun  just the sun that creeps round
 //   ?bench: the walk as it was (the sun a texel at a time, every map whole each time) and in tiles: shadow triangles and draws, and the frame's time
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU, webgpu } from '../../src/kit/gpu.js';
@@ -198,6 +200,51 @@ async function resized() {
   } finally { r.backend.device.removeEventListener('uncapturederror', on); }
 }
 
+// A sun that creeps round the sky (gs.sky's Sky with a speed; hd3d.js sun().aim and HD.sunStep). The camera stands in
+// the street and looks about while the truck drives and the walker walks, and the sky's clock runs at twice a
+// ten-minute day: the sun goes 1.2 degrees in the 60 frames. Three villages made the same: the sun in steps with its
+// map in tiles; the sun in steps with every shadow drawn whole (the same pictures, to a pixel or two); and the sun
+// turned every frame, as it used to be, in tiles (the whole map drawn again every frame: what the steps save, and how
+// little the picture differs for the light being up to a step behind where the sky's sun is).
+async function creeping() {
+  const N = 60, keep = HD.sunStep, name = 'a sun that creeps round';
+  const run = async mode => {
+    HD.sunStep = mode === 'every' ? 0 : keep; HD.shadowCache = mode !== 'whole';
+    const S = village(false), cam = S.v.cam, sky = new gs.sky.Sky(S.v, { time: 15, speed: .08, sun: S.sun, stars: 0, fog: false }), pics = [], rows = [], was = new T.Vector3();
+    const place = (i, warm) => {
+      cam.position.set(0, 1.7, -8); cam.lookAt(Math.sin(i * .2) * 4, 2.5, -38); cam.updateMatrixWorld();
+      S.truck.position.z = -50 + i * .45; S.man.position.z = -14 - i * .12; if (!warm) S.man.rig.update(1 / 20, { speed: 1.4 });
+      S.sun.follow(0, 0, -8); S.v.scene.updateMatrixWorld();
+    };
+    place(0, true); for (let i = 0; i < 300 && (i < 30 || S.v.detailPending?.()); i++) { draw(S); await nextFrame(); }
+    let turns = 0, behind = 0; was.copy(S.sun.dir);
+    for (let i = 0; i < N; i++) {
+      sky.update(1 / 60); place(i); if (!was.equals(S.sun.dir)) { turns++; was.copy(S.sun.dir); } behind = Math.max(behind, S.sun.dir.angleTo(sky.lightDir) * 180 / Math.PI);
+      if (mode === 'whole') S.v.shadowsDirty();
+      const a = snap(), px = draw(S), b = snap(), row = {}; for (const k of KEYS) row[k] = b[k] - a[k]; rows.push(row); pics.push(px.slice());
+      if (i === N - 2) out['sun-' + mode] = S.c.toDataURL();   // (the frame before a step: the light as far behind the sky's sun as it gets)
+      await nextFrame();
+    }
+    return { pics, rows, turns, behind };
+  };
+  try {
+    const A = await run('steps'), B = await run('whole'), C = await run('every'), col = (r, k) => r.rows.map(q => q[k]);
+    const bad = [], apart = []; for (let i = 0; i < N; i++) { const d = diff(A.pics[i], B.pics[i]); if (d.off) bad.push(i + ':' + d.off); apart.push(diff(A.pics[i], C.pics[i]).off); }
+    const wA = sum(col(A, 'shWhole')), wC = sum(col(C, 'shWhole')), tA = sum(col(A, 'shTris')), tC = sum(col(C, 'shTris')), cA = sum(col(A, 'shCalls')), cC = sum(col(C, 'shCalls'));
+    // (the truck and the walker stood still while the village settled: as they set off, the tiles they stood in are drawn again without them, once)
+    const quiet = A.rows.slice(4).filter(q => !q.shWhole), badPx = bad.map(q => +q.split(':')[1]);
+    info.creeping = { backend: HD.info.backend, frames: N, step: keep, sunTurned: A.turns, turnedEveryFrameBefore: C.turns, mostBehindDegrees: +A.behind.toFixed(3), wholeRedraws: wA, wholeRedrawsBefore: wC,
+      shadowTrisAFrame: Math.round(tA / N), before: Math.round(tC / N), shadowDrawsAFrame: Math.round(cA / N), drawsBefore: Math.round(cC / N), tilesDrawnBetweenSteps: A.rows.map((q, i) => !q.shWhole && q.shTiles ? i + ':' + q.shTiles : '').filter(Boolean).join(' '), pixelsApartFromEveryFrame: { most: Math.max(...apart), aFrame: +mean(apart).toFixed(1), of: W * H } };
+    check(`${name} turns in steps of HD.sunStep, never more than one behind the sky's sun`, A.turns >= 8 && A.turns <= 16 && C.turns === N && A.behind <= keep + 1e-6, `${A.turns} turns in ${N} frames (every frame before: ${C.turns}), at most ${A.behind.toFixed(3)} degrees behind`);
+    check(`${name}: its map is drawn whole only when it steps`, wA >= A.turns && wA <= A.turns + 2 && wC >= N - 1, `${wA} times in ${N} frames for ${A.turns} steps (${wC} times with the sun turned every frame)`);
+    check(`${name}: between steps only the moving things are drawn`, quiet.length >= N * .6 && Math.max(...quiet.map(q => q.shCalls)) <= 12 && Math.max(...quiet.map(q => q.shTiles)) === 0, `${quiet.length} frames with at most ${Math.max(...quiet.map(q => q.shCalls))} shadow draws and ${Math.max(...quiet.map(q => q.shTiles))} tiles drawn again`);
+    check(`${name}: a small share of the shadow triangles and draws of a sun turned every frame`, tA < tC * .35 && cA < cC * .5, `${Math.round(tA / N)} triangles and ${Math.round(cA / N)} draws a frame against ${Math.round(tC / N)} and ${Math.round(cC / N)}`);
+    check(`${name}: every frame is the same picture from tiles as with every shadow drawn whole, to a pixel or two`, badPx.every(q => q <= 4) && sum(badPx) <= N * .2, bad.length ? 'frames:pixels ' + bad.slice(0, 14).join(' ') : 'all ' + N + ' the same');
+    // (the light up to a tenth of a degree behind: shadow edges a few millimetres to a few centimetres from where a sun turned every frame puts them)
+    check(`${name}: the picture is nearly that of a sun turned every frame`, Math.max(...apart) <= W * H * .004, `at most ${Math.max(...apart)} of ${W * H} pixels differ in a frame, ${mean(apart).toFixed(1)} on average`);
+  } finally { HD.sunStep = keep; HD.shadowCache = true; }
+}
+
 try {
   if (Q.has('bench')) {
     const res = {}, med = a => [...a].sort((x, y) => x - y)[a.length >> 1];
@@ -208,7 +255,7 @@ try {
       res[mode] = { backend: HD.info.backend, shadowTris: Math.round(mean(r.map(q => q.shTris))), shadowDraws: Math.round(mean(r.map(q => q.shCalls))), tris: Math.round(mean(r.map(q => q.tris))), draws: Math.round(mean(r.map(q => q.calls))), cpuMs: +med(r.map(q => q.cpu)).toFixed(2), cpuMean: +mean(r.map(q => q.cpu)).toFixed(2), worstMs: +Math.max(...r.map(q => q.cpu)).toFixed(1) };
     HD.shadowTiles = true; Object.assign(info, res); window.result = { out, info, checks }; throw 'bench done';
   }
-  for (const fit of Q.get('only') === 'resize' ? [] : [false, true]) {
+  for (const fit of Q.has('only') ? [] : [false, true]) {
     const name = fit ? 'fitted to the view, with a near cascade' : 'following the camera';
     const A = await walk(village(fit), Q.has('control'), true), B = await walk(village(fit), true, true);   // (?control: both walks with their shadows whole, to see what two runs of the same thing differ by)
     const bad = []; let worst = 0, at = -1;
@@ -258,7 +305,8 @@ try {
       check('fitted: fewer shadow triangles than drawing whole', tA < tB * .75, Math.round(tA / FRAMES) + ' a frame against ' + Math.round(tB / FRAMES));
     }
   }
-  if (GPU) await resized();
+  if (!Q.has('only') || Q.get('only') === 'sun') await creeping();
+  if (GPU && (!Q.has('only') || Q.get('only') === 'resize')) await resized();
   window.result = { out, info, checks };
 } catch (e) { if (e !== 'bench done') window.result = { error: String(e?.stack || e), out, info, checks }; throw e; }
 </script>

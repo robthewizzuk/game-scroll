@@ -127,7 +127,7 @@ For Console, Next Gen and Board games also run `node scripts/sweep.cjs <id>`. `n
 has a bot try to reach the goal (warnings only). `node scripts/lazy-check.cjs <id>` plays the lazy tricks (doing
 nothing, holding the middle, mashing one spot, circles, swiping back and forth): one that wins fails. `npm run speed <id>` (`node scripts/budget.cjs <id>`) is the speed
 report, last in the check: frame time on a slowed CPU against the budget (over it fails, here and in the PR check), the
-slowest lines in your file, garbage made a second and where, memory growth, and for 3D games draw calls, triangles and
+slowest lines in your file, garbage made a second and whose it is (your own lines, or the engine inside your calls), memory growth, and for 3D games draw calls, triangles and
 shaders built mid-play against low, mid and top phones, each with what to do. Making a game run well on phones is
 the maker's job: fix its warnings too. A frame lab recording from a phone (its Report file or Copy text) gets the
 same advice: `node scripts/budget.cjs --lab <file>`.

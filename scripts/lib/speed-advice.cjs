@@ -9,12 +9,13 @@ const PHONES = {
   mid: { calls: 300, tris: 400e3, label: 'mid (most phones in use)' },
   top: { calls: 600, tris: 1e6, label: 'top (Fold 8, recent iPhones)' },
 };
-const GARBAGE_MB_S = 4;   // garbage the game's own calls make a second (on the slowed CPU) before collections show as hitches on a phone
+const GARBAGE_MB_S = 4;   // garbage made a second inside the game's calls, by its own lines and by the engine for them (on the slowed CPU), before collections show as hitches on a phone
 
 const ADVICE = {
   slow: 'Find the slowest lines (below) and do less there each frame: skip work for things off screen, look things up in a grid (gs.math.Grid) or Things.near instead of checking every pair, and keep heavy work (paths, searches, building) in reset() or spread over frames.',
   hitches: 'Something heavy runs now and then: a level built mid-round, a big sort or search, many things made at once. Spread the work over frames or do it in reset().',
   garbage: 'New arrays, objects, closures or strings every frame: the phone stops to clear them, a hitch. Reuse them: keep a list and empty it (list.length = 0), filter in place, keep vectors for maths, build strings only when they change.',
+  garbageEngine: 'Most of this is made inside the engine, not by the game\'s lines, so reusing arrays in the game will not lower it. Ask the engine for less where the game calls it: fewer things drawn or simulated, fewer lamps and particles, a kit call made once a frame rather than in a loop. What is left is the engine\'s to fix: say which function (node scripts/kit-hot.cjs adds it up over every game), and do not change src/kit in a game\'s pull request.',
   leak: 'Something is kept every frame or round: arrays that only grow, listeners added in reset(), meshes made and never removed. Clear lists in reset() and make meshes once in make().',
   calls: 'Each separate mesh is a draw call. Put repeated things in one InstancedMesh or gs.props, join still scenery into one mesh per material (gs.tabletop fuse(), BufferGeometryUtils.mergeGeometries), share materials, and hide what is far or behind.',
   tris: 'Use fewer segments on spheres and cylinders far from the camera, LOD (gs.props simplify, three.js LOD), or let gs.hd detail draw big meshes only as finely as shows.',
