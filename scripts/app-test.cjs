@@ -4,8 +4,9 @@
 // the phone test tour (a bot that plays as a guest, the frame report, the plugin check, the engine test scenes), and loading a big
 // 3D game a little each frame (each pass on a fresh copy of the game's file), getting a 3D round ready behind
 // a loading screen after Play (its first frames and its first update, before the round starts), the fill-ins for
-// old WebViews, that a test build sends no play stats or crash reports, and updates from Google Play.
-// Usage: npm run build:bundled && node scripts/app-test.cjs [awake|touch|pixels|music|saves|fonts|looks|tour|scenes|framegen|loading|ready|oldweb|reports|updates ...]
+// old WebViews, that a test build sends no play stats or crash reports, that the QA panel and its report hold only this
+// player's own numbers, and updates from Google Play.
+// Usage: npm run build:bundled && node scripts/app-test.cjs [awake|touch|pixels|music|saves|fonts|looks|tour|scenes|framegen|loading|ready|oldweb|reports|qa|updates ...]
 //   (no names: every part; -scenes or any -name: every part but those; SHOTS=<dir> saves a picture of every font and look).
 //   scenes (the engine test scenes, about 6 of the 11 minutes on GitHub) runs as a job of its own there.
 const { chromium } = require('playwright');
@@ -18,7 +19,7 @@ async function open(b, { width = 390, height = 844, dpr = 3, before, arg, listen
   const ctx = await b.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true, deviceScaleFactor: dpr });
   const p = await ctx.newPage(); p.errs = []; p.on('pageerror', e => p.errs.push(e.message));
   if (before) await p.addInitScript(before, arg);
-  if (listen) listen(p);   // (what must hear the page from its first request)
+  if (listen) await listen(p);   // (what must hear the page from its first request)
   await p.goto('http://localhost:4184/'); await p.waitForFunction(() => window.__gs, null, { timeout: 60000 }); await p.waitForTimeout(300);
   p.game = async (id, change) => {
     if (change) await p.evaluate(([id, change]) => Object.assign(__gs.GAMES.find(g => g.id === id), change), [id, change]);
@@ -1260,6 +1261,45 @@ async function reports(b) {
   await q.done();
 }
 
+/* ---------- the QA panel and its report: this player's own numbers, and nobody else's ---------- */
+async function qa(b) {
+  console.log('\nQA panel');
+  // Everyone's numbers for a game, as the API answers (the feed's ranking reads the play numbers) and as a build from
+  // before the panel stopped showing them left them on the phone; and this player's own: 3 plays, 60 pictures a second.
+  const ALL = {
+    stats: { days: 30, games: { [CASUAL]: { v: 1515, p: 77, k: 1212, s: 60600 } } },
+    perf: { days: 14, games: [{ game: CASUAL, model: 'SM-OTHERS', form: 'phone', frames: 90000, ms: 2250000, slow: 8100, hitches: 31, fps: 40, worst: 987 }],
+      errors: [{ kind: 'error', n: 5, game: CASUAL, msg: 'TypeError: somebody else broke it', place: 'games/stack.js:1', models: 'SM-OTHERS', apps: '1.0.1' }] },
+  };
+  const MINE = { gs_qa: { [CASUAL]: { r: 0, t: 0, plays: 3, secs: 42 } }, gs_perf_local: { [CASUAL]: { r: 3, f: 2400, ms: 40000, w: 9000, sl: 24, h: 2, x: 130, hk: 0, hw: 0, hh: 0 } } };
+  const asked = [];
+  const p = await open(b, {
+    before: kept => { for (const [k, v] of Object.entries(kept)) localStorage.setItem(k, JSON.stringify(v)); },
+    arg: { ...MINE, gs_stats_global: ALL.stats, gs_perf_global: ALL.perf },
+    listen: p => p.route(u => /\/(perf|stats)$/.test(u.pathname), (route, req) => {
+      if (req.method() !== 'GET') return route.fallback();
+      const what = new URL(req.url()).pathname.split('/').pop(); asked.push(what);
+      return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(ALL[what]) });
+    }),
+  });
+  await p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await p.click('.logo'); await p.waitForSelector('dialog.qa-panel[open]'); await p.waitForTimeout(500);   // (time for whatever the panel fetches to be asked for)
+  const r = await p.evaluate(async id => {
+    const d = document.querySelector('dialog.qa-panel:not(.mine)'), row = d.querySelector(`li[data-id="${id}"]`).textContent.replace(/\s+/g, ' ').trim();
+    const panel = d.textContent, links = [...d.querySelectorAll('a')].map(a => a.href);
+    d.querySelector('.qa-copy').click(); await new Promise(r => setTimeout(r, 300));
+    const report = d.querySelector('textarea')?.value ?? await navigator.clipboard.readText().catch(() => '');
+    return { row, panel, links, report, kept: localStorage.gs_perf_global || '' };
+  }, CASUAL);
+  const others = /everyone|1515|quick skips|40 fps|SM-OTHERS|somebody else|perf\/report/i, found = t => (t.match(new RegExp(`.{0,40}(${others.source}).{0,60}`, 'i')) || [''])[0];
+  check(/3 plays · 42s/.test(r.row) && /this phone: 60 fps, 1\.0% slow, 2 freezes/.test(r.row), 'a game\'s row has this player\'s plays and this phone\'s smoothness', r.row);
+  check(!others.test(r.panel) && !r.links.length, 'the panel shows nobody else\'s numbers, and has no link to them', found(r.panel) || r.links.join(' '));
+  check(new RegExp(`${CASUAL} \\(.+\\) · 3 plays, 42s`).test(r.report) && /STUTTERS ON THIS PHONE[^\n]*\n[^\n]*60 fps/.test(r.report), 'the copied report has this player\'s plays and this phone\'s stutters', r.report.slice(0, 300));
+  check(!!r.report && !others.test(r.report), 'and nobody else\'s numbers', found(r.report));
+  check(asked.includes('stats') && !asked.includes('perf') && !r.kept, 'everyone\'s smoothness is not fetched for the panel and the copy an older build kept is dropped (the feed\'s ranking still reads everyone\'s plays)', JSON.stringify({ asked, kept: r.kept.slice(0, 60) }));
+  await p.done();
+}
+
 /* ---------- updates from Google Play (src/update.js), with a stand-in for the phone's plugin ---------- */
 // The stand-in answers check() with `answer` and start() with `result`, notes every call, and can send
 // the plugin's 'state' events. The app asks Play by itself as it opens.
@@ -1386,7 +1426,7 @@ async function updates(b) {
 (async () => {
   const server = await (await import('vite')).preview({ preview: { port: 4184 } });
   const b = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), only = process.argv.slice(2);
-  const parts = { awake, touch, pixels, music, saves, fonts, looks, tour, scenes, framegen: framegenScenes, loading, ready, asleep, oldweb, reports, updates };
+  const parts = { awake, touch, pixels, music, saves, fonts, looks, tour, scenes, framegen: framegenScenes, loading, ready, asleep, oldweb, reports, qa, updates };
   const unknown = only.map(n => n.replace(/^-/, '')).filter(n => !parts[n]);
   if (unknown.length) { console.log(`no part called ${unknown.join(', ')}: the parts are ${Object.keys(parts).join(', ')}`); process.exit(1); }
   const want = only.filter(n => !n.startsWith('-')), skip = only.filter(n => n.startsWith('-')).map(n => n.slice(1));

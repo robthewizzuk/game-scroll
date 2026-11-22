@@ -4,21 +4,13 @@
 //   - Next Gen and AR games are left out of the feed and never downloaded (appOnly); they stay in the
 //     feed menu, marked as in the app, and picking one (or a link to one) says where to get the app;
 //   - board games play on their table in 3D, without the AR chip (src/kit/tabletop.js reads WEB);
-//   - Settings has no AR test;
-//   - the QA panel (src/qa.js: testers' tools and everyone's play numbers) only opens with ?qa in the address.
+//   - Settings has no AR test.
 // Everything else (Phone, Pocket, Color, Advance, Classic Console games) plays as it does in the apps.
 // The phone apps, the Mac and Windows app, local dev and the test builds are not the web version.
 export const WEB = import.meta.env?.VITE_WEB === '1';
 
 /** True for a game (or a feed menu choice, { era }) the web version doesn't play: Next Gen and AR need the app. */
 export const appOnly = d => WEB && !!d && (d.era === 'nextgen' || d.era === 'ar');
-
-/**
- * Does the QA panel open here? It is for testers (the frame lab, the phone test tour, the report to paste into
- * chat, everyone's views and skips), so the web version, which anyone can open from the website, keeps it off the
- * logo and out of My games unless its address has ?qa. The apps and dev builds are test builds: there it stays.
- */
-export const qaOn = (search = typeof location !== 'undefined' ? location.search : '') => !WEB || /[?&]qa\b/.test(search);
 
 // Where the apps are (the same builds the README links to). They are beta builds from GitHub, not store apps:
 // none is signed with a store or developer certificate yet, so each device warns before it installs one. `kind`

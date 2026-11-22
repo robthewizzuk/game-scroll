@@ -44,8 +44,9 @@ const PARTS = {
   app: 'src/(main|saves|soundtrack|sfx|gamescroll|game-modules|util|tour|detail-tour|detail-scenes|qa|perf|playstats|hearts|polyfill|update)\\.js|src/kit/(sound|voice-fx|acoustics|instruments|compose|foley|awake|rhythm|lazy|cleanup|tick|progress|fontlib|font-files|pixel|gfx|materials2d|sketch|icons|icon-data)\\.js|scripts/(app-test\\.cjs|sound-test)|index\\.html|vite\\.config\\.js',
   // the app shell, the tour and the engine test scenes
   'app-scenes': 'src/(main|saves|gamescroll|game-modules|util|tour|detail-tour|detail-scenes|qa|perf|playstats|hearts|polyfill)\\.js|src/kit/(awake|lazy|cleanup|tick|progress|crowd)\\.js|scripts/app-test\\.cjs|index\\.html|vite\\.config\\.js',
-  // the feed, the link code and the games catalogue; and the web version (src/web.js, the board kit's AR chip, Settings)
-  'share-link': 'src/(main|share|remote|web|settings|style)\\.(js|css)|src/kit/tabletop\\.js|scripts/(share-link|build-games|web-test)\\.mjs|index\\.html|vite\\.config\\.js',
+  // the feed, the link code and the games catalogue; and the web version (src/web.js, the board kit's AR chip, Settings,
+  // the QA panel from the logo and My games)
+  'share-link': 'src/(main|share|remote|web|settings|style|qa|mygames)\\.(js|css)|src/kit/tabletop\\.js|scripts/(share-link|build-games|web-test)\\.mjs|index\\.html|vite\\.config\\.js',
   // the desktop app's built-in voice (Pocket TTS 7M), its file, casting and the speech path in sound.js
   talk: 'src/kit/(talk|talk-worker|talk-pack|talk-files|pocket-tts|gemm|voices|voice-fx|voice-pitch|voice-human|say-words|sound|cutscene)\\.js|src/desktop\\.js|scripts/(talk-pack\\.|talk-test\\.|talk-voices/)|vite\\.config\\.js',
 };

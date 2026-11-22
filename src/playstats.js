@@ -3,8 +3,9 @@
 // and seconds played. Counts are added up on the phone and sent about once a minute to
 // api.game-scroll.com, which keeps only daily totals per game. Nothing identifies the player.
 //
-// The totals come back (GET /stats, last 30 days) for the QA panel and to give the feed a gentle
-// nudge towards games people actually play. Off switch: Settings → "Share anonymous play stats".
+// The totals come back (GET /stats, last 30 days) to give the feed a gentle nudge towards games people
+// actually play (src/feedsignals.js). They are never shown: the QA panel has this player's own numbers only.
+// Off switch: Settings → "Share anonymous play stats".
 import { store } from './util.js';
 import { HEARTS_URL, REAL, deviceId } from './hearts.js';
 import { history } from './history.js';

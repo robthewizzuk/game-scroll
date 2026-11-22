@@ -4,7 +4,7 @@
 //     lists them, and picking one, or opening a link to one of the games, says to get the app, with links;
 //   - a board game plays in 3D, with no AR note on its card and no AR chip in its round;
 //   - a Phone game plays as usual, and Settings has no AR test;
-//   - the QA panel (testers' tools, everyone's play numbers) is not on the logo or in My games, except with ?qa;
+//   - the QA panel is on the logo and in My games, and shows a visitor's own numbers and nobody else's;
 //   - the "get the app" box says its builds are betas that aren't signed.
 //   node scripts/web-test.mjs [--keep]      (about a minute; builds what it needs)
 //   --app builds the ordinary app instead, to see the checks fail where the web version differs.
@@ -43,8 +43,9 @@ const host = serve(GAMES, 4198, true), app = serve(APP, 4197, false, '/game-scro
 const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-async function visit(id, more = '') {   // more: the rest of the address's query, such as 'qa'
+async function visit(id, more = '', kept = null) {   // more: the rest of the address's query; kept: what the browser's storage holds before the app starts
   const ctx = await browser.newContext({ ...devices['Pixel 7'], deviceScaleFactor: 1 });
+  if (kept) await ctx.addInitScript(kept => { for (const [k, v] of Object.entries(kept)) localStorage.setItem(k, JSON.stringify(v)); }, kept);
   // every text drawn on a 2D canvas (the board kit's AR chip is drawn there)
   await ctx.addInitScript(() => {
     const said = window.__drawn = new Set(), f = CanvasRenderingContext2D.prototype.fillText;
@@ -152,29 +153,24 @@ const tests = {
     bad.push(...v.errs.map(e => 'page error: ' + e));
     await v.ctx.close(); return bad;
   },
-  async 'the QA panel is not on the logo or in My games, except with ?qa'() {
+  async 'the QA panel opens from the logo and My games, with only the visitor\'s own numbers'() {
     const bad = [];
-    // what a tap on the logo and the ♥ My games sheet give
-    const look = async v => {
-      await v.p.click('.logo', { force: true }); await sleep(300);
-      const logo = await v.p.evaluate(() => { const d = document.querySelector('dialog.qa-panel:not(.mine)'); const open = !!d?.open; d?.close(); return open; });
-      await v.p.click('#mine'); await sleep(300);
-      const mine = await v.p.evaluate(() => { const d = document.querySelector('dialog.qa-panel.mine'); return { open: !!d?.open, qa: !!d?.querySelector('.mine-qa'), text: d?.textContent || '' }; });
-      return { logo, mine };
-    };
-    let v = await visit(PHONE), r = await look(v);
-    if (r.logo) bad.push('a tap on the logo opens the QA panel');
-    if (!r.mine.open) bad.push('My games did not open');
-    if (r.mine.qa || /QA report/.test(r.mine.text)) bad.push('My games has the QA report button');
-    bad.push(...v.errs.map(e => 'page error: ' + e));
-    await v.ctx.close();
-    v = await visit(PHONE, 'qa'); r = await look(v);
-    if (!r.logo) bad.push('with ?qa, a tap on the logo does not open the QA panel');
-    if (!r.mine.qa) bad.push('with ?qa, My games has no QA report button');
+    // a visitor's own plays of a game, and everyone's views and skips of it as the feed's ranking keeps them
+    const kept = { gs_qa: { [PHONE]: { r: 0, t: 0, plays: 3, secs: 42 } }, gs_stats_global: { days: 30, games: { [PHONE]: { v: 1515, p: 77, k: 1212, s: 60600 } } } };
+    const v = await visit(PHONE, '', kept);
+    const panel = () => v.p.evaluate(() => { const d = document.querySelector('dialog.qa-panel:not(.mine)'), r = { open: !!d?.open, text: d?.textContent || '' }; d?.close(); return r; });
+    await v.p.click('.logo', { force: true }); await sleep(300);
+    if (!(await panel()).open) bad.push('a tap on the logo does not open the QA panel');
+    await v.p.click('#mine'); await sleep(300);
+    const mine = await v.p.evaluate(() => { const d = document.querySelector('dialog.qa-panel.mine'); return { open: !!d?.open, qa: !!d?.querySelector('.mine-qa') }; });
+    if (!mine.open) bad.push('My games did not open');
+    if (!mine.qa) bad.push('My games has no QA report button');
     else {
       await v.p.click('.mine-qa'); await sleep(300);
-      const text = await v.p.evaluate(() => document.querySelector('dialog.qa-panel:not(.mine)')?.textContent || '');
-      if (!/Copy report/.test(text) || !/Frame lab/.test(text)) bad.push('with ?qa, the QA report button does not open the QA panel');
+      const { text } = await panel(), others = /.{0,40}(everyone|1515|quick skips).{0,60}/i.exec(text);
+      if (!/Copy report/.test(text) || !/Frame lab/.test(text)) bad.push('the QA report button does not open the QA panel');
+      else if (!/3 plays · 42s/.test(text)) bad.push('the panel does not show the visitor\'s own plays');
+      if (others) bad.push(`the panel shows other players' numbers ("${others[0]}")`);
     }
     bad.push(...v.errs.map(e => 'page error: ' + e));
     await v.ctx.close(); return bad;
