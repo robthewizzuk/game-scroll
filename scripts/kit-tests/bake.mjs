@@ -72,5 +72,17 @@ import assert from 'node:assert/strict';
   const vN = bakeTexels(rr, { ...sel(near), rays: 32 }), vF = bakeTexels(rr, { ...sel(far), rays: 32 }), avg = a => a.reduce((s, x) => s + x, 0) / a.length;
   assert.ok(avg(vN) < .8 && avg(vF) === 1, `the foot of a wall sees less sky (${avg(vN).toFixed(2)}), open ground all of it (${avg(vF)})`);
   assert.ok(aoBytes(vF).every(x => x === 255) && aoBytes(vN).some(x => x < 200), 'the light map: open ground left alone, the foot of the wall darker');
+  // what counts as scenery (bake-light.js inBake): a still mesh does; the same mesh carried on a bone (a soldier's pack, a rifle in
+  // his hands) does not. Carried things stand a little differently each time the level is made, so as scenery they gave every tile
+  // near a person a new hash each launch and the bake kept on the phone was never found again
+  {
+    const { inBake } = await import('../../src/kit/bake-light.js');
+    const cam = new THREE.PerspectiveCamera(), movers = new Set(), mat = new THREE.MeshStandardMaterial(), box = () => new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat);
+    const crate = box(), pack = box(), rifle = box(), bone = new THREE.Bone(), hand = new THREE.Bone(), holder = new THREE.Group();
+    bone.add(hand); bone.add(pack); hand.add(holder); holder.add(rifle);
+    for (const o of [crate, bone]) o.updateMatrixWorld(true);
+    assert.ok(inBake(crate, cam, movers) === crate.geometry, 'a crate standing in the level is scenery');
+    assert.ok(inBake(pack, cam, movers) === null && inBake(rifle, cam, movers) === null, 'a pack on a bone and a rifle in a group in a hand are not');
+  }
   console.log(`baked light: the flat walk matches three-mesh-bvh on 4,000 rays, open sky ${up(0).toFixed(2)}, red bounce by a sunlit wall, ${up(2).toFixed(2)} of the sky under a roof, probes inside things filled in, the atlas as three reads it, the foot of a wall ${avg(vN).toFixed(2)} of the sky`);
 }

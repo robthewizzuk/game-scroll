@@ -228,6 +228,13 @@ export function paintLines(o) {
 }
 
 /**
+ * A look's pictures in one go: its paint (paintFace), and a real face's lines (paintLines). A job for the people workers (human-worker.js),
+ * kept on the phone as a sculpted piece is (human.js): half a megabyte of pixels each, a seventh of a second of painting, and a level's
+ * dozen faces were painted one after the other on the main thread on every start. o: as for paintFace. Returns { face, lines (or null) }.
+ */
+export function paintLook(o) { return { face: paintFace(o), lines: o.face.real ? paintLines({ face: o.face }) : null }; }
+
+/**
  * Paints the picture for a look: { face (the spec's: eyes, lips, soft), fem, stubble (0..1), skin, brow, lips, lash, mouth (each [r, g, b]
  * as light, not sRGB) }. Returns its bytes (RGBA, w * h * 4, the bottom row first), to be read as sRGB.
  */

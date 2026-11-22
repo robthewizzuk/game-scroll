@@ -27,11 +27,12 @@ import { Idle } from './human-idle.js';
 import { Looks } from './human-looks.js';
 import { reach } from '../characters.js';
 import { LiveFace, MOVES } from './human-face.js';
-import { FACE, FACE_REAL, LINES, HAIR, IRIS, SEAM, CARD, faceUV, paintFace, paintLines, paintHair, paintIris, paintSeams, paintCards } from './human-paint.js';
+import { FACE, FACE_REAL, LINES, HAIR, IRIS, SEAM, CARD, faceUV, paintLook, paintHair, paintIris, paintSeams, paintCards } from './human-paint.js';
 import { stripsOn, easeEdge } from './human-hair.js';
 import { strandsOn, CURLS } from './human-strands.js';
 import { pbr, HD } from '../hd3d.js';
 import { StillLoading } from '../lazy.js';
+import { loading as making } from '../slices.js';
 import { sceneEdited, BODY_LAYER } from '../scene-list.js';
 import { fadeable, fadeLevels } from '../lod-fade.js';
 import { fur } from './fur.js';
@@ -78,7 +79,13 @@ function seams(p, ks) {
 
 // ================================================================= pieces: in memory, saved, or sculpted in a worker
 const made = new Map(), loading = new Map();   // key -> { p, t } (t: when it was last used); key -> a promise for it
-const DB = 'gs-people', KEEP = 40, HELD = 64, clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+// What stays on the phone: the pieces used last, up to CAP bytes of them (and KEPT pieces). It used to be the newest 40 pieces
+// whatever their size: Long Shadow's people are 24 pieces and Solis Bay's 21, so playing one threw out part of the other, and
+// each time a game with people was played after another some of them were sculpted again.
+const DB = 'gs-people', CAP = 256 * 1048576, KEPT = 600, HELD = 64, clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+// (a piece's size: its arrays; a piece saved before sizes were kept counts as an average one)
+const bytesOf = v => { let n = 0; const go = x => { if (!x || typeof x !== 'object') return; if (ArrayBuffer.isView(x)) n += x.byteLength; else for (const k in x) go(x[k]); }; go(v); return n; };
+const whenOf = v => typeof v === 'number' ? { t: v, b: 1.5e6 } : { t: v?.t || 0, b: v?.b || 1.5e6 };
 let dbp = null;
 const open = () => dbp ||= new Promise(res => {
   try {
@@ -89,25 +96,35 @@ const open = () => dbp ||= new Promise(res => {
 });
 const tx = (db, mode, fn) => new Promise(res => { try { const t = db.transaction(['pieces', 'when'], mode), r = fn(t.objectStore('pieces'), t.objectStore('when')); t.oncomplete = () => res(r?.result); t.onerror = t.onabort = () => res(null); } catch (e) { res(null); } });
 const idOf = key => VERSION + ':' + hashOf(key);
-const good = p => p && p.n > 0 && p.P?.length === p.n * 3 && p.I?.length === 3 && Array.isArray(p.slots);
+// (a sculpted piece, or a look's pictures: paintLook)
+const good = p => p && (p.face ? p.face.length === FACE.w * FACE.h * 4 && (!p.lines || p.lines.length === p.face.length) : p.n > 0 && p.P?.length === p.n * 3 && p.I?.length === 3 && Array.isArray(p.slots));
 async function saved(key) {
   const db = await open(); if (!db) return null;
   const id = idOf(key), p = await tx(db, 'readonly', s => s.get(id)); if (!good(p)) return null;
-  tx(db, 'readwrite', (s, w) => w.put(Date.now(), id));   // used just now: the last to be thrown away
+  tx(db, 'readwrite', (s, w) => w.put({ t: Date.now(), b: bytesOf(p) }, id));   // used just now: the last to be thrown away
   return p;
+}
+/** Which of the kept pieces go: whens is [[id, { t, b } | t]...]; the ones used last stay, up to cap bytes and most pieces (the newest always stays). */
+export function outOf(whens, cap = CAP, most = KEPT) {
+  const all = whens.map(([k, v]) => ({ k, ...whenOf(v) })).sort((a, b) => b.t - a.t), old = []; let sum = 0;
+  all.forEach((e, i) => { sum += e.b; if (i > 0 && (sum > cap || i >= most)) old.push(e.k); });
+  return old;
 }
 async function save(key, p) {
   const db = await open(); if (!db) return;
-  const id = idOf(key); await tx(db, 'readwrite', (s, w) => { s.put(p, id); w.put(Date.now(), id); });
-  // the newest KEEP stay
+  const id = idOf(key); await tx(db, 'readwrite', (s, w) => { s.put(p, id); w.put({ t: Date.now(), b: bytesOf(p) }, id); });
   const keys = await tx(db, 'readonly', (s, w) => w.getAllKeys()), times = await tx(db, 'readonly', (s, w) => w.getAll());
-  if (keys && times && keys.length > KEEP) { const old = keys.map((k, i) => [k, times[i]]).sort((a, b) => a[1] - b[1]).slice(0, keys.length - KEEP); tx(db, 'readwrite', (s, w) => { for (const [k] of old) { s.delete(k); w.delete(k); } }); }
+  if (!keys || !times) return;
+  const old = outOf(keys.map((k, i) => [k, times[i]]));
+  if (old.length) tx(db, 'readwrite', (s, w) => { for (const k of old) { s.delete(k); w.delete(k); } });
 }
 // the workers: up to four, started when there is sculpting to do and let go a few seconds after
 const idle = [], waiting = new Map(), queue = [];
 let workers = 0, off = typeof Worker !== 'function', jobId = 0, rest = 0;
 const MOST = () => Math.max(1, Math.min(4, (typeof navigator !== 'undefined' && navigator.hardwareConcurrency || 4) - 2));
-const heavy = { trunk: 14, head: 4, collar: 2, hat: 2, pack: 2, gear: 2, hand: 1 };
+const heavy = { trunk: 14, head: 4, paint: 3, collar: 2, hat: 2, pack: 2, gear: 2, hand: 1 };
+// a job done: a piece sculpted, or a look's pictures painted
+const makeOf = job => job.kind === 'paint' ? paintLook(job.a) : sculpt(job);
 function pump() {
   clearTimeout(rest);
   while (queue.length && !off) {
@@ -127,7 +144,7 @@ function pump() {
   if (!queue.length && !waiting.size) rest = setTimeout(() => { for (const w of idle.splice(0)) { w.terminate(); workers--; } }, 4000);
 }
 const inWorker = job => new Promise((res, rej) => { queue.push({ job, res, rej }); queue.sort((a, b) => heavy[b.job.kind] - heavy[a.job.kind]); pump(); });
-const here = job => (job.a?.face?.gnm ? gnmReady() : Promise.resolve()).then(() => new Promise((res, rej) => setTimeout(() => { try { res(sculpt(job)); } catch (e) { rej(e); } }, 0)));
+const here = job => (job.kind !== 'paint' && job.a?.face?.gnm ? gnmReady() : Promise.resolve()).then(() => new Promise((res, rej) => setTimeout(() => { try { res(makeOf(job)); } catch (e) { rej(e); } }, 0)));
 const hold = (key, p) => { made.set(key, { p, t: clock() }); return p; };
 /** A promise for a piece: from memory, the saved copy, or sculpted now (in a worker where it can be). */
 function load(job) {
@@ -144,8 +161,17 @@ function load(job) {
   return pr;
 }
 // the HELD pieces used last stay in memory (the rest have their saved copies)
-function tidy() { if (made.size <= HELD) return; for (const [k] of [...made].sort((a, b) => a[1].t - b[1].t).slice(0, made.size - HELD)) made.delete(k); }
-const missing = list => { const out = new Map(); for (const o of list) for (const j of jobsFor(specOf(o))) if (!made.has(j.key)) out.set(j.key, j); return [...out.values()]; };
+// (a look's pictures wait here only until its material is made, skinOf, and are not counted with the pieces; of looks asked for
+// and never made into a person, the 24 asked for last wait on)
+function tidy() {
+  const go = (L, most) => { if (L.length > most) for (const [k] of L.sort((a, b) => a[1].t - b[1].t).slice(0, L.length - most)) made.delete(k); };
+  go([...made].filter(e => !e[1].p.face), HELD); go([...made].filter(e => e[1].p.face), 24);
+}
+const missing = list => {
+  const out = new Map();
+  for (const o of list) { const sp = specOf(o), look = paintJob(sp, palette(sp), stubbleOf(sp, o)); for (const j of jobsFor(sp)) if (!made.has(j.key)) out.set(j.key, j); if (!painted(look)) out.set(look.key, look); }
+  return [...out.values()];
+};
 
 // ================================================================= materials (shared by everyone)
 let MATS = null;
@@ -161,12 +187,20 @@ const skinMat = (real = false) => {
 };
 // A face's paint (human-paint.js): brows, the lashes' lines and lips in a small picture made in code, laid over the skin's own colour by the
 // head's second set of UVs. One skin material for each look (people who look alike share it); its pores stay the recipe's.
-const looks = new Map();
-function skinOf(sp, pal, stubble) {
+// Its pictures are painted like a piece is sculpted: in a worker while the app says "Loading…", and kept on the phone (paintJob: the job,
+// its key; painted(): is its material made, or are its pictures here to make it from). They were painted here, on the main thread, each
+// time the game was made: a seventh of a second a face with nothing else able to move, a level's dozen faces on every start.
+const looks = new Map(), stubbleOf = (sp, o) => sp.fem ? 0 : o.stubble ?? .35;
+function paintJob(sp, pal, stubble) {
   const beard = sp.face.real && (sp.beard || sp.moustache) ? { beard: sp.beard, moustache: sp.moustache, colour: pal.beardhair } : null;
-  const key = JSON.stringify([sp.face, sp.fem, stubble, pal.skin, pal.brow, pal.lips, pal.lash, pal.mouth, beard]); let m = looks.get(key); if (m) return m;
-  const lin = c => { const k = new Color(c); return [k.r, k.g, k.b]; };
-  const t = new DataTexture(paintFace({ face: sp.face, fem: sp.fem, stubble, beard: beard && { ...beard, colour: lin(beard.colour) }, skin: lin(pal.skin), brow: lin(pal.brow), lips: lin(pal.lips), lash: lin(pal.lash), mouth: lin(pal.mouth) }), FACE.w, FACE.h, RGBAFormat, UnsignedByteType);
+  const look = JSON.stringify([sp.face, sp.fem, stubble, pal.skin, pal.brow, pal.lips, pal.lash, pal.mouth, beard]), lin = c => { const k = new Color(c); return [k.r, k.g, k.b]; };
+  return { kind: 'paint', look, key: 'paint' + look, a: { face: sp.face, fem: sp.fem, stubble, beard: beard && { ...beard, colour: lin(beard.colour) }, skin: lin(pal.skin), brow: lin(pal.brow), lips: lin(pal.lips), lash: lin(pal.lash), mouth: lin(pal.mouth) } };
+}
+const painted = job => looks.has(job.look) || made.has(job.key);
+function skinOf(sp, job) {
+  let m = looks.get(job.look); if (m) return m;
+  const px = made.get(job.key).p; made.delete(job.key);   // (the pictures are the material's from here on)
+  const t = new DataTexture(px.face, FACE.w, FACE.h, RGBAFormat, UnsignedByteType);
   t.colorSpace = SRGBColorSpace; t.channel = 1; t.wrapS = t.wrapT = ClampToEdgeWrapping; t.magFilter = LinearFilter; t.minFilter = LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
   // (the soft red rim that stands for light under the skin follows the paint too: none of it on a brow or a lash)
   m = skinMat(!!sp.face.real); m.map = t; m.color.setScalar(1 / FACE.plain); m.sheenColorMap = t; m.sheen /= FACE.plain;
@@ -174,11 +208,11 @@ function skinOf(sp, pal, stubble) {
     // a real face's fine lines and oily skin, and the lines that come and go with its expressions, in one picture laid on as the paint is
     // (human-paint.js paintLines): WebGPU bends the light by the first and sinks each kind of the second in as far as the person's live
     // face shows it (hd3d-gpu.js sss, human-face.js). One picture, not one each: a shader may read 16 and the lights and the air take 12.
-    const d = new DataTexture(paintLines({ face: sp.face }), FACE_REAL.w, FACE_REAL.h, RGBAFormat, UnsignedByteType);
+    const d = new DataTexture(px.lines, FACE_REAL.w, FACE_REAL.h, RGBAFormat, UnsignedByteType);
     d.channel = 1; d.wrapS = d.wrapT = ClampToEdgeWrapping; d.magFilter = LinearFilter; d.minFilter = LinearMipmapLinearFilter; d.generateMipmaps = true; d.needsUpdate = true; d.name = 'human:face-lines';
     m.userData.faceLines = d; m.userData.faceLinesAt = LINES;   // (and where its kinds of line part)
   }
-  looks.set(key, m); return m;
+  looks.set(job.look, m); return m;
 }
 function mats() {
   if (MATS) return MATS;
@@ -659,12 +693,16 @@ function palette(sp) {
  * now: true sculpts on the spot instead (tools and tests; the page stops while it does).
  */
 export function human(o = {}) {
-  const sp = specOf(o), jobs = jobsFor(sp), miss = jobs.filter(j => !made.has(j.key));
+  const sp = specOf(o), pal = palette(sp), stub = stubbleOf(sp, o), look = paintJob(sp, pal, stub), jobs = jobsFor(sp), miss = jobs.filter(j => !made.has(j.key));
+  // The look's pictures come with the pieces while a card is being made (a worker paints them, or they are read back). Anywhere
+  // else (a person of pieces that are here in a new hair colour, mid-round or after ready() for another look; tools; tests) they
+  // are painted on the spot as they always were, and kept for the next launch: only a missing piece makes a caller wait.
+  if (!painted(look)) { if (miss.length || making() && !o.now) miss.push(look); else save(look.key, hold(look.key, makeOf(look))); }
   if (miss.length) {
-    if (o.now) for (const j of miss) hold(j.key, sculpt(j));
+    if (o.now) for (const j of miss) hold(j.key, makeOf(j));
     else throw new StillLoading('gs.models.human', Promise.all(miss.map(load)));
   }
-  const M = mats(), pal = palette(sp), pieces = [], stub = sp.fem ? 0 : o.stubble ?? .35, skin = skinOf(sp, pal, stub);
+  const M = mats(), pieces = [], skin = skinOf(sp, look);
   // gear bones: a hat that can come off, a pack or a maker's own kit that can be hidden
   const { bones, parent, own: gearBones, HAND, inset, atOf, tree, kit } = frameOf(sp), gearPiece = {}, hung = [];   // (hung: what swings as he moves: [bone, how])
   const armourAt = [], ownBone = (name, par) => { bones.push(name); parent[name] = par; gearBones[name] = par; gearPiece[name] = pieces.length; return name; };

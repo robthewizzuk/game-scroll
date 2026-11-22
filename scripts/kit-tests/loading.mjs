@@ -76,5 +76,35 @@ import assert from 'node:assert/strict';
   const { sculptArrays } = await import('../../src/kit/models/sculpt-arrays.js'), { sculpt } = await import('../../src/kit/models/sculpt.js');
   const sh = [{ ball: .3 }, { ball: .2, at: [.3, 0, 0] }], arr = sculptArrays(sh, { res: 16 }), geo = sculpt(sh, { res: 16 });
   assert.ok(arr.P.length === geo.attributes.position.array.length && arr.P.every((v, i) => v === geo.attributes.position.array[i]) && arr.I.length === geo.index.count && arr.C === null, 'sculptArrays: the same mesh as sculpt()');
-  console.log('loading: pause, need and later; a surface\'s number work, a recipe and a sculpt as plain arrays ok');
+  // the workers' line (jobs.js): what a loading card waits for goes ahead of sounds, and sounds never hold every worker
+  {
+    const { pool } = await import('../../src/kit/jobs.js'), had = globalThis.Worker; globalThis.Worker = function () {};   // (a pool is off where there are no workers at all)
+    const made = [], began = [], P = pool(() => { const w = { now: null, postMessage(m) { w.now = m; began.push(m.kind + m.data); } }; made.push(w); return w; }, () => 3), done = [];
+    const answer = w => { const m = w.now; w.now = null; w.onmessage({ data: { id: m.id, r: m.kind } }); return m.kind + m.data; };
+    const run = (kind, n) => P.run(kind, n).then(() => done.push(kind + n));
+    for (let i = 0; i < 6; i++) run('sound', i);
+    assert.ok(made.length === 2 && made.every(w => w.now.kind === 'sound'), 'sounds take every worker but one: ' + made.length + ' of 3 busy');
+    run('surface', 0); run('recipe', 1); run('surface', 2);
+    assert.ok(made.length === 3 && made[2].now.kind === 'surface' && made[2].now.data === 0, 'a texture asked for behind six sounds starts at once, on the worker kept free');
+    assert.equal(answer(made[0]), 'sound0'); assert.ok(made[0].now.kind === 'recipe', 'a worker a sound leaves takes what a card waits for, not the next sound');
+    assert.equal(answer(made[2]), 'surface0'); assert.ok(made[2].now.kind === 'surface' && made[2].now.data === 2);
+    answer(made[0]); answer(made[2]);
+    assert.ok(made.filter(w => w.now?.kind === 'sound').length === 2, 'with nothing else waiting the sounds go on, two at a time');
+    for (let n = 0; n < 8; n++) for (const w of made) if (w.now) answer(w);
+    await new Promise(r => setTimeout(r, 0));
+    assert.ok(done.length === 9 && P.stats.done === 9 && began.filter(k => k.startsWith('sound')).map(k => +k.slice(5)).every((n, i) => n === i), 'every job is answered, the sounds begun in their own order: ' + began.join(' '));
+    globalThis.Worker = had;
+  }
+  // what a phone keeps of people and creatures is thrown away when their sculptor changes, and only then: a build's number for
+  // it (vite.config.js sculptVersions) is of the sculptor's own files as written, not of the minifier's text for the whole chunk
+  {
+    const { sculptVersions } = await import('../../vite.config.js'), { readFileSync } = await import('node:fs'), read = f => readFileSync(f, 'utf8');
+    const now = sculptVersions(), plus = name => sculptVersions(f => read(f) + (f.endsWith(name) ? '\n// a line more' : '')), V = v => JSON.parse(v.__GS_SCULPT_HUMAN__), C = v => JSON.parse(v.__GS_SCULPT_CREATURE__);
+    assert.ok(/^[0-9a-f]{16}$/.test(V(now)) && /^[0-9a-f]{16}$/.test(C(now)) && V(now) !== C(now), 'a number each for people and creatures: ' + V(now) + ', ' + C(now));
+    assert.deepEqual(sculptVersions(), now, 'the same from the same files');
+    for (const other of ['models/wear.js', 'models/human.js', 'kit/hd3d.js', 'src/main.js']) assert.deepEqual(plus(other), now, 'code that sculpts nothing leaves what is kept alone: ' + other);
+    assert.ok(V(plus('models/human-head.js')) !== V(now) && V(plus('models/human-paint.js')) !== V(now) && V(plus('models/field.js')) !== V(now), 'a change to how a head is shaped, a face painted or a surface found: people are made again');
+    assert.ok(C(plus('models/creature-shapes.js')) !== C(now) && V(plus('models/creature-shapes.js')) === V(now), 'a change to creatures alone leaves people kept');
+  }
+  console.log('loading: pause, need and later; a surface\'s number work, a recipe and a sculpt as plain arrays; textures ahead of sounds in the workers\' line; what is kept of people outlives a build that changed nothing of them ok');
 }

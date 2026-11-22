@@ -292,6 +292,11 @@ import assert from 'node:assert/strict';
     assert.ok(det.length === W * H * 2 && low > 200 && low < W * H * .05 && oily > W * H * .01 && oily < W * H * .2 && det[0] === 255 && det[(W - 1) * 2] === 255, `a picture of it: ${low} dots in a line, ${oily} oily, its edges plain`);
     const paint = o => HP.paintFace({ face: { ...f(30), ...o }, fem: true, skin: [.7, .5, .4], brow: [.1, .08, .06], lips: [.5, .25, .2], lash: [.05, .04, .03], mouth: [.1, .05, .05] }), a = paint({ freckles: 1 }), b = paint({ freckles: 0 }); let more = 0; for (let i = 0; i < a.length; i += 4) if (a[i + 1] < b[i + 1] - 8) more++;
     assert.ok(more > 100 && more < a.length / 4 * .05, `freckles on fair skin that has them: ${more} dots darker`);
+    // a look's pictures as one job (paintLook: painted in a worker and kept, human.js): the very bytes the two painters give
+    { const o = { face: { ...f(48), freckles: .4 }, fem: false, stubble: .35, beard: 0, skin: [.7, .5, .4], brow: [.1, .08, .06], lips: [.5, .25, .2], lash: [.05, .04, .03], mouth: [.1, .05, .05] }, same = (x, y) => x.length === y.length && x.every((v, i) => v === y[i]);
+      const L = HP.paintLook(o), again = HP.paintLook(structuredClone(o));
+      assert.ok(same(L.face, HP.paintFace(o)) && same(L.lines, HP.paintLines({ face: o.face })) && same(L.face, again.face) && same(L.lines, again.lines), 'a look painted as a job is the face and the lines as they were painted one by one, and the same from a copy of what was asked');
+      const plain = HP.paintLook({ ...o, face: { ...base } }); assert.ok(plain.lines === null && plain.face.length === HP.FACE.w * HP.FACE.h * 4, 'a face that is not a real one has no lines picture'); }
     // the lines that come with expressions: each kind where it belongs on the face, at any age, deeper with it
     const at = (age, c) => { const ff = f(age), rim = HH.rimOf(ff), q = [0, 0, 0, 0], where = [0, 0, 0]; let s = 0; for (let x = 0; x < .08; x += .0005) for (let y = -.12; y < .085; y += .0005) { const v = HP.wrinklesAt(x, y, ff, rim, q)[c]; s += v; where[0] += v * x; where[1] += v * y; } return [s, where[0] / s, where[1] / s]; };
     const fh = at(25, 0), gl = at(25, 1), cf = at(25, 2), nl = at(25, 3), old2 = at(70, 2);

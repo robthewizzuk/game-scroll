@@ -149,8 +149,11 @@ function shapeOf(g) {
   return s;
 }
 const maxScale = e => Math.sqrt(Math.max(e[0] * e[0] + e[1] * e[1] + e[2] * e[2], e[4] * e[4] + e[5] * e[5] + e[6] * e[6], e[8] * e[8] + e[9] * e[9] + e[10] * e[10]));
-// under the camera (a gun in hand), or part of something that moves (a vehicle: userData.moves on any of its parents)
-function underCam(o, cam) { for (let p = o.parent; p; p = p.parent) if (p === cam || p.isCamera || p.userData.moves || p.userData.noBake) return true; return false; }
+// under the camera (a gun in hand), carried by a skeleton (a soldier's pack, the rifle in his hands: plain meshes on a bone), or
+// part of something that moves (a vehicle: userData.moves on any of its parents). What a person carries stands a little
+// differently every time the level is made (each breathes in his own time), so read as scenery it gave every tile near a
+// person a new hash each launch, and the kept bake was never found again: the whole level was traced on every start.
+function underCam(o, cam) { for (let p = o.parent; p; p = p.parent) if (p === cam || p.isCamera || p.isBone || p.userData.moves || p.userData.noBake) return true; return false; }
 // the camera's layer, and the view's own for a mesh merged into a batch, drawn by its cluster-detail twin or waiting for its
 // shader (hd3d.js BATCH_LAYER, HOLD_LAYER): all of them still the scenery (the batch and the twins themselves are not read)
 const DRAWN = 1 | 1 << 26 | 1 << 29;
@@ -158,7 +161,7 @@ const DRAWN = 1 | 1 << 26 | 1 << 29;
  * What goes in the bake: a still mesh that stops light, big enough to matter (the same test for reading the scenery and for
  * telling whether it changed, so a thing left out can't keep starting bakes). Returns its geometry, or null.
  */
-function inBake(o, cam, movers) {
+export function inBake(o, cam, movers) {
   if (!o.isMesh || o.isSkinnedMesh || o.isBatchedMesh || o.isInstancedMesh2 || o.isDetailMesh || o.isCutMesh || o.morphTargetInfluences?.length) return null;
   const ud = o.userData; if (ud.gsTwin || ud.decal || ud.noBake || ud.moves || ud.gsBaked || o.name === 'gs-batch' || o.name === 'gs-detail' || !(o.layers.mask & DRAWN) || movers.has(o) || underCam(o, cam)) return null;
   const g = ud.gsLod?.base || o.geometry; if (!g?.attributes?.position || g.attributes.position.count < 3) return null;
