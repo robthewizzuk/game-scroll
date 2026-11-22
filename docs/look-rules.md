@@ -51,6 +51,12 @@ lamps (`v.placeLamps`) reflect long in the wet ground.
   light over about 1 blooms), so set how much a thing glows with its `glow`: 1.5 to 3 reads as lit, 4 to 6 as a
   lamp, more only for a bare bulb seen small. A big glowing thing close to the camera needs less than a small far one.
 - Glare and lens flare only when the sun or a lamp is actually in view.
+- Indoors or underground, reflect the place, not the kit's studio: its bright ceiling panel shows as a white band on
+  anything glossy. `v.envFrom(scene)` takes a small scene of your own (a dim shell, a few bright bands in the place's
+  colours); a Sky with `env: true` does it outdoors.
+- Light in the air has no hard edge: `v.beams` for one light, a soft shape on a card facing the camera for many
+  lamps, never a plain additive cone.
+- Exhaust and sparks from something fast keep most of its speed, or they trail it as a row of glowing balls.
 
 ## 6. Finish the picture like a camera would
 
