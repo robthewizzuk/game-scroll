@@ -1,6 +1,6 @@
 # Copilot instructions: Game Scroll
 
-Read [AGENTS.md](../AGENTS.md) at the repo root: it is the full guide for AI tools. The short version:
+Read [AGENTS.md](../AGENTS.md) at the repo root (the steps and rules), then [docs/making-a-game.md](../docs/making-a-game.md) before writing a game, or [docs/engine-work.md](../docs/engine-work.md) before changing anything outside `src/games/`. The short version for games:
 
 - Each game is one file in `src/games/<id>.js`, with `export default { id, title, tag, retro, w, h, goal, hint, creator, make }`.
 - The only import is `import gs from '../gamescroll.js'`; take what you need with `const { sfx } = gs.sound, { haptic } = gs.device;`.

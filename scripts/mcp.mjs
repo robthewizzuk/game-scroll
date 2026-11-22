@@ -128,7 +128,7 @@ const fail = (id, code, message) => send({ jsonrpc: '2.0', id, error: { code, me
 async function handle(m) {
   const { id, method, params = {} } = m;
   if (method === 'initialize') return reply(id, { protocolVersion: params.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'game-scroll', version: VERSION },
-    instructions: 'Game Scroll: each game is one file in src/games using only gs. Read AGENTS.md for the rules. Before using a part of gs, kit_guide it; find_examples shows real use. Make a game with new_game, check it with check_game until it passes, tune it with knobs, and look with play_and_watch before and after a change.' });
+    instructions: 'Game Scroll: each game is one file in src/games using only gs. Read AGENTS.md for the rules and docs/making-a-game.md before writing a game (docs/engine-work.md before changing shared code). Before using a part of gs, kit_guide it; find_examples shows real use. Make a game with new_game, check it with check_game until it passes, tune it with knobs, and look with play_and_watch before and after a change.' });
   if (method === 'ping') return reply(id, {});
   if (method === 'tools/list') return reply(id, { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
   if (method === 'tools/call') {

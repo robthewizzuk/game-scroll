@@ -1,5 +1,5 @@
 // Kit guides sized for AI tools: one short page per part of gs (docs/kits/<kit>.md) and an index, so a
-// tool reads the index (in AGENTS.md and docs/kits/README.md) and then only the pages it needs, instead of
+// tool reads the index (docs/kits/README.md; AGENTS.md carries only the names) and then only the pages it needs, instead of
 // the whole maker kit (300 KB) and the whole types file (385 KB).
 //
 // Each page has two halves. Above the line `<!-- made below -->` is written by hand: the title, a one-line
@@ -7,7 +7,7 @@
 // already true: the part's types in src/gamescroll.d.ts, the paragraphs of docs/maker-kit.md that use it
 // (with their examples) and the shortest real games that use it. So a new method shows up by itself.
 //
-//   node scripts/kit-guides.mjs              remake every page's lower half, docs/kits/README.md and AGENTS.md's index
+//   node scripts/kit-guides.mjs              remake every page's lower half, docs/kits/README.md and AGENTS.md's list of names
 //   node scripts/kit-guides.mjs physics      print one kit's page as it would be now, with each member's line in the types (npm run kit physics)
 //   node scripts/kit-guides.mjs --check      say which pages are out of date (exit 1), for the PR check
 //   node scripts/kit-guides.mjs --new <kit>  start a page for a new part of gs
@@ -18,7 +18,7 @@ import { index as gameIndex } from './examples.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), DIR = join(ROOT, 'docs', 'kits');
 const MARK = '<!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->';
-const IDX0 = '<!-- kit index: made by node scripts/kit-guides.mjs from the first line of each docs/kits page -->', IDX1 = '<!-- end of kit index -->';
+const IDX0 = '<!-- kit names: made by node scripts/kit-guides.mjs from the docs/kits pages -->', IDX1 = '<!-- end of kit names -->';
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const DTS = readFileSync(join(ROOT, 'src', 'gamescroll.d.ts'), 'utf8');
 const MK = readFileSync(join(ROOT, 'docs', 'maker-kit.md'), 'utf8');
@@ -208,13 +208,15 @@ const rp = join(DIR, 'README.md');
 if (!existsSync(rp) || readFileSync(rp, 'utf8') !== readme) { stale.push('README'); if (!CHECK) writeFileSync(rp, readme); }
 const ap = join(ROOT, 'AGENTS.md'), agents = readFileSync(ap, 'utf8'), a0 = agents.indexOf(IDX0), a1 = agents.indexOf(IDX1);
 if (a0 >= 0 && a1 > a0) {
-  const next = agents.slice(0, a0 + IDX0.length) + '\n' + rows.join('\n') + '\n' + agents.slice(a1);
-  if (next !== agents) { stale.push('AGENTS.md index'); if (!CHECK) writeFileSync(ap, next); }
+  // AGENTS.md is read on every turn of an AI tool, so it carries only the names; the line for each is in the README
+  const lines = ['']; for (const { kit } of KITS) { const w = '`' + kit + '`'; if (lines.at(-1) && (lines.at(-1) + ', ' + w).length > 116) lines.push(w); else lines[lines.length - 1] += (lines.at(-1) ? ', ' : '') + w; }
+  const next = agents.slice(0, a0 + IDX0.length) + '\n' + lines.join(',\n') + '\n' + agents.slice(a1);
+  if (next !== agents) { stale.push('AGENTS.md names'); if (!CHECK) writeFileSync(ap, next); }
 }
 if (CHECK) {
   // fails only for what a maker must do by hand: a part of gs with no page, an index out of step. Lower halves that
   // are behind (a new method, a new game using a kit) are a note: the next run of this script catches them up.
-  const index = stale.filter(x => x === 'README' || x === 'AGENTS.md index'), pages = stale.filter(x => !index.includes(x));
+  const index = stale.filter(x => x === 'README' || x === 'AGENTS.md names'), pages = stale.filter(x => !index.includes(x));
   if (missing.length) console.log(`no page yet for: ${missing.map(k => 'gs.' + k).join(', ')}: node scripts/kit-guides.mjs --new <kit>, write its top half, then node scripts/kit-guides.mjs`);
   if (index.length) console.log(`the kit index is out of step (${index.join(', ')}): run node scripts/kit-guides.mjs and commit what it changes`);
   if (pages.length) console.log(`note: ${pages.length} page${pages.length > 1 ? 's are' : ' is'} behind the types, maker kit or games (${pages.slice(0, 8).join(', ')}${pages.length > 8 ? '...' : ''}); node scripts/kit-guides.mjs catches them up`);

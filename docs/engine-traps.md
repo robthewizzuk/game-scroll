@@ -1,0 +1,125 @@
+# Engine traps
+
+Things that have cost a day each while working on the engine (`src/kit/`, the app, the checks). Each line is a
+fact and what to do about it. Read the part for what you are about to touch; a kit's own traps are on its page in
+[docs/kits/](kits/README.md). Found a new one? Add a line here in the same PR as the fix.
+
+Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reversed-on-webgpu) ·
+[What is sent to the chip](#what-is-sent-to-the-chip-each-frame) · [WebGL](#webgl) ·
+[Rapier](#rapier-physics) · [Tests and checks](#tests-and-checks) · [Checks that fail by chance](#checks-that-fail-by-chance)
+
+## WebGPU and three.js (r187)
+
+**Shaders and builds**
+
+- A classic material's shader is shared by its settings, not by its nodes. Two materials with the same settings and
+  different node code share one shader unless `lookPatch()` gives them a `material.gsGpuKey`.
+- Never call `renderer.compileAsync` yourself. Every build goes through `compileGPU()` (`src/kit/hd3d.js`), one at a
+  time, and takes its depth and picture kind from the pass it is for (`forPass`). A build made for another kind of
+  picture never matches the frame, and the frame then builds its own in the middle of play.
+- A thing whose pipeline is still being made in the background is left out of the frame, silently. So anything that
+  hides one thing because another has taken its place must wait for the build, not for a time limit. A loading
+  gate reads `r.gsBuilding` as well as what is held.
+- A geometry disposed while its shader builds leaves a broken build (`freeUnbuilt` in `gpu.js` handles it; do not
+  dispose by hand what was just handed to a build).
+- Pass nodes (`rtt`, SSR, GTAO, blur) give their inner material a new context node on every outer build, which
+  rebuilds shaders mid-round. The `contextNode` accessor in `hd3d-gpu.js` ignores equal contexts: keep going through it.
+- `gs.props` sets (`InstancedMesh2`) must never reach the WebGPU renderer's build step: `compileGPU` hides them with `hideSets()`.
+
+**Uniforms and textures**
+
+- A uniform whose value can change while objects and materials stay the same must be `.setGroup(renderGroup)`
+  (`frameWide(o)` in `hd3d-gpu.js` does it). In the default object group, a still thing keeps the old value.
+  Not for a per-material uniform, and skip texture nodes (`setGroup` moves their binding).
+- Never point a built material's texture node at a different texture object: unchanged things keep the old binding.
+  Keep one texture and resize it in place.
+- A kit render target resized with no light change leaves still things bound to the destroyed texture ("Destroyed
+  texture used in a submit", and the frame is dropped). three refreshes them only when a light's `shadow.mapSize`
+  changes: see `AtlasMark` in `lamps-gpu.js` for the way round it.
+- Swapping `material.map` and disposing the old texture at once gives the same error. Swap the material instead.
+- A render target's depth texture should belong to it from the start. A depth-only target that is resized needs
+  its `depthTexture.image` sized by hand. Never set `needsUpdate` on a render target's texture at the same size.
+- Never use `new Vector4()` to mean "nothing": it is 0, 0, 0, 1.
+
+**Passes and pictures**
+
+- `pass()` ignores its type option: the renderer's `outputBufferType` decides. Colour pictures default to 32 bytes a pixel.
+- Multisampling is 4x or none. A tier asking for 2x gets none.
+- Extra pictures of a pass (MRT) are written with no blending. A new extra picture's output must be wrapped in `surface(...)`.
+- `uv().y` runs downward in `rtt` passes.
+- three makes one submit for every pass and every `renderer.compute()` call. Put a frame's compute nodes in one list
+  (`renderer.compute([a, b, a, b])` is one pass and one submit), keep the list object, and change no uniform between
+  two passes of a list. A storage buffer is 4 bytes bigger than you asked for: leave a margin under the device's limit.
+- With shadows off (the lowest tier), `hd3d-gpu.js` patches three's `ShadowNode.setup` to answer `float(1)`. Without
+  it a shadow catcher draws dark all over ("Invalid generated code, expected a float"): keep the patch.
+
+## Depth is reversed on WebGPU
+
+The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane and 0 at the far one (`REVERSED` in
+`gpu.js`). WebGL and the Classic Console renderer are forward.
+
+- A shader that reads a depth picture uses `fwdDepth(d)` or `noDepth(d)` from `src/kit/depth-gpu.js`. Never test
+  `d >= 1` for sky, never put raw depth in a formula. `viewZToPerspectiveDepth` does not adapt by itself.
+- A shader that writes depth: far is 0, and "deeper" subtracts. A hand-made compare against a shadow map flips.
+- CPU code turning a distance into a depth, or back, uses `forwardProjection(camera, out)` (`occlusion.js`) and
+  that matrix's inverse, never `camera.projectionMatrixInverse` with forward depths.
+- Anything that saves and restores a camera's projection round a draw undoes three's own changes for the frame.
+  Set the coordinate system and depth direction before the frame (`projectionMatrix.elements[14] > 0` means reversed).
+- The "same" limits of the look compare can hide a depth fault. Save the scenes with `Q=depth=forward`, check
+  without it, and read the numbers.
+
+## What is sent to the chip each frame
+
+- A write to a dynamic attribute must raise its version (`needsUpdate`), or it is never sent (`sendChanged` in
+  `gpu.js` sends only what changed).
+- A light coming or going on WebGL rebuilds every lit program. Pool lights and rest them (`LampPool.rest()`), do
+  not add and remove them.
+- Count before and after: `node scripts/gpu-calls.cjs --q "scene=street&size=1&frames=60&seconds=1&tier=2" --uploads --uniforms`.
+  Its default flies 30 s in 40 frames, which makes everything change every frame: pass `seconds=1&frames=60`.
+
+## WebGL
+
+- Shadow map compares on the software renderer land on a 1/16 texel grid: a check that sees "blocks of four" may be
+  seeing the renderer, not a shadow fault.
+
+## Rapier physics
+
+- Ball (spherical) joints get limits and motors through the raw API (`joint.rawSet.jointSetLimits`,
+  `jointConfigureMotorVelocity`: see `ragdoll.js`). Limits wrap near pi. Use velocity motors, never a factor of 0.
+- Thin capsules have almost no inertia about their length, so a bent limb swings past its limits: add some
+  (`setAdditionalMassProperties`). A motor's factor scales with what the joint carries (a shoulder needs about 10 times an elbow's).
+- A `World3D.mover` drags a ragdoll back to itself: set `mover.mesh = null` first.
+- The floor is a half space. Queries see nothing until the world has stepped once.
+- The character controller's `normal1` points out of the obstacle.
+
+## Tests and checks
+
+- **Ports.** `scripts/detail-test.cjs` listens on a fixed port (4187); other scripts pick from 4186 upward. Run two
+  at once and one can load the other's server, and so older code. Use `PORT=4290 node scripts/detail-test.cjs ...`.
+- **At most two heavy browser runs at once** on a 4-core machine. Kit test timing checks and the speed report fail
+  when browser tests share the machine: run those alone.
+- **Wait on the thing, not on a number of frames.** One background pipeline can take 10 s on the software renderer.
+  A test page's waiting loop is paced by `requestAnimationFrame` and has a time limit.
+- Reading the canvas back (`toDataURL`, `getImageData`) blocks until the chip's queue is empty: a 12 s "frame" in a
+  log is that, not JavaScript.
+- **Look compare:** save the base and check it in the same folder. A git worktree with linked `node_modules` draws
+  fonts differently. The `gpu-fx-glitch` scene only repeats when run alone.
+- `npm run kit-browser` runs in the repository folder itself (not a worktree) and needs the software Vulkan
+  arguments the other launchers pass.
+- The crowd test page's `pin()` must mirror `bake()` in `crowd.js`.
+- **The speed report on 3D games** times only 30 to 40 updates under software graphics, so its p95 swings. Do not
+  run other browser tests while it times.
+- **A failure that only happens on GitHub** is usually a timing race: the runner is about 1.8 times slower. Bring it
+  out here by slowing the page's CPU 3 times over CDP (`Emulation.setCPUThrottlingRate`).
+- Never assert how long a random game lasts, and test time-limited code with a `now` clock you control.
+- Never delete or skip a failing check or lint rule to get a green run. Fix the cause, or show it is chance (below).
+
+## Checks that fail by chance
+
+When a check fails on a change that cannot have caused it, measure how often before calling it chance: loop the
+test's own steps. Known ones:
+
+- Sound levels of sounds made of noise vary by 1 to 2 dB between runs (`scripts/sound-test.cjs`).
+- A check that reads the app's waiting reports after 60 s finds none: the app drops them at its 60 s send.
+- The engine test scenes' timed run takes far longer when every frame is slow: that is the machine, not the scene.
+- "Async render pipeline creation failed" lines in look runs appear at random on main too.

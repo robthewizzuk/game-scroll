@@ -701,6 +701,9 @@ instead of a normal one.
 
 ## Habits that save time
 
+What has gone wrong before in the test scripts and pages (ports, waiting, runs that share the machine, checks that
+fail by chance) is in [engine-traps.md](engine-traps.md#tests-and-checks).
+
 - Test the games you changed, not all of them; for engine changes, `pick-games.mjs` gives the few
   per style that use the most of `gs`.
 - Run long checks in the background and read their log when they finish, rather than waiting on them.

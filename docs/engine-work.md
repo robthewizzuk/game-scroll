@@ -1,0 +1,76 @@
+# Working on the engine
+
+For any change outside `src/games/`: a kit, `gs`, the app, a check. (Making or fixing a game:
+[making-a-game.md](making-a-game.md).) Shared code ships inside the app, so it goes in its own PR, apart from games.
+
+## Where things are
+
+| What | Where |
+| --- | --- |
+| What games get (`gs`), and which parts load on first use (`GROUPS`) | `src/gamescroll.js`; the lazy chunks are `src/gs-3d.js`, `gs-action.js`, `gs-play.js`, `gs-smart.js` |
+| The kits | `src/kit/`: one file a kit, or a family (`hd3d*.js` Next Gen view, `hd3d-gpu*.js` its WebGPU side, `city*.js`, `models/`) |
+| How kits find each other | `src/kit/links.js` |
+| Types of all of `gs` | `src/gamescroll.d.ts` |
+| The app (feed, cards, settings, saves) | `src/main.js` and the other files in `src/` |
+| Checks and tools | `scripts/` (kit tests: one file a kit in `scripts/kit-tests/`) |
+| The PR check, and which job runs for which file | `.github/workflows/game-pr-check.yml`, table in `scripts/check-changed.mjs` |
+| A page for each kit; the long guide; testing | `docs/kits/`, `docs/maker-kit.md`, `docs/testing.md` |
+| Phone and desktop shells, native plugins, the api | `android/`, `ios/`, `desktop/`, `plugins/`, `workers/` |
+
+## Read a map, not the file
+
+Some files are far too big to read whole (`npm run map -- --big` lists them: the types, `hd3d.js`, `hd3d-gpu.js`,
+`city.js`, the maker kit, `docs/testing.md`). Ask for an outline, then read only the lines you need:
+
+```bash
+npm run map src/kit/hd3d.js              # classes, functions and big constants with their line ranges
+npm run map src/kit/hd3d.js shadow       # everything named like "shadow", with what is inside it
+npm run map docs/testing.md              # a Markdown file's headings
+npm run kit hd                           # a kit's page: what to know, its types with line numbers, examples
+node scripts/examples.mjs Physics.rope   # the shortest games using a part, its types, its place in the maker kit
+```
+
+## The loop
+
+```bash
+npm run kit-test -- --changed    # the kit test parts that reach what you changed (seconds); a name runs one: npm run kit-test city
+npm run check-changed            # what the PR check's fast job would run for your changes, then the names of the slower jobs
+npm run check-changed -- --only guards    # one of those slower jobs here, when your change is the kind it guards
+```
+
+All of the kit tests take about a minute (`npm run kit-test`), and a pass prints one line. Re-run only what failed
+while you fix it. Which check fits which change: the table in [testing.md](testing.md) (`npm run map docs/testing.md`).
+A change to a picture is proved with `scripts/look-compare.cjs` (same section), a change to speed with
+`scripts/perf-bench.cjs`.
+
+## Adding to `gs`
+
+A new kit, method or option is done when all of these are:
+
+1. The code in `src/kit/`, reached from `src/gamescroll.js` (or its chunk file; a part that loads on first use
+   also goes in `GROUPS` and in the lazy list of [making-a-game.md](making-a-game.md)).
+2. Its types in `src/gamescroll.d.ts` (`npm run types-check`).
+3. Its page: `node scripts/kit-guides.mjs --new <kit>` starts one, you write what to know in the top half, then
+   `node scripts/kit-guides.mjs` remakes the rest and the index. The long form goes in `docs/maker-kit.md`.
+4. A check: a part in `scripts/kit-tests/` (a new file is found by itself).
+5. A new package: also in `src/licences.js` (`npm run licences`), same PR.
+6. A new slower check in the PR workflow: also a row in `scripts/check-changed.mjs` (`--verify` fails until it has one).
+
+## Rules for engine code
+
+- **Use the best free library** for a job before writing our own, and keep it behind `gs`: games import only `gamescroll.js`.
+- **Kits give answers, games decide.** A kit says what was hit, when, where to aim; the look, the UI and the rules
+  stay each game's. No game's style inside a kit.
+- **Everything is made in code.** No image, texture, model, font or sound files for games.
+- **3D is built for WebGPU with a WebGL fallback.** three's standard materials and TSL nodes, no patching of shader
+  text. A change to the 3D look is checked on both, with pictures.
+- **Kits find each other** through `links.js`: a new kit that needs the wind, the world or the weather finds it,
+  and what a game passes wins.
+- **Phones first.** A feature has a cost on a low phone: measure it, and give it a tier or a way off.
+- **Never weaken a check to get green.** Fix the cause, or show the failure is chance (how: the traps page).
+
+## Traps
+
+[engine-traps.md](engine-traps.md) lists what has gone wrong before, by part: WebGPU and three.js, reversed depth,
+what is sent to the chip, Rapier, test pages and ports, checks that fail by chance. Read the part you are about
+to touch before you start, and add what you find.

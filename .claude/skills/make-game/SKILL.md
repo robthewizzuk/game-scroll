@@ -5,7 +5,7 @@ description: Make a new Game Scroll mini game (one file in src/games/) from an i
 
 # Make a Game Scroll game
 
-Follow AGENTS.md at the repo root. In short:
+Follow AGENTS.md at the repo root, and read `docs/making-a-game.md` (the game file, `api`, the styles, common mistakes) before writing. In short:
 
 1. **Idea.** If none was given, propose three original ideas that play differently from the games in
    `src/games/` (check their `title`, `tag`, `hint`) and from `docs/game-ideas.md`, and pick the
