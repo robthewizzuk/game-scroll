@@ -3,7 +3,7 @@
 // without a copy. Only code that needs nothing from the page is brought in here.
 import { surfaceMath } from './surface-math.js';
 import { paintRecipe } from './models/recipe-paint.js';
-import { sculptArrays } from './models/sculpt-arrays.js';
+import { sculptAnyArrays } from './models/sculpt-arrays.js';
 import { rockArrays } from './land-rock.js';
 import { renderSound } from './sound-render.js';
 import { renderScorePart } from './score-render.js';
@@ -11,10 +11,10 @@ import { renderScorePart } from './score-render.js';
 const JOBS = {
   // a surface's normal map and rougher small copies, from its height and roughness layers (gs.hd.surface)
   surface: ({ hd, rd, size, strength }) => surfaceMath(hd, rd, size, strength),
-  // a recipe material painted, then the same (gs.models.material)
-  recipe({ name, K, size, seed, strength }) { const layers = paintRecipe(name, K, size, seed); return { ...surfaceMath(layers.h, layers.r, size, strength), layers }; },
-  // a sculpted mesh's arrays (gs.models.sculpt)
-  sculpt: ({ shapes, o }) => sculptArrays(shapes, o),
+  // a recipe material or blend graph painted off-thread (gs.models.material / materialGraph)
+  recipe({ name, graph, K, size, seed, strength }) { const layers = paintRecipe(graph || name, K, size, seed); return { ...surfaceMath(layers.h, layers.r, size, strength), layers }; },
+  // a sculpted mesh's (or multi-slot Group's) arrays (gs.models.sculpt)
+  sculpt: ({ shapes, o }) => sculptAnyArrays(shapes, o),
   // a land's rock: cliffs, caves and shapes as triangles, and the spans of solid height (gs.outdoors land.rocks())
   rock: ({ grid, o }) => rockArrays(grid, o),
   // a sound rendered into buffers: a gunshot's take, a gun's click, a place's tail (gunshots.js), a film score's stem (score.js)
