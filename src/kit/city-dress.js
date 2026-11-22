@@ -49,7 +49,7 @@ export function signAtlas() {
   pause('Textures');
   const S = phoneClass() === 'low' ? 512 : 1024, L = S / 2, k = S / 1024;
   const col = document.createElement('canvas'), em = document.createElement('canvas'); col.width = col.height = S; em.width = em.height = L;
-  const g = col.getContext('2d'), e = em.getContext('2d');
+  const g = col.getContext('2d', { willReadFrequently: true }), e = em.getContext('2d', { willReadFrequently: true });
   g.fillStyle = '#202224'; g.fillRect(0, 0, S, S); e.fillStyle = '#000'; e.fillRect(0, 0, L, L);
   const fit = (text, w, size, weight) => { g.font = font('Rubik', size, weight); const m = g.measureText(text).width; return m > w ? size * w / m : size; };
   SHOP_NAMES.forEach((name, i) => {

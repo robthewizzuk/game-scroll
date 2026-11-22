@@ -32,7 +32,7 @@ export function wallPicture() {
   if (PICTURE) return PICTURE;
   pause('Textures');
   const S = phoneClass() === 'low' ? 512 : 1024, c = S / 4, k = S / 1024, cv = document.createElement('canvas'); cv.width = cv.height = S;
-  const g = cv.getContext('2d'), R = rng(1871);
+  const g = cv.getContext('2d', { willReadFrequently: true }), R = rng(1871);
   g.clearRect(0, 0, S, S); g.lineCap = g.lineJoin = 'round';
   const rect = q => [q.x * c, q.y * c, q.w * c, q.h * c];
   // posters: paper in three colours, a headline, a shape, lines of small print; worn edges and a torn corner

@@ -166,7 +166,7 @@ const textKey = t => { let h = 2166136261; for (let i = 0; i < t.length; i += 7)
  * the same for the same seed. Show it on another screen or print it; `size` is its width in pixels.
  */
 export function markerArt(seed = 1, size = 512) {
-  const cv = Object.assign(document.createElement('canvas'), { width: size, height: size }), g = cv.getContext('2d'), r = rng(seed), S = size;
+  const cv = Object.assign(document.createElement('canvas'), { width: size, height: size }), g = cv.getContext('2d'), r = rng(seed), S = size;   // (not a texture: a picture to show or print)
   const INK = ['#10151c', '#1b2a44', '#7a1626', '#0d4a45', '#3a2466', '#8a5a10'], pick = () => INK[r() * INK.length | 0];
   g.fillStyle = '#f6f3ea'; g.fillRect(0, 0, S, S);
   // a few big shapes, then a jittered grid of small ones: corners of every size for the phone to hold on to

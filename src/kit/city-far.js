@@ -21,7 +21,7 @@ function pictures() {
   if (PIC) return PIC;
   if (typeof document === 'undefined') return { map: null, lit: null };   // (tests in node)
   const S = 256, c = S / 8, cv = document.createElement('canvas'), lit = document.createElement('canvas'); cv.width = cv.height = lit.width = lit.height = S;
-  const g = cv.getContext('2d'), e = lit.getContext('2d'), R = rng(77);
+  const g = cv.getContext('2d', { willReadFrequently: true }), e = lit.getContext('2d', { willReadFrequently: true }), R = rng(77);
   g.fillStyle = '#ffffff'; g.fillRect(0, 0, S, S); e.fillStyle = '#000000'; e.fillRect(0, 0, S, S);
   for (let y = 0; y < 8; y++) { let on = R() < .35;
     for (let x = 0; x < 8; x++) {
