@@ -1174,9 +1174,10 @@ export function pcss(light) {
     // (the raw depth by texel: the map's sampler is a comparing one, which can't read depths)
     const raw = u => { let t = texture(depthTexture).load(ivec2(u.div(TEXEL))); if (depthTexture.isArrayTexture) t = t.depth(depthLayer); return t.x; };
     const texel = TEXEL, z = shadowCoord.z, phi = fract(interleavedGradientNoise(screenCoordinate.xy).add(PCSS.turn)).mul(6.2831853).toVar();
-    // (fewer where the picture is busy enough to hide the noise: sunmask-gpu.js BUSY, its block read by position)
-    const bt = texture(BUSY.rt.texture), share = mix(float(1), bt.load(min(ivec2(screenCoordinate.xy.div(8)), ivec2(textureSize(bt)).sub(1))).r, PCSS.busy).toVar();
-    const NF = max(PCSS.n.x.mul(share).round(), min(PCSS.n.x, 3)).toVar(), NT = max(PCSS.n.y.mul(share).round(), min(PCSS.n.y, 4)).toVar();
+    // (the numbers of taps as set: they were once fewer where the picture is busy, sunmask-gpu.js BUSY, but that map was one
+    // more picture for every lit shader to read, and with it a material with five maps of its own read 17 where WebGPU allows 16
+    // and was left out of the picture: detail-test.cjs --page pictures --webgpu. The contact shadows still read it, in their own pass)
+    const NF = PCSS.n.x.toVar(), NT = PCSS.n.y.toVar();
     // 1: blockers in reach of the widest spread, their average depth
     const sum = float(0).toVar(), n = float(0).toVar();
     for (let i = 0; i < PCSS_FIND; i++) {

@@ -61,6 +61,7 @@ function looks() {
     occ: new MeshBasicMaterial({ colorWrite: false }),     // writes depth only: hides the world except through the doorway
     stone: pbr('#6a6470', { rough: .8 }), goldStone: pbr('#d8a838', { rough: .3, metal: .8 }),
     eye: pbr('#ffffff', { rough: .2 }), pupil: pbr('#141018', { rough: .2 }),
+    starMat: pbr('#ffc21a', { glow: .7, glowCol: '#ffae00', metal: .5, rough: .25 }),
     G: {
       ball: new SphereGeometry(1, 20, 14), cone: new ConeGeometry(1, 1, 10), cyl: new CylinderGeometry(1, 1, 1, 14), rock: new DodecahedronGeometry(1, 0),
       gem: new OctahedronGeometry(1, 0), cube: new BoxGeometry(1, 1, 1), cap: new SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2),
@@ -178,6 +179,7 @@ function make(api) {
   let critters, held, sel, score, lives, t, spawnT, combo, comboT, swapT, swapping, goldT, bonus, stars, note, hurt, firstThrow;
   const g = new Gestures({ tap: (x, y) => tapAt(x, y), drag: (x, y, dx, dy) => v?.drag(-dx, -dy) });
   const tmp = new Vector3(), tmp2 = new Vector3(), tmp3 = new Vector3();
+  const _open = [], _iter = [], _items = [], _itemPool = [];
 
   function setup() {
     v = new ARView();
@@ -191,6 +193,8 @@ function make(api) {
     gold = buildDoor(true); gold.a = GOLD_A; gold.home = new Vector3(-Math.sin(GOLD_A) * R, FLOOR, -Math.cos(GOLD_A) * R); gold.g.rotation.y = GOLD_A; gold.holder.add(gw); v.scene.add(gold.g);
     gold.glow.color.set('#ffd24a'); gold.glow.emissive.set('#ffd24a');
     pool = WORLDS.map(() => []);
+    const sw = new Mesh(looks().G.star, looks().starMat); sw.scale.setScalar(0); sw.frustumCulled = false; v.scene.add(sw);
+    for (let w = 0; w < 4; w++) { const cw = buildCritter(w); cw.scale.setScalar(0); cw.frustumCulled = false; v.scene.add(cw); }
   }
   const say = (text, col = '#fff') => { note = { text, col, t: 1.6 }; };
   const eye = () => v.eyePos;
@@ -282,7 +286,7 @@ function make(api) {
     sfx(140, .8, 'sine', .07, 900); haptic('heavy');
     stars = [];
     for (let i = 0; i < 12; i++) {
-      const m = new Mesh(looks().G.star, pbr('#ffc21a', { glow: .7, glowCol: '#ffae00', metal: .5, rough: .25 }));
+      const m = new Mesh(looks().G.star, looks().starMat);
       // in the box, ahead and to the sides of where you'll be (door space, then placed in the world when in)
       let lx, lz; do { lx = rnd(-GW / 2 + .5, GW / 2 - .5); lz = rnd(-GD + .5, -1.6); } while (Math.abs(lx) < .4 && lz > -2.2);
       m.userData.l = new Vector3(lx, rnd(.7, 2.4), lz); m.visible = false; gold.g.add(m); m.position.copy(m.userData.l);
@@ -363,9 +367,9 @@ function make(api) {
         }
       }
       // worlds swap doorways once three are open: the doorways flicker first
-      const open = doors.filter(opened);
-      if (open.length >= 3) {
-        if (!swapping) { swapT -= dt; if (swapT <= 0) { const s = shuffle(open).slice(0, 2); swapping = { ds: s, t: 1.6 }; sfx(200, .4, 'sawtooth', .03, 300); haptic('warning'); } }
+      _open.length = 0; for (let i = 0; i < doors.length; i++) if (opened(doors[i])) _open.push(doors[i]);
+      if (_open.length >= 3) {
+        if (!swapping) { swapT -= dt; if (swapT <= 0) { const s = shuffle(_open).slice(0, 2); swapping = { ds: s, t: 1.6 }; sfx(200, .4, 'sawtooth', .03, 300); haptic('warning'); } }
         else if ((swapping.t -= dt) <= 0) {
           const [a, b] = swapping.ds, wa = a.world; setWorld(a, b.world); setWorld(b, wa); swapping = null; swapT = rnd(16, 22);
           say('TWO WORLDS SWAPPED DOORS!', '#ffffff'); sfx(330, .2, 'triangle', .05, -150); haptic('medium');
@@ -374,10 +378,12 @@ function make(api) {
       }
       // new critters
       spawnT -= dt;
-      const free = critters.filter(c => c.st === 'free' || c.st === 'out').length;
+      let free = 0; for (let i = 0; i < critters.length; i++) if (critters[i].st === 'free' || critters[i].st === 'out') free++;
       if (spawnT <= 0 && free < Math.min(7, 2 + Math.floor(score / 4))) { spawn(); spawnT = Math.max(1.4, 4 - t * .022) * rnd(.8, 1.2); }
       const E = eye();
-      for (const c of [...critters]) {
+      _iter.length = 0; for (let i = 0; i < critters.length; i++) _iter.push(critters[i]);
+      for (let i = 0; i < _iter.length; i++) {
+        const c = _iter[i];
         c.t += dt; c.ph += dt;
         if (c.st === 'out') {          // tumbling out of the doorway
           c.p.addScaledVector(c.vel, dt);
@@ -441,17 +447,22 @@ function make(api) {
       v.look();
       v.draw(c, W, H);
       // arrows to critters off screen, to the doorway for the critter you're holding, and to the gold doorway
-      const items = bonus ? [] : critters.filter(k => k.st === 'free' || k.st === 'out').map(k => ({ p: k.p, col: WORLDS[k.w].col }));
+      _items.length = 0; let itI = 0;
+      if (!bonus) for (let i = 0; i < critters.length; i++) {
+        const k = critters[i];
+        if (k.st === 'free' || k.st === 'out') { const it = _itemPool[itI++] ||= { p: new Vector3(), col: '' }; it.p.copy(k.p); it.col = WORLDS[k.w].col; _items.push(it); }
+      }
       const aim = held.length ? held[sel] : -1;
       if (!bonus) for (const d of doors) if (opened(d) && d.world === aim) {
-        const p = doorCentre(d, new Vector3()); items.push({ p, col: '#ffffff' });
+        const p = doorCentre(d, tmp3);
+        const it = _itemPool[itI++] ||= { p: new Vector3(), col: '' }; it.p.copy(p); it.col = '#ffffff'; _items.push(it);
         // a ring round its doorway when it's on screen
         const [sx, sy, z] = v.toScreen(p.x, p.y, p.z);
         if (z < 1) { const r = 34 + Math.sin(t * 6) * 4; c.save(); c.strokeStyle = WORLDS[aim].col; c.lineWidth = 3; c.setLineDash([8, 6]); c.lineDashOffset = -t * 30; c.beginPath(); c.arc(sx, sy, r, 0, 7); c.stroke(); c.restore(); }
       }
-      if (gold.g.visible && gold.state === 'open') items.push({ p: doorCentre(gold, new Vector3()), col: '#ffd24a' });
-      if (bonus) for (const s of stars) if (!s.got) items.push({ p: s.m.getWorldPosition(new Vector3()), col: '#ffd24a' });
-      v.pointers(c, W, H, items);
+      if (gold.g.visible && gold.state === 'open') { const it = _itemPool[itI++] ||= { p: new Vector3(), col: '' }; it.p.copy(doorCentre(gold, tmp3)); it.col = '#ffd24a'; _items.push(it); }
+      if (bonus) for (let i = 0; i < stars.length; i++) { const s = stars[i]; if (!s.got) { const it = _itemPool[itI++] ||= { p: new Vector3(), col: '' }; it.p.copy(s.m.getWorldPosition(tmp3)); it.col = '#ffd24a'; _items.push(it); } }
+      v.pointers(c, W, H, _items);
       juice.begin(c); juice.end(c, W, H);
       // lives
       c.save(); c.font = '700 12px Rubik, sans-serif'; c.textAlign = 'left';
@@ -479,9 +490,9 @@ function make(api) {
       if (hurt > 0) { const gr = c.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .3, W / 2, H / 2, Math.max(W, H) * .7); gr.addColorStop(0, '#ff000000'); gr.addColorStop(1, `rgba(255,30,60,${hurt * .55})`); c.fillStyle = gr; c.fillRect(0, 0, W, H); }
       arNote(c, v, W, H);
     },
-    down(x, y, id) { if (v?.input?.('down', x, y, id)) return; g.down(x, y, id); },
-    move(x, y, p, id) { if (v?.input?.('move', x, y, id, p)) return; g.move(x, y, p, id); },
-    up(x, y, id) { if (v?.input?.('up', x, y, id)) return; g.up(x, y, id); },
+    down(x, y, id) { if (!v || v.input?.('down', x, y, id)) return; g.down(x, y, id); },
+    move(x, y, p, id) { if (!v || v.input?.('move', x, y, id, p)) return; g.move(x, y, p, id); },
+    up(x, y, id) { if (!v || v.input?.('up', x, y, id)) return; g.up(x, y, id); },
   };
 }
 

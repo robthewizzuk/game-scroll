@@ -287,14 +287,18 @@ async function fonts(b) {
   const early = library().length;
   check(early === named.length, 'none of the library is fetched until a game names a font', JSON.stringify({ files: library(), named }));
   // a font named in draw(): the string for c.font at once, the file on first use, the fallback until it is in
-  let s = await p.evaluate(() => {
-    const F = __gs.kits.fonts, g = document.createElement('canvas').getContext('2d'), css = F.font('Bangers', 30);
-    g.font = css; return { css, ready: F.ready('Bangers'), w: g.measureText('KA-POW! 123').width };
-  });
-  check(s.css === '400 30px "Bangers", Rubik, sans-serif' && !s.ready, 'font(name, size) gives the string for c.font before the font is in', JSON.stringify(s));
-  await p.waitForFunction(() => __gs.kits.fonts.ready('Bangers'), null, { timeout: 15000 });
-  let t = await p.evaluate(() => { const g = document.createElement('canvas').getContext('2d'); g.font = __gs.kits.fonts.font('Bangers', 30); return { w: g.measureText('KA-POW! 123').width, ok: document.fonts.check('30px "Bangers"') }; });
-  check(t.ok && Math.abs(t.w - s.w) > 4 && library().length === early + 1 && /bangers/.test(library()[early]), 'the font loads on first use (one file), and the text then draws in it', JSON.stringify({ before: s.w, after: t.w, files: library().length - early }));
+  // (a font no card in the feed has named yet: the feed is shuffled, and a game among its first cards may have asked for
+  // its own, as Mud Pie Duel does Bangers; with Bangers always the one tried, this failed whenever that game came up early)
+  const FONT = await p.evaluate(() => { const F = __gs.kits.fonts, has = new Set([...document.fonts].map(f => f.family.replace(/["']/g, ''))); return ['Bangers', 'Creepster', 'Monoton', 'Bungee', 'Rye'].find(n => !has.has(n) && !F.ready(n)); });
+  check(!!FONT, 'a display font no game has named yet, to try');
+  let s = await p.evaluate(FONT => {
+    const F = __gs.kits.fonts, g = document.createElement('canvas').getContext('2d'), css = F.font(FONT, 30);
+    g.font = css; return { css, ready: F.ready(FONT), w: g.measureText('KA-POW! 123').width };
+  }, FONT);
+  check(s.css === `400 30px "${FONT}", Rubik, sans-serif` && !s.ready, 'font(name, size) gives the string for c.font before the font is in', JSON.stringify(s));
+  await p.waitForFunction(FONT => __gs.kits.fonts.ready(FONT), FONT, { timeout: 15000 });
+  let t = await p.evaluate(FONT => { const g = document.createElement('canvas').getContext('2d'); g.font = __gs.kits.fonts.font(FONT, 30); return { w: g.measureText('KA-POW! 123').width, ok: document.fonts.check(`30px "${FONT}"`) }; }, FONT);
+  check(t.ok && Math.abs(t.w - s.w) > 4 && library().length === early + 1 && new RegExp(FONT.toLowerCase()).test(library()[early]), 'the font loads on first use (one file), and the text then draws in it', JSON.stringify({ font: FONT, before: s.w, after: t.w, files: library().length - early }));
   // names: any case; the nearest weight the font has; an unknown name is Rubik
   s = await p.evaluate(() => { const F = __gs.kits.fonts; let threw = ''; try { F.use('Nope'); } catch (e) { threw = e.message; } return { a: F.font('orbitron', 20, 900), b: F.font('Nope', 20), c: F.font('Courier Prime', 12, 700), d: F.font('silkscreen', 8), threw }; });
   check(s.a === '800 20px "Orbitron", Rubik, sans-serif' && s.b === '400 20px "Rubik", sans-serif' && s.c === '700 12px "Courier Prime", monospace' && s.d === '400 8px "Silkscreen", monospace', 'names in any case, the nearest weight a font has, and Rubik for a name it does not know', JSON.stringify(s));

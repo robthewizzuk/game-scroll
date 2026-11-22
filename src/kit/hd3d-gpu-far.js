@@ -56,7 +56,7 @@ export class FarWorld {
     // ON: whether the box shows the pictures this frame (it stays in the scene, so its shader is built ahead like anything new, hd3d.js holdNew)
     this.ON = uniform(0);
     this.cam = new PerspectiveCamera(); this.cam.layers.set(FAR_LAYER);
-    this.band = null; this.W = 0; this.H = 0; this.on = false; this.ready = false; this.compiling = null; this.last = new Vector3(Infinity, 0, 0); this.still = 0;
+    this.band = null; this.W = 0; this.H = 0; this.on = false; this.ready = false; this.compiling = null; this.last = new Vector3(Infinity, 0, 0); this.scanAtPos = new Vector3(Infinity, 0, 0); this.still = 0;
     this.info = { things: 0, hidden: 0, on: false, why: 'starting', faces: 0, drawn: 0, w: 0, h: 0, mb: 0, redrawn: { new: 0, moved: 0, size: 0, turn: 0, place: 0 } };
     this.faces = LOOK.map((d, i) => {
       const U = { VP: uniform(new Matrix4()), IVP: uniform(new Matrix4()) };
@@ -178,7 +178,10 @@ export class FarWorld {
     // out: no pixel above or below them runs its shader), drawing nothing until the pictures stand in
     const bx = this.box, k = Math.max(1, cam.near * 4), [yb, yt] = this.band || [-1, 1];
     bx.matrix.makeTranslation(p.x - se[12], p.y - se[13] + k * (yb + yt) / 2, p.z - se[14]).scale(V2.set(k, k * ((yt - yb) / 2 + .05), k)); bx.matrixWorldNeedsUpdate = true; bx.updateMatrixWorld();
-    if (this.frame - this.scanAt >= SCAN || !this.band) { this.scanAt = this.frame; this.scan(scene, p, from, se); }
+    V2.set(p.x - se[12], p.y - se[13], p.z - se[14]);
+    if (this.frame - this.scanAt >= SCAN || !this.band || o.cut || V2.distanceTo(this.scanAtPos) > from * .08) {
+      this.scanAt = this.frame; this.scanAtPos.copy(V2); this.scan(scene, p, from, se);
+    }
     const info0 = this.info;
     // anything far that moved goes back to being drawn live (until it has kept still a while), and the pictures are drawn again without it
     if (this.list.length) {
@@ -193,7 +196,6 @@ export class FarWorld {
     if (!this.W && fov >= 30) this.size(o.h, fov, o.max);
     if (!this.W) return off('zoomed');
     // where the camera is in the scene's own numbers, and whether it has settled
-    V2.set(p.x - se[12], p.y - se[13], p.z - se[14]);
     this.still = V2.distanceTo(this.last) < STILL * Math.max(1, from / 150) ? this.still + 1 : 0; this.last.copy(V2);
     const near = f => f.gen === this.gen && f.at.distanceTo(V2) < o.slack;
     let ok = 0; for (const f of this.faces) if (near(f)) ok++;
@@ -233,7 +235,7 @@ export class FarWorld {
   draw(scene, cam, o) {
     const f = this.due; this.due = null; if (!f || !f.rt) return false;
     const r = this.r, se = scene.matrixWorld.elements, p = cam.getWorldPosition(V2);
-    f.near = Math.max(cam.near, o.from * .7); f.far = Math.max(f.near * 2, cam.far);
+    f.near = Math.max(cam.near, o.from * .55); f.far = Math.max(f.near * 2, cam.far);
     const c = this.aim(f, p, f.near, f.far);
     const was = r.getRenderTarget(), cc = r.getClearColor(new Color()), ca = r.getClearAlpha(), bg = scene.background, mrt = r.getMRT();
     // (the shaders for these pictures, built in the background before the first is drawn)

@@ -80,9 +80,9 @@ function make(api) {
   }
   function setup() {
     v = new HDView({ bg: '#07060f', fog: .016, env: .5, sky: '#4a3a8a', ground: '#120a1a', amb: .55, fov: 66 }).lampLights(24);
-    v.exposure = 1.05; v.bloom = .85;
+    v.exposure = 1.05; v.bloom = .6;
     // rain at night: black wet road that holds the neon, haze round the signs, flare, grain and the eye adapting (its own purple sky kept)
-    v.look('night rain', { bg: '#07060f', sky: '#4a3a8a', ground: '#120a1a', amb: .55, env: .5, exposure: 1, bloom: .7, glare: .3, air: { haze: .008, colour: '#0c0a16', sunColour: '#1a1530', mist: 0, clouds: 0, wet: .35 }, eye: { amount: .3, min: .85, max: 1.2, speed: .7 }, flare: { strength: .3, threshold: .55, dirt: .4, tint: [1, .85, .7] }, film: { halation: .3, grain: 1.6, fringe: .02 } });
+    v.look('night rain', { bg: '#07060f', sky: '#4a3a8a', ground: '#120a1a', amb: .55, env: .5, exposure: 1, bloom: .5, glare: .3, air: { haze: .008, colour: '#0c0a16', sunColour: '#1a1530', mist: 0, clouds: 0, wet: .35 }, eye: { amount: .3, min: .85, max: 1.2, speed: .7 }, flare: { strength: .3, threshold: .55, dirt: .4, tint: [1, .85, .7] }, film: { halation: .3, grain: 1.6, fringe: .02 } });
     head = spot('#fff4e0', 70, 45, .55); v.scene.add(head, head.target); v.onTier(T => head.setTier(T));
     smoke = new Particles(v, { max: 260, additive: false }); spark = new Particles(v, { max: 300, additive: true }); rain = new Particles(v, { max: 400, additive: true });
   }
@@ -250,7 +250,15 @@ function make(api) {
     if (msg) { c.globalAlpha = clamp(msg.l * 2, 0, 1); c.fillStyle = msg.col || '#fff'; c.font = `800 ${20 * u}px Rubik, sans-serif`; c.fillText(msg.txt, W / 2, H * .34); if (msg.sub) { c.font = `700 ${9 * u}px Rubik, sans-serif`; c.fillStyle = '#fff'; c.fillText(msg.sub, W / 2, H * .34 + 16 * u); } c.globalAlpha = 1; }
     if (fingers.steer) { const f = fingers.steer; c.strokeStyle = '#ffffff40'; c.lineWidth = 2 * u; c.beginPath(); c.moveTo(f.ax - 40 * u, f.ay); c.lineTo(f.ax + 40 * u, f.ay); c.stroke(); c.fillStyle = '#ffffff55'; c.beginPath(); c.arc(f.ax + clamp(f.x - f.ax, -40 * u, 40 * u), f.ay, 9 * u, 0, 7); c.fill(); }
     if (fingers.right) { const f = fingers.right; c.strokeStyle = '#ff2fa0'; c.lineWidth = 2 * u; c.beginPath(); c.arc(f.x, f.y, 18 * u, 0, 7); c.stroke(); c.fillStyle = '#ff2fa0'; c.font = `700 ${7 * u}px Rubik, sans-serif`; c.fillText('BRAKE', f.x, f.y); }
-    if (t < 3) { c.fillStyle = '#ffffffd8'; c.font = `600 ${8.5 * u}px Rubik, sans-serif`; c.fillText('Drag to steer · steer hard to drift · 2nd thumb: handbrake', W / 2, H * .62); if (t < 2) { c.font = `800 ${40 * u}px Rubik, sans-serif`; c.fillText(String(2 - Math.floor(t)), W / 2, H * .45); } }
+    if (t < 3) {
+      const hint = 'Drag to steer · steer hard to drift · 2nd thumb: handbrake';
+      c.font = `600 ${8.5 * u}px Rubik, sans-serif`;
+      const pw = Math.min(W - 20, c.measureText(hint).width + 20 * u), ph = 20 * u, py = H * .62 - ph / 2;
+      c.fillStyle = '#07060fcc'; c.beginPath(); c.roundRect(W / 2 - pw / 2, py, pw, ph, ph / 2); c.fill();
+      c.strokeStyle = '#ffffff28'; c.lineWidth = 1; c.stroke();
+      c.fillStyle = '#f2f5fb'; c.fillText(hint, W / 2, H * .62, pw - 12 * u);
+      if (t < 2) { c.font = `800 ${40 * u}px Rubik, sans-serif`; c.lineWidth = 4 * u; c.strokeStyle = '#07060faa'; const s = String(2 - Math.floor(t)); c.strokeText(s, W / 2, H * .45); c.fillText(s, W / 2, H * .45); }
+    }
     c.restore();
   }
 

@@ -130,6 +130,7 @@ function copySphere(D, i, e, ws, cx, cy, cz, r, out) {
   const s = Math.sqrt(Math.max(D[o] * D[o] + D[o + 1] * D[o + 1] + D[o + 2] * D[o + 2], D[o + 4] * D[o + 4] + D[o + 5] * D[o + 5] + D[o + 6] * D[o + 6], D[o + 8] * D[o + 8] + D[o + 9] * D[o + 9] + D[o + 10] * D[o + 10]));
   out[0] = e[0] * x + e[4] * y + e[8] * z + e[12]; out[1] = e[1] * x + e[5] * y + e[9] * z + e[13]; out[2] = e[2] * x + e[6] * y + e[10] * z + e[14]; out[3] = r * s * ws;
 }
+const PSZ = [0, 0];
 const SP = new Float64Array(4), B6 = new Float64Array(6);
 
 /* ---------- the record kept for each thing ---------- */
@@ -177,7 +178,7 @@ function trackCopies(o, r, oc, kind, fresh) {
   if (ch || lists) {
     none(r.b); for (let i = 0; i < n; i++) { copySphere(D, i, e, ws, c.x, c.y, c.z, rad, SP); grow(r.b, SP[0], SP[1], SP[2], SP[3]); }
     r.known = n > 0 ? 1 : 2; if (kind === 2 && n) padBox(r.b, SWAY_PAD);
-    if (n <= PER_COPY) { if (!r.inst || r.inst.length < n * 16) r.inst = new Float32Array(Math.max(16, n) * 16); r.inst.set(D.subarray(0, n * 16)); } else r.inst = null;
+    if (n <= PER_COPY) { if (!r.inst || r.inst.length < n * 16) r.inst = new Float32Array(Math.max(16, n) * 16); const dst = r.inst; for (let k = 0, m = n * 16; k < m; k++) dst[k] = D[k]; } else r.inst = null;
     r.iv = iv; r.n = n;
   }
   r.ch = ch || lists;
@@ -328,8 +329,11 @@ function occludeWork(view, cam, o, A) {
     if (o.sleep !== false && !pays) { const len = A.napLen; A.napLen = Math.min(NAP_MAX, Math.round(len * 2.5)); sleep(view, A, oc, len); if (!listed) { DETAIL.occ = null; hide.length = 0; } return null; }
     A.napLen = NAP;
   }
-  const [w, h] = pictureSize(o.W / o.H, o.texels || 2400);
-  return { tag: oc.shot(cam, o.W, o.H), w, h, gen: A.gen, A, oc };
+  const [w, h] = pictureSize(o.W / o.H, o.texels || 2400, PSZ);
+  const jobs = A._jobs ||= Array.from({ length: 32 }, () => ({ tag: null, w: 0, h: 0, gen: 0, A, oc: null, pad: 0 }));
+  const j = jobs[A._jobI = ((A._jobI || 0) + 1) & 31];
+  j.tag = oc.shot(cam, o.W, o.H); j.w = w; j.h = h; j.gen = A.gen; j.A = A; j.oc = oc; j.pad = 0;
+  return j;
 }
 /** Just before the main draw: what is hidden leaves the camera's layer, and the sets' copies are asked about. */
 export function hideNow(view) {
@@ -430,7 +434,9 @@ export class DepthMeter extends Pass {
       gl.deleteSync(s.sync); s.sync = null; if (!s.ready) { s.busy = false; s.job = null; }
     }
     if (!any) return;
-    const done = this.slots.filter(s => s.ready).sort((a, b) => a.job.tag.f - b.job.tag.f);
-    for (const s of done) { depthBack(s.job, s.px, true); s.ready = false; s.busy = false; s.job = null; }   // (WebGL reads its rows from the bottom)
+    const done = this.done ||= []; done.length = 0;
+    for (let i = 0; i < this.slots.length; i++) if (this.slots[i].ready) done.push(this.slots[i]);
+    if (done.length > 1) done.sort((a, b) => a.job.tag.f - b.job.tag.f);
+    for (let i = 0; i < done.length; i++) { const s = done[i]; depthBack(s.job, s.px, true); s.ready = false; s.busy = false; s.job = null; }   // (WebGL reads its rows from the bottom)
   }
 }

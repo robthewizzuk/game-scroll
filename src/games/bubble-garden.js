@@ -119,15 +119,15 @@ function make(api) {
       arNote(c, v, W, H);
     },
     down(x, y, id) {
-      if (v?.input?.('down', x, y, id)) return;   // the AR kit's floor panels get touches first
+      if (!v || v.input?.('down', x, y, id)) return;   // the AR kit's floor panels get touches first
       if (inBtn(x, y)) {
         if (ready.go()) { if (!asked) { asked = true; startMic().then(m => { mic = m; }).catch(() => {}); } return; }
         holding = id; return;
       }
       g.down(x, y, id);
     },
-    move: (x, y, p, id) => { if (v?.input?.('move', x, y, id, p)) return; if (id !== holding) g.move(x, y, p, id); },
-    up: (x, y, id) => { if (v?.input?.('up', x, y, id)) return; if (id === holding) { holding = null; return; } g.up(x, y, id); },
+    move: (x, y, p, id) => { if (!v || v.input?.('move', x, y, id, p)) return; if (id !== holding) g.move(x, y, p, id); },
+    up: (x, y, id) => { if (!v || v.input?.('up', x, y, id)) return; if (id === holding) { holding = null; return; } g.up(x, y, id); },
     key(k, d) { if (k === ' ') { if (d) ready.go(); holding = d && ready.playing ? 'key' : null; } },
   };
 }

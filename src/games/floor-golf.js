@@ -72,22 +72,24 @@ function make(api) {
     bp = new Vector3(hole.tee[0], 0, hole.tee[1]); bv = new Vector3(); strokes = 0; sunk = 0; ball.visible = true; lastHit = 0;
     v.warmed = false; v.shadowsDirty();
   }
+  const _pPlace = new Vector3(), _hit = new Vector3(), _pull = new Vector3(), _cupW = new Vector3();
+  let _lastSc = -1, _scStr = '0', _lastHi = -2, _lastSt = -1, _holeStr = 'FLOOR GOLF';
   function say(txt, col = '#fff', l = 1.3, sub) { msg = { txt, col, l, sub }; }
   async function placeAt(x, y) {
     let p = null;
     if (v.mode === 'world' && v.hit) { const h = await v.hit(x, y); if (h) p = h.p; }
     yaw = v.heading(); const e = v.eyePos;
-    if (!p) p = new Vector3(e.x - Math.sin(yaw) * .9, FLOOR, e.z - Math.cos(yaw) * .9);
+    if (!p) p = _pPlace.set(e.x - Math.sin(yaw) * .9, FLOOR, e.z - Math.cos(yaw) * .9);
     base = p.clone(); course.position.copy(base); course.rotation.y = yaw + Math.PI; course.visible = true;
     state = 'play'; buildHole(); say(`HOLE 1 · PAR ${hole.par}`, '#fff', 1.6, 'Pull back from the ball to putt'); haptic('success');
   }
   // screen point -> course-local point on the green's plane
   function local(x, y) {
     ray.setFromCamera(v2.set(x / W * 2 - 1, 1 - y / H * 2), v.cam); plane.constant = -(base.y + .012);
-    const p = ray.ray.intersectPlane(plane, new Vector3()); return p ? course.worldToLocal(p) : null;
+    const p = ray.ray.intersectPlane(plane, _hit); return p ? course.worldToLocal(p) : null;
   }
   function putt() {
-    const pull = aim.from.clone().sub(aim.to); pull.y = 0; const k = power(); if (k < .05 || pull.lengthSq() < 1e-6) return;
+    const pull = _pull.copy(aim.from).sub(aim.to); pull.y = 0; const k = power(); if (k < .05 || pull.lengthSq() < 1e-6) return;
     bv.copy(pull.normalize().multiplyScalar(k * 3.4)); strokes++; total++;
     tone(500 + k * 350, { len: .05, wave: 'square', vol: .05 }); noise(.04, { vol: .05, from: 5000, to: 2500, filter: 'highpass' }); haptic('medium');
   }
@@ -99,7 +101,7 @@ function make(api) {
     const name = !inCup ? 'PICKED UP' : ace ? 'HOLE IN ONE!' : s <= p - 2 ? 'EAGLE!' : s === p - 1 ? 'BIRDIE!' : s === p ? 'PAR' : s === p + 1 ? 'BOGEY' : `+${s - p}`;
     say(name, ace ? '#ffd040' : inCup && s <= p ? '#8affdc' : '#fff', 2, `+${pts}`);
     cards.push(s);
-    if (inCup) { haptic('success'); sounds.win(); const c = course.localToWorld(new Vector3(hole.cup[0], .05, hole.cup[1])); for (let i = 0; i < 50; i++) sparkle.emit({ x: c.x, y: c.y, z: c.z, vx: rnd(-.6, .6), vy: rnd(.6, 1.6), vz: rnd(-.6, .6), life: rnd(.6, 1.2), size: .015, col: [rnd(1, 3), rnd(1, 3), rnd(.5, 2)], drag: 1, grav: 2 }); }
+    if (inCup) { haptic('success'); sounds.win(); const c = course.localToWorld(_cupW.set(hole.cup[0], .05, hole.cup[1])); for (let i = 0; i < 50; i++) sparkle.emit({ x: c.x, y: c.y, z: c.z, vx: rnd(-.6, .6), vy: rnd(.6, 1.6), vz: rnd(-.6, .6), life: rnd(.6, 1.2), size: .015, col: [rnd(1, 3), rnd(1, 3), rnd(.5, 2)], drag: 1, grav: 2 }); }
     sunk = 2.2;
   }
   function update(dt) { timers.update(dt);
@@ -142,9 +144,13 @@ function make(api) {
         c.fillStyle = '#00000080'; c.beginPath(); c.roundRect(W / 2 - 60, H - 110, 120, 12, 6); c.fill(); c.fillStyle = `hsl(${120 - k * 120}, 90%, 55%)`; c.beginPath(); c.roundRect(W / 2 - 60, H - 110, Math.max(12, 120 * k), 12, 6); c.fill();
       }
     }
-    c.fillStyle = '#04110ecc'; c.beginPath(); c.roundRect(10, 10, 150, 36, 10); c.fill();
-    c.fillStyle = '#fff'; c.textAlign = 'left'; c.font = '800 16px Rubik, sans-serif'; c.fillText(String(score), 20, 24);
-    c.font = '600 9px Rubik, sans-serif'; c.fillStyle = '#8affdc'; c.fillText(hole ? `HOLE ${hi + 1}/${HOLES.length} · PAR ${hole.par} · STROKE ${strokes}` : 'FLOOR GOLF', 20, 38);
+    const sa = api.scoreArea(), hy = Math.max(10, sa && sa.x < 165 ? Math.ceil(sa.bottom) + 4 : 10);
+    if (score !== _lastSc) { _lastSc = score; _scStr = String(score); }
+    const hKey = hole ? hi : -1;
+    if (hKey !== _lastHi || strokes !== _lastSt) { _lastHi = hKey; _lastSt = strokes; _holeStr = hole ? `HOLE ${hi + 1}/${HOLES.length} · PAR ${hole.par} · STROKE ${strokes}` : 'FLOOR GOLF'; }
+    c.fillStyle = '#04110ecc'; c.beginPath(); c.roundRect(10, hy, 150, 36, 10); c.fill();
+    c.fillStyle = '#fff'; c.textAlign = 'left'; c.font = '800 16px Rubik, sans-serif'; c.fillText(_scStr, 20, hy + 14);
+    c.font = '600 9px Rubik, sans-serif'; c.fillStyle = '#8affdc'; c.fillText(_holeStr, 20, hy + 28);
     c.textAlign = 'center';
     if (state === 'place') { c.fillStyle = '#04110ecc'; c.beginPath(); c.roundRect(W / 2 - 130, H - 120, 260, 44, 12); c.fill(); c.fillStyle = '#fff'; c.font = '700 13px Rubik, sans-serif'; c.fillText(v.mode === 'world' ? 'Tap the floor where you want the tee' : 'Laying out the course...', W / 2, H - 98); }
     if (msg) { c.globalAlpha = Math.min(1, msg.l * 2); c.lineWidth = 4; c.strokeStyle = '#000a'; c.font = '800 24px Rubik, sans-serif'; c.strokeText(msg.txt, W / 2, H * .22); c.fillStyle = msg.col; c.fillText(msg.txt, W / 2, H * .22); if (msg.sub) { c.font = '600 11px Rubik, sans-serif'; c.fillStyle = '#fff'; c.fillText(msg.sub, W / 2, H * .22 + 20); } c.globalAlpha = 1; }
@@ -154,6 +160,7 @@ function make(api) {
   }
   const self = {
     reset() { timers.clear();
+      if (!v) setup();
       v?.off(); v?.recenter();
       state = 'place'; hi = 0; hole = null; total = 0; score = 0; t = 0; msg = null; aim = null; tap = null; sunk = 0; cards = []; bp = new Vector3(); bv = new Vector3(); base = new Vector3(0, FLOOR, -.9);
       if (v) { course.visible = false; sparkle.clear(); if (!v.sensor) v.pitch = -.75; }
@@ -162,18 +169,18 @@ function make(api) {
     update, draw,
     fx(dt) { if (v) sparkle.update(dt); },
     down(x, y, id) {
-      if (v?.input?.('down', x, y, id)) return; tap = { x0: x, y0: y, x, y, id, moved: 0 };
+      if (!v || v.input?.('down', x, y, id)) return; tap = { x0: x, y0: y, x, y, id, moved: 0 };
       if (state !== 'play' || !hole || sunk > 0 || bv.lengthSq() > 0) return;
-      const b = course.localToWorld(new Vector3(bp.x, .03, bp.z)), [sx, sy, sz] = v.toScreen(b.x, b.y, b.z);
-      if (sz < 1 && Math.hypot(sx - x, sy - y) < 60) { const p = local(x, y); if (p) aim = { from: p, to: p.clone(), id, sx: x, sy: y, cx: x, cy: y }; }
+      const b = course.localToWorld(_cupW.set(bp.x, .03, bp.z)), [sx, sy, sz] = v.toScreen(b.x, b.y, b.z);
+      if (sz < 1 && Math.hypot(sx - x, sy - y) < 60) { const p = local(x, y); if (p) aim = { from: p.clone(), to: p.clone(), id, sx: x, sy: y, cx: x, cy: y }; }
     },
     move(x, y, pressed, id) {
-      if (v?.input?.('move', x, y, id, pressed)) return; if (!tap || tap.id !== id || !pressed) return;
+      if (!v || v.input?.('move', x, y, id, pressed)) return; if (!tap || tap.id !== id || !pressed) return;
       const dx = x - tap.x, dy = y - tap.y; tap.moved = Math.max(tap.moved, Math.hypot(x - tap.x0, y - tap.y0)); tap.x = x; tap.y = y;
-      if (aim && aim.id === id) { aim.cx = x; aim.cy = y; const p = local(x, y); if (p) aim.to = p; } else if (!v.sensor && tap.moved > 8) v.drag(dx, dy);
+      if (aim && aim.id === id) { aim.cx = x; aim.cy = y; const p = local(x, y); if (p) aim.to.copy(p); } else if (!v.sensor && tap.moved > 8) v.drag(dx, dy);
     },
     up(x, y, id) {
-      if (v?.input?.('up', x, y, id)) return; const tp = tap; tap = null;
+      if (!v || v.input?.('up', x, y, id)) return; const tp = tap; tap = null;
       if (aim && aim.id === id) { putt(); aim = null; return; }
       if (state === 'place' && tp && tp.moved < 12) placeAt(x, y);
     },

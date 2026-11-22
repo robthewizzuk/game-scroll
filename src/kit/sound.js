@@ -526,6 +526,7 @@ export function music({ tempo = 120, vol = 1, swing = 0, layers = null, set = 'c
   const tick = () => { if (timer) schedule(true); };
   function scheduleNow(onClock) {
     const a = audio(); if (!a) return;
+    if (a.ctx.state !== 'running') { next = 0; return; }
     const now = a.ctx.currentTime;
     if (!gate) open(a);
     tuneUp(false, onClock);
@@ -667,7 +668,14 @@ export function stopMusic() { for (const m of [...playing, ...held]) m.stop(); }
 export function pauseMusic() { for (const m of [...playing]) m.pause(); }
 export function resumeMusic() { for (const m of [...held]) m.resume(); }
 register('music', { stop: stopMusic, pause: pauseMusic, resume: resumeMusic });
-if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => { if (document.hidden) pauseMusic(); });
+if (typeof document !== 'undefined') {
+  document.addEventListener?.('visibilitychange', () => { if (document.hidden) pauseMusic(); });
+  const unlock = () => {
+    if (mix?.ctx?.state === 'suspended' || (playing.size > 0 && audio()?.ctx?.state === 'suspended')) audio();
+    if (toneLib.ready) try { const tc = toneLib.get().getContext?.(); if (tc?.state === 'suspended') tc.resume?.().catch?.(() => {}); } catch {}
+  };
+  for (const ev of ['pointerdown', 'touchend', 'keydown']) document.addEventListener?.(ev, unlock, { capture: true, passive: true });
+}
 
 /* ---------- 3D sound: sounds placed in the world ---------- */
 // The browser's own 3D audio (Web Audio PannerNode with HRTF: real left/right and front/behind in

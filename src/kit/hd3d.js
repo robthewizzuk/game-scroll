@@ -84,7 +84,7 @@ import { power } from './power.js';
 import { heat } from './heat.js';
 import { lensFrame, afTake, AF_LOG } from './lens.js';
 import { DS, measured, resetSize, fromPixels } from './detail-size.js';
-import { FADE, FADING, fadeStep, fadeAheadList, glTwins, hookGL, twinList, fadingCount } from './lod-fade.js';
+import { FADE, FADING, fadeStep, fadeAheadList, fadeSceneParts, glTwins, hookGL, twinList, fadingCount } from './lod-fade.js';
 import { ORIGIN, ORIGIN_U, ORIGIN_SET, ORIGIN_GLSL, follow as originFollow } from './origin.js';
 import { MIRROR, mirrorCamera, mirrorCam, depthOf } from './mirror.js';
 const MIR_CC = new Color();
@@ -2799,14 +2799,14 @@ export class HDView {
   }
   // The far world as a picture (v.farWorld = true or { from, every, res, slack }; WebGPU: hd3d-gpu-far.js says how): whether it
   // stands in for the far things in this frame's scene pass. skip: a card's picture or a frame drawn off the screen (all live).
-  farStep(G, r, ph, skip, shc) {
+  farStep(G, r, ph, skip, shc, cut = false) {
     const fw = this.farWorld, spec = fw && (typeof fw === 'object' ? fw : {});
     if (!spec || this.clearBg || !G.fx.FarWorld) {
       if (this._far) { this._far.dispose(); this._far = null; } this._farSpec = null; HD.info.far = null; return false;
     }
     if (skip || HD.farWorld === false) { this._farSpec = null; return false; }   // (HD.farWorld false: everything live, the pictures kept)
     const from = Math.max(20, spec.from ?? 150);
-    this._farSpec = { from, slack: spec.slack ?? Math.max(1, from * .02), max: Math.max(256, HD.farRes || spec.res || 1024), every: spec.every ?? 6, h: ph, shadowCams: shc };
+    this._farSpec = { from, slack: spec.slack ?? Math.max(1, from * .02), max: Math.max(256, HD.farRes || spec.res || 1024), every: spec.every ?? 6, h: ph, shadowCams: shc, cut };
     let F = this._far; if (F?.r !== r) { F?.dispose(); F = this._far = new G.fx.FarWorld(r, { shBits: SH_BITS, prep: m => G.fx.noAO(m) }); }
     if (F.box.parent !== this.scene) this.scene.add(F.box);
     const on = F.step(this.scene, this.cam, this._farSpec); HD.info.far = F.info;
@@ -3202,7 +3202,7 @@ export class HDView {
   fit(W, H) { if (W !== this.W || H !== this.H || this.cam.aspect !== W / H) { this.W = W; this.H = H; this.cam.aspect = W / H; this.cam.updateProjectionMatrix(); } return this; }
   /** Logical screen position of a world point: [x, y, depth] (depth > 1 = behind the camera). */
   // (the third number: under 1 in front of the camera, over 1 behind it or nearer than its near plane, whichever way the renderer keeps depth: gpu.js REVERSED)
-  toScreen(x, y, z) { const p = new Vector3(x, y, z).project(this.cam); return [(p.x + 1) / 2 * this.W, (1 - p.y) / 2 * this.H, this.cam.reversedDepth ? 1 - p.z : p.z]; }
+  toScreen(x, y, z) { const p = (this._scrV ||= new Vector3()).set(x, y, z).project(this.cam); return [(p.x + 1) / 2 * this.W, (1 - p.y) / 2 * this.H, this.cam.reversedDepth ? 1 - p.z : p.z]; }
   /**
    * Compile every shader the scene can need now (hidden things too: muzzle flashes, explosions,
    * swapped materials), so nothing compiles mid-game and stutters. Call after building a level;
@@ -3223,7 +3223,7 @@ export class HDView {
     try { this.envMaker?.(); } catch (e) { /* the studio reflections stay */ }
     this.scene.environment = this.envFor(null);
     const was = r.shadowMap.enabled;
-    this.inPicture(r, () => { try { for (const sh of [true, false]) { r.shadowMap.enabled = sh; r.compile(this.scene, this.cam); } } catch (e) { /* compile is only a warm-up */ } });
+    this.inPicture(r, () => { try { for (const sh of [true, false]) { r.shadowMap.enabled = sh; r.compile(this.scene, this.cam); } if (HD.hold !== false && HD.lodFade !== false) this.warmFade(r, [true, false]); } catch (e) { /* compile is only a warm-up */ } });
     r.shadowMap.enabled = was;
     rehide(hidden); for (const ms of tmp) { this.scene.remove(ms); ms.geometry.dispose(); }
   }
@@ -3233,9 +3233,29 @@ export class HDView {
     const hidden = []; unhide(this.scene, hidden);
     this.patchAir(true);
     const was = r.shadowMap.enabled;
-    this.inPicture(r, () => { try { for (const sh of [true, false]) { r.shadowMap.enabled = sh; r.compile(this.scene, this.cam); } } catch (e) { /* only a warm-up */ } });
+    this.inPicture(r, () => { try { for (const sh of [true, false]) { r.shadowMap.enabled = sh; r.compile(this.scene, this.cam); } if (HD.hold !== false && HD.lodFade !== false) this.warmFade(r, [true, false]); } catch (e) { /* only a warm-up */ } });
     r.shadowMap.enabled = was;
     rehide(hidden);
+  }
+  // Pre-compiles dithered LOD cross-fade twins (glTwin) for all fadeable objects in this.scene in one compile pass
+  warmFade(r, shList, jobs = null) {
+    const seen = this.shSeen ||= new Set(), swaps = [];
+    fadeSceneParts(this.scene, m => {
+      const tw = glTwins(m); if (!tw) return;
+      const k = shaderKeyAs(m, tw); if (seen.has(k)) return;
+      swaps.push(m, m.material, tw, k);
+    });
+    if (!swaps.length) return;
+    for (let i = 0; i < swaps.length; i += 4) swaps[i].material = swaps[i + 2];
+    try {
+      for (const sh of shList) {
+        r.shadowMap.enabled = sh;
+        if (jobs) jobs.push(r.compileAsync(this.scene, this.cam)); else r.compile(this.scene, this.cam);
+      }
+      for (let i = 0; i < swaps.length; i += 4) seen.add(swaps[i + 3]);
+    } catch (_) { /* warm-up only */ } finally {
+      for (let i = 0; i < swaps.length; i += 4) swaps[i].material = swaps[i + 1];
+    }
   }
   // WebGL: runs go() with the renderer drawing into the kind of picture the scene is drawn into. three makes a
   // different shader for a picture of the post chain (no tone mapping, linear colours) than for the screen, so
@@ -3280,7 +3300,12 @@ export class HDView {
     unhide(this.scene, hidden);
     this.patchAir(true); this.airUniforms();
     this.scene.environment = this.envFor(null);
-    this.inPicture(r, () => { try { for (const on of [sh, !sh]) { r.shadowMap.enabled = on; jobs.push(r.compileAsync(this.scene, this.cam)); } } catch (e) { /* only a warm-up */ } });
+    this.inPicture(r, () => {
+      try {
+        for (const on of [sh, !sh]) { r.shadowMap.enabled = on; jobs.push(r.compileAsync(this.scene, this.cam)); }
+        if (HD.hold !== false && HD.lodFade !== false) this.warmFade(r, [sh], jobs);
+      } catch (e) { /* only a warm-up */ }
+    });
     r.shadowMap.enabled = was;
     rehide(hidden);
     this.warmed = true;
@@ -3711,7 +3736,7 @@ export class HDView {
     if (!baking && !off && !HD.occludeShow) hideNow(this);
     // the far world from its pictures (v.farWorld): its still far things leave the camera's layer for the scene's pass
     if (pm >= 0) enter('3D: far world');
-    const farOn = this.farStep(G, r, ph, baking || off, shc);
+    const farOn = this.farStep(G, r, ph, baking || off, shc, o.cut);
     if (pm >= 0) leave(pm);
     // the sky's own pictures (a gs.sky Sky on WebGPU: its air, its clouds and their shadow, hd3d-gpu-sky.js), before the scene that shows them
     const sky = this._sky?.dome.parent ? this._sky.gpu : null;
@@ -3737,9 +3762,10 @@ export class HDView {
     if (occJob && ch.sp && drawn) { occJob.pad = s2 || o.msaa ? 1 : 0; (ch.occM ||= G.fx.depthMeter(r)).read(ch.sp.getTexture('depth'), occJob, occBack); }
     if (this.eye && !baking && !off && ch.sp) this.eyeRead(() => (ch.eyeM ||= G.fx.eyeMeter(r)).read(ch.sp.getTexture('output')));
     if (ls?.afWant && !baking && !off && ch.lensN?.on) this.lensRead(() => ch.lensN.readAF(r));   // (v.lens autofocus: the distance under the spot)
-    // how busy each part of the picture is, for the next frame's contact shadow steps and soft shadow taps (sunmask-gpu.js BUSY: visual masking)
+    // how busy each part of the picture is, for the next frame's contact shadow steps (sunmask-gpu.js BUSY: visual masking;
+    // the soft shadows' taps no longer read it, hd3d-gpu.js pcss, so with no contact shadows it is not drawn)
     if (!baking && !off && ch.sp && G.fx.BUSY) {
-      if ((o.sunMask || (s2 && T.shadow > 0)) && HD.mask !== false && G.fx.BUSY.on) { try { (ch.busyM ||= G.fx.busyMeter(r)).draw(ch.sp.getTexture('output'), r.toneMappingExposure); } catch (e) { ch.busyM?.off(); } }
+      if (o.sunMask && HD.mask !== false && G.fx.BUSY.on) { try { (ch.busyM ||= G.fx.busyMeter(r)).draw(ch.sp.getTexture('output'), r.toneMappingExposure); } catch (e) { ch.busyM?.off(); } }
       else ch.busyM?.off();
     }
     // the picture's own detail now and then, for the size the frames after are drawn at (detail-size.js; one reading at a time)
@@ -3912,6 +3938,8 @@ export class HDView {
     }
     const T = tier();
     if (this.tierSeen !== HD.tier) { this.tierSeen = HD.tier; this.tierFn?.(T); }
+    // (the lamp pool's dark lights as this tier keeps them, before anything is built for them: LampPool.rest)
+    if (this.lampPool && !baking) { const LG = gpuFor(this); this.lampPool.rest(T, HD.tier, HD.manyLights !== false && !!LG?.r.gsClustered, !!LG); }
     if (!baking && !off) this.flashFrame(now);
     // The final picture (upscaler, last effects, the copy onto the card) is the screen's own size. On a big
     // screen (a foldable opened up) that's twice a phone's pixels and the resolution steps can't lighten it,
@@ -4031,14 +4059,24 @@ export class HDView {
       const beams = bm ? (P.beams ||= new BeamsPass()) : null; if (beams) beams.aim(bm, P.ao.depthTexture, this.cam);
       const mbm = blurFrame(this, lastView !== this || this._cut);
       const mb = mbm && T.ao > 0 && P.ao.depthTexture ? (P.mb ||= new BlurPass()) : null; if (mb) mb.aim(mbm, P.ao.depthTexture, this.cam);
-      const ex = [beams, dof, mb, ...(this.extras || [])].filter(Boolean);
+      const ex = this._ex ||= []; ex.length = 0;
+      if (beams) ex.push(beams); if (dof) ex.push(dof); if (mb) ex.push(mb);
+      if (this.extras) for (let i = 0; i < this.extras.length; i++) if (this.extras[i]) ex.push(this.extras[i]);
       const first = ssr ? P.ssr : P.render;
-      const sh = P.shafts && P.shafts.amount > 0 ? [P.shafts] : [];
-      if (sh.length && (P.shafts.cw !== pw || P.shafts.ch !== ph)) { P.shafts.setSize(pw, ph); P.shafts.cw = pw; P.shafts.ch = ph; }
+      const sh = P.shafts && P.shafts.amount > 0 ? P.shafts : null;
+      if (sh && (sh.cw !== pw || sh.ch !== ph)) { sh.setSize(pw, ph); sh.cw = pw; sh.ch = ph; }
       // SGSR 2 reads the scene's depth straight after it's drawn
-      cp.passes = s2 ? [first, s2.convertPass, P.ao, ...ex, ...sh, P.final, s2.upscalePass] : up ? [first, P.ao, ...ex, ...sh, P.final, P.sgsr] : [first, P.ao, ...ex, ...sh, P.final];
+      const passes = this._passes ||= []; passes.length = 0;
+      passes.push(first);
+      if (s2) passes.push(s2.convertPass);
+      passes.push(P.ao);
+      for (let i = 0; i < ex.length; i++) passes.push(ex[i]);
+      if (sh) passes.push(sh);
+      passes.push(P.final);
+      if (s2) passes.push(s2.upscalePass); else if (up) passes.push(P.sgsr);
+      cp.passes = passes;
       P.final.needsSwap = up || !!s2;   // the final pass writes into the next buffer only when SGSR reads it
-      for (const p of ex) if (p.cw !== pw || p.ch !== ph) { p.setSize(pw, ph); p.cw = pw; p.ch = ph; }
+      for (let i = 0; i < ex.length; i++) { const p = ex[i]; if (p.cw !== pw || p.ch !== ph) { p.setSize(pw, ph); p.cw = pw; p.ch = ph; } }
     }
     if (!this.warmed && !off) { this.warmOn(null); this.warmCount = countAll(this.scene); }
     // under the loading screen (getready.js) the round's first update() runs after the first frames: what it made
@@ -4869,7 +4907,7 @@ function makeBatch(v, B, list) {
   if (parts.length < BATCH_MIN) return;
   // (merged about the first piece, in the scene's own numbers: the frame's world matrices are a step back by the drawing's centre, origin.js)
   const se = v.scene.matrixWorld.elements, e0 = parts[0].matrixWorld.elements, cx = e0[12] - se[12], cy = e0[13] - se[13], cz = e0[14] - se[14];
-  const geos = parts.map(o => { const g = o.geometry.clone(); g.applyMatrix4(o.matrixWorld); g.translate(-e0[12], -e0[13], -e0[14]); g.clearGroups(); g.morphAttributes = {}; return g; });
+  const geos = parts.map(o => { const g = BufferGeometry.prototype.clone.call(o.geometry); g.applyMatrix4(o.matrixWorld); g.translate(-e0[12], -e0[13], -e0[14]); g.clearGroups(); g.morphAttributes = {}; return g; });
   let g; try { g = mergeGeometries(geos, false); } catch (e) { g = null; } for (const x of geos) x.dispose();
   if (!g) { for (const o of parts) BATCH_SNAP.get(o).n = -1e9; return; }   // (pieces that won't merge: left be)
   g.computeBoundingSphere(); g.computeBoundingBox();

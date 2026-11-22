@@ -150,6 +150,7 @@ function make(api) {
   }
   const self = {
     reset() {
+      if (!v) setup();
       v?.off(); v?.recenter();
       for (const s of troops || []) board.remove(s.g); for (const r of rocks || []) board.remove(r.m);
       troops = []; rocks = []; wave = 0; toSpawn = 0; spawnT = 0; hp = CASTLE_HP; score = 0; t = 0; msg = null; tap = null; waveT = 0; kills = 0; spinY = 0; state = 'place'; scale = 1.9; base = new Vector3(0, FLOOR, -1.4);
@@ -158,14 +159,14 @@ function make(api) {
     resize(w, h) { W = w; H = h; },
     update, draw,
     fx(dt) { if (v) fx(dt); },
-    down(x, y, id) { if (v?.input?.('down', x, y, id)) return; tap = { x0: x, y0: y, x, y, id, moved: 0 }; },
+    down(x, y, id) { if (!v || v.input?.('down', x, y, id)) return; tap = { x0: x, y0: y, x, y, id, moved: 0 }; },
     move(x, y, pressed, id) {
-      if (v?.input?.('move', x, y, id, pressed)) return; if (!tap || tap.id !== id || !pressed) return;
+      if (!v || v.input?.('move', x, y, id, pressed)) return; if (!tap || tap.id !== id || !pressed) return;
       const dx = x - tap.x; tap.moved = Math.max(tap.moved, Math.hypot(x - tap.x0, y - tap.y0)); tap.x = x; tap.y = y;
       if (tap.moved > 12) { if (state === 'play' && v.mode !== 'world') spinY += dx * .012; else if (!v.sensor) v.drag(dx, 0); }
     },
     up(x, y, id) {
-      if (v?.input?.('up', x, y, id)) return; if (!tap || tap.id !== id) return; const quick = tap.moved < 12; tap = null; if (!quick) return;
+      if (!v || v.input?.('up', x, y, id)) return; if (!tap || tap.id !== id) return; const quick = tap.moved < 12; tap = null; if (!quick) return;
       if (state === 'place') placeAt(x, y); else fireAt(x, y);
     },
   };

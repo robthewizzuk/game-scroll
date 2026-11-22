@@ -147,7 +147,7 @@ export class Metro {
    */
   constructor(view, { seed = 1, districts = 4, between = [120, 240], side = 'right', at = null, live = 380, budget = 3, keep = 600, far = false, night = null, sky = null,
     lamps = true, sound = true, traffic = 1, people = 1, paint = !!view.placeLamps, crowd = !!view.placeLamps, link = true, hills = null, river = true, highway = true, climate = null, coast = 'south', bay = 420, sea = false, landCell = null, ...over } = {}) {
-    this.view = view; this.seed = seed; this.live = live; this.budget = budget; this.t = 0;
+    this.view = view; this.seed = seed; this.live = live; this.budget = budget; this.t = 0; this.lean = !!over.lean;
     this.links = linksFor(view, link); this.links?.join('city', this);
     this.sky = sky || null; this.seeksSky = sky == null && night == null && !!this.links; this._night = night ?? 0;
     this.lampsOn = lamps; this.soundOn = sound; this.side = side;

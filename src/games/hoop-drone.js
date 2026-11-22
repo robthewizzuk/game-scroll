@@ -91,6 +91,7 @@ function make(api) {
   return {
     reset() {
       ready.reset();
+      if (!v) setup();
       v?.off(); v?.recenter();
       time = 12; score = 0; t = 0; lastA = 0; flash = 0; msg = null; msgT = 0; tap = null; buzzT = 0;
       if (v) {
@@ -172,9 +173,9 @@ function make(api) {
       if (flash > 0) { c.fillStyle = `rgba(255,60,80,${flash * .3})`; c.fillRect(0, 0, W, H); }
       arNote(c, v, W, H);
     },
-    down(x, y, id) { if (v?.input?.('down', x, y, id)) return; ready.go(); tap = { x, y, id }; },
-    move(x, y, pressed, id) { if (v?.input?.('move', x, y, id, pressed)) return; if (!pressed || !tap || tap.id !== id) return; v.drag(x - tap.x, y - tap.y); tap.x = x; tap.y = y; },
-    up(x, y, id) { if (v?.input?.('up', x, y, id)) return; tap = null; },
+    down(x, y, id) { if (!v || v.input?.('down', x, y, id)) return; ready.go(); tap = { x, y, id }; },
+    move(x, y, pressed, id) { if (!v || v.input?.('move', x, y, id, pressed)) return; if (!pressed || !tap || tap.id !== id) return; v.drag(x - tap.x, y - tap.y); tap.x = x; tap.y = y; },
+    up(x, y, id) { if (!v || v.input?.('up', x, y, id)) return; tap = null; },
   };
 }
 

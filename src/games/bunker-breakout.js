@@ -130,13 +130,18 @@ function looks() {
   // fake light shafts under lamps: additive cone, bright at the top, fading out
   const gc = document.createElement('canvas'); gc.width = 4; gc.height = 64; const gx = gc.getContext('2d'), gr = gx.createLinearGradient(0, 0, 0, 64);
   gr.addColorStop(0, '#000'); gr.addColorStop(.25, '#444'); gr.addColorStop(1, '#fff'); gx.fillStyle = gr; gx.fillRect(0, 0, 4, 64);
-  m.shaft = new MeshBasicMaterial({ color: new Color('#ffc880').multiplyScalar(.045), alphaMap: new CanvasTexture(gc), transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
-  m.beam = new MeshBasicMaterial({ color: new Color('#30ff7a').multiplyScalar(.045), alphaMap: m.shaft.alphaMap, transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
+  m.shaft = new MeshBasicMaterial({ color: new Color('#ffc880').multiplyScalar(.045), alphaMap: new CanvasTexture(gc), transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, forceSinglePass: true });
+  m.beam = new MeshBasicMaterial({ color: new Color('#30ff7a').multiplyScalar(.045), alphaMap: m.shaft.alphaMap, transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, forceSinglePass: true });
   // muzzle flash star and bullet holes
   const fc = document.createElement('canvas'); fc.width = fc.height = 64; const fx = fc.getContext('2d');
   const fg = fx.createRadialGradient(32, 32, 0, 32, 32, 32); fg.addColorStop(0, '#fff'); fg.addColorStop(.25, '#ffd080'); fg.addColorStop(1, '#0000'); fx.fillStyle = fg;
   fx.beginPath(); for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2, rr = i % 2 ? 9 : 32; fx.lineTo(32 + Math.cos(a) * rr, 32 + Math.sin(a) * rr); } fx.fill();
-  m.flash = new MeshBasicMaterial({ map: new CanvasTexture(fc), color: new Color(4, 3, 2), transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
+  m.flash = new MeshBasicMaterial({ map: new CanvasTexture(fc), color: new Color(4, 3, 2), transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, forceSinglePass: true });
+  m.halo = {
+    plans: new MeshBasicMaterial({ color: new Color(1.2, .8, .2), transparent: true, opacity: .08, depthWrite: false, blending: AdditiveBlending }),
+    med: new MeshBasicMaterial({ color: new Color(1.2, .3, .3), transparent: true, opacity: .08, depthWrite: false, blending: AdditiveBlending }),
+    ammo: new MeshBasicMaterial({ color: new Color(.4, 1.2, .5), transparent: true, opacity: .08, depthWrite: false, blending: AdditiveBlending }),
+  };
   m.flash.map.colorSpace = SRGBColorSpace;
   const hc = document.createElement('canvas'); hc.width = hc.height = 32; const hx = hc.getContext('2d'), hg = hx.createRadialGradient(16, 16, 0, 16, 16, 16);
   hg.addColorStop(0, '#000f'); hg.addColorStop(.3, '#000e'); hg.addColorStop(.5, '#1a1a1a88'); hg.addColorStop(1, '#0000'); hx.fillStyle = hg; hx.fillRect(0, 0, 32, 32);
@@ -359,7 +364,10 @@ function make(api) {
     add = new Particles(v, { max: 420, additive: true }); smoke = new Particles(v, { max: 160, additive: false }); dust = new Particles(v, { max: 90, additive: true });
     guns.pistol = makeViewGun('pistol'); guns.smg = makeViewGun('smg');
     gunG = new Group(); gunG.add(guns.pistol, guns.smg); v.cam.add(gunG);
-    holes = new InstancedMesh(G.plane, m.hole, 60); holes.count = 0; holes.frustumCulled = false; v.scene.add(holes); holeN = 0; scorchN = 0;
+    holes = new InstancedMesh(G.plane, m.hole, 60);
+    const zw = new Object3D(); zw.scale.setScalar(0); zw.updateMatrix(); holes.setMatrixAt(0, zw.matrix);
+    holes.count = 1; holes.frustumCulled = false; v.scene.add(holes); holeN = 0; scorchN = 0;
+    for (const mw of [m.flash, m.scorch, m.ko]) { const w = new Mesh(G.plane, mw); w.scale.setScalar(0); w.frustumCulled = false; v.scene.add(w); }
     casings = Array.from({ length: 14 }, () => { const c = P(G.cyl, m.brass, { sx: .012, sy: .035, sz: .012, cast: false }); c.visible = false; v.scene.add(c); return { m: c, t: 9 }; });
   }
   function disposeLevel() {
@@ -483,8 +491,8 @@ function make(api) {
     else if (k === 'ammo') g.add(B(.45, .22, .26, m.ammo, { r: .03 }), P(G.box, m.hazard, { sx: .46, sy: .05, sz: .27, cast: false }), ...[-.1, 0, .1].map(x => P(G.cyl, m.brass, { sx: .025, sy: .12, sz: .025, x, y: .16 })));
     else if (k === 'plans') g.add(B(.36, .04, .28, m.gold, { r: .01 }), P(G.box, m.star, { sx: .1, sy: .045, sz: .1, cast: false }));
     else { const gun = makeViewGun('smg'); gun.scale.setScalar(2.2); gun.rotation.y = Math.PI / 2; g.add(gun); gun.flash.visible = false; }
-    const halo = new Mesh(G.ball, new MeshBasicMaterial({ color: k === 'plans' ? new Color(1.2, .8, .2) : k === 'med' ? new Color(1.2, .3, .3) : new Color(.4, 1.2, .5), transparent: true, opacity: .08, depthWrite: false, blending: AdditiveBlending }));
-    halo.scale.setScalar(.55); halo.userData.own = true; g.add(halo);
+    const halo = new Mesh(G.ball, m.halo[k] || m.halo.ammo);
+    halo.scale.setScalar(.55); g.add(halo);
     return g;
   }
   function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; }
@@ -790,14 +798,36 @@ function make(api) {
     L.ring.rotation.z = t; L.ring.scale.setScalar(.75 + Math.sin(t * 4) * .04); L.sign.lookAt(v.cam.position.x, 2.1, v.cam.position.z);
     v.hurt = Math.max(hurtT * .9, pl.hp < 30 && !pl.dead ? .35 + Math.sin(t * 5) * .15 : 0, deadK * .8);
   }
+  const CROSS = [[1, 0], [-1, 0], [0, 1], [0, -1]], HITX = [[1, 1], [-1, 1], [1, -1], [-1, -1]];
+  const _icoHpLow = { color: '#ff4a3a' }, _icoHpOk = { color: '#f2f5fb' };
+  let _hgU = -1, _hgOk = null, _hgLow = null;
+  let _lastFloor = -1, _floorStr = '', _lastLeft = -1, _leftStr = '', _lastHp = -1, _hpStr = '', _lastAmmo = -1, _ammoStr = '';
+  let _fontCross = '', _fontHud = '', _fontSm = '', _fontTag = '', _fontFeed = '', _fontBanner = '', _fontSub = '', _fontHint = '';
+  function glassBox(c, x, y, w, h) { c.fillStyle = '#05070cb0'; rr(c, x, y, w, h, h / 2); c.fill(); c.strokeStyle = '#ffffff22'; c.lineWidth = 1; c.stroke(); }
+  function radarDot(c, wx, wz, k, col, r) { c.fillStyle = col; c.beginPath(); c.arc((wx - pl.x) * k, (wz - pl.z) * k, r, 0, 7); c.fill(); }
   function hud(c) {
     const u = Math.min(W, H) / 300;   // HUD scale
+    if (u !== _hgU) {
+      _hgU = u;
+      _fontHud = `800 ${13 * u}px Rubik, sans-serif`; _fontSm = `600 ${8 * u}px Rubik, sans-serif`;
+      _fontTag = `800 ${9 * u}px Rubik, sans-serif`; _fontFeed = `700 ${8.5 * u}px Rubik, sans-serif`;
+      _fontBanner = `800 ${20 * u}px Rubik, sans-serif`; _fontSub = `600 ${8.5 * u}px Rubik, sans-serif`;
+      _hgOk = c.createLinearGradient(58 * u, 0, 110 * u, 0); _hgOk.addColorStop(0, '#2a8cff'); _hgOk.addColorStop(1, '#7cc4ff');
+      _hgLow = c.createLinearGradient(58 * u, 0, 110 * u, 0); _hgLow.addColorStop(0, '#ff3a2a'); _hgLow.addColorStop(1, '#ff8a4a');
+      _fontCross = _fontHud; _fontHint = _fontSm;
+    }
     c.save(); c.textBaseline = 'middle';
     // crosshair
     const cx = W / 2, cy = H / 2, on = auto && auto.kind, gap = (5 + kick * 4) * u;
     c.strokeStyle = on ? '#ff5a4a' : '#ffffffd8'; c.lineWidth = 1.6 * u; c.shadowColor = '#000a'; c.shadowBlur = 3;
-    c.beginPath(); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { c.moveTo(cx + a * gap, cy + b * gap); c.lineTo(cx + a * (gap + 6 * u), cy + b * (gap + 6 * u)); } c.stroke();
-    if (hitT > 0) { c.strokeStyle = '#fff'; c.lineWidth = 2 * u; c.beginPath(); for (const [a, b] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) { c.moveTo(cx + a * 6 * u, cy + b * 6 * u); c.lineTo(cx + a * 11 * u, cy + b * 11 * u); } c.stroke(); }
+    c.beginPath();
+    for (let i = 0; i < 4; i++) { const p = CROSS[i]; c.moveTo(cx + p[0] * gap, cy + p[1] * gap); c.lineTo(cx + p[0] * (gap + 6 * u), cy + p[1] * (gap + 6 * u)); }
+    c.stroke();
+    if (hitT > 0) {
+      c.strokeStyle = '#fff'; c.lineWidth = 2 * u; c.beginPath();
+      for (let i = 0; i < 4; i++) { const p = HITX[i]; c.moveTo(cx + p[0] * 6 * u, cy + p[1] * 6 * u); c.lineTo(cx + p[0] * 11 * u, cy + p[1] * 11 * u); }
+      c.stroke();
+    }
     c.shadowBlur = 0;
     // damage direction
     if (hurtT > 0 && hurtDir != null) {
@@ -805,31 +835,36 @@ function make(api) {
       c.beginPath(); c.arc(0, 0, Math.min(W, H) * .32, -Math.PI / 2 - .4, -Math.PI / 2 + .4); c.stroke(); c.restore();
     }
     // health (bottom left)
-    const by = H - 18 * u, glass = (x, y, w, h) => { c.fillStyle = '#05070cb0'; rr(c, x, y, w, h, h / 2); c.fill(); c.strokeStyle = '#ffffff22'; c.lineWidth = 1; c.stroke(); };
-    glass(10 * u, by - 11 * u, 108 * u, 22 * u);
-    c.fillStyle = pl.hp < 30 ? '#ff4a3a' : '#f2f5fb'; c.font = `800 ${13 * u}px Rubik, sans-serif`; c.textAlign = 'left'; icon(c, 'heart-plus', 23 * u, by - 4 * u, 12 * u, { color: c.fillStyle });
-    c.fillText(Math.ceil(pl.hp), 32 * u, by + .5);
-    const hw = 52 * u, hg = c.createLinearGradient(58 * u, 0, 58 * u + hw, 0); hg.addColorStop(0, pl.hp < 30 ? '#ff3a2a' : '#2a8cff'); hg.addColorStop(1, pl.hp < 30 ? '#ff8a4a' : '#7cc4ff');
-    c.fillStyle = '#ffffff1a'; rr(c, 58 * u, by - 3 * u, hw, 6 * u, 3 * u); c.fill(); c.fillStyle = hg; rr(c, 58 * u, by - 3 * u, hw * pl.hp / 100, 6 * u, 3 * u); c.fill();
+    const by = H - 18 * u, low = pl.hp < 30;
+    glassBox(c, 10 * u, by - 11 * u, 108 * u, 22 * u);
+    c.fillStyle = low ? '#ff4a3a' : '#f2f5fb'; c.font = _fontHud; c.textAlign = 'left'; icon(c, 'heart-plus', 23 * u, by - 4 * u, 12 * u, low ? _icoHpLow : _icoHpOk);
+    const hpN = Math.ceil(pl.hp); if (hpN !== _lastHp) { _lastHp = hpN; _hpStr = String(hpN); }
+    c.fillText(_hpStr, 32 * u, by + .5);
+    const hw = 52 * u;
+    c.fillStyle = '#ffffff1a'; rr(c, 58 * u, by - 3 * u, hw, 6 * u, 3 * u); c.fill(); c.fillStyle = low ? _hgLow : _hgOk; rr(c, 58 * u, by - 3 * u, hw * pl.hp / 100, 6 * u, 3 * u); c.fill();
     // weapon + ammo (bottom right)
-    glass(W - 118 * u, by - 11 * u, 108 * u, 22 * u);
-    c.textAlign = 'right'; c.fillStyle = '#f2f5fb'; c.font = `800 ${13 * u}px Rubik, sans-serif`; c.fillText(weapon === 'smg' ? ammo : '∞', W - 18 * u, by + .5);
-    c.font = `600 ${8 * u}px Rubik, sans-serif`; c.fillStyle = '#7cc4ff'; c.fillText(weapon === 'smg' ? 'SMG' : 'PISTOL', W - 50 * u, by + .5);
+    glassBox(c, W - 118 * u, by - 11 * u, 108 * u, 22 * u);
+    c.textAlign = 'right'; c.fillStyle = '#f2f5fb'; c.font = _fontHud;
+    if (weapon === 'smg') { if (ammo !== _lastAmmo) { _lastAmmo = ammo; _ammoStr = String(ammo); } c.fillText(_ammoStr, W - 18 * u, by + .5); }
+    else c.fillText('∞', W - 18 * u, by + .5);
+    c.font = _fontSm; c.fillStyle = '#7cc4ff'; c.fillText(weapon === 'smg' ? 'SMG' : 'PISTOL', W - 50 * u, by + .5);
     // top: floor + guards left, radar
-    const left = foes.filter(f => !f.ko).length;
-    c.textAlign = 'left'; c.font = `800 ${9 * u}px Rubik, sans-serif`; c.fillStyle = '#f2f5fbcc'; c.fillText(`FLOOR ${floorN + 1}`, 12 * u, 16 * u);
-    c.font = `600 ${8 * u}px Rubik, sans-serif`; c.fillStyle = '#ff8a7a'; c.fillText(`GUARDS ${left}`, 12 * u, 28 * u);
+    let left = 0; for (let i = 0; i < foes.length; i++) if (!foes[i].ko) left++;
+    if (floorN !== _lastFloor) { _lastFloor = floorN; _floorStr = 'FLOOR ' + (floorN + 1); }
+    if (left !== _lastLeft) { _lastLeft = left; _leftStr = 'GUARDS ' + left; }
+    c.textAlign = 'left'; c.font = _fontTag; c.fillStyle = '#f2f5fbcc'; c.fillText(_floorStr, 12 * u, 16 * u);
+    c.font = _fontSm; c.fillStyle = '#ff8a7a'; c.fillText(_leftStr, 12 * u, 28 * u);
     radar(c, W - 36 * u, 38 * u, 26 * u);
     // kill feed
-    c.textAlign = 'center';
-    feed.forEach((m, i) => { c.globalAlpha = Math.min(1, m.l * 2); c.font = `700 ${8.5 * u}px Rubik, sans-serif`; c.fillStyle = '#f2f5fb'; c.shadowColor = '#000'; c.shadowBlur = 4; c.fillText(m.txt, cx, H * .66 + i * 13 * u); });
+    c.textAlign = 'center'; c.font = _fontFeed; c.fillStyle = '#f2f5fb'; c.shadowColor = '#000'; c.shadowBlur = 4;
+    for (let i = 0; i < feed.length; i++) { const m = feed[i]; c.globalAlpha = Math.min(1, m.l * 2); c.fillText(m.txt, cx, H * .66 + i * 13 * u); }
     c.globalAlpha = 1; c.shadowBlur = 0;
     // banner message
     if (msg) {
       const a = Math.min(1, msg.l * 2, (msg.T ?? 3) - msg.l + .5);
       c.globalAlpha = clamp(a, 0, 1); c.fillStyle = '#05070c99'; c.fillRect(0, H * .3 - 22 * u, W, 44 * u);
-      c.fillStyle = '#ffffff'; c.font = `800 ${20 * u}px Rubik, sans-serif`; c.fillText(msg.txt, cx, H * .3 - 4 * u);
-      c.fillStyle = '#7cc4ff'; c.font = `600 ${8.5 * u}px Rubik, sans-serif`; c.fillText(msg.sub || '', cx, H * .3 + 13 * u); c.globalAlpha = 1;
+      c.fillStyle = '#ffffff'; c.font = _fontBanner; c.fillText(msg.txt, cx, H * .3 - 4 * u);
+      c.fillStyle = '#7cc4ff'; c.font = _fontSub; c.fillText(msg.sub || '', cx, H * .3 + 13 * u); c.globalAlpha = 1;
     }
     // thumb stick
     if (look) { c.strokeStyle = look.hold ? '#ff6a5a90' : '#ffffff40'; c.lineWidth = 2 * u; c.beginPath(); c.arc(look.x, look.y, 16 * u, 0, 7); c.stroke(); }
@@ -838,7 +873,7 @@ function make(api) {
       const kx = stick.ax + clamp(stick.x - stick.ax, -R, R), ky = stick.ay + clamp(stick.y - stick.ay, -R, R);
       c.fillStyle = '#ffffff30'; c.beginPath(); c.arc(kx, ky, R * .42, 0, 7); c.fill(); c.strokeStyle = '#ffffff70'; c.stroke();
     } else if (t < 6 && state === 'play') {
-      c.globalAlpha = .7 * Math.min(1, 6 - t); c.fillStyle = '#f2f5fb'; c.font = `600 ${8 * u}px Rubik, sans-serif`;
+      c.globalAlpha = .7 * Math.min(1, 6 - t); c.fillStyle = '#f2f5fb'; c.font = _fontHint;
       c.fillText('Drag to walk and turn · tap to shoot · or use two thumbs', cx, H - 42 * u); c.globalAlpha = 1;
     }
     if (fade > 0) { c.fillStyle = pl.dead ? `rgba(40,0,0,${fade})` : `rgba(0,0,0,${fade})`; c.fillRect(0, 0, W, H); }
@@ -854,10 +889,9 @@ function make(api) {
       if (i < 0 || j < 0 || i >= S || j >= S) continue; const cl = L.g[j * S + i];
       if (cl === 1) c.fillRect((i - pi) * CS * k, (j - pj) * CS * k, CS * k + .5, CS * k + .5);
     }
-    const dot = (wx, wz, col, r) => { c.fillStyle = col; c.beginPath(); c.arc((wx - pl.x) * k, (wz - pl.z) * k, r, 0, 7); c.fill(); };
-    for (const f of foes) if (!f.ko && f.state !== 'idle') dot(f.x, f.z, '#ff4a3a', 1.8);
+    for (let i = 0; i < foes.length; i++) { const f = foes[i]; if (!f.ko && f.state !== 'idle') radarDot(c, f.x, f.z, k, '#ff4a3a', 1.8); }
     const ex = L.exit, ed = Math.hypot(ex.x - pl.x, ex.z - pl.z);
-    if (ed * k < R - 3) dot(ex.x, ex.z, '#30ff7a', 2.4);
+    if (ed * k < R - 3) radarDot(c, ex.x, ex.z, k, '#30ff7a', 2.4);
     else { const a = Math.atan2(ex.z - pl.z, ex.x - pl.x); c.fillStyle = '#30ff7a'; c.beginPath(); c.arc(Math.cos(a) * (R - 3), Math.sin(a) * (R - 3), 2, 0, 7); c.fill(); }
     c.restore();
     c.fillStyle = '#fff'; c.beginPath(); c.moveTo(x, y - 3.5); c.lineTo(x + 2.5, y + 2.5); c.lineTo(x - 2.5, y + 2.5); c.fill();

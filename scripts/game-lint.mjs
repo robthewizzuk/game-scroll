@@ -20,6 +20,11 @@ import { GAME_MODULES } from '../src/game-modules.js';
 import { GLYPHS } from '../src/kit/pixel-glyphs.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), GAMES = join(ROOT, 'src', 'games');
+// Games a maintainer has read and that do need what a rule flags (the rule's third entry names the list): a change
+// to one of them is then not flagged again for it. A new game is still flagged, and is added here once it is checked.
+const CHECKED = {
+  precise: ['treasure-drop'],   // (the chest is a spot on the ground to walk to: it needs the 10 m)
+};
 
 const RULES = [
   // network
@@ -38,7 +43,7 @@ const RULES = [
   [/\bdocument\.cookie\b/, 'storage: document.cookie'],
   [/\bCapacitor\b|@capacitor\//, 'native: Capacitor (use the kit: haptics, sensors, share...)'],
   [/\bnavigator\s*\.\s*geolocation\b|\bGeolocation\b/, 'location: reads it directly (use api.location(), which rounds it and asks at play time)'],
-  [/\blocation\s*:\s*['"`]precise['"`]/, "location: 'precise' (about 10 m). Check the game really needs walk-around precision; 'coarse' is enough to seed a level"],
+  [/\blocation\s*:\s*['"`]precise['"`]/, "location: 'precise' (about 10 m). Check the game really needs walk-around precision; 'coarse' is enough to seed a level", 'precise'],
   [/\b(window\.(parent|top|opener)|postMessage|BroadcastChannel)\b/, 'talks to other windows ($1)'],
   // hiding what code does
   [/\beval\s*\(|\bFunction\s*\(|\bconstructor\s*\.\s*constructor\b|\[\s*['"`]constructor['"`]\s*\]/, 'runs code from a string'],
@@ -189,8 +194,9 @@ export function stripStrings(s) {
 
 export function lint(file) {
   const src = stripComments(readFileSync(file, 'utf8')), code = stripStrings(src).split('\n'), out = [];
-  const lines = src.split('\n'), flag = (rules, text, i) => {
-    for (const [re, why] of rules) {
+  const id = basename(file, '.js'), lines = src.split('\n'), flag = (rules, text, i) => {
+    for (const [re, why, checked] of rules) {
+      if (checked && CHECKED[checked].includes(id)) continue;
       const m = text.match(re);
       if (m) out.push({ line: i + 1, why: why.replace('$1', m[1] || m[0]).replace('$2', m[2] || ''), code: lines[i].trim().slice(0, 120) });
     }

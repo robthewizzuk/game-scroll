@@ -47,7 +47,7 @@ function makeHero() {
 
 function make(api) {
   const timers = new Timers(), later = (fn, ms) => timers.after(ms / 1000, fn);   // game-time delays: they pause with the game
-  let v, hero, rope, ropeMesh, anchors, towers, gems, gemMesh, sunL, rain, spark, built, mx = new Object3D();
+  let v, hero, water, rope, ropeMesh, anchors, towers, gems, gemMesh, sunL, rain, spark, built, mx = new Object3D();
   let press = false, p, vel, hook, steer, holding, fingers, keys, t, dist, bonus, msg, flashT, nextBolt, best, farZ, gemN, swingT;
   const ready = new Ready({ eat: false, text: 'Hold to hook on' });     // the hero hangs in the air until the first touch
   let fdt = 1 / 60;
@@ -59,9 +59,10 @@ function make(api) {
     sunL = sun('#a8b8e0', 1.2, 24, [.3, 1, -.4]); v.scene.add(sunL, sunL.target); v.onTier(T => sunL.setTier(T));
     // a storm at night: everything soaked and shining, haze glowing round the lamps, lens flare and grain (the game's own moon and colours kept)
     v.look('night rain', { sun: false, bg: '#0d121c', sky: '#5a6a8a', ground: '#141820', amb: .55, env: .35, exposure: 1, bloom: .7, glare: .3, air: { haze: .01, colour: '#0e121c', sunColour: '#1c2436', mist: 0, clouds: 0, wet: .45 }, eye: { amount: .3, min: .85, max: 1.2, speed: .7 }, flare: { strength: .3, threshold: .55, dirt: .45, tint: [1, .85, .7] }, film: { halation: .3, grain: 1.6, fringe: .02 } });
-    const water = new Mesh(new PlaneGeometry(600, 900), looks().water); water.rotation.x = -Math.PI / 2; water.position.set(0, -14, 300); v.scene.add(water);
+    water = new Mesh(new PlaneGeometry(800, 1200), looks().water); water.rotation.x = -Math.PI / 2; water.position.set(0, -14, 300); v.scene.add(water);
     hero = makeHero(); hero.scale.setScalar(1.3); v.scene.add(hero);
-    ropeMesh = new Mesh(new CylinderGeometry(.035, .035, 1, 6), looks().rope); ropeMesh.visible = false; v.scene.add(ropeMesh);
+    ropeMesh = new Mesh(new CylinderGeometry(.035, .035, 1, 6), looks().rope); ropeMesh.scale.setScalar(0); v.scene.add(ropeMesh);
+    const nw = new Mesh(new BoxGeometry(.01, .01, .01), looks().next); nw.scale.setScalar(0); nw.frustumCulled = false; v.scene.add(nw);
     // pools reused as the city scrolls by
     towers = new InstancedMesh(rbox(1, 1, 1, .03), looks().tower, 120); towers.castShadow = towers.receiveShadow = true; towers.frustumCulled = false; v.scene.add(towers);
     anchors = []; for (let i = 0; i < 14; i++) {
@@ -148,22 +149,25 @@ function make(api) {
     if (p.y < LOW) { haptic('error'); sounds.lose(); return api.over(); }
     fx(dt);
   }
+  const rainCol = [.5, .6, .8], rainOpt = { x: 0, y: 0, z: 0, vx: 3, vy: -30, vz: 0, life: .5, size: .04, col: rainCol, a: .55 };
+  const lampList = Array.from({ length: 14 }, () => ({ x: 0, y: 0, z: 0, col: '#ffcc66', i: 45 }));
   function fx(dt) {
-    for (let i = 0; i < 8; i++) rain.emit({ x: p.x + rnd(-16, 16), y: p.y + rnd(0, 14), z: p.z + rnd(-6, 26), vx: 3, vy: -30, vz: -vel.z * .5, life: .5, size: .04, col: [.5, .6, .8], a: .55 });
+    rainOpt.vz = -vel.z * .5;
+    for (let i = 0; i < 8; i++) { rainOpt.x = p.x + rnd(-16, 16); rainOpt.y = p.y + rnd(0, 14); rainOpt.z = p.z + rnd(-6, 26); rain.emit(rainOpt); }
     rain.update(dt); spark.update(dt);
   }
   function draw(c) {
     if (!v) self.reset();
-    hero.position.copy(p);
+    hero.position.copy(p); water.position.set(p.x, -14, p.z + 250);
     const sp = vel.length();
     hero.rotation.set(clamp(-vel.y * .02, -.6, .6), Math.atan2(vel.x, Math.max(1, vel.z)) * .5, 0);
     const cape = hero.userData.cape; cape.rotation.x = -.3 - clamp(sp * .03, 0, 1.1) + Math.sin(t * 18) * .08;
     if (hook) {
       tmp.copy(hook.p).sub(p); const L = tmp.length();
-      ropeMesh.visible = true; ropeMesh.position.copy(p).addScaledVector(tmp, .5); ropeMesh.scale.set(1, L, 1);
+      ropeMesh.position.copy(p).addScaledVector(tmp, .5); ropeMesh.scale.set(1, L, 1);
       ropeMesh.quaternion.setFromUnitVectors(tmp2.set(0, 1, 0), tmp.normalize());
       hero.userData.arm.rotation.x = -2.6;
-    } else { ropeMesh.visible = false; hero.userData.arm.rotation.x = -.4; }
+    } else { ropeMesh.scale.setScalar(0); hero.userData.arm.rotation.x = -.4; }
     // anchors: the one you'd grab now glows blue
     const nxt = !hook && bestAnchor();
     for (const a of anchors) a.g.userData.ring.material = a === nxt || a === hook ? looks().next : looks().anchor;
@@ -175,22 +179,39 @@ function make(api) {
     v.cam.position.copy(camPos); v.cam.lookAt(p.x * .8, p.y + 1, p.z + 10);
     const fov = 66 + clamp((sp - 15) * .5, 0, 14); if (Math.abs(v.cam.fov - fov) > .2) { v.cam.fov += (fov - v.cam.fov) * (1 - Math.pow(.9, fdt * 60)); v.cam.updateProjectionMatrix(); }
     sunL.follow(p.x, 0, p.z + 10);
-    v.placeLamps(anchors.map(a => ({ x: a.p.x, y: a.p.y + 1, z: a.p.z, col: '#ffcc66', i: 45 })), p.x, p.y, p.z, t);
+    for (let i = 0; i < anchors.length; i++) { const a = anchors[i].p, l = lampList[i]; l.x = a.x; l.y = a.y + 1; l.z = a.z; }
+    v.placeLamps(lampList, p.x, p.y, p.z, t);
     v.exposure = 1 + flashT * 6; v.hemi.intensity = .55 + flashT * 6;
     v.hurt = p.y < LOW + 4 ? (LOW + 4 - p.y) / 4 * .6 : 0;
     v.render(c, W, H); hud(c, sp, nxt);
   }
+  let _hudU = -1, _hudFontScore = '', _hudFontSub = '', _hudFontWarn = '', _hudFontMsg = '', _hudFontHint = '', _lastScore = -1, _scoreStr = '0', _lastDistM = -1, _lastKmh = -1, _subStr = '0 M · 0 KM/H';
   function hud(c, sp, nxt) {
-    const u = Math.min(W, H) / 300; c.save(); c.textBaseline = 'middle';
+    const u = Math.min(W, H) / 300;
+    if (u !== _hudU) {
+      _hudU = u; _hudFontScore = `800 ${16 * u}px Rubik, sans-serif`; _hudFontSub = `700 ${7 * u}px Rubik, sans-serif`;
+      _hudFontWarn = `800 ${12 * u}px Rubik, sans-serif`; _hudFontMsg = `800 ${16 * u}px Rubik, sans-serif`; _hudFontHint = `600 ${8.5 * u}px Rubik, sans-serif`;
+    }
+    const sc = dist + bonus, dm = dist * 10, kmh = Math.round(sp * 3.6);
+    if (sc !== _lastScore) { _lastScore = sc; _scoreStr = String(sc); }
+    if (dm !== _lastDistM || kmh !== _lastKmh) { _lastDistM = dm; _lastKmh = kmh; _subStr = dm + ' M · ' + kmh + ' KM/H'; }
+    c.save(); c.textBaseline = 'middle';
     c.fillStyle = '#05070cb0'; c.beginPath(); c.roundRect(8 * u, 8 * u, 92 * u, 34 * u, 10 * u); c.fill();
-    c.fillStyle = '#fff'; c.textAlign = 'left'; c.font = `800 ${16 * u}px Rubik, sans-serif`; c.fillText(String(dist + bonus), 16 * u, 22 * u);
-    c.font = `700 ${7 * u}px Rubik, sans-serif`; c.fillStyle = '#9fd8ff'; c.fillText(`${dist * 10} M · ${Math.round(sp * 3.6)} KM/H`, 16 * u, 35 * u);
+    c.fillStyle = '#fff'; c.textAlign = 'left'; c.font = _hudFontScore; c.fillText(_scoreStr, 16 * u, 22 * u);
+    c.font = _hudFontSub; c.fillStyle = '#9fd8ff'; c.fillText(_subStr, 16 * u, 35 * u);
     // height warning
-    if (p.y < LOW + 5) { c.textAlign = 'center'; c.fillStyle = '#ff6070'; c.font = `800 ${12 * u}px Rubik, sans-serif`; c.fillText('TOO LOW! HOOK ON', W / 2, H * .2); }
+    if (p.y < LOW + 5) { c.textAlign = 'center'; c.fillStyle = '#ff6070'; c.font = _hudFontWarn; c.fillText('TOO LOW! HOOK ON', W / 2, H * .2); }
     // where the next anchor is, when it's off to the side
     if (nxt) { const [sx, sy, sz] = v.toScreen(nxt.p.x, nxt.p.y, nxt.p.z); if (sz < 1 && sx > 0 && sx < W && sy > 0 && sy < H) { c.strokeStyle = '#4ad8ff'; c.lineWidth = 2 * u; c.beginPath(); c.arc(sx, sy, 12 * u + Math.sin(t * 8) * 2 * u, 0, 7); c.stroke(); } }
-    if (msg) { c.textAlign = 'center'; c.globalAlpha = clamp(msg.l * 2, 0, 1); c.fillStyle = msg.col; c.font = `800 ${16 * u}px Rubik, sans-serif`; c.fillText(msg.txt, W / 2, H * .3); c.globalAlpha = 1; }
-    if (ready.playing && t < 4) { c.textAlign = 'center'; c.fillStyle = '#ffffffd8'; c.font = `600 ${8.5 * u}px Rubik, sans-serif`; c.fillText('Hold to hook the glowing anchor · let go to fly · slide to steer', W / 2, H * .6); }
+    if (msg) { c.textAlign = 'center'; c.globalAlpha = clamp(msg.l * 2, 0, 1); c.fillStyle = msg.col; c.font = _hudFontMsg; c.fillText(msg.txt, W / 2, H * .3); c.globalAlpha = 1; }
+    if (ready.playing && t < 4) {
+      const hint = 'Hold to hook · release to fly · slide to steer';
+      c.font = _hudFontHint;
+      const pw = Math.min(W - 24, c.measureText(hint).width + 20 * u), ph = 20 * u, py = H * .6 - ph / 2;
+      c.fillStyle = '#05070ccc'; c.beginPath(); c.roundRect(W / 2 - pw / 2, py, pw, ph, ph / 2); c.fill();
+      c.strokeStyle = '#ffffff26'; c.lineWidth = 1; c.stroke();
+      c.textAlign = 'center'; c.fillStyle = '#f2f5fb'; c.fillText(hint, W / 2, H * .6, pw - 12 * u);
+    }
     c.restore();
     ready.draw(c, W, H, { size: 13 * u, y: H * .8 });
   }
@@ -201,7 +222,7 @@ function make(api) {
       t = 0; dist = 0; bonus = 0; msg = null; flashT = 0; nextBolt = 2.5; farZ = 0; gemN = 0; gems = []; tI = 0; aI = 0; swingT = 0;
       for (let i = 0; i < 120; i++) { mx.scale.setScalar(0); mx.updateMatrix(); towers.setMatrixAt(i, mx.matrix); }
       spawnAnchor(8); while (farZ < 140) spawnAnchor(farZ + rnd(16, 23));
-      camPos.set(0, 0, 0); rain.clear(); spark.clear(); v.warmed = false; ready.reset();
+      camPos.set(0, 0, 0); rain.clear(); spark.clear(); spark.emit({ x: 0, y: -999, z: 0, life: .2, size: 0, col: [0, 0, 0] }); v.warmed = false; ready.reset();
     },
     resize(w, h) { W = w; H = h; },
     update, draw,
