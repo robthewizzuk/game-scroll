@@ -179,10 +179,15 @@ export class LampPool {
     // (WebGL, a pool made only for flashes (HDView.wantFlashes): its one light, so a game with no lamps pays for one more light, not four)
     const nMax = gpu && many ? T.lights * 8 : Math.min(T.lights, 4, !gpu && this.only ? this.only : 4);
     // the nearest first, by how far each is (a spot's rank shrinks that: a flash goes before the lamps round it)
-    const near = this.near ||= []; near.length = 0;
+    const near = this.near ||= [], nearPool = this._nearPool ||= []; near.length = 0; let nI = 0;
     // (a spot turned right down, i 0, takes no light: a car's headlights fading out as it goes past the cars drawn whole)
-    for (const s of spots) { if (s.i === 0) continue; const d2 = (s.x - x) ** 2 + (s.z - z) ** 2 + (s.y - y) ** 2; near.push([s, d2 * (s.rank ?? 1), d2]); }
-    near.sort((a, b) => a[1] - b[1]);
+    for (let j = 0; j < spots.length; j++) {
+      const s = spots[j]; if (s.i === 0) continue;
+      const d2 = (s.x - x) ** 2 + (s.z - z) ** 2 + (s.y - y) ** 2;
+      const e = nearPool[nI] ||= { s: null, k: 0, d2: 0 }; nI++;
+      e.s = s; e.k = d2 * (s.rank ?? 1); e.d2 = d2; near.push(e);
+    }
+    near.sort(this._cmpNear ||= (a, b) => a.k - b.k);
     const n = Math.min(near.length, nMax);
     // WebGL: the pools made once at their tier's size, every light kept switched on (a light coming or going, or one
     // gaining or losing a shadow or a shape, rebuilds every shader there); the spot lights all carry a shape (a plain
@@ -191,20 +196,21 @@ export class LampPool {
     let glCones = 0;
     if (!gpu) {
       while (this.points.length < nMax) this.light('point');
-      if (!this.cones.length) for (let i = 0; i < n; i++) { const s = near[i][0]; if ((s.dir || s.shadow) && !s.tube && !s.rect) { glCones = GL_CONES[ti]; break; } }
+      if (!this.cones.length) for (let i = 0; i < n; i++) { const s = near[i].s; if ((s.dir || s.shadow) && !s.tube && !s.rect) { glCones = GL_CONES[ti]; break; } }
       while (this.cones.length < glCones) { const l = this.light('cone'); l.shadow.bias = -.0005; l.shadow.normalBias = .03; l.shadow.camera.near = .1; l.shadow.radius = 2; l.map = shapeTexture('none'); }
       glCones = this.cones.length;
     }
     // which kind of light each of the nearest gets, and whether it may have a shadow (WebGPU: the slots are handed out
     // at drawing time, nearest first; WebGL: as many as the pool has spot lights)
     let conesLeft = glCones;
-    const want = this.want ||= []; want.length = 0;
+    const want = this.want ||= [], wantPool = this._wantPool ||= []; want.length = 0; let wI = 0;
     for (let i = 0; i < n; i++) {
-      const s = near[i][0], shaped = !!(s.tube || s.rect);
+      const ne = near[i], s = ne.s, shaped = !!(s.tube || s.rect);
       let kind = 'point', shadow = !!s.shadow && shadowOn && !shaped;
       if (gpu) { if (s.dir && !shaped) kind = 'cone'; }
       else if ((shadow || s.dir) && !shaped && conesLeft > 0) { kind = 'cone'; conesLeft--; } else shadow = false;
-      want.push({ s, kind, shadow, d2: near[i][2], key: near[i][1], i, l: null });
+      const w = wantPool[wI] ||= { s: null, kind: 'point', shadow: false, d2: 0, key: 0, i: 0, l: null }; wI++;
+      w.s = s; w.kind = kind; w.shadow = shadow; w.d2 = ne.d2; w.key = ne.k; w.i = i; w.l = null; want.push(w);
     }
     // each spot's light eases in and out over a moment (FADE_S) as it joins or leaves the nearest, as well as by distance
     // (below): a spot that comes in closer than the last lit one (a car's headlights as it comes near) moves the line,
@@ -216,25 +222,26 @@ export class LampPool {
     const gap = tg > 0 && tg < 1 ? tg : real; this.placedAt = now; this.placedT = t;
     const snap = gap > .5, step = Math.min(.1, Math.max(0, gap)) / FADE_S;
     if (gpu && !snap) for (let i = n, extra = 0; i < near.length && extra < 8; i++) {
-      const s = near[i][0]; if (!(F.get(s) > 0) || !this.used.has(s)) continue;
+      const ne = near[i], s = ne.s; if (!(F.get(s) > 0) || !this.used.has(s)) continue;
       const shaped = !!(s.tube || s.rect);
-      want.push({ s, kind: s.dir && !shaped ? 'cone' : 'point', shadow: !!s.shadow && shadowOn && !shaped, d2: near[i][2], key: near[i][1], i, l: null }); extra++;
+      const w = wantPool[wI] ||= { s: null, kind: 'point', shadow: false, d2: 0, key: 0, i: 0, l: null }; wI++;
+      w.s = s; w.kind = s.dir && !shaped ? 'cone' : 'point'; w.shadow = !!s.shadow && shadowOn && !shaped; w.d2 = ne.d2; w.key = ne.k; w.i = i; w.l = null; want.push(w); extra++;
     }
     // lights kept from last frame (a spot keeps its light while it stays among the nearest), then free ones, then new ones (WebGPU)
-    [this.used, this.was] = [this.was, this.used]; const was = this.was, cur = this.used; cur.clear();
+    const tmpU = this.used; this.used = this.was; this.was = tmpU; const was = this.was, cur = this.used; cur.clear();
     const taken = this.taken ||= new Set(); taken.clear();
     const kindOf = l => l.isSpotLight ? 'cone' : 'point';
-    for (const w of want) { const l = was.get(w.s); if (l && !taken.has(l) && kindOf(l) === w.kind) { w.l = l; taken.add(l); } }
-    for (const w of want) {
-      if (w.l) continue;
+    for (let i = 0; i < want.length; i++) { const w = want[i], l = was.get(w.s); if (l && !taken.has(l) && kindOf(l) === w.kind) { w.l = l; taken.add(l); } }
+    for (let i = 0; i < want.length; i++) {
+      const w = want[i]; if (w.l) continue;
       const pool = w.kind === 'cone' ? this.cones : this.points;
-      let l = pool.find(o => !taken.has(o)) || null;
+      let l = null; for (let j = 0; j < pool.length; j++) if (!taken.has(pool[j])) { l = pool[j]; break; }
       if (!l && gpu) l = this.light(w.kind);
       if (!l) continue;
       w.l = l; taken.add(l);
     }
     // where the lights run out: the first spot left unlit, in metres (its rank counted in, as the order is)
-    const fadeN = near[n] ? Math.sqrt(near[n][1]) : null;
+    const fadeN = near[n] ? Math.sqrt(near[n].k) : null;
     for (const w of want) {
       const { s, l, shadow, d2, key } = w; if (!l) continue;
       cur.set(s, l);

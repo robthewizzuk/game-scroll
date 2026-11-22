@@ -39,6 +39,14 @@ let drawn = 0;
 export function fadeable(root, parts = null) { ROOTS.add(root); root.userData.gsSeen = -9; if (parts) PARTS.set(root, parts); return root; }
 /** Each fadeable thing a view drew this frame (after fadeStep), with every object its levels show: fn(root, parts); false from fn stops. */
 export function fadeAheadList(fn) { for (const r of ROOTS) if (r.userData.gsSeen === drawn && !r.userData.noFade && fn(r, PARTS.get(r)?.() || r.lods || []) === false) return; }
+/** Every mesh across all fadeable parts inside scene (for precompile() before any frame is drawn). */
+export function fadeSceneParts(scene, fn) {
+  for (const r of ROOTS) {
+    if (!inScene(r, scene)) continue;
+    const parts = PARTS.get(r)?.() || r.lods || [];
+    for (let i = 0; i < parts.length; i++) parts[i]?.traverse(m => { if (m.isMesh && m.material) fn(m); });
+  }
+}
 // shown: the root and everything above it visible, in a scene
 function shown(o) { let x = o; for (; x; x = x.parent) { if (!x.visible) return false; if (x.isScene) return true; } return false; }
 

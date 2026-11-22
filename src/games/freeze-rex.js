@@ -175,12 +175,20 @@ function make(api) {
     if (msg) { c.textAlign = 'center'; c.globalAlpha = Math.min(1, msg.l * 2); c.lineWidth = 4; c.strokeStyle = '#000a'; c.font = '800 22px Rubik, sans-serif'; c.strokeText(msg.txt, W / 2, H * .3); c.fillStyle = msg.col; c.fillText(msg.txt, W / 2, H * .3); if (msg.sub) { c.font = '600 11px Rubik, sans-serif'; c.fillStyle = '#fff'; c.fillText(msg.sub, W / 2, H * .3 + 20); } c.globalAlpha = 1; }
     // shutter button
     c.fillStyle = snapT > 0 ? '#ffffff50' : '#ffffffd0'; c.beginPath(); c.arc(W / 2, H - 70, 24, 0, 7); c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 3; c.beginPath(); c.arc(W / 2, H - 70, 30, -Math.PI / 2, -Math.PI / 2 + (1 - snapT / 1.5) * Math.PI * 2); c.stroke();
-    if (t < 5 && shots === 0) { c.fillStyle = '#fff'; c.font = '600 12px Rubik, sans-serif'; c.fillText('Tap to take photos · when it sniffs, FREEZE', W / 2, H - 118); }
+    if (t < 5 && shots === 0) {
+      const hTxt = 'Tap to take photos · when it sniffs, FREEZE';
+      c.font = '600 12px Rubik, sans-serif';
+      const pw = Math.min(W - 24, c.measureText(hTxt).width + 22), py = H - 132;
+      c.fillStyle = '#070b14cc'; c.beginPath(); c.roundRect(W / 2 - pw / 2, py, pw, 26, 13); c.fill();
+      c.strokeStyle = '#ffffff26'; c.lineWidth = 1; c.stroke();
+      c.fillStyle = '#fff'; c.fillText(hTxt, W / 2, py + 13, pw - 14);
+    }
     c.restore();
     if (flash > 0) { c.fillStyle = `rgba(255,255,255,${flash * .8})`; c.fillRect(0, 0, W, H); }
     arNote(c, v, W, H);
   }
   function this_reset() {
+    if (!v) setup();
     v?.off(); v?.recenter();
     lives = 1; score = 0; t = 0; susp = 0; freezes = 0; backSoon = false; peak = 0; msg = null; flash = 0; tap = null; lastQ = null; motion = 0; stepT = 0; level = 0; shots = 0; heading = 0; snapT = 0;
     if (v) { const e = { x: 0, z: 0 }; rex.position.set(e.x + rnd(-1, 1), FLOOR, e.z - 5); dust.clear(); state = 'walk'; sT = 0; target = new Vector3(rnd(-1.5, 1.5), FLOOR, -4); }
@@ -191,9 +199,9 @@ function make(api) {
     update,
     draw,
     fx(dt) { if (v) dust.update(dt); },
-    down(x, y, id) { if (v?.input?.('down', x, y, id)) return; tap = { x, y, x0: x, y0: y, id, dragging: false }; },
-    move(x, y, pressed, id) { if (v?.input?.('move', x, y, id, pressed)) return; if (!tap || tap.id !== id || !pressed) return; if (Math.hypot(x - tap.x0, y - tap.y0) > 12) tap.dragging = true; if (!v.sensor) v.drag(x - tap.x, y - tap.y); tap.x = x; tap.y = y; },
-    up(x, y, id) { if (v?.input?.('up', x, y, id)) return; if (tap && tap.id === id && !tap.dragging) snap(); tap = null; },
+    down(x, y, id) { if (!v || v.input?.('down', x, y, id)) return; tap = { x, y, x0: x, y0: y, id, dragging: false }; },
+    move(x, y, pressed, id) { if (!v || v.input?.('move', x, y, id, pressed)) return; if (!tap || tap.id !== id || !pressed) return; if (Math.hypot(x - tap.x0, y - tap.y0) > 12) tap.dragging = true; if (!v.sensor) v.drag(x - tap.x, y - tap.y); tap.x = x; tap.y = y; },
+    up(x, y, id) { if (!v || v.input?.('up', x, y, id)) return; if (tap && tap.id === id && !tap.dragging) snap(); tap = null; },
   };
 }
 

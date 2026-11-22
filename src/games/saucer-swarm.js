@@ -81,11 +81,12 @@ function make(api) {
     teacher: s => s[0] > .6 && s[2] > 0 ? 'swerve' : 'drift',
     limits: { react: .15, perSecond: 5, minNoise: .06 },
   });
-  const wave = new Wave(swarm), seeBuf = [0, 0, 0, 0], sp = new Vector3();
+  const wave = new Wave(swarm), seeBuf = [0, 0, 0, 0], sp = new Vector3(), _ptrPool = [], _ptrBuf = [];
   const flies = s => s.kind !== 'gold' && s.kind !== 'power';   // bonus saucers just drift
   function setup() {
     v = new ARView();
     fx = new Particles(v, { max: 500, additive: true }); smoke = new Particles(v, { max: 140, additive: false });
+    for (const k in KINDS) { const m = makeSaucer(k); m.scale.setScalar(0); m.frustumCulled = false; v.scene.add(m); }
   }
   function meshFor(kind) {
     const free = (pool[kind] ||= []).find(m => !m.visible);
@@ -169,6 +170,7 @@ function make(api) {
   }
   return {
     reset() {
+      if (!v) setup();
       v?.off(); v?.recenter();
       if (v) { fx.clear(); smoke.clear(); for (const k in pool) for (const m of pool[k]) m.visible = false; }
       maxShields = 3 + (api.has?.('shield') ? 1 : 0); minLevel = 1;
@@ -226,8 +228,15 @@ function make(api) {
       for (let i = 0; i < 4; i++) { c.rotate(Math.PI / 2); c.beginPath(); c.moveTo(cr + 4, 0); c.lineTo(cr + 12, 0); c.stroke(); }
       c.fillStyle = c.strokeStyle; c.fillRect(-1.5, -1.5, 3, 3); c.restore();
       // edge arrows and radar
-      v.pointers(c, W, H, (saucers || []).map(s => ({ p: pos(s), col: s.K.radar })));
-      const rx = W / 2, ry = 46, rr = 26, hd = v.heading();
+      _ptrBuf.length = 0;
+      if (saucers) for (let i = 0; i < saucers.length; i++) {
+        const s = saucers[i], it = _ptrPool[i] ||= { p: new Vector3(), col: '#ffffff' };
+        pos(s, it.p); it.col = s.K.radar; _ptrBuf.push(it);
+      }
+      v.pointers(c, W, H, _ptrBuf);
+      const sa = api.scoreArea();
+      const ry = sa && Math.abs(W / 2 - (sa.x + sa.w / 2)) < sa.w / 2 + 30 ? Math.ceil(sa.bottom) + 32 : 46;
+      const rx = W / 2, rr = 26, hd = v.heading();
       c.save(); c.fillStyle = '#04110ecc'; c.strokeStyle = '#19e3b1aa'; c.lineWidth = 1.5; c.beginPath(); c.arc(rx, ry, rr, 0, 7); c.fill(); c.stroke();
       c.fillStyle = '#19e3b133'; c.beginPath(); c.moveTo(rx, ry); c.arc(rx, ry, rr, -Math.PI / 2 - .5, -Math.PI / 2 + .5); c.fill();
       for (const s of saucers || []) { const a = s.a - hd, d = Math.min(1, s.r / 8) * rr; c.fillStyle = s.K.radar; c.beginPath(); c.arc(rx - Math.sin(a) * d, ry - Math.cos(a) * d, s.kind === 'tank' ? 3.4 : 2.6, 0, 7); c.fill(); }
@@ -244,9 +253,9 @@ function make(api) {
       arNote(c, v, W, H);
     },
     // gyro: tap anywhere fires at once. No gyro: drag to look, a tap (no drag) fires.
-    down(x, y, id) { if (v?.input?.('down', x, y, id)) return; if (v?.sensor) return fire(); tap = { x, y, id, moved: 0 }; },
-    move(x, y, pressed, id) { if (v?.input?.('move', x, y, id, pressed)) return; if (!pressed || !tap || tap.id !== id || v.sensor) return; v.drag(x - tap.x, y - tap.y); tap.moved += Math.abs(x - tap.x) + Math.abs(y - tap.y); tap.x = x; tap.y = y; },
-    up(x, y, id) { if (v?.input?.('up', x, y, id)) return; if (tap && tap.id === id && tap.moved < 10 && !v.sensor) fire(); tap = null; },
+    down(x, y, id) { if (!v || v.input?.('down', x, y, id)) return; if (v.sensor) return fire(); tap = { x, y, id, moved: 0 }; },
+    move(x, y, pressed, id) { if (!v || v.input?.('move', x, y, id, pressed)) return; if (!pressed || !tap || tap.id !== id || v.sensor) return; v.drag(x - tap.x, y - tap.y); tap.moved += Math.abs(x - tap.x) + Math.abs(y - tap.y); tap.x = x; tap.y = y; },
+    up(x, y, id) { if (!v || v.input?.('up', x, y, id)) return; if (tap && tap.id === id && tap.moved < 10 && !v.sensor) fire(); tap = null; },
   };
 }
 

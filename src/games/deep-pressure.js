@@ -20,7 +20,7 @@ const R = 6.5, NF = 1400, HULL = 3;
 
 const PING = { pos: { value: new Vector3() }, r: { value: 0 }, a: { value: 0 } };
 // the sonar ring on a lit material: a bright band at distance r from the ping (gs.hd.pulse; works on WebGL and WebGPU)
-const sonar = m => pulse(m, { at: PING.pos, radius: PING.r, strength: PING.a, color: [.15 * 2.2, .95 * 2.2, 2.2] });
+const sonar = m => pulse(m, { at: PING.pos, radius: PING.r, strength: PING.a, color: [.15 * 1.5, .95 * 1.5, 1.5] });
 
 let MT = null;
 function looks() {
@@ -55,7 +55,8 @@ function makeLurker() {
   const m = looks(), g = new Group();
   const body = new Mesh(new SphereGeometry(2.2, 24, 16), m.lurk); body.scale.set(1, .85, 1.3); g.add(body);
   const jaw = new Mesh(new SphereGeometry(2, 20, 12, 0, Math.PI * 2, Math.PI * .55, Math.PI * .45), m.lurk); jaw.position.set(0, -.3, .8); g.add(jaw);
-  for (let i = 0; i < 9; i++) { const tooth = new Mesh(new ConeGeometry(.12, .6, 5), pbr('#e8e0d0', { rough: .4 })); const a = -1.1 + i * .275; tooth.position.set(Math.sin(a) * 1.7, -.2, 2.3 + Math.cos(a) * .3 - .3); tooth.rotation.x = Math.PI; g.add(tooth); }
+  const toothGeo = new ConeGeometry(.12, .6, 5), toothMat = pbr('#e8e0d0', { rough: .4 });
+  for (let i = 0; i < 9; i++) { const tooth = new Mesh(toothGeo, toothMat); const a = -1.1 + i * .275; tooth.position.set(Math.sin(a) * 1.7, -.2, 2.3 + Math.cos(a) * .3 - .3); tooth.rotation.x = Math.PI; g.add(tooth); }
   for (const s of [-1, 1]) { const e = new Mesh(new SphereGeometry(.22, 10, 8), m.eye); e.position.set(s * 1.1, .9, 2); g.add(e); }
   const stalk = new Mesh(new CylinderGeometry(.05, .08, 2.6, 6), m.lurk); stalk.position.set(0, 2.4, 1.5); stalk.rotation.x = .7; g.add(stalk);
   const lure = new Mesh(new SphereGeometry(.25, 12, 8), m.lure); lure.position.set(0, 3.3, 2.6); g.add(lure);
@@ -79,7 +80,7 @@ function make(api) {
   function basis(dd) { const [i, k] = blend(dd); dT.lerpVectors(TN[i], TN[i + 1], k).normalize(); dN.lerpVectors(NN[i], NN[i + 1], k).normalize(); dB.lerpVectors(BN[i], BN[i + 1], k).normalize(); }
   function setup() {
     v = new HDView({ bg: '#010409', fog: .055, env: .15, sky: '#1a4058', ground: '#000000', amb: .22, fov: 70 }).lampLights(10);
-    v.exposure = 1.1; v.bloom = .8;
+    v.exposure = 1.05; v.bloom = .55;
     // a sub's camera: heavy grain in the black, halation round the lamp and the sonar glow, the beam through the murky water (high and ultra)
     v.film = { halation: .45, grain: 1.7, grainSize: 1.4, fringe: .025, halationTint: [.3, .7, 1] };
     lamp = spot('#fff4d8', 90, 26, .42); v.scene.add(lamp, lamp.target); v.onTier(T => lamp.setTier(T));
@@ -164,6 +165,8 @@ function make(api) {
     for (let i = 0; i < 3; i++) { at(d + rnd(2, 22), rnd(-R, R) * .8, rnd(-R, R) * .8, tmp); snow.emit({ x: tmp.x, y: tmp.y, z: tmp.z, vy: -.15, life: 3, size: .04, col: [.7, .75, .7], a: .5, fadeIn: 1 }); }
     bubbles.update(dt); snow.update(dt); spark.update(dt);
   }
+  const lampPool = Array.from({ length: 16 }, () => ({ x: 0, y: 0, z: 0, col: '#ff3030', i: 4, flick: 1 }));
+  const lampList = [{ x: 0, y: 0, z: 0, col: '#7affd0', i: 0 }];
   function draw(c) {
     if (!built) self.reset();
     basis(d);
@@ -173,10 +176,19 @@ function make(api) {
     const ease = 1 - Math.pow(.85, fdt * 60); camOff.x += (ox * .7 - camOff.x) * ease; camOff.y += (oy * .7 - camOff.y) * ease; at(d - 6, camOff.x, camOff.y + 1.6, camPos);   // forward motion is followed exactly, only sideways moves are eased
     v.cam.position.copy(camPos); v.cam.up.copy(dN); at(d + 8, ox * .5, oy * .5, look); v.cam.lookAt(look);
     lamp.position.copy(sub.position).addScaledVector(dT, 1); lamp.target.position.copy(sub.position).addScaledVector(dT, 20).addScaledVector(dB, vx * .3).addScaledVector(dN, vy * .3); lamp.target.updateMatrixWorld();
-    // the Lurker trails behind (its lure glows in the dark when it's close)
-    at(d - lurkGap, Math.sin(t * .7) * 2, Math.cos(t * .5) * 1.5, tmp); lurker.position.copy(tmp); at(d, 0, 0, look); lurker.lookAt(look); lurker.visible = lurkGap < 30;
+    // keep lurker in the scene (scaled to 0 when far) and warm spark so shaders compile before play starts
+    lurker.visible = true;
+    at(d - lurkGap, Math.sin(t * .7) * 2, Math.cos(t * .5) * 1.5, tmp); lurker.position.copy(tmp); at(d, 0, 0, look); lurker.lookAt(look);
+    lurker.scale.setScalar(lurkGap < 30 ? 1 : 0);
     PING.pos.value.copy(sub.position);
-    v.placeLamps([{ x: lurker.position.x, y: lurker.position.y + 3, z: lurker.position.z, col: '#7affd0', i: lurkGap < 30 ? 18 : 0 }, ...mines.filter(m => m.on && Math.abs(m.d - d) < 30).map(m => (at(m.d, m.x, m.y + .8, tmp), { x: tmp.x, y: tmp.y, z: tmp.z, col: '#ff3030', i: 4, flick: 1 }))], sub.position.x, sub.position.y, sub.position.z, t);
+    lampList.length = 1;
+    lampList[0].x = lurker.position.x; lampList[0].y = lurker.position.y + 3; lampList[0].z = lurker.position.z; lampList[0].i = lurkGap < 30 ? 18 : 0;
+    for (let i = 0, n = 0; i < mines.length && n < lampPool.length; i++) {
+      const m = mines[i]; if (!m.on || Math.abs(m.d - d) >= 30) continue;
+      at(m.d, m.x, m.y + .8, tmp);
+      const s = lampPool[n++]; s.x = tmp.x; s.y = tmp.y; s.z = tmp.z; lampList.push(s);
+    }
+    v.placeLamps(lampList, sub.position.x, sub.position.y, sub.position.z, t);
     v.hurt = hurtT * .6;
     v.render(c, W, H); hud(c);
   }
@@ -196,8 +208,26 @@ function make(api) {
     const pr = clamp(pingT / .5, 0, 1); c.strokeStyle = pr >= 1 ? '#7affd0' : '#ffffff40'; c.lineWidth = 2 * u; c.beginPath(); c.arc(W - 30 * u, H - 30 * u, 16 * u, -Math.PI / 2, -Math.PI / 2 + pr * Math.PI * 2); c.stroke();
     c.fillStyle = pr >= 1 ? '#7affd0' : '#ffffff60'; c.font = `800 ${7 * u}px Rubik, sans-serif`; c.fillText('PING', W - 30 * u, H - 30 * u);
     if (stick.active) { c.strokeStyle = '#ffffff35'; c.lineWidth = 2 * u; c.beginPath(); c.arc(stick.cx, stick.cy, 34 * u, 0, 7); c.stroke(); c.fillStyle = '#ffffff50'; c.beginPath(); c.arc(stick.cx + stick.x * 34 * u, stick.cy + stick.y * 34 * u, 10 * u, 0, 7); c.fill(); }
-    if (msg) { c.globalAlpha = clamp(msg.l * 2, 0, 1); c.fillStyle = msg.col; c.font = `800 ${15 * u}px Rubik, sans-serif`; c.fillText(msg.txt, W / 2, H * .28); if (msg.sub) { c.fillStyle = '#fff'; c.font = `600 ${8 * u}px Rubik, sans-serif`; c.fillText(msg.sub, W / 2, H * .28 + 15 * u); } c.globalAlpha = 1; }
-    if (ready.playing && t < 4) { c.fillStyle = '#ffffffd8'; c.font = `600 ${8.5 * u}px Rubik, sans-serif`; c.fillText('Drag to steer · tap to PING the dark · pings wake the Lurker', W / 2, H * .62); }
+    if (msg) {
+      c.save(); c.globalAlpha = clamp(msg.l * 2, 0, 1); c.textAlign = 'center';
+      c.font = `800 ${15 * u}px Rubik, sans-serif`;
+      let pw = c.measureText(msg.txt).width + 24 * u, ph = msg.sub ? 36 * u : 24 * u;
+      if (msg.sub) { c.font = `600 ${8 * u}px Rubik, sans-serif`; pw = Math.max(pw, c.measureText(msg.sub).width + 24 * u); }
+      pw = Math.min(W - 20, pw);
+      c.fillStyle = '#01040acc'; c.beginPath(); c.roundRect(W / 2 - pw / 2, H * .28 - 12 * u, pw, ph, 10 * u); c.fill();
+      c.strokeStyle = '#ffffff26'; c.lineWidth = 1; c.stroke();
+      c.fillStyle = msg.col; c.font = `800 ${15 * u}px Rubik, sans-serif`; c.fillText(msg.txt, W / 2, H * .28, pw - 14 * u);
+      if (msg.sub) { c.fillStyle = '#fff'; c.font = `600 ${8 * u}px Rubik, sans-serif`; c.fillText(msg.sub, W / 2, H * .28 + 15 * u, pw - 14 * u); }
+      c.restore();
+    }
+    if (ready.playing && t < 4) {
+      const hint = 'Drag to steer · tap to PING the dark · pings wake the Lurker';
+      c.font = `600 ${8.5 * u}px Rubik, sans-serif`;
+      const pw = Math.min(W - 20, c.measureText(hint).width + 20 * u), ph = 20 * u, py = H * .62 - ph / 2;
+      c.fillStyle = '#01040acc'; c.beginPath(); c.roundRect(W / 2 - pw / 2, py, pw, ph, ph / 2); c.fill();
+      c.strokeStyle = '#ffffff26'; c.lineWidth = 1; c.stroke();
+      c.fillStyle = '#ffffffe8'; c.fillText(hint, W / 2, H * .62, pw - 12 * u);
+    }
     c.restore();
     ready.draw(c, W, H, { size: 13 * u, y: H * .62 });
   }
@@ -205,7 +235,7 @@ function make(api) {
     reset() { timers.clear();
       buildWorld();
       d = 8; ox = 0; oy = 0; vx = 0; vy = 0; speed = 6.5; hull = HULL; hurtT = 0; pingT = 1; noiseLvl = 0; lurkGap = 46; score = 0; pearlsGot = 0; t = 0; msg = null; fingers = {}; keys = new Set(); beatT = 0;
-      stick.release(); camPos.set(0, 0, 0); camOff.x = camOff.y = 0; bubbles.clear(); snow.clear(); spark.clear(); PING.a.value = 0; ready.reset();
+      stick.release(); camPos.set(0, 0, 0); camOff.x = camOff.y = 0; bubbles.clear(); snow.clear(); spark.clear(); spark.emit({ x: 0, y: -999, z: 0, life: .2, size: 0, col: [0, 0, 0] }); PING.a.value = 0; ready.reset();
     },
     resize(w, h) { W = w; H = h; },
     update, draw,

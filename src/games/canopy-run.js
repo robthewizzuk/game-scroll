@@ -67,7 +67,7 @@ function looks() {
     bark: pbr('#ffffff', { tex: bark.repeat(1, 3), rough: 1 }), leaf: pbr('#ffffff', { tex: leaf.repeat(2, 2), rough: 1, sheen: .6, sheenColor: new Color('#a8e070') }),
     fern: pbr('#ffffff', { map: fern, alphaTest: .5, side: DoubleSide, rough: .7 }),
     rock: pbr('#4a5044', { rough: .8 }),
-    shaft: new MeshBasicMaterial({ color: new Color('#fff0c0').multiplyScalar(.06), alphaMap: new CanvasTexture(lc), transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, fog: false }),
+    shaft: new MeshBasicMaterial({ color: new Color('#fff0c0').multiplyScalar(.06), alphaMap: new CanvasTexture(lc), transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, forceSinglePass: true, fog: false }),
     // the ranger
     shirt: pbr('#c8b078', { rough: .85 }), trousers: pbr('#5a6a3a', { rough: .9 }), boot: pbr('#4a3020', { rough: .5, clear: .3 }),
     skin: pbr('#c88a5a', { rough: .55 }), hat: pbr('#8a6a3a', { rough: .8 }), band: pbr('#d84a2a', { rough: .6 }), pack: pbr('#3a6a8a', { rough: .7 }),
@@ -83,9 +83,10 @@ function looks() {
     // chopper + pad
     pad: pbr('#5a5e58', { rough: .7 }), paint: pbr('#f0f0e8', { rough: .5 }), heli: pbr('#e8762a', { rough: .35, metal: .3, clear: .7 }), heliW: pbr('#f0f0ea', { rough: .35, clear: .7 }),
     glass: pbr('#90c8e8', { rough: .05, metal: .9, clear: 1, glow: .15 }), red: pbr('#ff3020', { glow: 5 }), greenL: pbr('#30ff60', { glow: 5 }),
-    blur: new MeshBasicMaterial({ color: '#202020', transparent: true, opacity: .25, depthWrite: false, side: DoubleSide }),
+    blur: new MeshBasicMaterial({ color: '#202020', transparent: true, opacity: .25, depthWrite: false, side: DoubleSide, forceSinglePass: true }),
+    shadow: new MeshBasicMaterial({ color: '#000', transparent: true, opacity: .35, depthWrite: false }),
     tracer: lit(1.6, 5, 6), bolt: lit(6, 2.4, .6), beam: lit(6, 5, 2.4), ring: lit(.6, 1.6, 2), ringD: lit(2, 1.5, .4),
-    dome: new MeshBasicMaterial({ color: new Color('#58c8f8').multiplyScalar(.4), transparent: true, opacity: .16, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, fog: false }),
+    dome: new MeshBasicMaterial({ color: new Color('#58c8f8').multiplyScalar(.4), transparent: true, opacity: .16, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, forceSinglePass: true, fog: false }),
   };
   // organic canopy blobs: icospheres pushed in and out
   const blobs = [0, 1, 2].map(k => { const g = new IcosahedronGeometry(1, 2), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const v = new Vector3().fromBufferAttribute(p, i), n = 1 + .18 * Math.sin(v.x * 5 + k) * Math.cos(v.y * 4 - k) + .08 * Math.sin(v.z * 9); p.setXYZ(i, v.x * n, v.y * n * .8, v.z * n); } g.computeVertexNormals(); return g; });
@@ -98,7 +99,7 @@ function P(geo, mat, o = {}) {
   m.castShadow = o.cast !== false; m.receiveShadow = true; return m;
 }
 const B = (w, h, d, mat, o = {}) => P(rbox(w, h, d, o.r ?? Math.min(w, h, d) * .25), mat, o);
-function shadow(g, s) { const sh = new Mesh(looks().G.disc, new MeshBasicMaterial({ color: '#000', transparent: true, opacity: .35, depthWrite: false })); sh.rotation.x = -Math.PI / 2; sh.position.y = .02; sh.scale.setScalar(s); g.add(sh); }
+function shadow(g, s) { const sh = new Mesh(looks().G.disc, looks().m.shadow); sh.rotation.x = -Math.PI / 2; sh.position.y = .02; sh.scale.setScalar(s); g.add(sh); }
 
 // The ranger: khaki shirt, wide hat with a red band, a blue pack and a yellow zapper.
 function makeRanger() {
@@ -180,7 +181,7 @@ function make(api) {
   let p, trees, foes, downs, shots, bolts, cages, pops, cam, L, stage, score, t, msg, stick, aimF, dead, cleared, fireT, hurtT, flashT;
   let cd, dome, decoy, dash, beam, dr;
   let v, sunL, add, dust, smoke, ranger, drone, world, chopper, foeMeshes, trIM, boIM, muzzle, domeM, ringM, ringD, beamM, built;
-  const barH = 34, UP = new Vector3(0, 1, 0), dir = new Vector3();
+  const barH = 34, UP = new Vector3(0, 1, 0), dir = new Vector3(), drawMx = new Object3D();
   function setup() {
     if (v) return;
     const { m, G } = looks();
@@ -317,9 +318,9 @@ function make(api) {
     update(dt) {
       t += dt; flashT = Math.max(0, flashT - dt); muzzle.intensity *= Math.pow(.001, dt);
       add.update(dt); smoke.update(dt); dust.update(dt);
-      for (const d of downs) d.t += dt; downs = downs.filter(d => { if (d.t > 4) { world.remove(d.m); return false; } return true; });
+      for (let i = downs.length - 1; i >= 0; i--) { const d = downs[i]; d.t += dt; if (d.t > 4) { world.remove(d.m); downs.splice(i, 1); } }
       for (const cg of cages) if (cg.open) cg.t += dt;
-      for (const o of pops) o.l -= dt; pops = pops.filter(o => o.l > 0);
+      for (let i = pops.length - 1; i >= 0; i--) { const o = pops[i]; o.l -= dt; if (o.l <= 0) pops.splice(i, 1); }
       if (!ready.update(dt)) return;
       if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
       if (dead) { dead += dt; if (dead > 2) api.over(); return; }
@@ -353,7 +354,8 @@ function make(api) {
         if (blocked(s.x, s.y, 0)) { s.l = 0; burst(s.x, s.y, 1.2, 6, [1, 3, 3.5]); }
         for (const f of foes) if (f.hp > 0 && Math.hypot(f.x - s.x, f.y - s.y) < 8) { s.l = 0; burst(s.x, s.y, 1.2, 8, [2, 5, 6]); hitBot(f, 1, s.vx, s.vy); break; }
       }
-      shots = shots.filter(s => s.l > 0); foes = foes.filter(f => f.hp > 0);
+      for (let i = shots.length - 1; i >= 0; i--) { if (shots[i].l <= 0) shots.splice(i, 1); }
+      for (let i = foes.length - 1; i >= 0; i--) { if (foes[i].hp <= 0) foes.splice(i, 1); }
       for (const f of foes) {
         // a bot goes for the decoy while it is in reach
         const dd = decoy ? Math.hypot(decoy.x - f.x, decoy.y - f.y) : 1e9, lure = dd < 160, tg = lure ? decoy : p, d = lure ? dd : Math.hypot(p.x - f.x, p.y - f.y);
@@ -382,7 +384,7 @@ function make(api) {
         else if (dome && !b.inside && Math.hypot(b.x - dome.x, b.y - dome.y) < DOME) { b.l = 0; burst(b.x, b.y, 1.1, 6, [1.4, 4, 6], 2); sfx(900, .03, 'sine', .03, 300); }
         else if (!dash && Math.hypot(b.x - p.x, b.y - p.y) < 6) { b.l = 0; hurt(b.dmg); if (dead) return; }
       }
-      bolts = bolts.filter(b => b.l > 0);
+      for (let i = bolts.length - 1; i >= 0; i--) { if (bolts[i].l <= 0) bolts.splice(i, 1); }
       if (Math.random() < dt * 14) dust.emit({ x: p.x * K + rnd(-8, 8), y: rnd(.3, 3), z: cam * K + rnd(-10, 4), vx: rnd(-.1, .1), vy: rnd(-.05, .1), vz: rnd(-.1, .1), life: rnd(2, 4), size: .02, col: [2, 2.4, 1], a: .6, fadeIn: 1 });
     },
     fx(dt) { add.update(dt); smoke.update(dt); dust.update(dt); },
@@ -421,21 +423,22 @@ function make(api) {
         g.rotation.set(-e * Math.PI / 2 * .95, d.dir + Math.PI, 0, 'YXZ'); g.position.y = e * .18 - Math.max(0, d.t - 2.5) * .4;
       }
       // cages: the bars drop away and the parrot flies up and off through the canopy
-      cages.forEach((cg, i) => {
-        const ud = cg.m.userData; cg.m.visible = Math.abs(cg.y - cam) < 240;
-        if (!cg.open) { ud.parrot.rotation.y = Math.sin(t * 1.5 + i * 2) * .7; ud.parrot.position.y = .12 + Math.abs(Math.sin(t * 3 + i)) * .03; return; }
+      for (let i = 0; i < cages.length; i++) {
+        const cg = cages[i], ud = cg.m.userData; cg.m.visible = Math.abs(cg.y - cam) < 240;
+        if (!cg.open) { ud.parrot.rotation.y = Math.sin(t * 1.5 + i * 2) * .7; ud.parrot.position.y = .12 + Math.abs(Math.sin(t * 3 + i)) * .03; continue; }
         const ft = cg.t; ud.bars.position.y = -Math.min(1, ft * 3) * 1.15; ud.bars.visible = ft < .4;
         ud.parrot.visible = ft < 4; ud.parrot.position.set(Math.sin(ft * 2.5) * .9 * Math.min(1, ft), .12 + ft * 1.5, -ft * ft * .5); ud.parrot.rotation.y = Math.PI + Math.sin(ft * 2.5) * .6;
-        ud.wings.forEach((w, k) => { w.rotation.z = (k ? 1 : -1) * Math.sin(ft * 30) * .9; });
-      });
+        ud.wings[0].rotation.z = -Math.sin(ft * 30) * .9; ud.wings[1].rotation.z = Math.sin(ft * 30) * .9;
+      }
       // zapper darts and bot bolts (instanced): streaks along their velocity
-      const mx = new Object3D(); let nt = 0, nb = 0;
+      const mx = drawMx; let nt = 0, nb = 0;
       for (const s of shots) { if (nt >= 40) break; mx.position.set(s.x * K, 1.2, s.y * K); mx.rotation.set(0, Math.atan2(s.vx, s.vy), 0); mx.rotateX(Math.PI / 2); mx.scale.set(.03, .5, .03); mx.updateMatrix(); trIM.setMatrixAt(nt++, mx.matrix); }
       for (const b of bolts) { if (nb >= 60) break; mx.position.set(b.x * K, 1.1, b.y * K); mx.rotation.set(0, Math.atan2(b.vx, b.vy), 0); mx.rotateX(Math.PI / 2); mx.scale.set(.035, .35, .035); mx.updateMatrix(); boIM.setMatrixAt(nb++, mx.matrix); }
       trIM.count = nt; boIM.count = nb; trIM.instanceMatrix.needsUpdate = boIM.instanceMatrix.needsUpdate = true;
       // chopper
       const ud = chopper.userData; ud.rotor.rotation.y = t * 22; ud.beacon.visible = (t * 2 | 0) % 2 === 0;
-      ud.lights.forEach((l, i) => l.visible = ((t * 6 | 0) % 8) === i || ((t * 6 | 0) % 8) === (i + 4) % 8);
+      const lTick = (t * 6 | 0) % 8;
+      for (let i = 0; i < ud.lights.length; i++) ud.lights[i].visible = lTick === i || lTick === (i + 4) % 8;
       v.hurt = Math.max(hurtT < .4 ? (.4 - hurtT) * 2 : 0, p.hp < 40 && !dead ? .25 + Math.sin(t * 6) * .1 : 0);
       v.render(c, W, H);
       hud(c);
@@ -477,7 +480,8 @@ function make(api) {
       const [fx, fy, fz] = v.toScreen(o.x * K, 2.2 + (1.1 - o.l) * 1.2, o.y * K); if (fz > 1) continue;
       c.globalAlpha = clamp(o.l * 2, 0, 1); c.font = `800 ${8 * u}px Rubik, sans-serif`; c.fillStyle = '#05070cb0'; c.fillText(o.txt, fx + 1, fy + 1); c.fillStyle = o.col; c.fillText(o.txt, fx, fy); c.globalAlpha = 1;
     }
-    for (const s of [stick, aimF]) if (s && s.id !== 'k') { c.strokeStyle = s === aimF ? '#ff8a6a80' : '#ffffff50'; c.lineWidth = 1.5 * u; c.beginPath(); c.arc(s.x, s.y, 22, 0, 7); c.stroke(); c.fillStyle = s === aimF ? '#ff8a6a60' : '#ffffff50'; c.beginPath(); c.arc(s.x + Math.cos(s.a) * s.m * 22, s.y + Math.sin(s.a) * s.m * 22, 7, 0, 7); c.fill(); }
+    if (stick && stick.id !== 'k') { c.strokeStyle = '#ffffff50'; c.lineWidth = 1.5 * u; c.beginPath(); c.arc(stick.x, stick.y, 22, 0, 7); c.stroke(); c.fillStyle = '#ffffff50'; c.beginPath(); c.arc(stick.x + Math.cos(stick.a) * stick.m * 22, stick.y + Math.sin(stick.a) * stick.m * 22, 7, 0, 7); c.fill(); }
+    if (aimF && aimF.id !== 'k') { c.strokeStyle = '#ff8a6a80'; c.lineWidth = 1.5 * u; c.beginPath(); c.arc(aimF.x, aimF.y, 22, 0, 7); c.stroke(); c.fillStyle = '#ff8a6a60'; c.beginPath(); c.arc(aimF.x + Math.cos(aimF.a) * aimF.m * 22, aimF.y + Math.sin(aimF.a) * aimF.m * 22, 7, 0, 7); c.fill(); }
     // health and parrots (top left, clear of the score badge), zone (top right)
     const pw = Math.max(54 * u, Math.min(76 * u, sa.x - 10 * u)), bw0 = pw - 30 * u;
     c.fillStyle = '#05070cb0'; c.beginPath(); c.roundRect(6 * u, 6 * u, pw, 26 * u, 13 * u); c.fill(); c.strokeStyle = '#ffffff22'; c.lineWidth = 1; c.stroke();

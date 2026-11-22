@@ -2748,7 +2748,7 @@ function make(api) {
         );
       }
       worldSave.load();
-      radio.tune(savedStationIdx);
+      radio.index = Math.max(0, Math.min(radio.stations.length - 1, savedStationIdx | 0));
 
       // Prepare ground collider BEFORE placing both characters!
       const makoSpot = placeAtDistrict('Coral Strip');

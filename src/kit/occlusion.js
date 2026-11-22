@@ -69,9 +69,11 @@ const CORNERS = Array.from({ length: 8 }, () => new Vector4());
 const TRIS = [0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3];
 
 /** The size of the depth picture for a view of this shape (width over height): about `texels` texels in all. */
-export function pictureSize(aspect, texels = 2400) {
+export function pictureSize(aspect, texels = 2400, out = null) {
   const w = Math.max(16, Math.min(160, Math.round(Math.sqrt(texels * aspect))));
-  return [w, Math.max(16, Math.min(160, Math.round(w / aspect)))];
+  const h = Math.max(16, Math.min(160, Math.round(w / aspect)));
+  if (out) { out[0] = w; out[1] = h; return out; }
+  return [w, h];
 }
 
 /** A box from { x0, x1, y0, y1, z0, z1 } (city.occluders()), a Box3, or a mesh (its world box: only for solid, box-like meshes). */
@@ -135,7 +137,7 @@ function picture(n, nc) {
   return {
     z: new Float32Array(n), d: new Float32Array(n), nr: new Float32Array(n), fill: new Uint8Array(n), solid: new Uint8Array(n), lab: new Int32Array(n), par: new Int32Array(n), link: new Uint8Array(n),
     cu: new Int32Array(nc), czh: new Float32Array(nc), czl: new Float32Array(nc), cdh: new Float32Array(nc),
-    w: 0, h: 0, f: 0, vp: null, inv: null, fx: 1, fy: 1, vpe: new Float64Array(16), id: 0, p10: 0, p14: 0, x: 0, y: 0, z0: 0,
+    w: 0, h: 0, f: 0, vp: new Matrix4(), inv: new Matrix4(), fx: 1, fy: 1, vpe: new Float64Array(16), id: 0, p10: 0, p14: 0, x: 0, y: 0, z0: 0,
     prep: false, holes: false, t: 0, pad: 0, bp: 8, near: 0, sheets: false, sf: new Uint8Array(0),
   };
 }
@@ -223,7 +225,13 @@ export class Occlusion {
     // the last frame's depth: f counts frame() calls; src is the newest picture back from the chip; ev the
     // moves since (frame and the box's two corners each); stamp goes up whenever what hidden() would answer may have changed;
     // margin: texels a thing's bounds are widened by (boxes are drawn through texel centres; a depth picture's texels are sure all over)
-    this.f = 0; this.src = null; this.ev = []; this.stamp = 0; this.who = null; this.last = new Float64Array(17).fill(NaN); this.dirty = true; this.margin = 1;
+    this.f = 0; this.src = null; this.ev = new Float64Array(7 * 64); this.evN = 0; this.stamp = 0; this.last = new Float64Array(17).fill(NaN); this.dirty = true; this.margin = 1;
+    this.who = new Int32Array(0); this.cv = new Float32Array(0); this.ok = new Uint8Array(0);
+    this.cx = new Float32Array(0); this.cy = new Float32Array(0); this.lx = new Float32Array(0); this.ly = new Float32Array(0);
+    this.so = new Uint8Array(0); this.am = A.elements; this.t = new Float64Array(4); this.er = new Float32Array(0); this.ids = 0;
+    this._tags = Array.from({ length: 32 }, () => ({ f: 0, t: 0, vp: new Matrix4(), inv: new Matrix4(), ip: new Matrix4(), gl: false, persp: false, p10: 0, p14: 0, x: 0, y: 0, z: 0, W: 0, H: 0 }));
+    this._tagI = 0; this._near = []; this._poly = [null, null, null]; this._clip = [];
+    this._clipV = Array.from({ length: 12 }, () => new Vector4()); this._sp = Array.from({ length: 12 }, () => [0, 0, 0]);
     // soft: set by the view each frame when something in view changes shape with nothing to say so (wind in its
     // shader): how fast it may move, metres a second (true: 1). softBoxes: where those things are, softN boxes
     // of six numbers each (least x, y, z, then greatest), or null for anywhere. softReach: tests, how far they
@@ -247,10 +255,10 @@ export class Occlusion {
     // this frame's moves take their old places out of the depth picture
     let cleared = 0;
     const ev = this.ev;
-    if (ev.length) {
-      let keep = 0; while (keep < ev.length && ev[keep] < f - EV_KEEP) keep += 7;
-      if (keep) ev.splice(0, keep);
-      if (S) for (let i = ev.length - 7; i >= 0 && ev[i] === f; i -= 7) cleared += clearPlace(S, ev, i + 1);
+    if (this.evN) {
+      let keep = 0; while (keep < this.evN && ev[keep] < f - EV_KEEP) keep += 7;
+      if (keep) { if (keep < this.evN) ev.copyWithin(0, keep, this.evN); this.evN -= keep; }
+      if (S) for (let i = this.evN - 7; i >= 0 && ev[i] === f; i -= 7) cleared += clearPlace(S, ev, i + 1);
     }
     // The same camera, the same picture's camera and nothing moved: the answers stand as they are (a new
     // picture drawn from the same place says the same, give or take things that have come since, and
@@ -273,10 +281,10 @@ export class Occlusion {
     }
     else {
       this.margin = 1; L0.d.fill(0); FR.setFromProjectionMatrix(M, camera.coordinateSystem);
-      const cp = camera.getWorldPosition(C), near = [];
-      for (const b of this.boxes) if (FR.intersectsBox(b) && !b.containsPoint(cp)) near.push([b.distanceToPoint(cp), b]);   // (a box the camera is in hides nothing)
-      near.sort((a, b) => a[0] - b[0]);
-      n = Math.min(near.length, this.max);
+      const cp = camera.getWorldPosition(C), near = this._near; let nrLen = 0;
+      for (const b of this.boxes) if (FR.intersectsBox(b) && !b.containsPoint(cp)) { const slot = near[nrLen] || (near[nrLen] = [0, null]); slot[0] = b.distanceToPoint(cp); slot[1] = b; nrLen++; }   // (a box the camera is in hides nothing)
+      if (nrLen > 1) { near.length = nrLen; near.sort((a, b) => a[0] - b[0]); }
+      n = Math.min(nrLen, this.max);
       for (let i = 0; i < n; i++) this.drawBox(near[i][1], L0);
     }
     // the pyramid: each texel keeps the farthest (smallest 1/w) of the four below it
@@ -296,7 +304,11 @@ export class Occlusion {
    */
   shot(camera, W = 0, H = 0) {
     const pe = forwardProjection(camera, FP).elements, p = camera.getWorldPosition(C);
-    return { f: this.f, t: performance.now(), vp: this.vp.clone(), inv: this.vp.clone().invert(), ip: FP.clone().invert(), gl: camera.coordinateSystem !== WebGPUCoordinateSystem, persp: pe[15] === 0, p10: pe[10], p14: pe[14], x: p.x, y: p.y, z: p.z, W, H };
+    const tag = this._tags[this._tagI]; this._tagI = (this._tagI + 1) % this._tags.length;
+    tag.f = this.f; tag.t = performance.now(); tag.vp.copy(this.vp); tag.inv.copy(this.vp).invert(); tag.ip.copy(FP).invert();
+    tag.gl = camera.coordinateSystem !== WebGPUCoordinateSystem; tag.persp = pe[15] === 0; tag.p10 = pe[10]; tag.p14 = pe[14];
+    tag.x = p.x; tag.y = p.y; tag.z = p.z; tag.W = W; tag.H = H;
+    return tag;
   }
   /**
    * A frame's depth, back from the chip: px holds w x h texels of four bytes. The first three are the
@@ -315,7 +327,7 @@ export class Occlusion {
     // stand. Not when a moved thing was taken out of the last one (this one may show what is there now), nor while something in
     // view changes shape by itself (soft: leaves in the wind), which only a picture can tell
     let sameCam = !!old && old.w === w && old.h === h; if (sameCam) { const a = old.vpe, b = tag.vp.elements; for (let i = 0; i < 16; i++) if (a[i] !== b[i]) { sameCam = false; break; } }
-    S.w = w; S.h = h; S.f = tag.f; S.vp = tag.vp; S.inv = tag.inv; S.fx = Math.abs(tag.ip.elements[0]) ? 1 / Math.abs(tag.ip.elements[0]) : 1; S.fy = Math.abs(tag.ip.elements[5]) ? 1 / Math.abs(tag.ip.elements[5]) : 1;
+    S.w = w; S.h = h; S.f = tag.f; S.vp.copy(tag.vp); S.inv.copy(tag.inv); S.fx = Math.abs(tag.ip.elements[0]) ? 1 / Math.abs(tag.ip.elements[0]) : 1; S.fy = Math.abs(tag.ip.elements[5]) ? 1 / Math.abs(tag.ip.elements[5]) : 1;
     S.vpe.set(tag.vp.elements); S.id = sameCam && !holed && !this.soft ? old.id : (this.ids = (this.ids || 0) + 1);
     S.p10 = tag.p10; S.p14 = tag.p14; S.x = tag.x; S.y = tag.y; S.z0 = tag.z; S.prep = false; S.holes = false; S.t = tag.t ?? performance.now(); S.pad = tag.pad || 0;
     S.bp = tag.W > 0 && tag.H > 0 ? Math.max(1, Math.min(tag.W / w, tag.H / h)) : 8;   // the frame's pixels to a block
@@ -333,18 +345,24 @@ export class Occlusion {
     this.src = S;
     // what has moved since that frame was drawn is no longer where the picture has it
     const ev = this.ev; let cleared = 0;
-    for (let i = 0; i < ev.length; i += 7) if (ev[i] > tag.f) cleared += clearPlace(S, ev, i + 1);
+    for (let i = 0; i < this.evN; i += 7) if (ev[i] > tag.f) cleared += clearPlace(S, ev, i + 1);
     if (cleared && sameCam) this.dirty = true;
     return this;
+  }
+  pushEv(f, x0, y0, z0, x1, y1, z1) {
+    let ev = this.ev;
+    if (this.evN + 7 > ev.length) { const next = new Float64Array(ev.length * 2); next.set(ev); ev = this.ev = next; }
+    const n = this.evN; ev[n] = f; ev[n + 1] = x0; ev[n + 2] = y0; ev[n + 3] = z0; ev[n + 4] = x1; ev[n + 5] = y1; ev[n + 6] = z1;
+    this.evN = n + 7;
   }
   /**
    * A thing that has moved, changed shape or gone since the last frame() (the box it was in then, in the
    * world: its two opposite corners): it is no longer where the depth picture has it, so what the picture
    * shows of it stops hiding things from the next frame() on. Call between frames, before frame().
    */
-  moved(x0, y0, z0, x1, y1, z1) { this.ev.push(this.f + 1, x0, y0, z0, x1, y1, z1); return this; }
+  moved(x0, y0, z0, x1, y1, z1) { this.pushEv(this.f + 1, x0, y0, z0, x1, y1, z1); return this; }
   /** Drops the depth picture and the moves kept for it (the view has stopped taking pictures: asleep, or drawing some other way). */
-  forget() { this.src = null; this.ev.length = 0; this.dirty = true; return this; }
+  forget() { this.src = null; this.evN = 0; this.dirty = true; return this; }
   // The depth picture, put where it shows from this frame's camera (at cp). Each block that counts is a
   // four-cornered patch; its corners are moved, the texels whose middles it lands on are its sheet's, and
   // every texel it touches at all is no nearer than its farthest. Then every edge a sheet ends at (the
@@ -353,7 +371,7 @@ export class Occlusion {
   reproject(S, L, cp) {
     const w = L.w, h = L.h, n = w * h, w1 = w + 1, nc = w1 * (h + 1), z = S.z, dist = S.d, nr = S.nr, out = L.d;
     if (!S.prep) prepare(S);
-    if (!this.who || this.who.length !== n) { this.who = new Int32Array(n); this.cv = new Float32Array(n); this.ok = new Uint8Array(n); this.cx = new Float32Array(nc); this.cy = new Float32Array(nc); this.lx = new Float32Array(nc); this.ly = new Float32Array(nc); }
+    if (this.who.length !== n) { this.who = new Int32Array(n); this.cv = new Float32Array(n); this.ok = new Uint8Array(n); this.cx = new Float32Array(nc); this.cy = new Float32Array(nc); this.lx = new Float32Array(nc); this.ly = new Float32Array(nc); }
     const who = this.who, cv = this.cv, ok = this.ok, CX = this.cx, CY = this.cy, LX = this.lx, LY = this.ly;
     // The very camera the picture was drawn with (it stands still, and things in front of it move): every block is
     // its own texel, as far as its farthest
@@ -399,7 +417,7 @@ export class Occlusion {
         const sl = 1 / cl; LX[c] = (a0 * x + a8 * zl + bx) * sl * hw + hw; LY[c] = hh - (a1 * x + a9 * zl + by) * sl * hh;
       }
     }
-    const T = this.t || (this.t = new Float64Array(4));
+    const T = this.t;
     for (let j = 0, k = 0; j < h; j++) {
       const ya = 1 - j / h * 2, yb = 1 - (j + 1) / h * 2, cy7 = a7 > 0 ? a7 * ya : a7 * yb;
       for (let i = 0; i < w; i++, k++) {
@@ -513,23 +531,23 @@ export class Occlusion {
     }
   }
   drawBox(b, L) {
-    const P = CORNERS;
+    const P = CORNERS, poly0 = this._poly, out = this._clip, cv = this._clipV, sp = this._sp;
     for (let i = 0; i < 8; i++) P[i].set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z, 1).applyMatrix4(this.vp);
     for (let t = 0; t < 36; t += 3) {
-      // clip the triangle to the part in front of the camera (a wall you stand beside reaches behind you)
-      let poly = [P[TRIS[t]], P[TRIS[t + 1]], P[TRIS[t + 2]]];
-      if (poly.some(q => q.w < NEAR_W)) {
-        const out = [];
-        for (let k = 0; k < poly.length; k++) {
-          const a = poly[k], c = poly[(k + 1) % poly.length], ain = a.w >= NEAR_W, cin = c.w >= NEAR_W;
+      poly0[0] = P[TRIS[t]]; poly0[1] = P[TRIS[t + 1]]; poly0[2] = P[TRIS[t + 2]];
+      let poly = poly0, pn = 3;
+      if (poly0[0].w < NEAR_W || poly0[1].w < NEAR_W || poly0[2].w < NEAR_W) {
+        out.length = 0; let cvi = 0;
+        for (let k = 0; k < 3; k++) {
+          const a = poly0[k], c = poly0[(k + 1) % 3], ain = a.w >= NEAR_W, cin = c.w >= NEAR_W;
           if (ain) out.push(a);
-          if (ain !== cin) { const f = (NEAR_W - a.w) / (c.w - a.w); out.push(new Vector4().lerpVectors(a, c, f)); }
+          if (ain !== cin) { const f = (NEAR_W - a.w) / (c.w - a.w); out.push((cv[cvi] || (cv[cvi] = new Vector4())).lerpVectors(a, c, f)); cvi++; }
         }
         if (out.length < 3) continue;
-        poly = out;
+        poly = out; pn = out.length;
       }
-      const sp = poly.map(q => [(q.x / q.w * .5 + .5) * L.w, (.5 - q.y / q.w * .5) * L.h, 1 / q.w]);
-      for (let k = 1; k + 1 < sp.length; k++) this.tri(sp[0], sp[k], sp[k + 1], L);
+      for (let k = 0; k < pn; k++) { const q = poly[k], s = sp[k] || (sp[k] = [0, 0, 0]); s[0] = (q.x / q.w * .5 + .5) * L.w; s[1] = (.5 - q.y / q.w * .5) * L.h; s[2] = 1 / q.w; }
+      for (let k = 1; k + 1 < pn; k++) this.tri(sp[0], sp[k], sp[k + 1], L);
     }
   }
   tri(a, bb, c, L) {
@@ -630,7 +648,7 @@ export class Occlusion {
     return true;
   }
   /** moved() for a box as six numbers in b from o on. */
-  movedBounds(b, o = 0) { this.ev.push(this.f + 1, b[o], b[o + 1], b[o + 2], b[o + 3], b[o + 4], b[o + 5]); return this; }
+  movedBounds(b, o = 0) { this.pushEv(this.f + 1, b[o], b[o + 1], b[o + 2], b[o + 3], b[o + 4], b[o + 5]); return this; }
   /** hidden() for a mesh, by its world bounding box (instanced and skinned meshes: their bounding sphere). */
   hiddenObject(o) {
     const g = o.geometry; if (!g) return false;

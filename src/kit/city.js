@@ -722,7 +722,7 @@ const barGeo = x => at(new BoxGeometry(.5, .13, .26), x, 0, 0);
  */
 export class Traffic {
   constructor(city, count) {
-    this.city = city; this.plan = city.plan; this.max = count; this.cap = count + EXTRA; this.list = []; this.avoid = []; this.hazards = []; this.sirens = []; this.R = rng(city.seed * 13 + 1); this.radius = 190;
+    this.city = city; this.plan = city.plan; this.max = count; this.cap = count + EXTRA; this.list = []; this._avPool = [[], []]; this._avObjs = [[], []]; this._avIdx = 0; this.avoid = this._avPool[0]; this.seen = this._avPool[1]; this.hazards = []; this.sirens = []; this.R = rng(city.seed * 13 + 1); this.radius = 190;
     const P = this.plan; this.sideK = P.side === 'left' ? -1 : 1; this.LANE = LANE; this.loose = 0;
     /** What the traffic did since the city was made: lane changes, swerves, overtakes, yields (to sirens), crashes, wrecks, and people's dodges out of the way. */
     this.stats = { laneChanges: 0, swerves: 0, overtakes: 0, yields: 0, crashes: 0, wrecks: 0, dodges: 0 };
@@ -825,7 +825,7 @@ export class Traffic {
       this.respawn(c, focus);
     }
     meet(this, dt);
-    this.seen = this.avoid; this.avoid = [];   // (what the game asked them to avoid this frame: the people look at it too)
+    this.seen = this.avoid; this._avIdx ^= 1; this.avoid = this._avPool[this._avIdx]; this.avoid.length = 0;   // (what the game asked them to avoid this frame: the people look at it too)
     this.noise = noisy;
   }
   // into the junction: a curve from where it is across the road to its lane on the road out
@@ -1651,7 +1651,7 @@ export class City {
    * the chunks coming into view, moves the traffic and people, works the lights and the sound.
    */
   update(dt, focus = this.view.cam.position) {
-    const f = { x: focus.x, z: focus.z ?? focus.y }; this.t += dt; this.focus = f;
+    const f = this._f ||= { x: 0, z: 0 }; f.x = focus.x; f.z = focus.z ?? focus.y; this.t += dt; this.focus = f;
     this.events = this.next; this.next = [];   // (what happened last frame, for the game and the kits: event())
     const sky = this.sky || (this.seeksSky ? this.links.one('sky') : null);
     if (sky) { this.following = true; this.night = sky.night ?? 0; this.following = false; }
@@ -1676,11 +1676,14 @@ export class City {
     if (this.lampsOn === 'shared') this.lampList(f);   // (a big city's districts: the big city lights the nearest of all of them)
     else if (this.lampsOn && this.view.placeLamps && (this.night > .05 || this.indoor?.length)) {
       if (!this.view.lamps?.length) this.view.lampLights(26);
-      let near = this.night > .05 ? this.lampSpots.filter(s => Math.abs(s.x - f.x) < 70 && Math.abs(s.z - f.z) < 70) : [];
-      for (const s of near) s.i = this.night * 9;
-      const F = this.cars.fleet;   // (and the headlights of the cars drawn whole: dipped beams that cast shadows)
-      if (F?.close.size && this.night > .05) near = near.concat(F.headlamps(this.night, this._hl ||= []));
-      if (this.indoor?.length) near = this.indoor.concat(near);   // (the lamps of a room behind a door, by day too: gs.city Interiors)
+      const near = this._near ||= []; near.length = 0;
+      if (this.indoor?.length) for (let i = 0; i < this.indoor.length; i++) near.push(this.indoor[i]);
+      if (this.night > .05) {
+        const spots = this.lampSpots, k = this.night * 9;
+        for (let i = 0; i < spots.length; i++) { const s = spots[i]; if (Math.abs(s.x - f.x) < 70 && Math.abs(s.z - f.z) < 70) { s.i = k; near.push(s); } }
+        const F = this.cars.fleet;
+        if (F?.close.size) { const hl = F.headlamps(this.night, this._hl ||= []); for (let i = 0; i < hl.length; i++) near.push(hl[i]); }
+      }
       this.view.placeLamps(near, f.x, 2, f.z, this.t);
     } else if (this.view.lamps?.length) for (const l of this.view.lamps) l.intensity = 0;
     if (this.soundOn) this.listen(dt, f); else if (this.hum) { this.hum.stop(); this.hum = null; }
@@ -1704,7 +1707,10 @@ export class City {
    */
   avoid(p, r = 1) {
     const vx = p.vx ?? (p.v != null && p.heading != null ? Math.sin(p.heading) * p.v : 0), vz = p.vz ?? (p.v != null && p.heading != null ? Math.cos(p.heading) * p.v : 0);
-    this.cars.avoid.push({ x: p.x, z: p.z ?? p.y, r, vx, vz }); return this;
+    const C = this.cars, av = C.avoid, pool = C._avObjs[C._avIdx], n = av.length;
+    const o = pool[n] ||= { x: 0, z: 0, r: 1, vx: 0, vz: 0 };
+    o.x = p.x; o.z = p.z ?? p.y; o.r = r; o.vx = vx; o.vz = vz;
+    av.push(o); return this;
   }
   /**
    * Something that happened in the city ({ kind, at, car, person, by, power }), seen by everything that looks at

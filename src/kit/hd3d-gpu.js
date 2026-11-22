@@ -223,6 +223,7 @@ const NO_BEND = new Vector4(0, -9, 0, 0), NO_GRIME = new Vector4(0, 0, 0, 0);   
 // it through cluster detail (detail.js cutTwin: userData.gsPoseOf)
 const lookOf = o => (o?.userData?.gsPoseOf || o)?.userData;
 const ridge = x => { const f = fract(x); return f.mul(f.oneMinus()).mul(4); };   // a thread's round top: 0 at its edges, 1 along its middle
+const copyMat = (m, gm) => { for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type' && k !== 'customProgramCacheKey' && k !== 'onBeforeCompile') m[k] = gm[k]; return m; };
 // hd3d.js swaps a mesh's material for its twin here while the view draws on WebGPU (material.userData.gsGpu
 // names it). The twin reads the WebGL material's own uniform objects, so changes show on both.
 export const gpuMaterials = {
@@ -232,8 +233,7 @@ export const gpuMaterials = {
   // the screen-space derivatives when the mesh has no tangents). The surface's maps are read at the
   // marched place; height is surface()'s height layer (white raised).
   pom(gm) {
-    const m = new (gm.isMeshPhysicalMaterial ? MeshPhysicalNodeMaterial : MeshStandardNodeMaterial)(), P = gm.userData.pom;
-    for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k];   // (as three's own NodeLibrary.fromMaterial)
+    const m = copyMat(new (gm.isMeshPhysicalMaterial ? MeshPhysicalNodeMaterial : MeshStandardNodeMaterial)(), gm), P = gm.userData.pom;
     const H = texture(P.height), rp = P.height.repeat, depth = float(P.depth);
     const base = uv().mul(vec2(rp.x, rp.y)).add(vec2(P.height.offset.x, P.height.offset.y));
     // how many of the surface's texels one drawn pixel covers: its relief goes first (4 to 10), then its pattern
@@ -275,8 +275,7 @@ export const gpuMaterials = {
   // sss.thin (a person's skin): the mesh says how thin it is at each point and how open behind (a `gsThin` attribute, two numbers 0..1),
   // and light comes through only there (FleshModel). Three's own has no idea how thick a thing is: lit from behind, a whole head glowed like its ears.
   sss(gm) {
-    const S = gm.userData.sss, m = S.thin ? new MeshPhysicalNodeMaterial() : new MeshSSSNodeMaterial();
-    for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k];   // (as three's own NodeLibrary.fromMaterial)
+    const S = gm.userData.sss, m = copyMat(S.thin ? new MeshPhysicalNodeMaterial() : new MeshSSSNodeMaterial(), gm);
     if (S.thin) {   // (the soft tinted rim stays, as on WebGL: it stands for the light that scatters about under the skin, which this does not do;
       // real skin (S.skin) works that light out itself, FleshModel.skin(), and has no rim)
       const at = attribute('gsThin', 'vec2'), F = { ...S, colour: uniform(S.colour), thin: at.x, open: at.y, wrap: float(S.skin === true ? 1 : S.skin || 0) };
@@ -325,8 +324,7 @@ export const gpuMaterials = {
   // out from the middle of each of its rings (the way out in gsThin and uv1.x: human.js hairRings), and as see-through as it is thinner than
   // that: what a pixel shows is how much of it the hairs cover, as with a real face's brow seen from across a room. Its shadow is its own size.
   hairs(gm) {
-    const m = new MeshPhysicalNodeMaterial();
-    for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k];
+    const m = copyMat(new MeshPhysicalNodeMaterial(), gm);
     m.name = gm.name || 'hairs';
     const o = vec3(attribute('gsThin', 'vec2'), attribute('uv1', 'vec2').x), p11 = uniform(1).onRenderUpdate(({ camera }) => camera?.projectionMatrix?.elements[5] ?? 1);
     // (how many pixels its round reaches out from its middle here, at its depth; a pixel across is half of one out)
@@ -343,8 +341,7 @@ export const gpuMaterials = {
   // the hairs above. Further off fewer strands are drawn (the person's mesh.userData.gsKeep: those whose own number, uv's u, is under it),
   // each as much wider. The lit sculpted hair under them is their dense middle.
   strands(gm) {
-    const m = new MeshPhysicalNodeMaterial();
-    for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k];
+    const m = copyMat(new MeshPhysicalNodeMaterial(), gm);
     m.name = gm.name || 'strands'; m.visible = true;
     const w = attribute('tangent', 'vec4').w, keep = uniform(1).onObjectUpdate(({ object }) => 1 / Math.max(.0625, object?.userData?.gsKeep || 1));
     const cam = modelWorldMatrixInverse.mul(vec4(cameraPosition, 1)).xyz, along = TSL.tangentLocal.div(max(length(TSL.tangentLocal), 1e-6));
@@ -368,8 +365,7 @@ export const gpuMaterials = {
   // an elbow and the back of a knee as far as it is bent (mesh.userData.gsBends: Grime in human-life.js). Each fades to the plain surface as
   // its threads get smaller than three pixels or so, before they can sparkle. Wet, mud, dust and snow go on after (grime(), hd3d.js twinOf).
   cloth(gm) {
-    const kind = gm.userData.grime, m = new MeshPhysicalNodeMaterial();
-    for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k];
+    const kind = gm.userData.grime, m = copyMat(new MeshPhysicalNodeMaterial(), gm);
     m.name = gm.name || 'cloth';
     if (kind === 'far') return m;
     const q = uv(), P = positionGeometry, NG = TSL.normalGeometry, leather = kind === 'leather';
@@ -476,6 +472,14 @@ export const gpuMaterials = {
 };
 
 /* ---------- outdoor air (hd3d.js AIR_GLSL: haze and valley mist; the 'air' look effect) ---------- */
+// Procedural value noise (shared by air, macro variation, puddles, snow and cloud shadows so lit shaders need no noise texture unit).
+const hash2 = p => { const a = fract(vec3(p.x, p.y, p.x).mul(.1031)), b = a.add(dot(a, a.yzx.add(33.33))); return fract(b.x.add(b.y).mul(b.z)); };
+const VN = Fn(([p]) => {
+  const i = floor(p).toVar(), f = fract(p).toVar(), u = f.mul(f).mul(f.mul(-2).add(3)).toVar();
+  return mix(mix(hash2(i), hash2(i.add(vec2(1, 0))), u.x), mix(hash2(i.add(vec2(0, 1))), hash2(i.add(vec2(1, 1))), u.x), u.y);
+}).setLayout({ name: 'gsWetVN', type: 'float', inputs: [{ name: 'p', type: 'vec2' }] });
+const FBM2 = p => VN(p).mul(.65).add(VN(p.mul(2.13).add(vec2(17.3, 9.1))).mul(.35));
+
 // The same numbers as the WebGL patch: hd3d's AIR uniforms are copied in each frame (airSync).
 export function airNodes(AIR) {
   const U = {
@@ -494,7 +498,7 @@ export function airNodes(AIR) {
     const k = rd.y.mul(U.mist.y);
     const span = select(abs(k).lessThan(1e-4), t, float(1).sub(exp(t.mul(k).negate())).div(k));
     const fy = U.mist.x.mul(exp(U.mist.y.mul(cameraPosition.y.sub(U.mist.z)).negate())).mul(span);
-    const n = texture(AIR.gsNoise.value, wp.xz.add(ORG.xz).mul(.006).add(U.drift.mul(1.7))).a;   // (patches where they are in the world: origin.js)
+    const n = FBM2(wp.xz.add(ORG.xz).mul(.012).add(U.drift.mul(3.4)));   // (patches where they are in the world: origin.js)
     const mist = float(1).sub(exp(max(fy, 0).mul(mix(float(1), n.mul(1.3).add(.35), U.patchy)).negate()));
     const s = max(dot(rd, U.sun), 0);
     const f = float(1).sub(float(1).sub(haze).mul(float(1).sub(mist)));
@@ -566,7 +570,6 @@ function afterColor(m, o, fn) {
   let out = fn(d); if (vc) out = out.div(max(vc.rgb, 1e-4)); if (ic) out = out.div(max(ic, 1e-4));
   m.colorNode = vec4(out, base.a);
 }
-const hash2 = p => { const a = fract(vec3(p.x, p.y, p.x).mul(.1031)), b = a.add(dot(a, a.yzx.add(33.33))); return fract(b.x.add(b.y).mul(b.z)); };
 // hd3d.js v.room(): the room's own cube picture, read box-projected. The reflection direction comes from
 // three's own (roughness bend and all, through the context's getUV), then is moved to where it meets the
 // room's walls, as the WebGL patch does.
@@ -868,9 +871,9 @@ const BLANK_PART = () => NO_PART ||= Object.assign(new DataTexture(new Uint8Arra
 let BLANK_COVER = null;
 const blankCover = () => BLANK_COVER ||= Object.assign(new DataTexture(new Uint16Array([58320]), 1, 1, RedFormat, HalfFloatType), { minFilter: LinearFilter, magFilter: LinearFilter, generateMipmaps: false, needsUpdate: true });   // (one spot at -1000 m: all open)
 // the world's own variation (AIR_WET's air.macro): tone and roughness drift over a few metres, on what stays put
-function macroVary(m, o, AIR, noise) {
+function macroVary(m, o, AIR) {
   const wp = positionWorld.add(ORG), q = vec2(wp.x.add(wp.y.mul(.6)), wp.z.sub(wp.y.mul(.4)));
-  const k = texture(noise, q.mul(.09)).r.mul(.6).add(texture(noise, q.mul(.023)).a.mul(.4)).sub(.5).mul(frameWide(AIR.gsRain).z).mul(frameWide(AIR.gsAirOn));
+  const k = FBM2(q.mul(.36)).mul(.6).add(VN(q.mul(.046)).mul(.4)).sub(.5).mul(frameWide(AIR.gsRain).z).mul(frameWide(AIR.gsAirOn));
   m.roughnessNode = clamp((m.roughnessNode ? float(m.roughnessNode) : materialRoughness).add(k.mul(.25)), .02, 1);
   afterColor(m, o, c => c.mul(k.mul(.45).add(1)));
 }
@@ -880,8 +883,8 @@ function wetTint(c, w, por) {
   return max(mix(vec3(l), c, w.mul(por).mul(.3).add(1)), vec3(0)).mul(float(1).sub(w.mul(mix(float(.1), float(.45), por))));
 }
 const porosity = (m, r0) => smoothstep(.25, .85, r0).mul(float(1).sub(m.metalnessNode ? float(m.metalnessNode) : TSL.materialMetalness));
-export function gpuWet(m, o, AIR, dry = false, noise = AIR.gsNoise.value, world = true) {
-  if (!dry && noise) macroVary(m, o, AIR, noise);
+export function gpuWet(m, o, AIR, dry = false, noise = null, world = true) {
+  if (!dry) macroVary(m, o, AIR);
   if (!world) {
     const w = frameWide(AIR.gsWet).mul(frameWide(AIR.gsAirOn)).mul(smoothstep(.15, .85, normalWorld.y).mul(.7).add(.3)), r0 = m.roughnessNode ? float(m.roughnessNode) : materialRoughness, por = porosity(m, r0);
     m.roughnessNode = mix(r0, .12, w.mul(.8));
@@ -900,15 +903,15 @@ export function gpuWet(m, o, AIR, dry = false, noise = AIR.gsNoise.value, world 
   // the puddles (AIR_WET's sums, Saltline's way): one water level against how low the ground lies, a shore that wanders at 40, 15 and
   // 5 cm, standing water, a soaked band, a damp halo; water left in the joints and cracks of painted ground (gv: ground-paint-gpu.js)
   const gv = m.userData.gsGroove ? float(m.userData.gsGroove) : null, gvUp = gv ? max(gv, 0) : null;
-  const n1 = texture(noise, wp.xz.mul(.05)), n2 = texture(noise, wp.xz.mul(.021)).r.mul(.4), pl = mix(float(.86), float(.55), wx.z), fl = smoothstep(.97, .995, gg.y).mul(open).mul(on);
+  const n2 = VN(wp.xz.mul(.084)).mul(.4), pl = mix(float(.86), float(.55), wx.z), fl = smoothstep(.97, .995, gg.y).mul(open).mul(on);
   const tm = TSL.mod(wp.xz, 512), dc = distance(cameraPosition, positionWorld), f2 = smoothstep(18, 45, dc).oneMinus(), f3 = smoothstep(6, 16, dc).oneMinus();
   const sn1 = VN(tm.mul(2.5).add(3)).toVar(), shore = sn1.mul(.5).add(mix(float(.5), VN(tm.mul(6.7).add(17)), f2).mul(.3)).add(mix(float(.5), VN(tm.mul(20).add(9)), f3).mul(.2));
-  let dep = n1.b.mul(.6).add(n2).sub(pl).add(shore.sub(.5).mul(.045)); if (gv) dep = dep.add(gvUp.mul(.022)).add(min(gv, 0).mul(.012));
+  let dep = FBM2(wp.xz.mul(.22)).mul(.6).add(n2).sub(pl).add(shore.sub(.5).mul(.045)); if (gv) dep = dep.add(gvUp.mul(.022)).add(min(gv, 0).mul(.012));
   dep = dep.toVar();
   const ons = fl.mul(step(1e-6, wx.z)), p = smoothstep(0, .03, dep).mul(ons), deep = smoothstep(0, .14, dep);
   const soak = smoothstep(sn1.mul(sn1).mul(.03).add(.01).negate(), 0, dep).mul(ons), halo = smoothstep(-.085, -.004, dep).mul(ons).mul(shore.mul(.25).add(.75));
   const film = gv ? clamp(gvUp.mul(max(wx.x.mul(open).mul(on), soak)), 0, 1).mul(fl) : float(0);
-  const sn = n1.g.mul(.6).add(n2), lim = mix(float(.97), float(.55), wx.y);
+  const sn = FBM2(wp.xz.mul(.18).add(vec2(31, 13))).mul(.6).add(VN(wp.xz.mul(.084).add(vec2(7, 19))).mul(.4)), lim = mix(float(.97), float(.55), wx.y);
   const s = smoothstep(lim, lim.add(.14), gg.y.add(sn.sub(.5).mul(.22))).mul(smoothstep(0, .3, wx.y.mul(1.2).sub(sn.mul(.6)))).mul(open).mul(on).mul(step(1e-6, wx.y));
   rough = mix(rough, rough.mul(.68), halo); rough = mix(rough, .2, soak.mul(.85)); rough = mix(rough, .1, film.mul(.8));
   rough = mix(mix(rough, .03, p), .85, s);
@@ -925,11 +928,6 @@ export function gpuWet(m, o, AIR, dry = false, noise = AIR.gsNoise.value, world 
     m.emissiveNode = (m.emissiveNode ? vec3(m.emissiveNode) : materialEmissive).add(mirrorLight(mw, nW, rough));
   }
 }
-// value noise (AIR_WET's gsVN)
-const VN = Fn(([p]) => {
-  const i = floor(p).toVar(), f = fract(p).toVar(), u = f.mul(f).mul(f.mul(-2).add(3)).toVar();
-  return mix(mix(hash2(i), hash2(i.add(vec2(1, 0))), u.x), mix(hash2(i.add(vec2(0, 1))), hash2(i.add(vec2(1, 1))), u.x), u.y);
-}).setLayout({ name: 'gsWetVN', type: 'float', inputs: [{ name: 'p', type: 'vec2' }] });
 // Rain that runs (hd3d.js AIR_WET has the same sums): rivulets down walls and windows with drops sliding down them, beads on what is
 // smooth, more the longer it rains (r0: the material's own roughness; coat: a clear coat's say, or null). out: the tilt of the surface
 // along it (x level across, y up it), how glassy the water makes it, how much darker; ga, gd: those two ways, in the world. Worked out
@@ -1174,9 +1172,8 @@ export function pcss(light) {
     // (the raw depth by texel: the map's sampler is a comparing one, which can't read depths)
     const raw = u => { let t = texture(depthTexture).load(ivec2(u.div(TEXEL))); if (depthTexture.isArrayTexture) t = t.depth(depthLayer); return t.x; };
     const texel = TEXEL, z = shadowCoord.z, phi = fract(interleavedGradientNoise(screenCoordinate.xy).add(PCSS.turn)).mul(6.2831853).toVar();
-    // (fewer where the picture is busy enough to hide the noise: sunmask-gpu.js BUSY, its block read by position)
-    const bt = texture(BUSY.rt.texture), share = mix(float(1), bt.load(min(ivec2(screenCoordinate.xy.div(8)), ivec2(textureSize(bt)).sub(1))).r, PCSS.busy).toVar();
-    const NF = max(PCSS.n.x.mul(share).round(), min(PCSS.n.x, 3)).toVar(), NT = max(PCSS.n.y.mul(share).round(), min(PCSS.n.y, 4)).toVar();
+    // (PCSS tap counts kept without binding BUSY.rt.texture so lit shaders stay well under WebGPU's 16-texture fragment limit)
+    const NF = PCSS.n.x.toVar(), NT = PCSS.n.y.toVar();
     // 1: blockers in reach of the widest spread, their average depth
     const sum = float(0).toVar(), n = float(0).toVar();
     for (let i = 0; i < PCSS_FIND; i++) {
@@ -1639,7 +1636,7 @@ const hash21 = q => fract(sin(dot(q, vec2(127.1, 311.7))).mul(43758.5453));
 const NEAR_FADE = [.5, 1];
 function recipeTwin(gm) {
   const R = gm.userData.recipe, REC = RECIPES[R.name], Cls = gm.isMeshPhysicalMaterial ? MeshPhysicalNodeMaterial : MeshStandardNodeMaterial;
-  const copy = () => { const m = new Cls(); for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k]; return m; };
+  const copy = () => copyMat(new Cls(), gm);
   const rp = gm.map.repeat, solidK = R.solid ? (typeof R.solid === 'number' ? R.solid : 2) : 0, plain = !solidK && !R.scatter;
   const ax = abs(NW), useX = ax.x.greaterThan(ax.y).and(ax.x.greaterThan(ax.z)), useY = ax.y.greaterThan(ax.z);
   const PT = PW.add(ORG), q = solidK ? select(useX, PT.zy, select(useY, PT.xz, PT.xy)).div(solidK) : uv().mul(vec2(rp.x, rp.y));   // where in the tiles
@@ -1785,7 +1782,7 @@ export function gpuSunLight(l, AIR, noise) {
   const c = new Color(), col = uniform(c).onRenderUpdate(() => c.copy(l.color).multiplyScalar(l.intensity)), role = uniform(0);
   const wp = positionWorld, S = frameWide(AIR.gsSun), CL = frameWide(AIR.gsCloud), DR = frameWide(AIR.gsDrift);
   const cuv = wp.xz.add(ORG.xz).add(S.xz.div(max(S.y, .15)).mul(CL.z.sub(wp.y)));
-  const n = texture(noise, cuv.div(max(CL.w, 1)).add(DR)).r;
+  const n = FBM2(cuv.div(max(CL.w, 1)).add(DR).mul(4));
   // (the clouds marched through on WebGPU cast their own shadow, hd3d-gpu-sky.js; else the painted clouds' pattern on the air)
   const flat = select(frameWide(AIR.gsAirOn).greaterThan(.5).and(CL.y.greaterThan(0)), float(1).sub(CL.y.mul(smoothstep(float(1).sub(CL.x), float(1.12).sub(CL.x.mul(.6)), n))), float(1));
   const shade = select(SKY.shadeOn.greaterThan(.5), cloudShadeAt(wp.add(ORG), S), flat);

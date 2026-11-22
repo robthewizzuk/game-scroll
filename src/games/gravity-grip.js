@@ -73,11 +73,12 @@ function makeCar(i) {
   const fl = new Group(); fl.position.set(0, .58, -1.95); g.add(fl);
   for (const x of [-.35, .35]) { const f = new Mesh(G.cone, m.flame); f.scale.set(.16, .9, .16); f.rotation.x = -Math.PI / 2; f.position.set(x, 0, -.4); fl.add(f); }
   g.userData.flame = fl;
+  g.traverse(o => { if (o.isMesh) o.userData.noBatch = true; });
   return g;
 }
 
 function make(api) {
-  let v, curve, LEN, NF, PT, TN, NN, BN, tubeMesh, rings, ringSpots, obs, pads, gems, cars, me, missiles, add, smoke, head, world;
+  let v, curve, LEN, NF, PT, TN, NN, BN, tubeMesh, rings, ringSpots, obs, pads, gems, cars, me, missiles, missilePool = [], add, smoke, head, world;
   let t, score, state, stT, msg, steer, keys, fingers, nitro, ammo, takedowns, place, shake, finishT, built;
   const tmp = new Vector3(), tmp2 = new Vector3(), mx = new Object3D(), basis = new Matrix4();
 
@@ -109,7 +110,7 @@ function make(api) {
   const fw = new Vector3(), rt = new Vector3(), upv = new Vector3(), pos = new Vector3();
   function place3(o, d, a, h, yaw = 0, roll = 0) {
     at(d, a, h, pos, upv); tangent(d, fw);
-    fw.sub(upv.clone().multiplyScalar(fw.dot(upv))).normalize();
+    fw.addScaledVector(upv, -fw.dot(upv)).normalize();
     if (yaw) fw.applyAxisAngle(upv, yaw);
     rt.crossVectors(upv, fw).normalize();
     basis.makeBasis(rt, upv, fw); o.position.copy(pos); o.quaternion.setFromRotationMatrix(basis);
@@ -130,7 +131,7 @@ function make(api) {
     setup();
     const { m, G } = looks();
     if (world) { v.scene.remove(world); world.traverse(o => { if (o.userData.own) o.geometry.dispose(); }); freeCopies(world); }
-    world = new Group(); v.scene.add(world);
+    world = new Group(); v.scene.add(world); missilePool.length = 0;
     buildTrack();
     const tg = new TubeGeometry(curve, NF, R, 24, true);
     const tex = m.tube; for (const tx of [tex.map, tex.normalMap, tex.roughnessMap]) { tx.repeat.set(Math.round(LEN / 9), 3); tx.needsUpdate = true; }
@@ -192,7 +193,10 @@ function make(api) {
     let best = null, bd = 160; for (const c of cars) { if (c === me) continue; const gap = (c.d - me.d); if (gap > 2 && gap < bd) { bd = gap; best = c; } }
     missiles.push({ d: me.d + 2.5, a: me.a, sp: me.sp + 45, tgt: best, life: 5, m: missileMesh() });
   }
-  function missileMesh() { const { m, G } = looks(), g = new Group(); g.add(P(G.cyl, m.missile, { sx: .14, sy: .9, sz: .14, rx: Math.PI / 2, cast: false }), P(G.cone, m.tail, { sx: .14, sy: .3, sz: .14, rx: Math.PI / 2, z: .6, cast: false })); world.add(g); return g; }
+  function missileMesh() {
+    const m = missilePool.pop(); if (m) { m.visible = true; return m; }
+    const { m: mt, G } = looks(), g = new Group(); g.add(P(G.cyl, mt.missile, { sx: .14, sy: .9, sz: .14, rx: Math.PI / 2, cast: false }), P(G.cone, mt.tail, { sx: .14, sy: .3, sz: .14, rx: Math.PI / 2, z: .6, cast: false })); world.add(g); return g;
+  }
   function boom(c) {
     at(c.d, c.a, 1, pos, upv);
     for (let i = 0; i < 50; i++) add.emit({ x: pos.x, y: pos.y, z: pos.z, vx: rnd(-9, 9), vy: rnd(-9, 9), vz: rnd(-9, 9), life: rnd(.3, .8), size: rnd(.1, .3), grow: 1, col: [6, rnd(2, 3.5), .6], drag: 2.5 });
@@ -245,16 +249,16 @@ function make(api) {
       if (ms.tgt) { ms.a += clamp(ang(ms.tgt.a, ms.a), -3 * dt, 3 * dt); if (ms.d >= ms.tgt.d - .5 && Math.abs(ang(ms.tgt.a, ms.a)) < .35) { boom(ms.tgt); ms.life = 0; takedowns++; score += 150; api.score(score); msg = { txt: `${NAMES[ms.tgt.i]} TAKEN DOWN +150`, l: 1.5 }; haptic('success'); } }
       at(ms.d, ms.a, .9, pos, upv); smoke.emit({ x: pos.x, y: pos.y, z: pos.z, life: .6, size: .2, grow: 2, col: [.7, .7, .7], a: .3 }); add.emit({ x: pos.x, y: pos.y, z: pos.z, life: .1, size: .15, col: [6, 3, 1] });
     }
-    for (const ms of missiles) if (ms.life <= 0) world.remove(ms.m);
-    missiles = missiles.filter(ms => ms.life > 0);
+    for (let i = missiles.length - 1; i >= 0; i--) if (missiles[i].life <= 0) { const mm = missiles[i].m; mm.visible = false; missilePool.push(mm); missiles.splice(i, 1); }
     // standings, score by distance
-    const order = [...cars].sort((a, b) => b.d - a.d); const np = order.indexOf(me) + 1;
+    let np = 1, doneN = 0;
+    for (let i = 0; i < cars.length; i++) { const cc = cars[i]; if (cc !== me && cc.d > me.d) np++; if (cc.done) doneN++; }
     if (place && np < place && state === 'race') { haptic('light'); sfx(660, .08, 'triangle', .04, 200); }
     place = np;
     const distPts = Math.floor(me.d / 10);
     if (distPts > (me.pts || 0)) { score += distPts - (me.pts || 0); me.pts = distPts; api.score(score); }
     if (me.lap > (me.lapSeen || 0) && me.lap < LAPS) { me.lapSeen = me.lap; msg = { txt: me.lap === LAPS - 1 ? 'FINAL LAP' : `LAP ${me.lap + 1}`, l: 1.4 }; sfx(660, .2, 'triangle', .05, 300); }
-    for (const c of cars) if (!c.done && c.d >= LAPS * LEN) c.done = 1 + cars.filter(x => x.done).length;
+    for (const c of cars) if (!c.done && c.d >= LAPS * LEN) { c.done = 1 + doneN; doneN++; }
     if (state === 'race' && me.done) {
       state = 'fin'; stT = 0; const bonus = [1000, 700, 450, 250, 120, 50][me.done - 1]; score += bonus; api.score(score);
       msg = { txt: me.done === 1 ? '1ST PLACE!' : `${me.done}${['', 'ST', 'ND', 'RD'][me.done] || 'TH'} PLACE`, sub: `+${bonus}`, l: 3 }; haptic('success'); sfx(520, .3, 'triangle', .05, 520);
@@ -262,17 +266,20 @@ function make(api) {
     if (state === 'fin' && stT > 2.8) { state = 'over'; api.over(); }
     fx(dt);
   }
+  const C_BOOST = [1, 3, 6], C_EXH = [5, 2.4, .8], C_STRK = [1.2, 1.4, 2];
+  const exhOpt = { x: 0, y: 0, z: 0, life: .18, size: .25, col: C_EXH, ease: 2 };
+  const strkOpt = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: .5, size: .05, col: C_STRK, a: .7 };
   function fx(dt) {
     add.update(dt); smoke.update(dt);
     // exhaust flames + speed streaks
     for (const c of cars) {
-      if (Math.random() < dt * (c.boost > 0 || (c === me && nitro.on && nitro.v > 0) ? 60 : 18)) { at(c.d - 2.1, c.a, .6, pos, upv); add.emit({ x: pos.x, y: pos.y, z: pos.z, life: .18, size: .25, col: c.boost > 0 ? [1, 3, 6] : [5, 2.4, .8], ease: 2 }); }
+      if (Math.random() < dt * (c.boost > 0 || (c === me && nitro.on && nitro.v > 0) ? 60 : 18)) { at(c.d - 2.1, c.a, .6, pos, upv); exhOpt.x = pos.x; exhOpt.y = pos.y; exhOpt.z = pos.z; exhOpt.col = c.boost > 0 ? C_BOOST : C_EXH; add.emit(exhOpt); }
     }
-    if (me.sp > 30 && Math.random() < dt * 40) { at(me.d + rnd(15, 40), rnd(-Math.PI, Math.PI), rnd(.1, 2), pos, upv); tangent(me.d, fw); add.emit({ x: pos.x, y: pos.y, z: pos.z, vx: -fw.x * 30, vy: -fw.y * 30, vz: -fw.z * 30, life: .5, size: .05, col: [1.2, 1.4, 2], a: .7 }); }
+    if (me.sp > 30 && Math.random() < dt * 40) { at(me.d + rnd(15, 40), rnd(-Math.PI, Math.PI), rnd(.1, 2), pos, upv); tangent(me.d, fw); strkOpt.x = pos.x; strkOpt.y = pos.y; strkOpt.z = pos.z; strkOpt.vx = -fw.x * 30; strkOpt.vy = -fw.y * 30; strkOpt.vz = -fw.z * 30; add.emit(strkOpt); }
   }
 
   /* ---------- drawing ---------- */
-  const camPos = new Vector3(), camLook = new Vector3(), camUp = new Vector3(0, 1, 0);
+  const camPos = new Vector3(), camLook = new Vector3(), camUp = new Vector3(0, 1, 0), orderBuf = [];
   function scene3d() {
     for (const c of cars) {
       const o = c.m; place3(o, c.d, c.a, 0, c.spin * Math.sin(t * 20) * .6 + c.va * .08, c.va * -.05);
@@ -280,7 +287,7 @@ function make(api) {
       o.userData.flame.visible = c.boost > 0 || (c === me && nitro.on && nitro.v > 0) || c.sp > 45;
       o.userData.flame.scale.z = .6 + Math.random() * .6;
     }
-    gems.forEach((g, i) => { place3(mx, g.d, g.a, 1, t * 3); mx.scale.setScalar(g.taken ? 0 : .4); mx.updateMatrix(); gems.im.setMatrixAt(i, mx.matrix); });
+    for (let i = 0; i < gems.length; i++) { const g = gems[i]; place3(mx, g.d, g.a, 1, t * 3); mx.scale.setScalar(g.taken ? 0 : .4); mx.updateMatrix(); gems.im.setMatrixAt(i, mx.matrix); }
     gems.im.instanceMatrix.needsUpdate = true;
     for (const ms of missiles) place3(ms.m, ms.d, ms.a, .9);
     // chase camera: behind and above the car, rolling with it round the tube
@@ -295,20 +302,25 @@ function make(api) {
     v.placeLamps(ringSpots, v.cam.position.x, v.cam.position.y, v.cam.position.z, t);
     v.hurt = shake * .5;
   }
+  let _lastLap = -1, _lapStr = 'LAP 1/3', _lastPlace = -1, _placeStr = '6', _lastKmh = -1, _kmhStr = '0';
+  function glassBox(c, u, x, y, w, h) { c.fillStyle = '#05070cb0'; c.beginPath(); c.roundRect(x, y, w, h, Math.min(h / 2, 14 * u)); c.fill(); c.strokeStyle = '#ffffff22'; c.lineWidth = 1; c.stroke(); }
   function hud(c) {
     const u = Math.min(W, H) / 300; c.save(); c.textBaseline = 'middle';
-    const glass = (x, y, w, h) => { c.fillStyle = '#05070cb0'; c.beginPath(); c.roundRect(x, y, w, h, Math.min(h / 2, 14 * u)); c.fill(); c.strokeStyle = '#ffffff22'; c.lineWidth = 1; c.stroke(); };
     // position + lap (top left)
-    glass(8 * u, 8 * u, 84 * u, 40 * u);
-    c.fillStyle = '#fff'; c.textAlign = 'left'; c.font = `800 ${22 * u}px Rubik, sans-serif`; c.fillText(String(place || CARS), 16 * u, 26 * u);
-    c.font = `700 ${8 * u}px Rubik, sans-serif`; c.fillStyle = '#9fb4d8'; c.fillText(`/${CARS}`, (30 + (place > 9 ? 12 : 0)) * u, 30 * u);
-    c.fillStyle = '#7cc4ff'; c.fillText(`LAP ${Math.min(LAPS, me.lap + 1)}/${LAPS}`, 46 * u, 26 * u);
+    glassBox(c, u, 8 * u, 8 * u, 84 * u, 40 * u);
+    const pl = place || CARS; if (pl !== _lastPlace) { _lastPlace = pl; _placeStr = String(pl); }
+    const lp = Math.min(LAPS, me.lap + 1); if (lp !== _lastLap) { _lastLap = lp; _lapStr = `LAP ${lp}/${LAPS}`; }
+    const kmh = Math.round(me.sp * 3.6); if (kmh !== _lastKmh) { _lastKmh = kmh; _kmhStr = String(kmh); }
+    c.fillStyle = '#fff'; c.textAlign = 'left'; c.font = `800 ${22 * u}px Rubik, sans-serif`; c.fillText(_placeStr, 16 * u, 26 * u);
+    c.font = `700 ${8 * u}px Rubik, sans-serif`; c.fillStyle = '#9fb4d8'; c.fillText('/6', (30 + (place > 9 ? 12 : 0)) * u, 30 * u);
+    c.fillStyle = '#7cc4ff'; c.fillText(_lapStr, 46 * u, 26 * u);
     // standings strip
-    const order = [...cars].sort((a, b) => b.d - a.d);
-    order.forEach((cc, i) => { c.fillStyle = COLS[cc.i]; c.fillRect(16 * u + i * 12 * u, 40 * u, 9 * u, 3 * u); if (cc === me) { c.fillStyle = '#fff'; c.fillRect(16 * u + i * 12 * u, 44 * u, 9 * u, 1.5 * u); } });
+    orderBuf.length = cars.length; for (let i = 0; i < cars.length; i++) orderBuf[i] = cars[i];
+    orderBuf.sort((a, b) => b.d - a.d);
+    for (let i = 0; i < orderBuf.length; i++) { const cc = orderBuf[i]; c.fillStyle = COLS[cc.i]; c.fillRect(16 * u + i * 12 * u, 40 * u, 9 * u, 3 * u); if (cc === me) { c.fillStyle = '#fff'; c.fillRect(16 * u + i * 12 * u, 44 * u, 9 * u, 1.5 * u); } }
     // speed + nitro + missiles (bottom)
-    const by = H - 26 * u; glass(W / 2 - 60 * u, by - 18 * u, 120 * u, 36 * u);
-    c.textAlign = 'center'; c.fillStyle = '#fff'; c.font = `800 ${18 * u}px Rubik, sans-serif`; c.fillText(Math.round(me.sp * 3.6), W / 2 - 14 * u, by - 3 * u);
+    const by = H - 26 * u; glassBox(c, u, W / 2 - 60 * u, by - 18 * u, 120 * u, 36 * u);
+    c.textAlign = 'center'; c.fillStyle = '#fff'; c.font = `800 ${18 * u}px Rubik, sans-serif`; c.fillText(_kmhStr, W / 2 - 14 * u, by - 3 * u);
     c.font = `700 ${6.5 * u}px Rubik, sans-serif`; c.fillStyle = '#9fb4d8'; c.fillText('KM/H', W / 2 - 14 * u, by + 10 * u);
     c.fillStyle = '#ffffff1a'; c.fillRect(W / 2 + 14 * u, by - 9 * u, 38 * u, 4 * u); c.fillStyle = '#20e0ff'; c.fillRect(W / 2 + 14 * u, by - 9 * u, 38 * u * nitro.v, 4 * u);
     for (let i = 0; i < 3; i++) { c.fillStyle = i < ammo ? '#ffd040' : '#ffffff22'; c.beginPath(); c.moveTo(W / 2 + (18 + i * 12) * u, by + 8 * u); c.lineTo(W / 2 + (22 + i * 12) * u, by); c.lineTo(W / 2 + (26 + i * 12) * u, by + 8 * u); c.fill(); }

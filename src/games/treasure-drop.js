@@ -94,7 +94,8 @@ function make(api) {
     if (!practice) { save = { ...save, opened: true, streak, lastDay: today() }; api.save(save); }
     say(practice ? 'PRACTICE LOOT' : 'TODAY\'S TREASURE!', '#ffd040', 3, practice ? `+${score}` : `+${score}${streak > 1 ? ` · ${streak}-day streak!` : ''}`);
     const m = looks();
-    for (let i = 0; i < 26; i++) { const gem = i % 5 === 0; const o = new Mesh(gem ? new ConeGeometry(.025, .05, 6) : new CylinderGeometry(.025, .025, .006, 14), gem ? m.gem[i % 3] : m.coin); o.castShadow = true; o.position.set(chestPos.x, FLOOR + .3, chestPos.z); v.scene.add(o); loot.push({ o, v: new Vector3(rnd(-1.2, 1.2), rnd(2, 4), rnd(-1.2, 1.2)), r: new Vector3(rnd(-12, 12), rnd(-12, 12), rnd(-12, 12)) }); }
+    const _gemG = m.gemGeo ||= new ConeGeometry(.025, .05, 6), _coinG = m.coinGeo ||= new CylinderGeometry(.025, .025, .006, 14);
+    for (let i = 0; i < 26; i++) { const gem = i % 5 === 0; const o = new Mesh(gem ? _gemG : _coinG, gem ? m.gem[i % 3] : m.coin); o.castShadow = true; o.position.set(chestPos.x, FLOOR + .3, chestPos.z); v.scene.add(o); loot.push({ o, v: new Vector3(rnd(-1.2, 1.2), rnd(2, 4), rnd(-1.2, 1.2)), r: new Vector3(rnd(-12, 12), rnd(-12, 12), rnd(-12, 12)) }); }
   }
   const yesterday = () => { const d = new Date(Date.now() - 864e5); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
   function update(dt) {
@@ -147,6 +148,12 @@ function make(api) {
   }
   const self = {
     reset() {
+      if (!v) {
+        setup();
+        const m = looks();
+        m.gemGeo ||= new ConeGeometry(.025, .05, 6); m.coinGeo ||= new CylinderGeometry(.025, .025, .006, 14);
+        for (const mt of [m.coin, m.gem[0], m.gem[1], m.gem[2]]) { const w = new Mesh(mt === m.coin ? m.coinGeo : m.gemGeo, mt); w.scale.setScalar(0); w.frustumCulled = false; v.scene.add(w); }
+      }
       v?.off(); v?.recenter(); if (stopWatch) { stopWatch(); stopWatch = null; }
       state = 'start'; practice = false; taps = 0; score = 0; t = 0; msg = null; pingT = 0; dist = 0; accuracy = 15; me = null; chestAt = null;
       if (v) { chest.visible = false; beam.visible = false; for (const l of loot) v.scene.remove(l.o); loot = []; sparks.clear(); dust.clear(); if (!v.sensor) v.pitch = -.35; }
@@ -154,10 +161,10 @@ function make(api) {
     resize(w, h) { W = w; H = h; },
     update, draw,
     fx(dt) { if (v) { sparks.update(dt); dust.update(dt); } },
-    down(x, y, id) { if (v?.input?.('down', x, y, id)) return; },
-    move(x, y, p, id) { if (v?.input?.('move', x, y, id, p)) return; },
+    down(x, y, id) { if (!v || v.input?.('down', x, y, id)) return; },
+    move(x, y, p, id) { if (!v || v.input?.('move', x, y, id, p)) return; },
     up(x, y, id) {
-      if (v?.input?.('up', x, y, id)) return;
+      if (!v || v.input?.('up', x, y, id)) return;
       if (state === 'done-today' && Math.abs(x - W / 2) < 90 && Math.abs(y - (H / 2 + 30)) < 22) { practice = true; return drop('Just for fun: today\'s real one is open'); }
       if (state === 'locked') { const lp = chest.userData.lock.getWorldPosition(tmp), [sx, sy, sz] = v.toScreen(lp.x, lp.y, lp.z); if (sz < 1 && Math.hypot(sx - x, sy - y) < Math.max(60, W * .2)) hitLock(); }
     },

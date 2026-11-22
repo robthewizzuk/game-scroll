@@ -60,8 +60,9 @@ function make(api) {
     const prev = doms[doms.length - 1]; let sharp = false;
     if (prev) { let da = Math.abs(g.rotation.y - prev.g.rotation.y); if (da > Math.PI) da = Math.PI * 2 - da; sharp = da > TURN; }
     const mat = sharp ? m.bad : m.dom[Math.floor(doms.length / 4) % COLS.length];
-    const mesh = new Mesh(rbox(DW, DH, DT, .004), mat); mesh.position.set(0, DH / 2, -DT / 2); mesh.castShadow = mesh.receiveShadow = true; g.add(mesh);
-    const pip = new Mesh(new CylinderGeometry(.005, .005, .002, 8), m.pip); pip.rotation.x = Math.PI / 2; pip.position.set(0, DH * .7, -DT - .0005); g.add(pip);
+    _domGeo ||= rbox(DW, DH, DT, .004); _pipGeo ||= new CylinderGeometry(.005, .005, .002, 8);
+    const mesh = new Mesh(_domGeo, mat); mesh.position.set(0, DH / 2, -DT / 2); mesh.castShadow = mesh.receiveShadow = true; g.add(mesh);
+    const pip = new Mesh(_pipGeo, m.pip); pip.rotation.x = Math.PI / 2; pip.position.set(0, DH * .7, -DT - .0005); g.add(pip);
     g.scale.y = first ? 1 : .01; board.add(g);
     doms.push({ g, p: p.clone(), dir: dir.clone(), th: 0, w: 0, falling: false, done: false, sharp, grow: first ? 1 : 0 });
     if (!first) { tone(700 + (doms.length % 8) * 60, { len: .025, wave: 'triangle', vol: .025 }); if (doms.length % 3 === 0) haptic('tick'); }
@@ -78,8 +79,10 @@ function make(api) {
       addDomino(np, dir); last = doms[doms.length - 1];
     }
   }
+  let _domGeo = null, _pipGeo = null;
+  const _fp = new Vector3(), _ptrPool = [], _ptrBuf = [];
   function floorAt(x, y) {
-    ray.setFromCamera(v2.set(x / W * 2 - 1, 1 - y / H * 2), v.cam); const p = ray.ray.intersectPlane(plane, new Vector3());
+    ray.setFromCamera(v2.set(x / W * 2 - 1, 1 - y / H * 2), v.cam); const p = ray.ray.intersectPlane(plane, _fp);
     if (!p || p.distanceTo(v.cam.position) > 6) return null; return board.worldToLocal(p);
   }
   function place() {
@@ -122,12 +125,23 @@ function make(api) {
   function draw(c) {
     if (!v) { setup(); self.reset(); }
     v.look(1 / 60); v.draw(c, W, H);
-    if (state === 'draw' || state === 'run') v.pointers(c, W, H, stars.filter(s => !s.got).map(s => ({ p: board.localToWorld(s.p.clone().setY(.08)), col: '#ffd040' })));
+    if (state === 'draw' || state === 'run') {
+      _ptrBuf.length = 0;
+      for (let i = 0; i < stars.length; i++) {
+        const s = stars[i]; if (s.got) continue;
+        const item = _ptrPool[_ptrBuf.length] ||= { p: new Vector3(), col: '#ffd040' };
+        board.localToWorld(item.p.copy(s.p).setY(.08)); _ptrBuf.push(item);
+      }
+      v.pointers(c, W, H, _ptrBuf);
+    }
     c.save(); c.textBaseline = 'middle';
-    c.fillStyle = '#04110ecc'; c.beginPath(); c.roundRect(10, 10, 140, 36, 10); c.fill();
-    c.fillStyle = '#fff'; c.textAlign = 'left'; c.font = '800 16px Rubik, sans-serif'; c.fillText(String(score), 20, 24);
-    c.font = '600 9px Rubik, sans-serif'; c.fillStyle = '#8affdc'; c.fillText(`LEVEL ${level} · ★ ${stars ? stars.filter(s => s.got).length : 0}/${stars ? stars.length : 0}`, 20, 38);
-    if (doms) { const left = budget - (doms.length - 1); c.textAlign = 'right'; c.fillStyle = '#04110ecc'; c.beginPath(); c.roundRect(W - 112, 10, 102, 36, 10); c.fill(); c.fillStyle = left < 6 ? '#ff6a5a' : '#fff'; c.font = '800 16px Rubik, sans-serif'; c.fillText(String(left), W - 20, 24); c.font = '600 9px Rubik, sans-serif'; c.fillStyle = '#8affdc'; c.fillText('DOMINOES LEFT', W - 20, 38); }
+    const sa = api.scoreArea();
+    const hyL = sa && sa.x < 155 && sa.x + sa.w > 10 ? Math.max(10, Math.ceil(sa.bottom) + 4) : 10;
+    const hyR = sa && sa.x + sa.w > W - 116 && sa.x < W ? Math.max(10, Math.ceil(sa.bottom) + 4) : 10;
+    c.fillStyle = '#04110ecc'; c.beginPath(); c.roundRect(10, hyL, 140, 36, 10); c.fill();
+    c.fillStyle = '#fff'; c.textAlign = 'left'; c.font = '800 16px Rubik, sans-serif'; c.fillText(String(score), 20, hyL + 14);
+    c.font = '600 9px Rubik, sans-serif'; c.fillStyle = '#8affdc'; c.fillText(`LEVEL ${level} · ★ ${stars ? stars.filter(s => s.got).length : 0}/${stars ? stars.length : 0}`, 20, hyL + 28);
+    if (doms) { const left = budget - (doms.length - 1); c.textAlign = 'right'; c.fillStyle = '#04110ecc'; c.beginPath(); c.roundRect(W - 112, hyR, 102, 36, 10); c.fill(); c.fillStyle = left < 6 ? '#ff6a5a' : '#fff'; c.font = '800 16px Rubik, sans-serif'; c.fillText(String(left), W - 20, hyR + 14); c.font = '600 9px Rubik, sans-serif'; c.fillStyle = '#8affdc'; c.fillText('DOMINOES LEFT', W - 20, hyR + 28); }
     // buttons
     tipBtn = { x: W - 104, y: H - 104, w: 88, h: 44 }; undoBtn = { x: 16, y: H - 104, w: 80, h: 44 };
     if (state === 'draw') {
@@ -141,19 +155,20 @@ function make(api) {
   const inB = (b, x, y) => b && x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h;
   const self = {
     reset() {
-      v?.off(); v?.recenter(); level = 1; score = 0; t = 0; msg = null; draw0 = null; state = 'place';
+      if (!v) setup();
+      v?.off(); v?.recenter(); level = 1; score = 0; t = 0; msg = null; draw0 = null; state = 'place'; budget = 42;
       if (v) { clearBoard(); sparks.clear(); if (!v.sensor) v.pitch = -.85; }
     },
     resize(w, h) { W = w; H = h; },
     update, draw,
     fx(dt) { if (v) sparks.update(dt); },
     down(x, y, id) {
-      if (v?.input?.('down', x, y, id)) return; if (state !== 'draw') return;
+      if (!v || v.input?.('down', x, y, id)) return; if (state !== 'draw') return;
       if (inB(tipBtn, x, y)) return tip(); if (inB(undoBtn, x, y)) return undo();
       draw0 = { id }; const p = floorAt(x, y); if (p) extend(p);
     },
-    move(x, y, pressed, id) { if (v?.input?.('move', x, y, id, pressed)) return; if (!draw0 || draw0.id !== id || !pressed || state !== 'draw') return; const p = floorAt(x, y); if (p) extend(p); },
-    up(x, y, id) { if (v?.input?.('up', x, y, id)) return; if (draw0?.id === id) draw0 = null; },
+    move(x, y, pressed, id) { if (!v || v.input?.('move', x, y, id, pressed)) return; if (!draw0 || draw0.id !== id || !pressed || state !== 'draw') return; const p = floorAt(x, y); if (p) extend(p); },
+    up(x, y, id) { if (!v || v.input?.('up', x, y, id)) return; if (draw0?.id === id) draw0 = null; },
     key(k, d) { if (!d) return; if (k === ' ' || k === 'Enter') tip(); if (k === 'Backspace') undo(); },
   };
   return self;

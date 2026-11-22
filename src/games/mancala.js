@@ -29,8 +29,14 @@ function sow(b, from) {
   if (done) { nb[ME] += side(nb, MINE); nb[THEM] += side(nb, THEIRS); for (const k of [...MINE, ...THEIRS]) nb[k] = 0; }
   return { b: nb, path, capture, done, store, t: done ? -1 : i === store ? me : 1 - me };
 }
+const EMPTY_MOVES = [];
 const brain = new Search({
-  moves: s => (s.t < 0 ? [] : (s.t ? THEIRS : MINE).filter(i => s.b[i] > 0)),
+  moves: s => {
+    if (s.t < 0) return EMPTY_MOVES;
+    const sideIdx = s.t ? THEIRS : MINE, out = [];
+    for (let i = 0; i < sideIdx.length; i++) if (s.b[sideIdx[i]] > 0) out.push(sideIdx[i]);
+    return out;
+  },
   play: (s, m) => { const r = sow(s.b, m); return { b: r.b, t: r.t }; },
   turn: s => Math.max(0, s.t),
   over: s => s.t < 0,
@@ -41,6 +47,7 @@ function make(api) {
   // the win-rate dial (Tiny Brains): the other side plays between a looser and a sharper game, following this
   // player's results so they win a little over half their games
   const dial = new Dial(api, { name: 'mancala', start: .82, range: [.55, .97] });
+  const _strip = [{ name: 'You', col: '#ffe08a', score: 0 }, { name: 'Odalys', col: '#c9a0ff', score: 0 }], _wpt = { x: 0, y: .1, z: 0 };
   let T, rig, stones, pits, rings, b, state, turn, tall = true;
 
   function setup() {
@@ -61,8 +68,9 @@ function make(api) {
       };
       const trough = x => {                                       // a store: one long hollow
         for (const [k, ctx] of [[0, c], [1, g.h]]) {
-          ctx.save(); ctx.shadowColor = k ? '#808080' : '#3a2009'; ctx.shadowBlur = S * .012; ctx.fillStyle = k ? '#303030' : '#633a18';
-          ctx.beginPath(); ctx.roundRect(X(x - .56), Y(-1.42), .56 * 2 / w * S, 2.84 / d * S, .5 / w * S); ctx.fill(); ctx.restore();
+          ctx.save(); ctx.fillStyle = k ? '#303030' : '#633a18';
+          ctx.beginPath(); ctx.roundRect(X(x - .56), Y(-1.42), .56 * 2 / w * S, 2.84 / d * S, .5 / w * S); ctx.fill();
+          ctx.strokeStyle = k ? '#808080' : '#3a2009'; ctx.lineWidth = S * .014; ctx.stroke(); ctx.restore();
         }
       };
       for (let i = 0; i < 14; i++) { const p = pit(i); if (i === ME || i === THEM) trough(p.x); else bowl(p.x, p.z, .54, .54); }
@@ -132,13 +140,17 @@ function make(api) {
     },
     draw(c) {
       T.draw(c, W, H);
-      const y = T.strip(c, W, [{ name: 'You', col: '#ffe08a', score: b[ME] }, { name: 'Odalys', col: '#c9a0ff', score: b[THEM] }], turn);
+      _strip[0].score = b[ME]; _strip[1].score = b[THEM];
+      const y = T.strip(c, W, _strip, turn);
       T.status(c, W, y, state === 'you' ? 'Tap one of your pits' : state === 'done' ? (b[ME] > b[THEM] ? 'You win!' : b[ME] === b[THEM] ? 'A draw' : 'Odalys wins') : turn ? 'Odalys is thinking…' : 'Sowing…');
       if (!T.hidden) {                                            // how many stones are in each pit
         c.save(); c.font = '800 10px Rubik, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
         for (let i = 0; i < 14; i++) {
           if (i === ME || i === THEM || !b[i]) continue;
-          const p = world(i), o = tall ? { x: p.x + (i < 6 ? -.82 : .82), z: p.z } : { x: p.x, z: p.z + (i < 6 ? .8 : -.8) }, [sx, sy, sz] = T.toScreen({ x: o.x, y: .1, z: o.z }); if (sz >= 1) continue;
+          const p = world(i);
+          _wpt.x = tall ? p.x + (i < 6 ? -.82 : .82) : p.x;
+          _wpt.z = tall ? p.z : p.z + (i < 6 ? .8 : -.8);
+          const [sx, sy, sz] = T.toScreen(_wpt); if (sz >= 1) continue;
           c.fillStyle = i < 6 ? '#ffe9a8' : '#e2d2ff'; c.beginPath(); c.arc(sx, sy, 8, 0, 7); c.fill(); c.fillStyle = '#1a1d24'; c.fillText(String(b[i]), sx, sy + .5);
         }
         c.restore();

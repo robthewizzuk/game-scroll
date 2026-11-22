@@ -148,15 +148,16 @@ function make(api) {
   }
   const self = {
     reset() {
+      if (!v) setup();
       v?.off(); v?.recenter(); level = 1; score = 0; time = 50; t = 0; msg = null; tap = null; state = 'place'; lastLen = 0; mirrorsLeft = 0;
       if (v) { board.visible = false; sparks.clear(); if (!v.sensor) v.pitch = -.9; }
     },
     resize(w, h) { W = w; H = h; },
     update, draw,
     fx(dt) { if (v) sparks.update(dt); },
-    down(x, y, id) { if (v?.input?.('down', x, y, id)) return; tap = { x0: x, y0: y, x, y, id, moved: 0 }; },
-    move(x, y, pressed, id) { if (v?.input?.('move', x, y, id, pressed)) return; if (!tap || tap.id !== id || !pressed) return; const dx = x - tap.x, dy = y - tap.y; tap.moved = Math.max(tap.moved, Math.hypot(x - tap.x0, y - tap.y0)); tap.x = x; tap.y = y; if (tap.moved > 12 && !v.sensor) v.drag(dx, dy); },
-    up(x, y, id) { if (v?.input?.('up', x, y, id)) return; const tp = tap; tap = null; if (tp && tp.moved < 12 && state === 'play') tapCell(x, y); },
+    down(x, y, id) { if (!v || v.input?.('down', x, y, id)) return; tap = { x0: x, y0: y, x, y, id, moved: 0 }; },
+    move(x, y, pressed, id) { if (!v || v.input?.('move', x, y, id, pressed)) return; if (!tap || tap.id !== id || !pressed) return; const dx = x - tap.x, dy = y - tap.y; tap.moved = Math.max(tap.moved, Math.hypot(x - tap.x0, y - tap.y0)); tap.x = x; tap.y = y; if (tap.moved > 12 && !v.sensor) v.drag(dx, dy); },
+    up(x, y, id) { if (!v || v.input?.('up', x, y, id)) return; const tp = tap; tap = null; if (tp && tp.moved < 12 && state === 'play') tapCell(x, y); },
     get dbg() { return { state, level, solve: () => { for (const q of solution) { setMirror(q.i, q.j, q.kind); mirrorsLeft--; } } }; },
   };
   return self;

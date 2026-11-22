@@ -93,6 +93,7 @@ function make(api) {
   }
   return {
     reset() { timers.clear();
+      if (!v) setup();
       v?.off(); v?.recenter();
       score = 0; misses = 0; streak = 0; flight = null; flick = null; msg = null; msgT = 0; t = 0; binA = 0; wind = 0;
       if (v) { place(true); ball.visible = false; held.visible = true; conf.clear(); }
@@ -157,10 +158,10 @@ function make(api) {
       c.restore();
       arNote(c, v, W, H);
     },
-    down(x, y, id) { if (v?.input?.('down', x, y, id)) return; if (flight || flick) return; flick = { x0: x, y0: y, x, y, id, t: performance.now() }; },
-    move(x, y, pressed, id) { if (v?.input?.('move', x, y, id, pressed)) return; if (flick && flick.id === id) { flick.x = x; flick.y = y; } },
+    down(x, y, id) { if (!v || v.input?.('down', x, y, id)) return; if (flight || flick) return; flick = { x0: x, y0: y, x, y, id, t: performance.now() }; },
+    move(x, y, pressed, id) { if (!v || v.input?.('move', x, y, id, pressed)) return; if (flick && flick.id === id) { flick.x = x; flick.y = y; } },
     up(x, y, id) {
-      if (v?.input?.('up', x, y, id)) return;
+      if (!v || v.input?.('up', x, y, id)) return;
       if (!flick || flick.id !== id) return;
       const dx = x - flick.x0, dy = y - flick.y0, ms = performance.now() - flick.t; flick = null;
       if (dy < -25 && ms < 1500 && !flight) throwBall(dx, -dy, ms);

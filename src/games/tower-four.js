@@ -14,6 +14,7 @@ let W = 300, H = 460;
 const GAP = 1.32, RISE = .74, R = .43;
 const peg = p => ({ x: (p % 4 - 1.5) * GAP, z: (((p / 4) | 0) - 1.5) * GAP });
 const WHO = [{ name: 'You', col: '#f2a01e' }, { name: 'Quill', col: '#22a79c' }];
+const _strip = [{ name: 'You', col: '#f2a01e', score: 0 }, { name: 'Quill', col: '#22a79c', score: 0 }];
 
 /* ----- the rules, as pure functions (Quill searches with them) ----- */
 const LINES = [];                                                   // every run of four cells: 76 of them
@@ -24,23 +25,47 @@ for (let x = 0; x < 4; x++) for (let y = 0; y < 4; y++) for (let z = 0; z < 4; z
   }
 const THROUGH = Array.from({ length: 64 }, (_, c) => LINES.filter(l => l.includes(c)));
 const height = (c, p) => { let h = 0; while (h < 4 && c[p + h * 16]) h++; return h; };
+const ORDER = [5, 6, 9, 10, 0, 3, 12, 15, 1, 2, 4, 7, 8, 11, 13, 14], EMPTY_MOVES = [];
 function play(s, p) {
   const c = s.c.slice(), cell = p + height(c, p) * 16, me = s.t + 1; c[cell] = me;
   let win = -1, line = null;
-  for (const l of THROUGH[cell]) if (l.every(i => c[i] === me)) { win = s.t; line = l; break; }
+  const lines = THROUGH[cell];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (c[l[0]] === me && c[l[1]] === me && c[l[2]] === me && c[l[3]] === me) { win = s.t; line = l; break; }
+  }
   if (win < 0 && !c.includes(0)) win = 2;                           // the block is full: a draw
   return { c, t: 1 - s.t, win, line, cell };
 }
-const moves = s => (s.win >= 0 ? [] : [5, 6, 9, 10, 0, 3, 12, 15, 1, 2, 4, 7, 8, 11, 13, 14].filter(p => !s.c[p + 48]));
+function moves(s) {
+  if (s.win >= 0) return EMPTY_MOVES;
+  const out = [];
+  for (let i = 0; i < 16; i++) { const p = ORDER[i]; if (!s.c[p + 48]) out.push(p); }
+  return out;
+}
 const WORTH = [0, 1, 6, 40, 0];
+const LINES_FLAT = new Uint8Array(LINES.length * 4);
+for (let i = 0; i < LINES.length; i++) { const l = LINES[i]; LINES_FLAT[i * 4] = l[0]; LINES_FLAT[i * 4 + 1] = l[1]; LINES_FLAT[i * 4 + 2] = l[2]; LINES_FLAT[i * 4 + 3] = l[3]; }
 function worth(s, p) {
   if (s.win >= 0) return s.win === 2 ? 0 : s.win === p ? 10000 : -10000;
   let v = 0; const c = s.c;
-  for (const l of LINES) { let a = 0, b = 0; for (const i of l) { if (c[i] === 1) a++; else if (c[i] === 2) b++; } if (!b) v += WORTH[a]; else if (!a) v -= WORTH[b]; }
+  for (let k = 0; k < LINES_FLAT.length; k += 4) {
+    let a = 0, b = 0;
+    for (let j = 0; j < 4; j++) { const cell = c[LINES_FLAT[k + j]]; if (cell === 1) a++; else if (cell === 2) b++; }
+    if (!b) v += WORTH[a]; else if (!a) v -= WORTH[b];
+  }
   return p ? -v : v;
 }
-const best = (c, who) => { let n = 0; for (const l of LINES) { let a = 0, b = 0; for (const i of l) { if (c[i] === who) a++; else if (c[i]) b++; } if (!b && a > n) n = a; } return n; };
-const brain = new Search({ moves, play: (s, m) => { const n = play(s, m); return { c: n.c, t: n.t, win: n.win }; }, turn: s => s.t, over: s => s.win >= 0, score: worth });
+function best(c, who) {
+  let n = 0;
+  for (let k = 0; k < LINES_FLAT.length; k += 4) {
+    let a = 0, b = 0;
+    for (let j = 0; j < 4; j++) { const cell = c[LINES_FLAT[k + j]]; if (cell === who) a++; else if (cell) b++; }
+    if (!b && a > n) n = a;
+  }
+  return n;
+}
+const brain = new Search({ moves, play, turn: s => s.t, over: s => s.win >= 0, score: worth });
 
 function make(api) {
   // the win-rate dial (Tiny Brains): Quill plays between a looser and a sharper game, following this
@@ -71,6 +96,7 @@ function make(api) {
     geo = new SphereGeometry(R, 24, 16);
     glass = WHO.map(w => pbr(w.col, { rough: .1, clear: 1 }));
     lit = WHO.map(w => pbr(w.col, { rough: .1, clear: 1, glow: 1.5 }));
+    for (const mw of [glass[0], glass[1], lit[0], lit[1]]) { const wm = new Mesh(geo, mw); wm.scale.setScalar(0); wm.frustumCulled = false; T.board.add(wm); }
     marks = Array.from({ length: 16 }, (_, p) => { const r = ring('#ffe08a', { r: .5, w: .022, glow: .5 }), q = peg(p); r.position.set(q.x, .02, q.z); T.board.add(r); return r; });
   }
   const seat = cell => { const q = peg(cell % 16); return { x: q.x, y: .06 + ((cell / 16) | 0) * RISE + R * .88, z: q.z }; };
@@ -121,7 +147,8 @@ function make(api) {
     },
     draw(c) {
       T.draw(c, W, H);
-      const y = T.strip(c, W, WHO.map((w, i) => ({ name: w.name, col: w.col, score: best(s.c, i + 1) })), state === 'done' ? -1 : state === 'you' ? 0 : 1);
+      _strip[0].score = best(s.c, 1); _strip[1].score = best(s.c, 2);
+      const y = T.strip(c, W, _strip, state === 'done' ? -1 : state === 'you' ? 0 : 1);
       T.status(c, W, y, state === 'done' ? (s.win === 0 ? 'Four in a row. You win!' : s.win === 1 ? 'Quill makes four' : 'The block is full: a draw') : state === 'you' ? 'Tap a peg to drop a bead' : s.t ? 'Quill is thinking…' : '');
       T.hud(c, W, H);
     },
