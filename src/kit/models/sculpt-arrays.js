@@ -295,6 +295,7 @@ export function sculptMultiArrays(shapes, o = {}) {
     if (b.sdf.length) {
       const sdfList = [...b.sdf, ...b.cuts, ...globalCuts];
       const arr = sculptArrays(sdfList, { blend, res, bounds, colour: defaultCol });
+      if (uvTile !== 1) for (let i = 0; i < arr.U.length; i++) arr.U[i] /= uvTile;   // (the same tiling as the rigid parts beside it)
       if (arr.P.length > 0 && arr.I.length > 0) slotParts.push(arr);
     }
     for (const r of b.rigids) {

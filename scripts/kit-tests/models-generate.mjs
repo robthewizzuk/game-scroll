@@ -135,6 +135,19 @@ import * as T from 'three';
   assert.ok(decoded.materials[1].heightBlend, 'round-trip preserves heightBlend slot');
   const builtFromTensor = assemble(encoded, { res: 16 });
   assert.ok(builtFromTensor.isGroup && builtFromTensor.userData.slots.includes(0) && builtFromTensor.userData.slots.includes(1), 'assemble builds straight from Float32Array(320)');
+  // a builder's thing keeps the builder's own materials part by part: a re-skin takes its main material only (a car's
+  // body, not its glass, tyres and lamps), and asking for no wear leaves the builder's own ageing on
+  const matsOf = o => { const m = new Set(); o.traverse(x => { if (x.isMesh) m.add(x.material); }); return m; };
+  const plainCar = assemble({ domain: 'vehicle', kind: 'car', seed: 2 }), skinned = assemble({ domain: 'vehicle', kind: 'car', seed: 2, materials: ['cobbles', 'paint'] });
+  const was = [], now = []; plainCar.traverse(x => { if (x.isMesh) was.push(x.material); }); skinned.traverse(x => { if (x.isMesh) now.push(x.material); });
+  const changed = now.filter((m, i) => m !== was[i]).length, from = new Set(was.filter((m, i) => m !== now[i]));
+  assert.ok(changed > 0 && from.size === 1 && matsOf(skinned).size > 3, `a re-skin takes the car's main material only, wherever it is (${changed} of ${now.length} parts, ${from.size} material before)`);
+  assert.ok(!('wear' in decodeSpec(encodeSpec({ domain: 'prop', kind: 'crate' }))), 'a tensor with no wear in it asks for none: a builder keeps its own ageing (wear: false would take it off)');
+  // seeded variation stretches the shape, and the points and parts on it move with it
+  const tipped = assemble({ domain: 'sculpt', seed: 7, res: 16, shapes: [{ box: [.2, 1, .2], at: [0, .5, 0], rigid: true }], points: { tip: [0, 1, 0] }, parts: [{ as: 'cap', at: [0, 1, 0], res: 12, shapes: [{ ball: .05 }] }] });
+  tipped.updateMatrixWorld(true);
+  const top = new T.Box3().setFromObject(tipped.children[0]).max.y, tipY = tipped.points.tip.getWorldPosition(new T.Vector3()).y, capY = tipped.getObjectByName('cap').getWorldPosition(new T.Vector3()).y;
+  assert.ok(Math.abs(tipY - top) < 1e-3 && Math.abs(capY - top) < 1e-3, `a point and a part at the tip stay at the tip when the seed stretches it (${tipY.toFixed(3)}, ${capY.toFixed(3)} at ${top.toFixed(3)})`);
   console.log('gs.models: Option A+B+C assemble & tensor bridge ok');
 }
 
@@ -158,7 +171,7 @@ import * as T from 'three';
   const sSword = generate.spec('glowing cyan rune crystal sword', { seed: 11 });
   assert.equal(sSword.domain, 'sculpt', 'runic crystal sword routes to custom multi-slot sculpt');
   assert.ok(Array.isArray(sSword.shapes) && sSword.shapes.length >= 2, 'sculpt predicts multiple primitives');
-  assert.equal(sSword.wear, false, 'clean prompt avoids phantom wear');
+  assert.equal(sSword.wear, undefined, 'clean prompt avoids phantom wear');
   const swGlow = Array.isArray(sSword.materials[0]) ? sSword.materials[0][1]?.glow : sSword.materials[0]?.glow;
   assert.ok(swGlow > 1.0, 'glowing rune sword predicts glow > 1');
 
@@ -176,6 +189,12 @@ import * as T from 'three';
   assert.equal(sTree.domain, 'tree', 'pine tree routes to tree domain');
   assert.equal(sTree.kind, 'pine', 'pine kind predicted');
   assert.ok(sTree.wear?.snow > 0.5 && sTree.wear?.moss < 0.1, 'snowy prompt sets wear.snow cleanly');
+
+  // a builder's thing: its own materials (the network's kept as suggested), the prompt's colour and a vehicle's style
+  const sPolice = generate.spec('police car', { seed: 3 }), sRed = generate.spec('red sports car', { seed: 3 });
+  assert.ok(sPolice.domain === 'vehicle' && sPolice.options?.style === 'police' && !sPolice.materials && sPolice.suggested && !sPolice.colour, 'police car: the police style with its own materials and colours');
+  assert.ok(sRed.options?.style === 'sports' && /^#/.test(sRed.colour), 'red sports car: the sports style in the colour asked for');
+  assert.ok(generate.spec('police car', { seed: 3, reskin: true }).materials, 'reskin: true puts the network\'s materials on');
 
   const sDragon = generate.spec('emerald dragon', { seed: 11 });
   assert.equal(sDragon.domain, 'creature', 'dragon routes to creature domain');

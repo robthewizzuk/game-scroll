@@ -1,0 +1,63 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#222">
+<script type="module">
+// gs.models.generate laid out to look over, for scripts/gen3d-model/sheet.cjs: a cell for each prompt (or sketch), drawn three
+// quarters from the front in a Next Gen view, labelled with what the network picked. &plain adds, under each one that went to a
+// builder (prop, weapon, vehicle...), the same builder's own thing with no materials of the network's, to compare.
+//   ?prompts=wooden crate|police car|glowing cyan rune sword   &sketch=sword,star (built-in test drawings)   &seed=3   &cols=6
+//   &cell=300x260   &plain   &zoom=3 (closer)   &gpu (WebGPU)
+import gs, { loadParts } from '../../../src/gamescroll.js';
+import { setGpuPick, prepareGPU } from '../../../src/kit/gpu.js';
+const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
+setGpuPick(GPU ? 'webgpu' : 'webgl');
+const SKETCH = {   // a few drawings as strokes in screen space (y down)
+  sword: [[{ x: 50, y: 5 }, { x: 56, y: 70 }, { x: 50, y: 78 }, { x: 44, y: 70 }, { x: 50, y: 5 }], [{ x: 30, y: 72 }, { x: 70, y: 72 }], [{ x: 50, y: 78 }, { x: 50, y: 98 }]],
+  star: [Array.from({ length: 11 }, (_, i) => { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 20 : 48; return { x: 50 + Math.cos(a) * r, y: 50 + Math.sin(a) * r }; })],
+  tree: [[{ x: 46, y: 98 }, { x: 46, y: 60 }], [{ x: 54, y: 98 }, { x: 54, y: 60 }], Array.from({ length: 25 }, (_, i) => { const a = i / 24 * Math.PI * 2; return { x: 50 + Math.cos(a) * 30, y: 38 + Math.sin(a) * 28 }; })],
+  squiggle: [Array.from({ length: 30 }, (_, i) => ({ x: 10 + i * 3, y: 50 + Math.sin(i * .6) * 20 }))],
+};
+try {
+  await loadParts();
+  if (GPU && !await prepareGPU()) throw new Error('WebGPU did not start in this browser');
+  const T = gs.THREE, frame = () => new Promise(r => requestAnimationFrame(r)), M = gs.models;
+  await M.generate.load();
+  const items = [...(Q.get('prompts') || 'wooden crate|police car|glowing cyan rune sword|oak tree|dragon|magic staff').split('|').filter(Boolean).map(p => ({ label: p, input: p })),
+    ...(Q.get('sketch') || '').split(',').filter(Boolean).map(k => ({ label: 'sketch: ' + k, input: SKETCH[k] }))];
+  const seed = +(Q.get('seed') || 3), cols = +(Q.get('cols') || 6), [cw, ch] = (Q.get('cell') || '300x260').split('x').map(Number), plain = Q.has('plain'), zoom = +(Q.get('zoom') || 1);
+  window.__hd.force = 2; window.__hd.upscale = false; window.__hd.hold = false;
+  const cell = document.createElement('canvas'); cell.width = cw; cell.height = ch; const cx = cell.getContext('2d');
+  const rowsPer = plain ? 2 : 1, rows = Math.ceil(items.length / cols) * rowsPer;
+  const sheet = document.createElement('canvas'); sheet.width = cw * Math.min(cols, items.length); sheet.height = ch * rows; const sx = sheet.getContext('2d'); document.body.append(sheet);
+  const v = new gs.hd.HDView({ bg: '#aab4c0', fog: 0, env: .6, amb: .5 });
+  const sun = gs.hd.sun('#fff2e0', 1.7, 30, [.5, .8, .6]); v.scene.add(sun, sun.target); v.sun = sun;
+  const sky = new gs.sky.Sky(v, { time: 15, env: true, clouds: .5 }); sky.update(0);
+  const ground = new T.Mesh(new T.PlaneGeometry(400, 400).rotateX(-Math.PI / 2), gs.hd.pbr('#8a8884', { rough: .92 })); ground.receiveShadow = true; v.scene.add(ground);
+  const info = [], box = new T.Box3(), size = new T.Vector3(), mid = new T.Vector3();
+  const shoot = async (obj, x, y, text) => {
+    v.scene.add(obj); obj.updateMatrixWorld(true); const fit = () => { box.makeEmpty(); obj.traverseVisible(m => { if (m.isMesh) box.expandByObject(m, true); }); }; fit();
+    if (box.isEmpty()) box.set(new T.Vector3(-.5, 0, -.5), new T.Vector3(.5, 1, .5));
+    if (box.min.y < 0 || box.min.y > .05) { obj.position.y -= box.min.y; obj.updateMatrixWorld(true); fit(); }   // (stood on the ground)
+    box.getSize(size); box.getCenter(mid); const big = Math.max(size.x, size.y, size.z, .2), d = (big * 2.2 + .4) / zoom;
+    v.cam.fov = 34; v.cam.aspect = cw / ch; v.cam.near = .05; v.cam.far = 600; v.cam.updateProjectionMatrix();
+    v.cam.position.set(mid.x + d * .62, mid.y + big * .35, mid.z + d * .78); v.cam.lookAt(mid); v.cut?.(); sun.follow(mid.x, 0, mid.z);
+    for (let n = 0; n < 4; n++) { v.t = n / 60; v.render(cx, cw, ch); await frame(); }
+    sx.drawImage(cell, x * cw, y * ch); sx.font = '12px sans-serif'; sx.fillStyle = '#000';
+    text.forEach((t, i) => sx.fillText(t, x * cw + 5, y * ch + 14 + i * 14));
+    v.scene.remove(obj);
+  };
+  const again = async f => { for (let k = 0; k < 20; k++) { try { return f(); } catch (e) { if (!e.kitLoading) throw e; await e.kitLoading; } } return f(); };   // (as a loading card does: wait for what a builder needs, then again)
+  let tris = o => { let t = 0; o.traverse(m => { if (m.isMesh) t += (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3; }); return Math.round(t); };
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i], x = i % cols, y = Math.floor(i / cols) * rowsPer, t0 = performance.now();
+    const obj = await again(() => M.generate(it.input, { seed, ...(Q.get('uv') ? { uvTile: +Q.get('uv') } : {}) })), ms = performance.now() - t0, S = obj.userData.generatedSpec;
+    const what = S.domain + (S.kind ? ':' + S.kind : '') + (S.freeform ? ' freeform' : '') + '  ' + (S.confidence ?? '');
+    const mats = (S.materials || S.suggested || []).map(m => typeof m === 'string' ? m : Array.isArray(m) ? m[0] : Object.keys(m).find(k => k !== 'glow' && k !== 'bias')).join(', ');
+    let meshes = 0; obj.traverse(o => { if (o.isMesh) meshes++; });
+    info.push(`${it.label.padEnd(30)} ${what.padEnd(28)} ${String(tris(obj)).padStart(6)} tris ${String(meshes).padStart(3)} meshes ${ms.toFixed(0).padStart(5)} ms  ${mats}`);
+    await shoot(obj, x, y, [it.label, what, mats]);
+    if (plain) {
+      if (S.domain !== 'sculpt') { const own = await again(() => M.assemble({ domain: S.domain, kind: S.kind, seed: S.seed, anchor: S.anchor, targetSize: S.targetSize })); await shoot(own, x, y + 1, [it.label + ' (builder, own materials)']); }
+    }
+  }
+  window.result = { sheet: sheet.toDataURL(), info, backend: window.__hd.info.backend };
+} catch (e) { window.result = { error: String(e && e.stack || e) }; }
+</script>

@@ -21,3 +21,13 @@ OPENBLAS_NUM_THREADS=1 python3 scripts/gen3d-model/train.py scripts/gen3d-model/
 node scripts/gen3d-model/verify.mjs
 npm run kit-test
 ```
+
+## Looking at what it makes
+```bash
+node scripts/gen3d-model/sheet.cjs out.png "prompts=police car|red sports car|glowing cyan rune sword" sketch=sword,star,squiggle plain
+node scripts/gen3d-model/sheet.cjs out.png "prompts=glowing cyan rune sword|dragonscale shield" zoom=1.4 --webgpu
+```
+A cell for each prompt or test drawing, labelled with what the network picked; `plain` adds the builder's own thing
+under each one that went to a builder, `zoom` comes closer, `uv=` tries another texture repeat. Look at both backends.
+The weights file (`src/kit/models/gen-model.js`) is 568 KB as JavaScript (the 416 KB of weights written as base64), in
+its own chunk, loaded the first time a game asks for `generate`.

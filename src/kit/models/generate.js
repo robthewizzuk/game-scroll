@@ -6,6 +6,7 @@
 import { lazy } from '../lazy.js';
 import { ASSEMBLE_SCHEMA, decodeSpec, assemble } from './assemble.js';
 import { IN_DIM, OUT_CONT_DIM, CAT_DEFS, encodeInput } from './gen-features.js';
+import { vehicle } from './vehicles.js';
 
 const model = lazy('3D generator', () => import('./gen-model.js').then(m => unpack(m.GEN_MODEL)));
 
@@ -374,10 +375,34 @@ function buildFinalSpec(input, o = {}, inferred = null) {
  * Pass `{ mode: 'freeform' }` (or leave default `'auto'` on novel sketches) to extrude arbitrary 2D strokes directly
  * into a beveled 3D sculpt skinned with the predicted Option B PBR material.
  */
+// Words that name a colour outright (from the dataset's colours, without the ones that also name a stuff: steel, ice, oak...)
+const COLOUR_WORD = /\b(crimson|red|scarlet|ruby|azure|blue|cobalt|sapphire|emerald|green|jade|viridian|golden|gold|gilded|amber|yellow|cyan|aqua|violet|purple|amethyst|silver|chrome|white|obsidian|black|ebony|copper|bronze|orange|brown|walnut|tan)\b/i;
+const promptOf = input => typeof input === 'string' ? input : (input && typeof input === 'object' && !ArrayBuffer.isView(input) && typeof (input.prompt ?? input.text) === 'string' ? input.prompt ?? input.text : '');
+/**
+ * A builder's thing (prop, weapon, vehicle, building, fort, creature, tree) keeps the builder's own materials, made for
+ * each of its parts (a car's glass, tyres and lamps, a crate's planks and its ageing): the network's materials go on it
+ * only with reskin: true (then onto its main material alone). A colour named in the prompt is the builder's own colour
+ * (a weapon's: its polymer parts), and a vehicle's style named in it (police, taxi, jet, fire...) is its style. What
+ * the network picked is kept on the spec as suggested.
+ */
+function builderSpec(spec, input, o) {
+  if (spec.domain === 'sculpt') return spec;
+  const text = promptOf(input), out = { ...spec };
+  if (!o.reskin) { if (out.materials) out.suggested = out.materials; delete out.materials; }
+  if (!COLOUR_WORD.test(text) && o.colour === undefined && o.color === undefined) delete out.colour;
+  else if (out.domain === 'weapon' && out.colour) { out.finish = out.colour; delete out.colour; }
+  if (out.domain === 'vehicle' && out.kind) {
+    const styles = vehicle.kinds?.[out.kind] || [], words = text.toLowerCase().split(/[^a-z]+/);
+    const st = styles.find(s => words.includes(s) || words.includes(s + 's') || (s === 'double' && words.includes('decker')) || (s === 'medic' && words.includes('ambulance')));
+    if (st) out.options = { ...(out.options || {}), style: st };
+  }
+  return out;
+}
+
 export function generate(input, o = {}) {
-  const { spec, tensor } = buildFinalSpec(input, o);
+  const built = buildFinalSpec(input, o), tensor = built.tensor, spec = builderSpec(built.spec, input, o);
   const overrides = {};
-  for (const k of ['targetSize', 'anchor', 'wear', 'colour', 'color', 'res', 'blend', 'seed', 'vary', 'name', 'options']) {
+  for (const k of ['targetSize', 'anchor', 'wear', 'colour', 'color', 'res', 'blend', 'seed', 'vary', 'name', 'options', 'uvTile']) {
     if (o[k] !== undefined) overrides[k] = o[k];
   }
   const finalSpec = Object.keys(overrides).length ? { ...spec, ...overrides } : spec;
@@ -394,7 +419,7 @@ generate.tensor = function tensor(input, o = {}) {
 
 /** Runs inference and decodes to an Option A+B+C `AssetSpec` without meshing. */
 generate.spec = function spec(input, o = {}) {
-  return buildFinalSpec(input, o).spec;
+  return builderSpec(buildFinalSpec(input, o).spec, input, o);
 };
 
 /** Preloads the ~416 KB int8 weights so synchronous `generate()` calls never throw `StillLoading`. */

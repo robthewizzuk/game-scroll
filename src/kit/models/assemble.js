@@ -5,7 +5,7 @@
 //   - Option C: seeded parametric domain builders (prop, weapon, vehicle, building, fort, creature, tree)
 // plus a compact 320-float [0..1] tensor schema (decodeSpec / encodeSpec) for on-device NPU/ONNX generation.
 // Kit use only: games reach assemble, decodeSpec, encodeSpec and ASSEMBLE_SCHEMA on gs.models.
-import { Box3, Color, Group, Mesh, Object3D, Vector3 } from 'three';
+import { Box3, Color, Group, Mesh, Object3D, Quaternion, Vector3 } from 'three';
 import { NAMES, RECIPES } from './recipes.js';
 import { sculpt, resolveMat } from './sculpt.js';
 import { wear } from './wear.js';
@@ -153,7 +153,7 @@ export function decodeSpec(vec, o = {}) {
   const mossAmt = f(10), snowAmt = f(11);
   const wear = wearAmt > .05 || mossAmt > .05 || snowAmt > .05
     ? { edges: Number(wearAmt.toFixed(2)), dirt: Number((wearAmt * .85).toFixed(2)), moss: Number(mossAmt.toFixed(2)), snow: Number(snowAmt.toFixed(2)) }
-    : false;
+    : undefined;   // (none: a builder keeps its own ageing)
   const hasDomainCol = f(15) > .5;
   const colour = hasDomainCol ? hexOf(f(12), f(13), f(14)) : undefined;
   const shapeCount = Math.min(MAX_PRIMS, Math.round(f(8) * MAX_PRIMS));
@@ -252,7 +252,7 @@ export function decodeSpec(vec, o = {}) {
     ...(colour ? { colour } : {}),
     blend,
     res,
-    wear,
+    ...(wear ? { wear } : {}),
     materials,
     ...(shapes.length ? { shapes } : {}),
   };
@@ -394,11 +394,14 @@ function expandShapes(shapes) {
   });
 }
 
+// A builder's materials: an array is by slot number, its first also the builder's main material (main); an object
+// is by slot or part name, with main (the material that covers most of it, wherever it is used) and default (every part).
 function resolveMaterialMap(materials) {
   if (!materials) return null;
   if (Array.isArray(materials)) {
     const out = {};
-    materials.forEach((m, i) => { out[i] = resolveMat(m); out[String(i)] = out[i]; });
+    materials.forEach((m, i) => { out[i] = resolveMat(m); });
+    if (out[0]) out.main = out[0];
     return out;
   }
   if (typeof materials === 'object') {
@@ -409,16 +412,35 @@ function resolveMaterialMap(materials) {
   return null;
 }
 
+// Re-skins a builder's parts by name or slot, its main material, or all of them (default). Parts nobody named keep
+// the builder's own material: a car's glass, tyres and lamps stay glass, rubber and lamps whatever its body becomes.
+const _a = new Vector3(), _b = new Vector3(), _d = new Vector3();
+function areaOf(g) {
+  const P = g.attributes.position, I = g.index, n = I ? I.count : P.count; let a = 0;
+  for (let i = 0; i < n; i += 3) {
+    const i0 = I ? I.getX(i) : i, i1 = I ? I.getX(i + 1) : i + 1, i2 = I ? I.getX(i + 2) : i + 2;
+    _a.fromBufferAttribute(P, i1).sub(_d.fromBufferAttribute(P, i0)); _b.fromBufferAttribute(P, i2).sub(_d);
+    a += _a.cross(_b).length() / 2;
+  }
+  return a;
+}
+const withColours = new WeakMap();   // (a part with vertex colours, its wear, keeps them on its new material)
 function applyReskin(root, matMap) {
   if (!matMap) return;
-  let idx = 0;
-  root.traverse(obj => {
-    if (!obj.isMesh) return;
-    const slotKey = obj.userData.materialSlot ?? obj.name;
-    const mat = matMap[slotKey] ?? matMap[String(slotKey)] ?? matMap[idx] ?? matMap[String(idx)] ?? matMap.default;
-    if (mat) obj.material = mat;
-    idx++;
-  });
+  const meshes = []; root.traverse(o => { if (o.isMesh && !Array.isArray(o.material)) meshes.push(o); });
+  let main = null;
+  if (matMap.main) {
+    const by = new Map(); root.updateMatrixWorld(true);
+    for (const m of meshes) { const s = new Vector3(); m.matrixWorld.decompose(_d, new Quaternion(), s); by.set(m.material, (by.get(m.material) || 0) + areaOf(m.geometry) * Math.abs(s.x * s.y)); }
+    let most = -1; for (const [mat, a] of by) if (a > most) { most = a; main = mat; }
+  }
+  for (const m of meshes) {
+    const key = m.userData.materialSlot ?? m.name;
+    let mat = (key !== '' && key !== undefined ? matMap[key] : undefined) ?? (main && m.material === main ? matMap.main : undefined) ?? matMap.default;
+    if (!mat) continue;
+    if (m.geometry.attributes.color && !mat.vertexColors) { let c = withColours.get(mat); if (!c) { c = mat.clone(); c.vertexColors = true; withColours.set(mat, c); } mat = c; }
+    m.material = mat;
+  }
 }
 
 const _box = new Box3(), _sz = new Vector3(), _ctr = new Vector3();
@@ -484,12 +506,14 @@ export function assemble(spec, opts = {}, _depth = 0) {
   const domCol = colour ?? color;
 
   let root;
+  // (a sculpt's textures repeat 4 times a metre of the shape as built, uvTile .25: a recipe's pattern is made for a
+  // metre-wide tile, and on a sword or a hammer at 1 its runes, scales and stripes are each as big as the thing)
   if (domain === 'sculpt') {
     const shapes = Array.isArray(merged.shapes)
       ? expandShapes(merged.shapes)
       : typeof merged.shapes === 'function' ? merged.shapes : [];
     const built = (typeof shapes === 'function' || shapes.length)
-      ? sculpt(shapes, { blend, res, bounds, colour: domCol, materials: merged.materials, wear: wr, group: true, name: name || 'asset' })
+      ? sculpt(shapes, { blend, res, bounds, colour: domCol, materials: merged.materials, wear: wr, group: true, name: name || 'asset', uvTile: merged.uvTile ?? .25 })
       : new Group();
     if (built.isBufferGeometry) {
       root = new Group();
@@ -504,20 +528,12 @@ export function assemble(spec, opts = {}, _depth = 0) {
       root.add(mesh);
       root.userData.slots = [0];
     } else root = built;
-    if (merged.vary !== false && !merged.freeform && seed > 0) {
-      const sv = sculptSeedScale(seed);
-      if (sv) {
-        for (const ch of root.children) {
-          ch.position.set(ch.position.x * sv[0], ch.position.y * sv[1], ch.position.z * sv[2]);
-          ch.scale.set(ch.scale.x * sv[0], ch.scale.y * sv[1], ch.scale.z * sv[2]);
-        }
-      }
-    }
   } else {
     const matMap = resolveMaterialMap(merged.materials);
     const opt = { ...(merged.options || {}), seed, ...(domCol ? { colour: domCol } : {}) };
-    if (wr !== undefined && wr !== false) opt.wear = wr;
-    else if (wr === false) opt.wear = false;
+    // (no wear asked for: the builder's own ageing, as it comes; false: none)
+    if (merged.wear !== undefined) opt.wear = domain === 'vehicle' && typeof wr === 'object' && wr ? Math.max(wr.edges ?? 0, wr.dirt ?? 0) : wr === true ? undefined : wr;
+    if (matMap && (domain === 'building' || domain === 'fort') && matMap.main && !matMap.wall) matMap.wall = matMap.main;   // (their main material is the wall)
     if (domain === 'prop') root = prop(kind || 'crate', opt);
     else if (domain === 'weapon') root = weapon(kind || 'pistol', { ...opt, ...(merged.finish ? { finish: merged.finish } : {}), ...(merged.style ? { style: merged.style } : {}) });
     else if (domain === 'vehicle') root = vehicle(kind || 'car', opt);
@@ -530,6 +546,7 @@ export function assemble(spec, opts = {}, _depth = 0) {
   }
 
   if (name) root.name = name;
+  const own = new Set(root.children);   // (the sculpt's own meshes: what seeded variation stretches)
   if (Array.isArray(parts)) {
     for (const p of parts) {
       if (!p || typeof p !== 'object') continue;
@@ -557,6 +574,13 @@ export function assemble(spec, opts = {}, _depth = 0) {
     }
   }
 
+  // seeded variation of a sculpt's proportions: its meshes stretched, and the parts and points on it moved with them
+  // (so a grip, a tip or a part placed on it stays where it was on the shape)
+  const sv = domain === 'sculpt' && merged.vary !== false && !merged.freeform ? sculptSeedScale(seed) : null;
+  if (sv) for (const ch of root.children) {
+    ch.position.set(ch.position.x * sv[0], ch.position.y * sv[1], ch.position.z * sv[2]);
+    if (own.has(ch)) ch.scale.set(ch.scale.x * sv[0], ch.scale.y * sv[1], ch.scale.z * sv[2]);
+  }
   normalizeRoot(root, { anchor, targetSize });
   root.userData.assemble = { domain, kind: kind || null, seed, slots: root.userData.slots || [] };
   root.userData.assetSpec = spec;

@@ -5052,6 +5052,12 @@ export interface AssetSpec {
   materials?: BlendGraphSlotSpec[] | Record<string, BlendGraphSlotSpec>;
   shapes?: SculptShape[] | ((x: number, y: number, z: number) => number);
   parts?: AssemblePartSpec[]; points?: Record<string, [number, number, number]>; options?: Record<string, Loose>;
+  /** Seeded variation of a sculpt's proportions (on when seed > 0; its points and parts move with it). */
+  vary?: boolean;
+  /** A sculpt's texture repeat: metres of the shape a tile covers (.25: 4 a metre). */
+  uvTile?: number;
+  /** generate(): the network's materials for a builder's thing, not put on unless reskin: true. */
+  suggested?: BlendGraphSlotSpec[];
   [k: string]: Loose;
 }
 export interface AssembleSchema {
@@ -5121,7 +5127,7 @@ export interface ModelsPart {
   readonly props: readonly string[];
   /** A mesh (BufferGeometry) from soft SDF shapes, or a multi-material THREE.Group when shapes use `material_slot_id` / `slot`, `rigid: true` (un-voxelized box/ball/cylinder/cone/torus/capsule), or `{ extrude: [[x, y], ...], depth, bevel, holes, taper }` (thin blades/wings/fins), or when `o.materials` / `o.group` is set. Plain SDF shapes return a shared BufferGeometry; multi-material calls return a Group of per-slot Meshes whose cached BufferGeometries reuse across re-skins. */
   sculpt(shapes: SculptShape[] | ((x: number, y: number, z: number) => number), o?: { blend?: number; res?: number; bounds?: [[number, number, number], [number, number, number]]; colour?: string; color?: string; materials?: BlendGraphSlotSpec[] | Record<string, BlendGraphSlotSpec>; wear?: boolean | Record<string, Loose>; group?: boolean; uvTile?: number; shadows?: boolean; receiveShadow?: boolean; name?: string }): Loose;
-  /** Unified Option A + B + C procedural/hybrid 3D builder: accepts an `AssetSpec` (custom multi-slot/extruded `sculpt` + blend-graph `materials`, or Option C `domain` builder `prop`/`weapon`/`vehicle`/`building`/`fort`/`creature`/`tree` with slot re-skinning, nested `parts`, `wear`, `anchor`, `targetSize`, `points`) or a normalized 320-float tensor from on-device NPU/ONNX inference. */
+  /** Unified Option A + B + C procedural/hybrid 3D builder: accepts an `AssetSpec` (custom multi-slot/extruded `sculpt` + blend-graph `materials`, or Option C `domain` builder `prop`/`weapon`/`vehicle`/`building`/`fort`/`creature`/`tree` with `materials` by part name, `main` or `default` (an array: by slot, its first also `main`; parts nobody named keep the builder's own), nested `parts`, `wear`, `anchor`, `targetSize`, `points`) or a normalized 320-float tensor from on-device NPU/ONNX inference. */
   assemble(spec: AssetSpec | Float32Array | number[], o?: Partial<AssetSpec>): Loose;
   /** Decodes a normalized [0..1] 320-float NPU/ONNX output tensor into a deterministic Option A+B+C `AssetSpec`. */
   decodeSpec(vec: Float32Array | number[], o?: { seed?: number }): AssetSpec;
@@ -5129,9 +5135,9 @@ export interface ModelsPart {
   encodeSpec(spec?: AssetSpec): Float32Array;
   /** Versioned schema describing the 320-float NPU tensor layout, supported domains, recipes, extrude profiles and mask kinds. */
   readonly ASSEMBLE_SCHEMA: AssembleSchema;
-  /** Generates a 3D asset (`THREE.Group`) live on-device from a text prompt, 2D sketch strokes (`[[{x, y}]]`), or `{ prompt, sketch, seed }`. Lazy-loads compact ~416 KB int8 weights on first call (`await generate.load()` to preload). Supports `{ mode: 'freeform' }` (or `'auto'` fallback on novel sketches) to extrude arbitrary 2D strokes directly into a beveled 3D sculpt. */
+  /** Generates a 3D asset (`THREE.Group`) live on-device from a text prompt, 2D sketch strokes (`[[{x, y}]]`), or `{ prompt, sketch, seed }`. Lazy-loads compact ~416 KB int8 weights on first call (`await generate.load()` to preload). Supports `{ mode: 'freeform' }` (or `'auto'` fallback on novel sketches) to extrude arbitrary 2D strokes directly into a beveled 3D sculpt. A builder's thing (prop, weapon, vehicle...) keeps the builder's own materials: a colour named in the prompt is its colour, a vehicle style named (police, taxi, fire, jet...) its style, the network's materials are on the spec as `suggested` and go on (its main material only) with `reskin: true`. Sculpts' textures repeat 4 times a metre (`uvTile`, .25). */
   generate: {
-    (input: string | { x: number; y: number }[][] | { points: { x: number; y: number }[] }[] | Float32Array | { prompt?: string; text?: string; sketch?: { x: number; y: number }[][] | Float32Array; strokes?: { x: number; y: number }[][]; seed?: number }, o?: { seed?: number; temperature?: number; mode?: 'auto' | 'archetype' | 'freeform'; freeformThreshold?: number; depth?: number; bevel?: number; vary?: boolean; targetSize?: number; anchor?: 'origin' | 'bottom' | 'center'; wear?: boolean | Record<string, Loose>; colour?: string; color?: string; res?: number; blend?: number; name?: string }): Loose;
+    (input: string | { x: number; y: number }[][] | { points: { x: number; y: number }[] }[] | Float32Array | { prompt?: string; text?: string; sketch?: { x: number; y: number }[][] | Float32Array; strokes?: { x: number; y: number }[][]; seed?: number }, o?: { seed?: number; temperature?: number; mode?: 'auto' | 'archetype' | 'freeform'; freeformThreshold?: number; depth?: number; bevel?: number; vary?: boolean; reskin?: boolean; uvTile?: number; options?: Record<string, Loose>; targetSize?: number; anchor?: 'origin' | 'bottom' | 'center'; wear?: boolean | Record<string, Loose>; colour?: string; color?: string; res?: number; blend?: number; name?: string }): Loose;
     spec(input: Loose, o?: Loose): AssetSpec;
     tensor(input: Loose, o?: Loose): Float32Array;
     load(): Promise<Loose>;

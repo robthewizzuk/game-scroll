@@ -363,7 +363,7 @@ export function compileGraph(spec, O, seed = 0) {
       case 'fbm':
       case 'cells': {
         const wFn = n.warp ? compileScalar(n.warp.expr) : null, ws = n.warp?.strength || 0;
-        const per = P * gcd(n.ix, n.iy), Os = reseed(O0, seed ? 0 : 0);
+        const per = P * gcd(n.ix, n.iy), Os = O0;
         const wp = wFn ? p => { const d = O0.mul(O0.sub(wFn(p), .5), ws); return O0.shift(p, d, d); } : p => p;
         const qFn = (n.ix === 1 && n.iy === 1) ? wp : p => O0.scale(wp(p), n.ix, n.iy);
         if (n.kind === 'noise') return p => Os.noise(qFn(p), per, n.seed);
