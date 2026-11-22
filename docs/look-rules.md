@@ -47,7 +47,9 @@ lamps (`v.placeLamps`) reflect long in the wet ground.
 ## 5. Give light something to do
 
 - Beams (`v.beams`) need gaps: slats, fences, trees, a doorway. Fog (`v.look('fog')`) makes them read.
-- Bloom is for lights and glints, not for white walls; keep `v.bloom` under 1.
+- Bloom is for lights and glints, not for white walls; keep `v.bloom` under 1. The view sees to the walls (only the
+  light over about 1 blooms), so set how much a thing glows with its `glow`: 1.5 to 3 reads as lit, 4 to 6 as a
+  lamp, more only for a bare bulb seen small. A big glowing thing close to the camera needs less than a small far one.
 - Glare and lens flare only when the sun or a lamp is actually in view.
 
 ## 6. Finish the picture like a camera would

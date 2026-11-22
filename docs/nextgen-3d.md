@@ -85,8 +85,8 @@ ceilings), `neon-drift.js` (drift racer on a wet neon street circuit), `storm-ho
   mask, below) and the froxel fog's sunlight through it. `__hd.effectLights = false` turns all of this
   off (the Embers engine test scene compares the two).
 - **Post-processing**, one shared chain: HDR render with MSAA (or a light FXAA on lower tiers), ground-truth ambient occlusion
-  (GTAO), bloom (anything brighter than about 1 glows: emissive above 1, particle colours above
-  1), ACES filmic tone mapping, and a colour grade (vignette, film grain, slight lens fringing at
+  (GTAO), bloom (the light over about 1 glows: `glow` above 1, particle colours above 1; a `glow` of 2
+  gives a soft halo, 4 and up a strong one, and a white wall in the sun gives none), ACES filmic tone mapping, and a colour grade (vignette, film grain, slight lens fringing at
   the edges, and a red "hurt" tint you set with `v.hurt = 0..1`). A game can add its own grade and
   sun glare in the same pass (`v.grade`, `v.glare`, below).
 - **Particles** (`new Particles(v, { max, additive })`): soft camera-facing points. Additive for
@@ -265,7 +265,11 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   Don't draw anything into the card's canvas before `v.render()`: it is cleared there.
 - Bloom, tone mapping and the colour grade are one final full-screen pass. The bloom is a short
   down/up-sampling chain at half resolution and below (9 small passes, was 13 bigger ones plus two
-  full-screen ones).
+  full-screen ones). Only the light over the threshold blooms (a colour is as bright as its strongest
+  channel, so a blue lamp blooms like a white one), and each wider level adds half of the one before it,
+  so a big bright thing keeps its shape instead of washing the picture out. The numbers, and why, are in
+  `src/kit/bloom.js`, shared by both renderers; `PICK=bloom node scripts/look-compare.cjs save <dir>` (and
+  with `--webgpu`) checks them.
 - Shadow maps are only redrawn when a shadow caster or a shadow light has moved, turned, appeared or
   hidden, and each light only for the casters its own shadow can see, on WebGL and WebGPU
   (`__hd.info.shadows` says whether the last frame redrew them, `__hd.info.shDraws` counts frames
@@ -587,10 +591,13 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
 - `detail(big, fine, { times: 4, strength: .7 })`: mixes a fine `surface()` (pores, grain, scratches),
   repeated `times` over, into the normals of a big one, so a close-up keeps its grain without a huge
   texture. Give it sets without `repeat()`; the result has its own `repeat`.
-- `v.flare = true | { strength, threshold, spacing, fade, tint, dirt }`: lens flare ghosts of the bright
-  parts, mirrored through the middle of the picture (three.js's LensflareNode, the same maths on WebGL),
+- `v.flare = true | { strength, threshold, spacing, fade, tint, dirt }`: lens flare ghosts of what blooms,
+  mirrored through the middle of the picture (the same maths on WebGL and WebGPU, `src/kit/bloom.js`),
   and lens dirt (smudges, dust and wipe marks drawn in code) lit where bright light falls on it.
-  `dirt` (.5) is how dirty the lens is, 0 for none. Needs bloom; off by default.
+  A ghost is a faint, soft blob, as on a real lens: it is read from the bloom's softer level, nothing
+  wraps round from past the picture's edge, and the ghosts together never add more than a tenth of
+  white, however bright the lamp (so a lamp near the middle of the view no longer draws a row of copies
+  of itself). `dirt` (.5) is how dirty the lens is, 0 for none. Needs bloom; off by default.
 - `v.film = true | 'film' | 'anamorphic' | 'old' | { halation, grain, grainSize, grainColour, fringe, streaks,
   streakLength, flicker, halationTint, streakTint }`: a film camera's finish, the same on WebGL and WebGPU.
   **Halation** (.3) is the warm red glow film gives round what is bright (light through the film and back off

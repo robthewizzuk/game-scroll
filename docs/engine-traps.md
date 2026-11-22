@@ -54,6 +54,18 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 - With shadows off (the lowest tier), `hd3d-gpu.js` patches three's `ShadowNode.setup` to answer `float(1)`. Without
   it a shadow catcher draws dark all over ("Invalid generated code, expected a float"): keep the patch.
 
+**Bloom, flare and film**
+
+- Bloom, the lens flare's ghosts, film halation and anamorphic streaks all read the bloom's pictures, on every Next
+  Gen, Board and AR game. Its numbers and maths are in `src/kit/bloom.js`, one copy for both renderers: change them
+  there, never in `hd3d.js` or `hd3d-gpu.js` alone.
+- Three things went wrong before and are checked now (`PICK=bloom node scripts/look-compare.cjs save <dir>`, and
+  with `--webgpu`): anything over the threshold bloomed with its full colour (a white van in the sun glowed), the
+  five levels were added whole (a big bright wall got five times its light back and washed the picture out), and
+  the flare read the sharp bloom with no limit and wrapped round the picture's edge (a lamp near the middle drew
+  three white copies of itself across the floor). After a change, look at real games too: a lamp near the middle
+  of the view, a white thing in the sun, a big glowing thing close to the camera.
+
 ## Depth is reversed on WebGPU
 
 The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane and 0 at the far one (`REVERSED` in

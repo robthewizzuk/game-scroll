@@ -35,7 +35,7 @@ const PARTS = {
   // the Worker and the licence list: the guards' mutation check
   guards: 'workers/hearts/|src/licences\\.js|scripts/(licence-check|mutants)\\.mjs',
   // frame generation, the 3D kit's WebGPU path, SGSR 2, frame pacing, shaders made ahead and their checks
-  framegen: 'src/kit/(framegen|hd3d|hd3d-gpu|hd3d-gpu-trace|trace-guard|sgsr2|speed|particles-gpu|power|gpu|toon3d)\\.js|src/detail-(tour|scenes)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|src/kit/pipes\\.js|scripts/(framegen-test|upscale-compare|close-up|look-compare|gpu-loss|shader-replay)',
+  framegen: 'src/kit/(framegen|hd3d|hd3d-gpu|hd3d-gpu-trace|trace-guard|sgsr2|speed|particles-gpu|power|gpu|toon3d|bloom)\\.js|src/detail-(tour|scenes)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|src/kit/pipes\\.js|scripts/(framegen-test|upscale-compare|close-up|look-compare|gpu-loss|shader-replay)',
   // the upscalers on WebGPU
   'sgsr-webgpu': 'src/kit/(framegen|hd3d|hd3d-gpu|sgsr2|speed|particles-gpu|power|gpu|toon3d)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|scripts/upscale-compare',
   // the upscaler on WebGL (the WebGPU-only files, hd3d-gpu.js, framegen.js, particles-gpu.js and power.js, never reach it)
@@ -75,7 +75,7 @@ const QUICK = [
 // `github`: roughly how long the job takes there, measured 2026-11; this machine is usually quicker.
 const SLOW = [
   { job: 'guards', part: 'guards', github: 'about 2 min', run: ['(cd workers/hearts && npm ci && npx wrangler d1 migrations apply game-scroll-hearts --local)', 'node scripts/mutants.mjs'] },
-  { job: 'framegen', part: 'framegen', github: 'about 6 min', run: ['node scripts/framegen-test.cjs --check', 'node scripts/close-up.cjs', 'PICK=dust node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu'] },
+  { job: 'framegen', part: 'framegen', github: 'about 6 min', run: ['node scripts/framegen-test.cjs --check', 'node scripts/close-up.cjs', 'PICK=dust node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu', 'PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu && PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look-gl"'] },
   { job: 'gpu-recovery', part: 'framegen', github: 'about 5 min', run: ['npm run build:bundled', 'node scripts/gpu-loss.cjs gravity-grip bumper-bowl && node scripts/gpu-loss.cjs gravity-grip --when feed && node scripts/gpu-loss.cjs --when traced', 'node scripts/shader-replay.cjs paint-run bunker-breakout --runs 2'] },
   { job: 'sgsr', part: 'sgsr-webgpu', github: '3 machines, 4 to 6 min each',
     run: ['still,camera-moves,box-moves', '=anti-aliasing,=anti-aliasing-still,textured-still', '=anti-aliasing-box,textured-camera'].map(s => `node scripts/upscale-compare.cjs --webgpu --scenes '${s}'`),

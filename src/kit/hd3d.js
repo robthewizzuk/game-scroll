@@ -64,6 +64,7 @@ import { traceDrew, traceMay, traceOff, traceLostChip, traceAgain } from './trac
 import { SLIM, isSlim, meshBytes, SKIN_POOLED } from './slim.js';
 import { makeRenderer } from './renderer.js';
 import { LensDrops, DROPS_HEAD, DROPS_GLSL, DROPS_N } from './lens-drops.js';
+import { BLOOM, BLOOM_OVER_GLSL, FLARE_GLSL } from './bloom.js';
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
 import { Occlusion } from './occlusion.js';
 import { ShadowTiles, TILES } from './shadow-tiles.js';
@@ -904,10 +905,11 @@ export const bakeRenderer = () => renderer();
 // bloom took 13 bigger ones.
 const QV = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
 const qmat = (fs, uniforms, o = {}) => new ShaderMaterial({ uniforms, vertexShader: QV, fragmentShader: fs, depthTest: false, depthWrite: false, ...o });
-// bright parts only (anything brighter than the threshold keeps its full colour, fading in just under it), 4 taps
-const BRIGHT = `uniform sampler2D tDiffuse; uniform vec2 px; uniform float thr; varying vec2 vUv;
+// bright parts only (what of each colour is over the bloom's threshold: bloom.js says why), 4 taps
+const BRIGHT = `uniform sampler2D tDiffuse; uniform vec2 px; varying vec2 vUv;
+  ${BLOOM_OVER_GLSL}
   vec4 pick(vec2 o){ vec3 c = texture2D(tDiffuse, vUv + o * px).rgb; float l = dot(c, vec3(.2126, .7152, .0722)), w = 1. / (1. + l);
-    return vec4(c * smoothstep(thr - .05, thr + .05, l) * w, w); }
+    return vec4(c * bloomOver(c) * w, w); }
   void main(){ vec4 c = pick(vec2(-1., -1.)) + pick(vec2(1., -1.)) + pick(vec2(-1., 1.)) + pick(vec2(1., 1.)); gl_FragColor = vec4(c.rgb / c.a, 1.); }`;
 // (the four taps weighed by 1 / (1 + brightness), Karis's average: one tiny very bright pixel, a glint on wet ground or a
 // spark, no longer blooms into a square that flickers as it moves; even bright areas come out as before)
@@ -929,8 +931,9 @@ export const FINAL_EFFECTS = [
   { name: 'head', what: 'uniforms, the tone mapping three leaves out under SGSR, helpers', glsl: `uniform sampler2D tDiffuse, tBloom, tBig, tSoft; uniform float t, hurt, vig, bloom, grain, oled, pain, low, beat, aimK; uniform vec2 px; varying vec2 vUv;
   uniform float gradeOn, sat, con, glare, aspect; uniform vec3 lo, hi, sunCol; uniform vec2 sunUV;
   uniform float fringe, gLum, gSize, gCol, flick;
+  uniform sampler2D tBloom1;   // (the bloom's softer level: v.film's streaks and v.flare's ghosts)
   #ifdef FILM
-  uniform sampler2D tBloom1; uniform float hal, streak, streakLen; uniform vec3 halTint, streakTint;
+  uniform float hal, streak, streakLen; uniform vec3 halTint, streakTint;
   #endif
   #ifdef LUT
   uniform highp sampler3D tLut; uniform float lutS, lutO, lutK;
@@ -986,13 +989,7 @@ ${ShaderChunk.tonemapping_pars_fragment}
       col += s / ws * streakTint * streak; }
   #endif
 ` },
-  { name: 'flare', what: 'lens flare and dirt (v.flare: three\'s LensflareNode maths, ghosts of the bright parts mirrored through the middle)', glsl: `  #ifdef FLARE
-    { vec2 fv = 1. - vUv, gv = (vec2(.5) - fv) * flareSp; vec3 fl = vec3(0.);
-      for (int i = 0; i < 4; i++) { vec2 q = fract(fv + gv * float(i)); fl += max(texture2D(tBloom, q).rgb * bloom - flareTh, 0.) * flareTint * pow(1. - distance(q, vec2(.5)), flareFade); }
-      vec2 du = (vUv - .5) * vec2(min(aspect, 1.), min(1. / aspect, 1.)) + .5;
-      col += fl * flareK + texture2D(tDirt, du).rgb * (texture2D(tBloom, vUv).rgb * bloom + fl) * dirtK; }
-  #endif
-` },
+  { name: 'flare', what: 'lens flare and dirt (v.flare: faint soft ghosts of what blooms, mirrored through the middle; bloom.js)', glsl: FLARE_GLSL },
   { name: 'drops', what: 'rain on the lens (v.drops: lens-drops.js; gs.sky.Weather lands them)', glsl: DROPS_GLSL },
   { name: 'grade', what: 'colour grade (v.grade)', glsl: `    // the game's colour grade (v.grade): saturation, contrast round mid grey, a tint for the shadows and one for the highlights
     if (gradeOn > .5) {
@@ -1062,7 +1059,7 @@ const OLED_MAX = .1;
 class FinalPass extends Pass {
   constructor() {
     super(); this.needsSwap = false;
-    this.bright = qmat(BRIGHT, { tDiffuse: { value: null }, px: { value: new Vector2() }, thr: { value: .82 } });
+    this.bright = qmat(BRIGHT, { tDiffuse: { value: null }, px: { value: new Vector2() } });
     this.down = qmat(DOWN, { tDiffuse: { value: null }, px: { value: new Vector2() } });
     this.up = qmat(UP, { tDiffuse: { value: null }, px: { value: new Vector2() }, k: { value: 1 } }, { blending: ADD });
     this.final = qmat(FINAL, { tDiffuse: { value: null }, tBloom: { value: null }, tBig: { value: null }, tSoft: { value: null }, oled: { value: 0 }, pain: { value: 0 }, low: { value: 0 }, beat: { value: 0 }, aimK: { value: 0 }, t: { value: 0 }, hurt: { value: 0 }, vig: { value: .32 }, grain: { value: .035 }, bloom: { value: .7 }, px: { value: new Vector2(1, 1) }, toneMappingExposure: { value: 1 },
@@ -1130,8 +1127,8 @@ class FinalPass extends Pass {
       const b = this.bright.uniforms; b.tDiffuse.value = readBuffer.texture; b.px.value.set(.5 / readBuffer.width, .5 / readBuffer.height);
       this.pass(r, this.bright, M[0]);
       for (let i = 1; i < M.length; i++) { const u = this.down.uniforms; u.tDiffuse.value = M[i - 1].texture; u.px.value.set(1 / M[i - 1].width, 1 / M[i - 1].height); this.pass(r, this.down, M[i]); }
-      r.autoClear = false;   // grow back up, adding each softer level onto the sharper one
-      for (let i = M.length - 1; i > 0; i--) { const u = this.up.uniforms; u.tDiffuse.value = M[i].texture; u.px.value.set(.5 / M[i].width, .5 / M[i].height); u.k.value = 1; this.pass(r, this.up, M[i - 1]); }
+      r.autoClear = false;   // grow back up, adding a share of each softer level onto the sharper one (bloom.js: fall)
+      for (let i = M.length - 1; i > 0; i--) { const u = this.up.uniforms; u.tDiffuse.value = M[i].texture; u.px.value.set(.5 / M[i].width, .5 / M[i].height); u.k.value = BLOOM.fall; this.pass(r, this.up, M[i - 1]); }
       r.autoClear = auto;
     }
     F.tDiffuse.value = readBuffer.texture; F.tBloom.value = M[0]?.texture ?? null; F.tBloom1.value = M[1]?.texture ?? M[0]?.texture ?? null; F.bloom.value = on ? this.strength * .8 : 0;

@@ -678,6 +678,10 @@ instead of a normal one.
   renderer holds (and how many textures are packed) every 3 s and says when the graphics queue stops
   answering; `Q=nopack` draws code-made textures uncompressed on WebGPU; `Q=hdr` turns on HDR output (as on an HDR
   phone screen; the saved pictures clip it to white).
+- Bloom and lens flare (`src/kit/bloom.js`): `PICK=bloom node scripts/look-compare.cjs save <dir>` (and with
+  `--webgpu`) draws a white wall, a lamp, a big bright band and a flare at its strongest, each without and with
+  the effect, and fails if the wall glows, the lamp does not, the band's glow reaches an eighth of the picture
+  away, or a ghost is more than a faint blob. The line it prints has the numbers; the PR check runs both.
 - Real liquids (`gs.fluid`): `PICK=gpu-fluid node scripts/look-compare.cjs save <dir> --webgpu` runs a dam
   break round a cup with a tap, a ball, a blast and a drain on the graphics chip, with the JavaScript
   version beside it, and fails if the two part by more than a hundredth of a cell or liquid is lost;
