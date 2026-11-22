@@ -40,6 +40,8 @@ const fs = require('fs'), path = require('path');
   for (const [name, r] of Object.entries(res.scenes)) {
     console.log(name);
     const n = v => String(v ?? '').padStart(5);
+    // (GSSR's cut check: frame by frame where something happens at a frame, '!' where it called a cut; else the most it read)
+    for (const [m, s] of Object.entries(r)) if (s.cuts) console.log(s.at != null ? `  ${m.padEnd(11)} cut check from the frame before: ${s.cuts.slice(s.at - 2).join(' ')}` : `  ${m.padEnd(11)} cut check: ${Math.max(...s.cuts.map(parseFloat))} at most${s.cuts.some(c => String(c).endsWith('!')) ? ', and it called a cut' : ''}`);
     for (const [m, s] of Object.entries(r)) console.log(`  ${m.padEnd(11)} error ${n(s.error)}  flicker ${n(s.flicker)}  thin ${n(s.thin)} / ${n(s.thinFlicker)}${s.moving != null ? `  moving ${n(s.moving)}` : ''}  ${s.ms} ms${s.waited ? `  (${s.waited} frames for its shaders)` : ''}  (${s.used || 'stretch'}${s.net ? ' learned ' + s.net : ''} on ${s.backend})`);
   }
   if (shots) { fs.mkdirSync(shots, { recursive: true }); for (const [k, u] of Object.entries(res.shots)) fs.writeFileSync(path.join(shots, k + '.png'), Buffer.from(u.split(',')[1], 'base64')); console.log('shots in', shots); }
@@ -48,8 +50,21 @@ const fs = require('fs'), path = require('path');
   // in flicker where the camera is still (there it is shimmer; with the camera moving a sharper picture
   // changes more from frame to frame, as the reference does). A little slack: the two are a jitter step apart.
   // SGSR 2 at full size against the plain picture is printed, not checked.
-  const bad = [];
+  const bad = [], OFF = 'sgsr2-x010001110';
   for (const [name, r] of Object.entries(res.scenes)) {
+    // GSSR's cut check (sgsr2.js): no cut called where nothing was cut, however things move; one called at the frame of a
+    // cut nobody announced; and the frames after such a cut clearly closer to the true picture than with the check off
+    // (a camera jump apart: there the motion itself says the history is of somewhere else, with or without the check)
+    for (const [m, s] of Object.entries(r)) {
+      if (!s.cuts) continue;
+      const called = s.cuts.map((c, i) => String(c).endsWith('!') ? i + 1 : 0).filter(Boolean);   // (the frames: cuts[0] is frame 1)
+      if (s.at == null || name.startsWith('size-step')) { if (called.length) bad.push(`${name}: ${m} called a cut at frame ${called.join(', ')} with nothing cut`); }
+      else if (!called.includes(s.at)) bad.push(`${name}: ${m} did not call the cut at frame ${s.at} (the check read ${s.cuts[s.at - 1]})`);
+    }
+    if (/^(cut-swap|flash)/.test(name) && r.sgsr2 && r[OFF] && !(r.sgsr2.error < r[OFF].error * .8)) bad.push(`${name}: with the cut check (${r.sgsr2.error}) the frames after are not clearly closer to the reference than without it (${r[OFF].error})`);
+    // a change of the 3D's size keeps GSSR's history: the frames after one are about as close as with no step at all
+    // (started again there they were 1.7 times as far)
+    if (name === 'size-step-still' && r.sgsr2 && res.scenes.still?.sgsr2 && r.sgsr2.error > res.scenes.still.sgsr2.error * 1.25 + .05) bad.push(`${name}: after a step in the 3D's size SGSR 2 (${r.sgsr2.error}) is further from the reference than with no step (${res.scenes.still.sgsr2.error}): its history started again`);
     if (r.sgsr2 && r.sgsr2.used !== 'sgsr2') bad.push(`${name}: SGSR 2 did not run`);
     if (r.sgsr1 && r.sgsr1.used !== 'sgsr1') bad.push(`${name}: SGSR 1 did not run`);
     if (r.sgsr2 && r.plain && r.sgsr2.error > r.plain.error * 1.05) bad.push(`${name}: SGSR 2 (${r.sgsr2.error}) is further from the reference than a plain stretch (${r.plain.error})`);

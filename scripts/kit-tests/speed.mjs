@@ -146,6 +146,9 @@ globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; glob
   assert.equal(sp.settledFor('kt-old').fps, 30, 'a game\'s settled quality is remembered');
   sp.settledFor('kt-old').at -= 25 * 3600 * 1000;
   assert.equal(sp.settledFor('kt-old'), null, 'a day later it is forgotten');
+  // the 3D's own steps became twice as fine (hd3d.js LEVELS): a step saved before that is the same size at twice its number
+  { const now = Date.now(), f = sp.fresh({ a: { v: 2, at: now, tier: 1, lvl: 1, out: 1 }, b: { v: 1, at: now, tier: 1 }, c: { v: 3, at: now, tier: 0, lvl: 3 }, d: { v: 2, at: now, tier: 2 } }, now);
+    assert.ok(f.a.lvl === 2 && f.a.v === 3 && f.a.out === 1 && f.a.tier === 1 && !f.b && f.c.lvl === 3 && f.d.tier === 2 && f.d.lvl === undefined, 'steps saved under the last meaning are read across, older ones forgotten: ' + JSON.stringify(f)); }
   sp.settle('kt-v1', { tier: 0, lvl: 3 }); sp.settledFor('kt-v1').v = 1;
   assert.equal(sp.settledFor('kt-v1'), null, 'where a game settled under an older meaning of the steps is forgotten');
   // a step down in frame rate is let go a day after it was taken, though the picture changed since (each change dates the entry)
