@@ -6,11 +6,14 @@
 //   ?prompts=wooden crate|police car|glowing cyan rune sword   &sketch=sword,star (built-in test drawings)   &seed=3   &cols=6
 //   &simplify=.001 (fewer triangles: the default; 0 as made)   &cell=300x260   &plain   &zoom=3 (closer)   &gpu (WebGPU)   &mode=freeform &shape=round|puffy|flat (drawings)   &choices (the top three guesses)   &metrics (each cell's cover, detail and colour, for look-check.cjs)
 //   &keep (one that fails is drawn as a cell that says so; without it the sheet stops)
+//   &review (the review camera: the words in a band over the picture, seen from where it shows most, as close as its box
+//   allows, with a scale bar and its size in metres)   &per=25 (pages of that many cells instead of one sheet: out-01.jpg...)
 //   &things=all|food|cake,apple (the everyday things of gen-things.js, drawn as they are, by family or key)
 import gs, { loadParts } from '../../../src/gamescroll.js';
 import { THINGS, thingSpec } from '../../../src/kit/models/gen-things.js';
 import { setGpuPick, prepareGPU } from '../../../src/kit/gpu.js';
-const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
+const Q = new URLSearchParams(location.search), GPU = Q.has('gpu'), REVIEW = Q.has('review');
+const metres = m => m >= 1 ? `${+m.toFixed(m >= 10 ? 0 : 1)} m` : m >= .01 ? `${+(m * 100).toFixed(m >= .1 ? 0 : 1)} cm` : `${+(m * 1000).toFixed(0)} mm`;
 setGpuPick(GPU ? 'webgpu' : 'webgl');
 const SKETCH = {   // a few drawings as strokes in screen space (y down)
   sword: [[{ x: 50, y: 5 }, { x: 56, y: 70 }, { x: 50, y: 78 }, { x: 44, y: 70 }, { x: 50, y: 5 }], [{ x: 30, y: 72 }, { x: 70, y: 72 }], [{ x: 50, y: 78 }, { x: 50, y: 98 }]],
@@ -49,22 +52,45 @@ try {
     if (box.isEmpty()) box.set(new T.Vector3(-.5, 0, -.5), new T.Vector3(.5, 1, .5));
     if (box.min.y < 0 || box.min.y > .05) { obj.position.y -= box.min.y; obj.updateMatrixWorld(true); fit(); }   // (stood on the ground)
     box.getSize(size); box.getCenter(mid); const big = Math.max(size.x, size.y, size.z, .1), d = big * 2.6 / zoom;   // (framed by its own size: a life-size pistol fills its cell as a house does)
-    v.cam.fov = 34; v.cam.aspect = cw / ch; v.cam.near = .05; v.cam.far = 600; v.cam.updateProjectionMatrix();
-    v.cam.position.set(mid.x + d * .62, mid.y + big * .35, mid.z + d * .78); v.cam.lookAt(mid); v.cut?.(); sun.follow(mid.x, 0, mid.z);
-    for (let n = 0; n < 4; n++) { v.t = n / 60; v.render(cx, cw, ch); await frame(); }
-    sx.drawImage(cell, x * cw, y * ch);
+    const band = REVIEW ? 46 : 0, ph = ch - band;   // (&review: the words in a band over the picture, never over the thing)
+    v.cam.fov = 34; v.cam.aspect = cw / ph; v.cam.near = .05; v.cam.far = 600; v.cam.updateProjectionMatrix();
+    let ppm = 0;
+    if (REVIEW) {
+      // seen from where it shows most: when it is thin one way (under .4 of its longest), square on to that way, a little
+      // turned: from the front when thin front to back (a sign, a coin standing), from the side when thin side to side
+      // (a bow), from above only when it lies really flat (under .25: a spoon, chopsticks; a car stays three quarters);
+      // then as close as all eight corners of its box allow, so a long low thing fills the cell and a tall one is not cut off
+      const dims = [size.x, size.y, size.z], lo = Math.min(...dims), thin = dims.indexOf(lo);
+      const so = lo < (thin === 1 ? .25 : .4) * Math.max(...dims) ? thin : -1;
+      const az = so === 2 ? .3 : so === 0 ? 1.25 : .67, el = so === 1 ? .85 : .3;
+      const dir = new T.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)), r = new T.Vector3().crossVectors(new T.Vector3(0, 1, 0), dir).normalize(), u = new T.Vector3().crossVectors(dir, r);
+      const tv = Math.tan(T.MathUtils.degToRad(v.cam.fov / 2)) * .84, th = tv * v.cam.aspect; let D = .1;
+      for (let k = 0; k < 8; k++) { const p = new T.Vector3(k & 1 ? box.max.x : box.min.x, k & 2 ? box.max.y : box.min.y, k & 4 ? box.max.z : box.min.z).sub(mid); D = Math.max(D, p.dot(dir) + Math.abs(p.dot(r)) / th, p.dot(dir) + Math.abs(p.dot(u)) / tv); }
+      D /= zoom; v.cam.position.copy(mid).addScaledVector(dir, D); ppm = ph / 2 / (Math.tan(T.MathUtils.degToRad(v.cam.fov / 2)) * D);
+    } else v.cam.position.set(mid.x + d * .62, mid.y + big * .35, mid.z + d * .78);
+    v.cam.lookAt(mid); v.cut?.(); sun.follow(mid.x, 0, mid.z);
+    for (let n = 0; n < 4; n++) { v.t = n / 60; v.render(cx, cw, ph); await frame(); }
+    if (REVIEW) {
+      sx.fillStyle = '#e4e6ea'; sx.fillRect(x * cw, y * ch, cw, band); sx.drawImage(cell, 0, 0, cw, ph, x * cw, y * ch + band, cw, ph);
+      // a scale bar at the thing's middle (a round length about a fifth of the cell) and its size in metres: a tiny
+      // lollipop and a giant one fill the cell alike, so its size is read here
+      const want = cw * .2 / ppm, e = 10 ** Math.floor(Math.log10(want)), L = [1, 2, 5, 10].map(f => f * e).reduce((a, b) => Math.abs(b - want) < Math.abs(a - want) ? b : a), px = L * ppm;
+      const bx = x * cw + 10, by = y * ch + ch - 12; sx.strokeStyle = '#fff'; sx.lineWidth = 3; sx.beginPath(); sx.moveTo(bx, by - 5); sx.lineTo(bx, by); sx.lineTo(bx + px, by); sx.lineTo(bx + px, by - 5); sx.stroke();
+      sx.strokeStyle = '#000'; sx.lineWidth = 1; sx.stroke(); sx.font = '11px sans-serif'; sx.fillStyle = '#fff'; sx.fillText(metres(L), bx + px + 5, by + 3);
+      text = [...text.slice(0, 2), `${metres(size.x)} wide, ${metres(size.y)} tall, ${metres(size.z)} deep`];
+    } else sx.drawImage(cell, x * cw, y * ch);
     let m = null;
     if (Q.has('metrics')) {   // (the thing's own pixels: where the picture differs from the same view without it, its shadow too)
-      const A = cx.getImageData(0, 0, cw, ch).data; obj.visible = false;
-      for (let n = 0; n < 4; n++) { v.t = n / 60; v.render(cx, cw, ch); await frame(); }
-      const B = cx.getImageData(0, 0, cw, ch).data; obj.visible = true;
+      const A = cx.getImageData(0, 0, cw, ph).data; obj.visible = false;
+      for (let n = 0; n < 4; n++) { v.t = n / 60; v.render(cx, cw, ph); await frame(); }
+      const B = cx.getImageData(0, 0, cw, ph).data; obj.visible = true;
       let n = 0, sl = 0, sl2 = 0, r = 0, g = 0, b = 0; const sat = [];
       for (let i = 0; i < A.length; i += 4) {
         if (Math.abs(A[i] - B[i]) + Math.abs(A[i + 1] - B[i + 1]) + Math.abs(A[i + 2] - B[i + 2]) < 24) continue;
         const l = .3 * A[i] + .59 * A[i + 1] + .11 * A[i + 2]; n++; sl += l; sl2 += l * l; r += A[i]; g += A[i + 1]; b += A[i + 2];
         sat.push([Math.max(A[i], A[i + 1], A[i + 2]) - Math.min(A[i], A[i + 1], A[i + 2]), i]);
       }
-      m = { cover: +(n / (cw * ch)).toFixed(4), detail: n ? +Math.sqrt(Math.max(0, sl2 / n - (sl / n) ** 2)).toFixed(2) : 0, rgb: n ? [r, g, b].map(c => Math.round(c / n)) : [0, 0, 0] };
+      m = { cover: +(n / (cw * ph)).toFixed(4), detail: n ? +Math.sqrt(Math.max(0, sl2 / n - (sl / n) ** 2)).toFixed(2) : 0, rgb: n ? [r, g, b].map(c => Math.round(c / n)) : [0, 0, 0] };
       // (its most coloured fifth: what a painted body or a dyed part looks like, not its tyres, glass and shadow)
       sat.sort((p, q) => q[0] - p[0]); const top = sat.slice(0, Math.max(1, Math.floor(sat.length / 5))), V = [0, 0, 0];
       for (const [, i] of top) for (let k = 0; k < 3; k++) V[k] += A[i + k];
@@ -112,6 +138,12 @@ try {
     }
     on = false;
   }
-  window.result = { sheet: sheet.toDataURL(), info, cells, cw, ch, cols, backend: window.__hd.info.backend };
+  // (&per=25: the sheet cut into pages of that many cells as well, a long list looked over a page at a time)
+  const per = +(Q.get('per') || 0), pages = [];
+  if (per) for (let i = 0; i < items.length; i += per) {
+    const rws = Math.ceil(Math.min(per, items.length - i) / cols) * rowsPer, pg = document.createElement('canvas'); pg.width = sheet.width; pg.height = rws * ch;
+    pg.getContext('2d').drawImage(sheet, 0, Math.floor(i / cols) * rowsPer * ch, pg.width, pg.height, 0, 0, pg.width, pg.height); pages.push(pg.toDataURL('image/jpeg', .86));
+  }
+  window.result = { sheet: per ? null : sheet.toDataURL(), pages, info, cells, cw, ch, cols, backend: window.__hd.info.backend };
 } catch (e) { window.result = { error: String(e && e.stack || e) }; }
 </script>
