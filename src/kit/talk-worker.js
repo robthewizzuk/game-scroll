@@ -251,7 +251,7 @@ function beStage({ from, to, i }) {
     if (m.type === 'bytes') {   // the voice file (it uses only the decoder's weights) and where the decoder is cut
       try {
         const pack = unpack(m.bytes);
-        mimi = makeMimi(pack, { lo: m.cuts[i + 1], hi: m.cuts[i + 2] });
+        mimi = makeMimi(pack, { lo: m.cuts[i + 1], hi: m.cuts[i + 2], latent: false });   // (rows from the stage before, even at a cut at 0)
         pack.forget();   // (its weights are in the decoder's own memory now)
         if (to) {   // the stage after this one gets its copy first
           const up = await new Promise(res => { to.onmessage = ev => res(ev.data?.type === 'ready'); to.postMessage({ type: 'bytes', bytes: m.bytes, cuts: m.cuts }, [m.bytes]); });
@@ -286,7 +286,7 @@ async function load(m) {
   flow = makeFlow(pack);
   let cores = 1;
   if (m.port) {
-    const port = m.port, cuts = cutsFor(cfg, m.cores || 2), send = bytes.slice(0);
+    const port = m.port, cuts = cutsFor(cfg, m.cores || 2, pack.flow), send = bytes.slice(0);
     if (cuts.length === (m.cores || 2)) {
       const up = await new Promise(res => { port.onmessage = e => res(e.data?.type === 'ready'); port.postMessage({ type: 'bytes', bytes: send, cuts }, [send]); });
       port.onmessage = null;

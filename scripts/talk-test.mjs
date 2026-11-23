@@ -138,7 +138,7 @@ if (bytes) {
   }
   for (const n of [2, 3]) { // cut across 2 or 3 workers (pocket-tts.js cutsFor), it says a line exactly as one does
     const text = n === 2 ? 'Two cores, one voice.' : 'Three workers, one voice.', voice = n === 2 ? 'hugh' : 'lilou', seed = n === 2 ? 9 : 5;
-    const flow = makeFlow(pack), cuts = cutsFor(pack.mimi, n), st = cuts.map((lo, i) => makeMimi(pack, { lo, hi: cuts[i + 1] })), one = say(text, voice, seed);
+    const flow = makeFlow(pack), cuts = cutsFor(pack.mimi, n, pack.flow), st = cuts.map((lo, i) => makeMimi(pack, { lo, hi: cuts[i + 1], latent: i === 0 })), one = say(text, voice, seed);
     const l = flow.line(text, voice, { rnd: seeded(seed) }), parts = [], ms = cuts.map(() => 0); let lat, S = null;
     while ((lat = l.next())) {
       const first = l.first || !S; if (first) S = st.map(m => m.start());

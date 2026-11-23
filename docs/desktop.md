@@ -216,12 +216,13 @@ workers, with Gradium's 102 voices (`src/kit/talk-files.js`; the credits are und
 made between two of them when a cast needs more. Its file (47.7 MB of 8-bit numbers, packed from Gradium's own files by
 `scripts/talk-pack.mjs`) downloads from the
 games host the first time a character speaks, is checked against its SHA-256 and stays in the cache. Where the device
-has the threads, workers share each line as a production line (`pocket-tts.js` `cutsFor`; 4 threads: two, the text
-half and the decoder's two layers | its steps to sound; 8 threads: three, flow and a layer | a layer and two steps |
-the rest). The maths (`gemm.js`) reads each block of weights once and uses it for every row while it is close at
+has the threads, workers share each line as a production line (`pocket-tts.js` `cutsFor`, cut where the times even out; 4 threads: two, the
+text half and a decoder layer | the other layer and its steps to sound; 8 threads: three, the text half | both layers
+and the first step | the rest). The maths (`gemm.js`) reads each block of weights once and uses it for every row while it is close at
 hand, with fused multiply-adds where WebAssembly has them, in tiles of 2 or 4 rows (timed on the device: 4 suits a
 phone's 32 vector registers, 2 a PC's 16): in Chromium on a slow server's cores about 2 times faster than it plays
-on one worker and 3 on two (the 7M before it: 2.6, 5 and 7). A line comes back a piece at a time, its first sentence first, so it starts
+on one worker, 4.5 on two and 6 on three (the 7M before it: 2.6, 5 and 7). The flow's matrices stay 8-bit in memory
+(a scale for each row, `gemm.js` `gemmq`), which reads them four times faster and keeps about 90 MB less while it speaks. A line comes back a piece at a time, its first sentence first, so it starts
 playing about 0.3 s after the call while the rest is written; `gs.sound.prepare()` writes a line ahead (a cutscene does its actors' lines when it starts). It reads
 numbers, money, times and dates as words first (`src/kit/say-words.js`), says a line the same way each time, and keeps
 the last 400 lines it wrote (cache storage) so they start at once after the next launch. Word marks for lip sync come

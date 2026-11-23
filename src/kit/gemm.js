@@ -7,6 +7,9 @@
 //       C[m*ldc + n] = bias[n] + Σk A[m*lda + k] · B[n*ldb + k]    for m < M, n < N  (bias 0: none)
 //   g.wsum(w, n, v, ldv, out, D, acc)   out[i] (+)= Σj w[j]·v[j*ldv + i], i < D: attention's weighted sum of values
 //   K and D are multiples of 4. Where WebAssembly SIMD is missing, the same sum in plain JavaScript (slower).
+//   B may also be 8-bit weights with a scale for each row (heap putQ in pocket-tts.js: { at: byte, s: float }):
+//       C[m*ldc + n] = bias[n] + s[n] · Σk A[m*lda + k] · q[n*ldb + k]    (ldb in bytes; the same sum to the last few bits)
+//   read four times faster from memory, which is what a sum of one row (a voice's frame) waits on.
 
 const leb = (n, out) => { do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b); } while (n); return out; };
 const sleb = (n, out) => { for (;;) { const b = n & 0x7f; n >>= 7; if ((n === 0 && !(b & 0x40)) || (n === -1 && (b & 0x40))) { out.push(b); return out; } out.push(b | 0x80); } };
@@ -16,15 +19,15 @@ const vec = items => [...leb(items.length, []), ...items.flat()];
 
 // R rows of A at a time (2 or 4) against 4 rows of B, each loaded once a step and used for every row of A: R x 4 sums
 // in registers. 4 rows suit phones (32 vector registers), 2 most PCs (16); gemm() times both and keeps the faster.
-function gemmBody(fma = false, R = 2) {
-  // params: a lda b ldb c ldc M N K bias (all i32, floats counted)
-  const A = 0, LDA = 1, B = 2, LDB = 3, C = 4, LDC = 5, M = 6, N = 7, K = 8, BIAS = 9;
+function gemmBody(fma = false, R = 2, q8 = false) {
+  // params: a lda b ldb c ldc M N K bias (all i32, floats counted), and for 8-bit B: b and ldb in bytes, scale
+  const A = 0, LDA = 1, B = 2, LDB = 3, C = 4, LDC = 5, M = 6, N = 7, K = 8, BIAS = 9, SCALE = 10;
   // i32 locals
-  let at = 10; const m = at++, n = at++, kk = at++, K4 = at++, ar = [at++, at++, at++, at++], cr = [at++, at++, at++, at++], bb = [at++, at++, at++, at++];
-  const nI32 = at - 10;
+  let at = q8 ? 11 : 10; const P0 = at; const m = at++, n = at++, kk = at++, K4 = at++, ar = [at++, at++, at++, at++], cr = [at++, at++, at++, at++], bb = [at++, at++, at++, at++];
+  const nI32 = at - P0;
   // v128 locals
   const acc = Array.from({ length: 4 }, () => [at++, at++, at++, at++]), bv = [at++, at++, at++, at++], av = at++;
-  const nV = at - 10 - nI32;
+  const nV = at - P0 - nI32;
   const c = [];
   const get = i => c.push(0x20, ...leb(i, [])), set = i => c.push(0x21, ...leb(i, [])), tee = i => c.push(0x22, ...leb(i, []));
   const i32 = v => c.push(0x41, ...sleb(v, []));
@@ -41,13 +44,18 @@ function gemmBody(fma = false, R = 2) {
   const store = (row, col, sum) => {      // C[row + col] = sum (+ bias[col])
     get(row); get(n); i32(col); add(); i32(2); shl(); add();
     hsum(sum);
+    if (q8) { get(SCALE); get(n); add(); i32(col); add(); i32(2); shl(); f32load(); c.push(0x94); }   // x the row's scale
     get(BIAS); c.push(0x04, 0x7d); get(BIAS); get(n); add(); i32(col); add(); i32(2); shl(); f32load(); els(); c.push(0x43, 0, 0, 0, 0); end(); fadd();
     f32store();
   };
   const bRows = cols => {                 // bb[j] = byte address of B's row n + j
+    if (q8) { get(B); get(n); get(LDB); mul(); add(); set(bb[0]); for (let j = 1; j < cols; j++) { get(bb[j - 1]); get(LDB); add(); set(bb[j]); } return; }
     get(B); get(n); get(LDB); mul(); add(); i32(2); shl(); set(bb[0]);
     for (let j = 1; j < cols; j++) { get(bb[j - 1]); get(LDB); i32(2); shl(); add(); set(bb[j]); }
   };
+  // four of B's numbers as floats: four bytes widened to 16 then 32 bits and made floats (v128.load32_zero,
+  // i16x8.extend_low_i8x16_s, i32x4.extend_low_i16x8_s, f32x4.convert_i32x4_s)
+  const bload = j => { if (!q8) { get(bb[j]); get(kk); add(); vload(); return; } get(bb[j]); get(kk); i32(2); c.push(0x76); add(); simd(0x5c); c.push(0, 0); simd(0x87); simd(0xa7); simd(0xfa); };
   // rows m .. m + r - 1 of C against B's rows n .. n + cols - 1 (bb, set by the caller)
   const tile = (r, cols) => {
     get(A); get(m); get(LDA); mul(); add(); i32(2); shl(); set(ar[0]);
@@ -57,7 +65,7 @@ function gemmBody(fma = false, R = 2) {
     i32(0); set(kk);
     block(); loop();
       get(kk); get(K4); lts(); not(); brif(1);
-      for (let j = 0; j < cols; j++) { get(bb[j]); get(kk); add(); vload(); set(bv[j]); }
+      for (let j = 0; j < cols; j++) { bload(j); set(bv[j]); }
       for (let i = 0; i < r; i++) { get(ar[i]); get(kk); add(); vload(); set(av); for (let j = 0; j < cols; j++) madd(acc[i][j], av, bv[j]); }
       get(kk); i32(16); add(); set(kk); br(0);
     end(); end();
@@ -120,14 +128,14 @@ function wsumBody() {
 }
 
 function moduleBytes(pages, fma, R) {
-  const g = gemmBody(fma, R), w = wsumBody(), sig = n => [0x60, ...vec(Array.from({ length: n }, () => [0x7f])), 0];
+  const g = gemmBody(fma, R), w = wsumBody(), q = gemmBody(fma, R, true), sig = n => [0x60, ...vec(Array.from({ length: n }, () => [0x7f])), 0];
   return new Uint8Array([
     0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
-    ...section(1, vec([sig(10), sig(7)])),
+    ...section(1, vec([sig(10), sig(7), sig(11)])),
     ...section(2, vec([[...str('e'), ...str('m'), 0x02, 0x00, ...leb(pages, [])]])),
-    ...section(3, vec([[0], [1]])),
-    ...section(7, vec([[...str('gemm'), 0x00, 0], [...str('wsum'), 0x00, 1]])),
-    ...section(10, vec([[...leb(g.length, []), ...g], [...leb(w.length, []), ...w]])),
+    ...section(3, vec([[0], [1], [2]])),
+    ...section(7, vec([[...str('gemm'), 0x00, 0], [...str('wsum'), 0x00, 1], [...str('gemmq'), 0x00, 2]])),
+    ...section(10, vec([[...leb(g.length, []), ...g], [...leb(w.length, []), ...w], [...leb(q.length, []), ...q]])),
   ]);
 }
 
@@ -144,6 +152,22 @@ function slow(F) {
     }
   };
 }
+
+function slowQ(F, memory) {
+  const Q = new Int8Array(memory.buffer);
+  return (a, lda, b, ldb, c, ldc, M, N, K, bias, sc) => {
+    for (let m = 0; m < M; m++) {
+      const ar = a + m * lda, cr = c + m * ldc;
+      for (let n = 0; n < N; n++) {
+        const br = b + n * ldb; let s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+        for (let k = 0; k < K; k += 4) { s0 += F[ar + k] * Q[br + k]; s1 += F[ar + k + 1] * Q[br + k + 1]; s2 += F[ar + k + 2] * Q[br + k + 2]; s3 += F[ar + k + 3] * Q[br + k + 3]; }
+        F[cr + n] = (s0 + s1 + s2 + s3) * F[sc + n] + (bias ? F[bias + n] : 0);
+      }
+    }
+  };
+}
+// either kind of B: floats (an offset) or 8-bit rows ({ at, s })
+const both = (f, q) => (a, lda, b, ldb, c, ldc, M, N, K, bias) => typeof b === 'number' ? f(a, lda, b, ldb, c, ldc, M, N, K, bias) : q(a, lda, b.at, ldb, c, ldc, M, N, K, bias, b.s);
 
 function slowWsum(F) {
   return (w, n, v, ldv, out, D, acc) => {
@@ -177,11 +201,11 @@ export function gemm(memory, { plain = false, fma = true, rows = 0 } = {}) {
   if (!plain) for (const fused of fma ? [true, false] : [false]) {
     try {   // fused multiply-adds where the browser has relaxed SIMD, else the plain four-wide sums
       const R = rows || pickRows(fused), mod = new WebAssembly.Module(moduleBytes(pages, fused, R));
-      const ex = new WebAssembly.Instance(mod, { e: { m: memory } }).exports, fn = ex.gemm;
+      const ex = new WebAssembly.Instance(mod, { e: { m: memory } }).exports, fn = both(ex.gemm, ex.gemmq);
       fn.wsum = ex.wsum; fn.simd = true; fn.fma = fused; fn.rows = R;
       return fn;
     } catch (e) { if (globalThis.process?.env?.GEMM_DEBUG) console.error(e); /* not here */ }
   }
-  const F = new Float32Array(memory.buffer), fn = slow(F); fn.wsum = slowWsum(F); fn.simd = false; fn.fma = false;
+  const F = new Float32Array(memory.buffer), fn = both(slow(F), slowQ(F, memory)); fn.wsum = slowWsum(F); fn.simd = false; fn.fma = false;
   return fn;
 }
