@@ -362,25 +362,15 @@ function canvasMode(r) {
   return c ? c.toneMapping?.mode || 'standard' : ctx?.getConfiguration ? '' : r?.backend?.parameters?.outputType ? 'extended' : '';
 }
 /**
-<<<<<<< HEAD
  * HDR output, for the reports (phone tour, HDR check): { screen: the browser says the screen has a high dynamic range,
  * phone: Android says it can show HDR (its web view says no either way),
-=======
- * HDR output, for the reports (phone tour, HDR check): { screen: the screen says it has a high dynamic range,
->>>>>>> 8a628616ea67e3c2514538cb8421555abbf9d616
  * on: the WebGPU view draws past white, canvas: how the canvas is set up ('extended', 'standard', ''), why: '' or
  * why it is off }.
  */
 export function hdrFacts() {
-<<<<<<< HEAD
   let mq = false; try { mq = typeof matchMedia === 'function' && matchMedia('(dynamic-range: high)').matches; } catch (_) { mq = false; }
   const r = gpu?.r, on = !!r?.gsHdr, phone = scr.hdr && scr.ratio > 0, any = mq || phone;
   return { screen: mq, phone, on, canvas: r ? canvasMode(r) : '', why: on ? '' : !any ? 'the screen says it is SDR' : STEER.hdr === false ? 'kept off for this phone' : hdrPick === false ? 'turned off by a test' : !r ? 'WebGPU is not running' : 'the browser has no HDR canvas' };
-=======
-  let scr = false; try { scr = typeof matchMedia === 'function' && matchMedia('(dynamic-range: high)').matches; } catch (_) { scr = false; }
-  const r = gpu?.r, on = !!r?.gsHdr;
-  return { screen: scr, on, canvas: r ? canvasMode(r) : '', why: on ? '' : !scr ? 'the screen says it is SDR' : STEER.hdr === false ? 'kept off for this phone' : hdrPick === false ? 'turned off by a test' : !r ? 'WebGPU is not running' : 'the browser has no HDR canvas' };
->>>>>>> 8a628616ea67e3c2514538cb8421555abbf9d616
 }
 function hdrScreen() { try { return hdrPick ?? (STEER.hdr !== false && typeof matchMedia === 'function' && matchMedia('(dynamic-range: high)').matches); } catch (_) { return false; } }
 /**

@@ -84,11 +84,7 @@ export async function openHdrCheck() {
     if (scr.ratio > maxRatio) maxRatio = scr.ratio;
     return [
       `HDR CHECK · build ${BUILD} · ${i.model || ''} · ${i.os || i.platform || ''}`,
-<<<<<<< HEAD
       `Screen says HDR (dynamic-range: high): ${f.screen ? 'yes' : 'no'}${scr.hdr ? ` · Android: the screen can show HDR${f.phone ? ' (taken as HDR)' : ''}` : ''}`,
-=======
-      `Screen says HDR (dynamic-range: high): ${f.screen ? 'yes' : 'no'}${scr.hdr ? ' · Android: the screen can show HDR' : ''}`,
->>>>>>> 8a628616ea67e3c2514538cb8421555abbf9d616
       `This canvas: ${gpu ? `rgba16float, tone mapping ${mode || 'not said'}` : 'no WebGPU' + (why ? ` (${why})` : '')}`,
       `Window asked for HDR: ${scr.hdrOn ? 'yes' : 'no'} · screen headroom now: ${scr.ratio ? scr.ratio.toFixed(2) + 'x' : 'not said'}${maxRatio > 1 ? ` (most seen ${maxRatio.toFixed(2)}x)` : ''}`,
       `Next Gen views: HDR ${f.on ? 'on' : 'off'}${f.why ? ` (${f.why})` : ''}`,

@@ -90,7 +90,6 @@ export function hdrRoom(ratio = screen.ratio, droid = native && android) {
   return ratio > 1 ? Math.min(HDR_CAP, ratio) : 1;
 }
 
-<<<<<<< HEAD
 /**
  * Android: whether the screen can show HDR now that the app asks (HDR capable and its HDR/SDR ratio said, Android 14+),
  * once the plugin has answered (at most `wait` ms). Android's web view answers "(dynamic-range: high)" no even on an HDR
@@ -102,8 +101,6 @@ export async function nativeHdr(wait = 400) {
   return screen.hdr && screen.ratio > 0;
 }
 
-=======
->>>>>>> 8a628616ea67e3c2514538cb8421555abbf9d616
 async function read() {
   try {
     const o = await plugin.get();
@@ -116,11 +113,7 @@ async function read() {
 
 let firstRead = Promise.resolve();
 if (plugin && typeof document !== 'undefined') {
-<<<<<<< HEAD
   firstRead = read();
-=======
-  read();
->>>>>>> 8a628616ea67e3c2514538cb8421555abbf9d616
   try { plugin.addListener('hdrRatio', e => { if (e && +e.ratio > 0) screen.ratio = +e.ratio; }); } catch (_) { /* an older app */ }
   // a fold or unfold is another screen with other rates
   let t = null;
