@@ -490,8 +490,8 @@ function steady(v) {
 function buildFinalSpec(input, o = {}, inferred = null) {
   const { tensor, confidence, thing } = inferred || inferWithConfidence(input, o);
   // an everyday thing (gen-things.js) is drawn as its code says; the network only said which one
-  const spec = thing && o.mode !== 'freeform' ? thingSpec(thing, { seed: o.seed }) : steady(decodeSpec(tensor, o));
   const strokes = extractStrokes(input);
+  const spec = thing && !(o.mode === 'freeform' && strokes) ? thingSpec(thing, { seed: o.seed }) : steady(decodeSpec(tensor, o));   // (freeform is for a drawing: a prompt alone is still its thing)
   const mode = o.mode ?? 'auto';
   const thresh = o.freeformThreshold ?? 0.42;
   const useFreeform = !!strokes && (
