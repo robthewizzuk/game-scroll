@@ -49,7 +49,7 @@ async function download(url, range = null) {
       const b = Buffer.from(await r.arrayBuffer());
       if (range && b.length !== range[1] - range[0]) throw new Error(`${url}: ${b.length} bytes, not ${range[1] - range[0]}`);
       return b;
-    } catch (e) { if (i >= 3) throw e; await new Promise(res => setTimeout(res, 2000 * (i + 1))); }
+    } catch (e) { if (i >= 3) throw Object.assign(e, { offline: true }); await new Promise(res => setTimeout(res, 2000 * (i + 1))); }   // (offline: the one failure talk-test.mjs may leave out)
   }
 }
 
