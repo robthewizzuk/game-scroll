@@ -4,7 +4,7 @@
 // seat, the muzzle, the exhaust). Noses point along -z, as gs.vehicles, gs.craft and World3D.vehicle drive
 // things; +x is its right side; metres. Plain geometry (vehicle-parts.js), no materials: vehicles.js dresses it.
 // Kit use only.
-import { Shape, line, stations, lerp, clamp, smooth, belt } from './vehicle-parts.js';
+import { Shape, line, stations, lerp, clamp, smooth, belt, bowAt } from './vehicle-parts.js';
 
 const { PI, sin, cos, sqrt, abs, min, max, hypot, round } = Math;
 
@@ -19,7 +19,7 @@ const { PI, sin, cos, sqrt, abs, min, max, hypot, round } = Math;
 export function shell(b, p) {
   const { L, W, H = 0, clear, r, tw, deck, cab = null, tub = null, axles = [], soft = .06, step = .09, tumble = .13, at = -p.L / 2, gap = .065,
     plan = [[0, .9], [.3, .975], [.7, 1], [L - .7, 1], [L - .25, .97], [L, .9]], glass = cab ? [cab[0] + .12, cab[3] - .1] : null, pillars = [], lift = .05,
-    inside = 'paint', paint = 'paint', capA = paint, capB = paint, crown = 1, panels = [] } = p;
+    inside = 'paint', paint = 'paint', capA = paint, capB = paint, crown = 1, panels = [], bow = null, mid = .45, pillar = paint } = p;
   const hw = W / 2, Ra = r + gap;
   const fDeck = line(deck, soft), fPlan = line(plan, .12), fFloor = line([[0, clear + lift], [.35, clear], [L - .4, clear], [L, clear + lift * 1.2]], .1);
   const fCab = cab ? line([[cab[0], 0], [cab[1], 1], [cab[2], 1], [cab[3], 0]], .035) : () => 0;
@@ -28,7 +28,7 @@ export function shell(b, p) {
   const half = z => {
     const w = hw * fPlan(z), fl = fFloor(z), dk = fDeck(z), c = fCab(z), top = dk + c * (H - dk), ar = arch(z), ws = w * .965, xin = max(.2, ws - .03 - tw - .06);
     const x6 = lerp(w * .975, w * (1 - tumble), c), y6 = lerp(dk - .012, top - .075, c), x7 = x6 - lerp(.035, .06, c), y7 = lerp(dk, top - .018, c), cr = (.015 + .025 * c) * crown, t = inTub(z);
-    return [[0, fl], [xin, fl], [xin, max(fl, ar)], [ws, max(fl + .03, ar)], [w, min(max(fl + (dk - fl) * .45, ar + .05), dk - .07)], [w * .992, dk - .04], [x6, y6], [x7, y7],
+    return [[0, fl], [xin, fl], [xin, max(fl, ar)], [ws, max(fl + .03, ar)], [w, min(max(fl + (dk - fl) * mid, ar + .05), dk - .07)], [w * .992, dk - .04], [x6, y6], [x7, y7],
       t ? [ar > tub[2] ? xin - .02 : x7 - .03, tub[2]] : [x7 * .5, y7 + cr * .8], [0, t ? tub[2] : y7 + cr]];
   };
   const ring = z => { const h = half(z), out = h.map(([x, y]) => [x, y, at + z]); for (let j = h.length - 2; j >= 1; j--) out.push([-h[j][0], h[j][1], at + z]); return out; };
@@ -39,16 +39,22 @@ export function shell(b, p) {
   for (const q of pillars) must.push(q - .035, q + .035);
   for (const d of panels) must.push(d.z0, d.z1);
   if (tub) must.push(tub[0], tub[0] + .012, tub[1] - .012, tub[1]);
-  const Z = stations(0, L, step, must, .025), mid = i => (Z[i] + Z[i + 1]) / 2, rd = [0, 0, 0, .03, 0, .03, .045, .05, 0, 0];
+  const Z = stations(0, L, step, must, .025), zMid = i => (Z[i] + Z[i + 1]) / 2, rd = [0, 0, 0, .03, 0, .03, .045, .05, 0, 0];
+  // bow: how far each side of the section bows out at its middle (a car's: its doors, its glass, its roof and bonnet curved
+  // across), by side s (3 the lower side, 4 the upper, 5 the side glass, 7 and 8 the top), each (z, cabin share) => metres
+  const bowOf = bow ? (z, s) => { const f = bow[s]; return f ? f(z, fCab(z)) : 0; } : null, BOWS = [1, 1, 1, 3, 2, 3, 1, 2, 2];
   const sideGlass = z => glass && z > glass[0] && z < glass[1] && fCab(z) > .25 && !pillars.some(q => abs(z - q) < .035);
   const screen = z => cab && ((z > cab[0] + .03 && z < cab[1] - .03) || (z > cab[2] + .03 && z < cab[3] - .03));
   b.skin(Z.map(ring), {
     round: [...rd, ...rd.slice(1, 9).reverse()], capA, capB,
-    slot: (i, j) => { const s = j <= 8 ? j : 17 - j, z = mid(i), slot = s <= 2 ? 'under' : s === 5 ? (sideGlass(z) ? 'glass' : paint) : s >= 7 ? (inTub(z) ? inside : screen(z) ? 'glass' : paint) : paint; return panelOf(panels, z, s, j <= 8 ? 1 : -1, slot); },
+    ...(bowOf ? { bend: (i, j) => bowOf(Z[i], j <= 8 ? j : 17 - j), bends: [...BOWS, ...BOWS.slice(0, 9).reverse()] } : {}),
+    slot: (i, j) => { const s = j <= 8 ? j : 17 - j, z = zMid(i), slot = s <= 2 ? 'under' : s === 5 ? (sideGlass(z) ? 'glass' : glass && z > glass[0] && z < glass[1] && fCab(z) > .25 ? pillar : paint) : s >= 7 ? (inTub(z) ? inside : screen(z) ? 'glass' : paint) : paint; return panelOf(panels, z, s, j <= 8 ? 1 : -1, slot); },
   });
   // how far out the side is at height y (along the side's own corners, from the sill up to the roof's edge)
-  const sideAt = (z, y) => { const h = half(z); if (y <= h[3][1]) return h[3][0]; for (let j = 3; j < 7; j++) { const a = h[j], c = h[j + 1]; if (y <= c[1]) return c[1] > a[1] ? lerp(a[0], c[0], (y - a[1]) / (c[1] - a[1])) : c[0]; } return h[7][0]; };
-  return { half, Z: z => at + z, deck: fDeck, floor: fFloor, wide: z => hw * fPlan(z), wheelX: z => hw * fPlan(z) * .965 - .03 - tw / 2, cabin: fCab, sideAt, panels };
+  const sideAt = (z, y) => { const h = half(z); if (y <= h[3][1]) return h[3][0]; for (let j = 3; j < 7; j++) { const a = h[j], c = h[j + 1]; if (y <= c[1]) return c[1] > a[1] ? on(z, j, (y - a[1]) / (c[1] - a[1]), h)[0] : c[0]; } return h[7][0]; };
+  // the point a share t up side j of the section at z, on its bow
+  const on = (z, j, t, h = half(z)) => bowAt([...h[j], 0], [...h[j + 1], 0], bowOf ? bowOf(z, j) : 0, t);
+  return { half, Z: z => at + z, deck: fDeck, floor: fFloor, wide: z => hw * fPlan(z), wheelX: z => hw * fPlan(z) * .965 - .03 - tw / 2, cabin: fCab, sideAt, on, panels, modern: !!p.modern };
 }
 // a door's share of a skin: the pieces of the side (from the sill to the roof's edge: s 3..6) between its shut lines go to
 // a part of its own, named 'door|slot' while skinning and then taken out of the body by apart()
@@ -115,12 +121,73 @@ function ends(b, sh, { L, clear, lamp = 'round', bumper = 'chrome', grille = tru
     if (rear) b.box('tail', tail[0], tail[1], .04, [s * (w1 - tail[0] / 2 - .06), y1 - .13, Z(L + .004)], 0, .012);
   }
 }
+// a modern car's ends: bumpers swept round its corners from arch to arch (in its paint, or 'dark': plain black plastic), lamp
+// clusters that wrap round onto its wings, a grille between the head lamps, an intake low in the front, a plate at each end;
+// the bumpers are parts of their own on a car whose doors open (hung.bumperF, bumperR), as ends() makes them
+function face(b, sh, c, zf, zr) {
+  const { Z, deck, sideAt } = sh, L = c.L, Ra = c.r + (c.gap ?? .065), dark = c.bumper === 'dark', bs = dark ? 'trim' : 'paint';
+  const H = sh.hung && sh.panels?.length ? sh.hung : null, F = H ? H.bumperF = new Shape() : b, Bk = H ? H.bumperR = new Shape() : b;
+  // the way round one end at height y, o out from the body: up the right side from zS to the end, round its corner, across, and back
+  // down the left side; e: 0 the nose, 1 the tail; bw: how far the middle of the end stands out; taper: o grows from a quarter at zS
+  const way = (e, zS, x1 = 1, { n = 5, m = 8, bw = .03, taper = true } = {}) => {
+    const zz = z => e ? L - z : z, sgn = e ? 1 : -1, st = [], x0 = y => sideAt(zz(0), y);
+    for (let i = 0; i <= n; i++) { const q = 1 - (1 - i / n) ** 1.6, z = zS * (1 - q), k = taper ? .25 + .75 * smooth(0, .7, q) : 1; st.push((o, y) => [sideAt(zz(z), y) + o * k, y, zz(z)]); }
+    for (let i = 1; i < 4; i++) { const f = i / 4 * PI / 2; st.push((o, y) => [x0(y) + o * cos(f), y, zz(0) + sgn * o * sin(f)]); }
+    for (let i = 0; i <= m; i++) { const t = i / m * x1, u = 1 - t; st.push((o, y) => [x0(y) * u, y, zz(0) + sgn * (o + bw * (1 - u * u))]); }
+    return st;
+  };
+  const both = st => [...st, ...st.slice(0, -1).reverse().map(f => (o, y) => { const p = f(o, y); return [-p[0], p[1], p[2]]; })];
+  const sweep = (into, slot, st, prof, caps = true) => into.skin(st.map((f, k) => prof(k, st.length).map(([o, y]) => { const p = f(o, y); return [p[0], p[1], Z(p[2])]; })), { slot, open: true, capA: caps ? slot : null, capB: caps ? slot : null, crease: .6 });
+  // the bumpers: tucked under at the foot, round at the face, rolled in at the top
+  const fB = c.clear + .03, fT = c.bumperH ? fB + c.bumperH : deck(0) - (c.lampH ?? .17) - .05, rB = c.clear + .05, rT = c.bumperH ? rB + c.bumperH : Math.min(deck(L) - .24, c.clear + .52), bump = (y0, y1) => () => [[-.05, y0 - .005], [-.012, y0 + .004], [.008, y0 + .025], [.022, y0 + .07], [.028, lerp(y0, y1, .5)], [.026, y1 - .05], [.016, y1 - .016], [-.004, y1]];
+  const bwF = .02, bwR = .018;
+  sweep(F, bs, both(way(0, zf - Ra - .012, 1, { bw: bwF })), bump(fB, fT));
+  sweep(Bk, bs, both(way(1, L - zr - Ra - .012, 1, { bw: bwR })), bump(rB, rT));
+  const xF = sideAt(0, (fB + fT) / 2), xR = sideAt(L, (rB + rT) / 2), zF = -.028 - bwF, zR = L + .028 + bwR;
+  // (a black lip under the front one)
+  F.box('trim', xF * 1.5, .02, .07, [0, fB - .004, Z(zF + .07)]);
+  // the front's intake low in its bumper (black, with its slats), the plate above it; at the back the plate, a black diffuser under the bumper, reflectors
+  const iy = fB + .085, iw = xF * 1.15;
+  F.box('trim', iw + .05, .13, .03, [0, iy, Z(zF + .022)]);
+  for (const dy of [-.025, .015]) F.box('trim', iw - .02, .012, .02, [0, iy + dy, Z(zF + .004)]);
+  F.box('plate', .46, .11, .012, [0, lerp(fB, fT, .62), Z(zF - .006)], 0, .004);
+  Bk.box('plate', .46, .11, .012, [0, lerp(rB, rT, .62), Z(zR + .006)], 0, .004);
+  Bk.box('trim', xR * 1.5, .07, .05, [0, rB + .035, Z(zR - .03)], [-.25, 0, 0]);
+  if (H) H.bumperAt = [[0, (fB + fT) / 2, Z(-.04)], [0, (rB + rT) / 2, Z(L + .04)], xF * 2 + .08, xR * 2 + .08];
+  // the head lamps: a cluster on each corner of the nose, swept back onto the wing and narrowing to a point there, its top under the
+  // bonnet's edge; inside it a dark housing along its foot and a round lens
+  const lT = deck(.02) - .05, lB = Math.max(fT + .02, lT - (c.lampH ?? .15)), lampW = c.lampW ?? .42;
+  const lampWay = way(0, c.lampBack ?? .38, lampW / xF, { n: 4, m: 4, bw: bwF * .3, taper: false });
+  const lens = (lo, hi, out) => (k, n) => { const q = k / (n - 1), y0 = lerp(lerp(lo, hi - .045, 1 - smooth(0, .45, q)), lo, smooth(0, .45, q)); return [[out * .5, y0], [out, lerp(y0, hi, .5)], [out * .6, hi]]; };
+  for (const sd of [1, -1]) {
+    const st = lampWay.map(f => (o, y) => { const p = f(o, y); return [sd * p[0], p[1], p[2]]; });
+    sweep(b, 'lamp', sd > 0 ? st : st.slice().reverse(), lens(lB, lT, .008));
+    sweep(b, 'dark', (sd > 0 ? st : st.slice().reverse()).slice(3), (k, n) => [[.011, lB + .004], [.012, lB + (lT - lB) * .28]], false);
+    const p = st[st.length - 3](.012, (lB + lT) / 2); b.cyl('chrome', .032, .036, .012, [p[0], p[1] + .005, Z(p[2] - .004)], [PI / 2, 0, 0], 12).cyl('lamp', .024, .024, .014, [p[0], p[1] + .005, Z(p[2] - .008)], [PI / 2, 0, 0], 12);
+  }
+  // the grille between them, on the nose above the bumper: black, its frame in chrome, a badge in the middle
+  const gx = Math.max(.15, xF - lampW - .03), gB = fT + .01, gT = lT - .015;
+  b.box('dark', gx * 2, gT - gB, .03, [0, (gB + gT) / 2, Z(-.012)]).box(dark ? 'trim' : 'chrome', gx * 2 + .02, .012, .02, [0, gT, Z(-.024)]);
+  for (let i = 1; i < 4; i++) b.box('trim', gx * 2 - .02, .008, .01, [0, lerp(gB, gT, i / 4), Z(-.027)]);
+  b.ball('chrome', .045, [0, (gB + gT) / 2, Z(-.034)], [1, .62, .25], 10);
+  // the tail lamps: wrapped round each back corner from the side to a third of the way across, under the boot lid's edge
+  const tT = deck(L - .02) - .04, tB = Math.max(rT + .02, tT - (c.tailH ?? .13)), tailWay = way(1, c.tailBack ?? .3, (c.tailW ?? .34) / xR, { n: 4, m: 4, bw: bwR * .3, taper: false });
+  for (const sd of [1, -1]) {
+    const st = tailWay.map(f => (o, y) => { const p = f(o, y); return [sd * p[0], p[1], p[2]]; });
+    sweep(b, 'tail', sd > 0 ? st : st.slice().reverse(), lens(tB, tT, .008));
+  }
+  return { lampAt: [lampWay[lampWay.length - 3](.012, (lB + lT) / 2), xF] };
+}
 // the lines where doors shut, and their handles
 function doors(b, sh, seams, handles = [], hung = {}) {
   const { half, Z, deck, wide, panels } = sh, on = (z, s) => { const d = panels.find(d => d.side === s && z > d.z0 && z < d.z1); return d ? hung[d.name] ||= new Shape() : b; };
-  for (const z of seams) { const h = half(z), a = [lerp(h[3][0], h[4][0], .12), lerp(h[3][1], h[4][1], .12)], c = [lerp(h[4][0], h[5][0], .82), lerp(h[4][1], h[5][1], .82)];
-    for (const s of [-1, 1]) { b.strip('dark', [s * (a[0] + .001), a[1], Z(z)], [s * (h[4][0] + .001), h[4][1], Z(z)], .008, .004).strip('dark', [s * (h[4][0] + .001), h[4][1], Z(z)], [s * (c[0] + .001), c[1], Z(z)], .008, .004); } }
-  for (const z of handles) for (const s of [-1, 1]) on(z, s).box('chrome', .022, .024, .12, [s * (wide(z) * .997 + .006), deck(z) - .115, Z(z)], 0, .008);
+  // (each seam in short pieces up the side, on its bow)
+  for (const z of seams) { const pts = [...[.12, .41, .7, 1].map(t => sh.on(z, 3, t)), ...[.41, .82].map(t => sh.on(z, 4, t))];
+    for (const s of [-1, 1]) for (let k = 0; k < pts.length - 1; k++) b.strip('dark', [s * (pts[k][0] + .0015), pts[k][1], Z(z)], [s * (pts[k + 1][0] + .0015), pts[k + 1][1], Z(z)], .008, .004); }
+  // (a modern car's: in its paint, a dark hollow behind for the fingers)
+  for (const z of handles) for (const s of [-1, 1]) { const y = deck(z) - .115, x = sh.sideAt(z, y);
+    if (sh.modern) on(z, s).box('paint', .024, .03, .14, [s * (x + .01), y, Z(z)], 0, .012).box('trim', .012, .026, .1, [s * (x + .001), y - .004, Z(z)]);
+    else on(z, s).box('chrome', .022, .024, .12, [s * (wide(z) * .997 + .006), y, Z(z)], 0, .008); }
 }
 
 // a shape's triangles turned to face the other way (inside out): the lining seen from within
@@ -195,13 +262,18 @@ function cabin(b, sh, c, style, hip, hung = {}) {
   const ym = c.H - .14; b.box('dash', .23, .065, .03, [0, ym, Z(cab[1] + .1)], [.15, 0, 0], .012).bar('dash', [0, ym + .03, Z(cab[1] + .1)], [0, c.H - .07, Z(cab[1] + .14)], .008, 5);
 }
 
+// a car's shape seen from above (its share of its width along it: corners rounded off) and how its panels bow
+const CAR_PLAN = L => [[0, .8], [.05, .875], [.15, .935], [.32, .975], [.6, .995], [.9, 1], [L - .9, 1], [L - .55, .99], [L - .28, .965], [L - .12, .92], [L - .04, .87], [L, .8]];
+const CAR_BOW = { 3: () => .014, 4: () => .009, 5: (z, c) => .03 * c, 7: (z, c) => .006 + .018 * c, 8: (z, c) => .003 + .006 * c };   // (a bonnet only a little crowned: much more and it reads as a cushion)
+// alloy wheels: [spokes, split into a Y]; their finishes: silver, dark silver, gunmetal, black
+const ALLOYS = [[5], [5, true], [6], [10], [7], [5, true]], HUBS = ['#c3c7cb', '#9da2a7', '#4a4e53', '#c3c7cb', '#26282b'];
 const CARS = {
-  saloon: { L: 4.55, W: 1.78, H: 1.45, base: 2.7, front: .9, r: .32, tw: .2, clear: .18, deck: [[0, .7], [.12, .77], [1.4, .95], [3.9, 1], [4.55, .96]], cab: [1.42, 2.1, 3.25, 4], pillars: [2.75], seams: [1.5, 2.75, 3.62], handles: [2.62, 3.5] },
-  hatch: { L: 4.05, W: 1.74, H: 1.48, base: 2.55, front: .84, r: .31, tw: .195, clear: .17, deck: [[0, .71], [.12, .78], [1.27, .96], [3.9, 1.02], [4.05, 1]], cab: [1.29, 1.94, 3.4, 3.97], pillars: [2.6], seams: [1.38, 2.6, 3.36], handles: [2.47, 3.24] },
-  estate: { L: 4.75, W: 1.8, H: 1.47, base: 2.78, front: .9, r: .32, tw: .2, clear: .18, deck: [[0, .7], [.12, .77], [1.4, .95], [4.6, 1], [4.75, .98]], cab: [1.42, 2.1, 4.28, 4.68], pillars: [2.75, 3.72], seams: [1.5, 2.75, 3.66], handles: [2.62, 3.54] },
-  sports: { L: 4.35, W: 1.86, H: 1.25, base: 2.56, front: .9, r: .335, tw: .25, clear: .13, gap: .045, tumble: .17, deck: [[0, .56], [.3, .72], [.9, .84], [1.5, .87], [3.6, .93], [4.35, .86]], cab: [1.6, 2.38, 2.9, 3.9], seams: [1.7, 2.86], handles: [2.72], spoiler: true },
-  van: { L: 4.95, W: 1.92, H: 1.98, base: 3.1, front: .92, r: .34, tw: .21, clear: .2, tumble: .07, deck: [[0, .8], [.15, .95], [.78, 1.14], [4.95, 1.17]], cab: [.8, 1.4, 4.9, 4.94], glass: [.95, 2.3], pillars: [], seams: [1.36, 2.3, 3.5], handles: [2.18, 2.42], slide: true, lamp: 'box' },
-  pickup: { L: 5.25, W: 1.88, H: 1.78, base: 3.3, front: .94, r: .39, tw: .25, clear: .26, tumble: .1, lugs: 22, deck: [[0, 1], [.2, 1.1], [1.45, 1.22], [5.25, 1.27]], cab: [1.47, 2.02, 3, 3.12], tub: [3.22, 5.17, .9], seams: [1.56, 2.92], handles: [2.78], lamp: 'box' },
+  saloon: { modern: true, L: 4.55, W: 1.78, H: 1.45, base: 2.7, front: .9, r: .32, tw: .2, clear: .18, deck: [[0, .7], [.12, .77], [1.4, .95], [3.9, 1], [4.55, .96]], cab: [1.42, 2.1, 3.25, 4], pillars: [2.75], seams: [1.5, 2.75, 3.62], handles: [2.62, 3.5] },
+  hatch: { modern: true, L: 4.05, W: 1.74, H: 1.48, base: 2.55, front: .84, r: .31, tw: .195, clear: .17, deck: [[0, .71], [.12, .78], [1.27, .96], [3.9, 1.02], [4.05, 1]], cab: [1.29, 1.94, 3.4, 3.97], pillars: [2.6], seams: [1.38, 2.6, 3.36], handles: [2.47, 3.24] },
+  estate: { modern: true, L: 4.75, W: 1.8, H: 1.47, base: 2.78, front: .9, r: .32, tw: .2, clear: .18, deck: [[0, .7], [.12, .77], [1.4, .95], [4.6, 1], [4.75, .98]], cab: [1.42, 2.1, 4.28, 4.68], pillars: [2.75, 3.72], seams: [1.5, 2.75, 3.66], handles: [2.62, 3.54] },
+  sports: { modern: true, L: 4.35, W: 1.86, H: 1.25, base: 2.56, front: .9, r: .335, tw: .25, clear: .13, gap: .045, tumble: .17, deck: [[0, .56], [.3, .72], [.9, .84], [1.5, .87], [3.6, .93], [4.35, .86]], cab: [1.6, 2.38, 2.9, 3.9], seams: [1.7, 2.86], handles: [2.72], spoiler: true },
+  van: { modern: true, bumper: 'dark', bumperH: .3, tailH: .62, tailW: .14, tailBack: .06, L: 4.95, W: 1.92, H: 1.98, base: 3.1, front: .92, r: .34, tw: .21, clear: .2, tumble: .07, deck: [[0, .8], [.15, .95], [.78, 1.14], [4.95, 1.17]], cab: [.8, 1.4, 4.9, 4.94], glass: [.95, 2.3], pillars: [], seams: [1.36, 2.3, 3.5], handles: [2.18, 2.42], slide: true, lamp: 'box' },
+  pickup: { modern: true, bumper: 'dark', bumperH: .26, tailH: .36, tailW: .13, tailBack: .06, L: 5.25, W: 1.88, H: 1.78, base: 3.3, front: .94, r: .39, tw: .25, clear: .26, tumble: .1, lugs: 22, deck: [[0, 1], [.2, 1.1], [1.45, 1.22], [5.25, 1.27]], cab: [1.47, 2.02, 3, 3.12], tub: [3.22, 5.17, .9], seams: [1.56, 2.92], handles: [2.78], lamp: 'box' },
   jeep: { L: 3.45, W: 1.6, H: 1.05, base: 2.05, front: .64, r: .37, tw: .19, clear: .25, lugs: 20, soft: .025, deck: [[0, .96], [.05, 1.02], [1.3, 1.05], [1.42, 1.05], [1.52, .82], [2, .82], [2.12, 1.02], [3.45, 1.02]], tub: [1.3, 3.38, .42],
     plan: [[0, .93], [.15, .98], [.4, 1], [3.2, 1], [3.45, .97]], bumper: 'dark', grille: false, open: true },
 };
@@ -215,11 +287,23 @@ export function car(o = {}) {
   const style = CARS[o.style] ? o.style : 'saloon', c = CARS[style], b = new Shape(), L = c.L, zf = c.front, zr = c.front + c.base;
   // its doors, each a part on its hinge at its front edge (a van's back door slides): one a side for each handle, between the shut lines either side of it
   const panels = c.open || o.doors === false ? [] : (c.handles || []).flatMap((hz, k) => [-1, 1].map(side => ({ name: (k ? 'back' : 'door') + (side < 0 ? 'L' : 'R'), side, z0: c.seams[k], z1: c.seams[k + 1], slide: k > 0 && c.slide })));
-  const sh = shell(b, { ...c, axles: [zf, zr], step: .09 / (o.detail || 1), panels }), { Z, deck, wide, wheelX, half } = sh, hung = sh.hung = apart(b, {});
-  ends(b, sh, c); doors(b, sh, c.seams || [], c.handles || [], hung);
+  // (a car's panels curve across: its doors, its glass, its roof and its bonnet bow out a little; its corners round off seen from above)
+  const sh = shell(b, { plan: CAR_PLAN(L), bow: CAR_BOW, mid: .58, ...(c.modern ? { pillar: 'trim' } : {}), ...c, axles: [zf, zr], step: .09 / (o.detail || 1), panels }), { Z, deck, wide, wheelX, half } = sh, hung = sh.hung = apart(b, {});
+  const fc = c.modern ? face(b, sh, c, zf, zr) : (ends(b, sh, c), null); doors(b, sh, c.seams || [], c.handles || [], hung);
   const points = {}, spares = [], beacons = livery(b, sh, c, zf, zr);
   if (!c.open) {   // mirrors at the foot of the screen, an exhaust
-    for (const s of [-1, 1]) { const z = c.cab[0] + .2, x = wide(z); b.box('paint', .16, .1, .06, [s * (x + .1), deck(z) + .07, Z(z)], [0, s * .25, 0], .025).box('dark', .08, .03, .03, [s * (x + .03), deck(z) + .04, Z(z)]); }
+    for (const s of [-1, 1]) { const z = c.cab[0] + .2, x = wide(z);
+      if (c.modern) {   // (a housing in its paint on a black foot, the glass in its back)
+        const y = deck(z) + .09, mx = s * (x + .13), mz = Z(z + .02);
+        b.ball('paint', 1, [mx, y, mz], [.105, .062, .055], 12).ball('chrome', 1, [mx + s * .004, y, mz + .045], [.092, .05, .012], 10);
+        b.box('trim', .12, .035, .1, [s * (x + .04), deck(z) + .03, Z(z + .02)], [0, 0, s * .2], .015);
+      } else b.box('paint', .16, .1, .06, [s * (x + .1), deck(z) + .07, Z(z)], [0, s * .25, 0], .025).box('dark', .08, .03, .03, [s * (x + .03), deck(z) + .04, Z(z)]); }
+    if (c.modern) {   // its wipers at rest along the foot of the screen; a black strip under the side windows
+      const z = c.cab[0] + .1, y = deck(z) + .035;
+      for (const x0 of [-.62, .02]) b.bar('trim', [x0, y, Z(z)], [x0 + .52, y + .01, Z(z + .04)], .008, 5).box('trim', .05, .02, .03, [x0 + .04, y - .005, Z(z)]);
+      const g = c.glass || [c.cab[0] + .12, c.cab[3] - .1];
+      band(b, sh, 'trim', g[0] - .03, g[1] + .03, z => deck(z) - .062, z => deck(z) - .038);
+    }
     b.bar('chrome', [.42, c.clear + .04, Z(L - .3)], [.42, c.clear + .04, Z(L + .04)], .026);
   }
   if (c.spoiler) { const y = deck(L - .12) + .13; b.box('paint', c.W * .84, .022, .2, [0, y, Z(L - .16)], [-.12, 0, 0], .01); for (const s of [-1, 1]) b.box('paint', .03, .13, .12, [s * c.W * .3, y - .06, Z(L - .14)]); }
@@ -252,10 +336,13 @@ export function car(o = {}) {
   if (hung.steering) parts.steering = { shape: hung.steering, at: hung.wheelAt, rot: [-.42, 0, 0] };
   if (hung.bumperF) parts.bumperF = { shape: hung.bumperF, at: hung.bumperAt[0], inPlace: true };
   if (hung.bumperR) parts.bumperR = { shape: hung.bumperR, at: hung.bumperAt[1], inPlace: true };
-  const wg = { r: c.r, w: c.tw, lugs: c.lugs || 0, seg: round(clamp(24 * (o.detail || 1), 12, 32)) }, wheels = [];
+  // its wheels: alloys of a design and a finish picked by its seed (a van's and a pickup's plainer), or as the style says
+  const pick = (l, k) => l[(((o.seed | 0) * 2654435761 + k * 40503) >>> 0) % l.length], al = c.alloy ?? pick(ALLOYS, 1);
+  const wg = { r: c.r, w: c.tw, lugs: c.lugs || 0, seg: round(clamp(24 * (o.detail || 1), 12, 32)), ...(al ? { spokes: al[0], split: !!al[1], rim: c.rim || .64, hub: c.hub ?? pick(HUBS, 2) } : {}) }, wheels = [];
   for (const [z, steer] of [[zf, true], [zr, false]]) for (const s of [-1, 1]) wheels.push({ at: [s * wheelX(z), c.r, Z(z)], steer, geo: wg });
   for (const sp of spares) sp.geo = wg;
-  Object.assign(points, { exhaust: [.42, c.clear + .04, Z(L + .05)], lampL: [-(wide(0) - .19), deck(0) - .13, Z(-.05)], lampR: [wide(0) - .19, deck(0) - .13, Z(-.05)], hitch: [0, c.clear + .2, Z(L + .08)] });
+  const la = fc ? [fc.lampAt[0][0], fc.lampAt[0][1], Z(fc.lampAt[0][2] - .01)] : [wide(0) - .19, deck(0) - .13, Z(-.05)];
+  Object.assign(points, { exhaust: [.42, c.clear + .04, Z(L + .05)], lampL: [-la[0], la[1], la[2]], lampR: la, hitch: [0, c.clear + .2, Z(L + .08)] });
   const bx = b.bounds();
   beacons.forEach((q, i) => { points['beacon' + i] = q.at; });
   return { kind: 'car', style, parts, doors: doorList, inside: !c.open && o.inside !== false, screen: c.open ? null : [deck(c.cab[0] + .04) + .03, Z(c.cab[0] + .05)], body: b, wheels, spares, points, beacons, size: { length: bx.l, width: bx.w, height: bx.hi[1] }, roof: c.open ? 0 : c.H, wheelbase: c.base, track: wheelX(zf) * 2, radius: c.r, clear: c.clear, mid: (zf + zr) / 2 - L / 2 };

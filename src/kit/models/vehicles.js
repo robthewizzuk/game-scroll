@@ -6,7 +6,7 @@
 // things, and a road vehicle stands on y = 0 (a boat floats with its waterline there, a plane's middle is at 0).
 // The same vehicle asked for again is a copy sharing its shapes and materials.
 // Kit use only: games reach it as gs.models.vehicle.
-import { Group, Mesh, Object3D, InstancedMesh, Matrix4, BoxGeometry, BufferAttribute, DynamicDrawUsage } from 'three';
+import { Group, Mesh, Object3D, InstancedMesh, Matrix4, BoxGeometry, BufferAttribute, DynamicDrawUsage, DataTexture, RGBAFormat, NearestFilter, NoColorSpace } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SLIM, slim } from '../slim.js';
 import { pause, built, loading } from '../slices.js';
@@ -19,7 +19,7 @@ import { MAKERS as ROAD, KINDS as ROADS } from './vehicle-shapes.js';
 import { railcar, RAIL } from './vehicle-rail.js';
 import { boat, plane, helicopter, CRAFT } from './vehicle-craft.js';
 import { bike, BIKE_KINDS } from './vehicle-bike.js';
-import { wheelGeo, wheelsetGeo } from './vehicle-parts.js';
+import { wheelGeo, wheelsetGeo, WHEEL_SURFACES } from './vehicle-parts.js';
 import { carPaint, carGlass } from './vehicle-looks.js';
 import { wearAndTear } from './vehicle-damage.js';
 import { wreckable } from './vehicle-wreck.js';
@@ -50,11 +50,11 @@ const finish = (colour, f) => f === 'gloss' ? soft(pbr(colour, { rough: .45, met
 // every material slot a shape can ask for (k: the vehicle's look)
 const SLOTS = {
   paint: k => finish(k.colour, k.finish), paint2: k => finish(k.trim, k.finish === 'gloss' ? 'satin' : k.finish),
-  under: () => pbr('#141516', { rough: .92 }), dark: () => pbr('#1b1c1f', { rough: .55 }), rubber: () => pbr('#18181a', { rough: .85 }),
+  under: () => pbr('#141516', { rough: .92 }), dark: () => pbr('#1b1c1f', { rough: .55 }), trim: () => pbr('#101113', { rough: .32 }),   // (trim: a car's gloss black plastic: pillars, bumpers, its grille's slats) rubber: () => pbr('#18181a', { rough: .85 }),
   // (glass: a closed cabin's, dark; with its inside made, see-through as glass is, its look making it a mirror edge on)
   glass: k => k.inside ? pbr('#26323a', { rough: .04, transparent: true, opacity: .42, depthWrite: false }) : pbr('#0a0f13', { rough: .26 }), screen: () => pbr('#b9cdd4', { rough: .08, transparent: true, opacity: .3, depthWrite: false }),   // (glass: a closed cabin's, dark; screen: glass with the open air behind it, seen through)
   chrome: () => pbr('#e6e9ec', { rough: .1, metal: 1 }), steel: () => pbr('#5c6064', { rough: .42, metal: .85 }), iron: () => pbr('#2c2d2f', { rough: .6, metal: .6 }),
-  lamp: k => k.lit ? pbr('#fff6e0', { rough: .2, glow: 3 }) : pbr('#f2eee2', { rough: .3 }), tail: k => pbr('#9c1010', { rough: .25, glow: k.lit ? 1.6 : 0 }),
+  lamp: k => k.lit ? pbr('#fff6e0', { rough: .2, glow: 3 }) : pbr('#cfd3d7', { rough: .14, metal: .7 }), tail: k => pbr('#9c1010', { rough: .18, glow: k.lit ? 1.6 : 0 }),   // (a lamp unlit: its silvered reflector behind clear glass)
   plate: () => pbr('#e6e3d6', { rough: .5 }), seat: k => pbr(k.seat || '#4a3c2a', { rough: .9 }),
   // a closed car's inside: the door cards and pillars, the headliner, the floor, the dashboard, its dials (lit with the lamps)
   lining: () => pbr('#2e2f32', { rough: .88 }), liner: () => pbr('#9d9890', { rough: .95 }), carpet: () => pbr('#1c1d1f', { rough: .98 }), dash: () => pbr('#232428', { rough: .62 }),
@@ -104,7 +104,15 @@ const shared = new Map();
 const keyOf = (slot, k) => slot === 'paint' || slot === 'paint2' || slot === 'plates' ? [k.colour, k.trim, k.finish, k.flakes || 0, k.fit || ''] : slot === 'lamp' || slot === 'tail' || slot === 'fire' || slot === 'dials' || slot === 'sign' ? [k.lit, !!k.fit]
   : slot === 'canvas' ? k.canvas : slot === 'boards' ? k.boards : slot === 'glass' ? [!!k.inside, k.fit || ''] : slot === 'seat' ? k.seat : '';
 const matOf = (slot, k) => { const key = slot + '|' + keyOf(slot, k); let m = shared.get(key); if (!m) shared.set(key, m = (SLOTS[slot] || SLOTS.paint)(k)); return m; };
-let wheelMat = null; const wheelGeos = new Map();
+let wheelMat = null, wheelTab = null; const wheelGeos = new Map();
+// the wheels' table of surfaces: a texel a row, roughness in green and metal in blue (as three reads them)
+const wheelTable = () => {
+  if (wheelTab) return wheelTab;
+  const n = WHEEL_SURFACES.length, d = new Uint8Array(n * 4);
+  WHEEL_SURFACES.forEach(([r, m], i) => d.set([255, Math.round(r * 255), Math.round(m * 255), 255], i * 4));
+  wheelTab = new DataTexture(d, n, 1, RGBAFormat); wheelTab.magFilter = wheelTab.minFilter = NearestFilter; wheelTab.generateMipmaps = false; wheelTab.colorSpace = NoColorSpace; wheelTab.needsUpdate = true;
+  return wheelTab;
+};
 const wheelOf = g => { const key = JSON.stringify(g); let w = wheelGeos.get(key); if (!w) wheelGeos.set(key, w = g.gauge ? wheelsetGeo(g) : wheelGeo(g)); return w; };
 
 // what each kind looks like when nothing is said: its colours to pick from by seed, its paint, how worn
@@ -205,7 +213,7 @@ const meshes = (list, into) => { let t = 0; for (const p of list) { const m = ne
 function stand(kind, v, k, opts) {
   const plan = v.plan, root = new Group(), shell = new Group(); root.name = 'vehicle:' + kind; shell.name = 'shell'; root.add(shell); root.userData.moves = true;   // (a vehicle moves: never part of the baked light)
   let tris = meshes(v.body, shell);
-  wheelMat ||= pbr('#ffffff', { rough: .78, vertexColors: true });
+  wheelMat ||= pbr('#ffffff', { rough: 1, metal: 1, vertexColors: true, roughnessMap: wheelTable(), metalnessMap: wheelTable() });   // (each surface's roughness and metal from its row: WHEEL_SURFACES)
   // the parts that turn, each on its own pivot (inside the part it rides on)
   const parts = {};
   for (const [name, p] of Object.entries(plan.parts || {})) { const g = parts[name] = new Group(); g.name = name; g.position.set(...p.at); if (p.order) g.rotation.order = p.order; if (p.rot) g.rotation.set(...p.rot); tris += meshes(v.parts[name], g); if (p.inPlace) for (const m of g.children) m.position.set(-p.at[0], -p.at[1], -p.at[2]); }   // (inPlace: a door, its shape in the vehicle's own space, hung on its hinge)

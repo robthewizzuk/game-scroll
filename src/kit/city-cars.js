@@ -24,6 +24,7 @@ import { BoxGeometry, BufferAttribute, BufferGeometry, Color, DataTexture, Dynam
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
 import { vehicle } from './models/vehicles.js';
+import { WHEEL_SURFACES } from './models/vehicle-parts.js';
 import { ownLook, lookOf } from './models/vehicle-looks.js';
 import { simplifyReady } from './props.js';
 import { sendUsed } from './gpu.js';
@@ -72,18 +73,22 @@ function plain(mesh, root, { colour = null, pal = -1, keepColour = true } = {}) 
     for (let i = 0; i < n; i++) { C[i * 3] = k.r * (ca ? ca.getX(i) : 1); C[i * 3 + 1] = k.g * (ca ? ca.getY(i) : 1); C[i * 3 + 2] = k.b * (ca ? ca.getZ(i) : 1); }
     g.setAttribute('color', new BufferAttribute(C, 3));
   }
-  if (pal >= 0) { const U = new Float32Array(n * 2), u = (pal + .5) / PAL_N; for (let i = 0; i < n; i++) { U[i * 2] = u; U[i * 2 + 1] = .5; } g.setAttribute('uv', new BufferAttribute(U, 2)); }
+  // (pal: a row for all of it, or for each corner: i => its row)
+  if (typeof pal === 'function' || pal >= 0) { const U = new Float32Array(n * 2), u = (pal + .5) / PAL_N; for (let i = 0; i < n; i++) { U[i * 2] = typeof pal === 'function' ? (pal(i) + .5) / PAL_N : u; U[i * 2 + 1] = .5; } g.setAttribute('uv', new BufferAttribute(U, 2)); }
   const idx = g0.index; g.setIndex(idx ? Array.from(idx.array) : [...Array(n).keys()]);
   return g;
 }
 // a far copy's shape: its corners joined where they meet (a car's parts are loose triangles), cut to keep of
 // its triangles, flat shaded (smooth normals over so few would round a car's edges off)
+// (the cars grew finer close up, 11-23: curved panels, bumpers that wrap round, alloy wheels, at about 1.55 times the triangles;
+// their far copies keep the triangles they had, as the finer shape is lost at that distance)
+const FAR = .65;
 function farShape(geo, keep) {
   let g = geo.clone(); g.deleteAttribute('normal'); g = mergeVertices(g, 1e-4);
   if (canKeep) {
     const pos = g.attributes.position, p = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) { p[i * 3] = pos.getX(i); p[i * 3 + 1] = pos.getY(i); p[i * 3 + 2] = pos.getZ(i); }
-    const idx = new Uint32Array(g.index.array), target = Math.max(3, Math.floor(idx.length * keep / 3) * 3);
+    const idx = new Uint32Array(g.index.array), target = Math.max(3, Math.floor(idx.length * keep * FAR / 3) * 3);
     let [out] = MeshoptSimplifier.simplify(idx, p, 3, target, .05, []);
     if (out.length > target * 1.5) out = MeshoptSimplifier.simplifySloppy(idx, p, 3, null, target, .05)[0];
     g.setIndex(Array.from(out));
@@ -98,6 +103,11 @@ const INSIDE = new Set(['lining', 'liner', 'carpet', 'dash', 'dials', 'seat']);
 // a material as it is with none of the engine's looks (three copies their names in userData, not the looks)
 function bare(m) { const ud = m.userData; m.userData = {}; try { return m.clone(); } finally { m.userData = ud; } }
 const hashOf = s => { let h = 2166136261; for (const ch of String(s)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return ((h >>> 0) % 10007) / 10007; };
+// a wheel's surfaces (its tyre, its alloy, its brake disc: the row each corner carries for the wheels' own table) as rows of ours
+function wheelRows(g) {
+  const uv = g.attributes.uv, n = WHEEL_SURFACES.length, rows = WHEEL_SURFACES.map(([r, m]) => palIndex(r, m));
+  return i => rows[uv ? Math.min(n - 1, Math.floor(uv.getX(i) * n)) : 0];
+}
 const KITS = new Map();
 const SIT_HIPS = .51;   // (a person's hips over their feet, seated at a wheel: the drive pose lowers them .245 of 1.8 m from .95)
 let canKeep = false; simplifyReady.then(() => { canKeep = true; });   // (before the simplifier is in, the far shapes aren't simpler: not ones to keep)
@@ -120,9 +130,9 @@ export function carKit(style) {
     else rest.push(plain(m, v, { colour: mt.color, pal: palIndex(mt.transparent ? .1 : mt.roughness, mt.metalness) }));
   }
   const W = v.wheels.map(w => { const m = w.children[0]; return { x: w.position.x, y: w.position.y, z: w.position.z, steers: w.steers, flip: m.rotation.y !== 0, r: w.radius }; });
-  const wm = v.wheels[0].children[0], wheelMat = wm.material;
-  for (const w of v.wheels) wheelsFar.push(plain(w.children[0], v, { colour: wheelMat.color, pal: palIndex(wheelMat.roughness, wheelMat.metalness) }));
-  const wheel = plain(wm, null, { colour: wheelMat.color, pal: palIndex(wheelMat.roughness, wheelMat.metalness) });   // (turned on its pivot, and round for the left side, in pose())
+  const wm = v.wheels[0].children[0], wheelMat = wm.material, wPal = wheelRows(wm.geometry);
+  for (const w of v.wheels) wheelsFar.push(plain(w.children[0], v, { colour: wheelMat.color, pal: wPal }));
+  const wheel = plain(wm, null, { colour: wheelMat.color, pal: wPal });   // (turned on its pivot, and round for the left side, in pose())
   const P = join(paint), R0 = join(rest), R = join([R0, ...inner].map(g => g.clone())), G = join(glass), lampAt = v.points.lampL?.position;
   const whole = join([R, ...wheelsFar, ...lensed].map(g => g.clone())), closed = join([R0, ...shut, ...wheelsFar, ...lensed].map(g => g.clone()));   // (whole: a parked car's close by, wheels, unlit lamps and its inside in, its glass apart; closed: with dark glass and no inside)
   k = {
