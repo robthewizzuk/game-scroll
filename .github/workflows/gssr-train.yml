@@ -1,4 +1,5 @@
-# Trains GSSR's learned blend (src/kit/gssr-net.js) on GitHub's machines, as long runs go in this project.
+# Trains GSSR's learned blend (src/kit/gssr-net.js) on GitHub's machines, as long runs go in this project. Games
+# stopped using the blend on 2026-11-23 (this run's network was still worse under a moving light); it is kept to try again.
 # Two rounds, as docs/nextgen-3d.md "GSSR" describes: round 0's training frames are drawn by the hand-written
 # blend (scripts/gssr-train.cjs, six machines of ten scenes each, about 90 s a scene), a network is fitted to them
 # (scripts/gssr-train.py, numpy), round 1's frames are drawn by that network so it also learns from the history it
@@ -116,8 +117,8 @@ jobs:
           path: ${{ runner.temp }}/gssr-net.json
           retention-days: 14
 
-  # (upscale-compare's own scene, never trained on: the shipped network as "sgsr2" first, then the new one with
-  # --net, the hand-written blend in both; split so no part passes 15 minutes. Printed, not failed: the job that
+  # (upscale-compare's own scene, never trained on: the shipped network as "sgsr2-learned" first, then the new one with
+  # --net, the hand-written blend ("sgsr2") with the first; split so no part passes 15 minutes. Printed, not failed: the job that
   # fails is the PR check's, once the weights are written into gssr-net.js)
   score:
     needs: train1
@@ -143,9 +144,9 @@ jobs:
           name: gssr-net
           path: ${{ runner.temp }}
       - name: The shipped network
-        run: node scripts/upscale-compare.cjs --webgpu --warm ${{ matrix.warm }} --scenes '${{ matrix.scenes }}' --modes sgsr2,sgsr2-hand || true
+        run: node scripts/upscale-compare.cjs --webgpu --warm ${{ matrix.warm }} --scenes '${{ matrix.scenes }}' --modes sgsr2-learned,sgsr2 || true
       - name: The new network
-        run: node scripts/upscale-compare.cjs --webgpu --warm ${{ matrix.warm }} --scenes '${{ matrix.scenes }}' --modes sgsr2 --net ${{ runner.temp }}/gssr-net.json || true
+        run: node scripts/upscale-compare.cjs --webgpu --warm ${{ matrix.warm }} --scenes '${{ matrix.scenes }}' --modes sgsr2-learned --net ${{ runner.temp }}/gssr-net.json || true
       - name: Its weights
         if: matrix.part == 'moving light'
         run: cat ${{ runner.temp }}/gssr-net.json

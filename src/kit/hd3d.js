@@ -682,13 +682,15 @@ export const HD = {
   /** Tests: true has WebGPU's scene pass write each pixel's motion for SGSR 2 off the card too (screenshots, scripts/upscale-compare.cjs), as it does for the game on the card. */
   motion: false,
   /**
-   * GSSR's learned blend (gssr-net.js): a small trained network weighs the history pixel by pixel. true (the usual):
-   * on WebGPU, and the hand-written blend on WebGL (trained with each thing's own motion, which WebGL's GSSR hasn't:
-   * there it left a moving box's trail 30% longer); false is the hand-written GSSR everywhere; an object is a
-   * network of its own on both (scripts/gssr-train, upscale-compare --net). Not with sgsrTune false. HD.info.gssrNet
-   * says which ran.
+   * GSSR's learned blend (gssr-net.js): a small trained network weighs the history pixel by pixel. false (the usual)
+   * is the hand-written blend everywhere: games stopped using the network on Rob's choice of 2026-11-23, after his
+   * Fold run timed it at 0.9 ms a frame and it stayed worse than the hand-written blend under a moving light even
+   * retrained with moving lights (settled 2.34 against 1.23 out of 255). true is the trained network on WebGPU (the
+   * hand-written blend on WebGL, where it left a moving box's trail 30% longer); an object is a network of its own
+   * on both (scripts/gssr-train, upscale-compare --net with the -learned modes). Not with sgsrTune false.
+   * HD.info.gssrNet says which ran.
    */
-  gssrNet: true,
+  gssrNet: false,
   /** The frame lab's switch and tests: false draws the kit's own WebGPU passes in full precision where the chip could do them in half (half.js). HD.info.half says which it is. */
   half: true,
   /** The frame lab's switch and tests: false sends each WebGPU pass to the chip by itself, as three does; true (default) holds a frame's passes and sends them together (submit.js). HD.info.submits: how many times the last frame went to the chip. */

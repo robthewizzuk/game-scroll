@@ -538,12 +538,11 @@ browser: `__gs.tour({ scenes: true, traced: true, seconds, size })`.
 
 ### GSSR's parts on a phone
 
-Under **Play**, **GSSR upscaling** flies the **forest** and the **town** with their systems on, six times
-each (`GSSR_RUNS` in `src/detail-tour.js`; the header says `engine test scenes, GSSR`): GSSR as games have it
-(the learned blend), with the hand-written blend, then the hand-written blend with one part off at a time (the
-history read plainly, no flicker hold), Qualcomm's SGSR 2 as it was, and no GSSR (the
-small picture stretched). A part that is off is left out of the shaders (`sgsr2.js` `s2Shape`), so a run's time
-is what the frame would cost without it. About 6 minutes at 20 seconds a run.
+Under **Play**, **GSSR upscaling** flies the **forest** and the **town** with their systems on, five times
+each (`GSSR_RUNS` in `src/detail-tour.js`; the header says `engine test scenes, GSSR`): GSSR as games have it,
+then with one part off at a time (the history read plainly, no flicker hold), Qualcomm's SGSR 2 as it was, and no
+GSSR (the small picture stretched). A part that is off is left out of the shaders (`sgsr2.js` `s2Shape`), so a
+run's time is what the frame would cost without it. About 5 minutes at 20 seconds a run.
 
 Each run's chip time lists `upscale` with GSSR's own steps in square brackets (`HD.info.gpuSteps`): `motion`
 (where each small pixel was last frame, at the 3D's size), `flicker hold` (the brightness of the last frames,
@@ -551,10 +550,10 @@ at the 3D's size) and `blend` (the full-size pass). Do not compare the runs' mil
 slower when it has less to do (see the traps page, "The chip's times on a phone"). Read the two lines under
 each scene instead. `= GSSR's work` is each run's GSSR passes against the finishing pass and the bloom, which
 do the same work in every run, so the chip's speed drops out. `= of GSSR as games have it` says what each part
-comes to as a share of that: the learned blend, the sharp history read, the locks, the flicker hold, and what
-Qualcomm's shader alone would be. What each part buys in the picture is `scripts/upscale-compare.cjs` (the
-same switches: `--modes sgsr2,sgsr2-hand,sgsr2-hand-x01000110,sgsr2-hand-x00000111,sgsr2-hand-x01000001,sgsr2-plain`,
-the digits after `-x` being `FSR_X`'s in `sgsr2.js`). In a test browser:
+comes to as a share of that: the sharp history read, the flicker hold, and what Qualcomm's shader alone would be.
+What each part buys in the picture is `scripts/upscale-compare.cjs` (the same switches:
+`--modes sgsr2,sgsr2-x000001101,sgsr2-x000000111,sgsr2-plain`, the digits after `-x` being `FSR_X`'s in `sgsr2.js`;
+`sgsr2-learned` is the learned blend games no longer use, `--net` a network of your own). In a test browser:
 `__gs.tour({ scenes: true, gssr: true, seconds, size, only })`.
 
 A driver that will not take the ray tracing can take the whole WebGPU device down with it (the first

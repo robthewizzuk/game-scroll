@@ -6,6 +6,11 @@
 // The hand-written rules still run first and the network corrects them (a residual): with every weight 0 the
 // picture is the hand-written GSSR's to within 1%. HD.gssrNet = false is the hand-written GSSR as it was.
 //
+// Games no longer use it (HD.gssrNet is false by default; Rob's choice, 2026-11-23): on his Fold it cost 0.9 ms a
+// frame, and under a moving light it stayed further from the true picture than the hand-written blend, settled
+// 2.14 against 1.23 out of 255, and 2.34 once retrained with moving lights (.github/workflows/gssr-train.yml).
+// It stays for training and tests: HD.gssrNet true, upscale-compare's -learned modes.
+//
 // Per pixel it reads seventeen numbers the upscale pass already has (the same in both shaders, in this order):
 //   x0  how far the pixel moved since last frame: log2(1 + output pixels) / 4
 //   x1  the depth clip (an edge in depth: the history may be of something else)
