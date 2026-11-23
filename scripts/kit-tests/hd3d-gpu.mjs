@@ -109,3 +109,34 @@ import assert from 'node:assert/strict';
   FADE.s = s0; lv[1].distance = 15 * 15;
   console.log('gs.props on WebGPU: copies changing level fade ok');
 }
+
+// One shadow shader for every caster that can't cut holes in its shadow (plainShadows): three's shadow pass copies
+// each material's whole colour into its shadow shader for its alpha, which a depth-only shadow map never reads
+{
+  const { plainShadows, SHADOW_LOOK } = await import('../../src/kit/hd3d-gpu.js');
+  const { MeshStandardMaterial } = await import('three');
+  const { float } = await import('three/tsl');
+  let target = { textures: [] };
+  const r = { shadowMap: {}, getRenderTarget: () => target, _getShadowNodes(m) { return { colorNode: m.map || m.colorNode ? 'colour' : null, depthNode: 'depth', positionNode: 'place' }; } };
+  plainShadows(r); plainShadows(r);
+  const plain = new MeshStandardMaterial({ map: { isTexture: true } });
+  const a = r._getShadowNodes(plain), b = r._getShadowNodes(new MeshStandardMaterial({ map: { isTexture: true } }));
+  assert.equal(a.colorNode, null, 'a plain caster draws no colour into a depth-only shadow map');
+  assert.equal(a.depthNode, 'depth', 'and keeps its own depth'); assert.equal(a.positionNode, 'place', 'and its own place (wind, bones)');
+  assert.notEqual(a, b, 'each caster keeps its own nodes'); assert.equal(r._getShadowNodes(plain).colorNode, null);
+  const cut = new MeshStandardMaterial({ map: { isTexture: true }, alphaTest: .5 });
+  assert.equal(r._getShadowNodes(cut).colorNode, 'colour', 'a leaf cut out by alphaTest keeps its holes in the shadow');
+  const hashed = new MeshStandardMaterial({ map: { isTexture: true } }); hashed.alphaHash = true;
+  assert.equal(r._getShadowNodes(hashed).colorNode, 'colour', 'so does alphaHash');
+  const masked = new MeshStandardMaterial({ map: { isTexture: true } }); masked.maskShadowNode = float(1);
+  assert.equal(r._getShadowNodes(masked).colorNode, 'colour', 'and a mask node');
+  const holed = new MeshStandardMaterial({ map: { isTexture: true } }); holed.gsShadowHoles = true;
+  assert.equal(r._getShadowNodes(holed).colorNode, 'colour', 'and a look that throws pixels away itself (a holed car window)');
+  target = { textures: [{}] };
+  assert.equal(r._getShadowNodes(plain).colorNode, 'colour', 'a shadow map that keeps colour (coloured shadows) gets it');
+  target = { textures: [] }; r.shadowMap.transmitted = true;
+  assert.equal(r._getShadowNodes(plain).colorNode, 'colour', 'so does a shadow through glass'); r.shadowMap.transmitted = false;
+  SHADOW_LOOK.on = true;
+  assert.equal(r._getShadowNodes(plain).colorNode, 'colour', 'HD.shadowLook: three\'s own, to compare'); SHADOW_LOOK.on = false;
+  console.log('shadows: one plain shadow shader for casters that cut no holes ok');
+}

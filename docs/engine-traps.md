@@ -39,6 +39,10 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   pipelines made with `createRenderPipelineAsync`) took the first frame's 7.6 s task off Solis Bay's start on the build
   machine, and made the start 20 to 30 s longer there in every form tried (slices of 40 ms or 1 s, frames skipped while the
   queue ran, pipelines asked for at once or as the frame does). Not done (2026-11-23): time it on a phone before trying again.
+- A round's loading screen waits for the shaders of what is on screen and for what a view builds ahead (`buildAhead`:
+  hidden things, what is behind the camera). Letting the ahead builds go on into play saved nothing on Solis Bay (none
+  were left when it started: its wait is the chip making what the first frame draws), and one not built when its thing
+  comes into view waits `HD.holdMs` and is then drawn unbuilt: a stall in play. Tried and taken out (2026-11-23).
 
 **Uniforms and textures**
 
@@ -286,6 +290,12 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   off about one time in two (`Sky.apply()` checks before it writes).
 - A sun turned a little every frame is turned through `sun().aim()`, which steps (`HD.sunStep`). Setting its
   `position` yourself every frame draws every shadow again every frame.
+- three's shadow pass gives a caster's shadow shader the material's whole colour (`_getShadowNodes`: `colorNode =
+  map.a * colorNode.a`) whenever it has a map or a colour node, for an alpha that only alphaTest, alphaHash or a mask
+  node uses. The kit's shadow maps keep depth only, so every look became its own shadow shader reading 5 to 14
+  pictures for nothing (Solis Bay: 31 shadow shaders). `plainShadows` (`hd3d-gpu.js`) gives every caster that cuts no
+  holes no colour there (Solis Bay: 10). A look that throws pixels away itself (`Discard()` in its colour code, a car's
+  holed pane) sets `m.gsShadowHoles = true`, or its shadow comes out whole; `HD.shadowLook = true` brings three's own back, to compare.
 
 ## Rapier physics
 
