@@ -111,6 +111,7 @@ try {
       sx.fillStyle = '#402020'; sx.fillRect(x * cw, y * ch, cw, ch); sx.font = '12px sans-serif'; sx.fillStyle = '#fff'; [it.label, 'FAILED', String(e.message || e).slice(0, 44)].forEach((t, k) => sx.fillText(t, x * cw + 5, y * ch + 14 + k * 14));
       info.push(`${it.label.padEnd(30)} FAILED ${String(e.message || e).slice(0, 160)}`); cells.push({ label: it.label, error: String(e.message || e).slice(0, 300) }); continue;
     }
+    if (Q.has('open') && M.bring) { const b = M.bring(obj, null, false, { spin: 0 }); b.open('doors', 1); b.open('lid', 1); for (let i = 0; i < 40; i++) b.update(1 / 20); }   // (&open: its doors and lids swung open by gs.models.bring)
     const ms = performance.now() - t0, S = obj.userData.generatedSpec || obj.userData.assetSpec;
     const what = S.domain + (S.kind ? ':' + S.kind : '') + (S.freeform ? ' freeform' : '') + '  ' + (S.confidence ?? '');
     const mats = [].concat(S.materials ? (Array.isArray(S.materials) ? S.materials : Object.entries(S.materials).map(([k, m]) => k + ':' + (Array.isArray(m) ? m[0] : m))) : (S.suggested || []).map(m => '(' + (Array.isArray(m) ? m[0] : m) + ')')).map(m => typeof m === 'string' ? m : Array.isArray(m) ? m[0] : Object.keys(m).find(k => k !== 'glow' && k !== 'bias')).join(', ');

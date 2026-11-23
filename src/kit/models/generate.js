@@ -1022,6 +1022,7 @@ function wordsSpec(input, o) {
   const it = what.named?.item, said0 = o.said ?? promptOf(input), archetype = it && !it.thing && it.domain === 'sculpt' && SCULPT_LOOK[it.kind] && plainOf(said0, what.named) ? it.kind : null;
   let spec = builderSpec(built.spec, input, archetype ? { ...o, archetype, glowing: !!changesOf(said0).glow } : o);
   if (it && !it.thing && it.domain === 'sculpt' && SCULPT_SIZE[it.kind] && spec.domain === 'sculpt' && !spec.freeform && o.targetSize === undefined) spec = { ...spec, targetSize: SCULPT_SIZE[it.kind] };   // (its own size, not the network's guess)
+  if (it && !it.thing && it.domain === 'sculpt' && spec.domain === 'sculpt' && !spec.freeform) spec = { ...spec, as: it.kind };   // (what it is, for gs.models.fits: 'a flaming sword' is held as a sword)
   if (animal?.alive) {   // (the creature builder's own: its colour from the words, or its coat)
     delete animal.alive;
     const { like, size, ...look } = animal, named = (o.said ?? promptOf(input)).toLowerCase().split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).find(Boolean);

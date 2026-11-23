@@ -3,7 +3,7 @@
 // triangles, meshes and how long it took. `plain` adds under each one that went to a builder (prop, vehicle...) the
 // builder's own thing with its own materials, to compare.
 //   node scripts/gen3d-model/sheet.cjs <out.png> [prompts=wooden crate|police car|...] [sketch=sword,star,tree,squiggle,vase,blob,heart,bottle] [mode=freeform] [shape=round|puffy|flat] [choices] [seed=3] [cols=6] [cell=300x260] [plain] [zoom=3] [review] [per=25] [keep] [metrics] [--webgpu]
-//   review: the review camera (see sheet/index.html); per=25: pages of 25 as <out>-01.jpg...; with SHEET_JSON=<file>, each cell's numbers
+//   review: the review camera (see sheet/index.html); per=25: pages of 25 as <out>-01.jpg...; with SHEET_JSON=<file>, each cell's numbers; open: doors and lids swung open (gs.models.bring)
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 (async () => {

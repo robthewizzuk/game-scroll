@@ -14,6 +14,7 @@ export { sculpt } from './models/sculpt.js';
 export { assemble, decodeSpec, encodeSpec, ASSEMBLE_SCHEMA } from './models/assemble.js';
 export { generate } from './models/generate.js';
 export { solid } from './models/solid.js';
+export { fits, bring } from './models/gen-kits.js';
 export { icon } from './models/icon.js';
 export { tree, ivy, weeds, TREE_KINDS as trees } from './models/trees.js';
 export { building, BUILDING_STYLES as buildings } from './models/buildings.js';

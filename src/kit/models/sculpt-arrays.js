@@ -340,7 +340,7 @@ export function sculptMultiArrays(shapes, o = {}) {
       else bucket(rawSlot).cuts.push(s);
       continue;
     }
-    const key = rawSlot === undefined ? 0 : rawSlot;
+    const key = s.part ? (rawSlot ?? 0) + '|' + s.part : rawSlot === undefined ? 0 : rawSlot;   // (a part that moves by itself, a wheel or a lid: its own mesh)
     const b = bucket(key);
     if (isRigidOrExtrude(s)) b.rigids.push(s);
     else b.sdf.push(s);
@@ -359,8 +359,8 @@ export function sculptMultiArrays(shapes, o = {}) {
       const arr = rigidOrExtrudeArrays(r, { uvTile });
       if (arr.P.length > 0 && arr.I.length > 0) slotParts.push(arr);
     }
-    const merged = mergeArrayParts(slotParts, defaultCol);
-    if (merged) parts.push({ slot, ...merged });
+    const merged = mergeArrayParts(slotParts, defaultCol), cut = String(slot).indexOf('|');
+    if (merged) parts.push(typeof slot === 'string' && cut > 0 ? { slot: /^\d+$/.test(slot.slice(0, cut)) ? +slot.slice(0, cut) : slot.slice(0, cut), part: slot.slice(cut + 1), ...merged } : { slot, ...merged });
   }
   return { multi: true, parts };
 }
