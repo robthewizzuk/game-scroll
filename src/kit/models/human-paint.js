@@ -555,3 +555,19 @@ export function paintSeams(leather = false) {
   }
   return { px, mips, plain };
 }
+
+/**
+ * Everyone's shared pictures in one go (human.js mats()): the iris, combed and coily hair, the hair strips, and the seams of cloth and of
+ * leather. They are the same for everyone and every start, so they are painted in a worker while the app says "Loading…" and kept on the
+ * phone with the sculpted pieces: painted here, on the main thread, they held it for a quarter of a second each start.
+ */
+export function paintShared() {
+  return { iris: paintIris(), hair: paintHair(), coil: paintCoil(), cards: paintCards(), seams: [paintSeams(false), paintSeams(true)] };
+}
+/** The buffers of paintShared()'s pictures (to hand them over from a worker without a copy). */
+export function sharedBuffers(p) {
+  const out = new Set([p.iris.buffer, p.hair.colour.buffer, p.hair.normal.buffer, p.coil.colour.buffer, p.coil.normal.buffer, p.cards.px.buffer]);
+  for (const m of p.cards.mips) out.add(m.data.buffer);
+  for (const s of p.seams) { out.add(s.px.buffer); for (const m of s.mips) out.add(m.data.buffer); }
+  return [...out];
+}

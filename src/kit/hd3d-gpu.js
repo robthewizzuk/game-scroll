@@ -22,7 +22,7 @@ import {
 import * as TSL from 'three/tsl';
 import { lut3D } from 'three/examples/jsm/tsl/display/Lut3DNode.js';
 import { tslOps } from './models/ops.js';
-import { gpuCull, gpuCullFits } from './props-gpu.js';
+import { gpuCull, gpuCullFits, fewerLists } from './props-gpu.js';
 import { FADE } from './lod-fade.js';
 export { fadeTwin } from './lod-fade-gpu.js';
 import { OCC_LAYER, copiesPad } from './occlude.js';
@@ -2019,6 +2019,7 @@ export function gpuProps(im) {
       m.castShadow = im.castShadow; m.receiveShadow = im.receiveShadow;
       m.userData.gsTwin = im;   // (hd3d.js shadowLights: its shadow changes when the props do, not when this view's culling does)
       if (im.colorsTexture) m.instanceColor = new IBA(new Float32Array(cap * 3), 3);
+      fewerLists(g, 2 + (im.colorsTexture ? 1 : 0));   // (the copies' places, where they were last frame, their colours: props-gpu.js fewerLists)
       // slotOf: copy -> slot + 1 (0: none); owner: slot -> copy + 1; idle: frames since its copy left the view;
       // now, last: the slots changed this frame and last, as ranges; fresh: the slots taken this frame;
       // prev: three's copy of the list for motion, once it makes one
@@ -2037,6 +2038,7 @@ export function gpuProps(im) {
       // (drawn only with its dithered twin, once that is built: holdNew and the shaders built ahead leave it alone)
       m.userData.gsTwin = im; m.userData.noHold = true; m.userData.gsFadeCopies = true;
       if (im.colorsTexture) m.instanceColor = new IBA(new Float32Array(fcap * 3), 3);
+      fewerLists(g, 2 + (im.colorsTexture ? 1 : 0));
       const list = m.instanceMatrix, clone = list.clone; list.clone = function () { const c = clone.call(this); m.userData.prev = c; return c; };
       group.add(m); return m;
     });

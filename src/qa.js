@@ -18,6 +18,7 @@ import { progress } from './kit/progress.js';
 import { perf } from './perf.js';
 import { STEER } from './kit/steering.js';
 import { steerState } from './steer.js';
+import { starts, startLine } from './starts.js';
 
 /** Hidden from the feed for everyone. Add an id here to pull a game without deleting its file. */
 // ar-lab is the native AR test scene: opened from Settings > AR test, never in the feed.
@@ -70,6 +71,8 @@ function perfReport(games) {
     steerLine(),
     `\nSTUTTERS ON THIS PHONE (${i.model}, ${i.os || i.platform}, ${i.form} screen, build ${i.app}):`,
     ...(mine.length ? mine.map(([g, c]) => `${g.id} (${g.title}) · ${smooth(c)}, longest ${Math.round(c.x)} ms`) : ['none measured yet']),
+    `\n3D STARTS ON THIS PHONE (Play to the round, newest first: src/starts.js):`,
+    ...(starts().length ? starts().slice(-12).reverse().map(startLine) : ['none yet']),
   ];
 }
 

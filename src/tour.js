@@ -30,6 +30,7 @@ import { gpuName, hasWebGPU, gpuPick, hdrFacts } from './kit/gpu.js';
 import { screen as scr } from './kit/screenrate.js';
 import { power } from './kit/power.js';
 import { textStats } from './kit/texts.js';
+import { startLine } from './starts.js';
 import { prefs } from './kit/prefs.js';
 
 const SLOW_MS = 25, FREEZE_MS = 70;   // the same lines src/perf.js draws
@@ -285,7 +286,7 @@ async function tourGame(driver, g, o, live) {
       if (s.starting && s.state !== 'playing') giveUp = Math.max(giveUp, Math.min(most, now) + limit * 2 + 15000);
       if (s.state === 'playing') {
         collecting = true; overSince = 0; res.played += dt; res.score = Math.max(res.score, s.score || 0);
-        if (res.readyMs == null && s.readyMs) res.readyMs = s.readyMs;   // a 3D game's first round: Play to the round starting, behind its loading screen
+        if (res.readyMs == null && s.readyMs) res.readyMs = s.readyMs; if (res.startLog == null && s.startLog) res.startLog = s.startLog;   // a 3D game's first round: Play to the round starting, behind its loading screen
         if (wantFull && !entered) { entered = true; if (driver.full(true)) res.full = true; }   // (a round's end leaves full screen, so each round goes in again)
         bot.step(res.played / 1000);
         live?.({ id: g.id, played: res.played / 1000 });
@@ -370,7 +371,7 @@ function gameLine(r) {
   parts.push(`${r.rounds} round${r.rounds === 1 ? '' : 's'}, best ${r.score}`);
   if (r.heatAfter) parts.push(`phone ${heatWord(r.heatAfter)}`);
   if (r.note) parts.push(r.note);
-  return [head + ' · ' + parts.join(' · '), ...r.errors.map(e => `          ! ${e}`)].join('\n');
+  return [head + ' · ' + parts.join(' · '), ...(r.startLog ? ['          start: ' + startLine(r.startLog)] : []), ...r.errors.map(e => `          ! ${e}`)].join('\n');
 }
 /** A report's first lines: what was run (`what`, and `extra` after how long it took), the phone, its power and its settings. */
 export function head(t, what, extra = '') {

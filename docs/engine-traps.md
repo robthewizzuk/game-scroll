@@ -14,6 +14,10 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 
 **Shaders and builds**
 
+- **A pipeline may read 8 vertex lists at most** (Dawn's `maxVertexBuffers`, on every phone). A drawn twin of a big
+  mesh's instances adds two or three (its matrices, colours), and a plant with colour, uv1 and wind lists went over:
+  "Vertex buffer count (9) exceeds the maximum", and the whole frame was dropped. `fewerLists` (`props-gpu.js`)
+  interleaves plain float lists into one first.
 - A classic material's shader is shared by its settings, not by its nodes. Two materials with the same settings and
   different node code share one shader unless `lookPatch()` gives them a `material.gsGpuKey`.
 - The other side of that: a look whose nodes read each material's own `{ value }` objects (`live()`) makes a shader
@@ -491,6 +495,17 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
 - **A game that asks for its phone save in make() is made twice.** The read (30 ms) stopped the pass (StillLoading) and the
   app made the game again from the top: Solis Bay's second pass was 7.5 to 8 s on the build machine. `localSavesFor` now
   reads as the card is made (`src/saves.js`). Anything a make() waits for that can be known before it runs is asked for early.
+- **A picture kept as lossy WebP comes back different.** `toBlob('image/webp', .92)` changed 78% of a baked texture's
+  bytes (by up to 157 of 255), so every launch after the first drew a slightly different texture and every key hashed
+  from its pixels (relief, `relief.js`) missed. Chromium's quality 1 is lossless: kept pictures are saved at 1
+  (`models/cache.js`, `FORMAT`; older entries are thrown out by it).
+- **A store's cap is for every game, not one.** The detail store's 64 MB was filled by Solis Bay alone (a brick
+  wall's relief is 11 MB), so each start built again what the last one threw out. Measure a big game's own total
+  before setting a cap (`second-start.cjs` lists what is kept).
+- **Kept, not made again, at the first Play.** Sounds (`sound-store.js`, in the worker), far trees' pictures
+  (`impostor-store.js`) and everyone's shared pictures of people (`paintShared`) were made each launch. Anything
+  made the same way every time from code is kept by a key of the build's version (`vite.config.js`
+  `sculptVersions`) and what it was made from.
 
 ## Native AR
 

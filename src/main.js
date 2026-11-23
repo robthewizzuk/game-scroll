@@ -29,6 +29,7 @@ import * as slices from './kit/slices.js';
 import { stats as jobStats } from './kit/jobs.js';
 import { tickRate, runTicks, beforeDraw, resetTicks } from './kit/tick.js';
 import { getready, waiting as kitsWaiting, Steady } from './kit/getready.js';
+import { startPart, startDone, starts as startList } from './starts.js';
 // Things a game may leave running (music, the camera for face tracking, motion moves): stopped when a round ends or the player leaves.
 const stopKits=stopAll;   // every kit registers its own stop (src/kit/cleanup.js)
 import { remote } from './remote.js';
@@ -164,7 +165,7 @@ function makeGame(s,make,fresh,slice){
     // (another card of this game may have left work with the workers that this one shares: wait for that too)
     const also=BUSY.get(s.def);
     if(more||also){const all=more&&also?Promise.all([more,also]):more||also;BUSY.set(s.def,all);all.then(()=>{if(BUSY.get(s.def)===all)BUSY.delete(s.def)});more=all}
-    if(s.waking)s.justMade=!!s.starting;
+    if(s.waking)s.justMade=!!s.starting||s.rested==='made';   // (made by resting on its card: made and reset, and no round since)
     if(more)holdGame(s,more);else{s.loading=false;loadDone(s)}
   }catch(e){
     slices.end(s,false);
@@ -319,6 +320,35 @@ function wake(s,slice=true){
 function backToSleep(s){
   if(!s.waking||!s.loading||s.failed)return;
   s.turn=(s.turn||0)+1;slices.forget(s);try{s.game?.dispose?.()}catch(_){}release(s);releasePipes(s);sleep(s);
+}
+// Resting (Rob picked 11-23): a sleeping 3D card left still on screen for a second, with no finger on the feed, starts getting
+// ready before Play: the graphics chip's renderer and what the first Play reads in (gpuWait), the shaders its rounds made before
+// (primePipes), its soundtrack's instruments, and, where this phone's last making of the game never held a frame longer than
+// REST.long ms (src/starts.js), the game itself, in small slices that wait while the feed moves (passWhen). A game whose making
+// holds a frame for longer is made at Play as before: a long frame landing as the next swipe starts would be felt in the feed.
+// Swiped away, what resting made is let go once the feed is still (restOff). Off in the test build unless a test turns it on.
+const REST={on:import.meta.env.MODE==='production'&&!navigator.webdriver,ms:1000,long:50};let readyT=0;
+// (and a making done while resting that held a frame too long is remembered, so that game waits for Play from then on)
+const REST_LONG=store.get('gs_rest_long',{});let restAt=0;
+const smoothMaking=id=>{if(REST_LONG[id])return false;const r=startList().filter(x=>x.id===id&&x.made).pop();return!!r&&!r.parts.some(([k,,,most])=>k.startsWith('making')&&most>REST.long)};
+function restWatch(s,now){
+  const on=!!s&&s.rested==='made'&&s.loading&&!s.starting;
+  if(on&&restAt&&now-restAt>REST.long&&!REST_LONG[s.def.id]){REST_LONG[s.def.id]=Math.round(now-restAt);store.set('gs_rest_long',REST_LONG)}
+  restAt=on?now:0;
+}
+function restLater(s){clearTimeout(readyT);if(REST.on&&s.asleep&&sleeps(s.def))readyT=setTimeout(()=>restOn(s),REST.ms)}
+function restOn(s){
+  if(s!==active||s.dropped||!s.asleep||s.starting||s.failed)return;
+  if(!calm()){readyT=setTimeout(()=>restOn(s),200);return}
+  s.rested=smoothMaking(s.def.id)?'made':'warm';
+  if(s.rested==='made'){wake(s);return}   // (wake primes its shaders and readies its soundtrack: the card on screen)
+  gpuWait();primePipes(s,s.def.id);soundtrack.ready(s.def);
+}
+function restOff(s){
+  const was=s.rested;s.rested='';if(was!=='made'||s.asleep||s.starting||s.state!=='ready')return;
+  whenCalm(()=>{if(s===active||s.dropped||s.asleep||s.starting||s.state!=='ready')return;
+    if(s.loading){backToSleep(s);return}
+    s.turn=(s.turn||0)+1;slices.forget(s);try{s.game?.dispose?.()}catch(_){}release(s);sleep(s)});
 }
 // what a card of these games shows: its picture, unless it is the card on screen with a round on or getting ready
 const showsPic=s=>usesHD(s.def)&&!s.failed&&(s.asleep||s!==active||s.state==='ready'&&!s.starting);
@@ -552,6 +582,7 @@ const WARMS=store.get('gs_warms',{});
 const noteWarm=(id,ms)=>{WARMS[id]=Math.round(ms);const k=Object.keys(WARMS);if(k.length>400)delete WARMS[k[0]];store.set('gs_warms',WARMS)};
 function getReady(s){
   const st=s.starting={at:performance.now(),phase:'load',was:false,first:!s.warmed,shown:0,cover:null,coverAt:0,items:null,t:0,last:0,frames:0,steady:new Steady(GATE.onTime),what:'',f:0};
+  st.rest=s.rested?s.asleep?'warm':'made':'';s.rested='';
   if(s.asleep)wake(s);   // a card in the feed is only a picture: its game is made now, under the loading screen (sleep())
   if(s.starting!==st)return;   // (the game threw as it was made: its card says so)
   st.was=!!s.loading;
@@ -562,20 +593,24 @@ function getReady(s){
 // each frame while a card gets ready (frame() below); step: the milliseconds a frame takes at the game's rate
 function readyStep(s,now,step){
   const st=s.starting,hd=usesHD(s.def);
+  // (what this frame of the wait is spent on, for this phone's list of starts: src/starts.js)
+  startPart(st,now,s.loading?'making'+(s.what?' ('+s.what+')':''):st.phase!=='hold'?(st.stepped?'first step':'first frames')+(st.hard&&st.what?' (waiting for '+st.what+')':''):'cover');
   if(!st.cover&&now-st.at>GATE.show)coverUp(s);
   if(st.phase==='load'){
     if(s.loading){coverBar(s);return}
     // (reset() a frame or two after the cover is on the screen: a long one would hold the very frame it was to show in)
     if(st.cover&&++st.shown<3)return;
+    startPart(st,performance.now(),'reset');
     const items=prepRound(s);if(!items)return;   // (the game threw: its card says so, and broken() gave the start up)
     st.items=items;if(s.state==='over'){s.state='ready';s.el.classList.remove('over')}
     st.phase=hd?'warm':'hold';
+    startPart(st,performance.now(),'first frames');   // (the reset is over: what follows in this frame is drawing)
   }
   if(st.phase==='warm'){
     if(now-scrollAt<150){st.last=0;return}   // the feed is being swiped: these frames wait, like any 3D frame
     const gap=st.last?now-st.last:0;st.last=now;
     if(gap){st.t+=Math.min(gap,250);st.steady.add(gap,step)}   // (a longer gap: the app was away)
-    const w=kitsWaiting();st.what=w.what;
+    const w=kitsWaiting();st.what=w.what;st.hard=w.hard>0||w.soft>0&&st.t<=GATE.soft;
     // a card's first round: five frames drawn and three gaps in a row on time; after that, two and one
     // (and after the round's first step, below: one and one more)
     const quick=st.stepped||!st.first;
@@ -587,7 +622,7 @@ function readyStep(s,now,step){
   }
   // ready. A cover that is up stays its moment (the round's picture goes on being drawn under it)
   if(st.cover&&now-st.coverAt<GATE.hold){if(hd)s.dirty=true;coverBar(s,1);return}
-  s.starting=null;s.readyMs=now-st.at;
+  s.starting=null;s.readyMs=now-st.at;if(hd)s.startLog=startDone(s.def.id,st,now,webgpuNow()?"webgpu":"webgl");
   if(hd&&st.first){s.warmed=true;noteWarm(s.def.id,st.t)}
   coverDown(st,true);
   beginRound(s,st.items);
@@ -1017,9 +1052,11 @@ function setActive(s){
   if(prev&&prev.state==='playing')resetSlide(prev,true);
   else if(prev&&prev.state!=='ready')whenCalm(()=>{if(prev!==active&&prev.state!=='ready'&&!prev.dropped)resetSlide(prev)});
   // what its rounds made in play before is made again, in the background, while it is on screen (src/kit/pipes.js)
+  clearTimeout(readyT);if(prev&&prev.rested)restOff(prev);
   if(prev)releasePipes(prev);if(!s.asleep&&(usesHD(s.def)||s.def.era==='console'))primePipes(s,s.def.id);else if(usesHD(s.def))peekTexts(s.def.id);   // (a sleeping card's are made on Play: wake; its kept shader texts are read in now, while it is looked at)
   finishCard(s);feed.classList.remove('locked');active=s;speed.game=s.def;s.dirty=true;if(STREAM)remote.touch(s.def.id);if(!guest)playstats.shown(s.def.id);perf.shown(s.def.id);showTweaks(s);
-  if(!s.asleep)whenCalm(()=>{if(s===active)soundtrack.ready(s.def)});   // a soundtrack with instruments: have them in before Play (a sleeping card: on Play)
+  if(!s.asleep)whenCalm(()=>{if(s===active)soundtrack.ready(s.def)});
+  restLater(s);   // a soundtrack with instruments: have them in before Play (a sleeping card: on Play)
   // the last card (playNow, a short feed): top up now, else when the swipe has settled
   // (only a feed with nothing below at all builds now, in the middle of the swipe)
   if(!slides[slides.indexOf(s)+1])topUp();else topUpLater(slides.indexOf(s)>=slides.length-2?0:QUIET);schedulePrune();
@@ -1156,6 +1193,7 @@ function frame(now){
   PADS.begin();pollPads(padInput,PADS.take);PADS.frame(now);
   tickHz(now);
   const s=active;
+  restWatch(s,now);
   // the screen's rate for the game being played (src/kit/screenrate.js; the phone decides between rounds)
   screenWish(s&&s.state==='playing'&&!s.paused?s.def:null);
   // the pipelines a round makes in play are noted for its game, and made ahead the next time (src/kit/pipes.js)
@@ -1341,4 +1379,4 @@ if(STREAM)setInterval(()=>{if(document.visibilityState==='visible')remote.refres
 // Its prompts wait for a round to end; the catalogue can name the oldest version that may carry on.
 update.init({busy:()=>!!active&&active.state==='playing',min:()=>+remote.app()?.android?.min||0});
 
-if(TEST)window.__gs={GAMES,remote,update,progress,playstats,perf,awake,soundtrack,slices,jobs:jobStats,fresh:FRESH,passes:PASSES,kits:{fonts:fontlib,pixel:pixelKit},gs:()=>import('./gamescroll.js'),why:id=>{const g=GAMES.find(x=>x.id===id);return g&&explain(g,GAMES,live)},api:s=>s.api,get size(){return active&&[active.w,active.h]},get active(){return active},start:()=>startGame(active,true),play:()=>startGame(active),left:s=>dropReady(s),gate:GATE,waits:kitsWaiting,steer:steerState,pipes:{stats:pipeStats,notes:pipeNotes,save:savePipes,forget:forgetPipes},texts:{TEXTS,stats:textStats,save:saveTexts,forget:forgetTexts,read:textsRead,inside:textsInside},brains:()=>liveBrains(active).map(brainStats),feed:()=>feedBrain.stats(),debug:v=>DBG?DBG.toggle(v):'debug overlay is only in dev builds',lab:v=>frameLab(v),memory:l=>{if(l!==undefined)forceMemory(l);return{...memory}},heat:()=>import('./kit/heat.js'),tour:o=>import('./tour.js').then(m=>m.runTour(tourDriver,o)),tourKit:()=>import('./tour.js'),desk:()=>({desktop,gpu:speed.gpu,klass:phoneClass(),handheld:speed.handheld,pc:computer(),pad:PADS.context,hz:screenHz(),auto2d:autoFps({}),auto3d:autoFps({era:'nextgen'})}),only(id,one,asleep){filter='id:'+id;solo=!!one;wakeAll=!asleep;rebuild()},pics:covers,gpuMade:()=>!!webgpuNow(),knobs:id=>knobList(id),shaders:()=>[...(glStats.r?.info?.programs||[])].map(p=>(p.name?p.name+' ':'')+(p.type||'?')),gl3d:()=>{const d=active?.def,hd=['nextgen','ar','board'].includes(d?.era)?window.__hd?.info:null,r=glStats.r?.info,G=webgpuNow?.()?.r?.info;return{calls:(hd?hd.calls:glStats.frame?.calls??r?.render?.calls)||0,tris:(hd?hd.tris:glStats.frame?.tris??r?.render?.triangles)||0,programs:(glStats.programs||0)+(G?.memory?.programs||0),textures:(r?.memory?.textures||0)+(G?.memory?.textures||0),geometries:(r?.memory?.geometries||0)+(G?.memory?.geometries||0),backend:hd?.backend||'webgl'}},setKnobs:(id,v)=>setKnobs(id,v),shared:id=>openShared(id),playtest:(id,o)=>import('./playtest.js').then(m=>(o&&o.lazy?m.lazy:m.playtest)(GAMES.find(g=>g.id===id),active.api,o))};
+if(TEST)window.__gs={starts:startList,rest:REST,GAMES,remote,update,progress,playstats,perf,awake,soundtrack,slices,jobs:jobStats,fresh:FRESH,passes:PASSES,kits:{fonts:fontlib,pixel:pixelKit},gs:()=>import('./gamescroll.js'),why:id=>{const g=GAMES.find(x=>x.id===id);return g&&explain(g,GAMES,live)},api:s=>s.api,get size(){return active&&[active.w,active.h]},get active(){return active},start:()=>startGame(active,true),play:()=>startGame(active),left:s=>dropReady(s),gate:GATE,waits:kitsWaiting,steer:steerState,pipes:{stats:pipeStats,notes:pipeNotes,save:savePipes,forget:forgetPipes},texts:{TEXTS,stats:textStats,save:saveTexts,forget:forgetTexts,read:textsRead,inside:textsInside},brains:()=>liveBrains(active).map(brainStats),feed:()=>feedBrain.stats(),debug:v=>DBG?DBG.toggle(v):'debug overlay is only in dev builds',lab:v=>frameLab(v),memory:l=>{if(l!==undefined)forceMemory(l);return{...memory}},heat:()=>import('./kit/heat.js'),tour:o=>import('./tour.js').then(m=>m.runTour(tourDriver,o)),tourKit:()=>import('./tour.js'),desk:()=>({desktop,gpu:speed.gpu,klass:phoneClass(),handheld:speed.handheld,pc:computer(),pad:PADS.context,hz:screenHz(),auto2d:autoFps({}),auto3d:autoFps({era:'nextgen'})}),only(id,one,asleep){filter='id:'+id;solo=!!one;wakeAll=!asleep;rebuild()},pics:covers,gpuMade:()=>!!webgpuNow(),knobs:id=>knobList(id),shaders:()=>[...(glStats.r?.info?.programs||[])].map(p=>(p.name?p.name+' ':'')+(p.type||'?')),gl3d:()=>{const d=active?.def,hd=['nextgen','ar','board'].includes(d?.era)?window.__hd?.info:null,r=glStats.r?.info,G=webgpuNow?.()?.r?.info;return{calls:(hd?hd.calls:glStats.frame?.calls??r?.render?.calls)||0,tris:(hd?hd.tris:glStats.frame?.tris??r?.render?.triangles)||0,programs:(glStats.programs||0)+(G?.memory?.programs||0),textures:(r?.memory?.textures||0)+(G?.memory?.textures||0),geometries:(r?.memory?.geometries||0)+(G?.memory?.geometries||0),backend:hd?.backend||'webgl'}},setKnobs:(id,v)=>setKnobs(id,v),shared:id=>openShared(id),playtest:(id,o)=>import('./playtest.js').then(m=>(o&&o.lazy?m.lazy:m.playtest)(GAMES.find(g=>g.id===id),active.api,o))};

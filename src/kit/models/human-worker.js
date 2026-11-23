@@ -2,12 +2,13 @@
 // paintLook): a job in, plain arrays out.
 import { sculpt, thinReady } from './human-shapes.js';
 import { gnmReady } from './human-gnm.js';
-import { paintLook } from './human-paint.js';
+import { paintLook, paintShared, sharedBuffers } from './human-paint.js';
 
 self.onmessage = async e => {
   const { id, job } = e.data;
   try {
     // a look's pictures (its face's paint and lines): nothing of the sculptor's is needed
+    if (job.kind === 'shared') { const p = paintShared(); self.postMessage({ id, p }, sharedBuffers(p)); return; }   // (everyone's pictures)
     if (job.kind === 'paint') { const p = paintLook(job.a); self.postMessage({ id, p }, [p.face.buffer, ...(p.lines ? [p.lines.buffer] : [])]); return; }
     await thinReady;
     if (job.a?.face?.gnm) await gnmReady();   // (a GNM face: the whole skin's numbers, the first time one is sculpted)
