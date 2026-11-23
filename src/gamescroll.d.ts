@@ -1709,7 +1709,9 @@ export interface HdPart { ContactShadows: new (o?: { y?: number; size?: number; 
   /** A shared 256 x 256 tiling noise texture (four noise sizes in r, g, b, a) for your own shaders: clouds, water, grass. */
   noiseTex(): Loose;
   /** The shared WebGL renderer for kit bakes (gs.outdoors impostor()); null without 3D. */
-  bakeRenderer(): Loose }
+  bakeRenderer(): Loose;
+  /** The studio reflections for lighting a thing drawn off screen (gs.models.icon): the bake renderer's, or a WebGPU renderer's. */
+  bakeEnv(G?: Loose): Loose }
 /** v.air(...) settings (Next Gen outdoor air): change them any time. */
 export interface HdAir {
   haze: number; colour: Loose; sunColour: Loose | null; mist: number; mistFall: number; mistY: number; patchy: number;
@@ -4513,7 +4515,10 @@ export interface PropsPart {
    * Make it in make(), clear() and add() in reset(), update(dt) each frame. Not in a crowd: faces, hair in strands and fur, hands onto things.
    */
   Crowd: new (view: Loose, o: { of: Loose[]; moves?: string[]; far?: number; shadows?: boolean; reach?: number }) => CrowdT;
+  /** A simpler copy of a geometry with about keep (0..1) of its points; one with a part for each material keeps them (each simplified on its own). */
   simplify(geometry: Loose, keep?: number): Loose;
+  /** A thing of several meshes (a gs.models thing) as one geometry with a part for each material and its list of materials: { geometry, material } (one, or an array the parts pick from). Hidden and skinned meshes are left out. */
+  merge(thing: Loose): { geometry: Loose; material: Loose };
   /** A finished InstancedMesh of still things, swapped in place for one that skips the copies off screen (same look). Returns the new mesh. */
   perCopy(instancedMesh: Loose, o?: { renderer?: Loose }): Loose;
   /** Frees the perCopy() / Props meshes under root once it's thrown away (a rebuilt level). */
@@ -4521,6 +4526,8 @@ export interface PropsPart {
   Props: new (scene: Loose, o?: { renderer?: Loose; shadows?: boolean }) => {
     /** A kind of prop. lod: distances where simpler shapes made for you take over, [[distance, geometry, material?], ...] for your own, 'auto' (levels made in the background, each copy drawn at the simplest one whose change can't be seen: the Next Gen, AR and Board views do this by themselves for a big enough kind with no lod) or false (every copy whole). */
     kind(name: string, geometry: Loose, material: Loose, o?: { lod?: (number | [number, Loose] | [number, Loose, Loose])[] | 'auto' | false; keep?: number[]; shadows?: boolean; shadowFar?: number; capacity?: number }): Loose;
+    /** A kind made from a thing of several meshes (a gs.models.generate sword, a car, a crate): merged into one shape with a part for each material, then as kind() (one draw a material for every copy). */
+    kind(name: string, thing: Loose, o?: { lod?: (number | [number, Loose] | [number, Loose, Loose])[] | 'auto' | false; keep?: number[]; shadows?: boolean; shadowFar?: number; capacity?: number }): Loose;
     mesh(name: string): Loose; add(name: string, x: number, y: number, z: number, o?: { rot?: number | P3; scale?: number | P3; color?: string }): number;
     move(name: string, id: number, x: number, y: number, z: number): Loose; remove(name: string, id: number): Loose; hide(name: string, id: number, hidden?: boolean): Loose;
     scatter(name: string, count: number, area: { x0: number; z0: number; x1: number; z1: number } | ((rnd: () => number) => { x: number; z: number }), o?: { gap?: number; seed?: number; y?: (x: number, z: number) => number; keepOut?: (x: number, z: number) => boolean; scale?: [number, number]; spin?: boolean }): number[];
@@ -5169,6 +5176,20 @@ export interface ModelsPart {
   /** Versioned schema describing the 320-float NPU tensor layout, supported domains, recipes, extrude profiles and mask kinds. */
   readonly ASSEMBLE_SCHEMA: AssembleSchema;
   /** Generates a 3D asset (`THREE.Group`) live on-device from a text prompt, 2D sketch strokes (`[[{x, y}]]`), or `{ prompt, sketch, seed }`. Lazy-loads compact ~416 KB int8 weights on first call (`await generate.load()` to preload). Supports `{ mode: 'freeform' }` (or `'auto'` fallback on novel sketches) to extrude arbitrary 2D strokes directly into a beveled 3D sculpt. A builder's thing (prop, weapon, vehicle...) keeps the builder's own materials: a colour named in the prompt is its colour, a vehicle style named (police, taxi, fire, jet...) its style, a surface named in it ('rusty barrel', 'stone car') goes on its main material only; the network's materials are on the spec as `suggested`, all go on with `reskin: true`, none with `reskin: false`. Sculpts' textures repeat 4 times a metre (`uvTile`, .25). A colour named is that colour exactly; a metal named ('golden pistol') goes on a weapon's or prop's metal parts. A drawing (freeform) is cut out flat, puffed up or spun round (`shape`: 'auto' picks: half an outline is spun, a fat closed one puffed). Generated sculpts are thinned where flat (`simplify`, .001). `choices()` gives the top guesses, `known()` the words it never saw, `make()` builds without stopping the game. */
+  /**
+   * How a thing made by gs.models (a generated sword, a crate, a car) handles as a solid. shape: for a gs.physics3d World3D's shape(thing, shape, { density, sound }):
+   * { hull: points } (its outline) or { box: [w, h, d], off } when a box fits it nearly as well; density: for its body, on the scale where water is 1, so it weighs
+   * `mass` against other things given densities this way (a wooden crate floats, a golden pistol sinks); mass: kilograms from what each part is made of and how much
+   * room it takes (a crate or barrel as the empty shell it is, a vehicle as one of its kind weighs); volume: cubic metres of stuff; material: the recipe most of it is;
+   * sound: for gs.sound.Foley; size: its bounds in metres. o.metal ('gold'): what its metal parts are, read from generate's prompt by itself. Worked out once a thing.
+   */
+  solid(thing: Loose, o?: { metal?: string }): { shape: { hull?: XYZ[]; box?: [number, number, number]; off?: XYZ }; density: number; mass: number; volume: number; material: string; sound: FoleyMaterial; size: XYZ };
+  /**
+   * A small picture of a 3D thing for a game's menus (an inventory slot, a "did you mean" list, a shop): a canvas size × size (128) to drawImage, three-quarter on and lit
+   * softly on a clear background; null where nothing can be drawn. On WebGPU it is drawn in the background (canvas.ready resolves then; clear until then), on WebGL at once.
+   * turn: how far round from the front (radians, .6); tilt: how far from above (.35); background: a CSS colour; light: brightness (1). Asked for again: the same canvas.
+   */
+  icon(thing: Loose, o?: { size?: number; turn?: number; tilt?: number; background?: string; light?: number }): (HTMLCanvasElement & { ready: Promise<HTMLCanvasElement> }) | null;
   generate: {
     (input: string | { x: number; y: number }[][] | { points: { x: number; y: number }[] }[] | Float32Array | { prompt?: string; text?: string; sketch?: { x: number; y: number }[][] | Float32Array; strokes?: { x: number; y: number }[][]; seed?: number }, o?: { seed?: number; temperature?: number; mode?: 'auto' | 'archetype' | 'freeform'; shape?: 'auto' | 'flat' | 'puffy' | 'round'; freeformThreshold?: number; depth?: number; bevel?: number; vary?: boolean; reskin?: boolean; uvTile?: number; simplify?: number; options?: Record<string, Loose>; targetSize?: number; anchor?: 'origin' | 'bottom' | 'center'; wear?: boolean | Record<string, Loose>; colour?: string; color?: string; res?: number; blend?: number; name?: string }): Loose;
     spec(input: Loose, o?: Loose): AssetSpec;
@@ -5178,6 +5199,8 @@ export interface ModelsPart {
     known(input: Loose): { known: string[]; unknown: string[] };
     /** generate() without stopping the game: the mesh and textures made in background workers, the rest a few ms a frame (share: 4). For a thing asked for during play. */
     make(input: Loose, o?: Loose & { share?: number }): Promise<Loose>;
+    /** The things a game will ask for, made while its card loads (call in make() or reset()): asked for in play they come back at once, and their meshes and textures are kept on the phone for the next launch. Returns them in the list's order. */
+    prepare(list: Loose[], o?: Loose): Loose[];
     tensor(input: Loose, o?: Loose): Float32Array;
     load(): Promise<Loose>;
     readonly ready: boolean;

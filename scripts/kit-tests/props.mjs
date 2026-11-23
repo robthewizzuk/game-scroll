@@ -24,3 +24,28 @@ import assert from 'node:assert/strict';
   assert.ok(said > 0 && hid > said && shown > hid && m.userData.gsChanged > shown && !m.getVisibilityAt(a) === false && m.getVisibilityAt(b), 'a set counts up when a copy is moved, hidden or shown');
   console.log('gs.props detail option and move ok');
 }
+
+// a thing of several meshes as one kind: merge() keeps each mesh where it stood, one part a material (two meshes in the
+// same material share one), and far levels keep those parts
+{
+  const { BoxGeometry, SphereGeometry, MeshStandardMaterial, Mesh, Group, Scene, Box3 } = await import('three');
+  const { Props, merge, simplify, simplifyReady } = await import('../../src/kit/props.js');
+  await simplifyReady;
+  const wood = new MeshStandardMaterial({ color: '#a76' }), iron = new MeshStandardMaterial({ color: '#555', metalness: 1 });
+  const g = new Group(), a = new Mesh(new BoxGeometry(1, 1, 1), wood), b = new Mesh(new SphereGeometry(.3, 24, 16), iron), c = new Mesh(new BoxGeometry(.2, .2, .2), wood);
+  a.position.set(0, .5, 0); b.position.set(2, 1, 0); b.scale.setScalar(2); c.position.set(-1, 0, 0); c.scale.set(-1, 1, 1);   // (c mirrored)
+  const hidden = new Mesh(new BoxGeometry(9, 9, 9), wood); hidden.visible = false;
+  g.add(a, b, c, hidden); g.position.set(50, 0, 50); g.rotation.y = 1;
+  const m = merge(g), bb = new Box3().setFromBufferAttribute(m.geometry.attributes.position);
+  assert.ok(Array.isArray(m.material) && m.material.length === 2 && m.geometry.groups.length === 2, `one part a material (${m.material.length} materials, ${m.geometry.groups.length} parts)`);
+  assert.ok(Math.abs(bb.max.x - 2.6) < .01 && Math.abs(bb.min.x + 1.1) < .01 && Math.abs(bb.max.y - 1.6) < .01, `each mesh where it stood under the thing, the thing's own place left out (${bb.min.toArray()} ${bb.max.toArray()})`);
+  assert.ok(bb.max.x < 4, 'the hidden mesh is left out');
+  const far = simplify(m.geometry, .3);
+  assert.equal(far.groups.length, 2, 'a simpler level keeps a part a material');
+  assert.ok(far.index.count < m.geometry.index.count, 'and has fewer triangles');
+  const props = new Props(new Scene()), mesh = props.kind('thing', g, { lod: [10], capacity: 8 });
+  assert.ok(Array.isArray(mesh.material) && mesh.geometry.groups.length === 2, 'kind() takes the thing as it is');
+  props.add('thing', 0, 0, 0); props.add('thing', 5, 0, 0);
+  assert.equal(props.count('thing'), 2, 'and its copies');
+  console.log('gs.props: several meshes as one kind ok');
+}

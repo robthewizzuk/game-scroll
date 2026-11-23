@@ -2,7 +2,7 @@
 
 Thousands of 3D props in few draws (instancing, LOD), areas, chunks, crowds of animated people.
 
-`gs.props` (`Props` instancing + LOD (a kind with no `lod` gets simpler far shapes by itself), `perCopy(instancedMesh)` skips off-screen copies, `Areas`, `Chunks`, `simplify`; `Crowd(view, { of: [human(...), creature(...)], moves: ['idle', 'walk', 'run'] })` hundreds of animated people or animals in a few draws, nobody posed in JavaScript: `add({ x, z, turn, kind, move, size, tint })` gives a member to move as you like, `update(dt)` each frame, `near`, `ray` (a shot or a tap), `clear()` in `reset()`; no faces, hair strands or fur in a crowd, so swap the one the player is looking at for a real `human()`).
+`gs.props` (`Props` instancing + LOD (a kind with no `lod` gets simpler far shapes by itself; `kind(name, thing)` takes a thing of several meshes, a gs.models crate or generated sword, merged one part a material by `merge(thing)`), `perCopy(instancedMesh)` skips off-screen copies, `Areas`, `Chunks`, `simplify`; `Crowd(view, { of: [human(...), creature(...)], moves: ['idle', 'walk', 'run'] })` hundreds of animated people or animals in a few draws, nobody posed in JavaScript: `add({ x, z, turn, kind, move, size, tint })` gives a member to move as you like, `update(dt)` each frame, `near`, `ray` (a shot or a tap), `clear()` in `reset()`; no faces, hair strands or fur in a crowd, so swap the one the player is looking at for a real `human()`).
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
@@ -24,7 +24,8 @@ From `src/gamescroll.d.ts` (`PropsPart`), where every option and field is descri
   - `ray(origin: XYZ, dir: XYZ, far?: number): { member: CrowdMember; distance: number; height: number } | null` The first member a ray meets (a shot, a tap through the camera).
   - `update(dt?: number): CrowdT` Each frame, after the members and the camera have moved.
   - `dispose(): void` Out of the scene, and what it made freed.
-- `simplify(geometry: Loose, keep?: number): Loose`
+- `simplify(geometry: Loose, keep?: number): Loose` A simpler copy of a geometry with about keep (0..1) of its points; one with a part for each material keeps them (each simplified on its own).
+- `merge(thing: Loose): { geometry: Loose; material: Loose }` A thing of several meshes (a gs.models thing) as one geometry with a part for each material and its list of materials: { geometry, material } (one, or an array the parts pick from).
 - `perCopy(instancedMesh: Loose, o?: { renderer?: Loose }): Loose` A finished InstancedMesh of still things, swapped in place for one that skips the copies off screen (same look).
 - `freeCopies(root: Loose): void` Frees the perCopy() / Props meshes under root once it's thrown away (a rebuilt level).
 - `Props: new (scene: Loose, o?: { renderer?: Loose; shadows?: boolean }) => { /** A kind of prop. lod: distances where simpler shapes made for you take over, [[distance,…`

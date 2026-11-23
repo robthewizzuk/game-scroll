@@ -905,6 +905,8 @@ function shadowTiles(l, ops) {
 export const hasHD = () => !!renderer();
 /** The shared WebGL renderer, for kit bakes (outdoors impostor()); null without 3D. */
 export const bakeRenderer = () => renderer();
+/** The studio reflections for lighting a thing drawn off screen (gs.models.icon): the bake renderer's, or a WebGPU renderer's (G: gpu.js webgpu()). */
+export const bakeEnv = (G = null) => G ? gpuEnv(G) : (renderer(), envTex);
 
 // The final pass: bloom, tone mapping, sRGB and the colour grade in one full-screen pass (they used
 // to be four: bloom blend, output, grade, plus bloom's own full-size copy). The grade is a vignette,

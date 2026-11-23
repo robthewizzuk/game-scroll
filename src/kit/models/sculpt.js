@@ -13,6 +13,7 @@ import { graphMeta } from './graph.js';
 import { wear } from './wear.js';
 import { pause, built, need, loading } from '../slices.js';
 import { run, canRun } from '../jobs.js';
+import * as kept from './sculpt-store.js';
 
 function geometry({ P, N, U, C, I }) {
   const g = new BufferGeometry();
@@ -107,8 +108,11 @@ function buildGroup(parts, o = {}) {
  * Options: blend (.08), res (cells along the longest side, 48; up to 128), colour, materials (array or map by slot),
  * wear (wear() options), group (force Group return), simplify (fewer triangles where the surface hardly bends: how far it
  * may move, a share of its size; .002 is under a pixel at any distance a game shows it; 0, the default: as made).
- * Plain single-slot SDF calls continue returning a shared BufferGeometry (clone before changing it).
+ * Plain single-slot SDF calls continue returning a shared BufferGeometry (clone before changing it). A shape made while a
+ * card loads is kept on the phone, and the next launch reads it back rather than sculpting it again (sculpt-store.js).
  */
+// A loading card's shape: kept from an earlier launch (sculpt-store.js), else sculpted in a worker (or here, with none) and kept
+const keptOrRun = (key, job, here) => kept.get(key).then(a => a || (canRun() ? run('sculpt', job) : Promise.resolve().then(here)).then(a => { kept.put(key, a); return a; }));
 const made = new Map();   // the same shapes asked for again: the same geometry (shared, so don't change it)
 const keep = (key, g) => { if (made.size >= 48 && !loading()) made.delete(made.keys().next().value); made.set(key, g); return g; };   // (a loading card keeps all it has made: it is asked for them again next pass)
 export function sculpt(shapes, o = {}) {
@@ -116,7 +120,7 @@ export function sculpt(shapes, o = {}) {
   if (!isMultiSculpt(shapes, o)) {
     const key = JSON.stringify([shapes, o]);
     // while a card loads: sculpted in a background worker, the card waiting for it (slices.js need)
-    const w = need('Models', 'sculpt|' + key, () => !made.has(key) && canRun() && run('sculpt', { shapes, o }).then(a => made.get(key) || keep(key, geometry(a))));
+    const w = need('Models', 'sculpt|' + key, () => !made.has(key) && (kept.has(key) || canRun()) && keptOrRun(key, { shapes, o }, () => sculptArrays(shapes, o)).then(a => made.get(key) || keep(key, geometry(a))));
     if (w) return w;
     const g = made.get(key); if (g) return g;
     pause('Models');
@@ -125,7 +129,7 @@ export function sculpt(shapes, o = {}) {
   }
   const geoOpts = { blend: o.blend ?? .08, res: o.res ?? 48, bounds: o.bounds ?? null, colour: o.colour ?? o.color ?? '#ffffff', uvTile: o.uvTile ?? 1, ...(o.simplify ? { simplify: o.simplify } : {}) };
   const geoKey = 'multi|' + JSON.stringify([shapes, geoOpts]);
-  const w = need('Models', 'sculpt|' + geoKey, () => !made.has(geoKey) && canRun() && run('sculpt', { shapes, o: { ...geoOpts, multi: true } }).then(a => made.get(geoKey) || keep(geoKey, geometriesOf(a))));
+  const w = need('Models', 'sculpt|' + geoKey, () => !made.has(geoKey) && (kept.has(geoKey) || canRun()) && keptOrRun(geoKey, { shapes, o: { ...geoOpts, multi: true } }, () => sculptMultiArrays(shapes, geoOpts)).then(a => made.get(geoKey) || keep(geoKey, geometriesOf(a))));
   if (w) return buildGroup(w, o);
   let parts = made.get(geoKey);
   if (!parts) {

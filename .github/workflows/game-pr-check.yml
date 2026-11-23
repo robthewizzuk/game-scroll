@@ -362,6 +362,8 @@ jobs:
         env:
           BASE: ${{ github.base_ref }}
         run: node scripts/gen3d-model/look-check.cjs --base "origin/${BASE:-main}" --out "$RUNNER_TEMP/gen3d"
+      - name: What one launch makes is kept for the next
+        run: node scripts/gen3d-model/play.cjs --kept
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

@@ -31,6 +31,8 @@ node scripts/gen3d-model/sheet.cjs out.png "prompts=glowing cyan rune sword|drag
 node scripts/gen3d-model/sheet.cjs out.png prompts= sketch=vase,blob,heart,bottle mode=freeform shape=round choices
 node scripts/gen3d-model/sheet.cjs out.png "prompts=mushroom|golden pistol" perf   # main-thread time: generate() against generate.make()
 node scripts/gen3d-model/look-check.cjs --base origin/main   # the PR check's picture check: what each is, its colour, both backends, no worse than main
+node scripts/gen3d-model/play.cjs out.png [--webgpu]       # in play: a field of copies (gs.props), a few dropped as bodies (gs.models.solid), their icons, the numbers
+node scripts/gen3d-model/play.cjs --kept                    # two launches on one profile: the second must sculpt nothing
 ```
 A cell for each prompt or test drawing, labelled with what the network picked; `plain` adds the builder's own thing
 under each one that went to a builder, `zoom` comes closer, `uv=` tries another texture repeat, `choices` writes the top three
