@@ -118,12 +118,14 @@ export function oilAt(x, hy, lip) {
  * shinier by the second (hd3d-gpu.js sss twin); WebGL shows the lines in the paint alone. Returns its bytes (RG, w * h * 2, the bottom row first).
  */
 export function paintDetail(o) {
-  const { w, h, x1, y0, y1 } = FACE_REAL, f = o.face, rim = rimOf(f), px = new Uint8Array(w * h * 2), m3 = [0, 0, 0, 0];
+  const { w, h, x1, y0, y1 } = FACE_REAL, f = o.face, rim = rimOf(f), px = new Uint8Array(w * h * 2), m3 = [0, 0, 0, 0], EF = eyeOf(f), ex0 = rim.cx - rim.w, ex1 = rim.cx + rim.w;
   for (let j = 0; j < h; j++) {
     const hy = y0 + (j + .5) / h * (y1 - y0);
     for (let i = 0; i < w; i++) {
       const x = (i + .5) / w * x1, lip = hy < -.045 && hy > -.092 && x < .034 ? mouthAt(x, hy, f, m3)[1] : 0, at = (j * w + i) * 2;
-      px[at] = Math.round(255 * (1 - linesAt(x, hy, f, rim))); px[at + 1] = Math.round(255 * oilAt(x, hy, lip));
+      // (the lower lid's waterline wet as the lips are: the thin bright line of tears along it that real eyes have and a doll's lacks)
+      let wet = 0; if (abs(hy - EF[1]) < .02 && x > ex0 - .002 && x < ex1 + .002) { const q = rim(x, hy); if (!q[1]) wet = .97 * ss(.0009, .0001, q[0]) * ss(-.15, .1, (x - ex0) / (ex1 - ex0)) * ss(1.1, .9, (x - ex0) / (ex1 - ex0)); }
+      px[at] = Math.round(255 * (1 - linesAt(x, hy, f, rim))); px[at + 1] = Math.round(255 * mx(oilAt(x, hy, lip), wet));
     }
   }
   for (let i = 0; i < w; i++) { px[i * 2] = px[((h - 1) * w + i) * 2] = 255; px[i * 2 + 1] = px[((h - 1) * w + i) * 2 + 1] = 0; }   // (the edges, where everything off the face lands: plain)
@@ -279,7 +281,9 @@ export function paintFace(o) {
           const line = d <= 0 ? ss(-.0009, -.0001, d) * .2 : ss(.0007, .0001, d) * ss(.15, .5, a) * (fem ? .45 : .28);
           // (the wet edge of the lower lid, its waterline: a band of pink, wet skin a millimetre or two deep between the lashes and the eye. Painted
           // near the skin's own colour, the eye had seemed set straight into the cheek, a doll's glass eye in its socket)
-          if (d <= 0) { const wk = (R ? 1 : .35) * (1 - pink); r *= 1 + .04 * wk; g *= 1 - .2 * wk; b *= 1 - .16 * wk; }
+          // (on a real face out over the lid's rounded edge too, the first millimetre in front of the eye, as a lid is seen from a little above)
+          const wd = R ? ss(.0009, .0001, d) : d <= 0 ? 1 : 0;
+          if (wd > 0) { const wk = (R ? 1 : .35) * (1 - pink) * wd; r *= 1 + .05 * wk; g *= 1 - .24 * wk; b *= 1 - .18 * wk; }
           put(LA, line * (1 - pink));
         }
         if (pink > 0) { r *= 1 + .06 * pink; g *= 1 - .22 * pink; b *= 1 - .2 * pink; }

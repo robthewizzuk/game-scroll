@@ -336,17 +336,18 @@ import assert from 'node:assert/strict';
     const shade = (q, up) => { let s = 0, c = 0; const ao = q.ao; for (let i = 0; i < q.n; i++) if (name(q, i) === 'eye6' && q.P[i * 3] > 0) { const dy = q.P[i * 3 + 1] - HC[1] - HH.EYE[1]; if (up ? dy > .004 : Math.abs(dy) < .002) { s += ao[i]; c++; } } return s / c; };
     assert.ok(shade(p, true) < shade(p, false) * .85, `the white shaded under the upper lid: ${shade(p, true).toFixed(0)} against ${shade(p, false).toFixed(0)} across the middle`);
     const lash = q => { const pts = []; for (let i = 0; i < q.n; i++) if (name(q, i) === 'lashes') pts.push(i); return pts; }, L = lash(p), far = new Set(p.I[1]);
-    const strands = L.length / 12, caruncle = []; for (let i = 0; i < p.n; i++) if (name(p, i) === 'caruncle') caruncle.push(i);
+    // (15 points a lash: five rings of three, so its curl bends smoothly)
+    const strands = L.length / 15, caruncle = []; for (let i = 0; i < p.n; i++) if (name(p, i) === 'caruncle') caruncle.push(i);
     assert.ok(strands > 140 && Number.isInteger(strands) && lash(clean).length === 0 && L.every(i => !far.has(i)) && caruncle.length > 40 && caruncle.every(i => !far.has(i)), `lashes: ${strands} strands, a pink mound in each corner, close up only; none on the clean face`);
     // (upper lashes: their roots above the eye's middle, longer than the lower ones, going with the upper lid's bone)
     // (the middle half of them wholly: by the corners the lid's own edge moves less, and the lashes on it with it)
     let up = [0, 0], dn = [0, 0], lid = 0, lidOf = 0; const lidB = p.names.indexOf('lidL'), rim = HH.rimOf(face), across = [0, 0, 0];
-    for (let k = 0; k < L.length; k += 12) {
-      const r = L[k], t = L[k + 9], len = Math.hypot(p.P[t * 3] - p.P[r * 3], p.P[t * 3 + 1] - p.P[r * 3 + 1], p.P[t * 3 + 2] - p.P[r * 3 + 2]), above = p.P[r * 3 + 1] > HC[1] + HH.EYE[1];
+    for (let k = 0; k < L.length; k += 15) {
+      const r = L[k], t = L[k + 12], len = Math.hypot(p.P[t * 3] - p.P[r * 3], p.P[t * 3 + 1] - p.P[r * 3 + 1], p.P[t * 3 + 2] - p.P[r * 3 + 2]), above = p.P[r * 3 + 1] > HC[1] + HH.EYE[1];
       if (above) { up[0] += len; up[1]++; if (p.P[r * 3] > 0 && Math.abs(rim.at(p.P[r * 3], p.P[r * 3 + 1] - HC[1], across)[0]) < .5) { lidOf++; for (let q = 0; q < 4; q++) if (p.SI[r * 4 + q] === lidB && p.SW[r * 4 + q] > 128) { lid++; break; } } } else { dn[0] += len; dn[1]++; }
     }
     assert.ok(up[1] > dn[1] * 2 && up[0] / up[1] > dn[0] / dn[1] * 2 && lidOf > 30 && lid === lidOf, `upper lashes ${(up[0] / up[1] * 1000).toFixed(1)} mm on average, lower ${(dn[0] / dn[1] * 1000).toFixed(1)} mm; ${lid} of the ${lidOf} upper ones across the middle of the left eye go with its lid`);
-    const old = lash(S.sculpt({ kind: 'head', a: { ...a, face: { ...face, age: 78 } } })).length / 12; assert.ok(old < strands * .85, `fewer lashes with age: ${old} at 78`);
+    const old = lash(S.sculpt({ kind: 'head', a: { ...a, face: { ...face, age: 78 } } })).length / 15; assert.ok(old < strands * .85, `fewer lashes with age: ${old} at 78`);
     // (the brows: hairs one by one in each brow's band, close up only, lying on the skin (their roots no more than a millimetre off it, their
     // tips no further out than 3 mm), going with the brow's bones; a moustache on a real face is grown, not sculpted: no lump of its own)
     const bh = []; for (let i = 0; i < p.n; i++) if (name(p, i) === 'browhair') bh.push(i);
