@@ -8,8 +8,16 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 
-/** Draws ARCore's camera picture full screen (the standard external-texture quad). GL thread only. */
+/**
+ * Draws ARCore's camera picture full screen (the standard external-texture quad). GL thread only.
+ *
+ * It keeps a ring of camera textures rather than one (ARCore fills them in turn, Session.setCameraTextureNames),
+ * so a picture a frame or two old can still be drawn: the one the game's 3D was drawn for (NativeARPlugin.shown).
+ */
 class BackgroundRenderer {
+
+    /** How many camera pictures are kept: about 100 ms of them at 60 a second, 200 ms at 30. */
+    static final int RING = 6;
 
     private static final String VS =
         "attribute vec4 a_Position;\n" +
@@ -28,27 +36,30 @@ class BackgroundRenderer {
 
     private final FloatBuffer quad = buffer(8);
     private final FloatBuffer uv = buffer(8);
-    private int textureId = -1;
+    private final int[] textures = new int[RING];
+    private boolean placed = false;   // the picture's corners are known (ARCore says once the screen's shape is)
     private int program, aPos, aTex, uTex;
 
     private static FloatBuffer buffer(int n) {
         return ByteBuffer.allocateDirect(n * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
     }
 
-    int textureId() {
-        return textureId;
+    /** The camera textures, for Session.setCameraTextureNames. */
+    int[] textureIds() {
+        return textures.clone();
     }
 
     void create() {
-        int[] t = new int[1];
-        GLES20.glGenTextures(1, t, 0);
-        textureId = t[0];
+        GLES20.glGenTextures(RING, textures, 0);
         int target = GLES11Ext.GL_TEXTURE_EXTERNAL_OES;
-        GLES20.glBindTexture(target, textureId);
-        GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
-        GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
-        GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
-        GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        for (int t : textures) {
+            GLES20.glBindTexture(target, t);
+            GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        }
+        placed = false;
 
         quad.put(QUAD).position(0);
         program = GLES20.glCreateProgram();
@@ -67,20 +78,25 @@ class BackgroundRenderer {
         return s;
     }
 
-    void draw(Frame frame) {
-        if (frame.hasDisplayGeometryChanged()) {
-            quad.position(0);
-            uv.position(0);
-            frame.transformCoordinates2d(Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, quad, Coordinates2d.TEXTURE_NORMALIZED, uv);
-        }
-        if (frame.getTimestamp() == 0) return; // no camera picture yet
+    /** Where the camera picture's corners go on this screen: after each Session.update(). */
+    void place(Frame frame) {
+        if (placed && !frame.hasDisplayGeometryChanged()) return;
+        quad.position(0);
+        uv.position(0);
+        frame.transformCoordinates2d(Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, quad, Coordinates2d.TEXTURE_NORMALIZED, uv);
+        placed = true;
+    }
+
+    /** Draw camera texture `texture` (one of textureIds()) over the whole view. */
+    void draw(int texture) {
+        if (!placed) return;
         quad.position(0);
         uv.position(0);
         GLES20.glDisable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(false);
         GLES20.glUseProgram(program);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId);
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture);
         GLES20.glUniform1i(uTex, 0);
         GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, quad);
         GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 0, uv);

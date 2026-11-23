@@ -76,6 +76,49 @@ const scenes = [
       // scan again: now the mapped surface is found
       await t.tap('chip'); await t.until(s => s.cal, 2); await t.tap('again'); const r = await t.settle(4); t.is(r.src, 'plane'); t.near(r.floor, -1.0);
     } },
+  // ---- steadier AR: no jumps while the phone finds its bearings, the play area anchored, the camera picture in step ----
+  { name: 'nothing of the game is drawn before the phone has its bearings', set: `s.tracking = 'PAUSED'; s.why = 'INSUFFICIENT_FEATURES'; s.planes = [{ id: 'f', x: 0, y: -1.3, z: -2, w: 2, d: 2 }]`,
+    async run(t) {
+      // which frames drew the game's 3D (the scene showing) and which drew none
+      await t.until(s => s.nat, 3);
+      await t.page.evaluate(() => { const v = __hdView, r = v.render; window.__drew = { yes: 0, no: 0 }; v.render = function (...a) { __drew[this.scene.visible ? 'yes' : 'no']++; return r.apply(this, a); }; });
+      await t.wait(1500); let d = await t.page.evaluate(() => ({ ...__drew })); t.ok(d.no > 10 && d.yes === 0, `with no pose to draw from, the 3D was drawn ${d.yes} times (and left out ${d.no})`);
+      await t.page.evaluate(() => { __ar.tracking = 'TRACKING'; __ar.why = 'NONE'; __drew.yes = __drew.no = 0; });
+      await t.settle(4); await t.wait(500); d = await t.page.evaluate(() => ({ ...__drew })); t.ok(d.yes > 10, `the game shows once the phone tracks (${d.yes} frames)`);
+    } },
+  { name: 'tracking drops out for moments: the game does not jump', set: `s.planes = [{ id: 'f', x: 0, y: -1.3, z: -2, w: 2, d: 2 }]`,
+    async run(t) {
+      await t.settle(4);
+      // the phone loses and finds its bearings every tenth of a second, sending its meaningless pose while lost
+      const worst = await t.page.evaluate(() => new Promise(done => {
+        const v = __hdView, q = v.cam.quaternion.clone(); let worst = 0, n = 0;
+        const flip = setInterval(() => { __ar.tracking = __ar.tracking === 'TRACKING' ? 'PAUSED' : 'TRACKING'; }, 100);
+        const look = () => { worst = Math.max(worst, v.cam.quaternion.angleTo(q)); q.copy(v.cam.quaternion); if (++n < 90) requestAnimationFrame(look); else { clearInterval(flip); __ar.tracking = 'TRACKING'; done(worst); } };
+        requestAnimationFrame(look);
+      }));
+      t.ok(worst < .08, `the view turned ${worst.toFixed(3)} radians in one frame`);
+    } },
+  { name: 'the play area is anchored to the room and follows the phone\'s map', set: `s.planes = [{ id: 'f', x: 0, y: -1.3, z: -2, w: 2, d: 2 }]`,
+    async run(t) {
+      await t.settle(4); await t.until(s => s.world === 'held', 3); t.is((await t.state()).world, 'held');
+      // where a spot of the game (on the floor 2 m ahead) is in the phone's own space
+      const spot = () => t.page.evaluate(() => { const v = __hdView, p = new v.cam.position.constructor(.4, -1.3, -2); p.applyMatrix4(v.nat.M.clone().invert()); return [p.x, p.y, p.z]; });
+      const a = await spot();
+      await t.page.evaluate(() => { __ar.shift = { x: .1, y: 0, z: .05, yaw: .04 }; });   // the phone corrects its map: 11 cm and two degrees
+      await t.wait(1500); const b = await spot(), c = Math.cos(.04), s = Math.sin(.04), want = [c * a[0] + s * a[2] + .1, a[1], -s * a[0] + c * a[2] + .05];
+      t.ok(Math.hypot(b[0] - want[0], b[2] - want[2]) < .005, `the game's spot went with the room (${b.map(v => v.toFixed(3))}, expected ${want.map(v => v.toFixed(3))})`);
+      t.near(b[1], a[1], .001, 'its height is the floor search\'s');
+      await t.page.evaluate(() => { __ar.shift = { x: 0, y: 0, z: 0, yaw: 0 }; __gs.start(); }); await t.until(s => s.scan, 3); await t.settle(4); await t.until(s => s.world === 'held', 3);
+      t.near((await t.state()).fix, 0, .2, 'the next round anchors afresh (cm)');
+    } },
+  { name: 'an older app without anchors plays as before', set: `s.planes = [{ id: 'f', x: 0, y: -1.3, z: -2, w: 2, d: 2 }]; s.can.anchors = false; s.sync = false`,
+    async run(t) { const r = await t.settle(4); t.is(r.src, 'plane'); await t.until(s => s.world === 'no', 8); const s = await t.state(); t.is(s.world, 'no'); t.is(s.sync, false); t.ok(await t.page.evaluate(() => __ar.shown.length === 0), 'nothing is said about pictures shown'); } },
+  { name: 'the phone is told which camera picture each frame was drawn for', set: `s.planes = [{ id: 'f', x: 0, y: -1.3, z: -2, w: 2, d: 2 }]`,
+    async run(t) {
+      await t.settle(4); await t.wait(1000); const s = await t.state(), sh = await t.page.evaluate(() => __ar.shown.slice(-20));
+      t.is(s.sync, true); t.ok(sh.length >= 10, `told for ${sh.length} frames`); t.ok(sh.every(x => x.known), 'each time told is one of the camera pictures sent');
+      t.ok(sh.every((x, i) => !i || x.t > sh[i - 1].t), 'each picture once, in order');
+    } },
   // ---- AR phase 2 (AR Lab asks for every part) ----
   { name: 'room: a real box hides the cube behind it', game: 'ar-lab', set: `s.planes = [{ id: 'f', x: 0, y: -1.3, z: -2, w: 3, d: 3 }]; s.room.boxes = [{ x: 0, z: -1, w: 1.6, d: .3, top: -.6 }]`,
     async run(t) {
@@ -136,8 +179,13 @@ const scenes = [
       await t.settle(4); await t.until(s => s.anchors >= 1, 3);
       const held = () => t.page.evaluate(() => { const a = __hdView.anchors[0]; return a && { held: a.held, x: a.p.x, y: a.p.y, z: a.p.z, cube: a.objs[0].position.distanceTo(a.p) }; });
       const a = await held(); t.ok(a && a.held, 'the phone holds the cube\'s anchor'); t.near(a.y, -1.2, .01); t.near(a.z, -1.5, .01);
-      await t.page.evaluate(() => { __ar.shift = { x: .1, y: 0, z: .05 }; });   // the phone corrects its map by 11 cm
-      await t.wait(1300); const b = await held(); t.near(Math.hypot(b.x - a.x, b.z - a.z), .112, .01, 'the anchor moved with the map'); t.ok(b.cube < .001, 'the cube stays on its anchor');
+      // the phone corrects its map by 11 cm: the play area's own anchor carries the whole game with the room,
+      // so the cube's anchor (moved by the same correction) keeps its place in the game
+      await t.page.evaluate(() => { __ar.shift = { x: .1, y: 0, z: .05 }; });
+      await t.wait(1300); const b = await held(); t.near(Math.hypot(b.x - a.x, b.z - a.z), 0, .01, 'the anchor keeps its game place'); t.ok(b.cube < .001, 'the cube stays on its anchor'); t.near((await t.state()).fix, 11.2, 1, 'the game moved with the map (cm)');
+      // a correction of the cube's spot alone (the phone learned that corner of the room better) moves it
+      await t.page.evaluate(() => { const id = Object.keys(__ar.anchors).find(k => k !== 'world'); __ar.anchors[id].p[0] += .06; });
+      await t.wait(1300); const c = await held(); t.near(Math.hypot(c.x - b.x, c.z - b.z), .06, .01, 'the anchor moved with its own correction'); t.ok(c.cube < .001, 'the cube stays on its anchor');
       await t.page.evaluate(() => __gs.start()); await t.until(s => s.scan, 3);
       t.ok(await t.page.evaluate(() => Object.keys(__ar.anchors).length === 0), 'the next round lets the old anchors go');
     } },
@@ -181,7 +229,8 @@ const scenes = [
       const st = v && v.status ? v.status() : {}, mk = v && v.markers && v.markers[0];
       return { mode: v ? v.mode : null, nat: !!n, scan: !!(n && n.scan), lost: !!(n && n.lost), calibrating: !!(v && v.calibrating), cal: !!(v && v.cal), src: f ? f.src : null, floor: f ? f.floor : null,
         said: n ? n.say : null, grid: !!(v && v.calGrid.visible), chip: !!(v && v.chip), skip: !!(n && n.skip), yOff: n ? n.yOff : null, camY: v ? v.cam.position.y : null,
-        depth: st.depth, walls: st.walls, light: st.light, sun: st.sun, anchors: st.anchors, env: !!(v && v.envSrc), markOk: mk ? mk.ok : null, markFound: !!(mk && mk.found) };
+        depth: st.depth, walls: st.walls, light: st.light, sun: st.sun, anchors: st.anchors, env: !!(v && v.envSrc), markOk: mk ? mk.ok : null, markFound: !!(mk && mk.found),
+        world: st.world, fix: st.fix, sync: st.sync };
     });
     // the game canvas's colour where a spot in the room is drawn: { alpha, lum } (alpha 0: the camera shows through)
     const pixel = (x, y, z) => page.evaluate(([x, y, z]) => {

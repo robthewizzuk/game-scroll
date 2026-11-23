@@ -59,7 +59,8 @@ estimate. So the 3D camera moves when the player walks, and things stay put on t
   (estimates), or null. `FLOOR` is right to use either way; a game that needs the true floor (to
   measure a jump, say) can wait for `floorFound`.
 - `v.status()` gives the whole picture for a debug readout: `{ mode, tracking, why, surfaces,
-  points, floor, sure, layer }`, and for the parts below `{ depth, walls, light, sun, anchors, markers }`.
+  points, floor, sure, layer }`, for the parts below `{ depth, walls, light, sun, anchors, markers }`, and
+  for holding steady (next section) `{ world, fix, sync, fps }`.
 - `await v.hit(x, y)` finds where a screen point meets a real surface: `{ p, kind, wall, n, q }` with kind
   `'plane'` or `'point'`, or `'floor'` in look mode (the line of sight meets `FLOOR`), or null.
   `n` is the way the surface faces and `q` a turn that stands a thing there (its +z out of a wall, or
@@ -76,6 +77,34 @@ estimate. So the 3D camera moves when the player walks, and things stay put on t
   search, and for up to 40 s after a round starts on an estimate.
 - ARCore is optional in the Android manifest, so the app still installs on phones without it; the
   first native AR game may ask to install Google Play Services for AR. The privacy page says so.
+
+### Holding steady (every native AR game, nothing to do)
+
+- **No jumps while the phone finds its bearings.** ARCore and ARKit keep sending a pose while they
+  aren't tracking (the first moments, a fast swing, a dark spot), and it means nothing: often where
+  the session began. The kit takes a pose only while the phone tracks and keeps the last good one
+  otherwise, and draws none of the game's 3D until the first good pose has come (the HUD still
+  draws). Drawing from those poses threw the game across the screen and back, many times a second
+  while looking for the floor: the "flicker".
+- **The play area is anchored to the room.** At the start of each round (and after `recenter()`)
+  the kit asks the phone to hold an anchor on the floor 1.5 m ahead (id `world`, not one of the
+  game's sixteen). The phone ties an anchor to what its camera sees there; when it corrects its map
+  (it learns the room as you move, and finds itself again after losing track) the anchor moves with
+  the real spot, and the kit moves the whole game with it: a turn about the upright and a slide
+  along the floor (`mapFix` in `ar-room.js`), eased in over a moment during play, at once while the
+  game waits. The height stays the floor search's. `v.anchor()` spots are then corrected on top of
+  that, for their own corner of the room. `status().world` is `'held'`, `'asking'`, `'no'` (an
+  older app) or `'off'`; `status().fix` is how far corrections have moved the game, in cm.
+- **The room and the game move together (Android).** The game's 3D reaches the screen a frame or
+  two after the camera picture it was drawn for, so things seemed to trail the room when the phone
+  moved. The plugin keeps the last six camera pictures; after each frame the kit says which one it
+  drew for (`shown({ t })`), and the plugin shows that one under it. With no word for a quarter of a
+  second it shows the newest. `status().sync` says whether this is on. ARKit's view draws the newest
+  picture itself, so iPhones don't have this yet.
+- **Android's camera** runs at 60 pictures a second where the phone offers it (`status().fps`; it
+  drops back to 30 for a game that asks for depth where the phone can't do both), with fixed focus,
+  as ARCore tracks best (autofocus hunting on a plain floor pulsed the picture). When ARCore has no
+  picture for a frame the last one stays rather than a black frame.
 
 ## The real room joins in (AR phase 2)
 

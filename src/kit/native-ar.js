@@ -20,7 +20,7 @@ export const nativeARSupported = () => supported;
 
 function listen() {
   if (listening) return; listening = true;
-  AR.addListener('frame', d => sink?.frame(d));
+  AR.addListener('frame', d => sink?.frame(d));   // (with the anchors' places on the newer plugins)
   AR.addListener('planes', d => sink?.planes(d.planes || [], d.points || null, d.anchors || null));
   AR.addListener('depth', d => sink?.depth?.(d));
   AR.addListener('env', d => sink?.roomLight?.(d));
@@ -28,14 +28,15 @@ function listen() {
 
 /**
  * Start native AR for one view ({ frame(d), planes(list, points, anchors), depth(d), roomLight(d) }).
- * ask: { depth, walls, light: 'real' } turns on the parts a game wants (an older app ignores them).
- * Resolves { started, reason, depth, walls, light }: the last three say which of them this phone gave.
+ * ask: { depth, walls, light: 'real' } turns on the parts a game wants (an older app ignores them), and
+ * sync: true says the view will tell the phone which camera picture each frame was drawn for (nativeShown).
+ * Resolves { started, reason, depth, walls, light, sync }: what this phone gave.
  */
 export async function nativeStart(view, ask = {}) {
   if (!AR || !(await nativeARProbe())) return { started: false, reason: 'unsupported' };
   listen(); sink = view;
   let r;
-  try { r = await AR.start({ depth: !!ask.depth, walls: !!ask.walls, light: ask.light === 'real' ? 'real' : 'ambient' }); } catch (e) { r = { started: false, reason: String(e?.message || e) }; }
+  try { r = await AR.start({ depth: !!ask.depth, walls: !!ask.walls, light: ask.light === 'real' ? 'real' : 'ambient', sync: !!ask.sync }); } catch (e) { r = { started: false, reason: String(e?.message || e) }; }
   if (sink !== view) {   // the game stopped (or another took over) while starting
     if (r?.started && !sink) AR.stop().catch(() => {});
     return { started: false, reason: 'switched' };
@@ -56,6 +57,12 @@ export function nativeStop(view) {
  * event, or stop them. The floor search uses them; an older app without this just ignores it.
  */
 export function nativePoints(on) { AR?.points({ on: !!on }).catch(() => {}); }
+/**
+ * The 3D frame just drawn was for the camera picture of time t (a frame event's t). The phone shows that
+ * picture under it (the newest one otherwise), so the game and the room move together. Only when start()
+ * answered sync: true; nothing is waited for.
+ */
+export function nativeShown(t) { AR?.shown({ t }).catch(() => {}); }
 /** Where a screen point (CSS px) meets a real surface: [{ pose: 16 floats, kind }]. */
 export async function nativeHit(x, y) {
   if (!AR) return [];

@@ -6,6 +6,8 @@ Guide: [AR 3D guide](../ar-3d.md).
 
 `gs.ar` (`ARView`, `FLOOR`, `arNote`; with native AR, `new ARView({ occlude: true, walls: true, light: 'real' })` lets real things hide virtual ones, maps walls and follows the room's light, `v.anchor(p, q)` holds a real spot and `v.marker(markerArt(seed))` finds a printed picture: all bonuses, never the only way to play)
 
+With native AR the kit holds steady by itself: it ignores the phone's poses while it isn't tracking and draws no 3D before the first good one, anchors the play area to the room so the phone's map corrections move the whole game with the room, and on Android shows the camera picture each frame was drawn for. Games need nothing for this; `v.status()` shows it (`world`, `fix`, `sync`, `fps`). The guide's "Holding steady" says how.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
