@@ -6,6 +6,8 @@ const { Feel } = gs.effects; const { Ready } = gs.rounds;
 
 // A jelly on a trampoline. Tap right as it squashes into the mat to bounce higher; a sloppy tap
 // loses height. Collect the stars hanging at different heights. Drag sideways in the air to drift.
+let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
+const OFF = () => (SW - W) / 2;
 const W = 360, H = 640, MAT = 560, G = 1400;
 
 function make(api) {
@@ -14,6 +16,7 @@ function make(api) {
   const ready = new Ready({ eat: false });                              // the jelly hangs in the air until the first tap
   function seed() { stars = []; for (let i = 0; i < 60; i++) stars.push({ x: rnd(40, W - 40), h: 140 + i * 90 + rnd(-30, 30), got: false }); }
   return {
+    resize(w) { SW = w; },
     reset() { j = { x: W / 2, h: 220, vh: 0, vx: 0 }; cam = 0; score = 0; t = 0; msg = null; contact = 0; tapped = false; peak = 0; best = 0; squash = 0; drift = null; misses = 0; feel.clear(); ready.reset(); seed(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
@@ -45,9 +48,9 @@ function make(api) {
       for (const s of stars) if (!s.got && Math.abs(s.h - j.h) < 30 && Math.abs(s.x - j.x) < 34) { s.got = true; score++; api.score(score); feel.juice.burst(s.x, MAT - (s.h - cam), { n: 12, speed: 160, life: .45, size: 3.5, color: ['#ffd34a', '#ffffff'] }).pop(s.x, MAT - (s.h - cam) - 18, '+1', { color: '#b8860b' }); haptic('medium'); sfx(1200 + score * 10, .08, 'triangle', .04, 200); }
     },
     draw(c) {
-      const k = clamp(cam / 4000, 0, 1); c.fillStyle = `rgb(${Math.round(255 - k * 200)},${Math.round(200 - k * 150)},${Math.round(230 - k * 120)})`; c.fillRect(0, 0, W, H);
+      const k = clamp(cam / 4000, 0, 1); c.fillStyle = `rgb(${Math.round(255 - k * 200)},${Math.round(200 - k * 150)},${Math.round(230 - k * 120)})`; c.fillRect(0, 0, SW, H);
       const sy = h => MAT - (h - cam);
-      feel.begin(c);
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       for (const s of stars) { const y = sy(s.h); if (y < -20 || y > H + 20 || s.got) continue; c.fillStyle = '#ffd34a'; c.beginPath(); for (let i = 0; i < 10; i++) { const a = i / 10 * 6.283 - 1.571, r = i % 2 ? 6 : 13; c.lineTo(s.x + Math.cos(a) * r, y + Math.sin(a) * r); } c.fill(); }
       const my = sy(0);
       if (my < H + 40) {
@@ -60,26 +63,27 @@ function make(api) {
       c.fillStyle = '#ffffff70'; c.beginPath(); c.ellipse(-12, -34, 6, 10, -.4, 0, 7); c.fill();
       c.fillStyle = '#1a3a2a'; c.beginPath(); c.arc(-9, -22, 3, 0, 7); c.arc(9, -22, 3, 0, 7); c.fill();
       c.restore();
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       c.fillStyle = '#00000080'; c.font = '400 9px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillText(`${Math.round(j.h / 10)} m`, 12, 22);
       if (t < 5) { c.fillStyle = '#00000090'; c.font = '600 14px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText('tap as it squashes into the mat', W / 2, 625); }
       ready.draw(c, W, H, { color: '#333333', shadow: '#ffffffa0', y: 440 });
       if (msg && msg.l > 0) { c.globalAlpha = clamp(msg.l * 2, 0, 1); c.fillStyle = msg.txt === 'PERFECT' ? '#ff6b8a' : '#333'; c.font = '400 14px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(msg.txt, W / 2, 160); c.globalAlpha = 1; }
+      c.restore();
     },
-    down(x) {
+    down(x) { x -= OFF();
       ready.go();
       if (contact > 0 && !tapped) tapped = .16 - contact + .001;
       else if (contact <= 0 && j.h < 60 && j.vh < 0) { tapped = 'early'; }
       drift = { x };
     },
-    move(x) { if (drift) drift.x = x; },
+    move(x) { x -= OFF(); if (drift) drift.x = x; },
     up() { drift = null; },
     key(k, d) { if (d && k === ' ') ready.go(); if (d && k === ' ' && contact > 0 && !tapped) tapped = .08; },
   };
 }
 
 export default {
-  id: 'jelly-bounce', title: 'Jelly Bounce', tag: 'Casual · Timing', retro: false, w: W, h: H, goal: 15,
+  id: 'jelly-bounce', title: 'Jelly Bounce', tag: 'Casual · Timing', retro: false, w: W, h: H, maxW: 1400, goal: 15,
   hint: 'Tap the moment the jelly squashes into the trampoline to bounce higher. Badly timed taps lose height. Hold and drag in the air to drift toward the stars.',
   make,
 };

@@ -10,7 +10,8 @@ const { haptic } = gs.device;
 const { Feel } = gs.effects;
 const { Ready } = gs.rounds;
 
-const W = 360, H = 640, FLOOR = H - 60, TOP = 14;
+let W = 360;   // wide screens see further along the rooftops
+const H = 640, FLOOR = H - 60, TOP = 14;
 
 function make(api) {
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
@@ -64,6 +65,7 @@ function make(api) {
   }
 
   return {
+    resize(w) { W = w; if (hooks) more(); },
     reset() {
       hooks = []; stars = []; camX = 0; more(); p = { x: 60, y: 260, vx: 250, vy: -120 }; trail = [];
       const k = hooks[0]; rope = { k, len: clamp(Math.hypot(k.x - p.x, k.y - p.y), 60, K.reach) };
@@ -106,7 +108,7 @@ function make(api) {
       // two layers of rooftops, slower the further back
       for (const [k, col, hgt, wid] of [[.2, '#5b2e55', 260, 64], [.45, '#311c3a', 190, 52]]) {
         c.fillStyle = col;
-        for (let i = -1; i < 9; i++) {
+        for (let i = -1; i < Math.ceil(W / wid) + 2; i++) {
           const n = i + Math.floor(camX * k / wid), bx = i * wid - (camX * k) % wid, bh = hgt * (.45 + (n * 37 % 10) / 18);
           c.fillRect(bx, FLOOR - bh, wid - 8, bh);
           if (k > .3) { c.fillStyle = '#ffcf6a55'; for (let wy = FLOOR - bh + 12; wy < FLOOR - 16; wy += 22) if ((n * 7 + wy) % 3) c.fillRect(bx + 8, wy, 8, 8); c.fillStyle = col; }
@@ -163,7 +165,7 @@ function make(api) {
 
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
-  id: 'rope-swing', title: 'Rope Swing', tag: 'Casual · Physics', retro: false, w: W, h: H,
+  id: 'rope-swing', title: 'Rope Swing', tag: 'Casual · Physics', retro: false, w: 360, h: H, maxW: 1400,
   music: 'chase',
   hint: 'Touch a hook to fire your rope at it and hold to swing; let go on the way up to sling for points. Cracked hooks snap, springy ones throw you further. Grab the stars and stay out of the lava.',
   goal: 1500,

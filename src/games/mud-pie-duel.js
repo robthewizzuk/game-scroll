@@ -9,6 +9,8 @@ import gs from '../gamescroll.js';
 const { Feel } = gs.effects, { Ready } = gs.rounds, { Brain } = gs.brains, { icon } = gs.icons, { font, use } = gs.fonts;
 const { sounds } = gs.sound, { clamp, rnd } = gs.util, { mix } = gs.tick;
 
+let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
+const OFF = () => (SW - W) / 2;
 const W = 360, H = 640;
 const RY = 190, PY = 566, LINE = 398;      // Bramble's feet, yours, and your bank's edge: tap above it to throw, drag below it to run
 const X0 = 36, X1 = 324, RX0 = 52, RX1 = 308;
@@ -162,6 +164,7 @@ function make(api) {
   }
 
   return {
+    resize(w) { SW = w; },
     reset() {
       px = ppx = tx = W / 2; vx = 0; still = 0; habit = 0;
       rx = prx = rtx = W / 2; rstate = 'idle'; rt = 0; rlen = 1; throwIn = 1.5; sinceAct = 1;
@@ -193,17 +196,17 @@ function make(api) {
     },
     draw(c) {
       const g = c.createLinearGradient(0, 0, 0, 132); g.addColorStop(0, '#8fd0f5'); g.addColorStop(1, '#dff3ff');
-      c.fillStyle = g; c.fillRect(0, 0, W, 132);
-      feel.begin(c);
-      c.fillStyle = '#3f8a3a'; c.fillRect(0, 118, W, 40);
-      for (let i = 0; i < 10; i++) ell(c, i * 40 + 10, 122, 26, 18, i % 2 ? '#3f8a3a' : '#4a9a42');   // the hedge
-      c.fillStyle = '#7cc35a'; c.fillRect(0, 150, W, 140);                                               // Bramble's bank
-      c.fillStyle = '#7a4f2c'; c.fillRect(0, 290, W, LINE - 290);                                       // the stream of mud
+      c.fillStyle = g; c.fillRect(0, 0, SW, 132);
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
+      c.fillStyle = '#3f8a3a'; c.fillRect(-OFF(), 118, SW, 40);   // the banks run the width of the screen
+      for (let i = -Math.ceil(OFF() / 40); i < 10 + Math.ceil(OFF() / 40); i++) ell(c, i * 40 + 10, 122, 26, 18, i % 2 ? '#3f8a3a' : '#4a9a42');   // the hedge
+      c.fillStyle = '#7cc35a'; c.fillRect(-OFF(), 150, SW, 140);                                               // Bramble's bank
+      c.fillStyle = '#7a4f2c'; c.fillRect(-OFF(), 290, SW, LINE - 290);                                       // the stream of mud
       c.strokeStyle = '#94643a'; c.lineWidth = 3;
-      for (let r = 0; r < 4; r++) { c.beginPath(); for (let x = 0; x <= W; x += 12) c.lineTo(x, 306 + r * 24 + Math.sin(x / 30 + t * 2 + r) * 3); c.stroke(); }
-      c.fillStyle = '#8fd16a'; c.fillRect(0, LINE, W, H - LINE);                                       // your bank, mown in stripes
-      c.fillStyle = '#86c962'; for (let i = 0; i < 6; i++) c.fillRect(i * 60, LINE, 30, H - LINE);
-      c.fillStyle = '#5f9e46'; c.fillRect(0, LINE - 4, W, 8); c.fillRect(0, 286, W, 6);
+      for (let r = 0; r < 4; r++) { c.beginPath(); for (let x = -OFF() - 12; x <= W + OFF() + 12; x += 12) c.lineTo(x, 306 + r * 24 + Math.sin(x / 30 + t * 2 + r) * 3); c.stroke(); }
+      c.fillStyle = '#8fd16a'; c.fillRect(-OFF(), LINE, SW, H - LINE);                                       // your bank, mown in stripes
+      c.fillStyle = '#86c962'; for (let i = -Math.ceil(OFF() / 60); i < 6 + Math.ceil(OFF() / 60); i++) c.fillRect(i * 60, LINE, 30, H - LINE);
+      c.fillStyle = '#5f9e46'; c.fillRect(-OFF(), LINE - 4, SW, 8); c.fillRect(-OFF(), 286, SW, 6);
       for (const m of splats) { const s = sc(m.y); c.globalAlpha = Math.min(1, m.life); ell(c, m.x, m.y, 18 * s, 6 * s, '#5a361c'); ell(c, m.x + 12 * s, m.y + 3 * s, 4 * s, 2 * s, '#5a361c'); }
       c.globalAlpha = 1;
       // each pie: where it is over the ground (its shadow) and how high above it
@@ -213,7 +216,7 @@ function make(api) {
       drawBramble(c, mix(prx, rx), RY);
       for (const p of pies) { const [x, y, lift] = at(p); pie(c, x, y - lift * sc(y), 11 * sc(y) * (1 + lift / 600)); }
       drawKid(c, mix(ppx, px), PY);
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       // HUD at the bottom (the app's score badge is top centre): pies ready, splats left
       for (let i = 0; i < STOCK; i++) { c.globalAlpha = i < stock ? 1 : .25; pie(c, 24 + i * 26, H - 22, 9); }
       c.globalAlpha = 1;
@@ -225,12 +228,13 @@ function make(api) {
         c.fillText('DRAG DOWN HERE TO DODGE', W / 2, 470);
         c.globalAlpha = 1;
       }
+      c.restore();
     },
-    down(x, y, id) {
+    down(x, y, id) { x -= OFF();
       if (ready.go()) return;
       if (y < LINE) throwAt(x); else { hold = id; tx = clamp(x, X0, X1); }
     },
-    move(x, y, pressed, id) { if (pressed && id === hold) tx = clamp(x, X0, X1); },
+    move(x, y, pressed, id) { x -= OFF(); if (pressed && id === hold) tx = clamp(x, X0, X1); },
     up(x, y, id) { if (id === hold) hold = null; },
     key(k, isDown) {
       if (isDown && ready.go()) return;
@@ -253,7 +257,7 @@ export default {
   title: 'Mud Pie Duel',
   tag: 'Casual · Duel',
   retro: false,
-  w: W, h: H,
+  w: W, h: H, maxW: 1400,
   tick: 60,
   music: 'silly',
   goal: 10,

@@ -8,7 +8,8 @@ const { approach } = gs.juice;
 
 // Ski downhill through the gates. Drag left and right to carve (or tilt the phone).
 // Every gate cleared speeds you up. Miss three gates or hit a tree and the run ends.
-const W = 360, H = 640, SY = 170;
+let W = 360;   // wide screens get a wider slope; a fold mid-run keeps everything round the skier
+const H = 640, SY = 170;
 
 function make(api) {
   want('motion');
@@ -16,6 +17,11 @@ function make(api) {
   const ready = new Ready({ eat: false, text: 'Touch to push off' });   // stands at the top until the first touch
   let sk, gates, trees, speed, dist, nextGate, nextTree, score, missed, t, drag, track, snow, crash, gateN;
   return {
+    resize(w) {
+      const dx = (w - W) / 2, sx = w / W; W = w; if (!sk) return;
+      sk.x += dx; for (const o of [...gates, ...trees, ...track]) o.x += dx; for (const f of snow) f.x *= sx; if (drag) drag.x += dx;
+      for (const g of gates) g.x = clamp(g.x, g.gap / 2 + 24, W - g.gap / 2 - 24); for (const tr of trees) tr.x = clamp(tr.x, 10, W - 10);   // a fold back: nothing left off the edge
+    },
     reset() {
       calibrateTilt(); sk = { x: W / 2, vx: 0, ang: 0 }; gates = []; trees = []; speed = 230; dist = 0; nextGate = 300; nextTree = 100; score = 0; missed = 0; t = 0; drag = null; track = []; crash = null; gateN = 0; feel.clear(); ready.reset();
       snow = [...Array(40)].map(() => ({ x: rnd(0, W), y: rnd(0, H) }));
@@ -85,7 +91,7 @@ function make(api) {
 }
 
 export default {
-  id: 'ski-slalom', title: 'Ski Slalom', tag: 'Casual · Motion', retro: false, w: W, h: H, goal: 20,
+  id: 'ski-slalom', title: 'Ski Slalom', tag: 'Casual · Motion', retro: false, w: 360, h: H, maxW: 1400, goal: 20,
   hint: 'Hold and drag to steer, or tilt your phone. Pass between each pair of flags. Three missed gates or one tree ends the run.',
   make,
 };

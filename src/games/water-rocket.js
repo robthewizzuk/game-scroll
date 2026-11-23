@@ -6,6 +6,8 @@ const { Feel } = gs.effects;
 
 // Pump up a bottle rocket and launch it. More pressure flies higher, but every bottle has a burst
 // point you can only feel (the pump gets stiff and the phone rumbles). Drag to steer through rings. Three launches.
+let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
+const OFF = () => (SW - W) / 2;
 const W = 360, H = 640, LAUNCHES = 3;
 
 function make(api) {
@@ -16,6 +18,7 @@ function make(api) {
     if (phase !== 'pump' || psi < .08) return; phase = 'fly'; rocket.vy = 300 + psi * 1300; haptic('heavy'); sfx(150, .6, 'sawtooth', .06, 400); feel.juice.shake(3 + psi * 5);
   }
   return {
+    resize(w) { SW = w; },
     reset() { total = 0; n = 0; t = 0; best = 0; msg = null; drag = null; feel.clear(); pad(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
@@ -37,11 +40,12 @@ function make(api) {
       for (const w of water) { w.vy += 400 * dt; w.y -= w.vy * dt; w.l -= dt; } water = water.filter(w => w.l > 0);
     },
     draw(c) {
-      const k = clamp(cam / 3000, 0, 1); c.fillStyle = `rgb(${Math.round(140 - k * 120)},${Math.round(200 - k * 170)},${Math.round(255 - k * 155)})`; c.fillRect(0, 0, W, H);
-      feel.begin(c);
+      const k = clamp(cam / 3000, 0, 1); c.fillStyle = `rgb(${Math.round(140 - k * 120)},${Math.round(200 - k * 170)},${Math.round(255 - k * 155)})`; c.fillRect(0, 0, SW, H);
+      if (OFF() > 0) { c.fillStyle = '#ffffff12'; c.fillRect(OFF(), 0, W, H); }   // the flight lane: the rocket steers within it
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       const sy = y => H - 90 - (y - cam);
-      c.fillStyle = '#ffffff60'; for (let i = 0; i < 12; i++) { const yy = sy(i * 400 + 200); if (yy > -40 && yy < H) { c.beginPath(); c.ellipse((i * 97) % W, yy, 50, 16, 0, 0, 7); c.fill(); } }
-      if (sy(0) < H + 20) { c.fillStyle = '#5ab84a'; c.fillRect(0, sy(0) + 30, W, 200); }
+      c.fillStyle = '#ffffff60'; for (let i = 0; i < 12; i++) { const yy = sy(i * 400 + 200); if (yy > -40 && yy < H) { c.beginPath(); c.ellipse((i * 97 * SW / W) % SW - OFF(), yy, 50, 16, 0, 0, 7); c.fill(); } }
+      if (sy(0) < H + 20) { c.fillStyle = '#5ab84a'; c.fillRect(-OFF(), sy(0) + 30, SW, 200); }
       for (const r of rings) { const yy = sy(r.y); if (yy < -30 || yy > H + 30) continue; c.strokeStyle = r.got ? '#ffffff40' : '#ffd34a'; c.lineWidth = 5; c.beginPath(); c.ellipse(r.x, yy, 34, 10, 0, 0, 7); c.stroke(); }
       for (const w of water) { c.fillStyle = '#9ad8ffaa'; c.beginPath(); c.arc(w.x + rnd(-4, 4), sy(w.y) + 30, 4, 0, 7); c.fill(); }
       const rx = rocket.x, ry = sy(rocket.y);
@@ -59,12 +63,13 @@ function make(api) {
         c.fillStyle = '#ff5a5a'; c.beginPath(); c.roundRect(100, 560, 160, 56, 14); c.fill(); c.fillStyle = '#fff'; c.font = '400 12px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText('LAUNCH', 180, 594);
         c.font = '600 13px Rubik, sans-serif'; c.fillText('tap the pump to add pressure', W / 2, 545);
       }
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       c.fillStyle = '#ffffffcc'; c.font = '400 9px "Press Start 2P", monospace'; c.textAlign = 'right'; c.fillText(`ROCKET ${Math.min(n + 1, LAUNCHES)}/${LAUNCHES}`, W - 12, 22);
       if (phase === 'fly') { c.textAlign = 'left'; c.fillText(`${Math.round(rocket.y / 10)} m`, 12, 22); }
       if (msg && msg.l > 0) { c.globalAlpha = clamp(msg.l * 2, 0, 1); c.fillStyle = '#fff'; c.font = '400 20px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(msg.txt, W / 2, 260); c.globalAlpha = 1; }
+      c.restore();
     },
-    down(x, y) {
+    down(x, y) { x -= OFF();
       if (phase === 'fly') { drag = { x }; return; }
       if (phase !== 'pump') return;
       if (y > 556 && y < 620 && x > 96 && x < 264) return launch();
@@ -73,14 +78,14 @@ function make(api) {
       haptic(psi > burstAt - .12 ? 'heavy' : psi > burstAt - .25 ? 'medium' : 'light');
       if (psi >= burstAt) { phase = 'burst'; n++; msg = { txt: 'BURST!', l: 1.4 }; haptic('error'); sfx(80, .5, 'sawtooth', .07, -30); feel.juice.shake(10).flash('#ffffff', .3).burst(rocket.x, H - 110, { n: 26, speed: 260, life: .6, size: 4, color: ['#9ad8ff', '#ffffff', '#5ab0ff'], gravity: 500 }); for (let i = 0; i < 20; i++) water.push({ x: rocket.x + rnd(-20, 20), y: rnd(0, 40), vy: rnd(-200, 200), l: .8 }); }
     },
-    move(x) { if (drag) drag.x = x; },
+    move(x) { x -= OFF(); if (drag) drag.x = x; },
     up() { drag = null; },
     key(k, d) { if (!d) return; if (k === ' ') { psi = .6; launch(); } },
   };
 }
 
 export default {
-  id: 'water-rocket', title: 'Water Rocket', tag: 'Casual · Physics', retro: false, w: W, h: H, goal: 200,
+  id: 'water-rocket', title: 'Water Rocket', tag: 'Casual · Physics', retro: false, w: W, h: H, maxW: 1400, goal: 200,
   hint: 'Tap the pump to add pressure, then press Launch. More pressure flies higher, but push too far and it bursts: the rumble gets stronger as you get close. Drag to steer through rings.',
   make,
 };
