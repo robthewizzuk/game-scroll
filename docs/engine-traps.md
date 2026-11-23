@@ -445,9 +445,11 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   a black frame on screen. Draw the last camera texture again instead.
 - **The first surface mapped is often not the floor.** A table with papers on it maps long before plain boards,
   and a floor taken from a mapped surface stopped the feature points at once, so nothing could prove it wrong.
-  The finder now lets a layer of points well under it take over, the points run 5 s more, and Android's depth
-  picture adds its spots (`depthPoints` in ar-room.js). `scripts/ar-floor.cjs` "a table mapped first over a
-  plain floor" fails on the code before (2026-11-23).
+  The finder now lets a layer of points well under it take over, and Android's depth picture adds its spots
+  (`depthPoints` in ar-room.js). A fixed few seconds more of points is not enough: the player is often looking at
+  the game, not the floor, then, and the table stuck for that round and (kept) the next. They go on until the
+  floor is settled (`FloorFinder.settled`). `scripts/ar-floor.cjs` "a table mapped first over a plain floor" and
+  "the table is taken while the player looks up" fail on the code before each fix (2026-11-23).
 - **Fixed focus and a smaller 60-a-second picture cost ARCore its floor points** on a Galaxy Z Fold. Keep
   autofocus, and take a faster camera only when it tracks from a picture as big as ARCore's own choice.
 - **The camera's settings can be changed only while the session is paused** (`setCameraConfig`), and a 60-a-second

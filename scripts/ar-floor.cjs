@@ -40,6 +40,15 @@ const scenes = [
       await t.wait(6500); t.near((await t.state()).floor, -1.3, .04, 'the table does not take the floor back');
       t.ok(await t.page.evaluate(() => !__ar.pointsOn), 'points and depth stop a few seconds after');
     } },
+  { name: 'the table is taken while the player looks up: the floor is found when they look down later', set: `s.can.floorDepth = true; s.phone.pitch = .35; s.planes = [{ id: 't', x: 0, y: -.85, z: -1.4, w: 1.2, d: .8 }]; s.room.boxes = [{ x: 0, z: -1.4, w: 1.2, d: .8, top: -.85 }]; s.cloud = ${floorPts(80, -.85, { z: -1.4, w: 1.2, d: .8 })}`,
+    async run(t) {
+      const r = await t.settle(6); t.is(r.src, 'plane'); t.near(r.floor, -.85, .04, 'nothing else in view: the table for now');
+      await t.wait(8000); t.ok(await t.page.evaluate(() => __ar.pointsOn), 'still checking under it 8 s into play');
+      await t.page.evaluate(() => { __ar.phone.pitch = -.55; });   // the player looks down at the floor
+      await t.until(s => Math.abs(s.floor + 1.3) < .04, 4); t.near((await t.state()).floor, -1.3, .04, 'the floor comes down to the real one');
+      for (let i = 0; i < 60 && await t.page.evaluate(() => __ar.pointsOn); i++) await t.wait(100);
+      t.ok(await t.page.evaluate(() => !__ar.pointsOn), 'and the points and depth stop once it is settled');
+    } },
   { name: 'iPhone: a named table is never the floor, a named floor is', set: `s.sendPoints = false; s.planes = [{ id: 't', x: 0, y: -.9, z: -1.4, w: 1.5, d: 1, kind: 'table' }]`,
     async run(t) { await t.wait(2500); t.ok((await t.state()).scan, 'still searching past the table'); await t.page.evaluate(() => __ar.planes.push({ id: 'f', x: 0, y: -1.3, z: -2.5, w: .6, d: .6, kind: 'floor' })); const r = await t.settle(3); t.is(r.src, 'plane'); t.near(r.floor, -1.3); } },
   { name: 'nothing found: play starts on an estimate, no tap needed', set: ``,

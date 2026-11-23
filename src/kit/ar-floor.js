@@ -19,7 +19,8 @@
 //    the floor from the last round, a thin layer of points, or the usual phone height. Real
 //    evidence replaces an estimate whenever it arrives.
 // Once a mapped surface is the floor it only gives way to a lower one of real size, or when its own
-// surface has gone from the map, so the room doesn't hop up and down.
+// surface has gone from the map, so the room doesn't hop up and down. The search goes on in play until
+// the floor is settled (see settled): the player may only look down at the real floor later.
 
 /** How far below the phone the floor can be: standing or sitting, never a table top right under it. */
 export const FLOOR_MIN = .75, FLOOR_NEAR = .45, FLOOR_MAX = 2.3;
@@ -29,11 +30,12 @@ const GIVE_UP = 5, GIVE_UP_KEPT = 1.2;  // seconds of good tracking before settl
 const CELL = .08, BIN = .02;            // feature points are kept one per 8 cm column and 2 cm of height
 const LAYER_MIN = 6, LAYER_SURE = 10;   // 16 cm columns a layer of points needs: to be noticed, to be the floor
 const REAL = { plane: 1, points: 1, hits: 1, hand: 1 };
+const SETTLED_AREA = 1.5;               // square metres of points at the floor's own height that show it is the floor
 
 export class FloorFinder {
   /**
    * eye: how high the phone is usually held (metres), for the last-resort guess.
-   * kept: { y, src, sure } the floor of the last round in this same AR session, if there was one.
+   * kept: { y, src, sure, settled } the floor of the last round in this same AR session, if there was one.
    */
   constructor({ eye = 1.3, kept = null } = {}) {
     this.eye = eye; this.kept = kept;
@@ -56,6 +58,19 @@ export class FloorFinder {
   }
   /** True when the floor comes from real evidence (a mapped surface, points, or the player's own setting). */
   get sure() { return !!REAL[this.src]; }
+  /**
+   * True once nothing is likely to change the floor any more, so the search can stop for good: the player set it,
+   * the phone itself named it the floor (iPhone), it is a mapped surface as big as a floor, it was settled last
+   * round at this height, or points (and depth spots) cover a floor-sized area at its height with nothing below.
+   * A sure floor that is not settled may still be a table mapped before the plain floor round it.
+   */
+  get settled() {
+    if (!this.sure) return false;
+    if (this.src === 'hand' || this.named || (this.src === 'plane' && this.area >= NEAR_AREA)) return true;
+    if (this.kept?.settled && Math.abs(this.kept.y - this.floor) < .03) return true;
+    const L = this.layer;
+    return !!L && Math.abs(L.y - this.floor) < .03 && L.area >= SETTLED_AREA && this.layerN >= 5;
+  }
   /** How far the search has got, 0 to 1 (evidence gathered, or time running out). */
   get progress() {
     if (this.floor != null) return 1;
