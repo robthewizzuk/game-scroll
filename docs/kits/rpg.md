@@ -220,7 +220,8 @@ update(dt) { clock.update(dt); town.update(dt); folk.update(dt); night.update(dt
   light, hunt the hero inside `sense` metres and go back at dawn; townsfolk go home while any are about. The kit
   moves them (`steer: false`: you do); the game draws them and decides who is hurt (`night.kill(m)`).
 - Buildings in code: `gs.models.building({ style: 'cottage' | 'timberframe' | 'keep' })` (daub between oak beams
-  under thatch, a timber-framed house under slate, a stone keep with battlements; roofs `thatch` and `battlement`),
+  under thatch, a timber-framed house under slate, a stone keep with battlements; roofs `thatch` and `battlement`;
+  `logs: true` a log cabin, round logs with chinking and their ends crossing at the corners),
   `gs.models.fort({ kind: 'wall' | 'tower' | 'gate' })` and the props `stall`, `well`, `anvil`, `torch`, `lever`,
   `bed`, `hay` and `signboard`. All of them come apart in `gs.destruction.Structure` too.
 - Saving: `clock`, `folk`, each `Shop` and `night` have `pack()` / `unpack(d)` (for `WorldSave.keep`).

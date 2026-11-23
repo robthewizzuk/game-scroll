@@ -18,6 +18,12 @@ const SPIKES = /\b(spiky|spikey|spiked|spikes|spike|thorny|thorns|prickly|studde
 const GLOW = /\b(glowing|glows|glow|luminous|radiant|neon|shining|lit up|light up|lights up)\b/;
 const SHINY = /\b(shiny|glossy|polished|gleaming|sparkly|sparkling)\b/, MATTE = /\b(matte|matt|dull)\b/;
 const OLD = /\b(old|ancient|worn|battered|broken|dirty|weathered|grimy|beat up|scruffy)\b/, NEW = /\b(new|clean|brand new|shiny new|pristine|spotless)\b/;
+// a thing is new unless its words say it has been used or left out (new by default): these and OLD keep its wear (its
+// worn edges, dirt, chipped paint, moss); SNOWY keeps the snow on a new one
+export const AGED = /\b(old|ancient|worn|battered|broken|dirty|weathered|grimy|beat up|scruffy|rusty|rusted|rusting|corroded|mossy|moss|overgrown|abandoned|ruined|ruins|derelict|wrecked|crumbling|haunted|dusty|muddy|used|scratched|chipped|dented|tatty|shabby|antique|war torn|battle worn|forgotten|decaying|rotten|rotting)\b/;
+/** Whether a word only changes a thing after it is made (a size, a stretch, spikes, a glow, a shine, its age). */
+export const changeWord = w => SIZE[w] !== undefined || STRETCH[w] !== undefined || [SPIKES, GLOW, SHINY, MATTE, OLD, NEW].some(r => r.test(w));
+export const NEWLY = NEW, SNOWY = /\b(snowy|snow|snowed|snowcapped|frosty|frosted|frozen|wintry|winter)\b/;
 const NOT = /\b(no|without|not|less)\s+(spiky|spikes|spike|spikey|thorns|glow|glowing|shine|shiny)\b/g;
 // words that only change a thing: kept from the network (it never learnt 'giant' as a size: it is an ogre's name)
 const KEPT = new Set(['big', 'small', 'little', 'long', 'short']);   // (in names the network knows: 'long sword', 'little bird', 'big tree')

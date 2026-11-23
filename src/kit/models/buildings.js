@@ -79,7 +79,7 @@ export function buildingPieces(o = {}) {
 }
 const made = new Map(), mats = new Map();
 const keep = (key, v) => { if (made.size >= 32 && !loading()) made.delete(made.keys().next().value); made.set(key, v); };
-const matOf = (spec, colour) => { const [n, look = {}] = spec, o = { ...look, ...(colour ? { colour } : {}) }, k = n + JSON.stringify(o); if (!mats.has(k)) mats.set(k, material(n, o)); return mats.get(k); };
+const matOf = (spec, colour, fresh) => { const [n, look = {}] = spec, o = { ...look, ...(colour ? { colour } : {}), ...(fresh && (n === 'paint' || n === 'corrugated' || n === 'hull') ? { wear: 0 } : {}) }, k = n + JSON.stringify(o); if (!mats.has(k)) mats.set(k, material(n, o)); return mats.get(k); };
 // the options filled in from the style, and the key a building is kept under
 function plan(o) {
   const st = typeof o.style === 'object' ? o.style : BUILDING_STYLES[o.style || 'brick'];
@@ -276,7 +276,7 @@ function make(st, { w, d, floors, roof, fh, bay, win, lit, colour, door, logs, s
       geos.forEach((g, i) => { const R = chunks[tags.get(slot)[i]].ranges, n = g.attributes.position.count, last = R.at(-1); if (last && last[0] === out.length && last[1] + last[2] === v) last[2] += n; else R.push([out.length, v, n]); v += n; });
     }
     const g = boxUV(mergeGeometries(geos, false), 1); for (const x of geos) x.dispose();
-    const mat = own?.[slot] || (slot === 'glass' ? glass() : slot === 'lit' ? litGlass() : matOf(specs[slot], slot === 'wall' ? colour : null));
+    const mat = own?.[slot] || (slot === 'glass' ? glass() : slot === 'lit' ? litGlass() : matOf(specs[slot], slot === 'wall' ? colour : null, wr === false));
     const m = new Mesh(g, mat);
     if (wr !== false && (slot === 'wall' || slot === 'trim' || slot === 'roof' || slot === 'beam')) wear(m, { seed, split: false, edges: .4, dirt: .5, ground: 1.2, ...wr });
     if (!cut) slim(m.geometry);   // (a big wall or roof: normals and colours in fewer bytes, slim.js; a building that comes apart keeps plain lists to be cut from)

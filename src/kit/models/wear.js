@@ -81,7 +81,14 @@ export function wear(mesh, { edges = .6, edgeColour = null, dirt = .5, dirtColou
   }
   g.setAttribute('color', new BufferAttribute(col, 3));
   mesh.geometry = g;
-  const mats = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).map(m => { const k = m.clone(); k.vertexColors = true; return k; });
+  // (a copy with no userData copied through JSON: a material WebGPU has drawn holds its close-up twin there, which points
+  // back at it; the copy, coloured by its points, gets a twin of its own)
+  const mats = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).map(m => {
+    const ud = m.userData; m.userData = {};
+    let k; try { k = m.clone(); } finally { m.userData = ud; }
+    k.userData = { ...ud }; delete k.userData.gsNear; delete k.userData.gsNearDist;
+    k.vertexColors = true; return k;
+  });
   mesh.material = Array.isArray(mesh.material) ? mats : mats[0];
   return mesh;
 }

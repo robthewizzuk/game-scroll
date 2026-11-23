@@ -172,7 +172,14 @@ import * as T from 'three';
   const sSword = generate.spec('glowing cyan rune crystal sword', { seed: 11 });
   assert.equal(sSword.domain, 'sculpt', 'runic crystal sword routes to custom multi-slot sculpt');
   assert.ok(Array.isArray(sSword.shapes) && sSword.shapes.length >= 2, 'sculpt predicts multiple primitives');
-  assert.equal(sSword.wear, undefined, 'clean prompt avoids phantom wear');
+  assert.equal(sSword.wear, false, 'a prompt with no age in it is new: no wear (not even a phantom one)');
+  // new by default: no worn edges, dirt or chipped paint unless the words say old; snow asked for stays
+  const paintWear = sp => (Array.isArray(sp.materials) ? sp.materials : Object.values(sp.materials || {})).filter(m => Array.isArray(m) && m[0] === 'paint').map(m => m[1]?.wear);
+  const plainSign = generate.spec('a signpost', { seed: 3 });
+  assert.equal(plainSign.wear, false, 'a plain signpost is new');
+  assert.ok(paintWear(plainSign).length && paintWear(plainSign).every(w => w === 0), 'its paint is not chipped: ' + paintWear(plainSign));
+  for (const p of ['an old signpost', 'a rusty barrel', 'a battered sword', 'a mossy stone castle tower']) assert.notEqual(generate.spec(p, { seed: 3 }).wear, false, p + ' keeps its wear');
+  assert.equal(generate.spec('a brand new rusty barrel', { seed: 3 }).wear, false, "'new' wins over the rest");
   const swGlow = Array.isArray(sSword.materials[0]) ? sSword.materials[0][1]?.glow : sSword.materials[0]?.glow;
   assert.ok(swGlow > 1.0, 'glowing rune sword predicts glow > 1');
 
