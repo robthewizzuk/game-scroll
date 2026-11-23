@@ -438,6 +438,11 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
 
 ## Tests and checks
 
+- **A test page that turns on GSSR (`HD.upscale`) off the card must also set `HD.motion = true`.** Off the card the scene pass
+  writes no motion, so anything that moves between the frames (a person breathing, `rig.update`) is blended with the history
+  where it no longer is: skin came out in sideways streaks and lashes vanished (face lab `&taa`, the photoreal test's faces,
+  2026-11-23). It looked like a skin or upscaler fault; a still rig, or the motion on, showed it was the test.
+
 - **The tour's time limit has to cover the loading screen after Play.** On the checks' software graphics Bunker
   Breakout draws a frame every 2 to 3 s, so getting its first round ready took longer than the 19 s a 2-second tour
   gave, and app-test's full-screen step failed on main (2026-11-23, NO FRAMES). `src/tour.js` now gives that wait

@@ -268,16 +268,18 @@ export function paintFace(o) {
       if (abs(hy - EF[1]) < .02 && x > ex0 - .004 && x < ex0 + exw + .006) {
         const q = rim(x, hy), d = q[0], up = q[1], a = (x - ex0) / exw, pink = d < .0004 ? ss(.0098 * ES, .0118 * ES, EF[0] - x) : 0;
         if (up) {
-          const wl = (fem ? .0021 : .0016) * (R ? .62 : 1) * (.55 + .95 * ss(0, 1, a)) * (1 + (fem ? .3 : .2) * (R ? .3 : 1) * lumps(a * 46, 4.1, 7.7)) * ss(-.04, .1, a);
+          const wl = (fem ? .0021 : .0016) * (R ? (fem ? .55 : .42) : 1) * (.55 + .95 * ss(0, 1, a)) * (1 + (fem ? .3 : .2) * (R ? .3 : 1) * lumps(a * 46, 4.1, 7.7)) * ss(-.04, .1, a);
           const line = d <= 0 ? 1 : ss(wl + .0003, wl - .0001, d), shade = ss(.0062, .001, d) * ss(-.1, .25, a) * ss(1.25, .9, a) * (fem ? .2 : .14) * (R ? .6 : 1);
-          put(LA, mx(line * (fem ? .96 : .92), shade) * (1 - pink));
+          put(LA, mx(line * (fem ? .96 : R ? .78 : .92), shade) * (1 - pink));   // (a real man's lash line lighter: as dark as a woman's, it read as eyeliner)
           // (a GNM face's crease across the upper lid, where the skin above folds in over it when the eye is open: a shadow five or six
           // millimetres over the lashes, sharp along its top and fading down the lid, lower and deeper with age as the skin over it
           // slackens; GNM's own is too fine for the sculpting's grid)
           if (G && d > .003) { const ag = ss(24, 78, f.age ?? 30), c = (fem ? .006 : .0054) - .001 * ag, k = (.4 + .15 * ag) * (d < c ? bump(d, c, .0024) : bump(d, c, .0011)) * ss(-.02, .2, a) * ss(1.12, .85, a); if (k > 0) put(LA, k); }
         } else {
           const line = d <= 0 ? ss(-.0009, -.0001, d) * .2 : ss(.0007, .0001, d) * ss(.15, .5, a) * (fem ? .45 : .28);
-          if (d <= 0) { r *= 1 + .03 * (1 - pink); g *= 1 - .07 * (1 - pink); b *= 1 - .06 * (1 - pink); }   // (the wet edge of the lower lid)
+          // (the wet edge of the lower lid, its waterline: a band of pink, wet skin a millimetre or two deep between the lashes and the eye. Painted
+          // near the skin's own colour, the eye had seemed set straight into the cheek, a doll's glass eye in its socket)
+          if (d <= 0) { const wk = (R ? 1 : .35) * (1 - pink); r *= 1 + .04 * wk; g *= 1 - .2 * wk; b *= 1 - .16 * wk; }
           put(LA, line * (1 - pink));
         }
         if (pink > 0) { r *= 1 + .06 * pink; g *= 1 - .22 * pink; b *= 1 - .2 * pink; }
@@ -353,26 +355,43 @@ export function paintFace(o) {
 export const HAIR = { w: 256, h: 4, round: 8, plain: .82 };
 
 /**
- * The fine work of an iris, for a real face's eyes (one picture for everybody: each eye is turned its own way on it, human.js): w by w dots
- * of the iris seen from in front, its edge (the limbus) at `edge` of the picture's half width and plain beyond (the white is laid there), the
- * pupil's edge at `pupil` of the iris's radius. Shares of the eye's own colours, as light (plain: the value that leaves them be): fine fibres
- * running out from the pupil, a darker ruff round it, the collarette (a wavy ring a little way out, warmer and lighter, as most eyes have),
- * crypts (dark pits) between it and the edge, rings of furrows near the edge, and the edge itself a shade darker. Returns RGBA bytes.
+ * The fine work of a real face's eyes (one picture for everybody: each eye is turned its own way on it, human.js): w by w dots. In the middle the
+ * iris seen from in front, its edge (the limbus) at `edge` of the picture's half width: fine fibres running out from the pupil, a darker ruff
+ * round it, the collarette (a wavy ring a little way out, warmer and lighter, as most eyes have), crypts (dark pits) between it and the edge,
+ * rings of furrows near the edge, and the edge itself darker. Round it, from `white` out to the picture's edge, the white of the eye laid out
+ * by how far round the ball each point is (human.js: the limbus at `white`, the back of what can show at the edge): its blood vessels, thin
+ * red lines that come in from the back and branch, fading out before the iris, and a little warmer and pinker the further round. Shares of
+ * the eye's own colours, as light (plain: the value that leaves them be; the pupil's edge at `pupil` of the iris's radius). Returns RGBA bytes.
  */
-export const IRIS = { w: 256, plain: .7, edge: .98, pupil: .36 };
+export const IRIS = { w: 384, plain: .7, edge: .68, pupil: .36, white: .71 };
 export function paintIris() {
-  const { w, plain, edge, pupil } = IRIS, px = new Uint8Array(w * w * 4), P = Math.round(255 * plain), byte = v => mn(255, mx(0, Math.round(255 * plain * v)));
+  const { w, plain, edge, pupil, white } = IRIS, px = new Uint8Array(w * w * 4), P = Math.round(255 * plain), byte = v => mn(255, mx(0, Math.round(255 * plain * v)));
   for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) {
-    const x = (i + .5) / w * 2 - 1, y = (j + .5) / w * 2 - 1, rho = Math.hypot(x, y) / edge, at = (j * w + i) * 4; px[at + 3] = 255;
-    if (rho >= 1) { px[at] = px[at + 1] = px[at + 2] = P; continue; }
-    const th = Math.atan2(y, x), c = Math.cos(th), sn = Math.sin(th), q = (rho - pupil) / (1 - pupil);   // (q: 0 at the pupil's edge .. 1 at the limbus)
-    let v = 1 + .2 * lumps(30 * c, 30 * sn, rho * 2.5) + .12 * lumps(70 * c + 3, 70 * sn, rho * 5) + .06 * lumps(140 * c, 140 * sn + 7, rho * 9);   // fibres
+    const x = (i + .5) / w * 2 - 1, y = (j + .5) / w * 2 - 1, R = Math.hypot(x, y), rho = R / edge, at = (j * w + i) * 4; px[at + 3] = 255;
+    const th = Math.atan2(y, x), c = Math.cos(th), sn = Math.sin(th);
+    if (rho >= 1) {
+      if (R < white || R >= 1) { px[at] = px[at + 1] = px[at + 2] = P; continue; }
+      // the white: t 0 at the limbus .. 1 far round. Vessels are where a slow pattern, mostly by the way round, crosses nought (thin lines that
+      // wander as they run in), the bigger ones further back, the finer net between them, all fading out over the last few millimetres before the iris
+      const t = (R - white) / (1 - white), wob = .5 * lumps(5 * c, 5 * sn, t * 2 + 3.3);
+      const big = abs(lumps(9 * c + wob, 9 * sn - wob, t * 1.4 + 1.1)), fine = abs(lumps(26 * c + 2 * wob, 26 * sn, t * 3.5 + 7.7)), tiny = abs(lumps(60 * c, 60 * sn + 1.3, t * 6 + 2.2));
+      const vb = ss(.06 + .05 * t, .01, big) * ss(.04, .45, t), vf = ss(.045, .008, fine) * ss(.12, .6, t) * ss(-.3, .3, lumps(14 * c, 14 * sn, t * 2.5 + 5)), vt = ss(.04, .01, tiny) * ss(.3, .8, t) * .5;
+      const vs = mn(1, vb * .7 + vf * .4 + vt * .25), warm = .06 * ss(.2, 1, t) + .025 * lumps(20 * c, 20 * sn, t * 4);
+      px[at] = byte((1 + warm) * (1 - .12 * vs)); px[at + 1] = byte((1 - warm * .4) * (1 - .55 * vs)); px[at + 2] = byte((1 - warm * .9) * (1 - .5 * vs));
+      continue;
+    }
+    const q = (rho - pupil) / (1 - pupil);   // (q: 0 at the pupil's edge .. 1 at the limbus)
+    let v = 1 + .3 * lumps(30 * c, 30 * sn, rho * 2.5) + .18 * lumps(70 * c + 3, 70 * sn, rho * 5) + .1 * lumps(140 * c, 140 * sn + 7, rho * 9);   // fibres
+    // (the stroma's pale fibres: fine bright strands running out from the pupil and wandering a little, over the darker layer under them.
+    // Seen close, a real iris is a tangle of light threads with dark gaps; at a third of this contrast it had read as a smooth painted disc)
+    const fib = mx(0, lumps(110 * c + 1.7, 110 * sn, rho * 1.6 + .4 * lumps(9 * c, 9 * sn, 3.1))), fib2 = mx(0, lumps(220 * c, 220 * sn + 2.9, rho * 2.4));
+    v *= 1 + .55 * fib * fib + .3 * fib2 * fib2 * ss(.1, .4, q);
     v *= 1 - .3 * bump(q, .05, .06);   // the ruff round the pupil
     const cq = .3 + .045 * Math.sin(th * 7 + 1.3) + .03 * lumps(6 * c, 6 * sn, 4.4), col = bump(q, cq, .045);
-    v *= 1 + .22 * col;
-    const crypt = ss(.3, .62, lumps(11 * c + 2, 11 * sn, q * 5 + 9)) * bump(q, .58, .2); v *= 1 - .38 * crypt;   // crypts
-    v *= (1 - .08 * bump(q, .78, .012) * ss(-.2, .4, lumps(5 * c, 5 * sn, 2))) * (1 - .08 * bump(q, .88, .01));   // furrows
-    v *= 1 - .18 * ss(.86, 1, q);   // the edge
+    v *= 1 + .3 * col;
+    const crypt = ss(.25, .6, lumps(11 * c + 2, 11 * sn, q * 5 + 9)) * bump(q, .55, .24); v *= 1 - .55 * crypt;   // crypts
+    v *= (1 - .14 * bump(q, .78, .014) * ss(-.2, .4, lumps(5 * c, 5 * sn, 2))) * (1 - .12 * bump(q, .88, .012));   // furrows
+    v *= 1 - .42 * ss(.8, 1, q);   // the edge: the dark ring round the iris (the limbus), which every real eye has and a doll's lacks
     const warm = ss(.55, .2, q) * .7 + .3 * col;   // (warmer about the pupil and along the collarette)
     px[at] = byte(v * (1 + .1 * warm)); px[at + 1] = byte(v * (1 + .01 * warm)); px[at + 2] = byte(v * (1 - .14 * warm));
   }
