@@ -27,7 +27,7 @@ import { Idle } from './human-idle.js';
 import { Looks } from './human-looks.js';
 import { reach } from '../characters.js';
 import { LiveFace, MOVES } from './human-face.js';
-import { FACE, FACE_REAL, LINES, HAIR, IRIS, SEAM, CARD, faceUV, paintLook, paintHair, paintCoil, COIL, paintIris, paintSeams, paintCards } from './human-paint.js';
+import { FACE, FACE_REAL, LINES, HAIR, IRIS, SEAM, CARD, faceUV, paintLook, COIL, paintShared } from './human-paint.js';
 import { stripsOn, easeEdge } from './human-hair.js';
 import { strandsOn, CURLS } from './human-strands.js';
 import { pbr, HD } from '../hd3d.js';
@@ -96,8 +96,8 @@ const open = () => dbp ||= new Promise(res => {
 });
 const tx = (db, mode, fn) => new Promise(res => { try { const t = db.transaction(['pieces', 'when'], mode), r = fn(t.objectStore('pieces'), t.objectStore('when')); t.oncomplete = () => res(r?.result); t.onerror = t.onabort = () => res(null); } catch (e) { res(null); } });
 const idOf = key => VERSION + ':' + hashOf(key);
-// (a sculpted piece, or a look's pictures: paintLook)
-const good = p => p && (p.face ? p.face.length === FACE.w * FACE.h * 4 && (!p.lines || p.lines.length === p.face.length) : p.n > 0 && p.P?.length === p.n * 3 && p.I?.length === 3 && Array.isArray(p.slots));
+// (a sculpted piece, a look's pictures: paintLook, or everyone's shared pictures: SHARED)
+const good = p => p && (p.iris ? p.iris.length === IRIS.w * IRIS.w * 4 && p.seams?.length === 2 : p.face ? p.face.length === FACE.w * FACE.h * 4 && (!p.lines || p.lines.length === p.face.length) : p.n > 0 && p.P?.length === p.n * 3 && p.I?.length === 3 && Array.isArray(p.slots));
 async function saved(key) {
   const db = await open(); if (!db) return null;
   const id = idOf(key), p = await tx(db, 'readonly', s => s.get(id)); if (!good(p)) return null;
@@ -122,9 +122,9 @@ async function save(key, p) {
 const idle = [], waiting = new Map(), queue = [];
 let workers = 0, off = typeof Worker !== 'function', jobId = 0, rest = 0;
 const MOST = () => Math.max(1, Math.min(4, (typeof navigator !== 'undefined' && navigator.hardwareConcurrency || 4) - 2));
-const heavy = { trunk: 14, head: 4, paint: 3, collar: 2, hat: 2, pack: 2, gear: 2, hand: 1 };
+const heavy = { trunk: 14, head: 4, shared: 3, paint: 3, collar: 2, hat: 2, pack: 2, gear: 2, hand: 1 };
 // a job done: a piece sculpted, or a look's pictures painted
-const makeOf = job => job.kind === 'paint' ? paintLook(job.a) : sculpt(job);
+const makeOf = job => job.kind === 'paint' ? paintLook(job.a) : job.kind === 'shared' ? paintShared() : sculpt(job);
 function pump() {
   clearTimeout(rest);
   while (queue.length && !off) {
@@ -165,16 +165,19 @@ function load(job) {
 // and never made into a person, the 24 asked for last wait on)
 function tidy() {
   const go = (L, most) => { if (L.length > most) for (const [k] of L.sort((a, b) => a[1].t - b[1].t).slice(0, L.length - most)) made.delete(k); };
-  go([...made].filter(e => !e[1].p.face), HELD); go([...made].filter(e => e[1].p.face), 24);
+  go([...made].filter(e => !e[1].p.face && !e[1].p.iris), HELD); go([...made].filter(e => e[1].p.face), 24);
 }
 const missing = list => {
   const out = new Map();
+  if (list.length && !MATS && !made.has(SHARED.key)) out.set(SHARED.key, SHARED);
   for (const o of list) { const sp = specOf(o), look = paintJob(sp, palette(sp), stubbleOf(sp, o)); for (const j of jobsFor(sp)) if (!made.has(j.key)) out.set(j.key, j); if (!painted(look)) out.set(look.key, look); }
   return [...out.values()];
 };
 
 // ================================================================= materials (shared by everyone)
 let MATS = null;
+// everyone's pictures (human-paint.js paintShared): painted in a worker with the first people's pieces and kept on the phone with them
+const SHARED = { kind: 'shared', key: 'shared pictures', a: null };
 // skin: pores and fine lines (the 'skin' recipe, a tile every 16 mm), and light through the ears (sss.thin: see `gsThin` below)
 // (the pores are faint: any stronger and where a cheek turns from the sun they speckle it dark, like dirt)
 // (a real face's skin, real: works out the light under it on WebGPU (hd3d-gpu.js FleshModel.skin), soft and warm where it turns from the light;
@@ -216,6 +219,7 @@ function skinOf(sp, job) {
 }
 function mats() {
   if (MATS) return MATS;
+  const pics = made.get(SHARED.key)?.p || paintShared(); made.delete(SHARED.key);
   const cloth = material('fabric', { colour: '#ffffff', repeat: [1, 1], closeUp: false, vertexColors: true }), leather = material('leather', { colour: '#ffffff', repeat: [1, 1], closeUp: false, vertexColors: true });
   cloth.normalScale.set(.55, .55); leather.normalScale.set(.3, .3);
   // (on WebGPU: each cloth woven its own way at the size of its threads, creased where the elbows and knees bend, wet, muddy and dusty by
@@ -230,7 +234,7 @@ function mats() {
   MATS.eyes.clearcoatRoughness = .04;   // (wet: a small sharp highlight over a softer iris)
   // a real face's eyes: the iris's fine work in a picture made in code (human-paint.js) over its colours, and no shine of their own: a film
   // over them has it (wetOf), drawn adding its light only, so the eye shows through it
-  { const t = new DataTexture(paintIris(), IRIS.w, IRIS.w, RGBAFormat, UnsignedByteType); t.wrapS = t.wrapT = ClampToEdgeWrapping; t.magFilter = LinearFilter; t.minFilter = LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; t.name = 'human:iris';
+  { const t = new DataTexture(pics.iris, IRIS.w, IRIS.w, RGBAFormat, UnsignedByteType); t.wrapS = t.wrapT = ClampToEdgeWrapping; t.magFilter = LinearFilter; t.minFilter = LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; t.name = 'human:iris';
     MATS.eyesReal = pbr('#ffffff', { rough: .5, vertexColors: true }); MATS.eyesReal.map = t; MATS.eyesReal.color.setScalar(1 / IRIS.plain);
     MATS.eyesReal.specularIntensity = .35; }   // (the shine is the cornea's, MATS.wet, over it: the iris's own grey sheen under that had veiled a brown iris grey from a few paces)
   // a real face's lashes, brows, moustache and beard, hair by hair: lit by the sky as fully as the skin under them (with the sky's light cut to
@@ -246,7 +250,7 @@ function mats() {
   MATS.wet.envMapIntensity = .35;
   MATS.occ = new MeshBasicMaterial({ color: 0x000000, transparent: true, depthWrite: false, vertexColors: true }); MATS.occ.name = 'human:eye shadow';   // (occOf: as dark as each point says)
   // hair: combed strands in a small picture made in code (human-paint.js), over the hair's own colour and its sculpted locks
-  { const { colour, normal } = paintHair(), tex = (px, srgb) => { const t = new DataTexture(px, HAIR.w, HAIR.h, RGBAFormat, UnsignedByteType); if (srgb) t.colorSpace = SRGBColorSpace; t.wrapS = t.wrapT = RepeatWrapping; t.magFilter = LinearFilter; t.minFilter = LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t; };
+  { const { colour, normal } = pics.hair, tex = (px, srgb) => { const t = new DataTexture(px, HAIR.w, HAIR.h, RGBAFormat, UnsignedByteType); if (srgb) t.colorSpace = SRGBColorSpace; t.wrapS = t.wrapT = RepeatWrapping; t.magFilter = LinearFilter; t.minFilter = LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t; };
     MATS.hair.map = tex(colour, true); MATS.hair.normalMap = tex(normal, false); MATS.hair.normalScale.set(.6, .6); MATS.hair.color.setScalar(1 / HAIR.plain); }
   // a real face's hair: the same, with a shine stretched across the strands as off real hair (Kajiya and Kay's band round the head): three's own
   // anisotropy, rougher along the picture's u, which runs round the head, so the highlight is a band across the strands and narrow along them
@@ -257,11 +261,11 @@ function mats() {
   // the straight hair's, the combed picture under the coils had shone through them as pale streaks from the crown)
   MATS.hairReal.userData.gsGpu = 'hairBody'; MATS.hairCoil = MATS.hairReal.clone(); Object.assign(MATS.hairCoil, { specularIntensity: .12, envMapIntensity: .08, anisotropy: 0 });
   // (and its own picture: springs packed every way, about half a centimetre each (u runs about 10 a metre round the head, v 16 a metre up it))
-  { const { colour, normal } = paintCoil(), tex = (px, srgb) => { const t = new DataTexture(px, COIL.w, COIL.w, RGBAFormat, UnsignedByteType); if (srgb) t.colorSpace = SRGBColorSpace; t.wrapS = t.wrapT = RepeatWrapping; t.repeat.set(3.2, 2); t.magFilter = LinearFilter; t.minFilter = LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t; };
+  { const { colour, normal } = pics.coil, tex = (px, srgb) => { const t = new DataTexture(px, COIL.w, COIL.w, RGBAFormat, UnsignedByteType); if (srgb) t.colorSpace = SRGBColorSpace; t.wrapS = t.wrapT = RepeatWrapping; t.repeat.set(3.2, 2); t.magFilter = LinearFilter; t.minFilter = LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t; };
     MATS.hairCoil.map = tex(colour, true); MATS.hairCoil.normalMap = tex(normal, false); MATS.hairCoil.normalScale.set(.9, .9); }
   // a real head of hair's strips (human-hair.js), lit as that hair is: drawn twice, first what is mostly hair (solid, kept to: the alpha test),
   // then what is between and round it, see-through, over that (no MSAA on the phones' WebGPU, so the alpha test's edge alone stepped and crawled)
-  { const { px, mips } = paintCards(), t = new DataTexture(px, CARD.w, CARD.h, RGBAFormat, UnsignedByteType);
+  { const { px, mips } = pics.cards, t = new DataTexture(px, CARD.w, CARD.h, RGBAFormat, UnsignedByteType);
     t.mipmaps = mips; t.generateMipmaps = false; t.colorSpace = SRGBColorSpace; t.wrapS = t.wrapT = ClampToEdgeWrapping; t.magFilter = LinearFilter; t.minFilter = LinearMipmapLinearFilter; t.anisotropy = 4; t.name = 'human:hair strips'; t.needsUpdate = true;
     MATS.cards = pbr('#ffffff', { rough: .5, vertexColors: true, aniso: .7, map: t, alphaTest: .5 }); Object.assign(MATS.cards, { envMapIntensity: .25, specularIntensity: .55 }); MATS.cards.color.setScalar(1 / CARD.plain);
     MATS.cardsSoft = MATS.cards.clone(); Object.assign(MATS.cardsSoft, { alphaTest: .02, transparent: true, depthWrite: false });
@@ -275,7 +279,7 @@ function mats() {
   // sculpting runs along them (the second set of UVs: how far from the line, how far along it). It takes the place of the recipe's own
   // colour picture there (the grain's bumps stay)
   for (const [m, leatherLike] of [[cloth, false], [leather, true]]) {
-    const { px, mips, plain } = paintSeams(leatherLike), t = new DataTexture(px, SEAM.w, SEAM.h, RGBAFormat, UnsignedByteType);
+    const { px, mips, plain } = pics.seams[+leatherLike], t = new DataTexture(px, SEAM.w, SEAM.h, RGBAFormat, UnsignedByteType);
     t.mipmaps = mips; t.generateMipmaps = false; t.colorSpace = SRGBColorSpace; t.channel = 1; t.wrapS = ClampToEdgeWrapping; t.wrapT = RepeatWrapping;
     t.magFilter = LinearFilter; t.minFilter = LinearMipmapLinearFilter; t.anisotropy = 8; t.name = 'human:seams'; t.needsUpdate = true; m.map = t; m.color.setScalar(1 / plain);
   }
@@ -711,6 +715,7 @@ export function human(o = {}) {
   // else (a person of pieces that are here in a new hair colour, mid-round or after ready() for another look; tools; tests) they
   // are painted on the spot as they always were, and kept for the next launch: only a missing piece makes a caller wait.
   if (!painted(look)) { if (miss.length || making() && !o.now) miss.push(look); else save(look.key, hold(look.key, makeOf(look))); }
+  if (!MATS && !made.has(SHARED.key) && (miss.length || making() && !o.now)) miss.push(SHARED);   // (everyone's pictures, the same way: mats())
   if (miss.length) {
     if (o.now) for (const j of miss) hold(j.key, makeOf(j));
     else throw new StillLoading('gs.models.human', Promise.all(miss.map(load)));

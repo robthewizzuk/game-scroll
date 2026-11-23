@@ -1,5 +1,5 @@
 // Textures made in code, kept across launches (gs.models materials): the first time a material is
-// made its pictures are saved, squeezed as WebP, in the app's own IndexedDB; next launch they are
+// made its pictures are saved, squeezed as lossless WebP, in the app's own IndexedDB; next launch they are
 // read back while the 3D parts load, so making it again costs nothing. The newest 64 stay.
 //
 // When the phone runs short of memory (src/kit/memory.js: low or critical) the pictures read back are let
@@ -9,6 +9,11 @@
 import { onMemory } from '../memory.js';
 
 const DB = 'gs-bakes', STORE = 'bakes', KEEP = 64, VERSION = 1;
+// (lossless: saved at WebP's quality 1, which Chrome writes without loss, the same bytes back as were painted. They were saved
+// at .92 until 11-23, which changed most of a picture's bytes, by up to 157 of 255 in a noisy one: every launch after the first
+// drew blurrier, blockier bricks and bumps than the first, and the real surface detail built from a height picture got a new
+// key, so it was built again. FORMAT 2 marks the lossless ones; an older entry is painted again once.)
+const FORMAT = 2;
 const mem = new Map();   // key -> { w, h, layers: { name: ImageBitmap } }
 const saved = new Set(); // the keys in the database, so a bake painted again isn't saved twice
 let dbp = null, dropped = false;
@@ -24,8 +29,9 @@ const tx = (db, mode, fn) => new Promise(res => { try { const t = db.transaction
 /** Reads the saved bakes into memory (the 3D parts wait for this while loading; never rejects). */
 export async function warm() {
   const db = await open(); if (!db) return;
-  const all = await tx(db, 'readonly', s => s.getAll()); if (!all) return;
+  let all = await tx(db, 'readonly', s => s.getAll()); if (!all) return;
   all.sort((a, b) => b.t - a.t);
+  const old = all.filter(e => e.f !== FORMAT); if (old.length) { tx(db, 'readwrite', s => { for (const e of old) s.delete(e.key); }); all = all.filter(e => e.f === FORMAT); }
   await Promise.all(all.slice(0, KEEP).map(async e => {
     saved.add(e.key); if (mem.has(e.key)) return;
     try { const layers = {}; for (const [k, blob] of Object.entries(e.layers)) layers[k] = await createImageBitmap(blob); mem.set(e.key, { w: e.w, h: e.h, layers }); } catch (err) { /* a bad entry is just made again */ }
@@ -43,10 +49,10 @@ export function put(key, canvases) {
     const db = await open(); if (!db) return;
     const layers = {};
     for (const [k, c] of Object.entries(canvases)) {
-      const blob = await new Promise(r => { try { c.toBlob(r, 'image/webp', .92); } catch (e) { r(null); } });
+      const blob = await new Promise(r => { try { c.toBlob(r, 'image/webp', 1); } catch (e) { r(null); } });
       if (!blob) return; layers[k] = blob;
     }
-    tx(db, 'readwrite', s => s.put({ key, w: first.width, h: first.height, t: Date.now(), layers }, key));
+    tx(db, 'readwrite', s => s.put({ key, w: first.width, h: first.height, t: Date.now(), f: FORMAT, layers }, key));
   })();
 }
 /** Forgets every saved bake (Settings › clear cache, tests). */

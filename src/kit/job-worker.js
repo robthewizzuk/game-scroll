@@ -7,6 +7,7 @@ import { sculptAnyArrays, simplifierReady } from './models/sculpt-arrays.js';
 import { rockArrays } from './land-rock.js';
 import { renderSound } from './sound-render.js';
 import { renderScorePart } from './score-render.js';
+import { soundKey, keptSound, keepSound } from './sound-store.js';
 
 const JOBS = {
   // a surface's normal map and rougher small copies, from its height and roughness layers (gs.hd.surface)
@@ -18,7 +19,13 @@ const JOBS = {
   // a land's rock: cliffs, caves and shapes as triangles, and the spans of solid height (gs.outdoors land.rocks())
   rock: ({ grid, o }) => rockArrays(grid, o),
   // a sound rendered into buffers: a gunshot's take, a gun's click, a place's tail (gunshots.js), a film score's stem (score.js)
-  sound: o => o.what === 'score' ? renderScorePart(o) : renderSound(o),
+  // (kept from the last launch where the same options were rendered by the same code: sound-store.js)
+  async sound(o) {
+    const key = soundKey(o), had = await keptSound(key); if (had) return had;
+    const r = o.what === 'score' ? renderScorePart(o) : renderSound(o);
+    await keepSound(key, r);   // (put before the buffers are handed over: the store copies them)
+    return r;
+  },
 };
 // every array buffer in an answer, once each (they are handed over, not copied)
 function buffers(v, out = new Set()) {

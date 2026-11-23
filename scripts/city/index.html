@@ -27,6 +27,7 @@ try {
   for (const k of off) opts[k] = false;
   if (Q.has('sea')) opts.sea = true;   // (a gs.outdoors Sea for the city's water: swell and surf)
   if (Q.get('climate')) opts.climate = Q.get('climate');
+  if (Q.get('trees')) opts.trees = Q.get('trees');   // (&trees=grown: the grown trees at every distance)
   if (Q.has('horizon')) opts.far = +Q.get('horizon') || true;
   await gs.city.City.ready?.(opts);   // (the far shapes' simplifier, and the people sculpted: not counted)
   const t0 = performance.now();

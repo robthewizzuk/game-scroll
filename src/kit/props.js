@@ -59,8 +59,8 @@ function noteCopy(m, w, id) {
   w.ids.push(id); w.old.push(D[o] * c.x + D[o + 4] * c.y + D[o + 8] * c.z + D[o + 12], D[o + 1] * c.x + D[o + 5] * c.y + D[o + 9] * c.z + D[o + 13], D[o + 2] * c.x + D[o + 6] * c.y + D[o + 10] * c.z + D[o + 14], g.boundingSphere.radius * s);
 }
 
-/** A simpler copy of a geometry with about `keep` (0..1) of its points (each material's part on its own, for a merge() of several). */
-export function simplify(geometry, keep = .5) {
+/** A simpler copy of a geometry with about `keep` (0..1) of its points (each material's part on its own, for a merge() of several). border: false lets the edges of open pieces (a leaf card's outline) move too, for a copy seen from far off. */
+export function simplify(geometry, keep = .5, { border = true } = {}) {
   let g = geometry.clone(); g.deleteAttribute?.('uv2');
   if (!g.index) g = mergeVertices(g);
   const pos = g.attributes.position, n = pos.count, k = Math.max(.02, Math.min(1, keep));
@@ -70,7 +70,7 @@ export function simplify(geometry, keep = .5) {
     const all = new Uint32Array(g.index.array), groups = g.groups.length ? g.groups : [{ start: 0, count: all.length, materialIndex: 0 }], out = [], made = [];
     for (const gr of groups) {
       const idx = all.slice(gr.start, gr.start + gr.count), target = Math.max(3, Math.floor(idx.length * k / 3) * 3);
-      const [o] = idx.length > 3 ? MeshoptSimplifier.simplify(idx, p, 3, target, 1, ['LockBorder']) : [idx];
+      const [o] = idx.length > 3 ? MeshoptSimplifier.simplify(idx, p, 3, target, 1, border ? ['LockBorder'] : []) : [idx];
       made.push({ start: out.length, count: o.length, materialIndex: gr.materialIndex }); for (const v of o) out.push(v);
     }
     g.setIndex(out); g.clearGroups(); if (geometry.groups.length) for (const gr of made) g.addGroup(gr.start, gr.count, gr.materialIndex);

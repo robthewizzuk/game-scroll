@@ -34,9 +34,29 @@
 // pyramid is a texture.
 // Not for: multi-material meshes (an indirect draw is one draw).
 // Kit use only (hd3d-gpu.js gpuProps).
-import { InstancedMesh, BufferGeometry, Frustum, Matrix4, Vector3, Vector4, DataTexture, RedFormat, FloatType, NearestFilter, StorageInstancedBufferAttribute, IndirectStorageBufferAttribute } from 'three/webgpu';
+import { InstancedMesh, BufferGeometry, InterleavedBuffer, InterleavedBufferAttribute, Frustum, Matrix4, Vector3, Vector4, DataTexture, RedFormat, FloatType, NearestFilter, StorageInstancedBufferAttribute, IndirectStorageBufferAttribute } from 'three/webgpu';
 import { Fn, If, storage, uniform, uniformArray, instanceIndex, vec2, vec4, float, uint, int, ivec2, dot, max, min, abs, floor, ceil, length, Loop, Break, atomicAdd, atomicStore, atomicLoad, atomicMin, select, texture } from 'three/tsl';
 import { FADE } from './lod-fade.js';
+
+// A pipeline reads at most 8 lists of points (WebGPU's maxVertexBuffers, which Dawn never raises): each of the geometry's own
+// lists is one, and a copy adds its place, its colour and, in a fading list, its fade. A palm's fronds carry six of their own
+// (where each leaf is rooted and which leaf it is, for the sway), so their fading list read 9 and the chip refused it
+// (trees: 'grown' in gs.city, 2026-11-23). There the geometry's plain float lists are laid side by side in one list for that
+// mesh: the same numbers, one list read instead of several.
+const MOST_LISTS = 8;
+export function fewerLists(g, extra) {
+  const plain = Object.entries(g.attributes).filter(([, a]) => a.isBufferAttribute && !a.isInterleavedBufferAttribute && !a.isInstancedBufferAttribute && a.array instanceof Float32Array && !a.normalized);
+  if (Object.keys(g.attributes).length + extra <= MOST_LISTS || plain.length < 2) return g;
+  const n = plain[0][1].count; if (plain.some(([, a]) => a.count !== n)) return g;
+  const stride = plain.reduce((t, [, a]) => t + a.itemSize, 0), data = new Float32Array(n * stride), ib = new InterleavedBuffer(data, stride);
+  let off = 0;
+  for (const [k, a] of plain) {
+    const s = a.itemSize, src = a.array;
+    for (let i = 0; i < n; i++) for (let c = 0; c < s; c++) data[i * stride + off + c] = src[i * s + c];
+    g.setAttribute(k, new InterleavedBufferAttribute(ib, s, off)); off += s;
+  }
+  return g;
+}
 import { whole, claim, addUp, subgroupsWanted } from './subgroups.js';
 
 const MAX_SHADOW = 4;   // shadow views tested (sun cascades and lamps); for more lights, copies near the view are kept for all of them
@@ -138,6 +158,7 @@ export function gpuCull(im, levels, group, pad = 0) {
       di[at] = count; if (!fade) di[at + 5] = count;
       g.setIndirect(draw, at * 4);
       if (fade) g.setAttribute('gsFade', new StorageInstancedBufferAttribute(n, 2));
+      fewerLists(g, 2 + (col ? 1 : 0));   // (the copies' places, where they were last frame, and their colours: see fewerLists)
       const m = new InstancedMesh(g, obj.material, n);
       m.instanceMatrix = new StorageInstancedBufferAttribute(n, 16);
       // three's "last frame" copies are this frame's (see the top): the list is packed afresh each frame

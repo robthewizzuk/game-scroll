@@ -6,7 +6,9 @@
 import { buildFrom, levelsFrom, buildReady, buffersOf, BUILD_VERSION } from './detail-build.js';
 import { buildRelief, reliefReady, reliefClusters, reliefBuffers } from './relief-build.js';
 
-const DB = 'gs-detail', CAP = 64 * 1048576;
+// (192 MB: real surface detail is big, 11 MB for one brick wall, and Solis Bay's builds alone came to 65 MB, so at 64 MB
+// every launch threw out what it had just kept and built a dozen of them again)
+const DB = 'gs-detail', CAP = 192 * 1048576;
 let dbp = null;
 const open = () => dbp ||= new Promise(res => {
   try {

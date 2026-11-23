@@ -70,6 +70,7 @@ import { facadeSkin } from './city-skin.js';
 import { human } from './models/human.js';
 import { vehicle } from './models/vehicles.js';
 import { tree as modelTree, loadTrees, treesIn } from './models/trees.js';
+import { PLANT_KINDS } from './models/plants.js';
 
 /* ---------- looks ---------- */
 
@@ -684,15 +685,25 @@ const TREE_PROP = { round: 'tree', pine: 'pine', palm: 'palm', cypress: 'cypress
 // of furniture `far` (or nothing) past 70 m; tick: what moves its leaves (called once a frame by the city)
 const NOTHING = (() => { const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(9), 3)); g.setAttribute('normal', new BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), 3)); g.setAttribute('uv', new BufferAttribute(new Float32Array(6), 2)); return g; })();
 // mid: a middle level past 20 m too (a grown ash is 20,000 triangles; this one about 4,400: its branches simplified, three leaves in ten)
-function plantKind(props, name, kind, { height, far = null, pm, capacity = 128, seed = 3, mid = false }) {
+// grown: the grown tree at every distance a tree can be made out (trees: 'grown', a game's pick): whole close by, then simpler
+// copies of the same tree (fewer of its branches' triangles, fewer but bigger leaves), the plain shape only past GROWN.plain
+// where a tree is a few pixels high, so no tree turns into another one as the player drives up to it (GROWN: the distances,
+// and the share of [trunk, leaves] each copy keeps)
+export const GROWN = { near: 40, far: 100, plain: 200, mid: [.25, .2], low: [.06, .06], ezNear: 20, ezMid: [.12, .3], ezLow: [.05, .12] };
+function plantKind(props, name, kind, { height, far = null, pm, capacity = 128, seed = 3, mid = false, grown = false }) {
   const g = modelTree(kind, { height, seed }), names = [];
   let tick = null;
   g.children.forEach((m, i) => {
     if (!m.isMesh) return;
     const n = i === 0 ? name : name + '~' + m.name, geo = m.geometry.clone();
     if (geo.attributes.color === undefined && m.material.vertexColors) { const c = new Float32Array(geo.attributes.position.count * 3).fill(1); geo.setAttribute('color', new BufferAttribute(c, 3)); }
-    const lod = i === 0 && far ? [[70, shaped(far).geo.clone(), pm]] : [[70, NOTHING]];
-    if (mid) lod.unshift([20, m.name === 'leaves' ? thinLeaves(geo, .3) : simplify(geo, .12)]);
+    // (EZ-Tree's leaves are cards in fours, thinned whole; a plant's own leaves and every trunk are simplified)
+    const fewer = (keep, leafKeep) => m.name === 'leaves' && !PLANT_KINDS.includes(kind) && geo.attributes.position.count % 8 === 0 ? thinLeaves(geo, leafKeep) : simplify(geo, m.name === 'leaves' ? leafKeep : keep, { border: false });
+    // (and past GROWN.plain, a few pixels high, the plain shape: no switch to see there)
+    // (an EZ-Tree tree is 20,000 triangles whole: its first simpler copy comes at 20 m, as it does without grown, fewer but bigger leaves)
+    const ez = !PLANT_KINDS.includes(kind), near = ez ? GROWN.ezNear : GROWN.near;
+    const lod = grown ? [[near, fewer(...(ez ? GROWN.ezMid : GROWN.mid))], [GROWN.far, fewer(...(ez ? GROWN.ezLow : GROWN.low))], [GROWN.plain, ...(i === 0 && far ? [shaped(far).geo.clone(), pm] : [NOTHING])]] : i === 0 && far ? [[70, shaped(far).geo.clone(), pm]] : [[70, NOTHING]];
+    if (mid && !grown) lod.unshift([20, m.name === 'leaves' ? thinLeaves(geo, .3) : simplify(geo, .12)]);
     props.kind(n, geo, m.material, { capacity, lod, shadows: m.castShadow }); names.push(n);
     if (m.onBeforeRender && !tick) tick = m.onBeforeRender;
   });
@@ -1382,11 +1393,11 @@ export class City {
    */
   static *over(view, o = {}) { const c = new City(view, { ...o, steps: true }); yield* c.steps; c.steps = null; return c; }
   *making(view, { seed = 1, blocks = 6, style = 'downtown', side = 'right', traffic = 1, people = 1, night = null, sky = null, lamps = true, sound = true, at = null, detail = 260, occlude = true,
-    rooms = true, fleet = !!view.placeLamps, crowd = !!view.placeLamps, dress = true, parked = !!view.placeLamps, paint = !!view.placeLamps, walls = true, far = false, keep = 600, field = true, link = true, steps = false, doors = true, sea = false, shared = false, lean = false, ...over } = {}) {
+    rooms = true, fleet = !!view.placeLamps, crowd = !!view.placeLamps, dress = true, parked = !!view.placeLamps, paint = !!view.placeLamps, walls = true, far = false, keep = 600, field = true, link = true, steps = false, doors = true, sea = false, shared = false, lean = false, trees = 'plain', ...over } = {}) {
     // (links.js: with no night and no sky given, the city follows the Sky the game made, until the game sets city.night itself)
     this.links = linksFor(view, link); this.links?.join('city', this); this.seeksSky = sky == null && night == null && !!this.links; night ??= 0;
     this.view = view; this.seed = seed; this.sky = sky || null; this.lampsOn = lamps; this.soundOn = sound; this.detail = detail; this.keep = keep == null ? Infinity : +keep;
-    this.opts = { rooms, doors: !!doors, fleet: fleet && traffic > 0, crowd: crowd && people > 0, dress, parked, paint, walls, far: far ? (far === true ? 6000 : +far) : 0, style: typeof style === 'string' ? style : 'downtown', shared, lean: !!lean };
+    this.opts = { rooms, doors: !!doors, fleet: fleet && traffic > 0, crowd: crowd && people > 0, dress, parked, paint, walls, far: far ? (far === true ? 6000 : +far) : 0, style: typeof style === 'string' ? style : 'downtown', shared, lean: !!lean, trees: trees === 'grown' ? 'grown' : 'plain' };
     this.sharedCrowd = crowd instanceof Crowd ? crowd : null; this.sharedPaint = paint instanceof GroundPaint ? paint : null;   // (a big city's districts share one of each: gs.city Metro)
     if (this.opts.crowd && !this.sharedCrowd) human.need(FOLK);   // (the city's people are sculpted first, in the background: the app makes the game again once they are)
     this.plan = layout({ seed, blocks, style, side, ...over }); const P = this.plan, S = P.style;
@@ -1523,7 +1534,7 @@ export class City {
     // the plain shape past 70 m; elsewhere, or before EZ-Tree is in, the plain shapes)
     const has = new Set(P.trees.map(t => t.kind)), hd = !!this.view.placeLamps, grownIn = hd && treesIn(), plants = this.plants = new Map();
     for (const [k, prop, grown, height] of [['round', 'tree', 'ash', 8.5], ['pine', 'pine', 'pine', 9]]) {
-      if (grownIn && has.has(k)) plants.set(k, plantKind(props, prop, grown, { height, far: prop, pm, capacity: P.trees.filter(t => t.kind === k).length + 8, mid: true }));
+      if (grownIn && has.has(k)) plants.set(k, plantKind(props, prop, grown, { height, far: prop, pm, capacity: P.trees.filter(t => t.kind === k).length + 8, mid: true, grown: this.opts.trees === 'grown' }));
       else furniture(props, prop, pm, { capacity: k === 'round' ? 512 : 256 });
     }
     furniture(props, 'lamp', pm, { capacity: 256 }); yield;
@@ -1538,7 +1549,7 @@ export class City {
     // warmer and wetter climates' trees, and the beach's things (only the kinds this city has: each is a draw or two)
     // (a bush close up is a gs.models fern: a low-poly ball beside the pavement looks like a rock)
     for (const k of ['palm', 'cypress', 'bush']) if (has.has(k)) {
-      if (hd) plants.set(k, plantKind(props, k, k === 'bush' ? 'fern' : k, { height: k === 'palm' ? 9 : k === 'bush' ? 1.6 : 13, far: k, pm, capacity: P.trees.filter(t => t.kind === k).length + 8 }));
+      if (hd) plants.set(k, plantKind(props, k, k === 'bush' ? 'fern' : k, { height: k === 'palm' ? 9 : k === 'bush' ? 1.6 : 13, far: k, pm, capacity: P.trees.filter(t => t.kind === k).length + 8, grown: this.opts.trees === 'grown' }));
       else furniture(props, k, pm, { capacity: 256 });
       yield;
     }

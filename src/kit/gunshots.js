@@ -11,7 +11,7 @@ import { audio, sound } from '../sfx.js';
 import { kitPlay, mixer } from './sound.js';
 import { linksFor } from './links.js';
 import { run, canRun } from './jobs.js';
-import { renderSound, gunInfo, GUN_KINDS } from './sound-render.js';
+import { renderSound, gunInfo, GUN_KINDS, seedOf } from './sound-render.js';
 
 const SR = 44100, TAIL_SR = 22050, TAIL_TAKES = 2;
 // how loud a take plays next to the kit's other sounds (the renders come out near full scale)
@@ -19,13 +19,13 @@ export const GUNS = { rendered: true, level: .5, tail: .55, duck: { music: .45, 
 const PENDING = 1;
 const have = new Map();   // key -> PENDING | { ch: [Float32Array], sr, ab }
 const queue = [];
-let busy = 0, seq = 0;
+let busy = 0;
 const stats = { made: 0, inWorker: 0, here: 0, ms: 0 };
 const keyOf = o => o.what === 'gun' ? `gun:${o.kind}:${o.n}` : o.what === 'mech' ? `mech:${o.kind}:${o.pitch}:${o.n || 0}` : `tail:${o.place}:${o.size}:${o.n}`;
 
 function want(o) {
   const k = keyOf(o); if (have.has(k)) return;
-  have.set(k, PENDING); queue.push([k, { ...o, sr: o.what === 'tail' ? TAIL_SR : SR, seed: 9173 + (++seq) * 7919 }]); pump();
+  have.set(k, PENDING); queue.push([k, { ...o, sr: o.what === 'tail' ? TAIL_SR : SR, seed: 9173 + seedOf(k) % 1000003 * 7919 }]); pump();   // (the take's seed from what it is, not the order it was asked in: the same take every launch, so the render kept from the last one is found: sound-store.js)
 }
 // one job at a time each way: in a worker if there is one, else here a sound at a time with the page given back between
 function pump() {
