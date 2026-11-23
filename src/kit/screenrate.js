@@ -19,9 +19,11 @@
 //   screen.hdr        Android: the screen can show HDR
 //   screen.ratio      its HDR/SDR ratio now (1: nothing past white; 0 where the phone doesn't say)
 //   screen.hdrOn      the window was asked for HDR
+//   screen.asks       how many times the window was asked (on, off or another headroom)
+//   screen.held       Android: what can hold the headroom down (read: colour mode, ask, brightness, saver, heat)
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
-export const screen = { rates: [], top: 0, hz: 0, arr: false, want: 0, lifted: false, hdr: false, ratio: 0, hdrOn: false };
+export const screen = { rates: [], top: 0, hz: 0, arr: false, want: 0, lifted: false, hdr: false, ratio: 0, hdrOn: false, asks: 0, held: null };
 
 const native = Capacitor.isNativePlatform(), android = Capacitor.getPlatform() === 'android';
 const plugin = native && Capacitor.isPluginAvailable('ScreenRate') ? registerPlugin('ScreenRate') : null;
@@ -80,7 +82,7 @@ export function askHdr(now = typeof performance !== 'undefined' ? performance.no
   const want = held > 0 || (now - hdrAt < HDR_OFF && now - hdrFirst >= HDR_ON), room = held || cap, key = want ? 'on ' + room : 'off';
   if (key === hdrSent || !send) return want;
   if (!want && !hdrSent) return want;   // (never asked: nothing to undo)
-  hdrSent = want ? key : ''; screen.hdrOn = want;
+  hdrSent = want ? key : ''; screen.hdrOn = want; screen.asks++;
   try { Promise.resolve(send({ on: want, headroom: room })).catch(() => { /* an older app without the plugin's hdr */ }); } catch (_) { /* (no plugin) */ }
   return want;
 }
@@ -114,8 +116,14 @@ async function read() {
     screen.top = screen.rates.length ? screen.rates[screen.rates.length - 1] : 0;
     screen.hz = +o.hz || 0; screen.arr = !!o.arr; screen.lifted = !!o.lifted;
     screen.hdr = !!o.hdr; screen.ratio = o.ratioKnown ? +o.ratio || 1 : 0;
+    // what can hold the headroom down (the HDR check shows it): the window's real colour mode and ask, the most the
+    // screen reaches, its brightness, battery saver and heat (an older app says none of these: null)
+    screen.held = 'colorMode' in o ? { colorMode: o.colorMode, desired: +o.desiredHeadroom, highest: +o.highest, brightness: +o.brightness,
+      auto: !!o.autoBrightness, powerSave: !!o.powerSave, thermal: +o.thermal } : null;
   } catch (_) { /* an older app without the plugin: nothing is asked */ }
 }
+/** Reads the screen again (the HDR check, while it shows). */
+export const readScreen = () => plugin ? read() : Promise.resolve();
 
 let firstRead = Promise.resolve();
 if (plugin && typeof document !== 'undefined') {

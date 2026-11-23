@@ -7,6 +7,8 @@ import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.view.Display;
 import android.view.View;
 import android.view.Window;
@@ -46,6 +48,12 @@ import java.util.function.Consumer;
  * window's desired HDR headroom: a game mixed with the app's own white text wants about 2x, not the
  * screen's full 5-8x, which costs power and dims the rest). Off again, the window is a plain SDR one.
  * The ratio changes are sent to the page as 'hdrRatio' events ({ ratio }).
+ *
+ * What can hold the headroom down, for the QA panel's HDR check (src/hdrcheck.js): get() also says
+ * { colorMode ('hdr'/'default'/...: what the window really is), desiredHeadroom (Android 15+, what it asks),
+ * highest (Android 16+, the most the screen can reach), brightness (0-1, -1 unknown), autoBrightness,
+ * powerSave, thermal (0 none ... 6 shutdown, -1 unknown) }. A screen at full brightness or a hot phone has
+ * almost nothing past white left, whatever the app asks.
  */
 @CapacitorPlugin(name = "ScreenRate")
 public class ScreenRatePlugin extends Plugin {
@@ -145,7 +153,37 @@ public class ScreenRatePlugin extends Plugin {
         o.put("ratio", ratio);
         o.put("ratioKnown", known);
         o.put("hdrOn", hdrOn);
+        hdrState(o, d);
         call.resolve(o);
+    }
+
+    // what can hold the HDR headroom down (see the top): read only, nothing is asked
+    private void hdrState(JSObject o, Display d) {
+        Activity a = getActivity();
+        Window win = a == null ? null : a.getWindow();
+        String cm = "unknown";
+        float desired = -1;
+        if (win != null) {
+            int m = win.getColorMode();
+            cm = m == ActivityInfo.COLOR_MODE_HDR ? "hdr" : m == ActivityInfo.COLOR_MODE_DEFAULT ? "default" : m == ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT ? "wide" : "mode " + m;
+            if (Build.VERSION.SDK_INT >= 35) desired = win.getDesiredHdrHeadroom();
+        }
+        o.put("colorMode", cm);
+        o.put("desiredHeadroom", desired);
+        float highest = -1;
+        if (d != null && Build.VERSION.SDK_INT >= 36) { try { highest = d.getHighestHdrSdrRatio(); } catch (Exception e) { highest = -1; } }
+        o.put("highest", highest);
+        float bright = -1;
+        boolean auto = false;
+        try {
+            bright = Math.max(0, Math.min(1, Settings.System.getInt(getContext().getContentResolver(), Settings.System.SCREEN_BRIGHTNESS) / 255f));
+            auto = Settings.System.getInt(getContext().getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE) == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC;
+        } catch (Exception e) { /* not said */ }
+        o.put("brightness", bright);
+        o.put("autoBrightness", auto);
+        PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+        o.put("powerSave", pm != null && pm.isPowerSaveMode());
+        o.put("thermal", pm != null && Build.VERSION.SDK_INT >= 29 ? pm.getCurrentThermalStatus() : -1);
     }
 
     @PluginMethod

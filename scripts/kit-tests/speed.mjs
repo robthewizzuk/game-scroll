@@ -97,6 +97,9 @@ globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; glob
     askHdr(316, send); assert.equal(sent.length, 1, 'asked once, not every refresh');
     assert.equal(askHdr(1000, send), true, 'a short pause keeps it'); assert.equal(askHdr(2000, send), false, 'let go after the last frame');
     assert.deepEqual(sent, [HDR_CAP, 0]);
+    const { screen: scr0, readScreen } = await import('../../src/kit/screenrate.js');
+    assert.equal(scr0.asks, 2, 'the HDR check can say how many times the window was asked'); assert.equal(scr0.held, null, 'and nothing held where no phone says');
+    await readScreen();
     holdHdr(4); askHdr(2100, send); assert.equal(sent.at(-1), 4, 'the HDR check holds it with room for 4x');
     holdHdr(0); askHdr(2200, send); assert.equal(sent.at(-1), 0, 'and lets go when closed');
     assert.equal(hdrRoom(0, false), HDR_CAP, 'not Android: the browser and system fit it to the screen');
