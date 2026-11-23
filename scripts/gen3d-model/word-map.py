@@ -41,7 +41,7 @@ ANCHOR = {
   'candy.n.01': 'candy', 'sandwich.n.01': 'sandwich', 'beverage.n.01': 'cup', 'alcohol.n.01': 'bottle',
   'bird.n.01': 'bird', 'fish.n.01': 'fish', 'insect.n.01': 'beetle', 'reptile.n.01': 'lizard', 'snake.n.01': 'snake', 'amphibian.n.03': 'frog',
   'rodent.n.01': 'mouse', 'canine.n.02': 'dog', 'feline.n.01': 'cat', 'bovid.n.01': 'cow', 'equine.n.01': 'horse', 'deer.n.01': 'deer',
-  'bear.n.01': 'bear', 'swine.n.01': 'pig', 'primate.n.02': 'teddy bear', 'marsupial.n.01': 'rabbit', 'cetacean.n.01': 'whale',
+  'bear.n.01': 'bear', 'swine.n.01': 'pig', 'primate.n.02': 'monkey', 'marsupial.n.01': 'rabbit', 'cetacean.n.01': 'whale',
   'crustacean.n.01': 'crab', 'mollusk.n.01': 'snail', 'arachnid.n.01': 'spider', 'mammal.n.01': 'dog',
   'tree.n.01': 'tree', 'flower.n.01': 'flower', 'shrub.n.01': 'bush', 'herb.n.01': 'potted plant', 'fungus.n.01': 'mushroom',
   'motor_vehicle.n.01': 'car', 'car.n.01': 'car', 'truck.n.01': 'truck', 'boat.n.01': 'boat', 'ship.n.01': 'ship', 'aircraft.n.01': 'plane',
@@ -59,7 +59,7 @@ ANCHOR = {
   'place_of_worship.n.01': 'castle', 'shelter.n.01': 'tent', 'bridge.n.01': 'bridge', 'rock.n.01': 'rock', 'stone.n.02': 'rock',
   'geological_formation.n.01': 'rock', 'natural_elevation.n.01': 'mountain', 'gem.n.02': 'gem', 'crystal.n.01': 'crystal', 'coin.n.01': 'coin', 'celestial_body.n.01': 'planet', 'star.n.03': 'star', 'mountain.n.01': 'mountain',
   'body_of_water.n.01': 'fountain', 'cloud.n.02': 'cloud', 'statue.n.01': 'statue', 'sculpture.n.01': 'statue', 'figure.n.04': 'statue',
-  'proboscidean.n.01': 'elephant', 'rhinoceros.n.01': 'elephant', 'hippopotamus.n.01': 'elephant', 'giant_panda.n.01': 'bear',
+  'proboscidean.n.01': 'elephant', 'rhinoceros.n.01': 'rhino', 'hippopotamus.n.01': 'hippo', 'giant_panda.n.01': 'bear', 'big_cat.n.01': 'lion',
   'robot.n.01': 'robot', 'ghost.n.01': 'blob', 'imaginary_being.n.01': 'monster', 'mythical_monster.n.01': 'dragon',
 }
 COLOURS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'brown', 'black', 'white', 'grey']

@@ -320,7 +320,7 @@ import * as T from 'three';
   assert.ok(read('a drgaon') === 'a dragon' && read('a bananna') === 'a banana', 'spelt wrong: the word a letter or two away');
   assert.equal(read('a skull'), 'a skull', 'a real word is not spelt wrong (skull is not scull)');
   assert.equal(read('a firetruck'), 'a fire truck', 'two words run together');
-  assert.ok(read('a lion') === 'a cat' && read('a lion beast') === 'a lion beast', 'a word it read only in a name is mapped, the name itself left whole');
+  assert.ok(read('a church') === 'a castle' && read('a church bell') === 'a church bell', 'a word it read only in a name is mapped, the name itself left whole');
   // changes in words: size, spikes, glow
   const { changesOf, planOf } = await import('../../src/kit/models/gen-change.js');
   const ch = changesOf('a giant spiky glowing donut');
@@ -336,6 +336,9 @@ import * as T from 'three';
   assert.ok(onPlate.userData.generatedSpec.with?.how === 'on' && onPlate.children.length === 2, 'an apple on a plate: two things');
   const [ap, plate] = onPlate.children, cb = new T.Box3().setFromObject(ap), tb = new T.Box3().setFromObject(plate);
   assert.ok(Math.abs(cb.min.y - tb.max.y) < .01 && cb.max.x < tb.max.x + .05 && cb.min.x > tb.min.x - .05, `the apple sits on the plate (${cb.min.y.toFixed(3)} on ${tb.max.y.toFixed(3)})`);
+  const shield = generate('a shield with a star on it', { seed: 3 }), em = shield.getObjectByName('emblem');
+  const eb = em && new T.Box3().setFromObject(em), sb = new T.Box3().setFromObject(shield.children[0]), es = eb?.getSize(new T.Vector3());
+  assert.ok(em && es.z < .3 * Math.max(es.x, es.y) && eb.max.z > sb.max.z - .05 && es.x < sb.getSize(new T.Vector3()).x, 'a shield with a star on it: the star a flat emblem on its face, inside it');
   const ice = generate.spec('a car made of ice', { seed: 3 });
   assert.ok(ice.domain === 'vehicle' && JSON.stringify(ice.materials).includes('crystal'), 'a car made of ice: a car, of crystal');
   // changing a thing by more words: the newest colour wins, the same seed

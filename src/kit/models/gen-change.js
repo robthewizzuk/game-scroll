@@ -2,7 +2,7 @@
 // 'tall', 'flat'), spikes, a glow, a shine, its age ('old', 'brand new'), what it is made of ('made of ice'), and two things
 // in one prompt ('a sword with a dragon on it', 'a cat on a table', 'a dog and a cat'). generate.js reads a prompt with
 // planOf(), builds what it names, and puts the changes on with change(). Kit use only.
-import { Box3, BufferGeometry, ConeGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Raycaster, Vector3 } from 'three';
+import { Box3, BufferGeometry, Color, ConeGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Raycaster, Vector3 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.js';
 import { material } from './materials.js';
@@ -78,36 +78,31 @@ const box = new Box3(), size = new Vector3(), mid = new Vector3();
 const boundsOf = o => { o.updateMatrixWorld(true); box.makeEmpty(); o.traverseVisible(m => { if (m.isMesh) box.expandByObject(m, true); }); return box.clone(); };
 
 /** Two things put together as a prompt said (planOf's `how`): a Group holding both, standing on y = 0. */
-// where a flat thing's front face is: rays from the front over its bounds, the middle of what they hit (a sign's board,
-// not its post; a sword's blade), and how far forward its surface is just there (a shield's boss)
-const ray = new Raycaster();
-function faceOf(a, A) {
-  const hits = [], s = A.getSize(new Vector3()), from = new Vector3(), back = new Vector3(0, 0, -1), n = 9;
-  const hit = (x, y) => { from.set(x, y, A.max.z + 1); ray.set(from, back); return ray.intersectObject(a, true).find(h => h.object.visible !== false)?.point; };
-  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const p = hit(A.min.x + s.x * (i + .5) / n, A.min.y + s.y * (j + .5) / n); if (p) hits.push(p); }
-  if (!hits.length) return new Vector3(A.getCenter(mid).x, A.getCenter(mid).y, A.max.z);
-  const at = hits.reduce((m, p) => m.add(p), new Vector3()).divideScalar(hits.length);
-  at.z = (hit(at.x, at.y) || hits.reduce((m, p) => (p.z > m.z ? p : m))).z;
-  return at;
-}
-
 export function together(a, b, how) {
   const g = new Group(); g.name = 'models:together';
   const A = boundsOf(a), B = boundsOf(b), sa = A.getSize(new Vector3()), sb = B.getSize(new Vector3());
   const big = v => Math.max(v.x, v.y, v.z);
-  if (how === 'with') {   // the second on the first, no bigger than half of it: on its face when it is flat, else on top
-    const flat = sa.z < .3 * Math.min(sa.x, sa.y), room = flat ? .7 * Math.sqrt(sa.x * sa.y) : .5 * big(sa);   // (a dragon on a sword's blade: as big as its face is, overall)
-    const k = Math.min(1, room / Math.max(1e-4, big(sb)));
-    const turn = flat && sb.z > sb.x; if (turn) b.rotation.y -= Math.PI / 2;   // (on a face it is seen side on, its length across the face)
-    b.scale.multiplyScalar(k); if (flat) b.scale[turn ? 'x' : 'z'] *= .45;   // (and raised from it like a carving, not standing out of it: its own x is across the face's depth once turned)
-    const Bk = boundsOf(b), c = Bk.getCenter(new Vector3());
-    if (flat) { const at = faceOf(a, A); b.position.add(new Vector3(at.x - c.x, at.y - c.y, at.z - Bk.min.z - .2 * (Bk.max.z - Bk.min.z))); }
-    else b.position.add(new Vector3(A.getCenter(mid).x - c.x, A.max.y - Bk.min.y, A.getCenter(mid).z - c.z));
+  if (how === 'with' && sa.z < .3 * Math.min(sa.x, sa.y)) {   // on a flat thing's face (a sword's blade, a shield): an emblem
+    const face = faceOf(a, A), e = new Group(); e.name = 'emblem'; e.add(b);
+    const lengthways = /^(creature|vehicle)$/.test(b.userData.generatedSpec?.domain || '');   // (a builder's animal or vehicle runs along z; a sculpt faces the front)
+    if (lengthways && sb.z > sb.x) b.rotation.y -= Math.PI / 2;   // (seen side on: its length across the face)
+    let eb = boundsOf(e).getSize(new Vector3());
+    if (face.h > 1.6 * face.w && eb.x > eb.y) { e.rotation.z = Math.PI / 2; eb = boundsOf(e).getSize(new Vector3()); }   // (up a long face: a dragon climbing a blade)
+    const k = Math.min((e.rotation.z ? 1.6 : .75) * face.w / Math.max(1e-4, eb.x), .6 * face.h / Math.max(1e-4, eb.y));   // (up a blade it may stand out past its edges, as one wound round it)
+    e.scale.set(k, k, k * Math.min(1, .12 * Math.max(eb.x, eb.y) / Math.max(1e-4, eb.z)));   // (flat, raised from it a little, like a badge: enough to keep a skull's eyes)
+    emblem(e, face.colour);
+    const Ek = boundsOf(e), c = Ek.getCenter(new Vector3());
+    e.position.add(new Vector3(face.at.x - c.x, face.at.y - c.y, face.at.z - Ek.min.z - .25 * (Ek.max.z - Ek.min.z)));
+    b = e;
+  } else if (how === 'with') {   // on top of a thing that is not flat, no bigger than half of it
+    const k = Math.min(1, .5 * big(sa) / Math.max(1e-4, big(sb)));
+    b.scale.multiplyScalar(k); const Bk = boundsOf(b), c = Bk.getCenter(new Vector3());
+    b.position.add(new Vector3(A.getCenter(mid).x - c.x, A.max.y - Bk.min.y, A.getCenter(mid).z - c.z));
   } else if (how === 'on' || how === 'under') {   // one stands on the other (no wider than one and a half of it)
     const [top, base, T, Bs] = how === 'on' ? [a, b, sa, B] : [b, a, sb, A], bs = Bs.getSize(new Vector3());
     const k = Math.min(1, 1.5 * Math.max(bs.x, bs.z) / Math.max(1e-4, Math.max(T.x, T.z)), 1.5 * bs.y / Math.max(1e-4, T.y));   // (and no taller: a street lamp on a table is a table lamp)
-    top.scale.multiplyScalar(k); const Tk = boundsOf(top), c = Tk.getCenter(new Vector3());
-    top.position.add(new Vector3(Bs.getCenter(mid).x - c.x, Bs.max.y - Tk.min.y, Bs.getCenter(mid).z - c.z));
+    top.scale.multiplyScalar(k); const Tk = boundsOf(top), c = Tk.getCenter(new Vector3()), seat = seatOf(base, Bs);
+    top.position.add(new Vector3(seat.x - c.x, seat.y - Tk.min.y, seat.z - c.z));
   } else {   // side by side, a little apart
     const gap = .15 * Math.max(big(sa), big(sb));
     b.position.x += A.max.x + gap - B.min.x;
@@ -115,6 +110,42 @@ export function together(a, b, how) {
   g.add(a, b);
   const all = boundsOf(g); a.position.x -= all.getCenter(mid).x; b.position.x -= mid.x;   // (the pair centred, on the ground)
   return g;
+}
+
+const ray = new Raycaster(), hitAt = (o, from, dir) => { ray.set(from, dir); return ray.intersectObject(o, true).find(h => h.object.visible !== false); }, hitOf = (o, from, dir) => hitAt(o, from, dir)?.point;
+const pct = (v, q) => v.slice().sort((x, y) => x - y)[Math.min(v.length - 1, Math.floor(q * v.length))];
+// a flat thing's front face: rays from the front over its bounds; the middle of the part most of them hit, how wide and
+// tall it is, and what colour
+function faceOf(a, A) {
+  const s = A.getSize(new Vector3()), back = new Vector3(0, 0, -1), n = 15, at = (x, y) => hitAt(a, new Vector3(x, y, A.max.z + 1), back);
+  let hits = [];
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const h = at(A.min.x + s.x * (i + .5) / n, A.min.y + s.y * (j + .5) / n); if (h) hits.push(h); }
+  if (!hits.length) return { at: new Vector3(A.getCenter(new Vector3()).x, A.getCenter(new Vector3()).y, A.max.z), w: s.x, h: s.y };
+  // (the part most of them hit is the face: a sign's board, not its post; a sword's blade, not its guard)
+  const count = new Map(); for (const h of hits) count.set(h.object, (count.get(h.object) || 0) + 1);
+  const most = [...count].sort((p, q) => q[1] - p[1])[0][0]; hits = hits.filter(h => h.object === most);
+  const xs = hits.map(h => h.point.x), ys = hits.map(h => h.point.y), w = pct(xs, .95) - pct(xs, .05) + s.x / n, h = pct(ys, .95) - pct(ys, .05) + s.y / n;
+  const c = new Vector3((pct(xs, .95) + pct(xs, .05)) / 2, (pct(ys, .95) + pct(ys, .05)) / 2, 0), centre = at(c.x, c.y);
+  c.z = (centre?.point || hits.reduce((m, q) => (q.point.z > m.z ? q.point : m), hits[0].point)).z;   // (how far forward it is just there: a shield's boss)
+  const mat = Array.isArray(most.material) ? most.material[0] : most.material, r = mat?.userData?.recipe;
+  return { at: c, w, h, colour: r?.look?.colour || r?.graph?.heightBlend?.[0]?.colour || r?.graph?.blend?.[0]?.colour || (mat?.map ? null : '#' + mat?.color?.getHexString?.()) };
+}
+
+// where a thing put on another sits: rays down over its middle; the height most of them stop at (a chair's seat, not its
+// back; a table's top), at its middle
+function seatOf(base, B) {
+  const s = B.getSize(new Vector3()), c = B.getCenter(new Vector3()), down = new Vector3(0, -1, 0), ys = [];
+  for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const p = hitOf(base, new Vector3(c.x + s.x * .1 * i, B.max.y + 1, c.z + s.z * .1 * j), down); if (p) ys.push(p.y); }
+  return new Vector3(c.x, ys.length ? pct(ys, .5) : B.max.y, c.z);
+}
+// an emblem is one metal, raised from what it is on: gold, or dark iron on a face that is gold or yellow already (a
+// sign's yellow board)
+const METALS = {};
+function emblem(e, on) {
+  const c = new Color(on || '#888888'), hsl = c.getHSL({}), gold = hsl.h > .07 && hsl.h < .18 && hsl.s > .3 && hsl.l > .3, col = gold ? '#2b2d33' : '#d4a537';
+  const GOLD = METALS[col] ||= typeof document === 'undefined' ? new MeshStandardMaterial({ color: col, metalness: 1, roughness: .3 }) : material('brushed', { colour: col });
+  e.traverse(m => { if (!m.isMesh) return; if (m.userData.fur !== undefined) { m.visible = false; return; }   // (a coat's shells: an emblem has no fur)
+    m.material = Array.isArray(m.material) ? m.material.map(() => GOLD) : GOLD; m.castShadow = true; });
 }
 
 /** Puts a prompt's changes (changesOf) on a built thing: its size, spikes, glow and shine. Returns the thing. */
