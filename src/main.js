@@ -56,6 +56,7 @@ import { makeDebug } from './debug.js';
 import { show as showTweaks, knobs as knobList, setKnobs } from './kit/tweak.js';
 import { shareGame, onSharedGame } from './share.js';
 import { canFull, isFull, anyFull, enterFull, leaveFull, toggleFull, onFullChange } from './fullscreen.js';
+import { hdrFull } from './kit/screenrate.js';   // (HDR highlights up to 4x in full screen, 2x in the feed)
 import { desktop, consoleMode } from './desktop.js';
 import { startHandheld } from './handheld.js';
 import { WEB, appOnly, getAppHTML, webHint } from './web.js';
@@ -1262,7 +1263,7 @@ screen.orientation?.addEventListener?.('change',()=>setTimeout(onResize,150));
 onBarMove(()=>requestAnimationFrame(onResize));initBar();
 // Full screen on / off changes the layout without a window resize (and the system bars may resize it again later).
 // While it's on the feed stays locked, so a mouse wheel can't scroll the game away underneath.
-onFullChange((s,on)=>{if(!on)requestAnimationFrame(placeBar);if(on)feed.classList.add('locked');else if(s.state!=='playing')feed.classList.remove('locked');if(s.paused&&s.pauseWhy!=='info')pauseOv(s);requestAnimationFrame(onResize)});
+onFullChange((s,on)=>{hdrFull(on);if(!on)requestAnimationFrame(placeBar);if(on)feed.classList.add('locked');else if(s.state!=='playing')feed.classList.remove('locked');if(s.paused&&s.pauseWhy!=='info')pauseOv(s);requestAnimationFrame(onResize)});
 
 // Fresh heart counts from other players: repaint the ♥ number on every slide (keeping your own state).
 hearts.onChange(ids=>slides.forEach(x=>{if(!ids||ids.includes(x.def.id))x.setLike(x.el.querySelector('.like').getAttribute('aria-pressed')==='true')}));

@@ -58,6 +58,12 @@ export function askRate(hz, now = typeof performance !== 'undefined' ? performan
 // text and buttons looks best at about 2x (Android's guidance for a picture mixed with a UI); the window asks
 // the screen for no more, which also keeps the power the screen's HDR boost costs down
 export const HDR_CAP = 2;
+// a Next Gen game played in full screen has no app UI beside it: there its highlights may use what the screen offers,
+// up to 4x (Rob 11-23, the Fold showing 3.9x). main.js says when full screen starts and ends (hdrFull)
+export const HDR_FULL = 4;
+let cap = HDR_CAP;
+/** Full screen on or off (main.js): how far past white HDR may go, 4x or 2x. */
+export function hdrFull(on) { cap = on ? HDR_FULL : HDR_CAP; }
 // the window asks for HDR once HDR frames have drawn this long (a card scrolled past doesn't flip it), and lets go
 // this long after the last one (a menu, a game over, the next card)
 const HDR_ON = 150, HDR_OFF = 1500;
@@ -71,7 +77,7 @@ export function hdrShown(now = typeof performance !== 'undefined' ? performance.
 export function holdHdr(headroom) { held = headroom > 1 ? headroom : 0; }
 /** Asks the window for HDR while HDR frames are drawn (exported for tests; askRate calls it each refresh). */
 export function askHdr(now = typeof performance !== 'undefined' ? performance.now() : 0, send = plugin && android ? o => plugin.hdr(o) : null) {
-  const want = held > 0 || (now - hdrAt < HDR_OFF && now - hdrFirst >= HDR_ON), room = held || HDR_CAP, key = want ? 'on ' + room : 'off';
+  const want = held > 0 || (now - hdrAt < HDR_OFF && now - hdrFirst >= HDR_ON), room = held || cap, key = want ? 'on ' + room : 'off';
   if (key === hdrSent || !send) return want;
   if (!want && !hdrSent) return want;   // (never asked: nothing to undo)
   hdrSent = want ? key : ''; screen.hdrOn = want;
@@ -81,13 +87,13 @@ export function askHdr(now = typeof performance !== 'undefined' ? performance.no
 /**
  * How many times paper white a Next Gen view's brightest highlight may be now (1: none past white).
  * Android: what the screen can show (its HDR/SDR ratio, which grows as the window's HDR ask takes hold and
- * shrinks in bright light), up to HDR_CAP; 1 where the phone doesn't say (Android 13 and older show nothing
+ * shrinks in bright light), up to the cap (2x, 4x in full screen); 1 where the phone doesn't say (Android 13 and older show nothing
  * past white from an app). Elsewhere (iPhone, computers, the web) the browser and the system fit the picture
- * to the screen themselves: HDR_CAP.
+ * to the screen themselves: the cap (2x, 4x in full screen).
  */
 export function hdrRoom(ratio = screen.ratio, droid = native && android) {
-  if (!droid) return HDR_CAP;
-  return ratio > 1 ? Math.min(HDR_CAP, ratio) : 1;
+  if (!droid) return cap;
+  return ratio > 1 ? Math.min(cap, ratio) : 1;
 }
 
 /**
