@@ -252,8 +252,8 @@ import * as T from 'three';
   const swordGuess = generate.choices(swordStroke);
   assert.ok(swordGuess.at(-1).freeform && swordGuess.at(-1).spec.freeform && swordGuess.length === 4, 'a drawing also gets itself made solid as the last choice');
   for (const c of swordGuess.slice(0, 3)) if (c.domain === 'sculpt') assert.ok(c.spec.shapes.length >= 2, `a sculpt guess has its own archetype's shapes (${c.label})`);
-  const words = generate.known('three blorps a barrel');
-  assert.deepEqual(words.unknown, ['three', 'blorps'], 'known(): the words it never saw');
+  const words = generate.known('seven blorps a barrel');   // (not 'three': it learnt that in 'three headed dragon', a hydra)
+  assert.deepEqual(words.unknown, ['seven', 'blorps'], 'known(): the words it never saw');
   assert.ok(words.known.includes('barrel') && generate.known('barrels').unknown.length === 0, 'and the ones it did');
 
   // more words: everyday names and a vehicle's style from its synonyms
@@ -321,6 +321,16 @@ import * as T from 'three';
   assert.equal(read('a skull'), 'a skull', 'a real word is not spelt wrong (skull is not scull)');
   assert.equal(read('a firetruck'), 'a fire truck', 'two words run together');
   assert.ok(read('a church') === 'a castle' && read('a church bell') === 'a church bell', 'a word it read only in a name is mapped, the name itself left whole');
+  // the thing a prompt names is what it makes, whatever else it says, and it says when it guessed (spec.sure, under .9)
+  const what = p => generate.understood(p), named = p => generate.spec(p, { seed: 3 });
+  assert.ok(what('a knight shield').thing === 'shield' && named('a knight shield').confidence === 1 && named('a knight shield').sure, 'a knight shield: a shield, and sure of it');
+  assert.ok(named('a rocking horse').thing === 'rocking horse' && named('trousers').thing === 'trousers' && named('a picnic table').thing === 'bench seat', 'a name of two words wins over its last word (a rocking horse is no horse); a plural name is that thing (trousers)');
+  assert.ok(named('a glowing spikes').thing === 'spikes' && named('a drum').thing === 'drum' && named('a metal drum').domain === 'prop' && named('a log cabin').options?.floors === 1, 'a change word does not change what it is (glowing spikes); a drum is the drum, a metal drum the oil drum; a log cabin one storey');
+  const zorb = what('a zorbleflux sword');
+  assert.ok(zorb.thing === 'sword' && zorb.sure && zorb.unknown.includes('zorbleflux'), 'a word it cannot read changes nothing, and is listed as unknown');
+  const seal = named('a seal');
+  assert.ok(seal.sure === false && seal.confidence <= .5 && generate.choices('a seal')[0].confidence <= .5, `a word read as a near one (seal: ${what('a seal').prompt}) is a guess: not sure, and under .9`);
+  assert.ok(what('an otter').prompt.startsWith('a ') && named('a ruby').materials[0][1].colour === '#a8122f', 'the article fits the word put in (an otter: a dog); a ruby is a red gem');
   // changes in words: size, spikes, glow
   const { changesOf, planOf } = await import('../../src/kit/models/gen-change.js');
   const ch = changesOf('a giant spiky glowing donut');

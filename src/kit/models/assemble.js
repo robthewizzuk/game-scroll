@@ -62,7 +62,7 @@ export const PROFILE_NAMES = Object.freeze(Object.keys(EXTRUDE_PROFILES));
 
 const DOMAINS = ['sculpt', 'prop', 'weapon', 'vehicle', 'building', 'fort', 'creature', 'tree'];
 const ANCHORS = ['origin', 'bottom', 'center'];
-const VEHICLE_KINDS = ['car', 'truck', 'tank', 'bus', 'bike', 'boat', 'plane', 'helicopter'];
+const VEHICLE_KINDS = ['car', 'truck', 'tank', 'bus', 'bike', 'boat', 'plane', 'helicopter', 'train'];   // (new kinds go last: the item head reads kinds by name)
 const DOMAIN_KINDS = {
   prop: PROP_NAMES,
   weapon: WEAPON_KINDS,

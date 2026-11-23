@@ -10,7 +10,7 @@ Trains the compact dual-head residual neural network that predicts Option A+B+C 
   - `2`: modality flags (`hasText`, `hasSketch`).
   - `10`: deterministic `seed` Fourier harmonics for seeded variation.
 - **Network**: Residual MLP (`417 → 256 → 256 → 256` with ReLU + skip connections) + **v3 disentangled prototype geometry head**, `415.6 KB` raw weights (per-row int8 trunk/main heads + exact float32 prototype sculpt geometry decoder `wg_c` & biases).
-- **Item head** (`wj`, 420 classes): one score for each thing it can make (the 28 sculpt archetypes, then each builder's kinds, then the 264 everyday things of `src/kit/models/gen-things.js`: `itemList` in `gen-features.js`). It picks what is made and gives `generate.choices` its guesses; the words it was trained on ship with the weights (`generate.known`), and so do the everyday things' keys in the order it learned them. An everyday thing trains only its domain and item: its shapes and materials come from `gen-things.js` exactly.
+- **Item head** (`wj`, 484 classes): one score for each thing it can make (the 28 sculpt archetypes, then each builder's kinds, then the 312 everyday things of `src/kit/models/gen-things.js`: `itemList` in `gen-features.js`). It picks what is made and gives `generate.choices` its guesses; the words it was trained on ship with the weights (`generate.known`), and so do the everyday things' keys in the order it learned them. An everyday thing trains only its domain and item: its shapes and materials come from `gen-things.js` exactly.
 - **Dual Output Heads**:
   - Main continuous & categorical heads (`96` header/material floats + `400` header/material logits) predicting domain, archetype `kind`, biome wear/moss/snow, and 4 multi-material Option B slots (recipes, blend/heightBlend graphs, colours, glow).
   - Disentangled prototype geometry head (`p_kind = Softmax(z_kind * 3.0)` → `224` primitive continuous floats in exact float32 + `369` primitive categorical logits), isolating all 28 handcrafted Option A sculpt geometries from colour/biome bleed for sub-millimeter alignment across prompts and sketches.
@@ -39,12 +39,15 @@ A cell for each prompt or test drawing, labelled with what the network picked; `
 under each one that went to a builder, `zoom` comes closer, `uv=` tries another texture repeat, `choices` writes the top three
 guesses, `simplify=0` draws sculpts unthinned, `shape=` makes drawings flat, puffy or round. Look at both backends.
 The weights file (`src/kit/models/gen-model.js`) is about 720 KB as JavaScript (the weights written as base64), in
-its own chunk, loaded the first time a game asks for `generate`, with the word map (`gen-words.js`, about 50 KB).
+its own chunk, loaded the first time a game asks for `generate`, with the word map (`gen-words.js`, about 70 KB).
 
 ## The word map
 Words it never learned, to the nearest name it knows (a beagle a dog, a kayak a boat, a flamingo a pink bird), from
 WordNet's "is a kind of" chains and GloVe word vectors; neither ships, only the map. Also the names it knows that hold a
-mapped word (left whole), and a Bloom filter of real words near ones it knows (spelling leaves them be). Remake it after
+mapped word (left whole), a Bloom filter of real words near ones it knows (spelling leaves them be), and the names it was
+taught for each sculpt and builder kind (`TAUGHT`: what `generate` reads as a thing named, 'a knight shield' a shield). A
+mapped word is a guess (`spec.sure` false) unless its row ends in `!` (`FORCE` in word-map.py: 'ruby' is a red gem, not
+something near one); a singular of a plural name maps to it ('reed' to reeds). Remake it after
 the names change (it reads `names` from a dataset's meta.json; a small dataset is enough):
 ```bash
 pip install nltk gensim     # WordNet 3.0 through nltk.download('wordnet'); GloVe 6B 300d as gensim's glove-wiki-gigaword-300

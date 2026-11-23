@@ -5097,8 +5097,12 @@ export interface AssetSpec {
   suggested?: BlendGraphSlotSpec[];
   /** A sculpt's triangles thinned where it hardly bends: how far the surface may move, a share of its size (generate(): .001). */
   simplify?: number;
-  /** generate(): how sure the network was of what it made (0..1). */
+  /** generate(): how sure the network was of what it made (0..1; 1 for a thing the prompt names). */
   confidence?: number;
+  /** generate(): true when the prompt names what was made ('a knight shield' is a shield), false when it is a guess (a word it never learnt read as one near it, 'a walrus' as a dog, or the network's best). */
+  sure?: boolean;
+  /** generate(): words of the prompt it could not read at all ('a polka dot mug': ['polka', 'dot']). */
+  unknown?: string[];
   [k: string]: Loose;
 }
 export interface AssembleSchema {
@@ -5198,8 +5202,12 @@ export interface ModelsPart {
      * Made again from what it was asked as and the new words (the newer words win). A new thing; the old one is left as it was.
      */
     edit(thing: Loose, words: string, o?: Loose): Loose;
-    /** How a prompt is read: each word it never saw put as one it knows (the word map: 'kayak' a boat, 'flamingo' a pink bird; or spelt wrong: 'bananna'). swaps lists them, for saying "made a pink bird for flamingo". */
-    understood(input: Loose): { prompt: string; swaps: { word: string; as: string; colour?: string; spelt?: string }[] };
+    /**
+     * How a prompt is read: each word it never saw put as one it knows (the word map: 'kayak' a boat, 'flamingo' a pink bird, guess: true; or spelt wrong: 'bananna'). swaps lists them, for saying "made a pink bird for flamingo".
+     * thing: what the prompt names by its last words ('a knight shield': 'shield'; 'a rocking horse': 'rocking horse'), null when its last word is no name it knows; that thing is what generate() makes.
+     * sure: it is that thing by name, not a guess, so a game can ask "did you mean" (choices()) only when it is false; unknown: the words it could not read at all.
+     */
+    understood(input: Loose): { prompt: string; swaps: { word: string; as: string; colour?: string; spelt?: string; guess?: boolean }[]; thing: string | null; sure: boolean; unknown: string[] };
     spec(input: Loose, o?: Loose): AssetSpec;
     /** The best guesses, best first ("did you mean..."): up to n (3) things it can make, each with how sure it is of all it knows, and its spec (build one with gs.models.assemble(c.spec)). A drawing also gets itself made solid last ({ label: 'your drawing', freeform: true }). */
     choices(input: Loose, o?: Loose & { n?: number }): { label: string; domain: string; kind: string | null; confidence: number | null; freeform?: boolean; /** One of the everyday things (an apple, a teapot, a guitar), drawn as its code says. */ thing?: boolean; spec: AssetSpec }[];
