@@ -35,6 +35,15 @@ jobs:
       - name: Install
         run: npm ci
 
+      # ONNX Runtime for plugins/npu, from Microsoft's NuGet package (checked by its SHA-256; 125 MB, so kept)
+      - uses: actions/cache@v6
+        with:
+          path: plugins/npu/ios/Frameworks
+          key: onnxruntime-ios-${{ hashFiles('scripts/onnx-ios.mjs') }}
+
+      - name: Fetch ONNX Runtime for iOS
+        run: npm run onnx-ios
+
       - name: Build the web app
         run: npm run build
 
