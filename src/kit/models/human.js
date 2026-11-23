@@ -249,7 +249,7 @@ function mats() {
   // anisotropy, rougher along the picture's u, which runs round the head, so the highlight is a band across the strands and narrow along them
   // (less of the sky in it than the shine off the sun or a lamp: under a grey sky dark hair had turned silver)
   MATS.hairReal = pbr('#ffffff', { rough: .52, vertexColors: true, aniso: .7 }); Object.assign(MATS.hairReal, { envMapIntensity: .25, specularIntensity: .55 });
-  Object.assign(MATS.hairReal, { map: MATS.hair.map, normalMap: MATS.hair.normalMap }); MATS.hairReal.normalScale.set(.6, .6); MATS.hairReal.color.copy(MATS.hair.color);
+  Object.assign(MATS.hairReal, { map: MATS.hair.map, normalMap: MATS.hair.normalMap }); MATS.hairReal.normalScale.set(.6, .6); MATS.hairReal.color.copy(MATS.hair.color).multiplyScalar(.8); MATS.hairReal.specularIntensity = .38;
   // (curly and coily hair: hardly a shine at all, as such hair has: each coil turns every way, so no band of light runs along the head. With
   // the straight hair's, the combed picture under the coils had shone through them as pale streaks from the crown)
   MATS.hairCoil = MATS.hairReal.clone(); Object.assign(MATS.hairCoil, { specularIntensity: .12, envMapIntensity: .08 });
@@ -591,12 +591,12 @@ function occOf(f, bones) {
       const a = deg * Math.PI / 180, t = i / n * Math.PI * 2, ex = Math.sin(a) * Math.cos(t), ey = Math.sin(a) * Math.sin(t), ez = Math.cos(a);
       P.push(c[0] + ex * rr, c[1] + ey * rr, c[2] + ez * rr);
       rim.at(E[0] + s * ex * rr, E[1] + ey * rr, at);   // (across the opening, and how far outside its upper and lower edges)
-      const up = ss(-.0052 * es, .0002 * es, at[1]), low = ss(-.0016 * es, .0002 * es, at[2]), corner = ss(.55, 1, Math.abs(at[0]));
+      const up = ss(-.0052 * es, .0002 * es, at[1]), low = ss(-.0024 * es, .0002 * es, at[2]), corner = ss(.55, 1, Math.abs(at[0]));
       const inside = ss(.0012 * es, 0, Math.max(at[1], at[2])) * ss(1.12, .98, Math.abs(at[0]));   // (none of it beyond the opening, where it could show through the skin of the lids and cheek)
       // (a real eye sits in its socket under the brow and the lashes: all of it a little in shade, the upper lid and its lashes throwing a band of
       // it over the top of the iris and the white, deepest at the lid, and the corners darker. Shadow only along the very edge had left the
       // whites lit right up to the lid, a doll's glass eye: games lay this over the eye for the same reason, an 'eye occlusion' mesh)
-      const sh = 1 - (1 - .14) * (1 - .62 * up ** 1.4) * (1 - .24 * low) * (1 - .34 * corner);
+      const sh = 1 - (1 - .14) * (1 - .62 * up ** 1.4) * (1 - .4 * low ** 1.3) * (1 - .34 * corner);   // (the lower lid's: deeper, as a real lid's edge stands over the eye; lit up to it, the eye had sat in the cheek like a doll's)
       C.push(0, 0, 0, inside * Math.min(.82, sh));
       const wl = li >= 0 ? ss(-.0065 * es, -.001 * es, at[1]) : 0; J.push(li >= 0 ? li : head, head, 0, 0); W.push(wl, 1 - wl, 0, 0);
     }
@@ -608,7 +608,8 @@ function occOf(f, bones) {
   g.boundingSphere = new Sphere(new Vector3(0, .95, 0), 1.3); occs.set(key, g); return g;
 }
 // a real face's lashes: darker and greyer than the hair (near black for dark or red hair), lighter only for fair or grey hair
-const lashColour = hair => { const h = { h: 0, s: 0, l: 0 }; new Color(hair || '#3b2a1a').getHSL(h); return '#' + new Color('#120e0c').lerp(new Color('#6a625a'), ss(.3, .7, h.l)).getHexString(); };
+// (and a little of the hair's own brown in them: pure near-black, they read as drawn-on spikes)
+const lashColour = hair => { const h = { h: 0, s: 0, l: 0 }, c = new Color(hair || '#3b2a1a'); c.getHSL(h); return '#' + new Color('#120e0c').lerp(new Color('#6a625a'), ss(.3, .7, h.l)).lerp(c.multiplyScalar(.55), .3).getHexString(); };
 // the colour of each slot for this person
 // armour's colours: the plate's steel (outfit.armour.colour), leather (leather), a brigandine's cloth (cloth) and its rivets (rivets)
 function armourColours(sp) {
@@ -789,7 +790,8 @@ export function human(o = {}) {
       const k = s.a === 'eyes' ? ao : .28 + .72 * (s.a === 'skin' && p === headP ? ao + (1 - ao) * (sp.face.real ? .4 : .65) * ss(.35, .75, ao) : ao);
       if (s.a === 'skin') { C[j * 3] = col.r * Math.pow(k, .75); C[j * 3 + 1] = col.g * k; C[j * 3 + 2] = col.b * Math.pow(k, 1.15); } else { C[j * 3] = col.r * k; C[j * 3 + 1] = col.g * k; C[j * 3 + 2] = col.b * k; }
       // the grain of cloth, leather and skin laid on by the way each point faces (metres)
-      const lk = LAY[i], sc = TILES(s.k); U[j * 2] = (lk === 1 ? z : x) * sc; U[j * 2 + 1] = (lk ? y : z) * sc;
+      // (a real face's skin twice as fine: at the clothes' size its pores had read as a crocodile's scales a few millimetres across)
+      const lk = LAY[i], sc = TILES(s.k) * (s.k === 0 && sp.face.real && p === headP ? 2 : 1); U[j * 2] = (lk === 1 ? z : x) * sc; U[j * 2 + 1] = (lk ? y : z) * sc;
       // (hair: its strands are laid round the head from the crown, so they run out from it on top and down the sides and the back, the same either side)
       if (s.k === HAIRK && p === headP) { U[j * 2] = Math.atan2(abs(x), z - HC[2] + .0125) / PI * HAIR.round / 2; U[j * 2 + 1] = y * 16; }
       // (a real face's eyes: where each point is on the iris's picture, seen from in front, each eye's turned its own way; the white, and the
@@ -797,7 +799,9 @@ export function human(o = {}) {
       if (s.k === EYESK && sp.face.real && p === headP) {
         const EF = eyeOf(sp.face), ri = .0122 * esOf(sp.face) * Math.sin(27.5 * PI / 180) / IRIS.edge, lx = (abs(x) - EF[0]) / ri, ly = (y - HC[1] - EF[1]) / ri, an = (sp.face.aseed || 0) * 2.1 + (x > 0 ? 0 : 2.4), ca = Math.cos(an), sa = Math.sin(an);
         let u = ca * lx - sa * ly, v = sa * lx + ca * ly; const rr = Math.hypot(u, v), out = z - HC[2] < EF[2] + .0122 * esOf(sp.face) * Math.cos(27.6 * PI / 180) || rr > IRIS.edge;
-        if (out) { const k = 1.01 / Math.max(1e-6, rr); u *= k; v *= k; if (!(rr > 0)) u = 1.01; }
+        // (the white: on the ring round the iris's picture, by how far round the ball it is from the iris's edge, so its vessels lie on it)
+        if (out) { const r = .0122 * esOf(sp.face), cz = Math.min(1, Math.max(-1, (z - HC[2] - EF[2]) / r)), a = Math.acos(cz) - 27.5 * PI / 180, R = IRIS.white + .005 + (.985 - IRIS.white) * Math.min(1, Math.max(0, a / (42 * PI / 180)));
+          const k = R / Math.max(1e-6, rr); u *= k; v *= k; if (!(rr > 0)) u = R; }
         U[j * 2] = .5 + .5 * u; U[j * 2 + 1] = .5 + .5 * v;
       }
       const ws = p.SW[i * 4] + p.SW[i * 4 + 1] + p.SW[i * 4 + 2] + p.SW[i * 4 + 3] || 1;

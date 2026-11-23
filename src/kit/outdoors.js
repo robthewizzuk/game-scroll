@@ -26,7 +26,8 @@ import { timed } from './prof.js';
 import { BufferAttribute, BufferGeometry, Color, DataTexture, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, RGBAFormat, ConeGeometry, CylinderGeometry, DodecahedronGeometry, DoubleSide, Float32BufferAttribute, IcosahedronGeometry, LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, OrthographicCamera, SRGBColorSpace, Scene, SphereGeometry, Vector2, Vector3, Vector4, WebGLRenderTarget } from 'three';
 import { fbm } from './math.js';
 import { linksFor, linked } from './links.js';
-import { bakeRenderer as renderer } from './hd3d.js';
+import { bakeRenderer as renderer, groundLevel } from './hd3d.js';
+import { GroundRelief, readySink } from './ground-relief.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 export { looks, groundDetail, horizon } from './looks.js';
 export { Water } from './water.js';
@@ -34,7 +35,7 @@ export { Sea } from './sea.js';
 export { Marks } from './marks.js';
 export { Ground } from './ground.js';
 export { Cloth } from './cloth.js';
-import { looks as LOOKS } from './looks.js';
+import { looks as LOOKS, looksOf as LOOKS_OF } from './looks.js';
 import { rockArrays, RockMap } from './land-rock.js';
 import { pause, built, need, loading } from './slices.js';
 import { run, canRun } from './jobs.js';
@@ -54,11 +55,12 @@ const KINDS = {
  * 'cracked' | 'ridges' | 'smooth', or a function (x, z) => height for your own shape (gs.math.fbm
  * is handy). size: metres a side; segments: grid lines a side; low / high: the height range; seed;
  * smooth: passes of smoothing; steps: terraces (0 for none); colours: [[height, colour], ...] paints
- * by height (your look); material: your own instead.
+ * by height (your look); material: your own instead. bumps: drawn with looks.ground in a Next Gen view, the
+ * ground near the camera has real bumps (lumps, stones, furrows, ruts) by quality; false for none (land.bumps).
  */
 export class Land {
-  constructor({ kind = 'hills', size = 200, segments = 96, low = -5, high = 20, seed = 1, smooth = 1, steps = 0, colours = null, material = null, edge = 0, link = true } = {}) {
-    Object.assign(this, { size, segments, low, high });
+  constructor({ kind = 'hills', size = 200, segments = 96, low = -5, high = 20, seed = 1, smooth = 1, steps = 0, colours = null, material = null, edge = 0, link = true, bumps = true } = {}) {
+    Object.assign(this, { size, segments, low, high, bumps }); this.relief = null;
     this.links = linksFor(null, link); this.links?.join('land', this);   // (the weather, marks, cloth and sounds made beside it find the ground by themselves: links.js)
     const random = createSeededRandom(seed);
     const own = typeof kind === 'function' ? (g) => {
@@ -77,6 +79,7 @@ export class Land {
     this.z = this.mesh.geometry.attributes.position.array;   // local z is world height
     if (colours) this.paint(colours);
     this.grassScene = null; this.grassMesh = null; this.time = 0; this.meadows = []; this.parting = null; this.rock = null;
+    if (this.bumpsFit()) readySink(this);   // (lowered under its real bumps near the camera: set before the material is first drawn)
   }
   /** The ground height at world x, z (between grid points it's blended); with land.rocks(), the top of the rock where rock stands over the ground. */
   height(x, z) { return this.rock ? this.rock.map.top(x, z) : this.height0(x, z); }
@@ -107,6 +110,7 @@ export class Land {
     }
     const g = this.mesh.geometry; g.attributes.position.needsUpdate = true; g.computeVertexNormals(); g.computeBoundingSphere(); if (this.colours) this.paint(this.colours);
     if (this.rock) this.rocks(this.rock.options);   // (the rock stands on the land as it now is)
+    this.relief?.read();
     return this;
   }
   /**
@@ -119,7 +123,7 @@ export class Land {
       const c = i % (seg + 1), r = Math.floor(i / (seg + 1)), x = -S / 2 + c * S / seg, z = -S / 2 + r * S / seg, m = fn(x, z, this.height(x, z), this.slope(x, z));
       for (let k = 0; k < 4; k++) a[i * 4 + k] = m[k] || 0;
     }
-    g.setAttribute('gsMask', new BufferAttribute(a, 4)); return this;
+    g.setAttribute('gsMask', new BufferAttribute(a, 4)); this.relief?.read(); return this;
   }
   /** Colours the land by height: [[height, colour], ...] blended in between. */
   paint(stops) {
@@ -159,7 +163,7 @@ export class Land {
       const R = this.rock; R.group.removeFromParent(); R.group.traverse(m => m.geometry?.dispose()); if (R.own) R.material.dispose();
       this.mesh.geometry.setIndex(R.index0); this.rock = null;
     }
-    if (o === false) return null;
+    if (o === false) { this.relief?.read(); return null; }
     const n = this.segments, w = n + 1, g = this.mesh.geometry, I = g.index.array, Z = new Float32Array(w * w); for (let i = 0; i < w * w; i++) Z[i] = this.z[i * 3 + 2];
     const cut = I[0] === 0 && I[1] === w && I[2] === 1 && I[3] === w && I[4] === w + 1 && I[5] === 1, ca = g.attributes.color;
     const lin = (c, d) => { const k = new Color(c ?? d); return [k.r, k.g, k.b]; }, K = o.colours || {};
@@ -191,6 +195,7 @@ export class Land {
     }
     this.object.add(group);
     this.rock = { group, material, own: !o.material, options: o, index0, holes: A.holes, tris, pieces: group.children.length, ms: A.stats.ms, map: new RockMap(A, grid, opts, (x, z) => this.height0(x, z)) };
+    this.relief?.read();   // (the squares a cave took away)
     return group;
   }
   /** What a thing at height y stands on at x, z: the highest ground or rock at or under y + reach (a cave's floor, a ledge, the ground under an overhang). Without rocks: the land's height. */
@@ -307,9 +312,10 @@ export class Land {
     return props.scatter(name, count, { x0: -h, z0: -h, x1: h, z1: h }, { ...o, y: (x, z) => this.height(x, z),
       keepOut: (x, z) => { const y = this.height(x, z); return y < above || y > below || this.slope(x, z) > steep || !!(this.rock && this.rocky(x, z)) || !!keepOut?.(x, z); } });
   }
-  /** Each frame: sways the grass and hides tufts far from the camera. */
+  /** Each frame: sways the grass and hides tufts far from the camera, and lays the real bumps round the camera. */
   update(dt, camera = null) {
     this.time += dt;
+    if (camera) this.bumpsNear(camera);
     if (this.grassScene) {
       const w = linked(this.wind, this.links, 'wind'), k = w && camera ? w.at(camera.position.x, camera.position.z).gust : 1;
       this.grassScene.traverse(o => { if (!o.isMesh) return; updateGrass(o, this.time); const u = (o.userData.grassMaterial || o.material)?.userData?.grassUniforms; if (w && u?.windStrength) u.windStrength.value = w.speed * k * w.grass; });
@@ -326,7 +332,15 @@ export class Land {
     }
     return this;
   }
-  dispose() { this.object.traverse(o => { o.geometry?.dispose(); }); this.object.removeFromParent(); }
+  // the real bumps near the camera (ground-relief.js): made, remade at another quality, or let go
+  bumpsFit() { const m = this.mesh.material; return this.bumps !== false && !Array.isArray(m) && !!m?.isMeshStandardMaterial && LOOKS_OF(m).includes('ground'); }
+  bumpsNear(camera) {
+    const m = this.mesh.material, level = this.bumpsFit() ? groundLevel() : 0;
+    if (this.relief && (this.relief.level !== level || this.relief.base !== m)) { this.relief.dispose(); this.relief = null; }
+    if (!this.relief && level) this.relief = new GroundRelief(this, level);
+    this.relief?.update(camera);
+  }
+  dispose() { this.relief?.dispose(); this.relief = null; this.object.traverse(o => { o.geometry?.dispose(); }); this.object.removeFromParent(); }
 }
 
 // A tuft of grass: narrow ribbons that taper to a point and curve outwards, leaning every way, and a few

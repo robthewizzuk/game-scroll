@@ -9,6 +9,8 @@
 // Kit use only: games reach it through gs.models.sculpt (with a cell size) and gs.models.human.
 // (No three.js in here: people are sculpted in background workers, which load only this and the thinner.)
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
+import { core, coreReady, fresh, gridNets, R as REC, T as KT } from './sculpt-core.js';
+import { source as coreSource } from './sculpt-core-wasm.js';
 
 const sqrt = Math.sqrt, abs = Math.abs, mx = Math.max, mn = Math.min, PI = Math.PI;
 const cl = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
@@ -119,12 +121,12 @@ export class Loft {
 const rotOf = s => { const [rx, ry, rz] = s.rot || [0, 0, 0], a = Math.cos(rx), b = Math.sin(rx), c = Math.cos(ry), d = Math.sin(ry), e = Math.cos(rz), f = Math.sin(rz); return [c * e, a * f + b * e * d, b * f - a * e * d, -c * f, a * e - b * f * d, b * e + a * f * d, d, -b * c, a * c]; };
 const box3 = (c, r) => ({ lo: [c[0] - r, c[1] - r, c[2] - r], hi: [c[0] + r, c[1] + r, c[2] + r] });
 
-// each kind: (shape) => { d(x, y, z), lo, hi } in the sculpt's space
+// each kind: (shape) => { d(x, y, z), lo, hi } in the sculpt's space; e: the same as numbers for sculpt-core.c ([kind, ...]; L: its loft)
 const KINDS = {
   // { ball: r | [rx, ry, rz], at, rot }
   ball(s) {
     const [ax, ay, az] = s.at || [0, 0, 0];
-    if (typeof s.ball === 'number') { const r = s.ball; return { d: (x, y, z) => { x -= ax; y -= ay; z -= az; return sqrt(x * x + y * y + z * z) - r; }, ...box3([ax, ay, az], r) }; }
+    if (typeof s.ball === 'number') { const r = s.ball; return { d: (x, y, z) => { x -= ax; y -= ay; z -= az; return sqrt(x * x + y * y + z * z) - r; }, ...box3([ax, ay, az], r), e: [KT.SPHERE, ax, ay, az, r] }; }
     const [rx, ry, rz] = s.ball, R = rotOf(s), small = mn(rx, ry, rz), ix = 1 / rx, iy = 1 / ry, iz = 1 / rz;
     return {
       d(x, y, z) {
@@ -132,7 +134,7 @@ const KINDS = {
         const X = (R[0] * x + R[1] * y + R[2] * z) * ix, Y = (R[3] * x + R[4] * y + R[5] * z) * iy, Z = (R[6] * x + R[7] * y + R[8] * z) * iz;
         const k0 = sqrt(X * X + Y * Y + Z * Z), k1 = sqrt(X * X * ix * ix + Y * Y * iy * iy + Z * Z * iz * iz);
         return k1 < 1e-6 ? -small : k0 * (k0 - 1) / k1;
-      }, ...box3([ax, ay, az], mx(rx, ry, rz)),
+      }, ...box3([ax, ay, az], mx(rx, ry, rz)), e: [KT.ELLIPSOID, ax, ay, az, ...R, ix, iy, iz, small],
     };
   },
   // { box: [w, h, d], round, at, rot }
@@ -144,7 +146,7 @@ const KINDS = {
         const qx = abs(R[0] * x + R[1] * y + R[2] * z) - hx, qy = abs(R[3] * x + R[4] * y + R[5] * z) - hy, qz = abs(R[6] * x + R[7] * y + R[8] * z) - hz;
         const ox = mx(qx, 0), oy = mx(qy, 0), oz = mx(qz, 0);
         return sqrt(ox * ox + oy * oy + oz * oz) + mn(mx(qx, qy, qz), 0) - r;
-      }, ...box3([ax, ay, az], sqrt(s.box[0] ** 2 + s.box[1] ** 2 + s.box[2] ** 2) / 2),
+      }, ...box3([ax, ay, az], sqrt(s.box[0] ** 2 + s.box[1] ** 2 + s.box[2] ** 2) / 2), e: [KT.BOX, ax, ay, az, ...R, hx, hy, hz, r],
     };
   },
   // { taper: [[x, y, z], [x, y, z]], r: [r at the first end, r at the second] | r }: a limb, a finger, a barrel
@@ -160,6 +162,7 @@ const KINDS = {
         return (sqrt(x2 * a2 * il2) + yy * rr) * il2 - r1;
       },
       lo: [mn(a[0], b[0]) - R, mn(a[1], b[1]) - R, mn(a[2], b[2]) - R], hi: [mx(a[0], b[0]) + R, mx(a[1], b[1]) + R, mx(a[2], b[2]) + R],
+      e: [KT.TAPER, a[0], a[1], a[2], bx, by, bz, l2, rr, a2, il2, sg, r1, r2],
     };
   },
   // { rod: [[x, y, z], [x, y, z]], r, round }: a cylinder with flat ends between two points
@@ -172,6 +175,7 @@ const KINDS = {
         return mn(mx(dr, dy), 0) + sqrt(mx(dr, 0) ** 2 + mx(dy, 0) ** 2) - ro;
       },
       lo: [mn(a[0], b[0]) - r, mn(a[1], b[1]) - r, mn(a[2], b[2]) - r], hi: [mx(a[0], b[0]) + r, mx(a[1], b[1]) + r, mx(a[2], b[2]) + r],
+      e: [KT.ROD, a[0], a[1], a[2], ux, uy, uz, L, r, ro],
     };
   },
   // { torus: [ring radius, tube radius], at, rot }: lying flat (round its own y)
@@ -179,17 +183,19 @@ const KINDS = {
     const [ax, ay, az] = s.at || [0, 0, 0], R = rotOf(s), [A, B] = s.torus;
     return {
       d(x, y, z) { x -= ax; y -= ay; z -= az; const X = R[0] * x + R[1] * y + R[2] * z, Y = R[3] * x + R[4] * y + R[5] * z, Z = R[6] * x + R[7] * y + R[8] * z, q = sqrt(X * X + Z * Z) - A; return sqrt(q * q + Y * Y) - B; },
-      ...box3([ax, ay, az], A + B),
+      ...box3([ax, ay, az], A + B), e: [KT.TORUS, ax, ay, az, ...R, A, B],
     };
   },
   // { field: (x, y, z) => metres outside (negative inside), lo, hi }: a shape measured by a function of its own (a face's opening for an eye, hair that thins to nothing at its edge)
   // (m, out: an outline of its own, as a band's or a patch's: m(x, y, z) is how far outside it a point is; what lies inside is this shape's, and its edge is made straight)
   // (along, loop: for a row of stitching round its outline, as a band's: see `stitch` below)
-  field(s) { return s.m ? { d: s.field, m: s.m, out: s.out || 0, lo: s.lo.slice(), hi: s.hi.slice(), along: s.along || null, loop: s.loop || 0 } : { d: s.field, lo: s.lo.slice(), hi: s.hi.slice() }; },
+  // (core: { e, L, sub, subAt }: the same as numbers, for a field sculpt-core.c knows (human-head.js hairShape, the neck into a top); L: its loft;
+  // sub: shapes it measures, made ready, their records' places at subAt)
+  field(s) { const c = s.core || {}, k = { e: c.e, L: c.L, sub: c.sub, subAt: c.subAt }; return s.m ? { d: s.field, m: s.m, out: s.out || 0, lo: s.lo.slice(), hi: s.hi.slice(), along: s.along || null, loop: s.loop || 0, ...k } : { d: s.field, lo: s.lo.slice(), hi: s.hi.slice(), ...k }; },
   // { loft: Loft | rows, out }: a body part in slices (see Loft); out: grown by this much (a coat over a body)
   loft(s) {
     const L = s.loft instanceof Loft ? s.loft : new Loft(s.loft), o = s.out || 0;
-    return { d: o ? (x, y, z) => L.d(x, y, z) - o : (x, y, z) => L.d(x, y, z), lo: L.lo.map(v => v - o), hi: L.hi.map(v => v + o), loft: L };
+    return { d: o ? (x, y, z) => L.d(x, y, z) - o : (x, y, z) => L.d(x, y, z), lo: L.lo.map(v => v - o), hi: L.hi.map(v => v + o), loft: L, e: [KT.LOFT, 0, o], L };
   },
   // { band: Loft, y: [from, to], out, th: [from, to] }: a ring round a loft (a belt, a cuff, a collar, a boot top); th: only part of the way round
   band(s) {
@@ -204,7 +210,7 @@ const KINDS = {
     };
     // (along its edges, for a row of stitching: metres round from the back, once round being `loop`)
     const cm = L.sec(ym), loop = 2 * PI * sqrt(cm[0] * mx(cm[1], cm[6])), along = (x, y, z) => { const c = L.sec(y); return (Math.atan2(x - c[3], z - c[2]) + PI) / (2 * PI) * loop; };
-    return { d: (x, y, z) => smax(L.wall(L.sec(y), x, z) - o, m(x, y, z), e), m, lo, hi, out: o, along, loop: th ? 0 : loop };
+    return { d: (x, y, z) => smax(L.wall(L.sec(y), x, z) - o, m(x, y, z), e), m, lo, hi, out: o, along, loop: th ? 0 : loop, e: [KT.BAND, 0, o, ym, hh, e, th ? 1 : 0, tm, tw], L };
   },
   // { patch: Loft, at: [angle, y], size: [w, h], turn, round, out }: a flat piece laid on a loft's wall
   // (a pocket, a flap, a strap, a badge): w across, h up, turned by `turn`, standing `out` proud
@@ -223,7 +229,7 @@ const KINDS = {
       local(x, y, z, q); const u = cl(q[0], -hw, hw), v = cl(q[1], -hh, hh), du = hw - abs(u), dv = hh - abs(v);
       return dv <= du ? (v < 0 ? u + hw : 2 * hw + 2 * hh + hw - u) : (u > 0 ? 2 * hw + v + hh : 4 * hw + 2 * hh + hh - v);
     };
-    return { d: (x, y, z) => smax(L.wall(L.sec(y), x, z) - o, m(x, y, z), e), m, lo, hi, out: o, along, loop };
+    return { d: (x, y, z) => smax(L.wall(L.sec(y), x, z) - o, m(x, y, z), e), m, lo, hi, out: o, along, loop, e: [KT.PATCH, 0, 0, t0, y0, hw, hh, o, r, e, ct, st], L };
   },
 };
 const kindOf = s => Object.keys(KINDS).find(k => s[k] !== undefined);
@@ -278,8 +284,32 @@ export function ready(shapes, blend = .01) {
     const gr = s.grow, grow = !gr ? g => g : s.cut ? g => (x, y, z) => g(x, y, z) + gr(x, y, z) : g => (x, y, z) => g(x, y, z) - gr(x, y, z);
     if (gr) { const gm = s.growMax ?? .01; for (const b of [lo, hi, bl, bh]) for (let a = 0; a < 3; a++) b[a] += b === lo || b === bl ? -gm : gm; }
     const dd = grow(wrap(d)), m = c.m ? side(sp ? sp(c.m) : c.m) : null, along = c.m && c.along ? side(sp ? sp(c.along) : c.along) : null;
-    return { i, m, out: c.out || 0, d: dd, d0: wob ? grow(wrap(f)) : dd, lo, hi, bl, bh, wob, k: s.blend ?? blend, cut: !!s.cut, ghost: !!s.ghost, paint: !!s.paint, slot: s.slot ?? null, bone: s.bone ?? null, tag: s.tag ?? null, mirror: mir, flip, src: s, loft: c.loft || null, along, loop: c.loop || 0 };
+    const o = { i, m, out: c.out || 0, d: dd, d0: wob ? grow(wrap(f)) : dd, lo, hi, bl, bh, wob, k: s.blend ?? blend, cut: !!s.cut, ghost: !!s.ghost, paint: !!s.paint, slot: s.slot ?? null, bone: s.bone ?? null, tag: s.tag ?? null, mirror: mir, flip, src: s, loft: c.loft || null, along, loop: c.loop || 0 };
+    if (core()) toCore(o, c, s, mir, flip);
+    return o;
   });
+}
+// A ready shape measured by sculpt-core.c: its record of numbers (sculpt-core.js R), and d0, d and m that measure there (the same
+// numbers to the last bit). What is a function of the game's own (a field, folds, grow) stays a JavaScript function, called back.
+const SLOTS = new Map(), slotId = v => { if (v == null) return -1; let k = SLOTS.get(v); if (k === undefined) SLOTS.set(v, k = SLOTS.size); return k; };
+function toCore(o, c, s, mir, flip) {
+  const e = c.e && !s.grow ? c.e : null, P = REC.P, clips = s.clip ? (Array.isArray(s.clip[0][0]) ? s.clip : [s.clip]) : [], np = e ? e.length - 1 : 0;
+  const r = o.rec = new Float64Array(P + np + clips.length * 5);
+  r[REC.TYPE] = e ? e[0] : KT.JS; r[REC.K] = o.k; r[REC.CUT] = o.cut ? 1 : 0; r[REC.MIR] = mir ? 1 : 0; r[REC.FLIP] = !mir && flip ? 1 : 0;
+  for (let a = 0; a < 3; a++) { r[REC.BL + a] = o.bl[a]; r[REC.BH + a] = o.bh[a]; }
+  o.js0 = o.d0; o.jsd = o.d;   // (what sculpt-core.c calls back for what it can't measure itself)
+  r[REC.I] = o.i; r[REC.MK] = e && (e[0] === KT.BAND || e[0] === KT.PATCH || e[0] === KT.HAIR) ? 1 : o.m ? 2 : 0; r[REC.OUT] = o.out; r[REC.SLOT] = slotId(o.slot); r[REC.OVER] = s.over ? slotId(s.over) : -1; r[REC.WOB] = o.wob;
+  if (e) {
+    for (let j = 1; j < e.length; j++) r[P + j - 1] = e[j];
+    o.recLoft = c.L || null; if (c.sub) { o.recSub = c.sub; o.recSubAt = P + c.subAt; }
+    if (s.space) { const at = s.space.at || [0, 0, 0], Rs = rotOf(s.space); r[REC.SP] = 1; for (let a = 0; a < 3; a++) r[REC.SPAT + a] = at[a]; for (let a = 0; a < 9; a++) r[REC.SPR + a] = Rs[a]; }
+    if (s.shell) r[REC.SHELL] = s.shell / 2;
+    r[REC.NCLIP] = clips.length; r[REC.CLIPS] = P + np;
+    clips.forEach(([[cx, cy, cz], off, soft = .004], j) => r.set([cx, cy, cz, off, soft], P + np + j * 5));
+    const lump = s.lumpy || [1, 0]; r[REC.LH] = lump[1]; r[REC.LQ] = 1 / lump[0]; r[REC.FULL] = s.folds ? 0 : 1;
+  }
+  // (a point at a time, d0, d and m stay JavaScript's: a call into WebAssembly for one point costs more than the sum saves. Whole grids
+  // and lists of points are measured there)
 }
 // ---- a line on the surface made ready (mesh()'s `lines`): its measure is OFF outside its box, and a loop's count is a whole number of periods
 // (REACH: how far either side of a line its picture can go, a little more than the 8 mm the picture is drawn across; a line's box is
@@ -386,29 +416,37 @@ export function mesh(shapes, { cell = .006, blend = .01, ao = true, reach = .1, 
   const measure0 = (l, x, y, z) => { let d = 1e9; for (let j = 0; j < l.length; j++) { const s = l[j], e = s.d0(x, y, z); d = s.cut ? smax(d, -e, s.k) : smin(d, e, s.k); } return d; };
   // every shape, skipping those too far to matter (for the coarse grid)
   const all = (x, y, z) => { let d = 1e9; for (let j = 0; j < solid.length; j++) { const s = solid[j], g = boxGap(s, x, y, z); if (s.cut ? d + g >= s.k : g >= d + s.k) continue; const e = s.d0(x, y, z); d = s.cut ? smax(d, -e, s.k) : smin(d, e, s.k); } return d; };
-  const gx1 = bx + 1, gy1 = by + 1, G = new Float32Array(gx1 * gy1 * (bz + 1));
-  for (let k = 0, q = 0; k <= bz; k++) for (let j = 0; j <= by; j++) for (let i = 0; i <= bx; i++, q++) G[q] = all(lo[0] + i * bs, lo[1] + j * bs, lo[2] + k * bs);
-  // each block: the shapes that reach it, then every grid point measured (near a surface) or filled in (far)
-  const lists = new Array(bx * by * bz), F = new Float32Array(nx * ny * nz), nearB = [];
-  for (let k = 0, q = 0; k < bz; k++) for (let j = 0; j < by; j++) for (let i = 0; i < bx; i++, q++) {
-    const x0 = lo[0] + i * bs, y0 = lo[1] + j * bs, z0 = lo[2] + k * bs; let l = NONE;
-    for (let n = 0; n < solid.length; n++) {
-      const s = solid[n]; let ax0 = x0, ax1 = x0 + bs;
-      if (s.mirror) { if (ax0 < 0 && ax1 > 0) { ax1 = mx(-ax0, ax1); ax0 = 0; } else if (ax1 <= 0) { const t = -ax1; ax1 = -ax0; ax0 = t; } }
-      const a = mx(s.bl[0] - ax1, ax0 - s.bh[0], 0), b = mx(s.bl[1] - y0 - bs, y0 - s.bh[1], 0), c = mx(s.bl[2] - z0 - bs, z0 - s.bh[2], 0), t = thr + s.k;
-      if (a * a + b * b + c * c < t * t) { if (l === NONE) l = []; l.push(s); }
-    }
-    lists[q] = l;
-    const mid = l.length ? measure0(l, x0 + bs / 2, y0 + bs / 2, z0 + bs / 2) : 1e3, far = abs(mid) > skip;
-    const ie = i === bx - 1 ? B : B - 1, je = j === by - 1 ? B : B - 1, ke = k === bz - 1 ? B : B - 1;
-    if (!far) { nearB.push(i, j, k); for (let c = 0; c <= ke; c++) for (let b = 0; b <= je; b++) { let at = i * B + nx * (j * B + b + ny * (k * B + c)); for (let a = 0; a <= ie; a++, at++) F[at] = measure0(l, x0 + a * cell, y0 + b * cell, z0 + c * cell); } }
-    else {
-      const g = i + gx1 * (j + gy1 * k), g0 = G[g], g1 = G[g + 1], g2 = G[g + gx1], g3 = G[g + gx1 + 1], h = g + gx1 * gy1, g4 = G[h], g5 = G[h + 1], g6 = G[h + gx1], g7 = G[h + gx1 + 1];
-      for (let c = 0; c <= ke; c++) { const w = c / B; for (let b = 0; b <= je; b++) { const v = b / B, p0 = g0 + (g2 - g0) * v + (g4 - g0 + (g6 - g4 - g2 + g0) * v) * w, p1 = g1 + (g3 - g1) * v + (g5 - g1 + (g7 - g5 - g3 + g1) * v) * w; let at = i * B + nx * (j * B + b + ny * (k * B + c)); for (let a = 0; a <= ie; a++, at++) F[at] = p0 + (p1 - p0) * a / B; } }
+  // (sculpt-core.c: the same sums in WebAssembly, the grid and the surface nets over it at once)
+  const X = core(); if (X) fresh();
+  const W = X ? gridNets(S, solid, ghosts, paints, lo, B, nb, cell, skip, thr) : null;
+  try {
+  let F, lists, nearB;
+  if (W) ({ F, nearB } = W);
+  else {
+    const gx1 = bx + 1, gy1 = by + 1, G = new Float32Array(gx1 * gy1 * (bz + 1));
+    for (let k = 0, q = 0; k <= bz; k++) for (let j = 0; j <= by; j++) for (let i = 0; i <= bx; i++, q++) G[q] = all(lo[0] + i * bs, lo[1] + j * bs, lo[2] + k * bs);
+    // each block: the shapes that reach it, then every grid point measured (near a surface) or filled in (far)
+    lists = new Array(bx * by * bz); F = new Float32Array(nx * ny * nz); nearB = [];
+    for (let k = 0, q = 0; k < bz; k++) for (let j = 0; j < by; j++) for (let i = 0; i < bx; i++, q++) {
+      const x0 = lo[0] + i * bs, y0 = lo[1] + j * bs, z0 = lo[2] + k * bs; let l = NONE;
+      for (let n = 0; n < solid.length; n++) {
+        const s = solid[n]; let ax0 = x0, ax1 = x0 + bs;
+        if (s.mirror) { if (ax0 < 0 && ax1 > 0) { ax1 = mx(-ax0, ax1); ax0 = 0; } else if (ax1 <= 0) { const t = -ax1; ax1 = -ax0; ax0 = t; } }
+        const a = mx(s.bl[0] - ax1, ax0 - s.bh[0], 0), b = mx(s.bl[1] - y0 - bs, y0 - s.bh[1], 0), c = mx(s.bl[2] - z0 - bs, z0 - s.bh[2], 0), t = thr + s.k;
+        if (a * a + b * b + c * c < t * t) { if (l === NONE) l = []; l.push(s); }
+      }
+      lists[q] = l;
+      const mid = l.length ? measure0(l, x0 + bs / 2, y0 + bs / 2, z0 + bs / 2) : 1e3, far = abs(mid) > skip;
+      const ie = i === bx - 1 ? B : B - 1, je = j === by - 1 ? B : B - 1, ke = k === bz - 1 ? B : B - 1;
+      if (!far) { nearB.push(i, j, k); for (let c = 0; c <= ke; c++) for (let b = 0; b <= je; b++) { let at = i * B + nx * (j * B + b + ny * (k * B + c)); for (let a = 0; a <= ie; a++, at++) F[at] = measure0(l, x0 + a * cell, y0 + b * cell, z0 + c * cell); } }
+      else {
+        const g = i + gx1 * (j + gy1 * k), g0 = G[g], g1 = G[g + 1], g2 = G[g + gx1], g3 = G[g + gx1 + 1], h = g + gx1 * gy1, g4 = G[h], g5 = G[h + 1], g6 = G[h + gx1], g7 = G[h + gx1 + 1];
+        for (let c = 0; c <= ke; c++) { const w = c / B; for (let b = 0; b <= je; b++) { const v = b / B, p0 = g0 + (g2 - g0) * v + (g4 - g0 + (g6 - g4 - g2 + g0) * v) * w, p1 = g1 + (g3 - g1) * v + (g5 - g1 + (g7 - g5 - g3 + g1) * v) * w; let at = i * B + nx * (j * B + b + ny * (k * B + c)); for (let a = 0; a <= ie; a++, at++) F[at] = p0 + (p1 - p0) * a / B; } }
+      }
     }
   }
   const t1 = now();
-  let { P, Q, I, n } = nets(F, nx, ny, nz, nearB, B, lo, cell); const ni = I.length;
+  let { P, Q, I, n } = W || nets(F, nx, ny, nz, nearB, B, lo, cell); const ni = I.length;
   const t2 = now();
   // ---- whose surface each point is: the nearest shape's (a carved wall belongs to its carver only if it names a slot)
   const listAt = (x, y, z) => lists[cl(((x - lo[0]) / bs) | 0, 0, bx - 1) + bx * (cl(((y - lo[1]) / bs) | 0, 0, by - 1) + by * cl(((z - lo[2]) / bs) | 0, 0, bz - 1))];
@@ -419,26 +457,30 @@ export function mesh(shapes, { cell = .006, blend = .01, ao = true, reach = .1, 
   let own = new Int16Array(n), press = wob ? new Float32Array(n) : null; const E = new Float64Array(64);
   // A band or a patch (a belt, a pocket, a strap) owns what lies inside its outline where the surface is its
   // own; where two lie over each other, the one that stands proudest.
-  for (let i = 0; i < n; i++) {
-    const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], l = listAt(x, y, z), m = mn(l.length, 64); let d = 1e9, live = 0, last = -1, dec = -1, top = -1;
-    for (let j = 0; j < m; j++) {
-      const s = l[j], e = E[j] = boxGap(s, x, y, z) > s.k + .012 ? 1e3 : s.d0(x, y, z);
-      if (s.m) { if (abs(e) < s.k + .004 && s.out >= top && s.m(x, y, z) < 0) { top = s.out; dec = j; } continue; }
-      d = s.cut ? smax(d, -e, s.k) : smin(d, e, s.k);
-      if (abs(e) < s.k + .012 && !(s.cut && s.slot == null)) { live++; last = j; }
-    }
-    let bj = dec >= 0 ? dec : last;
-    if (dec < 0 && live > 1) {
-      let best = -1;
-      for (let c = 0; c < m; c++) {
-        const sc = l[c]; if (sc.m || abs(E[c]) >= sc.k + .012 || (sc.cut && sc.slot == null)) continue;
-        let r = 1e9; for (let j = 0; j < m; j++) { const s = l[j], e = E[j]; if (j === c || s.m) continue; r = s.cut ? smax(r, -e, s.k) : smin(r, e, s.k); }
-        const v = abs(r - d); if (v > best) { best = v; bj = c; }
+  if (W) own = W.own(P, n, press);
+
+  else {
+    for (let i = 0; i < n; i++) {
+      const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], l = listAt(x, y, z), m = mn(l.length, 64); let d = 1e9, live = 0, last = -1, dec = -1, top = -1;
+      for (let j = 0; j < m; j++) {
+        const s = l[j], e = E[j] = boxGap(s, x, y, z) > s.k + .012 ? 1e3 : s.d0(x, y, z);
+        if (s.m) { if (abs(e) < s.k + .004 && s.out >= top && s.m(x, y, z) < 0) { top = s.out; dec = j; } continue; }
+        d = s.cut ? smax(d, -e, s.k) : smin(d, e, s.k);
+        if (abs(e) < s.k + .012 && !(s.cut && s.slot == null)) { live++; last = j; }
       }
+      let bj = dec >= 0 ? dec : last;
+      if (dec < 0 && live > 1) {
+        let best = -1;
+        for (let c = 0; c < m; c++) {
+          const sc = l[c]; if (sc.m || abs(E[c]) >= sc.k + .012 || (sc.cut && sc.slot == null)) continue;
+          let r = 1e9; for (let j = 0; j < m; j++) { const s = l[j], e = E[j]; if (j === c || s.m) continue; r = s.cut ? smax(r, -e, s.k) : smin(r, e, s.k); }
+          const v = abs(r - d); if (v > best) { best = v; bj = c; }
+        }
+      }
+      const o = bj < 0 ? null : l[bj]; own[i] = o ? o.i : -1;
+      for (let j = 0; j < paints.length; j++) { const s = paints[j]; if (boxGap(s, x, y, z) === 0 && s.d(x, y, z) < 0 && (!s.src.over || (o && o.slot === s.src.over))) own[i] = s.i; }
+      if (press && o && o.wob) press[i] = (E[bj] - o.d(x, y, z)) / o.wob;   // how far its lumps and folds will move it (-1..1)
     }
-    const o = bj < 0 ? null : l[bj]; own[i] = o ? o.i : -1;
-    for (let j = 0; j < paints.length; j++) { const s = paints[j]; if (boxGap(s, x, y, z) === 0 && s.d(x, y, z) < 0 && (!s.src.over || (o && o.slot === s.src.over))) own[i] = s.i; }
-    if (press && o && o.wob) press[i] = (E[bj] - o.d(x, y, z)) / o.wob;   // how far its lumps and folds will move it (-1..1)
   }
   // ---- lines on the surface (seams, rows of stitching): where one passes between two points, the nearer is slid along the surface onto it
   // (before the outlines: where a line meets the edge of a pocket or a belt, that edge wins)
@@ -530,22 +572,25 @@ export function mesh(shapes, { cell = .006, blend = .01, ao = true, reach = .1, 
     const a = F[p] + (F[p + 1] - F[p]) * u, b = F[p + nx] + (F[p + nx + 1] - F[p + nx]) * u, c = F[q] + (F[q + 1] - F[q]) * u, e = F[q + nx] + (F[q + nx + 1] - F[q + nx]) * u, l0 = a + (b - a) * v;
     return l0 + (c + (e - c) * v - l0) * (fz - k);
   };
-  for (let i = 0; i < n; i++) {
-    let x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2]; const l = listAt(x, y, z);
-    // pressed onto the true surface (lumps, folds and all): a step along the quick normal, then one along the true one
-    { const f = cl(measure(l, x, y, z), -.015, .015); x -= f * Q[i * 3]; y -= f * Q[i * 3 + 1]; z -= f * Q[i * 3 + 2]; }
-    const a = measure(l, x + h, y - h, z - h), b = measure(l, x - h, y - h, z + h), c = measure(l, x - h, y + h, z - h), e = measure(l, x + h, y + h, z + h);
-    let gx = a - b - c + e, gy = -a - b + c + e, gz = -a + b - c + e; const gl = sqrt(gx * gx + gy * gy + gz * gz) || 1; gx /= gl; gy /= gl; gz /= gl;
-    if (gx * Q[i * 3] + gy * Q[i * 3 + 1] + gz * Q[i * 3 + 2] > .2) { const f = cl((a + b + c + e) * .25, -.004, .004); x -= f * gx; y -= f * gy; z -= f * gz; }
-    P[i * 3] = x; P[i * 3 + 1] = y; P[i * 3 + 2] = z; N[i * 3] = gx; N[i * 3 + 1] = gy; N[i * 3 + 2] = gz;
-    if (ao) {   // how much stands over this point, a few steps out along its normal (ghosts measured as they are)
-      let occ = 0, w = 1, tot = 0;
-      for (let s = 0; s < 5; s++) {
-        const r = reach * (.06 + .235 * s), px = x + gx * r, py = y + gy * r, pz = z + gz * r; let v = sample(px, py, pz);
-        for (let g = 0; g < ghosts.length; g++) { const G0 = ghosts[g]; if (boxGap(G0, px, py, pz) < v) v = mn(v, G0.d(px, py, pz)); }
-        occ += mx(0, r - v) / r * w; tot += w; w *= .8;
+  if (W) W.normals(P, Q, n, N, AO, h, reach, ao);
+  else {
+    for (let i = 0; i < n; i++) {
+      let x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2]; const l = listAt(x, y, z);
+      // pressed onto the true surface (lumps, folds and all): a step along the quick normal, then one along the true one
+      { const f = cl(measure(l, x, y, z), -.015, .015); x -= f * Q[i * 3]; y -= f * Q[i * 3 + 1]; z -= f * Q[i * 3 + 2]; }
+      const a = measure(l, x + h, y - h, z - h), b = measure(l, x - h, y - h, z + h), c = measure(l, x - h, y + h, z - h), e = measure(l, x + h, y + h, z + h);
+      let gx = a - b - c + e, gy = -a - b + c + e, gz = -a + b - c + e; const gl = sqrt(gx * gx + gy * gy + gz * gz) || 1; gx /= gl; gy /= gl; gz /= gl;
+      if (gx * Q[i * 3] + gy * Q[i * 3 + 1] + gz * Q[i * 3 + 2] > .2) { const f = cl((a + b + c + e) * .25, -.004, .004); x -= f * gx; y -= f * gy; z -= f * gz; }
+      P[i * 3] = x; P[i * 3 + 1] = y; P[i * 3 + 2] = z; N[i * 3] = gx; N[i * 3 + 1] = gy; N[i * 3 + 2] = gz;
+      if (ao) {   // how much stands over this point, a few steps out along its normal (ghosts measured as they are)
+        let occ = 0, w = 1, tot = 0;
+        for (let s = 0; s < 5; s++) {
+          const r = reach * (.06 + .235 * s), px = x + gx * r, py = y + gy * r, pz = z + gz * r; let v = sample(px, py, pz);
+          for (let g = 0; g < ghosts.length; g++) { const G0 = ghosts[g]; if (boxGap(G0, px, py, pz) < v) v = mn(v, G0.d(px, py, pz)); }
+          occ += mx(0, r - v) / r * w; tot += w; w *= .8;
+        }
+        AO[i] = 1 - cl(occ / tot);
       }
-      AO[i] = 1 - cl(occ / tot);
     }
   }
   // ---- for each point: how far along the surface it is from the nearest line, how far along that, and its kind
@@ -569,6 +614,7 @@ export function mesh(shapes, { cell = .006, blend = .01, ao = true, reach = .1, 
     }
   }
   return { P, N, I, own, ride: ride || own, ao: AO, n, shapes: S, at: sample, line, ms: [t1 - t0, t2 - t1, t2b - t2, t3 - t2b, now() - t3] };
+  } finally { W?.done(); }
 }
 
 /**
@@ -596,8 +642,8 @@ export function thickness(at, x, y, z, nx, ny, nz, step = .0015, far = .016, cle
   out[0] = mn(far, 2 * deep); out[1] = 0; return out;
 }
 
-/** Resolves once thin() can work (the simplifier's wasm; the app waits for it while the 3D parts load). */
-export const thinReady = MeshoptSimplifier.ready.then(() => true, () => false);
+/** Resolves once thin() can work (the simplifier's wasm; the app waits for it while the 3D parts load), and the measuring's (sculpt-core.js) has started or failed to. */
+export const thinReady = Promise.all([MeshoptSimplifier.ready.then(() => true, () => false), coreReady]).then(([ok]) => ok);
 let canThin = false; thinReady.then(ok => { canThin = ok; });
 /**
  * Fewer triangles for the same shape (meshoptimizer), keeping what you see: I (triangles) over points P
@@ -620,4 +666,4 @@ function thinBy(I, P, A, per, weights, keep, error, lock = null) {
 }
 
 /** This file's workings as text (a saved sculpt made by an older version is thrown away: see human-shapes.js). */
-export const stamp = () => [mesh, ready, nets, thinBy, thickness, Loft, ...Object.values(KINDS)].map(String).join('');
+export const stamp = () => [mesh, ready, toCore, nets, thinBy, thickness, Loft, ...Object.values(KINDS)].map(String).join('') + coreSource;

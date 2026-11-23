@@ -96,10 +96,16 @@ import org.json.JSONObject;
  *          game's 3D reaches the screen a frame or two after the camera picture it was drawn for, and
  *          things in the game seemed to trail the room. With no word for a quarter of a second (the game
  *          isn't drawing) the newest picture is shown, as before.
- *   The camera runs at 60 pictures a second where the phone offers it (and depth, when asked for, still
- *   works with it), and its focus stays fixed: ARCore tracks best that way, and the picture no longer
- *   pulses as autofocus hunts on a plain floor. If ARCore can't give a camera picture for a frame (it is
- *   pausing or resuming), the last picture stays on screen rather than a black frame.
+ *   The camera runs at 60 pictures a second where the phone offers one that sees as much as ARCore's own
+ *   choice and keeps the depth picture. If ARCore can't give a camera picture for a frame (it is pausing or
+ *   resuming), the last picture stays on screen rather than a black frame.
+ *
+ * Finding the floor (2026-11-23):
+ *   start({ floorDepth: true }) -> { floorDepth }: while points({ on: true }) is on, depth is measured and
+ *          "depth" events are sent as above even when the game didn't ask for depth, for the floor search
+ *          (a plain floor gives ARCore few feature points, but its depth is measured all the same).
+ *          start's answer also has image: the size of the picture ARCore tracks from ("640x480").
+ *   Autofocus again: fixed focus left a floor a metre or two away soft on a Galaxy Z Fold.
  */
 @CapacitorPlugin(name = "NativeAR", permissions = { @Permission(strings = { Manifest.permission.CAMERA }, alias = "camera") })
 public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
@@ -124,11 +130,16 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
     private int failed = 0;                  // frames ARCore couldn't give (for the log, now and then)
     private boolean fps60 = false;           // the 60-a-second camera is in use
     private CameraConfig plainCamera = null; // the camera ARCore picked itself, for when 60 a second can't do depth
+    private String image = "";               // the size of the picture ARCore tracks from, for the AR test screen
     private static final int MAX_HITS = 4;
     private final List<PluginCall> pendingHits = new ArrayList<>();
 
     // AR phase 2: what this round was given
     private volatile boolean onDepth = false, onWalls = false, onLight = false;
+    // The depth picture for the floor search (start's floorDepth): while the game asks for feature points, depth
+    // is measured and sent too, as a plain floor gives ARCore few points of its own but has a depth all the same.
+    private volatile boolean floorDepthOk = false;
+    private boolean depthOn = false;   // the session's depth mode, as last configured
     private int camNo = 0;                                 // camera frames this round (GL thread)
     private int viewW = 0, viewH = 0;                      // the camera view in pixels (GL thread)
     private float[] depthIn, depthOut;                     // the depth grid: view places, and where each is in the depth picture
@@ -181,6 +192,7 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
         final boolean wantWalls = Boolean.TRUE.equals(call.getBoolean("walls", false));
         final boolean wantLight = "real".equals(call.getString("light", "ambient"));
         final boolean wantSync = Boolean.TRUE.equals(call.getBoolean("sync", false));
+        final boolean wantFloorDepth = Boolean.TRUE.equals(call.getBoolean("floorDepth", false));
         getActivity().runOnUiThread(() -> {
             try {
                 if (session == null) {
@@ -201,11 +213,13 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
                     try {
                         session.setCameraConfig(plainCamera);
                         fps60 = false;
+                        image = plainCamera.getImageSize().getWidth() + "x" + plainCamera.getImageSize().getHeight();
                         onDepth = session.isDepthModeSupported(Config.DepthMode.AUTOMATIC);
                     } catch (Exception e) {
                         Logger.error("NativeAR", "camera not changed back", e);
                     }
                 }
+                floorDepthOk = wantFloorDepth && session.isDepthModeSupported(Config.DepthMode.AUTOMATIC);
                 onSync = wantSync;
                 shownMs = 0;
                 onWalls = wantWalls;
@@ -216,6 +230,7 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
                     // this phone can't do one of them: the plain session every phone can
                     Logger.error("NativeAR", "configure failed, starting without the extras", e);
                     onDepth = false;
+                    floorDepthOk = false;
                     onWalls = false;
                     onLight = false;
                     imageDb = null;
@@ -250,6 +265,7 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
                 frameNo = 0;
                 lastStamp = -1;
                 wantPoints = false;
+                if (depthOn && !onDepth) reconfigure = true;   // (depth for the floor search waits for the game to ask for points)
                 JSObject r = new JSObject();
                 r.put("started", true);
                 r.put("depth", onDepth);
@@ -257,6 +273,8 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
                 r.put("light", onLight ? "real" : "ambient");
                 r.put("sync", onSync);
                 r.put("fps", fps60 ? 60 : 30);
+                r.put("image", image);
+                r.put("floorDepth", floorDepthOk);
                 call.resolve(r);
             } catch (Exception e) {
                 Logger.error("NativeAR", "start failed", e);
@@ -271,10 +289,11 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
         Config cfg = new Config(session);
         cfg.setPlaneFindingMode(onWalls ? Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL : Config.PlaneFindingMode.HORIZONTAL);
         cfg.setLightEstimationMode(onLight ? Config.LightEstimationMode.ENVIRONMENTAL_HDR : Config.LightEstimationMode.AMBIENT_INTENSITY);
-        cfg.setDepthMode(onDepth ? Config.DepthMode.AUTOMATIC : Config.DepthMode.DISABLED);
-        // Fixed focus: ARCore's own choice for tracking. Autofocus hunted on a plain floor (just what the floor
-        // search points at), and the picture pulsed in and out of focus and size as it did.
-        cfg.setFocusMode(Config.FocusMode.FIXED);
+        depthOn = onDepth || (floorDepthOk && wantPoints);
+        cfg.setDepthMode(depthOn ? Config.DepthMode.AUTOMATIC : Config.DepthMode.DISABLED);
+        // Autofocus. Fixed focus (tried 2026-11-23) left the floor a metre or two away soft on a Galaxy Z Fold,
+        // so its plain boards gave ARCore too little to map, and shelves and tables were taken for the floor.
+        cfg.setFocusMode(Config.FocusMode.AUTO);
         cfg.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE);
         AugmentedImageDatabase db = imageDb;
         if (db != null && db.getNumImages() > 0) cfg.setAugmentedImageDatabase(db);
@@ -282,23 +301,39 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
     }
 
     /**
-     * The camera at 60 pictures a second where the phone offers it (the largest such picture): the phone's
-     * pose is then known twice as often, tracking holds better through quick moves, and the game's 60
-     * frames a second each get a picture of their own. Once, when the session is made (it must be paused).
+     * The camera at 60 pictures a second where the phone offers it: the phone's pose is then known twice as
+     * often, tracking holds better through quick moves, and the game's 60 frames a second each get a picture
+     * of their own. Only a 60-a-second camera that sees as much as ARCore's own choice: the picture ARCore
+     * tracks from (its CPU image) no smaller, the same shape. A smaller one gave ARCore fewer points on a plain
+     * floor (2026-11-23, Galaxy Z Fold: the floor was found on shelves and tables). And not when it would lose the
+     * depth picture, which the floor search uses. Once, when the session is made (it must be paused).
      */
     private void fastCamera() {
         try {
+            CameraConfig plain = session.getCameraConfig();
+            Size pi = plain.getImageSize(), pt = plain.getTextureSize();
+            image = pi.getWidth() + "x" + pi.getHeight();
             CameraConfigFilter f = new CameraConfigFilter(session);
             f.setTargetFps(EnumSet.of(CameraConfig.TargetFps.TARGET_FPS_60));
             CameraConfig best = null;
             for (CameraConfig c : session.getSupportedCameraConfigs(f)) {
-                Size t = c.getTextureSize(), b = best == null ? null : best.getTextureSize();
+                if (!c.getCameraId().equals(plain.getCameraId())) continue;
+                Size i = c.getImageSize(), t = c.getTextureSize();
+                if ((long) i.getWidth() * i.getHeight() < (long) pi.getWidth() * pi.getHeight()) continue;
+                if (Math.abs((float) t.getWidth() / t.getHeight() - (float) pt.getWidth() / pt.getHeight()) > .01f) continue;
+                Size b = best == null ? null : best.getTextureSize();
                 if (b == null || (long) t.getWidth() * t.getHeight() > (long) b.getWidth() * b.getHeight()) best = c;
             }
             if (best != null) {
-                plainCamera = session.getCameraConfig();
+                boolean plainDepth = session.isDepthModeSupported(Config.DepthMode.AUTOMATIC);
                 session.setCameraConfig(best);
-                fps60 = true;
+                if (plainDepth && !session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
+                    session.setCameraConfig(plain);   // the depth picture finds the floor: it matters more than 60 a second
+                } else {
+                    plainCamera = plain;
+                    fps60 = true;
+                    image = best.getImageSize().getWidth() + "x" + best.getImageSize().getHeight();
+                }
             }
         } catch (Exception e) {
             Logger.error("NativeAR", "no 60 a second camera", e);   // the camera ARCore chose stays
@@ -374,6 +409,7 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
     @PluginMethod
     public void points(PluginCall call) {
         wantPoints = Boolean.TRUE.equals(call.getBoolean("on", false));
+        if (floorDepthOk && !onDepth) reconfigure = true;   // depth on for the floor search, off after it
         call.resolve();
     }
 
@@ -538,7 +574,7 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
                 newestTex = 0;
                 textureSet = true;
             }
-            if (reconfigure) {   // a new set of pictures to look for
+            if (reconfigure) {   // a new set of pictures to look for, or depth on or off for the floor search
                 reconfigure = false;
                 try {
                     session.configure(makeConfig());
@@ -610,7 +646,7 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
                 if (!anchors.isEmpty()) d.put("anchors", heldAnchors());
                 getActivity().runOnUiThread(() -> notifyListeners("frame", d));
 
-                if (onDepth && tracking && camNo % 3 == 0) sendDepth(frame, pose, proj);
+                if (depthOn && tracking && camNo % 3 == 0) sendDepth(frame, pose, proj);
                 if (onLight && camNo % 60 == 10 && le.getState() == LightEstimate.State.VALID) sendEnv(le);
             }
 

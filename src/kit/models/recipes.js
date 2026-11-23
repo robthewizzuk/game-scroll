@@ -77,11 +77,20 @@ export const RECIPES = {
     },
   },
   // planks: short boards (doors, crates, walls); long: 1 is a floor of long boards, eight to a tile, each its own tone, the
-  // ends staggered, with a varnish (a tile 4 boards long: give the floor a repeat that makes a board 10 to 20 cm wide)
+  // ends staggered, with a varnish (a tile 4 boards long: give the floor a repeat that makes a board 10 to 20 cm wide);
+  // logs: 1 a log wall (a log cabin): each row a round log, lit in its middle and dark where it turns away, the gap colour
+  // the chinking between them, and no joints along a row
   planks: {
-    P: 4, look: { colour: '#a87a4c', dark: '#5a3a1f', gap: '#2a1a0e', long: 0 }, nums: { long: 1 },
+    P: 4, look: { colour: '#a87a4c', dark: '#5a3a1f', gap: '#2a1a0e', long: 0, logs: 0 }, nums: { long: 1, logs: 1 },
     f(O, p, k) {
       if (k.long > 0) return floorboards(O, p, k);
+      if (k.logs > 0) {
+        const row = O.mod(O.floor(O.y(p)), 4), gy = O.fract(O.y(p)), u = O.add(O.x(p), O.mul(O.rand(row, 0, 3), 4));
+        const tone = O.rand(row, 0, 5), w = O.fbm(O.scale(O.xy(u, O.y(p)), 2, 8), 8, 3, 1);
+        const r = O.sqrt(O.mul(O.mul(gy, O.sub(1, gy)), 4)), log = O.mul(O.smooth(.04, .11, gy), O.smooth(.96, .89, gy));
+        const wood = O.mulc(O.mixc(k.dark, k.colour, O.clamp(O.add(O.mul(w, .75), O.mul(tone, .4)))), O.add(.5, O.mul(r, .5)));
+        return { col: O.mixc(k.gap, wood, log), rough: O.mix(.95, .7, log), metal: 0, h: O.mul(log, O.add(O.mul(r, .8), O.mul(w, .2))) };
+      }
       const row = O.mod(O.floor(O.y(p)), 4), off = O.rand(row, 0, 3), u = O.add(O.x(p), O.mul(off, 4)), plank = O.mod(O.floor(O.div(u, 2)), 2);
       const tone = O.rand(plank, row, 5), w = O.fbm(O.scale(O.xy(u, O.y(p)), 2, 8), 8, 3, 1);
       const gy = O.fract(O.y(p)), gx = O.fract(O.div(u, 2)), edge = O.min(O.smooth(0, .05, gy), O.min(O.smooth(1, .95, gy), O.min(O.smooth(0, .02, gx), O.smooth(1, .98, gx))));

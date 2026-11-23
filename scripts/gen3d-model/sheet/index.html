@@ -5,6 +5,7 @@
 // builder (prop, weapon, vehicle...), the same builder's own thing with no materials of the network's, to compare.
 //   ?prompts=wooden crate|police car|glowing cyan rune sword   &sketch=sword,star (built-in test drawings)   &seed=3   &cols=6
 //   &simplify=.001 (fewer triangles: the default; 0 as made)   &cell=300x260   &plain   &zoom=3 (closer)   &gpu (WebGPU)   &mode=freeform &shape=round|puffy|flat (drawings)   &choices (the top three guesses)   &metrics (each cell's cover, detail and colour, for look-check.cjs)
+//   &keep (one that fails is drawn as a cell that says so; without it the sheet stops)
 //   &things=all|food|cake,apple (the everyday things of gen-things.js, drawn as they are, by family or key)
 import gs, { loadParts } from '../../../src/gamescroll.js';
 import { THINGS, thingSpec } from '../../../src/kit/models/gen-things.js';
@@ -78,12 +79,18 @@ try {
   for (let i = 0; i < items.length; i++) {
     const it = items[i], x = i % cols, y = Math.floor(i / cols) * rowsPer, t0 = performance.now();
     const opt = { seed, ...(Q.get('uv') ? { uvTile: +Q.get('uv') } : {}), ...(Q.get('mode') ? { mode: Q.get('mode') } : {}), ...(Q.get('shape') ? { shape: Q.get('shape') } : {}), ...(Q.get('simplify') ? { simplify: +Q.get('simplify') } : {}) };
-    const obj = await again(() => it.thing ? M.assemble(thingSpec(it.thing, { seed })) : M.generate(it.input, opt)), ms = performance.now() - t0, S = obj.userData.generatedSpec || obj.userData.assetSpec;
+    let obj;
+    try { obj = await again(() => it.thing ? M.assemble(thingSpec(it.thing, { seed })) : M.generate(it.input, opt)); } catch (e) {
+      if (!Q.has('keep')) throw e;   // (&keep: one that fails is a cell that says so, the rest are still drawn: a long list looked over)
+      sx.fillStyle = '#402020'; sx.fillRect(x * cw, y * ch, cw, ch); sx.font = '12px sans-serif'; sx.fillStyle = '#fff'; [it.label, 'FAILED', String(e.message || e).slice(0, 44)].forEach((t, k) => sx.fillText(t, x * cw + 5, y * ch + 14 + k * 14));
+      info.push(`${it.label.padEnd(30)} FAILED ${String(e.message || e).slice(0, 160)}`); cells.push({ label: it.label, error: String(e.message || e).slice(0, 300) }); continue;
+    }
+    const ms = performance.now() - t0, S = obj.userData.generatedSpec || obj.userData.assetSpec;
     const what = S.domain + (S.kind ? ':' + S.kind : '') + (S.freeform ? ' freeform' : '') + '  ' + (S.confidence ?? '');
     const mats = [].concat(S.materials ? (Array.isArray(S.materials) ? S.materials : Object.entries(S.materials).map(([k, m]) => k + ':' + (Array.isArray(m) ? m[0] : m))) : (S.suggested || []).map(m => '(' + (Array.isArray(m) ? m[0] : m) + ')')).map(m => typeof m === 'string' ? m : Array.isArray(m) ? m[0] : Object.keys(m).find(k => k !== 'glow' && k !== 'bias')).join(', ');
     const guesses = Q.has('choices') ? M.generate.choices(it.input, opt).map(c => `${c.label}${c.confidence == null ? '' : ' ' + Math.round(c.confidence * 100) + '%'}`).join(' | ') : '';
     let meshes = 0; obj.traverse(o => { if (o.isMesh) meshes++; });
-    info.push(`${it.label.padEnd(30)} ${what.padEnd(28)} ${String(tris(obj)).padStart(6)} tris ${String(meshes).padStart(3)} meshes ${ms.toFixed(0).padStart(5)} ms  ${mats}${guesses ? '  guesses: ' + guesses : ''}`);
+    info.push(`${it.label.padEnd(30)} ${what.padEnd(28)} ${String(tris(obj)).padStart(6)} tris ${String(meshes).padStart(3)} meshes ${ms.toFixed(0).padStart(5)} ms  ${mats}${guesses ? '  guesses: ' + guesses : ''}${obj.getObjectByName('emblem')?.userData.crest ? '  crest ' + JSON.stringify(obj.getObjectByName('emblem').userData.crest) : ''}`);
     const m = await shoot(obj, x, y, [it.label, what, mats, ...(guesses ? [guesses] : [])]);
     cells.push({ label: it.label, domain: S.domain, kind: S.kind ?? null, freeform: !!S.freeform, shapes: (S.shapes || []).map(sh => Object.keys(sh).find(k => ['lathe', 'puff', 'extrude', 'capsule', 'box', 'ball', 'cylinder', 'cone', 'torus'].includes(k))), style: S.options?.style ?? null, metal: S.options?.metal ?? null, tris: tris(obj), ms: Math.round(ms), ...m });
     if (plain) {

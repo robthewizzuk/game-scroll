@@ -30,6 +30,8 @@ export const TREE_KINDS = ['oak', 'ash', 'aspen', 'pine', 'bush', ...PLANT_KINDS
 let lib = null;
 /** Loads EZ-Tree (never rejects: where it can't load, tree() says so). */
 export const loadTrees = () => lib ? Promise.resolve() : import('ez-tree/lib').then(m => { lib = m; }, () => {});
+/** Whether EZ-Tree is in (the grown kinds can be made). */
+export const treesIn = () => !!lib;
 
 // every tree's leaves sway on one clock: the view's own (v.t, which stops when the game pauses), set by
 // whichever tree draws first each frame

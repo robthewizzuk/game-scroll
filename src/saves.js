@@ -203,6 +203,10 @@ export function _forgetLocal() { L.clear(); reading.clear(); }
 /** The phone-only save api for one game: saveLocal / loadLocal / clearLocal. Data must be JSON. */
 export function localSavesFor(game) {
   const id = typeof game === 'string' ? game : game.id;
+  // read as the card is made, not when make() first asks: asked for there, make() stops (StillLoading), the app waits for the
+  // read and makes the game again from the top, and a big 3D game's make() is seconds of work (Solis Bay's pass after its save
+  // was asked for: 7.5 s on the build machine, for a read of 30 ms). Read ahead, the save is there when make() asks
+  if (typeof indexedDB !== 'undefined' && !L.has(id)) readLocal(id);
   const ver = () => { const v = typeof game === 'object' && game.save && game.save.version; return Number.isInteger(v) && v > 0 ? v : 1; };
   // what's on disk for this game, read if need be: inside make() / reset() the app waits and makes the game again
   const have = () => {

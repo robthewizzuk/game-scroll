@@ -1,27 +1,22 @@
-// Makes the app's voice file (src/kit/talk-files.js) from Kyutai's own Pocket TTS files (the 7M, and the 100M's decoder):
+// Makes the app's voice file (src/kit/talk-files.js) from Gradium's own Phonon 31M en files and its voices:
 //   node scripts/talk-pack.mjs [outDir]          (default ml-cache/: writes <outDir>/<TALK_VERSION>/<TALK_FILE>)
-//   node scripts/talk-pack.mjs --from <dir>      reads model.safetensors, tokenizer.json and embeddings/ from a folder
-//                                                instead of downloading them (Hugging Face, at the pinned revision)
-//   --from-big <dir>                             the 100M model's folder, for its decoder (TALK_SOURCE.decoderDir;
-//                                                downloaded, only the decoder's part of its 219 MB file is fetched)
-//   --from-base <dir>                            the 7M before its reward tuning (TALK_SOURCE.baseDir), whose step to
-//                                                the tuned 7M is taken TALK_SOURCE.nudge times (nudged() below)
-// Each voice is packed as what Kyutai's voice-cloning model heard of its speaker, calm and in four acted moods
-// (scripts/talk-voices/prompt.py writes them to scripts/talk-voices/prompts/<name>.safetensors from the recordings in
-// sources.json, and checks each against the voice as Kyutai ships it); a voice with no recording to hear (daan) is
-// packed as Kyutai ships it. Voices marked own: true in talk-files.js are not Kyutai's: the model heard them from a
-// licensed recording (scripts/talk-voices/clone.py chose them).
+//   node scripts/talk-pack.mjs --from <dir>      reads model.safetensors and tokenizer.json from a folder instead of
+//                                                downloading them (Hugging Face, at the pinned revision)
+//   --voices <dir>                               the voices' folder (voices/<id>.safetensors) instead of downloading
+// Each voice is what Phonon's speaker encoder heard of its speaker (Gradium's phonon-voices: 125 rows of 512 numbers,
+// 10 s of the recording), packed through the model's speaker projection, so the app runs it straight in (pocket-tts.js
+// prompt()). Only the weights the engine reads are packed (the engine says which), with what is worked out once:
+// the head's step time (lsdTime), the one-speaker part of what it is told each frame (oneSpeaker) and the pace table.
 // scripts/fetch-ml.mjs runs it too, so the games workflow uploads the file with the face tracking files. The file
 // comes out the same every time; its SHA-256 must match TALK_SHA256 (the app checks it too), or this stops.
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { TALK_VERSION, TALK_FILE, TALK_SHA256, TALK_SOURCE, TALK_VOICES, TALK_ABOUT } from '../src/kit/talk-files.js';
+import { TALK_VERSION, TALK_FILE, TALK_SHA256, TALK_SOURCE, TALK_VOICES, TALK_ABOUT, TALK_CREDIT } from '../src/kit/talk-files.js';
 import { pack } from '../src/kit/talk-pack.js';
-import { makeTTS, MIMI_BIG } from '../src/kit/pocket-tts.js';
+import { makeTTS, FLOW_PHONON, MIMI_PHONON, lsdTime, oneSpeaker } from '../src/kit/pocket-tts.js';
 
-const MOODS = ['calm', 'angry', 'happy', 'scared', 'sad'];   // (the order they are packed in)
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** { name: Float32Array with .shape } from a safetensors file (32-bit or bfloat16 floats; whole numbers as plain numbers). */
@@ -45,7 +40,7 @@ function half(h) {
   return e === 0 ? s * m * 2 ** -24 : e === 31 ? (m ? NaN : s * Infinity) : s * (1 + m / 1024) * 2 ** (e - 15);
 }
 
-const urlOf = (dir, rel) => `https://huggingface.co/${TALK_SOURCE.repo}/resolve/${TALK_SOURCE.revision}/${dir}/${rel}`;
+const urlOf = (repo, revision, rel) => `https://huggingface.co/${repo}/resolve/${revision}/${rel}`;
 async function download(url, range = null) {
   for (let i = 0; ; i++) {
     try {
@@ -54,108 +49,82 @@ async function download(url, range = null) {
       const b = Buffer.from(await r.arrayBuffer());
       if (range && b.length !== range[1] - range[0]) throw new Error(`${url}: ${b.length} bytes, not ${range[1] - range[0]}`);
       return b;
-    } catch (e) { if (i >= 3) throw e; await new Promise(res => setTimeout(res, 2000 * (i + 1))); }
+    } catch (e) { if (i >= 3) throw Object.assign(e, { offline: true }); await new Promise(res => setTimeout(res, 2000 * (i + 1))); }   // (offline: the one failure talk-test.mjs may leave out)
   }
 }
 
-/** Kyutai's files: from a folder, or downloaded at the pinned revision. */
-async function source(from) {
-  const read = async rel => from ? readFileSync(join(from, rel)) : download(urlOf(TALK_SOURCE.dir, rel));
-  const weights = safetensors(await read('model.safetensors'));
+/** Gradium's files: from folders, or downloaded at the pinned revisions. */
+async function source(from, fromVoices) {
+  const read = async rel => from ? readFileSync(join(from, rel)) : download(urlOf(TALK_SOURCE.repo, TALK_SOURCE.revision, rel));
+  const raw = safetensors(await read('model.safetensors')), weights = {};
+  for (const [k, t] of Object.entries(raw)) weights[k.replace('flow_lm.condition_provider.conditioners.transcript_in_segment.', 'flow_lm.conditioner.')] = t;
   const tok = JSON.parse((await read('tokenizer.json')).toString());
   const voices = [];
   for (const v of TALK_VOICES) {
-    const heard = join(ROOT, 'scripts/talk-voices/prompts', `${v.name}.safetensors`);
-    voices.push(existsSync(heard) ? { ...v, heard: safetensors(readFileSync(heard)) } : { ...v, file: safetensors(await read(`embeddings/${v.name}.safetensors`)) });
+    const rel = `voices/${v.id}.safetensors`;
+    voices.push({ ...v, file: safetensors(fromVoices ? readFileSync(join(fromVoices, rel)) : await download(urlOf(TALK_SOURCE.voices.repo, TALK_SOURCE.voices.revision, rel))) });
   }
   return { weights, tok, voices };
 }
 
-/**
- * The tuned 7M's weights taken `a` times as far from the 7M before its tuning: before + a (tuned - before), for each
- * weight the tuning changed. A voice's prompt is the recording through the speaker projection, so it moves with it:
- * rows + (P' - P) lat, with lat = P+ rows (P is 224 x 32; what of a row P can't make, rounding, is kept as it is). Its first row is the marker the
- * model puts before a voice (bos_before_voice), nudged with the rest.
- */
-export function nudged(tuned, before, a) {
-  const out = {};
-  for (const [k, w] of Object.entries(tuned)) {
-    const b = before[k];
-    if (a === 1 || !k.startsWith('flow_lm.') || !b || b.length !== w.length) { out[k] = w; continue; }
-    const x = new Float32Array(w.length); for (let i = 0; i < w.length; i++) x[i] = w[i] + (a - 1) * (w[i] - b[i]);
-    x.shape = w.shape; out[k] = x;
-  }
-  const P = tuned['flow_lm.speaker_proj_weight'], Q = out['flow_lm.speaker_proj_weight'], n = 224, r = 32;
-  // P+ = (P'P)^-1 P' (in doubles), then M = Q P+ (224 x 224): what a prompt row becomes
-  const G = new Float64Array(r * r), I = new Float64Array(r * r);
-  for (let i = 0; i < r; i++) { I[i * r + i] = 1; for (let j = 0; j < r; j++) { let s = 0; for (let t = 0; t < n; t++) s += P[t * r + i] * P[t * r + j]; G[i * r + j] = s; } }
-  for (let c = 0; c < r; c++) {   // Gauss-Jordan (G is symmetric and well conditioned)
-    const p = G[c * r + c];
-    for (let j = 0; j < r; j++) { G[c * r + j] /= p; I[c * r + j] /= p; }
-    for (let i = 0; i < r; i++) if (i !== c) { const f = G[i * r + c]; if (f) for (let j = 0; j < r; j++) { G[i * r + j] -= f * G[c * r + j]; I[i * r + j] -= f * I[c * r + j]; } }
-  }
-  const Pp = new Float64Array(r * n);
-  for (let i = 0; i < r; i++) for (let t = 0; t < n; t++) { let s = 0; for (let j = 0; j < r; j++) s += I[i * r + j] * P[t * r + j]; Pp[i * n + t] = s; }
-  const bos = tuned['flow_lm.bos_before_voice'];
-  const prompt = rows => {
-    if (a === 1) return rows;
-    const T = rows.length / n, y = new Float32Array(rows.length), lat = new Float64Array(r);
-    for (let t = 0; t < T; t++) {
-      if (t === 0 && bos.every((b, u) => Math.abs(rows[u] - b) < 1e-3)) { y.set(out['flow_lm.bos_before_voice'], 0); continue; }   // (the voice starts with the model's own marker)
-      for (let i = 0; i < r; i++) { let s = 0; for (let u = 0; u < n; u++) s += Pp[i * n + u] * rows[t * n + u]; lat[i] = s; }
-      for (let u = 0; u < n; u++) { let s = 0; for (let i = 0; i < r; i++) s += (Q[u * r + i] - P[u * r + i]) * lat[i]; y[t * n + u] = rows[t * n + u] + s; }
-    }
-    y.shape = rows.shape; return y;
-  };
-  return { weights: out, prompt };
+/** A voice's rows as the model takes them in: its speaker latents (512 x T) through the speaker projection, T x 512. */
+function heard(P, a) {
+  const C = a.shape[1], T = a.shape[2], d = P.length / C, rows = new Float32Array(T * d);
+  for (let t = 0; t < T; t++) for (let o = 0; o < d; o++) { let s = 0; for (let c = 0; c < C; c++) s += P[o * C + c] * a[c * T + t]; rows[t * d + o] = s; }
+  rows.shape = [T, d]; return rows;
 }
 
-/** The file's bytes, from Kyutai's files. */
-export async function build(from = null, fromBig = null, fromBase = null) {
-  const { weights: tuned, tok, voices } = await source(from), big = await decoderWeights(fromBig);
-  const before = safetensors(fromBase ? readFileSync(join(fromBase, 'model.safetensors')) : await download(urlOf(TALK_SOURCE.baseDir, 'model.safetensors')));
-  const { weights: w7, prompt } = nudged(tuned, before, TALK_SOURCE.nudge);
-  const weights = n => n.startsWith('mimi.') ? big[n] : w7[n];
-  // only what speaking needs: the engine says which weights it reads (the voice-cloning encoder and the 7M's own
-  // decoder stay out)
-  const used = new Set(), pieces = tok.model.vocab.map(x => x[0]), scores = tok.model.vocab.map(x => x[1]);
-  makeTTS({ get: n => { used.add(n); return weights(n); }, pieces, scores, voices: {}, mimi: MIMI_BIG }, { plain: true });
-  const tensors = {};
-  for (const n of [...used].sort()) { if (!weights(n)) throw new Error(`talk-pack: no ${n}`); tensors[n] = weights(n); }
-  if (tok.model?.type !== 'Unigram' || !tok.model.byte_fallback) throw new Error('talk-pack: the word pieces are not the kind the engine reads');
-  const cast = voices.map(({ name, kind, hz, lang, credit, own, file, heard }) => {
-    const by = own ? 'Kyutai\'s voice-cloning model' : 'Kyutai TTS voices';
-    if (heard) {
-      for (const m of MOODS) if (!heard[m] || heard[m].shape[1] !== 224) throw new Error(`talk-pack: ${name} has no ${m} prompt`);
-      return { name, kind, lang, hz, credit: `${credit}; voice from ${by}, moods acted as measured from CREMA-D`, prompts: Object.fromEntries(MOODS.map(m => [m, prompt(heard[m])])) };
-    }
-    const k = [], v = []; let pos = 0;
-    for (let l = 0; ; l++) {
-      const c = file[`transformer.layers.${l}.self_attn/cache`]; if (!c) break;
-      const L = c.shape[2], at = file[`transformer.layers.${l}.self_attn/offset`]?.[0] ?? L, n = L * c.shape[3] * c.shape[4];
-      if (c.shape[3] * c.shape[4] !== 128 || c.shape[0] !== 2) throw new Error(`talk-pack: ${name} is not a 7M voice`);
-      pos = Math.min(L, at);
-      k.push(c.subarray(0, pos * 128)); v.push(c.subarray(n, n + pos * 128));
-    }
-    return { name, kind, lang, credit: `${credit}; voice state from ${by}`, hz, pos, k, v };
+/**
+ * Moving voices toward natural, the step a before-and-after pair of models can't give here (Gradium's other models are
+ * for non-commercial use only): across Gradium's own voices (not the characters), how natural each sounds (TALK_VOICES
+ * mos) against the middle of its speaker latents, a ridge fit (lambda 1000, each of the 512 numbers to unit spread);
+ * its direction, taken as far as 0.15 more on that fit, is added to every latent of each voice under SOFT. Measured 11-23
+ * on 16 voices the fit hadn't seen (two halves, each fitted on the other): those under 4.3 rose 0.06 (UTMOS, 6 lines x 2
+ * takes) and those over it didn't, and each stayed its own speaker (a speaker model: 0.98 the same, a take of its own
+ * 0.99). Twice as far moved the speakers (0.97) for little more.
+ */
+const SOFT = 4.3, LAMBDA = 1000, STEP = .15;
+export function natural(voices) {
+  const fit = voices.filter(v => v.kind !== 'character'), n = 512;
+  const mean = v => { const a = v.file.speaker_wavs, C = a.shape[1], T = a.shape[2], m = new Float64Array(C); for (let c = 0; c < C; c++) { let s = 0; for (let t = 0; t < T; t++) s += a[c * T + t]; m[c] = s / T; } return m; };
+  const X = fit.map(mean), y = fit.map(v => v.mos), N = X.length, ym = y.reduce((a, b) => a + b, 0) / N;
+  const mu = new Float64Array(n), sd = new Float64Array(n);
+  for (let c = 0; c < n; c++) { let s = 0; for (const x of X) s += x[c]; mu[c] = s / N; let q = 0; for (const x of X) q += (x[c] - mu[c]) ** 2; sd[c] = Math.sqrt(q / N) + 1e-6; }
+  const Z = X.map(x => Float64Array.from(x, (v, c) => (v - mu[c]) / sd[c]));
+  const A = new Float64Array(n * n), r = new Float64Array(n);
+  for (let i = 0; i < n; i++) { for (let j = 0; j < n; j++) { let s = 0; for (const z of Z) s += z[i] * z[j]; A[i * n + j] = s + (i === j ? LAMBDA : 0); } let s = 0; Z.forEach((z, k) => { s += z[i] * (y[k] - ym); }); r[i] = s; }
+  for (let c = 0; c < n; c++) {   // Gaussian elimination (A is symmetric and positive definite)
+    const p = A[c * n + c];
+    for (let i = c + 1; i < n; i++) { const f = A[i * n + c] / p; if (!f) continue; for (let j = c; j < n; j++) A[i * n + j] -= f * A[c * n + j]; r[i] -= f * r[c]; }
+  }
+  const w = new Float64Array(n);
+  for (let i = n - 1; i >= 0; i--) { let s = r[i]; for (let j = i + 1; j < n; j++) s -= A[i * n + j] * w[j]; w[i] = s / A[i * n + i]; }
+  const d = Float64Array.from(w, (v, c) => v / sd[c]), dd = d.reduce((a, v) => a + v * v, 0), off = Float32Array.from(d, v => v * STEP / dd);
+  return voices.map(v => {
+    if (v.kind === 'character' || !(v.mos < SOFT)) return v;
+    const a = v.file.speaker_wavs, C = a.shape[1], T = a.shape[2], b = new Float32Array(a.length);
+    for (let c = 0; c < C; c++) for (let t = 0; t < T; t++) b[c * T + t] = a[c * T + t] + off[c];
+    b.shape = a.shape; return { ...v, file: { speaker_wavs: b } };
   });
-  return pack({ tensors, pieces, scores, voices: cast, about: TALK_ABOUT, mimi: MIMI_BIG });
 }
 
-/**
- * The 100M model's decoder weights (mimi.*): from a folder, or downloaded at the pinned revision. Its file is 219 MB, so
- * a download fetches the header, then only the decoder's part of it.
- */
-export async function decoderWeights(from = null) {
-  const want = n => /^mimi\.(decoder|decoder_transformer|quantizer\.output_proj|upsample)\./.test(n);
-  if (from) return safetensors(readFileSync(join(from, 'model.safetensors')));
-  const url = urlOf(TALK_SOURCE.decoderDir, 'model.safetensors'), n = Number((await download(url, [0, 8])).readBigUInt64LE(0));
-  const head = JSON.parse((await download(url, [8, 8 + n])).toString()), names = Object.keys(head).filter(want);
-  const lo = Math.min(...names.map(k => head[k].data_offsets[0])), hi = Math.max(...names.map(k => head[k].data_offsets[1]));
-  const part = await download(url, [8 + n + lo, 8 + n + hi]), json = Buffer.from(JSON.stringify(Object.fromEntries(names.map(k => [k, { ...head[k], data_offsets: head[k].data_offsets.map(o => o - lo) }]))));
-  const small = Buffer.alloc(8 + json.length + part.length);   // a safetensors file of only those
-  small.writeBigUInt64LE(BigInt(json.length), 0); json.copy(small, 8); part.copy(small, 8 + json.length);
-  return safetensors(small);
+/** The file's bytes, from Gradium's files. */
+export async function build(from = null, fromVoices = null) {
+  const { weights: w, tok, voices } = await source(from, fromVoices), W = n => w[n];
+  w['flow_lm.flow_net.lsd_time'] = Object.assign(lsdTime(W), { shape: [512] });
+  w['flow_lm.cond.speakers'] = Object.assign(oneSpeaker(W), { shape: [512] });
+  w['flow_lm.cond.pace.weight'] = w['flow_lm.condition_provider.conditioners.duration_delta.output_proj.weight'];
+  if (tok.model?.type !== 'Unigram' || !tok.model.byte_fallback) throw new Error('talk-pack: the word pieces are not the kind the engine reads');
+  const used = new Set(['flow_lm.flow_net.lsd_time']), pieces = tok.model.vocab.map(x => x[0]), scores = tok.model.vocab.map(x => x[1]);
+  makeTTS({ get: n => { used.add(n); return W(n); }, pieces, scores, voices: {}, mimi: MIMI_PHONON, flow: FLOW_PHONON }, { plain: true });
+  const tensors = {};
+  for (const n of [...used].sort()) { if (!W(n)) throw new Error(`talk-pack: no ${n}`); tensors[n] = W(n); }
+  const P = W('flow_lm.condition_provider.conditioners.speaker_wavs.output_proj.weight');
+  const cast = natural(voices).map(({ name, kind, hz, lang, file }) => {
+    if (!file.speaker_wavs) throw new Error(`talk-pack: ${name} is not a Phonon voice`);
+    return { name, kind, hz, lang, credit: TALK_CREDIT, prompts: { calm: heard(P, file.speaker_wavs) } };
+  });
+  return pack({ tensors, pieces, scores, voices: cast, about: TALK_ABOUT, mimi: MIMI_PHONON, flow: FLOW_PHONON });
 }
 
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -170,11 +139,11 @@ async function made(dir, version, file, want, make, check) {
   return dest;
 }
 /** Writes <dir>/<TALK_VERSION>/<TALK_FILE> unless it is there already with the right hash. */
-export const writeTo = (dir, from = null, { check = true, fromBig = null, fromBase = null } = {}) => made(dir, TALK_VERSION, TALK_FILE, TALK_SHA256, () => build(from, fromBig, fromBase), check);
+export const writeTo = (dir, from = null, { check = true, fromVoices = null } = {}) => made(dir, TALK_VERSION, TALK_FILE, TALK_SHA256, () => build(from, fromVoices), check);
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2), opt = name => { const at = args.indexOf(name); return at >= 0 ? args.splice(at, 2)[1] : null; };
-  const from = opt('--from'), fromBig = opt('--from-big'), fromBase = opt('--from-base'), check = !args.includes('--new');
+  const from = opt('--from'), fromVoices = opt('--voices'), check = !args.includes('--new');
   const dir = resolve(args.find(a => !a.startsWith('--')) || join(ROOT, 'ml-cache'));
-  await writeTo(dir, from, { check, fromBig, fromBase });
+  await writeTo(dir, from, { check, fromVoices });
 }

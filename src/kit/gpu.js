@@ -235,22 +235,29 @@ export function prepareGPU() {
       // posed points of every person in view, skin-gpu.js) can be asked for more by a crowd of close-up people;
       // most chips allow much more, which has to be asked for too: up to 256 MB (the kit's lists stop growing at
       // whatever the device then says)
-      let room = 32, pics = 16, list = 0, buf = 0;
+      // Points' inputs a shader may read: WebGPU promises 16, and a palm's fronds as gs.props draws them read 18 when GSSR
+      // wants motion (6 of their own, the copy's place, where it was last frame, and the copy's place again for each
+      // leaf's root): refused on the Fold (Adreno 840, 2026-11-23), every palm close by drawn without its leaves. Most
+      // chips allow 30 or more, which has to be asked for (hd3d-gpu.js fronds also does without when it isn't there)
+      let room = 32, pics = 16, list = 0, buf = 0, ins = 16;
       try {
         const lim = (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance', featureLevel: 'compatibility' }))?.limits; room = Math.min(64, lim?.maxColorAttachmentBytesPerSample || 32); pics = Math.min(32, lim?.maxSampledTexturesPerShaderStage || 16);
+        ins = Math.min(32, lim?.maxVertexAttributes || 16);
         list = Math.min(BIG_LIST, lim?.maxStorageBufferBindingSize || 0); buf = Math.min(BIG_LIST, lim?.maxBufferSize || 0);
       } catch (_) { /* stays 32 */ }
       const make = async (cv, bytes) => {
-        const limits = { ...(bytes > 32 ? { maxColorAttachmentBytesPerSample: bytes } : {}), ...(pics > 16 ? { maxSampledTexturesPerShaderStage: pics } : {}), ...(list > 134217728 ? { maxStorageBufferBindingSize: list } : {}), ...(buf > 268435456 ? { maxBufferSize: buf } : {}) };
+        const limits = { ...(bytes > 32 ? { maxColorAttachmentBytesPerSample: bytes } : {}), ...(pics > 16 ? { maxSampledTexturesPerShaderStage: pics } : {}), ...(ins > 16 ? { maxVertexAttributes: ins } : {}), ...(list > 134217728 ? { maxStorageBufferBindingSize: list } : {}), ...(buf > 268435456 ? { maxBufferSize: buf } : {}) };
         const r = new W.WebGPURenderer({ canvas: cv, alpha: true, antialias: false, depth: SCREEN_DEPTH.on, powerPreference: 'high-performance', trackTimestamp: true, reversedDepthBuffer: REVERSED.on && STEER.depth !== false, ...(hdr ? { outputType: W.HalfFloatType } : {}), ...(Object.keys(limits).length ? { requiredLimits: limits } : {}) });
         await r.init(); return r;
       };
       let r = null;
-      const more = () => room > 32 || pics > 16 || list > 134217728 || buf > 268435456;
+      const more = () => room > 32 || pics > 16 || ins > 16 || list > 134217728 || buf > 268435456;
       try { r = await make(canvas, room); } catch (e) { if (!more()) throw e; }
-      if (more() && !r?.backend?.isWebGPUBackend) { r?.dispose(); pics = 16; list = buf = 0; r = await make(document.createElement('canvas'), 32); }
+      if (more() && !r?.backend?.isWebGPUBackend) { r?.dispose(); pics = ins = 16; list = buf = 0; r = await make(document.createElement('canvas'), 32); }
       r.gsPixelBytes = r.backend?.device?.limits?.maxColorAttachmentBytesPerSample || 32;
-      r.gsHdr = hdr && (r.backend?.context?.getConfiguration?.()?.toneMapping?.mode ?? 'extended') === 'extended';
+      // (a browser that says how its canvas is set up but leaves out the tone mapping doesn't know HDR canvases: it shows
+      // the picture clipped at white, so the view keeps its highlights at white too; one too old to say is taken at its word)
+      r.gsHdr = hdr && canvasMode(r) === 'extended';
       if (!r.backend?.isWebGPUBackend) { console.warn('WebGPU: three fell back to WebGL 2'); r.dispose(); return null; }   // three fell back to WebGL 2: keep our own WebGL path
       r.gsBackend = 'webgpu'; r.setOpaqueSort(cutLast);
       watchDevice(r.backend.device, W.REVISION);   // (pipelines a round makes are noted, and made ahead next time: pipes.js)
@@ -263,6 +270,7 @@ export function prepareGPU() {
       await fx.halfCheck(r);   // half precision in the kit's own passes, where the chip has it and compiles them (half.js)
       fx.sharpMips(r);   // textures read for the screen's size when SGSR 2 upscales
       fx.aoInShading(r);   // ambient occlusion on the light that bounces only, in each thing's own shading (hd3d-gpu.js)
+      fx.plainShadows(r);   // one shadow shader for every caster that can't cut holes in its shadow (hd3d-gpu.js)
       installPack(r);   // code-made textures packed into the chip's compressed formats (spark.js)
       // the graphics chip went away (its driver restarted, the browser's GPU process crashed): three is told it is
       // lost (it stops drawing on it) and lostGPU() makes a new one (said here, not by three's own handler, which
@@ -270,6 +278,10 @@ export function prepareGPU() {
       r.onDeviceLost = () => { r._isDeviceLost = true; };
       const dev = r.backend.device;
       dev?.lost?.then(info => lostGPU(r, info));
+      // what the chip refuses (a pipeline it won't make, a bind group that doesn't fit its shader) leaves that thing undrawn
+      // and says so only in the console, which no phone shows us: the first few of each kind go to the app (main.js: the
+      // performance report's errors), so a thing missing on a phone can be found from its report
+      try { dev?.addEventListener?.('uncapturederror', e => refused(e?.error)); } catch (_) { /* no events */ }
       return gpu = { r, W, fx, dev, at: LOSS.n };
     } catch (e) { console.warn('WebGPU did not start:', e); gpuLoad = null; return null; } finally { gpuSettled = true; }
   })();
@@ -341,6 +353,22 @@ function ownMaps(W) {
 let hdrPick = null;
 /** Tests: true or false to pick HDR output before WebGPU starts; null (default): the screen decides. */
 export function setHdr(v) { hdrPick = v; }
+/** How the WebGPU canvas is set up to show colours past white: 'extended' (HDR), 'standard', '' (WebGL, or not said). */
+function canvasMode(r) {
+  const ctx = r?.backend?.context ?? r?.backend?.getContext?.(); let c = null;
+  try { c = ctx?.getConfiguration?.(); } catch (_) { c = null; }
+  return c ? c.toneMapping?.mode || 'standard' : ctx?.getConfiguration ? '' : r?.backend?.parameters?.outputType ? 'extended' : '';
+}
+/**
+ * HDR output, for the reports (phone tour, HDR check): { screen: the screen says it has a high dynamic range,
+ * on: the WebGPU view draws past white, canvas: how the canvas is set up ('extended', 'standard', ''), why: '' or
+ * why it is off }.
+ */
+export function hdrFacts() {
+  let scr = false; try { scr = typeof matchMedia === 'function' && matchMedia('(dynamic-range: high)').matches; } catch (_) { scr = false; }
+  const r = gpu?.r, on = !!r?.gsHdr;
+  return { screen: scr, on, canvas: r ? canvasMode(r) : '', why: on ? '' : !scr ? 'the screen says it is SDR' : STEER.hdr === false ? 'kept off for this phone' : hdrPick === false ? 'turned off by a test' : !r ? 'WebGPU is not running' : 'the browser has no HDR canvas' };
+}
 function hdrScreen() { try { return hdrPick ?? (STEER.hdr !== false && typeof matchMedia === 'function' && matchMedia('(dynamic-range: high)').matches); } catch (_) { return false; } }
 /**
  * What the WebGPU device says of itself, for the reports (the phone test tour): { vendor, arch (as the browser names
@@ -390,6 +418,8 @@ function quietThree(W) {
   const was = W.getConsoleFunction?.() || null;
   W.setConsoleFunction((kind, msg, ...p) => {
     if (kind === 'error' && (LOSS.mending || performance.now() <= LOSS.quietTill) && LOST_ERR.test(String(msg) + ' ' + p.map(String).join(' '))) return;
+    // (a pipeline three asked for and the chip refused: three catches it in an error scope of its own and only says so here)
+    if (kind === 'error' && /pipeline creation failed/i.test(String(msg))) refused(String(msg).replace(/^(THREE\.)?WebGPURenderer: /, ''));
     if (was) return was(kind, msg, ...p);
     const out = console[kind] || console.log;
     if (p[0]?.isStackTrace) out(p[0].getError(msg)); else out(msg, ...p);
@@ -413,6 +443,15 @@ export function loseGPU() { const d = gpu?.dev; if (!d) return false; LOSS.test 
 // whether a WebGL 2 context can be had now (a throwaway one, given straight back)
 function canWebGL() {
   try { const g = document.createElement('canvas').getContext('webgl2'); if (!g) return false; g.getExtension('WEBGL_lose_context')?.loseContext(); return true; } catch (_) { return false; }
+}
+const REFUSED = { seen: new Set(), most: 6 };
+function refused(err) {
+  if (!err) return;
+  // (one kind of refusal is said once: its message with the numbers in it left out)
+  const message = String(err.message || err).replace(/\s+/g, ' ').slice(0, 300), kind = message.replace(/\d+/g, '#').slice(0, 120);
+  if (REFUSED.seen.has(kind) || REFUSED.seen.size >= REFUSED.most) return;
+  REFUSED.seen.add(kind);
+  tell({ kind: 'refused', message });
 }
 function lostGPU(r, info) {
   if (gpu?.r !== r) return;   // (one already given up: a test that switched to WebGL, a fallback at start)

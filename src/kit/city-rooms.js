@@ -24,15 +24,16 @@ export const ROOMS = { gsRmLight: { value: new Vector2(.11, 0) } };
  * cells (the facade picture's cells across and up), reveal (metres from the wall's face to the glass), depth
  * (of a room, metres), kind ('punched' | 'curtain' | 'house' | 'shed' | 'shop'), see (how much of the room shows
  * through the glass, 0..1), frame (the frame's width, of a cell), trim (the reveal's and frame's colour), glass
- * (its own colour), metal (the glass's metalness: tinted towers are more mirror), far (metres).
+ * (its own colour), metal (the glass's metalness: tinted towers are more mirror), far (metres), rep (how many times the
+ * material's colour picture repeats over the facade picture: the wall's skin, city-skin.js; WebGL finds the bays from its uvs).
  */
 export const KIND = { punched: 0, curtain: 1, house: 2, shed: 3, shop: 4 };
-export function rooms(m, { win, cells = [8, 8], reveal = .2, depth = 4.5, kind = 'punched', see = .8, frame = .035, trim = '#cab9a0', glass = '#0a0e12', metal = .05, far = 240 } = {}) {
+export function rooms(m, { win, cells = [8, 8], reveal = .2, depth = 4.5, kind = 'punched', see = .8, frame = .035, trim = '#cab9a0', glass = '#0a0e12', metal = .05, far = 240, rep = 1 } = {}) {
   const g = new Color(glass), t = new Color(trim);
   const U = {
     gsRmWin: { value: new Vector4(...win) }, gsRmShape: { value: new Vector4(cells[0], cells[1], reveal, depth) },
     gsRmLook: { value: new Vector4(KIND[kind] ?? 0, see, frame, far) }, gsRmTrim: { value: t }, gsRmGlass: { value: new Vector4(g.r, g.g, g.b, metal) },
-    gsRmLight: ROOMS.gsRmLight,
+    gsRmLight: ROOMS.gsRmLight, gsRmRep: { value: rep },
   };
   lookPatch(m, 'rooms', {
     uniforms: U,
@@ -50,7 +51,7 @@ export function rooms(m, { win, cells = [8, 8], reveal = .2, depth = 4.5, kind =
 }
 
 // (the same sums as city-gpu.js roomsLook: change both)
-const ROOM_GLSL = `uniform vec4 gsRmWin, gsRmShape, gsRmLook, gsRmGlass; uniform vec3 gsRmTrim; uniform vec2 gsRmLight; varying vec4 vGsRoom;
+const ROOM_GLSL = `uniform vec4 gsRmWin, gsRmShape, gsRmLook, gsRmGlass; uniform vec3 gsRmTrim; uniform vec2 gsRmLight; uniform float gsRmRep; varying vec4 vGsRoom;
 vec3 gsRmC, gsRmE; float gsRmR, gsRmM, gsRmK;
 float gsRmT(float o, float d, float lo, float hi) { return d > 1e-5 ? (hi - o) / d : d < -1e-5 ? (lo - o) / d : 1e6; }
 float gsRmH(vec2 p) { vec3 a = fract(vec3(p.xyx) * .1031); a += dot(a, a.yzx + 33.33); return fract((a.x + a.y) * a.z); }
@@ -128,10 +129,10 @@ void gsRooms(vec2 uv0, vec3 V, vec3 N, vec3 Up, float dist, vec3 lamp) {
 `;
 const ROOM_CALL = `
   {
-    vec3 gsLamp = vec3(0.);
+    vec3 gsLamp = vec3(0.); vec2 gsUv0 = vMapUv / gsRmRep;   // (the facade picture's uvs: the colour picture may repeat over it)
   #ifdef USE_EMISSIVEMAP
-    { vec2 gsU = vMapUv * gsRmShape.xy; gsLamp = textureLod(emissiveMap, (floor(gsU) + vec2((gsRmWin.x + gsRmWin.z) * .5, (gsRmWin.y + gsRmWin.w) * .5)) / gsRmShape.xy, 0.).rgb; }
+    { vec2 gsU = gsUv0 * gsRmShape.xy; gsLamp = textureLod(emissiveMap, (floor(gsU) + vec2((gsRmWin.x + gsRmWin.z) * .5, (gsRmWin.y + gsRmWin.w) * .5)) / gsRmShape.xy, 0.).rgb; }
   #endif
-    gsRooms(vMapUv, normalize(-vViewPosition), normalize(vNormal), normalize(viewMatrix[1].xyz), length(vViewPosition), gsLamp);
+    gsRooms(gsUv0, normalize(-vViewPosition), normalize(vNormal), normalize(viewMatrix[1].xyz), length(vViewPosition), gsLamp);
     if (gsRmK > 0.) diffuseColor.rgb = mix(diffuseColor.rgb, gsRmC, gsRmK);
   }`;

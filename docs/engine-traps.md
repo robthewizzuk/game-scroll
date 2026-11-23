@@ -7,7 +7,7 @@ fact and what to do about it. Read the part for what you are about to touch; a k
 Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reversed-on-webgpu) ·
 [What is sent to the chip](#what-is-sent-to-the-chip-each-frame) · [WebGL](#webgl) ·
 [Kept shadows](#shadows-kept-from-frame-to-frame) ·
-[Rapier](#rapier-physics) · [Kept between launches](#what-is-kept-between-launches) · [Tests and checks](#tests-and-checks) ·
+[Rapier](#rapier-physics) · [The sculptor's WebAssembly](#the-sculptors-webassembly) · [Kept between launches](#what-is-kept-between-launches) · [Tests and checks](#tests-and-checks) ·
 [Native AR](#native-ar) · [iOS build](#ios-build) · [Checks that fail by chance](#checks-that-fail-by-chance)
 
 ## WebGPU and three.js (r187)
@@ -21,6 +21,16 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   a second or two each on the test machine. A look used by many things reads its numbers from the material being
   drawn instead (`uniform().onObjectUpdate(({ material }) => ...)`, as `models/vehicle-gpu.js` `own()` and 3D text
   do) and says only the shape of its shader (`lookPatch` `gpuKey`, or `gpuShared` when there is one shape).
+- A material's looks are turned into nodes once, at its first draw (`gpuLooked` in `hd3d-gpu.js`). A look added
+  with `lookPatch()` after that never takes on WebGPU, though it works on WebGL. Add every look a material will
+  need before it is first drawn: a `Land` adds its `sink` look in its constructor (`readySink`, `ground-relief.js`),
+  and only sets it to nothing until there are rings.
+- three's `normalMap()` node finds its tangents from the mesh's `uv` attribute. A mesh with no real uvs (one laid
+  on by position, like the ground's rings) gets a flat normal map with no error. Work out the uvs yourself and
+  write the normal as three's `perturbNormal2Arb` does, from `dFdx`/`dFdy` of the view position and those uvs
+  (`reliefLook` in `ground-relief-gpu.js`).
+- `material.clone()` copies `userData` through JSON. A material that keeps looks, textures or uniforms in
+  `userData` has to blank it round the clone and copy it back by hand (`ringMaterial` in `ground-relief.js`).
 - Never call `renderer.compileAsync` yourself. Every build goes through `compileGPU()` (`src/kit/hd3d.js`), one at a
   time, and takes its depth and picture kind from the pass it is for (`forPass`). A build made for another kind of
   picture never matches the frame, and the frame then builds its own in the middle of play.
@@ -32,6 +42,28 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 - Pass nodes (`rtt`, SSR, GTAO, blur) give their inner material a new context node on every outer build, which
   rebuilds shaders mid-round. The `contextNode` accessor in `hd3d-gpu.js` ignores equal contexts: keep going through it.
 - `gs.props` sets (`InstancedMesh2`) must never reach the WebGPU renderer's build step: `compileGPU` hides them with `hideSets()`.
+- A pipeline the chip refuses is caught by three in an error scope of its own: `uncapturederror` never fires for it, and
+  three only says so through its console function. Both are sent to the performance report as "WebGPU refused: ..."
+  (`refused()` in `gpu.js`), the first of each kind, so a thing missing on a phone can be read from its report.
+- A device gets only what WebGPU promises (16 point inputs a shader, 16 pictures a shader...) unless `requiredLimits`
+  asks for more, whatever the chip could do. `prepareGPU` (`gpu.js`) asks for the chip's own up to a ceiling, and goes
+  back to the plain promise if that device can't be made. Count a look's point inputs against the device's limit, not
+  against what your chip allows: an `InstancedMesh` adds 4 for its copies' places through vertex inputs (only when the
+  copies are too many for a small block: `gs.props` with a city's capacity is), 4 more when the scene pass draws motion
+  for GSSR (`builder.needsPreviousData()`), and 1 for copy colours. A palm's fronds read 18 that way and the Fold refused
+  them, every palm close by drawn bare (2026-11-23). A look that needs extra inputs checks the device's limit and does
+  without them where it is short (`fronds` `rootOf` in `hd3d-gpu.js`). `PICK=limits node scripts/look-compare.cjs save
+  <dir> --webgpu` draws every plant that way on a 16 input chip with motion on and fails on any refused pipeline; motion
+  is drawn only with GSSR on (the look compare turns it off), and a few copies use the small block, so it would pass
+  with the bug in place without both.
+- Putting off a view's first frame under the loading screen (its texts written a slice at a time by `nowait.js`, its
+  pipelines made with `createRenderPipelineAsync`) took the first frame's 7.6 s task off Solis Bay's start on the build
+  machine, and made the start 20 to 30 s longer there in every form tried (slices of 40 ms or 1 s, frames skipped while the
+  queue ran, pipelines asked for at once or as the frame does). Not done (2026-11-23): time it on a phone before trying again.
+- A round's loading screen waits for the shaders of what is on screen and for what a view builds ahead (`buildAhead`:
+  hidden things, what is behind the camera). Letting the ahead builds go on into play saved nothing on Solis Bay (none
+  were left when it started: its wait is the chip making what the first frame draws), and one not built when its thing
+  comes into view waits `HD.holdMs` and is then drawn unbuilt: a stall in play. Tried and taken out (2026-11-23).
 
 **Uniforms and textures**
 
@@ -153,6 +185,47 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 - Numbers that pass 31 bits are boxed by Chrome when they are kept in a module's `let`: a hash whose two running
   words lived there made a little garbage at every step. In an `Int32Array(2)` the same fingerprint is about three
   times faster in Chrome, and no faster in Node: time such code in the browser.
+- A recipe material WebGPU has drawn keeps its close-up twin in `userData.gsNear`, and the twin points back at it, so
+  three's `material.clone()` (which copies userData through JSON) throws "Converting circular structure". Clone with
+  userData set aside and copy it after without `gsNear` (wear.js, vehicle-looks.js `ownLook`): it showed when a shared
+  prop material was drawn plain first and then worn ('a barrel', then 'a rusty barrel').
+
+- HDR output (`outputType: HalfFloatType`, canvas tone mapping `extended`): the canvas holds sRGB-ENCODED colours, 1
+  paper white, and past 1 the curve goes on. A screen's headroom (Android's HDR/SDR ratio, "2x") is in light: 2x the
+  light is 1.35 encoded, and 2 encoded is about 5x. The view's highlight boost first took the headroom as an encoded
+  number and asked for 5x, clipped to another colour on a 2x screen (`srgbEnc` in hd3d-gpu.js; `PICK=gpu-hdr Q=hdr
+  node scripts/look-compare.cjs save <dir> --webgpu` reads the canvas back as half floats and fails past 2x).
+- Android shows nothing past white from an app whose window doesn't ask for it (`ActivityInfo.COLOR_MODE_HDR`, Android
+  14+; how far past white with `Window.setDesiredHdrHeadroom`, 15+), whatever the canvas holds: screen-rate's `hdr()`
+  asks while a view draws HDR frames (screenrate.js `askHdr`), and the view goes past white only as far as the
+  screen's HDR/SDR ratio says it can now (`hdrRoom`: 1 before the window is HDR, and in bright sun). Whether the
+  web view shows it at all is the QA panel's HDR check on a phone: no test machine can say.
+- A browser that has `getConfiguration()` but leaves `toneMapping` out of its answer has no HDR canvas (it clips at
+  white): gpu.js `canvasMode` takes that as SDR, so the view's highlights stop at white too.
+## Real surface detail on pieces built apart
+
+`land.rocks()` makes its rock in pieces, and each piece's relief is built on its own (`relief-build.js` `lockBorder`).
+Each of these left a crack along a piece's edge where the sky showed through:
+
+- An open edge cut because a triangle next to it needed more detail. The next piece never cut it, so the two met in a T.
+  A piece's open edges are cut only by what the edge itself wants.
+- One place pushed by a different sum in each piece: plain along the normal where the piece had one point there,
+  least squares (which comes out 3% shorter) where it had three. A piece always uses the least-squares sum.
+- Places snapped to a 16-bit grid of each piece's own (`gridPlaces`). Pieces keep their places as floats.
+- The flat piece put on top as the coarsest level. Drawn beside a neighbour still in relief, it met it with a crack
+  as deep as the relief. A piece's own coarsest clusters, with their open edges kept (`keep`), are its coarsest level.
+
+`scripts/kit-tests/relief.mjs` builds a rock in two halves and counts the edges with nothing on the other side.
+
+Relief made by itself (`HD.autoRelief`) reaches every mesh whose material has a height picture, test pages too:
+
+- A page that compares two looks of a brick or plank material gets a relief landing between its two pictures, and
+  they differ by that. Such a page lets it come in first (`scripts/close-up/`), or turns `HD.autoRelief` off when it
+  measures something else (the upscaler and GSSR training pages, the engine tour).
+- While a relief's shader builds, the relief waits on the hold list (`v.held`) and its mesh draws in its place
+  (`detailShow`). A check for things waiting hidden counts what nothing stands in for, not `HD.info.held`.
+- A recipe with depth is drawn by the parallax twin (`gsGpu = 'pom'`), which has no close-up look. Its relief drops
+  the parallax (`reliefMaterial`) and takes the recipe twin, which has.
 
 ## Depth is reversed on WebGPU
 
@@ -204,6 +277,12 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   one refresh (16.7 ms): the rule fired on more than half of healthy frames, and each drop let the chip clock
   down further (the Fold 8, 2026-11-22: 41 pictures a second where the old order gave 56). When a design changes
   how long work is meant to take, change every limit that was set by the old length.
+- **Uncapped, a chip that can't keep up makes freezes that a locked game would not have.** The phone tour flies at
+  every refresh the screen gives. Where the chip's frame is longer than a refresh, frames wait in line for it, and
+  every so often one comes out after three or four of the chip's frames: on Rob's Fold 8 (2026-11-23) the longest
+  frame of every hall run was about four times that run's chip time (33 ms at 8.6, 100 ms at 25), and all 59
+  "freezes" of the ray traced run had the code done in 5 ms. Read such freezes first as "the chip is behind", not as a
+  stall of their own, and time what games do: the ray tracing tour's runs `at 60` are drawn on a game's beat.
 
 ## GSSR's history
 
@@ -225,6 +304,11 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   brightness history) are new: the ones drawn this frame are fine, the brightness history reads zero for one frame
   and the flicker hold's "was it ever lit" guard covers it. A new pass that reads last frame's small picture needs
   the same guard.
+- **A pass of one pixel runs on one thread.** The cut check was a single pixel that went through its 2,304 points in a
+  loop, seven reads each, one after another: 2.0 ms of the Fold's chip a frame (Rob's GSSR tour, 2026-11-23), as much
+  as GSSR's whole blend, while the software renderer here showed nothing. Give each point a pixel of its own and add
+  them up in small steps (48 x 48, then 6 x 6 each adding 8 x 8, then the one pixel adding 36). A loop of more than a
+  few dozen reads in a pass of very few pixels is the same trap.
 - **One answer for the whole frame is read in the vertex stage.** The cut check's one pixel is read where a pass's
   three corners are worked out and handed on flat (`TSL.varying`, `flat varying` on WebGL), not once a pixel. On
   WebGL a `#define reset max(resetU, vCut)` after the uniform's own line keeps the shader's text as it was.
@@ -277,8 +361,8 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 - "Has a see-through thing just arrived" is read from the settled count: nothing settles behind one (the count is cut
   to 1 - cover's weight at most), so a history more settled than that is of the place without it. A plain threshold
   on the count fired every frame behind thin smoke, where the count rests in the middle.
-- The learned blend is later than the hand-written one wherever a pixel starts again with nothing announcing it:
-  under a moving light, and where a see-through thing has just left (`pane-moves` with `--shots`: split the `.moving`
+- The learned blend (no longer used by games, `HD.gssrNet` false) is later than the hand-written one wherever a
+  pixel starts again with nothing announcing it: under a moving light, and where a see-through thing has just left (`pane-moves` with `--shots`: split the `.moving`
   mask down the middle and score each half). That strip scores the same on main, so look there before blaming a
   change to the mask.
 - `scripts/upscale-compare.cjs` with no `--warm` scores a history 30 frames old: nothing has settled, and a rule that
@@ -300,6 +384,12 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   On WebGL a one-pixel lit line stays along those joints after that (only with the sun on; not the bias, the normal
   offset, the kept tiles or cache, the recipes' bumps, nor pieces that only touch: a ceiling resting on its walls has it
   too). Not found yet.
+- three's shadow pass gives a caster's shadow shader the material's whole colour (`_getShadowNodes`: `colorNode =
+  map.a * colorNode.a`) whenever it has a map or a colour node, for an alpha that only alphaTest, alphaHash or a mask
+  node uses. The kit's shadow maps keep depth only, so every look became its own shadow shader reading 5 to 14
+  pictures for nothing (Solis Bay: 31 shadow shaders). `plainShadows` (`hd3d-gpu.js`) gives every caster that cuts no
+  holes no colour there (Solis Bay: 10). A look that throws pixels away itself (`Discard()` in its colour code, a car's
+  holed pane) sets `m.gsShadowHoles = true`, or its shadow comes out whole; `HD.shadowLook = true` brings three's own back, to compare.
 
 ## Rapier physics
 
@@ -310,6 +400,23 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 - A `World3D.mover` drags a ragdoll back to itself: set `mover.mesh = null` first.
 - The floor is a half space. Queries see nothing until the world has stepped once.
 - The character controller's `normal1` points out of the obstacle.
+
+## The sculptor's WebAssembly
+
+`src/kit/models/sculpt-core.c` measures field.js's shapes (people, clothes, sculpts) and must give the same mesh as the JavaScript to the
+last bit: saved sculpts, the picture checks and the whole-face sheets all lean on that. `npm run kit-test sculpt-core` compares the two.
+
+- **Build it after changing it:** `node scripts/build-wasm.mjs` (needs clang and lld; both are in the cloud image) writes
+  `sculpt-core-wasm.js`. The kit test fails while the built file names an older hash of the C.
+- **The same sums, not near ones.** No fast-math and no FMA. `Math.max`/`min` are WebAssembly's own max/min (NaN and -0 as JavaScript
+  has them), `Math.atan2` is fdlibm's as V8 has it, `Math.hypot` is V8's (each over the largest, squares summed with Kahan's
+  correction), `| 0` is ToInt32 (modulo 2^32), `a || 1` is also 1 for NaN, and a grid field.js keeps in a Float32Array is 32-bit in C too.
+- **Memory from `alloc()` is not cleared.** Write every element of what you hand back. A press left unwritten where a shape has no lumps
+  read the last person's numbers: the first person came out right, the second one wrong.
+- **One call into WebAssembly per point is slower than the JavaScript** (Node 22: lumps 70 ns a call against 35 in JavaScript). Hand it
+  whole grids and lists of points (`grid`, `nets`, `own`, `normals`, `mfield`); a shape's own measure a point at a time stays JavaScript.
+- **A `field` shape is called back into JavaScript**, slowly. The hot ones (a head's hair, the neck going into a top) have a kind of their
+  own in C with the same sums, given by the shape's `core`: change the JavaScript and the C together (the kit test catches one without the other).
 
 ## What is kept between launches
 
@@ -335,6 +442,9 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   on the same cores: Solis Bay's 70 sounds, 2.5 s of rendering in all on their own, read as over 100 s of worker time there, and `readPixels`, `drawImage` and
   `getProgramInfoLog` fill a CPU profile. Before deciding what to keep, time the work on its own in Node, and
   trust counts (how many made, how many read) and the main thread's own time in the engine's files.
+- **A game that asks for its phone save in make() is made twice.** The read (30 ms) stopped the pass (StillLoading) and the
+  app made the game again from the top: Solis Bay's second pass was 7.5 to 8 s on the build machine. `localSavesFor` now
+  reads as the card is made (`src/saves.js`). Anything a make() waits for that can be known before it runs is asked for early.
 
 ## Native AR
 
@@ -353,6 +463,13 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   back than that.
 - **`GLSurfaceView` shows whatever the frame drew**: a frame where `Session.update()` throws (pausing, resuming) left
   a black frame on screen. Draw the last camera texture again instead.
+- **The first surface mapped is often not the floor.** A table with papers on it maps long before plain boards,
+  and a floor taken from a mapped surface stopped the feature points at once, so nothing could prove it wrong.
+  The finder now lets a layer of points well under it take over, the points run 5 s more, and Android's depth
+  picture adds its spots (`depthPoints` in ar-room.js). `scripts/ar-floor.cjs` "a table mapped first over a
+  plain floor" fails on the code before (2026-11-23).
+- **Fixed focus and a smaller 60-a-second picture cost ARCore its floor points** on a Galaxy Z Fold. Keep
+  autofocus, and take a faster camera only when it tracks from a picture as big as ARCore's own choice.
 - **The camera's settings can be changed only while the session is paused** (`setCameraConfig`), and a 60-a-second
   camera may not do depth on every phone: check `isDepthModeSupported` after choosing it.
 
@@ -369,6 +486,18 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   not in that build, so it opens on the CPU, which is the plugin's fallback).
 
 ## Tests and checks
+
+- **The voice file's header holds `FLOW_PHONON` as it is** (`src/kit/pocket-tts.js`, packed by `scripts/talk-pack.mjs`).
+  Adding a field to it, or changing one, changes the file and so its `TALK_SHA256`. How the engine runs the flow (8-bit
+  matrices, the smaller heap) goes in `RUNS` beside `makeFlow`. #526 moved those into `FLOW_PHONON` and shrank its heap to
+  the 8-bit size, so the pack script, which reads the weights as floats, ran out of memory, and the games upload
+  (`games-r2.yml`, which makes the file) failed on every push from 2026-11-23 04:57Z until the next fix. The PR check
+  missed it because `talk-test.mjs` took any error making the file for being offline; now only a failed download is.
+
+- **A test page that turns on GSSR (`HD.upscale`) off the card must also set `HD.motion = true`.** Off the card the scene pass
+  writes no motion, so anything that moves between the frames (a person breathing, `rig.update`) is blended with the history
+  where it no longer is: skin came out in sideways streaks and lashes vanished (face lab `&taa`, the photoreal test's faces,
+  2026-11-23). It looked like a skin or upscaler fault; a still rig, or the motion on, showed it was the test.
 
 - **The tour's time limit has to cover the loading screen after Play.** On the checks' software graphics Bunker
   Breakout draws a frame every 2 to 3 s, so getting its first round ready took longer than the 19 s a 2-second tour
@@ -389,6 +518,12 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   goes by the chip having finished its work in a refresh or two never passes there, and a gap of a quarter of a
   second between frames, a pause on a phone, is every frame. A test of such a rule has to switch it off or widen
   it for the run, and say so.
+- **The app's ready gate on software graphics.** It starts a round after a count of frames and of gaps on time
+  (`Steady`, `src/kit/getready.js`). At 0.2 to 1.5 s a frame no gap is on time by the game's rate, so which ones came
+  late is chance, and app-test's "Play again gets ready in fewer frames" drew 7 and 7 on GitHub (2026-11-23). The test
+  widens `GATE.onTime` for the two starts it counts. Also: a material made new each round is a new shader to the kit
+  (holdNew keys a thing by its material), so its things are held a frame or two even when three already has the
+  program. A test of a warmed card makes its materials once.
 
 - **`npm run check-changed` compares with `origin/main` as this machine last saw it.** A fresh cloud copy of the
   repository can hold an older `origin/main` than the commit its branch starts from: the command then counts hundreds

@@ -14,12 +14,15 @@
 //
 // The relief takes its shape from the height picture the material was made with (surface()'s height
 // layer: pbr({ tex }), gs.models.material()), read through the mesh's UVs. Depth is how far the lowest
-// parts go in: nothing is pushed out, so the mesh still fits where it was put. Not for materials laid
-// on by position or scattered (gs.models.material's solid and scatter), and not for meshes that move
-// their points (skinned, morphing).
+// parts go in: nothing is pushed out, so the mesh still fits where it was put. Rock drawn with
+// gs.outdoors looks.rock has no UVs: its joints and grit are read where the look lays them, by position
+// three ways, 5 cm deep, the grit standing a centimetre proud, and it is lit by its new shape. Not for
+// other materials laid on by position or scattered (gs.models.material's solid and scatter), and not
+// for meshes that move their points (skinned, morphing).
 import { BufferGeometry, BufferAttribute } from 'three';
 import { Clusters, keyOf, work, canWork, canCluster } from './detail.js';
 import { SLIM, slim, gridPlaces, floatsOf } from './slim.js';
+import { ORIGIN } from './origin.js';
 
 const RELIEF = new WeakMap();   // mesh -> its relief: { state: 'building' | 'ready' | 'failed', geometry, clusters, base, ver, key, tris, done }
 /** A mesh's relief (kit use: the view reads it), or undefined. */
@@ -33,9 +36,9 @@ let clock = 0;
 
 // the height picture as bytes (one a pixel), with a number for what is in it
 const PICS = new WeakMap();
-function picture(t) {
-  const im = t.image, ver = t.source?.version ?? t.version;
-  const c = PICS.get(im); if (c && c.ver === ver) return c;
+function picture(t, mix = null) {
+  const im = t.image, ver = t.source?.version ?? t.version, mk = mix ? mix.join() : '';
+  const c = PICS.get(im); if (c && c.ver === ver && c.mk === mk) return c;
   const w = im.width, h = im.height; if (!w || w !== h) return null;
   let rgba = null, step = 4;
   if (im.data) { rgba = im.data; step = Math.max(1, Math.round(rgba.length / (w * h))); }
@@ -45,9 +48,11 @@ function picture(t) {
     rgba = cx.getImageData(0, 0, w, h).data;
   }
   const data = new Uint8Array(w * h); let hash = 0x811c9dc5;
-  for (let i = 0; i < w * h; i++) { const v = rgba[i * step]; data[i] = rgba instanceof Float32Array ? Math.max(0, Math.min(255, v * 255)) : v; }
+  const f = rgba instanceof Float32Array ? 255 : 1;
+  if (mix && step >= 4) for (let i = 0; i < w * h; i++) { const q = i * step; data[i] = Math.max(0, Math.min(255, (rgba[q] * mix[0] + rgba[q + 1] * mix[1] + rgba[q + 2] * mix[2] + rgba[q + 3] * mix[3]) * f)); }
+  else for (let i = 0; i < w * h; i++) { const v = rgba[i * step]; data[i] = Math.max(0, Math.min(255, v * f)); }
   for (let i = 0, st = Math.max(1, (w * h) >> 16); i < w * h; i += st) { hash = Math.imul(hash ^ data[i], 0x01000193); }
-  const out = { data, size: w, hash: (hash >>> 0).toString(36), ver };
+  const out = { data, size: w, hash: (hash >>> 0).toString(36), ver, mk };
   PICS.set(im, out);
   return out;
 }
@@ -59,12 +64,32 @@ const BUMPS = new WeakMap(), CORES = new WeakMap();
  * part, whose `wait` is a promise while its layers are still being painted in a worker (a card loading).
  */
 export const noteHeight = (normal, height, core = null) => { if (normal && height) BUMPS.set(normal, height); if (height && core) CORES.set(height, core); };
+// Rock laid on by position (looks.rock): its grit and cracks are read where they are, three ways, not through UVs.
+// looks.rock tells us its numbers (the detail picture and how many tiles a metre).
+const ROCK = new WeakMap();
+/** Kit use (looks.rock): this material lays the ground detail picture on by position, at U.lkRockScale tiles a metre. */
+export const noteRock = (m, U) => ROCK.set(m, U);
+// the rock's height from the detail picture: mostly its cracks (blue, low along the joints), some grit (green) and lumps (alpha)
+const ROCK_MIX = [0, .25, .6, .15], ROCK_DEPTH = .05, ROCK_MID = .8, ROCK_FINE = .04, ROCK_TRIS = 40000;   // (metres the joints go in; mid: the height that stays put, so the grit stands a centimetre proud; fine: the smallest
+// detail, 4 cm (2.5 cm made the cliffs of the test scene 2 million triangles); the most triangles one piece of rock gets)
+/** Kit use (hd3d.js): is this material rock laid on by position, whose relief is made by itself? */
+export const isRock = m => !!m && !Array.isArray(m) && !!rockOf(m);
+/**
+ * Kit use (hd3d.js): does this material paint bumps with a height picture (bricks, stone, cobbles, roof tiles, bark:
+ * pbr({ tex, depth }) or a gs.models.material recipe), so that its relief is made by itself? Made the cheaper way
+ * (auto): nothing finer than AUTO_FINE and at most AUTO_TRIS triangles a mesh, where a brick wall asked for by hand
+ * took 150,000 triangles and twice the time for a picture hardly anyone could tell apart. userData.noRelief on the
+ * material or the mesh leaves it out.
+ */
+export const hasBumps = m => !!m && !Array.isArray(m) && !m.transparent && !m.userData.noRelief && !(m.userData.recipe && (m.userData.recipe.solid || m.userData.recipe.scatter)) && !!heightOf(m, {});
+const AUTO_FINE = .012, AUTO_TRIS = 40000;
+const rockOf = m => { const U = ROCK.get(m), t = U?.lkDetail?.value; return t?.isTexture && t.image ? { tex: t, scale: +U.lkRockScale.value || .7 } : null; };
 const heightOf = (m, o) => { const t = (o.height?.isTexture ? o.height : o.height?.height) || (m.normalMap && BUMPS.get(m.normalMap)) || m.userData.pom?.height || m.userData.recipeHeight; return t && t.isTexture && t.image ? t : null; };   // (a texture has a height of its own: its picture's)
 // (a list of plain floats, or one the kit keeps in fewer bytes, slim.js: read as floats for the build)
 const plain = (a, size) => a && !a.isInterleavedBufferAttribute && a.itemSize === size && (a.array instanceof Float32Array || a.normalized || (typeof Float16Array !== 'undefined' && a.array instanceof Float16Array));
 const num = x => +(+x).toPrecision(6);
 
-function build(key, g, pic, tex, opts) {
+function build(key, g, pic, tex, opts, tri = null) {
   const mk = SLIM.on ? key : key + '|plain';   // (kept in memory by how its points are kept; the worker's copy is the same either way)
   let e = made.get(mk);
   if (e) { e.t = ++clock; return e.p; }
@@ -73,8 +98,8 @@ function build(key, g, pic, tex, opts) {
     if (!d?.relief) {
       const A = g.attributes, extra = [];
       for (const name in A) if (name !== 'position' && name !== 'normal' && name !== 'uv' && plain(A[name], A[name].itemSize)) extra.push({ name, size: A[name].itemSize, array: floatsOf(A[name]) });
-      const input = { positions: A.position.array.slice(), normals: floatsOf(A.normal), uvs: floatsOf(A.uv), index: g.index ? Uint32Array.from(g.index.array) : null, extra,
-        height: { data: pic.data.slice(), size: pic.size, repeat: [tex.repeat.x, tex.repeat.y], offset: [tex.offset.x, tex.offset.y], flipY: tex.flipY } };
+      const input = { positions: A.position.array.slice(), normals: floatsOf(A.normal), uvs: A.uv ? floatsOf(A.uv) : new Float32Array(A.position.count * 2), index: g.index ? Uint32Array.from(g.index.array) : null, extra,
+        height: tri ? { data: pic.data.slice(), size: pic.size, tri } : { data: pic.data.slice(), size: pic.size, repeat: [tex.repeat.x, tex.repeat.y], offset: [tex.offset.x, tex.offset.y], flipY: tex.flipY } };
       const cluster = { maxTris: 512, group: 8 };
       if (canWork()) d = await work({ op: 'relief', key, input, opts, cluster }, [input.positions.buffer, input.normals.buffer, input.uvs.buffer, input.height.data.buffer, ...(input.index ? [input.index.buffer] : []), ...extra.map(x => x.array.buffer)]);
       else if (typeof document === 'undefined') {   // (tests in Node: built on the spot)
@@ -83,14 +108,15 @@ function build(key, g, pic, tex, opts) {
       } else throw new Error('no worker to build in');
     }
     const r = d.relief, geometry = new BufferGeometry();
-    geometry.setAttribute('position', new BufferAttribute(r.positions, 3)); geometry.setAttribute('normal', new BufferAttribute(r.normals, 3)); geometry.setAttribute('uv', new BufferAttribute(r.uvs, 2));
+    geometry.setAttribute('position', new BufferAttribute(r.positions, 3)); geometry.setAttribute('normal', new BufferAttribute(r.normals, 3)); if (g.attributes.uv) geometry.setAttribute('uv', new BufferAttribute(r.uvs, 2));
     r.names.forEach((name, i) => geometry.setAttribute(name, new BufferAttribute(r.extra[i], r.sizes[i])));
     geometry.computeBoundingSphere(); geometry.computeBoundingBox(); geometry.name = (g.name || 'mesh') + ':relief';
     // Only the view draws this geometry (through a twin), so it is kept in about half the bytes (slim.js): normals in
     // bytes, colours and small UVs as half floats, and its places on a 16-bit grid of its own. The twin's matrix puts the
     // grid back where the mesh is (hd3d.js autoDetail), and the cluster tables move onto the grid with the points.
     // (the grid no coarser than a thirty-second of the relief's depth: a wall a hundred metres long keeps float places)
-    slim(geometry, { uv: true, force: true }); gridPlaces(geometry, { most: r.depth / 32 });
+    // (a piece of something bigger keeps its places as floats: on a grid of its own its edges would miss the next piece's by a hair, and the sky shows through)
+    slim(geometry, { uv: !!g.attributes.uv, force: true }); if (!opts.lockBorder) gridPlaces(geometry, { most: r.depth / 32 });
     const grid = geometry.userData.gsGrid;
     if (grid) {
       const k = 1 / grid.scale, [ox, oy, oz] = grid.offset;
@@ -120,8 +146,8 @@ function start(mesh, o) {
   const m = mesh.userData.gsGlMat || mesh.material;
   if (!m || Array.isArray(m) || mesh.isSkinnedMesh || mesh.isInstancedMesh || mesh.isBatchedMesh || mesh.morphTargetInfluences) return false;
   if (m.userData.recipe && (m.userData.recipe.solid || m.userData.recipe.scatter)) return false;
-  const tex = heightOf(m, o), g = mesh.userData.gsLod?.base || mesh.geometry, A = g?.attributes;
-  if (!tex || !A || !canCluster(g) || !plain(A.normal, 3) || !plain(A.uv, 2) || g.groups.length > 1) return false;
+  const rk = o.height ? null : rockOf(m), tex = rk ? rk.tex : heightOf(m, o), g = mesh.userData.gsLod?.base || mesh.geometry, A = g?.attributes;
+  if (!tex || !A || !canCluster(g) || !plain(A.normal, 3) || (!rk && !plain(A.uv, 2)) || g.groups.length > 1) return false;
   // a recipe's layers painted in a worker while its card loads: the picture isn't in yet, so start when it is
   const wait = CORES.get(tex)?.wait;
   if (wait) {
@@ -132,16 +158,18 @@ function start(mesh, o) {
     R.done = wait.then(go, go);
     return true;
   }
-  const pic = picture(tex); if (!pic) return false;
+  const pic = picture(tex, rk ? ROCK_MIX : null); if (!pic) return false;
   // lengths are given in metres as the mesh stands in the world; the builder works in the mesh's own units
   mesh.updateWorldMatrix(true, false);
   const s = mesh.matrixWorld.getMaxScaleOnAxis() || 1, len = x => x == null ? undefined : num(x / s);
-  const opts = { depth: len(o.depth), depthTiles: o.depth == null ? num(m.userData.pom?.depth ?? .03) : undefined, fine: len(o.fine), coarse: len(o.coarse), error: len(o.error), maxTris: Math.max(1000, Math.round(o.maxTris ?? 150000)), mid: o.mid == null ? 1 : num(o.mid) };
-  const key = ['relief', VERSION, keyOf(g), pic.hash, pic.size, num(tex.repeat.x), num(tex.repeat.y), num(tex.offset.x), num(tex.offset.y), tex.flipY ? 1 : 0, opts.depth ?? 't' + opts.depthTiles, opts.fine ?? '', opts.coarse ?? '', opts.error ?? '', opts.maxTris, opts.mid].join('|');
+  // rock: read where the look reads it, in the world (and the world's own place under a moved origin), lit by its new shape (it has no normal map)
+  const e = mesh.matrixWorld.elements, tri = rk ? { scale: num(rk.scale), m: [e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10], e[12] + ORIGIN.x, e[13] + ORIGIN.y, e[14] + ORIGIN.z].map(num) } : null;
+  const opts = { depth: len(o.depth ?? (rk ? ROCK_DEPTH : undefined)), depthTiles: o.depth == null && !rk ? num(m.userData.pom?.depth ?? .03) : undefined, fine: len(o.fine ?? (rk ? ROCK_FINE : undefined)), fineMin: o.auto && !rk && o.fine == null ? len(AUTO_FINE) : undefined, coarse: len(o.coarse), error: len(o.error), maxTris: Math.max(1000, Math.round(o.maxTris ?? (rk ? ROCK_TRIS : o.auto ? AUTO_TRIS : 150000))), mid: o.mid == null ? (rk ? ROCK_MID : 1) : num(o.mid), shade: o.shade ?? !!rk, lockBorder: o.lockBorder ?? !!rk };
+  const key = ['relief', VERSION, keyOf(g), pic.hash, pic.size, pic.mk, tri ? 'tri' + tri.scale + ':' + tri.m.join(',') : [num(tex.repeat.x), num(tex.repeat.y), num(tex.offset.x), num(tex.offset.y), tex.flipY ? 1 : 0].join(), opts.depth ?? 't' + opts.depthTiles, opts.fine ?? (opts.fineMin ? 'm' + opts.fineMin : ''), opts.coarse ?? '', opts.error ?? '', opts.maxTris, opts.mid, opts.shade ? 's' : '', opts.lockBorder ? 'b' : ''].join('|');
   const was = RELIEF.get(mesh); if (was && was.key === key && was.state !== 'failed') return true;
   const R = { state: 'building', key, geometry: null, clusters: null, info: null, base: g, ver: A.position.version, error: null, done: null };
   RELIEF.set(mesh, R); mesh.userData.relief = 'building';
-  R.done = build(key, g, pic, tex, opts).then(r => {
+  R.done = build(key, g, pic, tex, opts, tri).then(r => {
     if (RELIEF.get(mesh) !== R) return false;
     R.geometry = r.geometry; R.clusters = r.clusters; R.info = r.info; R.state = 'ready'; mesh.userData.relief = 'ready'; reliefNews.n++;
     return true;
@@ -157,7 +185,8 @@ function start(mesh, o) {
  * costs more triangles), coarse (no edge longer than this, default 16 x fine), error (how far the surface
  * may be from the height picture, default a tenth of the depth), maxTris (the most triangles a mesh may get,
  * 150,000), height (a surface() set or its height texture, when the material has none of its own), mid
- * (the height that stays where the flat surface was, 0..1; default 1: nothing is pushed out).
+ * (the height that stays where the flat surface was, 0..1; default 1: nothing is pushed out), auto (made the
+ * cheaper way the view makes it by itself: hd3d.js, HD.autoRelief).
  * relief(target, false) takes it off again. mesh.userData.relief says how it stands: 'building', 'ready',
  * 'failed' (it then just draws as before); relief.ready(target) resolves when every mesh's has arrived.
  */

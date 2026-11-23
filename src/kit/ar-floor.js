@@ -11,7 +11,9 @@
 //    is (floor, table, seat), and that settles it;
 //  - feature points lying in one flat layer, spread out, count as the floor before the AR system
 //    has mapped a surface there (plain floors map slowly). Such a layer under a mapped surface
-//    also shows that surface is a table or a sofa, not the floor;
+//    also shows that surface is a table or a sofa, not the floor, even after that surface was
+//    taken for the floor (a table with papers on it maps long before plain boards do). On Android
+//    the phone's depth picture adds its spots to the points while the search runs (ar3d.js);
 //  - rough hit-test points need three that agree;
 //  - if nothing turns up in time the search ends on the best estimate, so nobody is left waiting:
 //    the floor from the last round, a thin layer of points, or the usual phone height. Real
@@ -43,6 +45,7 @@ export class FloorFinder {
     this.px = 0; this.py = 0; this.pz = 0; this.py0 = null;   // the phone now; its height when the search began
     this.t = 0; this.clock = 0;                               // seconds searched with good tracking; all seconds
     this.list = []; this.seenT = 0;                           // mapped surfaces last heard of; when the floor's own was last among them
+    this.named = false;                                       // the floor in use is a surface the phone itself calls the floor (iPhone)
     this.hits = [];                                           // rough hit-test heights { y, t }
     this.cells = new Map();                                   // feature points, one per cell: { x, y, z, n, t }
     this.layer = null; this.layerN = 0; this.layerT = 0;      // the lowest flat layer of points; how long it has held
@@ -81,7 +84,7 @@ export class FloorFinder {
   fits(y) { const b = this.py - y; return b > .3 && b < FLOOR_MAX + .1; }
   set(y, src, area = 0) {
     const was = this.floor, wasSure = this.sure;
-    this.floor = y; this.src = src; this.area = area; this.seenT = this.clock;
+    this.floor = y; this.src = src; this.area = area; this.seenT = this.clock; this.named = false;
     if (was == null) this.news = REAL[src] ? 'found' : src === 'kept' ? 'kept' : 'guess';
     else if (REAL[src] && !wasSure) this.news = 'found';
     else if (Math.abs(y - was) > .005 && !this.news) this.news = 'moved';
@@ -113,6 +116,10 @@ export class FloorFinder {
   under(y) { const L = this.layer; return !!L && L.y < y - .12; }
   plane(p, known) {
     const f = this.floor, dy = f == null ? 0 : p.y - f;
+    this.planeAt(p, known, f, dy);
+    if (known && this.src === 'plane' && Math.abs(this.floor - p.y) < .005) this.named = true;
+  }
+  planeAt(p, known, f, dy) {
     if (this.src === 'hand') { if (Math.abs(dy) < .06 && Math.abs(dy) > .005) this.set(p.y, 'hand', p.a); return; }   // the player's own setting: only tidy it
     if (!known && this.under(p.y)) return;
     // Points arrive before surfaces are mapped, except when the phone still has its map from an earlier
@@ -197,8 +204,11 @@ export class FloorFinder {
     if (L && this.layer && Math.abs(L.y - this.layer.y) < .03) this.layerN++; else { this.layerN = L ? 1 : 0; this.layerT = this.clock; }
     this.layer = L;
     if (!L || L.n < LAYER_SURE || this.layerN < 3 || this.clock - this.layerT < .5) return;
-    // a steady, well-supported layer: it is the floor unless a mapped surface or the player says otherwise
-    if (this.floor == null || !this.sure || this.src === 'hits' || (this.src === 'points' && Math.abs(L.y - this.floor) > .03)) this.set(L.y, 'points');
+    // a steady, well-supported layer: it is the floor unless a mapped surface or the player says otherwise.
+    // A mapped surface taken for the floor gives way to a layer of real size well under it: it was a table,
+    // a sofa or a shelf, mapped before the plain floor was (unless the phone itself called it the floor)
+    const lower = this.src === 'plane' && !this.named && L.y < this.floor - .12 && L.area >= .3 && this.layerN >= 5;
+    if (this.floor == null || !this.sure || this.src === 'hits' || (this.src === 'points' && Math.abs(L.y - this.floor) > .03) || lower) this.set(L.y, 'points');
   }
 
   /** Time passes. good: the AR system is tracking. */

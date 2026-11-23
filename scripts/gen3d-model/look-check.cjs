@@ -31,6 +31,9 @@ const PROMPTS = [
   ['a hippo', { is: 'creature:hippo' }], ['a pirate ship', { is: 'sculpt:pirate ship' }], ['a shield with a lion on it', { is: 'sculpt' }],
   // animals on the creature builder (fur, skin), and a toy one kept a figure
   ['a lion', { is: 'creature:lion' }], ['a grey wolf', { is: 'creature:wolf' }], ['a toy elephant', { is: 'sculpt:elephant' }],
+  // a thing named wins over what its last word or the words before it say
+  ['a rocking horse', { is: 'sculpt:rocking horse' }], ['a picnic table', { is: 'sculpt:bench seat' }], ['a log cabin', { is: 'building:timber' }],
+  ['a ruby', { is: 'sculpt:cut gem' }], ['a glowing spikes', { is: 'sculpt:spikes' }],
 ];
 const DRAWINGS = [['vase', { shape: 'lathe' }], ['blob', { shape: 'puff' }], ['star', { shape: 'extrude' }], ['sword', { shape: 'extrude' }]];
 const COLOUR = { yellow: ([r, g, b]) => r > b + 30 && g > b + 20, red: ([r, g, b]) => r > g + 30 && r > b + 30, blue: ([r, g, b]) => b > r + 15 };

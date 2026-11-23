@@ -7,30 +7,41 @@ const { Physics } = gs.physics;
 const { Ready } = gs.rounds;
 const { approach } = gs.juice;
 
-// Wrecking Ball: a crane runs along a gantry over a building site. Your finger is where the ball wants to be:
-// slide left and right and the crane follows, dragging the ball into a swing; slide up and down and the cable
-// reels in and out. The tower is real bricks (Rapier 2D physics) that tumble, slide and knock each other
-// down; glass panes shatter. Every brick knocked out of place scores; flatten most of a tower for more time.
+// Wrecking Ball: a crane runs along a gantry over a building site. Touch and the ball is yours: it's pulled
+// after your finger on its cable (heavy, so it lags and overshoots like a real weight), the cable reels out or
+// in to reach, and the crane creeps along the gantry after you. Whip your finger and let go: the ball flies on
+// and swings back on the cable by itself. The tower is real bricks (Rapier 2D physics) that tumble, slide and
+// knock each other down; glass panes shatter. Every brick knocked out of place scores; knock down most of a
+// tower (the bar at the top) to clear the site for more time and a taller tower.
+// (It used to steer only the crane, so the ball dragged along behind it: in a 360-wide site with the tower in
+// the middle there's no room for a crane-driven swing to build speed, and the ball just leant on the bricks.)
 const W = 360, H = 640, GROUND = 600, RAIL = 64, BALL = 22;
+const MINLEN = 90, MAXLEN = GROUND - RAIL - 18 - BALL;   // the cable's shortest and longest
+const BASE = 3;   // the bottom rows end up under the rubble, so clearing a site doesn't ask for them (they still score)
 const BW = 32, BH = 16, COLS = 6, TX = (W - COLS * BW) / 2;   // bricks in a running bond, 6 wide
 
 function make(api) {
   let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
   const OFF = () => (SW - W) / 2;
   const K = gs.tweak('Feel', {
-    follow: [9, 2, 20, 'how quickly the crane follows your finger'],
-    craneTop: [900, 200, 1400, 'fastest the crane runs along the gantry (units a second)'],
-    reel: [420, 100, 1000, 'how fast the cable reels in and out (units a second)'],
+    grip: [6, 3, 20, 'how hard the ball is pulled after your finger (higher: snappier, lower: heavier and swingier)'],
+    gripDamp: [.25, 0, 1, 'how much the pull calms the ball (1: no overshoot, 0: springy)'],
+    pull: [3500, 1500, 15000, 'strongest pull on the ball (units a second squared): caps how fast a flick can throw it'],
+    shove: [.12, 0, 1, 'share of the pull left while the ball is against the bricks (low: you have to swing it)'],
+    follow: [1.6, .2, 8, 'how quickly the crane creeps after your finger'],
+    craneTop: [320, 60, 900, 'fastest the crane runs along the gantry (units a second)'],
+    reel: [700, 100, 1400, 'how fast the cable reels in and out (units a second)'],
     weight: [11, 1, 20, 'how heavy the ball is next to a brick (felt next round)'],
     gravity: [2300, 800, 3200, 'how hard things fall (felt next round)'],
     time: [40, 15, 90, 1, 'seconds on the clock at the start'],
-    clearAt: [.7, .5, 1, 'share of a tower knocked down that counts as cleared'],
+    clearAt: [.7, .5, 1, 'share of a tower (above its bottom rows) knocked down that counts as cleared'],
+    bonus: [15, 5, 30, 1, 'seconds a cleared site adds (3 fewer each site after, so a round still ends)'],
   });
   const ready = new Ready({ eat: false });   // the clock and the crane wait for the first touch, which also steers
   const feel = new Feel();
   // a skyline behind the site, made once, wide enough for the widest screen
   const sky = []; for (let x = -540; x < W + 540;) { const w = rnd(26, 52); sky.push({ x, w, h: rnd(60, 190), lit: Math.random() }); x += w + rnd(0, 6); }
-  let parked = 0, skyFill = null, settling = false, phys, ball, trolley, rope, ropeLen, bricks, score, time, t, level, finger, crane, aim, knocked, total, cleared, hitCool, thudCool, glassCool;
+  let skyFill = null, settling = false, phys, ball, trolley, rope, ropeLen, bricks, score, time, t, level, finger, crane, aim, knocked, total, cleared, hitCool, thudCool, glassCool;
 
   function build() {
     for (const b of bricks || []) if (!b.dead) phys.remove(b.t);
@@ -38,13 +49,13 @@ function make(api) {
     const rows = Math.min(20, 12 + level * 2);
     for (let r = 0; r < rows; r++) {
       const y = GROUND - BH / 2 - r * BH, slab = r % 5 === 4;   // a concrete floor every fifth row holds the walls together
-      if (slab) { for (const half of [0, 1]) add(TX + BW * COLS / 4 + half * BW * COLS / 2, y, BW * COLS / 2, BH, 'slab'); continue; }
+      if (slab) { for (const half of [0, 1]) add(TX + BW * COLS / 4 + half * BW * COLS / 2, y, BW * COLS / 2, BH, 'slab', r); continue; }
       const odd = r % 2, cells = [];
       if (odd) { cells.push([TX + BW / 4, BW / 2]); for (let c = 0; c < COLS - 1; c++) cells.push([TX + BW / 2 + c * BW + BW / 2, BW]); cells.push([TX + COLS * BW - BW / 4, BW / 2]); }
       else for (let c = 0; c < COLS; c++) cells.push([TX + c * BW + BW / 2, BW]);
-      cells.forEach(([x, w], i) => add(x, y, w, BH, r > 1 && w === BW && i % 3 === 1 && r % 5 !== 0 && Math.random() < .55 ? 'glass' : 'brick'));
+      cells.forEach(([x, w], i) => add(x, y, w, BH, r > 1 && w === BW && i % 3 === 1 && r % 5 !== 0 && Math.random() < .55 ? 'glass' : 'brick', r));
     }
-    total = bricks.reduce((s, b) => s + b.worth, 0);
+    total = bricks.reduce((s, b) => s + (b.base ? 0 : b.worth), 0);
     // let the new tower settle under its own weight before play (the ball held where it is), and take each
     // brick's home from where it settled, so sag doesn't count as knocked down
     const keep = [ball.x, ball.y, ball.vx, ball.vy]; settling = true;
@@ -53,14 +64,14 @@ function make(api) {
     for (const b of bricks) { b.x0 = b.t.x; b.y0 = b.t.y; b.a0 = b.t.angle; b.t.body.sleep(); }   // a still tower until something hits it
     cleared = 0;
   }
-  function add(x, y, w, h, kind) {
+  function add(x, y, w, h, kind, row) {
     const t = phys.box(x, y, w - .2, h, { friction: kind === 'glass' ? .4 : .8, density: kind === 'slab' ? 1.6 : kind === 'glass' ? .6 : 1, tag: kind });
-    const b = { t, kind, x0: x, y0: y, w, h, worth: kind === 'glass' ? 2 : kind === 'slab' ? 3 : 1, down: false, dead: false };
+    const b = { t, kind, base: row < BASE, x0: x, y0: y, w, h, worth: kind === 'glass' ? 2 : kind === 'slab' ? 3 : 1, down: false, dead: false };
     const k = rnd(-8, 8); b.color = `rgb(${186 + k | 0},${86 + k | 0},${58 + k / 2 | 0})`;   // each brick a slightly different red, made once
     t.brick = b; bricks.push(b); return b;
   }
   function knock(b) {
-    if (b.down) return; b.down = true; knocked += b.worth; score += b.worth; api.score(score);
+    if (b.down) return; b.down = true; if (!b.base) knocked += b.worth; score += b.worth; api.score(score);
   }
   function shatter(b) {
     if (b.dead) return; knock(b); b.dead = true; const x = b.t.x, y = b.t.y; phys.remove(b.t);
@@ -79,9 +90,9 @@ function make(api) {
       phys = new Physics({ gravity: K.gravity });   // in reset(): the engine is loaded by then, and every round starts clean
       phys.world.numSolverIterations = 8;   // (Rapier's own world: a tall stack sags less with more solver passes)
       phys.box(W / 2, GROUND + 30, W * 4, 60, { fixed: true, friction: .9, tag: 'ground' });
-      for (const x of [7, W - 7]) phys.box(x, (RAIL + GROUND) / 2, 10, GROUND - RAIL, { fixed: true, friction: .3, bounce: .2, tag: 'leg' });   // the gantry's legs keep the ball (and flying bricks) on screen
+      for (const s of [-1, 1]) phys.box(W / 2 + s * (W / 2 + 18), (RAIL + GROUND) / 2, 60, GROUND - RAIL, { fixed: true, friction: .3, bounce: .2, tag: 'leg' });   // the gantry's legs keep the ball (and flying bricks) on screen (drawn 10 wide; solid 50 further out, so a hard swing can't go through)
       level = 0; bricks = null; score = 0; t = 0; time = K.time; hitCool = thudCool = glassCool = 0;
-      crane = 70; finger = null; parked = 0; aim = { x: 70, len: 300 };
+      crane = 70; finger = null; aim = { x: 70, len: 300 };
       trolley = phys.box(crane, RAIL + 10, 34, 12, { moving: true, tag: 'trolley', group: 1 });
       ball = phys.circle(crane, RAIL + 18 + 300, BALL, { density: K.weight, friction: .35, bounce: .05, bullet: true, drag: .02, tag: 'ball', group: 1 });
       rope = null; tie(300);
@@ -104,24 +115,35 @@ function make(api) {
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       hitCool -= dt; thudCool -= dt; glassCool -= dt;
+      const was = crane;
       if (ready.update(dt)) {
         t += dt; time -= dt;
         if (time <= 0) { haptic('success'); return api.over(); }
       }
-      // the crane runs after the finger (that's what swings the ball); the cable reels towards the finger's height
-      if (finger) { aim.x = clamp(finger.x, 22, W - 22); aim.len = clamp(finger.y - RAIL - 10, 110, GROUND - RAIL - 12 - BALL); }
-      const was = crane; crane = approach(crane, aim.x, K.follow, dt); crane = clamp(crane, was - K.craneTop * dt, was + K.craneTop * dt);
+      // held: the ball is pulled after the finger (a heavy spring, held up against gravity, so it lags and
+      // overshoots and a flick throws it), the cable reels to reach the finger, and the crane creeps after it
+      const px = trolley.x, py = trolley.y + 8, hang = Math.hypot(ball.x - px, ball.y - py);
+      let want = aim.len;
+      if (finger) {
+        aim.x = clamp(finger.x, 22, W - 22);
+        const fx = clamp(finger.x, 12 + BALL, W - 12 - BALL), fy = clamp(finger.y, py + 30, GROUND - BALL);
+        const reach = Math.hypot(fx - px, fy - py);
+        want = aim.len = clamp(reach, MINLEN, MAXLEN);
+        const w = K.grip, dx = fx - ball.x, dy = fy - ball.y;
+        let ax = w * w * dx - 2 * K.gripDamp * w * ball.vx, ay = w * w * dy - 2 * K.gripDamp * w * ball.vy - K.gravity;
+        // against the bricks the hand's pull goes weak: what knocks a tower down is the ball's own swing, not
+        // shoving it through (held up still, so it doesn't just drop on the rubble)
+        const top = K.pull * (ball.touching().some(o => o.brick) ? K.shove : 1), a = Math.hypot(ax, ay + K.gravity);
+        if (a > top) { const f = top / a; ax *= f; ay = (ay + K.gravity) * f - K.gravity; }
+        ball.force(ax, ay);
+      }
+      crane = approach(crane, aim.x, K.follow, dt); crane = clamp(crane, was - K.craneTop * dt, was + K.craneTop * dt);
       trolley.place(crane, RAIL + 10);
-      // the winch keeps the cable tight: it pays out only as far as the ball really hangs, so a ball resting on the
-      // tower is pulled off it when the crane moves away, rather than lying there on a slack cable
-      const hang = Math.hypot(ball.x - trolley.x, ball.y - trolley.y - 8);
-      let want = Math.min(clamp(aim.len, ropeLen - K.reel * dt, ropeLen + K.reel * dt), hang + 6);
-      // a ball sat on the rubble while the crane pulls away from it gets winched up until it swings free
-      // (you'd lift it yourself on a real crane; here it just happens, so the ball never stays parked on the roof)
-      const sat = finger && Math.abs(ball.x - crane) > 50 && ball.speed < 90 && ball.touching().some(o => o.brick);
-      parked = sat ? parked + dt : Math.max(0, parked - dt * 2);
-      if (parked > .2) want = Math.max(110, hang - K.reel * .7 * dt);
-      if (Math.abs(want - ropeLen) > 2) tie(want);
+      // the winch: towards the length asked for at its own speed; let go, it never pays out more than the ball
+      // really hangs (no slack cable for it to drop on), and up() takes the length the ball hangs at
+      want = clamp(want, ropeLen - K.reel * dt, ropeLen + K.reel * dt);
+      if (!finger && want > ropeLen) want = Math.min(want, Math.max(ropeLen, hang + 6));
+      if (Math.abs(want - ropeLen) > 1.5) tie(want);
       phys.step(dt);
       // a brick counts once it's been knocked out of its place (or off the screen)
       for (const b of bricks) {
@@ -131,8 +153,8 @@ function make(api) {
         if (off) { b.dead = true; phys.remove(p); }
       }
       if (!cleared && knocked >= total * K.clearAt) {
-        cleared = 1.4; level++; time += 15; score += 10; api.score(score);
-        sounds.fanfare(); haptic('success'); feel.juice.pop(W / 2, 220, 'SITE CLEARED +15s', { color: '#ffffff', size: 22 });
+        const extra = Math.max(0, K.bonus - 3 * level); cleared = 1.4; level++; time += extra; score += 10; api.score(score);
+        sounds.fanfare(); haptic('success'); feel.juice.pop(W / 2, 220, extra ? `SITE CLEARED +${extra}s` : 'SITE CLEARED', { color: '#ffffff', size: 22 });
       }
       if (cleared > 0) {
         cleared -= dt;
@@ -200,7 +222,13 @@ function make(api) {
       c.fillStyle = bg; c.beginPath(); c.arc(bx, by, BALL, 0, 7); c.fill();
       c.strokeStyle = '#ffffff30'; c.lineWidth = 2; c.beginPath(); c.arc(bx, by, BALL - 6, ang - 2.4, ang - 1.4); c.stroke();
       // where the finger is asking the ball to go
-      if (finger) { c.strokeStyle = '#ffffff80'; c.lineWidth = 2; c.beginPath(); c.arc(aim.x, RAIL + 10 + aim.len, 9, 0, 7); c.stroke(); }
+      // while held: a ring at the finger and a stretched line to the ball, brighter the harder it pulls
+      if (finger) {
+        const fx = clamp(finger.x, 12 + BALL, W - 12 - BALL), fy = clamp(finger.y, ty + 38, GROUND - BALL), d = Math.hypot(fx - bx, fy - by), k = Math.min(1, d / 160);
+        c.strokeStyle = `rgba(255,255,255,${.35 + .45 * k})`; c.lineWidth = 2; c.setLineDash([5, 5]);
+        if (d > BALL) { c.beginPath(); c.moveTo(bx + (fx - bx) * BALL / d, by + (fy - by) * BALL / d); c.lineTo(fx, fy); c.stroke(); }
+        c.setLineDash([]); c.beginPath(); c.arc(fx, fy, 10, 0, 7); c.stroke();
+      }
       feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       // HUD (the app's score badge is top centre)
       const low = time < 8;
@@ -211,27 +239,31 @@ function make(api) {
       // how much of this tower is down
       const k = Math.min(1, knocked / (total * K.clearAt));
       c.fillStyle = '#00000040'; c.fillRect(W / 2 - 60, 44 - 0, 120, 6); c.fillStyle = cleared ? '#7dff8a' : '#ffd84a'; c.fillRect(W / 2 - 60, 44, 120 * k, 6);
-      if (ready.waiting) ready.draw(c, W, H, { text: 'Slide to swing the ball', y: 560 });
-      else if (t < 4) { c.fillStyle = '#ffffffdd'; c.font = '600 14px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText('left / right swings · up / down reels the cable', W / 2, 628); }
+      if (ready.waiting) ready.draw(c, W, H, { text: 'Grab the ball and fling it', y: 560 });
+      else if (t < 6) {   // the first seconds: how to swing, and what the bar at the top is for
+        c.fillStyle = '#ffffffdd'; c.font = '600 13px Rubik, sans-serif'; c.textAlign = 'center';
+        c.fillText('drag the ball back, whip it at the tower, let go', W / 2, 615); c.fillText('fill the top bar to clear the site: more time', W / 2, 631);
+      }
       c.restore();
     },
     down(x, y) { x -= OFF(); ready.go(); finger = { x, y }; },
     move(x, y) { x -= OFF(); if (finger) { finger.x = x; finger.y = y; } },
-    up() { finger = null; },
+    up() { finger = null; aim.len = clamp(Math.hypot(ball.x - trolley.x, ball.y - trolley.y - 8), MINLEN, MAXLEN); },
     key(k, d) {
       if (d) ready.go();
       if (!d) return;
       if (k === 'ArrowLeft') aim.x = clamp(aim.x - 60, 22, W - 22);
       if (k === 'ArrowRight') aim.x = clamp(aim.x + 60, 22, W - 22);
-      if (k === 'ArrowUp') aim.len = clamp(aim.len - 40, 110, GROUND - RAIL - 12 - BALL);
-      if (k === 'ArrowDown') aim.len = clamp(aim.len + 40, 110, GROUND - RAIL - 12 - BALL);
+      if (k === 'ArrowUp') aim.len = clamp(aim.len - 40, MINLEN, MAXLEN);
+      if (k === 'ArrowDown') aim.len = clamp(aim.len + 40, MINLEN, MAXLEN);
+      if (k === ' ') ball.push(ball.x < trolley.x ? 520 : -520, -120);   // keys: space kicks the ball into a swing
     },
   };
 }
 
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
-  id: 'wrecking-ball', title: 'Wrecking Ball', tag: 'Casual · Physics', retro: false, w: W, h: H, maxW: 1400, goal: 100, tick: 60, music: 'chase',
-  hint: 'Slide left and right to run the crane and swing the ball, up and down to reel the cable. Knock the tower down before time runs out; glass scores double and a flattened site adds time.',
+  id: 'wrecking-ball', title: 'Wrecking Ball', tag: 'Casual · Physics', retro: false, w: W, h: H, maxW: 1400, goal: 200, tick: 60, music: 'chase',
+  hint: 'Grab the ball and fling it into the tower; every brick knocked loose scores, glass double, and filling the bar at the top clears the site for more time.',
   make,
 };

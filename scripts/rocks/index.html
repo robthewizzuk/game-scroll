@@ -4,9 +4,10 @@
 // in a cliff to a valley, a spur with a cave through it, an arch on the valley floor and a shelf of rock that
 // sticks out of the cliff, with people standing about for scale. One picture for each camera, to judge the
 // rock by eye; and it notes how many triangles the rock is, in how many pieces, and how long it took to make.
-//   ?views=wide,cliff,mouth,inside,arch,under,edge,top (default: all)   &cols=4   &cell=480x340   &gpu (WebGPU)
+//   ?views=wide,cliff,mouth,inside,arch,under,edge,top (default: all; also face, wall, and cam with &cam=x,y,z,tx,ty,tz)   &cols=4   &cell=480x340   &gpu (WebGPU)
 //   &off (the land as a height map only, to compare)   &rockcell=.4   &seed=3   &snow (snow lying)   &time=15.5
 //   &nomeadow   &flat (no beds, joints or lumps: the bare shapes)   &look (gs.outdoors.looks.rock on the rock; &look=.6: with moss)
+//   &norelief (with &look: the rock drawn without its real joints and grit, HD.rockRelief = false)   &reliefpx=2.5 (HD.reliefPx)
 // window.__lab ({ land, v, shot(at, to) }) is left for a script that wants a closer look.
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
@@ -25,9 +26,12 @@ try {
     under: [[2.5, 1.9, -19], [8, 8.5, -25.5]],      // under the shelf, looking up
     edge: [[17, 19.5, -42], [8, 13, -12]],          // along the top of the cliff
     top: [[0, 75, .1], [0, 0, 0]],                  // straight down
+    face: [[-7.6, 1.6, -9], [-3.5, 2.2, -4.5]],     // the rock by the cave's mouth from a step away
+    wall: [[-5.2, 1.5, -6.4], [-1.5, 2.6, -1.5]],    // the cave's side close up, at a slant
+    ...(Q.get('cam') ? { cam: [Q.get('cam').split(',').slice(0, 3).map(Number), Q.get('cam').split(',').slice(3).map(Number)] } : {}),   // &cam=x,y,z,tx,ty,tz
   };
   const views = (Q.get('views') || 'wide,cliff,mouth,inside,arch,under,edge,top').split(','), cols = +(Q.get('cols') || 4), [cw, ch] = (Q.get('cell') || '480x340').split('x').map(Number), OFF = Q.has('off');
-  window.__hd.force = 2; window.__hd.upscale = false; window.__hd.hold = false;   // (pictures: nothing waits, hidden, for its shader)
+  window.__hd.force = 2; window.__hd.upscale = false; window.__hd.hold = false; if (Q.has('norelief')) window.__hd.rockRelief = false; if (Q.has('reliefpx')) window.__hd.reliefPx = +Q.get('reliefpx');   // (pictures: nothing waits, hidden, for its shader)
   const cell = document.createElement('canvas'); cell.width = cw; cell.height = ch; const cx = cell.getContext('2d');
   const rows = Math.ceil(views.length / cols), sheet = document.createElement('canvas'); sheet.width = cw * cols; sheet.height = ch * rows; const sx = sheet.getContext('2d'); document.body.append(sheet);
   const v = new gs.hd.HDView({ bg: '#aab4c0', fog: 0, env: .55, amb: .5 });
@@ -56,6 +60,12 @@ try {
   let weather = null;
   if (Q.has('snow')) { weather = new gs.sky.Weather(v, { kind: 'clear', ground: (x, z) => land.height(x, z) }); weather.update(1 / 60); weather.snow = 1; }
   const info = [];
+  // with the look, the rock's real joints and grit are built in the background once the view first sees it: waited for
+  if (Q.has('look') && land.rock && !Q.has('norelief')) {
+    const V = VIEWS[views[0]]; v.cam.position.set(...V[0]); v.cam.lookAt(...V[1]); v.cam.updateMatrixWorld(); v.render(cx, cw, ch); await frame();
+    const t1 = performance.now(), n = await gs.models.relief.ready(land.rock.group);
+    info.push(`rock relief: ${n} of ${land.rock.pieces} pieces in ${(performance.now() - t1).toFixed(0)} ms`);
+  }
   for (let k = 0; k < views.length; k++) {
     const V = VIEWS[views[k]]; if (!V) throw new Error('no view ' + views[k] + ': ' + Object.keys(VIEWS).join(', '));
     v.cam.fov = 55; v.cam.aspect = cw / ch; v.cam.near = .1; v.cam.far = 600; v.cam.updateProjectionMatrix(); v.cam.position.set(...V[0]); v.cam.lookAt(...V[1]); v.cam.updateMatrixWorld();

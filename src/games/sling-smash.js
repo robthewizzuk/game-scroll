@@ -28,6 +28,7 @@ const GW = 480, GH = 150;                            // the ground picture, wide
 const mound = x => { const k = 1 - Math.min(1, Math.abs(x - SX) / 80); return GY - 24 * k * k * (3 - 2 * k); };   // the slingshot's mound
 const SX = 64, SY = GY - 104;                         // where the stone rests in the sling's pouch
 const PW = 10, SH = 50, PT = 10, SPAN = 66, GAP = 14;   // fort parts: pillar thickness, storey height, plank thickness, tower width
+const GALLOWS = 40;                                  // how far ahead of the fort a gallows stands
 // What each part is made of. hp: how much hurt it takes; min: the jolt (speed change, units a second) under which a
 // knock does nothing; hp null: never breaks (it still hurts what it lands on).
 const MAT = {
@@ -57,6 +58,7 @@ const SHOT = {
   puff: { r: 10, density: .6, bounce: .3, friction: .5, power: 1.02, name: 'Puffball', trick: 'gust', how: 'tap in flight for a gust of wind' },
 };
 const ORDER = ['pebble', 'boulder', 'bouncer', 'popper', 'puff'];   // a new kind of shot joins at each of the first forts
+const SHOT_R = Math.max(...ORDER.map(k => SHOT[k].r));   // the biggest shot's radius
 
 function make(api) {
   const feel = new Feel({ sound: false }), ready = new Ready({ eat: false, text: 'Drag back anywhere, then let go' });
@@ -84,7 +86,7 @@ function make(api) {
   const dirt = material('stone', { color: '#8a5d3b', scale: .8, seed: 9, contrast: .7 });
   let best = api.load({ best: 1 }).best;
   let Z = 1, VW = W;   // the view's zoom (small forts are seen closer) and how wide the world it shows is
-  let phys, level, score, queue, T, grace, drag, flying, spent, trail, breaking, clearing, msg, budget, look, settle, over, hangers, seen, puffs;
+  let phys, level, score, queue, T, grace, drag, flying, spent, trail, breaking, clearing, msg, budget, look, settle, over, hangers, seen, puffs, paths;
 
   /* ---------- the fort ---------- */
   function part(x, y, w, h, mat, o = {}) {   // a block: w is always its long side, angle Math.PI / 2 stands it up
@@ -113,15 +115,14 @@ function make(api) {
     t.mat = 'boulder'; t.hp = t.max = null; t.seed = rnd(0, 997) | 0; t.wob = 0; t.safe = 0; t.gen = 0;
     return t;
   }
-  function hanger(x, top, right) {   // an iron weight on a rope from a timber gallows, over the tower top at x
-    const post = right + 14, armY = top - 92, m = MAT.iron;
+  function hanger(x, top, post, drop, under) {   // an iron weight on a rope from a timber gallows (its post at post), drop over top at x
+    const wy = top - drop, armY = wy - 60, m = MAT.iron;
     const p = phys.box(post, (GY + armY) / 2, 9, GY - armY, { fixed: true, friction: .8, tag: 'rock' }); p.gallows = true;
     const arm = phys.box((x + post) / 2 - 4, armY, post - x + 18, 8, { fixed: true, friction: .8, tag: 'rock' }); arm.gallows = true;
-    const wy = top - 44;
     const w = phys.box(x, wy, 26, 22, { density: m.density, friction: m.friction, bounce: m.bounce, tag: 'part' });
     w.mat = 'iron'; w.hp = w.max = null; w.seed = 0; w.wob = 0; w.safe = 0; w.gen = 0; w.cut = 0;
     const joint = phys.leash(null, w, x, armY + 4, x, wy - 11, wy - 11 - armY - 4);
-    hangers.push({ x, y: armY + 4, w, joint });
+    hangers.push({ x, y: armY + 4, w, joint, frame: [p, arm], under });
   }
   function tower(left, base, storeys, mats, o) {
     let b = base;
@@ -139,13 +140,15 @@ function make(api) {
   function build() {
     phys.clear(); hangers = [];
     const L = level, mats = L < 2 ? ['wood'] : L < 3 ? ['wood', 'wood', 'glass'] : ['wood', 'glass', 'stone'];
-    const n = L < 2 ? 1 : L < 4 ? 2 : 3;
     // what this fort has besides towers: a weight on a gallows (fort 4, then often), balloon floaters (fort 3, then
     // sometimes), boulders on top (fort 2 on)
+    // (the gallows stands in front of the fort, over a blob on the ground: up on a tower its rope would be higher
+    // than a shot can climb that far out)
     const hang = L === 4 || (L > 4 && Math.random() < .45), floats = L === 3 ? 1 : L > 4 && Math.random() < .5 ? 1 + (Math.random() < .3) : 0;
-    const front = floats && Math.random() < .5;   // the floater's stake in front of the fort or behind it
-    const total = n * SPAN + (n - 1) * GAP, spread = 22 * Math.max(0, floats - 1), extra = (hang ? 26 : 0) + (floats && !front ? 34 + spread : 0), lead = floats && front ? 40 + spread : 0;
-    Z = clamp(W / (SX + 120 + lead + total + extra + 16), .85, 1.35); VW = W / Z;   // a small fort is seen closer up
+    const n = L < 2 ? 1 : L < 4 || floats || hang ? 2 : 3;   // (a fort with floaters or a gallows keeps to two towers, leaving them in reach)
+    const front = floats && !hang && Math.random() < .5;   // the floater's stake in front of the fort or behind it (room is kept behind either way)
+    const total = n * SPAN + (n - 1) * GAP, spread = 22 * Math.max(0, floats - 1), extra = floats ? 34 + spread : 0, lead = (floats && front ? 40 + spread : 0) + (hang ? GALLOWS + 14 : 0);
+    Z = clamp(W / (SX + 120 + lead + total + extra + 16), .85, 1.35); VW = W / Z; paths = null;   // a small fort is seen closer up
     const x0 = VW - 16 - extra - total;
     phys.box(VW / 2 - 40, GY + 40, VW + 120 + 2400, 80, { fixed: true, friction: .9, tag: 'ground' });
     const hill = []; for (let x = SX - 84; x <= SX + 84; x += 8) hill.push([x, mound(x) + 1]);
@@ -158,17 +161,18 @@ function make(api) {
         const ph = 26 + (rnd(0, 2) | 0) * 12, p = phys.box(left + SPAN / 2, GY - ph / 2, SPAN + 18, ph, { fixed: true, friction: .9, tag: 'rock' });
         p.rock = true; base = GY - ph;
       }
-      const most = Math.min(4, 1 + Math.floor(L / 2)), storeys = L < 2 ? 1 + (Math.random() < .5) : 1 + (rnd(0, most) | 0);
+      const most = Math.min(4, 1 + Math.floor(L / 2)), storeys = L < 2 ? 1 + (Math.random() < .5) : Math.max(hang && i === 0 ? 2 : 1, 1 + (rnd(0, most) | 0));   // (behind a gallows, tall enough to show over its post)
       const top = tower(left, base, storeys, mats, { keg: L >= 3 && Math.random() < .45, chief: L >= 4 && Math.random() < .5, shell: L >= 5 && Math.random() < .4 });
       tops.push({ left, top, storeys, base });
     }
-    const last = tops[n - 1];
-    if (hang) { hanger(last.left + SPAN / 2, last.top - 26, last.left + SPAN); last.hung = true; }
+    if (hang && x0 - GALLOWS > SX + 60) {   // a grump on the ground in front, the weight high over it (sure to squash it), the post just behind it
+      const g = blob(x0 - GALLOWS, GY);   // (close in, and the first tower at least two storeys: a shot over the post still reaches it)
+      hanger(g.x, GY - 2 * g.r, g.x + 30, 40, g);
+    }
     for (let i = 0; i < n; i++) {   // on top: a bridge to the next tower, a roof, a boulder, or one more blob
       const a = tops[i], b = tops[i + 1];
       if (a.done) continue;
-      if (a.hung) { blob(a.left + SPAN / 2, a.top, L >= 5 && Math.random() < .4 ? 'chief' : 'grump'); continue; }   // right under the weight
-      if (b && !b.hung && Math.abs(a.top - b.top) < 1 && Math.random() < .55) {
+      if (b && Math.abs(a.top - b.top) < 1 && Math.random() < .55) {
         part(a.left + SPAN + GAP / 2, a.top - PT / 2, SPAN + GAP + 2, PT, mats[rnd(0, mats.length) | 0]);
         blob(a.left + SPAN + GAP / 2, a.top - PT);
         a.done = b.done = true; continue;
@@ -178,19 +182,90 @@ function make(api) {
       else if (r < .65) blob(a.left + SPAN / 2, a.top, L >= 5 && Math.random() < .4 ? 'chief' : 'grump');
       else roof(a.left + SPAN / 2, a.top, L >= 3 && Math.random() < .5 ? 'stone' : 'wood');
     }
+    const first = phys.things.filter(t => (t.tag === 'part' || t.tag === 'blob') && t.x > x0 - 2 && t.x < x0 + SPAN + 2);
+    for (const h of hangers.splice(0)) {   // keep a gallows only where some shot can cut its rope, and still hit the tower behind it
+      const top = h.y + 8, bot = h.w.y - h.w.h / 2 - 6, along = [.3, .5, .7].map(k => ({ x: h.x, y: top + (bot - top) * k, r: 8 / .6 }));
+      if (reachable(along) && reachable([], [h.w, h.under], [], first)) { h.along = along; hangers.push(h); }
+      else for (const t of [...h.frame, h.w]) phys.remove(t);   // (the blob under it stays, on its own)
+    }
+    const placed = [];
     for (let i = 0; i < floats; i++) {   // floaters bob on balloons, tied to stakes in front of the fort or behind it
-      const x = front ? x0 - 24 - i * 22 : x0 + total + (hang ? 26 : 0) + 20 + i * 22, hi = Math.min(...tops.map(t => t.top));
-      floater(x, clamp(hi - 30 - rnd(0, 40) - i * 34, 150, GY - 120));
+      const hi = Math.min(...tops.map(t => t.top)), want = clamp(hi - 30 - rnd(0, 40) - i * 34, 150, GY - 120);
+      const ahead = x0 - 24 - i * 22, behind = x0 + total + 20 + i * 22;   // its stake in front of the fort or behind it,
+      const xs = (front ? [ahead, behind] : [behind, ahead]).filter(x => x > SX + 56 && x < VW - 12);   // never over the sling or off the side
+      let at = null;
+      // the highest place it can float where some shot can still hit it or its balloon, without hiding the floaters
+      // placed before it
+      const ok = (x, y) => reachable(floaterCircles(x, y)) && placed.every(f => reachable(floaterCircles(f.x, f.y), [f, f.balloon], floaterCircles(x, y)))
+        && hangers.every(h => reachable(h.along, [], floaterCircles(x, y)));
+      for (const x of xs) {   // (from no higher than the highest a shot gets there)
+        for (let y = Math.max(want, flights().ceil[Math.floor(x / 8)] - 6); y <= GY - 90 && !at; y += 14) if (ok(x, y)) at = [x, y];
+        if (at) break;
+      }
+      if (at) placed.push(floater(...at));   // (nowhere a shot could reach it: this fort does without it)
     }
     const blobs = grumps();
-    queue = shotsFor(clamp(Math.ceil(blobs * .7) + 2, 3, 6));
+    queue = shotsFor(clamp(Math.ceil(blobs * .7) + 2, 3, 7));
     grace = K.grace; flying = null; spent = []; trail = []; breaking = []; clearing = null; settle = 0;
+  }
+  // The blob and the balloon of a floater at (x, y), as circles.
+  const floaterCircles = (x, y) => [{ x, y, r: BLOB.floater.r }, { x, y: y - BLOB.floater.r - 14 - 12, r: 12 }];
+  // Every flight a pebble can take from the sling (pulls and angles in steps, launched the way fire() does), worked out
+  // once a fort, each a list of points a 60th of a second apart, ending where it would scrape the mound under the
+  // sling or leave the view. A pebble because every fort has shots at least that fast (shotsFor: two boulders at most).
+  function flights() {
+    if (paths) return paths;
+    const g = K.gravity, p = K.power * SHOT.pebble.power, dt = 1 / 60;
+    paths = []; const ceil = new Float32Array(Math.ceil(VW / 8) + 8).fill(GY);
+    for (let pull = 1; pull > .4; pull -= .12) {
+      for (let a = -1.5; a < .6; a += .03) {   // from nearly straight up to a little downward
+        const dx = Math.cos(a) * K.pull * pull, dy = Math.sin(a) * K.pull * pull, pts = [];
+        let x = SX - dx, y = SY - dy, vx = dx * p, vy = dy * p;
+        pts.push(x, y);
+        for (let i = 0; i < 200 && y <= mound(x) - SHOT_R - 2 && x <= VW + 40; i++) { vy += g * dt; x += vx * dt; y += vy * dt; pts.push(x, y); }
+        paths.push({ dx, dy, pts: Float32Array.from(pts) });
+        for (let i = 0; i < pts.length; i += 2) { const c = Math.floor(pts[i] / 8); if (c >= 0 && c < ceil.length) ceil[c] = Math.min(ceil[c], pts[i + 1]); }
+      }
+    }
+    paths.ceil = ceil;   // the highest any shot gets over each 8 units across, ignoring what's in the way
+    return paths;
+  }
+  // Can some shot hit one of targets (circles { x, y, r }) near its middle, or touch one of hits (things, such as a
+  // tower's pieces), before anything else stops it? Everything in the fort is in the way except skip (the target's
+  // own), and also (circles still to be placed) is in the way too; things are grown by the biggest shot's radius.
+  // Gives the aim that does it ({ dx, dy }, as aim() gives it) or null. It keeps floaters and gallows within reach.
+  function reachable(targets, skip = [], also = [], hits = null) {
+    const rs = SHOT_R, box = [], own = [], C = 24, grid = new Map();
+    for (const t of phys.things) {
+      if (t.kind === 'line' || t.tag === 'ground' || t.tag === 'balloon' || skip.includes(t)) continue;
+      const [l, tp, r, b] = t.bounds; box.push(l - rs, tp - rs, r + rs, b + rs); own.push(t);
+    }
+    for (const c of also) { box.push(c.x - c.r - rs, c.y - c.r - rs, c.x + c.r + rs, c.y + c.r + rs); own.push(null); }   // (circles that will be in the way too)
+    for (let j = 0; j < box.length; j += 4) {   // each box listed in the squares of a grid it covers, so a point checks only a few
+      for (let cx = Math.floor(box[j] / C); cx <= Math.floor(box[j + 2] / C); cx++) for (let cy = Math.floor(box[j + 1] / C); cy <= Math.floor(box[j + 3] / C); cy++) {
+        const key = cx * 4096 + cy, list = grid.get(key); if (list) list.push(j); else grid.set(key, [j]);
+      }
+    }
+    for (const { dx, dy, pts } of flights()) {
+      fly: for (let i = 2; i < pts.length; i += 2) {
+        const px = pts[i - 2], py = pts[i - 1], x = pts[i], y = pts[i + 1];
+        for (const c of targets) {   // passing near its middle in this step (room for a sway or a slightly different throw)
+          const sx = x - px, sy = y - py, k = clamp(((c.x - px) * sx + (c.y - py) * sy) / (sx * sx + sy * sy || 1), 0, 1);
+          if (Math.hypot(px + sx * k - c.x, py + sy * k - c.y) < c.r * .6) return { dx, dy };
+        }
+        const list = grid.get(Math.floor(x / C) * 4096 + Math.floor(y / C));
+        if (list) for (const j of list) if (x > box[j] && x < box[j + 2] && y > box[j + 1] && y < box[j + 3]) { if (hits?.includes(own[j / 4])) return { dx, dy }; break fly; }
+      }
+    }
+    return null;
   }
   function shotsFor(n) {   // the shots for this fort: a new kind leads at each of the first forts, then a mix
     const kinds = ORDER.slice(0, Math.min(ORDER.length, level)), fresh = level <= ORDER.length ? ORDER[level - 1] : null, out = [];
     for (let i = 0; i < n; i++) {
       if (i === 0 && fresh) { out.push(fresh); continue; }
-      out.push(Math.random() < .3 ? 'pebble' : kinds[rnd(0, kinds.length) | 0]);
+      let k = Math.random() < .3 ? 'pebble' : kinds[rnd(0, kinds.length) | 0];
+      if (k === 'boulder' && out.filter(o => o === 'boulder').length >= 2) k = 'pebble';   // the boulder is the slowest: never more than two, so far blobs stay in reach
+      out.push(k);
     }
     return out;
   }
@@ -320,7 +395,7 @@ function make(api) {
   function ropeHit(h, x, y, r) {   // does a ball at (x, y) touch the rope from the arm down to the weight?
     const [bx, by] = toWorld(h.w, 0, -h.w.h / 2), dx = bx - h.x, dy = by - h.y, l2 = dx * dx + dy * dy || 1;
     const k = clamp(((x - h.x) * dx + (y - h.y) * dy) / l2, 0, 1);
-    return Math.hypot(h.x + dx * k - x, h.y + dy * k - y) < r + 2;
+    return Math.hypot(h.x + dx * k - x, h.y + dy * k - y) < r + 4;
   }
 
   /* ---------- shooting ---------- */

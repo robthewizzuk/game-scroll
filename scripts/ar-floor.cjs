@@ -33,6 +33,13 @@ const scenes = [
     async run(t) { const r = await t.settle(4); t.is(r.src, 'plane'); t.near(r.floor, -.65); } },
   { name: 'a table mapped first, floor points under it', set: `s.planes = [{ id: 't', x: 0, y: -.85, z: -1.4, w: 1.2, d: .8 }]; s.room.boxes = [{ x: 0, z: -1.4, w: 1.2, d: .8, top: -.85 }]; s.cloud = [...${floorPts(80, -.85, { z: -1.4, w: 1.2, d: .8 })}, ...${floorPts(30, -1.3, { w: 3, d: 3 })}]`,
     async run(t) { const r = await t.settle(6); t.is(r.src, 'points'); t.near(r.floor, -1.3, .04); await t.wait(1500); await t.shot('table'); t.near((await t.state()).floor, -1.3, .04, 'floor stays under the table'); } },
+  { name: 'a table mapped first over a plain floor: the depth picture finds the floor under it', set: `s.can.floorDepth = true; s.planes = [{ id: 't', x: 0, y: -.85, z: -1.4, w: 1.2, d: .8 }]; s.room.boxes = [{ x: 0, z: -1.4, w: 1.2, d: .8, top: -.85 }]; s.cloud = ${floorPts(80, -.85, { z: -1.4, w: 1.2, d: .8 })}`,
+    async run(t) {
+      const r = await t.settle(6); t.ok(await t.page.evaluate(() => __ar.depthSent > 0), 'depth pictures are asked for during the search');
+      t.is(r.src, 'points'); t.near(r.floor, -1.3, .04);
+      await t.wait(6500); t.near((await t.state()).floor, -1.3, .04, 'the table does not take the floor back');
+      t.ok(await t.page.evaluate(() => !__ar.pointsOn), 'points and depth stop a few seconds after');
+    } },
   { name: 'iPhone: a named table is never the floor, a named floor is', set: `s.sendPoints = false; s.planes = [{ id: 't', x: 0, y: -.9, z: -1.4, w: 1.5, d: 1, kind: 'table' }]`,
     async run(t) { await t.wait(2500); t.ok((await t.state()).scan, 'still searching past the table'); await t.page.evaluate(() => __ar.planes.push({ id: 'f', x: 0, y: -1.3, z: -2.5, w: .6, d: .6, kind: 'floor' })); const r = await t.settle(3); t.is(r.src, 'plane'); t.near(r.floor, -1.3); } },
   { name: 'nothing found: play starts on an estimate, no tap needed', set: ``,
@@ -133,7 +140,8 @@ const scenes = [
     async run(t) { await t.settle(4); await t.until(s => s.depth === 'on', 3); await t.wait(500); const a = await t.cube(); t.ok(a.alpha > 200, `the cube is cut into (alpha ${a.alpha})`); } },
   { name: 'room: a phone that can\'t measure depth plays as before', game: 'ar-lab', set: `s.planes = [{ id: 'f', x: 0, y: -1.3, z: -2, w: 3, d: 3 }]; s.room.boxes = [{ x: 0, z: -1, w: 1.6, d: .3, top: -.6 }]; s.can.depth = false`,
     async run(t) { await t.settle(4); await t.wait(600); const s = await t.state(); t.is(s.depth, 'no'); t.ok(await t.page.evaluate(() => __ar.depthSent === 0), 'no depth pictures are sent'); const a = await t.cube(); t.ok(a.alpha > 200, 'the cube shows as it always did'); } },
-  { name: 'room: walls are mapped, and are never the floor', game: 'ar-lab', set: `s.planes = [{ id: 'w', x: 0, y: -.3, z: -3, w: 3, d: 2, kind: 'wall', nx: 0, nz: 1 }]; s.room.walls = [{ x: 0, z: -3, nx: 0, nz: 1, w: 3 }]`,
+  // (no depth here: the depth picture would show the floor under the wall at once, and this is about the wall alone)
+  { name: 'room: walls are mapped, and are never the floor', game: 'ar-lab', set: `s.planes = [{ id: 'w', x: 0, y: -.3, z: -3, w: 3, d: 2, kind: 'wall', nx: 0, nz: 1 }]; s.room.walls = [{ x: 0, z: -3, nx: 0, nz: 1, w: 3 }]; s.can.depth = false`,
     async run(t) {
       await t.wait(2500); let s = await t.state(); t.ok(s.scan, 'a wall alone does not end the floor search'); t.is(s.walls, 1);
       await t.page.evaluate(() => __ar.planes.push({ id: 'f', x: 0, y: -1.3, z: -2, w: 3, d: 3 }));

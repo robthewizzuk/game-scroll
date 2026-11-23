@@ -455,6 +455,7 @@ const onChip=d=>usesHD(d)||d.era==='console';
 onGpuLoss(e=>{
   const s=active;
   if(e.kind==='back'){if(s&&s.mend){s.gpuEnd=e.backend;if(e.backend==='none'){s.mend=null;pauseOv(s)}}return}   // (no 3D to be had: nothing to wait for)
+  if(e.kind==='refused'){perf.error('WebGPU refused: '+e.message,s&&onChip(s.def)?s.def.id:undefined);return}   // (a thing the chip would not draw: on the report, src/kit/gpu.js)
   if(e.kind!=='lost'||!s||s.state!=='playing'||!onChip(s.def))return;
   s.mend={t:0,last:0,steady:new Steady()};s.gpuEnd='';
   if(!s.paused)pauseGame(s,'gpu');else{s.pauseWhy='gpu';pauseOv(s)}
@@ -543,12 +544,13 @@ function beginRound(s,ready){
 // or the card failing, gives the start up (dropReady): nothing was spent and the card is ready again.
 // A game on any other style that is still being made when Play is pressed waits for it the same way, and
 // starts as soon as it is made.
-const GATE={show:150,hold:320,most:15000,soft:4000,slowReset:60};
+// onTime: a gap between frames this short is on time whatever the game's rate (Steady; a test that counts the gate's frames widens it)
+const GATE={show:150,hold:320,most:15000,soft:4000,slowReset:60,onTime:34};
 // how long a game took to get ready the last time on this phone: what its loading bar goes by
 const WARMS=store.get('gs_warms',{});
 const noteWarm=(id,ms)=>{WARMS[id]=Math.round(ms);const k=Object.keys(WARMS);if(k.length>400)delete WARMS[k[0]];store.set('gs_warms',WARMS)};
 function getReady(s){
-  const st=s.starting={at:performance.now(),phase:'load',was:false,first:!s.warmed,shown:0,cover:null,coverAt:0,items:null,t:0,last:0,frames:0,steady:new Steady(),what:'',f:0};
+  const st=s.starting={at:performance.now(),phase:'load',was:false,first:!s.warmed,shown:0,cover:null,coverAt:0,items:null,t:0,last:0,frames:0,steady:new Steady(GATE.onTime),what:'',f:0};
   if(s.asleep)wake(s);   // a card in the feed is only a picture: its game is made now, under the loading screen (sleep())
   if(s.starting!==st)return;   // (the game threw as it was made: its card says so)
   st.was=!!s.loading;
@@ -1128,6 +1130,8 @@ const tourDriver={games:()=>GAMES,active:()=>active,was:null,
   full(on){const s=active;if(!s||!canFull(s.def))return false;if(on)enterFull(s);else if(isFull(s))leaveFull();return isFull(s)},   // Next Gen: the way it's played
   end(){if(!guest)return;guest=null;stay=false;filter=this.was;rebuild()}};
 addEventListener('gs-tour',()=>import('./tour.js').then(m=>m.openTour(tourDriver)));
+// the QA panel's HDR check (src/hdrcheck.js): white tiles past paper white, to see whether HDR reaches this screen
+addEventListener('gs-hdrcheck',()=>import('./hdrcheck.js').then(m=>m.openHdrCheck()).catch(e=>console.warn('hdr check',e)));
 addEventListener('keydown',e=>{if(e.key==='F3'){frameLab();e.preventDefault()}});
 let lastT=performance.now(),nextAt=0,stay=false;   // stay: the tour's test scenes are flying, with no card and no round
 // A 2D game on a big screen (a foldable opened up) draws twice a phone's pixels each frame. If it can't keep

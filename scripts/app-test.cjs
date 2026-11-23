@@ -672,13 +672,13 @@ async function tour(b) {
   // and GSSR's parts, switched off in turn
   await p.selectOption('.tour-set', 'gssr');
   const sheet5 = await p.evaluate(() => ({ est: document.querySelector('.tour-est').textContent, ticks: [...document.querySelectorAll('.tour-tick')].map(t => getComputedStyle(t).display), name: document.querySelector('.tour-set').selectedOptions[0].textContent }));
-  check(/^Two of the engine test scenes, each flown through for \d+ seconds seven ways: with GSSR \(the upscaler\) as games have it, with each of its parts switched off in turn, .*: about \d+ min/.test(sheet5.est) && sheet5.ticks.every(d => d === 'none') && sheet5.name === 'GSSR upscaling (2)',
+  check(/^Two of the engine test scenes, each flown through for \d+ seconds five ways: with GSSR \(the upscaler\) as games have it, with each of its parts switched off in turn, .*: about \d+ min/.test(sheet5.est) && sheet5.ticks.every(d => d === 'none') && sheet5.name === 'GSSR upscaling (2)',
     'the sheet also offers GSSR\'s parts switched off in turn, in two scenes', JSON.stringify(sheet5));
   // and the ray tracing scene alone (the hall), started from the sheet: the bar names the hall, and Stop gives its report
   await p.selectOption('.tour-set', 'traced');
   const sheet4 = await p.evaluate(() => ({ est: document.querySelector('.tour-est').textContent, ticks: [...document.querySelectorAll('.tour-tick')].map(t => getComputedStyle(t).display) }));
-  check(/^The ray tracing scene alone: a polished hall, flown through for \d+ seconds four ways, with no reflections, with reflections worked out from the screen and ray traced without and with Ray Regeneration .*: about [1-3] min/.test(sheet4.est) && sheet4.ticks.every(d => d === 'none'),
-    'the sheet also offers ray tracing alone: the hall, four ways, in a few minutes', JSON.stringify(sheet4));
+  check(/^The ray tracing scene alone: a polished hall, flown through for \d+ seconds eight ways, with no reflections, with reflections worked out from the screen and ray traced without and with Ray Regeneration, then from the screen and ray traced again at 60 frames a second as games are, and ray traced two cheaper ways .*: about [1-5] min/.test(sheet4.est) && sheet4.ticks.every(d => d === 'none'),
+    'the sheet also offers ray tracing alone: the hall, eight ways, in a few minutes', JSON.stringify(sheet4));
   await p.click('.tour-go'); await p.waitForFunction(() => /^1 of [234] · Hall/.test(document.querySelector('.tour-now')?.textContent || ''), null, { timeout: 60000 });
   await p.click('.tour-bar button'); await p.waitForSelector('dialog.tour[open] .tour-text', { timeout: 60000 });
   const rtRep = await p.evaluate(() => document.querySelector('.tour-text').value);
@@ -709,8 +709,8 @@ async function scenes(b) {
       after: { stage: !!document.querySelector('.tour-stage'), touring: document.body.classList.contains('touring'), force: window.__hd.force, active: __gs.active?.def.id, loading: !!__gs.active?.loading, awake: __gs.awake.on, msg: !!document.querySelector('.feed-msg') } };
   });
   const sby = Object.fromEntries(sc.scenes.map(s => [s.key, s])), M = (k, m) => sby[k]?.modes.find(x => x.key === m) || {};
-  check(sc.scenes.length === 21 && sc.scenes.every(s => !s.error && s.modes.length >= 2 && s.modes.every(m => m.frames > 3 && m.tris > 0)) && !sc.stopped,
-    'the engine test scenes fly through a valley, a forest, a village, a town, a square, a field, a yard, along a cliff, a hall, a parade, a line-up, faces close up, a street, a street at night, parked cars, the ground and walls, a café by a square under a low sun, a skyline, a coast, a works yard at dusk and an open city, each with its system off and then on', JSON.stringify(sc.scenes));
+  check(sc.scenes.length === 22 && sc.scenes.every(s => !s.error && s.modes.length >= 2 && s.modes.every(m => m.frames > 3 && m.tris > 0)) && !sc.stopped,
+    'the engine test scenes fly through a valley, a forest, a village, a town, a square, a field, a yard, along a cliff, down a lane, a hall, a parade, a line-up, faces close up, a street, a street at night, parked cars, the ground and walls, a café by a square under a low sun, a skyline, a coast, a works yard at dusk and an open city, each with its system off and then on', JSON.stringify(sc.scenes));
   // the hall: walked with no reflections and with the ones the picture has (ray traced too where it is drawn with WebGPU; WebGL at this quality has none, and says so)
   check(M('hall', 'none').frames > 3 && (M('hall', 'traced').frames ? /^traced copy [\d,]+ triangles \([\d,]+ before simplifying\) of \d+ things, 3 of them moving, /.test(M('hall', 'traced').tell) : M('hall', 'screen').backend === 'webgl' && M('hall', 'screen').tell === 'this quality draws no reflections here')
     && /\nHALL · ray traced reflections · a polished hall of 6 pillars and figures, [\d,]+ triangles, with 3 things moving · made in /.test(sc.text) && /\n  = (from the screen against no reflections|reflections from the screen against none): /.test(sc.text),
@@ -826,18 +826,18 @@ async function scenes(b) {
   check(/\n  = real against flat: 1\.7 times slower · 1\.8 times more chip time · the same chip work \(the chip ran 1\.7 times slower in this run: go by the work\) · the same triangles/.test(work),
     'set against the passes that do the same work in both runs, a run in which the chip slowed down costs the same work', work);
   // GSSR's runs at the chip's times by pass: each run's work is its passes against finishing and bloom, so the run in which the
-  // chip ran at half speed (the fourth) says the same as the one beside it, and each part is told as a share of the first
+  // chip ran at half speed (the third) says the same as the one beside it, and each part is told as a share of the first
   const gl = await q.evaluate(async () => {
     const { sceneLines, gssrWork } = await (await __gs.tourKit()).scenesKit();
     const run = (key, name, up, k = 1, steps = null) => ({ key, name, frames: 600, fps: 60, low: 55, worst: 20, work: 3, tris: 1000, calls: 50, chip: (8 + up) * k, chipBy: up ? { scene: 5 * k, upscale: up * k, finish: 1.5 * k, bloom: 1 * k, show: .5 * k } : { scene: 6 * k, finish: 1.5 * k, bloom: 1 * k, show: .5 * k }, chipSteps: steps });
-    const modes = [run('games', 'GSSR as games have it', 5, 1, { 'upscale:blend': 4, 'upscale:motion': .6, 'upscale:flicker': .4 }), run('hand', 'hand-written blend', 4), run('plainread', 'and history read plainly', 3.5), run('nolocks', 'or no locks', 3.75, 2), run('noflicker', 'or no flicker hold', 3.5), run('qualcomm', 'Qualcomm\'s SGSR 2', 2.5), run('off', 'no GSSR, stretched', 0)];
+    const modes = [run('games', 'GSSR as games have it', 5, 1, { 'upscale:blend': 4, 'upscale:motion': .6, 'upscale:flicker': .4 }), run('plainread', 'or history read plainly', 4), run('noflicker', 'or no flicker hold', 4.5, 2), run('qualcomm', 'Qualcomm\'s SGSR 2', 2.5), run('off', 'no GSSR, stretched', 0)];
     const blind = modes.map(m => ({ ...m, chip: null, chipBy: null, chipSteps: null }));
-    return { text: sceneLines({ key: 'town', name: 'Town', what: 'shadows in tiles', gssr: true, modes }, 120).join('\n'), work: [gssrWork(modes[0]), gssrWork(modes[3]), gssrWork(modes[6])], blind: sceneLines({ key: 'town', name: 'Town', what: 'shadows in tiles', gssr: true, modes: blind }, 120).join('\n') };
+    return { text: sceneLines({ key: 'town', name: 'Town', what: 'shadows in tiles', gssr: true, modes }, 120).join('\n'), work: [gssrWork(modes[0]), gssrWork(modes[2]), gssrWork(modes[4])], blind: sceneLines({ key: 'town', name: 'Town', what: 'shadows in tiles', gssr: true, modes: blind }, 120).join('\n') };
   });
-  check(gl.work[0] === 2 && gl.work[1] === 1.5 && gl.work[2] === null
+  check(gl.work[0] === 2 && gl.work[1] === 1.8 && gl.work[2] === null
     && gl.text.includes('upscale 5.0 [blend 4.0, motion 0.6, flicker hold 0.4]')
-    && gl.text.includes('\n  = GSSR\'s work (its passes against finishing and bloom): GSSR as games have it 2.00 · hand-written blend 1.60 · and history read plainly 1.40 · or no locks 1.50 · or no flicker hold 1.40 · Qualcomm\'s SGSR 2 1.00')
-    && gl.text.includes('\n  = of GSSR as games have it: the learned blend 20% · the sharp history read 10% · the locks 5% · the flicker hold 10% · Qualcomm\'s SGSR 2 as it was would be 50%')
+    && gl.text.includes('\n  = GSSR\'s work (its passes against finishing and bloom): GSSR as games have it 2.00 · or history read plainly 1.60 · or no flicker hold 1.80 · Qualcomm\'s SGSR 2 1.00')
+    && gl.text.includes('\n  = of GSSR as games have it: the sharp history read 20% · the flicker hold 10% · Qualcomm\'s SGSR 2 as it was would be 50%')
     && !/the same triangles|chip time/.test(gl.text) && /\n  = GSSR's parts: not compared \(this phone does not tell the chip's time by pass/.test(gl.blind),
     'GSSR\'s runs are set against each other by their passes\' share of the passes that stay the same, and each part is told as a share of GSSR', JSON.stringify(gl));
   // one scene alone, on a bigger screen: in a picture that small a brick's depth is under a pixel, and a surface is then drawn as flat as before.
@@ -869,18 +869,18 @@ async function scenes(b) {
   await q.setViewportSize({ width: 240, height: 320 }); await q.waitForTimeout(400);
   const rt = await q.evaluate(async () => { const r = await __gs.tour({ scenes: true, traced: true, seconds: 1.5, size: .1 }); return { keys: r.scenes.map(s => s.key), modes: r.scenes[0]?.modes.map(m => m.key + ':' + m.frames + ':' + m.backend), error: r.scenes[0]?.error, note: r.note || '', text: r.text, active: __gs.active?.def.id }; });
   const rtGpu = /\nPICTURE: WebGPU/.test(rt.text);
-  check(rt.keys.join() === 'hall' && !rt.error && (rtGpu ? rt.modes.length === 4 && !rt.note : rt.modes.length === 2 && /^Ray tracing needs WebGPU/.test(rt.note) && rt.text.includes(rt.note)) && rt.modes.every(m => +m.split(':')[1] > 3)
+  check(rt.keys.join() === 'hall' && !rt.error && (rtGpu ? rt.modes.length === 8 && rt.modes[5].startsWith('traced-60:') && rt.modes[7].startsWith('lite-60:') && /\n  = ray traced against from the screen, both at 60 as games are: /.test(rt.text) && /\n  = lighter Ray Regeneration against ray traced, both at 60: /.test(rt.text) && !rt.note : rt.modes.length === 2 && /^Ray tracing needs WebGPU/.test(rt.note) && rt.text.includes(rt.note)) && rt.modes.every(m => +m.split(':')[1] > 3)
     && /^Game Scroll engine test scenes, ray tracing · /.test(rt.text) && /\nHALL · ray traced reflections · a polished hall of 6 pillars and figures, /.test(rt.text) && /\n  = (from the screen against no reflections|reflections from the screen against none): /.test(rt.text) && rt.active === 'bunker-breakout',
     'ray tracing alone flies only the hall, with the engine test scenes\' report', JSON.stringify(rt));
-  // GSSR's runs: one scene with its system on, seven ways; each run draws with what it says (the last without GSSR), and the 3D kit's switches are as they were afterwards
+  // GSSR's runs: one scene with its system on, five ways; each run draws with what it says (the last without GSSR), and the 3D kit's switches are as they were afterwards
   const gr = await q.evaluate(async () => {
     const steps = [], r = await __gs.tour({ scenes: true, gssr: true, seconds: 1.5, size: .1, only: ['town'], onStep(s) { steps.push(s.n); } });
     return { keys: r.scenes.map(s => s.key), modes: r.scenes[0]?.modes.map(m => `${m.key}:${m.frames > 3 ? 'ok' : m.frames}:${m.upscaled || ''}`), error: r.scenes[0]?.error, n: [...new Set(steps)], text: r.text, hd: [__hd.gssrNet, __hd.sgsrFsr ?? null, __hd.sgsrTune, __hd.upscale] };
   });
-  check(gr.keys.join() === 'town' && !gr.error && gr.modes.join() === 'games:ok:sgsr2,hand:ok:sgsr2,plainread:ok:sgsr2,nolocks:ok:sgsr2,noflicker:ok:sgsr2,qualcomm:ok:sgsr2,off:ok:' && gr.n.join() === '7'
+  check(gr.keys.join() === 'town' && !gr.error && gr.modes.join() === 'games:ok:sgsr2,plainread:ok:sgsr2,noflicker:ok:sgsr2,qualcomm:ok:sgsr2,off:ok:' && gr.n.join() === '5'
     && /^Game Scroll engine test scenes, GSSR · /.test(gr.text) && /\n  GSSR as games have it +\d+ fps/.test(gr.text) && /\n  no GSSR, stretched +\d+ fps/.test(gr.text) && /\n  = GSSR's (work|parts)/.test(gr.text) && /\nGSSR is the engine's upscaler: /.test(gr.text)
-    && JSON.stringify(gr.hd) === '[true,null,true,true]',
-    'GSSR\'s runs fly one scene seven ways, each drawn with what it says, and leave the 3D kit\'s switches as they were', JSON.stringify(gr));
+    && JSON.stringify(gr.hd) === '[false,null,true,true]',
+    'GSSR\'s runs fly one scene five ways, each drawn with what it says, and leave the 3D kit\'s switches as they were', JSON.stringify(gr));
   if (process.env.SHOTS) require('fs').writeFileSync(process.env.SHOTS + '/gssr-report.txt', gr.text);
   await q.done();
 }
@@ -939,23 +939,26 @@ async function ready(b) {
   const p = await open(b);
   // A made-up Next Gen game that counts what the app asks of it. Its reset() makes a thing the card has never
   // drawn, and its first update() another (as plenty of real games do): both must be on the graphics chip
-  // before the round starts. how: 'score' scores in its first update, 'over' ends its round there.
+  // before the round starts. Every round makes the two things again, of the same two materials, made once (so
+  // a card's second round has its shaders built, and nothing waits on them). how: 'score' scores in its first
+  // update, 'over' ends its round there.
   const add = (id, how = '') => p.evaluate(async ([id, how]) => {
     const gs = (await __gs.gs()).default, { HDView, pbr, sun, THREE } = gs.hd;
     const N = window.__n = { resets: 0, updates: 0, draws: 0, log: [], dts: [] };
-    let v, light, made = [];
+    let v, light, made = [], mats;
     const def = { id, likes: 1, title: 'Ready test', tag: 'Next Gen · Test', retro: true, era: 'nextgen', pal: 'grape', w: 300, h: 300, goal: 50, hint: 'A test.', creator: 'Test', music: 'chase',
       make: api => ({
         reset() {
           if (!v) { v = new HDView({ bg: '#101820' }); light = sun('#ffffff', 3, 10); v.scene.add(light, light.target); v.cam.position.set(0, 4, 7); v.cam.lookAt(0, 0, 0);
             const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), pbr('#405060', { rough: .6 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; v.scene.add(floor); }
           for (const m of made) v.scene.remove(m); made = []; N.resets++; N.first = true;
-          const m = new THREE.Mesh(new THREE.TorusKnotGeometry(.5, .18, 64, 12), pbr('#e06030', { rough: .3, metal: .6, clear: 1 })); m.position.set(-1.5, 1, 0); m.castShadow = true; v.scene.add(m); made.push(m);
+          mats ||= [pbr('#e06030', { rough: .3, metal: .6, clear: 1 }), pbr('#30c0e0', { glow: 2, rough: .2 })];
+          const m = new THREE.Mesh(new THREE.TorusKnotGeometry(.5, .18, 64, 12), mats[0]); m.position.set(-1.5, 1, 0); m.castShadow = true; v.scene.add(m); made.push(m);
         },
         update(dt) {
           N.updates++; N.dts.push(dt); N.log.push('u:' + __gs.active?.state);
           if (N.first) { N.first = false;
-            const m = new THREE.Mesh(new THREE.IcosahedronGeometry(.6, 2), pbr('#30c0e0', { glow: 2, rough: .2 })); m.position.set(1.5, 1, 0); m.castShadow = true; v.scene.add(m); made.push(m);
+            const m = new THREE.Mesh(new THREE.IcosahedronGeometry(.6, 2), mats[1]); m.position.set(1.5, 1, 0); m.castShadow = true; v.scene.add(m); made.push(m);
             if (how === 'score') api.score(7); if (how === 'over') api.over(); }
         },
         draw(c) { N.draws++; N.log.push('d:' + __gs.active?.state); v.render(c, 300, 300); },   // (the card's first picture is drawn before it is the one on screen)
@@ -985,6 +988,13 @@ async function ready(b) {
   }), how);
   await add('zz-ready-a');
   const u0 = await p.evaluate(() => __n.updates);
+  // The card's first start and its Play again are counted against each other below. On the build machine's software graphics a
+  // frame takes 0.2 to 1.5 s, no gap is on time by the game's rate, and which gaps came late (each starts the gate's count of
+  // gaps on time again) is chance: a warmed card drew as many frames as its first start did (7 and 7, twice on GitHub, when
+  // each round's things also came in materials of their own, held a frame or two for their shaders). For these two starts every
+  // gap is on time (GATE.onTime widened, as engine-traps.md says for a rule that goes by frame times), so the frames counted are
+  // the gate's own rule: five frames and three gaps on time for a first round, two and one after.
+  const onTime = await p.evaluate(() => { const o = __gs.gate.onTime; __gs.gate.onTime = 1e5; return o; });
   let r = await watch('tap');
   check(u0 === 0 && r.atOnce.starting && r.atOnce.cover && r.atOnce.state === 'ready', 'Play on a Next Gen card puts its loading screen up at once, and the round has not started', JSON.stringify(r.atOnce));
   const beforeRound = r.log.split(' ').filter(x => !x.endsWith(':playing'));
@@ -1000,6 +1010,7 @@ async function ready(b) {
   await p.evaluate(() => __gs.api(__gs.active).over()); await p.waitForTimeout(700);
   const first = r; r = await watch('play');
   check(r.state === 'playing' && r.resets === 1 && r.draws < first.draws && r.ms < first.ms + 400, 'Play again gets ready in fewer frames', JSON.stringify({ first: [first.draws, first.ms], again: [r.draws, r.ms] }));
+  await p.evaluate(o => { __gs.gate.onTime = o; }, onTime);
   // tests start a round this instant, as they always have
   await p.evaluate(() => __gs.api(__gs.active).over()); await p.waitForTimeout(700);
   r = await p.evaluate(() => { __gs.start(); return { state: __gs.active.state, starting: !!__gs.active.starting }; });

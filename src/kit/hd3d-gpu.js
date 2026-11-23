@@ -104,6 +104,7 @@ import { crowdLook } from './crowd-gpu.js';
 import { roomsLook } from './city-gpu.js';
 import { carPaintLook, carGlassLook } from './models/vehicle-gpu.js';
 import { groundPaintLook } from './ground-paint-gpu.js';
+import { reliefLook, sinkLook } from './ground-relief-gpu.js';
 export { groundPaintRender } from './ground-paint-gpu.js';
 import { SpreadFrame, SpreadNode, ownFrames } from './hd3d-gpu-spread.js';
 import { LensNode } from './hd3d-gpu-lens.js';
@@ -121,7 +122,7 @@ export function traceFits(r) {
   const l = r.backend?.device?.limits; if (!l) return false;
   return Math.min(l.maxStorageBuffersInFragmentStage ?? l.maxStorageBuffersPerShaderStage ?? 0, l.maxStorageBuffersPerShaderStage ?? 0) >= 4;
 }
-import { S2_HOLD, FSR_X, s2Shape, CUT_GRID, CUT_GAP, S2_CUT, CUT_SPEND, S2_YOUNG, fromHalf } from './sgsr2.js';
+import { S2_HOLD, FSR_X, s2Shape, CUT_GRID, CUT_GAP, S2_CUT, CUT_SPEND, CUT_BLOCK, S2_YOUNG, fromHalf } from './sgsr2.js';
 import { netText, netFor } from './gssr-net.js';
 import { StillCheck, motionMRT, seeThrough, sharpStill } from './hd3d-gpu-motion.js';
 // where the drawing's centre is in the world (origin.js): patterns made from where a point is add it back
@@ -640,6 +641,9 @@ export const gpuLooks = {
     const c = float(1).sub(abs(dot(normalView, positionViewDirection)));
     m.opacityNode = mix(m.opacityNode ? float(m.opacityNode) : materialOpacity, float(1), c.pow(5).mul(.96).add(.04));
   },
+  // real bumps on a gs.outdoors Land near the camera (ground-relief.js, ground-relief-gpu.js): the rings round the camera, and the land lowered under them
+  relief: (m, s, o) => reliefLook(m, s, o, { frameWide, live }),
+  sink: (m, s, o) => sinkLook(m, s, o, { frameWide }),
   // hd3d.js v.room(): box-projected reflections
   room(m, s) {
     const g = s.gpu ||= { rt: new CubeRenderTarget(s.size, { type: HalfFloatType }) };
@@ -674,7 +678,7 @@ export const gpuLooks = {
       return mix(mix(c, grass, float(1).sub(smoothstep(hw.add(.3), hw.add(1.7), edge)).mul(.85)), HG.rgb.mul(dt.r.mul(.8).add(.55)), hedge);
     };
     const G = Fn(() => {
-      const wp = positionWorld.add(ORG), mask = attribute('gsMask', 'vec4'), sc = L('lkScale'), det = u.lkDetail.value;   // (where it is in the world: origin.js)
+      const wp = positionWorld.add(ORG), mask = m.gsMaskNode || attribute('gsMask', 'vec4'), sc = L('lkScale'), det = u.lkDetail.value;   // (gsMaskNode: the masks a ring of real bumps reads from the land: ground-relief-gpu.js)   // (where it is in the world: origin.js)
       const dt = texture(det, wp.xz.mul(sc.x)), dt2 = texture(det, wp.xz.mul(sc.y).add(.37)), nz = texture(u.lkNoise.value, wp.xz.mul(sc.z));
       const grass = mix(mix(gA, gB, smoothstep(.25, .75, nz.r)), L('lkDry'), smoothstep(.55, .85, nz.g).mul(.65)).mul(dt.r.mul(dt2.a.mul(.6).add(.7)).mul(.5).add(.74));
       const farm = mask.x.mul(smoothstep(.3, .5, nz.b.add(.25)));
@@ -822,7 +826,16 @@ export const gpuLooks = {
     const u = s.uniforms, F = attribute('lkFrond', 'vec4'), FI = attribute('lkFrondId', 'vec2'), a = F.w, push = partPush(u);
     // (positionLocal is already where its copy puts it on an InstancedMesh, as weeds and gs.props' plants are: the leaf's root
     // is put there too, by the copy's matrix, as the WebGL shader does under USE_INSTANCING; the same GPU buffer as three's own)
-    const rootOf = builder => { const im = builder.object?.isInstancedMesh ? builder.object.instanceMatrix : null; return im ? TSL.mat4(...[0, 4, 8, 12].map(k => instancedBufferAttribute(new InterleavedBufferAttribute(im, 4, k)))).mul(vec4(F.xyz, 1)) : vec4(F.xyz, 1); };
+    // (that takes four inputs more than three's own: a chip that allows too few for them all, gpu.js, refuses the pipeline and the
+    // leaves are not drawn. There the root is put where the copy moves the point (the copy's turn and size left out: each leaf
+    // sways about a root a little off, and every leaf is drawn)
+    const rootOf = builder => {
+      const o = builder.object, im = o?.isInstancedMesh ? o.instanceMatrix : null; if (!im) return vec4(F.xyz, 1);
+      const most = builder.renderer?.backend?.device?.limits?.maxVertexAttributes || 16;
+      const need = Object.keys(o.geometry?.attributes || {}).length + 4 + (builder.needsPreviousData() ? 4 : 0) + (o.instanceColor ? 1 : 0) + 4;
+      if (need > most) return vec4(positionLocal.sub(positionGeometry).add(F.xyz), 1);
+      return TSL.mat4(...[0, 4, 8, 12].map(k => instancedBufferAttribute(new InterleavedBufferAttribute(im, 4, k)))).mul(vec4(F.xyz, 1));
+    };
     let wp, rw, v;   // (made per mesh, in positionNode)
     const off = (t, wind, dir) => {
       let w = frondSway(v, a, FI.x, FI.y, t, wind, dir, live(u.lkSway), rw.xz);
@@ -2163,6 +2176,9 @@ export function gpuContact(cs) {
   };
 }
 
+/** sRGB-encoded value of a light level (1 paper white; past 1 the curve goes on, as an HDR canvas reads it). */
+export const srgbEnc = l => l <= .0031308 ? 12.92 * l : 1.055 * Math.pow(l, 1 / 2.4) - .055;
+
 /* ---------- smaller HDR pictures (HD.hdrSmall) ---------- */
 // The effect steps drew into half-float pictures of four channels: 8 bytes a pixel, the fourth channel always 1.
 // WebGPU has a packed HDR format with no fourth channel, rg11b10ufloat: 4 bytes a pixel, floats of 11, 11 and 10
@@ -2527,7 +2543,7 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
     fov: uniform(1), minLerp: uniform(0), reset: uniform(1), c2p: uniform(new Matrix4()), jd: uniform(new Vector2()),
     nf: uniform(new Vector2(.1, 1000)), jm: uniform(new Vector2()), ortho: uniform(0), lockDec: uniform(.005), fsr: uniform(new Vector4(...FSR_X.slice(0, 4))), fsr2: uniform(new Vector4(...FSR_X.slice(4), 0)), cut: uniform(S2_CUT) };
   const low = rtt(fin, 1, 1, { depthBuffer: false }); low.renderTarget.gsPart = 'finish';   // (the finishing pass: hd3d.js gpuTime tells it apart from SGSR 2's own)
-  // The cut check (sgsr2.js has the why and the numbers: CUT_GRID, CUT_GAP, S2_CUT, CUT_SPEND). One tiny pass of one
+  // The cut check (sgsr2.js has the why and the numbers: CUT_GRID, CUT_GAP, S2_CUT, CUT_SPEND). Its answer is one
   // pixel, two pictures taking turns: x whether this frame is a cut, y what is left of the cuts it may still call,
   // z the share of the history that missed (tests read it), w the frames since the history last started again (S2_YOUNG). The passes read x where their corners are worked out,
   // three times a pass, not once a pixel.
@@ -2535,7 +2551,11 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
   let cc = 0;
   // (ctT: this frame's answer; ctP: last frame's; ctH: last frame's picture, the history: all three set as each frame draws)
   const ctT = CT ? texture(CT[0].texture) : null, ctP = CT ? texture(CT[1].texture) : null, ctH = CT ? texture(CT[0].texture) : null;
-  const ctMat = CT ? new NodeMaterial() : null;
+  // (and its three steps, as sgsr2.js: a pixel for each point, a 6 x 6 picture adding them up 8 x 8 at a time, and the
+  // one pixel adding those: the one pixel going through all 2,304 points itself took 2.0 ms of the Fold's chip)
+  const CP = CT ? [CUT_GRID, CUT_GRID / CUT_BLOCK].map(n => { const t = new RenderTarget(n, n, { type: HalfFloatType, depthBuffer: false, minFilter: NearestFilter, magFilter: NearestFilter }); t.texture.name = 'cut check points'; t.gsPart = 'upscale'; t.gsStep = 'cut'; return t; }) : null;
+  const cpT = CP ? texture(CP[0].texture) : null, csT = CP ? texture(CP[1].texture) : null;
+  const ctMat = CT ? new NodeMaterial() : null, ptMat = CT ? new NodeMaterial() : null, smMat = CT ? new NodeMaterial() : null;
   const cutV = CT ? TSL.varying(ctT.load(ivec2(0, 0)).x, 'gsS2Cut') : null, ageV = CT ? TSL.varying(ctT.load(ivec2(0, 0)).w, 'gsS2Age') : null;
   // (a cut announced or seen: where the passes below ask whether the history starts again)
   const RESET = cutV ? max(U.reset, cutV) : U.reset;
@@ -2610,19 +2630,28 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
   })();
   const mdc = rtt(conv, 1, 1, { depthBuffer: false }); mdc.renderTarget.gsPart = 'upscale'; mdc.renderTarget.gsStep = 'motion';
   if (ctMat) {
+    ptMat.name = 'GSSR cut check points';
+    ptMat.fragmentNode = Fn(() => {
+      const hi = ivec2(U.rs).sub(1), q = screenCoordinate.xy.div(CUT_GRID), P = clamp(ivec2(q.mul(U.rs)), ivec2(0, 0), hi);
+      const M = mdc.load(P).xy, pu = vec2(q.x.sub(M.x.mul(.5)), q.y.add(M.y.mul(.5)));
+      const inside = pu.x.greaterThanEqual(0).and(pu.y.greaterThanEqual(0)).and(pu.x.lessThanEqual(1)).and(pu.y.lessThanEqual(1));
+      const hc = ctH.sample(clamp(pu, 0, 1)).level(0).rgb;
+      let lo = low.load(P).rgb, top = lo;
+      for (const [x, y] of S2_TAPS) if (x || y) { const c = low.load(clamp(P.add(ivec2(x, y)), ivec2(0, 0), hi)).rgb; lo = min(lo, c); top = max(top, c); }
+      const gap = max(max(lo.sub(hc), hc.sub(top)), vec3(0)), far = max(max(gap.x, gap.y), gap.z);
+      return vec4(select(inside.and(far.greaterThan(CUT_GAP)), float(1), float(0)), select(inside, float(1), float(0)), 0, 1);
+    })();
+    smMat.name = 'GSSR cut check sums';
+    smMat.fragmentNode = Fn(() => {
+      const b = ivec2(screenCoordinate.xy).mul(CUT_BLOCK), sum = vec2(0).toVar();
+      Loop(CUT_BLOCK * CUT_BLOCK, ({ i }) => { sum.addAssign(cpT.load(b.add(ivec2(i.mod(CUT_BLOCK), i.div(CUT_BLOCK)))).xy); });
+      return vec4(sum.div(CUT_BLOCK * CUT_BLOCK), 0, 1);
+    })();
     ctMat.name = 'GSSR cut check';
     ctMat.fragmentNode = Fn(() => {
-      const miss = float(0).toVar(), had = float(0).toVar(), hi = ivec2(U.rs).sub(1);
-      Loop(CUT_GRID * CUT_GRID, ({ i }) => {
-        const q = vec2(float(i.mod(CUT_GRID)).add(.5), float(i.div(CUT_GRID)).add(.5)).div(CUT_GRID), P = clamp(ivec2(q.mul(U.rs)), ivec2(0, 0), hi);
-        const M = mdc.load(P).xy, pu = vec2(q.x.sub(M.x.mul(.5)), q.y.add(M.y.mul(.5)));
-        const inside = pu.x.greaterThanEqual(0).and(pu.y.greaterThanEqual(0)).and(pu.x.lessThanEqual(1)).and(pu.y.lessThanEqual(1));
-        const hc = ctH.sample(clamp(pu, 0, 1)).level(0).rgb;
-        let lo = low.load(P).rgb, top = lo;
-        for (const [x, y] of S2_TAPS) if (x || y) { const c = low.load(clamp(P.add(ivec2(x, y)), ivec2(0, 0), hi)).rgb; lo = min(lo, c); top = max(top, c); }
-        const gap = max(max(lo.sub(hc), hc.sub(top)), vec3(0)), far = max(max(gap.x, gap.y), gap.z);
-        had.addAssign(select(inside, float(1), float(0))); miss.addAssign(select(inside.and(far.greaterThan(CUT_GAP)), float(1), float(0)));
-      });
+      const N = CUT_GRID / CUT_BLOCK, sum = vec2(0).toVar();
+      Loop(N * N, ({ i }) => { sum.addAssign(csT.load(ivec2(i.mod(N), i.div(N))).xy); });
+      const miss = sum.x.mul(CUT_BLOCK * CUT_BLOCK), had = sum.y.mul(CUT_BLOCK * CUT_BLOCK);
       // (too few points with a history to go by, the camera turned right round: the motion says so itself, and those pixels start again anyway)
       const share = select(had.greaterThan(CUT_GRID * CUT_GRID * .1), miss.div(max(had, 1)), float(0)), spent = ctP.load(ivec2(0, 0)).y;
       // a cut where most of the history missed, unless the frame starts again anyway or the last cuts are too close behind
@@ -2775,7 +2804,7 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
   if (upLight) { upLight.fragmentNode = both(S2_UP(I.args, half)); upLight.name = 'SGSR2 hand'; }
   const qLight = upLight ? new QuadMesh(upLight) : null; let warmed = false;
   const cpMat = new NodeMaterial(); cpMat.fragmentNode = vec4(outT.sample(screenUV).rgb, 1); cpMat.name = 'SGSR2 out';
-  const qUp = new QuadMesh(upMat), qCp = new QuadMesh(cpMat), qSd = new QuadMesh(sdMat), qLh = new QuadMesh(lhMat), qFl = flMat ? new QuadMesh(flMat) : null, qCt = ctMat ? new QuadMesh(ctMat) : null;
+  const qUp = new QuadMesh(upMat), qCp = new QuadMesh(cpMat), qSd = new QuadMesh(sdMat), qLh = new QuadMesh(lhMat), qFl = flMat ? new QuadMesh(flMat) : null, qCt = ctMat ? new QuadMesh(ctMat) : null, qPt = ptMat ? new QuadMesh(ptMat) : null, qSm = smMat ? new QuadMesh(smMat) : null;
   // the training numbers (scripts/gssr-train): drawn after each upscale while asked for, from the same inputs
   // (in full: the network's inputs as the learned pass has them, with or without a network running)
   let probe = null;
@@ -2823,7 +2852,7 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
       try {
         const into = H2[cur], from = H2[1 - cur]; histT.value = from.texture; if (lockT) lockT.value = from.textures[1]; outT.value = into.texture;
         // (the cut check first: the passes after it go by its answer)
-        if (qCt) { ctH.value = from.texture; ctP.value = CT[1 - cc].texture; r.setRenderTarget(CT[cc]); qCt.render(r); ctT.value = CT[cc].texture; cc = 1 - cc; }
+        if (qCt) { ctH.value = from.texture; r.setRenderTarget(CP[0]); qPt.render(r); r.setRenderTarget(CP[1]); qSm.render(r); ctP.value = CT[1 - cc].texture; r.setRenderTarget(CT[cc]); qCt.render(r); ctT.value = CT[cc].texture; cc = 1 - cc; }
         if (full) {
           prevD.value = SD[1 - sc].texture; sdT.value = SD[sc].texture; lhT.value = LH[1 - sc].texture;
           SD[sc].texture.generateMipmaps = U.fsr2.value.x > 0;   // (the smaller copies: only for the shading change)
@@ -2850,7 +2879,7 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
       const a = await r.readRenderTargetPixelsAsync(CT[1 - cc], 0, 0, 1, 1);
       return { share: fromHalf(a[2]), cut: fromHalf(a[0]) > .5 };
     },
-    dispose() { low.dispose(); mdc.dispose(); for (const t of H2) t.dispose(); for (const t of [...SD, ...LH, ...FL]) t.dispose(); CT?.forEach(t => t.dispose()); upMat.dispose(); upLight?.dispose(); cpMat.dispose(); sdMat.dispose(); lhMat.dispose(); flMat?.dispose(); ctMat?.dispose(); this.probe = false; },
+    dispose() { low.dispose(); mdc.dispose(); for (const t of H2) t.dispose(); for (const t of [...SD, ...LH, ...FL]) t.dispose(); CT?.forEach(t => t.dispose()); CP?.forEach(t => t.dispose()); ptMat?.dispose(); smMat?.dispose(); upMat.dispose(); upLight?.dispose(); cpMat.dispose(); sdMat.dispose(); lhMat.dispose(); flMat?.dispose(); ctMat?.dispose(); this.probe = false; },
   };
 }
 
@@ -2928,9 +2957,33 @@ export function aoInShading(r) {
   // (see-through things, cut-out leaves and anything marked noAO take none, as the chain's mask leaves them out)
   r.contextNode.value.getAO = (input, builder) => {
     const m = builder.material;
-    if (!m || m.transparent === true || seeThrough(m) || m.mrtNode instanceof SoftMRT) return input;
+    // (nor a shadow map's pass: it draws depth alone, and the occlusion only made each caster's shadow shader its own text)
+    if (!m || m.isShadowPassMaterial === true || m.transparent === true || seeThrough(m) || m.mrtNode instanceof SoftMRT) return input;
     const a = back();
     return input !== null ? input.mul(a) : a;
+  };
+}
+// One shadow shader for the casters whose look can't cut holes in their shadow. three draws a caster into a shadow map with
+// one material of its own, and gives it the caster's look when the caster has a map or a colour node: the look's alpha, to
+// cut out leaves and fences. Into a map that holds depth alone (SHADOW_DEPTH) that alpha is only read when the caster cuts
+// holes by it (alphaTest, alpha hashing, a mask, or a look that throws pixels away and says so: m.gsShadowHoles, a car's
+// holed pane); for every other caster the look's whole colour code was written into its
+// shadow shader and thrown away there, and each look made a shadow shader of its own: Solis Bay compiled 31 different
+// shadow shaders, most with 5 to 14 pictures read for nothing. Such a caster now draws its shadow with three's own plain
+// shadow material: the same depth, and the same shader for every caster that moves its points the same way.
+// HD.shadowLook = true (before the shaders are built) gives every caster its look again, to compare.
+export const SHADOW_LOOK = { on: false };
+export function plainShadows(r) {
+  const get = r?._getShadowNodes;
+  if (typeof get !== 'function' || r.gsPlainShadows) return;
+  r.gsPlainShadows = true;
+  const shadows = new WeakMap();
+  r._getShadowNodes = function (m) {
+    const c = get.call(this, m), t = this.getRenderTarget();
+    if (SHADOW_LOOK.on || c.colorNode === null || this.shadowMap.transmitted === true || !t || t.textures?.length !== 0) return c;
+    if (m.alphaTest > 0 || m.alphaHash === true || m.alphaToCoverage === true || m.maskNode?.isNode || m.maskShadowNode?.isNode || m.castShadowNode?.isNode || m.gsShadowHoles === true) return c;
+    let p = shadows.get(c); if (!p) shadows.set(c, p = { colorNode: null, depthNode: c.depthNode, positionNode: c.positionNode });
+    return p;
   };
 }
 const VOL_MAX = 48, MB_N = 8;   // (hd3d.js VOL_MAX and MB_N)
@@ -3272,8 +3325,10 @@ export class GpuChain {
     if (lutOn) out = this.lutN = lut3D(vec4(clamp(out.rgb, 0, 1), 1), texture3D(NO_LUT), 2, this.U.lutK);
     if (smooth) out = fxaa(out);
     // HDR screens: the picture up to paper white as on any screen, and what's brighter than white in the
-    // scene (the sun, glows, sparks, glints, bloom) goes past it, up to the screen's headroom, instead of
-    // stopping at white. A soft knee on how far past white the light is, so it eases in
+    // scene (the sun, glows, sparks, glints, bloom) goes past it, up to the screen's headroom (hdrRoom in
+    // screenrate.js: at most 2x the light of paper white, less where the screen can show less now), instead of
+    // stopping at white. A soft knee on how far past white the light is, so it eases in. All three colours
+    // are scaled together, so a highlight keeps its colour
     if (this.r.gsHdr) {
       const U = this.U, over = max(dot(graded, LUM).mul(U.hdrExp).sub(1), 0);
       out = vec4(out.rgb.mul(float(1).add(U.hdrK.mul(float(1).sub(exp(over.mul(-.6)))))), 1);
@@ -3349,7 +3404,7 @@ export class GpuChain {
     if (o.gi) { this.giRes = o.gi.res; this.giBox = o.gi.box; }
     // gs.fx3d's screen effects and reflections have a key of their own: the chain is built again when it changes
     // (ray traced reflections: built again too when the traced level's lists on the chip are made anew, bigger)
-    { const tr = o.refl?.traced || null, xk = this.clear ? '' : fxPlan(this, o.fx) + (o.refl ? (tr ? '|traced' + tr.gen + (tr.show ? 's' : '') + (o.refl.regen ? 'r' : '') : '|refl') : ''); this.reflOn = !!o.refl; this.tracer = tr; this.regenOn = !!(tr && o.refl.regen); if (xk !== this.xKey) { this.xKey = xk; this.key = ''; } }
+    { const tr = o.refl?.traced || null, xk = this.clear ? '' : fxPlan(this, o.fx) + (o.refl ? (tr ? '|traced' + tr.gen + (tr.show ? 's' : '') + (o.refl.regen ? 'r' : '') + (o.refl.screen ? 'f' : '') + (o.refl.lite ? 'l' + o.refl.lite : '') : '|refl') : ''); this.reflOn = !!o.refl; this.tracer = tr; this.trScreen = !!(tr && o.refl.screen); this.trLite = tr && o.refl.lite || 0; this.regenOn = !!(tr && o.refl.regen); if (xk !== this.xKey) { this.xKey = xk; this.key = ''; } }
     const fx = !this.clear && o.ao > 0;
     this.aoBack = fx && o.aoBack !== false;
     this.s2Net = o.s2Net || null;
@@ -3383,7 +3438,9 @@ export class GpuChain {
       const rx = o.react; U.pain.value = rx ? rx.pain : 0; U.low.value = rx ? rx.low : 0; U.beat.value = rx ? rx.beat : 0; U.aimK.value = rx ? rx.aim : 0;
       const fm = o.film; U.fringe.value = fm ? fm.fringe : .012; U.gLum.value = fm ? 1 : 0; U.gSize.value = fm ? fm.grainSize : 1; U.gCol.value = fm ? fm.grainColour : 0; U.flick.value = fm ? fm.flicker : 0;
       if (fm) { U.hal.value = fm.halation; U.streak.value = fm.streaks; U.streakLen.value = fm.streakLength; U.halTint.value.copy(fm.halationTint); U.streakTint.value.copy(fm.streakTint); }
-      if (this.r.gsHdr) { U.hdrK.value = Math.max(0, (o.headroom ?? 2) - 1); U.hdrExp.value = this.r.toneMappingExposure; }
+      // (the canvas holds sRGB-encoded colours, 1 paper white, and the screen's headroom is in light: a highlight at 2x the light is
+      // 1.35 encoded, not 2, which is near 5x the light and clipped to another colour wherever the screen has less room)
+      if (this.r.gsHdr) { U.hdrK.value = Math.max(0, srgbEnc(o.headroom ?? 2) - 1); U.hdrExp.value = this.r.toneMappingExposure; }
       U.oled.value = o.oled || 0; U.oledExp.value = this.r.toneMappingExposure;
       const g = o.grade; U.gradeOn.value = g ? 1 : 0;
       if (g) { U.sat.value = g.sat; U.con.value = g.con; U.lo.value.copy(g.lo); U.hi.value.copy(g.hi); }

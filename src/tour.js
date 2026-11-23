@@ -26,7 +26,8 @@ import { sound } from './sfx.js';
 import { hapticSettings } from './kit/device.js';
 import { rng as makeRng } from './kit/math.js';
 import { screenHz, fpsFor, fpsPick, phoneClass, settledFor, speed } from './kit/speed.js';
-import { gpuName, hasWebGPU, gpuPick } from './kit/gpu.js';
+import { gpuName, hasWebGPU, gpuPick, hdrFacts } from './kit/gpu.js';
+import { screen as scr } from './kit/screenrate.js';
 import { power } from './kit/power.js';
 import { textStats } from './kit/texts.js';
 import { prefs } from './kit/prefs.js';
@@ -221,6 +222,11 @@ export async function checkPlugins(cap = Capacitor, limit = PLUGIN_LIMIT) {
 /* ---------- the phone ---------- */
 const heatWord = h => ['cool', 'warm', 'hot'][h] || 'cool';
 export const powerNow = () => ({ level: power.known ? power.level : null, charging: power.charging, heat: power.heat, saver: power.saver });
+/** HDR output in a few words: what the screen says, whether the Next Gen views draw past white, the window and the screen's headroom. */
+export function hdrLine() {
+  const f = hdrFacts();
+  return `HDR ${f.on ? 'on' : f.screen ? 'off' : 'no'}${f.why && f.screen ? ` (${f.why})` : ''}${f.canvas ? ` · canvas ${f.canvas}` : ''}${scr.hdrOn ? ' · window HDR' : ''}${scr.ratio ? ` · headroom ${scr.ratio.toFixed(2)}x` : ''}`;
+}
 /** What this phone is, for a report's first lines. */
 export async function phone() {
   const i = perf.info();
@@ -229,7 +235,7 @@ export async function phone() {
     screen: `${Math.round(screen.width)} x ${Math.round(screen.height)} at ${+devicePixelRatio.toFixed(2)}x`, hz: screenHz(),
     chip: gpuName() || 'unknown', webgpu: await hasWebGPU(), gpuPick: gpuPick(), klass: phoneClass(),
     cores: navigator.hardwareConcurrency || null, memory: navigator.deviceMemory || null,
-    fpsPick: fpsPick(), reduceMotion: prefs.reduceMotion,
+    fpsPick: fpsPick(), reduceMotion: prefs.reduceMotion, hdr: hdrLine(),
   };
 }
 
@@ -371,7 +377,7 @@ export function head(t, what, extra = '') {
   const p = t.phone;
   return [
     `Game Scroll ${what} · ${t.at.slice(0, 16).replace('T', ' ')} UTC · build ${p.build} · took ${Math.floor(t.took / 60)} min ${t.took % 60} s${extra}`,
-    `\nPHONE: ${p.model} · ${p.os} · ${p.form} screen ${p.screen} · ${p.hz} Hz · ${p.chip} · WebGPU ${p.webgpu ? 'yes' : 'no'} (set to ${p.gpuPick}) · ${p.klass} class${p.cores ? ` · ${p.cores} cores` : ''}${p.memory ? ` · ${p.memory} GB` : ''}`,
+    `\nPHONE: ${p.model} · ${p.os} · ${p.form} screen ${p.screen} · ${p.hz} Hz · ${p.chip} · WebGPU ${p.webgpu ? 'yes' : 'no'} (set to ${p.gpuPick})${p.hdr ? ` · ${p.hdr}` : ''} · ${p.klass} class${p.cores ? ` · ${p.cores} cores` : ''}${p.memory ? ` · ${p.memory} GB` : ''}`,
     `POWER: ${battery(t.powerBefore)} then ${battery(t.powerAfter)} · ${heatWord(t.powerBefore.heat)} then ${heatWord(t.powerAfter.heat)}${t.powerAfter.saver ? ' · battery saver on' : ''}`,
     `SETTINGS: frame rate ${p.fpsPick} · reduce motion ${p.reduceMotion ? 'on' : 'off'}`,
   ];
@@ -417,7 +423,7 @@ function showReport(text, driver) {
 export function openTour(driver) {
   if (running) return;
   const all = driver.games(), choice = sets(all).filter(([, , list]) => list.length), last = store.get(LAST_KEY, null);
-  // (not games: the Next Gen engine's detail systems, off and on; the ray tracing scene alone, the hall, four ways; and
+  // (not games: the Next Gen engine's detail systems, off and on; the ray tracing scene alone, the hall, eight ways; and
   // GSSR's parts switched off in turn in two scenes; src/detail-tour.js. The number in brackets is how many scenes.)
   if (all.some(g => g.era === 'nextgen')) choice.push([SCENES, 'Engine test scenes', Array(21).fill(0)], [TRACED, 'Ray tracing only', [0]], [GSSR, 'GSSR upscaling', [0, 0]]);
   const el = document.createElement('dialog'); el.className = 'qa-panel tour';
@@ -438,9 +444,9 @@ export function openTour(driver) {
     for (const t of el.querySelectorAll('.tour-tick')) t.hidden = scenes();   // (full screen and sound are for games)
     // (forty-seven runs where the forest and the open city fly four each and the town, the yard, the hall, the square and the coast three each, on WebGPU; each has a few seconds of getting ready before it)
     // (the hall three times on WebGPU, with the traced copy of the hall made before the third)
-    // (two scenes seven times each: a few seconds of getting ready before each run)
-    est.textContent = up() ? `Two of the engine test scenes, each flown through for ${secs.value} seconds seven ways: with GSSR (the upscaler) as games have it, with each of its parts switched off in turn, with Qualcomm's SGSR 2 as it was and with no GSSR, to see what each part costs this phone's graphics chip: about ${Math.max(1, Math.round((14 * (+secs.value + 9) + 40) / 60))} min. Leave the phone on a table with the screen on.`
-      : rt() ? `The ray tracing scene alone: a polished hall, flown through for ${secs.value} seconds four ways, with no reflections, with reflections worked out from the screen and ray traced without and with Ray Regeneration (the last two need WebGPU): about ${Math.max(1, Math.round((4 * (+secs.value + 8) + 20) / 60))} min, and longer the first time, while the traced copy of the hall is made. Leave the phone on a table with the screen on.`
+    // (two scenes five times each: a few seconds of getting ready before each run)
+    est.textContent = up() ? `Two of the engine test scenes, each flown through for ${secs.value} seconds five ways: with GSSR (the upscaler) as games have it, with each of its parts switched off in turn, with Qualcomm's SGSR 2 as it was and with no GSSR, to see what each part costs this phone's graphics chip: about ${Math.max(1, Math.round((10 * (+secs.value + 9) + 40) / 60))} min. Leave the phone on a table with the screen on.`
+      : rt() ? `The ray tracing scene alone: a polished hall, flown through for ${secs.value} seconds eight ways, with no reflections, with reflections worked out from the screen and ray traced without and with Ray Regeneration, then from the screen and ray traced again at 60 frames a second as games are, and ray traced two cheaper ways (the ray traced runs need WebGPU): about ${Math.max(1, Math.round((8 * (+secs.value + 8) + 20) / 60))} min, and longer the first time, while the traced copy of the hall is made. Leave the phone on a table with the screen on.`
       : scenes() ? `Twenty-one scenes, each flown through for ${secs.value} seconds with one of the engine's systems off, then on: about ${Math.max(1, Math.round((47 * (+secs.value + 8) + 80) / 60))} min, and longer the first time, while the systems build what they need. Leave the phone on a table with the screen on.`
       : `${picked().length} games, ${howLong(picked().length, +secs.value)}. Leave the phone on a table with the screen on; AR games may ask for the camera.`;
   };

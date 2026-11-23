@@ -1,5 +1,5 @@
-// The voice file (src/kit/talk-files.js): Pocket TTS 7M's weights, its word pieces and the voices, in one small
-// file of 8-bit numbers. scripts/talk-pack.mjs writes it from Kyutai's own files; src/kit/talk.js reads it.
+// The voice file (src/kit/talk-files.js): the model's weights (Phonon 31M; the 7M before it), its word pieces and the
+// voices, in one small file of 8-bit numbers. scripts/talk-pack.mjs writes it from Gradium's own files; src/kit/talk.js reads it.
 // Kit use only.
 //
 // Layout: 'GSVOICE1', a u32 (little end) header length, the header (JSON), then the numbers, each run starting on
@@ -91,6 +91,13 @@ export function unpack(bytes) {
     cache.set(name, a);
     return a;
   };
+  // an 8-bit weight as it is in the file, where it has one scale a row: { q: Int8Array, s: Float32Array } (else null),
+  // for maths that reads it 8-bit (gemm.js)
+  const raw = name => {
+    const t = header.tensors[name]; if (!t || t.type === 'f32' || t.group) return null;
+    const len = t.shape.reduce((a, b) => a * b, 1);
+    return { q: new Int8Array(buf, base + t.at, len), s: f32(t.scales, t.shape[0]) };
+  };
   const voices = {};
   for (const v of header.voices) {
     if (v.prompts) {
@@ -105,5 +112,5 @@ export function unpack(bytes) {
       get v() { void this.k; return vv; },
     };
   }
-  return { get, pieces: header.pieces, scores: header.scores, voices, cast: header.voices.map(({ name, kind, hz, lang, credit }) => ({ name, kind, hz, lang, credit })), about: header.about, mimi: header.mimi || null, flow: header.flow || null, forget: () => cache.clear() };
+  return { get, raw, pieces: header.pieces, scores: header.scores, voices, cast: header.voices.map(({ name, kind, hz, lang, credit }) => ({ name, kind, hz, lang, credit })), about: header.about, mimi: header.mimi || null, flow: header.flow || null, forget: () => cache.clear() };
 }

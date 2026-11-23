@@ -1138,10 +1138,10 @@ register('mixer', { stop: () => mixer.reset() });
 // size as a small change of pitch and no fx. shaped() says which: true once a line has played shaped,
 // false where it can't be, null before the first try. A shaped line starts a moment later than a plain
 // one (the phone writes all of it first), so open with a short pause: say([.2, 'Ah. A door.'], ...).
-// The Mac, Windows and Linux app and the phone apps have a voice of their own built in (talk.js: Pocket TTS 7M, 45 voices
+// The Mac, Windows and Linux app and the phone apps have a voice of their own built in (talk.js: Phonon 31M, 102 voices
 // and blends of two): there every English line is written to sound that way and played through the mixer, shaped or not,
 // a sentence at a time as it is written, and the cast comes from its voices. prepare(line, o) writes one ahead. Until it
-// has loaded (the first line ever, a 28 MB download), and for languages other than English, the device's own voices say it.
+// has loaded (the first line ever, a 48 MB download), and for languages other than English, the device's own voices say it.
 const TTS = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('TextToSpeech') ? registerPlugin('TextToSpeech') : null;
 const RENDER = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('SpeechAudio') ? registerPlugin('SpeechAudio') : null;   // plugins/speech-audio
 let talkingNow = 0, talkGen = 0, cancelTalk = null, voiceList = null;
@@ -1229,7 +1229,11 @@ function ownClip(p, gen, stopped) {
   const size = Math.pow(p.size, OWN_SIZE);
   const uri = pick.voiceURI || list[pick.at].voiceURI, o = { uri: p.mood ? `${uri}~${p.mood}` : uri, pitch: clampN(p.pitch * pick.pitch, .5, 2, 1), rate: clampN(p.rate * size, .3, 3, 1), lively: livelyOf(p, uri), size };
   // (which take, how hard it pushes over the noise, the words stressed and a sigh or gasp before it: talk.js speak() act)
-  o.act = p.take || p.effort || p.stress.length || p.pre ? { take: p.take, effort: p.effort, stress: p.stress, pre: p.pre } : null;
+  // (heard through a radio, a phone or a speaker, no breaths of its own: the device's band and squeeze lifted them into
+  // the pause, louder than the words; its squelch and hiss carry the pause instead. Through other fx that squeeze, the
+  // breaths softer by as much as the squeeze lifts them, about 8 dB at full. A scene review, 11-23. breaths: the game's)
+  const thru = p.fx, air = (p.breaths ?? 1) * (!thru ? 1 : thru.low >= 300 && thru.high <= 4000 ? 0 : thru.squeeze ? 10 ** (-8 * thru.squeeze / 20) : 1);
+  o.act = p.take || p.effort || p.stress.length || p.pre || air < 1 ? { take: p.take, effort: p.effort, stress: p.stress, pre: p.pre, breath: air } : null;
   const keyOf = () => JSON.stringify([p.said, o.uri, p.rate, o.pitch, p.size, p.fx, p.joined, p.join, o.lively, o.rate, [].concat(p.lang)[0], o.act]);
   const found = (key = o.key) => {
     if (p.fresh || !key) return null;
@@ -1484,7 +1488,7 @@ function gameLoudness() {
   return Math.max(0, Math.min(1, (10 * Math.log10(s / b.length + 1e-12) + 40) / 22));
 }
 /** The parts of a line for say() and prepare(): strings (or { text, pitch, ... }) and pauses in seconds. */
-function partsOf(text, { pitch = 1, rate = 1, volume = 1, lang = 'en-GB', voice = null, size = null, fx = null, respell: names = null, lively = null, fresh = false, casual = 0, after = null, mood = null, take = null, effort = null, sounds: noises = false } = {}) {
+function partsOf(text, { pitch = 1, rate = 1, volume = 1, lang = 'en-GB', voice = null, size = null, fx = null, respell: names = null, lively = null, fresh = false, casual = 0, after = null, mood = null, take = null, effort = null, breaths = null, sounds: noises = false } = {}) {
   const parts = []; let room = Array.isArray(text) ? 600 : 300, any = false, heard = null;
   for (const raw of Array.isArray(text) ? text : [text]) {
     if (typeof raw === 'number') { if (raw > 0) parts.push(Math.min(5, raw)); continue; }
@@ -1500,7 +1504,7 @@ function partsOf(text, { pitch = 1, rate = 1, volume = 1, lang = 'en-GB', voice 
     const rs0 = respell(cs.text, o.respell || names ? { ...names, ...o.respell } : null), rs = { text: rs0.text, at: i => cs.at(rs0.at(i)) };
     const part = { text: t, said: rs.text, at: rs.at, lively: lv == null ? null : clampN(lv, 0, 1, 0), fresh: !!(o.fresh ?? fresh), after: o.after ?? after, mood: md, pitch: clampN(o.pitch ?? pitch, .5, 2, 1), rate: clampN(o.rate ?? rate, .5, 2, 1), volume: vol * sound.volume, vol, voice: o.voice ?? voice, lang: o.lang ?? lang,
       size: sz == null ? 1 : clampN(sz, .6, 1.6, 1), fx: fxOf(f), shape: OWN || sz != null || (f != null && f !== false),
-      effort: Math.round(clampN(e, 0, 1, 0) * 2) / 2, stress: st.words, pre: sn.pre };
+      effort: Math.round(clampN(e, 0, 1, 0) * 2) / 2, stress: st.words, pre: sn.pre, breaths: clampN(o.breaths ?? breaths, 0, 1, 1) };
     // (which take: o.take where the game says, else the way this character hasn't said it lately)
     const tk = o.take ?? take; part.take = tk != null ? Math.max(0, Math.min(3, tk | 0)) : part.fresh ? 0 : bankOf(part).pick(part.said);
     parts.push(part);

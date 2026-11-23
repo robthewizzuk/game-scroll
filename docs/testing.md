@@ -118,7 +118,7 @@ and a job in `.github/workflows/game-pr-check.yml` with `if: needs.plan.outputs.
 | The phone and driver steering list (`src/steer-list.js`, `src/steer.js`, `src/kit/steering.js`) | `node scripts/steer.mjs` (the PR check runs it): every rule's fields, knobs, patterns and version ranges, and the matching itself; `--try platform=android chip="Adreno (TM) 830" engine="Chrome 142"` says which rules a device with those facts gets and what they set, `--file x.json` checks a rule being drafted. `cd workers/hearts && node test.mjs` checks the report's rules (docs/crash-reports.md, Chips and phones to steer) | 1 s |
 | Where the engine's own code time goes, and what a frame built (any of hd3d.js's per-frame work) | `node scripts/scene-probe.cjs --webgpu --q "scene=village&mode=off&frames=120" --top 30` flies one run of an engine test scene under a CPU profile and lists the functions by time a frame; `--long 80 --prep` lists the frames that made a shader, pipeline, texture or buffer and for which mesh; `&keys` and `&grid` in `--q` say why a shader's text was written twice. Read code time and counts only: the software renderer says nothing about a phone's chip | 2 to 4 min a run, one or two at a time |
 | The close-up look of `gs.models.material()` on WebGPU (`hd3d-gpu.js` `recipeTwin`, `hd3d.js` `swapTwins`) | `node scripts/close-up.cjs [--shots dir] [--only uvs\|scatter\|solid]`: a floor the camera stands on is never hidden while its close-up shader comes in, its far end is as steady as the painted textures when the picture moves by part of a pixel, and a panel at the camera is sharper than them with its pattern in the same place | about 40 s |
-| The upscalers (SGSR 1 and 2, `hd3d-gpu.js` `sgsr2Gpu`, `sgsr2.js`) | `node scripts/upscale-compare.cjs [--webgpu] [--scale 1.8] [--tier 2] [--warm 80]`: error and flicker against the scene drawn at twice the size; fails if SGSR 2 is worse than a plain stretch, our changes to it worse than Qualcomm's shader as it was, or (WebGPU, on its textured scene) the sharper textures under SGSR 2 not clearly closer than without. `--scenes textured` runs only those; `--modes sgsr2-x0100011` sets GSSR's FSR 3.1 switches by digit (`__hd.sgsrFsr`, docs/nextgen-3d.md), and the printed `thin` and `moving` columns are the error and flicker on thin things and on what moved; the moving light (`lamp-moves`) is printed, not checked against the shader as it was; `pane-moves` slides a see-through pane across in front of the fence (GSSR knows it only by the see-through mask: the scene's pass writes it on WebGPU, `sgsr2.js` `SeePass` draws it on WebGL), and where `sgsr2-plain` is among the modes fails if GSSR is more than 8% further from the true picture where the pane moved than Qualcomm's shader with the same mask (the WebGL run of the PR check; on WebGPU at high, with the learned blend, it fails today by the strip the pane has just left: docs/engine-traps.md, "GSSR and see-through things"); `smoke-drifts` drifts three faint discs across (a part cover: what shows through must stay as steady as beside them) and `rain-falls` drops thin streaks marked whole (`userData.reactive`: they come from the new frame or are averaged away, which shows as flicker under the reference's); `--shots dir` saves each mode's last frame, the reference's (`.full`) and, where something moves, the pixels the moving score is taken over (`.moving`); `size-step-still` and `size-step-camera` make the 3D a tenth smaller at the first scored frame (GSSR's history must carry on: no further from the true picture than `still`), and `cut-swap`, `cut-jump` and `flash` change the scene, the camera or the sun at that frame with no `v.cut()` (GSSR's cut check must call the cut at that frame, call none in any other run, and leave the frames after clearly closer than with the check off, `sgsr2-x010001110`); `sgsr2-hand` and `aa-hand` draw GSSR without its learned blend, and the comparison fails if the learned one is clearly further from the true picture or shimmers more where nothing moves (`--net w.json` tries a trained net; `scripts/gssr-train.cjs` and `gssr-train.py` make one, docs/nextgen-3d.md); the PR check runs it with `--webgpu`, and without for the WebGL shader in `sgsr2.js` | about 5 min a part, 6 min |
+| The upscalers (SGSR 1 and 2, `hd3d-gpu.js` `sgsr2Gpu`, `sgsr2.js`) | `node scripts/upscale-compare.cjs [--webgpu] [--scale 1.8] [--tier 2] [--warm 80]`: error and flicker against the scene drawn at twice the size; fails if SGSR 2 is worse than a plain stretch, our changes to it worse than Qualcomm's shader as it was, or (WebGPU, on its textured scene) the sharper textures under SGSR 2 not clearly closer than without. `--scenes textured` runs only those; `--modes sgsr2-x0100011` sets GSSR's FSR 3.1 switches by digit (`__hd.sgsrFsr`, docs/nextgen-3d.md), and the printed `thin` and `moving` columns are the error and flicker on thin things and on what moved; the moving light (`lamp-moves`) is printed, not checked against the shader as it was; `pane-moves` slides a see-through pane across in front of the fence (GSSR knows it only by the see-through mask: the scene's pass writes it on WebGPU, `sgsr2.js` `SeePass` draws it on WebGL), and where `sgsr2-plain` is among the modes fails if GSSR is more than 8% further from the true picture where the pane moved than Qualcomm's shader with the same mask (`pane-moves` runs it by default, on WebGL and WebGPU); `smoke-drifts` drifts three faint discs across (a part cover: what shows through must stay as steady as beside them) and `rain-falls` drops thin streaks marked whole (`userData.reactive`: they come from the new frame or are averaged away, which shows as flicker under the reference's); `--shots dir` saves each mode's last frame, the reference's (`.full`) and, where something moves, the pixels the moving score is taken over (`.moving`); `size-step-still` and `size-step-camera` make the 3D a tenth smaller at the first scored frame (GSSR's history must carry on: no further from the true picture than `still`), and `cut-swap`, `cut-jump` and `flash` change the scene, the camera or the sun at that frame with no `v.cut()` (GSSR's cut check must call the cut at that frame, call none in any other run, and leave the frames after clearly closer than with the check off, `sgsr2-x010001110`); `sgsr2-learned` and `aa-learned` draw GSSR with its learned blend (which games no longer use, Rob 2026-11-23), and the comparison fails if it is clearly further from the true picture than the hand-written one or shimmers more where nothing moves (`--net w.json` tries a trained net; `scripts/gssr-train.cjs` and `gssr-train.py` make one, docs/nextgen-3d.md); the PR check runs it with `--webgpu`, and without for the WebGL shader in `sgsr2.js` | about 5 min a part, 6 min |
 | GSSR's cut check on real scenes (`sgsr2.js` "The cut check", `S2_CUT`, `CUT_GAP`, `CUT_SPEND`; anything that changes how much of a frame is new: motion vectors, the history, the finishing pass) | `node scripts/detail-test.cjs --page cuts [--webgpu]`: five engine test scenes flown at 30 steps a second with the check read every frame; fails if a cut is called on any ordinary frame or ordinary frames do not read far under the line (a cut where the camera comes out through something that filled the screen, as through the forest's firs, is right: the page tells those by the picture itself, the frame before mostly one flat colour and the frame after not). `--q "scenes=coast&rate=60&from=17&seconds=19"` looks at one stretch, and `--shots dir` saves the frame that read most and the one before | about 6 min each |
 | Engine speed (CPU per frame) | `node scripts/perf-bench.cjs [id ...] --json before.json` before, `--vs before.json` after (see below) | about 15 s a game per backend |
 | Shared code that is slow, makes garbage or stalls in many games (any of `src/kit`, `src/main.js`, `src/perf.js`...) | `node scripts/kit-hot.cjs --era 2d\|pocket\|console\|nextgen\|ar\|board\|3d\|all [--gpu] [--secs 5] [--jobs 3] [--json before.json]` (`--vs before.json` after): plays every game of a style under a CPU profile and an allocation sampler and adds up, over all of them, each engine function's own time, the time under it, the memory it allocates, and the long busy stretches with the function under them. A function a little slow in fifty games outranks one game's own slow code. Hitches are only worth reading with `--jobs 1` or 2: several browsers on four cores stall each other. For 3D games add `--warm 10`: without it most of what is measured is the first round's shaders being built. Two things it misreads: it counts one full garbage collection a game as if the game had caused it (the allocation sampler makes one as it starts), and one long stall in a library function is usually the build machine, not the function | 2D: about 15 min for the 86 phone games; Next Gen with `--gpu`: about 10 min |
@@ -140,7 +140,7 @@ and a job in `.github/workflows/game-pr-check.yml` with `if: needs.plan.outputs.
 | How a game really runs (pacing, hitch causes, upscaler) | the frame lab on a phone: QA panel › Frame lab, Rec, Report ([frame-lab.md](frame-lab.md)) | |
 | Every 3D game and every native plugin on a real phone | the phone test tour: QA panel › Phone test tour (see below) | about 25 min for the 56 3D games |
 | What the engine's detail systems gain on a real phone's graphics chip | the tour's engine test scenes: QA panel › Phone test tour › Engine test scenes (see below) | about 21 min |
-| What ray traced reflections cost on a real phone's graphics chip | the hall alone: QA panel › Phone test tour › Ray tracing only (see below) | about 2 min |
+| What ray traced reflections cost on a real phone's graphics chip | the hall alone: QA panel › Phone test tour › Ray tracing only (see below) | about 4 min |
 | What each part of GSSR (the upscaler) costs on a real phone's graphics chip | two scenes seven ways: QA panel › Phone test tour › GSSR upscaling (see below) | about 7 min |
 | The tour itself (`src/tour.js`, `src/detail-tour.js`, the guest in `src/main.js`) | `node scripts/app-test.cjs tour scenes` (`tour`: the guest, the report and the sheet; `scenes`: the engine test scenes) | about 4 min |
 | Everything (before a big engine PR) | `node scripts/smoke.cjs` (all 162 games) | about 3.5 min |
@@ -373,11 +373,11 @@ and compare pictures; it can't say what a phone's graphics chip gains. The tour 
 
 1. QA panel, **Phone test tour**, and under **Play** choose **Engine test scenes**. Pick the seconds
    for each run and press **Start**.
-2. Twenty scenes made in code (`src/detail-scenes.js`) are each flown through with one system off
+2. Twenty-two scenes made in code (`src/detail-scenes.js`) are each flown through with one system off
    and then on (`src/detail-tour.js`): a **valley** of about 1.9 million triangles (cluster detail), a
    **forest** of 20,000 firs and 2,000 rocks (detail levels for copies; on WebGPU it is flown twice over,
    with the chip picking the copies and then the CPU, `HD.gpuCull` off), a **village** of twelve houses
-   (their bricks, slates and planks as real triangles) and a **town** of 25 houses with 400 statues, urns, rocks and
+   (their bricks, slates and planks as real triangles, made as a game now gets them by itself) and a **town** of 25 houses with 400 statues, urns, rocks and
    crates round them, walked through by lanes that end at houses (hiding what is behind other things; the report says
    how many things it left out a frame and how long finding them took. It is kept at work all through that run, where
    in a game it would rest wherever it saves next to nothing). The town is then walked a third time with the sun's
@@ -396,7 +396,9 @@ and compare pictures; it can't say what a phone's graphics chip gains. The tour 
    many cells the gas has, how wide one is and how long the kit's own code took a frame. Then a walk
    along the foot of a **cliff**, in at a cave under a spur, out the other side and under an arch: once
    on the height map alone (the walk goes over the spur), then with the rock on it (`land.rocks()`);
-   that run says how many triangles the rock is, in how many pieces, and how long its numbers took. Last, a polished **hall** of 24 pillars and figures (half a million
+   that run says how many triangles the rock is, in how many pieces, and how long its numbers took. Then a **lane**: a walk
+   down a rutted lane between fields, a wood and a rocky knoll in a low sun, once with the ground flat (its bumps only painted)
+   and then with real bumps round the camera (`src/kit/ground-relief.js`); that run says how many rings and triangles they are. Last, a polished **hall** of 24 pillars and figures (half a million
    triangles, with banners and lanterns over the camera's head, glowing orbs and chrome balls moving
    through it and a mirror at each end) is walked four times on WebGPU: with no reflections, with
    reflections worked out from the screen, ray traced with the rays laid over the picture as they were
@@ -529,21 +531,28 @@ counts, the stage, and that the feed comes back as it was. A new detail system g
 
 Under **Play**, **Ray tracing only** flies just the **hall**, the same way and with the same report as
 in the engine test scenes (its header says `engine test scenes, ray tracing`): with no reflections, with
-reflections worked out from the screen and ray traced without and with Ray Regeneration, about 2
-minutes at 20 seconds a run in place of the full tour's 15. Read `= ray traced against from the screen`
+reflections worked out from the screen and ray traced without and with Ray Regeneration, then from the
+screen and ray traced again drawn on a 60 a second beat as the app draws a 3D game on a phone (`at 60`), then
+ray traced two cheaper ways at 60 (`screen first`: `HD.traceScreen`; `lighter Regeneration`: `HD.regenLite` 2),
+about 4 minutes at 20 seconds a run in place of the full tour's 15. Read `= ray traced against from the screen`
 for what tracing costs, `= Ray Regeneration against ray traced without it` for what the regenerating
-costs or saves, and the `reflections` part of each run's chip time for the reflection passes themselves. On WebGL the hall is
+costs or saves, `= ray traced against from the screen, both at 60 as games are` for whether tracing holds a
+game's 60 and the freezes a game would have (uncapped, a chip asked for frames faster than it makes them falls
+behind with frames waiting, and the longest frame comes out at about four of the chip's frames: Rob's Fold,
+2026-11-23), `= screen first against ray traced` and `= lighter Ray Regeneration against ray traced` for whether
+either saves enough on the phone's chip to be worth its small loss (the build machine can't tell: see `docs/nextgen-3d.md`), and the `reflections` part of each run's chip time for the reflection passes themselves. The
+ray traced runs trace as a phone would if it traced by itself (`HD.tracePhones`): half the rays of a
+computer and a copy of 100,000 triangles. On WebGL the hall is
 walked twice, without the ray traced run, and the report says ray tracing needs WebGPU. In a test
 browser: `__gs.tour({ scenes: true, traced: true, seconds, size })`.
 
 ### GSSR's parts on a phone
 
-Under **Play**, **GSSR upscaling** flies the **forest** and the **town** with their systems on, seven times
-each (`GSSR_RUNS` in `src/detail-tour.js`; the header says `engine test scenes, GSSR`): GSSR as games have it
-(the learned blend), with the hand-written blend, then the hand-written blend with one part off at a time (the
-history read plainly, no locks on thin things, no flicker hold), Qualcomm's SGSR 2 as it was, and no GSSR (the
-small picture stretched). A part that is off is left out of the shaders (`sgsr2.js` `s2Shape`), so a run's time
-is what the frame would cost without it. About 7 minutes at 20 seconds a run.
+Under **Play**, **GSSR upscaling** flies the **forest** and the **town** with their systems on, five times
+each (`GSSR_RUNS` in `src/detail-tour.js`; the header says `engine test scenes, GSSR`): GSSR as games have it,
+then with one part off at a time (the history read plainly, no flicker hold), Qualcomm's SGSR 2 as it was, and no
+GSSR (the small picture stretched). A part that is off is left out of the shaders (`sgsr2.js` `s2Shape`), so a
+run's time is what the frame would cost without it. About 5 minutes at 20 seconds a run.
 
 Each run's chip time lists `upscale` with GSSR's own steps in square brackets (`HD.info.gpuSteps`): `motion`
 (where each small pixel was last frame, at the 3D's size), `flicker hold` (the brightness of the last frames,
@@ -551,10 +560,10 @@ at the 3D's size) and `blend` (the full-size pass). Do not compare the runs' mil
 slower when it has less to do (see the traps page, "The chip's times on a phone"). Read the two lines under
 each scene instead. `= GSSR's work` is each run's GSSR passes against the finishing pass and the bloom, which
 do the same work in every run, so the chip's speed drops out. `= of GSSR as games have it` says what each part
-comes to as a share of that: the learned blend, the sharp history read, the locks, the flicker hold, and what
-Qualcomm's shader alone would be. What each part buys in the picture is `scripts/upscale-compare.cjs` (the
-same switches: `--modes sgsr2,sgsr2-hand,sgsr2-hand-x01000110,sgsr2-hand-x00000111,sgsr2-hand-x01000001,sgsr2-plain`,
-the digits after `-x` being `FSR_X`'s in `sgsr2.js`). In a test browser:
+comes to as a share of that: the sharp history read, the flicker hold, and what Qualcomm's shader alone would be.
+What each part buys in the picture is `scripts/upscale-compare.cjs` (the same switches:
+`--modes sgsr2,sgsr2-x000001101,sgsr2-x000000111,sgsr2-plain`, the digits after `-x` being `FSR_X`'s in `sgsr2.js`;
+`sgsr2-learned` is the learned blend games no longer use, `--net` a network of your own). In a test browser:
 `__gs.tour({ scenes: true, gssr: true, seconds, size, only })`.
 
 A driver that will not take the ray tracing can take the whole WebGPU device down with it (the first
@@ -723,7 +732,9 @@ instead of a normal one.
   `PICK=recipes,wear` draws just those scenes (about 10 s; `beams` draws beams-sun, beams-lamp and motion-blur); `Q=dbg` (with `ALLWARN=1`) logs what the
   renderer holds (and how many textures are packed) every 3 s and says when the graphics queue stops
   answering; `Q=nopack` draws code-made textures uncompressed on WebGPU; `Q=hdr` turns on HDR output (as on an HDR
-  phone screen; the saved pictures clip it to white).
+  phone screen; the saved pictures clip it to white). `PICK=gpu-hdr Q=hdr ... --webgpu` reads the canvas back as half
+  floats and draws where the picture goes past white and how far, as the view had it before 11-23 and now; it fails
+  past 2x the light or if nothing goes past white.
 - Bloom and lens flare (`src/kit/bloom.js`): `PICK=bloom node scripts/look-compare.cjs save <dir>` (and with
   `--webgpu`) draws a white wall, a lamp, a big bright band and a flare at its strongest, each without and with
   the effect, and fails if the wall glows, the lamp does not, the band's glow reaches an eighth of the picture

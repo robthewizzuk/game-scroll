@@ -5,7 +5,7 @@
 // count triangles and compare pictures but can't time a phone.
 //   valley   cluster detail (src/kit/detail.js): a hillside, rocks and brick houses of dense triangles
 //   forest   detail for copies (hd3d.js autoCopies): thousands of firs and rocks placed with gs.props
-//   village  real surface detail (gs.models.relief): a street of houses whose bricks and tiles are real triangles
+//   village  real surface detail (gs.models.relief): a street of houses whose bricks and tiles are real triangles, made as games get it by itself
 //   town     hiding what is behind other things (src/kit/occlude.js): an old town's lanes, with statues, urns, rocks and crates round every house
 //            and shadows in tiles (src/kit/shadow-tiles.js): the same walk once more with the sun's shadow map drawn whole, as it used to be
 //   square   crowds (src/kit/crowd.js, gs.props.Crowd): a square full of people and dogs, each with a skeleton of its own and then as one crowd
@@ -16,6 +16,8 @@
 //            seven seconds, in a wind that swings round: with no gas, as the smaller version (soft puffs), and on WebGPU as the gas on the graphics chip
 //   cliff    land with cliffs, caves and overhangs (src/kit/land-rock.js, gs.outdoors land.rocks()): a walk along the foot of a cliff, through a
 //            cave under a spur, out and under an arch: once on the height map alone (over the spur), then with the rock
+//   lane     real bumps on the ground near the camera (src/kit/ground-relief.js, gs.outdoors Land with looks.ground): a walk down a rutted lane
+//            between fields, a wood and a rocky knoll in a low sun: once with the ground flat (its bumps painted), then with real bumps
 //   hall     ray traced reflections (src/kit/hd3d-gpu-trace.js, v.reflect() on WebGPU): a polished hall with no reflections, with reflections
 //            found on the screen, and with rays sent through a copy of the hall (banners and lanterns over the camera's head show only in those),
 //            first laid over the picture as they were and then with Ray Regeneration (HD.regen)
@@ -177,13 +179,14 @@ function village({ gs, HD, size }) {
   let flat = 0; for (const m of meshes) flat += trisOf(m.geometry);
   const got = () => meshes.filter(m => m.userData.relief === 'ready'), shown = () => [...(v.details?.map.values() || [])].filter(e => e.relief && e.twin && !(e.twin.layers.mask & HELD));
   let on = false;
+  const autoWas = HD.autoRelief; HD.autoRelief = false;   // (flat until the run that turns it on: then made as a game gets it by itself, the cheaper way)
   const sum = { n: 0, tris: 0, px: 0, t: 0 };   // what the surfaces drew a frame and how finely, for tell(): counted from the start of the timed run
   return {
     v, holds: `${n} houses, ${num(flat)} triangles before their surfaces are built`,
     modes: [
       { key: 'off', name: 'flat walls and roofs', enter() { if (on) { for (const h of houses) gs.models.relief(h, false); on = false; } } },
       { key: 'on', name: 'real surface detail', async enter(draw) {
-        on = true; for (const h of houses) gs.models.relief(h);
+        on = true; for (const h of houses) gs.models.relief(h, { auto: true });
         let done = false; Promise.all(houses.map(h => gs.models.relief.ready(h))).then(() => { done = true; }, () => { done = true; });
         const build = await until(draw, () => done) + await until(draw, () => shown().length >= got().length, 20000);
         let tris = 0; for (const e of shown()) tris += e.relief.info?.tris || 0;
@@ -198,7 +201,7 @@ function village({ gs, HD, size }) {
       const L = len + 20, u = (t * 2.5) % (2 * L), x = (u < L ? u : 2 * L - u) - L / 2, dir = u < L ? 1 : -1; cam.position.set(x, 1.7, -4.4); cam.lookAt(x + dir * 9, 2.4 + .8 * Math.sin(t * .7), -5.6 + 3 * Math.sin(t * .5)); sun.follow(x, 0, 0);
     },
     tell() { return on && sum.n ? `the surfaces ${num(sum.tris / sum.n)} triangles a frame, within ${(sum.px / sum.n).toFixed(1)} pixels` : null; },
-    dispose() { if (on) for (const h of houses) gs.models.relief(h, false); clear(v); },
+    dispose() { if (on) for (const h of houses) gs.models.relief(h, false); HD.autoRelief = autoWas; clear(v); },
   };
 }
 
@@ -532,8 +535,45 @@ function cliff({ gs, size }) {
   };
 }
 
+/* ---------- lane: real bumps on the ground near the camera ---------- */
+function lane({ gs, HD, size }) {
+  const T = gs.THREE, { Land, looks, groundDetail } = gs.outdoors, { v, sun } = view(gs, 300, .0018), was = HD.groundRelief;
+  sun.position.set(-.85, .42, .32).normalize().multiplyScalar(80);   // (a low sun, so the bumps show by their shading)
+  const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  // a lane that wanders over low hills, ploughed fields and pasture to one side, a wood and a rocky knoll to the other
+  const lie = (x, z) => 2.2 * Math.sin(x * .021 + 1) * Math.cos(z * .017) + .9 * Math.sin(x * .061 + 2) * Math.sin(z * .053) + 3.2 * Math.exp(-(((x + 24) / 14) ** 2 + ((z - 30) / 12) ** 2));
+  const road = [], LEN = 220; for (let z = -LEN / 2; z <= LEN / 2; z += 10) road.push([6 * Math.sin(z * .025) + 2 * Math.sin(z * .07), z]);
+  const segs = road.slice(0, -1).map((p, i) => [p[0], p[1], road[i + 1][0], road[i + 1][1]]);
+  const tex = groundDetail(), normal = tex.normal.clone(); normal.repeat.set(240 / 3.85, 240 / 3.85); normal.needsUpdate = true;
+  const mat = new T.MeshStandardMaterial({ color: '#ffffff', roughness: .95, normalMap: normal, normalScale: new T.Vector2(.5, .5) });
+  looks.ground(mat, { detail: tex.detail, roads: segs, fields: { size: [40, 26] } });
+  const land = new Land({ kind: lie, size: 240, segments: Math.max(24, Math.round(96 * Math.sqrt(size))), material: mat }); v.scene.add(land.object);
+  const laneX = z => 6 * Math.sin(z * .025) + 2 * Math.sin(z * .07);
+  land.masks((x, z, y, sl) => {
+    const off = x - laneX(z), knoll = Math.hypot(x + 24, z - 30);
+    return [sm(8, 14, off), sm(-10, -18, off) * sm(18, 24, knoll), Math.max(sm(14, 6, knoll), sm(.2, .35, sl)), sm(4.5, 2.5, Math.abs(off))];
+  });
+  const SPEED = 1.4, eye = new T.Vector3(), ahead = new T.Vector3();
+  const at = (d, out) => { const z = ((d + LEN * .4) % (LEN * .8)) - LEN * .4; out.set(laneX(z) + 1.1, 0, z); out.y = land.height(out.x, out.z); return out; };
+  const enter = key => async draw => { HD.groundRelief = key === 'on' ? was : false; for (let i = 0; i < 4; i++) await draw(); return null; };
+  return {
+    v, land, holds: 'a walk down a rutted lane between ploughed fields and pasture, a wood and a rocky knoll, in a low sun',
+    modes: [
+      { key: 'off', name: 'the ground flat, its bumps painted', enter: enter('off') },
+      { key: 'on', name: 'real bumps near the camera', enter: enter('on') },
+    ],
+    path(t, cam) {
+      at(t * SPEED, eye); at(t * SPEED + 7, ahead);
+      cam.position.set(eye.x, eye.y + 1.65, eye.z); cam.lookAt(ahead.x - .6, ahead.y, ahead.z); cam.updateMatrixWorld(); sun.follow(eye.x, eye.y, eye.z);
+      land.update(1 / 60, cam);
+    },
+    tell() { const r = land.relief; return r && r.group.visible ? `${r.plan.levels} rings of ${r.plan.n} squares (${num(r.plan.tris)} triangles), bumps out to ${r.plan.fadeOut} m` : null; },
+    dispose() { HD.groundRelief = was; land.dispose(); clear(v); },
+  };
+}
+
 /* ---------- hall: ray traced reflections ---------- */
-function hall({ gs, HD, size, gpu, top = true }) {
+function hall({ gs, HD, size, gpu, top = true, held = false }) {
   const T = gs.THREE, pbr = gs.hd.pbr, n = Math.max(3, Math.round(12 * size)), L = n * 7, { v, sun } = view(gs, 260, .001), was = { traced: HD.traced, regen: HD.regen };
   const add = (g, m, x, y, z, shadow = true) => { const o = new T.Mesh(g, m); o.position.set(x, y, z); o.castShadow = shadow; o.receiveShadow = true; v.scene.add(o); return o; };
   add(new T.PlaneGeometry(500, 500).rotateX(-Math.PI / 2), pbr('#8a8478', { rough: .95 }), 0, -.3, 0, false);
@@ -576,7 +616,7 @@ function hall({ gs, HD, size, gpu, top = true }) {
   let tris = 0; v.scene.traverse(o => { if (o.isMesh) tris += trisOf(o.geometry) * (o.isInstancedMesh ? o.count : 1); });
   const shiny = [floor, ...panels, ...balls], ahead = new T.Vector3();
   let mode = '';
-  const set = (key, traced, on, regen = null) => { mode = key; HD.traced = traced; HD.regen = regen; if (on) v.reflect(shiny); else { v.reflectors.length = 0; for (const o of shiny) o.userData.gsReflect = false; } };
+  const set = (key, traced, on, regen = null, opt = {}) => { mode = key; HD.traced = traced; HD.regen = regen; HD.traceScreen = !!opt.screen; HD.regenLite = opt.lite || 0; if (on) v.reflect(shiny); else { v.reflectors.length = 0; for (const o of shiny) o.userData.gsReflect = false; } };
   const modes = [
     { key: 'none', name: 'no reflections', enter() { set('none', false, false); } },
     { key: 'screen', name: 'from the screen', enter() { set('screen', false, true); } },
@@ -584,8 +624,8 @@ function hall({ gs, HD, size, gpu, top = true }) {
   // (WebGPU only: on WebGL the hall is walked without reflections and with the ones WebGL has)
   // (ray traced first as it was before Ray Regeneration, HD.regen = false, then with it: what the regenerating costs or
   // saves on this chip, and the scene's last mode is the one games get)
-  const traced = (key, name, regen) => ({ key, name, async enter(draw) {
-    set(key, true, true, regen);
+  const traced = (key, name, regen, opt) => ({ key, name, async enter(draw) {
+    set(key, true, true, regen, opt);
     const t0 = performance.now(); await draw(); await draw();
     if (!HD.info.refl || HD.info.traceOff === 'lost') return null;   // (a quality with no reflections at all, or ray tracing off after it lost the graphics chip, trace-guard.js: nothing to wait for)
     await until(draw, () => HD.info.refl === 'traced', 12000);   // (the ray tracing part is loaded the first time it is wanted)
@@ -595,10 +635,17 @@ function hall({ gs, HD, size, gpu, top = true }) {
     return t ? { build: performance.now() - t0, note: t.builds ? `the hall's traced copy made in ${num(t.ms)} ms` : 'the traced copy did not arrive in time' } : null;
   } });
   if (gpu) modes.push(traced('traced-was', 'ray traced, not regenerated', false), traced('traced', 'ray traced', null));
+  // (held, the tour's "Ray tracing only": from the screen and ray traced again, drawn on a 60 a second beat as a 3D game
+  // is on a phone, so its freezes are the ones a game would have: a chip asked for frames faster than it can make them
+  // falls behind with frames waiting, and the run uncapped shows that more than a game would)
+  // (and two ways of tracing that the build machine can't judge, against the one games get: screen first, HD.traceScreen,
+  // and Ray Regeneration without its catch-up taps, HD.regenLite 2)
+  if (gpu && held) modes.push({ ...modes[1], key: 'screen-60', name: 'from the screen, at 60', rate: 60 }, { ...traced('traced-60', 'ray traced, at 60', null), rate: 60 },
+    { ...traced('screen-first-60', 'ray traced, screen first, at 60', null, { screen: true }), rate: 60 }, { ...traced('lite-60', 'ray traced, lighter Regeneration, at 60', null, { lite: 2 }), rate: 60 });
   return {
     v, holds: `a polished hall of ${n * 2} pillars and figures, ${num(tris)} triangles, with ${orbs.length + balls.length} things moving`,
     modes,
-    pairs: gpu ? [['none', 'screen', 'reflections from the screen against none'], ['screen', 'traced', 'ray traced against from the screen'], ['traced-was', 'traced', 'Ray Regeneration against ray traced without it']] : null,
+    pairs: gpu ? [['none', 'screen', 'reflections from the screen against none'], ['screen', 'traced', 'ray traced against from the screen'], ['traced-was', 'traced', 'Ray Regeneration against ray traced without it'], ...held ? [['screen-60', 'traced-60', 'ray traced against from the screen, both at 60 as games are'], ['traced-60', 'screen-first-60', 'screen first against ray traced, both at 60'], ['traced-60', 'lite-60', 'lighter Ray Regeneration against ray traced, both at 60']] : []] : null,
     // a walk down one side of the hall and back up the other, about 3 metres a second, looking a little down at the floor ahead
     path(t, cam) {
       const P = (u, p) => p.set(Math.sin(u) * 2.6, 1.7, Math.cos(u) * (L / 2 - 7)), a = t * 2.2 / (L * .3);
@@ -1469,6 +1516,7 @@ export const SCENES = [
   ['field', 'Field', 'ground that takes marks', field],
   ['yard', 'Yard', 'smoke and fire that flow', yard],
   ['cliff', 'Cliff', 'land with cliffs, caves and overhangs', cliff],
+  ['lane', 'Lane', 'real bumps on the ground near the camera', lane],
   ['hall', 'Hall', 'ray traced reflections', hall],
   ['parade', 'Parade', 'smaller meshes', parade],
   ['lineup', 'Line-up', 'people that move: steps, weight, a live face and hands', lineup],

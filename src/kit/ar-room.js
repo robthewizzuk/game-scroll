@@ -22,6 +22,24 @@ export function depthOf(b64, n, out = new Uint16Array(n)) {
 }
 
 /**
+ * The depth picture's spots as places in the room (native metres): x, y, z, x, y, z... Every `step`th spot each
+ * way, those measured and nearer than `far` metres (depth further off is a few centimetres out and more).
+ * d, w, h, pose and proj as for depthMesh. For the floor search: each spot counts as a feature point.
+ */
+export function depthPoints(d, w, h, pose, proj, step = 2, far = 4) {
+  const p0 = proj[0], p5 = proj[5], p8 = proj[8], p9 = proj[9], out = [];
+  for (let j = 0; j < h; j += step) {
+    const ny = 1 - 2 * j / (h - 1);
+    for (let i = 0; i < w; i += step) {
+      const z = d[j * w + i] / 1000; if (!(z > .2 && z < far)) continue;
+      const cx = (2 * i / (w - 1) - 1 + p8) * z / p0, cy = (ny + p9) * z / p5;
+      out.push(pose[12] + pose[0] * cx + pose[4] * cy - pose[8] * z, pose[13] + pose[1] * cx + pose[5] * cy - pose[9] * z, pose[14] + pose[2] * cx + pose[6] * cy - pose[10] * z);
+    }
+  }
+  return out;
+}
+
+/**
  * A mapped flat surface for depthMesh, from its pose (the phone gives the surface's middle, with its y
  * axis standing out of it) and its size along its own x and z. With no size it has no edges (the floor).
  */

@@ -1116,6 +1116,7 @@ const MORE_NAMES = {
   'vehicle:boat': ['rowboat', 'rowing boat', 'speedboat', 'motorboat', 'fishing boat', 'dinghy', 'police boat', 'lifeboat'],
   'vehicle:plane': ['aeroplane', 'airliner', 'biplane', 'fighter jet', 'aircraft', 'jet plane'],
   'vehicle:helicopter': ['air ambulance', 'police helicopter', 'heli'],
+  'vehicle:train': ['steam train', 'locomotive', 'steam engine', 'railway engine', 'choo choo train', 'trains'],
   'creature:dog': ['puppy', 'hound', 'doggy'], 'creature:cat': ['kitten', 'kitty'], 'creature:horse': ['pony', 'stallion'],
   'creature:deer': ['stag', 'reindeer', 'doe'], 'creature:cow': ['bull', 'cattle', 'calf'], 'creature:pig': ['piglet', 'hog', 'boar'],
   'creature:bear': ['grizzly', 'polar bear'], 'creature:rabbit': ['bunny', 'hare'], 'creature:mouse': ['rat', 'hamster'],
@@ -1164,7 +1165,10 @@ for (const k of ASSEMBLE_SCHEMA.domainKinds.vehicle) {
   if (k === 'boat') n.push('ship');
   pushC('vehicle', k, n, 2.5, 5.5, 2);
 }
+// (animals after the serpent are reached by their words, gen-things' figure of each by its own: generate.js LIKE_WORDS)
+const WORDS_ONLY = ASSEMBLE_SCHEMA.domainKinds.creature.slice(ASSEMBLE_SCHEMA.domainKinds.creature.indexOf('serpent') + 1);
 for (const k of ASSEMBLE_SCHEMA.domainKinds.creature) {
+  if (WORDS_ONLY.includes(k)) continue;
   const n = [k];
   if (k === 'songbird') n.push('bird');
   if (k === 'dragon') n.push('wyvern', 'drake');

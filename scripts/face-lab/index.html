@@ -13,7 +13,8 @@
 //   &weather=rain|snow (a gs.sky.Weather over the open sky: people wet or snowed on by the weather alone)
 //   &sleeves=short (bare forearms)
 //   &noao &noshadow &nocontact (the person left out of the ambient occlusion, its own shadow or the contact shadows: to find where a dark patch comes from)   &nowet (a real face's wet film over the eyes left out)   &blinks (let them blink)
-//   &taa (the smoothing over frames the games have, SGSR 2: fine hairs as they look in play; with &frames=16 or so to let it settle)
+//   &taa (the smoothing over frames the games have, SGSR 2: fine hairs as they look in play; with &frames=16 or so to let it settle; with each
+//   thing's motion drawn for it, as a game's view has: without it the person's breathing between frames smeared the skin into streaks)
 //   &frames=4 (frames drawn before a cell is taken: more lets the smoothing over frames settle)   &cell=300x360   &gpu (WebGPU)   &tier=3 (the phone's quality, 0..3)   &time (how long a frame takes)
 //   &gnmface=off (every real face the older sculpted one: human({ gnm: false }); a real face is GNM Head's by default, human-gnm.js)
 //   &gnm=f-white-0,m-black-1 (more rows: GNM Head's heads, written by gnm-heads.py into ref/gnm/, in a plain skin of their group's tone)
@@ -50,7 +51,7 @@ try {
   for (const g of (Q.get('gnm') || '').split(',').filter(Boolean)) { LAB.push({ name: 'GNM ' + g, gnm: g }); pick.push(LAB.length - 1); }
   const cols = (Q.get('cols') || 'sun:face,overcast:face,lamp:face,indoor:face').split(',').map(c => { const [light, view = 'face', expr = '', pose = '', dirt = ''] = c.split(':'); return { light, view, expr, pose, dirt }; });
   const [cw, ch] = (Q.get('cell') || '300x360').split('x').map(Number);
-  window.__hd.force = Q.has('tier') ? +Q.get('tier') : 3; window.__hd.upscale = Q.has('taa'); window.__hd.hold = false;   // (a sheet wants every cell drawn, not a frame's wait for a new shader)
+  window.__hd.force = Q.has('tier') ? +Q.get('tier') : 3; window.__hd.upscale = Q.has('taa'); if (Q.has('taa')) window.__hd.motion = true; window.__hd.hold = false;   // (a sheet wants every cell drawn, not a frame's wait for a new shader)
   const v = new gs.hd.HDView({ bg: '#9ab4d0', fog: 0, env: .4, amb: .3, fov: 30 }), cell = document.createElement('canvas'); cell.width = cw; cell.height = ch; const cx = cell.getContext('2d');
   const sun = gs.hd.sun('#fff2d8', 2.2, 2, [.5, .9, .6]); sun.softShadows?.(1); v.scene.add(sun, sun.target); v.sun = sun;
   const lamp = gs.hd.spot('#ffc890', 0, 12, .6); v.scene.add(lamp, lamp.target);

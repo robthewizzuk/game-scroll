@@ -78,7 +78,7 @@ import { DetailMesh, DETAIL, clustersFor, clustersNow, canCluster, partsOf, cutT
 import { own } from './cleanup.js';
 import { linksFor } from './links.js';
 import { LOOKS as MOODS } from './look-presets.js';
-import { reliefOf, reliefNews, noteHeight } from './relief.js';
+import { reliefOf, reliefNews, noteHeight, relief as makeRelief, isRock, hasBumps } from './relief.js';
 import { eachThing, eachShown, thingsOf, BODY_BIT, BODY_LAYER } from './scene-list.js';
 import { stillFrame, stillOff, stillStats } from './still.js';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
@@ -86,6 +86,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { power } from './power.js';
 import { heat } from './heat.js';
+import { hdrShown, hdrRoom } from './screenrate.js';
 import { lensFrame, afTake, AF_LOG } from './lens.js';
 import { DS, measured, resetSize, fromPixels } from './detail-size.js';
 import { FADE, FADING, fadeStep, fadeAheadList, fadeSceneParts, glTwins, hookGL, twinList, fadingCount } from './lod-fade.js';
@@ -94,7 +95,7 @@ import { MIRROR, mirrorCamera, mirrorCam, depthOf } from './mirror.js';
 const MIR_CC = new Color();
 import { memory } from './memory.js';
 import { getready, waitsOn } from './getready.js';
-import { speed, phoneClass, fpsFor, stepDown, stepUp, holdRound, settle, settledFor, qualityVerdict } from './speed.js';
+import { speed, phoneClass, computer, fpsFor, stepDown, stepUp, holdRound, settle, settledFor, qualityVerdict } from './speed.js';
 import { desktop, handheld } from '../desktop.js';
 
 export * as THREE from 'three';
@@ -116,12 +117,13 @@ export function rbox(w, h, d, r = Math.min(w, h, d) * .2) {
 // bloom: bloom resolution scale. 2x MSAA (not 4x) costs phone GPUs far less memory traffic, and the
 // time saved goes into more pixels.
 export const TIERS = [
-  { name: 'low', px: .5e6, shadow: 0, lights: 2, ao: 0, msaa: 0, bloom: .5, ssr: false, contact: 0, relief: 0 },
-  { name: 'medium', px: .85e6, shadow: 512, lights: 3, ao: 0, msaa: 0, bloom: .5, ssr: false, contact: 128, relief: 60000 },
-  { name: 'high', px: 1.3e6, shadow: 1024, lights: 4, ao: .5, msaa: 2, bloom: .5, ssr: false, contact: 256, relief: 150000 },
-  { name: 'ultra', px: 2e6, shadow: 1024, lights: 4, ao: 1, msaa: 2, bloom: .5, ssr: true, contact: 256, relief: 300000 },
+  { name: 'low', px: .5e6, shadow: 0, lights: 2, ao: 0, msaa: 0, bloom: .5, ssr: false, contact: 0, relief: 0, ground: 0 },
+  { name: 'medium', px: .85e6, shadow: 512, lights: 3, ao: 0, msaa: 0, bloom: .5, ssr: false, contact: 128, relief: 60000, ground: 1 },
+  { name: 'high', px: 1.3e6, shadow: 1024, lights: 4, ao: .5, msaa: 2, bloom: .5, ssr: false, contact: 256, relief: 150000, ground: 2 },
+  { name: 'ultra', px: 2e6, shadow: 1024, lights: 4, ao: 1, msaa: 2, bloom: .5, ssr: true, contact: 256, relief: 300000, ground: 3 },
 ];
-// (relief: the triangles real surface detail may draw a frame, 0 = its meshes draw flat: see HD.reliefPx)
+// (relief: the triangles real surface detail may draw a frame, 0 = its meshes draw flat: see HD.reliefPx; ground: real bumps on a
+// gs.outdoors Land near the camera, ground-relief.js RING_TIERS, 0 = none: see HD.groundRelief)
 // Where a phone starts: top phones (Fold 8, recent iPhone Pro) on high, others on high or medium.
 // Play never climbs above high on a phone (Rob, 2026-11-10: the Fold got hot and throttled in every 3D game on
 // ultra, and then stuttered). Ultra stays for HD.force (tests, screenshots, the frame lab's A/B).
@@ -557,6 +559,8 @@ export const HD = {
   shareTargets: true,
   /** WebGPU: true keeps three's colour picture beside each shadow map's depth (16 MB a 2048 map, never read), for maps made from then on, to compare. */
   shadowColour: false,
+  /** WebGPU: true draws every caster's shadow with its look (three's way), to compare; by default a caster that can't cut holes in its shadow (no alphaTest, alpha hashing or mask) draws it with three's plain shadow material, one shader for all such casters. Before the shaders are built. */
+  shadowLook: false,
   /** WebGPU: a sun's shadow map and its kept copy hold 16-bit depth (8 MB for a 2048 map where it was 16: half the memory, and half of what every pass on it loads and stores), for maps made from then on. false: 24 bits in 32, as three makes them, to compare. Lamps and spots keep 24. */
   shadow16: true,
   /** WebGPU: the effect steps' pictures (bloom, bounce light, reflections, the volumetric mix, depth of field, motion blur, screen effects, sun shafts) hold a colour in 4 bytes (rg11b10ufloat, where the chip can draw into it) and not 8; false: half floats of four channels, to compare. The chain is built again when it changes. */
@@ -613,6 +617,12 @@ export const HD = {
    * meshes draw flat): over that, everything is drawn a little coarser until it fits.
    */
   relief: true, reliefPx: 2.5, reliefTris: null,
+  /** Rock drawn with gs.outdoors looks.rock (land.rocks(), boulders) gets real joints and grit by itself where real surface detail is on (relief.js); false: drawn as it was. */
+  rockRelief: true,
+  /** Bricks, stone, cobbles, roof tiles and bark (a material whose bumps are a height picture: pbr({ tex, depth }), gs.models.material) get real surface detail by itself, made the cheaper way (relief.js hasBumps); false: only what a game asks for with gs.models.relief. userData.noRelief on a mesh or its material leaves it out. */
+  autoRelief: true,
+  /** Real bumps on the ground near the camera (a gs.outdoors Land drawn with looks.ground, ground-relief.js): false for none; 1 to 3 that quality's whatever the tier (by quality: none on low). */
+  groundRelief: true,
   /** Detail levels for copies (gs.props kinds and perCopy sets with none of their own; autoCopies below): false draws every copy whole. */
   copies: true,
   /**
@@ -648,10 +658,14 @@ export const HD = {
    */
   sunStep: .1,
   /**
-   * Ray traced reflections (v.reflect() on WebGPU; hd3d-gpu-trace.js). traced: null traces on the best phones
-   * (speed.js's 'top' class) on high and ultra, true wherever the chip can (tests), false never: screen-space
-   * reflections then, as on every other phone. traceTris: triangles the traced copy of the level's still things
-   * may hold (bigger meshes are simplified to fit). HD.info.trace says what it holds while it draws.
+   * Ray traced reflections (v.reflect() on WebGPU; hd3d-gpu-trace.js). traced: null traces on the best computers and
+   * games handhelds (speed.js's 'top' class; on 'top' phones too with tracePhones) on high and ultra, true wherever the
+   * chip can (tests, the phone tour's ray traced runs), false never: screen-space reflections then, as on every other phone. traceTris: triangles the traced copy of the level's still things
+   * may hold (bigger meshes are simplified to fit; null: 300,000 on a computer, TRACE_PHONE_TRIS on a phone). HD.info.trace says what it holds while it draws.
+   * traceSunMap: a hit the camera can't see reads the sun's shadow from the sun's shadow map where the map covers it
+   * (false: a shadow ray through the traced copy always, as before).
+   * traceScreen: each ray is first followed over the picture itself (a short march of the depth), and only the rays
+   * that find nothing there go into the traced copy (off: on the build machine half the rays were found that way, but it saved 2%).
    * traceShow (tests): true draws the traced copy itself, lit as reflections light it, in place of the picture.
    * A graphics chip lost while reflections were ray traced switches the tracing off for the rest of the session, whoever
    * asks, and on this phone until the app is updated unless asked for outright (trace-guard.js; HD.info.traceOff says
@@ -660,11 +674,13 @@ export const HD = {
    * the rays of this frame and the frames before (rays that start elsewhere in their pixels each frame, a rough
    * surface's sent one way of its cone a frame, each pixel's reflection kept and found again where it was). null or
    * true: on with ray traced reflections; false: the rays laid over the picture with a blur, as they were.
-   * traceScale: the rays' share of the picture's size each way (0: a half, a quarter of the pixels; .35 is half as
-   * many rays again). regenRef (tests): a number draws the truth to hold the others against, a ray for every pixel
+   * regenLite (off, 0): 2 leaves out the catch-up taps where a pixel knows little yet (in the hall 17% less, as near the
+   * truth); 1 reads a rough surface's history at one place, not three (noisier, and a moved thing lingers: tests only); 3 (true) both.
+   * traceScale: the rays' share of the picture's size each way (0: a half on a computer, a quarter of the pixels; on a
+   * phone TRACE_PHONE, .35, half as many rays again, which Ray Regeneration makes up from the frames before). regenRef (tests): a number draws the truth to hold the others against, a ray for every pixel
    * and every frame added to the ones before (another number starts it again).
    */
-  traced: null, traceTris: 3e5, traceShow: false, regen: null, regenRef: false, traceScale: 0,
+  traced: null, tracePhones: false, traceSunMap: true, traceScreen: false, regenLite: false, traceTris: null, traceShow: false, regen: null, regenRef: false, traceScale: 0,
   traceAgain() { traceAgain(); HD.info.traceOff = ''; },
   /** Upscale when the 3D is drawn below the screen's size (false: plain stretch). */
   upscale: true,
@@ -684,13 +700,15 @@ export const HD = {
   /** Tests: true has WebGPU's scene pass write each pixel's motion for SGSR 2 off the card too (screenshots, scripts/upscale-compare.cjs), as it does for the game on the card. */
   motion: false,
   /**
-   * GSSR's learned blend (gssr-net.js): a small trained network weighs the history pixel by pixel. true (the usual):
-   * on WebGPU, and the hand-written blend on WebGL (trained with each thing's own motion, which WebGL's GSSR hasn't:
-   * there it left a moving box's trail 30% longer); false is the hand-written GSSR everywhere; an object is a
-   * network of its own on both (scripts/gssr-train, upscale-compare --net). Not with sgsrTune false. HD.info.gssrNet
-   * says which ran.
+   * GSSR's learned blend (gssr-net.js): a small trained network weighs the history pixel by pixel. false (the usual)
+   * is the hand-written blend everywhere: games stopped using the network on Rob's choice of 2026-11-23, after his
+   * Fold run timed it at 0.9 ms a frame and it stayed worse than the hand-written blend under a moving light even
+   * retrained with moving lights (settled 2.34 against 1.23 out of 255). true is the trained network on WebGPU (the
+   * hand-written blend on WebGL, where it left a moving box's trail 30% longer); an object is a network of its own
+   * on both (scripts/gssr-train, upscale-compare --net with the -learned modes). Not with sgsrTune false.
+   * HD.info.gssrNet says which ran.
    */
-  gssrNet: true,
+  gssrNet: false,
   /** The frame lab's switch and tests: false draws the kit's own WebGPU passes in full precision where the chip could do them in half (half.js). HD.info.half says which it is. */
   half: true,
   /** The frame lab's switch and tests: false sends each WebGPU pass to the chip by itself, as three does; true (default) holds a frame's passes and sends them together (submit.js). HD.info.submits: how many times the last frame went to the chip. */
@@ -745,9 +763,17 @@ Object.defineProperty(HD, 'fxStep', { enumerable: false }); Object.definePropert
 // A shader's text can be written from any of the kit's settings: the fingerprint of a kept text holds them (texts.js)
 { const ks = Object.entries(Object.getOwnPropertyDescriptors(HD)).filter(([k, d]) => 'value' in d && k !== 'direct' && k !== 'scale' && (d.value === null || typeof d.value !== 'function' && typeof d.value !== 'object')).map(([k]) => k); TEXTS.also = () => { let s = HD.tier + '|'; for (const k of ks) { const v = HD[k]; s += (v === null || typeof v !== 'object' ? v : '{}') + ','; } try { s += JSON.stringify(steered()); } catch (e) { /* no rules */ } return s; }; }
 const tier = () => TIERS[HD.tier];
+/** Kit use (outdoors.js): the quality of the real bumps on the ground near the camera (ground-relief.js RING_TIERS), 0 for none. */
+export const groundLevel = () => (HD.groundRelief === false ? 0 : typeof HD.groundRelief === 'number' ? Math.max(0, Math.min(3, HD.groundRelief | 0)) : tier().ground ?? 0);
 // Reflections ray traced: not switched off (HD.traced, the steering list), not after ray tracing lost this phone's
-// graphics chip (trace-guard.js), and on the best phones, or wherever it is asked for outright (HD.traced = true)
-const traceWanted = () => HD.traced !== false && steered().traced !== false && traceMay(HD.traced === true) && (HD.traced === true || phoneClass() === 'top');
+// graphics chip (trace-guard.js), and on the best computers and games handhelds, or wherever it is asked for outright
+// (HD.traced = true). Phones only with HD.tracePhones: Rob's Fold 8 (2026-11-23, build 1.0.775) drew the engine test
+// Hall ray traced at 37 frames a second, 25 ms of the chip's time a frame where a 60 lock has under 17, against 11 ms
+// with reflections from the screen; until the tour shows tracing holds the game's lock there, phones reflect from the screen
+// a phone's rays and traced copy: half as many rays as a computer's (Ray Regeneration makes up the rest from the frames
+// before) through a third of the triangles (a tree two levels shallower, about 9 MB on the chip in place of 25)
+const TRACE_PHONE = .35, TRACE_PHONE_TRIS = 1e5;
+const traceWanted = () => HD.traced !== false && steered().traced !== false && traceMay(HD.traced === true) && (HD.traced === true || phoneClass() === 'top' && (computer() || HD.tracePhones));
 // test hook: __hd.force = 3 pins ultra. Dev and test builds and test browsers only, not the store apps.
 // (window.__hdView: the view drawn last, for the test scripts)
 const TEST = typeof window !== 'undefined' && (import.meta.env?.MODE !== 'production' || navigator.webdriver);
@@ -1366,7 +1392,7 @@ function fogFrame(v) {
 // the sky's light, the nearest lamps (point and spot lights, up to 8) and the scene's fog
 const TR_L = [], seenIn = (o, scene) => { for (let p = o; p; p = p.parent) { if (!p.visible) return false; if (p === scene) return true; } return false; };
 function traceLights(v, list) {
-  const m = v._trl ||= { far: 120, sunDir: new Vector3(0, 1, 0), sunCol: new Color(), sky: new Color(), ground: new Color(), envI: 1, fogCol: new Color(), fogK: 0, lamps: [] };
+  const m = v._trl ||= { far: 120, sunMap: null, sunM: null, sunDir: new Vector3(0, 1, 0), sunCol: new Color(), sky: new Color(), ground: new Color(), envI: 1, fogCol: new Color(), fogK: 0, lamps: [] };
   m.far = Math.min(v.cam.far, 500); m.envI = v.scene.environmentIntensity ?? 1;
   let sun = v.sun?.isDirectionalLight && v.sun.visible && v.sun.intensity > 0 ? v.sun : null;
   m.sky.setRGB(0, 0, 0); m.ground.setRGB(0, 0, 0); TR_L.length = 0;
@@ -1378,6 +1404,8 @@ function traceLights(v, list) {
     else if (o.isDirectionalLight && !sun && o.name !== 'sun-near') sun = o;
   }
   if (sun) { sun.getWorldPosition(m.sunDir); sun.target.getWorldPosition(GV); m.sunDir.sub(GV).normalize(); m.sunCol.copy(sun.color).multiplyScalar(sun.intensity); } else m.sunCol.setRGB(0, 0, 0);
+  // (the sun's shadow map, where it has one: a hit it covers reads its sun from it in place of a shadow ray, HD.traceSunMap)
+  m.sunMap = sun && HD.traceSunMap !== false && sun.castShadow && sun.shadow?.map?.depthTexture || null; m.sunM = m.sunMap ? sun.shadow.matrix : null;
   const f = v.scene.fog; if (f?.isFogExp2) { m.fogCol.copy(f.color); m.fogK = f.density; } else m.fogK = 0;
   const cp = CW.setFromMatrixPosition(v.cam.matrixWorld);
   if (TR_L.length > 8) TR_L.sort((a, b) => a.getWorldPosition(GV).distanceToSquared(cp) - b.getWorldPosition(GW).distanceToSquared(cp));
@@ -3675,6 +3703,9 @@ export class HDView {
       dofOn: false, lens: null, near: this.cam.near, far: this.cam.far, shaftsOn: false, shaft: 0, shaftCol: null, film: this.filmSet(), grain: HD.grain };
     if (o.film && HD.grain == null) o.grain = .035 * o.film.grain;
     o.oled = baking || off ? 0 : heat.oled() * OLED_MAX;   // (big bright areas dimmer while saving power: FINAL_EFFECTS oled)
+    // (HDR screens: how many times paper white the brightest highlight may be, as far as the screen can show it now: screenrate.js
+    // hdrRoom. A picture kept for a card is copied to an ordinary one, so it stops at white)
+    o.headroom = baking || off ? 1 : HD.headroom ?? hdrRoom();   // (HD.headroom: tests)
     o.react = this.reactions(now, baking || off);   // (a hit, low health, aiming: FINAL_EFFECTS react, vignette, hurt)
     // gs.fx3d's screen effects, and reflections where the game marked shiny things: high and
     // ultra here (WebGL: ultra only), traced at half size on high
@@ -3691,7 +3722,7 @@ export class HDView {
     this.bounceGrid(G, wantBounce ? lbSpec : null);
     const TK = (wantRefl && traceable) || wantBounce ? G.fx.traceKit() : null;
     if (TK) {
-      if (this._tracer?.r !== r) { this._tracer?.dispose(); this._tracer = new TK.Tracer(r, this.scene, { bits: 1 | BATCH_BIT | HOLD_BIT | OCC_BIT, budget: HD.traceTris, twins: fn => { const D = this.details; if (D) for (const e of D.map.values()) for (const p of e.parts) fn(e.o, p.twin); } }); }
+      if (this._tracer?.r !== r) { this._tracer?.dispose(); this._tracer = new TK.Tracer(r, this.scene, { bits: 1 | BATCH_BIT | HOLD_BIT | OCC_BIT, budget: HD.traceTris || (computer() ? 3e5 : TRACE_PHONE_TRIS), twins: fn => { const D = this.details; if (D) for (const e of D.map.values()) for (const p of e.parts) fn(e.o, p.twin); } }); }
       this._tracer.show = !!HD.traceShow;
       if (pm >= 0) enter('3D: traced reflections');
       if (this._tracer.frame(now, this._trLights ||= list => traceLights(this, list))) {
@@ -3702,7 +3733,7 @@ export class HDView {
     } else if (this._tracer) { this._tracer.dispose(); this._tracer = null; }
     // (Ray Regeneration, HD.regen: the rays rebuilt at the picture's size from the frames before; HD.regenRef, tests: the
     // reference, a ray for every pixel and every frame kept)
-    if (tr) { const t = this._traceRefl ||= { scale: .5, traced: null, regen: true, ref: false }; t.traced = tr; t.regen = HD.regen !== false; t.ref = t.regen ? HD.regenRef || 0 : 0; t.scale = HD.traceScale || .5; }
+    if (tr) { const t = this._traceRefl ||= { scale: .5, traced: null, regen: true, ref: false }; t.traced = tr; t.regen = HD.regen !== false; t.ref = t.regen ? HD.regenRef || 0 : 0; t.scale = HD.traceScale || (computer() || !t.regen ? .5 : TRACE_PHONE); t.screen = !!HD.traceScreen; t.lite = HD.regenLite === true ? 3 : +HD.regenLite || 0; }
     o.refl = wantRefl ? (tr ? this._traceRefl : T.ssr ? REFL_FULL : REFL_HALF) : null;
     HD.info.trace = tr ? tr.info : null; HD.info.refl = o.refl ? (tr ? 'traced' : 'screen') : ''; HD.info.traceOff = traceOff(); if (!baking && !off) traceDrew(!!tr);
     // SGSR 2 smooths every edge from its history (also at full size, where it is the anti-aliasing), and the
@@ -3717,6 +3748,7 @@ export class HDView {
     o.s2Light = !!o.s2Net && Q.force == null && Q.out > 0; HD.info.gssrNet = o.s2Net && !o.s2Light ? o.s2Net.id : '';
     G.fx.HALF.on = HD.half !== false && steered().half !== false; G.fx.HALF.pretend = !!HD.halfPretend; HD.info.half = G.fx.halfInfo();   // (the chain is built again when this changes: hd3d-gpu.js halfKey)
     if (G.fx.SHADOW_16) G.fx.SHADOW_16.on = HD.shadow16 !== false;
+    if (G.fx.SHADOW_LOOK) G.fx.SHADOW_LOOK.on = HD.shadowLook === true;   // (casters' looks in their shadow shaders, hd3d-gpu.js plainShadows: to compare)
     if (G.fx.SHADOW_DEPTH) G.fx.SHADOW_DEPTH.on = HD.shadowColour !== true;   // (shadow maps of depth alone, hd3d-gpu.js: for a light's map made from now on)
     if (G.fx.HDR_SMALL) G.fx.HDR_SMALL.on = HD.hdrSmall !== false;   // (the effect steps' pictures in 4 bytes a pixel, hd3d-gpu.js hdrPic: the chain is built again when it changes)
     if (G.fx.SHARE) G.fx.SHARE.on = HD.shareTargets !== false;   // (the effect steps' pictures shared two apart, hd3d-gpu.js sharePictures: the chain is built again when it changes)
@@ -3869,7 +3901,7 @@ export class HDView {
     if (!baking && !off) {
       gpuTime(r);
       { const C = G.fx.SHADOW_COST; HD.info.shTris = (HD.info.shTris || 0) + C[0]; HD.info.shCalls = (HD.info.shCalls || 0) + C[1]; C[0] = C[1] = 0; }
-      HD.info.calls = r.info.render.drawCalls; HD.info.tris = r.info.render.triangles; (this.drew ||= [0, 0])[0] = HD.info.tris; this.drew[1] = HD.info.calls; HD.info.cpu = performance.now() - now; HD.info.shadows = T.shadow > 0; HD.info.upscaled = s2 ? 'sgsr2' : up ? 'sgsr1' : false; HD.info.backend = 'webgpu'; HD.info.hdr = !!r.gsHdr; HD.info.detail = detailStats;
+      HD.info.calls = r.info.render.drawCalls; HD.info.tris = r.info.render.triangles; (this.drew ||= [0, 0])[0] = HD.info.tris; this.drew[1] = HD.info.calls; HD.info.cpu = performance.now() - now; HD.info.shadows = T.shadow > 0; HD.info.upscaled = s2 ? 'sgsr2' : up ? 'sgsr1' : false; HD.info.backend = 'webgpu'; HD.info.hdr = !!r.gsHdr; if (r.gsHdr) hdrShown(); HD.info.detail = detailStats;
     }
     } finally { this.scene.matrixWorldAutoUpdate = worldAuto; }
   }
@@ -4160,7 +4192,7 @@ export class HDView {
     fadeOn(this, null, r, !!s2, baking || off);   // (things changing detail level: drawn dithered, lod-fade.js)
     try { cp.render(); } finally { showAll(this); lodBack(this); fadeBack(this); this.scene.matrixWorldAutoUpdate = mwa; s2?.end(this.cam); if (pm >= 0) leave(pm); }
     HD.info.see = s2 && HD.seeMask !== false ? s2.seePass.drawn : 0;   // (how many see-through things GSSR's mask drew, sgsr2.js SeePass)
-    if (!baking && !off) { HD.info.calls = r.info.render.calls; HD.info.tris = r.info.render.triangles; (this.drew ||= [0, 0])[0] = HD.info.tris; this.drew[1] = HD.info.calls; HD.info.cpu = performance.now() - now; HD.info.shadows = shadows; HD.info.upscaled = s2 ? 'sgsr2' : up && 'sgsr1'; HD.info.backend = 'webgl'; HD.info.webgl = this._gpuWhy || ''; HD.info.detail = detailStats; HD.info.trace = null; HD.info.half = ''; HD.info.refl = ssr ? 'screen' : ''; }
+    if (!baking && !off) { HD.info.calls = r.info.render.calls; HD.info.tris = r.info.render.triangles; (this.drew ||= [0, 0])[0] = HD.info.tris; this.drew[1] = HD.info.calls; HD.info.cpu = performance.now() - now; HD.info.shadows = shadows; HD.info.upscaled = s2 ? 'sgsr2' : up && 'sgsr1'; HD.info.backend = 'webgl'; HD.info.hdr = false; HD.info.webgl = this._gpuWhy || ''; HD.info.detail = detailStats; HD.info.trace = null; HD.info.half = ''; HD.info.refl = ssr ? 'screen' : ''; }
     }
     if (direct) { flushGPU('frame'); c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, c.canvas.width, c.canvas.height); c.restore(); return; }   // (the frame's passes go to the chip now, together: submit.js)
     c.save(); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
@@ -4184,6 +4216,7 @@ PORTED_LOOKS.add('rooms');   // gs.city's rooms behind the windows (city-rooms.j
 PORTED_LOOKS.add('carpaint').add('carglass');   // gs.models.vehicle's paint and glass (models/vehicle-looks.js, models/vehicle-gpu.js)
 PORTED_LOOKS.add('groundpaint');   // gs.city's ground paint (ground-paint.js, ground-paint-gpu.js)
 PORTED_LOOKS.add('thinglass');   // pbr glass: { thin: true } (THIN_GLASS; hd3d-gpu.js gpuLooks.thinglass)
+PORTED_LOOKS.add('relief').add('sink');   // real bumps on a gs.outdoors Land near the camera (ground-relief.js, ground-relief-gpu.js)
 // kit ShaderMaterials with a node material twin (hd3d-gpu.js gpuMaterials; material.userData.gsGpu)
 const GPU_TWINS = new Set(['skyDome']);
 // (gs.props' InstancedMesh2 puts a material's own onBeforeCompile back as an own property after each draw: not a shader of its own)
@@ -5020,12 +5053,12 @@ const DETAIL_OWN_TRIS = 2000, DETAIL_SCAN = 400, DETAIL_ASK = 2, DETAIL_WORTH = 
 const DETAIL_SURE = 20000, TRI_MS = 9.3e-6, RUN_MS = .002, MESH_MS = .01, DETAIL_TRY = 90, DETAIL_AGAIN = 12000;
 const DETAIL_RESTS = new WeakMap();   // mesh -> when it may be tried again
 const DRAWN = [0, 0];
-const DETAIL_LOOKS = new Set(['air', 'pulse', 'room', 'ground', 'hills', 'rock', 'rooms']);   // kit looks that leave the points where they are
+const DETAIL_LOOKS = new Set(['air', 'pulse', 'room', 'ground', 'hills', 'rock', 'rooms', 'sink']);   // kit looks that leave the points where they are (sink: a land lowered a little near the camera, under its real bumps: ground-relief.js)
 const NO_DETAIL = new WeakSet();   // geometries that can't be clustered, aren't worth it, or keep changing
 let detailAsking = 0;
 const OBR = Object3D.prototype.onBeforeRender, OAR = Object3D.prototype.onAfterRender;
 function detailMaterial(m) {
-  if (!m || Array.isArray(m) || m.transparent || m.wireframe || m.displacementMap || m.positionNode || m.isShaderMaterial || m.isRawShaderMaterial) return false;
+  if (!m || Array.isArray(m) || m.transparent || m.wireframe || m.displacementMap || (m.positionNode && !m.gsSinkOnly) || m.isShaderMaterial || m.isRawShaderMaterial) return false;
   if (Object.hasOwn(m, 'onBeforeCompile') && m.onBeforeCompile !== BASE_OBC) { const l = looksOf(m); if (!l.length || !l.every(n => DETAIL_LOOKS.has(n))) return false; }
   return true;
 }
@@ -5066,7 +5099,9 @@ function reliefMaterial(m) {
   if (!f) {
     const ud = m.userData; m.userData = {};   // (three copies userData through JSON, which would write the height picture out as text)
     try { f = m.clone(); } finally { m.userData = ud; }
-    f.userData = { ...ud }; delete f.userData.pom; delete f.userData.gsLooks; if (f.userData.gsGpu === 'pom') delete f.userData.gsGpu;
+    f.userData = { ...ud }; delete f.userData.pom; delete f.userData.gsLooks;
+    // (a gs.models.material recipe keeps its own WebGPU look, close up sharper than its pictures, as a recipe without depth has it)
+    if (f.userData.gsGpu === 'pom') { const r = ud.recipe; if (r && (r.closeUp || r.solid || r.scatter)) f.userData.gsGpu = 'recipe'; else delete f.userData.gsGpu; }
     for (const n of looksOf(m)) lookPatch(f, n, lookSpec(m, n));
     RELIEF_MATS.set(m, f);
   }
@@ -5078,6 +5113,7 @@ function reliefMaterial(m) {
 function gridNormals(t, scale) { const nm = t.normalMatrix, get = nm.getNormalMatrix; nm.getNormalMatrix = function (m) { get.call(this, m); return this.multiplyScalar(scale); }; }
 const reliefReady = (o, R) => R?.state === 'ready' && (o.userData.gsLod?.base || o.geometry) === R.base && R.base.attributes.position.version === R.ver;
 // the triangles real surface detail may draw a frame (0: its meshes draw flat)
+const RELIEF_TRIED = new WeakSet();   // (meshes whose relief was asked for by itself: once each, so one the game took off stays off)
 const reliefBudget = () => (HD.relief === false ? 0 : Math.max(0, HD.reliefTris ?? tier().relief ?? 150000));
 function inScene(o, scene) { for (let x = o; x; x = x.parent) if (x === scene) return true; return false; }
 function detailDrop(v, e, never = false) {
@@ -5193,7 +5229,14 @@ function autoDetail(v, now, quiet, ph = 1080) {
   if (quiet || (now - D.t < DETAIL_SCAN && D.news === reliefNews.n)) return; D.t = now; D.news = reliefNews.n;
   eachShown(v.scene, o => {
     if (D.map.has(o)) return;
-    const R = o.isMesh ? reliefOf(o) : undefined;
+    let R = o.isMesh ? reliefOf(o) : undefined;
+    // rock drawn with looks.rock gets real joints and grit by itself (relief.js): asked for the first time it is seen
+    // and so do bricks, stone, cobbles, roof tiles and bark: a material that paints its bumps with a height picture
+    if (!R && reliefOn && o.isMesh && !o.userData.noRelief && detailFits(o) && detailKind(o) === 'mesh') {
+      const m = o.userData.gsGlMat || o.material;
+      if (!RELIEF_TRIED.has(o) && (HD.rockRelief !== false && isRock(m) || HD.autoRelief !== false && hasBumps(m))) { RELIEF_TRIED.add(o); makeRelief(o, { auto: true }); }
+      R = reliefOf(o);
+    }
     if (R && reliefOn && reliefReady(o, R)) { if (detailFits(o) && !Array.isArray(o.material) && detailKind(o) === 'mesh') D.map.set(o, detailEntry(o, null, R)); return; }
     if (!detailable(o)) return;
     const rest = DETAIL_RESTS.get(o); if (rest && now < rest) return;   // (tried a moment ago, and it did not pay)

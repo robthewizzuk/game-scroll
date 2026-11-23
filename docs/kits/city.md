@@ -14,6 +14,13 @@ Made-up cities: streets, lit buildings with rooms to walk into, traffic and peop
 - **Rapier ground with no floor over the water.** `solid(world)` on a city or metro with water makes the ground itself (streets, the land, the beach's sand down the slope, the quay, piers and piles, the sea bed at 3 m) in place of a plane at 0, so whoever walks off the quay or down the beach is in the water. A city with no water keeps the plane.
 - **Metro on a bay.** `gs.city.Metro(view, { districts: ['downtown', 'oldtown', 'glades', 'marina', 'beach'], coast: 'bay', climate: 'tropical' })`: the waterfront districts face a bay along the mainland's east side, the beaches are out on an island across it facing the open sea, and the roads across the water are causeways on piers 5 m up that boats pass under; the highway rings the mainland only.
 
+## Close up (walls and trees)
+
+- **Walls have a skin.** Each facade's colour and roughness come from a picture of what the wall is made of, about a centimetre a pixel, 4 x 4 bays repeated (`city-skin.js`): bricks a course at a time with soldier courses and stone sills, ashlar blocks, render with patches and cracks, precast concrete with ties and rust runs, mullions and spandrels, lapped boards, deco eyebrows, and dirt run down from every sill. A normal map gives it its bumps. Three's own maps, so it is the same on WebGPU and WebGL; the facade picture still says which windows are lit. Low phones keep the painted facade picture. A new facade kind needs a branch in `city-skin.js` `bay()` (it falls back to render).
+- **The skin repeats, the facade picture doesn't.** The colour map carries `repeat` (8 / 4 bays), so the WebGL rooms find their bays from `vMapUv / gsRmRep`; the WebGPU rooms read `uv()` itself. Anything new that reads the facade's bays from the map's uvs has to undo the repeat the same way.
+- **Grown street trees.** On a Next Gen view (and once EZ-Tree is in: `City.ready()` waits for it) the pavement and park trees are `gs.models` trees, `ash` for round and `pine` for pines, as instanced props: whole to 20 m (about 20,000 triangles an ash), branches simplified and three leaves in ten (each bigger) to 70 m (about 4,400), the plain shape past that. Elsewhere, or before EZ-Tree is in, the plain shapes.
+- **Tests run as a low phone.** Headless Chromium draws with SwiftShader, which `phoneClass()` calls low: pin `speed.klass = 'high'` in a test page to see what a good phone sees (the facade pictures, skins).
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
@@ -198,7 +205,8 @@ update(dt) { clock.update(dt); town.update(dt); folk.update(dt); night.update(dt
   light, hunt the hero inside `sense` metres and go back at dawn; townsfolk go home while any are about. The kit
   moves them (`steer: false`: you do); the game draws them and decides who is hurt (`night.kill(m)`).
 - Buildings in code: `gs.models.building({ style: 'cottage' | 'timberframe' | 'keep' })` (daub between oak beams
-  under thatch, a timber-framed house under slate, a stone keep with battlements; roofs `thatch` and `battlement`),
+  under thatch, a timber-framed house under slate, a stone keep with battlements; roofs `thatch` and `battlement`;
+  `logs: true` a log cabin, round logs with chinking and their ends crossing at the corners),
   `gs.models.fort({ kind: 'wall' | 'tower' | 'gate' })` and the props `stall`, `well`, `anvil`, `torch`, `lever`,
   `bed`, `hay` and `signboard`. All of them come apart in `gs.destruction.Structure` too.
 - Saving: `clock`, `folk`, each `Shop` and `night` have `pack()` / `unpack(d)` (for `WorldSave.keep`).

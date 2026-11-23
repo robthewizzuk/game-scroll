@@ -186,8 +186,9 @@ each way (four pixels made from one; the screen stretches the rest), a resolutio
 and it has two steps of its own (1.7 and 1.45 times the 3D's size) that a slow game takes first while the
 upscaler and the copy to the screen take a quarter of the chip's frame or more (`pickSize`, from
 `HD.info.gpuParts`; where the chip doesn't say, while the final picture is over one and a half times the 3D's
-size). Once it has stepped, GSSR draws with its hand-written blend, the lighter one; the learned blend runs on
-high and ultra while the final picture is as the tier has it. The 3D's own picture is never under 400,000 pixels
+size). GSSR draws with its hand-written blend on every tier: the learned blend (`HD.gssrNet`, `gssr-net.js`) is
+kept for training and tests only (Rob, 2026-11-23: 0.9 ms on the Fold, and worse under a moving light even
+retrained with moving lights). The 3D's own picture is never under 400,000 pixels
 (or the tier's, or the card's, where those are fewer): past that a game gives up a tier, or frame rate, not more
 pixels. (Long Shadow on the Fold 8, unfolded and hot, 2026-11-14: it had stepped down to 486 x 311 blown up four
 times to 1937 x 1239, where the upscaler took 5.9 ms of the chip's 11.6 a frame and the scene 3.0, and no step
@@ -346,7 +347,7 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   about 8% closer to the true one but shimmered more with nothing moving, a trade and not a gain. A
   camera jump (`v.cut()`) starts SGSR 2's history again, and so does a cut nobody announced: each frame GSSR
   checks how much of its history still fits the new frame once moved along the game's own motion (2,304 points,
-  one tiny pass), and where most of it misses (another scene from the same camera, a light switched on, a flash)
+  each a pixel of a 48 x 48 pass, added up in two tiny ones), and where most of it misses (another scene from the same camera, a light switched on, a flash)
   the frame starts again as after `v.cut()`. A frame that starts again has no history to gather from, so it is
   drawn from the small picture with a smooth Catmull-Rom upscale (`sgsr2.js` FIRST, `hd3d-gpu.js` `firstFrame`), not
   the pass's own five small pixels round each screen pixel, which drew it blocky along every edge, and smoothed
@@ -891,11 +892,16 @@ side). Keep the HUD anchored to the edges of `W` × `H` and it just works.
   every floor. `gs.outdoors.Ground` does it for its own ground (`mirror: false` to leave it off); `{ y }`
   gives the plane's height when the meshes' top is not it. `__hd.mirror = false` turns it off;
   `__hd.info.mirror` says its size and whether it drew.
-- **Ray traced on the best phones.** On most phones those reflections are worked out from the picture
+- **Ray traced on the best computers.** On phones those reflections are worked out from the picture
   itself (screen-space), so a floor can only show what the camera can also see: nothing above the top of
-  the screen, behind the camera or hidden behind something else. On the best phones (the `top` class,
-  on WebGPU) each shiny pixel sends a ray through a simplified copy of the level instead, kept on the
-  graphics chip, so a polished floor shows the ceiling and a mirror shows the room behind you. There is
+  the screen, behind the camera or hidden behind something else. On the best computers and games
+  handhelds (the `top` class, on WebGPU) each shiny pixel sends a ray through a simplified copy of the
+  level instead, kept on the graphics chip, so a polished floor shows the ceiling and a mirror shows the
+  room behind you. Phones trace too once the phone tour's ray tracing runs show it holds a game's 60 there
+  (`__hd.tracePhones = true` tries it: Rob's Fold 8, 2026-11-23, drew the engine test hall ray traced in
+  25 ms of the chip's time a frame, against 11 with reflections from the screen); a phone that traces sends
+  half as many rays (Ray Regeneration makes up the rest from the frames before) through a copy of 100,000
+  triangles. There is
   nothing to call: `v.reflect()` is the same, and the game looks the same on every other phone, less
   what only a ray can find. What to know:
   - The copy holds the level's solid meshes: its still things together (up to 300,000 triangles; bigger
@@ -908,10 +914,19 @@ side). Keep the HUD anchored to the edges of `W` × `H` and it just works.
     things are not in the copy. They still show in reflections where they are on screen, the way they
     always did.
   - What a ray hits is coloured from the picture where the camera can see that spot too. Where it
-    can't, it is lit simply: the sun (with a shadow ray), the sky's light, the eight nearest lamps and
+    can't, it is lit simply: the sun (from the sun's shadow map where that covers the spot, `__hd.traceSunMap`;
+    elsewhere with a shadow ray), the sky's light, the eight nearest lamps and
     its own glow, in the material's colour (a texture counts by its average colour). So keep things
     that matter in a mirror plainly coloured, and don't expect to read a poster in one.
   - `mesh.userData.noTrace = true` keeps a mesh out of reflections altogether.
+  - Two cheaper ways, off until a phone's own times show they pay (the tour's Ray tracing only runs both):
+    `__hd.traceScreen` follows each ray over the picture first and sends only the rays that find nothing
+    there through the copy (in the engine test hall on the build machine: half the rays found that way, the
+    reflections 10% quicker, the picture nearly the same; a thing seen at the picture's edge can differ a
+    little), and `__hd.regenLite` = 2 leaves out Ray Regeneration's catch-up taps where a pixel knows little
+    yet (17% quicker there, and in the tests' yard as near the truth as with them; a thing that moves away
+    leaves its reflection a little slower). `regenLite` 1 skips its side reads of the history instead, 3 both:
+    those are for tests, they leave rough floors noisier and a thing that moves away lingers in them.
   - Reflections are sharp on smooth surfaces and soften with roughness and with distance; from a
     roughness of about 0.65 a surface shows none.
   - **Ray Regeneration.** The rays are sent for a quarter of the picture's pixels, and what they find is
@@ -1166,10 +1181,13 @@ formats on WebGPU by spark.js (Ludicon), one at a time in the background. `HD.pa
 and how much memory that saved; `HD.pack = false` keeps them plain (tests).
 
 HDR screens: where the phone's screen reports a high dynamic range, the WebGPU canvas is half-float in
-extended range. The picture up to paper white is the same as on any screen; what's brighter than white in
-the scene (the sun, glows, sparks, glints, bloom) goes past it, up to about twice paper white, instead of
-stopping at white. `HD.info.hdr` says whether it's on. Nothing to do in a game: brighter `glow` values and
-bloom simply show brighter on those screens.
+extended range. The picture up to paper white is the same as on any screen; what's brighter than white in the
+scene (the sun, glows, sparks, glints, bloom) goes past it, up to twice the light of paper white, instead of
+stopping at white, and never further than the screen can show right now (on Android its HDR/SDR ratio, which
+drops in bright light: `hdrRoom` in `src/kit/screenrate.js`). On Android the app's window is put in HDR mode while
+such a view draws (Android 14+, with a headroom of 2x on 15+) and back to SDR a moment after. `HD.info.hdr` says
+whether it's on; the QA panel's "HDR check" shows on a phone whether it reaches the screen. Nothing to do in a game:
+brighter `glow` values and bloom simply show brighter on those screens.
 
 ### Motion, still pictures and cuts
 
@@ -1449,12 +1467,25 @@ const leafLook = looks.leaves(leafMaterial, { wind: .6 });      // sway, sun glo
   `[x0, z0, x1, z1]`) and puddles as it gets `wet`. `colours` swaps any of `grassA`, `grassB`, `dry`,
   `dirt`, `mud`, `rock`, `forest`, `cropA`, `cropB`, `plough`, `hedge`. `land.masks(fn)` says where each
   ground goes.
+  Near the camera the ground's bumps are real shape, not only painted: grass lumps, stones on rocky
+  ground, furrows, ruts and puddle hollows, out to 10, 16 or 24 m by quality (none on low). Rings of fine
+  squares round the camera do it, each twice as coarse as the one inside, and the land is lowered under
+  them so it never shows through. They only go down: nothing on the ground is buried, and `height()`,
+  rays and physics stay as they were. It needs `land.update(dt, camera)` each frame. On high over 5 m
+  squares it is about 49k triangles. `new Land({ bumps: false })` or `land.bumps = false` turns it off for
+  one land; `gs.hd.HD.groundRelief = false` turns it off everywhere (1..3 picks a quality).
 - **`horizon(land, o)`**: a ring of far ridges from `inner` to `outer` metres that meets the land's
   edge. `lower(x, z)` (0..1) keeps a side low for a view out; `colours: { meadow, forest, rock }`.
   `looks.hills(material)` is its look: woods, clearings and scree from noise.
 - **`looks.rock(material, o)`** and **`looks.leaves(material, o)`**: `rock({ scale, moss, mossy })`;
   `leaves({ time, wind, sun, sway, above, glow, atlas })`. Pass numbers, or shared uniforms
   (`{ value }`) when several materials should move together.
+  Rock drawn with `looks.rock` (the rock of `land.rocks()`, a boulder of your own) gets its joints and grit as
+  real shape by itself where real surface detail is on (medium quality and up). It is read where the look lays
+  them, by position, three ways: joints 5 cm deep, the grit standing a centimetre proud, lit by the new shape.
+  It is built in the background the first time the view sees the rock, and drawn through cluster detail, so
+  it costs triangles only up close. `land.rocks()`'s pieces are built apart and still meet. Off for all of it:
+  `gs.hd.HD.rockRelief = false`. Pictures: `node scripts/rocks.cjs out.png look [norelief] [--webgpu]`.
 - **`land.meadow(o)`**: thick grass for a camera that is down in it. A square of tufts travels with the
   camera: each tuft stays where it grows (a tuft is the same tuft whenever you come back to it), only
   the strip coming into the square is planted as you move, and tufts shrink to nothing towards the
@@ -1730,7 +1761,14 @@ gs.models.relief(house, { depth: .02 });     // every mesh under a group that ha
   It pays where the depth shows: roofs, stone walls, bark and cobbles seen close or against the light.
   A brick wall's thin mortar takes a great many triangles for little you can see; leave that to the
   normal map, or give it a larger `fine`. Not for materials laid on by position or scattered (`solid`,
-  `scatter`), skinned, morphing, instanced or multi-material meshes, or see-through ones.
+  `scatter`), skinned, morphing, instanced or multi-material meshes, or see-through ones. The one material
+  laid on by position it does take is rock drawn with `looks.rock`, and that needs no call: see below.
+  **By itself.** A Next Gen view makes it with no call, the first time it sees a mesh whose material paints
+  bumps with a height picture: bricks, stone, cobbles, roof tiles, bark (`pbr({ tex, depth })`, a
+  `gs.models.material` recipe). It does this the cheaper way (`auto: true`): nothing finer than 1.2 cm and at
+  most 40,000 triangles a mesh. A brick wall asked for by hand took 150,000 triangles and twice the time, and
+  the two pictures are hard to tell apart. `gs.hd.HD.autoRelief = false` turns it off;
+  `userData.noRelief = true` on a mesh or its material leaves it out. It is off on low quality, like all real surface detail.
   `node scripts/detail-test.cjs --page relief [--webgpu]` draws a roof, a brick house and a trunk flat
   and with relief, and measures how much each flickers under a sliding camera (about the same in that
   scene: the gain is real depth that holds at glancing angles and along edges, not less shimmer).

@@ -34,7 +34,7 @@ export function hairStrands(head, { style = 'short', fem = false, curl = 0, budg
   const lines = cards.map(c => {
     const sp = c.spine, L = sp.length, p = [], n = [], cum = [0];
     for (let k = 0; k < L; k++) { p.push(sp[k].p); n.push(sp[k].n); if (k) cum.push(cum[k - 1] + hyp(sp[k].p[0] - sp[k - 1].p[0], sp[k].p[1] - sp[k - 1].p[1], sp[k].p[2] - sp[k - 1].p[2])); }
-    return { c, p, n, cum, len: cum[L - 1], at: sp.map(q => q.at), skin: sp.map(q => !!q.skin), lies: !!sp[L - 1].lies, wave: rnd() * PI * 2, lean: rnd() - .5 };
+    return { c, p, n, cum, len: cum[L - 1], at: sp.map(q => q.at), skin: sp.map(q => !!q.skin), lies: !!sp[L - 1].lies, wave: rnd() * PI * 2, lean: rnd() - .5, puff: rnd(), tone: .8 + .34 * rnd() };
   });
   // a point d along a line (on past its end the way it was going): its place, the way the hair faces, along and across
   const Q = { p: [0, 0, 0], n: [0, 0, 0], t: [0, 0, 0], s: [0, 0, 0], at: 0, skin: false };
@@ -50,7 +50,7 @@ export function hairStrands(head, { style = 'short', fem = false, curl = 0, budg
   };
 
   // ---- how the hair is: how far it stands off the sculpted hair, how its locks gather, how it curls and waves
-  const volume = afro ? .004 : curly ? .007 : long ? .0055 : fem ? .0045 : .0035;   // (how far the outermost strands stand off it, metres)
+  const volume = afro ? .004 : curly ? .009 : long ? .0075 : fem ? .007 : .0065;   // (how far the outermost strands stand off it, metres)
   const clump = .55 + .25 * (1 - curl), CR = .0004 + .0016 * curl * curl, CP = .022 - .017 * curl;   // (curl: a coil's radius and its length a turn)
   const waveA = curl > .2 && curl < .8 ? .0035 * ss(.2, .45, curl) : 0, waveL = .045;
   const SEG = curl > .55 ? mn(.0045, CP / 5) : .0065;   // (a point every few millimetres, more round a coil)
@@ -59,7 +59,7 @@ export function hairStrands(head, { style = 'short', fem = false, curl = 0, budg
   for (const l of lines) {
     const c = l.c, edge = !!c.edge, K = edge ? (coils ? 2 : 3) : per;
     for (let j = 0; j < K; j++) {
-      const a = (rnd() * 2 - 1), u = edge ? .2 * rnd() : rnd() ** .8, stray = !edge && rnd() < .035, ph = rnd() * PI * 2, cr = CR * (.6 + .8 * rnd()), cp = CP * (.75 + .5 * rnd());
+      const a = (rnd() * 2 - 1), u = edge ? .2 * rnd() : rnd() ** .8, stray = !edge && rnd() < .045, ph = rnd() * PI * 2, cr = CR * (.6 + .8 * rnd()), cp = CP * (.75 + .5 * rnd());
       // (each strand its own length: a lock's strands end at different places, so its end is a soft brush, not a cut)
       // (coily hair's first hairs at the hairline short and tight, as it grows: long ones had lain on the forehead as loose squiggles)
       let L = mx(.004, (edge ? l.len * (.5 + .5 * rnd()) : l.len * (.72 + .36 * rnd())) * (stray ? 1.25 : 1) * (coils ? .55 + .45 * rnd() : 1));
@@ -72,17 +72,17 @@ export function hairStrands(head, { style = 'short', fem = false, curl = 0, budg
         const d = L * k / (n - 1), f = d / L, q = along(l, d), root = ss(0, edge ? .003 : .009, d);
         const across = a * W * (1 - clump * f ** 1.4) + waveA * Math.sin(d / waveL * PI * 2 + l.wave) * root;
         // (deep in the hair or near its top; a root sinks into the sculpted hair, so where a strand starts never shows. Coily hair stands up off it)
-        let lift = edge ? (q.skin ? .00015 : .0004 + .0012 * u) : -.0012 + (.0012 + volume * u) * root;
+        let lift = edge ? (q.skin ? .00015 : .0004 + .0012 * u) : -.0012 + (.0012 + volume * u * (.35 + 1.3 * l.puff)) * root;
         if (coils && !edge) lift += volume * .6 * root * (1 - f * .3);
         const cu = cr * root * (coils && edge ? .55 : 1), ca = ph + d / cp * PI * 2;
-        if (stray) { lift += .006 * f * f; fx += (rnd() - .5) * .0016 * f; fy += (rnd() - .5) * .0016 * f; fz += (rnd() - .5) * .0016 * f; }
+        if (stray) { lift += .01 * f * f; fx += (rnd() - .5) * .0016 * f; fy += (rnd() - .5) * .0016 * f; fz += (rnd() - .5) * .0016 * f; }
         else if (curl > .3) { const z = .0005 * curl * f; fx += (rnd() - .5) * z; fy += (rnd() - .5) * z; fz += (rnd() - .5) * z; }
         const x = q.p[0] + q.n[0] * lift + q.s[0] * across + (q.s[0] * Math.cos(ca) + q.n[0] * Math.sin(ca)) * cu + fx;
         const y = q.p[1] + q.n[1] * lift + q.s[1] * across + (q.s[1] * Math.cos(ca) + q.n[1] * Math.sin(ca)) * cu + fy;
         const z = q.p[2] + q.n[2] * lift + q.s[2] * across + (q.s[2] * Math.cos(ca) + q.n[2] * Math.sin(ca)) * cu + fz;
         pts.push([x, y, z, q.n[0], q.n[1], q.n[2], q.at, f]);
       }
-      strands.push({ pts, u, edge, r: (edge ? .000035 : .00006) * (.8 + .4 * rnd()), shade: .9 + .2 * rnd(), pig: Math.floor(rnd() * 256) });
+      strands.push({ pts, u, edge, r: (edge ? .000035 : .00006) * (.8 + .4 * rnd()), shade: (.9 + .2 * rnd()) * (edge ? 1 : l.tone), pig: Math.floor(rnd() * 256) });
     }
   }
   // coily or curly hair: short coils standing out all over the top of the hair, as such hair looks from outside (the combed strands under them

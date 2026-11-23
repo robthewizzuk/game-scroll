@@ -10,9 +10,18 @@
 //   screen.top     the fastest of them (0 where unknown: then nothing is asked)
 //   screen.want    the rate last asked for (0: none)
 //   screen.lifted  iPhone: the web view's 60 Hz cap came off
+//
+// HDR (Android 14+): a page's picture brighter than white shows only once the app's window asks for HDR,
+// so while a Next Gen view draws an HDR picture (hd3d.js hdrShown) the window asks (askHdr, called with
+// the rate each refresh), and drops the ask a moment after the last such frame. The screen's HDR/SDR ratio
+// (how far past white it can show right now) caps how far past white the view takes its highlights
+// (hdrRoom), so a highlight never asks for more than the screen can show and clips to a different colour.
+//   screen.hdr        Android: the screen can show HDR
+//   screen.ratio      its HDR/SDR ratio now (1: nothing past white; 0 where the phone doesn't say)
+//   screen.hdrOn      the window was asked for HDR
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
-export const screen = { rates: [], top: 0, hz: 0, arr: false, want: 0, lifted: false };
+export const screen = { rates: [], top: 0, hz: 0, arr: false, want: 0, lifted: false, hdr: false, ratio: 0, hdrOn: false };
 
 const native = Capacitor.isNativePlatform(), android = Capacitor.getPlatform() === 'android';
 const plugin = native && Capacitor.isPluginAvailable('ScreenRate') ? registerPlugin('ScreenRate') : null;
@@ -36,11 +45,49 @@ let sent = 0, pending = 0, since = 0;
 /** Ask the screen for this rate (0: no wish). Called every refresh; sends a change once it has held a moment. */
 export function askRate(hz, now = typeof performance !== 'undefined' ? performance.now() : 0) {
   if (!plugin || !android) return;
+  askHdr(now);
   if (hz !== pending) { pending = hz; since = now; }
   if (pending !== sent && now - since >= HOLD) {
     sent = pending; screen.want = sent;
     plugin.set({ hz: sent }).catch(() => { /* an older app without the plugin's set */ });
   }
+}
+
+/* ---------- HDR ---------- */
+// How far past paper white a Next Gen view's highlights go at most: a game shown with the app's own white
+// text and buttons looks best at about 2x (Android's guidance for a picture mixed with a UI); the window asks
+// the screen for no more, which also keeps the power the screen's HDR boost costs down
+export const HDR_CAP = 2;
+// the window asks for HDR once HDR frames have drawn this long (a card scrolled past doesn't flip it), and lets go
+// this long after the last one (a menu, a game over, the next card)
+const HDR_ON = 150, HDR_OFF = 1500;
+let hdrAt = -1e9, hdrFirst = -1e9, hdrSent = '', held = 0;
+/** A Next Gen view drew an HDR frame to the screen (hd3d.js). */
+export function hdrShown(now = typeof performance !== 'undefined' ? performance.now() : 0) {
+  if (now - hdrAt > HDR_OFF) hdrFirst = now;
+  hdrAt = now;
+}
+/** The QA panel's HDR check: the window in HDR mode with this headroom while it shows (0: as the views want). */
+export function holdHdr(headroom) { held = headroom > 1 ? headroom : 0; }
+/** Asks the window for HDR while HDR frames are drawn (exported for tests; askRate calls it each refresh). */
+export function askHdr(now = typeof performance !== 'undefined' ? performance.now() : 0, send = plugin && android ? o => plugin.hdr(o) : null) {
+  const want = held > 0 || (now - hdrAt < HDR_OFF && now - hdrFirst >= HDR_ON), room = held || HDR_CAP, key = want ? 'on ' + room : 'off';
+  if (key === hdrSent || !send) return want;
+  if (!want && !hdrSent) return want;   // (never asked: nothing to undo)
+  hdrSent = want ? key : ''; screen.hdrOn = want;
+  try { Promise.resolve(send({ on: want, headroom: room })).catch(() => { /* an older app without the plugin's hdr */ }); } catch (_) { /* (no plugin) */ }
+  return want;
+}
+/**
+ * How many times paper white a Next Gen view's brightest highlight may be now (1: none past white).
+ * Android: what the screen can show (its HDR/SDR ratio, which grows as the window's HDR ask takes hold and
+ * shrinks in bright light), up to HDR_CAP; 1 where the phone doesn't say (Android 13 and older show nothing
+ * past white from an app). Elsewhere (iPhone, computers, the web) the browser and the system fit the picture
+ * to the screen themselves: HDR_CAP.
+ */
+export function hdrRoom(ratio = screen.ratio, droid = native && android) {
+  if (!droid) return HDR_CAP;
+  return ratio > 1 ? Math.min(HDR_CAP, ratio) : 1;
 }
 
 async function read() {
@@ -49,11 +96,13 @@ async function read() {
     screen.rates = Array.isArray(o.rates) ? o.rates.map(Number).filter(r => r > 0).sort((a, b) => a - b) : [];
     screen.top = screen.rates.length ? screen.rates[screen.rates.length - 1] : 0;
     screen.hz = +o.hz || 0; screen.arr = !!o.arr; screen.lifted = !!o.lifted;
+    screen.hdr = !!o.hdr; screen.ratio = o.ratioKnown ? +o.ratio || 1 : 0;
   } catch (_) { /* an older app without the plugin: nothing is asked */ }
 }
 
 if (plugin && typeof document !== 'undefined') {
   read();
+  try { plugin.addListener('hdrRatio', e => { if (e && +e.ratio > 0) screen.ratio = +e.ratio; }); } catch (_) { /* an older app */ }
   // a fold or unfold is another screen with other rates
   let t = null;
   addEventListener('resize', () => { clearTimeout(t); t = setTimeout(read, 600); });
