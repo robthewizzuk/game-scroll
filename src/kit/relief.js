@@ -78,9 +78,10 @@ export const isRock = m => !!m && !Array.isArray(m) && !!rockOf(m);
  * Kit use (hd3d.js): does this material paint bumps with a height picture (bricks, stone, cobbles, roof tiles, bark:
  * pbr({ tex, depth }) or a gs.models.material recipe), so that its relief is made by itself? Made the cheaper way
  * (auto): nothing finer than AUTO_FINE and at most AUTO_TRIS triangles a mesh, where a brick wall asked for by hand
- * took 150,000 triangles and twice the time for a picture hardly anyone could tell apart.
+ * took 150,000 triangles and twice the time for a picture hardly anyone could tell apart. userData.noRelief on the
+ * material or the mesh leaves it out.
  */
-export const hasBumps = m => !!m && !Array.isArray(m) && !m.transparent && !(m.userData.recipe && (m.userData.recipe.solid || m.userData.recipe.scatter)) && !!heightOf(m, {});
+export const hasBumps = m => !!m && !Array.isArray(m) && !m.transparent && !m.userData.noRelief && !(m.userData.recipe && (m.userData.recipe.solid || m.userData.recipe.scatter)) && !!heightOf(m, {});
 const AUTO_FINE = .012, AUTO_TRIS = 40000;
 const rockOf = m => { const U = ROCK.get(m), t = U?.lkDetail?.value; return t?.isTexture && t.image ? { tex: t, scale: +U.lkRockScale.value || .7 } : null; };
 const heightOf = (m, o) => { const t = (o.height?.isTexture ? o.height : o.height?.height) || (m.normalMap && BUMPS.get(m.normalMap)) || m.userData.pom?.height || m.userData.recipeHeight; return t && t.isTexture && t.image ? t : null; };   // (a texture has a height of its own: its picture's)

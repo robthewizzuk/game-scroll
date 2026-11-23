@@ -1755,7 +1755,7 @@ gs.models.relief(house, { depth: .02 });     // every mesh under a group that ha
   `gs.models.material` recipe). It does this the cheaper way (`auto: true`): nothing finer than 1.2 cm and at
   most 40,000 triangles a mesh. A brick wall asked for by hand took 150,000 triangles and twice the time, and
   the two pictures are hard to tell apart. `gs.hd.HD.autoRelief = false` turns it off;
-  `mesh.userData.noRelief = true` leaves one mesh out. It is off on low quality, like all real surface detail.
+  `userData.noRelief = true` on a mesh or its material leaves it out. It is off on low quality, like all real surface detail.
   `node scripts/detail-test.cjs --page relief [--webgpu]` draws a roof, a brick house and a trunk flat
   and with relief, and measures how much each flickers under a sliding camera (about the same in that
   scene: the gain is real depth that holds at glancing angles and along edges, not less shimmer).

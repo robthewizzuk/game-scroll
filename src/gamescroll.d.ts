@@ -5272,7 +5272,7 @@ export interface ModelsPart {
    * relief(target, false) takes it off. mesh.userData.relief: 'building' | 'ready' | 'failed'. Not for materials laid on by position (solid, scatter), skinned, morphing, instanced, multi-material or see-through meshes;
    * rock drawn with gs.outdoors looks.rock is the one laid on by position it takes (its joints and grit, read where the look lays them).
    * In a Next Gen view it comes by itself, so most games never call this: bricks, stone, cobbles, roof tiles and bark (any material with a height picture) and looks.rock
-   * rock get it the first time the view sees them (gs.hd.HD.autoRelief / HD.rockRelief = false: not; mesh.userData.noRelief = true: not that mesh).
+   * rock get it the first time the view sees them (gs.hd.HD.autoRelief / HD.rockRelief = false: not; userData.noRelief = true on a mesh or its material: not that one).
    */
   relief: {
     <M = Loose>(target: M, o?: false | { depth?: number; fine?: number; coarse?: number; error?: number; maxTris?: number; height?: Loose; mid?: number; auto?: boolean }): M;
