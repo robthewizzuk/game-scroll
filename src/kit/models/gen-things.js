@@ -58,6 +58,20 @@ const crescent = (R, r, dx, n = 28) => {
 // glass you see through (a jar, a wine glass, a window), and a screen that is off (a television, a phone)
 const GLASS = (colour = '#d4e8ee', opacity = .35) => m('plastic', colour, { transparent: true, opacity, depthWrite: false });
 const SCREEN = (colour = '#12161c') => m('plastic', colour, { gloss: 1 });   // (glass: smooth and dark, no scuffs)
+const PI = Math.PI, PI2 = Math.PI * 2;
+// a smooth body swept along a path (sculpt-arrays.js sweep: a banana, a carrot, a stalk, a hose): r one radius or one a point
+const sweep = (pts, r, slot = 0, o = {}) => R({ sweep: pts, r, slot, ...o });
+// a leaf, a petal, a husk: a flat blade swept along pts, widest in its middle and w wide there, thin (a share of w) through
+const blade = (pts, w, slot = 0, o = {}) => sweep(pts, pts.map((_, i) => w * Math.sin(PI * i / (pts.length - 1)) ** .7), slot, { flat: [1, o.thin ?? .14], sides: 14, smooth: 4, ...o });
+// n + 1 points from a to b, bowed out by bow in the middle along side (up unless said)
+const bend = (a, b, bow = 0, n = 6, side = [0, 1, 0]) => Array.from({ length: n + 1 }, (_, i) => { const t = i / n, k = 4 * t * (1 - t) * bow; return [0, 1, 2].map(q => a[q] + (b[q] - a[q]) * t + side[q] * k); });
+// a helix round the upright, n + 1 points from radius r0 at y0 to r1 at y1, turns times round (piped icing, a spring)
+const helix = (n, turns, r0, r1, y0, y1, a0 = 0) => Array.from({ length: n + 1 }, (_, i) => { const t = i / n, a = a0 + t * turns * PI2, r = r0 + (r1 - r0) * t; return [Math.cos(a) * r, y0 + (y1 - y0) * t, Math.sin(a) * r]; });
+// a ring of n blades from radius r0 at height y, l long and w wide, rising by up (or drooping): a calyx, a strawberry's top, a crown
+// of pineapple leaves (o.turn turns the ring, o.vary their lengths, each blade's flat face round the ring)
+const calyx = (n, r0, y, l, w, up, slot, o = {}) => ring(n, (a0, i) => { const a = a0 + (o.turn ?? 0), c = Math.cos(a), s = Math.sin(a), L = l * (1 + (o.vary ?? 0) * Math.sin(i * 2.3)); return blade([[c * r0, y, s * r0], [c * (r0 + L * .5), y + up * .6, s * (r0 + L * .5)], [c * (r0 + L), y + up - (o.droop ?? 0), s * (r0 + L)]], w, slot, { normal: up > .1 ? [c, 0, s] : [0, 1, 0], ...o }); });
+// a banana's curve and its thickness along it
+const BANANA = arcXY(10, .95, 1.1, -.92, .82), BANANA_R = [.03, .085, .12, .138, .145, .145, .14, .128, .1, .066, .048];
 
 const THINGS = [];
 /** One thing: key, family, metres across its longest side, the words for it, its materials (up to 4), its shapes. */
@@ -65,74 +79,141 @@ const THINGS = [];
 const T = (key, family, size, names, materials, shapes, o = {}) => THINGS.push({ key, family, size, names, materials, shapes, view: o.view || 'xy', blend: o.blend, res: o.res, tile: o.tile });
 
 // ================================================================ fruit and vegetables
-T('apple', 'food', .09, ['apple', 'apples', 'red apple', 'green apple'], [m('plastic', '#c3262d'), m('bark', '#4a3220'), m('fabric', '#3f8a35')], [
-  sball(.42, 0, .42, 0, 0, { scale: [1, .92, 1] }), sball(.12, 0, .82, 0, 0, { cut: true }), cylT(.025, .035, .22, .02, .86, 0, 1, { rot: [0, 0, .25] }),
-  ext([[0, 0], [.12, .06], [.2, 0], [.12, -.04]], .01, .06, .95, 0, 2)], { blend: .06 });
-T('pear', 'food', .11, ['pear', 'pears'], [m('plastic', '#a9c14a'), m('bark', '#4a3220')], [
-  lathe(smooth([[0, 0], [.3, .03], [.42, .2], [.38, .42], [.22, .62], [.17, .8], [.1, .9], [0, .92]])), cyl(.025, .16, .01, .98, 0, 1, { rot: [0, 0, .2] })]);
-T('orange', 'food', .08, ['orange', 'oranges', 'tangerine', 'clementine', 'mandarin'], [m('plastic', '#f08a1c'), m('fabric', '#3f8a35')], [ball(.48, 0, .48, 0, 0, { seg: 28 }), cyl(.04, .06, 0, .97, 0, 1)]);
-T('lemon', 'food', .09, ['lemon', 'lemons'], [m('plastic', '#f2d93a')], [ball(.32, 0, .32, 0, 0, { scale: [1.45, 1, 1], seg: 24 }), cone(.08, .12, .44, .32, 0, 0, { rot: [0, 0, -Math.PI / 2] }), cone(.08, .12, -.44, .32, 0, 0, { rot: [0, 0, Math.PI / 2] })]);
-T('banana', 'food', .2, ['banana', 'bananas'], [m('plastic', '#f1d14a'), m('bark', '#5a5228'), m('plastic', '#a8b83a')], [
-  ...arcXY(9, .66, .8, -1.15, 1.1).slice(0, -1).map((p, i) => { const q = arcXY(9, .66, .8, -1.15, 1.1)[i + 1], t = (i + .5) / 9; return scap(p, q, .04 + .085 * Math.sin(Math.PI * Math.min(1, t * 1.1)) ** .7, t > .8 ? 2 : 0, { scale: [1, 1, .86] }); }),
-  cylT(.026, .034, .17, .66 * Math.sin(1.1) + .06, .8 - .66 * Math.cos(1.1) + .08, 0, 1, { rot: [0, 0, -.8] }), cylT(.03, .03, .025, .66 * Math.sin(1.1) + .12, .8 - .66 * Math.cos(1.1) + .14, 0, 1, { rot: [0, 0, -.8] }),
-  ball(.032, .66 * Math.sin(-1.15) - .015, .8 - .66 * Math.cos(-1.15) + .02, 0, 1, { scale: [1, 1, .9] })], { blend: .05 });
-T('cherry', 'food', .05, ['cherry', 'cherries'], [m('plastic', '#a3101c'), m('fabric', '#3f6a25')], [
-  ball(.2, -.18, .2, 0), ball(.2, .2, .22, 0), cap([-.18, .38, 0], [0, .95, 0], .02, 1), cap([.2, .4, 0], [0, .95, 0], .02, 1)]);
-T('grapes', 'food', .14, ['grapes', 'grape', 'bunch of grapes', 'vine'], [m('plastic', '#6d2a7a'), m('bark', '#4a3220')], [
-  ...[[0, .15], [-.12, .3], [.12, .3], [-.22, .48], [0, .46], [.22, .48], [-.28, .66], [-.1, .64], [.1, .64], [.28, .66], [-.16, .82], [.16, .82], [0, .8]].map(([x, y], i) => ball(.12, x, y, (i % 3 - 1) * .08)),
-  cyl(.03, .16, 0, .96, 0, 1)]);
-T('strawberry', 'food', .05, ['strawberry', 'strawberries'], [m('plastic', '#d8232f'), m('fabric', '#3f8a35')], [
-  lathe(smooth([[0, 0], [.12, .06], [.32, .38], [.4, .62], [.34, .78], [0, .8]])), ...ring(6, a => ext([[0, 0], [.22, .05], [0, .08]], .02, Math.cos(a) * .05, .8, Math.sin(a) * .05, 1, { rot: [0, -a, .2] }))]);
-T('watermelon', 'food', .35, ['watermelon', 'melon', 'watermelons'], [m('stripes', '#2f7a2f', { stripe: '#9ccf5a', angle: 0, count: 1 })], [ball(.36, 0, .36, 0, 0, { scale: [1, 1.35, 1], rot: [0, 0, Math.PI / 2], seg: 28, uv: [8, 2] })]);
-T('pumpkin', 'food', .4, ['pumpkin', 'pumpkins', 'squash', 'gourd'], [m('plastic', '#e8761c'), m('bark', '#4f5a26')], [
-  ...ring(8, a => sball(.3, Math.cos(a) * .2, .32, Math.sin(a) * .2, 0, { scale: [.8, .95, .8] })), cylT(.05, .08, .2, .02, .7, 0, 1, { rot: [0, 0, .25] })], { blend: .05 });
-T('tomato', 'food', .08, ['tomato', 'tomatoes'], [m('plastic', '#d82a1f'), m('fabric', '#3f8a35')], [ball(.42, 0, .38, 0, 0, { scale: [1.1, .85, 1.1], seg: 26 }), ...ring(5, a => ext([[0, 0], [.18, .03], [0, .06]], .02, 0, .72, 0, 1, { rot: [Math.PI / 2, 0, a] }))]);
-T('carrot', 'food', .2, ['carrot', 'carrots'], [m('plastic', '#ec7a1e'), m('fabric', '#3f8a35')], [
-  cone(.12, .7, 0, .25, 0, 0, { rot: [Math.PI, 0, 0], seg: 14 }), ...[-.05, 0, .05].map((x, i) => cap([0, .26, 0], [x * 3, .5 + i * .08, 0], .025, 1))]);
-T('potato', 'food', .1, ['potato', 'potatoes', 'spud'], [m('dirt', '#b08a55')], [sball(.3, -.12, .28, 0), sball(.28, .14, .26, .02), sball(.22, 0, .3, -.06)], { blend: .12 });
-T('corn', 'food', .25, ['corn', 'corn on the cob', 'sweetcorn', 'maize'], [m('tiles', '#f2c84a', { grout: '#c8962a' }), m('fabric', '#8fae4a')], [
-  cap([0, .12, 0], [0, .85, 0], .13), ext([[0, 0], [.1, .3], [.04, .75], [-.04, .3]], .02, -.08, .05, .05, 1, { rot: [0, 0, .15] }), ext([[0, 0], [.1, .3], [.04, .7], [-.04, .3]], .02, .08, .05, -.05, 1, { rot: [0, 0, -.2] })]);
-T('pineapple', 'food', .3, ['pineapple', 'pineapples'], [m('cobbles', '#c99a2e', { dark: '#7a5418', gap: '#4a3010' }), m('fabric', '#3f8a35')], [
-  lathe([[0, 0], [.2, .02], [.26, .2], [.24, .45], [.14, .6], [0, .62]]), ...ring(7, a => ext([[0, 0], [.04, .2], [0, .42], [-.04, .2]], .02, Math.cos(a) * .04, .56, Math.sin(a) * .04, 1, { rot: [0, -a, .35] }))]);
-T('coconut', 'food', .12, ['coconut', 'coconuts'], [m('bark', '#6b4a2a')], [sball(.45, 0, .45, 0, 0, { scale: [1, 1.08, 1] })], { tile: .08 });
-T('peach', 'food', .08, ['peach', 'peaches', 'plum', 'apricot', 'nectarine'], [m('plastic', '#f0a070'), m('fabric', '#3f8a35')], [sball(.44, 0, .44, 0), sball(.3, .05, .44, .3, 0, { cut: true, scale: [.1, 1, .1] }), ext([[0, 0], [.14, .05], [.2, 0], [.14, -.04]], .01, .04, .9, 0, 1)]);
-T('avocado', 'food', .11, ['avocado', 'avocados'], [m('skin', '#2f4a1e')], [lathe(smooth([[0, 0], [.32, .06], [.4, .3], [.3, .58], [.2, .78], [0, .86]]))]);
-T('aubergine', 'food', .2, ['aubergine', 'eggplant'], [m('plastic', '#3f1d4a'), m('fabric', '#3f6a25')], [scap([-.3, .25, 0], [.25, .32, 0], .22), cylT(.05, .08, .2, .52, .38, 0, 1, { rot: [0, 0, -1.3] })], { blend: .1 });
-T('broccoli', 'food', .15, ['broccoli', 'cauliflower'], [m('dirt', '#3f7a2a', { dark: '#1e4a14' }), m('plastic', '#8fb456')], [cylT(.1, .14, .45, 0, .22, 0, 1), ...[[0, .62, 0], [-.22, .55, 0], [.22, .55, 0], [0, .55, .2], [0, .55, -.2], [-.12, .7, .1], [.12, .7, -.1]].map(([x, y, z]) => sball(.18, x, y, z))], { blend: .05 });
-T('mushroom cap', 'food', .08, ['button mushroom', 'toadstool cap'], [m('plastic', '#e8dcc8')], [lathe(smooth([[0, 0], [.18, 0], [.15, .35], [.45, .4], [.42, .6], [.2, .72], [0, .74]]))]);
+// (skins: peel, seeded and crust in recipes.js: a mottle, streaks, specks and pores, not one flat colour; stalks, leaves and
+// calyxes are swept blades, sweep() and blade() above)
+const LEAF = (colour = '#3f8a35') => m('peel', colour, { second: '#2a6a25', speck: '#8ab858', streaks: .4, specks: .05, gloss: .35 });
+const STALK = (colour = '#4a3a22') => m('peel', colour, { second: '#6a5a32', speck: '#2a2014', streaks: .7, specks: .2, gloss: .1 });
+T('apple', 'food', .09, ['apple', 'apples', 'red apple', 'green apple'], [m('peel', '#c3262d', { second: '#e8a040', speck: '#f0d8a0', streaks: .7, specks: .35, gloss: .6 }), STALK(), LEAF()], [
+  lathe(smooth([[0, .05], [.16, .01], [.34, .06], [.45, .22], [.48, .42], [.45, .62], [.36, .78], [.22, .86], [.1, .82], [0, .74]]), 0, { seg: 48, ribs: 5, rib: .025 }),
+  sweep([[0, .74, 0], [.01, .86, 0], [.05, .98, 0]], [.026, .021, .018], 1), tor(.035, .012, 0, .055, 0, 1), ball(.02, 0, .045, 0, 1),
+  blade([[.04, .92, 0], [.16, .99, .04], [.32, .96, .03]], .075, 2, { normal: [0, 1, .2] })]);
+T('pear', 'food', .11, ['pear', 'pears'], [m('peel', '#a9c14a', { second: '#c8a040', speck: '#7a5a30', streaks: .45, specks: .6, gloss: .35 }), STALK()], [
+  lathe(smooth([[0, .04], [.2, 0], [.36, .07], [.44, .22], [.42, .4], [.3, .56], [.2, .7], [.15, .82], [.1, .9], [.04, .93], [0, .91]]), 0, { seg: 48 }),
+  sweep([[0, .9, 0], [.02, 1, 0], [.07, 1.08, 0]], [.024, .02, .018], 1), ball(.028, 0, .035, 0, 1)]);
+T('orange', 'food', .08, ['orange', 'oranges', 'tangerine', 'clementine', 'mandarin'], [m('peel', '#f08a1c', { second: '#f4a52a', speck: '#c86a10', streaks: .3, pores: .9, specks: .1, gloss: .45 }), LEAF('#4f7a2a')], [
+  lathe(smooth([[0, .03], [.25, 0], [.42, .1], [.5, .3], [.5, .5], [.44, .7], [.3, .86], [.12, .92], [.04, .9], [0, .88]]), 0, { seg: 56 }),
+  ...calyx(5, .01, .9, .07, .035, .015, 1, { thin: .3 }), cyl(.025, .04, 0, .92, 0, 1)]);
+T('lemon', 'food', .09, ['lemon', 'lemons'], [m('peel', '#f2d93a', { second: '#e6e04a', speck: '#c8b020', streaks: .3, pores: .85, specks: .05, gloss: .5 }), STALK('#6a6a2a')], [
+  sweep([[-.49, .33, 0], [-.42, .33, 0], [-.3, .33, 0], [-.1, .33, 0], [.1, .33, 0], [.3, .33, 0], [.42, .33, 0], [.49, .33, 0]], [.025, .1, .26, .32, .32, .26, .1, .025], 0, { sides: 48 }),
+  ball(.03, -.5, .33, 0, 1)]);
+T('banana', 'food', .2, ['banana', 'bananas'], [m('peel', '#f6d64c', { second: '#e8c23a', speck: '#6b4a1e', streaks: .3, specks: .3, gloss: .45 }), m('bark', '#3e3018'), m('peel', '#a9b546', { second: '#6a7a2a', speck: '#5a4a20', streaks: .5, specks: .2, gloss: .3 })], [
+  sweep(BANANA.slice(0, 10), BANANA_R.slice(0, 10), 0, { faces: 5, face: .45, sides: 40, flat: [1, .92] }),
+  sweep([BANANA[9], BANANA[10], [BANANA[10][0] + .05, BANANA[10][1] + .06, 0], [BANANA[10][0] + .11, BANANA[10][1] + .1, 0]], [.066, .048, .04, .04], 2, { faces: 5, face: .7, sides: 30 }),
+  cylT(.042, .044, .02, BANANA[10][0] + .118, BANANA[10][1] + .105, 0, 1, { rot: [0, 0, -1.05], seg: 5 }),
+  ball(.034, BANANA[0][0] - .004, BANANA[0][1] + .002, 0, 1, { scale: [1, 1, .9] })]);
+T('cherry', 'food', .05, ['cherry', 'cherries'], [m('peel', '#8a0a18', { second: '#b81c2a', streaks: .3, specks: 0, gloss: .9 }), STALK('#4a6a25'), LEAF()], [
+  ...[[-.17, 0, 0], [.19, .02, .05]].map(at => lathe(smooth([[0, .02], [.12, 0], [.19, .08], [.2, .2], [.16, .32], [.08, .37], [0, .34]]), 0, { seg: 40, at })),
+  sweep([[-.17, .34, 0], [-.12, .6, 0], [-.02, .85, 0], [.02, .95, 0]], .016, 1), sweep([[.19, .36, .05], [.16, .62, .03], [.07, .86, 0], [.02, .95, 0]], .016, 1),
+  blade([[.02, .95, 0], [.15, .99, -.05], [.32, .93, -.08]], .07, 2)]);
+const GRAPES = (() => { const out = []; let k = 0; for (let y = .8; y > .1; y -= .095) { const r0 = .05 + .25 * Math.min(1, (y - .06) / .55) ** .8, n = Math.max(1, Math.round(r0 * 21)); for (let i = 0; i < n; i++) { const a = i / n * PI2 + y * 7; out.push([Math.cos(a) * r0, y + .02 * Math.sin(k * 1.7), Math.sin(a) * r0 * .8, .092 + .014 * Math.sin(k++ * 2.1)]); } } return out; })();
+T('grapes', 'food', .14, ['grapes', 'grape', 'bunch of grapes', 'vine'], [m('peel', '#5a2468', { second: '#8a6a9a', speck: '#c0a8d0', streaks: .55, specks: .1, gloss: .15 }), STALK('#5a5a2a')], [
+  ...GRAPES.map(([x, y, z, r]) => ball(r, x, y, z, 0, { seg: 16, scale: [1, 1.12, 1] })),
+  sweep([[0, .72, 0], [0, .9, 0], [.03, 1, 0], [.08, 1.06, 0]], [.03, .028, .026, .024], 1), sweep([[0, .8, 0], [-.12, .72, .02], [-.2, .62, .04]], .014, 1)]);
+T('strawberry', 'food', .05, ['strawberry', 'strawberries'], [m('seeded', '#d8232f', { seed: '#f0cf5a' }), LEAF()], [
+  lathe(smooth([[0, 0], [.08, .04], [.24, .25], [.36, .5], [.4, .66], [.35, .78], [.18, .83], [0, .82]]), 0, { seg: 48, ribs: 7, rib: .03 }),
+  ...calyx(9, .05, .82, .2, .06, 0, 1, { droop: .07, thin: .2, vary: .2 }), sweep([[0, .82, 0], [.01, .95, 0], [.04, 1.02, 0]], .024, 1)]);
+T('watermelon', 'food', .35, ['watermelon', 'melon', 'watermelons'], [m('stripes', '#2f7a2f', { stripe: '#9ccf5a', angle: 0, count: 1 }), STALK('#5a6a2a')], [
+  ball(.36, 0, .36, 0, 0, { scale: [1, 1.35, 1], rot: [0, 0, PI / 2], seg: 48, uv: [8, 2] }), sweep([[.47, .36, 0], [.52, .38, 0], [.55, .42, .02], [.53, .46, .05]], .018, 1)]);
+T('pumpkin', 'food', .4, ['pumpkin', 'pumpkins', 'squash', 'gourd'], [m('peel', '#e8761c', { second: '#f0a040', speck: '#c86010', streaks: .5, specks: .15, gloss: .25 }), STALK('#5a6a2a')], [
+  lathe(smooth([[0, .12], [.2, .02], [.38, .04], [.48, .16], [.52, .34], [.48, .52], [.36, .64], [.18, .68], [.08, .62], [0, .6]]), 0, { seg: 72, ribs: 10, rib: .1 }),
+  sweep([[0, .58, 0], [.01, .72, 0], [.05, .84, .01], [.11, .88, .02]], [.07, .06, .05, .045], 1, { faces: 6, face: .4 })]);
+T('tomato', 'food', .08, ['tomato', 'tomatoes'], [m('peel', '#d82a1f', { second: '#e85a2a', streaks: .25, specks: .05, gloss: .85 }), LEAF()], [
+  lathe(smooth([[0, .06], [.2, 0], [.4, .06], [.52, .22], [.53, .4], [.46, .58], [.3, .7], [.12, .72], [0, .68]]), 0, { seg: 56, ribs: 6, rib: .035 }),
+  ...calyx(5, .03, .69, .2, .045, .03, 1, { droop: .06, thin: .25, vary: .3 }), sweep([[0, .68, 0], [0, .78, 0], [.03, .84, 0]], .022, 1)]);
+T('carrot', 'food', .2, ['carrot', 'carrots'], [m('peel', '#ec7a1e', { second: '#d8601a', speck: '#b85010', streaks: .8, specks: .2, gloss: .2 }), LEAF('#4a8a35')], [
+  sweep([[0, .62, 0], [0, .5, 0], [.005, .35, 0], [.015, .18, 0], [.03, .04, 0], [.04, 0, 0]], [.12, .125, .11, .08, .04, .008], 0, { sides: 32 }),
+  ...[.5, .38, .26, .15].map((y, i) => tor([.125, .11, .09, .07][i], .007, 0, y, 0)),
+  ...ring(5, (a, i) => { const c = Math.cos(a), s = Math.sin(a), L = .3 + .06 * (i % 3), tip = [c * .16, .62 + L, s * .16]; return [sweep(bend([0, .6, 0], tip, .04, 4, [c, 0, s]), [.018, .016, .014, .012, .01], 1), ...[.45, .7, 1].map(t => blade([[c * .16 * t, .62 + L * t, s * .16 * t], [c * (.16 * t + .05), .62 + L * t + .05, s * (.16 * t + .05)], [c * (.16 * t + .1), .62 + L * t + .07, s * (.16 * t + .1)]], .03, 1, { thin: .25 }))]; }).flat()]);
+T('potato', 'food', .1, ['potato', 'potatoes', 'spud'], [m('peel', '#b08a55', { second: '#8a6a3a', speck: '#5a4026', streaks: .5, specks: .7, gloss: 0 })], [
+  sball(.3, -.12, .28, 0), sball(.28, .14, .26, .02), sball(.22, 0, .3, -.06), sball(.18, .05, .34, .12),
+  ...[[-.36, .34, .05], [.1, .5, .1], [.38, .3, -.05], [-.1, .45, -.2], [.2, .2, .26]].map(([x, y, z]) => S(ball(.028, x, y, z, 0, { cut: true })))], { blend: .12 });
+T('corn', 'food', .25, ['corn', 'corn on the cob', 'sweetcorn', 'maize'], [m('tiles', '#f2c84a', { grout: '#c8962a' }), m('peel', '#8fae4a', { second: '#c8c878', streaks: .8, specks: 0, gloss: .1 }), m('fabric', '#d8b878')], [
+  lathe(smooth([[0, .1], [.12, .12], [.14, .3], [.14, .6], [.11, .82], [.05, .93], [0, .95]]), 0, { seg: 40 }),
+  ...[[-1, .25, .05], [1, .2, -.05], [.2, .3, 1]].map(([x, h, z]) => blade([[x * .03, .06, z * .03], [x * .14, .3, z * .14], [x * .22, .55 + h * .2, z * .22], [x * .3, .7 + h * .3, z * .3]], .16, 1, { thin: .08, normal: [x, 0, z] })),
+  ...ring(6, a => sweep(bend([0, .93, 0], [Math.cos(a) * .12, 1.04, Math.sin(a) * .12], .03, 3), .008, 2))]);
+T('pineapple', 'food', .3, ['pineapple', 'pineapples'], [m('cobbles', '#c99a2e', { dark: '#7a5418', gap: '#4a3010' }), LEAF('#4a7a3a')], [
+  lathe(smooth([[0, 0], [.18, 0], [.25, .1], [.27, .25], [.25, .42], [.18, .55], [.1, .6], [0, .6]]), 0, { seg: 48 }),
+  ...calyx(8, .03, .58, .3, .05, .3, 1, { droop: .06, thin: .16, vary: .2 }), ...calyx(7, .02, .6, .24, .045, .32, 1, { turn: .4, thin: .16 }), ...calyx(5, .01, .62, .18, .04, .3, 1, { turn: .9, thin: .16 })]);
+T('coconut', 'food', .12, ['coconut', 'coconuts'], [m('bark', '#6b4a2a'), m('leather', '#2a1a10')], [sball(.45, 0, .45, 0, 0, { scale: [1, 1.08, 1] }), ...ring(3, a => ball(.045, Math.cos(a) * .09, .93, Math.sin(a) * .09, 1, { scale: [1, .6, 1] }))], { tile: .08 });
+T('peach', 'food', .08, ['peach', 'peaches', 'plum', 'apricot', 'nectarine'], [m('peel', '#f0a070', { second: '#d8483a', speck: '#f4c890', streaks: .5, specks: .1, gloss: .1 }), LEAF(), STALK()], [
+  sball(.44, 0, .44, 0), sball(.3, .05, .44, .3, 0, { cut: true, scale: [.1, 1, .1] }), sweep([[.02, .84, 0], [.03, .94, 0]], .025, 2),
+  blade([[.03, .92, 0], [.14, .98, .04], [.3, .95, .05]], .075, 1)]);
+T('avocado', 'food', .11, ['avocado', 'avocados'], [m('skin', '#2f4a1e'), STALK('#5a4a2a')], [lathe(smooth([[0, 0], [.32, .06], [.4, .3], [.3, .58], [.2, .78], [0, .86]]), 0, { seg: 48 }), cylT(.03, .04, .06, 0, .87, 0, 1)]);
+T('aubergine', 'food', .2, ['aubergine', 'eggplant'], [m('peel', '#3f1d4a', { second: '#5a2a6a', streaks: .3, specks: 0, gloss: .9 }), LEAF('#5a7a3a')], [
+  sweep([[-.44, .22, 0], [-.25, .24, 0], [-.05, .27, 0], [.15, .31, 0], [.3, .35, 0], [.42, .38, 0]], [.06, .21, .24, .2, .13, .085], 0, { sides: 40 }),
+  ...ring(5, a => blade([[.42, .38 + Math.cos(a) * .05, Math.sin(a) * .05], [.36, .38 + Math.cos(a) * .11, Math.sin(a) * .11], [.25, .38 + Math.cos(a) * .12, Math.sin(a) * .12]], .07, 1, { thin: .2, normal: [0, Math.cos(a), Math.sin(a)] })),
+  sweep([[.4, .38, 0], [.5, .4, 0], [.57, .45, 0]], [.055, .042, .036], 1, { faces: 6, face: .5 })]);
+const FLORETS = Array.from({ length: 22 }, (_, i) => { const y = 1 - (i + .5) / 22 * .62, r = Math.sqrt(1 - y * y), a = i * 2.39996; return [Math.cos(a) * r * .34, .5 + y * .3, Math.sin(a) * r * .34]; });
+T('broccoli', 'food', .15, ['broccoli', 'cauliflower'], [m('dirt', '#3f7a2a', { dark: '#1e4a14' }), m('peel', '#8fb456', { second: '#b8cc80', streaks: .6, specks: 0, gloss: .15 })], [
+  sweep([[0, 0, 0], [0, .2, 0], [0, .42, 0]], [.1, .085, .1], 1, { sides: 24 }), ...FLORETS.filter((_, i) => i % 4 === 1).map(([x, y, z]) => sweep([[0, .36, 0], [x * .6, y * .8, z * .6]], .035, 1)),
+  ...FLORETS.map(([x, y, z], i) => sball(.11 + .02 * Math.sin(i * 1.7), x, y, z))], { blend: .04 });
+T('mushroom cap', 'food', .08, ['button mushroom', 'toadstool cap'], [m('peel', '#e8dcc8', { second: '#d8c4a8', speck: '#b8a080', streaks: .3, specks: .2, gloss: .1 }), m('fabric', '#b8a890')], [
+  lathe(smooth([[0, 0], [.18, 0], [.15, .35], [.45, .4], [.42, .6], [.2, .72], [0, .74]]), 0, { seg: 48 }), ...ring(30, a => box(.25, .045, .006, Math.cos(a) * .29, .385, Math.sin(a) * .29, 1, { rot: [0, -a, 0], round: 0 }))]);
 
 // ================================================================ food
-T('bread', 'food', .3, ['bread', 'loaf', 'loaf of bread'], [m('fabric', '#c88a42')], [sbox(.9, .3, .5, 0, .15, 0, 0, { round: .12 }), sball(.45, 0, .3, 0, 0, { scale: [1.05, .45, .58] }),
-  ...[-.25, 0, .25].map(x => S(cap([x - .06, .5, -.18], [x + .06, .5, .18], .028, 0, { cut: true })))], { blend: .08 });
-T('baguette', 'food', .6, ['baguette', 'french stick'], [m('fabric', '#cf9248')], [cap([-.45, .08, 0], [.45, .08, 0], .08)]);
-T('cake', 'food', .3, ['cake', 'birthday cake', 'gateau'], [m('fabric', '#f4e1d0'), m('plastic', '#e04a7a'), m('plastic', '#f8f2c0'), m('plastic', '#f6c430')], [
-  cyl(.45, .3, 0, .15, 0, 0, { seg: 40 }), cyl(.46, .05, 0, .32, 0, 1, { seg: 40 }), cyl(.3, .22, 0, .45, 0, 0, { seg: 36 }), tor(.3, .03, 0, .57, 0, 1),
-  ...ring(5, a => cyl(.02, .14, Math.cos(a) * .18, .63, Math.sin(a) * .18, 2)), ...ring(5, a => ball(.025, Math.cos(a) * .18, .72, Math.sin(a) * .18, 3))]);
-T('cupcake', 'food', .08, ['cupcake', 'muffin', 'fairy cake'], [m('fabric', '#c8a070'), m('fabric', '#f6c0d4'), m('plastic', '#c3262d')], [
-  lathe([[0, 0], [.28, 0], [.36, .4], [0, .4]], 0, { seg: 16 }), sball(.34, 0, .52, 0, 1, { scale: [1.1, .7, 1.1] }), sball(.2, 0, .7, 0, 1), ball(.07, 0, .9, 0, 2)], { blend: .06 });
-T('donut', 'food', .1, ['donut', 'doughnut', 'donuts', 'bagel'], [m('fabric', '#d8a060'), m('plastic', '#f08ab8'), m('plastic', '#f4e04a'), m('plastic', '#4ab8e8')], [
-  tor(.3, .16, 0, .16, 0, 0, { seg: 12, tubSeg: 28, scale: [1, .8, 1] }), tor(.3, .165, 0, .19, 0, 1, { seg: 12, tubSeg: 28, scale: [1, .7, 1] }),
-  ...ring(18, (a, i) => { const r = .22 + .14 * (i % 3) / 2; return box(.06, .022, .022, Math.cos(a + .12) * r, .31, Math.sin(a + .12) * r, 2 + (i % 2), { rot: [0, -a - Math.PI / 2 - .4 * (i % 3 - 1), 0], round: 0 }); })]);   // (sprinkles: plain boxes, a few triangles each)
-T('pizza', 'food', .35, ['pizza', 'pizzas'], [m('fabric', '#e0a85a'), m('plastic', '#d84a2a'), m('plastic', '#a01818')], [
-  cyl(.5, .04, 0, .02, 0, 0, { seg: 40 }), tor(.48, .03, 0, .04, 0, 0, { tubSeg: 40 }), cyl(.46, .02, 0, .05, 0, 1, { seg: 40 }), ...[[.2, .1], [-.15, .2], [.05, -.25], [-.25, -.12], [.22, -.18]].map(([x, z]) => cyl(.07, .02, x, .07, z, 2))]);
-T('burger', 'food', .12, ['burger', 'hamburger', 'cheeseburger', 'sandwich bun'], [m('fabric', '#d39a52'), m('leather', '#5a3020'), m('plastic', '#f2c43a'), m('fabric', '#4a9a3a')], [
-  lathe([[0, .5], [.42, .5], [.45, .62], [.36, .8], [0, .86]]), cyl(.43, .1, 0, .1, 0), cyl(.46, .12, 0, .26, 0, 1), box(.9, .03, .9, 0, .34, 0, 2, { rot: [0, .7, 0], round: .005 }), cyl(.48, .04, 0, .4, 0, 3, { seg: 14 }), cyl(.43, .08, 0, .46, 0)]);
-T('sandwich', 'food', .15, ['sandwich'], [m('fabric', '#e9cf9a'), m('fabric', '#4a9a3a'), m('plastic', '#d84a2a')], [
-  ext([[-.5, 0], [.5, 0], [0, .8]], .12, 0, 0, .3), ext([[-.5, 0], [.5, 0], [0, .8]], .05, 0, 0, .2, 1), ext([[-.48, 0], [.48, 0], [0, .76]], .05, 0, 0, .15, 2), ext([[-.5, 0], [.5, 0], [0, .8]], .12, 0, 0, .05)], { view: 'xy' });
-T('cheese', 'food', .15, ['cheese', 'wedge of cheese', 'cheese wedge'], [m('plastic', '#f2c84a')], [ext([[0, 0], [1, 0], [1, .45]], .55, -.5, 0, 0, 0, { bevel: .01, holes: [around(10, () => .06, .78, .14)] }), S(ball(.07, .1, .05, .28, 0, { cut: true })), S(ball(.05, -.1, .03, .28, 0, { cut: true }))]);
-T('egg', 'food', .06, ['egg', 'eggs', 'easter egg', 'dragon egg'], [m('plastic', '#f2e6d0')], [R(lathe(smooth([[0, 0], [.2, .02], [.31, .14], [.33, .3], [.29, .5], [.2, .66], [.1, .74], [0, .76]]), 0, { seg: 40 }))]);
-T('ice cream', 'food', .18, ['ice cream', 'ice-cream', 'ice cream cone', 'cone of ice cream', 'gelato'], [m('fabric', '#d9a35e'), m('fabric', '#f7d0de'), m('fabric', '#f4ecd8')], [
-  cone(.2, .6, 0, .6, 0, 0, { rot: [Math.PI, 0, 0] }), sball(.22, 0, .7, 0, 1), sball(.18, 0, .9, 0, 2)], { blend: .03 });
-T('lollipop', 'food', .2, ['lollipop', 'lolly', 'sucker'], [m('stripes', '#f04a8a', { stripe: '#ffffff' }), m('plastic', '#f4f0e4')], [cyl(.35, .1, 0, .62, 0, 0, { rot: [Math.PI / 2, 0, 0], seg: 36 }), cyl(.025, .6, 0, .3, 0, 1)]);
-T('candy', 'food', .06, ['candy', 'sweet', 'sweets', 'bonbon', 'toffee'], [m('stripes', '#e8343a', { stripe: '#ffffff', angle: 1, count: 1 })], [ball(.22, 0, .25, 0, 0, { scale: [1, 1.3, 1], rot: [0, 0, Math.PI / 2], uv: [3, 2] }), cone(.16, .24, .25, .25, 0, 0, { rot: [0, 0, Math.PI / 2] }), cone(.16, .24, -.25, .25, 0, 0, { rot: [0, 0, -Math.PI / 2] })]);
-T('cookie', 'food', .08, ['cookie', 'biscuit', 'cookies'], [m('fabric', '#c88a4a'), m('leather', '#3a2416')], [cyl(.5, .1, 0, .05, 0, 0, { seg: 30 }), ...[[.2, .1], [-.2, .2], [.05, -.25], [-.2, -.15], [.25, -.2], [0, .05]].map(([x, z]) => ball(.05, x, .1, z, 1))]);
-T('pie', 'food', .25, ['pie', 'tart', 'apple pie'], [m('fabric', '#d8a258'), m('brushed', '#a8b0bc')], [lathe([[0, 0], [.42, 0], [.5, .18], [.52, .2], [0, .2]], 1), lathe([[.5, .18], [.46, .26], [.2, .3], [0, .31], [0, .19]], 0)]);
-T('sausage', 'food', .15, ['sausage'], [m('leather', '#9a4a2a')], [cap([-.4, .1, 0], [.4, .1, 0], .1)]);
-T('drumstick', 'food', .15, ['drumstick', 'chicken leg', 'leg of meat', 'meat'], [m('leather', '#a8642a'), m('plastic', '#f2ead8')], [sball(.25, .2, .25, 0, 0, { scale: [1.4, 1, 1] }), cyl(.05, .4, -.25, .2, 0, 1, { rot: [0, 0, Math.PI / 2] }), ball(.07, -.47, .24, .05, 1), ball(.07, -.47, .16, -.05, 1)]);
-T('steak', 'food', .2, ['steak', 'ham'], [m('leather', '#6e3420'), m('plastic', '#2a1610')], [
-  { puff: around(18, a => .42 + .07 * Math.sin(a * 2 + .5) + .04 * Math.sin(a * 5)), depth: .13, slot: 0, rot: [-Math.PI / 2, 0, 0], at: [0, .07, 0] },
+const CRUST = (colour = '#c88a42', dark = '#6a3a14', flour = 0) => m('crust', colour, { dark, flour });
+T('bread', 'food', .3, ['bread', 'loaf', 'loaf of bread'], [CRUST('#c88a42', '#6a3a14', .35)], [sbox(.9, .3, .5, 0, .15, 0, 0, { round: .12 }), sball(.45, 0, .3, 0, 0, { scale: [1.05, .45, .58] }),
+  ...[-.3, -.1, .1, .3].map(x => S(cap([x - .07, .5, -.18], [x + .07, .5, .18], .03, 0, { cut: true })))], { blend: .08, res: 80 });
+T('baguette', 'food', .6, ['baguette', 'french stick'], [CRUST('#cf9248', '#7a4418', .5)], [scap([-.45, .09, 0], [.45, .09, 0], .09, 0, { scale: [1, .85, 1] }),
+  ...[-.32, -.16, 0, .16, .32].map(x => S(cap([x - .07, .17, -.05], [x + .07, .17, .05], .022, 0, { cut: true })))], { blend: .03, res: 96 });
+const CANDLE = PI2 / 5;
+T('cake', 'food', .3, ['cake', 'birthday cake', 'gateau'], [m('plastic', '#f8efe4'), m('plastic', '#e04a7a'), m('stripes', '#f8f2c0', { stripe: '#4ab8e8', angle: 1, count: 2, wear: 0 }), m('plastic', '#f6c430')], [
+  cyl(.45, .3, 0, .15, 0, 0, { seg: 64 }), cyl(.31, .22, 0, .41, 0, 0, { seg: 56 }), cyl(.316, .03, 0, .525, 0, 1, { seg: 56 }),
+  ...ring(30, a => ball(.034, Math.cos(a) * .452, .3, Math.sin(a) * .452, 1)), ...ring(30, a => ball(.03, Math.cos(a) * .452, .025, Math.sin(a) * .452, 1)),
+  ...ring(22, a => ball(.026, Math.cos(a) * .312, .31, Math.sin(a) * .312, 1)),
+  ...ring(14, (a, i) => cap([Math.cos(a) * .318, .52, Math.sin(a) * .318], [Math.cos(a) * .32, .46 - .035 * (i % 3), Math.sin(a) * .32], .02, 1)),
+  ...ring(5, a => cyl(.022, .16, Math.cos(a) * .18, .62, Math.sin(a) * .18, 2, { uv: [1, 2] })),
+  ...ring(5, a => lathe(smooth([[0, 0], [.022, .02], [.028, .045], [.014, .08], [0, .1]]), 3, { at: [Math.cos(a) * .18, .7, Math.sin(a) * .18] }))]);
+T('cupcake', 'food', .08, ['cupcake', 'muffin', 'fairy cake'], [m('stripes', '#f4f0e8', { stripe: '#e8a0c0', angle: 2, count: 6, wear: 0 }), m('plastic', '#f6c0d4'), m('peel', '#b81020', { second: '#d82a30', streaks: .2, specks: 0, gloss: .9 }), CRUST('#b87a3a', '#7a4418')], [
+  lathe([[0, 0], [.27, 0], [.36, .42], [.34, .42], [0, .42]], 0, { seg: 54, ribs: 18, rib: .05 }), sball(.33, 0, .45, 0, 3, { scale: [1.05, .45, 1.05] }),
+  sweep(helix(60, 2.6, .27, .03, .5, .88), Array.from({ length: 61 }, (_, i) => .12 - .07 * i / 60), 1, { sides: 24, ribs: 6, rib: .14 }),
+  ball(.07, 0, .97, 0, 2, { seg: 24 }), sweep([[0, 1.02, 0], [.02, 1.1, 0], [.06, 1.15, 0]], .01, 2)]);
+T('donut', 'food', .1, ['donut', 'doughnut', 'donuts', 'bagel'], [CRUST('#d8a060', '#a86a2a'), m('plastic', '#f08ab8'), m('plastic', '#f4e04a'), m('plastic', '#4ab8e8')], [
+  tor(.3, .16, 0, .16, 0, 0, { seg: 20, tubSeg: 48, scale: [1, .8, 1] }), tor(.3, .165, 0, .19, 0, 1, { seg: 20, tubSeg: 48, scale: [1, .7, 1] }),
+  ...ring(12, (a, i) => cap([Math.cos(a) * .44, .2, Math.sin(a) * .44], [Math.cos(a) * .46, .14 - .02 * (i % 3), Math.sin(a) * .46], .03, 1)),
+  ...ring(18, (a, i) => { const r = .22 + .14 * (i % 3) / 2; return box(.06, .022, .022, Math.cos(a + .12) * r, .31, Math.sin(a + .12) * r, 2 + (i % 2), { rot: [0, -a - PI / 2 - .4 * (i % 3 - 1), 0], round: 0 }); })]);   // (sprinkles: plain boxes, a few triangles each)
+T('pizza', 'food', .35, ['pizza', 'pizzas'], [CRUST('#e0a85a', '#8a4a18', .15), m('peel', '#f2c860', { second: '#e8a040', speck: '#c83a1a', streaks: .8, specks: .45, gloss: .5 }), m('peel', '#a8241a', { second: '#7a1410', speck: '#e8c0a0', streaks: .4, specks: .6, gloss: .4 }), LEAF('#2f7a2a')], [
+  cyl(.5, .04, 0, .02, 0, 0, { seg: 64 }), tor(.48, .045, 0, .05, 0, 0, { seg: 14, tubSeg: 64, scale: [1, .9, 1] }), cyl(.45, .03, 0, .055, 0, 1, { seg: 64 }),
+  ...[[.2, .1], [-.15, .2], [.05, -.25], [-.25, -.12], [.22, -.18], [-.02, .02], [.3, .12], [-.12, -.3], [.1, .32]].map(([x, z]) => cyl(.068, .018, x, .078, z, 2, { scale: [1, 1, 1] })),
+  ...[[.08, .16, .5], [-.22, .02, 2], [.14, -.08, 4], [-.06, -.18, 1]].map(([x, z, a]) => blade([[x, .09, z], [x + Math.cos(a) * .05, .095, z + Math.sin(a) * .05], [x + Math.cos(a) * .1, .09, z + Math.sin(a) * .1]], .04, 3))]);
+T('burger', 'food', .12, ['burger', 'hamburger', 'cheeseburger', 'sandwich bun'], [CRUST('#d39a52', '#8a4a1a'), CRUST('#5a3020', '#2a160c'), m('plastic', '#f6c83c'), m('peel', '#5aa83a', { second: '#8acc5a', streaks: .6, specks: 0, gloss: .3 })], [
+  lathe(smooth([[0, .5], [.4, .5], [.45, .56], [.44, .66], [.36, .78], [.2, .85], [0, .87]]), 0, { seg: 48 }), lathe(smooth([[0, .02], [.4, .02], [.44, .07], [.43, .15], [0, .16]]), 0, { seg: 48 }),
+  ...Array.from({ length: 16 }, (_, i) => { const a = i * 2.4, r = .1 + .25 * ((i * .618) % 1), y = .5 + .37 * Math.sqrt(Math.max(0, 1 - (r / .46) ** 2)); return ball(.02, Math.cos(a) * r, y, Math.sin(a) * r, 2, { scale: [1.5, .6, 1], rot: [0, a, 0] }); }),
+  lathe(smooth([[0, .17], [.45, .17], [.48, .23], [.46, .3], [0, .31]]), 1, { seg: 40, ribs: 12, rib: .03 }),
+  box(.78, .025, .78, 0, .33, 0, 2, { rot: [0, .7, 0], round: .006 }), ...ring(4, a => box(.1, .02, .12, Math.cos(a + .7 + PI / 4) * .5, .3, Math.sin(a + .7 + PI / 4) * .5, 2, { rot: [0, -a - .7 - PI / 4, -.6], round: .006 })),
+  lathe([[0, .38], [.5, .38], [.5, .42], [0, .44]], 3, { seg: 64, ribs: 14, rib: .14 })]);
+const SLICE = k => [[-.5 * k, 0], [.5 * k, 0], [0, .8 * k]], WAVY = k => Array.from({ length: 36 }, (_, i) => { const t = i / 36 * 3, e = Math.floor(t), f = t - e, A = SLICE(k)[e], B = SLICE(k)[(e + 1) % 3], w = .035 * Math.sin(f * PI * 7); return [A[0] + (B[0] - A[0]) * f - (B[1] - A[1]) * w * 1.3, A[1] + (B[1] - A[1]) * f + (B[0] - A[0]) * w * 1.3]; });
+T('sandwich', 'food', .15, ['sandwich'], [CRUST('#e9cf9a', '#b07a3a'), m('peel', '#4a9a3a', { second: '#8acc5a', streaks: .6, specks: 0, gloss: .3 }), m('peel', '#d84a2a', { second: '#e87a4a', streaks: .3, specks: .2, speck: '#f0c080', gloss: .6 }), m('peel', '#e8a0a0', { second: '#f0c0b8', streaks: .6, specks: .05, gloss: .3 })], [
+  ext(SLICE(1), .12, 0, 0, .31, 0, { bevel: .03 }), ext(WAVY(1.04), .03, 0, -.01, .235, 1), ext(SLICE(.98), .04, 0, 0, .2, 3, { bevel: .01 }), ext(SLICE(.96), .04, 0, .01, .16, 2, { bevel: .008 }), ext(WAVY(1.03), .03, 0, -.01, .125, 1), ext(SLICE(1), .12, 0, 0, .05, 0, { bevel: .03 })], { view: 'xy' });
+T('cheese', 'food', .15, ['cheese', 'wedge of cheese', 'cheese wedge'], [m('peel', '#f2c84a', { second: '#f6d870', speck: '#e0b030', streaks: .3, specks: .1, gloss: .2 })], [
+  sbox(1, .45, .55, 0, .225, 0, 0, { round: .02 }), S(box(2, 1, 1, -.205, .68, 0, 0, { rot: [0, 0, .423], cut: true, round: 0 })),
+  ...[[.3, .15, .275, .07], [-.05, .08, .275, .05], [.15, .3, .275, .045], [.38, .05, -.275, .06], [.1, .2, .275, .03], [-.2, .05, -.275, .05], [.3, .36, 0, .06], [-.05, .17, .1, .05]].map(([x, y, z, r]) => S(ball(r, x, y, z, 0, { cut: true })))], { blend: .01, res: 96 });
+T('egg', 'food', .06, ['egg', 'eggs', 'easter egg', 'dragon egg'], [m('peel', '#f2e6d0', { second: '#e8d8bc', speck: '#c8a888', streaks: .3, specks: .25, gloss: .2 })], [R(lathe(smooth([[0, 0], [.2, .02], [.31, .14], [.33, .3], [.29, .5], [.2, .66], [.1, .74], [0, .76]]), 0, { seg: 48 }))]);
+T('ice cream', 'food', .18, ['ice cream', 'ice-cream', 'ice cream cone', 'cone of ice cream', 'gelato'], [m('tiles', '#d9a35e', { grout: '#a8703a' }), m('plastic', '#f7c0d4'), m('plastic', '#f4ecd8'), m('peel', '#b81020', { second: '#d82a30', streaks: .2, specks: 0, gloss: .9 })], [
+  lathe([[0, 0], [.03, .02], [.2, .6], [.22, .62], [0, .62]], 0, { seg: 40 }),
+  sball(.24, 0, .68, 0, 1, { scale: [1, .85, 1] }), ...ring(9, (a, i) => sball(.065, Math.cos(a) * .2, .6, Math.sin(a) * .2, 1)), ...ring(5, (a, i) => scap([Math.cos(a + .3) * .21, .6, Math.sin(a + .3) * .21], [Math.cos(a + .3) * .215, .52 - .04 * (i % 2), Math.sin(a + .3) * .215], .04, 1)),
+  sball(.19, 0, .9, 0, 2, { scale: [1, .9, 1] }), ...ring(8, a => sball(.05, Math.cos(a) * .16, .83, Math.sin(a) * .16, 2)),
+  ball(.055, 0, 1.08, 0, 3, { seg: 24 }), sweep([[0, 1.12, 0], [.02, 1.2, 0], [.06, 1.24, 0]], .01, 3)], { blend: .04 });
+const SPIRAL = (a0, n = 64) => Array.from({ length: n + 1 }, (_, i) => { const t = i / n, a = a0 + t * 3 * PI2, r = .03 + .29 * t; return [Math.cos(a) * r, .64 + Math.sin(a) * r, 0]; });
+T('lollipop', 'food', .2, ['lollipop', 'lolly', 'sucker'], [m('plastic', '#f04a8a', { gloss: .85 }), m('plastic', '#fbf4f0', { gloss: .85 }), m('plastic', '#f4f0e4')], [
+  sweep(SPIRAL(0), .058, 0, { sides: 16 }), sweep(SPIRAL(PI), .058, 1, { sides: 16 }), ball(.06, 0, .64, 0, 0), cyl(.33, .1, 0, .64, 0, 1, { rot: [PI / 2, 0, 0], seg: 48, scale: [.97, .9, .97] }), cyl(.025, .6, 0, .3, 0, 2)]);
+T('candy', 'food', .06, ['candy', 'sweet', 'sweets', 'bonbon', 'toffee'], [m('stripes', '#e8343a', { stripe: '#ffffff', angle: 1, count: 1 })], [ball(.22, 0, .25, 0, 0, { scale: [1, 1.3, 1], rot: [0, 0, PI / 2], uv: [3, 2], seg: 32 }),
+  lathe([[.03, 0], [.04, .05], [.17, .22], [0, .23]], 0, { seg: 32, ribs: 8, rib: .35, rot: [0, 0, -PI / 2], at: [.25, .25, 0] }), lathe([[.03, 0], [.04, .05], [.17, .22], [0, .23]], 0, { seg: 32, ribs: 8, rib: .35, rot: [0, 0, PI / 2], at: [-.25, .25, 0] })]);
+T('cookie', 'food', .08, ['cookie', 'biscuit', 'cookies'], [CRUST('#c88a4a', '#8a5020'), m('peel', '#3a2416', { second: '#2a180c', streaks: .4, specks: 0, gloss: .35 })], [
+  { puff: around(28, (a, i) => .5 + .025 * Math.sin(a * 5 + 1) + .015 * Math.sin(a * 11), 0, 0), depth: .13, slot: 0, rot: [-PI / 2, 0, 0], at: [0, .065, 0] },
+  ...[[.2, .1], [-.2, .2], [.05, -.25], [-.2, -.15], [.25, -.2], [0, .05], [.33, .2], [-.34, .02], [.1, .34], [-.05, -.4]].map(([x, z], i) => box(.07, .04, .06, x, .12, z, 1, { rot: [i * .3, i * 1.3, i * .2], round: .015 }))]);
+T('pie', 'food', .25, ['pie', 'tart', 'apple pie'], [CRUST('#d8a258', '#9a5a20'), m('brushed', '#a8b0bc'), m('peel', '#a8202a', { second: '#701018', streaks: .5, specks: 0, gloss: .7 })], [
+  lathe([[0, 0], [.42, 0], [.5, .18], [.53, .2], [0, .2]], 1, { seg: 64 }), cyl(.47, .02, 0, .2, 0, 2, { seg: 48 }),
+  ...ring(32, a => ball(.042, Math.cos(a) * .48, .23, Math.sin(a) * .48, 0, { scale: [1.2, .8, 1], rot: [0, -a, 0] })),
+  ...[-.27, -.09, .09, .27].map(x => box(.07, .03, .9 * Math.sqrt(1 - (x / .47) ** 2), x, .23, 0, 0, { round: .012 })), ...[-.27, -.09, .09, .27].map(z => box(.9 * Math.sqrt(1 - (z / .47) ** 2), .03, .07, 0, .25, z, 0, { round: .012 }))]);
+T('sausage', 'food', .15, ['sausage'], [m('peel', '#9a4a2a', { second: '#6a2a18', speck: '#c8805a', streaks: .5, specks: .2, gloss: .6 })], [
+  sweep(bend([-.42, .11, 0], [.42, .11, 0], .06, 6, [0, 0, 1]), [.06, .1, .105, .105, .105, .1, .06], 0, { sides: 28 }), ...[-1, 1].map(x => sweep([[x * .43, .11, 0], [x * .47, .11, 0], [x * .49, .12, .01]], [.03, .02, .012], 0, { faces: 5, face: .6 }))]);
+T('drumstick', 'food', .15, ['drumstick', 'chicken leg', 'leg of meat', 'meat'], [CRUST('#b8702a', '#7a3a10'), m('peel', '#f2ead8', { second: '#e0d4b8', streaks: .3, specks: 0, gloss: .2 })], [
+  sball(.25, .2, .25, 0, 0, { scale: [1.4, 1, 1] }), sball(.13, -.05, .25, 0, 0), sweep([[-.08, .24, 0], [-.3, .22, 0], [-.44, .22, 0]], [.055, .045, .05], 1), ball(.065, -.47, .26, .04, 1), ball(.065, -.47, .18, -.04, 1)], { blend: .08 });
+T('steak', 'food', .2, ['steak', 'ham'], [CRUST('#7a3a22', '#3a1a0c'), m('plastic', '#2a1610')], [
+  { puff: around(28, a => .42 + .07 * Math.sin(a * 2 + .5) + .04 * Math.sin(a * 5)), depth: .13, slot: 0, rot: [-PI / 2, 0, 0], at: [0, .07, 0] },
   ...[-.2, -.07, .06, .19].map(x => box(.05, .008, .5 - Math.abs(x) * .7, x, .134, 0, 1, { rot: [0, .6, 0], round: .004 }))]);   // (grill marks seared into its top, not stood on it)
-T('bone', 'food', .25, ['bone', 'dog bone', 'bones'], [m('plastic', '#efe6d0')], [cyl(.07, .7, 0, .15, 0, 0, { rot: [0, 0, Math.PI / 2] }), ...[[-.38, .08], [-.38, -.08], [.38, .08], [.38, -.08]].map(([x, z]) => ball(.11, x, .15, z))]);
+T('bone', 'food', .25, ['bone', 'dog bone', 'bones'], [m('peel', '#efe6d0', { second: '#d8ccb0', speck: '#c8b898', streaks: .3, specks: .15, gloss: .1 })], [sweep([[-.38, .15, 0], [0, .15, 0], [.38, .15, 0]], [.08, .065, .08], 0, { sides: 24 }), ...[[-.38, .08], [-.38, -.08], [.38, .08], [.38, -.08]].map(([x, z]) => ball(.11, x, .15, z, 0, { seg: 28 }))]);
 T('cup of coffee', 'kitchen', .1, ['coffee', 'cup of coffee', 'cup of tea', 'tea', 'latte', 'espresso'], [m('plastic', '#f4f0e8'), m('leather', '#4a2a14')], [
   lathe([[0, 0], [.3, 0], [.34, .02], [.38, .7], [.35, .7], [.31, .05], [0, .05]], 0, { seg: 36 }), cyl(.34, .02, 0, .6, 0, 1, { seg: 36 }), tor(.15, .04, .4, .38, 0, 0, { rot: [Math.PI / 2, 0, 0] }), cyl(.6, .04, 0, .02, 0, 0, { seg: 36 })]);
 
@@ -548,7 +629,6 @@ T('sheep', 'animals', 1.2, ['sheep', 'lamb', 'ram', 'goat', 'llama', 'alpaca'], 
 T('horse figure', 'animals', 2, ['donkey', 'zebra', 'unicorn', 'giraffe', 'camel'], [m('fabric', '#a8703a'), m('fabric', '#3a2414')], [sbox(.8, .32, .3, 0, .78, 0, 0, { round: .14 }), scap([.38, .85, 0], [.55, 1.2, 0], .1), sbox(.32, .14, .14, .66, 1.24, 0, 0, { round: .06, rot: [0, 0, -.5] }), ...[[.3, .1], [.3, -.1], [-.3, .1], [-.3, -.1]].map(([x, z]) => cap([x, .7, z], [x, 0, z], .045)), sbox(.06, .35, .04, .45, 1.1, 0, 1, { rot: [0, 0, -.5] }), cap([-.42, .85, 0], [-.55, .5, 0], .03, 1)], { blend: .05 });
 
 // ================================================================ what players ask for in games: traps, pickups, goals, gear, beasts
-const PI = Math.PI;
 // a coil: n turns of r round the upright axis from y0 to y1, as short capsules
 // a closed outline made smooth (Catmull-Rom round the loop, k points a side; smooth() is for a lathe's open one, x >= 0)
 const loop = (p, k = 3) => p.flatMap((b, i) => { const a = p[(i - 1 + p.length) % p.length], c = p[(i + 1) % p.length], d = p[(i + 2) % p.length]; return Array.from({ length: k }, (_, j) => { const t = j / k, t2 = t * t, t3 = t2 * t; return [0, 1].map(q => +(.5 * (2 * b[q] + (c[q] - a[q]) * t + (2 * a[q] - 5 * b[q] + 4 * c[q] - d[q]) * t2 + (3 * b[q] - a[q] - 3 * c[q] + d[q]) * t3)).toFixed(4)); }); });
@@ -680,21 +760,21 @@ const tyre = (r, w, x, y, z, slot = 0, hub = slot) => part('wheel', [cyl(r, w, x
 const lean = (t, y0 = 0) => (x, y, z) => { const [a, b, c] = tiltX([x, y - y0, z], t); return [a, b + y0, c]; };
 
 // foods
-T('taco', 'food', .18, ['taco', 'tacos', 'tortilla', 'tortillas'], [m('fabric', '#e8b85a'), m('fabric', '#5aa83a'), m('leather', '#6e3420'), m('plastic', '#f4c83a'), m('plastic', '#d8342a')], [
+T('taco', 'food', .18, ['taco', 'tacos', 'tortilla', 'tortillas'], [CRUST('#e8b85a', '#b8802a'), m('peel', '#5aa83a', { second: '#8acc5a', streaks: .6, specks: 0, gloss: .3 }), CRUST('#6e3420', '#3a1a0c'), m('plastic', '#f4c83a'), m('peel', '#d8342a', { second: '#e85a3a', streaks: .3, specks: .1, gloss: .7 })], [
   ...[[.012, .32], [-.042, -.32]].map(([z, t]) => ext(around(24, () => .5, 0, .5).filter(([, y]) => y <= .5001), .03, 0, 0, z, 0, { rot: [t, 0, 0], bevel: .008 })),
   ...[-.36, -.24, -.12, 0, .12, .24, .36].map((x, i) => sball(.09, x, .45 + (i % 2) * .03, (i % 3 - 1) * .03, 1, { scale: [1, .8, 1.4] })),
   ...[-.26, -.09, .09, .26].map(x => sball(.08, x, .34, 0, 2, { scale: [1.2, .8, 1.2] })),
   ...[-.3, -.1, .14, .3].map((x, i) => cap([x, .53, -.06 + i * .03], [x + .1, .52, .05 - i * .02], .015, 3)), ...[-.2, .2].map(x => cyl(.06, .02, x, .54, .03, 4, { rot: [.5, 0, 0] }))], { blend: .03 });
-T('sushi', 'food', .1, ['sushi', 'nigiri', 'maki', 'sushi roll', 'sushi rolls', 'sashimi', 'california roll'], [m('fabric', '#f4f2ea'), m('plastic', '#f08a5a', { gloss: .6 }), m('plastic', '#fbe0d0'), m('fabric', '#1e2a1e')], [
+T('sushi', 'food', .1, ['sushi', 'nigiri', 'maki', 'sushi roll', 'sushi rolls', 'sashimi', 'california roll'], [m('seeded', '#f4f2ea', { seed: '#ffffff', gloss: .3 }), m('peel', '#f08a5a', { second: '#f8b090', streaks: .9, specks: 0, gloss: .7 }), m('plastic', '#fbe0d0'), m('fabric', '#1e2a1e')], [
   box(.5, .22, .26, -.2, .11, 0, 0, { round: .1 }), box(.6, .07, .32, -.2, .25, 0, 1, { round: .035 }), ...[-.36, -.2, -.04].map(x => box(.025, .012, .34, x, .287, 0, 2, { rot: [0, .5, 0], round: .004 })),
   cyl(.17, .24, .3, .12, .06, 3, { seg: 28 }), cyl(.145, .012, .3, .245, .06, 0, { seg: 28 }), cyl(.06, .014, .3, .25, .06, 1, { seg: 16 })]);
-T('pretzel', 'food', .15, ['pretzel', 'pretzels'], [m('fabric', '#9a5220'), m('plastic', '#f8f6f0')], [
+T('pretzel', 'food', .15, ['pretzel', 'pretzels'], [CRUST('#9a5220', '#5a2a10'), m('plastic', '#f8f6f0')], [
   ...tube(curve([[-.3, .22, 0], [-.12, .48, .01], [0, .62, .05], [.15, .75, .01], [.3, .86, 0], [.46, .72, 0], [.48, .48, 0], [.38, .22, 0], [.18, .08, 0], [0, .05, 0], [-.18, .08, 0], [-.38, .22, 0], [-.48, .48, 0], [-.46, .72, 0], [-.3, .86, 0], [-.15, .75, -.01], [0, .62, -.05], [.12, .48, -.01], [.3, .22, 0]], 3), .066, 0, true),
   ...[[-.4, .5], [.4, .5], [-.3, .82], [.3, .82], [0, .1], [.2, .12], [-.22, .14], [-.12, .45], [.12, .45]].map(([x, y], i) => box(.025, .025, .02, x, y, .065, 1, { rot: [0, 0, i], round: .005 }))], { blend: .03 });
-T('pancakes', 'food', .2, ['pancake', 'pancakes', 'stack of pancakes', 'pancake stack', 'crepe', 'crepes', 'hotcakes'], [m('fabric', '#d89a4a'), m('plastic', '#7a3a10', { gloss: 1 }), m('plastic', '#f8e08a'), m('plastic', '#f4f4f4')], [
+T('pancakes', 'food', .2, ['pancake', 'pancakes', 'stack of pancakes', 'pancake stack', 'crepe', 'crepes', 'hotcakes'], [CRUST('#d89a4a', '#9a5a20'), m('plastic', '#7a3a10', { gloss: 1 }), m('plastic', '#f8e08a'), m('plastic', '#f4f4f4')], [
   cyl(.5, .03, 0, .015, 0, 3, { seg: 40 }), ...[0, 1, 2, 3, 4].map(i => R(lathe([[0, 0], [.36, 0], [.39, .035], [.36, .07], [0, .07]], 0, { seg: 32, at: [(i % 2 - .5) * .02, .03 + i * .072, 0] }))),
   cyl(.3, .02, 0, .4, 0, 1, { seg: 32 }), ...[[.28, .1], [-.2, .2], [.05, -.3], [-.12, .27]].map(([x, z]) => cap([x, .4, z], [x * 1.28, .25, z * 1.28], .025, 1)), box(.14, .09, .12, .03, .45, 0, 2, { round: .02, rot: [0, .4, 0] })]);
-T('waffle', 'food', .15, ['waffle', 'waffles', 'belgian waffle'], [m('fabric', '#d8a050'), m('plastic', '#f8e08a'), m('plastic', '#7a3a10', { gloss: 1 })], [
+T('waffle', 'food', .15, ['waffle', 'waffles', 'belgian waffle'], [CRUST('#d8a050', '#9a6020'), m('plastic', '#f8e08a'), m('plastic', '#7a3a10', { gloss: 1 })], [
   box(.9, .1, .9, 0, .05, 0, 0, { round: .04 }), ...[-.42, -.25, -.085, .085, .25, .42].flatMap(v => [box(.06, .08, .9, v, .13, 0, 0, { round: .02 }), box(.9, .08, .06, 0, .13, v, 0, { round: .02 })]),
   box(.16, .08, .14, .04, .2, -.02, 1, { round: .025, rot: [0, .3, 0] }), cyl(.22, .012, .02, .175, .02, 2, { seg: 24, scale: [1, 1, .8] }), cap([.2, .17, .12], [.3, .1, .46], .02, 2)]);
 T('noodles', 'food', .2, ['noodles', 'noodle', 'ramen', 'bowl of noodles', 'noodle soup', 'spaghetti', 'pasta'], [m('plastic', '#e8e4dc'), m('plastic', '#c8883a'), m('fabric', '#f0d890'), m('plastic', '#c8242a'), m('plastic', '#f8f4ec'), m('plastic', '#f0a020'), m('fabric', '#5aa83a'), m('wood', '#8a5a32')], [
@@ -706,35 +786,35 @@ T('popcorn', 'food', .25, ['popcorn', 'pop corn', 'popcorn bucket', 'bucket of p
   lathe([[0, 0], [.26, 0], [.36, .72], [0, .72]], 0, { seg: 32, uv: [8, 1] }),
   ...Array.from({ length: 46 }, (_, i) => { const a = i * 2.4, rr = .34 * Math.sqrt(i / 45), y = .72 + .2 * (1 - (rr / .38) ** 2) + .03 * Math.sin(i * 7); return sball(.075 + .02 * Math.sin(i * 3.1), Math.cos(a) * rr, y, Math.sin(a) * rr, i % 4 ? 1 : 2); }),
   sball(.07, .3, .04, .3, 1), sball(.065, -.2, .035, .38, 2)], { blend: .02 });
-T('pickle', 'food', .1, ['pickle', 'pickles', 'gherkin', 'gherkins', 'cucumber', 'cucumbers'], [m('plastic', '#6a8a2a', { gloss: .5 }), m('plastic', '#8aa84a')], [
+T('pickle', 'food', .1, ['pickle', 'pickles', 'gherkin', 'gherkins', 'cucumber', 'cucumbers'], [m('peel', '#6a8a2a', { second: '#4a6a1a', speck: '#a8c868', streaks: .8, specks: .3, gloss: .6 }), m('plastic', '#8aa84a')], [
   ...tube(curve([[-.45, .17, 0], [-.15, .2, .02], [.15, .2, 0], [.45, .16, 0]], 3), t => .13 + .05 * Math.sin(PI * t), 0, true),
   ...Array.from({ length: 18 }, (_, i) => { const x = -.4 + .8 * i / 17, a = i * 2.1, r = .14 + .05 * Math.sin(PI * (i / 17)); return sball(.03, x, .19 + Math.cos(a) * r, Math.sin(a) * r, 1); })], { blend: .02 });
-T('onion', 'food', .08, ['onion', 'onions', 'red onion', 'shallot'], [m('plastic', '#c88a42'), m('plastic', '#8a5a28'), m('fabric', '#e8dcc0')], [
+T('onion', 'food', .08, ['onion', 'onions', 'red onion', 'shallot'], [m('peel', '#c88a42', { second: '#a8622a', speck: '#e8c088', streaks: .9, specks: .1, gloss: .45 }), m('plastic', '#8a5a28'), m('fabric', '#e8dcc0')], [
   R(lathe(smooth([[0, .02], [.12, .03], [.3, .12], [.42, .3], [.38, .52], [.22, .7], [.08, .84], [.03, .95], [0, .98]]), 0, { seg: 32 })),
   ...ring(10, a => tube([[.12, .04], [.3, .13], [.42, .3], [.38, .52], [.22, .7], [.08, .84]].map(([r, y]) => [Math.cos(a) * r * 1.01, y, Math.sin(a) * r * 1.01]), .007, 1)).flat(),
   ...ring(7, a => cap([0, .04, 0], [Math.cos(a) * .09, 0, Math.sin(a) * .09], .008, 2)), cap([0, .95, 0], [.03, 1.04, 0], .012, 1)]);
-T('garlic', 'food', .06, ['garlic', 'garlics', 'garlic bulb', 'clove of garlic', 'bulb of garlic'], [m('plastic', '#f2ece0'), m('plastic', '#c8a0b0'), m('fabric', '#d8c8a8')], [
+T('garlic', 'food', .06, ['garlic', 'garlics', 'garlic bulb', 'clove of garlic', 'bulb of garlic'], [m('peel', '#f2ece0', { second: '#d8c8d0', streaks: .8, specks: 0, gloss: .3 }), m('peel', '#c8a0b0', { second: '#f0e0e8', streaks: .8, specks: 0, gloss: .3 }), m('fabric', '#d8c8a8')], [
   ...ring(7, (a, i) => sball(.19, Math.cos(a) * .17, .3, Math.sin(a) * .17, i % 3 ? 0 : 1, { scale: [.75, 1.15, .75] })), sball(.2, 0, .32, 0), S(cylT(.025, .09, .3, 0, .66, 0, 0)), cyl(.12, .03, 0, .03, 0, 2)], { blend: .03 });
-T('pepper', 'food', .1, ['pepper', 'peppers', 'bell pepper', 'bell peppers', 'capsicum', 'red pepper', 'green pepper', 'yellow pepper'], [m('plastic', '#d8242a', { gloss: 1 }), m('plastic', '#3a7a2a')], [
+T('pepper', 'food', .1, ['pepper', 'peppers', 'bell pepper', 'bell peppers', 'capsicum', 'red pepper', 'green pepper', 'yellow pepper'], [m('peel', '#d8242a', { second: '#b81818', streaks: .3, specks: 0, gloss: .95 }), m('plastic', '#3a7a2a')], [
   ...ring(4, a => sball(.2, Math.cos(a + .3) * .17, .42, Math.sin(a + .3) * .17, 0, { scale: [1, 1.7, 1] })), ...ring(4, a => sball(.13, Math.cos(a + .3) * .17, .14, Math.sin(a + .3) * .17, 0)), sball(.2, 0, .5, 0, 0, { scale: [1, 1.4, 1] }),
   cyl(.09, .04, 0, .8, 0, 1, { seg: 12 }), cylT(.028, .038, .16, .03, .88, 0, 1, { rot: [0, 0, -.35] })], { blend: .035 });
-T('lettuce', 'food', .2, ['lettuce', 'lettuces', 'cabbage', 'cabbages', 'head of lettuce', 'salad'], [m('fabric', '#4a9a2a'), m('fabric', '#a8d85a')], [
+T('lettuce', 'food', .2, ['lettuce', 'lettuces', 'cabbage', 'cabbages', 'head of lettuce', 'salad'], [m('peel', '#4a9a2a', { second: '#a8d85a', speck: '#d8f0a0', streaks: .8, specks: .1, gloss: .3 }), m('peel', '#a8d85a', { second: '#e0f0b0', streaks: .8, specks: 0, gloss: .3 })], [
   sball(.3, 0, .38, 0, 1), ...ring(7, a => sball(.3, Math.cos(a) * .2, .32, Math.sin(a) * .2, 1, { scale: [.32, 1, 1], rot: [0, -a, -.25] })),
   ...ring(8, a => sball(.34, Math.cos(a + .4) * .3, .3, Math.sin(a + .4) * .3, 0, { scale: [.28, 1, 1.1], rot: [0, -(a + .4), -.45] }))], { blend: .04 });
-T('mango', 'food', .13, ['mango', 'mangoes', 'mangos', 'papaya'], [m('plastic', '#e8922a'), m('bark', '#4a3220')], [
-  sball(.36, 0, .34, 0, 0, { scale: [1.3, .95, .85], rot: [0, 0, .3] }), sball(.2, .18, .44, 0, 0, { scale: [1.1, .85, .85] }), cylT(.02, .03, .1, .4, .66, 0, 1, { rot: [0, 0, -.7] })], { blend: .08 });
+T('mango', 'food', .13, ['mango', 'mangoes', 'mangos', 'papaya'], [m('peel', '#e8a02a', { second: '#d8402a', speck: '#f0d070', streaks: .85, specks: .3, gloss: .5 }), STALK(), LEAF()], [
+  sball(.36, 0, .34, 0, 0, { scale: [1.3, .95, .85], rot: [0, 0, .3] }), sball(.2, .18, .44, 0, 0, { scale: [1.1, .85, .85] }), cylT(.02, .03, .1, .4, .66, 0, 1, { rot: [0, 0, -.7] }), blade([[.42, .7, 0], [.5, .82, .06], [.56, .98, .08]], .09, 2, { normal: [1, 0, 0] })], { blend: .08 });
 T('kiwi', 'food', .07, ['kiwi', 'kiwis', 'kiwi fruit', 'kiwifruit'], [m('fabric', '#8a6a3a'), m('plastic', '#7ac83a'), m('plastic', '#f4f0d8'), m('plastic', '#1a1a14')], [
   sball(.3, -.18, .3, -.14, 0, { scale: [1.35, 1, 1] }),
   cyl(.3, .05, .25, .3, .14, 0, { rot: [PI / 2 - .25, 0, 0], seg: 32 }), cyl(.28, .056, .25, .3, .14, 1, { rot: [PI / 2 - .25, 0, 0], seg: 32 }), cyl(.08, .06, .25, .3, .14, 2, { rot: [PI / 2 - .25, 0, 0], seg: 16 }),
   ...ring(14, a => ball(.016, .25 + Math.cos(a) * .14, .307 + Math.sin(a) * .14 * .969, .169 - Math.sin(a) * .14 * .247, 3))]);
-T('lime', 'food', .06, ['lime', 'limes'], [m('plastic', '#5aa82a', { gloss: .5 }), m('plastic', '#c8e88a'), m('plastic', '#f4f8e8')], [
+T('lime', 'food', .06, ['lime', 'limes'], [m('peel', '#5aa82a', { second: '#78b83a', speck: '#3a7a1a', streaks: .3, pores: .85, specks: .05, gloss: .5 }), m('plastic', '#c8e88a'), m('plastic', '#f4f8e8')], [
   ball(.34, -.12, .34, -.1, 0, { scale: [1.15, 1, 1], seg: 24 }), S(cone(.05, .08, .29, .34, -.1, 0, { rot: [0, 0, -PI / 2] })),
   cyl(.27, .05, .3, .27, .2, 0, { rot: [PI / 2 - .25, 0, 0], seg: 32 }), cyl(.25, .056, .3, .27, .2, 1, { rot: [PI / 2 - .25, 0, 0], seg: 32 }),
   ...ring(8, a => cap([.3, .277, .229], [.3 + Math.cos(a) * .22, .277 + Math.sin(a) * .22 * .969, .229 - Math.sin(a) * .22 * .247], .008, 2))]);
-T('fish fillet', 'food', .3, ['fish fillet', 'fillet', 'salmon fillet', 'fish steak', 'fillet of fish', 'raw fish'], [m('plastic', '#f08a5a', { gloss: .5 }), m('plastic', '#fde0d0')], [
+T('fish fillet', 'food', .3, ['fish fillet', 'fillet', 'salmon fillet', 'fish steak', 'fillet of fish', 'raw fish'], [m('peel', '#f08a5a', { second: '#f8b090', streaks: .9, specks: 0, gloss: .6 }), m('plastic', '#fde0d0')], [
   { puff: loop([[-.5, 0], [-.35, -.17], [0, -.2], [.3, -.13], [.5, -.05], [.52, .02], [.3, .12], [0, .2], [-.35, .18]], 3), depth: .14, slot: 0, rot: [-PI / 2, 0, 0], at: [0, .07, 0] },
   ...[0, 1, 2, 3, 4, 5].map(i => -.36 + i * .14).flatMap(x => tube(curve([[x, .125, -.16], [x + .06, .14, 0], [x, .125, .16]], 3), .011, 1))]);
-T('jack o lantern', 'food', .4, ['jack o lantern', 'jack-o-lantern', 'jack o lanterns', 'carved pumpkin', 'halloween pumpkin', 'pumpkin lantern'], [m('plastic', '#e8761c'), m('bark', '#4f5a26'), m('crystal', '#ffb030', { glow: 2.5 })], [
+T('jack o lantern', 'food', .4, ['jack o lantern', 'jack-o-lantern', 'jack o lanterns', 'carved pumpkin', 'halloween pumpkin', 'pumpkin lantern'], [m('peel', '#e8761c', { second: '#f0a040', speck: '#c86010', streaks: .5, specks: .15, gloss: .25 }), m('bark', '#4f5a26'), m('crystal', '#ffb030', { glow: 2.5 })], [
   ...ring(8, a => sball(.3, Math.cos(a) * .2, .32, Math.sin(a) * .2, 0, { scale: [.8, .95, .8] })), cylT(.05, .08, .2, .02, .7, 0, 1, { rot: [0, 0, .25] }),
   ...[-1, 1].map(s => ext([[-.07, 0], [.07, 0], [0, .1]], .1, s * .14, .4, .34, 2, { bevel: 0 })), ext([[-.04, 0], [.04, 0], [0, .06]], .1, 0, .31, .38, 2, { bevel: 0 }),
   ext([[-.2, .02], [-.1, -.02], [-.06, .03], [0, -.02], [.06, .03], [.1, -.02], [.2, .02], [.12, -.08], [0, -.11], [-.12, -.08]], .1, 0, .24, .36, 2, { bevel: 0 })], { blend: .05 });
@@ -1144,9 +1224,9 @@ T('shed', 'places', 3, ['shed', 'sheds', 'garden shed', 'tool shed', 'wooden hut
   box(.8, .6, .6, 0, .3, 0, 0, { round: .01 }), ext([[-.3, 0], [.3, 0], [0, .2]], .8, 0, .6, 0, 0, { rot: [0, PI / 2, 0], bevel: 0 }), ...[-1, 1].map(s => box(.88, .02, .38, 0, .7, s * .17, 1, { rot: [s * .58, 0, 0], round: .005 })),
   box(.24, .46, .02, -.15, .23, .3, 0, { round: .005 }), box(.026, .5, .025, -.15, .23, .305, 2, { rot: [0, 0, .45], round: 0 }), ball(.015, -.06, .24, .32, 2), box(.18, .16, .02, .2, .36, .3, 3, { round: 0 }), box(.2, .02, .03, .2, .27, .31, 2, { round: 0 })]);
 // food
-T('hot dog', 'food', .2, ['hot dog', 'hot dogs', 'hotdog', 'hotdogs', 'frankfurter', 'corn dog'], [m('skin', '#e8b878'), m('skin', '#b84a30'), m('plastic', '#f0c020', { gloss: .7 }), m('plastic', '#c8241a', { gloss: .7 })], [
+T('hot dog', 'food', .2, ['hot dog', 'hot dogs', 'hotdog', 'hotdogs', 'frankfurter', 'corn dog'], [CRUST('#e8b878', '#b07a3a'), m('peel', '#b84a30', { second: '#8a3020', streaks: .4, specks: .1, gloss: .6 }), m('plastic', '#f0c020', { gloss: .7 }), m('plastic', '#c8241a', { gloss: .7 })], [
   ...[-1, 1].map(s => sbox(1, .16, .16, 0, .14, s * .09, 0, { round: .08, scale: [1, 1, 1] })), S(cap([-.56, .2, 0], [.56, .2, 0], .085, 1)), ...tube(Array.from({ length: 11 }, (_, i) => [-.42 + i * .084, .29, Math.sin(i * 1.4) * .04]), .022, 2)], { blend: .03 });
-T('fries', 'food', .15, ['fries', 'french fries', 'chips', 'potato chips', 'carton of fries', 'box of chips', 'portion of chips'], [m('paint', '#d8282a'), m('skin', '#f0c860'), m('paint', '#f4d020')], [
+T('fries', 'food', .15, ['fries', 'french fries', 'chips', 'potato chips', 'carton of fries', 'box of chips', 'portion of chips'], [m('paint', '#d8282a'), CRUST('#f0c860', '#c89a3a'), m('paint', '#f4d020')], [
   R(lathe([[0, 0], [.26, 0], [.36, .62], [0, .62]], 0, { seg: 4, rot: [0, PI / 4, 0], scale: [1, 1, .6] })), ...Array.from({ length: 18 }, (_, i) => { const x = -.22 + (i % 6) * .088, z = -.06 + Math.floor(i / 6) * .06, h = .3 + ((i * 7) % 5) * .05; return box(.05, .5, .05, x, .5 + h * .5, z, 1, { rot: [((i * 3) % 5 - 2) * .06, 0, ((i * 5) % 5 - 2) * .08], round: .012 }); }),
   ext([[-.1, 0], [.1, 0], [.14, .1], [0, .18], [-.14, .1]], .006, 0, .25, .16, 2)]);
 T('ice lolly', 'food', .18, ['ice lolly', 'ice lollies', 'popsicle', 'popsicles', 'ice pop', 'freezer pop', 'choc ice'], [m('plastic', '#e83a6a', { gloss: .6 }), m('plastic', '#f4a030', { gloss: .6 }), m('wood', '#e8c890')], [
@@ -1160,7 +1240,7 @@ T('juice box', 'food', .12, ['juice box', 'juice boxes', 'carton of juice', 'jui
   box(.55, .9, .35, 0, .45, 0, 0, { round: .02 }), box(.4, .4, .006, 0, .45, .176, 1, { round: .02 }), sball(.1, 0, .46, .18, 3, { scale: [1, 1, .2] }), cap([.15, .9, .08], [.2, 1.18, .05], .018, 2), cap([.2, 1.18, .05], [.24, 1.24, .05], .018, 2)]);
 T('cereal box', 'food', .3, ['cereal box', 'cereal boxes', 'box of cereal', 'cereal', 'cornflakes', 'breakfast cereal', 'box of cornflakes'], [m('cardboard', '#e8c030'), m('cardboard', '#c8242a'), m('cardboard', '#f4f0e6'), m('skin', '#e8b060')], [
   box(.7, 1, .25, 0, .5, 0, 0, { round: .01 }), box(.7, .2, .006, 0, .86, .126, 1, { round: 0 }), cyl(.18, .006, 0, .4, .126, 2, { rot: [PI / 2, 0, 0], seg: 28 }), ...[[-.06, .44], [.05, .38], [.0, .33], [.08, .45], [-.08, .36]].map(([x, y]) => R({ ball: .045, at: [x, y, .14], slot: 3, scale: [1, .7, .4] }))]);
-T('bacon', 'food', .2, ['bacon', 'rasher', 'rashers', 'bacon rasher', 'strip of bacon', 'bacon strips'], [m('skin', '#b8402e'), m('skin', '#f0d0b0')], [
+T('bacon', 'food', .2, ['bacon', 'rasher', 'rashers', 'bacon rasher', 'strip of bacon', 'bacon strips'], [m('peel', '#b8402e', { second: '#8a2a1e', streaks: .7, specks: 0, gloss: .5 }), m('peel', '#f0d0b0', { second: '#e8b8a0', streaks: .5, specks: 0, gloss: .4 })], [
   ...[-.13, .13].flatMap(z => [...tube(Array.from({ length: 9 }, (_, i) => [-.5 + i * .125, .05 + Math.sin(i * 1.3 + z * 9) * .03, z]), .03, 0, true).map(c => ({ ...c, scale: undefined })), ...[-.04, .04].flatMap(dz => tube(Array.from({ length: 9 }, (_, i) => [-.5 + i * .125, .05 + Math.sin(i * 1.3 + z * 9) * .03, z + dz]), .022, 1, true))])], { blend: .02 });
 T('bowl of soup', 'food', .2, ['bowl of soup', 'soup', 'soups', 'stew', 'bowl of stew', 'broth', 'porridge', 'bowl of porridge', 'cereal bowl'], [m('plastic', '#f4f0e6', { gloss: .7 }), m('plastic', '#e8782a', { gloss: .8 }), m('fabric', '#3a8a3a'), m('brushed', '#c8ced6')], [
   R(lathe([[0, 0], [.22, 0], [.25, .03], [.45, .32], [.43, .33], [.23, .06], [0, .06]], 0, { seg: 40 })), cyl(.42, .02, 0, .28, 0, 1, { seg: 40 }), ...[[.1, .05], [-.12, .1], [.05, -.15], [-.05, -.02]].map(([x, z]) => R({ ball: .03, at: [x, .295, z], slot: 2, scale: [1, .4, 1] })),
@@ -1172,37 +1252,37 @@ T('kitchen knife', 'kitchen', .3, ['kitchen knife', 'kitchen knives', 'chef knif
   ext([[0, 0], [.56, 0], [.6, .03], [.52, .1], [0, .14]], .012, .02, .5, 0, 0, { bevel: .002 }), box(.36, .1, .05, -.2, .57, 0, 1, { round: .02 }), ...[-.3, -.2, -.1].map(x => cyl(.012, .055, x, .57, 0, 2, { rot: [PI / 2, 0, 0] }))]);
 T('chopping board', 'kitchen', .4, ['chopping board', 'chopping boards', 'cutting board', 'cutting boards', 'bread board', 'cheese board', 'serving board'], [m('wood', '#d8a868'), m('wood', '#b8844a')], [
   box(1, .06, .62, 0, .03, 0, 0, { round: .025 }), box(.18, .06, .14, .58, .03, 0, 0, { round: .025 }), cyl(.04, .07, .6, .03, 0, 1, { seg: 16 })]);
-T('rice ball', 'food', .1, ['rice ball', 'rice balls', 'onigiri', 'riceball', 'sushi rice ball'], [m('fabric', '#f8f6f0'), m('plastic', '#1a2a1a'), m('plastic', '#e8604a')], [
+T('rice ball', 'food', .1, ['rice ball', 'rice balls', 'onigiri', 'riceball', 'sushi rice ball'], [m('seeded', '#f4f2ea', { seed: '#ffffff', gloss: .3 }), m('plastic', '#1a2a1a'), m('plastic', '#e8604a')], [
   S(R({ lathe: [[0, 0], [.4, 0], [.46, .1], [.3, .6], [.12, .82], [0, .85]], slot: 0, seg: 3, scale: [1, 1, .62], rot: [0, PI / 2, 0] })), box(.5, .32, .7, 0, .16, 0, 1, { round: .03 }), R({ ball: .05, at: [0, .55, .16], slot: 2, scale: [1, 1, .4] })], { blend: .03 });
-T('dumpling', 'food', .07, ['dumpling', 'dumplings', 'gyoza', 'dim sum', 'bao', 'bao bun', 'steamed bun', 'pierogi', 'potsticker', 'wonton'], [m('skin', '#f4ecd8'), m('skin', '#e8c890')], [
+T('dumpling', 'food', .07, ['dumpling', 'dumplings', 'gyoza', 'dim sum', 'bao', 'bao bun', 'steamed bun', 'pierogi', 'potsticker', 'wonton'], [m('peel', '#f4ecd8', { second: '#efe2c8', streaks: .3, specks: 0, gloss: .35 }), CRUST('#e8c890', '#b8803a')], [
   S(R({ ball: .45, at: [0, .32, 0], slot: 0, scale: [1, .7, .6] })), ...Array.from({ length: 9 }, (_, i) => S(R({ ball: .07, at: [-.32 + i * .08, .62 - Math.abs(i - 4) * .025, 0], slot: 0, scale: [.6, 1, .5], rot: [0, 0, (i - 4) * .18] }))), S(R({ ball: .4, at: [0, .12, 0], slot: 1, scale: [1.05, .25, .65] }))], { blend: .04 });
-T('croissant', 'food', .15, ['croissant', 'croissants', 'pastry', 'pastries', 'danish pastry'], [m('skin', '#d8963a'), m('skin', '#f0c880')], [
-  ...[-4, -3, -2, -1, 0, 1, 2, 3, 4].map(i => { const a = i * .17, r = .55 - Math.abs(i) * .035; return S(R({ ball: r * .36, at: [Math.sin(a) * .62, .18, Math.cos(a) * .62 - .5], slot: Math.abs(i) % 2, scale: [.8, .75, 1], rot: [0, a, 0] })); })], { blend: .05 });
+const CROISSANT = Array.from({ length: 19 }, (_, i) => { const t = i / 18, a = -1.45 + 2.9 * t, r = (.04 + .2 * Math.sin(PI * t) ** .9) * (1 - .2 * Math.sin(PI * t * 5) ** 2); return [[Math.sin(a) * .5, r * .82, Math.cos(a) * .5 - .3], r]; });
+T('croissant', 'food', .15, ['croissant', 'croissants', 'pastry', 'pastries', 'danish pastry'], [CRUST('#d8963a', '#8a4a14')], [sweep(CROISSANT.map(([p]) => p), CROISSANT.map(([, r]) => r), 0, { flat: [1, .82], sides: 32, smooth: 4 })]);
 T('salt shaker', 'kitchen', .1, ['salt shaker', 'salt shakers', 'pepper shaker', 'salt', 'pepper pot', 'salt cellar', 'cruet'], [GLASS('#e8f0f4', .5), m('brushed', '#d8dee6'), m('fabric', '#f8f8f4')], [
   R(lathe([[0, 0], [.22, 0], [.26, .1], [.22, .6], [0, .6]], 0, { seg: 8 })), R(lathe([[0, .02], [.2, .02], [.22, .4], [0, .4]], 2, { seg: 8 })), R(lathe(smooth([[0, .58], [.24, .58], [.22, .74], [.1, .82], [0, .83]]), 1, { seg: 24 }))]);
 T('ketchup bottle', 'kitchen', .2, ['ketchup bottle', 'ketchup', 'tomato sauce', 'sauce bottle', 'mustard', 'mustard bottle', 'mayo', 'mayonnaise', 'hot sauce'], [m('plastic', '#c8141a', { gloss: .8 }), m('plastic', '#f4f0e6'), m('plastic', '#3a8a3a')], [
   R(lathe(smooth([[0, 0], [.26, 0], [.28, .1], [.28, .6], [.2, .74], [.12, .8], [0, .8]]), 0, { seg: 32 })), cylT(.1, .14, .12, 0, .84, 0, 1, { seg: 24 }), cone(.05, .08, 0, .9, 0, 1, { seg: 12 }), box(.34, .22, .02, 0, .38, .27, 1, { round: .02 }), R({ ball: .06, at: [0, .4, .285], slot: 0, scale: [1, 1, .3] }), R({ ball: .02, at: [.02, .46, .29], slot: 2 })]);
-T('cheese wheel', 'food', .4, ['cheese wheel', 'wheel of cheese', 'cheese wheels', 'round of cheese', 'brie', 'camembert', 'whole cheese'], [m('plastic', '#f0c840'), m('skin', '#e8a830'), m('plastic', '#f4d860')], [
+T('cheese wheel', 'food', .4, ['cheese wheel', 'wheel of cheese', 'cheese wheels', 'round of cheese', 'brie', 'camembert', 'whole cheese'], [m('plastic', '#f0c840'), m('peel', '#e8a830', { second: '#d89020', speck: '#f0c870', streaks: .4, specks: .3, gloss: .1 }), m('plastic', '#f4d860')], [
   R(lathe(smooth([[0, 0], [.46, 0], [.5, .05], [.5, .25], [.46, .3], [0, .3]]), 1, { seg: 40 })), ext([[0, 0], [.47, -.18], [.47, .18]], .27, .4, .15, 0, 2, { rot: [PI / 2, 0, 0], bevel: .005 })]);
-T('roast chicken', 'food', .3, ['roast chicken', 'roast chickens', 'roast turkey', 'cooked chicken', 'christmas turkey', 'roast', 'sunday roast', 'turkey dinner'], [m('skin', '#c8782a'), m('skin', '#a85a20'), m('plastic', '#f4f0e6'), m('plastic', '#f8f6f0', { gloss: .8 })], [
+T('roast chicken', 'food', .3, ['roast chicken', 'roast chickens', 'roast turkey', 'cooked chicken', 'christmas turkey', 'roast', 'sunday roast', 'turkey dinner'], [CRUST('#c8782a', '#7a3a10'), CRUST('#a85a20', '#6a2a0c'), m('plastic', '#f4f0e6'), m('plastic', '#f8f6f0', { gloss: .8 })], [
   R(lathe([[0, 0], [.54, 0], [.56, .03], [0, .04]], 3, { seg: 40 })), sball(.32, 0, .3, 0, 0, { scale: [1.25, .8, 1] }), ...[-1, 1].flatMap(s => [S(cap([.15, .3, s * .2], [.42, .42, s * .18], .1, 1)), S(cap([.42, .42, s * .18], [.5, .46, s * .17], .04, 2)), sball(.06, .52, .47, s * .17, 2)]), ...[-1, 1].map(s => sball(.12, -.06, .3, s * .3, 1, { scale: [1, .6, .7] }))], { blend: .04 });
-T('burrito', 'food', .2, ['burrito', 'burritos', 'wrap', 'wraps', 'tortilla wrap', 'kebab', 'doner kebab', 'enchilada', 'fajita'], [m('skin', '#f0d090'), m('plastic', '#3a8a3a'), m('skin', '#c84a2a'), m('skin', '#d8b060')], [
+T('burrito', 'food', .2, ['burrito', 'burritos', 'wrap', 'wraps', 'tortilla wrap', 'kebab', 'doner kebab', 'enchilada', 'fajita'], [CRUST('#f0d8a0', '#c8a060', .3), m('plastic', '#3a8a3a'), m('peel', '#c84a2a', { second: '#8a2a1a', streaks: .6, specks: .2, gloss: .5 }), CRUST('#d8b060', '#a8802a')], [
   S(cap([-.42, .2, 0], [.38, .2, 0], .18, 0)), ...[-1, 1].map(s => S(R({ ball: .19, at: [.42, .22 + s * .03, s * .06], slot: 1, scale: [.3, .8, .8] }))), sball(.12, .44, .2, 0, 2, { scale: [.4, 1, 1] }), ...[-.2, 0, .2].map(x => tor(.18, .01, x, .2, 0, 3, { rot: [0, PI / 2, 0], tubSeg: 28 }))], { blend: .03 });
 T('candy cane', 'food', .2, ['candy cane', 'candy canes', 'candycane', 'peppermint stick', 'christmas candy', 'rock candy', 'stick of rock'], [m('plastic', '#f8f6f0', { gloss: .8 }), m('plastic', '#d8141a', { gloss: .8 })], [
   ...(() => { const p = [...Array.from({ length: 9 }, (_, i) => [0, i * .08, 0]), ...Array.from({ length: 9 }, (_, i) => { const a = (i + 1) / 9 * PI; return [.16 - Math.cos(a) * .16, .64 + Math.sin(a) * .16, 0]; })]; return p.slice(0, -1).map((a, i) => cap(a, p[i + 1], .055, i % 2)); })()]);
-T('gingerbread man', 'food', .15, ['gingerbread man', 'gingerbread men', 'gingerbread', 'gingerbread person', 'gingerbread biscuit', 'cookie man'], [m('skin', '#b8722e'), m('plastic', '#f8f6f0'), m('plastic', '#e8282a'), m('plastic', '#3a9a3a')], [
+T('gingerbread man', 'food', .15, ['gingerbread man', 'gingerbread men', 'gingerbread', 'gingerbread person', 'gingerbread biscuit', 'cookie man'], [CRUST('#b8722e', '#7a4418'), m('plastic', '#f8f6f0'), m('plastic', '#e8282a'), m('plastic', '#3a9a3a')], [
   { puff: loop([[-.08, 0], [-.2, 0], [-.14, .3], [-.36, .46], [-.34, .56], [-.12, .56], [-.16, .66], [-.16, .8], [0, .9], [.16, .8], [.16, .66], [.12, .56], [.34, .56], [.36, .46], [.14, .3], [.2, 0], [.08, 0], [0, .2]], 2), depth: .1, slot: 0 },
   ball(.025, -.06, .78, .055, 1), ball(.025, .06, .78, .055, 1), ...tube([[-.06, .7, .055], [0, .68, .056], [.06, .7, .055]], .01, 1), ...[.5, .4, .3].map((y, i) => ball(.03, 0, y, .055, 2 + i % 2)), ...[-1, 1].flatMap(s => [cap([s * .2, .54, .052], [s * .26, .48, .052], .01, 1), cap([s * .08, .08, .052], [s * .12, .14, .052], .01, 1)])]);
 T('macaron', 'food', .05, ['macaron', 'macarons', 'macaroon', 'macaroons', 'whoopie pie'], [m('plastic', '#f4a0c0'), m('plastic', '#f8f0e8')], [
   sball(.45, 0, .2, 0, 0, { scale: [1, .38, 1] }), sball(.45, 0, .64, 0, 0, { scale: [1, .38, 1] }), cyl(.42, .16, 0, .42, 0, 1, { seg: 32 }), ...ring(20, a => S(ball(.05, Math.cos(a) * .43, .32, Math.sin(a) * .43, 0))), ...ring(20, a => S(ball(.05, Math.cos(a) * .43, .52, Math.sin(a) * .43, 0)))], { blend: .02 });
-T('toast', 'food', .12, ['toast', 'slice of toast', 'slice of bread', 'bread slice', 'toasted bread', 'piece of toast', 'french toast'], [m('skin', '#d89848'), m('skin', '#8a4a1c'), m('plastic', '#f4d060')], [
+T('toast', 'food', .12, ['toast', 'slice of toast', 'slice of bread', 'bread slice', 'toasted bread', 'piece of toast', 'french toast'], [CRUST('#d89848', '#9a5a20'), CRUST('#8a4a1c', '#5a2a10'), m('plastic', '#f4d060')], [
   ext(loop([[-.42, 0], [.42, 0], [.42, .6], [.5, .74], [.36, .9], [.12, .92], [0, .86], [-.12, .92], [-.36, .9], [-.5, .74], [-.42, .6]], 2), .12, 0, 0, 0, 1), ext(loop([[-.37, .05], [.37, .05], [.37, .6], [.44, .72], [.33, .85], [.12, .87], [0, .81], [-.12, .87], [-.33, .85], [-.44, .72], [-.37, .6]], 2), .125, 0, 0, 0, 0), box(.26, .2, .13, .05, .45, 0, 2, { rot: [0, 0, .2], round: .05 })]);
 T('jelly', 'food', .15, ['jelly', 'jellies', 'jello', 'gelatin', 'jelly mould', 'wobbly jelly', 'pudding', 'panna cotta', 'blancmange'], [m('crystal', '#e8282a', { transparent: true, opacity: .85, glow: .2 }), m('plastic', '#f4f0e6', { gloss: .8 })], [
   R(lathe(smooth([[0, 0], [.42, 0], [.42, .08], [.36, .12], [.38, .3], [.3, .36], [.32, .52], [.22, .58], [0, .6]]), 0, { seg: 12 })), R(lathe([[0, 0], [.56, 0], [.58, .02], [0, .03]], 1, { seg: 36 }))]);
 T('watermelon slice', 'food', .25, ['watermelon slice', 'slice of watermelon', 'melon slice', 'slice of melon', 'wedge of watermelon'], [m('plastic', '#e8384a'), m('plastic', '#3a8a3a'), m('plastic', '#f4f0d0'), m('plastic', '#1a1a1c')], [
   ext([[-.5, 0], ...Array.from({ length: 21 }, (_, i) => [-Math.cos(i / 20 * PI) * .5, Math.sin(i / 20 * PI) * .5]).slice(1, -1), [.5, 0]], .14, 0, .5, 0, 0, { bevel: .005 }), ...[[.0, .82], [-.2, .72], [.2, .72], [-.1, .62], [.1, .62], [-.3, .58], [.3, .58]].map(([x, y]) => R({ ball: .025, at: [x, y, .072], slot: 3, scale: [1, 1.5, .4] })), tor(.48, .04, 0, .5, 0, 2, { arc: PI, tubSeg: 40 }), tor(.52, .03, 0, .5, 0, 1, { arc: PI, tubSeg: 40 })]);
-T('peanut', 'food', .04, ['peanut', 'peanuts', 'monkey nut', 'groundnut', 'nut', 'nuts', 'walnut', 'hazelnut', 'almond', 'cashew', 'pistachio'], [m('skin', '#d8b078'), m('skin', '#b8905a')], [
-  S(R({ ball: .28, at: [-.24, .3, 0], slot: 0, scale: [1.05, 1, 1] })), S(R({ ball: .26, at: [.24, .3, 0], slot: 0 })), S(R({ ball: .16, at: [0, .3, 0], slot: 0 })), ...[-.36, -.2, .2, .36].map(x => tor(.26, .008, x, .3, 0, 1, { rot: [0, PI / 2, 0], tubSeg: 20 }))], { blend: .1 });
+T('peanut', 'food', .04, ['peanut', 'peanuts', 'monkey nut', 'groundnut', 'nut', 'nuts', 'walnut', 'hazelnut', 'almond', 'cashew', 'pistachio'], [m('peel', '#d8b078', { second: '#c89a5a', speck: '#8a6a3a', streaks: .5, specks: .6, gloss: 0 }), m('peel', '#b8905a', { second: '#a87a4a', streaks: .5, specks: .2, gloss: 0 })], [
+  S(R({ ball: .28, at: [-.24, .3, 0], slot: 0, scale: [1.05, 1, 1] })), S(R({ ball: .26, at: [.24, .3, 0], slot: 0 })), S(R({ ball: .16, at: [0, .3, 0], slot: 0 }))], { blend: .1 });
 T('acorn', 'nature', .03, ['acorn', 'acorns', 'oak nut', 'chestnut', 'conker', 'conkers', 'seed', 'seeds'], [m('skin', '#b8823c', { gloss: .6 }), m('bark', '#6a4a2a')], [
   R(lathe(smooth([[0, 0], [.14, .06], [.26, .24], [.3, .46], [0, .5]]), 0, { seg: 28 })), R(lathe(smooth([[0, .42], [.31, .42], [.34, .5], [.3, .62], [.14, .7], [0, .71]]), 1, { seg: 28 })), cap([0, .7, 0], [.04, .84, 0], .025, 1)]);
 T('milk bottle', 'kitchen', .25, ['milk bottle', 'milk bottles', 'bottle of milk', 'milk', 'glass of milk', 'pint of milk'], [GLASS('#f4f6f8', .4), m('plastic', '#fbfaf6'), m('brushed', '#c8ced6')], [

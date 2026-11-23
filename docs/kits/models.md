@@ -36,9 +36,19 @@ Sculpting (people, their clothes, `sculpt`) is measured in WebAssembly (`src/kit
 Recipes (`recipes.js`): `planks` with `long: 1` is a floor of long boards (eight to a tile, a board the tile's length, its
 ends staggered, each board its own tone, grain closing into arches, varnished): give the floor a repeat that makes a
 board 10 to 20 cm wide. `wood` is planed wood with thin latewood lines, pores and fibres, its grain along the tile's v.
-A recipe painted differently gets `v` one more, or phones keep last launch's saved pictures of the old one. A new
-recipe name moves `NAMES`, which `generate` reads by place (its learned picks are numbers over the list's length): give
-an existing recipe an option instead, as `long` is, unless the network is taught again.
+A recipe painted differently gets `v` one more, or phones keep last launch's saved pictures of the old one. `generate`
+reads `NAMES` by place (its learned picks are places in the list): a new recipe goes at the END of `RECIPES` (one put in
+the middle moved every later pick: a drawn potion came out striped, not crystal), and needs a word in `THING_STUFF` and
+`SURFACE_WORD` (the models-generate test). `peel` (fruit and vegetable skin: a mottle, a second colour in streaks and
+blushes, specks, citrus pores, a waxy shine), `seeded` (a strawberry) and `crust` (bread and pastry, browned in patches,
+`flour`) are the food surfaces; a plain `plastic` apple reads as a toy.
+
+Sculpt shapes for detail (`sculpt-arrays.js`): `sweep` carries a round section along a smooth path (a banana with five
+soft `faces`, a carrot, a stalk; `flat: [1, .14]` makes a leaf or a husk, `normal` turns its flat face); `lathe` takes
+`ribs` (a pumpkin's lobes, a paper cake case's pleats). gen-things.js has `sweep()`, `blade()` (a leaf), `calyx()` (a
+ring of leaves: a strawberry's top, a pineapple's crown), `bend()` and `helix()` (piped icing). The review sheet
+(`scripts/gen3d-model/sheet.cjs ... review`) fits the sun's shadow map to each cell; over its old 30 m a 10 cm thing's
+shade was a staircase. (That staircase also drew dark dashes along small things' edges on WebGL.)
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
@@ -222,7 +232,7 @@ const { human, vehicle } = gs.models;
 const folk = kind => PEOPLE[kind] ||= human.all(PEOPLE_SPEC[kind]);
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
 
 ```js
 const { WorldSave } = gs.missions;

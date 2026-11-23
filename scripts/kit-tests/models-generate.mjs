@@ -434,7 +434,7 @@ import * as T from 'three';
     metal: 'metal', rust: 'rusty', paint: 'painted', hull: 'riveted', corrugated: 'corrugated', asphalt: 'tarmac', epoxy: 'epoxy', galvanised: 'galvanised',
     diamond: 'diamond plate', brushed: 'steel', gunmetal: 'gunmetal', polymer: 'polymer', plastic: 'plastic', tarp: 'tarpaulin', cardboard: 'cardboard', rubber: 'rubber',
     carbon: 'carbon fibre', fabric: 'fabric', leather: 'leather', marble: 'marble', dirt: 'dirt', sand: 'sand', snow: 'snow', thatch: 'straw', skin: 'skin',
-    stripes: 'striped', emblem: 'heraldic', scales: 'scaled', crystal: 'crystal', runes: 'runic' };
+    stripes: 'striped', emblem: 'heraldic', scales: 'scaled', crystal: 'crystal', runes: 'runic', peel: 'peel', seeded: 'seeded', crust: 'crusty' };
   for (const r of NAMES) {
     assert.ok(WORD[r], `the recipe ${r} has a word in this test`);
     const sp = generate.spec(`a ${WORD[r]} apple`, { seed: 1 }), box = generate.spec(`a ${WORD[r]} crate`, { seed: 1 });

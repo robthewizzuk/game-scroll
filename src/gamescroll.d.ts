@@ -5079,6 +5079,12 @@ export interface SculptShape {
   puff?: [number, number][]; soft?: number;
   /** Half an outline [[radius, y], ...] spun round the upright axis, crisp (rigid): a vase, a bottle. seg: steps round (32). */
   lathe?: [number, number][];
+  /** A lathe's lobes: that many rounded ribs round it (a pumpkin, a paper cake case), `rib` deep as a share of the radius (.08). */
+  ribs?: number; rib?: number; ribSharp?: number;
+  /** A round section swept along a smooth path [[x, y, z], ...], crisp (rigid): a banana, a carrot, a stalk, a hose. `r` one radius or one a point
+   * (the ends close); `sides` round it (24), `faces` flat sides (a banana's five; `face` 0..1 how flat), `ribs` lobes along it, `flat` [across, up]
+   * squashes the section (a leaf: [1, .14]), `normal` which way its up starts, `twist` turns round it end to end, `smooth` points a step (6), `caps`. */
+  sweep?: [number, number, number][]; sides?: number; faces?: number; face?: number; flat?: [number, number]; normal?: [number, number, number]; twist?: number; smooth?: number; caps?: boolean;
   at?: [number, number, number]; rot?: [number, number, number]; scale?: number | [number, number, number];
   blend?: number; cut?: boolean; colour?: string; color?: string;
   material_slot_id?: string | number; materialSlot?: string | number; slot?: string | number; material?: string | number; mat?: string | number;
@@ -5203,7 +5209,7 @@ export interface ModelBrought {
   update(dt: number): this; remove(): this;
 }
 export interface ModelsPart {
-  /** A material from a recipe or bounded blend graph: 'wood' | 'planks' | 'bark' | 'brick' | 'stone' | 'cobbles' | 'tiles' | 'concrete' | 'metal' | 'rust' | 'paint' (worn paint on metal: chips to the undercoat, stains, rust runs) | 'hull' (welded plates, heavily worn) | 'corrugated' (sheet with ribs, rust down the valleys) | 'asphalt' | 'epoxy' (a painted floor) | 'galvanised' | 'diamond' (tread plate) | 'brushed' | 'gunmetal' | 'polymer' | 'plastic' | 'tarp' | 'cardboard' | 'rubber' | 'carbon' | 'fabric' | 'leather' | 'marble' | 'dirt' | 'sand' | 'snow' | 'thatch' | 'skin' (pores and fine lines) | 'palm' (a palm trunk: rings, leaf scars, fibres) | 'stripes' | 'emblem' | 'scales' | 'crystal' | 'runes' (glowing incised stone runes), or a BlendGraph object (`{ heightBlend }`, `{ blend }`, `{ layers }`, `{ surface }`). Options: the recipe's colours/numbers (planks: long: 1, a floor of long boards), wear, seed, repeat [u, v], size (256), depth, closeUp, solid, scatter; others go to gs.hd.pbr. */
+  /** A material from a recipe or bounded blend graph: 'wood' | 'planks' | 'bark' | 'brick' | 'stone' | 'cobbles' | 'tiles' | 'concrete' | 'metal' | 'rust' | 'paint' (worn paint on metal: chips to the undercoat, stains, rust runs) | 'hull' (welded plates, heavily worn) | 'corrugated' (sheet with ribs, rust down the valleys) | 'asphalt' | 'epoxy' (a painted floor) | 'galvanised' | 'diamond' (tread plate) | 'brushed' | 'gunmetal' | 'polymer' | 'plastic' | 'tarp' | 'cardboard' | 'rubber' | 'carbon' | 'fabric' | 'leather' | 'marble' | 'dirt' | 'sand' | 'snow' | 'thatch' | 'skin' (pores and fine lines) | 'palm' (a palm trunk: rings, leaf scars, fibres) | 'stripes' | 'emblem' | 'scales' | 'crystal' | 'runes' (glowing incised stone runes) | 'peel' (fruit and vegetable skin: streaks, specks, citrus pores, a waxy shine) | 'seeded' (a strawberry's seeds in dimples) | 'crust' (baked bread and pastry, browned in patches, flour), or a BlendGraph object (`{ heightBlend }`, `{ blend }`, `{ layers }`, `{ surface }`). Options: the recipe's colours/numbers (planks: long: 1, a floor of long boards), wear, seed, repeat [u, v], size (256), depth, closeUp, solid, scatter; others go to gs.hd.pbr. */
   material(nameOrGraph: string | BlendGraph, o?: { colour?: string; color?: string; wear?: number; seed?: number; repeat?: [number, number]; size?: number; depth?: number; closeUp?: boolean; solid?: boolean | number; scatter?: boolean; [k: string]: Loose }): Loose;
   /** Safe, bounded PBR blend graph without eval or new Function (`{ blend }`, `{ heightBlend }`, `{ layers }`, `{ recipe }`, `{ surface }`, procedural scalar/color masks), evaluated identically in workers and WebGPU shaders. `.validate(g)`, `.hash(g)`, `.meta(g)`, `.limits`. */
   materialGraph: {

@@ -181,7 +181,7 @@ import assert from 'node:assert/strict';
     assert.ok(mid && mid[2] > .999 && lean > .12 && round === 0, `its normals are a cornea's: straight out in the middle, ${lean.toFixed(2)} rad further over than the ball's at the iris's edge, the ball's own on the white`); }
   // ---- skin as a recipe: pores and fine lines, pale so a person's own colour comes through whole
   { assert.deepEqual(Object.keys(RECIPES).filter(n => RECIPES[n].metal), ['metal', 'rust', 'paint', 'hull', 'corrugated', 'galvanised', 'diamond', 'brushed', 'gunmetal', 'stripes', 'emblem'], 'the recipes with metal in them');
-    assert.ok(RECIPES.skin && RECIPES.palm && RECIPES.thatch && RECIPES.runes?.emissive && Object.keys(RECIPES).length === 39, 'skin, palm, thatch, stripes, emblem, scales, crystal, runes among the recipes: ' + Object.keys(RECIPES).length); }
+    assert.ok(RECIPES.skin && RECIPES.palm && RECIPES.thatch && RECIPES.runes?.emissive && Object.keys(RECIPES).length === 42, 'skin, palm, thatch, stripes, emblem, scales, crystal, runes among the recipes: ' + Object.keys(RECIPES).length); }
   console.log('gs.models: skin and eyes that read as flesh (how thin a sheet, a rim, a block and a sheet against a wall measure; only the ears of a head are thin, on both sides alike and smoothly; an eye in rings and bands with a cornea; a skin recipe) ok');
 }
 

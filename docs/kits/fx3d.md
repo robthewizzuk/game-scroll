@@ -110,7 +110,7 @@ More in docs/maker-kit.md: "Smoke and fire that flow", "Vehicles made in code".
 
 1 game uses it (`node scripts/examples.mjs gs.fx3d` lists them). The shortest:
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
 
 ```js
 const { Reactions } = gs.characters;

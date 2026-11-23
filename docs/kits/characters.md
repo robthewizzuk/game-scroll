@@ -192,7 +192,7 @@ const { Solid } = gs.characters;
   const solidOf = m => m.userData.solid ||= new Solid(m, { world: phys });
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
 
 ```js
 const { World3D, loadPhysics3D, physics3DReady } = gs.physics3d;
