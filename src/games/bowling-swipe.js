@@ -6,7 +6,8 @@ const { Feel } = gs.effects;
 
 // Five frames of top-down bowling. Swipe up to roll: the swipe's direction aims it and a curved
 // swipe puts hook on the ball. Strikes earn +5, spares +3, on top of every pin knocked down.
-const W = 360, H = 640, LX = 70, LW = 220, BR = 15, PR = 9, PIN_Y = 120, FRAMES = 5;
+const H = 640, LW = 220, BR = 15, PR = 9, PIN_Y = 120, FRAMES = 5;
+let W = 360, LX = (W - LW) / 2;   // wide screens: the lane stays in the middle
 
 function make(api) {
   const flick = flickTracker();   // how fast the swipe is going as it lets go
@@ -38,6 +39,10 @@ function make(api) {
   }
   let trail = [], held = false;
   return {
+    resize(w) {
+      const dx = (w - W) / 2; W = w; LX = (W - LW) / 2; if (!pins) return;
+      for (const p of pins) p.x += dx; ball.x += dx; for (const p of trail || []) p.x += dx;
+    },
     reset() { frame = 0; roll = 0; score = 0; frameDown = 0; msg = null; t = 0; done = false; feel.clear(); rack(); newBall(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
@@ -124,7 +129,7 @@ function make(api) {
 }
 
 export default {
-  id: 'bowling-swipe', title: 'Bowling Swipe', tag: 'Casual · Sports', retro: false, w: W, h: H, goal: 40,
+  id: 'bowling-swipe', title: 'Bowling Swipe', tag: 'Casual · Sports', retro: false, w: 360, h: H, maxW: 1400, goal: 40,
   hint: 'Swipe up to bowl. Start your swipe where you want to release, and bend it to hook the ball. Five frames.',
   make,
 };

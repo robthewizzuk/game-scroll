@@ -5,7 +5,9 @@ const { clamp, rnd } = gs.util;
 const { Feel } = gs.effects;
 
 // A fresh one-hole course every time. Drag back from the ball and let go to putt. Sink it within five strokes.
-const W = 360, H = 640, BR = 8, HR = 12, X0 = 30, X1 = 330, Y0 = 110, Y1 = 600;
+// wide screens: the green keeps its size and stands in the middle
+let W = 360, X0 = 30, X1 = 330;
+const H = 640, BR = 8, HR = 12, Y0 = 110, Y1 = 600;
 
 function make(api) {
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
@@ -35,6 +37,10 @@ function make(api) {
       }
       const f = Math.pow(.42, dt); ball.vx *= f; ball.vy *= f; if (!moving()) { ball.vx = ball.vy = 0; if (strokes >= 5 && !sunk) { feel.juice.shake(6); haptic('error'); sfx(150, .5, 'sawtooth', .05, -60); return api.over(); } }
     },
+    resize(w) {
+      const dx = (w - W) / 2; W = w; X0 += dx; X1 += dx; if (!ball) return;
+      for (const o of [ball, hole, last, ...walls]) o.x += dx; if (aim) { aim.sx += dx; aim.x += dx; }
+    },
     fx(dt) { dead += dt; feel.update(dt); },
     draw(c) {
       c.fillStyle = '#123821'; c.fillRect(0, 0, W, H);
@@ -58,7 +64,7 @@ function make(api) {
 }
 
 export default {
-  id: 'mini-golf', title: 'Mini Golf', tag: 'Casual · Sports', retro: false, w: W, h: H, goal: 25,
+  id: 'mini-golf', title: 'Mini Golf', tag: 'Casual · Sports', retro: false, w: 360, h: H, maxW: 1400, goal: 25,
   hint: 'Drag anywhere to pull back, aim and set power, then let go to putt. Five strokes per hole.',
   make,
 };

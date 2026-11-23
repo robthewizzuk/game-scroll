@@ -4,7 +4,8 @@ const { haptic } = gs.device;
 const { Feel } = gs.effects;
 
 // Drag the three offered blocks onto the 8x8 board. Fill a whole row or column to clear it. Ends when nothing fits.
-const W = 360, H = 640, N = 8, CS = 40, OX = (W - N * CS) / 2, OY = 120, TRAY = 520;
+const H = 640, N = 8, CS = 40, OY = 120, TRAY = 520;
+let W = 360, OX = (W - N * CS) / 2;   // wide screens: board and tray stay in the middle
 const SHAPES = [[[0, 0]], [[0, 0], [1, 0]], [[0, 0], [0, 1]], [[0, 0], [1, 0], [2, 0]], [[0, 0], [0, 1], [0, 2]], [[0, 0], [1, 0], [0, 1], [1, 1]],
   [[0, 0], [1, 0], [2, 0], [3, 0]], [[0, 0], [0, 1], [0, 2], [0, 3]], [[0, 0], [0, 1], [1, 1]], [[1, 0], [0, 1], [1, 1]], [[0, 0], [1, 0], [1, 1]], [[0, 0], [1, 0], [0, 1]],
   [[0, 0], [0, 1], [0, 2], [1, 2]], [[0, 0], [1, 0], [2, 0], [1, 1]], [[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1], [0, 2], [1, 2], [2, 2]], [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2]]];
@@ -16,13 +17,14 @@ function make(api) {
   const fits = (sh, gx, gy) => sh.every(([x, y]) => { const cx = gx + x, cy = gy + y; return cx >= 0 && cy >= 0 && cx < N && cy < N && !grid[cy * N + cx]; });
   const anyFit = sh => { for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (fits(sh, x, y)) return true; return false; };
   function deal() { tray = [0, 1, 2].map(i => ({ sh: SHAPES[Math.random() * SHAPES.length | 0], hue: HUES[Math.random() * HUES.length | 0], slot: i })); }
-  const slotPos = i => ({ x: 60 + i * 120, y: TRAY + 40 });
+  const slotPos = i => ({ x: W / 2 - 120 + i * 120, y: TRAY + 40 });
   const dims = sh => ({ w: Math.max(...sh.map(p => p[0])) + 1, h: Math.max(...sh.map(p => p[1])) + 1 });
   function cell(c, x, y, s, hue, a = 1) { c.globalAlpha = a; c.fillStyle = `hsl(${hue} 75% 58%)`; c.beginPath(); c.roundRect(x + 1, y + 1, s - 2, s - 2, 6); c.fill(); c.fillStyle = `hsl(${hue} 85% 72%)`; c.fillRect(x + 5, y + 4, s - 10, 4); c.globalAlpha = 1; }
   function target() { if (!drag) return null; const d = dims(drag.p.sh); const gx = Math.round((drag.x - d.w * CS / 2 - OX) / CS), gy = Math.round((drag.y - 70 - d.h * CS / 2 - OY) / CS); return fits(drag.p.sh, gx, gy) ? { gx, gy } : null; }
   return {
     reset() { grid = Array(N * N).fill(0); score = 0; combo = 0; clears = []; t = 0; drag = null; dead = 0; feel.clear(); deal(); },
     update(dt) { feel.update(dt); t += dt; for (const k of clears) k.life -= dt; clears = clears.filter(k => k.life > 0); },
+    resize(w) { const dx = (w - W) / 2; W = w; OX = (W - N * CS) / 2; if (drag) drag.x += dx; },
     fx(dt) { dead += dt; this.update(dt); },
     draw(c) {
       c.fillStyle = '#141b2d'; c.fillRect(0, 0, W, H);
@@ -57,7 +59,7 @@ function make(api) {
 }
 
 export default {
-  id: 'block-fit', title: 'Block Fit', tag: 'Casual · Block puzzle', retro: false, w: W, h: H, goal: 150,
+  id: 'block-fit', title: 'Block Fit', tag: 'Casual · Block puzzle', retro: false, w: 360, h: H, maxW: 1400, goal: 150,
   hint: 'Drag blocks onto the board. Fill a row or column to clear it. Clear several in a row for combos.',
   make,
 };

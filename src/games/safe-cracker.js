@@ -5,7 +5,8 @@ const { clamp, rnd } = gs.util;
 
 // Feel for the combination: drag the dial round; the phone ticks on every number and thumps on the right one.
 // Lift your finger on it to lock that number in. Three numbers open the safe.
-const W = 360, H = 640, CX = W / 2, CY = 330, DR = 120, NUMS = 40;
+let W = 360, CX = W / 2;   // wide screens: the safe stays in the middle
+const H = 640, CY = 330, DR = 120, NUMS = 40;
 
 function make(api) {
   let ang, combo, idx, time, score, t, grab, lastNum, glow, open, wrong, dead;
@@ -20,8 +21,8 @@ function make(api) {
     fx(dt) { dead += dt; },
     draw(c) {
       const g = c.createRadialGradient(CX, CY, 40, CX, CY, 420); g.addColorStop(0, '#3a3f4a'); g.addColorStop(1, '#14161b'); c.fillStyle = g; c.fillRect(0, 0, W, H);
-      c.fillStyle = '#20242c'; c.beginPath(); c.roundRect(30, 150, W - 60, 360, 24); c.fill(); c.strokeStyle = '#4a505e'; c.lineWidth = 3; c.stroke();
-      for (const [x, y] of [[50, 170], [W - 50, 170], [50, 490], [W - 50, 490]]) { c.fillStyle = '#4a505e'; c.beginPath(); c.arc(x, y, 6, 0, 7); c.fill(); }
+      c.fillStyle = '#20242c'; c.beginPath(); c.roundRect(CX - 150, 150, 300, 360, 24); c.fill(); c.strokeStyle = '#4a505e'; c.lineWidth = 3; c.stroke();
+      for (const [x, y] of [[CX - 130, 170], [CX + 130, 170], [CX - 130, 490], [CX + 130, 490]]) { c.fillStyle = '#4a505e'; c.beginPath(); c.arc(x, y, 6, 0, 7); c.fill(); }
       c.save(); c.translate(CX, CY); c.rotate(ang);
       const dg = c.createRadialGradient(-30, -30, 10, 0, 0, DR); dg.addColorStop(0, '#d9dde6'); dg.addColorStop(1, '#7c8394'); c.fillStyle = dg; c.beginPath(); c.arc(0, 0, DR, 0, 7); c.fill();
       c.fillStyle = '#2b2f38'; c.textAlign = 'center'; c.textBaseline = 'middle';
@@ -36,6 +37,7 @@ function make(api) {
       c.font = '500 13px Rubik, sans-serif'; c.fillStyle = '#e8ecf599'; c.fillText('Feel for the heavy click, then let go', CX, 560);
       if (open > 0) { c.fillStyle = `rgba(61,220,151,${open})`; c.font = '400 20px "Press Start 2P", monospace'; c.fillText('OPEN!', CX, CY); }
     },
+    resize(w) { W = w; CX = W / 2; },
     down(x, y) { grab = Math.atan2(y - CY, x - CX); },
     move(x, y, p) {
       if (!p || grab == null) return; const a = Math.atan2(y - CY, x - CX); let d = a - grab; d = Math.atan2(Math.sin(d), Math.cos(d)); ang += d; grab = a;
@@ -52,7 +54,7 @@ function make(api) {
 }
 
 export default {
-  id: 'safe-cracker', title: 'Safe Cracker', tag: 'Casual · Haptics', retro: false, w: W, h: H, goal: 2,
+  id: 'safe-cracker', title: 'Safe Cracker', tag: 'Casual · Haptics', retro: false, w: 360, h: H, maxW: 1400, goal: 2,
   hint: 'Turn the dial slowly. Every number ticks; the right one thumps and the arrow glows. Let go on it.',
   make,
 };

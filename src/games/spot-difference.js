@@ -8,7 +8,10 @@ const shuffle = gs.math.rng().shuffle;   // a fair shuffle (a sort with a random
 
 // Two little scenes, five differences, drawn fresh every round. Tap a difference on either picture.
 // Wrong taps cost three seconds. Finish a pair to win more time.
-const W = 360, H = 640, SW = 340, SH = 250, OX = 10, TOPS = [80, 352], DIFFS = 5;
+const H = 640, SW = 340, SH = 250, DIFFS = 5;
+// where the two pictures sit: one above the other, or side by side on a wide screen
+let W = 360;
+const PICS = () => W >= SW * 2 + 40 ? [[W / 2 - SW - 10, 160], [W / 2 + 10, 160]] : [[(W - SW) / 2, 80], [(W - SW) / 2, 352]];
 const PALETTE = ['#ff5a5a', '#ffb03d', '#ffe14d', '#5ad17a', '#3da0ff', '#9a6bff', '#ff7ac8', '#ffffff'];
 
 function scene() {
@@ -66,8 +69,8 @@ function make(api) {
     draw(c) {
       c.fillStyle = '#1b2236'; c.fillRect(0, 0, W, H);
       feel.begin(c);
-      for (const [pi, top] of TOPS.entries()) {
-        c.save(); c.translate(OX, top); c.beginPath(); c.roundRect(0, 0, SW, SH, 12); c.clip();
+      for (const [pi, [px, top]] of PICS().entries()) {
+        c.save(); c.translate(px, top); c.beginPath(); c.roundRect(0, 0, SW, SH, 12); c.clip();
         const g = c.createLinearGradient(0, 0, 0, SH); g.addColorStop(0, '#8fd3ff'); g.addColorStop(.62, '#d8f1ff'); g.addColorStop(.62, '#8fd16a'); g.addColorStop(1, '#5aa84a'); c.fillStyle = g; c.fillRect(0, 0, SW, SH);
         if (!ready.waiting) for (const o of pi ? b : a) drawObj(c, o);
         for (const d of diffs) if (d.found) { c.strokeStyle = '#ff3d6b'; c.lineWidth = 4; c.beginPath(); c.arc(d.x, d.y, d.r, 0, 7); c.stroke(); }
@@ -80,21 +83,22 @@ function make(api) {
       c.textAlign = 'right'; c.fillStyle = '#ffffffcc'; c.fillText(`${diffs.filter(d => d.found).length}/${DIFFS}`, W - 14, 30);
       c.textAlign = 'center'; c.fillStyle = '#ffffff60'; c.font = '600 12px Rubik, sans-serif'; c.fillText(t < 5 && round === 1 ? 'tap the 5 differences on either picture' : '', W / 2, 620);
     },
+    resize(w) { W = w; },
     down(x, y) {
       if (ready.go()) return;
-      const pi = TOPS.findIndex(tp => y >= tp && y <= tp + SH); if (pi < 0 || x < OX || x > OX + SW) return;
-      const sx = x - OX, sy = y - TOPS[pi];
+      const P = PICS(), pi = P.findIndex(([px, tp]) => y >= tp && y <= tp + SH && x >= px && x <= px + SW); if (pi < 0) return;
+      const sx = x - P[pi][0], sy = y - P[pi][1];
       let best = null, bd = 1e9; for (const d of diffs) { if (d.found) continue; const dd = Math.hypot(d.x - sx, d.y - sy); if (dd < Math.max(d.r, 26) && dd < bd) { bd = dd; best = d; } }
-      if (best) { best.found = true; score++; api.score(score); haptic('success'); sfx(700 + diffs.filter(d => d.found).length * 80, .12, 'triangle', .05, 200); for (const top of TOPS) feel.juice.burst(OX + best.x, top + best.y, { n: 10, speed: 150, life: .4, size: 3.5, color: ['#ff3d6b', '#ffe14d', '#ffffff'] }); }
+      if (best) { best.found = true; score++; api.score(score); haptic('success'); sfx(700 + diffs.filter(d => d.found).length * 80, .12, 'triangle', .05, 200); for (const [px, top] of P) feel.juice.burst(px + best.x, top + best.y, { n: 10, speed: 150, life: .4, size: 3.5, color: ['#ff3d6b', '#ffe14d', '#ffffff'] }); }
       else if (!diffs.some(d => d.found && Math.hypot(d.x - sx, d.y - sy) < d.r)) { time = Math.max(0, time - 3); misses.push({ x, y, l: .8 }); haptic('warning'); sfx(160, .15, 'square', .04, -40); feel.juice.shake(4).pop(x, y - 18, '-3s', { color: '#ff6060', size: 16 }); }
     },
-    key(k, d) { if (d && k === ' ') { if (ready.go()) return; const df = diffs.find(q => !q.found); if (df) self.down(df.x + OX, df.y + TOPS[0]); } },
+    key(k, d) { if (d && k === ' ') { if (ready.go()) return; const df = diffs.find(q => !q.found); if (df) self.down(df.x + PICS()[0][0], df.y + PICS()[0][1]); } },
   };
   return self;
 }
 
 export default {
-  id: 'spot-difference', title: 'Spot the Difference', tag: 'Casual · Puzzle', retro: false, w: W, h: H, goal: 12,
+  id: 'spot-difference', title: 'Spot the Difference', tag: 'Casual · Puzzle', retro: false, w: 360, h: H, maxW: 1400, goal: 12,
   hint: 'Two pictures, five differences. Tap one on either picture. Wrong taps cost 3 seconds. Each finished pair adds 20 seconds.',
   make,
 };

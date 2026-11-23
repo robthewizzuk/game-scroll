@@ -7,7 +7,8 @@ const { Ready } = gs.rounds;
 
 // Balance a marble on a round tray while gusts of wind shove it about. Tilt to fight back and keep it
 // near the middle: the inner rings score faster. The tray slowly shrinks. Roll off and it's over.
-const W = 360, H = 640, CX = W / 2, CY = 340;
+let W = 360, CX = W / 2;   // wide screens: the tray stays in the middle
+const H = 640, CY = 340;
 
 function make(api) {
   want('motion');
@@ -15,6 +16,7 @@ function make(api) {
   const ready = new Ready({ eat: false });                // no wind and no points until the first touch
   let b, R, gust, gt, score, t, drag, mult, trail;
   return {
+    resize(w) { const dx = (w - W) / 2; W = w; CX = W / 2; if (b) b.x += dx; for (const p of trail || []) p.x += dx; },
     reset() { calibrateTilt(); b = { x: CX, y: CY, vx: 0, vy: 0 }; R = 150; gust = { x: 0, y: 0 }; gt = 1.5; score = 0; t = 0; drag = null; mult = 1; trail = []; feel.clear(); ready.reset(); },
     update(dt) {
       feel.update(dt); if (!ready.update(dt)) return;
@@ -56,7 +58,7 @@ function make(api) {
 }
 
 export default {
-  id: 'steady-hand', title: 'Steady Hand', tag: 'Casual · Motion', retro: false, w: W, h: H, goal: 120,
+  id: 'steady-hand', title: 'Steady Hand', tag: 'Casual · Motion', retro: false, w: 360, h: H, maxW: 1400, goal: 120,
   hint: 'Tilt your phone to keep the marble on the tray as the wind gusts. The middle rings score 2x and 4x. The tray shrinks over time. No tilt? Drag.',
   make,
 };

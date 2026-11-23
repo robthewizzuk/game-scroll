@@ -6,7 +6,9 @@ const { approach } = gs.juice;
 
 // Call and response. Listen to the beat, then clap it back (the mic hears real claps) or tap it.
 // Your first clap sets the timing; the rest must land with it. Patterns grow longer. Three flops and you're out.
-const W = 360, H = 640, STEP = .3, WIN = .13;
+let W = 360;   // wide screens: everything stays in the middle (X moves a 360-wide layout there)
+const X = v => v + (W - 360) / 2;
+const H = 640, STEP = .3, WIN = .13;
 
 function make(api) {
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
@@ -28,6 +30,7 @@ function make(api) {
     else { lives--; verdict = 'OFF BEAT'; feel.juice.shake(7).flash('#ff4040', .2); haptic('error'); sfx(140, .3, 'square', .05, -40); }
   }
   return {
+    resize(w) { W = w; },
     reset() { stopMic(); mic = null; asked = false; score = 0; lives = 3; t = 0; avg = 0; cool = 0; pulses = []; rounds = 0; feel.clear(); newPattern(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
@@ -50,11 +53,11 @@ function make(api) {
       c.fillText(phase === 'listen' ? 'LISTEN…' : phase === 'play' ? 'YOUR TURN' : verdict, W / 2, 150);
       // the bar: 8 slots
       for (let s = 0; s < 8; s++) {
-        const x = 40 + s * 40, on = pat.includes(s), idx = pat.indexOf(s), hit = phase === 'listen' ? idx >= 0 && idx < played : phase !== 'listen' && on;
+        const x = X(40) + s * 40, on = pat.includes(s), idx = pat.indexOf(s), hit = phase === 'listen' ? idx >= 0 && idx < played : phase !== 'listen' && on;
         c.fillStyle = '#ffffff14'; c.beginPath(); c.arc(x, 260, 15, 0, 7); c.fill();
         if (on && hit) { c.fillStyle = '#ffd34a'; c.beginPath(); c.arc(x, 260, 12, 0, 7); c.fill(); }
       }
-      if (input.length) { const t0 = input[0]; for (const it of input) { const x = 40 + (it - t0) / STEP * 40; c.strokeStyle = '#7dff9a'; c.lineWidth = 3; c.beginPath(); c.arc(x, 300, 8, 0, 7); c.stroke(); } }
+      if (input.length) { const t0 = input[0]; for (const it of input) { const x = X(40) + (it - t0) / STEP * 40; c.strokeStyle = '#7dff9a'; c.lineWidth = 3; c.beginPath(); c.arc(x, 300, 8, 0, 7); c.stroke(); } }
       // big hands
       const p = pulses.length ? Math.max(...pulses.map(q => q.l)) / .3 : 0;
       c.save(); c.translate(W / 2, 430); c.scale(1 + p * .15, 1 + p * .15);
@@ -72,7 +75,7 @@ function make(api) {
 }
 
 export default {
-  id: 'clap-beat', title: 'Clap Back', tag: 'Casual · Mic', retro: false, w: W, h: H, goal: 25,
+  id: 'clap-beat', title: 'Clap Back', tag: 'Casual · Mic', retro: false, w: 360, h: H, maxW: 1400, goal: 25,
   hint: 'Listen to the beat, then clap it back (your phone hears real claps) or tap it. Your first clap sets the timing. Three off-beat tries and you are out.',
   make,
 };

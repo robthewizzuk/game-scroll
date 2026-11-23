@@ -7,7 +7,9 @@ const { approach } = gs.juice;
 
 // Pull down and let go to toss the bottle onto the next table. It spins at a steady rate,
 // so the toss height decides how it lands: upright scores 1, on its cap scores 3, anything else tips over.
-const W = 360, H = 640, G = 1800, SPIN = 8, BW = 24, BH = 64, MAXPULL = 220;
+let W = 360;   // wide screens: the camera keeps the bottle where a phone has it, in the middle, and shows more shelves ahead
+const OFF = () => (W - 360) / 2;
+const H = 640, G = 1800, SPIN = 8, BW = 24, BH = 64, MAXPULL = 220;
 
 function make(api) {
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
@@ -23,15 +25,17 @@ function make(api) {
     msg = { txt: cap ? 'CAP! +3' : streak > 2 ? 'x' + streak + ' CLEAN' : 'NICE', life: 1 };
     haptic(cap ? 'success' : 'medium'); sfx(cap ? 880 : 620, .14, 'triangle', .06, 200);
     feel.juice.burst(p.x, p.y, { n: cap ? 22 : 10, speed: cap ? 200 : 120, life: .5, size: 3.5, color: cap ? ['#ffd34a', '#ffffff', '#ff5a5a'] : ['#bfe8ff', '#ffffff'], angle: -Math.PI / 2, arc: 2.4, gravity: 400 }).shake(cap ? 5 : 2);
-    addPlat(); camTo = p.x - 100;
+    addPlat(); camTo = p.x - 100 - OFF();
   }
   const self = {
     reset() {
       plats = [{ x: 100, y: 470, w: 120, kind: 0 }]; addPlat(); addPlat(); cur = 0; score = 0; streak = 0; pulling = false; pull = 0; msg = null; t = 0;
-      cam = 0; camTo = 0; fall = null; water = 0; feel.clear();
+      cam = camTo = -OFF(); fall = null; water = 0; feel.clear();
       bottle = { x: 100, y: 470, a: 0, air: false, vx: 0, vy: 0, from: 0, cap: false };
     },
+    resize(w) { const dx = (w - W) / 2; W = w; if (cam !== undefined) { cam -= dx; camTo -= dx; } },
     update(dt) {
+      while (plats[plats.length - 1].x < camTo + W + 120) addPlat();   // shelves all the way to the right edge
       feel.update(dt); t += dt; cam = approach(cam, camTo, 5, dt); water += (Math.sin(t * 3) * .1 - water) * dt * 2;
       if (msg) msg.life -= dt;
       if (!bottle.air) return;
@@ -54,8 +58,8 @@ function make(api) {
     },
     draw(c) {
       const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#ffe7c2'); g.addColorStop(1, '#f2b880'); c.fillStyle = g; c.fillRect(0, 0, W, H);
-      c.fillStyle = '#ffffff40'; for (let i = 0; i < 6; i++) { const wx = ((i * 140 - cam * .3) % 840 + 840) % 840 - 120; c.fillRect(wx, 120, 70, 90); }
-      c.save(); c.translate(-cam, 0); feel.begin(c);
+      c.fillStyle = '#ffffff40'; const wn = Math.max(6, Math.ceil((W + 240) / 140)), per = wn * 140; for (let i = 0; i < wn; i++) { const wx = ((i * 140 - cam * .3) % per + per) % per - 120; c.fillRect(wx, 120, 70, 90); }
+      feel.begin(c); c.translate(-cam, 0);   // feel.end undoes both, so its flash covers the screen
       for (const p of plats) {
         const cols = ['#8a5a3c', '#5a6f8f', '#7f8a4c'][p.kind];
         c.fillStyle = cols; c.fillRect(p.x - p.w / 2, p.y, p.w, 12); c.fillStyle = '#00000030'; c.fillRect(p.x - p.w / 2, p.y + 10, p.w, 3);
@@ -69,7 +73,7 @@ function make(api) {
       c.save(); c.beginPath(); c.roundRect(-BW / 2, -BH / 2 + 14, BW, BH - 14, 6); c.clip();
       c.fillStyle = '#3d9dff'; c.beginPath(); c.moveTo(-BW, 10 - water * 10); c.lineTo(BW, 10 + water * 10); c.lineTo(BW, BH); c.lineTo(-BW, BH); c.fill(); c.restore();
       c.fillStyle = '#ff5a5a'; c.fillRect(-6, -BH / 2, 12, 6); c.fillStyle = '#ffffff'; c.fillRect(-BW / 2, 4, BW, 10); c.fillStyle = '#ffffff70'; c.fillRect(-BW / 2 + 3, -BH / 2 + 18, 3, BH - 26);
-      c.restore(); feel.end(c, W + cam, H); c.restore();
+      c.restore(); feel.end(c, W, H);
       if (pulling) {
         const f = pull / MAXPULL; c.fillStyle = '#00000025'; c.fillRect(W - 34, 200, 14, 240);
         c.fillStyle = f > .8 ? '#ff5a5a' : '#ffb03d'; c.fillRect(W - 34, 440 - 240 * f, 14, 240 * f);
@@ -93,7 +97,7 @@ function make(api) {
 }
 
 export default {
-  id: 'bottle-flip', title: 'Bottle Flip', tag: 'Casual · Skill', retro: false, w: W, h: H, goal: 8,
+  id: 'bottle-flip', title: 'Bottle Flip', tag: 'Casual · Skill', retro: false, w: 360, h: H, maxW: 1400, goal: 8,
   hint: 'Pull down and let go to toss. The pull sets the height, and the height sets how many turns it spins. Land it upright, or on its cap for 3.',
   make,
 };

@@ -6,7 +6,7 @@ const { Feel } = gs.effects;
 const { Ready } = gs.rounds;
 
 function Slice(api){
-  const W=360,H=640,G=900;
+  let W=360,H=640;const G=900;
   const C=[['#ff5d73','#ffd1d8'],['#ffb020','#ffe9b8'],['#3ddc97','#cdf7e4'],['#9a8cff','#e1ddff'],['#29c5f6','#cbf2ff']];
   const feel=new Feel({sound:false,buzz:false});   // shake, bits, pop-ups and the flash: the game plays its own sounds
   const ready=new Ready({eat:false,text:'Swipe to start'});   // nothing is thrown until the first touch
@@ -38,6 +38,7 @@ function Slice(api){
     reset(){items=[];halves=[];trail=[];score=0;lives=3;spawnT=.5;t=0;isDown=false;last=null;stroke=0;feel.clear();ready.reset()},
     update(dt){feel.update(dt);if(!ready.update(dt)){phys(dt,false);return}
       t+=dt;spawnT-=dt;if(spawnT<=0){wave();spawnT=rnd(1.1,1.6)*Math.max(.6,1-t/90)}phys(dt,true)},
+    resize(w,h){W=w;H=h},   // wide screens: fruit is thrown from across the whole width
     fx(dt){feel.update(dt);phys(dt,false)},
     draw(c){
       const g=c.createRadialGradient(W/2,H*.4,40,W/2,H*.4,H*.8);g.addColorStop(0,'#21204a');g.addColorStop(1,'#08081a');c.fillStyle=g;c.fillRect(0,0,W,H);
@@ -64,7 +65,7 @@ function Slice(api){
 }
 
 export default {
-  id: 'slice', title: 'Slice Rush', tag: 'Casual · Swipe', retro: false, w: 360, h: 640,
+  id: 'slice', title: 'Slice Rush', tag: 'Casual · Swipe', retro: false, w: 360, h: 640, maxW: 1400,
   hint: 'Swipe through fruit. Miss three or hit a bomb and it ends.',
   goal: 40,
   make: Slice,

@@ -5,17 +5,24 @@ const { haptic } = gs.device;
 const { Feel } = gs.effects;
 
 // Circle a planet, tap to launch off on a straight line, and get caught by the next planet's pull. Drift into space and it's over.
-const W = 360, H = 640;
+const H = 640;
+let W = 360;   // wide screens: the planets keep to a 360-wide band in the middle, so jumps stay the same
+const X = v => v + (W - 360) / 2;
 
 function make(api) {
   const feel = new Feel({ sound: false, buzz: false });   // the game plays its own sounds
   let planets, cur, ang, dir, ship, cam, score, t, trail, stars, dead;
   function addPlanet(y) {
     const r = rnd(20, 34), last = planets[planets.length - 1];
-    let x = rnd(60, W - 60); if (last && Math.abs(x - last.x) < 70) x = last.x + (x < last.x ? -1 : 1) * 90;
-    planets.push({ x: Math.max(50, Math.min(W - 50, x)), y, r, hue: rnd(0, 360), spin: rnd(1.4, 2.4) + Math.min(1.2, score * .05), ring: Math.random() < .35 });
+    let x = X(rnd(60, 300)); if (last && Math.abs(x - last.x) < 70) x = last.x + (x < last.x ? -1 : 1) * 90;
+    planets.push({ x: Math.max(X(50), Math.min(X(310), x)), y, r, hue: rnd(0, 360), spin: rnd(1.4, 2.4) + Math.min(1.2, score * .05), ring: Math.random() < .35 });
   }
   return {
+    resize(w) {
+      const dx = (w - W) / 2, sx = w / W; W = w; if (!planets) return;
+      for (const p of planets) p.x += dx; for (const q of trail) q.x += dx; if (ship) ship.x += dx; if (this._pos) this._pos.x += dx;
+      for (const s of stars) s.x *= sx;
+    },
     reset() {
       planets = []; score = 0; t = 0; trail = []; dead = 0; cam = 0; feel.clear();
       planets.push({ x: W / 2, y: H - 140, r: 30, hue: 200, spin: 1.6, ring: false });
@@ -75,7 +82,7 @@ function make(api) {
 }
 
 export default {
-  id: 'orbit-jump', title: 'Orbit Jump', tag: 'Casual · Timing', retro: false, w: W, h: H,
+  id: 'orbit-jump', title: 'Orbit Jump', tag: 'Casual · Timing', retro: false, w: 360, h: H, maxW: 1400,
   hint: 'Tap to launch from your orbit. Fly close to a planet and its pull catches you.',
   goal: 15,
   make,

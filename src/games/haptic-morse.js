@@ -6,7 +6,8 @@ const shuffle = gs.math.rng().shuffle;   // a fair shuffle (a sort with a random
 
 // Feel the code. Your phone buzzes a pattern of short and long pulses: pick the matching pattern
 // from four. Tap the hand to feel it again (costs time). Phones that can't vibrate flash the screen instead.
-const W = 360, H = 640, SHORT = 110, LONG = 420, GAP = 260;
+let W = 360;   // wide screens: everything stays in the middle
+const H = 640, SHORT = 110, LONG = 420, GAP = 260;
 
 function make(api) {
   const timers = new Timers(), later = (fn, ms) => timers.after(ms / 1000, fn);   // game-time delays: they pause with the game
@@ -29,6 +30,7 @@ function make(api) {
     else { lives--; haptic('error'); sfx(140, .3, 'square', .05, -40); msg = { ok: false, l: 1.1, i }; }
   }
   return {
+    resize(w) { W = w; },
     reset() { timers.clear(); score = 0; lives = 3; t = 0; msg = null; next(); },
     update(dt) { timers.update(dt);
       t += dt; flashT += dt; if (playing > 0) playing -= dt;
@@ -47,8 +49,8 @@ function make(api) {
       c.fillText(playing > 0 ? (feel ? 'feel it…' : 'watch the flashes…') : `tap the phone to replay · ${Math.ceil(time)}s`, W / 2, 275);
       opts.forEach((o, i) => {
         const y = 310 + i * 76, sel = msg && msg.i === i, right = msg && key(o) === key(pat);
-        c.fillStyle = sel ? (msg.ok ? '#2e7d4a' : '#8a2a3a') : msg && right ? '#2e7d4a' : '#ffffff12'; c.beginPath(); c.roundRect(30, y, 300, 62, 14); c.fill();
-        let x = 180 - (o.reduce((s, v) => s + (v ? 40 : 14) + 12, 0) - 12) / 2;
+        c.fillStyle = sel ? (msg.ok ? '#2e7d4a' : '#8a2a3a') : msg && right ? '#2e7d4a' : '#ffffff12'; c.beginPath(); c.roundRect(W / 2 - 150, y, 300, 62, 14); c.fill();
+        let x = W / 2 - (o.reduce((s, v) => s + (v ? 40 : 14) + 12, 0) - 12) / 2;
         for (const v of o) { c.fillStyle = '#fff'; if (v) { c.beginPath(); c.roundRect(x, y + 25, 40, 12, 6); c.fill(); x += 52; } else { c.beginPath(); c.arc(x + 7, y + 31, 7, 0, 7); c.fill(); x += 26; } }
       });
       c.font = '400 9px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillStyle = '#ffffffaa'; c.fillText('LIVES', 12, 22);
@@ -63,7 +65,7 @@ function make(api) {
 }
 
 export default {
-  id: 'haptic-morse', title: 'Buzz Code', tag: 'Casual · Haptics', retro: false, w: W, h: H, goal: 12,
+  id: 'haptic-morse', title: 'Buzz Code', tag: 'Casual · Haptics', retro: false, w: 360, h: H, maxW: 1400, goal: 12,
   hint: 'Your phone buzzes a pattern of short and long pulses. Pick the matching pattern. Tap the phone picture to feel it again. Three wrong picks ends it.',
   make,
 };

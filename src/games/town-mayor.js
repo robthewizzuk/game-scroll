@@ -7,7 +7,8 @@ const shuffle = gs.math.rng().shuffle;   // a fair shuffle (a sort with a random
 
 // You're mayor of a little town. Townsfolk bring requests: swipe left or right to decide.
 // Keep Food, Gold, Mood and Safety balanced: if any runs out OR overflows, your term is over.
-const W = 360, H = 640, METERS = [['FOOD', '#7dd36a'], ['GOLD', '#ffd34a'], ['MOOD', '#ff8ac0'], ['SAFETY', '#6ab8ff']];
+let W = 360;   // wide screens: the meters and the card stay in the middle
+const H = 640, METERS = [['FOOD', '#7dd36a'], ['GOLD', '#ffd34a'], ['MOOD', '#ff8ac0'], ['SAFETY', '#6ab8ff']];
 // d = [food, gold, mood, safety]
 const CARDS = [
   { who: 'Farmer', txt: 'The north field flooded. Pay to drain it?', L: ['No', [-2, 0, -1, 0]], R: ['Pay', [2, -2, 0, 0]] },
@@ -60,7 +61,7 @@ function make(api) {
       feel.begin(c);
       // meters
       METERS.forEach(([name, col], i) => {
-        const x = 26 + i * 80, v = m[i] / 10;
+        const x = W / 2 - 154 + i * 80, v = m[i] / 10;
         c.fillStyle = '#ffffff14'; c.fillRect(x, 64, 50, 60); c.fillStyle = v <= .2 || v >= .8 ? '#ff5a5a' : col; c.fillRect(x, 64 + 60 * (1 - v), 50, 60 * v);
         c.fillStyle = '#ffffffcc'; c.font = '400 7px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(name, x + 25, 140);
         const pre = drag && Math.abs(drag.dx) > 20 ? (drag.dx > 0 ? card.R : card.L)[1][i] : 0;
@@ -78,12 +79,13 @@ function make(api) {
         if (Math.abs(ox) > 20 && cd === card) { const ch = ox > 0 ? cd.R : cd.L; c.fillStyle = ox > 0 ? '#2e8a4a' : '#b03a3a'; c.font = '700 20px Rubik, sans-serif'; c.fillText(ch[0], 0, 140); }
         c.restore(); c.globalAlpha = 1;
       };
-      if (fly) drawCard(fly.card, fly.dir * (1 - fly.l / .3) * 400, fly.dir * .4, fly.l / .3);
+      if (fly) drawCard(fly.card, fly.dir * (1 - fly.l / .3) * (W / 2 + 220), fly.dir * .4, fly.l / .3);
       drawCard(card, dx, rot, 1);
       feel.end(c, W, H);
       c.fillStyle = '#ffffffaa'; c.font = '400 10px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(`DAY ${days + 1}`, W / 2, 590);
       c.font = '500 12px Rubik, sans-serif'; c.fillText(`← ${card.L[0]}     ${card.R[0]} →`, W / 2, 615);
     },
+    resize(w) { W = w; },
     down(x) { drag = { x0: x, dx: 0 }; },
     move(x) { if (drag) { const old = Math.abs(drag.dx) > 20; drag.dx = x - drag.x0; if (!old && Math.abs(drag.dx) > 20) haptic('tick'); } },
     up() { if (!drag) return; const d = drag.dx; drag = null; if (Math.abs(d) > 80) choose(d > 0); },
@@ -97,7 +99,7 @@ function wrap(c, txt, x, y, maxW, lh) {
 }
 
 export default {
-  id: 'town-mayor', title: 'Town Mayor', tag: 'Casual · Choices', retro: false, w: W, h: H, goal: 30,
+  id: 'town-mayor', title: 'Town Mayor', tag: 'Casual · Choices', retro: false, w: 360, h: H, maxW: 1400, goal: 30,
   hint: 'Swipe the card left or right to decide. Dots show which meters a choice will change. If Food, Gold, Mood or Safety hits empty or full, your term ends.',
   make,
 };
