@@ -118,7 +118,7 @@ export default {
   title: 'Castle Lanes',
   tag: 'Casual · Strategy',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 80,
   hint: 'Tap a soldier card, then a lane to send it. Swords beat bows, bows beat spears, spears beat swords. Reach the enemy castle to knock it down before yours falls.',
   make,

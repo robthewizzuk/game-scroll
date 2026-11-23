@@ -194,6 +194,17 @@ import assert from 'node:assert/strict';
     s.update(1); assert.ok(s.mat.emissiveIntensity > 1, 'its windows light at night'); s.update(0); assert.equal(s.mat.emissiveIntensity, 0, 'and not by day');
     s.dispose(); s2.dispose(); assert.ok(!v.scene.children.includes(s.group), 'disposed: gone from the scene');
   }
+  {   // its street lights at night, fainter through the haze: as bright after the haze has drifted as made at that haze, and the same dots each frame (no garbage)
+    const p = layout({ seed: 3, blocks: [4, 4], style: 'downtown' }), mk = () => { const v = { scene: new THREE.Scene(), cam: new THREE.PerspectiveCamera(60, 1, .2, 900), parts: [], _air: { haze: .0002 } }; return [v, new Skyline(v, p, { seed: 3, colours: ['#a45a45', '#d8cdb8'] })]; };
+    const [v, s] = mk(), [w, t] = mk(), tint = x => Array.from(x.lights.pts.geometry.attributes.tint.array.slice(0, x.lights.n * 4));
+    s.update(1); const n0 = s.lights.n, first = s.lights.list[0];
+    assert.ok(n0 > 50, 'street lights at night (' + n0 + ')');
+    for (const h of [.0003, .0009, .00025]) { v._air.haze = h; s.update(1); }
+    w._air.haze = .00025; t.update(1);
+    assert.equal(JSON.stringify(tint(s)), JSON.stringify(tint(t)), 'after the haze drifts, the lights are as they would be made at that haze');
+    assert.ok(s.lights.list[0] === first, 'the same dots, only their brightness set again');
+    s.update(0); assert.equal(s.lights.n, 0, 'none by day'); s.dispose(); t.dispose();
+  }
   console.log('city to the horizon: the same for a seed, never on the city or the water, finer near, land from the city\'s edge, lit at night ok');
 }
 

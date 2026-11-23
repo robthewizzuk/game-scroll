@@ -13,7 +13,9 @@ name: Google Play
 on:
   push:
     branches: [main]
-    paths-ignore: ['docs/**', '**/*.md', 'site/**', 'workers/**', 'store/**', '.github/ISSUE_TEMPLATE/**']  # not in the app
+    # not in the app: games stream from the games host (games-r2.yml publishes them), so a merge that only
+    # changes games makes no new app build
+    paths-ignore: ['src/games/**', 'docs/**', '**/*.md', 'site/**', 'workers/**', 'store/**', '.github/ISSUE_TEMPLATE/**']
   # Pull requests build it only when they change what Gradle builds: the Android project, the app's own
   # Capacitor plugins and settings, the packages (native libraries come with them), the NPU files and this
   # file. The web code under src/ is copied in as it is, and the Game PR check already builds it (npm run

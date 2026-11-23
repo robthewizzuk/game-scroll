@@ -97,7 +97,7 @@ export default {
   title: 'Clock Set',
   tag: 'Casual · Brain',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 40,
   hint: 'Drag the long hand to set the clock to the time on the card, then tap SET. Faster is better. Three wrong sets and you are late.',
   make,

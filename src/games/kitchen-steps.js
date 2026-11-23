@@ -160,7 +160,7 @@ export default {
   title: 'Kitchen Steps',
   tag: 'Casual · Cooking',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 45,
   hint: 'Cook each order step by step: slash to chop, circle to stir, hold to pour, flick to flip, tap to season. Beat the order clock.',
   make,

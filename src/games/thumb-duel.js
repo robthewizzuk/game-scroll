@@ -117,7 +117,7 @@ export default {
   title: 'Thumb Duel',
   tag: 'Casual · Party',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 15,
   hint: 'Against the robot: tap your half the moment the lamp turns green, before the robot or a friend on the top half. Tapping on a fake-out gives them the point. First to five.',
   make,

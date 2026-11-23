@@ -25,6 +25,7 @@ function noiseJS(x, y, P, s) {
 }
 export const JS = {
   gpu: false,
+  vec3: (r, g, b) => [r, g, b],
   rgb: h => rgbOf(h),
   num: n => n,
   xy: (x, y) => ({ x, y }),
@@ -32,11 +33,13 @@ export const JS = {
   scale: (p, kx, ky = kx) => ({ x: p.x * kx, y: p.y * ky }),
   shift: (p, dx, dy) => ({ x: p.x + dx, y: p.y + dy }),
   add: (a, b) => a + b, sub: (a, b) => a - b, mul: (a, b) => a * b, div: (a, b) => a / b,
+  sdiv: (a, b) => a / (Math.abs(b) < 1e-4 ? (b < 0 ? -1e-4 : 1e-4) : b),
   mix: (a, b, t) => a + (b - a) * t,
   clamp: (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)),
   smooth: (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); },
   step: (e, x) => (x >= e ? 1 : 0),
-  abs: Math.abs, min: Math.min, max: Math.max, pow: Math.pow, sin: Math.sin, floor: Math.floor,
+  abs: Math.abs, min: Math.min, max: Math.max, pow: Math.pow, sin: Math.sin, cos: Math.cos,
+  sqrt: x => Math.sqrt(Math.max(0, x)), floor: Math.floor, round: Math.round, sign: Math.sign,
   fract: x => x - Math.floor(x),
   mod: (x, m) => x - Math.floor(x / m) * m,
   /** value noise 0..1, repeating every P units */
@@ -57,12 +60,13 @@ export const JS = {
   rand: (x, y, s = 0) => hashJS(Math.floor(x), Math.floor(y), s),
   mixc: (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t],
   mulc: (c, k) => [c[0] * k, c[1] * k, c[2] * k],
+  addc: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
 };
 
 /* ---------- TSL ---------- */
 // T: three/tsl (passed in by the WebGPU side, so this file loads without it)
 export function tslOps(T) {
-  const { float, vec2, vec3, uint, int, floor, fract, mix, clamp, smoothstep, step, abs, min, max, pow, sin, length, select, Fn, Loop } = T;
+  const { float, vec2, vec3, uint, int, floor, round, fract, mix, clamp, smoothstep, step, abs, min, max, pow, sin, cos, sqrt, sign, length, select } = T;
   const wrapN = (i, P) => i.sub(floor(i.div(P)).mul(P));   // (floats holding whole numbers)
   const hashT = (x, y, s) => {   // x, y: float nodes with whole values; s: a number
     let n = uint(int(x)).mul(374761393).add(uint(int(y)).mul(668265263)).add(uint((Math.imul(s, 1442695041)) >>> 0));
@@ -79,6 +83,7 @@ export function tslOps(T) {
   const N = v => (typeof v === 'number' ? float(v) : v);
   return {
     gpu: true,
+    vec3: (r, g, b) => vec3(r, g, b),
     rgb: h => { const c = rgbOf(h); return vec3(c[0], c[1], c[2]); },
     num: n => float(n),
     xy: (x, y) => vec2(x, y),
@@ -86,11 +91,14 @@ export function tslOps(T) {
     scale: (p, kx, ky = kx) => p.mul(vec2(kx, ky)),
     shift: (p, dx, dy) => p.add(vec2(dx, dy)),
     add: (a, b) => N(a).add(b), sub: (a, b) => N(a).sub(b), mul: (a, b) => N(a).mul(b), div: (a, b) => N(a).div(b),
+    sdiv: (a, b) => { const B = N(b); return N(a).div(select(abs(B).lessThan(1e-4), select(B.lessThan(0), float(-1e-4), float(1e-4)), B)); },
     mix: (a, b, t) => mix(N(a), N(b), t),
     clamp: (x, a = 0, b = 1) => clamp(x, a, b),
     smooth: (e0, e1, x) => smoothstep(e0, e1, x),
     step: (e, x) => step(e, x),
-    abs, min: (a, b) => min(N(a), b), max: (a, b) => max(N(a), b), pow: (a, b) => pow(N(a), b), sin, floor, fract,
+    abs: x => abs(N(x)), min: (a, b) => min(N(a), b), max: (a, b) => max(N(a), b), pow: (a, b) => pow(N(a), b),
+    sin: x => sin(N(x)), cos: x => cos(N(x)), sqrt: x => sqrt(max(N(x), 0)),
+    floor: x => floor(N(x)), round: x => round(N(x)), sign: x => sign(N(x)), fract: x => fract(N(x)),
     mod: (x, m) => N(x).sub(floor(N(x).div(m)).mul(m)),
     noise: (p, P, s = 0) => noiseT(p, P, s),
     fbm(p, P, oct = 4, s = 0) { let a = .5, t = float(0), n = 0, f = 1; for (let i = 0; i < oct; i++) { t = t.add(noiseT(p.mul(f), P * f, s + i).mul(a)); n += a; a *= .5; f *= 2; } return t.div(n); },
@@ -108,5 +116,6 @@ export function tslOps(T) {
     rand: (x, y, s = 0) => hashT(floor(N(x)), floor(N(y)), s),
     mixc: (a, b, t) => mix(a, b, t),
     mulc: (c, k) => c.mul(k),
+    addc: (a, b) => vec3(a).add(b),
   };
 }

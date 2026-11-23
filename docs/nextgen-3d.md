@@ -347,7 +347,15 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   camera jump (`v.cut()`) starts SGSR 2's history again, and so does a cut nobody announced: each frame GSSR
   checks how much of its history still fits the new frame once moved along the game's own motion (2,304 points,
   one tiny pass), and where most of it misses (another scene from the same camera, a light switched on, a flash)
-  the frame starts again as after `v.cut()`. Ordinary play reads far under its line, and it may call at most two
+  the frame starts again as after `v.cut()`. A frame that starts again has no history to gather from, so it is
+  drawn from the small picture with a smooth Catmull-Rom upscale (`sgsr2.js` FIRST, `hd3d-gpu.js` `firstFrame`), not
+  the pass's own five small pixels round each screen pixel, which drew it blocky along every edge, and smoothed
+  along each edge it finds (its way from the brightness slope over 7 x 7 small pixels, so a stair's real slant), so thin
+  things (a fence's poles) join up rather than break into steps. A young history counts for less: the frames after
+  bring in their own pixels faster, so the picture is sharp again within a few frames rather than about half a second
+  (`S2_YOUNG`; only where the cut check runs, which counts the frames). 4x MSAA under it looked
+  closer on that frame but softened every settled frame (0.66 to 0.92 from the true picture) and costs every frame; SGSR 1's
+  edge-keeping upscale left the steps. Ordinary play reads far under its line, and it may call at most two
   cuts close together and then one in twelve frames, so a strobing picture cannot keep the history empty
   (`sgsr2.js`, "The cut check"; `__hd.sgsrFsr`'s ninth digit switches it off). The history is the final
   picture's size and is kept when only the 3D's own size changes (a quality step, the picture's own detail);
@@ -1564,14 +1572,10 @@ const barrel = gs.models.prop('barrel', { seed: 2 }); barrel.position.set(1, 0, 
 wear(wall, { moss: .7 });                                                    // moss on the top
 ```
 
-- **`material(name, o)`**: 19 recipes: `wood`, `planks`, `bark`, `brick`, `stone`, `cobbles`, `tiles`,
-  `concrete`, `metal`, `rust`, `paint`, `fabric`, `leather`, `marble`, `dirt`, `sand`, `snow`, `skin`, `palm`
-  (`gs.models.materials` lists them; `skin` is pores and fine lines, a tile to 16 mm at 64 repeats a metre:
-  what the kit's people wear). Change the recipe's colours (`colour`, `dark`, `mortar`, `gap`, `rust`,
-  `under`, `vein`, `grout`...), `seed` for another pattern, `repeat: [u, v]`, `size` (texture pixels, 256).
-  Each is painted once into tiling colour, bump, roughness and metal textures, and kept across launches
-  (the next launch reads them back instead of painting again). On WebGPU: `closeUp` (on by default)
-  works the recipe out per pixel near the camera so it stays sharp however close you get. It is for
+- **`material(nameOrGraph, o)`** and **`materialGraph(spec, o)`**: 39 parameterized recipes (`wood`, `planks`, `bark`, `brick`, `stone`, `cobbles`, `tiles`, `concrete`, `metal`, `rust`, `paint`, `hull`, `corrugated`, `asphalt`, `epoxy`, `galvanised`, `diamond`, `brushed`, `gunmetal`, `polymer`, `plastic`, `tarp`, `cardboard`, `rubber`, `carbon`, `fabric`, `leather`, `marble`, `dirt`, `sand`, `snow`, `thatch`, `skin` (pores and fine lines, a tile to 16 mm at 64 repeats a metre: what the kit's people wear), `palm`, `stripes`, `emblem`, `scales`, `crystal`, glowing `runes`; `gs.models.materials` lists them), OR a safe, JSON-serializable bounded PBR blend graph object (`{ blend }`, `{ heightBlend }`, `{ layers }`, `{ surface }`, procedural `noise`/`fbm`/`cells`/`wave`/`pattern`/`warp`/`ramp` without `eval`). Change the recipe's colours or knobs (`colour`, `dark`, `mortar`, `gap`, `rust`, `under`, `vein`, `grout`, `rune`, `wear`, `count`, `angle`, `ratio`, `density`, `sheen`, `frost`, `glowAmt`...), `seed` for another pattern, `repeat: [u, v]`, `size` (texture pixels, 256).
+  Each is painted once into tiling colour, bump, roughness, metal and (when glowing) emissive textures, and kept across launches
+  (the next launch reads them back instead of painting again). `materialGraph.validate(g)`, `.hash(g)`, `.meta(g)`, `.limits` inspect and bound graphs (`maxDepth: 8`, `maxNodes: 64`, `maxOctaves: 6`, `maxRecipes: 4`). On WebGPU: `closeUp` (on by default)
+  works the recipe or blend graph out per pixel near the camera so it stays sharp however close you get (including emissive glow). It is for
   the pixels the painted textures are stretched over: each pixel fades to the painted textures as
   they get fine enough for it, so a floor the camera stands on is close-up at its feet and painted
   further off, where the recipe would only shimmer. Its shaders build in the background, one at a
@@ -1602,10 +1606,33 @@ wear(wall, { moss: .7 });                                                    // 
   `{ torus: [R, r] }`, `{ cone: [r, h] }`, `{ capsule: [[x, y, z], [x, y, z]], r }`, each with `at`, `rot`, `scale`,
   `blend` (how softly it melts in, metres), `cut: true` (carved away) and `colour` (vertex colours: give the
   mesh a material with `vertexColors: true`). Or pass a distance function `(x, y, z) => d` with `bounds`.
+  For multi-material and crisp hard-surface parts (thin blades, wings, fins, trim), add `material_slot_id` (or `slot`)
+  on shapes, `rigid: true` on a box/ball/cylinder/cone/torus/capsule for un-voxelized polygons, or
+  `{ extrude: [[x, y], ...], depth, bevel, holes, taper }` for extruded 2D silhouettes; `sculpt` then returns a
+  `THREE.Group` with one named `Mesh` per slot (`o.materials` maps slots to recipe names, blend graphs or Three materials,
+  and cached per-slot `BufferGeometry` objects reuse across re-skins). Plain single-slot SDF calls still return a shared `BufferGeometry`.
   Options `blend` (.08), `res` (cells along the longest side, 48, up to 128). About 0.1 s each, so make them
   in `make()` or `reset()`; the same shapes again give back the same geometry. While a card is loading,
   a sculpt given as a list of shapes is made in a background worker and the card waits for it (one
   given as a distance function is made on the spot: a function can't be sent to a worker).
+- **`assemble(spec, o)`**, **`decodeSpec(tensor320)`**, **`encodeSpec(spec)`**, **`ASSEMBLE_SCHEMA`**: unified Option A + B + C 3D assembler and 320-float NPU tensor bridge. Pass an `AssetSpec` combining custom multi-slot/extruded `sculpt` (plus built-in `extrude` profile names `'blade'`, `'dagger'`, `'axe'`, `'wing'`, `'fin'`, `'shield'`, `'crystal'`, `'crest'`) and blend-graph `materials`, or pick an Option C domain (`domain: 'prop' | 'weapon' | 'vehicle' | 'building' | 'fort' | 'creature' | 'tree'`, `kind`, `materials` re-skinning, recursive sub-`parts`, `wear`, `anchor: 'origin' | 'bottom' | 'center'`, `targetSize`, `points`) — or pass a normalized 320-float `[0..1]` tensor from on-device NPU/ONNX inference directly to `assemble(vec)` / `decodeSpec(vec)`. A builder's `materials` go on by name: an object
+  by part or slot name (`{ body: 'paint' }`), `main` (its body: the parts named paint, body, wall or hull, or else the
+  material covering most of it, wherever it is used) or
+  `default` (every part); an array is by slot, its first also `main` (a building's or fort's `main` is its `wall`).
+  Parts nobody named keep the builder's own materials. Seeded variation (`vary`, on with a seed) stretches a sculpt's
+  proportions and moves its `points` and `parts` with it, so a grip or a tip stays on the shape. A sculpt's textures
+  repeat 4 times a metre (`uvTile`, .25).
+- **`generate(promptOrSketch, o)`**: on-device neural 3D asset generator (`~416 KB` int8 model in `gen-model.js`, lazy-loaded during card load or preloaded via `await gs.models.generate.load()`). Pass a text prompt (`'glowing cyan rune sword'`), 2D sketch strokes (`[[{ x, y }]]`), or `{ prompt, sketch, seed }`; predicts the 320-float `ASSEMBLE_SCHEMA` tensor in under a millisecond and builds the 3D `THREE.Group` with deterministic seeded proportion variation (`generate.spec(...)` / `generate.tensor(...)` inspect the predicted spec/tensor). Pass `{ mode: 'freeform' }` (or leave default `'auto'` on novel sketches) to extrude arbitrary drawn 2D strokes directly into a beveled 3D sculpt skinned with the predicted PBR material. `generate.choices(input)` gives the top guesses, best first, each `{ label, domain, kind, confidence, spec }` (build one with `gs.models.assemble(c.spec)`; a drawing also gets `'your drawing'`, its strokes made solid), so a game can ask "did you mean a taxi?"; `generate.known(prompt)` says which words the network never saw (`{ known, unknown }`: "pumpkin"), so a game can say it doesn't know a thing rather than show a guess. `await generate.make(input, o)` builds the same thing without stopping the game (the mesh and textures in background workers, the rest a few milliseconds a frame): use it for a thing asked for during play. A drawing made solid (`mode: 'freeform'`) is cut out flat, puffed up like a cushion, or spun round (`shape: 'flat' | 'puffy' | 'round'`; `'auto'` spins half an outline drawn from an upright line and back to it, puffs a fat closed outline and cuts out a thin one like a star or a sword). A colour named in the prompt is that colour exactly; a metal named ("golden pistol", "silver chest") goes on the weapon's or prop's metal parts and leaves its grip or wood as it was. It knows everyday names (taxi, jeep, ambulance, fire engine, double decker, puppy, treasure chest...) and plurals.
+  What it picks from a builder (a prop, weapon, vehicle, building, fort, creature or tree) keeps that builder's own
+  materials, made part by part (a car's glass, tyres and lamps, a crate's planks and its ageing): a colour named in the
+  prompt is the builder's colour (`'red sports car'`; a weapon's polymer parts), a vehicle style named in it is its style
+  (`'police car'`, `'fire truck'`, `'double decker bus'`), and `wear` words (rusty, mossy, snowy) age it. A surface named
+  in it (`'rusty barrel'`, `'stone car'`, `'runic chest'`) goes on the builder's main material only (a vehicle's paint,
+  a building's walls), the rest keeping its own: the barrel's hoops stay iron, a police car its stripes. The network's
+  own materials are on the spec as `suggested`; `{ reskin: true }` puts all of them on, `{ reskin: false }` none. Sculpts it makes have their textures repeat 4 times a metre (`uvTile: .25`), so runes, scales and stripes show
+  on a sword or a shield. What it knows: its training prompts (`scripts/gen3d-model/build-dataset.mjs`); a word it never
+  saw (`'taxi'` alone) can land on an odd thing, and a drawing alone is right about 7 times in 10.
+  To look at what it makes: `node scripts/gen3d-model/sheet.cjs out.png "prompts=police car|glowing rune sword" [sketch=sword,star] [plain] [zoom=2] [--webgpu]`.
 
 ```js
 const snowman = gs.models.sculpt([
@@ -1613,7 +1640,12 @@ const snowman = gs.models.sculpt([
   { cone: [.04, .22], at: [0, 1.13, .14], rot: [Math.PI / 2, 0, 0], colour: '#e8641c', blend: .01 },
 ], { blend: .1, colour: '#dde3ea' });
 v.scene.add(new THREE.Mesh(snowman, gs.hd.pbr('#ffffff', { vertexColors: true })));
-const rock = gs.models.sculpt([{ box: [.9, .6, .7], round: .15 }, { cylinder: [.14, 1], rot: [Math.PI / 2, 0, 0], cut: true }]);
+const runeBlade = gs.models.assemble({
+  domain: 'sculpt', anchor: 'bottom', targetSize: 1.5, points: { grip: [0, .1, 0], tip: [0, 1.4, 0] },
+  materials: ['gunmetal', { heightBlend: [{ recipe: 'crystal' }, { recipe: 'runes', rune: '#38e8ff' }, { fbm: 3 }], glow: 2 }],
+  shapes: [{ extrude: 'blade', depth: .03, bevel: .008, taper: .75, at: [0, .25, 0], material_slot_id: 1 }, { box: [.34, .05, .08], rigid: true, at: [0, .24, 0], material_slot_id: 0 }],
+});
+const aiSword = gs.models.generate('glowing cyan runic crystal sword', { seed: 7 });
 ```
 - **`tree(kind, o)`**: a tree grown in code with EZ-Tree (branches that split, bend and taper, leaves on
   the twigs): `oak`, `ash`, `aspen`, `pine`, `bush`. Its bark is the `bark` recipe and its leaves are drawn in

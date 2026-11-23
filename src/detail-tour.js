@@ -23,7 +23,7 @@ import gs, { loadParts } from './gamescroll.js';
 import { ownedBy, release } from './kit/cleanup.js';
 import { power } from './kit/power.js';
 import { screenHz, phoneClass } from './kit/speed.js';
-import { webgpu, gpuFacts, gpuLosses } from './kit/gpu.js';
+import { webgpu, gpuFacts, gpuLosses, gpuWait } from './kit/gpu.js';
 import { PROF, take, builtSince } from './kit/prof.js';
 import { SCENES } from './detail-scenes.js';
 import { summarise, phone, powerNow, head, guestApi } from './tour.js';
@@ -80,6 +80,9 @@ export async function runScenes(driver, { seconds = 20, size = 1, only = null, o
   const out = { kind: 'scenes', traced, gssr, at: new Date().toISOString(), seconds, size, asked: list.length, scenes: [], stopped: false };
   out.phone = await phone(); out.powerBefore = powerNow();
   await loadParts(['hd', 'props', 'models', 'poses', 'outdoors', 'sky', 'gas', 'city', 'fx3d', 'THREE']);
+  // (the app starts WebGPU on the first Play of a 3D game, not as the 3D parts load: main.js GPU_AT_PLAY. A tour run
+  // before any 3D game was played drew every scene with WebGL, with no chip times: Rob's Fold, 2026-11-22, GSSR's runs)
+  await gpuWait();
   const { HD } = await import('./kit/hd3d.js');
   // the stage: a canvas over the whole app, as a card's is over its 3D picture
   const stage = document.createElement('div'); stage.className = 'tour-stage';

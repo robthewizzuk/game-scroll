@@ -89,18 +89,27 @@ export const FSR_X = [0, 1, 0, 0, 0, 1, 1, 1, 1];
 // anything, so the check has a budget: each cut it calls spends CUT_SPEND, a frame gives one back, and it calls none
 // while CUT_SPEND or more is spent. Two close together are let by (a flash going on and off), then one in CUT_SPEND frames.
 export const CUT_GRID = 48, CUT_GAP = .1, S2_CUT = .5, CUT_SPEND = 12;
+// A young history. The cut check's pixel also counts the frames since the history last started again (w; 64 at most).
+// GSSR's blend trusted a history fully from its first frame: after a cut the first frame (the small picture alone,
+// soft) counted four or five times what each new frame brought, so it showed for 16 frames and more and the picture
+// took about half a second to sharpen. A young history now counts as part uncovered, as
+// FSR's does (its depth factor at least 1 - age x S2_YOUNG: fully trusted after 33 frames). scripts/upscale-compare,
+// the 8 frames after the event, WebGPU: another scene .93 to .83, a flash 1.01 to .91, and the still run (scored from
+// its 24th frame after a cut) .66 to .60; .01 and .02 scored the same and shimmered more on thin things, .05 to .2 less
+// gained. Only where the cut check runs (it holds the count).
+export const S2_YOUNG = .03;
 /** A half float's 16 bits as a number (tests read the cut check's one pixel). */
 export const fromHalf = h => { const e = (h >> 10) & 31, m = h & 1023, v = e === 0 ? m * 2 ** -24 : e === 31 ? (m ? NaN : Infinity) : (1 + m / 1024) * 2 ** (e - 15); return h & 32768 ? -v : v; };
 
 // (S2_CUT: the cut check's answer, read here once a corner and handed to every pixel as it is)
 const VERT = /* glsl */`varying vec2 vUv;
   #ifdef S2_CUT
-  uniform highp sampler2D CutCheck; flat varying highp float vCut;
+  uniform highp sampler2D CutCheck; flat varying highp float vCut, vAge;
   #endif
   void main() {
     vUv = uv;
     #ifdef S2_CUT
-    vCut = texelFetch(CutCheck, ivec2(0), 0).r;
+    vec4 cutPx = texelFetch(CutCheck, ivec2(0), 0); vCut = cutPx.r; vAge = cutPx.a;
     #endif
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }`;
@@ -108,13 +117,13 @@ const VERT = /* glsl */`varying vec2 vUv;
 const RESET = /* glsl */`
   uniform highp float resetU;
   #ifdef S2_CUT
-  flat varying highp float vCut;
+  flat varying highp float vCut, vAge;
   #define reset max(resetU, vCut)
   #else
   #define reset resetU
   #endif`;
 // The cut check (the numbers and the why above): one pixel. x: whether this frame is a cut, y: what is spent of the
-// cuts it may call, z: the share of the history that missed
+// cuts it may call, z: the share of the history that missed, w: the frames since the history last started again
 const CUTCHECK = /* glsl */`
   precision highp float;
   precision highp int;
@@ -137,7 +146,8 @@ const CUTCHECK = /* glsl */`
     }
     float n = float(CUT_GRID * CUT_GRID), share = had > n * 0.1 ? miss / max(had, 1.0) : 0.0, spent = texelFetch(CutPrev, ivec2(0), 0).g;
     bool cut = share > cutLine && resetU < 0.5 && spent < CUT_SPEND;
-    gl_FragColor = vec4(cut ? 1.0 : 0.0, cut ? spent + CUT_SPEND : max(spent - 1.0, 0.0), share, 1.0);
+    float age = cut || resetU > 0.5 ? 0.0 : min(texelFetch(CutPrev, ivec2(0), 0).a + 1.0, 64.0);
+    gl_FragColor = vec4(cut ? 1.0 : 0.0, cut ? spent + CUT_SPEND : max(spent - 1.0, 0.0), share, age);
   }`;
 
 // Convert: per low-res pixel, the motion back to last frame (from depth and the camera's move) and how
@@ -342,6 +352,54 @@ const UPSCALE = /* glsl */`
 
   float FastLanczos(float base) { float y = base - 1.0; float y2 = y * y; float y_temp = 0.75 * y + y2; return y_temp * y2; }
   #ifdef S2_TUNED
+  // FIRST: the first frame after a cut (announced, or seen by the cut check) has no history to gather from, and the
+  // pass's own five small pixels round each screen pixel drew it blocky, stair-stepped along every edge (Rob on his Fold,
+  // 2026-11-22: "much more pixelated than the true picture"). Drawn instead with Catmull-Rom over the small picture's
+  // 4 x 4 pixels round the place, held inside its middle four so edges ring no further than they are
+  // (as hd3d-gpu.js firstFrame). The frames after gather from it as from any other.
+  const vec3 FIRST_LUMA = vec3(0.299, 0.587, 0.114);
+  vec3 firstFrame(highp vec2 uv) {
+    highp vec2 p = uv * renderSize - 0.5, b = floor(p), f = p - b;
+    vec4 wx = vec4(f.x * (f.x * (-0.5 * f.x + 1.0) - 0.5), f.x * f.x * (1.5 * f.x - 2.5) + 1.0, f.x * (f.x * (-1.5 * f.x + 2.0) + 0.5), f.x * f.x * (0.5 * f.x - 0.5));
+    vec4 wy = vec4(f.y * (f.y * (-0.5 * f.y + 1.0) - 0.5), f.y * f.y * (1.5 * f.y - 2.5) + 1.0, f.y * (f.y * (-1.5 * f.y + 2.0) + 0.5), f.y * f.y * (0.5 * f.y - 0.5));
+    ivec2 B = ivec2(b), hi = ivec2(renderSize) - 1; vec3 sum = vec3(0.0), lo = vec3(1e9), top = vec3(-1e9);
+    for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+      vec3 v = texelFetch(InputColor, clamp(B + ivec2(i - 1, j - 1), ivec2(0), hi), 0).rgb;
+      sum += v * wx[i] * wy[j];
+      if (i > 0 && i < 3 && j > 0 && j < 3) { lo = min(lo, v); top = max(top, v); }
+    }
+    vec3 cr = clamp(sum, lo, top);
+    // (and the stairs along its edges smoothed: the small picture has none of its own smoothing, so an edge, or a thin
+    // pole, is a stair of small pixels. Across the edge the brightness changes; along it, it should not. The edge's way
+    // from the structure tensor of the brightness slope over the 7 x 7 small pixels round the place (wide enough to see a
+    // stair's real slant, not its single steps, and to keep a thin wire crossing a pole from turning the way), and the
+    // picture averaged along it 1.5 and 3 small pixels each way, as much as the slope agrees with itself (coherence,
+    // cubed: where two edges cross it is left alone). Scored offline on the chip's own small picture of the cut-swap run
+    // against the true picture, blurred a little so softness counts less than stairs: the fence 3.19 with Catmull-Rom
+    // alone, 3.35 with the first version (a 3 x 3 Sobel, 1.5 pixels each way), 3.02 with this; 5 x 5 3.08, every other
+    // pixel of 7 x 7 3.28)
+    ivec2 C = ivec2(floor(p + 0.5)); highp float jxx = 0.0, jyy = 0.0, jxy = 0.0;
+    for (int dy = -3; dy <= 3; dy++) for (int dx = -3; dx <= 3; dx++) {
+      ivec2 c = C + ivec2(dx, dy);
+      float gx = 0.5 * (dot(texelFetch(InputColor, clamp(c + ivec2(1, 0), ivec2(0), hi), 0).rgb, FIRST_LUMA) - dot(texelFetch(InputColor, clamp(c - ivec2(1, 0), ivec2(0), hi), 0).rgb, FIRST_LUMA));
+      float gy = 0.5 * (dot(texelFetch(InputColor, clamp(c + ivec2(0, 1), ivec2(0), hi), 0).rgb, FIRST_LUMA) - dot(texelFetch(InputColor, clamp(c - ivec2(0, 1), ivec2(0), hi), 0).rgb, FIRST_LUMA));
+      float wgt = exp(-float(dx * dx + dy * dy) / 10.58);   // (sigma 2.3 small pixels)
+      jxx += wgt * gx * gx; jyy += wgt * gy * gy; jxy += wgt * gx * gy;
+    }
+    highp float tr = jxx + jyy, d = sqrt((jxx - jyy) * (jxx - jyy) + 4.0 * jxy * jxy);
+    if (tr < 2.0e-4 || d < 1.0e-9) return cr;
+    // (across the edge: the tensor's main axis, from its double angle; along it at right angles)
+    highp float c2 = (jxx - jyy) / d; vec2 across = vec2(sqrt(max(0.5 * (1.0 + c2), 0.0)), sign(jxy) * sqrt(max(0.5 * (1.0 - c2), 0.0)));
+    vec2 t = vec2(-across.y, across.x); float coh = d / tr;
+    vec3 acc = cr;
+    for (int k = 1; k <= 2; k++) for (int sgn = -1; sgn <= 1; sgn += 2) {
+      highp vec2 q = p + t * (float(k) * 1.5 * float(sgn)); ivec2 Q = ivec2(floor(q)); vec2 fq = q - floor(q);
+      vec3 a = texelFetch(InputColor, clamp(Q, ivec2(0), hi), 0).rgb, b2 = texelFetch(InputColor, clamp(Q + ivec2(1, 0), ivec2(0), hi), 0).rgb;
+      vec3 c3 = texelFetch(InputColor, clamp(Q + ivec2(0, 1), ivec2(0), hi), 0).rgb, e = texelFetch(InputColor, clamp(Q + ivec2(1, 1), ivec2(0), hi), 0).rgb;
+      acc += mix(mix(a, b2, fq.x), mix(c3, e, fq.x), fq.y);
+    }
+    return mix(cr, acc / 5.0, coh * coh * coh * smoothstep(2.0e-4, 2.0e-3, tr));
+  }
   // the history read sharply: Catmull-Rom in 5 reads (the middle 2 x 2 in one, and the four edges)
   vec4 sharpHistory(highp vec2 uv) {
     highp vec2 ts = outputSize, P = uv * ts, c = floor(P - 0.5) + 0.5, f = P - c, f2 = f * f, f3 = f2 * f;
@@ -394,6 +452,9 @@ const UPSCALE = /* glsl */`
     float depthfactor = max(mda.z, clamp(shc * fsrY.x, 0.0, 1.0));
     #else
     float depthfactor = mda.z;
+    #endif
+    #if defined(S2_CUT) && defined(S2_TUNED)
+    depthfactor = max(depthfactor, clamp(1.0 - vAge * S2_YOUNG, 0.0, 1.0));   // (a young history: S2_YOUNG)
     #endif
     // (whether the pixel flickers: the changes picture's z, or the flicker picture's one number: S2_INST)
     #ifdef S2_INST
@@ -536,6 +597,9 @@ S2_NET_BODY
     gl_FragColor = vec4(mix(mix(mix(clampedcolor, hc0, tn), cur, max(clamp(an + reset, 0.0, 1.0), see)), mix(HistoryColor, Upsampledcw.xyz, alpha), seeOff * (1.0 - see * 1.1111)), settled);
     #else
     gl_FragColor = vec4(mix(HistoryColor, Upsampledcw.xyz, alpha), settled);
+    #endif
+    #ifdef S2_TUNED
+    if (reset > 0.5) gl_FragColor.rgb = firstFrame(Jitteruv);
     #endif
     gsLock = vec4(lockOut, 0.0, 0.0, 1.0);
   }`;
@@ -725,7 +789,7 @@ export class SGSR2 {
     this.cutT = this.uu.CutCheck;   // (the cut check's answer for this frame: UpscalePass sets it)
     this.lu = { InputColor: { value: null }, MotionDepthClipAlphaBuffer: { value: null }, LumHist: { value: null }, renderSize: this.cu.renderSize, jitterMove: this.cu.jitterMove, resetU: this.uu.resetU, CutCheck: this.cutT };
     this.xu = { InputColor: { value: null }, MotionDepthClipAlphaBuffer: { value: null }, PrevOutput: { value: null }, CutPrev: { value: null }, renderSize: this.cu.renderSize, resetU: this.uu.resetU, cutLine: { value: S2_CUT } };
-    this.convert = mat(CONVERT, this.cu); this.upscale = mat(UPSCALE.replace('S2_NET_BODY', ''), this.uu, { S2_TUNED: 1, S2_HOLD: S2_HOLD.toFixed(1) }); this._net = null; this.copy = mat(COPY, { tDiffuse: { value: null } });
+    this.convert = mat(CONVERT, this.cu); this.upscale = mat(UPSCALE.replace('S2_NET_BODY', ''), this.uu, { S2_TUNED: 1, S2_HOLD: S2_HOLD.toFixed(1), S2_YOUNG: S2_YOUNG.toFixed(3) }); this._net = null; this.copy = mat(COPY, { tDiffuse: { value: null } });
     this.depthLin = mat(DEPTHLIN, { InputDepth: this.cu.InputDepth, cameraNF: this.cu.cameraNF, orthoCam: this.cu.orthoCam });
     this.changes = mat(CHANGES, this.lu); this.lumHist = mat(LUMHIST, this.lu); this.flicker = mat(FLICKER, this.lu);
     this.cutCheck = mat(CUTCHECK, this.xu, { CUT_GRID, CUT_GAP: CUT_GAP.toFixed(3), CUT_SPEND: CUT_SPEND.toFixed(1) }); this.ct = []; this.cc = 0;

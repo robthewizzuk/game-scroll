@@ -52,6 +52,12 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 - A render target's depth texture should belong to it from the start. A depth-only target that is resized needs
   its `depthTexture.image` sized by hand. Never set `needsUpdate` on a render target's texture at the same size.
 - Never use `new Vector4()` to mean "nothing": it is 0, 0, 0, 1.
+- A canvas a kit paints for a texture is painted in memory: `getContext('2d', { willReadFrequently: true })`. A canvas
+  painted on the chip (the default) makes WebGPU's upload wait on the main thread until the chip's process has
+  finished it, and while a card loads that process is busy building shaders. Four of them in the city kits (far
+  windows, wall posters, shop signs, the route arrow) held Solis Bay's loading for 22 to 40 s on the test machine,
+  where the other 230 pictures took 23 ms in all. Kit test `canvas-memory` checks every kit file that makes canvas
+  textures.
 
 **Passes and pictures**
 
@@ -200,6 +206,16 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   how long work is meant to take, change every limit that was set by the old length.
 
 ## GSSR's history
+
+- **A history that has just started again is worth less than a settled one.** GSSR's blend trusted it fully from its first frame, so after a cut the soft first frame (the small picture alone) outweighed each new frame four or five to one and showed for 16 frames and more. Count the frames since the start (the cut check's pixel does: w) and let a young history count as part uncovered (`S2_YOUNG`).
+
+- **The app starts WebGPU on the first Play of a 3D game** (`main.js` `GPU_AT_PLAY`, `gpu.js` `gpuWait`), not as the 3D
+  parts load. Anything else that draws 3D in the app (the phone test tour's engine test scenes) calls `gpuWait()`
+  itself first: until 2026-11-22 the tour did not, so a tour opened before any 3D game drew everything with WebGL and
+  reported no chip times (Rob's Fold, GSSR's runs).
+- **The first frame after a cut has no history.** The upscale pass's own five small pixels round each screen pixel
+  drew it blocky along every edge (Rob saw it on the cut check's pictures). It is drawn with Catmull-Rom from the
+  small picture instead (`sgsr2.js` FIRST, `hd3d-gpu.js` `firstFrame`); a new way of starting again must keep it.
 
 - **What starts the history again is one key in `SgsrFrame.begin`** (`sgsr2.js`): the final picture's size, another
   view, a long pause, `v.cut()`. The 3D's own size was in that key until 2026-11-22, so every quality step and every

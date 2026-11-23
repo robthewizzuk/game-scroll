@@ -62,7 +62,7 @@ function Stack(api){
 }
 
 export default {
-  id: 'stack', title: 'Stack Up', tag: 'Casual · Timing', retro: false, w: 360, h: 640, maxW: 600, maxH: 860,
+  id: 'stack', title: 'Stack Up', tag: 'Casual · Timing', retro: false, w: 360, h: 640, maxW: 1400, maxH: 860,
   hint: 'Tap to drop each block. Three perfect drops grow it back.',
   goal: 20,
   board: true,

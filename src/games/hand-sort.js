@@ -47,7 +47,15 @@ function make(api) {
 
   return {
     reset() { round = 0; score = 0; t = 0; feel.clear(); deal(); },
-    resize(w, h) { W = w; H = h; },
+    resize(w, h) {
+      // folded or unfolded mid-round: keep the hand in the middle, and its cards' height fitting the screen
+      const dx = (w - W) / 2; W = w; H = h;
+      if (drag) {
+        const ch = (H - 210) / drag.pieces.length - 6;
+        drag.list.x += dx; for (const p of drag.pieces) { p.x += dx; p.home.x += dx; p.h = ch; }
+        drag.layout();
+      }
+    },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt; drag.update(dt);
@@ -85,7 +93,7 @@ export default {
   title: 'Hand Sort',
   tag: 'Casual · Cards',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 40,
   hint: 'Drag the cards up and down into the order the rule asks for before the bar runs out. Fewer drags score more.',
   make,

@@ -98,7 +98,7 @@ export default {
   title: 'Auction Snipe',
   tag: 'Casual · Trading',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 80,
   hint: 'Read the appraiser\'s guess, then tap +5 or +20 to outbid the others. Bids near the end add time. Win treasures for less than they are worth; your profit is your score.',
   make,

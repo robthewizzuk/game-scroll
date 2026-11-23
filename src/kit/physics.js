@@ -530,6 +530,43 @@ export class Physics {
    * things in it. a or b is the walls' thing (tag 'wall') for wall hits.
    */
   onHit(fn) { this.hits.push(fn); return this; }
+  /**
+   * What is pressing on t now (after the last step): [{ thing, x, y, nx, ny, force }], one for each thing touching it.
+   * force is how hard that thing pushes on t (mass × game units a second²: a thing of mass m resting on t pushes about
+   * m × gravity); (nx, ny) is the way it pushes, (x, y) where. Things that only brush past push 0.
+   */
+  contacts(t, out = []) {
+    out.length = 0;
+    this.pressing(t, (other, f, nx, ny, x, y) => out.push({ thing: other, x, y, nx, ny, force: f }));
+    return out;
+  }
+  /**
+   * How hard t is being squeezed between the things touching it: the part of their pushes that cancel out (same units
+   * as contacts()' force). Resting on the ground is 0; with a crate of mass m on top it is about m × gravity, and it
+   * stays that way however it is squeezed (from above, from the sides, between two falling stones). Crush a thing
+   * with it: if (phys.squeeze(blob) > blob.mass * gravity * 3) the blob is flattened.
+   */
+  squeeze(t) {
+    let sum = 0, fx = 0, fy = 0;
+    this.pressing(t, (other, f, nx, ny) => { sum += f; fx += nx * f; fy += ny * f; }, false);
+    return Math.max(0, (sum - Math.hypot(fx, fy)) / 2);
+  }
+  // fn(other, force, nx, ny, x, y) for each thing pushing on t in the last step (x, y only when where is true)
+  pressing(t, fn, where = true) {
+    if (!t?.collider || t.dead || !this.world) return;
+    const s = this.scale, h = this.world.timestep || 1 / 60, c1 = t.collider, W = this.world;
+    W.contactPairsWith(c1, c2 => {
+      const other = c2.parent()?.userData; if (!other || other === t) return;
+      let f = 0, nx = 0, ny = 0, x = 0, y = 0, n = 0;
+      W.contactPair(c1, c2, (m, flipped) => {
+        const nrm = m.normal(), k = flipped ? 1 : -1;   // the normal points from c1 to c2: the other one pushes t back along it
+        for (let i = 0, cnt = m.numContacts(); i < cnt; i++) f += m.contactImpulse(i);
+        nx = nrm.x * k; ny = nrm.y * k;
+        if (where) for (let i = 0, cnt = m.numSolverContacts(); i < cnt; i++) { const p = m.solverContactPoint(i); x += p.x; y += p.y; n++; }
+      });
+      if (f > 0) fn(other, f / h * s, nx, ny, n ? x / n * s : (t.x + other.x) / 2, n ? y / n * s : (t.y + other.y) / 2);
+    });
+  }
 
   /* ---------- running ---------- */
   /** Moves the world on by dt seconds (call once per update). */
@@ -538,8 +575,9 @@ export class Physics {
     dt = Math.min(dt, 1 / 15);
     const n = Math.max(1, Math.ceil(dt * 60 - .01)), h = dt / n, s = this.scale;
     // speeds before the step, so a hit's speed is how fast they met, not how fast they bounced off
+    // (and each one's spin and centre: a toppling plank meets things with its end, which moves faster than its middle)
     const before = new Map();
-    if (this.hits.length) for (const t of this.things) if (!t.fixed) before.set(t, t.body.linvel());
+    if (this.hits.length) for (const t of this.things) if (!t.fixed) { const v = t.body.linvel(), c = t.body.translation(); before.set(t, { x: v.x, y: v.y, w: t.body.angvel(), cx: c.x, cy: c.y }); }
     const started = [];
     if (tick.on) for (const t of this.things) if (!t.fixed) { const w = t._was || (t._was = {}); w.x = t.x; w.y = t.y; w.a = t.angle; }
     this.world.timestep = h; this.dt = dt; this.steps++;
@@ -556,13 +594,15 @@ export class Physics {
     for (const [h1, h2] of started) {
       const c1 = this.world.getCollider(h1), c2 = this.world.getCollider(h2); if (!c1 || !c2) continue;
       const a = c1.parent()?.userData, b = c2.parent()?.userData; if (!a || !b || a.dead || b.dead) continue;
-      const va = before.get(a) || { x: 0, y: 0 }, vb = before.get(b) || { x: 0, y: 0 };
-      let nx = 0, ny = 0, px = (a.x + b.x) / 2, py = (a.y + b.y) / 2;
+      let nx = 0, ny = 0, px = (a.x + b.x) / 2, py = (a.y + b.y) / 2, at = false;
       this.world.contactPair(c1, c2, (m, flipped) => {
         const nrm = m.normal(); nx = flipped ? -nrm.x : nrm.x; ny = flipped ? -nrm.y : nrm.y;
-        if (m.numSolverContacts?.() > 0) { const p = m.solverContactPoint(0); px = p.x * s; py = p.y * s; }
+        if (m.numSolverContacts?.() > 0) { const p = m.solverContactPoint(0); px = p.x * s; py = p.y * s; at = true; }
       });
-      const rvx = vb.x - va.x, rvy = vb.y - va.y;
+      // each one's speed at the point where they touch (its own speed plus its spin there), then how fast those met
+      const pv = (v, t) => { if (!v) return [0, 0]; if (!at || t.kind === 'circle') return [v.x, v.y]; const rx = px / s - v.cx, ry = py / s - v.cy; return [v.x - v.w * ry, v.y + v.w * rx]; };
+      const [ax, ay] = pv(before.get(a), a), [bx, by] = pv(before.get(b), b);
+      const rvx = bx - ax, rvy = by - ay;
       const speed = (nx || ny ? Math.abs(rvx * nx + rvy * ny) : Math.hypot(rvx, rvy)) * s;
       for (const fn of this.hits) fn(a, b, speed, px, py);
     }

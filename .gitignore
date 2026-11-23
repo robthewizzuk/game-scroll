@@ -14,6 +14,7 @@ catalogue-signing-key.pem
 dist-site
 ml-cache/
 qd-data/
+scripts/gen3d-model/data/
 .tune/
 
 # Link-preview pictures, one a game (scripts/og-images.cjs)

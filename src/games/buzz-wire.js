@@ -76,7 +76,7 @@ export default {
   title: 'Buzz Wire',
   tag: 'Casual · Skill',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 60,
   hint: 'Slide your finger to keep the loop round the wiggly wire as it scrolls. Touching it buzzes and burns the fuse.',
   make,

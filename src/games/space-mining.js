@@ -100,7 +100,7 @@ export default {
   title: 'Space Mining',
   tag: 'Casual · Strategy',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 60,
   hint: 'Tap asteroids to send drones: gold pays, ice refuels, and 10 earned buys another drone. Flights cost fuel and storms destroy drones. Out of fuel or time ends it.',
   make,

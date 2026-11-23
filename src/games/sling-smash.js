@@ -11,22 +11,50 @@ const { tweak } = gs;
 // Sling Smash: pull back the slingshot and fling stones at the grumpy blobs hiding in forts of wood,
 // glass and stone. Everything is real Rapier physics (gs.physics): towers topple, planks snap where
 // they were hit, stone cracks into chunks, glass bursts into shards and powder kegs throw the lot.
-// Clear every blob to reach the next fort; unused stones are bonus points.
+// Five kinds of shot, each with a trick on a tap in flight (the boulder slams down, the bouncer hops,
+// the popper bursts, the puffball blows a gust), and four kinds of blob (grumps, helmeted chiefs,
+// floaters on balloons, shellbacks that shrug off knocks but not a weight on top). Clear every blob
+// to reach the next fort; unused shots are bonus points.
+//
+// How things get hurt (knock() and crush()): a hit hurts by how much it jolts a thing, the speed
+// they met at times the other's share of the two masses (the whole speed against the fixed ground),
+// so a stone block landing on a blob hurts it and a glass sliver doesn't; a heavy thing lying on a
+// blob crushes it bit by bit, by how far its weight goes over what that blob can bear.
 
 const W = 360, H = 640, GY = 560;                    // GY: the top of the ground
 const GW = 480, GH = 150;                            // the ground picture, wide and deep enough for the view zoomed out
 const mound = x => { const k = 1 - Math.min(1, Math.abs(x - SX) / 80); return GY - 24 * k * k * (3 - 2 * k); };   // the slingshot's mound
 const SX = 64, SY = GY - 104;                         // where the stone rests in the sling's pouch
 const PW = 10, SH = 50, PT = 10, SPAN = 66, GAP = 14;   // fort parts: pillar thickness, storey height, plank thickness, tower width
-// What each part is made of. hp: how much hurt it takes; min: the speed under which a knock does nothing.
+// What each part is made of. hp: how much hurt it takes; min: the jolt (speed change, units a second) under which a
+// knock does nothing; hp null: never breaks (it still hurts what it lands on).
 const MAT = {
-  wood: { hp: 60, density: 1, friction: .7, bounce: .05, min: 110 },
-  glass: { hp: 24, density: .7, friction: .3, bounce: .1, min: 90 },
-  stone: { hp: 140, density: 2.2, friction: .85, bounce: .02, min: 130 },
-  keg: { hp: 12, density: .9, friction: .6, bounce: .05, min: 100 },
-  blob: { hp: 16, density: .8, friction: .7, bounce: .25, min: 70 },
-  chief: { hp: 40, density: 1, friction: .7, bounce: .2, min: 80 },
+  wood: { hp: 60, density: 1, friction: .7, bounce: .05, min: 90 },
+  glass: { hp: 24, density: .7, friction: .3, bounce: .1, min: 70 },
+  stone: { hp: 140, density: 2.2, friction: .85, bounce: .02, min: 110 },
+  keg: { hp: 12, density: .9, friction: .6, bounce: .05, min: 70 },
+  boulder: { hp: null, density: 2.5, friction: .8, bounce: .05 },
+  iron: { hp: null, density: 4, friction: .8, bounce: .02 },
+  balloon: { hp: 1, density: .2, friction: .3, bounce: .4, min: 25 },
 };
+// The blobs. r: size; hp; min: as above; bear: the weight on top it can hold, counted in grumps (more crushes it);
+// pts: points for popping one.
+const BLOB = {
+  grump: { r: 13, hp: 16, density: .8, bounce: .25, min: 60, bear: .9, pts: 1, body: ['#c4f58f', '#6cc644', '#357a24', '#2b5f1d'] },
+  chief: { r: 16, hp: 40, density: 1, bounce: .2, min: 70, bear: 1.6, pts: 2, body: ['#c4f58f', '#6cc644', '#357a24', '#2b5f1d'] },
+  floater: { r: 12, hp: 12, density: .7, bounce: .3, min: 55, bear: .9, pts: 1, body: ['#f3d2ff', '#b67be0', '#6b3c99', '#4a2470'] },
+  shell: { r: 15, hp: 36, density: 2.4, bounce: .05, min: 170, bear: 1.8, pts: 2, body: ['#d9f2a6', '#8fbf5a', '#4e7a2c', '#34521d'] },
+};
+const GRUMP = Math.PI * (BLOB.grump.r / 30) ** 2 * BLOB.grump.density;   // a grump's mass (the world's scale is 30 units a metre)
+// The shots. power: launch speed against the pebble's; trick: what a tap in flight does.
+const SHOT = {
+  pebble: { r: 9, density: 1, bounce: .3, friction: .7, power: 1, name: 'Pebble' },
+  boulder: { r: 13, density: 1.6, bounce: .1, friction: .9, power: .88, name: 'Boulder', trick: 'slam', how: 'tap in flight to slam down' },
+  bouncer: { r: 9, density: .6, bounce: .82, friction: .25, power: 1.06, name: 'Bouncer', trick: 'hop', how: 'tap in flight to hop' },
+  popper: { r: 10, density: .8, bounce: .2, friction: .6, power: 1, name: 'Popper', trick: 'pop', how: 'tap to burst (or it bursts after a knock)' },
+  puff: { r: 10, density: .6, bounce: .3, friction: .5, power: 1.02, name: 'Puffball', trick: 'gust', how: 'tap in flight for a gust of wind' },
+};
+const ORDER = ['pebble', 'boulder', 'bouncer', 'popper', 'puff'];   // a new kind of shot joins at each of the first forts
 
 function make(api) {
   const feel = new Feel({ sound: false }), ready = new Ready({ eat: false, text: 'Drag back anywhere, then let go' });
@@ -35,9 +63,14 @@ function make(api) {
     gravity: [900, 400, 1600, 'how hard everything falls'],
     pull: [92, 50, 140, 'how far back the band stretches'],
     power: [6.6, 4, 12, 'launch speed for each unit of pull'],
-    heavy: [4, 1, 10, 'how heavy the stone is'],
-    hurt: [.06, .02, .15, .005, 'hurt for each unit of impact speed'],
-    stoneHit: [1.5, .5, 3, 'extra hurt when the stone itself hits'],
+    heavy: [4, 1, 10, 'how heavy the shots are'],
+    hurt: [.1, .03, .25, .005, 'hurt for each unit of jolt (the speed a knock changes a thing by)'],
+    stoneHit: [1.8, .5, 3, 'extra hurt when a shot itself hits'],
+    crush: [10, 2, 30, 'hurt a second for each grump of weight over what a blob can bear'],
+    slam: [950, 400, 1600, 'how fast the boulder plunges when tapped'],
+    hop: [520, 250, 900, 'how high the bouncer hops when tapped'],
+    gust: [560, 200, 1200, 'how hard the puffball\'s gust blows'],
+    gustR: [150, 80, 240, 'how far the gust reaches'],
     preview: [.5, 0, 1.2, 'seconds of flight the aiming dots show'],
     blast: [900, 200, 2000, 'how hard a powder keg throws things'],
     blastR: [110, 50, 200, 'how far a powder keg reaches'],
@@ -49,7 +82,7 @@ function make(api) {
   const dirt = material('stone', { color: '#8a5d3b', scale: .8, seed: 9, contrast: .7 });
   let best = api.load({ best: 1 }).best;
   let Z = 1, VW = W;   // the view's zoom (small forts are seen closer) and how wide the world it shows is
-  let phys, level, score, shots, T, grace, drag, flying, spent, trail, breaking, clearing, msg, budget, look, settle, over;
+  let phys, level, score, queue, T, grace, drag, flying, spent, trail, breaking, clearing, msg, budget, look, settle, over, hangers, seen, puffs;
 
   /* ---------- the fort ---------- */
   function part(x, y, w, h, mat, o = {}) {   // a block: w is always its long side, angle Math.PI / 2 stands it up
@@ -57,11 +90,36 @@ function make(api) {
     t.mat = mat; t.max = t.hp = m.hp * (o.share ?? 1); t.gen = o.gen || 0; t.cut = o.cut || 0; t.seed = o.seed ?? rnd(0, 997) | 0; t.wob = 0; t.safe = o.safe || 0;
     return t;
   }
-  function blob(x, y, chief) {
-    const r = chief ? 16 : 13, m = MAT[chief ? 'chief' : 'blob'];
-    const t = phys.circle(x, y - r, r, { density: m.density, friction: m.friction, bounce: m.bounce, spinDrag: 2, tag: 'blob' });
-    t.mat = chief ? 'chief' : 'blob'; t.max = t.hp = m.hp; t.seed = rnd(0, 997) | 0; t.wob = 0; t.safe = 0; t.gen = 0;
+  function blob(x, y, kind = 'grump') {   // y: the floor it sits on
+    const m = BLOB[kind], r = m.r;
+    const t = phys.circle(x, y - r, r, { density: m.density, friction: .7, bounce: m.bounce, spinDrag: 2, tag: 'blob' });
+    t.mat = kind; t.max = t.hp = m.hp; t.seed = rnd(0, 997) | 0; t.wob = 0; t.safe = 0; t.gen = 0; t.press = 0;
     return t;
+  }
+  function floater(x, y) {   // a blob held up by a balloon, tied by a string to a stake in the ground at x
+    const t = blob(x, y + BLOB.floater.r, 'floater'), m = MAT.balloon, br = 12;
+    const b = phys.circle(x, y - BLOB.floater.r - 14 - br, br, { density: m.density, friction: m.friction, bounce: m.bounce, gravity: -7, drag: .8, spinDrag: 3, tag: 'balloon' });
+    b.mat = 'balloon'; b.max = b.hp = m.hp; b.safe = 0; b.seed = rnd(0, 997) | 0; b.wob = 0; b.owner = t;
+    t.balloon = b; t.tie = [x, GY];
+    t.string = phys.leash(t, b, x, y - BLOB.floater.r, x, y - BLOB.floater.r - 14);
+    t.tether = phys.leash(null, t, x, GY, x, y + BLOB.floater.r, GY - y - BLOB.floater.r);
+    return t;
+  }
+  function boulder(x, y) {   // a round stone resting on a ledge, ready to roll
+    const r = 15, m = MAT.boulder;
+    const t = phys.circle(x, y - r, r, { density: m.density, friction: m.friction, bounce: m.bounce, spinDrag: .3, tag: 'part' });
+    t.mat = 'boulder'; t.hp = t.max = null; t.seed = rnd(0, 997) | 0; t.wob = 0; t.safe = 0; t.gen = 0;
+    return t;
+  }
+  function hanger(x, top, right) {   // an iron weight on a rope from a timber gallows, over the tower top at x
+    const post = right + 14, armY = top - 92, m = MAT.iron;
+    const p = phys.box(post, (GY + armY) / 2, 9, GY - armY, { fixed: true, friction: .8, tag: 'rock' }); p.gallows = true;
+    const arm = phys.box((x + post) / 2 - 4, armY, post - x + 18, 8, { fixed: true, friction: .8, tag: 'rock' }); arm.gallows = true;
+    const wy = top - 44;
+    const w = phys.box(x, wy, 26, 22, { density: m.density, friction: m.friction, bounce: m.bounce, tag: 'part' });
+    w.mat = 'iron'; w.hp = w.max = null; w.seed = 0; w.wob = 0; w.safe = 0; w.gen = 0; w.cut = 0;
+    const joint = phys.leash(null, w, x, armY + 4, x, wy - 11, wy - 11 - armY - 4);
+    hangers.push({ x, y: armY + 4, w, joint });
   }
   function tower(left, base, storeys, mats, o) {
     let b = base;
@@ -70,18 +128,23 @@ function make(api) {
       part(left + PW / 2, b - SH / 2, SH, PW, mat, { angle: Math.PI / 2 });
       part(left + SPAN - PW / 2, b - SH / 2, SH, PW, mat, { angle: Math.PI / 2 });
       if (o.keg && s === 0) { blob(left + PW + 14, b); part(left + SPAN - PW - 9, b - 9, 18, 16, 'keg', { angle: Math.PI / 2 }); }
-      else blob(left + SPAN / 2, b, o.chief && top);
+      else blob(left + SPAN / 2, b, o.chief && top ? 'chief' : o.shell && s === 0 ? 'shell' : 'grump');
       part(left + SPAN / 2, b - SH - PT / 2, SPAN + 10, PT, mats[rnd(0, mats.length) | 0]);
       b -= SH + PT;
     }
     return b;   // the top of the tower
   }
   function build() {
-    phys.clear();
+    phys.clear(); hangers = [];
     const L = level, mats = L < 2 ? ['wood'] : L < 3 ? ['wood', 'wood', 'glass'] : ['wood', 'glass', 'stone'];
-    const n = L < 2 ? 1 : L < 4 ? 2 : 3, total = n * SPAN + (n - 1) * GAP;
-    Z = clamp(W / (SX + 120 + total + 16), .85, 1.35); VW = W / Z;   // a small fort is seen closer up
-    const x0 = VW - 16 - total;
+    const n = L < 2 ? 1 : L < 4 ? 2 : 3;
+    // what this fort has besides towers: a weight on a gallows (fort 4, then often), balloon floaters (fort 3, then
+    // sometimes), boulders on top (fort 2 on)
+    const hang = L === 4 || (L > 4 && Math.random() < .45), floats = L === 3 ? 1 : L > 4 && Math.random() < .5 ? 1 + (Math.random() < .3) : 0;
+    const front = floats && Math.random() < .5;   // the floater's stake in front of the fort or behind it
+    const total = n * SPAN + (n - 1) * GAP, spread = 22 * Math.max(0, floats - 1), extra = (hang ? 26 : 0) + (floats && !front ? 34 + spread : 0), lead = floats && front ? 40 + spread : 0;
+    Z = clamp(W / (SX + 120 + lead + total + extra + 16), .85, 1.35); VW = W / Z;   // a small fort is seen closer up
+    const x0 = VW - 16 - extra - total;
     phys.box(VW / 2 - 40, GY + 40, VW + 120, 80, { fixed: true, friction: .9, tag: 'ground' });
     const hill = []; for (let x = SX - 84; x <= SX + 84; x += 8) hill.push([x, mound(x) + 1]);
     phys.line(hill, { friction: .9, tag: 'ground' });   // the mound under the slingshot is solid too
@@ -94,49 +157,81 @@ function make(api) {
         p.rock = true; base = GY - ph;
       }
       const most = Math.min(4, 1 + Math.floor(L / 2)), storeys = L < 2 ? 1 + (Math.random() < .5) : 1 + (rnd(0, most) | 0);
-      const top = tower(left, base, storeys, mats, { keg: L >= 3 && Math.random() < .45, chief: L >= 4 && Math.random() < .5 });
+      const top = tower(left, base, storeys, mats, { keg: L >= 3 && Math.random() < .45, chief: L >= 4 && Math.random() < .5, shell: L >= 5 && Math.random() < .4 });
       tops.push({ left, top, storeys, base });
     }
-    for (let i = 0; i < n; i++) {   // on top: a bridge to the next tower, a roof, or one more blob
+    const last = tops[n - 1];
+    if (hang) { hanger(last.left + SPAN / 2, last.top - 26, last.left + SPAN); last.hung = true; }
+    for (let i = 0; i < n; i++) {   // on top: a bridge to the next tower, a roof, a boulder, or one more blob
       const a = tops[i], b = tops[i + 1];
       if (a.done) continue;
-      if (b && Math.abs(a.top - b.top) < 1 && Math.random() < .55) {
+      if (a.hung) { blob(a.left + SPAN / 2, a.top, L >= 5 && Math.random() < .4 ? 'chief' : 'grump'); continue; }   // right under the weight
+      if (b && !b.hung && Math.abs(a.top - b.top) < 1 && Math.random() < .55) {
         part(a.left + SPAN + GAP / 2, a.top - PT / 2, SPAN + GAP + 2, PT, mats[rnd(0, mats.length) | 0]);
         blob(a.left + SPAN + GAP / 2, a.top - PT);
         a.done = b.done = true; continue;
       }
-      if (Math.random() < .55) blob(a.left + SPAN / 2, a.top, L >= 5 && Math.random() < .4);
+      const r = Math.random();
+      if (L >= 2 && r < .3 && a.storeys > 1 - (L === 2)) boulder(a.left + SPAN / 2, a.top);
+      else if (r < .65) blob(a.left + SPAN / 2, a.top, L >= 5 && Math.random() < .4 ? 'chief' : 'grump');
       else roof(a.left + SPAN / 2, a.top, L >= 3 && Math.random() < .5 ? 'stone' : 'wood');
     }
+    for (let i = 0; i < floats; i++) {   // floaters bob on balloons, tied to stakes in front of the fort or behind it
+      const x = front ? x0 - 24 - i * 22 : x0 + total + (hang ? 26 : 0) + 20 + i * 22, hi = Math.min(...tops.map(t => t.top));
+      floater(x, clamp(hi - 30 - rnd(0, 40) - i * 34, 150, GY - 120));
+    }
     const blobs = grumps();
-    shots = clamp(Math.ceil(blobs * .7) + 2, 3, 6);
+    queue = shotsFor(clamp(Math.ceil(blobs * .7) + 2, 3, 6));
     grace = K.grace; flying = null; spent = []; trail = []; breaking = []; clearing = null; settle = 0;
+  }
+  function shotsFor(n) {   // the shots for this fort: a new kind leads at each of the first forts, then a mix
+    const kinds = ORDER.slice(0, Math.min(ORDER.length, level)), fresh = level <= ORDER.length ? ORDER[level - 1] : null, out = [];
+    for (let i = 0; i < n; i++) {
+      if (i === 0 && fresh) { out.push(fresh); continue; }
+      out.push(Math.random() < .3 ? 'pebble' : kinds[rnd(0, kinds.length) | 0]);
+    }
+    return out;
   }
   function roof(x, y, mat) {
     const w = SPAN + 8, h = 26, m = MAT[mat];
     const t = phys.poly(x, y - h / 3, [[-w / 2, h / 3], [w / 2, h / 3], [0, -h * 2 / 3]], { density: m.density, friction: m.friction, bounce: m.bounce, tag: 'part' });
     t.mat = mat; t.max = t.hp = m.hp * .8; t.gen = 2; t.seed = rnd(0, 997) | 0; t.wob = 0; t.safe = 0; t.cut = 0; t.roof = true;
   }
-  const isBlob = t => t.mat === 'blob' || t.mat === 'chief';
+  const isBlob = t => t.tag === 'blob';
   const grumps = () => { let n = 0; for (const t of phys.things) if (isBlob(t) && !t.gone) n++; return n; };
 
   /* ---------- knocks and breaking ---------- */
+  const kindOf = t => BLOB[t.mat] || MAT[t.mat];
+  // How much a knock jolts t: the speed they met at times the other's share of the two masses (all of it against
+  // the fixed ground or a gallows). A falling iron weight jolts a blob by nearly its whole speed; a glass sliver
+  // or a balloon hardly at all.
+  const jolt = (t, other, speed) => other.fixed ? speed : speed * other.mass / (t.mass + other.mass);
   function knock(t, other, speed, x, y) {
     if (t.hp == null || t.gone || grace > 0 || t.safe > 0) return;
-    const m = MAT[t.mat], over = speed - m.min;
+    const m = kindOf(t), over = jolt(t, other, speed) - m.min;
     if (over <= 0) return;
-    let k = other.fixed ? 1.2 : clamp(other.mass / t.mass, .25, 3);
-    if (other.tag === 'stone') k *= K.stoneHit;
+    const k = other.tag === 'stone' ? K.stoneHit * (other.slammed ? 1.4 : 1) : 1;
     hurt(t, over * K.hurt * k, x, y);
     if (budget > 0 && over > m.min * .3 && t.hp > 0) {   // a knock you can hear (a few a frame at most)
       budget--;
-      if (isBlob(t)) sounds.squish(1 + rnd(-.1, .2)); else if (t.mat === 'glass') sounds.clang(1.8 + rnd(0, .4)); else sounds.thud(t.mat === 'stone' ? .7 : 1 + rnd(-.1, .1));
+      if (isBlob(t)) sounds.squish(1 + rnd(-.1, .2)); else if (t.mat === 'balloon') { /* it pops */ } else if (t.mat === 'glass') sounds.clang(1.8 + rnd(0, .4)); else sounds.thud(t.mat === 'stone' ? .7 : 1 + rnd(-.1, .1));
     }
   }
   function hurt(t, dmg, x, y) {
     if (t.gone || !(dmg > 0)) return;
     t.hp -= dmg; t.wob = 1;
     if (t.hp <= 0 && !t.queued) { t.queued = true; breaking.push([t, x ?? t.x, y ?? t.y]); }
+  }
+  // A heavy thing lying on a blob crushes it: phys.squeeze is how hard it is pressed between what touches it, here
+  // counted in grumps' weights; over what this blob can bear it is hurt every moment, faster the more it carries.
+  function crush(dt) {
+    const g = K.gravity * GRUMP;
+    for (const t of phys.things) {
+      if (!isBlob(t) || t.gone) continue;
+      const load = phys.squeeze(t) / g, m = BLOB[t.mat];
+      t.press += (load - t.press) * Math.min(1, dt * 12);   // (smoothed, for the squashed face)
+      if (grace <= 0 && t.safe <= 0 && load > m.bear) { hurt(t, (load - m.bear) * K.crush * dt); if (t.wob < .4) t.wob = .4; }
+    }
   }
   function local(t, x, y) { const dx = x - t.x, dy = y - t.y, co = Math.cos(t.angle), si = Math.sin(t.angle); return [dx * co + dy * si, -dx * si + dy * co]; }
   function toWorld(t, lx, ly) { const co = Math.cos(t.angle), si = Math.sin(t.angle); return [t.x + lx * co - ly * si, t.y + lx * si + ly * co]; }
@@ -147,6 +242,7 @@ function make(api) {
     phys.remove(t);
     if (isBlob(t)) return pop(t, x, y);
     if (t.mat === 'keg') return explode(x, y);
+    if (t.mat === 'balloon') return burst(t, x, y);
     const big = t.mat === 'stone' ? 1 : t.mat === 'glass' ? .6 : .8;
     if (t.mat === 'glass') { sounds.shatter(1 + rnd(-.1, .2)); feel.juice.burst(...on(x, y), { n: 14, speed: 170, life: .6, size: 2.5, gravity: K.gravity * .6, shape: 'spark', color: ['#e6f8ff', '#a8dcf5', '#ffffff'], glow: true }); }
     else if (t.mat === 'stone') { sounds.crumble(1 + rnd(-.1, .1)); feel.juice.burst(...on(x, y), { n: 10, speed: 110, life: .7, size: 3, gravity: K.gravity * .7, shape: 'square', color: ['#b9bcc4', '#8a8d95', '#d8dade'] }); dust(x, y, 1); }
@@ -189,22 +285,40 @@ function make(api) {
     }
   }
   function dust(x, y, size) { feel.juice.burst(...on(x, y), { n: 6, speed: 30 * size, life: .9, size: 9 * size, gravity: -30, drag: 2, color: ['#e9e2d4b0', '#cfc6b6a0'] }); }
+  function burst(b, x, y) {   // a floater's balloon pops: the string goes slack and down it comes
+    sounds.pop(1.5 + rnd(0, .2));
+    feel.juice.burst(...on(x, y), { n: 10, speed: 140, life: .4, size: 2.4, shape: 'spark', color: ['#ff5f6d', '#ffd1d6', '#ffffff'] });
+    const o = b.owner; if (o && !o.gone) { o.balloon = null; o.string = null; o.tether?.remove(); o.tether = null; }
+  }
   function pop(t, x, y) {
-    const pts = t.mat === 'chief' ? 2 : 1;
+    const m = BLOB[t.mat], pts = m.pts;
     score += pts; api.score(score);
     sounds.pop(1 + rnd(0, .2)); sounds.squish(.8);
-    feel.boom(...on(x, y), { size: t.mat === 'chief' ? .7 : .5, color: ['#86dc5a', '#c2f293', '#4fa83a', '#ffffff'] });
+    if (t.balloon && !t.balloon.gone) { t.balloon.owner = null; t.balloon.life = 3; }   // its balloon drifts away
+    t.tether?.remove();
+    feel.boom(...on(x, y), { size: m.r > 14 ? .7 : .5, color: [m.body[1], m.body[0], m.body[2], '#ffffff'] });
     feel.juice.pop(...on(x, y - t.r - 4), '+' + pts, { color: '#ffe066', size: 20, font: 'Rubik, sans-serif' });
   }
-  function explode(x, y) {
+  function explode(x, y, R = K.blastR, power = K.blast) {
     sounds.blast(1 + rnd(-.1, .1));
-    feel.boom(...on(x, y), { size: 1.3, color: ['#ffd23f', '#ff8a3d', '#ff4d2e', '#fff4c0'] }); dust(x, y, 2);
-    phys.blast(x, y, K.blastR, K.blast);
+    feel.boom(...on(x, y), { size: 1.3 * R / K.blastR, color: ['#ffd23f', '#ff8a3d', '#ff4d2e', '#fff4c0'] }); dust(x, y, 2 * R / K.blastR);
+    phys.blast(x, y, R, power);
     for (const t of phys.things) {
       if (t.hp == null || t.gone) continue;
       const d = Math.hypot(t.x - x, t.y - y);
-      if (d < K.blastR) { const keep = t.safe; t.safe = 0; hurt(t, (1 - d / K.blastR) * 120, x, y); t.safe = keep; }
+      if (d < R) { const keep = t.safe; t.safe = 0; hurt(t, (1 - d / R) * 120, x, y); t.safe = keep; }
     }
+    for (const h of hangers) if (h.joint && Math.hypot(h.x - x, (h.y + h.w.y) / 2 - y) < R) snap(h);   // a blast burns through a rope near it
+  }
+  function snap(h) {   // a gallows rope is cut: the weight drops
+    if (!h.joint) return;
+    h.joint.remove(); h.joint = null; h.cut = [h.x, h.y];
+    sounds.crack(1.5); sounds.whoosh(.7); feel.juice.shake(1);
+  }
+  function ropeHit(h, x, y, r) {   // does a ball at (x, y) touch the rope from the arm down to the weight?
+    const [bx, by] = toWorld(h.w, 0, -h.w.h / 2), dx = bx - h.x, dy = by - h.y, l2 = dx * dx + dy * dy || 1;
+    const k = clamp(((x - h.x) * dx + (y - h.y) * dy) / l2, 0, 1);
+    return Math.hypot(h.x + dx * k - x, h.y + dy * k - y) < r + 2;
   }
 
   /* ---------- shooting ---------- */
@@ -216,12 +330,43 @@ function make(api) {
     if (l > K.pull) { dx *= K.pull / l; dy *= K.pull / l; }
     return { dx, dy, l: Math.min(l, K.pull) };
   }
-  const loaded = () => !flying && !clearing && shots > 0 && !over;
+  const loaded = () => !flying && !clearing && queue.length > 0 && !over;
   function fire(a) {
-    const x = SX - a.dx, y = SY - a.dy;
-    flying = phys.circle(x, y, 9, { density: K.heavy, bounce: .3, friction: .7, bullet: true, vx: a.dx * K.power, vy: a.dy * K.power, spin: a.dx * .1, tag: 'stone' });
-    flying.age = 0; flying.rest = 0; shots--; trail = [];
+    const kind = queue.shift(), S = SHOT[kind], x = SX - a.dx, y = SY - a.dy, p = K.power * S.power;
+    flying = phys.circle(x, y, S.r, { density: K.heavy * S.density, bounce: S.bounce, friction: S.friction, bullet: true, vx: a.dx * p, vy: a.dy * p, spin: a.dx * .1, tag: 'stone' });
+    flying.shot = kind; flying.age = 0; flying.rest = 0; flying.used = !S.trick; flying.fuse = -1; trail = [];
     sounds.swoosh(1.1); sounds.pluck(.6); feel.juice.shake(1.5);
+  }
+  function trick() {   // a tap while a shot flies: its own trick, once
+    const f = flying; if (!f || f.used) return;
+    f.used = true; const S = SHOT[f.shot], x = f.x, y = f.y;
+    if (S.trick === 'slam') {   // stops going forward and plunges straight down
+      f.vx *= .15; f.vy = Math.max(f.vy, 0) + K.slam; f.slammed = true; f.spin = 0;
+      sounds.whoosh(.6); feel.juice.burst(...on(x, y), { n: 8, speed: 60, life: .35, size: 3, color: ['#ffffffc0', '#d9d4ccb0'] });
+    } else if (S.trick === 'hop') {   // bounces off thin air
+      f.vy = -K.hop; f.vx *= 1.05; f.hit = false;
+      sounds.boing(1.2); feel.juice.burst(...on(x, y + S.r), { n: 7, speed: 80, life: .3, size: 2.2, shape: 'spark', color: ['#ff6b5e', '#ffffff'] });
+    } else if (S.trick === 'pop') {   // bursts where it is
+      f.boom = true;
+    } else if (S.trick === 'gust') {   // a cone of wind the way it is flying: pushes light things most
+      const sp = Math.hypot(f.vx, f.vy) || 1, ux = f.vx / sp, uy = f.vy / sp, R = K.gustR;
+      for (const t of phys.inBox(x - R, y - R, R * 2, R * 2)) {
+        if (t.fixed || t === f || t.dead) continue;
+        const dx = t.x - x, dy = t.y - y, d = Math.hypot(dx, dy) || 1, ahead = (dx * ux + dy * uy) / d;
+        if (d > R || ahead < .35) continue;
+        const k = K.gust * (1 - d / R) * (.4 + .6 * ahead) * clamp(.8 / (t.mass + .2), .2, 2);
+        t.push(ux * k, uy * k - k * .15); if (t.wob != null) t.wob = 1;
+      }
+      f.vx *= .3; f.vy *= .3; f.used = true;
+      puffs.push({ x, y, ux, uy, t: 0 });
+      sounds.gust(1); feel.juice.shake(1);
+    }
+  }
+  function burstShot(f) {   // the popper goes off
+    const x = f.x, y = f.y;
+    if (flying === f) flying = null;
+    phys.remove(f); settle = 0;
+    explode(x, y, K.blastR * .8, K.blast * .9);
   }
   function retire() {
     if (!flying) return;
@@ -306,20 +451,39 @@ function make(api) {
     if (!g) { g = c.createLinearGradient(0, -h / 2, 0, h / 2); g.addColorStop(0, '#ffffff38'); g.addColorStop(.4, '#ffffff00'); g.addColorStop(1, '#00000038'); lits.set(h, g); }
     return g;
   }
-  const bodies = {};   // a blob's shaded body as a picture, one for each size
-  function blobBody(r) {
-    return bodies[r] ||= sticker(r * 2 + 4, r * 2 + 4, g => {
-      const x = r + 2, y = r + 2, b = g.createRadialGradient(x - r * .35, y - r * .45, r * .1, x, y, r * 1.1);
-      b.addColorStop(0, '#c4f58f'); b.addColorStop(.55, '#6cc644'); b.addColorStop(1, '#357a24');
-      g.fillStyle = b; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.lineWidth = 1.3; g.strokeStyle = '#2b5f1d'; g.stroke();
-      g.fillStyle = '#4c9a33'; for (let i = 0; i < 3; i++) { const a = 1 + i * 2.1; g.beginPath(); g.arc(x + Math.cos(a) * r * .55, y + Math.sin(a) * r * .3 + r * .35, r * .09, 0, 7); g.fill(); }
+  const bodies = {};   // a blob's shaded body as a picture, one for each kind
+  function blobBody(kind) {
+    return bodies[kind] ||= sticker(BLOB[kind].r * 2 + 4, BLOB[kind].r * 2 + 4, g => {
+      const r = BLOB[kind].r, [hi, mid, lo, line] = BLOB[kind].body, x = r + 2, y = r + 2, b = g.createRadialGradient(x - r * .35, y - r * .45, r * .1, x, y, r * 1.1);
+      b.addColorStop(0, hi); b.addColorStop(.55, mid); b.addColorStop(1, lo);
+      g.fillStyle = b; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.lineWidth = 1.3; g.strokeStyle = line; g.stroke();
+      g.fillStyle = shade(mid, -.2); for (let i = 0; i < 3; i++) { const a = 1 + i * 2.1; g.beginPath(); g.arc(x + Math.cos(a) * r * .55, y + Math.sin(a) * r * .3 + r * .35, r * .09, 0, 7); g.fill(); }
     });
   }
+  const shellCap = sticker(36, 22, g => {   // a shellback's lumpy stone shell, worn like a dome
+    g.beginPath(); g.moveTo(1, 20);
+    for (let i = 0; i <= 10; i++) { const a = Math.PI + i / 10 * Math.PI, rr = 17 + ((i * 7) % 3 - 1) * 1.2; g.lineTo(18 + Math.cos(a) * rr, 20 + Math.sin(a) * rr * 1.05); }
+    g.closePath(); g.fillStyle = rock.at(0, 0); g.fill();
+    const lg = g.createLinearGradient(0, 2, 0, 22); lg.addColorStop(0, '#ffffff40'); lg.addColorStop(1, '#00000040'); g.fillStyle = lg; g.fill();
+    g.lineWidth = 1.4; g.strokeStyle = '#3e3832'; g.stroke();
+    g.strokeStyle = '#3e383280'; g.lineWidth = 1; g.beginPath(); g.moveTo(9, 18); g.lineTo(13, 9); g.lineTo(19, 6); g.moveTo(24, 19); g.lineTo(26, 11); g.stroke();
+  });
   const plinths = {};
   function plinth(w, h) { return plinths[w + 'x' + h] ||= sticker(w, h, g => slab(g, 0, 0, w, h, rock, { r: 5, shadow: false })); }
   function drawPart(c, t) {
     const w = t.w, h = t.h, wob = t.wob > 0 ? Math.sin(T * 50) * t.wob * .03 : 0;
     c.save(); c.translate(t.sx, t.sy); c.rotate(t.sangle + wob);
+    if (t.mat === 'boulder') {   // a round stone that rolls
+      boulderPic.draw(c, 0, 0); c.restore(); return;
+    }
+    if (t.mat === 'iron') {   // the gallows' weight: a squat iron block with a ring on top
+      c.beginPath(); c.moveTo(-w / 2 + 3, -h / 2); c.lineTo(w / 2 - 3, -h / 2); c.lineTo(w / 2, h / 2); c.lineTo(-w / 2, h / 2); c.closePath();
+      const g = c.createLinearGradient(-w / 2, 0, w / 2, 0); g.addColorStop(0, '#3a3f48'); g.addColorStop(.35, '#7c8591'); g.addColorStop(1, '#2a2e35');
+      c.fillStyle = g; c.fill(); c.lineWidth = 1.4; c.strokeStyle = '#16191e'; c.stroke();
+      c.fillStyle = '#ffffff30'; c.fillRect(-w / 2 + 4, -h / 2 + 2, w - 8, 2);
+      c.strokeStyle = '#2a2e35'; c.lineWidth = 2.4; c.beginPath(); c.arc(0, -h / 2 - 3, 3.5, Math.PI, 0); c.stroke();
+      c.restore(); return;
+    }
     if (t.kind === 'poly') {   // a roof
       c.beginPath(); for (const [px, py] of t.points) c.lineTo(px, py); c.closePath();
       c.fillStyle = (t.mat === 'stone' ? stone : wood).at(-40 + t.seed % 50, -20); c.fill();
@@ -360,10 +524,15 @@ function make(api) {
     c.restore();
   }
   function drawBlob(c, t) {
-    const r = t.r, x = t.sx, y = t.sy, q = 1 + Math.sin(T * 26 + t.seed) * .14 * t.wob + Math.sin(T * 2.2 + t.seed) * .02;
-    const rx = r * q, ry = r / q, hurtK = t.hp < t.max;
-    c.fillStyle = '#00000026'; c.beginPath(); c.ellipse(x, y + ry * .92, rx * .8, 2.5, 0, 0, 7); c.fill();
-    c.save(); c.translate(x, y + (r - ry) * .5); c.scale(q, 1 / q); blobBody(r).draw(c, 0, 0); c.restore();
+    const r = t.r, x0 = t.sx, y0 = t.sy, squash = 1 + Math.min(.32, t.press * .07);   // flattened by what lies on it
+    const q = (1 + Math.sin(T * 26 + t.seed) * .14 * t.wob + Math.sin(T * 2.2 + t.seed) * .02) * squash;
+    const rx = r * q, ry = r / q, hurtK = t.hp < t.max, x = x0, y = y0 + (r - ry) * .5;
+    if (t.tether) { c.strokeStyle = '#f3ead8'; c.lineWidth = 1; c.beginPath(); c.moveTo(t.tie[0], t.tie[1]); c.lineTo(x0, y0 + r); c.stroke(); c.fillStyle = '#6a4a2c'; c.fillRect(t.tie[0] - 2, t.tie[1] - 6, 4, 7); }
+    if (t.balloon && !t.balloon.dead) { const b = t.balloon; c.strokeStyle = '#f3ead8'; c.lineWidth = 1; c.beginPath(); c.moveTo(x0, y0 - r); c.quadraticCurveTo(x0 + 3, (y0 - r + b.sy + b.r) / 2, b.sx, b.sy + b.r); c.stroke(); }
+    c.fillStyle = '#00000026'; c.beginPath(); c.ellipse(x0, y0 + r * .92, rx * .8, 2.5, 0, 0, 7); c.fill();
+    c.save(); c.translate(x, y); c.scale(q, 1 / q); blobBody(t.mat).draw(c, 0, 0); c.restore();
+    if (t.mat === 'shell') shellCap.draw(c, x, y - ry * .38, { scale: rx / 15 * .98 });
+    if (t.press > 1.2) { c.fillStyle = '#bfe6ff'; c.beginPath(); const sx = x - rx * .8, sy = y - ry * .2 + Math.sin(T * 9) * 1.2; c.moveTo(sx, sy - 3.5); c.quadraticCurveTo(sx + 2.4, sy, sx, sy + 2); c.quadraticCurveTo(sx - 2.4, sy, sx, sy - 3.5); c.fill(); }   // a bead of sweat
     // eyes follow the stone (or the slingshot)
     const tx = flying ? flying.sx : look.x, ty = flying ? flying.sy : look.y, la = Math.atan2(ty - y, tx - x);
     const blink = ((T + t.seed * .37) % 3.6) < .1, er = r * .27, ey = y - r * .16;
@@ -380,6 +549,10 @@ function make(api) {
     else c.arc(x, y + r * .62, r * .26, Math.PI * 1.15, Math.PI * 1.85);
     c.stroke(); c.lineCap = 'butt';
     if (hurtK) { c.fillStyle = '#f2e3c0'; c.save(); c.translate(x + r * .5, y - r * .62); c.rotate(.6); c.fillRect(-r * .3, -r * .09, r * .6, r * .18); c.restore(); }
+    if (t.mat === 'floater') {   // little flapping arms, holding on
+      c.strokeStyle = BLOB.floater.body[3]; c.lineWidth = 2.2; c.lineCap = 'round'; const fl = Math.sin(T * 12 + t.seed) * 2;
+      c.beginPath(); c.moveTo(x - rx * .9, y); c.lineTo(x - rx * 1.25, y - 5 + fl); c.moveTo(x + rx * .9, y); c.lineTo(x + rx * 1.25, y - 5 - fl); c.stroke(); c.lineCap = 'butt';
+    }
     if (t.mat === 'chief') {   // a battered metal helmet
       const hg = c.createLinearGradient(x - r, y - r, x + r, y); hg.addColorStop(0, '#e6ebf2'); hg.addColorStop(.5, '#9aa4b0'); hg.addColorStop(1, '#5d6670');
       c.fillStyle = hg; c.beginPath(); c.ellipse(x, y - ry * .5, rx * 1.02, ry * .62, 0, Math.PI, 0); c.closePath(); c.fill();
@@ -393,7 +566,58 @@ function make(api) {
     ball(g, 10, 10, 9, '#8e919b', { gloss: .5 });
     g.fillStyle = '#6a6d77'; for (let i = 0; i < 3; i++) { const k = i * 2.1; g.beginPath(); g.arc(10 + Math.cos(k) * 4.5, 10 + Math.sin(k) * 4.5, 1.4, 0, 7); g.fill(); }
   });
+  const shotPics = {
+    pebble,
+    boulder: sticker(30, 30, g => {   // dark granite with pale flecks and a band of moss
+      ball(g, 15, 15, 13, '#625c57', { gloss: .35 });
+      g.fillStyle = '#9c958c'; for (let i = 0; i < 6; i++) { const k = i * 1.7; g.beginPath(); g.arc(15 + Math.cos(k) * (4 + i % 3 * 2.5), 15 + Math.sin(k) * (4 + i % 3 * 2.5), 1.1, 0, 7); g.fill(); }
+      g.save(); g.beginPath(); g.arc(15, 15, 13, 0, 7); g.clip(); g.fillStyle = '#5f8f3ab0'; g.beginPath(); g.ellipse(15, 26, 15, 6, 0, 0, 7); g.fill(); g.restore();
+    }),
+    bouncer: sticker(20, 20, g => {   // red rubber with a white stripe round it
+      ball(g, 10, 10, 9, '#e2483d', { gloss: .7 });
+      g.save(); g.beginPath(); g.arc(10, 10, 9, 0, 7); g.clip(); g.strokeStyle = '#fff4ec'; g.lineWidth = 3; g.beginPath(); g.ellipse(10, 10, 4, 10, .5, 0, 7); g.stroke(); g.restore();
+    }),
+    popper: sticker(24, 24, g => {   // a navy shell with a red band and a stubby fuse
+      ball(g, 12, 13, 10, '#33395a', { gloss: .6 });
+      g.fillStyle = '#d8423a'; g.save(); g.beginPath(); g.arc(12, 13, 10, 0, 7); g.clip(); g.fillRect(0, 12, 24, 4); g.restore();
+      g.fillStyle = '#8a8f9e'; g.fillRect(10, 1, 4, 4);
+    }),
+    puff: sticker(26, 26, g => {   // a fluffy seed ball: tufts round a soft middle
+      g.strokeStyle = '#f4f0e4'; g.lineWidth = 1.2;
+      for (let i = 0; i < 18; i++) { const a = i / 18 * Math.PI * 2; g.beginPath(); g.moveTo(13 + Math.cos(a) * 5, 13 + Math.sin(a) * 5); g.lineTo(13 + Math.cos(a) * 11.5, 13 + Math.sin(a) * 11.5); g.stroke(); g.fillStyle = '#ffffff'; g.beginPath(); g.arc(13 + Math.cos(a) * 11.5, 13 + Math.sin(a) * 11.5, 1.6, 0, 7); g.fill(); }
+      ball(g, 13, 13, 6, '#9fd8c8', { gloss: .5 });
+    }),
+  };
+  const boulderPic = sticker(34, 34, g => {   // a fort's boulder (the same stone as the plinths)
+    g.fillStyle = rock.at(0, 0); g.beginPath(); g.arc(17, 17, 15, 0, 7); g.fill();
+    const rg = g.createRadialGradient(12, 11, 2, 17, 17, 16); rg.addColorStop(0, '#ffffff40'); rg.addColorStop(.6, '#ffffff00'); rg.addColorStop(1, '#00000060');
+    g.fillStyle = rg; g.fill(); g.lineWidth = 1.4; g.strokeStyle = '#3e3832'; g.stroke();
+    g.strokeStyle = '#3e383280'; g.lineWidth = 1; g.beginPath(); g.moveTo(9, 22); g.lineTo(14, 17); g.lineTo(13, 11); g.moveTo(21, 26); g.lineTo(24, 20); g.stroke();
+  });
+  function drawShot(c, kind, x, y, a, alpha = 1, f = null) {
+    shotPics[kind].draw(c, x, y - (kind === 'popper' ? 1 : 0), { angle: a, alpha });
+    if (kind === 'popper' && (f ? f.fuse >= 0 || !f.used : true)) {   // its fuse sparks (faster once it is lit)
+      const fast = f && f.fuse >= 0, k = Math.sin(T * (fast ? 40 : 14)) * .5 + .5, co = Math.cos(a), si = Math.sin(a), tx = x + 11 * si, ty = y - 11 * co;
+      c.fillStyle = fast ? '#fff3a0' : '#ffb03a'; c.globalAlpha = alpha; c.beginPath(); c.arc(tx, ty, 1.6 + k * (fast ? 2.4 : 1.2), 0, 7); c.fill(); c.globalAlpha = 1;
+    }
+  }
   function drawStone(c, x, y, a, alpha = 1) { pebble.draw(c, x, y, { angle: a, alpha }); }
+  function drawBalloon(c, b) {
+    const x = b.sx, y = b.sy, r = b.r, g = c.createRadialGradient(x - r * .4, y - r * .45, 1, x, y, r * 1.1);
+    g.addColorStop(0, '#ffd1d6'); g.addColorStop(.5, '#ff5f6d'); g.addColorStop(1, '#b8283a');
+    c.fillStyle = g; c.beginPath(); c.ellipse(x, y, r * .92, r * 1.08, 0, 0, 7); c.fill(); c.lineWidth = 1; c.strokeStyle = '#8c1f2d'; c.stroke();
+    c.fillStyle = '#b8283a'; c.beginPath(); c.moveTo(x, y + r * 1.02); c.lineTo(x - 2.5, y + r * 1.25); c.lineTo(x + 2.5, y + r * 1.25); c.fill();
+    c.fillStyle = '#ffffffa0'; c.beginPath(); c.ellipse(x - r * .35, y - r * .45, r * .22, r * .32, -.5, 0, 7); c.fill();
+    if (!b.owner) { /* an empty balloon drifting off */ }
+  }
+  function drawGallows(c, t) {   // dark timber, a beam across the top
+    c.save(); c.translate(t.x, t.y);
+    c.fillStyle = '#00000030'; c.fillRect(-t.w / 2 + 2, -t.h / 2 + 2, t.w, t.h);
+    c.fillStyle = wood.at(t.x % 50, 0); c.fillRect(-t.w / 2, -t.h / 2, t.w, t.h);
+    c.fillStyle = '#3a220e70'; c.fillRect(-t.w / 2, -t.h / 2, t.w, t.h);
+    c.lineWidth = 1.4; c.strokeStyle = '#3a220e'; c.strokeRect(-t.w / 2, -t.h / 2, t.w, t.h);
+    c.restore();
+  }
   function drawSling(c, front, px, py, pull) {
     const base = GY - 22, tipL = [SX - 13, SY - 6], tipR = [SX + 12, SY - 7];
     const band = (tip) => { c.strokeStyle = '#6a2a1c'; c.lineWidth = 4.5 - pull * 2; c.lineCap = 'round'; c.beginPath(); c.moveTo(tip[0], tip[1]); c.lineTo(px, py); c.stroke(); c.lineCap = 'butt'; };
@@ -416,10 +640,10 @@ function make(api) {
       phys?.free?.();
       phys = new Physics({ gravity: K.gravity, scale: 30 });
       phys.onHit((a, b, speed, x, y) => {
-        if (a === flying || b === flying) flying.hit = true;   // the trail stops at the first thing it meets
+        if (flying && (a === flying || b === flying)) { flying.hit = true; if (flying.shot === 'popper' && flying.fuse < 0) flying.fuse = 0; }   // the trail stops at the first thing it meets; a popper's fuse is lit
         knock(a, b, speed, x, y); knock(b, a, speed, x, y);
       });
-      level = 1; score = 0; T = 0; drag = null; msg = null; over = false; budget = 3; look = { x: SX, y: SY };
+      level = 1; score = 0; T = 0; drag = null; msg = null; over = false; budget = 3; look = { x: SX, y: SY }; seen = new Set(['pebble']); puffs = [];
       feel.clear(); ready.reset(); build();
     },
     update(dt) {
@@ -429,13 +653,18 @@ function make(api) {
       if (!ready.update(dt)) return;
       budget = 3; grace -= dt;
       phys.step(dt);
+      crush(dt);
+      for (const h of hangers) if (h.joint) for (const f of [flying, ...spent]) if (f && !f.dead && f.speed > 60 && ropeHit(h, f.x, f.y, f.r)) { snap(h); break; }
+      if (flying && (flying.boom || (flying.fuse >= 0 && (flying.fuse += dt) > .9))) burstShot(flying);
       for (let guard = 0; breaking.length && guard < 6; guard++) for (const [t, x, y] of breaking.splice(0)) smash(t, x, y);
+      for (const b of phys.things) if (b.tag === 'balloon' && !b.dead) b.force(Math.sin(T * 1.3 + b.seed) * 40, 0);   // a breeze sways the balloons
+      for (let i = puffs.length - 1; i >= 0; i--) if ((puffs[i].t += dt) > .6) puffs.splice(i, 1);
       for (let i = phys.things.length - 1; i >= 0; i--) {   // (backwards: things leave the list as we go)
         const t = phys.things[i]; if (!t) continue;
         if (t.fixed) continue;
         if (t.safe > 0) t.safe -= dt;
         if (t.life != null && (t.life -= dt) <= 0) { phys.remove(t); continue; }
-        if (t.y > H + 40 || t.x > VW + 60 || t.x < -80) {   // fell off the world
+        if (t.y > H + 40 || t.x > VW + 60 || t.x < -80 || t.y < -300) {   // fell (or floated) off the world
           if (isBlob(t) && !t.gone) { t.gone = true; pop(t, clamp(t.x, 20, W - 20), H - 30); }
           if (t === flying) flying = null;
           phys.remove(t);
@@ -446,31 +675,34 @@ function make(api) {
         flying.age += dt;
         if (!flying.hit && trail.length < 80 && (flying.age * 25 | 0) >= trail.length) trail.push([flying.x, flying.y]);
         flying.rest = flying.speed < 25 ? flying.rest + dt : 0;
-        if (flying.rest > .5 || flying.age > 7) retire();
+        if ((flying.rest > .5 && flying.fuse < 0) || flying.age > 7) { if (flying.shot === 'popper' && !flying.boom) burstShot(flying); else retire(); }
       } else settle += dt;
       if (msg) msg.t += dt;
       const left = grumps();
       if (!clearing && !left && grace <= 0) {
-        clearing = { t: 0, given: 0, stones: shots };
+        clearing = { t: 0, given: 0, stones: queue.length };
         sounds.fanfare(); feel.juice.flash('#ffffff', .25, .2);
         msg = { text: 'Fort cleared!', t: 0 };
       }
       if (clearing) {
         clearing.t += dt;
         if (clearing.given < clearing.stones && clearing.t > .7 + clearing.given * .28) {   // each stone left over is a point
-          clearing.given++; score++; api.score(score); shots--;
-          const x = 24 + (shots) * 15;
+          clearing.given++; score++; api.score(score); queue.pop();
+          const x = 24 + queue.length * 15;
           sounds.coin(1 + clearing.given * .08); feel.juice.pop(...on(x, GY - 20), '+1', { color: '#ffe066', size: 18, font: 'Rubik, sans-serif' });
         }
         if (clearing.t > 1.1 + clearing.stones * .28 + .6) {
           level++; if (level > best) { best = level; api.save({ best }); }
-          msg = { text: 'Fort ' + level, t: 0 }; build();
+          build();
+          const fresh = queue.find(k => !seen.has(k));
+          if (fresh) seen.add(fresh);
+          msg = { text: 'Fort ' + level, sub: fresh ? 'New: ' + SHOT[fresh].name + ', ' + SHOT[fresh].how : level === 3 ? 'Pop the balloons to drop the floaters' : level === 4 ? 'Hit the rope to drop the weight' : null, t: 0 };
         }
         return;
       }
       // out of stones with blobs still standing: once the dust settles, it's over
-      if (!flying && shots <= 0 && left && !over) {
-        const busy = phys.things.some(t => !t.fixed && t.hp != null && !t.sleeping && t.speed > 12);
+      if (!flying && !queue.length && left && !over) {
+        const busy = phys.things.some(t => !t.fixed && t.tag !== 'balloon' && (t.hp != null || t.mat === 'boulder' || t.mat === 'iron') && !t.sleeping && t.speed > 12);
         if ((!busy && settle > .6) || settle > 3.5) { over = true; sounds.sad(); feel.lose(); api.over(); }
       }
     },
@@ -489,26 +721,40 @@ function make(api) {
         const hw = t.r || ((t.w || 40) * co + (t.h || 20) * si) / 2, hh = t.r || ((t.w || 40) * si + (t.h || 20) * co) / 2, gap = GY - (t.sy + hh);
         if (gap < 40 && gap > -6) { const k = 1 - Math.max(0, gap) / 40; c.beginPath(); c.ellipse(t.sx, GY + 1, hw * k + 2, 2.5 * k, 0, 0, 7); c.fill(); }
       }
-      for (const t of phys.things) if (t.rock) { c.fillStyle = '#00000030'; c.fillRect(t.x - t.w / 2 + 2, t.y - t.h / 2 + 3, t.w, t.h); plinth(t.w, t.h).draw(c, t.x, t.y); }
+      for (const t of phys.things) if (t.rock) { c.fillStyle = '#00000030'; c.fillRect(t.x - t.w / 2 + 2, t.y - t.h / 2 + 3, t.w, t.h); plinth(t.w, t.h).draw(c, t.x, t.y); } else if (t.gallows) drawGallows(c, t);
+      c.strokeStyle = '#d9c39a'; c.lineWidth = 2;   // the gallows' ropes (a cut one hangs from the beam)
+      for (const h of hangers) {
+        c.beginPath(); c.moveTo(h.x, h.y);
+        if (h.joint) { const [bx, by] = toWorld({ x: h.w.sx, y: h.w.sy, angle: h.w.sangle }, 0, -h.w.h / 2 - 3); c.lineTo(bx, by); } else c.lineTo(h.x + Math.sin(T * 3) * 2, h.y + 16);
+        c.stroke();
+      }
       const a = aim(), pull = a ? a.l / K.pull : 0, ready2 = loaded();
       const px = ready2 ? SX - (a ? a.dx : 0) : SX, py = ready2 ? SY - (a ? a.dy : 0) : SY + 4;
       drawSling(c, false, px, py, pull);
       for (const t of phys.things) {
-        if (t.fixed || t.tag === 'stone') continue;
-        if (t.life != null) drawBit(c, t); else if (isBlob(t)) drawBlob(c, t); else drawPart(c, t);
+        if (t.fixed || t.tag === 'stone' || t.dead) continue;
+        if (t.tag === 'balloon') drawBalloon(c, t); else if (t.life != null) drawBit(c, t); else if (isBlob(t)) drawBlob(c, t); else drawPart(c, t);
       }
       c.fillStyle = '#ffffffb0';
       for (let i = 0; i < trail.length; i++) { c.beginPath(); c.arc(trail[i][0], trail[i][1], i % 3 ? 1.6 : 2.6, 0, 7); c.fill(); }
-      for (const s of spent) drawStone(c, s.sx, s.sy, s.sangle, clamp(s.fade / .5, 0, 1));
-      if (flying) drawStone(c, flying.sx, flying.sy, flying.sangle);
-      if (ready2) drawStone(c, px, py, 0);
+      for (const s of spent) drawShot(c, s.shot, s.sx, s.sy, s.sangle, clamp(s.fade / .5, 0, 1), s);
+      if (flying) drawShot(c, flying.shot, flying.sx, flying.sy, flying.sangle, 1, flying);
+      if (ready2) drawShot(c, queue[0], px, py, 0);
+      for (const p of puffs) {   // the gust: curls of wind rushing the way it blew
+        const k = p.t / .6, d = 20 + k * K.gustR * .8;
+        c.strokeStyle = `rgba(255,255,255,${(1 - k) * .8})`; c.lineWidth = 2;
+        for (let i = -1; i <= 1; i++) {
+          const nx = -p.uy, ny = p.ux, cx = p.x + p.ux * d + nx * i * 18 * (1 + k), cy = p.y + p.uy * d + ny * i * 18 * (1 + k);
+          c.beginPath(); c.arc(cx, cy, 6 + k * 6, Math.atan2(p.uy, p.ux) - 2.2, Math.atan2(p.uy, p.ux) + 1.2); c.stroke();
+        }
+      }
       drawSling(c, true, px, py, pull);
       if (ready2 && a && a.l > 6 && K.preview > 0) {   // where it's heading, for the first moment of flight
-        const vx = a.dx * K.power, vy = a.dy * K.power;
+        const p = K.power * SHOT[queue[0]].power, vx = a.dx * p, vy = a.dy * p;
         for (let i = 1; i <= 9; i++) { const tt = i / 9 * K.preview, x = px + vx * tt, y = py + vy * tt + .5 * K.gravity * tt * tt; c.fillStyle = `rgba(255,255,255,${.9 - i * .08})`; c.beginPath(); c.arc(x, y, 3 - i * .2, 0, 7); c.fill(); }
       }
-      // the stones still to come wait on the mound
-      for (let i = 0; i < shots - (ready2 ? 1 : 0); i++) drawStone(c, 22 + i * 15, mound(22 + i * 15) - 7, i);
+      // the shots still to come wait on the mound
+      for (let i = ready2 ? 1 : 0, j = 0; i < queue.length; i++, j++) { const x = 22 + j * 15, k = queue[i]; drawShot(c, k, x, mound(x) - SHOT[k].r + 2, j); }
       c.restore();
       feel.end(c, W, H);
       // HUD, clear of the app's score badge
@@ -521,11 +767,21 @@ function make(api) {
       c.fillStyle = '#6cc644'; c.beginPath(); c.arc(bx, hy, 8, 0, 7); c.fill(); c.strokeStyle = '#2b5f1d'; c.lineWidth = 1.2; c.stroke();
       c.fillStyle = '#fff'; c.beginPath(); c.arc(bx - 3, hy - 1, 2.2, 0, 7); c.arc(bx + 3, hy - 1, 2.2, 0, 7); c.fill();
       if (best > 1) { c.font = '600 12px Rubik, sans-serif'; c.textAlign = 'left'; c.fillStyle = '#ffffffc0'; c.fillText('Best: fort ' + best, 16, hy + 20); }
-      if (msg && msg.t < 1.8) {
-        const k = ease.outBack(clamp(msg.t / .35, 0, 1)), fade = clamp((1.8 - msg.t) / .4, 0, 1);
+      const now = flying && !flying.used ? flying.shot : ready2 ? queue[0] : null;   // what the shot in hand does
+      if (now && SHOT[now].trick) {
+        const tap = flying && !flying.used;
+        c.font = '800 13px Rubik, sans-serif'; c.textAlign = 'left'; c.lineWidth = 3.5; c.strokeStyle = '#3a2412b0';
+        const text = tap ? 'Tap! ' + { slam: 'Slam', hop: 'Hop', pop: 'Burst', gust: 'Gust' }[SHOT[now].trick] : SHOT[now].name + ': ' + SHOT[now].how;
+        c.globalAlpha = tap ? .7 + .3 * Math.sin(T * 10) : .9; c.strokeText(text, 14, H - 26); c.fillStyle = tap ? '#ffe066' : '#ffffff'; c.fillText(text, 14, H - 26); c.globalAlpha = 1;
+      }
+      const long = msg?.sub ? 3.2 : 1.8;
+      if (msg && msg.t < long) {
+        const k = ease.outBack(clamp(msg.t / .35, 0, 1)), fade = clamp((long - msg.t) / .4, 0, 1);
         c.save(); c.globalAlpha = fade; c.translate(W / 2, 200); c.scale(k, k);
         c.font = '900 34px Rubik, sans-serif'; c.textAlign = 'center'; c.lineWidth = 7; c.strokeStyle = '#7a3b12'; c.strokeText(msg.text, 0, 0);
-        c.fillStyle = '#ffd23f'; c.fillText(msg.text, 0, 0); c.restore();
+        c.fillStyle = '#ffd23f'; c.fillText(msg.text, 0, 0);
+        if (msg.sub) { c.font = '800 14px Rubik, sans-serif'; c.lineWidth = 4; c.strokeText(msg.sub, 0, 30); c.fillStyle = '#ffffff'; c.fillText(msg.sub, 0, 30); }
+        c.restore();
       }
       c.textBaseline = 'alphabetic';
       ready.draw(c, W, H, { y: 300 });
@@ -533,11 +789,18 @@ function make(api) {
     down(x, y) {
       ready.go(); [x, y] = view(x, y);
       look = { x, y };
+      if (flying && !flying.used) { trick(); return; }
       if (!loaded()) return;
       drag = { x, y, cx: x, cy: y };
       sounds.pluck(.8);
     },
-    move(x, y, pressed) { if (drag && pressed) [drag.cx, drag.cy] = view(x, y); },
+    // The finger may leave the game's area (or the screen) while aiming: the app keeps sending its moves and the pull
+    // is only ever as long as the band, so the aim holds; a finger still down when the next shot loads starts aiming.
+    move(x, y, pressed) {
+      if (!pressed) return;
+      [x, y] = view(x, y);
+      if (drag) { drag.cx = x; drag.cy = y; } else if (loaded() && !ready.waiting) { drag = { x, y, cx: x, cy: y }; sounds.pluck(.8); }
+    },
     up() {
       const a = aim(); drag = null;
       if (!a || a.l < 8 || !loaded()) return;
@@ -552,6 +815,6 @@ function make(api) {
 export default {
   id: 'sling-smash', title: 'Sling Smash', tag: 'Casual · Physics', retro: false, w: W, h: H,
   tick: 60, music: 'silly', goal: 12,
-  hint: 'Drag back anywhere and let go to fling a stone. Snap planks, smash glass and pop powder kegs to bring the forts down on the grumpy blobs. Clear them all to reach the next fort; unused stones are bonus points.',
+  hint: 'Drag back anywhere and let go to fling; tap mid-flight for the shot\'s trick. Bring the forts down on the grumpy blobs: anything heavy that lands on one squashes it.',
   make,
 };

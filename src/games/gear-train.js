@@ -78,7 +78,7 @@ function make(api) {
 
   return {
     reset() { level = 1; score = 0; t = 0; feel.clear(); build(); },
-    resize(w, h) { W = w; H = h; },
+    resize(w, h) { const dx = (w - W) / 2; W = w; H = h; if (map && dx) map.shift(dx, 0); },   // keep the board in the middle when the screen widens mid-round
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt;
@@ -134,7 +134,7 @@ export default {
   title: 'Gear Train',
   tag: 'Casual · Puzzle',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 30,
   hint: 'Tap pegs to lay a chain of gears from the motor to the brass wheel. Touching gears turn opposite ways; make the wheel spin the way its arrow shows.',
   make,
