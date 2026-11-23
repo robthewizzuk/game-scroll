@@ -52,7 +52,7 @@ export default {
 (8 KB JSON, follows the player to a new phone; changing its shape? add `save: { version, migrate(data, from) }` to the definition), `saveLocal(data)` / `loadLocal(fallback)` / `clearLocal()` (512 KB JSON that stays on this phone,
 for a built world or recorded runs; call `loadLocal` in `make()` or `reset()`), `ahead(id)` (where a finger is heading by the next frame, or null), `location()` / `watchLocation(cb)` (needs `location: 'coarse'` or `'precise'` in the
 definition).
-Optional definition fields: `tick: 60` (fixed tick), `music: 'chase'` (a soundtrack in one line: the app plays an original tune under each round that follows the action; moods `happy`, `calm`, `tense`, `spooky`, `heroic`, `sad`, `silly`, `chase`, `puzzle`),
+Optional definition fields: `tick: 60` (fixed tick), `music: 'chase'` (a soundtrack in one line: the app plays an original tune under each round that follows the action; a whole song with verses, choruses and a bridge; moods `happy`, `calm`, `tense`, `spooky`, `heroic`, `sad`, `silly`, `chase`, `puzzle`, `dreamy`, `groovy`, `epic`, `mystery`; `{ mood, style: 'bossa' }` picks the genre),
 `touch: 'fine'` (`move()` gets every reading of the finger, several a frame: drawing and tracing games), `lcd: true` (pixel styles: an old handheld screen's grid and ghosting), `maxW` / `maxH` (fluid size), `reward`, `shop`.
 Optional game methods: `snapshot()` / `restore(data)` (keep a round across hot reload), `fx(dt)` (effects behind the game-over screen), `resize(w, h)`
 (fluid games with `maxW`, `maxH`), `debug(c)`, `pause()`, `resume()`.

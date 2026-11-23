@@ -108,12 +108,13 @@ export interface GameDef {
   /**
    * A soundtrack in one line: the app plays an original tune under each round, written from this mood and the
    * game's id, and has it follow the action (it builds towards the goal, lifts when the player scores, holds on
-   * pause, stops at game over). 'happy' | 'calm' | 'tense' | 'spooky' | 'heroic' | 'sad' | 'silly' | 'chase' |
-   * 'puzzle', or { mood, set, vol, seed, tempo, key, bars, voices }. set: the instruments; left out, pocket styles
-   * play the chip sound and the others a synth group, band or orchestra to suit the mood. Leave `music` out of a
-   * game that plays its own with gs.sound.music().
+   * pause, stops at game over). It is a whole song (intro, verses, choruses, a bridge) in a style that suits the
+   * mood. A MusicMood, or { mood, style, set, vol, seed, tempo, key, bars, voices }. style: the genre (MusicStyle;
+   * left out, the seed picks one for the mood). set: the instruments; left out, pocket styles play the chip sound
+   * and the others the style's own band ('style'). bars: 4 or 8 for a short loop instead of a song. Leave `music`
+   * out of a game that plays its own with gs.sound.music().
    */
-  music?: MusicMood | { mood: MusicMood; set?: MusicSet; vol?: number; seed?: string | number; tempo?: number; key?: string; bars?: 4 | 8; voices?: Record<string, VoiceName | KitName | 'chip'> };
+  music?: MusicMood | { mood: MusicMood; style?: MusicStyle; set?: MusicSet; vol?: number; seed?: string | number; tempo?: number; key?: string; bars?: 4 | 8; voices?: Record<string, VoiceName | KitName | 'chip'> };
   /**
    * Pocket styles only: the look of an old handheld's screen. true, or { grid, ghost }: grid is how strong the fine
    * lines between pixels are (0 to .6), ghost how much of the last frame lingers (0 to .85; fast things leave a
@@ -145,15 +146,35 @@ export interface GameDef {
 
 type SoundFx = (pitch?: number) => void;
 export type SoundName = 'coin' | 'jump' | 'hurt' | 'hit' | 'boom' | 'laser' | 'shoot' | 'powerup' | 'select' | 'blip' | 'pop' | 'splash' | 'click' | 'win' | 'lose' | 'levelup' | 'countdown' | 'tick' | 'tock' | 'toggle' | 'back' | 'confirm' | 'deny' | 'open' | 'close' | 'step' | 'land' | 'dash' | 'skid' | 'flap' | 'bounce' | 'boing' | 'swoosh' | 'whoosh' | 'slip' | 'slash' | 'punch' | 'block' | 'clang' | 'bow' | 'reload' | 'zap' | 'charge' | 'shield' | 'thud' | 'crack' | 'shatter' | 'crumble' | 'blast' | 'gem' | 'key' | 'heal' | 'star' | 'chest' | 'combo' | 'perfect' | 'unlock' | 'cash' | 'drip' | 'bubble' | 'gust' | 'thunder' | 'crackle' | 'chirp' | 'croak' | 'buzz' | 'squeak' | 'growl' | 'beep' | 'alarm' | 'siren' | 'ring' | 'door' | 'lever' | 'teleport' | 'warp' | 'robot' | 'rev' | 'go' | 'buzzer' | 'fanfare' | 'tada' | 'whistle' | 'gong' | 'bell' | 'roll' | 'horn' | 'sad' | 'heart' | 'wobble' | 'squish' | 'plop' | 'zip' | 'honk' | 'twinkle' | 'pluck' | 'munch' | 'gulp';
-/** Instrument sets for music(): 'chip' is square and triangle waves; the others are synths made in code (Tone.js). */
-export type MusicSet = 'chip' | 'synth' | 'band' | 'orchestra';
+/** Instrument sets for music(): 'chip' is square and triangle waves; the others are synths made in code (Tone.js); 'style': the instruments a compose() style names (its `sound`). */
+export type MusicSet = 'chip' | 'synth' | 'band' | 'orchestra' | 'style';
 /** Single voices, for music({ voices }) and instrument(). */
-export type VoiceName = 'saw' | 'sub' | 'warm' | 'pulse' | 'epiano' | 'bassguitar' | 'organ' | 'pick' | 'flute' | 'cello' | 'strings' | 'harp' | 'brass' | 'bell' | 'kalimba' | 'marimba' | 'steelpan';
+export type VoiceName = 'saw' | 'sub' | 'warm' | 'pulse' | 'epiano' | 'bassguitar' | 'organ' | 'pick' | 'flute' | 'cello' | 'strings' | 'harp' | 'brass' | 'bell' | 'kalimba' | 'marimba' | 'steelpan'
+  | 'pluck' | 'guitar' | 'chug' | 'clav' | 'upright' | 'vibes' | 'nylon' | 'reed' | 'supersaw' | 'acid' | 'glass' | 'pizz' | 'whistle' | 'horn' | 'tuba' | 'square';
 /** Drum kits, for music({ voices: { drums } }). */
-export type KitName = 'kit' | '808' | 'concert';
-export type MusicMood = 'happy' | 'calm' | 'tense' | 'spooky' | 'heroic' | 'sad' | 'silly' | 'chase' | 'puzzle';
+export type KitName = 'kit' | '808' | 'concert' | 'rock' | 'brush' | 'electro' | 'lofi' | 'hand';
+export type MusicMood = 'happy' | 'calm' | 'tense' | 'spooky' | 'heroic' | 'sad' | 'silly' | 'chase' | 'puzzle' | 'dreamy' | 'groovy' | 'epic' | 'mystery';
+/** A genre for compose(): its grooves, bass lines, chords, song form, instruments and room. */
+export type MusicStyle = 'pop' | 'rock' | 'funk' | 'disco' | 'jazz' | 'bossa' | 'reggae' | 'waltz' | 'electro' | 'lofi' | 'arcade' | 'cinematic' | 'ambient' | 'jig' | 'march' | 'shuffle';
+/** music()'s fx: the tune's room (the mixer's echo tail, kept apart from the world's), a beat echo, a pump under the kick, a dull top. */
+export interface MusicFx { /** The room, 0..2 (1: as the style means). */ space?: number; /** Seconds the room rings (1.9). */ tail?: number; /** The echo, 0..2. */ echo?: number; /** The echo's delay in steps (3). */ steps?: number; /** How much of each echo comes back again (.32). */ feedback?: number; /** 0..1: the bass, chords and arpeggio dip under each kick. */ pump?: number; /** Hz: a low-pass over the whole tune (a dusty lofi top); 0 none. */ tone?: number; /** The whole tune louder or quieter (evens the styles out). */ level?: number }
+/** Where a part sits: pan -1 (left)..1, and how much of the room and the echo it takes. */
+export interface MusicMixPart { pan?: number; space?: number; echo?: number }
+/** What compose() writes: music()'s parts and options, its instruments and room, and what it is. */
+export interface ComposedTune {
+  /** music()'s tempo (it counts eighth notes: a style in sixteenths has it doubled; info.bpm is the beat). */
+  tempo: number; swing: number; layers: Record<string, number>;
+  /** How strong each step of a bar is. */
+  accent: number[];
+  /** The step a song goes back to at its end (the first verse; 0 for a loop). */
+  loopFrom: number;
+  lead: string; bass: string; pad: string; pad2: string; pad3: string; arp: string; drums: string; drums2: string; lead2: string;
+  /** The style's instruments, room and echo, and where each part sits: music() uses them with set: 'style' (fx and mix with any set but 'chip'). */
+  sound: { voices: Record<string, VoiceName | KitName>; fx: MusicFx; mix: Record<string, MusicMixPart> };
+  info: { mood: string; style: MusicStyle; key: string; mode: string; bars: number; bpm: number; /** Steps a bar. */ steps: number; /** Steps a beat. */ beat: number; /** Semitones the last chorus is lifted. */ lift: number; sections: { kind: 'intro' | 'verse' | 'chorus' | 'bridge' | 'last'; bar: number; bars: number }[]; chords: number[]; win: string; lose: string };
+}
 /** A station for gs.sound Radio. talk: 0..1, how chatty. dj.take: which of the phone's voices of that kind. sign: catch phrases. */
-export interface RadioStation { name: string; freq?: string; mood?: MusicMood; set?: MusicSet; voices?: Record<string, VoiceName | KitName | 'chip'>; tagline?: string; talk?: number;
+export interface RadioStation { name: string; freq?: string; mood?: MusicMood; style?: MusicStyle; set?: MusicSet; voices?: Record<string, VoiceName | KitName | 'chip'>; tagline?: string; talk?: number;
   dj?: { name: string; voice?: 'woman' | 'man'; take?: number; pitch?: number; rate?: number; persona?: string; sign?: string[] }; [k: string]: Loose }
 export interface SoundPart {
   /** One beep: frequency, duration (s), wave, volume, pitch slide (Hz). */
@@ -183,9 +204,11 @@ export interface SoundPart {
   notes(seq: string, o?: { len?: number; gap?: number; wave?: OscillatorType; vol?: number; at?: number }): number;
   /** Living music: the tune follows the play (tension from close calls, settles, a loss calms it, tempo leans to the player's pace). */
   follow(song: Loose, o?: { calm?: number; ease?: number; tempo?: [number, number]; pace?: number; brain?: Brain }): { readonly tension: number; readonly speed: number; feel(x?: number): Loose; tap(): Loose; lost(): Loose; won(): Loose; update(dt: number): Loose };
-  /** Writes an original looping tune from a mood and a seed (same seed, same tune): pass it to music(). */
-  compose(o?: { mood?: MusicMood; seed?: string | number; tempo?: number; key?: string; bars?: 4 | 8 }): { tempo: number; swing: number; layers: Record<string, number>; lead: string; bass: string; pad: string; pad2: string; arp: string; drums: string; drums2: string; lead2: string; info: { mood: string; key: string; mode: string; bars: number; chords: number[]; win: string; lose: string } };
+  /** Writes an original song from a mood, a style and a seed (same seed, same song): intro, verses, choruses, a bridge, then round again from the first verse. Pass it to music() (set: 'style' for the style's own band). bars: 4 or 8 for a short loop. tempo: beats a minute. */
+  compose(o?: { mood?: MusicMood; style?: MusicStyle | null; seed?: string | number; tempo?: number; key?: string; bars?: 4 | 8 | null }): ComposedTune;
   MOODS: Record<string, Loose>;
+  /** The styles compose() writes in (their patterns and instruments, read only). */
+  STYLES: Record<MusicStyle, Loose>;
   /**
    * A car radio: stations of original songs from compose(), each with a made-up DJ who talks between songs
    * (say()), adverts, idents and the game's own news. Stations carry on while you listen to another. Inside the
@@ -213,7 +236,7 @@ export interface SoundPart {
    * 'synth', 'band' or 'orchestra'; voices swaps single parts: { lead: 'bell', drums: 'kit' }. A set other than chip
    * uses Tone.js, which loads by itself: the tune plays in the chip sound until it's in.
    */
-  music(o?: { tempo?: number; vol?: number; swing?: number; lead?: string; bass?: string; drums?: string; layers?: Record<string, number>; set?: MusicSet; voices?: Record<string, VoiceName | KitName | 'chip'>; /** An audio node to play into instead of the music channel (one that ends up there). */ out?: AudioNode | null; [part: string]: Loose }): { /** From the top, or from step `at`. */ start(at?: number): Loose; /** Steps before it repeats. */ readonly length: number; /** Seconds a step lasts now. */ readonly stepTime: number; stop(): void; pause(): void; resume(): void; speed(x: number): Loose; layer(name: string, level?: number, fade?: number): Loose; intensity(x: number, fade?: number): Loose; readonly level: number; readonly playing: boolean; /** Where the tune is as the player hears it, in steps (a fraction), or -1 when it isn't playing. */ readonly pos: number; /** True once the set's instruments are in. */ readonly tuned: boolean; [k: string]: Loose };
+  music(o?: { tempo?: number; vol?: number; swing?: number; lead?: string; bass?: string; drums?: string; layers?: Record<string, number>; set?: MusicSet; voices?: Record<string, VoiceName | KitName | 'chip'>; /** An audio node to play into instead of the music channel (one that ends up there). */ out?: AudioNode | null; /** How strong each step of a bar is: the drums, bass and arpeggio follow it, the rest gently. */ accent?: number[] | null; /** The step the tune goes back to at its end (a song's intro plays once). */ loopFrom?: number; fx?: MusicFx | null; mix?: Record<string, MusicMixPart> | null; /** compose()'s instruments, room and mix (set: 'style'). */ sound?: ComposedTune['sound'] | null; [part: string]: Loose }): { /** From the top, or from step `at`. */ start(at?: number): Loose; /** Steps before it repeats. */ readonly length: number; /** The step it goes back to at its end. */ readonly loopFrom: number; /** Seconds a step lasts now. */ readonly stepTime: number; stop(): void; pause(): void; resume(): void; speed(x: number): Loose; layer(name: string, level?: number, fade?: number): Loose; intensity(x: number, fade?: number): Loose; readonly level: number; readonly playing: boolean; /** Where the tune is as the player hears it, in steps (a fraction), or -1 when it isn't playing. */ readonly pos: number; /** True once the set's instruments are in. */ readonly tuned: boolean; [k: string]: Loose };
   /**
    * A film score (rendered, not played note by note): stems made once in the background while the round loads (a low
    * drone, strings, an ostinato pulse, ticks, big drums, brass and a high lift), all looping together and faded in and

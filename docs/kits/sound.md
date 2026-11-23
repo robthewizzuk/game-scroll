@@ -2,7 +2,9 @@
 
 Sound effects, 98 ready-made sounds, music and tunes made in code, the mixer, world sounds (Foley) and voices.
 
-`gs.sound`: `sfx(f, d, type, vol, slide)`, `sounds.coin()` etc. (98 ready-made: `step`, `slash`, `gem`, `door`, `fanfare`, `boing`...; the full list is in `docs/maker-kit.md` and the types), `noise()`, `tone()`, `notes('C5 E5 G5')`, `music({ tempo, lead, bass, drums, set: 'chip'|'synth'|'band'|'orchestra' })`, `Radio()` (a car radio: stations of original songs, made-up DJs who talk between them, adverts, `news(text)` from the game, muffled outside the car: `on`, `next`, `listen({ inside, distance })`, `now`), `instrument('kalimba')` (one voice to play; lazy), `compose({ mood, seed })` (an original tune for music()), `zzfx(...numbers)`, `zsound()`, `Tone()` (Tone.js; lazy), `mixer` (`volume`, `duck`, `room('cave')`, `muffle`, `voices(n)`: 32 sounds at once, the quietest give way), `Foley({ ears, world, marks, weather })` (the sounds a world makes by itself: World3D knocks by what things are made of (a body's `sound: 'wood'`, else its mesh), `watch(person)` footsteps by what is underfoot, `watch(vehicle)` engines through the gears; `update(dt)` each frame), `say(text, { pitch, rate, lang, voice, size, fx })` (text to speech; `voice: 'woman' | 'man' | { kind, lang, take }` casts a character from the phone's voices, `say(['Bold.', .3, 'Rectangular.'])` times a line with pauses, and `size: 1.15` (a bigger person) and `fx: 'radio' | 'tannoy' | 'phone' | 'megaphone' | 'box' | 'bright' | 'warm' | 'robot' | 'tiny'` shape the voice into a character and play it through the mixer in the apps; `shaped()`).
+`gs.sound`: `sfx(f, d, type, vol, slide)`, `sounds.coin()` etc. (98 ready-made: `step`, `slash`, `gem`, `door`, `fanfare`, `boing`...; the full list is in `docs/maker-kit.md` and the types), `noise()`, `tone()`, `notes('C5 E5 G5')`, `music({ tempo, lead, bass, drums, set: 'chip'|'synth'|'band'|'orchestra'|'style', fx, mix, accent, loopFrom })`, `Radio()` (a car radio: stations of original songs, made-up DJs who talk between them, adverts, `news(text)` from the game, muffled outside the car: `on`, `next`, `listen({ inside, distance })`, `now`), `instrument('kalimba')` (one voice to play; lazy), `compose({ mood, style, seed })` (an original song for music(): sections, chords led from one to the next, a hook, fills; 16 styles from `pop` to `jig`, each with its own band, room and echo), `zzfx(...numbers)`, `zsound()`, `Tone()` (Tone.js; lazy), `mixer` (`volume`, `duck`, `room('cave')`, `muffle`, `voices(n)`: 32 sounds at once, the quietest give way), `Foley({ ears, world, marks, weather })` (the sounds a world makes by itself: World3D knocks by what things are made of (a body's `sound: 'wood'`, else its mesh), `watch(person)` footsteps by what is underfoot, `watch(vehicle)` engines through the gears; `update(dt)` each frame), `say(text, { pitch, rate, lang, voice, size, fx })` (text to speech; `voice: 'woman' | 'man' | { kind, lang, take }` casts a character from the phone's voices, `say(['Bold.', .3, 'Rectangular.'])` times a line with pauses, and `size: 1.15` (a bigger person) and `fx: 'radio' | 'tannoy' | 'phone' | 'megaphone' | 'box' | 'bright' | 'warm' | 'robot' | 'tiny'` shape the voice into a character and play it through the mixer in the apps; `shaped()`).
+
+**Music, what to know.** A `compose()` song is about a minute and a half and goes round from its first verse (`loopFrom`), so a short round hears the intro once, then the tune. The music's room is the mixer's echo tail but its own send (`musicRoom` in `src/kit/sound.js`, one convolver for each place tunes play into, kept for the next tune): the world's echo (`mixer.room`, `mixer.place`) never reaches the music. A tune with `fx` or `mix` adds a pan and up to two sends a part (a dozen plain Web Audio nodes) and a delay for its echo; `set: 'chip'` adds none. Styles in sixteenths (funk, reggae, electro) give music() a doubled tempo: `info.bpm` is the beat. A voice's level is checked against the chip voice for its `role` by `node scripts/sound-test.cjs band --list`; hear a style with `node scripts/music-samples.cjs <dir> name=mood:style`.
 
 `gs.sound.Ears` (3D sound; `new Ears({ level: world })` muffles sounds behind walls and gives each place its own echo by itself) and `music({ layers }).intensity()` + `follow(song)` (living music)
 
@@ -27,8 +29,9 @@ From `src/gamescroll.d.ts` (`SoundPart`), where every option and field is descri
 - `bed(o?: { vol?: number; from?: number; filter?: BiquadFilterType; q?: number; gusts?: number; out?: AudioNode }): { set(o: { vol?: number; from?: number; q?: number },…` A steady background of noise (wind, rain, a river) that glides with set(); stops with the round, quiet while paused.
 - `notes(seq: string, o?: { len?: number; gap?: number; wave?: OscillatorType; vol?: number; at?: number }): number` Plays a tune like 'C5 E5 G5 - C6' ('-' is a rest).
 - `follow(song: Loose, o?: { calm?: number; ease?: number; tempo?: [number, number]; pace?: number; brain?: Brain }): { readonly tension: number; readonly speed: number; …` Living music: the tune follows the play (tension from close calls, settles, a loss calms it, tempo leans to the player's pace).
-- `compose(o?: { mood?: MusicMood; seed?: string | number; tempo?: number; key?: string; bars?: 4 | 8 }): { tempo: number; swing: number; layers: Record<string, number>; …` Writes an original looping tune from a mood and a seed (same seed, same tune): pass it to music().
+- `compose(o?: { mood?: MusicMood; style?: MusicStyle | null; seed?: string | number; tempo?: number; key?: string; bars?: 4 | 8 | null }): ComposedTune` Writes an original song from a mood, a style and a seed (same seed, same song): intro, verses, choruses, a bridge, then round again from the first verse.
 - `MOODS: Record<string, Loose>`
+- `STYLES: Record<MusicStyle, Loose>` The styles compose() writes in (their patterns and instruments, read only).
 - `Radio: new (o?: { stations?: RadioStation[]; seed?: string; ai?: { ask(prompt: string, o?: { fallback?: string }): Promise<string> | string } | null; on?: boolean; sta…` A car radio: stations of original songs from compose(), each with a made-up DJ who talks between songs (say()), adverts, idents and the game's own news.
 - `STATIONS: RadioStation[]` The five stations that come with Radio (all made up).
 - `ADVERTS: string[]` The made-up adverts the stations play.
@@ -111,24 +114,36 @@ tune.start(); tune.speed(1.2); tune.stop();
   fades (an alarm, a horn); `wobble: [times a second, cents]` is vibrato.
 - **`music({ tempo, lead, bass, pad, arp, drums, vol, swing })`**: a looping tune. Each part is a
   line of eighth-note steps: a note, `.` for a rest, `-` to hold the note before. Drums: `k` kick,
-  `s` snare, `h` hi-hat, `c` crash (several at once: `kh`). Parts can be different lengths.
+  `s` snare, `h` hi-hat, `c` crash, `o` open hi-hat, `r` ride, `t` tom (one after another falls in
+  pitch: a fill), `p` clap, `b` rim or clave, `g` a soft ghost snare (several at once: `kh`). Parts can be
+  different lengths. `accent: [1, .7, .85, .7, ...]` makes some steps of a bar stronger, `loopFrom` is the step
+  it goes back to at its end (a song's intro plays once), and `fx: { space, echo, steps, pump, tone }` with
+  `mix: { lead: { pan, space, echo }, ... }` give it a room (the mixer's echo tail made in code, kept apart from
+  the world's echo), an echo on the beat, stereo, and pumping under the kick. `compose()` writes all of these.
 - **Instruments**: `music({ set: 'band', ... })` plays the same tune on real-sounding instruments
   made in code (Tone.js; no sound files). Sets: `'chip'` (square and triangle waves, the default),
   `'synth'` (saw lead, sub bass, warm pad, 808 drums), `'band'` (electric piano, bass guitar, organ, a
   drum kit) and `'orchestra'` (flute, cello, strings, harp, timpani). Swap single parts with
   `voices: { lead: 'bell', drums: 'kit' }`: `saw` `sub` `warm` `pulse` `epiano` `bassguitar` `organ`
-  `pick` `flute` `cello` `strings` `harp` `brass` `bell` `kalimba` `marimba` `steelpan`, drum kits
-  `kit` `808` `concert`. The instruments load the first time a tune asks for them; it plays in the
-  chip sound until they're in (`song.tuned` says when). Every set comes out about as loud as the others.
+  `pick` `flute` `cello` `strings` `harp` `brass` `bell` `kalimba` `marimba` `steelpan` `pluck` `guitar`
+  (overdriven) `chug` (a rhythm guitar) `clav` `upright` (bass) `vibes` `nylon` (guitar) `reed` (accordion,
+  melodica) `supersaw` `acid` `glass` (a soft FM pad) `pizz` (plucked strings) `whistle` `horn` `tuba`
+  `square`, drum kits `kit` `808` `concert` `rock` `brush` (jazz) `electro` `lofi` `hand` (hand drums, shaker,
+  claves). `set: 'style'` plays a `compose()` style's own band. The instruments load the first time a tune
+  asks for them; it plays in the chip sound until they're in (`song.tuned` says when). Every set comes out
+  about as loud as the others.
 - **`instrument('kalimba')`**: one of those voices to play yourself, for a piano, a xylophone or a
   rhythm game: `const k = instrument('kalimba'); k.play('C5', { len: .4, vol: .8 });`. Make it in
   `make()` or `reset()` (it loads first).
-- **A soundtrack in one line**: `music: 'chase'` in the definition and the app plays an original tune
-  under each round, written from that mood and the game's id (so every game gets its own). It builds
+- **A soundtrack in one line**: `music: 'chase'` in the definition and the app plays an original song
+  under each round, written from that mood and the game's id (so every game gets its own): a short intro,
+  verses, choruses with a hook, a bridge and a last chorus, in a style that suits the mood. It builds
   as the score nears the goal, lifts when the player scores, leans its tempo to how fast they tap,
   holds on the pause screen and stops when the round ends. Moods: `happy` `calm` `tense` `spooky`
-  `heroic` `sad` `silly` `chase` `puzzle`. Pixel styles get the chip sound and the others a set to
-  suit the mood, or say more: `music: { mood: 'heroic', set: 'orchestra', vol: .8, tempo: 120, key: 'D', bars: 8 }`.
+  `heroic` `sad` `silly` `chase` `puzzle` `dreamy` `groovy` `epic` `mystery`. Name the style if you like
+  (`pop` `rock` `funk` `disco` `jazz` `bossa` `reggae` `waltz` `electro` `lofi` `arcade` `cinematic`
+  `ambient` `jig` `march` `shuffle`). Pixel styles get the chip sound and the others the style's own
+  band, or say more: `music: { mood: 'heroic', style: 'march', set: 'orchestra', vol: .8, tempo: 120, key: 'D', bars: 8 }`.
   A game with its own `music()` calls leaves the field out.
 - Start your own music in `update()`, not in `reset()` (reset also runs while the game waits in the
   feed). The app stops all music when a round ends or the player moves to another game.
@@ -146,25 +161,7 @@ tune.start(); tune.speed(1.2); tune.stop();
   `new T.PolySynth(T.Synth).toDestination().triggerAttackRelease(['C4', 'E4', 'G4'], '8n')`. It plays
   through the app's volume and mute.
 
-From [People who react](../maker-kit.md#people-who-react):
-
-- With `world` it also puts its hands out against a wall it is about to run into, and is knocked back off it
-  at a run (`walls: false` turns that off; `level` is what counts as a wall, as for `gs.sound.Ears`).
-  `ground: (x, z) => height` for uneven floors and edges (the height of whatever is down there; `-Infinity` for a pit).
-
-From [Skinned people, faces and lip sync](../maker-kit.md#skinned-people-faces-and-lip-sync):
-
-Faces are blend shapes (morph targets): `open`, `wide`, `round` (the mouth), `smile`, `frown`,
-`surprise`, `blink`. `Face` eases them, blinks by itself and moves the mouth to speech:
-
-```js
-hero.face.say('Over here!', { pitch: 1.2 });     // speaks with gs.sound.say; the mouth follows the words
-hero.face.set('smile', 1);                        // eases in; set('smile', 0) lets go
-hero.face.mouth(mic.level());                     // or a mouth driven by anything (null stops)
-hero.face.update(dt);                             // every frame
-```
-
-More in docs/maker-kit.md: "Game kits", "Action and adventure kits", "Feel, sound, touch and 2D animation (round 9)", "Music composer", "Car radio", "Buildings that come apart", "Ground that takes marks", "Cliffs, caves and overhangs", "Vehicles made in code".
+More in docs/maker-kit.md: "People who react", "Skinned people, faces and lip sync", "Game kits", "Action and adventure kits", "Feel, sound, touch and 2D animation (round 9)", "Music composer", "Car radio", "Buildings that come apart", "Ground that takes marks", "Cliffs, caves and overhangs", "Vehicles made in code".
 
 ## In real games
 

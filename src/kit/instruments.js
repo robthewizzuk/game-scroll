@@ -20,7 +20,9 @@ export const SETS = {
 
 // Each voice: the Tone synth it is, its settings, how loud (dB; set so a whole tune comes out at about the
 // level it has in the chip sound: scripts/sound-test.cjs measures it), and extras: lp (a low-pass filter
-// after it, Hz), vibrato [Hz, cents].
+// after it, Hz), vibrato [Hz, cents], drive (0..1: through a valve-like overdrive, then dulled: a guitar amp),
+// trem [Hz, depth 0..1] (the level wavers: a vibraphone's fan). role: the part it is made for (the level check
+// compares it with the chip voice for that part; voices in a set take the set's part).
 const env = (attack, decay, sustain, release) => ({ attack, decay, sustain, release });
 export const VOICES = {
   // synth group
@@ -44,10 +46,30 @@ export const VOICES = {
   kalimba: { synth: 'FMSynth', db: -24.5, o: { harmonicity: 8, modulationIndex: 2, oscillator: { type: 'sine' }, envelope: env(.001, 2, .1, 2), modulation: { type: 'square' }, modulationEnvelope: env(.002, .2, 0, .2) } },
   marimba: { synth: 'Synth', db: -32, o: { oscillator: { type: 'custom', partials: [1, 0, .5, 0, .33] }, envelope: env(.001, 1.2, 0, 1.2) } },
   steelpan: { synth: 'Synth', db: -25.5, o: { oscillator: { type: 'fatcustom', partials: [.2, 1, 0, .5, .1], spread: 40, count: 3 }, envelope: env(.001, 1.6, 0, 1.6) } },
+  // for the styles of compose() (and anyone's voices: { ... })
+  pluck: { role: 'lead', synth: 'MonoSynth', db: -27, o: { oscillator: { type: 'fatsawtooth', count: 2, spread: 14 }, filter: { Q: 2, type: 'lowpass', rolloff: -24 }, envelope: env(.002, .3, .25, .3), filterEnvelope: { ...env(.002, .25, .2, .3), baseFrequency: 420, octaves: 3.4 } } },
+  guitar: { role: 'lead', synth: 'MonoSynth', db: -44, drive: .7, lp: 3200, vibrato: [5.5, 9], o: { oscillator: { type: 'fatsawtooth', count: 2, spread: 14 }, filter: { Q: 1, type: 'lowpass', rolloff: -24 }, envelope: env(.005, .3, .7, .3), filterEnvelope: { ...env(.005, .2, .7, .3), baseFrequency: 900, octaves: 2 } } },
+  chug: { role: 'pad', synth: 'MonoSynth', db: -48, drive: .8, lp: 2400, o: { oscillator: { type: 'sawtooth' }, filter: { Q: 1, type: 'lowpass', rolloff: -24 }, envelope: env(.003, .16, .35, .1), filterEnvelope: { ...env(.003, .12, .3, .1), baseFrequency: 500, octaves: 2.5 } } },
+  clav: { role: 'pad', synth: 'MonoSynth', db: -33, o: { oscillator: { type: 'pulse', width: .25 }, filter: { Q: 3, type: 'lowpass', rolloff: -24 }, envelope: env(.001, .2, .15, .08), filterEnvelope: { ...env(.001, .12, .2, .1), baseFrequency: 700, octaves: 3 } } },
+  upright: { role: 'bass', synth: 'Synth', db: -27, lp: 900, o: { oscillator: { type: 'custom', partials: [1, .5, .25, .12] }, envelope: env(.008, .5, .25, .25) } },
+  vibes: { role: 'lead', synth: 'FMSynth', db: -22, trem: [5, .3], o: { harmonicity: 4, modulationIndex: 1.2, oscillator: { type: 'sine' }, envelope: env(.001, 1.6, 0, 1.6), modulation: { type: 'sine' }, modulationEnvelope: env(.001, .3, 0, .3) } },
+  nylon: { role: 'pad', synth: 'Synth', db: -33, lp: 2400, o: { oscillator: { type: 'custom', partials: [1, .6, .3, .2, .1, .05] }, envelope: env(.002, .9, 0, .5) } },
+  reed: { role: 'lead', synth: 'Synth', db: -33, lp: 3000, vibrato: [5.5, 8], o: { oscillator: { type: 'fatcustom', partials: [1, .5, .6, .3, .3, .15], count: 2, spread: 12 }, envelope: env(.03, .1, .85, .12) } },
+  supersaw: { role: 'lead', synth: 'Synth', db: -34, lp: 4200, o: { oscillator: { type: 'fatsawtooth', count: 5, spread: 36 }, envelope: env(.01, .2, .75, .25) } },
+  acid: { role: 'arp', synth: 'MonoSynth', db: -44, o: { oscillator: { type: 'sawtooth' }, filter: { Q: 9, type: 'lowpass', rolloff: -24 }, envelope: env(.002, .2, .5, .1), filterEnvelope: { ...env(.002, .16, .1, .1), baseFrequency: 220, octaves: 4 } } },
+  glass: { role: 'pad', synth: 'FMSynth', db: -25, vibrato: [4.5, 6], o: { harmonicity: 3, modulationIndex: 2, oscillator: { type: 'sine' }, envelope: env(.6, .5, .8, 1.4), modulation: { type: 'sine' }, modulationEnvelope: env(.8, .5, .5, 1.4) } },
+  pizz: { role: 'arp', synth: 'Synth', db: -33, lp: 1500, o: { oscillator: { type: 'sawtooth' }, envelope: env(.002, .22, 0, .18) } },
+  whistle: { role: 'lead', synth: 'Synth', db: -38, vibrato: [6, 12], o: { oscillator: { type: 'custom', partials: [1, .12, .05] }, envelope: env(.03, .05, .9, .08) } },
+  horn: { role: 'lead', synth: 'MonoSynth', db: -33, vibrato: [5, 6], o: { oscillator: { type: 'sawtooth' }, filter: { Q: 1, type: 'lowpass', rolloff: -24 }, envelope: env(.08, .2, .8, .3), filterEnvelope: { ...env(.1, .3, .5, .4), baseFrequency: 220, octaves: 2.2 } } },
+  tuba: { role: 'bass', synth: 'MonoSynth', db: -31, o: { oscillator: { type: 'sawtooth' }, filter: { Q: 1, type: 'lowpass', rolloff: -24 }, envelope: env(.03, .1, .7, .1), filterEnvelope: { ...env(.04, .2, .5, .2), baseFrequency: 120, octaves: 2 } } },
+  square: { role: 'lead', synth: 'Synth', db: -34, vibrato: [6, 8], o: { oscillator: { type: 'square' }, envelope: env(.005, .1, .7, .1) } },
 };
 
-// Drum kits: k kick, s snare, h hi-hat, c crash. Each drum: a drum skin (hz it rings at, how far the
-// pitch drops, how long) or filtered noise (filter type and Hz, how long), and how loud (dB).
+// Drum kits: k kick, s snare, h hi-hat, c crash, and some kits more: o open hi-hat, r ride, t tom, p clap, b rim
+// or clave. Each drum: a drum skin (hz it rings at, how far the pitch drops, how long), filtered noise (filter
+// type and Hz, how long; body: a short note under it; bursts: struck a few times close together, a clap) or a
+// ping (a short note: a clave, a woodblock), and how loud (dB). A drum a kit hasn't got is played by its nearest
+// (an open hat by the hat, a tom by the kick drum tuned up, a clap by the snare); g is a ghost snare, soft.
 export const KITS = {
   kit: {
     k: { skin: 52, octaves: 5, drop: .03, decay: .24, db: -20 },
@@ -67,7 +89,44 @@ export const KITS = {
     h: { noise: 'white', filter: ['bandpass', 6000, 1.2], decay: .03, db: -24 },        // a shaker
     c: { noise: 'white', filter: ['highpass', 4000, .7], decay: 1.4, db: -28.5 },         // a cymbal
   },
+  rock: {
+    k: { skin: 55, octaves: 5, drop: .025, decay: .28, db: -19.5 },
+    s: { noise: 'white', filter: ['bandpass', 2100, .5], decay: .2, db: -21, body: [200, .08, -26] },
+    h: { noise: 'white', filter: ['highpass', 7500, .7], decay: .045, db: -27 },
+    o: { noise: 'white', filter: ['highpass', 7000, .7], decay: .3, db: -29 },
+    c: { noise: 'white', filter: ['highpass', 4500, .7], decay: 1.3, db: -27 },
+  },
+  brush: {   // a jazz kit played with brushes
+    k: { skin: 60, octaves: 2.5, drop: .02, decay: .25, db: -24 },
+    s: { noise: 'pink', filter: ['bandpass', 2800, .4], decay: .26, db: -15 },
+    h: { noise: 'white', filter: ['highpass', 8000, .7], decay: .03, db: -28 },
+    r: { noise: 'white', filter: ['bandpass', 7000, 1.5], decay: .45, db: -27, body: [3300, .4, -42] },
+    c: { noise: 'white', filter: ['highpass', 5000, .7], decay: 1.1, db: -29 },
+  },
+  electro: {
+    k: { skin: 48, octaves: 7, drop: .05, decay: .45, db: -20 },
+    s: { noise: 'white', filter: ['bandpass', 1800, .6], decay: .16, db: -21, body: [220, .06, -27] },
+    h: { noise: 'white', filter: ['highpass', 9500, .7], decay: .03, db: -28 },
+    o: { noise: 'white', filter: ['highpass', 8000, .7], decay: .22, db: -29 },
+    p: { noise: 'white', filter: ['bandpass', 1300, 1], decay: .13, db: -20, bursts: 3 },
+    c: { noise: 'white', filter: ['highpass', 6000, .7], decay: .8, db: -28 },
+  },
+  lofi: {   // soft and dusty
+    k: { skin: 50, octaves: 3.5, drop: .03, decay: .3, db: -20.5 },
+    s: { noise: 'pink', filter: ['bandpass', 1500, .4], decay: .18, db: -14.5 },
+    h: { noise: 'white', filter: ['bandpass', 6000, 1], decay: .03, db: -26 },
+    c: { noise: 'white', filter: ['highpass', 4000, .7], decay: .7, db: -30 },
+  },
+  hand: {   // hand drums: a low and a high drum, a shaker, a tambourine and claves
+    k: { skin: 120, octaves: 1.2, drop: .02, decay: .3, db: -21 },
+    s: { skin: 230, octaves: 1, drop: .01, decay: .14, db: -21 },
+    h: { noise: 'white', filter: ['bandpass', 7500, 1.5], decay: .045, db: -25 },
+    c: { noise: 'white', filter: ['highpass', 7000, .7], decay: .25, db: -28 },
+    b: { ping: 2400, decay: .04, db: -24 },
+  },
 };
+// a drum a kit hasn't got: [the one that plays it, how loud]
+const STAND_IN = { o: ['h', 1], r: ['h', .9], t: ['k', 1], p: ['s', 1], b: ['h', 1.2], g: ['s', .3] };
 
 /** The voice a part plays in a set: voiceFor('band', 'lead') -> 'epiano' (null: the chip sound). */
 export function voiceFor(set, part, voices = null) {
@@ -88,7 +147,9 @@ export function makeVoice(T, name, out) {
   // note played before then comes out at full blast)
   const s = new T[v.synth]({ ...v.o, volume: v.db }), parts = [s];
   let last = s;
-  if (v.lp) { const f = new T.Filter(v.lp, 'lowpass'); s.connect(f); parts.push(f); last = f; }
+  if (v.drive) { const d = new T.Distortion({ distortion: v.drive, oversample: 'none', wet: 1 }); last.connect(d); parts.push(d); last = d; }
+  if (v.lp) { const f = new T.Filter(v.lp, 'lowpass'); last.connect(f); parts.push(f); last = f; }
+  if (v.trem) { const g = new T.Gain(1), l = new T.LFO(v.trem[0], 1 - v.trem[1], 1); last.connect(g); l.connect(g.gain); l.start(); parts.push(g, l); last = g; }
   if (v.vibrato && s.detune) { const l = new T.LFO(v.vibrato[0], -v.vibrato[1], v.vibrato[1]); l.connect(s.detune); l.start(); parts.push(l); }
   last.connect(out);
   let prev = 0;
@@ -115,18 +176,32 @@ export function makeKit(T, name, out) {
     if (d.skin) {
       const m = new T.MembraneSynth({ volume: d.db, pitchDecay: d.drop, octaves: d.octaves, oscillator: { type: 'sine' }, envelope: { attack: .001, decay: d.decay, sustain: 0, release: .08 } });
       m.connect(out); parts.push(m); outs.push(m); synths.push(m);
-      drums[k] = { prev: 0, hit(when, lv) { m.triggerAttackRelease(d.skin, d.decay, when, lv); } };
+      drums[k] = { prev: 0, hit(when, lv, hz = d.skin, len = d.decay) { m.triggerAttackRelease(hz, len, when, lv); } };
+    } else if (d.ping) {
+      const p = new T.Synth({ volume: d.db, oscillator: { type: 'sine' }, envelope: { attack: .001, decay: d.decay, sustain: 0, release: .02 } });
+      p.connect(out); parts.push(p); outs.push(p); synths.push(p);
+      drums[k] = { prev: 0, hit(when, lv) { p.triggerAttackRelease(d.ping, d.decay, when, lv); } };
     } else {
       const n = new T.NoiseSynth({ volume: d.db, noise: { type: d.noise }, envelope: { attack: .001, decay: d.decay, sustain: 0, release: .03 } }), f = new T.Filter({ type: d.filter[0], frequency: d.filter[1], Q: d.filter[2] });
       n.connect(f); f.connect(out); parts.push(n, f); outs.push(f); synths.push(n);
       let body = null;
       if (d.body) { body = new T.Synth({ volume: d.body[2], oscillator: { type: 'sine' }, envelope: { attack: .001, decay: d.body[1], sustain: 0, release: .03 } }); body.connect(out); parts.push(body); outs.push(body); synths.push(body); }
-      drums[k] = { prev: 0, hit(when, lv) { n.triggerAttackRelease(d.decay, when, lv); if (body) body.triggerAttackRelease(d.body[0], d.body[1], when, lv); } };
+      const bursts = d.bursts || 1;
+      drums[k] = { prev: 0, hit(when, lv) { for (let i = 0; i < bursts; i++) n.triggerAttackRelease(i < bursts - 1 ? .012 : d.decay, when + i * .011, lv * (i < bursts - 1 ? .8 : 1)); if (body) body.triggerAttackRelease(d.body[0], d.body[1], when, lv); } };
     }
+  }
+  // the drums it hasn't got, played by the nearest it has (a tom: the kick drum tuned up, each next one lower: a fill)
+  let tomAt = -1, tomHz = 0;
+  for (const [k, [by, lv0]] of Object.entries(STAND_IN)) {
+    const src = drums[by]; if (drums[k] || !src) continue;
+    if (k === 't' && kit.k && kit.k.skin) drums.t = { prev: 0, hit(when, lv) { tomHz = when - tomAt < .6 ? tomHz * .84 : kit.k.skin * 2.8; tomAt = when; src.hit(when, lv, tomHz, .22); } };
+    else drums[k] = { prev: 0, hit(when, lv) { src.hit(when, lv * lv0); } };
   }
   return {
     name,
     hit(k, when, lv = 1) { const d = drums[k]; if (!d || when <= d.prev + .01) return; d.prev = when; d.hit(when, Math.max(0, Math.min(1, lv))); },
+    /** Whether the kit plays a drum letter (its own, or one standing in). */
+    has(k) { return !!drums[k]; },
     route(o) { for (const x of outs) { try { x.disconnect(); } catch { /* not connected */ } if (o) x.connect(o); } for (const d of Object.values(drums)) d.prev = 0; },
     hush(when) { for (const x of synths) try { x.triggerRelease(when); } catch { /* nothing held */ } },
     dispose() { for (const p of parts) try { p.dispose(); } catch { /* gone */ } },

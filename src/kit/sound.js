@@ -407,6 +407,12 @@ const DRUM = {
   s: (when, v, out) => { noise(.12, { vol: .07 * v, from: 5000, to: 1500, filter: 'bandpass', q: .7, when, out }); },   // snare
   h: (when, v, out) => { noise(.03, { vol: .03 * v, from: 9000, to: 7000, filter: 'highpass', when, out }); },     // hi-hat
   c: (when, v, out) => { noise(.4, { vol: .03 * v, from: 9000, to: 4000, filter: 'highpass', when, out }); },      // crash
+  o: (when, v, out) => { noise(.16, { vol: .028 * v, from: 9000, to: 6500, filter: 'highpass', when, out }); },    // open hi-hat
+  r: (when, v, out) => { noise(.22, { vol: .028 * v, from: 6000, to: 5000, filter: 'bandpass', q: 2, when, out }); tone(3100, { len: .2, wave: 'sine', vol: .006 * v, when, out }); },   // ride
+  t: (when, v, out) => { tone(190, { len: .18, wave: 'sine', vol: .12 * v, slide: -70, when, out }); },           // tom
+  p: (when, v, out) => { for (let i = 0; i < 3; i++) noise(i < 2 ? .012 : .1, { vol: .12 * v, from: 1700, to: 1200, filter: 'bandpass', q: 1.2, when: when + i * .011, out }); },   // clap
+  b: (when, v, out) => { tone(1900, { len: .035, wave: 'triangle', vol: .05 * v, when, out }); },                  // rim, clave
+  g: (when, v, out) => { noise(.07, { vol: .022 * v, from: 4000, to: 1800, filter: 'bandpass', q: .7, when, out }); },  // ghost snare
 };
 const VOICE = { lead: ['square', .028], bass: ['triangle', .07], pad: ['sine', .03], arp: ['square', .018] };
 // The tune's clock. Notes are written onto the sound card's own clock AHEAD seconds before they sound,
@@ -414,6 +420,20 @@ const VOICE = { lead: ['square', .028], bass: ['triangle', .07], pad: ['sine', .
 // without the music stumbling. If it's busy for longer the missed steps are skipped, not played late: the
 // tune stays on the beat, where a rhythm game's Beat expects it.
 const AHEAD = .45, TICK = 50, FIRST = .03;
+// The music's own room (a tune's fx.space): the mixer's echo tail made in code, one for each place tunes play
+// into (the music channel, a car radio), kept for the next tune. The world's echo (mixer.room, mixer.place) never
+// reaches the music, so a tune doesn't turn into a cave tune when the player walks into one.
+const rooms = new WeakMap();   // destination node -> Map(tail seconds -> input node)
+function musicRoom(ctx, dest, tail = 1.9) {
+  let m = rooms.get(dest); if (!m) rooms.set(dest, m = new Map());
+  const k = Math.round(Math.max(.6, Math.min(4, tail)) * 2) / 2; let inp = m.get(k);
+  if (inp && inp.context === ctx) return inp;
+  inp = ctx.createGain(); const hp = ctx.createBiquadFilter(), cv = ctx.createConvolver(), lp = ctx.createBiquadFilter();
+  hp.type = 'highpass'; hp.frequency.value = 200; lp.type = 'lowpass'; lp.frequency.value = 6500; cv.normalize = false; cv.buffer = tailImpulse(ctx, k);
+  inp.connect(hp); hp.connect(cv); cv.connect(lp); lp.connect(dest); m.set(k, inp);
+  return inp;
+}
+const PUMPED = new Set(['bass', 'pad', 'arp']);   // the parts fx.pump ducks under each kick
 let toneRetry = 0;   // (a tune asks for Tone.js on its clock: after a failed load, not again for a few seconds)
 // Instruments a finished tune leaves for the next one. Building a Tone.js instrument takes a few milliseconds on a
 // phone, a band of them a whole frame or more, and a car radio starts a new tune at every song, break and turn of
@@ -434,7 +454,8 @@ function takeSpare(key, ctx) {
 const wanted = new Map();   // key -> how many
 const keyFor = (part, inst) => (part.replace(/\d+$/, '') === 'drums' ? 'kit:' : 'voice:') + inst;
 /** Says a tune like this one will play later (music()'s options): its instruments are made ahead, as spares. */
-export function expectTune({ set = 'chip', voices = null, ...parts } = {}) {
+export function expectTune({ set = 'chip', voices = null, sound: style = null, ...parts } = {}) {
+  if (set === 'style') voices = voices || style?.voices || null;
   const n = new Map();
   for (const [name, line] of Object.entries(parts)) {
     if (typeof line !== 'string') continue;
@@ -475,32 +496,83 @@ const TUNE = Symbol.for('gs.sound.tune');
  * Returns { start(), stop(), pause(), resume(), speed(x), layer(name, level), intensity(x), playing, pos }. Keep tunes short and quiet: it plays under the game.
  * Layered music: give parts numbered names (lead2, drums2...) and layers: { drums: .3, lead2: .7 }
  * to bring them in with intensity(); parts not in layers always play.
- * set: the instruments, 'chip' (square and triangle waves, the default), 'synth', 'band' or 'orchestra';
+ * set: the instruments, 'chip' (square and triangle waves, the default), 'synth', 'band', 'orchestra' or 'style';
  * voices: { lead: 'bell', drums: 'kit' } swaps single parts (the names are in gs.sound.VOICES and KITS).
  * out: an audio node to play into instead of the music channel (it should end up there: gs.sound.Radio does this).
+ * More drums: o (open hi-hat), r (ride), t (tom: one after another falls in pitch, a fill), p (clap), b (rim or
+ * clave), g (a ghost snare, soft). accent: how strong each step of a bar is ([1, .7, .85, .7, ...]: the drums,
+ * bass and arpeggio follow it, the rest gently). loopFrom: the step a tune goes back to at its end (a song's
+ * intro plays once). fx: { space (the room, 0..2), tail (its seconds), echo (0..2), steps (the echo's delay in
+ * steps), feedback, pump (0..1: the bass, chords and arpeggio dip under each kick), tone (Hz: a dull, dusty top),
+ * level (the whole tune louder or quieter, to even styles out) }
+ * and mix: { lead: { pan: -1..1, space, echo }, ... } place the parts (the room is the mixer's echo tail, kept
+ * apart from the world's). compose() gives all of these; set: 'style' plays its own instruments (its `sound`).
  */
 const STEPS = new Map();   // a part's text -> its steps
-export function music({ tempo = 120, vol = 1, swing = 0, layers = null, set = 'chip', voices = null, out = null, ...parts } = {}) {
+export function music({ tempo = 120, vol = 1, swing = 0, layers = null, set = 'chip', voices = null, out = null, accent = null, loopFrom = 0, fx = null, mix = null, sound: style = null, ...parts } = {}) {
+  if (set === 'style') voices = voices || style?.voices || null;
+  if (set !== 'chip' && style) { fx ||= style.fx || null; mix ||= style.mix || null; }
   const tracks = [];
   for (const [name, line] of Object.entries(parts)) {
     if (typeof line !== 'string') continue;
     let steps = STEPS.get(line); if (!steps) { if (STEPS.size > 200) STEPS.clear(); STEPS.set(line, steps = line.trim().split(/\s+/)); }   // (read only: a radio plays the same songs again)
-    tracks.push({ name, voice: name.replace(/\d+$/, ''), steps, level: layers && layers[name] != null ? 0 : 1, to: layers && layers[name] != null ? 0 : 1, inst: voiceFor(set, name, voices) });
+    const voice = name.replace(/\d+$/, '');
+    tracks.push({ name, voice, steps, level: layers && layers[name] != null ? 0 : 1, to: layers && layers[name] != null ? 0 : 1, inst: voiceFor(set, name, voices), mix: mix && (mix[name] || mix[voice]) || null, node: null, firm: voice === 'drums' || voice === 'bass' || voice === 'arp' });
   }
+  const longest = Math.max(1, ...tracks.map(tr => tr.steps.length)), from = Math.max(0, Math.min(longest - 1, loopFrom | 0));
+  // which token of a part plays at a step: parts as long as the tune go round from loopFrom (a song's intro plays once)
+  const place = s => from && s >= longest ? from + (s - from) % (longest - from) : s % longest;
+  const at = (tr, s) => tr.steps.length === longest ? place(s) : s % tr.steps.length;
+  const pump = fx ? Math.max(0, Math.min(.9, +fx.pump || 0)) : 0;
   const wantsTone = tracks.some(tr => tr.inst);
   let intensity = 0;
   let timer = 0, step = 0, next = 0, rate = 1, ahead = false;   // (ahead: its instruments were built before start(), by the app: TUNE above)
   let gate = null, band = null, log = [], built = false;   // this run's output, its Tone instruments (built: all of them in), and [step, time] of what's written
+  let run = null;   // this run's own nodes past the gate (fx: where each part sits, the room, the echo, the pump)
   const stepLen = () => 60 / tempo / 2 / rate;
-  function noteLen(tr, i) { let n = 1; while (tr.steps[(i + n) % tr.steps.length] === '-' && n < tr.steps.length) n++; return n; }
+  function noteLen(tr, s) { let n = 1; while (tr.steps[at(tr, s + n)] === '-' && n < tr.steps.length) n++; return n; }
   // Notes written ahead can't be taken back, so each run plays through its own gate: closing it is what stops them.
-  function open(a) { gate = a.ctx.createGain(); gate.connect(out || busIn('music')); }
+  function open(a) {
+    const ctx = a.ctx, dest = out || busIn('music');
+    gate = ctx.createGain(); run = null;
+    if (!fx && !mix) { gate.connect(dest); return; }
+    if (fx && fx.level > 0) gate.gain.value = Math.min(2, +fx.level);
+    // fx and mix: each part through its own pan and sends; the room is shared (musicRoom), the echo and pump are this run's
+    try {
+      const nodes = [], wet = ctx.createGain(); run = { nodes, wet, echo: null, pumpG: null, rate };
+      let end = gate;
+      if (fx && fx.tone > 0) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = fx.tone; f.Q.value = .5; gate.connect(f); nodes.push(f); end = f; }
+      end.connect(dest);
+      const space = fx ? Math.max(0, +fx.space || 0) : 0, echo = fx ? Math.max(0, +fx.echo || 0) : 0;
+      if (space) { wet.connect(musicRoom(ctx, dest, fx.tail || 1.9)); }
+      let echoIn = null;
+      if (echo) {
+        echoIn = ctx.createGain(); const dl = ctx.createDelay(2), lp = ctx.createBiquadFilter(), fb = ctx.createGain();
+        dl.delayTime.value = Math.min(2, (fx.steps || 3) * stepLen()); lp.type = 'lowpass'; lp.frequency.value = 2600; fb.gain.value = Math.max(0, Math.min(.7, fx.feedback ?? .32));
+        echoIn.connect(dl); dl.connect(lp); lp.connect(fb); fb.connect(dl); lp.connect(gate); nodes.push(echoIn, dl, lp, fb); run.echo = dl;
+      }
+      if (pump) { run.pumpG = ctx.createGain(); run.pumpG.connect(gate); nodes.push(run.pumpG); }
+      for (const tr of tracks) {
+        const m = tr.mix || {}, n = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain();
+        if (n.pan) n.pan.value = Math.max(-1, Math.min(1, +m.pan || 0));
+        n.connect(run.pumpG && PUMPED.has(tr.voice) ? run.pumpG : gate); nodes.push(n); tr.node = n;
+        if (space && m.space > 0) { const g = ctx.createGain(); g.gain.value = m.space * space; n.connect(g); g.connect(wet); nodes.push(g); }
+        if (echoIn && m.echo > 0) { const g = ctx.createGain(); g.gain.value = m.echo * echo; n.connect(g); g.connect(echoIn); nodes.push(g); }
+      }
+    } catch (e) { console.warn('[music] fx', e); for (const tr of tracks) tr.node = null; try { gate.disconnect(); } catch { /* not connected */ } gate.connect(dest); run = null; }
+  }
+  const into = tr => tr.node || gate;
   function close() {
-    const g = gate, b = band; gate = null; band = null; built = false; log = [];
+    const g = gate, b = band, r = run; gate = null; band = null; run = null; built = false; log = [];
+    for (const tr of tracks) tr.node = null;
     if (!g) return;
-    try { g.gain.setTargetAtTime(0, g.context.currentTime, .012); } catch { /* gone */ }
+    try { g.gain.setTargetAtTime(0, g.context.currentTime, .012); if (r) r.wet.gain.setTargetAtTime(0, g.context.currentTime, .012); } catch { /* gone */ }
     // (the gate is shut: what the instruments still play goes nowhere, and they wait as spares for the next tune)
-    setTimeout(() => { try { g.disconnect(); } catch { /* gone */ } if (b) for (const [tr, i] of b) if (i) keepSpare(keyOf(tr), i, g.context); }, 250);
+    setTimeout(() => {
+      try { g.disconnect(); } catch { /* gone */ }
+      if (r) for (const n of [r.wet, ...r.nodes]) try { n.disconnect(); } catch { /* gone */ }
+      if (b) for (const [tr, i] of b) if (i) keepSpare(keyOf(tr), i, g.context);
+    }, 250);
   }
   const keyOf = tr => keyFor(tr.voice, tr.inst);
   // the set's instruments, once Tone.js is in (until then, and if one fails, the part plays in the chip sound):
@@ -514,10 +586,10 @@ export function music({ tempo = 120, vol = 1, swing = 0, layers = null, set = 'c
     for (const tr of tracks) {
       if (!tr.inst || band.has(tr)) continue;
       const old = takeSpare(keyOf(tr), ctx);
-      if (old) { old.route(gate); band.set(tr, old); continue; }
+      if (old) { old.route(into(tr)); band.set(tr, old); continue; }
       if (!all && (made || !build)) { built = false; continue; }
       made++;
-      try { const i = tr.voice === 'drums' ? makeKit(T, tr.inst, gate) : makeVoice(T, tr.inst, gate); band.set(tr, i || null); } catch (e) { band.set(tr, null); console.warn('[music]', tr.inst, e); }
+      try { const i = tr.voice === 'drums' ? makeKit(T, tr.inst, into(tr)) : makeVoice(T, tr.inst, into(tr)); band.set(tr, i || null); } catch (e) { band.set(tr, null); console.warn('[music]', tr.inst, e); }
     }
   }
   function schedule(onClock = false) { const was = playBus; playBus = 'music'; try { scheduleNow(onClock); } finally { playBus = was; } }
@@ -532,22 +604,29 @@ export function music({ tempo = 120, vol = 1, swing = 0, layers = null, set = 'c
     tuneUp(false, onClock);
     if (!next) next = now + FIRST;
     else if (next < now + .01) { const k = Math.ceil((now + FIRST - next) / stepLen()); step += k; next += k * stepLen(); }   // fell behind: skip, stay on the beat
+    if (run && run.echo && run.rate !== rate) { run.rate = rate; try { run.echo.delayTime.setTargetAtTime(Math.min(2, (fx.steps || 3) * stepLen()), now, .2); } catch { /* gone */ } }
     while (next < now + AHEAD) {
       for (const tr of tracks) tr.level += (tr.to - tr.level) * Math.min(1, stepLen() / (tr.fade || .6));
       const sw = step % 2 ? swing * stepLen() : 0;
+      // accent: how strong this step of the bar is (the drums, bass and arpeggio follow it fully, the rest gently)
+      const ac = accent && accent.length ? +accent[place(step) % accent.length] || 1 : 1;
       if (!sound.muted && sound.volume && sound.music) for (const tr of tracks) {
-        const tok = tr.steps[step % tr.steps.length], when = next + sw;
+        const i = at(tr, step), tok = tr.steps[i], when = next + sw;
         if (tok === '.' || tok === '-' || tr.level < .02) continue;
-        const lv = vol * tr.level, inst = band && band.get(tr);
+        const lv = vol * tr.level * (tr.firm ? ac : 1 - (1 - ac) * .4), inst = band && band.get(tr);
         if (tr.voice === 'drums') {
-          for (const d of tok) { if (inst) try { inst.hit(d, when, lv); continue; } catch (e) { band.set(tr, null); inst.dispose(); console.warn('[music]', tr.inst, e); } DRUM[d]?.(when, lv, gate); }
+          for (const d of tok) {
+            if (inst) try { inst.hit(d, when, lv); continue; } catch (e) { band.set(tr, null); inst.dispose(); console.warn('[music]', tr.inst, e); }
+            DRUM[d]?.(when, lv, into(tr));
+          }
+          if (run && run.pumpG && tok.includes('k')) { const g = run.pumpG.gain; try { g.setTargetAtTime(1 - pump, when, .004); g.setTargetAtTime(1, when + .03, stepLen() * .55); } catch { /* gone */ } }
           continue;
         }
-        const len = stepLen() * noteLen(tr, step % tr.steps.length) * .9, hz = freq(tok);
+        const len = stepLen() * noteLen(tr, step) * .9, hz = freq(tok);
         if (!hz) continue;
         if (inst) try { inst.play(hz, len, when, lv); continue; } catch (e) { band.set(tr, null); inst.dispose(); console.warn('[music]', tr.inst, e); }
         const [wave, v] = VOICE[tr.voice] || VOICE.lead;
-        tone(tok, { len, wave, vol: v * lv, when, attack: tr.voice === 'pad' ? .05 : .005, out: gate });
+        tone(tok, { len, wave, vol: v * lv, when, attack: tr.voice === 'pad' ? .05 : .005, out: into(tr) });
       }
       log.push([step, next]); if (log.length > 64) log.shift();
       step++; next += stepLen();
@@ -557,8 +636,10 @@ export function music({ tempo = 120, vol = 1, swing = 0, layers = null, set = 'c
     get playing() { return !!timer; },
     /** Starts from the top, or from step `at` (a car radio tuning in half way through a song). */
     start(at = 0) { if (timer) return m; if (ahead) ahead = false; else close(); step = Math.max(0, at | 0); next = 0; timer = setInterval(tick, TICK); setTimeout(tick, 0); playing.add(m); held.delete(m); return m; },
-    /** How many steps the tune takes before it repeats (its longest part). */
-    get length() { return Math.max(1, ...tracks.map(tr => tr.steps.length)); },
+    /** How many steps the tune takes before it repeats (its longest part; a song then goes round from loopFrom). */
+    get length() { return longest; },
+    /** The step a song goes back to when it reaches its end (0: the top). */
+    get loopFrom() { return from; },
     /** Seconds a step lasts now (an eighth note at the tempo and speed()). */
     get stepTime() { return stepLen(); },
     stop() { clearInterval(timer); timer = 0; ahead = false; close(); playing.delete(m); held.delete(m); return m; },
