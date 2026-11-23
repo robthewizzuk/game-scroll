@@ -450,6 +450,12 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   the game, not the floor, then, and the table stuck for that round and (kept) the next. They go on until the
   floor is settled (`FloorFinder.settled`). `scripts/ar-floor.cjs` "a table mapped first over a plain floor" and
   "the table is taken while the player looks up" fail on the code before each fix (2026-11-23).
+- **A floor set by hand was carried over unchecked.** It stood for every later round and game in the app's life,
+  over whatever the phone saw, and was found 1.81 m under a seated player's phone (85 cm out: a paused AR session
+  can come back with its heights shifted). It now stands for its own round only; after that it is last round's
+  floor, which evidence replaces. Keep anything carried between rounds an estimate.
+- **Depth comes late.** ARCore measures depth from the phone's own movement, so the first pictures arrive a second
+  or two after depth is turned on, after the mapped surfaces: wait for them before a small surface counts.
 - **Fixed focus and a smaller 60-a-second picture cost ARCore its floor points** on a Galaxy Z Fold. Keep
   autofocus, and take a faster camera only when it tracks from a picture as big as ARCore's own choice.
 - **The camera's settings can be changed only while the session is paused** (`setCameraConfig`), and a 60-a-second
