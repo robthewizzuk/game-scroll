@@ -93,7 +93,7 @@ export async function runScenes(driver, { seconds = 20, size = 1, only = null, o
     if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
     W = w; H = h; ctx.setTransform(k, 0, 0, k, 0, 0); sized = true;
   };
-  const was = { force: HD.force, hd: Object.fromEntries(GSSR_HD.map(k => [k, HD[k]])) };
+  const was = { force: HD.force, hd: Object.fromEntries(GSSR_HD.map(k => [k, HD[k]])), auto: HD.autoRelief };
   const hdBack = () => { for (const k of GSSR_HD) HD[k] = was.hd[k]; };
   let S = null, hid = false, lossN = gpuLosses().n;   // (lossN: the graphics chips lost before the tour, gpu.js)
   const hide = () => { if (document.visibilityState !== 'visible') hid = true; };   // the phone went to another app (see fly())
@@ -152,6 +152,7 @@ export async function runScenes(driver, { seconds = 20, size = 1, only = null, o
   };
   try {
     HD.force = phoneClass() === 'low' ? 1 : 2; out.tier = HD.force;
+    HD.autoRelief = false;   // (each scene sets one system against itself: surfaces made by themselves would be built in the background of every run; the village turns it on for its own)
     document.body.classList.add('touring'); addEventListener('resize', resized); document.addEventListener('visibilitychange', hide);
     driver.begin(guestApi); driver.clear();
     const gpu = !!webgpu(), top = phoneClass() === 'top';
@@ -199,7 +200,7 @@ export async function runScenes(driver, { seconds = 20, size = 1, only = null, o
       await new Promise(r => setTimeout(r, 300));   // a breath between scenes: the last one's memory is let go
     }
   } finally {
-    HD.force = was.force; if (gssr) hdBack(); removeEventListener('resize', resized); document.removeEventListener('visibilitychange', hide); stage.remove(); document.body.classList.remove('touring'); driver.end();
+    HD.force = was.force; HD.autoRelief = was.auto; if (gssr) hdBack(); removeEventListener('resize', resized); document.removeEventListener('visibilitychange', hide); stage.remove(); document.body.classList.remove('touring'); driver.end();
     out.stopped = stopped(); out.took = Math.round((Date.now() - t0) / 1000); out.powerAfter = powerNow();
     out.gpuOff = !!HD.info.gpuOff; out.traceOff = HD.info.traceOff || ''; { const L = gpuLosses(), n = L.n - lossN; out.losses = { n, last: n > 0 ? L.last : null }; }
   }

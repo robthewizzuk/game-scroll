@@ -5276,10 +5276,14 @@ export interface ModelsPart {
   /**
    * Real surface detail for a mesh (or every mesh under a group): the bumps its material only paints (the height layer of pbr({ tex: surface() }) or gs.models.material(): roof tiles, mortar, bark) made into real triangles in a worker and drawn by the Next Gen view through cluster detail, so they cost triangles only where near enough to show. The mesh draws as before until its relief arrives and keeps its own geometry (raycasts and physics are unchanged; nothing is pushed out, only in). Returns what it was given.
    * Lengths in metres: depth (how far the lowest parts go in; default the material's parallax depth, or 3% of a tile), fine (the smallest detail made, half the depth), coarse (no edge longer than this), error (how far it may be from the picture, a tenth of the depth), maxTris (150,000 a mesh), height (a surface() set or its height texture, when the material has none), mid (0..1: the height that stays where the flat surface was; 1, nothing is pushed out).
-   * relief(target, false) takes it off. mesh.userData.relief: 'building' | 'ready' | 'failed'. Not for materials laid on by position (solid, scatter), skinned, morphing, instanced, multi-material or see-through meshes.
+   * auto: made the cheaper way a Next Gen view makes it by itself (nothing finer than 1.2 cm, at most 40,000 triangles).
+   * relief(target, false) takes it off. mesh.userData.relief: 'building' | 'ready' | 'failed'. Not for materials laid on by position (solid, scatter), skinned, morphing, instanced, multi-material or see-through meshes;
+   * rock drawn with gs.outdoors looks.rock is the one laid on by position it takes (its joints and grit, read where the look lays them).
+   * In a Next Gen view it comes by itself, so most games never call this: bricks, stone, cobbles, roof tiles and bark (any material with a height picture) and looks.rock
+   * rock get it the first time the view sees them (gs.hd.HD.autoRelief / HD.rockRelief = false: not; userData.noRelief = true on a mesh or its material: not that one).
    */
   relief: {
-    <M = Loose>(target: M, o?: false | { depth?: number; fine?: number; coarse?: number; error?: number; maxTris?: number; height?: Loose; mid?: number }): M;
+    <M = Loose>(target: M, o?: false | { depth?: number; fine?: number; coarse?: number; error?: number; maxTris?: number; height?: Loose; mid?: number; auto?: boolean }): M;
     /** Resolves once the relief of every mesh under target has arrived (or failed), with the number that arrived. */
     ready(target: Loose): Promise<number>;
   };

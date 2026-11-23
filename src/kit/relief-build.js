@@ -121,7 +121,8 @@ function weld(V, S, nv, eps, x0, y0, z0) {
  * is pushed out), mend (put points lying on other triangles' edges into them first: on for meshes under
  * 60,000 triangles), thin (false: keep every triangle the splitting made), shade (normals from the new shape, for a
  * surface with no normal map to shade its bumps; otherwise they are kept as the flat surface had them).
- * lockBorder (keep open edges as split: pieces of one surface built apart).
+ * lockBorder (keep open edges as split: pieces of one surface built apart), fineMin (with no fine given: the
+ * smallest detail no finer than this, whatever the depth).
  * height.tri ({ scale, m }): the picture is laid on by position, three ways (triReader), not through the UVs.
  * Returns { positions, normals, uvs, extra: [arrays], index, tris, points, split (triangles before thinning),
  * full (false: the budget cut the splitting short), rounds, error (what thinning cost, in the mesh's units),
@@ -161,7 +162,7 @@ export function buildRelief({ positions, normals, uvs, index = null, extra = [],
   const perUV = byPlace ? 1 / (byPlace.scale * (byPlace.m ? Math.hypot(byPlace.m[0], byPlace.m[1], byPlace.m[2]) : 1)) : areaUV > 0 ? Math.sqrt(area / areaUV) : 1;
   const tile = perUV / Math.sqrt(ru * rv), pixel = tile / height.size;
   const depth = o.depth ?? (o.depthTiles != null ? o.depthTiles * tile : .03);
-  const fine = Math.max(1e-7, o.fine ?? depth * .5, pixel * 1.5), coarse = Math.max(fine, o.coarse ?? fine * 16), tol = o.error ?? depth * .1;
+  const fine = Math.max(1e-7, o.fine ?? Math.max(depth * .5, o.fineMin ?? 0), pixel * 1.5), coarse = Math.max(fine, o.coarse ?? fine * 16), tol = o.error ?? depth * .1;
   const H = heightReader({ ...height, flipY: byPlace ? false : height.flipY, data: o.soft === false ? height.data : soften(height.data, height.size, Math.round(fine * ru * height.size / perUV), Math.round(fine * rv * height.size / perUV)) });
   // the height at a point's numbers (A from p: place, normal, UV): read through its UV, or by where it is
   const T3 = byPlace ? triReader(H, byPlace) : null, HP = T3 ? (A, p) => T3(A[p], A[p + 1], A[p + 2], A[p + 3], A[p + 4], A[p + 5]) : (A, p) => H(A[p + 6], A[p + 7]);

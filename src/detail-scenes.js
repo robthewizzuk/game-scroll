@@ -5,7 +5,7 @@
 // count triangles and compare pictures but can't time a phone.
 //   valley   cluster detail (src/kit/detail.js): a hillside, rocks and brick houses of dense triangles
 //   forest   detail for copies (hd3d.js autoCopies): thousands of firs and rocks placed with gs.props
-//   village  real surface detail (gs.models.relief): a street of houses whose bricks and tiles are real triangles
+//   village  real surface detail (gs.models.relief): a street of houses whose bricks and tiles are real triangles, made as games get it by itself
 //   town     hiding what is behind other things (src/kit/occlude.js): an old town's lanes, with statues, urns, rocks and crates round every house
 //            and shadows in tiles (src/kit/shadow-tiles.js): the same walk once more with the sun's shadow map drawn whole, as it used to be
 //   square   crowds (src/kit/crowd.js, gs.props.Crowd): a square full of people and dogs, each with a skeleton of its own and then as one crowd
@@ -179,13 +179,14 @@ function village({ gs, HD, size }) {
   let flat = 0; for (const m of meshes) flat += trisOf(m.geometry);
   const got = () => meshes.filter(m => m.userData.relief === 'ready'), shown = () => [...(v.details?.map.values() || [])].filter(e => e.relief && e.twin && !(e.twin.layers.mask & HELD));
   let on = false;
+  const autoWas = HD.autoRelief; HD.autoRelief = false;   // (flat until the run that turns it on: then made as a game gets it by itself, the cheaper way)
   const sum = { n: 0, tris: 0, px: 0, t: 0 };   // what the surfaces drew a frame and how finely, for tell(): counted from the start of the timed run
   return {
     v, holds: `${n} houses, ${num(flat)} triangles before their surfaces are built`,
     modes: [
       { key: 'off', name: 'flat walls and roofs', enter() { if (on) { for (const h of houses) gs.models.relief(h, false); on = false; } } },
       { key: 'on', name: 'real surface detail', async enter(draw) {
-        on = true; for (const h of houses) gs.models.relief(h);
+        on = true; for (const h of houses) gs.models.relief(h, { auto: true });
         let done = false; Promise.all(houses.map(h => gs.models.relief.ready(h))).then(() => { done = true; }, () => { done = true; });
         const build = await until(draw, () => done) + await until(draw, () => shown().length >= got().length, 20000);
         let tris = 0; for (const e of shown()) tris += e.relief.info?.tris || 0;
@@ -200,7 +201,7 @@ function village({ gs, HD, size }) {
       const L = len + 20, u = (t * 2.5) % (2 * L), x = (u < L ? u : 2 * L - u) - L / 2, dir = u < L ? 1 : -1; cam.position.set(x, 1.7, -4.4); cam.lookAt(x + dir * 9, 2.4 + .8 * Math.sin(t * .7), -5.6 + 3 * Math.sin(t * .5)); sun.follow(x, 0, 0);
     },
     tell() { return on && sum.n ? `the surfaces ${num(sum.tris / sum.n)} triangles a frame, within ${(sum.px / sum.n).toFixed(1)} pixels` : null; },
-    dispose() { if (on) for (const h of houses) gs.models.relief(h, false); clear(v); },
+    dispose() { if (on) for (const h of houses) gs.models.relief(h, false); HD.autoRelief = autoWas; clear(v); },
   };
 }
 

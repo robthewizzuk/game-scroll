@@ -17,7 +17,7 @@ await loadParts();
 if (GPU && !await prepareGPU()) { window.result = { error: 'WebGPU did not start in this browser' }; throw new Error(window.result.error); }
 const T = gs.THREE, HD = window.__hd, W = +(Q.get('w') || 360), H = +(Q.get('h') || 480);
 const nextFrame = () => new Promise(r => requestAnimationFrame(r));
-HD.force = +(Q.get('tier') ?? 2); HD.upscale = false; HD.grain = 0; HD.spread = false;
+HD.force = +(Q.get('tier') ?? 2); HD.upscale = false; HD.grain = 0; HD.spread = false; HD.autoRelief = false;   // (asked for by hand here; the part at the end has it come by itself)
 if (Q.has('set')) for (const kv of Q.get('set').split(',')) { const [k, v] = kv.split(':'); HD[k] = v === 'true' ? true : v === 'false' ? false : +v; }   // (?set=oneSubmit:false: a switch of the view's, to find which one a failure follows)
 if (Q.has('fresh')) await clearBuilds();
 // roof tiles: a barrel across each tile, each row lapping the one below (the height layer is what the relief is made from)
@@ -85,7 +85,7 @@ try {
     if (mode === 'relief') {
       R = S;
       const before = [S.roofMesh, S.wall, S.trunk].map(m => m.geometry);
-      gs.models.relief(S.roofMesh); gs.models.relief(S.wall, { depth: .012 }); gs.models.relief(S.trunk, { depth: .03 });
+      gs.models.relief(S.roofMesh); gs.models.relief(S.wall, { depth: .012, ...(Q.get('wallfine') ? { fine: +Q.get('wallfine') } : {}), ...(Q.get('walltris') ? { maxTris: +Q.get('walltris') } : {}) }); gs.models.relief(S.trunk, { depth: .03 });
       check('a mesh says its relief is being built', S.roofMesh.userData.relief === 'building');
       const n = await gs.models.relief.ready(S.v.scene); build = performance.now() - t0;
       check('the three reliefs arrived', n === 3, n + ' of 3 after ' + Math.round(build) + ' ms' + [S.roofMesh, S.wall, S.trunk].map(m => ' ' + (reliefOf(m)?.error || '')).join(''));
@@ -157,6 +157,19 @@ try {
     const waits = end(card, true), waited = !!reliefOf(late)?.waiting;
     await waits; const n = await gs.models.relief.ready(late), tris = reliefOf(late)?.info?.tris;
     check('a relief asked for while its material is still being painted (a card loading) waits for the picture', n === 1 && tris > 3000 && late.userData.relief === 'ready', `${waited ? 'waited' : 'the picture was in already'}, ${tris} triangles`);
+  }
+  // by itself (HD.autoRelief): a brick house the game never asked for has its walls built the cheaper way once the view
+  // sees it; one marked userData.noRelief is left as it is; low quality asks for none
+  {
+    HD.autoRelief = true;
+    const brick = gs.models.building({ style: 'brick', w: 6, d: 5, floors: 1, roof: 'flat', seed: 3 }); brick.position.set(5, 0, -9); v.scene.add(brick);
+    const wall2 = brick.children.find(m => m.name === 'wall'), skip = new T.Mesh(new T.BoxGeometry(2, 2, .3), S.wall.material); skip.userData.noRelief = true; skip.position.set(9, 1, -12); v.scene.add(skip);
+    S.v.cam.position.set(1.2, 1.5, -5.7); S.v.cam.lookAt(6.5, 1.5, -6.7); S.v.cam.updateMatrixWorld();
+    for (let i = 0; i < 3 && !wall2.userData.relief; i++) { await draw(S); await new Promise(r => setTimeout(r, 1100)); }   // (the view looks for new big meshes about once a second)
+    const asked = wall2.userData.relief; await gs.models.relief.ready(brick); const r2 = reliefOf(wall2)?.info;
+    check('a brick wall nobody asked for gets its relief by itself, the cheaper way', asked && r2 && r2.tris <= 40000 && r2.fine >= .0119, r2 ? `${r2.tris} triangles (by hand: ${reliefOf(S.wall)?.info?.tris}), nothing finer than ${(r2.fine * 1000).toFixed(0)} mm` : asked);
+    check('a mesh marked noRelief is left as it is', skip.userData.relief === undefined);
+    HD.autoRelief = false;
   }
   window.scene = S;   // (for looking closer from a test script)
   window.result = { out, info, checks };

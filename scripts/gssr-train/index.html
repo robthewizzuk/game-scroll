@@ -16,7 +16,7 @@ setGpuPick('webgpu');
 await loadParts();
 if (!await prepareGPU()) { window.result = { error: 'WebGPU did not start in this browser' }; throw new Error(window.result.error); }
 const T = gs.THREE, HD = window.__hd, W = 480, H = 640, Q = new URLSearchParams(location.search);
-HD.force = +(Q.get('tier') || 0); HD.grain = 0; HD.pack = false; HD.motion = true;   // (each pixel's own motion, as in a game)
+HD.force = +(Q.get('tier') || 0); HD.grain = 0; HD.pack = false; HD.autoRelief = false; HD.motion = true;   // (each pixel's own motion, as in a game)
 HD.gssrNet = window.__gssrNet || false;
 const [s0, s1] = (Q.get('seeds') || '0-0').split('-').map(Number), FRAMES = +(Q.get('frames') || 24), PER = +(Q.get('per') || 5000);
 const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true });

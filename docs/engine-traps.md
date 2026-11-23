@@ -201,6 +201,16 @@ Each of these left a crack along a piece's edge where the sky showed through:
 
 `scripts/kit-tests/relief.mjs` builds a rock in two halves and counts the edges with nothing on the other side.
 
+Relief made by itself (`HD.autoRelief`) reaches every mesh whose material has a height picture, test pages too:
+
+- A page that compares two looks of a brick or plank material gets a relief landing between its two pictures, and
+  they differ by that. Such a page lets it come in first (`scripts/close-up/`), or turns `HD.autoRelief` off when it
+  measures something else (the upscaler and GSSR training pages, the engine tour).
+- While a relief's shader builds, the relief waits on the hold list (`v.held`) and its mesh draws in its place
+  (`detailShow`). A check for things waiting hidden counts what nothing stands in for, not `HD.info.held`.
+- A recipe with depth is drawn by the parallax twin (`gsGpu = 'pom'`), which has no close-up look. Its relief drops
+  the parallax (`reliefMaterial`) and takes the recipe twin, which has.
+
 ## Depth is reversed on WebGPU
 
 The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane and 0 at the far one (`REVERSED` in

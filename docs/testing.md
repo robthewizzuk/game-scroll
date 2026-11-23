@@ -377,7 +377,7 @@ and compare pictures; it can't say what a phone's graphics chip gains. The tour 
    and then on (`src/detail-tour.js`): a **valley** of about 1.9 million triangles (cluster detail), a
    **forest** of 20,000 firs and 2,000 rocks (detail levels for copies; on WebGPU it is flown twice over,
    with the chip picking the copies and then the CPU, `HD.gpuCull` off), a **village** of twelve houses
-   (their bricks, slates and planks as real triangles) and a **town** of 25 houses with 400 statues, urns, rocks and
+   (their bricks, slates and planks as real triangles, made as a game now gets them by itself) and a **town** of 25 houses with 400 statues, urns, rocks and
    crates round them, walked through by lanes that end at houses (hiding what is behind other things; the report says
    how many things it left out a frame and how long finding them took. It is kept at work all through that run, where
    in a game it would rest wherever it saves next to nothing). The town is then walked a third time with the sun's

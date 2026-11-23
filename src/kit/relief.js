@@ -74,6 +74,15 @@ const ROCK_MIX = [0, .25, .6, .15], ROCK_DEPTH = .05, ROCK_MID = .8, ROCK_FINE =
 // detail, 4 cm (2.5 cm made the cliffs of the test scene 2 million triangles); the most triangles one piece of rock gets)
 /** Kit use (hd3d.js): is this material rock laid on by position, whose relief is made by itself? */
 export const isRock = m => !!m && !Array.isArray(m) && !!rockOf(m);
+/**
+ * Kit use (hd3d.js): does this material paint bumps with a height picture (bricks, stone, cobbles, roof tiles, bark:
+ * pbr({ tex, depth }) or a gs.models.material recipe), so that its relief is made by itself? Made the cheaper way
+ * (auto): nothing finer than AUTO_FINE and at most AUTO_TRIS triangles a mesh, where a brick wall asked for by hand
+ * took 150,000 triangles and twice the time for a picture hardly anyone could tell apart. userData.noRelief on the
+ * material or the mesh leaves it out.
+ */
+export const hasBumps = m => !!m && !Array.isArray(m) && !m.transparent && !m.userData.noRelief && !(m.userData.recipe && (m.userData.recipe.solid || m.userData.recipe.scatter)) && !!heightOf(m, {});
+const AUTO_FINE = .012, AUTO_TRIS = 40000;
 const rockOf = m => { const U = ROCK.get(m), t = U?.lkDetail?.value; return t?.isTexture && t.image ? { tex: t, scale: +U.lkRockScale.value || .7 } : null; };
 const heightOf = (m, o) => { const t = (o.height?.isTexture ? o.height : o.height?.height) || (m.normalMap && BUMPS.get(m.normalMap)) || m.userData.pom?.height || m.userData.recipeHeight; return t && t.isTexture && t.image ? t : null; };   // (a texture has a height of its own: its picture's)
 // (a list of plain floats, or one the kit keeps in fewer bytes, slim.js: read as floats for the build)
@@ -155,8 +164,8 @@ function start(mesh, o) {
   const s = mesh.matrixWorld.getMaxScaleOnAxis() || 1, len = x => x == null ? undefined : num(x / s);
   // rock: read where the look reads it, in the world (and the world's own place under a moved origin), lit by its new shape (it has no normal map)
   const e = mesh.matrixWorld.elements, tri = rk ? { scale: num(rk.scale), m: [e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10], e[12] + ORIGIN.x, e[13] + ORIGIN.y, e[14] + ORIGIN.z].map(num) } : null;
-  const opts = { depth: len(o.depth ?? (rk ? ROCK_DEPTH : undefined)), depthTiles: o.depth == null && !rk ? num(m.userData.pom?.depth ?? .03) : undefined, fine: len(o.fine ?? (rk ? ROCK_FINE : undefined)), coarse: len(o.coarse), error: len(o.error), maxTris: Math.max(1000, Math.round(o.maxTris ?? (rk ? ROCK_TRIS : 150000))), mid: o.mid == null ? (rk ? ROCK_MID : 1) : num(o.mid), shade: o.shade ?? !!rk, lockBorder: o.lockBorder ?? !!rk };
-  const key = ['relief', VERSION, keyOf(g), pic.hash, pic.size, pic.mk, tri ? 'tri' + tri.scale + ':' + tri.m.join(',') : [num(tex.repeat.x), num(tex.repeat.y), num(tex.offset.x), num(tex.offset.y), tex.flipY ? 1 : 0].join(), opts.depth ?? 't' + opts.depthTiles, opts.fine ?? '', opts.coarse ?? '', opts.error ?? '', opts.maxTris, opts.mid, opts.shade ? 's' : '', opts.lockBorder ? 'b' : ''].join('|');
+  const opts = { depth: len(o.depth ?? (rk ? ROCK_DEPTH : undefined)), depthTiles: o.depth == null && !rk ? num(m.userData.pom?.depth ?? .03) : undefined, fine: len(o.fine ?? (rk ? ROCK_FINE : undefined)), fineMin: o.auto && !rk && o.fine == null ? len(AUTO_FINE) : undefined, coarse: len(o.coarse), error: len(o.error), maxTris: Math.max(1000, Math.round(o.maxTris ?? (rk ? ROCK_TRIS : o.auto ? AUTO_TRIS : 150000))), mid: o.mid == null ? (rk ? ROCK_MID : 1) : num(o.mid), shade: o.shade ?? !!rk, lockBorder: o.lockBorder ?? !!rk };
+  const key = ['relief', VERSION, keyOf(g), pic.hash, pic.size, pic.mk, tri ? 'tri' + tri.scale + ':' + tri.m.join(',') : [num(tex.repeat.x), num(tex.repeat.y), num(tex.offset.x), num(tex.offset.y), tex.flipY ? 1 : 0].join(), opts.depth ?? 't' + opts.depthTiles, opts.fine ?? (opts.fineMin ? 'm' + opts.fineMin : ''), opts.coarse ?? '', opts.error ?? '', opts.maxTris, opts.mid, opts.shade ? 's' : '', opts.lockBorder ? 'b' : ''].join('|');
   const was = RELIEF.get(mesh); if (was && was.key === key && was.state !== 'failed') return true;
   const R = { state: 'building', key, geometry: null, clusters: null, info: null, base: g, ver: A.position.version, error: null, done: null };
   RELIEF.set(mesh, R); mesh.userData.relief = 'building';
@@ -176,7 +185,8 @@ function start(mesh, o) {
  * costs more triangles), coarse (no edge longer than this, default 16 x fine), error (how far the surface
  * may be from the height picture, default a tenth of the depth), maxTris (the most triangles a mesh may get,
  * 150,000), height (a surface() set or its height texture, when the material has none of its own), mid
- * (the height that stays where the flat surface was, 0..1; default 1: nothing is pushed out).
+ * (the height that stays where the flat surface was, 0..1; default 1: nothing is pushed out), auto (made the
+ * cheaper way the view makes it by itself: hd3d.js, HD.autoRelief).
  * relief(target, false) takes it off again. mesh.userData.relief says how it stands: 'building', 'ready',
  * 'failed' (it then just draws as before); relief.ready(target) resolves when every mesh's has arrived.
  */

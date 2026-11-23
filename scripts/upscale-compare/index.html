@@ -37,6 +37,7 @@ const mover = new T.Mesh(gs.hd.rbox(.8, .8, .8), gs.hd.pbr('#f80', { rough: .4 }
 // read. The tiles wall has parallax depth and the strip is scattered: on WebGPU those two read their
 // textures in shaders of their own (hd3d-gpu.js pom, recipeTwin). Hidden in the other runs.
 HD.pack = false;   // (plain uploads: a texture swapping to its packed copy mid-run would move the numbers)
+HD.autoRelief = false;   // (the walls flat as their pictures: a relief arriving mid-run would move them too)
 const tex = new T.Group(); tex.visible = false; v.scene.add(tex);
 const tm = (name, u, w, o) => gs.models.material(name, { repeat: [u, w], closeUp: false, ...o });
 const tground = new T.Mesh(new T.PlaneGeometry(60, 60).rotateX(-Math.PI / 2), tm('cobbles', 24, 24)); tex.add(tground);

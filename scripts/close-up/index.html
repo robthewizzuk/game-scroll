@@ -49,11 +49,17 @@ let held = 0, first = 0, off = 0, frames = 0, slow = 0; const at = things.map(()
 for (let i = 0; i < 900 && (at.some(a => a < 0) || i < Math.max(...at) + 8); i++) {
   const t0 = performance.now(), d = draw(), l = lum(d, TOP), dt = performance.now() - t0; frames++;
   if (i === 2) first = l; if (i > 2) off = Math.max(off, Math.abs(l - first));
-  held = Math.max(held, HD.info.held || 0, things.filter(o => !(o.layers.mask & 1)).length);
+  // (what shows nothing: a thing off the picture's layer that no batch or relief draws for it (layer 26, hd3d.js BATCH_LAYER),
+  // and what waits for its shader, but not a relief whose mesh draws on in its place meanwhile (hd3d.js detailShow))
+  held = Math.max(held, [...(v.held?.keys() || [])].filter(o => !o.isDetailMesh).length, things.filter(o => !(o.layers.mask & 1) && !(o.layers.mask & 1 << 26)).length);
   things.forEach((o, k) => { if (at[k] < 0 && near(o)) { at[k] = i; slow = Math.max(slow, dt); } });
   series.push(l.toFixed(1) + '/' + (HD.info.held || 0) + things.map(o => (near(o) ? 'n' : 'f')).join('') + '/' + dt.toFixed(0)); ms.push(dt);
   await frame();
 }
+// (a material with a height picture is made into real surface detail by itself, hd3d.js HD.autoRelief: the view asks for it
+// within a second or so of seeing the mesh, and the two looks below are compared once it has come in, not as it lands
+// between them; meanwhile the mesh draws on in its place, checked in 1.)
+{ const t0 = performance.now(); while (performance.now() - t0 < 2500 || things.some(o => o.userData.relief === 'building') || v.held?.size) { held = Math.max(held, [...(v.held?.keys() || [])].filter(o => !o.isDetailMesh).length); draw(); await frame(); if (performance.now() - t0 > 120000) break; } }
 // 2. and 3. the picture moved by parts of a pixel, with the close-up look and with the painted textures alone
 // (one picture a frame: a second render in the same frame shows the first again)
 const JIT = [[0, 0], [.5, 0], [0, .5], [.5, .5], [.25, .75]];
