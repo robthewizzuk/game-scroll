@@ -155,7 +155,7 @@ We use genres and mechanics only: every game has its own name, art, rules and le
 - [x] Pin Pull — pull pins in the right order so balls reach the cup
 - [x] Parking Out — slide cars so the red car can leave the lot
 - [x] Gem Slide — match-three where you slide whole rows and columns round like a loop instead of swapping (20 slides)
-- [ ] Draw to Save — draw a line that shields a character from falling rocks
+- [x] Draw to Save (built as Chalk Ridge) — draw a line that shields a character from falling rocks
 - [x] Candy Swing — cut ropes so the candy swings into the basket
 - [ ] Tangram Snap — rotate pieces to fill a silhouette
 - [x] Liquid Mixer — mix colours to match a target shade
