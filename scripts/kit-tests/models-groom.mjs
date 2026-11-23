@@ -52,7 +52,24 @@ import assert from 'node:assert/strict';
   // ---- a bun: drawn back to it from all round
   { const g = grow('bun', true), B = body(g), BUN = [0, HC[1] + .03, HC[2] - .1], far = B.filter(q => q.len > .03 && Math.hypot(tip(q)[0] - BUN[0], tip(q)[1] - BUN[1], tip(q)[2] - BUN[2]) > .06).length;
     assert.ok(far < B.length * .12, `a bun: ${far} of ${B.length} locks end away from it`); }
+  // ---- a ponytail: every lock goes to the tie at the back of the head, through it, and hangs on as the tail below it
+  { const g = GR.groomOf({ d, line: HH.outside(HH.LINE_F), HC, style: 'ponytail', fem: true, seed: 5 }), B = body(g), TIE = g.tie;
+    const through = B.filter(q => q.p.some(p => Math.hypot(p[0] - TIE[0], p[1] - TIE[1], p[2] - TIE[2]) < .016)).length, hang = B.filter(q => tip(q)[1] < TIE[1] - .08 && tip(q)[2] < HC[2] - .08).length;
+    assert.ok(B.length > 200 && through === B.length && hang > B.length * .6, `a ponytail: ${through} of ${B.length} locks through the tie, ${hang} hanging well below it`); }
+  // ---- curls: each lock a ringlet (it goes round its own line: its path is longer than the way from its root to its end)
+  { const g = GR.groomOf({ d, line: HH.outside(HH.LINE_F), HC, style: 'curly', fem: true, seed: 5, curl: .7 }), B = body(g).filter(q => q.len > .1);
+    const along = q => q.p.reduce((a, p, i) => i ? a + Math.hypot(p[0] - q.p[i - 1][0], p[1] - q.p[i - 1][1], p[2] - q.p[i - 1][2]) : 0, 0);
+    const straight = GR.groomOf({ d, line: HH.outside(HH.LINE_F), HC, style: 'curly', fem: true, seed: 5, curl: 0 }), ratio = l => mean(body(l).filter(q => q.len > .1).map(q => along(q) / q.len));
+    const wind = ratio(g) / ratio(straight);
+    assert.ok(B.length > 150 && wind > 1.3, `curls: ${B.length} long locks, each ${wind.toFixed(2)}x as long along it as the same lock uncurled`); }
+  // ---- an Afro: straight out from the scalp in every way to a round, the body's outside that round (not the locks' rounded ends)
+  { const g = grow('afro', false), B = body(g), AF = g.S.afro, out = p => Math.hypot((p[0] - HC[0] - AF[0]) / AF[3], (p[1] - HC[1] - AF[1]) / AF[4], (p[2] - HC[2] - AF[2]) / AF[5]);
+    const ends = B.filter(q => q.root[1] > HC[1] + .04).map(q => out(tip(q))), b = GR.groomBody(g);
+    assert.ok(B.length > 200 && mean(ends) > .9 && mean(ends) < 1.08, `an Afro: ${B.length} locks, those from the top ending ${mean(ends).toFixed(2)} of the way to its round`);
+    let bumps = 0, n = 0; for (let i = 0; i < 200; i++) { const a = i * 2.399, t = .25 + .5 * ((i * .618) % 1), dx = Math.cos(a) * Math.sin(t * Math.PI), dy = Math.cos(t * Math.PI), dz = Math.sin(a) * Math.sin(t * Math.PI);
+      if (dy < .2) continue; n++; const at = r => b.field(HC[0] + AF[0] + dx * AF[3] * r, HC[1] + AF[1] + dy * AF[4] * r, HC[2] + AF[2] + dz * AF[5] * r); if (at(1.02) < 0) bumps++; }
+    assert.ok(n > 40 && bumps === 0, `its body is inside its round: ${bumps} of ${n} points just outside it are in it`); }
   // ---- the styles a groom knows; another style has none
-  assert.ok(GR.GROOMS.has('long') && GR.GROOMS.has('short') && GR.GROOMS.has('bun') && !GR.GROOMS.has('afro') && grow('afro', false) === null, 'long, short and bun are grown; an Afro keeps its own shape');
-  console.log('  gs.models: grown hair (guide hairs from roots inside the hairline, fallen to the shoulders and resting on the head; a parting, a clear face; a bob, a man\'s short hair, a bun; the body of its locks) ok');
+  assert.ok(['long', 'short', 'bun', 'ponytail', 'curly', 'afro'].every(k => GR.GROOMS.has(k)) && !GR.GROOMS.has('bald'), 'long, short, bun, ponytail, curly and afro are grown; no other');
+  console.log('  gs.models: grown hair (guide hairs from roots inside the hairline, fallen to the shoulders and resting on the head; a parting, a clear face; a bob, a man\'s short hair, a bun, a ponytail, curls, an Afro; the body of its locks) ok');
 }

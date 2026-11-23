@@ -863,9 +863,9 @@ export function head(a, ghosts = []) {
     // a real face's straight or wavy hair is GROWN (human-groom.js): guide hairs from roots in the scalp, fallen as hair falls; its body here
     // is their locks melted together, in place of a sculpted cap and fall. (Coily and curly hair, and hair under a hat, keep the shapes below)
     let grown = null;
-    if (real && !a.hat && GROOMS.has(hs) && !((a.curl || 0) > .55)) {
+    if (real && !a.hat && GROOMS.has(hs)) {
       const U = ready(S.filter(s => !s.paint && !s.ghost)), skin = (x, y, z) => { let d = 1e9; for (const s of U) { if (x < s.lo[0] - .05 || x > s.hi[0] + .05 || y < s.lo[1] - .05 || y > s.hi[1] + .05 || z < s.lo[2] - .05 || z > s.hi[2] + .05) continue; d = s.cut ? smax(d, -s.d(x, y, z), s.k) : smin(d, s.d(x, y, z), s.k); } return d; };
-      grown = groomKeep(JSON.stringify(a), groomOf({ d: skin, line: outside(fem ? LINE_F : LINE_M), HC, style: hs, fem, seed: Math.round((f.aseed || 1) * 977) % 9973 + 1, neck: nk }));
+      grown = groomKeep(JSON.stringify(a), groomOf({ d: skin, line: outside(fem ? LINE_F : LINE_M), HC, style: hs, fem, seed: Math.round((f.aseed || 1) * 977) % 9973 + 1, neck: nk, curl: a.curl || 0 }));
       // (under the locks a thin coat of hair over all the scalp inside the hairline, thinning to nothing at it: at a parting and at the
       // hairline every lock is at its root, too thin to cover the skin)
       if (grown) {
@@ -876,7 +876,9 @@ export function head(a, ghosts = []) {
         const [c, l] = ready([coat, locks]); grown.field = (x, y, z) => smin(c.d(x, y, z), l.d(x, y, z), .004);
       }
     }
-    if (grown) { if (hs === 'bun') S.push({ ball: .034, at: Hd(0, .034, -.108), slot: 'hair', lumpy: [.011, .0022], blend: .012 }); }
+    if (grown) { if (hs === 'bun') S.push({ ball: .034, at: Hd(0, .034, -.108), slot: 'hair', lumpy: [.011, .0022], blend: .012 });
+      // (a ponytail's tie: a band round the hair where it is gathered, standing round the way the tail leaves the head)
+      if (hs === 'ponytail') S.push({ torus: [.0105, .0034], at: grown.tie ? grown.tie.slice() : Hd(0, .035, -.108), rot: [1.25, 0, 0], slot: 'band', blend: .001 }); }
     else {
     if (!bob) S.push({ ...hairShape(skull, th, fem, real && !a.hat, !a.hat && (hs === 'afro' || hs === 'curly'), { B, crown: G ? 0 : 1 }), out: .0015, slot: 'hair', blend: .003 });
     // an Afro: a round of hair over the whole head, inside the hairline (measured round the head, so it holds off the head too: the head's own
@@ -892,7 +894,7 @@ export function head(a, ghosts = []) {
       const under = (x, y, z) => { let d = 1e9; for (const s of U) if (near(s, x, y, z)) d = s.cut ? smax(d, -s.d(x, y, z), s.k) : smin(d, s.d(x, y, z), s.k); return d; };
       S.push({ ...b, m: (x, y, z) => b.field(x, y, z) - under(x, y, z), out: .002, slot: 'hair', blend: bob ? .004 : .012 });
     }
-    if (hs === 'bun') S.push({ ball: .034, at: Hd(0, .034, -.108), slot: 'hair', lumpy: [.011, .0022], blend: .012 });
+    if (hs === 'bun' || hs === 'ponytail') S.push({ ball: .034, at: Hd(0, .034, -.108), slot: 'hair', lumpy: [.011, .0022], blend: .012 });   // (a ponytail, where it is not grown: tied back)
     }
   }
   // (the brows are in the face's paint: human-paint.js) a moustache stands a little proud

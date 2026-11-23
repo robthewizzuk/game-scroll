@@ -13,12 +13,12 @@
 // lengths, a hairline that starts with a few fine hairs lying back from it, a parting.
 // Worked out in the sculpting job (human-head.js head(), human-shapes.js sculpt: off the main thread, saved with the head). Plain numbers.
 // Kit use only.
-import { ss, smin } from './field.js';
+import { ss, smin, lumps } from './field.js';
 
 const abs = Math.abs, mn = Math.min, mx = Math.max, PI = Math.PI, hyp = Math.hypot, sqrt = Math.sqrt;
 
 /** The styles a groom knows (a head of another style keeps its sculpted hair: human-head.js). */
-export const GROOMS = new Set(['short', 'long', 'bun']);
+export const GROOMS = new Set(['short', 'long', 'bun', 'ponytail', 'curly', 'afro']);
 
 // how each style lies. part: has a parting (else combed out from the crown); len: [least, most] (metres) at the top of the head, side: times
 // that at the sides and the nape (a man's short back and sides); to: the height (from the middle of the head) its ends reach, or null (as long as
@@ -30,6 +30,13 @@ const STYLES = {
   bob: { part: true, len: [.2, .3], side: 1, to: -.082, toZ: .2, ends: .012, bend: .034, lift: .4, lay: 0, thick: .0105, over: .07, melt: .0055, feather: .012, bare: .006, under: .5, crown: .45, uneven: .35, stray: .06, lock: .0078, space: .0098, rest: 0, clear: [.062, .1, .078, -.04] },
   short: { part: false, len: [.04, .058], side: .34, to: null, ends: 0, bend: .09, lift: .24, lay: .45, thick: .004, over: .03, lock: .0056, space: .0082, rest: 0, clear: null },
   bun: { part: false, len: [.2, .2], side: 1, to: null, ends: 0, bend: 1e9, lift: .06, lay: .6, thick: .003, over: .05, lock: .005, space: .0098, rest: 0, clear: null },
+  // (a ponytail: drawn back over the head to a tie at the back of it, as a bun is, and from the tie a tail that hangs; tie: where, from the
+  // middle of the head; tail: how long [least, most])
+  ponytail: { part: false, len: [.2, .2], side: 1, to: null, ends: 0, bend: .03, lift: .06, lay: .6, thick: .003, over: .05, lock: .0055, space: .0098, rest: .01, clear: null, tie: [0, .035, -.103], tail: [.17, .26] },
+  // (curly hair to the shoulders: big, standing off the head, its locks ringlets; an Afro: straight out from the scalp in every way to a
+  // round, coils packed in it, afro: the round from the middle of the head and its radii)
+  curly: { part: true, len: [.16, .24], side: 1, to: -.13, toZ: .08, ends: .03, bend: .05, lift: .7, lay: 0, thick: .02, over: .05, melt: .0045, feather: .02, bare: .008, lock: .0068, space: .0098, rest: .01, clear: [.07, .12, .085, -.035], uneven: .35 },
+  afro: { part: false, len: [.2, .2], side: 1, to: null, ends: 0, bend: 1e9, lift: 1.25, lay: 0, thick: 0, over: .05, melt: .013, lock: .0125, space: .0105, rest: 0, clear: [.068, .105, .082, -.035], afro: [0, .03, -.015, .113, .121, .125], uneven: .3 },
 };
 
 /**
@@ -40,7 +47,7 @@ const STYLES = {
  * point), s: [how far along], len, r: [the lock's radius at each point], edge (0 well inside the hairline .. 1 on it), layer (0..1: how
  * far out among the hair it lies), side (-1 | 1: which side of the parting), root: [x, y, z] }, the hairline's fine ones last.
  */
-export function groomOf({ d, line, HC, style = 'short', fem = false, seed: s0 = 5, neck = 1 }) {
+export function groomOf({ d, line, HC, style = 'short', fem = false, seed: s0 = 5, neck = 1, curl = 0 }) {
   const key = fem && style === 'short' ? 'bob' : style, S = STYLES[key]; if (!S) return null;
   let seed = (s0 * 2654435 + 12345) % 2147483647 || 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const E = .0015, G = [0, 0, 0], d0 = d;
@@ -81,11 +88,16 @@ export function groomOf({ d, line, HC, style = 'short', fem = false, seed: s0 = 
   // crown, a little to one side; the hair lies away from it on each side, and round the back out from the crown. Else out from the crown
   // all round, swept a little to one side on top (a man's short hair). A bun: back toward it from all round
   const partX = S.part ? (rnd() < .5 ? -1 : 1) * (key === 'bob' ? .014 + .012 * rnd() : .004 * rnd()) : 0, sweep = rnd() < .5 ? -1 : 1;
-  const CROWN = [partX, HC[1] + .1, HC[2] - .05], FRONT = [partX, HC[1] + .085, HC[2] + .06], BUN = [0, HC[1] + .03, HC[2] - .1];
+  const CROWN = [partX, HC[1] + .1, HC[2] - .05], FRONT = [partX, HC[1] + .085, HC[2] + .06], BUN = [0, HC[1] + .03, HC[2] - .1], TIE = S.tie ? [HC[0] + S.tie[0], HC[1] + S.tie[1], HC[2] + S.tie[2]] : null;
+  // (a ponytail's tie stands off the back of this head by the hair gathered under it: set where the style says, on a head with a flatter
+  // back it had been in the skull, and the hairs held off the head never reached it)
+  if (TIE) for (let k = 0; k < 40 && d(TIE[0], TIE[1], TIE[2]) < .011; k++) TIE[2] -= .002;
+  const AF = S.afro, outAfro = AF ? (x, y, z) => hyp((x - HC[0] - AF[0]) / AF[3], (y - HC[1] - AF[1]) / AF[4], (z - HC[2] - AF[2]) / AF[5]) - 1 : null;
   const F = [0, 0, 0];
   const comb = (p, n) => {
     let vx, vy, vz;
     if (key === 'bun') { vx = BUN[0] - p[0]; vy = BUN[1] - p[1]; vz = BUN[2] - p[2]; }
+    else if (TIE) { vx = TIE[0] - p[0]; vy = TIE[1] - p[1]; vz = TIE[2] - p[2]; }
     else if (S.part) {
       // away from the nearest point of the parting; at the front, back as well (hair off the face), and a little down everywhere
       // (the parting's line runs on forward past the hairline, so the hairs at the front lie to the side too, not forward onto the face)
@@ -120,10 +132,20 @@ export function groomOf({ d, line, HC, style = 'short', fem = false, seed: s0 = 
     // (the hair's body ends at an even line a little above where most of its ends are; below it there are only strands)
     const hemY = S.to == null ? -1e9 : HC[1] + S.to + .5 * S.ends;
     const side = root[0] >= partX ? 1 : -1;
+    let tied = false, tieS = 0; const tail = S.tail ? S.tail[0] + (S.tail[1] - S.tail[0]) * rnd() : 0, ta = rnd() * PI * 2, tr = .0085 * sqrt(rnd()), tieAt = [Math.cos(ta) * tr, Math.sin(ta) * tr * .8, 0];
+    if (TIE) len = 1;   // (to the tie however far: then the tail's length on from there)
+    if (outAfro) len = .25;
     for (let k = 0; k < 90 && s < len; k++) {
       // toward the ground as fast as its stiffness lets it; near its root it still goes the way it was combed
-      if (S.bend < 1e8) { const w = STEP / S.bend, t = dy; dx += w * t * dx; dy += w * (t * t - 1); dz += w * t * dz; const l = hyp(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; }
+      if (S.bend < 1e8 && (!TIE || tied)) { const w = STEP / S.bend, t = dy; dx += w * t * dx; dy += w * (t * t - 1); dz += w * t * dz; const l = hyp(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; }
       if (key === 'bun') { const bx = BUN[0] - x, by = BUN[1] - y, bz = BUN[2] - z, bl = hyp(bx, by, bz); if (bl < .034) break; dx = dx * .5 + bx / bl * .5; dy = dy * .5 + by / bl * .5; dz = dz * .5 + bz / bl * .5; const l = hyp(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; }
+      // (a ponytail: to the tie over the head, then through it, each hair at its own place in the tie, and on down as the tail, back and then
+      // hanging, as long as the tail is)
+      if (TIE && !tied) { const bx = TIE[0] + tieAt[0] - x, by = TIE[1] + tieAt[1] - y, bz = TIE[2] + tieAt[2] - z, bl = hyp(bx, by, bz);
+        if (bl < .008) { tied = true; len = s + tail; x = TIE[0] + tieAt[0]; y = TIE[1] + tieAt[1]; z = TIE[2] + tieAt[2]; dx = tieAt[0] * 8; dy = -.35; dz = -1; const l = hyp(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; tieS = s; }
+        else { dx = dx * .45 + bx / bl * .55; dy = dy * .45 + by / bl * .55; dz = dz * .45 + bz / bl * .55; const l = hyp(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; } }
+      // (an Afro: on out until it reaches its round)
+      if (outAfro && s > .01 && outAfro(x, y, z) > 0) break;
       let qx = x + dx * STEP, qy = y + dy * STEP, qz = z + dz * STEP; s += STEP;
       // over the head and the hair under it: held off the skin by how much hair lies under a hair that has come this far
       const off = .0006 + thick * ss(0, S.over, s) * (1 - .5 * edge); let nx = 0, ny = 0, nz = 0, held = false;
@@ -150,14 +172,30 @@ export function groomOf({ d, line, HC, style = 'short', fem = false, seed: s0 = 
       if (hem > 1e8 && y < hemY - (S.toZ || 0) * (z - HC[2])) hem = s;
     }
     if (p.length < 3) return null;
+    if (TIE && !tied) return null;   // (a hair that never reached the tie: none)
+    // (curls: each lock a ringlet round the way it was walked, a turn every few centimetres, wider the curlier (an Afro's locks stay straight:
+    // its body is one round, its strands coil on their own, human-strands.js). Coily hair in
+    // tight small coils. From a centimetre or so out from the root, so the roots stay on the scalp; pushed back off the head where a turn
+    // took it in. Hair that only waves, a long slow wave)
+    if (curl > .25 && !outAfro) {
+      const cu = curl, A = (.002 + .009 * ss(.25, .8, cu)) * (.75 + .5 * rnd()), P = (cu > .8 ? .016 : .055 - .03 * ss(.4, .8, cu)) * (.8 + .4 * rnd()), ph = rnd() * PI * 2;
+      for (let i = 1; i < p.length; i++) {
+        const a0 = p[i - 1], b0 = p[i], tx = b0[0] - a0[0], ty = b0[1] - a0[1], tz = b0[2] - a0[2], n = nn[i];
+        let bx = ty * n[2] - tz * n[1], by = tz * n[0] - tx * n[2], bz = tx * n[1] - ty * n[0]; const bl = hyp(bx, by, bz) || 1; bx /= bl; by /= bl; bz /= bl;
+        const w = A * ss(.008, .03, ss_[i]), f = ss_[i] / P * PI * 2 + ph, c = Math.cos(f) * w, sn = Math.sin(f) * w;
+        b0[0] += bx * c + n[0] * sn; b0[1] += by * c + n[1] * sn; b0[2] += bz * c + n[2] * sn;
+        const dd = d(b0[0], b0[1], b0[2]) - .0008; if (dd < 0) { const g = grad(b0[0], b0[1], b0[2]); b0[0] -= dd * g[0]; b0[1] -= dd * g[1]; b0[2] -= dd * g[2]; }
+      }
+    }
     const L = ss_[ss_.length - 1], lock = S.lock * (1 - (S.uneven || .2) + 2 * (S.uneven || .2) * rnd()) * (opts.lock ?? 1);   // (each lock its own thickness: a bob's more so, or its body is one smooth shell)
     // the lock's radius: thin where it leaves the scalp (no step at the root), full along it, tapering to its tip
     // (its body ends a little before its hairs do, still thick: the last of it is strands alone. Tapered to a point, the ends of long
     // hair had hung like drips of wax)
-    const cutAt = S.to != null ? mn(hem, L) : L * (.55 + .2 * rnd()), short = .35 + .65 * ss(.012, .045, L);   // (a short hair's lock is a thin one: clipped sides are a thin coat)
+    const cutAt = S.to != null ? (curl > .55 ? L - .008 : mn(hem, L)) : TIE ? L * .9 : outAfro ? L : L * (.55 + .2 * rnd()), short = .35 + .65 * ss(.012, .045, L);   // (a short hair's lock is a thin one: clipped sides are a thin coat)
     // (and it starts a centimetre or two from its root: nearer, the coat of hair over the scalp is the hair's body (human-head.js). A lock
     // a couple of millimetres thick is finer than the grid its shape is measured on, and came out in blocks)
-    const r = ss_.map(v => lock * short * ss(.008, .03, v) * (1 - (S.to != null ? .45 : .8) * ss(S.to != null ? cutAt - .03 : cutAt * .45, cutAt, v)) * (1 - .8 * edge));
+    const r = ss_.map(v => lock * short * ss(.008, .03, v) * (1 - (S.to != null ? (curl > .55 ? .85 : .45) : outAfro ? .25 : TIE ? .5 : .8) * ss(S.to != null ? cutAt - .03 : TIE ? cutAt - .06 : cutAt * .45, cutAt, v)) * (1 - .8 * edge));
+    if (TIE) for (let i = 0; i < r.length; i++) if (ss_[i] > tieS) r[i] *= .75 + .5 * ss(tieS, tieS + .02, ss_[i]) - .6 * ss(L * .7, L, ss_[i]);   // (gathered tight at the tie, then the tail's locks, thinning to its end)
     return { p, n: nn, s: ss_, len: L, r, body: cutAt, edge, layer, side, root: root.slice() };
   };
 
@@ -171,7 +209,7 @@ export function groomOf({ d, line, HC, style = 'short', fem = false, seed: s0 = 
   for (const q of spread(.0025, e => e < .0005 && e > -.012 && rnd() < .15 + .85 * ss(-.012, -.001, e))) {
     const g = grow(q.p, q.e, { len: key === 'short' ? .5 + .3 * rnd() : .05 + .07 * rnd(), lock: .35, thick: .5, layer: rnd() * .5 }); if (g) { g.fine = true; fine.push(g); }
   }
-  return { guides: guides.concat(fine), style: key, S, partX, body, HC: HC.slice() };
+  return { guides: guides.concat(fine), style: key, S, partX, body, HC: HC.slice(), curl, tie: TIE };
 }
 
 /**
@@ -208,13 +246,17 @@ export function groomBody(g, { cell = .004, melt = g.S.melt || .0045 } = {}) {
     // (toward the line where the hair's body ends it thins away to nothing, the thick of each lock lasting longest: the hair ends in the
     // points of its locks, each at its own height, and below them the locks are strands alone. Cut off at the line, however unevenly, its
     // end was the edge of a slab: a hem with a lip that caught the light)
+    // (an Afro: its outside the round it was combed out to, a little inside where its locks end, so its strands' coils stand out of it, and
+    // softly lumpy as a real one's outline is (smooth, on WebGL with no strands it was a bowl): the locks' own rounded ends had made it a pile of beads)
+    if (AF) return mx(f, (hyp((x - g.HC[0] - AF[0]) / AF[3], (y - g.HC[1] - AF[1]) / AF[4], (z - g.HC[2] - AF[2]) / AF[5]) - 1) * AF[3] + .006 - .0035 * lumps(x * 55, y * 55, z * 55));
     if (hemY < -1e8) return f;
     const e = y - (hemY - toZ * (z - g.HC[2]) + rag * (.0015 * Math.sin(x * 61 + z * 37) + .001 * Math.sin(x * 173 - z * 131 + 1.3))), t = e > feather ? 0 : e < 0 ? 1 : 1 - e / feather;
     return mx(f + thin * t * t * (3 - 2 * t), -e);
   };
-  // (the body ends a few centimetres above where the hair does, so its last part is strands alone: ended at the strands' own ends, its thinning
+  // (the body ends a few centimetres above where the hair does, so its last part is strands alone (not curls: their ringlets go on to their
+  // ends; a fringe of strands under them read as frizz): ended at the strands' own ends, its thinning
   // locks showed as dark teeth between them)
-  const hemY = g.S.to == null ? -1e9 : g.HC[1] + g.S.to + .5 * g.S.ends + (g.S.bare ?? .03), toZ = g.S.toZ || 0, feather = g.S.feather || .04, thin = g.S.thin || .0065, rag = g.S.rag || 1;
+  const AF = g.S.afro, hemY = g.S.to == null || g.curl > .55 ? -1e9 : g.HC[1] + g.S.to + .5 * g.S.ends + (g.S.bare ?? .03), toZ = g.S.toZ || 0, feather = g.S.feather || .04, thin = g.S.thin || .0065, rag = g.S.rag || 1;
   g.field = field;   // (kept with the groom: the strips and strands are laid on this surface)
   if (hemY > -1e8 && g.S.fade) g.hem = [hemY, toZ, g.S.fade];   // (and where its body ends, and over how much of it the body dissolves into its strands, fade: human.js. Only where the strands hang
   // well past the body, long hair: a bob's strands end just under it, and there the holes showed)

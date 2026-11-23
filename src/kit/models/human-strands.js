@@ -135,21 +135,28 @@ export function hairStrands(head, { style = 'short', fem = false, curl = 0, groo
         }
         return out;
       };
-      const meanLen = G.reduce((a, l) => a + l.len, 0) / G.length, NMAX = long ? 18 : 14, SEGG = mx(SEG, meanLen / (NMAX - 1));
+      const meanLen = G.reduce((a, l) => a + l.len, 0) / G.length, NMAX = afro ? 28 : coils ? 22 : long ? 18 : 14, SEGG = mx(SEG, meanLen / (NMAX - 1));
       const ptsPer = mn(NMAX, mx(4, Math.ceil(meanLen * .92 / SEGG) + 1)), count = Math.round(budget * .9 / ptsPer), nb = [], sp = [[0, 0, 0]];
       // (and as many again over the last part of hair that hangs past its body: there the strands are all the hair there is, so it needs them
       // thicker than near the scalp, where the body under them is the hair's dense middle, and less gathered into their locks. Real hair is about a
       // hundred thousand hairs: a few thousand drawn there, thin and bunched, had read as a fringe hung under a helmet)
-      const hangs = G.filter(l => (l.c.body ?? l.len) < l.len - .02), tips = hangs.length ? Math.round(budget * .7 / 12) : 0;
+      // (an Afro's: its whole outside. Its body is one smooth round (human-groom.js); the coils that make it an Afro are these, its last few
+      // centimetres of every lock standing out of it in tight springs, a soft fuzz round it as a real one has)
+      const hangs = afro ? G : G.filter(l => (l.c.body ?? l.len) < l.len - .02), TN = afro ? 16 : 12, tips = hangs.length ? Math.round(budget * (afro ? .8 : .7) / TN) : 0;
       for (let i = 0; i < count + tips; i++) {
         const tip = i >= count, l0 = tip ? hangs[Math.floor(rnd() * hangs.length)] : G[Math.floor(rnd() * G.length)], q0 = along(l0, 0), rr = Math.sqrt(rnd()) * GC * .62, ra = rnd() * PI * 2;
         const ox = q0.s[0] * Math.cos(ra) * rr + q0.t[0] * Math.sin(ra) * rr, oy = q0.s[1] * Math.cos(ra) * rr + q0.t[1] * Math.sin(ra) * rr, oz = q0.s[2] * Math.cos(ra) * rr + q0.t[2] * Math.sin(ra) * rr;
         const root = [l0.p[0][0] + ox, l0.p[0][1] + oy, l0.p[0][2] + oz];
         near(root[0], root[1], root[2], l0.c.side, nb); if (!nb.length) continue;
         let wsum = 0; for (const e of nb) { e.w = 1 / (e.d * e.d + 2e-5); wsum += e.w; } for (const e of nb) e.w /= wsum;
+        // (curls: a strand goes round with its own lock's ringlet alone; between three locks each turning its own way the turns cancelled,
+        // and the hair under curls hung straight as frizz)
+        if (curl > .55 && !afro) { for (const e of nb) e.w = 0; nb[0].w = 1; }
         const lens = nb.reduce((a, e) => a + e.w * e.l.len, 0), L = mx(.006, lens * (tip ? .9 + .16 * rnd() : .8 + .26 * rnd())), own = nb[0].l;
-        const d0 = tip ? mx(0, (own.c.body ?? lens) - .15 - .04 * rnd()) : 0; if (d0 > L - .015) continue;
-        const n = tip ? 12 : mn(NMAX, mx(4, Math.ceil(L / SEGG) + 1)), u = rnd(), stray = rnd() < (groom?.S?.stray ?? .025), cl = (.45 + .4 * rnd()) * (1 - .5 * curl) * (tip ? .55 : 1), ca = 2.5 + 2.5 * rnd();
+        const d0 = tip ? mx(0, afro ? L - .022 - .012 * rnd() : (own.c.body ?? lens) - .15 - .04 * rnd()) : 0; if (d0 > L - .015) continue;
+        const n = tip ? TN : mn(NMAX, mx(4, Math.ceil(L / SEGG) + 1)), u = rnd(), stray = rnd() < (groom?.S?.stray ?? .025), cl = (.45 + .4 * rnd()) * (1 - .5 * curl) * (tip ? afro ? .3 : .55 : 1), ca = 2.5 + 2.5 * rnd();
+        // (curly and coily hair: each strand its own small coil round the way its lock goes, where it has the points for one: a turn needs four)
+        const fuzz = afro && tip, coil = fuzz ? .0022 * (.7 + .6 * rnd()) : (curl > .55 || afro) && SEGG < CP / 3.5 ? CR * (.7 + .6 * rnd()) * (afro ? 1.3 : 1) : 0, cpS = (fuzz ? .008 : CP) * (.75 + .5 * rnd()), cph = rnd() * 6.28;
         const hOver = -.0006 + .0042 * u * u + (stray ? .003 : 0), fa = (.0006 + .0012 * rnd()) * (1 + curl), fl = .03 + .05 * rnd(), fp = rnd() * 6.28, fq = rnd() * 6.28, pts = [], ups = [];
         for (let k = 0; k < n; k++) {
           const d = d0 + (L - d0) * k / (n - 1), f = d / L, root1 = tip ? ss(d0, d0 + .02, d) : ss(0, .009, d);
@@ -160,7 +167,8 @@ export function hairStrands(head, { style = 'short', fem = false, curl = 0, groo
           const c = cl * (1 - Math.exp(-ca * f)) * root1; x += (sp[0][0] - x) * c; y += (sp[0][1] - y) * c; z += (sp[0][2] - z) * c;
           const nl = hyp(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
           const q = along(own, d * own.len / lens), wv = fa * f * f, wave = waveA * Math.sin(d / waveL * PI * 2 + own.wave) * root1;
-          const sx = q.s[0], sy = q.s[1], sz = q.s[2], fs = wv * Math.sin(d / fl * 6.28 + fp) + wave, fn = wv * Math.sin(d / fl * 5.1 + fq) + (stray ? .006 * f * f : 0);
+          const cu = coil * ss(0, .004, d) * root1, cA = cph + d / cpS * 6.28;
+          const sx = q.s[0], sy = q.s[1], sz = q.s[2], fs = wv * Math.sin(d / fl * 6.28 + fp) + wave + cu * Math.cos(cA), fn = wv * Math.sin(d / fl * 5.1 + fq) + (stray ? .006 * f * f : 0) + cu * Math.sin(cA);
           x += sx * fs + nx * fn; y += sy * fs + ny * fn; z += sz * fs + nz * fn;
           let up = 0;
           if (bodyF && root1 > 0) { const want = hOver * root1 - .0008 * (1 - root1); for (let it = 0; it < 4; it++) { const fv = bodyF(x + nx * up, y + ny * up, z + nz * up); if (fv >= want || fv > .0075) break; up += (want - fv); } }

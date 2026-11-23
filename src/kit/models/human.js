@@ -27,7 +27,7 @@ import { Idle } from './human-idle.js';
 import { Looks } from './human-looks.js';
 import { reach } from '../characters.js';
 import { LiveFace, MOVES } from './human-face.js';
-import { FACE, FACE_REAL, LINES, HAIR, IRIS, SEAM, CARD, faceUV, paintLook, paintHair, paintIris, paintSeams, paintCards } from './human-paint.js';
+import { FACE, FACE_REAL, LINES, HAIR, IRIS, SEAM, CARD, faceUV, paintLook, paintHair, paintCoil, COIL, paintIris, paintSeams, paintCards } from './human-paint.js';
 import { stripsOn, easeEdge } from './human-hair.js';
 import { strandsOn, CURLS } from './human-strands.js';
 import { pbr, HD } from '../hd3d.js';
@@ -255,7 +255,10 @@ function mats() {
   Object.assign(MATS.hairReal, { map: MATS.hair.map, normalMap: MATS.hair.normalMap }); MATS.hairReal.normalScale.set(.6, .6); MATS.hairReal.color.copy(MATS.hair.color).multiplyScalar(.8); MATS.hairReal.specularIntensity = .38;
   // (curly and coily hair: hardly a shine at all, as such hair has: each coil turns every way, so no band of light runs along the head. With
   // the straight hair's, the combed picture under the coils had shone through them as pale streaks from the crown)
-  MATS.hairReal.userData.gsGpu = 'hairBody'; MATS.hairCoil = MATS.hairReal.clone(); Object.assign(MATS.hairCoil, { specularIntensity: .12, envMapIntensity: .08 });
+  MATS.hairReal.userData.gsGpu = 'hairBody'; MATS.hairCoil = MATS.hairReal.clone(); Object.assign(MATS.hairCoil, { specularIntensity: .12, envMapIntensity: .08, anisotropy: 0 });
+  // (and its own picture: springs packed every way, about half a centimetre each (u runs about 10 a metre round the head, v 16 a metre up it))
+  { const { colour, normal } = paintCoil(), tex = (px, srgb) => { const t = new DataTexture(px, COIL.w, COIL.w, RGBAFormat, UnsignedByteType); if (srgb) t.colorSpace = SRGBColorSpace; t.wrapS = t.wrapT = RepeatWrapping; t.repeat.set(3.2, 2); t.magFilter = LinearFilter; t.minFilter = LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t; };
+    MATS.hairCoil.map = tex(colour, true); MATS.hairCoil.normalMap = tex(normal, false); MATS.hairCoil.normalScale.set(.9, .9); }
   // a real head of hair's strips (human-hair.js), lit as that hair is: drawn twice, first what is mostly hair (solid, kept to: the alpha test),
   // then what is between and round it, see-through, over that (no MSAA on the phones' WebGPU, so the alpha test's edge alone stepped and crawled)
   { const { px, mips } = paintCards(), t = new DataTexture(px, CARD.w, CARD.h, RGBAFormat, UnsignedByteType);
@@ -517,6 +520,9 @@ function curlOf(o, f) {
   const t = o.hairTexture;
   if (typeof t === 'number') return Math.max(0, Math.min(1, t));
   if (typeof t === 'string' && t in CURLS) return CURLS[t];
+  // (curls asked for by the style: an Afro coils, curls curl, whatever the face)
+  if (o.hairStyle === 'afro') return CURLS.coily;
+  if (o.hairStyle === 'curly') return Math.max(CURLS.curly, f.kin?.african >= .5 ? CURLS.coily : 0);
   const af = f.kin?.african || 0;
   if (af >= .5) return CURLS.coily;
   if (af > .2) return CURLS.curly;
@@ -667,7 +673,7 @@ function palette(sp) {
 /**
  * A person sculpted in code, on gs.poses' skeleton (rig, bones), in three levels of detail.
  * Looks: sex ('m' | 'f'), build ({ shoulders, chest, waist, hips, limbs }: 1 = average), girth, scale, skin,
- * hair (null: none), hairStyle ('short' (a woman's: a bob) | 'bun' | 'long' | 'curly' | 'afro' | 'bald'), hairTexture (a real face's hair: 'straight' | 'wavy' | 'curly' | 'coily', or 0..1; by default from the heritage: Afro-textured hair coils), hairStrands (false: a real face's hair without its single strands on WebGPU), iris, lips, moustache, beard (0..1.5 how long;
+ * hair (null: none), hairStyle ('short' (a woman's: a bob) | 'bun' | 'ponytail' | 'long' | 'curly' | 'afro' | 'bald'), hairTexture (a real face's hair: 'straight' | 'wavy' | 'curly' | 'coily', or 0..1; by default from the heritage: Afro-textured hair coils), hairStrands (false: a real face's hair without its single strands on WebGPU), iris, lips, moustache, beard (0..1.5 how long;
  * true: .6), strands (the layers of strands that lie over a moustache and a beard close up, see fur.js: true, or
  * { length (metres), layers, lean, tile }, for the hair of the head too; false for none), cards (a real face's hair close up wears
  * strips of single hairs with see-through edges, human-hair.js: false leaves them off), face ({ jaw, chin, brow, nose, lips,
@@ -730,7 +736,7 @@ export function human(o = {}) {
   tidy();
   // a grown head of hair that hangs (long hair, a bob): three bones of its own on the head, at the sides and the back where it falls from, that
   // swing as the head moves and keep it hanging as the head tips (follow.js hang, down); the hair below them is weighted onto them (hairOf)
-  const hairHangs = headP?.hem || headP?.grown === 'bob' ? (headP.hem ? 1 : .5) : 0;
+  const hairHangs = headP?.hem || headP?.grown === 'ponytail' ? 1 : headP?.grown === 'bob' || headP?.grown === 'curly' ? .5 : 0;   // (a ponytail's tail swings; curls and a bob less)
   if (hairHangs) {
     const hb = [['hairL', [.055, HC[1] - .005, HC[2] - .01]], ['hairR', [-.055, HC[1] - .005, HC[2] - .01]], ['hairB', [0, HC[1] + .01, HC[2] - .07]]];
     for (const [name, at] of hb) { kit(name, 'head', at); hung.push([name, { swing: .045 * hairHangs, bounce: 0, stiff: 38, damp: 5.5, most: .45, down: .85 * hairHangs }]); }
