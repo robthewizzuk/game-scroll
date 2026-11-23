@@ -140,7 +140,7 @@ and a job in `.github/workflows/game-pr-check.yml` with `if: needs.plan.outputs.
 | How a game really runs (pacing, hitch causes, upscaler) | the frame lab on a phone: QA panel › Frame lab, Rec, Report ([frame-lab.md](frame-lab.md)) | |
 | Every 3D game and every native plugin on a real phone | the phone test tour: QA panel › Phone test tour (see below) | about 25 min for the 56 3D games |
 | What the engine's detail systems gain on a real phone's graphics chip | the tour's engine test scenes: QA panel › Phone test tour › Engine test scenes (see below) | about 21 min |
-| What ray traced reflections cost on a real phone's graphics chip | the hall alone: QA panel › Phone test tour › Ray tracing only (see below) | about 2 min |
+| What ray traced reflections cost on a real phone's graphics chip | the hall alone: QA panel › Phone test tour › Ray tracing only (see below) | about 4 min |
 | What each part of GSSR (the upscaler) costs on a real phone's graphics chip | two scenes seven ways: QA panel › Phone test tour › GSSR upscaling (see below) | about 7 min |
 | The tour itself (`src/tour.js`, `src/detail-tour.js`, the guest in `src/main.js`) | `node scripts/app-test.cjs tour scenes` (`tour`: the guest, the report and the sheet; `scenes`: the engine test scenes) | about 4 min |
 | Everything (before a big engine PR) | `node scripts/smoke.cjs` (all 162 games) | about 3.5 min |
@@ -532,13 +532,15 @@ counts, the stage, and that the feed comes back as it was. A new detail system g
 Under **Play**, **Ray tracing only** flies just the **hall**, the same way and with the same report as
 in the engine test scenes (its header says `engine test scenes, ray tracing`): with no reflections, with
 reflections worked out from the screen and ray traced without and with Ray Regeneration, then from the
-screen and ray traced again drawn on a 60 a second beat as the app draws a 3D game on a phone (`at 60`),
-about 3 minutes at 20 seconds a run in place of the full tour's 15. Read `= ray traced against from the screen`
+screen and ray traced again drawn on a 60 a second beat as the app draws a 3D game on a phone (`at 60`), then
+ray traced two cheaper ways at 60 (`screen first`: `HD.traceScreen`; `lighter Regeneration`: `HD.regenLite` 2),
+about 4 minutes at 20 seconds a run in place of the full tour's 15. Read `= ray traced against from the screen`
 for what tracing costs, `= Ray Regeneration against ray traced without it` for what the regenerating
 costs or saves, `= ray traced against from the screen, both at 60 as games are` for whether tracing holds a
 game's 60 and the freezes a game would have (uncapped, a chip asked for frames faster than it makes them falls
 behind with frames waiting, and the longest frame comes out at about four of the chip's frames: Rob's Fold,
-2026-11-23), and the `reflections` part of each run's chip time for the reflection passes themselves. The
+2026-11-23), `= screen first against ray traced` and `= lighter Ray Regeneration against ray traced` for whether
+either saves enough on the phone's chip to be worth its small loss (the build machine can't tell: see `docs/nextgen-3d.md`), and the `reflections` part of each run's chip time for the reflection passes themselves. The
 ray traced runs trace as a phone would if it traced by itself (`HD.tracePhones`): half the rays of a
 computer and a copy of 100,000 triangles. On WebGL the hall is
 walked twice, without the ray traced run, and the report says ray tracing needs WebGPU. In a test

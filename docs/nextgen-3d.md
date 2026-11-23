@@ -914,10 +914,19 @@ side). Keep the HUD anchored to the edges of `W` × `H` and it just works.
     things are not in the copy. They still show in reflections where they are on screen, the way they
     always did.
   - What a ray hits is coloured from the picture where the camera can see that spot too. Where it
-    can't, it is lit simply: the sun (with a shadow ray), the sky's light, the eight nearest lamps and
+    can't, it is lit simply: the sun (from the sun's shadow map where that covers the spot, `__hd.traceSunMap`;
+    elsewhere with a shadow ray), the sky's light, the eight nearest lamps and
     its own glow, in the material's colour (a texture counts by its average colour). So keep things
     that matter in a mirror plainly coloured, and don't expect to read a poster in one.
   - `mesh.userData.noTrace = true` keeps a mesh out of reflections altogether.
+  - Two cheaper ways, off until a phone's own times show they pay (the tour's Ray tracing only runs both):
+    `__hd.traceScreen` follows each ray over the picture first and sends only the rays that find nothing
+    there through the copy (in the engine test hall on the build machine: half the rays found that way, the
+    reflections 10% quicker, the picture nearly the same; a thing seen at the picture's edge can differ a
+    little), and `__hd.regenLite` = 2 leaves out Ray Regeneration's catch-up taps where a pixel knows little
+    yet (17% quicker there, and in the tests' yard as near the truth as with them; a thing that moves away
+    leaves its reflection a little slower). `regenLite` 1 skips its side reads of the history instead, 3 both:
+    those are for tests, they leave rough floors noisier and a thing that moves away lingers in them.
   - Reflections are sharp on smooth surfaces and soften with roughness and with distance; from a
     roughness of about 0.65 a surface shows none.
   - **Ray Regeneration.** The rays are sent for a quarter of the picture's pixels, and what they find is
