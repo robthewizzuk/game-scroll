@@ -957,11 +957,12 @@ function wordsSpec(input, o) {
 }
 // New by default: no worn edges, dirt, moss or chipped paint unless the words say it is old (AGED: 'a rusty barrel', 'a
 // mossy tower'); snow asked for stays on a new thing ('a snowy pine'). A builder's own ageing is off too (wear: false).
-const WORN = new Set(['paint', 'hull', 'corrugated']);   // (the recipes that chip their paint by a look's wear)
+const WORN = new Set(['paint', 'hull', 'corrugated', 'stripes']);   // (the recipes that chip their paint by a look's wear)
 function fresh(spec, said) {
   const out = { ...spec }, w = spec.wear, snow = w && typeof w === 'object' && w.snow > .05 && SNOWY.test(said) ? w.snow : 0;
   out.wear = snow ? { edges: 0, dirt: 0, ground: 0, moss: 0, snow } : false;
-  const look = m => { if (!Array.isArray(m)) return m; const [r, { wear, ...rest } = {}] = m; return [r, WORN.has(r) ? { ...rest, wear: 0 } : rest]; };
+  // (new plastic has no scuffs)
+  const look = m => { if (!Array.isArray(m)) return m; const [r, { wear, ...rest } = {}] = m; return [r, WORN.has(r) ? { ...rest, wear: 0 } : r === 'plastic' ? { scuffs: 0, ...rest } : rest]; };
   if (Array.isArray(out.materials)) out.materials = out.materials.map(look);
   else if (out.materials && typeof out.materials === 'object') out.materials = Object.fromEntries(Object.entries(out.materials).map(([k, m]) => [k, look(m)]));
   return out;

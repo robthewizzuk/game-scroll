@@ -5073,6 +5073,8 @@ export interface SculptShape {
   material_slot_id?: string | number; materialSlot?: string | number; slot?: string | number; material?: string | number; mat?: string | number;
   rigid?: boolean | number | [number, number, number];
   extrude?: [number, number][] | ExtrudeProfileName; depth?: number; bevel?: number; holes?: [number, number][][]; taper?: number | { amount?: number }; curveSegments?: number; seg?: number; arc?: number; tubSeg?: number;
+  /** A rigid ball, cylinder, cone, torus or lathe: keep its own wrap-round texture coordinates, [around, along] repeats (a ball's stripes meeting at its poles), not the per-face projection. */
+  uv?: [number, number];
 }
 export interface BlendGraphLimits { readonly maxDepth: number; readonly maxNodes: number; readonly maxOctaves: number; readonly maxRecipes: number; readonly minPeriod: number; readonly maxPeriod: number }
 export interface BlendGraphMeta { P: number; metal: boolean; emissive: boolean; recipes: string[]; nodes: number; depth: number }
