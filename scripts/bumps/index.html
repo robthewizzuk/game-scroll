@@ -1,0 +1,45 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#222">
+<script type="module">
+// Pictures of real bumps on the ground near the camera (src/kit/ground-relief.js), for scripts/bumps.cjs: the engine
+// test scene 'lane' (src/detail-scenes.js) at a few points of its walk, each with the ground flat (its bumps only
+// painted) and then with real bumps, side by side; and a picture from low down looking along the lane, where real
+// bumps show most. It notes the rings and what the last picture drew.
+//   ?at=2,9,17,26 (seconds into the walk)   &cell=480x340   &gpu (WebGPU)   &tier=2   &low (also a view from 30 cm up)   &amp=5 (the bumps that many times as deep, to see their shape)
+import gs, { loadParts } from '../../src/gamescroll.js';
+import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
+import { SCENES } from '../../src/detail-scenes.js';
+const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
+setGpuPick(GPU ? 'webgpu' : 'webgl');
+try {
+  await loadParts();
+  await loadParts(['hd', 'props', 'models', 'poses', 'THREE']);
+  if (GPU && !await prepareGPU()) throw new Error('WebGPU did not start in this browser');
+  const HD = window.__hd, frame = () => new Promise(r => requestAnimationFrame(r));
+  HD.force = +(Q.get('tier') ?? 2); HD.upscale = false; HD.hold = false;   // (pictures: nothing waits, hidden, for its shader)
+  const ats = (Q.get('at') || '2,9,17,26').split(',').map(Number), [cw, ch] = (Q.get('cell') || '480x340').split('x').map(Number), low = Q.has('low');
+  const cell = document.createElement('canvas'); cell.width = cw; cell.height = ch; const cx = cell.getContext('2d', { willReadFrequently: true });
+  const rows = ats.length + (low ? 1 : 0), sheet = document.createElement('canvas'); sheet.width = cw * 2; sheet.height = ch * rows; const sx = sheet.getContext('2d'); document.body.append(sheet);
+  const S = SCENES.find(s => s[0] === 'lane')[3]({ gs, HD, size: 1, gpu: GPU }), v = S.v, info = [];
+  const draw = () => { v.render(cx, cw, ch); cx.getImageData(0, 0, 1, 1); return frame(); };
+  v.cam.aspect = cw / ch; v.cam.updateProjectionMatrix();
+  for (let k = 0; k < 2; k++) {
+    const m = S.modes[k]; await m.enter(draw);
+    if (Q.has('amp')) { S.path(ats[0], v.cam); await draw(); if (S.land.relief) S.land.relief.shared.gsRgK.value.y = +Q.get('amp'); }
+    for (let r = 0; r < rows; r++) {
+      const t = ats[r] ?? ats[0];
+      S.path(t, v.cam);
+      if (r === ats.length) { const c = v.cam, f = c.getWorldDirection(new gs.THREE.Vector3()); c.position.y -= 1.35; c.lookAt(c.position.x + f.x * 6, c.position.y - .35, c.position.z + f.z * 6); c.updateMatrixWorld(); S.v.cut?.(); }
+      v.cut?.();
+      for (let n = 0; n < 10; n++) { if (r < ats.length) S.path(t, v.cam); else S.v.cam.updateMatrixWorld(); await draw(); }
+      sx.drawImage(cell, k * cw, r * ch);
+      sx.font = '12px sans-serif'; sx.fillStyle = '#000'; sx.fillText(`${m.name}  t ${t}${r === ats.length ? ' (30 cm up)' : ''}`, k * cw + 5, r * ch + 14);
+    }
+    info.push(`${m.key}: ${HD.info.calls} draws, ${HD.info.tris} triangles${S.tell() ? ' · ' + S.tell() : ''}`);
+  }
+  // (a script that wants a closer look: __lab.shot(t, [dx, dy, dz], [tx, ty, tz]) from the walk's point at t, in the mode last entered)
+  window.__lab = { S, v, HD, shot: async (t, from, to, n = 8) => {
+    for (let i = 0; i < n; i++) { S.path(t, v.cam); const e = v.cam.position.clone(); e.y -= 1.65; v.cam.position.set(e.x + from[0], e.y + from[1], e.z + from[2]); v.cam.lookAt(e.x + to[0], e.y + to[1], e.z + to[2]); v.cam.updateMatrixWorld(); S.land.update(0, v.cam); await draw(); }
+    return cell.toDataURL(); } };
+  window.result = { sheet: sheet.toDataURL(), info, backend: HD.info.backend, why: HD.info.webgl || '' };
+} catch (e) { window.result = { error: String(e && e.stack || e) }; }
+</script>

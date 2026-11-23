@@ -21,6 +21,16 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   a second or two each on the test machine. A look used by many things reads its numbers from the material being
   drawn instead (`uniform().onObjectUpdate(({ material }) => ...)`, as `models/vehicle-gpu.js` `own()` and 3D text
   do) and says only the shape of its shader (`lookPatch` `gpuKey`, or `gpuShared` when there is one shape).
+- A material's looks are turned into nodes once, at its first draw (`gpuLooked` in `hd3d-gpu.js`). A look added
+  with `lookPatch()` after that never takes on WebGPU, though it works on WebGL. Add every look a material will
+  need before it is first drawn: a `Land` adds its `sink` look in its constructor (`readySink`, `ground-relief.js`),
+  and only sets it to nothing until there are rings.
+- three's `normalMap()` node finds its tangents from the mesh's `uv` attribute. A mesh with no real uvs (one laid
+  on by position, like the ground's rings) gets a flat normal map with no error. Work out the uvs yourself and
+  write the normal as three's `perturbNormal2Arb` does, from `dFdx`/`dFdy` of the view position and those uvs
+  (`reliefLook` in `ground-relief-gpu.js`).
+- `material.clone()` copies `userData` through JSON. A material that keeps looks, textures or uniforms in
+  `userData` has to blank it round the clone and copy it back by hand (`ringMaterial` in `ground-relief.js`).
 - Never call `renderer.compileAsync` yourself. Every build goes through `compileGPU()` (`src/kit/hd3d.js`), one at a
   time, and takes its depth and picture kind from the pass it is for (`forPass`). A build made for another kind of
   picture never matches the frame, and the frame then builds its own in the middle of play.

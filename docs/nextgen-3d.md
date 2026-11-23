@@ -1454,6 +1454,13 @@ const leafLook = looks.leaves(leafMaterial, { wind: .6 });      // sway, sun glo
   `[x0, z0, x1, z1]`) and puddles as it gets `wet`. `colours` swaps any of `grassA`, `grassB`, `dry`,
   `dirt`, `mud`, `rock`, `forest`, `cropA`, `cropB`, `plough`, `hedge`. `land.masks(fn)` says where each
   ground goes.
+  Near the camera the ground's bumps are real shape, not only painted: grass lumps, stones on rocky
+  ground, furrows, ruts and puddle hollows, out to 10, 16 or 24 m by quality (none on low). Rings of fine
+  squares round the camera do it, each twice as coarse as the one inside, and the land is lowered under
+  them so it never shows through. They only go down: nothing on the ground is buried, and `height()`,
+  rays and physics stay as they were. It needs `land.update(dt, camera)` each frame. On high over 5 m
+  squares it is about 49k triangles. `new Land({ bumps: false })` or `land.bumps = false` turns it off for
+  one land; `gs.hd.HD.groundRelief = false` turns it off everywhere (1..3 picks a quality).
 - **`horizon(land, o)`**: a ring of far ridges from `inner` to `outer` metres that meets the land's
   edge. `lower(x, z)` (0..1) keeps a side low for a view out; `colours: { meadow, forest, rock }`.
   `looks.hills(material)` is its look: woods, clearings and scree from noise.

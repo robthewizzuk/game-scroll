@@ -104,6 +104,7 @@ import { crowdLook } from './crowd-gpu.js';
 import { roomsLook } from './city-gpu.js';
 import { carPaintLook, carGlassLook } from './models/vehicle-gpu.js';
 import { groundPaintLook } from './ground-paint-gpu.js';
+import { reliefLook, sinkLook } from './ground-relief-gpu.js';
 export { groundPaintRender } from './ground-paint-gpu.js';
 import { SpreadFrame, SpreadNode, ownFrames } from './hd3d-gpu-spread.js';
 import { LensNode } from './hd3d-gpu-lens.js';
@@ -635,6 +636,9 @@ export const gpuLooks = {
   carglass: (m, s, o) => carGlassLook(m, s, o, { afterColor, live }),
   // gs.city's ground paint (ground-paint.js, ground-paint-gpu.js): the ground read from the pictures painted round the camera
   groundpaint: (m, s, o) => groundPaintLook(m, s, o, { live }),
+  // real bumps on a gs.outdoors Land near the camera (ground-relief.js, ground-relief-gpu.js): the rings round the camera, and the land lowered under them
+  relief: (m, s, o) => reliefLook(m, s, o, { frameWide, live }),
+  sink: (m, s, o) => sinkLook(m, s, o, { frameWide }),
   // hd3d.js v.room(): box-projected reflections
   room(m, s) {
     const g = s.gpu ||= { rt: new CubeRenderTarget(s.size, { type: HalfFloatType }) };
@@ -669,7 +673,7 @@ export const gpuLooks = {
       return mix(mix(c, grass, float(1).sub(smoothstep(hw.add(.3), hw.add(1.7), edge)).mul(.85)), HG.rgb.mul(dt.r.mul(.8).add(.55)), hedge);
     };
     const G = Fn(() => {
-      const wp = positionWorld.add(ORG), mask = attribute('gsMask', 'vec4'), sc = L('lkScale'), det = u.lkDetail.value;   // (where it is in the world: origin.js)
+      const wp = positionWorld.add(ORG), mask = m.gsMaskNode || attribute('gsMask', 'vec4'), sc = L('lkScale'), det = u.lkDetail.value;   // (gsMaskNode: the masks a ring of real bumps reads from the land: ground-relief-gpu.js)   // (where it is in the world: origin.js)
       const dt = texture(det, wp.xz.mul(sc.x)), dt2 = texture(det, wp.xz.mul(sc.y).add(.37)), nz = texture(u.lkNoise.value, wp.xz.mul(sc.z));
       const grass = mix(mix(gA, gB, smoothstep(.25, .75, nz.r)), L('lkDry'), smoothstep(.55, .85, nz.g).mul(.65)).mul(dt.r.mul(dt2.a.mul(.6).add(.7)).mul(.5).add(.74));
       const farm = mask.x.mul(smoothstep(.3, .5, nz.b.add(.25)));
