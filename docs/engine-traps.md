@@ -169,6 +169,14 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   The order itself is by name, then kind, then node id (`sameText` in `gpu.js`), and most of three's light and
   shadow values have no name: which of two lights was met first decides their order in the text, so the order
   of those ids (never the ids) is in the fingerprint (`blockOrder`).
+- The ids of the block's unnamed values do NOT come in the same order every launch: three makes a light's shadow
+  values (`reference('bias', 'float', shadow)`...) the first time its shadow is drawn and the fog's
+  (`reference('color', 'color', fog)`) when a frame first draws with it, and with no frame waiting for a shader
+  which comes first goes by how the builds fell. Bunker Breakout's shadow and fog values swapped in about one launch
+  in two, every lit shader got another text, and texts-check's launch 3 found kept texts for 55-58% of its builds
+  (2026-11-23). A reference value's own uniform now carries what it reads (`gsKey`, set in `sameText`), the block
+  is ordered by it before the id, and `blockOrder` orders by the same `byKey`. A new unnamed shared value that a
+  kit makes late belongs in the same place: name it, or the order of its id against three's is a coin toss.
 - A small game builds its first shaders within a frame or two of the graphics device being made. Its kept texts
   read from IndexedDB only after that came too late, and the check's later starts found a quarter of them
   (Lighthouse Watch 9 of 34). The row is now read while the device is made, and while a sleeping card is looked at.

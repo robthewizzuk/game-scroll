@@ -245,15 +245,18 @@ function drawn(b) {
   mix(b.scene?.overrideMaterial ? 1 : 0);
 }
 // The values with no name in a block that many shaders share (a light's colour, a shadow's bias: the 'render' group):
-// three lays the block out by its nodes' ids between those (gpu.js sameText puts the names first), and a text is
-// written with that layout. An id is a count of the nodes made so far in this run, so which of two lights was met
-// first decides it: the ORDER of their ids is in the fingerprint (never the ids), and each order has its own text.
+// three lays the block out by its nodes' ids between those (gpu.js sameText puts the names first, then what a value
+// of three's reads: gsKey), and a text is written with that layout. An id is a count of the nodes made so far in this
+// run, so which of two lights was met first decides it: the ORDER of their ids, between values of one key, is in the
+// fingerprint (never the ids), and each order has its own text.
 let block = null;
 const inBlock = n => n.isTextureNode !== true && !n.name && n.groupNode != null && n.groupNode.shared === true;
+/** gpu.js sameText: two unnamed values of a shared block, in the order the block is laid out (after their kind). */
+export const byKey = (x, y) => { const a = x.gsKey || '', b = y.gsKey || ''; return a !== b ? a < b ? -1 : 1 : x.id - y.id; };
 function blockOrder() {
   const B = block; block = null;
   mix(77); mix(B.length);
-  if (B.length > 1) { const by = B.map((n, i) => i).sort((a, b) => B[a].id - B[b].id); for (let i = 0; i < by.length; i++) mix(by[i]); }
+  if (B.length > 1) { const by = B.map((n, i) => i).sort((a, b) => byKey(B[a], B[b])); for (let i = 0; i < by.length; i++) mix(by[i]); }
 }
 /**
  * The fingerprint of a build as it stands (its parts made so far), and the nodes three would update each frame
