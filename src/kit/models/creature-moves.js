@@ -27,11 +27,12 @@ const put = (j, leg, q, A, F, lift = .5) => leg.out ? sideways(j, leg, q, A * .9
 // a tail (or any run of bones) swaying: each bone a little behind the last
 const sway = (j, names, p, amp, lag = .7, up = 0) => names.forEach((n, i) => { j[n] = [up, amp * (1 + i * .35) * S(p * TAU - i * lag), 0]; });
 // wings: m.wings lists each one's bones, left then right (creature.js turns them about the body's length last, as a
-// wing does). Made spread; folded: swung back against the body, the wrist and tip zig-zagged in the wing's own plane
+// wing does). Made spread; folded: swung back against the body (tipped down as far as the body leans up, so a
+// heron's lies along its back rather than standing off it), the wrist and tip zig-zagged in the wing's own plane
 const foldW = (j, m, k = 1) => (m.wings || []).forEach((w, i) => {
   const s = i % 2 ? -1 : 1;
   if (w.length === 1) j[w[0]] = m.wingRest === 'up' ? [0, 0, s * 1.3 * k] : [0, s * 1.25 * k, -s * .2 * k];
-  else { j[w[0]] = [0, s * 1.4 * k, -s * .75 * k]; j[w[1]] = [0, -s * 2.7 * k, 0]; if (w[2]) j[w[2]] = [0, s * 2.65 * k, 0]; }
+  else { j[w[0]] = [-.55 * (m.up || 0) * k, s * 1.4 * k, -s * .75 * k]; j[w[1]] = [0, -s * 2.7 * k, 0]; if (w[2]) j[w[2]] = [0, s * 2.65 * k, 0]; }
 });
 // a wing beat: up and down from the shoulder, the wrist and tip a little behind, the wing turned into the stroke
 const flapW = (j, m, p, amp, mid = .1, lag = .9) => (m.wings || []).forEach((w, i) => {

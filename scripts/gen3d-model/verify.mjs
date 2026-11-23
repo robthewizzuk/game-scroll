@@ -17,6 +17,7 @@ if (!globalThis.document) {
     getImageData: (_x, _y, cw, ch) => new globalThis.ImageData(new Uint8ClampedArray(cw * ch * 4), cw, ch),
     putImageData() {}, fillRect() {}, clearRect() {}, drawImage() {},
     beginPath() {}, arc() {}, fill() {}, stroke() {}, moveTo() {}, lineTo() {}, closePath() {},
+    createRadialGradient: () => ({ addColorStop() {} }), createLinearGradient: () => ({ addColorStop() {} }),   // (a glow's halo)
   });
   globalThis.document = {
     createElement: () => {

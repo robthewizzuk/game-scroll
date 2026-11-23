@@ -211,7 +211,7 @@ function quad(p) {
   }
   // ---- along the back: a mane, spikes; wings
   if (p.mane) for (let i = 0; i < 6; i++) { const q = mix(add(Jn, [0, wh(.4 * lg)[1] * .6, -.06]), add(Jh, [0, hd * .7, -hd * .2]), i / 5); K.add(body, 'mane', { ball: [.022, .05 * p.mane, .05], at: add(q, nd, 0), blend: .02, lumpy: [.03, .008] }); }
-  if (p.hump) K.add(body, 'hide', { ball: [wh(-.04 * lg)[0] * .78, .2 * p.hump, .19 * p.hump], at: [0, top(-.04 * lg) + .04 * p.hump, -.04 * lg], blend: .05, lumpy: fur });   // (a camel's, or a bison's over its shoulders: hump .6)
+  if (p.hump) K.add(body, 'hide', { ball: [wh(-.04 * lg)[0] * 1.05, .2 * p.hump, .3 * p.hump], at: [0, top(-.04 * lg) + .07 * p.hump, -.04 * lg], blend: .08, lumpy: fur });   // (high enough to show over its back: at .04 it sank into the body)   // (a camel's, or a bison's over its shoulders: hump .6)
   if (p.tuft && tails.length) { const tip0 = run(Tb, 3, p.tailL, p.tailA, p.tailCurl)[3]; K.add(tails[tails.length - 1], 'mane', { ball: [.035 * p.tuft, .05 * p.tuft, .035 * p.tuft], at: tip0, blend: .015, lumpy: [.03, .008] }); }   // (a lion's: a tuft at the end)
   if (p.spikes) for (let i = 0; i < 8; i++) { const z = (.36 - i * .115) * lg, s = .06 * p.spikes * (.7 + .3 * sin(i * 1.3 + 1)); K.add(body, 'hard', { taper: [[0, top(z) - .015, z], [0, top(z) + s, z - s * .35]], r: [mx(.014, s * .32), .006], blend: .004 }); }
   let wings = null;
@@ -229,7 +229,7 @@ function batWings(K, root, span, par) {
 
 // ================================================================= birds
 const BIRD = { H: .3, up: .25, bl: .5, bw: .13, bh: .14, neck: .1, neckA: 1, neckR: .05, head: .085, beak: 'cone', beakL: .09, beakR: 1, eyeS: 1, eyeSide: .85, pupil: 'round', tail: .25, tailW: .1, tailA: -.1,
-  wing: .55, chord: .17, leg: 1, shank: .5, foot: 'toes', comb: 0, crest: 0, tufts: 0, hop: 0, coat: 'feathers' };
+  wing: .55, chord: .17, leg: 1, shank: .5, foot: 'toes', comb: 0, crest: 0, tufts: 0, hop: 0, fan: 0, coat: 'feathers' };
 function bird(p) {
   const K = kit(), a = p.up * 1.25, fwd = [0, sin(a), cos(a)], bup = [0, cos(a), -sin(a)], { bl, bw, bh, H } = p, back = .45 - .22 * p.up, fl = [.028, .0045];
   const hipJ = [0, H, 0], B = fr(hipJ, [1, 0, 0], fwd), along = (t, u = 0) => add(add(hipJ, fwd, t * bl), bup, u);
@@ -256,6 +256,12 @@ function bird(p) {
   const Tb = along(-back + .07, bh * .12), tA = p.tailA - a * .6, td = [0, sin(tA), -cos(tA)];
   K.bone('tail1', 'hips', Tb);
   if (p.tail > 0) K.add('tail1', 'wing', tube(fr(Tb, [1, 0, 0], td), [[-.05, p.tailW * .4, .015], [p.tail * .5, p.tailW * .75, .012], [p.tail * .9, p.tailW, .0095], [p.tail, p.tailW * .75, .009]].map(r => [...r, 0, 0, 3]), { blend: .02 }));
+  // a peacock's train (fan: how long): feathers spread up and round behind it like a fan, an eye at each one's end
+  if (p.fan > 0) for (let i = 0; i < 13; i++) {
+    const t = -1.3 + 2.6 * i / 12, dir = unit([Math.sin(t), Math.cos(t) * .9 + .15, -.5]), side = [Math.cos(t), -Math.sin(t), 0], L = p.fan * (1 - .15 * Math.abs(t) / 1.3);
+    K.add('tail1', 'wing', tube(fr(Tb, side, dir), [[0, .018, .012], [L * .45, .05, .008], [L * .85, .085, .007], [L, .05, .006]].map(r => [...r, 0, 0, 3]), { blend: .012 }));
+    K.add('tail1', 'hide', { ball: [.032, .042, .014], at: add(Tb, dir, L * .86), blend: 0 });
+  }
   // ---- wings, made spread (folded is a pose): shoulder, wrist and tip
   const c = p.chord, w = wing(K, { root: add(along(1 - back - .3, bh * .45), [bw * .7, 0, 0]), span: p.wing, par: 'spine', chord: fwd, out: [1, 0, 0], blend: .015,
     rows: [[-.06, c * .4, .017, 0, -c * .2], [.12, c * .52, .015, 0, -c * .25], [.36, c * .55, .012, 0, -c * .3], [.62, c * .47, .011, 0, -c * .42], [.85, c * .3, .0095, 0, -c * .62], [1, c * .08, .009, 0, -c * .85]] });
@@ -449,7 +455,7 @@ const any = (...v) => ({ any: v });
 // Each animal: its kind, how long it is (metres; how tall, for one that stands up), what differs from the
 // kind's usual shape (any(): the seed picks one), its coats ([colour, belly, accent]), patterns and eyes
 const LIKES = {
-  dog: { kind: 'quad', size: .85, p: { head: .108, snout: .13, snoutR: .038, eyeSide: .3, ear: any('flop', 'point'), tail: any('thin', 'thin', 'bushy'), tailA: .55, tailCurl: .25 }, coats: [['#9a7248', '#dcc8a4', '#3d2e22'], ['#d9c9a8', '#f2ecdf', '#8f6f4c'], ['#b8743a', '#f0e4d0', '#f4ece0'], ['#7c7f85', '#cfcfcf', '#34363a'], ['#2f2b29', '#5d5046', '#b98a55']], patterns: ['plain', 'socks', 'patches', 'back'], eyes: ['#5a3a1c', '#3a2a18'] },
+  dog: { kind: 'quad', size: .85, p: { head: .108, snout: .13, snoutR: .038, eyeSide: .3, ear: any('flop', 'point'), tail: 'thin', tailA: .55, tailCurl: .25 }, coats: [['#9a7248', '#dcc8a4', '#3d2e22'], ['#d9c9a8', '#f2ecdf', '#8f6f4c'], ['#b8743a', '#f0e4d0', '#f4ece0'], ['#7c7f85', '#cfcfcf', '#34363a'], ['#2f2b29', '#5d5046', '#b98a55']], patterns: ['plain', 'socks', 'patches', 'back'], eyes: ['#5a3a1c', '#3a2a18'] },
   cat: { kind: 'quad', size: .46, p: { H: .5, arch: .04, gw: .85, gh: .85, tuck: .2, neck: .13, neckA: .6, head: .098, snout: .05, snoutR: .04, cheek: 1, ear: 'point', eyeSide: .22, eyeS: 1.3, pupil: 'slit', tail: 'thin', tailL: .75, tailA: .15, tailCurl: .4, leg: .9 }, coats: [['#c9823c', '#f0dcc0', '#8a4a1c'], ['#77797d', '#c9c9c9', '#3f4144'], ['#2a2726', '#3a3634', '#55504c'], ['#e8dcc8', '#f5f0e6', '#6a4a34']], patterns: ['stripes', 'plain', 'patches', 'socks'], eyes: ['#9db33a', '#d9a520', '#5aa0c8'] },
   horse: { kind: 'quad', size: 2.3, p: { H: .96, gw: 1.02, tuck: .15, gh: 1.22, neck: .42, neckA: .85, neckR: .064, neckB: 2.3, head: .095, headA: .95, snout: .25, snoutR: .05, ear: 'point', earS: .95, eyeSide: .95, eyeS: 1.25, pupil: 'bar', tail: 'hair', tailL: .62, tailA: -1.15, tailCurl: -.1, leg: .8, thigh: 1.55, wrist: .48, hock: .52, foot: 'hoof', mane: 1, coat: 'skin' }, coats: [['#7a4a26', '#8a5830', '#1c1612'], ['#b9763c', '#c98a50', '#e8d8b8'], ['#b8b6b0', '#d8d6d0', '#5a5a5c'], ['#2c2826', '#3a3432', '#141210']], patterns: ['plain', 'socks', 'patches'], eyes: ['#2a1c12'] },
   deer: { kind: 'quad', size: 1.5, p: { H: .86, gw: .8, gh: .85, tuck: .3, neck: .34, neckA: 1.0, neckR: .06, head: .078, headA: .55, snout: .14, snoutR: .038, ear: 'point', earS: 1.35, eyeSide: .9, eyeS: 1.15, tail: 'stub', tailL: .4, leg: .62, thigh: 1.35, wrist: .48, hock: .52, foot: 'hoof', horns: any('antlers', 'none', 'antlers') }, coats: [['#a9743e', '#efe2c8', '#f4ecd8'], ['#8c6a48', '#e4d8c0', '#f0e8d6']], patterns: ['plain', 'spots'], eyes: ['#2a1c12'] },

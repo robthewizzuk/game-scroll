@@ -598,9 +598,33 @@ function edits(a, b, max) {
  * when the word says one and the prompt names none ('flamingo': a pink bird); a word a letter or two from one it knows
  * ('bananna', 'drgaon') becomes that word. { prompt, swaps: [{ word, as, colour? }] }.
  */
+// people and monsters it cannot make yet (characters come later): not the word map's guess but the nearest things it can
+// make. The first is made ('a witch': a witch hat), all are offered (generate.choices), and understood() names the word
+// in `later` ("not known yet"). Only as the thing asked for: 'a pirate ship' and 'a santa hat' are their own things.
+const LATER = {
+  witch: ['witch hat', 'broom', 'cauldron'], wizard: ['wizard hat', 'magic wand', 'spell book'], sorcerer: ['wizard hat', 'magic wand', 'spell book'],
+  angel: ['harp', 'feather', 'wings'], yeti: ['snowman', 'ogre', 'snowflake'], bigfoot: ['ogre', 'boots', 'tree'], knight: ['helmet', 'suit of armour', 'sword', 'shield'],
+  pirate: ['pirate flag', 'treasure chest', 'eyepatch', 'pirate ship'], ninja: ['shuriken', 'katana', 'mask'], samurai: ['katana', 'helmet', 'suit of armour'],
+  zombie: ['gravestone', 'skull', 'bone'], vampire: ['coffin', 'bat', 'cape'], werewolf: ['wolf', 'moon'], mummy: ['sarcophagus', 'pyramid', 'skull'],
+  skeleton: ['skull', 'bone', 'gravestone'], elf: ['bow', 'gift', 'candy cane'], dwarf: ['axe', 'pickaxe', 'helmet'], fairy: ['magic wand', 'wings', 'mushroom'],
+  mermaid: ['shell', 'trident', 'fish'], merman: ['trident', 'shell', 'fish'], genie: ['oil lamp', 'magic orb', 'potion'], clown: ['balloon', 'juggling balls', 'top hat'],
+  king: ['crown', 'throne', 'sword'], queen: ['crown', 'tiara', 'throne'], princess: ['tiara', 'crown', 'castle'], prince: ['crown', 'sword', 'horse'],
+  cowboy: ['cowboy hat', 'lasso', 'horse'], cowgirl: ['cowboy hat', 'lasso', 'horse'], chef: ['frying pan', 'saucepan', 'apron'], cook: ['frying pan', 'saucepan', 'apron'],
+  doctor: ['first aid kit', 'syringe', 'potion'], nurse: ['first aid kit', 'syringe', 'potion'], firefighter: ['fire truck', 'fire hydrant', 'helmet'],
+  fireman: ['fire truck', 'fire hydrant', 'helmet'], farmer: ['tractor', 'garden fork', 'scarecrow'], santa: ['gift', 'sack', 'sleigh'], 'father christmas': ['gift', 'sack', 'sleigh'],
+  soldier: ['army helmet', 'rifle', 'tank'], policeman: ['police car', 'whistle', 'helmet'],
+  'police officer': ['police car', 'whistle', 'helmet'], teacher: ['chalkboard', 'book', 'apple'], superhero: ['cape', 'mask', 'shield'], hero: ['sword', 'shield', 'cape'],
+  pharaoh: ['sarcophagus', 'pyramid', 'crown'], viking: ['axe', 'helmet', 'shield'], caveman: ['bone', 'club', 'rock'], snowboarder: ['snowboard', 'helmet', 'boots'],
+};
+const LATER_ONE = new Set(Object.keys(LATER).filter(k => !k.includes(' ')));
 function readPrompt(text) {
   const net = model.get(), { words, map } = net, swaps = [];
   if (!text || !map) return { prompt: text || '', swaps };
+  const two = text.match(/([A-Za-z]+)[^A-Za-z]+([A-Za-z]+)[^A-Za-z]*$/), two1 = two && (two[1] + ' ' + two[2]).toLowerCase();
+  if (two && LATER[two1] && LATER[two1].length && !LATER_ONE.has(two1)) {   // ('father christmas', 'a police officer': two words)
+    swaps.push({ word: two1, as: LATER[two1][0], later: true });
+    text = text.slice(0, two.index) + LATER[two1][0] + text.slice(two.index + two[0].length);
+  }
   const all = net.spell || (net.spell = [...words, ...map.keys()]);
   const whole = [], all1 = names();   // (names it knows are left whole: 'lion beast', 'wine glass')
   if (net.keep) for (const m of text.matchAll(net.keep)) whole.push([m.index, m.index + m[0].length]);
@@ -609,6 +633,8 @@ function readPrompt(text) {
   const put = new Set(), swap = (raw, at) => {
     const w = raw.toLowerCase(), forms = formsOf(w);
     if (PLAIN.has(w) || inName.has(w) || whole.some(([a, b]) => at >= a && at < b) || forms.some(f => all1.has(f))) return raw;   // (a name it was taught: 'trousers' is not one trouser)
+    const later = forms.find(f => LATER_ONE.has(f));
+    if (later) { if (at !== last) return raw; swaps.push({ word: w, as: LATER[later][0], later: true }); return LATER[later][0]; }   // ('a witch': a witch hat, not yet a witch)
     if (forms.some(f => NAMED_COLOUR[f] || THING_STUFF[f]) && !(at === last && map.has(w))) return raw;   // (a colour or a stuff, unless it is the thing: 'a ruby' is a red gem, 'a ruby sword' a red sword)
     let hit = forms.map(f => map.get(f)).find(Boolean), word = w;
     if (!hit && forms.some(f => words.has(f))) return raw;   // (a word it read: 'lion' it read only in 'lion beast', so the map has it)
@@ -810,7 +836,7 @@ const THING_NAME = () => TN || (TN = new Map(THING_KINDS.flatMap(k => thingOf(k)
 const GUESSED = .5;
 // names the network learnt for the wrong thing, put right ('a drum' is the drum kit, not an oil drum)
 const NAME_FIX = { drum: 'thing.drum', 'snare drum': 'thing.drum', 'bass drum': 'thing.drum', 'metal drum': 'prop.drum', 'steel drum': 'prop.drum',
-  'taro plant': 'tree.taro', 'chain link fence': 'prop.mesh', 'wire fence': 'prop.mesh', 'mesh fence': 'prop.mesh', reed: 'tree.reeds', glider: 'vehicle.plane' };
+  'taro plant': 'tree.taro', 'chain link fence': 'prop.mesh', 'wire fence': 'prop.mesh', 'mesh fence': 'prop.mesh', reed: 'tree.reeds' };
 const tokens = text => String(text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
 // every name it was taught, as its words with single spaces ('t shirt'), to what it makes (an item of items()): the everyday
 // things' own (gen-things.js), the builders' kinds' and the old shapes' (the training set's, in gen-words.js), NAME_FIX
@@ -953,7 +979,7 @@ const LIKE_WORDS = {
   pelican: ['heron', { colour: '#f2f0ea', belly: '#f8f6f2', accent: '#3a3634', wing: '#e8e4dc', pattern: 'tips', beak: '#e8b040', legs: '#5a5650', size: 1.6, build: { beak: 'flat', beakL: .4, beakR: 2.5, head: .07, neck: .22, shank: .3, leg: .8, bw: .14, bh: .15, crest: 0 } }],
   toucan: ['crow', { colour: '#141414', belly: '#f4e8b0', accent: '#141414', pattern: 'plain', beak: '#f08a1c', legs: '#4a7ab8', size: .55, build: { beakL: .2, beakR: 2.1 } }],
   parrot: ['hawk', { colour: '#d82a1c', belly: '#e04a2a', accent: '#2a5ad8', wing: '#2a6ad0', pattern: 'tips', beak: '#ece4d4', legs: '#6a6460', eyes: '#f0ecd8', size: .6, build: { tail: .5, tailW: .06, beakL: .06 } }],
-  peacock: ['chicken', { colour: '#1a5ab8', belly: '#1a4a9a', accent: '#1a8a6a', wing: '#2a8a6a', pattern: 'plain', beak: '#c8c0a8', legs: '#8a8478', size: 1.1, build: { comb: 0, crest: .8, tail: 1.1, tailW: .28, tailA: .5, neck: .14 } }],
+  peacock: ['chicken', { colour: '#1a5ab8', belly: '#1a4a9a', accent: '#1a8a6a', wing: '#2a8a6a', pattern: 'plain', beak: '#c8c0a8', legs: '#8a8478', size: 1.1, build: { comb: 0, crest: .8, tail: .12, tailW: .1, tailA: .5, fan: .5, neck: .14 } }],
   ostrich: ['heron', { colour: '#2a2624', belly: '#3a3430', accent: '#f0ece4', pattern: 'tips', beak: '#d8b898', legs: '#d8a898', size: 2.4, build: { beak: 'cone', beakL: .07, beakR: 1.5, neck: .4, neckR: .04, head: .06, bw: .17, bh: .17, bl: .48, wing: .3, chord: .2, tail: .15, shank: .55, leg: 1.6, crest: 0 } }],
   turkey: ['chicken', { colour: '#5a3e2c', belly: '#4a3424', accent: '#2a2420', pattern: 'tips', comb: '#c8281e', beak: '#d8c8a8', legs: '#c89a8a', size: .9, build: { tail: .5, tailW: .25, tailA: 1.4, comb: 1 } }],
   pigeon: ['crow', { colour: '#8a909a', belly: '#9aa0aa', accent: '#3a6a6a', pattern: 'hood', beak: '#3a3434', legs: '#d8746a', eyes: '#e07a20', size: .32, build: { beakL: .06, beakR: .9 } }],
@@ -1000,6 +1026,25 @@ const LIKE_WORDS = {
   grasshopper: ['ant', { colour: '#7ab83a', belly: '#b8d880', accent: '#4a8a2a', pattern: 'plain', legs: '#5a9a2a', build: { H: .13, head: .08, tw: .06, th: .07, tl: .12, aw: .07, ah: .075, al: .3, abA: -.05, waist: .2, legL: .28, legR: 1.1, ant: .3, mand: 0, eyeS: 1.2 } }],
   moth: ['butterfly', { colour: '#8a7a64', belly: '#a89a84', accent: '#5a4a3a', wing: '#b8a888' }], wasp: ['bee', { colour: '#e8c81c', accent: '#1a1814', build: { fuzz: 0, waist: 1.6 } }], hornet: ['bee', { colour: '#d8a01c', accent: '#3a1c10', build: { fuzz: 0, waist: 1.6 } }],
   'komodo dragon': ['crocodile', { colour: '#6a6250', belly: '#8a826e', accent: '#4a4434', pattern: 'plain', size: 2.6, build: { snout: .15, teeth: 0, spikes: 0, H: .3, leg: .85 } }],
+  // sea, river and odd animals (Rob's 11-23 list): the fish, the shark, the lizard, the mouse, the dog and the beetle changed
+  dolphin: ['shark', { colour: '#7a8898', belly: '#e8ecef', accent: '#5a6878', pattern: 'back', size: 2.2, build: { teeth: 0, mouth: .45, snout: .75, low: 0, coat: 'slick' } }],
+  dolphins: ['shark', { colour: '#7a8898', belly: '#e8ecef', accent: '#5a6878', pattern: 'back', size: 2.2, build: { teeth: 0, mouth: .45, snout: .75, low: 0, coat: 'slick' } }],
+  porpoise: ['shark', { colour: '#6a7480', belly: '#dcdfe2', accent: '#4a545e', pattern: 'back', size: 1.7, build: { teeth: 0, mouth: .35, snout: .45, low: 0, coat: 'slick' } }],
+  orca: ['shark', { colour: '#141416', belly: '#f2f2f0', accent: '#141416', pattern: 'back', size: 6, build: { teeth: 0, mouth: .5, snout: .55, dorsalH: .28, low: 0, coat: 'slick' } }],
+  'killer whale': ['shark', { colour: '#141416', belly: '#f2f2f0', accent: '#141416', pattern: 'back', size: 6, build: { teeth: 0, mouth: .5, snout: .55, dorsalH: .28, low: 0, coat: 'slick' } }],
+  clownfish: ['fish', { colour: '#f07a1c', belly: '#f49a3c', accent: '#f6f4ee', fin: '#e8641c', pattern: 'stripes', size: .1 }],
+  goldfish: ['fish', { colour: '#f08a1c', belly: '#f4b05a', accent: '#f8c870', fin: '#f49a3c', pattern: 'plain', size: .12, build: { tailF: 'fan', tailS: .3 } }],
+  koi: ['fish', { colour: '#f4f0e8', belly: '#f8f6f0', accent: '#e8501c', fin: '#f4ece0', pattern: 'patches', size: .6 }],
+  piranha: ['fish', { colour: '#7a8a8a', belly: '#e0402a', accent: '#5a6a6a', fin: '#c8402a', pattern: 'plain', size: .3, build: { teeth: 5, mouth: .6, bh: .16 } }],
+  'manta ray': ['fish', { colour: '#24262a', belly: '#ecebe6', accent: '#141416', pattern: 'plain', size: 4, build: { bh: .035, bw: .45, peak: .2, snout: .1, dorsal: 'none', tailF: 'point', pect: 0, anal: 0, mouth: .3, eyeS: .6 } }],
+  salamander: ['lizard', { colour: '#1a1a1c', belly: '#2a2a2c', accent: '#f0c81c', pattern: 'spots', size: .22, build: { coat: 'slick', spikes: 0, gw: .95 } }],
+  newt: ['lizard', { colour: '#8a5a2a', belly: '#f08a1c', accent: '#3a2a1a', pattern: 'spots', size: .12, build: { coat: 'slick', spikes: 0 } }],
+  chameleon: ['lizard', { colour: '#5aa83a', belly: '#a8d870', accent: '#e8c83a', pattern: 'stripes', size: .35, build: { spikes: .5, gh: .6 } }],
+  iguana: ['lizard', { colour: '#5a8a3c', belly: '#a8c880', accent: '#3a5a2a', pattern: 'bands', size: 1.2, build: { spikes: 1 } }],
+  meerkat: ['mouse', { colour: '#c8a878', belly: '#e8d8b8', accent: '#3a2e24', pattern: 'mask', size: .3, build: { tail: 'thin', ear: 'round', earS: .5, snout: .08, leg: 1.1 } }],
+  anteater: ['dog', { colour: '#8a7a64', belly: '#a89a84', accent: '#1c1a1a', pattern: 'back', size: 1.8, build: { snout: .32, snoutR: .03, ear: 'round', earS: .45, tail: 'bushy', tailL: .9, tailA: -.1, tailCurl: 0 } }],
+  porcupine: ['mouse', { colour: '#3a3028', belly: '#6a5a4a', accent: '#e8e0d0', pattern: 'back', size: .7, fur: { length: .07, lean: .25 }, build: { gw: 1.35, gh: 1.15, leg: .55, snout: .09, ear: 'round', earS: .5, tail: 'stub' } }],
+  firefly: ['beetle', { colour: '#3a2a1c', belly: '#f0e040', accent: '#e86a2a' }], fireflies: ['beetle', { colour: '#3a2a1c', belly: '#f0e040', accent: '#e86a2a' }],
   pegasus: ['horse', { colour: '#f4f2f0', belly: '#faf8f6', accent: '#e0e4f0', wing: '#f4f2f0', mane: '#e0e4f0', pattern: 'plain', build: { wings: 1.4, mane: 1.2 } }],
 };
 // the animal words, as their words with single spaces ('polar bear')
@@ -1202,7 +1247,8 @@ function labelOf(spec, kind = spec.kind) {
  * A drawing also gets { label: 'your drawing', freeform: true, spec } at the end: the strokes themselves made solid.
  */
 generate.choices = function choices(input, o = {}) {
-  const asked = promptOf(input);
+  const asked = promptOf(input), later = asked && readPrompt(asked).swaps.find(s => s.later);
+  if (later) return LATER[later.word in LATER ? later.word : formsOf(later.word).find(f => LATER[f])].slice(0, Math.max(1, o.n ?? 3)).map(p => ({ ...choices(withPrompt(input, 'a ' + p), { ...o, n: 1 })[0], label: p, standIn: later.word }));   // ('a witch': a witch hat, a broom, a cauldron)
   input = read(input);
   const said = promptOf(input), plan = said ? planOf(said, keep()) : null, first = asked ? planOf(asked, keep()) : null;
   if (plan?.other && isThing(plan.prompt)) input = withPrompt(input, plan.prompt);   // (two things: guesses for the first, 'a sword' of 'a sword with a dragon on it')
@@ -1237,7 +1283,8 @@ generate.choices = function choices(input, o = {}) {
 generate.understood = function understood(input) {
   const said = promptOf(input), r = readPrompt(said), plan = planOf(r.prompt, keep()), asked = planOf(said, keep());
   const one = plan.other && isThing(plan.prompt), what = whatIs(one ? plan.prompt : r.prompt, one && asked.other ? asked.prompt : said);
-  return { ...r, thing: what.named ? what.named.name : null, sure: what.sure, unknown: what.unknown };   // (the thing by the name it was asked for: 'unicorn', not its stand-in's)
+  const later = r.swaps.filter(s => s.later).map(s => s.word);   // (a person or monster it cannot make yet: 'not known yet', and its stand-in made)
+  return { ...r, thing: what.named ? what.named.name : null, sure: what.sure && !later.length, unknown: what.unknown, later };   // (the thing by the name it was asked for: 'unicorn', not its stand-in's)
 };
 
 /**

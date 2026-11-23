@@ -358,7 +358,12 @@ import * as T from 'three';
   assert.ok(flag.thing && flag.kind === 'flag', `a flag: the flag, not what 'a fl...' looks like (${flag.label})`);
   // words it never saw: the nearest it knows, a colour the word says, spelt wrong, run together; real words and names left be
   const read = w => generate.understood(w).prompt;
-  assert.equal(read('a kayak'), 'a boat', 'the word map: a kayak is a boat');
+  assert.equal(read('a barge'), 'a boat', 'the word map: a barge is a boat');
+  // people and monsters it cannot make yet: not a guess, the nearest thing it can make, said as "not known yet"
+  { const u = generate.understood('a witch'), c = generate.choices('a witch');
+    assert.ok(u.later.join() === 'witch' && !u.sure && u.prompt === 'a witch hat' && generate.understood('a witch hat').later.length === 0, `a witch: not known yet, a witch hat made (${JSON.stringify(u)})`);
+    assert.ok(c.length === 3 && c.every(x => x.standIn === 'witch') && c.map(x => x.label).join() === 'witch hat,broom,cauldron', 'a witch: the nearest three offered (' + c.map(x => x.label) + ')');
+    assert.ok(generate.understood('a pirate ship').later.length === 0 && generate.understood('a santa hat').thing === 'hat', 'a person word before a thing is no person: a pirate ship, a santa hat'); }
   assert.equal(read('a bluebird'), 'a blue bird', 'with the colour the word says'); assert.equal(read('a flamingo'), 'a flamingo', 'an animal it has a word for is itself');
   assert.ok(read('a drgaon') === 'a dragon' && read('a bananna') === 'a banana', 'spelt wrong: the word a letter or two away');
   assert.equal(read('a skull'), 'a skull', 'a real word is not spelt wrong (skull is not scull)');
@@ -375,8 +380,8 @@ import * as T from 'three';
   assert.ok(named('a washing machine').thing === 'washing machine' && named('an energy drink').thing === 'energy drink' && read('an energy drink') === 'an energy drink', 'a name of two words is left whole when one word alone would be mapped (drink is not a cup)');
   const zorb = what('a zorbleflux sword');
   assert.ok(zorb.thing === 'sword' && zorb.sure && zorb.unknown.includes('zorbleflux'), 'a word it cannot read changes nothing, and is listed as unknown');
-  const guess = named('a platypus');   // (a seal made a coat, the word map sure of it, until it was taught as an animal)
-  assert.ok(guess.sure === false && guess.confidence <= .5 && generate.choices('a platypus')[0].confidence <= .5, `a word read as a near one (platypus: ${what('a platypus').prompt}) is a guess: not sure, and under .9`);
+  const guess = named('a wombat');   // (a seal made a coat, the word map sure of it, until it was taught as an animal; a platypus, until it was drawn)
+  assert.ok(guess.sure === false && guess.confidence <= .5 && generate.choices('a wombat')[0].confidence <= .5, `a word read as a near one (wombat: ${what('a wombat').prompt}) is a guess: not sure, and under .9`);
   assert.ok(what('an aardvark').prompt.startsWith('a ') && named('a ruby').materials[0][1].colour === '#a8122f', 'the article fits the word put in (an aardvark: a dog); a ruby is a red gem');
   // changes in words: size, spikes, glow
   const { changesOf, planOf } = await import('../../src/kit/models/gen-change.js');

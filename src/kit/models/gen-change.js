@@ -4,6 +4,7 @@
 // planOf(), builds what it names, and puts the changes on with change(). Kit use only.
 import { AdditiveBlending, Box3, BufferGeometry, CanvasTexture, Color, ConeGeometry, ExtrudeGeometry, Float32BufferAttribute, Group, LatheGeometry, Matrix4, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Path, Quaternion, Raycaster, SRGBColorSpace, Shape, ShapeGeometry, Sprite, SpriteMaterial, Vector2, Vector3 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.js';
 import { material } from './materials.js';
 import { lookCopy } from '../looks.js';
@@ -96,6 +97,9 @@ const boundsOf = o => { o.updateMatrixWorld(true); box.makeEmpty(); o.traverseVi
  * second thing's words, for a crest drawn in code ('a lion', 'two crossed swords'); b may then be null, or a function
  * that makes it, called only if it is needed (a lion on a shield is a crest, a cat on a table is a cat).
  */
+// things whose top is a face a picture goes on: 'a book with a dragon on it' has one on its cover, where 'a table with a
+// cat on it' has a cat sat on it
+const FACE_UP = /^(book|books|plate|drum|snare drum|coin|frisbee|tambourine|pizza|cake|tray|board|chessboard|lid|record|notebook|map|envelope|letter|postcard|photo|painting|tablet|phone)$/;
 export function together(a, b, how, o = {}) {
   const g = new Group(); g.name = 'models:together';
   const A = boundsOf(a), sa = A.getSize(new Vector3()), crest = how === 'with' ? crestFor(o.words) : null;
@@ -106,7 +110,8 @@ export function together(a, b, how, o = {}) {
   // that would be on top stands there (a table with a cat on it), as does any other thing (a cake with a candle)
   const flat = sa.z < .3 * Math.min(sa.x, sa.y), side = how === 'with' && !flat ? sideOf(a) : 'front';
   const alive = () => { if (crest) return !isSymbol(crest); const spec = get()?.userData.generatedSpec || {}; return spec.domain === 'creature' || spec.family === 'animals'; };
-  if (how === 'with' && (flat || (crest && isSymbol(crest)) || (side !== 'top' && (crest || get()) && alive()))) {
+  const shows = side !== 'top' || FACE_UP.test(a.userData?.generatedSpec?.thing || '');   // (a book's cover, a plate, a drum's skin: printed on, not stood on)
+  if (how === 'with' && (flat || (crest && isSymbol(crest)) || (shows && (crest || get()) && alive()))) {
     b = crestOn(a, side, crest ? crestMask(crest) : silhouetteMask(get()).mask, !flat);   // (b only lends its outline)
     g.add(a, b);
     const all = boundsOf(g); a.position.x -= all.getCenter(mid).x; b.position.x -= mid.x;
@@ -160,7 +165,21 @@ export function together(a, b, how, o = {}) {
   return g;
 }
 
-const ray = new Raycaster(), hitAt = (o, from, dir) => { ray.set(from, dir); return ray.intersectObject(o, true).find(h => h.object.visible !== false); }, hitOf = (o, from, dir) => hitAt(o, from, dir)?.point;
+// rays onto a thing (where a crest sits, how flat a face is) go through a tree of each mesh's triangles (three-mesh-bvh,
+// made once a geometry, kept while it lives, its triangles left in their order): the same hits as three's own test of
+// every triangle, from a few dozen tests instead of thousands. A skinned or morphing mesh is tested as three does.
+const TREES = new WeakMap(), treeOf = g => { let t = TREES.get(g); if (t === undefined) TREES.set(g, t = g.attributes?.position && !g.morphAttributes?.position?.length ? new MeshBVH(g, { indirect: true }) : null); return t; };
+const ray = new Raycaster(), hitAt = (o, from, dir) => {
+  ray.set(from, dir); const hits = [];
+  o.traverse(m => {
+    if (!m.layers.test(ray.layers)) return;
+    const t = m.isMesh && !m.isSkinnedMesh && !m.isInstancedMesh && !m.isBatchedMesh && m.raycast === Mesh.prototype.raycast && m.geometry ? treeOf(m.geometry) : null;
+    if (!t) { m.raycast(ray, hits); return; }
+    const g = m.geometry, was = g.boundsTree; g.boundsTree = t; try { acceleratedRaycast.call(m, ray, hits); } finally { g.boundsTree = was; }
+  });
+  hits.sort((a, b) => a.distance - b.distance);   // (as three's intersectObject: nearest first)
+  return hits.find(h => h.object.visible !== false);
+}, hitOf = (o, from, dir) => hitAt(o, from, dir)?.point;
 const pct = (v, q) => v.slice().sort((x, y) => x - y)[Math.min(v.length - 1, Math.floor(q * v.length))];
 // a flat thing's front face: rays from the front over its bounds; the middle of the part most of them hit, how wide and
 // tall it is, and what colour
@@ -229,11 +248,13 @@ function sideOf(a) {
 //   - a shield's 'emblem' field: the field goes plain in its own colour and the crest raised in a heraldic tincture
 //     (heraldry's rule: a metal on a colour, a colour on a metal)
 //   - cloth (a flag, a banner, a shirt): printed, flat, dark on light or light on dark
-//   - a blade (a long face of a flat thing): etched, nearly flush and darker than the steel, along it
+//   - a blade (a long face of a flat thing): inlaid in gold, nearly flush, across all of its width
+//   - wood (a crate, a barrel): painted on, as a crate's marks are, pale on dark wood, over its braces too (raised gold
+//     on planks read as a dark smudge, half of it behind the braces)
 //   - metal: low relief in the other metal (gold on steel, dark on gold)
 //   - anything else (wood, stone, paint, plastic): raised in gold, or dark iron on a gold face
 // All but etched have a dark edge; relief and raised clear the face under them (its own colour, plain).
-const CLOTH = /^(fabric|tarp|leather)$/, METAL = /^(metal|rust|corrugated|galvanised|diamond|brushed|gunmetal)$/;
+const CLOTH = /^(fabric|tarp|leather)$/, WOOD = /^(wood|planks|bark|plywood|cardboard)$/, METAL = /^(metal|rust|corrugated|galvanised|diamond|brushed|gunmetal)$/;
 const metalOf = mt => { const r = mt?.userData?.recipe; if (!r) return (mt?.metalness ?? 0) > .5; const n = r.name || (r.graph?.heightBlend || r.graph?.blend)?.[0]?.recipe || ''; return METAL.test(n); };
 function setting(a, face, blade) {
   const r = face.recipe || '', look = face.look || {}, l = face.colour ? new Color(face.colour).getHSL({}).l : .5;
@@ -242,12 +263,15 @@ function setting(a, face, blade) {
     return { kind: 'raised', field, crest: fl > .55 ? '#8e1b1b' : (look.emblem && Math.abs(new Color(look.emblem).getHSL({}).l - fl) > .3 ? look.emblem : '#d4a537'), enamel: fl > .55 };
   }
   if (CLOTH.test(r) || /^(flag|pirate flag|banner|t-shirt|trousers|cloak)$/.test(a.userData?.generatedSpec?.thing || '')) return { kind: 'printed', crest: l > .45 ? '#1c1c1f' : '#f2efe6' };
-  if (blade) return { kind: 'etched', crest: '#34363c' };
+  if (blade) return { kind: 'etched', crest: '#c9a23e' };
+  if (WOOD.test(r)) return { kind: 'printed', crest: l > .45 ? '#1c1c1f' : '#ece3cc', over: true };
   if (face.metal) return { kind: 'relief', crest: contrast(face.colour), clear: true };
   return { kind: 'raised', crest: contrast(face.colour), clear: true };
 }
 const MATS = {};
-const flat = (col, metal, rough) => MATS[col + metal + rough] ||= typeof document === 'undefined' || !metal ? new MeshStandardMaterial({ color: col, metalness: metal, roughness: rough }) : material('brushed', { colour: col });
+// (no real surface detail on a crest's own stuff: the brushed metal's bumps, made for a sword or a car, stood out of a
+// coin's crest as a jumble of dark shards: HD.reliefAuto, relief.js)
+const flat = (col, metal, rough) => MATS[col + metal + rough] ||= (m => { m.userData.noRelief = true; return m; })(typeof document === 'undefined' || !metal ? new MeshStandardMaterial({ color: col, metalness: metal, roughness: rough }) : material('brushed', { colour: col }));
 const contrast = col => { const c = new Color(col || '#888888'), hsl = c.getHSL({}); return hsl.h > .07 && hsl.h < .18 && hsl.s > .3 && hsl.l > .3 ? '#2b2d33' : '#d4a537'; };
 const DEEP = { raised: .05, relief: .035, etched: .006, printed: .003 };   // (how deep each is, of its size)
 const TURN = { top: [new Vector3(1, 0, 0), Math.PI / 2], side: [new Vector3(0, 1, 0), -Math.PI / 2] };
@@ -264,8 +288,12 @@ function crestOn(a, side, mask, round) {
   a.position.set(0, 0, 0); if (turn) a.quaternion.premultiply(turn); a.updateMatrixWorld(true);   // (worked out about its own middle, then put back)
   try {
     const A = boundsOf(a), face = faceOf(a, A), long = face.h > 2.5 * face.w || face.w > 2.5 * face.h, how = setting(a, face, long && !round);
-    const along = how.kind === 'etched' && (face.h > face.w) !== (w.h > w.w), cw = along ? w.h : w.w, ch = along ? w.w : w.h, fit = !round ? .66 : side === 'top' ? .6 : .5;
+    const along = how.kind === 'etched' && (face.h > face.w) !== (w.h > w.w), cw = along ? w.h : w.w, ch = along ? w.w : w.h, fit = how.kind === 'etched' ? .9 : !round ? .66 : side === 'top' ? .6 : .5;
     const k = Math.min(fit * face.w / cw, fit * face.h / ch), size = k * Math.max(w.w, w.h), depth = DEEP[how.kind] * size;
+    // (the face's middle, or a little below or above it where the face is much flatter: on a backpack's pocket, not
+    // bent over the pocket's top edge, where half a key went out of sight and left a '?')
+    const bump = dy => { const zs = []; for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) { const p = hitOf(a, new Vector3(face.at.x + k * cw * (i / 4 - .5), face.at.y + dy + k * ch * (j / 4 - .5), A.max.z + 1), new Vector3(0, 0, -1)); zs.push(p ? p.z : A.min.z); } return pct(zs, .9) - pct(zs, .1); };
+    if (round && !along) { const r0 = bump(0), best = [-.18, .18].map(f => [f * face.h, bump(f * face.h)]).sort((p, q) => p[1] - q[1])[0]; if (best[1] < .5 * r0 && r0 > .15 * size) face.at.y += best[0]; }
     const L = crestLayers(mask, CREST_GRID, size, depth, { Shape, Path, ExtrudeGeometry, ShapeGeometry }, { edge: how.kind === 'etched' ? 0 : undefined, field: how.clear && face.colour ? undefined : 0 });
     const layers = [[L.field, 'emblem field', () => flat(face.colour, face.metal ? .6 : 0, .6)], [L.edge, 'emblem edge', () => flat('#1d1b1a', 0, .7)],
       [L.crest, 'emblem', () => (how.kind === 'printed' ? flat(how.crest, 0, .85) : how.kind === 'etched' ? flat(how.crest, .6, .55) : how.enamel ? flat(how.crest, 0, .35) : flat(how.crest, 1, .3))]].filter(([geo]) => geo);
@@ -282,12 +310,12 @@ function crestOn(a, side, mask, round) {
       if (!m.isMesh || m === face.mesh) return;
       const b = new Box3().setFromObject(m), s = b.getSize(new Vector3()), c = b.getCenter(new Vector3());
       if (b.min.x >= box.min.x && b.max.x <= box.max.x && b.min.y >= box.min.y && b.max.y <= box.max.y && inner.containsPoint(c.setZ(inner.min.z)) &&
-        b.max.z > under + .5 * depth && s.x * s.y < .25 * ground && s.x * s.y * s.z < .03 * sA.x * sA.y * sA.z) gone.push(m);
+        b.max.z > under + .5 * depth && s.x * s.y < Math.max(.25 * ground, .1 * face.w * face.h) && s.x * s.y * s.z < .03 * sA.x * sA.y * sA.z) gone.push(m);
     });
     for (const m of gone) m.removeFromParent();
     if (gone.length) a.updateMatrixWorld(true);
     // (it lies over what is left a little proud of the face, a band, a hoop; through what stands tall on it, a cake's candles)
-    const height = heights(a, A, box.min.x, box.min.y, box.max.x - box.min.x, box.max.y - box.min.y, face.at.z, 1, under + Math.max(2 * depth, .02 * size)), lift = Math.max(.0005, .002 * size);
+    const height = heights(a, A, box.min.x, box.min.y, box.max.x - box.min.x, box.max.y - box.min.y, face.at.z, 1, how.over ? Infinity : under + Math.max(2 * depth, .02 * size)), lift = Math.max(.0005, .002 * size);
     layers.forEach(([geo, name, mat], i) => {
       if (height.range > .2 * depth) geo = layers[i][0] = fine(geo, height, Math.max(.25 * depth, .002 * size), size / 40, size / 10);   // (a face that is not flat: fine enough to lie on it, where it bends)
       const P = geo.attributes.position;   // (each layer a little over the one under it: the field on the face, the edge on it, the crest on top)

@@ -218,10 +218,12 @@ const KINDS = {
     return { grip: [0, 0, 0], fore: null, muzzle: [0, .06, -.02], eject: null, sight: [0, 0, 0], length: 1.6, upright: true, live: bowLive };
   } },
   arrow: { hands: 1, make(b) {                                                                   // its nock at the origin, its point at -z
-    b.cyl('ash', .0042, .0042, .74, [0, 0, -.37], [Z, 0, 0], 6); b.cyl('iron', .0, .007, .045, [0, 0, -.76], [-Z, 0, 0], 4);   // shaft, bodkin head
-    for (let i = 0; i < 3; i++) { const a = i / 3 * Math.PI * 2; b.box('feather', .0008, .014, .1, [Math.sin(a) * .009, Math.cos(a) * .009, -.07], [0, 0, -a]); }
+    // (a little thicker than a real one, with a broad head and tall feathers, so it reads at a game's distance: a real
+    // 8 mm shaft beside a bow was a line a pixel wide)
+    b.cyl('ash', .0055, .0055, .74, [0, 0, -.37], [Z, 0, 0], 6); b.cyl('iron', .0, .016, .06, [0, 0, -.77], [-Z, 0, 0], 4);   // shaft, broad head
+    for (let i = 0; i < 3; i++) { const a = i / 3 * Math.PI * 2; b.box('feather', .0012, .024, .12, [Math.sin(a) * .016, Math.cos(a) * .016, -.08], [0, 0, -a]); }
     b.cyl('string', .0048, .0048, .012, [0, 0, -.006], [Z, 0, 0], 6);
-    return { grip: [0, 0, 0], fore: null, muzzle: [0, 0, -.78], eject: null, sight: [0, 0, 0], length: .78 };
+    return { grip: [0, 0, 0], fore: null, muzzle: [0, 0, -.8], eject: null, sight: [0, 0, 0], length: .8 };
   } },
   quiver: { hands: 1, make(b) {                                                                  // a leather quiver and the arrows in it, its strap's ring at the origin
     b.cyl('hide', .045, .038, .55, [0, -.2, 0], 0, 12); b.cyl('hide', .049, .049, .03, [0, .06, 0], 0, 12); b.cyl('hide', .043, .043, .03, [0, -.47, 0], 0, 12);
@@ -259,11 +261,11 @@ function chevron() { const S = new Shape(); S.moveTo(-.22, -.06); S.lineTo(0, .1
 
 // a bow's limbs and string, its own on each bow (they bend): pull(k) draws it (0 at rest, 1 at full draw), the string to an
 // arrow's length back; or pull(k, point) puts the string's middle at a point in the world (the drawing hand)
-const LIMB = new CylinderGeometry(.007, .017, .66, 8, 12), STRING = new CylinderGeometry(.0016, .0016, 1, 4);
+const LIMB = new CylinderGeometry(.009, .02, .66, 8, 12), STRING = new CylinderGeometry(.0026, .0026, 1, 5);   // (a millimetre and a half of string vanished at any distance a game shows a bow)
 LIMB.translate(0, .33, 0); STRING.translate(0, .5, 0);
 { // (a limb bows away from the archer and its tip curls back: a recurve; straight, a bow read as two sticks)
   const P = LIMB.attributes.position;
-  for (let i = 0; i < P.count; i++) { const t = P.getY(i) / .66; P.setZ(i, P.getZ(i) - .1 * t * t + .07 * t ** 6); }
+  for (let i = 0; i < P.count; i++) { const t = P.getY(i) / .66; P.setZ(i, P.getZ(i) - .3 * t * t + .15 * t ** 6); }
   LIMB.computeVertexNormals();
 }
 function bowLive(out, mat) {

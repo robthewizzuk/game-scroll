@@ -405,7 +405,7 @@ const ARCHETYPES = [
   // 7: Ancient Shrine Portal / Archway
   {
     key: 'portal',
-    names: ['portal', 'shrine', 'shrine portal', 'stone portal', 'arch', 'stone arch'],
+    names: ['portal', 'shrine', 'shrine portal', 'stone portal', 'arch', 'stone arch', 'teleporter', 'warp gate'],
     defFinish: 'runes',
     view: 'xy',
     build(c1, c2, fin, wear) {
@@ -433,7 +433,7 @@ const ARCHETYPES = [
   // 8: Winged Phoenix Emblem / Angelic Totem
   {
     key: 'wingtotem',
-    names: ['winged emblem', 'wing', 'angel statue', 'winged crest', 'phoenix emblem', 'glider'],
+    names: ['winged emblem', 'wing', 'angel statue', 'winged crest', 'phoenix emblem'],
     defFinish: 'emblem',
     view: 'xy',
     build(c1, c2, fin, wear) {
@@ -932,7 +932,7 @@ const ARCHETYPES = [
   // 27: Floating Gimbal Relic / Arcane Orb / Artifact
   {
     key: 'gemstone',
-    names: ['relic', 'artifact', 'arcane orb', 'crystal orb', 'orb', 'amulet', 'gem', 'gemstone', 'jewel', 'diamond'],
+    names: ['relic', 'artifact', 'arcane orb', 'gem', 'gemstone', 'jewel'],
     defFinish: 'crystal',
     view: 'xy',
     build(c1, c2, fin, wear) {
@@ -1095,10 +1095,10 @@ const WEAPON_ALIAS = {
 };
 // More names for each thing (what people type: synonyms, everyday words, a vehicle's styles), on top of its own
 const MORE_NAMES = {
-  'weapon:pistol': ['handgun', 'gun', 'blaster'], 'weapon:revolver': ['six shooter'], 'weapon:smg': ['machine pistol'],
-  'weapon:rifle': ['assault rifle', 'carbine'], 'weapon:sniper': ['sniper rifle'], 'weapon:launcher': ['bazooka'],
-  'weapon:grenade': ['hand grenade'], 'weapon:wrench': ['spanner'], 'weapon:baton': ['nightstick', 'truncheon'],
-  'weapon:mace': ['flail', 'morning star'], 'weapon:spear': ['lance', 'javelin', 'pike'], 'weapon:bow': ['longbow', 'hunting bow'],
+  'weapon:pistol': ['handgun', 'gun', 'blaster'], 'weapon:revolver': ['six shooter'], 'weapon:smg': ['machine pistol', 'machine gun', 'minigun', 'tommy gun'],
+  'weapon:rifle': ['assault rifle', 'carbine', 'musket'], 'weapon:sword': ['cutlass', 'sabre', 'saber', 'rapier', 'scimitar'], 'weapon:sniper': ['sniper rifle'], 'weapon:launcher': ['bazooka'],
+  'weapon:grenade': ['hand grenade'], 'weapon:wrench': ['spanner'], 'weapon:hammer': ['sledgehammer', 'sledge hammer'], 'weapon:baton': ['nightstick', 'truncheon'],
+  'weapon:mace': ['flail', 'morning star'], 'weapon:spear': ['lance', 'javelin', 'pike', 'harpoon'], 'weapon:bow': ['longbow', 'hunting bow'],
   'weapon:quiver': ['arrow quiver'], 'weapon:longsword': ['claymore'],
   'prop:crate': ['box', 'wooden box', 'wooden crate', 'supply crate'], 'prop:barrel': ['keg', 'cask', 'wooden barrel'],
   'prop:drum': ['metal drum'], 'prop:table': ['wooden table'], 'prop:chair': ['seat', 'wooden chair'],
@@ -1125,13 +1125,13 @@ const MORE_NAMES = {
   'creature:heron': ['stork'], 'creature:fish': ['goldfish', 'trout', 'salmon'], 'creature:puffer': ['pufferfish', 'blowfish'],
   'creature:angler': ['anglerfish', 'deep sea fish'], 'creature:beetle': ['bug', 'scarab'], 'creature:ladybird': ['ladybug'],
   'creature:bee': ['bumblebee', 'wasp', 'honeybee'], 'creature:butterfly': ['moth'], 'creature:spider': ['tarantula'],
-  'creature:beast': ['monster'], 'creature:ogre': ['troll', 'giant'], 'creature:imp': ['goblin', 'gremlin'], 'creature:blob': ['slime', 'jelly'],
+  'creature:beast': ['monster'], 'creature:ogre': ['troll', 'giant'], 'creature:imp': ['goblin', 'gremlin'], 'creature:blob': ['slime', 'goo'],
   'creature:serpent': ['snake', 'cobra', 'python'],
   'tree:aspen': ['birch', 'birch tree', 'poplar'], 'tree:pine': ['fir', 'fir tree', 'spruce', 'christmas tree', 'conifer'],
   'tree:bush': ['shrub', 'hedge'], 'tree:palm': ['coconut tree'], 'tree:reeds': ['bulrushes', 'cattails'],
   'tree:flowers': ['tulips', 'daisies', 'flower bed'], 'tree:lily': ['lily pad', 'water lily'], 'tree:oak': ['tree', 'big tree'],
   'building:brick': ['house', 'home'], 'building:timber': ['cabin', 'log cabin', 'wooden house'], 'building:cottage': ['hut', 'farmhouse'],
-  'building:concrete': ['office', 'office block', 'tower block', 'apartment block'], 'building:keep': ['castle', 'stronghold'],
+  'building:concrete': ['office', 'office block', 'tower block', 'apartment block', 'skyscraper', 'high rise'], 'building:keep': ['castle', 'stronghold'],
   'building:timberframe': ['tudor house', 'timber frame house'], 'building:stone': ['stone cottage'],
   'fort:wall': ['rampart', 'battlements'], 'fort:tower': ['watchtower', 'turret'], 'fort:gate': ['gatehouse', 'drawbridge', 'portcullis'],
 };

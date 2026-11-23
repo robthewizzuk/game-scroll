@@ -5274,11 +5274,12 @@ export interface ModelsPart {
      * How a prompt is read: each word it never saw put as one it knows (the word map: 'kayak' a boat, 'flamingo' a pink bird, guess: true; or spelt wrong: 'bananna'). swaps lists them, for saying "made a pink bird for flamingo".
      * thing: what the prompt names by its last words ('a knight shield': 'shield'; 'a rocking horse': 'rocking horse'), null when its last word is no name it knows; that thing is what generate() makes.
      * sure: it is that thing by name, not a guess, so a game can ask "did you mean" (choices()) only when it is false; unknown: the words it could not read at all.
+     * later: people and monsters it cannot make yet ('a witch', 'a knight', 'a pirate'): "not known yet". generate() makes the nearest thing it can (a witch hat, a helmet, a pirate flag; swaps has it, later: true) and choices() offers the nearest few (standIn: the word).
      */
-    understood(input: Loose): { prompt: string; swaps: { word: string; as: string; colour?: string; spelt?: string; guess?: boolean }[]; thing: string | null; sure: boolean; unknown: string[] };
+    understood(input: Loose): { prompt: string; swaps: { word: string; as: string; colour?: string; spelt?: string; guess?: boolean; later?: boolean }[]; thing: string | null; sure: boolean; unknown: string[]; later: string[] };
     spec(input: Loose, o?: Loose): AssetSpec;
     /** The best guesses, best first ("did you mean..."): up to n (3) things it can make, each with how sure it is of all it knows, and its spec (build one with gs.models.assemble(c.spec)). A drawing also gets itself made solid last ({ label: 'your drawing', freeform: true }). */
-    choices(input: Loose, o?: Loose & { n?: number }): { label: string; domain: string; kind: string | null; confidence: number | null; freeform?: boolean; /** One of the everyday things (an apple, a teapot, a guitar), drawn as its code says. */ thing?: boolean; spec: AssetSpec }[];
+    choices(input: Loose, o?: Loose & { n?: number }): { label: string; domain: string; kind: string | null; confidence: number | null; freeform?: boolean; /** One of the everyday things (an apple, a teapot, a guitar), drawn as its code says. */ thing?: boolean; /** A stand-in for a person or monster it cannot make yet: that word ('witch'). */ standIn?: string; spec: AssetSpec }[];
     /** Which words of a prompt the network learned and which it never saw ('pumpkin'), so a game can say it doesn't know a thing. Plurals count as their word. */
     known(input: Loose): { known: string[]; unknown: string[] };
     /** generate() without stopping the game: the mesh and textures made in background workers, the rest a few ms a frame (share: 4). For a thing asked for during play. */
