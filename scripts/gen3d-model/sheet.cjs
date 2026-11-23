@@ -2,7 +2,8 @@
 // three quarters from the front in a Next Gen view, labelled with what the network picked, and prints each one's
 // triangles, meshes and how long it took. `plain` adds under each one that went to a builder (prop, vehicle...) the
 // builder's own thing with its own materials, to compare.
-//   node scripts/gen3d-model/sheet.cjs <out.png> [prompts=wooden crate|police car|...] [sketch=sword,star,tree,squiggle,vase,blob,heart,bottle] [mode=freeform] [shape=round|puffy|flat] [choices] [seed=3] [cols=6] [cell=300x260] [plain] [zoom=3] [--webgpu]
+//   node scripts/gen3d-model/sheet.cjs <out.png> [prompts=wooden crate|police car|...] [sketch=sword,star,tree,squiggle,vase,blob,heart,bottle] [mode=freeform] [shape=round|puffy|flat] [choices] [seed=3] [cols=6] [cell=300x260] [plain] [zoom=3] [review] [per=25] [keep] [metrics] [--webgpu]
+//   review: the review camera (see sheet/index.html); per=25: pages of 25 as <out>-01.jpg...; with SHEET_JSON=<file>, each cell's numbers
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 (async () => {
@@ -20,7 +21,8 @@ const fs = require('fs'), path = require('path');
   await b.close(); await server.close();
   if (res.error || errs.length) { console.log('FAIL', res.error || errs.join('\n')); process.exit(1); }
   fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
-  fs.writeFileSync(out, Buffer.from(res.sheet.split(',')[1], 'base64'));
+  if (res.sheet) fs.writeFileSync(out, Buffer.from(res.sheet.split(',')[1], 'base64'));
+  (res.pages || []).forEach((pg, i) => fs.writeFileSync(out.replace(/\.\w+$/, '') + '-' + String(i + 1).padStart(2, '0') + '.jpg', Buffer.from(pg.split(',')[1], 'base64')));   // (&per)
   for (const l of res.info) console.log(l);
   if (process.env.SHEET_JSON) fs.writeFileSync(process.env.SHEET_JSON, JSON.stringify({ cells: res.cells, cw: res.cw, ch: res.ch, cols: res.cols, backend: res.backend }, null, 1));   // (look-check.cjs reads it)
   console.log('saved', out, '(' + res.backend + ')');
