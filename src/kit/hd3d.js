@@ -4986,7 +4986,9 @@ function reliefMaterial(m) {
   if (!f) {
     const ud = m.userData; m.userData = {};   // (three copies userData through JSON, which would write the height picture out as text)
     try { f = m.clone(); } finally { m.userData = ud; }
-    f.userData = { ...ud }; delete f.userData.pom; delete f.userData.gsLooks; if (f.userData.gsGpu === 'pom') delete f.userData.gsGpu;
+    f.userData = { ...ud }; delete f.userData.pom; delete f.userData.gsLooks;
+    // (a gs.models.material recipe keeps its own WebGPU look, close up sharper than its pictures, as a recipe without depth has it)
+    if (f.userData.gsGpu === 'pom') { const r = ud.recipe; if (r && (r.closeUp || r.solid || r.scatter)) f.userData.gsGpu = 'recipe'; else delete f.userData.gsGpu; }
     for (const n of looksOf(m)) lookPatch(f, n, lookSpec(m, n));
     RELIEF_MATS.set(m, f);
   }
