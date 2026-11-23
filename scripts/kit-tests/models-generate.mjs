@@ -238,6 +238,11 @@ import * as T from 'three';
   const freeBolt = generate({ prompt: 'glowing cyan crystal', sketch: boltStroke }, { mode: 'freeform', res: 16 });
   assert.equal(freeStar.userData.generatedSpec.freeform, true, 'freeform closed star sets spec.freeform');
   assert.equal(freeBolt.userData.generatedSpec.freeform, true, 'freeform open bolt sets spec.freeform');
+  // a drawing read as a potion bottle glows faintly, as the potions it learned did
+  const vaseDrawn = [[{ x: 50, y: 5 }, { x: 62, y: 6 }, { x: 60, y: 18 }, { x: 64, y: 34 }, { x: 78, y: 55 }, { x: 80, y: 72 }, { x: 70, y: 90 }, { x: 64, y: 96 }, { x: 50, y: 97 }]];
+  const readAs = generate.choices({ strokes: vaseDrawn }, { seed: 3 })[0].kind, pot = generate.spec({ strokes: vaseDrawn }, { seed: 3, mode: 'freeform' }).materials[0];
+  assert.equal(readAs, 'potion', 'the vase drawing is read as a potion bottle');
+  assert.ok(pot[0] === 'crystal' && pot[1].glow >= .35, 'a drawn potion glows faintly: ' + JSON.stringify(pot));
   for (const [lbl, obj] of [['freeStar', freeStar], ['freeBolt', freeBolt]]) {
     const bb = new T.Box3().setFromObject(obj), s = bb.getSize(new T.Vector3());
     assert.ok(obj.children.length > 0 && s.x > 0.1 && s.y > 0.1 && s.z > 0.04, `${lbl} builds non-empty 3D mesh`);

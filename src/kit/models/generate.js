@@ -476,7 +476,7 @@ function inferWithConfidence(input, o = {}) {
     // (a thing the prompt names is the one made, whatever else its words brought to mind: 'a knight shield' is a shield)
     const list = ranked(fwd.zk, fwd.zj), named = o.named ? list.find(r => r.item === o.named.item) || (o.named.item.untaught ? { item: o.named.item, p: 0 } : null) : null, best = named || list[0];
     if (named && list[0] !== named && o.named.bare && o.named.bare !== tokens(promptOf(input)).join(' ')) return inferWithConfidence(withPrompt(input, o.named.bare), { ...o, named: { ...o.named, bare: null } });   // (it had another thing in mind: read without it)
-    return { tensor: best.item.thing ? packTensor320(fwd.yc, fwd.zk, o) : tensorFor(net, x, fwd, best.item, o), confidence: named ? (o.named.sure ? 1 : Math.min(best.p, GUESSED)) : best.p, thing: best.item.thing ? best.item.kind : null };
+    return { tensor: best.item.thing ? packTensor320(fwd.yc, fwd.zk, o) : tensorFor(net, x, fwd, best.item, o), confidence: named ? (o.named.sure ? 1 : Math.min(best.p, GUESSED)) : best.p, thing: best.item.thing ? best.item.kind : null, kind: best.item.thing ? null : best.item.kind };
   }
   const tensor = packTensor320(fwd.yc, fwd.zk, o);
   const pDom = softmaxTopProb(fwd.zk, 0, 8);
@@ -494,8 +494,9 @@ function steady(v) {
   return v;
 }
 
+const POTION_GLOW = .35;   // (build-dataset.mjs: a potion's crystal)
 function buildFinalSpec(input, o = {}, inferred = null) {
-  const { tensor, confidence, thing } = inferred || inferWithConfidence(input, o);
+  const { tensor, confidence, thing, kind } = inferred || inferWithConfidence(input, o);
   // an everyday thing (gen-things.js) is drawn as its code says; the network only said which one
   const strokes = extractStrokes(input);
   const spec = thing && !(o.mode === 'freeform' && strokes) ? thingSpec(thing, { seed: o.seed }) : steady(decodeSpec(tensor, o));   // (freeform is for a drawing: a prompt alone is still its thing)
@@ -518,6 +519,10 @@ function buildFinalSpec(input, o = {}, inferred = null) {
         confidence: Number(confidence.toFixed(3)),
       };
       delete out.kind;
+      // a drawing read as a potion bottle glows faintly, as every potion it learned did (0.35: under the line where a
+      // network's glow shows, so it only came through when the network overshot)
+      const m0 = out.materials?.[0];
+      if (kind === 'potion' && Array.isArray(m0) && m0[0] === 'crystal' && !(m0[1]?.glow > 0)) out.materials = [['crystal', { ...m0[1], glow: POTION_GLOW }], ...out.materials.slice(1)];
       return { spec: out, tensor };
     }
   }
