@@ -101,7 +101,7 @@ export default {
   title: 'Whistle Bird',
   tag: 'Casual · Voice',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 30,
   hint: 'The bird flies at the height of your note: hum low, whistle high, go quiet to glide down. Or hold and drag. Fly through the hedge gaps.',
   make,

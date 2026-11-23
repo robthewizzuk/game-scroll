@@ -147,7 +147,7 @@ export default {
   title: 'Ping Pong Rally',
   tag: 'Casual · Sport',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 30,
   hint: 'Drag to move your bat into the ball. Where it hits the bat aims your return; beat the robot near the edges, but keep it on the table. Lose three balls and it is over.',
   make,

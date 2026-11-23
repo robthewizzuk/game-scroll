@@ -141,7 +141,7 @@ export default {
   title: 'Dummy Tumble',
   tag: 'Casual · Physics',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 40,
   hint: 'Drag back from the crash-test dummy and let go to fling it down the stairs. Hard bumps score, head bumps double; knock crates off and land in the bin. Three flings.',
   make,

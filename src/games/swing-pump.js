@@ -85,7 +85,7 @@ export default {
   title: 'Swing Pump',
   tag: 'Casual · Motion',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 30,
   hint: 'Tap (or give the phone a little push) just as the swing stops at each end to go higher. Pumping mid-swing slows you. Swing through the stars before time runs out.',
   make,

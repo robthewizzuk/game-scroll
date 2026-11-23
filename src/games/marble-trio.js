@@ -28,7 +28,11 @@ function make(api) {
 
   return {
     reset() { score = 0; trays = 0; t = 0; drag = null; tx = 0; ty = 0; banner = null; ended = false; holes = []; marbles = []; pegs = []; newTray(); feel.clear(); },
-    resize(w, h) { W = w; H = h; },
+    resize(w, h) {
+      // folded or unfolded mid-round: everything on the tray keeps its place on the tray as the tray changes size
+      const a = TR(); W = w; H = h; const b = TR();
+      for (const o of [...(holes || []), ...(pegs || []), ...(marbles || [])]) { o.x = b.x + (o.x - a.x) * b.w / a.w; o.y = b.y + (o.y - a.y) * b.h / a.h; }
+    },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt;
@@ -100,7 +104,7 @@ export default {
   title: 'Marble Trio',
   tag: 'Casual · Tilt',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 25,
   hint: 'Tilt the phone (or hold and drag) to roll all three marbles at once. Drop each slowly into the hole of its colour before time runs out.',
   make,

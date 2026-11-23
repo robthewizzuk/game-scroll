@@ -118,7 +118,7 @@ export default {
   title: 'Jug Pour',
   tag: 'Casual · Logic',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 25,
   hint: 'Tap a jug, then tap another jug to pour into it, or FILL or EMPTY. Measure exactly the target amount in any jug.',
   make,

@@ -101,7 +101,7 @@ export default {
   title: 'Archery Wind',
   tag: 'Casual · Aim',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 60,
   hint: 'Drag to aim and let go to shoot. Arrows drop and drift with the wind, more at long range, so aim high and into the wind. Ten arrows.',
   make,
