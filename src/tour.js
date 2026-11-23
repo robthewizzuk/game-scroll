@@ -274,6 +274,9 @@ async function tourGame(driver, g, o, live) {
       if (s.failed) { if (!res.errors.length) res.errors.push(s.failed); break; }
       if (s.paused) { collecting = false; if (document.visibilityState === 'visible') driver.resume(); continue; }   // the phone went to another app: carry on when it's back
       if (!made) { if (s.loading || s.asleep) giveUp = Math.max(giveUp, Math.min(most, now) + limit * 2 + 15000); else { made = true; res.loadMs = now - t0; } }
+      // (and the loading screen after Play, while a 3D round gets ready under it: on a slow phone, or the checks' software
+      // graphics, that alone can outlast the time given, and the game was reported as never drawing a frame)
+      if (s.starting && s.state !== 'playing') giveUp = Math.max(giveUp, Math.min(most, now) + limit * 2 + 15000);
       if (s.state === 'playing') {
         collecting = true; overSince = 0; res.played += dt; res.score = Math.max(res.score, s.score || 0);
         if (res.readyMs == null && s.readyMs) res.readyMs = s.readyMs;   // a 3D game's first round: Play to the round starting, behind its loading screen

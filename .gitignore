@@ -19,3 +19,4 @@ scripts/gen3d-model/data/
 
 # Link-preview pictures, one a game (scripts/og-images.cjs)
 dist-og
+plugins/npu/ios/Frameworks/
