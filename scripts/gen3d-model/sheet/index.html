@@ -43,7 +43,7 @@ try {
     v.scene.add(obj); obj.updateMatrixWorld(true); const fit = () => { box.makeEmpty(); obj.traverseVisible(m => { if (m.isMesh) box.expandByObject(m, true); }); }; fit();
     if (box.isEmpty()) box.set(new T.Vector3(-.5, 0, -.5), new T.Vector3(.5, 1, .5));
     if (box.min.y < 0 || box.min.y > .05) { obj.position.y -= box.min.y; obj.updateMatrixWorld(true); fit(); }   // (stood on the ground)
-    box.getSize(size); box.getCenter(mid); const big = Math.max(size.x, size.y, size.z, .2), d = (big * 2.2 + .4) / zoom;
+    box.getSize(size); box.getCenter(mid); const big = Math.max(size.x, size.y, size.z, .1), d = big * 2.6 / zoom;   // (framed by its own size: a life-size pistol fills its cell as a house does)
     v.cam.fov = 34; v.cam.aspect = cw / ch; v.cam.near = .05; v.cam.far = 600; v.cam.updateProjectionMatrix();
     v.cam.position.set(mid.x + d * .62, mid.y + big * .35, mid.z + d * .78); v.cam.lookAt(mid); v.cut?.(); sun.follow(mid.x, 0, mid.z);
     for (let n = 0; n < 4; n++) { v.t = n / 60; v.render(cx, cw, ch); await frame(); }
