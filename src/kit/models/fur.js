@@ -178,11 +178,12 @@ function shell(geo, o = {}) {
 // ================================================================= the layers' materials (shared by every coat of one kind)
 const MATS = new Map();
 function layer(o, i, L) {
-  const key = [o.kind, o.seed, L, i, o.rough, o.root, o.tip, o.colour, o.aniso].join('|'); let m = MATS.get(key);
+  const key = [o.kind, o.seed, L, i, o.rough, o.root, o.tip, o.colour, o.aniso, o.sheen].join('|'); let m = MATS.get(key);
   if (!m) {
-    const t = i / L;
-    // (aniso: a shine stretched across the strands, as off real hair: three's own anisotropy, along the picture's u, which runs across them)
-    m = pbr(o.colour, { rough: o.rough, vertexColors: true, map: strands(o.kind, o.seed), alphaTest: (i - .5) / L, aniso: o.aniso || 0 });
+    const t = i / L, sh = o.sheen > 0 && t > .45 ? o.sheen * (t - .3) / .7 : 0;
+    // (aniso: a shine stretched across the strands, as off real hair: three's own anisotropy, along the picture's u, which runs across them;
+    // sheen: the pale rim the tips of a coat catch against the light, on its outer half only, where the tips are)
+    m = pbr(o.colour, { rough: o.rough, vertexColors: true, map: strands(o.kind, o.seed), alphaTest: (i - .5) / L, aniso: o.aniso || 0, ...(sh ? { sheen: sh, sheenColor: '#c4beb2', sheenRoughness: .5 } : {}) });
     m.color.multiplyScalar(o.root + (o.tip - o.root) * Math.pow(t, .8));   // (dark at the roots, where little light gets in)
     m.name = `fur:${o.kind}:${i}/${L}`; MATS.set(key, m);
   }
@@ -208,7 +209,8 @@ const layersHere = () => LAYERS[HD.tier] ?? 7;
  * picture of strands), auto (false: don't thin out with distance), size (how big
  * the furry thing is, mesh units, for that: twice its bounding sphere's radius otherwise), colors (the strands'
  * colours where they differ from the mesh's: a Float32Array, three a point), cover (how thick the coat is at each point
- * besides its length, 0..1: a Float32Array), aniso (0..1: a shine stretched across the strands, as off hair), shell
+ * besides its length, 0..1: a Float32Array), aniso (0..1: a shine stretched across the strands, as off hair), sheen (0..1: a pale
+ * rim on the outer layers, the light the tips of a coat catch: gs.models.creature's fur has .8), shell
  * (another coat's `shell`, to share its geometry: twins).
  * Returns the coat: shells (its meshes, outermost first, children of the mesh), layers, shell, tris (drawn at
  * full), length and lean (set them any time: a cat's fur standing up, a coat flattened by wind or water), level
@@ -220,7 +222,7 @@ export function fur(mesh, o = {}) {
   const L = mx(0, Math.round(o.layers ?? layersHere()));
   if (!L) return { shells: [], layers: 0, shell: null, tris: 0, length: 1, lean: o.lean ?? .5, level: 0, see: () => 0, dispose() {} };   // (a phone that draws no fur: the mesh as it was)
   const g = o.shell || shell(mesh.geometry, o), skinned = !!mesh.isSkinnedMesh && !!mesh.skeleton;
-  const look = { kind: o.kind === 'hair' ? 'hair' : 'fur', seed: o.seed ?? 1, rough: o.rough ?? .86, root: o.root ?? .65, tip: o.tip ?? 1.5, colour: o.colour ?? o.color ?? '#ffffff', aniso: o.aniso || 0 };
+  const look = { kind: o.kind === 'hair' ? 'hair' : 'fur', seed: o.seed ?? 1, rough: o.rough ?? .86, root: o.root ?? .65, tip: o.tip ?? 1.5, colour: o.colour ?? o.color ?? '#ffffff', aniso: o.aniso || 0, sheen: o.sheen || 0 };
   const shells = [], info = g.userData.fur;
   for (let i = L; i >= 1; i--) {   // the outermost first: what it covers of the ones below is then not drawn at all
     const mat = layer(look, i, L), m = skinned ? new SkinnedMesh(g, mat) : new Mesh(g, mat);

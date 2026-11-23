@@ -16,6 +16,7 @@ import { building, BUILDING_STYLES } from './buildings.js';
 import { fort, FORT_KINDS } from './castle.js';
 import { creature } from './creature.js';
 import { tree, TREE_KINDS } from './trees.js';
+import { lookCopy } from '../looks.js';
 
 const clamp01 = v => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -425,6 +426,8 @@ function areaOf(g) {
   return a;
 }
 const withColours = new WeakMap();   // (a part with vertex colours, its wear, keeps them on its new material)
+// a material that also takes the mesh's own colours (a copy, made once)
+const coloured = mat => { if (mat.vertexColors) return mat; let c = withColours.get(mat); if (!c) { c = lookCopy(mat, mat.clone()); c.vertexColors = true; withColours.set(mat, c); } return c; };   // (its looks kept: lookCopy)
 function applyReskin(root, matMap) {
   if (!matMap) return;
   const meshes = []; root.traverse(o => { if (o.isMesh && !Array.isArray(o.material)) meshes.push(o); });
@@ -439,7 +442,7 @@ function applyReskin(root, matMap) {
     const key = m.userData.materialSlot ?? m.name;
     let mat = (key !== '' && key !== undefined ? matMap[key] : undefined) ?? (matMap.main && (bodies.size ? bodies.has(m.material) : m.material === main) ? matMap.main : undefined) ?? matMap.default;
     if (!mat) continue;
-    if (m.geometry.attributes.color && !mat.vertexColors) { let c = withColours.get(mat); if (!c) { c = mat.clone(); c.vertexColors = true; withColours.set(mat, c); } mat = c; }
+    if (m.geometry.attributes.color) mat = coloured(mat);
     m.material = mat;
   }
 }
@@ -540,7 +543,10 @@ export function assemble(spec, opts = {}, _depth = 0) {
     else if (domain === 'vehicle') root = vehicle(kind || 'car', opt);
     else if (domain === 'building') root = building({ style: kind || 'brick', ...opt, ...(matMap ? { materials: matMap } : {}) });
     else if (domain === 'fort') root = fort({ kind: kind || 'wall', ...opt, ...(matMap ? { materials: matMap } : {}) });
-    else if (domain === 'creature') root = creature({ like: kind || 'dog', ...opt });
+    else if (domain === 'creature') {   // (made of a stuff, 'a stone duck': a statue of one, the stuff all over it)
+      root = creature({ like: kind || 'dog', ...opt, ...(matMap?.main ? { statue: true } : {}) });
+      if (matMap?.main) { const mat = coloured(matMap.main); root.traverse(o => { if (o.isMesh && o.name.startsWith('creature')) o.material = Array.isArray(o.material) ? o.material.map(() => mat) : mat; }); }
+    }
     else if (domain === 'tree') root = tree(kind || 'oak', opt);
     else throw new Error(`gs.models.assemble: unknown domain '${domain}' (try ${DOMAINS.join(', ')})`);
     if (matMap && domain !== 'building' && domain !== 'fort') applyReskin(root, matMap);
