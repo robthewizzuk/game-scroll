@@ -300,64 +300,184 @@ T('fork', 'kitchen', .18, ['fork', 'forks', 'cutlery', 'knife and fork'], [m('br
   ...[-.054, -.018, .018, .054].map(z => cap([.2, .06, z], [.42, .075, z], .012))], { blend: .015 });
 
 // ================================================================ furniture and the home
-T('sofa', 'home', 2, ['sofa', 'couch', 'settee', 'loveseat'], [m('fabric', '#6a7ea8'), m('wood', '#4a3020')], [
-  box(1, .2, .42, 0, .2, 0, 0, { round: .05 }), box(1, .3, .12, 0, .42, -.16, 0, { round: .05 }), box(.1, .22, .44, -.48, .32, 0, 0, { round: .04 }), box(.1, .22, .44, .48, .32, 0, 0, { round: .04 }),
-  box(.46, .08, .34, -.23, .33, .03, 0, { round: .035 }), box(.46, .08, .34, .23, .33, .03, 0, { round: .035 }), ...[[-.45, .18], [.45, .18], [-.45, -.18], [.45, -.18]].map(([x, z]) => cyl(.025, .1, x, .05, z, 1))]);
-T('armchair', 'home', 1, ['armchair', 'arm chair', 'easy chair', 'recliner'], [m('fabric', '#a8503a'), m('wood', '#4a3020')], [
-  box(.8, .3, .8, 0, .3, 0, 0, { round: .08 }), box(.8, .55, .2, 0, .7, -.32, 0, { round: .08 }), box(.16, .3, .8, -.4, .55, 0, 0, { round: .07 }), box(.16, .3, .8, .4, .55, 0, 0, { round: .07 }), ...[[-.35, .32], [.35, .32], [-.35, -.32], [.35, -.32]].map(([x, z]) => cyl(.04, .15, x, .07, z, 1))]);
-T('stool', 'home', .6, ['stool', 'bar stool', 'footstool'], [m('wood', '#9a6a3a')], [cyl(.4, .08, 0, .96, 0, 0, { seg: 28 }), ...ring(3, a => cap([Math.cos(a) * .1, .92, Math.sin(a) * .1], [Math.cos(a) * .32, 0, Math.sin(a) * .32], .04)), tor(.22, .025, 0, .4, 0)], { tile: .1 });
+T('sofa', 'home', 2, ['sofa', 'couch', 'settee', 'loveseat'], [m('fabric', '#6a7ea8'), m('wood', '#4a3020'), m('fabric', '#5e7298')], [
+  box(1, .16, .44, 0, .17, 0, 0, { round: .04 }), box(1, .5, .12, 0, .34, -.16, 0, { round: .05 }),
+  ...[-1, 1].flatMap(s => [box(.09, .33, .44, s * .465, .255, 0, 0, { round: .035 }), cyl(.06, .44, s * .465, .42, 0, 0, { rot: [PI / 2, 0, 0], seg: 20 })]),
+  ...[-1, 1].flatMap(s => [box(.41, .09, .25, s * .21, .295, .09, 2, { round: .04 }), box(.41, .25, .1, s * .21, .45, -.07, 2, { round: .05, rot: [-.15, 0, 0] })]),
+  ...[[-.46, .19], [.46, .19], [-.46, -.19], [.46, -.19]].map(([x, z]) => cylT(.022, .014, .09, x, .045, z, 1))]);
+T('armchair', 'home', 1, ['armchair', 'arm chair', 'easy chair', 'recliner'], [m('fabric', '#a8503a'), m('wood', '#4a3020'), m('fabric', '#94442f')], [
+  box(.8, .22, .76, 0, .24, 0, 0, { round: .06 }), box(.8, .66, .18, 0, .57, -.31, 0, { round: .08, rot: [-.08, 0, 0] }),
+  ...[-1, 1].flatMap(s => [box(.14, .32, .74, s * .38, .38, 0, 0, { round: .06 }), cyl(.085, .74, s * .38, .56, 0, 0, { rot: [PI / 2, 0, 0], seg: 20 })]),
+  box(.58, .1, .6, 0, .4, .07, 2, { round: .05 }), box(.56, .42, .1, 0, .66, -.19, 2, { round: .06, rot: [-.12, 0, 0] }),
+  ...[[-.34, .3], [.34, .3], [-.34, -.3], [.34, -.3]].map(([x, z]) => cylT(.03, .02, .13, x, .065, z, 1))]);
+T('stool', 'home', .6, ['stool', 'bar stool', 'footstool'], [m('wood', '#9a6a3a'), m('wood', '#7a4e2a')], [
+  lathe(smooth([[0, .9], [.36, .9], [.4, .93], [.39, .98], [.34, 1], [0, 1]], 2), 0, { seg: 32 }),
+  ...ring(3, a => cap([Math.cos(a) * .12, .9, Math.sin(a) * .12], [Math.cos(a) * .3, 0, Math.sin(a) * .3], .035, 1)), tor(.23, .02, 0, .35, 0, 1, { seg: 8, tubSeg: 32 })], { tile: .1 });
 T('desk', 'home', 1.3, ['desk', 'writing desk', 'office desk', 'workbench'], [m('wood', '#8a5a32'), m('brushed', '#b0b6bc')], [
   box(1, .05, .5, 0, .58, 0), box(.3, .55, .48, -.33, .28, 0), box(.04, .55, .45, .47, .28, 0), box(.26, .12, .02, -.33, .45, .25, 0, { round: .01 }), box(.26, .12, .02, -.33, .28, .25, 0, { round: .01 }), box(.08, .02, .02, -.33, .45, .265, 1), box(.08, .02, .02, -.33, .28, .265, 1)]);
-T('wardrobe', 'home', 2, ['wardrobe', 'closet', 'cupboard', 'cabinet', 'dresser', 'chest of drawers'], [m('wood', '#7a4e2a'), m('brushed', '#c8a040')], [box(.55, 1, .28, 0, .5, -.01, 0, { round: .01 }), ...part('door@left', [box(.272, .94, .02, -.138, .52, .14, 0, { round: .006 }), cyl(.012, .08, -.03, .55, .16, 1)]), ...part('door@right', [box(.272, .94, .02, .138, .52, .14, 0, { round: .006 }), cyl(.012, .08, .03, .55, .16, 1)])]);
+T('wardrobe', 'home', 2, ['wardrobe', 'closet', 'cupboard', 'cabinet', 'dresser', 'chest of drawers'], [m('wood', '#7a4e2a'), m('brushed', '#c8a040'), m('wood', '#5e3a1e')], [
+  box(.55, .9, .28, 0, .51, -.01, 0, { round: .008 }), box(.6, .035, .32, 0, .975, -.01, 2, { round: .01 }), box(.57, .02, .3, 0, .95, -.01, 2, { round: 0 }), box(.58, .06, .31, 0, .03, -.01, 2, { round: .01 }),
+  ...[-1, 1].flatMap(s => part(s < 0 ? 'door@left' : 'door@right', [box(.272, .86, .02, s * .138, .51, .14, 0, { round: .006 }), box(.2, .36, .012, s * .138, .72, .152, 2, { round: .01 }), box(.2, .3, .012, s * .138, .3, .152, 2, { round: .01 }),
+    cyl(.012, .016, s * .03, .52, .158, 1, { rot: [PI / 2, 0, 0], seg: 12 }), ball(.018, s * .03, .52, .17, 1, { seg: 12 })]))]);
 T('bookshelf', 'home', 1.8, ['bookshelf', 'bookcase', 'book shelf', 'shelves of books', 'library'], [m('wood', '#7a4e2a'), m('fabric', '#a83a2a'), m('fabric', '#2a5a9a'), m('fabric', '#3a8a4a')], [
   box(.6, 1, .04, 0, .5, -.13), box(.04, 1, .3, -.3, .5, 0), box(.04, 1, .3, .3, .5, 0), ...[0, .25, .5, .75, .98].map(y => box(.6, .03, .3, 0, y + .015, 0)),
   ...[0, 1, 2, 3].flatMap(r => Array.from({ length: 9 }, (_, i) => box(.05, .17 + ((i * 7 + r * 3) % 4) * .015, .2, -.24 + i * .058, .03 + r * .25 + .09, 0, 1 + (i + r) % 3, { round: .005 })))]);
-T('rug', 'home', 2, ['rug', 'carpet', 'mat', 'doormat'], [m('fabric', '#a8402a')], [box(1, .02, .65, 0, .01, 0, 0, { round: .005 })]);
+T('rug', 'home', 2, ['rug', 'carpet', 'mat', 'doormat'], [m('fabric', '#a8402a'), m('fabric', '#ead8b0'), m('fabric', '#2a3a6a')], [
+  box(1, .02, .65, 0, .01, 0, 0, { round: .005 }),
+  ...[-1, 1].flatMap(s => [box(.92, .022, .03, 0, .011, s * .28, 1, { round: 0 }), box(.03, .022, .53, s * .445, .011, 0, 1, { round: 0 }), box(.84, .023, .014, 0, .0115, s * .24, 2, { round: 0 }), box(.014, .023, .47, s * .405, .0115, 0, 2, { round: 0 })]),
+  ext([[0, -.2], [.3, 0], [0, .2], [-.3, 0]], .006, 0, .02, 0, 2, { rot: [-PI / 2, 0, 0], bevel: 0 }), ext([[0, -.1], [.15, 0], [0, .1], [-.15, 0]], .006, 0, .023, 0, 1, { rot: [-PI / 2, 0, 0], bevel: 0 }),
+  ...[-1, 1].flatMap(s => Array.from({ length: 16 }, (_, i) => box(.05, .006, .012, s * .52, .005, -.3 + i * .04, 1, { round: 0 })))]);
 T('cushion', 'home', .45, ['cushion', 'pillow', 'pillows', 'beanbag', 'bean bag'], [m('fabric', '#d8a83a'), m('fabric', '#a87a1a')], [
   { puff: around(40, a => .56 - .07 * Math.cos(4 * a)), depth: .34, slot: 0, at: [0, .55, 0] }, ball(.035, 0, .55, .17, 1, { scale: [1, 1, .5] })]);
 T('bathtub', 'home', 1.7, ['bathtub', 'bath', 'tub', 'bath tub'], [m('plastic', '#f4f6f8'), m('brushed', '#c8ced6')], [
   S(box(1, .35, .45, 0, .2, 0, 0, { round: .12 })), S(box(.92, .35, .37, 0, .3, 0, 0, { cut: true, round: .1 })), cyl(.015, .12, .42, .44, -.15, 1), ...[[-.42, .18], [.42, .18], [-.42, -.18], [.42, -.18]].map(([x, z]) => ball(.04, x, .03, z, 1))], { blend: .02 });
-T('toilet', 'home', .75, ['toilet', 'loo', 'lavatory'], [m('plastic', '#f4f6f8')], [lathe([[0, 0], [.18, 0], [.2, .3], [.3, .45], [.32, .5], [0, .5]], 0, { seg: 30, scale: [1, 1, 1.3] }), box(.55, .5, .2, 0, .7, -.3, 0, { round: .04 }), tor(.25, .04, 0, .52, .02, 0, { scale: [1, 1, 1.3] })]);
-T('sink', 'home', .7, ['sink', 'basin', 'washbasin'], [m('plastic', '#f4f6f8'), m('brushed', '#c8ced6')], [cylT(.1, .14, .75, 0, .37, 0), lathe([[0, .72], [.42, .72], [.45, .9], [.41, .9], [.38, .76], [0, .76]], 0, { scale: [1, 1, .75] }), cap([0, .92, -.28], [0, 1.02, -.18], .03, 1)]);
-T('television', 'home', 1.1, ['television', 'tv', 'telly', 'screen', 'monitor', 'computer screen'], [m('plastic', '#1a1c20'), SCREEN()], [box(1, .58, .05, 0, .5, 0, 0, { round: .02 }), box(.94, .52, .01, 0, .5, .026, 1), box(.06, .2, .05, 0, .12, 0), box(.4, .02, .2, 0, .01, 0)]);
-T('laptop', 'home', .35, ['laptop', 'computer', 'notebook computer', 'pc'], [m('brushed', '#b8bec6'), SCREEN(), m('plastic', '#2a2c30')], [box(1, .04, .7, 0, .02, 0, 0, { round: .02 }), box(.85, .01, .4, 0, .045, .05, 2), ...part('lid', [box(1, .65, .03, 0, .34, -.36, 0, { rot: [-.25, 0, 0], round: .02 }), box(.9, .55, .01, 0, .34, -.34, 1, { rot: [-.25, 0, 0] })])]);
-T('phone', 'home', .15, ['phone', 'mobile', 'smartphone', 'mobile phone', 'cellphone', 'cell phone', 'tablet'], [m('plastic', '#1a1c20'), SCREEN()], [box(.48, 1, .05, 0, .5, 0, 0, { round: .06 }), box(.44, .92, .01, 0, .5, .026, 1)]);
+T('toilet', 'home', .75, ['toilet', 'loo', 'lavatory'], [m('plastic', '#f4f6f8'), m('brushed', '#c8ced6')], [
+  lathe(smooth([[0, 0], [.17, 0], [.18, .04], [.15, .2], [.22, .34], [.3, .44], [.32, .5], [0, .5]], 2), 0, { seg: 32, scale: [1, 1, 1.3] }),
+  tor(.25, .035, 0, .525, .02, 0, { seg: 8, tubSeg: 40, scale: [1, 1, 1.3] }), box(.55, .46, .2, 0, .74, -.32, 0, { round: .04 }), box(.58, .04, .23, 0, .985, -.32, 0, { round: .015 }),
+  cyl(.045, .016, 0, 1.012, -.32, 1, { seg: 20 }), cyl(.07, .12, 0, .5, -.24, 0, { seg: 20 })]);
+T('sink', 'home', .7, ['sink', 'basin', 'washbasin'], [m('plastic', '#f4f6f8'), m('brushed', '#c8ced6')], [
+  lathe(smooth([[0, 0], [.14, 0], [.13, .06], [.1, .4], [.12, .62], [.2, .72], [0, .72]], 2), 0, { seg: 28 }),
+  lathe([[0, .72], [.42, .72], [.46, .86], [.46, .92], [.42, .92], [.38, .78], [0, .78]], 0, { seg: 40, scale: [1, 1, .75] }), cyl(.03, .004, 0, .782, 0, 1, { seg: 16 }),
+  sweep([[0, .9, -.29], [0, 1.02, -.28], [0, 1.06, -.22], [0, 1.01, -.15]], .018, 1, { sides: 12, smooth: 3 }), cyl(.035, .03, 0, .91, -.29, 1, { seg: 16 }),
+  ...[-1, 1].flatMap(s => [cyl(.022, .05, s * .13, .94, -.28, 1, { seg: 12 }), box(.07, .014, .014, s * .13, .97, -.28, 1, { round: 0, rot: [0, s * .5, 0] })])]);
+T('television', 'home', 1.1, ['television', 'tv', 'telly', 'screen', 'monitor', 'computer screen'], [m('plastic', '#1a1c20'), SCREEN(), m('brushed', '#55595f')], [
+  box(1, .58, .03, 0, .53, 0, 0, { round: .012 }), box(.6, .36, .05, 0, .52, -.035, 0, { round: .03 }), box(.965, .545, .006, 0, .53, .016, 1, { round: 0 }), box(.05, .008, .005, 0, .253, .016, 2, { round: 0 }),
+  box(.08, .22, .03, 0, .16, -.035, 2, { round: .01 }), cyl(.16, .016, 0, .008, -.02, 2, { scale: [1.5, 1, .7], seg: 40 })]);
+T('laptop', 'home', .35, ['laptop', 'computer', 'notebook computer', 'pc'], [m('brushed', '#b8bec6'), SCREEN(), m('plastic', '#2a2c30'), m('brushed', '#a6acb4')], [
+  box(1, .04, .7, 0, .02, 0, 0, { round: .02 }),
+  ...Array.from({ length: 5 }, (_, r) => Array.from({ length: 13 }, (_, c) => box(r === 4 && c > 3 && c < 9 ? .001 : .058, .008, .052, -.42 + c * .07, .043, -.27 + r * .065, 2, { round: 0 }))).flat(), box(.34, .008, .052, 0, .043, -.01, 2, { round: 0 }),
+  box(.3, .004, .17, 0, .041, .2, 3, { round: 0 }),
+  ...part('lid', [box(1, .65, .03, 0, .34, -.36, 0, { rot: [-.25, 0, 0], round: .02 }), box(.9, .55, .01, 0, .34, -.34, 1, { rot: [-.25, 0, 0], round: 0 })])]);
+T('phone', 'home', .15, ['phone', 'mobile', 'smartphone', 'mobile phone', 'cellphone', 'cell phone', 'tablet'], [m('plastic', '#1a1c20'), SCREEN('#0e1a2e'), m('plastic', '#3a8ee8', { glow: .5 }), m('plastic', '#f2a63a', { glow: .5 })], [
+  box(.48, 1, .05, 0, .5, 0, 0, { round: .06 }), box(.44, .93, .006, 0, .5, .026, 1, { round: 0 }),
+  ...Array.from({ length: 20 }, (_, i) => { const c = i % 4, r = (i / 4) | 0; return box(.07, .07, .004, -.15 + c * .1, .82 - r * .12, .03, 2 + (c + r) % 2, { round: .015, seg: 1 }); }),
+  ...Array.from({ length: 4 }, (_, c) => box(.07, .07, .004, -.15 + c * .1, .12, .03, 3 - c % 2, { round: .015, seg: 1 })), box(.3, .1, .002, 0, .12, .0295, 1, { round: 0 }),
+  box(.16, .16, .012, -.12, .86, -.03, 0, { round: .03 }), ...[[-.155, .895], [-.085, .825]].map(([x, y]) => cyl(.028, .01, x, y, -.038, 1, { rot: [PI / 2, 0, 0], seg: 16 })),
+  box(.006, .12, .02, .243, .72, 0, 0, { round: 0 }), cyl(.012, .004, 0, .94, .03, 0, { rot: [PI / 2, 0, 0], seg: 12 })]);
 T('book', 'home', .25, ['book', 'books', 'novel', 'spellbook', 'spell book', 'diary', 'journal', 'notebook', 'atlas'], [m('leather', '#7a1e1e'), m('paint', '#f2ead8'), m('brushed', '#c8a040')], [
-  box(.7, .16, 1, 0, .08, 0, 0, { round: .02 }), box(.66, .12, .96, .03, .08, 0, 1, { round: .005 }), box(.3, .005, .4, 0, .162, 0, 2)]);
+  box(.7, .018, 1, 0, .009, 0, 0, { round: .006 }), box(.7, .018, 1, 0, .151, 0, 0, { round: .006 }), cyl(.08, 1, -.31, .08, 0, 0, { rot: [PI / 2, 0, 0], seg: 20 }),
+  box(.66, .124, .97, .02, .08, 0, 1, { round: .003 }), ...[-.38, -.32, .32, .38].map(z => cyl(.084, .014, -.31, .08, z, 2, { rot: [PI / 2, 0, 0], seg: 20 })),
+  cyl(.12, .004, .03, .162, 0, 2, { scale: [1, 1, 1.4], seg: 32 }), ...[-1, 1].flatMap(s => [box(.5, .004, .012, .03, .161, s * .42, 2, { round: 0 }), box(.012, .004, .85, .03 + s * .25, .161, 0, 2, { round: 0 })])]);
 T('stack of books', 'home', .3, ['stack of books', 'pile of books', 'books pile'], [m('leather', '#7a1e1e'), m('leather', '#1e4a7a'), m('leather', '#2a6a3a'), m('paint', '#f2ead8')], [
-  box(.8, .14, 1, 0, .07, 0, 0), box(.7, .12, .9, .03, .2, 0, 1, { rot: [0, .2, 0] }), box(.75, .16, .95, -.02, .34, 0, 2, { rot: [0, -.15, 0] }), box(.6, .1, .8, 0, .47, 0, 0, { rot: [0, .4, 0] })]);
-T('picture frame', 'home', .5, ['picture', 'picture frame', 'painting', 'frame', 'portrait', 'photo'], [m('wood', '#a87a3a'), m('paint', '#4a7ab8')], [ext([[-.5, -.4], [.5, -.4], [.5, .4], [-.5, .4]], .06, 0, .4, 0, 0, { holes: [[[-.4, -.3], [-.4, .3], [.4, .3], [.4, -.3]]] }), box(.82, .62, .02, 0, .4, -.01, 1)]);
-T('mirror', 'home', .8, ['mirror', 'looking glass', 'hand mirror'], [m('brushed', '#c8a040'), m('brushed', '#e8eef2')], [S(cyl(.4, .06, 0, .55, 0, 0, { rot: [Math.PI / 2, 0, 0], scale: [1, 1.3, 1] })), cyl(.34, .02, 0, .55, .03, 1, { rot: [Math.PI / 2, 0, 0], scale: [1, 1.3, 1], seg: 36 }), cyl(.04, .2, 0, .08, 0)], { blend: .02 });
+  ...[[.8, .14, 1, 0, .07, 0, 0], [.7, .12, .9, .03, .2, .2, 1], [.75, .16, .95, -.02, .34, -.15, 2], [.6, .1, .8, 0, .47, .4, 0]].flatMap(([w, h, d, x, y, ry, sl]) => {
+    const c = Math.cos(ry), s = Math.sin(ry), at = k => [x + c * k, y, -s * k];
+    return [box(w, .016, d, x, y + h / 2 - .008, 0, sl, { rot: [0, ry, 0], round: .005 }), box(w, .016, d, x, y - h / 2 + .008, 0, sl, { rot: [0, ry, 0], round: .005 }),
+      box(.024, h, d, ...at(-w / 2 + .012), sl, { rot: [0, ry, 0], round: .008 }), box(w - .035, h - .03, d - .03, ...at(.003), 3, { rot: [0, ry, 0], round: 0 })];
+  })]);
+T('picture frame', 'home', .5, ['picture', 'picture frame', 'painting', 'frame', 'portrait', 'photo'], [m('wood', '#a87a3a'), m('paint', '#8ab8e0'), m('paint', '#4a8a3a'), m('paint', '#f2c43a')], [
+  ext([[-.5, -.4], [.5, -.4], [.5, .4], [-.5, .4]], .06, 0, .4, 0, 0, { holes: [[[-.42, -.32], [-.42, .32], [.42, .32], [.42, -.32]]] }),
+  ext([[-.43, -.33], [.43, -.33], [.43, .33], [-.43, .33]], .045, 0, .4, .005, 0, { holes: [[[-.39, -.29], [-.39, .29], [.39, .29], [.39, -.29]]], bevel: .006 }),
+  box(.8, .6, .01, 0, .4, -.005, 1, { round: 0 }),
+  ext([[-.39, -.29], [.39, -.29], [.39, -.04], [.22, .05], [.04, -.05], [-.16, .08], [-.39, -.06]], .006, 0, .4, .003, 2, { bevel: 0, seg: 12 }),
+  ext([[-.39, -.29], [.39, -.29], [.39, -.14], [.1, -.06], [-.39, -.18]], .006, 0, .4, .007, 2, { bevel: 0 }), cyl(.06, .006, .22, .6, .002, 3, { rot: [PI / 2, 0, 0], seg: 24 })]);
+T('mirror', 'home', .8, ['mirror', 'looking glass', 'hand mirror'], [m('brushed', '#c8a040'), m('brushed', '#e8eef2', { gloss: 1 }), m('wood', '#5a3418')], [
+  tor(.3, .028, 0, .58, 0, 0, { rot: [PI / 2, 0, 0], scale: [1, 1, 1.3], tubSeg: 48 }), cyl(.3, .014, 0, .58, 0, 1, { rot: [PI / 2, 0, 0], scale: [1, 1, 1.3], seg: 48 }),
+  ...[-1, 1].flatMap(s => [cap([s * .37, .03, 0], [s * .37, .66, 0], .02, 2, { seg: 12 }), ball(.032, s * .37, .7, 0, 0, { seg: 14 }), cyl(.02, .07, s * .335, .58, 0, 0, { rot: [0, 0, PI / 2], seg: 12 }), box(.08, .03, .26, s * .37, .015, 0, 2, { round: .012 })]),
+  cap([-.37, .1, 0], [.37, .1, 0], .015, 2, { seg: 10 }), ball(.04, 0, .985, 0, 0, { seg: 14 })]);
 T('clock', 'home', .3, ['clock', 'wall clock', 'alarm clock', 'watch face'], [m('paint', '#c8343a'), m('paint', '#f4f2ea'), m('plastic', '#1a1c20')], [
   cyl(.48, .16, 0, .5, 0, 0, { rot: [Math.PI / 2, 0, 0], seg: 40 }), cyl(.42, .02, 0, .5, .08, 1, { rot: [Math.PI / 2, 0, 0], seg: 40 }), box(.03, .32, .012, Math.sin(.55) * .15, .5 + Math.cos(.55) * .15, .095, 2, { rot: [0, 0, -.55] }), box(.04, .2, .012, Math.sin(2.2) * .09, .5 + Math.cos(2.2) * .09, .105, 2, { rot: [0, 0, -2.2] }), cyl(.03, .02, 0, .5, .11, 2, { rot: [Math.PI / 2, 0, 0] }),
   ...ring(12, (a, i) => box(.02, i % 3 ? .04 : .07, .01, Math.sin(a) * .36, .5 + Math.cos(a) * .36, .092, 2, { rot: [0, 0, -a] })),
   ball(.1, -.3, .98, 0), ball(.1, .3, .98, 0), cyl(.03, .14, -.3, .06, 0, 2), cyl(.03, .14, .3, .06, 0, 2)]);
-T('grandfather clock', 'home', 2, ['grandfather clock', 'longcase clock', 'tall clock'], [m('wood', '#5a3418'), m('paint', '#f4f2ea'), m('brushed', '#c8a040')], [box(.3, .7, .2, 0, .35, 0), box(.36, .3, .24, 0, .85, 0), cyl(.12, .02, 0, .85, .12, 1, { rot: [Math.PI / 2, 0, 0], seg: 30 }), cyl(.06, .02, 0, .35, .1, 2, { rot: [Math.PI / 2, 0, 0] }), ext([[-.2, 0], [.2, 0], [0, .1]], .24, 0, 1, 0)]);
-T('lamp shade', 'home', .5, ['table lamp', 'bedside lamp', 'desk lamp', 'lampshade'], [m('fabric', '#f0dca0', { glow: .6 }), m('brushed', '#c8a040')], [lathe([[0, 0], [.25, 0], [.2, .05], [.08, .1], [.06, .5], [0, .55]], 1), lathe([[.18, .5], [.35, .95], [.33, .95], [.16, .52]], 0, { seg: 32 })]);
-T('floor lamp', 'home', 1.7, ['floor lamp', 'standard lamp', 'standing lamp'], [m('fabric', '#f0dca0', { glow: .6 }), m('gunmetal', '#2a2c30')], [cyl(.12, .015, 0, .01, 0, 1), cyl(.012, .82, 0, .42, 0, 1), lathe([[.07, .8], [.16, 1], [.15, 1], [.065, .81]], 0, { seg: 30 })]);
-T('light bulb', 'home', .12, ['light bulb', 'bulb', 'lightbulb', 'idea'], [m('crystal', '#fff4c0', { glow: 1.6 }), m('brushed', '#b8bec6')], [lathe(smooth([[0, 1], [.3, .95], [.4, .75], [.3, .5], [.18, .38], [0, .38]]), 0, { seg: 32 }), lathe([[.18, .38], [.18, .15], [.12, .08], [0, .05]], 1), ...[.32, .26, .2].map(y => tor(.185, .015, 0, y, 0, 1))]);
-T('fan', 'home', .5, ['fan', 'electric fan', 'desk fan', 'ceiling fan'], [m('plastic', '#e8ecf0'), m('plastic', '#3a72c8')], [cylT(.15, .2, .05, 0, .025, 0), cyl(.03, .5, 0, .27, 0), ball(.08, 0, .58, .02), ...part('blades', ring(3, a => ext([[0, 0], [.08, .1], [.06, .3], [-.04, .28], [-.06, .1]], .01, 0, .58, .06, 1, { rot: [0, 0, a] }))), tor(.38, .01, 0, .58, .05, 0, { rot: [Math.PI / 2, 0, 0] })]);
-T('radio', 'home', .3, ['radio', 'boombox', 'stereo', 'speaker', 'loudspeaker'], [m('plastic', '#3a3c42'), m('fabric', '#1a1a1c'), m('brushed', '#b8bec6')], [box(1, .55, .3, 0, .28, 0, 0, { round: .04 }), cyl(.16, .02, -.25, .26, .15, 1, { rot: [Math.PI / 2, 0, 0] }), cyl(.16, .02, .25, .26, .15, 1, { rot: [Math.PI / 2, 0, 0] }), cap([-.35, .6, 0], [.35, .6, 0], .025, 2), box(.03, .1, .03, -.35, .55, 0, 2), box(.03, .1, .03, .35, .55, 0, 2)]);
-T('camera', 'home', .15, ['camera', 'photo camera', 'video camera'], [m('plastic', '#1e2024'), SCREEN('#1a2838'), m('brushed', '#b8bec6')], [box(1, .62, .4, 0, .31, 0, 0, { round: .06 }), cyl(.24, .26, 0, .3, .3, 0, { rot: [Math.PI / 2, 0, 0] }), cyl(.18, .02, 0, .3, .43, 1, { rot: [Math.PI / 2, 0, 0] }), box(.3, .12, .2, -.2, .68, 0), cyl(.06, .06, .35, .66, 0, 2)]);
-T('headphones', 'home', .2, ['headphones', 'headset', 'earphones'], [m('plastic', '#1e2024'), m('leather', '#2a2a2e')], [tor(.38, .04, 0, .5, 0, 0, { rot: [-Math.PI / 2, 0, 0], arc: Math.PI }), cyl(.17, .14, -.4, .45, 0, 1, { rot: [0, 0, Math.PI / 2] }), cyl(.17, .14, .4, .45, 0, 1, { rot: [0, 0, Math.PI / 2] })]);
+T('grandfather clock', 'home', 2, ['grandfather clock', 'longcase clock', 'tall clock'], [m('wood', '#5a3418'), m('paint', '#f4f2ea'), m('brushed', '#c8a040'), GLASS()], [
+  box(.34, .16, .22, 0, .08, 0, 0, { round: .01 }), box(.36, .02, .24, 0, .16, 0, 0, { round: 0 }), box(.26, .52, .17, 0, .43, 0, 0, { round: .008 }), box(.32, .03, .21, 0, .695, 0, 0, { round: .006 }),
+  box(.13, .34, .005, 0, .44, .088, 3, { round: 0 }), cyl(.045, .008, 0, .33, .075, 2, { rot: [PI / 2, 0, 0], seg: 24 }), box(.008, .22, .004, 0, .45, .075, 2, { round: 0 }),
+  box(.34, .26, .22, 0, .84, 0, 0, { round: .01 }), cyl(.11, .01, 0, .84, .112, 1, { rot: [PI / 2, 0, 0], seg: 36 }), tor(.11, .008, 0, .84, .113, 2, { rot: [PI / 2, 0, 0], seg: 6, tubSeg: 36 }),
+  ...ring(12, (a, i) => box(.008, i % 3 ? .014 : .024, .003, Math.sin(a) * .09, .84 + Math.cos(a) * .09, .118, 0, { rot: [0, 0, -a], round: 0 })),
+  box(.01, .07, .004, .015, .865, .12, 0, { rot: [0, 0, -.6], round: 0 }), box(.012, .05, .004, -.018, .83, .122, 0, { rot: [0, 0, 2.3], round: 0 }),
+  ...[-1, 1].map(s => cyl(.012, .24, s * .15, .84, .1, 2, { seg: 12 })),
+  ext([[-.19, 0], [.19, 0], [.19, .03], [.08, .06], [0, .1], [-.08, .06], [-.19, .03]], .24, 0, .97, 0, 0, { bevel: .01 }), ...[-.17, .17].map(x => ball(.02, x, 1.02, .1, 2, { seg: 12 })), ball(.026, 0, 1.09, 0, 2, { seg: 14 })]);
+T('lamp shade', 'home', .5, ['table lamp', 'bedside lamp', 'desk lamp', 'lampshade'], [m('fabric', '#f0dca0', { glow: .6 }), m('brushed', '#c8a040'), m('plastic', '#3a6a8a', { gloss: .7 })], [
+  lathe(smooth([[0, 0], [.2, 0], [.21, .03], [.12, .07], [.17, .2], [.18, .3], [.1, .42], [.05, .46], [.03, .52], [0, .52]], 2), 2, { seg: 40 }),
+  cyl(.012, .14, 0, .58, 0, 1, { seg: 10 }), ball(.02, 0, .99, 0, 1, { seg: 12 }),
+  lathe([[.16, .5], [.34, .95], [.33, .95], [.155, .51]], 0, { seg: 64, ribs: 24, rib: .04 })]);
+T('floor lamp', 'home', 1.7, ['floor lamp', 'standard lamp', 'standing lamp'], [m('fabric', '#f0dca0', { glow: .6 }), m('gunmetal', '#2a2c30'), m('brushed', '#c8a040')], [
+  lathe(smooth([[0, 0], [.12, 0], [.125, .008], [.1, .02], [.02, .03], [0, .03]], 2), 1, { seg: 32 }), cyl(.012, .8, 0, .43, 0, 1, { seg: 12 }),
+  ...[.2, .55].map(y => cyl(.016, .02, 0, y, 0, 2, { seg: 12 })), cyl(.01, .03, .018, .7, 0, 2, { rot: [0, 0, PI / 2], seg: 8 }),
+  lathe([[.07, .8], [.16, 1], [.15, 1], [.065, .81]], 0, { seg: 48, ribs: 18, rib: .04 }), ball(.012, 0, .84, 0, 2, { seg: 10 })]);
+T('light bulb', 'home', .12, ['light bulb', 'bulb', 'lightbulb', 'idea'], [m('crystal', '#fff4c0', { glow: 1.2 }), m('brushed', '#b8bec6'), m('crystal', '#ffd070', { glow: 3 }), m('plastic', '#2a2a2e')], [
+  lathe(smooth([[0, 1], [.3, .95], [.4, .75], [.3, .5], [.18, .38], [0, .38]]), 0, { seg: 32 }),
+  lathe(smooth([[.18, .38], [.185, .32], [.18, .3], [.185, .26], [.18, .24], [.185, .2], [.17, .16], [.12, .1], [.06, .07], [0, .07]], 1), 1, { seg: 28 }),
+  cyl(.05, .04, 0, .06, 0, 3, { seg: 16 }), cyl(.03, .02, 0, .03, 0, 1, { seg: 12 })]);
+T('fan', 'home', .5, ['fan', 'electric fan', 'desk fan', 'ceiling fan'], [m('plastic', '#e8ecf0'), m('plastic', '#3a72c8'), m('brushed', '#c8ced6')], [
+  lathe(smooth([[0, 0], [.2, 0], [.21, .02], [.15, .05], [0, .06]], 2), 0, { seg: 32 }), ...[-.04, .0, .04].map((x, i) => cyl(.012, .01, x - .02 + .1, .055, .1, 1 - (i % 2), { seg: 10 })),
+  cyl(.03, .5, 0, .3, 0, 0, { seg: 16 }), ball(.09, 0, .58, -.03, 0, { scale: [1, 1, 1.3], seg: 18 }), cyl(.04, .05, 0, .58, .06, 0, { rot: [PI / 2, 0, 0], seg: 16 }),
+  ...part('blades', [...ring(3, a => ext([[0, 0], [.08, .1], [.06, .3], [-.04, .28], [-.06, .1]], .01, 0, .58, .09, 1, { rot: [0, 0, a] })), ball(.04, 0, .58, .1, 1, { scale: [1, 1, .6], seg: 14 })]),
+  ...[.38, .26, .14].flatMap(r => [tor(r, .006, 0, .58, .14, 2, { rot: [PI / 2, 0, 0], seg: 4, tubSeg: 40 }), tor(r, .006, 0, .58, .04, 2, { rot: [PI / 2, 0, 0], seg: 4, tubSeg: 40 })]),
+  ...ring(12, a => cap([Math.cos(a) * .38, .58 + Math.sin(a) * .38, .14], [Math.cos(a) * .04, .58 + Math.sin(a) * .04, .15], .004, 2, { seg: 4 })), tor(.38, .016, 0, .58, .09, 2, { rot: [PI / 2, 0, 0], seg: 6, tubSeg: 40, scale: [1, 2, 1] })]);
+T('radio', 'home', .3, ['radio', 'boombox', 'stereo', 'speaker', 'loudspeaker'], [m('plastic', '#3a3c42'), m('fabric', '#1a1a1c'), m('brushed', '#b8bec6'), m('plastic', '#d84a2a')], [
+  box(1, .55, .3, 0, .28, 0, 0, { round: .04 }),
+  ...[-1, 1].flatMap(s => [tor(.16, .014, s * .3, .26, .15, 2, { rot: [PI / 2, 0, 0], seg: 6, tubSeg: 36 }), lathe([[0, -.02], [.155, 0], [.07, -.05], [0, -.06]], 1, { seg: 32, rot: [PI / 2, 0, 0], at: [s * .3, .26, .16] }), ball(.035, s * .3, .26, .13, 2, { seg: 14 })]),
+  box(.24, .16, .01, 0, .3, .152, 1, { round: 0 }), box(.2, .04, .006, 0, .44, .152, 2, { round: 0 }), ...Array.from({ length: 5 }, (_, i) => box(.03, .02, .03, -.08 + i * .04, .565, .05, i === 0 ? 3 : 2, { round: 0 })),
+  cyl(.03, .02, .4, .48, .15, 2, { rot: [PI / 2, 0, 0], seg: 16 }), cyl(.03, .02, -.4, .48, .15, 2, { rot: [PI / 2, 0, 0], seg: 16 }),
+  sweep([[-.38, .55, 0], [-.36, .68, 0], [-.2, .72, 0], [.2, .72, 0], [.36, .68, 0], [.38, .55, 0]], .025, 2, { sides: 10, smooth: 3 })]);
+T('camera', 'home', .15, ['camera', 'photo camera', 'video camera'], [m('plastic', '#1e2024'), GLASS('#3a5a7a', .7), m('brushed', '#b8bec6'), m('leather', '#3a2a22')], [
+  box(1, .58, .36, 0, .33, 0, 0, { round: .05 }), box(1.004, .34, .364, 0, .3, 0, 3, { round: .04 }), box(.2, .62, .1, -.42, .34, .17, 3, { round: .05 }),
+  cyl(.25, .1, 0, .3, .23, 2, { rot: [PI / 2, 0, 0], seg: 36 }), cyl(.23, .14, 0, .3, .35, 0, { rot: [PI / 2, 0, 0], seg: 36 }), ...[.3, .4].map(z => tor(.232, .012, 0, .3, z, 2, { rot: [PI / 2, 0, 0], seg: 4, tubSeg: 36 })),
+  cyl(.2, .02, 0, .3, .42, 0, { rot: [PI / 2, 0, 0], seg: 36 }), lathe([[0, .01], [.17, 0], [.17, -.01], [0, -.01]], 1, { seg: 36, rot: [PI / 2, 0, 0], at: [0, .3, .425] }),
+  box(.3, .14, .22, -.18, .68, 0, 0, { round: .03 }), box(.14, .06, .02, .28, .52, .18, 2, { round: .01 }), cyl(.05, .04, .33, .64, 0, 2, { seg: 18 }), cyl(.055, .03, .14, .635, 0, 0, { seg: 18 }),
+  ...[-1, 1].map(s => box(.04, .05, .04, s * .5, .55, 0, 2, { round: .01 }))]);
+T('headphones', 'home', .2, ['headphones', 'headset', 'earphones'], [m('plastic', '#1e2024'), m('leather', '#2a2a2e'), m('brushed', '#9aa0a8')], [
+  sweep(ring(12, a => a).slice(0, 7).map(a => [-Math.cos(a / 1) * .4, .48 + Math.sin(a) * .44, 0]).map((p, i) => i === 0 ? p : p), .025, 0, { flat: [1.8, 1], sides: 12, smooth: 3 }),
+  sweep(ring(12, a => a).slice(1, 6).map(a => [-Math.cos(a) * .38, .48 + Math.sin(a) * .42, 0]), .03, 1, { flat: [1.5, 1], sides: 12, smooth: 3 }),
+  ...[-1, 1].flatMap(s => [box(.025, .16, .05, s * .4, .5, 0, 2, { round: .01 }), cyl(.17, .1, s * .42, .4, 0, 0, { rot: [0, 0, PI / 2], scale: [1, 1, 1.15], seg: 32 }),
+    tor(.12, .05, s * .36, .4, 0, 1, { rot: [0, 0, PI / 2], scale: [1, 1, 1.15], seg: 10, tubSeg: 28 }), cyl(.08, .012, s * .475, .4, 0, 2, { rot: [0, 0, PI / 2], seg: 24 })])]);
 T('gift', 'home', .3, ['gift', 'present', 'parcel', 'package', 'gift box', 'christmas present', 'birthday present'], [m('paint', '#c8243a'), m('fabric', '#f2c43a')], [
-  box(.9, .7, .9, 0, .35, 0, 0, { round: .01 }), box(.92, .72, .14, 0, .35, 0, 1, { round: .005 }), box(.14, .72, .92, 0, .35, 0, 1, { round: .005 }), tor(.12, .04, -.1, .76, 0, 1, { rot: [0, 0, Math.PI / 2 + .5] }), tor(.12, .04, .1, .76, 0, 1, { rot: [0, 0, Math.PI / 2 - .5] })]);
+  box(.9, .7, .9, 0, .35, 0, 0, { round: .01 }), box(.92, .6, .92, 0, .3, 0, 0, { round: .005 }), box(.94, .12, .94, 0, .66, 0, 0, { round: .01 }),
+  box(.96, .72, .14, 0, .35, 0, 1, { round: .005 }), box(.14, .72, .96, 0, .35, 0, 1, { round: .005 }),
+  ...[-1, 1].map(s => sweep([[0, .73, 0], [s * .08, .82, .02], [s * .2, .86, 0], [s * .24, .78, 0], [s * .12, .74, 0], [0, .73, 0]], .035, 1, { flat: [1, .35], sides: 12, smooth: 3, normal: [0, 0, 1] })),
+  ...[-1, 1].map(s => blade([[0, .72, .03], [s * .05, .725, .14], [s * .09, .72, .26]], .09, 1, { normal: [0, 1, 0], smooth: 3 })), ball(.055, 0, .74, 0, 1, { scale: [1, .8, 1], seg: 16 })]);
 T('envelope', 'home', .22, ['envelope', 'letter', 'mail', 'postcard'], [m('paint', '#f2ead8'), m('plastic', '#c8243a'), m('paint', '#d8ccb0')], [
   box(1, .62, .02, 0, .32, 0, 0, { round: .005, rot: [-.25, 0, 0] }), ext([[-.5, 0], [.5, 0], [0, -.34]], .004, 0, .32 + .31 * Math.cos(.25), .012 + .31 * Math.sin(.25) * 1.06, 2, { rot: [-.25, 0, 0], bevel: 0 }),
   cyl(.06, .02, 0, .32 + .02 * Math.cos(.25), .02 + .02 * Math.sin(.25) * 3, 1, { rot: [Math.PI / 2 - .25, 0, 0] })]);
 T('pencil', 'home', .18, ['pencil', 'pencils', 'crayon', 'pen', 'colouring pencil'], [m('paint', '#f2c43a'), m('wood', '#e6c28a'), m('plastic', '#2a2a2e'), m('plastic', '#f08aa0')], [
   cyl(.06, .8, 0, .06, 0, 0, { rot: [0, 0, Math.PI / 2], seg: 6 }), cone(.06, .14, .4, .06, 0, 1, { rot: [0, 0, -Math.PI / 2], seg: 6 }), cone(.022, .05, .49, .06, 0, 2, { rot: [0, 0, -Math.PI / 2] }), cyl(.062, .1, -.45, .06, 0, 3, { rot: [0, 0, Math.PI / 2] })]);
-T('paintbrush', 'home', .25, ['paintbrush', 'paint brush', 'brush'], [m('wood', '#c8343a'), m('brushed', '#b8bec6'), m('fabric', '#3a2a1a')], [cylT(.03, .045, .6, -.15, .05, 0, 0, { rot: [0, 0, Math.PI / 2] }), cyl(.05, .12, .2, .05, 0, 1, { rot: [0, 0, Math.PI / 2] }), S(ball(.06, .33, .05, 0, 2, { scale: [2.2, 1, .7] }))]);
-T('globe', 'home', .4, ['globe', 'world globe', 'earth globe', 'world', 'earth', 'planet earth'], [m('paint', '#2a6ab8'), m('brushed', '#c8a040'), m('wood', '#5a3418')], [ball(.34, 0, .55, 0, 0, { seg: 32 }), tor(.38, .015, 0, .55, 0, 1, { rot: [0, 0, Math.PI / 2 - .4] }), cyl(.02, .2, 0, .12, 0, 1), cyl(.2, .04, 0, .02, 0, 2)]);
-T('telescope', 'home', 1, ['telescope', 'spyglass', 'binoculars'], [m('brushed', '#c8a040'), m('gunmetal', '#2a2c30')], [cylT(.07, .05, .7, 0, .62, 0, 0, { rot: [0, 0, 1.1] }), ...ring(3, a => cap([0, .5, 0], [Math.cos(a) * .3, 0, Math.sin(a) * .3], .015, 1))]);
-T('magnifying glass', 'home', .2, ['magnifying glass', 'magnifier', 'lens'], [m('brushed', '#c8a040'), GLASS(), m('wood', '#5a3418')], [tor(.25, .03, 0, .7, 0, 0, { rot: [Math.PI / 2, 0, 0] }), cyl(.24, .015, 0, .7, 0, 1, { rot: [Math.PI / 2, 0, 0], seg: 36 }), cylT(.04, .05, .4, 0, .27, 0, 2)]);
-T('trophy', 'home', .35, ['trophy', 'cup trophy', 'award', 'prize', 'champion cup'], [m('brushed', '#e2b84b'), m('marble', '#2a2a2e')], [
-  lathe([[0, .38], [.04, .38], [.05, .45], [.3, .6], [.36, 1], [.33, 1], [.28, .62], [0, .5]], 0, { seg: 36 }), tor(.12, .025, .37, .78, 0, 0, { rot: [Math.PI / 2, 0, 0] }), tor(.12, .025, -.37, .78, 0, 0, { rot: [Math.PI / 2, 0, 0] }), cylT(.05, .08, .1, 0, .33, 0), box(.36, .28, .36, 0, .14, 0, 1)]);
-T('medal', 'home', .1, ['medal', 'gold medal', 'badge', 'coin medal'], [m('brushed', '#e2b84b'), m('fabric', '#2a5ab8')], [cyl(.25, .04, 0, .28, 0, 0, { rot: [Math.PI / 2, 0, 0], seg: 32 }), ext([[-.12, .5], [.12, .5], [.05, 1], [-.05, 1]], .01, 0, 0, 0, 1)]);
-T('umbrella', 'home', 1, ['umbrella', 'parasol', 'brolly'], [m('fabric', '#c8243a'), m('wood', '#3a2414')], [lathe([[0, 1], [.25, .95], [.45, .82], [.5, .76], [0, .8]], 0, { seg: 8 }), cyl(.012, .8, 0, .42, 0, 1), tor(.06, .015, -.06, .03, 0, 1, { rot: [Math.PI / 2, 0, 0], arc: Math.PI })]);
-T('soap', 'home', .09, ['soap', 'bar of soap'], [m('plastic', '#f0c8d8')], [box(1, .4, .6, 0, .2, 0, 0, { round: .18 })]);
-T('toilet roll', 'home', .11, ['toilet roll', 'toilet paper', 'loo roll', 'paper roll'], [m('fabric', '#f8f6f2')], [lathe([[.12, 0], [.45, 0], [.45, 1], [.12, 1]], 0, { seg: 32 })]);
-T('toothbrush', 'home', .18, ['toothbrush', 'tooth brush'], [m('plastic', '#3a9ae8'), m('fabric', '#f4f4f4')], [box(1, .07, .1, 0, .04, 0, 0, { round: .03 }), box(.2, .1, .08, .38, .12, 0, 1, { round: .01 })]);
+T('paintbrush', 'home', .25, ['paintbrush', 'paint brush', 'brush'], [m('wood', '#c8343a', { gloss: .6 }), m('brushed', '#c8ced6'), m('fabric', '#3a2a1a'), m('paint', '#2a6ab8')], [
+  sweep([[-.62, .05, 0], [-.45, .05, 0], [-.2, .05, 0], [.05, .05, 0], [.14, .05, 0]], [.028, .035, .042, .04, .034], 0, { sides: 16, smooth: 3 }),
+  cylT(.042, .036, .12, .2, .05, 0, 1, { rot: [0, 0, -PI / 2], seg: 24 }), ...[.16, .18].map(x => tor(.038, .005, x, .05, 0, 1, { rot: [0, 0, PI / 2], seg: 4, tubSeg: 20 })),
+  lathe(smooth([[0, 0], [.04, 0], [.05, .05], [.045, .1], [.025, .15], [0, .17]], 2), 2, { seg: 24, rot: [0, 0, -PI / 2], at: [.26, .05, 0], scale: [1, 1, .75] }),
+  lathe(smooth([[0, .11], [.042, .11], [.028, .15], [.012, .168], [0, .174]], 2), 3, { seg: 24, rot: [0, 0, -PI / 2], at: [.26, .05, 0], scale: [1, 1, .77] })]);
+T('globe', 'home', .4, ['globe', 'world globe', 'earth globe', 'world', 'earth', 'planet earth'], [m('paint', '#2a6ab8'), m('brushed', '#c8a040'), m('wood', '#5a3418'), m('paint', '#4a9a4a')], [
+  ball(.34, 0, .55, 0, 0, { seg: 40 }),
+  ...[[.3, .4, 1.4, 1], [.5, -.3, 1, 1.6], [2, .5, 1.9, 1], [2.4, -.2, 1, 1.3], [4, .2, 1.5, 1.4], [-1.2, .6, 2, .8], [-1, -.5, .9, 1.2], [3.1, -.75, 1.2, .7]].map(([az, el, sx, sy]) => {
+    const nx = Math.cos(el) * Math.sin(az), ny = Math.sin(el), nz = Math.cos(el) * Math.cos(az);
+    return ball(.11, nx * .305, .55 + ny * .305, nz * .305, 3, { scale: [sx, sy, .35], rot: [Math.atan2(-ny, nz), Math.asin(nx), 0], seg: 16 });
+  }),
+  tor(.38, .014, 0, .55, 0, 1, { rot: [0, 0, PI / 2 - .4], seg: 6, tubSeg: 48, arc: PI }),
+  cyl(.02, .2, 0, .12, 0, 1, { seg: 12 }), lathe(smooth([[0, 0], [.2, 0], [.21, .02], [.17, .05], [.06, .07], [0, .08]], 2), 2, { seg: 36 })]);
+T('telescope', 'home', 1, ['telescope', 'spyglass', 'binoculars'], [m('brushed', '#c8a040'), m('gunmetal', '#2a2c30'), m('wood', '#6a4226'), GLASS('#8ab0c8', .6)], (() => {
+  const d = [Math.sin(1.1), Math.cos(1.1)], n = [-d[1], d[0]], A = (t, k = 0) => [d[0] * t + n[0] * k, .7 + d[1] * t + n[1] * k, 0], o = { rot: [0, 0, -1.1] };
+  return [cylT(.062, .055, .52, ...A(.06), 0, { ...o, seg: 32 }), cyl(.075, .14, ...A(.36), 0, { ...o, seg: 32 }), tor(.075, .008, ...A(.43), 0, { ...o, seg: 6, tubSeg: 32 }), cyl(.068, .004, ...A(.42), 3, { ...o, seg: 32 }),
+    ...[-.08, .2].map(t => tor(.064, .012, ...A(t), 1, { ...o, seg: 6, tubSeg: 32 })), cylT(.045, .055, .08, ...A(-.23), 1, { ...o, seg: 24 }), cyl(.024, .12, ...A(-.32), 1, { ...o, seg: 16 }), cyl(.032, .03, ...A(-.39), 1, { ...o, seg: 16 }),
+    cyl(.018, .2, ...A(.04, .1), 0, { ...o, seg: 14 }), ...[-.03, .1].map(t => box(.014, .05, .02, ...A(t, .07), 1, { ...o, round: 0 })),
+    box(.07, .1, .09, ...A(0, -.09), 1, { ...o, round: .01 }), cyl(.05, .06, 0, .56, 0, 1, { seg: 20 }), cyl(.012, .1, ...A(0, -.06).map((v, i) => i === 2 ? .06 : v), 1, { rot: [PI / 2, 0, 0], seg: 10 }),
+    ...ring(3, a => cap([Math.cos(a) * .035, .54, Math.sin(a) * .035], [Math.cos(a) * .34, 0, Math.sin(a) * .34], .018, 2, { seg: 10 })), tor(.165, .006, 0, .28, 0, 1, { seg: 4, tubSeg: 30 })];
+})());
+T('magnifying glass', 'home', .2, ['magnifying glass', 'magnifier', 'lens'], [m('brushed', '#c8a040'), GLASS(), m('wood', '#5a3418')], [
+  tor(.25, .028, 0, .7, 0, 0, { rot: [PI / 2, 0, 0], seg: 10, tubSeg: 48 }), cyl(.24, .015, 0, .7, 0, 1, { rot: [PI / 2, 0, 0], seg: 48 }),
+  cylT(.022, .032, .08, 0, .43, 0, 0, { seg: 16 }), cyl(.04, .04, 0, .37, 0, 0, { seg: 20 }), tor(.041, .006, 0, .355, 0, 0, { seg: 4, tubSeg: 20 }),
+  lathe(smooth([[0, 0], [.035, 0], [.045, .04], [.05, .15], [.042, .28], [.038, .35], [0, .35]], 2), 2, { seg: 24 })]);
+T('trophy', 'home', .35, ['trophy', 'cup trophy', 'award', 'prize', 'champion cup'], [m('brushed', '#e2b84b'), m('marble', '#2a2a2e'), m('brushed', '#c8ced6')], [
+  lathe(smooth([[0, .66], [.2, .66], [.28, .72], [.33, .86], [.36, 1], [.345, 1], [.31, .87], [.26, .74], [.18, .7], [0, .7]], 2), 0, { seg: 48 }),
+  lathe(smooth([[0, .3], [.14, .3], [.15, .33], [.1, .36], [.05, .4], [.035, .48], [.06, .52], [.035, .56], [.06, .64], [.2, .67], [0, .67]], 2), 0, { seg: 32 }),
+  ...[-1, 1].map(s => sweep([[s * .33, .93, 0], [s * .45, .93, 0], [s * .47, .82, 0], [s * .38, .73, 0], [s * .25, .69, 0]], .022, 0, { sides: 10, smooth: 3 })),
+  tor(.345, .012, 0, .9, 0, 0, { seg: 6, tubSeg: 48 }), box(.42, .16, .42, 0, .08, 0, 1, { round: .012 }), box(.32, .14, .32, 0, .23, 0, 1, { round: .01 }), box(.2, .07, .005, 0, .085, .211, 2, { round: 0 })]);
+T('medal', 'home', .1, ['medal', 'gold medal', 'badge', 'coin medal'], [m('brushed', '#e2b84b'), m('fabric', '#2a5ab8'), m('fabric', '#c8243a')], [
+  cyl(.25, .04, 0, .28, 0, 0, { rot: [PI / 2, 0, 0], seg: 40 }), tor(.25, .02, 0, .28, 0, 0, { rot: [PI / 2, 0, 0], seg: 8, tubSeg: 40 }), ext(star(5, .14, .06), .02, 0, .28, .025, 0, { bevel: .008 }),
+  tor(.04, .012, 0, .54, 0, 0, { rot: [PI / 2, 0, 0], seg: 6, tubSeg: 16 }),
+  ext([[-.03, .56], [.03, .56], [-.12, 1], [-.24, 1]], .008, 0, 0, -.01, 1, { bevel: 0 }), ext([[-.03, .56], [.03, .56], [.24, 1], [.12, 1]], .008, 0, 0, .002, 2, { bevel: 0 })]);
+T('umbrella', 'home', 1, ['umbrella', 'parasol', 'brolly'], [m('fabric', '#c8243a'), m('wood', '#3a2414'), m('gunmetal', '#2a2c30')], [
+  lathe(smooth([[0, 1], [.25, .96], [.42, .86], [.5, .76], [.49, .75], [.41, .84], [.24, .935], [0, .975]], 2), 0, { seg: 64, ribs: 8, rib: .1, ribSharp: 2 }),
+  ...ring(8, a => cap([Math.cos(a) * .02, .985, Math.sin(a) * .02], [Math.cos(a) * .48, .76, Math.sin(a) * .48], .005, 2, { seg: 4 })), cyl(.012, .8, 0, .48, 0, 2, { seg: 10 }), cone(.015, .06, 0, 1, 0, 2, { seg: 10 }),
+  sweep([[0, .1, 0], [0, .03, 0], [-.03, -.02, 0], [-.08, -.01, 0], [-.1, .04, 0]], .018, 1, { sides: 10, smooth: 3 })]);
+T('soap', 'home', .12, ['soap', 'bar of soap'], [m('plastic', '#f0c8d8'), m('plastic', '#e8f2f6', { gloss: .7 }), GLASS('#ffffff', .4)], [
+  box(.7, .26, .42, 0, .17, 0, 0, { round: .12, seg: 3 }), cyl(.14, .01, 0, .3, 0, 0, { scale: [1.6, 1, 1], seg: 28 }),
+  lathe([[0, 0], [.48, 0], [.5, .04], [.49, .06], [.46, .045], [0, .04]], 1, { seg: 40, scale: [1, 1, .7] }), ...[[.3, .32, .1, .05], [.36, .38, .02, .03], [.24, .36, -.06, .035]].map(([x, y, z, r]) => ball(r, x, y, z, 2, { seg: 14 }))]);
+T('toilet roll', 'home', .11, ['toilet roll', 'toilet paper', 'loo roll', 'paper roll'], [m('fabric', '#f8f6f2'), m('paint', '#c8a878')], [
+  lathe([[.12, 0], [.45, 0], [.46, .02], [.46, .98], [.45, 1], [.12, 1]], 0, { seg: 48 }), lathe([[.1, 0], [.12, 0], [.12, 1], [.1, 1]], 1, { seg: 24 })]);
+T('toothbrush', 'home', .18, ['toothbrush', 'tooth brush'], [m('plastic', '#3a9ae8'), m('fabric', '#f4f4f4'), m('plastic', '#f4f6f8', { transparent: true, opacity: .8 }), m('fabric', '#5ac8e8')], [
+  sweep([[-.5, .05, 0], [-.2, .055, 0], [.05, .05, 0], [.25, .065, 0], [.45, .07, 0]], [.035, .042, .03, .022, .026], 0, { flat: [1.5, 1], sides: 14, smooth: 3 }),
+  box(.18, .02, .07, -.25, .095, 0, 2, { round: .01 }),
+  ...Array.from({ length: 18 }, (_, i) => { const c = i % 6, r = (i / 6) | 0; return cyl(.011, .08, .33 + c * .025, .13, -.022 + r * .022, (c + r) % 3 ? 1 : 3, { seg: 6 }); })]);
 T('pillow', 'home', .6, ['bed pillow'], [m('fabric', '#f4f2ee')], [{ puff: [[-.5, -.35], [.5, -.35], [.5, .35], [-.5, .35]], depth: .25, slot: 0, rot: [-Math.PI / 2, 0, 0], at: [0, .12, 0] }]);
 T('hourglass timer', 'home', .2, ['egg timer', 'sand timer'], [m('wood', '#7a4e2a'), GLASS(), m('sand', '#e2c88a')], [cyl(.4, .06, 0, .03, 0), cyl(.4, .06, 0, .97, 0), lathe([[.3, .06], [.3, .3], [.04, .5], [.3, .7], [.3, .94]], 1), cone(.25, .2, 0, .06, 0, 2), ...ring(3, a => cyl(.025, .88, Math.cos(a) * .36, .5, Math.sin(a) * .36))]);
 
@@ -1343,8 +1463,9 @@ T('window', 'home', 1.2, ['window', 'windows', 'window frame', 'sash window', 'g
   box(1, .06, .12, 0, .03, .02, 0, { round: .01 }), box(1, .06, .1, 0, 1.07, 0, 0, { round: .01 }), ...[-1, 1].map(s => box(.06, 1.1, .1, s * .47, .55, 0, 0, { round: .01 })), box(.88, .04, .08, 0, .55, 0, 0, { round: .005 }), box(.04, 1, .08, 0, .55, 0, 0, { round: .005 }),
   box(.9, 1, .01, 0, .55, 0, 1, { round: 0 }), box(.06, .02, .02, .1, .52, .05, 2, { round: .005 })]);
 T('curtains', 'home', 1.8, ['curtains', 'curtain', 'drapes', 'drape', 'stage curtain', 'theatre curtain', 'blinds'], [m('fabric', '#a8242a'), m('brushed', '#e2b84b'), m('fabric', '#e2b84b')], [
-  cyl(.02, 1.1, 0, 1.0, 0, 1, { rot: [0, 0, PI / 2] }), ...[-1, 1].map(s => ball(.04, s * .56, 1.0, 0, 1)),
-  ...[-1, 1].flatMap(s => Array.from({ length: 6 }, (_, i) => S(R({ cylinder: [.045, .96], at: [s * (.5 - i * .045), .5, Math.sin(i * 1.7) * .02], slot: 0, seg: 12, scale: [1, 1, .7] })))), ...[-1, 1].map(s => tor(.08, .015, s * .36, .46, 0, 2, { rot: [PI / 2, 0, 0], scale: [1.2, 1, 1] }))], { blend: .04 });
+  cyl(.02, 1.18, 0, 1.0, 0, 1, { rot: [0, 0, PI / 2], seg: 12 }), ...[-1, 1].flatMap(s => [ball(.04, s * .6, 1.0, 0, 1, { seg: 14 }), cone(.025, .05, s * .64, 1.0, 0, 1, { rot: [0, 0, -s * PI / 2], seg: 12 })]),
+  ...[-1, 1].flatMap(s => [lathe(smooth([[0, .985], [.2, .985], [.19, .8], [.1, .56], [.065, .47], [.1, .38], [.2, .15], [.24, .02], [.22, 0], [0, 0]], 2), 0, { seg: 72, ribs: 9, rib: .3, scale: [1, 1, .35], at: [s * .36, 0, 0] }),
+    tor(.08, .016, s * .36, .47, 0, 2, { scale: [1, 1, .5], seg: 6, tubSeg: 24 }), ...Array.from({ length: 5 }, (_, i) => tor(.028, .006, s * (.2 + i * .08), 1.0, 0, 1, { rot: [0, 0, PI / 2], seg: 4, tubSeg: 12 }))])]);
 T('shower', 'home', 2, ['shower', 'showers', 'shower head', 'shower cubicle', 'shower stall', 'shower cabin'], [m('tiles', '#e8eef0'), m('brushed', '#d8dee6'), GLASS('#d4ecf0', .3), m('plastic', '#f8f8f4')], [
   box(.6, .06, .6, 0, .03, 0, 3, { round: .02 }), box(.6, 1, .03, 0, .5, -.3, 0, { round: 0 }), box(.03, 1, .6, -.3, .5, 0, 0, { round: 0 }), box(.6, .9, .01, 0, .5, .3, 2, { round: 0 }), box(.01, .9, .6, .3, .5, 0, 2, { round: 0 }),
   cap([0, .3, -.28], [0, .9, -.28], .012, 1), cap([0, .9, -.28], [0, .92, -.18], .012, 1), cylT(.06, .03, .04, 0, .9, -.16, 1, { rot: [-1.2, 0, 0], seg: 20 }), cyl(.025, .03, .08, .45, -.27, 1, { rot: [PI / 2, 0, 0] })]);
@@ -1371,8 +1492,10 @@ T('coat rack', 'home', 1.8, ['coat rack', 'coat racks', 'coat stand', 'hat stand
   cyl(.025, 1, 0, .5, 0, 0, { seg: 12 }), ...ring(3, a => cap([0, .02, 0], [Math.cos(a) * .22, .0, Math.sin(a) * .22], .02, 0)), ball(.04, 0, 1.0, 0, 0), ...ring(6, (a, i) => cap([0, .88 + (i % 2) * .05, 0], [Math.cos(a) * .12, .98 + (i % 2) * .05, Math.sin(a) * .12], .01, 1)), ...ring(6, (a, i) => ball(.018, Math.cos(a) * .12, .98 + (i % 2) * .05, Math.sin(a) * .12, 1))]);
 T('towel', 'home', .5, ['towel', 'towels', 'bath towel', 'beach towel', 'hand towel', 'flannel', 'tea towel', 'stack of towels'], [m('fabric', '#4ab8c8'), m('fabric', '#f8f8f4'), m('fabric', '#e8708a')], [
   box(.9, .16, .56, 0, .08, 0, 0, { round: .07 }), box(.88, .16, .54, 0, .24, 0, 2, { round: .07 }), box(.86, .16, .52, 0, .4, 0, 1, { round: .07 }), ...[[.08, 1], [.24, 1], [.4, 0]].flatMap(([y, c]) => [-.3, .3].map(x => box(.05, .165, .565, x, y, 0, c, { round: .03 })))]);
-T('mop', 'home', 1.4, ['mop', 'mops', 'mop and bucket', 'floor mop', 'squeegee', 'feather duster', 'duster'], [m('wood', '#c8925a'), m('fabric', '#e8e4d8'), m('plastic', '#3a8ae8')], [
-  cyl(.018, .88, 0, .56, 0, 0, { seg: 12 }), cyl(.04, .05, 0, .13, 0, 2, { seg: 16 }), ...ring(20, (a, i) => S(cap([Math.cos(a) * .03, .12, Math.sin(a) * .03], [Math.cos(a) * (.1 + (i % 3) * .02), .0, Math.sin(a) * (.1 + (i % 3) * .02)], .018, 1)))], { blend: .02 });
+T('mop', 'home', 1.4, ['mop', 'mops', 'mop and bucket', 'floor mop', 'squeegee', 'feather duster', 'duster'], [m('wood', '#c8925a'), m('fabric', '#e8e4d8'), m('plastic', '#3a8ae8'), m('brushed', '#c8ced6')], [
+  cyl(.018, .88, 0, .56, 0, 0, { seg: 12 }), cyl(.04, .05, 0, .13, 0, 2, { seg: 16 }), ...ring(20, (a, i) => S(cap([Math.cos(a) * .03, .12, Math.sin(a) * .03], [Math.cos(a) * (.1 + (i % 3) * .02), .0, Math.sin(a) * (.1 + (i % 3) * .02)], .018, 1))),
+  lathe([[0, 0], [.17, 0], [.21, .3], [.2, .3], [.16, .015], [0, .015]], 2, { seg: 40, at: [.38, 0, 0] }), tor(.205, .012, .38, .3, 0, 2, { seg: 6, tubSeg: 40 }),
+  tor(.2, .006, .38, .3, 0, 3, { rot: [PI / 2, 0, 0], arc: PI, seg: 4, tubSeg: 24 })], { blend: .02 });
 T('sponge', 'home', .12, ['sponge', 'sponges', 'washing sponge', 'scrubbing sponge', 'scourer', 'bath sponge'], [m('fabric', '#f0d040'), m('fabric', '#3a9a3a')], [
   box(1, .36, .6, 0, .18, 0, 0, { round: .08, lumps: .02 }), box(1, .12, .6, 0, .42, 0, 1, { round: .03 })]);
 T('coat hanger', 'home', .4, ['coat hanger', 'coat hangers', 'clothes hanger', 'hanger', 'hangers'], [m('wood', '#c8925a'), m('brushed', '#c8ced6')], [
@@ -1430,7 +1553,11 @@ T('pinata', 'toys', 1, ['pinata', 'pinatas', 'piñata', 'party donkey', 'candy d
   ...[0, 1, 2, 3, 4, 5].map(i => cyl(.16, .1, -.25 + i * .1, .5, 0, i % 4, { rot: [0, 0, PI / 2], seg: 20 })), ...[[-.22, -.1], [-.22, .1], [.22, -.1], [.22, .1]].map(([x, z], i) => cyl(.05, .34, x, .2, z, (i + 1) % 4, { seg: 12 })),
   cyl(.08, .3, .34, .72, 0, 2, { rot: [0, 0, -.4], seg: 16 }), box(.22, .14, .14, .46, .9, 0, 1, { round: .05 }), ...[-1, 1].map(s => cone(.04, .14, .4, .96, s * .05, 3, { rot: [0, 0, .2] })), ball(.018, .52, .94, .07, 4), ...[0, 1, 2].map(i => cap([-.32, .55, 0], [-.42 - i * .03, .38 + i * .04, (i - 1) * .04], .015, i))]);
 T('christmas cracker', 'home', .3, ['christmas cracker', 'christmas crackers', 'cracker', 'crackers', 'party cracker', 'bon bon', 'wrapped sweet', 'sweet wrapper'], [m('fabric', '#c8141a', { gloss: .6 }), m('brushed', '#e2b84b'), m('fabric', '#2a7a2a')], [
-  cyl(.12, .46, 0, .14, 0, 0, { rot: [0, 0, PI / 2], seg: 24 }), ...[-1, 1].flatMap(s => [cylT(.12, .06, .08, s * .27, .14, 0, 0, { rot: [0, 0, s * PI / 2], seg: 24 }), cyl(.13, .24, s * .42, .14, 0, 0, { rot: [0, 0, PI / 2], seg: 24 }), tor(.07, .012, s * .3, .14, 0, 1, { rot: [0, PI / 2, 0] })]), tor(.122, .015, 0, .14, 0, 1, { rot: [0, PI / 2, 0], tubSeg: 32 }), ...[-.1, .1].map(x => tor(.122, .01, x, .14, 0, 2, { rot: [0, PI / 2, 0], tubSeg: 32 }))]);
+  cyl(.12, .46, 0, .14, 0, 0, { rot: [0, 0, PI / 2], seg: 32 }),
+  ...[-1, 1].flatMap(s => [lathe(smooth([[.11, 0], [.075, .05], [.06, .09], [.09, .15], [.13, .28], [.125, .3], [0, .3]], 2), 0, { seg: 48, ribs: 12, rib: .2, rot: [0, 0, -s * PI / 2], at: [s * .22, .14, 0] }),
+    tor(.064, .012, s * .3, .14, 0, 1, { rot: [0, 0, PI / 2], seg: 6, tubSeg: 24 })]),
+  tor(.122, .015, 0, .14, 0, 1, { rot: [0, 0, PI / 2], seg: 6, tubSeg: 32 }), ...[-.13, .13].map(x => tor(.122, .01, x, .14, 0, 2, { rot: [0, 0, PI / 2], seg: 6, tubSeg: 32 })),
+  ext(star(5, .07, .03), .01, 0, .14, .12, 1, { bevel: .003 })]);
 // music
 T('record player', 'music', .45, ['record player', 'record players', 'turntable', 'turntables', 'gramophone', 'vinyl record', 'record', 'records', 'dj decks', 'phonograph'], [m('wood', '#6a4226', { gloss: .6 }), m('plastic', '#1a1a1c', { gloss: .9 }), m('brushed', '#c8ced6'), m('paint', '#c8242a')], [
   box(1, .14, .8, 0, .07, 0, 0, { round: .03 }), cyl(.34, .02, -.1, .155, 0, 1, { seg: 48 }), ...[.12, .2, .28].map(r => tor(r, .003, -.1, .166, 0, 2, { tubSeg: 48 })), cyl(.1, .022, -.1, .157, 0, 3, { seg: 24 }), cyl(.012, .05, -.1, .17, 0, 2),
