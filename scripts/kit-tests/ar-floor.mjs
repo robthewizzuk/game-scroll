@@ -78,9 +78,17 @@ import assert from 'node:assert/strict';
   // ...but a few stray points under a real mapped floor don't
   f = play(new FloorFinder(), .3, { planes: [P(-1.3, 2)] }); play(f, 3, { pts: [...level(60, -1.3, { w: 3, d: 3 }), ...strays0()], planes: [P(-1.3, 2)] });
   assert.equal(f.floor, -1.3, 'a mapped floor keeps its place over stray points');
+  // settled: when the search can stop for good. A table-sized surface is not, a floor-sized one is, and so is a
+  // small one once points cover a floor-sized area at its height
+  f = play(new FloorFinder(), .3, { planes: [P(-.85, 1)] }); assert.ok(f.sure && !f.settled, 'a table-sized surface taken for the floor is not settled');
+  play(f, 2, { pts: level(60, -.85, { z: -1.2, w: 1.2, d: .8 }), planes: [P(-.85, 1)] }); assert.ok(f.floor === -.85 && !f.settled, 'points on the table itself do not settle it');
+  play(f, 3, { pts: level(100, -1.3, { w: 3, d: 3 }), planes: [P(-.85, 1)] }); assert.ok(near(f.floor, -1.3) && f.settled, `the floor seen later, wide: ${f.floor} settled`);
+  f = play(new FloorFinder(), .3, { planes: [P(-1.3, 2.5)] }); assert.ok(f.settled, 'a floor-sized surface is settled at once');
+  f = play(new FloorFinder({ kept: { y: -1.3, src: 'plane', sure: true, settled: true } }), .3, { planes: [P(-1.3, .6)] }); assert.ok(f.settled, 'last round\'s settled floor again: settled');
+  f = play(new FloorFinder(), .1, {}); f.hand(-1.2); assert.ok(f.settled, 'a floor set by hand is settled');
   // an iPhone's own "floor" stands, whatever lies under it
   f = play(new FloorFinder(), .3, { planes: [P(-.85, 1, { kind: 'floor' })] }); play(f, 3, { pts: level(120, -1.3, { w: 3, d: 3 }), planes: [P(-.85, 1, { kind: 'floor' })] });
-  assert.equal(f.floor, -.85, 'a surface the phone calls the floor is not overruled by points');
+  assert.ok(f.floor === -.85 && f.settled, 'a surface the phone calls the floor is not overruled by points, and is settled');
   // points asked for but the phone sends none (an older app): a mapped floor waits a second at most
   f = play(Object.assign(new FloorFinder(), { expect: true }), .8, { planes: [P(-1.3, 1)] }); assert.equal(f.floor, null);
   play(f, .5, { planes: [P(-1.3, 1)] }); assert.ok(f.floor === -1.3 && f.src === 'plane', 'no points: the mapped floor after a second');
