@@ -13,6 +13,7 @@ import { THING_KINDS, thingOf, thingSpec } from './gen-things.js';
 import { coat } from './gen-detail.js';
 import { changesOf, planOf, together, change, changeWord, AGED, NEWLY, SNOWY } from './gen-change.js';
 import { crestFor, isSymbol } from './gen-crests.js';
+import { CREATURE_LIKES, CREATURE_SIZES } from './creature-shapes.js';
 
 // (the simplifier comes in with the weights: a generated sculpt is thinned the same wherever it is made)
 // (and the word map: words it never saw, to the names it knows, gen-words.js)
@@ -707,7 +708,8 @@ function builderSpec(spec, input, o) {
   if (o.stuff) out.materials = { main: [o.stuff, o.colour ?? o.color ? { colour: o.colour ?? o.color } : {}] };   // ('a car made of ice': its body ice)
   else if (asked && out.materials?.length) {   // (the word's own stuff when it names one: a 'metal drum' is metal, whatever the network painted)
     const st = said && stuffIn(said[1].toLowerCase().split(/[^a-z]+/).filter(Boolean)), first = out.materials[0];
-    out.materials = o.reskin ? out.materials : { main: st && first?.[0] !== st ? [st, STUFF_LOOK[st] || {}] : first };
+    // (an animal made of it, a statue, takes the stuff's own look: the network painted 'a stone duck' a duck's blue)
+    out.materials = o.reskin ? out.materials : { main: st && (first?.[0] !== st || out.domain === 'creature') ? [st, STUFF_LOOK[st] || {}] : first };
   }
   else delete out.materials;
   const words = text.toLowerCase().split(/[^a-z]+/).filter(Boolean);
@@ -817,6 +819,7 @@ function names() {
   for (const it of byKey.values()) if (it.thing && KNOWN_THING.has(it.kind)) for (const n of thingOf(it.kind).names) put(n, it);
   for (const [dom, ls] of Object.entries(LABEL)) for (const [kind, n] of Object.entries(ls)) if (!out.has(n)) put(n, byKey.get(dom + '.' + kind));   // (what choices() calls them: 'winged totem')
   for (const [n, k] of Object.entries(NAME_FIX)) put(n, byKey.get(k));
+  for (const n of LIKE_NAMES) if (!out.has(n)) { const v = LIKE_WORDS[n]; put(n, byKey.get('creature.' + (Array.isArray(v) ? v[0] : v))); }   // ('a flamingo': the creature builder's own, sure)
   NAME_WORDS = new Set([...out.keys()].flatMap(n => n.split(' ')));
   NAME_HEADS = new Set([...out.keys()].map(n => n.split(' ').pop()));
   return NAMES = out;
@@ -930,16 +933,75 @@ const LIKE_WORDS = {
   rhino: 'rhino', rhinos: 'rhino', rhinoceros: 'rhino', elephant: 'elephant', elephants: 'elephant', mammoth: ['elephant', { colour: '#6a4a32', accent: '#3a2a1c' }],
   camel: 'camel', camels: 'camel', sheep: 'sheep', lamb: 'sheep', ram: ['sheep', { build: { horns: 'curved' } }], crocodile: 'crocodile', alligator: 'crocodile',
   croc: 'crocodile', monkey: 'monkey', monkeys: 'monkey', chimp: 'monkey', chimpanzee: 'monkey', ape: 'monkey', baboon: 'monkey', orangutan: ['monkey', { colour: '#a8582a' }],
-  gorilla: ['monkey', { colour: '#2a2624', belly: '#5a5048', build: { tail: 0, head: .15, sw: .2, cw: .16 }, size: 1.7 }], donkey: ['horse', { colour: '#8a8480', belly: '#d8d2ca', accent: '#3a3430', pattern: 'plain', size: 1.6 }],
-  unicorn: ['horse', { colour: '#f4f2f0', belly: '#faf8f6', accent: '#e8d8f0', pattern: 'plain', build: { horns: 'unicorn' } }], horse: 'horse', pony: ['horse', { size: 1.5 }],
+  gorilla: ['monkey', { colour: '#2a2624', belly: '#5a5048', pattern: 'plain', build: { tail: 0, head: .15, sw: .2, cw: .16 }, size: 1.7 }], donkey: ['horse', { colour: '#8a8480', belly: '#d8d2ca', accent: '#3a3430', pattern: 'plain', size: 1.6, build: { earS: 1.6 } }],
+  unicorn: ['horse', { colour: '#f4f2f0', belly: '#faf8f6', accent: '#e8d8f0', mane: '#e8d8f0', horn: '#f0dca0', pattern: 'plain', build: { horns: 'unicorn', mane: 1.5 } }], horse: 'horse', pony: ['horse', { size: 1.5 }],
   phoenix: ['hawk', { colour: '#e0461a', accent: '#f8c030', belly: '#f89a2a' }], firebird: ['hawk', { colour: '#e0461a', accent: '#f8c030', belly: '#f89a2a' }],
+  // more animals, each one of the creature builder's own with its build and coat changed ('a flamingo' a pink heron with a
+  // bent beak, 'a kangaroo' one that stands up with a long thick tail); two words first ('polar bear', 'sea lion')
+  flamingo: ['heron', { colour: '#f08ca0', belly: '#f6aab8', accent: '#1a1616', wing: '#e8708a', pattern: 'plain', beak: '#efd2c8', legs: '#e88a9a', size: 1.3, build: { beak: 'hook', beakL: .12, beakR: 1.3, neck: .42, shank: .62, crest: 0 } }],
+  swan: ['duck', { colour: '#f4f2ec', belly: '#f8f6f2', accent: '#f0ece4', pattern: 'plain', beak: '#e87a20', legs: '#2a2624', size: 1.4, build: { neck: .3, neckA: 1.4, neckR: .036, head: .065 } }],
+  goose: ['duck', { colour: '#8a8278', belly: '#ece6dc', accent: '#2a2624', pattern: 'hood', beak: '#2a2624', legs: '#2a2624', size: .95, build: { neck: .2, neckA: 1.35 } }],
+  seagull: ['crow', { colour: '#f4f4f2', belly: '#fafafa', accent: '#f4f4f2', wing: '#9aa2ac', pattern: 'plain', beak: '#e8c020', legs: '#e8a888', eyes: '#e8d8a0', size: .6 }],
+  pelican: ['heron', { colour: '#f2f0ea', belly: '#f8f6f2', accent: '#3a3634', wing: '#e8e4dc', pattern: 'tips', beak: '#e8b040', legs: '#5a5650', size: 1.6, build: { beak: 'flat', beakL: .4, beakR: 2.5, head: .07, neck: .22, shank: .3, leg: .8, bw: .14, bh: .15, crest: 0 } }],
+  toucan: ['crow', { colour: '#141414', belly: '#f4e8b0', accent: '#141414', pattern: 'plain', beak: '#f08a1c', legs: '#4a7ab8', size: .55, build: { beakL: .2, beakR: 2.1 } }],
+  parrot: ['hawk', { colour: '#d82a1c', belly: '#e04a2a', accent: '#2a5ad8', wing: '#2a6ad0', pattern: 'tips', beak: '#ece4d4', legs: '#6a6460', eyes: '#f0ecd8', size: .6, build: { tail: .5, tailW: .06, beakL: .06 } }],
+  peacock: ['chicken', { colour: '#1a5ab8', belly: '#1a4a9a', accent: '#1a8a6a', wing: '#2a8a6a', pattern: 'plain', beak: '#c8c0a8', legs: '#8a8478', size: 1.1, build: { comb: 0, crest: .8, tail: 1.1, tailW: .28, tailA: .5, neck: .14 } }],
+  ostrich: ['heron', { colour: '#2a2624', belly: '#3a3430', accent: '#f0ece4', pattern: 'tips', beak: '#d8b898', legs: '#d8a898', size: 2.4, build: { beak: 'cone', beakL: .07, beakR: 1.5, neck: .4, neckR: .04, head: .06, bw: .17, bh: .17, bl: .48, wing: .3, chord: .2, tail: .15, shank: .55, leg: 1.6, crest: 0 } }],
+  turkey: ['chicken', { colour: '#5a3e2c', belly: '#4a3424', accent: '#2a2420', pattern: 'tips', comb: '#c8281e', beak: '#d8c8a8', legs: '#c89a8a', size: .9, build: { tail: .5, tailW: .25, tailA: 1.4, comb: 1 } }],
+  pigeon: ['crow', { colour: '#8a909a', belly: '#9aa0aa', accent: '#3a6a6a', pattern: 'hood', beak: '#3a3434', legs: '#d8746a', eyes: '#e07a20', size: .32, build: { beakL: .06, beakR: .9 } }],
+  dove: ['crow', { colour: '#f2f0ec', belly: '#f6f4f0', accent: '#e8e4dc', pattern: 'plain', beak: '#3a3434', legs: '#d8746a', size: .3, build: { beakL: .06, beakR: .9 } }],
+  eagle: ['hawk', { colour: '#4a3424', belly: '#5a4030', accent: '#f4f2ec', pattern: 'hood', beak: '#e8c030', legs: '#e8c030', size: .9 }],
+  hummingbird: ['songbird', { colour: '#2a8a5a', belly: '#e8e4dc', accent: '#c8285a', pattern: 'hood', size: .09, build: { beakL: .13, beakR: .5, crest: 0 } }],
+  kangaroo: ['monkey', { colour: '#b07a4a', belly: '#e0c8a8', accent: '#6a4426', pattern: 'plain', nose: '#2a1c14', size: 1.5, build: { tail: 1.05, tailA: -.55, tailCurl: .12, tailR: 2.6, arm: .32, armR: .03, hand: .9, foot: 2.4, leg: 1.25, legR: .06, ear: 'up', earS: 1.3, snout: .16, head: .11, hunch: .45, sw: .13, cw: .15, belly: .1 } }],
+  koala: ['bear', { colour: '#8a8a88', belly: '#dcd8d0', accent: '#2a2828', pattern: 'plain', nose: '#1a1818', size: .7, build: { earS: 1.7, snout: .05, snoutR: .06, head: .15, tail: 'stub', leg: 1.2 } }],
+  sloth: ['monkey', { colour: '#8a7a62', belly: '#d8ccb4', accent: '#3a2e20', pattern: 'mask', size: .7, build: { tail: 0, arm: .7, hand: 1.7, head: .12, snout: .02, ear: 'round', earS: .4, hunch: .5, leg: .8 } }],
+  otter: ['dog', { colour: '#5a3e2a', belly: '#b89a78', accent: '#3a281c', pattern: 'plain', size: 1.1, build: { H: .32, long: 1.25, gw: .9, gh: .8, leg: .55, tail: 'thick', tailL: .7, tailA: -.15, tailCurl: 0, ear: 'round', earS: .45, snout: .06, snoutR: .04, head: .1 } }],
+  beaver: ['dog', { colour: '#6a4a2c', belly: '#8a6a4a', accent: '#3a2a1c', pattern: 'plain', size: 1, build: { H: .36, long: .95, gw: 1.25, gh: 1.15, leg: .5, tail: 'thick', tailL: .45, tailA: -.2, tailCurl: 0, ear: 'round', earS: .45, snout: .06, snoutR: .05, head: .11 } }],
+  raccoon: ['fox', { colour: '#7a7672', belly: '#d8d4cc', accent: '#1c1a1a', pattern: 'mask', size: .8, build: { snout: .09, ear: 'round', earS: 1.1, leg: .75, tail: 'bushy', tailL: .55 } }],
+  skunk: ['fox', { colour: '#1c1a1a', belly: '#1c1a1a', accent: '#f0eee8', pattern: 'back', size: .65, build: { snout: .09, ear: 'round', earS: .8, leg: .65, tail: 'bushy', tailL: .7, tailA: 1.2, tailCurl: .3, gw: .95, gh: .95 } }],
+  badger: ['bear', { colour: '#7a7876', belly: '#f0eee8', accent: '#1c1a1a', pattern: 'mask', size: .8, build: { H: .42, long: 1.05, leg: 1.1, snout: .1, snoutR: .04, ear: 'round', earS: .5 } }],
+  hedgehog: ['mouse', { colour: '#6a5644', belly: '#d8c4a8', accent: '#3a2e24', pattern: 'back', size: .25, fur: { length: .028, lean: .15 }, build: { gw: 1.4, gh: 1.15, leg: .5, snout: .12, ear: 'round', earS: .7, tail: 'stub' } }],
+  squirrel: ['mouse', { colour: '#a8582a', belly: '#ecd8c0', accent: '#6a3418', pattern: 'plain', size: .45, build: { tail: 'bushy', tailL: .8, tailA: 1.25, tailCurl: .45, ear: 'point', earS: 1, leg: .8, crouch: 1 } }],
+  hamster: ['mouse', { colour: '#d8a060', belly: '#f4ece0', pattern: 'plain', size: .14, build: { tail: 'stub', gw: 1.35, gh: 1.1, snout: .05, ear: 'round', earS: 1 } }],
+  rat: ['mouse', { colour: '#6a625c', belly: '#a8a098', size: .4 }], mole: ['mouse', { colour: '#2a2624', belly: '#3a3430', pattern: 'plain', size: .16, build: { eyeS: .4, ear: 'none', snout: .14, leg: .5, tail: 'stub' } }],
+  'guinea pig': ['mouse', { colour: '#c88a4a', belly: '#f0e8dc', accent: '#f4f0e8', pattern: 'patches', size: .25, build: { tail: 'stub', gw: 1.35, gh: 1.15, leg: .5, ear: 'round', snout: .05 } }],
+  bison: ['cow', { colour: '#4a3424', belly: '#5a4030', accent: '#2a1c14', mane: '#3a2818', horn: '#3a3430', pattern: 'plain', size: 3, build: { hump: .55, ruff: .7, horns: 'curved', hornS: .7, coat: 'fur', head: .12, headA: .9 } }],
+  buffalo: ['cow', { colour: '#3a3230', belly: '#4a403c', accent: '#2a2220', horn: '#4a4440', pattern: 'plain', size: 2.8, build: { horns: 'curved', hornS: 1.3 } }],
+  yak: ['cow', { colour: '#2a2420', belly: '#3a302a', accent: '#1c1814', horn: '#d8d0c0', pattern: 'plain', size: 2.6, fur: { length: .09 }, build: { hump: .4, horns: 'curved', coat: 'fur' } }],
+  bull: ['cow', { colour: '#3a2e28', belly: '#4a3c34', accent: '#2a2220', horn: '#e8e0cc', pattern: 'plain', build: { horns: 'curved' } }], ox: ['cow', { colour: '#8a5a34', belly: '#a87a50', pattern: 'plain', horn: '#e8e0cc', build: { horns: 'curved', hornS: 1.2 } }],
+  calf: ['cow', { size: 1.1, build: { horns: 'none', head: .12 } }], foal: ['horse', { size: 1.2, build: { head: .11, leg: .9 } }], puppy: ['dog', { size: .45, build: { head: .13 } }], kitten: ['cat', { size: .25, build: { head: .12, eyeS: 1.5 } }],
+  boar: ['pig', { colour: '#6a5444', belly: '#7a6454', accent: '#2a201a', pattern: 'back', nose: '#3a2e28', size: 1.3, build: { tusks: 1.2, coat: 'fur', ear: 'point' } }],
+  goat: ['deer', { colour: '#e8e4dc', belly: '#f2efe8', accent: '#5a5048', pattern: 'plain', horn: '#8a8070', hoof: '#3a3430', size: 1.2, build: { horns: 'long', hornS: .8, ear: 'flop', earS: .8, tail: 'stub', H: .7, gw: .95, gh: .95, neck: .26, snout: .13 } }],
+  llama: ['camel', { colour: '#ece4d4', belly: '#f4eee4', accent: '#8a7a64', pattern: 'plain', size: 2, build: { hump: 0, neck: .55, neckA: 1.3, ear: 'point', earS: 1.5, tail: 'stub', coat: 'fur', tuft: 0 } }],
+  alpaca: ['camel', { colour: '#c89a6a', belly: '#d8b48a', accent: '#8a6a44', pattern: 'plain', size: 1.5, build: { hump: 0, neck: .5, neckA: 1.3, ear: 'point', earS: 1.4, tail: 'stub', coat: 'fur', tuft: 0 } }],
+  moose: ['deer', { colour: '#5e4430', belly: '#6e5440', pattern: 'plain', size: 3, build: { horns: 'antlers', hornS: 1.6, snout: .2, snoutR: .06, H: .95 } }],
+  hyena: ['dog', { colour: '#a8906a', belly: '#d8c8a8', accent: '#3a2e24', pattern: 'dots', size: 1.3, build: { ear: 'round', earS: 1.2, tail: 'thin', H: .68 } }],
+  coyote: ['wolf', { colour: '#a88a68', belly: '#e8dcc8', accent: '#5a4a3a', pattern: 'back', size: 1.1 }], jackal: ['wolf', { colour: '#b8925a', belly: '#e8dcc8', accent: '#3a2e24', pattern: 'back', size: 1 }],
+  cougar: ['leopard', { colour: '#c8965a', belly: '#ecdcc0', accent: '#3a2a1c', pattern: 'plain', size: 2 }], puma: ['leopard', { colour: '#c8965a', belly: '#ecdcc0', accent: '#3a2a1c', pattern: 'plain', size: 2 }],
+  'mountain lion': ['leopard', { colour: '#c8965a', belly: '#ecdcc0', accent: '#3a2a1c', pattern: 'plain', size: 2 }], cheetah: ['leopard', { colour: '#d8b060', belly: '#f2e6c8', accent: '#1c1410', pattern: 'dots', size: 2 }],
+  lynx: ['cat', { colour: '#b8986a', belly: '#e8dcc8', accent: '#3a2e24', pattern: 'dots', size: 1, build: { tail: 'stub', earS: 1.3 } }],
+  'polar bear': ['bear', { colour: '#f2efe6', belly: '#f6f3ec', accent: '#d8d0bc', pattern: 'plain', size: 2.4 }],
+  seal: ['fish', { colour: '#6a6460', belly: '#a8a49c', accent: '#4a4440', pattern: 'spots', eyes: '#141414', fin: '#5a5450', size: 1.6, build: { bh: .14, bw: .13, peak: .25, snout: .55, dorsal: 'none', tailF: 'fan', tailS: .7, pect: 1.6, anal: 0, mouth: .25, eyeS: 1.4, coat: 'slick' } }],
+  'sea lion': ['fish', { colour: '#7a5a40', belly: '#9a7a5a', accent: '#5a4030', pattern: 'plain', eyes: '#141414', fin: '#5a4030', size: 2, build: { bh: .14, bw: .13, peak: .22, snout: .55, dorsal: 'none', tailF: 'fan', tailS: .7, pect: 1.8, anal: 0, mouth: .25, eyeS: 1.3, coat: 'slick' } }],
+  walrus: ['fish', { colour: '#a87a62', belly: '#b88a72', accent: '#7a5a48', pattern: 'plain', eyes: '#141414', fin: '#8a6450', size: 3, build: { bh: .17, bw: .16, peak: .2, snout: .4, dorsal: 'none', tailF: 'fan', tailS: .6, pect: 1.5, anal: 0, mouth: .3, eyeS: .9, coat: 'slick' } }],
+  stingray: ['fish', { colour: '#6a6458', belly: '#ecebe2', accent: '#4a443a', pattern: 'spots', size: .9, build: { bh: .035, bw: .3, peak: .2, snout: .2, dorsal: 'none', tailF: 'point', pect: 0, anal: 0, mouth: .2, eyeS: .7 } }],
+  caterpillar: ['serpent', { colour: '#7ac83a', belly: '#c8e88a', accent: '#4a8a2a', pattern: 'bands', size: .25, build: { r: .07, head: .07, snout: .02, fangs: 0, eyeS: 1.3, pupil: 'round', spikes: 0, hood: 0, horns: 'none', crest: 0, rattle: 0, coat: 'skin' } }],
+  worm: ['serpent', { colour: '#d8908a', belly: '#e8a8a0', accent: '#c87a74', pattern: 'bands', size: .2, build: { r: .035, head: .04, snout: .02, fangs: 0, eyeS: .3, pupil: 'round', spikes: 0, hood: 0, horns: 'none', crest: 0, rattle: 0, coat: 'slick' } }],
+  earthworm: ['serpent', { colour: '#d8908a', belly: '#e8a8a0', accent: '#c87a74', pattern: 'bands', size: .2, build: { r: .035, head: .04, snout: .02, fangs: 0, eyeS: .3, pupil: 'round', spikes: 0, hood: 0, horns: 'none', crest: 0, rattle: 0, coat: 'slick' } }],
+  mantis: ['ant', { colour: '#7ab83a', belly: '#a8d870', accent: '#5a9a2a', pattern: 'plain', legs: '#6aa832', build: { H: .17, head: .07, tw: .035, th: .035, tl: .2, aw: .06, ah: .055, al: .3, abA: .1, waist: .3, legL: .27, legR: .7, ant: .14, mand: 0, eyeS: 1.6, eyeSide: .95 } }],
+  grasshopper: ['ant', { colour: '#7ab83a', belly: '#b8d880', accent: '#4a8a2a', pattern: 'plain', legs: '#5a9a2a', build: { H: .13, head: .08, tw: .06, th: .07, tl: .12, aw: .07, ah: .075, al: .3, abA: -.05, waist: .2, legL: .28, legR: 1.1, ant: .3, mand: 0, eyeS: 1.2 } }],
+  moth: ['butterfly', { colour: '#8a7a64', belly: '#a89a84', accent: '#5a4a3a', wing: '#b8a888' }], wasp: ['bee', { colour: '#e8c81c', accent: '#1a1814', build: { fuzz: 0, waist: 1.6 } }], hornet: ['bee', { colour: '#d8a01c', accent: '#3a1c10', build: { fuzz: 0, waist: 1.6 } }],
+  'komodo dragon': ['crocodile', { colour: '#6a6250', belly: '#8a826e', accent: '#4a4434', pattern: 'plain', size: 2.6, build: { snout: .15, teeth: 0, spikes: 0, H: .3, leg: .85 } }],
+  pegasus: ['horse', { colour: '#f4f2f0', belly: '#faf8f6', accent: '#e0e4f0', wing: '#f4f2f0', mane: '#e0e4f0', pattern: 'plain', build: { wings: 1.4, mane: 1.2 } }],
 };
+// the animal words, as their words with single spaces ('polar bear')
+const LIKE_NAMES = Object.keys(LIKE_WORDS);
 const NOT_ALIVE = /\b(toy|toys|plush|plushie|stuffed|teddy|cuddly|soft|figure|figurine|statue|sculpture|ornament|model|made|carved|wooden|stone|golden|gold|silver|metal|ice|glass|crystal|robot|robotic|mechanical|balloon|cartoon)\b/;
 // the sculpt that is a toy, a statue or a carving of each ('a toy lion', 'a golden elephant')
 const FIGURE = { lion: 'lion', tiger: 'tiger', leopard: 'tiger', hippo: 'hippo', rhino: 'rhino', elephant: 'elephant', monkey: 'monkey', sheep: 'sheep', zebra: 'horse figure', giraffe: 'horse figure', camel: 'horse figure', horse: 'horse figure', bear: 'teddy bear' };
 // the animal a prompt's last word names ({ like, ...its options, alive }), or null
 function animalOf(text, o = {}) {
-  const words = String(text || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim().split(' '), v = LIKE_WORDS[words[words.length - 1]];
+  const words = String(text || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim().split(' '), v = LIKE_WORDS[words.slice(-2).join(' ')] ?? LIKE_WORDS[words[words.length - 1]];
   if (!v) return null;
   const nm = namedIn(text); if (nm && nm.words > 1 && nm.item.thing) return null;   // (the last word of a longer thing's name: 'a rocking horse', 'a horse figure')
   return { ...(Array.isArray(v) ? { like: v[0], ...v[1] } : { like: v }), alive: !o.stuff && !NOT_ALIVE.test(' ' + words.join(' ') + ' ') };
@@ -956,6 +1018,8 @@ function wordsSpec(input, o) {
     const { like, size, ...look } = animal, named = (o.said ?? promptOf(input)).toLowerCase().split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).find(Boolean);
     spec = { domain: 'creature', kind: like, seed: spec.seed, anchor: 'bottom', ...(named ? { colour: named } : {}), options: { ...look, ...(size ? { size } : {}) }, confidence: spec.confidence };
   }
+  // an insect at a game size: a hand or two long, not its own (a ladybird was a few pixels tall); a size asked for stays
+  if (spec.domain === 'creature' && CREATURE_LIKES[spec.kind] === 'insect' && !(spec.options?.size > 0)) { const real = CREATURE_SIZES[spec.kind] || .03; spec = { ...spec, options: { ...(spec.options || {}), size: Math.round(Math.max(real, Math.min(.35, .18 + real * 3)) * 1000) / 1000 } }; }
   if (promptOf(input)) spec = { ...spec, sure: what.sure, ...(what.unknown.length ? { unknown: what.unknown } : {}) };   // (what a game needs to say "did you mean" or "I don't know 'polka'")
   const said = String(o.said ?? promptOf(input) ?? '').toLowerCase();
   spec = wordsShow(spec, said);

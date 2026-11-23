@@ -22,7 +22,7 @@ import { fur } from './fur.js';
 import { slimShared } from '../slim.js';
 import { fadeable, fadeLevels } from '../lod-fade.js';
 
-const PI = Math.PI, abs = Math.abs;
+const PI = Math.PI, abs = Math.abs, mx = Math.max, STATUE_TILE = .4;
 
 // ================================================================= sculpts: in memory, saved, or made in a worker
 const made = new Map(), loading = new Map(), built = new Map();   // key -> { p, t }; key -> a promise for it; key -> build(plan)
@@ -85,15 +85,41 @@ function mats(coat) {
 }
 
 // ================================================================= the coat: a colour for each point from where it is
-const LIMB = /^(leg|shin|foot|arm|fore|hand)/, TIP = /^(wingtip|foot|hand|ear)/;
+const LIMB = /^(leg|shin|foot|arm|fore|hand)/, TIP = /^(wingtip|foot|hand|ear)/, HEADS = /^(head|jaw)$/;
+// cells: the nearest and next-nearest of points scattered one to each unit cube, for a leopard's rosettes and a giraffe's net
+const F12 = [0, 0];
+function cells(x, y, z) {
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z); let f1 = 9, f2 = 9;
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
+    let h = Math.imul(ix + a, 73856093) ^ Math.imul(iy + b, 19349663) ^ Math.imul(iz + c, 83492791); h = Math.imul(h ^ (h >>> 15), 2246822519); h ^= h >>> 13;
+    const dx = ix + a + (h & 1023) / 1023 * .8 + .1 - x, dy = iy + b + (h >>> 10 & 1023) / 1023 * .8 + .1 - y, dz = iz + c + (h >>> 20 & 1023) / 1023 * .8 + .1 - z, d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) f2 = d;
+  }
+  F12[0] = f1; F12[1] = f2; return F12;
+}
 function painter(look, meta) {
   const main = new Color(look.colour), belly = new Color(look.belly), acc = new Color(look.accent), ps = look.ps || 0, ox = ps * .37, oy = ps * .61, oz = ps * .83, pat = look.pattern, H = meta.H || .3, lastTail = meta.tail?.[meta.tail.length - 1];
+  const tails = new Set(meta.tail || []), eye = meta.eye, hd = meta.hd || .1, ear = meta.ear, deep = main.clone().multiplyScalar(.72);
   /** col: set to the colour of a point of the coat at (x, y, z) facing (nx, ny, nz), mostly on `bone`. */
-  return (col, x, y, z, ny, bone) => {
+  return (col, x, y, z, ny, bone, nz = 0) => {
     col.copy(main);
-    const limb = LIMB.test(bone);
-    let k = 0;
+    const limb = LIMB.test(bone), face = HEADS.test(bone);
+    let k = 0, pale = 0;
     if (pat === 'spots') k = ss(.26, .4, lumps(x * 9 + ox, y * 9 + oy, z * 9 + oz) + .25 * lumps(x * 23 + oz, y * 23, z * 23 + ox));
+    // a zebra's: crisp, close and even: upright on the body, round the legs and the neck, across the face
+    else if (pat === 'zebra') { const w = .7 * lumps(x * 3.5 + ox, y * 3.5 + oy, z * 3.5 + oz), s = limb ? y * 66 : face ? (z * .58 - y * .81) * 74 : bone === 'neck' ? (z * .7 + y * .72) * 62 : z * 56 + abs(x) * 5 - ss(-.15, -.45, z) * y * 30; k = ss(-.16, .16, Math.sin(s + w)); }
+    // a leopard's: rosettes (broken rings round a deeper middle) on the body, solid spots on the legs, head and tail
+    else if (pat === 'rosettes') {
+      const small = limb || face || tails.has(bone), f = cells(x * (small ? 20 : 13) + ox, y * (small ? 20 : 13) + oy, z * (small ? 20 : 13) + oz)[0];
+      if (small) k = ss(.3, .22, f);
+      else { k = ss(.2, .27, f) * ss(.44, .36, f) * ss(-.35, .05, lumps(x * 26 + oz, y * 26 + ox, z * 26 + oy) + .2); if (f < .26) col.lerp(deep, ss(.26, .12, f) * .55); }
+      k *= 1 - ss(-.2, -.7, ny) * .7;
+    }
+    // a cheetah's, a lynx's: small solid spots all over but the belly
+    else if (pat === 'dots') k = ss(.3, .2, cells(x * 22 + ox, y * 22 + oy, z * 22 + oz)[0]) * (1 - ss(-.2, -.7, ny) * .8);
+    // a giraffe's: big patches with pale lines between them, smaller up the neck and none low on the legs
+    else if (pat === 'net') { const c = cells(x * 7.5 + ox, y * 7.5 + oy, z * 7.5 + oz); k = ss(.025, .055, c[1] - c[0]) * (limb ? ss(H * .3, H * .55, y) : 1) * (face ? .75 : 1); }
+    else if (pat === 'stripes') k = ss(.2, .55, Math.sin((limb ? y * 1.6 : z) * 27 + 2.4 * lumps(x * 3 + ox, y * 3 + oy, z * 3 + oz) + (limb ? 0 : abs(x) * 5))) * ss(-.55, .05, ny);
     else if (pat === 'stripes') k = ss(.2, .55, Math.sin((limb ? y * 1.6 : z) * 27 + 2.4 * lumps(x * 3 + ox, y * 3 + oy, z * 3 + oz) + (limb ? 0 : abs(x) * 5))) * ss(-.55, .05, ny);
     else if (pat === 'patches') k = ss(-.02, .12, lumps(x * 3.6 + ox, y * 3.6 + oy, z * 3.6 + oz) + .2 * lumps(x * 9 + oz, y * 9 + ox, z * 9 + oy));
     else if (pat === 'bands') k = ss(-.1, .2, Math.sin(z * 30 + ps));
@@ -101,9 +127,18 @@ function painter(look, meta) {
     else if (pat === 'back') k = ss(.25, .8, ny) * .8;
     else if (pat === 'tips') k = TIP.test(bone) || bone === lastTail ? .9 : 0;
     else if (pat === 'hood') k = bone === 'head' || bone === 'neck' ? 1 : 0;
-    else if (pat === 'panda') k = limb ? 1 : bone === 'neck' ? .95 : 0;   // (black legs and a band over the shoulders)
+    else if (pat === 'panda') {   // (black legs and a band over the shoulders, black ears and patches round the eyes, drooping down and out)
+      k = limb ? 1 : bone === 'neck' ? .95 : 0;
+      if (eye && face) k = mx(k, ss(1.1, .9, Math.hypot(abs(x) - eye[0] - hd * .04, (y - eye[1] + hd * .1) / 1.3, z - eye[2]) / (hd * .4)));
+      if (ear && bone === 'head') k = mx(k, ss(1.3, 1.05, Math.hypot(abs(x) - ear.at[0], y - ear.at[1], z - ear.at[2]) / ear.r));
+    }
+    else if (pat === 'mask') {   // (a raccoon's: a dark band across the eyes on a pale face, rings round its tail)
+      if (eye && face) { k = ss(hd * .3, hd * .17, abs(y - eye[1] + hd * .04)) * ss(eye[2] - hd * .7, eye[2] - hd * .35, z); pale = (1 - k) * ss(.1, .5, nz); }
+      else if (tails.has(bone)) k = ss(-.25, .25, Math.sin(z * 48 + 1));
+    }
+    else if (pat === 'face') { if (face) pale = ss(.05, .45, nz) * (eye ? ss(eye[1] + hd * .45, eye[1] + hd * .2, y) : 1); }   // (a monkey's: a pale face under the brow)
     // a paler belly: what faces the ground, and the insides of the legs a little
-    const under = ss(.1, -.65, ny) * (limb ? .45 : 1);
+    const under = mx(ss(.1, -.65, ny) * (limb ? .45 : 1), pale);
     if (under > 0) col.lerp(belly, under);
     if (k > 0) col.lerp(acc, k * (1 - under * (pat === 'bands' ? 0 : .8)));
   };
@@ -112,7 +147,7 @@ function painter(look, meta) {
 // ================================================================= fur: strands in layers over a coat of fur (fur.js)
 // how long each animal's fur is, as a part of its length (a seed makes one a little shaggier or sleeker), and how
 // much of that grows where: short on the face and feet, long in a mane and a bushy tail, none on noses and claws
-const FUR = { dog: .022, cat: .028, bear: .03, rabbit: .05, mouse: .03, deer: .012, beast: .035 }, MANE = 2.6, TAILS = { bushy: 1.8, thin: .5, stub: 1.1, curl: .4, thick: .8 };
+const FUR = { dog: .03, cat: .036, bear: .042, rabbit: .06, mouse: .04, deer: .016, beast: .045, lion: .022, tiger: .02, leopard: .018, wolf: .045, fox: .05, panda: .045, sheep: .06, monkey: .035 }, MANE = 2.6, TAILS = { bushy: 1.8, thin: .5, stub: 1.1, curl: .4, thick: .8 };
 function furOf(sl, bone, furry, tail, tailK) {
   if (sl === 'mane') return MANE;
   if (sl !== 'hide' || !furry) return 0;
@@ -125,10 +160,13 @@ function furOf(sl, bone, furry, tail, tailK) {
  * lists them: 'dog', 'cat', 'horse', 'deer', 'cow', 'pig', 'bear', 'rabbit', 'mouse', 'lizard'...); seed: its own
  * build, coat and size (none: the animal as the book shows it; kind alone: the seed picks which).
  * size (metres long; tall, for one that stands up), colour, belly, accent, pattern ('plain' | 'spots' | 'stripes' |
- * 'patches' | 'bands' | 'socks' | 'back' | 'tips' | 'panda'), eyes (colour), horn, beak, mane, wing, nose, shell (colours),
+ * 'patches' | 'bands' | 'socks' | 'back' | 'tips' | 'panda' (eye patches and ears too) | 'zebra' | 'rosettes' (a leopard's) |
+ * 'dots' (a cheetah's) | 'net' (a giraffe's) | 'mask' (a raccoon's) | 'face' (a monkey's)), eyes (colour), horn, beak, mane, wing, nose, shell (colours),
  * build ({ measure: value }: any of the kind's own measures, as creature.look.build lists them), detail (.5 coarser
  * .. 2 finer), shadows, fur (false: no layers of fur over a coat of fur, a mane or a tail of hair; or { length
- * (metres), layers, lean, tile (metres), from }: see fur.js).
+ * (metres), layers, lean, tile (metres), from }: see fur.js; its tips catch a pale rim of light, sheen .8), statue (true: one
+ * surface all over, the creases still shaded, no fur, and uv boxed .4 m a picture, for a stuff of your own on its meshes).
+ * A bird stands with its wings folded until it moves.
  * Returns a Group, feet at y = 0 (a fish: its middle), facing +z: rig (a gs.poses Rig with this creature's own
  * cycles: 'idle', 'walk', 'run', and by kind 'trot', 'fly', 'glide', 'hover', 'swim', 'eat', 'sit', 'jump', 'attack',
  * 'hurt', 'dead'), move(dt, speed, { fly, turn }) (picks and blends the cycles for a speed in metres a second: the
@@ -157,7 +195,10 @@ export function creature(o = {}) {
   const slotC = p.slots.map(s => s === 'hide' ? null : new Color(flat[s] ?? '#888888')), slotK = p.slots.map(classOf), bi = p.names.map(nm => Math.max(0, names.indexOf(nm))), grain = plan.p.coat ?? meta.coat ?? 'fur';
   let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9], wide = 1e-6; for (let i = 0; i < n; i++) wide = Math.max(wide, abs(P[i * 3]));
   const dark = new Color(look.colour), mo = (look.ps || 0) * .21 + 3.3;
-  const fo = o.fur === false ? null : typeof o.fur === 'object' && o.fur ? o.fur : {}, furry = grain === 'fur', grow = fo && (fo.layers ?? fur.layers()) > 0 ? new Float32Array(n) : null, tailSet = new Set(meta.tail || []), tailK = TAILS[plan.p.tail] ?? 1; let anyFur = false;
+  // a statue (statue: true): one surface all over, the creases still in soft shadow, no fur, and a picture's place at each
+  // point (uv, boxed: a metre is 1/TILE across) for the stuff a game puts on it (gs.models.generate's 'a stone duck')
+  const statue = !!o.statue, UV = statue ? new Float32Array(n * 2) : null, m0 = plan.size / (meta.span || 1) / STATUE_TILE;
+  const fo = o.fur === false || statue ? null : typeof o.fur === 'object' && o.fur ? o.fur : {}, furry = grain === 'fur', grow = fo && (fo.layers ?? fur.layers()) > 0 ? new Float32Array(n) : null, tailSet = new Set(meta.tail || []), tailK = TAILS[plan.p.tail] ?? 1; let anyFur = false;
   for (let i = 0; i < n; i++) {
     const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], s = p.slot[i], k = slotK[s], ao = p.ao[i] / 255, nx = p.N[i * 3] / 32767, ny = p.N[i * 3 + 1] / 32767, nz = p.N[i * 3 + 2] / 32767;
     N[i * 3] = nx; N[i * 3 + 1] = ny; N[i * 3 + 2] = nz; cls[i] = k;
@@ -167,16 +208,17 @@ export function creature(o = {}) {
       col.copy(slotC[s]);
       // marks on a shell or a broad wing: spots, or dark edges with a few spots (a ladybird, a butterfly)
       if (look.marks && (p.slots[s] === 'shell' || p.slots[s] === 'wing')) { const k2 = (look.marks === 'edge' ? ss(.6, .9, abs(x) / wide) : 0) + ss(.3, .4, lumps(abs(x) * 7 + mo, y * 7 + mo * .6, z * 7 + mo * .3)) * (look.marks === 'edge' ? .8 : 1); if (k2 > 0) col.lerp(dark, Math.min(1, k2)); }
-    } else paint(col, x, y, z, ny, p.names[p.SI[i * 4 + top]]);
+    } else paint(col, x, y, z, ny, p.names[p.SI[i * 4 + top]], nz);
     if (grow && (grow[i] = furOf(p.slots[s], p.names[p.SI[i * 4 + top]], furry, tailSet, tailK))) anyFur = true;
     if (k === 0) col.multiplyScalar(grain === 'scales' ? .88 + .2 * abs(lumps(x * 60, y * 60, z * 60)) : grain === 'fur' || grain === 'feathers' ? .93 + .1 * lumps(x * 44, y * 44, z * 44) + .04 * lumps(x * 150, y * 150, z * 150) : .97 + .05 * lumps(x * 30, y * 30, z * 30));
     // creases in soft shadow; and no coat brighter than white fur is (a pure white would glow in sunlight)
     let sh = k === 1 ? .55 + .45 * ao : .3 + .7 * ao; const top2 = Math.max(col.r, col.g, col.b); if (k !== 1 && top2 > .6) sh *= (.6 + (top2 - .6) * .35) / top2;
     C[i * 3] = col.r * sh; C[i * 3 + 1] = col.g * sh; C[i * 3 + 2] = col.b * sh;
+    if (statue) { C[i * 3] = C[i * 3 + 1] = C[i * 3 + 2] = .4 + .6 * ao; const ax = abs(nx), ay = abs(ny), az = abs(nz); UV[i * 2] = (ax > ay && ax > az ? z : x) * m0; UV[i * 2 + 1] = (ay > ax && ay > az ? z : y) * m0; }
     const ws = p.SW[i * 4] + p.SW[i * 4 + 1] + p.SW[i * 4 + 2] + p.SW[i * 4 + 3] || 1;
     for (let q = 0; q < 4; q++) { SI[i * 4 + q] = bi[p.SI[i * 4 + q]]; SW[i * 4 + q] = p.SW[i * 4 + q] / ws; }
   }
-  const attrs = { position: new BufferAttribute(P, 3), normal: new BufferAttribute(N, 3), color: new BufferAttribute(C, 3), skinIndex: new BufferAttribute(SI, 4), skinWeight: new BufferAttribute(SW, 4) };
+  const attrs = { position: new BufferAttribute(P, 3), normal: new BufferAttribute(N, 3), color: new BufferAttribute(C, 3), skinIndex: new BufferAttribute(SI, 4), skinWeight: new BufferAttribute(SW, 4), ...(UV ? { uv: new BufferAttribute(UV, 2) } : {}) };
   // each level: its triangles in groups by material (the far one: a single plain material)
   const mid = new Vector3((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2), rad = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2;
   const matsFor = [M, M, [MATS.far]], groupOf = [k => k, k => k, () => 0];
@@ -211,7 +253,7 @@ export function creature(o = {}) {
     else for (const [I, face] of [[p.I[1], 0], [p.I[0], 1]]) for (let t = 0; t < I.length; t += 3) if ((onHead[I[t]] & onHead[I[t + 1]] & onHead[I[t + 2]]) === face) idx.push(I[t], I[t + 1], I[t + 2]);
     shellGeo = fur.shell(geos[0], {
       index: idx, where: grow, flow: fo.flow, ease: fo.ease, vary: fo.vary ?? .7,   // (longer and shorter in patches, as a real coat is)
-      length: fo.length > 0 ? fo.length / scale : (FUR[plan.like] ?? .03) * shag * span,
+      length: fo.length > 0 ? fo.length / scale : (FUR[plan.like] ?? .036) * shag * span,
       tile: (fo.tile > 0 ? fo.tile : Math.max(.015, Math.min(.12, plan.size * .07))) / scale,
     });
     if (!shellGeo.userData.fur.tris) shellGeo = null;
@@ -253,7 +295,8 @@ export function creature(o = {}) {
       return root;
     };
     root.tris = tris; root.twin = stand;
-    root.fur = shellGeo ? fur(lods[0], { ...fo, shell: shellGeo, size: big / scale }) : null; const lean0 = root.fur ? root.fur.lean : 0;
+    root.fur = shellGeo ? fur(lods[0], { sheen: .8, ...fo, shell: shellGeo, size: big / scale }) : null; const lean0 = root.fur ? root.fur.lean : 0;
+    if (meta.gait === 'bird') root.rig.update(0);   // (a bird stands with its wings folded, as at rest, until it moves)
     return root;
   };
   return stand();

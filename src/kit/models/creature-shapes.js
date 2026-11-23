@@ -99,7 +99,13 @@ function eyesOn(K, F, list, hd, { n = 2, size = 1, side = .5, pupil = 'round', u
 function horns(K, F, hd, kind, s, bone = 'head') {
   if (!kind || kind === 'none') return;
   const o = [hd * .4, hd * .78, -hd * .08], at = (x, y, z) => F.p(o[0] + x * s, o[1] + y * s, o[2] + z * s), H = (a, b, r) => K.add(bone, 'hard', { taper: [a, b], r, mirror: true, blend: .006 });
-  if (kind === 'unicorn') { const b = F.p(0, hd * .85, hd * .15); K.add(bone, 'hard', { taper: [b, add(b, [0, .2 * s, .13 * s])], r: [.026 * s, .004], blend: .006 }); return; }   // (one, from the brow, up and forward)
+  if (kind === 'unicorn') {   // (one, from the brow, up and forward, with a ridge winding round it)
+    const b = F.p(0, hd * .85, hd * .15), e = add(b, [0, .24 * s, .16 * s]), ax = unit(add(e, b, -1)), u = unit(cross(ax, [1, 0, 0])), v = cross(ax, u), R = t => (.03 - .025 * t) * s;
+    K.add(bone, 'hard', { taper: [b, e], r: [R(0), .004], blend: .006 });
+    const at = t => { const a = t * PI * 2 * 3.5, q = add(b, ax, dist(b, e) * t); return add(add(q, u, cos(a) * R(t) * .92), v, sin(a) * R(t) * .92); };
+    for (let i = 0; i < 14; i++) { const t0 = i / 14 * .9, t1 = (i + 1) / 14 * .9; K.add(bone, 'hard', { taper: [at(t0), at(t1)], r: [mx(.0085, R(t0) * .3), mx(.0085, R(t1) * .3)], blend: .004 }); }
+    return;
+  }
   if (kind === 'nubs') H(at(0, -.01, 0), at(.012, .055, 0), [.022, .012]);
   else if (kind === 'curved') { const a = at(0, -.01, 0), b = at(.085, .03, .005), c = at(.125, .1, .03), d = at(.11, .17, .06); H(a, b, [.026, .022]); H(b, c, [.022, .016]); H(c, d, [.016, .007]); }
   else if (kind === 'long') { const a = at(0, -.01, 0), b = at(.02, .1, -.06), c = at(.045, .17, -.15), d = at(.05, .2, -.25); H(a, b, [.026, .021]); H(b, c, [.021, .015]); H(c, d, [.015, .007]); }
@@ -150,7 +156,8 @@ function quad(p) {
   else if (p.nose !== 'none') K.add('head', 'nose', { ball: sr * .44, at: HEAD.p(0, -hd * .3 + sr * .42, hd * .75 + sn + sr * .45), blend: .006 });
   eyesOn(K, HEAD, K.S.slice(), hd, { n: p.eyes, size: p.eyeS, side: p.eyeSide, pupil: p.pupil });
   // ---- ears, horns, teeth
-  const es = p.earS * hd, ear = (base, Y, X, size) => K.add('head', 'hide', { ball: [mx(.014, size[0]), size[1], mx(.013, size[2])], at: add(base, unit(Y), size[1] * .8), rot: fr(base, X, Y).rot, mirror: true, blend: .012 });
+  let earAt = null;
+  const es = p.earS * hd, ear = (base, Y, X, size) => { earAt = { at: add(base, unit(Y), size[1] * .8), r: mx(size[0], size[1]) }; return K.add('head', 'hide', { ball: [mx(.014, size[0]), size[1], mx(.013, size[2])], at: earAt.at, rot: fr(base, X, Y).rot, mirror: true, blend: .012 }); };
   if (p.ear === 'point') ear(HEAD.p(hd * .55, hd * .62, -hd * .1), add(add(HEAD.Y, HEAD.X, .35), HEAD.Z, -.1), HEAD.X, [es * .3, es * .58, es * .15]);
   else if (p.ear === 'round') ear(HEAD.p(hd * .62, hd * .55, -hd * .05), add(HEAD.Y, HEAD.X, .5), HEAD.X, [es * .42, es * .42, es * .15]);
   else if (p.ear === 'long') ear(HEAD.p(hd * .4, hd * .7, -hd * .15), add(add(HEAD.Y, HEAD.X, .12), HEAD.Z, -.3), HEAD.X, [es * .27, es * 1.25, es * .14]);
@@ -180,7 +187,10 @@ function quad(p) {
   K.limb(['legH', 'shinH', 'footH'], [Pj, Kn, An, Tn], [lr * 2.7 * th, lr * 1.5 * (1 + (th - 1) * .6), lr * .92, lr], 'hips', { blend: .035, lumpy: fur });
   for (const [name, c] of [['footFL', T], ['footHL', Tn]]) {
     if (p.foot === 'hoof') K.add(name, 'hoof', { rod: [[c[0], 0, c[2]], [c[0], lr * 1.8, c[2]]], r: lr * 1.22, round: .008, mirror: true, blend: .004 });
-    else {
+    else if (p.foot === 'pad') {   // (an elephant's, a hippo's: a round foot as wide as the leg and of its skin, pale nails round its front)
+      K.add(name, 'hide', { rod: [[c[0], 0, c[2] + lr * .1], [c[0], lr * 1.7, c[2]]], r: lr * 1.3, round: lr * .3, mirror: true, blend: .045 });
+      for (const i of [-1, -.35, .35, 1]) K.add(name, 'claw', { ball: [lr * .3, lr * .3, lr * .2], at: [c[0] + i * lr * .82, lr * .3, c[2] + lr * .1 + lr * 1.18 * Math.sqrt(1 - i * i * .45)], mirror: true, blend: .006 });
+    } else {
       K.add(name, 'hide', { ball: [lr * 1.3, lr * .9, lr * 1.75], at: [c[0], lr * .88, c[2] + lr * .55], mirror: true, blend: .02 });
       if (p.foot === 'claw') for (const i of [-1, 0, 1]) K.add(name, 'claw', { taper: [[c[0] + i * lr * .7, lr * .75, c[2] + lr * 1.9], [c[0] + i * lr * .9, .013, c[2] + lr * 1.9 + mn(.05, lr * 1.1)]], r: [.0155, .007], mirror: true, blend: .004 });
     }
@@ -201,13 +211,13 @@ function quad(p) {
   }
   // ---- along the back: a mane, spikes; wings
   if (p.mane) for (let i = 0; i < 6; i++) { const q = mix(add(Jn, [0, wh(.4 * lg)[1] * .6, -.06]), add(Jh, [0, hd * .7, -hd * .2]), i / 5); K.add(body, 'mane', { ball: [.022, .05 * p.mane, .05], at: add(q, nd, 0), blend: .02, lumpy: [.03, .008] }); }
-  if (p.hump) K.add(body, 'hide', { ball: [wh(0)[0] * .75, .16 * p.hump, .2 * p.hump], at: [0, top(.02 * lg) - .02, .02 * lg], blend: .06, lumpy: fur });   // (a camel's)
+  if (p.hump) K.add(body, 'hide', { ball: [wh(-.04 * lg)[0] * .78, .2 * p.hump, .19 * p.hump], at: [0, top(-.04 * lg) + .04 * p.hump, -.04 * lg], blend: .05, lumpy: fur });   // (a camel's, or a bison's over its shoulders: hump .6)
   if (p.tuft && tails.length) { const tip0 = run(Tb, 3, p.tailL, p.tailA, p.tailCurl)[3]; K.add(tails[tails.length - 1], 'mane', { ball: [.035 * p.tuft, .05 * p.tuft, .035 * p.tuft], at: tip0, blend: .015, lumpy: [.03, .008] }); }   // (a lion's: a tuft at the end)
   if (p.spikes) for (let i = 0; i < 8; i++) { const z = (.36 - i * .115) * lg, s = .06 * p.spikes * (.7 + .3 * sin(i * 1.3 + 1)); K.add(body, 'hard', { taper: [[0, top(z) - .015, z], [0, top(z) + s, z - s * .35]], r: [mx(.014, s * .32), .006], blend: .004 }); }
   let wings = null;
   if (p.wings) wings = batWings(K, [wf * .55, top(.16 * lg) - .03, .16 * lg], .95 * p.wings, 'spine');
   const legs = [['F', 1, S, 'spine'], ['F', -1, S, 'spine'], ['H', 1, Pj, 'hips'], ['H', -1, Pj, 'hips']].map(([q, side, j]) => ({ up: 'leg' + q + (side > 0 ? 'L' : 'R'), lo: 'shin' + q + (side > 0 ? 'L' : 'R'), ft: 'foot' + q + (side > 0 ? 'L' : 'R'), side, L: j[1], hind: q === 'H', out: sp > .5, bend: q === 'H' ? [0, 1, -.75] : [-.2, -.4, 1.5] }));
-  return { K, meta: { gait: 'quad', H: mid(-.3 * lg), W: wh(-.3 * lg)[0], span: tip[2] + .53 * lg, coat: p.coat, legs, tail: tails, spine: ['spine'], neck: ['neck'], head: 'head', jaw: 'jaw', wings, wingSpan: .95 * p.wings, order: wings ? Object.fromEntries(wings.flat().map(n => [n, 'ZYX'])) : null, hop: kc > .5, reach: mn(1.5, p.neckA + Math.asin(mn(1, Jn[1] / (p.neck + hd * 1.5 + sn))) * .8), cell: p.wings ? .0088 : .007 } };
+  return { K, meta: { gait: 'quad', hd, ear: earAt, H: mid(-.3 * lg), W: wh(-.3 * lg)[0], span: tip[2] + .53 * lg, coat: p.coat, legs, tail: tails, spine: ['spine'], neck: ['neck'], head: 'head', jaw: 'jaw', wings, wingSpan: .95 * p.wings, order: wings ? Object.fromEntries(wings.flat().map(n => [n, 'ZYX'])) : null, hop: kc > .5, reach: mn(1.5, p.neckA + Math.asin(mn(1, Jn[1] / (p.neck + hd * 1.5 + sn))) * .8), cell: p.wings ? .0088 : .007 } };
 }
 // a pair of skin wings (a dragon's, an imp's): an arm along the front edge and a web in scallops behind it
 function batWings(K, root, span, par) {
@@ -317,10 +327,10 @@ function insect(p) {
   if (p.sting) K.add('tail1', 'claw', { taper: [[0, ay, az - al * .9], [0, ay - .01, az - al - .05 * p.sting]], r: [.018, .0075], blend: .008 });
   if (p.shell) K.add('tail1', 'shell', { ball: [aw * 1.08, ah * 1.06, al * 1.06], at: [0, ay + .004, az + .01], rot: [-p.abA, 0, 0], clip: [[0, 1, 0], ay - ah * .25, .01], blend: .004 });
   // ---- legs out to the sides: three pairs (four for a spider), each a thigh up and out and a shin down to the ground
-  const n = p.legs >> 1, lr = .019 * p.legR, legs = [];
+  const n = p.legs >> 1, lr = .0135 * p.legR, legs = [];
   for (let i = 0; i < n; i++) {
     const t = n > 1 ? i / (n - 1) : .5, ang = .95 - 1.9 * t, d = [cos(ang), 0, sin(ang)], hip = [tw * .78 * cos(ang * .6), H - th * .35, tl * (.62 - 1.24 * t)], L = p.legL * (i === n - 1 || i === 0 ? 1.08 : 1);
-    const knee = add(add(hip, d, L * .42), [0, mx(.03, L * .32), 0]), foot = [hip[0] + d[0] * L, lr * .55, hip[2] + d[2] * L];
+    const knee = add(add(hip, d, L * .42), [0, mx(.022, L * .24), 0]), foot = [hip[0] + d[0] * L, lr * .55, hip[2] + d[2] * L];
     K.limb(['leg' + (i + 1), 'shin' + (i + 1)], [hip, knee, foot], [lr, lr * .8, mx(.0085, lr * .5)], 'hips', { slot: 'shank', soft: .03, blend: .008 });
     for (const side of [1, -1]) legs.push({ up: 'leg' + (i + 1) + (side > 0 ? 'L' : 'R'), lo: 'shin' + (i + 1) + (side > 0 ? 'L' : 'R'), side, L: L * .5, out: true, ph: ((i + (side > 0 ? 0 : 1)) % 2) * .5 });
   }
@@ -340,7 +350,7 @@ function insect(p) {
 }
 
 // ================================================================= monsters that stand up (an ogre, an imp): a person's joints, so a person's poses fit
-const BIPED = { H: 1, hipH: .46, sw: .2, cw: .15, cd: .12, belly: .1, hunch: .15, neck: .04, head: .11, jawS: 1, snout: 0, arm: .44, armR: .05, hand: 1.3, leg: 1, legR: .065, foot: 1.2, ear: 'point', earS: 1, eyes: 2, eyeS: 1, pupil: 'round', horns: 'none', hornS: 1, tusks: 0, teeth: 0, tail: 0, wings: 0, spikes: 0, coat: 'skin' };
+const BIPED = { H: 1, hipH: .46, sw: .2, cw: .15, cd: .12, belly: .1, hunch: .15, neck: .04, head: .11, jawS: 1, snout: 0, arm: .44, armR: .05, hand: 1.3, leg: 1, legR: .065, foot: 1.2, ear: 'point', earS: 1, eyes: 2, eyeS: 1, pupil: 'round', horns: 'none', hornS: 1, tusks: 0, teeth: 0, tail: 0, tailA: .2, tailCurl: .28, tailR: 1, tailTip: 1, wings: 0, spikes: 0, coat: 'skin' };
 function biped(p) {
   const K = kit(), { H, sw, cw, cd } = p, hy = H * p.hipH, sy = H * (1 - .17) - p.head, lr = p.legR, ar = p.armR, lump = p.coat === 'fur' ? [.03, .0035] : [.05, .003];
   const Jc = [0, hy + (sy - hy) * .45, 0], Jn = [0, sy + .02, p.hunch * .1], nd = unit([0, 1, p.hunch * .9]), Jh = add(Jn, nd, p.neck + p.head * .55), hd = p.head;
@@ -359,6 +369,7 @@ function biped(p) {
   eyesOn(K, HEAD, K.S.slice(), hd, { n: p.eyes, size: p.eyeS, side: .12, pupil: p.pupil, up: .18, fwd: .8 });
   if (p.ear === 'point') K.add('head', 'hide', { ball: [hd * .5 * p.earS, hd * .2, mx(.014, hd * .1)], at: HEAD.p(hd * (.95 + .3 * p.earS), hd * .25, -hd * .05), rot: [0, 0, .35], mirror: true, blend: .014 });
   else if (p.ear === 'round') K.add('head', 'hide', { ball: [mx(.014, hd * .12), hd * .3 * p.earS, hd * .22 * p.earS], at: HEAD.p(hd * .95, hd * .1, -hd * .05), mirror: true, blend: .012 });
+  else if (p.ear === 'up') K.add('head', 'hide', { ball: [hd * .16 * p.earS, hd * .45 * p.earS, mx(.014, hd * .08)], at: HEAD.p(hd * .45, hd * (.75 + .38 * p.earS), -hd * .1), rot: [0, 0, -.22], mirror: true, blend: .014 });   // (a kangaroo's: tall, on top)
   horns(K, HEAD, hd, p.horns, p.hornS);
   if (p.tusks) K.add('jaw', 'hard', { taper: [HEAD.p(hd * .42, -hd * .55, hd * (.78 + p.snout * .8)), HEAD.p(hd * .52, -hd * .55 + hd * .42 * p.tusks, hd * (.92 + p.snout * .8))], r: [.018, .0075], mirror: true, blend: .004 });
   for (let i = 0; i < p.teeth; i++) { const x = hd * (.12 + .5 * i / mx(1, p.teeth - 1)); K.add('head', 'hard', { taper: [HEAD.p(x, -hd * .36, hd * (.88 + p.snout)), HEAD.p(x, -hd * .36 - .03, hd * (.88 + p.snout))], r: [.0125, .0065], mirror: true, blend: .003 }); }
@@ -373,12 +384,13 @@ function biped(p) {
   if (p.coat !== 'skin') for (const i of [-1, 0, 1]) K.add('footL', 'claw', { taper: [[hx * 1.08 + i * lr * .6, lr * .6, .07 * p.foot + lr * .6], [hx * 1.08 + i * lr * .8, .012, .07 * p.foot + lr * .6 + .04]], r: [.0145, .007], mirror: true, blend: .004 });
   // ---- a tail, wings, spikes down the back
   const tails = [];
-  if (p.tail) { const pts = run([0, hy + .02, -cd * .7], 3, p.tail * H, .2, .28), names = ['tail1', 'tail2', 'tail3']; names.forEach((nm, i) => K.bone(nm, i ? names[i - 1] : 'hips', pts[i])); tails.push(...names); const c = K.chain(names, pts, 'hips', .06); for (let i = 0; i < 3; i++) K.add(c, 'hide', { taper: [pts[i], pts[i + 1]], r: [[.04, .028, .019, .0125][i], [.04, .028, .019, .0125][i + 1]], blend: .025 }); K.add('tail3', 'hard', { ball: [.03, .0125, .04], at: add(pts[3], [0, 0, -.02]), blend: .008 }); }
+  // (tailA: up from straight back, tailCurl: more each stretch, tailR: how thick (a kangaroo's 2.5), tailTip: an imp's arrowhead on the end)
+  if (p.tail) { const pts = run([0, hy + .02, -cd * .7], 3, p.tail * H, p.tailA, p.tailCurl), names = ['tail1', 'tail2', 'tail3'], R = [.04, .028, .019, .0125].map((r, i) => mx(.0125, r * (1 + (p.tailR - 1) * (1 - i / 3)))); names.forEach((nm, i) => K.bone(nm, i ? names[i - 1] : 'hips', pts[i])); tails.push(...names); const c = K.chain(names, pts, 'hips', .06); for (let i = 0; i < 3; i++) K.add(c, 'hide', { taper: [pts[i], pts[i + 1]], r: [R[i], R[i + 1]], blend: .025 }); if (p.tailTip) K.add('tail3', 'hard', { ball: [.03, .0125, .04], at: add(pts[3], [0, 0, -.02]), blend: .008 }); }
   let wings = null;
   if (p.wings) wings = batWings(K, [sw * .45, sy - .04, -cd * .85], .9 * p.wings * H, 'spine');
   if (p.spikes) for (let i = 0; i < 5; i++) { const y = sy - i * (sy - hy) * .2, s = .05 * p.spikes; K.add(body, 'hard', { taper: [[0, y, -cd * .8], [0, y + s * .3, -cd * .8 - s]], r: [mx(.014, s * .32), .0065], blend: .004 }); }
   const legs = [1, -1].map(side => ({ up: side > 0 ? 'legL' : 'legR', lo: side > 0 ? 'shinL' : 'shinR', ft: side > 0 ? 'footL' : 'footR', side, L: hy, hind: true }));
-  return { K, meta: { gait: 'biped', H: Jh[1] + hd * 1.1, hipY: hy, W: cd + p.belly * .5, span: Jh[1] + hd * 1.1, tall: true, coat: p.coat, legs, tail: tails, spine: ['spine'], head: 'head', jaw: 'jaw', wings, wingSpan: .9 * p.wings * H, order: wings ? Object.fromEntries(wings.flat().map(q => [q, 'ZYX'])) : null, cell: .0075 } };
+  return { K, meta: { gait: 'biped', hd, H: Jh[1] + hd * 1.1, hipY: hy, W: cd + p.belly * .5, span: Jh[1] + hd * 1.1, tall: true, coat: p.coat, legs, tail: tails, spine: ['spine'], head: 'head', jaw: 'jaw', wings, wingSpan: .9 * p.wings * H, order: wings ? Object.fromEntries(wings.flat().map(q => [q, 'ZYX'])) : null, cell: .0075 } };
 }
 
 // ================================================================= a blob (a slime, a jelly): a mound with eyes and a mouth
@@ -437,7 +449,7 @@ const any = (...v) => ({ any: v });
 // Each animal: its kind, how long it is (metres; how tall, for one that stands up), what differs from the
 // kind's usual shape (any(): the seed picks one), its coats ([colour, belly, accent]), patterns and eyes
 const LIKES = {
-  dog: { kind: 'quad', size: .85, p: { head: .108, snout: .13, snoutR: .038, eyeSide: .3, ear: any('flop', 'point'), tail: any('thin', 'bushy'), tailA: .55, tailCurl: .25 }, coats: [['#9a7248', '#dcc8a4', '#3d2e22'], ['#2f2b29', '#5d5046', '#b98a55'], ['#d9c9a8', '#f2ecdf', '#8f6f4c'], ['#7c7f85', '#cfcfcf', '#34363a']], patterns: ['plain', 'socks', 'patches', 'back'], eyes: ['#5a3a1c', '#3a2a18'] },
+  dog: { kind: 'quad', size: .85, p: { head: .108, snout: .13, snoutR: .038, eyeSide: .3, ear: any('flop', 'point'), tail: any('thin', 'thin', 'bushy'), tailA: .55, tailCurl: .25 }, coats: [['#9a7248', '#dcc8a4', '#3d2e22'], ['#d9c9a8', '#f2ecdf', '#8f6f4c'], ['#b8743a', '#f0e4d0', '#f4ece0'], ['#7c7f85', '#cfcfcf', '#34363a'], ['#2f2b29', '#5d5046', '#b98a55']], patterns: ['plain', 'socks', 'patches', 'back'], eyes: ['#5a3a1c', '#3a2a18'] },
   cat: { kind: 'quad', size: .46, p: { H: .5, arch: .04, gw: .85, gh: .85, tuck: .2, neck: .13, neckA: .6, head: .098, snout: .05, snoutR: .04, cheek: 1, ear: 'point', eyeSide: .22, eyeS: 1.3, pupil: 'slit', tail: 'thin', tailL: .75, tailA: .15, tailCurl: .4, leg: .9 }, coats: [['#c9823c', '#f0dcc0', '#8a4a1c'], ['#77797d', '#c9c9c9', '#3f4144'], ['#2a2726', '#3a3634', '#55504c'], ['#e8dcc8', '#f5f0e6', '#6a4a34']], patterns: ['stripes', 'plain', 'patches', 'socks'], eyes: ['#9db33a', '#d9a520', '#5aa0c8'] },
   horse: { kind: 'quad', size: 2.3, p: { H: .96, gw: 1.02, tuck: .15, gh: 1.22, neck: .42, neckA: .85, neckR: .064, neckB: 2.3, head: .095, headA: .95, snout: .25, snoutR: .05, ear: 'point', earS: .95, eyeSide: .95, eyeS: 1.25, pupil: 'bar', tail: 'hair', tailL: .62, tailA: -1.15, tailCurl: -.1, leg: .8, thigh: 1.55, wrist: .48, hock: .52, foot: 'hoof', mane: 1, coat: 'skin' }, coats: [['#7a4a26', '#8a5830', '#1c1612'], ['#b9763c', '#c98a50', '#e8d8b8'], ['#b8b6b0', '#d8d6d0', '#5a5a5c'], ['#2c2826', '#3a3432', '#141210']], patterns: ['plain', 'socks', 'patches'], eyes: ['#2a1c12'] },
   deer: { kind: 'quad', size: 1.5, p: { H: .86, gw: .8, gh: .85, tuck: .3, neck: .34, neckA: 1.0, neckR: .06, head: .078, headA: .55, snout: .14, snoutR: .038, ear: 'point', earS: 1.35, eyeSide: .9, eyeS: 1.15, tail: 'stub', tailL: .4, leg: .62, thigh: 1.35, wrist: .48, hock: .52, foot: 'hoof', horns: any('antlers', 'none', 'antlers') }, coats: [['#a9743e', '#efe2c8', '#f4ecd8'], ['#8c6a48', '#e4d8c0', '#f0e8d6']], patterns: ['plain', 'spots'], eyes: ['#2a1c12'] },
@@ -475,22 +487,24 @@ const LIKES = {
   // (more animals, for gs.models.generate's words: a game asking for any quad still draws from the ones above, `more`)
   lion: { kind: 'quad', more: 1, size: 2.4, p: { H: .62, arch: .02, gw: 1, gh: 1, tuck: .3, neck: .16, neckA: .55, neckR: .09, head: .12, headA: .25, snout: .075, snoutR: .05, cheek: .8, ear: 'round', earS: .6, eyeSide: .25, eyeS: .9, tail: 'thin', tailL: .8, tailA: -.5, tailCurl: .25, tuft: 1, leg: 1.2, wrist: .14, hock: .4, ruff: any(1, 1, 0) }, coats: [['#c8964a', '#e8d2a6', '#6a3a1a'], ['#d0a058', '#eedcb8', '#8a5222'], ['#b8823c', '#e0c494', '#3a2414']], patterns: ['plain'], eyes: ['#c89a2a', '#a8781c'] },
   tiger: { kind: 'quad', more: 1, size: 2.7, p: { H: .6, arch: .02, gw: 1, gh: .95, tuck: .3, neck: .15, neckA: .5, neckR: .085, head: .115, headA: .25, snout: .07, snoutR: .05, cheek: 1, ear: 'round', earS: .6, eyeSide: .25, eyeS: .9, tail: 'thin', tailL: .85, tailA: -.4, tailCurl: .3, leg: 1.15, wrist: .14, hock: .4 }, coats: [['#e07a1a', '#f4ead8', '#1a1410'], ['#ece6dc', '#f8f4ee', '#1c1a1a']], patterns: ['stripes'], eyes: ['#c89a2a', '#5aa0c8'] },
-  leopard: { kind: 'quad', more: 1, size: 1.9, p: { H: .55, arch: .03, gw: .9, gh: .9, tuck: .3, neck: .14, neckA: .55, head: .1, snout: .06, snoutR: .045, cheek: .9, ear: 'round', earS: .65, eyeSide: .25, eyeS: 1, tail: 'thin', tailL: .9, tailA: -.3, tailCurl: .35, leg: 1.1 }, coats: [['#d8a84a', '#f2e6c8', '#2a1c10'], ['#c8b890', '#f0ece0', '#2a2420'], ['#1c1a1a', '#2a2626', '#0c0a0a']], patterns: ['spots'], eyes: ['#c8b02a'] },
+  leopard: { kind: 'quad', more: 1, size: 1.9, p: { H: .55, arch: .03, gw: .9, gh: .9, tuck: .3, neck: .14, neckA: .55, head: .1, snout: .06, snoutR: .045, cheek: .9, ear: 'round', earS: .65, eyeSide: .25, eyeS: 1, tail: 'thin', tailL: .9, tailA: -.3, tailCurl: .35, leg: 1.1 }, coats: [['#d8a84a', '#f2e6c8', '#2a1c10'], ['#c8b890', '#f0ece0', '#2a2420'], ['#1c1a1a', '#2a2626', '#0c0a0a']], patterns: ['rosettes'], eyes: ['#c8b02a'] },
   wolf: { kind: 'quad', more: 1, size: 1.5, p: { H: .72, gw: .85, gh: .95, tuck: .35, neck: .2, neckA: .65, head: .11, snout: .15, snoutR: .042, eyeSide: .3, ear: 'point', earS: 1.1, tail: 'bushy', tailL: .55, tailA: -.6, tailCurl: .15, leg: 1.1, wrist: .18 }, coats: [['#7c7a78', '#d8d4cc', '#3a3634'], ['#5a4a3a', '#c8b89c', '#2a2018'], ['#e8e6e0', '#f4f2ee', '#a8a49c']], patterns: ['back', 'plain'], eyes: ['#c8a030', '#7a8a4a'] },
   fox: { kind: 'quad', more: 1, size: .9, p: { H: .42, gw: .8, gh: .85, tuck: .35, neck: .14, neckA: .6, head: .1, snout: .14, snoutR: .034, cheek: .5, eyeSide: .3, ear: 'point', earS: 1.35, tail: 'bushy', tailL: .65, tailA: -.35, tailCurl: .2, leg: .85 }, coats: [['#d86a1c', '#f4ece0', '#2a1c14'], ['#9a9894', '#ece8e0', '#3a3634']], patterns: ['socks', 'tips'], eyes: ['#c89a2a'] },
   panda: { kind: 'quad', more: 1, size: 1.7, look: { nose: '#141212' }, p: { H: .7, long: .9, arch: .06, gw: 1.35, gh: 1.3, tuck: .05, neck: .12, neckA: .35, neckR: .14, head: .14, headA: .3, snout: .08, snoutR: .05, cheek: 1, ear: 'round', earS: .8, eyeSide: .3, eyeS: .8, tail: 'stub', tailL: .3, leg: 1.6, wrist: .14, hock: .32, foot: 'claw' }, coats: [['#f2f0ea', '#f6f4ee', '#1a1818']], patterns: ['panda'], eyes: ['#141010'] },
-  zebra: { kind: 'quad', more: 1, size: 2.3, p: { H: .86, gw: 1, tuck: .15, gh: 1.2, neck: .36, neckA: .8, neckR: .062, neckB: 2.2, head: .092, headA: .95, snout: .22, snoutR: .048, ear: 'point', earS: 1.1, eyeSide: .95, eyeS: 1.2, pupil: 'bar', tail: 'thin', tailL: .5, tailA: -1.2, tailCurl: 0, tuft: .8, leg: .8, thigh: 1.5, wrist: .48, hock: .52, foot: 'hoof', mane: .8, coat: 'skin' }, coats: [['#f4f2ee', '#f8f6f2', '#141414']], patterns: ['stripes'], eyes: ['#2a1c12'] },
-  giraffe: { kind: 'quad', more: 1, size: 4.6, p: { H: 1.5, long: .85, gw: .95, gh: 1.1, tuck: .2, rump: .85, neck: .95, neckA: 1.2, neckR: .07, neckB: 2.2, head: .09, headA: 1.1, snout: .17, snoutR: .042, ear: 'point', earS: .9, eyeSide: .95, eyeS: 1.2, tail: 'thin', tailL: .55, tailA: -1.3, tuft: .8, leg: .62, thigh: 1.4, wrist: .5, hock: .54, foot: 'hoof', horns: 'nubs', hornS: 1.3, mane: .5, coat: 'skin' }, coats: [['#e8c070', '#f4e4c0', '#7a4a1e']], patterns: ['spots'], eyes: ['#2a1c12'] },
-  hippo: { kind: 'quad', more: 1, size: 4, look: { nose: '#5a4048', hoof: '#5a4a54' }, p: { H: .64, long: 1.05, arch: .02, gw: 1.5, gh: 1.3, sq: 2.6, tuck: 0, neck: .1, neckA: .2, neckR: .16, head: .17, headA: .1, snout: .14, snoutR: .1, nose: 'none', ear: 'round', earS: .35, eyeSide: .4, eyeS: .7, tail: 'stub', tailL: .25, leg: 1.6, thigh: .9, wrist: .3, hock: .4, foot: 'hoof', tusks: .5, coat: 'skin' }, coats: [['#7a6a78', '#c8909a', '#4a3a44'], ['#8a7068', '#d8a098', '#5a4440']], patterns: ['plain'], eyes: ['#2a1c12'] },
-  rhino: { kind: 'quad', more: 1, size: 3.8, look: { horn: '#a8a090', hoof: '#5a5854' }, p: { H: .66, long: 1.05, gw: 1.35, gh: 1.3, sq: 2.7, tuck: .05, neck: .14, neckA: .3, neckR: .14, head: .14, headA: .55, snout: .16, snoutR: .075, nose: 'none', ear: 'point', earS: .75, eyeSide: .9, eyeS: .6, tail: 'thin', tailL: .35, tailA: -1.3, leg: .95, thigh: 1.45, wrist: .35, hock: .45, foot: 'hoof', nosehorn: 1, coat: 'skin' }, coats: [['#8c8a86', '#a8a49c', '#5a5854']], patterns: ['plain'], eyes: ['#2a1c12'] },
-  elephant: { kind: 'quad', more: 1, size: 5.5, look: { horn: '#f0e8d4', hoof: '#6a6e74' }, p: { H: 1.12, long: .92, arch: .05, gw: 1.4, gh: 1.35, sq: 2.6, tuck: .05, neck: .1, neckA: .3, neckR: .15, head: .21, headA: .2, snout: .06, snoutR: .075, nose: 'none', ear: 'fan', earS: 1.1, eyeSide: .9, eyeS: .55, tail: 'thin', tailL: .4, tailA: -1.4, tailCurl: 0, leg: 2.1, thigh: .85, wrist: .42, hock: .46, foot: 'hoof', trunk: 1, ivory: any(1, 1, 0), coat: 'skin' }, coats: [['#8a8f96', '#9aa0a6', '#5a5f66'], ['#9a8e84', '#a89c92', '#6a5e54']], patterns: ['plain'], eyes: ['#2a1c12'] },
+  zebra: { kind: 'quad', more: 1, size: 2.3, p: { H: .86, gw: 1, tuck: .15, gh: 1.2, neck: .36, neckA: .8, neckR: .062, neckB: 2.2, head: .092, headA: .95, snout: .22, snoutR: .048, ear: 'point', earS: 1.1, eyeSide: .95, eyeS: 1.2, pupil: 'bar', tail: 'thin', tailL: .5, tailA: -1.2, tailCurl: 0, tuft: .8, leg: .8, thigh: 1.5, wrist: .48, hock: .52, foot: 'hoof', mane: .8, coat: 'skin' }, coats: [['#f4f2ee', '#f8f6f2', '#141414']], patterns: ['zebra'], eyes: ['#2a1c12'] },
+  giraffe: { kind: 'quad', more: 1, size: 4.6, p: { H: 1.5, long: .85, gw: .95, gh: 1.1, tuck: .2, rump: .85, neck: .95, neckA: 1.2, neckR: .07, neckB: 2.2, head: .09, headA: 1.1, snout: .17, snoutR: .042, ear: 'point', earS: .9, eyeSide: .95, eyeS: 1.2, tail: 'thin', tailL: .55, tailA: -1.3, tuft: .8, leg: .62, thigh: 1.4, wrist: .5, hock: .54, foot: 'hoof', horns: 'nubs', hornS: 1.3, mane: .5, coat: 'skin' }, coats: [['#ecd6a4', '#f4e8cc', '#a05a22']], patterns: ['net'], eyes: ['#2a1c12'] },
+  hippo: { kind: 'quad', more: 1, size: 4, look: { nose: '#4a3c3a', claw: '#b8a89a' }, p: { H: .64, long: 1.05, arch: .02, gw: 1.5, gh: 1.3, sq: 2.25, tuck: 0, neck: .1, neckA: .2, neckR: .16, head: .17, headA: .1, snout: .14, snoutR: .1, nose: 'none', ear: 'round', earS: .35, eyeSide: .4, eyeS: .7, tail: 'stub', tailL: .25, leg: 1.6, thigh: .9, wrist: .3, hock: .4, foot: 'pad', tusks: .5, coat: 'skin' }, coats: [['#7c6a62', '#c8968a', '#4a3e3a'], ['#6a6466', '#b88c86', '#3e3a3c']], patterns: ['plain'], eyes: ['#2a1c12'] },
+  rhino: { kind: 'quad', more: 1, size: 3.8, look: { horn: '#a49c8c', claw: '#9a9488' }, p: { H: .66, long: 1.05, gw: 1.35, gh: 1.3, sq: 2.5, tuck: .05, neck: .14, neckA: .3, neckR: .14, head: .165, headA: .6, snout: .21, snoutR: .085, nose: 'none', ear: 'point', earS: .75, eyeSide: .9, eyeS: .6, tail: 'thin', tailL: .35, tailA: -1.3, leg: .95, thigh: 1.45, wrist: .35, hock: .45, foot: 'pad', nosehorn: 1.2, coat: 'skin' }, coats: [['#6e6b66', '#86827a', '#4a4844'], ['#7a7268', '#8e867a', '#524c44']], patterns: ['plain'], eyes: ['#2a1c12'] },
+  elephant: { kind: 'quad', more: 1, size: 5.5, look: { horn: '#f0e8d4', claw: '#e2d8c6' }, p: { H: 1.12, long: .92, arch: .05, gw: 1.4, gh: 1.35, sq: 2.6, tuck: .05, neck: .1, neckA: .3, neckR: .15, head: .21, headA: .2, snout: .06, snoutR: .075, nose: 'none', ear: 'fan', earS: 1.1, eyeSide: .9, eyeS: .55, tail: 'thin', tailL: .4, tailA: -1.4, tailCurl: 0, leg: 2.1, thigh: .85, wrist: .42, hock: .46, foot: 'pad', trunk: 1, ivory: any(1, 1, 0), coat: 'skin' }, coats: [['#8a8f96', '#9aa0a6', '#5a5f66'], ['#9a8e84', '#a89c92', '#6a5e54']], patterns: ['plain'], eyes: ['#2a1c12'] },
   camel: { kind: 'quad', more: 1, size: 3, p: { H: 1.1, long: .95, gw: .95, gh: 1.1, tuck: .3, neck: .5, neckA: .45, neckR: .065, neckB: 2, head: .1, headA: .9, snout: .17, snoutR: .05, ear: 'round', earS: .5, eyeSide: .9, eyeS: 1.1, tail: 'thin', tailL: .4, tailA: -1.3, tuft: .6, leg: .75, thigh: 1.3, wrist: .5, hock: .5, hump: 1, coat: 'skin' }, coats: [['#c89a5a', '#dcbc88', '#8a6a3a']], patterns: ['plain'], eyes: ['#2a1c12'] },
-  sheep: { kind: 'quad', more: 1, size: 1.3, look: { nose: '#2a2624' }, p: { H: .62, gw: 1.35, gh: 1.35, sq: 2.4, tuck: 0, neck: .12, neckA: .45, neckR: .09, head: .09, headA: .7, snout: .1, snoutR: .045, ear: 'flop', earS: .9, eyeSide: .9, pupil: 'bar', tail: 'stub', tailL: .35, leg: .85, wrist: .45, hock: .5, foot: 'hoof', horns: any('none', 'none', 'curved') }, coats: [['#f0ece0', '#f4f0e6', '#2a2624'], ['#3a3432', '#4a4442', '#1a1616']], patterns: ['plain'], eyes: ['#c8a030'] },
+  sheep: { kind: 'quad', more: 1, size: 1.3, look: { nose: '#2a2624' }, p: { H: .62, gw: 1.35, gh: 1.35, sq: 2.1, tuck: 0, neck: .12, neckA: .45, neckR: .09, head: .09, headA: .7, snout: .1, snoutR: .045, ear: 'flop', earS: .9, eyeSide: .9, pupil: 'bar', tail: 'stub', tailL: .35, leg: .85, wrist: .45, hock: .5, foot: 'hoof', horns: any('none', 'none', 'curved') }, coats: [['#f0ece0', '#f4f0e6', '#2a2624'], ['#3a3432', '#4a4442', '#1a1616']], patterns: ['plain'], eyes: ['#c8a030'] },
   crocodile: { kind: 'quad', more: 1, size: 4, p: { H: .25, long: 1.3, gw: 1, gh: .45, sq: 2.8, tuck: 0, neck: .14, neckA: .08, neckR: .07, head: .085, headA: .05, snout: .3, snoutR: .05, nose: 'none', ear: 'none', eyeSide: .7, pupil: 'slit', tail: 'thick', tailL: 1.2, tailA: -.05, tailCurl: 0, leg: .7, sprawl: 1, foot: 'claw', spikes: .45, teeth: 6, coat: 'scales' }, coats: [['#4a5a2c', '#a8a87a', '#2a3418'], ['#5a5a48', '#b8b090', '#34342a']], patterns: ['back', 'plain'], eyes: ['#c8a030'] },
-  monkey: { kind: 'monster', gen: 'biped', more: 1, size: .9, look: { nose: '#3a2418' }, p: { hipH: .42, sw: .15, cw: .12, cd: .1, belly: .06, hunch: .35, head: .14, jawS: .9, snout: .05, arm: .6, armR: .036, hand: 1.2, leg: .8, legR: .046, foot: 1.3, ear: 'round', earS: 1.3, eyeS: 1.1, tail: any(.9, .9, 0), coat: 'fur' }, coats: [['#6a4426', '#d8b08a', '#3a2414'], ['#2a2624', '#5a5048', '#141210'], ['#a87a4a', '#e0c49a', '#6a4426']], patterns: ['plain'], eyes: ['#3a2414'] },
+  monkey: { kind: 'monster', gen: 'biped', more: 1, size: .9, look: { nose: '#3a2418' }, p: { hipH: .42, sw: .15, cw: .12, cd: .1, belly: .06, hunch: .35, head: .14, jawS: .9, snout: .05, arm: .6, armR: .036, hand: 1.2, leg: .8, legR: .046, foot: 1.3, ear: 'round', earS: 1.3, eyeS: 1.1, tail: any(.9, .9, 0), tailTip: 0, coat: 'fur' }, coats: [['#6a4426', '#d8b08a', '#3a2414'], ['#4a3a30', '#c8a888', '#2a1c14'], ['#a87a4a', '#e0c49a', '#6a4426']], patterns: ['face'], eyes: ['#3a2414'] },
 };
 /** The animals a creature can be like, and the kind of each. */
 export const CREATURE_LIKES = Object.fromEntries(Object.entries(LIKES).map(([k, v]) => [k, v.kind]));
+/** How big each animal is as the book has it (metres long; tall, for one that stands up). */
+export const CREATURE_SIZES = Object.fromEntries(Object.entries(LIKES).map(([k, v]) => [k, v.size]));
 // a colour moved a little: hue by dh (of a whole turn), lightness by dl
 function shade(hex, dh, dl) {
   const n = parseInt(hex.slice(1), 16), r = (n >> 16) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255, hi = mx(r, g, b), lo = mn(r, g, b), d = hi - lo; let h = 0, l = (hi + lo) / 2; const s = d ? d / (1 - abs(2 * l - 1)) : 0;
@@ -526,7 +540,9 @@ export function planOf(o = {}) {
  */
 export function build(plan) {
   const k = GENS[plan.gen]; if (!k) throw new Error(`gs.models.creature: no maker called '${plan.gen}'`);
-  const { K, meta } = k[1]({ ...k[0], ...plan.p });
+  const { K, meta } = k[1]({ ...k[0], ...plan.p }), E = K.eye.P, c = [0, 0, 0]; let n = 0;
+  for (let i = 0; i < E.length; i += 3) if (E[i] > 1e-4) { c[0] += E[i]; c[1] += E[i + 1]; c[2] += E[i + 2]; n++; }
+  if (n) meta.eye = c.map(v => v / n);   // (the middle of the left eye: a panda's patches, a raccoon's mask, a monkey's face go round it)
   return { bones: K.bones, shapes: K.S, chains: K.chains, eye: K.eye, meta };
 }
 /** Sculpts a creature from its plan: a finished piece (see human-shapes.js finish) with the bones of every point. */

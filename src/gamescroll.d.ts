@@ -4185,6 +4185,8 @@ export interface FurOptions {
   cover?: Float32Array;
   /** 0..1: a shine stretched across the strands, as off hair (three's anisotropy). */
   aniso?: number;
+  /** 0..1: a pale rim on the outer layers, the light the tips of a coat catch (a creature's fur has .8). */
+  sheen?: number;
   /** Which picture of strands (1). */
   seed?: number;
   /** false: don't thin out with distance. */
@@ -4223,7 +4225,8 @@ export interface CreatureOptions {
   /** Metres from nose to rump (a bird: beak to tail; one that stands up: its height). An insect is tiny at its real size: give it one the camera can see. */
   size?: number;
   colour?: string; color?: string; belly?: string; accent?: string;
-  pattern?: 'plain' | 'spots' | 'stripes' | 'patches' | 'bands' | 'socks' | 'back' | 'tips' | 'hood' | 'panda';
+  /** zebra: close crisp stripes; rosettes: a leopard's; dots: a cheetah's; net: a giraffe's patches; panda: black legs, a band and ears, patches round the eyes; mask: a raccoon's band across the eyes, a ringed tail; face: a monkey's pale face. */
+  pattern?: 'plain' | 'spots' | 'stripes' | 'patches' | 'bands' | 'socks' | 'back' | 'tips' | 'hood' | 'panda' | 'zebra' | 'rosettes' | 'dots' | 'net' | 'mask' | 'face';
   /** Colours of its parts: eyes (the iris), horn, hoof, claw, beak, legs (a bird's, an insect's), comb, mane, wing, fin, nose, shell, lure. */
   eyes?: string; horn?: string; hoof?: string; claw?: string; beak?: string; legs?: string; comb?: string; mane?: string; wing?: string; fin?: string; nose?: string; shell?: string; lure?: string;
   /** Any of its measures by name, as creature.look.build lists them ({ neck: .5, horns: 'antlers', wings: 1 }). */
@@ -4234,9 +4237,11 @@ export interface CreatureOptions {
    * Fur in layers (gs.models.fur) over a coat of fur, and over a mane and a tail of hair on any coat: on by itself, close up, on all but the slowest phones. false: none.
    * Or { length (metres), layers, lean, tile (metres), rough, root, tip, auto, from (0: grown on the finest level's triangles everywhere) }.
    */
-  fur?: boolean | (Pick<FurOptions, 'length' | 'layers' | 'lean' | 'tile' | 'flow' | 'ease' | 'rough' | 'root' | 'tip' | 'seed' | 'auto'> & { from?: number });
+  fur?: boolean | (Pick<FurOptions, 'length' | 'layers' | 'lean' | 'tile' | 'flow' | 'ease' | 'rough' | 'root' | 'tip' | 'seed' | 'auto' | 'sheen'> & { from?: number });
   /** Sculpt on the spot (tools and tests: the page stops while it does). */
   now?: boolean;
+  /** A statue of it: one surface all over (its creases still shaded), no fur, and uv (boxed, .4 m a picture) for a material of your own on its meshes (gs.models.generate's 'a stone duck'). */
+  statue?: boolean;
 }
 export type CreatureT = Loose & {
   rig: RigT;

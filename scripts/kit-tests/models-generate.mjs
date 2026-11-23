@@ -295,6 +295,16 @@ import * as T from 'three';
     assert.ok(sp.domain === dom && sp.kind === kind && (!style || sp.options?.style === style), `"${p}": ${dom}:${kind}${style ? ' ' + style : ''} (got ${sp.domain}:${sp.kind} ${sp.options?.style || ''})`);
   }
 
+  // animals: words for more of them, each the creature builder's own with its build and coat (two words first: a sea lion is
+  // no lion), sure of them; an insect at a game size; one made of a stuff is a statue of it
+  for (const [p, like, test] of [['a flamingo', 'heron', o => o.colour === '#f08ca0' && o.build.beak === 'hook'], ['a sea lion', 'fish', o => o.build.dorsal === 'none'], ['a polar bear', 'bear', o => o.colour === '#f2efe6'],
+    ['a kangaroo', 'monkey', o => o.build.ear === 'up' && o.build.tailR > 2], ['a raccoon', 'fox', o => o.pattern === 'mask'], ['a mountain lion', 'leopard', o => o.pattern === 'plain'], ['a guinea pig', 'mouse', o => o.pattern === 'patches'], ['a worm', 'serpent', o => o.size < .5]]) {
+    const sp = generate.spec(p, { seed: 3 }); assert.ok(sp.domain === 'creature' && sp.kind === like && sp.sure === true && test(sp.options), `"${p}": the creature builder's ${like}, sure (got ${sp.domain}:${sp.kind} ${sp.sure} ${JSON.stringify(sp.options)})`);
+  }
+  { const lb = generate.spec('a ladybird', { seed: 3 }), big = generate.spec('a dog', { seed: 3 }); assert.ok(lb.options.size > .15 && lb.options.size <= .35 && !big.options?.size, `an insect at a game size (${lb.options.size} m), others as they are`); }
+  { const sd = generate.spec('a cobbled duck', { seed: 3 }); assert.ok(sd.domain === 'creature' && sd.materials?.main?.[0] === 'cobbles', 'a duck made of cobbles: the creature, with the stuff to make a statue of it'); }
+  { const sd = generate.spec('a stone duck', { seed: 3 }); assert.ok(sd.domain === 'creature' && sd.materials?.main?.[0] === 'stone' && !sd.materials.main[1]?.colour, 'a stone duck is the stuff\'s own grey, not a colour the network painted the duck: ' + JSON.stringify(sd.materials)); }
+
   // a metal named as a colour goes on the metal parts: a golden pistol's slide, not its grip
   const gp = generate.spec('golden pistol', { seed: 3 });
   assert.ok(gp.options?.metal === '#d4a537' && !gp.finish && !gp.colour, 'golden pistol: metal gold, polymer as it was');
@@ -349,7 +359,7 @@ import * as T from 'three';
   // words it never saw: the nearest it knows, a colour the word says, spelt wrong, run together; real words and names left be
   const read = w => generate.understood(w).prompt;
   assert.equal(read('a kayak'), 'a boat', 'the word map: a kayak is a boat');
-  assert.equal(read('a flamingo'), 'a pink bird', 'with the colour the word says');
+  assert.equal(read('a bluebird'), 'a blue bird', 'with the colour the word says'); assert.equal(read('a flamingo'), 'a flamingo', 'an animal it has a word for is itself');
   assert.ok(read('a drgaon') === 'a dragon' && read('a bananna') === 'a banana', 'spelt wrong: the word a letter or two away');
   assert.equal(read('a skull'), 'a skull', 'a real word is not spelt wrong (skull is not scull)');
   assert.equal(read('a firetruck'), 'a fire truck', 'two words run together');
@@ -361,9 +371,9 @@ import * as T from 'three';
   assert.ok(named('a glowing spikes').thing === 'spikes' && named('a drum').thing === 'drum' && named('a metal drum').domain === 'prop' && named('a log cabin').options?.floors === 1, 'a change word does not change what it is (glowing spikes); a drum is the drum, a metal drum the oil drum; a log cabin one storey');
   const zorb = what('a zorbleflux sword');
   assert.ok(zorb.thing === 'sword' && zorb.sure && zorb.unknown.includes('zorbleflux'), 'a word it cannot read changes nothing, and is listed as unknown');
-  const seal = named('a seal');
-  assert.ok(seal.sure === false && seal.confidence <= .5 && generate.choices('a seal')[0].confidence <= .5, `a word read as a near one (seal: ${what('a seal').prompt}) is a guess: not sure, and under .9`);
-  assert.ok(what('an otter').prompt.startsWith('a ') && named('a ruby').materials[0][1].colour === '#a8122f', 'the article fits the word put in (an otter: a dog); a ruby is a red gem');
+  const guess = named('a platypus');   // (a seal made a coat, the word map sure of it, until it was taught as an animal)
+  assert.ok(guess.sure === false && guess.confidence <= .5 && generate.choices('a platypus')[0].confidence <= .5, `a word read as a near one (platypus: ${what('a platypus').prompt}) is a guess: not sure, and under .9`);
+  assert.ok(what('an aardvark').prompt.startsWith('a ') && named('a ruby').materials[0][1].colour === '#a8122f', 'the article fits the word put in (an aardvark: a dog); a ruby is a red gem');
   // changes in words: size, spikes, glow
   const { changesOf, planOf } = await import('../../src/kit/models/gen-change.js');
   const ch = changesOf('a giant spiky glowing donut');
