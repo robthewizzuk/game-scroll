@@ -9,7 +9,7 @@
 // Not for games: they get 3D through gs.toon, gs.hd and gs.ar.
 import { installPack } from './pack.js';
 import { watchDevice } from './pipes.js';
-import { keepTexts } from './texts.js';
+import { keepTexts, byKey } from './texts.js';
 import { noWait } from './nowait.js';
 import { STEER } from './steering.js';
 import { nativeHdr, screen as scr } from './screenrate.js';
@@ -266,7 +266,7 @@ export function prepareGPU() {
       if (STEER.submit !== false) holdSubmits(r.backend.device);   // (a frame's passes go to the chip in one submit: submit.js)
       fx.manyLights(r);
       fx.listWalk(r);   // (three's walk of the scene for each render, over the scene's list: scene-list.js)
-      freeUnbuilt(r); sendChanged(r); oneWrite(r); sameText(r); ownMaps(W);
+      freeUnbuilt(r); sendChanged(r); oneWrite(r); sameText(r, W); ownMaps(W);
       keepTexts(r, W);   // (a shader's text written at an earlier start is put back in place of writing it again: texts.js)
       noWait(r);   // (no frame of a view waits for a shader: built in the background, the thing shown once it's there, nowait.js)
       await fx.halfCheck(r);   // half precision in the kit's own passes, where the chip has it and compiles them (half.js)
@@ -308,19 +308,30 @@ function freeUnbuilt(r) {
 // two fresh launches on the build machine), and the phone's driver, which keeps the pipelines it compiled between
 // launches by their text, and our own notes of what a round built (pipes.js), found nothing to reuse. Here the
 // block is ordered by the value's own name first (three's are named: cameraProjectionMatrix, clusteredCameraNear...;
-// the kit names its own), then its kind, and the node id only between unnamed values of one kind. Every shader that
+// the kit names its own), then its kind, then what it reads when it is one of three's reference values (gsKey: a
+// shadow's bias, the fog's colour), and the node id only between unnamed values of one kind and key. Every shader that
 // shares the block gets the same order, as before (the order is the block's, not the shader's: a shader written with
 // its own order of the same values read the wrong ones, which is why sorting by the name each shader gives a value
 // failed in 2026-11-14's try).
+// (gsKey: three makes a light's shadow values the first time that light's shadow is drawn, and the fog's when a frame
+// first draws with it. Which came first went by how the start's builds fell (no frame waits for a shader: nowait.js),
+// so a block of the same values came out in two orders from launch to launch, and Bunker Breakout's kept texts for
+// half its shaders were not found again: texts-check, 2026-11-23. texts.js puts the same order in its fingerprints.)
 const byName = (a, b) => {
   const x = a.nodeUniform.node, y = b.nodeUniform.node, nx = x.name || '', ny = y.name || '';
   if (nx !== ny) return nx < ny ? -1 : 1;
   const tx = a.nodeUniform.type || '', ty = b.nodeUniform.type || '';
   if (tx !== ty) return tx < ty ? -1 : 1;
-  return x.id - y.id;
+  return byKey(x, y);
 };
 function stableSort() { return Array.prototype.sort.call(this, byName); }
-function sameText(r) {
+function sameText(r, W) {
+  // (a reference value's own uniform, made when it is first read: it is given the name of what it reads, as gsKey)
+  const RP = W?.ReferenceNode?.prototype, set = RP?.setNodeType;
+  if (typeof set === 'function' && !set.gsKey) {
+    RP.setNodeType = function (...a) { const out = set.apply(this, a), n = this.node; if (n && !n.name && typeof this.property === 'string') n.gsKey = this.property; return out; };
+    RP.setNodeType.gsKey = true;
+  }
   const B = r._bindings, P = B && Object.getPrototypeOf(B), f = P?.getSharedBindGroup;
   if (typeof f !== 'function' || f.gsSame) return;
   P.getSharedBindGroup = function (group, ...a) {
