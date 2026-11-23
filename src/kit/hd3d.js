@@ -66,7 +66,7 @@ import { traceDrew, traceMay, traceOff, traceLostChip, traceAgain } from './trac
 import { SLIM, isSlim, meshBytes, SKIN_POOLED } from './slim.js';
 import { makeRenderer } from './renderer.js';
 import { LensDrops, DROPS_HEAD, DROPS_GLSL, DROPS_N } from './lens-drops.js';
-import { BLOOM, BLOOM_OVER_GLSL, FLARE_GLSL } from './bloom.js';
+import { BLOOM, BLOOM_OVER_GLSL, FLARE_GLSL, STREAK_TAPS } from './bloom.js';
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
 import { Occlusion } from './occlusion.js';
 import { ShadowTiles, TILES } from './shadow-tiles.js';
@@ -973,6 +973,12 @@ const DOWN = `uniform sampler2D tDiffuse; uniform vec2 px; varying vec2 vUv;
   void main(){ vec3 c = texture2D(tDiffuse, vUv).rgb * 4.;
     c += texture2D(tDiffuse, vUv + vec2(-px.x, -px.y)).rgb + texture2D(tDiffuse, vUv + vec2(px.x, -px.y)).rgb + texture2D(tDiffuse, vUv + vec2(-px.x, px.y)).rgb + texture2D(tDiffuse, vUv + px).rgb;
     gl_FragColor = vec4(c / 8., 1.); }`;
+// v.film's anamorphic streaks, smeared sideways once at an eighth of the screen (bloom.js STREAK_TAPS a side, weighed as
+// the streak fades), then read once in the final pass.
+const STREAK = `uniform sampler2D tDiffuse; uniform float len; varying vec2 vUv;
+  void main(){ vec3 s = vec3(0.); float ws = 0.;
+    for (int j = 1; j <= ${STREAK_TAPS}; j++) { float f = float(j) / ${STREAK_TAPS}., w = exp(-3. * f); vec2 o = vec2(f * len, 0.); s += (texture2D(tDiffuse, vUv + o).rgb + texture2D(tDiffuse, vUv - o).rgb) * w; ws += 2. * w; }
+    gl_FragColor = vec4(s / ws, 1.); }`;
 const UP = `uniform sampler2D tDiffuse; uniform vec2 px; uniform float k; varying vec2 vUv;
   void main(){ vec3 c = texture2D(tDiffuse, vUv + vec2(-2. * px.x, 0.)).rgb + texture2D(tDiffuse, vUv + vec2(2. * px.x, 0.)).rgb + texture2D(tDiffuse, vUv + vec2(0., -2. * px.y)).rgb + texture2D(tDiffuse, vUv + vec2(0., 2. * px.y)).rgb;
     c += 2. * (texture2D(tDiffuse, vUv + vec2(-px.x, -px.y)).rgb + texture2D(tDiffuse, vUv + vec2(px.x, -px.y)).rgb + texture2D(tDiffuse, vUv + vec2(-px.x, px.y)).rgb + texture2D(tDiffuse, vUv + px).rgb);
@@ -984,9 +990,10 @@ export const FINAL_EFFECTS = [
   { name: 'head', what: 'uniforms, the tone mapping three leaves out under SGSR, helpers', glsl: `uniform sampler2D tDiffuse, tBloom, tBig, tSoft; uniform float t, hurt, vig, bloom, grain, oled, pain, low, beat, aimK; uniform vec2 px; varying vec2 vUv;
   uniform float gradeOn, sat, con, glare, aspect; uniform vec3 lo, hi, sunCol; uniform vec2 sunUV;
   uniform float fringe, gLum, gSize, gCol, flick;
-  uniform sampler2D tBloom1;   // (the bloom's softer level: v.film's streaks and v.flare's ghosts)
+  uniform sampler2D tBloom1;   // (the bloom's softer level: v.flare's ghosts)
   #ifdef FILM
-  uniform float hal, streak, streakLen; uniform vec3 halTint, streakTint;
+  uniform sampler2D tStreak;   // (v.film's streaks, smeared sideways at an eighth of the screen: STREAK)
+  uniform float hal, streak; uniform vec3 halTint, streakTint;
   #endif
   #ifdef LUT
   uniform highp sampler3D tLut; uniform float lutS, lutO, lutK;
@@ -1036,10 +1043,8 @@ ${ShaderChunk.tonemapping_pars_fragment}
   { name: 'film', what: 'film halation and anamorphic streaks (v.film)', glsl: `  #ifdef FILM
     // halation: light that went through the film and back off its base, a warm red glow round what is bright
     col += texture2D(tBloom, vUv).rgb * halTint * hal;
-    // anamorphic streaks: what is bright smeared sideways, as an anamorphic lens draws it
-    if (streak > 0.) { vec3 s = vec3(0.); float ws = 0.;
-      for (int i = 1; i <= 6; i++) { float w = exp(-float(i) * .5); vec2 o = vec2(float(i) * streakLen / 6., 0.); s += (texture2D(tBloom1, vUv + o).rgb + texture2D(tBloom1, vUv - o).rgb) * w; ws += 2. * w; }
-      col += s / ws * streakTint * streak; }
+    // anamorphic streaks: what is bright smeared sideways, as an anamorphic lens draws it (STREAK)
+    if (streak > 0.) col += texture2D(tStreak, vUv).rgb * streakTint * streak;
   #endif
 ` },
   { name: 'flare', what: 'lens flare and dirt (v.flare: faint soft ghosts of what blooms, mirrored through the middle; bloom.js)', glsl: FLARE_GLSL },
@@ -1119,7 +1124,8 @@ class FinalPass extends Pass {
       gradeOn: { value: 0 }, sat: { value: 1 }, con: { value: 1 }, lo: { value: new Vector3(1, 1, 1) }, hi: { value: new Vector3(1, 1, 1) }, glare: { value: 0 }, sunUV: { value: new Vector2() }, sunCol: { value: new Color() }, aspect: { value: 1 }, tLut: { value: null }, lutS: { value: 1 }, lutO: { value: 0 }, lutK: { value: 1 }, tDirt: { value: null }, flareTh: { value: .3 }, flareSp: { value: .25 }, flareFade: { value: 25 }, flareK: { value: 1 }, dirtK: { value: 0 }, flareTint: { value: new Vector3(1, 1, 1) },
       drops: { value: Array.from({ length: DROPS_N }, () => new Vector4()) }, dropN: { value: 0 },
       fringe: { value: .012 }, gLum: { value: 0 }, gSize: { value: 1 }, gCol: { value: 0 }, flick: { value: 0 },
-      tBloom1: { value: null }, hal: { value: 0 }, streak: { value: 0 }, streakLen: { value: .2 }, halTint: { value: new Vector3(1, .3, .1) }, streakTint: { value: new Vector3(.35, .55, 1) } }, { defines: { SRGB_TRANSFER: '', TONE_FN: TONE_FN.aces } });
+      tBloom1: { value: null }, tStreak: { value: null }, hal: { value: 0 }, streak: { value: 0 }, halTint: { value: new Vector3(1, .3, .1) }, streakTint: { value: new Vector3(.35, .55, 1) } }, { defines: { SRGB_TRANSFER: '', TONE_FN: TONE_FN.aces } });
+    this.streakM = qmat(STREAK, { tDiffuse: { value: null }, len: { value: .2 } }); this.streakT = null;
     this.box = qmat(BOX4, { tDiffuse: { value: null }, px: { value: new Vector2() } }); this.big = [];   // (the OLED dimming's picture of how bright each area is: drawn only while it dims)
     this.quad = new FullScreenQuad(null); this.mips = []; this.scale = .5; this.w = 0; this.h = 0; this.fxaa = false; this.strength = .7;
   }
@@ -1132,7 +1138,7 @@ class FinalPass extends Pass {
     }
     const bw = Math.max(1, Math.round(w * this.scale)), bh = Math.max(1, Math.round(h * this.scale));
     if (this.mips[0] && this.mips[0].width === bw && this.mips[0].height === bh) return;
-    for (const m of this.mips) m.dispose(); this.mips = [];
+    for (const m of this.mips) m.dispose(); this.mips = []; this.streakT?.dispose(); this.streakT = null;
     for (let i = 0, x = bw, y = bh; i < MIPS && x >= 2 && y >= 2; i++, x = Math.max(1, x >> 1), y = Math.max(1, y >> 1))
       this.mips.push(new WebGLRenderTarget(x, y, { type: HalfFloatType, depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter }));
   }
@@ -1166,7 +1172,8 @@ class FinalPass extends Pass {
     const u = this.final.uniforms;
     u.fringe.value = f ? f.fringe : .012; u.gLum.value = f ? 1 : 0; u.gSize.value = f ? f.grainSize : 1; u.gCol.value = f ? f.grainColour : 0; u.flick.value = f ? f.flicker : 0;
     const on = !!f && this.strength > 0 && (f.halation > 0 || f.streaks > 0);
-    if (on) { u.hal.value = f.halation; u.streak.value = f.streaks; u.streakLen.value = f.streakLength; u.halTint.value.copy(f.halationTint); u.streakTint.value.copy(f.streakTint); }
+    u.streak.value = 0;
+    if (on) { u.hal.value = f.halation; u.streak.value = f.streaks; this.streakM.uniforms.len.value = f.streakLength; u.halTint.value.copy(f.halationTint); u.streakTint.value.copy(f.streakTint); }
     if (on === ('FILM' in this.final.defines)) return;
     if (on) this.final.defines.FILM = ''; else delete this.final.defines.FILM;
     this.final.needsUpdate = true;
@@ -1185,6 +1192,11 @@ class FinalPass extends Pass {
       r.autoClear = auto;
     }
     F.tDiffuse.value = readBuffer.texture; F.tBloom.value = M[0]?.texture ?? null; F.tBloom1.value = M[1]?.texture ?? M[0]?.texture ?? null; F.bloom.value = on ? this.strength * .8 : 0;
+    if (on && F.streak.value > 0 && 'FILM' in this.final.defines) {   // v.film's streaks: smeared sideways at an eighth of the screen (STREAK)
+      const S = M[2] || M[1];
+      this.streakT ||= new WebGLRenderTarget(S.width, S.height, { type: HalfFloatType, depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter });
+      this.streakM.uniforms.tDiffuse.value = S.texture; this.pass(r, this.streakM, this.streakT); F.tStreak.value = this.streakT.texture;
+    } else F.tStreak.value = M[0]?.texture ?? null;
     if ((F.oled.value > 0 || F.aimK.value > 0 || !this.boxBuilt) && this.big.length) {   // the OLED dimming and aiming's soft edges: the picture averaged in 4 x 4 and 16 x 16 blocks
       this.boxBuilt = true;   // (drawn on the first frame too, so its shader is built under the loading screen, not at the first aim)
       const b = this.box.uniforms; b.tDiffuse.value = readBuffer.texture; b.px.value.set(1 / readBuffer.width, 1 / readBuffer.height); this.pass(r, this.box, this.big[0]);
