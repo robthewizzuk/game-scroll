@@ -255,7 +255,7 @@ function mats() {
   Object.assign(MATS.hairReal, { map: MATS.hair.map, normalMap: MATS.hair.normalMap }); MATS.hairReal.normalScale.set(.6, .6); MATS.hairReal.color.copy(MATS.hair.color).multiplyScalar(.8); MATS.hairReal.specularIntensity = .38;
   // (curly and coily hair: hardly a shine at all, as such hair has: each coil turns every way, so no band of light runs along the head. With
   // the straight hair's, the combed picture under the coils had shone through them as pale streaks from the crown)
-  MATS.hairCoil = MATS.hairReal.clone(); Object.assign(MATS.hairCoil, { specularIntensity: .12, envMapIntensity: .08 });
+  MATS.hairReal.userData.gsGpu = 'hairBody'; MATS.hairCoil = MATS.hairReal.clone(); Object.assign(MATS.hairCoil, { specularIntensity: .12, envMapIntensity: .08 });
   // a real head of hair's strips (human-hair.js), lit as that hair is: drawn twice, first what is mostly hair (solid, kept to: the alpha test),
   // then what is between and round it, see-through, over that (no MSAA on the phones' WebGPU, so the alpha test's edge alone stepped and crawled)
   { const { px, mips } = paintCards(), t = new DataTexture(px, CARD.w, CARD.h, RGBAFormat, UnsignedByteType);
@@ -755,6 +755,9 @@ export function human(o = {}) {
       col.copy(s.c); cls[j] = s.k; TU[j * 4 + 2] = TU[j * 4 + 3] = 1;   // (off the face's paint: its plain corner)
       if (s.a === 'cloth' || s.a === 'leather') { TU[j * 4 + 2] = p.seam ? p.seam[i * 2] : .5; TU[j * 4 + 3] = p.seam ? p.seam[i * 2 + 1] : 0; }   // (where it is on the picture of seams)
       if (s.a === 'cloth') TU[j * 4] = Math.max(0, s.w) / 8;   // (how it is woven: WEAVES; in the first of gsThin's two, which only skin reads)
+      // (a grown head of hair's body: how much of it is left (1 all, 0 none) over its last few centimetres (the groom's hem), where on WebGPU it dissolves into its
+      // strands in streaks; cut off at one line, its end had read as a hem with a fringe of strands hung under it. gpuMaterials.hairBody)
+      if (s.k === HAIRK) TU[j * 4] = p.hem ? ss(-.005, p.hem[2], y - p.hem[0] + p.hem[1] * (z - HC[2])) : 1;
       if (s.camo) {   // camouflage: a second and a third colour brushed on in blotches
         const n1 = lumps(x * 13 + 3.1, y * 9 + 1.7, z * 13 + 5.3) + .35 * lumps(x * 37, y * 31, z * 37); col.lerp(s.camo[0], ss(.1, .26, n1));
         if (s.camo[1]) { const n2 = lumps(x * 17 - 4.2, y * 12 + 8.1, z * 17 + 2.6) + .35 * lumps(x * 41 + 9, y * 35, z * 41); col.lerp(s.camo[1], ss(.2, .36, n2)); }
@@ -796,7 +799,9 @@ export function human(o = {}) {
       if (s.a === 'eyes' && p === headP && !sp.face.real) { const b = +p.slots[p.slot[i]][3]; if (b >= 1 && b <= 3) col.multiplyScalar(1 + .14 * lumps(Math.round(Math.atan2(y - HC[1] - EYE[1], abs(x) - EYE[0]) / (PI * 2) * 24) * 7.31 + (x > 0 ? 3 : 11), b * .37, 2.9)); }
       // creases in soft shadow (warmer on skin: light soaks through it). On a face only what is tight stays dark (a nostril, the folds of an
       // ear, under the jaw): the broad soft shadow of an ear or of hair beside a cheek lay on it like a smudge
-      const k = s.a === 'eyes' ? ao : .28 + .72 * (s.a === 'skin' && p === headP ? ao + (1 - ao) * (sp.face.real ? .4 : .65) * ss(.35, .75, ao) : ao);
+      const k0 = s.a === 'eyes' ? ao : .28 + .72 * (s.a === 'skin' && p === headP ? ao + (1 - ao) * (sp.face.real ? .4 : .65) * ss(.35, .75, ao) : ao);
+      // (where a hair's body dissolves into its strands, as light as they are: shaded by how near the neck it hangs, its last pieces had read as dark specks)
+      const k = s.k === HAIRK && TU[j * 4] < 1 ? k0 + (1 - k0) * .75 * (1 - TU[j * 4]) : k0;
       if (s.a === 'skin') { C[j * 3] = col.r * Math.pow(k, .75); C[j * 3 + 1] = col.g * k; C[j * 3 + 2] = col.b * Math.pow(k, 1.15); } else { C[j * 3] = col.r * k; C[j * 3 + 1] = col.g * k; C[j * 3 + 2] = col.b * k; }
       // the grain of cloth, leather and skin laid on by the way each point faces (metres)
       // (a real face's skin twice as fine: at the clothes' size its pores had read as a crocodile's scales a few millimetres across)

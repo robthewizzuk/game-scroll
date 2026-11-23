@@ -140,7 +140,7 @@ export function hairStrands(head, { style = 'short', fem = false, curl = 0, groo
       // (and as many again over the last part of hair that hangs past its body: there the strands are all the hair there is, so it needs them
       // thicker than near the scalp, where the body under them is the hair's dense middle, and less gathered into their locks. Real hair is about a
       // hundred thousand hairs: a few thousand drawn there, thin and bunched, had read as a fringe hung under a helmet)
-      const hangs = G.filter(l => (l.c.body ?? l.len) < l.len - .02), tips = hangs.length ? Math.round(budget * .6 / 9) : 0;
+      const hangs = G.filter(l => (l.c.body ?? l.len) < l.len - .02), tips = hangs.length ? Math.round(budget * .7 / 12) : 0;
       for (let i = 0; i < count + tips; i++) {
         const tip = i >= count, l0 = tip ? hangs[Math.floor(rnd() * hangs.length)] : G[Math.floor(rnd() * G.length)], q0 = along(l0, 0), rr = Math.sqrt(rnd()) * GC * .62, ra = rnd() * PI * 2;
         const ox = q0.s[0] * Math.cos(ra) * rr + q0.t[0] * Math.sin(ra) * rr, oy = q0.s[1] * Math.cos(ra) * rr + q0.t[1] * Math.sin(ra) * rr, oz = q0.s[2] * Math.cos(ra) * rr + q0.t[2] * Math.sin(ra) * rr;
@@ -148,8 +148,8 @@ export function hairStrands(head, { style = 'short', fem = false, curl = 0, groo
         near(root[0], root[1], root[2], l0.c.side, nb); if (!nb.length) continue;
         let wsum = 0; for (const e of nb) { e.w = 1 / (e.d * e.d + 2e-5); wsum += e.w; } for (const e of nb) e.w /= wsum;
         const lens = nb.reduce((a, e) => a + e.w * e.l.len, 0), L = mx(.006, lens * (tip ? .9 + .16 * rnd() : .8 + .26 * rnd())), own = nb[0].l;
-        const d0 = tip ? mx(0, (own.c.body ?? lens) - .06 - .05 * rnd()) : 0; if (d0 > L - .015) continue;
-        const n = tip ? 9 : mn(NMAX, mx(4, Math.ceil(L / SEGG) + 1)), u = rnd(), stray = rnd() < .025, cl = (.45 + .4 * rnd()) * (1 - .5 * curl) * (tip ? .55 : 1), ca = 2.5 + 2.5 * rnd();
+        const d0 = tip ? mx(0, (own.c.body ?? lens) - .15 - .04 * rnd()) : 0; if (d0 > L - .015) continue;
+        const n = tip ? 12 : mn(NMAX, mx(4, Math.ceil(L / SEGG) + 1)), u = rnd(), stray = rnd() < .025, cl = (.45 + .4 * rnd()) * (1 - .5 * curl) * (tip ? .55 : 1), ca = 2.5 + 2.5 * rnd();
         const hOver = -.0006 + .0042 * u * u + (stray ? .003 : 0), fa = (.0006 + .0012 * rnd()) * (1 + curl), fl = .03 + .05 * rnd(), fp = rnd() * 6.28, fq = rnd() * 6.28, pts = [], ups = [];
         for (let k = 0; k < n; k++) {
           const d = d0 + (L - d0) * k / (n - 1), f = d / L, root1 = tip ? ss(d0, d0 + .02, d) : ss(0, .009, d);
@@ -170,7 +170,7 @@ export function hairStrands(head, { style = 'short', fem = false, curl = 0, groo
           for (let pass = 0; pass < 3; pass++) { let prev = ups[0]; for (let k = 1; k < n - 1; k++) { const v = ups[k]; ups[k] = mx(v * .6, (prev + 2 * v + ups[k + 1]) / 4); prev = v; } }
           for (let k = 0; k < n; k++) { const P = pts[k], m = ups[k]; P[0] += P[3] * m; P[1] += P[4] * m; P[2] += P[5] * m; }
         }
-        strands.push({ pts, u, edge: false, r: .00006 * (.75 + .5 * rnd()) * (tip ? 2.1 : 1), shade: (.88 + .24 * rnd()) * own.tone, pig: Math.floor(rnd() * 256) });
+        strands.push({ pts, u, edge: false, r: .00006 * (.75 + .5 * rnd()) * (tip ? 2.1 : 1), shade: (.88 + .24 * rnd()) * own.tone, pig: Math.floor(rnd() * 256), open: tip });
       }
     }
   }
@@ -253,6 +253,23 @@ export function hairStrands(head, { style = 'short', fem = false, curl = 0, groo
   };
   // (how dense the hair is, so the shade is the same for a thin head of hair as a thick: the median of the cubes' counts)
   const counts = [...cnt.values()].sort((a, b) => a - b), med = counts[Math.floor(counts.length * .6)] || 1;
+  // ---- and the way out of the hair to the light, from each place in it: how much hair lies between it and the open air each way (fourteen
+  // ways, four centimetres out, through the strands, the hair's body and the head under it), kept as the way most of the light comes from.
+  // The strands' lighting (hd3d-gpu.js HairModel) shades a strand as far as the light is from that way, so the hair is in its own shadow on
+  // the side away from the light, and deep in it, as the light turns: the self-shadow that id Tech's Indiana Jones bakes per strand point
+  // (as spherical harmonics). Worked out on cubes of 6 mm, and each strand point takes its cube's. Before, a strand was shaded by the way the
+  // surface under it faced alone, and the hair under other hair, or hanging in front of the shoulders, was lit as if in the open
+  const OPEN = new Map(), D6 = .006, key6 = (x, y, z) => key(Math.floor((x - O[0]) / D6), Math.floor((y - O[1]) / D6), Math.floor((z - O[2]) / D6));
+  { const WAYS = []; for (let i = 0; i < 14; i++) { const y = 1 - (i + .5) / 7, r = Math.sqrt(mx(0, 1 - y * y)), a = i * 2.39996; WAYS.push([Math.cos(a) * r, y, Math.sin(a) * r]); }
+    const dens = (x, y, z) => (cnt.get(key(Math.floor((x - O[0]) / D), Math.floor((y - O[1]) / D), Math.floor((z - O[2]) / D))) || 0) / med * .35 + (bodyF && bodyF(x, y, z) < 0 ? .9 : 0);
+    for (const s of strands) { if (s.face) continue; for (const p of s.pts) {
+      const kk = key6(p[0], p[1], p[2]); if (OPEN.has(kk)) continue;
+      const cx = (Math.floor((p[0] - O[0]) / D6) + .5) * D6 + O[0], cy = (Math.floor((p[1] - O[1]) / D6) + .5) * D6 + O[1], cz = (Math.floor((p[2] - O[2]) / D6) + .5) * D6 + O[2];
+      let vx = 0, vy = 0, vz = 0;
+      for (const w of WAYS) { let sum = 0; for (let k = 1; k <= 10; k++) sum += dens(cx + w[0] * .004 * k, cy + w[1] * .004 * k, cz + w[2] * .004 * k); const tr = Math.exp(-sum); vx += w[0] * tr; vy += w[1] * tr; vz += w[2] * tr; }
+      const vl = hyp(vx, vy, vz); OPEN.set(kk, vl > 1e-4 ? [vx / vl, vy / vl, vz / vl] : null);
+    } }
+  }
   // drawn from the innermost out, the hairline's fine hairs first: each strand is laid over what is under it, see-through as far as it is thinner
   // than a pixel. Each has a number of its own, 0..1 (U's u): further off only those under a share are drawn, each as much thicker, so the hair
   // stays as full (Indiana Jones and the Great Circle drops strands so; there the list is shuffled, here the number does it, and the order stays)
@@ -269,8 +286,11 @@ export function hairStrands(head, { style = 'short', fem = false, curl = 0, groo
     for (let k = 0; k < L; k++) {
       const p = s.pts[k], a = s.pts[mx(0, k - 1)], b = s.pts[mn(L - 1, k + 1)], f = p[7];
       let tx = b[0] - a[0], ty = b[1] - a[1], tz = b[2] - a[2]; const tl = hyp(tx, ty, tz) || 1; tx /= tl; ty /= tl; tz /= tl;
-      let nx = p[3], ny = p[4], nz = p[5]; const dn = nx * tx + ny * ty + nz * tz; nx -= dn * tx; ny -= dn * ty; nz -= dn * tz; const nl = hyp(nx, ny, nz) || 1;
-      const deep = Math.exp(-1.1 * shadeAt(p) / med), sh = s.shade * (.3 + .7 * deep) * (.78 + .22 * ss(0, .5, f)), r = s.r * (1 - .7 * f * f);
+      const op = s.face ? null : OPEN.get(key6(p[0], p[1], p[2])), m3 = op ? .8 : 0;   // (the way out of the hair, with a little of the surface's own)
+      let nx = p[3] * (1 - m3) + (op ? op[0] * m3 : 0), ny = p[4] * (1 - m3) + (op ? op[1] * m3 : 0), nz = p[5] * (1 - m3) + (op ? op[2] * m3 : 0); const dn = nx * tx + ny * ty + nz * tz; nx -= dn * tx; ny -= dn * ty; nz -= dn * tz; const nl = hyp(nx, ny, nz) || 1;
+      // (the strands hanging past the body are in the open: counted as the ones over the body are, the bundle they hang in shaded them darker
+      // than the hair just above, and a line showed where the body ends)
+      const deep = mx(Math.exp(-1.1 * shadeAt(p) / med), s.open ? .6 : 0), sh = s.shade * (.3 + .7 * deep) * (.78 + .22 * ss(0, .5, f)), r = s.r * (1 - .7 * f * f);
       for (let e = 0; e < 2; e++) {
         const j = v + e;
         P[j * 3] = p[0]; P[j * 3 + 1] = p[1]; P[j * 3 + 2] = p[2];

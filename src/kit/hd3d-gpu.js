@@ -382,6 +382,18 @@ export const gpuMaterials = {
     m.setupLightingModel = function () { return new HairModel(this); };
     return m;
   },
+  // gs.models.human's real head of hair, its sculpted body (the strands are drawn over it, above): over its last few centimetres it is left in
+  // streaks, each half a millimetre or so across and running down the hair, fewer of them the nearer its end (how much is left: gsThin.x, human.js),
+  // so the body thins into its strands as real hair thins toward its ends. A streak is the same from frame to frame (by where it is on the
+  // hair as made, not on the screen): cut out anew each frame it would crawl under the smoothing over frames
+  hairBody(gm) {
+    const m = new MeshPhysicalNodeMaterial();
+    for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k];
+    m.name = gm.name || 'hair body';
+    const left = attribute('gsThin', 'vec2').x, P = positionGeometry, cell = floor(vec2(P.x, P.z).mul(1700));
+    m.maskNode = left.greaterThanEqual(1).or(left.greaterThan(hash21(cell).mul(.94).add(.03)));
+    return m;
+  },
   // (what is drawn on WebGL alone: a real head of hair's strips, where the strands are drawn on WebGPU)
   hidden(gm) { const m = new MeshBasicNodeMaterial(); m.name = (gm.name || '') + ' (hidden)'; m.visible = false; return m; },
   // gs.models.human's clothes (userData.grime: 'cloth', 'leather', or 'far' for the plain stand-in further off). Close up each cloth is woven
