@@ -8,6 +8,8 @@ const { haptic } = gs.device;
 const { sfx, sounds } = gs.sound;
 const { rng } = gs.math;
 
+let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
+const OFF = () => (SW - W) / 2;
 let W = 360, H = 640;
 const BR = 9, COLS = ['#ff5d8f', '#ffb547', '#5ad1ff', '#8ee05a', '#b48cff'];
 
@@ -61,7 +63,7 @@ function make(api) {
 
   return {
     reset() { level = 1; score = 0; t = 0; erasing = null; build(); feel.clear(); ready.reset(); },
-    resize(w, h) { W = w; H = h; },
+    resize(w, h) { SW = w; H = h; },
     update(dt) {
       feel.update(dt); if (!ready.update(dt) || feel.frozen) return;
       t += dt; if (banner) { banner.l -= dt; if (banner.l <= 0) banner = null; }
@@ -88,10 +90,12 @@ function make(api) {
       }
     },
     draw(c) {
-      c.fillStyle = '#f7f1e3'; c.fillRect(0, 0, W, H);
+      c.save(); c.translate(OFF(), 0);
+      c.fillStyle = '#e8dfcb'; c.fillRect(-OFF(), 0, SW, H); c.fillStyle = '#f7f1e3'; c.fillRect(0, 0, W, H);   // the page (its sides are the walls) on a desk
       c.strokeStyle = '#d9e6f2'; c.lineWidth = 1; for (let y = 40; y < H; y += 28) { c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); }
       c.strokeStyle = '#f2b8b8'; c.beginPath(); c.moveTo(34, 0); c.lineTo(34, H); c.stroke();
-      feel.begin(c);
+      c.restore();
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       // spout
       c.fillStyle = '#6c757d'; c.fillRect(spout.x - 26, 0, 52, spout.y - 10); c.fillRect(spout.x - 14, spout.y - 12, 28, 16);
       c.fillStyle = '#495057'; c.fillRect(spout.x - 26, spout.y - 16, 52, 6);
@@ -122,7 +126,7 @@ function make(api) {
         c.fillStyle = '#222'; c.beginPath(); c.arc(b.x - 3 + b.vx / 400, b.y - 2 + b.vy / 400, 1.5, 0, 7); c.arc(b.x + 3 + b.vx / 400, b.y - 2 + b.vy / 400, 1.5, 0, 7); c.fill();
         c.globalAlpha = 1;
       }
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       c.textAlign = 'center';
       // HUD: ink pot and drops left
       c.fillStyle = '#1d355722'; c.fillRect(16, H - 36, W - 32, 14); c.fillStyle = ink < inkMax * .15 ? '#e63946' : '#1d3557'; c.fillRect(16, H - 36, (W - 32) * ink / inkMax, 14);
@@ -131,9 +135,10 @@ function make(api) {
       if (banner) { c.fillStyle = '#1d3557'; c.textAlign = 'center'; c.font = '800 34px Rubik, sans-serif'; c.fillText(banner.txt, W / 2, H / 2 - 40); c.font = '600 18px Rubik, sans-serif'; c.fillText(banner.sub, W / 2, H / 2 - 12); }
       if (t < 4 && level === 1) { c.fillStyle = '#457b9d'; c.font = '600 15px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText('Draw lines to bounce blobs into the jar', W / 2, H / 2 + 20); c.fillText('Tap a line to rub it out', W / 2, H / 2 + 42); }
       ready.draw(c, W, H, { color: '#1d3557', shadow: null, y: H / 2 + 78 });
+      c.restore();
     },
-    down(x, y) { ready.go(); if (ended) return; erasing = lineNear(x, y); stroke = new Stroke().add(x, y); },
-    move(x, y, p) {
+    down(x, y) { x -= OFF(); ready.go(); if (ended) return; erasing = lineNear(x, y); stroke = new Stroke().add(x, y); },
+    move(x, y, p) { x -= OFF();
       if (!p || !stroke || ended) return;
       const before = stroke.length; stroke.add(x, y);
       if (stroke.length > 14) erasing = null;
@@ -158,7 +163,7 @@ export default {
   title: 'Ink Ward',
   tag: 'Casual · Drawing',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxH: 800, maxW: 1400,
   goal: 25,
   hint: 'Draw springy ink lines to bounce the falling blobs past the spikes and into the jar. Tap a line to rub it out.',
   make,
