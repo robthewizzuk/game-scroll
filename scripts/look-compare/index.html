@@ -4,7 +4,7 @@
 // Console toon + ink), for scripts/look-compare.cjs to compare two versions of the engine (or,
 // later, WebGPU against WebGL) pixel by pixel. Everything here is seeded: no randomness, no time.
 import gs, { loadParts } from '../../src/gamescroll.js';
-import { setGpuPick, prepareGPU, prepareConsoleGPU, setHdr } from '../../src/kit/gpu.js';
+import { setGpuPick, prepareGPU, prepareConsoleGPU, setHdr, onGpuLoss } from '../../src/kit/gpu.js';
 import { TEXTS, textStats } from '../../src/kit/texts.js';
 import '@fontsource/rubik/latin-400.css'; import '@fontsource/rubik/latin-700.css'; import '@fontsource/press-start-2p/latin-400.css';   // the app's own fonts (3D text)
 // ?hdr: WebGPU's HDR output on (a half-float, extended-range canvas), as on an HDR phone screen
@@ -180,6 +180,42 @@ async function dustScene() {
   }
   if (off > n * .1) throw new Error(`dust: ${off} of the ${n} pixels in the corners of the puffs' squares changed when the dust was drawn (each puff sits in a square)`);
   return [c.toDataURL(), window.__hd.info.backend];
+}
+// What a chip may refuse (WebGPU only, PICK=limits; the scene checks itself): every plant of gs.models as gs.props draws it (each
+// of a plant's meshes a kind of prop, as gs.city's streets do, with room for as many copies as a city's: three then reads each copy's
+// place as point inputs, not from a small block) and as one plant on its own, drawn with motion on (HD.motion: the
+// shaders GSSR asks for, with where each copy was last frame) on the test machine's chip, which allows only what WebGPU promises. A shader that
+// needs more than that (the Fold refused the palms' leaves, 18 point inputs of 16, 2026-11-23) fails here, not on a phone
+async function limitsScene() {
+  if (!GPU) throw new Error('limits: WebGPU only');
+  const HD = window.__hd, was = { motion: HD.motion, upscale: HD.upscale, upscaler: HD.upscaler, scale: HD.scale }, refused = [], wide = [];
+  const off = onGpuLoss(e => { if (e.kind === 'refused') refused.push(e.message); });
+  const dev = (await prepareGPU()).dev, L = dev.limits;
+  // (the pipelines made for the scene pass with its motion picture: more than one target)
+  const mk = dev.createRenderPipeline, mka = dev.createRenderPipelineAsync;
+  const note = d => { if (/plants|frond|fern|leaf|leaves/i.test(d?.label || '') && (d?.fragment?.targets?.length || 0) > 1) wide.push(d.label); };
+  dev.createRenderPipeline = function (d) { note(d); return mk.call(this, d); }; dev.createRenderPipelineAsync = function (d) { note(d); return mka.call(this, d); };
+  try {
+    // (GSSR on, drawing at half the size: the scene pass then draws motion, HD.motion, as it does in play on a phone)
+    HD.force = 3; HD.motion = true; HD.upscale = true; HD.upscaler = 'sgsr2'; HD.scale = .5;
+    const v = new HV({ bg: '#9ab4d0', fog: .002, amb: .5 }), c = document.createElement('canvas'); c.width = 240; c.height = 320; const x = c.getContext('2d');
+    const sun = gs.hd.sun('#fff2d8', 3, 30, [-.45, 1, .35]); v.scene.add(sun, sun.target); v.sun = sun; sun.follow(0, 0, 0);
+    const floor = new T.Mesh(new T.PlaneGeometry(80, 80).rotateX(-Math.PI / 2), gs.hd.pbr('#8a9a6a', { rough: .9 })); floor.receiveShadow = true; v.scene.add(floor);
+    const props = new gs.props.Props(v.scene), kinds = gs.models.trees;
+    kinds.forEach((k, i) => {
+      const g = gs.models.tree(k, { seed: 3 }), at = -kinds.length * 1.5 + i * 3;
+      g.children.forEach((m, j) => { if (!m.isMesh) return; const n = k + '~' + j; props.kind(n, m.geometry.clone(), m.material, { capacity: 2048 }); props.add(n, at, 0, -6, { rot: i }); props.add(n, at + 1.2, 0, -14, { rot: i + 1, scale: 1.2 }); });
+      g.position.set(at, 0, -24); v.scene.add(g);
+    });
+    props.done();
+    // the camera moves each frame, so every shader is the one drawn in play
+    for (let i = 0; i < 24; i++) { v.cam.position.set(Math.sin(i * .2) * 4, 2.5, 6 - i * .1); v.cam.lookAt(0, 2, -12); v.cam.updateMatrixWorld(); v.t = i / 30; v.render(x, 240, 320); await frame(); }
+    for (let i = 0; i < 400 && (v.shadersLeft > 0 || (window.__nowait?.queue()?.building || 0) > 0); i++) { v.render(x, 240, 320); await frame(); }
+    await dev.queue.onSubmittedWorkDone(); await new Promise(r => setTimeout(r, 300));
+    if (refused.length) throw new Error(`limits: the chip refused ${refused.length} (${L.maxVertexAttributes} point inputs, ${L.maxSampledTexturesPerShaderStage} pictures a shader): ${refused.slice(0, 3).join(' | ')}`);
+    if (!wide.length) throw new Error('limits: no plant was drawn with the motion picture (HD.motion): the check proves nothing');
+    return [c.toDataURL(), HD.info.backend + ', ' + kinds.length + ' plants, ' + new Set(wide).size + ' plant shaders with motion, none refused'];
+  } finally { off(); Object.assign(HD, was); dev.createRenderPipeline = mk; dev.createRenderPipelineAsync = mka; }
 }
 // skinned people (gs.poses.person): one walking to a run on a blend space, one with a foot on a step
 // (foot IK), one up close smiling with the mouth open (blend shapes)
@@ -1048,7 +1084,7 @@ async function shadowOffScene() {
   v.t = 0; v.render(x, 240, 320);
   return [c.toDataURL(), window.__hd.info.backend];
 }
-const SCENES = { ...Object.fromEntries(Object.entries(CONSOLE).map(([n, k]) => [n, () => consoleScene(k)])), 'shadow-off': () => shadowOffScene(), 'nextgen-tier3': () => nextgen(3), 'dark-tier3': () => dark(3), bloom: () => bloomScene(), 'pulse-two': () => pulseTwoScene(), 'fx-text': () => fxScene('text'), 'fx-parts': () => fxScene('parts'), 'fx-outline': () => fxScene('outline'), 'fx-pixelate': () => fxScene('pixelate'), 'fx-trails': () => fxScene('trails'), 'gpu-fx-glitch': () => fxScene('glitch'), 'gpu-fx-reflect': () => fxScene('reflect'), dust: () => dustScene(), 'fx-probe': () => fxScene('probe'), river: () => riverScene(), flood: () => floodScene(), 'gpu-fluid': () => fluidScene(), 'gpu-grains': () => grainScene(), 'gpu-gas': () => gasScene(), city: () => cityScene(), 'outdoor-tier1': () => outdoor(1), 'outdoor-tier3': () => outdoor(3), 'outdoor-physical': () => outdoor(3, true), 'gpu-cull': () => cullScene(true), 'gpu-cull-cpu': () => cullScene(false), area: () => areaScene(), 'gpu-sss': () => sssScene(), 'gpu-oit': () => oitScene(), flare: () => flareScene(), film: () => filmScene(), 'film-old': () => filmScene('old'), 'gpu-pom': () => pomScene(), batch: () => batchScene(), materials: () => materialsScene(), 'gpu-pcss': () => pcssScene(), rain: () => rainScene(), 'gpu-fog': () => fogScene(), 'gpu-mblur': () => objBlurScene(), 'gpu-gi-none': () => giScene(null), 'gpu-gi-screen': () => giScene('screen'), 'gpu-gi-voxel': () => giScene('voxel'), recipes: () => recipesScene(), 'yard-dusk': () => yardScene('rainy dusk'), 'yard-golden': () => yardScene('golden hour'), 'yard-overcast': () => yardScene('overcast'), 'yard-night': () => yardScene('night rain'), 'yard-fog': () => yardScene('fog'), 'gpu-recipes-near': () => recipesScene(true), wear: () => wearScene(), props: () => propsScene(), sculpt: () => sculptScene(), trees: () => treesScene(), buildings: () => buildingsScene(), humans: () => humansScene(), creatures: () => creaturesScene() };
+const SCENES = { ...Object.fromEntries(Object.entries(CONSOLE).map(([n, k]) => [n, () => consoleScene(k)])), 'shadow-off': () => shadowOffScene(), 'nextgen-tier3': () => nextgen(3), 'dark-tier3': () => dark(3), bloom: () => bloomScene(), 'pulse-two': () => pulseTwoScene(), 'fx-text': () => fxScene('text'), 'fx-parts': () => fxScene('parts'), 'fx-outline': () => fxScene('outline'), 'fx-pixelate': () => fxScene('pixelate'), 'fx-trails': () => fxScene('trails'), 'gpu-fx-glitch': () => fxScene('glitch'), 'gpu-fx-reflect': () => fxScene('reflect'), dust: () => dustScene(), limits: () => limitsScene(), 'fx-probe': () => fxScene('probe'), river: () => riverScene(), flood: () => floodScene(), 'gpu-fluid': () => fluidScene(), 'gpu-grains': () => grainScene(), 'gpu-gas': () => gasScene(), city: () => cityScene(), 'outdoor-tier1': () => outdoor(1), 'outdoor-tier3': () => outdoor(3), 'outdoor-physical': () => outdoor(3, true), 'gpu-cull': () => cullScene(true), 'gpu-cull-cpu': () => cullScene(false), area: () => areaScene(), 'gpu-sss': () => sssScene(), 'gpu-oit': () => oitScene(), flare: () => flareScene(), film: () => filmScene(), 'film-old': () => filmScene('old'), 'gpu-pom': () => pomScene(), batch: () => batchScene(), materials: () => materialsScene(), 'gpu-pcss': () => pcssScene(), rain: () => rainScene(), 'gpu-fog': () => fogScene(), 'gpu-mblur': () => objBlurScene(), 'gpu-gi-none': () => giScene(null), 'gpu-gi-screen': () => giScene('screen'), 'gpu-gi-voxel': () => giScene('voxel'), recipes: () => recipesScene(), 'yard-dusk': () => yardScene('rainy dusk'), 'yard-golden': () => yardScene('golden hour'), 'yard-overcast': () => yardScene('overcast'), 'yard-night': () => yardScene('night rain'), 'yard-fog': () => yardScene('fog'), 'gpu-recipes-near': () => recipesScene(true), wear: () => wearScene(), props: () => propsScene(), sculpt: () => sculptScene(), trees: () => treesScene(), buildings: () => buildingsScene(), humans: () => humansScene(), creatures: () => creaturesScene() };
 const PICK = new URLSearchParams(location.search).get('pick');
 if (PICK) try { for (const n of PICK.split(',').flatMap(n => KEPT ? [n, n] : [n])) if (n === 'beams') { const [pics, be] = await beamsScene(); [out['beams-sun'], out['beams-lamp'], out['motion-blur']] = pics; backends['beams-sun'] = backends['beams-lamp'] = backends['motion-blur'] = be; } else [out[n], backends[n]] = await SCENES[n](); } catch (e) { out.error = String(e && e.stack || e); }
 else try {
