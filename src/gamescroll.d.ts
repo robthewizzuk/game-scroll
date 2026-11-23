@@ -4387,7 +4387,7 @@ export interface DestructionPart {
   Structure: new (scene?: Loose | null, o?: StructureOptions) => StructureT;
 }
 export interface BuildingOptions {
-  style?: 'brick' | 'plaster' | 'concrete' | 'stone' | 'timber' | 'cottage' | 'timberframe' | 'keep' | Record<string, Loose>; w?: number; d?: number; floors?: number; roof?: 'flat' | 'gable' | 'thatch' | 'battlement'; floor?: number; bay?: number; win?: [number, number]; lit?: number; colour?: string; color?: string; door?: boolean; seed?: number; wear?: false | Record<string, Loose>;
+  style?: 'brick' | 'plaster' | 'concrete' | 'stone' | 'timber' | 'cottage' | 'timberframe' | 'keep' | Record<string, Loose>; w?: number; d?: number; floors?: number; roof?: 'flat' | 'gable' | 'thatch' | 'battlement'; floor?: number; bay?: number; win?: [number, number]; lit?: number; colour?: string; color?: string; door?: boolean; logs?: boolean; seed?: number; wear?: false | Record<string, Loose>;
   /** three.js materials of your own in place of the style's recipes: any of wall, trim, frame, roof, door, glass, lit, floor. */
   materials?: { wall?: Loose; trim?: Loose; frame?: Loose; roof?: Loose; door?: Loose; beam?: Loose; glass?: Loose; lit?: Loose; floor?: Loose };
 }

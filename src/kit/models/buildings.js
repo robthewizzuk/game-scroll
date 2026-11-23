@@ -27,6 +27,8 @@ export const BUILDING_STYLES = {
   keep: { wall: ['stone', { colour: '#9e978a', dark: '#6c665c' }], trim: ['stone', { colour: '#b6b0a2', dark: '#8a8478' }], frame: ['wood', { colour: '#3a2818' }], roof: ['stone', { colour: '#6a665e', dark: '#4a4640' }], door: ['planks', { colour: '#4a3018', dark: '#2a1a0c' }], kind: 'battlement', floor: 4, bay: 3, win: [.4, 1.3], strength: 3, span: 1 },
 };
 // roofs: the gable's slope, how thick the roof is and how far it hangs past the walls (a thatch is steep, thick and rounded at the ridge)
+// a log wall (logs: true): one log a row, LOG_ROW high (the planks recipe's rows, its texture laid on in metres)
+const LOG_ROW = .25, LOG_WALL = { colour: '#b07838', dark: '#5e3614', gap: '#d6cab0', logs: 1 };
 const ROOFS = { gable: { pitch: .62, thick: .12, ov: .35 }, thatch: { pitch: .86, thick: .34, ov: .45 } };
 
 // the four walls: centre, which way is along (u) and out (n), and length
@@ -41,7 +43,8 @@ const walls = (w, d, t) => [
  * A building: style 'brick' | 'plaster' | 'concrete' | 'stone' | 'timber' (BUILDING_STYLES; or your own
  * object like them), w and d (metres across the front and deep, 8 x 6), floors (2), roof 'flat' | 'gable'
  * (the style's own), floor (storey height), bay (metres per window), win ([w, h] of a window), lit (0..1 of
- * windows glowing, 0), colour (the walls), door (false: no door), seed, wear (wear() options or false),
+ * windows glowing, 0), colour (the walls), door (false: no door), logs (true: a log cabin: walls of round logs with
+ * pale chinking between them, their ends crossing out past the corners), seed, wear (wear() options or false),
  * materials ({ wall, trim, frame, roof, door, glass, lit, floor }: your own three.js materials in place of
  * the style's, any of them).
  * A Group, one mesh per material, centred on x and z with its foot at y = 0 and its door facing +z. The
@@ -81,14 +84,14 @@ const matOf = (spec, colour) => { const [n, look = {}] = spec, o = { ...look, ..
 function plan(o) {
   const st = typeof o.style === 'object' ? o.style : BUILDING_STYLES[o.style || 'brick'];
   if (!st) throw new Error(`gs.models.building: no style '${o.style}' (try ${Object.keys(BUILDING_STYLES).join(', ')})`);
-  const { w = 8, d = 6, floors = 2, roof = st.kind, floor: fh = st.floor, bay = st.bay, win = st.win, lit = 0, colour = o.color, door = true, seed = 0, wear: wr = {}, materials: own = null } = o;
-  const key = JSON.stringify([st, w, d, floors, roof, fh, bay, win, lit, colour, door, seed, wr, own && Object.entries(own).map(([k, m]) => k + m.uuid)]);
-  return { st, key, a: { w, d, floors, roof, fh, bay, win, lit, colour, door, seed, wr, own } };
+  const { w = 8, d = 6, floors = 2, roof = st.kind, floor: fh = st.floor, bay = st.bay, win = st.win, lit = 0, colour = o.color, door = true, logs = false, seed = 0, wear: wr = {}, materials: own = null } = o;
+  const key = JSON.stringify([st, w, d, floors, roof, fh, bay, win, lit, colour, door, !!logs, seed, wr, own && Object.entries(own).map(([k, m]) => k + m.uuid)]);
+  return { st, key, a: { w, d, floors, roof, fh, bay, win, lit, colour, door, logs: !!logs, seed, wr, own } };
 }
 // by what the walls are made of: how hard a piece is to break, and how far one can hang out sideways
 const HOLD = { planks: [.8, 2], wood: [.8, 2], brick: [1.5, 1], stone: [2, 1], concrete: [2.5, 2], metal: [3, 3] };
 
-function make(st, { w, d, floors, roof, fh, bay, win, lit, colour, door, seed, wr, own }, cut = false) {
+function make(st, { w, d, floors, roof, fh, bay, win, lit, colour, door, logs, seed, wr, own }, cut = false) {
   const b = new Build(), r = rngOf(seed + 11), rc = rngOf(seed + 23), t = .3, H = floors * fh, [ww, wh] = win;
   const flat = roof === 'flat' || roof === 'battlement', beam = !!st.beam, RF = ROOFS[roof] || ROOFS.gable;
   // cut (a building to break): each shape is noted against the piece of the building it is part of
@@ -249,12 +252,24 @@ function make(st, { w, d, floors, roof, fh, bay, win, lit, colour, door, seed, w
       }
     }
   }
+  if (logs) {   // a log cabin's corners: each log's end out past the corner, the front and back walls' and the sides' in turn
+    const R = LOG_ROW / 2 - .01, L = .34, x = w / 2, z = d / 2;
+    for (let i = 1; (i + 1) * LOG_ROW <= H + 1e-3; i++) {
+      const y = (i + .5) * LOG_ROW, side = i % 2;
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        piece('wall');
+        const at = side ? [sx * (x - R), y, sz * (z + L / 2 - .12)] : [sx * (x + L / 2 - .12), y, sz * (z - R)];
+        b.cyl('wall', R, R, L, at, side ? [Math.PI / 2, 0, 0] : [0, 0, Math.PI / 2], 8);
+        note('wall', { at, size: side ? [2 * R, 2 * R, L] : [L, 2 * R, 2 * R] });
+      }
+    }
+  }
   if (cut) {   // floors: the ground, each storey, and the ceiling under a pitched roof
     piece('base'); box('floor', w - 2 * t, .06, d - 2 * t, [0, .03, 0]);
     for (let fl = 1; fl < floors + (flat ? 0 : 1); fl++) tiles('floor', 'floor', fl * fh - .14, .14);
   }
   // one mesh per material, textures laid on in metres, aged
-  const specs = { wall: st.wall, trim: st.trim, frame: st.frame, roof: st.roof, door: st.door, beam: st.beam, floor: st.slab || ['planks', { colour: '#8a6a4a', dark: '#5c4128' }] }, out = [];
+  const specs = { wall: logs ? ['planks', LOG_WALL] : st.wall, trim: st.trim, frame: st.frame, roof: st.roof, door: st.door, beam: st.beam, floor: st.slab || ['planks', { colour: '#8a6a4a', dark: '#5c4128' }] }, out = [];
   for (const [slot, geos] of b.slots) {
     if (cut) {   // where each piece's points are in this slot's mesh
       let v = 0;

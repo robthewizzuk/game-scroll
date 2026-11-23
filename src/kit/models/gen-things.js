@@ -368,10 +368,11 @@ T('pirate ship', 'places', 22, ['pirate ship', 'pirate ships', 'galleon', 'galle
   box(.12, .07, .004, .19, 1.06, 0, 2, { round: .001 }), ball(.012, .19, 1.07, .004, 3), ball(.012, .19, 1.07, -.004, 3), ...[.004, -.004].flatMap(z => [cap([.16, 1.04, z], [.22, 1.05, z], .004, 3), cap([.16, 1.05, z], [.22, 1.04, z], .004, 3)]),
   ...[-.24, -.08, .08, .24].flatMap(x => [cyl(.012, .06, x, .16, .14, 2, { rot: [Math.PI / 2, 0, 0] }), cyl(.012, .06, x, .16, -.14, 2, { rot: [Math.PI / 2, 0, 0] })])]);
 T('signpost', 'places', 2, ['signpost', 'sign post', 'direction sign', 'finger post', 'stop sign'], [m('wood', '#8a5a32'), m('paint', '#f2ead8')], [box(.06, 1, .06, 0, .5, 0), ext([[-.05, 0], [.35, 0], [.42, .06], [.35, .12], [-.05, .12]], .03, 0, .78, .04, 1), ext([[.05, 0], [-.35, 0], [-.42, .06], [-.35, .12], [.05, .12]], .03, 0, .6, .04, 1, { rot: [0, .3, 0] })]);
-// (a picnic table: the top and both benches on two A-frames, all of wood)
+// (a picnic table: the top and both benches on two A-frames, all of wood; each board's edge planed in one cut, not
+// rounded in two: 108 triangles a board, not 300)
 T('bench seat', 'places', 1.8, ['picnic table', 'picnic tables', 'picnic bench', 'garden table'], [m('planks', '#b08050'), m('planks', '#7a5230')], [
-  ...[-.24, -.08, .08, .24].map(z => box(1, .04, .15, 0, .72, z)), ...[-1, 1].flatMap(s => [.5, .62].map(z => box(1, .04, .11, 0, .44, s * z))),
-  ...[-.38, .38].flatMap(x => [box(.05, .82, .08, x, .36, .3, 1, { rot: [-.51, 0, 0] }), box(.05, .82, .08, x, .36, -.3, 1, { rot: [.51, 0, 0] }), box(.05, .06, 1.34, x, .39, 0, 1)])]);
+  ...[-.24, -.08, .08, .24].map(z => box(1, .04, .15, 0, .72, z, 0, { seg: 1 })), ...[-1, 1].flatMap(s => [.5, .62].map(z => box(1, .04, .11, 0, .44, s * z, 0, { seg: 1 }))),
+  ...[-.38, .38].flatMap(x => [box(.05, .82, .08, x, .36, .3, 1, { rot: [-.51, 0, 0], seg: 1 }), box(.05, .82, .08, x, .36, -.3, 1, { rot: [.51, 0, 0], seg: 1 }), box(.05, .06, 1.34, x, .39, 0, 1, { seg: 1 })])]);
 T('well bucket', 'places', 2, ['wishing well', 'water well'], [m('stone', '#8a8680'), m('wood', '#7a4e2a'), m('thatch', '#9a7a4a')], [lathe([[.3, 0], [.45, 0], [.45, .4], [.3, .4]], 0, { seg: 20 }), box(.05, .6, .05, -.4, .7, 0, 1), box(.05, .6, .05, .4, .7, 0, 1), cyl(.03, .9, 0, .85, 0, 1, { rot: [0, 0, Math.PI / 2] }), ext([[-.55, 0], [.55, 0], [0, .3]], .6, 0, .98, 0, 2, { bevel: 0 })]);
 
 // ================================================================ space and science fiction

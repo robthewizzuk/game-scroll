@@ -674,6 +674,7 @@ function builderSpec(spec, input, o) {
   }
   if (out.domain === 'weapon' && out.colour) { out.finish = out.colour; delete out.colour; }
   if (out.domain === 'building' && words.some(w => /^(cabin|cabins|hut|huts|shack|shacks|bungalow|bungalows|shed)$/.test(w))) out.options = { floors: 1, w: 7, d: 5.5, ...(out.options || {}) };   // (a log cabin is one storey)
+  if (out.domain === 'building' && words.some(w => /^logs?$/.test(w))) { out.kind = 'timber'; out.options = { ...(out.options || {}), logs: true }; }   // (a log cabin or house: walls of logs)
   if (out.domain === 'vehicle' && out.kind) {
     const styles = vehicle.kinds?.[out.kind] || [], more = STYLE_WORD[out.kind] || {};
     const st = styles.find(s => words.includes(s) || words.includes(s + 's')) ?? words.map(w => more[w]).find(Boolean)
