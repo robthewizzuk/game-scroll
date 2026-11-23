@@ -11,6 +11,9 @@ name: Web (GitHub Pages)
 on:
   push:
     branches: [main]
+    # games stream from the games host here too (games-r2.yml publishes them), so a merge that only changes
+    # games, docs, the site or the api leaves this page as it is
+    paths-ignore: ['src/games/**', 'docs/**', '**/*.md', 'site/**', 'workers/**', 'store/**', '.github/ISSUE_TEMPLATE/**']
   workflow_dispatch:
 
 permissions:
