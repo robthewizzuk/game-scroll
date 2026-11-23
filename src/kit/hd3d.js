@@ -1615,7 +1615,7 @@ function bakeDone(core, r) {
   const { size, g, N } = core, put = (ctx, d) => ctx.putImageData(new ImageData(d, size, size), 0, 0);
   if (!r) { if (core.paint) core.paint(g); r = surfaceMath(g.h.getImageData(0, 0, size, size).data, g.r.getImageData(0, 0, size, size).data, size, core.strength); }
   else if (r.layers) { put(g.col, r.layers.col); put(g.h, r.layers.h); put(g.r, r.layers.r); if (g.m && r.layers.m) put(g.m, r.layers.m); if (g.e && r.layers.e) put(g.e, r.layers.e); }   // (painted in the worker)
-  put(N.getContext('2d'), r.out);
+  put(N.getContext('2d', CPU), r.out);
   core.nf = r.nf; core.rd = r.rd;
   const mips = r.mips && mipCanvases(r.mips);
   for (const [k, t] of core.open) { if (k === 'rough' && mips) { t.mipmaps = [t.image, ...mips]; t.generateMipmaps = false; } t.needsUpdate = true; }
@@ -5526,7 +5526,7 @@ export function neon(points, { colour = '#ff3d8b', thick = .025, glow = 5, i = 3
  */
 export function sign(w, h, paint, { picture = false, colour = picture ? '#ffffff' : '#ffd9a0', glow = 3, i = 4, reach = 7, px = 128 } = {}) {
   const cv = document.createElement('canvas'); cv.width = Math.max(8, Math.round(w * px)); cv.height = Math.max(8, Math.round(h * px));
-  const c = cv.getContext('2d'); c.fillStyle = '#000'; c.fillRect(0, 0, cv.width, cv.height); paint?.(c, cv.width, cv.height);
+  const c = cv.getContext('2d', { willReadFrequently: true }); c.fillStyle = '#000'; c.fillRect(0, 0, cv.width, cv.height); paint?.(c, cv.width, cv.height);
   const tex = new CanvasTexture(cv); tex.colorSpace = SRGBColorSpace;
   const m = new MeshStandardMaterial({ color: '#111', emissive: '#fff', emissiveMap: tex, emissiveIntensity: glow, roughness: .4 });
   const g = new Group(), face = new Mesh(new PlaneGeometry(w, h), m); face.userData.noContact = true; face.userData.noLod = true; g.add(face); g.name = 'sign';

@@ -266,7 +266,7 @@ class Mark {
 // the picture of a mark, 256 square, see-through round it
 function drawMark({ kind = 'tattoo', design, colour, seed = 1 }) {
   const S = 256, cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(S, S) : Object.assign(document.createElement('canvas'), { width: S, height: S });
-  const c = cv.getContext('2d'); let s = (seed * 2654435761) >>> 0; const r = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const c = cv.getContext('2d', { willReadFrequently: true }); let s = (seed * 2654435761) >>> 0; const r = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
   c.lineCap = c.lineJoin = 'round';
   if (kind === 'scar') {
     const d = design || 'slash', col = colour || '#d9a093';

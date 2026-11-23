@@ -74,7 +74,7 @@ export function shapeTexture(name, size = 128) {
   if (ONE.has(name)) return ONE.get(name);
   const cv = canvas(size, size); let t = null;
   if (cv) {
-    const c = cv.getContext('2d'), img = c.createImageData(size, size), d = img.data, i = shapeIndex(name);
+    const c = cv.getContext('2d', { willReadFrequently: true }), img = c.createImageData(size, size), d = img.data, i = shapeIndex(name);
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
       const k = (y * size + x) * 4, col = i < 0 ? [1, 1, 1] : shapeAt(i, (x + .5) / size, (y + .5) / size);
       // (sRGB, as three reads a colour picture)
