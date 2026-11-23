@@ -460,6 +460,13 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
 
 ## Tests and checks
 
+- **The voice file's header holds `FLOW_PHONON` as it is** (`src/kit/pocket-tts.js`, packed by `scripts/talk-pack.mjs`).
+  Adding a field to it, or changing one, changes the file and so its `TALK_SHA256`. How the engine runs the flow (8-bit
+  matrices, the smaller heap) goes in `RUNS` beside `makeFlow`. #526 moved those into `FLOW_PHONON` and shrank its heap to
+  the 8-bit size, so the pack script, which reads the weights as floats, ran out of memory, and the games upload
+  (`games-r2.yml`, which makes the file) failed on every push from 2026-11-23 04:57Z until the next fix. The PR check
+  missed it because `talk-test.mjs` took any error making the file for being offline; now only a failed download is.
+
 - **A test page that turns on GSSR (`HD.upscale`) off the card must also set `HD.motion = true`.** Off the card the scene pass
   writes no motion, so anything that moves between the frames (a person breathing, `rig.update`) is blended with the history
   where it no longer is: skin came out in sideways streaks and lashes vanished (face lab `&taa`, the photoreal test's faces,

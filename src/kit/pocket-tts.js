@@ -300,7 +300,7 @@ const LAT = 32;
  *   first step it may say so; waste: Kyutai's code draws a latent after the text and throws it away.
  */
 export const FLOW_7M = { d: 224, layers: 8, heads: 8, kvHeads: 2, ff: 224, lut: 64, z: 64, fd: 192, depth: 4, head: 'drift', gelu: 'tanh', temp: .3, eos: -1, eosFrom: 6, tail: 2, waste: true, heap: 8.8e6 };
-export const FLOW_PHONON = { d: 512, layers: 6, heads: 8, kvHeads: 8, ff: 2048, lut: 0, z: 0, fd: 512, depth: 6, head: 'lsd', gelu: 'erf', temp: .8, eos: 4, eosFrom: 0, tail: 1, waste: false, heap: 14e6, q8: true };   // (heap: 56 MB with the matrices 8-bit; 126 MB as floats)
+export const FLOW_PHONON = { d: 512, layers: 6, heads: 8, kvHeads: 8, ff: 2048, lut: 0, z: 0, fd: 512, depth: 6, head: 'lsd', gelu: 'erf', temp: .8, eos: 4, eosFrom: 0, tail: 1, waste: false, heap: 31.5e6 };   // (packed in the voice file's header as it is, so a change here changes the file and its TALK_SHA256: how the engine runs it is RUNS, below. heap: 126 MB, the matrices as floats)
 /** Phonon's head takes the time of its one step (s = 0, t = 1) as two embeddings averaged: made once, when packing. */
 export function lsdTime(W) {
   const out = new Float64Array(512).fill(0);
@@ -333,15 +333,16 @@ const CLAMP = 0;
  * a new part of the text (Mimi starts again from silence there).
  */
 // how the engine runs a flow (not packed in the file's header, which says what the model is): Phonon's matrices 8-bit
-// in memory, and the memory that leaves it
-const RUNS = { lsd: { q8: FLOW_PHONON.q8, heap: FLOW_PHONON.heap } };
+// in memory, and the memory that leaves it (56 MB). Without pack.raw (scripts/talk-pack.mjs finding which weights the
+// engine reads) the matrices are floats, and the model's own heap holds them.
+const RUNS = { lsd: { q8: true, heap: 14e6, floatHeap: FLOW_PHONON.heap } };
 export function makeFlow(pack, { plain = false, cfg = pack.flow ? { ...pack.flow, ...RUNS[pack.flow.head] } : FLOW_7M } = {}) {
   const W = weightsOf(pack), tok = makeTokenizer(pack.pieces, pack.scores);
   const { d: D, fd: FD } = cfg, Z = cfg.z || D, lsd = cfg.head === 'lsd', kvd = cfg.kvHeads * 64;
-  const H = heap(cfg.heap), { F } = H, mm = gemm(H.memory, { plain });
   // the matrices stay 8-bit in memory where the file has them with a scale a row (Phonon: 126 MB of floats was 4 times
   // what the maths reads a frame from memory, which it waits on); the rest as floats
   const q8 = cfg.q8 && pack.raw ? pack.raw : null;
+  const H = heap(cfg.q8 && !q8 ? cfg.floatHeap || cfg.heap : cfg.heap), { F } = H, mm = gemm(H.memory, { plain });
   const P = n => H.put(W(n)), Q = n => { const r = q8?.(n); return r ? H.putQ(r) : P(n); };
   const lm = stack(H, mm, W, 'flow_lm.transformer', { layers: cfg.layers, d: D, heads: cfg.heads, kvHeads: cfg.kvHeads, headDim: 64, ff: cfg.ff, maxT: 64, act: cfg.gelu, q8 });
   const embed = W('flow_lm.conditioner.embed.weight'), embProj = cfg.lut ? P('flow_lm.conditioner.proj.weight') : 0;
