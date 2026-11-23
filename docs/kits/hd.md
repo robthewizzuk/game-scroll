@@ -49,6 +49,17 @@ All three are numbers in the finishing pass, the same on WebGPU and WebGL, and b
 from frame to frame only while its light points the same way. Do not step the clock or the aim yourself. `sun.step`
 (degrees) sets another step for one sun: less for long shadows at dusk, more for a heavy map, 0 for every change.
 
+**Glass on a table throws coloured light.** `v.caustics(glass, { tint })` gives a wine glass, a bottle, a vase or a jug of
+water the shadow it really throws: tinted by the glass and what is in it, darker at the rim, with the light its round body
+gathers as a bright patch (a bowl) or a line (a bottle) inside it. The shape is cut from the thing itself, so it is made
+for upright round things; it follows the sun and the thing, and turns the thing's own grey shadow off. Two flat meshes,
+the same on WebGPU and WebGL (`src/kit/caustics.js`).
+
+**Shadows meet their walls.** A sun's shadow test is pushed back towards the light only a few millimetres and a quarter
+of a texel of its map (`BIAS_M` in hd3d.js). It was 4.8 cm, which lit a line along every wall and ceiling joint and
+a gap under things on the ground. three draws a shadow map from the backs of things, so a lit face is never tested against
+itself; a game that sees speckled self-shadowing ("acne") on something double-sided can raise `sun.shadow.normalBias`.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
@@ -110,7 +121,7 @@ From [Feel, sound, touch and 2D animation (round 9)](../maker-kit.md#feel-sound-
 
 **Next Gen extras** (`gs.hd` HDView): `v.decal(mesh, point, normal, { size, colour, paint, life })` puts a
 mark on a surface that wraps over its shape (scorches, footprints, paint; capped at 40, oldest
-first; on WebGPU hundreds cost no draws, as boxes in the lamps' grid), `v.bakeLight({ box, maps: [land.mesh] })` bakes a whole level's light on the phone the first time it is played (probes and the ground's light map, kept on the phone; docs/nextgen-3d.md), `v.bakeLight([x, y, z], { radius })` bakes the light around a point into a light probe so rooms
+first; on WebGPU hundreds cost no draws, as boxes in the lamps' grid), `v.caustics(glass, { tint, shade, strength })` gives a glass, a bottle or a vase the coloured shadow it throws on the table with the light its round body gathers inside it (a patch under a bowl, a line under a bottle), cut from its own shape, both backends, `v.bakeLight({ box, maps: [land.mesh] })` bakes a whole level's light on the phone the first time it is played (probes and the ground's light map, kept on the phone; docs/nextgen-3d.md), `v.bakeLight([x, y, z], { radius })` bakes the light around a point into a light probe so rooms
 and caves pick up the colour of their walls and windows (several blend as the camera, or
 `v.probeAt`, moves; bake once after building the level: it returns a promise and joins a frame or two later), `v.bounce(box)` adds bounce light over a level (a grid of probes: a red wall tints the floor, light from a door fills a room; WebGL and WebGPU), `v.room(box)` gives shiny things in a room box-projected reflections of that room, `v.detail(meshes)` asks for cluster detail on meshes under 8,000 triangles (big meshes get it by themselves, still or moving, copies, several materials, cut-outs, skinned and morphing: each part is drawn only as finely as shows, see docs/nextgen-3d.md; `v.detail(meshes, false)` draws them whole), what is fully hidden behind other things is left out of the frame by itself (occlusion culling, from the last frame's own depth: nothing to list; `mesh.userData.noOcclude = true` always draws a mesh, and `v.occluders(boxes)` adds big solid boxes of your own, as `gs.city` does for its buildings), and `v.shafts = 1` adds sun shafts streaming
 past whatever blocks the sky (not on the lowest tier).

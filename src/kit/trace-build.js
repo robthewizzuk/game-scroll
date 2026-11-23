@@ -109,8 +109,10 @@ export function buildBlock({ shapes, items, budget = 3e5 }) {
       if (X < box[0]) box[0] = X; if (Y < box[1]) box[1] = Y; if (Z < box[2]) box[2] = Z; if (X > box[3]) box[3] = X; if (Y > box[4]) box[4] = Y; if (Z > box[5]) box[5] = Z;
       if (nrm) {
         const a = nrm[v * 3], b = nrm[v * 3 + 1], c = nrm[v * 3 + 2];
-        let A = n0 * a + n3 * b + n6 * c, B = n1 * a + n4 * b + n7 * c, C = n2 * a + n5 * b + n8 * c; const L = Math.hypot(A, B, C) || 1;
-        attrs[w + 4] = A / L; attrs[w + 5] = B / L; attrs[w + 6] = C / L;
+        let A = n0 * a + n3 * b + n6 * c, B = n1 * a + n4 * b + n7 * c, C = n2 * a + n5 * b + n8 * c; const L = Math.hypot(A, B, C);
+        // (a normal of nothing, or not a number: a point on a shape's axis, as a lathe's tip has, is left at nothing too and
+        // the shader takes the triangle's facing. One NaN here, met by one bounce ray, blacked the whole picture)
+        if (L > 1e-8) { attrs[w + 4] = A / L; attrs[w + 5] = B / L; attrs[w + 6] = C / L; }
       }   // (none: left at nothing, and the shader takes the triangle's own facing)
       attrs[w + 7] = tint && col ? packLook(rgb[0] * col[v * 3], rgb[1] * col[v * 3 + 1], rgb[2] * col[v * 3 + 2], glow, metal) : flat;
     }

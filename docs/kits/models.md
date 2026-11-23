@@ -22,6 +22,13 @@ Sculpting (people, their clothes, `sculpt`) is measured in WebAssembly (`src/kit
 
 **Real surface detail by itself.** In a Next Gen view, `relief` needs no call for most games. The view asks for it the first time it sees a mesh with a height picture (bricks, stone, cobbles, roof tiles, bark) or `looks.rock` rock (`hd3d.js` autoDetail scan, `relief.js` `hasBumps` / `isRock`). It is made the cheaper way (`auto`: nothing finer than 1.2 cm, at most 40,000 triangles), once per mesh, so a relief the game takes off stays off. Turn it off with `HD.autoRelief` or `HD.rockRelief` set to false, or with `userData.noRelief` on one mesh. The village engine test scene and `detail-test --page relief` (its last checks) use the same path.
 
+Recipes (`recipes.js`): `planks` with `long: 1` is a floor of long boards (eight to a tile, a board the tile's length, its
+ends staggered, each board its own tone, grain closing into arches, varnished): give the floor a repeat that makes a
+board 10 to 20 cm wide. `wood` is planed wood with thin latewood lines, pores and fibres, its grain along the tile's v.
+A recipe painted differently gets `v` one more, or phones keep last launch's saved pictures of the old one. A new
+recipe name moves `NAMES`, which `generate` reads by place (its learned picks are numbers over the list's length): give
+an existing recipe an option instead, as `long` is, unless the network is taught again.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it

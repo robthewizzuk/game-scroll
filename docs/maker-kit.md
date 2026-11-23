@@ -3395,7 +3395,7 @@ planet. Nodes have `x`, `y`, `angle`, `scale` relative to their parent; `root.up
 
 **Next Gen extras** (`gs.hd` HDView): `v.decal(mesh, point, normal, { size, colour, paint, life })` puts a
 mark on a surface that wraps over its shape (scorches, footprints, paint; capped at 40, oldest
-first; on WebGPU hundreds cost no draws, as boxes in the lamps' grid), `v.bakeLight({ box, maps: [land.mesh] })` bakes a whole level's light on the phone the first time it is played (probes and the ground's light map, kept on the phone; docs/nextgen-3d.md), `v.bakeLight([x, y, z], { radius })` bakes the light around a point into a light probe so rooms
+first; on WebGPU hundreds cost no draws, as boxes in the lamps' grid), `v.caustics(glass, { tint, shade, strength })` gives a glass, a bottle or a vase the coloured shadow it throws on the table with the light its round body gathers inside it (a patch under a bowl, a line under a bottle), cut from its own shape, both backends, `v.bakeLight({ box, maps: [land.mesh] })` bakes a whole level's light on the phone the first time it is played (probes and the ground's light map, kept on the phone; docs/nextgen-3d.md), `v.bakeLight([x, y, z], { radius })` bakes the light around a point into a light probe so rooms
 and caves pick up the colour of their walls and windows (several blend as the camera, or
 `v.probeAt`, moves; bake once after building the level: it returns a promise and joins a frame or two later), `v.bounce(box)` adds bounce light over a level (a grid of probes: a red wall tints the floor, light from a door fills a room; WebGL and WebGPU), `v.room(box)` gives shiny things in a room box-projected reflections of that room, `v.detail(meshes)` asks for cluster detail on meshes under 8,000 triangles (big meshes get it by themselves, still or moving, copies, several materials, cut-outs, skinned and morphing: each part is drawn only as finely as shows, see docs/nextgen-3d.md; `v.detail(meshes, false)` draws them whole), what is fully hidden behind other things is left out of the frame by itself (occlusion culling, from the last frame's own depth: nothing to list; `mesh.userData.noOcclude = true` always draws a mesh, and `v.occluders(boxes)` adds big solid boxes of your own, as `gs.city` does for its buildings), and `v.shafts = 1` adds sun shafts streaming
 past whatever blocks the sky (not on the lowest tier).
@@ -4243,6 +4243,15 @@ update(dt) { wind.update(dt); cloth.update(dt); }        // after whatever its p
   one, `remove()` takes it away. `cloth.box({ at, size: [w, h, d], turn })` is a box it drapes over
   (a crate, a table; `turn` about the up axis, or a quaternion as `q`). `ground` (a height, or
   `(x, z) => height`) is what cloth lies on.
+- **Indoors.** `curtain({ from, to, drop, gather: 2, folds })` hangs curtains from a rail, hooked along it in
+  pleats (gather: how much wider the cloth is than the rail; folds: pleats along it, one every 12 cm by default)
+  that run down to the hem and open out a little; `drape({ at, size: [w, d], overhang: .25 })` lays a tablecloth
+  over a table (its top becomes a solid box, `piece.top`) and lets it fall, so it starts hanging with its corners
+  folded. `cloth.settle(seconds)` lets any cloth hang that long at once, before the first frame. Both have no
+  wind (`open: 0`) unless given some. `new Cloth(view, { sheen: .4 })` gives woven cloth its soft bright edge seen
+  at a slant (velvet 1), and `weave: .8` linen's uneven thick and thin threads and its mottling. A tablecloth's
+  points are 5 cm apart (`fine: 20`), fine enough for the cone folds at its corners; once it has fallen it rests
+  and costs nothing a frame, until the wind, a body, a pin or the table moves it.
 - **The world's still things.** With a `gs.physics3d` `World3D` (the game's own is found by itself), cloth
   goes round what stands still in it as well as round its moving bodies: walls, posts and crates made with
   `shape()` or `shapes()` (boxes, balls and capsules: the nearest to each piece, looked for again as it

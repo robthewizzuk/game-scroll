@@ -161,6 +161,7 @@ export class Tracer {
         var n = ( transpose( toLocal ) * vec4f( a.xyz * w.x + b.xyz * w.y + c.xyz * w.z, 0.0 ) ).xyz;
         if ( dot( n, n ) < 1e-8 ) { n = hit.normal; }
         n = normalize( n );
+        if ( !( dot( n, n ) > 0.5 ) ) { n = -rd; }   // (a triangle of no size has no facing: back along the ray, not NaN)
         if ( dot( n, rd ) > 0.0 ) { n = -n; }
         let la = u32( a.w ); let lb = u32( b.w ); let lc = u32( c.w );
         let ca = vec3f( f32( la & 31u ) / 31.0, f32( ( la >> 5u ) & 63u ) / 63.0, f32( ( la >> 11u ) & 31u ) / 31.0 );

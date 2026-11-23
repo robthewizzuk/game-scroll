@@ -344,6 +344,19 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   by a layer need the lights on that layer too, or each material compiles a second program for a scene with no lights.
 - Shadow map compares on the software renderer land on a 1/16 texel grid: a check that sees "blocks of four" may be
   seeing the renderer, not a shadow fault.
+- three keeps a material's program until the lights change, not when `renderer.shadowMap.enabled` changes. A warm-up
+  that compiles each material with shadows on and off (a tier change flips them) leaves the LAST one as the program
+  it draws with, so the frame's own setting must be compiled last (`WARM_SH` in `hd3d.js`). Done the wrong way round,
+  every material baked into `v.bounce()` or `v.room()` drew with no sun shadows at all (2026-11-23: the sun shone
+  through the walls of a room). Look at `renderer.properties.get(material).currentProgram.cacheKey` for `shadowMapEnabled`.
+- A WebGPU shader reads at most 16 pictures on many chips (SwiftShader too), and a lit material reads one for each light
+  probe grid in the scene besides its own maps, shadows and sky. Over the limit the pipeline fails to build ("Invalid
+  PipelineLayout") and the whole frame can come out black. Seen 2026-11-23: traced bounce's grid with `v.bounce()`'s
+  (now hidden while the traced one runs), and a clear coat roughness picture added to a recipe's wood. Count before adding one.
+- A normal of nothing (a point on a lathe's axis) became NaN in the traced copy (`Math.hypot(...) || 1` lets NaN through),
+  and one bounce ray meeting it turned the whole grid, and so the frame, to NaN. `trace-build.js` leaves such normals at zero.
+- Transmission (`pbr` `glass`) samples a picture of the solid things only: other glass, liquids and smoke behind it
+  are missing, so a wine glass showed the wall through its own wine. Small glassware and panes take `glass: { thin: true }`.
 
 ## GSSR and see-through things
 
@@ -374,6 +387,18 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   off about one time in two (`Sky.apply()` checks before it writes).
 - A sun turned a little every frame is turned through `sun().aim()`, which steps (`HD.sunStep`). Setting its
   `position` yourself every frame draws every shadow again every frame.
+- A bright line along a joint (wall to ceiling, wall to wall, a sill) where the sun can't reach is the shadow's depth
+  bias, not the bounce light: every surface within the bias of the back of what shades it is lit. Look with the bounce
+  off first (the photoreal room with `no=bounce,room,live,rt`). The sun's bias was a flat 4.8 cm until 11-23; it is
+  now a few millimetres and a quarter texel (`BIAS_M`, `followBias` in hd3d.js). Screen-space contact shadows don't
+  catch it: their slack is bigger than the band.
+  A one-pixel lit line stayed along those joints after that (on WebGPU too, mostly hidden by its contact shadows), at
+  any bias and with no blur: three draws a caster's far side into the map, so at a joint the wall is tested against the
+  very surface it touches (a ceiling's underside, seen by a low sun almost edge on), and a texel's slope of depth is
+  enough to light it. Casters now draw both sides (`solidShadow` in hd3d.js, `HD.solidShadows`), so the shadow at a
+  joint starts the thing's whole thickness away; the normal offset keeps a lit surface from shading itself. A full redraw
+  of a map then fills 1.4 to 2 times as much (SwiftShader, 1,500 boxes: 480 to 710 ms before, 970 after, raster bound); kept
+  copies and tiles mean few full redraws. Seeing the line, look at what the map holds before the numbers.
 - three's shadow pass gives a caster's shadow shader the material's whole colour (`_getShadowNodes`: `colorNode =
   map.a * colorNode.a`) whenever it has a map or a colour node, for an alpha that only alphaTest, alphaHash or a mask
   node uses. The kit's shadow maps keep depth only, so every look became its own shadow shader reading 5 to 14
@@ -415,6 +440,8 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   version number of people's and creatures' kept pieces was such a hash, so every app update had every person
   sculpted again. A version for something kept on the phone comes from the build, as a hash of the source files
   (`sculptVersions` in `vite.config.js`): check it by building twice with a line added to an unrelated file.
+- **A material recipe painted differently needs `v` one more** (`recipes.js`): its pictures are kept by a key of its
+  name and look, so without it phones keep drawing the old wood from last launch's saved pictures.
 - **A kept thing is found again only when its key is the same at the next launch.** Anything that stands a little
   differently each time a level is made must stay out of the key: a pack or a rifle on a soldier's bone was hashed
   into the baked light as scenery (each breathes in his own time), no tile's hash ever came back, and Long Shadow

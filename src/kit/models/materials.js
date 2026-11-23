@@ -24,8 +24,8 @@ export function bakeSet(nameOrGraph, look, size, seed) {
   const meta = isGraph ? graphMeta(nameOrGraph) : null, R = isGraph ? null : RECIPES[nameOrGraph];
   const hasMetal = isGraph ? !!meta.metal : true, hasEmit = isGraph ? !!meta.emissive : !!R.emissive;
   const key = isGraph
-    ? `graph|${hashGraph(nameOrGraph)}|${size}|${seed}`
-    : `${nameOrGraph}|${size}|${seed}|${Object.values(look).join(',')}|1${hasEmit ? '|e' : ''}`;
+    ? `graph|${hashGraph(nameOrGraph)}|${size}|${seed}${meta.recipes.map(n => RECIPES[n].v ? `|${n}${RECIPES[n].v}` : '').join('')}`
+    : `${nameOrGraph}|${size}|${seed}|${Object.values(look).join(',')}|${R.v || 1}${hasEmit ? '|e' : ''}`;   // (v: a recipe painted differently since, so last launch's pictures of it aren't used)
   let set = sets.get(key); if (set) { if (set.core.wait) later(set.core.wait); return set; }   // (still with a worker: this card waits for it too)
   pause('Textures');   // (while a card loads, a frame may go by before each new recipe: slices.js)
   const saved = cache.get(key), K = isGraph ? null : lookK(R, look, JS);

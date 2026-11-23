@@ -766,6 +766,10 @@ instead of a normal one.
 - `gpu-games.cjs --shots dir` saves each game's first moments on both backends; games move a little
   by their own randomness, so it's a guide, not a test.
 - `shots.cjs` / `shots3d.cjs` take screenshots at phone and fold sizes for looking at.
+- `photoreal.cjs <dir> [pick=room,still,street,cars] [w=960] [h=720] --webgpu` draws scenes set up to match kinds of
+  real photo (a room with a low sun through its window, a still life by a window, the test tour's Street and Cars) at
+  ultra, to lay beside the photos and judge how photo-like the engine is. A look, not a check. `no=bounce,room` turns
+  pieces off; `si=` and `ss=` are the still life's sun strength and shadow box.
 
 ## Habits that save time
 
