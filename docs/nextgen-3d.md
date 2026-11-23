@@ -346,7 +346,7 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   about 8% closer to the true one but shimmered more with nothing moving, a trade and not a gain. A
   camera jump (`v.cut()`) starts SGSR 2's history again, and so does a cut nobody announced: each frame GSSR
   checks how much of its history still fits the new frame once moved along the game's own motion (2,304 points,
-  one tiny pass), and where most of it misses (another scene from the same camera, a light switched on, a flash)
+  each a pixel of a 48 x 48 pass, added up in two tiny ones), and where most of it misses (another scene from the same camera, a light switched on, a flash)
   the frame starts again as after `v.cut()`. A frame that starts again has no history to gather from, so it is
   drawn from the small picture with a smooth Catmull-Rom upscale (`sgsr2.js` FIRST, `hd3d-gpu.js` `firstFrame`), not
   the pass's own five small pixels round each screen pixel, which drew it blocky along every edge, and smoothed

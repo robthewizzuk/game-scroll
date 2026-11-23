@@ -225,6 +225,11 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   brightness history) are new: the ones drawn this frame are fine, the brightness history reads zero for one frame
   and the flicker hold's "was it ever lit" guard covers it. A new pass that reads last frame's small picture needs
   the same guard.
+- **A pass of one pixel runs on one thread.** The cut check was a single pixel that went through its 2,304 points in a
+  loop, seven reads each, one after another: 2.0 ms of the Fold's chip a frame (Rob's GSSR tour, 2026-11-23), as much
+  as GSSR's whole blend, while the software renderer here showed nothing. Give each point a pixel of its own and add
+  them up in small steps (48 x 48, then 6 x 6 each adding 8 x 8, then the one pixel adding 36). A loop of more than a
+  few dozen reads in a pass of very few pixels is the same trap.
 - **One answer for the whole frame is read in the vertex stage.** The cut check's one pixel is read where a pass's
   three corners are worked out and handed on flat (`TSL.varying`, `flat varying` on WebGL), not once a pixel. On
   WebGL a `#define reset max(resetU, vCut)` after the uniform's own line keeps the shader's text as it was.
