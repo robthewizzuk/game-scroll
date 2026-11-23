@@ -25,7 +25,7 @@ export const CURLS = { straight: 0, wavy: .35, curly: .7, coily: 1 };
  * hair's own shade inside it and at the roots), pig (8 bits: each strand's own number, which human.js turns to a white strand of a grey head
  * or not), I (triangles), strands (how many) }.
  */
-export function hairStrands(head, { style = 'short', fem = false, curl = 0, groom = null, budget = style === 'afro' ? 150000 : groom ? 160000 : 90000, seed: s0 = 11 } = {}) {
+export function hairStrands(head, { style = 'short', fem = false, curl = 0, groom = null, budget = style === 'afro' ? 150000 : groom ? 240000 : 90000, seed: s0 = 11 } = {}) {
   const afro = style === 'afro', curly = style === 'curly', long = style === 'long', coils = curl > .8, grown = !!groom;
   const g = hairGuides(head, { style: afro || curly ? 'short' : style, fem, space: long ? .0062 : .0058, edgeSpace: coils ? .0045 : .0032, seed: s0, groom });
   if (!g) return null;
@@ -67,7 +67,8 @@ export function hairStrands(head, { style = 'short', fem = false, curl = 0, groo
   for (const l of lines) {
     // (a grown lock's end: more strands over its last part alone, all round it and through it, so where its body stops the lock goes on as
     // a brush of hairs, each ending at its own length)
-    const c = l.c, edge = !!c.edge, K = edge ? (coils ? 2 : 3) : per, KT = grown && !edge && l.len > .1 ? 22 : 0;
+    const c = l.c, edge = !!c.edge; if (grown && !edge) continue;   // (a grown head's strands are grown below, each from its own root)
+    const K = edge ? (coils ? 2 : 3) : per, KT = 0;
     for (let j = 0; j < K + KT; j++) {
       const tipS = j >= K, d0 = tipS ? mx(0, mn(c.body ?? l.len, l.len) - .025 - .05 * rnd()) : 0;
       const a = (rnd() * 2 - 1), u = edge ? .2 * rnd() : rnd() ** .8, stray = !edge && rnd() < (grown ? .03 : .045), ph = rnd() * PI * 2, cr = CR * (.6 + .8 * rnd()), cp = CP * (.75 + .5 * rnd());
@@ -114,6 +115,62 @@ export function hairStrands(head, { style = 'short', fem = false, curl = 0, groo
         for (let k = 0; k < n; k++) { const P = pts[k], m = ups[k]; P[0] += P[3] * m; P[1] += P[4] * m; P[2] += P[5] * m; }
       }
       strands.push({ pts, u, edge, r: (edge ? .000035 : .00006) * (.8 + .4 * rnd()), shade: (.9 + .2 * rnd()) * (edge ? 1 : l.tone), pig: Math.floor(rnd() * 256) });
+    }
+  }
+  // ---- a grown head of hair (human-groom.js), as game engines draw a groom (Unreal's, TressFX's follow hairs, and the open three.js and
+  // WebGPU hair systems): every strand has a root of its own in the scalp, near a guide's, and goes the way the three guides nearest it go,
+  // each weighted by how near it is (not across a parting: a strand blending both sides would hang down the parting line). Toward its tip it
+  // gathers to the nearest guide (clumping, 1 - e^-a·u), so the hair falls in locks; a little frizz grows along it. Then it is laid at its own
+  // height over the hair's body. Before, a few strands went round each guide in a tube, and the hair read as a shell of strings
+  if (grown) {
+    const G = lines.filter(l => !l.c.edge && l.len > .004);
+    if (G.length) {
+      const GC = .012, gm = new Map(), gk = (x, y, z) => ((Math.floor(x / GC) + 512) * 1024 + Math.floor(y / GC) + 512) * 1024 + Math.floor(z / GC) + 512;
+      for (const l of G) { const k = gk(l.p[0][0], l.p[0][1], l.p[0][2]); let c = gm.get(k); if (!c) gm.set(k, c = []); c.push(l); }
+      const near = (x, y, z, side, out) => {
+        out.length = 0; const i = Math.floor(x / GC), j = Math.floor(y / GC), k = Math.floor(z / GC);
+        for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
+          const cell = gm.get(((i + a + 512) * 1024 + j + b + 512) * 1024 + k + c + 512); if (!cell) continue;
+          for (const l of cell) { if (side && l.c.side && l.c.side !== side) continue; const r = l.p[0], d = hyp(r[0] - x, r[1] - y, r[2] - z); if (out.length < 3 || d < out[2].d) { out.push({ l, d }); out.sort((p, q) => p.d - q.d); if (out.length > 3) out.pop(); } }
+        }
+        return out;
+      };
+      const meanLen = G.reduce((a, l) => a + l.len, 0) / G.length, NMAX = long ? 18 : 14, SEGG = mx(SEG, meanLen / (NMAX - 1));
+      const ptsPer = mn(NMAX, mx(4, Math.ceil(meanLen * .92 / SEGG) + 1)), count = Math.round(budget * .9 / ptsPer), nb = [], sp = [[0, 0, 0]];
+      // (and as many again over the last part of hair that hangs past its body: there the strands are all the hair there is, so it needs them
+      // thicker than near the scalp, where the body under them is the hair's dense middle. Real hair is about a hundred thousand hairs)
+      const hangs = G.filter(l => (l.c.body ?? l.len) < l.len - .02), tips = hangs.length ? Math.round(budget * .45 / 9) : 0;
+      for (let i = 0; i < count + tips; i++) {
+        const tip = i >= count, l0 = tip ? hangs[Math.floor(rnd() * hangs.length)] : G[Math.floor(rnd() * G.length)], q0 = along(l0, 0), rr = Math.sqrt(rnd()) * GC * .62, ra = rnd() * PI * 2;
+        const ox = q0.s[0] * Math.cos(ra) * rr + q0.t[0] * Math.sin(ra) * rr, oy = q0.s[1] * Math.cos(ra) * rr + q0.t[1] * Math.sin(ra) * rr, oz = q0.s[2] * Math.cos(ra) * rr + q0.t[2] * Math.sin(ra) * rr;
+        const root = [l0.p[0][0] + ox, l0.p[0][1] + oy, l0.p[0][2] + oz];
+        near(root[0], root[1], root[2], l0.c.side, nb); if (!nb.length) continue;
+        let wsum = 0; for (const e of nb) { e.w = 1 / (e.d * e.d + 2e-5); wsum += e.w; } for (const e of nb) e.w /= wsum;
+        const lens = nb.reduce((a, e) => a + e.w * e.l.len, 0), L = mx(.006, lens * (tip ? .9 + .16 * rnd() : .8 + .26 * rnd())), own = nb[0].l;
+        const d0 = tip ? mx(0, (own.c.body ?? lens) - .06 - .05 * rnd()) : 0; if (d0 > L - .015) continue;
+        const n = tip ? 9 : mn(NMAX, mx(4, Math.ceil(L / SEGG) + 1)), u = rnd(), stray = rnd() < .025, cl = (.45 + .4 * rnd()) * (1 - .5 * curl), ca = 2.5 + 2.5 * rnd();
+        const hOver = -.0006 + .0042 * u * u + (stray ? .003 : 0), fa = (.0006 + .0012 * rnd()) * (1 + curl), fl = .03 + .05 * rnd(), fp = rnd() * 6.28, fq = rnd() * 6.28, pts = [], ups = [];
+        for (let k = 0; k < n; k++) {
+          const d = d0 + (L - d0) * k / (n - 1), f = d / L, root1 = tip ? ss(d0, d0 + .02, d) : ss(0, .009, d);
+          let x = root[0], y = root[1], z = root[2], nx = 0, ny = 0, nz = 0;
+          for (let e = 0; e < nb.length; e++) { const l = nb[e].l, q = along(l, d * l.len / lens), w = nb[e].w, r = l.p[0];
+            x += (q.p[0] - r[0]) * w; y += (q.p[1] - r[1]) * w; z += (q.p[2] - r[2]) * w; nx += q.n[0] * w; ny += q.n[1] * w; nz += q.n[2] * w; if (e === 0) { sp[0][0] = q.p[0]; sp[0][1] = q.p[1]; sp[0][2] = q.p[2]; } }
+          // (clumped toward the nearest guide's middle line, more toward the tip; a lock keeps a little width of its own)
+          const c = cl * (1 - Math.exp(-ca * f)) * root1; x += (sp[0][0] - x) * c; y += (sp[0][1] - y) * c; z += (sp[0][2] - z) * c;
+          const nl = hyp(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+          const q = along(own, d * own.len / lens), wv = fa * f * f, wave = waveA * Math.sin(d / waveL * PI * 2 + own.wave) * root1;
+          const sx = q.s[0], sy = q.s[1], sz = q.s[2], fs = wv * Math.sin(d / fl * 6.28 + fp) + wave, fn = wv * Math.sin(d / fl * 5.1 + fq) + (stray ? .006 * f * f : 0);
+          x += sx * fs + nx * fn; y += sy * fs + ny * fn; z += sz * fs + nz * fn;
+          let up = 0;
+          if (bodyF && root1 > 0) { const want = hOver * root1 - .0008 * (1 - root1); for (let it = 0; it < 4; it++) { const fv = bodyF(x + nx * up, y + ny * up, z + nz * up); if (fv >= want || fv > .0075) break; up += (want - fv); } }
+          ups.push(up); pts.push([x, y, z, nx, ny, nz, q.at, f]);
+        }
+        if (bodyF) {
+          for (let pass = 0; pass < 3; pass++) { let prev = ups[0]; for (let k = 1; k < n - 1; k++) { const v = ups[k]; ups[k] = mx(v * .6, (prev + 2 * v + ups[k + 1]) / 4); prev = v; } }
+          for (let k = 0; k < n; k++) { const P = pts[k], m = ups[k]; P[0] += P[3] * m; P[1] += P[4] * m; P[2] += P[5] * m; }
+        }
+        strands.push({ pts, u, edge: false, r: .00006 * (.75 + .5 * rnd()) * (tip ? 1.25 : 1), shade: (.88 + .24 * rnd()) * own.tone, pig: Math.floor(rnd() * 256) });
+      }
     }
   }
   // coily or curly hair: short coils standing out all over the top of the hair, as such hair looks from outside (the combed strands under them

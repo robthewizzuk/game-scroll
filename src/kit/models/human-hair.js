@@ -144,7 +144,7 @@ export function hairGuides(head, { style = 'short', fem = false, space: sp0 = 0,
       }
       if (first < 0) first = anyHair(q.p[0][0], q.p[0][1], q.p[0][2]);
       for (const sp of spine) if (sp.at < 0) sp.at = first;
-      cards.push({ spine, groom: true, edge: !!q.fine, layer: q.layer, wide: q.fine ? .007 + .003 * rnd() : mx(.009, 2.3 * Math.max(...q.r)) * (.85 + .3 * rnd()), kind: Math.floor(rnd() * CARD.n), flip: rnd() < .5, shade: .96 + .08 * rnd(), full: q.len, body: q.body });
+      cards.push({ spine, groom: true, edge: !!q.fine, layer: q.layer, wide: q.fine ? .007 + .003 * rnd() : mx(.009, 2.3 * Math.max(...q.r)) * (.85 + .3 * rnd()), kind: Math.floor(rnd() * CARD.n), flip: rnd() < .5, shade: .96 + .08 * rnd(), full: q.len, body: q.body, side: q.side || 0 });
     }
     if (!cards.length) return null;
     return { cards, hairAll, cls, grid, nearSkin, cellOf, key, G, P, hair, sample, rnd, field: groom.field || null };

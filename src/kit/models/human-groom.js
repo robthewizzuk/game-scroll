@@ -27,7 +27,7 @@ export const GROOMS = new Set(['short', 'long', 'bun']);
 // lock: a lock's radius; space: how far apart the guides' roots are
 const STYLES = {
   long: { part: true, len: [.3, .42], side: 1, to: -.19, toZ: .04, ends: .03, bend: .028, lift: .3, lay: 0, thick: .0105, over: .09, lock: .0078, space: .0098, rest: .012, clear: [.066, .134, .08, -.03] },
-  bob: { part: true, len: [.2, .3], side: 1, to: -.082, toZ: .2, ends: .012, bend: .034, lift: .4, lay: 0, thick: .0105, over: .07, melt: .0075, feather: .025, lock: .0078, space: .0098, rest: 0, clear: [.062, .1, .078, -.04] },
+  bob: { part: true, len: [.2, .3], side: 1, to: -.082, toZ: .2, ends: .012, bend: .034, lift: .4, lay: 0, thick: .0105, over: .07, melt: .0075, feather: .012, bare: .006, lock: .0078, space: .0098, rest: 0, clear: [.062, .1, .078, -.04] },
   short: { part: false, len: [.04, .058], side: .34, to: null, ends: 0, bend: .09, lift: .24, lay: .45, thick: .004, over: .03, lock: .0056, space: .0082, rest: 0, clear: null },
   bun: { part: false, len: [.2, .2], side: 1, to: null, ends: 0, bend: 1e9, lift: .06, lay: .6, thick: .003, over: .05, lock: .005, space: .0098, rest: 0, clear: null },
 };
@@ -205,10 +205,12 @@ export function groomBody(g, { cell = .004, melt = g.S.melt || .0045 } = {}) {
     // points of its locks, each at its own height, and below them the locks are strands alone. Cut off at the line, however unevenly, its
     // end was the edge of a slab: a hem with a lip that caught the light)
     if (hemY < -1e8) return f;
-    const e = y - (hemY - toZ * (z - g.HC[2]) + .0035 * Math.sin(x * 61 + z * 37) + .0022 * Math.sin(x * 173 - z * 131 + 1.3)), t = e > feather ? 0 : e < 0 ? 1 : 1 - e / feather;
+    const e = y - (hemY - toZ * (z - g.HC[2]) + .0015 * Math.sin(x * 61 + z * 37) + .001 * Math.sin(x * 173 - z * 131 + 1.3)), t = e > feather ? 0 : e < 0 ? 1 : 1 - e / feather;
     return mx(f + thin * t * t * (3 - 2 * t), -e);
   };
-  const hemY = g.S.to == null ? -1e9 : g.HC[1] + g.S.to + .5 * g.S.ends, toZ = g.S.toZ || 0, feather = g.S.feather || .04, thin = .0065;
+  // (the body ends a few centimetres above where the hair does, so its last part is strands alone: ended at the strands' own ends, its thinning
+  // locks showed as dark teeth between them)
+  const hemY = g.S.to == null ? -1e9 : g.HC[1] + g.S.to + .5 * g.S.ends + (g.S.bare ?? .03), toZ = g.S.toZ || 0, feather = g.S.feather || .04, thin = .0065;
   g.field = field;   // (kept with the groom: the strips and strands are laid on this surface)
   return { field, lo, hi };
 }

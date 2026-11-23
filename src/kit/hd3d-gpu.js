@@ -195,20 +195,39 @@ class FleshModel extends PhysicalLightingModel {
 // tight, tilted toward the tip by the scales on a hair's surface); a second, broader shine in the hair's own colour that has been in and out of
 // the strand (TRT: tilted the other way, so a head of hair has two bands of shine, a white one and a coloured one); and light through it from
 // behind (TT: hair against the sun glows at its edges).
+// Hair strands lit as a hair fibre is: Unreal's hair shading (Karis 2016, "Physically Based Hair Shading in Unreal", after Marschner):
+// R, the white glint off the fibre's surface, tilted toward the root by its scales; TT, light through the fibre, a warm glow in the hair's
+// own colour when it is lit from behind; TRT, the coloured second glint, tilted toward the tip; and the light scattered on through many
+// fibres, softer and deeper in colour the further it has gone (here: the side of the head away from the light). The same model the open
+// WebGPU hair systems use. It replaced a Kajiya-Kay band and a made-up glow, under which hair read as plastic
+const HAIR_F0 = ((1 - 1.55) / (1 + 1.55)) ** 2, HAIR_ROUGH = .34, HAIR_SHIFT = .035;
+const hairF = c => float(HAIR_F0).add(float(1 - HAIR_F0).mul(pow(float(1).sub(c).max(0), 5)));
+const hairM = (b, th) => TSL.exp(th.mul(th).mul(-.5).div(b.mul(b))).div(b.mul(Math.sqrt(2 * Math.PI)));
 class HairModel extends PhysicalLightingModel {
   constructor(m) { super(false, false, false, false, false, false); }
   direct({ lightDirection: L, lightColor, reflectedLight }) {
-    const t0 = TSL.tangentView, T = t0.div(max(length(t0), 1e-6)), N = normalView, V = positionViewDirection, H = L.add(V).normalize();   // (guarded: a nought-long way would be NaN, and one NaN pixel blooms over the frame)
-    const tl = dot(T, L), sinTL = sqrt(float(1).sub(tl.mul(tl)).max(0)), nl = dot(N, L);
+    const t0 = TSL.tangentView, T = t0.div(max(length(t0), 1e-6)), N = normalView, V = positionViewDirection;   // (guarded: a nought-long way would be NaN, and one NaN pixel blooms over the frame)
+    const nl = dot(N, L), col = diffuseContribution.max(1e-4);
     // (the side of the head away from the light is in the shade of the head, whichever way a strand there runs)
-    const side = nl.add(.35).div(1.35).saturate(), col = diffuseContribution;
-    reflectedLight.directDiffuse.addAssign(col.mul(lightColor).mul(mix(side, sinTL.mul(side), .45)).mul(1 / Math.PI));
-    const band = (shift, e) => { const t = T.add(N.mul(shift)).normalize(), th = dot(t, H); return pow(sqrt(float(1).sub(th.mul(th)).max(0)), e).mul(smoothstep(-1, 0, th)); };
-    const r = band(-.07, 90).mul(.9), trt = band(.1, 22).mul(.35);
-    reflectedLight.directSpecular.addAssign(lightColor.mul(side).mul(specularColor.mul(r).add(col.mul(trt).mul(1.6))));
-    // (through it: the light from behind, round the outline of the hair)
-    const tt = pow(dot(V, L).negate().saturate(), 4).mul(sinTL).mul(nl.negate().add(.2).saturate());
-    reflectedLight.directDiffuse.addAssign(col.mul(lightColor).mul(tt).mul(.9));
+    const side = nl.add(.35).div(1.35).saturate();
+    const sL = dot(T, L).clamp(-1, 1), sV = dot(T, V).clamp(-1, 1), cL = sqrt(float(1).sub(sL.mul(sL)).max(0)), cV = sqrt(float(1).sub(sV.mul(sV)).max(0));
+    const cD = sqrt(cV.mul(cL).add(sV.mul(sL)).add(1).mul(.5).clamp(0, 1)).max(.05), Lp = L.sub(T.mul(sL)), Vp = V.sub(T.mul(sV));
+    const cP = dot(Lp, Vp).mul(TSL.inverseSqrt(dot(Lp, Lp).mul(dot(Vp, Vp)).add(1e-4))).clamp(-1, 1), cH = sqrt(cP.mul(.5).add(.5).clamp(0, 1)), sum = sL.add(sV);
+    const r2 = HAIR_ROUGH * HAIR_ROUGH, logC = TSL.log2(col), VoL = dot(V, L);
+    // R
+    const R = hairM(float(r2 * Math.SQRT2).mul(cH).max(1e-3), sum.add(HAIR_SHIFT * 2)).mul(cH.mul(.25)).mul(hairF(sqrt(VoL.mul(.5).add(.5).clamp(0, 1))));
+    // TT
+    const nP = float(1.19).div(cD).add(cD.mul(.36)), a = float(1).div(nP), h = cH.mul(float(1).add(a.mul(float(.6).sub(cP.mul(.8))))), fTT = hairF(cD.mul(sqrt(float(1).sub(h.mul(h)).max(0))));
+    const TT = TSL.exp2(logC.mul(sqrt(float(1).sub(h.mul(a).pow(2)).max(0)).mul(.5).div(cD))).mul(hairM(float(r2 * .5), sum.sub(HAIR_SHIFT))).mul(TSL.exp(cP.mul(-3.65).sub(3.98))).mul(float(1).sub(fTT).pow(2));
+    // TRT
+    const fTRT = hairF(cD.mul(.5)), TRT = TSL.exp2(logC.mul(float(.8).div(cD))).mul(hairM(float(r2 * 2), sum.sub(HAIR_SHIFT * 4))).mul(TSL.exp(cP.mul(17).sub(16.78))).mul(float(1).sub(fTRT).pow(2).mul(fTRT));
+    // (light from behind reaches through the hair at its outline, where the head does not stand in its way)
+    const back = nl.negate().add(.2).saturate().mul(VoL.negate().saturate());
+    reflectedLight.directSpecular.addAssign(lightColor.mul(specularColor.mul(R).mul(side).add(TRT.mul(side).mul(1.4)).add(TT.mul(mix(side, float(1), back)).mul(2.2))));
+    // (scattered on through many fibres: soft, and deeper in colour where the light has gone further through the hair)
+    const kk = float(1).sub(TSL.abs(sL)), wrap = dot(N, L).add(1).div(4).saturate(), lum = TSL.log2(TSL.luminance(col).max(1e-4));
+    const tint = TSL.exp2(logC.sub(lum).mul(float(1).sub(side).mul(.8)));
+    reflectedLight.directDiffuse.addAssign(col.mul(lightColor).mul(mix(side, mix(wrap, kk, .33).mul(side.mul(.75).add(.25)), .5)).mul(tint).mul(1 / Math.PI));
   }
 }
 
