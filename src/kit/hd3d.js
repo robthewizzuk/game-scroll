@@ -652,6 +652,10 @@ export const HD = {
    * games handhelds (speed.js's 'top' class; on 'top' phones too with tracePhones) on high and ultra, true wherever the
    * chip can (tests, the phone tour's ray traced runs), false never: screen-space reflections then, as on every other phone. traceTris: triangles the traced copy of the level's still things
    * may hold (bigger meshes are simplified to fit; null: 300,000 on a computer, TRACE_PHONE_TRIS on a phone). HD.info.trace says what it holds while it draws.
+   * traceSunMap: a hit the camera can't see reads the sun's shadow from the sun's shadow map where the map covers it
+   * (false: a shadow ray through the traced copy always, as before).
+   * traceScreen: each ray is first followed over the picture itself (a short march of the depth), and only the rays
+   * that find nothing there go into the traced copy (off: on the build machine half the rays were found that way, but it saved 2%).
    * traceShow (tests): true draws the traced copy itself, lit as reflections light it, in place of the picture.
    * A graphics chip lost while reflections were ray traced switches the tracing off for the rest of the session, whoever
    * asks, and on this phone until the app is updated unless asked for outright (trace-guard.js; HD.info.traceOff says
@@ -660,11 +664,12 @@ export const HD = {
    * the rays of this frame and the frames before (rays that start elsewhere in their pixels each frame, a rough
    * surface's sent one way of its cone a frame, each pixel's reflection kept and found again where it was). null or
    * true: on with ray traced reflections; false: the rays laid over the picture with a blur, as they were.
+   * regenLite: a rough surface's history read at one place, not three, and no catch-up taps where little is known yet.
    * traceScale: the rays' share of the picture's size each way (0: a half on a computer, a quarter of the pixels; on a
    * phone TRACE_PHONE, .35, half as many rays again, which Ray Regeneration makes up from the frames before). regenRef (tests): a number draws the truth to hold the others against, a ray for every pixel
    * and every frame added to the ones before (another number starts it again).
    */
-  traced: null, tracePhones: false, traceTris: null, traceShow: false, regen: null, regenRef: false, traceScale: 0,
+  traced: null, tracePhones: false, traceSunMap: true, traceScreen: false, regenLite: false, traceTris: null, traceShow: false, regen: null, regenRef: false, traceScale: 0,
   traceAgain() { traceAgain(); HD.info.traceOff = ''; },
   /** Upscale when the 3D is drawn below the screen's size (false: plain stretch). */
   upscale: true,
@@ -1367,7 +1372,7 @@ function fogFrame(v) {
 // the sky's light, the nearest lamps (point and spot lights, up to 8) and the scene's fog
 const TR_L = [], seenIn = (o, scene) => { for (let p = o; p; p = p.parent) { if (!p.visible) return false; if (p === scene) return true; } return false; };
 function traceLights(v, list) {
-  const m = v._trl ||= { far: 120, sunDir: new Vector3(0, 1, 0), sunCol: new Color(), sky: new Color(), ground: new Color(), envI: 1, fogCol: new Color(), fogK: 0, lamps: [] };
+  const m = v._trl ||= { far: 120, sunMap: null, sunM: null, sunDir: new Vector3(0, 1, 0), sunCol: new Color(), sky: new Color(), ground: new Color(), envI: 1, fogCol: new Color(), fogK: 0, lamps: [] };
   m.far = Math.min(v.cam.far, 500); m.envI = v.scene.environmentIntensity ?? 1;
   let sun = v.sun?.isDirectionalLight && v.sun.visible && v.sun.intensity > 0 ? v.sun : null;
   m.sky.setRGB(0, 0, 0); m.ground.setRGB(0, 0, 0); TR_L.length = 0;
@@ -1379,6 +1384,8 @@ function traceLights(v, list) {
     else if (o.isDirectionalLight && !sun && o.name !== 'sun-near') sun = o;
   }
   if (sun) { sun.getWorldPosition(m.sunDir); sun.target.getWorldPosition(GV); m.sunDir.sub(GV).normalize(); m.sunCol.copy(sun.color).multiplyScalar(sun.intensity); } else m.sunCol.setRGB(0, 0, 0);
+  // (the sun's shadow map, where it has one: a hit it covers reads its sun from it in place of a shadow ray, HD.traceSunMap)
+  m.sunMap = sun && HD.traceSunMap !== false && sun.castShadow && sun.shadow?.map?.depthTexture || null; m.sunM = m.sunMap ? sun.shadow.matrix : null;
   const f = v.scene.fog; if (f?.isFogExp2) { m.fogCol.copy(f.color); m.fogK = f.density; } else m.fogK = 0;
   const cp = CW.setFromMatrixPosition(v.cam.matrixWorld);
   if (TR_L.length > 8) TR_L.sort((a, b) => a.getWorldPosition(GV).distanceToSquared(cp) - b.getWorldPosition(GW).distanceToSquared(cp));
@@ -3613,7 +3620,7 @@ export class HDView {
     } else if (this._tracer) { this._tracer.dispose(); this._tracer = null; }
     // (Ray Regeneration, HD.regen: the rays rebuilt at the picture's size from the frames before; HD.regenRef, tests: the
     // reference, a ray for every pixel and every frame kept)
-    if (tr) { const t = this._traceRefl ||= { scale: .5, traced: null, regen: true, ref: false }; t.traced = tr; t.regen = HD.regen !== false; t.ref = t.regen ? HD.regenRef || 0 : 0; t.scale = HD.traceScale || (computer() || !t.regen ? .5 : TRACE_PHONE); }
+    if (tr) { const t = this._traceRefl ||= { scale: .5, traced: null, regen: true, ref: false }; t.traced = tr; t.regen = HD.regen !== false; t.ref = t.regen ? HD.regenRef || 0 : 0; t.scale = HD.traceScale || (computer() || !t.regen ? .5 : TRACE_PHONE); t.screen = !!HD.traceScreen; t.lite = !!HD.regenLite; }
     o.refl = wantRefl ? (tr ? this._traceRefl : T.ssr ? REFL_FULL : REFL_HALF) : null;
     HD.info.trace = tr ? tr.info : null; HD.info.refl = o.refl ? (tr ? 'traced' : 'screen') : ''; HD.info.traceOff = traceOff(); if (!baking && !off) traceDrew(!!tr);
     // SGSR 2 smooths every edge from its history (also at full size, where it is the anti-aliasing), and the
