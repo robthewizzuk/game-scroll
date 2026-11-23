@@ -330,6 +330,13 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   back than that.
 - **`GLSurfaceView` shows whatever the frame drew**: a frame where `Session.update()` throws (pausing, resuming) left
   a black frame on screen. Draw the last camera texture again instead.
+- **The first surface mapped is often not the floor.** A table with papers on it maps long before plain boards,
+  and a floor taken from a mapped surface stopped the feature points at once, so nothing could prove it wrong.
+  The finder now lets a layer of points well under it take over, the points run 5 s more, and Android's depth
+  picture adds its spots (`depthPoints` in ar-room.js). `scripts/ar-floor.cjs` "a table mapped first over a
+  plain floor" fails on the code before (2026-11-23).
+- **Fixed focus and a smaller 60-a-second picture cost ARCore its floor points** on a Galaxy Z Fold. Keep
+  autofocus, and take a faster camera only when it tracks from a picture as big as ARCore's own choice.
 - **The camera's settings can be changed only while the session is paused** (`setCameraConfig`), and a 60-a-second
   camera may not do depth on every phone: check `isDepthModeSupported` after choosing it.
 

@@ -29,14 +29,15 @@ function listen() {
 /**
  * Start native AR for one view ({ frame(d), planes(list, points, anchors), depth(d), roomLight(d) }).
  * ask: { depth, walls, light: 'real' } turns on the parts a game wants (an older app ignores them), and
- * sync: true says the view will tell the phone which camera picture each frame was drawn for (nativeShown).
- * Resolves { started, reason, depth, walls, light, sync }: what this phone gave.
+ * sync: true says the view will tell the phone which camera picture each frame was drawn for (nativeShown), and
+ * floorDepth: true asks for depth pictures while feature points are asked for (the floor search; Android).
+ * Resolves { started, reason, depth, walls, light, sync, floorDepth, fps, image }: what this phone gave.
  */
 export async function nativeStart(view, ask = {}) {
   if (!AR || !(await nativeARProbe())) return { started: false, reason: 'unsupported' };
   listen(); sink = view;
   let r;
-  try { r = await AR.start({ depth: !!ask.depth, walls: !!ask.walls, light: ask.light === 'real' ? 'real' : 'ambient', sync: !!ask.sync }); } catch (e) { r = { started: false, reason: String(e?.message || e) }; }
+  try { r = await AR.start({ depth: !!ask.depth, walls: !!ask.walls, light: ask.light === 'real' ? 'real' : 'ambient', sync: !!ask.sync, floorDepth: !!ask.floorDepth }); } catch (e) { r = { started: false, reason: String(e?.message || e) }; }
   if (sink !== view) {   // the game stopped (or another took over) while starting
     if (r?.started && !sink) AR.stop().catch(() => {});
     return { started: false, reason: 'switched' };
