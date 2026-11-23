@@ -670,6 +670,7 @@ function make(api) {
       people: peopleScale,
       crowd: true,
       lean: true,   // (people seen close at the middle level of detail: this city is a lot for a phone)
+      trees: 'grown',   // (grown trees all the way out, thinning by steps: no tree changing shape as you walk up to it; Rob 11-23)
       paint: true,
       fleet: true,
       parked: true,
@@ -4737,6 +4738,8 @@ export default {
   h: 480,
   maxW: 600,
   maxH: 520,
+  // locked at 30 frames a second, as big open-city games are (Rob, 2026-11-23: "Solis bay is fine to be 30 fps"): it pays for the grown trees
+  fps: 30,
   goal: 100,
   hint: 'Drive cars & bikes, pilot the chopper, shoot or blast 3 crews, visit Solis Customs & Tia Carmen\'s, and shake 5★ SBPD for 100 Rep.',
   creator: 'Rob',
