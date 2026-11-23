@@ -1750,6 +1750,12 @@ gs.models.relief(house, { depth: .02 });     // every mesh under a group that ha
   normal map, or give it a larger `fine`. Not for materials laid on by position or scattered (`solid`,
   `scatter`), skinned, morphing, instanced or multi-material meshes, or see-through ones. The one material
   laid on by position it does take is rock drawn with `looks.rock`, and that needs no call: see below.
+  **By itself.** A Next Gen view makes it with no call, the first time it sees a mesh whose material paints
+  bumps with a height picture: bricks, stone, cobbles, roof tiles, bark (`pbr({ tex, depth })`, a
+  `gs.models.material` recipe). It does this the cheaper way (`auto: true`): nothing finer than 1.2 cm and at
+  most 40,000 triangles a mesh. A brick wall asked for by hand took 150,000 triangles and twice the time, and
+  the two pictures are hard to tell apart. `gs.hd.HD.autoRelief = false` turns it off;
+  `mesh.userData.noRelief = true` leaves one mesh out. It is off on low quality, like all real surface detail.
   `node scripts/detail-test.cjs --page relief [--webgpu]` draws a roof, a brick house and a trunk flat
   and with relief, and measures how much each flickers under a sliding camera (about the same in that
   scene: the gain is real depth that holds at glancing angles and along edges, not less shimmer).
