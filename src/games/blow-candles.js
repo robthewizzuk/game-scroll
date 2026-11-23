@@ -7,20 +7,23 @@ const shuffle = gs.math.rng().shuffle;   // a fair shuffle (a sort with a random
 
 // Blow into the mic to put out the birthday candles. Trick candles (striped) relight unless
 // every candle is out at the same moment. No mic? Tap a candle to puff at it.
-const W = 360, H = 640;
+const H = 640;
+let W = 360;   // wide screens: the cake stays in the middle (X moves a 360-wide layout there)
+const X = v => v + (W - 360) / 2;
 
 function make(api) {
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   let candles, time, score, cakes, t, mic, asked, level, smoke, done;
   function cake() {
     const n = Math.min(9, 4 + cakes), trick = Math.min(3, Math.floor(cakes / 2));
-    candles = [...Array(n)].map((_, i) => ({ x: 70 + i * (220 / (n - 1 || 1)) + rnd(-6, 6), y: 360 + Math.abs(i - (n - 1) / 2) * 6, hp: 1, out: 0, trick: i < trick ? 1 : 0, col: ['#ff6b8a', '#6bc5ff', '#ffd34a', '#8aff9a'][i % 4] }));
+    candles = [...Array(n)].map((_, i) => ({ x: X(70) + i * (220 / (n - 1 || 1)) + rnd(-6, 6), y: 360 + Math.abs(i - (n - 1) / 2) * 6, hp: 1, out: 0, trick: i < trick ? 1 : 0, col: ['#ff6b8a', '#6bc5ff', '#ffd34a', '#8aff9a'][i % 4] }));
     candles = shuffle(candles);
     done = 0;
   }
   return {
     reset() { stopMic(); mic = null; asked = false; time = 30; score = 0; cakes = 0; t = 0; level = 0; smoke = []; feel.clear(); cake(); },
     fx(dt) { feel.update(dt); },
+    resize(w) { const dx = (w - W) / 2; W = w; for (const cd of candles || []) cd.x += dx; for (const s of smoke || []) s.x += dx; },
     update(dt) {
       feel.update(dt); t += dt; time -= dt; if (time <= 0) { stopMic(); haptic('error'); return api.over(); }
       if (!asked) { asked = true; startMic().then(m => { mic = m; }); }
@@ -38,9 +41,9 @@ function make(api) {
       feel.begin(c);
       c.fillStyle = '#ffffff08'; c.beginPath(); c.arc(W / 2, 330, 240, 0, 7); c.fill();
       c.fillStyle = '#e8d2b0'; c.beginPath(); c.ellipse(W / 2, 520, 170, 26, 0, 0, 7); c.fill();
-      c.fillStyle = '#ff9ec2'; c.fillRect(40, 380, 280, 130); c.beginPath(); c.ellipse(W / 2, 510, 140, 22, 0, 0, Math.PI); c.fill();
+      c.fillStyle = '#ff9ec2'; c.fillRect(X(40), 380, 280, 130); c.beginPath(); c.ellipse(W / 2, 510, 140, 22, 0, 0, Math.PI); c.fill();
       c.fillStyle = '#ffc4dc'; c.beginPath(); c.ellipse(W / 2, 380, 140, 30, 0, 0, 7); c.fill();
-      c.fillStyle = '#ffffff'; for (let i = 0; i < 14; i++) { c.beginPath(); c.arc(50 + i * 20, 392 + (i % 2) * 4, 9, 0, Math.PI); c.fill(); }
+      c.fillStyle = '#ffffff'; for (let i = 0; i < 14; i++) { c.beginPath(); c.arc(X(50) + i * 20, 392 + (i % 2) * 4, 9, 0, Math.PI); c.fill(); }
       for (const cd of candles) {
         c.fillStyle = cd.col; c.fillRect(cd.x - 5, cd.y - 50, 10, 50);
         if (cd.trick) { c.fillStyle = '#ffffff'; for (let y = 0; y < 50; y += 10) c.fillRect(cd.x - 5, cd.y - 50 + y, 10, 4); }
@@ -72,7 +75,7 @@ function make(api) {
 }
 
 export default {
-  id: 'blow-candles', title: 'Blow the Candles', tag: 'Casual · Mic', retro: false, w: W, h: H, goal: 25,
+  id: 'blow-candles', title: 'Blow the Candles', tag: 'Casual · Mic', retro: false, w: 360, h: H, maxW: 1400, goal: 25,
   hint: 'Blow into your phone\'s mic to put out the candles. Striped trick candles relight unless they are all out at once. No mic? Tap the candles.',
   make,
 };

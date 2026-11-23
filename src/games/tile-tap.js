@@ -28,6 +28,8 @@ function shape(c, s, x, y, r) {
 }
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   const ready = new Ready({ text: 'Tap the kind the lamp shows' });
   const K = gs.tweak('Feel', {
@@ -62,6 +64,7 @@ function make(api) {
   }
 
   return {
+    resize(w) { SW = w; },
     reset() {
       tiles = []; want = Math.random() * 3 | 0; next = (want + 1) % 3; blink = 0; taps = 0; score = 0; combo = 0; hearts = K.lives;
       t = 0; spawn = .2; note = 0; dead = 0; lastLane = -1; feel.clear(); ready.reset();
@@ -88,12 +91,14 @@ function make(api) {
     },
     fx(dt) { dead += dt; feel.update(dt); },
     draw(c) {
-      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#16142b'); g.addColorStop(1, '#2a1f45'); c.fillStyle = g; c.fillRect(0, 0, W, H);
+      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#16142b'); g.addColorStop(1, '#2a1f45'); c.fillStyle = g; c.fillRect(0, 0, SW, H);
+      c.save(); c.translate(OFF(), 0);
       for (let i = 1; i < COLS; i++) { c.fillStyle = '#ffffff10'; c.fillRect(i * CW - 1, 0, 2, FLOOR); }
       const k = KINDS[want], on = !blink || (blink * 8 | 0) % 2 === 0;
       // the wanted kind's glow down the lanes
       c.fillStyle = (on ? k.glow : KINDS[next].glow) + '12'; c.fillRect(0, 0, W, FLOOR);
-      feel.begin(c);
+      c.restore();
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       for (const tl of tiles) {
         const x = tl.lane * CW + 8, w = CW - 16, sc = tl.hit ? 1 + tl.hit * 1.6 : 1, a = tl.hit ? Math.max(0, 1 - tl.hit * 4) : tl.smash ? Math.max(0, 1 - tl.smash * 5) : 1;
         c.save(); c.globalAlpha = a; c.translate(x + w / 2, tl.y + TH / 2); c.scale(sc, sc);
@@ -103,9 +108,9 @@ function make(api) {
         c.fillStyle = '#ffffffd0'; shape(c, tl.kind.shape, 0, 6, 15);
         c.restore();
       }
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       // the floor and the lamp
-      c.fillStyle = '#0d0b1a'; c.fillRect(0, FLOOR, W, H - FLOOR); c.fillStyle = '#ffffff25'; c.fillRect(0, FLOOR, W, 3);
+      c.fillStyle = '#0d0b1a'; c.fillRect(-OFF(), FLOOR, SW, H - FLOOR); c.fillStyle = '#ffffff25'; c.fillRect(-OFF(), FLOOR, SW, 3);
       const lk = on ? k : KINDS[next], ly = FLOOR + 62;
       const lg = c.createRadialGradient(W / 2, ly, 4, W / 2, ly, 58); lg.addColorStop(0, lk.glow + 'aa'); lg.addColorStop(1, lk.glow + '00'); c.fillStyle = lg; c.fillRect(W / 2 - 60, ly - 60, 120, 120);
       c.fillStyle = '#2b2440'; c.beginPath(); c.arc(W / 2, ly, 30, 0, 7); c.fill();
@@ -117,8 +122,9 @@ function make(api) {
       for (let i = 0; i < K.lives; i++) { c.fillStyle = i < hearts ? '#ff6b8a' : '#ffffff25'; const hx = 22 + i * 24, hy = ly; c.beginPath(); c.arc(hx - 4, hy - 2, 5, 0, 7); c.arc(hx + 4, hy - 2, 5, 0, 7); c.fill(); c.beginPath(); c.moveTo(hx - 9, hy); c.lineTo(hx, hy + 10); c.lineTo(hx + 9, hy); c.fill(); }
       if (combo >= 10) { c.fillStyle = '#ffe066'; c.font = '600 15px Rubik, sans-serif'; c.textAlign = 'right'; c.fillText(`streak ${combo}`, W - 16, ly + 5); }
       ready.draw(c, W, H, { y: 300 });
+      c.restore();
     },
-    down(x, y) {
+    down(x, y) { x -= OFF();
       if (ready.go()) return;
       const lane = Math.min(COLS - 1, Math.max(0, x / CW | 0));
       const tl = tiles.filter(q => !q.hit && !q.smash && q.lane === lane && y >= q.y - 14 && y <= q.y + TH + 14).sort((a, b) => b.y - a.y)[0];
@@ -138,14 +144,14 @@ function make(api) {
       if (!d) return; if (ready.go()) return;
       const lane = { '1': 0, '2': 1, '3': 2, '4': 3, d: 0, f: 1, j: 2, k: 3 }[k]; if (lane == null) return;
       const tl = tiles.filter(q => !q.hit && !q.smash && q.lane === lane).sort((a, b) => b.y - a.y)[0];
-      if (tl) this.down(lane * CW + CW / 2, tl.y + TH / 2);
+      if (tl) this.down(OFF() + lane * CW + CW / 2, tl.y + TH / 2);
     },
   };
 }
 
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
-  id: 'tile-tap', title: 'Tile Tap', tag: 'Casual · Rhythm', retro: false, w: W, h: H,
+  id: 'tile-tap', title: 'Tile Tap', tag: 'Casual · Rhythm', retro: false, w: W, h: H, maxW: 1400,
   hint: 'Tap only the tiles the lamp at the bottom shows, and let the others fall and smash. The lamp blinks, then turns to another kind. Gold is always good. A wrong tap or a missed tile costs a heart.',
   goal: 100,
   make,

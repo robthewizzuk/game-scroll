@@ -9,6 +9,8 @@ const { Feel } = gs.effects;
 const W = 360, H = 640, BR = 13;
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   let ball, goal, spikes, mag, time, score, t, trail, burst;
   function layout() {
@@ -25,6 +27,7 @@ function make(api) {
   }
   return {
     get _s() { return { ball, goal }; },
+    resize(w) { SW = w; },
     reset() { score = 0; time = 30; t = 0; mag = null; burst = 0; feel.clear(); layout(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
@@ -45,9 +48,10 @@ function make(api) {
       }
     },
     draw(c) {
-      c.fillStyle = '#1b2333'; c.fillRect(0, 0, W, H);
-      c.strokeStyle = '#ffffff08'; c.lineWidth = 1; for (let x = 0; x < W; x += 30) { c.beginPath(); c.moveTo(x, 60); c.lineTo(x, H); c.stroke(); } for (let y = 60; y < H; y += 30) { c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); }
-      feel.begin(c);
+      c.fillStyle = '#1b2333'; c.fillRect(0, 0, SW, H);
+      if (OFF() > 0) { c.fillStyle = '#ffffff0a'; c.fillRect(OFF(), 0, W, H); }   // the play area; the ball bounces off its sides
+      c.strokeStyle = '#ffffff08'; c.lineWidth = 1; for (let x = OFF() % 30; x < SW; x += 30) { c.beginPath(); c.moveTo(x, 60); c.lineTo(x, H); c.stroke(); } for (let y = 60; y < H; y += 30) { c.beginPath(); c.moveTo(0, y); c.lineTo(SW, y); c.stroke(); }
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       c.strokeStyle = '#7dff9a'; c.lineWidth = 4; c.setLineDash([8, 6]); c.beginPath(); c.arc(goal.x, goal.y, goal.r, 0, 7); c.stroke(); c.setLineDash([]);
       c.fillStyle = '#7dff9a22'; c.beginPath(); c.arc(goal.x, goal.y, goal.r, 0, 7); c.fill();
       for (const s of spikes) { c.fillStyle = '#ff4d6a'; c.beginPath(); for (let i = 0; i < 16; i++) { const a = i / 16 * 6.283, r = i % 2 ? s.r * .6 : s.r; c.lineTo(s.x + Math.cos(a) * r, s.y + Math.sin(a) * r); } c.fill(); }
@@ -59,19 +63,20 @@ function make(api) {
         c.lineWidth = 10; c.strokeStyle = '#e83a3a'; c.beginPath(); c.arc(0, 0, 14, Math.PI, 0); c.stroke(); c.fillStyle = '#ddd'; c.fillRect(-19, -1, 10, 8); c.fillRect(9, -1, 10, 8); c.restore();
       }
       if (burst) { c.strokeStyle = `rgba(125,255,154,${burst})`; c.lineWidth = 6; c.beginPath(); c.arc(W / 2, H / 2, (1 - burst) * 300, 0, 7); c.stroke(); }
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       c.fillStyle = time < 6 ? '#ff6060' : '#ffffffcc'; c.font = '400 10px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillText(`${Math.ceil(time)}s`, 12, 26);
       if (t < 5 && score === 0) { c.fillStyle = '#ffffffaa'; c.font = '600 14px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText('hold near the ball to pull it to the ring', W / 2, 620); }
+      c.restore();
     },
-    down(x, y) { mag = { x, y }; sfx(200, .1, 'sine', .03, 100); },
-    move(x, y) { if (mag) mag = { x, y }; },
+    down(x, y) { x -= OFF(); mag = { x, y }; sfx(200, .1, 'sine', .03, 100); },
+    move(x, y) { x -= OFF(); if (mag) mag = { x, y }; },
     up() { mag = null; },
     key(k, d) { if (k === ' ') mag = d ? { x: goal.x, y: goal.y } : null; },
   };
 }
 
 export default {
-  id: 'magnet-pull', title: 'Magnet Pull', tag: 'Casual · Physics', retro: false, w: W, h: H, goal: 6,
+  id: 'magnet-pull', title: 'Magnet Pull', tag: 'Casual · Physics', retro: false, w: W, h: H, maxW: 1400, goal: 6,
   hint: 'Your finger is a magnet. Hold near the steel ball to pull it, and let go to coast. Guide it into the green ring without touching a spike.',
   make,
 };

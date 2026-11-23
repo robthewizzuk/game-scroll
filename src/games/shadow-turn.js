@@ -53,6 +53,8 @@ const iou = (a, b) => { let i = 0, u = 0; for (let k = 0; k < a.length; k++) { i
 const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel(), ready = new Ready();
   let cubes, yaw, pitch, tYaw, tPitch, tHull, tMask, live, liveHull, match, hold, solved, time, phase, lockT, drag, snap, t, pop, dirty;
 
@@ -83,7 +85,7 @@ function make(api) {
   function refresh() { liveHull = shadows(cubes, yaw, pitch); live = mask(liveHull); match = iou(live, tMask); dirty = false; }
 
   return {
-    resize(w, h) { layout(h); },
+    resize(w, h) { SW = w; layout(h); },
     reset() { solved = 0; time = 30; t = 0; drag = null; next(); refresh(); feel.clear(); ready.reset(); },
     update(dt) {
       feel.update(dt); t += dt; pop = Math.min(1, pop + dt * 3);
@@ -110,13 +112,15 @@ function make(api) {
     },
     fx(dt) { feel.update(dt); t += dt; },
     draw(c) {
-      c.fillStyle = '#1b1a26'; c.fillRect(0, 0, W, H);
+      c.save(); c.translate(OFF(), 0);
+      c.fillStyle = '#1b1a26'; c.fillRect(-OFF(), 0, SW, H);
       const fl = c.createLinearGradient(0, WALL.y + WALL.h, 0, H); fl.addColorStop(0, '#2e2a3a'); fl.addColorStop(1, '#14131c');
-      c.fillStyle = fl; c.fillRect(0, WALL.y + WALL.h, W, H);
+      c.fillStyle = fl; c.fillRect(-OFF(), WALL.y + WALL.h, SW, H);
       // the wall, lit by the lamp
       const lit = c.createRadialGradient(WC.x, WC.y, 20, WC.x, WC.y, 220); lit.addColorStop(0, '#f6ead2'); lit.addColorStop(1, '#a89a86');
       c.fillStyle = lit; c.beginPath(); c.roundRect(WALL.x, WALL.y, WALL.w, WALL.h, 10); c.fill();
-      feel.begin(c);
+      c.restore();
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       const path = hs => { c.beginPath(); for (const h of hs) h.forEach(([x, y], i) => (i ? c.lineTo : c.moveTo).call(c, WC.x + x * WS, WC.y - y * WS)); };
       const locked = phase === 'lock';
       // target: a glowing rim (stroke every cube shadow, then fill the union back with wall colour)
@@ -150,7 +154,7 @@ function make(api) {
         c.fillStyle = `rgb(${base[0] * k | 0},${base[1] * k | 0},${base[2] * k | 0})`; c.fill();
         c.strokeStyle = 'rgba(40,20,10,.55)'; c.lineWidth = 1.5; c.stroke();
       }
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       // HUD: time bar on the floor line, match ring under it
       const sa = api.scoreArea(), ty = Math.max(70, sa.bottom + 12), k = clamp(time / 30, 0, 1);
       c.fillStyle = '#ffffff22'; c.beginPath(); c.roundRect(24, ty, W - 48, 10, 5); c.fill();
@@ -158,9 +162,10 @@ function make(api) {
       c.textAlign = 'center'; c.font = '700 15px Rubik, sans-serif'; c.fillStyle = match >= TH ? '#ffd76a' : '#e8e2f4';
       c.fillText(locked ? 'LOCKED!' : `shadow match ${Math.round(match * 100)}%`, CX, WALL.y + WALL.h + 26);
       ready.draw(c, W, H, { text: 'Drag to turn the cubes', y: H - 80, color: '#fff2c0' });
+      c.restore();
     },
-    down(x, y) { if (ready.go()) return; if (phase === 'turn') { drag = { x, y }; snap = null; sounds.click(); } },
-    move(x, y, pr) {
+    down(x, y) { x -= OFF(); if (ready.go()) return; if (phase === 'turn') { drag = { x, y }; snap = null; sounds.click(); } },
+    move(x, y, pr) { x -= OFF();
       if (!pr || !drag || phase !== 'turn') return;
       const dx = x - drag.x, dy = y - drag.y; yaw += dx * .012; pitch += dy * .012; drag = { x, y }; dirty = true;
       if (Math.abs(dx) + Math.abs(dy) > 2 && Math.random() < .15) sfx(220 + match * 400, .03, 'triangle', .02);
@@ -180,7 +185,7 @@ function make(api) {
 
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
-  id: 'shadow-turn', title: 'Shadow Turn', tag: 'Casual · Spatial', retro: false, w: W, h: 640, maxH: 800, tick: 60, music: 'puzzle',
+  id: 'shadow-turn', title: 'Shadow Turn', tag: 'Casual · Spatial', retro: false, w: W, h: 640, maxH: 800, maxW: 1400, tick: 60, music: 'puzzle',
   goal: 8,
   hint: 'Drag to turn the cubes until their shadow fills the glowing shape on the wall. Each match adds time; run out and it is over.',
   creator: 'Noctizzle',

@@ -22,6 +22,8 @@ const { tweak } = gs;
 // blob crushes it bit by bit, by how far its weight goes over what that blob can bear.
 
 const W = 360, H = 640, GY = 560;                    // GY: the top of the ground
+let SW = W;                                          // the screen's width: a wider screen shows the same fort in the middle, sky and ground to the edges
+const OFF = () => (SW - W) / 2;
 const GW = 480, GH = 150;                            // the ground picture, wide and deep enough for the view zoomed out
 const mound = x => { const k = 1 - Math.min(1, Math.abs(x - SX) / 80); return GY - 24 * k * k * (3 - 2 * k); };   // the slingshot's mound
 const SX = 64, SY = GY - 104;                         // where the stone rests in the sling's pouch
@@ -145,7 +147,7 @@ function make(api) {
     const total = n * SPAN + (n - 1) * GAP, spread = 22 * Math.max(0, floats - 1), extra = (hang ? 26 : 0) + (floats && !front ? 34 + spread : 0), lead = floats && front ? 40 + spread : 0;
     Z = clamp(W / (SX + 120 + lead + total + extra + 16), .85, 1.35); VW = W / Z;   // a small fort is seen closer up
     const x0 = VW - 16 - extra - total;
-    phys.box(VW / 2 - 40, GY + 40, VW + 120, 80, { fixed: true, friction: .9, tag: 'ground' });
+    phys.box(VW / 2 - 40, GY + 40, VW + 120 + 2400, 80, { fixed: true, friction: .9, tag: 'ground' });
     const hill = []; for (let x = SX - 84; x <= SX + 84; x += 8) hill.push([x, mound(x) + 1]);
     phys.line(hill, { friction: .9, tag: 'ground' });   // the mound under the slingshot is solid too
     const tops = [];
@@ -322,7 +324,7 @@ function make(api) {
   }
 
   /* ---------- shooting ---------- */
-  const view = (x, y) => [x / Z, GY + (y - GY) / Z];   // a touch on the screen to a place in the zoomed world
+  const view = (x, y) => [(x - OFF()) / Z, GY + (y - GY) / Z];   // a touch on the screen to a place in the zoomed world
   const on = (x, y) => [x * Z, GY + (y - GY) * Z];     // and back: effects are drawn on the screen, not in the zoom
   function aim() {
     if (!drag) return null;
@@ -377,8 +379,6 @@ function make(api) {
   const sky = sticker(W, GY, g => {
     const s = g.createLinearGradient(0, 0, 0, GY); s.addColorStop(0, '#5fb6ea'); s.addColorStop(.6, '#a8dcf3'); s.addColorStop(1, '#ffe8c2');
     g.fillStyle = s; g.fillRect(0, 0, W, GY);
-    const sun = g.createRadialGradient(286, 118, 4, 286, 118, 120); sun.addColorStop(0, '#fffbe8'); sun.addColorStop(.18, '#fff1b8'); sun.addColorStop(.4, '#ffe9a855'); sun.addColorStop(1, '#ffe9a800');
-    g.fillStyle = sun; g.fillRect(0, 0, W, GY);
     const hills = (base, amp, f, ph, col, top) => {
       g.beginPath(); g.moveTo(0, GY);
       for (let x = 0; x <= W; x += 6) g.lineTo(x, base - amp * (.6 * Math.sin(x * f + ph) + .4 * Math.sin(x * f * 2.3 + ph * 1.7)));
@@ -395,6 +395,10 @@ function make(api) {
       g.fillStyle = '#8cc48a'; g.beginPath(); g.arc(x - r * .3, y - r * .7, r * .5, 0, 7); g.fill();
     }
     hills(522, 18, .023, 2, '#79b45e', '#8cc46c');
+  });
+  const sunGlow = sticker(240, 240, g => {   // its own picture, so a wide screen's sky (mirrored copies) has one sun, glow uncut
+    const sun = g.createRadialGradient(120, 120, 4, 120, 120, 120); sun.addColorStop(0, '#fffbe8'); sun.addColorStop(.18, '#fff1b8'); sun.addColorStop(.4, '#ffe9a855'); sun.addColorStop(1, '#ffe9a800');
+    g.fillStyle = sun; g.fillRect(0, 0, 240, 240);
   });
   const ground = sticker(GW, GH, g => {
     const top = 30, deep = GH - top;   // the sticker starts 30 units above the ground, for the mound and the grass
@@ -664,7 +668,7 @@ function make(api) {
         if (t.fixed) continue;
         if (t.safe > 0) t.safe -= dt;
         if (t.life != null && (t.life -= dt) <= 0) { phys.remove(t); continue; }
-        if (t.y > H + 40 || t.x > VW + 60 || t.x < -80 || t.y < -300) {   // fell (or floated) off the world
+        if (t.y > H + 40 || t.x > VW + 60 + OFF() / Z || t.x < -80 - OFF() / Z || t.y < -300) {   // fell (or floated) off the world
           if (isBlob(t) && !t.gone) { t.gone = true; pop(t, clamp(t.x, 20, W - 20), H - 30); }
           if (t === flying) flying = null;
           phys.remove(t);
@@ -708,11 +712,14 @@ function make(api) {
     },
     fx(dt) { T += dt; feel.update(dt); },
     draw(c) {
-      sky.draw(c, 0, 0, { anchor: [0, 0] });
-      for (let i = 0; i < 4; i++) { const x = ((i * 113 + T * (5 + i * 2)) % (W + 140)) - 90, y = 46 + (i * 57) % 150; cloud.draw(c, x, y, { anchor: [0, 0], scale: .7 + (i % 3) * .2 }); }
-      feel.begin(c);
+      c.save(); c.translate(OFF(), 0);   // the sky, mirrored copy by copy out to the screen's edges so its hills join up
+      for (let k = -Math.ceil(OFF() / W); k <= Math.ceil(OFF() / W); k++) { c.save(); c.translate(k * W + (k % 2 ? W : 0), 0); if (k % 2) c.scale(-1, 1); sky.draw(c, 0, 0, { anchor: [0, 0] }); c.restore(); }
+      sunGlow.draw(c, 166, -2, { anchor: [0, 0] });
+      c.restore();
+      for (let i = 0; i < 4 + Math.ceil((SW - W) / 113); i++) { const x = ((i * 113 + T * (5 + i * 2)) % (SW + 140)) - 90, y = 46 + (i * 57) % 150; cloud.draw(c, x, y, { anchor: [0, 0], scale: .7 + (i % 3) * .2 }); }
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       c.save(); c.translate(0, GY); c.scale(Z, Z); c.translate(0, -GY);   // the zoom, about the ground at the left edge
-      ground.draw(c, 0, GY - 30, { anchor: [0, 0] });
+      for (let k = -Math.ceil(OFF() / Z / GW); k * GW < (W + OFF()) / Z; k++) { c.save(); c.translate(k * GW + (k % 2 ? GW : 0), 0); if (k % 2) c.scale(-1, 1); ground.draw(c, 0, GY - 30, { anchor: [0, 0] }); c.restore(); }   // mirrored copies join up
       // soft shadows on the ground under everything near it
       c.fillStyle = '#00000022';
       for (const t of phys.things) {
@@ -756,12 +763,12 @@ function make(api) {
       // the shots still to come wait on the mound
       for (let i = ready2 ? 1 : 0, j = 0; i < queue.length; i++, j++) { const x = 22 + j * 15, k = queue[i]; drawShot(c, k, x, mound(x) - SHOT[k].r + 2, j); }
       c.restore();
-      feel.end(c, W, H);
+      feel.end(c, SW, H);
       // HUD, clear of the app's score badge
       const sa = api.scoreArea(), hy = sa.y + sa.h / 2;
       c.textBaseline = 'middle'; c.font = '800 17px Rubik, sans-serif'; c.lineWidth = 4; c.strokeStyle = '#1d3b52a0';
       c.textAlign = 'left'; c.strokeText('Fort ' + level, 16, hy); c.fillStyle = '#ffffff'; c.fillText('Fort ' + level, 16, hy);
-      const n = grumps(), tx = W - 16;
+      const n = grumps(), tx = SW - 16;
       c.textAlign = 'right'; c.strokeText('' + n, tx, hy); c.fillText('' + n, tx, hy);
       const bx = tx - c.measureText('' + n).width - 14;
       c.fillStyle = '#6cc644'; c.beginPath(); c.arc(bx, hy, 8, 0, 7); c.fill(); c.strokeStyle = '#2b5f1d'; c.lineWidth = 1.2; c.stroke();
@@ -777,15 +784,16 @@ function make(api) {
       const long = msg?.sub ? 3.2 : 1.8;
       if (msg && msg.t < long) {
         const k = ease.outBack(clamp(msg.t / .35, 0, 1)), fade = clamp((long - msg.t) / .4, 0, 1);
-        c.save(); c.globalAlpha = fade; c.translate(W / 2, 200); c.scale(k, k);
+        c.save(); c.globalAlpha = fade; c.translate(SW / 2, 200); c.scale(k, k);
         c.font = '900 34px Rubik, sans-serif'; c.textAlign = 'center'; c.lineWidth = 7; c.strokeStyle = '#7a3b12'; c.strokeText(msg.text, 0, 0);
         c.fillStyle = '#ffd23f'; c.fillText(msg.text, 0, 0);
         if (msg.sub) { c.font = '800 14px Rubik, sans-serif'; c.lineWidth = 4; c.strokeText(msg.sub, 0, 30); c.fillStyle = '#ffffff'; c.fillText(msg.sub, 0, 30); }
         c.restore();
       }
       c.textBaseline = 'alphabetic';
-      ready.draw(c, W, H, { y: 300 });
+      ready.draw(c, SW, H, { y: 300 });
     },
+    resize(w) { SW = w; },
     down(x, y) {
       ready.go(); [x, y] = view(x, y);
       look = { x, y };
@@ -813,7 +821,7 @@ function make(api) {
 
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
-  id: 'sling-smash', title: 'Sling Smash', tag: 'Casual · Physics', retro: false, w: W, h: H,
+  id: 'sling-smash', title: 'Sling Smash', tag: 'Casual · Physics', retro: false, w: W, h: H, maxW: 1400,
   tick: 60, music: 'silly', goal: 12,
   hint: 'Drag back anywhere and let go to fling; tap mid-flight for the shot\'s trick. Bring the forts down on the grumpy blobs: anything heavy that lands on one squashes it.',
   make,

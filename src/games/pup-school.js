@@ -6,7 +6,8 @@ import gs from '../gamescroll.js';
 const { Feel } = gs.effects, { Ready } = gs.rounds, { Coach } = gs.brains, { icon } = gs.icons, { font, use } = gs.fonts;
 const { sounds, sfx } = gs.sound, { clamp, rnd } = gs.util, { ease } = gs.juice, { rng } = gs.math, { mix } = gs.tick;
 
-const W = 360, H = 640;
+let W = 360;   // wide screens see further along the walk; the pup keeps to the left and the buttons stay together in the middle
+const H = 640;
 const GROUND = 392, PUP = 92, UNIT = 62;       // the path's line, where the pup runs, and how many game units "1" of height is
 const THINK = 243, ACT = 38, SC = 1.3, WALK = 44, GOAL = 50, HEARTS = 5;
 const TRICKS = ['grab', 'jump', 'duck', 'sit', 'bark'];   // (in the order a pup would try them by itself: chase it first)
@@ -213,9 +214,10 @@ function make(api) {
       feel.click(); say('Got it!', INK[trick]);
     }
   }
-  const button = i => ({ x: 5 + i * 70, y: 492, w: 68, h: 128 });
+  const button = i => ({ x: (W - 360) / 2 + 5 + i * 70, y: 492, w: 68, h: 128 });
 
   return {
+    resize(w) { W = w; },
     reset() {
       // a new pup: its looks, its name and a walk of its own; it has been taught nothing
       rand = rng(rnd(0, 1e9) | 0);
@@ -269,15 +271,16 @@ function make(api) {
       c.fillStyle = sky; c.fillRect(0, 0, W, GROUND);
       feel.begin(c);
       // far hills and things along the way, slower the further off
-      for (let i = 0; i < 4; i++) { const hx = ((i * 190 - scroll * .15) % 760 + 760) % 760 - 200; blob(c, hx, GROUND + 6, 150, 70 + (i % 2) * 34, col(3) + '70'); }
-      for (let i = 0; i < 5; i++) {
-        const bx = ((i * 150 - scroll * .45) % 750 + 750) % 750 - 150, kind = (i + a0) % 3;
+      const hn = Math.max(4, Math.ceil((W + 400) / 190)), hp = hn * 190; for (let i = 0; i < hn; i++) { const hx = ((i * 190 - scroll * .15) % hp + hp) % hp - 200; blob(c, hx, GROUND + 6, 150, 70 + (i % 2) * 34, col(3) + '70'); }
+      const sn = Math.max(5, Math.ceil((W + 300) / 150)), sp = sn * 150;
+      for (let i = 0; i < sn; i++) {
+        const bx = ((i * 150 - scroll * .45) % sp + sp) % sp - 150, kind = (i + a0) % 3;
         if (kind === 0) { c.fillStyle = '#7a5232'; c.fillRect(bx + 28, GROUND - 60, 8, 60); blob(c, bx + 32, GROUND - 78, 30, 28, '#5aa65390'); blob(c, bx + 18, GROUND - 62, 18, 16, '#6fbd6690'); }
         else if (kind === 1) { c.fillStyle = col(3); c.fillRect(bx, GROUND - 74, 64, 74); c.fillStyle = '#ffffff50'; for (const [wx, wy] of [[10, 14], [38, 14], [10, 42]]) c.fillRect(bx + wx, GROUND - 74 + wy, 15, 15); c.fillStyle = '#b5584a'; c.beginPath(); c.moveTo(bx - 6, GROUND - 74); c.lineTo(bx + 32, GROUND - 100); c.lineTo(bx + 70, GROUND - 74); c.fill(); }
         else { c.fillStyle = '#8a8378'; c.fillRect(bx + 30, GROUND - 92, 4, 92); blob(c, bx + 32, GROUND - 94, 7, 7, '#fff3c0'); }
       }
       c.fillStyle = col(2); c.fillRect(0, GROUND - 4, W, H - GROUND + 4);
-      c.fillStyle = '#00000012'; for (let i = 0; i < 9; i++) { const gx = ((i * 52 - scroll) % 468 + 468) % 468 - 40; c.fillRect(gx, GROUND + 14 + (i % 3) * 13, 22, 3); }
+      c.fillStyle = '#00000012'; const gn = Math.max(9, Math.ceil((W + 80) / 52)), gp = gn * 52; for (let i = 0; i < gn; i++) { const gx = ((i * 52 - scroll) % gp + gp) % gp - 40; c.fillRect(gx, GROUND + 14 + (i % 3) * 13, 22, 3); }
       // the kennel at the end
       if (home) { const hx = PUP + 124 + Math.max(0, .9 - Math.abs(home)) * 300; c.save(); c.translate(hx, GROUND); c.scale(SC, SC); c.translate(-hx, -GROUND); c.fillStyle = '#c8553a'; c.beginPath(); c.moveTo(hx - 44, GROUND - 52); c.lineTo(hx, GROUND - 92); c.lineTo(hx + 44, GROUND - 52); c.fill(); c.fillStyle = '#e8c9a0'; c.fillRect(hx - 36, GROUND - 52, 72, 52); c.fillStyle = '#4a3423'; rr(c, hx - 14, GROUND - 36, 28, 36, [14, 14, 0, 0]); c.fill(); c.restore(); }
       for (const o of things) drawThing(c, o, t, mix(o.was, o.x));
@@ -321,7 +324,7 @@ function make(api) {
       c.fillStyle = '#ffffff'; rr(c, W - 150, hy - 3, 116 * clamp(passed / WALK, 0, 1), 6, 3); c.fill();
       icon(c, 'house', W - 20, hy, 18, { color: '#ffffff' });
       if (ready.waiting) {
-        c.fillStyle = '#00000050'; rr(c, 30, 150, W - 60, walked ? 142 : 120, 18); c.fill();
+        c.fillStyle = '#00000050'; rr(c, W / 2 - 150, 150, 300, walked ? 142 : 120, 18); c.fill();
         c.fillStyle = '#ffffff'; c.font = font('Fredoka', 24); c.fillText(`Walk ${pupName} home`, W / 2, 182);
         c.font = font('Fredoka', 15); c.fillText('Its bubble shows what it means to do.', W / 2, 214); c.fillText('Tap the right trick and it remembers.', W / 2, 234);
         c.globalAlpha = .65 + .35 * Math.sin(t * 4); c.fillText('Tap to start', W / 2, 256); c.globalAlpha = 1;
@@ -349,7 +352,7 @@ export default {
   title: 'Pup School',
   tag: 'Casual · Pet',
   retro: false,
-  w: W, h: H,
+  w: 360, h: H, maxW: 1400,
   tick: 60,
   music: 'happy',
   goal: GOAL,

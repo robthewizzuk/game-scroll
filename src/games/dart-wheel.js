@@ -5,7 +5,8 @@ const { rnd } = gs.util;
 const { Feel } = gs.effects;
 
 // Tap to throw darts into the spinning wheel. Hit a dart that's already there and the run ends. Fill the quota to break the wheel.
-const W = 360, H = 640, CX = W / 2, CY = 230, RAD = 78, DL = 64, THROW_Y = 560;
+let W = 360, CX = W / 2;   // wide screens: the wheel stays in the middle
+const H = 640, CY = 230, RAD = 78, DL = 64, THROW_Y = 560;
 
 function make(api) {
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
@@ -34,6 +35,7 @@ function make(api) {
         if (!left) { for (let i = 0; i < 10; i++) shards.push({ x: CX, y: CY, vx: rnd(-300, 300), vy: rnd(-500, -100), r: 0, vr: rnd(-8, 8) }); stage++; score += 10; api.score(score); feel.juice.shake(7).flash('#ffffff', .2).pop(CX, CY, '+10', { color: '#ffd34a', size: 26 }); haptic('success'); sfx(700, .35, 'sawtooth', .05, 400); stageSetup(); }
       }
     },
+    resize(w) { W = w; CX = W / 2; },
     fx(dt) { dead += dt; feel.update(dt); if (bounce) { bounce.vy += 1200 * dt; bounce.x += bounce.vx * dt; bounce.y += bounce.vy * dt; bounce.r += 10 * dt; } },
     draw(c) {
       c.fillStyle = '#20141c'; c.fillRect(0, 0, W, H);
@@ -58,7 +60,7 @@ function make(api) {
 }
 
 export default {
-  id: 'dart-wheel', title: 'Dart Wheel', tag: 'Casual · Timing', retro: false, w: W, h: H, goal: 60,
+  id: 'dart-wheel', title: 'Dart Wheel', tag: 'Casual · Timing', retro: false, w: 360, h: H, maxW: 1400, goal: 60,
   hint: 'Tap to throw. Land every dart in the wheel without touching another dart. Blue gems are bonus points.',
   make,
 };

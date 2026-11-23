@@ -6,7 +6,8 @@ const { clamp } = gs.util;
 const { Feel } = gs.effects;
 
 // Slide the cars along their lanes to clear a path so the red car can drive out of the exit on the right.
-const W = 360, H = 640, N = 6, CS = 52, OX = (W - N * CS) / 2, OY = 170, EXIT_ROW = 2;
+const H = 640, N = 6, CS = 52, OY = 170, EXIT_ROW = 2;
+let W = 360, OX = (W - N * CS) / 2;   // wide screens: the car park stays in the middle
 const HUES = [30, 50, 140, 190, 220, 265, 310, 90];
 
 function make(api) {
@@ -30,6 +31,7 @@ function make(api) {
     moves = 0; leaving = 0;
   }
   return {
+    resize(w) { const dx = (w - W) / 2; W = w; OX = (W - N * CS) / 2; if (drag && drag.car.h) drag.start += dx; },
     reset() { time = 60; score = 0; t = 0; dead = 0; drag = null; ready.reset(); feel.clear(); puzzle(1); },
     update(dt) {
       feel.update(dt); t += dt; if (ready.playing) time -= dt;   // the clock waits for the first drag
@@ -70,7 +72,7 @@ function make(api) {
 }
 
 export default {
-  id: 'parking-out', title: 'Parking Out', tag: 'Casual · Sliding puzzle', retro: false, w: W, h: H, goal: 2,
+  id: 'parking-out', title: 'Parking Out', tag: 'Casual · Sliding puzzle', retro: false, w: 360, h: H, maxW: 1400, goal: 2,
   hint: 'Drag cars forwards and backwards along their lane. Clear a way for the red car to reach the exit.',
   make,
 };

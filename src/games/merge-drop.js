@@ -5,7 +5,9 @@ const { clamp, rnd } = gs.util;
 const { Feel } = gs.effects;
 
 // Drop fruit into the jar. Two of the same that touch merge into the next size up. Don't let the pile cross the line.
-const W = 360, H = 640, L = 36, RGT = W - 36, BOT = 600, LINE = 170, G = 1500;
+// wide screens: the jar keeps its width (it sets how hard it is) and stands in the middle
+let W = 360, L = 36, RGT = W - 36;
+const H = 640, BOT = 600, LINE = 170, G = 1500;
 const SIZES = [13, 18, 24, 31, 39, 48, 58, 69, 81];
 const COLS = ['#ff5d73', '#ffb020', '#ffe14d', '#7be38a', '#3ddcc6', '#5aa8ff', '#9a8cff', '#ff7ad9', '#f2f2f2'];
 
@@ -46,6 +48,7 @@ function make(api) {
       over = high ? over + dt : 0;
       if (over > 1.6) { feel.juice.shake(8); haptic('error'); sfx(140, .5, 'sawtooth', .05, -60); return api.over(); }
     },
+    resize(w) { const dx = (w - W) / 2; W = w; L += dx; RGT += dx; aimX = (aimX ?? W / 2) + dx; for (const b of balls || []) { b.x += dx; b.px += dx; } for (const p of pops || []) p.x += dx; },
     fx(dt) { dead += dt; feel.update(dt); },
     draw(c) {
       c.fillStyle = '#1a1626'; c.fillRect(0, 0, W, H);
@@ -60,8 +63,8 @@ function make(api) {
       for (const p of pops) { c.strokeStyle = p.c; c.globalAlpha = p.life * 2; c.lineWidth = 4; c.beginPath(); c.arc(p.x, p.y, p.r * (1.6 - p.life), 0, 7); c.stroke(); c.globalAlpha = 1; }
       if (!dead) { const x = clamp(aimX, L + SIZES[cur], RGT - SIZES[cur]); c.strokeStyle = '#ffffff22'; c.lineWidth = 2; c.beginPath(); c.moveTo(x, 110); c.lineTo(x, BOT); c.stroke(); ball(x, 110, cur, cool > 0 ? .4 : 1); }
       feel.end(c, W, H);
-      c.fillStyle = '#ffffff88'; c.font = '600 12px Rubik, sans-serif'; c.textAlign = 'right'; c.fillText('NEXT', W - 30, 60); ball(W - 46, 86, next, .9);
-      c.textAlign = 'left'; c.fillText('Drag to aim, let go to drop', 24, H - 14);
+      c.fillStyle = '#ffffff88'; c.font = '600 12px Rubik, sans-serif'; c.textAlign = 'right'; c.fillText('NEXT', RGT + 6, 60); ball(RGT - 10, 86, next, .9);
+      c.textAlign = 'left'; c.fillText('Drag to aim, let go to drop', L - 12, H - 14);
     },
     down(x) { aimX = x; }, move(x, y, p) { if (p) aimX = x; },
     up(x) { aimX = x; if (cool > 0) return; const r = SIZES[cur]; add(clamp(x, L + r, RGT - r), 110, cur); cur = next; next = pick(); cool = .45; sfx(500, .04, 'triangle', .03); },
@@ -70,7 +73,7 @@ function make(api) {
 }
 
 export default {
-  id: 'merge-drop', title: 'Merge Drop', tag: 'Casual · Merge', retro: false, w: W, h: H, goal: 120,
+  id: 'merge-drop', title: 'Merge Drop', tag: 'Casual · Merge', retro: false, w: 360, h: H, maxW: 1400, goal: 120,
   hint: 'Drop fruit in the jar. Matching fruit merge into bigger ones. Keep the pile under the line.',
   make,
 };

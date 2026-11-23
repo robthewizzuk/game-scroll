@@ -18,6 +18,8 @@ const LEVELS = [
 const COL = { gold: '#ffc300', lava: '#f94144', water: '#4cc9f0', stone: '#6c757d' };
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel();
   let phys, balls, pins, cells, cup, lvl, score, hearts, t, banner, cs, ox, oy, pulls, mirror;
 
@@ -49,7 +51,7 @@ function make(api) {
 
   return {
     reset() { lvl = 0; score = 0; hearts = 3; t = 0; banner = { txt: 'Level 1', l: 1 }; load(); feel.clear(); },
-    resize(w, h) { W = w; H = h; },
+    resize(w, h) { SW = w; H = h; },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt; phys.step(dt);
@@ -62,8 +64,8 @@ function make(api) {
       }
     },
     draw(c) {
-      c.fillStyle = '#1d1b2f'; c.fillRect(0, 0, W, H);
-      feel.begin(c);
+      c.fillStyle = '#1d1b2f'; c.fillRect(0, 0, SW, H);
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       for (const w of cells) { c.fillStyle = '#3d3a5c'; c.fillRect(w.x - cs / 2, w.y - cs / 2, cs, cs); c.fillStyle = '#4a4670'; c.fillRect(w.x - cs / 2, w.y - cs / 2, cs, 3); }
       if (cup) { c.fillStyle = '#8d6e63'; c.fillRect(cup.x0, cup.y0 + cs * .3, cup.x1 - cup.x0, cs * .7); c.fillStyle = '#a1887f'; c.fillRect(cup.x0 - 4, cup.y0 + cs * .3, cup.x1 - cup.x0 + 8, 6); }
       for (const p of Object.values(pins)) {
@@ -74,15 +76,16 @@ function make(api) {
         c.strokeStyle = '#f8f9fa'; c.lineWidth = 4; c.beginPath(); c.arc(end.x + (mirror ? -1 : 1) * cs * .25, end.y, cs * .22, 0, 7); c.stroke();
       }
       for (const b of balls) { c.fillStyle = COL[b.m] || COL.stone; c.beginPath(); c.arc(b.x, b.y, cs / 4 - .5, 0, 7); c.fill(); if (b.m === 'gold') { c.fillStyle = '#fff3b0'; c.fillRect(b.x - 3, b.y - 3, 2, 2); } }
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       c.textAlign = 'left'; c.fillStyle = '#fff'; c.font = '700 15px Rubik, sans-serif'; c.fillText(`Level ${lvl + 1}`, 16, 50);
       for (let i = 0; i < 3; i++) { c.fillStyle = i < hearts ? '#f94144' : '#ffffff30'; c.beginPath(); c.arc(W - 20 - i * 20, 46, 6, 0, 7); c.fill(); }
       // retry button
       c.fillStyle = '#ffffff20'; c.beginPath(); c.roundRect(W / 2 - 50, H - 44, 100, 30, 8); c.fill(); c.fillStyle = '#fff'; c.textAlign = 'center'; c.font = '700 14px Rubik, sans-serif'; c.fillText('RETRY', W / 2, H - 24);
-      if (banner) { c.fillStyle = '#000000b0'; c.fillRect(0, H * .4 - 34, W, 70); c.fillStyle = '#fff'; c.font = '800 24px Rubik, sans-serif'; c.fillText(banner.txt, W / 2, H * .4); if (banner.sub) { c.font = '600 16px Rubik, sans-serif'; c.fillText(banner.sub, W / 2, H * .4 + 24); } }
+      if (banner) { c.fillStyle = '#000000b0'; c.fillRect(-OFF(), H * .4 - 34, SW, 70); c.fillStyle = '#fff'; c.font = '800 24px Rubik, sans-serif'; c.fillText(banner.txt, W / 2, H * .4); if (banner.sub) { c.font = '600 16px Rubik, sans-serif'; c.fillText(banner.sub, W / 2, H * .4 + 24); } }
       else if (lvl === 0 && !pulls) { c.font = '600 14px Rubik, sans-serif'; c.fillStyle = '#ffffffc0'; c.fillText('Tap a pin to pull it', W / 2, H - 58); }
+      c.restore();
     },
-    down(x, y) {
+    down(x, y) { x -= OFF();
       if (banner) return;
       if (y > H - 48 && Math.abs(x - W / 2) < 54) return fail('Retry');
       let best = null, bd = 1e9;
@@ -107,7 +110,7 @@ export default {
   title: 'Pin Pull',
   tag: 'Casual · Puzzle',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxH: 800, maxW: 1400,
   goal: 12,
   hint: 'Tap pins to pull them so the gold pours into the pot. Lava turns gold to stone; pour water on lava first. Stuck? RETRY costs a heart.',
   make,

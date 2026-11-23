@@ -14,7 +14,9 @@ const { haptic } = gs.device;
 const { clamp } = gs.util;
 const { tweak } = gs;
 
-const W = 360, H = 640;
+const W = 360, H = 640;   // the table's own width; a wider screen puts it in the middle
+let SW = W;                // the screen's width in game units
+const OFF = () => (SW - W) / 2;
 
 const RANKS = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
 const SUIT_IDX = { s: 0, h: 1, d: 2, c: 3 };
@@ -649,7 +651,8 @@ function make(api) {
     draw(c) {
       // Casino felt backdrop
       c.fillStyle = '#0d3b2e';
-      c.fillRect(0, 0, W, H);
+      c.fillRect(0, 0, SW, H);
+      c.save(); c.translate(OFF(), 0);
 
       // Subtle inner felt mat
       c.fillStyle = '#092b21';
@@ -674,7 +677,8 @@ function make(api) {
       c.font = '700 12px Rubik, sans-serif';
       c.fillText('SHOWDOWN ' + roundNum, W - 18, hdrY);
 
-      feel.begin(c);
+      c.restore();
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the whole screen
 
       // Pip's 3 lanes (top half)
       for (let l = 0; l < 3; l++) {
@@ -852,7 +856,8 @@ function make(api) {
         c.fillText(youHands[l].length + '/5', LANE_CX[l] + jolt, YOU_Y + YOU_H - 6);
       }
 
-      feel.end(c, W, H);
+      feel.end(c, SW, H);
+      c.save(); c.translate(OFF(), 0);
 
       // Ready prompt overlay
       if (ready.waiting) {
@@ -891,9 +896,13 @@ function make(api) {
         c.fillStyle = '#ffd166';
         c.fillText(String(streak), W - 16, HUD_Y + 5);
       }
+      c.restore();
     },
 
+    resize(w) { SW = w; },
+
     down(x, y) {
+      x -= OFF();
       if (ready.go()) return;
       if (ended) return;
 
@@ -952,6 +961,7 @@ function make(api) {
     },
 
     debug(c) {
+      c.translate(OFF(), 0);
       c.strokeStyle = '#0f8';
       c.lineWidth = 1;
       for (let i = 0; i < 2; i++) {
@@ -972,6 +982,7 @@ export default {
   retro: false,
   w: W,
   h: H,
+  maxW: 1400,
   tick: 60,
   music: 'puzzle',
   goal: 60,

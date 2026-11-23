@@ -6,7 +6,8 @@ const { Feel } = gs.effects;
 
 // Flies zig-zag round the picnic table. Tap to swat them. Leave the bees alone, and don't
 // let flies land on the cake for long. 40 seconds; three stings or a ruined cake ends it.
-const W = 360, H = 640, CAKE = { x: 180, y: 380, r: 60 };
+const H = 640, CAKE = { x: 180, y: 380, r: 60 };
+let W = 360;   // wide screens: the picnic cloth fills the width and the cake stays in the middle
 
 function make(api) {
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
@@ -17,6 +18,7 @@ function make(api) {
     bugs.push({ x, y, vx: 0, vy: 0, tx: rnd(40, W - 40), ty: rnd(140, 600), retarget: rnd(.3, .9), bee, dead: 0, land: 0, sp: bee ? 140 : rnd(170, 260) + score * 3 });
   }
   return {
+    resize(w) { const dx = (w - W) / 2; W = w; CAKE.x = W / 2; for (const b of bugs || []) { b.x += dx; b.tx += dx; } for (const s of swats || []) s.x += dx; },
     reset() { bugs = []; time = 40; score = 0; stings = 0; t = 0; swats = []; spawn = .3; cake = 1; combo = 0; feel.clear(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
@@ -70,7 +72,7 @@ function make(api) {
 }
 
 export default {
-  id: 'fly-swatter', title: 'Fly Swatter', tag: 'Casual · Reflex', retro: false, w: W, h: H, goal: 30,
+  id: 'fly-swatter', title: 'Fly Swatter', tag: 'Casual · Reflex', retro: false, w: 360, h: H, maxW: 1400, goal: 30,
   hint: 'Tap to swat flies before they spoil the cake. Two in one swat scores 4. Never swat a bee: three stings and you are out.',
   make,
 };

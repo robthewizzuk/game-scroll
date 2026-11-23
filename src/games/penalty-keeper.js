@@ -19,6 +19,8 @@ const W = 360, H = 640, GX = 30, GY = 400, GW = 300, GH = 150, REACH = 46, KEEPE
 const SHOTS = ['low', 'high', 'wide', 'near', 'fake'];
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   const ready = new Ready();                              // the striker waits for the first tap
   let saves, conceded, shot, keeper, phase, wait, msg, t, striker, net, glint;
@@ -64,6 +66,7 @@ function make(api) {
   }
   return {
     _st: () => ({ phase, k: shot.k, tx: shot.tx, ty: shot.ty, dived: keeper.dive, strikerStartX: striker.x0 }),
+    resize(w) { SW = w; },
     reset() { saves = 0; conceded = 0; msg = null; t = 0; net = 0; glint = 0; feel.clear(); ready.reset(); nextShot(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
@@ -91,10 +94,10 @@ function make(api) {
       } else if (phase === 'after') { wait -= dt; if (wait <= 0) { if (conceded >= 3) return api.over(); nextShot(); } }
     },
     draw(c) {
-      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#1d5c34'); g.addColorStop(1, '#2f8a4c'); c.fillStyle = g; c.fillRect(0, 0, W, H);
-      feel.begin(c);
-      c.fillStyle = '#ffffff12'; for (let i = 0; i < 8; i++) c.fillRect(0, i * 80, W, 40);
-      c.strokeStyle = '#ffffffaa'; c.lineWidth = 2; c.beginPath(); c.moveTo(0, 230); c.lineTo(W, 230); c.stroke(); c.beginPath(); c.arc(W / 2, 215, 3, 0, 7); c.fillStyle = '#fff'; c.fill();
+      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#1d5c34'); g.addColorStop(1, '#2f8a4c'); c.fillStyle = g; c.fillRect(0, 0, SW, H);
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
+      c.fillStyle = '#ffffff12'; for (let i = 0; i < 8; i++) c.fillRect(-OFF(), i * 80, SW, 40);
+      c.strokeStyle = '#ffffffaa'; c.lineWidth = 2; c.beginPath(); c.moveTo(-OFF(), 230); c.lineTo(W + OFF(), 230); c.stroke(); c.beginPath(); c.arc(W / 2, 215, 3, 0, 7); c.fillStyle = '#fff'; c.fill();
       // striker (small, far away)
       const s = striker, legs = Math.sin(s.run * 18) * 4;
       c.fillStyle = '#ff5050'; c.fillRect(s.x - 6, s.y - 26, 12, 16); c.fillStyle = '#f2c79a'; c.beginPath(); c.arc(s.x, s.y - 31, 5, 0, 7); c.fill();
@@ -125,14 +128,15 @@ function make(api) {
       c.fillStyle = '#4ad3ff'; c.beginPath(); c.arc(-38, -56, 9, 0, 7); c.arc(38, -56, 9, 0, 7); c.fill(); c.lineCap = 'butt';
       c.restore();
       if (!ballBehind) drawBall();
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       c.font = '400 10px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillStyle = '#ffffffcc'; c.fillText('LET IN', 12, 22);
       for (let i = 0; i < 3; i++) { c.fillStyle = i < conceded ? '#ff5050' : '#ffffff40'; c.beginPath(); c.arc(20 + i * 18, 38, 6, 0, 7); c.fill(); }
       ready.draw(c, W, H, { y: 330 });
       if (t < 4 && saves === 0) { c.fillStyle = '#ffffffcc'; c.font = '600 14px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText('striker runs in from one side, shoots to the other', W / 2, H - 40); }
       if (msg && msg.life > 0) { c.globalAlpha = clamp(msg.life * 2, 0, 1); c.fillStyle = msg.good ? '#ffd34a' : '#ff6060'; c.font = '400 22px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(msg.txt, W / 2, 330); c.globalAlpha = 1; }
+      c.restore();
     },
-    down(x, y) {
+    down(x, y) { x -= OFF();
       if (ready.go() || phase === 'after' || keeper.dive) return;
       keeper.dive = 1; keeper.tx = clamp(x, GX + 10, GX + GW - 10); keeper.ty = clamp(y + 40, GY + 50, GY + GH + 10); dived();
       haptic('medium'); sfx(200, .08, 'triangle', .05, -60);
@@ -142,7 +146,7 @@ function make(api) {
 }
 
 export default {
-  id: 'penalty-keeper', title: 'Penalty Keeper', tag: 'Casual · Sports', retro: false, w: W, h: H, goal: 8,
+  id: 'penalty-keeper', title: 'Penalty Keeper', tag: 'Casual · Sports', retro: false, w: W, h: H, maxW: 1400, goal: 8,
   hint: 'You are the keeper. The striker runs in from one side and shoots to the other. Tap where the ball is going to dive. One dive per shot; three goals and you are out.',
   make,
 };

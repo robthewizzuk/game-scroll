@@ -5,7 +5,8 @@ const { Feel } = gs.effects;
 const shuffle = gs.math.rng().shuffle;   // a fair shuffle
 
 // Pour coloured balls between tubes until every tube holds one colour. Each solved rack adds time and a colour.
-const W = 360, H = 640, CAP = 4;
+const H = 640, CAP = 4;
+let W = 360;   // wide screens: the tubes stand in one row where they fit
 const COLS = ['#ff5d73', '#ffb020', '#3ddc97', '#5aa8ff', '#9a8cff', '#ff7ad9', '#ffe14d'];
 
 function make(api) {
@@ -18,7 +19,7 @@ function make(api) {
   }
   const chunk = b => { const out = []; for (let i = 0; i < b.length; i += CAP) out.push(b.slice(i, i + CAP)); return out; };
   const solved = ts => ts.every(tb => tb.length === 0 || (tb.length === CAP && tb.every(v => v === tb[0])));
-  function layout() { const n = tubes.length, per = n > 5 ? Math.ceil(n / 2) : n, rows = Math.ceil(n / per); return tubes.map((_, i) => { const r = i / per | 0, cnt = r === rows - 1 ? n - per * r : per, ci = i - r * per; return { x: W / 2 + (ci - (cnt - 1) / 2) * 62, y: rows === 1 ? 260 : 170 + r * 240 }; }); }
+  function layout() { const n = tubes.length, fit = Math.max(5, Math.floor((W - 40) / 62)), per = n > fit ? Math.ceil(n / 2) : n, rows = Math.ceil(n / per); return tubes.map((_, i) => { const r = i / per | 0, cnt = r === rows - 1 ? n - per * r : per, ci = i - r * per; return { x: W / 2 + (ci - (cnt - 1) / 2) * 62, y: rows === 1 ? 260 : 170 + r * 240 }; }); }
   return {
     reset() { nColors = 3; time = 50; score = 0; t = 0; moving = null; dead = 0; shake = 0; feel.clear(); rack(); },
     update(dt) {
@@ -26,6 +27,7 @@ function make(api) {
       if (moving) { moving.k += dt * 5; if (moving.k >= 1) moving = null; }
       time -= dt; if (time <= 0) { haptic('warning'); return api.over(); }
     },
+    resize(w) { W = w; },
     fx(dt) { dead += dt; feel.update(dt); },
     draw(c) {
       c.fillStyle = '#16212e'; c.fillRect(0, 0, W, H);
@@ -57,7 +59,7 @@ function make(api) {
 }
 
 export default {
-  id: 'ball-sort', title: 'Ball Sort', tag: 'Casual · Sort', retro: false, w: W, h: H, goal: 2,
+  id: 'ball-sort', title: 'Ball Sort', tag: 'Casual · Sort', retro: false, w: 360, h: H, maxW: 1400, goal: 2,
   hint: 'Tap a tube, then another, to pour. You can only pour onto the same colour or into an empty tube.',
   make,
 };

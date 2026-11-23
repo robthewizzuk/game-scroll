@@ -6,7 +6,8 @@ const { Feel } = gs.effects;
 const { Ready } = gs.rounds;
 
 // Tilt the phone to roll a marble through a fresh maze to the hole. Each maze adds time. No tilt sensor? Drag instead.
-const W = 360, H = 640, C = 7, Rw = 11, CS = 46, OX = (W - C * CS) / 2, OY = 92, BR = 11;
+const H = 640, C = 7, Rw = 11, CS = 46, OY = 92, BR = 11;
+let W = 360, OX = (W - C * CS) / 2;   // wide screens: the maze stays in the middle
 
 function maze() {
   const cells = Array.from({ length: C * Rw }, () => ({ n: 1, s: 1, e: 1, w: 1, v: 0 }));
@@ -27,6 +28,7 @@ function make(api) {
   let m, ball, hole, time, score, t, drag, dead, lastWall;
   function next() { m = maze(); ball = { x: OX + CS / 2, y: OY + CS / 2, vx: 0, vy: 0 }; hole = { x: OX + (C - .5) * CS, y: OY + (Rw - .5) * CS }; }
   return {
+    resize(w) { const dx = (w - W) / 2; W = w; OX = (W - C * CS) / 2; if (ball) { ball.x += dx; hole.x += dx; } },
     reset() { calibrateTilt(); score = 0; time = 30; t = 0; drag = null; dead = 0; lastWall = 0; feel.clear(); ready.reset(); next(); },
     update(dt) {
       feel.update(dt); if (!ready.update(dt)) return;
@@ -81,7 +83,7 @@ function make(api) {
 }
 
 export default {
-  id: 'tilt-maze', title: 'Tilt Maze', tag: 'Casual · Motion', retro: false, w: W, h: H, goal: 3,
+  id: 'tilt-maze', title: 'Tilt Maze', tag: 'Casual · Motion', retro: false, w: 360, h: H, maxW: 1400, goal: 3,
   hint: 'Tilt your phone to roll the marble into the hole. No tilt sensor? Drag to roll.',
   make,
 };

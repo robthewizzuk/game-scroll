@@ -7,7 +7,8 @@ const { Feel } = gs.effects;
 const shuffle = gs.math.rng().shuffle;   // a fair shuffle
 
 // Drag the dots around until no two lines cross. Every untangled web adds time and a dot.
-const W = 360, H = 640, PAD = 40, TOP = 120, BOT = 600;
+const H = 640, PAD = 40, TOP = 120, BOT = 600;
+let W = 360;   // wide screens: more room to spread the dots out
 
 function make(api) {
   const ready = new Ready({ eat: false });   // the round starts on the first touch
@@ -25,6 +26,7 @@ function make(api) {
     solvedT = 0;
   }
   return {
+    resize(w) { const dx = (w - W) / 2; W = w; if (pts) for (const p of pts) p.x = Math.max(14, Math.min(W - 14, p.x + dx)); },   // the web stays in the middle
     reset() { n = 6; time = 60; score = 0; t = 0; dead = 0; drag = null; ready.reset(); feel.clear(); build(); },
     update(dt) {
       feel.update(dt); t += dt; if (ready.playing) time -= dt;   // the clock waits for the first drag
@@ -49,7 +51,7 @@ function make(api) {
 }
 
 export default {
-  id: 'untangle', title: 'Untangle', tag: 'Casual · Puzzle', retro: false, w: W, h: H, goal: 2,
+  id: 'untangle', title: 'Untangle', tag: 'Casual · Puzzle', retro: false, w: 360, h: H, maxW: 1400, goal: 2,
   hint: 'Drag the dots so no two lines cross. Red lines are the ones still crossing.',
   make,
 };

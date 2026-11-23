@@ -4,7 +4,8 @@ const { haptic } = gs.device;
 const { Feel } = gs.effects;
 
 // Tap a group of touching equal numbers to fuse them into one number higher. New tiles drop in. Reach 10!
-const W = 360, H = 640, N = 5, CS = 64, OX = (W - N * CS) / 2, OY = 180;
+const H = 640, N = 5, CS = 64, OY = 180;
+let W = 360, OX = (W - N * CS) / 2;   // wide screens: the board stays in the middle
 const HUE = n => (n * 37 + 190) % 360;
 
 function make(api) {
@@ -15,6 +16,7 @@ function make(api) {
   return {
     reset() { best = 3; g = Array.from({ length: N * N }, () => 1 + (Math.random() * 3 | 0)); while (stuck()) g[Math.random() * N * N | 0] = g[0]; score = 0; t = 0; pops = []; dead = 0; fallY = Array(N * N).fill(0); feel.clear(); },
     update(dt) { feel.update(dt); t += dt; for (const p of pops) p.l -= dt; pops = pops.filter(p => p.l > 0); fallY = fallY.map(v => Math.max(0, v - dt * 900)); },
+    resize(w) { W = w; OX = (W - N * CS) / 2; },
     fx(dt) { dead += dt; this.update(dt); },
     draw(c) {
       c.fillStyle = '#121a26'; c.fillRect(0, 0, W, H);
@@ -44,7 +46,7 @@ function make(api) {
 }
 
 export default {
-  id: 'merge-ten', title: 'Merge Ten', tag: 'Casual · Merge', retro: false, w: W, h: H, goal: 500,
+  id: 'merge-ten', title: 'Merge Ten', tag: 'Casual · Merge', retro: false, w: 360, h: H, maxW: 1400, goal: 500,
   hint: 'Tap a group of touching equal numbers to fuse them into one, a step higher. Keep going until nothing touches.',
   make,
 };

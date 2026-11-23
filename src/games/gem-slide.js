@@ -6,7 +6,8 @@ const { Feel } = gs.effects;
 
 // A match-three with no swapping: drag a whole row or column and it slides round like a loop.
 // Line up three or more of a kind to clear them. A slide that makes no match springs back for free. 20 slides.
-const W = 360, H = 640, N = 6, CS = 56, OX = (W - N * CS) / 2, OY = 190, KINDS = 5, MOVES = 20;
+const H = 640, N = 6, CS = 56, OY = 190, KINDS = 5, MOVES = 20;
+let W = 360, OX = (W - N * CS) / 2;   // wide screens: the board stays in the middle
 const COLS = ['#ff5a7a', '#ffd34a', '#4ad3ff', '#7dff9a', '#c18bff'];
 
 function make(api) {
@@ -46,6 +47,7 @@ function make(api) {
     busy = .35;
   }
   return {
+    resize(w) { const dx = (w - W) / 2; W = w; OX = (W - N * CS) / 2; if (drag) drag.x += dx; for (const p of pops || []) p.x += dx; },
     reset() { fresh(); off = 0; drag = null; moves = MOVES; score = 0; chain = 0; busy = 0; pops = []; t = 0; msg = null; lastAxis = null; feel.clear(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
@@ -104,7 +106,7 @@ function gem(c, x, y, k, s = 1, a = 1) {
 }
 
 export default {
-  id: 'gem-slide', title: 'Gem Slide', tag: 'Casual · Puzzle', retro: false, w: W, h: H, goal: 120,
+  id: 'gem-slide', title: 'Gem Slide', tag: 'Casual · Puzzle', retro: false, w: 360, h: H, maxW: 1400, goal: 120,
   hint: 'Drag any row sideways or any column up and down. Gems wrap round the edge. Line up three of a kind to clear them. Slides that match nothing are free.',
   make,
 };

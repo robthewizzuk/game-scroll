@@ -9,10 +9,13 @@ const { icon } = gs.icons;
 const W = 360, H = 640, G = 1500, BR = 20, RIM = 46, START = { x: W / 2, y: H - 90 };
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game plays its own sounds
   let lives, ball, hoop, score, flick, held, scored, t, net, msg, dead;
   function newBall() { ball = { x: START.x, y: START.y, vx: 0, vy: 0, live: false, passedTop: false, spin: 0 }; scored = false; }
   return {
+    resize(w) { SW = w; },
     reset() { lives = 3; hoop = { x: W / 2, y: 190, dir: 1, speed: 0 }; score = 0; flick = flickTracker(); held = false; t = 0; net = 0; msg = null; dead = 0; feel.clear(); newBall(); },
     update(dt) {
       feel.update(dt); t += dt; net = Math.max(0, net - dt * 3);
@@ -39,9 +42,10 @@ function make(api) {
     },
     fx(dt) { dead += dt; feel.update(dt); if (ball.live) { ball.vy += G * dt; ball.y += ball.vy * dt; } },
     draw(c) {
-      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#2b1a3f'); g.addColorStop(1, '#120c1f'); c.fillStyle = g; c.fillRect(0, 0, W, H);
-      c.fillStyle = '#ffffff0d'; c.fillRect(0, H - 40, W, 40); c.fillStyle = '#ffffff18'; c.fillRect(0, H - 40, W, 2);
-      feel.begin(c);
+      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#2b1a3f'); g.addColorStop(1, '#120c1f'); c.fillStyle = g; c.fillRect(0, 0, SW, H);
+      if (OFF() > 0) { c.fillStyle = '#ffffff08'; c.fillRect(OFF(), 0, W, H); }   // the court; the ball bounces off its sides
+      c.fillStyle = '#ffffff0d'; c.fillRect(0, H - 40, SW, 40); c.fillStyle = '#ffffff18'; c.fillRect(0, H - 40, SW, 2);
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       // backboard + hoop back
       c.fillStyle = '#ffffff20'; c.fillRect(hoop.x - 70, hoop.y - 90, 140, 80); c.strokeStyle = '#ffffff55'; c.lineWidth = 3; c.strokeRect(hoop.x - 30, hoop.y - 50, 60, 40);
       c.strokeStyle = '#ff7a3d'; c.lineWidth = 6; c.beginPath(); c.ellipse(hoop.x, hoop.y, RIM, 9, 0, Math.PI, 0); c.stroke();
@@ -61,14 +65,15 @@ function make(api) {
       c.beginPath(); c.moveTo(hoop.x - RIM * .85, hoop.y + 22); c.lineTo(hoop.x + RIM * .85, hoop.y + 22); c.stroke();
       c.strokeStyle = '#ff7a3d'; c.lineWidth = 6; c.beginPath(); c.ellipse(hoop.x, hoop.y, RIM, 9, 0, 0, Math.PI); c.stroke();
       if (!ballBehind) drawBall();
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       if (!ball.live && !dead) { c.fillStyle = '#ffffff55'; c.font = '600 14px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText('flick up ↑', W / 2, H - 20 - (t * 2 % 1) * 6); }
       for (let i = 0; i < 3; i++) icon(c, 'heart', 24 + i * 24, H - 21, 20, { color: i < lives ? '#ff4d6d' : '#ffffff22' });
       if (msg && msg.life > 0) { c.globalAlpha = clamp(msg.life * 2, 0, 1); c.fillStyle = '#ffd34a'; c.font = '400 16px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(msg.txt, hoop.x, hoop.y - 110); c.globalAlpha = 1; }
+      c.restore();
     },
-    down(x, y) { if (ball.live) return; held = true; flick.start(x, y); },
-    move(x, y) { if (held) flick.add(x, y); },
-    up(x, y) {
+    down(x, y) { x -= OFF(); if (ball.live) return; held = true; flick.start(x, y); },
+    move(x, y) { x -= OFF(); if (held) flick.add(x, y); },
+    up(x, y) { x -= OFF();
       if (!held) return; held = false; flick.add(x, y); const v = flick.velocity();
       if (v.vy > -300) return;   // not an upward flick
       // Any upward flick clears the rim; a harder flick arcs higher. Sideways motion aims.
@@ -79,7 +84,7 @@ function make(api) {
 }
 
 export default {
-  id: 'hoop-flick', title: 'Hoop Flick', tag: 'Casual · Sports', retro: false, w: W, h: H,
+  id: 'hoop-flick', title: 'Hoop Flick', tag: 'Casual · Sports', retro: false, w: W, h: H, maxW: 1400,
   hint: 'Flick the ball up into the hoop. A clean swish scores double. You get three misses.',
   goal: 15,
   make,

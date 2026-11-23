@@ -10,7 +10,8 @@ const { Ready } = gs.rounds;
 // Forgiving by design: the ollie fires on touch-down, a tap just before landing is remembered,
 // you can still ollie a moment after rolling off a gap's edge, hitboxes are smaller than the art,
 // and an unfinished trick just doesn't score instead of ending the run.
-const W = 360, H = 640, GROUND = 470, SX = 100, G = 2200, JUMP = -900, BUFFER = .18, COYOTE = .14, HIT = 7;
+let W = 360;   // wide screens see further down the street
+const H = 640, GROUND = 470, SX = 100, G = 2200, JUMP = -900, BUFFER = .18, COYOTE = .14, HIT = 7;
 
 function make(api) {
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
@@ -36,6 +37,7 @@ function make(api) {
     if (trick) swipe = null;
   }
   return {
+    resize(w) { W = w; },
     reset() { y = GROUND; vy = 0; air = false; board = 0; trick = null; tricks = []; pending = 0; cleared = false; obs = []; speed = 200; dist = 0; t = 0; score = 0; msg = null; combo = 0; swipe = null; bail = 0; wantJump = -1; offEdge = -1; feel.clear(); ready.reset(); addObs(); obs[0].x = W + 160; },
     update(dt) {
       feel.update(dt); if (!ready.update(dt)) return;
@@ -72,7 +74,7 @@ function make(api) {
     draw(c) {
       c.fillStyle = '#ffd8a8'; c.fillRect(0, 0, W, H);
       feel.begin(c);
-      c.fillStyle = '#e8b888'; for (let i = 0; i < 6; i++) { const x = ((i * 90 - dist * .2) % 540 + 540) % 540 - 90; c.fillRect(x, 220 - (i % 3) * 40, 70, GROUND - 220 + (i % 3) * 40); }
+      c.fillStyle = '#e8b888'; const bn = Math.max(6, Math.ceil((W + 180) / 90)), bp = bn * 90; for (let i = 0; i < bn; i++) { const x = ((i * 90 - dist * .2) % bp + bp) % bp - 90; c.fillRect(x, 220 - (i % 3) * 40, 70, GROUND - 220 + (i % 3) * 40); }
       c.fillStyle = '#7a7a8a'; c.fillRect(0, GROUND, W, H - GROUND); c.fillStyle = '#9a9aaa'; for (let x = -(dist % 60); x < W; x += 60) c.fillRect(x, GROUND + 20, 30, 4);
       for (const o of obs) {
         if (o.k === 'gap') { c.fillStyle = '#2a2a33'; c.fillRect(o.x, GROUND, o.w, H - GROUND); continue; }
@@ -104,7 +106,7 @@ function make(api) {
 }
 
 export default {
-  id: 'skate-ollie', title: 'Skate Ollie', tag: 'Casual · Action', retro: false, w: W, h: H, goal: 40,
+  id: 'skate-ollie', title: 'Skate Ollie', tag: 'Casual · Action', retro: false, w: 360, h: H, maxW: 1400, goal: 40,
   hint: 'Tap to ollie over cones, benches and gaps. In the air, swipe sideways for a kickflip or up for a grab; mix them to chain a combo (the same trick twice in a row scores nothing). Tricks score only over an obstacle, when you land.',
   make,
 };

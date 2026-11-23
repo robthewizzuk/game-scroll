@@ -20,6 +20,8 @@ function play(lane) {
 }
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the drums are the sound
   const ready = new Ready({ eat: false });                // the beat waits for the first tap
   let notes, beat, bpm, score, combo, groove, t, flash, songT, bars;
@@ -30,6 +32,7 @@ function make(api) {
     songT += steps.length * stepT; bars++; bpm = Math.min(150, bpm + 2);
   }
   return {
+    resize(w) { SW = w; },
     reset() { notes = []; bpm = 92; score = 0; combo = 0; groove = 1; t = -1.5; flash = [0, 0, 0]; songT = 0; bars = 0; feel.clear(); ready.reset(); addBar(); addBar(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
@@ -42,15 +45,17 @@ function make(api) {
       if (groove <= 0) { groove = 0; haptic('error'); feel.juice.shake(7); return api.over(); }
     },
     draw(c) {
-      c.fillStyle = '#140f24'; c.fillRect(0, 0, W, H);
+      c.fillStyle = '#140f24'; c.fillRect(0, 0, SW, H);
+      c.save(); c.translate(OFF(), 0);
       for (let i = 0; i < LANES; i++) {
         c.fillStyle = i % 2 ? '#1c1631' : '#181229'; c.fillRect(i * LW, 0, LW, H);
         c.fillStyle = COLS[i] + Math.round(20 + flash[i] * 80).toString(16).padStart(2, '0'); c.fillRect(i * LW, 0, LW, H);
       }
       // beat lines
       const beatT = 60 / bpm; c.fillStyle = '#ffffff10';
-      for (let b = Math.ceil(t / beatT); b * beatT < t + 1.6; b++) { const y = HITY - (b * beatT - t) * SPEED; c.fillRect(0, y, W, 1); }
-      feel.begin(c);
+      for (let b = Math.ceil(t / beatT); b * beatT < t + 1.6; b++) { const y = HITY - (b * beatT - t) * SPEED; c.fillRect(-OFF(), y, SW, 1); }
+      c.restore();
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       c.fillStyle = '#ffffffcc'; c.fillRect(0, HITY - 2, W, 4);
       for (const n of notes) {
         if (n.hit) continue; const y = HITY - (n.at - t) * SPEED; if (y < -20 || y > H) continue;
@@ -62,14 +67,15 @@ function make(api) {
         c.strokeStyle = COLS[i]; c.lineWidth = 4; c.beginPath(); c.arc(cx, 585, r - 4, 0, 7); c.stroke();
         c.fillStyle = COLS[i]; c.font = '400 9px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(NAMES[i], cx, 589);
       }
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       // groove meter top-left
       c.fillStyle = '#ffffff22'; c.fillRect(12, 14, 100, 8); c.fillStyle = groove > .3 ? '#7dff9a' : '#ff6060'; c.fillRect(12, 14, 100 * groove, 8);
       if (combo > 4) { c.fillStyle = '#ffd34a'; c.font = '400 10px "Press Start 2P", monospace'; c.textAlign = 'right'; c.fillText(`x${combo}`, W - 12, 22); }
       if (t < 1) { c.fillStyle = '#ffffffcc'; c.font = '600 14px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText('tap the pad as notes cross the line', W / 2, 300); }
       ready.draw(c, W, H, { text: 'Tap a pad to start', y: 350 });
+      c.restore();
     },
-    down(x) { ready.go(); hit(clamp(Math.floor(x / LW), 0, 2)); },
+    down(x) { x -= OFF(); ready.go(); hit(clamp(Math.floor(x / LW), 0, 2)); },
     key(k, d) { if (!d) return; const i = { a: 0, s: 1, d: 2, ArrowLeft: 0, ArrowDown: 1, ArrowRight: 2 }[k]; if (i != null) { ready.go(); hit(i); } },
   };
   function hit(lane) {
@@ -86,7 +92,7 @@ function make(api) {
 }
 
 export default {
-  id: 'rhythm-drums', title: 'Rhythm Drums', tag: 'Casual · Music', retro: false, w: W, h: H, goal: 150,
+  id: 'rhythm-drums', title: 'Rhythm Drums', tag: 'Casual · Music', retro: false, w: W, h: H, maxW: 1400, goal: 150,
   hint: 'Tap kick, snare and hat as each note crosses the line. Perfect timing scores triple. Misses drain the groove meter.',
   make,
 };

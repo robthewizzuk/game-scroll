@@ -6,7 +6,9 @@ const { Feel } = gs.effects;
 
 // Hold the paint taps to pour red, yellow, blue and white into the glass, then serve when it
 // matches the sample. Paint mixes like paint (blue + yellow makes green). Score under 75% and you're done.
-const W = 360, H = 640, CAP = 12, RATE = 2.2;
+const H = 640, CAP = 12, RATE = 2.2;
+let W = 360;   // wide screens: everything stays in the middle (X moves a 360-wide layout there)
+const X = v => v + (W - 360) / 2;
 const TAPS = [
   { k: 'r', name: 'RED', col: '#e8332d', x: 54 }, { k: 'y', name: 'YELLOW', col: '#ffd21f', x: 138 },
   { k: 'b', name: 'BLUE', col: '#2a5fd6', x: 222 }, { k: 'w', name: 'WHITE', col: '#f4f4f4', x: 306 },
@@ -44,6 +46,7 @@ function make(api) {
     else { feel.juice.shake(7); haptic('error'); sfx(150, .3, 'triangle', .06, -50); msg = 'NOT QUITE'; }
   }
   return {
+    resize(w) { const dx = (w - W) / 2; W = w; for (const d of drips || []) d.x += dx; },
     reset() { score = 0; glasses = 0; t = 0; pour = null; msg = null; drips = []; feel.clear(); newTarget(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
@@ -53,20 +56,21 @@ function make(api) {
       if (pour) {
         const tot = vol.r + vol.y + vol.b + vol.w;
         if (tot < CAP) { vol[pour] += Math.min(RATE * dt, CAP - tot); if (Math.random() < dt * 20) haptic('tick'); }
-        drips.push({ x: TAPS.find(q => q.k === pour).x, y: 290, k: pour, l: 1 });
+        drips.push({ x: X(TAPS.find(q => q.k === pour).x), y: 290, k: pour, l: 1 });
       }
-      for (const d of drips) { d.y += dt * 700; d.x += (180 - d.x) * dt * 6; } drips = drips.filter(d => d.y < 490);
+      for (const d of drips) { d.y += dt * 700; d.x += (X(180) - d.x) * dt * 6; } drips = drips.filter(d => d.y < 490);
     },
     draw(c) {
       c.fillStyle = '#25202e'; c.fillRect(0, 0, W, H);
       // sample card (top-left)
-      c.fillStyle = '#ffffff14'; c.beginPath(); c.roundRect(12, 40, 120, 110, 12); c.fill();
-      c.fillStyle = css(target); c.beginPath(); c.roundRect(24, 52, 96, 66, 8); c.fill();
-      c.fillStyle = '#ffffffaa'; c.font = '400 8px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText('MATCH THIS', 72, 138);
+      c.fillStyle = '#ffffff14'; c.beginPath(); c.roundRect(X(12), 40, 120, 110, 12); c.fill();
+      c.fillStyle = css(target); c.beginPath(); c.roundRect(X(24), 52, 96, 66, 8); c.fill();
+      c.fillStyle = '#ffffffaa'; c.font = '400 8px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText('MATCH THIS', X(72), 138);
       // timer (top-right)
-      c.textAlign = 'right'; c.font = '400 14px "Press Start 2P", monospace'; c.fillStyle = time < 5 ? '#ff6060' : '#ffffffcc'; c.fillText(`${Math.ceil(time)}s`, W - 14, 60);
+      c.textAlign = 'right'; c.font = '400 14px "Press Start 2P", monospace'; c.fillStyle = time < 5 ? '#ff6060' : '#ffffffcc'; c.fillText(`${Math.ceil(time)}s`, X(346), 60);
       // taps
-      for (const tp of TAPS) {
+      for (const q of TAPS) {
+        const tp = { ...q, x: X(q.x) };
         c.fillStyle = '#8a8a96'; c.fillRect(tp.x - 8, 240, 16, 34); c.fillRect(tp.x - 24, 240, 48, 10);
         c.fillStyle = tp.col; c.beginPath(); c.roundRect(tp.x - 30, 178, 60, 64, 10); c.fill();
         c.fillStyle = pour === tp.k ? '#ffffff' : '#00000060'; c.font = '400 7px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(tp.name, tp.x, 220);
@@ -74,14 +78,14 @@ function make(api) {
       }
       for (const d of drips) { const tp = TAPS.find(q => q.k === d.k); c.fillStyle = tp.col; c.beginPath(); c.arc(d.x, d.y, 4, 0, 7); c.fill(); }
       // glass
-      const gx = 110, gy = 310, gw = 140, gh = 190, tot = vol.r + vol.y + vol.b + vol.w, lv = tot / CAP * (gh - 10), col = mix(vol);
+      const gx = X(110), gy = 310, gw = 140, gh = 190, tot = vol.r + vol.y + vol.b + vol.w, lv = tot / CAP * (gh - 10), col = mix(vol);
       if (col) { c.fillStyle = css(col); c.beginPath(); c.moveTo(gx + 6, gy + gh - lv); c.lineTo(gx + gw - 6, gy + gh - lv); c.lineTo(gx + gw - 14, gy + gh - 4); c.lineTo(gx + 14, gy + gh - 4); c.fill(); }
       c.strokeStyle = '#ffffffcc'; c.lineWidth = 4; c.beginPath(); c.moveTo(gx, gy); c.lineTo(gx + 12, gy + gh); c.lineTo(gx + gw - 12, gy + gh); c.lineTo(gx + gw, gy); c.stroke();
       c.fillStyle = '#ffffff20'; c.fillRect(gx + 16, gy + 10, 6, gh - 30);
       // buttons
-      c.fillStyle = '#ffffff18'; c.beginPath(); c.roundRect(24, 520, 130, 56, 14); c.fill(); c.beginPath(); c.roundRect(206, 520, 130, 56, 14); c.fill();
-      c.fillStyle = '#ffffffaa'; c.font = '400 10px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText('EMPTY', 89, 553);
-      c.fillStyle = tot ? '#7dff9a' : '#ffffff40'; c.fillText('SERVE', 271, 553);
+      c.fillStyle = '#ffffff18'; c.beginPath(); c.roundRect(X(24), 520, 130, 56, 14); c.fill(); c.beginPath(); c.roundRect(X(206), 520, 130, 56, 14); c.fill();
+      c.fillStyle = '#ffffffaa'; c.font = '400 10px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText('EMPTY', X(89), 553);
+      c.fillStyle = tot ? '#7dff9a' : '#ffffff40'; c.fillText('SERVE', X(271), 553);
       if (t < 4 && glasses === 0) { c.fillStyle = '#ffffff88'; c.font = '600 13px Rubik, sans-serif'; c.fillText('hold a paint tap to pour', W / 2, 610); }
       feel.begin(c);
       if (judge) {
@@ -92,7 +96,7 @@ function make(api) {
     },
     down(x, y) {
       if (judge) return;
-      if (y > 170 && y < 295) { const tp = TAPS.find(q => Math.abs(q.x - x) < 42); if (tp) { pour = tp.k; sfx(300, .1, 'sine', .03, -100); } return; }
+      if (y > 170 && y < 295) { const tp = TAPS.find(q => Math.abs(X(q.x) - x) < 42); if (tp) { pour = tp.k; sfx(300, .1, 'sine', .03, -100); } return; }
       if (y > 510 && y < 586) { if (x < W / 2) { vol = { r: 0, y: 0, b: 0, w: 0 }; time = Math.max(0, time - 1.5); haptic('warning'); sfx(200, .15, 'sine', .04, -100); } else serve(); }
     },
     up() { pour = null; },
@@ -101,7 +105,7 @@ function make(api) {
 }
 
 export default {
-  id: 'liquid-mixer', title: 'Liquid Mixer', tag: 'Casual · Puzzle', retro: false, w: W, h: H, goal: 50,
+  id: 'liquid-mixer', title: 'Liquid Mixer', tag: 'Casual · Puzzle', retro: false, w: 360, h: H, maxW: 1400, goal: 50,
   hint: 'Hold the paint taps to pour, then press Serve when your glass matches the sample. Blue and yellow make green, just like real paint. Under 75% ends the game.',
   make,
 };

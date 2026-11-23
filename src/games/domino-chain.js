@@ -9,6 +9,8 @@ const { Feel } = gs.effects;
 const W = 360, H = 640, GAP = 18, RING = 22, TOP = 70;
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   let start, bells, rocks, line, budget, phase, fallI, fallT, score, level, t, drawing, msg;
   function layout() {
@@ -32,6 +34,7 @@ function make(api) {
     }
   }
   return {
+    resize(w) { SW = w; },
     reset() { score = 0; level = 0; t = 0; msg = null; feel.clear(); layout(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
@@ -51,8 +54,8 @@ function make(api) {
       } else if (phase === 'done') { fallT += dt; if (fallT > 1.2) return api.over(); }
     },
     draw(c) {
-      c.fillStyle = '#2e2a24'; c.fillRect(0, 0, W, H); c.fillStyle = '#3a342c'; for (let y = 0; y < H; y += 40) c.fillRect(0, y, W, 20);
-      feel.begin(c);
+      c.fillStyle = '#2e2a24'; c.fillRect(0, 0, SW, H); c.fillStyle = '#3a342c'; for (let y = 0; y < H; y += 40) c.fillRect(0, y, SW, 20);
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       for (const r of rocks) { c.fillStyle = '#7a7268'; c.beginPath(); c.arc(r.x, r.y, r.r, 0, 7); c.fill(); c.fillStyle = '#958c80'; c.beginPath(); c.arc(r.x - r.r * .3, r.y - r.r * .3, r.r * .4, 0, 7); c.fill(); }
       for (const b of bells) {
         c.strokeStyle = b.rung ? '#7dff9a60' : '#ffd34a40'; c.lineWidth = 2; c.setLineDash([3, 4]); c.beginPath(); c.arc(b.x, b.y, RING, 0, 7); c.stroke(); c.setLineDash([]);
@@ -63,20 +66,21 @@ function make(api) {
         if (d.fall) { c.fillStyle = '#d8d0c0'; c.fillRect(-7, -16, 14, 18); } else { c.fillStyle = i === 0 ? '#ff6b6b' : '#f6f0e4'; c.fillRect(-7, -3, 14, 6); c.fillStyle = '#222'; c.fillRect(-1, -3, 2, 6); }
         c.restore();
       });
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       c.fillStyle = '#ffffffcc'; c.font = '400 9px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillText(`DOMINOES ${budget - line.length}`, 12, 22); c.fillText(`LEVEL ${level + 1}`, 12, 40);
       if (phase === 'draw') {
         c.fillStyle = line.length > 1 ? '#ff6b6b' : '#ffffff30'; c.beginPath(); c.roundRect(W - 112, 18, 100, 36, 10); c.fill(); c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText('PUSH', W - 62, 41);
         if (line.length === 1) { c.font = '600 14px Rubik, sans-serif'; c.fillStyle = '#ffffffaa'; c.fillText('drag from the red tile past every bell', W / 2, 625); }
       }
       if (msg && msg.l > 0) { c.globalAlpha = clamp(msg.l * 2, 0, 1); c.fillStyle = msg.txt.startsWith('ALL') ? '#7dff9a' : '#ff6b6b'; c.font = '400 14px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(msg.txt, W / 2, 100); c.globalAlpha = 1; }
+      c.restore();
     },
-    down(x, y) {
+    down(x, y) { x -= OFF();
       if (phase !== 'draw') return;
       if (x > W - 112 && y < 60) { if (line.length > 1) { phase = 'fall'; haptic('medium'); } return; }
       const last = line[line.length - 1]; if (Math.hypot(x - last.x, y - last.y) < 40) drawing = true;
     },
-    move(x, y) { if (drawing) extend(x, y); },
+    move(x, y) { x -= OFF(); if (drawing) extend(x, y); },
     up() { drawing = false; },
     key(k, d) {
       if (!d || k !== ' ' || phase !== 'draw') return;
@@ -87,7 +91,7 @@ function make(api) {
 }
 
 export default {
-  id: 'domino-chain', title: 'Domino Chain', tag: 'Casual · Physics', retro: false, w: W, h: H, goal: 10,
+  id: 'domino-chain', title: 'Domino Chain', tag: 'Casual · Physics', retro: false, w: W, h: H, maxW: 1400, goal: 10,
   hint: 'Drag from the red domino to lay a line that passes by every bell, steering round the rocks. Then press Push and watch them fall. Dominoes are limited.',
   make,
 };

@@ -6,7 +6,8 @@ const { Feel } = gs.effects; const { Ready } = gs.rounds;
 
 // A grid of little critters that all look the same, except one. Tap the odd one out.
 // The grid grows and the difference gets subtler. A wrong tap costs time.
-const W = 360, H = 640, TOP = 120, SIZE = 340;
+const H = 640, TOP = 120, SIZE = 340;
+let W = 360;   // wide screens: the critters stay in the middle
 const BODY = ['#ff8a5a', '#5ac8ff', '#7dd36a', '#c18bff', '#ffd34a'];
 
 function critter(c, x, y, s, f) {
@@ -40,10 +41,11 @@ function make(api) {
   const self = {
     reset() { score = 0; t = 0; wrong = null; feel.clear(); ready.reset(); round(); },
     fx(dt) { feel.update(dt); },
+    resize(w) { W = w; },
     update(dt) { feel.update(dt); if (!ready.update(dt)) return; t += dt; if (wrong) { wrong.l -= dt; if (wrong.l <= 0) wrong = null; } time -= dt; if (time <= 0) { haptic('error'); sfx(140, .3, 'triangle', .05, -40); return api.over(); } },
     draw(c) {
       c.fillStyle = '#f4efe6'; c.fillRect(0, 0, W, H);
-      c.fillStyle = '#00000014'; c.fillRect(30, 80, 300, 10); c.fillStyle = time < 3 ? '#ff5a5a' : '#5a8aff'; c.fillRect(30, 80, 300 * clamp(time / Math.max(4, 10 - score * .15), 0, 1), 10);
+      c.fillStyle = '#00000014'; c.fillRect(W / 2 - 150, 80, 300, 10); c.fillStyle = time < 3 ? '#ff5a5a' : '#5a8aff'; c.fillRect(W / 2 - 150, 80, 300 * clamp(time / Math.max(4, 10 - score * .15), 0, 1), 10);
       const cs = SIZE / n, s = cs / 52, ox = (W - SIZE) / 2;
       feel.begin(c);
       for (let i = 0; i < n * n; i++) {
@@ -68,7 +70,7 @@ function make(api) {
 }
 
 export default {
-  id: 'odd-one-out', title: 'Odd One Out', tag: 'Casual · Eyes', retro: false, w: W, h: H, goal: 20,
+  id: 'odd-one-out', title: 'Odd One Out', tag: 'Casual · Eyes', retro: false, w: 360, h: H, maxW: 1400, goal: 20,
   hint: 'One critter is different: its colour, eyes, mouth, horns, spot, height or tilt. Tap it before the bar runs out. Wrong taps cost 2 seconds.',
   make,
 };

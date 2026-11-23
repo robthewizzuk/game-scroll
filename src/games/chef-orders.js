@@ -14,6 +14,8 @@ const ING = [
 const FACES = ['#f2c79a', '#c68a5a', '#8d5a3b', '#ffd9b0'];
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   let queue, stack, served, walked, t, spawn, msg, coins;
   function order() {
@@ -22,7 +24,7 @@ function make(api) {
     if (!mid.includes(1)) mid[0] = 1;
     return [0, ...mid, 0];
   }
-  function addCustomer() { queue.push({ ord: order(), pat: Math.max(9, 22 - served * .5), wait: 0, face: FACES[Math.random() * 4 | 0], x: W + 40 }); }
+  function addCustomer() { queue.push({ ord: order(), pat: Math.max(9, 22 - served * .5), wait: 0, face: FACES[Math.random() * 4 | 0], x: W + OFF() + 40 }); }
   function serve() {
     if (!queue.length || !stack.length) return;
     const cu = queue[0], ok = stack.length === cu.ord.length && stack.every((k, i) => k === cu.ord[i]);
@@ -35,6 +37,7 @@ function make(api) {
     stack = [];
   }
   return {
+    resize(w) { SW = w; },
     reset() { queue = []; stack = []; served = 0; walked = 0; t = 0; spawn = 6; msg = null; coins = 0; feel.clear(); addCustomer(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
@@ -46,9 +49,9 @@ function make(api) {
       if (!queue.length) addCustomer();
     },
     draw(c) {
-      c.fillStyle = '#ffe8c8'; c.fillRect(0, 0, W, H); c.fillStyle = '#c84a3a'; for (let x = 0; x < W; x += 40) { c.fillRect(x, 0, 20, 30); }
-      c.fillStyle = '#8a5a3a'; c.fillRect(0, 250, W, 20);
-      feel.begin(c);
+      c.fillStyle = '#ffe8c8'; c.fillRect(0, 0, SW, H); c.fillStyle = '#c84a3a'; for (let x = OFF() % 40 - 40; x < SW; x += 40) { c.fillRect(x, 0, 20, 30); }
+      c.fillStyle = '#8a5a3a'; c.fillRect(0, 250, SW, 20);
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       // customers with order tickets
       queue.forEach((cu, i) => {
         const x = cu.x, k = cu.wait / cu.pat;
@@ -76,12 +79,13 @@ function make(api) {
       });
       c.fillStyle = '#ff6b6b'; c.beginPath(); c.roundRect(14, 598, 100, 36, 10); c.fill(); c.fillStyle = '#5ac85a'; c.beginPath(); c.roundRect(126, 598, 220, 36, 10); c.fill();
       c.fillStyle = '#fff'; c.font = '400 10px "Press Start 2P", monospace'; c.fillText('BIN', 64, 621); c.fillText('SERVE', 236, 621);
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       c.textAlign = 'left'; c.fillStyle = '#5a3a22'; c.fillText(`$${coins}`, 12, 290);
       for (let i = 0; i < 3; i++) { c.fillStyle = i < walked ? '#ff4040' : '#00000020'; c.fillRect(W - 50 + i * 14, 282, 10, 10); }
       if (msg && msg.l > 0) { c.globalAlpha = clamp(msg.l * 2, 0, 1); c.fillStyle = msg.good ? '#2e8a4a' : '#d03a3a'; c.font = '400 14px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(msg.txt, W / 2, 320); c.globalAlpha = 1; }
+      c.restore();
     },
-    down(x, y) {
+    down(x, y) { x -= OFF();
       if (y >= 598 && y <= 634) { if (x < 120) { stack = []; haptic('warning'); sfx(200, .1, 'triangle', .03); } else serve(); return; }
       for (let i = 0; i < 6; i++) {
         const bx = 14 + (i % 3) * 112, by = 470 + (i / 3 | 0) * 62;
@@ -93,7 +97,7 @@ function make(api) {
 }
 
 export default {
-  id: 'chef-orders', title: 'Chef Orders', tag: 'Casual · Time', retro: false, w: W, h: H, goal: 40,
+  id: 'chef-orders', title: 'Chef Orders', tag: 'Casual · Time', retro: false, w: W, h: H, maxW: 1400, goal: 40,
   hint: 'Build each burger from the bottom up, in the order on the highlighted ticket, then tap Serve. Quick service earns tips. Three walk-outs and you are closed.',
   make,
 };

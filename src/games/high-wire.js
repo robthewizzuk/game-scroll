@@ -9,7 +9,8 @@ const { sounds, sfx } = gs.sound, { haptic } = gs.device, { clamp, rnd } = gs.ut
 
 // Fluid height: the wire sits a little lower on taller screens, the net and HUD stay on the bottom edge. The
 // physics never look at H, so a taller screen is no easier.
-const W = 360, CX = W / 2, PX = 34, SPAN = 25, LIMIT = .72, POLE = 112;
+let W = 360, CX = W / 2;   // wide screens: a longer stretch of wire, the acrobat in the middle
+const PX = 34, SPAN = 25, LIMIT = .72, POLE = 112;
 let H = 640, WY = 392, NY = 566;
 function layout(h) { H = h; WY = 392 + Math.round((h - 640) * .6); NY = h - 74; }
 
@@ -30,6 +31,7 @@ function make(api) {
 
   return {
     resize(w, h) {
+      const dx = w / 2 - CX; W = w; CX = w / 2; if (fall) fall.x += dx; for (const f of flyers || []) f.x += dx;
       const wy0 = WY; layout(h);
       if (fall) fall.y = Math.min(fall.y + WY - wy0, NY - 20);   // keep a falling acrobat in step with the moved wire/net
     },
@@ -173,7 +175,7 @@ function make(api) {
 
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
-  id: 'high-wire', title: 'High Wire', tag: 'Casual · Balance', retro: false, w: W, h: 640, maxH: 800, tick: 60, music: 'tense',
+  id: 'high-wire', title: 'High Wire', tag: 'Casual · Balance', retro: false, w: 360, h: 640, maxH: 800, maxW: 1400, tick: 60, music: 'tense',
   goal: 80,
   hint: 'Hold the left or right half of the screen to dip that end of the pole and stop her leaning over. Double tap a side to shoo birds off it.',
   creator: 'Noctizzle',

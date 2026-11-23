@@ -6,7 +6,8 @@ const { icon } = gs.icons;
 const shuffle = gs.math.rng().shuffle;   // a fair shuffle
 
 // Tap two matching tiles to clear them, but only if a path with at most two turns joins them through empty space.
-const W = 360, H = 640, C = 6, Rn = 8, CS = 52, OX = (W - C * CS) / 2, OY = 130;
+const H = 640, C = 6, Rn = 8, CS = 52, OY = 130;
+let W = 360, OX = (W - C * CS) / 2;   // wide screens: the board stays in the middle
 const ICONS = ['star', 'heart', 'diamonds', 'clubs', 'spades', 'moon', 'anchor', 'crown', 'sun', 'cloud', 'music', 'flower'];   // gs.icons names
 const HUES = [45, 350, 200, 130, 260, 20, 170, 300, 60, 220, 100, 330];
 
@@ -34,6 +35,7 @@ function make(api) {
   }
   function anyMove() { for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) if (g[i] !== null && g[i] === g[j] && path({ x: i % C, y: i / C | 0 }, { x: j % C, y: j / C | 0 })) return true; return false; }
   return {
+    resize(w) { W = w; OX = (W - C * CS) / 2; },
     reset() { time = 60; score = 0; t = 0; dead = 0; line = null; board = 0; feel.clear(); deal(); },
     update(dt) { feel.update(dt); t += dt; if (line) { line.l -= dt; if (line.l <= 0) line = null; } time -= dt; if (time <= 0) { haptic('warning'); return api.over(); } },
     fx(dt) { dead += dt; feel.update(dt); },
@@ -64,7 +66,7 @@ function make(api) {
 }
 
 export default {
-  id: 'link-pairs', title: 'Link Pairs', tag: 'Casual · Matching', retro: false, w: W, h: H, goal: 12,
+  id: 'link-pairs', title: 'Link Pairs', tag: 'Casual · Matching', retro: false, w: 360, h: H, maxW: 1400, goal: 12,
   hint: 'Tap two matching tiles. They clear if a line with no more than two turns can join them through gaps.',
   make,
 };
