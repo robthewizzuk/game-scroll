@@ -21,20 +21,25 @@ let W = 300, H = 420;
 // Playfield geometry constants (world metres, z = 0 rolling lane)
 const LANE_HALF_Z = 1.08;
 const MAX_PIECES = 6;
-const MAX_PIECE_HITS = 4;
-const COTTAGE_POS = { x: 5.05, y: 1.1, z: 0 };
-const PIT_BOUNDS = { xMin: 3.25, xMax: 6.55, yMin: 3.15, yMax: 5.95 };
-const SPAWN_POS = { x: -6.1, y: 8.15, z: 0 };
+const MAX_PIECE_HITS = 6;
+const COTTAGE_POS = { x: 2.65, y: 1.45, z: 0 };
+const PIT_BOUNDS = { xMin: 3.95, xMax: 5.88, yMax: 1.08 };
+const SPAWN_POS = { x: -5.0, y: 8.1, z: 0 };
 
-// Slope profile (left to right, x -> y) for smooth 2.5D rolling hillside
+// Slope profile (left to right, x -> y) ending in cottage terrace + carved hillside Quarry Pit
 const SLOPE_PTS = [
-  [-8.0, 9.0],
-  [-6.9, 7.95],
-  [-5.5, 7.35],
-  [-2.3, 5.05],
-  [0.45, 3.1],
-  [2.65, 1.1],
-  [7.8, 1.1],
+  [-11.5, 11.8],
+  [-6.2, 8.75],
+  [-5.3, 8.0],
+  [-3.9, 7.05],
+  [-1.5, 5.2],
+  [0.4, 3.45],
+  [1.7, 1.45],
+  [3.9, 1.45],
+  [4.02, 0.05],
+  [5.72, 0.05],
+  [5.9, 5.1],
+  [11.5, 5.1],
 ];
 
 // Short hillside-appropriate whitelist for optional bonus recognition (never swaps the player's shape)
@@ -64,11 +69,11 @@ let matChalkPlain, matChalkCrack1, matChalkCrack2, matChalkTeal, matChalkGold, m
 let matSnow, matBarrelFuse;
 let templates = null;
 const lamps = [
-  { x: 4.35, y: 2.05, z: 0.95, col: '#ffae4c', i: 9.5, reach: 10, flick: 0.35 },
-  { x: 4.55, y: 4.25, z: 0.75, col: '#3ef0d4', i: 8.0, reach: 9.5, flick: 0.15 },
-  { x: -5.95, y: 8.0, z: 0.6, col: '#ff6e38', i: 6.0, reach: 7.5, flick: 0.5 },
+  { x: 2.1, y: 2.25, z: 0.95, col: '#ffae4c', i: 9.5, reach: 10, flick: 0.35 },
+  { x: 4.9, y: 1.35, z: 0.95, col: '#3ef0d4', i: 9.2, reach: 9.5, flick: 0.15 },
+  { x: -4.95, y: 7.95, z: 0.6, col: '#ff6e38', i: 6.0, reach: 7.5, flick: 0.5 },
 ];
-const smokePos = { x: 5.45, y: 2.85, z: -0.2 };
+const smokePos = { x: 2.98, y: 3.05, z: -0.2 };
 
 function slopeYAt(x) {
   for (let i = 0; i < SLOPE_PTS.length - 1; i++) {
@@ -79,7 +84,7 @@ function slopeYAt(x) {
       return y0 + (y1 - y0) * u;
     }
   }
-  return 1.1;
+  return 1.45;
 }
 
 function fitCamera() {
@@ -88,39 +93,42 @@ function fitCamera() {
   const halfFov = (v.cam.fov * Math.PI) / 360;
   const tanV = Math.tan(halfFov);
   const tanH = tanV * aspect;
-  // Tight framing on playable slope x in [-6.7, +6.5], y in [0.4, 8.6] with minimal dead ground
-  const distH = 6.95 / Math.max(0.18, tanH);
-  const distV = 4.35 / Math.max(0.18, tanV);
-  const dist = clamp(Math.max(distH, distV), 12.2, 36);
-  v.cam.position.set(-0.05, 4.55, dist);
-  v.cam.lookAt(-0.05, 4.15, 0);
+  // Tight framing across phone (350x476), Fold (600x520) and wide (640x540) with <= ~15% bare hill
+  const distH = 6.05 / Math.max(0.18, tanH);
+  const distV = 5.05 / Math.max(0.18, tanV);
+  const dist = clamp(Math.max(distH, distV), 11.4, 36);
+  const visHalfH = dist * tanV;
+  const yBottom = aspect < 0.95 ? -0.78 : -0.58;
+  const lookY = yBottom + visHalfH;
+  v.cam.position.set(0.42, lookY + 0.15, dist);
+  v.cam.lookAt(0.42, lookY, 0);
 }
 
 function makeHillGeometry() {
   const shape = new THREE.Shape();
-  shape.moveTo(SLOPE_PTS[0][0], -6.5);
+  shape.moveTo(SLOPE_PTS[0][0], -2.2);
   for (let i = 0; i < SLOPE_PTS.length; i++) {
     shape.lineTo(SLOPE_PTS[i][0], SLOPE_PTS[i][1]);
   }
-  shape.lineTo(SLOPE_PTS[SLOPE_PTS.length - 1][0], -6.5);
+  shape.lineTo(SLOPE_PTS[SLOPE_PTS.length - 1][0], -2.2);
   shape.closePath();
   const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: 3.4,
+    depth: 2.8,
     bevelEnabled: true,
-    bevelThickness: 0.1,
-    bevelSize: 0.08,
+    bevelThickness: 0.05,
+    bevelSize: 0.04,
     bevelSegments: 1,
     curveSegments: 1,
   });
-  geo.translate(0, 0, -1.7);
+  geo.translate(0, 0, -1.4);
   return geo;
 }
 
 function makeMountainLayer(pts, depth, zPos) {
   const s = new THREE.Shape();
-  s.moveTo(pts[0][0], -6.0);
+  s.moveTo(pts[0][0], -2.2);
   for (let i = 0; i < pts.length; i++) s.lineTo(pts[i][0], pts[i][1]);
-  s.lineTo(pts[pts.length - 1][0], -6.0);
+  s.lineTo(pts[pts.length - 1][0], -2.2);
   s.closePath();
   const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 1 });
   g.translate(0, 0, zPos);
@@ -211,15 +219,16 @@ function buildEnvironment() {
   hillColliderMesh.receiveShadow = true;
   hillGroup.add(hillColliderMesh);
 
-  // Mossy turf + dusk grass edge strip along the rolling ridge crest
+  // Mossy turf + dusk grass edge strip along the hillside ridge crest & cliff ledge (skip carved pit walls)
   const turfMat = pbr('#3e6248', { rough: 0.88, metal: 0.02 });
   const grassTuftMat = pbr('#4d7856', { rough: 0.85 });
   for (let i = 1; i < SLOPE_PTS.length - 1; i++) {
+    if (i >= 7 && i <= 9) continue;
     const [x0, y0] = SLOPE_PTS[i];
     const [x1, y1] = SLOPE_PTS[i + 1];
     const dx = x1 - x0, dy = y1 - y0;
     const len = Math.hypot(dx, dy);
-    const turf = new THREE.Mesh(rbox(len + 0.14, 0.16, 3.35, 0.04), turfMat);
+    const turf = new THREE.Mesh(rbox(len + 0.1, 0.16, 2.75, 0.04), turfMat);
     turf.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5 - 0.02, 0);
     turf.rotation.z = Math.atan2(dy, dx);
     turf.receiveShadow = true;
@@ -232,7 +241,7 @@ function buildEnvironment() {
       const gx = x0 + dx * u;
       const gy = y0 + dy * u;
       const tuft = new THREE.Mesh(rbox(0.24, 0.22, 0.18, 0.04), grassTuftMat);
-      tuft.position.set(gx, gy + 0.07, -1.42 + (k % 2) * 0.16);
+      tuft.position.set(gx, gy + 0.07, -1.16 + (k % 2) * 0.16);
       tuft.rotation.z = Math.atan2(dy, dx) + ((k % 3) - 1) * 0.14;
       hillGroup.add(tuft);
     }
@@ -242,88 +251,76 @@ function buildEnvironment() {
   const midRidgeMat = pbr('#232542', { rough: 0.96 });
   const farRidgeMat = pbr('#3b3256', { rough: 0.98 });
   const midPeaks = [
-    [-16, 7.6], [-13.2, 9.5], [-10.6, 8.2], [-8.0, 10.7], [-5.6, 8.6],
+    [-22, 8.2], [-16, 7.6], [-13.2, 9.5], [-10.6, 8.2], [-8.0, 10.7], [-5.6, 8.6],
     [-3.1, 11.2], [-0.8, 8.9], [1.6, 10.4], [4.2, 8.5], [6.8, 10.9],
-    [9.4, 8.3], [12.5, 9.8], [16, 7.4],
+    [9.4, 8.3], [12.5, 9.8], [16, 7.4], [22, 7.8],
   ];
   const farPeaks = [
-    [-19, 8.4], [-14.8, 12.2], [-10.5, 10.1], [-6.4, 13.4], [-2.0, 10.8],
-    [2.4, 13.1], [6.6, 10.4], [11.0, 12.6], [15.5, 9.9], [19, 8.2],
+    [-24, 8.8], [-19, 8.4], [-14.8, 12.2], [-10.5, 10.1], [-6.4, 13.4], [-2.0, 10.8],
+    [2.4, 13.1], [6.6, 10.4], [11.0, 12.6], [15.5, 9.9], [19, 8.2], [24, 8.5],
   ];
   hillGroup.add(new THREE.Mesh(makeMountainLayer(midPeaks, 1.4, -7.2), midRidgeMat));
   hillGroup.add(new THREE.Mesh(makeMountainLayer(farPeaks, 1.8, -13.5), farRidgeMat));
   v.scene.add(hillGroup);
 
-  // Quarry Catch Pit — built into a rocky cliff buttress & timber gantry at reachable slope height
+  // Carved Quarry Catch Pit — recessed into the right hillside past the cottage terrace
   pitGroup = new THREE.Group();
   const timberMat = pbr('#6b482e', { rough: 0.8, metal: 0.05 });
   const stoneWallMat = pbr('#485164', { rough: 0.86, metal: 0.08 });
-  const cliffButtressMat = pbr('#2e3446', { rough: 0.92 });
-  pitRingMat = pbr('#3ef0d4', { glow: 2.2, rough: 0.25 });
+  const cliffButtressMat = pbr('#262c3d', { rough: 0.94 });
+  pitRingMat = pbr('#3ef0d4', { glow: 2.3, rough: 0.25 });
   beaconMat = pbr('#ffae48', { glow: 2.5, rough: 0.2 });
 
-  // Grounded stone cliff buttress behind the pit & cottage terrace (anchors the hopper into the hillside)
-  const buttress = new THREE.Mesh(rbox(4.6, 5.2, 2.2, 0.22), cliffButtressMat);
-  buttress.position.set(5.55, 2.5, -2.15);
-  buttress.receiveShadow = true;
-  pitGroup.add(buttress);
+  // Solid rocky rear wall behind the carved pit trench so it reads as a 3-sided rock basin
+  const pitBackCliff = new THREE.Mesh(rbox(3.5, 5.4, 0.72, 0.1), cliffButtressMat);
+  pitBackCliff.position.set(4.9, 2.55, -1.72);
+  pitBackCliff.receiveShadow = true;
+  pitGroup.add(pitBackCliff);
 
-  // Pit floor at y = 3.28 (reachable straight off mid/lower-slope ramps, clearing cottage roof below)
-  const pitFloor = new THREE.Mesh(rbox(3.35, 0.28, 2.65, 0.06), stoneWallMat);
-  pitFloor.position.set(4.85, 3.24, 0);
-  pitFloor.rotation.z = -0.07;
-  pitFloor.castShadow = pitFloor.receiveShadow = true;
-  pitGroup.add(pitFloor);
+  // Glowing teal crystal catch floor recessed inside the carved pit (y = 0.05)
+  const pitGlowFloor = new THREE.Mesh(rbox(1.56, 0.09, 2.48, 0.02), pitRingMat);
+  pitGlowFloor.position.set(4.87, 0.09, 0);
+  pitGroup.add(pitGlowFloor);
 
-  // Tall quarry back wall & rear side wall
-  const pitBack = new THREE.Mesh(rbox(0.45, 2.7, 2.7, 0.07), stoneWallMat);
-  pitBack.position.set(6.48, 4.45, 0);
-  pitBack.castShadow = pitBack.receiveShadow = true;
-  pitGroup.add(pitBack);
+  // Low front quarry sill & glowing front lip (frames the recessed pit opening cleanly)
+  const pitFrontCurb = new THREE.Mesh(rbox(1.9, 0.34, 0.18, 0.04), stoneWallMat);
+  pitFrontCurb.position.set(4.87, 0.16, 1.38);
+  pitGroup.add(pitFrontCurb);
 
-  const pitRearWall = new THREE.Mesh(rbox(3.35, 2.4, 0.34, 0.06), stoneWallMat);
-  pitRearWall.position.set(4.85, 4.35, -1.26);
-  pitRearWall.receiveShadow = true;
-  pitGroup.add(pitRearWall);
-
-  // Low bevelled catch curb at left entrance (0.18m high so balls roll in easily and stay caught)
-  const pitCurb = new THREE.Mesh(rbox(0.24, 0.26, 2.55, 0.05), timberMat);
-  pitCurb.position.set(3.25, 3.44, 0);
-  pitCurb.castShadow = pitCurb.receiveShadow = true;
-  pitGroup.add(pitCurb);
-
-  // Heavy timber gantry posts anchoring the quarry pit into the rear cliff wall (no floating box)
-  for (const sx of [3.5, 6.2]) {
-    const post = new THREE.Mesh(rbox(0.26, 2.4, 0.26, 0.04), timberMat);
-    post.position.set(sx, 2.18, -1.05);
-    post.castShadow = true;
-    pitGroup.add(post);
-    const strut = new THREE.Mesh(rbox(0.2, 1.45, 0.2, 0.03), timberMat);
-    strut.position.set(sx, 2.68, -0.58);
-    strut.rotation.x = 0.65;
-    pitGroup.add(strut);
-  }
-
-  // Glowing Quarry Pit Rim & Entry Signifiers
-  const glowBar = new THREE.Mesh(rbox(3.05, 0.09, 0.14, 0.03), pitRingMat);
-  glowBar.position.set(4.86, 3.4, 1.24);
-  glowBar.rotation.z = -0.07;
+  const glowBar = new THREE.Mesh(rbox(1.72, 0.08, 0.12, 0.02), pitRingMat);
+  glowBar.position.set(4.87, 0.35, 1.41);
   pitGroup.add(glowBar);
 
-  const glowLip = new THREE.Mesh(rbox(0.11, 0.28, 2.45, 0.03), pitRingMat);
-  glowLip.position.set(3.15, 3.44, 0);
+  // Left quarry pit lip glow marker + rear stone post
+  const glowLip = new THREE.Mesh(rbox(0.14, 0.12, 2.52, 0.02), pitRingMat);
+  glowLip.position.set(3.88, 1.44, 0);
   pitGroup.add(glowLip);
 
+  const rimPost = new THREE.Mesh(rbox(0.22, 0.48, 0.22, 0.03), stoneWallMat);
+  rimPost.position.set(3.86, 1.68, -1.16);
+  pitGroup.add(rimPost);
+
+  // Quarry right cliff backboard beacon stripes (draws the eye straight into the carved basin)
+  const targetPlate = new THREE.Mesh(rbox(0.14, 1.9, 1.4, 0.04), stoneWallMat);
+  targetPlate.position.set(5.84, 2.6, -0.15);
+  pitGroup.add(targetPlate);
+
+  for (const cy of [2.0, 2.6, 3.2]) {
+    const stripe = new THREE.Mesh(rbox(0.08, 0.14, 1.05, 0.02), pitRingMat);
+    stripe.position.set(5.77, cy, 0.05);
+    pitGroup.add(stripe);
+  }
+
   // Spawn chute frame & ember brazier (top-left)
-  const chuteBase = new THREE.Mesh(rbox(1.5, 0.22, 2.4, 0.04), timberMat);
-  chuteBase.position.set(-6.15, 7.62, 0);
+  const chuteBase = new THREE.Mesh(rbox(1.5, 0.22, 2.35, 0.04), timberMat);
+  chuteBase.position.set(-5.05, 7.58, 0);
   chuteBase.rotation.z = -0.34;
   pitGroup.add(chuteBase);
   const brazier = new THREE.Mesh(rbox(0.46, 0.26, 0.46, 0.05), stoneWallMat);
-  brazier.position.set(-5.95, 7.62, 0.9);
+  brazier.position.set(-4.88, 7.58, 0.88);
   pitGroup.add(brazier);
   const ember = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), beaconMat);
-  ember.position.set(-5.95, 7.88, 0.9);
+  ember.position.set(-4.88, 7.84, 0.88);
   pitGroup.add(ember);
 
   v.scene.add(pitGroup);
@@ -344,7 +341,7 @@ function buildEnvironment() {
   cottageGroup = templates[3].clone();
   _box.setFromObject(cottageGroup);
   _box.getSize(_sz);
-  const cotScale = 1.72 / Math.max(0.1, _sz.y);
+  const cotScale = 1.52 / Math.max(0.1, _sz.y);
   cottageGroup.scale.setScalar(cotScale);
   cottageGroup.updateMatrixWorld(true);
   _box.setFromObject(cottageGroup);
@@ -359,11 +356,11 @@ function buildEnvironment() {
   });
   // Warm cottage porch & window glow
   const porchGlow = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), beaconMat);
-  porchGlow.position.set(-0.9, 0.88, 0.82);
+  porchGlow.position.set(-0.85, 0.85, 0.82);
   porchGlow.userData.noBatch = true;
   cottageGroup.add(porchGlow);
-  const winGlow = new THREE.Mesh(rbox(0.6, 0.36, 0.1, 0.02), beaconMat);
-  winGlow.position.set(0.05, 0.72, 0.96);
+  const winGlow = new THREE.Mesh(rbox(0.55, 0.34, 0.1, 0.02), beaconMat);
+  winGlow.position.set(0.05, 0.7, 0.94);
   winGlow.userData.noBatch = true;
   cottageGroup.add(winGlow);
   v.scene.add(cottageGroup);
@@ -382,8 +379,8 @@ function buildEnvironment() {
   // Set-dressing pines (2 trees keep triangles under low-phone 150k budget), mossy rocks & lanterns
   const treeTpl = templates[5];
   const treeSpots = [
-    [-4.3, 6.55, -2.5, 2.3],
-    [6.4, 1.1, -2.4, 2.2],
+    [-3.7, 6.8, -2.0, 2.05],
+    [6.35, 5.1, -1.9, 1.95],
   ];
   for (const [tx, ty, tz, th] of treeSpots) {
     const tr = treeTpl.clone();
@@ -400,7 +397,7 @@ function buildEnvironment() {
   }
 
   const rockTpl = templates[4];
-  for (const [rx, ry, rz, rs] of [[-4.0, 6.1, -1.5, 0.9], [-1.3, 4.2, -1.55, 1.05], [2.1, 1.55, -1.5, 0.8]]) {
+  for (const [rx, ry, rz, rs] of [[-3.4, 6.4, -1.35, 0.85], [-1.0, 4.4, -1.35, 0.95], [1.4, 2.0, -1.35, 0.75]]) {
     const rk = rockTpl.clone();
     rk.scale.setScalar(rs);
     rk.position.set(rx, ry, rz);
@@ -409,9 +406,9 @@ function buildEnvironment() {
   }
 
   const lanternTpl = templates[6];
-  for (const [lx, ly, lz] of [[4.3, 2.05, 0.95], [3.35, 3.88, 1.1]]) {
+  for (const [lx, ly, lz] of [[2.05, 2.25, 0.92], [3.86, 2.15, -1.16]]) {
     const ln = lanternTpl.clone();
-    ln.scale.setScalar(0.58);
+    ln.scale.setScalar(0.54);
     ln.position.set(lx, ly, lz);
     v.scene.add(ln);
   }
@@ -447,13 +444,13 @@ function make(api) {
 
   const K = gs.tweak('Feel', {
     gravity: [15.5, 10, 26, 'downhill gravity (metres a second squared)'],
-    boulderSpeed: [3.4, 1.5, 7, 'starting downhill push on each hazard'],
+    boulderSpeed: [3.3, 1.5, 7, 'starting downhill push on each hazard'],
     inkMax: [120, 60, 180, 'full chalk ink meter'],
     inkPerWave: [55, 20, 100, 'chalk ink refilled each new wave'],
-    inkPerMetre: [7.0, 4, 16, 'chalk ink spent per metre drawn'],
-    waveSeconds: [13, 8, 24, 'seconds between escalating waves'],
-    spawnGap: [3.8, 1.5, 5.5, 'base seconds between rolling hazards'],
-    pieceBounce: [0.72, 0.2, 1.1, 'how lively drawn chalk pieces bounce hazards'],
+    inkPerMetre: [6.5, 4, 16, 'chalk ink spent per metre drawn'],
+    waveSeconds: [16, 8, 24, 'seconds between escalating waves'],
+    spawnGap: [4.4, 1.5, 6.0, 'base seconds between rolling hazards'],
+    pieceBounce: [0.74, 0.2, 1.1, 'how lively drawn chalk pieces bounce hazards'],
   });
 
   let world = null;
@@ -496,7 +493,7 @@ function make(api) {
     sy = clamp(sy, sa.bottom + 26, H - 72);
 
     // Keep popups clear of the QUARRY PIT label
-    const [pitX, pitY] = v.toScreen(4.85, 5.15, 0.2);
+    const [pitX, pitY] = v.toScreen(4.92, 3.65, 0.2);
     const labelX = clamp(pitX, 46, W - 46);
     const labelY = clamp(pitY, sa.bottom + 24, H - 64);
     if (Math.abs(sx - labelX) < 62 && Math.abs(sy - labelY) < 22) {
@@ -529,17 +526,18 @@ function make(api) {
     const denom = Math.abs(_rayDir.z) > 1e-5 ? _rayDir.z : -1e-5;
     const dist = -v.cam.position.z / denom;
     out.set(
-      clamp(v.cam.position.x + _rayDir.x * dist, -6.7, 6.4),
-      clamp(v.cam.position.y + _rayDir.y * dist, 0.9, 8.6),
+      clamp(v.cam.position.x + _rayDir.x * dist, -5.85, 5.75),
+      clamp(v.cam.position.y + _rayDir.y * dist, 0.6, 8.6),
       0,
     );
     return out;
   }
 
   function inForbiddenZone(wx, wy) {
-    // Prevent drawing inside the cottage body or inside the quarry back wall
-    if (wx > 3.75 && wy < 2.95) return true;
-    if (wx > 5.95 && wy > 3.1 && wy < 5.7) return true;
+    // Prevent drawing inside the cottage body, deep inside the carved quarry hole, or inside the right cliff
+    if (wx > 1.95 && wx < 3.45 && wy < 3.0) return true;
+    if (wx > 3.85 && wy < 1.38) return true;
+    if (wx > 5.75 && wy < 5.25) return true;
     return false;
   }
 
@@ -635,11 +633,11 @@ function make(api) {
 
   function scoreHazardPit(h, label) {
     if (h.dead) return;
-    const mult = clamp(h.distinctPieces.size, 1, 4);
-    const pts = (h.kind === 'barrel' ? 12 : 8) * mult;
+    const mult = clamp(h.distinctPieces.size, 1, 3);
+    const pts = (h.kind === 'barrel' ? 10 : 7) * mult;
     score += pts;
     api.score(score);
-    ink = Math.min(K.inkMax, ink + 5);
+    ink = Math.min(K.inkMax, ink + 6);
     const pos = h.body.pos;
     emitSparks(pos.x, pos.y, pos.z, 0.6, 2.8, 2.4, 26);
     fx.boom(pos, { size: 0.75 });
@@ -690,17 +688,22 @@ function make(api) {
 
     if (other.tag === 'drawn' && other.owner && !other.owner.dead) {
       const piece = other.owner;
-      piece.hits++;
+      const lastT = h.hitTimes.get(piece.id) ?? -9;
+      const countHit = (t - lastT) >= 0.35;
+      if (countHit) {
+        h.hitTimes.set(piece.id, t);
+        piece.hits++;
+      }
       piece.wobble = 0.28;
       const isNewPiece = !h.distinctPieces.has(piece.id);
       h.distinctPieces.add(piece.id);
 
-      // Update damage visual telegraphing
-      if (piece.hits === 2) {
+      // Update damage visual telegraphing (pieces last 6 hits)
+      if (countHit && piece.hits === 3) {
         setPieceMaterial(piece, matChalkCrack1);
         emitDust(cp.x, cp.y, cp.z, '#cfc5b0', 10);
         sounds.crack(1.05);
-      } else if (piece.hits === 3) {
+      } else if (countHit && piece.hits === 5) {
         setPieceMaterial(piece, matChalkCrack2);
         emitDust(cp.x, cp.y, cp.z, '#9e8d7c', 12);
         sounds.crack(0.78);
@@ -724,8 +727,8 @@ function make(api) {
         sounds.hit(clamp(0.75 + speed * 0.04, 0.75, 1.35));
       }
 
-      // Ricochet chain feedback when hitting a 2nd+ distinct piece
-      if (isNewPiece && h.distinctPieces.size >= 2 && speed > 2.4) {
+      // Ricochet chain feedback when hitting a 2nd-3rd distinct piece
+      if (isNewPiece && h.distinctPieces.size >= 2 && h.distinctPieces.size <= 3 && speed > 2.4) {
         score += 2;
         api.score(score);
         addPopup(cp.x, cp.y + 0.65, `${h.distinctPieces.size}× CHAIN +2`, '#ffe878', 1.0);
@@ -733,12 +736,12 @@ function make(api) {
       }
 
       // Near-miss slow-mo when deflecting a hazard right in front of the cottage
-      if (cp.x > 1.8 && cp.y < 3.0 && h.nearMissReady && speed > 3.0) {
+      if (cp.x > 1.35 && cp.x < 2.6 && cp.y < 2.6 && h.nearMissReady && speed > 2.8) {
         h.nearMissReady = false;
         slowMo = 0.36;
-        score += 6;
+        score += 3;
         api.score(score);
-        addPopup(cp.x, cp.y + 0.75, 'CLOSE SAVE +6', '#ffd858', 1.2);
+        addPopup(cp.x, cp.y + 0.75, 'CLOSE SAVE +3', '#ffd858', 1.2);
         sounds.star(1.1);
       }
 
@@ -762,11 +765,10 @@ function make(api) {
     let kind = kindOverride;
     if (!kind) {
       const r = Math.random();
-      if (wave === 1) kind = 'boulder';
-      else if (wave === 2) kind = r < 0.6 ? 'boulder' : 'log';
-      else if (wave === 3) kind = r < 0.45 ? 'boulder' : r < 0.75 ? 'log' : 'barrel';
-      else if (wave === 4) kind = r < 0.32 ? 'boulder' : r < 0.58 ? 'log' : r < 0.8 ? 'barrel' : 'snowball';
-      else kind = r < 0.25 ? 'giant' : r < 0.48 ? 'boulder' : r < 0.7 ? 'log' : r < 0.86 ? 'barrel' : 'snowball';
+      if (wave <= 2) kind = 'boulder';
+      else if (wave === 3) kind = r < 0.55 ? 'boulder' : 'log';
+      else if (wave === 4) kind = r < 0.36 ? 'boulder' : r < 0.7 ? 'log' : 'barrel';
+      else kind = r < 0.22 ? 'giant' : r < 0.48 ? 'boulder' : r < 0.7 ? 'log' : r < 0.86 ? 'barrel' : 'snowball';
     }
 
     let mesh, body, baseR = 0.58;
@@ -866,6 +868,7 @@ function make(api) {
       stall: 0,
       nearMissReady: true,
       distinctPieces: new Set(),
+      hitTimes: new Map(),
       dead: false,
     };
     body.owner = haz;
@@ -1113,7 +1116,7 @@ function make(api) {
           const s = (0.25 + 0.75 * p.popT) * e;
           p.group.scale.set(p.targetScale.x * s, p.targetScale.y * s, p.targetScale.z * s);
         }
-        if (p.wobble > 0 || p.hits >= 3) {
+        if (p.wobble > 0 || p.hits >= 4) {
           if (p.wobble > 0) p.wobble = Math.max(0, p.wobble - dt);
           const amp = p.wobble > 0 ? Math.sin(t * 62) * p.wobble * 0.22 : Math.sin(t * 40 + p.id) * 0.025;
           p.group.position.x = p.pos.x + amp;
@@ -1134,12 +1137,12 @@ function make(api) {
         sounds.levelup();
       }
 
-      // Spawner cadence scales smoothly with wave
+      // Spawner cadence eases waves 1-2, then ramps steadily from wave 3 onward
       spawnTimer -= stepDt;
       if (spawnTimer <= 0) {
         spawnHazard();
-        if (wave >= 5 && Math.random() < 0.42) pendingPair = 0.75;
-        const waveFactor = Math.max(0.56, 1 - (wave - 1) * 0.08);
+        if (wave >= 5 && Math.random() < 0.38) pendingPair = 0.85;
+        const waveFactor = wave === 1 ? 1.18 : wave === 2 ? 1.05 : wave === 3 ? 0.92 : Math.max(0.6, 1 - (wave - 1) * 0.08);
         spawnTimer = K.spawnGap * waveFactor;
       }
       if (pendingPair > 0) {
@@ -1173,22 +1176,22 @@ function make(api) {
           }
         }
 
-        // 1) Quarry Pit catch (side valley hopper above cottage)
-        if (pos.x >= PIT_BOUNDS.xMin && pos.x <= PIT_BOUNDS.xMax && pos.y >= PIT_BOUNDS.yMin && pos.y <= PIT_BOUNDS.yMax) {
+        // 1) Carved Quarry Pit catch (strictly inside pit walls & below rim y <= 1.05)
+        if (pos.x >= PIT_BOUNDS.xMin && pos.x <= PIT_BOUNDS.xMax && pos.y >= -1.2 && pos.y <= PIT_BOUNDS.yMax) {
           scoreHazardPit(h, 'QUARRY CATCH');
           hazards.splice(i, 1);
           continue;
         }
 
         // 2) West Gorge drop (bounced back off left edge)
-        if (pos.x < -7.0 && pos.y < 6.9) {
+        if (pos.x < -6.3 && pos.y < 7.2) {
           scoreHazardPit(h, 'CLIFF DEFLECT');
           hazards.splice(i, 1);
           continue;
         }
 
-        // 3) Cottage impact (bottom-right valley terrace)
-        if (pos.x > 3.85 && pos.y < 2.95) {
+        // 3) Cottage impact (lower valley terrace in front of pit)
+        if (pos.x >= 1.98 && pos.x <= 3.45 && pos.y < 2.98) {
           if (h.kind === 'barrel') {
             explodeBarrel(h, pos);
           } else {
@@ -1213,7 +1216,7 @@ function make(api) {
         }
 
         // 4) Trapped / stopped hazard anywhere else on slope (scores less than steering to Quarry Pit)
-        if (spd < 0.55 && pos.x < 3.6) {
+        if (spd < 0.55 && pos.x < 1.98) {
           h.stall += stepDt;
           if (h.stall >= 2.1) {
             const caughtByCatcher = pieces.some((p) => p.bonus === 'catcher' && Math.hypot(p.pos.x - pos.x, p.pos.y - pos.y) < 1.8);
@@ -1282,7 +1285,7 @@ function make(api) {
       // Small-font labels batched together (FONT_SM set once)
       c.font = FONT_SM;
       c.textAlign = 'center';
-      const [pitX, pitY] = v.toScreen(4.85, 5.15, 0.2);
+      const [pitX, pitY] = v.toScreen(4.92, 3.65, 0.2);
       c.fillStyle = '#68ffe8ee';
       c.fillText('QUARRY PIT', clamp(pitX, 46, W - 46), clamp(pitY, sa.bottom + 24, H - 64));
 
@@ -1476,7 +1479,7 @@ export default {
   tick: 60,
   touch: 'fine',
   music: 'heroic',
-  goal: 240,
+  goal: 220,
   hint: 'Draw on the hillside to turn your strokes solid and steer rolling boulders into the quarry pit.',
   creator: 'Rob',
   make,
