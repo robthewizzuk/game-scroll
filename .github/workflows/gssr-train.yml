@@ -18,6 +18,9 @@ on:
       - 'scripts/gssr-train.py'
       - '.github/workflows/gssr-train.yml'
 
+permissions:
+  contents: read
+
 concurrency:
   group: gssr-train-${{ github.ref }}
   cancel-in-progress: true
