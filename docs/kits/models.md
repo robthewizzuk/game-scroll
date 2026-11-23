@@ -50,6 +50,10 @@ ring of leaves: a strawberry's top, a pineapple's crown), `bend()` and `helix()`
 (`scripts/gen3d-model/sheet.cjs ... review`) fits the sun's shadow map to each cell; over its old 30 m a 10 cm thing's
 shade was a staircase. (That staircase also drew dark dashes along small things' edges on WebGL.)
 
+A thing the PR check draws (`PROMPTS` in `scripts/gen3d-model/look-check.cjs`: the apple, the teapot, the donut, the
+crown, the mushroom, the canoe, the pirate ship...) fails at half again its triangles on main and over 2000. A redraw
+of one keeps `seg`, `smooth(pts, 2)`, `sides` and capsule `seg` low; a `smooth()` lathe at seg 56 is ~3,700 alone.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it

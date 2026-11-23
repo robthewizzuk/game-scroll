@@ -214,36 +214,84 @@ T('steak', 'food', .2, ['steak', 'ham'], [CRUST('#7a3a22', '#3a1a0c'), m('plasti
   { puff: around(28, a => .42 + .07 * Math.sin(a * 2 + .5) + .04 * Math.sin(a * 5)), depth: .13, slot: 0, rot: [-PI / 2, 0, 0], at: [0, .07, 0] },
   ...[-.2, -.07, .06, .19].map(x => box(.05, .008, .5 - Math.abs(x) * .7, x, .134, 0, 1, { rot: [0, .6, 0], round: .004 }))]);   // (grill marks seared into its top, not stood on it)
 T('bone', 'food', .25, ['bone', 'dog bone', 'bones'], [m('peel', '#efe6d0', { second: '#d8ccb0', speck: '#c8b898', streaks: .3, specks: .15, gloss: .1 })], [sweep([[-.38, .15, 0], [0, .15, 0], [.38, .15, 0]], [.08, .065, .08], 0, { sides: 24 }), ...[[-.38, .08], [-.38, -.08], [.38, .08], [.38, -.08]].map(([x, z]) => ball(.11, x, .15, z, 0, { seg: 28 }))]);
-T('cup of coffee', 'kitchen', .1, ['coffee', 'cup of coffee', 'cup of tea', 'tea', 'latte', 'espresso'], [m('plastic', '#f4f0e8'), m('leather', '#4a2a14')], [
-  lathe([[0, 0], [.3, 0], [.34, .02], [.38, .7], [.35, .7], [.31, .05], [0, .05]], 0, { seg: 36 }), cyl(.34, .02, 0, .6, 0, 1, { seg: 36 }), tor(.15, .04, .4, .38, 0, 0, { rot: [Math.PI / 2, 0, 0] }), cyl(.6, .04, 0, .02, 0, 0, { seg: 36 })]);
+// a cup's handle: an ear from (x0, y0) out and down to (x0, y1), round in a plane through the upright, w out, r thick
+const EAR = (x0, y0, y1, w, r, slot = 0) => sweep([[x0 - .02, y0, 0], [x0 + w * .7, y0 + .01, 0], [x0 + w, (y0 + y1) / 2 + (y0 - y1) * .15, 0], [x0 + w * .75, y1 + (y0 - y1) * .08, 0], [x0 - .02, y1, 0]], r, slot, { flat: [1, .7], sides: 18 });
+const SAUCER = (slot, R = .6) => lathe([[0, 0], [R * .5, 0], [R * .53, .02], [R * .6, .03], [R, .07], [R * 1.03, .09], [R * .98, .09], [R * .6, .055], [R * .5, .045], [0, .045]], slot, { seg: 56 });
+const ENAMEL = (colour = '#eef0f2') => m('plastic', colour, { gloss: .55 });
+T('cup of coffee', 'kitchen', .1, ['coffee', 'cup of coffee', 'cup of tea', 'tea', 'latte', 'espresso'], [m('plastic', '#f4f0e8', { gloss: .6 }), m('peel', '#4a2a14', { second: '#c89a6a', speck: '#e8c8a0', streaks: .7, specks: .1, gloss: .8 })], [
+  lathe([[0, .045], [.24, .045], [.27, .06], [.3, .09], [.38, .7], [.385, .72], [.375, .73], [.355, .72], [.29, .12], [0, .12]], 0, { seg: 48 }), cyl(.35, .02, 0, .62, 0, 1, { seg: 48 }),
+  EAR(.36, .6, .3, .18, .03), SAUCER(0)]);
 
 // ================================================================ kitchen
-T('mug', 'kitchen', .11, ['mug', 'mugs', 'tankard'], [m('plastic', '#3a72c8')], [lathe([[0, 0], [.33, 0], [.35, .02], [.35, .8], [.31, .8], [.31, .05], [0, .05]], 0, { seg: 36 }), tor(.2, .05, .38, .42, 0, 0, { rot: [Math.PI / 2, 0, 0] })]);
-T('cup', 'kitchen', .09, ['cup', 'teacup', 'cups'], [m('plastic', '#f4f0e8'), m('plastic', '#3a72c8')], [lathe([[0, 0], [.22, 0], [.24, .03], [.4, .55], [.37, .55], [.21, .06], [0, .06]], 0, { seg: 36 }), tor(.12, .03, .4, .32, 0, 0, { rot: [Math.PI / 2, 0, 0] }), lathe([[0, 0], [.5, 0], [.55, .04], [0, .04]], 1, { seg: 36 })]);
-T('teapot', 'kitchen', .25, ['teapot', 'tea pot'], [m('plastic', '#f2ead8'), m('plastic', '#3a72c8')], [
-  lathe([[0, 0], [.3, 0], [.42, .12], [.45, .32], [.36, .52], [.15, .58], [0, .58]], 0, { seg: 36 }), lathe([[0, .56], [.16, .56], [.12, .64], [0, .68]], 1), ball(.05, 0, .7, 0, 1),
-  cap([.35, .2, 0], [.72, .5, 0], .06), tor(.17, .045, -.48, .32, 0, 0, { rot: [Math.PI / 2, 0, 0] })]);
-T('bowl', 'kitchen', .18, ['bowl', 'bowls', 'dish'], [m('plastic', '#d8e0e8')], [lathe([[0, 0], [.28, 0], [.32, .03], [.5, .28], [.48, .3], [.29, .06], [0, .06]], 0, { seg: 40 })]);
-T('plate', 'kitchen', .25, ['plate', 'plates', 'saucer'], [m('plastic', '#f4f2ee')], [lathe([[0, 0], [.32, 0], [.35, .02], [.5, .07], [.49, .08], [.33, .035], [0, .035]], 0, { seg: 48 })]);
-T('frying pan', 'kitchen', .45, ['frying pan', 'pan', 'skillet', 'wok'], [m('gunmetal', '#2a2c30'), m('wood', '#6a4426')], [lathe([[0, 0], [.3, 0], [.34, .02], [.38, .12], [.36, .12], [.31, .03], [0, .03]], 0, { seg: 40 }), box(.45, .05, .07, .58, .1, 0, 1, { rot: [0, 0, .12] })]);
-T('saucepan', 'kitchen', .35, ['saucepan', 'cooking pot', 'stockpot'], [m('brushed', '#c0c6cc'), m('plastic', '#1e1e22')], [lathe([[0, 0], [.32, 0], [.34, .02], [.34, .45], [.31, .45], [.31, .04], [0, .04]], 0, { seg: 40 }), box(.4, .05, .07, .55, .4, 0, 1, { rot: [0, 0, .1] })]);
-T('jar', 'kitchen', .15, ['jar', 'jars', 'jam jar', 'honey jar', 'pickle jar'], [GLASS(), m('brushed', '#c8a040'), m('plastic', '#e08a1a')], [
-  lathe([[0, 0], [.32, 0], [.36, .05], [.36, .7], [.3, .78], [.26, .8], [0, .8]], 0, { seg: 36 }), cyl(.29, .12, 0, .86, 0, 1, { seg: 36 }), cyl(.33, .55, 0, .33, 0, 2, { seg: 36 })]);
-T('bottle', 'kitchen', .3, ['bottle', 'bottles', 'wine bottle', 'beer bottle'], [GLASS('#2a6a3a', .75), m('paint', '#e8e0c8')], [lathe([[0, 0], [.16, 0], [.17, .02], [.17, .55], [.12, .68], [.06, .78], [.06, .95], [.07, .97], [0, .97]], 0, { seg: 32 }), cyl(.172, .22, 0, .3, 0, 1, { seg: 32 })]);
+T('mug', 'kitchen', .11, ['mug', 'mugs', 'tankard'], [m('plastic', '#3a72c8', { gloss: .6 })], [
+  lathe([[0, 0], [.31, 0], [.34, .02], [.35, .06], [.35, .78], [.345, .8], [.33, .805], [.315, .8], [.31, .78], [.31, .08], [0, .08]], 0, { seg: 56 }), EAR(.34, .66, .22, .24, .05)]);
+T('cup', 'kitchen', .09, ['cup', 'teacup', 'cups'], [m('plastic', '#f4f0e8', { gloss: .6 }), m('plastic', '#3a72c8', { gloss: .6 })], [
+  lathe([[0, .045], [.2, .045], [.22, .06], [.25, .09], [.4, .55], [.405, .57], [.395, .575], [.375, .56], [.23, .11], [0, .11]], 0, { seg: 48 }), EAR(.36, .48, .22, .14, .025), SAUCER(1, .55), tor(.398, .008, 0, .565, 0, 1, { tubSeg: 48 })]);
+T('teapot', 'kitchen', .25, ['teapot', 'tea pot'], [m('plastic', '#f2ead8', { gloss: .6 }), m('plastic', '#3a72c8', { gloss: .6 })], [   // (the picture check draws it: at most half again main's triangles)
+  lathe(smooth([[0, 0], [.26, 0], [.3, .02], [.4, .1], [.46, .25], [.45, .42], [.34, .54], [.2, .58], [0, .58]], 2), 0, { seg: 32 }),
+  lathe(smooth([[0, .56], [.2, .56], [.19, .6], [.12, .65], [0, .67]], 2), 1, { seg: 28 }), lathe([[0, .66], [.04, .66], [.05, .7], [.03, .74], [0, .75]], 1, { seg: 16 }),
+  sweep([[.36, .16, 0], [.5, .22, 0], [.6, .34, 0], [.68, .48, 0], [.75, .55, 0]], [.1, .075, .055, .042, .04], 0, { sides: 12, smooth: 3 }),
+  sweep([[-.36, .46, 0], [-.55, .48, 0], [-.63, .32, 0], [-.56, .16, 0], [-.4, .13, 0]], .045, 0, { flat: [1, .65], sides: 10, smooth: 3 }),
+  tor(.462, .012, 0, .32, 0, 1, { seg: 4, tubSeg: 36 })]);
+T('bowl', 'kitchen', .18, ['bowl', 'bowls', 'dish'], [m('plastic', '#d8e0e8', { gloss: .55 }), m('plastic', '#3a72c8', { gloss: .55 })], [
+  lathe([[0, 0], [.2, 0], [.22, .02], [.23, .05], [.3, .08], [.45, .22], [.5, .3], [.495, .312], [.48, .31], [.43, .23], [.29, .11], [0, .11]], 0, { seg: 56 }), tor(.49, .008, 0, .3, 0, 1, { tubSeg: 56 })]);
+T('plate', 'kitchen', .25, ['plate', 'plates', 'saucer'], [m('plastic', '#f4f2ee', { gloss: .6 }), m('plastic', '#3a72c8', { gloss: .6 })], [
+  lathe([[0, .005], [.25, .005], [.26, 0], [.29, 0], [.3, .012], [.33, .02], [.36, .03], [.5, .065], [.505, .075], [.495, .08], [.36, .05], [.33, .04], [0, .04]], 0, { seg: 64 }), tor(.455, .005, 0, .069, 0, 1, { tubSeg: 64, scale: [1, .5, 1] })]);
+T('frying pan', 'kitchen', .45, ['frying pan', 'pan', 'skillet', 'wok'], [m('gunmetal', '#2a2c30'), m('wood', '#6a4426'), m('brushed', '#9aa0a8')], [
+  lathe([[0, 0], [.3, 0], [.34, .01], [.37, .04], [.4, .13], [.41, .14], [.395, .145], [.36, .055], [.32, .035], [0, .035]], 0, { seg: 64 }),
+  box(.1, .05, .06, .44, .12, 0, 2, { round: .015, rot: [0, 0, .12] }), ...[-.018, .018].map(z => ball(.012, .4, .11, z, 2)),
+  sweep([[.47, .13, 0], [.62, .16, 0], [.8, .19, 0], [.9, .2, 0]], [.03, .036, .036, .032], 1, { flat: [1, .62], sides: 20 }), tor(.016, .006, .87, .2, 0, 2, { rot: [0, 0, .1] })]);
+T('saucepan', 'kitchen', .35, ['saucepan', 'cooking pot', 'stockpot'], [m('brushed', '#c0c6cc'), m('plastic', '#1e1e22'), GLASS('#d4e8ee', .3)], [
+  lathe([[0, 0], [.3, 0], [.33, .015], [.34, .04], [.34, .45], [.35, .46], [.33, .465], [.32, .45], [.32, .05], [0, .05]], 0, { seg: 56 }),
+  lathe(smooth([[0, .54], [.2, .53], [.3, .49], [.345, .465], [0, .465]]), 2, { seg: 48 }), tor(.34, .012, 0, .468, 0, 0, { tubSeg: 56 }), lathe(smooth([[0, .54], [.05, .54], [.06, .57], [.04, .6], [0, .61]]), 1),
+  box(.08, .05, .06, .37, .38, 0, 0, { round: .015 }), sweep([[.4, .39, 0], [.6, .42, 0], [.8, .45, 0]], [.026, .03, .028], 1, { flat: [1, .7] })]);
+T('jar', 'kitchen', .15, ['jar', 'jars', 'jam jar', 'honey jar', 'pickle jar'], [GLASS(), m('brushed', '#c8a040'), m('plastic', '#e08a1a', { gloss: .7 }), m('paint', '#f2ead8', { wear: 0 })], [
+  lathe([[0, 0], [.32, 0], [.36, .05], [.36, .7], [.3, .78], [.26, .8], [0, .8]], 0, { seg: 48 }), lathe([[0, .8], [.3, .8], [.31, .82], [.31, .9], [.29, .92], [0, .92]], 1, { seg: 48, ribs: 40, rib: .015 }),
+  cyl(.33, .55, 0, .33, 0, 2, { seg: 48 }), cyl(.362, .26, 0, .38, 0, 3, { seg: 48, uv: [1, 1] })]);
+T('bottle', 'kitchen', .3, ['bottle', 'bottles', 'wine bottle', 'beer bottle'], [GLASS('#2a6a3a', .75), m('paint', '#e8e0c8', { wear: 0 }), m('brushed', '#b89040')], [
+  lathe([[0, 0], [.14, 0], [.16, .01], [.17, .03], [.17, .55], [.12, .68], [.065, .78], [.06, .95], [.07, .955], [.07, .97], [0, .97]], 0, { seg: 40 }),
+  cyl(.172, .22, 0, .3, 0, 1, { seg: 40 }), cyl(.072, .1, 0, .92, 0, 2, { seg: 32 }), cylT(.066, .08, .07, 0, .83, 0, 1, { seg: 32 })]);
 T('wine glass', 'kitchen', .2, ['wine glass', 'glass', 'champagne glass', 'chalice glass'], [GLASS(), m('plastic', '#7a1020', { transparent: true, opacity: .85 })], [
-  lathe([[0, 0], [.24, 0], [.24, .015], [.04, .03], [.025, .1], [.025, .42], [.06, .48], [.17, .55], [.23, .7], [.21, .95], [.2, .95], [.215, .7], [.16, .565], [.05, .51], [0, .5]], 0, { seg: 40 }),
-  lathe([[0, .515], [.06, .52], [.15, .57], [.2, .66], [0, .66]], 1, { seg: 40 })]);
-T('glass of water', 'kitchen', .12, ['glass of water', 'tumbler', 'drinking glass', 'water glass'], [GLASS(), GLASS('#8ac8e8', .6)], [lathe([[0, 0], [.28, 0], [.32, .9], [.3, .9], [.26, .05], [0, .05]], 0, { seg: 36 }), cylT(.29, .265, .6, 0, .35, 0, 1, { seg: 36 })]);
-T('can', 'kitchen', .12, ['can', 'tin', 'tin can', 'soda can', 'can of soda', 'can of beans'], [m('paint', '#d82a2a'), m('brushed', '#c8ced6')], [cyl(.3, .82, 0, .45, 0, 0, { seg: 32 }), cylT(.27, .3, .04, 0, .88, 0, 1, { seg: 32 }), cylT(.3, .27, .04, 0, .02, 0, 1, { seg: 32 })]);
-T('jug', 'kitchen', .25, ['jug', 'pitcher', 'milk jug', 'water jug'], [m('plastic', '#e8ecf0')], [lathe([[0, 0], [.3, 0], [.38, .3], [.34, .6], [.3, .85], [.34, .92], [.31, .92], [.27, .85], [0, .85]], 0, { seg: 36 }), tor(.22, .05, -.38, .5, 0, 0, { rot: [Math.PI / 2, -Math.PI / 2, 0], arc: Math.PI, scale: [1, 1.3, 1] }), cone(.1, .16, .3, .86, 0, 0, { rot: [0, 0, -1.2] })]);
-T('vase', 'kitchen', .35, ['vase', 'vases', 'urn', 'amphora'], [m('plastic', '#3a6ab8'), m('paint', '#f2e8cf')], [lathe([[0, 0], [.22, 0], [.24, .03], [.4, .3], [.36, .55], [.16, .78], [.18, .95], [.22, 1], [.19, 1], [.14, .82], [0, .82]], 0, { seg: 40 }), tor(.385, .02, 0, .35, 0, 1, { tubSeg: 40 })]);
-T('candle', 'kitchen', .2, ['candle', 'candles', 'candlestick'], [m('plastic', '#f2ead0'), m('crystal', '#ffb030', { glow: 2 }), m('brushed', '#c8a040')], [cyl(.12, .62, 0, .41, 0), cyl(.006, .06, 0, .74, 0, 0), sball(.05, 0, .82, 0, 1, { scale: [1, 2, 1] }), lathe([[0, 0], [.35, 0], [.3, .05], [.13, .08], [.15, .12], [0, .12]], 2)]);
-T('basket', 'kitchen', .35, ['basket', 'baskets', 'hamper', 'picnic basket', 'wicker basket'], [m('thatch', '#c49a5a')], [lathe([[0, 0], [.32, 0], [.42, .4], [.39, .42], [.29, .04], [0, .04]], 0, { seg: 30 }), tor(.36, .03, 0, .42, 0, 0, { rot: [-Math.PI / 2, 0, 0], arc: Math.PI })]);
-T('toaster', 'kitchen', .25, ['toaster'], [m('brushed', '#c8ced6'), m('plastic', '#1e1e22')], [box(.8, .55, .45, 0, .28, 0, 0, { round: .1 }), box(.5, .04, .08, 0, .56, .1, 1), box(.5, .04, .08, 0, .56, -.1, 1), box(.06, .2, .06, .43, .35, 0, 1)]);
-T('fridge', 'kitchen', 1.8, ['fridge', 'refrigerator', 'freezer'], [m('paint', '#eef0f2'), m('brushed', '#b8c0c8')], [box(.5, 1, .42, 0, .5, -.015, 0, { round: .03 }), ...part('door@right', [box(.5, 1, .03, 0, .5, .21, 0, { round: .012 }), box(.02, .2, .03, .2, .7, .24, 1), box(.02, .15, .03, .2, .38, .24, 1), box(.5, .006, .01, 0, .55, .226, 1)])]);
-T('oven', 'kitchen', .9, ['oven', 'cooker', 'stove'], [m('paint', '#eef0f2'), SCREEN('#202428'), m('plastic', '#1e1e22')], [box(.9, .95, .8, 0, .475, 0, 0, { round: .02 }), box(.7, .45, .02, 0, .4, .4, 1), ...ring(4, (a, i) => cyl(.04, .04, -.3 + i * .2, .85, .41, 2, { rot: [Math.PI / 2, 0, 0] }))]);
-T('microwave', 'kitchen', .5, ['microwave', 'microwave oven'], [m('paint', '#e8eaec'), SCREEN('#202428'), m('plastic', '#1e1e22')], [box(1, .58, .7, 0, .29, 0, 0, { round: .03 }), box(.65, .45, .02, -.12, .29, .35, 1), box(.18, .45, .02, .38, .29, .35, 2)]);
-T('rolling pin', 'kitchen', .45, ['rolling pin'], [m('wood', '#c89a62')], [cyl(.12, .66, 0, .14, 0, 0, { rot: [0, 0, Math.PI / 2] }), cyl(.05, .2, .42, .14, 0, 0, { rot: [0, 0, Math.PI / 2] }), cyl(.05, .2, -.42, .14, 0, 0, { rot: [0, 0, Math.PI / 2] })]);
+  lathe([[0, 0], [.24, 0], [.24, .015], [.04, .03], [.025, .1], [.025, .42], [.06, .48], [.17, .55], [.23, .7], [.21, .95], [.2, .95], [.215, .7], [.16, .565], [.05, .51], [0, .5]], 0, { seg: 48 }),
+  lathe([[0, .515], [.06, .52], [.15, .57], [.2, .66], [0, .66]], 1, { seg: 48 })]);
+T('glass of water', 'kitchen', .12, ['glass of water', 'tumbler', 'drinking glass', 'water glass'], [GLASS(), GLASS('#8ac8e8', .6)], [
+  lathe([[0, 0], [.28, 0], [.32, .9], [.3, .9], [.26, .07], [0, .07]], 0, { seg: 48 }), cylT(.29, .265, .6, 0, .37, 0, 1, { seg: 48 }),
+  box(.16, .14, .16, -.06, .64, .03, 0, { rot: [.3, .5, .2], round: .03 }), box(.14, .12, .14, .1, .63, -.06, 0, { rot: [-.2, 1.1, .3], round: .03 })]);
+T('can', 'kitchen', .12, ['can', 'tin', 'tin can', 'soda can', 'can of soda', 'can of beans'], [m('paint', '#d82a2a', { wear: 0 }), m('brushed', '#c8ced6')], [
+  cyl(.3, .76, 0, .45, 0, 0, { seg: 48 }), lathe([[0, .83], [.24, .83], [.25, .85], [.27, .9], [.285, .91], [.27, .915], [.255, .9], [.23, .86], [0, .86]], 1, { seg: 48 }),
+  lathe([[.3, .83], [.28, .87], [.27, .9], [.25, .9]], 1, { seg: 48 }), lathe([[0, .02], [.22, 0], [.26, .015], [.3, .07], [0, .07]], 1, { seg: 48 }),
+  tor(.04, .012, .06, .875, 0, 1, { scale: [1.4, 1, 1] }), box(.08, .01, .05, .12, .872, 0, 1, { round: .004 })]);
+T('jug', 'kitchen', .25, ['jug', 'pitcher', 'milk jug', 'water jug'], [m('plastic', '#e8ecf0', { gloss: .6 })], [
+  lathe([[0, 0], [.27, 0], [.3, .02], [.38, .3], [.34, .6], [.3, .85], [.34, .92], [.33, .93], [.31, .92], [.27, .85], [0, .85]], 0, { seg: 56 }),
+  sweep([[-.33, .78, 0], [-.52, .76, 0], [-.6, .55, 0], [-.52, .3, 0], [-.37, .22, 0]], .05, 0, { flat: [1, .6] }), cone(.1, .16, .3, .86, 0, 0, { rot: [0, 0, -1.2] })]);
+T('vase', 'kitchen', .35, ['vase', 'vases', 'urn', 'amphora'], [m('plastic', '#3a6ab8', { gloss: .7 }), m('paint', '#f2e8cf', { wear: 0 })], [
+  lathe(smooth([[0, 0], [.2, 0], [.24, .03], [.4, .3], [.36, .55], [.16, .78], [.18, .95], [.22, 1], [.19, 1.005], [.14, .82], [0, .82]]), 0, { seg: 56 }), tor(.395, .012, 0, .32, 0, 1, { tubSeg: 56 }), tor(.375, .008, 0, .42, 0, 1, { tubSeg: 56 }), tor(.17, .01, 0, .85, 0, 1, { tubSeg: 40 })]);
+T('candle', 'kitchen', .2, ['candle', 'candles', 'candlestick'], [m('plastic', '#f2ead0'), m('crystal', '#ffb030', { glow: 2 }), m('brushed', '#c8a040'), m('plastic', '#1a1a1a')], [
+  cyl(.12, .62, 0, .41, 0), lathe([[0, .72], [.12, .72], [.11, .74], [.06, .73], [0, .72]], 0), ...ring(5, (a, i) => sweep([[Math.cos(a) * .12, .72, Math.sin(a) * .12], [Math.cos(a) * .126, .64 - .05 * (i % 3), Math.sin(a) * .126], [Math.cos(a) * .124, .55 - .1 * (i % 2), Math.sin(a) * .124]], [.022, .018, .012], 0)),
+  sweep([[0, .72, 0], [.004, .77, 0], [.012, .8, 0]], .007, 3), lathe(smooth([[0, 0], [.035, .03], [.045, .07], [.03, .12], [0, .16]]), 1, { at: [.01, .78, 0] }),
+  lathe([[0, 0], [.35, 0], [.36, .02], [.3, .05], [.13, .08], [.15, .12], [.13, .13], [0, .13]], 2, { seg: 48 }), sweep([[.34, .04, 0], [.48, .08, 0], [.5, .16, 0], [.44, .2, 0], [.38, .14, 0]], .018, 2)]);
+T('basket', 'kitchen', .35, ['basket', 'baskets', 'hamper', 'picnic basket', 'wicker basket'], [m('thatch', '#c49a5a')], [
+  lathe([[0, 0], [.32, 0], [.42, .4], [.39, .42], [.29, .04], [0, .04]], 0, { seg: 48, ribs: 24, rib: .02 }), tor(.41, .025, 0, .41, 0, 0, { tubSeg: 48 }), tor(.33, .02, 0, .03, 0, 0, { tubSeg: 48 }),
+  sweep(Array.from({ length: 13 }, (_, i) => { const a = i / 12 * PI; return [Math.cos(a) * .38, .41 + Math.sin(a) * .36, 0]; }), .025, 0, { twist: 12, faces: 4, face: .3 })]);
+T('toaster', 'kitchen', .25, ['toaster'], [m('brushed', '#c8ced6'), m('plastic', '#1e1e22'), m('plastic', '#d8282a', { gloss: .6 })], [
+  box(.8, .55, .45, 0, .3, 0, 0, { round: .1 }), box(.82, .05, .47, 0, .04, 0, 1, { round: .02 }), ...[.1, -.1].map(z => box(.5, .02, .07, 0, .575, z, 1, { round: .01 })),
+  box(.04, .3, .05, .4, .35, 0, 1, { round: .01 }), box(.07, .04, .06, .44, .42, 0, 2, { round: .015 }), cyl(.035, .03, .41, .2, .1, 1, { rot: [0, 0, PI / 2] }), box(.6, .006, .01, 0, .48, .226, 1)]);
+T('fridge', 'kitchen', 1.8, ['fridge', 'refrigerator', 'freezer'], [ENAMEL(), m('brushed', '#b8c0c8'), m('plastic', '#2a2c30')], [
+  box(.5, .97, .42, 0, .5, -.015, 0, { round: .03 }), box(.48, .04, .02, 0, .02, .19, 2, { round: .005 }), ...[-.2, .2].map(x => cyl(.02, .02, x, .01, .15, 2)),
+  ...part('door@right', [box(.5, .62, .03, 0, .34, .21, 0, { round: .012 }), box(.025, .3, .03, .2, .5, .24, 1, { round: .01 }), box(.1, .02, .006, -.15, .58, .226, 1, { round: .003 })]),
+  ...part('door@right', [box(.5, .34, .03, 0, .82, .21, 0, { round: .012 }), box(.025, .14, .03, .2, .75, .24, 1, { round: .01 })]), box(.5, .008, .01, 0, .652, .222, 2)]);
+T('oven', 'kitchen', .9, ['oven', 'cooker', 'stove'], [ENAMEL(), SCREEN('#202428'), m('plastic', '#1e1e22'), m('brushed', '#b8c0c8')], [
+  box(.9, .9, .8, 0, .47, 0, 0, { round: .02 }), box(.9, .04, .8, 0, .02, 0, 2, { round: .01 }), box(.9, .2, .05, 0, 1.0, -.375, 0, { round: .015 }),
+  ...[[-.2, -.15, .13], [.2, -.15, .1], [-.2, .17, .1], [.2, .17, .13]].flatMap(([x, z, r]) => [cyl(r, .015, x, .93, z, 2, { seg: 32 }), tor(r * .6, .008, x, .94, z, 2), tor(r * .3, .008, x, .94, z, 2)]),
+  ...ring(4, (a, i) => cyl(.035, .04, -.3 + i * .2, .97, -.33, 2, { rot: [PI / 2, 0, 0] })), cyl(.015, .02, .36, .97, -.345, 1, { rot: [PI / 2, 0, 0] }),
+  ...part('door', [box(.82, .58, .03, 0, .4, .41, 0, { round: .01 }), box(.62, .32, .02, 0, .38, .43, 1, { round: .02 }), sweep([[-.32, .64, .44], [-.3, .66, .48], [.3, .66, .48], [.32, .64, .44]], .016, 3)]),
+  box(.82, .12, .03, 0, .1, .41, 0, { round: .01 }), box(.2, .02, .02, 0, .12, .43, 3, { round: .008 })]);
+T('microwave', 'kitchen', .5, ['microwave', 'microwave oven'], [ENAMEL('#e8eaec'), SCREEN('#202428'), m('plastic', '#1e1e22'), m('crystal', '#5af07a', { glow: 1.2 })], [
+  box(1, .58, .7, 0, .29, 0, 0, { round: .03 }), ...[-.4, .4].flatMap(x => [-.28, .28].map(z => cyl(.025, .02, x, .01, z, 2))),
+  ...part('door', [box(.72, .5, .03, -.12, .3, .36, 0, { round: .015 }), box(.55, .38, .02, -.14, .3, .38, 1, { round: .03 }), box(.03, .3, .04, .2, .3, .385, 2, { round: .01 })]),
+  box(.2, .5, .02, .37, .3, .355, 2, { round: .01 }), box(.15, .06, .01, .37, .48, .366, 3, { round: .005 }),
+  ...Array.from({ length: 9 }, (_, i) => box(.035, .03, .012, .33 + (i % 3) * .042, .38 - Math.floor(i / 3) * .05, .368, 0, { round: .006 })), cyl(.035, .02, .37, .14, .37, 0, { rot: [PI / 2, 0, 0] })]);
+T('rolling pin', 'kitchen', .45, ['rolling pin'], [m('wood', '#c89a62')], [sweep([[-.5, .13, 0], [-.42, .13, 0], [-.36, .13, 0], [-.3, .13, 0], [0, .13, 0], [.3, .13, 0], [.36, .13, 0], [.42, .13, 0], [.5, .13, 0]], [.045, .055, .05, .12, .125, .12, .05, .055, .045], 0, { sides: 32, smooth: 3 })]);
 T('spoon', 'kitchen', .18, ['spoon', 'ladle', 'wooden spoon'], [m('brushed', '#c8ced6')], [
   S(ball(.13, .3, .07, 0, 0, { scale: [1.45, .4, 1] })), S(ball(.12, .31, .11, 0, 0, { scale: [1.4, .35, .9], cut: true })),
   S(cap([.12, .06, 0], [-.2, .08, 0], .022)), S(cap([-.2, .08, 0], [-.45, .12, 0], .032, 0, { scale: [1, .5, 1] }))], { blend: .03 });
@@ -1246,8 +1294,9 @@ T('bowl of soup', 'food', .2, ['bowl of soup', 'soup', 'soups', 'stew', 'bowl of
   R(lathe([[0, 0], [.22, 0], [.25, .03], [.45, .32], [.43, .33], [.23, .06], [0, .06]], 0, { seg: 40 })), cyl(.42, .02, 0, .28, 0, 1, { seg: 40 }), ...[[.1, .05], [-.12, .1], [.05, -.15], [-.05, -.02]].map(([x, z]) => R({ ball: .03, at: [x, .295, z], slot: 2, scale: [1, .4, 1] })),
   cap([.18, .3, .05], [.6, .5, .2], .018, 3), R({ ball: .07, at: [.16, .29, .04], slot: 3, scale: [1.3, .35, 1] })]);
 T('kettle', 'kitchen', .28, ['kettle', 'kettles', 'electric kettle', 'tea kettle', 'whistling kettle'], [m('brushed', '#d8dee6'), m('plastic', '#1a1a1c'), m('plastic', '#e8282a')], [
-  R(lathe(smooth([[0, 0], [.34, 0], [.36, .05], [.36, .4], [.3, .56], [.16, .62], [0, .63]]), 0, { seg: 36 })), ...tube([[-.18, .56, 0], [-.1, .78, 0], [.1, .78, 0], [.18, .56, 0]], .04, 1), ball(.05, 0, .65, 0, 1),
-  cap([.3, .22, 0], [.52, .48, 0], .05, 0), cap([.52, .48, 0], [.58, .52, 0], .035, 0), box(.05, .05, .02, -.1, .78, .04, 2, { round: .01 })]);
+  lathe(smooth([[0, 0], [.34, 0], [.36, .05], [.36, .4], [.3, .56], [.16, .62], [0, .63]]), 0, { seg: 56 }), lathe([[0, 0], [.37, 0], [.38, .02], [.37, .06], [0, .06]], 1, { seg: 56 }),
+  sweep([[-.2, .55, 0], [-.18, .72, 0], [-.06, .8, 0], [.08, .8, 0], [.18, .72, 0], [.2, .55, 0]], .04, 1, { flat: [1, .7] }), lathe(smooth([[0, .62], [.06, .62], [.07, .65], [.04, .69], [0, .7]]), 1),
+  sweep([[.3, .2, 0], [.42, .3, 0], [.5, .42, 0], [.56, .5, 0], [.6, .53, 0]], [.075, .055, .045, .038, .036], 0), box(.05, .05, .02, -.1, .79, .04, 2, { round: .01 })]);
 T('kitchen knife', 'kitchen', .3, ['kitchen knife', 'kitchen knives', 'chef knife', 'cooking knife', 'bread knife', 'carving knife', 'butcher knife', 'meat cleaver'], [m('brushed', '#d8dee6'), m('plastic', '#1a1a1c'), m('brushed', '#a8aeb6')], [
   ext([[0, 0], [.56, 0], [.6, .03], [.52, .1], [0, .14]], .012, .02, .5, 0, 0, { bevel: .002 }), box(.36, .1, .05, -.2, .57, 0, 1, { round: .02 }), ...[-.3, -.2, -.1].map(x => cyl(.012, .055, x, .57, 0, 2, { rot: [PI / 2, 0, 0] }))]);
 T('chopping board', 'kitchen', .4, ['chopping board', 'chopping boards', 'cutting board', 'cutting boards', 'bread board', 'cheese board', 'serving board'], [m('wood', '#d8a868'), m('wood', '#b8844a')], [
@@ -1261,7 +1310,8 @@ T('croissant', 'food', .15, ['croissant', 'croissants', 'pastry', 'pastries', 'd
 T('salt shaker', 'kitchen', .1, ['salt shaker', 'salt shakers', 'pepper shaker', 'salt', 'pepper pot', 'salt cellar', 'cruet'], [GLASS('#e8f0f4', .5), m('brushed', '#d8dee6'), m('fabric', '#f8f8f4')], [
   R(lathe([[0, 0], [.22, 0], [.26, .1], [.22, .6], [0, .6]], 0, { seg: 8 })), R(lathe([[0, .02], [.2, .02], [.22, .4], [0, .4]], 2, { seg: 8 })), R(lathe(smooth([[0, .58], [.24, .58], [.22, .74], [.1, .82], [0, .83]]), 1, { seg: 24 }))]);
 T('ketchup bottle', 'kitchen', .2, ['ketchup bottle', 'ketchup', 'tomato sauce', 'sauce bottle', 'mustard', 'mustard bottle', 'mayo', 'mayonnaise', 'hot sauce'], [m('plastic', '#c8141a', { gloss: .8 }), m('plastic', '#f4f0e6'), m('plastic', '#3a8a3a')], [
-  R(lathe(smooth([[0, 0], [.26, 0], [.28, .1], [.28, .6], [.2, .74], [.12, .8], [0, .8]]), 0, { seg: 32 })), cylT(.1, .14, .12, 0, .84, 0, 1, { seg: 24 }), cone(.05, .08, 0, .9, 0, 1, { seg: 12 }), box(.34, .22, .02, 0, .38, .27, 1, { round: .02 }), R({ ball: .06, at: [0, .4, .285], slot: 0, scale: [1, 1, .3] }), R({ ball: .02, at: [.02, .46, .29], slot: 2 })]);
+  lathe(smooth([[0, 0], [.24, 0], [.27, .03], [.28, .1], [.28, .6], [.2, .74], [.12, .8], [0, .8]]), 0, { seg: 48 }), lathe([[0, .78], [.1, .78], [.14, .8], [.14, .9], [.11, .92], [0, .92]], 1, { seg: 40, ribs: 24, rib: .03 }),
+  cylT(.03, .06, .1, 0, .97, 0, 1, { seg: 20 }), cyl(.284, .3, 0, .38, 0, 1, { seg: 48 }), R({ ball: .07, at: [0, .4, .29], slot: 0, scale: [1, 1, .3] }), ...[-1, 1].map(s => blade([[0, .47, .29], [s * .04, .5, .29], [s * .08, .49, .285]], .025, 2, { normal: [0, 0, 1], thin: .3 }))]);
 T('cheese wheel', 'food', .4, ['cheese wheel', 'wheel of cheese', 'cheese wheels', 'round of cheese', 'brie', 'camembert', 'whole cheese'], [m('plastic', '#f0c840'), m('peel', '#e8a830', { second: '#d89020', speck: '#f0c870', streaks: .4, specks: .3, gloss: .1 }), m('plastic', '#f4d860')], [
   R(lathe(smooth([[0, 0], [.46, 0], [.5, .05], [.5, .25], [.46, .3], [0, .3]]), 1, { seg: 40 })), ext([[0, 0], [.47, -.18], [.47, .18]], .27, .4, .15, 0, 2, { rot: [PI / 2, 0, 0], bevel: .005 })]);
 T('roast chicken', 'food', .3, ['roast chicken', 'roast chickens', 'roast turkey', 'cooked chicken', 'christmas turkey', 'roast', 'sunday roast', 'turkey dinner'], [CRUST('#c8782a', '#7a3a10'), CRUST('#a85a20', '#6a2a0c'), m('plastic', '#f4f0e6'), m('plastic', '#f8f6f0', { gloss: .8 })], [
