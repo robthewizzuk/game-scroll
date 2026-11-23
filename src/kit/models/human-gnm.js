@@ -6,6 +6,7 @@
 // ways heads differ most, and gives the outlines a face is built along (the eyes' openings and middles, where the lips meet, their red,
 // the wings of the nose); human-gnm-data.js, 2.9 MB, the whole skin, is loaded only to sculpt one (gnmReady()).
 import { K, STEPS, CLASSES, MARKS, P0, PW, HASH } from './human-gnm-marks.js';
+import { core, meshGrids } from './sculpt-core.js';
 export { HASH as GNM_HASH };
 const sqrt = Math.sqrt, mn = Math.min, mx = Math.max, abs = Math.abs, fl = Math.floor;
 
@@ -72,69 +73,74 @@ export function meshField(V, I, { cell = .001, band = .002, coarse = .004, pad =
   };
   const ib = [0, 0, 0], ie = [0, 0, 0];
   const span = (t, g, n, r) => { for (let a = 0; a < 3; a++) { const v0 = V[I[t * 3] * 3 + a], v1 = V[I[t * 3 + 1] * 3 + a], v2 = V[I[t * 3 + 2] * 3 + a]; ib[a] = mx(0, Math.ceil((mn(v0, v1, v2) - r - lo[a]) / g)); ie[a] = mn(n[a] - 1, fl((mx(v0, v1, v2) + r - lo[a]) / g)); } };
-  // ---- the coarse grid
   const C = coarse, cn = [0, 1, 2].map(a => Math.ceil((hi[a] - lo[a]) / C) + 1), [cx, cy, cz] = cn, cxy = cx * cy, NC = cxy * cz;
-  const CD = new Float32Array(NC).fill(1e9), CP = new Float32Array(NC * 3), CS = new Int8Array(NC);
-  for (let t = 0; t < nt; t++) {
-    span(t, C, cn, 1.5 * C);
-    for (let k = ib[2]; k <= ie[2]; k++) for (let j = ib[1]; j <= ie[1]; j++) for (let i = ib[0]; i <= ie[0]; i++) {
-      const q = i + cx * j + cxy * k, d = sd(t, lo[0] + i * C, lo[1] + j * C, lo[2] + k * C);
-      if (abs(d) < CD[q]) { CD[q] = abs(d); CS[q] = d < 0 ? -1 : 1; CP[q * 3] = out[0]; CP[q * 3 + 1] = out[1]; CP[q * 3 + 2] = out[2]; }
-    }
-  }
-  // (which side the nodes further out are on: each region of them that the near ones wall off is outside if it reaches the edge of the grid,
-  // else on the side most of the near nodes round it are. Handed on from node to node with the distances, a side went wrong where the
-  // surface folds, as round an ear: a pocket of 'inside' stood out of the neck, and a bubble of 'outside' stood in the mouth)
-  { const Q = new Int32Array(NC), seen = new Uint8Array(NC);
-    for (let q0 = 0; q0 < NC; q0++) {
-      if (seen[q0] || CD[q0] < 1e8) continue;
-      let head = 0, tail = 0, edge = false, vote = 0; Q[tail++] = q0; seen[q0] = 1;
-      while (head < tail) {
-        const q = Q[head++], i = q % cx, j = ((q - i) / cx) % cy, k = (q - i - cx * j) / cxy;
-        if (!i || !j || !k || i === cx - 1 || j === cy - 1 || k === cz - 1) edge = true;
-        for (let o = 0; o < 6; o++) {
-          const a = i + (o === 0) - (o === 1), b = j + (o === 2) - (o === 3), c = k + (o === 4) - (o === 5); if (a < 0 || b < 0 || c < 0 || a >= cx || b >= cy || c >= cz) continue;
-          const r = a + cx * b + cxy * c; if (CD[r] < 1e8) { vote += CS[r]; continue; }
-          if (!seen[r]) { seen[r] = 1; Q[tail++] = r; }
-        }
-      }
-      const s = edge || vote >= 0 ? 1 : -1; for (let n = 0; n < tail; n++) CS[Q[n]] = s;
-    }
-  }
-  // (carried outwards in a sweep over the grid forwards, from the 13 neighbours already passed, then one backwards)
-  const OFF = []; for (let k = -1; k <= 1; k++) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (k < 0 || (k === 0 && (j < 0 || (j === 0 && i < 0)))) OFF.push(i, j, k);
-  for (let pass = 0; pass < 2; pass++) {
-    const s = pass % 2 ? -1 : 1;
-    for (let k0 = 0; k0 < cz; k0++) { const k = s > 0 ? k0 : cz - 1 - k0, pz = lo[2] + k * C;
-      for (let j0 = 0; j0 < cy; j0++) { const j = s > 0 ? j0 : cy - 1 - j0, py = lo[1] + j * C;
-        for (let i0 = 0; i0 < cx; i0++) {
-          const i = s > 0 ? i0 : cx - 1 - i0, q = i + cx * j + cxy * k, px = lo[0] + i * C; let best = CD[q], from = -1;
-          for (let o = 0; o < 39; o += 3) {
-            const a = i + s * OFF[o], b = j + s * OFF[o + 1], c = k + s * OFF[o + 2]; if (a < 0 || b < 0 || c < 0 || a >= cx || b >= cy || c >= cz) continue;
-            const r = a + cx * b + cxy * c; if (CD[r] >= 1e8) continue;
-            const dx = px - CP[r * 3], dy = py - CP[r * 3 + 1], dz = pz - CP[r * 3 + 2], d = dx * dx + dy * dy + dz * dz;
-            if (d < best * best - 1e-12) { best = sqrt(d); from = r; }
-          }
-          if (from >= 0) { CD[q] = best; CP[q * 3] = CP[from * 3]; CP[q * 3 + 1] = CP[from * 3 + 1]; CP[q * 3 + 2] = CP[from * 3 + 2]; }
-        }
-      }
-    }
-  }
-  const CG = new Float32Array(NC); for (let q = 0; q < NC; q++) CG[q] = CD[q] * CS[q];
-  // ---- the fine grid: in bricks of 8 nodes a side, only near the surface
   const h = cell, fn = [0, 1, 2].map(a => Math.ceil((hi[a] - lo[a]) / h) + 1), bn = fn.map(n => Math.ceil(n / 8));
-  const table = new Int32Array(bn[0] * bn[1] * bn[2]).fill(-1); let pool = new Float32Array(512 * 2048).fill(1e9), used = 0;
-  for (let t = 0; t < nt; t++) {
-    span(t, h, fn, band);
-    const a0 = I[t * 3] * 3, nx = FN[t * 3], ny = FN[t * 3 + 1], nz = FN[t * 3 + 2];
-    for (let k = ib[2]; k <= ie[2]; k++) for (let j = ib[1]; j <= ie[1]; j++) {
-      const py = lo[1] + j * h, pz = lo[2] + k * h, rest = (py - V[a0 + 1]) * ny + (pz - V[a0 + 2]) * nz;
-      for (let i = ib[0]; i <= ie[0]; i++) {
-        const px = lo[0] + i * h, pl = (px - V[a0]) * nx + rest; if (pl > band || pl < -band) continue;   // (only nodes near its plane)
-        const d = sd(t, px, py, pz); if (d > band || d < -band) continue;
-        const b = (i >> 3) + bn[0] * ((j >> 3) + bn[1] * (k >> 3)); let s = table[b];
-        if (s < 0) { if ((used + 1) * 512 > pool.length) { const np = new Float32Array(pool.length * 2).fill(1e9); np.set(pool); pool = np; } s = table[b] = used++; }
-        const at = s * 512 + (i & 7) + 8 * (j & 7) + 64 * (k & 7); if (abs(d) < abs(pool[at])) pool[at] = d;
+  let CG, table, pool;
+  // (sculpt-core.c works the grids out with the same sums, to the last bit, quicker)
+  if (core()) ({ CG, table, pool } = meshGrids(V, I, FN, VN, TE, [lo[0], lo[1], lo[2], C, cx, cy, cz, h, fn[0], fn[1], fn[2], bn[0], bn[1], bn[2], band]));
+  else {
+    // ---- the coarse grid
+    const CD = new Float32Array(NC).fill(1e9), CP = new Float32Array(NC * 3), CS = new Int8Array(NC);
+    for (let t = 0; t < nt; t++) {
+      span(t, C, cn, 1.5 * C);
+      for (let k = ib[2]; k <= ie[2]; k++) for (let j = ib[1]; j <= ie[1]; j++) for (let i = ib[0]; i <= ie[0]; i++) {
+        const q = i + cx * j + cxy * k, d = sd(t, lo[0] + i * C, lo[1] + j * C, lo[2] + k * C);
+        if (abs(d) < CD[q]) { CD[q] = abs(d); CS[q] = d < 0 ? -1 : 1; CP[q * 3] = out[0]; CP[q * 3 + 1] = out[1]; CP[q * 3 + 2] = out[2]; }
+      }
+    }
+    // (which side the nodes further out are on: each region of them that the near ones wall off is outside if it reaches the edge of the grid,
+    // else on the side most of the near nodes round it are. Handed on from node to node with the distances, a side went wrong where the
+    // surface folds, as round an ear: a pocket of 'inside' stood out of the neck, and a bubble of 'outside' stood in the mouth)
+    { const Q = new Int32Array(NC), seen = new Uint8Array(NC);
+      for (let q0 = 0; q0 < NC; q0++) {
+        if (seen[q0] || CD[q0] < 1e8) continue;
+        let head = 0, tail = 0, edge = false, vote = 0; Q[tail++] = q0; seen[q0] = 1;
+        while (head < tail) {
+          const q = Q[head++], i = q % cx, j = ((q - i) / cx) % cy, k = (q - i - cx * j) / cxy;
+          if (!i || !j || !k || i === cx - 1 || j === cy - 1 || k === cz - 1) edge = true;
+          for (let o = 0; o < 6; o++) {
+            const a = i + (o === 0) - (o === 1), b = j + (o === 2) - (o === 3), c = k + (o === 4) - (o === 5); if (a < 0 || b < 0 || c < 0 || a >= cx || b >= cy || c >= cz) continue;
+            const r = a + cx * b + cxy * c; if (CD[r] < 1e8) { vote += CS[r]; continue; }
+            if (!seen[r]) { seen[r] = 1; Q[tail++] = r; }
+          }
+        }
+        const s = edge || vote >= 0 ? 1 : -1; for (let n = 0; n < tail; n++) CS[Q[n]] = s;
+      }
+    }
+    // (carried outwards in a sweep over the grid forwards, from the 13 neighbours already passed, then one backwards)
+    const OFF = []; for (let k = -1; k <= 1; k++) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (k < 0 || (k === 0 && (j < 0 || (j === 0 && i < 0)))) OFF.push(i, j, k);
+    for (let pass = 0; pass < 2; pass++) {
+      const s = pass % 2 ? -1 : 1;
+      for (let k0 = 0; k0 < cz; k0++) { const k = s > 0 ? k0 : cz - 1 - k0, pz = lo[2] + k * C;
+        for (let j0 = 0; j0 < cy; j0++) { const j = s > 0 ? j0 : cy - 1 - j0, py = lo[1] + j * C;
+          for (let i0 = 0; i0 < cx; i0++) {
+            const i = s > 0 ? i0 : cx - 1 - i0, q = i + cx * j + cxy * k, px = lo[0] + i * C; let best = CD[q], from = -1;
+            for (let o = 0; o < 39; o += 3) {
+              const a = i + s * OFF[o], b = j + s * OFF[o + 1], c = k + s * OFF[o + 2]; if (a < 0 || b < 0 || c < 0 || a >= cx || b >= cy || c >= cz) continue;
+              const r = a + cx * b + cxy * c; if (CD[r] >= 1e8) continue;
+              const dx = px - CP[r * 3], dy = py - CP[r * 3 + 1], dz = pz - CP[r * 3 + 2], d = dx * dx + dy * dy + dz * dz;
+              if (d < best * best - 1e-12) { best = sqrt(d); from = r; }
+            }
+            if (from >= 0) { CD[q] = best; CP[q * 3] = CP[from * 3]; CP[q * 3 + 1] = CP[from * 3 + 1]; CP[q * 3 + 2] = CP[from * 3 + 2]; }
+          }
+        }
+      }
+    }
+    CG = new Float32Array(NC); for (let q = 0; q < NC; q++) CG[q] = CD[q] * CS[q];
+    // ---- the fine grid: in bricks of 8 nodes a side, only near the surface
+    table = new Int32Array(bn[0] * bn[1] * bn[2]).fill(-1); pool = new Float32Array(512 * 2048).fill(1e9); let used = 0;
+    for (let t = 0; t < nt; t++) {
+      span(t, h, fn, band);
+      const a0 = I[t * 3] * 3, nx = FN[t * 3], ny = FN[t * 3 + 1], nz = FN[t * 3 + 2];
+      for (let k = ib[2]; k <= ie[2]; k++) for (let j = ib[1]; j <= ie[1]; j++) {
+        const py = lo[1] + j * h, pz = lo[2] + k * h, rest = (py - V[a0 + 1]) * ny + (pz - V[a0 + 2]) * nz;
+        for (let i = ib[0]; i <= ie[0]; i++) {
+          const px = lo[0] + i * h, pl = (px - V[a0]) * nx + rest; if (pl > band || pl < -band) continue;   // (only nodes near its plane)
+          const d = sd(t, px, py, pz); if (d > band || d < -band) continue;
+          const b = (i >> 3) + bn[0] * ((j >> 3) + bn[1] * (k >> 3)); let s = table[b];
+          if (s < 0) { if ((used + 1) * 512 > pool.length) { const np = new Float32Array(pool.length * 2).fill(1e9); np.set(pool); pool = np; } s = table[b] = used++; }
+          const at = s * 512 + (i & 7) + 8 * (j & 7) + 64 * (k & 7); if (abs(d) < abs(pool[at])) pool[at] = d;
+        }
       }
     }
   }

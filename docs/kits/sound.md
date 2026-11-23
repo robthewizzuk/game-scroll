@@ -179,7 +179,7 @@ const { sfx } = gs.sound;
       else if (moves >= limit) { haptic('error'); sfx(150, .5, 'sawtooth', .05, -60); feel.juice.shake(5); api.over(); }
 ```
 
-`src/games/merge-ten.js` (Merge Ten, Casual · Merge, 51 lines):
+`src/games/merge-ten.js` (Merge Ten, Casual · Merge, 53 lines):
 
 ```js
 import gs from '../gamescroll.js';

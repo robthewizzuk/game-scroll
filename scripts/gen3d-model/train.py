@@ -371,6 +371,7 @@ model_obj = {
   'outCat': OUT_CAT,
   'items': N_ITEMS,
   'things': meta.get('things', []),
+  'domainKinds': meta.get('domainKinds', {}),   # (the builders' kinds as it learned them: new kinds later do not shift its items)
   'words': ' '.join(meta.get('vocab', [])),
   'layers': layers_meta,
   'data': base64.b64encode(bytes(blob)).decode('ascii'),

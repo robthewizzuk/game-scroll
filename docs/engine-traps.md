@@ -7,7 +7,7 @@ fact and what to do about it. Read the part for what you are about to touch; a k
 Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reversed-on-webgpu) ·
 [What is sent to the chip](#what-is-sent-to-the-chip-each-frame) · [WebGL](#webgl) ·
 [Kept shadows](#shadows-kept-from-frame-to-frame) ·
-[Rapier](#rapier-physics) · [Kept between launches](#what-is-kept-between-launches) · [Tests and checks](#tests-and-checks) ·
+[Rapier](#rapier-physics) · [The sculptor's WebAssembly](#the-sculptors-webassembly) · [Kept between launches](#what-is-kept-between-launches) · [Tests and checks](#tests-and-checks) ·
 [Native AR](#native-ar) · [iOS build](#ios-build) · [Checks that fail by chance](#checks-that-fail-by-chance)
 
 ## WebGPU and three.js (r187)
@@ -32,6 +32,13 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 - Pass nodes (`rtt`, SSR, GTAO, blur) give their inner material a new context node on every outer build, which
   rebuilds shaders mid-round. The `contextNode` accessor in `hd3d-gpu.js` ignores equal contexts: keep going through it.
 - `gs.props` sets (`InstancedMesh2`) must never reach the WebGPU renderer's build step: `compileGPU` hides them with `hideSets()`.
+- A pipeline the chip refuses is caught by three in an error scope of its own: `uncapturederror` never fires for it, and
+  three only says so through its console function. Both are sent to the performance report as "WebGPU refused: ..."
+  (`refused()` in `gpu.js`), the first of each kind, so a thing missing on a phone can be read from its report.
+- Putting off a view's first frame under the loading screen (its texts written a slice at a time by `nowait.js`, its
+  pipelines made with `createRenderPipelineAsync`) took the first frame's 7.6 s task off Solis Bay's start on the build
+  machine, and made the start 20 to 30 s longer there in every form tried (slices of 40 ms or 1 s, frames skipped while the
+  queue ran, pipelines asked for at once or as the frame does). Not done (2026-11-23): time it on a phone before trying again.
 
 **Uniforms and textures**
 
@@ -290,6 +297,23 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 - The floor is a half space. Queries see nothing until the world has stepped once.
 - The character controller's `normal1` points out of the obstacle.
 
+## The sculptor's WebAssembly
+
+`src/kit/models/sculpt-core.c` measures field.js's shapes (people, clothes, sculpts) and must give the same mesh as the JavaScript to the
+last bit: saved sculpts, the picture checks and the whole-face sheets all lean on that. `npm run kit-test sculpt-core` compares the two.
+
+- **Build it after changing it:** `node scripts/build-wasm.mjs` (needs clang and lld; both are in the cloud image) writes
+  `sculpt-core-wasm.js`. The kit test fails while the built file names an older hash of the C.
+- **The same sums, not near ones.** No fast-math and no FMA. `Math.max`/`min` are WebAssembly's own max/min (NaN and -0 as JavaScript
+  has them), `Math.atan2` is fdlibm's as V8 has it, `Math.hypot` is V8's (each over the largest, squares summed with Kahan's
+  correction), `| 0` is ToInt32 (modulo 2^32), `a || 1` is also 1 for NaN, and a grid field.js keeps in a Float32Array is 32-bit in C too.
+- **Memory from `alloc()` is not cleared.** Write every element of what you hand back. A press left unwritten where a shape has no lumps
+  read the last person's numbers: the first person came out right, the second one wrong.
+- **One call into WebAssembly per point is slower than the JavaScript** (Node 22: lumps 70 ns a call against 35 in JavaScript). Hand it
+  whole grids and lists of points (`grid`, `nets`, `own`, `normals`, `mfield`); a shape's own measure a point at a time stays JavaScript.
+- **A `field` shape is called back into JavaScript**, slowly. The hot ones (a head's hair, the neck going into a top) have a kind of their
+  own in C with the same sums, given by the shape's `core`: change the JavaScript and the C together (the kit test catches one without the other).
+
 ## What is kept between launches
 
 - **A hash of a function's text is the minifier's in a build.** `String(fn)` of the same function differs between
@@ -312,6 +336,9 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   on the same cores: Solis Bay's 70 sounds, 2.5 s of rendering in all on their own, read as over 100 s of worker time there, and `readPixels`, `drawImage` and
   `getProgramInfoLog` fill a CPU profile. Before deciding what to keep, time the work on its own in Node, and
   trust counts (how many made, how many read) and the main thread's own time in the engine's files.
+- **A game that asks for its phone save in make() is made twice.** The read (30 ms) stopped the pass (StillLoading) and the
+  app made the game again from the top: Solis Bay's second pass was 7.5 to 8 s on the build machine. `localSavesFor` now
+  reads as the card is made (`src/saves.js`). Anything a make() waits for that can be known before it runs is asked for early.
 
 ## Native AR
 
@@ -330,6 +357,13 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   back than that.
 - **`GLSurfaceView` shows whatever the frame drew**: a frame where `Session.update()` throws (pausing, resuming) left
   a black frame on screen. Draw the last camera texture again instead.
+- **The first surface mapped is often not the floor.** A table with papers on it maps long before plain boards,
+  and a floor taken from a mapped surface stopped the feature points at once, so nothing could prove it wrong.
+  The finder now lets a layer of points well under it take over, the points run 5 s more, and Android's depth
+  picture adds its spots (`depthPoints` in ar-room.js). `scripts/ar-floor.cjs` "a table mapped first over a
+  plain floor" fails on the code before (2026-11-23).
+- **Fixed focus and a smaller 60-a-second picture cost ARCore its floor points** on a Galaxy Z Fold. Keep
+  autofocus, and take a faster camera only when it tracks from a picture as big as ARCore's own choice.
 - **The camera's settings can be changed only while the session is paused** (`setCameraConfig`), and a 60-a-second
   camera may not do depth on every phone: check `isDepthModeSupported` after choosing it.
 

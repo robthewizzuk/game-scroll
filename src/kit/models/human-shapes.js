@@ -597,6 +597,19 @@ const PACKS = new Map(Object.entries({
 
 // ================================================================= pieces: meshed, weighted, thinned
 // a pretend colour per slot (so thinning keeps the edges between a belt and a tunic where they are)
+// A point's four biggest bone shares over .002, biggest first (equal ones in the order given): into B (bones) and V (shares), how many.
+// (What filter, a stable sort and slice gave, without making three arrays a point)
+const TB = [0, 0, 0, 0], TV = [0, 0, 0, 0];
+function top4(w, B, V) {
+  let n = 0;
+  for (let j = 0; j < w.length; j++) {
+    const v = w[j][1]; if (!(v > .002)) continue;
+    let k; if (n < 4) k = n++; else { if (!(v > V[3])) continue; k = 3; }
+    while (k > 0 && v > V[k - 1]) { B[k] = B[k - 1]; V[k] = V[k - 1]; k--; }
+    B[k] = w[j][0]; V[k] = v;
+  }
+  return n;
+}
 const fake = i => [((i * 53) % 7) / 6, ((i * 29) % 5) / 4, ((i * 17) % 3) / 2];
 /**
  * Shapes into a finished piece: points (P) with normals (N, 16-bit), crease shading (ao, 8-bit), the slot
@@ -622,8 +635,8 @@ export function finish(shapes, { cell, bones, keep = [.3, .07, .012], err = [.00
   for (let i = 0; i < n0; i++) {
     const s = m.shapes[m.own[i]] || m.shapes[0], r = m.shapes[m.ride[i]] || s, x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2];
     slot[i] = idOf(slots, s.slot || 'skin');   // (its colour is its own shape's; its bones are those of the shape it goes with: the other side of a seam, for a point split along one)
-    const w = bones(x, y, z, r.src, side ? side[i] : 0).filter(q => q[1] > .002).sort((a, b) => b[1] - a[1]).slice(0, 4), sum = w.reduce((a, q) => a + q[1], 0) || 1;
-    w.forEach(([b, v], k) => { SI[i * 4 + k] = idOf(names, r.mirror && x < 0 && r.src.bone ? other(b) : b); SW[i * 4 + k] = v / sum; });
+    const c = top4(bones(x, y, z, r.src, side ? side[i] : 0), TB, TV); let sum = 0; for (let k = 0; k < c; k++) sum += TV[k]; sum = sum || 1;
+    for (let k = 0; k < c; k++) { const b = TB[k]; SI[i * 4 + k] = idOf(names, r.mirror && x < 0 && r.src.bone ? other(b) : b); SW[i * 4 + k] = TV[k] / sum; }
   }
   // extra hard-edged parts joined on
   let Ifar = I;   // (the triangles the further sets are thinned from: without what only shows close up)
@@ -633,7 +646,7 @@ export function finish(shapes, { cell, bones, keep = [.3, .07, .012], err = [.00
     const J = new Uint32Array(I.length + X.reduce((a, e) => a + e.I.length, 0)); J.set(I); let base = n0, at = I.length, far = I.length;
     for (const e of X.slice().sort((a, b) => (a.close ? 1 : 0) - (b.close ? 1 : 0))) {
       const cnt = e.P.length / 3;
-      for (let i = 0; i < cnt; i++) { const j = base + i; for (let c = 0; c < 3; c++) { P[j * 3 + c] = e.P[i * 3 + c]; N[j * 3 + c] = e.N[i * 3 + c]; } slot[j] = idOf(slots, e.K[i]); ao[j] = typeof e.ao === 'number' ? e.ao : e.ao ? e.ao[i] : 1; const x = P[j * 3], y = P[j * 3 + 1], z = P[j * 3 + 2], w = bones(x, y, z, e.src ? e.src[i] : {}, 0).filter(q => q[1] > .002).sort((a, b) => b[1] - a[1]).slice(0, 4), sum = w.reduce((a, q) => a + q[1], 0) || 1; w.forEach(([b, v], k) => { SI[j * 4 + k] = idOf(names, b); SW[j * 4 + k] = v / sum; }); }
+      for (let i = 0; i < cnt; i++) { const j = base + i; for (let c = 0; c < 3; c++) { P[j * 3 + c] = e.P[i * 3 + c]; N[j * 3 + c] = e.N[i * 3 + c]; } slot[j] = idOf(slots, e.K[i]); ao[j] = typeof e.ao === 'number' ? e.ao : e.ao ? e.ao[i] : 1; const x = P[j * 3], y = P[j * 3 + 1], z = P[j * 3 + 2], c = top4(bones(x, y, z, e.src ? e.src[i] : {}, 0), TB, TV); let sum = 0; for (let k = 0; k < c; k++) sum += TV[k]; sum = sum || 1; for (let k = 0; k < c; k++) { SI[j * 4 + k] = idOf(names, TB[k]); SW[j * 4 + k] = TV[k] / sum; } }
       for (let i = 0; i < e.I.length; i++) J[at + i] = e.I[i] < 0 ? -1 - e.I[i] : e.I[i] + base;
       base += cnt; at += e.I.length; if (!e.close) far = at;
     }

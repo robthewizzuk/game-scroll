@@ -101,6 +101,7 @@ function painter(look, meta) {
     else if (pat === 'back') k = ss(.25, .8, ny) * .8;
     else if (pat === 'tips') k = TIP.test(bone) || bone === lastTail ? .9 : 0;
     else if (pat === 'hood') k = bone === 'head' || bone === 'neck' ? 1 : 0;
+    else if (pat === 'panda') k = limb ? 1 : bone === 'neck' ? .95 : 0;   // (black legs and a band over the shoulders)
     // a paler belly: what faces the ground, and the insides of the legs a little
     const under = ss(.1, -.65, ny) * (limb ? .45 : 1);
     if (under > 0) col.lerp(belly, under);
@@ -124,7 +125,7 @@ function furOf(sl, bone, furry, tail, tailK) {
  * lists them: 'dog', 'cat', 'horse', 'deer', 'cow', 'pig', 'bear', 'rabbit', 'mouse', 'lizard'...); seed: its own
  * build, coat and size (none: the animal as the book shows it; kind alone: the seed picks which).
  * size (metres long; tall, for one that stands up), colour, belly, accent, pattern ('plain' | 'spots' | 'stripes' |
- * 'patches' | 'bands' | 'socks' | 'back' | 'tips'), eyes (colour), horn, beak, mane, wing, nose, shell (colours),
+ * 'patches' | 'bands' | 'socks' | 'back' | 'tips' | 'panda'), eyes (colour), horn, beak, mane, wing, nose, shell (colours),
  * build ({ measure: value }: any of the kind's own measures, as creature.look.build lists them), detail (.5 coarser
  * .. 2 finer), shadows, fur (false: no layers of fur over a coat of fur, a mane or a tail of hair; or { length
  * (metres), layers, lean, tile (metres), from }: see fur.js).

@@ -75,7 +75,7 @@ function make(api) {
       feel.end(c, W, H);
 ```
 
-`src/games/merge-ten.js` (Merge Ten, Casual · Merge, 51 lines):
+`src/games/merge-ten.js` (Merge Ten, Casual · Merge, 53 lines):
 
 ```js
 const { haptic } = gs.device;
