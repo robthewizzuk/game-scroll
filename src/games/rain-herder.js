@@ -8,6 +8,8 @@ const { clamp, rnd } = gs.util, { mix } = gs.tick;
 
 // fluid height: the fields sit on the bottom; the clouds' band moves down by half the extra height so the
 // sky grows evenly above and below it (rain falls straight down, so height doesn't change the difficulty).
+let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
+const XO = () => (SW - W) / 2;
 const W = 360, NF = 4, FW = W / NF, RAIN_AT = 3, STORM_AT = 6;
 const rad = s => 16 + Math.min(s, 8) * 7;
 
@@ -38,7 +40,7 @@ function make(api) {
       addCloud(-1, 1); addCloud(1, 2); clouds[0].x = 70; clouds[1].x = 290; clouds[0].px = 70; clouds[1].px = 290;
       feel.clear(); ready.reset();
     },
-    resize(w, h) {
+    resize(w, h) { SW = w;
       const dy = (h - 640) / 2 - OFF;
       H = h; SOIL = H - 80; OFF = (H - 640) / 2;
       for (const cl of clouds || []) { cl.y += dy; cl.py += dy; }
@@ -95,12 +97,15 @@ function make(api) {
       if (gain) { const before = Math.floor(harvest); harvest += gain; if (Math.floor(harvest) !== before) api.score(Math.floor(harvest)); }
     },
     draw(c) {
+      c.save(); c.translate(XO(), 0);
       const sky = c.createLinearGradient(0, 0, 0, SOIL);
       const gloom = clamp(clouds.filter(cl => cl.storm).length * .25, 0, .5);
-      sky.addColorStop(0, gloom ? '#6f8fb8' : '#7cc8ff'); sky.addColorStop(1, '#dff4ff'); c.fillStyle = sky; c.fillRect(0, 0, W, H);
+      sky.addColorStop(0, gloom ? '#6f8fb8' : '#7cc8ff'); sky.addColorStop(1, '#dff4ff'); c.fillStyle = sky; c.fillRect(-XO(), 0, SW, H);
       c.fillStyle = '#fff3b0'; c.beginPath(); c.arc(318, 92, 30, 0, 7); c.fill(); c.fillStyle = '#ffe066'; c.beginPath(); c.arc(318, 92, 22, 0, 7); c.fill();
       c.fillStyle = '#9ad67a'; c.beginPath(); c.ellipse(80, SOIL, 150, 60, 0, Math.PI, 0); c.fill(); c.beginPath(); c.ellipse(290, SOIL, 170, 75, 0, Math.PI, 0); c.fill();
-      feel.begin(c);
+      if (XO() > 0) { for (const hx of [-XO() / 2, W + XO() / 2]) { c.beginPath(); c.ellipse(hx, SOIL, XO() * .6, 70, 0, Math.PI, 0); c.fill(); } c.fillStyle = '#7fbf5f'; c.fillRect(-XO(), SOIL, XO(), 46); c.fillRect(W, SOIL, XO(), 46); }   // meadow beyond the fields
+      c.restore();
+      feel.begin(c); c.translate(XO(), 0);   // feel.end undoes both, so its flash covers the screen
       // fields
       for (const f of fields) {
         const x = f.i * FW, w = f.water;
@@ -135,6 +140,7 @@ function make(api) {
         const r = rad(cl.size), x = mix(cl.px, cl.x), y = mix(cl.py, cl.y) + Math.sin(cl.bob * 2) * 2, s = 1 + cl.squash * .25 * Math.sin(cl.squash * 20);
         const body = cl.storm ? ((t * 10 | 0) % 7 === 0 ? '#9a9fc0' : '#5f6684') : cl.rain ? '#c8d6ea' : '#ffffff', under = cl.storm ? '#454b66' : cl.rain ? '#a3b6d2' : '#dce8f6';
         c.save(); c.translate(x, y); c.scale(s, 2 - s);
+        if (XO() > 0) c.globalAlpha = Math.max(0, Math.min(1, 1 - (Math.max(-x, x - W, 0) - r * .3) / (r + 30)));   // wide screens: clouds fade in and out beyond the fields
         if (held && held.cl === cl) { c.fillStyle = '#ffffff44'; c.beginPath(); c.arc(0, 0, r + 12, 0, 7); c.fill(); }
         const puffs = [[-.6, .15, .5], [.6, .15, .5], [-.25, -.25, .6], [.3, -.2, .55], [0, .15, .65]];
         c.fillStyle = under; for (const [px, py, pr] of puffs) { c.beginPath(); c.arc(px * r, py * r + 4, pr * r, 0, 7); c.fill(); }
@@ -155,7 +161,7 @@ function make(api) {
         c.fillStyle = cl.storm ? '#2b2f45' : '#ffffff'; c.font = '700 14px Rubik, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(n), bx, by + 1);
         if (cl.storm) { c.fillStyle = '#fff6a0'; c.font = '800 13px Rubik, sans-serif'; c.fillText('TAP!', x, y - r - 10); }
       }
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(XO(), 0);
       // HUD: fields left, top-left, clear of the app's score badge
       c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.font = '700 15px Rubik, sans-serif';
       for (let i = 0; i < 3; i++) { c.fillStyle = i < lost ? '#c0703a' : '#4cb04a'; c.beginPath(); c.ellipse(22 + i * 22, 28, 7, 10, .4, 0, 7); c.fill(); }
@@ -167,8 +173,9 @@ function make(api) {
         c.globalAlpha = 1;
       }
       ready.draw(c, W, H, { color: '#2b4a6f', shadow: '#ffffffa0', y: SOIL - 90 });
+      c.restore();
     },
-    down(x, y, id) {
+    down(x, y, id) { x -= XO();
       if (!clouds) return;
       if (ready.go()) return;
       let best = null, bd = 1e9;
@@ -177,7 +184,7 @@ function make(api) {
       if (best.storm) { split(best); return; }
       held = { cl: best, id, dx: best.x - x, dy: best.y - y }; best.squash = .5; sounds.pop(1.2); haptic('light');
     },
-    move(x, y, pressed, id) {
+    move(x, y, pressed, id) { x -= XO();
       if (!held || held.id !== id) return;
       const cl = held.cl;
       cl.x = clamp(x + held.dx, 10, W - 10); cl.y = clamp(y + held.dy, 90, SOIL - 130);
@@ -190,7 +197,7 @@ function make(api) {
         }
       }
     },
-    up(x, y, id) { if (held && held.id === id) held = null; },
+    up(x, y, id) { x -= XO(); if (held && held.id === id) held = null; },
     key(k, d) { if (d && k === ' ' && clouds) ready.go(); },
   };
 }
@@ -201,7 +208,7 @@ export default {
   title: 'Rain Herder',
   tag: 'Casual · Weather',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxH: 800, maxW: 1400,
   tick: 60,
   music: 'calm',
   goal: 150,
