@@ -43,11 +43,11 @@ export function curvature(geo) {
  * Ages a mesh (and returns it): edges (0..1, .6) rubs the outer edges lighter, edgeColour what shows
  * through (default: the material's own colour, lighter); dirt (0..1, .5) darkens creases and the
  * lowest part (ground: metres up from its bottom, .4); moss / snow (0..1) cover what faces up, in
- * mossColour / white; seed changes the patches. The material is copied (so others sharing it keep
+ * mossColour / white, creep (0..1, 0) how far down the sides in patches; seed changes the patches. The material is copied (so others sharing it keep
  * theirs) with vertex colours on. Works best with some detail: flat boxes are split up first (split,
  * on unless false).
  */
-export function wear(mesh, { edges = .6, edgeColour = null, dirt = .5, dirtColour = '#2e261c', ground = .4, moss = 0, mossColour = '#4d6b2a', snow = 0, seed = 0, split = true } = {}) {
+export function wear(mesh, { edges = .6, edgeColour = null, dirt = .5, dirtColour = '#2e261c', ground = .4, moss = 0, mossColour = '#4d6b2a', snow = 0, creep = 0, seed = 0, split = true } = {}) {
   let g = mesh.geometry;
   if (split && g.attributes.position.count < 3000) {
     // more corners to put wear on, the shape kept (flatOnly)
@@ -74,14 +74,22 @@ export function wear(mesh, { edges = .6, edgeColour = null, dirt = .5, dirtColou
     const dd = Math.min(1, (cav * .8 + low * .7) * (.6 + nz * .8)) * dirt;
     if (dd > 0) c.lerp(new Color(dc.r / Math.max(own.r, .05), dc.g / Math.max(own.g, .05), dc.b / Math.max(own.b, .05)), dd);
     // moss and snow on what faces up
-    const top = Math.max(0, (up[i] - .55) / .45);
-    if (moss > 0) c.lerp(new Color(mc.r / Math.max(own.r, .05), mc.g / Math.max(own.g, .05), mc.b / Math.max(own.b, .05)), Math.max(0, Math.min(1, top * moss * (nz * 2 - .3))));
-    if (snow > 0) c.lerp(sn, Math.min(1, top * snow * 1.4));
+    // (creep 0..1: patches of it down the sides too, fewer the more a face turns down: 'a mossy bowl' green outside too)
+    const top = Math.max(0, (up[i] - .55) / .45), side = creep > 0 ? Math.min(1, creep) * Math.min(1, Math.max(0, (up[i] + .6) / 1.2)) * Math.min(1, Math.max(0, (nz - .45) / .1)) : 0;
+    if (moss > 0) c.lerp(new Color(mc.r / Math.max(own.r, .05), mc.g / Math.max(own.g, .05), mc.b / Math.max(own.b, .05)), Math.max(0, Math.min(1, Math.max(top * moss * (nz * 2 - .3), side * moss * 1.6))));
+    if (snow > 0) c.lerp(sn, Math.min(1, Math.max(top * snow * 1.4, side * snow * 1.3)));
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
   }
   g.setAttribute('color', new BufferAttribute(col, 3));
   mesh.geometry = g;
-  const mats = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).map(m => { const k = m.clone(); k.vertexColors = true; return k; });
+  // (a copy with no userData copied through JSON: a material WebGPU has drawn holds its close-up twin there, which points
+  // back at it; the copy, coloured by its points, gets a twin of its own)
+  const mats = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).map(m => {
+    const ud = m.userData; m.userData = {};
+    let k; try { k = m.clone(); } finally { m.userData = ud; }
+    k.userData = { ...ud }; delete k.userData.gsNear; delete k.userData.gsNearDist;
+    k.vertexColors = true; return k;
+  });
   mesh.material = Array.isArray(mesh.material) ? mats : mats[0];
   return mesh;
 }

@@ -37,6 +37,14 @@ export const lookEffects = () => EFFECTS;
 /** The effect names on a material. */
 export const looksOf = m => m?.userData?.gsLooks || [];
 
+/** Gives a material's copy the effects of the one it was copied from (three's clone() keeps their names in userData
+ * but neither the shader edits nor the settings the WebGPU version reads: a copied leaf would neither sway nor draw). */
+export function lookCopy(from, to) {
+  const names = looksOf(from).slice(); to.userData.gsLooks = []; delete to.gsGpuKey;
+  for (const n of names) { const spec = lookSpec(from, n); if (spec) lookPatch(to, n, spec); }
+  return to;
+}
+
 function apply(src, edits) {
   for (const [at, how, code] of edits) {
     if (!src.includes(at)) continue;

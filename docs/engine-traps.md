@@ -185,6 +185,10 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 - Numbers that pass 31 bits are boxed by Chrome when they are kept in a module's `let`: a hash whose two running
   words lived there made a little garbage at every step. In an `Int32Array(2)` the same fingerprint is about three
   times faster in Chrome, and no faster in Node: time such code in the browser.
+- A recipe material WebGPU has drawn keeps its close-up twin in `userData.gsNear`, and the twin points back at it, so
+  three's `material.clone()` (which copies userData through JSON) throws "Converting circular structure". Clone with
+  userData set aside and copy it after without `gsNear` (wear.js, vehicle-looks.js `ownLook`): it showed when a shared
+  prop material was drawn plain first and then worn ('a barrel', then 'a rusty barrel').
 
 - HDR output (`outputType: HalfFloatType`, canvas tone mapping `extended`): the canvas holds sRGB-ENCODED colours, 1
   paper white, and past 1 the curve goes on. A screen's headroom (Android's HDR/SDR ratio, "2x") is in light: 2x the
@@ -441,9 +445,11 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   a black frame on screen. Draw the last camera texture again instead.
 - **The first surface mapped is often not the floor.** A table with papers on it maps long before plain boards,
   and a floor taken from a mapped surface stopped the feature points at once, so nothing could prove it wrong.
-  The finder now lets a layer of points well under it take over, the points run 5 s more, and Android's depth
-  picture adds its spots (`depthPoints` in ar-room.js). `scripts/ar-floor.cjs` "a table mapped first over a
-  plain floor" fails on the code before (2026-11-23).
+  The finder now lets a layer of points well under it take over, and Android's depth picture adds its spots
+  (`depthPoints` in ar-room.js). A fixed few seconds more of points is not enough: the player is often looking at
+  the game, not the floor, then, and the table stuck for that round and (kept) the next. They go on until the
+  floor is settled (`FloorFinder.settled`). `scripts/ar-floor.cjs` "a table mapped first over a plain floor" and
+  "the table is taken while the player looks up" fail on the code before each fix (2026-11-23).
 - **Fixed focus and a smaller 60-a-second picture cost ARCore its floor points** on a Galaxy Z Fold. Keep
   autofocus, and take a faster camera only when it tracks from a picture as big as ARCore's own choice.
 - **The camera's settings can be changed only while the session is paused** (`setCameraConfig`), and a 60-a-second
@@ -507,6 +513,10 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   files changed: when that is far more than you touched, `git fetch origin main` and run it again.
 - **Ports.** `scripts/detail-test.cjs` listens on a fixed port (4187); other scripts pick from 4186 upward. Run two
   at once and one can load the other's server, and so older code. Use `PORT=4290 node scripts/detail-test.cjs ...`.
+- **Two vite servers, one `node_modules`.** A worktree whose `node_modules` is a link to the main folder's shares its
+  `node_modules/.vite` dependency cache. Start a page in each at once and the second server's pre-bundle makes the
+  first one's out of date: its page waits forever on "504 (Outdated Optimize Dep)" (2026-11-23, a before/after sheet
+  pair). Draw the two sides one after the other.
 - **At most two heavy browser runs at once** on a 4-core machine. Kit test timing checks and the speed report fail
   when browser tests share the machine: run those alone.
 - **Wait on the thing, not on a number of frames.** One background pipeline can take 10 s on the software renderer.

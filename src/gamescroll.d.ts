@@ -4185,6 +4185,8 @@ export interface FurOptions {
   cover?: Float32Array;
   /** 0..1: a shine stretched across the strands, as off hair (three's anisotropy). */
   aniso?: number;
+  /** 0..1: a pale rim on the outer layers, the light the tips of a coat catch (a creature's fur has .8). */
+  sheen?: number;
   /** Which picture of strands (1). */
   seed?: number;
   /** false: don't thin out with distance. */
@@ -4223,7 +4225,8 @@ export interface CreatureOptions {
   /** Metres from nose to rump (a bird: beak to tail; one that stands up: its height). An insect is tiny at its real size: give it one the camera can see. */
   size?: number;
   colour?: string; color?: string; belly?: string; accent?: string;
-  pattern?: 'plain' | 'spots' | 'stripes' | 'patches' | 'bands' | 'socks' | 'back' | 'tips' | 'hood' | 'panda';
+  /** zebra: close crisp stripes; rosettes: a leopard's; dots: a cheetah's; net: a giraffe's patches; panda: black legs, a band and ears, patches round the eyes; mask: a raccoon's band across the eyes, a ringed tail; face: a monkey's pale face. */
+  pattern?: 'plain' | 'spots' | 'stripes' | 'patches' | 'bands' | 'socks' | 'back' | 'tips' | 'hood' | 'panda' | 'zebra' | 'rosettes' | 'dots' | 'net' | 'mask' | 'face';
   /** Colours of its parts: eyes (the iris), horn, hoof, claw, beak, legs (a bird's, an insect's), comb, mane, wing, fin, nose, shell, lure. */
   eyes?: string; horn?: string; hoof?: string; claw?: string; beak?: string; legs?: string; comb?: string; mane?: string; wing?: string; fin?: string; nose?: string; shell?: string; lure?: string;
   /** Any of its measures by name, as creature.look.build lists them ({ neck: .5, horns: 'antlers', wings: 1 }). */
@@ -4234,9 +4237,11 @@ export interface CreatureOptions {
    * Fur in layers (gs.models.fur) over a coat of fur, and over a mane and a tail of hair on any coat: on by itself, close up, on all but the slowest phones. false: none.
    * Or { length (metres), layers, lean, tile (metres), rough, root, tip, auto, from (0: grown on the finest level's triangles everywhere) }.
    */
-  fur?: boolean | (Pick<FurOptions, 'length' | 'layers' | 'lean' | 'tile' | 'flow' | 'ease' | 'rough' | 'root' | 'tip' | 'seed' | 'auto'> & { from?: number });
+  fur?: boolean | (Pick<FurOptions, 'length' | 'layers' | 'lean' | 'tile' | 'flow' | 'ease' | 'rough' | 'root' | 'tip' | 'seed' | 'auto' | 'sheen'> & { from?: number });
   /** Sculpt on the spot (tools and tests: the page stops while it does). */
   now?: boolean;
+  /** A statue of it: one surface all over (its creases still shaded), no fur, and uv (boxed, .4 m a picture) for a material of your own on its meshes (gs.models.generate's 'a stone duck'). */
+  statue?: boolean;
 }
 export type CreatureT = Loose & {
   rig: RigT;
@@ -5073,6 +5078,8 @@ export interface SculptShape {
   material_slot_id?: string | number; materialSlot?: string | number; slot?: string | number; material?: string | number; mat?: string | number;
   rigid?: boolean | number | [number, number, number];
   extrude?: [number, number][] | ExtrudeProfileName; depth?: number; bevel?: number; holes?: [number, number][][]; taper?: number | { amount?: number }; curveSegments?: number; seg?: number; arc?: number; tubSeg?: number;
+  /** A rigid ball, cylinder, cone, torus or lathe: keep its own wrap-round texture coordinates, [around, along] repeats (a ball's stripes meeting at its poles), not the per-face projection. */
+  uv?: [number, number];
 }
 export interface BlendGraphLimits { readonly maxDepth: number; readonly maxNodes: number; readonly maxOctaves: number; readonly maxRecipes: number; readonly minPeriod: number; readonly maxPeriod: number }
 export interface BlendGraphMeta { P: number; metal: boolean; emissive: boolean; recipes: string[]; nodes: number; depth: number }
@@ -5176,7 +5183,7 @@ export interface ModelsPart {
   /** The recipe names. */
   readonly materials: readonly string[];
   /** Ages a mesh in place (and returns it), from its own shape: outer edges rubbed lighter, creases and the part near the ground grimy, moss or snow on what faces up. Baked once into vertex colours (free to draw). edges, dirt, moss, snow 0..1; ground: metres up from its bottom that get dirty (.4); edgeColour, dirtColour, mossColour; seed; split (false: don't add corners first). */
-  wear<M = Loose>(mesh: M, o?: { edges?: number; edgeColour?: string; dirt?: number; dirtColour?: string; ground?: number; moss?: number; mossColour?: string; snow?: number; seed?: number; split?: boolean }): M;
+  wear<M = Loose>(mesh: M, o?: { edges?: number; edgeColour?: string; dirt?: number; dirtColour?: string; ground?: number; moss?: number; mossColour?: string; snow?: number; /** 0..1: moss and snow in patches down its sides too, fewer the more a face turns down (0). */ creep?: number; seed?: number; split?: boolean }): M;
   /** An everyday thing built in code from the recipes and aged with wear(): a Group (one mesh per material), foot at y = 0, facing +z. seed (small differences), size (its main measure, metres), colour (main material), wear (wear() options, or false), tile (metres per texture repeat), lit (lamp brightness). The same options again give a copy sharing shapes and materials. */
   prop(name: 'crate' | 'barrel' | 'drum' | 'pallet' | 'table' | 'chair' | 'bench' | 'shelf' | 'lamp' | 'fence' | 'sign' | 'bucket' | 'sack' | 'chest' | 'cone' | 'bin' | 'door' | 'pipe' | 'stall' | 'well' | 'anvil' | 'torch' | 'lever' | 'bed' | 'hay' | 'signboard' | 'container' | 'crane' | 'barrier' | 'waterbarrier' | 'mesh' | 'oildrum' | 'pallets' | 'reel' | 'cable' | 'bollard' | 'skip', o?: { seed?: number; size?: number; colour?: string; color?: string; metal?: string; wear?: false | Record<string, Loose>; tile?: number; lit?: number }): Loose;
   /** The prop names. */
