@@ -83,13 +83,14 @@ export function simplify(geometry, keep = .5) {
  * A thing made of several meshes (a generated sword, a car, a crate from gs.models) as one geometry with a part for each
  * material, and the list of materials: { geometry, material } (material: one, or an array the geometry's groups pick
  * from). Props.kind() takes such a thing as it is; this is for your own InstancedMesh or a mesh you merge further.
- * Each mesh is placed where it stands under root; hidden and skinned meshes are left out.
+ * Each mesh is placed where it stands under root; hidden and skinned meshes, and a coat of fur's layers, are left out
+ * (copies show the skin under the coat).
  */
 export function merge(root) {
   root.updateMatrixWorld?.(true);
   const inv = root.matrixWorld.clone().invert(), byMat = new Map(), m4 = new Matrix4();
   root.traverse(o => {
-    if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh || !o.geometry?.attributes?.position) return;
+    if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh || !o.geometry?.attributes?.position || o.userData.fur !== undefined) return;
     for (let p = o; p && p !== root; p = p.parent) if (!p.visible) return;
     m4.multiplyMatrices(inv, o.matrixWorld);
     const src = o.geometry.index ? o.geometry : mergeVertices(o.geometry), mats = Array.isArray(o.material) ? o.material : [o.material];

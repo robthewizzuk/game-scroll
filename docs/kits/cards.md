@@ -35,7 +35,7 @@ your style. No real-money gambling.
 
 3 games use it (`node scripts/examples.mjs gs.cards` lists them). The shortest:
 
-`src/games/higher-lower.js` (Higher or Lower, Casual · Cards, 76 lines):
+`src/games/higher-lower.js` (Higher or Lower, Casual · Cards, 79 lines):
 
 ```js
 const { icon } = gs.icons;
