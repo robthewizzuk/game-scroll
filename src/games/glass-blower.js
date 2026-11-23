@@ -8,8 +8,6 @@ const { sfx, sounds, notes, bed, noise } = gs.sound, { haptic } = gs.device, { c
 
 // Fluid height: the vase keeps its size (fair at every height) and slides down into the extra room; the bench and
 // its HUD stay on the bottom edge.
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, N = 26, BH = 380 / N, CX = W / 2;
 let H = 640, TOP = 150, BOT = 530;
 const DONE = { x: 248, y: 574, w: 96, h: 52 };
@@ -21,6 +19,8 @@ const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 const by = i => TOP + (i + .5) * BH;
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel(), ready = new Ready();
   let r, r0, tgt, heat, coolT, vase, lives, score, phase, showT, hold, spin, crackAt, last, hiss, t, curY;
 

@@ -9,8 +9,6 @@ const { sounds, notes, sfx } = gs.sound, { haptic } = gs.device, { clamp, rnd } 
 
 // Fluid height: the wall grows taller and the shadow scale with it, the lamp stays on the bottom edge. The match
 // test runs in shadow units (mask()), so the scale is only for reading the shape.
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, CX = W / 2, WALL = { x: 20, y: 96, w: 320, h: 250 }, WC = { x: CX, y: 221 };
 let H = 640, WS = 35;
 const G = 28, CELL = 7 / G, NOTCH = Math.PI / 12, TH = .88;
@@ -55,6 +53,8 @@ const iou = (a, b) => { let i = 0, u = 0; for (let k = 0; k < a.length; k++) { i
 const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel(), ready = new Ready();
   let cubes, yaw, pitch, tYaw, tPitch, tHull, tMask, live, liveHull, match, hold, solved, time, phase, lockT, drag, snap, t, pop, dirty;
 

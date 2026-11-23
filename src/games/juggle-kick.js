@@ -6,8 +6,6 @@ const { Feel } = gs.effects;
 
 // Keep the ball off the ground. Tap the ball to kick it up: tap its left side to send it right
 // and its right side to send it left. Wind picks up after ten kicks. Dead-centre kicks score double.
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, H = 640, R = 30, G = 1250, FLOOR = H - 70;
 
 /* ---------- a real soccer ball: a truncated icosahedron (12 black pentagons, 20 white hexagons) ---------- */
@@ -61,6 +59,8 @@ function drawBall(c, roll, tumble) {
 }
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   let ball, score, wind, windT, t, kicks, dead, foot;
   const self = {

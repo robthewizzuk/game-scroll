@@ -8,8 +8,6 @@ const { haptic } = gs.device;
 const { Feel } = gs.effects;
 const { Ready } = gs.rounds;
 
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, H = 640, COLS = 4, CW = W / COLS, TH = 96, FLOOR = H - 130;
 const KINDS = [
   { name: 'teal', top: '#5ff0d8', bot: '#1c9a8f', glow: '#5ff0d8', shape: 'circle' },
@@ -30,6 +28,8 @@ function shape(c, s, x, y, r) {
 }
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   const ready = new Ready({ text: 'Tap the kind the lamp shows' });
   const K = gs.tweak('Feel', {

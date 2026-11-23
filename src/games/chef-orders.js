@@ -6,8 +6,6 @@ const { Feel } = gs.effects;
 
 // Customers line up with burger orders. Tap the ingredients to stack them in the order on the ticket,
 // then tap SERVE. Quick service earns tips. A wrong burger goes in the bin; three walk-outs and you're closed.
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, H = 640;
 const ING = [
   { k: 'bun', col: '#e0a050', h: 14 }, { k: 'patty', col: '#6a3a1e', h: 12 }, { k: 'cheese', col: '#ffcc33', h: 6 },
@@ -16,6 +14,8 @@ const ING = [
 const FACES = ['#f2c79a', '#c68a5a', '#8d5a3b', '#ffd9b0'];
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   let queue, stack, served, walked, t, spawn, msg, coins;
   function order() {

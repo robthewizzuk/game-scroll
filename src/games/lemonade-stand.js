@@ -6,8 +6,6 @@ const { Feel } = gs.effects;
 
 // Five days running a lemonade stand. Each morning, read the forecast, then set how many cups to make
 // and what to charge. Hot days sell more and people pay more; rain keeps them home. Make the most money.
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, H = 640, DAYS = 5, CUP_COST = 10;
 const WEATHER = [
   { k: 'HOT', icon: 'sun', demand: 1.4, pay: 1.3 }, { k: 'SUNNY', icon: 'sun', demand: 1, pay: 1 },
@@ -15,6 +13,8 @@ const WEATHER = [
 ];
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   let day, cash, cups, price, wx, actual, phase, timer, sold, made, walkers, t, log, result;
   function morning() {

@@ -8,12 +8,12 @@ const { clamp, rnd } = gs.util, { mix } = gs.tick;
 
 // fluid height: the fields sit on the bottom; the clouds' band moves down by half the extra height so the
 // sky grows evenly above and below it (rain falls straight down, so height doesn't change the difficulty).
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const XO = () => (SW - W) / 2;
 const W = 360, NF = 4, FW = W / NF, RAIN_AT = 3, STORM_AT = 6;
 const rad = s => 16 + Math.min(s, 8) * 7;
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const XO = () => (SW - W) / 2;
   const feel = new Feel(), ready = new Ready({ text: 'Tap to start the season' });
   let H = 640, SOIL = H - 80, OFF = 0;
   let clouds, fields, held, t, spawn, harvest, lost, bolts, nextId, tip;

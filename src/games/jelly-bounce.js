@@ -6,11 +6,11 @@ const { Feel } = gs.effects; const { Ready } = gs.rounds;
 
 // A jelly on a trampoline. Tap right as it squashes into the mat to bounce higher; a sloppy tap
 // loses height. Collect the stars hanging at different heights. Drag sideways in the air to drift.
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, H = 640, MAT = 560, G = 1400;
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   let j, cam, stars, score, t, msg, contact, tapped, peak, best, squash, drift, misses;
   const ready = new Ready({ eat: false });                              // the jelly hangs in the air until the first tap

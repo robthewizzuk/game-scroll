@@ -10,11 +10,11 @@ const { rnd, clamp } = gs.util;
 
 // fluid height: the meadow band keeps a fixed height (so firefly density and difficulty match at every
 // screen height) and sits on the ground at the bottom; extra height becomes night sky above it.
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, BAND = 440, FR = 7, WAIT = 10;
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false });
   const ready = new Ready();
   let H = 640, BOT = H - 90, TOP = BOT - BAND;

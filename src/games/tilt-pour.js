@@ -8,11 +8,11 @@ const { approach } = gs.juice;
 
 // Glasses roll past on a belt. Tilt your phone to tip the jug and fill each one to its line.
 // Close to the line scores best; spill over and you lose a glass. No tilt sensor? Drag to tip.
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, H = 640, JX = 180, JY = 170;
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   want('motion');
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   const ready = new Ready({ eat: false });                // the belt waits for the first touch

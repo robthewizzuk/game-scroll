@@ -7,8 +7,6 @@ const { Physics } = gs.physics;
 const { haptic } = gs.device;
 const { sfx, notes } = gs.sound;
 
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 let W = 360, H = 640;
 const LEVELS = [
   ['#########', '##.....##', '##.ggg.##', '##.ggg.##', '##11111##', '#.......#', '#.......#', '#.......#', '#.......#', '##.....##', '###...###', '###UUU###', '#########'],
@@ -20,6 +18,8 @@ const LEVELS = [
 const COL = { gold: '#ffc300', lava: '#f94144', water: '#4cc9f0', stone: '#6c757d' };
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel();
   let phys, balls, pins, cells, cup, lvl, score, hearts, t, banner, cs, ox, oy, pulls, mirror;
 

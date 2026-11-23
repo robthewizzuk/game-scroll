@@ -6,11 +6,11 @@ const { Feel } = gs.effects;
 
 // Pump up a bottle rocket and launch it. More pressure flies higher, but every bottle has a burst
 // point you can only feel (the pump gets stiff and the phone rumbles). Drag to steer through rings. Three launches.
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, H = 640, LAUNCHES = 3;
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   let psi, burstAt, phase, rocket, cam, best, total, n, t, rings, pumpAnim, drag, msg, water;
   function pad() { psi = 0; burstAt = rnd(.72, 1); phase = 'pump'; rocket = { x: W / 2, y: 0, vy: 0, vx: 0 }; cam = 0; rings = []; for (let i = 1; i < 30; i++) rings.push({ x: rnd(70, W - 70), y: i * 140 + rnd(-30, 30), got: false }); pumpAnim = 0; water = []; }

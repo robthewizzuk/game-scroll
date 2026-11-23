@@ -8,12 +8,12 @@ const { haptic } = gs.device;
 const { sfx, sounds } = gs.sound;
 const { rng } = gs.math;
 
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 let W = 360, H = 640;
 const BR = 9, COLS = ['#ff5d8f', '#ffb547', '#5ad1ff', '#8ee05a', '#b48cff'];
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel();
   const ready = new Ready({ eat: false, text: 'Draw a line to start' });   // the spout waits for the first line
   let phys, level, lines, stroke, ink, inkMax, blobs, left, jar, inJar, need, spout, pour, spikes, score, t, banner, ended, erasing;

@@ -9,8 +9,6 @@ import gs from '../gamescroll.js';
 const { Feel } = gs.effects, { Ready } = gs.rounds, { Brain } = gs.brains, { icon } = gs.icons, { font, use } = gs.fonts;
 const { sounds } = gs.sound, { clamp, rnd } = gs.util, { mix } = gs.tick;
 
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, H = 640;
 const RY = 190, PY = 566, LINE = 398;      // Bramble's feet, yours, and your bank's edge: tap above it to throw, drag below it to run
 const X0 = 36, X1 = 324, RX0 = 52, RX1 = 308;
@@ -27,6 +25,8 @@ function pie(c, x, y, r) {
 }
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel(), ready = new Ready({ text: '' });
   use('Bangers');
   let lastThrow = '';

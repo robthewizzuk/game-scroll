@@ -7,8 +7,6 @@ const { Ready } = gs.rounds;
 
 // Three drum pads, notes fall to the line, tap the pad in time. The beat is built from short
 // patterns that get busier and faster. Misses drain the groove meter; hits refill it.
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, H = 640, HITY = 520, LANES = 3, LW = W / LANES, SPEED = 340;
 const COLS = ['#ff5a7a', '#ffd34a', '#4ad3ff'], NAMES = ['KICK', 'SNARE', 'HAT'];
 // One bar = 8 steps; digits per lane: K S H
@@ -22,6 +20,8 @@ function play(lane) {
 }
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the drums are the sound
   const ready = new Ready({ eat: false });                // the beat waits for the first tap
   let notes, beat, bpm, score, combo, groove, t, flash, songT, bars;

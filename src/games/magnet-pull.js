@@ -6,11 +6,11 @@ const { Feel } = gs.effects;
 
 // You can't touch the steel ball, but your finger is a magnet. Hold near it to pull it along,
 // steer round the spikes and into the goal ring. Each goal is a new layout and adds time.
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, H = 640, BR = 13;
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   let ball, goal, spikes, mag, time, score, t, trail, burst;
   function layout() {

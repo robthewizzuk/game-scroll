@@ -11,12 +11,12 @@ const { approach } = gs.juice;
 // slide left and right and the crane follows, dragging the ball into a swing; slide up and down and the cable
 // reels in and out. The tower is real bricks (Rapier 2D physics) that tumble, slide and knock each other
 // down; glass panes shatter. Every brick knocked out of place scores; flatten most of a tower for more time.
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, H = 640, GROUND = 600, RAIL = 64, BALL = 22;
 const BW = 32, BH = 16, COLS = 6, TX = (W - COLS * BW) / 2;   // bricks in a running bond, 6 wide
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const K = gs.tweak('Feel', {
     follow: [9, 2, 20, 'how quickly the crane follows your finger'],
     craneTop: [900, 200, 1400, 'fastest the crane runs along the gantry (units a second)'],

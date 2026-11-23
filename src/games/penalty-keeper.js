@@ -15,12 +15,12 @@ const { sounds } = gs.sound;
 // out). It feels each shot: a fingertip save or a goal by a hair is the exciting one, a dive that was
 // never close is dull. Its memory keeps which shot made a close call for this keeper, and the win-rate
 // rail keeps it fair (a gold glint over the striker means it is using what it remembered).
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, H = 640, GX = 30, GY = 400, GW = 300, GH = 150, REACH = 46, KEEPER_SPEED = 480;
 const SHOTS = ['low', 'high', 'wide', 'near', 'fake'];
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   const ready = new Ready();                              // the striker waits for the first tap
   let saves, conceded, shot, keeper, phase, wait, msg, t, striker, net, glint;

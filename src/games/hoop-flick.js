@@ -6,11 +6,11 @@ const { Feel } = gs.effects;
 const { icon } = gs.icons;
 
 // Flick the ball up into the hoop. After a few baskets the hoop starts sliding. One miss ends the run.
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, H = 640, G = 1500, BR = 20, RIM = 46, START = { x: W / 2, y: H - 90 };
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game plays its own sounds
   let lives, ball, hoop, score, flick, held, scored, t, net, msg, dead;
   function newBall() { ball = { x: START.x, y: START.y, vx: 0, vy: 0, live: false, passedTop: false, spin: 0 }; scored = false; }

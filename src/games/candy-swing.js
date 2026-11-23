@@ -6,8 +6,6 @@ const { Feel } = gs.effects;
 
 // A sweet hangs on one or two ropes. Swipe across a rope to cut it, timing the cut so the sweet
 // flies into the jar. Every level is checked to have a winning cut before you see it. Three drops and you're out.
-let SW = 360;   // the screen's width; the levels are built 360 wide (W) and drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, H = 640, G = 1400, STEP = 1 / 120, CR = 14;
 
 // Fixed-step pendulum on inextensible ropes (position-based). Used for play and for the solver.
@@ -23,6 +21,8 @@ const inJar = (s, j) => s.y - s.py > 0 && s.py < j.y && s.y >= j.y && Math.abs(s
 const lost = s => s.y > H + 40 || s.x < -60 || s.x > W + 60;
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the levels are built 360 wide (W) and drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   let sim, jar, level, lives, t, acc, swipe, state, wait, msg, cuts;
   // Can this level be won? Try cutting rope A (and then B) at every moment of the first few seconds.

@@ -10,11 +10,11 @@ const { rnd, clamp } = gs.util;
 
 // fluid height: the weir stays at the bottom, and the current and the nest's spot scale with the pond's
 // length (span: spawn line to weir), so a duckling takes the same time to reach the weir at every height.
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, BANK = 26, REACH = 230, PUSH = 240, SPAN0 = 596;
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false });
   const ready = new Ready();
   let H = 640, WEIR = H - 64;

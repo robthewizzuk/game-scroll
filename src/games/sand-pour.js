@@ -10,8 +10,6 @@ const { rnd, clamp } = gs.util;
 const { icon } = gs.icons;
 
 // fluid height: the tray, pile, funnel and controls keep their spacing anchored to the bottom; extra height is sky.
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, CW = 3, N = W / CW, REP = 2.4, G = 3.2, RATE = 115, DROP = 366;
 const SHAPES = [   // u in 0..1 → height
   { n: 'HILL', f: u => 130 * Math.exp(-(((u - .5) / .17) ** 2)) },
@@ -25,6 +23,8 @@ const SHAPES = [   // u in 0..1 → height
 ];
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false });
   const ready = new Ready();
   let hiss = null;

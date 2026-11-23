@@ -6,11 +6,11 @@ const { Feel } = gs.effects;
 
 // Draw a line of dominoes from the start tile with one stroke, passing close to the bells, then
 // watch them topple. You only have so many dominoes, and they can't stand on the rocks.
-let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
-const OFF = () => (SW - W) / 2;
 const W = 360, H = 640, GAP = 18, RING = 22, TOP = 70;
 
 function make(api) {
+  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   let start, bells, rocks, line, budget, phase, fallI, fallT, score, level, t, drawing, msg;
   function layout() {
