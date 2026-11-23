@@ -1180,8 +1180,12 @@ Code-made textures (`surface()`, `gs.models` recipes, `detail()`) are packed int
 formats on WebGPU by spark.js (Ludicon), one at a time in the background. `HD.packed` says how many
 and how much memory that saved; `HD.pack = false` keeps them plain (tests).
 
+<<<<<<< HEAD
 HDR screens: where the screen reports a high dynamic range (on Android, where the phone says so: its web view always
 says SDR), the WebGPU canvas is half-float in
+=======
+HDR screens: where the phone's screen reports a high dynamic range, the WebGPU canvas is half-float in
+>>>>>>> 8a628616ea67e3c2514538cb8421555abbf9d616
 extended range. The picture up to paper white is the same as on any screen; what's brighter than white in the
 scene (the sun, glows, sparks, glints, bloom) goes past it, up to twice the light of paper white, instead of
 stopping at white, and never further than the screen can show right now (on Android its HDR/SDR ratio, which
