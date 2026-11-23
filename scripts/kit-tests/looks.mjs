@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 // looks on WebGPU: three keys a classic material's shader there by its settings, so material.gsGpuKey tells
 // two materials with one look apart by whose { value } objects they hold (they shared the first one's)
 {
-  const { lookPatch } = await import('../../src/kit/looks.js');
+  const { lookPatch, lookCopy, lookSpec, looksOf } = await import('../../src/kit/looks.js');
   const { MeshStandardMaterial, MeshBasicMaterial } = await import('three');
   const shared = { value: 1 }, A = new MeshStandardMaterial(), B = new MeshStandardMaterial(), C = new MeshStandardMaterial(), D = new MeshStandardMaterial();
   lookPatch(A, 'testLook', { uniforms: { k: shared, own: { value: 2 } } });
@@ -22,6 +22,12 @@ import assert from 'node:assert/strict';
   const G = new MeshBasicMaterial(), H = new MeshBasicMaterial(), I = new MeshBasicMaterial();
   lookPatch(G, 'testShape', { uniforms: { a: { value: 1 } }, gpuKey: 'see' }); lookPatch(H, 'testShape', { uniforms: { a: { value: 2 } }, gpuKey: 'see' }); lookPatch(I, 'testShape', { uniforms: { a: { value: 2 } }, gpuKey: 'solid' });
   assert.ok(G.gsGpuKey === H.gsGpuKey && G.gsGpuKey !== I.gsGpuKey, 'a look of a few shapes that reads its numbers from the material being drawn: one shader a shape');
+  // a material's copy for a word ('a haunted tree' greys its leaves): three's clone() kept the look's name but not its
+  // settings, and WebGPU drew the copied leaves from nothing (it read lookSpec(copy, 'leaves'): undefined)
+  const leafSpec = { uniforms: { lkTime: { value: 0 } } }, L0 = new MeshStandardMaterial(); lookPatch(L0, 'testLeaves', leafSpec);
+  const L2 = lookCopy(L0, Object.assign(L0.clone(), { userData: { ...L0.userData } }));
+  assert.ok(lookSpec(L2, 'testLeaves') === leafSpec && looksOf(L2).join() === 'testLeaves' && looksOf(L0) !== looksOf(L2) && L2.gsGpuKey === L0.gsGpuKey && L2.onBeforeCompile !== MeshStandardMaterial.prototype.onBeforeCompile,
+    "a material's copy keeps its looks: their settings for WebGPU, its own list of them and the shader edits");
   // a car's paint and glass: one shader for every car (their numbers go with the material: models/vehicle-gpu.js)
   const { carPaint, carGlass, ownLook, lookOf } = await import('../../src/kit/models/vehicle-looks.js');
   const P1 = new MeshStandardMaterial(), P2 = new MeshStandardMaterial(), L1 = new MeshStandardMaterial(), W1 = new MeshStandardMaterial(), W2 = new MeshStandardMaterial();

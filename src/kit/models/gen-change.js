@@ -2,10 +2,11 @@
 // 'tall', 'flat'), spikes, a glow, a shine, its age ('old', 'brand new'), what it is made of ('made of ice'), and two things
 // in one prompt ('a sword with a dragon on it', 'a cat on a table', 'a dog and a cat'). generate.js reads a prompt with
 // planOf(), builds what it names, and puts the changes on with change(). Kit use only.
-import { Box3, BufferGeometry, Color, ConeGeometry, ExtrudeGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshStandardMaterial, Path, Quaternion, Raycaster, Shape, ShapeGeometry, Vector3 } from 'three';
+import { AdditiveBlending, Box3, BufferGeometry, CanvasTexture, Color, ConeGeometry, ExtrudeGeometry, Float32BufferAttribute, Group, LatheGeometry, Matrix4, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Path, Quaternion, Raycaster, SRGBColorSpace, Shape, ShapeGeometry, Sprite, SpriteMaterial, Vector2, Vector3 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.js';
 import { material } from './materials.js';
+import { lookCopy } from '../looks.js';
 import { CREST_GRID, coverOf, crestFor, crestLayers, crestMask, isSymbol, silhouetteMask, weightOf } from './gen-crests.js';
 
 // how much bigger each word makes a thing (all ways), and the words that stretch it one way
@@ -21,15 +22,20 @@ const OLD = /\b(old|ancient|worn|battered|broken|dirty|weathered|grimy|beat up|s
 // a thing is new unless its words say it has been used or left out (new by default): these and OLD keep its wear (its
 // worn edges, dirt, chipped paint, moss); SNOWY keeps the snow on a new one
 export const AGED = /\b(old|ancient|worn|battered|broken|dirty|weathered|grimy|beat up|scruffy|rusty|rusted|rusting|corroded|mossy|moss|overgrown|abandoned|ruined|ruins|derelict|wrecked|crumbling|haunted|dusty|muddy|used|scratched|chipped|dented|tatty|shabby|antique|war torn|battle worn|forgotten|decaying|rotten|rotting)\b/;
-/** Whether a word only changes a thing after it is made (a size, a stretch, spikes, a glow, a shine, its age). */
-export const changeWord = w => SIZE[w] !== undefined || STRETCH[w] !== undefined || [SPIKES, GLOW, SHINY, MATTE, OLD, NEW].some(r => r.test(w));
+// words that put something on a thing or set it alight: kept from the network (it painted 'a mossy tower' teal and 'a
+// flaming sword' in stripes) and put on as each builder takes them (generate.js wordsShow, and change() here)
+const MOSSY = /\b(mossy|overgrown)\b/, SNOW_ON = /\b(snowy|snowed|snowcapped|frosty|frosted|wintry)\b/;
+const FIRE = /\b(flaming|fiery|burning|blazing|aflame)\b/, BOOM = /\b(exploding|explosive|volatile)\b/, HAUNTED = /\b(haunted|spooky|creepy|ghostly|eerie)\b/;
+/** Whether a word only changes a thing after it is made (a size, a stretch, spikes, a glow, a shine, its age, moss, snow, fire). */
+export const changeWord = w => SIZE[w] !== undefined || STRETCH[w] !== undefined || [SPIKES, GLOW, SHINY, MATTE, OLD, NEW, MOSSY, SNOW_ON, FIRE, BOOM, HAUNTED].some(r => r.test(w));
 export const NEWLY = NEW, SNOWY = /\b(snowy|snow|snowed|snowcapped|frosty|frosted|frozen|wintry|winter)\b/;
 const NOT = /\b(no|without|not|less)\s+(spiky|spikes|spike|spikey|thorns|glow|glowing|shine|shiny)\b/g;
 // words that only change a thing: kept from the network (it never learnt 'giant' as a size: it is an ogre's name)
 const KEPT = new Set(['big', 'small', 'little', 'long', 'short']);   // (in names the network knows: 'long sword', 'little bird', 'big tree')
 const ONLY_CHANGE = new RegExp(`\\b(${[...Object.keys(SIZE), ...Object.keys(STRETCH)].filter(w => !KEPT.has(w)).concat(['spiky', 'spikey', 'spiked', 'spikes', 'spike', 'thorny', 'thorns', 'prickly', 'studded',
   'shiny', 'glossy', 'polished', 'gleaming', 'sparkly', 'sparkling', 'matte', 'matt', 'dull', 'make it', 'make', 'it', 'very', 'really', 'super', 'extra',
-  'please', 'covered in', 'covered with']).join('|')})\\b`, 'g');
+  'please', 'covered in', 'covered with', 'mossy', 'overgrown', 'snowy', 'snowed', 'snowcapped', 'frosty', 'frosted', 'wintry', 'flaming', 'fiery',
+  'burning', 'blazing', 'aflame', 'exploding', 'explosive', 'volatile', 'haunted', 'spooky', 'creepy', 'ghostly', 'eerie']).join('|')})\\b`, 'g');
 
 /**
  * The changes a prompt asks for: { scale: [x, y, z], long (stretched along its length), spikes, glow, shine (-1 matte, 1
@@ -38,7 +44,7 @@ const ONLY_CHANGE = new RegExp(`\\b(${[...Object.keys(SIZE), ...Object.keys(STRE
  */
 export function changesOf(text) {
   const t = ' ' + String(text || '').toLowerCase().replace(/[^a-z ]+/g, ' ') + ' ';
-  const out = { scale: [1, 1, 1], long: 1, spikes: null, glow: null, shine: 0, wear: null };
+  const out = { scale: [1, 1, 1], long: 1, spikes: null, glow: null, shine: 0, wear: null, moss: false, snow: false, fire: false, boom: false, haunted: false };
   for (const w of t.split(' ')) {
     if (SIZE[w]) out.scale = out.scale.map(v => v * SIZE[w]);
     const s = STRETCH[w];
@@ -47,6 +53,7 @@ export function changesOf(text) {
   if (SPIKES.test(t)) out.spikes = true;
   if (GLOW.test(t)) out.glow = true;
   if (SHINY.test(t)) out.shine = 1; else if (MATTE.test(t)) out.shine = -1;
+  out.moss = MOSSY.test(t); out.snow = SNOW_ON.test(t); out.fire = FIRE.test(t); out.boom = BOOM.test(t); out.haunted = HAUNTED.test(t);
   const o = t.search(OLD), n = t.search(NEW);
   if (o >= 0 || n >= 0) out.wear = o > n;
   for (const m of t.matchAll(NOT)) { if (/spik|thorn/.test(m[2])) out.spikes = false; else if (/glow/.test(m[2])) out.glow = false; else out.shine = 0; }
@@ -302,7 +309,12 @@ function fine(geo, height, tol, short, long) {
   return out;
 }
 
-/** Puts a prompt's changes (changesOf) on a built thing: its size, spikes, glow and shine. Returns the thing. */
+/**
+ * Puts a prompt's changes (changesOf) on a built thing: its size, spikes, a glow (its own colours lit, and a halo in
+ * c.colour round it), a shine (smooth, clear-coated), fire (flames on what faces up, an orange halo) and a haunted pall
+ * (drained and cold, a faint ghostly halo). Returns the thing. Its userData says what a game may light or set off: glow
+ * ({ colour }), fire (true).
+ */
 export function change(obj, c) {
   if (!c) return obj;
   const [x, y, z] = c.scale;
@@ -310,20 +322,141 @@ export function change(obj, c) {
   if (c.long !== 1) { const s = boundsOf(obj).getSize(size); if (s.x >= s.z) sx *= c.long; else sz *= c.long; }
   if (sx !== 1 || y !== 1 || sz !== 1) obj.scale.set(obj.scale.x * sx, obj.scale.y * y, obj.scale.z * sz);
   if (c.spikes) spikes(obj);
-  if (c.glow || c.shine) obj.traverse(m => {
-    if (!m.isMesh || m.userData.spikes) return;
+  if (c.glow || c.shine || c.haunted) obj.traverse(m => {
+    if (!m.isMesh || m.userData.spikes || m.userData.flames) return;
     const list = Array.isArray(m.material) ? m.material : [m.material];
     const next = list.map(mat => {
       if (!mat || !mat.isMaterial) return mat;
-      const n = mat.clone();
-      if (c.glow) { n.emissive?.copy(n.color || n.emissive); if (n.map && 'emissiveMap' in n) n.emissiveMap = n.map; n.emissiveIntensity = n.map ? .9 : .6; }
-      if (c.shine > 0) { n.roughness = Math.min(n.roughness ?? .5, .5) * .35; }
+      const n = c.shine > 0 && mat.isMeshStandardMaterial && !mat.isMeshPhysicalMaterial ? physicalOf(mat) : copyOf(mat);
+      if (c.glow) {   // (lit by its own colours, strongly enough to read without bloom; bloom takes it further)
+        if (n.map && 'emissiveMap' in n) { n.emissiveMap = n.map; n.emissive?.set('#ffffff'); n.emissiveIntensity = 1.25; }
+        else { n.emissive?.copy(n.color || n.emissive); n.emissiveIntensity = 1; }
+      }   // (fire leaves its colours alone: an orange tint turned a dark green car tan; its flames and their halo show it)
+      if (c.shine > 0) {   // (one smooth roughness all over, its pattern's rough patches gone, under a clear coat)
+        n.roughnessMap = null; n.roughness = .06; n.envMapIntensity = 2.2;
+        if ('clearcoat' in n) { n.clearcoat = 1; n.clearcoatRoughness = .03; n.ior = 2.2; if (!(n.metalness > .5)) n.color.multiplyScalar(.85); }   // (a dielectric reflects more, its colour a little deeper under it)
+        if (n.userData?.gsGpu === 'recipe') delete n.userData.gsGpu;   // (WebGPU: no close-up recipe putting its roughness back)
+      }
       if (c.shine < 0) { n.roughness = 1; n.metalness = Math.min(n.metalness ?? 0, .1); }
+      if (c.haunted && n.color) n.color.multiply(PALL);
       return n;
     });
     m.material = Array.isArray(m.material) ? next : next[0];
   });
+  const dom = obj.userData.generatedSpec?.domain;
+  if (c.snow && dom !== 'tree') snowCap(obj);   // (a tree's: frosted leaves)
+  if (c.fire) { flames(obj); halo(obj, HOT, 1.05, .45); obj.userData.fire = true; }
+  if (c.glow) { halo(obj, vivid(c.colour || '#ffe2a0'), 1, .55); obj.userData.glow = { colour: '#' + new Color(c.colour || '#ffe2a0').getHexString() }; }
+  else if (c.haunted) halo(obj, GHOST, 1.15, .2);
   return obj;
+}
+// a glow's colour at its most vivid (a pale crust glows gold, not grey-white)
+const vivid = col => { const h = { h: 0, s: 0, l: 0 }; new Color(col).getHSL(h); return new Color().setHSL(h.h, Math.max(h.s, .85), Math.min(Math.max(h.l, .55), .65)); };
+const HOT = '#ff6a1c', FLAME_CORE = '#ffd65a', GHOST = '#a8f0d0', PALL = new Color(.6, .62, .68);
+// a material's copy; three's clone() copies userData through JSON, which a WebGPU near twin's link to its material (circular) breaks
+function copyOf(mat) {
+  const ud = mat.userData; mat.userData = {};
+  let n; try { n = mat.clone(); } finally { mat.userData = ud; }
+  n.userData = { ...ud }; delete n.userData.gsNear; delete n.userData.gsNearDist;
+  return lookCopy(mat, n);   // (a leaf's sway and its WebGPU settings too)
+}
+// a standard material as a physical one (it can take a clear coat), its maps and numbers kept
+const STANDARD = ['name', 'color', 'map', 'lightMap', 'lightMapIntensity', 'aoMap', 'aoMapIntensity', 'emissive', 'emissiveIntensity', 'emissiveMap', 'bumpMap',
+  'bumpScale', 'normalMap', 'normalMapType', 'normalScale', 'displacementMap', 'displacementScale', 'displacementBias', 'roughness', 'roughnessMap', 'metalness',
+  'metalnessMap', 'alphaMap', 'envMap', 'envMapIntensity', 'flatShading', 'fog', 'vertexColors', 'transparent', 'opacity', 'side', 'alphaTest', 'depthWrite', 'depthTest'];
+function physicalOf(mat) {
+  const p = new MeshPhysicalMaterial();
+  for (const k of STANDARD) { const v = mat[k]; if (v === undefined || v === null && p[k] === undefined) continue; if (v && (v.isColor || v.isVector2)) p[k].copy(v); else p[k] = v; }
+  p.userData = { ...mat.userData }; delete p.userData.gsNear; delete p.userData.gsNearDist;
+  return lookCopy(mat, p);
+}
+// a soft round light round a thing, as a picture always facing the camera (drawn in code): what reads as a glow in any
+// scene, bloom or not. Behind the thing where it covers it, so only the light round its edges shows
+let HALO = null; const _eye = new Vector3(), _at = new Vector3(), _dir = new Vector3();
+function haloMap() {
+  if (HALO || typeof document === 'undefined') return HALO;   // (no page, no picture: kit tests)
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+  const x = cv.getContext('2d', { willReadFrequently: true }), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  for (const [at, a] of [[0, 1], [.25, .4], [.5, .07], [.75, .015], [1, 0]]) g.addColorStop(at, `rgba(255,255,255,${a})`);
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  HALO = new CanvasTexture(cv); HALO.colorSpace = SRGBColorSpace;
+  return HALO;
+}
+function halo(obj, colour, k = 1, opacity = .5) {
+  const map = haloMap(), bb = boundsOf(obj); if (!map || bb.isEmpty()) return;
+  const inv = obj.matrixWorld.clone().invert(), s = bb.getSize(new Vector3()), across = Math.max(s.x, s.z);
+  const sp = new Sprite(new SpriteMaterial({ map, color: new Color(colour), transparent: true, opacity, blending: AdditiveBlending, depthWrite: false }));
+  const mid0 = bb.getCenter(new Vector3()).applyMatrix4(inv), back = s.length() * .5;
+  sp.position.copy(mid0);
+  sp.scale.set((across * 1.25 + s.y * .1) * k / obj.scale.x, (s.y * 1.12 + across * .2) * k / obj.scale.y, 1);   // (round a sword long and thin, round a ball round: close round it, a little past its edges)
+  sp.name = 'glow'; sp.userData.glow = true; sp.renderOrder = 2; sp.raycast = () => {};   // (never what a game's ray hits)
+  // (each time it is drawn, stood behind the thing as the camera sees it, level, not down into the ground: a flat sign's
+  // halo never cuts through its face)
+  sp.onBeforeRender = (r, scene, cam) => {
+    cam.getWorldPosition(_eye); obj.localToWorld(_at.copy(mid0)); _dir.subVectors(_at, _eye).setY(0);
+    if (_dir.lengthSq() > 1e-8) _at.addScaledVector(_dir.normalize(), back);
+    sp.position.copy(obj.worldToLocal(_at)); sp.updateMatrixWorld();
+  };
+  obj.add(sp);
+}
+// flames standing up from what faces out or up on its biggest part, above its lower third (a sword's blade, a barrel's
+// top, a car's roof): each a flame spun round, orange round a yellow core, drawn added to what is behind (unlit)
+const FLAME = [[0, 0], [.3, .1], [.4, .3], [.34, .52], [.2, .75], [.07, .92], [0, 1]];
+function flames(obj, count = 12) {
+  obj.updateMatrixWorld(true);
+  const meshes = []; obj.traverseVisible(m => { if (m.isMesh && m.geometry?.attributes?.position && !m.isSkinnedMesh && !m.userData.spikes && !m.userData.flames) meshes.push(m); });
+  if (!meshes.length) return;
+  const inv = obj.matrixWorld.clone().invert(), bb = boundsOf(obj), s = bb.getSize(new Vector3()), big = Math.max(s.x, s.y, s.z), lo = bb.min.y + s.y * .3;
+  const host = hostOf(meshes), sampler = new MeshSurfaceSampler(host).build(), nm = new Matrix4().copy(host.matrixWorld).invert().transpose();
+  let rnd = 0x51ed270b; sampler.setRandomGenerator(() => ((rnd = Math.imul(rnd ^ (rnd >>> 15), 0x2c1b3c6d) >>> 0) / 4294967296));
+  const outer = [], core = [], sc = new Vector3(1 / obj.scale.x, 1 / obj.scale.y, 1 / obj.scale.z);
+  for (let tries = 0; outer.length < count && tries < count * 10; tries++) {
+    sampler.sample(P, N); P.applyMatrix4(host.matrixWorld); N.transformDirection(nm);
+    if (N.y < -.2 || P.y < lo) continue;
+    const h = big * (.12 + .08 * ((outer.length * 7) % 5) / 4), r = h * .42;
+    const lean = new Vector3(N.x * .35, 1, N.z * .35).normalize(); Q.setFromUnitVectors(UP, lean);
+    const at = P.clone().applyMatrix4(inv);
+    for (const [list, k, lift] of [[outer, 1, 0], [core, .55, .05]]) {
+      const g = new LatheGeometry(FLAME.map(([fr, fy]) => new Vector2(fr * r * k, fy * h * k)), 7);
+      g.translate(0, -h * (.15 - lift), 0); M4.compose(at, Q, S.copy(sc)); g.applyMatrix4(M4);
+      list.push(g.index ? g.toNonIndexed() : g);
+    }
+  }
+  for (const [list, colour, opacity, name] of [[outer, HOT, .8, 'flames'], [core, FLAME_CORE, .9, 'flame core']]) {
+    if (!list.length) continue;
+    const geo = mergeGeometries(list); list.forEach(g => g.dispose());
+    const mesh = new Mesh(geo, new MeshBasicMaterial({ color: colour, transparent: true, opacity, blending: AdditiveBlending, depthWrite: false }));
+    mesh.name = name; mesh.userData.flames = true; mesh.castShadow = false; mesh.receiveShadow = false; mesh.renderOrder = 1;
+    obj.add(mesh);
+  }
+}
+// snow lying on a thing: a layer over every face that looks up (a car's roof and bonnet, a slide, a pan's rim), a little
+// above it, made of snow; whatever the thing is made of (metal under vertex colours only looked brighter, not snowy)
+function snowCap(obj) {
+  obj.updateMatrixWorld(true);
+  const meshes = []; obj.traverseVisible(m => { if (m.isMesh && m.geometry?.attributes?.position && !m.isSkinnedMesh && !m.userData.flames && !m.userData.spikes && !m.userData.snow) meshes.push(m); });
+  const bb = boundsOf(obj), lift = bb.getSize(new Vector3()).length() * .006, inv = obj.matrixWorld.clone().invert(), pos = [], A = new Vector3(), B = new Vector3(), C = new Vector3(), F = new Vector3();
+  for (const m of meshes) {
+    const g = m.geometry, p = g.attributes.position, idx = g.index, n = idx ? idx.count : p.count;
+    for (let i = 0; i + 2 < n; i += 3) {
+      A.fromBufferAttribute(p, idx ? idx.getX(i) : i).applyMatrix4(m.matrixWorld); B.fromBufferAttribute(p, idx ? idx.getX(i + 1) : i + 1).applyMatrix4(m.matrixWorld); C.fromBufferAttribute(p, idx ? idx.getX(i + 2) : i + 2).applyMatrix4(m.matrixWorld);
+      F.subVectors(B, A).cross(_dir.subVectors(C, A)); const l = F.length(); if (l < 1e-12 || F.y / l < .55) continue;
+      if (m.matrixWorld.determinant() < 0) { const t = B.clone(); B.copy(C); C.copy(t); }
+      for (const V of [A, B, C]) { V.y += lift; V.applyMatrix4(inv); pos.push(V.x, V.y, V.z); }
+    }
+  }
+  if (!pos.length) return;
+  const geo = new BufferGeometry(); geo.setAttribute('position', new Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
+  const uv = []; for (let i = 0; i < pos.length; i += 3) uv.push(pos[i] * 4, pos[i + 2] * 4); geo.setAttribute('uv', new Float32BufferAttribute(uv, 2));   // (laid on from above, four times a metre)
+  const mesh = new Mesh(geo, typeof document === 'undefined' ? new MeshStandardMaterial({ color: '#f2f5f8', roughness: .85 }) : material('snow'));
+  mesh.name = 'snow'; mesh.userData.snow = true; mesh.castShadow = false; mesh.receiveShadow = true;
+  obj.add(mesh);
+}
+// the biggest part of a thing by its surface (a sword's blade, a car's body)
+function hostOf(meshes) {
+  const area = m => { const g = m.geometry, p = g.attributes.position, idx = g.index, n = idx ? idx.count : p.count; let a = 0; const A = new Vector3(), B = new Vector3(), C = new Vector3();
+    for (let i = 0; i + 2 < n; i += 3) { A.fromBufferAttribute(p, idx ? idx.getX(i) : i); B.fromBufferAttribute(p, idx ? idx.getX(i + 1) : i + 1); C.fromBufferAttribute(p, idx ? idx.getX(i + 2) : i + 2); a += B.sub(A).cross(C.sub(A)).length(); } return a; };
+  return meshes.map(m => [m, area(m) * Math.abs(m.matrixWorld.determinant()) ** (2 / 3)]).sort((p, q) => q[1] - p[1])[0][0];
 }
 
 // spikes all over it: cones on its surface where it faces out and up or sideways (none on its underside), sized by it
@@ -334,10 +467,7 @@ function spikes(obj, count = 28) {
   obj.traverseVisible(m => { if (m.isMesh && m.geometry?.attributes?.position && !m.isSkinnedMesh && !m.userData.spikes) meshes.push(m); });
   if (!meshes.length) return;
   const bb = boundsOf(obj), big = Math.max(...bb.getSize(size).toArray()) / Math.max(1e-4, Math.max(obj.scale.x, obj.scale.y, obj.scale.z));
-  // the biggest part carries them (a sword's blade, a car's body), by its surface
-  const area = m => { const g = m.geometry, p = g.attributes.position, idx = g.index, n = idx ? idx.count : p.count; let a = 0; const A = new Vector3(), B = new Vector3(), C = new Vector3();
-    for (let i = 0; i + 2 < n; i += 3) { A.fromBufferAttribute(p, idx ? idx.getX(i) : i); B.fromBufferAttribute(p, idx ? idx.getX(i + 1) : i + 1); C.fromBufferAttribute(p, idx ? idx.getX(i + 2) : i + 2); a += B.sub(A).cross(C.sub(A)).length(); } return a; };
-  const host = meshes.map(m => [m, area(m) * Math.abs(m.matrixWorld.determinant()) ** (2 / 3)]).sort((p, q) => q[1] - p[1])[0][0];
+  const host = hostOf(meshes);   // (the biggest part carries them: a sword's blade, a car's body)
   const sampler = new MeshSurfaceSampler(host).build(), toRoot = new Matrix4().multiplyMatrices(inv, host.matrixWorld), nm = new Matrix4().copy(toRoot).invert().transpose();
   const cones = [], h = big * .1, r = big * .028;
   let rnd = 0x9e3779b9;

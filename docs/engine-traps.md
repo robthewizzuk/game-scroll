@@ -511,6 +511,10 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   files changed: when that is far more than you touched, `git fetch origin main` and run it again.
 - **Ports.** `scripts/detail-test.cjs` listens on a fixed port (4187); other scripts pick from 4186 upward. Run two
   at once and one can load the other's server, and so older code. Use `PORT=4290 node scripts/detail-test.cjs ...`.
+- **Two vite servers, one `node_modules`.** A worktree whose `node_modules` is a link to the main folder's shares its
+  `node_modules/.vite` dependency cache. Start a page in each at once and the second server's pre-bundle makes the
+  first one's out of date: its page waits forever on "504 (Outdated Optimize Dep)" (2026-11-23, a before/after sheet
+  pair). Draw the two sides one after the other.
 - **At most two heavy browser runs at once** on a 4-core machine. Kit test timing checks and the speed report fail
   when browser tests share the machine: run those alone.
 - **Wait on the thing, not on a number of frames.** One background pipeline can take 10 s on the software renderer.

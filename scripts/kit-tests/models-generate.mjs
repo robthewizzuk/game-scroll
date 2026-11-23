@@ -189,6 +189,18 @@ import * as T from 'three';
   assert.ok(generate.spec('a watermelon', { seed: 3 }).shapes.some(s => Array.isArray(s.uv)), 'a watermelon wraps its stripes round');
   assert.ok(generate.spec('a coconut', { seed: 3 }).uvTile < .25, 'a coconut has a finer pattern');
   for (const p of ['a corn', 'a pineapple', 'a cactus', 'an avocado']) assert.notEqual(generate.spec(p, { seed: 3 }).materials[0][0], 'scales', p + ' is not scaly');
+  // words that show: snow and moss lie on top (wear), never a stuff in its place; a flaming thing has flames, an exploding
+  // barrel is a red drum with a flame crest, a battered car is worn, a snowy pine frosted
+  const pan = generate.spec('a snowy saucepan', { seed: 3 });
+  assert.ok(pan.materials[0][0] !== 'snow' && pan.wear?.snow > .5, 'a snowy saucepan has snow on it: ' + JSON.stringify(pan.wear));
+  assert.ok(generate.spec('a mossy stone castle tower', { seed: 3 }).wear?.moss > .5, 'a mossy tower is mossy');
+  assert.equal(generate.spec('a battered car', { seed: 3 }).options?.finish, 'worn', 'a battered car is worn');
+  assert.ok(generate.spec('a snowy pine tree', { seed: 3 }).options?.leaves, 'a snowy pine is frosted');
+  const boom = generate.spec('an exploding barrel', { seed: 3 });
+  assert.ok(boom.kind === 'drum' && boom.colour, 'an exploding barrel is a red drum: ' + boom.kind + ' ' + boom.colour);
+  const flaming = generate('a flaming sword', { seed: 3, res: 18 });
+  assert.ok(flaming.getObjectByName('flames') && flaming.userData.fire, 'a flaming sword has flames');
+  assert.ok(generate('a snowy rock', { seed: 3, res: 18 }).getObjectByName('snow'), 'a snowy rock has snow on its top');   // (a prop needs a page: its drum is drawn on the sheet)
   const swGlow = Array.isArray(sSword.materials[0]) ? sSword.materials[0][1]?.glow : sSword.materials[0]?.glow;
   assert.ok(swGlow > 1.0, 'glowing rune sword predicts glow > 1');
 
