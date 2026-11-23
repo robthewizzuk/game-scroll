@@ -545,6 +545,7 @@ function builderSpec(spec, input, o) {
     return out;
   }
   const text = promptOf(input), out = { ...spec };
+  delete out.targetSize;   // (a builder makes its thing life size: the network's guess made a 2 m crate and a 1 m pistol)
   // a surface named in the prompt ('rusty barrel', 'stone car') goes on the builder's main material, the rest of it
   // its own (a barrel's hoops stay iron); not when the builder is already made of it (a brick house)
   const said = text.match(SURFACE_WORD), asked = o.reskin ?? (!!said && !String(out.kind || '').includes(said[1].toLowerCase().replace(/(ic|ed|y|s)$/, '')));
@@ -610,6 +611,15 @@ generate.make = async function make(input, o = {}) {
     if (wait) await wait;
     return obj;
   }
+};
+
+/**
+ * The things a game will ask for, made while its card loads (call it in make() or reset()): each prompt or drawing in the
+ * list is generated once, so asking for it in play comes back at once, and what took long to make (meshes, textures) is
+ * kept on the phone for the next launch too. Returns the things, in the list's order (add them, clone them or let them go).
+ */
+generate.prepare = function prepare(list, o = {}) {
+  return (Array.isArray(list) ? list : [list]).map(input => generate(input, o));
 };
 
 /** Runs inference and returns the predicted normalized `Float32Array(320)` tensor matching `ASSEMBLE_SCHEMA`. */

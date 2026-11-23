@@ -79,6 +79,7 @@ From `src/gamescroll.d.ts` (`HdPart`), where every option and field is described
 - `THREE: Loose`
 - `noiseTex(): Loose` A shared 256 x 256 tiling noise texture (four noise sizes in r, g, b, a) for your own shaders: clouds, water, grass.
 - `bakeRenderer(): Loose` The shared WebGL renderer for kit bakes (gs.outdoors impostor()); null without 3D.
+- `bakeEnv(G?: Loose): Loose` The studio reflections for lighting a thing drawn off screen (gs.models.icon): the bake renderer's, or a WebGPU renderer's.
 
 ## From the maker kit
 

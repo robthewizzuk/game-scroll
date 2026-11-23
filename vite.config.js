@@ -142,7 +142,7 @@ export function sculptVersions(read = f => readFileSync(f, 'utf8')) {
     for (const n of [...packs].sort()) { const pj = resolve('node_modules', n, 'package.json'); h.update(n + '@' + (existsSync(pj) ? JSON.parse(readFileSync(pj, 'utf8')).version : '?') + '\0'); }
     return h.digest('hex').slice(0, 16);
   };
-  return { __GS_SCULPT_HUMAN__: JSON.stringify(of('src/kit/models/human-shapes.js')), __GS_SCULPT_CREATURE__: JSON.stringify(of('src/kit/models/creature-shapes.js')) };
+  return { __GS_SCULPT_HUMAN__: JSON.stringify(of('src/kit/models/human-shapes.js')), __GS_SCULPT_CREATURE__: JSON.stringify(of('src/kit/models/creature-shapes.js')), __GS_SCULPT_MESH__: JSON.stringify(of('src/kit/models/sculpt-arrays.js')) };
 }
 
 // The shader texts a phone keeps from one start to the next (src/kit/texts.js) are only right for the code that

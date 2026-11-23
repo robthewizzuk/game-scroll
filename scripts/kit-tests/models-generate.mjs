@@ -293,5 +293,21 @@ import * as T from 'three';
   assert.ok(ext(full).every((v, i) => Math.abs(v - ext(thin)[i]) < .01), 'and keeps its size');
   assert.equal(generate.spec('mushroom', { seed: 3 }).simplify, .001, 'a generated sculpt is thinned by a millimetre a metre');
 
+  // life size: a builder makes its own size (the network's guess made a 2 m crate); a list made ahead; what it is like as a solid
+  assert.equal(generate.spec('wooden crate', { seed: 3 }).targetSize, undefined, 'a builder\'s thing is life size');
+  const made = generate.prepare(['mushroom', 'golden crown'], { seed: 3 });
+  assert.ok(made.length === 2 && made.every(o => o.isObject3D), 'prepare() makes each thing in the list');
+  const { solid } = await import('../../src/kit/models/solid.js');
+  const s1 = solid(made[0]), s2 = solid(made[0]);
+  assert.ok(s1 === s2 && s1.mass > .1 && s1.density > 0 && (s1.shape.hull?.length > 10 || s1.shape.box) && s1.size.y > .1, `solid(): a shape, a weight and a density (${s1.mass.toFixed(1)} kg of ${s1.material})`);
+  const box = new T.Mesh(new T.BoxGeometry(.5, .5, .5), new T.MeshStandardMaterial()), gold = new T.Mesh(box.geometry, Object.assign(new T.MeshStandardMaterial({ metalness: 1 }), { name: 'models:brushed' }));
+  const lump = solid(new T.Group().add(box));
+  assert.ok(Math.abs(lump.mass - 125) < 1 && lump.shape.box, `a closed half-metre box of plastic is 125 kg, and a box (${lump.mass.toFixed(1)})`);
+  const g1 = solid(new T.Group().add(gold.clone()), { metal: 'gold' }), s3 = solid(new T.Group().add(gold.clone()));
+  assert.ok(Math.abs(g1.mass / s3.mass - 19.3 / 7.8) < .01 && s3.sound === 'metal', `a metal named sets what its metal parts weigh (gold ${g1.mass.toFixed(0)} kg, steel ${s3.mass.toFixed(0)} kg)`);
+  const crate = new T.Group().add(box.clone()); crate.children[0].material = Object.assign(new T.MeshStandardMaterial(), { name: 'models:planks' }); crate.userData.generatedSpec = { domain: 'prop', kind: 'crate' };
+  const cs = solid(crate);
+  assert.ok(cs.mass < 15 && cs.mass > 1 && cs.density < 1, `a crate is an empty shell of planks: light, and it floats (${cs.mass.toFixed(1)} kg, density ${cs.density.toFixed(2)})`);
+
   console.log('gs.models: on-device generate() ok');
 }

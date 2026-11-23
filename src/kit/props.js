@@ -22,9 +22,9 @@
 
 import { timed } from './prof.js';
 import { sceneEdited } from './scene-list.js';
-import { Vector3, Box3, Color, Matrix4, Quaternion } from 'three';
+import { Vector3, Box3, Color, Matrix4, Quaternion, BufferGeometry, BufferAttribute, Float32BufferAttribute } from 'three';
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
-import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeVertices, mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { InstancedMesh2 } from '@three.ez/instanced-mesh';
 
 // meshoptimizer's simplifier (what three's SimplifyModifier uses; its modify() became async in three
@@ -59,7 +59,7 @@ function noteCopy(m, w, id) {
   w.ids.push(id); w.old.push(D[o] * c.x + D[o + 4] * c.y + D[o + 8] * c.z + D[o + 12], D[o + 1] * c.x + D[o + 5] * c.y + D[o + 9] * c.z + D[o + 13], D[o + 2] * c.x + D[o + 6] * c.y + D[o + 10] * c.z + D[o + 14], g.boundingSphere.radius * s);
 }
 
-/** A simpler copy of a geometry with about `keep` (0..1) of its points. */
+/** A simpler copy of a geometry with about `keep` (0..1) of its points (each material's part on its own, for a merge() of several). */
 export function simplify(geometry, keep = .5) {
   let g = geometry.clone(); g.deleteAttribute?.('uv2');
   if (!g.index) g = mergeVertices(g);
@@ -67,11 +67,56 @@ export function simplify(geometry, keep = .5) {
   if (k >= 1 || !canSimplify) return g;
   try {
     const p = new Float32Array(n * 3); for (let i = 0; i < n; i++) { p[i * 3] = pos.getX(i); p[i * 3 + 1] = pos.getY(i); p[i * 3 + 2] = pos.getZ(i); }
-    const idx = new Uint32Array(g.index.array), target = Math.max(3, Math.floor(idx.length * k / 3) * 3);
-    const [out] = MeshoptSimplifier.simplify(idx, p, 3, target, 1, ['LockBorder']);
-    g.setIndex(Array.from(out)); g.computeVertexNormals();   // (unused points stay in the arrays; only the triangles go)
+    const all = new Uint32Array(g.index.array), groups = g.groups.length ? g.groups : [{ start: 0, count: all.length, materialIndex: 0 }], out = [], made = [];
+    for (const gr of groups) {
+      const idx = all.slice(gr.start, gr.start + gr.count), target = Math.max(3, Math.floor(idx.length * k / 3) * 3);
+      const [o] = idx.length > 3 ? MeshoptSimplifier.simplify(idx, p, 3, target, 1, ['LockBorder']) : [idx];
+      made.push({ start: out.length, count: o.length, materialIndex: gr.materialIndex }); for (const v of o) out.push(v);
+    }
+    g.setIndex(out); g.clearGroups(); if (geometry.groups.length) for (const gr of made) g.addGroup(gr.start, gr.count, gr.materialIndex);
+    g.computeVertexNormals();   // (unused points stay in the arrays; only the triangles go)
     return g;
   } catch (_) { return g; }
+}
+
+/**
+ * A thing made of several meshes (a generated sword, a car, a crate from gs.models) as one geometry with a part for each
+ * material, and the list of materials: { geometry, material } (material: one, or an array the geometry's groups pick
+ * from). Props.kind() takes such a thing as it is; this is for your own InstancedMesh or a mesh you merge further.
+ * Each mesh is placed where it stands under root; hidden and skinned meshes are left out.
+ */
+export function merge(root) {
+  root.updateMatrixWorld?.(true);
+  const inv = root.matrixWorld.clone().invert(), byMat = new Map(), m4 = new Matrix4();
+  root.traverse(o => {
+    if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh || !o.geometry?.attributes?.position) return;
+    for (let p = o; p && p !== root; p = p.parent) if (!p.visible) return;
+    m4.multiplyMatrices(inv, o.matrixWorld);
+    const src = o.geometry.index ? o.geometry : mergeVertices(o.geometry), mats = Array.isArray(o.material) ? o.material : [o.material];
+    const groups = Array.isArray(o.material) && src.groups.length ? src.groups : [{ start: 0, count: src.index.count, materialIndex: 0 }];
+    for (const gr of groups) {
+      const mat = mats[gr.materialIndex ?? 0]; if (!mat) continue;
+      const g = new BufferGeometry(), idx = src.index.array.slice(gr.start, gr.start + Math.min(gr.count, src.index.count - gr.start));
+      for (const name of ['position', 'normal', 'uv', 'color']) { const a = src.attributes[name]; if (a) g.setAttribute(name, a.isInterleavedBufferAttribute ? a.clone() : new BufferAttribute(a.array.slice(), a.itemSize, a.normalized)); }
+      if (m4.determinant() < 0) for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }   // (a mirrored part keeps its faces out)
+      g.setIndex(new BufferAttribute(idx, 1)); g.applyMatrix4(m4);
+      if (!byMat.has(mat)) byMat.set(mat, []); byMat.get(mat).push(g);
+    }
+  });
+  if (!byMat.size) throw new Error('merge(): no meshes under it');
+  // every part with the same points' data: a normal, uv and colour each (white where it had none, when any had one)
+  const list = [...byMat.values()].flat(), colour = list.some(g => g.attributes.color);
+  for (const g of list) {
+    const n = g.attributes.position.count;
+    if (!g.attributes.normal) g.computeVertexNormals();
+    if (!g.attributes.uv) g.setAttribute('uv', new Float32BufferAttribute(new Float32Array(n * 2), 2));
+    if (colour && !g.attributes.color) g.setAttribute('color', new Float32BufferAttribute(new Float32Array(n * 3).fill(1), 3));
+    if (colour && g.attributes.color.itemSize !== 3) { const c = g.attributes.color, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) { a[i * 3] = c.getX(i); a[i * 3 + 1] = c.getY(i); a[i * 3 + 2] = c.getZ(i); } g.setAttribute('color', new Float32BufferAttribute(a, 3)); }
+  }
+  const mats = [...byMat.keys()], one = mats.map(m => mergeGeometries(byMat.get(m), false));
+  const geometry = one.length === 1 ? one[0] : mergeGeometries(one, true);
+  geometry.computeBoundingBox(); geometry.computeBoundingSphere();
+  return { geometry, material: mats.length === 1 ? mats[0] : mats };
 }
 
 /**
@@ -130,6 +175,7 @@ export class Props {
    * shape; capacity: how many to expect (it grows if needed).
    */
   kind(name, geometry, material, { lod = [], keep = [.45, .15], shadows = this.shadows, shadowFar = 40, capacity = 256 } = {}) {
+    if (geometry?.isObject3D) { const o = typeof material === 'object' && material && !material.isMaterial && !Array.isArray(material) ? material : null; ({ geometry, material } = merge(geometry)); if (o) return this.kind(name, geometry, material, o); }
     const m = watched(new InstancedMesh2(geometry, material, { capacity, renderer: this.renderer || undefined }));
     m.castShadow = shadows; m.receiveShadow = true; m.name = 'props:' + name;
     if (lod === 'auto') { m.userData.detail = true; lod = []; } else if (lod === false) { m.userData.detail = false; lod = []; }

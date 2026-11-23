@@ -1,0 +1,62 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#222">
+<script type="module">
+// Generated things in play, for scripts/gen3d-model/play.cjs: what a game does with gs.models.generate once it has a thing.
+// A field of copies of one generated thing drawn by gs.props (one draw a material, simpler far away), a few dropped as
+// gs.physics3d bodies shaped and weighed by gs.models.solid, and a strip of gs.models.icon pictures. The picture shows
+// the field, the strip and the numbers.
+//   ?prompts=wooden crate|golden pistol|blue dragon (the strip; the first is the field)   &copies=400   &gpu (WebGPU)
+import gs, { loadParts } from '../../../src/gamescroll.js';
+import { setGpuPick, prepareGPU } from '../../../src/kit/gpu.js';
+const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
+setGpuPick(GPU ? 'webgpu' : 'webgl');
+try {
+  await loadParts();
+  if (GPU && !await prepareGPU()) throw new Error('WebGPU did not start in this browser');
+  const T = gs.THREE, M = gs.models, frame = () => new Promise(r => requestAnimationFrame(r));
+  await M.generate.load(); await gs.physics3d.loadPhysics3D();
+  const prompts = (Q.get('prompts') || 'wooden crate|golden pistol|rusty barrel|glowing cyan rune sword|mushroom|police car').split('|'), N = +(Q.get('copies') || 400);
+  const W = 640, H = 420, IS = 96;
+  window.__hd.force = 2; window.__hd.upscale = false; window.__hd.hold = false;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const cx = cv.getContext('2d');
+  const sheet = document.createElement('canvas'); sheet.width = W; sheet.height = H + IS + 120; const sx = sheet.getContext('2d'); document.body.append(sheet);
+  const v = new gs.hd.HDView({ bg: '#aab4c0', fog: 0, env: .6, amb: .5 });
+  const sun = gs.hd.sun('#fff2e0', 1.7, 60, [.5, .8, .6]); v.scene.add(sun, sun.target); v.sun = sun;
+  const sky = new gs.sky.Sky(v, { time: 15, env: true, clouds: .5 }); sky.update(0);
+  const ground = new T.Mesh(new T.PlaneGeometry(400, 400).rotateX(-Math.PI / 2), gs.hd.pbr('#8a8884', { rough: .92 })); ground.receiveShadow = true; v.scene.add(ground);
+  const lines = [];
+  // the things, made as a game makes them mid-play (a little a frame), and what each is like as a solid
+  const things = [];
+  for (const p of prompts) {
+    const t0 = performance.now(), obj = await M.generate.make(p, { seed: 3 }), ms = performance.now() - t0;
+    const s = M.solid(obj), again0 = performance.now(); M.generate(p, { seed: 3 }); const again = performance.now() - again0;
+    things.push({ p, obj, s });
+    lines.push(`${p} ${s.size.x.toFixed(2)}x${s.size.y.toFixed(2)}x${s.size.z.toFixed(2)} m vol ${s.volume.toFixed(3)}: ${s.mass < 10 ? s.mass.toFixed(2) : Math.round(s.mass)} kg of ${s.material} (${s.sound}), ${s.shape.box ? 'a box' : 'its outline'}, density ${s.density.toFixed(2)}; made in ${Math.round(ms)} ms, again ${again.toFixed(1)} ms`);
+  }
+  // the field: N copies of the first, one kind in gs.props
+  const props = new gs.props.Props(v.scene, { renderer: v.renderer }), first = things[0].obj;
+  props.kind('thing', first, { lod: [14, 34], capacity: N });
+  const side = Math.ceil(Math.sqrt(N)), gap = Math.max(1.2, things[0].s.size.x * 1.8, things[0].s.size.z * 1.8);
+  for (let i = 0; i < N; i++) props.add('thing', (i % side - side / 2) * gap, 0, (Math.floor(i / side) - side / 2) * gap + 4, { rot: i * 1.7 });
+  props.done();
+  // a few dropped onto the ground as bodies of their own shape and weight
+  const world = new gs.physics3d.World3D({ gravity: -9.8 }); world.floor(0);
+  const bodies = [];
+  things.slice(1, 4).forEach((t, i) => { const o = t.obj.clone(); o.position.set(-2 + i * 2, 2.5 + i, 3); o.rotation.set(.6, i, .3); v.scene.add(o); bodies.push(world.shape(o, t.s.shape, { density: t.s.density, sound: t.s.sound })); });
+  v.cam.fov = 50; v.cam.aspect = W / H; v.cam.near = .1; v.cam.far = 900; v.cam.updateProjectionMatrix();
+  v.cam.position.set(0, 4.2, 10); v.cam.lookAt(0, .6, 0); sun.follow(0, 0, 0);
+  const ft = [];
+  for (let n = 0; n < 150; n++) { world.step(1 / 60); const a = performance.now(); v.t = n / 60; v.render(cx, W, H); ft.push(performance.now() - a); await frame(); }
+  sx.drawImage(cv, 0, 0);
+  const info = window.__hd.info;
+  lines.unshift(`${N} copies of ${prompts[0]} (${M.generate(prompts[0], { seed: 3 }).children.length || 1} parts): ${info.calls} draws, ${Math.round(info.tris / 1000)}k triangles in the picture, ${(ft.slice(30).reduce((a, b) => a + b, 0) / (ft.length - 30)).toFixed(1)} ms a frame to send (${info.backend})`);
+  lines.push('dropped: ' + bodies.map((b, i) => `${prompts[i + 1]} ${b.mass.toFixed(1)} at y ${b.pos.y.toFixed(2)}`).join(', '));
+  // the icons
+  const ic0 = performance.now(), icons = things.map(t => M.icon(t.obj, { size: IS })), icSync = (performance.now() - ic0) / things.length; await Promise.all(icons.map(c => c?.ready)); const icMs = (performance.now() - ic0) / things.length;
+  sx.fillStyle = '#30343c'; sx.fillRect(0, H, W, IS);
+  icons.forEach((c, i) => { if (c) sx.drawImage(c, 4 + i * (IS + 6), H); });
+  lines.push(`icons: ${icons.filter(Boolean).length} of ${icons.length}, ${icMs.toFixed(0)} ms each to be ready, ${icSync.toFixed(0)} ms each holding the game`);
+  sx.fillStyle = '#111'; sx.fillRect(0, H + IS, W, 120); sx.fillStyle = '#e8e8e8'; sx.font = '11px monospace';
+  lines.forEach((l, i) => sx.fillText(l.slice(0, 104), 6, H + IS + 14 + i * 13));
+  window.result = { sheet: sheet.toDataURL('image/png'), lines, backend: info.backend, calls: info.calls, tris: info.tris, masses: things.map(t => [t.p, t.s.mass, t.s.material, t.s.density]), icons: icons.map(c => !!c), settled: bodies.map(b => b.pos.y) };
+} catch (e) { console.error(e); window.result = { error: String(e?.stack || e) }; }
+</script>

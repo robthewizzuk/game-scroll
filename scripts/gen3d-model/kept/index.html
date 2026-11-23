@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><body>
+<script type="module">
+// One launch for scripts/gen3d-model/play.cjs --kept: generated things made as a game makes them mid-play, counting the
+// sculpting sent to background workers and what the phone keeps (gs.models.sculpt's store, stamped as a build stamps it).
+import gs, { loadParts } from '../../../src/gamescroll.js';
+import { setGpuPick } from '../../../src/kit/gpu.js';
+import * as store from '../../../src/kit/models/sculpt-store.js';
+const Q = new URLSearchParams(location.search);
+setGpuPick('webgl');
+try {
+  store.stampForTests('kept-check');
+  const sent = []; const W = window.Worker;
+  window.Worker = function (url, o) { const w = new W(url, o), post = w.postMessage.bind(w); w.postMessage = (m, t) => { sent.push(String(m?.kind || m?.job?.kind || m?.op || '?')); return post(m, t); }; return w; };
+  window.Worker.prototype = W.prototype;
+  await loadParts(); await gs.models.ready?.(); await store.warm();
+  const before = store.kept();
+  await gs.models.generate.load();
+  const prompts = (Q.get('prompts') || 'mushroom|glowing cyan rune sword|golden crown|magic staff').split('|'), ms = [];
+  for (const p of prompts) { const t = performance.now(); await gs.models.generate.make(p, { seed: 3 }); ms.push(Math.round(performance.now() - t)); }
+  await new Promise(r => setTimeout(r, 1500));   // (what was made is saved a moment after)
+  window.result = { before, after: store.kept(), sculpted: sent.filter(k => /sculpt/.test(k)).length, ms };
+} catch (e) { console.error(e); window.result = { error: String(e?.stack || e) }; }
+</script>
