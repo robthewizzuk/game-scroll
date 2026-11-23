@@ -213,7 +213,7 @@ const KINDS = {
   } },
   // a bow: its grip at the origin, the limbs up and down +y, the string towards +z (the archer); pull(k) draws it
   bow: { hands: 1, melee: false, side: 'L', held: { L: { at: [-.03, -.104, .012], dir: [0, 0, 1], face: [0, 1, 0] } }, make(b) {
-    b.box('yew', .03, .2, .034, [0, 0, 0], 0, .01); b.box('hide', .034, .1, .038, [0, 0, 0], 0, .012);   // the riser and its grip
+    b.box('yew', .036, .22, .042, [0, 0, 0], 0, .012); b.box('hide', .04, .11, .046, [0, 0, 0], 0, .014);   // the riser and its grip
     b.box('yew', .006, .03, .01, [-.016, .06, .0], 0, .002);                                    // the arrow shelf
     return { grip: [0, 0, 0], fore: null, muzzle: [0, .06, -.02], eject: null, sight: [0, 0, 0], length: 1.6, upright: true, live: bowLive };
   } },
@@ -259,10 +259,15 @@ function chevron() { const S = new Shape(); S.moveTo(-.22, -.06); S.lineTo(0, .1
 
 // a bow's limbs and string, its own on each bow (they bend): pull(k) draws it (0 at rest, 1 at full draw), the string to an
 // arrow's length back; or pull(k, point) puts the string's middle at a point in the world (the drawing hand)
-const LIMB = new CylinderGeometry(.006, .015, .66, 6), STRING = new CylinderGeometry(.0016, .0016, 1, 4);
+const LIMB = new CylinderGeometry(.007, .017, .66, 8, 12), STRING = new CylinderGeometry(.0016, .0016, 1, 4);
 LIMB.translate(0, .33, 0); STRING.translate(0, .5, 0);
+{ // (a limb bows away from the archer and its tip curls back: a recurve; straight, a bow read as two sticks)
+  const P = LIMB.attributes.position;
+  for (let i = 0; i < P.count; i++) { const t = P.getY(i) / .66; P.setZ(i, P.getZ(i) - .1 * t * t + .07 * t ** 6); }
+  LIMB.computeVertexNormals();
+}
 function bowLive(out, mat) {
-  const limbs = [1, -1].map(s => { const m = new Mesh(LIMB, mat('yew')); m.scale.set(1.6, 1, .8); m.position.set(0, .09 * s, 0); if (s < 0) m.rotation.z = Math.PI; m.castShadow = true; out.add(m); return { m, s }; });
+  const limbs = [1, -1].map(s => { const m = new Mesh(LIMB, mat('yew')); m.scale.set(2.2, 1, .75); m.position.set(0, .09 * s, 0); if (s < 0) m.rotation.z = Math.PI; m.castShadow = true; out.add(m); return { m, s }; });
   const strings = [0, 1].map(() => { const m = new Mesh(STRING, mat('string')); out.add(m); return m; });
   const nock = new Object3D(); nock.name = 'nock'; out.add(nock); out.points.nock = nock;
   const tip = new Vector3(), mid = new Vector3(), d = new Vector3(), up = new Vector3(0, 1, 0), fwd = new Vector3(0, 0, -1), rest = new Vector3(-.012, .065, -.01);
@@ -277,7 +282,7 @@ function bowLive(out, mat) {
     for (const { m, s } of limbs) m.rotation.x = s * (.1 + .3 * k);   // (braced, the tips lean to the archer, and come back further as it is drawn)
     out.updateMatrix(); for (const { m } of limbs) m.updateMatrix();
     strings.forEach((st, i) => {
-      const L = limbs[i]; tip.set(0, .66, 0).applyMatrix4(L.m.matrix);
+      const L = limbs[i]; tip.set(0, .66, -.03).applyMatrix4(L.m.matrix);
       d.subVectors(mid, tip); st.position.copy(tip); st.scale.set(1, d.length(), 1); st.quaternion.setFromUnitVectors(up, d.normalize());
     });
     nock.position.copy(mid);

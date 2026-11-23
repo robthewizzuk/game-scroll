@@ -147,9 +147,11 @@ const PROPS = {
     b.ring('tin', .15, .005, [0, .32, 0], [0, 0, 0], Math.PI);
   } },
   sack: { slots: { cloth: ['fabric', { colour: '#a89470' }] }, make(b, r) {
-    b.ball('cloth', .28, [0, .26, 0], [1, .95, .8 + r() * .1]);
-    b.ball('cloth', .12, [0, .54, 0], [.8, 1, .8]);
-    b.ring('cloth', .07, .02, [0, .5, 0]);
+    // a full sack tied at the neck, its top flared out above the tie (a ball with a knob read as a jar)
+    const k = .85 + r() * .1;
+    b.add('cloth', new LatheGeometry([[0, 0], [.18, 0], [.26, .05], [.29, .2], [.27, .36], [.19, .47], [.09, .53], [.06, .55]].map(([x, y]) => new Vector2(x, y)), 20), [0, 0, 0], [0, r() * 3, 0], [1, 1, k]);
+    b.ring('cloth', .065, .018, [0, .555, 0], [Math.PI / 2, 0, 0]);
+    b.cyl('cloth', .13, .055, .11, [.01, .62, 0], [.15, 0, .1], 12);
   } },
   chest: { slots: { wood: ['planks', { colour: '#8a5a32' }], bands: ['metal', { colour: '#4a4440' }] }, make(b) {
     b.box('wood', .8, .4, .5, [0, .2, 0], 0, .01);
@@ -197,21 +199,23 @@ const PROPS = {
   } },
   anvil: { slots: { iron: ['metal', { colour: '#3a3a3c' }], log: ['bark'] }, make(b) {
     b.cyl('log', .28, .3, .55, [0, .275, 0], 0, 14);
-    b.box('iron', .2, .16, .16, [0, .63, 0], 0, .01).box('iron', .5, .1, .2, [.02, .76, 0], 0, .01).box('iron', .3, .06, .3, [0, .58, 0], 0, .01);
-    b.add('iron', new CylinderGeometry(.001, .06, .26, 10), [.38, .76, 0], [0, 0, Math.PI / 2]);   // the horn
+    // an anvil's side, pushed through: feet, a waist, the face with its heel, then the horn to the front
+    b.extrude('iron', [[-.26, 0], [.2, 0], [.2, .04], [.09, .07], [.07, .15], [.14, .19], [.27, .2], [.27, .27], [-.3, .27], [-.34, .25], [-.31, .2], [-.12, .18], [-.07, .15], [-.09, .07], [-.26, .04]], .19, [0, .55, 0], 0, .008);
+    b.add('iron', new CylinderGeometry(.004, .07, .3, 14), [.42, .785, 0], [0, 0, -Math.PI / 2]);   // the horn
   } },
   torch: { slots: { iron: ['metal', { colour: '#2c2a28' }], stick: ['wood', { colour: '#5a3a1e' }], flame: null }, make(b, r, k) {
     const s = k.size ?? 1;   // on a wall facing +z, at its foot: the bracket, the stick held out and up
     b.box('iron', .1 * s, .22 * s, .03 * s, [0, 0, .015 * s], 0, .004).box('iron', .03 * s, .03 * s, .16 * s, [0, -.02 * s, .1 * s]);
     b.ring('iron', .045 * s, .01 * s, [0, 0, .18 * s], [Math.PI / 2, 0, 0]);
-    b.cyl('stick', .025 * s, .018 * s, .5 * s, [0, .08 * s, .2 * s], [-.35, 0, 0], 8);
-    b.cyl('iron', .045 * s, .032 * s, .1 * s, [0, .3 * s, .27 * s], [-.35, 0, 0], 10);
+    b.cyl('stick', .025 * s, .018 * s, .5 * s, [0, .08 * s, .2 * s], [.35, 0, 0], 8);   // (leaning out from the wall, into its cup: leant back, it missed the cup)
+    b.cyl('iron', .045 * s, .032 * s, .1 * s, [0, .3 * s, .27 * s], [.35, 0, 0], 10);
     b.ball('flame', .06 * s, [0, .4 * s, .31 * s], [1, 1.8, 1]);
   } },
   lever: { slots: { iron: ['metal', { colour: '#4a4846' }], grip: ['wood', { colour: '#4a3018' }] }, make(b, r, k) {
     const s = k.size ?? 1;   // a plate on a wall facing +z; the handle (named 'handle' by the dungeon kit when it turns) leans up
     b.box('iron', .2 * s, .32 * s, .04 * s, [0, 0, .02 * s], 0, .01);
-    b.cyl('iron', .02 * s, .02 * s, .36 * s, [0, .14 * s, .1 * s], [-.5, 0, 0], 8);
+    b.box('iron', .1 * s, .08 * s, .08 * s, [0, 0, .06 * s], 0, .01);   // (its pivot, and the handle leaning out to its grip: leant back, it missed it)
+    b.cyl('iron', .02 * s, .02 * s, .36 * s, [0, .14 * s, .1 * s], [.5, 0, 0], 8);
     b.ball('grip', .045 * s, [0, .3 * s, .19 * s]);
   } },
   bed: { slots: { wood: ['wood', { colour: '#7a5434' }], cloth: ['fabric', { colour: '#7a6a5a' }], blanket: ['fabric', { colour: '#4a5a7a' }] }, make(b, r, k) {

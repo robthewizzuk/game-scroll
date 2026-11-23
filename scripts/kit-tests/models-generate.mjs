@@ -369,6 +369,10 @@ import * as T from 'three';
   assert.ok(what('a knight shield').thing === 'shield' && named('a knight shield').confidence === 1 && named('a knight shield').sure, 'a knight shield: a shield, and sure of it');
   assert.ok(named('a rocking horse').thing === 'rocking horse' && named('trousers').thing === 'trousers' && named('a picnic table').thing === 'bench seat', 'a name of two words wins over its last word (a rocking horse is no horse); a plural name is that thing (trousers)');
   assert.ok(named('a glowing spikes').thing === 'spikes' && named('a drum').thing === 'drum' && named('a metal drum').domain === 'prop' && named('a log cabin').options?.floors === 1, 'a change word does not change what it is (glowing spikes); a drum is the drum, a metal drum the oil drum; a log cabin one storey');
+  // things it had no shape for, made by name before the network is taught them; a longer name's words are not mapped away
+  assert.ok(['a taco', 'a whisk', 'a tractor', 'a hot air balloon', 'a lime', 'a sled', 'a jacket'].every(p => named(p).thing === p.slice(p.indexOf(' ') + 1)) && named('a car tyre').thing === 'tyre',
+    'the new things are made by name (a lime is no lemon, a sled no skis, a jacket no t-shirt)');
+  assert.ok(named('a washing machine').thing === 'washing machine' && named('an energy drink').thing === 'energy drink' && read('an energy drink') === 'an energy drink', 'a name of two words is left whole when one word alone would be mapped (drink is not a cup)');
   const zorb = what('a zorbleflux sword');
   assert.ok(zorb.thing === 'sword' && zorb.sure && zorb.unknown.includes('zorbleflux'), 'a word it cannot read changes nothing, and is listed as unknown');
   const guess = named('a platypus');   // (a seal made a coat, the word map sure of it, until it was taught as an animal)

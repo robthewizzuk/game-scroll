@@ -605,9 +605,10 @@ function readPrompt(text) {
   const whole = [], all1 = names();   // (names it knows are left whole: 'lion beast', 'wine glass')
   if (net.keep) for (const m of text.matchAll(net.keep)) whole.push([m.index, m.index + m[0].length]);
   const last = text.search(/[A-Za-z]+[^A-Za-z]*$/), hasColour = COLOUR_WORD.test(last >= 0 && map.has(text.slice(last).toLowerCase().replace(/[^a-z]/g, '')) ? text.slice(0, last) : text);   // ('a ruby': its colour is the gem's)
+  const nm = namedIn(text), inName = new Set(nm && nm.words > 1 ? tokens(text).slice(nm.at, nm.at + nm.words) : []);   // (the words of a longer name it knows, said whole: 'energy drink', 'washing machine')
   const put = new Set(), swap = (raw, at) => {
     const w = raw.toLowerCase(), forms = formsOf(w);
-    if (PLAIN.has(w) || whole.some(([a, b]) => at >= a && at < b) || forms.some(f => all1.has(f))) return raw;   // (a name it was taught: 'trousers' is not one trouser)
+    if (PLAIN.has(w) || inName.has(w) || whole.some(([a, b]) => at >= a && at < b) || forms.some(f => all1.has(f))) return raw;   // (a name it was taught: 'trousers' is not one trouser)
     if (forms.some(f => NAMED_COLOUR[f] || THING_STUFF[f]) && !(at === last && map.has(w))) return raw;   // (a colour or a stuff, unless it is the thing: 'a ruby' is a red gem, 'a ruby sword' a red sword)
     let hit = forms.map(f => map.get(f)).find(Boolean), word = w;
     if (!hit && forms.some(f => words.has(f))) return raw;   // (a word it read: 'lion' it read only in 'lion beast', so the map has it)
