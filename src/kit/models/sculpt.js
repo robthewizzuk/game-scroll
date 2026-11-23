@@ -105,7 +105,8 @@ function buildGroup(parts, o = {}) {
  * { cone: [r, h] } | { capsule: [[x,y,z], [x,y,z]], r } | { extrude: [[x,y], ...], depth, bevel, taper, holes }`
  * (add `rigid: true` on any primitive for crisp un-voxelized polygons).
  * Options: blend (.08), res (cells along the longest side, 48; up to 128), colour, materials (array or map by slot),
- * wear (wear() options), group (force Group return).
+ * wear (wear() options), group (force Group return), simplify (fewer triangles where the surface hardly bends: how far it
+ * may move, a share of its size; .002 is under a pixel at any distance a game shows it; 0, the default: as made).
  * Plain single-slot SDF calls continue returning a shared BufferGeometry (clone before changing it).
  */
 const made = new Map();   // the same shapes asked for again: the same geometry (shared, so don't change it)
@@ -122,7 +123,7 @@ export function sculpt(shapes, o = {}) {
     const geo = keep(key, geometry(sculptArrays(shapes, o))); built();
     return geo;
   }
-  const geoOpts = { blend: o.blend ?? .08, res: o.res ?? 48, bounds: o.bounds ?? null, colour: o.colour ?? o.color ?? '#ffffff', uvTile: o.uvTile ?? 1 };
+  const geoOpts = { blend: o.blend ?? .08, res: o.res ?? 48, bounds: o.bounds ?? null, colour: o.colour ?? o.color ?? '#ffffff', uvTile: o.uvTile ?? 1, ...(o.simplify ? { simplify: o.simplify } : {}) };
   const geoKey = 'multi|' + JSON.stringify([shapes, geoOpts]);
   const w = need('Models', 'sculpt|' + geoKey, () => !made.has(geoKey) && canRun() && run('sculpt', { shapes, o: { ...geoOpts, multi: true } }).then(a => made.get(geoKey) || keep(geoKey, geometriesOf(a))));
   if (w) return buildGroup(w, o);
