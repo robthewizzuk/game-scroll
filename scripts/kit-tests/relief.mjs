@@ -63,3 +63,47 @@ import assert from 'node:assert/strict';
   relief(mesh, false); assert.ok(mesh.userData.relief === undefined && !reliefOf(mesh), 'relief(mesh, false) takes it off');
   console.log('gs.models relief ok');
 }
+
+// rock (looks.rock, laid on by position with no UVs): its joints and grit read where the look lays them, three ways
+{
+  globalThis.HTMLCanvasElement ??= class {}; globalThis.Image ??= class {};
+  const { IcosahedronGeometry, Mesh, MeshStandardMaterial } = await import('three');
+  const { buildRelief, triReader, heightReader, reliefReady } = await import('../../src/kit/relief-build.js');
+  const { relief, reliefOf } = await import('../../src/kit/relief.js'), { looks, groundDetail } = await import('../../src/kit/outdoors.js');
+  await reliefReady;
+  // the reader: a face looking along y reads (x, z), and the matrix moves the point into the world first
+  const size = 4, data = new Uint8Array(16); data[1 * 4 + 2] = 255;   // (one raised pixel, at column 2, row 1)
+  const R = triReader(heightReader({ data, size, flipY: false }), { scale: 1, m: [1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 0, 20] });
+  assert.ok(R(-10 + 2.5 / 4, 5, -20 + 1.5 / 4, 0, 1, 0) > .99 && R(-10 + 2.5 / 4, 5, -20 + 1.5 / 4, 1, 0, 0) < .01, 'read where the look reads it, the way the surface faces');
+  // a boulder: the joints go in, the grit stays near where it was, and it is lit by its new shape
+  const g = new IcosahedronGeometry(1, 8), tex = groundDetail(), m = new MeshStandardMaterial(); looks.rock(m, { detail: tex.detail, scale: .7 });
+  const D = tex.detail.image.data, pic = new Uint8Array(256 * 256); for (let i = 0; i < pic.length; i++) pic[i] = Math.min(255, D[i * 4 + 1] * .25 + D[i * 4 + 2] * .6 + D[i * 4 + 3] * .15);
+  const input = { positions: g.attributes.position.array, normals: g.attributes.normal.array, uvs: new Float32Array(g.attributes.position.count * 2), index: g.index ? Uint32Array.from(g.index.array) : null, extra: [] };
+  const r = buildRelief({ ...input, height: { data: pic, size: 256, tri: { scale: .7 } } }, { depth: .05, mid: .8, shade: true, maxTris: 60000 });
+  let lo = 9, hi = 0, turned = 0; for (let i = 0; i < r.points; i++) { const l = Math.hypot(r.positions[i * 3], r.positions[i * 3 + 1], r.positions[i * 3 + 2]); lo = Math.min(lo, l); hi = Math.max(hi, l); if ((r.positions[i * 3] * r.normals[i * 3] + r.positions[i * 3 + 1] * r.normals[i * 3 + 1] + r.positions[i * 3 + 2] * r.normals[i * 3 + 2]) / l < .985) turned++; }
+  assert.ok(r.tris > 3000 && lo < .97 && lo > .955 && hi < 1.0125, `a boulder's joints go in and its grit stays put (${r.tris} triangles, ${lo.toFixed(3)} to ${hi.toFixed(3)} m)`);
+  assert.ok(turned > r.points * .1, 'its normals turn with the new shape: ' + turned + ' of ' + r.points);
+  // a rock in two pieces built apart (as land.rocks() makes it): the pieces still meet, at every point along the cut
+  {
+    const P = g.attributes.position.array, Nn = g.attributes.normal.array, halves = [[], []];
+    for (let t = 0; t < P.length / 9; t++) halves[P[t * 9] + P[t * 9 + 3] + P[t * 9 + 6] < 0 ? 0 : 1].push(t);
+    const built = halves.map(ts => {
+      const pos = new Float32Array(ts.length * 9), nor = new Float32Array(ts.length * 9);
+      ts.forEach((t, i) => { pos.set(P.subarray(t * 9, t * 9 + 9), i * 9); nor.set(Nn.subarray(t * 9, t * 9 + 9), i * 9); });
+      return buildRelief({ positions: pos, normals: nor, uvs: new Float32Array(ts.length * 6), index: null, extra: [], height: { data: pic, size: 256, tri: { scale: .7 } } }, { depth: .05, mid: .8, shade: true, lockBorder: true, maxTris: 40000 });
+    });
+    const edges = new Map(), id = new Map(), at = (r, i) => { const k = [0, 1, 2].map(j => Math.round(r.positions[i * 3 + j] * 1e5)).join(); if (!id.has(k)) id.set(k, id.size); return id.get(k); };
+    for (const r of built) for (let t = 0; t < r.tris; t++) for (let k = 0; k < 3; k++) { const a = at(r, r.index[t * 3 + k]), b = at(r, r.index[t * 3 + (k + 1) % 3]), e = a < b ? a + '-' + b : b + '-' + a; edges.set(e, (edges.get(e) || 0) + 1); }
+    let lone = 0; for (const n of edges.values()) if (n === 1) lone++;
+    assert.ok(built[0].tris > 1000 && built[1].tris > 1000 && lone === 0, 'two pieces of one rock, built apart, still meet: ' + lone + ' edges with nothing on the other side');
+  }
+  // relief() finds rock by its look, with no UVs and no height picture, and keeps its colours
+  const geo = new IcosahedronGeometry(1, 3); geo.deleteAttribute('uv'); geo.setAttribute('color', geo.attributes.position.clone());
+  const boulder = new Mesh(geo, m); boulder.position.set(4, 1, -3);
+  relief(boulder); assert.equal(await relief.ready(boulder), 1, 'a looks.rock boulder gets real joints by itself');
+  const B = reliefOf(boulder);
+  assert.ok(B.info.tris > geo.attributes.position.count / 3 && !B.geometry.attributes.uv && B.geometry.attributes.color && Math.abs(B.info.depth - .05) < 1e-6, 'with no UVs of its own, and its colours: ' + B.info.tris + ' triangles');
+  const moved = new Mesh(geo, m); moved.position.set(40, 1, -3); relief(moved); await relief.ready(moved);
+  assert.ok(reliefOf(moved).clusters !== B.clusters, 'the same rock somewhere else is a build of its own (the joints are where it stands)');
+  console.log('rock relief ok');
+}

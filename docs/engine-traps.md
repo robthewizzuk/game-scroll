@@ -175,6 +175,21 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   words lived there made a little garbage at every step. In an `Int32Array(2)` the same fingerprint is about three
   times faster in Chrome, and no faster in Node: time such code in the browser.
 
+## Real surface detail on pieces built apart
+
+`land.rocks()` makes its rock in pieces, and each piece's relief is built on its own (`relief-build.js` `lockBorder`).
+Each of these left a crack along a piece's edge where the sky showed through:
+
+- An open edge cut because a triangle next to it needed more detail. The next piece never cut it, so the two met in a T.
+  A piece's open edges are cut only by what the edge itself wants.
+- One place pushed by a different sum in each piece: plain along the normal where the piece had one point there,
+  least squares (which comes out 3% shorter) where it had three. A piece always uses the least-squares sum.
+- Places snapped to a 16-bit grid of each piece's own (`gridPlaces`). Pieces keep their places as floats.
+- The flat piece put on top as the coarsest level. Drawn beside a neighbour still in relief, it met it with a crack
+  as deep as the relief. A piece's own coarsest clusters, with their open edges kept (`keep`), are its coarsest level.
+
+`scripts/kit-tests/relief.mjs` builds a rock in two halves and counts the edges with nothing on the other side.
+
 ## Depth is reversed on WebGPU
 
 The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane and 0 at the far one (`REVERSED` in
