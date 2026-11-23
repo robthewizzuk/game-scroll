@@ -7,7 +7,7 @@
 //   street   the engine test scenes' street (src/detail-scenes.js) at golden hour, at eye height
 //   cars     the engine test scenes' cars up close
 //   ?gpu (WebGPU)  ?pick=room,still  ?w=960&h=720  ?tier=3  ?t=4 (the street's moment)  ?frames=24 (frames to settle)
-//   ?no=bounce,room,reflect,sky,panel,live (parts off)  ?plain (no recipes)  ?hard (hard sun)  ?ri=24 ?ex=.7 ?tone=aces (the room's sun, exposure, tone)  ?si ?ss (the still life's sun and its size)  ?deep (its wine glass as transmission)
+//   ?no=bounce,room,reflect,sky,panel,live (parts off)  ?plain (no recipes)  ?hard (hard sun)  ?ri=24 ?ex=.7 ?tone=aces (the room's sun, exposure, tone)  ?si ?ss (the still life's sun and its size)  ?deep (its wine glass as transmission)  ?no=rt (no ray tracing: reflections and bounce from the screen)
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
 const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
@@ -19,6 +19,8 @@ const T = gs.THREE, HD = window.__hd, W = +(Q.get('w') || 960), H = +(Q.get('h')
 HD.force = +(Q.get('tier') ?? 3); HD.upscale = Q.has('taa'); HD.hold = false;
 if (Q.has('set')) for (const kv of Q.get('set').split(',')) { const [k, v] = kv.split(':'); HD[k] = v === 'true' ? true : v === 'false' ? false : isNaN(+v) ? v : +v; }
 const NO = new Set((Q.get('no') || '').split(',')), on = k => !NO.has(k);
+// ray traced reflections and bounce light on for these tests, as on the best computers (no=rt: as phones draw them, from the screen)
+const RT = GPU && on('rt'); if (RT) HD.traced = true;
 const frame = () => new Promise(r => requestAnimationFrame(r));
 const out = {}, info = [];
 const canvas = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return [c, c.getContext('2d', { willReadFrequently: true })]; };
@@ -69,7 +71,7 @@ async function room() {
   if (on('bounce')) v.bounce(box, { spacing: .6, bounces: 2 });
   if (on('room')) v.room(box);
   if (on('reflect')) v.reflect(floor);
-  if (GPU && on('live')) v.liveBounce = { kind: Q.get('gi') || 'screen', strength: 1 };
+  if (GPU && on('live')) v.liveBounce = { kind: Q.get('gi') || (RT ? 'traced' : 'screen'), strength: 1 };
   v.cam.position.set(1.5, 1.3, 2.5); v.cam.lookAt(-.3, .75, -2.2); v.cam.updateMatrixWorld();
   v.tone = Q.get('tone') || 'aces'; v.glare = .25; v.exposure = +(Q.get('ex') || .7);
   await settle(v, x);
@@ -89,7 +91,7 @@ async function still() {
   const wall = recipe('plaster', { colour: '#d9d2c4' }) || gs.hd.pbr('#d9d2c4', { rough: .95 });
   add(new T.BoxGeometry(6, 4, .1), wall, 0, 1.5, -.45); add(new T.PlaneGeometry(20, 20).rotateX(-Math.PI / 2), gs.hd.pbr('#5a4a3c', { rough: .8 }), 0, 0, 0, false);
   const wood = recipe('wood', { colour: '#b88a5a', repeat: [1.5, 1] }) || gs.hd.pbr('#c8a274', { rough: .5 });
-  const top = add(new T.BoxGeometry(.8, .04, 1.8).rotateY(Math.PI / 2), wood, 0, .88, 0);   // (turned so the grain runs along the top) add(new T.BoxGeometry(.06, .86, .06), wood, -.8, .43, .3); add(new T.BoxGeometry(.06, .86, .06), wood, .8, .43, .3);
+  const top = add(new T.BoxGeometry(.8, .04, 1.8).rotateY(Math.PI / 2), wood, 0, .88, 0); add(new T.BoxGeometry(.06, .86, .06), wood, -.8, .43, .3); add(new T.BoxGeometry(.06, .86, .06), wood, .8, .43, .3);   // (the top turned so the grain runs along it)
   const Y = .9;
   // a glazed jug: cream glaze with a clear coat, a lip and a handle
   const glaze = gs.hd.pbr('#e9e1c9', { rough: .18, clear: .8 });
@@ -112,6 +114,8 @@ async function still() {
   for (let i = 0; i < 22; i++) { const a = R() * 6.28, r = R() * .05, h = R() * .05; add(new T.SphereGeometry(.011 + R() * .002, 20, 14), grape, -.02 + Math.cos(a) * r, Y + .011 + h * (1 - r / .05), .12 + Math.sin(a) * r * .7); }
   // a brushed steel cup
   add(lathe([[0, 0], [.03, 0], [.032, .005], [.034, .07], [.032, .07], [.03, .006], [0, .006]]), gs.hd.pbr('#d4d6d8', { metal: 1, rough: .3, aniso: .8 }), -.38, Y, -.1);
+  if (on('reflect')) v.reflect([top, jug, bottle, wg]);   // (the varnished top, the glaze and the glass: traced where tracing runs)
+  if (GPU && RT && on('live')) v.liveBounce = { kind: 'traced', strength: 1 };
   if (on('room')) v.room({ min: [-1.5, 0, -.45], max: [1.5, 2.5, 1.5] });
   if (on('bounce')) v.bounce({ min: [-1, .8, -.4], max: [1, 1.4, .5] }, { spacing: .15, bounces: 1 });
   v.cam.position.set(.02, 1.13, .78); v.cam.lookAt(.06, Y + .1, -.04); v.cam.updateMatrixWorld();
