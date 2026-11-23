@@ -62,7 +62,7 @@ export const neckRows = nk => [[1.44, .067 * nk, .063, -.018], [1.5, .0605 * nk,
 // the opening of a round neck: an egg-shaped space round the foot of the neck (not a straight-sided hole: at the back of the neck a straight wall ran
 // nearly along the cloth, and the line where the two met wandered), with a floor that slopes up to the nape (there the egg's own wall runs nearly
 // along the back too: the floor crosses it squarely, so the edge lies straight across the nape; in front and at the sides the floor is below the body)
-const EGG = [.0885, .09, .09];
+export const EGG = [.0885, .09, .09];
 /** How far outside the opening of a round-necked top a point is (metres; negative inside it). The top's edge is where this is 0 on the body. */
 export const neckOpening = (x, y, z) => { const u = x / EGG[0], v = (y - 1.545) / EGG[1], w = (z - .004) / EGG[2], k = Math.hypot(u, v, w) || 1e-9; return smax((k - 1) * k / Math.hypot(u / EGG[0], v / EGG[1], w / EGG[2]), (1.513 - .4 * (z + .08) - y) * .93, .008); };
 /**
