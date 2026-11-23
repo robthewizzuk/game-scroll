@@ -745,7 +745,7 @@ const THING_STUFF = {
   steel: 'brushed', tin: 'brushed', stone: 'stone', granite: 'stone', rock: 'stone', marble: 'marble', brick: 'brick', masonry: 'brick', concrete: 'concrete',
   cement: 'concrete', wood: 'wood', wooden: 'wood', timber: 'planks', plank: 'planks', bark: 'bark', plastic: 'plastic', rubber: 'rubber',
   leather: 'leather', fabric: 'fabric', cloth: 'fabric', furry: 'fabric', woolly: 'fabric', knitted: 'fabric', paper: 'cardboard', cardboard: 'cardboard',
-  snow: 'snow', snowy: 'snow', sand: 'sand', sandy: 'sand', mud: 'dirt', muddy: 'dirt', straw: 'thatch', carbon: 'carbon', diamond: 'crystal',
+  snow: 'snow', sand: 'sand', sandy: 'sand', mud: 'dirt', muddy: 'dirt', straw: 'thatch', carbon: 'carbon', diamond: 'crystal',
   // (every one of the material recipes has a word: recipes.js's NAMES, checked by the models-generate kit test)
   cobbled: 'cobbles', cobble: 'cobbles', cobbles: 'cobbles', cobblestone: 'cobbles', cobblestones: 'cobbles', tiled: 'tiles', tile: 'tiles', tiles: 'tiles',
   mosaic: 'tiles', asphalt: 'asphalt', tarmac: 'asphalt', bitumen: 'asphalt', corrugated: 'corrugated', galvanised: 'galvanised', galvanized: 'galvanised',
@@ -908,8 +908,14 @@ export function generate(input, o = {}) {
     const ch = changesOf(nm ? [...t.slice(0, nm.at), mark, ...t.slice(nm.at + nm.words)].join(' ') : text);
     if (nm) ch.prompt = ch.prompt.replace(mark, t.slice(nm.at, nm.at + nm.words).join(' '));
     if (ch.prompt && ch.prompt !== text.toLowerCase().trim()) input = withPrompt(input, ch.prompt);
-    const obj = make(input, { ...(ch.wear !== null && o.wear === undefined ? { ...o, wear: ch.wear } : o), said });
+    let obj = make(input, { ...(ch.wear !== null && o.wear === undefined ? { ...o, wear: ch.wear } : o), said });
     obj.userData.generatedInput = withPrompt(input, text);
+    if (ch.glow) ch.colour = glowOf(obj.userData.generatedSpec, said);
+    if (ch.boom) {   // (an exploding thing: a flame crest on its front, and a game can tell: userData.explosive)
+      const spec = obj.userData.generatedSpec, crest = crestFor('flame');
+      obj = together(obj, null, 'with', { words: 'flame' });
+      Object.assign(obj.userData, { generatedSpec: { ...spec, with: { how: 'with', crest } }, generatedInput: withPrompt(input, text), explosive: true });
+    }
     return change(obj, ch);
   }
   return make(input, o);
@@ -952,15 +958,50 @@ function wordsSpec(input, o) {
   }
   if (promptOf(input)) spec = { ...spec, sure: what.sure, ...(what.unknown.length ? { unknown: what.unknown } : {}) };   // (what a game needs to say "did you mean" or "I don't know 'polka'")
   const said = String(o.said ?? promptOf(input) ?? '').toLowerCase();
+  spec = wordsShow(spec, said);
   if (o.wear === false || (o.wear === undefined && (NEWLY.test(said) || !AGED.test(said)))) spec = fresh(spec, said);
   return { spec, tensor };
+}
+// a glow's colour: the colour named, or its main material's, or a warm white
+function glowOf(spec, said) {
+  const named = String(said || '').toLowerCase().split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).find(Boolean);
+  const m = Array.isArray(spec?.materials) ? spec.materials[0] : spec?.materials?.main ?? spec?.suggested?.[0];
+  return named || spec?.colour || (Array.isArray(m) ? m[1]?.colour : undefined) || '#ffe2a0';
+}
+// Words that show: moss and snow lie on what faces up (wear), never a stuff in its place ('a snowy saucepan' is a
+// saucepan with snow on it); a snowy tree is frosted and a haunted one brown; an old or battered car is worn through its
+// paint; a haunted thing is grimy, mossy and drained of colour (change() puts on its pall), a haunted house grey; an
+// exploding barrel is a red oil drum (its flame crest and the fire of a flaming thing go on after: generate(), change())
+const FROST = '#d6e2e2', DEAD_LEAVES = '#9a8a62', HAUNTED_WALL = '#6a6468', DANGER_RED = '#b8241c';
+function wordsShow(spec, said) {
+  const c = changesOf(said);
+  if (!(c.moss || c.snow || c.haunted || c.boom || c.wear === true)) return spec;
+  const out = { ...spec }, w = out.wear && typeof out.wear === 'object' ? { ...out.wear } : {};
+  if (out.domain === 'tree') {   // (a tree's leaves are its own: no wear on them)
+    if (c.snow || c.haunted) out.options = { ...(out.options || {}), leaves: c.haunted ? DEAD_LEAVES : FROST };
+    return out;
+  }
+  if (out.domain === 'vehicle') {   // (a vehicle's wear is one number: how far gone its paint is)
+    if (c.wear === true || c.haunted) { out.options = { ...(out.options || {}), finish: /\brust/.test(said) ? 'rusty' : 'worn' }; out.wear = { edges: .9, dirt: .9 }; }
+    return out;
+  }
+  if (c.moss) { w.moss = Math.max(w.moss ?? 0, .85); w.creep = Math.max(w.creep ?? 0, .8); }   // (moss on its sides too, in patches)
+  if (c.snow) { w.snow = Math.max(w.snow ?? 0, .9); w.creep = Math.max(w.creep ?? 0, .6); }   // (and snow over its rims and shoulders)
+  if (c.haunted) Object.assign(w, { edges: Math.max(w.edges ?? 0, .7), dirt: Math.max(w.dirt ?? 0, .9), moss: Math.max(w.moss ?? 0, .35) });
+  if (c.moss || c.snow || c.haunted) out.wear = { ...(out.domain === 'sculpt' ? { split: true } : {}), ...(c.moss && !c.haunted ? { edges: .3 } : {}), ...w };   // (a plain sculpt's few corners split up first, so the patches have points to sit on; a builder's walls have their own)
+  if (c.haunted && out.domain === 'building' && !COLOUR_WORD.test(said)) out.colour = HAUNTED_WALL;
+  if (c.boom && out.domain === 'prop' && /^(barrel|drum|oildrum)$/.test(out.kind)) {
+    out.kind = 'drum'; delete out.materials;
+    if (!COLOUR_WORD.test(said)) out.colour = DANGER_RED;
+  }
+  return out;
 }
 // New by default: no worn edges, dirt, moss or chipped paint unless the words say it is old (AGED: 'a rusty barrel', 'a
 // mossy tower'); snow asked for stays on a new thing ('a snowy pine'). A builder's own ageing is off too (wear: false).
 const WORN = new Set(['paint', 'hull', 'corrugated', 'stripes']);   // (the recipes that chip their paint by a look's wear)
 function fresh(spec, said) {
   const out = { ...spec }, w = spec.wear, snow = w && typeof w === 'object' && w.snow > .05 && SNOWY.test(said) ? w.snow : 0;
-  out.wear = snow ? { edges: 0, dirt: 0, ground: 0, moss: 0, snow } : false;
+  out.wear = snow ? { edges: 0, dirt: 0, ground: 0, moss: 0, snow, ...(w.creep ? { creep: w.creep } : {}), ...(w.split ? { split: true } : {}) } : false;
   // (new plastic has no scuffs)
   const look = m => { if (!Array.isArray(m)) return m; const [r, { wear, ...rest } = {}] = m; return [r, WORN.has(r) ? { ...rest, wear: 0 } : r === 'plastic' ? { scuffs: 0, ...rest } : rest]; };
   if (Array.isArray(out.materials)) out.materials = out.materials.map(look);
@@ -973,6 +1014,7 @@ function make(input, o) {
   for (const k of ['targetSize', 'anchor', 'wear', 'colour', 'color', 'res', 'blend', 'seed', 'vary', 'name', 'options', 'uvTile', 'simplify']) {
     if (o[k] !== undefined) overrides[k] = o[k];
   }
+  if (o.wear === true && spec.wear && typeof spec.wear === 'object') delete overrides.wear;   // ('an old mossy bowl': aged, and its moss kept)
   const finalSpec = Object.keys(overrides).length ? { ...spec, ...overrides } : spec;
   const obj = assemble(finalSpec);
   if (finalSpec.thing) coat(obj, finalSpec);   // (a lion's fur, a mane: gen-detail.js)
