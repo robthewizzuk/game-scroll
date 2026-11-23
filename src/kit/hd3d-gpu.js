@@ -817,7 +817,16 @@ export const gpuLooks = {
     const u = s.uniforms, F = attribute('lkFrond', 'vec4'), FI = attribute('lkFrondId', 'vec2'), a = F.w, push = partPush(u);
     // (positionLocal is already where its copy puts it on an InstancedMesh, as weeds and gs.props' plants are: the leaf's root
     // is put there too, by the copy's matrix, as the WebGL shader does under USE_INSTANCING; the same GPU buffer as three's own)
-    const rootOf = builder => { const im = builder.object?.isInstancedMesh ? builder.object.instanceMatrix : null; return im ? TSL.mat4(...[0, 4, 8, 12].map(k => instancedBufferAttribute(new InterleavedBufferAttribute(im, 4, k)))).mul(vec4(F.xyz, 1)) : vec4(F.xyz, 1); };
+    // (that takes four inputs more than three's own: a chip that allows too few for them all, gpu.js, refuses the pipeline and the
+    // leaves are not drawn. There the root is put where the copy moves the point (the copy's turn and size left out: each leaf
+    // sways about a root a little off, and every leaf is drawn)
+    const rootOf = builder => {
+      const o = builder.object, im = o?.isInstancedMesh ? o.instanceMatrix : null; if (!im) return vec4(F.xyz, 1);
+      const most = builder.renderer?.backend?.device?.limits?.maxVertexAttributes || 16;
+      const need = Object.keys(o.geometry?.attributes || {}).length + 4 + (builder.needsPreviousData() ? 4 : 0) + (o.instanceColor ? 1 : 0) + 4;
+      if (need > most) return vec4(positionLocal.sub(positionGeometry).add(F.xyz), 1);
+      return TSL.mat4(...[0, 4, 8, 12].map(k => instancedBufferAttribute(new InterleavedBufferAttribute(im, 4, k)))).mul(vec4(F.xyz, 1));
+    };
     let wp, rw, v;   // (made per mesh, in positionNode)
     const off = (t, wind, dir) => {
       let w = frondSway(v, a, FI.x, FI.y, t, wind, dir, live(u.lkSway), rw.xz);

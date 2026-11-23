@@ -235,20 +235,25 @@ export function prepareGPU() {
       // posed points of every person in view, skin-gpu.js) can be asked for more by a crowd of close-up people;
       // most chips allow much more, which has to be asked for too: up to 256 MB (the kit's lists stop growing at
       // whatever the device then says)
-      let room = 32, pics = 16, list = 0, buf = 0;
+      // Points' inputs a shader may read: WebGPU promises 16, and a palm's fronds as gs.props draws them read 18 when GSSR
+      // wants motion (6 of their own, the copy's place, where it was last frame, and the copy's place again for each
+      // leaf's root): refused on the Fold (Adreno 840, 2026-11-23), every palm close by drawn without its leaves. Most
+      // chips allow 30 or more, which has to be asked for (hd3d-gpu.js fronds also does without when it isn't there)
+      let room = 32, pics = 16, list = 0, buf = 0, ins = 16;
       try {
         const lim = (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance', featureLevel: 'compatibility' }))?.limits; room = Math.min(64, lim?.maxColorAttachmentBytesPerSample || 32); pics = Math.min(32, lim?.maxSampledTexturesPerShaderStage || 16);
+        ins = Math.min(32, lim?.maxVertexAttributes || 16);
         list = Math.min(BIG_LIST, lim?.maxStorageBufferBindingSize || 0); buf = Math.min(BIG_LIST, lim?.maxBufferSize || 0);
       } catch (_) { /* stays 32 */ }
       const make = async (cv, bytes) => {
-        const limits = { ...(bytes > 32 ? { maxColorAttachmentBytesPerSample: bytes } : {}), ...(pics > 16 ? { maxSampledTexturesPerShaderStage: pics } : {}), ...(list > 134217728 ? { maxStorageBufferBindingSize: list } : {}), ...(buf > 268435456 ? { maxBufferSize: buf } : {}) };
+        const limits = { ...(bytes > 32 ? { maxColorAttachmentBytesPerSample: bytes } : {}), ...(pics > 16 ? { maxSampledTexturesPerShaderStage: pics } : {}), ...(ins > 16 ? { maxVertexAttributes: ins } : {}), ...(list > 134217728 ? { maxStorageBufferBindingSize: list } : {}), ...(buf > 268435456 ? { maxBufferSize: buf } : {}) };
         const r = new W.WebGPURenderer({ canvas: cv, alpha: true, antialias: false, depth: SCREEN_DEPTH.on, powerPreference: 'high-performance', trackTimestamp: true, reversedDepthBuffer: REVERSED.on && STEER.depth !== false, ...(hdr ? { outputType: W.HalfFloatType } : {}), ...(Object.keys(limits).length ? { requiredLimits: limits } : {}) });
         await r.init(); return r;
       };
       let r = null;
-      const more = () => room > 32 || pics > 16 || list > 134217728 || buf > 268435456;
+      const more = () => room > 32 || pics > 16 || ins > 16 || list > 134217728 || buf > 268435456;
       try { r = await make(canvas, room); } catch (e) { if (!more()) throw e; }
-      if (more() && !r?.backend?.isWebGPUBackend) { r?.dispose(); pics = 16; list = buf = 0; r = await make(document.createElement('canvas'), 32); }
+      if (more() && !r?.backend?.isWebGPUBackend) { r?.dispose(); pics = ins = 16; list = buf = 0; r = await make(document.createElement('canvas'), 32); }
       r.gsPixelBytes = r.backend?.device?.limits?.maxColorAttachmentBytesPerSample || 32;
       r.gsHdr = hdr && (r.backend?.context?.getConfiguration?.()?.toneMapping?.mode ?? 'extended') === 'extended';
       if (!r.backend?.isWebGPUBackend) { console.warn('WebGPU: three fell back to WebGL 2'); r.dispose(); return null; }   // three fell back to WebGL 2: keep our own WebGL path

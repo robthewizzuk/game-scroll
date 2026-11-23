@@ -35,6 +35,17 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 - A pipeline the chip refuses is caught by three in an error scope of its own: `uncapturederror` never fires for it, and
   three only says so through its console function. Both are sent to the performance report as "WebGPU refused: ..."
   (`refused()` in `gpu.js`), the first of each kind, so a thing missing on a phone can be read from its report.
+- A device gets only what WebGPU promises (16 point inputs a shader, 16 pictures a shader...) unless `requiredLimits`
+  asks for more, whatever the chip could do. `prepareGPU` (`gpu.js`) asks for the chip's own up to a ceiling, and goes
+  back to the plain promise if that device can't be made. Count a look's point inputs against the device's limit, not
+  against what your chip allows: an `InstancedMesh` adds 4 for its copies' places through vertex inputs (only when the
+  copies are too many for a small block: `gs.props` with a city's capacity is), 4 more when the scene pass draws motion
+  for GSSR (`builder.needsPreviousData()`), and 1 for copy colours. A palm's fronds read 18 that way and the Fold refused
+  them, every palm close by drawn bare (2026-11-23). A look that needs extra inputs checks the device's limit and does
+  without them where it is short (`fronds` `rootOf` in `hd3d-gpu.js`). `PICK=limits node scripts/look-compare.cjs save
+  <dir> --webgpu` draws every plant that way on a 16 input chip with motion on and fails on any refused pipeline; motion
+  is drawn only with GSSR on (the look compare turns it off), and a few copies use the small block, so it would pass
+  with the bug in place without both.
 - Putting off a view's first frame under the loading screen (its texts written a slice at a time by `nowait.js`, its
   pipelines made with `createRenderPipelineAsync`) took the first frame's 7.6 s task off Solis Bay's start on the build
   machine, and made the start 20 to 30 s longer there in every form tried (slices of 40 ms or 1 s, frames skipped while the
