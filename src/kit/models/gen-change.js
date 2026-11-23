@@ -2,7 +2,7 @@
 // 'tall', 'flat'), spikes, a glow, a shine, its age ('old', 'brand new'), what it is made of ('made of ice'), and two things
 // in one prompt ('a sword with a dragon on it', 'a cat on a table', 'a dog and a cat'). generate.js reads a prompt with
 // planOf(), builds what it names, and puts the changes on with change(). Kit use only.
-import { Box3, BufferGeometry, Color, ConeGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Raycaster, Vector3 } from 'three';
+import { Box3, BufferAttribute, BufferGeometry, Color, ConeGeometry, Group, LatheGeometry, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Raycaster, Vector2, Vector3 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.js';
 import { material } from './materials.js';
@@ -87,13 +87,15 @@ export function together(a, b, how) {
     const lengthways = /^(creature|vehicle)$/.test(b.userData.generatedSpec?.domain || '');   // (a builder's animal or vehicle runs along z; a sculpt faces the front)
     if (lengthways && sb.z > sb.x) b.rotation.y -= Math.PI / 2;   // (seen side on: its length across the face)
     let eb = boundsOf(e).getSize(new Vector3());
-    if (face.h > 1.6 * face.w && eb.x > eb.y) { e.rotation.z = Math.PI / 2; eb = boundsOf(e).getSize(new Vector3()); }   // (up a long face: a dragon climbing a blade)
-    const k = Math.min((e.rotation.z ? 1.6 : .75) * face.w / Math.max(1e-4, eb.x), .6 * face.h / Math.max(1e-4, eb.y));   // (up a blade it may stand out past its edges, as one wound round it)
-    e.scale.set(k, k, k * Math.min(1, .12 * Math.max(eb.x, eb.y) / Math.max(1e-4, eb.z)));   // (flat, raised from it a little, like a badge: enough to keep a skull's eyes)
-    emblem(e, face.colour);
+    const long = face.h > 2.5 * face.w;   // (a blade, not a door)
+    if (long && eb.x > eb.y) { e.rotation.z = Math.PI / 2; eb = boundsOf(e).getSize(new Vector3()); }   // (up a long face: a dragon climbing a blade)
+    const how2 = setting(a, face, long), k = Math.min((long ? 1.6 : how2.plate ? .6 : .75) * face.w / Math.max(1e-4, eb.x), (how2.plate ? .5 : .6) * face.h / Math.max(1e-4, eb.y));
+    // (raised from it like a badge on a wide face, enough to keep a skull's eyes; nearly flush on a blade or a cloth)
+    const deep = how2.kind === 'raised' ? .12 : .035;
+    e.scale.set(k, k, k * Math.min(1, deep * Math.max(eb.x, eb.y) / Math.max(1e-4, eb.z)));
     const Ek = boundsOf(e), c = Ek.getCenter(new Vector3());
-    e.position.add(new Vector3(face.at.x - c.x, face.at.y - c.y, face.at.z - Ek.min.z - .25 * (Ek.max.z - Ek.min.z)));
-    b = e;
+    e.position.add(new Vector3(face.at.x - c.x, face.at.y - c.y, 0));
+    b = emblem(a, A, e, face, how2);
   } else if (how === 'with') {   // on top of a thing that is not flat, no bigger than half of it
     const k = Math.min(1, .5 * big(sa) / Math.max(1e-4, big(sb)));
     b.scale.multiplyScalar(k); const Bk = boundsOf(b), c = Bk.getCenter(new Vector3());
@@ -127,10 +129,17 @@ function faceOf(a, A) {
   const xs = hits.map(h => h.point.x), ys = hits.map(h => h.point.y), w = pct(xs, .95) - pct(xs, .05) + s.x / n, h = pct(ys, .95) - pct(ys, .05) + s.y / n;
   const c = new Vector3((pct(xs, .95) + pct(xs, .05)) / 2, (pct(ys, .95) + pct(ys, .05)) / 2, 0), centre = at(c.x, c.y);
   c.z = (centre?.point || hits.reduce((m, q) => (q.point.z > m.z ? q.point : m), hits[0].point)).z;   // (how far forward it is just there: a shield's boss)
-  const mat = Array.isArray(most.material) ? most.material[0] : most.material, r = mat?.userData?.recipe;
-  return { at: c, w, h, colour: r?.look?.colour || r?.graph?.heightBlend?.[0]?.colour || r?.graph?.blend?.[0]?.colour || (mat?.map ? null : '#' + mat?.color?.getHexString?.()) };
+  const index = Array.isArray(most.material) ? (count2(hits) ?? 0) : 0, mat = Array.isArray(most.material) ? most.material[index] : most.material, r = mat?.userData?.recipe;
+  const first = r?.graph?.heightBlend?.[0] || r?.graph?.blend?.[0];
+  return { at: c, w, h, mesh: most, index, recipe: r?.name || first?.name || first?.recipe || '', look: r?.look || first || {}, metal: metalOf(mat),
+    colour: r?.look?.colour || first?.colour || (mat?.map ? null : '#' + mat?.color?.getHexString?.()) };
 }
 
+// the material most of a face's hits land on (a mesh of several materials: its groups)
+function count2(hits) {
+  const n = new Map(); for (const h of hits) { const i = h.face?.materialIndex ?? 0; n.set(i, (n.get(i) || 0) + 1); }
+  return [...n].sort((p, q) => q[1] - p[1])[0]?.[0];
+}
 // where a thing put on another sits: rays down over its middle; the height most of them stop at (a chair's seat, not its
 // back; a table's top), at its middle
 function seatOf(base, B) {
@@ -138,14 +147,115 @@ function seatOf(base, B) {
   for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const p = hitOf(base, new Vector3(c.x + s.x * .1 * i, B.max.y + 1, c.z + s.z * .1 * j), down); if (p) ys.push(p.y); }
   return new Vector3(c.x, ys.length ? pct(ys, .5) : B.max.y, c.z);
 }
-// an emblem is one metal, raised from what it is on: gold, or dark iron on a face that is gold or yellow already (a
-// sign's yellow board)
-const METALS = {};
-function emblem(e, on) {
-  const c = new Color(on || '#888888'), hsl = c.getHSL({}), gold = hsl.h > .07 && hsl.h < .18 && hsl.s > .3 && hsl.l > .3, col = gold ? '#2b2d33' : '#d4a537';
-  const GOLD = METALS[col] ||= typeof document === 'undefined' ? new MeshStandardMaterial({ color: col, metalness: 1, roughness: .3 }) : material('brushed', { colour: col });
-  e.traverse(m => { if (!m.isMesh) return; if (m.userData.fur !== undefined) { m.visible = false; return; }   // (a coat's shells: an emblem has no fur)
-    m.material = Array.isArray(m.material) ? m.material.map(() => GOLD) : GOLD; m.castShadow = true; });
+// how an emblem goes on a face, from what the face is: a shield's own field and crest colours where its face is the
+// 'emblem' recipe (the pattern gives way to a plain field, the crest in its own gold); a cloth (a flag, a banner, a
+// shirt) painted on; a metal blade inlaid nearly flush; any other face (wood, stone, paint) raised in the thing's own
+// trim metal (its boss, rim, guard or hinges) on a round plate of it when the face is wide
+const CLOTH = /^(fabric|tarp|leather)$/, METAL = /^(metal|rust|corrugated|galvanised|diamond|brushed|gunmetal)$/;
+const metalOf = mt => { const r = mt?.userData?.recipe; if (!r) return (mt?.metalness ?? 0) > .5; const n = r.name || (r.graph?.heightBlend || r.graph?.blend)?.[0]?.recipe || ''; return METAL.test(n); };
+function setting(a, face, long) {
+  const r = face.recipe || '', look = face.look || {};
+  if (r === 'emblem') {   // (heraldry's rule: a metal on a colour, a colour on a metal)
+    const field = look.colour || '#25334a', l = new Color(field).getHSL({}).l;
+    return { kind: 'raised', field, crest: l > .55 ? '#8e1b1b' : (look.emblem && Math.abs(new Color(look.emblem).getHSL({}).l - l) > .3 ? look.emblem : '#d4a537'), enamel: l > .55 };
+  }
+  if (CLOTH.test(r) || /^(flag|pirate flag|banner)$/.test(a.userData?.generatedSpec?.thing || '')) return { kind: 'painted' };
+  if (face.metal || long) return { kind: 'inlaid' };
+  return { kind: 'raised', plate: face.w > .25 * Math.max(face.w, face.h) && !long, trim: trimOf(a, face.mesh) };
+}
+// the thing's own metal that is not its face: the most used metallic material among its other parts
+function trimOf(a, faceMesh) {
+  const count = new Map();
+  a.traverseVisible(m => {
+    if (!m.isMesh || m === faceMesh || m.userData.fur !== undefined) return;
+    for (const mt of [].concat(m.material)) if (mt && metalOf(mt)) count.set(mt, (count.get(mt) || 0) + (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count));
+  });
+  return [...count].sort((p, q) => q[1] - p[1])[0]?.[0] || null;
+}
+const MATS = {};
+const flat = (col, metal, rough) => MATS[col + metal + rough] ||= typeof document === 'undefined' || !metal ? new MeshStandardMaterial({ color: col, metalness: metal, roughness: rough }) : material('brushed', { colour: col });
+const contrast = col => { const c = new Color(col || '#888888'), hsl = c.getHSL({}); return hsl.h > .07 && hsl.h < .18 && hsl.s > .3 && hsl.l > .3 ? '#2b2d33' : '#d4a537'; };
+const isGoldish = mt => { if (!mt?.color) return false; const hsl = mt.color.getHSL({}); return hsl.h > .07 && hsl.h < .18 && hsl.s > .3; };
+// The emblem baked into one mesh per material, bent to lie on the face (a grid of rays from the front gives the face's
+// height under each point), in the setting's material; a shield's field made plain; a round plate under it on a wide face
+// the level of detail a crest is cut from (a three LOD's objects, or a creature's `lods` meshes): the coarsest with enough
+// triangles to read (a relief a few centimetres deep shows no more: a creature's finest level doubled a shield's triangles)
+function reliefLevel(levels) {
+  const tris = l => { let n = 0; l.traverse(m => { if (m.isMesh && m.userData.fur === undefined) { const g = m.geometry; n += (g.index ? g.index.count : g.attributes.position?.count || 0) / 3; } }); return n; };
+  for (let i = levels.length - 1; i > 0; i--) if (tris(levels[i]) >= 2500) return levels[i];
+  return levels[0];
+}
+function emblem(a, A, e, face, how) {
+  const parts = [];
+  const walk = o => { if (o.isLOD) { const l = reliefLevel(o.levels.map(v => v.object)); if (l) walk(l); return; } if (Array.isArray(o.lods) && o.lods.length > 1) { const l = reliefLevel(o.lods); parts.push(...[l].filter(m => m.isMesh)); for (const k of o.children) if (!o.lods.includes(k)) walk(k); return; } if (o.visible === false || o.userData.fur !== undefined) return; if (o.isMesh) parts.push(o); for (const k of o.children) walk(k); };
+  walk(e); e.updateMatrixWorld(true);
+  const Ek = boundsOf(e), d = Ek.max.z - Ek.min.z, pad = .08 * Math.max(Ek.max.x - Ek.min.x, Ek.max.y - Ek.min.y);
+  const x0 = Ek.min.x - pad, y0 = Ek.min.y - pad, sx = Ek.max.x - Ek.min.x + 2 * pad, sy = Ek.max.y - Ek.min.y + 2 * pad;
+  const height = heights(a, A, x0, y0, sx, sy, face.at.z, how.plate ? 2 : 0);   // (a plate goes over a boss or a stud under it)
+  const sink = how.kind === 'raised' ? .2 : .55;   // (how much of its depth is under the face: a painted or inlaid one barely stands out)
+  const bent = (geo, lift = 0) => {
+    const P = geo.attributes.position;
+    for (let i = 0; i < P.count; i++) { const z = P.getZ(i); P.setZ(i, height(P.getX(i), P.getY(i)) + lift + (z - Ek.min.z) - sink * d); }
+    P.needsUpdate = true; geo.computeBoundingBox(); geo.computeBoundingSphere(); return geo;
+  };
+  // what it is made of
+  let mat;
+  if (how.kind === 'painted') mat = flat(new Color(face.colour || '#222222').getHSL({}).l > .45 ? '#1c1c1f' : '#f2efe6', 0, .85);
+  else if (how.kind === 'inlaid') mat = flat(contrast(face.colour), 1, .3);
+  else if (how.crest) mat = flat(how.crest, how.enamel ? 0 : 1, how.enamel ? .35 : .3);
+  else if (how.plate) mat = how.trim && !isGoldish(how.trim) ? flat('#d4a537', 1, .3) : flat('#2b2d33', 1, .4);   // (on a plate of the trim's metal: the other one)
+  else mat = how.trim || flat(contrast(face.colour), 1, .3);
+  const out = new Group(); out.name = 'emblem';
+  const geos = [];
+  for (const m of parts) {
+    let g = m.geometry.clone(); for (const k of Object.keys(g.attributes)) if (!/^(position|normal|uv)$/.test(k)) g.deleteAttribute(k);
+    g.morphAttributes = {}; if (g.index) g = g.toNonIndexed(); g.applyMatrix4(m.matrixWorld); geos.push(g);
+  }
+  const merged = geos.length ? (geos.length > 1 ? mergeGeometries(geos.map(g => (g.attributes.uv ? g : (g.setAttribute('uv', new BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)), g))), false) : geos[0]) : null;
+  if (merged) { const mesh = new Mesh(bent(merged), mat); mesh.name = 'emblem'; mesh.castShadow = true; out.add(mesh); }
+  // a shield's field made plain: its own field colour, so the crest is not lost in the pattern
+  if (how.field && face.mesh) {
+    const plain = flat(how.field, .2, .55), fm = face.mesh;
+    fm.material = Array.isArray(fm.material) ? fm.material.map((mt, i) => (i === face.index ? plain : mt)) : plain;
+  }
+  // a round plate of the trim's metal under it, with a rim, bent like it
+  if (how.plate && merged) {
+    const r = .5 * Math.max(Ek.max.x - Ek.min.x, Ek.max.y - Ek.min.y) * 1.12, t = Math.max(.015 * r, .25 * d);
+    const pts = [[r, 0], [r * .97, t * 1.9], [r * .9, t * 1.9], [r * .86, t], [0, t]].map(([x, y]) => new Vector2(x, y));   // (edge to middle: its faces look out the front)
+    const disc = new LatheGeometry(pts, 48); disc.rotateX(Math.PI / 2);
+    disc.translate((Ek.min.x + Ek.max.x) / 2, (Ek.min.y + Ek.max.y) / 2, 0);
+    const P = disc.attributes.position; for (let i = 0; i < P.count; i++) P.setZ(i, height(P.getX(i), P.getY(i)) + P.getZ(i) - .3 * t);
+    disc.computeVertexNormals();
+    const plate = new Mesh(disc, how.trim || flat('#9aa4b2', 1, .35)); plate.name = 'emblem plate'; plate.castShadow = true; out.add(plate);
+    mesh0(out).position.z += .7 * t + .2 * d;   // (the emblem stands on the plate, all of it out of it)
+  }
+  return out;
+}
+const mesh0 = g => g.children[0];
+// the face's height (z) under any point of a grid over the emblem, by rays from the front; points the rays miss (past a
+// blade's edge) take their nearest hit's
+function heights(a, A, x0, y0, sx, sy, z0, over = 0) {
+  const G = 20, back = new Vector3(0, 0, -1), H = new Float32Array((G + 1) * (G + 1)).fill(NaN);
+  for (let j = 0; j <= G; j++) for (let i = 0; i <= G; i++) { const p = hitOf(a, new Vector3(x0 + sx * i / G, y0 + sy * j / G, A.max.z + 1), back); if (p) H[j * (G + 1) + i] = p.z; }
+  for (let pass = 0; pass < G && H.some(Number.isNaN); pass++) {
+    const F = H.slice();
+    for (let j = 0; j <= G; j++) for (let i = 0; i <= G; i++) {
+      if (!Number.isNaN(H[j * (G + 1) + i])) continue;
+      let s = 0, n = 0; for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii > G || jj > G) continue; const v = H[jj * (G + 1) + ii]; if (!Number.isNaN(v)) { s += v; n++; } }
+      if (n) F[j * (G + 1) + i] = s / n;
+    }
+    H.set(F);
+  }
+  for (let i = 0; i < H.length; i++) if (Number.isNaN(H[i])) H[i] = z0;
+  if (over) {   // each point the highest of those round it
+    const F = H.slice();
+    for (let j = 0; j <= G; j++) for (let i = 0; i <= G; i++) { let m = -Infinity; for (let dj = -over; dj <= over; dj++) for (let di = -over; di <= over; di++) { const ii = i + di, jj = j + dj; if (ii >= 0 && jj >= 0 && ii <= G && jj <= G) m = Math.max(m, F[jj * (G + 1) + ii]); } H[j * (G + 1) + i] = m; }
+  }
+  return (x, y) => {
+    const u = Math.max(0, Math.min(G - 1e-6, (x - x0) / sx * G)), v = Math.max(0, Math.min(G - 1e-6, (y - y0) / sy * G)), i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j;
+    const h = (ii, jj) => H[jj * (G + 1) + ii];
+    return (h(i, j) * (1 - fu) + h(i + 1, j) * fu) * (1 - fv) + (h(i, j + 1) * (1 - fu) + h(i + 1, j + 1) * fu) * fv;
+  };
 }
 
 /** Puts a prompt's changes (changesOf) on a built thing: its size, spikes, glow and shine. Returns the thing. */

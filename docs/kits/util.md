@@ -23,7 +23,7 @@ From `src/gamescroll.d.ts` (`UtilPart`), where every option and field is describ
 
 188 games use it (`node scripts/examples.mjs gs.util` lists them). The shortest:
 
-`src/games/untangle.js` (Untangle, Casual · Puzzle, 56 lines):
+`src/games/untangle.js` (Untangle, Casual · Puzzle, 58 lines):
 
 ```js
 const { haptic } = gs.device;
@@ -36,7 +36,7 @@ const { rnd } = gs.util;
     do { pts = Array.from({ length: n }, (_, i) => { const a = i / n * Math.PI * 2 + rnd(-.2, .2); return { x: W / 2 + Math.cos(a) * 130, y: (TOP + BO
 ```
 
-`src/games/safe-cracker.js` (Safe Cracker, Casual · Haptics, 59 lines):
+`src/games/safe-cracker.js` (Safe Cracker, Casual · Haptics, 61 lines):
 
 ```js
 const { haptic } = gs.device;

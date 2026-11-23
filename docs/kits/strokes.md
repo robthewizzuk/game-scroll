@@ -60,14 +60,14 @@ five. The model is about 440 KB and is only fetched by a game that uses it. For 
 
 2 games use it (`node scripts/examples.mjs gs.strokes` lists them). The shortest:
 
-`src/games/ink-ward.js` (Ink Ward, spike, 166 lines):
+`src/games/ink-ward.js` (Ink Ward, spike, 171 lines):
 
 ```js
 const { Physics } = gs.physics;
 const { Stroke } = gs.strokes;
 // …
     },
-    down(x, y) { ready.go(); if (ended) return; erasing = lineNear(x, y); stroke = new Stroke().add(x, y); },
+    down(x, y) { x -= OFF(); ready.go(); if (ended) return; erasing = lineNear(x, y); stroke = new Stroke().add(x, y); },
 ```
 
 `src/games/spell-school.js` (Spell School, Advance · Magic, 420 lines):

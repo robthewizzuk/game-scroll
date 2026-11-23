@@ -4,6 +4,7 @@
 // blended where it grows: fruit, rocks, animals), in a frame about 1 high, and made `size` metres across its longest side.
 // The network picks one by name or drawing (its item head); its shapes come from here exactly, not from the network.
 // Kit use only: games reach these through gs.models.generate. scripts/gen3d-model/build-dataset.mjs trains on them.
+import { materialsOf } from './gen-detail.js';
 
 const R = o => ({ rigid: true, ...o });
 const box = (w, h, d, x = 0, y = h / 2, z = 0, slot = 0, o = {}) => R({ box: [w, h, d], at: [x, y, z], slot, round: Math.min(w, h, d) * .08, ...o });
@@ -442,7 +443,7 @@ export const thingOf = key => BY_KEY.get(key) || null;
  */
 export function thingSpec(key, o = {}) {
   const t = BY_KEY.get(key); if (!t) return null;
-  const materials = t.materials.map(([r, p], i) => [i === 0 && o.recipe ? o.recipe : r, { ...p, ...(i === 0 && o.colour ? { colour: o.colour } : {}) }]);
+  const materials = materialsOf(key, t.family, t.materials.map(([r, p], i) => [i === 0 && o.recipe ? o.recipe : r, { ...p, ...(i === 0 && o.colour ? { colour: o.colour } : {}) }]), !!o.recipe);   // (fur, skin, wet eyes: gen-detail.js)
   return {
     domain: 'sculpt', kind: key, thing: key, family: t.family, anchor: 'bottom', targetSize: +(t.size * (o.scale || 1)).toFixed(4),
     materials, shapes: t.shapes, uvTile: .25, simplify: .001, res: t.res || 64, ...(t.blend !== undefined ? { blend: t.blend } : { blend: .05 }),
