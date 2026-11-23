@@ -26,14 +26,14 @@ const PROMPTS = [
   ['blue dragon', { is: 'creature:dragon' }], ['glowing cyan rune sword', { is: 'sculpt' }], ['magic staff', { is: 'sculpt' }],
   ['golden crown', { is: 'sculpt', colour: 'yellow' }], ['mushroom', { is: 'sculpt' }], ['dragonscale shield', { is: 'sculpt' }],
   // everyday things, a word it never learned, two things in one, made of something, changed by words
-  ['a red apple', { is: 'sculpt:apple', colour: 'red' }], ['a teapot', { is: 'sculpt:teapot' }], ['a kayak', { is: 'vehicle:boat' }],
+  ['a red apple', { is: 'sculpt:apple', colour: 'red' }], ['a teapot', { is: 'sculpt:teapot' }], ['a kayak', { is: 'sculpt:canoe' }],
   ['a cat on a table', { is: 'creature:cat' }], ['a car made of ice', { is: 'vehicle:car' }], ['a giant spiky donut', { is: 'sculpt:donut' }],
   ['a hippo', { is: 'creature:hippo' }], ['a pirate ship', { is: 'sculpt:pirate ship' }], ['a shield with a lion on it', { is: 'sculpt' }],
   // animals on the creature builder (fur, skin), and a toy one kept a figure
   ['a lion', { is: 'creature:lion' }], ['a grey wolf', { is: 'creature:wolf' }], ['a toy elephant', { is: 'sculpt:elephant' }],
   // a thing named wins over what its last word or the words before it say
   ['a rocking horse', { is: 'sculpt:rocking horse' }], ['a picnic table', { is: 'sculpt:bench seat' }], ['a log cabin', { is: 'building:timber' }],
-  ['a ruby', { is: 'sculpt:cut gem' }], ['a glowing spikes', { is: 'sculpt:spikes' }],
+  ['a ruby', { is: 'sculpt:ruby' }], ['a glowing spikes', { is: 'sculpt:spikes' }],
 ];
 const DRAWINGS = [['vase', { shape: 'lathe' }], ['blob', { shape: 'puff' }], ['star', { shape: 'extrude' }], ['sword', { shape: 'extrude' }]];
 const COLOUR = { yellow: ([r, g, b]) => r > b + 30 && g > b + 20, red: ([r, g, b]) => r > g + 30 && r > b + 30, blue: ([r, g, b]) => b > r + 15 };

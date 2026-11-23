@@ -509,10 +509,20 @@ function buildFinalSpec(input, o = {}, inferred = null) {
     (mode === 'auto' && !hasPromptText(input) && confidence < thresh)
   );
   if (useFreeform) {
-    const shapes = strokesToFreeformShapes(strokes, spec.materials?.length || 1, o.depth ?? 0.16, o.bevel ?? 0.026, o.shape ?? 'auto');
+    // a drawing of a few strokes read as a thing it knows (a sword: a blade, a guard and a grip) gets as many stuffs as
+    // that thing has, up to one a stroke: the network's own count for a drawing is its weakest guess, and a retraining
+    // took a drawn sword from three stuffs to one (all of it one blue crystal)
+    let mats = spec.materials || [];
+    const lines = strokes.filter(t => ((Array.isArray(t) ? t : t?.points) || []).length >= 2).length;
+    if (kind && lines > mats.length) {
+      const own = buildFinalSpec(kind, { seed: o.seed }).spec.materials || [];
+      if (own.length > mats.length) mats = [...mats, ...own.slice(mats.length, Math.min(own.length, lines))];
+    }
+    const shapes = strokesToFreeformShapes(strokes, mats.length || 1, o.depth ?? 0.16, o.bevel ?? 0.026, o.shape ?? 'auto');
     if (shapes) {
       const out = {
         ...spec,
+        ...(mats.length ? { materials: mats } : {}),
         domain: 'sculpt',
         shapes,
         anchor: o.anchor ?? 'bottom',

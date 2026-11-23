@@ -250,21 +250,21 @@ function sideOf(a) {
 //   - cloth (a flag, a banner, a shirt): printed, flat, dark on light or light on dark
 //   - a blade (a long face of a flat thing): inlaid in gold, nearly flush, across all of its width
 //   - wood (a crate, a barrel): painted on, as a crate's marks are, pale on dark wood, over its braces too (raised gold
-//     on planks read as a dark smudge, half of it behind the braces)
+//     on planks read as a dark smudge, half of it behind the braces); not a wooden shield's, raised in gold as heraldry's
 //   - metal: low relief in the other metal (gold on steel, dark on gold)
 //   - anything else (wood, stone, paint, plastic): raised in gold, or dark iron on a gold face
 // All but etched have a dark edge; relief and raised clear the face under them (its own colour, plain).
 const CLOTH = /^(fabric|tarp|leather)$/, WOOD = /^(wood|planks|bark|plywood|cardboard)$/, METAL = /^(metal|rust|corrugated|galvanised|diamond|brushed|gunmetal)$/;
 const metalOf = mt => { const r = mt?.userData?.recipe; if (!r) return (mt?.metalness ?? 0) > .5; const n = r.name || (r.graph?.heightBlend || r.graph?.blend)?.[0]?.recipe || ''; return METAL.test(n); };
 function setting(a, face, blade) {
-  const r = face.recipe || '', look = face.look || {}, l = face.colour ? new Color(face.colour).getHSL({}).l : .5;
+  const r = face.recipe || '', look = face.look || {}, l = face.colour ? new Color(face.colour).getHSL({}).l : .5, spec = a.userData?.generatedSpec || {};
   if (r === 'emblem') {
     const field = look.colour || '#25334a', fl = new Color(field).getHSL({}).l;
     return { kind: 'raised', field, crest: fl > .55 ? '#8e1b1b' : (look.emblem && Math.abs(new Color(look.emblem).getHSL({}).l - fl) > .3 ? look.emblem : '#d4a537'), enamel: fl > .55 };
   }
   if (CLOTH.test(r) || /^(flag|pirate flag|banner|t-shirt|trousers|cloak)$/.test(a.userData?.generatedSpec?.thing || '')) return { kind: 'printed', crest: l > .45 ? '#1c1c1f' : '#f2efe6' };
   if (blade) return { kind: 'etched', crest: '#c9a23e' };
-  if (WOOD.test(r)) return { kind: 'printed', crest: l > .45 ? '#1c1c1f' : '#ece3cc', over: true };
+  if (WOOD.test(r) && !/shield/.test(spec.as || spec.thing || '')) return { kind: 'printed', crest: l > .45 ? '#1c1c1f' : '#ece3cc', over: true };
   if (face.metal) return { kind: 'relief', crest: contrast(face.colour), clear: true };
   return { kind: 'raised', crest: contrast(face.colour), clear: true };
 }
