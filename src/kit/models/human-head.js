@@ -6,6 +6,7 @@
 // from the eyes to the foot of the nose, the jaw's corners under the ears and nearly as wide as the cheekbones.
 // Like the rest of the sculpting it needs no three.js and runs in background workers. Kit use only.
 import { Loft, ready, smin, smax, lumps, ss, bump } from './field.js';
+import { GROOMS, groomOf, groomBody, groomKeep, GROOM_STAMP } from './human-groom.js';
 import { R as REC, T as KT } from './sculpt-core.js';
 import { fitAt, FIT_MAX, FIT_DATA, FIT_KIN, kinTable } from './human-fit.js';
 import { row as slice, shoulderRows, neckRows, neckOpening, EGG } from './human-body.js';
@@ -543,12 +544,12 @@ export function eyeParts(m, f, hair = {}) {
 
 // the edge of the hair: how high it is (from the eyes) at each angle round the head (degrees from straight ahead): level across
 // the forehead to a corner at each temple, down in front of the ear (a sideburn), over the ear, down behind it, across the nape
-const LINE_M = [[0, .071], [20, .074], [33, .074], [39, .07], [43, .061], [47, .048], [52, .036], [57, .026], [61, .016], [64, .005], [65.5, -.006], [67, -.011], [79.5, -.011], [81.5, -.002], [84, .008], [88, .0135], [100, .0145], [107, .008], [112, -.012], [119, -.036], [128, -.054], [140, -.062], [180, -.064]];
-const LINE_F = [[0, .068], [22, .07], [36, .068], [42, .06], [48, .046], [56, .03], [64, .016], [70, .002], [73, -.01], [79, -.012], [81, -.004], [84, .008], [88, .0135], [100, .0145], [106, .006], [110, -.03], [118, -.066], [135, -.082], [180, -.086]];
+export const LINE_M = [[0, .071], [20, .074], [33, .074], [39, .07], [43, .061], [47, .048], [52, .036], [57, .026], [61, .016], [64, .005], [65.5, -.006], [67, -.011], [79.5, -.011], [81.5, -.002], [84, .008], [88, .0135], [100, .0145], [107, .008], [112, -.012], [119, -.036], [128, -.054], [140, -.062], [180, -.064]];
+export const LINE_F = [[0, .068], [22, .07], [36, .068], [42, .06], [48, .046], [56, .03], [64, .016], [70, .002], [73, -.01], [79, -.012], [81, -.004], [84, .008], [88, .0135], [100, .0145], [106, .006], [110, -.03], [118, -.066], [135, -.082], [180, -.086]];
 const lineAt = (L, deg) => { let i = 0; while (i < L.length - 2 && deg > L[i + 1][0]) i++; const a = L[i], b = L[i + 1]; return a[1] + (b[1] - a[1]) * Math.max(0, Math.min(1, (deg - a[0]) / (b[0] - a[0]))); };
 // How far outside a hairline a point of the head is (metres, measured round the head and up it; negative inside, and no further
 // than 3 cm either way): the hair's outline. The line's corners are rounded (its height is taken over a few degrees either side).
-const outside = L => {
+export const outside = L => {
   const z0 = HC[2] - .0125, y0 = HC[1], R = .074 * PI / 180, STEP = 1.5, n = 120, Q = [];   // (angles are taken round a line up through the ears' fronts; a degree round the head is about 1.3 mm)
   for (let i = 0; i <= n; i++) { let h = 0, w = 0; for (let k = -3; k <= 3; k++) { const q = 1 - abs(k) / 4, dg = i * STEP + k * .8; h += q * lineAt(L, dg < 0 ? -dg : dg > 180 ? 360 - dg : dg); w += q; } Q.push([i * STEP * R, h / w]); }
   // (the lowest and highest the line goes among the pieces each point looks at: a point further above or below all of them than 3 cm
@@ -579,7 +580,7 @@ const outside = L => {
  */
 /** An Afro's outline round the head (human-strands.js grows its coils out to it; the sculpted hair is a little inside it): middle and radii. */
 export const AFRO = { c: [0, HC[1] + .03, HC[2] - .015], r: [.118, .126, .13] };
-function hairShape(base, th, fem, soft = false, big = false, onto = null) {
+function hairShape(base, th, fem, soft = false, big = false, onto = null, wob = 0) {
   const L = fem ? LINE_F : LINE_M, wb = big ? 2 * mx(0, th[0] - .008) : 0, z0 = HC[2] - .0125, y0 = HC[1], m = outside(L);
   // (onto: what `base` measures, { B: the head's shapes made ready, crown: which of them is the skull's ball }, so sculpt-core.c can
   // measure the hair itself: the same sums, sculpt-core.c hair(). Its record: as there)
@@ -588,7 +589,8 @@ function hairShape(base, th, fem, soft = false, big = false, onto = null) {
     core,
     field(x, y, z) {
       const d = base(x, y, z); if (d > .04 || d < -.02) return d + .004;
-      const e = m(x, y, z); if (e > .012) return mx(e, d + .004);   // (well outside the hairline there is none of it at all)
+      // (wob: the line wanders by so much, a few millimetres in and out along its length: under grown hair, whose fine hairs make the hairline)
+      const e = m(x, y, z) + (wob ? wob * (.6 * sin(x * 310 + z * 170 + y * 90) + .45 * sin(x * 730 - y * 510 + z * 220) + .3 * sin(z * 1300 + x * 1900 + y * 1100)) : 0); if (e > .012) return mx(e, d + .004);   // (well outside the hairline there is none of it at all)
       // (it lengthens evenly from the ears to the crown: all of the change in a short way up made a ledge round the head. The locks run
       // out from the crown on top and down the sides and the back, as the strands painted on it do: human.js)
       // (soft: a real face's, whose hair has strips over it, human-hair.js: it thins out to nothing at the hairline, as hair does, with no
@@ -858,6 +860,26 @@ export function head(a, ghosts = []) {
     const B = ready(real ? base.map(fitted) : base), all = (x, y, z) => { let d = 1e9; for (const s of B) d = smin(d, s.d(x, y, z), s.k); return d; }, crown = B[G ? 0 : 1].d;
     const skull = (x, y, z) => { const w = ss(.035, .06, y - HC[1]); return w <= 0 ? all(x, y, z) : w >= 1 ? crown(x, y, z) : crown(x, y, z) * w + all(x, y, z) * (1 - w); };
     const bob = fem && hs === 'short' && !a.hat, th = a.hat ? [.003, .003] : hs === 'afro' ? [.012, .009] : hs === 'curly' ? [.014, .011] : !fem ? [.0105, .006] : hs === 'long' ? [.012, .011] : [.007, .006];
+    // a real face's straight or wavy hair is GROWN (human-groom.js): guide hairs from roots in the scalp, fallen as hair falls; its body here
+    // is their locks melted together, in place of a sculpted cap and fall. (Coily and curly hair, and hair under a hat, keep the shapes below)
+    let grown = null;
+    if (real && !a.hat && GROOMS.has(hs)) {
+      const U = ready(S.filter(s => !s.paint && !s.ghost)), skin = (x, y, z) => { let d = 1e9; for (const s of U) { if (x < s.lo[0] - .05 || x > s.hi[0] + .05 || y < s.lo[1] - .05 || y > s.hi[1] + .05 || z < s.lo[2] - .05 || z > s.hi[2] + .05) continue; d = s.cut ? smax(d, -s.d(x, y, z), s.k) : smin(d, s.d(x, y, z), s.k); } return d; };
+      grown = groomKeep(JSON.stringify(a), groomOf({ d: skin, line: outside(fem ? LINE_F : LINE_M), HC, style: hs, fem, seed: Math.round((f.aseed || 1) * 977) % 9973 + 1, neck: nk, curl: a.curl || 0 }));
+      // (under the locks a thin coat of hair over all the scalp inside the hairline, thinning to nothing at it: at a parting and at the
+      // hairline every lock is at its root, too thin to cover the skin)
+      if (grown) {
+        const coat = { ...hairShape(skull, hs === 'short' && !fem ? [.005, .0032] : [.0055, .005], fem, true, false, null, .0028), out: .0015, slot: 'hair', blend: .003 }, locks = { ...groomBody(grown), slot: 'hair', blend: .004 };
+        S.push(coat, locks);
+        // (the strands and strips are laid on the hair's surface: the locks and the coat under them together. On the locks alone, the strands
+        // near their roots, where a lock is thinner than the coat, ran in and out of it, and showed as rows of dashes)
+        const [c, l] = ready([coat, locks]); grown.field = (x, y, z) => smin(c.d(x, y, z), l.d(x, y, z), .004);
+      }
+    }
+    if (grown) { if (hs === 'bun') S.push({ ball: .034, at: Hd(0, .034, -.108), slot: 'hair', lumpy: [.011, .0022], blend: .012 });
+      // (a ponytail's tie: a band round the hair where it is gathered, standing round the way the tail leaves the head)
+      if (hs === 'ponytail') S.push({ torus: [.0105, .0034], at: grown.tie ? grown.tie.slice() : Hd(0, .035, -.108), rot: [1.25, 0, 0], slot: 'band', blend: .001 }); }
+    else {
     if (!bob) S.push({ ...hairShape(skull, th, fem, real && !a.hat, !a.hat && (hs === 'afro' || hs === 'curly'), { B, crown: G ? 0 : 1 }), out: .0015, slot: 'hair', blend: .003 });
     // an Afro: a round of hair over the whole head, inside the hairline (measured round the head, so it holds off the head too: the head's own
     // measure is only good a centimetre or so out, and hair as thick as this laid on it had come out as a flat lid). Its coils, human-strands.js
@@ -872,7 +894,8 @@ export function head(a, ghosts = []) {
       const under = (x, y, z) => { let d = 1e9; for (const s of U) if (near(s, x, y, z)) d = s.cut ? smax(d, -s.d(x, y, z), s.k) : smin(d, s.d(x, y, z), s.k); return d; };
       S.push({ ...b, m: (x, y, z) => b.field(x, y, z) - under(x, y, z), out: .002, slot: 'hair', blend: bob ? .004 : .012 });
     }
-    if (hs === 'bun') S.push({ ball: .034, at: Hd(0, .034, -.108), slot: 'hair', lumpy: [.011, .0022], blend: .012 });
+    if (hs === 'bun' || hs === 'ponytail') S.push({ ball: .034, at: Hd(0, .034, -.108), slot: 'hair', lumpy: [.011, .0022], blend: .012 });   // (a ponytail, where it is not grown: tied back)
+    }
   }
   // (the brows are in the face's paint: human-paint.js) a moustache stands a little proud
   if (a.moustache && !a.face?.real) S.push({ ball: [.0175, .0045, .0055], at: Hd(.0102, MOUTH.y + .012, .0872), rot: [0, .3, -.18], mirror: true, slot: 'brow', lumpy: [.004, .001], blend: .002 });
@@ -881,4 +904,4 @@ export function head(a, ghosts = []) {
   return S;
 }
 // (the text of all that shapes a head, for the sculpting's version stamp)
-export const HEAD_STAMP = FIT_DATA + JSON.stringify(FIT_KIN) + GNM_HASH + [neckFit, gnmHead, gnmAged, gnmLean, LEAN0, meshField, gnmMarks, eyeOf, mouthY, noseOf, lipAt, kinTable, mouthHalf, beardArea, fitAt, slice0, reliefOf, scaled, esOf, rimOf, ball3, eyeOpening, eyeRim, mouthAt, mouthShape, lineAt, outside, hairShape, longShape, bobShape, browOf, head, lipLine, lidPlan, faceBones, faceShare, partLips, mouthInside, eyeParts].map(String).join('') + JSON.stringify([LIP_U, ES, RELIEF, HC, EYE, MOUTH, MOUTH_DIP, MOUTH_UP, CORNER, LINE_M, LINE_F, JAW, LID_R, EYE_LONG, EYE_UP]);
+export const HEAD_STAMP = GROOM_STAMP + FIT_DATA + JSON.stringify(FIT_KIN) + GNM_HASH + [neckFit, gnmHead, gnmAged, gnmLean, LEAN0, meshField, gnmMarks, eyeOf, mouthY, noseOf, lipAt, kinTable, mouthHalf, beardArea, fitAt, slice0, reliefOf, scaled, esOf, rimOf, ball3, eyeOpening, eyeRim, mouthAt, mouthShape, lineAt, outside, hairShape, longShape, bobShape, browOf, head, lipLine, lidPlan, faceBones, faceShare, partLips, mouthInside, eyeParts].map(String).join('') + JSON.stringify([LIP_U, ES, RELIEF, HC, EYE, MOUTH, MOUTH_DIP, MOUTH_UP, CORNER, LINE_M, LINE_F, JAW, LID_R, EYE_LONG, EYE_UP]);

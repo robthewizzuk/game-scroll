@@ -683,6 +683,11 @@ export const HD = {
    * and every frame added to the ones before (another number starts it again).
    */
   traced: null, tracePhones: false, traceSunMap: true, traceScreen: false, regenLite: false, traceTris: null, traceShow: false, regen: null, regenRef: false, traceScale: 0,
+  /**
+   * The most of a real head of hair's strands drawn (0..1; the rest drawn as that much thicker: gs.models.human, WebGPU). null: by the
+   * quality tier (human.js STRANDS); a number in its place (the phone tour's "Hair only" times a quarter, half and all).
+   */
+  strandShare: null,
   traceAgain() { traceAgain(); HD.info.traceOff = ''; },
   /** Upscale when the 3D is drawn below the screen's size (false: plain stretch). */
   upscale: true,

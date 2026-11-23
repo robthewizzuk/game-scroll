@@ -418,6 +418,30 @@ export function paintHair() {
 }
 
 /**
+ * Paints coily hair seen from a little way off: small springs packed together every way, each a ring of hair round a dark middle, rings over
+ * rings, no way the strands run (the combed picture's streaks had made an Afro a bowl cut). It tiles. Returns { colour, normal } as paintHair's.
+ */
+export const COIL = { w: 128, n: 70 };
+export function paintCoil() {
+  const { w, n } = COIL, H = new Float32Array(w * w), colour = new Uint8Array(w * w * 4), normal = new Uint8Array(w * w * 4);
+  for (let c = 0; c < n; c++) {
+    const cx = hash(c, 1, 7) * w, cy = hash(c, 2, 7) * w, r = 3.2 + 3 * hash(c, 3, 7), th = .9 + .5 * hash(c, 4, 7), up = .6 + .4 * hash(c, 5, 7), R = Math.ceil(r + 2.5 * th);
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const e = (Math.hypot(dx, dy) - r) / th; if (abs(e) > 2.5) continue;
+      const i = ((Math.floor(cx + dx) % w) + w) % w, j = ((Math.floor(cy + dy) % w) + w) % w, at = j * w + i;
+      H[at] = mx(H[at], up * Math.exp(-e * e));   // (the nearest ring on top)
+    }
+  }
+  for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) {
+    const at = j * w + i, h = H[at], gx = H[j * w + (i + 1) % w] - H[j * w + (i + w - 1) % w], gy = H[((j + 1) % w) * w + i] - H[((j + w - 1) % w) * w + i];
+    let nx = -gx * 1.6, ny = -gy * 1.6; const l = Math.hypot(nx, ny, 1); nx /= l; ny /= l; const k = enc(HAIR.plain * (.55 + .6 * h)), o = at * 4;
+    colour[o] = colour[o + 1] = colour[o + 2] = k; colour[o + 3] = 255;
+    normal[o] = Math.round(127.5 + 127.5 * nx); normal[o + 1] = Math.round(127.5 + 127.5 * ny); normal[o + 2] = Math.round(127.5 + 127.5 / l); normal[o + 3] = 255;
+  }
+  return { colour, normal };
+}
+
+/**
  * The picture laid along the strips of a real head of hair (human-hair.js): n kinds side by side, each w / n dots across a strip, h along it from
  * its root (v 0) to its tips (v 1). plain: as HAIR's.
  */

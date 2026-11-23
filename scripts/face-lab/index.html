@@ -79,7 +79,7 @@ try {
   sheet.width = cw * WRAP; sheet.height = (ch + LABEL) * Math.ceil(cells / WRAP); const sx = sheet.getContext('2d'); document.body.append(sheet);
   sx.fillStyle = '#1c1c1e'; sx.fillRect(0, 0, sheet.width, sheet.height);
   const info = [], t0 = performance.now();
-  const optsOf = i => { const o = { ...LAB[i] }; delete o.name; delete o._looks; if (Q.has('look')) o.look = Q.get('look'); if (Q.has('gnmface')) o.gnm = Q.get('gnmface') !== 'off'; if (Q.has('strands')) o.strands = Q.get('strands') !== 'off'; if (o.hairStyle === 'bald') o.hair = null; if (Q.has('sleeves')) o.sleeves = Q.get('sleeves'); if (Q.get('kin') === 'off') o.heritage = false; return o; };
+  const optsOf = i => { const o = { ...LAB[i] }; delete o.name; delete o._looks; if (Q.has('look')) o.look = Q.get('look'); if (Q.has('gnmface')) o.gnm = Q.get('gnmface') !== 'off'; if (Q.has('strands')) o.strands = Q.get('strands') !== 'off'; if (o.hairStyle === 'bald') o.hair = null; if (Q.has('sleeves')) o.sleeves = Q.get('sleeves'); if (Q.get('kin') === 'off') o.heritage = false; if (Q.has('hs')) { const l = Q.get('hs').split(','); o.hairStyle = l[pick.indexOf(i)] || l[l.length - 1]; } if (Q.has('tex')) o.hairTexture = Q.get('tex'); return o; };
   await human.ready(pick.filter(i => !LAB[i].scan && !LAB[i].gnm).map(optsOf));
   const scan = Q.has('ref') ? await refHead(T, v) : null;
   info.push('sculpted ' + pick.length + ' in ' + Math.round(performance.now() - t0) + ' ms');
