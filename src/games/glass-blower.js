@@ -8,6 +8,8 @@ const { sfx, sounds, notes, bed, noise } = gs.sound, { haptic } = gs.device, { c
 
 // Fluid height: the vase keeps its size (fair at every height) and slides down into the extra room; the bench and
 // its HUD stay on the bottom edge.
+let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
+const OFF = () => (SW - W) / 2;
 const W = 360, N = 26, BH = 380 / N, CX = W / 2;
 let H = 640, TOP = 150, BOT = 530;
 const DONE = { x: 248, y: 574, w: 96, h: 52 };
@@ -74,7 +76,7 @@ function make(api) {
   }
 
   return {
-    resize(w, h) {
+    resize(w, h) { SW = w;
       const top0 = TOP; layout(h); const d = TOP - top0;
       if (curY != null) curY += d; if (hold) hold.y += d;
     },
@@ -101,12 +103,14 @@ function make(api) {
     },
     fx(dt) { feel.update(dt); spin += dt * 2; hiss?.set({ vol: 0 }, .1); },
     draw(c) {
-      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#1c100c'); g.addColorStop(1, '#2e1610'); c.fillStyle = g; c.fillRect(0, 0, W, H);
+      c.save(); c.translate(OFF(), 0);
+      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#1c100c'); g.addColorStop(1, '#2e1610'); c.fillStyle = g; c.fillRect(-OFF(), 0, SW, H);
       const hc = heatCol(heat), mid = (TOP + BOT) / 2;
       const glow = c.createRadialGradient(CX, mid, 20, CX, mid, 260); glow.addColorStop(0, rgb(hc, .25 * heat + .04)); glow.addColorStop(1, 'rgba(0,0,0,0)');
-      c.fillStyle = glow; c.fillRect(0, 0, W, H);
-      c.fillStyle = '#3a2219'; c.fillRect(0, H - 92, W, 92);              // the bench
-      feel.begin(c);
+      c.fillStyle = glow; c.fillRect(-OFF(), 0, SW, H);
+      c.fillStyle = '#3a2219'; c.fillRect(-OFF(), H - 92, SW, 92);              // the bench
+      c.restore();
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       const pg = c.createLinearGradient(CX - 6, 0, CX + 6, 0); pg.addColorStop(0, '#4a5560'); pg.addColorStop(.5, '#c9d2da'); pg.addColorStop(1, '#4a5560');
       c.fillStyle = pg; c.fillRect(CX - 5, 0, 10, TOP + 6);                 // the blowpipe
       for (let i = 0; i < 4; i++) { const yy = ((i * 34 + spin * 30) % 136); c.fillStyle = '#2a3036'; c.fillRect(CX - 5, yy, 10, 2); }
@@ -123,7 +127,7 @@ function make(api) {
           c.beginPath(); for (let i = 0; i < N; i++) c.lineTo(CX + r[i] * s * .78, by(i)); c.stroke();
         }
         const core = c.createRadialGradient(CX, mid, 4, CX, mid, 90); core.addColorStop(0, `rgba(255,255,220,${.35 * heat})`); core.addColorStop(1, 'rgba(255,255,220,0)');
-        c.fillStyle = core; c.fillRect(0, TOP, W, BOT - TOP + 40); c.restore();
+        c.fillStyle = core; c.fillRect(-OFF(), TOP, SW, BOT - TOP + 40); c.restore();
         if (crackAt >= 0) { c.strokeStyle = '#ffffff'; c.lineWidth = 2; c.beginPath(); let x = CX - r[crackAt] * .6, y = by(crackAt); c.moveTo(x, y); for (let k = 0; k < 6; k++) { x += 14; y += (k % 2 ? -1 : 1) * 12; c.lineTo(x, y); } c.stroke(); }
       }
       if (hold && phase === 'shape' && ready.playing) {                     // the puff marker
@@ -131,7 +135,7 @@ function make(api) {
         c.strokeStyle = `rgba(255,240,200,${.5 + Math.sin(t * 20) * .2})`; c.lineWidth = 3;
         for (const sd of [-1, 1]) { c.beginPath(); c.moveTo(CX + sd * (rr + 10), by(b)); c.lineTo(CX + sd * (rr + 26), by(b)); c.stroke(); }
       }
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       // HUD: live match under the app's score badge; heat, lives and DONE on the bench
       const sa = api.scoreArea(), m = phase === 'shape' ? Math.round(matchOf() * 100) : last;
       const hy = Math.max(36, sa.bottom + 24);
@@ -149,13 +153,14 @@ function make(api) {
       c.fillStyle = on ? '#ffb15a' : '#5a3a2c'; c.beginPath(); c.roundRect(DONE.x, DONE.y, DONE.w, DONE.h, 14); c.fill();
       c.fillStyle = '#2b140c'; c.font = '800 18px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText('DONE', DONE.x + DONE.w / 2, DONE.y + 33);
       ready.draw(c, W, H, { text: 'Hold on the glass to blow', y: H * .5, color: '#fff3df' });
+      c.restore();
     },
-    down(x, y) {
+    down(x, y) { x -= OFF();
       if (ready.go()) return;
       if (x >= DONE.x && x <= DONE.x + DONE.w && y >= DONE.y - 6 && y <= DONE.y + DONE.h + 6) { sounds.click(); return finish(); }
       if (y > TOP - 30 && y < BOT + 30) hold = { y };
     },
-    move(x, y, pr) { if (pr && hold) hold.y = clamp(y, TOP, BOT); },
+    move(x, y, pr) { x -= OFF(); if (pr && hold) hold.y = clamp(y, TOP, BOT); },
     up() { hold = null; },
     key(k, d) {
       if (k === ' ') { if (d) { if (ready.go()) return; hold = { y: curY }; } else hold = null; }
@@ -167,7 +172,7 @@ function make(api) {
 
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
-  id: 'glass-blower', title: 'Glass Blower', tag: 'Casual · Craft', retro: false, w: W, h: 640, maxH: 800, tick: 60, music: 'calm',
+  id: 'glass-blower', title: 'Glass Blower', tag: 'Casual · Craft', retro: false, w: W, h: 640, maxH: 800, maxW: 1400, tick: 60, music: 'calm',
   goal: 300,
   hint: 'Hold a finger at a height on the glowing glass to puff it out to the dotted vase before it cools. Past the line it cracks; under the pass mark it slumps.',
   creator: 'Noctizzle',

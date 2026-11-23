@@ -11,6 +11,8 @@ const { approach } = gs.juice;
 // slide left and right and the crane follows, dragging the ball into a swing; slide up and down and the cable
 // reels in and out. The tower is real bricks (Rapier 2D physics) that tumble, slide and knock each other
 // down; glass panes shatter. Every brick knocked out of place scores; flatten most of a tower for more time.
+let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
+const OFF = () => (SW - W) / 2;
 const W = 360, H = 640, GROUND = 600, RAIL = 64, BALL = 22;
 const BW = 32, BH = 16, COLS = 6, TX = (W - COLS * BW) / 2;   // bricks in a running bond, 6 wide
 
@@ -26,8 +28,8 @@ function make(api) {
   });
   const ready = new Ready({ eat: false });   // the clock and the crane wait for the first touch, which also steers
   const feel = new Feel();
-  // a skyline behind the site, made once
-  const sky = []; for (let x = -10; x < W + 10;) { const w = rnd(26, 52); sky.push({ x, w, h: rnd(60, 190), lit: Math.random() }); x += w + rnd(0, 6); }
+  // a skyline behind the site, made once, wide enough for the widest screen
+  const sky = []; for (let x = -540; x < W + 540;) { const w = rnd(26, 52); sky.push({ x, w, h: rnd(60, 190), lit: Math.random() }); x += w + rnd(0, 6); }
   let parked = 0, skyFill = null, settling = false, phys, ball, trolley, rope, ropeLen, bricks, score, time, t, level, finger, crane, aim, knocked, total, cleared, hitCool, thudCool, glassCool;
 
   function build() {
@@ -71,6 +73,7 @@ function make(api) {
   }
 
   return {
+    resize(w) { SW = w; },
     reset() {
       phys?.free?.();
       phys = new Physics({ gravity: K.gravity });   // in reset(): the engine is loaded by then, and every round starts clean
@@ -123,7 +126,7 @@ function make(api) {
       // a brick counts once it's been knocked out of its place (or off the screen)
       for (const b of bricks) {
         if (b.dead || b.down && b.t.sleeping) continue;
-        const p = b.t, at = p.body.translation(), x = at.x * phys.scale, y = at.y * phys.scale, off = x < -60 || x > W + 60 || y > H + 60;   // (one read of where it is)
+        const p = b.t, at = p.body.translation(), x = at.x * phys.scale, y = at.y * phys.scale, off = x < -OFF() - 60 || x > W + OFF() + 60 || y > H + 60;   // (one read of where it is)
         if (!b.down && !p.sleeping && (Math.hypot(x - b.x0, y - b.y0) > 10 || Math.abs(p.angle - b.a0) > .35 || off)) knock(b);
         if (off) { b.dead = true; phys.remove(p); }
       }
@@ -144,17 +147,17 @@ function make(api) {
       // sky and skyline
       if (skyFill?.c !== c) { const g = c.createLinearGradient(0, 0, 0, GROUND); g.addColorStop(0, '#5fa8e0'); g.addColorStop(1, '#cfe6f2'); skyFill = { c, g }; }
       const g = skyFill.g;
-      feel.begin(c);
-      c.fillStyle = g; c.fillRect(-20, -20, W + 40, GROUND + 20);
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
+      c.fillStyle = g; c.fillRect(-OFF() - 20, -20, SW + 40, GROUND + 20);
       c.fillStyle = '#fff6d0'; c.beginPath(); c.arc(300, 130, 26, 0, 7); c.fill();
       for (const s of sky) {
         c.fillStyle = '#9fbccc'; c.fillRect(s.x, GROUND - s.h, s.w, s.h);
         c.fillStyle = '#b6cfdb'; for (let y = GROUND - s.h + 8; y < GROUND - 10; y += 14) for (let x = s.x + 5; x < s.x + s.w - 6; x += 10) if (((x * 7 + y * 3) % 11) / 11 < s.lit) c.fillRect(x, y, 4, 6);
       }
       // ground: dirt, gravel and a site fence
-      c.fillStyle = '#7a644c'; c.fillRect(-20, GROUND, W + 40, H - GROUND + 20);
-      c.fillStyle = '#8d765c'; c.fillRect(-20, GROUND, W + 40, 5);
-      c.fillStyle = '#6a5642'; for (let x = 4; x < W; x += 13) c.fillRect(x, GROUND + 12 + (x * 7) % 18, 4, 3);
+      c.fillStyle = '#7a644c'; c.fillRect(-OFF() - 20, GROUND, SW + 40, H - GROUND + 20);
+      c.fillStyle = '#8d765c'; c.fillRect(-OFF() - 20, GROUND, SW + 40, 5);
+      c.fillStyle = '#6a5642'; for (let x = 4 - Math.ceil(OFF() / 13) * 13; x < W + OFF(); x += 13) c.fillRect(x, GROUND + 12 + (x * 7) % 18, 4, 3);
       c.fillStyle = '#e8e2d4'; for (let x = 0; x < 70; x += 12) c.fillRect(x, GROUND - 26, 3, 26); for (let x = W - 70; x < W; x += 12) c.fillRect(x, GROUND - 26, 3, 26);
       c.fillRect(0, GROUND - 22, 72, 2); c.fillRect(W - 72, GROUND - 22, 72, 2); c.fillStyle = '#ff7a2a'; c.fillRect(0, GROUND - 14, 72, 4); c.fillRect(W - 72, GROUND - 14, 72, 4);
       // gantry legs and beam
@@ -198,7 +201,7 @@ function make(api) {
       c.strokeStyle = '#ffffff30'; c.lineWidth = 2; c.beginPath(); c.arc(bx, by, BALL - 6, ang - 2.4, ang - 1.4); c.stroke();
       // where the finger is asking the ball to go
       if (finger) { c.strokeStyle = '#ffffff80'; c.lineWidth = 2; c.beginPath(); c.arc(aim.x, RAIL + 10 + aim.len, 9, 0, 7); c.stroke(); }
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       // HUD (the app's score badge is top centre)
       const low = time < 8;
       c.fillStyle = '#00000055'; c.beginPath(); c.roundRect(10, 12, 64, 26, 13); c.fill();
@@ -210,9 +213,10 @@ function make(api) {
       c.fillStyle = '#00000040'; c.fillRect(W / 2 - 60, 44 - 0, 120, 6); c.fillStyle = cleared ? '#7dff8a' : '#ffd84a'; c.fillRect(W / 2 - 60, 44, 120 * k, 6);
       if (ready.waiting) ready.draw(c, W, H, { text: 'Slide to swing the ball', y: 560 });
       else if (t < 4) { c.fillStyle = '#ffffffdd'; c.font = '600 14px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText('left / right swings · up / down reels the cable', W / 2, 628); }
+      c.restore();
     },
-    down(x, y) { ready.go(); finger = { x, y }; },
-    move(x, y) { if (finger) { finger.x = x; finger.y = y; } },
+    down(x, y) { x -= OFF(); ready.go(); finger = { x, y }; },
+    move(x, y) { x -= OFF(); if (finger) { finger.x = x; finger.y = y; } },
     up() { finger = null; },
     key(k, d) {
       if (d) ready.go();
@@ -227,7 +231,7 @@ function make(api) {
 
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
-  id: 'wrecking-ball', title: 'Wrecking Ball', tag: 'Casual · Physics', retro: false, w: W, h: H, goal: 100, tick: 60, music: 'chase',
+  id: 'wrecking-ball', title: 'Wrecking Ball', tag: 'Casual · Physics', retro: false, w: W, h: H, maxW: 1400, goal: 100, tick: 60, music: 'chase',
   hint: 'Slide left and right to run the crane and swing the ball, up and down to reel the cable. Knock the tower down before time runs out; glass scores double and a flattened site adds time.',
   make,
 };
