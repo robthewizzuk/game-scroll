@@ -139,7 +139,7 @@ if (bytes) {
   }
   for (const n of [2, 3]) { // cut across 2 or 3 workers (pocket-tts.js cutsFor), it says a line exactly as one does
     const text = n === 2 ? 'Two cores, one voice.' : 'Three workers, one voice.', voice = n === 2 ? 'hugh' : 'lilou', seed = n === 2 ? 9 : 5;
-    const flow = makeFlow(pack), cuts = cutsFor(pack.mimi, n, pack.flow), st = cuts.map((lo, i) => makeMimi(pack, { lo, hi: cuts[i + 1], latent: i === 0 })), one = say(text, voice, seed);
+    const flow = makeFlow(pack), cuts = cutsFor(pack.mimi, n), st = cuts.map((lo, i) => makeMimi(pack, { lo, hi: cuts[i + 1], latent: i === 0 })), one = say(text, voice, seed);
     const l = flow.line(text, voice, { rnd: seeded(seed) }), parts = [], ms = cuts.map(() => 0); let lat, S = null;
     while ((lat = l.next())) {
       const first = l.first || !S; if (first) S = st.map(m => m.start());
@@ -307,6 +307,34 @@ async function inBrowser() {
       return { ms: performance.now() - t0, ok: !!head };
     });
     ok(k.ok && k.ms < 400, `page: after a reload, a line said before comes from the kept take (${k.ms.toFixed(0)} ms)`);
+    // the time is kept beside the file, not over it (cache storage ignores a '#': until 11-23 '#speed' replaced the 48 MB
+    // file, so every launch fetched it and timed it again)
+    const keptFile = await p.evaluate(async () => {
+      const f = await import('/src/kit/talk-files.js'), url = new URL(`ml/${f.TALK_VERSION}/${f.TALK_FILE}`, location.href).href, c = await caches.open('gs-talk');
+      const file = await c.match(url), time = await c.match(`${url}.speed`);
+      return { bytes: file ? (await file.arrayBuffer()).byteLength : 0, time: time ? +(await time.text()) : 0 };
+    });
+    ok(keptFile.bytes > 40e6 && keptFile.time > 0, `page: the file stays kept (${(keptFile.bytes / 1e6).toFixed(1)} MB) with its time beside it (${keptFile.time.toFixed(1)}x)`);
+    // a device timed slow once (a big game running the first time it spoke) still speaks with it, through the mixer: until
+    // 11-23 a time under 1.4x turned it off and the device's own voice spoke (the radio's DJs too)
+    await p.evaluate(async () => {
+      const f = await import('/src/kit/talk-files.js'), url = new URL(`ml/${f.TALK_VERSION}/${f.TALK_FILE}`, location.href).href;
+      await (await caches.open('gs-talk')).put(`${url}.speed`, new Response('0.6'));
+    });
+    await p.reload();
+    const slow = await p.evaluate(async () => {
+      const s = await import('/src/kit/sound.js'), t = await import('/src/kit/talk.js');
+      const up = await t.readyNow(), speed = t.ownSpeed();
+      const said = await s.say('Kerbside eighty eight. Hits for the road!', { voice: { kind: 'woman' }, fx: { like: 'bright', low: 140, squeeze: .85 }, effort: 0 });
+      return { up, speed, said, shaped: s.shaped() };
+    });
+    ok(slow.up === true && slow.speed < 1 && slow.said === true && slow.shaped === true, `page: a device timed slow (${slow.speed.toFixed(1)}x, kept from before) still speaks with the built-in voice`);
+    // a browser a test drives keeps its own voices unless the test asks (so the checks don't download the file)
+    const plain = await b.newPage();
+    await plain.goto('http://localhost:4187/scripts/talk-test.html');
+    const own = await plain.evaluate(async () => (await import('/src/kit/talk.js')).ownVoice());
+    await plain.close();
+    ok(own === false, 'page: a browser driven by a test uses its own voices unless asked');
     ok(r.cores === (r.threads >= 8 ? 3 : r.threads >= 4 ? 2 : 1), `page: ${r.cores} worker${r.cores > 1 ? 's' : ''} write the voice (${r.threads} threads here)`);
     ok(r.said3 === true && r.again === true && r.ms4 < r.ms3, `page: numbers, a respelled name and lively said (${(r.ms3 / 1000).toFixed(1)} s), the same line again from the kept take (${(r.ms4 / 1000).toFixed(1)} s)`);
     ok(!errs.length, 'page: no errors' + (errs.length ? ': ' + errs.join(' | ') : ''));

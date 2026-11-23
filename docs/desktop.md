@@ -210,18 +210,19 @@ The engine reads `window.gsDesktop` (`src/desktop.js`) where a computer differs 
   phone rule steers one browser version.
 
 **Its own voice.** Characters who speak (`gs.sound.say`) use a voice built into the app, the same on every
-computer (and in the phone apps): Gradium's Phonon 31M (English, Apache 2.0, built on Kyutai's Pocket TTS;
+computer (and in the phone apps and the web version): Gradium's Phonon 31M (English, Apache 2.0, built on Kyutai's Pocket TTS;
 `src/kit/talk.js`, `pocket-tts.js`), a small speech model ported to plain JavaScript and WebAssembly and run in background
 workers, with Gradium's 102 voices (`src/kit/talk-files.js`; the credits are under Settings › Licence), and 1,989 more
 made between two of them when a cast needs more. Its file (47.7 MB of 8-bit numbers, packed from Gradium's own files by
 `scripts/talk-pack.mjs`) downloads from the
-games host the first time a character speaks, is checked against its SHA-256 and stays in the cache. Where the device
+games host a few seconds after the app opens (on the web, the first time a character speaks), is checked against its SHA-256 and
+stays in the cache. Where the device
 has the threads, workers share each line as a production line (`pocket-tts.js` `cutsFor`, cut where the times even out; 4 threads: two, the
 text half and a decoder layer | the other layer and its steps to sound; 8 threads: three, the text half | both layers
 and the first step | the rest). The maths (`gemm.js`) reads each block of weights once and uses it for every row while it is close at
 hand, with fused multiply-adds where WebAssembly has them, in tiles of 2 or 4 rows (timed on the device: 4 suits a
 phone's 32 vector registers, 2 a PC's 16): in Chromium on a slow server's cores about 2 times faster than it plays
-on one worker, 4.5 on two and 6 on three (the 7M before it: 2.6, 5 and 7). The flow's matrices stay 8-bit in memory
+on one worker, 4.5 on two and 6 on three. The flow's matrices stay 8-bit in memory
 (a scale for each row, `gemm.js` `gemmq`), which reads them four times faster and keeps about 90 MB less while it speaks. A line comes back a piece at a time, its first sentence first, so it starts
 playing about 0.3 s after the call while the rest is written; `gs.sound.prepare()` writes a line ahead (a cutscene does its actors' lines when it starts). It reads
 numbers, money, times and dates as words first (`src/kit/say-words.js`), says a line the same way each time, and keeps
@@ -231,19 +232,19 @@ word length). Every line plays through the mixer, as a shaped line does on the p
 rate by the app's own filter (`voice-fx.js` `resample`; the browser's own conversion mirrored the voice's top above
 12 kHz as a metallic ring).
 
-**Without the twang.** The 7M's own small decoder (latents to sound) adds a steady whine at 3.6 kHz, fainter tones
-beside it and a faint 200 Hz buzz to every voice: the "robotic twang". The 18M model has the same decoder and the same
-whine; the decoder Kyutai's 100M model speaks through hears the 7M's latents just as well (the same voice and pitch,
-the words still right, the whine gone into the sound around it), for about 3.5 times the work, so that is the one
-packed (the small one isn't shipped). Its weights have an 8-bit scale for every 64 numbers (half the error of one a
-row). The first time the file is used on a device, the worker times a line of its own (kept, so once a file): a
-device that writes speech less than 1.4 times faster than it plays keeps its own voices, as does a phone with under
-4 GB. Until the file is in, for
-languages other than English, on a phone saving data, and on a device too slow at the start or later (two lines in
-a row written slower than they play), the device's own voices speak: on Linux Chromium only lists speech-dispatcher's voices with
-`--enable-speech-dispatcher`, which `desktop/main.cjs` turns on (SteamOS has espeak-ng; of its ~100 variants a
-language, only the plain voice and its numbered male and female ones are cast). `npm run talk-test` checks it
-(`--browser`: in a page, through the workers and the mixer).
+**Phonon only.** Every English line is Phonon's (Rob 11-23: "remove old model as well, switch everything to
+phonon"; the Pocket TTS 7M voice before it, its voices and the scripts that made them are gone). A slow or busy device
+starts a line later rather than give it to another voice, and a line said before the file is in waits for it (9 s at
+most, then it goes unsaid, its words on screen). Until 11-23 the worker timed a line once, at the start, and a device
+under 1.4 times faster than it plays kept its own voices, and as its time was kept over the file (cache storage
+ignores a `#`: `file#speed` was `file`), every launch timed it again, often while a big game ran (a city game's radio
+speaking first, say), and the phone's own voice spoke. The time is now kept beside the file (`.speed`) and only used
+to start a long line late enough.
+Only for languages other than English, and where it can't run at all (a device saving data or with under 4 GB, no
+workers or WebAssembly, a file that won't download), do the device's own voices speak: on Linux Chromium only lists
+speech-dispatcher's voices with `--enable-speech-dispatcher`, which `desktop/main.cjs` turns on (SteamOS has espeak-ng;
+of its ~100 variants a language, only the plain voice and its numbered male and female ones are cast). `npm run
+talk-test` checks it (`--browser`: in a page, through the workers and the mixer).
 
 **Where it runs.** The app is served from `https://localhost`, the Android app's own address, read straight
 from the app's files (`protocol.handle` in `desktop/main.cjs`): the games host, the API and the page's security

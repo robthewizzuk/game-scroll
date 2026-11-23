@@ -459,7 +459,7 @@ jobs:
       - name: SGSR 2 no worse than a plain stretch, and our changes to it no worse than without
         run: node scripts/upscale-compare.cjs --warm 80 --modes plain,sgsr2,sgsr2-plain
 
-  # The desktop app's built-in voice: makes its file from Kyutai's files on Hugging Face (checked against the pinned
+  # The app's built-in voice (Phonon 31M): makes its file from Gradium's files on Hugging Face (checked against the pinned
   # SHA-256), then every voice speaks a line at its kind's pitch, the same seed says it the same way, casting, espeak's
   # list on Linux, and say() in a page through the worker and the mixer.
   talk:
@@ -474,7 +474,7 @@ jobs:
       - name: Node, packages and the test browser
         uses: ./.github/actions/browser
 
-      - name: Pocket TTS 7M speaks, casts and plays in a page
+      - name: Phonon speaks, casts and plays in a page
         run: npm run talk-test -- --browser
 
   # The app around a game (screen kept on in a round, finer touch, even pixels and the LCD look, the
