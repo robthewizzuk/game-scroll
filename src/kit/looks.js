@@ -23,6 +23,7 @@ import { Color, DataTexture, Float32BufferAttribute, BufferGeometry, Mesh, MeshS
 import { noiseTex } from './hd3d.js';
 import { fbm, rng } from './math.js';
 import { ORIGIN_U, ORIGIN_GLSL } from './origin.js';
+import { noteRock } from './relief.js';
 
 const EFFECTS = new Map();   // name -> spec, for the WebGPU port and for tests
 const SPECS = new WeakMap();   // material -> { name: spec }: the WebGPU version reads each material's own settings
@@ -323,6 +324,7 @@ function hills(m, { wood = [.035, .05, .022], scale = .0019, woods = .55 } = {})
  */
 function rock(m, { detail = groundDetail().detail, scale = .7, moss = [.07, .09, .03], mossy = .85 } = {}) {
   const U = { lkDetail: uni(detail), lkRockScale: uni(scale), lkMoss: col(moss), lkMossy: uni(mossy) };
+  noteRock(m, U);   // (real surface detail reads the same grit and cracks, by position: relief.js)
   lookPatch(m, 'rock', spec('rock', {
     uniforms: U, world: true,
     fragment: {

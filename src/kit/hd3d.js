@@ -76,7 +76,7 @@ import { DetailMesh, DETAIL, clustersFor, clustersNow, canCluster, partsOf, cutT
 import { own } from './cleanup.js';
 import { linksFor } from './links.js';
 import { LOOKS as MOODS } from './look-presets.js';
-import { reliefOf, reliefNews, noteHeight } from './relief.js';
+import { reliefOf, reliefNews, noteHeight, relief as makeRelief, isRock } from './relief.js';
 import { eachThing, eachShown, thingsOf, BODY_BIT, BODY_LAYER } from './scene-list.js';
 import { stillFrame, stillOff, stillStats } from './still.js';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
@@ -614,6 +614,8 @@ export const HD = {
    * meshes draw flat): over that, everything is drawn a little coarser until it fits.
    */
   relief: true, reliefPx: 2.5, reliefTris: null,
+  /** Rock drawn with gs.outdoors looks.rock (land.rocks(), boulders) gets real joints and grit by itself where real surface detail is on (relief.js); false: drawn as it was. */
+  rockRelief: true,
   /** Real bumps on the ground near the camera (a gs.outdoors Land drawn with looks.ground, ground-relief.js): false for none; 1 to 3 that quality's whatever the tier (by quality: none on low). */
   groundRelief: true,
   /** Detail levels for copies (gs.props kinds and perCopy sets with none of their own; autoCopies below): false draws every copy whole. */
@@ -5109,7 +5111,9 @@ function autoDetail(v, now, quiet, ph = 1080) {
   if (quiet || (now - D.t < DETAIL_SCAN && D.news === reliefNews.n)) return; D.t = now; D.news = reliefNews.n;
   eachShown(v.scene, o => {
     if (D.map.has(o)) return;
-    const R = o.isMesh ? reliefOf(o) : undefined;
+    let R = o.isMesh ? reliefOf(o) : undefined;
+    // rock drawn with looks.rock gets real joints and grit by itself (relief.js): asked for the first time it is seen
+    if (!R && reliefOn && HD.rockRelief !== false && o.isMesh && detailFits(o) && detailKind(o) === 'mesh' && isRock(o.userData.gsGlMat || o.material)) { makeRelief(o); R = reliefOf(o); }
     if (R && reliefOn && reliefReady(o, R)) { if (detailFits(o) && !Array.isArray(o.material) && detailKind(o) === 'mesh') D.map.set(o, detailEntry(o, null, R)); return; }
     if (!detailable(o)) return;
     const rest = DETAIL_RESTS.get(o); if (rest && now < rest) return;   // (tried a moment ago, and it did not pay)

@@ -1467,6 +1467,12 @@ const leafLook = looks.leaves(leafMaterial, { wind: .6 });      // sway, sun glo
 - **`looks.rock(material, o)`** and **`looks.leaves(material, o)`**: `rock({ scale, moss, mossy })`;
   `leaves({ time, wind, sun, sway, above, glow, atlas })`. Pass numbers, or shared uniforms
   (`{ value }`) when several materials should move together.
+  Rock drawn with `looks.rock` (the rock of `land.rocks()`, a boulder of your own) gets its joints and grit as
+  real shape by itself where real surface detail is on (medium quality and up). It is read where the look lays
+  them, by position, three ways: joints 5 cm deep, the grit standing a centimetre proud, lit by the new shape.
+  It is built in the background the first time the view sees the rock, and drawn through cluster detail, so
+  it costs triangles only up close. `land.rocks()`'s pieces are built apart and still meet. Off for all of it:
+  `gs.hd.HD.rockRelief = false`. Pictures: `node scripts/rocks.cjs out.png look [norelief] [--webgpu]`.
 - **`land.meadow(o)`**: thick grass for a camera that is down in it. A square of tufts travels with the
   camera: each tuft stays where it grows (a tuft is the same tuft whenever you come back to it), only
   the strip coming into the square is planted as you move, and tufts shrink to nothing towards the
@@ -1742,7 +1748,8 @@ gs.models.relief(house, { depth: .02 });     // every mesh under a group that ha
   It pays where the depth shows: roofs, stone walls, bark and cobbles seen close or against the light.
   A brick wall's thin mortar takes a great many triangles for little you can see; leave that to the
   normal map, or give it a larger `fine`. Not for materials laid on by position or scattered (`solid`,
-  `scatter`), skinned, morphing, instanced or multi-material meshes, or see-through ones.
+  `scatter`), skinned, morphing, instanced or multi-material meshes, or see-through ones. The one material
+  laid on by position it does take is rock drawn with `looks.rock`, and that needs no call: see below.
   `node scripts/detail-test.cjs --page relief [--webgpu]` draws a roof, a brick house and a trunk flat
   and with relief, and measures how much each flickers under a sliding camera (about the same in that
   scene: the gain is real depth that holds at glancing angles and along edges, not less shimmer).

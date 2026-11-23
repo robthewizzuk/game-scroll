@@ -39,7 +39,8 @@ From [Cliffs, caves and overhangs](../maker-kit.md#cliffs-caves-and-overhangs):
 
 - Not there: the rock cannot be dug or broken while playing (it is made once: `gs.voxels` is for ground
   that changes, `gs.destruction` for things that come apart); it has no uvs, so a texture of your own
-  has to be mapped by position, as `looks.rock` does; it is drawn as finely far away as close to; and
+  has to be mapped by position, as `looks.rock` does (which in a Next Gen view also makes its joints and grit
+  real shape up close by itself: `HD.rockRelief`); it is drawn as finely far away as close to; and
   nobody climbs it by themselves (`gs.climb` is yours to place).
 
 ## In real games

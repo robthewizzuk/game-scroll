@@ -54,6 +54,24 @@ export function heightReader({ data, size, repeat = [1, 1], offset = [0, 0], fli
   };
 }
 
+/**
+ * A height picture laid on by position, three ways, as looks.rock lays its grit and cracks on: seen along x it is read at
+ * (z, y), along y at (x, z), along z at (x, y), each times `scale` (tiles a metre), blended by how much the surface faces
+ * that way (the normal's parts to the fourth). m: the twelve numbers of the mesh's matrix to the world the look reads
+ * (columns of three, then the move; null: the mesh's own places). read: heightReader()'s answer. Gives (x, y, z, nx, ny, nz) => 0..1.
+ */
+export function triReader(read, { scale = 1, m = null }) {
+  return (x, y, z, nx, ny, nz) => {
+    if (m) {
+      const wx = m[0] * x + m[3] * y + m[6] * z + m[9], wy = m[1] * x + m[4] * y + m[7] * z + m[10], wz = m[2] * x + m[5] * y + m[8] * z + m[11];
+      const vx = m[0] * nx + m[3] * ny + m[6] * nz, vy = m[1] * nx + m[4] * ny + m[7] * nz, vz = m[2] * nx + m[5] * ny + m[8] * nz;
+      x = wx; y = wy; z = wz; nx = vx; ny = vy; nz = vz;
+    }
+    let a = nx * nx, b = ny * ny, c = nz * nz; a *= a; b *= b; c *= c; const t = a + b + c || 1;
+    return (read(z * scale, y * scale) * a + read(x * scale, z * scale) * b + read(x * scale, y * scale) * c) / t;
+  };
+}
+
 // the picture smoothed over wx by wy of its pixels (wrapped): a step narrower than the smallest triangle
 // becomes a slope the triangles can follow, instead of a ragged edge
 function soften(data, size, wx, wy) {
@@ -101,7 +119,10 @@ function weld(V, S, nv, eps, x0, y0, z0) {
  * longer than this), error (how far the surface may be from the height picture), maxTris (the most
  * triangles returned; split up to four times that on the way), mid (the height that stays put: 1, nothing
  * is pushed out), mend (put points lying on other triangles' edges into them first: on for meshes under
- * 60,000 triangles), thin (false: keep every triangle the splitting made).
+ * 60,000 triangles), thin (false: keep every triangle the splitting made), shade (normals from the new shape, for a
+ * surface with no normal map to shade its bumps; otherwise they are kept as the flat surface had them).
+ * lockBorder (keep open edges as split: pieces of one surface built apart).
+ * height.tri ({ scale, m }): the picture is laid on by position, three ways (triReader), not through the UVs.
  * Returns { positions, normals, uvs, extra: [arrays], index, tris, points, split (triangles before thinning),
  * full (false: the budget cut the splitting short), rounds, error (what thinning cost, in the mesh's units),
  * depth and fine as used }.
@@ -135,13 +156,17 @@ export function buildRelief({ positions, normals, uvs, index = null, extra = [],
     area += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
     areaUV += Math.abs((V[q + 6] - V[p + 6]) * (V[r + 7] - V[p + 7]) - (V[q + 7] - V[p + 7]) * (V[r + 6] - V[p + 6]));
   }
-  // how big the picture lies on the mesh: one tile's width and one pixel's, in the mesh's units
-  const rep = height.repeat || [1, 1], ru = Math.abs(rep[0]) || 1, rv = Math.abs(rep[1]) || 1, perUV = areaUV > 0 ? Math.sqrt(area / areaUV) : 1;
+  // how big the picture lies on the mesh: one tile's width and one pixel's, in the mesh's units (laid on by position: a tile is 1 / scale)
+  const byPlace = height.tri || null, rep = byPlace ? [1, 1] : height.repeat || [1, 1], ru = Math.abs(rep[0]) || 1, rv = Math.abs(rep[1]) || 1;
+  const perUV = byPlace ? 1 / (byPlace.scale * (byPlace.m ? Math.hypot(byPlace.m[0], byPlace.m[1], byPlace.m[2]) : 1)) : areaUV > 0 ? Math.sqrt(area / areaUV) : 1;
   const tile = perUV / Math.sqrt(ru * rv), pixel = tile / height.size;
   const depth = o.depth ?? (o.depthTiles != null ? o.depthTiles * tile : .03);
   const fine = Math.max(1e-7, o.fine ?? depth * .5, pixel * 1.5), coarse = Math.max(fine, o.coarse ?? fine * 16), tol = o.error ?? depth * .1;
-  const H = heightReader({ ...height, data: o.soft === false ? height.data : soften(height.data, height.size, Math.round(fine * ru * height.size / perUV), Math.round(fine * rv * height.size / perUV)) });
-  for (let i = 0; i < nv; i++) Hv[i] = H(V[i * S + 6], V[i * S + 7]);
+  const H = heightReader({ ...height, flipY: byPlace ? false : height.flipY, data: o.soft === false ? height.data : soften(height.data, height.size, Math.round(fine * ru * height.size / perUV), Math.round(fine * rv * height.size / perUV)) });
+  // the height at a point's numbers (A from p: place, normal, UV): read through its UV, or by where it is
+  const T3 = byPlace ? triReader(H, byPlace) : null, HP = T3 ? (A, p) => T3(A[p], A[p + 1], A[p + 2], A[p + 3], A[p + 4], A[p + 5]) : (A, p) => H(A[p + 6], A[p + 7]);
+  const Q = new Float32Array(8), HB = (pa, pb, pc, wa, wb, wc) => { for (let k = 0; k < 8; k++) Q[k] = V[pa + k] * wa + V[pb + k] * wb + V[pc + k] * wc; return HP(Q, 0); };
+  for (let i = 0; i < nv; i++) Hv[i] = HP(V, i * S);
   const room = () => {
     if (nv < cap) return;
     cap *= 2;
@@ -155,7 +180,7 @@ export function buildRelief({ positions, normals, uvs, index = null, extra = [],
   const between = (u, v, k) => {
     room(); const m = nv++, p = m * S, a = u * S, b = v * S;
     for (let i = 0; i < S; i++) V[p + i] = V[a + i] + (V[b + i] - V[a + i]) * k;
-    Hv[m] = H(V[p + 6], V[p + 7]);
+    Hv[m] = HP(V, p);
     return m;
   };
 
@@ -163,19 +188,22 @@ export function buildRelief({ positions, normals, uvs, index = null, extra = [],
 
   // ---- edges, numbered: an edge is its two ends' places, shared by every triangle on it
   let ecap = Math.max(1024, nt * 2), ne = 0;
-  let eLo = new Int32Array(ecap), eKid = new Int32Array(ecap), eMid = new Int32Array(ecap), eMa = new Int32Array(ecap), eMb = new Int32Array(ecap), eCut = new Int32Array(ecap), eNo = new Uint8Array(ecap), eLen = new Float32Array(ecap);
+  let eLo = new Int32Array(ecap), eKid = new Int32Array(ecap), eMid = new Int32Array(ecap), eMa = new Int32Array(ecap), eMb = new Int32Array(ecap), eCut = new Int32Array(ecap), eNo = new Uint8Array(ecap), eLen = new Float32Array(ecap), eB = new Uint8Array(ecap);
   const edge = (pa, pb) => {
     if (ne === ecap) {
       ecap *= 2;
       for (const a of [eLo, eKid, eMid, eMa, eMb, eCut]) { const b = new Int32Array(ecap); b.set(a); if (a === eLo) eLo = b; else if (a === eKid) eKid = b; else if (a === eMid) eMid = b; else if (a === eMa) eMa = b; else if (a === eMb) eMb = b; else eCut = b; }
-      const n2 = new Uint8Array(ecap); n2.set(eNo); eNo = n2; const l2 = new Float32Array(ecap); l2.set(eLen); eLen = l2;
+      const n2 = new Uint8Array(ecap); n2.set(eNo); eNo = n2; const l2 = new Float32Array(ecap); l2.set(eLen); eLen = l2; const b2 = new Uint8Array(ecap); b2.set(eB); eB = b2;
     }
-    eLo[ne] = pa < pb ? pa : pb; eKid[ne] = -1; eMid[ne] = -1; eCut[ne] = -1; eNo[ne] = 0;
+    eLo[ne] = pa < pb ? pa : pb; eKid[ne] = -1; eMid[ne] = -1; eCut[ne] = -1; eNo[ne] = 0; eB[ne] = 0;
     return ne++;
   };
   { const ids = new Map(), at = (u, v) => { const k = key(pid[u], pid[v]); let e = ids.get(k); if (e === undefined) ids.set(k, e = edge(pid[u], pid[v])); return e; };
     E = new Uint32Array(T.length); done = new Uint8Array(T.length / 3);
-    for (let t = 0; t < nt; t++) { const a = T[t * 3], b = T[t * 3 + 1], c = T[t * 3 + 2]; E[t * 3] = at(a, b); E[t * 3 + 1] = at(b, c); E[t * 3 + 2] = at(c, a); } }
+    for (let t = 0; t < nt; t++) { const a = T[t * 3], b = T[t * 3 + 1], c = T[t * 3 + 2]; E[t * 3] = at(a, b); E[t * 3 + 1] = at(b, c); E[t * 3 + 2] = at(c, a); }
+    // a piece of something bigger (lockBorder): its open edges are cut only by what they are (wants), never because a triangle
+    // beside them needs it, so the next piece, built apart, cuts the same edge at the same places and the two still meet
+    if (o.lockBorder) { const use = new Uint8Array(ne); for (let i = 0; i < nt * 3; i++) if (use[E[i]] < 2) use[E[i]]++; for (let e = 0; e < ne; e++) eB[e] = use[e] === 1 ? 1 : 0; } }
 
   // ---- split, a round at a time
   const fine2 = fine * fine, coarse2 = coarse * coarse, hTol = depth > 0 ? tol / depth : Infinity;
@@ -186,8 +214,8 @@ export function buildRelief({ positions, normals, uvs, index = null, extra = [],
     let r = 0;
     if (l2 > coarse2) r = 1;
     else if (l2 > fine2) {
-      const n = Math.min(15, Math.ceil(Math.sqrt(l2 / fine2) * 2) - 1), a = u * S, b = v * S, ua = V[a + 6], va = V[a + 7], du = V[b + 6] - ua, dv = V[b + 7] - va, ha = Hv[u], dh = Hv[v] - ha;
-      for (let i = 1; i <= n; i++) { const t = i / (n + 1); if (Math.abs(H(ua + du * t, va + dv * t) - ha - dh * t) > hTol) { r = 1; break; } }
+      const n = Math.min(15, Math.ceil(Math.sqrt(l2 / fine2) * 2) - 1), a = u * S, b = v * S, ha = Hv[u], dh = Hv[v] - ha;
+      for (let i = 1; i <= n; i++) { const t = i / (n + 1); if (Math.abs(HB(a, b, a, 1 - t, t, 0) - ha - dh * t) > hTol) { r = 1; break; } }
     }
     if (!r) eNo[e] = 1;
     return r;
@@ -200,9 +228,10 @@ export function buildRelief({ positions, normals, uvs, index = null, extra = [],
       for (let t = 0; t < nt; t++) {
         const e0 = E[t * 3], e1 = E[t * 3 + 1], e2 = E[t * 3 + 2], f0 = eCut[e0] === rounds, f1 = eCut[e1] === rounds, f2 = eCut[e2] === rounds;
         if (!(f0 || f1 || f2) || (f0 && f1 && f2)) continue;
-        const a = T[t * 3], b = T[t * 3 + 1], c = T[t * 3 + 2], lab = d2(a, b), lbc = d2(b, c), lca = d2(c, a), near = Math.max(lab, lbc, lca) * .999999;
-        if ((f0 && lab >= near) || (f1 && lbc >= near) || (f2 && lca >= near)) continue;
-        if (lab >= lbc && lab >= lca) cut(e0, lab); else if (lbc >= lca) cut(e1, lbc); else cut(e2, lca);
+        const a = T[t * 3], b = T[t * 3 + 1], c = T[t * 3 + 2], lab = d2(a, b), lbc = d2(b, c), lca = d2(c, a);
+        const L0 = eB[e0] ? -1 : lab, L1 = eB[e1] ? -1 : lbc, L2 = eB[e2] ? -1 : lca, top = Math.max(L0, L1, L2), near = top * .999999;   // (an open edge of a piece is never cut for this)
+        if (top < 0 || (f0 && lab >= near) || (f1 && lbc >= near) || (f2 && lca >= near)) continue;
+        if (L0 >= L1 && L0 >= L2) cut(e0, lab); else if (L1 >= L2) cut(e1, lbc); else cut(e2, lca);
         again = true;
       }
     }
@@ -219,6 +248,7 @@ export function buildRelief({ positions, normals, uvs, index = null, extra = [],
     }
     const m = between(u, v, .5); pid[m] = m; eMid[e] = m; eMa[e] = lo; eMb[e] = hi;
     const pl = eLo[e], ph = pid[u] === pl ? pid[v] : pid[u], k0 = edge(pl, m); edge(m, ph); eKid[e] = k0;   // its two halves: the lower-numbered end's first
+    if (eB[e]) eB[k0] = eB[k0 + 1] = 1;
     return m;
   };
   const half = (e, u) => pid[u] === eLo[e] ? eKid[e] : eKid[e] + 1;   // the half of a cut edge that ends at u
@@ -227,17 +257,22 @@ export function buildRelief({ positions, normals, uvs, index = null, extra = [],
     for (let t = 0; t < nt; t++) {
       if (done[t]) continue;
       const a = T[t * 3], b = T[t * 3 + 1], c = T[t * 3 + 2], lab = d2(a, b), lbc = d2(b, c), lca = d2(c, a), lmax = Math.max(lab, lbc, lca);
-      let need = wants(E[t * 3], a, b, lab) | wants(E[t * 3 + 1], b, c, lbc) | wants(E[t * 3 + 2], c, a, lca);
+      const e0 = E[t * 3], e1 = E[t * 3 + 1], e2 = E[t * 3 + 2], w0 = wants(e0, a, b, lab), w1 = wants(e1, b, c, lbc), w2 = wants(e2, c, a, lca);
+      // (an open edge of a piece that wants a point gets it for what it is; it is never the one cut for its triangle's sake)
+      const bc = (eB[e0] && w0 ? (cut(e0, lab), 1) : 0) | (eB[e1] && w1 ? (cut(e1, lbc), 1) : 0) | (eB[e2] && w2 ? (cut(e2, lca), 1) : 0);
+      let need = (!eB[e0] && w0) | (!eB[e1] && w1) | (!eB[e2] && w2);
       if (!need && lmax > fine2 * 2.25) {
         // a bump or a groove wholly inside a triangle whose edges all look straight
         const pa = a * S, pb = b * S, pc = c * S;
         for (let q = 0; q < 4 && !need; q++) {
           const wa = q === 0 ? 1 / 3 : q === 1 ? 2 / 3 : 1 / 6, wb = q === 0 ? 1 / 3 : q === 2 ? 2 / 3 : 1 / 6, wc = 1 - wa - wb;
-          if (Math.abs(H(V[pa + 6] * wa + V[pb + 6] * wb + V[pc + 6] * wc, V[pa + 7] * wa + V[pb + 7] * wb + V[pc + 7] * wc) - Hv[a] * wa - Hv[b] * wb - Hv[c] * wc) > hTol) need = 1;
+          if (Math.abs(HB(pa, pb, pc, wa, wb, wc) - Hv[a] * wa - Hv[b] * wb - Hv[c] * wc) > hTol) need = 1;
         }
       }
-      if (!need) { done[t] = 1; continue; }
-      if (lab >= lbc && lab >= lca) cut(E[t * 3], lab); else if (lbc >= lca) cut(E[t * 3 + 1], lbc); else cut(E[t * 3 + 2], lca);
+      if (!need) { if (!bc) done[t] = 1; continue; }
+      const L0 = eB[e0] ? -1 : lab, L1 = eB[e1] ? -1 : lbc, L2 = eB[e2] ? -1 : lca;
+      if (L0 < 0 && L1 < 0 && L2 < 0) continue;
+      if (L0 >= L1 && L0 >= L2) cut(e0, lab); else if (L1 >= L2) cut(e1, lbc); else cut(e2, lca);
     }
     if (!cuts.length) break;
     close();
@@ -247,8 +282,8 @@ export function buildRelief({ positions, normals, uvs, index = null, extra = [],
       full = false;
       if (left <= 0) break;
       const all = cuts.sort((i, j) => eLen[j] - eLen[i]);
-      for (let i = left; i < all.length; i++) eCut[all[i]] = -1;
-      cuts = all.slice(0, left); close();
+      for (let i = left; i < all.length; i++) if (!eB[all[i]]) eCut[all[i]] = -1;   // (a piece's open edges keep theirs: the next piece makes the same cuts)
+      cuts = all.filter((e, i) => i < left || eB[e]); close();
     }
     const oT = T, oE = E, oD = done, n0 = nt; let size = n0;   // (counted, not guessed: an edge between two boxes has four triangles on it)
     for (let t = 0; t < n0; t++) size += (eCut[oE[t * 3]] === rounds) + (eCut[oE[t * 3 + 1]] === rounds) + (eCut[oE[t * 3 + 2]] === rounds);
@@ -285,7 +320,7 @@ export function buildRelief({ positions, normals, uvs, index = null, extra = [],
   let out = new Float32Array(nv * 3); const lim = depth * Math.max(mid, 1 - mid) * 1.5;
   for (let i = 0; i < nv; i++) {
     const c = pid[i], q = c * 9, p = i * S; let dx = N[q + 6], dy = N[q + 7], dz = N[q + 8];
-    if (cnt[c] > 1) {
+    if (cnt[c] > 1 || o.lockBorder) {   // (a piece's: always the same sum, so a place one piece has one point at and the next three moves alike)
       // (N + k I) D = b, a little k so directions no face speaks for stay still
       const k = .03 * cnt[c], a = N[q] + k, b = N[q + 1], cc = N[q + 2], e = N[q + 3] + k, f = N[q + 4], g = N[q + 5] + k;
       const A = e * g - f * f, B = cc * f - b * g, C = b * f - cc * e, det = a * A + b * B + cc * C;
@@ -306,10 +341,11 @@ export function buildRelief({ positions, normals, uvs, index = null, extra = [],
     for (let i = 0; i < nv; i++) for (let k = 0; k < A; k++) attrs[i * A + k] = V[i * S + 3 + k];
     let ulo = Infinity, uhi = -Infinity; for (let i = 0; i < nv; i++) { const u = V[i * S + 6]; if (u < ulo) ulo = u; if (u > uhi) uhi = u; }
     const wu = .5 / Math.max(1, uhi - ulo); w.push(wu, wu); for (let k = 5; k < A; k++) w.push(.25);
-    let [i2, e2] = MeshoptSimplifier.simplifyWithAttributes(idx, out, 3, attrs, A, w, null, 0, tol, ['ErrorAbsolute']);
+    const flags = o.lockBorder ? ['ErrorAbsolute', 'LockBorder'] : ['ErrorAbsolute'];   // (a piece of something bigger: its open edges kept as they were split, so they meet the next piece's)
+    let [i2, e2] = MeshoptSimplifier.simplifyWithAttributes(idx, out, 3, attrs, A, w, null, 0, tol, flags);
     // still over the budget: thinned on from there, not again from the start (the first pass's answer is within the
     // tolerance of it, and is a fraction of its size: a capped wall's second pass went from 0.74 s to 0.26 s)
-    if (i2.length > maxTris * 3) { const [i3, e3] = MeshoptSimplifier.simplifyWithAttributes(i2, out, 3, attrs, A, w, null, maxTris * 3, 3e38, ['ErrorAbsolute']); i2 = i3; e2 += e3; }
+    if (i2.length > maxTris * 3) { const [i3, e3] = MeshoptSimplifier.simplifyWithAttributes(i2, out, 3, attrs, A, w, null, maxTris * 3, 3e38, flags); i2 = i3; e2 += e3; }
     idx = i2; err = e2;
     // only the points still used are kept
     keep = new Int32Array(nv).fill(-1); let n = 0;
@@ -323,7 +359,22 @@ export function buildRelief({ positions, normals, uvs, index = null, extra = [],
     const p = i * S; nor[j * 3] = V[p + 3]; nor[j * 3 + 1] = V[p + 4]; nor[j * 3 + 2] = V[p + 5]; uv[j * 2] = V[p + 6]; uv[j * 2 + 1] = V[p + 7];
     let at = 8; for (let q = 0; q < extra.length; q++) { const s = extra[q].size, a = ex[q]; for (let k = 0; k < s; k++) a[j * s + k] = V[p + at + k]; at += s; }
   }
-  return { positions: out, normals: nor, uvs: uv, extra: ex, index: keep ? idx : idx.slice(), tris: nt, points: n, split, full, rounds, error: err, depth, fine };
+  if (o.shade) {
+    // lit as its shape is (a surface with no normal map of its own): each point's normal from the faces round its
+    // place, weighted by their size, so the points of one place (a seam) keep one normal
+    const pl = new Int32Array(n); for (let i = 0; i < nv; i++) { const j = keep ? keep[i] : i; if (j >= 0) pl[j] = pid[i]; }
+    const acc = new Float64Array(nv * 3);
+    for (let t = 0; t < idx.length; t += 3) {
+      const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3, ux = out[b] - out[a], uy = out[b + 1] - out[a + 1], uz = out[b + 2] - out[a + 2], vx = out[c] - out[a], vy = out[c + 1] - out[a + 1], vz = out[c + 2] - out[a + 2];
+      const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx;
+      for (const q of [idx[t], idx[t + 1], idx[t + 2]]) { const k = pl[q] * 3; acc[k] += fx; acc[k + 1] += fy; acc[k + 2] += fz; }
+    }
+    for (let j = 0; j < n; j++) {
+      const k = pl[j] * 3, x = acc[k], y = acc[k + 1], z = acc[k + 2], l = Math.hypot(x, y, z);
+      if (l > 0 && x * nor[j * 3] + y * nor[j * 3 + 1] + z * nor[j * 3 + 2] > 0) { nor[j * 3] = x / l; nor[j * 3 + 1] = y / l; nor[j * 3 + 2] = z / l; }   // (one turned against the flat surface's: kept as it was)
+    }
+  }
+  return { positions: out, normals: nor, uvs: uv, extra: ex, index: keep ? idx : idx.slice(), tris: nt, points: n, split, full, rounds, error: err, depth, fine, lockBorder: !!o.lockBorder };
 
   // ---- mend: a point lying part-way along another triangle's edge is put into that edge
   function mend() {
@@ -410,7 +461,20 @@ export function reliefClusters(r, input, buildFrom, o) {
     }
     return true;
   };
-  const d = buildFrom({ positions: r.positions, index: r.index, nv: r.points, parts, stride, weights }, { ...o, layer, inLayer });
+  // (a piece of something bigger, lockBorder: its open edges stay where they are at every level, so the next piece meets it)
+  let keep = null;
+  if (r.lockBorder) {
+    const P = r.positions, ids = new Map(), place = new Uint32Array(r.points), uses = new Map();
+    for (let i = 0; i < r.points; i++) { const k = P[i * 3] + ',' + P[i * 3 + 1] + ',' + P[i * 3 + 2]; let id = ids.get(k); if (id === undefined) ids.set(k, id = ids.size); place[i] = id; }
+    const I = r.index;
+    for (let t = 0; t < I.length; t += 3) for (let k = 0; k < 3; k++) { const a = place[I[t + k]], b = place[I[t + (k + 1) % 3]], e = a < b ? a * 4294967296 + b : b * 4294967296 + a; uses.set(e, (uses.get(e) || 0) + 1); }
+    const edge = new Uint8Array(ids.size); for (const [e, n] of uses) if (n === 1) { edge[Math.floor(e / 4294967296)] = 1; edge[e % 4294967296] = 1; }
+    keep = []; for (let i = 0; i < r.points; i++) if (edge[place[i]]) keep.push(i);
+  }
+  const d = buildFrom({ positions: r.positions, index: r.index, nv: r.points, parts, stride, weights, keep }, { ...o, layer, inLayer });
+  // (a piece: its own coarsest clusters are its coarsest level, their open edges where the next piece's are. The flat piece put on
+  // top, as below, would meet a neighbour still drawn in relief with a crack as deep as the relief, which shows the sky)
+  if (r.lockBorder) { d.relief = { positions: r.positions, normals: r.normals, uvs: r.uvs, extra: r.extra, names: extra.map(e => e.name), sizes: extra.map(e => e.size), tris: r.tris, points: r.points, split: r.split, full: r.full, error: r.error, depth: r.depth, fine: r.fine }; return d; }
   // ---- the flat mesh as the coarsest level: one cluster of all its triangles, and one group of everything
   // that was coarsest until now, wrong by no more than the layer is thick (known, not measured: so it
   // stands however badly the levels between simplified, as a house made of loose boxes does)
