@@ -135,16 +135,16 @@ if (!regions.has('fort')) drawLoading(regions.progress);
 
 52 games use it (`node scripts/examples.mjs gs.math` lists them). The shortest:
 
-`src/games/untangle.js` (Untangle, Casual · Puzzle, 56 lines):
+`src/games/untangle.js` (Untangle, Casual · Puzzle, 58 lines):
 
 ```js
 const { Feel } = gs.effects;
 const shuffle = gs.math.rng().shuffle;   // a fair shuffle
 ```
 
-`src/games/colour-word.js` (Colour Word Trap, Casual · Brain, 63 lines):
+`src/games/ball-sort.js` (Ball Sort, Casual · Sort, 66 lines):
 
 ```js
-const { icon } = gs.icons;
-const shuffle = gs.math.rng().shuffle;   // a fair shuffle (a sort with a random compare favours some orders)
+const { Feel } = gs.effects;
+const shuffle = gs.math.rng().shuffle;   // a fair shuffle
 ```

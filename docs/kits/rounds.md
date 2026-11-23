@@ -68,7 +68,7 @@ draw(c) { scenes.draw(c); if (scenes.changing) { c.fillStyle = `rgba(0,0,0,${sce
 
 111 games use it (`node scripts/examples.mjs gs.rounds` lists them). The shortest:
 
-`src/games/untangle.js` (Untangle, Casual · Puzzle, 56 lines):
+`src/games/untangle.js` (Untangle, Casual · Puzzle, 58 lines):
 
 ```js
 import gs from '../gamescroll.js';
@@ -77,31 +77,32 @@ const { Ready } = gs.rounds;
 function make(api) {
   const ready = new Ready({ eat: false });   // the round starts on the first touch
 // …
-  return {
+    resize(w) { const dx = (w - W) / 2; W = w; if (pts) for (const p of pts) p.x = Math.max(14, Math.min(W - 14, p.x + dx)); },   // the web stays in 
     reset() { n = 6; time = 60; score = 0; t = 0; dead = 0; drag = null; ready.reset(); feel.clear(); build(); },
 // …
     },
     down(x, y) { if (solvedT) return; let best = -1, bd = 34; pts.forEach((p, k) => { const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; be
 ```
 
-`src/games/colour-word.js` (Colour Word Trap, Casual · Brain, 63 lines):
+`src/games/steady-hand.js` (Steady Hand, Casual · Motion, 65 lines):
 
 ```js
-const { clamp } = gs.util;
-const { Feel } = gs.effects; const { Ready } = gs.rounds;
+const { Feel } = gs.effects;
+const { Ready } = gs.rounds;
 // …
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
-  const ready = new Ready();                                            // the answer clock waits for the first tap
+  const ready = new Ready({ eat: false });                // no wind and no points until the first touch
 // …
-  const self = {
-    reset() { lives = 3; rule = 'ink'; score = 0; t = 0; flip = 0; shake = 0; btnOrder = [0, 1, 2, 3]; feel.clear(); ready.reset(); next(); },
+    resize(w) { const dx = (w - W) / 2; W = w; CX = W / 2; if (b) b.x += dx; for (const p of trail || []) p.x += dx; },
+    reset() { calibrateTilt(); b = { x: CX, y: CY, vx: 0, vy: 0 }; R = 150; gust = { x: 0, y: 0 }; gt = 1.5; score = 0; t = 0; drag = null; mult = 1; 
 // …
-    fx(dt) { feel.update(dt); },
-    update(dt) { feel.update(dt); if (!ready.update(dt)) return; t += dt; flip = Math.max(0, flip - dt * 2); shake = Math.max(0, shake - dt * 3); time
+    update(dt) {
+      feel.update(dt); if (!ready.update(dt)) return;
 // …
       feel.end(c, W, H);
-      ready.draw(c, W, H, { y: 352 });
+      ready.draw(c, W, H, { y: 550 });
 // …
-    down(x, y) {
-      if (ready.go()) return;
+    },
+    down(x, y) { ready.go(); drag = { x, y, cur: { x, y } }; },
+    key(k, d) { if (d) ready.go(); },
 ```

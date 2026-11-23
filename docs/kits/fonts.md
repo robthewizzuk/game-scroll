@@ -72,14 +72,14 @@ From [3D extras](../maker-kit.md#3d-extras):
 
 3 games use it (`node scripts/examples.mjs gs.fonts` lists them). The shortest:
 
-`src/games/mud-pie-duel.js` (Mud Pie Duel, Casual · Duel, 264 lines):
+`src/games/mud-pie-duel.js` (Mud Pie Duel, Casual · Duel, 268 lines):
 
 ```js
 import gs from '../gamescroll.js';
 const { Feel } = gs.effects, { Ready } = gs.rounds, { Brain } = gs.brains, { icon } = gs.icons, { font, use } = gs.fonts;
 ```
 
-`src/games/pup-school.js` (Pup School, Casual · Pet, 360 lines):
+`src/games/pup-school.js` (Pup School, Casual · Pet, 363 lines):
 
 ```js
 import gs from '../gamescroll.js';
