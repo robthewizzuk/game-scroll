@@ -503,7 +503,8 @@ const TUNE = Symbol.for('gs.sound.tune');
  * clave), g (a ghost snare, soft). accent: how strong each step of a bar is ([1, .7, .85, .7, ...]: the drums,
  * bass and arpeggio follow it, the rest gently). loopFrom: the step a tune goes back to at its end (a song's
  * intro plays once). fx: { space (the room, 0..2), tail (its seconds), echo (0..2), steps (the echo's delay in
- * steps), feedback, pump (0..1: the bass, chords and arpeggio dip under each kick), tone (Hz: a dull, dusty top) }
+ * steps), feedback, pump (0..1: the bass, chords and arpeggio dip under each kick), tone (Hz: a dull, dusty top),
+ * level (the whole tune louder or quieter, to even styles out) }
  * and mix: { lead: { pan: -1..1, space, echo }, ... } place the parts (the room is the mixer's echo tail, kept
  * apart from the world's). compose() gives all of these; set: 'style' plays its own instruments (its `sound`).
  */
@@ -535,6 +536,7 @@ export function music({ tempo = 120, vol = 1, swing = 0, layers = null, set = 'c
     const ctx = a.ctx, dest = out || busIn('music');
     gate = ctx.createGain(); run = null;
     if (!fx && !mix) { gate.connect(dest); return; }
+    if (fx && fx.level > 0) gate.gain.value = Math.min(2, +fx.level);
     // fx and mix: each part through its own pan and sends; the room is shared (musicRoom), the echo and pump are this run's
     try {
       const nodes = [], wet = ctx.createGain(); run = { nodes, wet, echo: null, pumpG: null, rate };
