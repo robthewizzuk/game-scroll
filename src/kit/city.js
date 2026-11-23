@@ -1650,7 +1650,7 @@ export class City {
     const matOf = k => chunkMat(k, S);
     const g = new Group(), d = new Group(); g.name = 'chunk ' + c.key;
     for (const [k, q] of bufs) if (!q.empty) {
-      const m = new Mesh(q.geometry(), matOf(k)); m.castShadow = k !== 'pave' && k !== 'grass' && k !== 'plaza' && k !== 'neon'; m.receiveShadow = k !== 'neon'; m.userData.city = k; g.add(m);
+      const m = new Mesh(q.geometry(), matOf(k)); m.castShadow = k !== 'pave' && k !== 'grass' && k !== 'plaza' && k !== 'neon'; m.receiveShadow = k !== 'neon'; m.userData.city = k; m.userData.noRelief = true; g.add(m);   // (no real surface detail made by itself: walls this big, their windows drawn as rooms)
       if (this.groundPaint && GROUND_KIND[k]) { m.updateMatrixWorld(true); this.groundPaint.add(m, GROUND_KIND[k], { base: k === 'grass' ? climateOf(S).grass : k === 'plaza' ? shade(S.pavement, .85) : S.pavement }); }   // (pavements first: a park or plaza is painted over its block)
     }
     for (const [k, q] of det) if (!q.empty) { const m = new Mesh(q.geometry(), matOf(k)); m.castShadow = true; m.receiveShadow = true; d.add(m); }
