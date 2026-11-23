@@ -10,6 +10,8 @@ const { rnd, clamp } = gs.util;
 const { icon } = gs.icons;
 
 // fluid height: the tray, pile, funnel and controls keep their spacing anchored to the bottom; extra height is sky.
+let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
+const OFF = () => (SW - W) / 2;
 const W = 360, CW = 3, N = W / CW, REP = 2.4, G = 3.2, RATE = 115, DROP = 366;
 const SHAPES = [   // u in 0..1 → height
   { n: 'HILL', f: u => 130 * Math.exp(-(((u - .5) / .17) ** 2)) },
@@ -73,7 +75,7 @@ function make(api) {
       dunes = Array.from({ length: 3 }, (_, i) => ({ y: 330 - 516 + i * 38, a: rnd(0, 7), s: rnd(.008, .016) }));
       hiss?.set({ vol: 0 }, .05);
     },
-    resize(w, h) {
+    resize(w, h) { SW = w;
       const dy = (h - 124) - FLOOR;
       H = h; FLOOR = H - 124; FY = FLOOR - DROP;
       for (const g of grains || []) g.y += dy;   // the pile is stored as heights above FLOOR, so it moves with it
@@ -105,14 +107,16 @@ function make(api) {
       }
     },
     draw(c) {
+      c.save(); c.translate(OFF(), 0);
       const sky = c.createLinearGradient(0, 0, 0, FLOOR); sky.addColorStop(0, '#f6b26b'); sky.addColorStop(.55, '#fcd9a0'); sky.addColorStop(1, '#fbe7c2');
-      c.fillStyle = sky; c.fillRect(0, 0, W, H);
+      c.fillStyle = sky; c.fillRect(-OFF(), 0, SW, H);
       c.fillStyle = '#fff3c4'; c.beginPath(); c.arc(70, FLOOR - 266, 34, 0, 7); c.fill();
       dunes.forEach((d, k) => {
-        c.fillStyle = ['#e9b77a', '#dda465', '#cf9250'][k]; c.beginPath(); c.moveTo(0, FLOOR);
-        for (let x = 0; x <= W; x += 12) c.lineTo(x, FLOOR + d.y + Math.sin(x * d.s + d.a) * 16); c.lineTo(W, FLOOR); c.fill();
+        c.fillStyle = ['#e9b77a', '#dda465', '#cf9250'][k]; c.beginPath(); c.moveTo(-OFF() - 12, FLOOR);   // the dunes run the width of the screen
+        for (let x = -Math.ceil(OFF() / 12) * 12 - 12; x <= W + OFF() + 12; x += 12) c.lineTo(x, FLOOR + d.y + Math.sin(x * d.s + d.a) * 16); c.lineTo(W + OFF() + 12, FLOOR); c.fill();
       });
-      feel.begin(c);
+      c.restore();
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       // the pile, with sand above the outline tinted once graded
       c.fillStyle = '#e8b04f'; c.beginPath(); c.moveTo(0, FLOOR);
       for (let i = 0; i < N; i++) c.lineTo(i * CW + CW / 2, FLOOR - h[i]);
@@ -135,7 +139,7 @@ function make(api) {
       c.fillStyle = '#b5652c'; c.beginPath(); c.moveTo(fx - 26, FY - 30); c.lineTo(fx + 26, FY - 30); c.lineTo(fx + 6, FY + 4); c.lineTo(fx + 5, FY + 14); c.lineTo(fx - 5, FY + 14); c.lineTo(fx - 6, FY + 4); c.closePath(); c.fill();
       c.fillStyle = '#e8b04f'; c.fillRect(fx - 20, FY - 26, 40 * clamp(bag / cap, 0, 1), 6);
       c.fillStyle = '#8a4a1e'; c.fillRect(fx - 26, FY - 32, 52, 4);
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       // tray floor and controls
       c.fillStyle = '#8a5a2b'; c.fillRect(0, FLOOR, W, H - FLOOR); c.fillStyle = '#6e4420'; c.fillRect(0, FLOOR, W, 5);
       c.fillStyle = '#fbe7c2'; c.font = '700 12px Rubik, sans-serif'; c.textAlign = 'left'; c.fillText('BAG', 18, H - 70);
@@ -152,13 +156,14 @@ function make(api) {
         c.font = '800 16px Rubik, sans-serif'; if (grade.ok) for (let i = 0; i < 3; i++) icon(c, 'star', W / 2 + (i - 1) * 20, FY + 100, 18, { color: i < grade.stars ? '#5b2e12' : '#5b2e1240' }); else c.fillText('BELOW THE PASS MARK', W / 2, FY + 106);
       } else if (level === 1 && pt < 4) { c.fillStyle = '#5b2e12'; c.font = '700 14px Rubik, sans-serif'; c.fillText('HOLD TO POUR · DRAG TO SLIDE', W / 2, FY + 50); }
       ready.draw(c, W, H);
+      c.restore();
     },
-    down(x, y) {
+    down(x, y) { x -= OFF();
       if (ready.go()) return;
       if (x > W - 128 && y > H - 78) return finish();
       hold = true; tx = x;
     },
-    move(x, y, pressed) { if (pressed && hold) tx = x; },
+    move(x, y, pressed) { x -= OFF(); if (pressed && hold) tx = x; },
     up() { hold = false; },
     key(k, d) {
       if (k === ' ') { if (d && ready.go()) return; hold = d; }
@@ -175,7 +180,7 @@ export default {
   title: 'Sand Pour',
   tag: 'Casual · Pour',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxH: 800, maxW: 1400,
   tick: 60,
   music: 'puzzle',
   goal: 250,

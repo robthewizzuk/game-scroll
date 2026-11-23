@@ -10,6 +10,8 @@ const { rnd, clamp } = gs.util;
 
 // fluid height: the weir stays at the bottom, and the current and the nest's spot scale with the pond's
 // length (span: spawn line to weir), so a duckling takes the same time to reach the weir at every height.
+let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
+const OFF = () => (SW - W) / 2;
 const W = 360, BANK = 26, REACH = 230, PUSH = 240, SPAN0 = 596;
 
 function make(api) {
@@ -49,7 +51,7 @@ function make(api) {
       streaks = Array.from({ length: 26 }, () => ({ x: rnd(BANK + 6, W - BANK - 6), y: rnd(0, H), l: rnd(10, 26) }));
       feel.clear(); ready.reset(); startLevel();
     },
-    resize(w, h) {
+    resize(w, h) { SW = w;
       const old = WEIR + 20;
       H = h; WEIR = H - 64;
       const f = (WEIR + 20) / old, sy = y => -20 + (y + 20) * f;   // stretch the pond, keep everything where it was
@@ -109,11 +111,14 @@ function make(api) {
       if (toSpawn === 0 && !things.some(o => o.kind === 'duck')) { level++; feel.win(nest.x, nest.y); startLevel(); }
     },
     draw(c) {
+      c.save(); c.translate(OFF(), 0);
       const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#3fa7a0'); g.addColorStop(1, '#22707a');
       c.fillStyle = g; c.fillRect(0, 0, W, H);
+      if (OFF() > 0) { c.fillStyle = '#5c8a3a'; c.fillRect(-OFF(), 0, OFF(), H); c.fillRect(W, 0, OFF(), H); }   // grass beyond the banks
       c.strokeStyle = '#ffffff22'; c.lineWidth = 2;
       for (const s of streaks) { c.beginPath(); c.moveTo(s.x, s.y); c.lineTo(s.x, s.y + s.l); c.stroke(); }
-      feel.begin(c);
+      c.restore();
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       // nest: a ring of reeds and twigs
       const p = 1 + nest.pulse * .15;
       c.fillStyle = '#2e5f4a55'; c.beginPath(); c.arc(nest.x, nest.y, nest.r * p, 0, 7); c.fill();
@@ -148,7 +153,7 @@ function make(api) {
         c.strokeStyle = `rgba(230,255,255,${.7 * a})`; c.lineWidth = 3; c.beginPath(); c.arc(r.x, r.y, r.r, 0, 7); c.stroke();
         c.strokeStyle = `rgba(230,255,255,${.3 * a})`; c.lineWidth = 2; c.beginPath(); c.arc(r.x, r.y, Math.max(0, r.r - 14), 0, 7); c.stroke();
       }
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       // banks and the weir
       c.fillStyle = '#5c8a3a'; c.fillRect(0, 0, BANK, H); c.fillRect(W - BANK, 0, BANK, H);
       c.fillStyle = '#4a7530'; for (let y = 8; y < H; y += 22) { c.fillRect(BANK - 6, y, 6, 12); c.fillRect(W - BANK, y + 11, 6, 12); }
@@ -165,8 +170,9 @@ function make(api) {
       if (msgT > 0) { c.font = '900 30px Rubik, sans-serif'; c.fillStyle = '#ffffff'; c.fillText(msg, W / 2, H / 2 + 120); }
       if (t < 6 && score === 0) { c.font = '700 14px Rubik, sans-serif'; c.fillStyle = '#fff'; c.fillText('TAP BEHIND A DUCKLING TO PUSH IT', W / 2, WEIR - 14); }
       ready.draw(c, W, H);
+      c.restore();
     },
-    down(x, y) { if (ready.go()) return; ripple(x, y); },
+    down(x, y) { x -= OFF(); if (ready.go()) return; ripple(x, y); },
     key(k, d) {
       if (!d || k !== ' ') return; if (ready.go()) return;
       const duck = things.find(o => o.kind === 'duck');   // desktop: ripple just behind the lead duckling, aimed at the nest
@@ -181,7 +187,7 @@ export default {
   title: 'Ripple Pond',
   tag: 'Casual · Physics',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxH: 800, maxW: 1400,
   tick: 60,
   music: 'calm',
   goal: 8,

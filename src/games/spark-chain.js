@@ -10,6 +10,8 @@ const { rnd, clamp } = gs.util;
 
 // fluid height: the meadow band keeps a fixed height (so firefly density and difficulty match at every
 // screen height) and sits on the ground at the bottom; extra height becomes night sky above it.
+let SW = 360;   // the screen's width: the game keeps its 360-wide layout (W) and is drawn in the middle
+const OFF = () => (SW - W) / 2;
 const W = 360, BAND = 440, FR = 7, WAIT = 10;
 
 function make(api) {
@@ -51,7 +53,7 @@ function make(api) {
       stars = Array.from({ length: 50 }, () => ({ x: rnd(0, W), f: rnd(0, 1), s: rnd(.5, 1.6), p: rnd(0, 7) }));
       grass = Array.from({ length: 70 }, (_, i) => ({ x: i * 5.3 + rnd(-2, 2), h: rnd(18, 48), b: rnd(-6, 6) }));
     },
-    resize(w, h) {
+    resize(w, h) { SW = w;
       const dy = (h - 90) - BOT;
       H = h; BOT = H - 90; TOP = BOT - BAND;
       for (const o of [...(flies || []), ...(bursts || [])]) o.y += dy;   // keep the field where it was on the meadow
@@ -94,13 +96,15 @@ function make(api) {
       } else if (phase === 'result' && pt > 1.6 && lives > 0) startWave();
     },
     draw(c) {
+      c.save(); c.translate(OFF(), 0);
       const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#060b24'); g.addColorStop(.6, '#132a45'); g.addColorStop(1, '#0f2a26');
-      c.fillStyle = g; c.fillRect(0, 0, W, H);
-      for (const s of stars) { c.fillStyle = `rgba(255,255,230,${.35 + .3 * Math.sin(s.p + pt * 2)})`; c.fillRect(s.x, s.f * (TOP + 120), s.s, s.s); }
+      c.fillStyle = g; c.fillRect(-OFF(), 0, SW, H);
+      for (const s of stars) { c.fillStyle = `rgba(255,255,230,${.35 + .3 * Math.sin(s.p + pt * 2)})`; c.fillRect(s.x * SW / W - OFF(), s.f * (TOP + 120), s.s, s.s); }   // the stars spread over the screen
       c.fillStyle = '#f4f0d0'; c.beginPath(); c.arc(292, 70, 20, 0, 7); c.fill();
       c.fillStyle = '#060b24'; c.beginPath(); c.arc(282, 64, 18, 0, 7); c.fill();
-      c.fillStyle = '#0b1e1c'; c.beginPath(); c.moveTo(0, H); for (let x = 0; x <= W; x += 30) c.lineTo(x, BOT + 30 + Math.sin(x * .03) * 10); c.lineTo(W, H); c.fill();
-      feel.begin(c);
+      c.fillStyle = '#0b1e1c'; c.beginPath(); c.moveTo(-OFF() - 30, H); for (let x = -Math.ceil(OFF() / 30) * 30 - 30; x <= W + OFF() + 30; x += 30) c.lineTo(x, BOT + 30 + Math.sin(x * .03) * 10); c.lineTo(W + OFF() + 30, H); c.fill();
+      c.restore();
+      feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       c.globalCompositeOperation = 'lighter';
       for (const b of bursts) {
         const a = b.age > 1.2 ? Math.max(0, 1 - (b.age - 1.2) / .35) : 1, rr = Math.max(1, b.r);
@@ -116,7 +120,7 @@ function make(api) {
         c.fillStyle = '#fbffcf'; c.beginPath(); c.arc(f.x, f.y, 3.2, 0, 7); c.fill();
       }
       c.globalCompositeOperation = 'source-over';
-      feel.end(c, W, H);
+      feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       c.strokeStyle = '#08201a'; c.lineWidth = 3;   // grass in front
       for (const s of grass) { c.beginPath(); c.moveTo(s.x, H); c.quadraticCurveTo(s.x, H - s.h * .6, s.x + s.b, H - s.h); c.stroke(); }
       // HUD under the app's score badge
@@ -141,8 +145,9 @@ function make(api) {
         if (lit) { c.fillStyle = '#fff6c0'; c.fillRect(x - 2, y - 6, 4, 10); }
       }
       ready.draw(c, W, H);
+      c.restore();
     },
-    down(x, y) { if (ready.go()) return; tap(x, y); },
+    down(x, y) { x -= OFF(); if (ready.go()) return; tap(x, y); },
     key(k, d) { if (!d || k !== ' ') return; if (ready.go()) return; tap(W / 2, (TOP + BOT) / 2); },
   };
 }
@@ -153,7 +158,7 @@ export default {
   title: 'Spark Chain',
   tag: 'Casual · Chain reaction',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxH: 800, maxW: 1400,
   tick: 60,
   music: 'calm',
   goal: 35,

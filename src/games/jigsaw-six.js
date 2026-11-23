@@ -13,7 +13,7 @@ let W = 360, H = 640;
 function make(api) {
   const feel = new Feel();
   let pieces, cols, rows, seed, kind, held, score, solved, time, tmax, t, banner, ended;
-  const FW = () => W - 40, FH = () => Math.round((W - 40) * .7), FX = 20, FY = 70;
+  const FW = () => Math.min(W, 360) - 40, FH = () => Math.round(FW() * .7), FX = () => (W - FW()) / 2, FY = 70;   // wide screens: the frame keeps its phone size in the middle, the loose pieces spread out
 
   // paint the whole picture at (x, y) size w x h; pieces clip a window of it
   function paint(c, x, y, w, h) {
@@ -51,7 +51,7 @@ function make(api) {
     const pw = FW() / cols, ph = FH() / rows;
     pieces = [];
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-      const tx = FX + c * pw, ty = FY + r * ph;
+      const tx = FX() + c * pw, ty = FY + r * ph;
       pieces.push({ c, r, tx, ty, x: 24 + Math.random() * (W - 48 - pw), y: FY + FH() + 30 + Math.random() * (H - FY - FH() - 60 - ph), w: pw, h: ph, done: false, z: Math.random() });
     }
     pieces.sort((a, b) => a.z - b.z);
@@ -60,7 +60,10 @@ function make(api) {
 
   return {
     reset() { score = 0; solved = 0; t = 0; banner = null; ended = false; newPuzzle(); feel.clear(); },
-    resize(w, h) { W = w; H = h; },
+    resize(w, h) {
+      const fx0 = FX(); W = w; H = h; const dx = FX() - fx0; if (!pieces) return;
+      for (const p of pieces) { p.tx += dx; p.x = p.done ? p.tx : Math.max(4, Math.min(W - p.w - 4, p.x + dx)); }
+    },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt;
@@ -72,17 +75,17 @@ function make(api) {
       c.fillStyle = '#6d597a'; c.fillRect(0, 0, W, H);
       c.fillStyle = '#ffffff10'; for (let i = 0; i < 40; i++) c.fillRect((i * 83) % W, (i * 47) % H, 4, 4);
       // frame with a faint ghost of the picture
-      c.fillStyle = '#3d2b3d'; c.fillRect(FX - 6, FY - 6, FW() + 12, FH() + 12);
-      c.save(); c.globalAlpha = .15; paint(c, FX, FY, FW(), FH()); c.restore();
-      c.strokeStyle = '#ffffff20'; c.lineWidth = 1; for (let i = 1; i < cols; i++) { c.beginPath(); c.moveTo(FX + FW() * i / cols, FY); c.lineTo(FX + FW() * i / cols, FY + FH()); c.stroke(); } for (let i = 1; i < rows; i++) { c.beginPath(); c.moveTo(FX, FY + FH() * i / rows); c.lineTo(FX + FW(), FY + FH() * i / rows); c.stroke(); }
+      c.fillStyle = '#3d2b3d'; c.fillRect(FX() - 6, FY - 6, FW() + 12, FH() + 12);
+      c.save(); c.globalAlpha = .15; paint(c, FX(), FY, FW(), FH()); c.restore();
+      c.strokeStyle = '#ffffff20'; c.lineWidth = 1; for (let i = 1; i < cols; i++) { c.beginPath(); c.moveTo(FX() + FW() * i / cols, FY); c.lineTo(FX() + FW() * i / cols, FY + FH()); c.stroke(); } for (let i = 1; i < rows; i++) { c.beginPath(); c.moveTo(FX(), FY + FH() * i / rows); c.lineTo(FX() + FW(), FY + FH() * i / rows); c.stroke(); }
       // sand timer bar
-      c.fillStyle = '#00000040'; c.fillRect(FX, 40, FW(), 8); c.fillStyle = time / tmax < .25 ? '#ff6b6b' : '#ffd166'; c.fillRect(FX, 40, FW() * Math.max(0, time / tmax), 8);
+      c.fillStyle = '#00000040'; c.fillRect(FX(), 40, FW(), 8); c.fillStyle = time / tmax < .25 ? '#ff6b6b' : '#ffd166'; c.fillRect(FX(), 40, FW() * Math.max(0, time / tmax), 8);
       feel.begin(c);
       for (const p of pieces) {
         const lift = p === held ? 4 : 0;
         if (!p.done) { c.fillStyle = '#00000050'; c.fillRect(p.x + 4, p.y + 5, p.w, p.h); }
         c.save(); c.beginPath(); c.rect(p.x - lift, p.y - lift, p.w, p.h); c.clip();
-        paint(c, p.x - lift - (p.tx - FX), p.y - lift - (p.ty - FY), FW(), FH());
+        paint(c, p.x - lift - (p.tx - FX()), p.y - lift - (p.ty - FY), FW(), FH());
         c.restore();
         if (!p.done) { c.strokeStyle = p === held ? '#ffd166' : '#ffffffa0'; c.lineWidth = 2; c.strokeRect(p.x - lift, p.y - lift, p.w, p.h); }
       }
@@ -117,7 +120,7 @@ export default {
   title: 'Jigsaw Six',
   tag: 'Casual · Puzzle',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxH: 800, maxW: 1400,
   goal: 30,
   hint: 'Drag the pieces into the frame where they belong; they snap in when close. Finish the picture before the sand runs out.',
   make,
