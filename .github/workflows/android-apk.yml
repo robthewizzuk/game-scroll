@@ -10,7 +10,9 @@ name: Android APK
 on:
   push:
     branches: [main]
-    paths-ignore: ['docs/**', '**/*.md', 'site/**', 'workers/**', 'store/**', '.github/ISSUE_TEMPLATE/**']  # not in the app
+    # not in the app: games stream from the games host (games-r2.yml publishes them), so a merge that only
+    # changes games makes no new app build
+    paths-ignore: ['src/games/**', 'docs/**', '**/*.md', 'site/**', 'workers/**', 'store/**', '.github/ISSUE_TEMPLATE/**']
   workflow_dispatch:
 
 permissions:

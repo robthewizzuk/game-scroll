@@ -5,7 +5,7 @@ app, a signed and shrunk release app bundle (`.aab`), and uploads it to Play's *
 track. Testers then install and update it from the Play Store like any other app.
 
 - **Pull requests:** builds the bundle unsigned, to catch a broken store build before merging. Nothing is uploaded.
-- **Every push to main:** builds it signed and uploads it to internal testing.
+- **Every push to main that changes the app:** builds it signed and uploads it to internal testing. A merge that only changes games (`src/games/`), docs, the site or the api makes no new build: games stream from the games host, so players get them without an app update.
 - **Run workflow** (GitHub → Actions → Google Play): the same on demand, with a choice of track
   (internal, closed = `alpha`, open = `beta`) and of status (`completed` goes straight to testers,
   `draft` waits in Play Console for you to roll it out).
