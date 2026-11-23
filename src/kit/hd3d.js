@@ -561,6 +561,8 @@ export const HD = {
   shadowColour: false,
   /** WebGPU: true draws every caster's shadow with its look (three's way), to compare; by default a caster that can't cut holes in its shadow (no alphaTest, alpha hashing or mask) draws it with three's plain shadow material, one shader for all such casters. Before the shaders are built. */
   shadowLook: false,
+  /** Casters draw both their sides into the shadow maps (from the near side, so no lit line along a joint where two things touch). false: only the side turned away from the light, as three does (then v.shadowsDirty()), to compare. */
+  solidShadows: true,
   /** WebGPU: a sun's shadow map and its kept copy hold 16-bit depth (8 MB for a 2048 map where it was 16: half the memory, and half of what every pass on it loads and stores), for maps made from then on. false: 24 bits in 32, as three makes them, to compare. Lamps and spots keep 24. */
   shadow16: true,
   /** WebGPU: the effect steps' pictures (bloom, bounce light, reflections, the volumetric mix, depth of field, motion blur, screen effects, sun shafts) hold a colour in 4 bytes (rg11b10ufloat, where the chip can draw into it) and not 8; false: half floats of four channels, to compare. The chain is built again when it changes. */
@@ -3505,6 +3507,7 @@ export class HDView {
       if (sf) { const on = HD.shadowBody !== false; if (o.castShadow !== on) { o.castShadow = on; for (let j = 0; j < sf.length; j++) sf[j].castShadow = !on; } }
       if (!o.castShadow) { if (o.layers.mask & SH_BITS) o.layers.mask &= ~SH_BITS; return; }
       if (!gpu) ownDepthMat(o);
+      solidShadow(o);
       const e = o.matrixWorld.elements, w = (o.id % 89) + 1, held = (o.layers.mask & HOLD_BIT) !== 0;
       let h = ((o.geometry?.id ?? 0) % 97 * .37 + e[0] * 1.3 + e[1] * 1.7 + e[2] * 2.3 + e[4] * 2.9 + e[5] * 3.1 + e[6] * 3.7 + e[8] * 4.1 + e[9] * 4.3 + e[10] * 4.7 + e[12] * 5.3 + e[13] * 5.9 + e[14] * 6.1 + (held ? .5 : 0)) * w;
       let wide = false, copies = 1, ball = false;   // instanced things and things placed on the chip: counted for every light (their bounds move without the object)
@@ -5366,6 +5369,24 @@ let SH_H = new Float64Array(40); const SH_S = new Sphere(), SH_P = new Vector3()
 const SKIN_DEPTH = new MeshDepthMaterial();
 const INST_DEPTH = new MeshDepthMaterial(), INST_COL_DEPTH = new MeshDepthMaterial();
 const BATCH_DEPTH = new MeshDepthMaterial(), BATCH_COL_DEPTH = new MeshDepthMaterial();
+// A caster draws both its sides into the shadow maps (three draws only the side turned away from the light). From its far
+// side alone, a thing that touches another (a wall under a ceiling, a skirting board on a wall, a box on the floor) is the
+// shadow there at the very surface it touches: whatever is within the depth bias and a texel's slope of that surface is lit,
+// and at a joint that is a thin line of sun along it, on WebGL and WebGPU alike (the contact shadows hid most of it on
+// WebGPU). With the near side in the map the shadow at a joint starts the thing's whole thickness away. A lit surface is
+// then tested against itself, which the normal offset (normalBias, every light the kit makes has one) keeps clean: the
+// look-up point stands that far out along the surface's normal, so the surface is that far / cos(angle) behind it along
+// the light. A one-sided sheet casts from either side now, as a one-sided wall turned away from the sun already did.
+// HD.solidShadows = false gives three's own back again (and puts back what it changed).
+function solidShadow(o) {
+  const m = o.material; if (!m) return;
+  if (Array.isArray(m)) { for (let i = 0; i < m.length; i++) solidSide(m[i]); } else solidSide(m);
+}
+function solidSide(m) {
+  const on = HD.solidShadows !== false, mine = m.userData.gsSolid === true;
+  if (on && !mine && m.side === 0 && m.shadowSide == null) { m.shadowSide = DoubleSide; m.userData.gsSolid = true; }
+  else if (!on && mine) { m.shadowSide = null; delete m.userData.gsSolid; }
+}
 function ownDepthMat(o) {
   if (o.isInstancedMesh2 || o.isDetailMesh || o.isCutMesh || o.morphTexture || o.morphTargetInfluences) return;
   if (o.customDepthMaterial && !o.userData.gsOwnDepth) return;
@@ -5449,18 +5470,20 @@ function remember(o, sig, key, mat, g) {
 // How far a sun's shadow test is pushed back towards the light (its depth bias), in metres: a few millimetres and a quarter of a
 // texel of its map, never under four steps of a 16-bit map (hd3d-gpu.js SHADOW_16). It was a flat 4.8 cm (.0004 of follow()'s
 // 119 m) and 3 cm in fit(): every surface within that of the back of what shades it was lit, so light leaked along every joint
-// of walls and ceilings in a line and under things standing on the ground. The map holds the backs of things (three draws a
-// shadow from their far side), so a lit surface is never tested against itself and needs no more; the normal offset
-// (normalBias) still keeps a surface turning away from the light from shading itself.
+// of walls and ceilings in a band and under things standing on the ground. A lit surface is tested against its own near
+// side in the map (solidShadow), which the normal offset (normalBias, set here too) keeps clean, so it needs no more.
 const BIAS_M = .006;
 function followBias(s, size) {
   const c = s.shadow.camera, depth = c.far - c.near, tex = 2 * size / (s.shadow.mapSize.x || 1024);
   s.shadow.bias = -Math.max((BIAS_M + tex * .25) / depth, 4 / 65535);
+  // (the normal offset: 4 cm, and never under most of a texel: a lit surface is tested against its own near side in the
+  // map, solidShadow, and a texel's depth across a slope must stay inside it)
+  s.shadow.normalBias = Math.max(.04, tex * .6);
 }
 export function sun(col = '#fff2d8', i = 3, size = 18, dir = [-.45, 1, .35]) {
   const s = new DirectionalLight(col, i), c = s.shadow.camera, d = new Vector3(...dir).normalize(), want = d.clone();
   s.castShadow = true; c.left = c.bottom = -size; c.right = c.top = size; c.near = 1; c.far = 120;
-  s.shadow.normalBias = .04; s.shadow.radius = 2; followBias(s, size);
+  s.shadow.radius = 2; followBias(s, size);
   s.setTier = T => { s.tierShadow = T.shadow; s.castShadow = T.shadow > 0; if (T.shadow && s.shadow.mapSize.x !== T.shadow * 2) shadowSize(s.shadow, T.shadow * 2); if (!s.fitted) followBias(s, size); };
   s.dir = d;
   // soft shadows that stay sharp where things touch and spread with height (PCSS on WebGPU, hd3d-gpu.js
@@ -5478,7 +5501,7 @@ export function sun(col = '#fff2d8', i = 3, size = 18, dir = [-.45, 1, .35]) {
     return s;
   };
   s.follow = (x, y, z) => {
-    if (s.fitted) { s.fitted = false; c.left = c.bottom = -size; c.right = c.top = size; c.near = 1; c.far = 120; c.updateProjectionMatrix(); followBias(s, size); s.shadow.normalBias = .04; }
+    if (s.fitted) { s.fitted = false; c.left = c.bottom = -size; c.right = c.top = size; c.near = 1; c.far = 120; c.updateProjectionMatrix(); followBias(s, size); }
     if (HD.shadowTiles === false) {
       const tx = 2 * size / s.shadow.mapSize.x; x = Math.round(x / tx) * tx; z = Math.round(z / tx) * tx;
       s.target.position.set(x, y, z); s.position.set(x + d.x * 50, y + d.y * 50, z + d.z * 50); s.target.updateMatrixWorld();

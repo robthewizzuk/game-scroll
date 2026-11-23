@@ -381,9 +381,13 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   off first (the photoreal room with `no=bounce,room,live,rt`). The sun's bias was a flat 4.8 cm until 11-23; it is
   now a few millimetres and a quarter texel (`BIAS_M`, `followBias` in hd3d.js). Screen-space contact shadows don't
   catch it: their slack is bigger than the band.
-  On WebGL a one-pixel lit line stays along those joints after that (only with the sun on; not the bias, the normal
-  offset, the kept tiles or cache, the recipes' bumps, nor pieces that only touch: a ceiling resting on its walls has it
-  too). Not found yet.
+  A one-pixel lit line stayed along those joints after that (on WebGPU too, mostly hidden by its contact shadows), at
+  any bias and with no blur: three draws a caster's far side into the map, so at a joint the wall is tested against the
+  very surface it touches (a ceiling's underside, seen by a low sun almost edge on), and a texel's slope of depth is
+  enough to light it. Casters now draw both sides (`solidShadow` in hd3d.js, `HD.solidShadows`), so the shadow at a
+  joint starts the thing's whole thickness away; the normal offset keeps a lit surface from shading itself. A full redraw
+  of a map then fills 1.4 to 2 times as much (SwiftShader, 1,500 boxes: 480 to 710 ms before, 970 after, raster bound); kept
+  copies and tiles mean few full redraws. Seeing the line, look at what the map holds before the numbers.
 - three's shadow pass gives a caster's shadow shader the material's whole colour (`_getShadowNodes`: `colorNode =
   map.a * colorNode.a`) whenever it has a map or a colour node, for an alpha that only alphaTest, alphaHash or a mask
   node uses. The kit's shadow maps keep depth only, so every look became its own shadow shader reading 5 to 14

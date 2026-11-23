@@ -128,5 +128,11 @@ import assert from 'node:assert/strict';
     assert.ok(finite(t) && d.top && Math.abs(mid[1] - .75) < .03, 'a tablecloth lies on the top: its middle at ' + mid[1].toFixed(3));
     assert.ok(edge[1] < .6 && Math.abs(edge[2]) < .45 && corner[1] < .65, 'and hangs over the edges: the middle of one edge at ' + edge.map(x => x.toFixed(2)) + ', a corner at ' + corner.map(x => x.toFixed(2)));
     assert.ok(stretch(t) < 1.15, 'without stretching (' + stretch(t).toFixed(3) + ')');
+    assert.ok(d.cols >= 36 && t.mesh.geometry.attributes.uv?.count === t.N, 'in points a few centimetres apart (' + d.cols + ' across), with where each is on the cloth for a woven look');
+    // once fallen it rests: frames cost nothing and move nothing, until something moves it (indoors, open 0, no wind reaches it)
+    const was = t.P.slice(), rt = performance.now(); run(t, 1); const restMs = (performance.now() - rt) / 60;
+    assert.ok(t.rested && t.P.every((v, i) => v === was[i]) && restMs < .05, 'at rest it stays as it is, at no cost (' + restMs.toFixed(4) + ' ms a frame)');
+    const y0 = d.at(d.cols >> 1, d.rows >> 1)[1]; d.top.set([d.top.a[0], d.top.a[1] + .01, d.top.a[2]]); run(t, .2);
+    assert.ok(!t.rested && finite(t) && d.at(d.cols >> 1, d.rows >> 1)[1] > y0 + .008, 'and moves again when the table under it does (' + y0.toFixed(3) + ' to ' + d.at(d.cols >> 1, d.rows >> 1)[1].toFixed(3) + ')');
   }
 }

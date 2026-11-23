@@ -4872,7 +4872,7 @@ export interface ClothPart {
   /** Curtains on a rail from `from` to `to`, hanging `drop` metres, hooked along the top in pleats: gather (cloth width / rail width, 2), folds (pleats along the rail; one every 12 cm). No wind by default (open: 0). */
   curtain(o?: ClothPieceOptions & { from?: Arr3; to?: Arr3; drop?: number; gather?: number; folds?: number | null }): ClothPiece;
   /** A tablecloth: at, the middle of the table's top; size [width, depth]; overhang (.25); thick (.04); turn (radians about up). The top becomes a solid box (piece.top) and the cloth is let fall for settle seconds (1.5) at once. */
-  drape(o?: ClothPieceOptions & { at?: Arr3; size?: [number, number]; overhang?: number; thick?: number; turn?: number; settle?: number }): ClothPiece & { top: ClothSolid };
+  drape(o?: ClothPieceOptions & { at?: Arr3; size?: [number, number]; overhang?: number; thick?: number; turn?: number; /** seconds it is let fall before the first frame (1.2); after that it rests, at no cost, until something moves it */ settle?: number; /** its points a metre (20) */ fine?: number }): ClothPiece & { top: ClothSolid };
   /** Lets the cloth hang for this many seconds now, before it is drawn, so a scene starts with it at rest. */
   settle(seconds?: number): ClothPart;
   /** A cloth of your own: cols x rows points at place(i, j); pins: the points (j * cols + i) held where they start. */
@@ -4953,7 +4953,7 @@ export interface OutdoorsPart {
    * Make it and its pieces in make() (a piece added later starts as made); clear() in reset(); update(dt) each frame. wind: a gs.outdoors Wind (gusts
    * where each piece is) or { x, z } metres a second (3 along x without one); ground: a height or (x, z) => height; steps: small steps a frame (4).
    */
-  Cloth: new (view: Loose | null, o?: { /** Left out: the Wind the game made (else a breeze of 3). */ wind?: WindPart | { x?: number; y?: number; z?: number } | null; link?: boolean; fine?: number; ground?: number | ((x: number, z: number) => number) | null; rough?: number; /** the soft bright edge of woven cloth seen at a slant (0; cotton .4, velvet 1) */ sheen?: number; steps?: number; /** a World3D: its bodies near the cloth are solids it goes round by themselves. Left out: the one the game made; false: none. */ world?: Loose | false }) => ClothPart;
+  Cloth: new (view: Loose | null, o?: { /** Left out: the Wind the game made (else a breeze of 3). */ wind?: WindPart | { x?: number; y?: number; z?: number } | null; link?: boolean; fine?: number; ground?: number | ((x: number, z: number) => number) | null; rough?: number; /** the soft bright edge of woven cloth seen at a slant (0; cotton .4, velvet 1) */ sheen?: number; /** how much linen's uneven threads and mottling show, 0 to 1 (0: plain) */ weave?: number; steps?: number; /** a World3D: its bodies near the cloth are solids it goes round by themselves. Left out: the one the game made; false: none. */ world?: Loose | false }) => ClothPart;
   /**
    * One wind for a world: made in make() or reset(), everything else the game makes there is blown by it with nothing to pass: grass and meadows, trees and plants, rain and snow,
    * flags and washing (Cloth), smoke in the open (Gas), particles, the sea's swell and prints in sand. at(x, z) for bullets and your own things.

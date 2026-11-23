@@ -4249,7 +4249,9 @@ update(dt) { wind.update(dt); cloth.update(dt); }        // after whatever its p
   over a table (its top becomes a solid box, `piece.top`) and lets it fall, so it starts hanging with its corners
   folded. `cloth.settle(seconds)` lets any cloth hang that long at once, before the first frame. Both have no
   wind (`open: 0`) unless given some. `new Cloth(view, { sheen: .4 })` gives woven cloth its soft bright edge seen
-  at a slant (velvet 1).
+  at a slant (velvet 1), and `weave: .8` linen's uneven thick and thin threads and its mottling. A tablecloth's
+  points are 5 cm apart (`fine: 20`), fine enough for the cone folds at its corners; once it has fallen it rests
+  and costs nothing a frame, until the wind, a body, a pin or the table moves it.
 - **The world's still things.** With a `gs.physics3d` `World3D` (the game's own is found by itself), cloth
   goes round what stands still in it as well as round its moving bodies: walls, posts and crates made with
   `shape()` or `shapes()` (boxes, balls and capsules: the nearest to each piece, looked for again as it

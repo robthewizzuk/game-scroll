@@ -7,7 +7,7 @@ const fs = require('fs'), path = require('path');
   const argv = process.argv.slice(2), gpu = argv.includes('--webgpu'), [dir, ...q] = argv.filter(a => !a.startsWith('--'));
   if (!dir) { console.log('usage: photoreal.cjs <dir> [pick=room,still,street,cars] [w=960] [h=720] [tier=3] [--webgpu]'); process.exit(2); }
   const vite = await import('vite'), port = +(process.env.PORT || 4191);
-  const server = await vite.createServer({ server: { port }, mode: 'bundled', logLevel: 'error' }); await server.listen();
+  const server = await vite.createServer({ server: { port, hmr: false, watch: null }, mode: 'bundled', logLevel: 'error' }); await server.listen();
   const icd = path.join(path.dirname(chromium.executablePath()), 'vk_swiftshader_icd.json');
   const b = await chromium.launch(gpu
     ? { args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--use-angle=vulkan', '--enable-features=Vulkan'], env: { ...process.env, VK_ICD_FILENAMES: icd } }
