@@ -1129,6 +1129,8 @@ const tourDriver={games:()=>GAMES,active:()=>active,was:null,
   full(on){const s=active;if(!s||!canFull(s.def))return false;if(on)enterFull(s);else if(isFull(s))leaveFull();return isFull(s)},   // Next Gen: the way it's played
   end(){if(!guest)return;guest=null;stay=false;filter=this.was;rebuild()}};
 addEventListener('gs-tour',()=>import('./tour.js').then(m=>m.openTour(tourDriver)));
+// the QA panel's HDR check (src/hdrcheck.js): white tiles past paper white, to see whether HDR reaches this screen
+addEventListener('gs-hdrcheck',()=>import('./hdrcheck.js').then(m=>m.openHdrCheck()).catch(e=>console.warn('hdr check',e)));
 addEventListener('keydown',e=>{if(e.key==='F3'){frameLab();e.preventDefault()}});
 let lastT=performance.now(),nextAt=0,stay=false;   // stay: the tour's test scenes are flying, with no card and no round
 // A 2D game on a big screen (a foldable opened up) draws twice a phone's pixels each frame. If it can't keep

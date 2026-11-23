@@ -84,6 +84,27 @@ globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; glob
   assert.equal(pickRate([60, 90, 120, 144], 120), 120, 'a 120 fps game on a 144 Hz screen: 120');
   assert.equal(pickRate([90, 144], 60), 144, 'no rate its frames fit evenly: the fastest');
   assert.equal(pickRate([], 60), 0, 'rates unknown: no wish');
+  // HDR (screenrate.js): the window asks for HDR once HDR frames have drawn a moment, lets go a moment after the last;
+  // a view's highlights go as far past white as the screen can show now, at most 2x
+  {
+    const { askHdr, hdrShown, holdHdr, hdrRoom, HDR_CAP } = await import('../../src/kit/screenrate.js');
+    const sent = [], send = o => { sent.push(o.on ? o.headroom : 0); };
+    assert.equal(askHdr(0, send), false, 'no HDR frames: no ask'); assert.equal(sent.length, 0, 'and nothing sent (never asked)');
+    hdrShown(10); assert.equal(askHdr(20, send), false, 'one frame is a card scrolled past');
+    for (let t = 20; t <= 300; t += 16) hdrShown(t);
+    assert.equal(askHdr(300, send), true, 'frames for a moment: asked'); assert.deepEqual(sent, [HDR_CAP], 'with room for 2x');
+    askHdr(316, send); assert.equal(sent.length, 1, 'asked once, not every refresh');
+    assert.equal(askHdr(1000, send), true, 'a short pause keeps it'); assert.equal(askHdr(2000, send), false, 'let go after the last frame');
+    assert.deepEqual(sent, [HDR_CAP, 0]);
+    holdHdr(4); askHdr(2100, send); assert.equal(sent.at(-1), 4, 'the HDR check holds it with room for 4x');
+    holdHdr(0); askHdr(2200, send); assert.equal(sent.at(-1), 0, 'and lets go when closed');
+    assert.equal(hdrRoom(0, false), HDR_CAP, 'not Android: the browser and system fit it to the screen');
+    assert.equal(hdrRoom(0, true), 1, 'Android that does not say its headroom: nothing past white');
+    assert.equal(hdrRoom(1, true), 1, 'a screen with no room now (before the window is HDR, bright sun): none');
+    assert.equal(hdrRoom(1.6, true), 1.6, 'what the screen has'); assert.equal(hdrRoom(5, true), HDR_CAP, 'at most 2x');
+    const { srgbEnc } = await import('../../src/kit/hd3d-gpu.js');
+    assert.ok(Math.abs(srgbEnc(1) - 1) < 1e-9, 'paper white is 1'); assert.ok(Math.abs(srgbEnc(2) - 1.353) < .001, '2x the light is 1.35 encoded, not 2');
+  }
   const sp = await import('../../src/kit/speed.js');
   const ng = { id: 'kt-ng', era: 'nextgen', fps: 60 }, flat = { id: 'kt-2d', fps: 30 };
   assert.equal(sp.screenWant(ng), 0, 'no rates known (the web): no wish');

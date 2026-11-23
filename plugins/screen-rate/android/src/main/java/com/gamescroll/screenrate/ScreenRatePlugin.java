@@ -2,6 +2,7 @@ package com.gamescroll.screenrate;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.pm.ActivityInfo;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Handler;
@@ -18,6 +19,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 
 /**
  * The screen's refresh rates, and a wish for one while a game plays (src/kit/screenrate.js). A web
@@ -34,11 +36,25 @@ import java.util.TreeSet;
  * vote on the web view (what adaptive refresh listens to). It's a wish: the phone's own settings
  * (Samsung's Motion smoothness, battery saver, Game Booster) can still overrule it. Kept across a fold
  * or unfold (the other screen has other modes) and a return to the app.
+ *
+ * HDR: get() also says { hdr, ratio, ratioKnown, hdrOn }: hdr whether the screen can show HDR at all,
+ * ratio how many times paper white the brightest pixel can be right now (Android 14+: it changes with the
+ * screen's brightness and what is shown; 1 when nothing asks for HDR), ratioKnown whether the phone says.
+ * hdr({ on, headroom }) puts the window in HDR mode while a Next Gen view draws an HDR picture
+ * (src/kit/screenrate.js askHdr): Android shows nothing brighter than white from an app that doesn't ask
+ * (ActivityInfo.COLOR_MODE_HDR, Android 14+), and on Android 15+ how far past white it may go (the
+ * window's desired HDR headroom: a game mixed with the app's own white text wants about 2x, not the
+ * screen's full 5-8x, which costs power and dims the rest). Off again, the window is a plain SDR one.
+ * The ratio changes are sent to the page as 'hdrRatio' events ({ ratio }).
  */
 @CapacitorPlugin(name = "ScreenRate")
 public class ScreenRatePlugin extends Plugin {
     private volatile float want = 0;
+    private volatile boolean hdrOn = false;
+    private volatile float headroom = 2;
     private DisplayManager.DisplayListener listener;
+    private Display ratioOf = null;
+    private Consumer<Display> ratioListener = null;
 
     @Override
     public void load() {
@@ -48,18 +64,38 @@ public class ScreenRatePlugin extends Plugin {
             @Override public void onDisplayAdded(int id) {}
             @Override public void onDisplayRemoved(int id) {}
             // a fold or unfold, or the phone changed the mode: the wish again, for this screen's modes
-            @Override public void onDisplayChanged(int id) { if (want > 0) apply(); }
+            @Override public void onDisplayChanged(int id) { if (want > 0) apply(); watchRatio(); }
         };
         dm.registerDisplayListener(listener, new Handler(Looper.getMainLooper()));
+        watchRatio();
     }
 
     @Override
-    protected void handleOnResume() { if (want > 0) apply(); }
+    protected void handleOnResume() { if (want > 0) apply(); if (hdrOn) applyHdr(); watchRatio(); }
 
     @Override
     protected void handleOnDestroy() {
         DisplayManager dm = (DisplayManager) getContext().getSystemService(Context.DISPLAY_SERVICE);
         if (dm != null && listener != null) dm.unregisterDisplayListener(listener);
+        unwatchRatio();
+    }
+
+    // Android 14+: the screen's HDR/SDR ratio as it changes (a fold or unfold is another screen: watched anew)
+    private void watchRatio() {
+        if (Build.VERSION.SDK_INT < 34) return;
+        Display d = display();
+        if (d == null || d == ratioOf) return;
+        unwatchRatio();
+        if (!d.isHdrSdrRatioAvailable()) return;
+        ratioOf = d;
+        ratioListener = disp -> { JSObject o = new JSObject(); o.put("ratio", disp.getHdrSdrRatio()); notifyListeners("hdrRatio", o); };
+        try { d.registerHdrSdrRatioChangedListener(getContext().getMainExecutor(), ratioListener); } catch (Exception e) { ratioOf = null; ratioListener = null; }
+    }
+
+    private void unwatchRatio() {
+        if (Build.VERSION.SDK_INT < 34 || ratioOf == null || ratioListener == null) return;
+        try { ratioOf.unregisterHdrSdrRatioChangedListener(ratioListener); } catch (Exception e) { /* already gone */ }
+        ratioOf = null; ratioListener = null;
     }
 
     private Display display() {
@@ -98,7 +134,45 @@ public class ScreenRatePlugin extends Plugin {
         o.put("hz", Math.round(hz));
         o.put("rates", rates);
         o.put("arr", arr);
+        boolean hdr = false, known = false;
+        float ratio = 1;
+        if (d != null) {
+            Display.HdrCapabilities caps = d.getHdrCapabilities();
+            hdr = caps != null && caps.getSupportedHdrTypes().length > 0;
+            if (Build.VERSION.SDK_INT >= 34) { hdr = hdr || d.isHdrSdrRatioAvailable(); known = d.isHdrSdrRatioAvailable(); if (known) ratio = d.getHdrSdrRatio(); }
+        }
+        o.put("hdr", hdr);
+        o.put("ratio", ratio);
+        o.put("ratioKnown", known);
+        o.put("hdrOn", hdrOn);
         call.resolve(o);
+    }
+
+    @PluginMethod
+    public void hdr(PluginCall call) {
+        hdrOn = Boolean.TRUE.equals(call.getBoolean("on", false));
+        Double h = call.getDouble("headroom", 2.0);
+        headroom = h == null || h.isNaN() ? 2 : (float) Math.max(1, Math.min(8, h));
+        applyHdr();
+        JSObject o = new JSObject();
+        o.put("hdrOn", hdrOn);
+        o.put("applied", Build.VERSION.SDK_INT >= 34);
+        call.resolve(o);
+    }
+
+    // (Android 8 to 13 have the HDR colour mode too, but it shows nothing past white there, and on some
+    // screens it switches the panel's whole mode: only Android 14+)
+    private void applyHdr() {
+        if (Build.VERSION.SDK_INT < 34) return;
+        Activity a = getActivity();
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            Window win = a.getWindow();
+            if (win == null) return;
+            int mode = hdrOn ? ActivityInfo.COLOR_MODE_HDR : ActivityInfo.COLOR_MODE_DEFAULT;
+            if (win.getColorMode() != mode) win.setColorMode(mode);
+            if (Build.VERSION.SDK_INT >= 35) win.setDesiredHdrHeadroom(hdrOn ? headroom : 0);
+        });
     }
 
     @PluginMethod

@@ -26,7 +26,8 @@ import { sound } from './sfx.js';
 import { hapticSettings } from './kit/device.js';
 import { rng as makeRng } from './kit/math.js';
 import { screenHz, fpsFor, fpsPick, phoneClass, settledFor, speed } from './kit/speed.js';
-import { gpuName, hasWebGPU, gpuPick } from './kit/gpu.js';
+import { gpuName, hasWebGPU, gpuPick, hdrFacts } from './kit/gpu.js';
+import { screen as scr } from './kit/screenrate.js';
 import { power } from './kit/power.js';
 import { textStats } from './kit/texts.js';
 import { prefs } from './kit/prefs.js';
@@ -221,6 +222,11 @@ export async function checkPlugins(cap = Capacitor, limit = PLUGIN_LIMIT) {
 /* ---------- the phone ---------- */
 const heatWord = h => ['cool', 'warm', 'hot'][h] || 'cool';
 export const powerNow = () => ({ level: power.known ? power.level : null, charging: power.charging, heat: power.heat, saver: power.saver });
+/** HDR output in a few words: what the screen says, whether the Next Gen views draw past white, the window and the screen's headroom. */
+export function hdrLine() {
+  const f = hdrFacts();
+  return `HDR ${f.on ? 'on' : f.screen ? 'off' : 'no'}${f.why && f.screen ? ` (${f.why})` : ''}${f.canvas ? ` · canvas ${f.canvas}` : ''}${scr.hdrOn ? ' · window HDR' : ''}${scr.ratio ? ` · headroom ${scr.ratio.toFixed(2)}x` : ''}`;
+}
 /** What this phone is, for a report's first lines. */
 export async function phone() {
   const i = perf.info();
@@ -229,7 +235,7 @@ export async function phone() {
     screen: `${Math.round(screen.width)} x ${Math.round(screen.height)} at ${+devicePixelRatio.toFixed(2)}x`, hz: screenHz(),
     chip: gpuName() || 'unknown', webgpu: await hasWebGPU(), gpuPick: gpuPick(), klass: phoneClass(),
     cores: navigator.hardwareConcurrency || null, memory: navigator.deviceMemory || null,
-    fpsPick: fpsPick(), reduceMotion: prefs.reduceMotion,
+    fpsPick: fpsPick(), reduceMotion: prefs.reduceMotion, hdr: hdrLine(),
   };
 }
 
@@ -371,7 +377,7 @@ export function head(t, what, extra = '') {
   const p = t.phone;
   return [
     `Game Scroll ${what} · ${t.at.slice(0, 16).replace('T', ' ')} UTC · build ${p.build} · took ${Math.floor(t.took / 60)} min ${t.took % 60} s${extra}`,
-    `\nPHONE: ${p.model} · ${p.os} · ${p.form} screen ${p.screen} · ${p.hz} Hz · ${p.chip} · WebGPU ${p.webgpu ? 'yes' : 'no'} (set to ${p.gpuPick}) · ${p.klass} class${p.cores ? ` · ${p.cores} cores` : ''}${p.memory ? ` · ${p.memory} GB` : ''}`,
+    `\nPHONE: ${p.model} · ${p.os} · ${p.form} screen ${p.screen} · ${p.hz} Hz · ${p.chip} · WebGPU ${p.webgpu ? 'yes' : 'no'} (set to ${p.gpuPick})${p.hdr ? ` · ${p.hdr}` : ''} · ${p.klass} class${p.cores ? ` · ${p.cores} cores` : ''}${p.memory ? ` · ${p.memory} GB` : ''}`,
     `POWER: ${battery(t.powerBefore)} then ${battery(t.powerAfter)} · ${heatWord(t.powerBefore.heat)} then ${heatWord(t.powerAfter.heat)}${t.powerAfter.saver ? ' · battery saver on' : ''}`,
     `SETTINGS: frame rate ${p.fpsPick} · reduce motion ${p.reduceMotion ? 'on' : 'off'}`,
   ];

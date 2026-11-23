@@ -323,6 +323,53 @@ async function bloomScene() {
   if (bad.length) throw new Error('bloom: ' + bad.join('; '));
   return [big.toDataURL(), `${window.__hd.info.backend}: of 255, a white wall +${wallUp.toFixed(1)}, beside a lamp +${near.toFixed(1)}, far from it +${far.toFixed(1)}, an eighth of the picture below a big bright thing +${wash.toFixed(1)}, the brightest flare ghost +${ghost.toFixed(1)}`];
 }
+// HDR output (PICK=gpu-hdr Q=hdr, --webgpu): what the canvas holds past paper white, read back from it as half floats (a
+// saved picture stops at white). A lamp, an orange and a blue glow and a sunlit box, drawn with the headroom the view
+// gets on a 2x screen and again as the view had it before 11-23 (2 encoded, near 5x the light). Three panels: the
+// picture as an SDR screen shows it, then where it goes past white and how far, before and now (dim: up to white;
+// yellow to red: 1x to 2x the light; magenta to white: past 2x, clipped to another colour on a 2x screen).
+// Fails if the brightest pixel asks for more than 2x the light (and the grain), or nothing goes past white at all.
+async function hdrScene() {
+  window.__hd.force = 3;
+  const g = await prepareGPU(); if (!g?.r?.gsHdr) throw new Error('gpu-hdr needs Q=hdr and --webgpu');
+  const W = 240, H = 320, v = new HV({ bg: '#0b1424', fog: 0, env: .25, amb: .15 }), c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+  v.cam.position.set(0, 2.2, 7); v.cam.lookAt(0, 1.2, 0); v.cam.updateMatrixWorld();
+  const sun = gs.hd.sun('#fff2d8', 4, 18, [-.45, 1, .35]); v.scene.add(sun, sun.target); v.sun = sun; sun.follow(0, 0, 0);
+  const ground = new T.Mesh(new T.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), gs.hd.pbr('#5a6a58', { rough: .9 })); ground.receiveShadow = true; v.scene.add(ground);
+  const box = new T.Mesh(gs.hd.rbox(1.4, 1.4, 1.4), gs.hd.pbr('#e8e4dc', { rough: .4 })); box.position.set(-1.6, .7, 0); box.castShadow = box.receiveShadow = true; v.scene.add(box);
+  const ball = (col, glow, px, py) => { const m = new T.Mesh(new T.SphereGeometry(.35, 24, 16), gs.hd.pbr('#000', { glow, glowCol: col })); m.position.set(px, py, 0); v.scene.add(m); };
+  ball('#ffffff', 8, 1.6, 2.6); ball('#ff8a20', 4, .9, 1.2); ball('#3a8cff', 4, 2.3, 1.2);
+  const r = g.r, dev = r.backend.device, half = h => { const e = (h >> 10) & 31, f = h & 1023, s = h >> 15 ? -1 : 1; return s * (e ? e === 31 ? Infinity : Math.pow(2, e - 15) * (1 + f / 1024) : Math.pow(2, -14) * f / 1024); };
+  const dec = e => e <= .04045 ? e / 12.92 : Math.pow((e + .055) / 1.055, 2.4);
+  const read = async () => {
+    for (let i = 0; i < 6; i++) { v.t = 0; v.render(x, W, H); await frame(); }
+    v.t = 0; v.render(x, W, H);
+    const tex = r.backend.context.getCurrentTexture(), tw = tex.width, th = tex.height, bpr = Math.ceil(tw * 8 / 256) * 256;
+    const buf = dev.createBuffer({ size: bpr * th, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), en = dev.createCommandEncoder();
+    en.copyTextureToBuffer({ texture: tex }, { buffer: buf, bytesPerRow: bpr }, [tw, th]); dev.queue.submit([en.finish()]);
+    await buf.mapAsync(GPUMapMode.READ); const u16 = new Uint16Array(buf.getMappedRange().slice(0)); buf.destroy();
+    const sdr = x.getImageData(0, 0, W, H), map = new ImageData(W, H); let top = 0, past = 0, over2 = 0;
+    for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) {
+      const sx = Math.min(tw - 1, Math.floor(px * tw / W)), sy = Math.min(th - 1, Math.floor(py * th / H)), o = sy * bpr / 2 + sx * 4;
+      const l = dec(Math.max(half(u16[o]), half(u16[o + 1]), half(u16[o + 2]))), i = (py * W + px) * 4;
+      top = Math.max(top, l); if (l > 1.02) past++; if (l > 2.02) over2++;
+      const k = l <= 1.02 ? null : l <= 2 ? [255, Math.round(255 * (2 - l)), 0] : [255, Math.round(Math.min(255, 120 * (l - 2))), 255];
+      if (k) { map.data[i] = k[0]; map.data[i + 1] = k[1]; map.data[i + 2] = k[2]; } else for (let j = 0; j < 3; j++) map.data[i + j] = sdr.data[i + j] * .3;
+      map.data[i + 3] = 255;
+    }
+    return { sdr, map, top, past: past / (W * H), over2: over2 / (W * H) };
+  };
+  window.__hd.headroom = dec(2); const was = await read();
+  window.__hd.headroom = 2; const now = await read(); delete window.__hd.headroom;
+  const big = document.createElement('canvas'); big.width = W * 3; big.height = H; const bx = big.getContext('2d');
+  bx.putImageData(now.sdr, 0, 0); bx.putImageData(was.map, W, 0); bx.putImageData(now.map, W * 2, 0);
+  const pc = f => (100 * f).toFixed(1) + '%', bad = [];
+  // (the film grain goes on after, a few hundredths either way: up to about 2.1x)
+  if (!(now.top <= 2.15)) bad.push(`the brightest pixel asks for ${now.top.toFixed(2)}x the light of paper white on a 2x screen`);
+  if (!(now.past > .002)) bad.push('nothing went past white');
+  if (bad.length) throw new Error('hdr: ' + bad.join('; '));
+  return [big.toDataURL(), `webgpu hdr: before, brightest ${was.top.toFixed(2)}x paper white, ${pc(was.past)} of the picture past white, ${pc(was.over2)} past 2x; now ${now.top.toFixed(2)}x, ${pc(now.past)} past white, ${pc(now.over2)} past 2x`];
+}
 // lens flare and dirt (v.flare): bright lamps in the dark, ghosts mirrored through the middle
 async function flareScene() {
   window.__hd.force = 2;
@@ -1084,7 +1131,7 @@ async function shadowOffScene() {
   v.t = 0; v.render(x, 240, 320);
   return [c.toDataURL(), window.__hd.info.backend];
 }
-const SCENES = { ...Object.fromEntries(Object.entries(CONSOLE).map(([n, k]) => [n, () => consoleScene(k)])), 'shadow-off': () => shadowOffScene(), 'nextgen-tier3': () => nextgen(3), 'dark-tier3': () => dark(3), bloom: () => bloomScene(), 'pulse-two': () => pulseTwoScene(), 'fx-text': () => fxScene('text'), 'fx-parts': () => fxScene('parts'), 'fx-outline': () => fxScene('outline'), 'fx-pixelate': () => fxScene('pixelate'), 'fx-trails': () => fxScene('trails'), 'gpu-fx-glitch': () => fxScene('glitch'), 'gpu-fx-reflect': () => fxScene('reflect'), dust: () => dustScene(), limits: () => limitsScene(), 'fx-probe': () => fxScene('probe'), river: () => riverScene(), flood: () => floodScene(), 'gpu-fluid': () => fluidScene(), 'gpu-grains': () => grainScene(), 'gpu-gas': () => gasScene(), city: () => cityScene(), 'outdoor-tier1': () => outdoor(1), 'outdoor-tier3': () => outdoor(3), 'outdoor-physical': () => outdoor(3, true), 'gpu-cull': () => cullScene(true), 'gpu-cull-cpu': () => cullScene(false), area: () => areaScene(), 'gpu-sss': () => sssScene(), 'gpu-oit': () => oitScene(), flare: () => flareScene(), film: () => filmScene(), 'film-old': () => filmScene('old'), 'gpu-pom': () => pomScene(), batch: () => batchScene(), materials: () => materialsScene(), 'gpu-pcss': () => pcssScene(), rain: () => rainScene(), 'gpu-fog': () => fogScene(), 'gpu-mblur': () => objBlurScene(), 'gpu-gi-none': () => giScene(null), 'gpu-gi-screen': () => giScene('screen'), 'gpu-gi-voxel': () => giScene('voxel'), recipes: () => recipesScene(), 'yard-dusk': () => yardScene('rainy dusk'), 'yard-golden': () => yardScene('golden hour'), 'yard-overcast': () => yardScene('overcast'), 'yard-night': () => yardScene('night rain'), 'yard-fog': () => yardScene('fog'), 'gpu-recipes-near': () => recipesScene(true), wear: () => wearScene(), props: () => propsScene(), sculpt: () => sculptScene(), trees: () => treesScene(), buildings: () => buildingsScene(), humans: () => humansScene(), creatures: () => creaturesScene() };
+const SCENES = { ...Object.fromEntries(Object.entries(CONSOLE).map(([n, k]) => [n, () => consoleScene(k)])), 'shadow-off': () => shadowOffScene(), 'nextgen-tier3': () => nextgen(3), 'dark-tier3': () => dark(3), bloom: () => bloomScene(), 'gpu-hdr': () => hdrScene(), 'pulse-two': () => pulseTwoScene(), 'fx-text': () => fxScene('text'), 'fx-parts': () => fxScene('parts'), 'fx-outline': () => fxScene('outline'), 'fx-pixelate': () => fxScene('pixelate'), 'fx-trails': () => fxScene('trails'), 'gpu-fx-glitch': () => fxScene('glitch'), 'gpu-fx-reflect': () => fxScene('reflect'), dust: () => dustScene(), limits: () => limitsScene(), 'fx-probe': () => fxScene('probe'), river: () => riverScene(), flood: () => floodScene(), 'gpu-fluid': () => fluidScene(), 'gpu-grains': () => grainScene(), 'gpu-gas': () => gasScene(), city: () => cityScene(), 'outdoor-tier1': () => outdoor(1), 'outdoor-tier3': () => outdoor(3), 'outdoor-physical': () => outdoor(3, true), 'gpu-cull': () => cullScene(true), 'gpu-cull-cpu': () => cullScene(false), area: () => areaScene(), 'gpu-sss': () => sssScene(), 'gpu-oit': () => oitScene(), flare: () => flareScene(), film: () => filmScene(), 'film-old': () => filmScene('old'), 'gpu-pom': () => pomScene(), batch: () => batchScene(), materials: () => materialsScene(), 'gpu-pcss': () => pcssScene(), rain: () => rainScene(), 'gpu-fog': () => fogScene(), 'gpu-mblur': () => objBlurScene(), 'gpu-gi-none': () => giScene(null), 'gpu-gi-screen': () => giScene('screen'), 'gpu-gi-voxel': () => giScene('voxel'), recipes: () => recipesScene(), 'yard-dusk': () => yardScene('rainy dusk'), 'yard-golden': () => yardScene('golden hour'), 'yard-overcast': () => yardScene('overcast'), 'yard-night': () => yardScene('night rain'), 'yard-fog': () => yardScene('fog'), 'gpu-recipes-near': () => recipesScene(true), wear: () => wearScene(), props: () => propsScene(), sculpt: () => sculptScene(), trees: () => treesScene(), buildings: () => buildingsScene(), humans: () => humansScene(), creatures: () => creaturesScene() };
 const PICK = new URLSearchParams(location.search).get('pick');
 if (PICK) try { for (const n of PICK.split(',').flatMap(n => KEPT ? [n, n] : [n])) if (n === 'beams') { const [pics, be] = await beamsScene(); [out['beams-sun'], out['beams-lamp'], out['motion-blur']] = pics; backends['beams-sun'] = backends['beams-lamp'] = backends['motion-blur'] = be; } else [out[n], backends[n]] = await SCENES[n](); } catch (e) { out.error = String(e && e.stack || e); }
 else try {

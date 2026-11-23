@@ -186,6 +186,18 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   words lived there made a little garbage at every step. In an `Int32Array(2)` the same fingerprint is about three
   times faster in Chrome, and no faster in Node: time such code in the browser.
 
+- HDR output (`outputType: HalfFloatType`, canvas tone mapping `extended`): the canvas holds sRGB-ENCODED colours, 1
+  paper white, and past 1 the curve goes on. A screen's headroom (Android's HDR/SDR ratio, "2x") is in light: 2x the
+  light is 1.35 encoded, and 2 encoded is about 5x. The view's highlight boost first took the headroom as an encoded
+  number and asked for 5x, clipped to another colour on a 2x screen (`srgbEnc` in hd3d-gpu.js; `PICK=gpu-hdr Q=hdr
+  node scripts/look-compare.cjs save <dir> --webgpu` reads the canvas back as half floats and fails past 2x).
+- Android shows nothing past white from an app whose window doesn't ask for it (`ActivityInfo.COLOR_MODE_HDR`, Android
+  14+; how far past white with `Window.setDesiredHdrHeadroom`, 15+), whatever the canvas holds: screen-rate's `hdr()`
+  asks while a view draws HDR frames (screenrate.js `askHdr`), and the view goes past white only as far as the
+  screen's HDR/SDR ratio says it can now (`hdrRoom`: 1 before the window is HDR, and in bright sun). Whether the
+  web view shows it at all is the QA panel's HDR check on a phone: no test machine can say.
+- A browser that has `getConfiguration()` but leaves `toneMapping` out of its answer has no HDR canvas (it clips at
+  white): gpu.js `canvasMode` takes that as SDR, so the view's highlights stop at white too.
 ## Real surface detail on pieces built apart
 
 `land.rocks()` makes its rock in pieces, and each piece's relief is built on its own (`relief-build.js` `lockBorder`).
