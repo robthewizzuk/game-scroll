@@ -12,6 +12,7 @@ import { simplifierReady } from './sculpt-arrays.js';
 import { THING_KINDS, thingOf, thingSpec } from './gen-things.js';
 import { coat } from './gen-detail.js';
 import { changesOf, planOf, together, change } from './gen-change.js';
+import { crestFor, isSymbol } from './gen-crests.js';
 
 // (the simplifier comes in with the weights: a generated sculpt is thinned the same wherever it is made)
 // (and the word map: words it never saw, to the names it knows, gen-words.js)
@@ -549,7 +550,7 @@ const NAMED_COLOUR = {
 };
 const COLOUR_WORD = new RegExp(`\\b(${Object.keys(NAMED_COLOUR).join('|')})\\b`, 'i');
 // Words that name what a thing is made of or covered in (the dataset's finishes, without wood: the wooden props are already wood)
-const SURFACE_WORD = /\b(rust|rusty|rusted|corroded|runic|runes?|crystal|crystalline|quartz|dragonscale|scaled|scales|reptile|striped|stripes|hazard|emblem|heraldic|crested|metallic|metal|forged|stone|granite|marble|brick|masonry|concrete|cement)\b/i;
+const SURFACE_WORD = /\b(diamond[ -]plated?|tread[ -]?plated?|chequer[ -]?plated?|checker[ -]?plated?|rust|rusty|rusted|corroded|runic|runes?|crystal|crystalline|quartz|dragonscale|scaled|scales|reptile|striped|stripes|hazard|emblem|heraldic|crested|metallic|metal|forged|stone|granite|marble|brick|masonry|concrete|cement|cobbled|cobbles?|cobblestones?|tiled|tiles?|mosaic|asphalt|tarmac|corrugated|galvani[sz]ed|zinc|epoxy|tarp|tarpaulin|canvas|hull|riveted|armou?red|painted|gunmetal|parkeri[sz]ed|anodi[sz]ed|polymer|stippled|palm|skin|fleshy|plastic|fibreglass|rubber|leather|fabric|cloth|woolly|knitted|woven|cardboard|paper|carbon|snow|sand|mud|dirt|straw|thatched|bark|glass|ice|steel|iron|tin|granite|rock|marbled|resin|bitumen)\b/i;
 // Metals named as a colour ('golden pistol', 'silver sword'): on a weapon or a prop they go on its metal parts
 const METAL_WORD = { gold: '#d4a537', golden: '#d4a537', gilded: '#d4a537', silver: '#c8ccd2', chrome: '#e2e6ea', copper: '#b86b3e', bronze: '#9a7038', brass: '#b8913a' };
 // Words for a vehicle's style that are not the style's own name ('fire engine' is a fire truck)
@@ -653,13 +654,15 @@ function builderSpec(spec, input, o) {
   }
   const text = promptOf(input), out = { ...spec };
   delete out.targetSize;   // (a builder makes its thing life size: the network's guess made a 2 m crate and a 1 m pistol)
-  // a surface named in the prompt ('rusty barrel', 'stone car') goes on the builder's main material, the rest of it
-  // its own (a barrel's hoops stay iron); not when the builder is already made of it (a brick house)
+  // a surface named in the prompt ('rusty barrel', 'stone car', 'a cardboard box') goes on the builder's main material,
+  // the rest of it its own (a barrel's hoops stay iron); not when the builder is already made of it (a brick house), nor
+  // for wood (each builder picks its own wood: a wooden crate's planks); a word that puts something on a thing (snowy,
+  // icy, muddy) is not a surface
   const said = text.match(SURFACE_WORD), asked = o.reskin ?? (!!said && !String(out.kind || '').includes(said[1].toLowerCase().replace(/(ic|ed|y|s)$/, '')));
   if (out.materials) out.suggested = out.materials;
   if (o.stuff) out.materials = { main: [o.stuff, o.colour ?? o.color ? { colour: o.colour ?? o.color } : {}] };   // ('a car made of ice': its body ice)
   else if (asked && out.materials?.length) {   // (the word's own stuff when it names one: a 'metal drum' is metal, whatever the network painted)
-    const st = said && THING_STUFF[said[1].toLowerCase()], first = out.materials[0];
+    const st = said && stuffIn(said[1].toLowerCase().split(/[^a-z]+/).filter(Boolean)), first = out.materials[0];
     out.materials = o.reskin ? out.materials : { main: st && first?.[0] !== st ? [st, STUFF_LOOK[st] || {}] : first };
   }
   else delete out.materials;
@@ -699,7 +702,23 @@ const THING_STUFF = {
   cement: 'concrete', wood: 'wood', wooden: 'wood', timber: 'planks', plank: 'planks', bark: 'bark', plastic: 'plastic', rubber: 'rubber',
   leather: 'leather', fabric: 'fabric', cloth: 'fabric', furry: 'fabric', woolly: 'fabric', knitted: 'fabric', paper: 'cardboard', cardboard: 'cardboard',
   snow: 'snow', snowy: 'snow', sand: 'sand', sandy: 'sand', mud: 'dirt', muddy: 'dirt', straw: 'thatch', carbon: 'carbon', diamond: 'crystal',
+  // (every one of the material recipes has a word: recipes.js's NAMES, checked by the models-generate kit test)
+  cobbled: 'cobbles', cobble: 'cobbles', cobbles: 'cobbles', cobblestone: 'cobbles', cobblestones: 'cobbles', tiled: 'tiles', tile: 'tiles', tiles: 'tiles',
+  mosaic: 'tiles', asphalt: 'asphalt', tarmac: 'asphalt', bitumen: 'asphalt', corrugated: 'corrugated', galvanised: 'galvanised', galvanized: 'galvanised',
+  zinc: 'galvanised', treadplate: 'diamond', checkerplate: 'diamond', chequerplate: 'diamond', epoxy: 'epoxy', resin: 'epoxy', tarp: 'tarp', tarpaulin: 'tarp',
+  canvas: 'tarp', hull: 'hull', riveted: 'hull', armoured: 'hull', armored: 'hull', painted: 'paint', paint: 'paint', gunmetal: 'gunmetal',
+  parkerised: 'gunmetal', parkerized: 'gunmetal', anodised: 'gunmetal', anodized: 'gunmetal', polymer: 'polymer', stippled: 'polymer', palm: 'palm',
+  skin: 'skin', fleshy: 'skin', heraldic: 'emblem', emblem: 'emblem', crested: 'emblem', marbled: 'marble', thatched: 'thatch', brushed: 'brushed',
+  hazard: 'stripes', woven: 'fabric', planked: 'planks', barky: 'bark', dirt: 'dirt', dirty: 'dirt', fibreglass: 'plastic',
 };
+// a stuff named by two words: 'diamond plate' is steel tread plate, not a gem ('diamond' alone stays crystal)
+const STUFF_PAIR = { 'diamond plate': 'diamond', 'diamond plated': 'diamond', 'tread plate': 'diamond', 'checker plate': 'diamond', 'chequer plate': 'diamond',
+  'carbon fibre': 'carbon', 'carbon fiber': 'carbon', 'palm wood': 'palm', 'palm trunk': 'palm', 'corrugated iron': 'corrugated', 'corrugated steel': 'corrugated' };
+/** The first stuff named in a list of words (a pair of words first: 'diamond plate'), as a recipe name, or undefined. */
+function stuffIn(words) {
+  for (let i = 0; i < words.length; i++) { const two = STUFF_PAIR[words[i] + ' ' + words[i + 1]]; if (two) return two; if (THING_STUFF[words[i]]) return THING_STUFF[words[i]]; }
+  return undefined;
+}
 // a stuff's own colour when a word names it for a builder's thing ('a metal drum': steel, not the recipe's pale default)
 const STUFF_LOOK = { metal: { colour: '#7c838c' }, brushed: { colour: '#9aa0a8' } };
 function thingWords(spec, input, o) {
@@ -707,7 +726,7 @@ function thingWords(spec, input, o) {
   let text = ' ' + promptOf(input).toLowerCase().replace(/[^a-z]+/g, ' ') + ' ', own = null;
   for (const n of t?.names || []) if (text.includes(' ' + n + ' ')) { own = own || NAMED_COLOUR[n]; text = text.replace(' ' + n + ' ', ' '); }   // ('glass of water' is not made of glass; 'a ruby' is red)
   const words = text.split(' ').filter(Boolean), out = { ...spec };
-  const stuff = o.stuff || words.map(w => THING_STUFF[w]).find(Boolean), metal = !o.stuff && words.map(w => METAL_WORD[w]).find(Boolean);
+  const stuff = o.stuff || stuffIn(words), metal = !o.stuff && words.map(w => METAL_WORD[w]).find(Boolean);
   const named = o.colour ?? o.color ?? words.map(w => !METAL_WORD[w] && NAMED_COLOUR[w]).find(Boolean) ?? own;
   const [rec, look = {}] = out.materials[0];
   const main = [metal ? 'brushed' : stuff || rec, { ...look, ...(metal ? { colour: metal } : {}), ...(named ? { colour: named } : !metal && stuff && stuff !== rec ? { colour: undefined } : {}) }];
@@ -723,8 +742,8 @@ const ICE = { ice: '#cfe8f4', icy: '#cfe8f4', frozen: '#cfe8f4', glass: '#d8ecf2
 function stuffOf(text) {
   const net = model.get(), words = String(text).toLowerCase().split(/[^a-z]+/).filter(Boolean).flatMap(formsOf);
   const metal = words.map(w => METAL_WORD[w]).find(Boolean); if (metal) return { stuff: 'brushed', colour: metal };
-  const st = words.find(w => THING_STUFF[w]);
-  if (st) return { stuff: THING_STUFF[st], ...(ICE[st] ? { colour: ICE[st] } : {}), ...(words.map(w => NAMED_COLOUR[w]).find(Boolean) ? { colour: words.map(w => NAMED_COLOUR[w]).find(Boolean) } : {}) };
+  const st = words.find(w => THING_STUFF[w]), stuff = stuffIn(words);
+  if (stuff) return { stuff, ...(ICE[st] && stuff === THING_STUFF[st] ? { colour: ICE[st] } : {}), ...(words.map(w => NAMED_COLOUR[w]).find(Boolean) ? { colour: words.map(w => NAMED_COLOUR[w]).find(Boolean) } : {}) };
   // a thing's own stuff ('a house made of cheese', 'a car made of bananas')
   for (const w of words) {
     const name = THING_NAME().get(w) || THING_NAME().get(net.map?.get(w)?.as);
@@ -787,7 +806,8 @@ function namedIn(text) {
 // the words of a prompt it could not read: not ones it learnt, nor in a name, nor a colour, a stuff or a word that changes a thing
 function unknownIn(text) {
   const { words } = model.get(), all = names();
-  return tokens(changesOf(text).prompt).filter(w => !PLAIN.has(w) && !LIKE.has(w) && !formsOf(w).some(f => words.has(f) || all.has(f) || NAME_WORDS.has(f) || NAMED_COLOUR[f] || THING_STUFF[f] || METAL_WORD[f]));
+  const t = tokens(changesOf(text).prompt), pair = new Set(t.flatMap((w, i) => (STUFF_PAIR[w + ' ' + t[i + 1]] ? [w, t[i + 1]] : [])));   // ('tread plate': both read)
+  return t.filter(w => !pair.has(w) && !PLAIN.has(w) && !LIKE.has(w) && !formsOf(w).some(f => words.has(f) || all.has(f) || NAME_WORDS.has(f) || NAMED_COLOUR[f] || THING_STUFF[f] || METAL_WORD[f]));
 }
 /**
  * What a prompt (one thing's words) is: the thing it names, whether that is sure (named in the words asked, or spelt
@@ -826,10 +846,14 @@ export function generate(input, o = {}) {
     const plan = planOf(text, keep()), asked = said ? planOf(said, keep()) : plan, same = !!asked.other === !!plan.other;
     if (plan.other && isThing(plan.prompt)) {
       if (plan.how === 'made') { const st = stuffOf(plan.other); if (st) return generate(withPrompt(input, plan.prompt), { ...st, ...o, said: same ? asked.prompt : undefined }); }
-      else if (isThing(plan.other)) {
-        const a = generate(withPrompt(input, plan.prompt), { ...o, said: same ? asked.prompt : undefined }), b = generate(plan.other, { ...o, colour: undefined, color: undefined, stuff: undefined, said: same ? asked.other : undefined });
-        const g = together(a, b, plan.how);
-        g.userData.generatedSpec = { ...a.userData.generatedSpec, with: { how: plan.how, spec: b.userData.generatedSpec } };
+      else if (isThing(plan.other) || (plan.how === 'with' && crestFor(same ? asked.other : plan.other))) {
+        // (a crest that is a symbol, 'a shield with a star on it', is drawn in code: no second thing made for it; an animal
+        // drawn as a crest is made only if it stands on the thing instead, 'a table with a cat on it')
+        const words = same ? asked.other : plan.other, crest = plan.how === 'with' ? crestFor(words) : null, o2 = { ...o, colour: undefined, color: undefined, stuff: undefined, said: same ? asked.other : undefined };
+        const a = generate(withPrompt(input, plan.prompt), { ...o, said: same ? asked.prompt : undefined });
+        let b = null; const g = together(a, crest && isSymbol(crest) ? null : () => (b = generate(plan.other, o2)), plan.how, { words });
+        const other = crest && isSymbol(crest) ? null : b ? b.userData.generatedSpec : generate.spec(plan.other, o2);
+        g.userData.generatedSpec = { ...a.userData.generatedSpec, with: { how: plan.how, ...(other ? { spec: other } : {}), ...(crest ? { crest } : {}) } };
         g.userData.generatedInput = input;
         return g;
       }
@@ -910,7 +934,7 @@ generate.edit = function edit(thing, words, o = {}) {
   const col = t.split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).filter(Boolean).pop(); if (col) extra.colour = col;
   const made = t.match(/\b(?:made|built|carved)\s+(?:out\s+)?(?:of|from)\s+(.+)$/) || t.match(/\b(?:into|turn it into)\s+(.+)$/);
   if (made) { const st = stuffOf(made[1]); if (st) Object.assign(extra, st); }
-  else { const st = t.split(/[^a-z]+/).find(w => THING_STUFF[w] || METAL_WORD[w]); if (st) Object.assign(extra, stuffOf(st)); }
+  else { const ws = t.split(/[^a-z]+/).filter(Boolean); if (ws.some(w => THING_STUFF[w] || METAL_WORD[w])) Object.assign(extra, stuffOf(t)); }
   const seed = thing?.userData?.generatedSpec?.seed;
   const rest = more.replace(/\b(?:made|built|carved)\s+(?:out\s+)?(?:of|from)\s+.+$/i, '').replace(/\b(?:make it|turn it|into)\b/gi, ' ');
   // (the new words go in front: what it is stays the prompt's last word, 'blue' after 'a red apple' made a sword)
@@ -965,7 +989,10 @@ generate.spec = function spec(input, o = {}) {
   if (plan?.other && isThing(plan.prompt)) {   // (what generate() would make: the first thing, made of a stuff, or with the second's spec beside it)
     const first = withPrompt(input, plan.prompt);
     if (plan.how === 'made') { const st = stuffOf(plan.other); if (st) return spec(first, { ...st, ...o, said: same ? asked.prompt : undefined }); }
-    else if (isThing(plan.other)) return { ...spec(first, { ...o, said: same ? asked.prompt : undefined }), with: { how: plan.how, spec: spec(plan.other, { ...o, colour: undefined, color: undefined, stuff: undefined, said: same ? asked.other : undefined }) } };
+    else if (isThing(plan.other) || (plan.how === 'with' && crestFor(same ? asked.other : plan.other))) {
+      const crest = plan.how === 'with' ? crestFor(same ? asked.other : plan.other) : null;
+      return { ...spec(first, { ...o, said: same ? asked.prompt : undefined }), with: { how: plan.how, ...(crest && isSymbol(crest) ? {} : { spec: spec(plan.other, { ...o, colour: undefined, color: undefined, stuff: undefined, said: same ? asked.other : undefined }) }), ...(crest ? { crest } : {}) } };
+    }
   }
   return wordsSpec(input, { ...o, said }).spec;
 };

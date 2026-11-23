@@ -5112,6 +5112,8 @@ export interface AssetSpec {
   sure?: boolean;
   /** generate(): words of the prompt it could not read at all ('a polka dot mug': ['polka', 'dot']). */
   unknown?: string[];
+  /** generate(): a prompt of two things put together ('a shield with a lion on it', 'a cat on a table', 'a dog and a cat'): how, the second thing's spec (none for a symbol drawn as a crest), and the crest drawn in code for it ('lion', 'star', 'swords') when it goes on the first thing's face. */
+  with?: { how: 'with' | 'on' | 'under' | 'and'; spec?: AssetSpec; crest?: string };
   [k: string]: Loose;
 }
 export interface AssembleSchema {
