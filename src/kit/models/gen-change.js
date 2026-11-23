@@ -113,19 +113,47 @@ export function together(a, b, how, o = {}) {
     return g;
   }
   if (!get()) { g.add(a); return g; }
-  const B = boundsOf(b), sb = B.getSize(new Vector3());
-  if (how === 'with') {   // on top of a thing that is not flat, no bigger than half of it
-    const k = Math.min(1, .5 * big(sa) / Math.max(1e-4, big(sb)));
-    b.scale.multiplyScalar(k); const Bk = boundsOf(b), c = Bk.getCenter(new Vector3());
-    b.position.add(new Vector3(A.getCenter(mid).x - c.x, A.max.y - Bk.min.y, A.getCenter(mid).z - c.z));
-  } else if (how === 'on' || how === 'under') {   // one stands on the other (no wider than one and a half of it)
-    const [top, base, T, Bs] = how === 'on' ? [a, b, sa, B] : [b, a, sb, A], bs = Bs.getSize(new Vector3());
-    const k = Math.min(1, 1.5 * Math.max(bs.x, bs.z) / Math.max(1e-4, Math.max(T.x, T.z)), 1.5 * bs.y / Math.max(1e-4, T.y));   // (and no taller: a street lamp on a table is a table lamp)
-    top.scale.multiplyScalar(k); const Tk = boundsOf(top), c = Tk.getCenter(new Vector3()), seat = seatOf(base, Bs);
-    top.position.add(new Vector3(seat.x - c.x, seat.y - Tk.min.y, seat.z - c.z));
-  } else {   // side by side, a little apart
-    const gap = .15 * Math.max(big(sa), big(sb));
-    b.position.x += A.max.x + gap - B.min.x;
+  const B = boundsOf(b);
+  const [keepA, keepB] = o.sized || [];   // (a size asked for: 'a tiny frog on a table' is kept tiny)
+  if (how === 'with' || how === 'on' || how === 'under') {
+    // one stands on the other: on its seat (the flat it has most of: a chair's or a sofa's seat, not its back), resting
+    // on the highest of what is under it there (a frog on a rock sat in it), turned along the seat if it fits better
+    // so; no wider than the seat (a dog on a rock had its legs hanging off: a rock, a stump or a crate grows to hold
+    // it instead), nor taller than a little more than the base is tall or its seat is long (a street lamp on a table is a table lamp; an apple on a
+    // plate as tall as the plate was 3 cm), and at least
+    // a third of the seat across, to be seen (a frog on a table, a candle on a car were a few pixels); on top of a
+    // thing it is 'with', no bigger than half of it (a cake with a candle)
+    const [top, base, keep, topB0, baseB] = how === 'on' ? [a, b, keepA, A, B] : [b, a, keepB, B, A];   // ('with' and 'under': the second on the first)
+    const T0 = topB0.getSize(new Vector3());
+    let Bs = baseB, bs = Bs.getSize(new Vector3()), seat = seatOf(base, Bs);
+    const across = v => Math.max(v.x / seat.span.x, v.z / seat.span.z), turned = new Vector3(T0.z, T0.y, T0.x);
+    let T = T0;
+    if (!keep && across(T0) > 1 && across(turned) < across(T0)) { top.rotation.y += Math.PI / 2; T = turned; }
+    let k = 1;
+    if (!keep) {
+      const over = across(T), grows = how !== 'with' && GROWS.test(nameOf(base));
+      if (over > 1.1 && grows) {   // (the base grows to hold it, three times at most)
+        base.scale.multiplyScalar(Math.min(3, over / 1.05)); Bs = boundsOf(base); bs = Bs.getSize(new Vector3()); seat = seatOf(base, Bs);
+      }
+      const fit = Math.min(1.1 / Math.max(1e-4, across(T)), 1.2 * Math.max(bs.y, seat.span.x, seat.span.z) / Math.max(1e-4, T.y), how === 'with' ? .5 * big(bs) / Math.max(1e-4, big(T)) : Infinity);
+      const seen = how === 'with' ? 1 : .34 * Math.max(seat.span.x, seat.span.z) / Math.max(1e-4, big(T));
+      k = Math.min(fit, Math.max(1, seen));
+    }
+    top.scale.multiplyScalar(k); const Tk = boundsOf(top), c = Tk.getCenter(new Vector3()), sk = Tk.getSize(new Vector3());
+    const y = restOf(base, seat, sk);
+    top.position.add(new Vector3(seat.at.x - c.x, y - Tk.min.y, seat.at.z - c.z));
+  } else {   // side by side, a little apart, each turned to show its broad side (a bow edge on was a line, an arrow end
+    // on a dot), and the smaller at least a third of the bigger, to be seen (a crown beside a throne, a fire beside a tent)
+    for (const [t, keep] of [[a, keepA], [b, keepB]]) {
+      const s = boundsOf(t).getSize(new Vector3());
+      if (!keep && s.x < .6 * s.z) t.rotation.y += Math.PI / 2;
+    }
+    let A2 = boundsOf(a), B2 = boundsOf(b);
+    const bigA = big(A2.getSize(new Vector3())), bigB = big(B2.getSize(new Vector3())), [small, keepS, ratio] = bigA < bigB ? [a, keepA, bigA / bigB] : [b, keepB, bigB / bigA];
+    if (!keepS && ratio < .34) { small.scale.multiplyScalar(.34 / ratio); A2 = boundsOf(a); B2 = boundsOf(b); }
+    const gap = .15 * Math.max(big(A2.getSize(new Vector3())), big(B2.getSize(new Vector3())));
+    b.position.x += A2.max.x + gap - B2.min.x;
+    b.position.z += A2.getCenter(new Vector3()).z - B2.getCenter(new Vector3()).z;
   }
   g.add(a, b);
   const all = boundsOf(g); a.position.x -= all.getCenter(mid).x; b.position.x -= mid.x;   // (the pair centred, on the ground)
@@ -158,13 +186,37 @@ function count2(hits) {
   const n = new Map(); for (const h of hits) { const i = h.face?.materialIndex ?? 0; n.set(i, (n.get(i) || 0) + 1); }
   return [...n].sort((p, q) => q[1] - p[1])[0]?.[0];
 }
-// where a thing put on another sits: rays down over its middle; the height most of them stop at (a chair's seat, not its
-// back; a table's top), at its middle
+// where a thing put on another sits: rays down over its top (a 9 x 9 grid), those that stop above a quarter of its
+// height (not the floor between a table's legs) grouped by height (a twentieth of it apart); the group with most is its
+// seat (a chair's or a sofa's seat, not its back; a table's top; a car's roof). at: its middle; span: how far it goes
+// each way (x, z)
 function seatOf(base, B) {
-  const s = B.getSize(new Vector3()), c = B.getCenter(new Vector3()), down = new Vector3(0, -1, 0), ys = [];
-  for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const p = hitOf(base, new Vector3(c.x + s.x * .1 * i, B.max.y + 1, c.z + s.z * .1 * j), down); if (p) ys.push(p.y); }
-  return new Vector3(c.x, ys.length ? pct(ys, .5) : B.max.y, c.z);
+  const s = B.getSize(new Vector3()), down = new Vector3(0, -1, 0), n = 9, hits = [];
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const p = hitOf(base, new Vector3(B.min.x + s.x * (i + .5) / n, B.max.y + 1, B.min.z + s.z * (j + .5) / n), down);
+    if (p && p.y > B.min.y + .25 * s.y) hits.push(p);
+  }
+  if (!hits.length) return { at: new Vector3(B.getCenter(mid).x, B.max.y, mid.z), span: new Vector3(s.x, 0, s.z) };
+  const tol = .05 * s.y; let best = null;
+  for (const h of hits) { const c = hits.filter(q => Math.abs(q.y - h.y) <= tol).length; if (!best || c > best.c || (c === best.c && h.y > best.y)) best = { c, y: h.y }; }
+  const on = hits.filter(q => Math.abs(q.y - best.y) <= tol), xs = on.map(q => q.x), zs = on.map(q => q.z);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+  return { at: new Vector3((x0 + x1) / 2, pct(on.map(q => q.y), .5), (z0 + z1) / 2), span: new Vector3(x1 - x0 + s.x / n, 0, z1 - z0 + s.z / n) };
 }
+// how high a thing of size s rests on a seat: on the highest of what is under its middle, and of nearly all of what is under
+// the rest of it (rays down over where it goes), so it sits on a rock's top, not in it, and a cat on a sofa's seat
+// that reaches the back a little is not lifted onto it
+function restOf(base, seat, s) {
+  const down = new Vector3(0, -1, 0), top = boundsOf(base).max.y + 1, ys = [], inner = [];
+  for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) {
+    const p = hitOf(base, new Vector3(seat.at.x + s.x * (i / 4 - .5) * .9, top, seat.at.z + s.z * (j / 4 - .5) * .9), down);
+    if (p) { ys.push(p.y); if (i > 0 && i < 4 && j > 0 && j < 4) inner.push(p.y); }
+  }
+  return Math.max(seat.at.y, ys.length ? pct(ys, .92) : -Infinity, inner.length ? Math.max(...inner) : -Infinity);
+}
+// a base that can be any size, so it grows to hold what is put on it (a dog on a rock); a table or a car does not
+const GROWS = /\b(rock|rocks|boulder|stone|stump|log|crate|box|barrel|hay|haystack|hay bale|pedestal|plinth|block|cube|cushion|pillow|hill|mound|platform|tree stump|pile)\b/;
+const nameOf = o => { const sp = o.userData?.generatedSpec || {}; return String(sp.thing || sp.kind || sp.name || ''); };
 // the face a thing shows most, for an emblem: its front (+z), its side (+x) or its top (+y), by how much of each it
 // covers; a front or a side wins over a top a little bigger (a mug's front), not over a cake's or a table's; a front
 // over a side about as big (a crate's); a vehicle's side always (a car's door, not its roof)
