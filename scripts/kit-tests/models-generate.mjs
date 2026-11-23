@@ -444,3 +444,34 @@ import * as T from 'three';
 
   console.log('gs.models: on-device generate() ok');
 }
+
+// gs.models.fits / bring: which kits a generated thing fits, and wired into a game (no world or view here: what runs in node)
+{
+  const { generate } = await import('../../src/kit/models/generate.js');
+  const { fits, bring } = await import('../../src/kit/models/gen-kits.js');
+  await generate.load();
+  const make = p => generate(p, { seed: 3, res: 18 });
+  const sword = fits(make('a sword')), big = fits(make('a giant sword')), flaming = fits(make('a flaming sword')), staff = fits(make('an ice staff'));
+  assert.ok(sword.hold?.arsenal === 'sword' && sword.hold.how === 'melee' && sword.pickup?.kind === 'sword', `a sword is held and picked up as a sword (${JSON.stringify(sword.hold)})`);
+  assert.ok(sword.body.mass > .8 && sword.body.mass < 3 && !sword.body.floats, `a sword weighs a sword's weight and sinks (${sword.body.mass.toFixed(2)} kg; its shell's room made it 8)`);
+  assert.ok(big.body.mass > sword.body.mass * 20 && !big.hold, `a giant sword weighs by its scale and is too big to hold (${big.body.mass.toFixed(0)} kg)`);
+  assert.ok(flaming.fire && flaming.light?.flicker && flaming.hold.element === 'fire' && Math.abs(flaming.body.mass - sword.body.mass) < .01, 'a flaming sword: its fire and light, it burns, and its flames weigh nothing');
+  assert.ok(staff.hold?.element === 'frost', `an ice staff casts frost (${JSON.stringify(staff.hold)})`);
+  const tractor = make('a tractor'), tf = fits(tractor);
+  assert.ok(tf.body.mass === 3500 && tf.drive?.with === 'vehicle' && tf.parts.find(q => q.part === 'wheels')?.names.length === 4, `a tractor: a tractor's weight, driven, four wheels of its own (${JSON.stringify(tf.parts)})`);
+  assert.ok(fits(make('a raft')).drive?.with === 'Boat' && fits(make('a flying car')).drive?.with === 'Hover' && fits(make('a candle')).light?.flicker, 'a raft is a boat, a flying car a hover craft, a candle flickers');
+  // its wheels roll as it moves: a metre along turns a wheel by a metre over its radius
+  const tb = bring(tractor, null, false), w0 = tb.parts.filter(m => m.userData.part === 'wheel').map(m => m.rotation.z);
+  for (let i = 0; i < 10; i++) { tractor.position.x += .1; tb.update(1 / 60); }
+  const turned = tb.parts.map((m, i) => w0[i] - m.rotation.z);
+  assert.ok(turned.every(a => a > .5 && a < 4) && turned[0] !== turned[1], `its wheels roll, the small ones faster (${turned.map(a => a.toFixed(2))})`);
+  // rotors spin, doors open, a pickup bobs and turns
+  const drone = bring(make('a drone'), null, false); drone.update(.5);
+  assert.ok(drone.parts.length === 4 && drone.parts.every(m => m.rotation.y > 5), 'a drone\'s four rotors spin');
+  const fridge = bring(make('a fridge'), null, false); fridge.open('door', 1); for (let i = 0; i < 60; i++) fridge.update(1 / 60);
+  assert.ok(Math.abs(fridge.parts[0].rotation.y) > 1.4, `a fridge's door opens (${fridge.parts[0].rotation.y.toFixed(2)})`);
+  const lying = bring(make('a coin'), null, false, { as: 'pickup' }), y0 = lying.thing.position.y; lying.update(.3);
+  assert.ok(lying.pickup && !lying.body && lying.thing.position.y > y0 && lying.thing.rotation.y > 0, 'a coin lies about as a pickup: above the ground, turning');
+  lying.remove(); assert.ok(!lying.thing.parent, 'remove() takes it away');
+  console.log('gs.models: fits() and bring() ok');
+}

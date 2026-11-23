@@ -5175,6 +5175,33 @@ export interface CharacterCreator {
   /** What to give gs.models.human for this person (and looks: person.looks.unpack(o.looks) after). */
   options(): Loose; pack(): Loose; unpack(d: Loose): CharacterCreator;
 }
+/** What gs.models.fits says a thing fits (null: it does not). */
+export interface ModelFits {
+  name: string | null; domain: string | null; kind: string | null; family: string | null; kits: string[]; size: XYZ;
+  words: { element: string | null; flying: boolean; bouncy: boolean };
+  body: { kit: 'physics3d'; shape: { hull?: XYZ[]; box?: [number, number, number]; off?: XYZ }; density: number; mass: number; sound: FoleyMaterial; floats: boolean; bounce: number | null; gravity: number | null } | null;
+  sound: FoleyMaterial;
+  breaks: { kit: 'destruction'; how: 'shatter'; pieces: number; power: number; flat: boolean } | null; burns: boolean;
+  fire: { kit: 'fx3d'; at: XYZ; size: number } | null;
+  explodes: { kit: 'combat'; radius: number; damage: number; fuse: number } | null;
+  light: { colour: string; intensity: number; distance: number; at: XYZ; flicker: boolean } | null;
+  hold: { kit: 'combat'; arsenal: string | null; how: 'melee' | 'gun' | 'thrown' | 'bow' | 'shield'; hands: 1 | 2; element?: string | null } | null;
+  pickup: { kit: 'combat'; kind: string; bob: number; spin: number; float: number } | null;
+  drive: { kit: 'craft' | 'physics3d'; with: 'Boat' | 'Plane' | 'Hover' | 'vehicle' | 'rider'; size: number[]; chassis?: boolean; bike?: boolean; mass?: number; slides?: boolean; flying?: boolean } | null;
+  ride: { kit: 'mounts'; fly: boolean; seat: number } | null;
+  sit: { kit: 'poses'; height: number } | null;
+  parts: { part: string; names?: string[]; spin?: number; by: string }[];
+}
+/** What gs.models.bring hands back: the thing in play and what it was wired to. */
+export interface ModelBrought {
+  thing: Loose; fits: ModelFits; body: Body3D | null; vehicle: Loose | null; light: Loose | null; fire: Loose | null; blast: Loose | null; pickup: Loose | null;
+  /** The pieces once broken (each with .body in a world), else null. */ broken: Loose[] | null;
+  /** Its own moving parts (groups: userData.part 'wheel' | 'rotor' | 'blades' | 'lid' | 'door', userData.axis). */ parts: Loose[];
+  /** How fast its rotors and blades turn, radians a second (0 stops them). */ spin: number;
+  /** Opens a lid or a door (its name, or 'lid', 'door', 'doors'), 0 shut to 1 wide open; it swings there. */ open(name?: string, amount?: number): this;
+  /** Breaks it now (hit: where): its pieces. */ shatter(hit?: XYZ | null): Loose[];
+  update(dt: number): this; remove(): this;
+}
 export interface ModelsPart {
   /** A material from a recipe or bounded blend graph: 'wood' | 'planks' | 'bark' | 'brick' | 'stone' | 'cobbles' | 'tiles' | 'concrete' | 'metal' | 'rust' | 'paint' (worn paint on metal: chips to the undercoat, stains, rust runs) | 'hull' (welded plates, heavily worn) | 'corrugated' (sheet with ribs, rust down the valleys) | 'asphalt' | 'epoxy' (a painted floor) | 'galvanised' | 'diamond' (tread plate) | 'brushed' | 'gunmetal' | 'polymer' | 'plastic' | 'tarp' | 'cardboard' | 'rubber' | 'carbon' | 'fabric' | 'leather' | 'marble' | 'dirt' | 'sand' | 'snow' | 'thatch' | 'skin' (pores and fine lines) | 'palm' (a palm trunk: rings, leaf scars, fibres) | 'stripes' | 'emblem' | 'scales' | 'crystal' | 'runes' (glowing incised stone runes), or a BlendGraph object (`{ heightBlend }`, `{ blend }`, `{ layers }`, `{ surface }`). Options: the recipe's colours/numbers (planks: long: 1, a floor of long boards), wear, seed, repeat [u, v], size (256), depth, closeUp, solid, scatter; others go to gs.hd.pbr. */
   material(nameOrGraph: string | BlendGraph, o?: { colour?: string; color?: string; wear?: number; seed?: number; repeat?: [number, number]; size?: number; depth?: number; closeUp?: boolean; solid?: boolean | number; scatter?: boolean; [k: string]: Loose }): Loose;
@@ -5212,7 +5239,24 @@ export interface ModelsPart {
    * room it takes (a crate or barrel as the empty shell it is, a vehicle as one of its kind weighs); volume: cubic metres of stuff; material: the recipe most of it is;
    * sound: for gs.sound.Foley; size: its bounds in metres. o.metal ('gold'): what its metal parts are, read from generate's prompt by itself. Worked out once a thing.
    */
-  solid(thing: Loose, o?: { metal?: string }): { shape: { hull?: XYZ[]; box?: [number, number, number]; off?: XYZ }; density: number; mass: number; volume: number; material: string; sound: FoleyMaterial; size: XYZ };
+  solid(thing: Loose, o?: { metal?: string }): { shape: { hull?: XYZ[]; box?: [number, number, number]; off?: XYZ }; density: number; mass: number; volume: number; floats: boolean; material: string; sound: FoleyMaterial; size: XYZ };
+  /**
+   * Which kits a thing made by gs.models fits, with the settings for each (null where one does not fit), worked out once a thing:
+   * body (gs.physics3d world.shape), breaks (gs.destruction shatter, and how hard a hit must be), burns, fire (gs.fx3d fire, a flaming
+   * thing), explodes (gs.combat Explosives), light (a candle's, a lamp's, a glowing thing's), hold (gs.combat's arsenal kind: a sword,
+   * a hammer as a mace; its element from the words: 'an ice staff' frost), pickup (gs.combat Pickups kind, bob, spin), drive (gs.craft
+   * Boat/Plane/Hover or gs.physics3d vehicle/rider; 'a flying car' a Hover), ride (gs.mounts, fly), sit (gs.poses seat height) and
+   * parts (wheels, doors, rotors, blades, lids: what turns them). words: what the prompt asked it to do. Kits give answers, games decide.
+   */
+  fits(thing: Loose, o?: { metal?: string }): ModelFits;
+  /**
+   * Puts a thing made by gs.models into a game with the kits fits() says, wired: its body in the World3D (a vehicle on its chassis), its
+   * light, its fire, breaking when hit hard enough, going up in a gs.combat Explosives, lying about as a pickup that bobs and spins, its
+   * wheels rolling as it moves, rotors and blades spinning, lids and doors to open. Each part can be off (o.body, o.light, o.fire,
+   * o.breaks, o.explodes, o.drive, o.parts: false). view: a view or scene (it is added); world: a World3D (else the game's own, links.js;
+   * false: none). Call update(dt) each frame.
+   */
+  bring(thing: Loose, view?: Loose, world?: Loose | false | null, o?: { as?: 'body' | 'pickup'; at?: XYZ; fx?: Loose; explosives?: Loose; pickups?: Loose; chassis?: Loose; bodyOptions?: Body3DOptions; spin?: number; body?: boolean; light?: boolean; fire?: boolean; breaks?: boolean; explodes?: boolean; drive?: boolean; pickup?: boolean; parts?: boolean }): ModelBrought;
   /**
    * A small picture of a 3D thing for a game's menus (an inventory slot, a "did you mean" list, a shop): a canvas size × size (128) to drawImage, three-quarter on and lit
    * softly on a clear background; null where nothing can be drawn. On WebGPU it is drawn in the background (canvas.ready resolves then; clear until then), on WebGL at once.

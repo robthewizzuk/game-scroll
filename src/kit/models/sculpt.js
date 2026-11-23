@@ -24,7 +24,7 @@ function geometry({ P, N, U, C, I }) {
   return g;
 }
 
-const geometriesOf = res => (res?.parts || []).map(p => ({ slot: p.slot, geo: geometry(p) }));
+const geometriesOf = res => (res?.parts || []).map(p => ({ slot: p.slot, ...(p.part ? { part: p.part } : {}), geo: geometry(p) }));
 
 // Shared helper for resolving a slot material spec (Three Material, recipe name, [name, opts], or Option B blend graph),
 // falling back cleanly to MeshStandardMaterial in headless Node runs where DOM Canvas is absent.
@@ -93,10 +93,29 @@ function buildGroup(parts, o = {}) {
     mesh.castShadow = !!shadows;
     mesh.receiveShadow = !!receiveShadow;
     if (wr) wear(mesh, { split: false, ...(typeof wr === 'object' ? wr : {}) });
-    g.add(mesh);
+    if (p.part) { let pg = g.getObjectByName(p.part); if (!pg) { pg = new Group(); pg.name = p.part; g.add(pg); } pg.add(mesh); }
+    else g.add(mesh);
     g.userData.slots.push(slot);
   });
+  for (const pg of [...g.children]) if (pg.isGroup) pivotPart(pg);
   return g;
+}
+// a part that moves by itself (shapes with part: 'wheel@1', 'rotor', 'lid', 'door@left'): its meshes in a group turned
+// about where it turns (a wheel and a rotor their middle, a lid its back top edge, a door its hinge side), the axis it
+// turns on in userData (the shapes' geometry is shared, so the meshes are moved, not their points)
+const PIVOT = { wheel: 'axle', rotor: 'y', blades: 'axle', lid: 'back', door: 'side', hatch: 'back' };
+function pivotPart(pg) {
+  const kind = pg.name.split(/[@:]/)[0], how = PIVOT[kind] || 'axle', bb = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+  for (const m of pg.children) { const b = m.geometry.boundingBox; if (!b) continue; for (let i = 0; i < 3; i++) { bb.min[i] = Math.min(bb.min[i], b.min.getComponent(i)); bb.max[i] = Math.max(bb.max[i], b.max.getComponent(i)); } }
+  const mid = [0, 1, 2].map(i => (bb.min[i] + bb.max[i]) / 2), size = [0, 1, 2].map(i => bb.max[i] - bb.min[i]);
+  const thin = size.indexOf(Math.min(...size)), at = [...mid];
+  let axis = 'xyz'[thin];
+  if (how === 'y') axis = 'y';
+  else if (how === 'back') { const up = size[1] > size[2]; at[1] = up ? bb.min[1] : bb.max[1]; at[2] = up ? bb.max[2] : bb.min[2]; axis = 'x'; }   // (a lid: hinged along its back top edge; one stood up, a laptop's, along its bottom)
+  else if (how === 'side') { const hinge = pg.name.includes('right') ? bb.max[0] : bb.min[0]; at[0] = hinge; axis = 'y'; }   // (a door: on its left side, or its right with 'door@right')
+  pg.position.set(at[0], at[1], at[2]);
+  for (const m of pg.children) m.position.set(m.position.x - at[0], m.position.y - at[1], m.position.z - at[2]);
+  pg.userData.part = kind; pg.userData.axis = axis; if (how === 'back' && size[1] > size[2]) pg.userData.upright = true;   // (a laptop's screen: drawn open)
 }
 
 /**
