@@ -76,7 +76,7 @@ export default {
   title: 'Hex Merge',
   tag: 'Casual · Merge',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 250,
   hint: 'Tap an empty hex to place the next tile. Three or more touching alike merge into one higher, and merges chain. Swap with the held tile. A full board ends it.',
   make,

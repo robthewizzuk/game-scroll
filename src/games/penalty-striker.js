@@ -162,7 +162,7 @@ export default {
   title: 'Penalty Striker',
   tag: 'Casual · Sport',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 15,
   hint: 'Swipe up from the ball to shoot: faster lifts it higher, a curved swipe bends it round the keeper. Three misses and it is over.',
   make,

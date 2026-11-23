@@ -97,7 +97,7 @@ export default {
   title: 'Word Wheel',
   tag: 'Casual · Words',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 30,
   hint: 'Slide across the letters on the wheel to spell words of three letters or more. Longer words score more and add time; all six letters gets a new wheel.',
   make,

@@ -101,7 +101,7 @@ export default {
   title: 'Gap Drop',
   tag: 'Casual · Drop',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 60,
   hint: 'Drag left and right to turn the floors so the bouncing ball drops through the gaps. Red tiles pop it; three drops in a row smash the next floor.',
   make,

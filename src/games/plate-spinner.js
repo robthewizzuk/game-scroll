@@ -102,7 +102,7 @@ export default {
   title: 'Plate Spinner',
   tag: 'Casual · Juggle',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 30,
   hint: 'Tap a plate to spin it up before it wobbles to a stop. More plates join as you go. Three smashes and the show is over.',
   make,

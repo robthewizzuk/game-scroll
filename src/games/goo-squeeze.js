@@ -927,7 +927,7 @@ export default {
   title: 'Goo Squeeze',
   tag: 'Casual · Physics',
   retro: false,
-  w: W, h: H, maxH: 800,
+  w: W, h: H, maxW: 1400, maxH: 800,
   tick: 60,
   music: 'silly',
   goal: 45,

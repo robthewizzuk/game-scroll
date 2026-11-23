@@ -124,7 +124,7 @@ export default {
   title: 'Blow Sail',
   tag: 'Casual · Mic',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 60,
   hint: 'Blow into the mic to fill the sail (or hold a finger down) and drag to steer past rocks. Stay ahead of the storm.',
   make,

@@ -84,7 +84,7 @@ export default {
   title: 'Trampoline Tricks',
   tag: 'Casual · Timing',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 30,
   hint: 'Hold to tuck and spin, let go to open out. Land feet first to score your flips; clean landings bounce higher. Three bad landings and it is over.',
   make,

@@ -120,7 +120,7 @@ export default {
   title: 'Balance Scale',
   tag: 'Casual · Logic',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 30,
   hint: 'Drag every weight from the tray onto the hooks so the beam balances. Hooks further out pull harder.',
   make,

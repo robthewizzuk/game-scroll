@@ -113,7 +113,7 @@ export default {
   title: 'Word Ladder',
   tag: 'Casual · Words',
   retro: false,
-  w: 360, h: 640, maxH: 800,
+  w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 20,
   hint: 'Change one letter at a time to turn your word into the target, making a real word every step. Tap a letter, then a new letter. Fewest steps scores most.',
   make,
