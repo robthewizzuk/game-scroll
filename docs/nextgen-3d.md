@@ -891,11 +891,16 @@ side). Keep the HUD anchored to the edges of `W` × `H` and it just works.
   every floor. `gs.outdoors.Ground` does it for its own ground (`mirror: false` to leave it off); `{ y }`
   gives the plane's height when the meshes' top is not it. `__hd.mirror = false` turns it off;
   `__hd.info.mirror` says its size and whether it drew.
-- **Ray traced on the best phones.** On most phones those reflections are worked out from the picture
+- **Ray traced on the best computers.** On phones those reflections are worked out from the picture
   itself (screen-space), so a floor can only show what the camera can also see: nothing above the top of
-  the screen, behind the camera or hidden behind something else. On the best phones (the `top` class,
-  on WebGPU) each shiny pixel sends a ray through a simplified copy of the level instead, kept on the
-  graphics chip, so a polished floor shows the ceiling and a mirror shows the room behind you. There is
+  the screen, behind the camera or hidden behind something else. On the best computers and games
+  handhelds (the `top` class, on WebGPU) each shiny pixel sends a ray through a simplified copy of the
+  level instead, kept on the graphics chip, so a polished floor shows the ceiling and a mirror shows the
+  room behind you. Phones trace too once the phone tour's ray tracing runs show it holds a game's 60 there
+  (`__hd.tracePhones = true` tries it: Rob's Fold 8, 2026-11-23, drew the engine test hall ray traced in
+  25 ms of the chip's time a frame, against 11 with reflections from the screen); a phone that traces sends
+  half as many rays (Ray Regeneration makes up the rest from the frames before) through a copy of 100,000
+  triangles. There is
   nothing to call: `v.reflect()` is the same, and the game looks the same on every other phone, less
   what only a ray can find. What to know:
   - The copy holds the level's solid meshes: its still things together (up to 300,000 triangles; bigger

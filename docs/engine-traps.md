@@ -215,6 +215,12 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   one refresh (16.7 ms): the rule fired on more than half of healthy frames, and each drop let the chip clock
   down further (the Fold 8, 2026-11-22: 41 pictures a second where the old order gave 56). When a design changes
   how long work is meant to take, change every limit that was set by the old length.
+- **Uncapped, a chip that can't keep up makes freezes that a locked game would not have.** The phone tour flies at
+  every refresh the screen gives. Where the chip's frame is longer than a refresh, frames wait in line for it, and
+  every so often one comes out after three or four of the chip's frames: on Rob's Fold 8 (2026-11-23) the longest
+  frame of every hall run was about four times that run's chip time (33 ms at 8.6, 100 ms at 25), and all 59
+  "freezes" of the ray traced run had the code done in 5 ms. Read such freezes first as "the chip is behind", not as a
+  stall of their own, and time what games do: the ray tracing tour's runs `at 60` are drawn on a game's beat.
 
 ## GSSR's history
 

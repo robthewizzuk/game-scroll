@@ -533,7 +533,7 @@ function cliff({ gs, size }) {
 }
 
 /* ---------- hall: ray traced reflections ---------- */
-function hall({ gs, HD, size, gpu, top = true }) {
+function hall({ gs, HD, size, gpu, top = true, held = false }) {
   const T = gs.THREE, pbr = gs.hd.pbr, n = Math.max(3, Math.round(12 * size)), L = n * 7, { v, sun } = view(gs, 260, .001), was = { traced: HD.traced, regen: HD.regen };
   const add = (g, m, x, y, z, shadow = true) => { const o = new T.Mesh(g, m); o.position.set(x, y, z); o.castShadow = shadow; o.receiveShadow = true; v.scene.add(o); return o; };
   add(new T.PlaneGeometry(500, 500).rotateX(-Math.PI / 2), pbr('#8a8478', { rough: .95 }), 0, -.3, 0, false);
@@ -595,10 +595,14 @@ function hall({ gs, HD, size, gpu, top = true }) {
     return t ? { build: performance.now() - t0, note: t.builds ? `the hall's traced copy made in ${num(t.ms)} ms` : 'the traced copy did not arrive in time' } : null;
   } });
   if (gpu) modes.push(traced('traced-was', 'ray traced, not regenerated', false), traced('traced', 'ray traced', null));
+  // (held, the tour's "Ray tracing only": from the screen and ray traced again, drawn on a 60 a second beat as a 3D game
+  // is on a phone, so its freezes are the ones a game would have: a chip asked for frames faster than it can make them
+  // falls behind with frames waiting, and the run uncapped shows that more than a game would)
+  if (gpu && held) modes.push({ ...modes[1], key: 'screen-60', name: 'from the screen, at 60', rate: 60 }, { ...traced('traced-60', 'ray traced, at 60', null), rate: 60 });
   return {
     v, holds: `a polished hall of ${n * 2} pillars and figures, ${num(tris)} triangles, with ${orbs.length + balls.length} things moving`,
     modes,
-    pairs: gpu ? [['none', 'screen', 'reflections from the screen against none'], ['screen', 'traced', 'ray traced against from the screen'], ['traced-was', 'traced', 'Ray Regeneration against ray traced without it']] : null,
+    pairs: gpu ? [['none', 'screen', 'reflections from the screen against none'], ['screen', 'traced', 'ray traced against from the screen'], ['traced-was', 'traced', 'Ray Regeneration against ray traced without it'], ...held ? [['screen-60', 'traced-60', 'ray traced against from the screen, both at 60 as games are']] : []] : null,
     // a walk down one side of the hall and back up the other, about 3 metres a second, looking a little down at the floor ahead
     path(t, cam) {
       const P = (u, p) => p.set(Math.sin(u) * 2.6, 1.7, Math.cos(u) * (L / 2 - 7)), a = t * 2.2 / (L * .3);

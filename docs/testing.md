@@ -529,10 +529,16 @@ counts, the stage, and that the feed comes back as it was. A new detail system g
 
 Under **Play**, **Ray tracing only** flies just the **hall**, the same way and with the same report as
 in the engine test scenes (its header says `engine test scenes, ray tracing`): with no reflections, with
-reflections worked out from the screen and ray traced without and with Ray Regeneration, about 2
-minutes at 20 seconds a run in place of the full tour's 15. Read `= ray traced against from the screen`
+reflections worked out from the screen and ray traced without and with Ray Regeneration, then from the
+screen and ray traced again drawn on a 60 a second beat as the app draws a 3D game on a phone (`at 60`),
+about 3 minutes at 20 seconds a run in place of the full tour's 15. Read `= ray traced against from the screen`
 for what tracing costs, `= Ray Regeneration against ray traced without it` for what the regenerating
-costs or saves, and the `reflections` part of each run's chip time for the reflection passes themselves. On WebGL the hall is
+costs or saves, `= ray traced against from the screen, both at 60 as games are` for whether tracing holds a
+game's 60 and the freezes a game would have (uncapped, a chip asked for frames faster than it makes them falls
+behind with frames waiting, and the longest frame comes out at about four of the chip's frames: Rob's Fold,
+2026-11-23), and the `reflections` part of each run's chip time for the reflection passes themselves. The
+ray traced runs trace as a phone would if it traced by itself (`HD.tracePhones`): half the rays of a
+computer and a copy of 100,000 triangles. On WebGL the hall is
 walked twice, without the ray traced run, and the report says ray tracing needs WebGPU. In a test
 browser: `__gs.tour({ scenes: true, traced: true, seconds, size })`.
 
