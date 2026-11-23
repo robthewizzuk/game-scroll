@@ -249,6 +249,13 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   by a layer need the lights on that layer too, or each material compiles a second program for a scene with no lights.
 - Shadow map compares on the software renderer land on a 1/16 texel grid: a check that sees "blocks of four" may be
   seeing the renderer, not a shadow fault.
+- three keeps a material's program until the lights change, not when `renderer.shadowMap.enabled` changes. A warm-up
+  that compiles each material with shadows on and off (a tier change flips them) leaves the LAST one as the program
+  it draws with, so the frame's own setting must be compiled last (`WARM_SH` in `hd3d.js`). Done the wrong way round,
+  every material baked into `v.bounce()` or `v.room()` drew with no sun shadows at all (2026-11-23: the sun shone
+  through the walls of a room). Look at `renderer.properties.get(material).currentProgram.cacheKey` for `shadowMapEnabled`.
+- Transmission (`pbr` `glass`) samples a picture of the solid things only: other glass, liquids and smoke behind it
+  are missing, so a wine glass showed the wall through its own wine. Small glassware and panes take `glass: { thin: true }`.
 
 ## GSSR and see-through things
 
@@ -297,6 +304,8 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   version number of people's and creatures' kept pieces was such a hash, so every app update had every person
   sculpted again. A version for something kept on the phone comes from the build, as a hash of the source files
   (`sculptVersions` in `vite.config.js`): check it by building twice with a line added to an unrelated file.
+- **A material recipe painted differently needs `v` one more** (`recipes.js`): its pictures are kept by a key of its
+  name and look, so without it phones keep drawing the old wood from last launch's saved pictures.
 - **A kept thing is found again only when its key is the same at the next launch.** Anything that stands a little
   differently each time a level is made must stay out of the key: a pack or a rifle on a soldier's bone was hashed
   into the baked light as scenery (each breathes in his own time), no tile's hash ever came back, and Long Shadow

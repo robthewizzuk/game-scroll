@@ -33,6 +33,7 @@ import {
   OrthographicCamera, PlaneGeometry, MeshBasicMaterial, MeshDepthMaterial, Group, Vector4, DataTexture, RGBAFormat, ShaderChunk,
   LightProbe, CubeCamera, WebGLCubeRenderTarget, Euler, Matrix4, Quaternion, DepthTexture, WebGLCoordinateSystem, Box3, Sphere, UnsignedIntType,
   Data3DTexture, UnsignedByteType, RectAreaLight, DoubleSide, Raycaster, Object3D, Box2, CylinderGeometry, Frustum,
+  CustomBlending, OneFactor, OneMinusSrcAlphaFactor,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { LUTCubeLoader } from 'three/examples/jsm/loaders/LUTCubeLoader.js';
@@ -767,6 +768,11 @@ function rehide(hidden) { for (let i = hidden.length - 2; i >= 0; i -= 2) hidden
 
 /* ---------- shared renderer + post chain ---------- */
 let R = null, broken = false, comp = null, P = {}, envTex = null, compKey = '', pmGen = null;
+// A warm-up compiles each material with shadows and without (a tier change flips them), and three keeps the LAST one it
+// made as the material's program: it rebuilds a program when the lights change, not when the renderer's shadows are
+// switched. So the frame's own setting goes last, or a material can keep drawing with no sun shadows at all (seen with
+// bounce light or room reflections baking on WebGL: the sun shone through the walls).
+const WARM_SH = () => { const on = tier().shadow > 0; return [!on, on]; };
 function renderer() {
   if (R || broken) return R;
   try {
@@ -1521,6 +1527,21 @@ function seeThrough(r, w, h) {
 }
 
 /* ---------- materials and procedural textures ---------- */
+// glass: { thin: true }: glass with no depth to it (a wine glass, a pane, a bulb, a bottle's shoulder) laid over what is behind
+// it, as it is drawn: transmission's picture of what's behind holds only the solid things, so a wine glass drew the wall
+// through the wine in it and looked frosted. Here the glass's own light (its reflections, near nothing else: colour
+// is a faint tint) is added in full and what is behind shows through by 1 - the glass's share, which grows to a mirror
+// edge on (Schlick, as three's own reflections do); other glass, liquids and smoke behind it show. A tint shows as a
+// share of that colour: thin coloured glass, not deep. No picture of what's behind, so it costs no more than a solid thing.
+const THIN_GLASS = '  { float gsTgC = 1. - abs(dot(normal, geometryViewDir)), gsTgC2 = gsTgC * gsTgC; diffuseColor.a = mix(diffuseColor.a, 1., .04 + .96 * gsTgC2 * gsTgC2 * gsTgC); }\n';
+function thinGlass(m, g, smooth) {
+  const t = new Color(g.tint ?? '#ffffff'), a0 = .04 + .6 * (1 - (t.r + t.g + t.b) / 3);
+  m.color = t.multiplyScalar(a0); m.opacity = a0; m.transparent = true; m.depthWrite = false;
+  m.blending = CustomBlending; m.blendSrc = OneFactor; m.blendDst = OneMinusSrcAlphaFactor;   // (its light in full, over what's behind times 1 - alpha)
+  if (smooth) m.roughness = .02;
+  lookPatch(m, 'thinglass', { gpuShared: true, fragment: [['#include <opaque_fragment>', 'before', THIN_GLASS]] });   // (WebGPU: hd3d-gpu.js gpuLooks.thinglass)
+}
+
 /**
  * A PBR material. col: base colour; rough/metal 0..1; glow: emissive strength (values above 1
  * bloom); tex: a surface() set; rep: texture repeat [u, v]. Extra options pass to three.js.
@@ -1535,7 +1556,8 @@ export function pbr(col = '#ffffff', { rough = .6, metal = 0, glow, glowCol, tex
   // film: a thin rainbow film (soap bubbles, oil on water, beetle shells, tempered metal)
   if (film) { m.iridescence = film; m.iridescenceIOR = 1.3; m.iridescenceThicknessMinimum = 120; m.iridescenceThicknessMaximum = 480; }
   // glass: light through it, bent (true or { thickness, ior, tint }); costs a picture of what's behind
-  if (glass) { const g = glass === true ? {} : glass; m.transmission = 1; m.thickness = g.thickness ?? .3; m.ior = g.ior ?? 1.5; m.attenuationColor = new Color(g.tint ?? '#ffffff'); m.attenuationDistance = g.distance ?? (g.tint ? .5 : Infinity); if (o.roughness === undefined && rough === .6) m.roughness = .05; }
+  if (glass?.thin) thinGlass(m, glass, o.roughness === undefined && rough === .6);
+  else if (glass) { const g = glass === true ? {} : glass; m.transmission = 1; m.thickness = g.thickness ?? .3; m.ior = g.ior ?? 1.5; m.attenuationColor = new Color(g.tint ?? '#ffffff'); m.attenuationDistance = g.distance ?? (g.tint ? .5 : Infinity); if (o.roughness === undefined && rough === .6) m.roughness = .05; }
   // wet (0..1): rain on a surface, as Lagarde's wet surfaces: darker where porous, smoother, and a water film on top
   if (wet) { const k = Math.min(1, wet), por = porosity ?? 1 - metal; m.color.multiplyScalar(1 - .45 * k * por); m.roughness = m.roughness * (1 - .7 * k); m.clearcoat = Math.max(m.clearcoat, k); m.clearcoatRoughness = .05; }
   // subsurface scattering (skin, wax, leaves, jade, ears against the light): light passing through and
@@ -3239,7 +3261,7 @@ export class HDView {
     try { this.envMaker?.(); } catch (e) { /* the studio reflections stay */ }
     this.scene.environment = this.envFor(null);
     const was = r.shadowMap.enabled;
-    this.inPicture(r, () => { try { for (const sh of [true, false]) { r.shadowMap.enabled = sh; r.compile(this.scene, this.cam); } if (HD.hold !== false && HD.lodFade !== false) this.warmFade(r, [true, false]); } catch (e) { /* compile is only a warm-up */ } });
+    this.inPicture(r, () => { try { for (const sh of WARM_SH()) { r.shadowMap.enabled = sh; r.compile(this.scene, this.cam); } if (HD.hold !== false && HD.lodFade !== false) this.warmFade(r, WARM_SH()); } catch (e) { /* compile is only a warm-up */ } });
     r.shadowMap.enabled = was;
     rehide(hidden); for (const ms of tmp) { this.scene.remove(ms); ms.geometry.dispose(); }
   }
@@ -3249,7 +3271,7 @@ export class HDView {
     const hidden = []; unhide(this.scene, hidden);
     this.patchAir(true);
     const was = r.shadowMap.enabled;
-    this.inPicture(r, () => { try { for (const sh of [true, false]) { r.shadowMap.enabled = sh; r.compile(this.scene, this.cam); } if (HD.hold !== false && HD.lodFade !== false) this.warmFade(r, [true, false]); } catch (e) { /* only a warm-up */ } });
+    this.inPicture(r, () => { try { for (const sh of WARM_SH()) { r.shadowMap.enabled = sh; r.compile(this.scene, this.cam); } if (HD.hold !== false && HD.lodFade !== false) this.warmFade(r, WARM_SH()); } catch (e) { /* only a warm-up */ } });
     r.shadowMap.enabled = was;
     rehide(hidden);
   }
@@ -3318,7 +3340,7 @@ export class HDView {
     this.scene.environment = this.envFor(null);
     this.inPicture(r, () => {
       try {
-        for (const on of [sh, !sh]) { r.shadowMap.enabled = on; jobs.push(r.compileAsync(this.scene, this.cam)); }
+        for (const on of [!sh, sh]) { r.shadowMap.enabled = on; jobs.push(r.compileAsync(this.scene, this.cam)); }   // (the frame's own last: WARM_SH says why)
         if (HD.hold !== false && HD.lodFade !== false) this.warmFade(r, [sh], jobs);
       } catch (e) { /* only a warm-up */ }
     });
@@ -4085,6 +4107,7 @@ PORTED_LOOKS.add('crowd');   // gs.props.Crowd (crowd.js, crowd-gpu.js)
 PORTED_LOOKS.add('rooms');   // gs.city's rooms behind the windows (city-rooms.js, city-gpu.js)
 PORTED_LOOKS.add('carpaint').add('carglass');   // gs.models.vehicle's paint and glass (models/vehicle-looks.js, models/vehicle-gpu.js)
 PORTED_LOOKS.add('groundpaint');   // gs.city's ground paint (ground-paint.js, ground-paint-gpu.js)
+PORTED_LOOKS.add('thinglass');   // pbr glass: { thin: true } (THIN_GLASS; hd3d-gpu.js gpuLooks.thinglass)
 // kit ShaderMaterials with a node material twin (hd3d-gpu.js gpuMaterials; material.userData.gsGpu)
 const GPU_TWINS = new Set(['skyDome']);
 // (gs.props' InstancedMesh2 puts a material's own onBeforeCompile back as an own property after each draw: not a shader of its own)

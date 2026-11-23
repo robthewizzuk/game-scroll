@@ -635,6 +635,11 @@ export const gpuLooks = {
   carglass: (m, s, o) => carGlassLook(m, s, o, { afterColor, live }),
   // gs.city's ground paint (ground-paint.js, ground-paint-gpu.js): the ground read from the pictures painted round the camera
   groundpaint: (m, s, o) => groundPaintLook(m, s, o, { live }),
+  // hd3d.js pbr glass: { thin: true }: what's behind shows less edge on, to a mirror (THIN_GLASS there)
+  thinglass(m) {
+    const c = float(1).sub(abs(dot(normalView, positionViewDirection)));
+    m.opacityNode = mix(m.opacityNode ? float(m.opacityNode) : materialOpacity, float(1), c.pow(5).mul(.96).add(.04));
+  },
   // hd3d.js v.room(): box-projected reflections
   room(m, s) {
     const g = s.gpu ||= { rt: new CubeRenderTarget(s.size, { type: HalfFloatType }) };

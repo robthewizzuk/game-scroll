@@ -4,7 +4,8 @@
 // graphics chip. k holds the maker's options, colours already turned into O.rgb.
 // Kit use only.
 
-// defaults: P is the tile's size in noise units, look the colours a maker can change
+// defaults: P is the tile's size in noise units, look the colours a maker can change; v, when a recipe is painted
+// differently, one more than before (the saved pictures of the old one are then not used: materials.js)
 // (metal: true on the recipes with any metal in them: the others get no metal picture, materials.js)
 // The look's colours as the recipe reads them (O.rgb of each), and its plain numbers (a recipe's `nums`: wear...) as they are.
 export function lookK(R, look, O) {
@@ -40,20 +41,47 @@ function paintDmg(O, p, amt, s = 40) {
   return { chip, stain, run: O.mul(run, .4 + .6 * amt) };
 }
 
+// Wood's grain at p (a tile 4 across) for a ring number the caller sets (it grows by one a growth ring, across the grain):
+// light wood that darkens through a ring to the hard latewood and starts again sharply; long pores in short dashes and
+// fine fibres along the grain (along: 'x' or 'y'); broad slow bands of colour. t: how light (0 dark .. 1 the light
+// colour); late: the latewood; pore.
+function grain(O, p, ring, along, s = 0) {
+  const X = along === 'x', r = O.fract(ring), late = O.mul(O.smooth(.7, .93, r), O.sub(1, O.smooth(.96, 1, r)));
+  const pore = O.smooth(.6, .78, O.fbm(X ? O.scale(p, 1, 16) : O.scale(p, 16, 1), 4, 2, s + 5));
+  const fib = O.fbm(X ? O.scale(p, 2, 32) : O.scale(p, 32, 2), 8, 2, s + 6), band = O.fbm(O.scale(p, .5, .25), 1, 3, s + 7);
+  const t = O.clamp(O.add(O.sub(O.add(.74, O.mul(O.sub(band, .5), .5)), O.add(O.mul(late, .42), O.mul(pore, .26))), O.mul(O.sub(fib, .5), .24)));
+  return { t, late, pore, band };
+}
+// planks' long floorboards (long: 1): eight rows a tile, a board the tile's length with its end at a different place each
+// row; each board cut from its own log at its own depth, so the rings run along it and close into arches where the cut
+// nears the heart (the depth d wanders slowly along the board)
+function floorboards(O, p, k) {
+  const yy = O.mul(O.y(p), 2), row = O.mod(O.floor(yy), 8), gy = O.fract(yy), sh = O.rand(row, 1, 17), tone = O.rand(row, 2, 19);
+  const u = O.add(O.x(p), O.mul(O.rand(row, 0, 13), 4)), gx = O.fract(O.div(u, 4)), q = O.xy(u, O.y(p));
+  const across = O.mul(O.sub(gy, O.add(.2, O.mul(O.rand(row, 3, 23), .6))), 2.2), d = O.add(.2, O.mul(O.fbm(O.scale(q, .5, 0), 2, 3, 21), 1.8));
+  const ring = O.add(O.add(O.mul(O.sqrt(O.add(O.mul(across, across), O.mul(d, d))), 2.6), O.mul(sh, 6)), O.mul(O.fbm(O.scale(q, 1, 4), 4, 3, 22), .35));
+  const g = grain(O, q, ring, 'x', 20);
+  const edge = O.min(O.min(O.smooth(0, .03, gy), O.smooth(1, .97, gy)), O.min(O.smooth(0, .004, gx), O.smooth(1, .996, gx)));
+  const t = O.clamp(O.add(O.mul(g.t, .85), O.mul(O.sub(tone, .5), .4)));
+  const wood = O.mulc(O.mixc(k.dark, k.colour, t), O.add(.9, O.mul(sh, .2)));
+  return { col: O.mixc(k.gap, wood, edge), rough: O.mix(.85, O.add(.3, O.add(O.mul(g.pore, .14), O.mul(O.sub(1, tone), .06))), edge), metal: 0, h: O.mul(edge, O.sub(.85, O.mul(g.pore, .12))) };
+}
+
 export const RECIPES = {
   wood: {
-    P: 4, look: { colour: '#9a6b3f', dark: '#5e3b1e' },
+    v: 2, P: 4, look: { colour: '#9a6b3f', dark: '#5e3b1e' },
     f(O, p, k) {
       // (every scaled noise keeps a period that divides the tile on both axes, so it still tiles)
-      const warp = O.fbm(p, 4, 3, 1), rings = O.fract(O.add(O.mul(O.x(p), 2), O.mul(warp, 1.6)));
-      const grain = O.smooth(.0, .5, O.abs(O.sub(rings, .5))), streak = O.fbm(O.scale(p, 8, 1), 4, 3, 2);
-      const t = O.clamp(O.add(O.mul(grain, .65), O.mul(streak, .45)));
-      return { col: O.mixc(k.dark, k.colour, t), rough: O.mix(.75, .55, t), metal: 0, h: O.mul(t, .4) };
+      const g = grain(O, p, O.add(O.add(O.mul(O.x(p), 5), O.mul(O.fbm(O.scale(p, 1, .5), 2, 3, 1), 2.2)), O.mul(O.fbm(O.scale(p, 1, 0), 4, 3, 2), 2.8)), 'y', 1);
+      return { col: O.mixc(k.dark, k.colour, g.t), rough: O.add(.5, O.add(O.mul(g.pore, .16), O.mul(g.late, .06))), metal: 0, h: O.sub(.6, O.add(O.mul(g.pore, .12), O.mul(g.late, .05))) };   // (planed flat: only the pores sink)
     },
   },
+  // planks: short boards (doors, crates, walls); long: 1 is a floor of long boards, eight to a tile, each its own tone, the
+  // ends staggered, with a varnish (a tile 4 boards long: give the floor a repeat that makes a board 10 to 20 cm wide)
   planks: {
-    P: 4, look: { colour: '#a87a4c', dark: '#5a3a1f', gap: '#2a1a0e' },
+    P: 4, look: { colour: '#a87a4c', dark: '#5a3a1f', gap: '#2a1a0e', long: 0 }, nums: { long: 1 },
     f(O, p, k) {
+      if (k.long > 0) return floorboards(O, p, k);
       const row = O.mod(O.floor(O.y(p)), 4), off = O.rand(row, 0, 3), u = O.add(O.x(p), O.mul(off, 4)), plank = O.mod(O.floor(O.div(u, 2)), 2);
       const tone = O.rand(plank, row, 5), w = O.fbm(O.scale(O.xy(u, O.y(p)), 2, 8), 8, 3, 1);
       const gy = O.fract(O.y(p)), gx = O.fract(O.div(u, 2)), edge = O.min(O.smooth(0, .05, gy), O.min(O.smooth(1, .95, gy), O.min(O.smooth(0, .02, gx), O.smooth(1, .98, gx))));
