@@ -114,12 +114,13 @@ export function rbox(w, h, d, r = Math.min(w, h, d) * .2) {
 // bloom: bloom resolution scale. 2x MSAA (not 4x) costs phone GPUs far less memory traffic, and the
 // time saved goes into more pixels.
 export const TIERS = [
-  { name: 'low', px: .5e6, shadow: 0, lights: 2, ao: 0, msaa: 0, bloom: .5, ssr: false, contact: 0, relief: 0 },
-  { name: 'medium', px: .85e6, shadow: 512, lights: 3, ao: 0, msaa: 0, bloom: .5, ssr: false, contact: 128, relief: 60000 },
-  { name: 'high', px: 1.3e6, shadow: 1024, lights: 4, ao: .5, msaa: 2, bloom: .5, ssr: false, contact: 256, relief: 150000 },
-  { name: 'ultra', px: 2e6, shadow: 1024, lights: 4, ao: 1, msaa: 2, bloom: .5, ssr: true, contact: 256, relief: 300000 },
+  { name: 'low', px: .5e6, shadow: 0, lights: 2, ao: 0, msaa: 0, bloom: .5, ssr: false, contact: 0, relief: 0, ground: 0 },
+  { name: 'medium', px: .85e6, shadow: 512, lights: 3, ao: 0, msaa: 0, bloom: .5, ssr: false, contact: 128, relief: 60000, ground: 1 },
+  { name: 'high', px: 1.3e6, shadow: 1024, lights: 4, ao: .5, msaa: 2, bloom: .5, ssr: false, contact: 256, relief: 150000, ground: 2 },
+  { name: 'ultra', px: 2e6, shadow: 1024, lights: 4, ao: 1, msaa: 2, bloom: .5, ssr: true, contact: 256, relief: 300000, ground: 3 },
 ];
-// (relief: the triangles real surface detail may draw a frame, 0 = its meshes draw flat: see HD.reliefPx)
+// (relief: the triangles real surface detail may draw a frame, 0 = its meshes draw flat: see HD.reliefPx; ground: real bumps on a
+// gs.outdoors Land near the camera, ground-relief.js RING_TIERS, 0 = none: see HD.groundRelief)
 // Where a phone starts: top phones (Fold 8, recent iPhone Pro) on high, others on high or medium.
 // Play never climbs above high on a phone (Rob, 2026-11-10: the Fold got hot and throttled in every 3D game on
 // ultra, and then stuttered). Ultra stays for HD.force (tests, screenshots, the frame lab's A/B).
@@ -613,6 +614,8 @@ export const HD = {
    * meshes draw flat): over that, everything is drawn a little coarser until it fits.
    */
   relief: true, reliefPx: 2.5, reliefTris: null,
+  /** Real bumps on the ground near the camera (a gs.outdoors Land drawn with looks.ground, ground-relief.js): false for none; 1 to 3 that quality's whatever the tier (by quality: none on low). */
+  groundRelief: true,
   /** Detail levels for copies (gs.props kinds and perCopy sets with none of their own; autoCopies below): false draws every copy whole. */
   copies: true,
   /**
@@ -745,6 +748,8 @@ Object.defineProperty(HD, 'fxStep', { enumerable: false }); Object.definePropert
 // A shader's text can be written from any of the kit's settings: the fingerprint of a kept text holds them (texts.js)
 { const ks = Object.entries(Object.getOwnPropertyDescriptors(HD)).filter(([k, d]) => 'value' in d && k !== 'direct' && k !== 'scale' && (d.value === null || typeof d.value !== 'function' && typeof d.value !== 'object')).map(([k]) => k); TEXTS.also = () => { let s = HD.tier + '|'; for (const k of ks) { const v = HD[k]; s += (v === null || typeof v !== 'object' ? v : '{}') + ','; } try { s += JSON.stringify(steered()); } catch (e) { /* no rules */ } return s; }; }
 const tier = () => TIERS[HD.tier];
+/** Kit use (outdoors.js): the quality of the real bumps on the ground near the camera (ground-relief.js RING_TIERS), 0 for none. */
+export const groundLevel = () => (HD.groundRelief === false ? 0 : typeof HD.groundRelief === 'number' ? Math.max(0, Math.min(3, HD.groundRelief | 0)) : tier().ground ?? 0);
 // Reflections ray traced: not switched off (HD.traced, the steering list), not after ray tracing lost this phone's
 // graphics chip (trace-guard.js), and on the best computers and games handhelds, or wherever it is asked for outright
 // (HD.traced = true). Phones only with HD.tracePhones: Rob's Fold 8 (2026-11-23, build 1.0.775) drew the engine test
@@ -4094,6 +4099,7 @@ PORTED_LOOKS.add('crowd');   // gs.props.Crowd (crowd.js, crowd-gpu.js)
 PORTED_LOOKS.add('rooms');   // gs.city's rooms behind the windows (city-rooms.js, city-gpu.js)
 PORTED_LOOKS.add('carpaint').add('carglass');   // gs.models.vehicle's paint and glass (models/vehicle-looks.js, models/vehicle-gpu.js)
 PORTED_LOOKS.add('groundpaint');   // gs.city's ground paint (ground-paint.js, ground-paint-gpu.js)
+PORTED_LOOKS.add('relief').add('sink');   // real bumps on a gs.outdoors Land near the camera (ground-relief.js, ground-relief-gpu.js)
 // kit ShaderMaterials with a node material twin (hd3d-gpu.js gpuMaterials; material.userData.gsGpu)
 const GPU_TWINS = new Set(['skyDome']);
 // (gs.props' InstancedMesh2 puts a material's own onBeforeCompile back as an own property after each draw: not a shader of its own)
@@ -4930,12 +4936,12 @@ const DETAIL_OWN_TRIS = 2000, DETAIL_SCAN = 400, DETAIL_ASK = 2, DETAIL_WORTH = 
 const DETAIL_SURE = 20000, TRI_MS = 9.3e-6, RUN_MS = .002, MESH_MS = .01, DETAIL_TRY = 90, DETAIL_AGAIN = 12000;
 const DETAIL_RESTS = new WeakMap();   // mesh -> when it may be tried again
 const DRAWN = [0, 0];
-const DETAIL_LOOKS = new Set(['air', 'pulse', 'room', 'ground', 'hills', 'rock', 'rooms']);   // kit looks that leave the points where they are
+const DETAIL_LOOKS = new Set(['air', 'pulse', 'room', 'ground', 'hills', 'rock', 'rooms', 'sink']);   // kit looks that leave the points where they are (sink: a land lowered a little near the camera, under its real bumps: ground-relief.js)
 const NO_DETAIL = new WeakSet();   // geometries that can't be clustered, aren't worth it, or keep changing
 let detailAsking = 0;
 const OBR = Object3D.prototype.onBeforeRender, OAR = Object3D.prototype.onAfterRender;
 function detailMaterial(m) {
-  if (!m || Array.isArray(m) || m.transparent || m.wireframe || m.displacementMap || m.positionNode || m.isShaderMaterial || m.isRawShaderMaterial) return false;
+  if (!m || Array.isArray(m) || m.transparent || m.wireframe || m.displacementMap || (m.positionNode && !m.gsSinkOnly) || m.isShaderMaterial || m.isRawShaderMaterial) return false;
   if (Object.hasOwn(m, 'onBeforeCompile') && m.onBeforeCompile !== BASE_OBC) { const l = looksOf(m); if (!l.length || !l.every(n => DETAIL_LOOKS.has(n))) return false; }
   return true;
 }

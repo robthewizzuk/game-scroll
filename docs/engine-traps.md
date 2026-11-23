@@ -21,6 +21,16 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   a second or two each on the test machine. A look used by many things reads its numbers from the material being
   drawn instead (`uniform().onObjectUpdate(({ material }) => ...)`, as `models/vehicle-gpu.js` `own()` and 3D text
   do) and says only the shape of its shader (`lookPatch` `gpuKey`, or `gpuShared` when there is one shape).
+- A material's looks are turned into nodes once, at its first draw (`gpuLooked` in `hd3d-gpu.js`). A look added
+  with `lookPatch()` after that never takes on WebGPU, though it works on WebGL. Add every look a material will
+  need before it is first drawn: a `Land` adds its `sink` look in its constructor (`readySink`, `ground-relief.js`),
+  and only sets it to nothing until there are rings.
+- three's `normalMap()` node finds its tangents from the mesh's `uv` attribute. A mesh with no real uvs (one laid
+  on by position, like the ground's rings) gets a flat normal map with no error. Work out the uvs yourself and
+  write the normal as three's `perturbNormal2Arb` does, from `dFdx`/`dFdy` of the view position and those uvs
+  (`reliefLook` in `ground-relief-gpu.js`).
+- `material.clone()` copies `userData` through JSON. A material that keeps looks, textures or uniforms in
+  `userData` has to blank it round the clone and copy it back by hand (`ringMaterial` in `ground-relief.js`).
 - Never call `renderer.compileAsync` yourself. Every build goes through `compileGPU()` (`src/kit/hd3d.js`), one at a
   time, and takes its depth and picture kind from the pass it is for (`forPass`). A build made for another kind of
   picture never matches the frame, and the frame then builds its own in the middle of play.
@@ -35,6 +45,17 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 - A pipeline the chip refuses is caught by three in an error scope of its own: `uncapturederror` never fires for it, and
   three only says so through its console function. Both are sent to the performance report as "WebGPU refused: ..."
   (`refused()` in `gpu.js`), the first of each kind, so a thing missing on a phone can be read from its report.
+- A device gets only what WebGPU promises (16 point inputs a shader, 16 pictures a shader...) unless `requiredLimits`
+  asks for more, whatever the chip could do. `prepareGPU` (`gpu.js`) asks for the chip's own up to a ceiling, and goes
+  back to the plain promise if that device can't be made. Count a look's point inputs against the device's limit, not
+  against what your chip allows: an `InstancedMesh` adds 4 for its copies' places through vertex inputs (only when the
+  copies are too many for a small block: `gs.props` with a city's capacity is), 4 more when the scene pass draws motion
+  for GSSR (`builder.needsPreviousData()`), and 1 for copy colours. A palm's fronds read 18 that way and the Fold refused
+  them, every palm close by drawn bare (2026-11-23). A look that needs extra inputs checks the device's limit and does
+  without them where it is short (`fronds` `rootOf` in `hd3d-gpu.js`). `PICK=limits node scripts/look-compare.cjs save
+  <dir> --webgpu` draws every plant that way on a 16 input chip with motion on and fails on any refused pipeline; motion
+  is drawn only with GSSR on (the look compare turns it off), and a few copies use the small block, so it would pass
+  with the bug in place without both.
 - Putting off a view's first frame under the loading screen (its texts written a slice at a time by `nowait.js`, its
   pipelines made with `createRenderPipelineAsync`) took the first frame's 7.6 s task off Solis Bay's start on the build
   machine, and made the start 20 to 30 s longer there in every form tried (slices of 40 ms or 1 s, frames skipped while the

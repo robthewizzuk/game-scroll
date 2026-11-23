@@ -104,6 +104,7 @@ import { crowdLook } from './crowd-gpu.js';
 import { roomsLook } from './city-gpu.js';
 import { carPaintLook, carGlassLook } from './models/vehicle-gpu.js';
 import { groundPaintLook } from './ground-paint-gpu.js';
+import { reliefLook, sinkLook } from './ground-relief-gpu.js';
 export { groundPaintRender } from './ground-paint-gpu.js';
 import { SpreadFrame, SpreadNode, ownFrames } from './hd3d-gpu-spread.js';
 import { LensNode } from './hd3d-gpu-lens.js';
@@ -635,6 +636,9 @@ export const gpuLooks = {
   carglass: (m, s, o) => carGlassLook(m, s, o, { afterColor, live }),
   // gs.city's ground paint (ground-paint.js, ground-paint-gpu.js): the ground read from the pictures painted round the camera
   groundpaint: (m, s, o) => groundPaintLook(m, s, o, { live }),
+  // real bumps on a gs.outdoors Land near the camera (ground-relief.js, ground-relief-gpu.js): the rings round the camera, and the land lowered under them
+  relief: (m, s, o) => reliefLook(m, s, o, { frameWide, live }),
+  sink: (m, s, o) => sinkLook(m, s, o, { frameWide }),
   // hd3d.js v.room(): box-projected reflections
   room(m, s) {
     const g = s.gpu ||= { rt: new CubeRenderTarget(s.size, { type: HalfFloatType }) };
@@ -669,7 +673,7 @@ export const gpuLooks = {
       return mix(mix(c, grass, float(1).sub(smoothstep(hw.add(.3), hw.add(1.7), edge)).mul(.85)), HG.rgb.mul(dt.r.mul(.8).add(.55)), hedge);
     };
     const G = Fn(() => {
-      const wp = positionWorld.add(ORG), mask = attribute('gsMask', 'vec4'), sc = L('lkScale'), det = u.lkDetail.value;   // (where it is in the world: origin.js)
+      const wp = positionWorld.add(ORG), mask = m.gsMaskNode || attribute('gsMask', 'vec4'), sc = L('lkScale'), det = u.lkDetail.value;   // (gsMaskNode: the masks a ring of real bumps reads from the land: ground-relief-gpu.js)   // (where it is in the world: origin.js)
       const dt = texture(det, wp.xz.mul(sc.x)), dt2 = texture(det, wp.xz.mul(sc.y).add(.37)), nz = texture(u.lkNoise.value, wp.xz.mul(sc.z));
       const grass = mix(mix(gA, gB, smoothstep(.25, .75, nz.r)), L('lkDry'), smoothstep(.55, .85, nz.g).mul(.65)).mul(dt.r.mul(dt2.a.mul(.6).add(.7)).mul(.5).add(.74));
       const farm = mask.x.mul(smoothstep(.3, .5, nz.b.add(.25)));
@@ -817,7 +821,16 @@ export const gpuLooks = {
     const u = s.uniforms, F = attribute('lkFrond', 'vec4'), FI = attribute('lkFrondId', 'vec2'), a = F.w, push = partPush(u);
     // (positionLocal is already where its copy puts it on an InstancedMesh, as weeds and gs.props' plants are: the leaf's root
     // is put there too, by the copy's matrix, as the WebGL shader does under USE_INSTANCING; the same GPU buffer as three's own)
-    const rootOf = builder => { const im = builder.object?.isInstancedMesh ? builder.object.instanceMatrix : null; return im ? TSL.mat4(...[0, 4, 8, 12].map(k => instancedBufferAttribute(new InterleavedBufferAttribute(im, 4, k)))).mul(vec4(F.xyz, 1)) : vec4(F.xyz, 1); };
+    // (that takes four inputs more than three's own: a chip that allows too few for them all, gpu.js, refuses the pipeline and the
+    // leaves are not drawn. There the root is put where the copy moves the point (the copy's turn and size left out: each leaf
+    // sways about a root a little off, and every leaf is drawn)
+    const rootOf = builder => {
+      const o = builder.object, im = o?.isInstancedMesh ? o.instanceMatrix : null; if (!im) return vec4(F.xyz, 1);
+      const most = builder.renderer?.backend?.device?.limits?.maxVertexAttributes || 16;
+      const need = Object.keys(o.geometry?.attributes || {}).length + 4 + (builder.needsPreviousData() ? 4 : 0) + (o.instanceColor ? 1 : 0) + 4;
+      if (need > most) return vec4(positionLocal.sub(positionGeometry).add(F.xyz), 1);
+      return TSL.mat4(...[0, 4, 8, 12].map(k => instancedBufferAttribute(new InterleavedBufferAttribute(im, 4, k)))).mul(vec4(F.xyz, 1));
+    };
     let wp, rw, v;   // (made per mesh, in positionNode)
     const off = (t, wind, dir) => {
       let w = frondSway(v, a, FI.x, FI.y, t, wind, dir, live(u.lkSway), rw.xz);

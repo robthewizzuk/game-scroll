@@ -373,7 +373,7 @@ and compare pictures; it can't say what a phone's graphics chip gains. The tour 
 
 1. QA panel, **Phone test tour**, and under **Play** choose **Engine test scenes**. Pick the seconds
    for each run and press **Start**.
-2. Twenty scenes made in code (`src/detail-scenes.js`) are each flown through with one system off
+2. Twenty-two scenes made in code (`src/detail-scenes.js`) are each flown through with one system off
    and then on (`src/detail-tour.js`): a **valley** of about 1.9 million triangles (cluster detail), a
    **forest** of 20,000 firs and 2,000 rocks (detail levels for copies; on WebGPU it is flown twice over,
    with the chip picking the copies and then the CPU, `HD.gpuCull` off), a **village** of twelve houses
@@ -396,7 +396,9 @@ and compare pictures; it can't say what a phone's graphics chip gains. The tour 
    many cells the gas has, how wide one is and how long the kit's own code took a frame. Then a walk
    along the foot of a **cliff**, in at a cave under a spur, out the other side and under an arch: once
    on the height map alone (the walk goes over the spur), then with the rock on it (`land.rocks()`);
-   that run says how many triangles the rock is, in how many pieces, and how long its numbers took. Last, a polished **hall** of 24 pillars and figures (half a million
+   that run says how many triangles the rock is, in how many pieces, and how long its numbers took. Then a **lane**: a walk
+   down a rutted lane between fields, a wood and a rocky knoll in a low sun, once with the ground flat (its bumps only painted)
+   and then with real bumps round the camera (`src/kit/ground-relief.js`); that run says how many rings and triangles they are. Last, a polished **hall** of 24 pillars and figures (half a million
    triangles, with banners and lanterns over the camera's head, glowing orbs and chrome balls moving
    through it and a mirror at each end) is walked four times on WebGPU: with no reflections, with
    reflections worked out from the screen, ray traced with the rays laid over the picture as they were
