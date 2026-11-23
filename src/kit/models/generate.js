@@ -665,6 +665,11 @@ const SCULPT_LOOK = {
   gravestone: [GREY, ['cobbles', { colour: '#7a7872' }], ['stone', { colour: '#4a4a48', dark: '#2e2e2c' }]],
   campfire: [{ surface: { col: '#ff9a24', emit: '#ff5e12', rough: .25, metal: 0 }, glow: 2.2 }, ['wood', { colour: '#5a3a1e', dark: '#2a1a0a' }], GREY],
 };
+// how big each of them is, its longest side in metres: the network guessed one with nothing to go on (a crown half a
+// metre across, a key as tall as a bottle beside a padlock of 8 cm); a rocket is left to it (a toy or a real one)
+const SCULPT_SIZE = { sword: 1, dagger: .35, axe: .75, hammer: .45, shield: .75, trident: 1.8, crown: .22, chalice: .22, key: .14, helm: .32, bell: .45,
+  anchor: 1.2, staff: 1.7, potion: .22, hourglass: .3, crystal: .6, gemstone: .12, monolith: 2.6, portal: 2.8, wingtotem: 1.8, mushroom: .3, lantern: .35,
+  cauldron: .75, golem: 2.4, pillar: 3, gravestone: 1, campfire: .9 };
 // nothing said but its name and plain words (colours, a metal, a stuff, a size, its age): 'a crown', 'a big red crown'
 // (the words as said; the ones that only change it after it is made are plain too: 'a giant glowing crown')
 const PLAIN_LOOK = new Set('a an the some one my your this that plain simple normal basic regular ordinary standard classic new old clean'.split(' '));
@@ -884,6 +889,8 @@ function isThing(text) {
   return all.some((w, i) => !PLAIN.has(w) && !LIKE.has(w) && !NAMED_COLOUR[w] && !METAL_WORD[w] && (!THING_STUFF[w] || i === all.length - 1) && formsOf(w).some(f => words.has(f) || map?.has(f) || THING_NAME().has(f)));
 }
 
+// whether words ask for a size ('a tiny frog', 'a giant rock'): together() then leaves it as asked
+const sized = text => { const c = changesOf(text); return c.long !== 1 || c.scale.some(v => v !== 1); };
 export function generate(input, o = {}) {
   const said = o.said ?? promptOf(input);   // (the words as asked, before the word map: 'a wolf' is a wolf to the creature builder)
   input = read(input);
@@ -898,7 +905,7 @@ export function generate(input, o = {}) {
         // drawn as a crest is made only if it stands on the thing instead, 'a table with a cat on it')
         const words = same ? asked.other : plan.other, crest = plan.how === 'with' ? crestFor(words) : null, o2 = { ...o, colour: undefined, color: undefined, stuff: undefined, said: same ? asked.other : undefined };
         const a = generate(withPrompt(input, plan.prompt), { ...o, said: same ? asked.prompt : undefined });
-        let b = null; const g = together(a, crest && isSymbol(crest) ? null : () => (b = generate(plan.other, o2)), plan.how, { words });
+        let b = null; const g = together(a, crest && isSymbol(crest) ? null : () => (b = generate(plan.other, o2)), plan.how, { words, sized: [sized(plan.prompt), sized(plan.other)] });
         const other = crest && isSymbol(crest) ? null : b ? b.userData.generatedSpec : generate.spec(plan.other, o2);
         g.userData.generatedSpec = { ...a.userData.generatedSpec, with: { how: plan.how, ...(other ? { spec: other } : {}), ...(crest ? { crest } : {}) } };
         g.userData.generatedInput = input;
@@ -1013,6 +1020,7 @@ function wordsSpec(input, o) {
   if (animal && !animal.alive && FIGURE[animal.like] && built.spec.thing !== FIGURE[animal.like]) built.spec = thingSpec(FIGURE[animal.like], { seed: o.seed });   // (a toy lion is the lion sculpt, whatever else 'toy' brought to mind)
   const it = what.named?.item, said0 = o.said ?? promptOf(input), archetype = it && !it.thing && it.domain === 'sculpt' && SCULPT_LOOK[it.kind] && plainOf(said0, what.named) ? it.kind : null;
   let spec = builderSpec(built.spec, input, archetype ? { ...o, archetype, glowing: !!changesOf(said0).glow } : o);
+  if (it && !it.thing && it.domain === 'sculpt' && SCULPT_SIZE[it.kind] && spec.domain === 'sculpt' && !spec.freeform && o.targetSize === undefined) spec = { ...spec, targetSize: SCULPT_SIZE[it.kind] };   // (its own size, not the network's guess)
   if (animal?.alive) {   // (the creature builder's own: its colour from the words, or its coat)
     delete animal.alive;
     const { like, size, ...look } = animal, named = (o.said ?? promptOf(input)).toLowerCase().split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).find(Boolean);

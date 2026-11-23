@@ -389,6 +389,22 @@ import * as T from 'three';
   assert.ok(onPlate.userData.generatedSpec.with?.how === 'on' && onPlate.children.length === 2, 'an apple on a plate: two things');
   const [ap, plate] = onPlate.children, cb = new T.Box3().setFromObject(ap), tb = new T.Box3().setFromObject(plate);
   assert.ok(Math.abs(cb.min.y - tb.max.y) < .01 && cb.max.x < tb.max.x + .05 && cb.min.x > tb.min.x - .05, `the apple sits on the plate (${cb.min.y.toFixed(3)} on ${tb.max.y.toFixed(3)})`);
+  // sizes and placing: a thing on another is at least a third of its seat to be seen, rests on it, and an apple on a plate
+  // is not shrunk to the plate's height; a size asked for is kept; a pair is turned to show its broad sides, the smaller
+  // at least a third of the bigger; the old shapes are their own size
+  const sizeOf = o => new T.Box3().setFromObject(o).getSize(new T.Vector3()), bigOf = o => Math.max(...sizeOf(o).toArray());
+  assert.ok(sizeOf(onPlate.children[0]).y > .06, `an apple on a plate is apple sized (${sizeOf(onPlate.children[0]).y.toFixed(3)} m tall)`);
+  const frogRock = generate('a frog on a rock', { seed: 3 }), [frog, rock] = frogRock.children;
+  assert.ok(bigOf(frog) > .3 * Math.min(sizeOf(rock).x, sizeOf(rock).z) && new T.Box3().setFromObject(frog).max.y > new T.Box3().setFromObject(rock).max.y, `a frog on a rock is seen: big enough, and over the rock's top (${bigOf(frog).toFixed(2)} m)`);
+  const tinyFrog = generate('a tiny frog on a rock', { seed: 3 }).children[0];
+  assert.ok(bigOf(tinyFrog) < .5 * bigOf(frog), `a tiny frog on a rock stays tiny (${bigOf(tinyFrog).toFixed(3)} m)`);
+  const [bow, arrow] = generate('a bow and an arrow', { seed: 3 }).children, sBow = sizeOf(bow), sArrow = sizeOf(arrow);
+  assert.ok(sBow.x > sBow.z && sArrow.x > sArrow.z, `a bow and an arrow show their broad sides (bow ${sBow.x.toFixed(2)} x ${sBow.z.toFixed(2)}, arrow ${sArrow.x.toFixed(2)} x ${sArrow.z.toFixed(2)})`);
+  const [key, lock] = generate('a key and a padlock', { seed: 3 }).children;
+  assert.ok(bigOf(key) < 3 * bigOf(lock) && bigOf(lock) < 3 * bigOf(key), `a key and a padlock are about one size (${bigOf(key).toFixed(2)}, ${bigOf(lock).toFixed(2)} m)`);
+  const [crown, throne] = generate('a crown and a throne', { seed: 3 }).children;
+  assert.ok(bigOf(crown) >= .33 * bigOf(throne), `a crown beside a throne is a third of it at least (${bigOf(crown).toFixed(2)} of ${bigOf(throne).toFixed(2)} m)`);
+  assert.ok(Math.abs(bigOf(generate('a crown', { seed: 3 })) - .22) < .02, 'a crown is a crown\'s size, not the network\'s guess');
   const shield = generate('a shield with a star on it', { seed: 3 }), em = shield.getObjectByName('emblem');
   const eb = em && new T.Box3().setFromObject(em), sb = new T.Box3().setFromObject(shield.children[0]), es = eb?.getSize(new T.Vector3());
   assert.ok(em && es.z < .3 * Math.max(es.x, es.y) && eb.max.z > sb.max.z - .05 && es.x < sb.getSize(new T.Vector3()).x, 'a shield with a star on it: the star a flat emblem on its face, inside it');
