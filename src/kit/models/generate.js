@@ -11,7 +11,9 @@ import { vehicle } from './vehicles.js';
 import { simplifierReady } from './sculpt-arrays.js';
 import { THING_KINDS, thingOf, thingSpec } from './gen-things.js';
 import { coat } from './gen-detail.js';
-import { changesOf, planOf, together, change } from './gen-change.js';
+import { changesOf, planOf, together, change, changeWord, AGED, NEWLY, SNOWY } from './gen-change.js';
+import { crestFor, isSymbol } from './gen-crests.js';
+import { CREATURE_LIKES, CREATURE_SIZES } from './creature-shapes.js';
 
 // (the simplifier comes in with the weights: a generated sculpt is thinned the same wherever it is made)
 // (and the word map: words it never saw, to the names it knows, gen-words.js)
@@ -549,7 +551,7 @@ const NAMED_COLOUR = {
 };
 const COLOUR_WORD = new RegExp(`\\b(${Object.keys(NAMED_COLOUR).join('|')})\\b`, 'i');
 // Words that name what a thing is made of or covered in (the dataset's finishes, without wood: the wooden props are already wood)
-const SURFACE_WORD = /\b(rust|rusty|rusted|corroded|runic|runes?|crystal|crystalline|quartz|dragonscale|scaled|scales|reptile|striped|stripes|hazard|emblem|heraldic|crested|metallic|metal|forged|stone|granite|marble|brick|masonry|concrete|cement)\b/i;
+const SURFACE_WORD = /\b(diamond[ -]plated?|tread[ -]?plated?|chequer[ -]?plated?|checker[ -]?plated?|rust|rusty|rusted|corroded|runic|runes?|crystal|crystalline|quartz|dragonscale|scaled|scales|reptile|striped|stripes|hazard|emblem|heraldic|crested|metallic|metal|forged|stone|granite|marble|brick|masonry|concrete|cement|cobbled|cobbles?|cobblestones?|tiled|tiles?|mosaic|asphalt|tarmac|corrugated|galvani[sz]ed|zinc|epoxy|tarp|tarpaulin|canvas|hull|riveted|armou?red|painted|gunmetal|parkeri[sz]ed|anodi[sz]ed|polymer|stippled|palm|skin|fleshy|plastic|fibreglass|rubber|leather|fabric|cloth|woolly|knitted|woven|cardboard|paper|carbon|snow|sand|mud|dirt|straw|thatched|bark|glass|ice|steel|iron|tin|granite|rock|marbled|resin|bitumen)\b/i;
 // Metals named as a colour ('golden pistol', 'silver sword'): on a weapon or a prop they go on its metal parts
 const METAL_WORD = { gold: '#d4a537', golden: '#d4a537', gilded: '#d4a537', silver: '#c8ccd2', chrome: '#e2e6ea', copper: '#b86b3e', bronze: '#9a7038', brass: '#b8913a' };
 // Words for a vehicle's style that are not the style's own name ('fire engine' is a fire truck)
@@ -637,10 +639,59 @@ const read = input => { const t = promptOf(input); if (!t) return input; const r
  * (a weapon's: its polymer parts), and a vehicle's style named in it (police, taxi, jet, fire...) is its style. What
  * the network picked is kept on the spec as suggested.
  */
+// The 28 old sculpt shapes as they are when nothing but their name is said (a crown, a sword): the network learned each
+// with a random finish, so a plain crown came out blue and a plain sword striped. One look a slot, in the slots' order
+// (scripts/gen3d-model/build-dataset.mjs ARCHETYPES); a colour, metal or stuff word then goes on the first slot.
+const GOLD = ['brushed', { colour: '#d4aa48' }], BRASS = ['brushed', { colour: '#c09a48' }], STEEL = ['brushed', { colour: '#c4c8ce' }], IRON = ['brushed', { colour: '#7a7e84' }];
+const DARK_IRON = ['gunmetal', { colour: '#2e3034' }], OAK = ['wood', { colour: '#8a5a32', dark: '#5a3a1e' }], GRIP = ['leather', { colour: '#5a3a22' }];
+const RUBY = ['crystal', { colour: '#d0242c', deep: '#5a0a10', frost: .15 }], GREY = ['stone', { colour: '#8a8780', dark: '#5c5a54' }];
+const SCULPT_LOOK = {
+  sword: [STEEL, BRASS, GRIP, RUBY], dagger: [STEEL, BRASS, GRIP], axe: [STEEL, OAK, IRON], hammer: [IRON, OAK, DARK_IRON],
+  shield: [OAK, IRON, IRON], trident: [STEEL, BRASS], crown: [GOLD, RUBY, GOLD], chalice: [GOLD, BRASS, RUBY], key: [BRASS, BRASS, RUBY],
+  helm: [STEEL, DARK_IRON, BRASS], bell: [['brushed', { colour: '#b8883e' }], OAK, IRON], anchor: [DARK_IRON, OAK],
+  staff: [['crystal', { colour: '#7ad0f0', deep: '#1a4a7a' }], ['wood', { colour: '#7a4e2a', dark: '#4a2e16' }], BRASS],
+  potion: [['crystal', { colour: '#c040d8', deep: '#3a0a50', frost: .1, glow: POTION_GLOW }], ['wood', { colour: '#b08858', dark: '#7a5a38' }], BRASS],
+  hourglass: [['crystal', { colour: '#f2ead8', deep: '#c8a060', frost: .2 }], BRASS, ['wood', { colour: '#6a4020', dark: '#40260e' }]],
+  crystal: [['crystal', { colour: '#8ad4f0', deep: '#2a5a8a' }], GREY], gemstone: [RUBY, GOLD, GREY],
+  monolith: [['runes', { colour: '#5c5a56', dark: '#3a3936', rune: '#5ae0ff' }], GREY, ['crystal', { colour: '#7ad0f0', deep: '#1a4a7a' }]],
+  portal: [['runes', { colour: '#5c5a56', dark: '#3a3936', rune: '#b070ff' }], GREY, ['crystal', { colour: '#c8a0ff', deep: '#4a1a8a' }]],
+  wingtotem: [OAK, BRASS, ['crystal', { colour: '#7ad0f0', deep: '#1a4a7a' }]],
+  mushroom: [['plastic', { colour: '#c43a2a', scuff: '#f2e8d8' }], ['fabric', { colour: '#efe6d2' }], GREY],
+  lantern: [{ surface: { col: '#ffd890', emit: '#ffb04a', rough: .28, metal: 0 }, glow: 1.6 }, DARK_IRON, BRASS],
+  cauldron: [{ surface: { col: '#6ad84a', emit: '#3ac82a', rough: .25, metal: 0 }, glow: 1.2 }, DARK_IRON, IRON],
+  rocket: [['paint', { colour: '#ecebe6', under: '#ecebe6', wear: 0 }], ['paint', { colour: '#c8302a', under: '#c8302a', wear: 0 }], ['crystal', { colour: '#7ac8f0', deep: '#1a3a5a' }]],
+  golem: [GREY, DARK_IRON, ['runes', { colour: '#5c5a56', dark: '#3a3936', rune: '#ffb040' }]],
+  pillar: [['marble', { colour: '#ece8e2' }], ['stone', { colour: '#c8c0b0', dark: '#a49c8c' }]],
+  gravestone: [GREY, ['cobbles', { colour: '#7a7872' }], ['stone', { colour: '#4a4a48', dark: '#2e2e2c' }]],
+  campfire: [{ surface: { col: '#ff9a24', emit: '#ff5e12', rough: .25, metal: 0 }, glow: 2.2 }, ['wood', { colour: '#5a3a1e', dark: '#2a1a0a' }], GREY],
+};
+// how big each of them is, its longest side in metres: the network guessed one with nothing to go on (a crown half a
+// metre across, a key as tall as a bottle beside a padlock of 8 cm); a rocket is left to it (a toy or a real one)
+const SCULPT_SIZE = { sword: 1, dagger: .35, axe: .75, hammer: .45, shield: .75, trident: 1.8, crown: .22, chalice: .22, key: .14, helm: .32, bell: .45,
+  anchor: 1.2, staff: 1.7, potion: .22, hourglass: .3, crystal: .6, gemstone: .12, monolith: 2.6, portal: 2.8, wingtotem: 1.8, mushroom: .3, lantern: .35,
+  cauldron: .75, golem: 2.4, pillar: 3, gravestone: 1, campfire: .9 };
+// nothing said but its name and plain words (colours, a metal, a stuff, a size, its age): 'a crown', 'a big red crown'
+// (the words as said; the ones that only change it after it is made are plain too: 'a giant glowing crown')
+const PLAIN_LOOK = new Set('a an the some one my your this that plain simple normal basic regular ordinary standard classic new old clean'.split(' '));
+function plainOf(said, nm) {
+  const own = new Set(nm ? nm.name.split(' ') : []);
+  return tokens(said).every(w => own.has(w) || PLAIN_LOOK.has(w) || changeWord(w) || NAMED_COLOUR[w] || METAL_WORD[w] || THING_STUFF[w] || COLOUR_WORD.test(w) || formsOf(w).some(f => own.has(f)));
+}
 function builderSpec(spec, input, o) {
   if (spec.thing) return thingWords(spec, input, o);
   if (spec.domain === 'sculpt') {   // (thinned by a millimetre a metre: 25,000 triangles of mushroom are 5,000, the same picture)
-    const out = { simplify: .001, ...spec }, named = o.colour ?? o.color ?? promptOf(input).toLowerCase().split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).find(Boolean);
+    const out = { simplify: .001, ...spec }, words = tokens(promptOf(input));
+    const look = o.archetype && SCULPT_LOOK[o.archetype];
+    if (look && !out.freeform && Array.isArray(out.materials) && out.materials.length === look.length) {   // (a plain crown is gold with rubies)
+      const metal = words.map(w => METAL_WORD[w]).find(Boolean), stuff = stuffIn(words);
+      out.materials = look.map(m => (Array.isArray(m) ? [m[0], { ...m[1] }] : m));
+      if (stuff && stuff !== out.materials[0][0]) out.materials[0] = [stuff, STUFF_LOOK[stuff] || {}];   // ('a stone sword': its blade stone)
+      else if (metal && Array.isArray(out.materials[0])) out.materials[0] = ['brushed', { colour: metal }];   // ('a golden sword', 'a silver crown')
+      if (o.glowing && Array.isArray(out.materials[0])) out.materials[0][1].glow = 2;   // ('a glowing rune sword': its blade lit)
+      if (!words.some(w => NAMED_COLOUR[w] && !METAL_WORD[w])) delete out.colour;
+      out.look = o.archetype;
+    }
+    const named = o.colour ?? o.color ?? words.map(w => NAMED_COLOUR[w]).find(Boolean);
     // a colour named is its main material's, exactly (a 'golden crown' came out green: 'golden crown' is also one of its names);
     // a stuff it is made of (o.stuff: 'made of ice') its main material's recipe
     if ((named || o.stuff) && Array.isArray(out.materials) && Array.isArray(out.materials[0])) {
@@ -653,14 +704,17 @@ function builderSpec(spec, input, o) {
   }
   const text = promptOf(input), out = { ...spec };
   delete out.targetSize;   // (a builder makes its thing life size: the network's guess made a 2 m crate and a 1 m pistol)
-  // a surface named in the prompt ('rusty barrel', 'stone car') goes on the builder's main material, the rest of it
-  // its own (a barrel's hoops stay iron); not when the builder is already made of it (a brick house)
+  // a surface named in the prompt ('rusty barrel', 'stone car', 'a cardboard box') goes on the builder's main material,
+  // the rest of it its own (a barrel's hoops stay iron); not when the builder is already made of it (a brick house), nor
+  // for wood (each builder picks its own wood: a wooden crate's planks); a word that puts something on a thing (snowy,
+  // icy, muddy) is not a surface
   const said = text.match(SURFACE_WORD), asked = o.reskin ?? (!!said && !String(out.kind || '').includes(said[1].toLowerCase().replace(/(ic|ed|y|s)$/, '')));
   if (out.materials) out.suggested = out.materials;
   if (o.stuff) out.materials = { main: [o.stuff, o.colour ?? o.color ? { colour: o.colour ?? o.color } : {}] };   // ('a car made of ice': its body ice)
   else if (asked && out.materials?.length) {   // (the word's own stuff when it names one: a 'metal drum' is metal, whatever the network painted)
-    const st = said && THING_STUFF[said[1].toLowerCase()], first = out.materials[0];
-    out.materials = o.reskin ? out.materials : { main: st && first?.[0] !== st ? [st, STUFF_LOOK[st] || {}] : first };
+    const st = said && stuffIn(said[1].toLowerCase().split(/[^a-z]+/).filter(Boolean)), first = out.materials[0];
+    // (an animal made of it, a statue, takes the stuff's own look: the network painted 'a stone duck' a duck's blue)
+    out.materials = o.reskin ? out.materials : { main: st && (first?.[0] !== st || out.domain === 'creature') ? [st, STUFF_LOOK[st] || {}] : first };
   }
   else delete out.materials;
   const words = text.toLowerCase().split(/[^a-z]+/).filter(Boolean);
@@ -698,8 +752,24 @@ const THING_STUFF = {
   steel: 'brushed', tin: 'brushed', stone: 'stone', granite: 'stone', rock: 'stone', marble: 'marble', brick: 'brick', masonry: 'brick', concrete: 'concrete',
   cement: 'concrete', wood: 'wood', wooden: 'wood', timber: 'planks', plank: 'planks', bark: 'bark', plastic: 'plastic', rubber: 'rubber',
   leather: 'leather', fabric: 'fabric', cloth: 'fabric', furry: 'fabric', woolly: 'fabric', knitted: 'fabric', paper: 'cardboard', cardboard: 'cardboard',
-  snow: 'snow', snowy: 'snow', sand: 'sand', sandy: 'sand', mud: 'dirt', muddy: 'dirt', straw: 'thatch', carbon: 'carbon', diamond: 'crystal',
+  snow: 'snow', sand: 'sand', sandy: 'sand', mud: 'dirt', muddy: 'dirt', straw: 'thatch', carbon: 'carbon', diamond: 'crystal',
+  // (every one of the material recipes has a word: recipes.js's NAMES, checked by the models-generate kit test)
+  cobbled: 'cobbles', cobble: 'cobbles', cobbles: 'cobbles', cobblestone: 'cobbles', cobblestones: 'cobbles', tiled: 'tiles', tile: 'tiles', tiles: 'tiles',
+  mosaic: 'tiles', asphalt: 'asphalt', tarmac: 'asphalt', bitumen: 'asphalt', corrugated: 'corrugated', galvanised: 'galvanised', galvanized: 'galvanised',
+  zinc: 'galvanised', treadplate: 'diamond', checkerplate: 'diamond', chequerplate: 'diamond', epoxy: 'epoxy', resin: 'epoxy', tarp: 'tarp', tarpaulin: 'tarp',
+  canvas: 'tarp', hull: 'hull', riveted: 'hull', armoured: 'hull', armored: 'hull', painted: 'paint', paint: 'paint', gunmetal: 'gunmetal',
+  parkerised: 'gunmetal', parkerized: 'gunmetal', anodised: 'gunmetal', anodized: 'gunmetal', polymer: 'polymer', stippled: 'polymer', palm: 'palm',
+  skin: 'skin', fleshy: 'skin', heraldic: 'emblem', emblem: 'emblem', crested: 'emblem', marbled: 'marble', thatched: 'thatch', brushed: 'brushed',
+  hazard: 'stripes', woven: 'fabric', planked: 'planks', barky: 'bark', dirt: 'dirt', dirty: 'dirt', fibreglass: 'plastic',
 };
+// a stuff named by two words: 'diamond plate' is steel tread plate, not a gem ('diamond' alone stays crystal)
+const STUFF_PAIR = { 'diamond plate': 'diamond', 'diamond plated': 'diamond', 'tread plate': 'diamond', 'checker plate': 'diamond', 'chequer plate': 'diamond',
+  'carbon fibre': 'carbon', 'carbon fiber': 'carbon', 'palm wood': 'palm', 'palm trunk': 'palm', 'corrugated iron': 'corrugated', 'corrugated steel': 'corrugated' };
+/** The first stuff named in a list of words (a pair of words first: 'diamond plate'), as a recipe name, or undefined. */
+function stuffIn(words) {
+  for (let i = 0; i < words.length; i++) { const two = STUFF_PAIR[words[i] + ' ' + words[i + 1]]; if (two) return two; if (THING_STUFF[words[i]]) return THING_STUFF[words[i]]; }
+  return undefined;
+}
 // a stuff's own colour when a word names it for a builder's thing ('a metal drum': steel, not the recipe's pale default)
 const STUFF_LOOK = { metal: { colour: '#7c838c' }, brushed: { colour: '#9aa0a8' } };
 function thingWords(spec, input, o) {
@@ -707,7 +777,7 @@ function thingWords(spec, input, o) {
   let text = ' ' + promptOf(input).toLowerCase().replace(/[^a-z]+/g, ' ') + ' ', own = null;
   for (const n of t?.names || []) if (text.includes(' ' + n + ' ')) { own = own || NAMED_COLOUR[n]; text = text.replace(' ' + n + ' ', ' '); }   // ('glass of water' is not made of glass; 'a ruby' is red)
   const words = text.split(' ').filter(Boolean), out = { ...spec };
-  const stuff = o.stuff || words.map(w => THING_STUFF[w]).find(Boolean), metal = !o.stuff && words.map(w => METAL_WORD[w]).find(Boolean);
+  const stuff = o.stuff || stuffIn(words), metal = !o.stuff && words.map(w => METAL_WORD[w]).find(Boolean);
   const named = o.colour ?? o.color ?? words.map(w => !METAL_WORD[w] && NAMED_COLOUR[w]).find(Boolean) ?? own;
   const [rec, look = {}] = out.materials[0];
   const main = [metal ? 'brushed' : stuff || rec, { ...look, ...(metal ? { colour: metal } : {}), ...(named ? { colour: named } : !metal && stuff && stuff !== rec ? { colour: undefined } : {}) }];
@@ -723,8 +793,8 @@ const ICE = { ice: '#cfe8f4', icy: '#cfe8f4', frozen: '#cfe8f4', glass: '#d8ecf2
 function stuffOf(text) {
   const net = model.get(), words = String(text).toLowerCase().split(/[^a-z]+/).filter(Boolean).flatMap(formsOf);
   const metal = words.map(w => METAL_WORD[w]).find(Boolean); if (metal) return { stuff: 'brushed', colour: metal };
-  const st = words.find(w => THING_STUFF[w]);
-  if (st) return { stuff: THING_STUFF[st], ...(ICE[st] ? { colour: ICE[st] } : {}), ...(words.map(w => NAMED_COLOUR[w]).find(Boolean) ? { colour: words.map(w => NAMED_COLOUR[w]).find(Boolean) } : {}) };
+  const st = words.find(w => THING_STUFF[w]), stuff = stuffIn(words);
+  if (stuff) return { stuff, ...(ICE[st] && stuff === THING_STUFF[st] ? { colour: ICE[st] } : {}), ...(words.map(w => NAMED_COLOUR[w]).find(Boolean) ? { colour: words.map(w => NAMED_COLOUR[w]).find(Boolean) } : {}) };
   // a thing's own stuff ('a house made of cheese', 'a car made of bananas')
   for (const w of words) {
     const name = THING_NAME().get(w) || THING_NAME().get(net.map?.get(w)?.as);
@@ -754,6 +824,7 @@ function names() {
   for (const it of byKey.values()) if (it.thing && KNOWN_THING.has(it.kind)) for (const n of thingOf(it.kind).names) put(n, it);
   for (const [dom, ls] of Object.entries(LABEL)) for (const [kind, n] of Object.entries(ls)) if (!out.has(n)) put(n, byKey.get(dom + '.' + kind));   // (what choices() calls them: 'winged totem')
   for (const [n, k] of Object.entries(NAME_FIX)) put(n, byKey.get(k));
+  for (const n of LIKE_NAMES) if (!out.has(n)) { const v = LIKE_WORDS[n]; put(n, byKey.get('creature.' + (Array.isArray(v) ? v[0] : v))); }   // ('a flamingo': the creature builder's own, sure)
   NAME_WORDS = new Set([...out.keys()].flatMap(n => n.split(' ')));
   NAME_HEADS = new Set([...out.keys()].map(n => n.split(' ').pop()));
   return NAMES = out;
@@ -787,7 +858,8 @@ function namedIn(text) {
 // the words of a prompt it could not read: not ones it learnt, nor in a name, nor a colour, a stuff or a word that changes a thing
 function unknownIn(text) {
   const { words } = model.get(), all = names();
-  return tokens(changesOf(text).prompt).filter(w => !PLAIN.has(w) && !LIKE.has(w) && !formsOf(w).some(f => words.has(f) || all.has(f) || NAME_WORDS.has(f) || NAMED_COLOUR[f] || THING_STUFF[f] || METAL_WORD[f]));
+  const t = tokens(changesOf(text).prompt), pair = new Set(t.flatMap((w, i) => (STUFF_PAIR[w + ' ' + t[i + 1]] ? [w, t[i + 1]] : [])));   // ('tread plate': both read)
+  return t.filter(w => !pair.has(w) && !PLAIN.has(w) && !LIKE.has(w) && !formsOf(w).some(f => words.has(f) || all.has(f) || NAME_WORDS.has(f) || NAMED_COLOUR[f] || THING_STUFF[f] || METAL_WORD[f]));
 }
 /**
  * What a prompt (one thing's words) is: the thing it names, whether that is sure (named in the words asked, or spelt
@@ -817,6 +889,8 @@ function isThing(text) {
   return all.some((w, i) => !PLAIN.has(w) && !LIKE.has(w) && !NAMED_COLOUR[w] && !METAL_WORD[w] && (!THING_STUFF[w] || i === all.length - 1) && formsOf(w).some(f => words.has(f) || map?.has(f) || THING_NAME().has(f)));
 }
 
+// whether words ask for a size ('a tiny frog', 'a giant rock'): together() then leaves it as asked
+const sized = text => { const c = changesOf(text); return c.long !== 1 || c.scale.some(v => v !== 1); };
 export function generate(input, o = {}) {
   const said = o.said ?? promptOf(input);   // (the words as asked, before the word map: 'a wolf' is a wolf to the creature builder)
   input = read(input);
@@ -826,10 +900,14 @@ export function generate(input, o = {}) {
     const plan = planOf(text, keep()), asked = said ? planOf(said, keep()) : plan, same = !!asked.other === !!plan.other;
     if (plan.other && isThing(plan.prompt)) {
       if (plan.how === 'made') { const st = stuffOf(plan.other); if (st) return generate(withPrompt(input, plan.prompt), { ...st, ...o, said: same ? asked.prompt : undefined }); }
-      else if (isThing(plan.other)) {
-        const a = generate(withPrompt(input, plan.prompt), { ...o, said: same ? asked.prompt : undefined }), b = generate(plan.other, { ...o, colour: undefined, color: undefined, stuff: undefined, said: same ? asked.other : undefined });
-        const g = together(a, b, plan.how);
-        g.userData.generatedSpec = { ...a.userData.generatedSpec, with: { how: plan.how, spec: b.userData.generatedSpec } };
+      else if (isThing(plan.other) || (plan.how === 'with' && crestFor(same ? asked.other : plan.other))) {
+        // (a crest that is a symbol, 'a shield with a star on it', is drawn in code: no second thing made for it; an animal
+        // drawn as a crest is made only if it stands on the thing instead, 'a table with a cat on it')
+        const words = same ? asked.other : plan.other, crest = plan.how === 'with' ? crestFor(words) : null, o2 = { ...o, colour: undefined, color: undefined, stuff: undefined, said: same ? asked.other : undefined };
+        const a = generate(withPrompt(input, plan.prompt), { ...o, said: same ? asked.prompt : undefined });
+        let b = null; const g = together(a, crest && isSymbol(crest) ? null : () => (b = generate(plan.other, o2)), plan.how, { words, sized: [sized(plan.prompt), sized(plan.other)] });
+        const other = crest && isSymbol(crest) ? null : b ? b.userData.generatedSpec : generate.spec(plan.other, o2);
+        g.userData.generatedSpec = { ...a.userData.generatedSpec, with: { how: plan.how, ...(other ? { spec: other } : {}), ...(crest ? { crest } : {}) } };
         g.userData.generatedInput = input;
         return g;
       }
@@ -840,8 +918,14 @@ export function generate(input, o = {}) {
     const ch = changesOf(nm ? [...t.slice(0, nm.at), mark, ...t.slice(nm.at + nm.words)].join(' ') : text);
     if (nm) ch.prompt = ch.prompt.replace(mark, t.slice(nm.at, nm.at + nm.words).join(' '));
     if (ch.prompt && ch.prompt !== text.toLowerCase().trim()) input = withPrompt(input, ch.prompt);
-    const obj = make(input, { ...(ch.wear !== null && o.wear === undefined ? { ...o, wear: ch.wear } : o), said });
+    let obj = make(input, { ...(ch.wear !== null && o.wear === undefined ? { ...o, wear: ch.wear } : o), said });
     obj.userData.generatedInput = withPrompt(input, text);
+    if (ch.glow) ch.colour = glowOf(obj.userData.generatedSpec, said);
+    if (ch.boom) {   // (an exploding thing: a flame crest on its front, and a game can tell: userData.explosive)
+      const spec = obj.userData.generatedSpec, crest = crestFor('flame');
+      obj = together(obj, null, 'with', { words: 'flame' });
+      Object.assign(obj.userData, { generatedSpec: { ...spec, with: { how: 'with', crest } }, generatedInput: withPrompt(input, text), explosive: true });
+    }
     return change(obj, ch);
   }
   return make(input, o);
@@ -856,16 +940,75 @@ const LIKE_WORDS = {
   rhino: 'rhino', rhinos: 'rhino', rhinoceros: 'rhino', elephant: 'elephant', elephants: 'elephant', mammoth: ['elephant', { colour: '#6a4a32', accent: '#3a2a1c' }],
   camel: 'camel', camels: 'camel', sheep: 'sheep', lamb: 'sheep', ram: ['sheep', { build: { horns: 'curved' } }], crocodile: 'crocodile', alligator: 'crocodile',
   croc: 'crocodile', monkey: 'monkey', monkeys: 'monkey', chimp: 'monkey', chimpanzee: 'monkey', ape: 'monkey', baboon: 'monkey', orangutan: ['monkey', { colour: '#a8582a' }],
-  gorilla: ['monkey', { colour: '#2a2624', belly: '#5a5048', build: { tail: 0, head: .15, sw: .2, cw: .16 }, size: 1.7 }], donkey: ['horse', { colour: '#8a8480', belly: '#d8d2ca', accent: '#3a3430', pattern: 'plain', size: 1.6 }],
-  unicorn: ['horse', { colour: '#f4f2f0', belly: '#faf8f6', accent: '#e8d8f0', pattern: 'plain', build: { horns: 'unicorn' } }], horse: 'horse', pony: ['horse', { size: 1.5 }],
+  gorilla: ['monkey', { colour: '#2a2624', belly: '#5a5048', pattern: 'plain', build: { tail: 0, head: .15, sw: .2, cw: .16 }, size: 1.7 }], donkey: ['horse', { colour: '#8a8480', belly: '#d8d2ca', accent: '#3a3430', pattern: 'plain', size: 1.6, build: { earS: 1.6 } }],
+  unicorn: ['horse', { colour: '#f4f2f0', belly: '#faf8f6', accent: '#e8d8f0', mane: '#e8d8f0', horn: '#f0dca0', pattern: 'plain', build: { horns: 'unicorn', mane: 1.5 } }], horse: 'horse', pony: ['horse', { size: 1.5 }],
   phoenix: ['hawk', { colour: '#e0461a', accent: '#f8c030', belly: '#f89a2a' }], firebird: ['hawk', { colour: '#e0461a', accent: '#f8c030', belly: '#f89a2a' }],
+  // more animals, each one of the creature builder's own with its build and coat changed ('a flamingo' a pink heron with a
+  // bent beak, 'a kangaroo' one that stands up with a long thick tail); two words first ('polar bear', 'sea lion')
+  flamingo: ['heron', { colour: '#f08ca0', belly: '#f6aab8', accent: '#1a1616', wing: '#e8708a', pattern: 'plain', beak: '#efd2c8', legs: '#e88a9a', size: 1.3, build: { beak: 'hook', beakL: .12, beakR: 1.3, neck: .42, shank: .62, crest: 0 } }],
+  swan: ['duck', { colour: '#f4f2ec', belly: '#f8f6f2', accent: '#f0ece4', pattern: 'plain', beak: '#e87a20', legs: '#2a2624', size: 1.4, build: { neck: .3, neckA: 1.4, neckR: .036, head: .065 } }],
+  goose: ['duck', { colour: '#8a8278', belly: '#ece6dc', accent: '#2a2624', pattern: 'hood', beak: '#2a2624', legs: '#2a2624', size: .95, build: { neck: .2, neckA: 1.35 } }],
+  seagull: ['crow', { colour: '#f4f4f2', belly: '#fafafa', accent: '#f4f4f2', wing: '#9aa2ac', pattern: 'plain', beak: '#e8c020', legs: '#e8a888', eyes: '#e8d8a0', size: .6 }],
+  pelican: ['heron', { colour: '#f2f0ea', belly: '#f8f6f2', accent: '#3a3634', wing: '#e8e4dc', pattern: 'tips', beak: '#e8b040', legs: '#5a5650', size: 1.6, build: { beak: 'flat', beakL: .4, beakR: 2.5, head: .07, neck: .22, shank: .3, leg: .8, bw: .14, bh: .15, crest: 0 } }],
+  toucan: ['crow', { colour: '#141414', belly: '#f4e8b0', accent: '#141414', pattern: 'plain', beak: '#f08a1c', legs: '#4a7ab8', size: .55, build: { beakL: .2, beakR: 2.1 } }],
+  parrot: ['hawk', { colour: '#d82a1c', belly: '#e04a2a', accent: '#2a5ad8', wing: '#2a6ad0', pattern: 'tips', beak: '#ece4d4', legs: '#6a6460', eyes: '#f0ecd8', size: .6, build: { tail: .5, tailW: .06, beakL: .06 } }],
+  peacock: ['chicken', { colour: '#1a5ab8', belly: '#1a4a9a', accent: '#1a8a6a', wing: '#2a8a6a', pattern: 'plain', beak: '#c8c0a8', legs: '#8a8478', size: 1.1, build: { comb: 0, crest: .8, tail: 1.1, tailW: .28, tailA: .5, neck: .14 } }],
+  ostrich: ['heron', { colour: '#2a2624', belly: '#3a3430', accent: '#f0ece4', pattern: 'tips', beak: '#d8b898', legs: '#d8a898', size: 2.4, build: { beak: 'cone', beakL: .07, beakR: 1.5, neck: .4, neckR: .04, head: .06, bw: .17, bh: .17, bl: .48, wing: .3, chord: .2, tail: .15, shank: .55, leg: 1.6, crest: 0 } }],
+  turkey: ['chicken', { colour: '#5a3e2c', belly: '#4a3424', accent: '#2a2420', pattern: 'tips', comb: '#c8281e', beak: '#d8c8a8', legs: '#c89a8a', size: .9, build: { tail: .5, tailW: .25, tailA: 1.4, comb: 1 } }],
+  pigeon: ['crow', { colour: '#8a909a', belly: '#9aa0aa', accent: '#3a6a6a', pattern: 'hood', beak: '#3a3434', legs: '#d8746a', eyes: '#e07a20', size: .32, build: { beakL: .06, beakR: .9 } }],
+  dove: ['crow', { colour: '#f2f0ec', belly: '#f6f4f0', accent: '#e8e4dc', pattern: 'plain', beak: '#3a3434', legs: '#d8746a', size: .3, build: { beakL: .06, beakR: .9 } }],
+  eagle: ['hawk', { colour: '#4a3424', belly: '#5a4030', accent: '#f4f2ec', pattern: 'hood', beak: '#e8c030', legs: '#e8c030', size: .9 }],
+  hummingbird: ['songbird', { colour: '#2a8a5a', belly: '#e8e4dc', accent: '#c8285a', pattern: 'hood', size: .09, build: { beakL: .13, beakR: .5, crest: 0 } }],
+  kangaroo: ['monkey', { colour: '#b07a4a', belly: '#e0c8a8', accent: '#6a4426', pattern: 'plain', nose: '#2a1c14', size: 1.5, build: { tail: 1.05, tailA: -.55, tailCurl: .12, tailR: 2.6, arm: .32, armR: .03, hand: .9, foot: 2.4, leg: 1.25, legR: .06, ear: 'up', earS: 1.3, snout: .16, head: .11, hunch: .45, sw: .13, cw: .15, belly: .1 } }],
+  koala: ['bear', { colour: '#8a8a88', belly: '#dcd8d0', accent: '#2a2828', pattern: 'plain', nose: '#1a1818', size: .7, build: { earS: 1.7, snout: .05, snoutR: .06, head: .15, tail: 'stub', leg: 1.2 } }],
+  sloth: ['monkey', { colour: '#8a7a62', belly: '#d8ccb4', accent: '#3a2e20', pattern: 'mask', size: .7, build: { tail: 0, arm: .7, hand: 1.7, head: .12, snout: .02, ear: 'round', earS: .4, hunch: .5, leg: .8 } }],
+  otter: ['dog', { colour: '#5a3e2a', belly: '#b89a78', accent: '#3a281c', pattern: 'plain', size: 1.1, build: { H: .32, long: 1.25, gw: .9, gh: .8, leg: .55, tail: 'thick', tailL: .7, tailA: -.15, tailCurl: 0, ear: 'round', earS: .45, snout: .06, snoutR: .04, head: .1 } }],
+  beaver: ['dog', { colour: '#6a4a2c', belly: '#8a6a4a', accent: '#3a2a1c', pattern: 'plain', size: 1, build: { H: .36, long: .95, gw: 1.25, gh: 1.15, leg: .5, tail: 'thick', tailL: .45, tailA: -.2, tailCurl: 0, ear: 'round', earS: .45, snout: .06, snoutR: .05, head: .11 } }],
+  raccoon: ['fox', { colour: '#7a7672', belly: '#d8d4cc', accent: '#1c1a1a', pattern: 'mask', size: .8, build: { snout: .09, ear: 'round', earS: 1.1, leg: .75, tail: 'bushy', tailL: .55 } }],
+  skunk: ['fox', { colour: '#1c1a1a', belly: '#1c1a1a', accent: '#f0eee8', pattern: 'back', size: .65, build: { snout: .09, ear: 'round', earS: .8, leg: .65, tail: 'bushy', tailL: .7, tailA: 1.2, tailCurl: .3, gw: .95, gh: .95 } }],
+  badger: ['bear', { colour: '#7a7876', belly: '#f0eee8', accent: '#1c1a1a', pattern: 'mask', size: .8, build: { H: .42, long: 1.05, leg: 1.1, snout: .1, snoutR: .04, ear: 'round', earS: .5 } }],
+  hedgehog: ['mouse', { colour: '#6a5644', belly: '#d8c4a8', accent: '#3a2e24', pattern: 'back', size: .25, fur: { length: .028, lean: .15 }, build: { gw: 1.4, gh: 1.15, leg: .5, snout: .12, ear: 'round', earS: .7, tail: 'stub' } }],
+  squirrel: ['mouse', { colour: '#a8582a', belly: '#ecd8c0', accent: '#6a3418', pattern: 'plain', size: .45, build: { tail: 'bushy', tailL: .8, tailA: 1.25, tailCurl: .45, ear: 'point', earS: 1, leg: .8, crouch: 1 } }],
+  hamster: ['mouse', { colour: '#d8a060', belly: '#f4ece0', pattern: 'plain', size: .14, build: { tail: 'stub', gw: 1.35, gh: 1.1, snout: .05, ear: 'round', earS: 1 } }],
+  rat: ['mouse', { colour: '#6a625c', belly: '#a8a098', size: .4 }], mole: ['mouse', { colour: '#2a2624', belly: '#3a3430', pattern: 'plain', size: .16, build: { eyeS: .4, ear: 'none', snout: .14, leg: .5, tail: 'stub' } }],
+  'guinea pig': ['mouse', { colour: '#c88a4a', belly: '#f0e8dc', accent: '#f4f0e8', pattern: 'patches', size: .25, build: { tail: 'stub', gw: 1.35, gh: 1.15, leg: .5, ear: 'round', snout: .05 } }],
+  bison: ['cow', { colour: '#4a3424', belly: '#5a4030', accent: '#2a1c14', mane: '#3a2818', horn: '#3a3430', pattern: 'plain', size: 3, build: { hump: .55, ruff: .7, horns: 'curved', hornS: .7, coat: 'fur', head: .12, headA: .9 } }],
+  buffalo: ['cow', { colour: '#3a3230', belly: '#4a403c', accent: '#2a2220', horn: '#4a4440', pattern: 'plain', size: 2.8, build: { horns: 'curved', hornS: 1.3 } }],
+  yak: ['cow', { colour: '#2a2420', belly: '#3a302a', accent: '#1c1814', horn: '#d8d0c0', pattern: 'plain', size: 2.6, fur: { length: .09 }, build: { hump: .4, horns: 'curved', coat: 'fur' } }],
+  bull: ['cow', { colour: '#3a2e28', belly: '#4a3c34', accent: '#2a2220', horn: '#e8e0cc', pattern: 'plain', build: { horns: 'curved' } }], ox: ['cow', { colour: '#8a5a34', belly: '#a87a50', pattern: 'plain', horn: '#e8e0cc', build: { horns: 'curved', hornS: 1.2 } }],
+  calf: ['cow', { size: 1.1, build: { horns: 'none', head: .12 } }], foal: ['horse', { size: 1.2, build: { head: .11, leg: .9 } }], puppy: ['dog', { size: .45, build: { head: .13 } }], kitten: ['cat', { size: .25, build: { head: .12, eyeS: 1.5 } }],
+  boar: ['pig', { colour: '#6a5444', belly: '#7a6454', accent: '#2a201a', pattern: 'back', nose: '#3a2e28', size: 1.3, build: { tusks: 1.2, coat: 'fur', ear: 'point' } }],
+  goat: ['deer', { colour: '#e8e4dc', belly: '#f2efe8', accent: '#5a5048', pattern: 'plain', horn: '#8a8070', hoof: '#3a3430', size: 1.2, build: { horns: 'long', hornS: .8, ear: 'flop', earS: .8, tail: 'stub', H: .7, gw: .95, gh: .95, neck: .26, snout: .13 } }],
+  llama: ['camel', { colour: '#ece4d4', belly: '#f4eee4', accent: '#8a7a64', pattern: 'plain', size: 2, build: { hump: 0, neck: .55, neckA: 1.3, ear: 'point', earS: 1.5, tail: 'stub', coat: 'fur', tuft: 0 } }],
+  alpaca: ['camel', { colour: '#c89a6a', belly: '#d8b48a', accent: '#8a6a44', pattern: 'plain', size: 1.5, build: { hump: 0, neck: .5, neckA: 1.3, ear: 'point', earS: 1.4, tail: 'stub', coat: 'fur', tuft: 0 } }],
+  moose: ['deer', { colour: '#5e4430', belly: '#6e5440', pattern: 'plain', size: 3, build: { horns: 'antlers', hornS: 1.6, snout: .2, snoutR: .06, H: .95 } }],
+  hyena: ['dog', { colour: '#a8906a', belly: '#d8c8a8', accent: '#3a2e24', pattern: 'dots', size: 1.3, build: { ear: 'round', earS: 1.2, tail: 'thin', H: .68 } }],
+  coyote: ['wolf', { colour: '#a88a68', belly: '#e8dcc8', accent: '#5a4a3a', pattern: 'back', size: 1.1 }], jackal: ['wolf', { colour: '#b8925a', belly: '#e8dcc8', accent: '#3a2e24', pattern: 'back', size: 1 }],
+  cougar: ['leopard', { colour: '#c8965a', belly: '#ecdcc0', accent: '#3a2a1c', pattern: 'plain', size: 2 }], puma: ['leopard', { colour: '#c8965a', belly: '#ecdcc0', accent: '#3a2a1c', pattern: 'plain', size: 2 }],
+  'mountain lion': ['leopard', { colour: '#c8965a', belly: '#ecdcc0', accent: '#3a2a1c', pattern: 'plain', size: 2 }], cheetah: ['leopard', { colour: '#d8b060', belly: '#f2e6c8', accent: '#1c1410', pattern: 'dots', size: 2 }],
+  lynx: ['cat', { colour: '#b8986a', belly: '#e8dcc8', accent: '#3a2e24', pattern: 'dots', size: 1, build: { tail: 'stub', earS: 1.3 } }],
+  'polar bear': ['bear', { colour: '#f2efe6', belly: '#f6f3ec', accent: '#d8d0bc', pattern: 'plain', size: 2.4 }],
+  seal: ['fish', { colour: '#6a6460', belly: '#a8a49c', accent: '#4a4440', pattern: 'spots', eyes: '#141414', fin: '#5a5450', size: 1.6, build: { bh: .14, bw: .13, peak: .25, snout: .55, dorsal: 'none', tailF: 'fan', tailS: .7, pect: 1.6, anal: 0, mouth: .25, eyeS: 1.4, coat: 'slick' } }],
+  'sea lion': ['fish', { colour: '#7a5a40', belly: '#9a7a5a', accent: '#5a4030', pattern: 'plain', eyes: '#141414', fin: '#5a4030', size: 2, build: { bh: .14, bw: .13, peak: .22, snout: .55, dorsal: 'none', tailF: 'fan', tailS: .7, pect: 1.8, anal: 0, mouth: .25, eyeS: 1.3, coat: 'slick' } }],
+  walrus: ['fish', { colour: '#a87a62', belly: '#b88a72', accent: '#7a5a48', pattern: 'plain', eyes: '#141414', fin: '#8a6450', size: 3, build: { bh: .17, bw: .16, peak: .2, snout: .4, dorsal: 'none', tailF: 'fan', tailS: .6, pect: 1.5, anal: 0, mouth: .3, eyeS: .9, coat: 'slick' } }],
+  stingray: ['fish', { colour: '#6a6458', belly: '#ecebe2', accent: '#4a443a', pattern: 'spots', size: .9, build: { bh: .035, bw: .3, peak: .2, snout: .2, dorsal: 'none', tailF: 'point', pect: 0, anal: 0, mouth: .2, eyeS: .7 } }],
+  caterpillar: ['serpent', { colour: '#7ac83a', belly: '#c8e88a', accent: '#4a8a2a', pattern: 'bands', size: .25, build: { r: .07, head: .07, snout: .02, fangs: 0, eyeS: 1.3, pupil: 'round', spikes: 0, hood: 0, horns: 'none', crest: 0, rattle: 0, coat: 'skin' } }],
+  worm: ['serpent', { colour: '#d8908a', belly: '#e8a8a0', accent: '#c87a74', pattern: 'bands', size: .2, build: { r: .035, head: .04, snout: .02, fangs: 0, eyeS: .3, pupil: 'round', spikes: 0, hood: 0, horns: 'none', crest: 0, rattle: 0, coat: 'slick' } }],
+  earthworm: ['serpent', { colour: '#d8908a', belly: '#e8a8a0', accent: '#c87a74', pattern: 'bands', size: .2, build: { r: .035, head: .04, snout: .02, fangs: 0, eyeS: .3, pupil: 'round', spikes: 0, hood: 0, horns: 'none', crest: 0, rattle: 0, coat: 'slick' } }],
+  mantis: ['ant', { colour: '#7ab83a', belly: '#a8d870', accent: '#5a9a2a', pattern: 'plain', legs: '#6aa832', build: { H: .17, head: .07, tw: .035, th: .035, tl: .2, aw: .06, ah: .055, al: .3, abA: .1, waist: .3, legL: .27, legR: .7, ant: .14, mand: 0, eyeS: 1.6, eyeSide: .95 } }],
+  grasshopper: ['ant', { colour: '#7ab83a', belly: '#b8d880', accent: '#4a8a2a', pattern: 'plain', legs: '#5a9a2a', build: { H: .13, head: .08, tw: .06, th: .07, tl: .12, aw: .07, ah: .075, al: .3, abA: -.05, waist: .2, legL: .28, legR: 1.1, ant: .3, mand: 0, eyeS: 1.2 } }],
+  moth: ['butterfly', { colour: '#8a7a64', belly: '#a89a84', accent: '#5a4a3a', wing: '#b8a888' }], wasp: ['bee', { colour: '#e8c81c', accent: '#1a1814', build: { fuzz: 0, waist: 1.6 } }], hornet: ['bee', { colour: '#d8a01c', accent: '#3a1c10', build: { fuzz: 0, waist: 1.6 } }],
+  'komodo dragon': ['crocodile', { colour: '#6a6250', belly: '#8a826e', accent: '#4a4434', pattern: 'plain', size: 2.6, build: { snout: .15, teeth: 0, spikes: 0, H: .3, leg: .85 } }],
+  pegasus: ['horse', { colour: '#f4f2f0', belly: '#faf8f6', accent: '#e0e4f0', wing: '#f4f2f0', mane: '#e0e4f0', pattern: 'plain', build: { wings: 1.4, mane: 1.2 } }],
 };
+// the animal words, as their words with single spaces ('polar bear')
+const LIKE_NAMES = Object.keys(LIKE_WORDS);
 const NOT_ALIVE = /\b(toy|toys|plush|plushie|stuffed|teddy|cuddly|soft|figure|figurine|statue|sculpture|ornament|model|made|carved|wooden|stone|golden|gold|silver|metal|ice|glass|crystal|robot|robotic|mechanical|balloon|cartoon)\b/;
 // the sculpt that is a toy, a statue or a carving of each ('a toy lion', 'a golden elephant')
 const FIGURE = { lion: 'lion', tiger: 'tiger', leopard: 'tiger', hippo: 'hippo', rhino: 'rhino', elephant: 'elephant', monkey: 'monkey', sheep: 'sheep', zebra: 'horse figure', giraffe: 'horse figure', camel: 'horse figure', horse: 'horse figure', bear: 'teddy bear' };
 // the animal a prompt's last word names ({ like, ...its options, alive }), or null
 function animalOf(text, o = {}) {
-  const words = String(text || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim().split(' '), v = LIKE_WORDS[words[words.length - 1]];
+  const words = String(text || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim().split(' '), v = LIKE_WORDS[words.slice(-2).join(' ')] ?? LIKE_WORDS[words[words.length - 1]];
   if (!v) return null;
   const nm = namedIn(text); if (nm && nm.words > 1 && nm.item.thing) return null;   // (the last word of a longer thing's name: 'a rocking horse', 'a horse figure')
   return { ...(Array.isArray(v) ? { like: v[0], ...v[1] } : { like: v }), alive: !o.stuff && !NOT_ALIVE.test(' ' + words.join(' ') + ' ') };
@@ -875,14 +1018,67 @@ function wordsSpec(input, o) {
   const what = whatIs(promptOf(input), o.said ?? promptOf(input));
   const built = buildFinalSpec(input, what.named ? { ...o, named: { item: what.named.item, sure: what.sure, bare: what.bare } } : o), tensor = built.tensor, animal = animalOf(o.said ?? promptOf(input), o);
   if (animal && !animal.alive && FIGURE[animal.like] && built.spec.thing !== FIGURE[animal.like]) built.spec = thingSpec(FIGURE[animal.like], { seed: o.seed });   // (a toy lion is the lion sculpt, whatever else 'toy' brought to mind)
-  let spec = builderSpec(built.spec, input, o);
+  const it = what.named?.item, said0 = o.said ?? promptOf(input), archetype = it && !it.thing && it.domain === 'sculpt' && SCULPT_LOOK[it.kind] && plainOf(said0, what.named) ? it.kind : null;
+  let spec = builderSpec(built.spec, input, archetype ? { ...o, archetype, glowing: !!changesOf(said0).glow } : o);
+  if (it && !it.thing && it.domain === 'sculpt' && SCULPT_SIZE[it.kind] && spec.domain === 'sculpt' && !spec.freeform && o.targetSize === undefined) spec = { ...spec, targetSize: SCULPT_SIZE[it.kind] };   // (its own size, not the network's guess)
   if (animal?.alive) {   // (the creature builder's own: its colour from the words, or its coat)
     delete animal.alive;
     const { like, size, ...look } = animal, named = (o.said ?? promptOf(input)).toLowerCase().split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).find(Boolean);
     spec = { domain: 'creature', kind: like, seed: spec.seed, anchor: 'bottom', ...(named ? { colour: named } : {}), options: { ...look, ...(size ? { size } : {}) }, confidence: spec.confidence };
   }
+  // an insect at a game size: a hand or two long, not its own (a ladybird was a few pixels tall); a size asked for stays
+  if (spec.domain === 'creature' && CREATURE_LIKES[spec.kind] === 'insect' && !(spec.options?.size > 0)) { const real = CREATURE_SIZES[spec.kind] || .03; spec = { ...spec, options: { ...(spec.options || {}), size: Math.round(Math.max(real, Math.min(.35, .18 + real * 3)) * 1000) / 1000 } }; }
   if (promptOf(input)) spec = { ...spec, sure: what.sure, ...(what.unknown.length ? { unknown: what.unknown } : {}) };   // (what a game needs to say "did you mean" or "I don't know 'polka'")
+  const said = String(o.said ?? promptOf(input) ?? '').toLowerCase();
+  spec = wordsShow(spec, said);
+  if (o.wear === false || (o.wear === undefined && (NEWLY.test(said) || !AGED.test(said)))) spec = fresh(spec, said);
   return { spec, tensor };
+}
+// a glow's colour: the colour named, or its main material's, or a warm white
+function glowOf(spec, said) {
+  const named = String(said || '').toLowerCase().split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).find(Boolean);
+  const m = Array.isArray(spec?.materials) ? spec.materials[0] : spec?.materials?.main ?? spec?.suggested?.[0];
+  return named || spec?.colour || (Array.isArray(m) ? m[1]?.colour : undefined) || '#ffe2a0';
+}
+// Words that show: moss and snow lie on what faces up (wear), never a stuff in its place ('a snowy saucepan' is a
+// saucepan with snow on it); a snowy tree is frosted and a haunted one brown; an old or battered car is worn through its
+// paint; a haunted thing is grimy, mossy and drained of colour (change() puts on its pall), a haunted house grey; an
+// exploding barrel is a red oil drum (its flame crest and the fire of a flaming thing go on after: generate(), change())
+const FROST = '#d6e2e2', DEAD_LEAVES = '#9a8a62', HAUNTED_WALL = '#6a6468', DANGER_RED = '#b8241c';
+function wordsShow(spec, said) {
+  const c = changesOf(said);
+  if (!(c.moss || c.snow || c.haunted || c.boom || c.wear === true)) return spec;
+  const out = { ...spec }, w = out.wear && typeof out.wear === 'object' ? { ...out.wear } : {};
+  if (out.domain === 'tree') {   // (a tree's leaves are its own: no wear on them)
+    if (c.snow || c.haunted) out.options = { ...(out.options || {}), leaves: c.haunted ? DEAD_LEAVES : FROST };
+    return out;
+  }
+  if (out.domain === 'vehicle') {   // (a vehicle's wear is one number: how far gone its paint is)
+    if (c.wear === true || c.haunted) { out.options = { ...(out.options || {}), finish: /\brust/.test(said) ? 'rusty' : 'worn' }; out.wear = { edges: .9, dirt: .9 }; }
+    return out;
+  }
+  if (c.moss) { w.moss = Math.max(w.moss ?? 0, .85); w.creep = Math.max(w.creep ?? 0, .8); }   // (moss on its sides too, in patches)
+  if (c.snow) { w.snow = Math.max(w.snow ?? 0, .9); w.creep = Math.max(w.creep ?? 0, .6); }   // (and snow over its rims and shoulders)
+  if (c.haunted) Object.assign(w, { edges: Math.max(w.edges ?? 0, .7), dirt: Math.max(w.dirt ?? 0, .9), moss: Math.max(w.moss ?? 0, .35) });
+  if (c.moss || c.snow || c.haunted) out.wear = { ...(out.domain === 'sculpt' ? { split: true } : {}), ...(c.moss && !c.haunted ? { edges: .3 } : {}), ...w };   // (a plain sculpt's few corners split up first, so the patches have points to sit on; a builder's walls have their own)
+  if (c.haunted && out.domain === 'building' && !COLOUR_WORD.test(said)) out.colour = HAUNTED_WALL;
+  if (c.boom && out.domain === 'prop' && /^(barrel|drum|oildrum)$/.test(out.kind)) {
+    out.kind = 'drum'; delete out.materials;
+    if (!COLOUR_WORD.test(said)) out.colour = DANGER_RED;
+  }
+  return out;
+}
+// New by default: no worn edges, dirt, moss or chipped paint unless the words say it is old (AGED: 'a rusty barrel', 'a
+// mossy tower'); snow asked for stays on a new thing ('a snowy pine'). A builder's own ageing is off too (wear: false).
+const WORN = new Set(['paint', 'hull', 'corrugated', 'stripes']);   // (the recipes that chip their paint by a look's wear)
+function fresh(spec, said) {
+  const out = { ...spec }, w = spec.wear, snow = w && typeof w === 'object' && w.snow > .05 && SNOWY.test(said) ? w.snow : 0;
+  out.wear = snow ? { edges: 0, dirt: 0, ground: 0, moss: 0, snow, ...(w.creep ? { creep: w.creep } : {}), ...(w.split ? { split: true } : {}) } : false;
+  // (new plastic has no scuffs)
+  const look = m => { if (!Array.isArray(m)) return m; const [r, { wear, ...rest } = {}] = m; return [r, WORN.has(r) ? { ...rest, wear: 0 } : r === 'plastic' ? { scuffs: 0, ...rest } : rest]; };
+  if (Array.isArray(out.materials)) out.materials = out.materials.map(look);
+  else if (out.materials && typeof out.materials === 'object') out.materials = Object.fromEntries(Object.entries(out.materials).map(([k, m]) => [k, look(m)]));
+  return out;
 }
 function make(input, o) {
   const { spec, tensor } = wordsSpec(input, o);
@@ -890,6 +1086,7 @@ function make(input, o) {
   for (const k of ['targetSize', 'anchor', 'wear', 'colour', 'color', 'res', 'blend', 'seed', 'vary', 'name', 'options', 'uvTile', 'simplify']) {
     if (o[k] !== undefined) overrides[k] = o[k];
   }
+  if (o.wear === true && spec.wear && typeof spec.wear === 'object') delete overrides.wear;   // ('an old mossy bowl': aged, and its moss kept)
   const finalSpec = Object.keys(overrides).length ? { ...spec, ...overrides } : spec;
   const obj = assemble(finalSpec);
   if (finalSpec.thing) coat(obj, finalSpec);   // (a lion's fur, a mane: gen-detail.js)
@@ -910,7 +1107,7 @@ generate.edit = function edit(thing, words, o = {}) {
   const col = t.split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).filter(Boolean).pop(); if (col) extra.colour = col;
   const made = t.match(/\b(?:made|built|carved)\s+(?:out\s+)?(?:of|from)\s+(.+)$/) || t.match(/\b(?:into|turn it into)\s+(.+)$/);
   if (made) { const st = stuffOf(made[1]); if (st) Object.assign(extra, st); }
-  else { const st = t.split(/[^a-z]+/).find(w => THING_STUFF[w] || METAL_WORD[w]); if (st) Object.assign(extra, stuffOf(st)); }
+  else { const ws = t.split(/[^a-z]+/).filter(Boolean); if (ws.some(w => THING_STUFF[w] || METAL_WORD[w])) Object.assign(extra, stuffOf(t)); }
   const seed = thing?.userData?.generatedSpec?.seed;
   const rest = more.replace(/\b(?:made|built|carved)\s+(?:out\s+)?(?:of|from)\s+.+$/i, '').replace(/\b(?:make it|turn it|into)\b/gi, ' ');
   // (the new words go in front: what it is stays the prompt's last word, 'blue' after 'a red apple' made a sword)
@@ -965,7 +1162,10 @@ generate.spec = function spec(input, o = {}) {
   if (plan?.other && isThing(plan.prompt)) {   // (what generate() would make: the first thing, made of a stuff, or with the second's spec beside it)
     const first = withPrompt(input, plan.prompt);
     if (plan.how === 'made') { const st = stuffOf(plan.other); if (st) return spec(first, { ...st, ...o, said: same ? asked.prompt : undefined }); }
-    else if (isThing(plan.other)) return { ...spec(first, { ...o, said: same ? asked.prompt : undefined }), with: { how: plan.how, spec: spec(plan.other, { ...o, colour: undefined, color: undefined, stuff: undefined, said: same ? asked.other : undefined }) } };
+    else if (isThing(plan.other) || (plan.how === 'with' && crestFor(same ? asked.other : plan.other))) {
+      const crest = plan.how === 'with' ? crestFor(same ? asked.other : plan.other) : null;
+      return { ...spec(first, { ...o, said: same ? asked.prompt : undefined }), with: { how: plan.how, ...(crest && isSymbol(crest) ? {} : { spec: spec(plan.other, { ...o, colour: undefined, color: undefined, stuff: undefined, said: same ? asked.other : undefined }) }), ...(crest ? { crest } : {}) } };
+    }
   }
   return wordsSpec(input, { ...o, said }).spec;
 };

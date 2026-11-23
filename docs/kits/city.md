@@ -154,7 +154,7 @@ From [Feel, sound, touch and 2D animation (round 9)](../maker-kit.md#feel-sound-
 
 **Next Gen extras** (`gs.hd` HDView): `v.decal(mesh, point, normal, { size, colour, paint, life })` puts a
 mark on a surface that wraps over its shape (scorches, footprints, paint; capped at 40, oldest
-first; on WebGPU hundreds cost no draws, as boxes in the lamps' grid), `v.bakeLight({ box, maps: [land.mesh] })` bakes a whole level's light on the phone the first time it is played (probes and the ground's light map, kept on the phone; docs/nextgen-3d.md), `v.bakeLight([x, y, z], { radius })` bakes the light around a point into a light probe so rooms
+first; on WebGPU hundreds cost no draws, as boxes in the lamps' grid), `v.caustics(glass, { tint, shade, strength })` gives a glass, a bottle or a vase the coloured shadow it throws on the table with the light its round body gathers inside it (a patch under a bowl, a line under a bottle), cut from its own shape, both backends, `v.bakeLight({ box, maps: [land.mesh] })` bakes a whole level's light on the phone the first time it is played (probes and the ground's light map, kept on the phone; docs/nextgen-3d.md), `v.bakeLight([x, y, z], { radius })` bakes the light around a point into a light probe so rooms
 and caves pick up the colour of their walls and windows (several blend as the camera, or
 `v.probeAt`, moves; bake once after building the level: it returns a promise and joins a frame or two later), `v.bounce(box)` adds bounce light over a level (a grid of probes: a red wall tints the floor, light from a door fills a room; WebGL and WebGPU), `v.room(box)` gives shiny things in a room box-projected reflections of that room, `v.detail(meshes)` asks for cluster detail on meshes under 8,000 triangles (big meshes get it by themselves, still or moving, copies, several materials, cut-outs, skinned and morphing: each part is drawn only as finely as shows, see docs/nextgen-3d.md; `v.detail(meshes, false)` draws them whole), what is fully hidden behind other things is left out of the frame by itself (occlusion culling, from the last frame's own depth: nothing to list; `mesh.userData.noOcclude = true` always draws a mesh, and `v.occluders(boxes)` adds big solid boxes of your own, as `gs.city` does for its buildings), and `v.shafts = 1` adds sun shafts streaming
 past whatever blocks the sky (not on the lowest tier).
@@ -205,7 +205,8 @@ update(dt) { clock.update(dt); town.update(dt); folk.update(dt); night.update(dt
   light, hunt the hero inside `sense` metres and go back at dawn; townsfolk go home while any are about. The kit
   moves them (`steer: false`: you do); the game draws them and decides who is hurt (`night.kill(m)`).
 - Buildings in code: `gs.models.building({ style: 'cottage' | 'timberframe' | 'keep' })` (daub between oak beams
-  under thatch, a timber-framed house under slate, a stone keep with battlements; roofs `thatch` and `battlement`),
+  under thatch, a timber-framed house under slate, a stone keep with battlements; roofs `thatch` and `battlement`;
+  `logs: true` a log cabin, round logs with chinking and their ends crossing at the corners),
   `gs.models.fort({ kind: 'wall' | 'tower' | 'gate' })` and the props `stall`, `well`, `anvil`, `torch`, `lever`,
   `bed`, `hay` and `signboard`. All of them come apart in `gs.destruction.Structure` too.
 - Saving: `clock`, `folk`, each `Shop` and `night` have `pack()` / `unpack(d)` (for `WorldSave.keep`).

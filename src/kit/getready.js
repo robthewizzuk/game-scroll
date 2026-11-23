@@ -45,19 +45,20 @@ export function waiting() {
  * Is the picture steady? The gate's rule for "a few frames in a row came on time", kept here so it can be
  * tested without a browser. A Steady is fed the gap in milliseconds between one drawn frame and the next:
  * add(gap, step), with step the milliseconds a frame takes at the game's rate. calm is how many gaps in a
- * row have been on time. A gap is on time when it is short by any of three measures: under 34 ms, under two
+ * row have been on time. A gap is on time when it is short by any of three measures: under onTime (34 ms), under two
  * and a half frames at the game's rate, or under 1.8 times the usual gap lately (the middle one of the last
  * seven: a hot phone, or a test machine drawing in software, that can't reach the game's rate is steady at
  * its own, and one freak short gap doesn't make every gap after it look late). The first gap is left out
- * altogether: it holds the frame that did the building.
+ * altogether: it holds the frame that did the building. (A test that counts the gate's frames widens onTime:
+ * on a build machine's software graphics a frame takes 0.2 to 1.5 s, so which gaps came late is chance there.)
  */
 export class Steady {
-  constructor() { this.calm = 0; this.gaps = []; this.first = true; }
+  constructor(onTime = 34) { this.calm = 0; this.gaps = []; this.first = true; this.onTime = onTime; }
   add(gap, step = 16.7) {
     if (!(gap > 0)) return this.calm;
     if (this.first) { this.first = false; return this.calm; }
     const g = this.gaps, usual = g.length ? [...g].sort((a, b) => a - b)[g.length >> 1] : 0;
-    this.calm = gap <= Math.max(34, 2.5 * step, 1.8 * usual) ? this.calm + 1 : 0;
+    this.calm = gap <= Math.max(this.onTime, 2.5 * step, 1.8 * usual) ? this.calm + 1 : 0;
     g.push(gap); if (g.length > 7) g.shift();
     return this.calm;
   }

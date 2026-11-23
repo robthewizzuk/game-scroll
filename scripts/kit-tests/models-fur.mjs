@@ -92,5 +92,11 @@ await (await import('../../src/kit/models/field.js')).thinReady;   // the mesh s
   assert.ok(horse.fur && horse.fur.shell.userData.fur.tris < horse.tris[1] * .5 && horse.fur.shell.userData.fur.longest > cs.userData.fur.longest && pig.fur === null, 'a horse grows a mane and a tail (long), a pig nothing');
   assert.equal(creature({ like: 'cat', now: true, fur: false }).fur, null, 'fur: false'); assert.ok(creature({ like: 'cat', now: true, fur: { layers: 6, length: .05 } }).fur.shell.userData.fur.longest * scale > .03, 'a length in metres');
   assert.ok(creature({ like: 'ogre', now: true, fur: { layers: 5 }, build: { coat: 'fur' } }).fur?.layers === 5, 'any creature given a coat of fur grows it');
+  { const sh = cf.shells.map(m => m.material.sheen || 0); assert.ok(sh[0] > .5 && sh.at(-1) === 0 && cf.shells[0].material.sheenColor.r > .5, `the tips of a coat catch a pale rim of light, its roots none (${sh.map(v => v.toFixed(2)).join(' ')})`); }
+  { const st = creature({ like: 'duck', now: true, statue: true }), g = st.mesh.geometry, C = g.attributes.color.array; let grey = true; for (let i = 0; i < C.length; i += 3) grey &&= C[i] === C[i + 1] && C[i] === C[i + 2];
+    assert.ok(st.fur === null && g.attributes.uv?.count === g.attributes.position.count && grey, 'a statue: one surface all over (its creases still shaded), no fur, and uv for a stuff\'s picture'); }
+  { const owl = creature({ like: 'owl', now: true }), cow = creature({ like: 'cow', now: true }); assert.ok(Math.abs(owl.bones.wingL.rotation.y) > 1 && Math.abs(owl.bones.wingR.rotation.y) > 1, 'a bird stands with its wings folded'); assert.ok(cow.bones.legFL.rotation.x === 0, 'others stand as made'); }
+  { const z = creature({ like: 'zebra', now: true, fur: false }), C = z.mesh.geometry.attributes.color.array; let dark = 0, light = 0; for (let i = 0; i < C.length; i += 3) { const l = C[i] + C[i + 1] + C[i + 2]; if (l < .3) dark++; else if (l > 1.2) light++; }
+    assert.ok(dark > C.length / 3 * .25 && light > C.length / 3 * .25, `a zebra: as much black as white (${dark} dark, ${light} light points)`); }
   console.log(`fur and hair in layers: the strand pictures, the shell (lengths, thin things, a crown), six layers, thinning with distance, skinned meshes, a cat (${cs.userData.fur.tris} triangles a layer), a horse's mane, a pig without ok`);
 }

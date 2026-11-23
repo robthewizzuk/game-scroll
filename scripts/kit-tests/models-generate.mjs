@@ -172,7 +172,35 @@ import * as T from 'three';
   const sSword = generate.spec('glowing cyan rune crystal sword', { seed: 11 });
   assert.equal(sSword.domain, 'sculpt', 'runic crystal sword routes to custom multi-slot sculpt');
   assert.ok(Array.isArray(sSword.shapes) && sSword.shapes.length >= 2, 'sculpt predicts multiple primitives');
-  assert.equal(sSword.wear, undefined, 'clean prompt avoids phantom wear');
+  assert.equal(sSword.wear, false, 'a prompt with no age in it is new: no wear (not even a phantom one)');
+  // new by default: no worn edges, dirt or chipped paint unless the words say old; snow asked for stays
+  const paintWear = sp => (Array.isArray(sp.materials) ? sp.materials : Object.values(sp.materials || {})).filter(m => Array.isArray(m) && m[0] === 'paint').map(m => m[1]?.wear);
+  const plainSign = generate.spec('a signpost', { seed: 3 });
+  assert.equal(plainSign.wear, false, 'a plain signpost is new');
+  assert.ok(paintWear(plainSign).length && paintWear(plainSign).every(w => w === 0), 'its paint is not chipped: ' + paintWear(plainSign));
+  for (const p of ['an old signpost', 'a rusty barrel', 'a battered sword', 'a mossy stone castle tower']) assert.notEqual(generate.spec(p, { seed: 3 }).wear, false, p + ' keeps its wear');
+  assert.equal(generate.spec('a brand new rusty barrel', { seed: 3 }).wear, false, "'new' wins over the rest");
+  // surfaces: a screen is glass-smooth, new plastic unscuffed, new stripes unchipped, round stripes follow the ball,
+  // and a thing with a fine pattern (a coconut's fibres) tiles it finer
+  const tv = generate.spec('a television', { seed: 3 }), mat = (s, i) => (Array.isArray(s.materials[i]) ? s.materials[i] : [])[1] || {};
+  assert.equal(mat(tv, 1).gloss, 1, 'a screen is glossy');
+  assert.equal(mat(tv, 0).scuffs, 0, 'a new television is not scuffed');
+  assert.equal(mat(generate.spec('a beach ball', { seed: 3 }), 0).wear, 0, 'a new beach ball is not chipped');
+  assert.ok(generate.spec('a watermelon', { seed: 3 }).shapes.some(s => Array.isArray(s.uv)), 'a watermelon wraps its stripes round');
+  assert.ok(generate.spec('a coconut', { seed: 3 }).uvTile < .25, 'a coconut has a finer pattern');
+  for (const p of ['a corn', 'a pineapple', 'a cactus', 'an avocado']) assert.notEqual(generate.spec(p, { seed: 3 }).materials[0][0], 'scales', p + ' is not scaly');
+  // words that show: snow and moss lie on top (wear), never a stuff in its place; a flaming thing has flames, an exploding
+  // barrel is a red drum with a flame crest, a battered car is worn, a snowy pine frosted
+  const pan = generate.spec('a snowy saucepan', { seed: 3 });
+  assert.ok(pan.materials[0][0] !== 'snow' && pan.wear?.snow > .5, 'a snowy saucepan has snow on it: ' + JSON.stringify(pan.wear));
+  assert.ok(generate.spec('a mossy stone castle tower', { seed: 3 }).wear?.moss > .5, 'a mossy tower is mossy');
+  assert.equal(generate.spec('a battered car', { seed: 3 }).options?.finish, 'worn', 'a battered car is worn');
+  assert.ok(generate.spec('a snowy pine tree', { seed: 3 }).options?.leaves, 'a snowy pine is frosted');
+  const boom = generate.spec('an exploding barrel', { seed: 3 });
+  assert.ok(boom.kind === 'drum' && boom.colour, 'an exploding barrel is a red drum: ' + boom.kind + ' ' + boom.colour);
+  const flaming = generate('a flaming sword', { seed: 3, res: 18 });
+  assert.ok(flaming.getObjectByName('flames') && flaming.userData.fire, 'a flaming sword has flames');
+  assert.ok(generate('a snowy rock', { seed: 3, res: 18 }).getObjectByName('snow'), 'a snowy rock has snow on its top');   // (a prop needs a page: its drum is drawn on the sheet)
   const swGlow = Array.isArray(sSword.materials[0]) ? sSword.materials[0][1]?.glow : sSword.materials[0]?.glow;
   assert.ok(swGlow > 1.0, 'glowing rune sword predicts glow > 1');
 
@@ -267,6 +295,16 @@ import * as T from 'three';
     assert.ok(sp.domain === dom && sp.kind === kind && (!style || sp.options?.style === style), `"${p}": ${dom}:${kind}${style ? ' ' + style : ''} (got ${sp.domain}:${sp.kind} ${sp.options?.style || ''})`);
   }
 
+  // animals: words for more of them, each the creature builder's own with its build and coat (two words first: a sea lion is
+  // no lion), sure of them; an insect at a game size; one made of a stuff is a statue of it
+  for (const [p, like, test] of [['a flamingo', 'heron', o => o.colour === '#f08ca0' && o.build.beak === 'hook'], ['a sea lion', 'fish', o => o.build.dorsal === 'none'], ['a polar bear', 'bear', o => o.colour === '#f2efe6'],
+    ['a kangaroo', 'monkey', o => o.build.ear === 'up' && o.build.tailR > 2], ['a raccoon', 'fox', o => o.pattern === 'mask'], ['a mountain lion', 'leopard', o => o.pattern === 'plain'], ['a guinea pig', 'mouse', o => o.pattern === 'patches'], ['a worm', 'serpent', o => o.size < .5]]) {
+    const sp = generate.spec(p, { seed: 3 }); assert.ok(sp.domain === 'creature' && sp.kind === like && sp.sure === true && test(sp.options), `"${p}": the creature builder's ${like}, sure (got ${sp.domain}:${sp.kind} ${sp.sure} ${JSON.stringify(sp.options)})`);
+  }
+  { const lb = generate.spec('a ladybird', { seed: 3 }), big = generate.spec('a dog', { seed: 3 }); assert.ok(lb.options.size > .15 && lb.options.size <= .35 && !big.options?.size, `an insect at a game size (${lb.options.size} m), others as they are`); }
+  { const sd = generate.spec('a cobbled duck', { seed: 3 }); assert.ok(sd.domain === 'creature' && sd.materials?.main?.[0] === 'cobbles', 'a duck made of cobbles: the creature, with the stuff to make a statue of it'); }
+  { const sd = generate.spec('a stone duck', { seed: 3 }); assert.ok(sd.domain === 'creature' && sd.materials?.main?.[0] === 'stone' && !sd.materials.main[1]?.colour, 'a stone duck is the stuff\'s own grey, not a colour the network painted the duck: ' + JSON.stringify(sd.materials)); }
+
   // a metal named as a colour goes on the metal parts: a golden pistol's slide, not its grip
   const gp = generate.spec('golden pistol', { seed: 3 });
   assert.ok(gp.options?.metal === '#d4a537' && !gp.finish && !gp.colour, 'golden pistol: metal gold, polymer as it was');
@@ -321,7 +359,7 @@ import * as T from 'three';
   // words it never saw: the nearest it knows, a colour the word says, spelt wrong, run together; real words and names left be
   const read = w => generate.understood(w).prompt;
   assert.equal(read('a kayak'), 'a boat', 'the word map: a kayak is a boat');
-  assert.equal(read('a flamingo'), 'a pink bird', 'with the colour the word says');
+  assert.equal(read('a bluebird'), 'a blue bird', 'with the colour the word says'); assert.equal(read('a flamingo'), 'a flamingo', 'an animal it has a word for is itself');
   assert.ok(read('a drgaon') === 'a dragon' && read('a bananna') === 'a banana', 'spelt wrong: the word a letter or two away');
   assert.equal(read('a skull'), 'a skull', 'a real word is not spelt wrong (skull is not scull)');
   assert.equal(read('a firetruck'), 'a fire truck', 'two words run together');
@@ -333,9 +371,9 @@ import * as T from 'three';
   assert.ok(named('a glowing spikes').thing === 'spikes' && named('a drum').thing === 'drum' && named('a metal drum').domain === 'prop' && named('a log cabin').options?.floors === 1, 'a change word does not change what it is (glowing spikes); a drum is the drum, a metal drum the oil drum; a log cabin one storey');
   const zorb = what('a zorbleflux sword');
   assert.ok(zorb.thing === 'sword' && zorb.sure && zorb.unknown.includes('zorbleflux'), 'a word it cannot read changes nothing, and is listed as unknown');
-  const seal = named('a seal');
-  assert.ok(seal.sure === false && seal.confidence <= .5 && generate.choices('a seal')[0].confidence <= .5, `a word read as a near one (seal: ${what('a seal').prompt}) is a guess: not sure, and under .9`);
-  assert.ok(what('an otter').prompt.startsWith('a ') && named('a ruby').materials[0][1].colour === '#a8122f', 'the article fits the word put in (an otter: a dog); a ruby is a red gem');
+  const guess = named('a platypus');   // (a seal made a coat, the word map sure of it, until it was taught as an animal)
+  assert.ok(guess.sure === false && guess.confidence <= .5 && generate.choices('a platypus')[0].confidence <= .5, `a word read as a near one (platypus: ${what('a platypus').prompt}) is a guess: not sure, and under .9`);
+  assert.ok(what('an aardvark').prompt.startsWith('a ') && named('a ruby').materials[0][1].colour === '#a8122f', 'the article fits the word put in (an aardvark: a dog); a ruby is a red gem');
   // changes in words: size, spikes, glow
   const { changesOf, planOf } = await import('../../src/kit/models/gen-change.js');
   const ch = changesOf('a giant spiky glowing donut');
@@ -351,9 +389,49 @@ import * as T from 'three';
   assert.ok(onPlate.userData.generatedSpec.with?.how === 'on' && onPlate.children.length === 2, 'an apple on a plate: two things');
   const [ap, plate] = onPlate.children, cb = new T.Box3().setFromObject(ap), tb = new T.Box3().setFromObject(plate);
   assert.ok(Math.abs(cb.min.y - tb.max.y) < .01 && cb.max.x < tb.max.x + .05 && cb.min.x > tb.min.x - .05, `the apple sits on the plate (${cb.min.y.toFixed(3)} on ${tb.max.y.toFixed(3)})`);
+  // sizes and placing: a thing on another is at least a third of its seat to be seen, rests on it, and an apple on a plate
+  // is not shrunk to the plate's height; a size asked for is kept; a pair is turned to show its broad sides, the smaller
+  // at least a third of the bigger; the old shapes are their own size
+  const sizeOf = o => new T.Box3().setFromObject(o).getSize(new T.Vector3()), bigOf = o => Math.max(...sizeOf(o).toArray());
+  assert.ok(sizeOf(onPlate.children[0]).y > .06, `an apple on a plate is apple sized (${sizeOf(onPlate.children[0]).y.toFixed(3)} m tall)`);
+  const frogRock = generate('a frog on a rock', { seed: 3 }), [frog, rock] = frogRock.children;
+  assert.ok(bigOf(frog) > .3 * Math.min(sizeOf(rock).x, sizeOf(rock).z) && new T.Box3().setFromObject(frog).max.y > new T.Box3().setFromObject(rock).max.y, `a frog on a rock is seen: big enough, and over the rock's top (${bigOf(frog).toFixed(2)} m)`);
+  const tinyFrog = generate('a tiny frog on a rock', { seed: 3 }).children[0];
+  assert.ok(bigOf(tinyFrog) < .5 * bigOf(frog), `a tiny frog on a rock stays tiny (${bigOf(tinyFrog).toFixed(3)} m)`);
+  const [bow, arrow] = generate('a bow and an arrow', { seed: 3 }).children, sBow = sizeOf(bow), sArrow = sizeOf(arrow);
+  assert.ok(sBow.x > sBow.z && sArrow.x > sArrow.z, `a bow and an arrow show their broad sides (bow ${sBow.x.toFixed(2)} x ${sBow.z.toFixed(2)}, arrow ${sArrow.x.toFixed(2)} x ${sArrow.z.toFixed(2)})`);
+  const [key, lock] = generate('a key and a padlock', { seed: 3 }).children;
+  assert.ok(bigOf(key) < 3 * bigOf(lock) && bigOf(lock) < 3 * bigOf(key), `a key and a padlock are about one size (${bigOf(key).toFixed(2)}, ${bigOf(lock).toFixed(2)} m)`);
+  const [crown, throne] = generate('a crown and a throne', { seed: 3 }).children;
+  assert.ok(bigOf(crown) >= .33 * bigOf(throne), `a crown beside a throne is a third of it at least (${bigOf(crown).toFixed(2)} of ${bigOf(throne).toFixed(2)} m)`);
+  assert.ok(Math.abs(bigOf(generate('a crown', { seed: 3 })) - .22) < .02, 'a crown is a crown\'s size, not the network\'s guess');
   const shield = generate('a shield with a star on it', { seed: 3 }), em = shield.getObjectByName('emblem');
   const eb = em && new T.Box3().setFromObject(em), sb = new T.Box3().setFromObject(shield.children[0]), es = eb?.getSize(new T.Vector3());
   assert.ok(em && es.z < .3 * Math.max(es.x, es.y) && eb.max.z > sb.max.z - .05 && es.x < sb.getSize(new T.Vector3()).x, 'a shield with a star on it: the star a flat emblem on its face, inside it');
+  // crests drawn in code: a symbol on whichever face a thing shows most (a mug's front, a car's side, a crate's front),
+  // a shield's boss cleared from under it, etched along a blade, printed on cloth; each crest's outline traces
+  const { CRESTS, crestFor, crestMask, outlinesOf, CREST_GRID } = await import('../../src/kit/models/gen-crests.js');
+  for (const name of Object.keys(CRESTS)) { const o = outlinesOf(crestMask(name), CREST_GRID); assert.ok(o.length && o[0].outer.length >= 3, `the ${name} crest traces to an outline`); }
+  assert.ok(crestFor('two crossed swords') === 'swords' && crestFor('a lightning bolt') === 'lightning' && crestFor('a dragon') === null, 'crestFor: the words for a crest, none for a thing it has no crest of');
+  const crest = p => { const g = generate(p, { seed: 3 }); return [g, g.getObjectByName('emblem')?.userData.crest]; };
+  const [lion, lc] = crest('a shield with a lion on it'), [, car] = crest('a car with a lightning bolt on it'), [, blade] = crest('a sword with a moon on it');
+  let boss = 0; lion.children[0].traverse(m => { if (m.isMesh) boss++; });
+  assert.ok(lc?.cleared === 1 && boss === 2, `a shield with a lion on it: its boss cleared from under the crest (${JSON.stringify(lc)})`);
+  assert.ok(car?.side === 'side' && car.setting === 'raised', `a car with a lightning bolt on it: on its side, not its roof (${JSON.stringify(car)})`);
+  assert.ok(blade?.setting === 'etched', `a sword with a moon on it: etched on the blade (${JSON.stringify(blade)})`);
+  // every material recipe has a word that makes a thing of it (a recipe added with no word fails here)
+  const { NAMES } = await import('../../src/kit/models/recipes.js');
+  const WORD = { wood: 'wooden', planks: 'planked', bark: 'bark', palm: 'palm wood', brick: 'brick', stone: 'stone', cobbles: 'cobbled', tiles: 'tiled', concrete: 'concrete',
+    metal: 'metal', rust: 'rusty', paint: 'painted', hull: 'riveted', corrugated: 'corrugated', asphalt: 'tarmac', epoxy: 'epoxy', galvanised: 'galvanised',
+    diamond: 'diamond plate', brushed: 'steel', gunmetal: 'gunmetal', polymer: 'polymer', plastic: 'plastic', tarp: 'tarpaulin', cardboard: 'cardboard', rubber: 'rubber',
+    carbon: 'carbon fibre', fabric: 'fabric', leather: 'leather', marble: 'marble', dirt: 'dirt', sand: 'sand', snow: 'snow', thatch: 'straw', skin: 'skin',
+    stripes: 'striped', emblem: 'heraldic', scales: 'scaled', crystal: 'crystal', runes: 'runic' };
+  for (const r of NAMES) {
+    assert.ok(WORD[r], `the recipe ${r} has a word in this test`);
+    const sp = generate.spec(`a ${WORD[r]} apple`, { seed: 1 }), box = generate.spec(`a ${WORD[r]} crate`, { seed: 1 });
+    assert.equal(sp.materials[0][0], r, `"a ${WORD[r]} apple" is made of ${r}`);
+    if (r !== 'wood' && r !== 'planks') assert.equal(box.materials?.main?.[0], r, `"a ${WORD[r]} crate" is made of ${r}`);
+  }
   const ice = generate.spec('a car made of ice', { seed: 3 });
   assert.ok(ice.domain === 'vehicle' && JSON.stringify(ice.materials).includes('crystal'), 'a car made of ice: a car, of crystal');
   // changing a thing by more words: the newest colour wins, the same seed

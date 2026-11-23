@@ -45,12 +45,14 @@ const hash = n => { let t = (n * 2654435761) >>> 0; t ^= t >>> 15; t = Math.imul
 
 // the paint: gloss (a new car: clear coat), satin, matt (army, work), worn (chipped to the primer), rusty
 const soft = (m, r) => { m.clearcoatRoughness = r; return m; };   // (a mirror-sharp coat turns the sun into one blinding dot)
-const finish = (colour, f) => f === 'gloss' ? soft(pbr(colour, { rough: .45, metal: .15, clear: .5 }), .32) : f === 'satin' ? pbr(colour, { rough: .45, metal: .1 })
-  : f === 'worn' ? material('paint', { colour, under: '#77726a' }) : f === 'rusty' ? material('rust', { colour }) : pbr(colour, { rough: .72 });
+// (worn paint chips more the older it is: age, 0..1, its wear)
+const finish = (colour, f, age = .3) => f === 'gloss' ? soft(pbr(colour, { rough: .45, metal: .15, clear: .5 }), .32) : f === 'satin' ? pbr(colour, { rough: .45, metal: .1 })
+  : f === 'worn' ? material('paint', { colour, under: '#77726a', wear: Math.round((.2 + .7 * age) * 20) / 20 }) : f === 'rusty' ? material('rust', { colour }) : pbr(colour, { rough: .72 });
 // every material slot a shape can ask for (k: the vehicle's look)
 const SLOTS = {
-  paint: k => finish(k.colour, k.finish), paint2: k => finish(k.trim, k.finish === 'gloss' ? 'satin' : k.finish),
-  under: () => pbr('#141516', { rough: .92 }), dark: () => pbr('#1b1c1f', { rough: .55 }), trim: () => pbr('#101113', { rough: .32 }),   // (trim: a car's gloss black plastic: pillars, bumpers, its grille's slats) rubber: () => pbr('#18181a', { rough: .85 }),
+  paint: k => finish(k.colour, k.finish, k.age), paint2: k => finish(k.trim, k.finish === 'gloss' ? 'satin' : k.finish, k.age),
+  under: () => pbr('#141516', { rough: .92 }), dark: () => pbr('#1b1c1f', { rough: .55 }), trim: () => pbr('#101113', { rough: .32 }),   // (trim: a car's gloss black plastic: pillars, bumpers, its grille's slats)
+  rubber: () => pbr('#18181a', { rough: .85 }),   // (it was inside the comment above: grips, pegs and fenders came out in the body's paint)
   // (glass: a closed cabin's, dark; with its inside made, see-through as glass is, its look making it a mirror edge on)
   glass: k => k.inside ? pbr('#26323a', { rough: .04, transparent: true, opacity: .42, depthWrite: false }) : pbr('#0a0f13', { rough: .26 }), screen: () => pbr('#b9cdd4', { rough: .08, transparent: true, opacity: .3, depthWrite: false }),   // (glass: a closed cabin's, dark; screen: glass with the open air behind it, seen through)
   chrome: () => pbr('#e6e9ec', { rough: .1, metal: 1 }), steel: () => pbr('#5c6064', { rough: .42, metal: .85 }), iron: () => pbr('#2c2d2f', { rough: .6, metal: .6 }),
@@ -168,7 +170,7 @@ export function vehicle(kind = 'car', o = {}) {
     const L = { ...LOOKS[kind], ...LOOKS[kind].by?.[st] }, mine = own.colour ?? own.color, finish = o.finish ?? L.finish;
     const k = { colour: o.colour ?? o.color ?? L.colours[(hash(seed + 1) * L.colours.length) | 0], trim: mine ?? o.trim ?? L.trim ?? '#d9d6cc', finish, lit: !!o.lit, canvas: own.canvas ?? o.canvas, boards: mine };
     if (kind === 'car') { k.seat = o.seat ?? SEATS[(hash(seed + 5) * SEATS.length) | 0]; k.flakes = o.flakes ?? (finish === 'gloss' && hash(seed + 9) < .6 ? .75 : 0); }
-    return [k, age0 ?? L.wear];
+    k.age = age0 ?? L.wear; return [k, k.age];
   };
   if (kind !== 'train') return one(kind, opts, ...lookOf(style));
   // (a wagon can be a name, or { style, load, colour, canvas }: its own planks and tank in its own colour; a wagon by itself takes the train's)
@@ -200,7 +202,7 @@ function looks(v, k, seed) {
   const sc = plan.screen ? [-.31, plan.screen[0], plan.screen[1], .6] : [0, 0, 0, 0];
   for (const p of [...v.body, ...Object.values(v.parts).flat()]) {   // (a car's doors and wheel too)
     if (looksOf(p.mat).length || p.mat.userData?.pom) continue;
-    if (p.slot === 'paint' || p.slot === 'paint2') carPaint(p.mat, { flakes: p.slot === 'paint' ? k.flakes || 0 : 0, size, seed });
+    if (p.slot === 'paint' || p.slot === 'paint2') carPaint(p.mat, { flakes: p.slot === 'paint' ? k.flakes || 0 : 0, dirt: k.finish === 'worn' || k.finish === 'rusty' ? Math.max(0, (k.age ?? 0) - .3) : 0, size, seed });   // (an old car is grimy too)
     else if (p.slot === 'glass') carGlass(p.mat, { see: k.inside ? .42 : -1, size, screen: sc, seed });
   }
   // its lamps, lit and not (lights() swaps one for the other; a broken lamp starts from the lit one)

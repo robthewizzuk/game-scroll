@@ -225,7 +225,7 @@ export const powerNow = () => ({ level: power.known ? power.level : null, chargi
 /** HDR output in a few words: what the screen says, whether the Next Gen views draw past white, the window and the screen's headroom. */
 export function hdrLine() {
   const f = hdrFacts();
-  return `HDR ${f.on ? 'on' : f.screen ? 'off' : 'no'}${f.why && f.screen ? ` (${f.why})` : ''}${f.canvas ? ` · canvas ${f.canvas}` : ''}${scr.hdrOn ? ' · window HDR' : ''}${scr.ratio ? ` · headroom ${scr.ratio.toFixed(2)}x` : ''}`;
+  return `HDR ${f.on ? 'on' : f.screen || f.phone ? 'off' : 'no'}${f.why && (f.screen || f.phone) ? ` (${f.why})` : ''}${f.canvas ? ` · canvas ${f.canvas}` : ''}${scr.hdrOn ? ' · window HDR' : ''}${scr.ratio ? ` · headroom ${scr.ratio.toFixed(2)}x` : ''}`;
 }
 /** What this phone is, for a report's first lines. */
 export async function phone() {
@@ -423,7 +423,7 @@ function showReport(text, driver) {
 export function openTour(driver) {
   if (running) return;
   const all = driver.games(), choice = sets(all).filter(([, , list]) => list.length), last = store.get(LAST_KEY, null);
-  // (not games: the Next Gen engine's detail systems, off and on; the ray tracing scene alone, the hall, six ways; and
+  // (not games: the Next Gen engine's detail systems, off and on; the ray tracing scene alone, the hall, eight ways; and
   // GSSR's parts switched off in turn in two scenes; the hair alone at four strand shares; src/detail-tour.js. The number in brackets is how many scenes.)
   if (all.some(g => g.era === 'nextgen')) choice.push([SCENES, 'Engine test scenes', Array(21).fill(0)], [TRACED, 'Ray tracing only', [0]], [GSSR, 'GSSR upscaling', [0, 0]], [HAIR, 'Hair only', [0]]);
   const el = document.createElement('dialog'); el.className = 'qa-panel tour';
@@ -447,7 +447,7 @@ export function openTour(driver) {
     // (two scenes five times each: a few seconds of getting ready before each run)
     est.textContent = hr() ? `The hair scene alone: four people with grown hair (long, a bob, a man's short hair and beard, a bun) close up in the sun, flown through for ${secs.value} seconds four ways, with no strands, a quarter, half and all of them (strands are drawn with WebGPU only), to see what the hair costs this phone's graphics chip: about ${Math.max(1, Math.round((4 * (+secs.value + 8) + 30) / 60))} min, and longer the first time, while the people are made. Leave the phone on a table with the screen on.`
       : up() ? `Two of the engine test scenes, each flown through for ${secs.value} seconds five ways: with GSSR (the upscaler) as games have it, with each of its parts switched off in turn, with Qualcomm's SGSR 2 as it was and with no GSSR, to see what each part costs this phone's graphics chip: about ${Math.max(1, Math.round((10 * (+secs.value + 9) + 40) / 60))} min. Leave the phone on a table with the screen on.`
-      : rt() ? `The ray tracing scene alone: a polished hall, flown through for ${secs.value} seconds six ways, with no reflections, with reflections worked out from the screen and ray traced without and with Ray Regeneration, then from the screen and ray traced again at 60 frames a second as games are (the ray traced runs need WebGPU): about ${Math.max(1, Math.round((6 * (+secs.value + 8) + 20) / 60))} min, and longer the first time, while the traced copy of the hall is made. Leave the phone on a table with the screen on.`
+      : rt() ? `The ray tracing scene alone: a polished hall, flown through for ${secs.value} seconds eight ways, with no reflections, with reflections worked out from the screen and ray traced without and with Ray Regeneration, then from the screen and ray traced again at 60 frames a second as games are, and ray traced two cheaper ways (the ray traced runs need WebGPU): about ${Math.max(1, Math.round((8 * (+secs.value + 8) + 20) / 60))} min, and longer the first time, while the traced copy of the hall is made. Leave the phone on a table with the screen on.`
       : scenes() ? `Twenty-one scenes, each flown through for ${secs.value} seconds with one of the engine's systems off, then on: about ${Math.max(1, Math.round((47 * (+secs.value + 8) + 80) / 60))} min, and longer the first time, while the systems build what they need. Leave the phone on a table with the screen on.`
       : `${picked().length} games, ${howLong(picked().length, +secs.value)}. Leave the phone on a table with the screen on; AR games may ask for the camera.`;
   };

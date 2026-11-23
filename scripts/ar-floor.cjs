@@ -40,6 +40,21 @@ const scenes = [
       await t.wait(6500); t.near((await t.state()).floor, -1.3, .04, 'the table does not take the floor back');
       t.ok(await t.page.evaluate(() => !__ar.pointsOn), 'points and depth stop a few seconds after');
     } },
+  { name: 'the table is taken while the player looks up: the floor is found when they look down later', set: `s.can.floorDepth = true; s.phone.pitch = .35; s.planes = [{ id: 't', x: 0, y: -.85, z: -1.4, w: 1.2, d: .8 }]; s.room.boxes = [{ x: 0, z: -1.4, w: 1.2, d: .8, top: -.85 }]; s.cloud = ${floorPts(80, -.85, { z: -1.4, w: 1.2, d: .8 })}`,
+    async run(t) {
+      const r = await t.settle(6); t.is(r.src, 'plane'); t.near(r.floor, -.85, .04, 'nothing else in view: the table for now');
+      await t.wait(8000); t.ok(await t.page.evaluate(() => __ar.pointsOn), 'still checking under it 8 s into play');
+      await t.page.evaluate(() => { __ar.phone.pitch = -.55; });   // the player looks down at the floor
+      await t.until(s => Math.abs(s.floor + 1.3) < .04, 4); t.near((await t.state()).floor, -1.3, .04, 'the floor comes down to the real one');
+      for (let i = 0; i < 60 && await t.page.evaluate(() => __ar.pointsOn); i++) await t.wait(100);
+      t.ok(await t.page.evaluate(() => !__ar.pointsOn), 'and the points and depth stop once it is settled');
+    } },
+  { name: 'sitting down, a TV stand mapped first 2.3 m away: the depth picture puts the floor under it from the start', set: `s.can.floorDepth = true; s.depthWarm = 1.5; s.room.floor = -1; s.phone.pitch = -.4; s.planes = [{ id: 's', x: 0, y: -.5, z: -2.3, w: 1.2, d: .45 }]; s.room.boxes = [{ x: 0, z: -2.3, w: 1.2, d: .45, top: -.5 }]; s.cloud = ${floorPts(40, -.5, { z: -2.3, w: 1.2, d: .45 })}`,
+    async run(t) {
+      const seen = new Set(); let s;
+      for (let i = 0; i < 100; i++) { s = await t.state(); if (s.floor != null) seen.add(Math.round(s.floor * 10) / 10); if (!s.scan && s.floor != null && i > 20) break; await t.wait(80); }
+      t.near(s.floor, -1, .04, 'the floor is the floor'); t.ok(!seen.has(-.5), `never on the TV stand (floors seen: ${[...seen].join(', ')})`);
+    } },
   { name: 'iPhone: a named table is never the floor, a named floor is', set: `s.sendPoints = false; s.planes = [{ id: 't', x: 0, y: -.9, z: -1.4, w: 1.5, d: 1, kind: 'table' }]`,
     async run(t) { await t.wait(2500); t.ok((await t.state()).scan, 'still searching past the table'); await t.page.evaluate(() => __ar.planes.push({ id: 'f', x: 0, y: -1.3, z: -2.5, w: .6, d: .6, kind: 'floor' })); const r = await t.settle(3); t.is(r.src, 'plane'); t.near(r.floor, -1.3); } },
   { name: 'nothing found: play starts on an estimate, no tap needed', set: ``,
@@ -82,6 +97,15 @@ const scenes = [
       await t.page.evaluate(() => { __ar.planes = [{ id: 'x', x: 0, y: -1.0, z: -2, w: 2, d: 2 }]; }); await t.wait(1200); t.near((await t.state()).floor, set, .001, 'hand-set floor stands');
       // scan again: now the mapped surface is found
       await t.tap('chip'); await t.until(s => s.cal, 2); await t.tap('again'); const r = await t.settle(4); t.is(r.src, 'plane'); t.near(r.floor, -1.0);
+    } },
+  { name: 'a floor lined up by hand is not carried into the next round over what the phone sees', set: `s.planes = [{ id: 'f', x: 0, y: -1.3, z: -2, w: 2, d: 2 }]`,
+    async run(t) {
+      await t.settle(4);
+      await t.tap('chip'); await t.until(s => s.cal, 2); await t.drag(150, 250, 150, 330); await t.tap('done'); await t.until(s => !s.cal, 2);
+      let s = await t.state(); t.is(s.src, 'hand'); t.ok(s.floor < -1.45, `set by hand to ${s.floor}`);
+      // play again: the phone's map has moved meanwhile (the floor is mapped 30 cm higher in its space now)
+      await t.page.evaluate(() => { __ar.room.floor = -1; __ar.planes = [{ id: 'f2', x: 0, y: -1, z: -2, w: 2, d: 2 }]; __gs.start(); });
+      await t.until(s => s.scan, 3); const r = await t.settle(4); t.is(r.src, 'plane'); t.near(r.floor, -1, .02, 'the floor the phone sees, not last round\'s hand-set one');
     } },
   // ---- steadier AR: no jumps while the phone finds its bearings, the play area anchored, the camera picture in step ----
   { name: 'nothing of the game is drawn before the phone has its bearings', set: `s.tracking = 'PAUSED'; s.why = 'INSUFFICIENT_FEATURES'; s.planes = [{ id: 'f', x: 0, y: -1.3, z: -2, w: 2, d: 2 }]`,

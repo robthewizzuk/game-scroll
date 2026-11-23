@@ -33,6 +33,7 @@ import {
   OrthographicCamera, PlaneGeometry, MeshBasicMaterial, MeshDepthMaterial, Group, Vector4, DataTexture, RGBAFormat, ShaderChunk,
   LightProbe, CubeCamera, WebGLCubeRenderTarget, Euler, Matrix4, Quaternion, DepthTexture, WebGLCoordinateSystem, Box3, Sphere, UnsignedIntType,
   Data3DTexture, UnsignedByteType, RectAreaLight, DoubleSide, Raycaster, Object3D, Box2, CylinderGeometry, Frustum,
+  CustomBlending, OneFactor, OneMinusSrcAlphaFactor, ConstantColorFactor, ZeroFactor,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { LUTCubeLoader } from 'three/examples/jsm/loaders/LUTCubeLoader.js';
@@ -71,6 +72,7 @@ import { Occlusion } from './occlusion.js';
 import { ShadowTiles, TILES } from './shadow-tiles.js';
 import { LampPool, lampLightAt } from './lamps.js';
 import { binCapsules } from './sunmask.js';
+import { Caustic } from './caustics.js';
 import { OCC_BIT, occludeFrame, hideNow, showAll, copiesHidden, occlusionNow, depthBack, occludeDrop, DepthMeter } from './occlude.js';
 import { DetailMesh, DETAIL, clustersFor, clustersNow, canCluster, partsOf, cutTwin, cutUpdate, headsOf, drawnOf, levelsFor, levelGeometry, frame as detailFrame, tick as detailTick, stats as detailStats, drawnTris } from './detail.js';
 import { own } from './cleanup.js';
@@ -559,6 +561,8 @@ export const HD = {
   shadowColour: false,
   /** WebGPU: true draws every caster's shadow with its look (three's way), to compare; by default a caster that can't cut holes in its shadow (no alphaTest, alpha hashing or mask) draws it with three's plain shadow material, one shader for all such casters. Before the shaders are built. */
   shadowLook: false,
+  /** Casters draw both their sides into the shadow maps (from the near side, so no lit line along a joint where two things touch). false: only the side turned away from the light, as three does (then v.shadowsDirty()), to compare. */
+  solidShadows: true,
   /** WebGPU: a sun's shadow map and its kept copy hold 16-bit depth (8 MB for a 2048 map where it was 16: half the memory, and half of what every pass on it loads and stores), for maps made from then on. false: 24 bits in 32, as three makes them, to compare. Lamps and spots keep 24. */
   shadow16: true,
   /** WebGPU: the effect steps' pictures (bloom, bounce light, reflections, the volumetric mix, depth of field, motion blur, screen effects, sun shafts) hold a colour in 4 bytes (rg11b10ufloat, where the chip can draw into it) and not 8; false: half floats of four channels, to compare. The chain is built again when it changes. */
@@ -660,6 +664,10 @@ export const HD = {
    * games handhelds (speed.js's 'top' class; on 'top' phones too with tracePhones) on high and ultra, true wherever the
    * chip can (tests, the phone tour's ray traced runs), false never: screen-space reflections then, as on every other phone. traceTris: triangles the traced copy of the level's still things
    * may hold (bigger meshes are simplified to fit; null: 300,000 on a computer, TRACE_PHONE_TRIS on a phone). HD.info.trace says what it holds while it draws.
+   * traceSunMap: a hit the camera can't see reads the sun's shadow from the sun's shadow map where the map covers it
+   * (false: a shadow ray through the traced copy always, as before).
+   * traceScreen: each ray is first followed over the picture itself (a short march of the depth), and only the rays
+   * that find nothing there go into the traced copy (off: on the build machine half the rays were found that way, but it saved 2%).
    * traceShow (tests): true draws the traced copy itself, lit as reflections light it, in place of the picture.
    * A graphics chip lost while reflections were ray traced switches the tracing off for the rest of the session, whoever
    * asks, and on this phone until the app is updated unless asked for outright (trace-guard.js; HD.info.traceOff says
@@ -668,11 +676,13 @@ export const HD = {
    * the rays of this frame and the frames before (rays that start elsewhere in their pixels each frame, a rough
    * surface's sent one way of its cone a frame, each pixel's reflection kept and found again where it was). null or
    * true: on with ray traced reflections; false: the rays laid over the picture with a blur, as they were.
+   * regenLite (off, 0): 2 leaves out the catch-up taps where a pixel knows little yet (in the hall 17% less, as near the
+   * truth); 1 reads a rough surface's history at one place, not three (noisier, and a moved thing lingers: tests only); 3 (true) both.
    * traceScale: the rays' share of the picture's size each way (0: a half on a computer, a quarter of the pixels; on a
    * phone TRACE_PHONE, .35, half as many rays again, which Ray Regeneration makes up from the frames before). regenRef (tests): a number draws the truth to hold the others against, a ray for every pixel
    * and every frame added to the ones before (another number starts it again).
    */
-  traced: null, tracePhones: false, traceTris: null, traceShow: false, regen: null, regenRef: false, traceScale: 0,
+  traced: null, tracePhones: false, traceSunMap: true, traceScreen: false, regenLite: false, traceTris: null, traceShow: false, regen: null, regenRef: false, traceScale: 0,
   /**
    * The most of a real head of hair's strands drawn (0..1; the rest drawn as that much thicker: gs.models.human, WebGPU). null: by the
    * quality tier (human.js STRANDS); a number in its place (the phone tour's "Hair only" times a quarter, half and all).
@@ -792,6 +802,11 @@ function rehide(hidden) { for (let i = hidden.length - 2; i >= 0; i -= 2) hidden
 
 /* ---------- shared renderer + post chain ---------- */
 let R = null, broken = false, comp = null, P = {}, envTex = null, compKey = '', pmGen = null;
+// A warm-up compiles each material with shadows and without (a tier change flips them), and three keeps the LAST one it
+// made as the material's program: it rebuilds a program when the lights change, not when the renderer's shadows are
+// switched. So the frame's own setting goes last, or a material can keep drawing with no sun shadows at all (seen with
+// bounce light or room reflections baking on WebGL: the sun shone through the walls).
+const WARM_SH = () => { const on = tier().shadow > 0; return [!on, on]; };
 function renderer() {
   if (R || broken) return R;
   try {
@@ -1384,7 +1399,7 @@ function fogFrame(v) {
 // the sky's light, the nearest lamps (point and spot lights, up to 8) and the scene's fog
 const TR_L = [], seenIn = (o, scene) => { for (let p = o; p; p = p.parent) { if (!p.visible) return false; if (p === scene) return true; } return false; };
 function traceLights(v, list) {
-  const m = v._trl ||= { far: 120, sunDir: new Vector3(0, 1, 0), sunCol: new Color(), sky: new Color(), ground: new Color(), envI: 1, fogCol: new Color(), fogK: 0, lamps: [] };
+  const m = v._trl ||= { far: 120, sunMap: null, sunM: null, sunDir: new Vector3(0, 1, 0), sunCol: new Color(), sky: new Color(), ground: new Color(), envI: 1, fogCol: new Color(), fogK: 0, lamps: [] };
   m.far = Math.min(v.cam.far, 500); m.envI = v.scene.environmentIntensity ?? 1;
   let sun = v.sun?.isDirectionalLight && v.sun.visible && v.sun.intensity > 0 ? v.sun : null;
   m.sky.setRGB(0, 0, 0); m.ground.setRGB(0, 0, 0); TR_L.length = 0;
@@ -1396,6 +1411,8 @@ function traceLights(v, list) {
     else if (o.isDirectionalLight && !sun && o.name !== 'sun-near') sun = o;
   }
   if (sun) { sun.getWorldPosition(m.sunDir); sun.target.getWorldPosition(GV); m.sunDir.sub(GV).normalize(); m.sunCol.copy(sun.color).multiplyScalar(sun.intensity); } else m.sunCol.setRGB(0, 0, 0);
+  // (the sun's shadow map, where it has one: a hit it covers reads its sun from it in place of a shadow ray, HD.traceSunMap)
+  m.sunMap = sun && HD.traceSunMap !== false && sun.castShadow && sun.shadow?.map?.depthTexture || null; m.sunM = m.sunMap ? sun.shadow.matrix : null;
   const f = v.scene.fog; if (f?.isFogExp2) { m.fogCol.copy(f.color); m.fogK = f.density; } else m.fogK = 0;
   const cp = CW.setFromMatrixPosition(v.cam.matrixWorld);
   if (TR_L.length > 8) TR_L.sort((a, b) => a.getWorldPosition(GV).distanceToSquared(cp) - b.getWorldPosition(GW).distanceToSquared(cp));
@@ -1546,11 +1563,36 @@ function seeThrough(r, w, h) {
 }
 
 /* ---------- materials and procedural textures ---------- */
+// glass: { thin: true }: glass with no depth to it (a wine glass, a pane, a bulb, a bottle's shoulder) laid over what is behind
+// it, as it is drawn: transmission's picture of what's behind holds only the solid things, so a wine glass drew the wall
+// through the wine in it and looked frosted. Here the glass's own light (its reflections, near nothing else) is added in
+// full over what is behind, and other glass, liquids and smoke behind it show. No picture of what's behind, so it costs no
+// more than a solid thing. Clear glass: what's behind shows by 1 - the glass's share, which grows to a mirror edge on
+// (Schlick, as three's own reflections do). Coloured glass (a tint): what's behind is multiplied by the tint, each colour
+// apart (the blend's constant colour, both backends), so a green bottle turns what's behind it green; its edges brighten
+// with their reflections rather than darken.
+const THIN_GLASS = '  { float gsTgC = 1. - abs(dot(normal, geometryViewDir)), gsTgC2 = gsTgC * gsTgC; diffuseColor.a = mix(diffuseColor.a, 1., .04 + .96 * gsTgC2 * gsTgC2 * gsTgC); }\n';
+function thinGlass(m, g, smooth) {
+  const t = new Color(g.tint ?? '#ffffff'), clear = Math.min(t.r, t.g, t.b) > .8;
+  m.transparent = true; m.depthWrite = false; m.blending = CustomBlending; m.blendSrc = OneFactor;
+  if (smooth) m.roughness = .02;
+  if (clear) {
+    const a0 = .04 + .6 * (1 - (t.r + t.g + t.b) / 3);
+    m.color = t.multiplyScalar(a0); m.opacity = a0; m.blendDst = OneMinusSrcAlphaFactor;   // (its light in full, over what's behind times 1 - alpha)
+    lookPatch(m, 'thinglass', { gpuShared: true, fragment: [['#include <opaque_fragment>', 'before', THIN_GLASS]] });   // (WebGPU: hd3d-gpu.js gpuLooks.thinglass)
+  } else {
+    // (what's behind times the tint, less the share the glass reflects face on; its own colour a little of the tint, as
+    // light scattered in the glass)
+    m.blendDst = ConstantColorFactor; m.blendColor = t.clone().multiplyScalar(.96); m.color = t.multiplyScalar(.05);
+    m.blendSrcAlpha = ZeroFactor; m.blendDstAlpha = OneFactor;   // (the picture's alpha left as it was)
+  }
+}
+
 /**
  * A PBR material. col: base colour; rough/metal 0..1; glow: emissive strength (values above 1
  * bloom); tex: a surface() set; rep: texture repeat [u, v]. Extra options pass to three.js.
  */
-export function pbr(col = '#ffffff', { rough = .6, metal = 0, glow, glowCol, tex, rep, clear = 0, sss, depth = 0, aniso = 0, anisoDir = 0, film = 0, glass, wet = 0, porosity, ...o } = {}) {
+export function pbr(col = '#ffffff', { rough = .6, metal = 0, glow, glowCol, tex, rep, clear = 0, sss, depth = 0, aniso = 0, anisoDir = 0, film = 0, glass, wet = 0, porosity, smudge, ...o } = {}) {
   const M = clear || o.sheen || sss || aniso || film || glass || wet ? MeshPhysicalMaterial : MeshStandardMaterial;
   const m = new M({ color: col, roughness: rough, metalness: metal, ...o });
   if (clear) { m.clearcoat = clear; m.clearcoatRoughness = .15; }
@@ -1560,7 +1602,8 @@ export function pbr(col = '#ffffff', { rough = .6, metal = 0, glow, glowCol, tex
   // film: a thin rainbow film (soap bubbles, oil on water, beetle shells, tempered metal)
   if (film) { m.iridescence = film; m.iridescenceIOR = 1.3; m.iridescenceThicknessMinimum = 120; m.iridescenceThicknessMaximum = 480; }
   // glass: light through it, bent (true or { thickness, ior, tint }); costs a picture of what's behind
-  if (glass) { const g = glass === true ? {} : glass; m.transmission = 1; m.thickness = g.thickness ?? .3; m.ior = g.ior ?? 1.5; m.attenuationColor = new Color(g.tint ?? '#ffffff'); m.attenuationDistance = g.distance ?? (g.tint ? .5 : Infinity); if (o.roughness === undefined && rough === .6) m.roughness = .05; }
+  if (glass?.thin) thinGlass(m, glass, o.roughness === undefined && rough === .6);
+  else if (glass) { const g = glass === true ? {} : glass; m.transmission = 1; m.thickness = g.thickness ?? .3; m.ior = g.ior ?? 1.5; m.attenuationColor = new Color(g.tint ?? '#ffffff'); m.attenuationDistance = g.distance ?? (g.tint ? .5 : Infinity); if (o.roughness === undefined && rough === .6) m.roughness = .05; }
   // wet (0..1): rain on a surface, as Lagarde's wet surfaces: darker where porous, smoother, and a water film on top
   if (wet) { const k = Math.min(1, wet), por = porosity ?? 1 - metal; m.color.multiplyScalar(1 - .45 * k * por); m.roughness = m.roughness * (1 - .7 * k); m.clearcoat = Math.max(m.clearcoat, k); m.clearcoatRoughness = .05; }
   // subsurface scattering (skin, wax, leaves, jade, ears against the light): light passing through and
@@ -1581,7 +1624,53 @@ export function pbr(col = '#ffffff', { rough = .6, metal = 0, glow, glowCol, tex
     // WebGL keeps the normal map's shading. Not with sss (one or the other).
     if (depth > 0 && t.height && !sss) { m.userData.pom = { height: t.height, depth }; m.userData.gsGpu = 'pom'; }
   }
+  if (smudge) smudged(m, smudge);
   return m;
+}
+// smudge: 0..1 or { amount, repeat: [u, v], seed }: the marks of use on a smooth surface, which a real one always has and a
+// made one never does: fingerprints, smears where it was wiped, a few hairline scratches and specks of dust. Only the
+// shine changes (they show in the reflections, as on a real glass, a glaze or a steel cup): the material gets a roughness
+// picture, its own roughness where it is clean, rougher on the marks. Both backends, one picture shared by all of a kind.
+// Not on a material with a roughness picture of its own (a recipe): a second one in a clear coat took a wooden table's
+// materials past the 16 pictures a WebGPU shader may read, and it failed to build.
+const SMUDGES = new Map();
+function smudgeTex(clean, k, seed) {
+  const key = `${clean.toFixed(2)}|${k.toFixed(2)}|${seed}`; let t = SMUDGES.get(key); if (t) return t;
+  const n = 512, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d', CPU);
+  let sd = 9 + seed * 7919; const R = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  const g = Math.round(clean * 255); x.fillStyle = `rgb(${g},${g},${g})`; x.fillRect(0, 0, n, n);
+  // each mark drawn at the tile's edges too, so the picture repeats with no seam
+  const wrap = (px, py, r, draw) => { for (const ox of [-n, 0, n]) for (const oy of [-n, 0, n]) if (px + ox > -r && px + ox < n + r && py + oy > -r && py + oy < n + r) { x.save(); x.translate(px + ox, py + oy); draw(); x.restore(); } };
+  x.lineCap = 'round';
+  // fingerprints: an oval of ridges, broken and fading out to its edge
+  for (let i = 0, N = Math.round(4 + 10 * k); i < N; i++) {
+    const r = 14 + R() * 16, rot = R() * 6.28, sq = .62 + R() * .2, a = (.25 + R() * .35) * (.5 + k / 2);
+    wrap(R() * n, R() * n, r, () => {
+      x.rotate(rot); x.scale(1, sq);
+      for (let q = 3; q < r; q += 2.2) { x.strokeStyle = `rgba(255,255,255,${a * (1 - q / r)})`; x.lineWidth = 1.1; const a0 = R() * 6.28; x.beginPath(); x.arc(0, 0, q, a0, a0 + 2.5 + R() * 3); x.stroke(); }
+    });
+  }
+  // smears: wide soft strokes where a cloth or a hand went across it
+  for (let i = 0, N = Math.round(2 + 5 * k); i < N; i++) {
+    const rr = 60 + R() * 160, a0 = R() * 6.28, len = .4 + R() * .8, w = 8 + R() * 22, a = .06 + R() * .1 * k;
+    wrap(R() * n, R() * n, rr + w, () => { x.strokeStyle = `rgba(255,255,255,${a})`; x.lineWidth = w; x.beginPath(); x.arc(0, 0, rr, a0, a0 + len); x.stroke(); });
+  }
+  // hairline scratches, and specks of dust
+  for (let i = 0, N = Math.round(10 + 40 * k); i < N; i++) {
+    const l = 20 + R() * 90, an = R() * 6.28, a = .12 + R() * .25;
+    wrap(R() * n, R() * n, l, () => { x.rotate(an); x.strokeStyle = `rgba(255,255,255,${a})`; x.lineWidth = .6; x.beginPath(); x.moveTo(-l / 2, 0); x.quadraticCurveTo(0, (R() - .5) * 8, l / 2, 0); x.stroke(); });
+  }
+  for (let i = 0, N = Math.round(80 + 300 * k); i < N; i++) { const r = .6 + R() * 1.6; x.fillStyle = `rgba(255,255,255,${.3 + R() * .5})`; wrap(R() * n, R() * n, r, () => { x.beginPath(); x.arc(0, 0, r, 0, 6.28); x.fill(); }); }
+  t = new CanvasTexture(c); t.wrapS = t.wrapT = RepeatWrapping; t.colorSpace = NoColorSpace; t.anisotropy = 4; t.minFilter = LinearMipmapLinearFilter;
+  SMUDGES.set(key, t); return t;
+}
+function smudged(m, o) {
+  const s = typeof o === 'number' ? { amount: o } : o, k = Math.min(1, Math.max(0, s.amount ?? .5)), seed = s.seed | 0;
+  const marked = Math.min(.8, .3 + .35 * k);   // (how rough a mark is)
+  if (m.roughnessMap) return;
+  const base = m.roughness, top = Math.max(base + .05, marked);
+  let t = smudgeTex(base / top, k, seed); if (s.repeat) { t = t.clone(); t.repeat.set(s.repeat[0], s.repeat[1]); }
+  m.roughnessMap = t; m.roughness = top;
 }
 // Pictures the kit paints in code to put on things are painted in the phone's memory, not on the chip
 // (willReadFrequently keeps a canvas there). Handing a canvas painted on the chip to WebGPU makes the
@@ -2420,6 +2509,19 @@ export class HDView {
     const i = this.decals.indexOf(d); if (i < 0) return;
     this.decals.splice(i, 1); this.unmesh(d); this.ungrid(d); d.kind = ''; this._decalsDirty = true;
   }
+  /**
+   * Caustics: the light a glass, a bottle, a vase or a jug of water throws on what it stands on, a tinted shadow with the light its
+   * round body gathers into a bright patch along it (caustics.js). thing: the mesh or group. o: tint (the colour of the glass or of
+   * what is in it), shade (how much light the tinted shadow holds back, .6), strength (the gathered light, 1), focus (how far past
+   * the middle of its body's shadow the light gathers, .45), every (frames between looks at where it falls, 6). The shadow's shape is
+   * the thing's own, in slices by height (for upright round things). Its own shadow is turned off while it has them. Follows the view's sun (v.sun), and the thing as it moves. Returns it (dispose() takes it off).
+   */
+  caustics(thing, o = {}) {
+    if (!thing?.isObject3D) return null;
+    const c = new Caustic(this, thing, o), list = this._caustics ||= [], off = c.dispose.bind(c);
+    c.dispose = () => { off(); const i = list.indexOf(c); if (i >= 0) list.splice(i, 1); };
+    list.push(c); return c;
+  }
   /** Removes every decal. */
   clearDecals() { for (const d of [...this.decals]) this.dropDecal(d); }
   tickDecals(dt) {
@@ -2801,6 +2903,10 @@ export class HDView {
   // scene and where it stands this frame (spec null: none). A grid over spec.box stays put; otherwise it follows the
   // camera in whole steps of its probes, two at a time, and says how far it moved (the probes keep what they found)
   bounceGrid(G, spec) {
+    // (while the traced grid runs it stands in for v.bounce()'s baked one, which is hidden: both are bounce light, and every lit
+    // material reads a picture for each grid in the scene; with both, a wooden table's and the grapes' materials went past the
+    // chip's 16 pictures and failed to build, and the frame came out black)
+    if (this.gi) for (const g of Object.values(this.gi.grids)) g.visible = !spec;
     let b = this._tb;
     if (!spec) { if (b) { b.grid.removeFromParent(); b.grid.dispose(); b.run?.dispose(); this._tb = null; } if (HD.info.bounce) HD.info.bounce = null; return; }
     const follow = !spec.box;
@@ -3264,7 +3370,7 @@ export class HDView {
     try { this.envMaker?.(); } catch (e) { /* the studio reflections stay */ }
     this.scene.environment = this.envFor(null);
     const was = r.shadowMap.enabled;
-    this.inPicture(r, () => { try { for (const sh of [true, false]) { r.shadowMap.enabled = sh; r.compile(this.scene, this.cam); } if (HD.hold !== false && HD.lodFade !== false) this.warmFade(r, [true, false]); } catch (e) { /* compile is only a warm-up */ } });
+    this.inPicture(r, () => { try { for (const sh of WARM_SH()) { r.shadowMap.enabled = sh; r.compile(this.scene, this.cam); } if (HD.hold !== false && HD.lodFade !== false) this.warmFade(r, WARM_SH()); } catch (e) { /* compile is only a warm-up */ } });
     r.shadowMap.enabled = was;
     rehide(hidden); for (const ms of tmp) { this.scene.remove(ms); ms.geometry.dispose(); }
   }
@@ -3274,7 +3380,7 @@ export class HDView {
     const hidden = []; unhide(this.scene, hidden);
     this.patchAir(true);
     const was = r.shadowMap.enabled;
-    this.inPicture(r, () => { try { for (const sh of [true, false]) { r.shadowMap.enabled = sh; r.compile(this.scene, this.cam); } if (HD.hold !== false && HD.lodFade !== false) this.warmFade(r, [true, false]); } catch (e) { /* only a warm-up */ } });
+    this.inPicture(r, () => { try { for (const sh of WARM_SH()) { r.shadowMap.enabled = sh; r.compile(this.scene, this.cam); } if (HD.hold !== false && HD.lodFade !== false) this.warmFade(r, WARM_SH()); } catch (e) { /* only a warm-up */ } });
     r.shadowMap.enabled = was;
     rehide(hidden);
   }
@@ -3343,7 +3449,7 @@ export class HDView {
     this.scene.environment = this.envFor(null);
     this.inPicture(r, () => {
       try {
-        for (const on of [sh, !sh]) { r.shadowMap.enabled = on; jobs.push(r.compileAsync(this.scene, this.cam)); }
+        for (const on of [!sh, sh]) { r.shadowMap.enabled = on; jobs.push(r.compileAsync(this.scene, this.cam)); }   // (the frame's own last: WARM_SH says why)
         if (HD.hold !== false && HD.lodFade !== false) this.warmFade(r, [sh], jobs);
       } catch (e) { /* only a warm-up */ }
     });
@@ -3406,6 +3512,7 @@ export class HDView {
       if (sf) { const on = HD.shadowBody !== false; if (o.castShadow !== on) { o.castShadow = on; for (let j = 0; j < sf.length; j++) sf[j].castShadow = !on; } }
       if (!o.castShadow) { if (o.layers.mask & SH_BITS) o.layers.mask &= ~SH_BITS; return; }
       if (!gpu) ownDepthMat(o);
+      solidShadow(o);
       const e = o.matrixWorld.elements, w = (o.id % 89) + 1, held = (o.layers.mask & HOLD_BIT) !== 0;
       let h = ((o.geometry?.id ?? 0) % 97 * .37 + e[0] * 1.3 + e[1] * 1.7 + e[2] * 2.3 + e[4] * 2.9 + e[5] * 3.1 + e[6] * 3.7 + e[8] * 4.1 + e[9] * 4.3 + e[10] * 4.7 + e[12] * 5.3 + e[13] * 5.9 + e[14] * 6.1 + (held ? .5 : 0)) * w;
       let wide = false, copies = 1, ball = false;   // instanced things and things placed on the chip: counted for every light (their bounds move without the object)
@@ -3545,6 +3652,7 @@ export class HDView {
     r.toneMapping = TONES[this.tone] ?? ACESFilmicToneMapping; r.toneMappingExposure = this.exposure * this.eyeAt(baking || off) * (ls ? ls.exp : 1);
     this.syncDecals(G);
     if (this.decals.length && !baking && !off) this.tickDecals(Math.min(.1, (now - (this.decalT || now)) / 1000)); this.decalT = now;
+    if (this._caustics?.length) for (const c of this._caustics) c.update();
     if (!baking && !off) this.t += 1 / 60;
     gpuSwap(this, G);
     for (const l of this.suns) sunRoles.get(l).value = casc ? (l === cs.near ? 1 : l === cs.far ? 2 : 0) : 0;   // (the suns gpuSwap's walk found)
@@ -3633,7 +3741,7 @@ export class HDView {
     } else if (this._tracer) { this._tracer.dispose(); this._tracer = null; }
     // (Ray Regeneration, HD.regen: the rays rebuilt at the picture's size from the frames before; HD.regenRef, tests: the
     // reference, a ray for every pixel and every frame kept)
-    if (tr) { const t = this._traceRefl ||= { scale: .5, traced: null, regen: true, ref: false }; t.traced = tr; t.regen = HD.regen !== false; t.ref = t.regen ? HD.regenRef || 0 : 0; t.scale = HD.traceScale || (computer() || !t.regen ? .5 : TRACE_PHONE); }
+    if (tr) { const t = this._traceRefl ||= { scale: .5, traced: null, regen: true, ref: false }; t.traced = tr; t.regen = HD.regen !== false; t.ref = t.regen ? HD.regenRef || 0 : 0; t.scale = HD.traceScale || (computer() || !t.regen ? .5 : TRACE_PHONE); t.screen = !!HD.traceScreen; t.lite = HD.regenLite === true ? 3 : +HD.regenLite || 0; }
     o.refl = wantRefl ? (tr ? this._traceRefl : T.ssr ? REFL_FULL : REFL_HALF) : null;
     HD.info.trace = tr ? tr.info : null; HD.info.refl = o.refl ? (tr ? 'traced' : 'screen') : ''; HD.info.traceOff = traceOff(); if (!baking && !off) traceDrew(!!tr);
     // SGSR 2 smooths every edge from its history (also at full size, where it is the anti-aliasing), and the
@@ -3998,6 +4106,7 @@ export class HDView {
     for (const cs of this.contacts) cs.update(r, this.scene, T.contact);
     this.syncDecals(null);
     if (this.decals.length && !baking && !off) this.tickDecals(Math.min(.1, (now - (this.decalT || now)) / 1000)); this.decalT = now;
+    if (this._caustics?.length) for (const c of this._caustics) c.update();
     if (this.probes.length > 1) this.blendProbes();
     for (const p of this.parts) p.mat.uniforms.scale.value = ph / (2 * Math.tan(this.cam.fov * Math.PI / 360));
     if (!baking && !off) this.t += 1 / 60;
@@ -4114,6 +4223,7 @@ PORTED_LOOKS.add('crowd');   // gs.props.Crowd (crowd.js, crowd-gpu.js)
 PORTED_LOOKS.add('rooms');   // gs.city's rooms behind the windows (city-rooms.js, city-gpu.js)
 PORTED_LOOKS.add('carpaint').add('carglass');   // gs.models.vehicle's paint and glass (models/vehicle-looks.js, models/vehicle-gpu.js)
 PORTED_LOOKS.add('groundpaint');   // gs.city's ground paint (ground-paint.js, ground-paint-gpu.js)
+PORTED_LOOKS.add('thinglass');   // pbr glass: { thin: true } (THIN_GLASS; hd3d-gpu.js gpuLooks.thinglass)
 PORTED_LOOKS.add('relief').add('sink');   // real bumps on a gs.outdoors Land near the camera (ground-relief.js, ground-relief-gpu.js)
 // kit ShaderMaterials with a node material twin (hd3d-gpu.js gpuMaterials; material.userData.gsGpu)
 const GPU_TWINS = new Set(['skyDome']);
@@ -5264,6 +5374,24 @@ let SH_H = new Float64Array(40); const SH_S = new Sphere(), SH_P = new Vector3()
 const SKIN_DEPTH = new MeshDepthMaterial();
 const INST_DEPTH = new MeshDepthMaterial(), INST_COL_DEPTH = new MeshDepthMaterial();
 const BATCH_DEPTH = new MeshDepthMaterial(), BATCH_COL_DEPTH = new MeshDepthMaterial();
+// A caster draws both its sides into the shadow maps (three draws only the side turned away from the light). From its far
+// side alone, a thing that touches another (a wall under a ceiling, a skirting board on a wall, a box on the floor) is the
+// shadow there at the very surface it touches: whatever is within the depth bias and a texel's slope of that surface is lit,
+// and at a joint that is a thin line of sun along it, on WebGL and WebGPU alike (the contact shadows hid most of it on
+// WebGPU). With the near side in the map the shadow at a joint starts the thing's whole thickness away. A lit surface is
+// then tested against itself, which the normal offset (normalBias, every light the kit makes has one) keeps clean: the
+// look-up point stands that far out along the surface's normal, so the surface is that far / cos(angle) behind it along
+// the light. A one-sided sheet casts from either side now, as a one-sided wall turned away from the sun already did.
+// HD.solidShadows = false gives three's own back again (and puts back what it changed).
+function solidShadow(o) {
+  const m = o.material; if (!m) return;
+  if (Array.isArray(m)) { for (let i = 0; i < m.length; i++) solidSide(m[i]); } else solidSide(m);
+}
+function solidSide(m) {
+  const on = HD.solidShadows !== false, mine = m.userData.gsSolid === true;
+  if (on && !mine && m.side === 0 && m.shadowSide == null) { m.shadowSide = DoubleSide; m.userData.gsSolid = true; }
+  else if (!on && mine) { m.shadowSide = null; delete m.userData.gsSolid; }
+}
 function ownDepthMat(o) {
   if (o.isInstancedMesh2 || o.isDetailMesh || o.isCutMesh || o.morphTexture || o.morphTargetInfluences) return;
   if (o.customDepthMaterial && !o.userData.gsOwnDepth) return;
@@ -5344,11 +5472,24 @@ function remember(o, sig, key, mat, g) {
   KEYS.set(o, { sig, key, rs: o.receiveShadow, pk: SKIN_POOLED.has(o.userData.gsPoseOf || o), g: g?.id ?? '', n: arr ? mat.length : -1, m: arr ? null : mat, v: arr ? 0 : matVer(mat),
     ids: arr ? mat.map(m => m.id) : null, vs: arr ? mat.map(matVer) : null });
 }
+// How far a sun's shadow test is pushed back towards the light (its depth bias), in metres: a few millimetres and a quarter of a
+// texel of its map, never under four steps of a 16-bit map (hd3d-gpu.js SHADOW_16). It was a flat 4.8 cm (.0004 of follow()'s
+// 119 m) and 3 cm in fit(): every surface within that of the back of what shades it was lit, so light leaked along every joint
+// of walls and ceilings in a band and under things standing on the ground. A lit surface is tested against its own near
+// side in the map (solidShadow), which the normal offset (normalBias, set here too) keeps clean, so it needs no more.
+const BIAS_M = .006;
+function followBias(s, size) {
+  const c = s.shadow.camera, depth = c.far - c.near, tex = 2 * size / (s.shadow.mapSize.x || 1024);
+  s.shadow.bias = -Math.max((BIAS_M + tex * .25) / depth, 4 / 65535);
+  // (the normal offset: 4 cm, and never under most of a texel: a lit surface is tested against its own near side in the
+  // map, solidShadow, and a texel's depth across a slope must stay inside it)
+  s.shadow.normalBias = Math.max(.04, tex * .6);
+}
 export function sun(col = '#fff2d8', i = 3, size = 18, dir = [-.45, 1, .35]) {
   const s = new DirectionalLight(col, i), c = s.shadow.camera, d = new Vector3(...dir).normalize(), want = d.clone();
   s.castShadow = true; c.left = c.bottom = -size; c.right = c.top = size; c.near = 1; c.far = 120;
-  s.shadow.bias = -.0004; s.shadow.normalBias = .04; s.shadow.radius = 2;
-  s.setTier = T => { s.tierShadow = T.shadow; s.castShadow = T.shadow > 0; if (T.shadow && s.shadow.mapSize.x !== T.shadow * 2) shadowSize(s.shadow, T.shadow * 2); };
+  s.shadow.radius = 2; followBias(s, size);
+  s.setTier = T => { s.tierShadow = T.shadow; s.castShadow = T.shadow > 0; if (T.shadow && s.shadow.mapSize.x !== T.shadow * 2) shadowSize(s.shadow, T.shadow * 2); if (!s.fitted) followBias(s, size); };
   s.dir = d;
   // soft shadows that stay sharp where things touch and spread with height (PCSS on WebGPU, hd3d-gpu.js
   // pcss); deg is the sun's width in the sky (the real sun is .5; 2 reads as a soft summer day). WebGL
@@ -5365,7 +5506,7 @@ export function sun(col = '#fff2d8', i = 3, size = 18, dir = [-.45, 1, .35]) {
     return s;
   };
   s.follow = (x, y, z) => {
-    if (s.fitted) { s.fitted = false; c.left = c.bottom = -size; c.right = c.top = size; c.near = 1; c.far = 120; c.updateProjectionMatrix(); s.shadow.bias = -.0004; s.shadow.normalBias = .04; }
+    if (s.fitted) { s.fitted = false; c.left = c.bottom = -size; c.right = c.top = size; c.near = 1; c.far = 120; c.updateProjectionMatrix(); followBias(s, size); }
     if (HD.shadowTiles === false) {
       const tx = 2 * size / s.shadow.mapSize.x; x = Math.round(x / tx) * tx; z = Math.round(z / tx) * tx;
       s.target.position.set(x, y, z); s.position.set(x + d.x * 50, y + d.y * 50, z + d.z * 50); s.target.updateMatrixWorld();
@@ -5505,7 +5646,7 @@ function fitShadow(s, view, { far = 250, ground = null, low = -5, high = 30, tal
   s.fitted = true;
   const tex = Math.max(2 * hx / msz, 2 * hy / msz); s.shadow.normalBias = tex * 1.2 * soft;
   // (never under four steps of a 16-bit map, hd3d-gpu.js SHADOW_16: a box more than 500 m deep, where 3 cm is fewer)
-  s.shadow.bias = -Math.max((.03 + tex * .2) / depth, 4 / 65535);
+  s.shadow.bias = -Math.max((BIAS_M + tex * .25) / depth, 4 / 65535);
   return { width: hx * 2, height: hy * 2, texel: tex };
 }
 /** A shadow-casting spotlight (torch, searchlight) whose shadow follows the quality tier. */

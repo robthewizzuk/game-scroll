@@ -18,7 +18,7 @@
 // the reflected thing is, weighed as the material weighs its surroundings, and put in the place of
 // the sky's reflection there (a wall hides the sky; it doesn't shine through it).
 // Kit use only (hd3d-gpu.js's GpuChain builds the stage; hd3d.js decides when).
-import { DataTexture, DataUtils, RGBAFormat, HalfFloatType, NearestFilter, Matrix4, Vector2, Vector3, Vector4, Color, StorageBufferAttribute, StructTypeNode, Node, NodeMaterial, QuadMesh, RendererUtils, RenderTarget } from 'three/webgpu';
+import { DataTexture, DepthTexture, LessEqualCompare, DataUtils, RGBAFormat, HalfFloatType, NearestFilter, Matrix4, Vector2, Vector3, Vector4, Color, StorageBufferAttribute, StructTypeNode, Node, NodeMaterial, QuadMesh, RendererUtils, RenderTarget } from 'three/webgpu';
 import {
   storage, uniform, uniformArray, uv, rtt, Fn, vec2, vec3, vec4, float, int, ivec2, mix, max, min, abs, dot, reflect, normalize, length, clamp, exp, pow, sqrt, floor, sin, cos,
   If, Loop, Break, select, smoothstep, texture, getViewPosition, interleavedGradientNoise, screenCoordinate, pmremTexture, DFGLUT, perspectiveDepthToViewZ, roughness, specularColorBlended,
@@ -68,6 +68,8 @@ let CONE_FULL = .22, SHARE_WIDE = 1.9, SHARE_TAIL = .3, SHARE_THIN = .85, HOLD_S
 const REGEN_TAIL = [[2.6, 0], [3.1, 2.4], [4, 4.8], [5.6, 7.2]].map(([r, a]) => [r * Math.cos(a), r * Math.sin(a)]);
 const coneOf = (rough, U) => mix(smoothstep(ROUGH_SHARP, CONE_FULL, rough), float(1), U.ref);   // (the tests' reference: the whole cone)
 const REGEN_TAPS = [[0, 0], [1, 0], [0, 1], [1, 1]];
+// SUNMAP_LIFT: how far off a hit's surface (m) its sun shadow is read from the sun's shadow map
+const SUNMAP_LIFT = .08;
 // A rough surface's history. HIST_WIDE, HIST_FINE: how far to either side it is read as well, as a share of the
 // surface's blur (while little is known, once the frames have filled in); USUAL: how fast the running
 // average that tells stale history moves a frame; KEEP_ROUGH: the most frames' worth kept; KEEP_SLIDE: while the
@@ -95,6 +97,8 @@ const REGEN_DISC = Array.from({ length: 4 }, (_, i) => { const r = Math.sqrt((i 
 BVH_STACK_DEPTH.value = Math.min(BVH_STACK_DEPTH.value, BLOCK_DEPTH + 12);
 const CORNER = new StructTypeNode({ position: 'vec4f', normal: 'vec4f' }, 'bvh_GeometryStruct');
 const HALF = { depthBuffer: false, type: HalfFloatType };
+// (no sun shadow map this frame: the hits' sun is found by a shadow ray)
+const NO_SUNMAP = new DepthTexture(1, 1); NO_SUNMAP.compareFunction = LessEqualCompare;
 const M = new Matrix4(), V3 = new Vector3(), GLOW = [0, 0, 0], BX = Array.from({ length: BOXES }, () => [0, 0, 0, 0, 0, 0]);
 
 const same = (a, e) => { for (let i = 0; i < 16; i++) if (Math.abs(a[i] - e[i]) > 1e-6) return false; return true; };
@@ -118,7 +122,11 @@ export class Tracer {
       // (nb, bMin, bMax: the boxes round what the level leaves out; a ray looks along the screen only where it crosses one)
       far: uniform(120), nb: uniform(0), bMin: v4(BOXES), bMax: v4(BOXES), sunDir: uniform(new Vector3(0, 1, 0)), sunCol: uniform(new Color(0, 0, 0)), sky: uniform(new Color(0, 0, 0)), ground: uniform(new Color(0, 0, 0)),
       envI: uniform(1), fogCol: uniform(new Color(0, 0, 0)), fogK: uniform(0), nl: uniform(0), lPos: v4(), lCol: v4(), lDir: v4(), lCone: v4(),
+      // the sun's shadow map (hd3d.js traceLights: the sun's own, where it casts shadows and HD.traceSunMap allows): where it
+      // covers a hit, the hit's sun is read from it, not found by a shadow ray
+      shM: uniform(new Matrix4()), shOn: uniform(0),
     };
+    this.shT = texture(NO_SUNMAP);
   }
   get ready() { return !!this.S && !this.failed; }
   // room on the chip for this many nodes, corner numbers and corners (made again, bigger, when it runs out)
@@ -153,6 +161,7 @@ export class Tracer {
         var n = ( transpose( toLocal ) * vec4f( a.xyz * w.x + b.xyz * w.y + c.xyz * w.z, 0.0 ) ).xyz;
         if ( dot( n, n ) < 1e-8 ) { n = hit.normal; }
         n = normalize( n );
+        if ( !( dot( n, n ) > 0.5 ) ) { n = -rd; }   // (a triangle of no size has no facing: back along the ray, not NaN)
         if ( dot( n, rd ) > 0.0 ) { n = -n; }
         let la = u32( a.w ); let lb = u32( b.w ); let lc = u32( c.w );
         let ca = vec3f( f32( la & 31u ) / 31.0, f32( ( la >> 5u ) & 63u ) / 63.0, f32( ( la >> 11u ) & 31u ) / 31.0 );
@@ -361,6 +370,7 @@ export class Tracer {
     U.far.value = m.far;
     U.sunDir.value.copy(m.sunDir); U.sunCol.value.copy(m.sunCol); U.sky.value.copy(m.sky); U.ground.value.copy(m.ground); U.envI.value = m.envI;
     U.fogCol.value.copy(m.fogCol); U.fogK.value = m.fogK; U.nl.value = m.lamps.length;
+    this.shT.value = m.sunMap || NO_SUNMAP; U.shOn.value = m.sunMap ? 1 : 0; if (m.sunMap) U.shM.value = m.sunM;   // (the light's own: three sets it as it draws the map, before the rays are sent)
     for (let i = 0; i < m.lamps.length; i++) { const l = m.lamps[i]; U.lPos.array[i].copy(l.p); U.lCol.array[i].copy(l.c); U.lDir.array[i].copy(l.d); U.lCone.array[i].copy(l.k); }
   }
   dispose() {
@@ -389,15 +399,27 @@ export function tracedMRT(m) {
  * and the bounce light's probes, hd3d-gpu-bounce.js): the sun (through a shadow ray), the sky's light, the nearest
  * lamps, its own glow; polished metal shows the sky and room around it in its colour instead (look: its place in the
  * glow table, +128 for metal). L, S: the Tracer's uniforms and walk; pal: its glow table; envAt(dir, rough): the
- * sky's light that way; camPos: the camera, to fog the spot by how far it is (null: no fog). P is where the drawing
- * has it (the walk is in the world's own numbers: ORIGIN added).
+ * sky's light that way; camPos: the camera, to fog the spot by how far it is (null: no fog); sunMap: the Tracer's
+ * shT, to read the sun's shadow from its map where the map covers the spot (a pixel shader only; null: a shadow ray
+ * always). P is where the drawing has it (the walk is in the world's own numbers: ORIGIN added).
  */
-export function hitShader(L, S, pal, envAt, camPos = null) {
+export function hitShader(L, S, pal, envAt, camPos = null, sunMap = null) {
   return (P, n, alb, look, rd) => {
     const metal = look.greaterThan(127.5), glow = look.sub(select(metal, float(128), float(0)));
     const lit = vec3(0).toVar();
     const ndl = max(dot(n, L.sunDir), 0);
-    If(ndl.mul(L.sunCol.r.add(L.sunCol.g).add(L.sunCol.b)).greaterThan(1e-3), () => { lit.addAssign(L.sunCol.mul(ndl.mul(S.clear(P.add(n.mul(.03)).add(ORG), L.sunDir, L.far)))); });
+    If(ndl.mul(L.sunCol.r.add(L.sunCol.g).add(L.sunCol.b)).greaterThan(1e-3), () => {
+      const vis = float(1).toVar();
+      if (sunMap) {
+        // (the sun's shadow map, where it covers the spot: a read in place of a walk of the traced copy. Taken a little
+        // off the surface, as the scene's own shadows are, so a lit face doesn't shade itself; within a part of its
+        // edge only, where the map's own fade-out leaves it right)
+        const s4 = L.shM.mul(vec4(P.add(n.mul(SUNMAP_LIFT)), 1)), sc = s4.xyz.div(s4.w).toVar();
+        const inside = L.shOn.greaterThan(.5).and(s4.w.greaterThan(0)).and(min(min(sc.x, sc.y), min(sc.x.oneMinus(), sc.y.oneMinus())).greaterThan(.02)).and(sc.z.greaterThanEqual(0)).and(sc.z.lessThanEqual(1));
+        If(inside, () => { vis.assign(sunMap.sample(vec2(sc.x, sc.y.oneMinus())).compare(sc.z).r); }).Else(() => { vis.assign(S.clear(P.add(n.mul(.03)).add(ORG), L.sunDir, L.far)); });
+      } else vis.assign(S.clear(P.add(n.mul(.03)).add(ORG), L.sunDir, L.far));
+      lit.addAssign(L.sunCol.mul(ndl.mul(vis)));
+    });
     lit.addAssign(mix(L.ground, L.sky, n.y.mul(.5).add(.5)));
     Loop({ start: 0, end: LAMPS }, ({ i }) => {
       If(float(i).greaterThanEqual(L.nl), () => { Break(); });
@@ -417,6 +439,55 @@ export function hitShader(L, S, pal, envAt, camPos = null) {
 }
 
 /* ---------- the stage in the chain ---------- */
+// Screen first (traceStage's rays, HD.traceScreen): SF_STEPS steps across the picture along the reflected ray, from the
+// surface to where the ray leaves the picture, passes the camera's near plane or has gone SF_FAR metres, evenly spaced on
+// the screen (the depth at each worked out as the perspective has it), then SF_FINE halvings back to the thing's front.
+// A find counts only where the ray went behind what the picture shows there by no more than the thing could be thick (a
+// step's worth, or 3% of its distance), the thing there faces the ray, and it is not at the picture's edge: there what
+// the picture shows is the thing itself, lit as it is, and the traced copy has nothing better to say. Anything else
+// (the ray left the picture, went behind something, found the back of something) goes on to the traced copy.
+// (The engine test hall on the build machine, 2026-11-23: half the rays found on the screen, 2% less time, the steps
+// costing about what the walks they spare did; a phone's chip reads pictures faster than it walks lists, so the
+// tour's "Ray tracing only" times it there)
+const SF_STEPS = 16, SF_FINE = 4, SF_FAR = 40;
+function screenFirst({ U, vp, nv, lift, rd, zAt, toUV, off, nT, dT, C, t, col, got, half }) {
+  const rv = U.view.mul(vec4(rd, 0)).xyz.toVar(), p0 = vp.add(nv.mul(lift)).toVar();
+  // (how far: SF_FAR, or the camera's near plane for a ray coming back toward the camera)
+  const reach = min(float(SF_FAR), select(rv.z.greaterThan(1e-4), U.nf.x.negate().mul(1.05).sub(p0.z).div(rv.z), float(1e9))).toVar();
+  const p1 = p0.add(rv.mul(reach)).toVar(), q0 = toUV(p0).toVar(), q1 = toUV(p1).toVar();
+  // (cut to the picture: the share of the way, along the screen, at which it leaves; the line on the screen is the
+  // perspective's, so the depth at a share u of it is 1 / mix(1/z0, 1/z1, u))
+  const d = q1.sub(q0), dd = select(abs(d).lessThan(1e-6), vec2(1e-6), d), lo = q0.negate().div(dd), hi = q0.oneMinus().div(dd);
+  const ex = min(min(max(lo.x, hi.x), max(lo.y, hi.y)), 1).toVar(), whole = length(d.mul(half)).toVar();
+  If(whole.mul(ex).greaterThan(2), () => {
+    const iz0 = float(1).div(p0.z), iz1 = float(1).div(p1.z), u0 = float(1.5).div(whole).toVar(), du = ex.sub(u0).div(SF_STEPS).toVar();
+    const jit = fract(interleavedGradientNoise(screenCoordinate.xy.add(vec2(7.1, 3.3))).add(U.turn.x)).toVar();
+    const zOf = u => float(1).div(mix(iz0, iz1, u)), qOf = u => mix(q0, q1, u);
+    Loop({ start: 0, end: SF_STEPS }, ({ i }) => {
+      const u = u0.add(du.mul(float(i).add(jit))).toVar(), rz = zOf(u), dz = zAt(qOf(u)).sub(rz);
+      // (the ray has gone behind what the picture shows here: a find if by no more than a thing's thickness, else
+      // something the picture can't see past, for the traced copy)
+      If(dz.greaterThan(0), () => {
+        const thick = max(abs(rz).mul(.03), abs(zOf(u.sub(du)).sub(rz)).mul(1.5)).add(.05).toVar();
+        If(dz.lessThan(thick), () => {
+          const a = u.sub(du).toVar(), b = u.toVar();
+          Loop({ start: 0, end: SF_FINE }, () => { const m = a.add(b).mul(.5); If(zAt(qOf(m)).sub(zOf(m)).greaterThan(0), () => { b.assign(m); }).Else(() => { a.assign(m); }); });
+          const fq = qOf(b).toVar(), edge = min(min(fq.x, fq.y), min(fq.x.oneMinus(), fq.y.oneMinus()));
+          const faces = dot(normalize(nT.sample(fq)), rv).lessThan(.1);
+          // (and there, behind it by no more than the last halving's step or 2% of its distance: the thickness the coarse
+          // steps allowed would take a ray passing well behind a thing for a find on it)
+          const fine = max(abs(zOf(b)).mul(.02), abs(zOf(a).sub(zOf(b))).mul(2)).add(.03);
+          If(off(fq).not().and(edge.greaterThan(.02)).and(faces).and(abs(zAt(fq).sub(zOf(b))).lessThan(fine)), () => {
+            col.assign(C.sample(fq).rgb); got.assign(1);
+            t.assign(max(length(getViewPosition(fq, dT.sample(fq).r, U.invProj).sub(p0)), 1e-3));
+          });
+        });
+        Break();
+      });
+    });
+  });
+}
+
 const VOGEL = Array.from({ length: 6 }, (_, i) => { const r = Math.sqrt((i + .5) / 6), a = i * 2.399963; return [r * Math.cos(a), r * Math.sin(a)]; });
 /** The scene's colour with the traced reflections laid over it (a picture node). tr: the view's Tracer. */
 export function traceStage(ch, sp, colT, tr) {
@@ -438,7 +509,7 @@ export function traceStage(ch, sp, colT, tr) {
   const off = q => q.x.lessThan(0).or(q.x.greaterThan(1)).or(q.y.lessThan(0)).or(q.y.greaterThan(1));
   const envAt = (dir, rough) => { const n = pmremTexture(ch.scene.environment, dir, rough); (ch.trEnvs ||= []).push(n); return n.rgb.mul(L.envI); };
   // a hit the camera can't see, lit simply (hitShader below), fogged by how far it is from the camera
-  const shade = hitShader(L, S, pal, envAt, U.camPos);
+  const shade = hitShader(L, S, pal, envAt, U.camPos, tr.shT);
   // tests (HD.traceShow): the traced level itself, as rays from the camera find it, lit as a hit the camera can't see is
   if (tr.show) {
     ch.trH = null;
@@ -481,48 +552,54 @@ export function traceStage(ch, sp, colT, tr) {
           If(dot(d2, nw).greaterThan(.02), () => { rd.assign(normalize(d2)); });
         });
       }
-      const H = S.hit(ro.add(ORG), rd, L.far).toVar(), hn = H.element(int(0)), hl = H.element(int(1)), did = H.element(int(2)).w.greaterThan(.5);
-      const t = select(did, hn.w, L.far).toVar(), col = vec3(0).toVar(), got = float(0).toVar();
-      // what the level leaves out (people, copies, see-through things): where the ray crosses a box round some
-      // of it, a short march over the screen, as screen-space reflections find things
-      If(L.nb.greaterThan(.5), () => {
-        const inv = vec3(1).div(select(abs(rd).lessThan(1e-6), vec3(1e-6), rd)), s0 = float(1e9).toVar(), s1 = float(-1).toVar();
-        Loop({ start: 0, end: BOXES }, ({ i }) => {
-          If(float(i).greaterThanEqual(L.nb), () => { Break(); });
-          const a = L.bMin.element(i).xyz.sub(ro).mul(inv), b = L.bMax.element(i).xyz.sub(ro).mul(inv), lo = min(a, b), hi = max(a, b);
-          const en = max(max(lo.x, lo.y), max(lo.z, 0)), ex = min(min(hi.x, hi.y), hi.z);
-          If(ex.greaterThan(en), () => { s0.assign(min(s0, en)); s1.assign(max(s1, ex)); });
-        });
-        const rv = U.view.mul(vec4(rd, 0)).xyz.toVar(), p0 = vp.add(nv.mul(lift)).toVar();
-        // (no further than what the ray hit, 40 m, or the camera's own plane)
-        s1.assign(min(min(s1, min(t, 40)), select(rv.z.greaterThan(1e-4), U.nf.x.negate().sub(p0.z).div(rv.z), float(1e9))));
-        If(s1.greaterThan(s0), () => {
-          const ds = s1.sub(s0).div(STEPS), jit = interleavedGradientNoise(screenCoordinate.xy), thick = max(float(.15), ds.mul(1.5));
-          Loop({ start: 0, end: STEPS }, ({ i }) => {
-            const s = s0.add(ds.mul(float(i).add(jit))).toVar(), p = p0.add(rv.mul(s)), suv = toUV(p).toVar();
-            If(off(suv), () => { Break(); });
-            const dz = zAt(suv).sub(p.z);   // more than nothing: the ray has gone behind what the camera sees there
-            If(dz.greaterThan(.02).and(dz.lessThan(thick)), () => {
-              If(R.sample(suv).a.lessThan(0), () => {
-                // back toward the step before, to the thing's front
-                const lo = s.sub(ds).toVar(), hi = s.toVar();
-                Loop({ start: 0, end: 3 }, () => { const mid = lo.add(hi).mul(.5), pm = p0.add(rv.mul(mid)); If(zAt(toUV(pm)).greaterThan(pm.z), () => { hi.assign(mid); }).Else(() => { lo.assign(mid); }); });
-                const fuv = toUV(p0.add(rv.mul(hi)));
-                If(R.sample(fuv).a.lessThan(0), () => { suv.assign(fuv); s.assign(hi); });
-                col.assign(C.sample(suv).rgb); got.assign(1); t.assign(max(s, 1e-3)); Break();
+      const t = float(L.far).toVar(), col = vec3(0).toVar(), got = float(0).toVar();
+      // (screen first, HD.traceScreen: the ray marched across the picture, as screen-space reflections find things; where
+      // it finds something it is sure of, that is what the ray found, and only the rest walk the traced copy)
+      if (ch.trScreen) screenFirst({ U, vp, nv, lift, rd, zAt, toUV, off, nT, dT, C, t, col, got, half: U.half });
+      If(got.lessThan(.5), () => {
+        const H = S.hit(ro.add(ORG), rd, L.far).toVar(), hn = H.element(int(0)), hl = H.element(int(1)), did = H.element(int(2)).w.greaterThan(.5);
+        t.assign(select(did, hn.w, L.far));
+        // what the level leaves out (people, copies, see-through things): where the ray crosses a box round some
+        // of it, a short march over the screen, as screen-space reflections find things
+        If(L.nb.greaterThan(.5), () => {
+          const inv = vec3(1).div(select(abs(rd).lessThan(1e-6), vec3(1e-6), rd)), s0 = float(1e9).toVar(), s1 = float(-1).toVar();
+          Loop({ start: 0, end: BOXES }, ({ i }) => {
+            If(float(i).greaterThanEqual(L.nb), () => { Break(); });
+            const a = L.bMin.element(i).xyz.sub(ro).mul(inv), b = L.bMax.element(i).xyz.sub(ro).mul(inv), lo = min(a, b), hi = max(a, b);
+            const en = max(max(lo.x, lo.y), max(lo.z, 0)), ex = min(min(hi.x, hi.y), hi.z);
+            If(ex.greaterThan(en), () => { s0.assign(min(s0, en)); s1.assign(max(s1, ex)); });
+          });
+          const rv = U.view.mul(vec4(rd, 0)).xyz.toVar(), p0 = vp.add(nv.mul(lift)).toVar();
+          // (no further than what the ray hit, 40 m, or the camera's own plane)
+          s1.assign(min(min(s1, min(t, 40)), select(rv.z.greaterThan(1e-4), U.nf.x.negate().sub(p0.z).div(rv.z), float(1e9))));
+          If(s1.greaterThan(s0), () => {
+            const ds = s1.sub(s0).div(STEPS), jit = interleavedGradientNoise(screenCoordinate.xy), thick = max(float(.15), ds.mul(1.5));
+            Loop({ start: 0, end: STEPS }, ({ i }) => {
+              const s = s0.add(ds.mul(float(i).add(jit))).toVar(), p = p0.add(rv.mul(s)), suv = toUV(p).toVar();
+              If(off(suv), () => { Break(); });
+              const dz = zAt(suv).sub(p.z);   // more than nothing: the ray has gone behind what the camera sees there
+              If(dz.greaterThan(.02).and(dz.lessThan(thick)), () => {
+                If(R.sample(suv).a.lessThan(0), () => {
+                  // back toward the step before, to the thing's front
+                  const lo = s.sub(ds).toVar(), hi = s.toVar();
+                  Loop({ start: 0, end: 3 }, () => { const mid = lo.add(hi).mul(.5), pm = p0.add(rv.mul(mid)); If(zAt(toUV(pm)).greaterThan(pm.z), () => { hi.assign(mid); }).Else(() => { lo.assign(mid); }); });
+                  const fuv = toUV(p0.add(rv.mul(hi)));
+                  If(R.sample(fuv).a.lessThan(0), () => { suv.assign(fuv); s.assign(hi); });
+                  col.assign(C.sample(suv).rgb); got.assign(1); t.assign(max(s, 1e-3)); Break();
+                });
               });
             });
           });
         });
-      });
-      If(got.lessThan(.5).and(did), () => {
-        const P = ro.add(rd.mul(t)).toVar(), pv = U.view.mul(vec4(P, 1)).xyz.toVar(), s = toUV(pv).toVar();
-        // the spot is on screen and nothing stands in front of it there: its colour is in the picture already
-        const seen = off(s).not().and(pv.z.lessThan(0)).and(abs(zAt(s).sub(pv.z)).lessThan(abs(pv.z).mul(.02).add(.04)));
-        const w = select(seen, smoothstep(0, .04, min(min(s.x, s.y), min(s.x.oneMinus(), s.y.oneMinus()))), float(0)).toVar();
-        const own = vec3(0).toVar();
-        If(w.lessThan(.999), () => { own.assign(shade(P, hn.xyz, hl.xyz, hl.w, rd)); });
-        col.assign(mix(own, C.sample(s).rgb, w)); got.assign(1);
+        If(got.lessThan(.5).and(did), () => {
+          const P = ro.add(rd.mul(t)).toVar(), pv = U.view.mul(vec4(P, 1)).xyz.toVar(), s = toUV(pv).toVar();
+          // the spot is on screen and nothing stands in front of it there: its colour is in the picture already
+          const seen = off(s).not().and(pv.z.lessThan(0)).and(abs(zAt(s).sub(pv.z)).lessThan(abs(pv.z).mul(.02).add(.04)));
+          const w = select(seen, smoothstep(0, .04, min(min(s.x, s.y), min(s.x.oneMinus(), s.y.oneMinus()))), float(0)).toVar();
+          const own = vec3(0).toVar();
+          If(w.lessThan(.999), () => { own.assign(shade(P, hn.xyz, hl.xyz, hl.w, rd)); });
+          col.assign(mix(own, C.sample(s).rgb, w)); got.assign(1);
+        });
       });
       out.assign(vec4(col, select(got.greaterThan(.5), max(t, 1e-3), float(-1))));
     });
@@ -774,7 +851,8 @@ function regenStage(ch, { U, L, dT, nT, R, C, rays, zAt, envAt, vel }) {
       // surface has at the reflected thing's distance: wide while little is known, a tenth of it once the frames
       // have filled in)
       const lobe = rough.mul(rough).mul(1.3).mul(wide).mul(tm.div(tm.add(len))).mul(U.focal).toVar();   // (the blur's radius in the rays' pixels)
-      If(isRough.and(U.ref.lessThan(.5)), () => {
+      // (HD.regenLite: not these two, nor the catch-up taps below: the rough surfaces noisier for a few frames, for less work a pixel)
+      if (!(ch.trLite & 1)) If(isRough.and(U.ref.lessThan(.5)), () => {
         const rh = clamp(lobe.mul(U.size.y.div(U.half.y)).mul(mix(float(HIST_WIDE), float(HIST_FINE), clamp(known.div(12), 0, 1))), 0, min(float(12), al.mul(HIST_TURN).div(max(turn, 1e-4)))).mul(max(noisy, spread)).mul(fill.mul(FILL_KEEPS).oneMinus());
         const a2 = interleavedGradientNoise(screenCoordinate.xy.add(vec2(11.3, 5.7))).add(U.turn.y).mul(6.2832), dv = flat(vec2(cos(a2), sin(a2)).mul(rh)).div(U.size).toVar();
         for (const sd of [1, -1]) { const T = past(pq.add(dv.mul(sd))); hs.addAssign(T.h.rgb.mul(T.w).mul(.5)); hw.addAssign(T.w.mul(.5)); hn.addAssign(.5); fs.addAssign(T.k.a.mul(T.w).mul(.5)); }
@@ -789,7 +867,7 @@ function regenStage(ch, { U, L, dT, nT, R, C, rays, zAt, envAt, vel }) {
         for (const [x, y] of REGEN_DISC) tap(ivec2(floor(hp.add(.5).add(flat(vec2(cs.mul(x).sub(sn.mul(y)), sn.mul(x).add(cs.mul(y))).mul(rad))))), dw);
         // (and from further out, for the wide faint part of the cone: see SHARE_TAIL)
         If(spread.greaterThan(.02), () => { for (const [x, y] of REGEN_TAIL) tap(ivec2(floor(hp.add(.5).add(flat(vec2(cs.mul(x).sub(sn.mul(y)), sn.mul(x).add(cs.mul(y))).mul(min(lobe.div(wide), 4.3)))))), spread.mul(SHARE_TAIL), 3); });
-        If(known.lessThan(6), () => {
+        if (!(ch.trLite & 2)) If(known.lessThan(6), () => {
           for (const [x, y] of REGEN_DISC) tap(ivec2(floor(hp.add(.5).add(flat(vec2(sn.mul(x).add(cs.mul(y)), sn.mul(y).sub(cs.mul(x))).mul(rad.mul(.7)))))), float(.5));
           // (and as many again where there is nothing yet: a place just uncovered)
           If(known.lessThan(1.5), () => {

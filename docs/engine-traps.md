@@ -169,6 +169,14 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   The order itself is by name, then kind, then node id (`sameText` in `gpu.js`), and most of three's light and
   shadow values have no name: which of two lights was met first decides their order in the text, so the order
   of those ids (never the ids) is in the fingerprint (`blockOrder`).
+- The ids of the block's unnamed values do NOT come in the same order every launch: three makes a light's shadow
+  values (`reference('bias', 'float', shadow)`...) the first time its shadow is drawn and the fog's
+  (`reference('color', 'color', fog)`) when a frame first draws with it, and with no frame waiting for a shader
+  which comes first goes by how the builds fell. Bunker Breakout's shadow and fog values swapped in about one launch
+  in two, every lit shader got another text, and texts-check's launch 3 found kept texts for 55-58% of its builds
+  (2026-11-23). A reference value's own uniform now carries what it reads (`gsKey`, set in `sameText`), the block
+  is ordered by it before the id, and `blockOrder` orders by the same `byKey`. A new unnamed shared value that a
+  kit makes late belongs in the same place: name it, or the order of its id against three's is a coin toss.
 - A small game builds its first shaders within a frame or two of the graphics device being made. Its kept texts
   read from IndexedDB only after that came too late, and the check's later starts found a quarter of them
   (Lighthouse Watch 9 of 34). The row is now read while the device is made, and while a sleeping card is looked at.
@@ -185,6 +193,10 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 - Numbers that pass 31 bits are boxed by Chrome when they are kept in a module's `let`: a hash whose two running
   words lived there made a little garbage at every step. In an `Int32Array(2)` the same fingerprint is about three
   times faster in Chrome, and no faster in Node: time such code in the browser.
+- A recipe material WebGPU has drawn keeps its close-up twin in `userData.gsNear`, and the twin points back at it, so
+  three's `material.clone()` (which copies userData through JSON) throws "Converting circular structure". Clone with
+  userData set aside and copy it after without `gsNear` (wear.js, vehicle-looks.js `ownLook`): it showed when a shared
+  prop material was drawn plain first and then worn ('a barrel', then 'a rusty barrel').
 
 - HDR output (`outputType: HalfFloatType`, canvas tone mapping `extended`): the canvas holds sRGB-ENCODED colours, 1
   paper white, and past 1 the curve goes on. A screen's headroom (Android's HDR/SDR ratio, "2x") is in light: 2x the
@@ -196,6 +208,9 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   asks while a view draws HDR frames (screenrate.js `askHdr`), and the view goes past white only as far as the
   screen's HDR/SDR ratio says it can now (`hdrRoom`: 1 before the window is HDR, and in bright sun). Whether the
   web view shows it at all is the QA panel's HDR check on a phone: no test machine can say.
+- Android's web view answers `matchMedia('(dynamic-range: high)')` no on an HDR screen (the Fold 8, build 1.0.795):
+  yet with the window in HDR mode its extended canvas showed white tiles stepping up to 4x. So on Android gpu.js also
+  asks the phone (screenrate.js `nativeHdr`: HDR capable and its HDR/SDR ratio said, Android 14+).
 - A browser that has `getConfiguration()` but leaves `toneMapping` out of its answer has no HDR canvas (it clips at
   white): gpu.js `canvasMode` takes that as SDR, so the view's highlights stop at white too.
 ## Real surface detail on pieces built apart
@@ -329,6 +344,19 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   by a layer need the lights on that layer too, or each material compiles a second program for a scene with no lights.
 - Shadow map compares on the software renderer land on a 1/16 texel grid: a check that sees "blocks of four" may be
   seeing the renderer, not a shadow fault.
+- three keeps a material's program until the lights change, not when `renderer.shadowMap.enabled` changes. A warm-up
+  that compiles each material with shadows on and off (a tier change flips them) leaves the LAST one as the program
+  it draws with, so the frame's own setting must be compiled last (`WARM_SH` in `hd3d.js`). Done the wrong way round,
+  every material baked into `v.bounce()` or `v.room()` drew with no sun shadows at all (2026-11-23: the sun shone
+  through the walls of a room). Look at `renderer.properties.get(material).currentProgram.cacheKey` for `shadowMapEnabled`.
+- A WebGPU shader reads at most 16 pictures on many chips (SwiftShader too), and a lit material reads one for each light
+  probe grid in the scene besides its own maps, shadows and sky. Over the limit the pipeline fails to build ("Invalid
+  PipelineLayout") and the whole frame can come out black. Seen 2026-11-23: traced bounce's grid with `v.bounce()`'s
+  (now hidden while the traced one runs), and a clear coat roughness picture added to a recipe's wood. Count before adding one.
+- A normal of nothing (a point on a lathe's axis) became NaN in the traced copy (`Math.hypot(...) || 1` lets NaN through),
+  and one bounce ray meeting it turned the whole grid, and so the frame, to NaN. `trace-build.js` leaves such normals at zero.
+- Transmission (`pbr` `glass`) samples a picture of the solid things only: other glass, liquids and smoke behind it
+  are missing, so a wine glass showed the wall through its own wine. Small glassware and panes take `glass: { thin: true }`.
 
 ## GSSR and see-through things
 
@@ -359,6 +387,18 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   off about one time in two (`Sky.apply()` checks before it writes).
 - A sun turned a little every frame is turned through `sun().aim()`, which steps (`HD.sunStep`). Setting its
   `position` yourself every frame draws every shadow again every frame.
+- A bright line along a joint (wall to ceiling, wall to wall, a sill) where the sun can't reach is the shadow's depth
+  bias, not the bounce light: every surface within the bias of the back of what shades it is lit. Look with the bounce
+  off first (the photoreal room with `no=bounce,room,live,rt`). The sun's bias was a flat 4.8 cm until 11-23; it is
+  now a few millimetres and a quarter texel (`BIAS_M`, `followBias` in hd3d.js). Screen-space contact shadows don't
+  catch it: their slack is bigger than the band.
+  A one-pixel lit line stayed along those joints after that (on WebGPU too, mostly hidden by its contact shadows), at
+  any bias and with no blur: three draws a caster's far side into the map, so at a joint the wall is tested against the
+  very surface it touches (a ceiling's underside, seen by a low sun almost edge on), and a texel's slope of depth is
+  enough to light it. Casters now draw both sides (`solidShadow` in hd3d.js, `HD.solidShadows`), so the shadow at a
+  joint starts the thing's whole thickness away; the normal offset keeps a lit surface from shading itself. A full redraw
+  of a map then fills 1.4 to 2 times as much (SwiftShader, 1,500 boxes: 480 to 710 ms before, 970 after, raster bound); kept
+  copies and tiles mean few full redraws. Seeing the line, look at what the map holds before the numbers.
 - three's shadow pass gives a caster's shadow shader the material's whole colour (`_getShadowNodes`: `colorNode =
   map.a * colorNode.a`) whenever it has a map or a colour node, for an alpha that only alphaTest, alphaHash or a mask
   node uses. The kit's shadow maps keep depth only, so every look became its own shadow shader reading 5 to 14
@@ -400,6 +440,8 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   version number of people's and creatures' kept pieces was such a hash, so every app update had every person
   sculpted again. A version for something kept on the phone comes from the build, as a hash of the source files
   (`sculptVersions` in `vite.config.js`): check it by building twice with a line added to an unrelated file.
+- **A material recipe painted differently needs `v` one more** (`recipes.js`): its pictures are kept by a key of its
+  name and look, so without it phones keep drawing the old wood from last launch's saved pictures.
 - **A kept thing is found again only when its key is the same at the next launch.** Anything that stands a little
   differently each time a level is made must stay out of the key: a pack or a rifle on a soldier's bone was hashed
   into the baked light as scenery (each breathes in his own time), no tile's hash ever came back, and Long Shadow
@@ -438,9 +480,17 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   a black frame on screen. Draw the last camera texture again instead.
 - **The first surface mapped is often not the floor.** A table with papers on it maps long before plain boards,
   and a floor taken from a mapped surface stopped the feature points at once, so nothing could prove it wrong.
-  The finder now lets a layer of points well under it take over, the points run 5 s more, and Android's depth
-  picture adds its spots (`depthPoints` in ar-room.js). `scripts/ar-floor.cjs` "a table mapped first over a
-  plain floor" fails on the code before (2026-11-23).
+  The finder now lets a layer of points well under it take over, and Android's depth picture adds its spots
+  (`depthPoints` in ar-room.js). A fixed few seconds more of points is not enough: the player is often looking at
+  the game, not the floor, then, and the table stuck for that round and (kept) the next. They go on until the
+  floor is settled (`FloorFinder.settled`). `scripts/ar-floor.cjs` "a table mapped first over a plain floor" and
+  "the table is taken while the player looks up" fail on the code before each fix (2026-11-23).
+- **A floor set by hand was carried over unchecked.** It stood for every later round and game in the app's life,
+  over whatever the phone saw, and was found 1.81 m under a seated player's phone (85 cm out: a paused AR session
+  can come back with its heights shifted). It now stands for its own round only; after that it is last round's
+  floor, which evidence replaces. Keep anything carried between rounds an estimate.
+- **Depth comes late.** ARCore measures depth from the phone's own movement, so the first pictures arrive a second
+  or two after depth is turned on, after the mapped surfaces: wait for them before a small surface counts.
 - **Fixed focus and a smaller 60-a-second picture cost ARCore its floor points** on a Galaxy Z Fold. Keep
   autofocus, and take a faster camera only when it tracks from a picture as big as ARCore's own choice.
 - **The camera's settings can be changed only while the session is paused** (`setCameraConfig`), and a 60-a-second
@@ -459,6 +509,13 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   not in that build, so it opens on the CPU, which is the plugin's fallback).
 
 ## Tests and checks
+
+- **The voice file's header holds `FLOW_PHONON` as it is** (`src/kit/pocket-tts.js`, packed by `scripts/talk-pack.mjs`).
+  Adding a field to it, or changing one, changes the file and so its `TALK_SHA256`. How the engine runs the flow (8-bit
+  matrices, the smaller heap) goes in `RUNS` beside `makeFlow`. #526 moved those into `FLOW_PHONON` and shrank its heap to
+  the 8-bit size, so the pack script, which reads the weights as floats, ran out of memory, and the games upload
+  (`games-r2.yml`, which makes the file) failed on every push from 2026-11-23 04:57Z until the next fix. The PR check
+  missed it because `talk-test.mjs` took any error making the file for being offline; now only a failed download is.
 
 - **A test page that turns on GSSR (`HD.upscale`) off the card must also set `HD.motion = true`.** Off the card the scene pass
   writes no motion, so anything that moves between the frames (a person breathing, `rig.update`) is blended with the history
@@ -484,6 +541,12 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   goes by the chip having finished its work in a refresh or two never passes there, and a gap of a quarter of a
   second between frames, a pause on a phone, is every frame. A test of such a rule has to switch it off or widen
   it for the run, and say so.
+- **The app's ready gate on software graphics.** It starts a round after a count of frames and of gaps on time
+  (`Steady`, `src/kit/getready.js`). At 0.2 to 1.5 s a frame no gap is on time by the game's rate, so which ones came
+  late is chance, and app-test's "Play again gets ready in fewer frames" drew 7 and 7 on GitHub (2026-11-23). The test
+  widens `GATE.onTime` for the two starts it counts. Also: a material made new each round is a new shader to the kit
+  (holdNew keys a thing by its material), so its things are held a frame or two even when three already has the
+  program. A test of a warmed card makes its materials once.
 
 - **`npm run check-changed` compares with `origin/main` as this machine last saw it.** A fresh cloud copy of the
   repository can hold an older `origin/main` than the commit its branch starts from: the command then counts hundreds
@@ -491,6 +554,10 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   files changed: when that is far more than you touched, `git fetch origin main` and run it again.
 - **Ports.** `scripts/detail-test.cjs` listens on a fixed port (4187); other scripts pick from 4186 upward. Run two
   at once and one can load the other's server, and so older code. Use `PORT=4290 node scripts/detail-test.cjs ...`.
+- **Two vite servers, one `node_modules`.** A worktree whose `node_modules` is a link to the main folder's shares its
+  `node_modules/.vite` dependency cache. Start a page in each at once and the second server's pre-bundle makes the
+  first one's out of date: its page waits forever on "504 (Outdated Optimize Dep)" (2026-11-23, a before/after sheet
+  pair). Draw the two sides one after the other.
 - **At most two heavy browser runs at once** on a 4-core machine. Kit test timing checks and the speed report fail
   when browser tests share the machine: run those alone.
 - **Wait on the thing, not on a number of frames.** One background pipeline can take 10 s on the software renderer.

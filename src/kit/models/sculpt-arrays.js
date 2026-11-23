@@ -261,7 +261,9 @@ function rigidOrExtrudeArrays(s, { uvTile = 1 } = {}) {
   g.applyMatrix4(_m);
   if (!g.attributes.normal) g.computeVertexNormals();
 
-  const pos = g.attributes.position, norm = g.attributes.normal, n = pos.count;
+  // uv: [around, along] keeps the primitive's own wrap-round coordinates, that many repeats each way (a ball's stripes
+  // meeting at its poles, not zigzagging where box projection changes face); otherwise boxes are projected per face
+  const pos = g.attributes.position, norm = g.attributes.normal, n = pos.count, own = Array.isArray(s.uv) && g.attributes.uv ? g.attributes.uv : null;
   const P = new Float32Array(n * 3), N = new Float32Array(n * 3), U = new Float32Array(n * 2);
   for (let i = 0; i < n; i++) {
     const px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i);
@@ -269,6 +271,7 @@ function rigidOrExtrudeArrays(s, { uvTile = 1 } = {}) {
     let nx = norm.getX(i), ny = norm.getY(i), nz = norm.getZ(i);
     const l = len3(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
     N[i * 3] = nx; N[i * 3 + 1] = ny; N[i * 3 + 2] = nz;
+    if (own) { U[i * 2] = own.getX(i) * s.uv[0]; U[i * 2 + 1] = own.getY(i) * (s.uv[1] ?? s.uv[0]); continue; }
     const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
     const [u, v] = ay >= ax && ay >= az ? [px, pz] : ax >= az ? [pz, py] : [px, py];
     U[i * 2] = u / uvTile; U[i * 2 + 1] = v / uvTile;

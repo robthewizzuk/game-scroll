@@ -241,11 +241,12 @@ export const PROP_NAMES = Object.keys(PROPS);
 
 const shared = new Map();   // materials shared by every prop asking for the same recipe and colours
 const shade = hex => '#' + [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * .88 + 4).toString(16).padStart(2, '0')).join('');
-const matFor = (spec, colour, slot, first, metal) => {
+const matFor = (spec, colour, slot, first, metal, fresh) => {
   if (typeof spec === 'function') { const key = 'own:' + spec.name + (first && colour ? colour : ''); if (!shared.has(key)) shared.set(key, spec(first ? colour : null)); return shared.get(key); }   // (a material of the prop's own: props-yard.js's chain-link)
   const [name, look = {}] = spec, o = { ...look };
   if (first && colour) o.colour = colour;   // the maker's colour goes on the prop's main material
   if (metal && name === 'metal') o.colour = metal;   // (and a metal's on its metal parts: a golden chest's bands)
+  if (fresh && (name === 'paint' || name === 'corrugated' || name === 'hull')) o.wear = 0;   // (new: wear false, its paint unchipped)
   if (o.under === 'shade') { o.under = shade(o.colour); o.metal ??= 0; }   // (paint worn to a duller coat of the same colour, and a coat, not metal: big painted steel reads as camouflage when its chips show bare metal; its edges are worn by wear())
   const key = name + JSON.stringify(o);
   if (!shared.has(key)) shared.set(key, material(name, o));
@@ -281,7 +282,7 @@ export function prop(name, o = {}) {
     for (const [slot, spec] of Object.entries(P.slots)) {
       const geos = b.slots.get(slot); if (!geos) continue;
       const g = boxUV(mergeGeometries(geos, false), tile); for (const x of geos) x.dispose();
-      const m = new Mesh(g, spec ? matFor(spec, colour, slot, first, metal) : pbr('#fff0c8', { glow: lit, rough: .4 }));
+      const m = new Mesh(g, spec ? matFor(spec, colour, slot, first, metal, w === false) : pbr('#fff0c8', { glow: lit, rough: .4 }));
       if (spec) { first = false; if (w !== false) wear(m, { seed, ...w }); }
       parts.push({ slot, geo: m.geometry, mat: m.material, shadow: !!spec });
     }

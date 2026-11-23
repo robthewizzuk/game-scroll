@@ -120,7 +120,7 @@ function make(api) {
       const st = v.status?.() || { tracking: v.sensor ? 'gyro' : 'none', why: 'NONE', surfaces: 0, points: 0, floor: null, layer: 0 }, world = v.mode === 'world', cp = v.eyePos, rows = [
         ['Mode', world ? 'World (native AR)' : `Look-around (${v.camState})`],
         ['Tracking', st.why !== 'NONE' ? `${st.tracking} · ${st.why.toLowerCase().replace(/_/g, ' ')}` : st.tracking],
-        ['Floor', world ? (FLOOR_FROM[st.floor] || 'searching') + (st.below != null ? ` · ${st.below.toFixed(2)} m under the phone` : '') : 'lined up by hand'],
+        ['Floor', world ? (FLOOR_FROM[st.floor] || 'searching') + (st.below != null ? ` · ${st.below.toFixed(2)} m under the phone` : '') + (st.checking ? ' · checking under it' : '') : 'lined up by hand'],
         ['Camera', world && st.fps ? `${st.fps} a second${st.image ? ` · tracks from ${st.image}` : ''}${st.floorDepth ? ' · depth finds the floor' : ''}` : '-'],
         ['Surfaces', world ? `${st.surfaces} mapped${opt.walls && st.walls != null ? ` · ${st.walls} of them walls` : ''}` : '-'],
         ['Points', world ? `${st.points} in view · layer of ${st.layer}` : '-'],

@@ -19,7 +19,8 @@
 //    the floor from the last round, a thin layer of points, or the usual phone height. Real
 //    evidence replaces an estimate whenever it arrives.
 // Once a mapped surface is the floor it only gives way to a lower one of real size, or when its own
-// surface has gone from the map, so the room doesn't hop up and down.
+// surface has gone from the map, so the room doesn't hop up and down. The search goes on in play until
+// the floor is settled (see settled): the player may only look down at the real floor later.
 
 /** How far below the phone the floor can be: standing or sitting, never a table top right under it. */
 export const FLOOR_MIN = .75, FLOOR_NEAR = .45, FLOOR_MAX = 2.3;
@@ -29,11 +30,12 @@ const GIVE_UP = 5, GIVE_UP_KEPT = 1.2;  // seconds of good tracking before settl
 const CELL = .08, BIN = .02;            // feature points are kept one per 8 cm column and 2 cm of height
 const LAYER_MIN = 6, LAYER_SURE = 10;   // 16 cm columns a layer of points needs: to be noticed, to be the floor
 const REAL = { plane: 1, points: 1, hits: 1, hand: 1 };
+const SETTLED_AREA = 1.5;               // square metres of points at the floor's own height that show it is the floor
 
 export class FloorFinder {
   /**
    * eye: how high the phone is usually held (metres), for the last-resort guess.
-   * kept: { y, src, sure } the floor of the last round in this same AR session, if there was one.
+   * kept: { y, src, sure, settled } the floor of the last round in this same AR session, if there was one.
    */
   constructor({ eye = 1.3, kept = null } = {}) {
     this.eye = eye; this.kept = kept;
@@ -52,10 +54,26 @@ export class FloorFinder {
     this.fedT = null;                                         // when feature points first arrived (null: none yet)
     /** Set when the phone has been asked for feature points, so a mapped surface waits a moment for them. */
     this.expect = false;
+    /** Set when depth pictures will join the points (Android), so a surface smaller than a floor waits for them. */
+    this.depthWait = false;
+    this.depthT = null;                                       // when the first depth spots arrived (null: none yet)
     this.news = null;
   }
   /** True when the floor comes from real evidence (a mapped surface, points, or the player's own setting). */
   get sure() { return !!REAL[this.src]; }
+  /**
+   * True once nothing is likely to change the floor any more, so the search can stop for good: the player set it,
+   * the phone itself named it the floor (iPhone), it is a mapped surface as big as a floor, it was settled last
+   * round at this height, or points (and depth spots) cover a floor-sized area at its height with nothing below.
+   * A sure floor that is not settled may still be a table mapped before the plain floor round it.
+   */
+  get settled() {
+    if (!this.sure) return false;
+    if (this.src === 'hand' || this.named || (this.src === 'plane' && this.area >= NEAR_AREA)) return true;
+    if (this.kept?.settled && Math.abs(this.kept.y - this.floor) < .03) return true;
+    const L = this.layer;
+    return !!L && Math.abs(L.y - this.floor) < .03 && L.area >= SETTLED_AREA && this.layerN >= 5;
+  }
   /** How far the search has got, 0 to 1 (evidence gathered, or time running out). */
   get progress() {
     if (this.floor != null) return 1;
@@ -78,8 +96,10 @@ export class FloorFinder {
     this.px = x; this.py = y; this.pz = z;
     if (this.py0 != null) return;
     this.py0 = y;
-    // the player lined the floor up by hand last round: that stands
-    if (this.kept?.src === 'hand' && this.fits(this.kept.y)) this.set(this.kept.y, 'hand');
+    // (a floor the player lined up by hand last round is not carried over as theirs: it is last round's floor like any
+    // other, used when nothing is seen and replaced by what is. The phone may not be where it was, its map may have
+    // moved since (a paused AR session can come back with its heights shifted), and a hand-set floor that stood
+    // unchecked was found 85 cm out in a later game: Rob, 2026-11-23)
   }
   fits(y) { const b = this.py - y; return b > .3 && b < FLOOR_MAX + .1; }
   set(y, src, area = 0) {
@@ -125,7 +145,12 @@ export class FloorFinder {
     // Points arrive before surfaces are mapped, except when the phone still has its map from an earlier
     // round: then give the points a moment to show what lies below this surface (unless it is last
     // round's floor). A phone that sends no points holds things up for a second at most.
-    if (!known && !this.sure && this.expect && (this.fedT == null ? this.t < 1 : this.clock - this.fedT < .75) && !(this.kept?.sure && Math.abs(this.kept.y - p.y) < .05)) return;
+    // Depth pictures come a second or two after they are asked for (the phone measures depth from its own movement),
+    // and show the whole floor at once: a surface smaller than a floor waits for them (a TV stand, a shelf or a
+    // table top 1.5 m away is "floor-like" to a seated player), 3 s of the search at most.
+    const kept = this.kept?.sure && Math.abs(this.kept.y - p.y) < .05;
+    if (!known && !this.sure && this.expect && (this.fedT == null ? this.t < 1 : this.clock - this.fedT < .75) && !kept) return;
+    if (!known && !this.sure && this.expect && this.depthWait && p.a < NEAR_AREA && (this.depthT == null ? this.t < 3 : this.clock - this.depthT < 1) && !kept) return;
     // a floor found from points stays under anything mapped above it (a table, a bed): points go out
     // of view when the player looks up, a mapped surface doesn't, so "no layer below" proves nothing later
     if (!known && (this.src === 'points' || this.src === 'hits') && dy > .12) return;
@@ -179,8 +204,10 @@ export class FloorFinder {
     for (const [key, c] of this.cells) if (now - c.t > 6) this.cells.delete(key);   // points not seen for a while
     this.findLayer();
   }
+  /** Spots from a depth picture: as points(), and they mark that depth has arrived (see depthWait). */
+  depth(arr, k = 1) { if (this.py0 == null) return; this.depthT ??= this.clock; this.points(arr, k); }
   /** Forget the feature points (the phone stopped sending them). */
-  clearPoints() { this.cells.clear(); this.layer = null; this.layerN = 0; this.fedT = null; }
+  clearPoints() { this.cells.clear(); this.layer = null; this.layerN = 0; this.fedT = null; this.depthT = null; }
   // The lowest flat layer of points: a 6 cm slab holding points in enough different places, spread
   // both ways. A layer needs a quarter of the busiest layer's support, so a few stray points under a
   // well-seen floor (noise, reflections in a shiny floor) aren't taken for one.

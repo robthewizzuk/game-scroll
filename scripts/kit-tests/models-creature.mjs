@@ -12,7 +12,18 @@ import assert from 'node:assert/strict';
   for (let seed = 1; seed <= 200; seed++) { const p = CS.planOf({ kind: 'quad', seed }); assert.ok(firsts.has(p.like), 'a quad drawn by seed is one of the first 35: ' + p.like); }
   { const el = CS.build(CS.planOf({ like: 'elephant' })), li = CS.build(CS.planOf({ like: 'lion' })), slots = b => new Set(b.shapes.map(s => s.slot));
     assert.ok(el.shapes.length > CS.build(CS.planOf({ like: 'cow' })).shapes.length && slots(el).has('hard'), 'an elephant: a trunk, fan ears and tusks');
-    assert.ok(li.shapes.filter(s => s.slot === 'mane').length >= 14, 'a lion: a ruff of mane round its head'); }
+    assert.ok(li.shapes.filter(s => s.slot === 'mane').length >= 14, 'a lion: a ruff of mane round its head');
+    assert.ok(!slots(el).has('hoof') && el.shapes.filter(s => s.slot === 'claw').length === 8, 'an elephant stands on round feet of its own skin, pale nails at their fronts (no dark hooves: they read as pucks)');
+    const camel = CS.build(CS.planOf({ like: 'camel' })), hump = camel.shapes.find(s => s.ball && s.slot === 'hide' && s.ball[1] >= .2);
+    assert.ok(hump && hump.at[1] > camel.meta.H * 1.15, 'a camel: a hump well up off its back');
+    const uni = CS.build(CS.planOf({ like: 'horse', build: { horns: 'unicorn' } })), horse = CS.build(CS.planOf({ like: 'horse' }));
+    assert.ok(uni.shapes.filter(s => s.slot === 'hard').length >= horse.shapes.filter(s => s.slot === 'hard').length + 15, 'a unicorn horn: a ridge winding round it');
+    const panda = CS.build(CS.planOf({ like: 'panda' }));
+    assert.ok(panda.meta.eye?.[0] > 0 && panda.meta.ear?.r > 0 && panda.meta.hd > 0, 'where its eyes and ears are, for the patches painted round them');
+    for (const [like, pat] of [['zebra', 'zebra'], ['leopard', 'rosettes'], ['giraffe', 'net'], ['panda', 'panda'], ['monkey', 'face']]) assert.equal(CS.planOf({ like }).look.pattern, pat, like + ' wears ' + pat);
+    const roo = CS.build(CS.planOf({ like: 'monkey', build: { tail: 1, tailA: -.5, tailR: 2.6, ear: 'up', tailTip: 0 } }));
+    assert.ok(roo.shapes.filter(s => s.slot === 'hard').length === 0 && roo.bones.some(b => b.name === 'tail3'), 'one that stands up: a thick tail to the ground and no arrowhead on it');
+    assert.ok(Math.abs(CS.CREATURE_SIZES.ladybird - .008) < 1e-9 && CS.CREATURE_SIZES.horse === 2.3, 'how big each is, as the book has it'); }
   for (const k of CS.CREATURE_KINDS) assert.ok(likes.some(l => CS.CREATURE_LIKES[l] === k), 'animals of kind ' + k);
   // the same seed makes the same creature; colours and size don't change its shape; another seed does
   const a = CS.planOf({ like: 'deer', seed: 5 }), b = CS.planOf({ like: 'deer', seed: 5 }), c = CS.planOf({ like: 'deer', seed: 5, colour: '#ff0000', size: 3, pattern: 'spots' }), d = CS.planOf({ like: 'deer', seed: 6 }), book = CS.planOf({ like: 'deer' });

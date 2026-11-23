@@ -616,7 +616,7 @@ function hall({ gs, HD, size, gpu, top = true, held = false }) {
   let tris = 0; v.scene.traverse(o => { if (o.isMesh) tris += trisOf(o.geometry) * (o.isInstancedMesh ? o.count : 1); });
   const shiny = [floor, ...panels, ...balls], ahead = new T.Vector3();
   let mode = '';
-  const set = (key, traced, on, regen = null) => { mode = key; HD.traced = traced; HD.regen = regen; if (on) v.reflect(shiny); else { v.reflectors.length = 0; for (const o of shiny) o.userData.gsReflect = false; } };
+  const set = (key, traced, on, regen = null, opt = {}) => { mode = key; HD.traced = traced; HD.regen = regen; HD.traceScreen = !!opt.screen; HD.regenLite = opt.lite || 0; if (on) v.reflect(shiny); else { v.reflectors.length = 0; for (const o of shiny) o.userData.gsReflect = false; } };
   const modes = [
     { key: 'none', name: 'no reflections', enter() { set('none', false, false); } },
     { key: 'screen', name: 'from the screen', enter() { set('screen', false, true); } },
@@ -624,8 +624,8 @@ function hall({ gs, HD, size, gpu, top = true, held = false }) {
   // (WebGPU only: on WebGL the hall is walked without reflections and with the ones WebGL has)
   // (ray traced first as it was before Ray Regeneration, HD.regen = false, then with it: what the regenerating costs or
   // saves on this chip, and the scene's last mode is the one games get)
-  const traced = (key, name, regen) => ({ key, name, async enter(draw) {
-    set(key, true, true, regen);
+  const traced = (key, name, regen, opt) => ({ key, name, async enter(draw) {
+    set(key, true, true, regen, opt);
     const t0 = performance.now(); await draw(); await draw();
     if (!HD.info.refl || HD.info.traceOff === 'lost') return null;   // (a quality with no reflections at all, or ray tracing off after it lost the graphics chip, trace-guard.js: nothing to wait for)
     await until(draw, () => HD.info.refl === 'traced', 12000);   // (the ray tracing part is loaded the first time it is wanted)
@@ -638,11 +638,14 @@ function hall({ gs, HD, size, gpu, top = true, held = false }) {
   // (held, the tour's "Ray tracing only": from the screen and ray traced again, drawn on a 60 a second beat as a 3D game
   // is on a phone, so its freezes are the ones a game would have: a chip asked for frames faster than it can make them
   // falls behind with frames waiting, and the run uncapped shows that more than a game would)
-  if (gpu && held) modes.push({ ...modes[1], key: 'screen-60', name: 'from the screen, at 60', rate: 60 }, { ...traced('traced-60', 'ray traced, at 60', null), rate: 60 });
+  // (and two ways of tracing that the build machine can't judge, against the one games get: screen first, HD.traceScreen,
+  // and Ray Regeneration without its catch-up taps, HD.regenLite 2)
+  if (gpu && held) modes.push({ ...modes[1], key: 'screen-60', name: 'from the screen, at 60', rate: 60 }, { ...traced('traced-60', 'ray traced, at 60', null), rate: 60 },
+    { ...traced('screen-first-60', 'ray traced, screen first, at 60', null, { screen: true }), rate: 60 }, { ...traced('lite-60', 'ray traced, lighter Regeneration, at 60', null, { lite: 2 }), rate: 60 });
   return {
     v, holds: `a polished hall of ${n * 2} pillars and figures, ${num(tris)} triangles, with ${orbs.length + balls.length} things moving`,
     modes,
-    pairs: gpu ? [['none', 'screen', 'reflections from the screen against none'], ['screen', 'traced', 'ray traced against from the screen'], ['traced-was', 'traced', 'Ray Regeneration against ray traced without it'], ...held ? [['screen-60', 'traced-60', 'ray traced against from the screen, both at 60 as games are']] : []] : null,
+    pairs: gpu ? [['none', 'screen', 'reflections from the screen against none'], ['screen', 'traced', 'ray traced against from the screen'], ['traced-was', 'traced', 'Ray Regeneration against ray traced without it'], ...held ? [['screen-60', 'traced-60', 'ray traced against from the screen, both at 60 as games are'], ['traced-60', 'screen-first-60', 'screen first against ray traced, both at 60'], ['traced-60', 'lite-60', 'lighter Ray Regeneration against ray traced, both at 60']] : []] : null,
     // a walk down one side of the hall and back up the other, about 3 metres a second, looking a little down at the floor ahead
     path(t, cam) {
       const P = (u, p) => p.set(Math.sin(u) * 2.6, 1.7, Math.cos(u) * (L / 2 - 7)), a = t * 2.2 / (L * .3);

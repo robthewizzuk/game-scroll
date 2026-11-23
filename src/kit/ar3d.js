@@ -122,8 +122,11 @@ const natState = eye => ({ pose: new Matrix4(), proj: new Matrix4(), has: false,
   t: 0, sync: false, shownT: 0, wa: null, waT: 0, waKey: 0, waAsk: false, waTries: 0 });
 // The world anchor: the play area's own anchor, made by the kit in every round of native AR (see lookNative).
 const WORLD = 'world', AHEAD = 1.5;
-// seconds the points (and depth) go on after a mapped surface is taken for the floor, in case something lies under it
-const FEED_MORE = 5000;
+// After a floor is found the points (and depth) go on in play until nothing is likely to change it (FloorFinder's
+// settled), in case something lies under it: a table is often mapped first, and the player may only look at the
+// real floor later. SETTLE_MORE ms more once settled; WATCH_MAX ms from the start of the round at most;
+// depth pictures are used at most every DEPTH_WATCH ms meanwhile (a few a second is plenty once play has begun)
+const SETTLE_MORE = 1500, WATCH_MAX = 45000, DEPTH_WATCH = 250;
 
 /* ---------- AR phase 2: the pieces ---------- */
 const ONE = new Vector3(1, 1, 1), UP = new Vector3(0, 1, 0), tp = new Vector3(), tq = new Quaternion(), vx = new Vector3(), vz = new Vector3(), SUN = new Vector3(), T2 = [0, 0], T3 = [0, 0, 0];
@@ -262,6 +265,7 @@ export class ARView extends HDView {
         this.nat.fps = r.fps | 0;   // pictures a second the camera takes, where the phone says (Android)
         this.nat.image = typeof r.image === 'string' ? r.image : '';   // the size of the picture the phone tracks from (Android)
         this.nat.floorDepth = !!r.floorDepth;   // depth pictures join the floor search (Android)
+        this.nat.ff.depthWait = this.nat.floorDepth || this.nat.on.depth;   // so a small surface waits for them
         this.feed(true); this.sendMarkers(); return;
       }
       if (r.reason === 'camera') { this.camState = 'denied'; return; }   // camera refused: don't ask twice
@@ -366,17 +370,21 @@ export class ARView extends HDView {
     this.floorNews();
     if (anchors) this.anchorNews(anchors);
   }
+  // A floor found, the points (and depth) go on until it is settled, then a moment more; and no longer than WATCH_MAX.
+  watch(now) {
+    const n = this.nat, f = n.ff; if (!n.fed || !f.sure) return;
+    if (f.settled) { n.feedEnd ||= now + SETTLE_MORE; if (KEPT && !KEPT.settled && Math.abs(KEPT.y - f.floor) < .005) KEPT.settled = true; } else n.feedEnd = 0;
+    if ((n.feedEnd && now > n.feedEnd) || now - n.t0 > WATCH_MAX) this.feed(false);
+  }
   // Ask the phone for its feature points only while they can still change the answer.
   feed(on) { const n = this.nat; if (!n) return; n.feedEnd = 0; if (n.fed === on) return; n.fed = n.ff.expect = on; nativePoints(on); if (!on) { n.pts = 0; n.ff.clearPoints(); } }
   // The floor finder has news: move the room onto the floor and tell the player.
   floorNews() {
     const n = this.nat, f = n.ff, ev = f.take(); if (!ev) return;
     n.yOffT = FLOOR - f.floor; n.flats = null;
-    KEPT = { y: f.floor, src: f.src, sure: f.sure };
-    // the player's own floor ends the search; a real one found after a few seconds more of points (and depth), which
-    // show whether something lies under it: a table with papers on it is often mapped before plain boards are
+    KEPT = { y: f.floor, src: f.src, sure: f.sure, settled: f.settled || !!(KEPT?.settled && Math.abs(KEPT.y - f.floor) < .03) };
+    // the player's own floor ends the search; any other goes on in play until settled (lookNative)
     if (f.src === 'hand') this.feed(false);
-    else if (f.sure && n.fed && !n.feedEnd) n.feedEnd = performance.now() + FEED_MORE;
     if (ev === 'moved') return;
     n.scan = false;
     if (f.sure) { this.eye = Math.round(Math.max(EYE_MIN, Math.min(EYE_MAX, f.py0 - f.floor)) * 100) / 100; store.set(EYE_KEY, this.eye); }   // the usual phone height, for next time's first guess
@@ -408,7 +416,8 @@ export class ARView extends HDView {
     const w = d.w | 0, h = d.h | 0; if (w < 2 || h < 2 || w * h > 16384) return;
     // while the floor search runs, the depth picture's spots join the feature points: a plain floor gives the phone
     // few points of its own, but its depth is measured all the same
-    if (n.fed) { const pts = depthPoints(depthOf(d.d, w * h, this.depthMm?.length === w * h ? this.depthMm : (this.depthMm = new Uint16Array(w * h))), w, h, d.pose, d.proj, 2, 4); if (pts.length) n.ff.points(pts); }
+    const now = performance.now();
+    if (n.fed && (!n.ff.sure || now - (n.depthFT || 0) >= DEPTH_WATCH)) { n.depthFT = now; const pts = depthPoints(depthOf(d.d, w * h, this.depthMm?.length === w * h ? this.depthMm : (this.depthMm = new Uint16Array(w * h))), w, h, d.pose, d.proj, 2, 4); if (pts.length) n.ff.depth(pts); }
     if (!n.on.depth) return;
     let o = this.occ;
     if (!o || o.w !== w || o.h !== h) {
@@ -589,7 +598,8 @@ export class ARView extends HDView {
    * 'asking', 'no': this phone or app can't, 'off' in look mode), fix: how far (cm) the phone's map corrections
    * have moved it, sync: whether the phone shows the camera picture each frame was drawn for, fps: how many
    * pictures a second its camera takes (0: not said), image: the size of the picture it tracks from ('' not said),
-   * floorDepth: whether its depth pictures help find the floor, below: how far under the phone the floor is (m).
+   * floorDepth: whether its depth pictures help find the floor, below: how far under the phone the floor is (m),
+   * checking: a floor is in use, and the points (and depth) still look for something lower under it.
    */
   status() {
     const n = this.nat, f = n?.ff;
@@ -598,7 +608,8 @@ export class ARView extends HDView {
       depth: !this.ask.depth ? 'off' : !n ? 'waiting' : !n.on.depth ? 'no' : this.occluding ? 'on' : 'waiting', walls: n ? n.planes.filter(p => p.kind === 'wall').length : 0,
       light: n?.on.light ? 'real' : 'ambient', sun: this.sunL.dir.toArray(), anchors: this.anchors.filter(a => a.held).length, markers: this.markers.filter(m => m.tracked).length,
       world: !n ? 'off' : n.wa ? 'held' : n.waT === Infinity ? 'no' : 'asking', fix: n?.wa ? Math.round(Math.hypot(n.wa.fix.x, n.wa.fix.z) * 1000) / 10 : 0, sync: !!n?.sync, fps: n?.fps || 0,
-      image: n?.image || '', floorDepth: !!n?.floorDepth, below: n?.ff?.floor != null ? Math.round((n.ff.py - n.ff.floor) * 100) / 100 : null };
+      image: n?.image || '', floorDepth: !!n?.floorDepth, below: n?.ff?.floor != null ? Math.round((n.ff.py - n.ff.floor) * 100) / 100 : null,
+      checking: !!(n?.fed && f?.sure) };
   }
   /**
    * Where game point (x, y) on the screen meets a real surface: resolves { p: Vector3, kind, wall, n, q } or null.
@@ -630,7 +641,7 @@ export class ARView extends HDView {
     n.badT = good ? 0 : n.badT + dt; n.lost = n.has && !n.scan && n.badT > 1;
     if (n.has) {
       n.ff.update(dt, good); this.floorNews();
-      if (n.feedEnd && now > n.feedEnd) this.feed(false);
+      this.watch(now);
       n.yOff += (n.yOffT - n.yOff) * (1 - Math.exp(-dt * 6));   // a newly found floor eases in
       n.M.makeTranslation(-n.x0, 0, -n.z0).premultiply(mB.makeRotationY(-n.yaw0)).premultiply(mC.makeTranslation(0, n.yOff, 0));
       // the play area rides on its anchor: the phone's map corrections are undone (mapFix), easing in during
@@ -770,7 +781,7 @@ export class ARView extends HDView {
         this.cal = null; this.calGrid.visible = false; haptic('success');
       } else if (c.world && on(c.again)) {
         // forget the floor and search again
-        KEPT = null; n.ff = new FloorFinder({ eye: n.ff.eye }); n.scan = true; n.t0 = performance.now(); n.shown = 0; n.say = null; n.fed = false; this.feed(true);
+        KEPT = null; n.ff = Object.assign(new FloorFinder({ eye: n.ff.eye }), { depthWait: n.ff.depthWait }); n.scan = true; n.t0 = performance.now(); n.shown = 0; n.say = null; n.fed = false; this.feed(true);
         this.cal = null; this.calGrid.visible = false; haptic('light');
       }
     }

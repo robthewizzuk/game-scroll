@@ -677,8 +677,8 @@ async function tour(b) {
   // and the ray tracing scene alone (the hall), started from the sheet: the bar names the hall, and Stop gives its report
   await p.selectOption('.tour-set', 'traced');
   const sheet4 = await p.evaluate(() => ({ est: document.querySelector('.tour-est').textContent, ticks: [...document.querySelectorAll('.tour-tick')].map(t => getComputedStyle(t).display) }));
-  check(/^The ray tracing scene alone: a polished hall, flown through for \d+ seconds six ways, with no reflections, with reflections worked out from the screen and ray traced without and with Ray Regeneration, then from the screen and ray traced again at 60 frames a second as games are .*: about [1-4] min/.test(sheet4.est) && sheet4.ticks.every(d => d === 'none'),
-    'the sheet also offers ray tracing alone: the hall, six ways, in a few minutes', JSON.stringify(sheet4));
+  check(/^The ray tracing scene alone: a polished hall, flown through for \d+ seconds eight ways, with no reflections, with reflections worked out from the screen and ray traced without and with Ray Regeneration, then from the screen and ray traced again at 60 frames a second as games are, and ray traced two cheaper ways .*: about [1-5] min/.test(sheet4.est) && sheet4.ticks.every(d => d === 'none'),
+    'the sheet also offers ray tracing alone: the hall, eight ways, in a few minutes', JSON.stringify(sheet4));
   await p.click('.tour-go'); await p.waitForFunction(() => /^1 of [234] · Hall/.test(document.querySelector('.tour-now')?.textContent || ''), null, { timeout: 60000 });
   await p.click('.tour-bar button'); await p.waitForSelector('dialog.tour[open] .tour-text', { timeout: 60000 });
   const rtRep = await p.evaluate(() => document.querySelector('.tour-text').value);
@@ -869,7 +869,7 @@ async function scenes(b) {
   await q.setViewportSize({ width: 240, height: 320 }); await q.waitForTimeout(400);
   const rt = await q.evaluate(async () => { const r = await __gs.tour({ scenes: true, traced: true, seconds: 1.5, size: .1 }); return { keys: r.scenes.map(s => s.key), modes: r.scenes[0]?.modes.map(m => m.key + ':' + m.frames + ':' + m.backend), error: r.scenes[0]?.error, note: r.note || '', text: r.text, active: __gs.active?.def.id }; });
   const rtGpu = /\nPICTURE: WebGPU/.test(rt.text);
-  check(rt.keys.join() === 'hall' && !rt.error && (rtGpu ? rt.modes.length === 6 && rt.modes[5].startsWith('traced-60:') && /\n  = ray traced against from the screen, both at 60 as games are: /.test(rt.text) && !rt.note : rt.modes.length === 2 && /^Ray tracing needs WebGPU/.test(rt.note) && rt.text.includes(rt.note)) && rt.modes.every(m => +m.split(':')[1] > 3)
+  check(rt.keys.join() === 'hall' && !rt.error && (rtGpu ? rt.modes.length === 8 && rt.modes[5].startsWith('traced-60:') && rt.modes[7].startsWith('lite-60:') && /\n  = ray traced against from the screen, both at 60 as games are: /.test(rt.text) && /\n  = lighter Ray Regeneration against ray traced, both at 60: /.test(rt.text) && !rt.note : rt.modes.length === 2 && /^Ray tracing needs WebGPU/.test(rt.note) && rt.text.includes(rt.note)) && rt.modes.every(m => +m.split(':')[1] > 3)
     && /^Game Scroll engine test scenes, ray tracing · /.test(rt.text) && /\nHALL · ray traced reflections · a polished hall of 6 pillars and figures, /.test(rt.text) && /\n  = (from the screen against no reflections|reflections from the screen against none): /.test(rt.text) && rt.active === 'bunker-breakout',
     'ray tracing alone flies only the hall, with the engine test scenes\' report', JSON.stringify(rt));
   // the hair alone: four runs, no strands then a quarter, half and all of them, compared against none; the strand share is put back after
@@ -944,23 +944,26 @@ async function ready(b) {
   const p = await open(b);
   // A made-up Next Gen game that counts what the app asks of it. Its reset() makes a thing the card has never
   // drawn, and its first update() another (as plenty of real games do): both must be on the graphics chip
-  // before the round starts. how: 'score' scores in its first update, 'over' ends its round there.
+  // before the round starts. Every round makes the two things again, of the same two materials, made once (so
+  // a card's second round has its shaders built, and nothing waits on them). how: 'score' scores in its first
+  // update, 'over' ends its round there.
   const add = (id, how = '') => p.evaluate(async ([id, how]) => {
     const gs = (await __gs.gs()).default, { HDView, pbr, sun, THREE } = gs.hd;
     const N = window.__n = { resets: 0, updates: 0, draws: 0, log: [], dts: [] };
-    let v, light, made = [];
+    let v, light, made = [], mats;
     const def = { id, likes: 1, title: 'Ready test', tag: 'Next Gen · Test', retro: true, era: 'nextgen', pal: 'grape', w: 300, h: 300, goal: 50, hint: 'A test.', creator: 'Test', music: 'chase',
       make: api => ({
         reset() {
           if (!v) { v = new HDView({ bg: '#101820' }); light = sun('#ffffff', 3, 10); v.scene.add(light, light.target); v.cam.position.set(0, 4, 7); v.cam.lookAt(0, 0, 0);
             const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), pbr('#405060', { rough: .6 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; v.scene.add(floor); }
           for (const m of made) v.scene.remove(m); made = []; N.resets++; N.first = true;
-          const m = new THREE.Mesh(new THREE.TorusKnotGeometry(.5, .18, 64, 12), pbr('#e06030', { rough: .3, metal: .6, clear: 1 })); m.position.set(-1.5, 1, 0); m.castShadow = true; v.scene.add(m); made.push(m);
+          mats ||= [pbr('#e06030', { rough: .3, metal: .6, clear: 1 }), pbr('#30c0e0', { glow: 2, rough: .2 })];
+          const m = new THREE.Mesh(new THREE.TorusKnotGeometry(.5, .18, 64, 12), mats[0]); m.position.set(-1.5, 1, 0); m.castShadow = true; v.scene.add(m); made.push(m);
         },
         update(dt) {
           N.updates++; N.dts.push(dt); N.log.push('u:' + __gs.active?.state);
           if (N.first) { N.first = false;
-            const m = new THREE.Mesh(new THREE.IcosahedronGeometry(.6, 2), pbr('#30c0e0', { glow: 2, rough: .2 })); m.position.set(1.5, 1, 0); m.castShadow = true; v.scene.add(m); made.push(m);
+            const m = new THREE.Mesh(new THREE.IcosahedronGeometry(.6, 2), mats[1]); m.position.set(1.5, 1, 0); m.castShadow = true; v.scene.add(m); made.push(m);
             if (how === 'score') api.score(7); if (how === 'over') api.over(); }
         },
         draw(c) { N.draws++; N.log.push('d:' + __gs.active?.state); v.render(c, 300, 300); },   // (the card's first picture is drawn before it is the one on screen)
@@ -990,6 +993,13 @@ async function ready(b) {
   }), how);
   await add('zz-ready-a');
   const u0 = await p.evaluate(() => __n.updates);
+  // The card's first start and its Play again are counted against each other below. On the build machine's software graphics a
+  // frame takes 0.2 to 1.5 s, no gap is on time by the game's rate, and which gaps came late (each starts the gate's count of
+  // gaps on time again) is chance: a warmed card drew as many frames as its first start did (7 and 7, twice on GitHub, when
+  // each round's things also came in materials of their own, held a frame or two for their shaders). For these two starts every
+  // gap is on time (GATE.onTime widened, as engine-traps.md says for a rule that goes by frame times), so the frames counted are
+  // the gate's own rule: five frames and three gaps on time for a first round, two and one after.
+  const onTime = await p.evaluate(() => { const o = __gs.gate.onTime; __gs.gate.onTime = 1e5; return o; });
   let r = await watch('tap');
   check(u0 === 0 && r.atOnce.starting && r.atOnce.cover && r.atOnce.state === 'ready', 'Play on a Next Gen card puts its loading screen up at once, and the round has not started', JSON.stringify(r.atOnce));
   const beforeRound = r.log.split(' ').filter(x => !x.endsWith(':playing'));
@@ -1005,6 +1015,7 @@ async function ready(b) {
   await p.evaluate(() => __gs.api(__gs.active).over()); await p.waitForTimeout(700);
   const first = r; r = await watch('play');
   check(r.state === 'playing' && r.resets === 1 && r.draws < first.draws && r.ms < first.ms + 400, 'Play again gets ready in fewer frames', JSON.stringify({ first: [first.draws, first.ms], again: [r.draws, r.ms] }));
+  await p.evaluate(o => { __gs.gate.onTime = o; }, onTime);
   // tests start a round this instant, as they always have
   await p.evaluate(() => __gs.api(__gs.active).over()); await p.waitForTimeout(700);
   r = await p.evaluate(() => { __gs.start(); return { state: __gs.active.state, starting: !!__gs.active.starting }; });

@@ -11,7 +11,7 @@
 // the screen said.
 import { perf, BUILD } from './perf.js';
 import { hdrFacts } from './kit/gpu.js';
-import { screen as scr, holdHdr, askHdr } from './kit/screenrate.js';
+import { screen as scr, holdHdr, askHdr, readScreen } from './kit/screenrate.js';
 
 const LIGHT = [1, 1.5, 2, 3, 4];   // the tiles, in times the light of paper white
 const enc = l => l <= .0031308 ? 12.92 * l : 1.055 * Math.pow(l, 1 / 2.4) - .055;   // (the canvas holds sRGB-encoded colours)
@@ -84,9 +84,10 @@ export async function openHdrCheck() {
     if (scr.ratio > maxRatio) maxRatio = scr.ratio;
     return [
       `HDR CHECK · build ${BUILD} · ${i.model || ''} · ${i.os || i.platform || ''}`,
-      `Screen says HDR (dynamic-range: high): ${f.screen ? 'yes' : 'no'}${scr.hdr ? ' · Android: the screen can show HDR' : ''}`,
+      `Screen says HDR (dynamic-range: high): ${f.screen ? 'yes' : 'no'}${scr.hdr ? ` · Android: the screen can show HDR${f.phone ? ' (taken as HDR)' : ''}` : ''}`,
       `This canvas: ${gpu ? `rgba16float, tone mapping ${mode || 'not said'}` : 'no WebGPU' + (why ? ` (${why})` : '')}`,
       `Window asked for HDR: ${scr.hdrOn ? 'yes' : 'no'} · screen headroom now: ${scr.ratio ? scr.ratio.toFixed(2) + 'x' : 'not said'}${maxRatio > 1 ? ` (most seen ${maxRatio.toFixed(2)}x)` : ''}`,
+      ...heldLines(),
       `Next Gen views: HDR ${f.on ? 'on' : 'off'}${f.why ? ` (${f.why})` : ''}`,
       `Seen: ${seen || 'not answered yet'}`,
     ].join('\n');
@@ -101,14 +102,26 @@ export async function openHdrCheck() {
     try { await navigator.clipboard.writeText(t); e.target.textContent = 'Copied ✓'; } catch { e.target.textContent = 'Select the text above, then copy'; }
   };
   el.showModal();
-  let last = 0;
+  let last = 0, reads = 0;
   const frame = now => {
     raf = requestAnimationFrame(frame);
     askHdr(now);
     if (gpu) gpu.draw();
-    if (now - last > 500) { last = now; facts.textContent = text(); }
+    if (now - last > 500) { last = now; facts.textContent = text(); if (++reads % 2 === 0) readScreen(); }
   };
   raf = requestAnimationFrame(frame);
+}
+
+// Android: what can hold the headroom down, as the phone says it (an app older than this says nothing)
+const THERMAL = ['none', 'light', 'moderate', 'severe', 'critical', 'emergency', 'shutdown'];
+function heldLines() {
+  const h = scr.held;
+  if (!h) return [];
+  const pct = h.brightness >= 0 ? Math.round(h.brightness * 100) + '%' : 'not said';
+  return [
+    `Window really: colour mode ${h.colorMode}${h.desired >= 0 ? ` · asks for ${h.desired.toFixed(2)}x` : ''} · asked ${scr.asks} times${h.highest > 0 ? ` · screen's most: ${h.highest.toFixed(2)}x` : ''}`,
+    `Brightness ${pct}${h.auto ? ' (adaptive)' : ''} · battery saver ${h.powerSave ? 'ON' : 'off'} · heat: ${THERMAL[h.thermal] || 'not said'}`,
+  ];
 }
 
 // Its own WebGPU device and canvas, set up as gpu.js sets up the Next Gen view's on an HDR screen

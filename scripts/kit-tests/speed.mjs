@@ -88,6 +88,7 @@ globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; glob
   // a view's highlights go as far past white as the screen can show now, at most 2x
   {
     const { askHdr, hdrShown, holdHdr, hdrRoom, HDR_CAP } = await import('../../src/kit/screenrate.js');
+    assert.equal(await (await import('../../src/kit/screenrate.js')).nativeHdr(10), false, 'off Android the phone is not asked whether the screen is HDR');
     const sent = [], send = o => { sent.push(o.on ? o.headroom : 0); };
     assert.equal(askHdr(0, send), false, 'no HDR frames: no ask'); assert.equal(sent.length, 0, 'and nothing sent (never asked)');
     hdrShown(10); assert.equal(askHdr(20, send), false, 'one frame is a card scrolled past');
@@ -96,12 +97,20 @@ globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; glob
     askHdr(316, send); assert.equal(sent.length, 1, 'asked once, not every refresh');
     assert.equal(askHdr(1000, send), true, 'a short pause keeps it'); assert.equal(askHdr(2000, send), false, 'let go after the last frame');
     assert.deepEqual(sent, [HDR_CAP, 0]);
+    const { screen: scr0, readScreen } = await import('../../src/kit/screenrate.js');
+    assert.equal(scr0.asks, 2, 'the HDR check can say how many times the window was asked'); assert.equal(scr0.held, null, 'and nothing held where no phone says');
+    await readScreen();
     holdHdr(4); askHdr(2100, send); assert.equal(sent.at(-1), 4, 'the HDR check holds it with room for 4x');
     holdHdr(0); askHdr(2200, send); assert.equal(sent.at(-1), 0, 'and lets go when closed');
     assert.equal(hdrRoom(0, false), HDR_CAP, 'not Android: the browser and system fit it to the screen');
     assert.equal(hdrRoom(0, true), 1, 'Android that does not say its headroom: nothing past white');
     assert.equal(hdrRoom(1, true), 1, 'a screen with no room now (before the window is HDR, bright sun): none');
     assert.equal(hdrRoom(1.6, true), 1.6, 'what the screen has'); assert.equal(hdrRoom(5, true), HDR_CAP, 'at most 2x');
+    const { hdrFull } = await import('../../src/kit/screenrate.js');
+    hdrFull(true); assert.equal(hdrRoom(3.93, true), 3.93, 'full screen: all the Fold offers'); assert.equal(hdrRoom(6, true), 4, 'up to 4x');
+    assert.equal(askHdr(2300, send), false); hdrShown(2400); for (let t = 2400; t <= 2700; t += 16) hdrShown(t);
+    askHdr(2700, send); assert.equal(sent.at(-1), 4, 'the window asks for 4x in full screen');
+    hdrFull(false); askHdr(2716, send); assert.equal(sent.at(-1), 2, 'and 2x again back in the feed'); assert.equal(hdrRoom(3.93, true), 2);
     const { srgbEnc } = await import('../../src/kit/hd3d-gpu.js');
     assert.ok(Math.abs(srgbEnc(1) - 1) < 1e-9, 'paper white is 1'); assert.ok(Math.abs(srgbEnc(2) - 1.353) < .001, '2x the light is 1.35 encoded, not 2');
   }

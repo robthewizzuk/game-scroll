@@ -96,9 +96,10 @@ try {
   const { writeTo } = await import('./talk-pack.mjs');
   bytes = readFileSync(await writeTo(join(ROOT, 'ml-cache')));
 } catch (e) {
-  // a file that came out other than the pinned hash is a fault (talk-files.js changed without a new hash); only a
-  // download that failed (offline) leaves the speaking checks out
-  if (/came out as/.test(e.message)) ok(false, e.message);
+  // only a download that failed (offline) leaves the speaking checks out; anything else is a fault: a file that came
+  // out other than the pinned hash (talk-files.js changed without a new hash), or the pack script failing to make it
+  // (11-23: the flow's 8-bit heap was too small for the floats talk-pack.mjs reads, and was taken for offline here)
+  if (!e.offline) ok(false, `the voice file could not be made: ${e.message}`);
   else console.log(`no voice file (${e.message}): the checks that speak are left out`);
 }
 
