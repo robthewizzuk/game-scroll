@@ -5338,7 +5338,7 @@ export interface ModelsPart {
    * auto: made the cheaper way a Next Gen view makes it by itself (nothing finer than 1.2 cm, at most 40,000 triangles).
    * relief(target, false) takes it off. mesh.userData.relief: 'building' | 'ready' | 'failed'. Not for materials laid on by position (solid, scatter), skinned, morphing, instanced, multi-material or see-through meshes;
    * rock drawn with gs.outdoors looks.rock is the one laid on by position it takes (its joints and grit, read where the look lays them).
-   * In a Next Gen view it comes by itself, so most games never call this: bricks, stone, cobbles, roof tiles and bark (any material with a height picture) and looks.rock
+   * In a Next Gen view it comes by itself, so most games never call this: bricks, stone, cobbles, roof tiles and bark (a gs.models.material recipe, or pbr({ tex, depth }), seen from its front; not a surface() with no depth) and looks.rock
    * rock get it the first time the view sees them (gs.hd.HD.autoRelief / HD.rockRelief = false: not; userData.noRelief = true on a mesh or its material: not that one).
    */
   relief: {

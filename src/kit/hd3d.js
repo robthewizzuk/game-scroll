@@ -621,7 +621,7 @@ export const HD = {
   relief: true, reliefPx: 2.5, reliefTris: null,
   /** Rock drawn with gs.outdoors looks.rock (land.rocks(), boulders) gets real joints and grit by itself where real surface detail is on (relief.js); false: drawn as it was. */
   rockRelief: true,
-  /** Bricks, stone, cobbles, roof tiles and bark (a material whose bumps are a height picture: pbr({ tex, depth }), gs.models.material) get real surface detail by itself, made the cheaper way (relief.js hasBumps); false: only what a game asks for with gs.models.relief. userData.noRelief on a mesh or its material leaves it out. */
+  /** Bricks, stone, cobbles, roof tiles and bark (a material whose bumps were made to be deep: pbr({ tex, depth }), or a gs.models.material recipe; seen from its front) get real surface detail by itself, made the cheaper way (relief.js hasBumps); a game's own surface() with no depth stays flat (its height picture only shades). false: only what a game asks for with gs.models.relief. userData.noRelief on a mesh or its material leaves it out. */
   autoRelief: true,
   /** Real bumps on the ground near the camera (a gs.outdoors Land drawn with looks.ground, ground-relief.js): false for none; 1 to 3 that quality's whatever the tier (by quality: none on low). */
   groundRelief: true,

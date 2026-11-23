@@ -1766,7 +1766,8 @@ gs.models.relief(house, { depth: .02 });     // every mesh under a group that ha
   laid on by position it does take is rock drawn with `looks.rock`, and that needs no call: see below.
   **By itself.** A Next Gen view makes it with no call, the first time it sees a mesh whose material paints
   bumps with a height picture: bricks, stone, cobbles, roof tiles, bark (`pbr({ tex, depth })`, a
-  `gs.models.material` recipe). It does this the cheaper way (`auto: true`): nothing finer than 1.2 cm and at
+  `gs.models.material` recipe), seen from its front. A game's own `surface()` with no `depth` stays flat (its height
+  picture only shades), and a material seen from its back gets none even when asked for. It does this the cheaper way (`auto: true`): nothing finer than 1.2 cm and at
   most 40,000 triangles a mesh. A brick wall asked for by hand took 150,000 triangles and twice the time, and
   the two pictures are hard to tell apart. `gs.hd.HD.autoRelief = false` turns it off;
   `userData.noRelief = true` on a mesh or its material leaves it out. It is off on low quality, like all real surface detail.

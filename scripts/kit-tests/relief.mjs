@@ -107,3 +107,24 @@ import assert from 'node:assert/strict';
   assert.ok(reliefOf(moved).clusters !== B.clusters, 'the same rock somewhere else is a build of its own (the joints are where it stands)');
   console.log('rock relief ok');
 }
+
+// what gets relief by itself (hasBumps): only bumps made to be deep, seen from the front. A game's own surface() with no
+// depth shades with its height picture and stays flat (Door Committee's floor sank through the plane under it, 2026-11-23),
+// and a material seen from its back gets none even when asked for (Gravity Grip's tunnel was pushed towards the eye)
+{
+  const { MeshStandardMaterial, DataTexture, PlaneGeometry, Mesh, BackSide, DoubleSide } = await import('three');
+  const { hasBumps, noteHeight, relief, reliefOf } = await import('../../src/kit/relief.js');
+  const pic = () => { const t = new DataTexture(new Uint8Array(16 * 16 * 4).fill(128), 16, 16); t.needsUpdate = true; return t; };
+  const mat = (o = {}) => { const m = new MeshStandardMaterial(o), n = pic(), h = pic(); m.normalMap = n; noteHeight(n, h); return { m, h }; };
+  const plain = mat().m, deep = mat(), recipe = mat().m, back = mat({ side: BackSide }), both = mat({ side: DoubleSide });
+  deep.m.userData.pom = { height: deep.h, depth: .03 }; recipe.userData.recipe = { name: 'bricks' };
+  back.m.userData.pom = { height: back.h, depth: .03 }; both.m.userData.pom = { height: both.h, depth: .03 };
+  assert.equal(hasBumps(plain), false, "a game's own surface() with no depth stays flat");
+  assert.equal(hasBumps(deep.m), true, 'pbr({ tex, depth }) gets relief by itself');
+  assert.equal(hasBumps(recipe), true, 'a gs.models.material recipe gets relief by itself');
+  assert.equal(hasBumps(back.m), false, 'not a material seen from its back');
+  assert.equal(hasBumps(both.m), false, 'not by itself on one seen from both sides');
+  const inside = new Mesh(new PlaneGeometry(1, 1), back.m); relief(inside);
+  assert.equal(reliefOf(inside), undefined, 'a material seen from its back gets none even when asked for');
+  console.log('relief by itself ok');
+}
