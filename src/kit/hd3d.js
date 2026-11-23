@@ -72,6 +72,7 @@ import { Occlusion } from './occlusion.js';
 import { ShadowTiles, TILES } from './shadow-tiles.js';
 import { LampPool, lampLightAt } from './lamps.js';
 import { binCapsules } from './sunmask.js';
+import { Caustic } from './caustics.js';
 import { OCC_BIT, occludeFrame, hideNow, showAll, copiesHidden, occlusionNow, depthBack, occludeDrop, DepthMeter } from './occlude.js';
 import { DetailMesh, DETAIL, clustersFor, clustersNow, canCluster, partsOf, cutTwin, cutUpdate, headsOf, drawnOf, levelsFor, levelGeometry, frame as detailFrame, tick as detailTick, stats as detailStats, drawnTris } from './detail.js';
 import { own } from './cleanup.js';
@@ -2473,6 +2474,19 @@ export class HDView {
     const i = this.decals.indexOf(d); if (i < 0) return;
     this.decals.splice(i, 1); this.unmesh(d); this.ungrid(d); d.kind = ''; this._decalsDirty = true;
   }
+  /**
+   * Caustics: the light a glass, a bottle, a vase or a jug of water throws on what it stands on, a tinted shadow with the light its
+   * round body gathers into a bright patch along it (caustics.js). thing: the mesh or group. o: tint (the colour of the glass or of
+   * what is in it), shade (how much light the tinted shadow holds back, .6), strength (the gathered light, 1), focus (how far past
+   * the middle of its body's shadow the light gathers, .45), every (frames between looks at where it falls, 6). The shadow's shape is
+   * the thing's own, in slices by height (for upright round things). Its own shadow is turned off while it has them. Follows the view's sun (v.sun), and the thing as it moves. Returns it (dispose() takes it off).
+   */
+  caustics(thing, o = {}) {
+    if (!thing?.isObject3D) return null;
+    const c = new Caustic(this, thing, o), list = this._caustics ||= [], off = c.dispose.bind(c);
+    c.dispose = () => { off(); const i = list.indexOf(c); if (i >= 0) list.splice(i, 1); };
+    list.push(c); return c;
+  }
   /** Removes every decal. */
   clearDecals() { for (const d of [...this.decals]) this.dropDecal(d); }
   tickDecals(dt) {
@@ -3602,6 +3616,7 @@ export class HDView {
     r.toneMapping = TONES[this.tone] ?? ACESFilmicToneMapping; r.toneMappingExposure = this.exposure * this.eyeAt(baking || off) * (ls ? ls.exp : 1);
     this.syncDecals(G);
     if (this.decals.length && !baking && !off) this.tickDecals(Math.min(.1, (now - (this.decalT || now)) / 1000)); this.decalT = now;
+    if (this._caustics?.length) for (const c of this._caustics) c.update();
     if (!baking && !off) this.t += 1 / 60;
     gpuSwap(this, G);
     for (const l of this.suns) sunRoles.get(l).value = casc ? (l === cs.near ? 1 : l === cs.far ? 2 : 0) : 0;   // (the suns gpuSwap's walk found)
@@ -4051,6 +4066,7 @@ export class HDView {
     for (const cs of this.contacts) cs.update(r, this.scene, T.contact);
     this.syncDecals(null);
     if (this.decals.length && !baking && !off) this.tickDecals(Math.min(.1, (now - (this.decalT || now)) / 1000)); this.decalT = now;
+    if (this._caustics?.length) for (const c of this._caustics) c.update();
     if (this.probes.length > 1) this.blendProbes();
     for (const p of this.parts) p.mat.uniforms.scale.value = ph / (2 * Math.tan(this.cam.fov * Math.PI / 360));
     if (!baking && !off) this.t += 1 / 60;
@@ -5387,11 +5403,22 @@ function remember(o, sig, key, mat, g) {
   KEYS.set(o, { sig, key, rs: o.receiveShadow, pk: SKIN_POOLED.has(o.userData.gsPoseOf || o), g: g?.id ?? '', n: arr ? mat.length : -1, m: arr ? null : mat, v: arr ? 0 : matVer(mat),
     ids: arr ? mat.map(m => m.id) : null, vs: arr ? mat.map(matVer) : null });
 }
+// How far a sun's shadow test is pushed back towards the light (its depth bias), in metres: a few millimetres and a quarter of a
+// texel of its map, never under four steps of a 16-bit map (hd3d-gpu.js SHADOW_16). It was a flat 4.8 cm (.0004 of follow()'s
+// 119 m) and 3 cm in fit(): every surface within that of the back of what shades it was lit, so light leaked along every joint
+// of walls and ceilings in a line and under things standing on the ground. The map holds the backs of things (three draws a
+// shadow from their far side), so a lit surface is never tested against itself and needs no more; the normal offset
+// (normalBias) still keeps a surface turning away from the light from shading itself.
+const BIAS_M = .006;
+function followBias(s, size) {
+  const c = s.shadow.camera, depth = c.far - c.near, tex = 2 * size / (s.shadow.mapSize.x || 1024);
+  s.shadow.bias = -Math.max((BIAS_M + tex * .25) / depth, 4 / 65535);
+}
 export function sun(col = '#fff2d8', i = 3, size = 18, dir = [-.45, 1, .35]) {
   const s = new DirectionalLight(col, i), c = s.shadow.camera, d = new Vector3(...dir).normalize(), want = d.clone();
   s.castShadow = true; c.left = c.bottom = -size; c.right = c.top = size; c.near = 1; c.far = 120;
-  s.shadow.bias = -.0004; s.shadow.normalBias = .04; s.shadow.radius = 2;
-  s.setTier = T => { s.tierShadow = T.shadow; s.castShadow = T.shadow > 0; if (T.shadow && s.shadow.mapSize.x !== T.shadow * 2) shadowSize(s.shadow, T.shadow * 2); };
+  s.shadow.normalBias = .04; s.shadow.radius = 2; followBias(s, size);
+  s.setTier = T => { s.tierShadow = T.shadow; s.castShadow = T.shadow > 0; if (T.shadow && s.shadow.mapSize.x !== T.shadow * 2) shadowSize(s.shadow, T.shadow * 2); if (!s.fitted) followBias(s, size); };
   s.dir = d;
   // soft shadows that stay sharp where things touch and spread with height (PCSS on WebGPU, hd3d-gpu.js
   // pcss); deg is the sun's width in the sky (the real sun is .5; 2 reads as a soft summer day). WebGL
@@ -5408,7 +5435,7 @@ export function sun(col = '#fff2d8', i = 3, size = 18, dir = [-.45, 1, .35]) {
     return s;
   };
   s.follow = (x, y, z) => {
-    if (s.fitted) { s.fitted = false; c.left = c.bottom = -size; c.right = c.top = size; c.near = 1; c.far = 120; c.updateProjectionMatrix(); s.shadow.bias = -.0004; s.shadow.normalBias = .04; }
+    if (s.fitted) { s.fitted = false; c.left = c.bottom = -size; c.right = c.top = size; c.near = 1; c.far = 120; c.updateProjectionMatrix(); followBias(s, size); s.shadow.normalBias = .04; }
     if (HD.shadowTiles === false) {
       const tx = 2 * size / s.shadow.mapSize.x; x = Math.round(x / tx) * tx; z = Math.round(z / tx) * tx;
       s.target.position.set(x, y, z); s.position.set(x + d.x * 50, y + d.y * 50, z + d.z * 50); s.target.updateMatrixWorld();
@@ -5548,7 +5575,7 @@ function fitShadow(s, view, { far = 250, ground = null, low = -5, high = 30, tal
   s.fitted = true;
   const tex = Math.max(2 * hx / msz, 2 * hy / msz); s.shadow.normalBias = tex * 1.2 * soft;
   // (never under four steps of a 16-bit map, hd3d-gpu.js SHADOW_16: a box more than 500 m deep, where 3 cm is fewer)
-  s.shadow.bias = -Math.max((.03 + tex * .2) / depth, 4 / 65535);
+  s.shadow.bias = -Math.max((BIAS_M + tex * .25) / depth, 4 / 65535);
   return { width: hx * 2, height: hy * 2, texel: tex };
 }
 /** A shadow-casting spotlight (torch, searchlight) whose shadow follows the quality tier. */

@@ -8,7 +8,7 @@
 //   cars     the engine test scenes' cars up close
 //   ?gpu (WebGPU)  ?pick=room,still  ?w=960&h=720  ?tier=3  ?t=4 (the street's moment)  ?frames=24 (frames to settle)
 //   ?no=bounce,room,reflect,sky,panel,live (parts off)  ?plain (no recipes)  ?hard (hard sun)  ?ri=24 ?ex=.7 ?tone=aces (the room's sun, exposure, tone)  ?si ?ss (the still life's sun and its size)  ?deep (its wine glass as transmission)  ?no=rt (no ray tracing: reflections and bounce from the screen)
-//   ?no=lens,beams,film,wear,close (the camera's lens, sunbeams, film finish, scuffed skirting, close-up detail)  ?no=smudge (no fingerprints, smears, dust)
+//   ?no=lens,beams,film,wear,close (the camera's lens, sunbeams, film finish, scuffed skirting, close-up detail)  ?no=smudge (no fingerprints, smears, dust)  ?no=cloth (no curtains)  ?no=caustics  ?cloth (a tablecloth on the still life)
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
 import { speed } from '../../src/kit/speed.js';
@@ -32,7 +32,7 @@ const settle = async (v, x, n = FR, each) => { for (let i = 0; i < n; i++) { eac
   // (traced: the level's copy is built in a worker, and the bounce and the reflections gather over frames: wait for the copy, then settle again)
   if (RT) { w = 0; while ((!HD.info.trace?.builds || HD.info.trace.busy) && w++ < 600) { v.render(x, W, H); await frame(); } for (let i = 0; i < 2 * n; i++) { v.render(x, W, H); await frame(); } }
   v.render(x, W, H); await frame(); };
-const tell = (name, v, ms) => info.push(`${name}: ${HD.info.backend}, reflections ${HD.info.refl || 'none'}${HD.info.trace ? ` (${HD.info.trace.tris} triangles traced, ${HD.info.trace.things} things, ${HD.info.trace.builds} builds)` : ''}, ${HD.info.tris ?? '?'} triangles, ${HD.info.calls ?? '?'} draws, built in ${Math.round(ms)} ms`);
+const tell = (name, v, ms) => info.push(`${name}: ${HD.info.backend}, reflections ${HD.info.refl || 'none'}${HD.info.trace ? ` (${HD.info.trace.tris} triangles traced, ${HD.info.trace.things} things, ${HD.info.trace.builds} builds)` : ''}, ${HD.info.tris ?? '?'} triangles, ${HD.info.calls ?? '?'} draws, sun mask ${JSON.stringify(HD.info.sunMask)}, caustics ${JSON.stringify((v._caustics || []).map(c => ({ on: c.on, vis: c.vis, vis2: c.shade.visible, col: c.light.material.color.toArray().map(x => +x.toFixed(3)), at: c.shade.matrix.elements.slice(12, 15).map(x => +x.toFixed(3)), len: +c.shade.matrix.elements[0].toFixed(3) })))}, built in ${Math.round(ms)} ms`);
 const recipe = (n, o = {}) => !Q.has('plain') && gs.models.materials.includes(n) ? gs.models.material(n, o) : null;
 
 // a lathe shape from [radius, height] pairs
@@ -45,7 +45,7 @@ async function room() {
   // the sun low in the afternoon, outside the back wall: it comes in through the window onto the floor and the left wall
   // (the sky is made first and given no sun to steer: it would turn ours to its own hour; tilt puts its sun behind the window too)
   const sky = on('sky') && new gs.sky.Sky(v, { time: 16.2, tilt: -1.8, speed: 0, stars: 0, sun: null, physical: true, fog: false, env: true, clouds: .15 }); sky?.update?.(0);
-  const sun = gs.hd.sun('#ffd2a0', +(Q.get('ri') || 24), 9, [.5, .5, -1]); if (!Q.has('hard')) sun.softShadows?.(.6); v.scene.add(sun, sun.target); v.sun = sun; sun.follow(0, 1, 0); v.onTier(t => sun.setTier(t));   // (the map size by quality, as every game does: without it the sun keeps three's 512)
+  const sun = gs.hd.sun('#ffd2a0', +(Q.get('ri') || 24), 9, [.5, .5, -1]); if (!Q.has('hard')) sun.softShadows?.(.6); v.scene.add(sun, sun.target); v.sun = sun; sun.follow(0, 1, 0); if (Q.has('sb')) sun.shadow.bias = -Q.get('sb'); if (Q.has('nb')) sun.shadow.normalBias = +Q.get('nb'); v.onTier(t => sun.setTier(t));   // (the map size by quality, as every game does: without it the sun keeps three's 512)
   const RW = 4.6, RH = 2.9, RD = 6, add = (g, m, px, py, pz, sh = true) => { const o = new T.Mesh(g, m); o.position.set(px, py, pz); o.castShadow = sh; o.receiveShadow = true; v.scene.add(o); return o; };
   const floorM = recipe('planks', { colour: '#a06a3c', long: 1, repeat: [4, 5], closeUp: on('close') }) || gs.hd.pbr('#a06a3c', { rough: .35 });
   const plaster = recipe('plaster', { colour: '#e4dccb' }) || gs.hd.pbr('#e4dccb', { rough: .92 }), paint = gs.hd.pbr('#f1ede4', { rough: .4, clear: .2 });
@@ -66,6 +66,14 @@ async function room() {
   add(new T.BoxGeometry(ww + .1, .04, .22), paint, wx, wy0 + .02, bz + .12);           // the sill inside
   const glass = add(new T.BoxGeometry(ww, wy1 - wy0, .01), gs.hd.pbr('#ffffff', { glass: { tint: '#e8f2f4', thickness: .006 }, rough: .02, smudge: on('smudge') ? .35 : 0 }), wx, (wy0 + wy1) / 2, fz, false);
   glass.castShadow = false; glass.userData.noAO = true;
+  // curtains either side of the window on a rail above it (gs.outdoors.Cloth curtain: pleats that hang, no wind indoors), let hang before the first frame
+  if (on('cloth') && gs.outdoors?.Cloth?.prototype.curtain) {
+    const cl = new gs.outdoors.Cloth(v, { wind: { x: 0, y: 0, z: 0 }, link: false, rough: .9, sheen: .5 }), ry = wy1 + .2, rz = -RD / 2 + .1, cc = '#c9b99c';
+    cl.curtain({ from: [wx - ww / 2 - .55, ry, rz], to: [wx - ww / 2 + .06, ry, rz], drop: ry - .03, gather: 2.2, colour: cc });
+    cl.curtain({ from: [wx + ww / 2 - .06, ry, rz], to: [wx + ww / 2 + .55, ry, rz], drop: ry - .03, gather: 2.2, colour: cc });
+    cl.settle(2);
+    add(new T.CylinderGeometry(.012, .012, ww + 1.3, 16).rotateZ(Math.PI / 2), gs.hd.pbr('#3a3530', { metal: 1, rough: .35 }), wx, ry + .02, rz);
+  }
   // skirting boards and a door frame on the right wall
   const skirting = [[.02, RD, -RW / 2 + .01, 0], [.02, RD, RW / 2 - .01, 0], [RW, .02, 0, -RD / 2 + .01]].map(([w, d, px, pz]) => add(new T.BoxGeometry(w, .12, d), paint, px, .06, pz, false));
   add(new T.BoxGeometry(.04, 2.1, .08), paint, RW / 2 - .02, 1.05, 1.2); add(new T.BoxGeometry(.04, 2.1, .08), paint, RW / 2 - .02, 1.05, 2.2); add(new T.BoxGeometry(.04, .08, 1.08), paint, RW / 2 - .02, 2.12, 1.7);
@@ -100,7 +108,7 @@ async function still() {
   const v = new gs.hd.HDView({ bg: '#c7c3ba', fog: 0, env: .3, amb: .06, fov: 34 }); v.cam.near = .02; v.cam.far = 60; v.cam.updateProjectionMatrix();
   const [c, x] = canvas();
   // light from a window off to the left, a little behind: the sun softened (a wide sun) and a big soft panel for the sky
-  const sun = gs.hd.sun('#fff0dc', +(Q.get('si') || 14), +(Q.get('ss') || 1.2), [-1, .55, .3]); if (!Q.has('hard')) sun.softShadows?.(1.2);
+  const sun = gs.hd.sun('#fff0dc', +(Q.get('si') || 14), +(Q.get('ss') || 1.2), [-1, +(Q.get('sy') ?? .75), +(Q.get('sz') ?? .3)]); if (!Q.has('hard')) sun.softShadows?.(1.2);
   v.scene.add(sun, sun.target); v.sun = sun; sun.follow(0, .9, 0); v.onTier(t => sun.setTier(t));
   const win = gs.hd.panel('#dfe8f2', 2.5, 1.4, 1.6, { glow: false }); win.position.set(-1.6, 1.5, .2); win.lookAt(0, .9, 0); if (on('panel')) v.scene.add(win);
   const add = (g, m, px, py, pz, sh = true) => { const o = new T.Mesh(g, m); o.position.set(px, py, pz); o.castShadow = sh; o.receiveShadow = true; v.scene.add(o); return o; };
@@ -122,9 +130,10 @@ async function still() {
   const bottle = add(bottleG, gs.hd.pbr('#ffffff', { glass: Q.has('deep') ? { tint: '#1f4a24', thickness: .008, distance: .02 } : { thin: true, tint: '#4a8a52' }, rough: .05, smudge: on('smudge') ? .4 : 0 }), .32, Y, -.18);
   add(new T.CylinderGeometry(.0335, .0335, .2, 40), gs.hd.pbr('#3a0c12', { rough: .1, clear: 1 }), .32, Y + .1, -.18, false);   // wine inside it
   const label = add(new T.CylinderGeometry(.0385, .0385, .08, 40, 1, true), gs.hd.pbr('#efe6d2', { rough: .7 }), .32, Y + .11, -.18, false);
+  const [GX, GZ] = Q.has('oldglass') ? [.2, .06] : [.08, .15];   // (in front, so its shadow and the light it gathers fall where the camera sees them)
   const glassG = lathe([[0, 0], [.035, 0], [.036, .004], [.004, .01], [.004, .09], [.03, .11], [.042, .15], [.04, .19], [.038, .2], [.036, .2], [.038, .19], [.04, .15], [.028, .112], [.0, .1]]);
-  const wg = add(glassG, gs.hd.pbr('#ffffff', { glass: Q.has('deep') ? { tint: '#f4f6f4', thickness: .002 } : { thin: true }, rough: .02, smudge: on('smudge') ? { amount: .6, repeat: [2, 1] } : 0 }), .2, Y, .06); wg.castShadow = Q.has('deep');   // (deep: the glass as transmission, as before)
-  add(lathe([[0, .1], [.027, .112], [.038, .14], [.039, .145], [0, .145]]), gs.hd.pbr('#5a0a14', { glass: { tint: '#7a0e1c', thickness: .04, distance: .01 }, rough: .02 }), .2, Y, .06);
+  const wg = add(glassG, gs.hd.pbr('#ffffff', { glass: Q.has('deep') ? { tint: '#f4f6f4', thickness: .002 } : { thin: true }, rough: .02, smudge: on('smudge') ? { amount: .6, repeat: [2, 1] } : 0 }), GX, Y, GZ); wg.castShadow = Q.has('deep');   // (deep: the glass as transmission, as before)
+  const wine = add(lathe([[0, .1], [.027, .112], [.038, .14], [.039, .145], [0, .145]]), gs.hd.pbr('#5a0a14', { glass: { tint: '#7a0e1c', thickness: .04, distance: .01 }, rough: .02 }), GX, Y, GZ);
   // grapes: small spheres with light through the skin and a bloom on them
   const grape = gs.hd.pbr('#3a1c3a', { rough: .35, sheen: .4, sss: { colour: '#a0285a' } }), R = gs.math.rng(9);
   for (let i = 0; i < 22; i++) { const a = R() * 6.28, r = R() * .05, h = R() * .05; add(new T.SphereGeometry(.011 + R() * .002, 20, 14), grape, -.02 + Math.cos(a) * r, Y + .011 + h * (1 - r / .05), .12 + Math.sin(a) * r * .7); }
@@ -135,8 +144,14 @@ async function still() {
   if (on('room')) v.room({ min: [-1.5, 0, -.45], max: [1.5, 2.5, 1.5] });
   if (on('bounce')) v.bounce({ min: [-1, .8, -.4], max: [1, 1.4, .5] }, { spacing: .15, bounces: 1 });
   v.cam.position.set(.02, 1.13, .78); v.cam.lookAt(.06, Y + .1, -.04); v.cam.updateMatrixWorld();
-  if (on('lens')) v.lens = { fstop: 5.6, focus: .93 }; else v.focus = { at: .82, range: .25, depth: .3, blur: 3 };   // (a 50 mm-ish lens wide open on the jug)
+  if (Q.has('cloth') && !Q.has('top')) { v.cam.position.set(.5, 1.35, 1.7); v.cam.lookAt(0, .78, 0); v.cam.updateMatrixWorld(); }   // (?cloth: further back, to see it hang over the edges)
+  if (Q.has('top')) { v.cam.position.set(.3, 1.75, .35); v.cam.lookAt(.38, Y, -.1); v.cam.updateMatrixWorld(); }   // (?top: from above, to see the shadows and caustics)
+  if (on('lens')) v.lens = { fstop: 5.6, focus: Q.has('cloth') ? 1.85 : .93 }; else v.focus = { at: .82, range: .25, depth: .3, blur: 3 };   // (a 50 mm-ish lens wide open on the jug)
   if (GPU && on('contact')) v.contactShadows = true;
+  // the light the wine glass and the bottle throw on the table: tinted shadows with the light they gather (v.caustics); their own shadows go
+  if (on('caustics') && v.caustics) { v.caustics(wg, { tint: '#d0283c', shade: .75, strength: 2 }); wine.castShadow = false; v.caustics(bottle, { tint: '#2f5a33', shade: .85, strength: .35 }); }
+  // a linen tablecloth over the table (?cloth): gs.outdoors.Cloth drape, let fall before the first frame
+  if (Q.has('cloth') && gs.outdoors?.Cloth?.prototype.drape) new gs.outdoors.Cloth(v, { wind: { x: 0, y: 0, z: 0 }, link: false, rough: .9, sheen: .6 }).drape({ at: [0, .9, 0], size: [1.8, .8], overhang: .3, colour: '#c4baa6', stiff: .5 });
   if (on('beams')) v.beams = { light: sun, density: .03, strength: .5 };
   if (on('film')) v.film = { halation: .15, grain: .8, grainSize: 1.2, grainColour: .2 };
   v.tone = Q.get('tone') || 'agx';

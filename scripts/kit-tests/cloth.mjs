@@ -109,6 +109,24 @@ import assert from 'node:assert/strict';
     c.awning({ at: [10, 2.6, 0], width: 3, depth: 1.3 }); c.line({ from: [-5, 2, 3], to: [-1, 2, 3.6], items: 4 });
     run(c, 1, wind); const t0 = performance.now(); run(c, 4, wind); const ms = (performance.now() - t0) / 240;
     assert.ok(finite(c) && ms < 3, 'cloth.update() ' + ms.toFixed(3) + ' ms a frame for ' + c.N + ' points');
-    console.log(`cloth in the wind: a flag hangs in still air and flies in a breeze, a gale doesn't tear it, banners, awnings and washing lines hang right, a sheet stays on a ball, pins ride things, pieces come and go ok (${ms.toFixed(3)} ms a frame for ${c.N} points; ${CLOTH.STEPS} small steps)`);
+    console.log(`cloth in the wind: a flag hangs in still air and flies in a breeze, a gale doesn't tear it, banners, awnings and washing lines hang right, a sheet stays on a ball, pins ride things, pieces come and go, curtains hang in pleats and a tablecloth over a table ok (${ms.toFixed(3)} ms a frame for ${c.N} points; ${CLOTH.STEPS} small steps)`);
+  }
+  // curtains: hooked in pleats along the rail, hanging to the drop without stretching, the pleats still there at the hem; a tablecloth
+  // let fall over a table lies on its top and hangs over its edges, folding at the corners; settle() lets it hang before the first frame
+  {
+    const c = new Cloth(null, { wind: { x: 0, z: 0 } }), cur = c.curtain({ from: [0, 2.4, 0], to: [1.2, 2.4, 0], drop: 2.2, gather: 2, folds: 8 });
+    assert.ok(cur.cols >= 33 && cur.pinList.length === cur.cols, 'a curtain: hooked all along its top (' + cur.cols + ' points across)');
+    const top = Array.from({ length: cur.cols }, (_, i) => cur.at(i, 0)), depth = Math.max(...top.map(p => p[2])) - Math.min(...top.map(p => p[2]));
+    assert.ok(Math.abs(top[0][0]) < 1e-6 && Math.abs(top[cur.cols - 1][0] - 1.2) < 1e-6 && depth > .08 && depth < .2, 'its top runs along the rail in pleats ' + depth.toFixed(3) + ' m deep');
+    c.settle(2);
+    const hem = Array.from({ length: cur.cols }, (_, i) => cur.at(i, cur.rows - 1)), hd = Math.max(...hem.map(p => p[2])) - Math.min(...hem.map(p => p[2]));
+    assert.ok(finite(c) && stretch(c) < 1.1 && held(c) < 1e-4 && hem.every(p => p[1] > .1 && p[1] < .35), 'settled, it hangs to its drop: the hem at ' + hem[cur.cols >> 1][1].toFixed(2));
+    assert.ok(hd > .04, 'and the pleats run down to the hem (' + hd.toFixed(3) + ' m deep there)');
+    assert.ok(c.V.every(v => v === 0) && Math.abs(cur.at(0, 0)[1] - 2.4) < 1e-6, 'settle leaves it at rest, hooked where it was');
+    const t = new Cloth(null, { wind: { x: 0, z: 0 } }), d = t.drape({ at: [0, .75, 0], size: [1.2, .8], overhang: .3 });
+    const mid = d.at(d.cols >> 1, d.rows >> 1), corner = d.at(0, 0), edge = d.at(d.cols >> 1, 0);
+    assert.ok(finite(t) && d.top && Math.abs(mid[1] - .75) < .03, 'a tablecloth lies on the top: its middle at ' + mid[1].toFixed(3));
+    assert.ok(edge[1] < .6 && Math.abs(edge[2]) < .45 && corner[1] < .65, 'and hangs over the edges: the middle of one edge at ' + edge.map(x => x.toFixed(2)) + ', a corner at ' + corner.map(x => x.toFixed(2)));
+    assert.ok(stretch(t) < 1.15, 'without stretching (' + stretch(t).toFixed(3) + ')');
   }
 }

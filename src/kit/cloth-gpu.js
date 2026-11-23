@@ -3,7 +3,7 @@
 // of them), so a pass moves a point by its own links only (Jacobi, averaged and a little over-relaxed), with no two
 // passes writing one point; a few of those passes a small step make up for what Gauss-Seidel on the CPU does in one.
 // Nothing is copied back: the cloth is for looking at. Kit use only (hd3d-gpu.js exports it as gpuCloth).
-import { BufferAttribute, Mesh, MeshStandardNodeMaterial, DoubleSide, Vector4 } from 'three/webgpu';
+import { BufferAttribute, Mesh, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, DoubleSide, Vector4 } from 'three/webgpu';
 import { Fn, instancedArray, instanceIndex, uniform, uniformArray, Loop, If, int, float, vec3, vec4, max, min, mix, select, normalize, cross, length, dot, abs, sign, attribute, varying, transformNormalToView, positionPrevious, sin, faceDirection } from 'three/tsl';
 import { CLOTH, PIECES_MAX, SOLIDS_MAX } from './cloth.js';
 
@@ -131,7 +131,8 @@ export function gpuCloth(cloth) {
   })().compute(N, [64]);
 
   // ---- the mesh: the CPU's geometry (a vertex a point, and a rope's strip under its points), its places and facing from the buffers
-  const m = new MeshStandardNodeMaterial({ roughness: cloth.mat.roughness, metalness: 0, side: DoubleSide });
+  const sh = cloth.mat.sheen || 0, m = sh > 0 ? new MeshPhysicalNodeMaterial({ roughness: cloth.mat.roughness, metalness: 0, side: DoubleSide, sheen: sh, sheenRoughness: cloth.mat.sheenRoughness, sheenColor: cloth.mat.sheenColor })
+    : new MeshStandardNodeMaterial({ roughness: cloth.mat.roughness, metalness: 0, side: DoubleSide });
   const at = attribute('clothAt', 'vec2'), pi = int(at.x), drop = vec3(0, at.y.negate(), 0);
   m.positionNode = Fn(builder => { const p = Pb.element(pi).xyz.add(drop); if (builder.needsPreviousData()) positionPrevious.assign(Lb.element(pi).xyz.add(drop)); return p; })();
   const n0 = facing(Pb, pi), nl = length(n0), nw = select(nl.greaterThan(1e-9), n0.div(max(nl, 1e-9)).negate(), vec3(0, 1, 0));

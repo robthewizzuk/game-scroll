@@ -20,7 +20,7 @@
 // through a banner, a crate under a sheet), and so is all that stands still in it: walls, buildings made solid, posts and
 // crates (boxes, balls and capsules), and the ground (a mesh, a grid of heights, a floor), so a cape stops at a wall and a
 // banner lies on a sloping roof rather than going through.
-import { BufferAttribute, BufferGeometry, Color, DoubleSide, DynamicDrawUsage, Matrix4, Mesh, MeshStandardMaterial, Vector3 } from 'three';
+import { BufferAttribute, BufferGeometry, Color, DoubleSide, DynamicDrawUsage, Matrix4, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Vector3 } from 'three';
 import { webgpu } from './gpu.js';
 import { own } from './cleanup.js';
 import { timed } from './prof.js';
@@ -74,8 +74,9 @@ export class Cloth {
   /**
    * view: an HDView (null: the numbers alone). wind: a gs.outdoors Wind, or { x, y, z } metres a second (a breeze of 3 by
    * default). fine: points across a metre (WebGPU 14, else 7). ground: a height (or (x, z) => height) the cloth lies on rather than going through.
+   * rough: how rough the cloth (.85); sheen: the soft bright edge of woven cloth seen at a slant (0; cotton .4, velvet 1).
    */
-  constructor(view, { wind = null, fine = null, ground = null, rough = .85, steps = STEPS, world = null, link = true } = {}) {
+  constructor(view, { wind = null, fine = null, ground = null, rough = .85, sheen = 0, steps = STEPS, world = null, link = true } = {}) {
     this.view = view; this.wind = wind; this.ground = ground; this.t = 0; this.still = new Map(); this.floor = null; this.steps = steps; this.world = world; this.felt = new Map();
     // (links.js: with no wind or world given, the game's Wind blows it and it goes round the bodies of the game's physics world; false: neither)
     this.links = linksFor(view, link); this.links?.join('cloth', this);
@@ -83,7 +84,9 @@ export class Cloth {
     this.fine = fine ?? (this.big ? 14 : 7);
     this.pieces = []; this.solids = []; this.bodies = []; this.dirty = true; this.pinsMoved = false;
     this.N = 0; this.P = new Float32Array(0);
-    this.mat = new MeshStandardMaterial({ vertexColors: true, roughness: rough, metalness: 0, side: DoubleSide });
+    // (sheen: the soft bright edge woven cloth has seen at a slant, from the fibres standing out of it: cotton .3 to .5, velvet 1)
+    this.mat = sheen > 0 ? new MeshPhysicalMaterial({ vertexColors: true, roughness: rough, metalness: 0, side: DoubleSide, sheen, sheenRoughness: .7, sheenColor: 0xffffff })
+      : new MeshStandardMaterial({ vertexColors: true, roughness: rough, metalness: 0, side: DoubleSide });
     this.mesh = new Mesh(new BufferGeometry(), this.mat); this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.frustumCulled = false; this.mesh.name = 'cloth';
     Object.assign(this.mesh.userData, { noLod: true, detail: false, noOcclude: true });   // (its points move every frame: no simpler far copies, cluster detail or hiding behind things by stale bounds)
     this.twin = null; this.mode = 'cpu'; this.pending = 0;
@@ -142,6 +145,54 @@ export class Cloth {
       out.push(this.add(new Piece(this, 'sheet', cc, rr, (i, j) => { const p = top(u0 + (u1 - u0) * i / (cc - 1)); p[1] -= h * j / (rr - 1); return p; }, { colour: it.colour || TONES[k % TONES.length], weight: .2, joins, ...o })));
     });
     return out;
+  }
+  /**
+   * Curtains on a rail: from, to (the rail's ends), drop (metres it hangs). gather: how much wider the cloth is than the rail (2: a full
+   * curtain; 1.3: a thin one; 1: flat); folds: how many pleats along the rail (one every 12 cm by default). The top is hooked all along
+   * the rail in its pleats, which run down it and open out a little towards the hem as the cloth hangs. Indoors there is no wind
+   * (open: 0); open .1 by an open window sways it. weight: kilograms a square metre (.35, a cotton curtain; .6 velvet).
+   */
+  curtain({ from = [0, 2.4, 0], to = [1.2, 2.4, 0], drop = 2.2, gather = 2, folds = null, ...o } = {}) {
+    const rx = to[0] - from[0], ry = to[1] - from[1], rz = to[2] - from[2], rail = Math.hypot(rx, ry, rz) || 1;
+    const nf = Math.max(1, folds ?? Math.round(rail / .12)), wide = rail * Math.max(1, gather), leg = wide / (2 * nf), pitch = rail / nf;
+    const deep = Math.sqrt(Math.max(0, leg * leg - pitch * pitch / 4));   // (each pleat two legs of the cloth, out and back, across one pitch of the rail)
+    const c = Math.min(160, Math.max(this.n(wide, 160), 4 * nf + 1)), r = this.n(drop), pins = []; for (let i = 0; i < c; i++) pins.push(i);
+    const ox = -rz / rail, oz = rx / rail;   // (out from the rail, level: the pleats stand either side of it)
+    return this.add(new Piece(this, 'curtain', c, r, (i, j) => {
+      const s = wide * i / (c - 1), f = Math.min(nf - 1, Math.floor(s / (2 * leg))), t = s - f * 2 * leg, back = t > leg;
+      const u = (f * pitch + (back ? pitch / 2 + (t - leg) / leg * pitch / 2 : t / leg * pitch / 2)) / rail, out = deep * ((back ? 1 - (t - leg) / leg : t / leg) - .5);
+      return [from[0] + rx * u + ox * out, from[1] + ry * u - drop * j / (r - 1), from[2] + rz * u + oz * out];
+    }, { colour: '#d8cfc0', weight: .35, open: 0, stiff: 1.5, ...o, pins }));
+  }
+  /**
+   * A cloth laid over a table: at, the middle of the table's top; size [width, depth] of the top; overhang: how far it hangs over each edge
+   * (.25); thick: the top's thickness (.04). The table becomes a solid box the cloth lies on, the cloth starts flat over it and is let
+   * fall for settle seconds before the first frame (1.5), so it shows already hanging, its corners folded. Returns the piece (piece.top: the box).
+   */
+  drape({ at = [0, .75, 0], size = [1.2, .8], overhang = .25, thick = .04, turn = 0, settle = 1.5, ...o } = {}) {
+    const [w, d] = size, cw = w + 2 * overhang, cd = d + 2 * overhang, c = this.n(cw, 60), r = this.n(cd, 60), ca = Math.cos(turn), sa = Math.sin(turn);
+    // (the solid a little proud of the table: the cloth is flat between its points, so where it bends over an edge it cuts the corner,
+    // and the table's edge would show through; by about a third of the space between points)
+    const pad = Math.min(.05, .35 / this.fine), top = this.box({ at: [at[0], at[1] - thick / 2 + pad * .3, at[2]], size: [w + 2 * pad, thick, d + 2 * pad], turn });
+    const p = this.add(new Piece(this, 'drape', c, r, (i, j) => {
+      const x = (i / (c - 1) - .5) * cw, z = (j / (r - 1) - .5) * cd;
+      return [at[0] + x * ca + z * sa, at[1] + .012, at[2] - x * sa + z * ca];
+    }, { colour: '#f2efe8', weight: .3, open: 0, ...o }));
+    p.top = top;
+    if (settle > 0) this.settle(settle);
+    return p;
+  }
+  /**
+   * Lets the cloth hang for this many seconds now, on the CPU, before it is drawn (a tablecloth falling into place, curtains settling):
+   * so a scene starts with it at rest. The wind blows as usual meanwhile.
+   */
+  settle(seconds = 1) {
+    if (this.dirty) this.build();
+    if (!this.N) return this;
+    const dt = 1 / 60; for (let t = 0; t < seconds; t += dt) { this.t += dt; this.floorNow(); this.pinsNow(dt); this.winds(); this.step(dt); }
+    this.V.fill(0); this.sync();
+    this.version = (this.version || 0) + 1;   // (the graphics chip's copy, if it has one, is made again from where the points are now)
+    return this;
   }
   /**
    * A cloth of your own: cols x rows points at place(i, j) => [x, y, z]; pins: the points (j * cols + i) held where they start.

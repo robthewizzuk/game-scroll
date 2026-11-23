@@ -292,6 +292,14 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   off about one time in two (`Sky.apply()` checks before it writes).
 - A sun turned a little every frame is turned through `sun().aim()`, which steps (`HD.sunStep`). Setting its
   `position` yourself every frame draws every shadow again every frame.
+- A bright line along a joint (wall to ceiling, wall to wall, a sill) where the sun can't reach is the shadow's depth
+  bias, not the bounce light: every surface within the bias of the back of what shades it is lit. Look with the bounce
+  off first (the photoreal room with `no=bounce,room,live,rt`). The sun's bias was a flat 4.8 cm until 11-23; it is
+  now a few millimetres and a quarter texel (`BIAS_M`, `followBias` in hd3d.js). Screen-space contact shadows don't
+  catch it: their slack is bigger than the band.
+  On WebGL a one-pixel lit line stays along those joints after that (only with the sun on; not the bias, the normal
+  offset, the kept tiles or cache, the recipes' bumps, nor pieces that only touch: a ceiling resting on its walls has it
+  too). Not found yet.
 
 ## Rapier physics
 
