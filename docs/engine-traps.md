@@ -7,7 +7,7 @@ fact and what to do about it. Read the part for what you are about to touch; a k
 Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reversed-on-webgpu) ·
 [What is sent to the chip](#what-is-sent-to-the-chip-each-frame) · [WebGL](#webgl) ·
 [Kept shadows](#shadows-kept-from-frame-to-frame) ·
-[Rapier](#rapier-physics) · [Kept between launches](#what-is-kept-between-launches) · [Tests and checks](#tests-and-checks) ·
+[Rapier](#rapier-physics) · [The sculptor's WebAssembly](#the-sculptors-webassembly) · [Kept between launches](#what-is-kept-between-launches) · [Tests and checks](#tests-and-checks) ·
 [Native AR](#native-ar) · [iOS build](#ios-build) · [Checks that fail by chance](#checks-that-fail-by-chance)
 
 ## WebGPU and three.js (r187)
@@ -289,6 +289,23 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 - A `World3D.mover` drags a ragdoll back to itself: set `mover.mesh = null` first.
 - The floor is a half space. Queries see nothing until the world has stepped once.
 - The character controller's `normal1` points out of the obstacle.
+
+## The sculptor's WebAssembly
+
+`src/kit/models/sculpt-core.c` measures field.js's shapes (people, clothes, sculpts) and must give the same mesh as the JavaScript to the
+last bit: saved sculpts, the picture checks and the whole-face sheets all lean on that. `npm run kit-test sculpt-core` compares the two.
+
+- **Build it after changing it:** `node scripts/build-wasm.mjs` (needs clang and lld; both are in the cloud image) writes
+  `sculpt-core-wasm.js`. The kit test fails while the built file names an older hash of the C.
+- **The same sums, not near ones.** No fast-math and no FMA. `Math.max`/`min` are WebAssembly's own max/min (NaN and -0 as JavaScript
+  has them), `Math.atan2` is fdlibm's as V8 has it, `Math.hypot` is V8's (each over the largest, squares summed with Kahan's
+  correction), `| 0` is ToInt32 (modulo 2^32), `a || 1` is also 1 for NaN, and a grid field.js keeps in a Float32Array is 32-bit in C too.
+- **Memory from `alloc()` is not cleared.** Write every element of what you hand back. A press left unwritten where a shape has no lumps
+  read the last person's numbers: the first person came out right, the second one wrong.
+- **One call into WebAssembly per point is slower than the JavaScript** (Node 22: lumps 70 ns a call against 35 in JavaScript). Hand it
+  whole grids and lists of points (`grid`, `nets`, `own`, `normals`, `mfield`); a shape's own measure a point at a time stays JavaScript.
+- **A `field` shape is called back into JavaScript**, slowly. The hot ones (a head's hair, the neck going into a top) have a kind of their
+  own in C with the same sums, given by the shape's `core`: change the JavaScript and the C together (the kit test catches one without the other).
 
 ## What is kept between launches
 
