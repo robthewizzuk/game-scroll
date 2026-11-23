@@ -38,6 +38,11 @@ export const BLOOM = {
 const f = n => (Number.isInteger(n) ? n + '.' : String(n));
 
 /** GLSL: float bloomOver(vec3 c), the share of a colour that blooms (0..1). */
+// v.film's anamorphic streaks: how many reads a side when the streak is smeared sideways, once, at an eighth of the screen
+// (hd3d.js STREAK, hd3d-gpu.js bloomChain streak). Read straight in the final pass at six wide steps, a bright thin thing
+// (Gravity Grip's light rings, 2026-11-23) came out as six copies of itself either side: rings before and after the real one.
+// Sixteen keep the steps under two of that picture's pixels for a streak a quarter of the screen long.
+export const STREAK_TAPS = 16;
 export const BLOOM_OVER_GLSL = `float bloomOver(vec3 c){ float b = max(c.r, max(c.g, c.b)), k = clamp(b - ${f(BLOOM.thr - BLOOM.knee)}, 0., ${f(2 * BLOOM.knee)});
     return max(k * k * ${f(1 / (4 * BLOOM.knee))}, b - ${f(BLOOM.thr)}) / max(b, 1e-4); }`;
 /** TSL: the same for a vec3 node. */

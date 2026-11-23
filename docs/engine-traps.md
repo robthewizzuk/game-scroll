@@ -118,6 +118,11 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   the flare read the sharp bloom with no limit and wrapped round the picture's edge (a lamp near the middle drew
   three white copies of itself across the floor). After a change, look at real games too: a lamp near the middle
   of the view, a white thing in the sun, a big glowing thing close to the camera.
+- A blur read at a few wide steps draws copies, not a smear. The film's streaks read the bloom six times either side
+  at a sixth of `streakLength` apart (about 48 screen pixels on the Fold), far wider than the bloom level's own blur,
+  so a thin bright ring (Gravity Grip, 2026-11-23) came out as six fainter rings before and after it. Streaks are now
+  smeared once a frame into their own small picture at `STREAK_TAPS` (16) steps, under two of its pixels apart. Any
+  new sideways or radial blur: keep its step under the picture's pixel, or blur in passes.
 - To find what makes a thing too bright in a running game, switch the sources off one at a time, through the
   view: `__hdView.envI = 0` for the reflections and `__hdView.placeLamps = () => {}` before setting the lamps'
   `intensity` to 0. Set straight on the scene they come back the next frame (the view sets

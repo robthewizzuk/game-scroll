@@ -44,7 +44,7 @@ import { seeded } from './models/materials.js';
 import { compileGraph, graphMeta } from './models/graph.js';
 import { oitPass } from 'three/examples/jsm/tsl/display/OITPassNode.js';
 import { dropsNode, DROPS_N } from './lens-drops.js';
-import { BLOOM, bloomOver, flareGhosts } from './bloom.js';
+import { BLOOM, bloomOver, flareGhosts, STREAK_TAPS } from './bloom.js';
 import { SeaFFT } from './sea-gpu.js';
 import { ssgi } from 'three/examples/jsm/tsl/display/SSGINode.js';
 import { vxgi } from 'three/examples/jsm/lighting/vxgi/VXGINode.js';
@@ -2277,22 +2277,35 @@ function bloomChain(src, aoF, P = HALF4) {
   const out = M[0].sample(uv()).rgb.add(up(U, 0).mul(BLOOM.fall));
   const nodes = [...M];
   for (const n of [...nodes, ...Us]) if (n?.renderTarget) n.renderTarget.gsPart = 'bloom';   // (hd3d.js gpuTime: the chip's time by pass)
+  // v.film's streaks (hd3d.js STREAK): smeared sideways once at an eighth of the screen, STREAK_TAPS reads a side, made
+  // the first time the final pass asks (only with streaks on). Read at six wide steps, a thin bright ring came out as six
+  // copies of itself either side.
+  let ST = null, sizes = null;
+  const streak = len => {
+    if (ST) return ST;
+    const S = Us[2] || M[2] || Us[1] || M[1], T = STREAK_TAPS; let s = vec3(0), ws = 0;
+    for (let j = 1; j <= T; j++) { const f = j / T, w = Math.exp(-3 * f), o = vec2(len.mul(f), 0); s = s.add(S.sample(uv().add(o)).rgb.add(S.sample(uv().sub(o)).rgb).mul(w)); ws += 2 * w; }
+    ST = rtt(hdrOut(vec4(s.div(ws), 1), P), 1, 1, P); ST.renderTarget.gsPart = 'bloom';
+    if (sizes) ST.setSize(...sizes[Math.min(2, N - 1)]);
+    return ST;
+  };
   return {
     out,
-    // (the second level grown back up: the softer bloom, read sideways for v.film's streaks; hd3d.js FinalPass tBloom1)
+    // (the second level grown back up: the softer bloom, read by v.flare's ghosts; hd3d.js FinalPass tBloom1)
     wide: Us[1] || M[1],
+    streak,
     size(w, h, scale) {
       // the same sizes as FinalPass.setSize: the tier's scale, then halving
       let bw = Math.max(1, Math.round(w * scale)), bh = Math.max(1, Math.round(h * scale));
       const sz = [];
       for (let i = 0; i < N; i++) { sz.push([bw, bh]); bw = Math.max(1, bw >> 1); bh = Math.max(1, bh >> 1); }
-      if (this.key === `${w}x${h}x${scale}`) return; this.key = `${w}x${h}x${scale}`;
+      if (this.key === `${w}x${h}x${scale}`) return; this.key = `${w}x${h}x${scale}`; sizes = sz; ST?.setSize(...sz[Math.min(2, N - 1)]);
       px[0].value.set(.5 / w, .5 / h);
       for (let i = 0; i < N; i++) { nodes[i].setSize(sz[i][0], sz[i][1]); if (i) px[i].value.set(1 / sz[i - 1][0], 1 / sz[i - 1][1]); }
       for (let i = 0; i < N - 1; i++) upPx[i].value.set(.5 / sz[i + 1][0], .5 / sz[i + 1][1]);
       for (let i = 1; i < N - 1; i++) Us[i].setSize(sz[i][0], sz[i][1]);
     },
-    dispose() { for (const n of [...nodes, ...Us]) n?.renderTarget?.dispose(); },
+    dispose() { for (const n of [...nodes, ...Us, ST]) n?.renderTarget?.dispose(); },
   };
 }
 // How bright each part of the screen is on the whole, for the OLED dimming (hd3d.js FINAL_EFFECTS oled): the picture
@@ -3326,9 +3339,7 @@ export class GpuChain {
       // film halation and anamorphic streaks (v.film; hd3d.js FINAL_EFFECTS film)
       if (filmOn) {
         col = col.add(this.bloomN.out.mul(U.halTint).mul(U.hal));
-        const Wd = this.bloomN.wide; let st = vec3(0), ws = 0;
-        for (let i = 1; i <= 6; i++) { const w = Math.exp(-i * .5), o = vec2(U.streakLen.mul(i / 6), 0); st = st.add(Wd.sample(uv.add(o)).rgb.add(Wd.sample(uv.sub(o)).rgb).mul(w)); ws += 2 * w; }
-        col = col.add(st.div(ws).mul(U.streakTint).mul(U.streak));
+        col = col.add(this.bloomN.streak(U.streakLen).sample(uv).rgb.mul(U.streakTint).mul(U.streak));
       }
       // lens flare (v.flare): faint soft ghosts of what blooms, and the lens dirt lit by it (bloom.js; hd3d.js FINAL_EFFECTS flare)
       if (flareOn) {
