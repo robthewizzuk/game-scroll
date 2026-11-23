@@ -252,8 +252,8 @@ import * as T from 'three';
   const swordGuess = generate.choices(swordStroke);
   assert.ok(swordGuess.at(-1).freeform && swordGuess.at(-1).spec.freeform && swordGuess.length === 4, 'a drawing also gets itself made solid as the last choice');
   for (const c of swordGuess.slice(0, 3)) if (c.domain === 'sculpt') assert.ok(c.spec.shapes.length >= 2, `a sculpt guess has its own archetype's shapes (${c.label})`);
-  const words = generate.known('three pumpkins a barrel');
-  assert.deepEqual(words.unknown, ['three', 'pumpkins'], 'known(): the words it never saw (a plural counts as its word)');
+  const words = generate.known('three blorps a barrel');
+  assert.deepEqual(words.unknown, ['three', 'blorps'], 'known(): the words it never saw');
   assert.ok(words.known.includes('barrel') && generate.known('barrels').unknown.length === 0, 'and the ones it did');
 
   // more words: everyday names and a vehicle's style from its synonyms
@@ -308,6 +308,42 @@ import * as T from 'three';
   const crate = new T.Group().add(box.clone()); crate.children[0].material = Object.assign(new T.MeshStandardMaterial(), { name: 'models:planks' }); crate.userData.generatedSpec = { domain: 'prop', kind: 'crate' };
   const cs = solid(crate);
   assert.ok(cs.mass < 15 && cs.mass > 1 && cs.density < 1, `a crate is an empty shell of planks: light, and it floats (${cs.mass.toFixed(1)} kg, density ${cs.density.toFixed(2)})`);
+
+  // everyday things: picked by name (an article in front changes nothing), made from gen-things.js exactly
+  const apple = generate.spec('a red apple', { seed: 3 }), flag = generate.choices('a flag')[0];
+  assert.ok(apple.thing && apple.kind === 'apple' && apple.materials[0][1].colour === '#c82d2d', `a red apple: the apple thing in the red named (${apple.kind} ${apple.materials?.[0]?.[1]?.colour})`);
+  assert.ok(flag.thing && flag.kind === 'flag', `a flag: the flag, not what 'a fl...' looks like (${flag.label})`);
+  // words it never saw: the nearest it knows, a colour the word says, spelt wrong, run together; real words and names left be
+  const read = w => generate.understood(w).prompt;
+  assert.equal(read('a kayak'), 'a boat', 'the word map: a kayak is a boat');
+  assert.equal(read('a flamingo'), 'a pink bird', 'with the colour the word says');
+  assert.ok(read('a drgaon') === 'a dragon' && read('a bananna') === 'a banana', 'spelt wrong: the word a letter or two away');
+  assert.equal(read('a skull'), 'a skull', 'a real word is not spelt wrong (skull is not scull)');
+  assert.equal(read('a firetruck'), 'a fire truck', 'two words run together');
+  assert.ok(read('a church') === 'a castle' && read('a church bell') === 'a church bell', 'a word it read only in a name is mapped, the name itself left whole');
+  // changes in words: size, spikes, glow
+  const { changesOf, planOf } = await import('../../src/kit/models/gen-change.js');
+  const ch = changesOf('a giant spiky glowing donut');
+  assert.ok(ch.scale[1] > 1.5 && ch.spikes && ch.glow, 'changesOf: giant, spiky and glowing');
+  assert.ok(changesOf('a long sword').long === 1 && changesOf('a longer sword').long > 1, '"long" is part of a name (a long sword), "longer" a change');
+  const spiky = generate('a spiky apple', { seed: 3 }), plainApple = generate('an apple', { seed: 3 });
+  let spikes = 0; spiky.traverse(m => { if (m.userData.spikes) spikes++; });
+  const wide = o => { const z = new T.Box3().setFromObject(o).getSize(new T.Vector3()); return Math.max(z.x, z.z); };
+  assert.ok(spikes > 0 && wide(spiky) > wide(plainApple), 'a spiky apple has spikes on it, sticking out');
+  // two things in one prompt
+  assert.deepEqual([planOf('a sword with a dragon on it').how, planOf('a cat on a table').how, planOf('a dog and a cat').how], ['with', 'on', 'and'], 'planOf: with, on, and');
+  const onPlate = generate('an apple on a plate', { seed: 3 });   // (things: a builder's prop paints its textures on a page)
+  assert.ok(onPlate.userData.generatedSpec.with?.how === 'on' && onPlate.children.length === 2, 'an apple on a plate: two things');
+  const [ap, plate] = onPlate.children, cb = new T.Box3().setFromObject(ap), tb = new T.Box3().setFromObject(plate);
+  assert.ok(Math.abs(cb.min.y - tb.max.y) < .01 && cb.max.x < tb.max.x + .05 && cb.min.x > tb.min.x - .05, `the apple sits on the plate (${cb.min.y.toFixed(3)} on ${tb.max.y.toFixed(3)})`);
+  const shield = generate('a shield with a star on it', { seed: 3 }), em = shield.getObjectByName('emblem');
+  const eb = em && new T.Box3().setFromObject(em), sb = new T.Box3().setFromObject(shield.children[0]), es = eb?.getSize(new T.Vector3());
+  assert.ok(em && es.z < .3 * Math.max(es.x, es.y) && eb.max.z > sb.max.z - .05 && es.x < sb.getSize(new T.Vector3()).x, 'a shield with a star on it: the star a flat emblem on its face, inside it');
+  const ice = generate.spec('a car made of ice', { seed: 3 });
+  assert.ok(ice.domain === 'vehicle' && JSON.stringify(ice.materials).includes('crystal'), 'a car made of ice: a car, of crystal');
+  // changing a thing by more words: the newest colour wins, the same seed
+  const blue = generate.edit(generate('a red apple', { seed: 3 }), 'make it blue');
+  assert.ok(blue.userData.generatedSpec.kind === 'apple' && blue.userData.generatedSpec.materials[0][1].colour !== '#c82d2d', 'edit: a red apple made blue is a blue apple');
 
   console.log('gs.models: on-device generate() ok');
 }
