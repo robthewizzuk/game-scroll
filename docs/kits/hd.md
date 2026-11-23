@@ -60,6 +60,7 @@ From `src/gamescroll.d.ts` (`HdPart`), where every option and field is described
 - `HD: Loose`
 - `TIERS: Loose`
 - `hasHD(): boolean`
+- `groundLevel(): number` How finely a Land's real bumps near the camera are drawn now: 0 none (low quality, or HD.groundRelief false) to 3; a number in HD.groundRelief picks one.
 - `pbr: Loose`
 - `rbox: Loose`
 - `surface: Loose`
