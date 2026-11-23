@@ -8,8 +8,10 @@
 //   cars     the engine test scenes' cars up close
 //   ?gpu (WebGPU)  ?pick=room,still  ?w=960&h=720  ?tier=3  ?t=4 (the street's moment)  ?frames=24 (frames to settle)
 //   ?no=bounce,room,reflect,sky,panel,live (parts off)  ?plain (no recipes)  ?hard (hard sun)  ?ri=24 ?ex=.7 ?tone=aces (the room's sun, exposure, tone)  ?si ?ss (the still life's sun and its size)  ?deep (its wine glass as transmission)  ?no=rt (no ray tracing: reflections and bounce from the screen)
+//   ?no=lens,beams,film,wear,close (the camera's lens, sunbeams, film finish, scuffed skirting, close-up detail)  ?no=smudge (no fingerprints, smears, dust)
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
+import { speed } from '../../src/kit/speed.js';
 const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
 setGpuPick(GPU ? 'webgpu' : 'webgl');
 await loadParts();
@@ -21,11 +23,16 @@ if (Q.has('set')) for (const kv of Q.get('set').split(',')) { const [k, v] = kv.
 const NO = new Set((Q.get('no') || '').split(',')), on = k => !NO.has(k);
 // ray traced reflections and bounce light on for these tests, as on the best computers (no=rt: as phones draw them, from the screen)
 const RT = GPU && on('rt'); if (RT) HD.traced = true;
+// (the build machine's software chip counts as a low phone, so kits that size by phone class would draw their low version: pinned to the best, or ?klass=)
+speed.klass = Q.get('klass') || 'top';
 const frame = () => new Promise(r => requestAnimationFrame(r));
 const out = {}, info = [];
 const canvas = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return [c, c.getContext('2d', { willReadFrequently: true })]; };
-const settle = async (v, x, n = FR, each) => { for (let i = 0; i < n; i++) { each?.(i); v.t = i / 60; v.render(x, W, H); await frame(); } let w = 0; while (v.shadersLeft > 0 && w++ < 200) { v.render(x, W, H); await frame(); } v.render(x, W, H); await frame(); };
-const tell = (name, v, ms) => info.push(`${name}: ${HD.info.backend}, reflections ${HD.info.refl || 'none'}${HD.info.trace ? ' (' + JSON.stringify(HD.info.trace).slice(0, 80) + ')' : ''}, ${HD.info.tris ?? '?'} triangles, ${HD.info.calls ?? '?'} draws, built in ${Math.round(ms)} ms`);
+const settle = async (v, x, n = FR, each) => { for (let i = 0; i < n; i++) { each?.(i); v.t = i / 60; v.render(x, W, H); await frame(); } let w = 0; while (v.shadersLeft > 0 && w++ < 200) { v.render(x, W, H); await frame(); }
+  // (traced: the level's copy is built in a worker, and the bounce and the reflections gather over frames: wait for the copy, then settle again)
+  if (RT) { w = 0; while ((!HD.info.trace?.builds || HD.info.trace.busy) && w++ < 600) { v.render(x, W, H); await frame(); } for (let i = 0; i < 2 * n; i++) { v.render(x, W, H); await frame(); } }
+  v.render(x, W, H); await frame(); };
+const tell = (name, v, ms) => info.push(`${name}: ${HD.info.backend}, reflections ${HD.info.refl || 'none'}${HD.info.trace ? ` (${HD.info.trace.tris} triangles traced, ${HD.info.trace.things} things, ${HD.info.trace.builds} builds)` : ''}, ${HD.info.tris ?? '?'} triangles, ${HD.info.calls ?? '?'} draws, built in ${Math.round(ms)} ms`);
 const recipe = (n, o = {}) => !Q.has('plain') && gs.models.materials.includes(n) ? gs.models.material(n, o) : null;
 
 // a lathe shape from [radius, height] pairs
@@ -40,33 +47,37 @@ async function room() {
   const sky = on('sky') && new gs.sky.Sky(v, { time: 16.2, tilt: -1.8, speed: 0, stars: 0, sun: null, physical: true, fog: false, env: true, clouds: .15 }); sky?.update?.(0);
   const sun = gs.hd.sun('#ffd2a0', +(Q.get('ri') || 24), 9, [.5, .5, -1]); if (!Q.has('hard')) sun.softShadows?.(.6); v.scene.add(sun, sun.target); v.sun = sun; sun.follow(0, 1, 0); v.onTier(t => sun.setTier(t));   // (the map size by quality, as every game does: without it the sun keeps three's 512)
   const RW = 4.6, RH = 2.9, RD = 6, add = (g, m, px, py, pz, sh = true) => { const o = new T.Mesh(g, m); o.position.set(px, py, pz); o.castShadow = sh; o.receiveShadow = true; v.scene.add(o); return o; };
-  const floorM = recipe('planks', { colour: '#a06a3c', long: 1, repeat: [4, 5] }) || gs.hd.pbr('#a06a3c', { rough: .35 });
+  const floorM = recipe('planks', { colour: '#a06a3c', long: 1, repeat: [4, 5], closeUp: on('close') }) || gs.hd.pbr('#a06a3c', { rough: .35 });
   const plaster = recipe('plaster', { colour: '#e4dccb' }) || gs.hd.pbr('#e4dccb', { rough: .92 }), paint = gs.hd.pbr('#f1ede4', { rough: .4, clear: .2 });
   const floor = add(new T.BoxGeometry(RW, .1, RD), floorM, 0, -.05, 0, false);
   add(new T.BoxGeometry(RW, .1, RD), plaster, 0, RH + .05, 0);                         // ceiling
-  add(new T.BoxGeometry(.12, RH, RD), plaster, -RW / 2 - .06, RH / 2, 0);              // left wall (takes the sun)
-  add(new T.BoxGeometry(.12, RH, RD), plaster, RW / 2 + .06, RH / 2, 0);               // right wall
-  add(new T.BoxGeometry(RW, RH, .12), plaster, 0, RH / 2, RD / 2 + .06);               // wall behind the camera
+  const walls = [add(new T.BoxGeometry(.12, RH, RD), plaster, -RW / 2 - .06, RH / 2, 0),   // left wall (takes the sun)
+    add(new T.BoxGeometry(.12, RH, RD), plaster, RW / 2 + .06, RH / 2, 0),               // right wall
+    add(new T.BoxGeometry(RW, RH, .12), plaster, 0, RH / 2, RD / 2 + .06)];              // wall behind the camera
   // the back wall with a tall window (1.1 x 2.0, its sill .55 up), the wall .3 thick so the opening has deep reveals
   const wx = .6, ww = 1.1, wy0 = .55, wy1 = 2.55, bz = -RD / 2 - .15, th = .3;
-  add(new T.BoxGeometry(RW / 2 + wx - ww / 2, RH, th), plaster, (-RW / 2 + wx - ww / 2) / 2, RH / 2, bz);
-  add(new T.BoxGeometry(RW / 2 - wx - ww / 2, RH, th), plaster, (RW / 2 + wx + ww / 2) / 2, RH / 2, bz);
-  add(new T.BoxGeometry(ww, wy0, th), plaster, wx, wy0 / 2, bz); add(new T.BoxGeometry(ww, RH - wy1, th), plaster, wx, (RH + wy1) / 2, bz);
+  walls.push(add(new T.BoxGeometry(RW / 2 + wx - ww / 2, RH, th), plaster, (-RW / 2 + wx - ww / 2) / 2, RH / 2, bz),
+    add(new T.BoxGeometry(RW / 2 - wx - ww / 2, RH, th), plaster, (RW / 2 + wx + ww / 2) / 2, RH / 2, bz));
+  const under = add(new T.BoxGeometry(ww, wy0, th), plaster, wx, wy0 / 2, bz); add(new T.BoxGeometry(ww, RH - wy1, th), plaster, wx, (RH + wy1) / 2, bz);
   // the window: painted frame, two sashes with glazing bars, glass
   const fw = .05, fz = bz - .05;
   for (const [w, h, px, py] of [[ww, fw, wx, wy0 + fw / 2], [ww, fw, wx, wy1 - fw / 2], [fw, wy1 - wy0, wx - ww / 2 + fw / 2, (wy0 + wy1) / 2], [fw, wy1 - wy0, wx + ww / 2 - fw / 2, (wy0 + wy1) / 2], [ww, .06, wx, (wy0 + wy1) / 2], [.03, wy1 - wy0, wx, (wy0 + wy1) / 2]])
     add(new T.BoxGeometry(w, h, .07), paint, px, py, fz);
   add(new T.BoxGeometry(ww + .1, .04, .22), paint, wx, wy0 + .02, bz + .12);           // the sill inside
-  const glass = add(new T.BoxGeometry(ww, wy1 - wy0, .01), gs.hd.pbr('#ffffff', { glass: { tint: '#e8f2f4', thickness: .006 }, rough: .02 }), wx, (wy0 + wy1) / 2, fz, false);
+  const glass = add(new T.BoxGeometry(ww, wy1 - wy0, .01), gs.hd.pbr('#ffffff', { glass: { tint: '#e8f2f4', thickness: .006 }, rough: .02, smudge: on('smudge') ? .35 : 0 }), wx, (wy0 + wy1) / 2, fz, false);
   glass.castShadow = false; glass.userData.noAO = true;
   // skirting boards and a door frame on the right wall
-  for (const [w, d, px, pz] of [[.02, RD, -RW / 2 + .01, 0], [.02, RD, RW / 2 - .01, 0], [RW, .02, 0, -RD / 2 + .01]]) add(new T.BoxGeometry(w, .12, d), paint, px, .06, pz, false);
+  const skirting = [[.02, RD, -RW / 2 + .01, 0], [.02, RD, RW / 2 - .01, 0], [RW, .02, 0, -RD / 2 + .01]].map(([w, d, px, pz]) => add(new T.BoxGeometry(w, .12, d), paint, px, .06, pz, false));
   add(new T.BoxGeometry(.04, 2.1, .08), paint, RW / 2 - .02, 1.05, 1.2); add(new T.BoxGeometry(.04, 2.1, .08), paint, RW / 2 - .02, 1.05, 2.2); add(new T.BoxGeometry(.04, .08, 1.08), paint, RW / 2 - .02, 2.12, 1.7);
   // a radiator under the window and a light switch, so the room has something in it
   const rad = gs.hd.pbr('#ecebe6', { rough: .35, metal: .1 }); for (let i = 0; i < 9; i++) add(new T.BoxGeometry(.06, .5, .08), rad, wx - .4 + i * .1, .38, -RD / 2 + .09);
   // outside: a lawn and a house across the way, seen through the window
   add(new T.PlaneGeometry(200, 200).rotateX(-Math.PI / 2), gs.hd.pbr('#5d7040', { rough: .95 }), 0, -.6, -30, false);
   const across = on('across') && gs.models.building ? gs.models.building({ style: 'brick', floors: 3, seed: 2 }) : null; if (across) { across.position.set(-9, -.6, -26); across.rotation.y = 0; v.scene.add(across); }
+  // a lived-in room: scuffed, grubby skirting (wear on the recipe walls didn't show: their close-up detail is worked out on the chip, without the wear's colours)
+  if (on('wear') && gs.models.wear) {
+    for (const k of skirting) gs.models.wear(k, { edges: .5, dirt: .6, ground: .1, dirtColour: '#3a3024' });
+  }
   const box = { min: [-RW / 2, 0, -RD / 2], max: [RW / 2, RH, RD / 2] };
   if (on('bounce')) v.bounce(box, { spacing: .6, bounces: 2 });
   if (on('room')) v.room(box);
@@ -74,6 +85,11 @@ async function room() {
   if (GPU && on('live')) v.liveBounce = { kind: Q.get('gi') || (RT ? 'traced' : 'screen'), strength: 1 };
   v.cam.position.set(1.5, 1.3, 2.5); v.cam.lookAt(-.3, .75, -2.2); v.cam.updateMatrixWorld();
   v.tone = Q.get('tone') || 'aces'; v.glare = .25; v.exposure = +(Q.get('ex') || .7);
+  // the camera's own look: a lens stopped down for a room (sharp near to far, its highlights' discs round), a sunbeam through
+  // dust in the air, and a film finish (grain that follows the brightness, a warm halation round the window)
+  if (on('lens')) v.lens = { fstop: 5.6, focus: 3.2 };
+  if (on('beams')) v.beams = { light: sun, density: .3, strength: 1.6, glow: .6, steps: 40 };
+  if (on('film')) v.film = { halation: .18, grain: .9, grainSize: 1.2, grainColour: .2 };
   await settle(v, x);
   tell('room', v, performance.now() - t0);
   return c.toDataURL('image/png');
@@ -90,11 +106,11 @@ async function still() {
   const add = (g, m, px, py, pz, sh = true) => { const o = new T.Mesh(g, m); o.position.set(px, py, pz); o.castShadow = sh; o.receiveShadow = true; v.scene.add(o); return o; };
   const wall = recipe('plaster', { colour: '#d9d2c4' }) || gs.hd.pbr('#d9d2c4', { rough: .95 });
   add(new T.BoxGeometry(6, 4, .1), wall, 0, 1.5, -.45); add(new T.PlaneGeometry(20, 20).rotateX(-Math.PI / 2), gs.hd.pbr('#5a4a3c', { rough: .8 }), 0, 0, 0, false);
-  const wood = recipe('wood', { colour: '#b88a5a', repeat: [1.5, 1] }) || gs.hd.pbr('#c8a274', { rough: .5 });
+  const wood = recipe('wood', { colour: '#b88a5a', repeat: [1.5, 1], closeUp: on('close') }) || gs.hd.pbr('#c8a274', { rough: .5 });
   const top = add(new T.BoxGeometry(.8, .04, 1.8).rotateY(Math.PI / 2), wood, 0, .88, 0); add(new T.BoxGeometry(.06, .86, .06), wood, -.8, .43, .3); add(new T.BoxGeometry(.06, .86, .06), wood, .8, .43, .3);   // (the top turned so the grain runs along it)
   const Y = .9;
   // a glazed jug: cream glaze with a clear coat, a lip and a handle
-  const glaze = gs.hd.pbr('#e9e1c9', { rough: .18, clear: .8 });
+  const glaze = gs.hd.pbr('#e9e1c9', { rough: .18, clear: .8, smudge: on('smudge') ? .3 : 0 });
   const jug = add(lathe([[0, 0], [.055, 0], [.062, .01], [.07, .05], [.072, .1], [.064, .15], [.052, .19], [.05, .215], [.058, .23], [.054, .232], [.046, .21], [.044, .19], [.0, .19]]), glaze, .05, Y, -.12);
   const handle = add(new T.TorusGeometry(.045, .009, 12, 32, Math.PI * 1.2), glaze, .05 + .085, Y + .14, -.12); handle.rotation.z = -Math.PI * .6;
   // a lemon: an egg with tips, dimpled peel, light through the peel
@@ -103,23 +119,26 @@ async function still() {
   const lemon = add(lemonG, gs.hd.pbr('#ffffff', { rough: .45, tex: peel, sss: { colour: '#ffd040' } }), -.17, Y + .038, .08); lemon.rotation.y = .5;
   // a wine bottle (dark green glass) and a glass of red wine
   const bottleG = lathe([[0, 0], [.036, 0], [.038, .01], [.038, .2], [.034, .23], [.016, .27], [.014, .31], [.016, .315], [.015, .32], [.0, .32]]);
-  const bottle = add(bottleG, gs.hd.pbr('#ffffff', { glass: { tint: '#1f4a24', thickness: .008, distance: .02 }, rough: .05 }), .32, Y, -.18);
+  const bottle = add(bottleG, gs.hd.pbr('#ffffff', { glass: Q.has('deep') ? { tint: '#1f4a24', thickness: .008, distance: .02 } : { thin: true, tint: '#4a8a52' }, rough: .05, smudge: on('smudge') ? .4 : 0 }), .32, Y, -.18);
   add(new T.CylinderGeometry(.0335, .0335, .2, 40), gs.hd.pbr('#3a0c12', { rough: .1, clear: 1 }), .32, Y + .1, -.18, false);   // wine inside it
   const label = add(new T.CylinderGeometry(.0385, .0385, .08, 40, 1, true), gs.hd.pbr('#efe6d2', { rough: .7 }), .32, Y + .11, -.18, false);
   const glassG = lathe([[0, 0], [.035, 0], [.036, .004], [.004, .01], [.004, .09], [.03, .11], [.042, .15], [.04, .19], [.038, .2], [.036, .2], [.038, .19], [.04, .15], [.028, .112], [.0, .1]]);
-  const wg = add(glassG, gs.hd.pbr('#ffffff', { glass: Q.has('deep') ? { tint: '#f4f6f4', thickness: .002 } : { thin: true }, rough: .02 }), .2, Y, .06); wg.castShadow = Q.has('deep');   // (deep: the glass as transmission, as before)
+  const wg = add(glassG, gs.hd.pbr('#ffffff', { glass: Q.has('deep') ? { tint: '#f4f6f4', thickness: .002 } : { thin: true }, rough: .02, smudge: on('smudge') ? { amount: .6, repeat: [2, 1] } : 0 }), .2, Y, .06); wg.castShadow = Q.has('deep');   // (deep: the glass as transmission, as before)
   add(lathe([[0, .1], [.027, .112], [.038, .14], [.039, .145], [0, .145]]), gs.hd.pbr('#5a0a14', { glass: { tint: '#7a0e1c', thickness: .04, distance: .01 }, rough: .02 }), .2, Y, .06);
   // grapes: small spheres with light through the skin and a bloom on them
   const grape = gs.hd.pbr('#3a1c3a', { rough: .35, sheen: .4, sss: { colour: '#a0285a' } }), R = gs.math.rng(9);
   for (let i = 0; i < 22; i++) { const a = R() * 6.28, r = R() * .05, h = R() * .05; add(new T.SphereGeometry(.011 + R() * .002, 20, 14), grape, -.02 + Math.cos(a) * r, Y + .011 + h * (1 - r / .05), .12 + Math.sin(a) * r * .7); }
   // a brushed steel cup
-  add(lathe([[0, 0], [.03, 0], [.032, .005], [.034, .07], [.032, .07], [.03, .006], [0, .006]]), gs.hd.pbr('#d4d6d8', { metal: 1, rough: .3, aniso: .8 }), -.38, Y, -.1);
-  if (on('reflect')) v.reflect([top, jug, bottle, wg]);   // (the varnished top, the glaze and the glass: traced where tracing runs)
+  add(lathe([[0, 0], [.03, 0], [.032, .005], [.034, .07], [.032, .07], [.03, .006], [0, .006]]), gs.hd.pbr('#d4d6d8', { metal: 1, rough: .3, aniso: .8, smudge: on('smudge') ? .6 : 0 }), -.38, Y, -.1);
+  if (on('reflect')) v.reflect([top, jug]);   // (the varnished top and the glaze: traced where tracing runs)
   if (GPU && RT && on('live')) v.liveBounce = { kind: 'traced', strength: 1 };
   if (on('room')) v.room({ min: [-1.5, 0, -.45], max: [1.5, 2.5, 1.5] });
   if (on('bounce')) v.bounce({ min: [-1, .8, -.4], max: [1, 1.4, .5] }, { spacing: .15, bounces: 1 });
   v.cam.position.set(.02, 1.13, .78); v.cam.lookAt(.06, Y + .1, -.04); v.cam.updateMatrixWorld();
-  v.focus = { at: .82, range: .25, depth: .3, blur: 3 }; if (GPU) v.contactShadows = true;
+  if (on('lens')) v.lens = { fstop: 5.6, focus: .93 }; else v.focus = { at: .82, range: .25, depth: .3, blur: 3 };   // (a 50 mm-ish lens wide open on the jug)
+  if (GPU && on('contact')) v.contactShadows = true;
+  if (on('beams')) v.beams = { light: sun, density: .03, strength: .5 };
+  if (on('film')) v.film = { halation: .15, grain: .8, grainSize: 1.2, grainColour: .2 };
   v.tone = Q.get('tone') || 'agx';
   await settle(v, x);
   tell('still', v, performance.now() - t0);

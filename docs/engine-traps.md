@@ -254,6 +254,12 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   it draws with, so the frame's own setting must be compiled last (`WARM_SH` in `hd3d.js`). Done the wrong way round,
   every material baked into `v.bounce()` or `v.room()` drew with no sun shadows at all (2026-11-23: the sun shone
   through the walls of a room). Look at `renderer.properties.get(material).currentProgram.cacheKey` for `shadowMapEnabled`.
+- A WebGPU shader reads at most 16 pictures on many chips (SwiftShader too), and a lit material reads one for each light
+  probe grid in the scene besides its own maps, shadows and sky. Over the limit the pipeline fails to build ("Invalid
+  PipelineLayout") and the whole frame can come out black. Seen 2026-11-23: traced bounce's grid with `v.bounce()`'s
+  (now hidden while the traced one runs), and a clear coat roughness picture added to a recipe's wood. Count before adding one.
+- A normal of nothing (a point on a lathe's axis) became NaN in the traced copy (`Math.hypot(...) || 1` lets NaN through),
+  and one bounce ray meeting it turned the whole grid, and so the frame, to NaN. `trace-build.js` leaves such normals at zero.
 - Transmission (`pbr` `glass`) samples a picture of the solid things only: other glass, liquids and smoke behind it
   are missing, so a wine glass showed the wall through its own wine. Small glassware and panes take `glass: { thin: true }`.
 

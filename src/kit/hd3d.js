@@ -33,7 +33,7 @@ import {
   OrthographicCamera, PlaneGeometry, MeshBasicMaterial, MeshDepthMaterial, Group, Vector4, DataTexture, RGBAFormat, ShaderChunk,
   LightProbe, CubeCamera, WebGLCubeRenderTarget, Euler, Matrix4, Quaternion, DepthTexture, WebGLCoordinateSystem, Box3, Sphere, UnsignedIntType,
   Data3DTexture, UnsignedByteType, RectAreaLight, DoubleSide, Raycaster, Object3D, Box2, CylinderGeometry, Frustum,
-  CustomBlending, OneFactor, OneMinusSrcAlphaFactor,
+  CustomBlending, OneFactor, OneMinusSrcAlphaFactor, ConstantColorFactor, ZeroFactor,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { LUTCubeLoader } from 'three/examples/jsm/loaders/LUTCubeLoader.js';
@@ -1529,24 +1529,34 @@ function seeThrough(r, w, h) {
 /* ---------- materials and procedural textures ---------- */
 // glass: { thin: true }: glass with no depth to it (a wine glass, a pane, a bulb, a bottle's shoulder) laid over what is behind
 // it, as it is drawn: transmission's picture of what's behind holds only the solid things, so a wine glass drew the wall
-// through the wine in it and looked frosted. Here the glass's own light (its reflections, near nothing else: colour
-// is a faint tint) is added in full and what is behind shows through by 1 - the glass's share, which grows to a mirror
-// edge on (Schlick, as three's own reflections do); other glass, liquids and smoke behind it show. A tint shows as a
-// share of that colour: thin coloured glass, not deep. No picture of what's behind, so it costs no more than a solid thing.
+// through the wine in it and looked frosted. Here the glass's own light (its reflections, near nothing else) is added in
+// full over what is behind, and other glass, liquids and smoke behind it show. No picture of what's behind, so it costs no
+// more than a solid thing. Clear glass: what's behind shows by 1 - the glass's share, which grows to a mirror edge on
+// (Schlick, as three's own reflections do). Coloured glass (a tint): what's behind is multiplied by the tint, each colour
+// apart (the blend's constant colour, both backends), so a green bottle turns what's behind it green; its edges brighten
+// with their reflections rather than darken.
 const THIN_GLASS = '  { float gsTgC = 1. - abs(dot(normal, geometryViewDir)), gsTgC2 = gsTgC * gsTgC; diffuseColor.a = mix(diffuseColor.a, 1., .04 + .96 * gsTgC2 * gsTgC2 * gsTgC); }\n';
 function thinGlass(m, g, smooth) {
-  const t = new Color(g.tint ?? '#ffffff'), a0 = .04 + .6 * (1 - (t.r + t.g + t.b) / 3);
-  m.color = t.multiplyScalar(a0); m.opacity = a0; m.transparent = true; m.depthWrite = false;
-  m.blending = CustomBlending; m.blendSrc = OneFactor; m.blendDst = OneMinusSrcAlphaFactor;   // (its light in full, over what's behind times 1 - alpha)
+  const t = new Color(g.tint ?? '#ffffff'), clear = Math.min(t.r, t.g, t.b) > .8;
+  m.transparent = true; m.depthWrite = false; m.blending = CustomBlending; m.blendSrc = OneFactor;
   if (smooth) m.roughness = .02;
-  lookPatch(m, 'thinglass', { gpuShared: true, fragment: [['#include <opaque_fragment>', 'before', THIN_GLASS]] });   // (WebGPU: hd3d-gpu.js gpuLooks.thinglass)
+  if (clear) {
+    const a0 = .04 + .6 * (1 - (t.r + t.g + t.b) / 3);
+    m.color = t.multiplyScalar(a0); m.opacity = a0; m.blendDst = OneMinusSrcAlphaFactor;   // (its light in full, over what's behind times 1 - alpha)
+    lookPatch(m, 'thinglass', { gpuShared: true, fragment: [['#include <opaque_fragment>', 'before', THIN_GLASS]] });   // (WebGPU: hd3d-gpu.js gpuLooks.thinglass)
+  } else {
+    // (what's behind times the tint, less the share the glass reflects face on; its own colour a little of the tint, as
+    // light scattered in the glass)
+    m.blendDst = ConstantColorFactor; m.blendColor = t.clone().multiplyScalar(.96); m.color = t.multiplyScalar(.05);
+    m.blendSrcAlpha = ZeroFactor; m.blendDstAlpha = OneFactor;   // (the picture's alpha left as it was)
+  }
 }
 
 /**
  * A PBR material. col: base colour; rough/metal 0..1; glow: emissive strength (values above 1
  * bloom); tex: a surface() set; rep: texture repeat [u, v]. Extra options pass to three.js.
  */
-export function pbr(col = '#ffffff', { rough = .6, metal = 0, glow, glowCol, tex, rep, clear = 0, sss, depth = 0, aniso = 0, anisoDir = 0, film = 0, glass, wet = 0, porosity, ...o } = {}) {
+export function pbr(col = '#ffffff', { rough = .6, metal = 0, glow, glowCol, tex, rep, clear = 0, sss, depth = 0, aniso = 0, anisoDir = 0, film = 0, glass, wet = 0, porosity, smudge, ...o } = {}) {
   const M = clear || o.sheen || sss || aniso || film || glass || wet ? MeshPhysicalMaterial : MeshStandardMaterial;
   const m = new M({ color: col, roughness: rough, metalness: metal, ...o });
   if (clear) { m.clearcoat = clear; m.clearcoatRoughness = .15; }
@@ -1578,7 +1588,53 @@ export function pbr(col = '#ffffff', { rough = .6, metal = 0, glow, glowCol, tex
     // WebGL keeps the normal map's shading. Not with sss (one or the other).
     if (depth > 0 && t.height && !sss) { m.userData.pom = { height: t.height, depth }; m.userData.gsGpu = 'pom'; }
   }
+  if (smudge) smudged(m, smudge);
   return m;
+}
+// smudge: 0..1 or { amount, repeat: [u, v], seed }: the marks of use on a smooth surface, which a real one always has and a
+// made one never does: fingerprints, smears where it was wiped, a few hairline scratches and specks of dust. Only the
+// shine changes (they show in the reflections, as on a real glass, a glaze or a steel cup): the material gets a roughness
+// picture, its own roughness where it is clean, rougher on the marks. Both backends, one picture shared by all of a kind.
+// Not on a material with a roughness picture of its own (a recipe): a second one in a clear coat took a wooden table's
+// materials past the 16 pictures a WebGPU shader may read, and it failed to build.
+const SMUDGES = new Map();
+function smudgeTex(clean, k, seed) {
+  const key = `${clean.toFixed(2)}|${k.toFixed(2)}|${seed}`; let t = SMUDGES.get(key); if (t) return t;
+  const n = 512, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d', CPU);
+  let sd = 9 + seed * 7919; const R = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  const g = Math.round(clean * 255); x.fillStyle = `rgb(${g},${g},${g})`; x.fillRect(0, 0, n, n);
+  // each mark drawn at the tile's edges too, so the picture repeats with no seam
+  const wrap = (px, py, r, draw) => { for (const ox of [-n, 0, n]) for (const oy of [-n, 0, n]) if (px + ox > -r && px + ox < n + r && py + oy > -r && py + oy < n + r) { x.save(); x.translate(px + ox, py + oy); draw(); x.restore(); } };
+  x.lineCap = 'round';
+  // fingerprints: an oval of ridges, broken and fading out to its edge
+  for (let i = 0, N = Math.round(4 + 10 * k); i < N; i++) {
+    const r = 14 + R() * 16, rot = R() * 6.28, sq = .62 + R() * .2, a = (.25 + R() * .35) * (.5 + k / 2);
+    wrap(R() * n, R() * n, r, () => {
+      x.rotate(rot); x.scale(1, sq);
+      for (let q = 3; q < r; q += 2.2) { x.strokeStyle = `rgba(255,255,255,${a * (1 - q / r)})`; x.lineWidth = 1.1; const a0 = R() * 6.28; x.beginPath(); x.arc(0, 0, q, a0, a0 + 2.5 + R() * 3); x.stroke(); }
+    });
+  }
+  // smears: wide soft strokes where a cloth or a hand went across it
+  for (let i = 0, N = Math.round(2 + 5 * k); i < N; i++) {
+    const rr = 60 + R() * 160, a0 = R() * 6.28, len = .4 + R() * .8, w = 8 + R() * 22, a = .06 + R() * .1 * k;
+    wrap(R() * n, R() * n, rr + w, () => { x.strokeStyle = `rgba(255,255,255,${a})`; x.lineWidth = w; x.beginPath(); x.arc(0, 0, rr, a0, a0 + len); x.stroke(); });
+  }
+  // hairline scratches, and specks of dust
+  for (let i = 0, N = Math.round(10 + 40 * k); i < N; i++) {
+    const l = 20 + R() * 90, an = R() * 6.28, a = .12 + R() * .25;
+    wrap(R() * n, R() * n, l, () => { x.rotate(an); x.strokeStyle = `rgba(255,255,255,${a})`; x.lineWidth = .6; x.beginPath(); x.moveTo(-l / 2, 0); x.quadraticCurveTo(0, (R() - .5) * 8, l / 2, 0); x.stroke(); });
+  }
+  for (let i = 0, N = Math.round(80 + 300 * k); i < N; i++) { const r = .6 + R() * 1.6; x.fillStyle = `rgba(255,255,255,${.3 + R() * .5})`; wrap(R() * n, R() * n, r, () => { x.beginPath(); x.arc(0, 0, r, 0, 6.28); x.fill(); }); }
+  t = new CanvasTexture(c); t.wrapS = t.wrapT = RepeatWrapping; t.colorSpace = NoColorSpace; t.anisotropy = 4; t.minFilter = LinearMipmapLinearFilter;
+  SMUDGES.set(key, t); return t;
+}
+function smudged(m, o) {
+  const s = typeof o === 'number' ? { amount: o } : o, k = Math.min(1, Math.max(0, s.amount ?? .5)), seed = s.seed | 0;
+  const marked = Math.min(.8, .3 + .35 * k);   // (how rough a mark is)
+  if (m.roughnessMap) return;
+  const base = m.roughness, top = Math.max(base + .05, marked);
+  let t = smudgeTex(base / top, k, seed); if (s.repeat) { t = t.clone(); t.repeat.set(s.repeat[0], s.repeat[1]); }
+  m.roughnessMap = t; m.roughness = top;
 }
 // Pictures the kit paints in code to put on things are painted in the phone's memory, not on the chip
 // (willReadFrequently keeps a canvas there). Handing a canvas painted on the chip to WebGPU makes the
@@ -2798,6 +2854,10 @@ export class HDView {
   // scene and where it stands this frame (spec null: none). A grid over spec.box stays put; otherwise it follows the
   // camera in whole steps of its probes, two at a time, and says how far it moved (the probes keep what they found)
   bounceGrid(G, spec) {
+    // (while the traced grid runs it stands in for v.bounce()'s baked one, which is hidden: both are bounce light, and every lit
+    // material reads a picture for each grid in the scene; with both, a wooden table's and the grapes' materials went past the
+    // chip's 16 pictures and failed to build, and the frame came out black)
+    if (this.gi) for (const g of Object.values(this.gi.grids)) g.visible = !spec;
     let b = this._tb;
     if (!spec) { if (b) { b.grid.removeFromParent(); b.grid.dispose(); b.run?.dispose(); this._tb = null; } if (HD.info.bounce) HD.info.bounce = null; return; }
     const follow = !spec.box;
