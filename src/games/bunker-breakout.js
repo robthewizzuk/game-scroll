@@ -9,7 +9,7 @@ const { icon } = gs.icons;
 const {
   Group, Mesh, InstancedMesh, BoxGeometry, SphereGeometry, CylinderGeometry, CapsuleGeometry, ConeGeometry, TorusGeometry,
   PlaneGeometry, OctahedronGeometry, BufferGeometry, BufferAttribute, MeshBasicMaterial, PointLight, Object3D, CanvasTexture,
-  AdditiveBlending, DoubleSide, Color, SRGBColorSpace, Matrix4,
+  AdditiveBlending, DoubleSide, Color, SRGBColorSpace, Matrix4, Vector3,
 } = THREE;
 
 // Bunker Breakout: a first-person corridor shooter, and the first Next Gen Console game.
@@ -274,7 +274,11 @@ function makeViewGun(kind) {
     hand.add(P(G.pill, m.glove, { sx: .012, sy: .03, sz: .012, x: .028, y: .035, z: -.03, rx: -1.3, ...o }));
     const sup = B(.06, .045, .07, m.glove, { x: -.01, y: -.03, z: -.2, r: .018, ...o }); g.add(sup);
     sleeve.position.set(.0, -.15, .24); sleeve.rotation.x = 1.15; g.add(sleeve);
-    const sl2 = P(G.cyl, m.sleeve, { sx: .045, sy: .3, sz: .045, x: -.12, y: -.12, z: -.08, rx: 1.0, rz: -.9, ...o }); g.add(sl2);
+    // the left forearm runs from the hand under the shroud back and down, out of the picture (it used to hang
+    // from under the receiver, where it hid the magazine and read as a big rounded one)
+    const wrist = new Vector3(-.025, -.05, -.17), elbow = new Vector3(-.25, -.2, .07), fore = elbow.clone().sub(wrist);
+    const sl2 = P(G.cyl, m.sleeve, { sx: .046, sy: fore.length(), sz: .046, ...o });
+    sl2.position.copy(wrist).addScaledVector(fore, .5); sl2.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), fore.normalize()); g.add(sl2);
     g.muzzle = -.33;
   }
   const fl = new Mesh(G.plane, m.flash); fl.position.z = g.muzzle; fl.visible = false; g.add(fl); g.flash = fl;

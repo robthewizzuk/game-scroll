@@ -5,7 +5,8 @@
 //   - that it shows: each thing covers some of its picture and has shading and texture in it (not flat, not black)
 //   - the same on both: WebGL and WebGPU draw it about the same size
 //   - no worse than before (--base <git ref>: the same set drawn from that commit too): no thing smaller or bigger by
-//     half, flatter by more than a third (its texture or shading gone), or a half again as many triangles
+//     half, flatter by more than a third (its texture or shading gone), or a half again as many triangles (each one the
+//     base made into the same thing: one it made into another is judged only by what it must be)
 // Every picture (this commit's, the base's and where they differ) is saved in --out for a person to look at.
 //   node scripts/gen3d-model/look-check.cjs [--base origin/main] [--out dir] [--webgl-only]
 const { spawnSync, execFileSync } = require('child_process');
@@ -24,6 +25,10 @@ const PROMPTS = [
   ['red brick house', { is: 'building:brick' }], ['mossy stone castle tower', { is: 'fort:tower' }], ['snowy pine tree', { is: 'tree:pine' }],
   ['blue dragon', { is: 'creature:dragon' }], ['glowing cyan rune sword', { is: 'sculpt' }], ['magic staff', { is: 'sculpt' }],
   ['golden crown', { is: 'sculpt', colour: 'yellow' }], ['mushroom', { is: 'sculpt' }], ['dragonscale shield', { is: 'sculpt' }],
+  // everyday things, a word it never learned, two things in one, made of something, changed by words
+  ['a red apple', { is: 'sculpt:apple', colour: 'red' }], ['a teapot', { is: 'sculpt:teapot' }], ['a kayak', { is: 'vehicle:boat' }],
+  ['a cat on a table', { is: 'creature:cat' }], ['a car made of ice', { is: 'vehicle:car' }], ['a giant spiky donut', { is: 'sculpt:donut' }],
+  ['a hippo', { is: 'sculpt:hippo' }], ['a pirate ship', { is: 'sculpt:pirate ship' }], ['a shield with a lion on it', { is: 'sculpt' }],
 ];
 const DRAWINGS = [['vase', { shape: 'lathe' }], ['blob', { shape: 'puff' }], ['star', { shape: 'extrude' }], ['sword', { shape: 'extrude' }]];
 const COLOUR = { yellow: ([r, g, b]) => r > b + 30 && g > b + 20, red: ([r, g, b]) => r > g + 30 && r > b + 30, blue: ([r, g, b]) => b > r + 15 };
@@ -86,11 +91,13 @@ function sheet(cwd, backend, tag, port) {
     const old = base[be].cells, cur = mine[be].cells;
     cur.forEach((c, i) => {
       const o = old.find(x => x.label === c.label); if (!o) return;
+      // (a prompt the base made into another thing, 'a car made of ice' a staff before this could read it: what it is now is
+      // judged above, by what it must be; its size and detail are not comparable with a different thing's)
+      if (o.domain + o.kind !== c.domain + c.kind) { notes.push(`"${c.label}" was ${o.domain}:${o.kind}, now ${c.domain}:${c.kind}: not compared`); return; }
       const k = c.cover / (o.cover || 1e-6), label = c.label;
       if (k < .5 || k > 2) say(true, `"${label}" on ${be}: ${(o.cover * 100).toFixed(1)}% of its picture before, ${(c.cover * 100).toFixed(1)}% now`);
       if (c.detail < o.detail * .67) say(true, `"${label}" on ${be} is flatter than before (detail ${o.detail} -> ${c.detail}): texture or shading lost`);
       if (c.tris > o.tris * 1.5 && c.tris > 2000) say(true, `"${label}": ${o.tris} triangles before, ${c.tris} now`);
-      if (o.domain + o.kind !== c.domain + c.kind) notes.push(`"${label}" was ${o.domain}:${o.kind}, now ${c.domain}:${c.kind}`);
     });
   }
   // the pictures side by side, and where they differ (a page does the pixels: no image package needed)

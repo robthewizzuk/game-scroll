@@ -182,10 +182,12 @@ function close(a, b) {
  *   heard         the words it caught lately (the newest last), for showing on screen
  *   stop()
  * It keeps listening until stop() (the recogniser restarts itself after pauses).
+ * free: true also keeps whatever is said, not only the words: `text` is what is being said now (as it is heard), and
+ * next() gives each thing said once it is finished ("a red dragon with wings"), or null (for gs.models.generate).
  */
 export class Voice {
-  constructor({ words = [], also = {}, language = 'en-GB' } = {}) {
-    this.words = words.map(norm); this.language = language;
+  constructor({ words = [], also = {}, language = 'en-GB', free = false } = {}) {
+    this.words = words.map(norm); this.language = language; this.free = free; this.text = ''; this.said_ = [];
     this.alias = new Map();
     for (const w of this.words) this.alias.set(w, w);
     for (const [w, list] of Object.entries(also)) for (const a of list) this.alias.set(norm(a), norm(w));
@@ -230,6 +232,7 @@ export class Voice {
   // a partial or final transcript of the current utterance: count each command in it, and pass on
   // the ones beyond what this utterance already gave (partials repeat the words so far)
   hear(text, final) {
+    if (this.free) { this.text = norm(text); if (final && this.text) { this.said_.push(this.text); if (this.said_.length > 8) this.said_.shift(); this.text = ''; } }
     const seen = new Map(), tokens = norm(text).split(/\s+/).filter(Boolean);
     for (let i = 0; i < tokens.length; i++) {
       for (const n of [3, 2, 1]) {
@@ -246,6 +249,8 @@ export class Voice {
     }
     if (final) this.done = new Map();
   }
+  /** free: true: the next thing said, whole, once it is finished (oldest first), or null. */
+  next() { return this.said_.length ? this.said_.shift() : null; }
   /** True once for each time `word` was said (since the last call). */
   said(word) {
     const w = this.alias.get(norm(word)) || norm(word), n = this.fresh.get(w) || 0;

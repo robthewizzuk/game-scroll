@@ -8,7 +8,7 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 [What is sent to the chip](#what-is-sent-to-the-chip-each-frame) · [WebGL](#webgl) ·
 [Kept shadows](#shadows-kept-from-frame-to-frame) ·
 [Rapier](#rapier-physics) · [Kept between launches](#what-is-kept-between-launches) · [Tests and checks](#tests-and-checks) ·
-[Native AR](#native-ar) · [Checks that fail by chance](#checks-that-fail-by-chance)
+[Native AR](#native-ar) · [iOS build](#ios-build) · [Checks that fail by chance](#checks-that-fail-by-chance)
 
 ## WebGPU and three.js (r187)
 
@@ -319,6 +319,9 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   on the same cores: Solis Bay's 70 sounds, 2.5 s of rendering in all on their own, read as over 100 s of worker time there, and `readPixels`, `drawImage` and
   `getProgramInfoLog` fill a CPU profile. Before deciding what to keep, time the work on its own in Node, and
   trust counts (how many made, how many read) and the main thread's own time in the engine's files.
+- **A game that asks for its phone save in make() is made twice.** The read (30 ms) stopped the pass (StillLoading) and the
+  app made the game again from the top: Solis Bay's second pass was 7.5 to 8 s on the build machine. `localSavesFor` now
+  reads as the card is made (`src/saves.js`). Anything a make() waits for that can be known before it runs is asked for early.
 
 ## Native AR
 
@@ -340,11 +343,24 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 - **The camera's settings can be changed only while the session is paused** (`setCameraConfig`), and a 60-a-second
   camera may not do depth on every phone: check `isDepthModeSupported` after choosing it.
 
-- **A game that asks for its phone save in make() is made twice.** The read (30 ms) stopped the pass (StillLoading) and the
-  app made the game again from the top: Solis Bay's second pass was 7.5 to 8 s on the build machine. `localSavesFor` now
-  reads as the card is made (`src/saves.js`). Anything a make() waits for that can be known before it runs is asked for early.
+## iOS build
+
+- **A Swift package fetched from GitHub can vanish**, and then the iPhone build and CodeQL Swift fail on every branch
+  (`onnxruntime-swift-package-manager`, 2026-11-19: "could not read Username", the repository was gone). ONNX
+  Runtime now comes from Microsoft's NuGet package, checked by its SHA-256, into `plugins/npu/ios/Frameworks`
+  (`npm run onnx-ios`; the iOS workflows run it and keep it in the Actions cache). A local Xcode build needs it
+  first: `npm run ios` runs it.
+- **That build has only ONNX Runtime's C API** (no Objective-C or Swift one), so `plugins/npu` talks to it through
+  a small C target, `OrtShim`. The C file builds on Linux too: compile it with `clang` against the package's
+  `runtimes/linux-x64/native/libonnxruntime.so` and the models in `ml-models/` to test it without a Mac (Core ML is
+  not in that build, so it opens on the CPU, which is the plugin's fallback).
 
 ## Tests and checks
+
+- **The tour's time limit has to cover the loading screen after Play.** On the checks' software graphics Bunker
+  Breakout draws a frame every 2 to 3 s, so getting its first round ready took longer than the 19 s a 2-second tour
+  gave, and app-test's full-screen step failed on main (2026-11-23, NO FRAMES). `src/tour.js` now gives that wait
+  on top (up to `LOAD_LIMIT`), as it does for a game still being made.
 
 - **`upscale-compare --shots` saved a blank reference on WebGPU** (sky and vignette only) until 2026-11-22: the
   reference was drawn again after the last mode, into a canvas that had just changed size. It is now saved inside the

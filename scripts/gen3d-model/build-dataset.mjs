@@ -22,6 +22,7 @@ if (!globalThis.document) {
 }
 
 const { assemble, encodeSpec, decodeSpec, ASSEMBLE_SCHEMA } = await import('../../src/kit/models/assemble.js');
+const { THINGS, THING_KINDS, thingSpec } = await import('../../src/kit/models/gen-things.js');
 const { IN_DIM, IN_TEXT_DIM, IN_SKETCH_DIM, OUT_CONT_DIM, encodeInput, rasterizeStrokes, CAT_DEFS, SCULPT_KINDS, itemList } = await import('../../src/kit/models/gen-features.js');
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -113,7 +114,7 @@ function projectTo28(obj, viewAxis = 'xy') {
   _box.getSize(_sz);
   _box.getCenter(_ctr);
   const ux = viewAxis === 'zy' ? _sz.z : _sz.x;
-  const uy = _sz.y;
+  const uy = viewAxis === 'xz' ? _sz.z : _sz.y;
   const span = Math.max(ux, uy, 1e-4);
   const scale = 22 / span;
   obj.traverse(m => {
@@ -126,7 +127,7 @@ function projectTo28(obj, viewAxis = 'xy') {
       const wy = mw[1] * x + mw[5] * y + mw[9] * z + mw[13];
       const wz = mw[2] * x + mw[6] * y + mw[10] * z + mw[14];
       const px = ((viewAxis === 'zy' ? wz - _ctr.z : wx - _ctr.x) * scale) + 14;
-      const py = (-(wy - _ctr.y) * scale) + 14;
+      const py = (viewAxis === 'xz' ? (wz - _ctr.z) * scale : -(wy - _ctr.y) * scale) + 14;
       return [px, py];
     };
     const drawSeg = (a, b) => {
@@ -349,7 +350,7 @@ const ARCHETYPES = [
   // 5: 360-degree Royal Crown / Tiara with 4 Symmetrical Crests & Jewels
   {
     key: 'crown',
-    names: ['crown', 'king crown', 'tiara', 'royal crown', 'golden crown', 'circlet'],
+    names: ['crown', 'king crown', 'royal crown', 'golden crown', 'circlet'],
     defFinish: 'emblem',
     view: 'xy',
     build(c1, c2, fin, wear) {
@@ -513,7 +514,7 @@ const ARCHETYPES = [
   // 11: Wizard Staff / Arcane Scepter / Wand
   {
     key: 'staff',
-    names: ['wizard staff', 'magic staff', 'arcane staff', 'scepter', 'wand'],
+    names: ['wizard staff', 'magic staff', 'arcane staff', 'scepter'],
     defFinish: 'runes',
     view: 'xy',
     build(c1, c2, fin, wear) {
@@ -563,7 +564,7 @@ const ARCHETYPES = [
   // 13: Royal Chalice / Goblet / Trophy
   {
     key: 'chalice',
-    names: ['chalice', 'goblet', 'trophy', 'grail', 'holy grail', 'cup'],
+    names: ['chalice', 'goblet', 'grail', 'holy grail'],
     defFinish: 'emblem',
     view: 'xy',
     build(c1, c2, fin, wear) {
@@ -589,7 +590,7 @@ const ARCHETYPES = [
   // 14: Magic Potion Flask / Elixir Bottle
   {
     key: 'potion',
-    names: ['potion', 'potion bottle', 'flask', 'elixir', 'magic bottle', 'bottle'],
+    names: ['potion', 'potion bottle', 'flask', 'elixir', 'magic bottle'],
     defFinish: 'crystal',
     view: 'xy',
     build(c1, c2, fin, wear) {
@@ -641,7 +642,7 @@ const ARCHETYPES = [
   // 16: Bubbling Witch Cauldron / Kettle
   {
     key: 'cauldron',
-    names: ['cauldron', 'witch cauldron', 'kettle', 'magic pot', 'pot'],
+    names: ['cauldron', 'witch cauldron', 'magic pot', 'pot'],
     defFinish: 'gunmetal',
     view: 'xy',
     build(c1, c2, fin, wear) {
@@ -1004,6 +1005,12 @@ for (const k of ASSEMBLE_SCHEMA.domainKinds.fort) getSilhouette(`fort:${k}`, () 
 for (const k of ASSEMBLE_SCHEMA.domainKinds.building) getSilhouette(`building:${k}`, () => assemble({ domain: 'building', kind: k, seed: 1 }), 'xy');
 for (const k of ASSEMBLE_SCHEMA.domainKinds.creature) getSilhouette(`creature:${k}`, () => assemble({ domain: 'creature', kind: k, seed: 1, options: { now: true, fur: false } }), 'zy');
 
+// the everyday things as they are built (gen-things.js); a flat one (a pizza, a rug, a coin) as seen from above
+for (const t of THINGS) getSilhouette(`thing:${t.key}`, () => { const o = assemble(thingSpec(t.key, { seed: 1 })); _box.setFromObject(o); _box.getSize(_sz); if (_sz.y < .3 * Math.max(_sz.x, _sz.z)) o.userData.flat = true; return o; }, 'xy');
+for (const t of THINGS) {   // (redone from above when flat)
+  const o = assemble(thingSpec(t.key, { seed: 1 })); o.updateMatrixWorld(true); _box.setFromObject(o); _box.getSize(_sz);
+  if (_sz.y < .3 * Math.max(_sz.x, _sz.z)) { sketchCache.delete(`thing:${t.key}`); getSilhouette(`thing:${t.key}`, () => o, 'xz'); }
+}
 const allSketchKeys = [...sketchCache.keys()];
 let nonZero = 0;
 for (const v of sketchCache.values()) {
@@ -1090,12 +1097,12 @@ const WEAPON_ALIAS = {
 const MORE_NAMES = {
   'weapon:pistol': ['handgun', 'gun', 'blaster'], 'weapon:revolver': ['six shooter'], 'weapon:smg': ['machine pistol'],
   'weapon:rifle': ['assault rifle', 'carbine'], 'weapon:sniper': ['sniper rifle'], 'weapon:launcher': ['bazooka'],
-  'weapon:grenade': ['bomb', 'hand grenade'], 'weapon:wrench': ['spanner'], 'weapon:baton': ['nightstick', 'truncheon'],
+  'weapon:grenade': ['hand grenade'], 'weapon:wrench': ['spanner'], 'weapon:baton': ['nightstick', 'truncheon'],
   'weapon:mace': ['flail', 'morning star'], 'weapon:spear': ['lance', 'javelin', 'pike'], 'weapon:bow': ['longbow', 'hunting bow'],
   'weapon:quiver': ['arrow quiver'], 'weapon:longsword': ['claymore'],
   'prop:crate': ['box', 'wooden box', 'wooden crate', 'supply crate'], 'prop:barrel': ['keg', 'cask', 'wooden barrel'],
-  'prop:drum': ['metal drum'], 'prop:table': ['desk', 'wooden table'], 'prop:chair': ['stool', 'seat', 'wooden chair'],
-  'prop:bench': ['park bench'], 'prop:shelf': ['bookshelf', 'bookcase', 'shelves'], 'prop:lamp': ['street lamp', 'lamp post', 'streetlight'],
+  'prop:drum': ['metal drum'], 'prop:table': ['wooden table'], 'prop:chair': ['seat', 'wooden chair'],
+  'prop:bench': ['park bench'], 'prop:shelf': ['shelves'], 'prop:lamp': ['street lamp', 'lamp post', 'streetlight'],
   'prop:fence': ['picket fence', 'wooden fence'], 'prop:sign': ['road sign', 'street sign'], 'prop:bucket': ['pail'],
   'prop:sack': ['bag', 'sandbag', 'grain sack'], 'prop:chest': ['treasure chest', 'loot chest'], 'prop:bin': ['trash can', 'rubbish bin', 'dustbin', 'wheelie bin'],
   'prop:door': ['wooden door'], 'prop:bed': ['bunk'], 'prop:hay': ['hay bale', 'haystack'], 'prop:anvil': ['blacksmith anvil'],
@@ -1111,7 +1118,7 @@ const MORE_NAMES = {
   'vehicle:helicopter': ['air ambulance', 'police helicopter', 'heli'],
   'creature:dog': ['puppy', 'hound', 'doggy'], 'creature:cat': ['kitten', 'kitty'], 'creature:horse': ['pony', 'stallion'],
   'creature:deer': ['stag', 'reindeer', 'doe'], 'creature:cow': ['bull', 'cattle', 'calf'], 'creature:pig': ['piglet', 'hog', 'boar'],
-  'creature:bear': ['grizzly', 'teddy bear', 'polar bear'], 'creature:rabbit': ['bunny', 'hare'], 'creature:mouse': ['rat', 'hamster'],
+  'creature:bear': ['grizzly', 'polar bear'], 'creature:rabbit': ['bunny', 'hare'], 'creature:mouse': ['rat', 'hamster'],
   'creature:lizard': ['gecko', 'iguana'], 'creature:songbird': ['robin', 'sparrow', 'little bird'], 'creature:crow': ['raven', 'blackbird'],
   'creature:duck': ['duckling', 'goose'], 'creature:hawk': ['eagle', 'falcon'], 'creature:chicken': ['hen', 'rooster', 'chick'],
   'creature:heron': ['stork'], 'creature:fish': ['goldfish', 'trout', 'salmon'], 'creature:puffer': ['pufferfish', 'blowfish'],
@@ -1121,7 +1128,7 @@ const MORE_NAMES = {
   'creature:serpent': ['snake', 'cobra', 'python'],
   'tree:aspen': ['birch', 'birch tree', 'poplar'], 'tree:pine': ['fir', 'fir tree', 'spruce', 'christmas tree', 'conifer'],
   'tree:bush': ['shrub', 'hedge'], 'tree:palm': ['coconut tree'], 'tree:reeds': ['bulrushes', 'cattails'],
-  'tree:flowers': ['flower', 'tulips', 'daisies', 'flower bed'], 'tree:lily': ['lily pad', 'water lily'], 'tree:oak': ['tree', 'big tree'],
+  'tree:flowers': ['tulips', 'daisies', 'flower bed'], 'tree:lily': ['lily pad', 'water lily'], 'tree:oak': ['tree', 'big tree'],
   'building:brick': ['house', 'home'], 'building:timber': ['cabin', 'log cabin', 'wooden house'], 'building:cottage': ['hut', 'farmhouse'],
   'building:concrete': ['office', 'office block', 'tower block', 'apartment block'], 'building:keep': ['castle', 'stronghold'],
   'building:timberframe': ['tudor house', 'timber frame house'], 'building:stone': ['stone cottage'],
@@ -1166,7 +1173,8 @@ for (const k of ASSEMBLE_SCHEMA.domainKinds.creature) {
   pushC('creature', k, n, 0.8, 3.2, k === 'dragon' ? 3 : 1);
 }
 for (const k of ASSEMBLE_SCHEMA.domainKinds.tree) {
-  const n = (k === 'flowers' || k === 'reeds' || k === 'lily' || k === 'fern' || k === 'bush') ? [k] : [`${k} tree`, k];
+  const n = (k === 'flowers' || k === 'reeds' || k === 'lily' || k === 'fern' || k === 'bush') ? [k] : [`${k} tree`, k]
+  if (k === 'banana' || k === 'fan') n.splice(1, 1, k === 'banana' ? 'banana plant' : 'fan palm');   // (a banana and a fan are things of their own)
   pushC('tree', k, n, 1.5, 6.0, 1);
 }
 for (const k of ASSEMBLE_SCHEMA.domainKinds.building) {
@@ -1324,7 +1332,10 @@ function jitterStrokes(strokes) {
 
 const RUST_FIN = FINISHES.find(f => f.recipe === 'rust');
 const RUNES_FIN = FINISHES.find(f => f.recipe === 'runes');
-let sculptSeq = 0, optCSeq = 0;
+let sculptSeq = 0, optCSeq = 0, thingSeq = 0;
+const ITEMS = itemList(ASSEMBLE_SCHEMA.domains, ASSEMBLE_SCHEMA.domainKinds, THING_KINDS);
+const itemIndex = (domain, kind, thing = false) => ITEMS.findIndex(t => t.domain === domain && t.kind === kind && !!t.thing === thing);
+const THING_START = ITEMS.findIndex(t => t.thing);
 
 // What people add around a name: plurals ("barrels", "knives", "mice") and a/an/the/some/my in front
 const IRREGULAR = { mouse: 'mice', goose: 'geese', fish: 'fish', deer: 'deer', sheep: 'sheep', knife: 'knives', shelf: 'shelves', wolf: 'wolves', leaf: 'leaves', cactus: 'cacti', bus: 'buses', child: 'children' };
@@ -1349,9 +1360,21 @@ function buildDomainSample(idx, useText, useSketch) {
   const hasColor = useText && chance(0.78);
   const c2 = COLORS[6];
 
-  // Sketch-only prioritizes custom Option A sculpts (65%); text & multimodal stay balanced (36% sculpt / 64% Option C)
-  const sculptProb = (!useText && useSketch) ? 0.65 : 0.36;
-  if (rng() < sculptProb) {
+  // Sketch-only prioritizes custom Option A sculpts (50%), then the everyday things (25%); text & multimodal: 26% sculpt,
+  // 36% everyday things (259 of them), 38% Option C
+  const sketchOnly = !useText && useSketch, roll = rng(), sculptProb = sketchOnly ? 0.50 : 0.26, thingProb = sketchOnly ? 0.25 : 0.36;
+  if (roll >= sculptProb && roll < sculptProb + thingProb) {
+    // an everyday thing: the network learns only which one (its item), its shapes come from gen-things.js exactly; the
+    // colour and stuff named in the prompt go on its main material at runtime (generate.js), so they are words here
+    const ti = thingSeq++ % THINGS.length, t = THINGS[ti], words = [];
+    if (useText && hasColor && chance(0.6)) { const col = pick(COLORS); words.push(pick(col.words)); }
+    if (useText && chance(0.12)) words.push(pick(pick(FINISHES).words));
+    if (useText && hasBio && chance(0.3)) words.unshift(pick(bio.words));
+    words.push(pick(t.names));
+    const spec = { domain: 'sculpt', shapes: [], anchor: 'bottom', materials: [makeMaterialSlot('plastic', COLORS[0], 0, false)], seed };
+    return { prompt: dress(words.join(' ')), sketchKey: `thing:${t.key}`, archKey: null, omitNoun: false, spec, seed, sculptKind: 0, item: THING_START + ti, thing: true };
+  }
+  if (roll < sculptProb) {
     const archIdx = sculptSeq++ % ARCHETYPES.length;
     const arch = ARCHETYPES[archIdx];
     const defFin = FINISHES.find(f => f.recipe === arch.defFinish) || RUNES_FIN;
@@ -1383,7 +1406,7 @@ function buildDomainSample(idx, useText, useSketch) {
     // 14% of sketch+text sculpt samples omit the noun so style-only prompts ("glowing purple rune" + sword sketch) read shape from sketch!
     const omitNoun = useText && useSketch && words.length > 0 && chance(0.14);
     if (!omitNoun) words.push(pick(arch.names));
-    return { prompt: dress(words.join(' ')), sketchKey: `sculpt:${arch.key}`, archKey: arch.key, omitNoun, spec, seed, sculptKind: archIdx };
+    return { prompt: dress(words.join(' ')), sketchKey: `sculpt:${arch.key}`, archKey: arch.key, omitNoun, spec, seed, sculptKind: archIdx, item: archIdx };
   }
 
   // Option C: balanced round-robin across all 128 kinds
@@ -1439,13 +1462,15 @@ function buildDomainSample(idx, useText, useSketch) {
     }
   }
   parts.push(pick(nouns));
-  return { prompt: dress(parts.join(' ')), sketchKey: `${domain}:${kind}`, archKey: null, omitNoun: false, spec, seed, sculptKind: 0 };
+  return { prompt: dress(parts.join(' ')), sketchKey: `${domain}:${kind}`, archKey: null, omitNoun: false, spec, seed, sculptKind: 0, item: itemIndex(domain, kind) };
 }
 
 const X = new Float32Array(COUNT * IN_DIM);
 const Y = new Float32Array(COUNT * OUT_CONT_DIM);
 const C = new Int32Array(COUNT * CAT_DEFS.length);
 const M = new Float32Array(COUNT * OUT_CONT_DIM);
+const J = new Int32Array(COUNT);   // each sample's item (the item head's class)
+const TH = new Uint8Array(COUNT);  // 1: an everyday thing (train.py trains only its item and domain)
 
 const evalSamples = [];
 const VOCAB = new Set();
@@ -1456,7 +1481,9 @@ for (let i = 0; i < COUNT; i++) {
   const useText = modRoll < 0.76;
   const useSketch = modRoll >= 0.48;
 
-  const { prompt, sketchKey, archKey, omitNoun, spec, seed, sculptKind } = buildDomainSample(i, useText, useSketch);
+  const { prompt, sketchKey, archKey, omitNoun, spec, seed, sculptKind, item, thing } = buildDomainSample(i, useText, useSketch);
+  if (!(item >= 0)) throw new Error(`no item for ${sketchKey}`);
+  J[i] = item; TH[i] = thing ? 1 : 0;
   let sketchInput = null;
   if (useSketch) {
     const handList = archKey && HAND_STROKES[archKey];
@@ -1504,7 +1531,7 @@ for (let i = 0; i < COUNT; i++) {
   X.set(x, i * IN_DIM);
   Y.set(y, i * OUT_CONT_DIM);
   C.set(cats, i * CAT_DEFS.length);
-  M.set(m, i * OUT_CONT_DIM);
+  if (!thing) M.set(m, i * OUT_CONT_DIM);   // (a thing's tensor is not learned: its mask stays 0)
 
   if (i >= COUNT - 100 && evalSamples.length < 40) {
     evalSamples.push({ prompt, sketchKey, useText, useSketch, seed, domain: spec.domain, kind: spec.kind || null });
@@ -1512,7 +1539,6 @@ for (let i = 0; i < COUNT; i++) {
 }
 
 if (ARCHETYPES.map(a => a.key).join() !== SCULPT_KINDS.join()) throw new Error('gen-features.js SCULPT_KINDS must list the archetypes in order');
-const ITEMS = itemList(ASSEMBLE_SCHEMA.domains, ASSEMBLE_SCHEMA.domainKinds);
 const meta = {
   count: COUNT,
   inDim: IN_DIM,
@@ -1524,6 +1550,14 @@ const meta = {
   // every word a prompt had in training: generate.known() tells a game which words of a prompt the network never saw
   vocab: [...VOCAB].sort(),
   itemOffsets: ASSEMBLE_SCHEMA.domains.map((d, i) => i ? ITEMS.findIndex(t => t.d === i) : 0),
+  thingStart: THING_START,
+  things: THING_KINDS,
+  // every name a prompt used for each item ([phrase, item]): word-map.py maps other words onto these
+  names: [...new Map([
+    ...ARCHETYPES.flatMap((a, i) => a.names.map(n => [n, i])),
+    ...OPTION_C_ITEMS.flatMap(it => it.nouns.map(n => [n, itemIndex(it.domain, it.kind)])),
+    ...THINGS.flatMap((t, i) => t.names.map(n => [n, THING_START + i])),
+  ])],
   catDefs: CAT_DEFS,
   domains: ASSEMBLE_SCHEMA.domains,
   domainKinds: ASSEMBLE_SCHEMA.domainKinds,
@@ -1537,6 +1571,8 @@ writeFileSync(join(OUT, 'X.f32'), Buffer.from(X.buffer));
 writeFileSync(join(OUT, 'Y.f32'), Buffer.from(Y.buffer));
 writeFileSync(join(OUT, 'C.i32'), Buffer.from(C.buffer));
 writeFileSync(join(OUT, 'M.f32'), Buffer.from(M.buffer));
+writeFileSync(join(OUT, 'J.i32'), Buffer.from(J.buffer));
+writeFileSync(join(OUT, 'T.u8'), Buffer.from(TH.buffer));
 
-console.log(`Wrote ${COUNT} samples (${ARCHETYPES.length} sculpt archetypes + ${OPTION_C_ITEMS.length} Option C entries) to ${OUT}`);
+console.log(`Wrote ${COUNT} samples (${ARCHETYPES.length} sculpt archetypes + ${OPTION_C_ITEMS.length} Option C entries + ${THINGS.length} everyday things, ${ITEMS.length} items) to ${OUT}`);
 process.exit(0);

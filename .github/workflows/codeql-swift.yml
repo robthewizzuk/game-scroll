@@ -9,10 +9,10 @@ name: CodeQL (Swift)
 on:
   push:
     branches: [main]
-    paths: ['ios/**', 'plugins/*/ios/**', 'plugins/*/Package.swift', 'package-lock.json', '.github/workflows/codeql-swift.yml']
+    paths: ['ios/**', 'plugins/*/ios/**', 'plugins/*/Package.swift', 'package-lock.json', 'scripts/onnx-ios.mjs', '.github/workflows/codeql-swift.yml']
   pull_request:
     branches: [main]
-    paths: ['ios/**', 'plugins/*/ios/**', 'plugins/*/Package.swift', 'package-lock.json', '.github/workflows/codeql-swift.yml']
+    paths: ['ios/**', 'plugins/*/ios/**', 'plugins/*/Package.swift', 'package-lock.json', 'scripts/onnx-ios.mjs', '.github/workflows/codeql-swift.yml']
   schedule:
     - cron: '41 4 * * 1'  # Mondays
   workflow_dispatch:
@@ -40,6 +40,15 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+
+      # ONNX Runtime for plugins/npu, from Microsoft's NuGet package (checked by its SHA-256; 125 MB, so kept)
+      - uses: actions/cache@v6
+        with:
+          path: plugins/npu/ios/Frameworks
+          key: onnxruntime-ios-${{ hashFiles('scripts/onnx-ios.mjs') }}
+
+      - name: Fetch ONNX Runtime for iOS
+        run: npm run onnx-ios
 
       # Before CodeQL starts watching, so it only sees the Xcode build.
       - name: Install, and make the iOS project's generated parts

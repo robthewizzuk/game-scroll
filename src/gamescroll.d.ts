@@ -5191,10 +5191,17 @@ export interface ModelsPart {
    */
   icon(thing: Loose, o?: { size?: number; turn?: number; tilt?: number; background?: string; light?: number }): (HTMLCanvasElement & { ready: Promise<HTMLCanvasElement> }) | null;
   generate: {
-    (input: string | { x: number; y: number }[][] | { points: { x: number; y: number }[] }[] | Float32Array | { prompt?: string; text?: string; sketch?: { x: number; y: number }[][] | Float32Array; strokes?: { x: number; y: number }[][]; seed?: number }, o?: { seed?: number; temperature?: number; mode?: 'auto' | 'archetype' | 'freeform'; shape?: 'auto' | 'flat' | 'puffy' | 'round'; freeformThreshold?: number; depth?: number; bevel?: number; vary?: boolean; reskin?: boolean; uvTile?: number; simplify?: number; options?: Record<string, Loose>; targetSize?: number; anchor?: 'origin' | 'bottom' | 'center'; wear?: boolean | Record<string, Loose>; colour?: string; color?: string; res?: number; blend?: number; name?: string }): Loose;
+    (input: string | { x: number; y: number }[][] | { points: { x: number; y: number }[] }[] | Float32Array | { prompt?: string; text?: string; sketch?: { x: number; y: number }[][] | Float32Array; strokes?: { x: number; y: number }[][]; seed?: number }, o?: { seed?: number; temperature?: number; mode?: 'auto' | 'archetype' | 'freeform'; shape?: 'auto' | 'flat' | 'puffy' | 'round'; freeformThreshold?: number; depth?: number; bevel?: number; vary?: boolean; reskin?: boolean; uvTile?: number; simplify?: number; options?: Record<string, Loose>; targetSize?: number; anchor?: 'origin' | 'bottom' | 'center'; wear?: boolean | Record<string, Loose>; colour?: string; color?: string; res?: number; blend?: number; name?: string; /** Its main material's recipe ('crystal', 'wood', 'brushed'...): what 'made of' says. */ stuff?: string }): Loose;
+    /**
+     * The same thing changed by more words: 'bigger', 'tiny', 'tall', 'make it red', 'with spikes', 'no spikes', 'glowing', 'shiny', 'old', 'made of gold'.
+     * Made again from what it was asked as and the new words (the newer words win). A new thing; the old one is left as it was.
+     */
+    edit(thing: Loose, words: string, o?: Loose): Loose;
+    /** How a prompt is read: each word it never saw put as one it knows (the word map: 'kayak' a boat, 'flamingo' a pink bird; or spelt wrong: 'bananna'). swaps lists them, for saying "made a pink bird for flamingo". */
+    understood(input: Loose): { prompt: string; swaps: { word: string; as: string; colour?: string; spelt?: string }[] };
     spec(input: Loose, o?: Loose): AssetSpec;
     /** The best guesses, best first ("did you mean..."): up to n (3) things it can make, each with how sure it is of all it knows, and its spec (build one with gs.models.assemble(c.spec)). A drawing also gets itself made solid last ({ label: 'your drawing', freeform: true }). */
-    choices(input: Loose, o?: Loose & { n?: number }): { label: string; domain: string; kind: string | null; confidence: number | null; freeform?: boolean; spec: AssetSpec }[];
+    choices(input: Loose, o?: Loose & { n?: number }): { label: string; domain: string; kind: string | null; confidence: number | null; freeform?: boolean; /** One of the everyday things (an apple, a teapot, a guitar), drawn as its code says. */ thing?: boolean; spec: AssetSpec }[];
     /** Which words of a prompt the network learned and which it never saw ('pumpkin'), so a game can say it doesn't know a thing. Plurals count as their word. */
     known(input: Loose): { known: string[]; unknown: string[] };
     /** generate() without stopping the game: the mesh and textures made in background workers, the rest a few ms a frame (share: 4). For a thing asked for during play. */
@@ -5811,12 +5818,16 @@ export interface HearPart {
     shape: number[] | null;
   };
   /** Spoken commands. available is false on phones that can't listen on the phone itself: use touch then. */
-  Voice: new (o?: { words?: string[]; also?: Record<string, string[]>; language?: string }) => {
+  Voice: new (o?: { words?: string[]; also?: Record<string, string[]>; language?: string; /** Also keep whatever is said (text, next()): for gs.models.generate. */ free?: boolean }) => {
     available: boolean | null; listening: boolean; heard: string[];
     /** Call from a tap. Resolves to true if it's listening. */
     start(): Promise<boolean>; stop(): void;
     /** True once for each time the word was said (since the last call). */
     said(word: string): boolean;
+    /** free: what is being said now, as it is heard ('' between). */
+    readonly text: string;
+    /** free: the next thing said, whole, once it is finished ('a red dragon with wings'), oldest first; null when none. */
+    next(): string | null;
   };
 }
 
