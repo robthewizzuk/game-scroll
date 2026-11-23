@@ -1,5 +1,5 @@
-// The voice file (src/kit/talk-files.js): Pocket TTS 7M's weights, its word pieces and the voices, in one small
-// file of 8-bit numbers. scripts/talk-pack.mjs writes it from Kyutai's own files; src/kit/talk.js reads it.
+// The voice file (src/kit/talk-files.js): the model's weights (Phonon 31M; the 7M before it), its word pieces and the
+// voices, in one small file of 8-bit numbers. scripts/talk-pack.mjs writes it from Gradium's own files; src/kit/talk.js reads it.
 // Kit use only.
 //
 // Layout: 'GSVOICE1', a u32 (little end) header length, the header (JSON), then the numbers, each run starting on
@@ -28,22 +28,22 @@ function quantise(a, rows, group = 0) {
 // the decoder's weights get a scale for every 64 numbers along a row (measured: half the error of one a row, for 0.6 MB
 // more); the flow's keep one a row (so its takes stay as they were), and a voice's cache one a row of 128
 const GROUP = 64;
-const PROMPT = 224;   // numbers in a row of a voice's prompt (the flow's width)
+// (a row of a voice's prompt is the flow's width: 224 for the 7M, 512 for Phonon)
 
 /**
  * Writes the file: tensors { name: Float32Array with .shape }, pieces, scores, voices [{ name, kind, hz, lang, credit,
  * and prompts: { calm, angry, ... : Float32Array of rows of 224 } or pos, k: [8 layers of Float32Array], v }], about (shown in credits); mimi: the shape of the decoder where it is not
  * the 7M's own (pocket-tts.js MIMI_BIG: the 100M model's). Small tensors stay 32-bit.
  */
-export function pack({ tensors, pieces = [], scores = [], voices = [], about, mimi }) {
-  const blobs = [], header = { about, tensors: {}, pieces, scores, voices: [], ...(mimi ? { mimi } : {}) };
+export function pack({ tensors, pieces = [], scores = [], voices = [], about, mimi, flow, flowGroup = 0 }) {
+  const blobs = [], header = { about, tensors: {}, pieces, scores, voices: [], ...(mimi ? { mimi } : {}), ...(flow ? { flow } : {}) }, PROMPT = flow?.d || 224;
   let at = 0;
   const add = view => { const b = new Uint8Array(view.buffer, view.byteOffset, view.byteLength); const o = at; blobs.push([o, b]); at = align(at + b.length); return o; };
   for (const name of Object.keys(tensors).sort()) {
     const t = tensors[name], shape = t.shape || [t.length];
     if (t.length < 1024 || shape.length < 2) header.tensors[name] = { shape, type: 'f32', at: add(Float32Array.from(t)) };
     else {
-      const g = name.startsWith('mimi.') ? GROUP : 0, { q, s } = quantise(t, shape[0], g);
+      const g = name.startsWith('mimi.') ? GROUP : flowGroup, { q, s } = quantise(t, shape[0], g);
       header.tensors[name] = { shape, type: 'i8', ...(g ? { group: g } : {}), at: add(q), scales: add(s) };
     }
   }
@@ -74,7 +74,7 @@ export function unpack(bytes) {
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   if (new TextDecoder().decode(u8.subarray(0, 8)) !== MAGIC) throw new Error('voice: not a voice file');
   const n = new DataView(u8.buffer, u8.byteOffset).getUint32(8, true);
-  const header = JSON.parse(new TextDecoder().decode(u8.subarray(12, 12 + n))), start = align(12 + n);
+  const header = JSON.parse(new TextDecoder().decode(u8.subarray(12, 12 + n))), start = align(12 + n), PROMPT = header.flow?.d || 224;
   const buf = u8.buffer, base = u8.byteOffset + start;
   const f32 = (o, len) => new Float32Array(buf.slice(base + o, base + o + len * 4));
   const deq = (o, so, rows, len, group = 0) => {
@@ -91,6 +91,13 @@ export function unpack(bytes) {
     cache.set(name, a);
     return a;
   };
+  // an 8-bit weight as it is in the file, where it has one scale a row: { q: Int8Array, s: Float32Array } (else null),
+  // for maths that reads it 8-bit (gemm.js)
+  const raw = name => {
+    const t = header.tensors[name]; if (!t || t.type === 'f32' || t.group) return null;
+    const len = t.shape.reduce((a, b) => a * b, 1);
+    return { q: new Int8Array(buf, base + t.at, len), s: f32(t.scales, t.shape[0]) };
+  };
   const voices = {};
   for (const v of header.voices) {
     if (v.prompts) {
@@ -105,5 +112,5 @@ export function unpack(bytes) {
       get v() { void this.k; return vv; },
     };
   }
-  return { get, pieces: header.pieces, scores: header.scores, voices, cast: header.voices.map(({ name, kind, hz, lang, credit }) => ({ name, kind, hz, lang, credit })), about: header.about, mimi: header.mimi || null, forget: () => cache.clear() };
+  return { get, raw, pieces: header.pieces, scores: header.scores, voices, cast: header.voices.map(({ name, kind, hz, lang, credit }) => ({ name, kind, hz, lang, credit })), about: header.about, mimi: header.mimi || null, flow: header.flow || null, forget: () => cache.clear() };
 }

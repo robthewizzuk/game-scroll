@@ -74,6 +74,9 @@ import assert from 'node:assert/strict';
   v.hear('jumb', true); assert.ok(v.said('jump'), 'one letter off still counts');
   v.hear('jumped fir', true); assert.ok(!v.said('jump') && !v.said('fire'), 'but not other words');
   assert.ok(v.heard.length <= 8 && v.heard.at(-1) === 'jump', 'heard keeps the newest');
+  const free = new Voice({ free: true });
+  free.hear('a red', false); assert.ok(free.text === 'a red' && free.next() === null, 'free: what is being said now, nothing finished yet');
+  free.hear('a red dragon with wings', true); assert.ok(free.next() === 'a red dragon with wings' && free.next() === null && free.text === '', 'free: each thing said, once it is finished');
   console.log('voice: command matching ok');
 
   const { tidy, PhoneAI } = await import('../../src/kit/phoneai.js');

@@ -122,6 +122,7 @@ export function carPaintLook(m, s, o, { afterColor }) {
 /** m: a car's glass or lamp (still a classic material); s: its look; o: the mesh; afterColor: hd3d-gpu.js's. */
 export function carGlassLook(m, s, o, { afterColor }) {
   if (!s) return;
+  m.gsShadowHoles = true;   // (a holed pane is cut out of its shadow too: three's shadow shader, not the plain one, hd3d-gpu.js plainShadows)
   const u = s.uniforms, G = 'gsCarGlass', A = own(G, 'gsCgA'), SC = own(G, 'gsCgS'), SZ = own(G, 'gsCpB'), K = own(G, 'gsCgK'), Hs = [0, 1, 2, 3].map(i => own(G, 'gsCgH', i));
   const { p, n, fpm, T, B, wet } = base(A.y), lamp = step(A.z, 0);
   // the hits: (cracks, how dark a broken lamp is); a holed pane is gone near its hit

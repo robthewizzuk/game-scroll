@@ -61,7 +61,7 @@ icon(c, 'key', x, y, 16, { pixel: true, color: PAL[3] });           // hard pixe
 
 21 games use it (`node scripts/examples.mjs gs.icons` lists them). The shortest:
 
-`src/games/colour-word.js` (Colour Word Trap, Casual · Brain, 63 lines):
+`src/games/colour-word.js` (Colour Word Trap, Casual · Brain, 66 lines):
 
 ```js
 const { Feel } = gs.effects; const { Ready } = gs.rounds;
@@ -71,12 +71,12 @@ const { icon } = gs.icons;
       for (let i = 0; i < 3; i++) icon(c, 'heart', W / 2 - 28 + i * 28, 53, 20, { color: i < lives ? '#ff4d6d' : '#ffffff22' });
 ```
 
-`src/games/link-pairs.js` (Link Pairs, Casual · Matching, 71 lines):
+`src/games/crate-pusher.js` (Crate Pusher, Pocket · Puzzle, 73 lines):
 
 ```js
 const { Feel } = gs.effects;
 const { icon } = gs.icons;
 // …
-        c.fillStyle = s ? '#ffe9a8' : '#f3ead6'; c.beginPath(); c.roundRect(x + 3, y + 3, CS - 6, CS - 6, 8); c.fill(); c.fillStyle = '#c9bb98'; c.fil
-        c.fillStyle = `hsl(${HUES[g[i]]} 65% 42%)`; icon(c, ICONS[g[i]], x + CS / 2, y + CS / 2, 30, { color: `hsl(${HUES[g[i]]} 65% 42%)` }); }
+      feel.end(c, W, H);
+      c.fillStyle = R[0]; c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillText(`${Math.ceil(time)}s`, 4, 10); icon(c, 'anticlo
 ```

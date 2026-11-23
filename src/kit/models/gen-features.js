@@ -45,10 +45,12 @@ export const SCULPT_KINDS = Object.freeze(['sword', 'dagger', 'axe', 'shield', '
   'helm', 'bell', 'anchor', 'rocket', 'golem', 'pillar', 'gravestone', 'campfire', 'gemstone']);
 
 /** Every thing the network can name, one entry a (domain, kind): the sculpt archetypes, then each builder's kinds in
- * the schema's order. The item head (`wj`) gives one score each, so guesses never pair one domain with another's kind. */
-export function itemList(domains, domainKinds) {
+ * the schema's order, then the everyday things (gen-things.js THING_KINDS: sculpts drawn exactly, `thing: true`). The item
+ * head (`wj`) gives one score each, so guesses never pair one domain with another's kind. */
+export function itemList(domains, domainKinds, things = []) {
   const out = SCULPT_KINDS.map((kind, k) => ({ domain: 'sculpt', d: 0, kind, k }));
   domains.forEach((domain, d) => { if (d) (domainKinds[domain] || []).forEach((kind, k) => out.push({ domain, d, kind, k })); });
+  things.forEach(kind => out.push({ domain: 'sculpt', d: 0, kind, k: 0, thing: true }));
   return out;
 }
 
@@ -86,11 +88,14 @@ function l2norm(vec, offset, dim) {
  * - `[0..191]`: L2-normalized full-prompt bag of unigrams, prefixes, bigrams, and char 3-grams (modifiers + nouns)
  * - `[192..351]`: L2-normalized head-noun channel (last word + last bigram + char 3-grams) immune to adjective dilution
  */
+// words that say nothing about what a thing is: left out, so 'a flag' reads as 'flag' (a short name and an article in
+// front of it share too many letters with other words)
+const DETERMINER = new Set(['a', 'an', 'the', 'some', 'my', 'your', 'this', 'that']);
 export function textFeatures(prompt, out = new Float32Array(IN_TEXT_DIM)) {
   out.fill(0);
   if (typeof prompt !== 'string' || !prompt.trim()) return out;
   const clean = prompt.toLowerCase().replace(/[^a-z0-9\s-]/g, ' ').trim();
-  const words = clean.split(/[\s-]+/).filter(Boolean);
+  const all = clean.split(/[\s-]+/).filter(Boolean), kept = all.filter(w => !DETERMINER.has(w)), words = kept.length ? kept : all;   // ('a flag' is read as 'flag')
   if (!words.length) return out;
   for (let i = 0; i < words.length; i++) {
     const w = words[i];

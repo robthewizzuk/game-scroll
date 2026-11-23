@@ -44,13 +44,17 @@ Y = np.fromfile(os.path.join(DATA, 'Y.f32'), dtype=np.float32).reshape(N, OUT_CO
 C = np.fromfile(os.path.join(DATA, 'C.i32'), dtype=np.int32).reshape(N, NUM_CATS)
 M = np.fromfile(os.path.join(DATA, 'M.f32'), dtype=np.float32).reshape(N, OUT_CONT)
 
-J = (ITEM_OFF[C[:, 0]] + C[:, 1]).astype(np.int64)
-assert J.max() < N_ITEMS
+# each sample's item: written by build-dataset.mjs (J.i32), or from its domain and kind (older data, no everyday things)
+J_PATH, T_PATH = os.path.join(DATA, 'J.i32'), os.path.join(DATA, 'T.u8')
+J = np.fromfile(J_PATH, dtype=np.int32).astype(np.int64) if os.path.exists(J_PATH) else (ITEM_OFF[C[:, 0]] + C[:, 1]).astype(np.int64)
+# an everyday thing (gen-things.js): only its item and its domain are learned, its shapes are drawn in code
+TH = np.fromfile(T_PATH, dtype=np.uint8).astype(bool) if os.path.exists(T_PATH) else np.zeros(N, dtype=bool)
+assert J.max() < N_ITEMS and len(J) == N and len(TH) == N
 perm = np.random.permutation(N)
 n_val = max(500, N // 10)
 val_idx, tr_idx = perm[:n_val], perm[n_val:]
-X_tr, Y_tr, C_tr, M_tr, J_tr = X[tr_idx], Y[tr_idx], C[tr_idx], M[tr_idx], J[tr_idx]
-X_va, Y_va, C_va, M_va, J_va = X[val_idx], Y[val_idx], C[val_idx], M[val_idx], J[val_idx]
+X_tr, Y_tr, C_tr, M_tr, J_tr, TH_tr = X[tr_idx], Y[tr_idx], C[tr_idx], M[tr_idx], J[tr_idx], TH[tr_idx]
+X_va, Y_va, C_va, M_va, J_va, TH_va = X[val_idx], Y[val_idx], C[val_idx], M[val_idx], J[val_idx], TH[val_idx]
 
 print(f'gen3d-model v3: {len(X_tr)} train, {len(X_va)} val | in={IN_DIM}, hidden={HIDDEN}x3, cont=96+224(proto), cat=400+369(proto)', flush=True)
 
@@ -69,7 +73,7 @@ for idx, d in enumerate(CAT_DEFS):
   cat_slices.append((idx, name, off, off + n, d.get('slot'), d.get('prim'), w))
   off += n
 
-def build_act_matrix(c_arr):
+def build_act_matrix(c_arr, th=None):
   act = np.ones((len(c_arr), NUM_CATS), dtype=np.float32)
   dom = c_arr[:, 0]
   sh_cnt = c_arr[:, 3]
@@ -88,10 +92,11 @@ def build_act_matrix(c_arr):
       act[:, idx] = a.astype(np.float32)
     elif prim is not None:
       act[:, idx] = ((dom == 0) & (prim < sh_cnt)).astype(np.float32)
+  if th is not None: act[th, 1:] = 0.0   # (an everyday thing: its domain only, besides its item)
   return act
 
-ACT_tr = build_act_matrix(C_tr)
-ACT_va = build_act_matrix(C_va) > 0.5
+ACT_tr = build_act_matrix(C_tr, TH_tr)
+ACT_va = build_act_matrix(C_va, TH_va) > 0.5
 ARANGE_B = np.arange(BATCH)
 
 def kaiming(fan_in, fan_out):
@@ -244,10 +249,13 @@ def eval_model(p=params, subset_mask=None):
     if mask.any():
       pred = zk[:, s:e].argmax(axis=1)
       metrics[name] = float((pred[mask] == C_sub[mask, idx]).mean())
-  metrics['item'] = float((cache[-1].argmax(axis=1) == J_va[sub]).mean())
+  hit = cache[-1].argmax(axis=1) == J_va[sub]
+  metrics['item'] = float(hit.mean())
+  th, nt = TH_va[sub], ~TH_va[sub]
+  if th.any(): metrics['thing'] = float(hit[th].mean())
   mae = float((np.abs(yc - Y_sub) * M_sub).sum() / M_sub.sum())
-  metrics['wear_mae'] = float(np.abs(yc[:, WEAR_IDX] - Y_sub[:, WEAR_IDX]).mean())
-  metrics['col_mae'] = float(np.abs(yc[:, COL_IDX] - Y_sub[:, COL_IDX]).mean())
+  metrics['wear_mae'] = float(np.abs(yc[nt][:, WEAR_IDX] - Y_sub[nt][:, WEAR_IDX]).mean())
+  metrics['col_mae'] = float(np.abs(yc[nt][:, COL_IDX] - Y_sub[nt][:, COL_IDX]).mean())
   pm = (M_sub[:, PRIM_SLICE] > 1.0)
   metrics['prim_mae'] = float(np.abs(yc[:, PRIM_SLICE] - Y_sub[:, PRIM_SLICE])[pm].mean()) if pm.any() else 0.0
   return metrics, mae
@@ -293,7 +301,7 @@ for ep in range(EPOCHS):
     dt = time.time() - t0
     print(
       f'epoch {ep+1:2d}/{EPOCHS} ({dt:4.1f}s) loss {ep_loss/n_batches:.3f} | '
-      f'dom {mets.get("domain",0)*100:5.1f}% kind {mets.get("kind",0)*100:5.1f}% item {mets.get("item",0)*100:5.1f}% '
+      f'dom {mets.get("domain",0)*100:5.1f}% kind {mets.get("kind",0)*100:5.1f}% item {mets.get("item",0)*100:5.1f}% thing {mets.get("thing",0)*100:5.1f}% '
       f'rec0 {mets.get("s0_recA",0)*100:5.1f}% prim0 {mets.get("p0_kind",0)*100:5.1f}% '
       f'wear {mets.get("wear_mae",0):.4f} col {mets.get("col_mae",0):.4f} prim {mets.get("prim_mae",0):.4f}',
       flush=True
@@ -362,6 +370,8 @@ model_obj = {
   'outCont': OUT_CONT,
   'outCat': OUT_CAT,
   'items': N_ITEMS,
+  'things': meta.get('things', []),
+  'domainKinds': meta.get('domainKinds', {}),   # (the builders' kinds as it learned them: new kinds later do not shift its items)
   'words': ' '.join(meta.get('vocab', [])),
   'layers': layers_meta,
   'data': base64.b64encode(bytes(blob)).decode('ascii'),

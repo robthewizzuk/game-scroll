@@ -38,7 +38,7 @@ form a row you reorder by dragging.
 
 1 game uses it (`node scripts/examples.mjs gs.drag` lists them). The shortest:
 
-`src/games/hand-sort.js` (Hand Sort, Casual · Cards, 93 lines):
+`src/games/hand-sort.js` (Hand Sort, Casual · Cards, 101 lines):
 
 ```js
 const { sfx, notes } = gs.sound;
@@ -54,10 +54,12 @@ const { Drag } = gs.drag;
     drags = 0; tmax = time = 8 + n * 2.4;
     drag.on('drop', () => { drags++; sfx(400 + drags * 20, .04, 'triangle', .03); haptic('tick'); check(); }).on('pick', () => { sfx(700, .02, 'square
 // …
+        drag.list.x += dx; for (const p of drag.pieces) { p.x += dx; p.home.x += dx; p.h = ch; }
+        drag.layout();
+// …
       feel.update(dt); if (feel.frozen) return;
       t += dt; drag.update(dt);
 // …
     },
     down(x, y, id) { if (!banner) drag.down(x, y, id); },
-    move(x, y, p, id) { drag.move(x, y, id); },
 ```

@@ -9,9 +9,30 @@ import { ASSEMBLE_SCHEMA, decodeSpec, assemble } from './assemble.js';
 import { IN_DIM, OUT_CONT_DIM, CAT_DEFS, SCULPT_KINDS, itemList, encodeInput } from './gen-features.js';
 import { vehicle } from './vehicles.js';
 import { simplifierReady } from './sculpt-arrays.js';
+import { THING_KINDS, thingOf, thingSpec } from './gen-things.js';
+import { coat } from './gen-detail.js';
+import { changesOf, planOf, together, change } from './gen-change.js';
 
 // (the simplifier comes in with the weights: a generated sculpt is thinned the same wherever it is made)
-const model = lazy('3D generator', () => Promise.all([import('./gen-model.js'), simplifierReady.catch(() => {})]).then(([m]) => unpack(m.GEN_MODEL)));
+// (and the word map: words it never saw, to the names it knows, gen-words.js)
+const model = lazy('3D generator', () => Promise.all([import('./gen-model.js'), import('./gen-words.js'), simplifierReady.catch(() => {})]).then(([m, w]) => ({ ...unpack(m.GEN_MODEL), ...wordMap(w) })));
+function wordMap({ WORDS, NAMES, COLOURS, KEEP = [], REAL = null }) {
+  const map = new Map();
+  for (const r of WORDS.split(',')) { const [w, rest] = r.split(':'), [n, c] = rest.split('.'); map.set(w, { as: NAMES[+n], colour: c === undefined ? null : COLOURS[+c] }); }
+  const keep = KEEP.length ? new RegExp(`\\b(${KEEP.join('|')})(e?s)?\\b`, 'gi') : null;
+  let real = null;
+  if (REAL) { const bin = atob(REAL.bits), bits = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bits[i] = bin.charCodeAt(i); real = { ...REAL, bits }; }
+  return { map, keep, real };
+}
+// a real word near one it knows ('skull' by 'scull'): a Bloom filter (word-map.py bloom(), hashed the same way)
+function realWord(net, w) {
+  const r = net.real; if (!r) return false;
+  let a = 0x811c9dc5, b = 0x01000193 ^ w.length;
+  for (let i = 0; i < w.length; i++) { const c = w.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ c, 0x5bd1e995) ^ (b >>> 15); }
+  a >>>= 0; b = (b | 1) >>> 0;
+  for (let i = 0; i < r.k; i++) { const j = (a + i * b) % r.m; if (!(r.bits[j >> 3] & (1 << (j & 7)))) return false; }
+  return true;
+}
 
 function unpack(raw) {
   const bin = atob(raw.data);
@@ -52,6 +73,8 @@ function unpack(raw) {
     outCont: raw.outCont || OUT_CONT_DIM,
     outCat: raw.outCat,
     items: raw.items || 0,
+    things: raw.things || null,   // (the everyday things' keys, in the order it learned them)
+    domainKinds: raw.domainKinds || null,   // (the builders' kinds, in the order it learned them)
     words: new Set((raw.words || '').split(' ').filter(Boolean)),
     W,
   };
@@ -182,10 +205,11 @@ export function packTensor320(yc, zk, o = {}, force = null) {
   const DOMAINS = ASSEMBLE_SCHEMA.domains;
   const domIdx = Math.min(DOMAINS.length - 1, picks.domain.idx);
   const domain = DOMAINS[domIdx] || 'sculpt';
-  const kinds = ASSEMBLE_SCHEMA.domainKinds[domain];
+  const kinds = ASSEMBLE_SCHEMA.domainKinds[domain], learned = model.get().domainKinds?.[domain] || kinds;
   out[0] = domIdx / (DOMAINS.length - 1);
   if (kinds && kinds.length > 1) {
-    const k = Math.min(kinds.length - 1, picks.kind.idx);
+    // (the kind it learned by name, placed in today's list: a kind added since moves none of the others)
+    const k = Math.max(0, kinds.indexOf(learned[Math.min(learned.length - 1, picks.kind.idx)]));
     out[1] = k / (kinds.length - 1);
   } else {
     out[1] = 0;
@@ -397,7 +421,10 @@ function strokesToFreeformShapes(rawStrokes, matCount = 1, depth = 0.16, bevel =
 }
 
 let ITEMS = null;
-const items = () => ITEMS || (ITEMS = itemList(ASSEMBLE_SCHEMA.domains, ASSEMBLE_SCHEMA.domainKinds));
+const KNOWN_THING = new Set(THING_KINDS);
+// (the everyday things in the order the weights learned them, by name: one added to or taken from gen-things.js since
+// the network was taught is never guessed rather than shifting every other thing's guess by one)
+const items = () => ITEMS || (ITEMS = itemList(ASSEMBLE_SCHEMA.domains, model.get().domainKinds || ASSEMBLE_SCHEMA.domainKinds, model.get().things || THING_KINDS));   // (by what it learned: a kind added since is never guessed, nor shifts the rest)
 
 function softmax(v, off = 0, n = v.length - off) {
   let mx = -Infinity;
@@ -422,7 +449,7 @@ function ranked(zk, zj) {
     list.forEach((t, i) => { sum += (p[i] = pd[t.d] * pk[t.k]); });
     for (let i = 0; i < p.length; i++) p[i] /= sum || 1;
   }
-  return list.map((item, i) => ({ item, p: p[i] })).sort((a, b) => b.p - a.p);
+  return list.slice(0, p.length).map((item, i) => ({ item, p: p[i] })).filter(r => (r.item.thing ? KNOWN_THING.has(r.item.kind) : !ASSEMBLE_SCHEMA.domainKinds[r.item.domain] || ASSEMBLE_SCHEMA.domainKinds[r.item.domain].includes(r.item.kind))).sort((a, b) => b.p - a.p);   // (weights made before the everyday things: without them)
 }
 
 /** The sculpt geometry head as if sure of archetype k (one column of its weights: 593 numbers, not the whole network). */
@@ -445,7 +472,7 @@ function inferWithConfidence(input, o = {}) {
   const fwd = runForward(net, x);
   if (fwd.zj) {
     const best = ranked(fwd.zk, fwd.zj)[0];
-    return { tensor: tensorFor(net, x, fwd, best.item, o), confidence: best.p };
+    return { tensor: best.item.thing ? packTensor320(fwd.yc, fwd.zk, o) : tensorFor(net, x, fwd, best.item, o), confidence: best.p, thing: best.item.thing ? best.item.kind : null };
   }
   const tensor = packTensor320(fwd.yc, fwd.zk, o);
   const pDom = softmaxTopProb(fwd.zk, 0, 8);
@@ -464,9 +491,10 @@ function steady(v) {
 }
 
 function buildFinalSpec(input, o = {}, inferred = null) {
-  const { tensor, confidence } = inferred || inferWithConfidence(input, o);
-  const spec = steady(decodeSpec(tensor, o));
+  const { tensor, confidence, thing } = inferred || inferWithConfidence(input, o);
+  // an everyday thing (gen-things.js) is drawn as its code says; the network only said which one
   const strokes = extractStrokes(input);
+  const spec = thing && !(o.mode === 'freeform' && strokes) ? thingSpec(thing, { seed: o.seed }) : steady(decodeSpec(tensor, o));   // (freeform is for a drawing: a prompt alone is still its thing)
   const mode = o.mode ?? 'auto';
   const thresh = o.freeformThreshold ?? 0.42;
   const useFreeform = !!strokes && (
@@ -526,6 +554,68 @@ const STYLE_WORD = {
   helicopter: { ambulance: 'medic', air: 'medic' },
 };
 const promptOf = input => typeof input === 'string' ? input : (input && typeof input === 'object' && !ArrayBuffer.isView(input) && typeof (input.prompt ?? input.text) === 'string' ? input.prompt ?? input.text : '');
+const withPrompt = (input, prompt) => typeof input === 'string' ? prompt : { ...input, prompt, text: undefined };
+// a word's own forms: 'mice' 'knives' 'berries' 'boxes' 'cats' are 'mouse' 'knife' 'berry' 'box' 'cat'
+const IRREGULAR = { mice: 'mouse', geese: 'goose', teeth: 'tooth', feet: 'foot', men: 'man', women: 'woman', children: 'child', cacti: 'cactus', fungi: 'fungus', dice: 'dice', oxen: 'ox' };
+const formsOf = w => [w, IRREGULAR[w], w.replace(/ies$/, 'y'), w.replace(/ves$/, 'fe'), w.replace(/ves$/, 'f'), w.replace(/es$/, ''), w.replace(/s$/, '')].filter(Boolean);
+// words that are never a thing misspelt ('with' is not 'wish')
+const PLAIN = new Set(('a an the some my your his her its our their this that these those one two three four five six seven eight nine ten ' +
+  'and or but with without of on in into onto at by for from to up down over under above below inside outside out off near next behind ' +
+  'it is are was be made make makes like very really quite so too much more most less few lot lots all any each every no not ' +
+  'big bigger biggest small smaller smallest large larger huge giant tiny little long longer short shorter tall taller wide wider ' +
+  'thin thinner fat fatter flat round heavy light old new young shiny dull matte glowing bright dark spiky spikes spikey ' +
+  'please can could you me i we want give get have has had who what which where when how why yes').split(' '));
+// edits a word is from another, letters added, dropped, changed or swapped (only up to `max`: it stops past it)
+function edits(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev2 = null, prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]; let low = i;
+    for (let j = 1; j <= b.length; j++) {
+      let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (prev2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, prev2[j - 2] + 1);
+      cur.push(v); if (v < low) low = v;
+    }
+    if (low > max) return max + 1;
+    prev2 = prev; prev = cur;
+  }
+  return prev[b.length];
+}
+/**
+ * How a prompt is read: each word the network never saw put as one it knows. A word in the word map (gen-words.js: some
+ * 3,000 nouns, from WordNet and GloVe) becomes the name it is nearest ('kayak' a boat, 'beagle' a hound), with its colour
+ * when the word says one and the prompt names none ('flamingo': a pink bird); a word a letter or two from one it knows
+ * ('bananna', 'drgaon') becomes that word. { prompt, swaps: [{ word, as, colour? }] }.
+ */
+function readPrompt(text) {
+  const net = model.get(), { words, map } = net, swaps = [];
+  if (!text || !map) return { prompt: text || '', swaps };
+  const all = net.spell || (net.spell = [...words, ...map.keys()]);
+  const hasColour = COLOUR_WORD.test(text), whole = [];   // (names it knows are left whole: 'lion beast', 'wine glass')
+  if (net.keep) for (const m of text.matchAll(net.keep)) whole.push([m.index, m.index + m[0].length]);
+  const out = text.replace(/[A-Za-z]+/g, (raw, at) => {
+    const w = raw.toLowerCase(), forms = formsOf(w);
+    if (PLAIN.has(w) || whole.some(([a, b]) => at >= a && at < b) || forms.some(f => NAMED_COLOUR[f] || THING_STUFF[f])) return raw;
+    let hit = forms.map(f => map.get(f)).find(Boolean), word = w;
+    if (!hit && forms.some(f => words.has(f))) return raw;   // (a word it read: 'lion' it read only in 'lion beast', so the map has it)
+    if (!hit && w.length >= 6 && !realWord(net, w)) {   // two words run together ('firetruck', 'icecream'): both halves ones it knows
+      const knows = p => p.length >= 3 && formsOf(p).some(f => words.has(f) || map.has(f));
+      for (let i = 3; i <= w.length - 3; i++) if (knows(w.slice(0, i)) && knows(w.slice(i))) { const two = w.slice(0, i) + ' ' + w.slice(i); swaps.push({ word: w, as: two }); return two; }
+    }
+    if (!hit && w.length >= 4 && !realWord(net, w)) {   // spelt wrong: the nearest word it knows (or maps), one edit for a short word, two for a long one
+      const max = w.length >= 7 ? 2 : 1;
+      let best = null, bd = max + 1;
+      for (const c of all) { if (Math.abs(c.length - w.length) > max) continue; const d = edits(w, c, max); if (d < bd || (d === bd && best && c[0] === w[0] && best[0] !== w[0])) { bd = d; best = c; } }
+      if (best) { word = best; if (words.has(best)) { swaps.push({ word: w, as: best }); return best; } hit = map.get(best); }
+    }
+    if (!hit) return raw;
+    const colour = !hasColour && hit.colour ? hit.colour : null;
+    swaps.push({ word: w, as: hit.as, ...(colour ? { colour } : {}), ...(word !== w ? { spelt: word } : {}) });
+    return (colour ? colour + ' ' : '') + hit.as;
+  });
+  return { prompt: out, swaps };
+}
+const read = input => { const t = promptOf(input); if (!t) return input; const r = readPrompt(t); return r.prompt === t ? input : withPrompt(input, r.prompt); };
 /**
  * A builder's thing (prop, weapon, vehicle, building, fort, creature, tree) keeps the builder's own materials, made for
  * each of its parts (a car's glass, tyres and lamps, a crate's planks and its ageing). A surface named in the prompt
@@ -535,12 +625,16 @@ const promptOf = input => typeof input === 'string' ? input : (input && typeof i
  * the network picked is kept on the spec as suggested.
  */
 function builderSpec(spec, input, o) {
+  if (spec.thing) return thingWords(spec, input, o);
   if (spec.domain === 'sculpt') {   // (thinned by a millimetre a metre: 25,000 triangles of mushroom are 5,000, the same picture)
-    const out = { simplify: .001, ...spec }, named = o.colour === undefined && o.color === undefined && promptOf(input).toLowerCase().split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).find(Boolean);
-    // a colour named is its main material's, exactly (a 'golden crown' came out green: 'golden crown' is also one of its names)
-    if (named && Array.isArray(out.materials) && Array.isArray(out.materials[0]) && out.materials[0][1]) {
-      out.materials = [[out.materials[0][0], { ...out.materials[0][1], colour: named }], ...out.materials.slice(1)];
-      out.colour = named;
+    const out = { simplify: .001, ...spec }, named = o.colour ?? o.color ?? promptOf(input).toLowerCase().split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).find(Boolean);
+    // a colour named is its main material's, exactly (a 'golden crown' came out green: 'golden crown' is also one of its names);
+    // a stuff it is made of (o.stuff: 'made of ice') its main material's recipe
+    if ((named || o.stuff) && Array.isArray(out.materials) && Array.isArray(out.materials[0])) {
+      const [rec, look = {}] = out.materials[0], next = { ...look, ...(named ? { colour: named } : {}) };
+      if (o.stuff && !named) delete next.colour;
+      out.materials = [[o.stuff || rec, next], ...out.materials.slice(1)];
+      if (named) out.colour = named;
     }
     return out;
   }
@@ -550,7 +644,8 @@ function builderSpec(spec, input, o) {
   // its own (a barrel's hoops stay iron); not when the builder is already made of it (a brick house)
   const said = text.match(SURFACE_WORD), asked = o.reskin ?? (!!said && !String(out.kind || '').includes(said[1].toLowerCase().replace(/(ic|ed|y|s)$/, '')));
   if (out.materials) out.suggested = out.materials;
-  if (asked && out.materials?.length) out.materials = o.reskin ? out.materials : { main: out.materials[0] };
+  if (o.stuff) out.materials = { main: [o.stuff, o.colour ?? o.color ? { colour: o.colour ?? o.color } : {}] };   // ('a car made of ice': its body ice)
+  else if (asked && out.materials?.length) out.materials = o.reskin ? out.materials : { main: out.materials[0] };
   else delete out.materials;
   const words = text.toLowerCase().split(/[^a-z]+/).filter(Boolean);
   const metal = words.map(w => METAL_WORD[w]).find(Boolean), other = words.some(w => COLOUR_WORD.test(w) && !METAL_WORD[w]);
@@ -576,18 +671,154 @@ function builderSpec(spec, input, o) {
   return out;
 }
 
+// What an everyday thing is made of when the prompt says ('a wooden apple', 'a stone duck', 'a golden banana'): its
+// main material's recipe; a metal named is shiny metal in that metal's colour
+const THING_STUFF = {
+  rust: 'rust', rusty: 'rust', rusted: 'rust', corroded: 'rust', runic: 'runes', rune: 'runes', runes: 'runes', crystal: 'crystal', crystalline: 'crystal',
+  quartz: 'crystal', glass: 'crystal', ice: 'crystal', icy: 'crystal', frozen: 'crystal', dragonscale: 'scales', scaled: 'scales', scales: 'scales', scaly: 'scales',
+  reptile: 'scales', striped: 'stripes', stripes: 'stripes', stripy: 'stripes', candy: 'stripes', metallic: 'metal', metal: 'metal', forged: 'metal', iron: 'metal',
+  steel: 'brushed', tin: 'brushed', stone: 'stone', granite: 'stone', rock: 'stone', marble: 'marble', brick: 'brick', masonry: 'brick', concrete: 'concrete',
+  cement: 'concrete', wood: 'wood', wooden: 'wood', timber: 'planks', plank: 'planks', bark: 'bark', plastic: 'plastic', rubber: 'rubber',
+  leather: 'leather', fabric: 'fabric', cloth: 'fabric', furry: 'fabric', woolly: 'fabric', knitted: 'fabric', paper: 'cardboard', cardboard: 'cardboard',
+  snow: 'snow', snowy: 'snow', sand: 'sand', sandy: 'sand', mud: 'dirt', muddy: 'dirt', straw: 'thatch', carbon: 'carbon', diamond: 'crystal',
+};
+function thingWords(spec, input, o) {
+  const t = thingOf(spec.thing);
+  let text = ' ' + promptOf(input).toLowerCase().replace(/[^a-z]+/g, ' ') + ' ';
+  for (const n of t?.names || []) text = text.replace(' ' + n + ' ', ' ');   // ('glass of water' is not made of glass)
+  const words = text.split(' ').filter(Boolean), out = { ...spec };
+  const stuff = o.stuff || words.map(w => THING_STUFF[w]).find(Boolean), metal = !o.stuff && words.map(w => METAL_WORD[w]).find(Boolean);
+  const named = o.colour ?? o.color ?? words.map(w => !METAL_WORD[w] && NAMED_COLOUR[w]).find(Boolean);
+  const [rec, look = {}] = out.materials[0];
+  const main = [metal ? 'brushed' : stuff || rec, { ...look, ...(metal ? { colour: metal } : {}), ...(named ? { colour: named } : !metal && stuff && stuff !== rec ? { colour: undefined } : {}) }];
+  if (main[1].colour === undefined) delete main[1].colour;   // (a stuff named and no colour: the stuff's own colour)
+  if (main[0] !== rec) { delete main[1].sss; delete main[1].clear; delete main[1].rough; }   // (made of something else: not its skin's finish)
+  out.materials = [main, ...out.materials.slice(1)];
+  if (named) out.colour = named;
+  return out;
+}
+
+// what a thing is made of, from the words after 'made of' ('ice', 'gold', 'cheese'): { stuff, colour }, or null
+const ICE = { ice: '#cfe8f4', icy: '#cfe8f4', frozen: '#cfe8f4', glass: '#d8ecf2', snow: '#f4f6f8', diamond: '#e8f4ff' };
+function stuffOf(text) {
+  const net = model.get(), words = String(text).toLowerCase().split(/[^a-z]+/).filter(Boolean).flatMap(formsOf);
+  const metal = words.map(w => METAL_WORD[w]).find(Boolean); if (metal) return { stuff: 'brushed', colour: metal };
+  const st = words.find(w => THING_STUFF[w]);
+  if (st) return { stuff: THING_STUFF[st], ...(ICE[st] ? { colour: ICE[st] } : {}), ...(words.map(w => NAMED_COLOUR[w]).find(Boolean) ? { colour: words.map(w => NAMED_COLOUR[w]).find(Boolean) } : {}) };
+  // a thing's own stuff ('a house made of cheese', 'a car made of bananas')
+  for (const w of words) {
+    const name = THING_NAME().get(w) || THING_NAME().get(net.map?.get(w)?.as);
+    if (name) { const [rec, look = {}] = thingOf(name).materials[0]; return { stuff: rec, ...(look.colour ? { colour: look.colour } : {}) }; }
+  }
+  return null;
+}
+let TN = null;
+const THING_NAME = () => TN || (TN = new Map(THING_KINDS.flatMap(k => thingOf(k).names.map(n => [n, k]))));
+// names with a joining word in them that are one thing ('lock and key', 'corn on the cob')
+let KEEP = null;
+const keep = () => KEEP || (KEEP = [...THING_NAME().keys()].filter(n => /\b(and|on|with|under|made of)\b/.test(n)));
+// words that say what a thing is like, not what it is: a side of a prompt made only of these is not a thing of its own
+// ('black and white cow' is one cow, 'a sword with runes' one sword)
+const LIKE = new Set('magic magical royal mossy snowy frozen ancient haunted enchanted cursed holy sacred evil dark light fire fiery flaming icy mystic arcane wooden golden glowing old new rusty shiny'.split(' '));
+function isThing(text) {
+  const { words, map } = model.get();
+  const all = String(text).toLowerCase().split(/[^a-z]+/).filter(Boolean);   // (a stuff word last is the thing: 'a rock', 'an ice cube'; first, what it is made of: 'rock candy')
+  return all.some((w, i) => !PLAIN.has(w) && !LIKE.has(w) && !NAMED_COLOUR[w] && !METAL_WORD[w] && (!THING_STUFF[w] || i === all.length - 1) && formsOf(w).some(f => words.has(f) || map?.has(f) || THING_NAME().has(f)));
+}
+
 export function generate(input, o = {}) {
-  const built = buildFinalSpec(input, o), tensor = built.tensor, spec = builderSpec(built.spec, input, o);
+  const said = o.said ?? promptOf(input);   // (the words as asked, before the word map: 'a wolf' is a wolf to the creature builder)
+  input = read(input);
+  const text = promptOf(input);
+  if (text) {
+    // two things in one prompt ('a sword with a dragon on it', 'a cat on a table', 'a dog and a cat'), or one made of something
+    const plan = planOf(text, keep()), asked = said ? planOf(said, keep()) : plan, same = !!asked.other === !!plan.other;
+    if (plan.other && isThing(plan.prompt)) {
+      if (plan.how === 'made') { const st = stuffOf(plan.other); if (st) return generate(withPrompt(input, plan.prompt), { ...st, ...o, said: same ? asked.prompt : undefined }); }
+      else if (isThing(plan.other)) {
+        const a = generate(withPrompt(input, plan.prompt), { ...o, said: same ? asked.prompt : undefined }), b = generate(plan.other, { ...o, colour: undefined, color: undefined, stuff: undefined, said: same ? asked.other : undefined });
+        const g = together(a, b, plan.how);
+        g.userData.generatedSpec = { ...a.userData.generatedSpec, with: { how: plan.how, spec: b.userData.generatedSpec } };
+        g.userData.generatedInput = input;
+        return g;
+      }
+    }
+    // the words that change it (a size, spikes, a glow, a shine, its age): put on after it is made
+    const ch = changesOf(text);
+    if (ch.prompt && ch.prompt !== text.toLowerCase().trim()) input = withPrompt(input, ch.prompt);
+    const obj = make(input, { ...(ch.wear !== null && o.wear === undefined ? { ...o, wear: ch.wear } : o), said });
+    obj.userData.generatedInput = withPrompt(input, text);
+    return change(obj, ch);
+  }
+  return make(input, o);
+}
+// animals the creature builder makes (bones, fur, skin, ways to move) rather than a sculpt of one: by the word asked for, a
+// thing the network picked or a creature it guessed ('a panther' a black leopard, 'a unicorn' a white horse with a horn).
+// A toy, a statue or one made of something ('a lion made of gold') stays the sculpt.
+const LIKE_WORDS = {
+  lion: 'lion', lions: 'lion', lioness: 'lion', tiger: 'tiger', tigers: 'tiger', tigress: 'tiger', leopard: 'leopard', leopards: 'leopard', cheetah: 'leopard',
+  jaguar: 'leopard', panther: ['leopard', { colour: '#1c1a1a', accent: '#0c0a0a' }], wolf: 'wolf', wolves: 'wolf', fox: 'fox', foxes: 'fox', panda: 'panda',
+  pandas: 'panda', zebra: 'zebra', zebras: 'zebra', giraffe: 'giraffe', giraffes: 'giraffe', hippo: 'hippo', hippos: 'hippo', hippopotamus: 'hippo',
+  rhino: 'rhino', rhinos: 'rhino', rhinoceros: 'rhino', elephant: 'elephant', elephants: 'elephant', mammoth: ['elephant', { colour: '#6a4a32', accent: '#3a2a1c' }],
+  camel: 'camel', camels: 'camel', sheep: 'sheep', lamb: 'sheep', ram: ['sheep', { build: { horns: 'curved' } }], crocodile: 'crocodile', alligator: 'crocodile',
+  croc: 'crocodile', monkey: 'monkey', monkeys: 'monkey', chimp: 'monkey', chimpanzee: 'monkey', ape: 'monkey', baboon: 'monkey', orangutan: ['monkey', { colour: '#a8582a' }],
+  gorilla: ['monkey', { colour: '#2a2624', belly: '#5a5048', build: { tail: 0, head: .15, sw: .2, cw: .16 }, size: 1.7 }], donkey: ['horse', { colour: '#8a8480', size: 1.6 }],
+  unicorn: ['horse', { colour: '#f4f2f0', accent: '#e8d8f0', build: { horns: 'unicorn' } }], horse: 'horse', pony: ['horse', { size: 1.5 }],
+};
+const NOT_ALIVE = /\b(toy|toys|plush|plushie|stuffed|teddy|cuddly|soft|figure|figurine|statue|sculpture|ornament|model|made|carved|wooden|stone|golden|gold|silver|metal|ice|glass|crystal|robot|robotic|mechanical|balloon|cartoon)\b/;
+// the sculpt that is a toy, a statue or a carving of each ('a toy lion', 'a golden elephant')
+const FIGURE = { lion: 'lion', tiger: 'tiger', leopard: 'tiger', hippo: 'hippo', rhino: 'rhino', elephant: 'elephant', monkey: 'monkey', sheep: 'sheep', zebra: 'horse figure', giraffe: 'horse figure', camel: 'horse figure', horse: 'horse figure', bear: 'teddy bear' };
+// the animal a prompt's last word names ({ like, ...its options, alive }), or null
+function animalOf(text, o = {}) {
+  const words = String(text || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim().split(' '), v = LIKE_WORDS[words[words.length - 1]];
+  if (!v) return null;
+  return { ...(Array.isArray(v) ? { like: v[0], ...v[1] } : { like: v }), alive: !o.stuff && !NOT_ALIVE.test(' ' + words.join(' ') + ' ') };
+}
+// what make() builds, by the network and the words: { spec, tensor }
+function wordsSpec(input, o) {
+  const built = buildFinalSpec(input, o), tensor = built.tensor, animal = animalOf(o.said ?? promptOf(input), o);
+  if (animal && !animal.alive && FIGURE[animal.like] && built.spec.thing !== FIGURE[animal.like]) built.spec = thingSpec(FIGURE[animal.like], { seed: o.seed });   // (a toy lion is the lion sculpt, whatever else 'toy' brought to mind)
+  let spec = builderSpec(built.spec, input, o);
+  if (animal?.alive) {   // (the creature builder's own: its colour from the words, or its coat)
+    delete animal.alive;
+    const { like, size, ...look } = animal, named = (o.said ?? promptOf(input)).toLowerCase().split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).find(Boolean);
+    spec = { domain: 'creature', kind: like, seed: spec.seed, anchor: 'bottom', ...(named ? { colour: named } : {}), options: { ...look, ...(size ? { size } : {}) } };
+  }
+  return { spec, tensor };
+}
+function make(input, o) {
+  const { spec, tensor } = wordsSpec(input, o);
   const overrides = {};
   for (const k of ['targetSize', 'anchor', 'wear', 'colour', 'color', 'res', 'blend', 'seed', 'vary', 'name', 'options', 'uvTile', 'simplify']) {
     if (o[k] !== undefined) overrides[k] = o[k];
   }
   const finalSpec = Object.keys(overrides).length ? { ...spec, ...overrides } : spec;
   const obj = assemble(finalSpec);
+  if (finalSpec.thing) coat(obj, finalSpec);   // (a lion's fur, a mane: gen-detail.js)
   obj.userData.generatedSpec = finalSpec;
   obj.userData.generatedTensor = tensor;
+  obj.userData.generatedInput = input;
   return obj;
 }
+
+/**
+ * The same thing changed by more words ('bigger', 'make it red', 'with spikes', 'no spikes', 'made of gold', 'glowing',
+ * 'old'): made again from what it was asked as and the new words, the newer words winning (a red car made blue is blue).
+ * Returns a new thing (the old one is left as it was).
+ */
+generate.edit = function edit(thing, words, o = {}) {
+  const was = thing?.userData?.generatedInput, before = promptOf(was ?? '');
+  const more = String(words || ''), t = more.toLowerCase(), extra = {};
+  const col = t.split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).filter(Boolean).pop(); if (col) extra.colour = col;
+  const made = t.match(/\b(?:made|built|carved)\s+(?:out\s+)?(?:of|from)\s+(.+)$/) || t.match(/\b(?:into|turn it into)\s+(.+)$/);
+  if (made) { const st = stuffOf(made[1]); if (st) Object.assign(extra, st); }
+  else { const st = t.split(/[^a-z]+/).find(w => THING_STUFF[w] || METAL_WORD[w]); if (st) Object.assign(extra, stuffOf(st)); }
+  const seed = thing?.userData?.generatedSpec?.seed;
+  const rest = more.replace(/\b(?:made|built|carved)\s+(?:out\s+)?(?:of|from)\s+.+$/i, '').replace(/\b(?:make it|turn it|into)\b/gi, ' ');
+  // (the new words go in front: what it is stays the prompt's last word, 'blue' after 'a red apple' made a sword)
+  const next = `${rest.replace(/\s+/g, ' ').trim()} ${before}`.trim();
+  return generate(was && typeof was !== 'string' ? withPrompt(was, next) : next, { ...(seed !== undefined ? { seed } : {}), ...extra, ...o });
+};
 
 /**
  * generate() without stopping the game: the mesh and the textures are made in background workers and the rest a few
@@ -624,12 +855,21 @@ generate.prepare = function prepare(list, o = {}) {
 
 /** Runs inference and returns the predicted normalized `Float32Array(320)` tensor matching `ASSEMBLE_SCHEMA`. */
 generate.tensor = function tensor(input, o = {}) {
+  input = read(input);
   return inferWithConfidence(input, o).tensor;
 };
 
 /** Runs inference and decodes to an Option A+B+C `AssetSpec` without meshing. */
 generate.spec = function spec(input, o = {}) {
-  return builderSpec(buildFinalSpec(input, o).spec, input, o);
+  const said = o.said ?? promptOf(input);
+  input = read(input);
+  const text = promptOf(input), plan = text ? planOf(text, keep()) : null, asked = said && plan ? planOf(said, keep()) : plan, same = !!asked?.other === !!plan?.other;
+  if (plan?.other && isThing(plan.prompt)) {   // (what generate() would make: the first thing, made of a stuff, or with the second's spec beside it)
+    const first = withPrompt(input, plan.prompt);
+    if (plan.how === 'made') { const st = stuffOf(plan.other); if (st) return spec(first, { ...st, ...o, said: same ? asked.prompt : undefined }); }
+    else if (isThing(plan.other)) return { ...spec(first, { ...o, said: same ? asked.prompt : undefined }), with: { how: plan.how, spec: spec(plan.other, { ...o, colour: undefined, color: undefined, stuff: undefined, said: same ? asked.other : undefined }) } };
+  }
+  return wordsSpec(input, { ...o, said }).spec;
 };
 
 // What to call a guess: a kind's own name, or with a word that says what it is ('oak' is an oak tree)
@@ -662,12 +902,16 @@ function labelOf(spec, kind = spec.kind) {
  * A drawing also gets { label: 'your drawing', freeform: true, spec } at the end: the strokes themselves made solid.
  */
 generate.choices = function choices(input, o = {}) {
+  input = read(input);
+  const said = promptOf(input), plan = said ? planOf(said, keep()) : null;
+  if (plan?.other && isThing(plan.prompt)) input = withPrompt(input, plan.prompt);   // (two things: guesses for the first, 'a sword' of 'a sword with a dragon on it')
   const net = model.get(), x = encodeInput(input, o), fwd = runForward(net, x), n = Math.max(1, o.n ?? 3);
   const out = [];
   for (const { item, p } of ranked(fwd.zk, fwd.zj)) {
     if (out.length >= n) break;
-    const spec = builderSpec({ ...decodeSpec(tensorFor(net, x, fwd, item, o), o), confidence: Number(p.toFixed(3)) }, input, o);
-    out.push({ label: labelOf(spec, item.kind), domain: item.domain, kind: item.kind, confidence: Number(p.toFixed(3)), spec });
+    const made = item.thing ? thingSpec(item.kind, { seed: o.seed }) : decodeSpec(tensorFor(net, x, fwd, item, o), o);
+    const spec = builderSpec({ ...made, confidence: Number(p.toFixed(3)) }, input, o);
+    out.push({ label: item.thing ? thingOf(item.kind).names[0] : labelOf(spec, item.kind), domain: item.domain, kind: item.kind, ...(item.thing ? { thing: true } : {}), confidence: Number(p.toFixed(3)), spec });
   }
   const strokes = extractStrokes(input);
   if (strokes) {
@@ -675,6 +919,15 @@ generate.choices = function choices(input, o = {}) {
     if (free.freeform) out.push({ label: 'your drawing', domain: 'sculpt', kind: null, freeform: true, confidence: null, spec: free });
   }
   return out;
+};
+
+/**
+ * How generate() reads a prompt: { prompt, swaps }. Each swap is a word it never saw and what it read it as: { word:
+ * 'flamingo', as: 'bird', colour: 'pink' } (the word map), or { word: 'bananna', as: 'banana' } (spelt wrong). A game can
+ * say "made a pink bird for flamingo".
+ */
+generate.understood = function understood(input) {
+  return readPrompt(promptOf(input));
 };
 
 /**

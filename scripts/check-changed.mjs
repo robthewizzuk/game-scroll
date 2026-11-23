@@ -37,7 +37,7 @@ const PARTS = {
   // the 3D kit's WebGPU path, SGSR 2, frame pacing, shaders made ahead and their checks
   gpu3d: 'src/kit/(hd3d|hd3d-gpu|hd3d-gpu-motion|hd3d-gpu-trace|trace-guard|sgsr2|speed|particles-gpu|power|gpu|toon3d|bloom)\\.js|src/detail-(tour|scenes)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|src/kit/(pipes|texts)\\.js|scripts/(upscale-compare|close-up|look-compare|gpu-loss|shader-replay|texts-check)',
   // gs.models.generate and what it builds with: the generated things drawn on both renderers (scripts/gen3d-model/look-check.cjs)
-  gen3d: 'src/kit/models/(generate|gen-features|gen-model|assemble|sculpt|sculpt-arrays|sculpt-store|solid|icon|graph|materials|recipes|recipe-paint|ops|props|props-yard|weapons|vehicles|buildings|castle|trees|creature)\\.js|src/kit/(hd3d|hd3d-gpu|job-worker|props)\\.js|scripts/gen3d-model/',
+  gen3d: 'src/kit/models/(generate|gen-features|gen-model|gen-things|gen-change|gen-detail|gen-words|assemble|sculpt|sculpt-arrays|sculpt-store|solid|icon|graph|materials|recipes|recipe-paint|ops|props|props-yard|weapons|vehicles|buildings|castle|trees|creature|creature-shapes|fur)\\.js|src/kit/(hd3d|hd3d-gpu|job-worker|props)\\.js|scripts/gen3d-model/',
   // the upscalers on WebGPU
   'sgsr-webgpu': 'src/kit/(hd3d|hd3d-gpu|hd3d-gpu-motion|sgsr2|speed|particles-gpu|power|gpu|toon3d)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|scripts/upscale-compare',
   // the upscaler on WebGL (the WebGPU-only files, hd3d-gpu.js, hd3d-gpu-motion.js, particles-gpu.js and power.js, never reach it)
@@ -49,7 +49,7 @@ const PARTS = {
   // the feed, the link code and the games catalogue; and the web version (src/web.js, the board kit's AR chip, Settings,
   // the QA panel from the logo and My games)
   'share-link': 'src/(main|share|remote|web|settings|style|qa|mygames)\\.(js|css)|src/kit/tabletop\\.js|scripts/(share-link|build-games|web-test)\\.mjs|index\\.html|vite\\.config\\.js',
-  // the desktop app's built-in voice (Pocket TTS 7M), its file, casting and the speech path in sound.js
+  // the desktop app's built-in voice (Phonon 31M), its file, casting and the speech path in sound.js
   talk: 'src/kit/(talk|talk-worker|talk-pack|talk-files|pocket-tts|gemm|voices|voice-fx|voice-pitch|voice-human|say-words|sound|cutscene)\\.js|src/desktop\\.js|scripts/(talk-pack\\.|talk-test\\.|talk-voices/)|vite\\.config\\.js',
 };
 // Shared code runs inside every game, so a change there also plays a sample of games (scripts/pick-games.mjs).

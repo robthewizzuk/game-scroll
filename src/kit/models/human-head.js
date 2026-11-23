@@ -6,8 +6,9 @@
 // from the eyes to the foot of the nose, the jaw's corners under the ears and nearly as wide as the cheekbones.
 // Like the rest of the sculpting it needs no three.js and runs in background workers. Kit use only.
 import { Loft, ready, smin, smax, lumps, ss, bump } from './field.js';
+import { R as REC, T as KT } from './sculpt-core.js';
 import { fitAt, FIT_MAX, FIT_DATA, FIT_KIN, kinTable } from './human-fit.js';
-import { row as slice, shoulderRows, neckRows, neckOpening } from './human-body.js';
+import { row as slice, shoulderRows, neckRows, neckOpening, EGG } from './human-body.js';
 import { gnmHead, gnmAged, gnmLean, LEAN0, gnmMarks, EYE_LONG, EYE_UP, meshField, GNM_HASH } from './human-gnm.js';
 export { ss, bump };
 
@@ -550,14 +551,24 @@ const lineAt = (L, deg) => { let i = 0; while (i < L.length - 2 && deg > L[i + 1
 const outside = L => {
   const z0 = HC[2] - .0125, y0 = HC[1], R = .074 * PI / 180, STEP = 1.5, n = 120, Q = [];   // (angles are taken round a line up through the ears' fronts; a degree round the head is about 1.3 mm)
   for (let i = 0; i <= n; i++) { let h = 0, w = 0; for (let k = -3; k <= 3; k++) { const q = 1 - abs(k) / 4, dg = i * STEP + k * .8; h += q * lineAt(L, dg < 0 ? -dg : dg > 180 ? 360 - dg : dg); w += q; } Q.push([i * STEP * R, h / w]); }
-  return (x, y, z) => {
+  // (the lowest and highest the line goes among the pieces each point looks at: a point further above or below all of them than 3 cm
+  // is 3 cm off, with nothing to look through)
+  const HL = [], HH = [];
+  for (let j = 0; j < n; j++) { let l = 1e9, hh = -1e9; for (let i = mx(0, j - 16), e = Math.min(n, j + 17); i <= e; i++) { l = Math.min(l, Q[i][1]); hh = mx(hh, Q[i][1]); } HL.push(l); HH.push(hh); }
+  const m = (x, y, z) => {
     const deg = Math.atan2(abs(x), z - z0) * 180 / PI, h = y - y0, s = deg * R, j = Math.min(n - 1, Math.floor(deg / STEP)), i0 = mx(0, j - 16), i1 = Math.min(n, j + 17); let best = 9e-4;
-    for (let i = i0; i < i1; i++) {
-      const a = Q[i], b = Q[i + 1], ex = b[0] - a[0], ey = b[1] - a[1], t = mx(0, Math.min(1, ((s - a[0]) * ex + (h - a[1]) * ey) / (ex * ex + ey * ey))), dx = s - a[0] - ex * t, dy = h - a[1] - ey * t, q = dx * dx + dy * dy;
-      if (q < best) best = q;
-    }
+    const off = mx(h - HH[j], HL[j] - h);
+    if (off > 0 && off * off > best * (1 + 1e-9)) { const a = Q[j], b = Q[j + 1]; return h > a[1] + (b[1] - a[1]) * (s - a[0]) / (b[0] - a[0]) ? -Math.sqrt(best) : Math.sqrt(best); }
+    // (the nearest of the line's pieces within 16 either side: out from the piece the point is level with, each way, until a piece is
+    // further off round the head alone than the nearest so far: none beyond can be nearer. The same answer as trying them all, quicker)
+    const seg = i => { const a = Q[i], b = Q[i + 1], ex = b[0] - a[0], ey = b[1] - a[1], t = mx(0, Math.min(1, ((s - a[0]) * ex + (h - a[1]) * ey) / (ex * ex + ey * ey))), dx = s - a[0] - ex * t, dy = h - a[1] - ey * t, q = dx * dx + dy * dy; if (q < best) best = q; };
+    for (let i = j; i >= i0; i--) { const g = s - Q[i + 1][0]; if (g > 0 && g * g > best * (1 + 1e-9)) break; seg(i); }
+    for (let i = j + 1; i < i1; i++) { const g = Q[i][0] - s; if (g > 0 && g * g > best * (1 + 1e-9)) break; seg(i); }
     const a = Q[j], b = Q[j + 1]; return h > a[1] + (b[1] - a[1]) * (s - a[0]) / (b[0] - a[0]) ? -Math.sqrt(best) : Math.sqrt(best);
   };
+  // (the same as numbers, for sculpt-core.c hairline(): z0, y0, R, STEP, n, the line's points, HL, HH)
+  m.table = [z0, y0, R, STEP, n, ...Q.flat(), ...HL, ...HH];
+  return m;
 };
 /**
  * Hair that grows out of the head: one clean shape, as a character model's is. The head's own shape (base: how far outside it
@@ -568,9 +579,13 @@ const outside = L => {
  */
 /** An Afro's outline round the head (human-strands.js grows its coils out to it; the sculpted hair is a little inside it): middle and radii. */
 export const AFRO = { c: [0, HC[1] + .03, HC[2] - .015], r: [.118, .126, .13] };
-function hairShape(base, th, fem, soft = false, big = false) {
+function hairShape(base, th, fem, soft = false, big = false, onto = null) {
   const L = fem ? LINE_F : LINE_M, wb = big ? 2 * mx(0, th[0] - .008) : 0, z0 = HC[2] - .0125, y0 = HC[1], m = outside(L);
+  // (onto: what `base` measures, { B: the head's shapes made ready, crown: which of them is the skull's ball }, so sculpt-core.c can
+  // measure the hair itself: the same sums, sculpt-core.c hair(). Its record: as there)
+  const core = onto && { e: [KT.HAIR, onto.B.length, onto.crown, y0, z0, th[0], th[1], soft ? 1 : 0, REC.P + 8 + onto.B.length, ...onto.B.map(() => 0), ...m.table], sub: onto.B, subAt: 8 };
   return {
+    core,
     field(x, y, z) {
       const d = base(x, y, z); if (d > .04 || d < -.02) return d + .004;
       const e = m(x, y, z); if (e > .012) return mx(e, d + .004);   // (well outside the hairline there is none of it at all)
@@ -746,7 +761,7 @@ export function head(a, ghosts = []) {
     // the neck (left to end where the trunk's own does, just inside that skin, it left a line round the neck: a loft's measure is not smooth across
     // its last slice, which is why one more slice is put on top here, out of the way).
     const top = new Loft([...shoulderRows(a.foot, nk, -.0004), slice(1.59, .046 * nk - .026, .0106, -.0574, -.022, 2, 2)]);
-    A({ field: (x, y, z) => { const e = neckOpening(x, y, z); return smax(mx(top.d(x, y, z) + .0022 * ss(-.006, -.001, e), e - .005), y - 1.546, .012); }, lo: [-.1, 1.44, -.105], hi: [.1, 1.56, .105], blend: .028 });
+    A({ field: (x, y, z) => { const e = neckOpening(x, y, z); return smax(mx(top.d(x, y, z) + .0022 * ss(-.006, -.001, e), e - .005), y - 1.546, .012); }, core: { e: [KT.NECK, 0, ...EGG], L: top }, lo: [-.1, 1.44, -.105], hi: [.1, 1.56, .105], blend: .028 });   // (core: the same, sculpt-core.c neck())
     A({ taper: [[.017, 1.4795, .0445], [.064, 1.487, .037]], r: [.0071, .0056], mirror: true, blend: .014 }); A({ ball: [.014, .008, .006], at: [0, 1.487, .057], cut: true, blend: .018 });
   }
   if (!G) {
@@ -823,7 +838,7 @@ export function head(a, ghosts = []) {
     const B = ready(real ? base.map(fitted) : base), all = (x, y, z) => { let d = 1e9; for (const s of B) d = smin(d, s.d(x, y, z), s.k); return d; }, crown = B[G ? 0 : 1].d;
     const skull = (x, y, z) => { const w = ss(.035, .06, y - HC[1]); return w <= 0 ? all(x, y, z) : w >= 1 ? crown(x, y, z) : crown(x, y, z) * w + all(x, y, z) * (1 - w); };
     const bob = fem && hs === 'short' && !a.hat, th = a.hat ? [.003, .003] : hs === 'afro' ? [.012, .009] : hs === 'curly' ? [.014, .011] : !fem ? [.0105, .006] : hs === 'long' ? [.012, .011] : [.007, .006];
-    if (!bob) S.push({ ...hairShape(skull, th, fem, real && !a.hat, !a.hat && (hs === 'afro' || hs === 'curly')), out: .0015, slot: 'hair', blend: .003 });
+    if (!bob) S.push({ ...hairShape(skull, th, fem, real && !a.hat, !a.hat && (hs === 'afro' || hs === 'curly'), { B, crown: G ? 0 : 1 }), out: .0015, slot: 'hair', blend: .003 });
     // an Afro: a round of hair over the whole head, inside the hairline (measured round the head, so it holds off the head too: the head's own
     // measure is only good a centimetre or so out, and hair as thick as this laid on it had come out as a flat lid). Its coils, human-strands.js
     if (hs === 'afro' && !a.hat) {

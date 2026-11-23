@@ -72,7 +72,7 @@ try {
       n++; }
     return n ? +(s / n).toFixed(3) : 0;
   };
-  const mode = (m, n = 0) => { HD.regen = m !== 'was'; HD.regenRef = m === 'ref' ? n + 1 : false; HD.traceScale = m === 'fewer' ? .35 : 0; };
+  const mode = (m, n = 0) => { HD.regen = m !== 'was'; HD.regenRef = m === 'ref' ? n + 1 : false; HD.traceScale = m === 'fewer' ? .35 : .5; };
 
   // wait for the traced level
   pose(0); mode('regen');

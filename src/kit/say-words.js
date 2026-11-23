@@ -1,4 +1,4 @@
-// Text as it is said, for the desktop app's built-in voice (talk-worker.js): Pocket TTS 7M reads letters, not
+// Text as it is said, for the desktop app's built-in voice (talk-worker.js): the model reads letters, not
 // numbers, so "£5.99" came out as "five point nine nine", "2,048" as "two thou forty-eight" and "07:45" as a mumble.
 // spoken() writes numbers, money, times, dates, ordinals, units and a few signs out in words first, and lowers a shouted
 // line ("GET OUT OF MY SWAMP" was read "may" for MY). Abbreviations are left alone: the model already spells them

@@ -6,7 +6,13 @@ import assert from 'node:assert/strict';
   const CS = await import('../../src/kit/models/creature-shapes.js'), MV = await import('../../src/kit/models/creature-moves.js'), { Rig } = await import('../../src/kit/poses.js'), THREE = await import('three');
   await CS.thinReady;
   const likes = Object.keys(CS.CREATURE_LIKES);
-  assert.equal(likes.length, 35); assert.deepEqual(CS.CREATURE_KINDS, ['quad', 'bird', 'fish', 'insect', 'monster']);
+  assert.equal(likes.length, 50); assert.deepEqual(CS.CREATURE_KINDS, ['quad', 'bird', 'fish', 'insect', 'monster']);
+  // the animals added for generate's words (lion ... monkey) are asked for by name: a game asking for any quad draws from the first 35 as before
+  const firsts = new Set(likes.slice(0, 35));
+  for (let seed = 1; seed <= 200; seed++) { const p = CS.planOf({ kind: 'quad', seed }); assert.ok(firsts.has(p.like), 'a quad drawn by seed is one of the first 35: ' + p.like); }
+  { const el = CS.build(CS.planOf({ like: 'elephant' })), li = CS.build(CS.planOf({ like: 'lion' })), slots = b => new Set(b.shapes.map(s => s.slot));
+    assert.ok(el.shapes.length > CS.build(CS.planOf({ like: 'cow' })).shapes.length && slots(el).has('hard'), 'an elephant: a trunk, fan ears and tusks');
+    assert.ok(li.shapes.filter(s => s.slot === 'mane').length >= 14, 'a lion: a ruff of mane round its head'); }
   for (const k of CS.CREATURE_KINDS) assert.ok(likes.some(l => CS.CREATURE_LIKES[l] === k), 'animals of kind ' + k);
   // the same seed makes the same creature; colours and size don't change its shape; another seed does
   const a = CS.planOf({ like: 'deer', seed: 5 }), b = CS.planOf({ like: 'deer', seed: 5 }), c = CS.planOf({ like: 'deer', seed: 5, colour: '#ff0000', size: 3, pattern: 'spots' }), d = CS.planOf({ like: 'deer', seed: 6 }), book = CS.planOf({ like: 'deer' });

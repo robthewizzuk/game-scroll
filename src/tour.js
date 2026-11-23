@@ -274,6 +274,9 @@ async function tourGame(driver, g, o, live) {
       if (s.failed) { if (!res.errors.length) res.errors.push(s.failed); break; }
       if (s.paused) { collecting = false; if (document.visibilityState === 'visible') driver.resume(); continue; }   // the phone went to another app: carry on when it's back
       if (!made) { if (s.loading || s.asleep) giveUp = Math.max(giveUp, Math.min(most, now) + limit * 2 + 15000); else { made = true; res.loadMs = now - t0; } }
+      // (and the loading screen after Play, while a 3D round gets ready under it: on a slow phone, or the checks' software
+      // graphics, that alone can outlast the time given, and the game was reported as never drawing a frame)
+      if (s.starting && s.state !== 'playing') giveUp = Math.max(giveUp, Math.min(most, now) + limit * 2 + 15000);
       if (s.state === 'playing') {
         collecting = true; overSince = 0; res.played += dt; res.score = Math.max(res.score, s.score || 0);
         if (res.readyMs == null && s.readyMs) res.readyMs = s.readyMs;   // a 3D game's first round: Play to the round starting, behind its loading screen
@@ -414,7 +417,7 @@ function showReport(text, driver) {
 export function openTour(driver) {
   if (running) return;
   const all = driver.games(), choice = sets(all).filter(([, , list]) => list.length), last = store.get(LAST_KEY, null);
-  // (not games: the Next Gen engine's detail systems, off and on; the ray tracing scene alone, the hall, four ways; and
+  // (not games: the Next Gen engine's detail systems, off and on; the ray tracing scene alone, the hall, six ways; and
   // GSSR's parts switched off in turn in two scenes; src/detail-tour.js. The number in brackets is how many scenes.)
   if (all.some(g => g.era === 'nextgen')) choice.push([SCENES, 'Engine test scenes', Array(21).fill(0)], [TRACED, 'Ray tracing only', [0]], [GSSR, 'GSSR upscaling', [0, 0]]);
   const el = document.createElement('dialog'); el.className = 'qa-panel tour';
@@ -437,7 +440,7 @@ export function openTour(driver) {
     // (the hall three times on WebGPU, with the traced copy of the hall made before the third)
     // (two scenes five times each: a few seconds of getting ready before each run)
     est.textContent = up() ? `Two of the engine test scenes, each flown through for ${secs.value} seconds five ways: with GSSR (the upscaler) as games have it, with each of its parts switched off in turn, with Qualcomm's SGSR 2 as it was and with no GSSR, to see what each part costs this phone's graphics chip: about ${Math.max(1, Math.round((10 * (+secs.value + 9) + 40) / 60))} min. Leave the phone on a table with the screen on.`
-      : rt() ? `The ray tracing scene alone: a polished hall, flown through for ${secs.value} seconds four ways, with no reflections, with reflections worked out from the screen and ray traced without and with Ray Regeneration (the last two need WebGPU): about ${Math.max(1, Math.round((4 * (+secs.value + 8) + 20) / 60))} min, and longer the first time, while the traced copy of the hall is made. Leave the phone on a table with the screen on.`
+      : rt() ? `The ray tracing scene alone: a polished hall, flown through for ${secs.value} seconds six ways, with no reflections, with reflections worked out from the screen and ray traced without and with Ray Regeneration, then from the screen and ray traced again at 60 frames a second as games are (the ray traced runs need WebGPU): about ${Math.max(1, Math.round((6 * (+secs.value + 8) + 20) / 60))} min, and longer the first time, while the traced copy of the hall is made. Leave the phone on a table with the screen on.`
       : scenes() ? `Twenty-one scenes, each flown through for ${secs.value} seconds with one of the engine's systems off, then on: about ${Math.max(1, Math.round((47 * (+secs.value + 8) + 80) / 60))} min, and longer the first time, while the systems build what they need. Leave the phone on a table with the screen on.`
       : `${picked().length} games, ${howLong(picked().length, +secs.value)}. Leave the phone on a table with the screen on; AR games may ask for the camera.`;
   };

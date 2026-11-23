@@ -84,9 +84,11 @@ export function loudness(x, rate) {
 /** The line without the silence engines put before and after it: [first sample, one past the last]. */
 export function trim(x, rate) {
   let peak = 0; for (let i = 0; i < x.length; i++) { const a = x[i] < 0 ? -x[i] : x[i]; if (a > peak) peak = a; }
-  const th = Math.max(.0006, peak * .02); let a = 0, b = x.length - 1;
+  // (the end at a lower line than the start, 50 dB under the peak: a voice that trails off says its last word softly,
+  // Phonon's "...run from me" 40 to 55 dB under its loudest, and at 34 dB the "me" was cut off)
+  const th = Math.max(.0006, peak * .02), te = Math.max(.0004, peak * .003); let a = 0, b = x.length - 1;
   while (a < x.length && Math.abs(x[a]) < th) a++;
-  while (b > a && Math.abs(x[b]) < th) b--;
+  while (b > a && Math.abs(x[b]) < te) b--;
   if (a >= x.length) return [0, 0];
   return [Math.max(0, a - Math.round(rate * .01)), Math.min(x.length, b + 1 + Math.round(rate * .03))];
 }

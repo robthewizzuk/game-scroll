@@ -44,7 +44,7 @@ is the same on every phone.
 
 8 games use it (`node scripts/examples.mjs gs.tick` lists them). The shortest:
 
-`src/games/rain-herder.js` (Rain Herder, Casual · Weather, 212 lines):
+`src/games/rain-herder.js` (Rain Herder, Casual · Weather, 219 lines):
 
 ```js
 const { Feel } = gs.effects, { Ready } = gs.rounds, { sounds } = gs.sound, { haptic } = gs.device;

@@ -153,7 +153,7 @@ More in docs/maker-kit.md: "Fixed game tick".
 
 8 games use it (`node scripts/examples.mjs gs.physics` lists them). The shortest:
 
-`src/games/pin-pull.js` (Pin Pull, Casual · Puzzle, 115 lines):
+`src/games/pin-pull.js` (Pin Pull, Casual · Puzzle, 118 lines):
 
 ```js
 const { Feel } = gs.effects;

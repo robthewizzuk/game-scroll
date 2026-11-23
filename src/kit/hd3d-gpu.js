@@ -2936,9 +2936,33 @@ export function aoInShading(r) {
   // (see-through things, cut-out leaves and anything marked noAO take none, as the chain's mask leaves them out)
   r.contextNode.value.getAO = (input, builder) => {
     const m = builder.material;
-    if (!m || m.transparent === true || seeThrough(m) || m.mrtNode instanceof SoftMRT) return input;
+    // (nor a shadow map's pass: it draws depth alone, and the occlusion only made each caster's shadow shader its own text)
+    if (!m || m.isShadowPassMaterial === true || m.transparent === true || seeThrough(m) || m.mrtNode instanceof SoftMRT) return input;
     const a = back();
     return input !== null ? input.mul(a) : a;
+  };
+}
+// One shadow shader for the casters whose look can't cut holes in their shadow. three draws a caster into a shadow map with
+// one material of its own, and gives it the caster's look when the caster has a map or a colour node: the look's alpha, to
+// cut out leaves and fences. Into a map that holds depth alone (SHADOW_DEPTH) that alpha is only read when the caster cuts
+// holes by it (alphaTest, alpha hashing, a mask, or a look that throws pixels away and says so: m.gsShadowHoles, a car's
+// holed pane); for every other caster the look's whole colour code was written into its
+// shadow shader and thrown away there, and each look made a shadow shader of its own: Solis Bay compiled 31 different
+// shadow shaders, most with 5 to 14 pictures read for nothing. Such a caster now draws its shadow with three's own plain
+// shadow material: the same depth, and the same shader for every caster that moves its points the same way.
+// HD.shadowLook = true (before the shaders are built) gives every caster its look again, to compare.
+export const SHADOW_LOOK = { on: false };
+export function plainShadows(r) {
+  const get = r?._getShadowNodes;
+  if (typeof get !== 'function' || r.gsPlainShadows) return;
+  r.gsPlainShadows = true;
+  const shadows = new WeakMap();
+  r._getShadowNodes = function (m) {
+    const c = get.call(this, m), t = this.getRenderTarget();
+    if (SHADOW_LOOK.on || c.colorNode === null || this.shadowMap.transmitted === true || !t || t.textures?.length !== 0) return c;
+    if (m.alphaTest > 0 || m.alphaHash === true || m.alphaToCoverage === true || m.maskNode?.isNode || m.maskShadowNode?.isNode || m.castShadowNode?.isNode || m.gsShadowHoles === true) return c;
+    let p = shadows.get(c); if (!p) shadows.set(c, p = { colorNode: null, depthNode: c.depthNode, positionNode: c.positionNode });
+    return p;
   };
 }
 const VOL_MAX = 48, MB_N = 8;   // (hd3d.js VOL_MAX and MB_N)

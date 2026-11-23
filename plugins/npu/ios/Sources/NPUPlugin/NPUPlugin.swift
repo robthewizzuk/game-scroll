@@ -2,7 +2,7 @@ import Foundation
 import Capacitor
 import AVFoundation
 import CryptoKit
-import OnnxRuntimeBindings
+import OrtShim   // ONNX Runtime's C API (plugins/npu/ios/Sources/OrtShim)
 
 /// The phone's AI chip for Game Scroll (src/kit/npu.js): face and hand tracking and sound recognition
 /// run here, in ONNX Runtime with its Core ML execution provider, so the models run on the Neural Engine
@@ -39,10 +39,8 @@ public class NPUPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOutputSam
     private static let hosts = ["assets.game-scroll.com"]
     private let work = DispatchQueue(label: "gamescroll.npu.models")     // the models, one at a time
     private let camQueue = DispatchQueue(label: "gamescroll.npu.camera")
-    private var env: ORTEnv?
-    private var sessions: [String: ORTSession] = [:]
-    private var outputNames: [String: [String]] = [:]
-    private var inputShapes: [String: [NSNumber]] = [:]
+    private var sessions: [String: Model] = [:]
+    private var inputShapes: [String: [Int64]] = [:]
     private var backends: [String: String] = [:]
 
     // ------------------------------------------------------------------ models
@@ -76,6 +74,27 @@ public class NPUPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOutputSam
     }
 
     private struct Failure: LocalizedError { let errorDescription: String?; init(_ s: String) { errorDescription = s } }
+
+    /// An open model and its output names, out0, out1... in order (the names are the session's own).
+    private final class Model {
+        let s: OpaquePointer
+        let names: [UnsafePointer<CChar>?]
+        init(_ s: OpaquePointer) {
+            self.s = s
+            var n: [UnsafePointer<CChar>] = []
+            for i in 0..<gs_ort_output_count(s) { if let p = gs_ort_output_name(s, i) { n.append(p) } }
+            func at(_ p: UnsafePointer<CChar>) -> Int { Int(String(cString: p).dropFirst(3)) ?? 0 }
+            names = n.sorted { at($0) < at($1) }
+        }
+        deinit { gs_ort_close(s) }
+    }
+    private static let errLen = 512
+    private static func text(_ err: [CChar]) -> String { err.withUnsafeBufferPointer { String(cString: $0.baseAddress!) } }
+    private static func openModel(_ path: String, coreml: Bool, cache: String, threads: Int32) throws -> Model {
+        var err = [CChar](repeating: 0, count: errLen)
+        guard let s = gs_ort_open(path, coreml ? 1 : 0, cache, threads, &err, errLen) else { throw Failure(text(err)) }
+        return Model(s)
+    }
 
     // The model file: from the app's own files (dev builds) or downloaded once from our games host.
     // Either way it must have the SHA-256 the app was built with (src/kit/npu-files.js), so a changed
@@ -116,42 +135,37 @@ public class NPUPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOutputSam
     // Core ML on the Neural Engine (and the CPU), as an ML Program, compiled once and kept in the
     // cache folder so later starts are quick. If Core ML won't take the model: ONNX Runtime on the CPU.
     private func open(name: String, file: URL) throws {
-        if env == nil { env = try ORTEnv(loggingLevel: .warning) }
-        guard let env = env else { return }
         let cache = (try? FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true))?.appendingPathComponent("npu-coreml", isDirectory: true)
         if let cache = cache { try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true) }
-        var session: ORTSession?
+        let model: Model
         do {
-            let o = try ORTSessionOptions()
-            var opts: [String: String] = ["MLComputeUnits": "CPUAndNeuralEngine", "ModelFormat": "MLProgram", "RequireStaticInputShapes": "1"]
-            if let cache = cache { opts["ModelCacheDirectory"] = cache.path }
-            try o.appendCoreMLExecutionProvider(withOptionsV2: opts)
-            session = try ORTSession(env: env, modelPath: file.path, sessionOptions: o)
+            model = try NPUPlugin.openModel(file.path, coreml: true, cache: cache?.path ?? "", threads: 0)
             backends[name] = "coreml"
         } catch {
-            CAPLog.print("NPU: Core ML did not take \(name), using the CPU: \(error)")
-            let o = try ORTSessionOptions()
-            try o.setIntraOpNumThreads(2)
-            session = try ORTSession(env: env, modelPath: file.path, sessionOptions: o)
+            CAPLog.print("NPU: Core ML did not take \(name), using the CPU: \(error.localizedDescription)")
+            model = try NPUPlugin.openModel(file.path, coreml: false, cache: "", threads: 2)
             backends[name] = "cpu"
         }
-        guard let s = session else { throw Failure("no session") }
-        sessions[name] = s
-        // out0, out1... in order
-        outputNames[name] = (try s.outputNames()).sorted { (Int($0.dropFirst(3)) ?? 0) < (Int($1.dropFirst(3)) ?? 0) }
+        sessions[name] = model
     }
 
-    private func run(_ model: String, _ data: NSMutableData, _ shape: [NSNumber]) throws -> [String: Any] {
-        guard let s = sessions[model], let names = outputNames[model] else { throw Failure("not loaded: \(model)") }
-        let input = try ORTValue(tensorData: data, elementType: .float, shape: shape)
-        let out = try s.run(withInputs: ["input": input], outputNames: Set(names), runOptions: nil)
-        var outs: [String] = []
-        for n in names {
-            guard let v = out[n] else { break }
-            let d = try v.tensorData() as Data
-            outs.append(d.base64EncodedString())   // the phone is little-endian, as JavaScript expects
+    private func run(_ model: String, _ data: Data, _ shape: [Int64]) throws -> [String: Any] {
+        guard let m = sessions[model] else { throw Failure("not loaded: \(model)") }
+        let n = m.names.count, errLen = NPUPlugin.errLen
+        var outs = [UnsafeMutableRawPointer?](repeating: nil, count: n)
+        var lens = [Int](repeating: 0, count: n)
+        var err = [CChar](repeating: 0, count: errLen)
+        let rc = data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Int32 in
+            gs_ort_run(m.s, raw.bindMemory(to: Float.self).baseAddress, raw.count / 4, shape, shape.count,
+                       m.names, n, &outs, &lens, &err, errLen)
         }
-        return ["outputs": outs]
+        if rc != 0 { throw Failure(NPUPlugin.text(err)) }
+        var res: [String] = []
+        for i in 0..<n {
+            if let p = outs[i] { res.append(Data(bytes: p, count: lens[i]).base64EncodedString()) }   // the phone is little-endian, as JavaScript expects
+            gs_ort_free(outs[i])
+        }
+        return ["outputs": res]
     }
 
     @objc func runTensor(_ call: CAPPluginCall) {
@@ -160,17 +174,16 @@ public class NPUPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOutputSam
             do {
                 guard let d = Data(base64Encoded: b64) else { throw Failure("bad data") }
                 let shape = try self.inputShape(model, count: d.count / 4)
-                call.resolve(try self.run(model, NSMutableData(data: d), shape))
+                call.resolve(try self.run(model, d, shape))
             } catch { call.reject(error.localizedDescription) }
         }
     }
     // The input's shape, from the model; a free size (-1) takes up the rest of the numbers given.
-    private func inputShape(_ model: String, count: Int) throws -> [NSNumber] {
+    private func inputShape(_ model: String, count: Int) throws -> [Int64] {
         if let s = inputShapes[model] { return s }
         guard sessions[model] != nil else { throw Failure("not loaded: \(model)") }
-        // ONNX Runtime's Objective-C API doesn't list input shapes; our models' tensor inputs are flat
-        // except the blendshape model, which takes 146 (x, y) points.
-        let shape: [NSNumber] = model == "face-shapes" ? [1, NSNumber(value: count / 2), 2] : [NSNumber(value: count)]
+        // Our models' tensor inputs are flat except the blendshape model, which takes 146 (x, y) points.
+        let shape: [Int64] = model == "face-shapes" ? [1, Int64(count / 2), 2] : [Int64(count)]
         inputShapes[model] = shape
         return shape
     }
@@ -269,7 +282,7 @@ public class NPUPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOutputSam
         work.async {
             do {
                 let t = NPUPlugin.crop(pic, W, H, cx, cy, rw, rh, a, size, lo, hi)
-                call.resolve(try self.run(model, t, [1, NSNumber(value: size), NSNumber(value: size), 3]))
+                call.resolve(try self.run(model, t as Data, [1, Int64(size), Int64(size), 3]))
             } catch { call.reject(error.localizedDescription) }
         }
     }
@@ -372,7 +385,7 @@ public class NPUPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOutputSam
         for i in 0..<n { f[i] = ring[(ringAt - n + i + ring.count) % ring.count] }
         ringLock.unlock()
         work.async {
-            do { call.resolve(try self.run(model, d, [NSNumber(value: n)])) } catch { call.reject(error.localizedDescription) }
+            do { call.resolve(try self.run(model, d as Data, [Int64(n)])) } catch { call.reject(error.localizedDescription) }
         }
     }
 }

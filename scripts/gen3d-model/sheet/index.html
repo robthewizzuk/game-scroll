@@ -5,7 +5,9 @@
 // builder (prop, weapon, vehicle...), the same builder's own thing with no materials of the network's, to compare.
 //   ?prompts=wooden crate|police car|glowing cyan rune sword   &sketch=sword,star (built-in test drawings)   &seed=3   &cols=6
 //   &simplify=.001 (fewer triangles: the default; 0 as made)   &cell=300x260   &plain   &zoom=3 (closer)   &gpu (WebGPU)   &mode=freeform &shape=round|puffy|flat (drawings)   &choices (the top three guesses)   &metrics (each cell's cover, detail and colour, for look-check.cjs)
+//   &things=all|food|cake,apple (the everyday things of gen-things.js, drawn as they are, by family or key)
 import gs, { loadParts } from '../../../src/gamescroll.js';
+import { THINGS, thingSpec } from '../../../src/kit/models/gen-things.js';
 import { setGpuPick, prepareGPU } from '../../../src/kit/gpu.js';
 const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
 setGpuPick(GPU ? 'webgpu' : 'webgl');
@@ -28,7 +30,9 @@ try {
   const T = gs.THREE, frame = () => new Promise(r => requestAnimationFrame(r)), M = gs.models;
   await M.generate.load();
   const items = [...(Q.get('prompts') || 'wooden crate|police car|glowing cyan rune sword|oak tree|dragon|magic staff').split('|').filter(Boolean).map(p => ({ label: p, input: p })),
-    ...(Q.get('sketch') || '').split(',').filter(Boolean).map(k => ({ label: 'sketch: ' + k, input: SKETCH[k] }))];
+    ...(Q.get('sketch') || '').split(',').filter(Boolean).map(k => ({ label: 'sketch: ' + k, input: SKETCH[k] })),
+    ...(Q.get('things') ? THINGS.filter(t => { const w = Q.get('things').split(','); return w.includes('all') || w.includes(t.family) || w.includes(t.key); }).map(t => ({ label: t.key, thing: t.key })) : [])];
+  if (Q.get('things') && !Q.get('prompts')) items.splice(0, items.findIndex(it => it.thing));   // (only the things, unless prompts were asked for too)
   const seed = +(Q.get('seed') || 3), cols = +(Q.get('cols') || 6), [cw, ch] = (Q.get('cell') || '300x260').split('x').map(Number), plain = Q.has('plain'), zoom = +(Q.get('zoom') || 1);
   window.__hd.force = 2; window.__hd.upscale = false; window.__hd.hold = false;
   const cell = document.createElement('canvas'); cell.width = cw; cell.height = ch; const cx = cell.getContext('2d');
@@ -74,7 +78,7 @@ try {
   for (let i = 0; i < items.length; i++) {
     const it = items[i], x = i % cols, y = Math.floor(i / cols) * rowsPer, t0 = performance.now();
     const opt = { seed, ...(Q.get('uv') ? { uvTile: +Q.get('uv') } : {}), ...(Q.get('mode') ? { mode: Q.get('mode') } : {}), ...(Q.get('shape') ? { shape: Q.get('shape') } : {}), ...(Q.get('simplify') ? { simplify: +Q.get('simplify') } : {}) };
-    const obj = await again(() => M.generate(it.input, opt)), ms = performance.now() - t0, S = obj.userData.generatedSpec;
+    const obj = await again(() => it.thing ? M.assemble(thingSpec(it.thing, { seed })) : M.generate(it.input, opt)), ms = performance.now() - t0, S = obj.userData.generatedSpec || obj.userData.assetSpec;
     const what = S.domain + (S.kind ? ':' + S.kind : '') + (S.freeform ? ' freeform' : '') + '  ' + (S.confidence ?? '');
     const mats = [].concat(S.materials ? (Array.isArray(S.materials) ? S.materials : Object.entries(S.materials).map(([k, m]) => k + ':' + (Array.isArray(m) ? m[0] : m))) : (S.suggested || []).map(m => '(' + (Array.isArray(m) ? m[0] : m) + ')')).map(m => typeof m === 'string' ? m : Array.isArray(m) ? m[0] : Object.keys(m).find(k => k !== 'glow' && k !== 'bias')).join(', ');
     const guesses = Q.has('choices') ? M.generate.choices(it.input, opt).map(c => `${c.label}${c.confidence == null ? '' : ' ' + Math.round(c.confidence * 100) + '%'}`).join(' | ') : '';

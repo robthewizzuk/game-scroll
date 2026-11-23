@@ -22,6 +22,17 @@ import assert from 'node:assert/strict';
   };
   const mm = new Uint16Array(W * H), what = [];
   for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const h = cast(ray(i, j)); mm[j * W + i] = h.t < 60 ? Math.round(h.t * 1000) : 0; what.push(h); }   // (t is along a ray of depth 1: it is the depth)
+  // the depth picture as places for the floor search: the floor's spots at the floor's height, the box's above it
+  {
+    const P = R.depthPoints(mm, W, H, pose, proj, 1, 60); let onFloor = 0, onBox = 0, wrong = 0;
+    for (let k = 0, s = 0; k < W * H; k++) {
+      if (!(mm[k] > 200)) continue;
+      const y = P[s * 3 + 1]; s++;
+      if (what[k].box) { if (y > FLOORY - .002 && y < box.y1 + .002) onBox++; else wrong++; } else if (Math.abs(y - FLOORY) < .002) onFloor++; else wrong++;
+    }
+    assert.ok(onFloor > 0 && onBox > 0 && !wrong, `depth spots land where they were measured (floor ${onFloor}, box ${onBox}, wrong ${wrong})`);
+    assert.ok(R.depthPoints(mm, W, H, pose, proj, 2, 1.5).length < P.length / 4, 'every second spot each way, and none past the distance given');
+  }
   const pos = new Float32Array(W * H * 3), idx = new Uint16Array((W - 1) * (H - 1) * 6);
   // with no mapped surfaces every spot is set back a little along its line of sight, and no further
   let n = R.depthMesh(mm, W, H, pose, proj, pos, idx);

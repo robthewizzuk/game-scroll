@@ -263,6 +263,7 @@ export function prepareGPU() {
       await fx.halfCheck(r);   // half precision in the kit's own passes, where the chip has it and compiles them (half.js)
       fx.sharpMips(r);   // textures read for the screen's size when SGSR 2 upscales
       fx.aoInShading(r);   // ambient occlusion on the light that bounces only, in each thing's own shading (hd3d-gpu.js)
+      fx.plainShadows(r);   // one shadow shader for every caster that can't cut holes in its shadow (hd3d-gpu.js)
       installPack(r);   // code-made textures packed into the chip's compressed formats (spark.js)
       // the graphics chip went away (its driver restarted, the browser's GPU process crashed): three is told it is
       // lost (it stops drawing on it) and lostGPU() makes a new one (said here, not by three's own handler, which
@@ -270,6 +271,10 @@ export function prepareGPU() {
       r.onDeviceLost = () => { r._isDeviceLost = true; };
       const dev = r.backend.device;
       dev?.lost?.then(info => lostGPU(r, info));
+      // what the chip refuses (a pipeline it won't make, a bind group that doesn't fit its shader) leaves that thing undrawn
+      // and says so only in the console, which no phone shows us: the first few of each kind go to the app (main.js: the
+      // performance report's errors), so a thing missing on a phone can be found from its report
+      try { dev?.addEventListener?.('uncapturederror', e => refused(e?.error)); } catch (_) { /* no events */ }
       return gpu = { r, W, fx, dev, at: LOSS.n };
     } catch (e) { console.warn('WebGPU did not start:', e); gpuLoad = null; return null; } finally { gpuSettled = true; }
   })();
@@ -390,6 +395,8 @@ function quietThree(W) {
   const was = W.getConsoleFunction?.() || null;
   W.setConsoleFunction((kind, msg, ...p) => {
     if (kind === 'error' && (LOSS.mending || performance.now() <= LOSS.quietTill) && LOST_ERR.test(String(msg) + ' ' + p.map(String).join(' '))) return;
+    // (a pipeline three asked for and the chip refused: three catches it in an error scope of its own and only says so here)
+    if (kind === 'error' && /pipeline creation failed/i.test(String(msg))) refused(String(msg).replace(/^(THREE\.)?WebGPURenderer: /, ''));
     if (was) return was(kind, msg, ...p);
     const out = console[kind] || console.log;
     if (p[0]?.isStackTrace) out(p[0].getError(msg)); else out(msg, ...p);
@@ -413,6 +420,15 @@ export function loseGPU() { const d = gpu?.dev; if (!d) return false; LOSS.test 
 // whether a WebGL 2 context can be had now (a throwaway one, given straight back)
 function canWebGL() {
   try { const g = document.createElement('canvas').getContext('webgl2'); if (!g) return false; g.getExtension('WEBGL_lose_context')?.loseContext(); return true; } catch (_) { return false; }
+}
+const REFUSED = { seen: new Set(), most: 6 };
+function refused(err) {
+  if (!err) return;
+  // (one kind of refusal is said once: its message with the numbers in it left out)
+  const message = String(err.message || err).replace(/\s+/g, ' ').slice(0, 300), kind = message.replace(/\d+/g, '#').slice(0, 120);
+  if (REFUSED.seen.has(kind) || REFUSED.seen.size >= REFUSED.most) return;
+  REFUSED.seen.add(kind);
+  tell({ kind: 'refused', message });
 }
 function lostGPU(r, info) {
   if (gpu?.r !== r) return;   // (one already given up: a test that switched to WebGL, a fallback at start)

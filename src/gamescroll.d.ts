@@ -343,11 +343,11 @@ export interface SoundPart {
    * With either, the phone writes the line to sound and the kit plays it through the mixer's 'voice' channel, as loud on every phone,
    * with the room's echo, and onWord for every word (the Android and iPhone apps; elsewhere the line is spoken as before, size as a
    * lean of its pitch). It starts a moment later than a plain line: open with a short pause, say([.2, 'Ah. A door.'], { fx: 'tannoy' }).
-   * The Mac, Windows and Linux app and the phone apps speak every English line with their own built-in voice (Pocket TTS 7M, 45
-   * voices: 20 women, 22 men, with English, Scottish, Welsh, Northern Irish, Irish, American, Canadian, Indian, South African,
-   * Australian, New Zealand and French, Spanish, Italian, Dutch accents (lang 'en-US', 'en-IE', 'en-IN'..., 'en-FR'), 3 in between
-   * that come only by name, like: ['alba'], ['marius'], ['stuart']; a bigger cast gets voices made between two; each voice tuned to
-   * sound like the real person it came from), shaped or not, through the mixer, starting once its first sentence is written; other languages,
+   * The Mac, Windows and Linux app and the phone apps speak every English line with their own built-in voice (Phonon 31M by
+   * Gradium, 102 voices: 48 women and 42 men with British and American accents and English with a French, German, Spanish, Mexican
+   * or Brazilian accent (lang 'en-US', 'en-FR', 'en-DE', 'en-ES', 'en-MX', 'en-BR'), and 12 characters that come only by name,
+   * like: ['ogre'], ['captain'], ['snow_queen']; a bigger cast gets voices made between two), shaped or not, through the mixer,
+   * starting once its first sentence is written; other languages,
    * and lines before its file has downloaded the first time, are said by the device's voices. It reads numbers, money, times and
    * dates as words ('£5.99 at 3:30 pm on 01/02' -> 'five pounds ninety-nine at three thirty p m on the first of February'; lang
    * 'en-US' reads month first), says a line the same way each time it is said and keeps it for the next launch (fresh: true for a
@@ -4215,13 +4215,14 @@ export interface FurCoat {
 /** What gs.models.creature takes. Colours are '#rrggbb'. */
 export interface CreatureOptions {
   kind?: 'quad' | 'bird' | 'fish' | 'insect' | 'monster';
-  like?: 'dog' | 'cat' | 'horse' | 'deer' | 'cow' | 'pig' | 'bear' | 'rabbit' | 'mouse' | 'lizard' | 'songbird' | 'crow' | 'duck' | 'hawk' | 'owl' | 'chicken' | 'heron' | 'fish' | 'shark' | 'eel' | 'puffer' | 'angler' | 'beetle' | 'ladybird' | 'ant' | 'bee' | 'butterfly' | 'dragonfly' | 'spider' | 'dragon' | 'beast' | 'ogre' | 'imp' | 'blob' | 'serpent';
+  like?: 'dog' | 'cat' | 'horse' | 'deer' | 'cow' | 'pig' | 'bear' | 'rabbit' | 'mouse' | 'lizard' | 'songbird' | 'crow' | 'duck' | 'hawk' | 'owl' | 'chicken' | 'heron' | 'fish' | 'shark' | 'eel' | 'puffer' | 'angler' | 'beetle' | 'ladybird' | 'ant' | 'bee' | 'butterfly' | 'dragonfly' | 'spider' | 'dragon' | 'beast' | 'ogre' | 'imp' | 'blob' | 'serpent'
+    | 'lion' | 'tiger' | 'leopard' | 'wolf' | 'fox' | 'panda' | 'zebra' | 'giraffe' | 'hippo' | 'rhino' | 'elephant' | 'camel' | 'sheep' | 'crocodile' | 'monkey';
   /** Its own build, coat, pattern and size (none: the animal as the book shows it). */
   seed?: number;
   /** Metres from nose to rump (a bird: beak to tail; one that stands up: its height). An insect is tiny at its real size: give it one the camera can see. */
   size?: number;
   colour?: string; color?: string; belly?: string; accent?: string;
-  pattern?: 'plain' | 'spots' | 'stripes' | 'patches' | 'bands' | 'socks' | 'back' | 'tips' | 'hood';
+  pattern?: 'plain' | 'spots' | 'stripes' | 'patches' | 'bands' | 'socks' | 'back' | 'tips' | 'hood' | 'panda';
   /** Colours of its parts: eyes (the iris), horn, hoof, claw, beak, legs (a bird's, an insect's), comb, mane, wing, fin, nose, shell, lure. */
   eyes?: string; horn?: string; hoof?: string; claw?: string; beak?: string; legs?: string; comb?: string; mane?: string; wing?: string; fin?: string; nose?: string; shell?: string; lure?: string;
   /** Any of its measures by name, as creature.look.build lists them ({ neck: .5, horns: 'antlers', wings: 1 }). */
@@ -5191,10 +5192,17 @@ export interface ModelsPart {
    */
   icon(thing: Loose, o?: { size?: number; turn?: number; tilt?: number; background?: string; light?: number }): (HTMLCanvasElement & { ready: Promise<HTMLCanvasElement> }) | null;
   generate: {
-    (input: string | { x: number; y: number }[][] | { points: { x: number; y: number }[] }[] | Float32Array | { prompt?: string; text?: string; sketch?: { x: number; y: number }[][] | Float32Array; strokes?: { x: number; y: number }[][]; seed?: number }, o?: { seed?: number; temperature?: number; mode?: 'auto' | 'archetype' | 'freeform'; shape?: 'auto' | 'flat' | 'puffy' | 'round'; freeformThreshold?: number; depth?: number; bevel?: number; vary?: boolean; reskin?: boolean; uvTile?: number; simplify?: number; options?: Record<string, Loose>; targetSize?: number; anchor?: 'origin' | 'bottom' | 'center'; wear?: boolean | Record<string, Loose>; colour?: string; color?: string; res?: number; blend?: number; name?: string }): Loose;
+    (input: string | { x: number; y: number }[][] | { points: { x: number; y: number }[] }[] | Float32Array | { prompt?: string; text?: string; sketch?: { x: number; y: number }[][] | Float32Array; strokes?: { x: number; y: number }[][]; seed?: number }, o?: { seed?: number; temperature?: number; mode?: 'auto' | 'archetype' | 'freeform'; shape?: 'auto' | 'flat' | 'puffy' | 'round'; freeformThreshold?: number; depth?: number; bevel?: number; vary?: boolean; reskin?: boolean; uvTile?: number; simplify?: number; options?: Record<string, Loose>; targetSize?: number; anchor?: 'origin' | 'bottom' | 'center'; wear?: boolean | Record<string, Loose>; colour?: string; color?: string; res?: number; blend?: number; name?: string; /** Its main material's recipe ('crystal', 'wood', 'brushed'...): what 'made of' says. */ stuff?: string }): Loose;
+    /**
+     * The same thing changed by more words: 'bigger', 'tiny', 'tall', 'make it red', 'with spikes', 'no spikes', 'glowing', 'shiny', 'old', 'made of gold'.
+     * Made again from what it was asked as and the new words (the newer words win). A new thing; the old one is left as it was.
+     */
+    edit(thing: Loose, words: string, o?: Loose): Loose;
+    /** How a prompt is read: each word it never saw put as one it knows (the word map: 'kayak' a boat, 'flamingo' a pink bird; or spelt wrong: 'bananna'). swaps lists them, for saying "made a pink bird for flamingo". */
+    understood(input: Loose): { prompt: string; swaps: { word: string; as: string; colour?: string; spelt?: string }[] };
     spec(input: Loose, o?: Loose): AssetSpec;
     /** The best guesses, best first ("did you mean..."): up to n (3) things it can make, each with how sure it is of all it knows, and its spec (build one with gs.models.assemble(c.spec)). A drawing also gets itself made solid last ({ label: 'your drawing', freeform: true }). */
-    choices(input: Loose, o?: Loose & { n?: number }): { label: string; domain: string; kind: string | null; confidence: number | null; freeform?: boolean; spec: AssetSpec }[];
+    choices(input: Loose, o?: Loose & { n?: number }): { label: string; domain: string; kind: string | null; confidence: number | null; freeform?: boolean; /** One of the everyday things (an apple, a teapot, a guitar), drawn as its code says. */ thing?: boolean; spec: AssetSpec }[];
     /** Which words of a prompt the network learned and which it never saw ('pumpkin'), so a game can say it doesn't know a thing. Plurals count as their word. */
     known(input: Loose): { known: string[]; unknown: string[] };
     /** generate() without stopping the game: the mesh and textures made in background workers, the rest a few ms a frame (share: 4). For a thing asked for during play. */
@@ -5316,6 +5324,7 @@ export interface ModelsPart {
   /**
    * An animal or a monster made in code from a seed, sculpted the way gs.models.human is (no model or texture files): one skinned mesh in three levels of detail on a skeleton of its own, with gaits made for its own legs, wings, fins or coils.
    * like: 'dog' | 'cat' | 'horse' | 'deer' | 'cow' | 'pig' | 'bear' | 'rabbit' | 'mouse' | 'lizard' (kind 'quad'), 'songbird' | 'crow' | 'duck' | 'hawk' | 'owl' | 'chicken' | 'heron' ('bird'), 'fish' | 'shark' | 'eel' | 'puffer' | 'angler' ('fish'), 'beetle' | 'ladybird' | 'ant' | 'bee' | 'butterfly' | 'dragonfly' | 'spider' ('insect'), 'dragon' | 'beast' | 'ogre' | 'imp' | 'blob' | 'serpent' ('monster').
+   * And 15 more, only when named (a seed with kind 'quad' never draws them): 'lion' (a mane), 'tiger', 'leopard', 'wolf', 'fox', 'panda', 'zebra', 'giraffe', 'hippo', 'rhino' (nose horns), 'elephant' (trunk, tusks, fan ears), 'camel' (a hump), 'sheep', 'crocodile', 'monkey' (stands up).
    * No seed: the animal as the book shows it. A seed: its own build, coat, pattern and size, the same on every phone. kind alone: the seed picks which animal of that kind; neither: any creature at all.
    * Returns a Group, feet at y = 0 (a fish: its middle), facing +z: move(dt, speed, { fly, swim, turn }) each frame (the easy way: it picks and blends walk, trot, run, fly or swim for a speed in metres a second), or rig.play('eat') and rig.update(dt, { speed }) yourself; speeds (where each gait sits), bones, lod / see(camera, screenHeightPx), size (metres), look (what the seed chose), twin() (another of the very same creature, nearly free: a herd).
    * Poses by kind: 'idle', 'walk', 'run', 'attack', 'hurt', 'dead' everywhere; four legs add 'trot', 'eat', 'sit', 'jump'; birds 'fly', 'glide', 'hover', 'eat', 'sit', 'jump'; fish 'swim'; flying insects 'fly', 'hover'; a dragon and an imp 'fly', 'glide', 'hover'; an ogre and an imp every pose a person has; a serpent 'rear', 'swim'.
@@ -5811,12 +5820,16 @@ export interface HearPart {
     shape: number[] | null;
   };
   /** Spoken commands. available is false on phones that can't listen on the phone itself: use touch then. */
-  Voice: new (o?: { words?: string[]; also?: Record<string, string[]>; language?: string }) => {
+  Voice: new (o?: { words?: string[]; also?: Record<string, string[]>; language?: string; /** Also keep whatever is said (text, next()): for gs.models.generate. */ free?: boolean }) => {
     available: boolean | null; listening: boolean; heard: string[];
     /** Call from a tap. Resolves to true if it's listening. */
     start(): Promise<boolean>; stop(): void;
     /** True once for each time the word was said (since the last call). */
     said(word: string): boolean;
+    /** free: what is being said now, as it is heard ('' between). */
+    readonly text: string;
+    /** free: the next thing said, whole, once it is finished ('a red dragon with wings'), oldest first; null when none. */
+    next(): string | null;
   };
 }
 

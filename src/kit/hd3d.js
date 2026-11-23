@@ -92,7 +92,7 @@ import { MIRROR, mirrorCamera, mirrorCam, depthOf } from './mirror.js';
 const MIR_CC = new Color();
 import { memory } from './memory.js';
 import { getready, waitsOn } from './getready.js';
-import { speed, phoneClass, fpsFor, stepDown, stepUp, holdRound, settle, settledFor, qualityVerdict } from './speed.js';
+import { speed, phoneClass, computer, fpsFor, stepDown, stepUp, holdRound, settle, settledFor, qualityVerdict } from './speed.js';
 import { desktop, handheld } from '../desktop.js';
 
 export * as THREE from 'three';
@@ -555,6 +555,8 @@ export const HD = {
   shareTargets: true,
   /** WebGPU: true keeps three's colour picture beside each shadow map's depth (16 MB a 2048 map, never read), for maps made from then on, to compare. */
   shadowColour: false,
+  /** WebGPU: true draws every caster's shadow with its look (three's way), to compare; by default a caster that can't cut holes in its shadow (no alphaTest, alpha hashing or mask) draws it with three's plain shadow material, one shader for all such casters. Before the shaders are built. */
+  shadowLook: false,
   /** WebGPU: a sun's shadow map and its kept copy hold 16-bit depth (8 MB for a 2048 map where it was 16: half the memory, and half of what every pass on it loads and stores), for maps made from then on. false: 24 bits in 32, as three makes them, to compare. Lamps and spots keep 24. */
   shadow16: true,
   /** WebGPU: the effect steps' pictures (bloom, bounce light, reflections, the volumetric mix, depth of field, motion blur, screen effects, sun shafts) hold a colour in 4 bytes (rg11b10ufloat, where the chip can draw into it) and not 8; false: half floats of four channels, to compare. The chain is built again when it changes. */
@@ -646,10 +648,10 @@ export const HD = {
    */
   sunStep: .1,
   /**
-   * Ray traced reflections (v.reflect() on WebGPU; hd3d-gpu-trace.js). traced: null traces on the best phones
-   * (speed.js's 'top' class) on high and ultra, true wherever the chip can (tests), false never: screen-space
-   * reflections then, as on every other phone. traceTris: triangles the traced copy of the level's still things
-   * may hold (bigger meshes are simplified to fit). HD.info.trace says what it holds while it draws.
+   * Ray traced reflections (v.reflect() on WebGPU; hd3d-gpu-trace.js). traced: null traces on the best computers and
+   * games handhelds (speed.js's 'top' class; on 'top' phones too with tracePhones) on high and ultra, true wherever the
+   * chip can (tests, the phone tour's ray traced runs), false never: screen-space reflections then, as on every other phone. traceTris: triangles the traced copy of the level's still things
+   * may hold (bigger meshes are simplified to fit; null: 300,000 on a computer, TRACE_PHONE_TRIS on a phone). HD.info.trace says what it holds while it draws.
    * traceShow (tests): true draws the traced copy itself, lit as reflections light it, in place of the picture.
    * A graphics chip lost while reflections were ray traced switches the tracing off for the rest of the session, whoever
    * asks, and on this phone until the app is updated unless asked for outright (trace-guard.js; HD.info.traceOff says
@@ -658,11 +660,11 @@ export const HD = {
    * the rays of this frame and the frames before (rays that start elsewhere in their pixels each frame, a rough
    * surface's sent one way of its cone a frame, each pixel's reflection kept and found again where it was). null or
    * true: on with ray traced reflections; false: the rays laid over the picture with a blur, as they were.
-   * traceScale: the rays' share of the picture's size each way (0: a half, a quarter of the pixels; .35 is half as
-   * many rays again). regenRef (tests): a number draws the truth to hold the others against, a ray for every pixel
+   * traceScale: the rays' share of the picture's size each way (0: a half on a computer, a quarter of the pixels; on a
+   * phone TRACE_PHONE, .35, half as many rays again, which Ray Regeneration makes up from the frames before). regenRef (tests): a number draws the truth to hold the others against, a ray for every pixel
    * and every frame added to the ones before (another number starts it again).
    */
-  traced: null, traceTris: 3e5, traceShow: false, regen: null, regenRef: false, traceScale: 0,
+  traced: null, tracePhones: false, traceTris: null, traceShow: false, regen: null, regenRef: false, traceScale: 0,
   traceAgain() { traceAgain(); HD.info.traceOff = ''; },
   /** Upscale when the 3D is drawn below the screen's size (false: plain stretch). */
   upscale: true,
@@ -746,8 +748,14 @@ Object.defineProperty(HD, 'fxStep', { enumerable: false }); Object.definePropert
 { const ks = Object.entries(Object.getOwnPropertyDescriptors(HD)).filter(([k, d]) => 'value' in d && k !== 'direct' && k !== 'scale' && (d.value === null || typeof d.value !== 'function' && typeof d.value !== 'object')).map(([k]) => k); TEXTS.also = () => { let s = HD.tier + '|'; for (const k of ks) { const v = HD[k]; s += (v === null || typeof v !== 'object' ? v : '{}') + ','; } try { s += JSON.stringify(steered()); } catch (e) { /* no rules */ } return s; }; }
 const tier = () => TIERS[HD.tier];
 // Reflections ray traced: not switched off (HD.traced, the steering list), not after ray tracing lost this phone's
-// graphics chip (trace-guard.js), and on the best phones, or wherever it is asked for outright (HD.traced = true)
-const traceWanted = () => HD.traced !== false && steered().traced !== false && traceMay(HD.traced === true) && (HD.traced === true || phoneClass() === 'top');
+// graphics chip (trace-guard.js), and on the best computers and games handhelds, or wherever it is asked for outright
+// (HD.traced = true). Phones only with HD.tracePhones: Rob's Fold 8 (2026-11-23, build 1.0.775) drew the engine test
+// Hall ray traced at 37 frames a second, 25 ms of the chip's time a frame where a 60 lock has under 17, against 11 ms
+// with reflections from the screen; until the tour shows tracing holds the game's lock there, phones reflect from the screen
+// a phone's rays and traced copy: half as many rays as a computer's (Ray Regeneration makes up the rest from the frames
+// before) through a third of the triangles (a tree two levels shallower, about 9 MB on the chip in place of 25)
+const TRACE_PHONE = .35, TRACE_PHONE_TRIS = 1e5;
+const traceWanted = () => HD.traced !== false && steered().traced !== false && traceMay(HD.traced === true) && (HD.traced === true || phoneClass() === 'top' && (computer() || HD.tracePhones));
 // test hook: __hd.force = 3 pins ultra. Dev and test builds and test browsers only, not the store apps.
 // (window.__hdView: the view drawn last, for the test scripts)
 const TEST = typeof window !== 'undefined' && (import.meta.env?.MODE !== 'production' || navigator.webdriver);
@@ -3596,7 +3604,7 @@ export class HDView {
     this.bounceGrid(G, wantBounce ? lbSpec : null);
     const TK = (wantRefl && traceable) || wantBounce ? G.fx.traceKit() : null;
     if (TK) {
-      if (this._tracer?.r !== r) { this._tracer?.dispose(); this._tracer = new TK.Tracer(r, this.scene, { bits: 1 | BATCH_BIT | HOLD_BIT | OCC_BIT, budget: HD.traceTris, twins: fn => { const D = this.details; if (D) for (const e of D.map.values()) for (const p of e.parts) fn(e.o, p.twin); } }); }
+      if (this._tracer?.r !== r) { this._tracer?.dispose(); this._tracer = new TK.Tracer(r, this.scene, { bits: 1 | BATCH_BIT | HOLD_BIT | OCC_BIT, budget: HD.traceTris || (computer() ? 3e5 : TRACE_PHONE_TRIS), twins: fn => { const D = this.details; if (D) for (const e of D.map.values()) for (const p of e.parts) fn(e.o, p.twin); } }); }
       this._tracer.show = !!HD.traceShow;
       if (pm >= 0) enter('3D: traced reflections');
       if (this._tracer.frame(now, this._trLights ||= list => traceLights(this, list))) {
@@ -3607,7 +3615,7 @@ export class HDView {
     } else if (this._tracer) { this._tracer.dispose(); this._tracer = null; }
     // (Ray Regeneration, HD.regen: the rays rebuilt at the picture's size from the frames before; HD.regenRef, tests: the
     // reference, a ray for every pixel and every frame kept)
-    if (tr) { const t = this._traceRefl ||= { scale: .5, traced: null, regen: true, ref: false }; t.traced = tr; t.regen = HD.regen !== false; t.ref = t.regen ? HD.regenRef || 0 : 0; t.scale = HD.traceScale || .5; }
+    if (tr) { const t = this._traceRefl ||= { scale: .5, traced: null, regen: true, ref: false }; t.traced = tr; t.regen = HD.regen !== false; t.ref = t.regen ? HD.regenRef || 0 : 0; t.scale = HD.traceScale || (computer() || !t.regen ? .5 : TRACE_PHONE); }
     o.refl = wantRefl ? (tr ? this._traceRefl : T.ssr ? REFL_FULL : REFL_HALF) : null;
     HD.info.trace = tr ? tr.info : null; HD.info.refl = o.refl ? (tr ? 'traced' : 'screen') : ''; HD.info.traceOff = traceOff(); if (!baking && !off) traceDrew(!!tr);
     // SGSR 2 smooths every edge from its history (also at full size, where it is the anti-aliasing), and the
@@ -3622,6 +3630,7 @@ export class HDView {
     o.s2Light = !!o.s2Net && Q.force == null && Q.out > 0; HD.info.gssrNet = o.s2Net && !o.s2Light ? o.s2Net.id : '';
     G.fx.HALF.on = HD.half !== false && steered().half !== false; G.fx.HALF.pretend = !!HD.halfPretend; HD.info.half = G.fx.halfInfo();   // (the chain is built again when this changes: hd3d-gpu.js halfKey)
     if (G.fx.SHADOW_16) G.fx.SHADOW_16.on = HD.shadow16 !== false;
+    if (G.fx.SHADOW_LOOK) G.fx.SHADOW_LOOK.on = HD.shadowLook === true;   // (casters' looks in their shadow shaders, hd3d-gpu.js plainShadows: to compare)
     if (G.fx.SHADOW_DEPTH) G.fx.SHADOW_DEPTH.on = HD.shadowColour !== true;   // (shadow maps of depth alone, hd3d-gpu.js: for a light's map made from now on)
     if (G.fx.HDR_SMALL) G.fx.HDR_SMALL.on = HD.hdrSmall !== false;   // (the effect steps' pictures in 4 bytes a pixel, hd3d-gpu.js hdrPic: the chain is built again when it changes)
     if (G.fx.SHARE) G.fx.SHARE.on = HD.shareTargets !== false;   // (the effect steps' pictures shared two apart, hd3d-gpu.js sharePictures: the chain is built again when it changes)

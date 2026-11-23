@@ -1,8 +1,7 @@
-// The app's own voice: Kyutai's Pocket TTS 7M with the 100M model's decoder (the 7M's own adds a steady whine, the
-// "robotic twang"), built in, so a character sounds the same on a Mac, a Windows PC, a SteamOS handheld (whose own
-// voice is espeak's) and a phone, and every line goes through the mixer. Kit use (sound.js).
+// The app's own voice: Gradium's Phonon 31M (English) and its 102 voices, built in, so a character sounds the same on a
+// Mac, a Windows PC, a SteamOS handheld (whose own voice is espeak's) and a phone, and every line goes through the mixer. Kit use (sound.js).
 // It runs in background workers (talk-worker.js): one, or a production line of 2 (4 threads) or 3 (8 threads) that
-// each run part of the model on the same line. The voice file (about 22 MB, talk-files.js) downloads from the games
+// each run part of the model on the same line. The voice file (about 48 MB, talk-files.js) downloads from the games
 // host the first time a character speaks and stays in the cache; the first time, the worker times a line of its own,
 // and a device that can't write speech well ahead of playing it keeps its own voices. A line comes back a piece at a
 // time (the first sentence first) and is kept for the next launch. Until the file is in, or where it can't run (a
@@ -25,7 +24,7 @@ const URL_OF = () => {
 const RATE = 24000;
 
 // the phone apps too (Capacitor sets window.Capacitor), but not on a phone saving data or with little memory: the
-// file is 22 MB and the model wants about 90 MB while it speaks; those keep the phone's own voices
+// file is 48 MB and the model wants about 130 MB while it speaks; those keep the phone's own voices
 const phone = () => {
   const cap = globalThis.Capacitor; if (!cap?.isNativePlatform?.()) return false;
   const nav = globalThis.navigator || {};
@@ -41,19 +40,11 @@ export const ownVoices = () => TALK_VOICES.map(v => ({
 }));
 
 const NUDGE = [1, .9, 1.1, .84];
-// How natural each voice sounds (UTMOS, a speech-quality model, over 6 lines each from the model, 11-17): within an accent
-// the most natural is cast first. Measure again when the voices change (a voice not listed goes after the ones that are).
-const NATURAL = { lola: 4.50, azelma: 4.49, bill_boerst: 4.49, eponine: 4.49, eve: 4.49, jane: 4.49, mary: 4.49,
-  sam: 4.49, alba: 4.48, caro_davy: 4.48, george: 4.48, june: 4.48, michael: 4.48, vera: 4.48, jack: 4.47,
-  kiri: 4.47, anna: 4.46, ruth: 4.45, stuart_bell: 4.45, thandi: 4.45, oliver: 4.44, walt: 4.44, charles: 4.43,
-  orla: 4.43, declan: 4.41, harry: 4.41, paul: 4.41, javert: 4.40, luc: 4.40, niamh: 4.40, peter_yearsley: 4.40,
-  conor: 4.38, daan: 4.38, hank: 4.38, priya: 4.38, frank: 4.37, pieter: 4.37, arjun: 4.36, fantine: 4.36,
-  angus: 4.35, giovanni: 4.34, estelle: 4.31, bronwen: 4.27, lucy: 4.22, marius: 4.22 };
 /**
  * Casts a built-in voice for what a game asked for (voices.js wantOf): { at (in ownVoices()), pitch, voiceURI } or null
  * for a language it doesn't speak. Like voices.js cast(), but a cast bigger than the voices in the accent asked for goes
  * on to the other English voices of that kind, then to voices between two of them ('gs-voice:anna+vera', the nearest
- * accents paired first: 190 more women, 231 more men), before any is used twice (with a pitch nudge).
+ * accents paired first: 1,128 more women, 861 more men), before any is used twice (with a pitch nudge).
  */
 export function castOwn(want) {
   const list = ownVoices(), low = s => String(s || '').toLowerCase();
@@ -63,7 +54,7 @@ export function castOwn(want) {
   const kind = want.kind === 'woman' || want.kind === 'man' ? want.kind : null;
   // nearest accent first: the one asked for, its regions (en-gb-scotland for en-gb), then any English; the most natural first in each
   const score = v => { const l = low(v.lang); for (let i = 0; i < langs.length; i++) { if (l === langs[i]) return i * 3; if (l.startsWith(langs[i] + '-')) return i * 3 + 1; } return 99; };
-  const pool = TALK_VOICES.map((v, at) => ({ at, v })).filter(c => kind ? c.v.kind === kind : c.v.kind !== 'any').sort((a, b) => score(a.v) - score(b.v) || (kind ? 0 : (a.v.kind === 'woman' ? 0 : 1) - (b.v.kind === 'woman' ? 0 : 1)) || (NATURAL[b.v.name] ?? 0) - (NATURAL[a.v.name] ?? 0) || a.at - b.at);   // (no kind asked for: a woman first, as before)
+  const pool = TALK_VOICES.map((v, at) => ({ at, v })).filter(c => kind ? c.v.kind === kind : c.v.kind === 'woman' || c.v.kind === 'man').sort((a, b) => score(a.v) - score(b.v) || (kind ? 0 : (a.v.kind === 'woman' ? 0 : 1) - (b.v.kind === 'woman' ? 0 : 1)) || (b.v.mos ?? 0) - (a.v.mos ?? 0) || a.at - b.at);   // (no kind asked for: a woman first, as before)
   const take = want.take || 0, n = pool.length, uri = c => list[c.at].voiceURI;
   if (take < n) return { at: pool[take].at, pitch: 1, voiceURI: uri(pool[take]) };
   // then pairs of one kind: neighbours in the list first (the same accent), then two apart, and so on

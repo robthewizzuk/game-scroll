@@ -1,60 +1,18 @@
-// How each built-in voice is made more like the real person it came from (voice-pitch.js humanize(), in talk-worker.js):
-// tuned per voice (scripts/talk-human/README.md says how) so its sound matches its own speaker's real recordings: 48 of their
-// sentences for the VCTK voices, the recordings it was cloned from for the rest (with the other speakers of its kind
-// making up for a short one). The quality guard: a speech-quality model may score it no lower than the real speaker.
+// How the built-in voice is made more like a person once it is spoken (voice-pitch.js humanize(), in talk-worker.js).
+// Phonon's 102 voices are what its speaker encoder heard of each speaker (Gradium's own latents, no recordings to tune
+// against), so all take the same settings, measured on Phonon (11-23, UTMOS, a speech-quality model, and words heard
+// right by a recogniser over 64 takes of 4 voices, one part changed at a time). Phonon's own tune already moves as far
+// as a person's (a pitch range of about 15 semitones, the 7M's 12), so what the 7M needed costs it: the widened pitch
+// (1.3) .06, the unsteadiness, the endings (falling, rough, drawn out, a question rising) and the air about .01 each;
+// with all of them left out it scores 4.38, a touch over the model alone (4.37: the shimmer on s and sh softened and the
+// model's own noises in pauses turned down). So only those stay, with the quiet room under it, the breaths between
+// sentences, stressed words and a mood's own fall. The 7M's hum filter (dehum) found nothing in Phonon's sound to take out.
 // Each: wide, drift, jitter, fall, shimmer, endJitter, breathy, lengthen, tone, tempo, pause
-// (tempo: its pace against the model's; pause: the share of commas it pauses at.)
+// (tempo: its pace against the model's: a touch slower, 0.95, scored as well and is easier to follow over a game;
+// pause: the share of commas given to it as a pause. Phonon pauses at commas by itself, so none.)
 const KEYS = ['wide', 'drift', 'jitter', 'fall', 'shimmer', 'endJitter', 'breathy', 'lengthen', 'tone', 'tempo', 'pause'];
-const FIT = {
-  alba: [1.3, 0.014, 0.0037, 1.0, 0.05, 1.04, 0.13, 1.05, 0.002, 0.9, 1],
-  angus: [1.3, 0.0215, 0.0022, 1.76, 0.05, 0.56, 0.25, 1.27, 0.002, 0.97, 0.93],
-  anna: [1.52, 0.0093, 0.0004, 1.24, 0.062, 0.24, 0.0, 1.0, 0.002, 0.84, 1],
-  arjun: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.002, 1.0, 1],
-  azelma: [1.35, 0.0075, 0.0015, 0.48, 0.03, 0.48, 0.0, 1.0, 0.002, 0.87, 1],
-  bill_boerst: [1.47, 0.0251, 0.0022, 1.0, 0.065, 1.56, 0.19, 1.04, 0.002, 0.92, 0.3],
-  bronwen: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.002, 1.0, 1],
-  caro_davy: [1.3, 0.0179, 0.0022, 1.0, 0.05, 2.28, 0.25, 1.0, 0.002, 0.96, 0.53],
-  charles: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.002, 1.0, 0.88],
-  conor: [1.65, 0.014, 0.0, 2.24, 0.05, 1.8, 0.25, 1.16, 0.002, 0.84, 1],
-  daan: [1.3, 0.014, 0.0041, 1.0, 0.05, 1.04, 0.43, 1.12, 0.002, 0.85, 1],
-  declan: [1.6, 0.0057, 0.0008, 1.72, 0.092, 0.48, 0.0, 1.07, 0.002, 0.84, 0.3],
-  eponine: [1.65, 0.0065, 0.0037, 1.0, 0.05, 0.56, 0.25, 1.12, 0.002, 0.84, 0.65],
-  estelle: [1.6, 0.0111, 0.0, 1.48, 0.062, 0.0, 0.0, 1.0, 0.002, 0.84, 0.57],
-  eve: [1.3, 0.014, 0.0018, 0.0, 0.05, 1.56, 0.25, 1.12, 0.002, 0.88, 1],
-  fantine: [1.52, 0.0, 0.0011, 0.52, 0.048, 0.24, 0.12, 1.0, 0.002, 1.01, 1],
-  frank: [1.6, 0.0039, 0.0007, 1.0, 0.062, 0.24, 0.0, 1.0, 0.002, 0.84, 0.96],
-  george: [1.3, 0.0158, 0.0022, 1.0, 0.08, 0.56, 0.12, 1.19, 0.002, 0.91, 1],
-  giovanni: [1.17, 0.0075, 0.0004, 0.0, 0.062, 0.24, 0.0, 1.0, 0.002, 0.91, 1],
-  hank: [1.65, 0.0197, 0.0048, 2.0, 0.05, 2.04, 0.25, 1.12, 0.002, 0.86, 0.65],
-  harry: [1.35, 0.0111, 0.0, 0.0, 0.048, 0.0, 0.06, 1.0, 0.002, 0.87, 1],
-  jack: [1.25, 0.0179, 0.0037, 2.0, 0.065, 2.52, 0.19, 1.19, 0.002, 0.84, 0.88],
-  jane: [1.27, 0.0, 0.0011, 0.24, 0.048, 0.24, 0.06, 1.0, 0.002, 0.99, 1],
-  javert: [1.0, 0.0215, 0.0022, 1.24, 0.05, 1.56, 0.07, 1.19, 0.002, 0.97, 0.3],
-  june: [1.27, 0.0039, 0.0, 0.0, 0.062, 0.0, 0.0, 1.07, 0.002, 0.94, 1],
-  kiri: [1.52, 0.0075, 0.0007, 0.0, 0.062, 0.48, 0.06, 1.0, 0.002, 0.9, 1],
-  lola: [1.52, 0.0111, 0.0022, 1.24, 0.077, 1.0, 0.0, 1.0, 0.002, 0.86, 0.94],
-  luc: [1.25, 0.0197, 0.0037, 0.0, 0.035, 0.0, 0.43, 1.0, 0.002, 1.0, 1],
-  lucy: [1.35, 0.0036, 0.0008, 0.0, 0.062, 1.24, 0.0, 1.0, 0.002, 0.86, 1],
-  marius: [1.0, 0.0039, 0.0, 0.0, 0.03, 0.0, 0.0, 1.04, 0.002, 0.84, 0.47],
-  mary: [1.18, 0.0036, 0.0004, 1.48, 0.048, 0.24, 0.0, 1.19, 0.002, 1.04, 0.68],
-  michael: [1.73, 0.0233, 0.0022, 2.0, 0.065, 0.48, 0.06, 1.12, 0.002, 0.97, 1],
-  niamh: [1.52, 0.0, 0.0007, 1.72, 0.062, 0.24, 0.12, 1.0, 0.002, 0.89, 1],
-  oliver: [1.0, 0.0, 0.0022, 0.0, 0.062, 0.52, 0.0, 1.0, 0.002, 0.92, 0.46],
-  orla: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.002, 1.0, 0.94],
-  paul: [1.48, 0.014, 0.0037, 2.0, 0.035, 0.72, 0.25, 1.08, 0.002, 0.94, 0.42],
-  peter_yearsley: [1.0, 0.0, 0.0, 0.0, 0.015, 0.0, 0.0, 1.0, 0.002, 0.9, 1],
-  pieter: [1.35, 0.0018, 0.0004, 0.48, 0.077, 0.24, 0.0, 1.0, 0.002, 0.84, 0.35],
-  priya: [1.0, 0.0, 0.0026, 1.48, 0.045, 0.24, 0.0, 1.0, 0.002, 1.0, 1],
-  ruth: [1.18, 0.0039, 0.0015, 1.0, 0.048, 0.0, 0.12, 1.0, 0.002, 1.04, 0.67],
-  sam: [1.3, 0.0158, 0.0041, 2.0, 0.05, 2.04, 0.37, 1.0, 0.002, 0.93, 0.3],
-  stuart_bell: [1.0, 0.0036, 0.0015, 0.0, 0.062, 1.48, 0.0, 1.0, 0.002, 1.04, 0.82],
-  thandi: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.002, 1.0, 1],
-  vera: [1.0, 0.0129, 0.0004, 0.24, 0.033, 0.24, 0.18, 1.0, 0.002, 1.0, 1],
-  walt: [1.65, 0.0251, 0.0022, 1.0, 0.05, 2.52, 0.25, 1.0, 0.002, 0.97, 0.45]
-};
-/** The settings in the middle of all the voices, for a voice not tuned. */
-const MIDDLE = [1.3, 0.0075, 0.0011, 1.0, 0.05, 0.48, 0.06, 1.0, 0.002, 0.92, 1.0];
-const of = name => { const v = FIT[name] || MIDDLE; const o = { rise: 3 }; KEYS.forEach((k, i) => { o[k] = v[i]; }); return o; };
+const MIDDLE = [1, 0, 0, 0, 0, 0, 0, 1, 0.002, 0.95, 0];
+const of = () => { const o = { rise: 0 }; KEYS.forEach((k, i) => { o[k] = MIDDLE[i]; }); return o; };
 // How a mood moves them: measured in CREMA-D, each of its ten clearest actors acting a mood against the same actor's calm
 // reading (median over 110 pairs), at the share the moods are acted at (0.6). Anger and joy are clearer (less jitter at
 // the ends, less air in the voice); sadness is less steady; fear, joy and sadness fall further at the end.
@@ -73,3 +31,14 @@ export function humanOf(name) {
   for (const [k, [t, p]] of Object.entries(MOOD[mood] || {})) o[k] = o[k] * t + p;
   return o;
 }
+/**
+ * A mood said (a voice 'anna~sad'): Phonon has no acted reading of its voices to start from (the 7M was given each
+ * voice's own recording acted that way), so it is made from the calm one, moved as the same CREMA-D actors move theirs
+ * at 0.6: [semitones higher, pitch range x, pace x, dB louder]. The pace goes to the model (pocket-tts.js delta). The
+ * actors' pitch is not all taken: measured on Phonon (32 takes each, UTMOS), angry at their 4.8 semitones fell from
+ * 4.28 to 3.57, at 2.4 to 4.02, at 1.2 4.17; and a narrower range costs too (angry's .83: 4.28 to 4.18). So at most 1.5
+ * semitones and never narrower, the rest of the mood carried by its pace and loudness.
+ */
+export const MOOD_SAID = { angry: [1.5, 1, 1.156, 4.2], happy: [1.5, 1, 1.162, 2.4], scared: [1.5, 1, 1.108, 2.1], sad: [.15, 1.084, .994, -1.5] };
+/** [semitones, range x, pace x, dB] for a voice in a mood, or null. */
+export const moodOf = name => MOOD_SAID[String(name || '').split('~')[1]] || null;

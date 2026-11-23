@@ -1,5 +1,5 @@
 // The built-in voice, off the main thread (src/kit/talk.js): downloads the voice file once (kept in the browser's cache
-// storage), checks its SHA-256, and writes lines to sound with Pocket TTS 7M and the 100M model's decoder (pocket-tts.js).
+// storage), checks its SHA-256, and writes lines to sound with Gradium's Phonon 31M (pocket-tts.js).
 // Then it times a line of its own (once a file: the answer is kept), so a device too slow to speak in time says so.
 // Where the computer has the cores, two or three of these share each line as a production line: the lead turns text
 // into latents and runs the first layers of Mimi's decoder, each next stage runs more of it, a frame behind, and the
@@ -19,9 +19,9 @@
 //   to the page, from whichever writes the sound: { type: 'piece', id, pcm: Float32Array (24 kHz) | null, text, last, speed }
 import { unpack } from './talk-pack.js';
 import { makeFlow, makeMimi, seeded, cutsFor, MIMI_BIG } from './pocket-tts.js';
-import { stretch, marksFrom, dehum } from './voice-fx.js';
+import { stretch, marksFrom } from './voice-fx.js';
 import { humanize, endOf, clarify } from './voice-pitch.js';
-import { humanOf } from './voice-human.js';
+import { humanOf, moodOf } from './voice-human.js';
 import { spoken } from './say-words.js';
 
 let loading = null, flow = null, first = null, next = null;   // next: the port to the next stage, once it is ready
@@ -100,19 +100,22 @@ const piece = (id, pcm, text, last, speed = 0) => {
 };
 
 /**
- * How each part is made more like a person once it is spoken (voice-pitch.js), with each voice's own settings, tuned
- * against the real person it came from (voice-human.js): how far its pitch moves (further with lively, up to 0.3 more),
- * its unsteadiness, how its sentences end (falling further, a little rough, the last syllable drawn out), the air in
- * its voice, its pace, a quiet room under it, and a soft breath before most sentences after the first and in some long pauses. Change HUMAN with them, so
- * lines kept from before are made again.
+ * How each part is made more like a person once it is spoken (voice-pitch.js), with the settings measured on Phonon
+ * (voice-human.js): how far its pitch moves (as said, further with lively: up to 0.3 more), its unsteadiness, how its
+ * sentences end (falling further, a little rough, the last syllable drawn out), the air in its voice, its pace, a quiet
+ * room under it, and a soft breath before most sentences after the first and in some long pauses. Change HUMAN with
+ * them, so lines kept from before are made again.
  */
-const HUMAN = 'h8', LIVELY_WIDE = .3;
+const HUMAN = 'h10', LIVELY_WIDE = .3;
 // Second listening notes (Rob 11-17): the model alone was heard as cleaner than after this file's processing. Measured
 // (UTMOS, the same takes with one thing left out at a time): the added air cost .13, shimmer .09 and the slowest tunes
-// (pace under .95) .09; so the air and shimmer each voice was tuned to are used at a part, and no voice is slowed past .95.
+// (pace under .95) .09; so the air and shimmer each voice was tuned to are used at a part.
 // A last pass (11-17) found the room tone under the voice the largest cost left (.05 of the .1 to the model alone): at a
 // quarter (about 66 dB under) it costs .01 and still fills the silence between words.
-const AIR = .35, SHIMMER = .5, SLOWEST = .95, ROOM = .25;
+const AIR = .35, SHIMMER = .5, ROOM = .25;
+// the breaths it adds (between sentences, in long pauses) 5 dB softer than voice-pitch.js makes them: heard in a
+// scene's quiet moments (a review of the reactor shaft scene, 11-23) they stood out from the voice around them
+const BREATH = .56;
 // the formants made a little sharper (voice-pitch.js clarify): words heard right through noise 6.4% wrong -> 4.1%
 const CLEAR = .3;
 // Another way of saying the same words (act.take 1 to 3, sound.js picks one a character hasn't used lately): a new take
@@ -140,16 +143,35 @@ function stressAt(partText, x, words, used) {
   }
   return out.length ? out : null;
 }
+/**
+ * A line's pace: what the game asked for, the voice's own, the take's, effort's and the mood's, told to the model as
+ * its pace (Phonon's duration_delta: its words and pauses as it would say them quicker or slower; measured better than
+ * stretching the sound: UTMOS 4.31 against 4.28 at 1.18 times as quick) as far as 0.35 either way, and the rest
+ * stretched. [delta, stretch]. Measured (64 takes): words a second 2.87 at 0, x exp(-0.82 delta) quicker, exp(-0.55 delta) slower.
+ */
+function paceOf(m) {
+  const e = m.act?.effort || 0, want = (m.tempo || 1) * humanOf(m.voice).tempo * TAKES[m.act?.take || 0][2] * (1 + EFFORT.pace * e) * (moodOf(m.voice)?.[2] || 1);
+  const k = want > 1 ? .82 : .55, delta = Math.max(-.35, Math.min(.35, -Math.log(want) / k));
+  return [delta, want / Math.exp(-k * delta)];
+}
+/** Louder or softer by dB (a mood), kept under full scale. */
+function louder(x, db) {
+  if (!db) return x;
+  let g = 10 ** (db / 20), peak = 0; for (const v of x) peak = Math.max(peak, Math.abs(v));
+  if (peak * g > .97) g = .97 / peak;
+  for (let i = 0; i < x.length; i++) x[i] *= g;
+  return x;
+}
 /** Where the sound is made: frames in, a piece out at the end of each part, the line kept at the end. */
 function writer() {
-  let id = -1, tempo = 1, key = null, t0 = 0, frames = [], text = '', done = [], secs = 0, broken = false, probe = false, lively = 0, seed = 1, part = 0, fit = humanOf(''), act = null, used = new Set();
+  let id = -1, tempo = 1, key = null, t0 = 0, frames = [], text = '', done = [], secs = 0, broken = false, probe = false, lively = 0, seed = 1, part = 0, fit = humanOf(''), mood = null, act = null, used = new Set();
   const flush = last => {
     if (!frames.length && !last) return;
-    const x = dehum(join(frames), 24000), [tw, tst, tpace] = TAKES[act?.take || 0], e = act?.effort || 0, [ust, uw, upace, ub] = urgencyOf(text) || [0, 1, 1, 0];
-    const said = humanize(x, 24000, { ...fit, wide: (fit.wide + LIVELY_WIDE * lively) * tw * uw * (1 + EFFORT.wide * e), shift: 2 ** ((tst + ust + EFFORT.st * e) / 12), tilt: EFFORT.tilt * e, breathy: Math.max(fit.breathy * AIR, ub), shimmer: (fit.shimmer || 0) * SHIMMER, tone: (fit.tone || 0) * ROOM,
-      seed: seed + part, first: part === 0, end: endOf(text), clean: 1, deess: 1, pre: part === 0 ? act?.pre ?? null : null, stress: stressAt(text, x, act?.stress, used) });
+    const x = join(frames), [tw, tst] = TAKES[act?.take || 0], e = act?.effort || 0, [ust, uw, upace, ub] = urgencyOf(text) || [0, 1, 1, 0], [mst, mw, , mdb] = mood || [0, 1, 1, 0];
+    const said = humanize(x, 24000, { ...fit, wide: (fit.wide + LIVELY_WIDE * lively) * tw * uw * mw * (1 + EFFORT.wide * e), shift: 2 ** ((tst + ust + mst + EFFORT.st * e) / 12), tilt: EFFORT.tilt * e, breathy: Math.max(fit.breathy * AIR, ub), shimmer: (fit.shimmer || 0) * SHIMMER, tone: (fit.tone || 0) * ROOM,
+      breath: BREATH, seed: seed + part, first: part === 0, end: endOf(text), clean: 1, deess: 1, pre: part === 0 ? act?.pre ?? null : null, stress: stressAt(text, x, act?.stress, used) });
     part++;
-    const pcm = stretch(clarify(said, 24000, CLEAR), 24000, tempo * Math.max(SLOWEST, fit.tempo) * tpace * upace * (1 + EFFORT.pace * e)), copy = key ? pcm.slice() : null;
+    const pcm = louder(stretch(clarify(said, 24000, CLEAR), 24000, tempo * upace), mdb), copy = key ? pcm.slice() : null;
     secs += pcm.length / 24000;
     if (key) done.push({ text, pcm: copy });
     // how fast it was written (seconds of sound a second), on lines long enough that the start-up doesn't count much
@@ -157,7 +179,7 @@ function writer() {
     frames = [];
   };
   return {
-    line(m) { id = m.id; tempo = m.tempo || 1; key = m.key || null; t0 = m.t0 || Date.now(); frames = []; text = ''; done = []; secs = 0; broken = false; probe = !!m.probe; lively = m.lively || 0; seed = m.seed ?? (Math.random() * 2 ** 31) | 0; part = 0; fit = humanOf(m.voice); act = m.act || null; used = new Set(); },
+    line(m) { id = m.id; tempo = m.tempo || 1; key = m.key || null; t0 = m.t0 || Date.now(); frames = []; text = ''; done = []; secs = 0; broken = false; probe = !!m.probe; lively = m.lively || 0; seed = m.seed ?? (Math.random() * 2 ** 31) | 0; part = 0; fit = humanOf(m.voice); mood = moodOf(m.voice); act = m.act || null; used = new Set(); },
     frame(m, pcm, partText) {
       if (m.id !== id || broken) return;
       if (m.first && frames.length) flush(false);
@@ -184,8 +206,8 @@ async function speak(m) {
   }
   // (another take: the model's own take of it differs too)
   const take = m.act?.take || 0, s0 = m.seed == null ? null : (m.seed + take * 0x9e3779b1) >>> 0;
-  const opts = { quick: true, rnd: s0 == null ? Math.random : seeded(s0) };
-  const head = { id, tempo: m.tempo || 1, key, t0: Date.now(), probe: !!m.probe, lively: m.lively || 0, seed: s0, voice: m.voice, act: m.act || null };
+  const [delta, rest] = paceOf(m), opts = { quick: true, rnd: s0 == null ? Math.random : seeded(s0), delta };
+  const head = { id, tempo: rest, key, t0: Date.now(), probe: !!m.probe, lively: m.lively || 0, seed: s0, voice: m.voice, act: m.act || null };
   const l = flow.line(pauses(words, humanOf(m.voice).pause, m.seed), m.voice, opts), out = next || null, w = out ? null : writer();
   if (out) out.postMessage({ type: 'line', ...head }); else w.line(head);
   let S = null, lat, t0 = performance.now();
@@ -229,7 +251,7 @@ function beStage({ from, to, i }) {
     if (m.type === 'bytes') {   // the voice file (it uses only the decoder's weights) and where the decoder is cut
       try {
         const pack = unpack(m.bytes);
-        mimi = makeMimi(pack, { lo: m.cuts[i + 1], hi: m.cuts[i + 2] });
+        mimi = makeMimi(pack, { lo: m.cuts[i + 1], hi: m.cuts[i + 2], latent: false });   // (rows from the stage before, even at a cut at 0)
         pack.forget();   // (its weights are in the decoder's own memory now)
         if (to) {   // the stage after this one gets its copy first
           const up = await new Promise(res => { to.onmessage = ev => res(ev.data?.type === 'ready'); to.postMessage({ type: 'bytes', bytes: m.bytes, cuts: m.cuts }, [m.bytes]); });
@@ -264,7 +286,7 @@ async function load(m) {
   flow = makeFlow(pack);
   let cores = 1;
   if (m.port) {
-    const port = m.port, cuts = cutsFor(cfg, m.cores || 2), send = bytes.slice(0);
+    const port = m.port, cuts = cutsFor(cfg, m.cores || 2, pack.flow), send = bytes.slice(0);
     if (cuts.length === (m.cores || 2)) {
       const up = await new Promise(res => { port.onmessage = e => res(e.data?.type === 'ready'); port.postMessage({ type: 'bytes', bytes: send, cuts }, [send]); });
       port.onmessage = null;
