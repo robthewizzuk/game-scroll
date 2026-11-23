@@ -228,7 +228,17 @@ Each of these left a crack along a piece's edge where the sky showed through:
 
 `scripts/kit-tests/relief.mjs` builds a rock in two halves and counts the edges with nothing on the other side.
 
-Relief made by itself (`HD.autoRelief`) reaches every mesh whose material has a height picture, test pages too:
+Relief made by itself (`HD.autoRelief`) reaches every mesh whose material was made to be deep (a recipe, or `pbr` with
+`depth`), test pages too:
+
+- It once reached every material with a height picture, a game's own `surface()` too, and broke games built round
+  their flat surfaces (2026-11-23, seen on the Fold): Door Committee's floor tiles sank up to 3 cm, through the dark
+  plane the game keeps 2 cm under the floor, and showed it as black shards; Gravity Grip's tunnel (`side: BackSide`,
+  seen from inside) and Canyon Ace's canyon (`DoubleSide`) were pushed towards the eye, over the lanes, gates and
+  shadows on them. "In" is behind a material's front: a material seen from its back never gets relief, and one seen
+  from both sides never gets it by itself. A `surface()` with no depth shades with its height picture and stays flat.
+  It showed only now and then because relief draws only on high and medium and lands seconds into a round; on a
+  small test page it comes out coarse enough to hide it (`HD.reliefPx = .6` and `HD.force = 2` show it).
 
 - A page that compares two looks of a brick or plank material gets a relief landing between its two pictures, and
   they differ by that. Such a page lets it come in first (`scripts/close-up/`), or turns `HD.autoRelief` off when it

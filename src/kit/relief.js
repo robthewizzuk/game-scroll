@@ -19,7 +19,7 @@
 // three ways, 5 cm deep, the grit standing a centimetre proud, and it is lit by its new shape. Not for
 // other materials laid on by position or scattered (gs.models.material's solid and scatter), and not
 // for meshes that move their points (skinned, morphing).
-import { BufferGeometry, BufferAttribute } from 'three';
+import { BufferGeometry, BufferAttribute, FrontSide, BackSide } from 'three';
 import { Clusters, keyOf, work, canWork, canCluster } from './detail.js';
 import { SLIM, slim, gridPlaces, floatsOf } from './slim.js';
 import { ORIGIN } from './origin.js';
@@ -81,7 +81,13 @@ export const isRock = m => !!m && !Array.isArray(m) && !!rockOf(m);
  * took 150,000 triangles and twice the time for a picture hardly anyone could tell apart. userData.noRelief on the
  * material or the mesh leaves it out.
  */
-export const hasBumps = m => !!m && !Array.isArray(m) && !m.transparent && !m.userData.noRelief && !(m.userData.recipe && (m.userData.recipe.solid || m.userData.recipe.scatter)) && !!heightOf(m, {});
+// Only bumps that were made to be deep: a material that asked for depth (pbr({ tex, depth }): its parallax) or a
+// gs.models.material recipe (bricks, stone, cobbles, roof tiles, bark). A game's own surface() with no depth paints its
+// height picture for the shading alone, and made real it went wrong where the game had built round the flat surface:
+// Door Committee's floor tiles sank through the dark plane 2 cm under them (black shards), and Gravity Grip's tunnel
+// and Canyon Ace's canyon (seen from inside, or from both sides) were pushed out over the lanes, gates and shadows on
+// them. And only a material seen from its front: "in" is behind the front, and from the back it is towards the eye.
+export const hasBumps = m => !!m && !Array.isArray(m) && !m.transparent && m.side === FrontSide && !m.userData.noRelief && !(m.userData.recipe && (m.userData.recipe.solid || m.userData.recipe.scatter)) && !!(m.userData.pom || m.userData.recipe) && !!heightOf(m, {});
 const AUTO_FINE = .012, AUTO_TRIS = 40000;
 const rockOf = m => { const U = ROCK.get(m), t = U?.lkDetail?.value; return t?.isTexture && t.image ? { tex: t, scale: +U.lkRockScale.value || .7 } : null; };
 const heightOf = (m, o) => { const t = (o.height?.isTexture ? o.height : o.height?.height) || (m.normalMap && BUMPS.get(m.normalMap)) || m.userData.pom?.height || m.userData.recipeHeight; return t && t.isTexture && t.image ? t : null; };   // (a texture has a height of its own: its picture's)
@@ -144,7 +150,7 @@ function tidy() {
 
 function start(mesh, o) {
   const m = mesh.userData.gsGlMat || mesh.material;
-  if (!m || Array.isArray(m) || mesh.isSkinnedMesh || mesh.isInstancedMesh || mesh.isBatchedMesh || mesh.morphTargetInfluences) return false;
+  if (!m || Array.isArray(m) || m.side === BackSide || mesh.isSkinnedMesh || mesh.isInstancedMesh || mesh.isBatchedMesh || mesh.morphTargetInfluences) return false;
   if (m.userData.recipe && (m.userData.recipe.solid || m.userData.recipe.scatter)) return false;
   const rk = o.height ? null : rockOf(m), tex = rk ? rk.tex : heightOf(m, o), g = mesh.userData.gsLod?.base || mesh.geometry, A = g?.attributes;
   if (!tex || !A || !canCluster(g) || !plain(A.normal, 3) || (!rk && !plain(A.uv, 2)) || g.groups.length > 1) return false;
