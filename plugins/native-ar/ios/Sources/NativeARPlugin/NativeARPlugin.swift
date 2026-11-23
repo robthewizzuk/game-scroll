@@ -33,6 +33,11 @@ import Metal
 ///   images({ images: [{ name, png, width }] }) -> { added, rejected }: pictures to look for; frames that
 ///          have found one carry images: [{ name, pose, w, tracked }] (the pose's y axis stands out of the
 ///          picture). The set stays until images() is called again.
+///
+/// Steadier AR (2026-11-22): frames carry anchors too ([{ id, pose, tracked }], as "planes" events do), so a
+/// correction of the map reaches the game at once; the kit anchors its play area with one of its own, so up
+/// to twenty are held. (start({ sync }) is the Android plugin's: ARSCNView draws the newest camera picture
+/// itself, and this answers no "sync", so the game doesn't call shown().)
 @objc(NativeARPlugin)
 public class NativeARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     public let identifier = "NativeARPlugin"
@@ -62,7 +67,7 @@ public class NativeARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     private var onDepth = false
     private var onWalls = false
     private var onLight = false
-    private static let maxAnchors = 16
+    private static let maxAnchors = 20   // the game's sixteen, and the kit's own (the play area's)
     private var held: [String: ARAnchor] = [:]
     private var refImages = Set<ARReferenceImage>()
     private var imageAsk = 0
@@ -333,6 +338,7 @@ public class NativeARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             }
             if !seen.isEmpty { d["images"] = seen }
         }
+        if !held.isEmpty { d["anchors"] = heldAnchors(frame) }
         notifyListeners("frame", data: d)
         frameNo += 1
         if frameNo % 20 == 1 { sendPlanes(frame) }
@@ -376,19 +382,21 @@ public class NativeARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             }
             d["points"] = out
         }
-        if !held.isEmpty {
-            // where ARKit holds each anchor now (they move a little whenever it corrects its map)
-            var names: [UUID: String] = [:]
-            for (id, a) in held { names[a.identifier] = id }
-            var tracked = false
-            if case .normal = frame.camera.trackingState { tracked = true }
-            var now: [[String: Any]] = []
-            for a in frame.anchors {
-                if let id = names[a.identifier] { now.append(["id": id, "pose": Self.flat(a.transform), "tracked": tracked]) }
-            }
-            d["anchors"] = now
-        }
+        if !held.isEmpty { d["anchors"] = heldAnchors(frame) }
         notifyListeners("planes", data: d)
+    }
+
+    /// Where ARKit holds each anchor now (they move a little whenever it corrects its map).
+    private func heldAnchors(_ frame: ARFrame) -> [[String: Any]] {
+        var names: [UUID: String] = [:]
+        for (id, a) in held { names[a.identifier] = id }
+        var tracked = false
+        if case .normal = frame.camera.trackingState { tracked = true }
+        var now: [[String: Any]] = []
+        for a in frame.anchors {
+            if let id = names[a.identifier] { now.append(["id": id, "pose": Self.flat(a.transform), "tracked": tracked]) }
+        }
+        return now
     }
 
     // MARK: AR phase 2

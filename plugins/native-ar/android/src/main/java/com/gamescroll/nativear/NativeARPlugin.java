@@ -7,7 +7,9 @@ import android.graphics.Color;
 import android.media.Image;
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
+import android.os.SystemClock;
 import android.util.Base64;
+import android.util.Size;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.WebView;
@@ -26,6 +28,8 @@ import com.google.ar.core.ArCoreApk;
 import com.google.ar.core.AugmentedImage;
 import com.google.ar.core.AugmentedImageDatabase;
 import com.google.ar.core.Camera;
+import com.google.ar.core.CameraConfig;
+import com.google.ar.core.CameraConfigFilter;
 import com.google.ar.core.Config;
 import com.google.ar.core.Coordinates2d;
 import com.google.ar.core.Frame;
@@ -43,6 +47,7 @@ import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -81,6 +86,20 @@ import org.json.JSONObject;
  *   images({ images: [{ name, png, width }] }) -> { added, rejected }: pictures to look for; frames
  *          that see one carry images: [{ name, pose, w, tracked }] (the pose's y axis stands out of
  *          the picture). The set stays until images() is called again.
+ *
+ * Steadier AR (2026-11-22):
+ *   frames carry anchors too ([{ id, pose, tracked }], as "planes" events do), so a correction of the
+ *          map reaches the game at once rather than at the next "planes" event.
+ *   start({ sync: true }) -> { sync: true }: the game then calls shown({ t }) after drawing a frame for
+ *          the camera picture of time t (a frame event's t). This view draws that picture under it (it
+ *          keeps the last few, BackgroundRenderer.RING), so the room and the game move together: the
+ *          game's 3D reaches the screen a frame or two after the camera picture it was drawn for, and
+ *          things in the game seemed to trail the room. With no word for a quarter of a second (the game
+ *          isn't drawing) the newest picture is shown, as before.
+ *   The camera runs at 60 pictures a second where the phone offers it (and depth, when asked for, still
+ *   works with it), and its focus stays fixed: ARCore tracks best that way, and the picture no longer
+ *   pulses as autofocus hunts on a plain floor. If ARCore can't give a camera picture for a frame (it is
+ *   pausing or resuming), the last picture stays on screen rather than a black frame.
  */
 @CapacitorPlugin(name = "NativeAR", permissions = { @Permission(strings = { Manifest.permission.CAMERA }, alias = "camera") })
 public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
@@ -95,6 +114,16 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
     private long lastStamp = -1;
     private volatile boolean wantPoints = false;
     private static final int MAX_POINTS = 240;
+    // the camera pictures kept (GL thread): which texture holds the picture of which time (ns), and the newest
+    private final long[] ringStamp = new long[BackgroundRenderer.RING];
+    private int[] ringTex = new int[0];
+    private int newestTex = 0;
+    private volatile boolean onSync = false;
+    private volatile double shownMs = 0;     // the camera time (ms) of the picture the game last drew a frame for
+    private volatile long shownAt = 0;       // when it said so (SystemClock.uptimeMillis)
+    private int failed = 0;                  // frames ARCore couldn't give (for the log, now and then)
+    private boolean fps60 = false;           // the 60-a-second camera is in use
+    private CameraConfig plainCamera = null; // the camera ARCore picked itself, for when 60 a second can't do depth
     private static final int MAX_HITS = 4;
     private final List<PluginCall> pendingHits = new ArrayList<>();
 
@@ -107,7 +136,7 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
     private int depthW = 0, depthH = 0;
     private float camLum = 0.45f;                          // the camera picture's own brightness and colour (real light)
     private final float[] camTint = { 1f, 1f, 1f };
-    private static final int MAX_ANCHORS = 16;
+    private static final int MAX_ANCHORS = 20;   // the game's sixteen, and the kit's own (the play area's)
     private final Map<String, Anchor> anchors = new LinkedHashMap<>();   // GL thread only
     private final List<PluginCall> pendingAnchors = new ArrayList<>();
     private volatile boolean dropAnchors = false;
@@ -151,6 +180,7 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
         final boolean wantDepth = Boolean.TRUE.equals(call.getBoolean("depth", false));
         final boolean wantWalls = Boolean.TRUE.equals(call.getBoolean("walls", false));
         final boolean wantLight = "real".equals(call.getString("light", "ambient"));
+        final boolean wantSync = Boolean.TRUE.equals(call.getBoolean("sync", false));
         getActivity().runOnUiThread(() -> {
             try {
                 if (session == null) {
@@ -162,9 +192,22 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
                         return;
                     }
                     session = new Session(getContext());
+                    fastCamera();
                 }
                 // Set again for every round: each game asks for the parts it wants.
                 onDepth = wantDepth && session.isDepthModeSupported(Config.DepthMode.AUTOMATIC);
+                if (wantDepth && !onDepth && fps60 && plainCamera != null) {
+                    // this phone measures depth only at 30 pictures a second: depth matters more to a game that asks for it
+                    try {
+                        session.setCameraConfig(plainCamera);
+                        fps60 = false;
+                        onDepth = session.isDepthModeSupported(Config.DepthMode.AUTOMATIC);
+                    } catch (Exception e) {
+                        Logger.error("NativeAR", "camera not changed back", e);
+                    }
+                }
+                onSync = wantSync;
+                shownMs = 0;
                 onWalls = wantWalls;
                 onLight = wantLight;
                 try {
@@ -212,6 +255,8 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
                 r.put("depth", onDepth);
                 r.put("walls", onWalls);
                 r.put("light", onLight ? "real" : "ambient");
+                r.put("sync", onSync);
+                r.put("fps", fps60 ? 60 : 30);
                 call.resolve(r);
             } catch (Exception e) {
                 Logger.error("NativeAR", "start failed", e);
@@ -227,11 +272,37 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
         cfg.setPlaneFindingMode(onWalls ? Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL : Config.PlaneFindingMode.HORIZONTAL);
         cfg.setLightEstimationMode(onLight ? Config.LightEstimationMode.ENVIRONMENTAL_HDR : Config.LightEstimationMode.AMBIENT_INTENSITY);
         cfg.setDepthMode(onDepth ? Config.DepthMode.AUTOMATIC : Config.DepthMode.DISABLED);
-        cfg.setFocusMode(Config.FocusMode.AUTO);
+        // Fixed focus: ARCore's own choice for tracking. Autofocus hunted on a plain floor (just what the floor
+        // search points at), and the picture pulsed in and out of focus and size as it did.
+        cfg.setFocusMode(Config.FocusMode.FIXED);
         cfg.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE);
         AugmentedImageDatabase db = imageDb;
         if (db != null && db.getNumImages() > 0) cfg.setAugmentedImageDatabase(db);
         return cfg;
+    }
+
+    /**
+     * The camera at 60 pictures a second where the phone offers it (the largest such picture): the phone's
+     * pose is then known twice as often, tracking holds better through quick moves, and the game's 60
+     * frames a second each get a picture of their own. Once, when the session is made (it must be paused).
+     */
+    private void fastCamera() {
+        try {
+            CameraConfigFilter f = new CameraConfigFilter(session);
+            f.setTargetFps(EnumSet.of(CameraConfig.TargetFps.TARGET_FPS_60));
+            CameraConfig best = null;
+            for (CameraConfig c : session.getSupportedCameraConfigs(f)) {
+                Size t = c.getTextureSize(), b = best == null ? null : best.getTextureSize();
+                if (b == null || (long) t.getWidth() * t.getHeight() > (long) b.getWidth() * b.getHeight()) best = c;
+            }
+            if (best != null) {
+                plainCamera = session.getCameraConfig();
+                session.setCameraConfig(best);
+                fps60 = true;
+            }
+        } catch (Exception e) {
+            Logger.error("NativeAR", "no 60 a second camera", e);   // the camera ARCore chose stays
+        }
     }
 
     private boolean layoutHooked = false;
@@ -271,6 +342,7 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
         WebView web = getBridge().getWebView();
         if (web != null) web.setBackgroundColor(APP_BACKGROUND);
         textureSet = false;
+        onSync = false;
         synchronized (pendingHits) {
             for (PluginCall c : pendingHits) c.resolve(noHits());
             pendingHits.clear();
@@ -285,6 +357,20 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
      * Send the feature points ARCore is tracking with each "planes" event ({ on: true }), or stop.
      * The game's floor search uses them, and turns them off once the floor is settled.
      */
+    /**
+     * The game has drawn a frame for the camera picture of time t (ms, a frame event's t): show that
+     * picture under it from now on ({ t }). Nothing comes back but an empty answer.
+     */
+    @PluginMethod
+    public void shown(PluginCall call) {
+        Double t = call.getDouble("t");
+        if (t != null && t > 0) {
+            shownMs = t;
+            shownAt = SystemClock.uptimeMillis();
+        }
+        call.resolve();
+    }
+
     @PluginMethod
     public void points(PluginCall call) {
         wantPoints = Boolean.TRUE.equals(call.getBoolean("on", false));
@@ -443,9 +529,13 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
     public void onDrawFrame(GL10 gl) {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
         if (!running || session == null) return;
+        Frame frame = null;
         try {
             if (!textureSet) {
-                session.setCameraTextureName(background.textureId());
+                ringTex = background.textureIds();
+                session.setCameraTextureNames(ringTex);
+                Arrays.fill(ringStamp, 0L);
+                newestTex = 0;
                 textureSet = true;
             }
             if (reconfigure) {   // a new set of pictures to look for
@@ -456,8 +546,18 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
                     Logger.error("NativeAR", "pictures not taken up", e);
                 }
             }
-            Frame frame = session.update();
-            background.draw(frame);
+            frame = session.update();
+        } catch (Exception e) {
+            // (pausing or resuming, the camera taken by another app...): the last picture stays on screen
+            if (failed++ % 120 == 0) Logger.error("NativeAR", "no camera frame", e);
+        }
+        long stamp = frame == null ? 0 : frame.getTimestamp();
+        if (frame != null) background.place(frame);
+        if (stamp != 0 && stamp != lastStamp) keep(stamp, frame.getCameraTextureName());
+        int tex = pictureToShow();
+        if (tex != 0) background.draw(tex);
+        if (frame == null) return;
+        try {
             Camera cam = frame.getCamera();
             boolean tracking = cam.getTrackingState() == TrackingState.TRACKING;
             if (dropAnchors) {
@@ -469,8 +569,7 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
 
             // The screen can refresh faster than the camera (120 Hz against 30 or 60), and then update()
             // hands back the same camera frame again: the pose hasn't changed, so don't send it twice.
-            long stamp = frame.getTimestamp();
-            if (stamp != lastStamp) {
+            if (stamp != 0 && stamp != lastStamp) {
                 lastStamp = stamp;
                 camNo++;
                 JSObject d = new JSObject();
@@ -508,6 +607,7 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
                     JSArray seen = seenImages();
                     if (seen.length() > 0) d.put("images", seen);
                 }
+                if (!anchors.isEmpty()) d.put("anchors", heldAnchors());
                 getActivity().runOnUiThread(() -> notifyListeners("frame", d));
 
                 if (onDepth && tracking && camNo % 3 == 0) sendDepth(frame, pose, proj);
@@ -520,6 +620,49 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
         } catch (Exception e) {
             Logger.error("NativeAR", "frame failed", e);
         }
+    }
+
+    /** A new camera picture is in texture `tex`: note its time. */
+    private void keep(long stamp, int tex) {
+        for (int i = 0; i < ringTex.length; i++) {
+            if (ringTex[i] == tex) {
+                ringStamp[i] = stamp;
+                newestTex = tex;
+                return;
+            }
+        }
+        newestTex = tex;   // (not one of ours: shown as it is)
+    }
+
+    /**
+     * Which camera picture to draw: the one the game's last frame was drawn for, while it is still kept and
+     * the game is drawing (sync), else the newest. 0: none yet.
+     */
+    private int pictureToShow() {
+        if (onSync && shownMs > 0 && SystemClock.uptimeMillis() - shownAt < 250) {
+            double want = shownMs;
+            for (int i = 0; i < ringTex.length; i++) {
+                if (ringStamp[i] != 0 && Math.abs(ringStamp[i] / 1e6 - want) < 0.5) return ringTex[i];
+            }
+        }
+        return newestTex;
+    }
+
+    /** Where ARCore holds each anchor now (they move a little whenever it corrects its map). */
+    private JSArray heldAnchors() {
+        JSArray held = new JSArray();
+        for (Map.Entry<String, Anchor> e : anchors.entrySet()) {
+            Anchor a = e.getValue();
+            if (a.getTrackingState() == TrackingState.STOPPED) continue;
+            float[] m = new float[16];
+            a.getPose().toMatrix(m, 0);
+            JSObject o = new JSObject();
+            o.put("id", e.getKey());
+            o.put("pose", JSArray.from(m));
+            o.put("tracked", a.getTrackingState() == TrackingState.TRACKING);
+            held.put(o);
+        }
+        return held;
     }
 
     private void sendPlanes(Frame frame) {
@@ -544,22 +687,7 @@ public class NativeARPlugin extends Plugin implements GLSurfaceView.Renderer {
             JSArray pts = featurePoints(frame);
             if (pts != null) d.put("points", pts);
         }
-        if (!anchors.isEmpty()) {
-            // where ARCore holds each anchor now (they move a little whenever it corrects its map)
-            JSArray held = new JSArray();
-            for (Map.Entry<String, Anchor> e : anchors.entrySet()) {
-                Anchor a = e.getValue();
-                if (a.getTrackingState() == TrackingState.STOPPED) continue;
-                float[] m = new float[16];
-                a.getPose().toMatrix(m, 0);
-                JSObject o = new JSObject();
-                o.put("id", e.getKey());
-                o.put("pose", JSArray.from(m));
-                o.put("tracked", a.getTrackingState() == TrackingState.TRACKING);
-                held.put(o);
-            }
-            d.put("anchors", held);
-        }
+        if (!anchors.isEmpty()) d.put("anchors", heldAnchors());
         getActivity().runOnUiThread(() -> notifyListeners("planes", d));
     }
 

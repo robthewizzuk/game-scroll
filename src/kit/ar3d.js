@@ -45,9 +45,9 @@ import { pause, built, later } from './slices.js';
 import { startCamera, stopCamera, orientation, haptic } from './device.js';
 import { store } from '../util.js';
 import { prefs } from './prefs.js';
-import { nativeStart, nativeStop, nativeHit, nativePoints, nativeAnchor, nativeUnanchor, nativeImages } from './native-ar.js';
+import { nativeStart, nativeStop, nativeHit, nativePoints, nativeAnchor, nativeUnanchor, nativeImages, nativeShown } from './native-ar.js';
 import { FloorFinder, FLOOR_MAX } from './ar-floor.js';
-import { depthMesh, depthOf, flatOf, floorFlat, envOf, envLight, envChange, envPaint, sunDir, turnY } from './ar-room.js';
+import { depthMesh, depthOf, flatOf, floorFlat, envOf, envLight, envChange, envPaint, sunDir, turnY, mapFix } from './ar-room.js';
 import { rng } from './math.js';
 const { Matrix4, Plane, Raycaster, Vector2, Group, Mesh, PlaneGeometry, BoxGeometry, ShadowMaterial, MeshBasicMaterial, CanvasTexture, SRGBColorSpace, Vector3, Quaternion, Euler, BackSide, GridHelper,
   BufferGeometry, BufferAttribute, DynamicDrawUsage, DoubleSide, SphereGeometry, Scene } = THREE;
@@ -116,7 +116,12 @@ const RAYS = [[.5, .6], [.28, .72], [.72, .72]];
 // many; env: the phone's picture of the room's light, envN how many; flats: mapped surfaces for the depth mesh)
 const natState = eye => ({ pose: new Matrix4(), proj: new Matrix4(), has: false, tracking: 'PAUSED', why: 'NONE', light: null, planes: [], pts: 0, yaw0: null, x0: 0, z0: 0, yOff: null, yOffT: 0, M: new Matrix4(), t0: performance.now(),
   ff: new FloorFinder({ eye: Math.max(.7, Math.min(1.7, eye)), kept: KEPT }), fed: false, scan: true, scanT: 0, asking: false, shown: 0, grow: 1, est: false, say: null, sayT: 0, badT: 0, lost: false, lookT: 0, skip: null,
-  on: { depth: false, walls: false, light: false }, depthT: 0, depthN: 0, flats: null, env: null, envN: 0, envSeen: 0, envT: -1e9, envYaw: null, envMean: 1, envDir: null, sunSet: false });
+  on: { depth: false, walls: false, light: false }, depthT: 0, depthN: 0, flats: null, env: null, envN: 0, envSeen: 0, envT: -1e9, envYaw: null, envMean: 1, envDir: null, sunSet: false,
+  // (the pose's camera time, ms, to tell the phone which camera picture to show under the 3D; sync: the phone can;
+  // shownT: the last time told; wa: the world anchor, waT when to ask for it again, waKey which "ahead" it was asked for)
+  t: 0, sync: false, shownT: 0, wa: null, waT: 0, waKey: 0, waAsk: false, waTries: 0 });
+// The world anchor: the play area's own anchor, made by the kit in every round of native AR (see lookNative).
+const WORLD = 'world', AHEAD = 1.5;
 
 /* ---------- AR phase 2: the pieces ---------- */
 const ONE = new Vector3(1, 1, 1), UP = new Vector3(0, 1, 0), tp = new Vector3(), tq = new Quaternion(), vx = new Vector3(), vz = new Vector3(), SUN = new Vector3(), T2 = [0, 0], T3 = [0, 0, 0];
@@ -246,11 +251,13 @@ export class ARView extends HDView {
     });
     if (this.noNative) { web(); return this; }   // the player chose look-around mode (toLook)
     // native AR first (phone app with ARKit / ARCore), else the web camera with the gyro
-    nativeStart(this, this.ask).then(r => {
+    nativeStart(this, { ...this.ask, sync: true }).then(r => {
       if (this.camState !== 'asking') { if (r.started) nativeStop(this); return; }
       if (r.started) {
         this.camState = 'native'; this.nat = natState(this.eye ?? -FLOOR); this.cal = null; this.calGrid.visible = false;
         this.nat.on = { depth: !!r.depth, walls: !!r.walls, light: r.light === 'real' };   // (an older app answers none of these: all off)
+        this.nat.sync = !!r.sync;   // the phone shows the camera picture the 3D was drawn for (Android)
+        this.nat.fps = r.fps | 0;   // pictures a second the camera takes, where the phone says (Android)
         this.feed(true); this.sendMarkers(); return;
       }
       if (r.reason === 'camera') { this.camState = 'denied'; return; }   // camera refused: don't ask twice
@@ -290,21 +297,58 @@ export class ARView extends HDView {
     const n = this.nat; if (!n) return;
     if (d.tracking) n.tracking = d.tracking;
     n.why = d.why || 'NONE';
-    if (!d.pose) return;
-    n.pose.fromArray(d.pose); n.proj.fromArray(d.proj); n.light = d.light || null;
-    if (!GOOD[d.tracking]) return;
+    if (d.proj?.length === 16) n.proj.fromArray(d.proj);
+    n.light = d.light || null;
+    // A pose counts only while the phone is tracking. While it isn't (the first moments of a session, a fast
+    // swing, a dark spot) ARCore and ARKit still send one, but it means nothing, often where the session
+    // began: drawn from it, the game's 3D jumped across the screen for a frame and back, again and again
+    // while the phone found its bearings. The last good pose stands until tracking is back.
     const m = d.pose;
+    if (!GOOD[d.tracking] || m?.length !== 16 || !m.every(Number.isFinite)) return;
+    n.pose.fromArray(m); n.t = +d.t || 0;
     n.ff.pose(m[12], m[13], m[14]);
     if (n.yaw0 == null) {
       // the first good pose (or after recenter): where the phone points becomes "straight ahead" (-z),
       // where it stands becomes x = z = 0, and until a floor is found it's held at the usual height
       n.yaw0 = Math.atan2(m[8], m[10]); n.x0 = m[12]; n.z0 = m[14];
       if (n.ff.floor == null) n.yOffT = FLOOR + n.ff.eye - m[13];
+      n.wa = null; n.waKey++; n.waAsk = false; n.waT = 0; n.waTries = 0;   // a new "ahead": the play area is anchored anew
     }
     n.has = true;
     this.floorNews();
     if (n.yOff == null) n.yOff = n.yOffT;
     if (d.images) this.images(d.images);
+    if (d.anchors) this.anchorNews(d.anchors);
+  }
+  // Where the phone holds each anchor now (they move whenever it corrects its map): with each frame (the
+  // newer plugins) or each "planes" event.
+  anchorNews(list) {
+    const n = this.nat;
+    for (const s of list) {
+      if (!s?.pose || s.pose.length !== 16) continue;
+      if (s.id === WORLD) { if (n.wa && s.tracked !== false) mapFix(n.wa.base, s.pose, n.wa.to); continue; }
+      const a = this.anchors.find(a => a.id === s.id); if (!a?.to) continue;
+      mA.fromArray(s.pose).decompose(a.to.p, a.to.q, sc); a.tracked = s.tracked !== false; a.held = true;
+    }
+  }
+  /**
+   * Anchor the play area to the room. Without it the game's space is fixed to the phone's own map, and
+   * when the phone corrects that map (it learns the room as it goes, and finds itself again after losing
+   * track) everything in the game slid or jumped against the real room. The kit asks the phone to hold a
+   * spot on the floor a step and a half ahead of where the round began (the phone ties it to what its
+   * camera sees there), and moves the whole game with it: a correction eases in over a moment.
+   */
+  anchorWorld() {
+    const n = this.nat, key = n.waKey, s = Math.sin(n.yaw0), c = Math.cos(n.yaw0);
+    const px = n.x0 - AHEAD * s, pz = n.z0 - AHEAD * c, py = n.ff.floor ?? n.ff.py - n.ff.eye;
+    const q = tq.setFromAxisAngle(UP, n.yaw0), base = mA.compose(tp.set(px, py, pz), q, ONE).toArray(), qa = q.toArray();
+    n.waAsk = true;
+    nativeAnchor(WORLD, [px, py, pz], qa).then(ok => {
+      if (this.nat !== n || n.waKey !== key) return;   // the round, or "ahead", has changed meanwhile
+      n.waAsk = false;
+      if (ok) n.wa = { base, to: mapFix(base, base), fix: { yaw: 0, x: 0, z: 0 } };
+      else n.waT = performance.now() + (++n.waTries < 6 ? 1000 : Infinity);   // tracking poor: ask again in a second (an older app never can)
+    });
   }
   // mapped surfaces, and (while the floor isn't settled) the feature points the phone is tracking
   // (and where the phone now holds each anchor)
@@ -316,10 +360,7 @@ export class ARView extends HDView {
     // (a wall is never the floor)
     n.ff.planes(list.filter(p => p.kind !== 'wall').map(p => ({ x: p.pose[12], y: p.pose[13], z: p.pose[14], a: p.w * p.d, kind: p.kind })));
     this.floorNews();
-    if (anchors) for (const s of anchors) {
-      const a = this.anchors.find(a => a.id === s.id); if (!a?.to || !s.pose) continue;
-      mA.fromArray(s.pose).decompose(a.to.p, a.to.q, sc); a.tracked = s.tracked !== false; a.held = true;
-    }
+    if (anchors) this.anchorNews(anchors);
   }
   // Ask the phone for its feature points only while they can still change the answer.
   feed(on) { const n = this.nat; if (!n || n.fed === on) return; n.fed = n.ff.expect = on; nativePoints(on); if (!on) { n.pts = 0; n.ff.clearPoints(); } }
@@ -533,14 +574,18 @@ export class ARView extends HDView {
    * points is supported) }, and for AR phase 2: depth ('off': not asked for, 'no': this phone can't,
    * 'waiting': no depth picture yet, 'on'), walls (how many are mapped), light ('real' or 'ambient'),
    * sun (where the kit's sun is, as a direction in game space), anchors (how many the phone holds),
-   * markers (how many pictures are in sight).
+   * markers (how many pictures are in sight); world: whether the play area is anchored to the room ('held',
+   * 'asking', 'no': this phone or app can't, 'off' in look mode), fix: how far (cm) the phone's map corrections
+   * have moved it, sync: whether the phone shows the camera picture each frame was drawn for, fps: how many
+   * pictures a second its camera takes (0: not said).
    */
   status() {
     const n = this.nat, f = n?.ff;
     return { mode: this.mode, tracking: n ? n.tracking : this.sensor ? 'gyro' : 'none', why: n?.why || 'NONE', surfaces: n ? n.planes.length : 0,
       points: n ? n.pts : 0, floor: f?.src ?? null, sure: !!f?.sure, layer: f?.layer ? f.layer.n : 0,
       depth: !this.ask.depth ? 'off' : !n ? 'waiting' : !n.on.depth ? 'no' : this.occluding ? 'on' : 'waiting', walls: n ? n.planes.filter(p => p.kind === 'wall').length : 0,
-      light: n?.on.light ? 'real' : 'ambient', sun: this.sunL.dir.toArray(), anchors: this.anchors.filter(a => a.held).length, markers: this.markers.filter(m => m.tracked).length };
+      light: n?.on.light ? 'real' : 'ambient', sun: this.sunL.dir.toArray(), anchors: this.anchors.filter(a => a.held).length, markers: this.markers.filter(m => m.tracked).length,
+      world: !n ? 'off' : n.wa ? 'held' : n.waT === Infinity ? 'no' : 'asking', fix: n?.wa ? Math.round(Math.hypot(n.wa.fix.x, n.wa.fix.z) * 1000) / 10 : 0, sync: !!n?.sync, fps: n?.fps || 0 };
   }
   /**
    * Where game point (x, y) on the screen meets a real surface: resolves { p: Vector3, kind, wall, n, q } or null.
@@ -574,6 +619,14 @@ export class ARView extends HDView {
       n.ff.update(dt, good); this.floorNews();
       n.yOff += (n.yOffT - n.yOff) * (1 - Math.exp(-dt * 6));   // a newly found floor eases in
       n.M.makeTranslation(-n.x0, 0, -n.z0).premultiply(mB.makeRotationY(-n.yaw0)).premultiply(mC.makeTranslation(0, n.yOff, 0));
+      // the play area rides on its anchor: the phone's map corrections are undone (mapFix), easing in during
+      // play, at once while the game waits (finding the floor, or the room after losing track)
+      const w = n.wa;
+      if (w) {
+        const f = w.fix, to = w.to, k = n.scan || n.lost ? 1 : 1 - Math.exp(-dt * 6);
+        f.yaw += (to.yaw - f.yaw) * k; f.x += (to.x - f.x) * k; f.z += (to.z - f.z) * k;
+        n.M.multiply(mC.makeTranslation(to.px, 0, to.pz)).multiply(mC.makeRotationY(-f.yaw)).multiply(mC.makeTranslation(-to.px - f.x, 0, -to.pz - f.z));
+      } else if (!n.waAsk && n.tracking === 'TRACKING' && now > n.waT) this.anchorWorld();
       mA.multiplyMatrices(n.M, n.pose).decompose(this.cam.position, this.cam.quaternion, sc);
       this.scanFloor(dt);
       // AR phase 2: the depth mesh rides with the room (it is gone when the phone stops sending it),
@@ -754,7 +807,16 @@ export class ARView extends HDView {
       // the camera picture is drawn natively behind the page: leave the canvas see-through
       this.under = null; this.underCss = '';
       c.clearRect(0, 0, W, H); this.room.visible = false; this.nativeLight(); this.applyLight(true);
-      this.projectNative(c); this.render(c, W, H); return;
+      this.projectNative(c);
+      // Nothing of the game is drawn until the phone has its first good pose: before that the 3D camera
+      // has nowhere real to be, and the game's things hung on the screen over the moving camera picture.
+      const n = this.nat, hide = !n.has;
+      if (hide) this.scene.visible = false;
+      try { this.render(c, W, H); } finally { if (hide) this.scene.visible = true; }
+      // Tell the phone which camera picture this frame was drawn for: it shows that one under it, so the
+      // room and the game move together rather than the game trailing the room by a picture or two.
+      if (n.sync && n.t && n.t !== n.shownT) { n.shownT = n.t; nativeShown(n.t); }
+      return;
     }
     if (this.seeing) {
       const v = this.camera.video, vw = v.videoWidth, vh = v.videoHeight, s = Math.max(W / vw, H / vh);

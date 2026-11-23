@@ -8,7 +8,7 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 [What is sent to the chip](#what-is-sent-to-the-chip-each-frame) · [WebGL](#webgl) ·
 [Kept shadows](#shadows-kept-from-frame-to-frame) ·
 [Rapier](#rapier-physics) · [Kept between launches](#what-is-kept-between-launches) · [Tests and checks](#tests-and-checks) ·
-[Checks that fail by chance](#checks-that-fail-by-chance)
+[Native AR](#native-ar) · [Checks that fail by chance](#checks-that-fail-by-chance)
 
 ## WebGPU and three.js (r187)
 
@@ -312,6 +312,26 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   on the same cores: Solis Bay's 70 sounds, 2.5 s of rendering in all on their own, read as over 100 s of worker time there, and `readPixels`, `drawImage` and
   `getProgramInfoLog` fill a CPU profile. Before deciding what to keep, time the work on its own in Node, and
   trust counts (how many made, how many read) and the main thread's own time in the engine's files.
+
+## Native AR
+
+- **ARCore and ARKit send a pose while not tracking, and it means nothing** (often where the session began; ARKit's
+  `.notAvailable` is the identity). Take a pose only with tracking `TRACKING` (or ARKit's `LIMITED`) and keep the last
+  good one: drawn from them, the 3D jumped half a radian and back many times a second while the phone found its
+  bearings (Rob's "flicker" on the floor search, 2026-11-22). `scripts/ar-floor.cjs` "tracking drops out for
+  moments" holds it; the pretend phone sends `lostPose` while not tracking, as a real one does.
+- **Game space fixed to the phone's own map slides against the room** when the phone corrects that map. The kit
+  anchors the play area (`world` anchor) and undoes corrections with `mapFix`; a new thing that maps session space
+  to game space must go through `n.M` (which carries the correction), never `yaw0`, `x0`, `z0` alone.
+- **The 3D reaches the screen a frame or two after the camera picture it was drawn for** (the pose goes through the
+  bridge, a page frame and the browser's compositor; the camera picture is drawn natively at once). On Android the
+  plugin keeps a ring of camera textures (`Session.setCameraTextureNames`, `Frame.getCameraTextureName`) and shows
+  the one the game says it drew for. A texture of the ring is written again six pictures later: never look further
+  back than that.
+- **`GLSurfaceView` shows whatever the frame drew**: a frame where `Session.update()` throws (pausing, resuming) left
+  a black frame on screen. Draw the last camera texture again instead.
+- **The camera's settings can be changed only while the session is paused** (`setCameraConfig`), and a 60-a-second
+  camera may not do depth on every phone: check `isDepthModeSupported` after choosing it.
 
 ## Tests and checks
 

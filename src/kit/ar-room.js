@@ -200,3 +200,26 @@ export function sunDir(x, y, z, out = [0, 0, 0], up = .42) {
   out[0] = x; out[1] = y; out[2] = z;
   return out;
 }
+
+/**
+ * How the phone has moved a held spot (an anchor) as it corrected its map of the room: its pose when it
+ * was made and now, 16 floats each (column-major, in the AR session's own space). The answer is a turn
+ * about the upright through where the spot was made (yaw, radians, three's makeRotationY) and a shift
+ * along the floor (x, z, metres), into out with that place (px, pz). The phone keeps "up" fixed, so a
+ * correction is only ever these; the height is left to the floor search, which follows the mapped floor.
+ */
+export function mapFix(base, now, out = {}) {
+  let yaw = Math.atan2(now[8], now[10]) - Math.atan2(base[8], base[10]);
+  yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+  out.yaw = yaw; out.x = now[12] - base[12]; out.z = now[14] - base[14]; out.px = base[12]; out.pz = base[14];
+  return out;
+}
+
+/**
+ * Where a point of the session (x, z) was before a correction `f` (mapFix): the correction undone, so a
+ * thing placed before it keeps its game place while the whole game moves with the room. [x, z] into out.
+ */
+export function unfix(f, x, z, out = [0, 0]) {
+  turnY(x - f.px - f.x, z - f.pz - f.z, -f.yaw, out); out[0] += f.px; out[1] += f.pz;
+  return out;
+}

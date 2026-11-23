@@ -96,5 +96,17 @@ import assert from 'node:assert/strict';
   R.sunDir(0, .05, 1, s3); assert.ok(Math.abs(s3[1] - .42) < 1e-9 && s3[2] > .9 && Math.abs(Math.hypot(...s3) - 1) < 1e-9, 'a low light is lifted');
   R.sunDir(.5, -.8, 0, s3); assert.ok(Math.abs(s3[1] - .42) < 1e-9 && s3[0] > .9, 'a light from below (a lamp on the floor) too');
   R.sunDir(0, -1, 0, s3); assert.deepEqual(s3, [0, 1, 0], 'and with nothing to go on, the sun is overhead');
-  console.log('gs.ar phase 2: depth pictures to a mesh (floors, walls, holes, noise), the room\'s light (packed, looked up, the lamp found, painted, changed) and the sun for it ok');
+  // the phone corrects its map: a held spot is turned and moved, and undoing that puts every point back
+  {
+    const yawPose = (a, x, y, z) => [Math.cos(a), 0, -Math.sin(a), 0, 0, 1, 0, 0, Math.sin(a), 0, Math.cos(a), 0, x, y, z, 1];
+    const base = yawPose(.4, 1, -1.2, -2), turned = yawPose(.4 + .05, 1 + .08, -1.21, -2 - .03), f = R.mapFix(base, turned);
+    assert.ok(Math.abs(f.yaw - .05) < 1e-9 && Math.abs(f.x - .08) < 1e-9 && Math.abs(f.z + .03) < 1e-9 && f.px === 1 && f.pz === -2, `a correction is a turn and a shift (${JSON.stringify(f)})`);
+    // a point 2 m from the spot, carried by the correction (the turn about the spot, then the shift), comes back
+    const c = Math.cos(.05), s = Math.sin(.05), dx = -1, dz = 1.7, moved = [1 + c * dx + s * dz + .08, -2 + c * dz - s * dx - .03], back = R.unfix(f, moved[0], moved[1]);
+    assert.ok(Math.hypot(back[0] - (1 + dx), back[1] - (-2 + dz)) < 1e-9, `undone, a point is back where it was (${back})`);
+    // the turn wraps: from just under half a turn to just over it is a small step, not a whole turn back
+    const w = R.mapFix(yawPose(3.1, 0, 0, 0), yawPose(-3.1, 0, 0, 0));
+    assert.ok(Math.abs(w.yaw - (2 * Math.PI - 6.2)) < 1e-9, `the turn wraps round (${w.yaw})`);
+  }
+  console.log('gs.ar phase 2: depth pictures to a mesh (floors, walls, holes, noise), the room\'s light (packed, looked up, the lamp found, painted, changed) the sun for it, and map corrections undone ok');
 }

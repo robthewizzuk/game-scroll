@@ -8,6 +8,10 @@
 // of it, anchors that follow the phone's map when it is corrected, and pictures (markers) found in
 // the room. Each is sent only when the game asked start() for it, and `can` turns one off to stand
 // for an older phone or app.
+//
+// Steadier AR: while not tracking it sends the meaningless pose a real phone does (`lostPose`: where
+// the session began), frames carry the anchors' places, a map correction (`shift`) can turn as well as
+// move them, and it takes the game's word on which camera picture each frame was drawn for (`shown`).
 (() => {
   window.CapacitorCustomPlatform = { name: 'fake-ar' };   // a native platform as far as Capacitor can tell
   const listeners = {};
@@ -36,7 +40,12 @@
     sunKnown: true,           // the phone says where it is itself (ARCore); false: only the room's picture shows it (ARKit)
     envUp: .5, envDown: .22,  // how bright the room's picture is above and below the horizon
     anchors: {},              // id -> { p, q } as the game gave them
-    shift: { x: 0, y: 0, z: 0 },   // the phone corrects its map: every anchor moves by this
+    shift: { x: 0, y: 0, z: 0, yaw: 0 },   // the phone corrects its map: every anchor is turned by yaw (radians, about the upright through the session's start) and moved by x, y, z
+    lostPose: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],   // the pose a phone sends while not tracking
+    anchorMax: 20,            // how many anchors the phone holds (an older app: 16)
+    sync: true,               // false: an app that can't show the camera picture a frame was drawn for
+    sent: [],                 // the times (ms) of the last frames sent
+    shown: [],                // what the game said it drew for: { t, known (one of the frames sent) }
     images: [], badImages: [],     // the pictures the game registered ({ name, width, size }); names this phone turns down
     markers: {},              // pictures in the room: name -> { x, y, z, yaw, tracked } (lying flat, facing up)
     rng: (s => () => ((s = Math.imul(s ^ s >>> 15, 2246822507) ^ Math.imul(s ^ s >>> 13, 3266489909), (s ^= s >>> 16) >>> 0) / 4294967296))(12345),
@@ -203,19 +212,27 @@
       quad4([k(-h, -h), k(h, -h), k(h, h), k(-h, h)], '#f4f1e8'); quad4([k(-h * .6, -h * .6), k(h * .2, -h * .6), k(h * .2, h * .1), k(-h * .6, h * .1)], '#1b2430');
     }
   }
+  // where the phone holds each anchor: as the game gave it, then carried by the map correction (shift)
+  const heldNow = () => Object.keys(S.anchors).map(id => {
+    const a = S.anchors[id], { x, y, z, yaw = 0 } = S.shift, c = Math.cos(yaw), s = Math.sin(yaw), [qx, qy, qz, qw] = a.q, hs = Math.sin(yaw / 2), hc = Math.cos(yaw / 2);
+    const p = [c * a.p[0] + s * a.p[2] + x, a.p[1] + y, -s * a.p[0] + c * a.p[2] + z];
+    const q = [hc * qx + hs * qz, hc * qy + hs * qw, hc * qz - hs * qx, hc * qw - hs * qy];   // (the turn about the upright, then the anchor's own)
+    return { id, pose: poseOf(p, q), tracked: S.tracking === 'TRACKING' };
+  });
   let frameTimer = 0, planeTimer = 0, depthTimer = 0, envTimer = 0;
   const frame = () => {
     S.t += 1 / 30; if (S.picture) picture();
-    const d = { t: S.t * 1000, tracking: S.tracking, why: S.why, pose: pose(), proj: proj(), light: lightNow() };
-    if (S.images.length && S.can.images && S.tracking === 'TRACKING') { const im = seenImages(); if (im.length) d.images = im; }
+    const good = S.tracking === 'TRACKING', d = { t: S.t * 1000, tracking: S.tracking, why: S.why, pose: good ? pose() : S.lostPose, proj: proj(), light: lightNow() };
+    if (S.images.length && S.can.images && good) { const im = seenImages(); if (im.length) d.images = im; }
+    if (S.can.anchors && Object.keys(S.anchors).length) d.anchors = heldNow();
+    S.sent.push(d.t); if (S.sent.length > 60) S.sent.shift();
     emit('frame', d);
   };
   const planes = () => {
     const walls = wallsOn();
     const d = { planes: S.tracking === 'TRACKING' ? S.planes.filter(p => p.kind !== 'wall' || walls).map(p => ({ id: p.id, pose: p.kind === 'wall' ? wallPose(p.x, p.y, p.z, p.nx, p.nz) : flat(p.x, p.y, p.z), w: p.w, d: p.d, ...(p.kind ? { kind: p.kind } : {}) })) : [] };
     if (S.sendPoints && S.pointsOn && S.tracking === 'TRACKING') d.points = seen();
-    const ids = Object.keys(S.anchors);
-    if (ids.length) d.anchors = ids.map(id => { const a = S.anchors[id]; return { id, pose: poseOf([a.p[0] + S.shift.x, a.p[1] + S.shift.y, a.p[2] + S.shift.z], a.q), tracked: S.tracking === 'TRACKING' }; });
+    if (Object.keys(S.anchors).length) d.anchors = heldNow();
     emit('planes', d);
   };
   const methods = {
@@ -227,12 +244,13 @@
       const depthOn = !!(S.asked.depth && S.can.depth), real = S.asked.light === 'real' && S.can.light;
       if (depthOn) depthTimer = setInterval(() => { if (S.tracking === 'TRACKING') depth(); }, 100);
       if (real) envTimer = setInterval(env, 500);
-      return { started: true, depth: depthOn, walls: wallsOn(), light: real ? 'real' : 'ambient' };
+      return { started: true, depth: depthOn, walls: wallsOn(), light: real ? 'real' : 'ambient', ...(S.sync ? { sync: !!S.asked.sync } : {}) };
     },
     stop() { S.running = false; S.stops++; S.pointsOn = false; S.anchors = {}; for (const t of [frameTimer, planeTimer, depthTimer, envTimer]) clearInterval(t); cam?.remove(); return {}; },
     hitTest({ x, y }) { S.hitCalls++; return { hits: S.running ? hits(x, y) : [] }; },
     points({ on }) { if (!S.sendPoints) throw new Error('not implemented'); S.pointsOn = !!on; return {}; },
-    anchor({ id, p, q }) { if (!S.can.anchors) throw new Error('not implemented'); if (!S.running || S.tracking !== 'TRACKING' || Object.keys(S.anchors).length >= 16) return { ok: false }; S.anchors[id] = { p, q }; return { ok: true }; },
+    anchor({ id, p, q }) { if (!S.can.anchors) throw new Error('not implemented'); if (!S.running || S.tracking !== 'TRACKING' || (Object.keys(S.anchors).length >= S.anchorMax && !S.anchors[id])) return { ok: false }; S.anchors[id] = { p, q }; return { ok: true }; },
+    shown({ t }) { if (!S.sync) throw new Error('not implemented'); S.shown.push({ t, known: S.sent.includes(t) }); if (S.shown.length > 200) S.shown.shift(); return {}; },
     removeAnchor({ id }) { if (!S.can.anchors) throw new Error('not implemented'); delete S.anchors[id]; return { ok: true }; },
     images({ images }) {
       if (!S.can.images) throw new Error('not implemented');
