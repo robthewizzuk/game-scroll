@@ -45,7 +45,7 @@ ANCHOR = {
   'crustacean.n.01': 'crab', 'mollusk.n.01': 'snail', 'arachnid.n.01': 'spider', 'mammal.n.01': 'dog',
   'tree.n.01': 'tree', 'flower.n.01': 'flower', 'shrub.n.01': 'bush', 'herb.n.01': 'potted plant', 'fungus.n.01': 'mushroom',
   'motor_vehicle.n.01': 'car', 'car.n.01': 'car', 'truck.n.01': 'truck', 'boat.n.01': 'boat', 'ship.n.01': 'ship', 'aircraft.n.01': 'plane',
-  'bicycle.n.01': 'bike', 'train.n.01': 'bus', 'wheeled_vehicle.n.01': 'car', 'vehicle.n.01': 'car', 'craft.n.02': 'boat', 'spacecraft.n.01': 'rocket',
+  'bicycle.n.01': 'bike', 'train.n.01': 'train', 'wheeled_vehicle.n.01': 'car', 'vehicle.n.01': 'car', 'craft.n.02': 'boat', 'spacecraft.n.01': 'rocket',
   'firearm.n.01': 'gun', 'gun.n.01': 'gun', 'sword.n.01': 'sword', 'knife.n.01': 'knife', 'weapon.n.01': 'sword', 'bomb.n.01': 'bomb',
   'musical_instrument.n.01': 'guitar', 'wind_instrument.n.01': 'trumpet', 'stringed_instrument.n.01': 'guitar', 'percussion_instrument.n.01': 'drums',
   'keyboard_instrument.n.01': 'piano', 'clothing.n.01': 't-shirt', 'garment.n.01': 't-shirt', 'headdress.n.01': 'hat', 'hat.n.01': 'hat',
@@ -81,6 +81,7 @@ def physical(syn):
   return any(PHYS in path for path in syn.hypernym_paths())
 
 def target(w, senses):
+  """(name, hops, sense, likeness, by anchor) of the name nearest a word, or None"""
   best = None
   for si, s0 in enumerate(senses[:4]):
     frontier, seen = [(s0, 0)], set()
@@ -90,14 +91,14 @@ def target(w, senses):
       seen.add(s)
       hits = [l.lower().replace('_', ' ') for l in s.lemma_names()]
       # (a name met as another word's synonym must be used like the word: arugula is also 'rocket', a blimp a 'sausage')
-      hits = [h for h in hits if h != w and known(h) and sim(w, head(h)) >= .12] + ([ANCHOR[s.name()]] if s.name() in ANCHOR else [])
-      for h in hits:
+      hits = [(h, False) for h in hits if h != w and known(h) and sim(w, head(h)) >= .12] + ([(ANCHOR[s.name()], True)] if s.name() in ANCHOR else [])
+      for h, anchor in hits:
         score = d + 2 * si - 3 * sim(w, head(h))   # (near it, the commoner sense, and a name used like the word)
-        if best is None or score < best[0]: best = (score, h)
+        if best is None or score < best[0]: best = (score, h, d, si, sim(w, head(h)), anchor)
       frontier += [(h, d + 1) for h in s.hypernyms() + s.instance_hypernyms()]
-  if best: return best[1]
+  if best: return best[1:]
   near = max(((sim(w, n), n) for n in SINGLE), default=(0, None))
-  return near[1] if near[0] >= .45 else None
+  return (near[1], None, None, near[0], False) if near[0] >= .45 else None
 
 def colour(w, senses):
   for s in senses[:1]:
@@ -117,19 +118,35 @@ LOOKS |= {'brick', 'stone', 'iron', 'steel', 'bronze', 'wood', 'wool', 'wicker',
           'cream', 'masonry', 'emblem', 'stripe', 'stripes', 'reptile', 'metallic', 'royal', 'grand', 'deep', 'electric', 'round', 'upright', 'hanging', 'six',
           'red', 'blue', 'violet', 'sea', 'light', 'pocket', 'video', 'shot', 'piece', 'hobby', 'colouring', 'grain', 'ray', 'kit', 'acoustic', 'pad', 'pin', 'ping'}
 phrases, rows = [], []
+DEBUG = open(os.environ['WORDMAP_DEBUG'], 'w') if os.environ.get('WORDMAP_DEBUG') else None
+# words whose nearest name would be wrong, said here: a gem's name is a gem in its colour (ruby came out maracas)
+FORCE = {'ruby': ('gem', 'red'), 'rubies': ('gem', 'red'), 'emerald': ('gem', 'green'), 'emeralds': ('gem', 'green'), 'sapphire': ('gem', 'blue'),
+         'sapphires': ('gem', 'blue'), 'amethyst': ('gem', 'purple'), 'topaz': ('gem', 'yellow'), 'jade': ('gem', 'green'),
+         'opal': ('gem', 'white'), 'garnet': ('gem', 'red'), 'locomotive': ('train', None), 'phoenix': ('bird', 'red')}
+for w, (t, c) in FORCE.items():
+  assert t in KNOWN, f'{w} -> {t}: not a name the network knows'
+  if w in KNOWN: continue
+  if t not in phrases: phrases.append(t)
+  rows.append(f'{w}:{phrases.index(t)}' + ('' if c is None else f'.{COLOURS.index(c)}') + '!')   # ('!': said here, so not a guess)
 for w in kv.index_to_key[:TOP]:
-  if not re.fullmatch(r'[a-z]{3,}', w) or w in KNOWN or w in HEADS or w in LOOKS: continue
+  if not re.fullmatch(r'[a-z]{3,}', w) or w in KNOWN or w in HEADS or w in LOOKS or w in FORCE: continue
   if w in VOCAB and not any(w in n.split(' ')[:-1] for n in KNOWN): continue   # (a word it read in prompts, not in a name: 'rusty', 'giant')
+  many = next((m for m in (w + 's', w + 'es') if m in KNOWN), None)
+  if many:   # (one of a name it knows in the plural: 'reed' is 'reeds', not the reed of a trumpet)
+    if many not in phrases: phrases.append(many)
+    rows.append(f'{w}:{phrases.index(many)}'); continue
   # its senses for real things, by kind (KIND_FIRST), then the commonest (a submarine is a boat before it is a sandwich)
   all_n = wn.synsets(w, 'n')
   # only a word for a thing: its own form (generate reads plurals), one of its two commonest senses a thing (not 'hold', 'two'), and a sense
   # that is an animal, food, made thing, plant or natural object, not a place's or a person's name ('kilimanjaro', 'dictator')
-  if wn.morphy(w, wn.NOUN) != w or not any(s.lexname() in KIND_FIRST for s in all_n[:2]) or all_n[0].lexname() in NOT_THINGS: continue   # (a tiger is first a fierce person)
+  if wn.morphy(w, wn.NOUN) != w or not any(s.lexname() in KIND_FIRST for s in all_n[:2]) or (all_n[0].lexname() in NOT_THINGS and not any(s.lexname() == 'noun.animal' for s in all_n[:2])): continue   # (a tiger is first a fierce person; an otter first its fur, a sloth first the sin: still the animal)
   senses = sorted((s for s in all_n if s.lexname() in KIND_FIRST and not s.instance_hypernyms() and physical(s)),
                   key=lambda s: (KIND_FIRST[s.lexname()], -sum(l.count() for l in s.lemmas()), all_n.index(s)))
   if not senses: continue
-  t = target(w, senses)
-  if not t: continue
+  found = target(w, senses)
+  if not found: continue
+  t = found[0]
+  if DEBUG: DEBUG.write(json.dumps({'w': w, 't': t, 'd': found[1], 'si': found[2], 'sim': round(found[3], 3), 'anchor': found[4], 'lex': senses[0].lexname(), 'syn': senses[0].name()}) + '\n')
   c = colour(w, senses)
   if t not in phrases: phrases.append(t)
   rows.append(f'{w}:{phrases.index(t)}' + ('' if c is None else f'.{COLOURS.index(c)}'))
@@ -153,11 +170,12 @@ def dist(a, b):
       p, d[j] = d[j], min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] != b[j - 1]))
   return d[-1]
 targets = [t for t in (mapped | VOCAB) if len(t) >= 3]
+REAL_TOP = 80000   # (how far down GloVe's list a word is taken as real: 'skunk' is 40,315th, 'sloth' 50,656th)
 near = {}
 for t in targets:
   for e in deletes(t, 2): near.setdefault(e, set()).add(t)
 REAL = []
-for w in kv.index_to_key[:40000]:
+for w in kv.index_to_key[:REAL_TOP]:
   if not re.fullmatch(r'[a-z]{4,}', w) or w in mapped or w in VOCAB: continue
   base = wn.morphy(w) or w
   if not any(not x.instance_hypernyms() for x in wn.synsets(base)): continue   # (a word in the dictionary, not a name or a typo GloVe met)
@@ -180,13 +198,21 @@ def bloom(words, k=7):
     for i in range(k): j = (a + i * b) % m; bits[j >> 3] |= 1 << (j & 7)
   return {'k': k, 'm': m, 'bits': base64.b64encode(bytes(bits)).decode()}
 print(len(KEEP), 'names kept whole,', len(REAL), 'real words not spelt wrong')
+offs, kinds = meta['itemOffsets'], []
+for d, dom in enumerate(meta['domains']): kinds += [f'{dom}.{k}' for k in (meta['sculptArchetypes'] if d == 0 else meta['domainKinds'][dom])]
+assert len(kinds) == meta['thingStart'], 'the items before the everyday things are the sculpts and the builders\' kinds'
+taught = {}
+for n, i in meta['names']:
+  if i < meta['thingStart']: taught.setdefault(kinds[i], []).append(n)
+TAUGHT = ';'.join(k + ':' + '|'.join(v) for k, v in taught.items())
 with open(OUT, 'w') as f:
   f.write('// Made by scripts/gen3d-model/word-map.py (do not edit): words the 3D generator never saw, each to the name it knows that\n')
   f.write('// is nearest (WordNet 3.0 (c) Princeton University; GloVe 6B, Stanford NLP, PDDL) and a colour when the word says one.\n')
-  f.write('// "word:name" (the name\'s number in NAMES) and ".colour" (its number in COLOURS); KEEP: names it knows with a mapped word in them\n// (left whole); REAL: real words near one it knows, not spelt wrong. Kit use only: generate.js reads it.\n')
+  f.write('// "word:name" (the name\'s number in NAMES) and ".colour" (its number in COLOURS), "!" when it is that name, not a guess; KEEP: names it knows with a mapped word in them\n// (left whole); TAUGHT: the names it learnt for each builder\'s kind and old shape ("domain.kind:name|name;..."); REAL: real words near one it knows, not spelt wrong. Kit use only: generate.js reads it.\n')
   f.write(f'export const COLOURS = {json.dumps(COLOURS)};\n')
   f.write(f'export const NAMES = {json.dumps(phrases)};\n')
   f.write(f'export const WORDS = "{body}";\n')
   f.write(f'export const KEEP = {json.dumps(KEEP)};\n')
   f.write(f'export const REAL = {json.dumps(bloom(REAL))};\n')
+  f.write(f'export const TAUGHT = "{TAUGHT}";\n')
 print('wrote', OUT, os.path.getsize(OUT), 'bytes')
