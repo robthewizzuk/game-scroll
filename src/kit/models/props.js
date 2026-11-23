@@ -203,13 +203,13 @@ const PROPS = {
     b.extrude('iron', [[-.26, 0], [.2, 0], [.2, .04], [.09, .07], [.07, .15], [.14, .19], [.27, .2], [.27, .27], [-.3, .27], [-.34, .25], [-.31, .2], [-.12, .18], [-.07, .15], [-.09, .07], [-.26, .04]], .19, [0, .55, 0], 0, .008);
     b.add('iron', new CylinderGeometry(.004, .07, .3, 14), [.42, .785, 0], [0, 0, -Math.PI / 2]);   // the horn
   } },
-  torch: { slots: { iron: ['metal', { colour: '#2c2a28' }], stick: ['wood', { colour: '#5a3a1e' }], flame: null }, make(b, r, k) {
+  torch: { slots: { iron: ['metal', { colour: '#2c2a28' }], stick: ['wood', { colour: '#5a3a1e' }], flame: null }, glows: { flame: '#ffa040' }, make(b, r, k) {
     const s = k.size ?? 1;   // on a wall facing +z, at its foot: the bracket, the stick held out and up
     b.box('iron', .1 * s, .22 * s, .03 * s, [0, 0, .015 * s], 0, .004).box('iron', .03 * s, .03 * s, .16 * s, [0, -.02 * s, .1 * s]);
     b.ring('iron', .045 * s, .01 * s, [0, 0, .18 * s], [Math.PI / 2, 0, 0]);
     b.cyl('stick', .025 * s, .018 * s, .5 * s, [0, .08 * s, .2 * s], [.35, 0, 0], 8);   // (leaning out from the wall, into its cup: leant back, it missed the cup)
     b.cyl('iron', .045 * s, .032 * s, .1 * s, [0, .3 * s, .27 * s], [.35, 0, 0], 10);
-    b.ball('flame', .06 * s, [0, .4 * s, .31 * s], [1, 1.8, 1]);
+    b.lathe('flame', [[0, 0], [.045, .015], [.058, .05], [.05, .09], [.03, .14], [.012, .18], [0, .21]].map(([x, y]) => [x * s, y * s]), [0, .33 * s, .3 * s], 14);   // (a flame's teardrop, orange: a white ball read as a lamp)
   } },
   lever: { slots: { iron: ['metal', { colour: '#4a4846' }], grip: ['wood', { colour: '#4a3018' }] }, make(b, r, k) {
     const s = k.size ?? 1;   // a plate on a wall facing +z; the handle (named 'handle' by the dungeon kit when it turns) leans up
@@ -286,7 +286,7 @@ export function prop(name, o = {}) {
     for (const [slot, spec] of Object.entries(P.slots)) {
       const geos = b.slots.get(slot); if (!geos) continue;
       const g = boxUV(mergeGeometries(geos, false), tile); for (const x of geos) x.dispose();
-      const m = new Mesh(g, spec ? matFor(spec, colour, slot, first, metal, w === false) : pbr('#fff0c8', { glow: lit, rough: .4 }));
+      const m = new Mesh(g, spec ? matFor(spec, colour, slot, first, metal, w === false) : pbr(P.glows?.[slot] || '#fff0c8', { glow: lit, rough: .4 }));
       if (spec) { first = false; if (w !== false) wear(m, { seed, ...w }); }
       parts.push({ slot, geo: m.geometry, mat: m.material, shadow: !!spec });
     }

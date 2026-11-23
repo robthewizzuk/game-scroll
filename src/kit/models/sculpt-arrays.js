@@ -1,5 +1,5 @@
 // The number work of gs.models.sculpt (sculpt.js): shapes in, a mesh's plain arrays out (positions,
-// normals, uvs, colours, faces), with surface nets (the isosurface library). Nothing from the page,
+// normals, uvs, colours, faces), with surface nets (after the isosurface library's). Nothing from the page,
 // so it runs on the main thread and in a background worker (job-worker.js) alike.
 // Kit use only.
 import {
@@ -8,7 +8,6 @@ import {
   ExtrudeGeometry, LatheGeometry, Shape, Path,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { surfaceNets } from 'isosurface';
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
 
 // (simplify needs the simplifier in: generate.load() and the worker's job wait for it, so a mesh is the same wherever it is made)
@@ -61,7 +60,12 @@ const KINDS = {
   },
 };
 // signed distance to a closed 2D outline [[x, y], ...] (negative inside)
+const OUTLINES = new WeakMap();
 function poly2(pts, x, y) {
+  let o = OUTLINES.get(pts); if (o === undefined) OUTLINES.set(pts, o = pts.length >= 12 ? outline(pts) : null);
+  return o ? poly2Fast(o, x, y) : poly2All(pts, x, y);
+}
+function poly2All(pts, x, y) {
   let d = Infinity, sgn = 1;
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
     const [ax, ay] = pts[j], [bx, by] = pts[i], ex = bx - ax, ey = by - ay, wx = x - ax, wy = y - ay;
@@ -69,6 +73,59 @@ function poly2(pts, x, y) {
     d = Math.min(d, qx * qx + qy * qy);
     const c1 = y >= ay, c2 = y < by, c3 = ex * wy > ey * wx;
     if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) sgn = -sgn;
+  }
+  return sgn * Math.sqrt(d);
+}
+// A long outline in a grid of G x G cells over its box, each listing the edges that reach into it: the nearest edge is
+// looked for ring by ring round the point's cell, stopping once no edge left can be nearer, and the crossings that
+// say inside or out are counted from the row of cells at the point's height (every edge across that height is in
+// it). The same edges give the same sums in the same way, so the same answer to the last bit as measuring them all.
+function outline(pts) {
+  const n = pts.length, G = Math.max(4, Math.min(24, Math.round(Math.sqrt(n) * 1.5)));
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  const cw = (x1 - x0) / G || 1e-9, ch = (y1 - y0) / G || 1e-9, cells = Array.from({ length: G * G }, () => []), rows = Array.from({ length: G }, () => []);
+  const cx = v => Math.min(G - 1, Math.max(0, Math.floor((v - x0) / cw))), cy = v => Math.min(G - 1, Math.max(0, Math.floor((v - y0) / ch)));
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const [ax, ay] = pts[j], [bx, by] = pts[i], i0 = cx(Math.min(ax, bx)), i1 = cx(Math.max(ax, bx)), j0 = cy(Math.min(ay, by)), j1 = cy(Math.max(ay, by));
+    for (let b = j0; b <= j1; b++) { rows[b].push(j); for (let a = i0; a <= i1; a++) cells[a + b * G].push(j); }
+  }
+  return { pts, n, G, x0, y0, x1, y1, cw, ch, cells, rows, cx, cy, seen: new Uint32Array(n), mark: 0 };
+}
+function poly2Fast(o, x, y) {
+  const { pts, n, G, cells, cw, ch, x0, y0 } = o, seen = o.seen;
+  if (++o.mark > 4e9) { seen.fill(0); o.mark = 1; }
+  const mark = o.mark;
+  let d = Infinity, sgn = 1;
+  const edge = j => {   // (edge j: from point j to the next; poly2All's sums exactly)
+    const i = j === n - 1 ? 0 : j + 1, [ax, ay] = pts[j], [bx, by] = pts[i], ex = bx - ax, ey = by - ay, wx = x - ax, wy = y - ay;
+    const t = Math.max(0, Math.min(1, (wx * ex + wy * ey) / (ex * ex + ey * ey || 1))), qx = wx - ex * t, qy = wy - ey * t;
+    d = Math.min(d, qx * qx + qy * qy);
+  };
+  // the nearest edge: rings of cells round the point's own (or the nearest cell, from outside the box)
+  const pa = o.cx(x), pb = o.cy(y);
+  for (let r = 0; r < G; r++) {
+    for (let b = pb - r; b <= pb + r; b++) {
+      if (b < 0 || b >= G) continue;
+      const step = b === pb - r || b === pb + r ? 1 : 2 * r || 1;
+      for (let a = pa - r; a <= pa + r; a += step) {
+        if (a < 0 || a >= G) continue;
+        for (const j of cells[a + b * G]) if (seen[j] !== mark) { seen[j] = mark; edge(j); }
+      }
+    }
+    // every edge not yet seen is outside the cells looked in: at least this far away
+    const ax = x0 + (pa - r) * cw, bx = x0 + (pa + r + 1) * cw, ay = y0 + (pb - r) * ch, by = y0 + (pb + r + 1) * ch;
+    const gap = Math.min(pa - r > 0 ? x - ax : Infinity, pa + r < G - 1 ? bx - x : Infinity, pb - r > 0 ? y - ay : Infinity, pb + r < G - 1 ? by - y : Infinity);
+    if (gap === Infinity) break;   // (all cells looked in)
+    if (gap > 0 && gap * gap > d * (1 + 1e-9) + 1e-30) break;
+  }
+  // inside or out: the crossings of the edges across this height
+  if (y >= o.y0 && y <= o.y1) {
+    for (const j of o.rows[pb]) {
+      const i = j === n - 1 ? 0 : j + 1, [ax, ay] = pts[j], [bx, by] = pts[i], ex = bx - ax, ey = by - ay, wx = x - ax, wy = y - ay;
+      const c1 = y >= ay, c2 = y < by, c3 = ex * wy > ey * wx;
+      if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) sgn = -sgn;
+    }
   }
   return sgn * Math.sqrt(d);
 }
@@ -115,37 +172,155 @@ function prepare(s, blend) {
   const f = KINDS[k], at = k === 'capsule' ? [0, 0, 0] : s.at || [0, 0, 0], sc = s.scale === undefined ? [1, 1, 1] : [].concat(s.scale).length === 1 ? [s.scale, s.scale, s.scale] : s.scale;
   const inv = new Matrix4().compose(new Vector3(...at), new Quaternion().setFromEuler(new Euler(...(s.rot || [0, 0, 0]))), new Vector3(1, 1, 1)).invert().elements;
   const smin3 = Math.min(...sc), p = new Vector3();
+  // the least and most it can be anywhere within R of a point (for the grid's far blocks): every kind but the puff
+  // changes no faster than the distance moved (a stretch measures in its smallest stretch, so it stays so); a puff
+  // lies between max(d2, |z| - depth/2) and a curve that changes at most `up` times as fast (its rim rises steeply)
+  const puff = k === 'puff', H = (s.depth ?? .2) / 2, E = s.soft ?? H * 2.2, up = Math.SQRT2 * Math.max(1, H / E);
   return {
     ...skipping(s), cut: !!s.cut, k: s.blend ?? blend, colour: s.colour ?? s.color ? new Color(s.colour ?? s.color) : null,
     d(x, y, z) {
       p.set(x, y, z); const e = inv, X = e[0] * x + e[4] * y + e[8] * z + e[12], Y = e[1] * x + e[5] * y + e[9] * z + e[13], Z = e[2] * x + e[6] * y + e[10] * z + e[14];
       return f(s, X / sc[0], Y / sc[1], Z / sc[2]) * smin3;
     },
+    // [least, most, how fast the most grows] at the point: within R of it, least - R and most + R * out[2]
+    range(x, y, z, out) {
+      if (!puff) { const e = this.d(x, y, z); out[0] = e; out[1] = e; out[2] = 1; return out; }
+      const e = inv, X = (e[0] * x + e[4] * y + e[8] * z + e[12]) / sc[0], Y = (e[1] * x + e[5] * y + e[9] * z + e[13]) / sc[1], az = Math.abs((e[2] * x + e[6] * y + e[10] * z + e[14]) / sc[2]);
+      const d2 = poly2(s.puff, X, Y);
+      out[0] = Math.max(d2, az - H) * smin3; out[1] = (d2 >= 0 ? d2 + az : Math.max(d2, az - H * Math.min(1, -d2 / E))) * smin3; out[2] = up; return out;
+    },
   };
+}
+
+// Surface nets (S. F. Gibson, "Constrained Elastic Surface Nets", 1998), after Mikola Lysenko's isosurface
+// (MIT, (c) 2012), reading the grid's values straight from F rather than asking a function for each corner of each
+// cell: the same arithmetic in the same order, so the same mesh to the last bit. { positions (x, y, z flat), cells
+// (three a face, flat), n, nf }
+const CUBE_EDGES = new Int32Array(24), EDGE_TABLE = new Int32Array(256);
+{
+  let k = 0;
+  for (let i = 0; i < 8; ++i) for (let j = 1; j <= 4; j <<= 1) { const p = i ^ j; if (i <= p) { CUBE_EDGES[k++] = i; CUBE_EDGES[k++] = p; } }
+  for (let i = 0; i < 256; ++i) {
+    let em = 0;
+    for (let j = 0; j < 24; j += 2) { const a = !!(i & (1 << CUBE_EDGES[j])), b = !!(i & (1 << CUBE_EDGES[j + 1])); em |= a !== b ? (1 << (j >> 1)) : 0; }
+    EDGE_TABLE[i] = em;
+  }
+}
+export function surfaceNets(dims, F, bounds, quiet = null) {
+  const scale = [0, 0, 0], shift = [0, 0, 0];
+  for (let i = 0; i < 3; ++i) { scale[i] = (bounds[1][i] - bounds[0][i]) / dims[i]; shift[i] = bounds[0][i]; }
+  const nx = dims[0], nxy = dims[0] * dims[1], R = [1, dims[0] + 1, (dims[0] + 1) * (dims[1] + 1)], buffer = new Int32Array(R[2] * 2);
+  const grid = new Float64Array(8), x = [0, 0, 0], v = [0, 0, 0];
+  let pos = new Float64Array(4096 * 3), fac = new Int32Array(4096 * 3), n = 0, nf = 0, buf_no = 1;
+  const face = (a, b, c) => { if (nf * 3 + 3 > fac.length) { const g = new Int32Array(fac.length * 2); g.set(fac); fac = g; } fac[nf * 3] = a; fac[nf * 3 + 1] = b; fac[nf * 3 + 2] = c; nf++; };
+  for (x[2] = 0; x[2] < dims[2] - 1; ++x[2], buf_no ^= 1, R[2] = -R[2]) {
+    let m = 1 + (dims[0] + 1) * (1 + buf_no * (dims[1] + 1));
+    for (x[1] = 0; x[1] < dims[1] - 1; ++x[1], m += 2) for (x[0] = 0; x[0] < dims[0] - 1; ++x[0], ++m) {
+      if (quiet && quiet[(x[0] >> 2) + quiet.bx * ((x[1] >> 2) + quiet.by * (x[2] >> 2))]) {   // (a corner in a block surely all in or out: no surface in the cell)
+        const step = Math.min(((x[0] >> 2) + 1) << 2, dims[0] - 1) - x[0] - 1; x[0] += step; m += step; continue;
+      }
+      // the 8 values round this cell, and which are inside
+      const o = x[0] + nx * x[1] + nxy * x[2];
+      let mask = 0, g = 0;
+      for (let k = 0; k < 2; ++k) for (let j = 0; j < 2; ++j) for (let i = 0; i < 2; ++i, ++g) { const p = F[o + i + nx * j + nxy * k]; grid[g] = p; mask |= (p < 0) ? (1 << g) : 0; }
+      if (mask === 0 || mask === 0xff) continue;
+      // the mean of where the surface crosses the cell's edges
+      const edge_mask = EDGE_TABLE[mask];
+      let e_count = 0; v[0] = 0; v[1] = 0; v[2] = 0;
+      for (let i = 0; i < 12; ++i) {
+        if (!(edge_mask & (1 << i))) continue;
+        ++e_count;
+        const e0 = CUBE_EDGES[i << 1], e1 = CUBE_EDGES[(i << 1) + 1], g0 = grid[e0], g1 = grid[e1];
+        let t = g0 - g1;
+        if (Math.abs(t) > 1e-6) t = g0 / t; else continue;
+        for (let j = 0, k = 1; j < 3; ++j, k <<= 1) { const a = e0 & k, b = e1 & k; if (a !== b) v[j] += a ? 1.0 - t : t; else v[j] += a ? 1.0 : 0; }
+      }
+      const s = 1.0 / e_count;
+      if (n * 3 + 3 > pos.length) { const q = new Float64Array(pos.length * 2); q.set(pos); pos = q; }
+      for (let i = 0; i < 3; ++i) pos[n * 3 + i] = scale[i] * (x[i] + s * v[i]) + shift[i];
+      buffer[m] = n++;
+      // faces, along each axis the cell's edge crosses
+      for (let i = 0; i < 3; ++i) {
+        if (!(edge_mask & (1 << i))) continue;
+        const iu = (i + 1) % 3, iv = (i + 2) % 3;
+        if (x[iu] === 0 || x[iv] === 0) continue;
+        const du = R[iu], dv = R[iv];
+        if (mask & 1) { face(buffer[m], buffer[m - du], buffer[m - dv]); face(buffer[m - dv], buffer[m - du], buffer[m - du - dv]); }
+        else { face(buffer[m], buffer[m - dv], buffer[m - du]); face(buffer[m - du], buffer[m - dv], buffer[m - du - dv]); }
+      }
+    }
+  }
+  return { positions: pos, cells: fac, n, nf };
+}
+
+// The grid's values, measured only near the surface. The grid goes in blocks of 4 x 4 x 4 points; at each block's middle
+// every shape gives the least and most it can be within reach of the block and one cell round it, and those melt
+// together as the shapes do (melting keeps order: more in, more out). A block that is surely outside (or inside) all
+// over, one cell round included, is filled with that bound: only its sign is ever read (surface nets reads the values
+// of cells the surface crosses, and no such cell touches it). Every other point is measured as before, so the mesh is
+// the same to the last bit, made from a fraction of the measuring.
+const BLOCK = 4, _r = [0, 0, 0];
+// the field at a point from a list of shapes in order (all of them, or a block's own: those that can change it there).
+// A shape too far away to change the answer is skipped (its distance is at least how far its bounding ball is):
+// exactly the same field, measured far fewer times
+function measure(list, x, y, z) {
+  let d = 1e9;
+  for (const s of list) {
+    const far = (len3(x - s.c[0], y - s.c[1], z - s.c[2]) / s.sMax - s.r0) * s.sMin;
+    if (s.cut ? far >= s.k - d : far >= d + s.k) continue;
+    const e = s.d(x, y, z); d = s.cut ? smax(d, -e, s.k) : smin(d, e, s.k);
+  }
+  return d;
+}
+// Each block that is measured also gets its own list: a shape that the bounds show is skipped at every point within
+// three cells of the block (its ball farther than the field can be there, as measure() skips it) is left out, and the
+// rest are kept in order, so each point (and each normal's points beside it) measures the same in fewer steps.
+function fillBanded(F, dims, lo, cell, parts) {
+  const [nx, ny, nz] = dims, nxy = nx * ny, margin = cell * 1e-3, bx = Math.ceil(nx / BLOCK), by = Math.ceil(ny / BLOCK);
+  const quiet = Object.assign(new Uint8Array(bx * by * Math.ceil(nz / BLOCK)), { bx, by });   // (the blocks filled: surface nets skips them)
+  const lists = new Array(quiet.length), n = parts.length, DL = new Float64Array(n), DH = new Float64Array(n), C = new Float64Array(n * 3);
+  for (let k0 = 0; k0 < nz; k0 += BLOCK) for (let j0 = 0; j0 < ny; j0 += BLOCK) for (let a0 = 0; a0 < nx; a0 += BLOCK) {
+    const ka = Math.min(BLOCK, nz - k0), ja = Math.min(BLOCK, ny - j0), aa = Math.min(BLOCK, nx - a0), b = a0 / BLOCK + bx * (j0 / BLOCK + by * (k0 / BLOCK));
+    const cx = lo[0] + (a0 + (aa - 1) / 2) * cell, cy = lo[1] + (j0 + (ja - 1) / 2) * cell, cz = lo[2] + (k0 + (ka - 1) / 2) * cell;
+    const reach = m => cell * Math.sqrt(((aa - 1) / 2 + m) ** 2 + ((ja - 1) / 2 + m) ** 2 + ((ka - 1) / 2 + m) ** 2), R = reach(1), L = reach(3);
+    let dl = 1e9, dh = 1e9, ll = 1e9, lh = 1e9;
+    for (let i = 0; i < n; i++) {
+      const s = parts[i], [e0, e1, up] = s.range(cx, cy, cz, _r);
+      DL[i] = ll; DH[i] = lh; C[i * 3] = e0; C[i * 3 + 1] = e1; C[i * 3 + 2] = up;
+      const l = e0 - R, h = e1 + up * R, l3 = e0 - L, h3 = e1 + up * L;
+      if (s.cut) { dl = smax(dl, -h, s.k); dh = smax(dh, -l, s.k); ll = smax(ll, -h3, s.k); lh = smax(lh, -l3, s.k); }
+      else { dl = smin(dl, l, s.k); dh = smin(dh, h, s.k); ll = smin(ll, l3, s.k); lh = smin(lh, h3, s.k); }
+    }
+    const fill = dl > margin ? dl : dh < -margin ? dh : 0;
+    if (fill) quiet[b] = 1;
+    else {
+      const own = lists[b] = [];
+      for (let i = 0; i < n; i++) {
+        const s = parts[i], far = ((len3(cx - s.c[0], cy - s.c[1], cz - s.c[2]) - L) / s.sMax - s.r0) * s.sMin, slack = 1e-6 * (1 + Math.abs(far) + Math.abs(s.cut ? DL[i] : DH[i]));
+        if (!(s.cut ? far - slack >= s.k - DL[i] : far - slack >= DH[i] + s.k)) own.push(s);
+      }
+    }
+    for (let k = k0; k < k0 + ka; k++) for (let j = j0; j < j0 + ja; j++) {
+      let i = a0 + j * nx + k * nxy;
+      if (fill) for (let a = 0; a < aa; a++, i++) F[i] = fill;
+      else { const own = lists[b]; for (let a = a0; a < a0 + aa; a++, i++) F[i] = measure(own, lo[0] + a * cell, lo[1] + j * cell, lo[2] + k * cell); }
+    }
+  }
+  return { quiet, lists };
 }
 
 /**
  * The mesh for shapes (as gs.models.sculpt takes them) as plain arrays: { P (positions), N (normals),
  * U (uvs), C (colours, or null), I (faces) }.
  */
-export function sculptArrays(shapes, { blend = .08, res = 48, bounds = null, colour = '#ffffff', color, simplify = 0 } = {}) {
+export function sculptArrays(shapes, { blend = .08, res = 48, bounds = null, colour = '#ffffff', color, simplify = 0, every = false } = {}) {   // (every: measure every point with every shape, for the check that the quick way is the same)
   let field, parts = null;
   if (typeof shapes === 'function') {
     if (!bounds) throw new Error('gs.models.sculpt: a distance function needs bounds: [[x, y, z], [x, y, z]]');
     field = shapes;
   } else {
     parts = shapes.map(s => prepare(s, blend));
-    field = (x, y, z) => {
-      let d = 1e9;
-      for (const s of parts) {
-        // a shape too far away to change the answer is skipped (its distance is at least how far its
-        // bounding ball is): exactly the same field, measured far fewer times
-        const far = (len3(x - s.c[0], y - s.c[1], z - s.c[2]) / s.sMax - s.r0) * s.sMin;
-        if (s.cut ? far >= s.k - d : far >= d + s.k) continue;
-        const e = s.d(x, y, z); d = s.cut ? smax(d, -e, s.k) : smin(d, e, s.k);
-      }
-      return d;
-    };
+    field = (x, y, z) => measure(parts, x, y, z);
     if (!bounds) {
       const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
       for (const s of shapes) { if (s.cut) continue; const { c, r } = reach(s); for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], c[i] - r); hi[i] = Math.max(hi[i], c[i] + r); } }
@@ -157,16 +332,18 @@ export function sculptArrays(shapes, { blend = .08, res = 48, bounds = null, col
   const lo = bounds[0].map(v => v - pad), dims = [0, 1, 2].map(i => Math.ceil((bounds[1][i] + pad - lo[i]) / cell) + 1);
   // measured once per grid point (surface nets asks for each corner of each cell: 8 times as many)
   const [nx, ny] = dims, F = new Float32Array(dims[0] * dims[1] * dims[2]);
-  for (let k = 0, i = 0; k < dims[2]; k++) for (let j = 0; j < ny; j++) for (let a = 0; a < nx; a++, i++) F[i] = field(lo[0] + a * cell, lo[1] + j * cell, lo[2] + k * cell);
+  const { quiet = null, lists = null } = parts && !every ? fillBanded(F, dims, lo, cell, parts) : {};
+  if (!parts || every) for (let k = 0, i = 0; k < dims[2]; k++) for (let j = 0; j < ny; j++) for (let a = 0; a < nx; a++, i++) F[i] = field(lo[0] + a * cell, lo[1] + j * cell, lo[2] + k * cell);
   const hiB = lo.map((v, i) => v + dims[i] * cell);
-  const ic = 1 / cell, [l0, l1, l2] = lo, nxy = nx * ny;
-  const { positions, cells } = surfaceNets(dims, (x, y, z) => F[(((x - l0) * ic + .5) | 0) + nx * (((y - l1) * ic + .5) | 0) + nxy * (((z - l2) * ic + .5) | 0)], [lo, hiB]);
+  const { positions, cells, n, nf } = surfaceNets(dims, F, [lo, hiB], quiet);
   // positions, normals from the field's slope (smooth and true), uvs by box projection in metres, colours
-  const n = positions.length, P = new Float32Array(n * 3), N = new Float32Array(n * 3), U = new Float32Array(n * 2), h = cell * .5;
+  const P = new Float32Array(n * 3), N = new Float32Array(n * 3), U = new Float32Array(n * 2), h = cell * .5;
   const anyCol = parts?.some(s => s.colour), C = anyCol ? new Float32Array(n * 3) : null, base = new Color(colour ?? color), tmp = new Color();
   for (let i = 0; i < n; i++) {
-    const [x, y, z] = positions[i]; P[i * 3] = x; P[i * 3 + 1] = y; P[i * 3 + 2] = z;
-    let gx = field(x + h, y, z) - field(x - h, y, z), gy = field(x, y + h, z) - field(x, y - h, z), gz = field(x, y, z + h) - field(x, y, z - h);
+    const x = positions[i * 3], y = positions[i * 3 + 1], z = positions[i * 3 + 2]; P[i * 3] = x; P[i * 3 + 1] = y; P[i * 3 + 2] = z;
+    const own = lists && lists[Math.min(quiet.bx - 1, Math.max(0, Math.floor((x - lo[0]) / cell) >> 2)) + quiet.bx * (Math.min(quiet.by - 1, Math.max(0, Math.floor((y - lo[1]) / cell) >> 2)) + quiet.by * Math.min(Math.ceil(dims[2] / BLOCK) - 1, Math.max(0, Math.floor((z - lo[2]) / cell) >> 2)))];
+    const f = own ? (a, b, c) => measure(own, a, b, c) : field;   // (the block's own shapes: the same values)
+    let gx = f(x + h, y, z) - f(x - h, y, z), gy = f(x, y + h, z) - f(x, y - h, z), gz = f(x, y, z + h) - f(x, y, z - h);
     const l = len3(gx, gy, gz) || 1; gx /= l; gy /= l; gz /= l; N[i * 3] = gx; N[i * 3 + 1] = gy; N[i * 3 + 2] = gz;
     const ax = Math.abs(gx), ay = Math.abs(gy), az = Math.abs(gz);
     [U[i * 2], U[i * 2 + 1]] = ay >= ax && ay >= az ? [x, z] : ax >= az ? [z, y] : [x, y];
@@ -179,15 +356,15 @@ export function sculptArrays(shapes, { blend = .08, res = 48, bounds = null, col
       tmp.setRGB(w ? r / w : base.r, w ? g / w : base.g, w ? b / w : base.b); C[i * 3] = tmp.r; C[i * 3 + 1] = tmp.g; C[i * 3 + 2] = tmp.b;
     }
   }
-  const idx = new (n > 65535 ? Uint32Array : Uint16Array)(cells.length * 3);
+  const idx = new (n > 65535 ? Uint32Array : Uint16Array)(nf * 3);
   // faces turned to face out (the field's slope says which way is out)
   let flip = 0;
-  for (let t = 0; t < Math.min(cells.length, 64); t++) {
-    const [a, b, c] = cells[t], ab = [0, 1, 2].map(k => P[b * 3 + k] - P[a * 3 + k]), ac = [0, 1, 2].map(k => P[c * 3 + k] - P[a * 3 + k]);
+  for (let t = 0; t < Math.min(nf, 64); t++) {
+    const a = cells[t * 3], b = cells[t * 3 + 1], c = cells[t * 3 + 2], ab = [0, 1, 2].map(k => P[b * 3 + k] - P[a * 3 + k]), ac = [0, 1, 2].map(k => P[c * 3 + k] - P[a * 3 + k]);
     const fx = ab[1] * ac[2] - ab[2] * ac[1], fy = ab[2] * ac[0] - ab[0] * ac[2], fz = ab[0] * ac[1] - ab[1] * ac[0];
     flip += fx * N[a * 3] + fy * N[a * 3 + 1] + fz * N[a * 3 + 2] < 0 ? 1 : -1;
   }
-  cells.forEach(([a, b, c], t) => { idx[t * 3] = a; idx[t * 3 + 1] = flip > 0 ? c : b; idx[t * 3 + 2] = flip > 0 ? b : c; });
+  for (let t = 0; t < nf; t++) { const b = cells[t * 3 + 1], c = cells[t * 3 + 2]; idx[t * 3] = cells[t * 3]; idx[t * 3 + 1] = flip > 0 ? c : b; idx[t * 3 + 2] = flip > 0 ? b : c; }
   return thin({ P, N, U, C, I: idx }, simplify);
 }
 
@@ -224,7 +401,12 @@ function rigidOrExtrudeArrays(s, { uvTile = 1 } = {}) {
     }
   } else if (s.lathe !== undefined) {   // { lathe: [[r, y], ...] }: a half outline spun round the upright axis (a vase, a bottle)
     if (!Array.isArray(s.lathe) || s.lathe.length < 2) throw new Error('gs.models.sculpt: lathe needs >= 2 [radius, y] points');
-    g = new LatheGeometry(s.lathe.map(([r, y]) => new Vector2(Math.max(0, r), y)), Math.max(6, Math.min(64, s.seg ?? 32)));
+    // (its faces out whichever way the outline was listed: one listed from the top down, a cap's crown or a turtle's shell,
+    // faced in, and showed its far inside through its near side)
+    let pts = s.lathe.map(([r, y]) => new Vector2(Math.max(0, r), y)), area = 0;
+    for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; area += a.x * b.y - b.x * a.y; }
+    if (area < 0) pts = pts.reverse();
+    g = new LatheGeometry(pts, Math.max(6, Math.min(64, s.seg ?? 32)));
   } else if (s.box !== undefined || Array.isArray(s.rigid)) {
     const [w, h, d] = s.box ?? s.rigid, r = s.round || 0;
     g = r > 0 ? new RoundedBoxGeometry(w, h, d, s.seg ?? 2, Math.min(r, w / 2, h / 2, d / 2) * .999) : new BoxGeometry(w, h, d);

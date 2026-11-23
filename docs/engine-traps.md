@@ -237,6 +237,8 @@ Relief made by itself (`HD.autoRelief`) reaches every mesh whose material has a 
   (`detailShow`). A check for things waiting hidden counts what nothing stands in for, not `HD.info.held`.
 - A recipe with depth is drawn by the parallax twin (`gsGpu = 'pom'`), which has no close-up look. Its relief drops
   the parallax (`reliefMaterial`) and takes the recipe twin, which has.
+- A crest's small flat pieces (`gen-change.js` `flat`, brushed metal) got a relief of their own from the metal's height
+  picture and broke into shards a few millimetres across. Materials too small for relief say `userData.noRelief`.
 
 ## Depth is reversed on WebGPU
 
@@ -405,6 +407,20 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   pictures for nothing (Solis Bay: 31 shadow shaders). `plainShadows` (`hd3d-gpu.js`) gives every caster that cuts no
   holes no colour there (Solis Bay: 10). A look that throws pixels away itself (`Discard()` in its colour code, a car's
   holed pane) sets `m.gsShadowHoles = true`, or its shadow comes out whole; `HD.shadowLook = true` brings three's own back, to compare.
+
+## The everyday things' mesher
+
+`sculpt-arrays.js` measures the field only near the surface and must give the same mesh, to the last bit, as measuring every
+point with every shape (`npm run kit-test sculpt-arrays` compares the two, and its surface nets with the isosurface library's).
+
+- **A far block holds a bound, not the field.** Only its sign is read, and only because no cell the surface crosses touches it:
+  the bound covers the block and one cell round it. A bound for a smaller reach leaves cells with a wrong corner.
+- **A puff is not a distance.** Its rim rises steeply (`t` grows as the square root of how far in), so `d ± R` is no bound for
+  it; `range()` gives it a curve below and above with their own slope. A new kind of shape needs its own `range()`.
+- **Melting keeps order, so bounds melt like values.** `smin`/`smax` grow with both inputs: least with least, most with most
+  (a cut takes the other one). Skipping a shape that `measure()` would skip changes nothing, so a block's own list
+  may leave out only what is skipped at every point within three cells of it (the normals measure half a cell off a point).
+- **A copy of surface nets keeps its sums.** Same order, same doubles; a different rounding moves every point a little.
 
 ## Rapier physics
 
