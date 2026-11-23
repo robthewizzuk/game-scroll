@@ -1,7 +1,7 @@
-// Checks the desktop app's built-in voice (src/kit/talk.js, pocket-tts.js; Pocket TTS 7M): npm run talk-test
+// Checks the desktop app's built-in voice (src/kit/talk.js, pocket-tts.js; Gradium's Phonon 31M): npm run talk-test
 // Makes the voice file first when ml-cache/ hasn't got it (scripts/talk-pack.mjs: a download from Hugging Face; offline,
 // the checks that need it are left out). Then: the file reads back, the word pieces, every voice speaks a line of about
-// the right length at the pitch its kind says, the same seed says it the same way, a speed change keeps the pitch,
+// the right length at the pitch it is listed at, the same seed says it the same way, a speed change keeps the pitch,
 // casting, espeak's list on Linux; and with --browser (the PR check runs it), say() in a page speaks through the
 // worker and the mixer.
 import { readFileSync } from 'node:fs';
@@ -10,11 +10,11 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { TALK_VOICES, TALK_VERSION, TALK_FILE } from '../src/kit/talk-files.js';
 import { unpack } from '../src/kit/talk-pack.js';
-import { makeTTS, makeFlow, makeMimi, seeded, cutsFor, MIMI_BIG } from '../src/kit/pocket-tts.js';
+import { makeTTS, makeFlow, makeMimi, seeded, cutsFor } from '../src/kit/pocket-tts.js';
 import { spoken, respell, casual } from '../src/kit/say-words.js';
 import { stretch, marksFrom, resample } from '../src/kit/voice-fx.js';
 import { humanize, endOf } from '../src/kit/voice-pitch.js';
-import { humanOf } from '../src/kit/voice-human.js';
+import { humanOf, moodOf } from '../src/kit/voice-human.js';
 import { deliveries } from '../src/kit/voice-memory.js';
 import { cast, wantOf, describe } from '../src/kit/voices.js';
 
@@ -32,14 +32,16 @@ const { ownVoices, castOwn } = await import('../src/kit/talk.js');
   for (let take = 0; take < nM; take++) { const m = pick({ kind: 'man', take }); men.add(m.at); ok(kindOf(m.at) === 'man' && m.pitch === 1, `cast: man take ${take} is ${TALK_VOICES[m.at].name} (${TALK_VOICES[m.at].lang})`); }
   ok(women.size === nW && men.size === nM && nW >= 11 && nM >= 9, 'cast: every voice of a kind is a different one before any repeats');
   ok(TALK_VOICES[pick({ kind: 'woman', take: 0 }).at].lang === 'en-GB' && pick({ kind: 'woman', take: nW + nW * (nW - 1) / 2 }).pitch !== 1, 'cast: a British voice first (the default accent), a nudged pitch once all are used');
-  ok(pick({ kind: 'woman', take: nW }).voiceURI === 'gs-voice:vera+anna' && pick({ kind: 'man', take: nM }).voiceURI.includes('+') && pick({ kind: 'man', take: nM }).pitch === 1, `cast: then voices between two (${pick({ kind: 'woman', take: nW }).voiceURI}, ${pick({ kind: 'man', take: nM }).voiceURI})`);
+  ok(pick({ kind: 'woman', take: nW }).voiceURI === 'gs-voice:pippa+maeve' && pick({ kind: 'man', take: nM }).voiceURI.includes('+') && pick({ kind: 'man', take: nM }).pitch === 1, `cast: then voices between two (${pick({ kind: 'woman', take: nW }).voiceURI}, ${pick({ kind: 'man', take: nM }).voiceURI})`);
   ok(TALK_VOICES[pick({ kind: 'woman', lang: 'en-US' }).at].lang === 'en-US' && TALK_VOICES[pick({ kind: 'man', lang: ['en-US'], take: 1 }).at].lang === 'en-US', 'cast: American voices when asked for en-US');
-  ok(TALK_VOICES[pick({ kind: 'woman', take: 3 }).at].name === 'eponine', 'cast: a Scottish woman next after the English ones (en-GB-scotland is in en-GB)');
+  const nGB = TALK_VOICES.filter(v => v.kind === 'woman' && v.lang === 'en-GB').length;
+  ok(TALK_VOICES[pick({ kind: 'woman', take: nGB - 1 }).at].lang === 'en-GB' && TALK_VOICES[pick({ kind: 'woman', take: nGB }).at].lang !== 'en-GB', `cast: the ${nGB} British women first, then the others`);
   ok(castOwn(wantOf({ kind: 'man', lang: 'fr-FR' })) === null, 'cast: no built-in voice for French (the computer says it)');
-  ok(TALK_VOICES[pick({ kind: 'woman', lang: ['en-FR'] }).at].name === 'estelle' && TALK_VOICES[pick({ kind: 'man', lang: ['en-IT'] }).at].name === 'giovanni', 'cast: an English line with a French or Italian accent when asked for');
-  ok(list[pick({ like: ['javert'] }).at].voiceURI === 'gs-voice:javert' && TALK_VOICES[pick({ like: ['stuart'] }).at].kind === 'any', 'cast: a voice asked for by name, the in-between ones too');
-  ok(TALK_VOICES[pick('any').at].name === 'vera', 'cast: a line with no voice given is said by the most natural British woman');
-  ok(TALK_VOICES[pick({ kind: 'man', lang: 'en-US' }).at].name === 'sam' && TALK_VOICES[pick({ kind: 'woman' }).at].name === 'vera', 'cast: the most natural voice of an accent first (measured)');
+  ok(TALK_VOICES[pick({ kind: 'woman', lang: ['en-FR'] }).at].name === 'lilou' && TALK_VOICES[pick({ kind: 'man', lang: ['en-DE'] }).at].name === 'mirko', 'cast: an English line with a French or German accent when asked for');
+  ok(list[pick({ like: ['zoey'] }).at].voiceURI === 'gs-voice:zoey' && TALK_VOICES[pick({ like: ['ogre'] }).at].kind === 'character', 'cast: a voice asked for by name, the characters too');
+  ok([...Array(nW + nM)].every((_, take) => TALK_VOICES[pick({ take }).at].kind !== 'character'), 'cast: a character only when asked for by name');
+  ok(TALK_VOICES[pick('any').at].name === 'pippa', 'cast: a line with no voice given is said by the most natural British woman');
+  ok(TALK_VOICES[pick({ kind: 'man', lang: 'en-US' }).at].name === 'russell' && TALK_VOICES[pick({ kind: 'woman' }).at].name === 'pippa', 'cast: the most natural voice of an accent first (measured)');
 }
 // Linux: espeak-ng's list as Chromium gives it through speech-dispatcher
 {
@@ -103,39 +105,39 @@ try {
 if (bytes) {
   const pack = unpack(bytes), tts = makeTTS(pack, { plain: !!process.env.PLAIN });
   ok(pack.cast.length === TALK_VOICES.length && pack.cast.every((v, i) => v.name === TALK_VOICES[i].name && v.kind === TALK_VOICES[i].kind), `file: ${pack.cast.length} voices, as talk-files.js lists them`);
-  ok(/Kyutai/.test(pack.about) && pack.cast.every(v => v.credit), 'file: credits for the model and every voice');
+  ok(/Gradium/.test(pack.about) && pack.cast.every(v => v.credit), 'file: credits for the model and every voice');
   for (const s of ['Hello there.', "I'll have that back, thank you.", 'café ☃ 42']) ok(tts.tokenizer.decode(tts.tokenizer.encode(s)).trim() === s, `pieces: "${s}" reads back`);
   console.log(`speaking with ${tts.simd ? 'WebAssembly SIMD' : 'plain JavaScript'}`);
   const seeded = seed => () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const say = (text, voice, seed = 1) => { const l = tts.line(text, voice, { rnd: seeded(seed) }), parts = []; let c, n = 0; while ((c = l.next())) { parts.push(c); n += c.length; } const a = new Float32Array(n); n = 0; for (const p of parts) { a.set(p, n); n += p.length; } return a; };
-  const line = 'Door three is opening. Please stand clear.';   // (about 3 s; the slowest voice, javert, takes 5.2)
+  const line = 'Door three is opening. Please stand clear.';   // (about 3 s)
   let secs = 0, t0 = performance.now();
   for (const v of TALK_VOICES) {
     const a = say(line, v.name), s = a.length / tts.rate; secs += s;
     let e = 0, peak = 0; for (const x of a) { e += x * x; peak = Math.max(peak, Math.abs(x)); }
     const hz = f0(a, tts.rate), rms = Math.sqrt(e / a.length);
-    ok(s > 1.4 && s < 5.6 && rms > .01 && peak < 1 && (v.kind === 'woman' ? hz > 140 : v.kind === 'man' ? hz < 130 : hz > 0),
-      `${v.name} (${v.kind}): ${s.toFixed(2)} s, loudness ${rms.toFixed(3)}, ${hz.toFixed(0)} Hz`);
+    // (near its listed pitch, from six lines: one line can sit 4 semitones off it, and a character's wanders further.
+    // Some of Gradium's men speak at 150 to 190 Hz, so a kind alone doesn't say it)
+    ok(s > 1.4 && s < 5.6 && rms > .01 && peak < 1 && (v.kind === 'character' ? hz > 60 : Math.abs(12 * Math.log2(hz / v.hz)) < 4.5),
+      `${v.name} (${v.kind}): ${s.toFixed(2)} s, loudness ${rms.toFixed(3)}, ${hz.toFixed(0)} Hz (listed ${v.hz})`);
   }
   const ms = performance.now() - t0;
   console.log(`spoke ${secs.toFixed(1)} s in ${(ms / 1000).toFixed(1)} s: ${(secs / ms * 1000).toFixed(1)}x real time on one thread`);
-  const a1 = say('Same again.', 'anna', 7), a2 = say('Same again.', 'anna', 7), a3 = say('Same again.', 'anna', 8);
+  const a1 = say('Same again.', 'maeve', 7), a2 = say('Same again.', 'maeve', 7), a3 = say('Same again.', 'maeve', 8);
   ok(a1.length === a2.length && a1.every((x, i) => x === a2[i]), 'the same seed says a line the same way');
   ok(a1.length !== a3.length || a1.some((x, i) => x !== a3[i]), 'another seed says it a little differently');
-  { // moods: the voice as its own recording acted that way and heard again (scripts/talk-voices/prompt.py)
-    const ml = 'I told you to wait for me by the gate.', stat = a => { let e = 0; for (const x of a) e += x * x; return { hz: f0(a, tts.rate), rms: Math.sqrt(e / a.length), s: a.length / tts.rate }; };
-    for (const v of ['anna', 'charles']) {
-      const calm = stat(say(ml, v, 3)), got = Object.fromEntries(['angry', 'happy', 'scared', 'sad'].map(m => [m, stat(say(ml, `${v}~${m}`, 3))]));
-      const up = m => got[m].hz / calm.hz;
-      ok(up('angry') > 1.08 && up('happy') > 1.08 && up('scared') > 1.08 && up('sad') < 1.1 && got.angry.rms > calm.rms && got.sad.rms < got.angry.rms
-        && Object.values(got).every(g => g.s > 1.2 && g.s < 5),
-        `moods (${v}): calm ${calm.hz.toFixed(0)} Hz ${calm.rms.toFixed(3)}, ` + Object.entries(got).map(([m, g]) => `${m} ${g.hz.toFixed(0)} Hz ${g.rms.toFixed(3)} ${g.s.toFixed(1)} s`).join(', '));
-    }
-    const plain = say('Same again.', 'anna', 7), odd = say('Same again.', 'anna~sleepy', 7), mix = say('Same again.', 'anna+vera~sad', 7);
-    ok(plain.length === odd.length && plain.every((x, i) => x === odd[i]) && mix.length > tts.rate * .5, 'moods: one it hasn\'t is said calm; a voice between two takes a mood too');
+  { // moods: Phonon has no acted reading of a voice, so the model says 'maeve~angry' as it says 'maeve', and the mood is
+    // made after (talk-worker.js, voice-human.js moodOf): higher and louder for anger, joy and fear; sad about as high and softer
+    const plain = say('Same again.', 'maeve', 7), angry = say('Same again.', 'maeve~angry', 7), mix = say('Same again.', 'maeve+zoey~sad', 7);
+    ok(plain.length === angry.length && plain.every((x, i) => x === angry[i]) && mix.length > tts.rate * .5, 'moods: the model says a mood as the calm voice; a voice between two takes a mood too');
+    const m = Object.fromEntries(['angry', 'happy', 'scared', 'sad'].map(k => [k, moodOf(`maeve~${k}`)]));
+    ok(['angry', 'happy', 'scared'].every(k => m[k][0] > 1 && m[k][3] > 1 && m[k][2] > 1) && m.sad[0] < 1 && m.sad[3] < 0 && moodOf('maeve') === null && moodOf('maeve~sleepy') === null,
+      `moods: ${Object.entries(m).map(([k, v]) => `${k} +${v[0]} st ${v[3] > 0 ? '+' : ''}${v[3]} dB`).join(', ')}; none for a voice not in one`);
+    const ml = say('I told you to wait for me by the gate.', 'maeve', 3), up = humanize(ml, tts.rate, { wide: m.angry[1], shift: 2 ** (m.angry[0] / 12), breath: 0, first: true, seed: 1 });
+    ok(f0(up, tts.rate) / f0(ml, tts.rate) > 1.05, `moods: angry said ${(12 * Math.log2(f0(up, tts.rate) / f0(ml, tts.rate))).toFixed(1)} semitones higher`);
   }
   for (const n of [2, 3]) { // cut across 2 or 3 workers (pocket-tts.js cutsFor), it says a line exactly as one does
-    const text = n === 2 ? 'Two cores, one voice.' : 'Three workers, one voice.', voice = n === 2 ? 'paul' : 'estelle', seed = n === 2 ? 9 : 5;
+    const text = n === 2 ? 'Two cores, one voice.' : 'Three workers, one voice.', voice = n === 2 ? 'hugh' : 'lilou', seed = n === 2 ? 9 : 5;
     const flow = makeFlow(pack), cuts = cutsFor(pack.mimi, n), st = cuts.map((lo, i) => makeMimi(pack, { lo, hi: cuts[i + 1] })), one = say(text, voice, seed);
     const l = flow.line(text, voice, { rnd: seeded(seed) }), parts = [], ms = cuts.map(() => 0); let lat, S = null;
     while ((lat = l.next())) {
@@ -148,12 +150,12 @@ if (bytes) {
     ok(all.length === one.length && all.every((x, i) => x === one[i]), `${n} stages (cut at ${cuts.join(', ')}): the same sound as one (${ms.map(t => (t / parts.length).toFixed(1)).join(' | ')} ms a frame)`);
   }
   { // the first sentence is a part of its own (quick), so it can be played while the rest is written
-    const l = makeFlow(pack).line('Over here. The door at the end of the long hall is open now, so hurry.', 'anna', { rnd: seeded(2), quick: true });
+    const l = makeFlow(pack).line('Over here. The door at the end of the long hall is open now, so hurry.', 'maeve', { rnd: seeded(2), quick: true });
     ok(l.parts.length >= 2 && l.parts[0].trim() === 'Over here.', `pieces: the first sentence on its own ("${l.parts[0]}" of ${l.parts.length})`);
     l.stop?.();
   }
   { // word marks from the sound: the word after each full stop starts at the end of a pause, not where length alone puts it
-    const text = 'Wait. Not that one. The red door, on the left.', a = say(text, 'george', 3), m = marksFrom(text, a, tts.rate);
+    const text = 'Wait. Not that one. The red door, on the left.', a = say(text, 'toby', 3), m = marksFrom(text, a, tts.rate);
     const quietBefore = t => { const i = Math.round(t * tts.rate), w = Math.round(tts.rate * .06); let e = 0; for (let k = Math.max(0, i - w); k < i; k++) e += a[k] * a[k]; return Math.sqrt(e / w); };
     let loud = 0; for (const x of a) loud += x * x; loud = Math.sqrt(loud / a.length);
     const after = [text.indexOf('Not'), text.indexOf('The')].map(i => m[m.indexOf(i) + 1]);
@@ -161,13 +163,13 @@ if (bytes) {
       `marks from the sound: 10 words in order, "Not" and "The" just after a pause (${after.map(t => t.toFixed(2)).join(', ')} s)`);
   }
   { // a voice between two: its pitch between theirs
-    const hz = v => f0(say('Pick up the lantern before the light goes.', v, 6), tts.rate), [a, b, m] = ['george', 'charles', 'george+charles'].map(hz);
-    ok(m > Math.min(a, b) - 5 && m < Math.max(a, b) + 5 && m !== a, `blend: george+charles speaks at ${m.toFixed(0)} Hz (george ${a.toFixed(0)}, charles ${b.toFixed(0)})`);
+    const hz = v => f0(say('Pick up the lantern before the light goes.', v, 6), tts.rate), [a, b, m] = ['preston', 'teddy', 'preston+teddy'].map(hz);
+    ok(m > Math.min(a, b) - 5 && m < Math.max(a, b) + 5 && m !== a, `blend: preston+teddy speaks at ${m.toFixed(0)} Hz (preston ${a.toFixed(0)}, teddy ${b.toFixed(0)})`);
   }
   { // made more like a person after it is spoken (voice-pitch.js): with no change it gives the sound back; widened,
     // the pitch moves further over the same length of line at the same loudness; a breath before a later sentence
-    // (paul: a steady voice whose pitch reads cleanly; one that wanders (a few of george's takes) moves the spread by itself)
-    const plain = say('Oh, you found it! That is wonderful news.', 'paul', 4), R = tts.rate;
+    // (hugh: a steady voice whose pitch reads cleanly; one that wanders moves the spread by itself)
+    const plain = say('Oh, you found it! That is wonderful news.', 'hugh', 4), R = tts.rate;
     const spread = a => { const hz = pitches(a, R); const st = hz.map(h => 12 * Math.log2(h / 100)), m = st.reduce((x, y) => x + y, 0) / st.length; return Math.sqrt(st.reduce((x, y) => x + (y - m) ** 2, 0) / st.length); };
     const rms = a => Math.sqrt(a.reduce((x, y) => x + y * y, 0) / a.length);
     const same = humanize(plain, R, { wide: 1, wobble: 0, breath: 0, first: true });
@@ -179,9 +181,11 @@ if (bytes) {
     ok(wide.length === plain.length && spread(wide) > spread(plain) * 1.12 && Math.abs(loud) < 1 && wide.every((v, i) => v === again[i]),
       `voice-pitch: pitch spread ${spread(plain).toFixed(2)} -> ${spread(wide).toFixed(2)} semitones, ${loud.toFixed(2)} dB, the same each time`);
     // (before some later sentences, more often the longer what follows: over eight seeds, some, each soft)
-    const laters = [1, 2, 3, 4, 5, 6, 7, 8].map(seed => humanize(plain, R, { seed })), took = laters.filter(l => l.length > plain.length);
-    const later = took[0] || laters[0], pre = later.length - plain.length, under = 20 * Math.log10(rms(later.subarray(0, Math.max(1, Math.round(pre * .8)))) / rms(plain));
-    ok(took.length >= 1 && took.length <= 7 && pre > R * .2 && pre < R * .5 && under < -25 && under > -45,
+    // (on a sentence with no pause in it: Phonon pauses after "found it!", and a breath is as deep as what follows it runs on)
+    const run = say('That is wonderful news, and we will all be home well before it gets dark tonight.', 'hugh', 4);
+    const laters = [1, 2, 3, 4, 5, 6, 7, 8].map(seed => humanize(run, R, { seed })), took = laters.filter(l => l.length > run.length);
+    const later = took[0] || laters[0], pre = later.length - run.length, under = 20 * Math.log10(rms(later.subarray(0, Math.max(1, Math.round(pre * .8)))) / rms(run));
+    ok(took.length >= 1 && took.length <= 7 && pre > R * .2 && pre < R * .7 && under < -25 && under > -45,
       `voice-pitch: a breath before ${took.length} of 8 later sentences (${(pre / R).toFixed(2)} s, ${under.toFixed(0)} dB under the voice)`);
     // a person's endings: the last syllable drawn out (longer), the end falling further, air in the voice (more noise above 4 kHz)
     const fit = { breath: 0, first: true, seed: 3 }, longer = humanize(plain, R, { ...fit, lengthen: 1.4 });
@@ -210,24 +214,24 @@ if (bytes) {
       const third = bank.pick(halt), other = bank.pick('The bakery opens at nine on Sundays.'), like = bank.pick('Halt! Who is there?');
       ok(first === 0 && again !== 0 && third !== again && third !== 0 && other === 0 && like !== 0, `voice-memory: takes ${first}, ${again}, ${third} for a line said three times; ${other} for another line, ${like} for one much like it`);
     }
-    const tuned = humanOf('anna'), mid = humanOf('anna+vera'), b = humanOf('vera');
-    ok(tuned.wide >= 1 && tuned.tempo > .7 && Math.abs(mid.wide - (tuned.wide + b.wide) / 2) < 1e-9 && humanOf('nobody').wide > 0, `voice-human: settings per voice (anna wide ${tuned.wide}, pace ${tuned.tempo}), a blend halfway`);
+    const tuned = humanOf('maeve'), mid = humanOf('maeve+zoey'), sad = humanOf('maeve~sad');
+    ok(tuned.wide === 1 && tuned.tempo > .9 && mid.wide === tuned.wide && sad.fall > tuned.fall && humanOf('maeve~happy').fall > tuned.fall, `voice-human: Phonon's settings (wide ${tuned.wide}, pace ${tuned.tempo}), a blend the same, sad and happy falling further at the end`);
     let t = performance.now(); for (let k = 0; k < 3; k++) humanize(plain, R, { seed: k }); t = (performance.now() - t) / 3;
     ok(t < plain.length / R * 1000 * .06, `voice-pitch: ${t.toFixed(0)} ms for ${(plain.length / R).toFixed(1)} s of sound`);
   }
-  const long = say('This is a longer line. It goes on for a while, in more than one part, so that it is cut into pieces of text the model reads one after another, and each still comes out.', 'george');
+  const long = say('This is a longer line. It goes on for a while, in more than one part, so that it is cut into pieces of text the model reads one after another, and each still comes out.', 'toby');
   ok(long.length / tts.rate > 7, `a long line in parts: ${(long.length / tts.rate).toFixed(1)} s`);
   // the file the PR check makes is the one talk-files.js pins (writeTo checked its SHA-256)
-  ok(bytes.length > 19e6 && bytes.length < 26e6, `file: ${(bytes.length / 1e6).toFixed(1)} MB (${TALK_VERSION}/${TALK_FILE})`);
+  ok(bytes.length > 44e6 && bytes.length < 52e6, `file: ${(bytes.length / 1e6).toFixed(1)} MB (${TALK_VERSION}/${TALK_FILE})`);
 }
 
-if (bytes) { // the decoder is the 100M model's: no steady whine at 3.6 kHz standing out of the voice
+if (bytes) { // Phonon's own decoder (erf gelu) and flow head (one step from the noise); no steady whine at 3.6 kHz standing out of the voice
   const pack = unpack(bytes), tts = makeTTS(pack);
-  ok(pack.mimi?.d === MIMI_BIG.d && pack.get('mimi.decoder_transformer.transformer.layers.2.linear1.weight') === null, `decoder: the 100M model's (d ${pack.mimi?.d}, ${pack.mimi?.layers} layers), the 7M's own left out`);
+  ok(pack.mimi?.gelu === 'erf' && pack.flow?.head === 'lsd' && pack.flow?.d === 512, `model: Phonon's (flow d ${pack.flow?.d}, ${pack.flow?.layers} layers, decoder ${pack.mimi?.layers} layers)`);
   const stand = x => { const r = 24000, lv = f => { let c = 0, q = 0; for (let i = 0; i < x.length; i++) { const w = .5 - .5 * Math.cos(2 * Math.PI * i / x.length); c += w * x[i] * Math.cos(2 * Math.PI * f * i / r); q += w * x[i] * Math.sin(2 * Math.PI * f * i / r); } return c * c + q * q; };
     let side = 0; for (const o of [-60, -45, -30, 30, 45, 60]) side += lv(3600 + o); return 10 * Math.log10(lv(3600) / (side / 6)); };
   let w = 0;
-  for (const [v, sd] of [['anna', 2], ['paul', 3], ['alba', 4]]) { const l = tts.line('There is a lantern by the door, if you want it.', v, { rnd: seeded(sd) }), ps = []; let c; while ((c = l.next())) ps.push(c); const a = new Float32Array(ps.length * 1920); ps.forEach((p, i) => a.set(p, i * 1920)); w += stand(a); }
+  for (const [v, sd] of [['maeve', 2], ['hugh', 3], ['zoey', 4]]) { const l = tts.line('There is a lantern by the door, if you want it.', v, { rnd: seeded(sd) }), ps = []; let c; while ((c = l.next())) ps.push(c); const a = new Float32Array(ps.length * 1920); ps.forEach((p, i) => a.set(p, i * 1920)); w += stand(a); }
   ok(w / 3 < 9, `decoder: the 3.6 kHz line stands ${(w / 3).toFixed(1)} dB above the sound beside it (the 7M's own decoder: about 17)`);
 }
 
@@ -276,12 +280,12 @@ async function inBrowser() {
       t1 = performance.now(); const again = await s.say(line3, { ...o, take: 0 }); const ms4 = performance.now() - t1;
       // a long line comes in pieces: the first (its first sentence) well before the last
       const long = 'Right. The bridge is out, the river is high, and the only other way round is the old mine road, which nobody has used in years.';
-      t1 = performance.now(); const head = await t.speak({ text: long, voiceURI: 'gs-voice:daan', fresh: true }); const firstMs = performance.now() - t1;
+      t1 = performance.now(); const head = await t.speak({ text: long, voiceURI: 'gs-voice:toby', fresh: true }); const firstMs = performance.now() - t1;
       let n = head ? 1 : 0; for (let pc = head; pc && !pc.last; pc = await pc.more) n++;
       const lastMs = performance.now() - t1;
       // written ahead: prepare() while nothing is said, then say() starts at once
       const ahead = "We'll need a rope. And a lantern.", oa = { voice: { kind: 'woman', lang: ['en-ES'] } };
-      const kept = { text: 'Kept for next time. Twice over.', voiceURI: 'gs-voice:giovanni' };
+      const kept = { text: 'Kept for next time. Twice over.', voiceURI: 'gs-voice:mirko' };
       for (let pc = await t.speak(kept); pc && !pc.last; pc = await pc.more);
       const prepared = await s.prepare(ahead, oa); t1 = performance.now();
       const said5 = await s.say(ahead, oa); const ms5 = performance.now() - t1;
@@ -298,7 +302,7 @@ async function inBrowser() {
     await p.reload();
     const k = await p.evaluate(async () => {
       const t = await import('/src/kit/talk.js'); await t.readyNow();
-      const t0 = performance.now(), head = await t.speak({ text: 'Kept for next time. Twice over.', voiceURI: 'gs-voice:giovanni' });
+      const t0 = performance.now(), head = await t.speak({ text: 'Kept for next time. Twice over.', voiceURI: 'gs-voice:mirko' });
       return { ms: performance.now() - t0, ok: !!head };
     });
     ok(k.ok && k.ms < 400, `page: after a reload, a line said before comes from the kept take (${k.ms.toFixed(0)} ms)`);

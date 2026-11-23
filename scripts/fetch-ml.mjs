@@ -1,5 +1,5 @@
 // Gets the face, hand and body tracking, object spotting and sound recognition files (gs.vision, gs.hear; MediaPipe, Apache-2.0)
-// and the desktop app's built-in voice (src/kit/talk.js; Pocket TTS 7M, made by scripts/talk-pack.mjs) ready to serve:
+// and the desktop app's built-in voice (src/kit/talk.js; Phonon 31M, made by scripts/talk-pack.mjs) ready to serve:
 //   node scripts/fetch-ml.mjs [outDir]      (default: ml-cache/, which the dev server serves at /ml/)
 // Writes <outDir>/<ML_VERSION>/: the MediaPipe wasm (from node_modules) and the models (from
 // Google's model storage). The games workflow uploads them to assets.game-scroll.com/ml/ once, and

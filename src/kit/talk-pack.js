@@ -1,5 +1,5 @@
-// The voice file (src/kit/talk-files.js): Pocket TTS 7M's weights, its word pieces and the voices, in one small
-// file of 8-bit numbers. scripts/talk-pack.mjs writes it from Kyutai's own files; src/kit/talk.js reads it.
+// The voice file (src/kit/talk-files.js): the model's weights (Phonon 31M; the 7M before it), its word pieces and the
+// voices, in one small file of 8-bit numbers. scripts/talk-pack.mjs writes it from Gradium's own files; src/kit/talk.js reads it.
 // Kit use only.
 //
 // Layout: 'GSVOICE1', a u32 (little end) header length, the header (JSON), then the numbers, each run starting on

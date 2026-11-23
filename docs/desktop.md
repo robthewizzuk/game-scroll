@@ -210,18 +210,18 @@ The engine reads `window.gsDesktop` (`src/desktop.js`) where a computer differs 
   phone rule steers one browser version.
 
 **Its own voice.** Characters who speak (`gs.sound.say`) use a voice built into the app, the same on every
-computer (and in the phone apps): Kyutai's Pocket TTS 7M with the decoder of their 100M model (`src/kit/talk.js`,
-`pocket-tts.js`), a small speech model ported to plain JavaScript and WebAssembly and run in background workers, with 45 voices from speakers who gave them
-under open licences (`src/kit/talk-files.js`; the credits are under Settings › Licence), and 421 more made between two
-of them when a cast needs more. Its file (28.3 MB of 8-bit numbers, packed from Kyutai's own files by
-`scripts/talk-pack.mjs`, which fetches only the decoder's part of the 100M model's 219 MB file) downloads from the
+computer (and in the phone apps): Gradium's Phonon 31M (English, Apache 2.0, built on Kyutai's Pocket TTS;
+`src/kit/talk.js`, `pocket-tts.js`), a small speech model ported to plain JavaScript and WebAssembly and run in background
+workers, with Gradium's 102 voices (`src/kit/talk-files.js`; the credits are under Settings › Licence), and 1,989 more
+made between two of them when a cast needs more. Its file (47.7 MB of 8-bit numbers, packed from Gradium's own files by
+`scripts/talk-pack.mjs`) downloads from the
 games host the first time a character speaks, is checked against its SHA-256 and stays in the cache. Where the device
 has the threads, workers share each line as a production line (`pocket-tts.js` `cutsFor`; 4 threads: two, the text
 half and the decoder's two layers | its steps to sound; 8 threads: three, flow and a layer | a layer and two steps |
 the rest). The maths (`gemm.js`) reads each block of weights once and uses it for every row while it is close at
 hand, with fused multiply-adds where WebAssembly has them, in tiles of 2 or 4 rows (timed on the device: 4 suits a
-phone's 32 vector registers, 2 a PC's 16): in Chromium on a slow server's cores about 2.6 times faster than it plays
-on one worker, 5 on two, 7 on three. A line comes back a piece at a time, its first sentence first, so it starts
+phone's 32 vector registers, 2 a PC's 16): in Chromium on a slow server's cores about 2 times faster than it plays
+on one worker and 3 on two (the 7M before it: 2.6, 5 and 7). A line comes back a piece at a time, its first sentence first, so it starts
 playing about 0.3 s after the call while the rest is written; `gs.sound.prepare()` writes a line ahead (a cutscene does its actors' lines when it starts). It reads
 numbers, money, times and dates as words first (`src/kit/say-words.js`), says a line the same way each time, and keeps
 the last 400 lines it wrote (cache storage) so they start at once after the next launch. Word marks for lip sync come
