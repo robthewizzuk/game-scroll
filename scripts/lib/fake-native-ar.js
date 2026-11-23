@@ -37,6 +37,7 @@
     depthAcross: 24,          // the depth picture's width in samples (its height follows the screen's shape)
     depthNoise: 0,            // metres of noise on it
     depthSent: 0, envSent: 0,
+    depthWarm: 0,             // seconds after depth is turned on before pictures come (a real phone measures depth from its own movement: 1-2 s)
     sun: null,                // the room's main light: { x, y, z } towards it, or null for an evenly lit room
     sunKnown: true,           // the phone says where it is itself (ARCore); false: only the room's picture shows it (ARKit)
     envUp: .5, envDown: .22,  // how bright the room's picture is above and below the horizon
@@ -243,7 +244,11 @@
       for (const t of [frameTimer, planeTimer, depthTimer, envTimer]) clearInterval(t);
       frameTimer = setInterval(frame, 33); planeTimer = setInterval(planes, 250);
       const depthOn = !!(S.asked.depth && S.can.depth), real = S.asked.light === 'real' && S.can.light, floorDepth = !!(S.asked.floorDepth && S.can.floorDepth && S.can.depth);
-      if (depthOn || floorDepth) depthTimer = setInterval(() => { if (S.tracking === 'TRACKING' && (depthOn || S.pointsOn)) depth(); }, 100);
+      if (depthOn || floorDepth) depthTimer = setInterval(() => {
+        const on = depthOn || S.pointsOn; if (!on) { S.depthSince = null; return; }
+        S.depthSince ??= performance.now();
+        if (S.tracking === 'TRACKING' && performance.now() - S.depthSince >= S.depthWarm * 1000) depth();
+      }, 100);
       if (real) envTimer = setInterval(env, 500);
       return { started: true, depth: depthOn, walls: wallsOn(), light: real ? 'real' : 'ambient', ...(S.sync ? { sync: !!S.asked.sync } : {}), ...(S.can.floorDepth ? { floorDepth } : {}) };
     },

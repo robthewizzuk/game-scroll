@@ -78,6 +78,15 @@ import assert from 'node:assert/strict';
   // ...but a few stray points under a real mapped floor don't
   f = play(new FloorFinder(), .3, { planes: [P(-1.3, 2)] }); play(f, 3, { pts: [...level(60, -1.3, { w: 3, d: 3 }), ...strays0()], planes: [P(-1.3, 2)] });
   assert.equal(f.floor, -1.3, 'a mapped floor keeps its place over stray points');
+  // depth on the way (Android): a surface smaller than a floor waits for it, 3 s at most; a floor-sized one doesn't
+  const stand = P(-.5, .54, { z: -2.3 });
+  f = play(Object.assign(new FloorFinder({ eye: 1 }), { expect: true, depthWait: true }), .1, {});
+  play(f, 1.5, { pts: level(12, -.5, { z: -2.3, w: 1.2, d: .45 }), planes: [stand] }); assert.equal(f.floor, null, 'a TV stand 2.3 m away waits for the depth picture');
+  for (let i = 0; i < 20; i++) { f.update(.05, true); f.depth(see(level(80, -1, { w: 3, d: 3 }))); f.planes([stand]); }
+  assert.ok(near(f.floor, -1) && f.src === 'points', `depth arrives: the floor under it (${f.floor} ${f.src})`);
+  f = play(Object.assign(new FloorFinder({ eye: 1 }), { expect: true, depthWait: true }), 3.5, { pts: level(12, -.5, { z: -2.3, w: 1.2, d: .45 }), planes: [stand] });
+  assert.ok(f.floor === -.5 && f.src === 'plane', 'no depth after 3 s: the surface after all');
+  f = play(Object.assign(new FloorFinder(), { expect: true, depthWait: true }), 1.2, { pts: level(12, -.3, { w: .5, d: .5 }), planes: [P(-1.3, 2.5)] }); assert.equal(f.floor, -1.3, 'a floor-sized surface does not wait for depth');
   // settled: when the search can stop for good. A table-sized surface is not, a floor-sized one is, and so is a
   // small one once points cover a floor-sized area at its height
   f = play(new FloorFinder(), .3, { planes: [P(-.85, 1)] }); assert.ok(f.sure && !f.settled, 'a table-sized surface taken for the floor is not settled');
@@ -122,8 +131,11 @@ import assert from 'node:assert/strict';
   f = play(new FloorFinder({ kept: { y: -1.28, src: 'plane', sure: true } }), 1, {}); assert.equal(f.floor, null);
   play(f, .3, {}); assert.ok(f.floor === -1.28 && f.src === 'kept' && f.take() === 'kept', 'last round\'s floor kept');
   f = play(new FloorFinder({ kept: { y: -1.28, src: 'plane', sure: true } }), .3, { planes: [P(-1.3, 1)] }); assert.ok(f.floor === -1.3 && f.src === 'plane', 'fresh evidence beats the kept floor');
-  f = play(new FloorFinder({ kept: { y: -1.1, src: 'hand', sure: true } }), .1, {}); assert.ok(f.floor === -1.1 && f.src === 'hand', 'a floor set by hand stands');
-  play(f, 1, { planes: [P(-.8, 2), P(-1.5, 2)] }); assert.equal(f.floor, -1.1, 'mapped surfaces do not move a hand-set floor');
+  // last round's hand-set floor is an estimate like any other kept floor: used when nothing is seen, replaced by what is
+  f = play(new FloorFinder({ kept: { y: -1.1, src: 'hand', sure: true } }), 1.5, {}); assert.ok(f.floor === -1.1 && f.src === 'kept', 'last round\'s hand-set floor, as an estimate');
+  play(f, 1, { planes: [P(-1.5, 2.5)] }); assert.ok(f.floor === -1.5 && f.src === 'plane', 'a mapped floor replaces last round\'s hand-set one');
+  // within the round a floor set by hand stands
+  f = play(new FloorFinder(), .3, {}); f.hand(-1.1); play(f, 1, { planes: [P(-.8, 2), P(-1.5, 2)] }); assert.equal(f.floor, -1.1, 'mapped surfaces do not move a hand-set floor');
   play(f, .3, { planes: [P(-1.13, 2)] }); assert.equal(f.floor, -1.13, '...but one right at it tidies it');
   // a kept floor that can't be right any more (the player went upstairs) is dropped
   f = play(new FloorFinder({ kept: { y: -3.2, src: 'plane', sure: true } }), 4, {}); assert.equal(f.floor, null, 'an impossible kept floor waits the full time');

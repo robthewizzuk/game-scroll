@@ -265,6 +265,7 @@ export class ARView extends HDView {
         this.nat.fps = r.fps | 0;   // pictures a second the camera takes, where the phone says (Android)
         this.nat.image = typeof r.image === 'string' ? r.image : '';   // the size of the picture the phone tracks from (Android)
         this.nat.floorDepth = !!r.floorDepth;   // depth pictures join the floor search (Android)
+        this.nat.ff.depthWait = this.nat.floorDepth || this.nat.on.depth;   // so a small surface waits for them
         this.feed(true); this.sendMarkers(); return;
       }
       if (r.reason === 'camera') { this.camState = 'denied'; return; }   // camera refused: don't ask twice
@@ -416,7 +417,7 @@ export class ARView extends HDView {
     // while the floor search runs, the depth picture's spots join the feature points: a plain floor gives the phone
     // few points of its own, but its depth is measured all the same
     const now = performance.now();
-    if (n.fed && (!n.ff.sure || now - (n.depthFT || 0) >= DEPTH_WATCH)) { n.depthFT = now; const pts = depthPoints(depthOf(d.d, w * h, this.depthMm?.length === w * h ? this.depthMm : (this.depthMm = new Uint16Array(w * h))), w, h, d.pose, d.proj, 2, 4); if (pts.length) n.ff.points(pts); }
+    if (n.fed && (!n.ff.sure || now - (n.depthFT || 0) >= DEPTH_WATCH)) { n.depthFT = now; const pts = depthPoints(depthOf(d.d, w * h, this.depthMm?.length === w * h ? this.depthMm : (this.depthMm = new Uint16Array(w * h))), w, h, d.pose, d.proj, 2, 4); if (pts.length) n.ff.depth(pts); }
     if (!n.on.depth) return;
     let o = this.occ;
     if (!o || o.w !== w || o.h !== h) {
@@ -780,7 +781,7 @@ export class ARView extends HDView {
         this.cal = null; this.calGrid.visible = false; haptic('success');
       } else if (c.world && on(c.again)) {
         // forget the floor and search again
-        KEPT = null; n.ff = new FloorFinder({ eye: n.ff.eye }); n.scan = true; n.t0 = performance.now(); n.shown = 0; n.say = null; n.fed = false; this.feed(true);
+        KEPT = null; n.ff = Object.assign(new FloorFinder({ eye: n.ff.eye }), { depthWait: n.ff.depthWait }); n.scan = true; n.t0 = performance.now(); n.shown = 0; n.say = null; n.fed = false; this.feed(true);
         this.cal = null; this.calGrid.visible = false; haptic('light');
       }
     }

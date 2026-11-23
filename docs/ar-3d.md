@@ -42,7 +42,8 @@ estimate. So the 3D camera moves when the player walks, and things stay put on t
 - **The grid tells the truth.** No grid shows while the kit is still looking. A teal grid and
   "Floor found" mean the phone has seen the floor; an amber grid and "Floor estimated" mean a best
   guess. The "⇕ Floor" chip (bottom left) opens "Line up your floor" in world mode too: drag the
-  grid onto the floor by hand (that then stands, whatever is mapped later), or "Scan again".
+  grid onto the floor by hand (that then stands for the round, whatever is mapped; the next round
+  starts from it only as last round's floor, which what the phone sees replaces), or "Scan again".
 - **Lost tracking.** If the phone loses the room for more than a second mid-round, `v.calibrating`
   turns true (the game waits) and a panel says why and what to do (too dark, moving too fast, a
   blank wall). After 5 s of that, in a round or in the search, "Play without room tracking" switches
@@ -117,7 +118,9 @@ estimate. So the 3D camera moves when the player walks, and things stay put on t
   1.5 m² at its height), then 1.5 s more, 45 s from the round's start at most: a first try that ran them
   for only 5 s left the table in place whenever the player wasn't looking at the floor in those seconds
   (Rob: "intermittent"). `status().below` is how far under the phone the floor is, `status().checking`
-  whether it is still being checked (AR Lab: "checking under it").
+  whether it is still being checked (AR Lab: "checking under it"). Where depth pictures are coming, a
+  surface smaller than a floor waits for them (3 s of the search at most): they come a second or two
+  late, and to a seated player a TV stand 2 m off is "floor-like" (`FloorFinder.depthWait`).
 
 ## The real room joins in (AR phase 2)
 
