@@ -278,6 +278,11 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   brightness history) are new: the ones drawn this frame are fine, the brightness history reads zero for one frame
   and the flicker hold's "was it ever lit" guard covers it. A new pass that reads last frame's small picture needs
   the same guard.
+- **A pass of one pixel runs on one thread.** The cut check was a single pixel that went through its 2,304 points in a
+  loop, seven reads each, one after another: 2.0 ms of the Fold's chip a frame (Rob's GSSR tour, 2026-11-23), as much
+  as GSSR's whole blend, while the software renderer here showed nothing. Give each point a pixel of its own and add
+  them up in small steps (48 x 48, then 6 x 6 each adding 8 x 8, then the one pixel adding 36). A loop of more than a
+  few dozen reads in a pass of very few pixels is the same trap.
 - **One answer for the whole frame is read in the vertex stage.** The cut check's one pixel is read where a pass's
   three corners are worked out and handed on flat (`TSL.varying`, `flat varying` on WebGL), not once a pixel. On
   WebGL a `#define reset max(resetU, vCut)` after the uniform's own line keeps the shader's text as it was.
@@ -317,8 +322,8 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 - "Has a see-through thing just arrived" is read from the settled count: nothing settles behind one (the count is cut
   to 1 - cover's weight at most), so a history more settled than that is of the place without it. A plain threshold
   on the count fired every frame behind thin smoke, where the count rests in the middle.
-- The learned blend is later than the hand-written one wherever a pixel starts again with nothing announcing it:
-  under a moving light, and where a see-through thing has just left (`pane-moves` with `--shots`: split the `.moving`
+- The learned blend (no longer used by games, `HD.gssrNet` false) is later than the hand-written one wherever a
+  pixel starts again with nothing announcing it: under a moving light, and where a see-through thing has just left (`pane-moves` with `--shots`: split the `.moving`
   mask down the middle and score each half). That strip scores the same on main, so look there before blaming a
   change to the mask.
 - `scripts/upscale-compare.cjs` with no `--warm` scores a history 30 frames old: nothing has settled, and a rule that

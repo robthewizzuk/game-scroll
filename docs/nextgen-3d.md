@@ -186,8 +186,9 @@ each way (four pixels made from one; the screen stretches the rest), a resolutio
 and it has two steps of its own (1.7 and 1.45 times the 3D's size) that a slow game takes first while the
 upscaler and the copy to the screen take a quarter of the chip's frame or more (`pickSize`, from
 `HD.info.gpuParts`; where the chip doesn't say, while the final picture is over one and a half times the 3D's
-size). Once it has stepped, GSSR draws with its hand-written blend, the lighter one; the learned blend runs on
-high and ultra while the final picture is as the tier has it. The 3D's own picture is never under 400,000 pixels
+size). GSSR draws with its hand-written blend on every tier: the learned blend (`HD.gssrNet`, `gssr-net.js`) is
+kept for training and tests only (Rob, 2026-11-23: 0.9 ms on the Fold, and worse under a moving light even
+retrained with moving lights). The 3D's own picture is never under 400,000 pixels
 (or the tier's, or the card's, where those are fewer): past that a game gives up a tier, or frame rate, not more
 pixels. (Long Shadow on the Fold 8, unfolded and hot, 2026-11-14: it had stepped down to 486 x 311 blown up four
 times to 1937 x 1239, where the upscaler took 5.9 ms of the chip's 11.6 a frame and the scene 3.0, and no step
@@ -346,7 +347,7 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   about 8% closer to the true one but shimmered more with nothing moving, a trade and not a gain. A
   camera jump (`v.cut()`) starts SGSR 2's history again, and so does a cut nobody announced: each frame GSSR
   checks how much of its history still fits the new frame once moved along the game's own motion (2,304 points,
-  one tiny pass), and where most of it misses (another scene from the same camera, a light switched on, a flash)
+  each a pixel of a 48 x 48 pass, added up in two tiny ones), and where most of it misses (another scene from the same camera, a light switched on, a flash)
   the frame starts again as after `v.cut()`. A frame that starts again has no history to gather from, so it is
   drawn from the small picture with a smooth Catmull-Rom upscale (`sgsr2.js` FIRST, `hd3d-gpu.js` `firstFrame`), not
   the pass's own five small pixels round each screen pixel, which drew it blocky along every edge, and smoothed

@@ -122,7 +122,7 @@ export function traceFits(r) {
   const l = r.backend?.device?.limits; if (!l) return false;
   return Math.min(l.maxStorageBuffersInFragmentStage ?? l.maxStorageBuffersPerShaderStage ?? 0, l.maxStorageBuffersPerShaderStage ?? 0) >= 4;
 }
-import { S2_HOLD, FSR_X, s2Shape, CUT_GRID, CUT_GAP, S2_CUT, CUT_SPEND, S2_YOUNG, fromHalf } from './sgsr2.js';
+import { S2_HOLD, FSR_X, s2Shape, CUT_GRID, CUT_GAP, S2_CUT, CUT_SPEND, CUT_BLOCK, S2_YOUNG, fromHalf } from './sgsr2.js';
 import { netText, netFor } from './gssr-net.js';
 import { StillCheck, motionMRT, seeThrough, sharpStill } from './hd3d-gpu-motion.js';
 // where the drawing's centre is in the world (origin.js): patterns made from where a point is add it back
@@ -2535,7 +2535,7 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
     fov: uniform(1), minLerp: uniform(0), reset: uniform(1), c2p: uniform(new Matrix4()), jd: uniform(new Vector2()),
     nf: uniform(new Vector2(.1, 1000)), jm: uniform(new Vector2()), ortho: uniform(0), lockDec: uniform(.005), fsr: uniform(new Vector4(...FSR_X.slice(0, 4))), fsr2: uniform(new Vector4(...FSR_X.slice(4), 0)), cut: uniform(S2_CUT) };
   const low = rtt(fin, 1, 1, { depthBuffer: false }); low.renderTarget.gsPart = 'finish';   // (the finishing pass: hd3d.js gpuTime tells it apart from SGSR 2's own)
-  // The cut check (sgsr2.js has the why and the numbers: CUT_GRID, CUT_GAP, S2_CUT, CUT_SPEND). One tiny pass of one
+  // The cut check (sgsr2.js has the why and the numbers: CUT_GRID, CUT_GAP, S2_CUT, CUT_SPEND). Its answer is one
   // pixel, two pictures taking turns: x whether this frame is a cut, y what is left of the cuts it may still call,
   // z the share of the history that missed (tests read it), w the frames since the history last started again (S2_YOUNG). The passes read x where their corners are worked out,
   // three times a pass, not once a pixel.
@@ -2543,7 +2543,11 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
   let cc = 0;
   // (ctT: this frame's answer; ctP: last frame's; ctH: last frame's picture, the history: all three set as each frame draws)
   const ctT = CT ? texture(CT[0].texture) : null, ctP = CT ? texture(CT[1].texture) : null, ctH = CT ? texture(CT[0].texture) : null;
-  const ctMat = CT ? new NodeMaterial() : null;
+  // (and its three steps, as sgsr2.js: a pixel for each point, a 6 x 6 picture adding them up 8 x 8 at a time, and the
+  // one pixel adding those: the one pixel going through all 2,304 points itself took 2.0 ms of the Fold's chip)
+  const CP = CT ? [CUT_GRID, CUT_GRID / CUT_BLOCK].map(n => { const t = new RenderTarget(n, n, { type: HalfFloatType, depthBuffer: false, minFilter: NearestFilter, magFilter: NearestFilter }); t.texture.name = 'cut check points'; t.gsPart = 'upscale'; t.gsStep = 'cut'; return t; }) : null;
+  const cpT = CP ? texture(CP[0].texture) : null, csT = CP ? texture(CP[1].texture) : null;
+  const ctMat = CT ? new NodeMaterial() : null, ptMat = CT ? new NodeMaterial() : null, smMat = CT ? new NodeMaterial() : null;
   const cutV = CT ? TSL.varying(ctT.load(ivec2(0, 0)).x, 'gsS2Cut') : null, ageV = CT ? TSL.varying(ctT.load(ivec2(0, 0)).w, 'gsS2Age') : null;
   // (a cut announced or seen: where the passes below ask whether the history starts again)
   const RESET = cutV ? max(U.reset, cutV) : U.reset;
@@ -2618,19 +2622,28 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
   })();
   const mdc = rtt(conv, 1, 1, { depthBuffer: false }); mdc.renderTarget.gsPart = 'upscale'; mdc.renderTarget.gsStep = 'motion';
   if (ctMat) {
+    ptMat.name = 'GSSR cut check points';
+    ptMat.fragmentNode = Fn(() => {
+      const hi = ivec2(U.rs).sub(1), q = screenCoordinate.xy.div(CUT_GRID), P = clamp(ivec2(q.mul(U.rs)), ivec2(0, 0), hi);
+      const M = mdc.load(P).xy, pu = vec2(q.x.sub(M.x.mul(.5)), q.y.add(M.y.mul(.5)));
+      const inside = pu.x.greaterThanEqual(0).and(pu.y.greaterThanEqual(0)).and(pu.x.lessThanEqual(1)).and(pu.y.lessThanEqual(1));
+      const hc = ctH.sample(clamp(pu, 0, 1)).level(0).rgb;
+      let lo = low.load(P).rgb, top = lo;
+      for (const [x, y] of S2_TAPS) if (x || y) { const c = low.load(clamp(P.add(ivec2(x, y)), ivec2(0, 0), hi)).rgb; lo = min(lo, c); top = max(top, c); }
+      const gap = max(max(lo.sub(hc), hc.sub(top)), vec3(0)), far = max(max(gap.x, gap.y), gap.z);
+      return vec4(select(inside.and(far.greaterThan(CUT_GAP)), float(1), float(0)), select(inside, float(1), float(0)), 0, 1);
+    })();
+    smMat.name = 'GSSR cut check sums';
+    smMat.fragmentNode = Fn(() => {
+      const b = ivec2(screenCoordinate.xy).mul(CUT_BLOCK), sum = vec2(0).toVar();
+      Loop(CUT_BLOCK * CUT_BLOCK, ({ i }) => { sum.addAssign(cpT.load(b.add(ivec2(i.mod(CUT_BLOCK), i.div(CUT_BLOCK)))).xy); });
+      return vec4(sum.div(CUT_BLOCK * CUT_BLOCK), 0, 1);
+    })();
     ctMat.name = 'GSSR cut check';
     ctMat.fragmentNode = Fn(() => {
-      const miss = float(0).toVar(), had = float(0).toVar(), hi = ivec2(U.rs).sub(1);
-      Loop(CUT_GRID * CUT_GRID, ({ i }) => {
-        const q = vec2(float(i.mod(CUT_GRID)).add(.5), float(i.div(CUT_GRID)).add(.5)).div(CUT_GRID), P = clamp(ivec2(q.mul(U.rs)), ivec2(0, 0), hi);
-        const M = mdc.load(P).xy, pu = vec2(q.x.sub(M.x.mul(.5)), q.y.add(M.y.mul(.5)));
-        const inside = pu.x.greaterThanEqual(0).and(pu.y.greaterThanEqual(0)).and(pu.x.lessThanEqual(1)).and(pu.y.lessThanEqual(1));
-        const hc = ctH.sample(clamp(pu, 0, 1)).level(0).rgb;
-        let lo = low.load(P).rgb, top = lo;
-        for (const [x, y] of S2_TAPS) if (x || y) { const c = low.load(clamp(P.add(ivec2(x, y)), ivec2(0, 0), hi)).rgb; lo = min(lo, c); top = max(top, c); }
-        const gap = max(max(lo.sub(hc), hc.sub(top)), vec3(0)), far = max(max(gap.x, gap.y), gap.z);
-        had.addAssign(select(inside, float(1), float(0))); miss.addAssign(select(inside.and(far.greaterThan(CUT_GAP)), float(1), float(0)));
-      });
+      const N = CUT_GRID / CUT_BLOCK, sum = vec2(0).toVar();
+      Loop(N * N, ({ i }) => { sum.addAssign(csT.load(ivec2(i.mod(N), i.div(N))).xy); });
+      const miss = sum.x.mul(CUT_BLOCK * CUT_BLOCK), had = sum.y.mul(CUT_BLOCK * CUT_BLOCK);
       // (too few points with a history to go by, the camera turned right round: the motion says so itself, and those pixels start again anyway)
       const share = select(had.greaterThan(CUT_GRID * CUT_GRID * .1), miss.div(max(had, 1)), float(0)), spent = ctP.load(ivec2(0, 0)).y;
       // a cut where most of the history missed, unless the frame starts again anyway or the last cuts are too close behind
@@ -2783,7 +2796,7 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
   if (upLight) { upLight.fragmentNode = both(S2_UP(I.args, half)); upLight.name = 'SGSR2 hand'; }
   const qLight = upLight ? new QuadMesh(upLight) : null; let warmed = false;
   const cpMat = new NodeMaterial(); cpMat.fragmentNode = vec4(outT.sample(screenUV).rgb, 1); cpMat.name = 'SGSR2 out';
-  const qUp = new QuadMesh(upMat), qCp = new QuadMesh(cpMat), qSd = new QuadMesh(sdMat), qLh = new QuadMesh(lhMat), qFl = flMat ? new QuadMesh(flMat) : null, qCt = ctMat ? new QuadMesh(ctMat) : null;
+  const qUp = new QuadMesh(upMat), qCp = new QuadMesh(cpMat), qSd = new QuadMesh(sdMat), qLh = new QuadMesh(lhMat), qFl = flMat ? new QuadMesh(flMat) : null, qCt = ctMat ? new QuadMesh(ctMat) : null, qPt = ptMat ? new QuadMesh(ptMat) : null, qSm = smMat ? new QuadMesh(smMat) : null;
   // the training numbers (scripts/gssr-train): drawn after each upscale while asked for, from the same inputs
   // (in full: the network's inputs as the learned pass has them, with or without a network running)
   let probe = null;
@@ -2831,7 +2844,7 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
       try {
         const into = H2[cur], from = H2[1 - cur]; histT.value = from.texture; if (lockT) lockT.value = from.textures[1]; outT.value = into.texture;
         // (the cut check first: the passes after it go by its answer)
-        if (qCt) { ctH.value = from.texture; ctP.value = CT[1 - cc].texture; r.setRenderTarget(CT[cc]); qCt.render(r); ctT.value = CT[cc].texture; cc = 1 - cc; }
+        if (qCt) { ctH.value = from.texture; r.setRenderTarget(CP[0]); qPt.render(r); r.setRenderTarget(CP[1]); qSm.render(r); ctP.value = CT[1 - cc].texture; r.setRenderTarget(CT[cc]); qCt.render(r); ctT.value = CT[cc].texture; cc = 1 - cc; }
         if (full) {
           prevD.value = SD[1 - sc].texture; sdT.value = SD[sc].texture; lhT.value = LH[1 - sc].texture;
           SD[sc].texture.generateMipmaps = U.fsr2.value.x > 0;   // (the smaller copies: only for the shading change)
@@ -2858,7 +2871,7 @@ function sgsr2Gpu(fin, depthT, mo = null, tuned = true, net = null, shape = s2Sh
       const a = await r.readRenderTargetPixelsAsync(CT[1 - cc], 0, 0, 1, 1);
       return { share: fromHalf(a[2]), cut: fromHalf(a[0]) > .5 };
     },
-    dispose() { low.dispose(); mdc.dispose(); for (const t of H2) t.dispose(); for (const t of [...SD, ...LH, ...FL]) t.dispose(); CT?.forEach(t => t.dispose()); upMat.dispose(); upLight?.dispose(); cpMat.dispose(); sdMat.dispose(); lhMat.dispose(); flMat?.dispose(); ctMat?.dispose(); this.probe = false; },
+    dispose() { low.dispose(); mdc.dispose(); for (const t of H2) t.dispose(); for (const t of [...SD, ...LH, ...FL]) t.dispose(); CT?.forEach(t => t.dispose()); CP?.forEach(t => t.dispose()); ptMat?.dispose(); smMat?.dispose(); upMat.dispose(); upLight?.dispose(); cpMat.dispose(); sdMat.dispose(); lhMat.dispose(); flMat?.dispose(); ctMat?.dispose(); this.probe = false; },
   };
 }
 

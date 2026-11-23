@@ -12,12 +12,13 @@
 // fails unless the sharper textures come out clearly closer to the reference.
 // No film grain is drawn here (it is most of the error otherwise, and SGSR 2 averaging it away looks
 // like a better picture); --grain .035 puts the app's back.
-// GSSR's learned blend (src/kit/gssr-net.js) runs as sgsr2 and aa, the hand-written one as sgsr2-hand and aa-hand,
-// and the run fails if the learned one comes out worse than the hand-written one (once trained weights are in).
+// sgsr2 and aa are GSSR as games have it (the hand-written blend). GSSR's learned blend (src/kit/gssr-net.js), which
+// games no longer use (Rob, 2026-11-23), runs as sgsr2-learned and aa-learned, and where it is in the modes the run
+// fails if it comes out worse than the hand-written one.
 //   node scripts/upscale-compare.cjs [--scale 1.5] [--webgpu] [--tier 0..3] [--warm 80] [--modes plain,sgsr2] [--grain .035] [--scenes textured] [--mip -.5] [--shots dir] [--net weights.json]
 //   --tier: the quality tier (2 and 3 have MSAA); --warm: frames with nothing moving before each run;
 //   --scenes: only the runs whose names start so (=name: only that run); --mip: that many mip levels more (negative: sharper) on
-//   top of the usual sharper textures; --net: the learned blend with those weights (scripts/gssr-train.py --out)
+//   top of the usual sharper textures; --net: the learned blend (-learned modes) with those weights (scripts/gssr-train.py --out)
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 (async () => {
@@ -71,7 +72,7 @@ const fs = require('fs'), path = require('path');
     // the learned blend is no further from the reference than the hand-written one (both ours), and no shimmerier when still
     // (with the same room as against the shader as it was below: one machine's software renderer scored the still scene's
     // hand-written blend .83 and another .88, with the learned one .87 and .85)
-    for (const [ours, was] of [['sgsr2', 'sgsr2-hand'], ['aa', 'aa-hand']]) {
+    for (const [ours, was] of [['sgsr2-learned', 'sgsr2'], ['aa-learned', 'aa']]) {
       const a = r[ours], b = r[was]; if (!a || !b || !a.net) continue;
       if (a.error > b.error * 1.03 + .03) bad.push(`${name}: ${ours} (learned) error ${a.error} is worse than the hand-written blend (${b.error})`);
       if (r.ref.flicker < .3 && a.flicker > b.flicker * 1.05 + .02) bad.push(`${name}: ${ours} (learned) flicker ${a.flicker} is worse than the hand-written blend (${b.flicker})`);
@@ -87,10 +88,9 @@ const fs = require('fs'), path = require('path');
     // sgsr2.js SeePass): where the pane moved, GSSR with our changes is about as close to the reference as the shader as
     // it was. With no mask a settled pixel's history showed the pane a frame or two late there (WebGL before it had
     // one: 8.35 against 7.16, a sixth further; with it 6.50 against 6.37, and on WebGPU the hand-written blend 6.56
-    // against 6.43). The learned blend on WebGPU (tier 2, sgsr2-plain among the modes) does NOT pass this: 7.24. Its
-    // loss is in the strip the pane has just left, where nothing is see-through any more and it gathers more slowly
-    // than the hand-written blend (12.05 against 10.5 there, and the same on main before the mask's rule changed):
-    // not the mask's doing, and left failing here until the learned blend is fixed or dropped (docs/engine-traps.md)
+    // against 6.43). The learned blend did NOT pass this (7.24: it gathered more slowly in the strip the pane had just
+    // left, 12.05 against 10.5 there), one of the reasons games stopped using it (2026-11-23); pane-moves now runs
+    // sgsr2-plain by default, so this holds on WebGPU too
     if (name === 'pane-moves' && r.sgsr2 && r['sgsr2-plain'] && r.sgsr2.moving > r['sgsr2-plain'].moving * 1.08) bad.push(`${name}: where the pane moved SGSR 2 (${r.sgsr2.moving}) is further from the reference than the shader as it was (${r['sgsr2-plain'].moving}): the see-through mask is not reaching it`);
     // sharper textures under SGSR 2 (WebGPU) really are closer to the reference than the textures as drawn
     // (by a clear step: they were 11% closer or more when this was written, so a three.js update that
