@@ -1,0 +1,148 @@
+# Trains GSSR's learned blend (src/kit/gssr-net.js) on GitHub's machines, as long runs go in this project.
+# Two rounds, as docs/nextgen-3d.md "GSSR" describes: round 0's training frames are drawn by the hand-written
+# blend (scripts/gssr-train.cjs, six machines of ten scenes each, about 90 s a scene), a network is fitted to them
+# (scripts/gssr-train.py, numpy), round 1's frames are drawn by that network so it also learns from the history it
+# makes, and the final network is fitted to both rounds. Then it is scored against the shipped network and the
+# hand-written blend on upscale-compare's own scene, which it never trained on, settled and from a clean start.
+# The weights come out as the artifact "gssr-net" and in the last job's log. Nothing is committed: a person (or
+# Claude) puts the weights into gssr-net.js with `python3 scripts/gssr-train.py ... --write` once the scores say so.
+# Runs when the training scripts change in a pull request, or by hand.
+name: GSSR training
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'scripts/gssr-train/**'
+      - 'scripts/gssr-train.cjs'
+      - 'scripts/gssr-train.py'
+      - '.github/workflows/gssr-train.yml'
+
+concurrency:
+  group: gssr-train-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frames0:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: true
+      matrix:
+        seeds: ['0-9', '10-19', '20-29', '30-39', '40-49', '50-59']
+    name: frames, round 0 (${{ matrix.seeds }})
+    steps:
+      - uses: actions/checkout@v7
+      - name: Node, packages and the test browser
+        uses: ./.github/actions/browser
+      - name: Training frames drawn by the hand-written blend
+        run: node scripts/gssr-train.cjs --out ${{ runner.temp }}/r0 --seeds ${{ matrix.seeds }} --jobs 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: r0-${{ matrix.seeds }}
+          path: ${{ runner.temp }}/r0
+          retention-days: 3
+
+  train0:
+    needs: frames0
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install numpy
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: r0-*
+          path: ${{ runner.temp }}/r0
+          merge-multiple: true
+      - name: Fit round 0
+        run: python3 scripts/gssr-train.py ${{ runner.temp }}/r0 --out ${{ runner.temp }}/w0.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: w0
+          path: ${{ runner.temp }}/w0.json
+          retention-days: 3
+
+  frames1:
+    needs: train0
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: true
+      matrix:
+        seeds: ['60-69', '70-79', '80-89', '90-99', '100-109', '110-119']
+    name: frames, round 1 (${{ matrix.seeds }})
+    steps:
+      - uses: actions/checkout@v7
+      - name: Node, packages and the test browser
+        uses: ./.github/actions/browser
+      - uses: actions/download-artifact@v8
+        with:
+          name: w0
+          path: ${{ runner.temp }}
+      - name: Training frames drawn by round 0's network
+        run: node scripts/gssr-train.cjs --out ${{ runner.temp }}/r1 --seeds ${{ matrix.seeds }} --jobs 1 --net ${{ runner.temp }}/w0.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: r1-${{ matrix.seeds }}
+          path: ${{ runner.temp }}/r1
+          retention-days: 3
+
+  train1:
+    needs: frames1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install numpy
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: r*-*
+          path: ${{ runner.temp }}/frames
+      - name: Fit both rounds
+        run: python3 scripts/gssr-train.py ${{ runner.temp }}/frames/r0-* ${{ runner.temp }}/frames/r1-* --out ${{ runner.temp }}/gssr-net.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gssr-net
+          path: ${{ runner.temp }}/gssr-net.json
+          retention-days: 14
+
+  # (upscale-compare's own scene, never trained on: the shipped network as "sgsr2" first, then the new one with
+  # --net, the hand-written blend in both; split so no part passes 15 minutes. Printed, not failed: the job that
+  # fails is the PR check's, once the weights are written into gssr-net.js)
+  score:
+    needs: train1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: 'moving light', scenes: '=lamp-moves', warm: '0' }
+          - { part: 'moving light, settled', scenes: '=lamp-moves', warm: '80' }
+          - { part: 'still, box, camera', scenes: '=still,box-moves,camera-moves', warm: '0' }
+          - { part: 'still, box, camera, settled', scenes: '=still,box-moves,camera-moves', warm: '80' }
+          - { part: 'glass, textures, cuts', scenes: 'pane-moves,textured-still,cut-swap', warm: '0' }
+          - { part: 'glass, textures, settled', scenes: 'pane-moves,textured-still', warm: '80' }
+    name: score (${{ matrix.part }})
+    steps:
+      - uses: actions/checkout@v7
+      - name: Node, packages and the test browser
+        uses: ./.github/actions/browser
+      - uses: actions/download-artifact@v8
+        with:
+          name: gssr-net
+          path: ${{ runner.temp }}
+      - name: The shipped network
+        run: node scripts/upscale-compare.cjs --webgpu --warm ${{ matrix.warm }} --scenes '${{ matrix.scenes }}' --modes sgsr2,sgsr2-hand || true
+      - name: The new network
+        run: node scripts/upscale-compare.cjs --webgpu --warm ${{ matrix.warm }} --scenes '${{ matrix.scenes }}' --modes sgsr2 --net ${{ runner.temp }}/gssr-net.json || true
+      - name: Its weights
+        if: matrix.part == 'moving light'
+        run: cat ${{ runner.temp }}/gssr-net.json

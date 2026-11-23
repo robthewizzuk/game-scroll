@@ -538,12 +538,12 @@ browser: `__gs.tour({ scenes: true, traced: true, seconds, size })`.
 
 ### GSSR's parts on a phone
 
-Under **Play**, **GSSR upscaling** flies the **forest** and the **town** with their systems on, seven times
+Under **Play**, **GSSR upscaling** flies the **forest** and the **town** with their systems on, six times
 each (`GSSR_RUNS` in `src/detail-tour.js`; the header says `engine test scenes, GSSR`): GSSR as games have it
 (the learned blend), with the hand-written blend, then the hand-written blend with one part off at a time (the
-history read plainly, no locks on thin things, no flicker hold), Qualcomm's SGSR 2 as it was, and no GSSR (the
+history read plainly, no flicker hold), Qualcomm's SGSR 2 as it was, and no GSSR (the
 small picture stretched). A part that is off is left out of the shaders (`sgsr2.js` `s2Shape`), so a run's time
-is what the frame would cost without it. About 7 minutes at 20 seconds a run.
+is what the frame would cost without it. About 6 minutes at 20 seconds a run.
 
 Each run's chip time lists `upscale` with GSSR's own steps in square brackets (`HD.info.gpuSteps`): `motion`
 (where each small pixel was last frame, at the 3D's size), `flicker hold` (the brightness of the last frames,

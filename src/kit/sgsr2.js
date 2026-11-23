@@ -63,8 +63,9 @@ export const S2_HOLD = 4;
 // 2 disocclusion alone; locks 0/1; disocclusion from each pixel's own depth 1 or the nearest round it 0; settling
 // undone where uncovered 0/1; shading change: how strongly (0 off); flicker hold 0/1; the flicker hold only where
 // the pixel has settled 0/1; the history read sharply 1, or plainly as Qualcomm's shader reads it 0 (left out: 1);
-// the cut check 0/1 (left out: 1)]
-export const FSR_X = [0, 1, 0, 0, 0, 1, 1, 1, 1];
+// the cut check 0/1 (left out: 1)]. The locks are off: on the Fold they were about 0.4 ms a frame (a tenth of GSSR), and
+// upscale-compare scored every run the same without them, settled or not (Rob chose to drop them, 2026-11-23)
+export const FSR_X = [0, 0, 0, 0, 0, 1, 1, 1, 1];
 // The cut check (both versions). A cut the game announces (v.cut()), another view or a long pause starts the history
 // again. One nobody announces used to go unseen wherever nothing moved: another scene from the same camera, a light
 // switched on, a flash. The history there counted as good, a settled pixel's four times over, and the old picture
