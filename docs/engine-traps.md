@@ -347,6 +347,11 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 
 ## Tests and checks
 
+- **The tour's time limit has to cover the loading screen after Play.** On the checks' software graphics Bunker
+  Breakout draws a frame every 2 to 3 s, so getting its first round ready took longer than the 19 s a 2-second tour
+  gave, and app-test's full-screen step failed on main (2026-11-23, NO FRAMES). `src/tour.js` now gives that wait
+  on top (up to `LOAD_LIMIT`), as it does for a game still being made.
+
 - **`upscale-compare --shots` saved a blank reference on WebGPU** (sky and vignette only) until 2026-11-22: the
   reference was drawn again after the last mode, into a canvas that had just changed size. It is now saved inside the
   reference loop, from the same frame that is scored. A picture saved after a change of size wants a frame in between.
