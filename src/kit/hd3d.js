@@ -664,7 +664,8 @@ export const HD = {
    * the rays of this frame and the frames before (rays that start elsewhere in their pixels each frame, a rough
    * surface's sent one way of its cone a frame, each pixel's reflection kept and found again where it was). null or
    * true: on with ray traced reflections; false: the rays laid over the picture with a blur, as they were.
-   * regenLite: a rough surface's history read at one place, not three, and no catch-up taps where little is known yet.
+   * regenLite (off, 0): 2 leaves out the catch-up taps where a pixel knows little yet (in the hall 17% less, as near the
+   * truth); 1 reads a rough surface's history at one place, not three (noisier, and a moved thing lingers: tests only); 3 (true) both.
    * traceScale: the rays' share of the picture's size each way (0: a half on a computer, a quarter of the pixels; on a
    * phone TRACE_PHONE, .35, half as many rays again, which Ray Regeneration makes up from the frames before). regenRef (tests): a number draws the truth to hold the others against, a ray for every pixel
    * and every frame added to the ones before (another number starts it again).
@@ -3620,7 +3621,7 @@ export class HDView {
     } else if (this._tracer) { this._tracer.dispose(); this._tracer = null; }
     // (Ray Regeneration, HD.regen: the rays rebuilt at the picture's size from the frames before; HD.regenRef, tests: the
     // reference, a ray for every pixel and every frame kept)
-    if (tr) { const t = this._traceRefl ||= { scale: .5, traced: null, regen: true, ref: false }; t.traced = tr; t.regen = HD.regen !== false; t.ref = t.regen ? HD.regenRef || 0 : 0; t.scale = HD.traceScale || (computer() || !t.regen ? .5 : TRACE_PHONE); t.screen = !!HD.traceScreen; t.lite = !!HD.regenLite; }
+    if (tr) { const t = this._traceRefl ||= { scale: .5, traced: null, regen: true, ref: false }; t.traced = tr; t.regen = HD.regen !== false; t.ref = t.regen ? HD.regenRef || 0 : 0; t.scale = HD.traceScale || (computer() || !t.regen ? .5 : TRACE_PHONE); t.screen = !!HD.traceScreen; t.lite = HD.regenLite === true ? 3 : +HD.regenLite || 0; }
     o.refl = wantRefl ? (tr ? this._traceRefl : T.ssr ? REFL_FULL : REFL_HALF) : null;
     HD.info.trace = tr ? tr.info : null; HD.info.refl = o.refl ? (tr ? 'traced' : 'screen') : ''; HD.info.traceOff = traceOff(); if (!baking && !off) traceDrew(!!tr);
     // SGSR 2 smooths every edge from its history (also at full size, where it is the anti-aliasing), and the

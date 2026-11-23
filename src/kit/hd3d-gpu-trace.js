@@ -473,7 +473,10 @@ function screenFirst({ U, vp, nv, lift, rd, zAt, toUV, off, nT, dT, C, t, col, g
           Loop({ start: 0, end: SF_FINE }, () => { const m = a.add(b).mul(.5); If(zAt(qOf(m)).sub(zOf(m)).greaterThan(0), () => { b.assign(m); }).Else(() => { a.assign(m); }); });
           const fq = qOf(b).toVar(), edge = min(min(fq.x, fq.y), min(fq.x.oneMinus(), fq.y.oneMinus()));
           const faces = dot(normalize(nT.sample(fq)), rv).lessThan(.1);
-          If(off(fq).not().and(edge.greaterThan(.02)).and(faces).and(abs(zAt(fq).sub(zOf(b))).lessThan(thick)), () => {
+          // (and there, behind it by no more than the last halving's step or 2% of its distance: the thickness the coarse
+          // steps allowed would take a ray passing well behind a thing for a find on it)
+          const fine = max(abs(zOf(b)).mul(.02), abs(zOf(a).sub(zOf(b))).mul(2)).add(.03);
+          If(off(fq).not().and(edge.greaterThan(.02)).and(faces).and(abs(zAt(fq).sub(zOf(b))).lessThan(fine)), () => {
             col.assign(C.sample(fq).rgb); got.assign(1);
             t.assign(max(length(getViewPosition(fq, dT.sample(fq).r, U.invProj).sub(p0)), 1e-3));
           });
@@ -848,7 +851,7 @@ function regenStage(ch, { U, L, dT, nT, R, C, rays, zAt, envAt, vel }) {
       // have filled in)
       const lobe = rough.mul(rough).mul(1.3).mul(wide).mul(tm.div(tm.add(len))).mul(U.focal).toVar();   // (the blur's radius in the rays' pixels)
       // (HD.regenLite: not these two, nor the catch-up taps below: the rough surfaces noisier for a few frames, for less work a pixel)
-      if (!ch.trLite) If(isRough.and(U.ref.lessThan(.5)), () => {
+      if (!(ch.trLite & 1)) If(isRough.and(U.ref.lessThan(.5)), () => {
         const rh = clamp(lobe.mul(U.size.y.div(U.half.y)).mul(mix(float(HIST_WIDE), float(HIST_FINE), clamp(known.div(12), 0, 1))), 0, min(float(12), al.mul(HIST_TURN).div(max(turn, 1e-4)))).mul(max(noisy, spread)).mul(fill.mul(FILL_KEEPS).oneMinus());
         const a2 = interleavedGradientNoise(screenCoordinate.xy.add(vec2(11.3, 5.7))).add(U.turn.y).mul(6.2832), dv = flat(vec2(cos(a2), sin(a2)).mul(rh)).div(U.size).toVar();
         for (const sd of [1, -1]) { const T = past(pq.add(dv.mul(sd))); hs.addAssign(T.h.rgb.mul(T.w).mul(.5)); hw.addAssign(T.w.mul(.5)); hn.addAssign(.5); fs.addAssign(T.k.a.mul(T.w).mul(.5)); }
@@ -863,7 +866,7 @@ function regenStage(ch, { U, L, dT, nT, R, C, rays, zAt, envAt, vel }) {
         for (const [x, y] of REGEN_DISC) tap(ivec2(floor(hp.add(.5).add(flat(vec2(cs.mul(x).sub(sn.mul(y)), sn.mul(x).add(cs.mul(y))).mul(rad))))), dw);
         // (and from further out, for the wide faint part of the cone: see SHARE_TAIL)
         If(spread.greaterThan(.02), () => { for (const [x, y] of REGEN_TAIL) tap(ivec2(floor(hp.add(.5).add(flat(vec2(cs.mul(x).sub(sn.mul(y)), sn.mul(x).add(cs.mul(y))).mul(min(lobe.div(wide), 4.3)))))), spread.mul(SHARE_TAIL), 3); });
-        if (!ch.trLite) If(known.lessThan(6), () => {
+        if (!(ch.trLite & 2)) If(known.lessThan(6), () => {
           for (const [x, y] of REGEN_DISC) tap(ivec2(floor(hp.add(.5).add(flat(vec2(sn.mul(x).add(cs.mul(y)), sn.mul(y).sub(cs.mul(x))).mul(rad.mul(.7)))))), float(.5));
           // (and as many again where there is nothing yet: a place just uncovered)
           If(known.lessThan(1.5), () => {

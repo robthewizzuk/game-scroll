@@ -677,8 +677,8 @@ async function tour(b) {
   // and the ray tracing scene alone (the hall), started from the sheet: the bar names the hall, and Stop gives its report
   await p.selectOption('.tour-set', 'traced');
   const sheet4 = await p.evaluate(() => ({ est: document.querySelector('.tour-est').textContent, ticks: [...document.querySelectorAll('.tour-tick')].map(t => getComputedStyle(t).display) }));
-  check(/^The ray tracing scene alone: a polished hall, flown through for \d+ seconds six ways, with no reflections, with reflections worked out from the screen and ray traced without and with Ray Regeneration, then from the screen and ray traced again at 60 frames a second as games are .*: about [1-4] min/.test(sheet4.est) && sheet4.ticks.every(d => d === 'none'),
-    'the sheet also offers ray tracing alone: the hall, six ways, in a few minutes', JSON.stringify(sheet4));
+  check(/^The ray tracing scene alone: a polished hall, flown through for \d+ seconds eight ways, with no reflections, with reflections worked out from the screen and ray traced without and with Ray Regeneration, then from the screen and ray traced again at 60 frames a second as games are, and ray traced two cheaper ways .*: about [1-5] min/.test(sheet4.est) && sheet4.ticks.every(d => d === 'none'),
+    'the sheet also offers ray tracing alone: the hall, eight ways, in a few minutes', JSON.stringify(sheet4));
   await p.click('.tour-go'); await p.waitForFunction(() => /^1 of [234] · Hall/.test(document.querySelector('.tour-now')?.textContent || ''), null, { timeout: 60000 });
   await p.click('.tour-bar button'); await p.waitForSelector('dialog.tour[open] .tour-text', { timeout: 60000 });
   const rtRep = await p.evaluate(() => document.querySelector('.tour-text').value);
@@ -869,7 +869,7 @@ async function scenes(b) {
   await q.setViewportSize({ width: 240, height: 320 }); await q.waitForTimeout(400);
   const rt = await q.evaluate(async () => { const r = await __gs.tour({ scenes: true, traced: true, seconds: 1.5, size: .1 }); return { keys: r.scenes.map(s => s.key), modes: r.scenes[0]?.modes.map(m => m.key + ':' + m.frames + ':' + m.backend), error: r.scenes[0]?.error, note: r.note || '', text: r.text, active: __gs.active?.def.id }; });
   const rtGpu = /\nPICTURE: WebGPU/.test(rt.text);
-  check(rt.keys.join() === 'hall' && !rt.error && (rtGpu ? rt.modes.length === 6 && rt.modes[5].startsWith('traced-60:') && /\n  = ray traced against from the screen, both at 60 as games are: /.test(rt.text) && !rt.note : rt.modes.length === 2 && /^Ray tracing needs WebGPU/.test(rt.note) && rt.text.includes(rt.note)) && rt.modes.every(m => +m.split(':')[1] > 3)
+  check(rt.keys.join() === 'hall' && !rt.error && (rtGpu ? rt.modes.length === 8 && rt.modes[5].startsWith('traced-60:') && rt.modes[7].startsWith('lite-60:') && /\n  = ray traced against from the screen, both at 60 as games are: /.test(rt.text) && /\n  = lighter Ray Regeneration against ray traced, both at 60: /.test(rt.text) && !rt.note : rt.modes.length === 2 && /^Ray tracing needs WebGPU/.test(rt.note) && rt.text.includes(rt.note)) && rt.modes.every(m => +m.split(':')[1] > 3)
     && /^Game Scroll engine test scenes, ray tracing · /.test(rt.text) && /\nHALL · ray traced reflections · a polished hall of 6 pillars and figures, /.test(rt.text) && /\n  = (from the screen against no reflections|reflections from the screen against none): /.test(rt.text) && rt.active === 'bunker-breakout',
     'ray tracing alone flies only the hall, with the engine test scenes\' report', JSON.stringify(rt));
   // GSSR's runs: one scene with its system on, seven ways; each run draws with what it says (the last without GSSR), and the 3D kit's switches are as they were afterwards
