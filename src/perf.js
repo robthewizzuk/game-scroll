@@ -38,7 +38,11 @@ import { TRACE } from './kit/trace-guard.js';
 
 const PENDING_KEY = 'gs_perf_pending', LOCAL_KEY = 'gs_perf_local', OPEN_KEY = 'gs_perf_open';
 const EXIT_KEY = 'gs_perf_exit', BUILD_KEY = 'gs_perf_build';   // the newest exit record already looked at; the build that ran last
-const SLOW_MS = 25, FREEZE_MS = 70, GAP_MS = 1000, FLUSH_MS = 60_000, MAX_ERRORS = 10;
+// GAP_MS: a gap between frames longer than this is the app having been away, not a frame. The app going to the background
+// says so (visibilitychange starts the count again, below) and a pause says so (gap()), so a longer gap with the app on screen
+// all along is the page stuck: counted, as a freeze. Up to 1 s had been taken as "away" and left out, and a 5 s stall (Android's
+// "isn't responding") never reached the report (Rob's Fold, Solis Bay, 2026-11-23)
+const SLOW_MS = 25, FREEZE_MS = 70, GAP_MS = 60_000, FLUSH_MS = 60_000, MAX_ERRORS = 10;
 export const BUILD = typeof __APP_BUILD__ === 'string' ? __APP_BUILD__ : 'dev';
 
 // r rounds, f frames, ms their time, w work time, sl slow, h freezes, x the longest; hk time with the phone's heat known, hw of it warm, hh hot
@@ -169,10 +173,13 @@ export const perf = {
    */
   frame(id, now, work, budget = 16.7) {
     const dt = lastFrame ? now - lastFrame : 0; lastFrame = now;
-    if (dt <= 0 || dt > GAP_MS) return;   // first frame, or the app was away
-    if (perf.tap) try { perf.tap.frame(id, dt, work, budget); } catch (_) { /* the listener's own trouble */ }
-    // (the heat model's load, and the phone's performance hints: src/kit/heat.js, src/kit/perfhint.js)
-    heatPlan.frame(dt, work); hintFrame(work, heatPlan.gpuMs, budget);
+    if (dt <= 0 || dt > GAP_MS) return;   // first frame, or the app was away (or the phone slept with the page on screen)
+    // (the tour, the heat model's load and the phone's performance hints go by frames as before: a stall is not a frame's work)
+    if (dt <= 1000) {
+      if (perf.tap) try { perf.tap.frame(id, dt, work, budget); } catch (_) { /* the listener's own trouble */ }
+      // (the heat model's load, and the phone's performance hints: src/kit/heat.js, src/kit/perfhint.js)
+      heatPlan.frame(dt, work); hintFrame(work, heatPlan.gpuMs, budget);
+    }
     const heat = power.thermal == null ? -1 : power.heat;   // -1: this phone doesn't say (the web)
     count(pending.games[key(id, id === current ? curVer : verOf(id))] ||= blank(), dt, work, budget, heat);
     count(local[id] ||= blank(), dt, work, budget, heat);
@@ -243,7 +250,7 @@ if (typeof document !== 'undefined') {
   addEventListener('error', e => { if (e.error || e.message) perf.error(e.error || e.message); });
   addEventListener('unhandledrejection', e => { if (!e.defaultPrevented) perf.error(e.reason ?? 'unhandled rejection'); });   // (stopped: what a lost graphics chip left in flight, kit/gpu.js)
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') { store.set(OPEN_KEY, null); clearTimeout(saveT); saveT = 0; store.set(PENDING_KEY, pending); store.set(LOCAL_KEY, local); perf.flush(true); }
+    if (document.visibilityState === 'hidden') { lastFrame = 0; store.set(OPEN_KEY, null); clearTimeout(saveT); saveT = 0; store.set(PENDING_KEY, pending); store.set(LOCAL_KEY, local); perf.flush(true); }
     else { lastFrame = 0; openMarker(); }
   });
   addEventListener('pagehide', () => store.set(OPEN_KEY, null));

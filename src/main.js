@@ -455,6 +455,7 @@ const onChip=d=>usesHD(d)||d.era==='console';
 onGpuLoss(e=>{
   const s=active;
   if(e.kind==='back'){if(s&&s.mend){s.gpuEnd=e.backend;if(e.backend==='none'){s.mend=null;pauseOv(s)}}return}   // (no 3D to be had: nothing to wait for)
+  if(e.kind==='refused'){perf.error('WebGPU refused: '+e.message,s&&onChip(s.def)?s.def.id:undefined);return}   // (a thing the chip would not draw: on the report, src/kit/gpu.js)
   if(e.kind!=='lost'||!s||s.state!=='playing'||!onChip(s.def))return;
   s.mend={t:0,last:0,steady:new Steady()};s.gpuEnd='';
   if(!s.paused)pauseGame(s,'gpu');else{s.pauseWhy='gpu';pauseOv(s)}

@@ -32,6 +32,13 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 - Pass nodes (`rtt`, SSR, GTAO, blur) give their inner material a new context node on every outer build, which
   rebuilds shaders mid-round. The `contextNode` accessor in `hd3d-gpu.js` ignores equal contexts: keep going through it.
 - `gs.props` sets (`InstancedMesh2`) must never reach the WebGPU renderer's build step: `compileGPU` hides them with `hideSets()`.
+- A pipeline the chip refuses is caught by three in an error scope of its own: `uncapturederror` never fires for it, and
+  three only says so through its console function. Both are sent to the performance report as "WebGPU refused: ..."
+  (`refused()` in `gpu.js`), the first of each kind, so a thing missing on a phone can be read from its report.
+- Putting off a view's first frame under the loading screen (its texts written a slice at a time by `nowait.js`, its
+  pipelines made with `createRenderPipelineAsync`) took the first frame's 7.6 s task off Solis Bay's start on the build
+  machine, and made the start 20 to 30 s longer there in every form tried (slices of 40 ms or 1 s, frames skipped while the
+  queue ran, pipelines asked for at once or as the frame does). Not done (2026-11-23): time it on a phone before trying again.
 
 **Uniforms and textures**
 
@@ -332,6 +339,10 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   a black frame on screen. Draw the last camera texture again instead.
 - **The camera's settings can be changed only while the session is paused** (`setCameraConfig`), and a 60-a-second
   camera may not do depth on every phone: check `isDepthModeSupported` after choosing it.
+
+- **A game that asks for its phone save in make() is made twice.** The read (30 ms) stopped the pass (StillLoading) and the
+  app made the game again from the top: Solis Bay's second pass was 7.5 to 8 s on the build machine. `localSavesFor` now
+  reads as the card is made (`src/saves.js`). Anything a make() waits for that can be known before it runs is asked for early.
 
 ## Tests and checks
 
