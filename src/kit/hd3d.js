@@ -84,6 +84,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { power } from './power.js';
 import { heat } from './heat.js';
+import { hdrShown, hdrRoom } from './screenrate.js';
 import { lensFrame, afTake, AF_LOG } from './lens.js';
 import { DS, measured, resetSize, fromPixels } from './detail-size.js';
 import { FADE, FADING, fadeStep, fadeAheadList, fadeSceneParts, glTwins, hookGL, twinList, fadingCount } from './lod-fade.js';
@@ -3597,6 +3598,9 @@ export class HDView {
       dofOn: false, lens: null, near: this.cam.near, far: this.cam.far, shaftsOn: false, shaft: 0, shaftCol: null, film: this.filmSet(), grain: HD.grain };
     if (o.film && HD.grain == null) o.grain = .035 * o.film.grain;
     o.oled = baking || off ? 0 : heat.oled() * OLED_MAX;   // (big bright areas dimmer while saving power: FINAL_EFFECTS oled)
+    // (HDR screens: how many times paper white the brightest highlight may be, as far as the screen can show it now: screenrate.js
+    // hdrRoom. A picture kept for a card is copied to an ordinary one, so it stops at white)
+    o.headroom = baking || off ? 1 : HD.headroom ?? hdrRoom();   // (HD.headroom: tests)
     o.react = this.reactions(now, baking || off);   // (a hit, low health, aiming: FINAL_EFFECTS react, vignette, hurt)
     // gs.fx3d's screen effects, and reflections where the game marked shiny things: high and
     // ultra here (WebGL: ultra only), traced at half size on high
@@ -3792,7 +3796,7 @@ export class HDView {
     if (!baking && !off) {
       gpuTime(r);
       { const C = G.fx.SHADOW_COST; HD.info.shTris = (HD.info.shTris || 0) + C[0]; HD.info.shCalls = (HD.info.shCalls || 0) + C[1]; C[0] = C[1] = 0; }
-      HD.info.calls = r.info.render.drawCalls; HD.info.tris = r.info.render.triangles; (this.drew ||= [0, 0])[0] = HD.info.tris; this.drew[1] = HD.info.calls; HD.info.cpu = performance.now() - now; HD.info.shadows = T.shadow > 0; HD.info.upscaled = s2 ? 'sgsr2' : up ? 'sgsr1' : false; HD.info.backend = 'webgpu'; HD.info.hdr = !!r.gsHdr; HD.info.detail = detailStats;
+      HD.info.calls = r.info.render.drawCalls; HD.info.tris = r.info.render.triangles; (this.drew ||= [0, 0])[0] = HD.info.tris; this.drew[1] = HD.info.calls; HD.info.cpu = performance.now() - now; HD.info.shadows = T.shadow > 0; HD.info.upscaled = s2 ? 'sgsr2' : up ? 'sgsr1' : false; HD.info.backend = 'webgpu'; HD.info.hdr = !!r.gsHdr; if (r.gsHdr) hdrShown(); HD.info.detail = detailStats;
     }
     } finally { this.scene.matrixWorldAutoUpdate = worldAuto; }
   }
@@ -4082,7 +4086,7 @@ export class HDView {
     fadeOn(this, null, r, !!s2, baking || off);   // (things changing detail level: drawn dithered, lod-fade.js)
     try { cp.render(); } finally { showAll(this); lodBack(this); fadeBack(this); this.scene.matrixWorldAutoUpdate = mwa; s2?.end(this.cam); if (pm >= 0) leave(pm); }
     HD.info.see = s2 && HD.seeMask !== false ? s2.seePass.drawn : 0;   // (how many see-through things GSSR's mask drew, sgsr2.js SeePass)
-    if (!baking && !off) { HD.info.calls = r.info.render.calls; HD.info.tris = r.info.render.triangles; (this.drew ||= [0, 0])[0] = HD.info.tris; this.drew[1] = HD.info.calls; HD.info.cpu = performance.now() - now; HD.info.shadows = shadows; HD.info.upscaled = s2 ? 'sgsr2' : up && 'sgsr1'; HD.info.backend = 'webgl'; HD.info.webgl = this._gpuWhy || ''; HD.info.detail = detailStats; HD.info.trace = null; HD.info.half = ''; HD.info.refl = ssr ? 'screen' : ''; }
+    if (!baking && !off) { HD.info.calls = r.info.render.calls; HD.info.tris = r.info.render.triangles; (this.drew ||= [0, 0])[0] = HD.info.tris; this.drew[1] = HD.info.calls; HD.info.cpu = performance.now() - now; HD.info.shadows = shadows; HD.info.upscaled = s2 ? 'sgsr2' : up && 'sgsr1'; HD.info.backend = 'webgl'; HD.info.hdr = false; HD.info.webgl = this._gpuWhy || ''; HD.info.detail = detailStats; HD.info.trace = null; HD.info.half = ''; HD.info.refl = ssr ? 'screen' : ''; }
     }
     if (direct) { flushGPU('frame'); c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, c.canvas.width, c.canvas.height); c.restore(); return; }   // (the frame's passes go to the chip now, together: submit.js)
     c.save(); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';

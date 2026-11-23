@@ -2171,6 +2171,9 @@ export function gpuContact(cs) {
   };
 }
 
+/** sRGB-encoded value of a light level (1 paper white; past 1 the curve goes on, as an HDR canvas reads it). */
+export const srgbEnc = l => l <= .0031308 ? 12.92 * l : 1.055 * Math.pow(l, 1 / 2.4) - .055;
+
 /* ---------- smaller HDR pictures (HD.hdrSmall) ---------- */
 // The effect steps drew into half-float pictures of four channels: 8 bytes a pixel, the fourth channel always 1.
 // WebGPU has a packed HDR format with no fourth channel, rg11b10ufloat: 4 bytes a pixel, floats of 11, 11 and 10
@@ -3317,8 +3320,10 @@ export class GpuChain {
     if (lutOn) out = this.lutN = lut3D(vec4(clamp(out.rgb, 0, 1), 1), texture3D(NO_LUT), 2, this.U.lutK);
     if (smooth) out = fxaa(out);
     // HDR screens: the picture up to paper white as on any screen, and what's brighter than white in the
-    // scene (the sun, glows, sparks, glints, bloom) goes past it, up to the screen's headroom, instead of
-    // stopping at white. A soft knee on how far past white the light is, so it eases in
+    // scene (the sun, glows, sparks, glints, bloom) goes past it, up to the screen's headroom (hdrRoom in
+    // screenrate.js: at most 2x the light of paper white, less where the screen can show less now), instead of
+    // stopping at white. A soft knee on how far past white the light is, so it eases in. All three colours
+    // are scaled together, so a highlight keeps its colour
     if (this.r.gsHdr) {
       const U = this.U, over = max(dot(graded, LUM).mul(U.hdrExp).sub(1), 0);
       out = vec4(out.rgb.mul(float(1).add(U.hdrK.mul(float(1).sub(exp(over.mul(-.6)))))), 1);
@@ -3428,7 +3433,9 @@ export class GpuChain {
       const rx = o.react; U.pain.value = rx ? rx.pain : 0; U.low.value = rx ? rx.low : 0; U.beat.value = rx ? rx.beat : 0; U.aimK.value = rx ? rx.aim : 0;
       const fm = o.film; U.fringe.value = fm ? fm.fringe : .012; U.gLum.value = fm ? 1 : 0; U.gSize.value = fm ? fm.grainSize : 1; U.gCol.value = fm ? fm.grainColour : 0; U.flick.value = fm ? fm.flicker : 0;
       if (fm) { U.hal.value = fm.halation; U.streak.value = fm.streaks; U.streakLen.value = fm.streakLength; U.halTint.value.copy(fm.halationTint); U.streakTint.value.copy(fm.streakTint); }
-      if (this.r.gsHdr) { U.hdrK.value = Math.max(0, (o.headroom ?? 2) - 1); U.hdrExp.value = this.r.toneMappingExposure; }
+      // (the canvas holds sRGB-encoded colours, 1 paper white, and the screen's headroom is in light: a highlight at 2x the light is
+      // 1.35 encoded, not 2, which is near 5x the light and clipped to another colour wherever the screen has less room)
+      if (this.r.gsHdr) { U.hdrK.value = Math.max(0, srgbEnc(o.headroom ?? 2) - 1); U.hdrExp.value = this.r.toneMappingExposure; }
       U.oled.value = o.oled || 0; U.oledExp.value = this.r.toneMappingExposure;
       const g = o.grade; U.gradeOn.value = g ? 1 : 0;
       if (g) { U.sat.value = g.sat; U.con.value = g.con; U.lo.value.copy(g.lo); U.hi.value.copy(g.hi); }

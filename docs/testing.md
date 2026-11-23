@@ -730,7 +730,9 @@ instead of a normal one.
   `PICK=recipes,wear` draws just those scenes (about 10 s; `beams` draws beams-sun, beams-lamp and motion-blur); `Q=dbg` (with `ALLWARN=1`) logs what the
   renderer holds (and how many textures are packed) every 3 s and says when the graphics queue stops
   answering; `Q=nopack` draws code-made textures uncompressed on WebGPU; `Q=hdr` turns on HDR output (as on an HDR
-  phone screen; the saved pictures clip it to white).
+  phone screen; the saved pictures clip it to white). `PICK=gpu-hdr Q=hdr ... --webgpu` reads the canvas back as half
+  floats and draws where the picture goes past white and how far, as the view had it before 11-23 and now; it fails
+  past 2x the light or if nothing goes past white.
 - Bloom and lens flare (`src/kit/bloom.js`): `PICK=bloom node scripts/look-compare.cjs save <dir>` (and with
   `--webgpu`) draws a white wall, a lamp, a big bright band and a flare at its strongest, each without and with
   the effect, and fails if the wall glows, the lamp does not, the band's glow reaches an eighth of the picture
