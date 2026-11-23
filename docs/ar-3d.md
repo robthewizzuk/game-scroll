@@ -101,10 +101,18 @@ estimate. So the 3D camera moves when the player walks, and things stay put on t
   drew for (`shown({ t })`), and the plugin shows that one under it. With no word for a quarter of a
   second it shows the newest. `status().sync` says whether this is on. ARKit's view draws the newest
   picture itself, so iPhones don't have this yet.
-- **Android's camera** runs at 60 pictures a second where the phone offers it (`status().fps`; it
-  drops back to 30 for a game that asks for depth where the phone can't do both), with fixed focus,
-  as ARCore tracks best (autofocus hunting on a plain floor pulsed the picture). When ARCore has no
-  picture for a frame the last one stays rather than a black frame.
+- **Android's camera** runs at 60 pictures a second where the phone offers one that sees as much as
+  ARCore's own choice (the picture it tracks from no smaller, the same shape) and keeps the depth
+  picture (`status().fps`, `status().image`), with autofocus. Fixed focus (tried for a day) left the
+  floor soft on a Galaxy Z Fold, and a smaller 60-a-second picture gave ARCore fewer points on it.
+  When ARCore has no picture for a frame the last one stays rather than a black frame.
+- **The floor is not a table.** A table, a sofa or a shelf with things on it is often mapped before a
+  plain floor is, and was taken for the floor for good: Bin Flick's bin floated at table height
+  (Rob, 2026-11-23). A layer of points well under such a surface now brings the floor down to it
+  (unless the phone itself called the surface the floor, as an iPhone can), the points go on for 5 s
+  after a floor is found to give them the chance, and on Android the phone's depth picture joins the
+  points while the search runs (`status().floorDepth`): a plain floor gives few points of its own, but
+  its depth is measured all the same. `status().below` is how far under the phone the floor is.
 
 ## The real room joins in (AR phase 2)
 

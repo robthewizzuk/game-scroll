@@ -12,6 +12,7 @@
 // Steadier AR: while not tracking it sends the meaningless pose a real phone does (`lostPose`: where
 // the session began), frames carry the anchors' places, a map correction (`shift`) can turn as well as
 // move them, and it takes the game's word on which camera picture each frame was drawn for (`shown`).
+// Floor search (2026-11-23): with can.floorDepth it sends depth pictures while feature points are asked for.
 (() => {
   window.CapacitorCustomPlatform = { name: 'fake-ar' };   // a native platform as far as Capacitor can tell
   const listeners = {};
@@ -31,7 +32,7 @@
     light: { intensity: .5, color: [1, 1, 1] },
     room: { floor: -1.3, boxes: [], walls: [] },   // what the pretend camera shows: the real floor, boxes { x, z, w, d, top } (tables, sofas), and walls { x, z, nx, nz, w } (upright, 2.5 m high, facing (nx, nz))
     // AR phase 2
-    can: { depth: true, walls: true, light: true, anchors: true, images: true },   // false: this phone or app can't
+    can: { depth: true, walls: true, light: true, anchors: true, images: true, floorDepth: false },   // false: this phone or app can't (floorDepth: depth pictures during the floor search, Android since 2026-11-23)
     asked: {},                // what the game asked start() for
     depthAcross: 24,          // the depth picture's width in samples (its height follows the screen's shape)
     depthNoise: 0,            // metres of noise on it
@@ -241,10 +242,10 @@
       S.running = true; S.starts++; S.asked = o || {};
       for (const t of [frameTimer, planeTimer, depthTimer, envTimer]) clearInterval(t);
       frameTimer = setInterval(frame, 33); planeTimer = setInterval(planes, 250);
-      const depthOn = !!(S.asked.depth && S.can.depth), real = S.asked.light === 'real' && S.can.light;
-      if (depthOn) depthTimer = setInterval(() => { if (S.tracking === 'TRACKING') depth(); }, 100);
+      const depthOn = !!(S.asked.depth && S.can.depth), real = S.asked.light === 'real' && S.can.light, floorDepth = !!(S.asked.floorDepth && S.can.floorDepth && S.can.depth);
+      if (depthOn || floorDepth) depthTimer = setInterval(() => { if (S.tracking === 'TRACKING' && (depthOn || S.pointsOn)) depth(); }, 100);
       if (real) envTimer = setInterval(env, 500);
-      return { started: true, depth: depthOn, walls: wallsOn(), light: real ? 'real' : 'ambient', ...(S.sync ? { sync: !!S.asked.sync } : {}) };
+      return { started: true, depth: depthOn, walls: wallsOn(), light: real ? 'real' : 'ambient', ...(S.sync ? { sync: !!S.asked.sync } : {}), ...(S.can.floorDepth ? { floorDepth } : {}) };
     },
     stop() { S.running = false; S.stops++; S.pointsOn = false; S.anchors = {}; for (const t of [frameTimer, planeTimer, depthTimer, envTimer]) clearInterval(t); cam?.remove(); return {}; },
     hitTest({ x, y }) { S.hitCalls++; return { hits: S.running ? hits(x, y) : [] }; },

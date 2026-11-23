@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
     return f;
   }
   const P = (y, a, o = {}) => ({ x: 0, y, z: -1, a, ...o });
+  const strays0 = () => Array.from({ length: 14 }, () => [(rnd() - .5) * 3, -1.45 - rnd() * .8, -2 + (rnd() - .5) * 3]);
 
   // standing over a mapped floor: found at once
   let f = play(new FloorFinder(), .3, { planes: [P(-1.3, 1)] });
@@ -68,6 +69,18 @@ import assert from 'node:assert/strict';
   // a moment to speak first, and veto the table
   f = play(Object.assign(new FloorFinder(), { expect: true }), 2, { pts: [...table, ...thin], planes: [P(-.85, 1)] });
   assert.ok(near(f.floor, -1.3) && f.src === 'points', `table vetoed by the layer under it: ${f.floor} ${f.src}`);
+  // a table with papers on it is mapped first and taken for the floor (no points yet: a plain floor gives few);
+  // when the points (or the phone's depth picture) show a floor well under it, the floor goes down to them
+  f = play(new FloorFinder(), .3, { planes: [P(-.85, 1)] }); assert.ok(f.floor === -.85 && f.src === 'plane', 'a table taken for the floor first');
+  play(f, 3, { pts: level(120, -1.3, { w: 3, d: 3 }), planes: [P(-.85, 1)] });
+  assert.ok(near(f.floor, -1.3) && f.src === 'points', `a layer of floor under the table brings the floor down: ${f.floor} ${f.src}`);
+  play(f, 8, { planes: [P(-.85, 1)] }); assert.ok(near(f.floor, -1.3), 'and the table does not take it back');
+  // ...but a few stray points under a real mapped floor don't
+  f = play(new FloorFinder(), .3, { planes: [P(-1.3, 2)] }); play(f, 3, { pts: [...level(60, -1.3, { w: 3, d: 3 }), ...strays0()], planes: [P(-1.3, 2)] });
+  assert.equal(f.floor, -1.3, 'a mapped floor keeps its place over stray points');
+  // an iPhone's own "floor" stands, whatever lies under it
+  f = play(new FloorFinder(), .3, { planes: [P(-.85, 1, { kind: 'floor' })] }); play(f, 3, { pts: level(120, -1.3, { w: 3, d: 3 }), planes: [P(-.85, 1, { kind: 'floor' })] });
+  assert.equal(f.floor, -.85, 'a surface the phone calls the floor is not overruled by points');
   // points asked for but the phone sends none (an older app): a mapped floor waits a second at most
   f = play(Object.assign(new FloorFinder(), { expect: true }), .8, { planes: [P(-1.3, 1)] }); assert.equal(f.floor, null);
   play(f, .5, { planes: [P(-1.3, 1)] }); assert.ok(f.floor === -1.3 && f.src === 'plane', 'no points: the mapped floor after a second');
