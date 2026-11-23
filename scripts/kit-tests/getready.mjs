@@ -19,5 +19,7 @@ import assert from 'node:assert/strict';
   assert.equal(calm([230, 233, 33, 233, 233, 233]), 4, 'and one freak short gap does not make every gap after it look late');
   assert.equal(calm([200, 200, 200, 200, 900, 200]), 1, 'but a gap far over its usual one is late there too');
   { const s = new Steady(); s.add(16); s.add(16); assert.equal(s.add(0), 1); assert.equal(s.add(NaN), 1, 'no gap, no change'); }
+  { const s = new Steady(1e5); let c = 0; for (const g of [1500, 400, 900, 450, 1400]) c = s.add(g); assert.equal(c, 4, 'onTime widened (a test counting the gate\'s frames on software graphics): every gap after the first is on time'); }
+  { const s = new Steady(); let c = 0; for (const g of [1500, 400, 900, 450, 1400]) c = s.add(g); assert.equal(c, 0, 'and the same gaps with it as it is: three of the four came late'); }
   console.log('getready: what the kits wait for is added up, and the picture is called steady by the gaps between its frames');
 }

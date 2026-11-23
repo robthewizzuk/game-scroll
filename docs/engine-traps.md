@@ -462,6 +462,12 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   goes by the chip having finished its work in a refresh or two never passes there, and a gap of a quarter of a
   second between frames, a pause on a phone, is every frame. A test of such a rule has to switch it off or widen
   it for the run, and say so.
+- **The app's ready gate on software graphics.** It starts a round after a count of frames and of gaps on time
+  (`Steady`, `src/kit/getready.js`). At 0.2 to 1.5 s a frame no gap is on time by the game's rate, so which ones came
+  late is chance, and app-test's "Play again gets ready in fewer frames" drew 7 and 7 on GitHub (2026-11-23). The test
+  widens `GATE.onTime` for the two starts it counts. Also: a material made new each round is a new shader to the kit
+  (holdNew keys a thing by its material), so its things are held a frame or two even when three already has the
+  program. A test of a warmed card makes its materials once.
 
 - **`npm run check-changed` compares with `origin/main` as this machine last saw it.** A fresh cloud copy of the
   repository can hold an older `origin/main` than the commit its branch starts from: the command then counts hundreds
