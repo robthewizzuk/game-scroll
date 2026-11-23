@@ -24,6 +24,9 @@ const PROMPTS = [
   ['red brick house', { is: 'building:brick' }], ['mossy stone castle tower', { is: 'fort:tower' }], ['snowy pine tree', { is: 'tree:pine' }],
   ['blue dragon', { is: 'creature:dragon' }], ['glowing cyan rune sword', { is: 'sculpt' }], ['magic staff', { is: 'sculpt' }],
   ['golden crown', { is: 'sculpt', colour: 'yellow' }], ['mushroom', { is: 'sculpt' }], ['dragonscale shield', { is: 'sculpt' }],
+  // everyday things, a word it never learned, two things in one, made of something, changed by words
+  ['a red apple', { is: 'sculpt:apple', colour: 'red' }], ['a teapot', { is: 'sculpt:teapot' }], ['a kayak', { is: 'vehicle:boat' }],
+  ['a cat on a table', { is: 'creature:cat' }], ['a car made of ice', { is: 'vehicle:car' }], ['a giant spiky donut', { is: 'sculpt:donut' }],
 ];
 const DRAWINGS = [['vase', { shape: 'lathe' }], ['blob', { shape: 'puff' }], ['star', { shape: 'extrude' }], ['sword', { shape: 'extrude' }]];
 const COLOUR = { yellow: ([r, g, b]) => r > b + 30 && g > b + 20, red: ([r, g, b]) => r > g + 30 && r > b + 30, blue: ([r, g, b]) => b > r + 15 };

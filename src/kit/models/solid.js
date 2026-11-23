@@ -25,6 +25,9 @@ const SHELL = { wood: .02, planks: .02, bark: .02, palm: .02, cardboard: .004, f
 // props that are solid all through (an anvil, a hay bale), not shells; and what share of their room the others fill
 const SOLID_PROP = new Set(['anvil', 'hay', 'sack', 'bollard', 'well', 'waterbarrier', 'pallets', 'reel', 'cable']);
 const FILL = { sculpt: .45, weapon: .5, building: .25, fort: .5, tree: .4, creature: .9 };
+// the everyday things (gen-things.js) by family: solid ones and the share they fill; the rest (a cup, a television, a
+// drum, a hat) are shells
+const THING_FILL = { food: .9, nature: .8, animals: .9, toys: .6, treasure: .7, places: .5, space: .3 };
 // a vehicle weighs what one of its kind does (kilograms), whatever its shell's room
 const VEHICLE_KG = { car: 1350, truck: 9000, tank: 40000, bus: 12000, bike: 180, train: 60000, boat: 900, plane: 2500, helicopter: 2600 };
 
@@ -63,7 +66,8 @@ export function solid(thing, o = {}) {
   const metal = METAL[String(o.metal || spec?.options?.metal || '').toLowerCase()] || null;
   thing.updateMatrixWorld?.(true);
   const inv = thing.matrixWorld.clone().invert(), pts = [], byMat = new Map(), kind = spec?.kind ?? thing.userData?.kind;
-  const shell = domain === 'prop' && !SOLID_PROP.has(kind), fill = shell ? 1 : FILL[domain] ?? 1;
+  const fam = spec?.thing ? spec.family : null;
+  const shell = (domain === 'prop' && !SOLID_PROP.has(kind)) || (!!fam && THING_FILL[fam] === undefined), fill = shell ? 1 : fam ? THING_FILL[fam] : FILL[domain] ?? 1;
   let total = 0, kg = 0;
   thing.traverse(m => {
     if (!m.isMesh || !m.geometry?.attributes?.position) return;
