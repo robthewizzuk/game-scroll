@@ -544,12 +544,13 @@ function beginRound(s,ready){
 // or the card failing, gives the start up (dropReady): nothing was spent and the card is ready again.
 // A game on any other style that is still being made when Play is pressed waits for it the same way, and
 // starts as soon as it is made.
-const GATE={show:150,hold:320,most:15000,soft:4000,slowReset:60};
+// onTime: a gap between frames this short is on time whatever the game's rate (Steady; a test that counts the gate's frames widens it)
+const GATE={show:150,hold:320,most:15000,soft:4000,slowReset:60,onTime:34};
 // how long a game took to get ready the last time on this phone: what its loading bar goes by
 const WARMS=store.get('gs_warms',{});
 const noteWarm=(id,ms)=>{WARMS[id]=Math.round(ms);const k=Object.keys(WARMS);if(k.length>400)delete WARMS[k[0]];store.set('gs_warms',WARMS)};
 function getReady(s){
-  const st=s.starting={at:performance.now(),phase:'load',was:false,first:!s.warmed,shown:0,cover:null,coverAt:0,items:null,t:0,last:0,frames:0,steady:new Steady(),what:'',f:0};
+  const st=s.starting={at:performance.now(),phase:'load',was:false,first:!s.warmed,shown:0,cover:null,coverAt:0,items:null,t:0,last:0,frames:0,steady:new Steady(GATE.onTime),what:'',f:0};
   if(s.asleep)wake(s);   // a card in the feed is only a picture: its game is made now, under the loading screen (sleep())
   if(s.starting!==st)return;   // (the game threw as it was made: its card says so)
   st.was=!!s.loading;

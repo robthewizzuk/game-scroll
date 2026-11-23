@@ -354,6 +354,30 @@ import * as T from 'three';
   const shield = generate('a shield with a star on it', { seed: 3 }), em = shield.getObjectByName('emblem');
   const eb = em && new T.Box3().setFromObject(em), sb = new T.Box3().setFromObject(shield.children[0]), es = eb?.getSize(new T.Vector3());
   assert.ok(em && es.z < .3 * Math.max(es.x, es.y) && eb.max.z > sb.max.z - .05 && es.x < sb.getSize(new T.Vector3()).x, 'a shield with a star on it: the star a flat emblem on its face, inside it');
+  // crests drawn in code: a symbol on whichever face a thing shows most (a mug's front, a car's side, a crate's front),
+  // a shield's boss cleared from under it, etched along a blade, printed on cloth; each crest's outline traces
+  const { CRESTS, crestFor, crestMask, outlinesOf, CREST_GRID } = await import('../../src/kit/models/gen-crests.js');
+  for (const name of Object.keys(CRESTS)) { const o = outlinesOf(crestMask(name), CREST_GRID); assert.ok(o.length && o[0].outer.length >= 3, `the ${name} crest traces to an outline`); }
+  assert.ok(crestFor('two crossed swords') === 'swords' && crestFor('a lightning bolt') === 'lightning' && crestFor('a dragon') === null, 'crestFor: the words for a crest, none for a thing it has no crest of');
+  const crest = p => { const g = generate(p, { seed: 3 }); return [g, g.getObjectByName('emblem')?.userData.crest]; };
+  const [lion, lc] = crest('a shield with a lion on it'), [, car] = crest('a car with a lightning bolt on it'), [, blade] = crest('a sword with a moon on it');
+  let boss = 0; lion.children[0].traverse(m => { if (m.isMesh) boss++; });
+  assert.ok(lc?.cleared === 1 && boss === 2, `a shield with a lion on it: its boss cleared from under the crest (${JSON.stringify(lc)})`);
+  assert.ok(car?.side === 'side' && car.setting === 'raised', `a car with a lightning bolt on it: on its side, not its roof (${JSON.stringify(car)})`);
+  assert.ok(blade?.setting === 'etched', `a sword with a moon on it: etched on the blade (${JSON.stringify(blade)})`);
+  // every material recipe has a word that makes a thing of it (a recipe added with no word fails here)
+  const { NAMES } = await import('../../src/kit/models/recipes.js');
+  const WORD = { wood: 'wooden', planks: 'planked', bark: 'bark', palm: 'palm wood', brick: 'brick', stone: 'stone', cobbles: 'cobbled', tiles: 'tiled', concrete: 'concrete',
+    metal: 'metal', rust: 'rusty', paint: 'painted', hull: 'riveted', corrugated: 'corrugated', asphalt: 'tarmac', epoxy: 'epoxy', galvanised: 'galvanised',
+    diamond: 'diamond plate', brushed: 'steel', gunmetal: 'gunmetal', polymer: 'polymer', plastic: 'plastic', tarp: 'tarpaulin', cardboard: 'cardboard', rubber: 'rubber',
+    carbon: 'carbon fibre', fabric: 'fabric', leather: 'leather', marble: 'marble', dirt: 'dirt', sand: 'sand', snow: 'snow', thatch: 'straw', skin: 'skin',
+    stripes: 'striped', emblem: 'heraldic', scales: 'scaled', crystal: 'crystal', runes: 'runic' };
+  for (const r of NAMES) {
+    assert.ok(WORD[r], `the recipe ${r} has a word in this test`);
+    const sp = generate.spec(`a ${WORD[r]} apple`, { seed: 1 }), box = generate.spec(`a ${WORD[r]} crate`, { seed: 1 });
+    assert.equal(sp.materials[0][0], r, `"a ${WORD[r]} apple" is made of ${r}`);
+    if (r !== 'wood' && r !== 'planks') assert.equal(box.materials?.main?.[0], r, `"a ${WORD[r]} crate" is made of ${r}`);
+  }
   const ice = generate.spec('a car made of ice', { seed: 3 });
   assert.ok(ice.domain === 'vehicle' && JSON.stringify(ice.materials).includes('crystal'), 'a car made of ice: a car, of crystal');
   // changing a thing by more words: the newest colour wins, the same seed
