@@ -66,7 +66,7 @@ try {
   const b64 = a => { let s = ''; for (let i = 0; i < a.length; i += 32768) s += String.fromCharCode.apply(null, a.subarray(i, i + 32768)); return btoa(s); };
   const unb64 = s => { const t = atob(s), a = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) a[i] = t.charCodeAt(i); return a; };
   const chain = () => v._gpuChain;
-  const mode = (m, n = 0) => { HD.traced = m !== 'ssr'; HD.regen = m !== 'was'; HD.regenRef = m === 'ref' ? n + 1 : false; HD.traceScale = m === 'fewer' ? .35 : 0; };
+  const mode = (m, n = 0) => { HD.traced = m !== 'ssr'; HD.regen = m !== 'was'; HD.regenRef = m === 'ref' ? n + 1 : false; HD.traceScale = m === 'fewer' ? .35 : .5; };
   const ts = Array.from({ length: POSES }, (_, i) => (i + 1) / POSES);
   let truth0, truth, mask, ready = false, mod = null, tuned = null;
 
