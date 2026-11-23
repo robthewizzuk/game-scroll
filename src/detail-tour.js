@@ -50,6 +50,8 @@ function scriptIn(t0, t1) {
 }
 // the scenes ray tracing is set against reflections from the screen and none in (the tour's "Ray tracing only")
 const TRACE_SCENES = ['hall'];
+// the hair alone, its strands at each share a tier draws (the tour's "Hair only"): not one of the engine test scenes
+const HAIR_SCENES = ['hair'];
 // The scenes GSSR is timed in: thin leaves, and houses with shadows (Rob's Fold, 2026-11-22: the upscale 5.3 of the
 // forest's 12.6 ms and 6.4 of the town's 15.6).
 const GSSR_SCENES = ['forest', 'town'];
@@ -67,15 +69,15 @@ const GSSR_HD = ['gssrNet', 'sgsrFsr', 'sgsrTune', 'upscale'];
 /**
  * Runs the scenes. driver: the feed (src/main.js). Options: seconds (of flight for each run, 20), size
  * (1: the full scenes; the app's own check runs small ones), only (scene keys), traced (only the ray tracing scenes,
- * TRACE_SCENES, unless only says), gssr (GSSR's runs, GSSR_RUNS, in place of each system off and on; GSSR_SCENES
+ * TRACE_SCENES, unless only says), hair (only the hair scene, HAIR_SCENES: not in the full tour), gssr (GSSR's runs, GSSR_RUNS, in place of each system off and on; GSSR_SCENES
  * unless only says), onStep({ i, n, game: { title }, what })
  * and onPlay({ played }) for a progress display, signal ({ stop: true } ends it).
  * Gives the result, with its report as .text.
  */
-export async function runScenes(driver, { seconds = 20, size = 1, only = null, onStep = null, onPlay = null, signal = {}, traced = false, gssr = false } = {}) {
-  gssr = !!gssr; traced = !!traced && !gssr;
-  const t0 = Date.now(), list = SCENES.filter(s => only ? only.includes(s[0]) : gssr ? GSSR_SCENES.includes(s[0]) : !traced || TRACE_SCENES.includes(s[0])), stopped = () => !!signal.stop;
-  const out = { kind: 'scenes', traced, gssr, at: new Date().toISOString(), seconds, size, asked: list.length, scenes: [], stopped: false };
+export async function runScenes(driver, { seconds = 20, size = 1, only = null, onStep = null, onPlay = null, signal = {}, traced = false, gssr = false, hair = false } = {}) {
+  gssr = !!gssr; hair = !!hair && !gssr; traced = !!traced && !gssr && !hair;
+  const t0 = Date.now(), list = SCENES.filter(s => only ? only.includes(s[0]) : gssr ? GSSR_SCENES.includes(s[0]) : hair ? HAIR_SCENES.includes(s[0]) : traced ? TRACE_SCENES.includes(s[0]) : !HAIR_SCENES.includes(s[0])), stopped = () => !!signal.stop;
+  const out = { kind: 'scenes', traced, gssr, hair, at: new Date().toISOString(), seconds, size, asked: list.length, scenes: [], stopped: false };
   out.phone = await phone(); out.powerBefore = powerNow();
   await loadParts(['hd', 'props', 'models', 'poses', 'outdoors', 'sky', 'gas', 'city', 'fx3d', 'THREE']);
   // (the app starts WebGPU on the first Play of a 3D game, not as the 3D parts load: main.js GPU_AT_PLAY. A tour run
@@ -158,7 +160,7 @@ export async function runScenes(driver, { seconds = 20, size = 1, only = null, o
     const gpu = !!webgpu(), top = phoneClass() === 'top';
     out.gpu = gpuFacts(); watchLoafs(); lossN = gpuLosses().n;
     if (traced && !gpu) out.note = 'Ray tracing needs WebGPU, and this phone draws the 3D with WebGL here, so the hall was walked with no reflections and with reflections from the screen only.';
-    const runsOf = key => gssr ? GSSR_RUNS.length : key === 'forest' && gpu ? 4 : key === 'town' || key === 'coast' || ((key === 'yard' || key === 'hall' || key === 'square') && gpu) ? 3 : 2, runs = list.reduce((n, s) => n + runsOf(s[0]), 0);
+    const runsOf = key => gssr ? GSSR_RUNS.length : key === 'hair' ? 4 : key === 'forest' && gpu ? 4 : key === 'town' || key === 'coast' || ((key === 'yard' || key === 'hall' || key === 'square') && gpu) ? 3 : 2, runs = list.reduce((n, s) => n + runsOf(s[0]), 0);
     let done = 0;
     for (const [key, name, what, make] of list) {
       if (stopped()) break;
@@ -328,7 +330,7 @@ export function gpuLine(t) {
 /** The scenes' result as the text to copy. */
 export function scenesText(t) {
   const m0 = t.scenes.flatMap(s => s.modes).find(m => m.frames), hz = t.phone.hz;
-  const lines = head(t, t.gssr ? 'engine test scenes, GSSR' : t.traced ? 'engine test scenes, ray tracing' : 'engine test scenes', t.stopped ? ` · STOPPED after ${t.scenes.length} of ${t.asked} scenes` : '');
+  const lines = head(t, t.gssr ? 'engine test scenes, GSSR' : t.hair ? 'engine test scenes, hair' : t.traced ? 'engine test scenes, ray tracing' : 'engine test scenes', t.stopped ? ` · STOPPED after ${t.scenes.length} of ${t.asked} scenes` : '');
   lines.push(m0 ? `PICTURE: ${m0.backend === 'webgpu' ? 'WebGPU' : 'WebGL' + (m0.why ? ` (${m0.why})` : '')} · quality ${TIER[t.tier] || t.tier}, pinned · 3D drawn at ${m0.rw} x ${m0.rh}, shown at ${m0.ow} x ${m0.oh}${m0.upscaled ? ` (${m0.upscaled === 'sgsr2' ? 'GSSR' : 'SGSR 1'})` : ''} · ${t.seconds} s a run${t.size !== 1 ? ` · scenes at ${t.size} of full size` : ''}`
     : 'PICTURE: no frames were timed');
   if (t.gpu) lines.push(gpuLine(t));

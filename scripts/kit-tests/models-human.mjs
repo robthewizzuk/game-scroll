@@ -278,6 +278,14 @@ import assert from 'node:assert/strict';
   { const b = halt.T.bag.thing, rest = halt.T.bag.rest; halt.p.rig.follow.still(); assert.ok(b.position.distanceTo(rest) < 1e-12 && Math.abs(b.quaternion.w - 1) < 1e-12, 'put back as it was');
     const far = kit(4, (s, t, p) => { p.rig.fine = false; s.want = t > 1 ? 5.6 : 0; }); assert.ok(Math.max(...Object.values(far.swing)) === 0, 'not close up: nothing swings');
     const own = kit(4, (s, t) => { s.want = t > 1 ? 5.6 : 0; }, 0, { apply: false }); assert.ok(own.swing.bag > .05 && own.T.bag.thing.quaternion.w === 1 && own.T.bag.thing.position.distanceTo(own.T.bag.rest) === 0, 'apply: false: worked out, and the thing left alone'); }
+  // hair that hangs (human.js hairL/R/B, down): as the head nods and tilts it keeps hanging toward the ground, and swings as the body goes
+  { const { Vector3: V3 } = await import('three'), p = skeleton({}), b = new Object3D(); b.position.set(.055, -.03, -.01); p.bones.head.add(b);
+    const h = p.rig.hang(b, { swing: .045, bounce: 0, stiff: 38, damp: 5.5, most: .45, down: .85 }), Y = new V3();
+    const upOf = () => { b.updateWorldMatrix(true, false); const e = b.matrixWorld.elements; return Y.set(e[4], e[5], e[6]).normalize().y; }, headUp = () => { const e = p.bones.head.matrixWorld.elements; return Y.set(e[4], e[5], e[6]).normalize().y; };
+    p.rig.play('idle', { fade: 0 }); let most = 0;
+    for (let i = 0; i < 240; i++) { const k = Math.min(1, i / 60); p.rotation.set(.5 * k, 0, .3 * k); p.rig.update(dt); p.updateMatrixWorld(true); most = Math.max(most, Math.abs(h.x) + Math.abs(h.z)); }
+    const hu = headUp(), bu = upOf(), deg = v => (Math.acos(Math.min(1, v)) * 180 / Math.PI).toFixed(0);
+    assert.ok(hu < .9 && bu > hu + .07 && bu > .95, `long hair keeps hanging as the head nods and tilts: its bone ${deg(bu)} degrees off straight, the head ${deg(hu)}`); }
   // and what it costs: a person's update with all of it against one as drawn
   { const mk = on => { const p = skeleton({}); p.rig.steps = false; if (!on) { p.rig.momentum = false; p.rig.follow = null; } return p; }, time = p => { let s = 0; const t0 = performance.now(); for (let i = 0; i < 20000; i++) { s += .0003; p.position.z = s * 3; if (i % 240 < 120) p.rig.blend(STR, 3.3); else p.rig.play('idle', { fade: .22 }); p.rig.update(dt, { speed: 3.3 }); } return (performance.now() - t0) / 20000 * 1000; };
     time(mk(true)); time(mk(false)); const a = time(mk(true)), b = time(mk(false)); assert.ok(a - b < 12, `momentum and follow-through cost ${(a - b).toFixed(1)} microseconds a person an update`); }

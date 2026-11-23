@@ -789,7 +789,7 @@ export function sculpt({ kind, a }) {
       const fem = f.soft > .5, groom = groomKept(JSON.stringify(a)), st = hairStrips(p, { style: a.hair === 'afro' || a.hair === 'curly' ? 'short' : a.hair, fem, groom }); if (st) p.strips = st; if (groom?.hem) p.hem = groom.hem;
       const more = a.stubble || a.beard || a.moustache ? stubbleStrands(p, { face: f, amount: a.stubble || 0, beard: a.beard || 0, moustache: !!a.moustache }) : null;
       const sd = hairStrands(p, { style: a.hair, fem, curl: a.curl || 0, groom, more }); if (sd) p.strands = sd;
-      if (groom) p.grown = 1;   // (its hair is grown: human.js colours its hairline and scalp for that)
+      if (groom) p.grown = groom.style;   // (its hair is grown: human.js colours its hairline and scalp for that)
       groomKeep(null, null);
     }
     return p;

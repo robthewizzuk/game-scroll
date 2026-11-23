@@ -105,12 +105,13 @@ export class Follow {
    * the furthest it swings (radians); away: [x, y, z] the way out from the body where it hangs, in its parent's
    * space (a pack on the back: [0, 0, -1]): it swings out and along the body but not into it. apply: false leaves the thing alone and only works out the swing, for a
    * thing you place yourself each frame: read x, z (radians about its pivot, forward-and-back and side to side)
-   * and y (metres) from what this returns. The thing's place and turn as they are now are its rest.
+   * and y (metres) from what this returns. The thing's place and turn as they are now are its rest. down (0..1): it keeps hanging toward
+   * the ground by that much as its parent tips (hair on a head that nods or tilts), its rest being where it hangs with the parent upright.
    */
-  hang(thing, { pivot = null, swing = .02, bounce = 0, stiff = 120, damp = 10, most = .3, away = null, apply = true } = {}) {
+  hang(thing, { pivot = null, swing = .02, bounce = 0, stiff = 120, damp = 10, most = .3, away = null, apply = true, down = 0 } = {}) {
     const n = away ? hyp(away[0], away[2]) || 1 : 1;
     const h = { thing, pivot: pivot ? new Vector3(...pivot) : thing.position.clone(), swing, bounce, stiff, damp, most, apply, nx: away ? away[0] / n : 0, nz: away ? away[2] / n : 0, wall: !!away,
-      rest: thing.position.clone(), q0: thing.quaternion.clone(), x: 0, z: 0, y: 0, vx: 0, vz: 0, vy: 0, p: new Vector3(), v: new Vector3(), a: new Vector3(), has: false, skip: 0 };
+      rest: thing.position.clone(), q0: thing.quaternion.clone(), down, x: 0, z: 0, y: 0, vx: 0, vz: 0, vy: 0, p: new Vector3(), v: new Vector3(), a: new Vector3(), has: false, skip: 0 };
     this.things.push(h); return h;
   }
   /** Lets go of a thing hung with hang() (and puts it back as it was). */
@@ -140,9 +141,11 @@ export class Follow {
       // the push along the parent's own axes
       _x.set(e[0], e[1], e[2]).normalize(); _y.set(e[4], e[5], e[6]).normalize(); _z.set(e[8], e[9], e[10]).normalize();
       const ax = lim(h.a.dot(_x), 20), ay = lim(h.a.dot(_y), 20), az = lim(h.a.dot(_z), 20);
-      const quiet = !h.x && !h.z && !h.y && !h.vx && !h.vz && !h.vy && Math.abs(ax) + Math.abs(ay) + Math.abs(az) < .03;
+      // (and a thing that keeps hanging, down: turned back toward the ground as far as its parent has tipped, as hair stays hanging when the head nods)
+      let gx = 0, gz = 0; if (h.down) { const uy = Math.max(.2, _y.y); gx = lim(Math.atan2(_z.y, uy), .8) * h.down; gz = lim(-Math.atan2(_x.y, uy), .8) * h.down; }
+      const quiet = Math.abs(h.x - gx) + Math.abs(h.z - gz) < 1e-3 && !h.y && !h.vx && !h.vz && !h.vy && Math.abs(ax) + Math.abs(ay) + Math.abs(az) < .03;
       if (quiet || !(A > 0)) { if (!(A > 0) && (h.x || h.z || h.y)) { h.x = h.z = h.y = h.vx = h.vz = h.vy = 0; if (h.apply) this.put(h); } continue; }
-      const n = Math.max(1, Math.ceil(dt / .011)), s = dt / n, k = h.stiff, c = h.damp, tx = h.swing * az * A, tz = -h.swing * ax * A, ty = -h.bounce * ay * A;
+      const n = Math.max(1, Math.ceil(dt / .011)), s = dt / n, k = h.stiff, c = h.damp, tx = h.swing * az * A + gx, tz = -h.swing * ax * A + gz, ty = -h.bounce * ay * A;
       for (let q = 0; q < n; q++) {
         h.vx += ((tx - h.x) * k - h.vx * c) * s; h.x += h.vx * s;
         h.vz += ((tz - h.z) * k - h.vz * c) * s; h.z += h.vz * s;

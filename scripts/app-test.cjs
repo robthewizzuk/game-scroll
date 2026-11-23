@@ -872,6 +872,11 @@ async function scenes(b) {
   check(rt.keys.join() === 'hall' && !rt.error && (rtGpu ? rt.modes.length === 6 && rt.modes[5].startsWith('traced-60:') && /\n  = ray traced against from the screen, both at 60 as games are: /.test(rt.text) && !rt.note : rt.modes.length === 2 && /^Ray tracing needs WebGPU/.test(rt.note) && rt.text.includes(rt.note)) && rt.modes.every(m => +m.split(':')[1] > 3)
     && /^Game Scroll engine test scenes, ray tracing · /.test(rt.text) && /\nHALL · ray traced reflections · a polished hall of 6 pillars and figures, /.test(rt.text) && /\n  = (from the screen against no reflections|reflections from the screen against none): /.test(rt.text) && rt.active === 'bunker-breakout',
     'ray tracing alone flies only the hall, with the engine test scenes\' report', JSON.stringify(rt));
+  // the hair alone: four runs, no strands then a quarter, half and all of them, compared against none; the strand share is put back after
+  const hr = await q.evaluate(async () => { const r = await __gs.tour({ scenes: true, hair: true, seconds: 1.5, size: .1 }); const gs = (await __gs.gs()).default; return { keys: r.scenes.map(s => s.key), modes: r.scenes[0]?.modes.map(m => m.key + ':' + m.frames), error: r.scenes[0]?.error, text: r.text, share: gs.hd?.HD?.strandShare ?? null }; });
+  check(hr.keys.join() === 'hair' && !hr.error && hr.modes.length === 4 && hr.modes.every(m => +m.split(':')[1] > 3) && /^Game Scroll engine test scenes, hair · /.test(hr.text) && /\nHAIR · grown hair close up: /.test(hr.text)
+    && /\n  = all the strands against none: /.test(hr.text) && hr.share == null,
+    'the hair alone flies only the hair scene, four ways, with the engine test scenes\' report', JSON.stringify({ ...hr, text: hr.text.slice(0, 1500) }));
   // GSSR's runs: one scene with its system on, five ways; each run draws with what it says (the last without GSSR), and the 3D kit's switches are as they were afterwards
   const gr = await q.evaluate(async () => {
     const steps = [], r = await __gs.tour({ scenes: true, gssr: true, seconds: 1.5, size: .1, only: ['town'], onStep(s) { steps.push(s.n); } });

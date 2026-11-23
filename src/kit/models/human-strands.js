@@ -149,7 +149,7 @@ export function hairStrands(head, { style = 'short', fem = false, curl = 0, groo
         let wsum = 0; for (const e of nb) { e.w = 1 / (e.d * e.d + 2e-5); wsum += e.w; } for (const e of nb) e.w /= wsum;
         const lens = nb.reduce((a, e) => a + e.w * e.l.len, 0), L = mx(.006, lens * (tip ? .9 + .16 * rnd() : .8 + .26 * rnd())), own = nb[0].l;
         const d0 = tip ? mx(0, (own.c.body ?? lens) - .15 - .04 * rnd()) : 0; if (d0 > L - .015) continue;
-        const n = tip ? 12 : mn(NMAX, mx(4, Math.ceil(L / SEGG) + 1)), u = rnd(), stray = rnd() < .025, cl = (.45 + .4 * rnd()) * (1 - .5 * curl) * (tip ? .55 : 1), ca = 2.5 + 2.5 * rnd();
+        const n = tip ? 12 : mn(NMAX, mx(4, Math.ceil(L / SEGG) + 1)), u = rnd(), stray = rnd() < (groom?.S?.stray ?? .025), cl = (.45 + .4 * rnd()) * (1 - .5 * curl) * (tip ? .55 : 1), ca = 2.5 + 2.5 * rnd();
         const hOver = -.0006 + .0042 * u * u + (stray ? .003 : 0), fa = (.0006 + .0012 * rnd()) * (1 + curl), fl = .03 + .05 * rnd(), fp = rnd() * 6.28, fq = rnd() * 6.28, pts = [], ups = [];
         for (let k = 0; k < n; k++) {
           const d = d0 + (L - d0) * k / (n - 1), f = d / L, root1 = tip ? ss(d0, d0 + .02, d) : ss(0, .009, d);

@@ -297,7 +297,7 @@ function weaveOf(sp, o, slot) {
 }
 // ================================================================= putting a person together
 const ARMB = /^(shoulder|arm|bicep|elbow|fore|twist|hand|(thumb|index|middle|ring|little)\d)[LR]$/;   // what sits in or out with the shoulders
-const FINE = /^((twist|toe|eye|lid|brow|browIn|corner|lowLid|cheek|nose|lipUp|lipLow|(thumb|index|middle|ring|little)\d)[LR]|jaw|chin)$/, _m4 = new Matrix4(), _v3 = new Vector3();   // the small bones, which only show close up (fingers, toes, the face's own)
+const FINE = /^((twist|toe|eye|lid|brow|browIn|corner|lowLid|cheek|nose|lipUp|lipLow|hair|(thumb|index|middle|ring|little)\d)[LR]|jaw|chin|hairB)$/, _m4 = new Matrix4(), _v3 = new Vector3();   // the small bones, which only show close up (fingers, toes, the face's own)
 /**
  * The skeleton a person of this build stands on: the bones' names, their parents and where each is (atOf), with
  * tree() to make them. Narrow or broad shoulders bring the arms (their bones, and all that rides them) in or out;
@@ -399,6 +399,9 @@ export function skeleton(o = {}) {
   return root;
 }
 const DETAIL = [.5, .75, 1, 1];   // see(): how tall a person counts as, by quality tier
+// see(): the most of a head's hair strands drawn, by quality tier (the rest drawn as that much thicker: human-strands.js); HD.strandShare, when
+// set, in its place (0..1: the tour's "Hair only" times each, src/detail-scenes.js hair). Not yet timed on a phone: a guess until it is
+const STRANDS = [.25, .5, 1, 1];
 const DEF = { skin: '#d9ab86', hair: '#3b2a1a', eyes: '#141416', iris: '#5a7a9a', lips: '#a8665c' };
 // ---- looks: 'clean' (a simpler, friendlier face, the kit's people as they always were) or 'real' (a face as real as the kit can make it:
 // life-size eyes, a real jaw, the folds and hollows of a real face, its age and weight, and from a seed a face of its own). Each person's own option.
@@ -725,6 +728,29 @@ export function human(o = {}) {
     else { if (p.hang) for (const name in p.hang) { const { at, ...how } = p.hang[name]; hung.push([kit(name, 'hips', at), how]); } pieces.push(p); }   // (the trunk, and what hangs from its belt)
   }
   tidy();
+  // a grown head of hair that hangs (long hair, a bob): three bones of its own on the head, at the sides and the back where it falls from, that
+  // swing as the head moves and keep it hanging as the head tips (follow.js hang, down); the hair below them is weighted onto them (hairOf)
+  const hairHangs = headP?.hem || headP?.grown === 'bob' ? (headP.hem ? 1 : .5) : 0;
+  if (hairHangs) {
+    const hb = [['hairL', [.055, HC[1] - .005, HC[2] - .01]], ['hairR', [-.055, HC[1] - .005, HC[2] - .01]], ['hairB', [0, HC[1] + .01, HC[2] - .07]]];
+    for (const [name, at] of hb) { kit(name, 'head', at); hung.push([name, { swing: .045 * hairHangs, bounce: 0, stiff: 38, damp: 5.5, most: .45, down: .85 * hairHangs }]); }
+  }
+  // (how much of a hair point is the hanging hair's: none above the ears, all of it a hand's width below; on which of the three bones)
+  const hairOf = (x, y, z, out) => {
+    const w = hairHangs * ss(HC[1] + .01, HC[1] - .1, y); if (!(w > 0)) return 0;
+    const back = ss(-.01, .05, HC[2] - .02 - z); out[0] = x >= 0 ? 'hairL' : 'hairR'; out[1] = w * (1 - back); out[2] = w * back; return w;
+  };
+  // (a point's four bones and weights, its own taken down by the hair's share and the hair's bones put in, the four heaviest kept)
+  const HB = [0, 0, 0], hairIx = hairHangs ? { hairL: bones.indexOf('hairL'), hairR: bones.indexOf('hairR'), hairB: bones.indexOf('hairB') } : null, mix4 = [];
+  const hangOn = (SIa, SWa, j, x, y, z) => {
+    const w = hairOf(x, y, z, HB); if (!w) return;
+    // (what it had from the point it grew from, less any hair bones there: a strand copies its root's, and is weighted again by its own place)
+    let own = 0; mix4.length = 0; for (let q = 0; q < 4; q++) { const b = SIa[j * 4 + q], v = SWa[j * 4 + q]; if (v > 0 && b !== hairIx.hairL && b !== hairIx.hairR && b !== hairIx.hairB) { mix4.push([b, v]); own += v; } }
+    for (const m of mix4) m[1] *= (1 - w) / (own || 1);
+    if (HB[1] > 0) mix4.push([hairIx[HB[0]], HB[1]]); if (HB[2] > 0) mix4.push([hairIx.hairB, HB[2]]);
+    mix4.sort((a, b) => b[1] - a[1]); let t = 0; for (let q = 0; q < 4; q++) t += mix4[q]?.[1] || 0;
+    for (let q = 0; q < 4; q++) { SIa[j * 4 + q] = mix4[q]?.[0] ?? 0; SWa[j * 4 + q] = (mix4[q]?.[1] || 0) / (t || 1); }
+  };
 
   // ---- one set of points for all three levels, coloured for this person (after each piece's own points, the twins its seams need)
   const col = new Color(), dirt = new Color('#6a5c48'), skinC = new Color(pal.skin), eyeC = eyeColours(o.eyes ?? DEF.eyes, o.iris ?? DEF.iris), uv1 = [0, 0], hairC = new Color(pal.hair), BA = [0, 0], BCs = [0, 0, 0];
@@ -820,6 +846,7 @@ export function human(o = {}) {
       }
       const ws = p.SW[i * 4] + p.SW[i * 4 + 1] + p.SW[i * 4 + 2] + p.SW[i * 4 + 3] || 1;
       for (let q = 0; q < 4; q++) { SI[j * 4 + q] = bi[p.SI[i * 4 + q]]; SW[j * 4 + q] = p.SW[i * 4 + q] / ws; }
+      if (hairHangs && p === headP && s.k === HAIRK) hangOn(SI, SW, j, x, y, z);   // (hanging hair: on its own bones too)
     }
     // a real face's hairs (lashes, brows, a moustache, a beard: human-head.js eyeParts, each strand rings of three points): each point's way
     // out from the middle of its ring, which WebGPU widens a strand along to a pixel at least and makes it as see-through as it is thinner than
@@ -846,6 +873,7 @@ export function human(o = {}) {
     // (a pale grey asked for: white strands with grey ones among them, a quarter as light; hair going grey with age: white among its own colour)
     const W = new Color('#e6e3dc'), D = hc.clone().multiplyScalar(.42), Bd = new Color(pal.beardhair);   // (a face's own hairs, stubble and beard: the beard's colour)
     const on = strandsOn(sd, { off: offs[pieces.indexOf(headP)], C, SI, SW, hair: [hc.r, hc.g, hc.b], grey: Math.min(.8, pale * .78 + old), white: [W.r, W.g, W.b], dark: pale > .05 ? [D.r, D.g, D.b] : null, beard: [Bd.r, Bd.g, Bd.b], beardGrey: Math.min(.8, pale * .78 + ss(36, 72, sp.face.age || 30) * .4) });
+    if (hairHangs) for (let j = 0; j < sd.at.length; j++) if (!sd.face?.[j]) hangOn(on.SI, on.SW, j, sd.P[j * 3], sd.P[j * 3 + 1], sd.P[j * 3 + 2]);   // (its strands as the hair they hang in)
     // (and the sculpted hair's edge fades into the skin over its last centimetre or so, as short hair is cut and grows thin at the nape and over
     // the ears: a few rings of points in from where hair meets skin, more of the skin's colour the nearer they are. It had ended in a hard bowl)
     { const HK = CLASSES.indexOf('hair'), o0 = offs[pieces.indexOf(headP)], I0 = headP.I[0], ring = new Uint8Array(headP.n).fill(255), sk = new Color(pal.skin).multiplyScalar(.82), wr = [.62, .45, .3, .17, .07];
@@ -862,6 +890,7 @@ export function human(o = {}) {
   let cardGeo = null;
   if (st) {
     const hoff = offs[pieces.indexOf(headP)], on = stripsOn(st, { off: hoff, C, SI, SW }); easeEdge(st, { off: hoff, C });
+    if (hairHangs) for (let j = 0, n = st.P.length / 3; j < n; j++) hangOn(on.SI, on.SW, j, st.P[j * 3], st.P[j * 3 + 1], st.P[j * 3 + 2]);   // (the strips too)
     cardGeo = new BufferGeometry(); cardGeo.name = 'human:hair strips';
     cardGeo.setAttribute('position', new BufferAttribute(st.P, 3)); cardGeo.setAttribute('normal', new BufferAttribute(st.N, 3, true)); cardGeo.setAttribute('color', new BufferAttribute(on.C, 3));
     cardGeo.setAttribute('uv', new BufferAttribute(st.U, 2)); cardGeo.setAttribute('skinIndex', new BufferAttribute(on.SI, 4)); cardGeo.setAttribute('skinWeight', new BufferAttribute(on.SW, 4)); cardGeo.setIndex(new BufferAttribute(st.I, 1));
@@ -1050,7 +1079,7 @@ export function human(o = {}) {
       const d = cam.position.distanceTo(root.getWorldPosition(wp)), px = 1.8 * root.scale.y / (2 * Math.max(.1, d) * Math.tan((cam.fov || 50) * PI / 360)) * screenH * (DETAIL[HD.tier] ?? 1);
       root.lod = px > (cur === 0 ? 190 : 230) ? 0 : px > (cur <= 1 ? 48 : 60) ? 1 : 2;
       // (the strands: all of them with the head filling much of the screen, a share of them further off, each drawn as much thicker: human-strands.js)
-      if (strandMesh) strandMesh.userData.gsKeep = Math.max(.0625, Math.min(1, px / 5000));
+      if (strandMesh) strandMesh.userData.gsKeep = Math.max(.0625, Math.min(HD.strandShare ?? STRANDS[HD.tier] ?? 1, px / 5000));
       return root.lod;
     };
     const gear = {};

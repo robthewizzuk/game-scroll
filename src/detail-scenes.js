@@ -862,6 +862,62 @@ function faces({ gs, size }) {
   };
 }
 
+/* ---------- hair: grown hair close up, its strands at each share a phone tier draws ---------- */
+// (the tour's "Hair only": four people with grown hair (long, a bob, a man's short hair and beard, a bun) close up in the sun, flown with no
+// strands (the hair's sculpted body alone), then a quarter, half and all of each head's strands, gs.hd's HD.strandShare, the most a head
+// draws: human.js STRANDS gives each quality tier its share, and these runs say what each costs the phone's graphics chip)
+function hair({ gs, HD, size }) {
+  const T = gs.THREE, { human } = gs.models, v = new gs.hd.HDView({ bg: '#9ab4d0', fog: 0, amb: .35, fov: 30 });
+  const sun = gs.hd.sun('#fff2d8', 2.4, 3, [.55, .8, .7]); sun.softShadows(1); v.scene.add(sun, sun.target); v.sun = sun;
+  const ground = new T.Mesh(new T.PlaneGeometry(60, 60).rotateX(-Math.PI / 2), gs.hd.pbr('#6f7466', { rough: .9 })); ground.receiveShadow = true; v.scene.add(ground);
+  const WHO = [{ seed: 71, sex: 'f', age: 29, hairStyle: 'long', hair: '#4a2e1c' }, { seed: 72, sex: 'f', age: 34, hairStyle: 'short', hair: '#151210' }, { seed: 73, age: 44, hairStyle: 'short', hair: '#2e2116', beard: .45 }, { seed: 74, sex: 'f', age: 55, hairStyle: 'bun', hair: '#6b5a48' }];
+  const N = Math.max(2, Math.round(WHO.length * Math.min(1, size))), GAP = 1.4, specs = on => WHO.slice(0, N).map(w => ({ ...w, look: 'real', ...(on ? {} : { hairStrands: false }) }));
+  const line = new T.Group(); v.scene.add(line);
+  const made = new Set(), share0 = HD.strandShare; let who = [], strands = 0;
+  const sum = { n: 0, ms: 0, t: 0 };
+  const enter = share => async draw => {
+    const on = share > 0, kind = on ? 'strands' : 'none'; let build = null;
+    if (!made.has(kind)) {
+      const t0 = performance.now(); let done = false, err = null;
+      human.ready(specs(on)).then(() => { done = true; }, e => { err = e; done = true; });
+      await until(draw, () => done); if (err) throw err; if (!done) throw new Error('the people were not sculpted in time');
+      made.add(kind); build = performance.now() - t0;
+      line.clear(); strands = 0;
+      who = specs(on).map((s, i) => { const f = human(s); f.position.set((i - (N - 1) / 2) * GAP, 0, 0); f.rig.play('idle', { fade: 0 }); line.add(f); strands += f.strands?.geometry.index.count / 6 || 0; return f; });
+    }
+    HD.strandShare = on ? share : share0;
+    sum.n = sum.ms = 0; sum.t = 0;
+    for (let i = 0; i < 4; i++) await draw();
+    return build != null ? { build, note: `${num(N)} people sculpted` } : null;
+  };
+  const at = new T.Vector3();
+  return {
+    v, holds: `${num(N)} people with grown hair (long, a bob, a man's short hair and beard, a bun), each close up in turn, the head filling the screen`,
+    modes: [
+      { key: 'none', name: 'no strands', enter: enter(0) },
+      { key: 'quarter', name: 'a quarter of the strands', enter: enter(.25) },
+      { key: 'half', name: 'half the strands', enter: enter(.5) },
+      { key: 'all', name: 'all the strands', enter: enter(1) },
+    ],
+    pairs: [['none', 'quarter', 'a quarter of the strands against none'], ['none', 'half', 'half the strands against none'], ['none', 'all', 'all the strands against none']],
+    // six seconds a head: the camera 60 cm off, going round it from the side to the back, the sun on it
+    path(t, cam) {
+      const dt = t > sum.t ? Math.min(.1, t - sum.t) : 0; sum.t = t;
+      const i = Math.floor(t / 6) % N, f = who[i]; if (!f) return;
+      const t0 = performance.now();
+      for (const g of who) { g.rig.update(dt); g.see?.(cam, 800); }
+      sum.ms += performance.now() - t0; sum.n++;
+      f.bones.head.getWorldPosition(at); at.y += .02;
+      const u = (t % 6) / 6, a = .4 + 2.4 * u, d = .6;
+      cam.position.set(at.x + Math.sin(a) * d, at.y + .06, at.z + Math.cos(a) * d); cam.lookAt(at); cam.updateMatrixWorld();
+      if (u < .02) v.cut?.();
+      sun.follow(at.x, at.y, at.z);
+    },
+    tell() { return `${num(strands)} strand segments over ${num(who.length)} heads${HD.strandShare != null ? `, ${Math.round(HD.strandShare * 100)}% drawn at most` : ''}${sum.n ? `, posed in ${(sum.ms / sum.n).toFixed(2)} ms a frame` : ''}`; },
+    dispose() { HD.strandShare = share0; line.removeFromParent(); clear(v); },
+  };
+}
+
 /* ---------- street: a city that holds up close ---------- */
 function street({ gs, size }) {
   const { City } = gs.city, v = new gs.hd.HDView({ bg: '#8a98b0', fog: .0022, env: .5, amb: .5, fov: 60 });
@@ -1518,6 +1574,7 @@ export const SCENES = [
   ['parade', 'Parade', 'smaller meshes', parade],
   ['lineup', 'Line-up', 'people that move: steps, weight, a live face and hands', lineup],
   ['faces', 'Faces', 'people close up: the clean look against the real one', faces],
+  ['hair', 'Hair', 'grown hair close up: its strands drawn in full, half, a quarter and none', hair],
   ['street', 'Street', 'a city that holds up close: rooms behind the windows, real and parked cars, sculpted people, the street dressed', street],
   ['night', 'Night', 'lamps with shadows, shaped headlights, neon', night],
   ['cars', 'Cars', 'cars up close: seats behind the glass, paint, dirt and rain, dents and broken glass', cars],

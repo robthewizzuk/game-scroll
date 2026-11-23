@@ -34,7 +34,7 @@ import { prefs } from './kit/prefs.js';
 
 const SLOW_MS = 25, FREEZE_MS = 70;   // the same lines src/perf.js draws
 const EARLY_MS = 2000;                // a freeze this soon after Play is the round starting up, not play
-const LOAD_LIMIT = 40, PLUGIN_LIMIT = 4000, LAST_KEY = 'gs_tour_last', SCENES = 'scenes', TRACED = 'traced', GSSR = 'gssr';
+const LOAD_LIMIT = 40, PLUGIN_LIMIT = 4000, LAST_KEY = 'gs_tour_last', SCENES = 'scenes', TRACED = 'traced', GSSR = 'gssr', HAIR = 'hair';
 const ERAS = { console: 'Console', nextgen: 'Next Gen', ar: 'AR', board: 'Board' };
 const is3D = g => !!ERAS[g.era];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -323,9 +323,9 @@ let running = null;
  */
 /** The engine test scenes' own module (src/detail-tour.js), for tests of its report. */
 export const scenesKit = () => import('./detail-tour.js');
-export async function runTour(driver, { ids = null, seconds = 20, full = true, sound: loud = false, plugins = true, onStep = null, onPlay = null, signal = {}, scenes = false, size = 1, only = null, traced = false, gssr = false } = {}) {
+export async function runTour(driver, { ids = null, seconds = 20, full = true, sound: loud = false, plugins = true, onStep = null, onPlay = null, signal = {}, scenes = false, size = 1, only = null, traced = false, gssr = false, hair = false } = {}) {
   if (running) return running;
-  if (scenes) return running = import('./detail-tour.js').then(m => m.runScenes(driver, { seconds: clamp(+seconds || 20, 1, 120), size, only, onStep, onPlay, signal, traced, gssr })).finally(() => { running = null; });
+  if (scenes) return running = import('./detail-tour.js').then(m => m.runScenes(driver, { seconds: clamp(+seconds || 20, 1, 120), size, only, onStep, onPlay, signal, traced, gssr, hair })).finally(() => { running = null; });
   const all = driver.games(), list = (ids ? ids.map(id => all.find(g => g.id === id)).filter(Boolean) : all.filter(is3D));
   const o = { seconds: clamp(+seconds || 20, 1, 120), full: !!full, stopped: () => !!signal.stop };
   return running = (async () => {
@@ -424,8 +424,8 @@ export function openTour(driver) {
   if (running) return;
   const all = driver.games(), choice = sets(all).filter(([, , list]) => list.length), last = store.get(LAST_KEY, null);
   // (not games: the Next Gen engine's detail systems, off and on; the ray tracing scene alone, the hall, six ways; and
-  // GSSR's parts switched off in turn in two scenes; src/detail-tour.js. The number in brackets is how many scenes.)
-  if (all.some(g => g.era === 'nextgen')) choice.push([SCENES, 'Engine test scenes', Array(21).fill(0)], [TRACED, 'Ray tracing only', [0]], [GSSR, 'GSSR upscaling', [0, 0]]);
+  // GSSR's parts switched off in turn in two scenes; the hair alone at four strand shares; src/detail-tour.js. The number in brackets is how many scenes.)
+  if (all.some(g => g.era === 'nextgen')) choice.push([SCENES, 'Engine test scenes', Array(21).fill(0)], [TRACED, 'Ray tracing only', [0]], [GSSR, 'GSSR upscaling', [0, 0]], [HAIR, 'Hair only', [0]]);
   const el = document.createElement('dialog'); el.className = 'qa-panel tour';
   el.innerHTML = `<div class="qa-head"><b>PHONE TEST TOUR</b><span></span><button class="qa-x" aria-label="Close">✕</button></div>
     <p class="qa-help">A bot plays each game on this phone and times every frame, then every native part of the app is asked whether it still answers. You get one report to copy. Nothing the bot does is kept: no saves, best scores, credits or leaderboard scores.</p>
@@ -439,13 +439,14 @@ export function openTour(driver) {
     <div class="qa-actions"><button class="tour-go">Start</button>${last ? '<button class="qa-lab tour-last">Last report</button>' : ''}</div>`;
   document.body.appendChild(el);
   const set = el.querySelector('.tour-set'), secs = el.querySelector('.tour-secs'), est = el.querySelector('.tour-est');
-  const picked = () => choice.find(([k]) => k === set.value)[2], rt = () => set.value === TRACED, up = () => set.value === GSSR, scenes = () => set.value === SCENES || rt() || up();
+  const picked = () => choice.find(([k]) => k === set.value)[2], rt = () => set.value === TRACED, up = () => set.value === GSSR, hr = () => set.value === HAIR, scenes = () => set.value === SCENES || rt() || up() || hr();
   const paint = () => {
     for (const t of el.querySelectorAll('.tour-tick')) t.hidden = scenes();   // (full screen and sound are for games)
     // (forty-seven runs where the forest and the open city fly four each and the town, the yard, the hall, the square and the coast three each, on WebGPU; each has a few seconds of getting ready before it)
     // (the hall three times on WebGPU, with the traced copy of the hall made before the third)
     // (two scenes five times each: a few seconds of getting ready before each run)
-    est.textContent = up() ? `Two of the engine test scenes, each flown through for ${secs.value} seconds five ways: with GSSR (the upscaler) as games have it, with each of its parts switched off in turn, with Qualcomm's SGSR 2 as it was and with no GSSR, to see what each part costs this phone's graphics chip: about ${Math.max(1, Math.round((10 * (+secs.value + 9) + 40) / 60))} min. Leave the phone on a table with the screen on.`
+    est.textContent = hr() ? `The hair scene alone: four people with grown hair (long, a bob, a man's short hair and beard, a bun) close up in the sun, flown through for ${secs.value} seconds four ways, with no strands, a quarter, half and all of them (strands are drawn with WebGPU only), to see what the hair costs this phone's graphics chip: about ${Math.max(1, Math.round((4 * (+secs.value + 8) + 30) / 60))} min, and longer the first time, while the people are made. Leave the phone on a table with the screen on.`
+      : up() ? `Two of the engine test scenes, each flown through for ${secs.value} seconds five ways: with GSSR (the upscaler) as games have it, with each of its parts switched off in turn, with Qualcomm's SGSR 2 as it was and with no GSSR, to see what each part costs this phone's graphics chip: about ${Math.max(1, Math.round((10 * (+secs.value + 9) + 40) / 60))} min. Leave the phone on a table with the screen on.`
       : rt() ? `The ray tracing scene alone: a polished hall, flown through for ${secs.value} seconds six ways, with no reflections, with reflections worked out from the screen and ray traced without and with Ray Regeneration, then from the screen and ray traced again at 60 frames a second as games are (the ray traced runs need WebGPU): about ${Math.max(1, Math.round((6 * (+secs.value + 8) + 20) / 60))} min, and longer the first time, while the traced copy of the hall is made. Leave the phone on a table with the screen on.`
       : scenes() ? `Twenty-one scenes, each flown through for ${secs.value} seconds with one of the engine's systems off, then on: about ${Math.max(1, Math.round((47 * (+secs.value + 8) + 80) / 60))} min, and longer the first time, while the systems build what they need. Leave the phone on a table with the screen on.`
       : `${picked().length} games, ${howLong(picked().length, +secs.value)}. Leave the phone on a table with the screen on; AR games may ask for the camera.`;
@@ -455,7 +456,7 @@ export function openTour(driver) {
   el.addEventListener('close', () => el.remove());
   if (last) el.querySelector('.tour-last').onclick = () => { el.close(); showReport(last, driver); };
   el.querySelector('.tour-go').onclick = async () => {
-    const what = scenes(), traced = rt(), gssr = up(), ids = what ? [] : picked().map(g => g.id), seconds = +secs.value, loud = el.querySelector('.tour-loud').checked, full = el.querySelector('.tour-full').checked;
+    const what = scenes(), traced = rt(), gssr = up(), hair = hr(), ids = what ? [] : picked().map(g => g.id), seconds = +secs.value, loud = el.querySelector('.tour-loud').checked, full = el.querySelector('.tour-full').checked;
     el.close();
     // while it runs: a small bar over the top of the app, out of the game's way
     const bar = document.createElement('div'); bar.className = 'tour-bar'; bar.setAttribute('role', 'status');
@@ -466,7 +467,7 @@ export function openTour(driver) {
     let step = { i: 0, n: ids.length || 1, game: null }, shown = -1;
     try {
       const result = await runTour(driver, {
-        ids, seconds, full, sound: loud, signal, scenes: what, traced, gssr,
+        ids, seconds, full, sound: loud, signal, scenes: what, traced, gssr, hair,
         onStep(s) { step = s; shown = -1; now.textContent = `${s.i + 1} of ${s.n} · ${s.game.title} · ${s.what || 'loading'}`; meter.style.width = `${100 * s.i / s.n}%`; },
         onPlay({ played }) { const sec = Math.floor(played); if (sec === shown || signal.stop) return; shown = sec; now.textContent = `${step.i + 1} of ${step.n} · ${step.game.title} · ${sec} s`; meter.style.width = `${100 * (step.i + played / seconds) / step.n}%`; },
       });

@@ -27,7 +27,7 @@ export const GROOMS = new Set(['short', 'long', 'bun']);
 // lock: a lock's radius; space: how far apart the guides' roots are
 const STYLES = {
   long: { part: true, len: [.3, .42], side: 1, to: -.19, toZ: .04, ends: .03, bend: .028, lift: .3, lay: 0, thick: .0105, over: .09, feather: .09, thin: .0115, rag: 3, fade: .14, lock: .0078, space: .0098, rest: .012, clear: [.066, .134, .08, -.03] },
-  bob: { part: true, len: [.2, .3], side: 1, to: -.082, toZ: .2, ends: .012, bend: .034, lift: .4, lay: 0, thick: .0105, over: .07, melt: .0075, feather: .012, bare: .006, lock: .0078, space: .0098, rest: 0, clear: [.062, .1, .078, -.04] },
+  bob: { part: true, len: [.2, .3], side: 1, to: -.082, toZ: .2, ends: .012, bend: .034, lift: .4, lay: 0, thick: .0105, over: .07, melt: .0055, feather: .012, bare: .006, under: .5, crown: .45, uneven: .35, stray: .06, lock: .0078, space: .0098, rest: 0, clear: [.062, .1, .078, -.04] },
   short: { part: false, len: [.04, .058], side: .34, to: null, ends: 0, bend: .09, lift: .24, lay: .45, thick: .004, over: .03, lock: .0056, space: .0082, rest: 0, clear: null },
   bun: { part: false, len: [.2, .2], side: 1, to: null, ends: 0, bend: 1e9, lift: .06, lay: .6, thick: .003, over: .05, lock: .005, space: .0098, rest: 0, clear: null },
 };
@@ -114,7 +114,8 @@ export function groomOf({ d, line, HC, style = 'short', fem = false, seed: s0 = 
     const lift = (S.lift * (.7 + .6 * rnd()) + (opts.lift || 0)) * (1 - .6 * edge), cl = Math.cos(lift), sl = Math.sin(lift);
     let dx = F[0] * cl + n0[0] * sl, dy = F[1] * cl + n0[1] * sl, dz = F[2] * cl + n0[2] * sl;
     // where its end is cut: a height (lower at the back than beside the face), each lock's a little its own
-    const endY = S.to == null ? -1e9 : HC[1] + S.to + (rnd() - .5) * 2 * S.ends * (opts.ends ?? 1), thick = S.thick * (.35 + .65 * layer) * (opts.thick ?? 1);
+    // (and how far out it lies: a bob stands up off the crown a little more, and its outer hair is longer, its inner shorter, so it is cut in layers)
+    const crown = 1 + (S.crown || 0) * ss(.05, .1, hy), endY = S.to == null ? -1e9 : HC[1] + S.to + (rnd() - .5) * 2 * S.ends * (opts.ends ?? 1) + (S.under ? .012 * (1 - layer) : 0), thick = S.thick * (.35 + .65 * layer) * crown * (opts.thick ?? 1);
     const p = [root.slice()], nn = [n0], ss_ = [0]; let x = root[0], y = root[1], z = root[2], s = 0, free = 0, hem = 1e9;
     // (the hair's body ends at an even line a little above where most of its ends are; below it there are only strands)
     const hemY = S.to == null ? -1e9 : HC[1] + S.to + .5 * S.ends;
@@ -137,6 +138,9 @@ export function groomOf({ d, line, HC, style = 'short', fem = false, seed: s0 = 
         if (S.rest) len = mn(len, s + S.rest * (.4 + rnd())); }
       if (clear && s > .012) { const cd = clear(qx, qy, qz) - .004 * layer; if (cd < 0) { const gx = clear(qx + E, qy, qz) - clear(qx - E, qy, qz), gy = clear(qx, qy + E, qz) - clear(qx, qy - E, qz), gz = clear(qx, qy, qz + E) - clear(qx, qy, qz - E), gl = hyp(gx, gy, gz) || 1, w = -cd * ss(.012, .03, s);
         qx += gx / gl * w; qy += gy / gl * w; qz += gz / gl * w; const dn = (dx * gx + dy * gy + dz * gz) / gl; if (dn < 0) { dx -= dn * gx / gl; dy -= dn * gy / gl; dz -= dn * gz / gl; } } }
+      // (a bob's ends turned under: over its last few centimetres each hair curves in toward the neck, as a bob is blow-dried round a brush;
+      // hanging straight to a cut, its edge had been the rim of a helmet)
+      if (S.under) { const left = qy - (endY - (S.toZ || 0) * (qz - HC[2])), w = S.under * ss(.04, .005, left) * STEP / .012; let ix = -qx, iz = HC[2] - .02 - qz; const il = hyp(ix, iz) || 1; dx += ix / il * w; dz += iz / il * w; dy -= .3 * w; }
       { const l = hyp(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; }
       // (the way out from the hair there: off the head where it lies on it, else away from the neck's middle line)
       if (!nx && !ny && !nz) { nx = qx; nz = qz - (HC[2] - .02); const l = hyp(nx, nz) || 1; nx /= l; nz /= l; ny = 0; }
@@ -146,7 +150,7 @@ export function groomOf({ d, line, HC, style = 'short', fem = false, seed: s0 = 
       if (hem > 1e8 && y < hemY - (S.toZ || 0) * (z - HC[2])) hem = s;
     }
     if (p.length < 3) return null;
-    const L = ss_[ss_.length - 1], lock = S.lock * (.8 + .4 * rnd()) * (opts.lock ?? 1);
+    const L = ss_[ss_.length - 1], lock = S.lock * (1 - (S.uneven || .2) + 2 * (S.uneven || .2) * rnd()) * (opts.lock ?? 1);   // (each lock its own thickness: a bob's more so, or its body is one smooth shell)
     // the lock's radius: thin where it leaves the scalp (no step at the root), full along it, tapering to its tip
     // (its body ends a little before its hairs do, still thick: the last of it is strands alone. Tapered to a point, the ends of long
     // hair had hung like drips of wax)

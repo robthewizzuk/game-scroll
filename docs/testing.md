@@ -141,6 +141,7 @@ and a job in `.github/workflows/game-pr-check.yml` with `if: needs.plan.outputs.
 | Every 3D game and every native plugin on a real phone | the phone test tour: QA panel › Phone test tour (see below) | about 25 min for the 56 3D games |
 | What the engine's detail systems gain on a real phone's graphics chip | the tour's engine test scenes: QA panel › Phone test tour › Engine test scenes (see below) | about 21 min |
 | What ray traced reflections cost on a real phone's graphics chip | the hall alone: QA panel › Phone test tour › Ray tracing only (see below) | about 2 min |
+| What hair strands cost on a real phone's graphics chip | the hair alone: QA panel › Phone test tour › Hair only (see below) | about 2 min |
 | What each part of GSSR (the upscaler) costs on a real phone's graphics chip | two scenes seven ways: QA panel › Phone test tour › GSSR upscaling (see below) | about 7 min |
 | The tour itself (`src/tour.js`, `src/detail-tour.js`, the guest in `src/main.js`) | `node scripts/app-test.cjs tour scenes` (`tour`: the guest, the report and the sheet; `scenes`: the engine test scenes) | about 4 min |
 | Everything (before a big engine PR) | `node scripts/smoke.cjs` (all 162 games) | about 3.5 min |
@@ -526,6 +527,15 @@ scenes, `only: ['valley']` for one); `node scripts/app-test.cjs scenes` flies sm
 counts, the stage, and that the feed comes back as it was. A new detail system gets a scene in
 `src/detail-scenes.js`: `[key, name, what it tries, make]`, where `make({ gs, HD, size, gpu })` gives
 `{ v, holds, modes: [{ key, name, enter(draw) }], path(t, cam), tell(), dispose() }`.
+
+### Hair alone on a phone
+
+Under **Play**, **Hair only** flies just the **hair** scene (not one of the full tour's scenes): four people with
+grown hair (long, a bob, a man's short hair and beard, a bun) close up in the sun, with no strands (the hair's
+sculpted body alone), then a quarter, half and all of each head's strands (`HD.strandShare`, the most a head draws),
+about 2 minutes at 20 seconds a run. Read `= all the strands against none` (and the quarter and half lines) for
+what the strands cost the phone's chip; `STRANDS` in `src/kit/models/human.js` gives each quality tier its share.
+Its header says `engine test scenes, hair`; `__gs.tour({ scenes: true, hair: true })` in tests.
 
 ### Ray tracing alone on a phone
 
