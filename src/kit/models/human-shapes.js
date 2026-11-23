@@ -6,12 +6,14 @@
 // Kit use only: games reach it as gs.models.human.
 import { Loft, mesh as meshOf, thin, thickness, ready, smin, lumps, stamp, thinReady } from './field.js';
 export { thinReady };
-import { head as headOf, eyeOf, mouthY, noseOf, mouthAt, eyeRim, browOf, faceBones, faceShare, partLips, mouthInside, lidPlan, eyeParts, lipLine, mouthHalf, beardArea, ss, bump, HC, Hd, EYE, ES, esOf, CORNER, MOUTH, JAW, HEAD_STAMP } from './human-head.js';
+import { head as headOf, eyeOf, mouthY, noseOf, mouthAt, eyeRim, browOf, faceBones, faceShare, partLips, mouthInside, lidPlan, eyeParts, lipLine, mouthHalf, beardArea, ss, bump, HC, Hd, EYE, ES, esOf, CORNER, MOUTH, JAW, HEAD_STAMP, outside, LINE_F, LINE_M } from './human-head.js';
 import { SEAM, seamUV } from './human-paint.js';
 import { hairStrips, hairGuides } from './human-hair.js';
 import { hairStrands } from './human-strands.js';
+import { groomKept, groomKeep } from './human-groom.js';
 import { armourPieces, armourShapes, ARMOUR_STAMP } from './human-armour.js';
 import { row, easeOf, torsoOf, torsoForms, sleeveRows, capOf, seatOf, seatRounds, legRows, hoseRows, quilt, lowRows, shaftRows, gaiterRows, neckRows, neckOpening, over, FOOT, BODY_STAMP } from './human-body.js';
+export { outside, LINE_F, LINE_M };
 export { ss, bump, HC, EYE, eyeOf, mouthY, noseOf, ES, esOf, CORNER, MOUTH, JAW, mouthAt, eyeRim, browOf, faceBones, lipLine, mouthHalf, beardArea };
 
 const PI = Math.PI, sin = Math.sin, cos = Math.cos, abs = Math.abs;
@@ -783,8 +785,11 @@ export function sculpt({ kind, a }) {
     // (a real face's hair: the strips laid over it close up, worked out here with the head, human-hair.js)
     // (and its strands, for WebGPU close up: human-strands.js. Curly and Afro hair take the short hair's strips on WebGL)
     if (f.real && a.hair && a.hair !== 'bald' && !a.hat) {
-      const fem = f.soft > .5, st = hairStrips(p, { style: a.hair === 'afro' || a.hair === 'curly' ? 'short' : a.hair, fem }); if (st) p.strips = st;
-      const sd = hairStrands(p, { style: a.hair, fem, curl: a.curl || 0 }); if (sd) p.strands = sd;
+      // (a grown head of hair, human-groom.js: made with the head's shapes, human-head.js head(), and kept for these)
+      const fem = f.soft > .5, groom = groomKept(JSON.stringify(a)), st = hairStrips(p, { style: a.hair === 'afro' || a.hair === 'curly' ? 'short' : a.hair, fem, groom }); if (st) p.strips = st;
+      const sd = hairStrands(p, { style: a.hair, fem, curl: a.curl || 0, groom }); if (sd) p.strands = sd;
+      if (groom) p.grown = 1;   // (its hair is grown: human.js colours its hairline and scalp for that)
+      groomKeep(null, null);
     }
     return p;
   }

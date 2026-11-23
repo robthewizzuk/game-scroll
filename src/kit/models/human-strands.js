@@ -25,19 +25,27 @@ export const CURLS = { straight: 0, wavy: .35, curly: .7, coily: 1 };
  * hair's own shade inside it and at the roots), pig (8 bits: each strand's own number, which human.js turns to a white strand of a grey head
  * or not), I (triangles), strands (how many) }.
  */
-export function hairStrands(head, { style = 'short', fem = false, curl = 0, budget = style === 'afro' ? 150000 : 90000, seed: s0 = 11 } = {}) {
-  const afro = style === 'afro', curly = style === 'curly', long = style === 'long', coils = curl > .8;
-  const g = hairGuides(head, { style: afro || curly ? 'short' : style, fem, space: long ? .0062 : .0058, edgeSpace: coils ? .0045 : .0032, seed: s0 });
+export function hairStrands(head, { style = 'short', fem = false, curl = 0, groom = null, budget = style === 'afro' ? 150000 : groom ? 160000 : 90000, seed: s0 = 11 } = {}) {
+  const afro = style === 'afro', curly = style === 'curly', long = style === 'long', coils = curl > .8, grown = !!groom;
+  const g = hairGuides(head, { style: afro || curly ? 'short' : style, fem, space: long ? .0062 : .0058, edgeSpace: coils ? .0045 : .0032, seed: s0, groom });
   if (!g) return null;
-  const { cards, rnd } = g;
+  const { cards, rnd } = g, bodyF = g.field || null;
   // each guide's middle line, measured: its points, the ways they face and lie, and how far along each is
   const lines = cards.map(c => {
     const sp = c.spine, L = sp.length, p = [], n = [], cum = [0];
-    for (let k = 0; k < L; k++) { p.push(sp[k].p); n.push(sp[k].n); if (k) cum.push(cum[k - 1] + hyp(sp[k].p[0] - sp[k - 1].p[0], sp[k].p[1] - sp[k - 1].p[1], sp[k].p[2] - sp[k - 1].p[2])); }
-    return { c, p, n, cum, len: cum[L - 1], at: sp.map(q => q.at), skin: sp.map(q => !!q.skin), lies: !!sp[L - 1].lies, wave: rnd() * PI * 2, lean: rnd() - .5, puff: rnd(), tone: .8 + .34 * rnd() };
+    // (a grown lock, human-groom.js: its middle line and its radius along it, which the strands are grown round)
+    for (let k = 0; k < L; k++) { const q = grown ? sp[k].c : sp[k].p; p.push(q); n.push(sp[k].n); if (k) cum.push(cum[k - 1] + hyp(q[0] - p[k - 1][0], q[1] - p[k - 1][1], q[2] - p[k - 1][2])); }
+    // (a grown lock's strands go round its middle line by the way the hair faces there, so that way is carried along the lock, turning only
+    // slowly toward the surface's own: point by point it tipped this way and that, and a strand out at the lock's side went with it in kinks)
+    if (grown) for (let k = 1; k < L; k++) {
+      const a = p[k - 1], b = p[k], o = n[k - 1], w = n[k]; let tx = b[0] - a[0], ty = b[1] - a[1], tz = b[2] - a[2]; const tl = hyp(tx, ty, tz) || 1; tx /= tl; ty /= tl; tz /= tl;
+      let mx_ = o[0] + (w[0] - o[0]) * .15, my = o[1] + (w[1] - o[1]) * .15, mz = o[2] + (w[2] - o[2]) * .15; const dn = mx_ * tx + my * ty + mz * tz; mx_ -= dn * tx; my -= dn * ty; mz -= dn * tz;
+      const ml = hyp(mx_, my, mz); n[k] = ml > 1e-6 ? [mx_ / ml, my / ml, mz / ml] : o;
+    }
+    return { c, p, n, cum, rr: grown ? sp.map(q => q.r) : null, len: cum[L - 1], at: sp.map(q => q.at), skin: sp.map(q => !!q.skin), lies: !!sp[L - 1].lies, wave: rnd() * PI * 2, lean: rnd() - .5, puff: rnd(), tone: .8 + .34 * rnd() };
   });
   // a point d along a line (on past its end the way it was going): its place, the way the hair faces, along and across
-  const Q = { p: [0, 0, 0], n: [0, 0, 0], t: [0, 0, 0], s: [0, 0, 0], at: 0, skin: false };
+  const Q = { p: [0, 0, 0], n: [0, 0, 0], t: [0, 0, 0], s: [0, 0, 0], at: 0, skin: false, r: 0 };
   const along = (l, d) => {
     const { p, n, cum } = l, L = p.length; let k = 0; while (k < L - 2 && cum[k + 1] < d) k++;
     const span = (cum[k + 1] - cum[k]) || 1e-6, f = (d - cum[k]) / span, a = p[k], b = p[k + 1], na = n[k], nb = n[k + 1];
@@ -46,7 +54,7 @@ export function hairStrands(head, { style = 'short', fem = false, curl = 0, budg
     let nx = Q.n[0], ny = Q.n[1], nz = Q.n[2]; const dn = nx * tx + ny * ty + nz * tz; nx -= dn * tx; ny -= dn * ty; nz -= dn * tz; const nl = hyp(nx, ny, nz) || 1;
     Q.n[0] = nx / nl; Q.n[1] = ny / nl; Q.n[2] = nz / nl; Q.t[0] = tx; Q.t[1] = ty; Q.t[2] = tz;
     Q.s[0] = ty * Q.n[2] - tz * Q.n[1]; Q.s[1] = tz * Q.n[0] - tx * Q.n[2]; Q.s[2] = tx * Q.n[1] - ty * Q.n[0];
-    Q.at = l.at[f < .5 ? k : k + 1]; Q.skin = l.skin[f < .5 ? k : k + 1]; return Q;
+    Q.at = l.at[f < .5 ? k : k + 1]; Q.skin = l.skin[f < .5 ? k : k + 1]; if (l.rr) Q.r = l.rr[k] + (l.rr[k + 1] - l.rr[k]) * mn(1, mx(0, f)); return Q;
   };
 
   // ---- how the hair is: how far it stands off the sculpted hair, how its locks gather, how it curls and waves
@@ -57,30 +65,53 @@ export function hairStrands(head, { style = 'short', fem = false, curl = 0, budg
   const total = lines.reduce((a, l) => a + (l.c.edge ? 0 : l.len), 0) || 1, per = mx(5, mn(64, Math.round(budget * (afro ? .15 : .85) * SEG / (total * (coils ? .5 : 1)))));
   const strands = [];
   for (const l of lines) {
-    const c = l.c, edge = !!c.edge, K = edge ? (coils ? 2 : 3) : per;
-    for (let j = 0; j < K; j++) {
-      const a = (rnd() * 2 - 1), u = edge ? .2 * rnd() : rnd() ** .8, stray = !edge && rnd() < .045, ph = rnd() * PI * 2, cr = CR * (.6 + .8 * rnd()), cp = CP * (.75 + .5 * rnd());
+    // (a grown lock's end: more strands over its last part alone, all round it and through it, so where its body stops the lock goes on as
+    // a brush of hairs, each ending at its own length)
+    const c = l.c, edge = !!c.edge, K = edge ? (coils ? 2 : 3) : per, KT = grown && !edge && l.len > .1 ? 22 : 0;
+    for (let j = 0; j < K + KT; j++) {
+      const tipS = j >= K, d0 = tipS ? mx(0, mn(c.body ?? l.len, l.len) - .025 - .05 * rnd()) : 0;
+      const a = (rnd() * 2 - 1), u = edge ? .2 * rnd() : rnd() ** .8, stray = !edge && rnd() < (grown ? .03 : .045), ph = rnd() * PI * 2, cr = CR * (.6 + .8 * rnd()), cp = CP * (.75 + .5 * rnd());
+      // (round a grown lock: which way out from its middle a strand lies, most of them on the side that shows, and how far out, a few beyond
+      // its surface; and no hair is a ruled line: each wanders a millimetre or so either way along its length, its own way)
+      const th = grown ? (rnd() * 2 - 1) * (tipS ? PI : 1.9) : 0, rho = grown ? (tipS ? .3 + .8 * rnd() : 1.02 + .35 * u * u) : 0, ws = Math.sin(th), wc = Math.cos(th);
+      const wa = grown ? (.0005 + .0011 * rnd()) * (1 + curl) : 0, wl = .03 + .05 * rnd(), wp = rnd() * 6.28, wq = rnd() * 6.28, hOver = .0023 + .003 * u * u * u + (stray ? .003 : 0);
       // (each strand its own length: a lock's strands end at different places, so its end is a soft brush, not a cut)
       // (coily hair's first hairs at the hairline short and tight, as it grows: long ones had lain on the forehead as loose squiggles)
       let L = mx(.004, (edge ? l.len * (.5 + .5 * rnd()) : l.len * (.72 + .36 * rnd())) * (stray ? 1.25 : 1) * (coils ? .55 + .45 * rnd() : 1));
       if (coils && edge) L = mn(L, .0045 + .002 * rnd());
       // (a lock whose ends lie on the forehead ends where it does: on past it, the longer strands and the strays had hung over the brow)
       if (l.lies) L = mn(L, l.len);
-      const n = mx(3, mn(28, Math.ceil(L / SEG) + 1)), W = c.wide * (edge ? .6 : .75), pts = [];
+      if (tipS) L = l.len * (.9 + .24 * rnd());
+      const n = mx(3, mn(28, Math.ceil((L - d0) / SEG) + 1)), W = c.wide * (edge ? .6 : .75), pts = [];
       let fx = 0, fy = 0, fz = 0;   // (the wander of a frizzy or stray strand, built up along it)
+      const ups = [];
       for (let k = 0; k < n; k++) {
-        const d = L * k / (n - 1), f = d / L, q = along(l, d), root = ss(0, edge ? .003 : .009, d);
-        const across = a * W * (1 - clump * f ** 1.4) + waveA * Math.sin(d / waveL * PI * 2 + l.wave) * root;
+        const d = d0 + (L - d0) * k / (n - 1), f = d / L, q = along(l, d), root = tipS ? 1 : ss(0, edge ? .003 : .009, d);
+        let across = a * W * (1 - clump * f ** 1.4) + waveA * Math.sin(d / waveL * PI * 2 + l.wave) * root;
         // (deep in the hair or near its top; a root sinks into the sculpted hair, so where a strand starts never shows. Coily hair stands up off it)
         let lift = edge ? (q.skin ? .00015 : .0004 + .0012 * u) : -.0012 + (.0012 + volume * u * (.35 + 1.3 * l.puff)) * root;
+        if (grown && !edge) { const R = mx(q.r, .0012) * rho + .0009, wv = wa * root; across = R * ws + wv * Math.sin(d / wl * 6.28 + wp) + waveA * Math.sin(d / waveL * PI * 2 + l.wave) * root; lift = -.0008 + (.0008 + R * wc) * root + wv * Math.sin(d / wl * 5.1 + wq); }
+        else if (grown) { across = a * .0022 * (1 - .5 * f); lift = .0002 + .0009 * u * root; }
         if (coils && !edge) lift += volume * .6 * root * (1 - f * .3);
         const cu = cr * root * (coils && edge ? .55 : 1), ca = ph + d / cp * PI * 2;
-        if (stray) { lift += .01 * f * f; fx += (rnd() - .5) * .0016 * f; fy += (rnd() - .5) * .0016 * f; fz += (rnd() - .5) * .0016 * f; }
+        if (stray && grown) lift += .006 * f * f;   // (a stray hair of grown hair stands off it and goes its lock's way: wandering by chance at each point it was a crack down the hair)
+        else if (stray) { lift += .01 * f * f; fx += (rnd() - .5) * .0016 * f; fy += (rnd() - .5) * .0016 * f; fz += (rnd() - .5) * .0016 * f; }
         else if (curl > .3) { const z = .0005 * curl * f; fx += (rnd() - .5) * z; fy += (rnd() - .5) * z; fz += (rnd() - .5) * z; }
-        const x = q.p[0] + q.n[0] * lift + q.s[0] * across + (q.s[0] * Math.cos(ca) + q.n[0] * Math.sin(ca)) * cu + fx;
-        const y = q.p[1] + q.n[1] * lift + q.s[1] * across + (q.s[1] * Math.cos(ca) + q.n[1] * Math.sin(ca)) * cu + fy;
-        const z = q.p[2] + q.n[2] * lift + q.s[2] * across + (q.s[2] * Math.cos(ca) + q.n[2] * Math.sin(ca)) * cu + fz;
+        let x = q.p[0] + q.n[0] * lift + q.s[0] * across + (q.s[0] * Math.cos(ca) + q.n[0] * Math.sin(ca)) * cu + fx;
+        let y = q.p[1] + q.n[1] * lift + q.s[1] * across + (q.s[1] * Math.cos(ca) + q.n[1] * Math.sin(ca)) * cu + fy;
+        let z = q.p[2] + q.n[2] * lift + q.s[2] * across + (q.s[2] * Math.cos(ca) + q.n[2] * Math.sin(ca)) * cu + fz;
+        // (a grown head of hair: its strands lie on the surface of its body, each at its own height over it; where they leave the scalp, and
+        // past the body's ends, they are where they grew)
+        let up = 0;
+        if (bodyF && !edge && !tipS && root > 0) { const want = (-.0004 + hOver) * root; for (let it = 0; it < 4; it++) { const fv = bodyF(x + q.n[0] * up, y + q.n[1] * up, z + q.n[2] * up); if (fv >= want || fv > .0075) break; up += (want - fv) * root; } }
+        ups.push(up);
         pts.push([x, y, z, q.n[0], q.n[1], q.n[2], q.at, f]);
+      }
+      // (how far each point was moved out, evened along the strand: each moved by itself, the strand went up and down from point to point
+      // over a body that is not smooth, and every other piece of it caught the light: rows of bright dashes over dark hair)
+      if (bodyF && !edge && !tipS) {
+        for (let pass = 0; pass < 3; pass++) { let prev = ups[0]; for (let k = 1; k < n - 1; k++) { const v = ups[k]; ups[k] = mx(v * .6, (prev + 2 * v + ups[k + 1]) / 4); prev = v; } }
+        for (let k = 0; k < n; k++) { const P = pts[k], m = ups[k]; P[0] += P[3] * m; P[1] += P[4] * m; P[2] += P[5] * m; }
       }
       strands.push({ pts, u, edge, r: (edge ? .000035 : .00006) * (.8 + .4 * rnd()), shade: (.9 + .2 * rnd()) * (edge ? 1 : l.tone), pig: Math.floor(rnd() * 256) });
     }

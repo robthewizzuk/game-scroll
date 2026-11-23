@@ -1,0 +1,58 @@
+// Kit test part "models-groom": node scripts/kit-test.mjs models-groom   (every part: npm run kit-test)
+import assert from 'node:assert/strict';
+
+// a real face's grown hair (human-groom.js): guide hairs from roots in the scalp inside the hairline, each walked the way its style is
+// combed, falling as hair falls and resting on the head and the shoulders; the hair's body is their locks melted together
+{
+  const F = await import('../../src/kit/models/field.js'); await F.thinReady;
+  const HH = await import('../../src/kit/models/human-head.js'), GR = await import('../../src/kit/models/human-groom.js'), { HC } = HH;
+  // a plain head to grow it on: a round skull and a neck (the real one is a face's own shape, as slow to make as a face)
+  const ball = (x, y, z) => { const qx = x / .078, qy = (y - HC[1] - .02) / .11, qz = (z - HC[2] + .01) / .098; return (Math.hypot(qx, qy, qz) - 1) * .078; };
+  const neck = (x, y, z) => Math.hypot(x, z - HC[2] + .02) - .055 + Math.max(0, y - HC[1] + .06) * 2, d = (x, y, z) => Math.min(ball(x, y, z), neck(x, y, z));
+  const grow = (style, fem, seed = 5) => GR.groomOf({ d, line: HH.outside(fem ? HH.LINE_F : HH.LINE_M), HC, style, fem, seed });
+  const body = g => g.guides.filter(q => !q.fine), fine = g => g.guides.filter(q => q.fine), tip = q => q.p[q.p.length - 1];
+  const mean = l => l.reduce((a, v) => a + v, 0) / (l.length || 1);
+
+  // ---- long hair: hundreds of guides and the hairline's fine hairs; none inside the head; it hangs to about the shoulders, straight down at its ends
+  { const g = grow('long', true), B = body(g), Fn = fine(g);
+    assert.ok(B.length > 350 && B.length < 1200 && Fn.length > 200, `long hair: ${B.length} guide hairs and ${Fn.length} fine ones at the hairline`);
+    let deep = 0, pts = 0; for (const q of g.guides) for (const p of q.p) { pts++; if (d(p[0], p[1], p[2]) < -.0015) deep++; }
+    assert.ok(deep === 0, `no hair runs through the head: ${deep} of ${pts} points more than 1.5 mm inside it`);
+    const roots = B.map(q => HH.outside(HH.LINE_F)(q.root[0], q.root[1], q.root[2]));
+    assert.ok(roots.every(e => e < 0), `every root is inside the hairline (the furthest out ${Math.max(...roots).toFixed(4)})`);
+    const ends = B.filter(q => q.root[1] > HC[1] + .05).map(q => tip(q)[1] - HC[1]), down = B.filter(q => q.len > .15).map(q => { const a = q.p[q.p.length - 3], b = tip(q), l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]); return (a[1] - b[1]) / l; });
+    assert.ok(mean(ends) < -.14 && mean(ends) > -.27 && Math.min(...ends) > -.34, `the hair from the top of the head ends about the shoulders: ${mean(ends).toFixed(3)} m from the middle of the head on average, the lowest ${Math.min(...ends).toFixed(3)}`);
+    assert.ok(mean(down) > .8, `it hangs: its ends point ${mean(down).toFixed(2)} of the way straight down`);
+    // (the face is kept clear: no hair across the eyes, the nose or the mouth)
+    let across = 0; for (const q of B) for (const p of q.p) if (Math.abs(p[0]) < .04 && p[2] > HC[2] + .07 && p[1] < HC[1] + .03 && p[1] > HC[1] - .1) across++;
+    assert.ok(across === 0, `no hair across the face: ${across} points`);
+    // (a parting: the hair on each side of it lies to its own side)
+    const wrong = B.filter(q => q.root[1] > HC[1] + .07 && q.root[2] > HC[2] - .04 && Math.abs(q.root[0] - g.partX) > .01 && Math.sign(tip(q)[0] - q.root[0]) !== Math.sign(q.root[0] - g.partX)).length;
+    assert.ok(wrong === 0, `away from the parting on both sides: ${wrong} locks cross it`);
+    // (each lock has a radius along it: none at the root, full along it, thinner for the locks rooted by the hairline; the fine hairs are short)
+    assert.ok(B.every(q => q.r.length === q.p.length && q.r[0] < .001 && Math.max(...q.r) < .012 && (q.edge > .05 || Math.max(...q.r) > .003)) && mean(Fn.map(q => q.len)) < .05, `locks ${(mean(B.map(q => Math.max(...q.r))) * 1000).toFixed(1)} mm in radius, the fine hairs ${(mean(Fn.map(q => q.len)) * 1000).toFixed(0)} mm long`);
+    // the same hair for the same head, another for another seed
+    const again = grow('long', true), other = grow('long', true, 9);
+    assert.ok(again.guides.length === g.guides.length && again.guides.every((q, i) => q.p.length === g.guides[i].p.length && q.p[q.p.length - 1][1] === tip(g.guides[i])[1]), 'the same hair grows on the same head every time');
+    assert.ok(other.guides.length !== g.guides.length || other.guides.some((q, i) => tip(q)[1] !== tip(g.guides[i])[1]), 'another seed, another head of hair');
+
+    // ---- its body: inside it along a lock, nothing far from the hair, cut off at the line where the body ends (below it strands alone)
+    const b = GR.groomBody(g), q = B.find(q => q.len > .2 && q.body > .15), k = q.s.findIndex(v => v > .1);
+    assert.ok(b.field(q.p[k][0], q.p[k][1], q.p[k][2]) < 0 && b.field(0, HC[1] + .3, 0) > 0 && b.field(.3, HC[1], 0) > 0, 'the body: a point on a lock is inside it, points off the head are not');
+    const low = B.map(q => tip(q)).filter(p => p[1] < HC[1] - .19), under = low.filter(p => b.field(p[0], p[1], p[2]) < 0).length;
+    assert.ok(low.length > 20 && under === 0, `the body ends above the hairs' ends: ${under} of the ${low.length} lowest tips are inside it`);
+    assert.ok(b.lo.every((v, a) => v < b.hi[a]) && b.hi[1] - b.lo[1] > .25 && typeof g.field === 'function', 'its box holds the hair, and the groom keeps the body for its strands');
+  }
+  // ---- a bob ends at the jaw; a man's short hair is short, shorter down the sides, and lies along the head
+  { const g = grow('short', true), ends = body(g).filter(q => q.root[1] > HC[1] + .05).map(q => tip(q)[1] - HC[1]);
+    assert.ok(g.style === 'bob' && mean(ends) < -.04 && mean(ends) > -.13, `a bob to the jaw: its ends ${mean(ends).toFixed(3)} m from the middle of the head`); }
+  { const g = grow('short', false), B = body(g), top = B.filter(q => q.root[1] > HC[1] + .09), side = B.filter(q => q.root[1] < HC[1] + .04);
+    assert.ok(g.style === 'short' && B.every(q => q.len < .075) && mean(top.map(q => q.len)) > mean(side.map(q => q.len)) * 1.7, `a man's short hair: ${(mean(top.map(q => q.len)) * 100).toFixed(1)} cm on top, ${(mean(side.map(q => q.len)) * 100).toFixed(1)} cm at the sides`);
+    const off = []; for (const q of B) off.push(d(...tip(q))); assert.ok(mean(off) < .012, `it lies along the head: its tips ${(mean(off) * 1000).toFixed(1)} mm off it on average`); }
+  // ---- a bun: drawn back to it from all round
+  { const g = grow('bun', true), B = body(g), BUN = [0, HC[1] + .03, HC[2] - .1], far = B.filter(q => q.len > .03 && Math.hypot(tip(q)[0] - BUN[0], tip(q)[1] - BUN[1], tip(q)[2] - BUN[2]) > .06).length;
+    assert.ok(far < B.length * .12, `a bun: ${far} of ${B.length} locks end away from it`); }
+  // ---- the styles a groom knows; another style has none
+  assert.ok(GR.GROOMS.has('long') && GR.GROOMS.has('short') && GR.GROOMS.has('bun') && !GR.GROOMS.has('afro') && grow('afro', false) === null, 'long, short and bun are grown; an Afro keeps its own shape');
+  console.log('  gs.models: grown hair (guide hairs from roots inside the hairline, fallen to the shoulders and resting on the head; a parting, a clear face; a bob, a man\'s short hair, a bun; the body of its locks) ok');
+}

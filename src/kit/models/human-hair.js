@@ -22,8 +22,8 @@ const SKIN = new Set(['skin', 'lips', 'lid', 'lash', 'brow']), HAIRK = 1, SKINK 
  * takes), dim (how much darker than that colour, 8 bits, 200 the same), I (triangles), cards (how many), edge: { at, to, k } (the hair's
  * points near its edge, the skin's point nearest each and how far, 8 bits, its colour eases toward that one's: easeEdge) }.
  */
-export function hairStrips(head, { style = 'short', fem = false } = {}) {
-  const g = hairGuides(head, { style, fem }); if (!g) return null;
+export function hairStrips(head, { style = 'short', fem = false, groom = null } = {}) {
+  const g = hairGuides(head, { style, fem, groom }); if (!g) return null;
   const { cards } = g;
   cards.sort((a, b) => a.layer - b.layer);   // (drawn from the innermost out: what is see-through is laid over what is under it)
   const { hairAll, cls, grid, nearSkin, cellOf, key, G, P } = g;
@@ -72,7 +72,7 @@ export function hairStrips(head, { style = 'short', fem = false } = {}) {
  * of the hair, rooted on the skin, a tip lying on the skin and not in the air), with full (how long it was meant to be), layer (0 inner .. 1 outer), wide, kind, flip, shade and edge (rooted
  * on the skin outside the hairline). space: how far apart their roots are; edgeSpace: the hairline's. Or null: too little hair.
  */
-export function hairGuides(head, { style = 'short', fem = false, space: sp0 = 0, edgeSpace = .005, seed: s0 = 7 } = {}) {
+export function hairGuides(head, { style = 'short', fem = false, space: sp0 = 0, edgeSpace = .005, seed: s0 = 7, groom = null } = {}) {
   const n = head.n, P = head.P, NN = head.N, cls = new Uint8Array(n);
   for (let i = 0; i < n; i++) { const s = head.slots[head.slot[i]]; cls[i] = s === 'hair' ? HAIRK : SKIN.has(s) ? SKINK : 0; }
   let seed = s0; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -117,6 +117,38 @@ export function hairGuides(head, { style = 'short', fem = false, space: sp0 = 0,
     const h = (x - ax) * nx + (y - ay) * ny + (z - az) * nz;
     S.p[0] = x - nx * h; S.p[1] = y - ny * h; S.p[2] = z - nz * h; S.n[0] = nx; S.n[1] = ny; S.n[2] = nz; S.edge = !bestHair; return S;
   };
+  // ---- a grown head of hair (human-groom.js): its guides are the lines, each the middle of a lock. A line's points are given on the
+  // outside of its lock (p: where a strip lies), with the lock's middle and radius there (c, r: the strands are grown round it), and the
+  // nearest point of the sculpted hair, whose bones and colour they take
+  if (groom) {
+    const hairAt = (x, y, z) => { let bi = -1, best = 1e9; const ci = Math.floor((x - HC[0]) / G), cj = Math.floor((y - HC[1]) / G), ck = Math.floor((z - HC[2]) / G);
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) { const l = grid.get(key(ci + a, cj + b, ck + c)); if (l) for (const i of l) { if (cls[i] !== HAIRK) continue; const d = Math.hypot(P[i * 3] - x, P[i * 3 + 1] - y, P[i * 3 + 2] - z); if (d < best) { best = d; bi = i; } } }
+      return bi; };
+    const anyHair = (x, y, z) => { let bi = hair[0], best = 1e9; for (const i of hair) { const d = (P[i * 3] - x) ** 2 + (P[i * 3 + 1] - y) ** 2 + (P[i * 3 + 2] - z) ** 2; if (d < best) { best = d; bi = i; } } return bi; };
+    const cards = [];
+    for (const q of groom.guides) {
+      const spine = []; let at = -1, first = -1;
+      for (let k = 0; k < q.p.length; k++) {
+        const c = q.p[k], r = q.r[k]; let n = q.n[k], p = [c[0] + n[0] * r, c[1] + n[1] * r, c[2] + n[2] * r];
+        // (a strip lies on the hair's own surface where there is some under it, facing as it does: the locks melt together a little fatter
+        // than each is by itself, and a strip standing off the surface the way its own lock leans showed as a flake. The surface is the
+        // field the hair was sculpted from, not the sculpted points near by: laid on those, each strip tipped its own way, in patches)
+        if (!q.fine && q.s[k] <= q.body + .004 && groom.field) {
+          const F = groom.field; let on = false;
+          for (let it = 0; it < 3; it++) { const f = F(p[0], p[1], p[2]); if (f > .0075) break; on = true; p[0] -= n[0] * f; p[1] -= n[1] * f; p[2] -= n[2] * f; }
+          if (on) { const h = .0015, f0 = F(p[0], p[1], p[2]), gx = F(p[0] + h, p[1], p[2]) - f0, gy = F(p[0], p[1] + h, p[2]) - f0, gz = F(p[0], p[1], p[2] + h) - f0, gl = Math.hypot(gx, gy, gz);
+            if (gl > h * .3 && gx * n[0] + gy * n[1] + gz * n[2] > 0) n = [gx / gl, gy / gl, gz / gl]; }
+        }
+        const a = hairAt(p[0], p[1], p[2]); if (a >= 0) { at = a; if (first < 0) first = a; }
+        spine.push({ p, c, r, n, at, tip: false, skin: !!q.fine });
+      }
+      if (first < 0) first = anyHair(q.p[0][0], q.p[0][1], q.p[0][2]);
+      for (const sp of spine) if (sp.at < 0) sp.at = first;
+      cards.push({ spine, groom: true, edge: !!q.fine, layer: q.layer, wide: q.fine ? .007 + .003 * rnd() : mx(.009, 2.3 * Math.max(...q.r)) * (.85 + .3 * rnd()), kind: Math.floor(rnd() * CARD.n), flip: rnd() < .5, shade: .96 + .08 * rnd(), full: q.len, body: q.body });
+    }
+    if (!cards.length) return null;
+    return { cards, hairAll, cls, grid, nearSkin, cellOf, key, G, P, hair, sample, rnd, field: groom.field || null };
+  }
   // the way the hair is combed at a point (along the surface): away from the crown and down, or into the bun
   const bob = fem && style === 'short', bun = style === 'bun', K = bun ? BUN : CROWN, A = [K[0] - HC[0], K[1] - HC[1], K[2] - HC[2]], al = Math.hypot(...A), droop = style === 'long' ? .8 : .35;
   A[0] /= al; A[1] /= al; A[2] /= al;

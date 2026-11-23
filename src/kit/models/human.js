@@ -14,7 +14,7 @@
 // Kit use only: games reach it as gs.models.human.
 import { AdditiveBlending, MeshBasicMaterial, MeshPhysicalMaterial, Bone, BufferAttribute, BufferGeometry, ClampToEdgeWrapping, Color, DataTexture, Group, InterleavedBuffer, InterleavedBufferAttribute, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, Object3D, Quaternion, Raycaster, RGBAFormat, RepeatWrapping, SRGBColorSpace, Skeleton, SkinnedMesh, Sphere, UnsignedByteType, Vector3 } from 'three';
 import { lumps } from './field.js';
-import { BONES, PARENT, AT, BETWEEN, BULGE, PIVOT, HC, ARM, EYE, eyeOf, esOf, eyeRim, MOUTH, mouthHalf, lipLine, beardArea, faceBones, ss, bump, jobsFor, sculpt, mirrored, turned, handPlan, fingerBones, other, VERSION, hashOf } from './human-shapes.js';
+import { outside, LINE_F, LINE_M, BONES, PARENT, AT, BETWEEN, BULGE, PIVOT, HC, ARM, EYE, eyeOf, esOf, eyeRim, MOUTH, mouthHalf, lipLine, beardArea, faceBones, ss, bump, jobsFor, sculpt, mirrored, turned, handPlan, fingerBones, other, VERSION, hashOf } from './human-shapes.js';
 import { KIN } from './human-fit.js';
 import { gnmDraw, gnmMarks, gnmReady } from './human-gnm.js';
 // GNM faces (look 'real'): every real face is one of GNM Head's, as they beat the sculpted ones beside real scans; gnm: false keeps the sculpted one
@@ -737,6 +737,11 @@ export function human(o = {}) {
   // (curly and coily hair thins out over a few millimetres, not a centimetre: its coils stand off the scalp and hide it, so a wide band
   // of skin's colour under them had read as a bare band round the hairline)
   const thinW = 1 - .65 * ss(.55, .9, sp.curl);
+  // a grown head of hair (human-groom.js): its hair hangs against the cheeks and the neck, so "near the skin" is no longer "at the hairline".
+  // The hairline itself is asked for: how near it a point is (1 at it .. 0 two centimetres inside, or beyond it); and the scalp inside it
+  // is in the hair's shade and its roots' colour, as a game's head has a cap painted under its hair (a parting shows scalp, not bright skin)
+  const grownLine = headP?.grown ? outside(sp.fem ? LINE_F : LINE_M) : null, atLine = (x, y, z) => { const e = grownLine(x, y, z); return ss(-.02, -.004, e) * ss(.012, .004, e); };
+  const scalpC = hairC.clone().multiplyScalar(.42).lerp(skinC.clone().multiplyScalar(.5), .3);
   let at = 0; const offs = [];
   for (let pi = 0; pi < pieces.length; pi++) {
     const p = pieces[pi], cs = slotsOf[pi], sm = seam[pi], LAY = sm.lay, bi = p.names.map(b => Math.max(0, bones.indexOf(b)));
@@ -773,6 +778,7 @@ export function human(o = {}) {
         // forehead under a fringe, the temples and the nape are darker for a centimetre or so. Artists paint it into a head's colour for every
         // game character; without it hair sat on the head like a cap. Darker and warmer: skin in shade glows a little red)
         if (hairNear && !face) { const d = hairNear(x, y, z); if (d < .014) { const t = (1 - d / .014) ** 1.4 * (hy > -.02 ? .55 : .4); col.lerp(hairUnder, t); } }
+        if (grownLine && p === headP && hy > -.11) { const e = grownLine(x, y, z); if (e < .002) col.lerp(scalpC, .85 * ss(.002, -.009, e) * (.8 + .2 * lumps(x * 300, y * 300, z * 300))); }
         const ES = esOf(sp.face), so = bump(hy, .004 * ES, .014 * ES) * bump(abs(x), eyeOf(sp.face)[0], .017 * ES) * (hz > .05 ? .07 : 0); col.multiplyScalar(1 - so);   // the eye sockets a little darker
         faceUV(x, y, z, uv1, sp.face.real ? FACE_REAL : FACE); TU[j * 4 + 2] = uv1[0]; TU[j * 4 + 3] = uv1[1];   // where it is on the face's paint
       }
@@ -781,7 +787,7 @@ export function human(o = {}) {
       // a real head's hairline: the hair starts with a few hairs and thickens over the first centimetre or so, with the skin showing between them;
       // the sculpted hair under the strands is coloured so there, the skin's colour through the hair's, so its edge is not the edge of a cap.
       // Where the hair meets the face and the temples (behind, a fringe or a bob hangs off the skin: no skin shows), and wandering along it
-      if (skinNear && s.k === HAIRK && p === headP) { const d = skinNear(x, y, z); if (d < .012) { const w = (.75 + .5 * lumps(x * 90 + 1.3, y * 90, z * 90)) * thinW, t = Math.max(0, 1 - d / (.011 * w)) ** 1.3 * ss(-.06, -.01, y - HC[1] - (z - HC[2]) * .6); col.lerp(hairThin, Math.min(1, t)); } }
+      if (skinNear && s.k === HAIRK && p === headP) { const d = skinNear(x, y, z); if (d < .012) { const w = (.75 + .5 * lumps(x * 90 + 1.3, y * 90, z * 90)) * thinW, t = Math.max(0, 1 - d / (.011 * w)) ** 1.3 * ss(-.06, -.01, y - HC[1] - (z - HC[2]) * .6) * (grownLine ? atLine(x, y, z) : 1); col.lerp(hairThin, Math.min(1, t)); } }
       if (s.k === HAIRK && p === headP && !sp.fem) { const hy = y - HC[1], clip = ss(.035, -.03, hy) * (.3 + .1 * ss(-.02, -.06, z - HC[2])); col.lerp(skinC, clip); col.multiplyScalar(.94 + .08 * lumps(x * 60, y * 60, z * 60)); }
       // the iris: fine streaks out from the pupil (each sliver of it a little lighter or darker than the next)
       if (s.a === 'eyes' && p === headP && !sp.face.real) { const b = +p.slots[p.slot[i]][3]; if (b >= 1 && b <= 3) col.multiplyScalar(1 + .14 * lumps(Math.round(Math.atan2(y - HC[1] - EYE[1], abs(x) - EYE[0]) / (PI * 2) * 24) * 7.31 + (x > 0 ? 3 : 11), b * .37, 2.9)); }
@@ -837,7 +843,7 @@ export function human(o = {}) {
     { const HK = CLASSES.indexOf('hair'), o0 = offs[pieces.indexOf(headP)], I0 = headP.I[0], ring = new Uint8Array(headP.n).fill(255), sk = new Color(pal.skin).multiplyScalar(.82), wr = [.62, .45, .3, .17, .07];
       for (let t = 0; t < I0.length; t += 3) { const v = [I0[t], I0[t + 1], I0[t + 2]], h = v.map(q => cls[o0 + q] === HK); if (h.some(Boolean) && !h.every(Boolean)) v.forEach((q, i) => { if (h[i]) ring[q] = 0; }); }
       for (let r = 0; r < wr.length - 1; r++) for (let t = 0; t < I0.length; t += 3) { const v = [I0[t], I0[t + 1], I0[t + 2]]; if (v.some(q => ring[q] === r)) v.forEach(q => { if (cls[o0 + q] === HK && ring[q] > r + 1) ring[q] = r + 1; }); }
-      for (let i = 0; i < headP.n; i++) if (ring[i] < wr.length) { const j = (o0 + i) * 3, w = wr[ring[i]]; C[j] += (sk.r - C[j]) * w; C[j + 1] += (sk.g - C[j + 1]) * w; C[j + 2] += (sk.b - C[j + 2]) * w; } }
+      for (let i = 0; i < headP.n; i++) if (ring[i] < wr.length) { const j = (o0 + i) * 3, w = wr[ring[i]] * (grownLine ? atLine(headP.P[i * 3], headP.P[i * 3 + 1], headP.P[i * 3 + 2]) : 1); C[j] += (sk.r - C[j]) * w; C[j + 1] += (sk.g - C[j + 1]) * w; C[j + 2] += (sk.b - C[j + 2]) * w; } }
     strandGeo = new BufferGeometry(); strandGeo.name = 'human:hair strands';
     strandGeo.setAttribute('position', new BufferAttribute(sd.P, 3)); strandGeo.setAttribute('normal', new BufferAttribute(sd.N, 3, true)); strandGeo.setAttribute('color', new BufferAttribute(on.C, 3));
     strandGeo.setAttribute('uv', new BufferAttribute(sd.U, 2)); strandGeo.setAttribute('tangent', new BufferAttribute(sd.T, 4)); strandGeo.setAttribute('skinIndex', new BufferAttribute(on.SI, 4)); strandGeo.setAttribute('skinWeight', new BufferAttribute(on.SW, 4));
