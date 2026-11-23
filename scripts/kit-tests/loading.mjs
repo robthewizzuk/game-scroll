@@ -81,6 +81,10 @@ import assert from 'node:assert/strict';
   const mSh = [{ box: [.2, .2, .2], slot: 0 }, { extrude: [[0, 0], [.2, .1], [0, .3], [-.2, .1]], depth: .02, slot: 1 }];
   const mArr = sculptAnyArrays(mSh, { res: 16 }), mGrp = sculpt(mSh, { res: 16 });
   assert.ok(mArr.multi && mArr.parts.length === 2 && mGrp.children.length === 2 && mArr.parts[1].P.length === mGrp.children[1].geometry.attributes.position.array.length, 'sculptAnyArrays: multi-slot matches sculpt()');
+  // a rigid ball with uv: [around, along] keeps its own wrap-round coordinates, that many repeats (stripes meet at its poles)
+  const uvU = sculptAnyArrays([{ rigid: true, ball: .3, slot: 0, uv: [8, 2] }], { uvTile: .25 }).parts[0].U, us = uvU.filter((_, i) => i % 2 === 0), vs = uvU.filter((_, i) => i % 2);
+  assert.ok(Math.max(...us) >= 8 && Math.min(...us) <= 0 && Math.max(...us) < 9 && Math.max(...vs) === 2 && Math.min(...vs) === 0,   // (the poles' points sit half a step out)
+    'sculpt: a rigid part\'s uv option repeats its own coordinates');
   // the workers' line (jobs.js): what a loading card waits for goes ahead of sounds, and sounds never hold every worker
   {
     const { pool } = await import('../../src/kit/jobs.js'), had = globalThis.Worker; globalThis.Worker = function () {};   // (a pool is off where there are no workers at all)

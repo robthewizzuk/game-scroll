@@ -180,6 +180,15 @@ import * as T from 'three';
   assert.ok(paintWear(plainSign).length && paintWear(plainSign).every(w => w === 0), 'its paint is not chipped: ' + paintWear(plainSign));
   for (const p of ['an old signpost', 'a rusty barrel', 'a battered sword', 'a mossy stone castle tower']) assert.notEqual(generate.spec(p, { seed: 3 }).wear, false, p + ' keeps its wear');
   assert.equal(generate.spec('a brand new rusty barrel', { seed: 3 }).wear, false, "'new' wins over the rest");
+  // surfaces: a screen is glass-smooth, new plastic unscuffed, new stripes unchipped, round stripes follow the ball,
+  // and a thing with a fine pattern (a coconut's fibres) tiles it finer
+  const tv = generate.spec('a television', { seed: 3 }), mat = (s, i) => (Array.isArray(s.materials[i]) ? s.materials[i] : [])[1] || {};
+  assert.equal(mat(tv, 1).gloss, 1, 'a screen is glossy');
+  assert.equal(mat(tv, 0).scuffs, 0, 'a new television is not scuffed');
+  assert.equal(mat(generate.spec('a beach ball', { seed: 3 }), 0).wear, 0, 'a new beach ball is not chipped');
+  assert.ok(generate.spec('a watermelon', { seed: 3 }).shapes.some(s => Array.isArray(s.uv)), 'a watermelon wraps its stripes round');
+  assert.ok(generate.spec('a coconut', { seed: 3 }).uvTile < .25, 'a coconut has a finer pattern');
+  for (const p of ['a corn', 'a pineapple', 'a cactus', 'an avocado']) assert.notEqual(generate.spec(p, { seed: 3 }).materials[0][0], 'scales', p + ' is not scaly');
   const swGlow = Array.isArray(sSword.materials[0]) ? sSword.materials[0][1]?.glow : sSword.materials[0]?.glow;
   assert.ok(swGlow > 1.0, 'glowing rune sword predicts glow > 1');
 

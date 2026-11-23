@@ -19,6 +19,7 @@ const min4 = (O, a, b, c, d) => O.min(O.min(a, b), O.min(c, d));
 // is clean; long scrapes; a thin brown halo round old damage (stain); and rust that has run down the surface below the damage
 // (run: the recipe's y grows downwards). amt 0..1 is a plain number (how worn). p: a point of a tile 4 across.
 function paintDmg(O, p, amt, s = 40) {
+  if (!(amt > 0)) { const none = O.num(0); return { chip: none, stain: none, run: none }; }   // wear 0: new, no chips at all
   const zone = O.smooth(.5, .8, O.fbm(p, 4, 3, s));
   const dn = O.mul(O.add(.03, O.mul(zone, .32)), .35 + amt);
   const edge = O.sub(O.fbm(O.scale(p, 16), 64, 2, s + 1), .5);
@@ -248,11 +249,13 @@ export const RECIPES = {
     },
   },
   // smooth moulded plastic (crates, barriers, bins, toys): faint flow lines, scuffs
+  // gloss 1: glass-smooth (a screen, a lens), no scuffs and no flow in its shine; scuffs 0: none (a new thing)
   plastic: {
-    P: 4, look: { colour: '#2f5f9a', scuff: '#d8d8d4' },
+    P: 4, look: { colour: '#2f5f9a', scuff: '#d8d8d4', gloss: 0, scuffs: 1 }, nums: { gloss: 1, scuffs: 1 },
     f(O, p, k) {
-      const flow = O.fbm(O.scale(p, 2, 8), 8, 3, 1), sc = O.mul(O.sub(1, O.smooth(.004, .02, O.abs(O.sub(O.noise(O.scale(p, 3), 12, 2), .5)))), O.smooth(.6, .7, O.fbm(O.scale(p, 2), 8, 2, 3)));
-      return { col: O.mixc(O.mulc(k.colour, O.add(.93, O.mul(flow, .1))), k.scuff, O.mul(sc, .35)), rough: O.add(O.add(.3, O.mul(flow, .08)), O.mul(sc, .3)), metal: 0, h: O.sub(.6, O.mul(sc, .15)) };
+      const g = Math.max(0, Math.min(1, Number.isFinite(k.gloss) ? k.gloss : 0)), worn = Math.max(0, Math.min(1, Number.isFinite(k.scuffs) ? k.scuffs : 1));
+      const flow = O.fbm(O.scale(p, 2, 8), 8, 3, 1), sc = O.mul(O.mul(O.sub(1, O.smooth(.004, .02, O.abs(O.sub(O.fbm(O.scale(p, 3), 12, 3, 2), .5)))), O.smooth(.6, .7, O.fbm(O.scale(p, 2), 8, 2, 3))), (1 - g) * worn);
+      return { col: O.mixc(O.mulc(k.colour, O.add(.93 + .05 * g, O.mul(flow, .1 * (1 - g)))), k.scuff, O.mul(sc, .35)), rough: O.add(O.add(.3 - .24 * g, O.mul(flow, .08 * (1 - g))), O.mul(sc, .3)), metal: 0, h: O.sub(.6, O.mul(sc, .15)) };
     },
   },
   // a plastic tarpaulin: coarse woven strands under a coat, creased where it has been folded
