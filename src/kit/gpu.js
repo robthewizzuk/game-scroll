@@ -12,6 +12,7 @@ import { watchDevice } from './pipes.js';
 import { keepTexts } from './texts.js';
 import { noWait } from './nowait.js';
 import { STEER } from './steering.js';
+import { nativeHdr, screen as scr } from './screenrate.js';
 import { holdSubmits, watchSubmits, flushGPU } from './submit.js';
 
 /** 'webgl' or 'webgpu' for a renderer from makeRenderer or webgpu(). */
@@ -222,8 +223,9 @@ export function prepareGPU() {
       const canvas = document.createElement('canvas');
       // trackTimestamp: three times each pass on the GPU where the phone allows it (hd3d.js reads it as HD.info.gpuMs)
       // HDR screens: a half-float canvas in extended range, so highlights can go brighter than paper white
-      // (hd3d-gpu.js GpuChain); everywhere else the usual 8-bit canvas
-      const hdr = hdrScreen();
+      // (hd3d-gpu.js GpuChain); everywhere else the usual 8-bit canvas. Android's web view says every screen is SDR
+      // (the Fold 8's HDR check, 11-23: no, though the screen showed 3.9x once the window asked), so there the phone is asked
+      const hdr = hdrScreen() || (hdrPick == null && STEER.hdr !== false && await nativeHdr());
       // room for the scene pass's extra pictures (motion, the see-through mask, normals, bounce light,
       // reflections: 8 bytes a pixel each): WebGPU promises 32 bytes a pixel and most chips allow 64 or
       // more, which has to be asked for. Asked of the adapter three will pick (the same options); if the
@@ -360,14 +362,15 @@ function canvasMode(r) {
   return c ? c.toneMapping?.mode || 'standard' : ctx?.getConfiguration ? '' : r?.backend?.parameters?.outputType ? 'extended' : '';
 }
 /**
- * HDR output, for the reports (phone tour, HDR check): { screen: the screen says it has a high dynamic range,
+ * HDR output, for the reports (phone tour, HDR check): { screen: the browser says the screen has a high dynamic range,
+ * phone: Android says it can show HDR (its web view says no either way),
  * on: the WebGPU view draws past white, canvas: how the canvas is set up ('extended', 'standard', ''), why: '' or
  * why it is off }.
  */
 export function hdrFacts() {
-  let scr = false; try { scr = typeof matchMedia === 'function' && matchMedia('(dynamic-range: high)').matches; } catch (_) { scr = false; }
-  const r = gpu?.r, on = !!r?.gsHdr;
-  return { screen: scr, on, canvas: r ? canvasMode(r) : '', why: on ? '' : !scr ? 'the screen says it is SDR' : STEER.hdr === false ? 'kept off for this phone' : hdrPick === false ? 'turned off by a test' : !r ? 'WebGPU is not running' : 'the browser has no HDR canvas' };
+  let mq = false; try { mq = typeof matchMedia === 'function' && matchMedia('(dynamic-range: high)').matches; } catch (_) { mq = false; }
+  const r = gpu?.r, on = !!r?.gsHdr, phone = scr.hdr && scr.ratio > 0, any = mq || phone;
+  return { screen: mq, phone, on, canvas: r ? canvasMode(r) : '', why: on ? '' : !any ? 'the screen says it is SDR' : STEER.hdr === false ? 'kept off for this phone' : hdrPick === false ? 'turned off by a test' : !r ? 'WebGPU is not running' : 'the browser has no HDR canvas' };
 }
 function hdrScreen() { try { return hdrPick ?? (STEER.hdr !== false && typeof matchMedia === 'function' && matchMedia('(dynamic-range: high)').matches); } catch (_) { return false; } }
 /**
