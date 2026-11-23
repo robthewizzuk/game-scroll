@@ -423,7 +423,7 @@ export function eyeParts(m, f, hair = {}) {
     // turned from the light, a fair brow or beard had read as black specks
     // (wave: a beard's or moustache's hair kinks as real ones do, wave: [how far, how many turns, where it starts]; five rings along it then)
     const strand = (r, d, c, L, k, r0, like, slot = 'lashes', shade = 1, sn = null, sw = 0, wave = null) => {
-      const T = [0, 0, 0], S = [0, 0, 0], B = [0, 0, 0], base = P.length / 3, ts = wave ? [0, .25, .5, .75, 1] : [0, .3, .65, 1];
+      const T = [0, 0, 0], S = [0, 0, 0], B = [0, 0, 0], base = P.length / 3, ts = wave || slot === 'lashes' ? [0, .25, .5, .75, 1] : [0, .3, .65, 1];   // (a lash's curl in five rings: in four it bent in corners)
       for (const t of ts) {
         for (let q = 0; q < 3; q++) T[q] = d[q] + 2 * k * t * c[q]; let l = hyp(T[0], T[1], T[2]); for (let q = 0; q < 3; q++) T[q] /= l;
         const ref = abs(T[1]) < .9 ? [0, 1, 0] : [1, 0, 0]; S[0] = T[1] * ref[2] - T[2] * ref[1]; S[1] = T[2] * ref[0] - T[0] * ref[2]; S[2] = T[0] * ref[1] - T[1] * ref[0]; l = hyp(S[0], S[1], S[2]); for (let q = 0; q < 3; q++) S[q] /= l;
@@ -450,7 +450,7 @@ export function eyeParts(m, f, hair = {}) {
         const root = [s * e[0], HC[1] + e[1], HC[2] + z - .00015], like = { like: [root[0], root[1], root[2], 0] };
         if (upper) {
           const bell = ss(-1, -.25, t) * ss(1.05, .55, t), L = es * (.0032 + .0042 * bell) * (1 + .12 * so) * (1 - .25 * age) * (.7 + .5 * rnd());
-          strand(root, unit([s * (.1 + .45 * t + cl[0]), -.38 + cl[1], 1]), unit([0, 1, -.3]), L, .95, .00008 * es, like, 'lashes', 1, LASH_N, .3);
+          strand(root, unit([s * (.1 + .45 * t + cl[0]), -.42 + cl[1], 1]), unit([0, 1, -.3]), L, 1.25, .00007 * es, like, 'lashes', 1, LASH_N, .3);   // (curling up more: a real lash leaves the lid forward and turns up, not a straight spike)
         } else {
           const bell = ss(-.6, 0, t) * ss(1, .6, t), L = es * (.0009 + .0011 * bell) * (1 + .1 * so) * (1 - .25 * age) * (.7 + .5 * rnd());
           strand(root, unit([s * (.1 + .3 * t + cl[0]), -.7 + cl[1], 1]), [0, -1, 0], L, .3, .000045 * es, like, 'lashes', 1, LASH_N, .3);
@@ -605,11 +605,29 @@ function hairShape(base, th, fem, soft = false, big = false, onto = null) {
 }
 // A woman's long hair: a fall of it down the back of the head and the neck to between the shoulders, combed straight down
 function longShape() {
-  const c = Hd(0, -.07, -.075);
+  // Long hair, hanging: a round of hair standing off the skull that, below its widest, falls straight down beside and behind the head
+  // to the top of the shoulders (lower at the back), open at the face in an arch from a middle parting down past the jaw. It had been a
+  // ball of hair behind the neck, as if tied back, with the hair over the head combed flat to the skull: from in front, a helmet.
+  const c = Hd(0, .03, -.012), m = outside(LINE_F);
   return {
-    field: (x, y, z) => ball3(x - c[0], y - c[1], z - c[2], .085, .12, .06),
-    folds(x, y, z) { const deg = Math.atan2(abs(x), z - HC[2] + .0125) * 180 / PI; return lumps(deg * .5, y * 5, 7.5) * .0022 + lumps(deg * .17, y * 3, 2.5) * .0012; },
-    foldMax: .0035, lo: [c[0] - .088, c[1] - .123, c[2] - .063], hi: [c[0] + .088, c[1] + .123, c[2] + .063],
+    field(x, y, z) {
+      // (over the forehead it lies close: it sinks into the hair grown on the head there, which has a real hairline, so the fall starts at the
+      // parting and the temples; standing a centimetre off the brow, its cut edge had been a ledge across the forehead)
+      const py = y - c[1], lie = .022 * ss(.01, .05, z - HC[2]) * ss(-.005, .03, y - HC[1]) * ss(.072, .035, abs(x)), d = lie + smax(ball3(x - c[0], py < 0 ? py * .3 : py, z - c[2], .095 - .012 * ss(0, -.2, py), .1, .108), HC[1] - .19 - .14 * (z - HC[2]) - y, .02);
+      // (and nothing in front of the neck under the jaw: the hair beside the face falls past it, it does not wrap under the chin)
+      const front = smax(smax(HC[2] - .012 - z, abs(x) - .07, .006), y - (HC[1] - .035), .006);
+      // (and above the eyes none in front of the hairline: it grows from the hairline and falls back from it. The opening's arch alone had
+      // left the shell standing across the forehead, which slopes back out of it, in a hard ledge just over the brows: a wig)
+      // (only round the front: over the ears and down the sides the hair falls over the hairline, and a gap there had stopped its locks)
+      const line = Math.min(m(x, y, z) + .0015, y - HC[1], (44 - 16 * ss(.05, 0, y - HC[1]) - Math.atan2(abs(x), z - HC[2] + .0125) * 180 / PI) * .0013);   // (further round the front lower down: falling over the temples in an arch, not starting at the eyes in a step)
+      return smax(smax(smax(d, -ball3(x, y - (HC[1] - .03), z - (HC[2] + .092), .067, .136, .08), .009), -front, .008), line, .006);
+    },
+    // combed down from the parting: lengthwise streaks round the head, and locks hanging below it
+    folds(x, y, z) {
+      const hy = y - HC[1], deg = Math.atan2(abs(x), z - HC[2] + .0125) * 180 / PI;
+      return lumps(deg * .5, y * 5, 7.5) * .0024 * (1 - .5 * ss(.06, .1, hy)) + lumps(deg * .17, y * 3, 2.5) * .0014 - .0025 * bump(x, 0, .004) * ss(.07, .1, hy);
+    },
+    foldMax: .004, lo: [-.11, HC[1] - .22, HC[2] - .13], hi: [.11, HC[1] + .14, HC[2] + .11],
   };
 }
 // A woman's short hair: a bob. A round of hair standing off the skull, cut to the jaw beside the face and shorter at the nape, open at the face
@@ -619,7 +637,9 @@ function bobShape() {
   const c = Hd(0, .03, -.01), ca = cos(.26), sa = sin(.26);
   return {
     field(x, y, z) {
-      const py = y - c[1], d = smax(ball3(x - c[0], py < 0 ? py * .5 : py, z - c[2], .0935, .1, .11), HC[1] - .073 - .2 * (z - HC[2]) - y, .012), ex = x - .01, ey = y - (HC[1] - .042);   // (below its widest it hangs nearly straight down)
+      // (over the forehead it lies close: it sinks into the hair grown on the head there, which has a real hairline, so the fall starts at the
+      // parting and the temples; standing a centimetre off the brow, its cut edge had been a ledge across the forehead)
+      const py = y - c[1], lie = .022 * ss(.01, .05, z - HC[2]) * ss(-.005, .03, y - HC[1]) * ss(.072, .035, abs(x)), d = lie + smax(ball3(x - c[0], py < 0 ? py * .5 : py, z - c[2], .0935, .1, .11), HC[1] - .073 - .2 * (z - HC[2]) - y, .012), ex = x - .01, ey = y - (HC[1] - .042);   // (below its widest it hangs nearly straight down)
       return smax(d, -ball3(ca * ex + sa * ey, ca * ey - sa * ex, z - (HC[2] + .092), .063, .098, .078), .007);
     },
     // combed from the parting: streaks from front to back on top, down the sides and the back

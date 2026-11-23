@@ -608,7 +608,8 @@ function occOf(f, bones) {
   g.boundingSphere = new Sphere(new Vector3(0, .95, 0), 1.3); occs.set(key, g); return g;
 }
 // a real face's lashes: darker and greyer than the hair (near black for dark or red hair), lighter only for fair or grey hair
-const lashColour = hair => { const h = { h: 0, s: 0, l: 0 }; new Color(hair || '#3b2a1a').getHSL(h); return '#' + new Color('#120e0c').lerp(new Color('#6a625a'), ss(.3, .7, h.l)).getHexString(); };
+// (and a little of the hair's own brown in them: pure near-black, they read as drawn-on spikes)
+const lashColour = hair => { const h = { h: 0, s: 0, l: 0 }, c = new Color(hair || '#3b2a1a'); c.getHSL(h); return '#' + new Color('#120e0c').lerp(new Color('#6a625a'), ss(.3, .7, h.l)).lerp(c.multiplyScalar(.55), .3).getHexString(); };
 // the colour of each slot for this person
 // armour's colours: the plate's steel (outfit.armour.colour), leather (leather), a brigandine's cloth (cloth) and its rivets (rivets)
 function armourColours(sp) {
