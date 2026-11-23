@@ -196,6 +196,9 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   asks while a view draws HDR frames (screenrate.js `askHdr`), and the view goes past white only as far as the
   screen's HDR/SDR ratio says it can now (`hdrRoom`: 1 before the window is HDR, and in bright sun). Whether the
   web view shows it at all is the QA panel's HDR check on a phone: no test machine can say.
+- Android's web view answers `matchMedia('(dynamic-range: high)')` no on an HDR screen (the Fold 8, build 1.0.795):
+  yet with the window in HDR mode its extended canvas showed white tiles stepping up to 4x. So on Android gpu.js also
+  asks the phone (screenrate.js `nativeHdr`: HDR capable and its HDR/SDR ratio said, Android 14+).
 - A browser that has `getConfiguration()` but leaves `toneMapping` out of its answer has no HDR canvas (it clips at
   white): gpu.js `canvasMode` takes that as SDR, so the view's highlights stop at white too.
 ## Real surface detail on pieces built apart

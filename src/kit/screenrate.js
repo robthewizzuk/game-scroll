@@ -90,6 +90,17 @@ export function hdrRoom(ratio = screen.ratio, droid = native && android) {
   return ratio > 1 ? Math.min(HDR_CAP, ratio) : 1;
 }
 
+/**
+ * Android: whether the screen can show HDR now that the app asks (HDR capable and its HDR/SDR ratio said, Android 14+),
+ * once the plugin has answered (at most `wait` ms). Android's web view answers "(dynamic-range: high)" no even on an HDR
+ * screen (the Fold 8, 11-23, with 3.9x headroom once the window asked), so gpu.js asks this too. false off Android.
+ */
+export async function nativeHdr(wait = 400) {
+  if (!plugin || !android) return false;
+  await Promise.race([firstRead, new Promise(r => setTimeout(r, wait))]);
+  return screen.hdr && screen.ratio > 0;
+}
+
 async function read() {
   try {
     const o = await plugin.get();
@@ -100,8 +111,9 @@ async function read() {
   } catch (_) { /* an older app without the plugin: nothing is asked */ }
 }
 
+let firstRead = Promise.resolve();
 if (plugin && typeof document !== 'undefined') {
-  read();
+  firstRead = read();
   try { plugin.addListener('hdrRatio', e => { if (e && +e.ratio > 0) screen.ratio = +e.ratio; }); } catch (_) { /* an older app */ }
   // a fold or unfold is another screen with other rates
   let t = null;

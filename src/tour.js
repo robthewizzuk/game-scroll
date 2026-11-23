@@ -225,7 +225,7 @@ export const powerNow = () => ({ level: power.known ? power.level : null, chargi
 /** HDR output in a few words: what the screen says, whether the Next Gen views draw past white, the window and the screen's headroom. */
 export function hdrLine() {
   const f = hdrFacts();
-  return `HDR ${f.on ? 'on' : f.screen ? 'off' : 'no'}${f.why && f.screen ? ` (${f.why})` : ''}${f.canvas ? ` · canvas ${f.canvas}` : ''}${scr.hdrOn ? ' · window HDR' : ''}${scr.ratio ? ` · headroom ${scr.ratio.toFixed(2)}x` : ''}`;
+  return `HDR ${f.on ? 'on' : f.screen || f.phone ? 'off' : 'no'}${f.why && (f.screen || f.phone) ? ` (${f.why})` : ''}${f.canvas ? ` · canvas ${f.canvas}` : ''}${scr.hdrOn ? ' · window HDR' : ''}${scr.ratio ? ` · headroom ${scr.ratio.toFixed(2)}x` : ''}`;
 }
 /** What this phone is, for a report's first lines. */
 export async function phone() {

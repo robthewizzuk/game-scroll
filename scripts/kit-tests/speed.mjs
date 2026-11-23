@@ -88,6 +88,7 @@ globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; glob
   // a view's highlights go as far past white as the screen can show now, at most 2x
   {
     const { askHdr, hdrShown, holdHdr, hdrRoom, HDR_CAP } = await import('../../src/kit/screenrate.js');
+    assert.equal(await (await import('../../src/kit/screenrate.js')).nativeHdr(10), false, 'off Android the phone is not asked whether the screen is HDR');
     const sent = [], send = o => { sent.push(o.on ? o.headroom : 0); };
     assert.equal(askHdr(0, send), false, 'no HDR frames: no ask'); assert.equal(sent.length, 0, 'and nothing sent (never asked)');
     hdrShown(10); assert.equal(askHdr(20, send), false, 'one frame is a card scrolled past');
