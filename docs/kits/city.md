@@ -244,7 +244,7 @@ const { City, Gps } = gs.city;
       gps.clear(); gps.add(drop); pickTarget(); gps.update(0, { x: car.x, z: car.y, heading: Math.PI / 2 - car.angle });
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
 
 ```js
 const { Sky, Weather } = gs.sky;

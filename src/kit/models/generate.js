@@ -561,7 +561,7 @@ const NAMED_COLOUR = {
 };
 const COLOUR_WORD = new RegExp(`\\b(${Object.keys(NAMED_COLOUR).join('|')})\\b`, 'i');
 // Words that name what a thing is made of or covered in (the dataset's finishes, without wood: the wooden props are already wood)
-const SURFACE_WORD = /\b(diamond[ -]plated?|tread[ -]?plated?|chequer[ -]?plated?|checker[ -]?plated?|rust|rusty|rusted|corroded|runic|runes?|crystal|crystalline|quartz|dragonscale|scaled|scales|reptile|striped|stripes|hazard|emblem|heraldic|crested|metallic|metal|forged|stone|granite|marble|brick|masonry|concrete|cement|cobbled|cobbles?|cobblestones?|tiled|tiles?|mosaic|asphalt|tarmac|corrugated|galvani[sz]ed|zinc|epoxy|tarp|tarpaulin|canvas|hull|riveted|armou?red|painted|gunmetal|parkeri[sz]ed|anodi[sz]ed|polymer|stippled|palm|skin|fleshy|plastic|fibreglass|rubber|leather|fabric|cloth|woolly|knitted|woven|cardboard|paper|carbon|snow|sand|mud|dirt|straw|thatched|bark|glass|ice|steel|iron|tin|granite|rock|marbled|resin|bitumen)\b/i;
+const SURFACE_WORD = /\b(diamond[ -]plated?|tread[ -]?plated?|chequer[ -]?plated?|checker[ -]?plated?|rust|rusty|rusted|corroded|runic|runes?|crystal|crystalline|quartz|dragonscale|scaled|scales|reptile|striped|stripes|hazard|emblem|heraldic|crested|metallic|metal|forged|stone|granite|marble|brick|masonry|concrete|cement|cobbled|cobbles?|cobblestones?|tiled|tiles?|mosaic|asphalt|tarmac|corrugated|galvani[sz]ed|zinc|epoxy|tarp|tarpaulin|canvas|hull|riveted|armou?red|painted|gunmetal|parkeri[sz]ed|anodi[sz]ed|polymer|stippled|palm|skin|fleshy|plastic|fibreglass|rubber|leather|fabric|cloth|woolly|knitted|woven|cardboard|paper|carbon|snow|sand|mud|dirt|straw|thatched|bark|glass|ice|steel|iron|tin|granite|rock|marbled|resin|bitumen|peel|peely|seeded|seedy|crust|crusty)\b/i;
 // Metals named as a colour ('golden pistol', 'silver sword'): on a weapon or a prop they go on its metal parts
 const METAL_WORD = { gold: '#d4a537', golden: '#d4a537', gilded: '#d4a537', silver: '#c8ccd2', chrome: '#e2e6ea', copper: '#b86b3e', bronze: '#9a7038', brass: '#b8913a' };
 // Words for a vehicle's style that are not the style's own name ('fire engine' is a fire truck)
@@ -798,6 +798,7 @@ const THING_STUFF = {
   parkerised: 'gunmetal', parkerized: 'gunmetal', anodised: 'gunmetal', anodized: 'gunmetal', polymer: 'polymer', stippled: 'polymer', palm: 'palm',
   skin: 'skin', fleshy: 'skin', heraldic: 'emblem', emblem: 'emblem', crested: 'emblem', marbled: 'marble', thatched: 'thatch', brushed: 'brushed',
   hazard: 'stripes', woven: 'fabric', planked: 'planks', barky: 'bark', dirt: 'dirt', dirty: 'dirt', fibreglass: 'plastic',
+  peel: 'peel', peely: 'peel', seeded: 'seeded', seedy: 'seeded', crust: 'crust', crusty: 'crust',
 };
 // a stuff named by two words: 'diamond plate' is steel tread plate, not a gem ('diamond' alone stays crystal)
 const STUFF_PAIR = { 'diamond plate': 'diamond', 'diamond plated': 'diamond', 'tread plate': 'diamond', 'checker plate': 'diamond', 'chequer plate': 'diamond',

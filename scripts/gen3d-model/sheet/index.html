@@ -69,6 +69,7 @@ try {
       D /= zoom; v.cam.position.copy(mid).addScaledVector(dir, D); ppm = ph / 2 / (Math.tan(T.MathUtils.degToRad(v.cam.fov / 2)) * D);
     } else v.cam.position.set(mid.x + d * .62, mid.y + big * .35, mid.z + d * .78);
     v.cam.lookAt(mid); v.cut?.(); sun.follow(mid.x, 0, mid.z);
+    if (REVIEW) { const fr = Math.max(big * 1.6, .3); sun.fit(v, { far: v.cam.position.distanceTo(mid) + fr, low: -fr, high: fr + size.y, tall: fr + size.y, margin: fr * .5, rays: 3 }); }   // (its shadow map over the cell's own few metres: over 30 m a 10 cm banana's shade was a staircase)
     for (let n = 0; n < 4; n++) { v.t = n / 60; v.render(cx, cw, ph); await frame(); }
     if (REVIEW) {
       sx.fillStyle = '#e4e6ea'; sx.fillRect(x * cw, y * ch, cw, band); sx.drawImage(cell, 0, 0, cw, ph, x * cw, y * ch + band, cw, ph);

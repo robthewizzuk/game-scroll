@@ -507,5 +507,47 @@ export const RECIPES = {
       };
     },
   },
+  // (new recipes go last: the network picks materials by their place in this list)
+  // fruit and vegetable skin: the colour mottled, a second colour in streaks and blushes (an apple's), fine specks (a pear's,
+  // a banana's), pores (citrus peel: little dimples all over), and a waxy shine (gloss)
+  peel: {
+    P: 4, look: { colour: '#c3262d', second: '#e8b040', speck: '#f2e2a8', streaks: .5, pores: 0, specks: .3, gloss: .5 }, nums: { streaks: 1, pores: 1, specks: 1, gloss: 1 },
+    f(O, p, k) {
+      const num = (v, d) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : d)), st = num(k.streaks, .5), po = num(k.pores, 0), sp = num(k.specks, .3), g = num(k.gloss, .5);
+      const n = O.fbm(p, 4, 4, 1), blush = O.smooth(.4, .75, O.fbm(O.scale(p, .5), 2, 3, 2)), streak = O.smooth(.4, .85, O.fbm(O.scale(p, 1, 3), 4, 3, 3));
+      const c = O.cells(O.scale(p, 6), 24, 4, .9), pore = O.mul(O.smooth(.32, .12, c.d), po);
+      const e = O.cells(O.scale(p, 3), 12, 5, .85), speck = O.mul(O.mul(O.smooth(.13, .05, e.d), O.step(.5, e.id)), sp);
+      let col = O.mulc(k.colour, O.add(.88, O.mul(n, .22)));
+      col = O.mixc(col, k.second, O.mul(O.clamp(O.add(O.mul(blush, .55), O.mul(streak, .5))), st));
+      col = O.mixc(col, k.speck, O.mul(speck, .8));
+      col = O.mulc(col, O.sub(1, O.mul(pore, .12)));
+      return { col, rough: O.add(O.add(.42 - .3 * g, O.mul(pore, .18)), O.mul(n, .06)), metal: 0, h: O.clamp(O.add(O.sub(.62, O.mul(pore, .5)), O.mul(n, .06))) };
+    },
+  },
+  // a seeded skin (a strawberry): little seeds sat in dimples, set close all over, and a shine
+  seeded: {
+    P: 4, look: { colour: '#d8232f', seed: '#f0cf5a', gloss: .6 }, nums: { gloss: 1 },
+    f(O, p, k) {
+      const g = Math.max(0, Math.min(1, Number.isFinite(k.gloss) ? k.gloss : .6)), c = O.cells(O.scale(p, 2), 8, 6, .45), n = O.fbm(p, 4, 3, 2);
+      const seed = O.smooth(.1, .065, c.d), dimple = O.sub(O.smooth(.24, .1, c.d), seed);
+      let col = O.mulc(k.colour, O.add(O.sub(.9, O.mul(dimple, .22)), O.mul(n, .18)));
+      col = O.mixc(col, k.seed, seed);
+      return { col, rough: O.add(.4 - .28 * g, O.mul(seed, .3)), metal: 0, h: O.clamp(O.add(O.sub(.65, O.mul(dimple, .45)), O.mul(seed, .25))) };
+    },
+  },
+  // baked crust (bread, pastry, a cookie, a waffle): golden, browner in patches where the heat was, little holes and
+  // cracks, a dusting of flour (flour 0..1)
+  crust: {
+    P: 4, look: { colour: '#c88a42', dark: '#7a4418', flour: 0 }, nums: { flour: 1 },
+    f(O, p, k) {
+      const fl = Math.max(0, Math.min(1, Number.isFinite(k.flour) ? k.flour : 0)), n = O.fbm(O.scale(p, .5), 2, 4, 1), fine = O.fbm(O.scale(p, 8), 32, 2, 2);
+      const brown = O.smooth(.3, .9, n), c = O.cells(O.scale(p, 5), 20, 3, .95), hole = O.mul(O.smooth(.12, .05, c.d), O.step(.82, c.id));
+      const crack = O.sub(1, O.smooth(0, .05, O.cells(O.scale(p, 1.5), 6, 4, .9).e)), dust = O.mul(O.smooth(.55, .75, O.fbm(O.scale(p, 3), 12, 3, 5)), fl);
+      let col = O.mixc(O.mulc(k.colour, O.add(.94, O.mul(fine, .1))), k.dark, O.clamp(O.add(O.mul(brown, .5), O.mul(crack, .15))));
+      col = O.mulc(col, O.sub(1, O.mul(hole, .25)));
+      col = O.mixc(col, O.rgb('#f4eee2'), O.mul(dust, .8));
+      return { col, rough: O.sub(O.add(.62, O.mul(fine, .12)), O.mul(brown, .12)), metal: 0, h: O.clamp(O.sub(O.add(.6, O.mul(fine, .15)), O.add(O.mul(hole, .4), O.mul(crack, .2)))) };
+    },
+  },
 };
 export const NAMES = Object.keys(RECIPES);

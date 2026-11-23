@@ -5,7 +5,7 @@
 import {
   Euler, Matrix4, Quaternion, Vector3, Vector2, Color,
   BoxGeometry, SphereGeometry, CylinderGeometry, ConeGeometry, TorusGeometry, CapsuleGeometry,
-  ExtrudeGeometry, LatheGeometry, Shape, Path,
+  ExtrudeGeometry, LatheGeometry, Shape, Path, BufferGeometry, Float32BufferAttribute,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
@@ -142,7 +142,7 @@ const smin = (a, b, k) => { if (k <= 0) return Math.min(a, b); const h = Math.ma
 const smax = (a, b, k) => -smin(-a, -b, k);
 
 export const slotOf = s => s && (s.material_slot_id ?? s.materialSlot ?? s.slot ?? s.material ?? s.mat);
-export const isRigidOrExtrude = s => !!(s && (s.extrude !== undefined || s.lathe !== undefined || s.rigid));
+export const isRigidOrExtrude = s => !!(s && (s.extrude !== undefined || s.lathe !== undefined || s.sweep !== undefined || s.rigid));
 export const isMultiSculpt = (shapes, o = {}) => Array.isArray(shapes) && (!!o?.materials || !!o?.group || shapes.some(s => slotOf(s) !== undefined || isRigidOrExtrude(s)));
 
 // how far each shape reaches (for the box the mesh is made in)
@@ -371,6 +371,55 @@ export function sculptArrays(shapes, { blend = .08, res = 48, bounds = null, col
 /* ---------- Un-voxelized rigid boxes & extruded 2D silhouettes + multi-slot merging ---------- */
 const _m = new Matrix4(), _q = new Quaternion(), _e = new Euler(), _p = new Vector3(), _s = new Vector3();
 
+// { sweep: [[x, y, z], ...], r }: a round section carried along a path made smooth (a banana, a carrot, a hose, a horn, a
+// handle): r one radius or one a point (the ends round off to them), sides round it, ribs rounded lobes along it (rib: how
+// deep, a share of r), faces flat sides (a banana's five; face 0..1 how flat), flat [sx, sy] the section squashed across
+// and up, twist turns round it end to end; ends closed. uv: u round it, v along.
+function sweepGeometry(s) {
+  const raw = s.sweep, n0 = raw.length, k = Math.max(1, Math.min(16, s.smooth ?? 6)), sides = Math.max(3, Math.min(96, s.sides ?? 24));
+  const rr = Array.isArray(s.r) ? s.r : raw.map(() => s.r ?? .05), ribs = Math.max(0, Math.round(s.ribs ?? 0)), rib = s.rib ?? .08, [fx, fy] = s.flat ?? [1, 1];
+  const twist = s.twist ?? 0, faces = Math.max(0, Math.round(s.faces ?? 0)), face = s.face ?? 1;   // (faces: a section of that many flat sides, face 0..1 how flat)
+  const P = [], R = [];   // (Catmull-Rom through the points, the radii with them)
+  const cr = (a, b, c, d, t) => { const t2 = t * t, t3 = t2 * t; return .5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3); };
+  for (let i = 0; i < n0 - 1; i++) {
+    const a = Math.max(0, i - 1), b = i, c = i + 1, d = Math.min(n0 - 1, i + 2);
+    for (let j = 0; j < k; j++) { const t = j / k; P.push(new Vector3(...[0, 1, 2].map(q => cr(raw[a][q], raw[b][q], raw[c][q], raw[d][q], t)))); R.push(Math.max(0, cr(rr[a], rr[b], rr[c], rr[d], t))); }
+  }
+  P.push(new Vector3(...raw[n0 - 1])); R.push(rr[n0 - 1]);
+  const m = P.length, T = P.map((p, i) => new Vector3().subVectors(P[Math.min(m - 1, i + 1)], P[Math.max(0, i - 1)]).normalize());
+  // frames carried along without turning (parallel transport), the first side from the up axis unless the path goes up
+  const Nn = [], B = [];
+  let nn = Array.isArray(s.normal) ? new Vector3(...s.normal) : Math.abs(T[0].y) < .9 ? new Vector3(0, 1, 0) : new Vector3(1, 0, 0);   // (normal: which way the section's up starts: a leaf's flat face)
+  if (Math.abs(nn.clone().normalize().dot(T[0])) > .99) nn.set(T[0].y < .9 ? 0 : 1, T[0].y < .9 ? 1 : 0, 0);
+  nn = nn.sub(T[0].clone().multiplyScalar(nn.dot(T[0]))).normalize();
+  for (let i = 0; i < m; i++) {
+    if (i) { const ax = new Vector3().crossVectors(T[i - 1], T[i]), sn = ax.length(); if (sn > 1e-6) nn.applyAxisAngle(ax.divideScalar(sn), Math.asin(Math.min(1, sn))); nn.sub(T[i].clone().multiplyScalar(nn.dot(T[i]))).normalize(); }
+    Nn.push(nn.clone()); B.push(new Vector3().crossVectors(T[i], nn).normalize());
+  }
+  const pos = [], uv = [], idx = [], L = [0];
+  for (let i = 1; i < m; i++) L.push(L[i - 1] + P[i].distanceTo(P[i - 1]));
+  for (let i = 0; i < m; i++) {
+    for (let j = 0; j <= sides; j++) {
+      const a = j / sides * Math.PI * 2 + twist * i / (m - 1), rf = R[i] * (ribs ? 1 - rib * (1 - Math.abs(Math.cos(a * ribs / 2)) ** .5) : 1) * (faces ? 1 + face * (Math.cos(Math.PI / faces) / Math.cos(((a % (Math.PI * 2 / faces)) + Math.PI * 2 / faces) % (Math.PI * 2 / faces) - Math.PI / faces) - 1) : 1);
+      const cx = Math.cos(a) * rf * fx, cy = Math.sin(a) * rf * fy;
+      pos.push(P[i].x + B[i].x * cx + Nn[i].x * cy, P[i].y + B[i].y * cx + Nn[i].y * cy, P[i].z + B[i].z * cx + Nn[i].z * cy);
+      uv.push(j / sides, L[i] / (L[m - 1] || 1));
+    }
+  }
+  const row = sides + 1;
+  for (let i = 0; i < m - 1; i++) for (let j = 0; j < sides; j++) { const a = i * row + j, b = a + row; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+  // ends: a fan to the path's end point when the radius there is not already nothing
+  for (const [i, dir] of [[0, -1], [m - 1, 1]]) {
+    if (R[i] < 1e-5 || s.caps === false) continue;
+    const c = pos.length / 3; pos.push(P[i].x, P[i].y, P[i].z); uv.push(.5, i ? 1 : 0);
+    for (let j = 0; j < sides; j++) { const a = i * row + j; if (dir > 0) idx.push(c, a, a + 1); else idx.push(c, a + 1, a); }
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
 function rigidOrExtrudeArrays(s, { uvTile = 1 } = {}) {
   let g, at = s.at || [0, 0, 0];
   if (s.extrude !== undefined) {
@@ -399,6 +448,9 @@ function rigidOrExtrudeArrays(s, { uvTile = 1 } = {}) {
       pos.needsUpdate = true;
       g.computeVertexNormals();
     }
+  } else if (s.sweep !== undefined) {
+    if (!Array.isArray(s.sweep) || s.sweep.length < 2) throw new Error('gs.models.sculpt: sweep needs >= 2 [x, y, z] points');
+    g = sweepGeometry(s); at = s.at || [0, 0, 0];
   } else if (s.lathe !== undefined) {   // { lathe: [[r, y], ...] }: a half outline spun round the upright axis (a vase, a bottle)
     if (!Array.isArray(s.lathe) || s.lathe.length < 2) throw new Error('gs.models.sculpt: lathe needs >= 2 [radius, y] points');
     // (its faces out whichever way the outline was listed: one listed from the top down, a cap's crown or a turtle's shell,
@@ -406,7 +458,12 @@ function rigidOrExtrudeArrays(s, { uvTile = 1 } = {}) {
     let pts = s.lathe.map(([r, y]) => new Vector2(Math.max(0, r), y)), area = 0;
     for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; area += a.x * b.y - b.x * a.y; }
     if (area < 0) pts = pts.reverse();
-    g = new LatheGeometry(pts, Math.max(6, Math.min(64, s.seg ?? 32)));
+    g = new LatheGeometry(pts, Math.max(6, Math.min(96, s.seg ?? 32)));
+    if (s.ribs) {   // (ribs: that many rounded lobes round it, rib deep as a share of the radius: a pumpkin, a cupcake's paper case)
+      const n = Math.round(s.ribs), d = s.rib ?? .08, q = g.attributes.position;
+      for (let i = 0; i < q.count; i++) { const x = q.getX(i), z = q.getZ(i), a = Math.atan2(z, x), f = 1 - d * (1 - Math.abs(Math.cos(a * n / 2)) ** (s.ribSharp ?? .5)); q.setX(i, x * f); q.setZ(i, z * f); }
+      g.deleteAttribute('normal'); g.computeVertexNormals();
+    }
   } else if (s.box !== undefined || Array.isArray(s.rigid)) {
     const [w, h, d] = s.box ?? s.rigid, r = s.round || 0;
     g = r > 0 ? new RoundedBoxGeometry(w, h, d, s.seg ?? 2, Math.min(r, w / 2, h / 2, d / 2) * .999) : new BoxGeometry(w, h, d);
