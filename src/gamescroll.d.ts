@@ -848,7 +848,9 @@ export interface PhysicsWorld {
   /** Every thing overlapping the box. */ inBox(x: number, y: number, w: number, h: number): PhysicsThing[];
   /** The first thing a ray hits, or null. */ ray(x1: number, y1: number, x2: number, y2: number, filter?: (t: PhysicsThing) => boolean): { thing: PhysicsThing | null; x: number; y: number; nx: number; ny: number; distance: number } | null;
   /** Throws everything near (x, y) outward. */ blast(x: number, y: number, radius: number, strength?: number): void;
-  /** fn(a, b, speed, x, y) when two things start touching; safe to remove things in it. */ onHit(fn: (a: PhysicsThing, b: PhysicsThing, speed: number, x: number, y: number) => void): this;
+  /** fn(a, b, speed, x, y) when two things start touching; speed: how fast they met where they touch (spin counted: a toppling post meets with its top); safe to remove things in it. */ onHit(fn: (a: PhysicsThing, b: PhysicsThing, speed: number, x: number, y: number) => void): this;
+  /** What presses on t after the last step, one for each thing touching it: force (mass × game units a second²; a thing of mass m resting on t pushes about m × gravity), (nx, ny) the way it pushes t, (x, y) where. out: a list to fill again. */ contacts(t: PhysicsThing, out?: { thing: PhysicsThing; x: number; y: number; nx: number; ny: number; force: number }[]): { thing: PhysicsThing; x: number; y: number; nx: number; ny: number; force: number }[];
+  /** How hard t is squeezed between what touches it (the part of their pushes that cancels out; contacts()' units): 0 resting on the ground, about m × gravity with a thing of mass m on top, from above or the sides, asleep or not. For crushing: squeeze(t) > t.mass * gravity * 3. */ squeeze(t: PhysicsThing): number;
   /** Moves the world on by dt seconds (once per update). */ step(dt: number): void;
   /** The canvas path of a thing's shape, ready for c.fill() or c.stroke(). */ path(c: CanvasRenderingContext2D, t: PhysicsThing): void;
   /** Outlines every thing and joint (from your game's debug(c)). */ debugDraw(c: CanvasRenderingContext2D, color?: string): void;
@@ -5022,6 +5024,10 @@ export type ExtrudeProfileName = 'blade' | 'dagger' | 'axe' | 'wing' | 'fin' | '
 export interface SculptShape {
   ball?: number; box?: [number, number, number]; cylinder?: [number, number] | [number, number, number]; torus?: [number, number]; cone?: [number, number];
   capsule?: [[number, number, number], [number, number, number]]; r?: number; round?: number;
+  /** A closed outline [[x, y], ...] blown up like a cushion: round at its edges, `depth` thick in the middle (`soft`: how far in its edge curves). */
+  puff?: [number, number][]; soft?: number;
+  /** Half an outline [[radius, y], ...] spun round the upright axis, crisp (rigid): a vase, a bottle. seg: steps round (32). */
+  lathe?: [number, number][];
   at?: [number, number, number]; rot?: [number, number, number]; scale?: number | [number, number, number];
   blend?: number; cut?: boolean; colour?: string; color?: string;
   material_slot_id?: string | number; materialSlot?: string | number; slot?: string | number; material?: string | number; mat?: string | number;
@@ -5058,6 +5064,10 @@ export interface AssetSpec {
   uvTile?: number;
   /** generate(): the network's materials for a builder's thing, not put on unless reskin: true. */
   suggested?: BlendGraphSlotSpec[];
+  /** A sculpt's triangles thinned where it hardly bends: how far the surface may move, a share of its size (generate(): .001). */
+  simplify?: number;
+  /** generate(): how sure the network was of what it made (0..1). */
+  confidence?: number;
   [k: string]: Loose;
 }
 export interface AssembleSchema {
@@ -5122,11 +5132,11 @@ export interface ModelsPart {
   /** Ages a mesh in place (and returns it), from its own shape: outer edges rubbed lighter, creases and the part near the ground grimy, moss or snow on what faces up. Baked once into vertex colours (free to draw). edges, dirt, moss, snow 0..1; ground: metres up from its bottom that get dirty (.4); edgeColour, dirtColour, mossColour; seed; split (false: don't add corners first). */
   wear<M = Loose>(mesh: M, o?: { edges?: number; edgeColour?: string; dirt?: number; dirtColour?: string; ground?: number; moss?: number; mossColour?: string; snow?: number; seed?: number; split?: boolean }): M;
   /** An everyday thing built in code from the recipes and aged with wear(): a Group (one mesh per material), foot at y = 0, facing +z. seed (small differences), size (its main measure, metres), colour (main material), wear (wear() options, or false), tile (metres per texture repeat), lit (lamp brightness). The same options again give a copy sharing shapes and materials. */
-  prop(name: 'crate' | 'barrel' | 'drum' | 'pallet' | 'table' | 'chair' | 'bench' | 'shelf' | 'lamp' | 'fence' | 'sign' | 'bucket' | 'sack' | 'chest' | 'cone' | 'bin' | 'door' | 'pipe' | 'stall' | 'well' | 'anvil' | 'torch' | 'lever' | 'bed' | 'hay' | 'signboard' | 'container' | 'crane' | 'barrier' | 'waterbarrier' | 'mesh' | 'oildrum' | 'pallets' | 'reel' | 'cable' | 'bollard' | 'skip', o?: { seed?: number; size?: number; colour?: string; color?: string; wear?: false | Record<string, Loose>; tile?: number; lit?: number }): Loose;
+  prop(name: 'crate' | 'barrel' | 'drum' | 'pallet' | 'table' | 'chair' | 'bench' | 'shelf' | 'lamp' | 'fence' | 'sign' | 'bucket' | 'sack' | 'chest' | 'cone' | 'bin' | 'door' | 'pipe' | 'stall' | 'well' | 'anvil' | 'torch' | 'lever' | 'bed' | 'hay' | 'signboard' | 'container' | 'crane' | 'barrier' | 'waterbarrier' | 'mesh' | 'oildrum' | 'pallets' | 'reel' | 'cable' | 'bollard' | 'skip', o?: { seed?: number; size?: number; colour?: string; color?: string; metal?: string; wear?: false | Record<string, Loose>; tile?: number; lit?: number }): Loose;
   /** The prop names. */
   readonly props: readonly string[];
   /** A mesh (BufferGeometry) from soft SDF shapes, or a multi-material THREE.Group when shapes use `material_slot_id` / `slot`, `rigid: true` (un-voxelized box/ball/cylinder/cone/torus/capsule), or `{ extrude: [[x, y], ...], depth, bevel, holes, taper }` (thin blades/wings/fins), or when `o.materials` / `o.group` is set. Plain SDF shapes return a shared BufferGeometry; multi-material calls return a Group of per-slot Meshes whose cached BufferGeometries reuse across re-skins. */
-  sculpt(shapes: SculptShape[] | ((x: number, y: number, z: number) => number), o?: { blend?: number; res?: number; bounds?: [[number, number, number], [number, number, number]]; colour?: string; color?: string; materials?: BlendGraphSlotSpec[] | Record<string, BlendGraphSlotSpec>; wear?: boolean | Record<string, Loose>; group?: boolean; uvTile?: number; shadows?: boolean; receiveShadow?: boolean; name?: string }): Loose;
+  sculpt(shapes: SculptShape[] | ((x: number, y: number, z: number) => number), o?: { blend?: number; res?: number; bounds?: [[number, number, number], [number, number, number]]; colour?: string; color?: string; materials?: BlendGraphSlotSpec[] | Record<string, BlendGraphSlotSpec>; wear?: boolean | Record<string, Loose>; group?: boolean; uvTile?: number; shadows?: boolean; receiveShadow?: boolean; name?: string; simplify?: number }): Loose;
   /** Unified Option A + B + C procedural/hybrid 3D builder: accepts an `AssetSpec` (custom multi-slot/extruded `sculpt` + blend-graph `materials`, or Option C `domain` builder `prop`/`weapon`/`vehicle`/`building`/`fort`/`creature`/`tree` with `materials` by part name, `main` or `default` (an array: by slot, its first also `main`; parts nobody named keep the builder's own), nested `parts`, `wear`, `anchor`, `targetSize`, `points`) or a normalized 320-float tensor from on-device NPU/ONNX inference. */
   assemble(spec: AssetSpec | Float32Array | number[], o?: Partial<AssetSpec>): Loose;
   /** Decodes a normalized [0..1] 320-float NPU/ONNX output tensor into a deterministic Option A+B+C `AssetSpec`. */
@@ -5135,10 +5145,16 @@ export interface ModelsPart {
   encodeSpec(spec?: AssetSpec): Float32Array;
   /** Versioned schema describing the 320-float NPU tensor layout, supported domains, recipes, extrude profiles and mask kinds. */
   readonly ASSEMBLE_SCHEMA: AssembleSchema;
-  /** Generates a 3D asset (`THREE.Group`) live on-device from a text prompt, 2D sketch strokes (`[[{x, y}]]`), or `{ prompt, sketch, seed }`. Lazy-loads compact ~416 KB int8 weights on first call (`await generate.load()` to preload). Supports `{ mode: 'freeform' }` (or `'auto'` fallback on novel sketches) to extrude arbitrary 2D strokes directly into a beveled 3D sculpt. A builder's thing (prop, weapon, vehicle...) keeps the builder's own materials: a colour named in the prompt is its colour, a vehicle style named (police, taxi, fire, jet...) its style, a surface named in it ('rusty barrel', 'stone car') goes on its main material only; the network's materials are on the spec as `suggested`, all go on with `reskin: true`, none with `reskin: false`. Sculpts' textures repeat 4 times a metre (`uvTile`, .25). */
+  /** Generates a 3D asset (`THREE.Group`) live on-device from a text prompt, 2D sketch strokes (`[[{x, y}]]`), or `{ prompt, sketch, seed }`. Lazy-loads compact ~416 KB int8 weights on first call (`await generate.load()` to preload). Supports `{ mode: 'freeform' }` (or `'auto'` fallback on novel sketches) to extrude arbitrary 2D strokes directly into a beveled 3D sculpt. A builder's thing (prop, weapon, vehicle...) keeps the builder's own materials: a colour named in the prompt is its colour, a vehicle style named (police, taxi, fire, jet...) its style, a surface named in it ('rusty barrel', 'stone car') goes on its main material only; the network's materials are on the spec as `suggested`, all go on with `reskin: true`, none with `reskin: false`. Sculpts' textures repeat 4 times a metre (`uvTile`, .25). A colour named is that colour exactly; a metal named ('golden pistol') goes on a weapon's or prop's metal parts. A drawing (freeform) is cut out flat, puffed up or spun round (`shape`: 'auto' picks: half an outline is spun, a fat closed one puffed). Generated sculpts are thinned where flat (`simplify`, .001). `choices()` gives the top guesses, `known()` the words it never saw, `make()` builds without stopping the game. */
   generate: {
-    (input: string | { x: number; y: number }[][] | { points: { x: number; y: number }[] }[] | Float32Array | { prompt?: string; text?: string; sketch?: { x: number; y: number }[][] | Float32Array; strokes?: { x: number; y: number }[][]; seed?: number }, o?: { seed?: number; temperature?: number; mode?: 'auto' | 'archetype' | 'freeform'; freeformThreshold?: number; depth?: number; bevel?: number; vary?: boolean; reskin?: boolean; uvTile?: number; options?: Record<string, Loose>; targetSize?: number; anchor?: 'origin' | 'bottom' | 'center'; wear?: boolean | Record<string, Loose>; colour?: string; color?: string; res?: number; blend?: number; name?: string }): Loose;
+    (input: string | { x: number; y: number }[][] | { points: { x: number; y: number }[] }[] | Float32Array | { prompt?: string; text?: string; sketch?: { x: number; y: number }[][] | Float32Array; strokes?: { x: number; y: number }[][]; seed?: number }, o?: { seed?: number; temperature?: number; mode?: 'auto' | 'archetype' | 'freeform'; shape?: 'auto' | 'flat' | 'puffy' | 'round'; freeformThreshold?: number; depth?: number; bevel?: number; vary?: boolean; reskin?: boolean; uvTile?: number; simplify?: number; options?: Record<string, Loose>; targetSize?: number; anchor?: 'origin' | 'bottom' | 'center'; wear?: boolean | Record<string, Loose>; colour?: string; color?: string; res?: number; blend?: number; name?: string }): Loose;
     spec(input: Loose, o?: Loose): AssetSpec;
+    /** The best guesses, best first ("did you mean..."): up to n (3) things it can make, each with how sure it is of all it knows, and its spec (build one with gs.models.assemble(c.spec)). A drawing also gets itself made solid last ({ label: 'your drawing', freeform: true }). */
+    choices(input: Loose, o?: Loose & { n?: number }): { label: string; domain: string; kind: string | null; confidence: number | null; freeform?: boolean; spec: AssetSpec }[];
+    /** Which words of a prompt the network learned and which it never saw ('pumpkin'), so a game can say it doesn't know a thing. Plurals count as their word. */
+    known(input: Loose): { known: string[]; unknown: string[] };
+    /** generate() without stopping the game: the mesh and textures made in background workers, the rest a few ms a frame (share: 4). For a thing asked for during play. */
+    make(input: Loose, o?: Loose & { share?: number }): Promise<Loose>;
     tensor(input: Loose, o?: Loose): Float32Array;
     load(): Promise<Loose>;
     readonly ready: boolean;
@@ -5294,7 +5310,7 @@ export interface ModelsPart {
    * points grip, fore (the left hand), muzzle, eject, sight, stock; userData.weapon { kind, hands, long, melee, length, upright }. A few draws each;
    * the same weapon asked for again shares its shapes. finish: the colour of its polymer parts. wield(person) holds it.
    */
-  weapon(kind?: WeaponKind, o?: { finish?: string | null; seed?: number; shadows?: boolean; style?: 'round' | 'heater' | 'kite' | null }): Loose & { points: Record<'grip' | 'fore' | 'muzzle' | 'eject' | 'sight' | 'stock', Loose | null> & { nock?: Loose }; wield(person: Loose): Wield;
+  weapon(kind?: WeaponKind, o?: { finish?: string | null; metal?: string | null; seed?: number; shadows?: boolean; style?: 'round' | 'heater' | 'kite' | null }): Loose & { points: Record<'grip' | 'fore' | 'muzzle' | 'eject' | 'sight' | 'stock', Loose | null> & { nock?: Loose }; wield(person: Loose): Wield;
     /** A bow's: draws it (k 0..1, or the string to a point in the world: the drawing hand); load(arrow) puts an arrow on the string. */ pull?(k?: number, point?: Loose): Loose; load?(arrow?: Loose | null): Loose; draw?: number; arrow?: Loose | null };
   /** The weapons there are. */
   readonly weapons: readonly WeaponKind[];

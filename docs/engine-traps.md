@@ -52,6 +52,12 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 - A render target's depth texture should belong to it from the start. A depth-only target that is resized needs
   its `depthTexture.image` sized by hand. Never set `needsUpdate` on a render target's texture at the same size.
 - Never use `new Vector4()` to mean "nothing": it is 0, 0, 0, 1.
+- A canvas a kit paints for a texture is painted in memory: `getContext('2d', { willReadFrequently: true })`. A canvas
+  painted on the chip (the default) makes WebGPU's upload wait on the main thread until the chip's process has
+  finished it, and while a card loads that process is busy building shaders. Four of them in the city kits (far
+  windows, wall posters, shop signs, the route arrow) held Solis Bay's loading for 22 to 40 s on the test machine,
+  where the other 230 pictures took 23 ms in all. Kit test `canvas-memory` checks every kit file that makes canvas
+  textures.
 
 **Passes and pictures**
 

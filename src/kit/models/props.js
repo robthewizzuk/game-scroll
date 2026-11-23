@@ -241,10 +241,11 @@ export const PROP_NAMES = Object.keys(PROPS);
 
 const shared = new Map();   // materials shared by every prop asking for the same recipe and colours
 const shade = hex => '#' + [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * .88 + 4).toString(16).padStart(2, '0')).join('');
-const matFor = (spec, colour, slot, first) => {
+const matFor = (spec, colour, slot, first, metal) => {
   if (typeof spec === 'function') { const key = 'own:' + spec.name + (first && colour ? colour : ''); if (!shared.has(key)) shared.set(key, spec(first ? colour : null)); return shared.get(key); }   // (a material of the prop's own: props-yard.js's chain-link)
   const [name, look = {}] = spec, o = { ...look };
   if (first && colour) o.colour = colour;   // the maker's colour goes on the prop's main material
+  if (metal && name === 'metal') o.colour = metal;   // (and a metal's on its metal parts: a golden chest's bands)
   if (o.under === 'shade') { o.under = shade(o.colour); o.metal ??= 0; }   // (paint worn to a duller coat of the same colour, and a coat, not metal: big painted steel reads as camouflage when its chips show bare metal; its edges are worn by wear())
   const key = name + JSON.stringify(o);
   if (!shared.has(key)) shared.set(key, material(name, o));
@@ -257,7 +258,8 @@ const matFor = (spec, colour, slot, first) => {
  * castle 'stall' | 'well' | 'anvil' | 'torch' | 'lever' | 'bed' | 'hay' | 'signboard', and for a yard, a dock or a
  * building site 'container' | 'crane' | 'barrier' | 'waterbarrier' | 'mesh' | 'oildrum' | 'pallets' | 'reel' |
  * 'cable' | 'bollard' | 'skip' (props-yard.js). Options: seed (small differences, and a container's, drum's, skip's
- * or water barrier's colour), size (its main measure in metres), colour (its main material), wear (options for
+ * or water barrier's colour), size (its main measure in metres), colour (its main material), metal (the colour of its
+ * metal parts: '#d4a537' a golden chest's bands; a prop with none takes it as its colour), wear (options for
  * gs.models.wear, or false: new), tile (metres per texture repeat, 1), lit (lamp: how bright, 2).
  * The same prop asked for again (same options) is a copy sharing its shapes and materials: no making cost,
  * and copies that keep still merge into one draw.
@@ -267,8 +269,10 @@ export function prop(name, o = {}) {
   const P = PROPS[name];
   if (!P) throw new Error(`gs.models.prop: no prop '${name}' (try ${PROP_NAMES.join(', ')})`);
   const { seed = 0, wear: w = {}, tile = 1, lit = 2 } = o;
-  const colour = o.colour ?? o.color ?? (typeof P.colour === 'function' ? P.colour(rngOf(seed + 7)) : undefined);   // (a prop with colours of its own picks one by seed: a container's shipping line)
-  const key = JSON.stringify([name, seed, colour, w, tile, lit, o.size]);
+  const anyMetal = Object.values(P.slots).some(v => Array.isArray(v) && v[0] === 'metal');
+  const colour = o.colour ?? o.color ?? (o.metal && !anyMetal ? o.metal : undefined) ?? (typeof P.colour === 'function' ? P.colour(rngOf(seed + 7)) : undefined);   // (a prop with colours of its own picks one by seed: a container's shipping line; a metal for one with no metal parts colours its main material)
+  const metal = anyMetal ? o.metal : undefined;
+  const key = JSON.stringify([name, seed, colour, w, tile, lit, o.size, metal]);
   let parts = made.get(key);
   if (!parts) {
     pause('Models');   // (while a card loads, a frame may go by before each new prop: slices.js)
@@ -277,7 +281,7 @@ export function prop(name, o = {}) {
     for (const [slot, spec] of Object.entries(P.slots)) {
       const geos = b.slots.get(slot); if (!geos) continue;
       const g = boxUV(mergeGeometries(geos, false), tile); for (const x of geos) x.dispose();
-      const m = new Mesh(g, spec ? matFor(spec, colour, slot, first) : pbr('#fff0c8', { glow: lit, rough: .4 }));
+      const m = new Mesh(g, spec ? matFor(spec, colour, slot, first, metal) : pbr('#fff0c8', { glow: lit, rough: .4 }));
       if (spec) { first = false; if (w !== false) wear(m, { seed, ...w }); }
       parts.push({ slot, geo: m.geometry, mat: m.material, shadow: !!spec });
     }

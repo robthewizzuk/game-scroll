@@ -2067,7 +2067,7 @@ export class City {
     for (const b of P.blocks) { x0 = Math.min(x0, b.x0); z0 = Math.min(z0, b.z0); x1 = Math.max(x1, b.x1); z1 = Math.max(z1, b.z1); }
     if (!(x1 > x0)) { x0 = z0 = -100; x1 = z1 = 100; }
     x0 -= M; z0 -= M; x1 += M; z1 += M;
-    const k = Math.min(2, 2048 / Math.max(x1 - x0, z1 - z0)), cv = canvas(Math.ceil((x1 - x0) * k), Math.ceil((z1 - z0) * k)), c = cv.getContext('2d');
+    const k = Math.min(2, 2048 / Math.max(x1 - x0, z1 - z0)), cv = canvas(Math.ceil((x1 - x0) * k), Math.ceil((z1 - z0) * k)), c = cv.getContext('2d');   // (not a texture: drawn on the game's own 2D map)
     c.fillStyle = col.road; c.fillRect(0, 0, cv.width, cv.height); c.scale(k, k); c.translate(-x0, -z0);
     if (P.water) {   // (past the shore on its side: the beach's sand first)
       const W = P.water, F = shoreFrame(P.bounds, W.side), [ax, az] = F.at(W.from, F.a0 - 400), [bx, bz] = F.at(3000, F.a1 + 400);

@@ -3,7 +3,7 @@
 // without a copy. Only code that needs nothing from the page is brought in here.
 import { surfaceMath } from './surface-math.js';
 import { paintRecipe } from './models/recipe-paint.js';
-import { sculptAnyArrays } from './models/sculpt-arrays.js';
+import { sculptAnyArrays, simplifierReady } from './models/sculpt-arrays.js';
 import { rockArrays } from './land-rock.js';
 import { renderSound } from './sound-render.js';
 import { renderScorePart } from './score-render.js';
@@ -14,7 +14,7 @@ const JOBS = {
   // a recipe material or blend graph painted off-thread (gs.models.material / materialGraph)
   recipe({ name, graph, K, size, seed, strength }) { const layers = paintRecipe(graph || name, K, size, seed); return { ...surfaceMath(layers.h, layers.r, size, strength), layers }; },
   // a sculpted mesh's (or multi-slot Group's) arrays (gs.models.sculpt)
-  sculpt: ({ shapes, o }) => sculptAnyArrays(shapes, o),
+  sculpt: ({ shapes, o }) => o?.simplify ? simplifierReady.then(() => sculptAnyArrays(shapes, o), () => sculptAnyArrays(shapes, o)) : sculptAnyArrays(shapes, o),
   // a land's rock: cliffs, caves and shapes as triangles, and the spans of solid height (gs.outdoors land.rocks())
   rock: ({ grid, o }) => rockArrays(grid, o),
   // a sound rendered into buffers: a gunshot's take, a gun's click, a place's tail (gunshots.js), a film score's stem (score.js)
@@ -29,6 +29,7 @@ function buffers(v, out = new Set()) {
 }
 self.onmessage = e => {
   const { id, kind, data } = e.data;
-  try { const r = JOBS[kind](data); self.postMessage({ id, r }, [...buffers(r)]); }
-  catch (err) { self.postMessage({ id, error: String(err && err.message || err) }); }
+  const fail = err => self.postMessage({ id, error: String(err && err.message || err) });
+  try { Promise.resolve(JOBS[kind](data)).then(r => self.postMessage({ id, r }, [...buffers(r)]), fail); }   // (a job may wait: a sculpt for the simplifier)
+  catch (err) { fail(err); }
 };

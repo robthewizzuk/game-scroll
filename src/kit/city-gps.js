@@ -259,7 +259,7 @@ export class Gps {
 let ARROWS = null;
 function arrows() {
   if (ARROWS) return ARROWS;
-  const cv = document.createElement('canvas'); cv.width = 64; cv.height = 64; const c = cv.getContext('2d');
+  const cv = document.createElement('canvas'); cv.width = 64; cv.height = 64; const c = cv.getContext('2d', { willReadFrequently: true });
   c.fillStyle = '#ffffff28'; c.fillRect(0, 0, 64, 64);
   c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(8, 50); c.lineTo(32, 18); c.lineTo(56, 50); c.lineTo(44, 50); c.lineTo(32, 34); c.lineTo(20, 50); c.closePath(); c.fill();
   const t = new CanvasTexture(cv); t.wrapS = t.wrapT = RepeatWrapping; t.colorSpace = SRGBColorSpace; t.anisotropy = 4;

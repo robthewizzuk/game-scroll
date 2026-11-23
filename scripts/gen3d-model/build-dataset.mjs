@@ -22,7 +22,7 @@ if (!globalThis.document) {
 }
 
 const { assemble, encodeSpec, decodeSpec, ASSEMBLE_SCHEMA } = await import('../../src/kit/models/assemble.js');
-const { IN_DIM, IN_TEXT_DIM, IN_SKETCH_DIM, OUT_CONT_DIM, encodeInput, rasterizeStrokes, CAT_DEFS } = await import('../../src/kit/models/gen-features.js');
+const { IN_DIM, IN_TEXT_DIM, IN_SKETCH_DIM, OUT_CONT_DIM, encodeInput, rasterizeStrokes, CAT_DEFS, SCULPT_KINDS, itemList } = await import('../../src/kit/models/gen-features.js');
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = resolve(process.argv[2] || join(ROOT, 'scripts/gen3d-model/data'));
@@ -931,7 +931,7 @@ const ARCHETYPES = [
   // 27: Floating Gimbal Relic / Arcane Orb / Artifact
   {
     key: 'gemstone',
-    names: ['relic', 'artifact', 'arcane orb', 'crystal orb', 'orb', 'amulet', 'gem'],
+    names: ['relic', 'artifact', 'arcane orb', 'crystal orb', 'orb', 'amulet', 'gem', 'gemstone', 'jewel', 'diamond'],
     defFinish: 'crystal',
     view: 'xy',
     build(c1, c2, fin, wear) {
@@ -1086,6 +1086,47 @@ const WEAPON_ALIAS = {
   staff: ['quarterstaff', 'bo staff'],
   pipe: ['lead pipe', 'iron pipe'],
 };
+// More names for each thing (what people type: synonyms, everyday words, a vehicle's styles), on top of its own
+const MORE_NAMES = {
+  'weapon:pistol': ['handgun', 'gun', 'blaster'], 'weapon:revolver': ['six shooter'], 'weapon:smg': ['machine pistol'],
+  'weapon:rifle': ['assault rifle', 'carbine'], 'weapon:sniper': ['sniper rifle'], 'weapon:launcher': ['bazooka'],
+  'weapon:grenade': ['bomb', 'hand grenade'], 'weapon:wrench': ['spanner'], 'weapon:baton': ['nightstick', 'truncheon'],
+  'weapon:mace': ['flail', 'morning star'], 'weapon:spear': ['lance', 'javelin', 'pike'], 'weapon:bow': ['longbow', 'hunting bow'],
+  'weapon:quiver': ['arrow quiver'], 'weapon:longsword': ['claymore'],
+  'prop:crate': ['box', 'wooden box', 'wooden crate', 'supply crate'], 'prop:barrel': ['keg', 'cask', 'wooden barrel'],
+  'prop:drum': ['metal drum'], 'prop:table': ['desk', 'wooden table'], 'prop:chair': ['stool', 'seat', 'wooden chair'],
+  'prop:bench': ['park bench'], 'prop:shelf': ['bookshelf', 'bookcase', 'shelves'], 'prop:lamp': ['street lamp', 'lamp post', 'streetlight'],
+  'prop:fence': ['picket fence', 'wooden fence'], 'prop:sign': ['road sign', 'street sign'], 'prop:bucket': ['pail'],
+  'prop:sack': ['bag', 'sandbag', 'grain sack'], 'prop:chest': ['treasure chest', 'loot chest'], 'prop:bin': ['trash can', 'rubbish bin', 'dustbin', 'wheelie bin'],
+  'prop:door': ['wooden door'], 'prop:bed': ['bunk'], 'prop:hay': ['hay bale', 'haystack'], 'prop:anvil': ['blacksmith anvil'],
+  'prop:barrier': ['road barrier', 'roadblock'], 'prop:reel': ['cable reel', 'spool', 'cable drum'], 'prop:bollard': ['post'],
+  'prop:pallets': ['stack of pallets', 'pallet stack'], 'prop:crane': ['building crane', 'tower crane'],
+  'vehicle:car': ['taxi', 'cab', 'jeep', 'police car', 'cop car', 'ambulance', 'van', 'pickup', 'pickup truck', 'sports car', 'race car',
+    'racing car', 'hatchback', 'estate car', 'station wagon', 'saloon', 'sedan', 'automobile', 'motor car'],
+  'vehicle:truck': ['lorry', 'fire engine', 'fire truck', 'tanker', 'tanker truck', 'box truck', 'flatbed', 'army truck'],
+  'vehicle:tank': ['army tank', 'battle tank', 'panzer'], 'vehicle:bus': ['double decker', 'double decker bus', 'coach', 'school bus', 'city bus'],
+  'vehicle:bike': ['motorbike', 'motorcycle', 'scooter', 'dirt bike', 'moped', 'motocross bike'],
+  'vehicle:boat': ['rowboat', 'rowing boat', 'speedboat', 'motorboat', 'fishing boat', 'dinghy', 'police boat', 'lifeboat'],
+  'vehicle:plane': ['aeroplane', 'airliner', 'biplane', 'fighter jet', 'aircraft', 'jet plane'],
+  'vehicle:helicopter': ['air ambulance', 'police helicopter', 'heli'],
+  'creature:dog': ['puppy', 'hound', 'doggy'], 'creature:cat': ['kitten', 'kitty'], 'creature:horse': ['pony', 'stallion'],
+  'creature:deer': ['stag', 'reindeer', 'doe'], 'creature:cow': ['bull', 'cattle', 'calf'], 'creature:pig': ['piglet', 'hog', 'boar'],
+  'creature:bear': ['grizzly', 'teddy bear', 'polar bear'], 'creature:rabbit': ['bunny', 'hare'], 'creature:mouse': ['rat', 'hamster'],
+  'creature:lizard': ['gecko', 'iguana'], 'creature:songbird': ['robin', 'sparrow', 'little bird'], 'creature:crow': ['raven', 'blackbird'],
+  'creature:duck': ['duckling', 'goose'], 'creature:hawk': ['eagle', 'falcon'], 'creature:chicken': ['hen', 'rooster', 'chick'],
+  'creature:heron': ['stork'], 'creature:fish': ['goldfish', 'trout', 'salmon'], 'creature:puffer': ['pufferfish', 'blowfish'],
+  'creature:angler': ['anglerfish', 'deep sea fish'], 'creature:beetle': ['bug', 'scarab'], 'creature:ladybird': ['ladybug'],
+  'creature:bee': ['bumblebee', 'wasp', 'honeybee'], 'creature:butterfly': ['moth'], 'creature:spider': ['tarantula'],
+  'creature:beast': ['monster'], 'creature:ogre': ['troll', 'giant'], 'creature:imp': ['goblin', 'gremlin'], 'creature:blob': ['slime', 'jelly'],
+  'creature:serpent': ['snake', 'cobra', 'python'],
+  'tree:aspen': ['birch', 'birch tree', 'poplar'], 'tree:pine': ['fir', 'fir tree', 'spruce', 'christmas tree', 'conifer'],
+  'tree:bush': ['shrub', 'hedge'], 'tree:palm': ['coconut tree'], 'tree:reeds': ['bulrushes', 'cattails'],
+  'tree:flowers': ['flower', 'tulips', 'daisies', 'flower bed'], 'tree:lily': ['lily pad', 'water lily'], 'tree:oak': ['tree', 'big tree'],
+  'building:brick': ['house', 'home'], 'building:timber': ['cabin', 'log cabin', 'wooden house'], 'building:cottage': ['hut', 'farmhouse'],
+  'building:concrete': ['office', 'office block', 'tower block', 'apartment block'], 'building:keep': ['castle', 'stronghold'],
+  'building:timberframe': ['tudor house', 'timber frame house'], 'building:stone': ['stone cottage'],
+  'fort:wall': ['rampart', 'battlements'], 'fort:tower': ['watchtower', 'turret'], 'fort:gate': ['gatehouse', 'drawbridge', 'portcullis'],
+};
 for (const k of ASSEMBLE_SCHEMA.domainKinds.weapon) {
   const n = WEAPON_ALIAS[k] ? [...WEAPON_ALIAS[k]] : [k.replace(/([a-z])([A-Z])/g, '$1 $2')];
   if (k === 'longsword') n.push('long sword');
@@ -1136,6 +1177,10 @@ for (const k of ASSEMBLE_SCHEMA.domainKinds.building) {
 }
 for (const k of ASSEMBLE_SCHEMA.domainKinds.fort) {
   pushC('fort', k, [`castle ${k}`, `fortress ${k}`, k], 3.5, 8.0, 2);
+}
+for (const it of OPTION_C_ITEMS) {
+  const more = MORE_NAMES[`${it.domain}:${it.kind}`];
+  if (more) it.nouns = [...new Set([...it.nouns, ...more])];
 }
 
 // Procedural hand-drawn stroke variants for Option A sculpts (teaches real human finger sketches alongside 3D silhouettes)
@@ -1230,22 +1275,72 @@ const HAND_STROKES = {
   ],
 };
 
+// A drawing as people draw it: stretched, turned, mirrored, shaky (a slow wobble along each line, not only noise
+// per point), sometimes drawn over twice, a short stroke left out, or the lines left open at the ends
+// Round things are often drawn as half an outline, spun round in your head (and by generate's freeform 'round'): the
+// right half of each one's widest closed stroke, from the top of its middle out and down to the bottom of its middle
+for (const key of ['potion', 'chalice', 'cauldron', 'bell', 'lantern', 'hourglass', 'mushroom', 'gravestone', 'crown', 'helm']) {
+  for (const strokes of [...(HAND_STROKES[key] || [])]) {
+    const closed = strokes.filter(s => s.length > 3 && Math.hypot(s[0].x - s[s.length - 1].x, s[0].y - s[s.length - 1].y) < 4);
+    if (!closed.length) continue;
+    const big = closed.reduce((a, b) => (Math.max(...b.map(p => p.x)) - Math.min(...b.map(p => p.x)) > Math.max(...a.map(p => p.x)) - Math.min(...a.map(p => p.x)) ? b : a));
+    const ys = big.map(p => p.y), y0 = Math.min(...ys), y1 = Math.max(...ys), half = [{ x: 180, y: y0 }];
+    for (let i = 1; i < 16; i++) {
+      const y = y0 + (y1 - y0) * i / 16; let hi = -Infinity;
+      for (let a = 0, c = big.length - 1; a < big.length; c = a++) {
+        const p = big[c], q = big[a];
+        if ((p.y <= y) !== (q.y <= y)) hi = Math.max(hi, p.x + (y - p.y) / (q.y - p.y) * (q.x - p.x));
+      }
+      if (hi > 180) half.push({ x: hi, y });
+    }
+    half.push({ x: 180, y: y1 });
+    HAND_STROKES[key].push([half]);
+  }
+}
+
 function jitterStrokes(strokes) {
-  const sx = range(0.84, 1.16), sy = range(0.84, 1.16);
-  const ang = range(-0.14, 0.14), ca = Math.cos(ang), sa = Math.sin(ang);
-  const flipX = chance(0.20) ? -1 : 1;
-  return strokes.map(s => s.map(p => {
-    const lx = (p.x - 180) * sx * flipX, ly = (p.y - 148) * sy;
-    return {
-      x: 180 + lx * ca - ly * sa + range(-7, 7),
-      y: 148 + lx * sa + ly * ca + range(-7, 7),
-    };
-  }));
+  const sx = range(0.78, 1.22), sy = range(0.78, 1.22);
+  const ang = range(-0.22, 0.22), ca = Math.cos(ang), sa = Math.sin(ang);
+  const flipX = chance(0.20) ? -1 : 1, shake = range(2, 9), wob = range(0, 10), wf = range(0.02, 0.09), ph = range(0, 6.3);
+  let out = strokes.map(s => {
+    const pts = [];
+    for (let i = 0; i < s.length; i++) {   // (each line cut into steps, so a wobble bends it)
+      const a = s[i], b = s[i + 1];
+      pts.push(a);
+      if (b) { const n = Math.min(6, Math.floor(Math.hypot(b.x - a.x, b.y - a.y) / 25)); for (let k = 1; k <= n; k++) pts.push({ x: a.x + (b.x - a.x) * k / (n + 1), y: a.y + (b.y - a.y) * k / (n + 1) }); }
+    }
+    let t = 0;
+    return pts.map((p, i) => {
+      if (i) t += Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y);
+      const lx = (p.x - 180) * sx * flipX, ly = (p.y - 148) * sy, w = Math.sin(t * wf + ph) * wob;
+      return { x: 180 + lx * ca - ly * sa + range(-shake, shake) + w, y: 148 + lx * sa + ly * ca + range(-shake, shake) - w * 0.6 };
+    });
+  });
+  if (out.length > 2 && chance(0.12)) out.splice(Math.floor(rng() * out.length), 1);
+  if (chance(0.15)) out = out.concat(out.filter(() => chance(0.5)).map(s => s.map(p => ({ x: p.x + range(-5, 5), y: p.y + range(-5, 5) }))));
+  if (chance(0.15)) out = out.map(s => s.length > 4 ? s.slice(0, s.length - 1) : s);
+  return out;
 }
 
 const RUST_FIN = FINISHES.find(f => f.recipe === 'rust');
 const RUNES_FIN = FINISHES.find(f => f.recipe === 'runes');
 let sculptSeq = 0, optCSeq = 0;
+
+// What people add around a name: plurals ("barrels", "knives", "mice") and a/an/the/some/my in front
+const IRREGULAR = { mouse: 'mice', goose: 'geese', fish: 'fish', deer: 'deer', sheep: 'sheep', knife: 'knives', shelf: 'shelves', wolf: 'wolves', leaf: 'leaves', cactus: 'cacti', bus: 'buses', child: 'children' };
+function plural(w) {
+  if (IRREGULAR[w]) return IRREGULAR[w];
+  if (/[^aeiou]y$/.test(w)) return w.slice(0, -1) + 'ies';
+  if (/(s|x|z|ch|sh)$/.test(w)) return w + 'es';
+  if (/fe$/.test(w)) return w.slice(0, -2) + 'ves';
+  return w + 's';
+}
+function dress(prompt) {
+  const words = prompt.split(' ');
+  if (chance(0.12)) words[words.length - 1] = plural(words[words.length - 1]);
+  if (chance(0.10)) words.unshift(pick(['a', 'the', 'some', 'my', 'a big', 'a small', 'an old', 'a little']));
+  return words.join(' ');
+}
 
 function buildDomainSample(idx, useText, useSketch) {
   const seed = idx % 10 === 0 ? 0 : Math.floor(rng() * 500);
@@ -1288,7 +1383,7 @@ function buildDomainSample(idx, useText, useSketch) {
     // 14% of sketch+text sculpt samples omit the noun so style-only prompts ("glowing purple rune" + sword sketch) read shape from sketch!
     const omitNoun = useText && useSketch && words.length > 0 && chance(0.14);
     if (!omitNoun) words.push(pick(arch.names));
-    return { prompt: words.join(' '), sketchKey: `sculpt:${arch.key}`, archKey: arch.key, omitNoun, spec, seed, sculptKind: archIdx };
+    return { prompt: dress(words.join(' ')), sketchKey: `sculpt:${arch.key}`, archKey: arch.key, omitNoun, spec, seed, sculptKind: archIdx };
   }
 
   // Option C: balanced round-robin across all 128 kinds
@@ -1344,7 +1439,7 @@ function buildDomainSample(idx, useText, useSketch) {
     }
   }
   parts.push(pick(nouns));
-  return { prompt: parts.join(' '), sketchKey: `${domain}:${kind}`, archKey: null, omitNoun: false, spec, seed, sculptKind: 0 };
+  return { prompt: dress(parts.join(' ')), sketchKey: `${domain}:${kind}`, archKey: null, omitNoun: false, spec, seed, sculptKind: 0 };
 }
 
 const X = new Float32Array(COUNT * IN_DIM);
@@ -1353,6 +1448,7 @@ const C = new Int32Array(COUNT * CAT_DEFS.length);
 const M = new Float32Array(COUNT * OUT_CONT_DIM);
 
 const evalSamples = [];
+const VOCAB = new Set();
 
 for (let i = 0; i < COUNT; i++) {
   // Modality mix: 48% text-only, 24% sketch-only, 28% text+sketch
@@ -1375,6 +1471,7 @@ for (let i = 0; i < COUNT; i++) {
     }
   }
 
+  if (useText) for (const w of prompt.toLowerCase().split(/[^a-z]+/)) if (w) VOCAB.add(w);
   const x = encodeInput({
     prompt: useText ? prompt : '',
     sketch: sketchInput,
@@ -1414,12 +1511,19 @@ for (let i = 0; i < COUNT; i++) {
   }
 }
 
+if (ARCHETYPES.map(a => a.key).join() !== SCULPT_KINDS.join()) throw new Error('gen-features.js SCULPT_KINDS must list the archetypes in order');
+const ITEMS = itemList(ASSEMBLE_SCHEMA.domains, ASSEMBLE_SCHEMA.domainKinds);
 const meta = {
   count: COUNT,
   inDim: IN_DIM,
   flagsOffset: IN_TEXT_DIM + IN_SKETCH_DIM,
   outContDim: OUT_CONT_DIM,
   sculptArchetypes: ARCHETYPES.map(a => a.key),
+  // the item head: one class a (domain, kind), sculpts first (gen-features.js itemList); train.py labels by these
+  items: ITEMS.length,
+  // every word a prompt had in training: generate.known() tells a game which words of a prompt the network never saw
+  vocab: [...VOCAB].sort(),
+  itemOffsets: ASSEMBLE_SCHEMA.domains.map((d, i) => i ? ITEMS.findIndex(t => t.d === i) : 0),
   catDefs: CAT_DEFS,
   domains: ASSEMBLE_SCHEMA.domains,
   domainKinds: ASSEMBLE_SCHEMA.domainKinds,

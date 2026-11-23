@@ -49,11 +49,13 @@ const testPrompts = [
 let maxDiff = 0;
 for (const p of testPrompts) {
   const x = generate.encodeInput(p, { seed: 7 });
-  const { yc, zk } = generate.runForward(net, x);
+  const { yc, zk, zj } = generate.runForward(net, x);
   const res = await session.run({ input: new ort.Tensor('float32', x, [1, x.length]) });
   const out = res.output.data;
   for (let i = 0; i < yc.length; i++) maxDiff = Math.max(maxDiff, Math.abs(yc[i] - out[i]));
   for (let i = 0; i < zk.length; i++) maxDiff = Math.max(maxDiff, Math.abs(zk[i] - out[yc.length + i]));
+  if (!zj || !res.items) throw new Error('the model has no item head (generate.choices needs one): retrain with train.py');
+  for (let i = 0; i < zj.length; i++) maxDiff = Math.max(maxDiff, Math.abs(zj[i] - res.items.data[i]));
 }
 console.log(`ONNX parity (onnxruntime-web vs JS runtime): max_abs_diff = ${maxDiff.toExponential(3)}`);
 if (!(maxDiff < 1e-3)) throw new Error(`ONNX parity exceeded threshold: ${maxDiff}`);
@@ -76,7 +78,8 @@ const box = new Box3(), sz = new Vector3();
 console.log('\nQualitative prompt checks:');
 for (const p of testPrompts) {
   const spec = generate.spec(p, { seed: 11 });
-  const matDesc = (spec.materials || []).map(m => typeof m === 'string' ? m : Array.isArray(m) ? m[0] : m.heightBlend ? `hb(${m.heightBlend[0]?.recipe}+${m.heightBlend[1]?.recipe})` : m.blend ? `b(${m.blend[0]?.recipe}+${m.blend[1]?.recipe})` : 'surf').join(',');
+  const mats = spec.materials ? (Array.isArray(spec.materials) ? spec.materials : Object.values(spec.materials)) : spec.suggested || [];
+  const matDesc = mats.map(m => typeof m === 'string' ? m : Array.isArray(m) ? m[0] : m.heightBlend ? `hb(${m.heightBlend[0]?.recipe}+${m.heightBlend[1]?.recipe})` : m.blend ? `b(${m.blend[0]?.recipe}+${m.blend[1]?.recipe})` : 'surf').join(',');
   try {
     const obj = generate(p, { seed: 11, res: 20, options: { now: true, fur: false } });
     box.setFromObject(obj).getSize(sz);
@@ -86,7 +89,13 @@ for (const p of testPrompts) {
   }
 }
 
-// 4. Sketch-only & multimodal checks
+// 4. The top three guesses
+console.log('\nTop three guesses:');
+for (const p of ['police car', 'yellow taxi', 'crystal gemstone', 'golden pistol', 'pumpkin']) {
+  console.log(`  "${p}" -> ${generate.choices(p).map(c => `${c.label} ${(c.confidence * 100).toFixed(0)}%`).join(' | ')}`);
+}
+
+// 5. Sketch-only & multimodal checks
 const swordStroke = [
   [{ x: 180, y: 40 }, { x: 180, y: 240 }],
   [{ x: 150, y: 195 }, { x: 210, y: 195 }],
