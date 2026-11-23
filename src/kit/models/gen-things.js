@@ -169,8 +169,8 @@ T('cupcake', 'food', .08, ['cupcake', 'muffin', 'fairy cake'], [m('stripes', '#f
   sweep(helix(60, 2.6, .27, .03, .5, .88), Array.from({ length: 61 }, (_, i) => .12 - .07 * i / 60), 1, { sides: 24, ribs: 6, rib: .14 }),
   ball(.07, 0, .97, 0, 2, { seg: 24 }), sweep([[0, 1.02, 0], [.02, 1.1, 0], [.06, 1.15, 0]], .01, 2)]);
 T('donut', 'food', .1, ['donut', 'doughnut', 'donuts', 'bagel'], [CRUST('#d8a060', '#a86a2a'), m('plastic', '#f08ab8'), m('plastic', '#f4e04a'), m('plastic', '#4ab8e8')], [
-  tor(.3, .16, 0, .16, 0, 0, { seg: 20, tubSeg: 48, scale: [1, .8, 1] }), tor(.3, .165, 0, .19, 0, 1, { seg: 20, tubSeg: 48, scale: [1, .7, 1] }),
-  ...ring(12, (a, i) => cap([Math.cos(a) * .44, .2, Math.sin(a) * .44], [Math.cos(a) * .46, .14 - .02 * (i % 3), Math.sin(a) * .46], .03, 1)),
+  tor(.3, .16, 0, .16, 0, 0, { seg: 12, tubSeg: 32, scale: [1, .8, 1] }), tor(.3, .165, 0, .19, 0, 1, { seg: 10, tubSeg: 32, scale: [1, .7, 1] }),
+  ...ring(8, (a, i) => cap([Math.cos(a) * .44, .2, Math.sin(a) * .44], [Math.cos(a) * .46, .14 - .02 * (i % 3), Math.sin(a) * .46], .03, 1, { seg: 6 })),   // (kept near main's triangles: the picture check allows half again)
   ...ring(18, (a, i) => { const r = .22 + .14 * (i % 3) / 2; return box(.06, .022, .022, Math.cos(a + .12) * r, .31, Math.sin(a + .12) * r, 2 + (i % 2), { rot: [0, -a - PI / 2 - .4 * (i % 3 - 1), 0], round: 0 }); })]);   // (sprinkles: plain boxes, a few triangles each)
 T('pizza', 'food', .35, ['pizza', 'pizzas'], [CRUST('#e0a85a', '#8a4a18', .15), m('peel', '#f2c860', { second: '#e8a040', speck: '#c83a1a', streaks: .8, specks: .45, gloss: .5 }), m('peel', '#a8241a', { second: '#7a1410', speck: '#e8c0a0', streaks: .4, specks: .6, gloss: .4 }), LEAF('#2f7a2a')], [
   cyl(.5, .04, 0, .02, 0, 0, { seg: 64 }), tor(.48, .045, 0, .05, 0, 0, { seg: 14, tubSeg: 64, scale: [1, .9, 1] }), cyl(.45, .03, 0, .055, 0, 1, { seg: 64 }),
