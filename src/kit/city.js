@@ -66,9 +66,10 @@ import { Skyline, Standins } from './city-far.js';
 import { memory } from './memory.js';
 import { DECO, NEON, COAST_SHAPES, SAND_COLOUR, WATER_Y, POND_Y, climateOf, treeKind, shorePlan, pondOf, planWater, buildShore, shoreSolid, shoreFrame, CityWater } from './city-coast.js';
 import { wallMarks, wallGeometry, wallMat } from './city-walls.js';
+import { facadeSkin } from './city-skin.js';
 import { human } from './models/human.js';
 import { vehicle } from './models/vehicles.js';
-import { tree as modelTree } from './models/trees.js';
+import { tree as modelTree, loadTrees, treesIn } from './models/trees.js';
 
 /* ---------- looks ---------- */
 
@@ -415,9 +416,12 @@ const ROOM_KINDS = {
   house: { win: [.3, .25, .7, .75], reveal: .14, depth: 4, see: .85, frame: .04 },
   shed: { win: [.1, .68, .9, .9], reveal: .1, depth: 9, see: .6, frame: .02 },
 };
+// (the wall's skin, city-skin.js: what it is made of at a centimetre a pixel, a picture for every few bays, in place of the
+// facade picture's colour and roughness; the facade picture keeps which windows are lit. None on low phones.)
 const facadeMat = name => mat('f:' + name, () => { const T = facadeTex(name), F = FACADES[name], K = ROOM_KINDS[F.kind];
-  const m = new MeshStandardMaterial({ map: T.map, emissiveMap: T.light, emissive: new Color('#ffffff'), emissiveIntensity: 0, roughnessMap: T.rough, roughness: 1, metalness: F.metal || .05, vertexColors: name === 'house' || !!F.tint });
-  return rooms(m, { ...K, kind: F.kind, trim: F.kind === 'curtain' ? F.trim : shade(F.trim, .9), glass: shade(F.glass, .45), metal: F.kind === 'curtain' ? (F.metal || .5) * .6 : .05 }); });
+  const sk = facadeSkin(name, F, K.win, CELLS), rep = sk ? CELLS / sk.cells : 1, S = sk ? sk.set.repeat(rep, rep) : null;
+  const m = new MeshStandardMaterial({ map: S ? S.map : T.map, normalMap: S ? S.normal : null, emissiveMap: T.light, emissive: new Color('#ffffff'), emissiveIntensity: 0, roughnessMap: S ? S.rough : T.rough, roughness: 1, metalness: F.metal || .05, vertexColors: name === 'house' || !!F.tint });
+  return rooms(m, { ...K, kind: F.kind, trim: F.kind === 'curtain' ? F.trim : shade(F.trim, .9), glass: shade(F.glass, .45), metal: F.kind === 'curtain' ? (F.metal || .5) * .6 : .05, rep }); });
 const shopMat = () => mat('shop', () => { const T = shopTex(), m = new MeshStandardMaterial({ map: T.map, emissiveMap: T.light, emissive: new Color('#ffffff'), emissiveIntensity: .25, roughnessMap: T.rough, roughness: 1, metalness: .1 });
   return rooms(m, { win: [.06, .02, .94, .68], cells: [4, 1], reveal: .12, depth: 5.5, kind: 'shop', see: 1, frame: .012, trim: '#26282a', glass: '#080a0c', metal: .05 }); });
 const plainMat = () => mat('plain', () => new MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: .85, metalness: 0 }));
@@ -679,7 +683,8 @@ const TREE_PROP = { round: 'tree', pine: 'pine', palm: 'palm', cypress: 'cypress
 // a gs.models plant (palm, cypress, reeds) as props: a kind for each of its parts (trunk, leaves, moss...), the plain shape
 // of furniture `far` (or nothing) past 70 m; tick: what moves its leaves (called once a frame by the city)
 const NOTHING = (() => { const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(9), 3)); g.setAttribute('normal', new BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), 3)); g.setAttribute('uv', new BufferAttribute(new Float32Array(6), 2)); return g; })();
-function plantKind(props, name, kind, { height, far = null, pm, capacity = 128, seed = 3 }) {
+// mid: a middle level past 20 m too (a grown ash is 20,000 triangles; this one about 4,400: its branches simplified, three leaves in ten)
+function plantKind(props, name, kind, { height, far = null, pm, capacity = 128, seed = 3, mid = false }) {
   const g = modelTree(kind, { height, seed }), names = [];
   let tick = null;
   g.children.forEach((m, i) => {
@@ -687,10 +692,29 @@ function plantKind(props, name, kind, { height, far = null, pm, capacity = 128, 
     const n = i === 0 ? name : name + '~' + m.name, geo = m.geometry.clone();
     if (geo.attributes.color === undefined && m.material.vertexColors) { const c = new Float32Array(geo.attributes.position.count * 3).fill(1); geo.setAttribute('color', new BufferAttribute(c, 3)); }
     const lod = i === 0 && far ? [[70, shaped(far).geo.clone(), pm]] : [[70, NOTHING]];
+    if (mid) lod.unshift([20, m.name === 'leaves' ? thinLeaves(geo, .3) : simplify(geo, .12)]);
     props.kind(n, geo, m.material, { capacity, lod, shadows: m.castShadow }); names.push(n);
     if (m.onBeforeRender && !tick) tick = m.onBeforeRender;
   });
   return { names, tick };
+}
+// a grown tree's leaves with fewer of them (keep: the share kept), each one kept made bigger so the crown is as full:
+// EZ-Tree's leaves are quads of four corners in order, a leaf's crossed twin straight after it (kept or dropped together)
+export function thinLeaves(geo, keep) {
+  const A = geo.attributes, quads = A.position.count / 4, kept = [], k = 1 / Math.sqrt(keep);
+  for (let q = 0; q < quads; q++) { const leaf = q >> 1, h = Math.sin(leaf * 12.9898) * 43758.5453; if (h - Math.floor(h) < keep) kept.push(q); }
+  const out = new BufferGeometry(), idx = [];
+  for (const [name, a] of Object.entries(A)) {
+    const s = a.itemSize, arr = new a.array.constructor(kept.length * 4 * s);
+    kept.forEach((q, j) => { for (let v = 0; v < 4; v++) for (let c = 0; c < s; c++) arr[(j * 4 + v) * s + c] = a.array[(q * 4 + v) * s + c]; });
+    if (name === 'position') kept.forEach((q, j) => {
+      for (let c = 0; c < 3; c++) { let m = 0; for (let v = 0; v < 4; v++) m += arr[(j * 4 + v) * 3 + c] / 4; for (let v = 0; v < 4; v++) arr[(j * 4 + v) * 3 + c] = m + (arr[(j * 4 + v) * 3 + c] - m) * k; }
+    });
+    out.setAttribute(name, new BufferAttribute(arr, s, a.normalized));
+  }
+  kept.forEach((q, j) => idx.push(j * 4, j * 4 + 1, j * 4 + 2, j * 4, j * 4 + 2, j * 4 + 3));
+  out.setIndex(idx); out.computeBoundingSphere(); out.computeBoundingBox();
+  return out;
 }
 const KEEP = [.45, .15], SHAPED = new Map();
 let canKeep = false; simplifyReady.then(() => { canKeep = true; });   // (before the simplifier is in, a "simpler" copy isn't: not one to keep)
@@ -1486,7 +1510,7 @@ export class City {
   /** How far the blocks are kept built now: keep, less while the phone is short of memory (memory.js). */
   keepNow() { const L = memory.level; return this.keep * (L >= 3 ? .45 : L >= 2 ? .65 : L >= 1 ? .85 : 1); }
   /** Resolves when everything a city is made from is in (the simplifier for far shapes): await City.ready() before a screenshot. */
-  static ready({ crowd = true, people = 1 } = {}) { return Promise.all([simplifyReady, crowd && people > 0 ? human.ready(FOLK) : null]); }
+  static ready({ crowd = true, people = 1 } = {}) { return Promise.all([simplifyReady, crowd && people > 0 ? human.ready(FOLK) : null, loadTrees()]); }
   /** Cars and people back to the start (call from your game's reset()). */
   reset(focus = this.start) { this.t = 0; this.cars.reset(focus); this.people.reset(focus); this.signalTick(); return this; }
 
@@ -1495,8 +1519,13 @@ export class City {
   // (a step at a time: a big city's district made over frames yields between the kinds)
   *furnishing() {
     const P = this.plan, props = new Props(this.group, { renderer: this.view.renderer || null }), pm = plainMat();
-    furniture(props, 'tree', pm, { capacity: 512 });
-    furniture(props, 'pine', pm, { capacity: 256 });
+    // (on a Next Gen view the pavement and park trees are grown, gs.models trees: a branching trunk in bark and leaves that sway,
+    // the plain shape past 70 m; elsewhere, or before EZ-Tree is in, the plain shapes)
+    const has = new Set(P.trees.map(t => t.kind)), hd = !!this.view.placeLamps, grownIn = hd && treesIn(), plants = this.plants = new Map();
+    for (const [k, prop, grown, height] of [['round', 'tree', 'ash', 8.5], ['pine', 'pine', 'pine', 9]]) {
+      if (grownIn && has.has(k)) plants.set(k, plantKind(props, prop, grown, { height, far: prop, pm, capacity: P.trees.filter(t => t.kind === k).length + 8, mid: true }));
+      else furniture(props, prop, pm, { capacity: k === 'round' ? 512 : 256 });
+    }
     furniture(props, 'lamp', pm, { capacity: 256 }); yield;
     this.lampGlow = new MeshStandardMaterial({ color: '#fff4dc', emissive: new Color('#ffd49a'), emissiveIntensity: 0, roughness: .4 });
     furniture(props, 'lamphead', this.lampGlow, { shadows: false, capacity: 256 });
@@ -1507,7 +1536,6 @@ export class City {
     furniture(props, 'signal', pm, { capacity: 256 });
     furniture(props, 'hydrant', pm, { shadows: false, capacity: 128 }); yield;
     // warmer and wetter climates' trees, and the beach's things (only the kinds this city has: each is a draw or two)
-    const has = new Set(P.trees.map(t => t.kind)), hd = !!this.view.placeLamps, plants = this.plants = new Map();
     // (a bush close up is a gs.models fern: a low-poly ball beside the pavement looks like a rock)
     for (const k of ['palm', 'cypress', 'bush']) if (has.has(k)) {
       if (hd) plants.set(k, plantKind(props, k, k === 'bush' ? 'fern' : k, { height: k === 'palm' ? 9 : k === 'bush' ? 1.6 : 13, far: k, pm, capacity: P.trees.filter(t => t.kind === k).length + 8 }));
@@ -1622,7 +1650,7 @@ export class City {
     const matOf = k => chunkMat(k, S);
     const g = new Group(), d = new Group(); g.name = 'chunk ' + c.key;
     for (const [k, q] of bufs) if (!q.empty) {
-      const m = new Mesh(q.geometry(), matOf(k)); m.castShadow = k !== 'pave' && k !== 'grass' && k !== 'plaza' && k !== 'neon'; m.receiveShadow = k !== 'neon'; m.userData.city = k; g.add(m);
+      const m = new Mesh(q.geometry(), matOf(k)); m.castShadow = k !== 'pave' && k !== 'grass' && k !== 'plaza' && k !== 'neon'; m.receiveShadow = k !== 'neon'; m.userData.city = k; m.userData.noRelief = true; g.add(m);   // (no real surface detail made by itself: walls this big, their windows drawn as rooms)
       if (this.groundPaint && GROUND_KIND[k]) { m.updateMatrixWorld(true); this.groundPaint.add(m, GROUND_KIND[k], { base: k === 'grass' ? climateOf(S).grass : k === 'plaza' ? shade(S.pavement, .85) : S.pavement }); }   // (pavements first: a park or plaza is painted over its block)
     }
     for (const [k, q] of det) if (!q.empty) { const m = new Mesh(q.geometry(), matOf(k)); m.castShadow = true; m.receiveShadow = true; d.add(m); }

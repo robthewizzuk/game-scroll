@@ -70,12 +70,23 @@ export class Shape {
    * order along the body. slot: one name, or (i, j) => the slot of the piece between ring i and i + 1 and point j
    * and j + 1 (null: a hole). round: a radius for each point of a ring (0: a sharp corner), which turns each point
    * into a small arc. crease (radians): edges sharper than this stay sharp, the rest shade smooth. capA, capB:
-   * slots that close the first and last ring. open: the rings are lines, not loops (a panel).
+   * slots that close the first and last ring. open: the rings are lines, not loops (a panel). bend: (i, j) => how
+   * far (m) the side from point j to j + 1 of ring i bows out at its middle (rings in planes of one z, going round
+   * anticlockwise seen from the front, +z: out is to the right of the way round), cut into `bends` pieces (a number,
+   * or one for each side): a panel with a curve across it, not a flat one. slot still names the side by j.
    */
-  skin(rings, { slot = 'paint', round: rad = null, crease = .75, capA = null, capB = null, open = false } = {}) {
+  skin(rings, { slot = 'paint', round: rad = null, crease = .75, capA = null, capB = null, open = false, bend = null, bends = 4 } = {}) {
+    let of = null;   // (with bends: which of the given points each point is, or came after)
+    if (bend) {
+      const L0 = rings[0].length, nb = open ? L0 - 1 : L0, cuts = j => j >= nb ? 1 : typeof bends === 'number' ? bends : bends[j] || 1; of = [];
+      for (let j = 0; j < L0; j++) { of.push(j); for (let q = 1; q < cuts(j); q++) of.push(j); }
+      rad = rad && (typeof rad === 'number' ? of.map((j, k) => k > 0 && of[k - 1] === j ? 0 : rad) : of.map((j, k) => k > 0 && of[k - 1] === j ? 0 : rad[j] || 0));
+      rings = rings.map((r, i) => { const out = []; for (let j = 0; j < L0; j++) { out.push(r[j]); if (cuts(j) > 1) bow(out, r[j], r[(j + 1) % L0], bend(i, j), cuts(j)); } return out; });
+    }
     const m = rings.length, n0 = rings[0].length, rd = j => !rad || (open && (j === 0 || j === n0 - 1)) ? 0 : typeof rad === 'number' ? rad : rad[j] || 0;
     // (a rounded point becomes three: the piece before its middle goes with the side before it, the piece after with the side after)
     const seg = []; for (let j = 0; j < n0; j++) { if (rd(j) > 0) seg.push((j + n0 - 1) % n0, j, j); else seg.push(j); }
+    if (of) for (let k = 0; k < seg.length; k++) seg[k] = of[seg[k]];
     const n = seg.length, R = rad ? rings.map(r => arcs(r, rd)) : rings;
     const slotOf = typeof slot === 'function' ? slot : () => slot, cols = open ? n - 1 : n, cosC = cos(crease);
     // each piece's normal (times its size), and which way is out: away from the middle of the body
@@ -161,6 +172,12 @@ export class Shape {
 }
 
 // a ring with its rounded points each turned into a small arc of three: where it starts to turn, its middle, where it ends
+/** The point a share t of the way from a to b on a side that bows out by `by` at its middle (as skin's bend: out is to the right, in x and y). */
+export function bowAt(a, b, by, t) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], l = hypot(dx, dy) || 1, k = by * 4 * t * (1 - t);
+  return [lerp(a[0], b[0], t) + dy / l * k, lerp(a[1], b[1], t) - dx / l * k, lerp(a[2], b[2], t)];
+}
+function bow(out, a, b, by, n) { for (let q = 1; q < n; q++) out.push(by ? bowAt(a, b, by, q / n) : [lerp(a[0], b[0], q / n), lerp(a[1], b[1], q / n), lerp(a[2], b[2], q / n)]); }
 function arcs(ring, rd) {
   const n = ring.length, out = [];
   for (let j = 0; j < n; j++) {
@@ -182,13 +199,22 @@ const paint = (g, col, shade = null) => {   // a colour for every corner (shade:
 const plain = g => { const o = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(o.attributes)) if (k !== 'position' && k !== 'normal') o.deleteAttribute(k); return o; };
 const hex = c => { const v = parseInt(c.slice(1), 16), f = x => { const s = x / 255; return s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4; }; return [f(v >> 16 & 255), f(v >> 8 & 255), f(v & 255)]; };   // (vertex colours are linear)
 
+// how rough and how metal each surface of a wheel is, by the row its corners carry in uv.x ((row + .5) / rows): the
+// wheels' one material reads them from a table (vehicles.js wheelMat; city-cars.js reads them per corner too)
+export const WHEEL_SURFACES = [[.78, 0], [.28, .85], [.5, .9], [.62, 0]];   // rubber and the plain hubs; an alloy rim; a brake disc; a tyre's wall (a little sheen)
+const surf = (g, row) => { const n = g.attributes.position.count, u = new Float32Array(n * 2), x = (row + .5) / WHEEL_SURFACES.length; for (let i = 0; i < n; i++) { u[i * 2] = x; u[i * 2 + 1] = .5; } g.setAttribute('uv', new BufferAttribute(u, 2)); return g; };
+// (a geometry put together from parts that carry no row: every corner the first)
+const rows = g => g.attributes.uv ? g : surf(g, 0);
+
 /**
  * A road wheel, its axle along x and its outer face towards +x, its middle at 0: a tyre and a dished hub with
  * nuts, coloured corner by corner (one material, one draw). r: radius; w: width; rim: the hub's share of the
  * radius; lugs: blocks of tread round it (0: a road tyre); dual: two tyres side by side (a lorry's back axle);
- * tyre, hub: colours.
+ * tyre, hub: colours. spokes: an alloy wheel instead of a dished hub (a car's): that many spokes (split: each a Y,
+ * two arms at the rim), a lip, a deep barrel, a brake disc behind, a tyre with a round wall and grooves in its tread.
  */
-export function wheelGeo({ r = .32, w = .2, rim = .62, lugs = 0, dual = false, nuts = 5, tyre = '#151617', hub = '#b9bdc1', seg = 24 } = {}) {
+export function wheelGeo({ r = .32, w = .2, rim = .62, lugs = 0, dual = false, nuts = 5, tyre = '#151617', hub = '#b9bdc1', seg = 24, spokes = 0, split = false } = {}) {
+  if (spokes > 0 && !dual) return alloyGeo({ r, w, rim, nuts, tyre, hub, seg, spokes, split, lugs });
   const rr = r * rim, t = r - rr, parts = [], tc = hex(tyre), hc = hex(hub);
   const lathe = (pts, s = seg) => plain(new LatheGeometry(pts.map(([x, y]) => new Vector2(x, y)), s));
   const one = (hw, at) => lathe([[rr, -hw * .9], [rr + t * .4, -hw], [r - t * .22, -hw * .93], [r, -hw * .66], [r, hw * .66], [r - t * .22, hw * .93], [rr + t * .4, hw], [rr, hw * .9]]).translate(0, at, 0);
@@ -201,6 +227,63 @@ export function wheelGeo({ r = .32, w = .2, rim = .62, lugs = 0, dual = false, n
   for (let i = 0; i < lugs; i++) {
     const a = i / lugs * PI * 2, side = i % 2 ? 1 : -1, g = plain(new BoxGeometry(t * .22, hw * 1.05, 2 * PI * r / lugs * .55));
     g.rotateX(side * .35).translate(r + t * .02, side * hw * .5, 0).rotateY(a); parts.push(paint(g, tc, () => .9));
+  }
+  const g = mergeGeometries(parts.map(rows), false); for (const p of parts) p.dispose();
+  return g.rotateZ(-PI / 2);
+}
+// a car's alloy wheel (wheelGeo with spokes): in the lathe y runs along the axle, the outer face at +w/2
+function alloyGeo({ r, w, rim, nuts, tyre, hub, seg, spokes, split, lugs }) {
+  const rr = r * rim, t = r - rr, hw = w / 2, parts = [], tc = hex(tyre), hc = hex(hub), S2 = seg;
+  const lathe = (pts, s = S2) => plain(new LatheGeometry(pts.map(([x, y]) => new Vector2(x, y)), s));
+  // the tyre: from the bead at the rim round a wall that bulges past the rim's width, square shoulders, a flat tread with two grooves
+  const rc = rr + t * .42, a = r - rc, tp = [[rr - .004, -hw * .8], [rr + t * .12, -hw * .97], [rc - t * .04, -hw]];
+  for (let i = 0; i <= 10; i++) {
+    const th = -PI / 2 + i / 10 * PI, c = cos(th), sn = sin(th), x = rc + a * c ** .38, y = hw * Math.sign(sn) * abs(sn) ** .3;
+    const gr = abs(abs(y / hw) - .3) < .1 && c > .9 ? .006 : 0;   // (the grooves)
+    tp.push([x - gr, y]);
+  }
+  tp.push([rc - t * .04, hw], [rr + t * .12, hw * .97], [rr - .004, hw * .8]);
+  const tyreG = lathe(tp, seg);
+  parts.push(surf(paint(tyreG, tc, (x, y, z) => { const q = hypot(x, z); return q > r - .012 ? .8 : q > rr + t * .2 ? 1.25 : .9; }), 3));
+  // the rim: a lip round the face, the barrel going in behind it (dark: in shadow), closed at the back
+  const face = hw * .9;
+  parts.push(surf(paint(lathe([[rr + .006, hw * .7], [rr + .008, face], [rr * .985, face + .008], [rr * .95, face + .004], [rr * .93, face - .012], [rr * .92, -hw * .6], [rr * .3, -hw * .7], [0, -hw * .72]]), hc,
+    (x, y, z) => y < face - .02 ? .12 : hypot(x, z) > rr * .96 ? 1.15 : .85), 1));
+  // a brake disc behind the spokes, its bell in the middle
+  parts.push(surf(paint(lathe([[rr * .25, -hw * .15], [rr * .78, -hw * .15], [rr * .78, hw * .05], [rr * .3, hw * .05]], 16), hex('#6f7377'), (x, y, z) => hypot(x, z) > rr * .45 ? 1 : .35), 2));
+  // the spokes: from the hub out to the lip, dished (the hub sits further in than the rim), each a tapered bar, split as a Y at the rim
+  const hubR = rr * .27, y0 = face - .035, y1 = face - .004, arc = 2 * PI / spokes;
+  const spoke = (a0, w0, w1, d0, d1, rOut = rr * .935) => {   // (a box tapered from w0 wide at the hub to w1 at the rim, d deep)
+    const P = [], q = (rad, wd, y, s) => { const ca = cos(a0), sa = sin(a0); return [rad * ca - s * wd / 2 * sa, y, rad * sa + s * wd / 2 * ca]; };
+    const c = [q(hubR, w0, y0, -1), q(hubR, w0, y0, 1), q(rOut, w1, y1, 1), q(rOut, w1, y1, -1)], k = [q(hubR, w0, y0 - d0, -1), q(hubR, w0, y0 - d0, 1), q(rOut, w1, y1 - d1, 1), q(rOut, w1, y1 - d1, -1)];
+    // (its face a little rounded: the middle line raised)
+    const m0 = [(c[0][0] + c[1][0]) / 2, y0 + .006, (c[0][2] + c[1][2]) / 2], m1 = [(c[2][0] + c[3][0]) / 2, y1 + .004, (c[2][2] + c[3][2]) / 2];
+    const quad = (A, B, C, D) => P.push(...A, ...B, ...C, ...A, ...C, ...D);
+    quad(c[0], m0, m1, c[3]); quad(m0, c[1], c[2], m1);   // the face (its two halves)
+    quad(k[1], k[0], k[3], k[2]);                       // the back
+    quad(c[1], k[1], k[2], c[2]); quad(k[0], c[0], c[3], k[3]);   // the sides
+    // (each triangle turned to face away from the bar's middle)
+    const cx = (c[0][0] + c[2][0]) / 2, cy = (y0 + y1) / 2 - (d0 + d1) / 4, cz = (c[0][2] + c[2][2]) / 2;
+    for (let i = 0; i < P.length; i += 9) {
+      const ux = P[i + 3] - P[i], uy = P[i + 4] - P[i + 1], uz = P[i + 5] - P[i + 2], vx = P[i + 6] - P[i], vy = P[i + 7] - P[i + 1], vz = P[i + 8] - P[i + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, mx = (P[i] + P[i + 3] + P[i + 6]) / 3 - cx, my = (P[i + 1] + P[i + 4] + P[i + 7]) / 3 - cy, mz = (P[i + 2] + P[i + 5] + P[i + 8]) / 3 - cz;
+      if (nx * mx + ny * my + nz * mz < 0) for (let k = 0; k < 3; k++) { const tt = P[i + 3 + k]; P[i + 3 + k] = P[i + 6 + k]; P[i + 6 + k] = tt; }
+    }
+    const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(P), 3)); g.computeVertexNormals(); return g;
+  };
+  const wide = (2 * PI * rr * .93 / spokes) * (split ? .62 : .42);
+  for (let i = 0; i < spokes; i++) {
+    const a0 = i * arc;
+    if (split) for (const s of [-1, 1]) parts.push(surf(paint(spoke(a0 + s * arc * .13, wide * .32, wide * .36, .05, .03), hc, (x, y, z) => .95), 1));
+    else parts.push(surf(paint(spoke(a0, wide * .6, wide, .05, .03), hc, (x, y, z) => .95), 1));
+  }
+  // the hub's face, its cap and the nuts round it
+  parts.push(surf(paint(lathe([[hubR + .004, y0 - .03], [hubR + .002, y0 + .004], [hubR * .9, y0 + .01], [hubR * .45, y0 + .008], [hubR * .4, y0 + .022], [0, y0 + .024]], 16), hc,
+    (x, y, z) => hypot(x, z) < hubR * .44 ? .55 : 1), 1));
+  for (let i = 0; i < nuts; i++) { const an = (i + .5) / nuts * PI * 2; parts.push(surf(paint(plain(new CylinderGeometry(hubR * .1, hubR * .1, .02, 6)).translate(cos(an) * hubR * .7, y0 + .014, sin(an) * hubR * .7), hc, () => .7), 1)); }
+  for (let i = 0; i < lugs; i++) {   // (an off-road tyre's blocks of tread)
+    const an = i / lugs * PI * 2, side = i % 2 ? 1 : -1, g = plain(new BoxGeometry(t * .2, hw * 1.02, 2 * PI * r / lugs * .55));
+    g.rotateX(side * .35).translate(r - t * .02, side * hw * .45, 0).rotateY(an); parts.push(surf(paint(g, tc, () => .9), 3));
   }
   const g = mergeGeometries(parts, false); for (const p of parts) p.dispose();
   return g.rotateZ(-PI / 2);
@@ -234,7 +317,7 @@ export function wheelsetGeo({ r = .46, gauge = 1.435, spokes = 0, axle = true, c
     parts.push(one);
   }
   if (axle) parts.push(paint(plain(new CylinderGeometry(.075, .075, gauge + .1, 10)).rotateZ(PI / 2), c, () => .8));
-  const g = mergeGeometries(parts, false); for (const p of parts) p.dispose();
+  const g = mergeGeometries(parts.map(rows), false); for (const p of parts) p.dispose();
   return g;
 }
 

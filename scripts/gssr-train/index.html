@@ -65,6 +65,19 @@ function build(seed) {
     const kind = R() < .6 ? 'line' : 'round', p0 = [r(-5, 5), r(-4, 4)], d = r(0, 6.3), sp = r(.01, .18), spin = r(-.1, .1);
     movers.push(f => { if (kind === 'line') m.position.set(p0[0] + Math.cos(d) * sp * f, s / 2, p0[1] + Math.sin(d) * sp * f); else m.position.set(p0[0] + Math.cos(f * sp) * 1.5, s / 2 + Math.abs(Math.sin(f * sp * 2)) * .4, p0[1] + Math.sin(f * sp) * 1.5); m.rotation.y = f * spin; });
   }
+  // lights that move or change with nothing else moving (the learned blend kept the old light where a lamp moved:
+  // upscale-compare's lamp-moves, held out): lamps low over the ground carried across, the sun turning, or a lamp that
+  // pulses. Added to the world, so the next seed clears them.
+  const lights = [], lk = R(), sun0 = sun.position.clone();
+  if (lk < .4) for (let i = Math.floor(r(1, 3.99)); i > 0; i--) {
+    const L = new T.PointLight(new T.Color().setHSL(r(.05, .15), r(.3, 1), r(.6, .8)), r(4, 14), r(4, 9), 2); world.add(L);
+    const p0 = [r(-5, 5), r(.3, 1.6), r(-6, 4)], d = r(0, 6.3), sp = r(.02, .15);
+    lights.push(f => L.position.set(p0[0] + Math.cos(d) * sp * f, p0[1], p0[2] + Math.sin(d) * sp * f));
+  } else if (lk < .55) { const w = r(.004, .03) * (R() < .5 ? -1 : 1); lights.push(f => sun.position.copy(sun0).applyAxisAngle(new T.Vector3(0, 1, 0), f * w)); }
+  else if (lk < .65) {
+    const L = new T.PointLight(new T.Color().setHSL(r(0, 1), r(.3, 1), r(.55, .75)), 0, r(5, 10), 2); world.add(L); L.position.set(r(-4, 4), r(.4, 2), r(-5, 3));
+    const top = r(5, 14), w = r(.1, .6); lights.push(f => { L.intensity = top * (.5 + .5 * Math.sin(f * w)); });
+  }
   // the camera: still, round the scene, toward it, turning, sideways or held in a hand; slow to fast
   const cam = pick(['still', 'still', 'orbit', 'orbit', 'dolly', 'pan', 'strafe', 'hand']), rad = r(4, 12), ht = r(.8, 6), a0 = r(0, 6.3), sp = r(.001, .02) * (R() < .5 ? -1 : 1), look = new T.Vector3(r(-1, 1), r(.3, 1.5), r(-2, 1));
   const at = f => {
@@ -77,9 +90,10 @@ function build(seed) {
     if (cam === 'hand') { const n = q => gs.math.noise2(f * .15, q) * .04; p.add(new T.Vector3(n(1), n(2), n(3))); lk.add(new T.Vector3(n(4), n(5), n(6)).multiplyScalar(3)); }
     v.cam.position.copy(p); v.cam.lookAt(lk); v.cam.updateMatrixWorld();
     for (const m of movers) m(f);
+    for (const l of lights) l(f);
   };
   const scale = pick([1.25, 1.5, 1.5, 1.75, 1.75, 2, 1]);
-  return { at, scale, warm: Math.floor(r(6, 30)), desc: `${cam} ${movers.length} movers x${scale}` };
+  return { at, scale, warm: Math.floor(r(6, 30)), desc: `${cam} ${movers.length} movers ${lk < .4 ? lights.length + ' lamps' : lk < .55 ? 'sun turning' : lk < .65 ? 'lamp pulsing' : 'lights still'} x${scale}` };
 }
 
 const set = (full, scale) => { HD.upscale = !full; HD.upscaler = 'sgsr2'; HD.scale = full ? 2 : 1 / scale; };

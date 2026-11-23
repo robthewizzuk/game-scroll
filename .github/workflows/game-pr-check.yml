@@ -339,6 +339,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu && PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look-gl"
 
+      # (WebGPU promises 16 point inputs a shader; every plant drawn as gs.props draws it, with motion on as GSSR asks,
+      # on this machine's chip, which allows only that: a shader that needs more is refused and fails here, as the
+      # palms' leaves were on the Fold; the scene checks itself, scripts/look-compare/index.html limitsScene)
+      - name: No shader asks the chip for more than it allows
+        if: ${{ !cancelled() }}
+        run: PICK=limits node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu
+
   # gs.models.generate drawn: a fixed set of prompts and drawings on WebGL and WebGPU, each the thing it should be (a
   # police car in the police style, half a vase's outline spun round), in the colour named, showing its shading and
   # texture, about the same on both, and no worse than on the base branch: no smaller or bigger by half, flatter by a

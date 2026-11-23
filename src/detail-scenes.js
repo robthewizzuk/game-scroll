@@ -16,6 +16,8 @@
 //            seven seconds, in a wind that swings round: with no gas, as the smaller version (soft puffs), and on WebGPU as the gas on the graphics chip
 //   cliff    land with cliffs, caves and overhangs (src/kit/land-rock.js, gs.outdoors land.rocks()): a walk along the foot of a cliff, through a
 //            cave under a spur, out and under an arch: once on the height map alone (over the spur), then with the rock
+//   lane     real bumps on the ground near the camera (src/kit/ground-relief.js, gs.outdoors Land with looks.ground): a walk down a rutted lane
+//            between fields, a wood and a rocky knoll in a low sun: once with the ground flat (its bumps painted), then with real bumps
 //   hall     ray traced reflections (src/kit/hd3d-gpu-trace.js, v.reflect() on WebGPU): a polished hall with no reflections, with reflections
 //            found on the screen, and with rays sent through a copy of the hall (banners and lanterns over the camera's head show only in those),
 //            first laid over the picture as they were and then with Ray Regeneration (HD.regen)
@@ -529,6 +531,43 @@ function cliff({ gs, size }) {
     },
     tell() { return on && land.rock ? `rock of ${num(land.rock.tris)} triangles in ${num(land.rock.pieces)} pieces, its numbers worked out in ${num(land.rock.ms)} ms` : null; },
     dispose() { land.meadow(false); land.rocks(false); for (const p of folk) p.removeFromParent(); v.hemi.intensity = amb; clear(v); },   // (the people's shapes are the kit's own: not freed here)
+  };
+}
+
+/* ---------- lane: real bumps on the ground near the camera ---------- */
+function lane({ gs, HD, size }) {
+  const T = gs.THREE, { Land, looks, groundDetail } = gs.outdoors, { v, sun } = view(gs, 300, .0018), was = HD.groundRelief;
+  sun.position.set(-.85, .42, .32).normalize().multiplyScalar(80);   // (a low sun, so the bumps show by their shading)
+  const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  // a lane that wanders over low hills, ploughed fields and pasture to one side, a wood and a rocky knoll to the other
+  const lie = (x, z) => 2.2 * Math.sin(x * .021 + 1) * Math.cos(z * .017) + .9 * Math.sin(x * .061 + 2) * Math.sin(z * .053) + 3.2 * Math.exp(-(((x + 24) / 14) ** 2 + ((z - 30) / 12) ** 2));
+  const road = [], LEN = 220; for (let z = -LEN / 2; z <= LEN / 2; z += 10) road.push([6 * Math.sin(z * .025) + 2 * Math.sin(z * .07), z]);
+  const segs = road.slice(0, -1).map((p, i) => [p[0], p[1], road[i + 1][0], road[i + 1][1]]);
+  const tex = groundDetail(), normal = tex.normal.clone(); normal.repeat.set(240 / 3.85, 240 / 3.85); normal.needsUpdate = true;
+  const mat = new T.MeshStandardMaterial({ color: '#ffffff', roughness: .95, normalMap: normal, normalScale: new T.Vector2(.5, .5) });
+  looks.ground(mat, { detail: tex.detail, roads: segs, fields: { size: [40, 26] } });
+  const land = new Land({ kind: lie, size: 240, segments: Math.max(24, Math.round(96 * Math.sqrt(size))), material: mat }); v.scene.add(land.object);
+  const laneX = z => 6 * Math.sin(z * .025) + 2 * Math.sin(z * .07);
+  land.masks((x, z, y, sl) => {
+    const off = x - laneX(z), knoll = Math.hypot(x + 24, z - 30);
+    return [sm(8, 14, off), sm(-10, -18, off) * sm(18, 24, knoll), Math.max(sm(14, 6, knoll), sm(.2, .35, sl)), sm(4.5, 2.5, Math.abs(off))];
+  });
+  const SPEED = 1.4, eye = new T.Vector3(), ahead = new T.Vector3();
+  const at = (d, out) => { const z = ((d + LEN * .4) % (LEN * .8)) - LEN * .4; out.set(laneX(z) + 1.1, 0, z); out.y = land.height(out.x, out.z); return out; };
+  const enter = key => async draw => { HD.groundRelief = key === 'on' ? was : false; for (let i = 0; i < 4; i++) await draw(); return null; };
+  return {
+    v, land, holds: 'a walk down a rutted lane between ploughed fields and pasture, a wood and a rocky knoll, in a low sun',
+    modes: [
+      { key: 'off', name: 'the ground flat, its bumps painted', enter: enter('off') },
+      { key: 'on', name: 'real bumps near the camera', enter: enter('on') },
+    ],
+    path(t, cam) {
+      at(t * SPEED, eye); at(t * SPEED + 7, ahead);
+      cam.position.set(eye.x, eye.y + 1.65, eye.z); cam.lookAt(ahead.x - .6, ahead.y, ahead.z); cam.updateMatrixWorld(); sun.follow(eye.x, eye.y, eye.z);
+      land.update(1 / 60, cam);
+    },
+    tell() { const r = land.relief; return r && r.group.visible ? `${r.plan.levels} rings of ${r.plan.n} squares (${num(r.plan.tris)} triangles), bumps out to ${r.plan.fadeOut} m` : null; },
+    dispose() { HD.groundRelief = was; land.dispose(); clear(v); },
   };
 }
 
@@ -1476,6 +1515,7 @@ export const SCENES = [
   ['field', 'Field', 'ground that takes marks', field],
   ['yard', 'Yard', 'smoke and fire that flow', yard],
   ['cliff', 'Cliff', 'land with cliffs, caves and overhangs', cliff],
+  ['lane', 'Lane', 'real bumps on the ground near the camera', lane],
   ['hall', 'Hall', 'ray traced reflections', hall],
   ['parade', 'Parade', 'smaller meshes', parade],
   ['lineup', 'Line-up', 'people that move: steps, weight, a live face and hands', lineup],

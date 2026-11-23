@@ -35,7 +35,7 @@ const PARTS = {
   // the Worker and the licence list: the guards' mutation check
   guards: 'workers/hearts/|src/licences\\.js|scripts/(licence-check|mutants)\\.mjs',
   // the 3D kit's WebGPU path, SGSR 2, frame pacing, shaders made ahead and their checks
-  gpu3d: 'src/kit/(hd3d|hd3d-gpu|hd3d-gpu-motion|hd3d-gpu-trace|trace-guard|sgsr2|speed|particles-gpu|power|gpu|toon3d|bloom)\\.js|src/detail-(tour|scenes)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops)\\.js|src/kit/(pipes|texts)\\.js|scripts/(upscale-compare|close-up|look-compare|gpu-loss|shader-replay|texts-check)',
+  gpu3d: 'src/kit/(hd3d|hd3d-gpu|hd3d-gpu-motion|hd3d-gpu-trace|trace-guard|sgsr2|speed|particles-gpu|power|gpu|toon3d|bloom|props)\\.js|src/detail-(tour|scenes)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops|trees|plants)\\.js|src/kit/(pipes|texts)\\.js|scripts/(upscale-compare|close-up|look-compare|gpu-loss|shader-replay|texts-check)',
   // gs.models.generate and what it builds with: the generated things drawn on both renderers (scripts/gen3d-model/look-check.cjs)
   gen3d: 'src/kit/models/(generate|gen-features|gen-model|gen-things|gen-change|gen-detail|gen-words|assemble|sculpt|sculpt-arrays|sculpt-store|solid|icon|graph|materials|recipes|recipe-paint|ops|props|props-yard|weapons|vehicles|buildings|castle|trees|creature|creature-shapes|fur)\\.js|src/kit/(hd3d|hd3d-gpu|job-worker|props)\\.js|scripts/gen3d-model/',
   // the upscalers on WebGPU
@@ -77,7 +77,7 @@ const QUICK = [
 // `github`: roughly how long the job takes there, measured 2026-11; this machine is usually quicker.
 const SLOW = [
   { job: 'guards', part: 'guards', github: 'about 2 min', run: ['(cd workers/hearts && npm ci && npx wrangler d1 migrations apply game-scroll-hearts --local)', 'node scripts/mutants.mjs'] },
-  { job: 'looks-3d', part: 'gpu3d', github: 'about 4 min', run: ['node scripts/close-up.cjs', 'PICK=dust node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu', 'PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu && PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look-gl"'] },
+  { job: 'looks-3d', part: 'gpu3d', github: 'about 4 min', run: ['node scripts/close-up.cjs', 'PICK=dust node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu', 'PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu && PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look-gl"', 'PICK=limits node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu'] },
   { job: 'generated', part: 'gen3d', github: 'about 8 min', run: ['node scripts/gen3d-model/look-check.cjs --base "origin/${BASE:-main}" --out "$RUNNER_TEMP/gen3d"', 'node scripts/gen3d-model/play.cjs --kept'] },
   { job: 'gpu-recovery', part: 'gpu3d', github: 'about 5 min', run: ['npm run build:bundled', 'node scripts/gpu-loss.cjs gravity-grip bumper-bowl && node scripts/gpu-loss.cjs gravity-grip --when feed && node scripts/gpu-loss.cjs --when traced', 'node scripts/shader-replay.cjs paint-run bunker-breakout --runs 2', 'node scripts/texts-check.cjs bunker-breakout'] },
   { job: 'sgsr', part: 'sgsr-webgpu', github: '5 machines, 2 to 6 min each',

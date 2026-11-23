@@ -186,8 +186,9 @@ each way (four pixels made from one; the screen stretches the rest), a resolutio
 and it has two steps of its own (1.7 and 1.45 times the 3D's size) that a slow game takes first while the
 upscaler and the copy to the screen take a quarter of the chip's frame or more (`pickSize`, from
 `HD.info.gpuParts`; where the chip doesn't say, while the final picture is over one and a half times the 3D's
-size). Once it has stepped, GSSR draws with its hand-written blend, the lighter one; the learned blend runs on
-high and ultra while the final picture is as the tier has it. The 3D's own picture is never under 400,000 pixels
+size). GSSR draws with its hand-written blend on every tier: the learned blend (`HD.gssrNet`, `gssr-net.js`) is
+kept for training and tests only (Rob, 2026-11-23: 0.9 ms on the Fold, and worse under a moving light even
+retrained with moving lights). The 3D's own picture is never under 400,000 pixels
 (or the tier's, or the card's, where those are fewer): past that a game gives up a tier, or frame rate, not more
 pixels. (Long Shadow on the Fold 8, unfolded and hot, 2026-11-14: it had stepped down to 486 x 311 blown up four
 times to 1937 x 1239, where the upscaler took 5.9 ms of the chip's 11.6 a frame and the scene 3.0, and no step
@@ -346,7 +347,7 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   about 8% closer to the true one but shimmered more with nothing moving, a trade and not a gain. A
   camera jump (`v.cut()`) starts SGSR 2's history again, and so does a cut nobody announced: each frame GSSR
   checks how much of its history still fits the new frame once moved along the game's own motion (2,304 points,
-  one tiny pass), and where most of it misses (another scene from the same camera, a light switched on, a flash)
+  each a pixel of a 48 x 48 pass, added up in two tiny ones), and where most of it misses (another scene from the same camera, a light switched on, a flash)
   the frame starts again as after `v.cut()`. A frame that starts again has no history to gather from, so it is
   drawn from the small picture with a smooth Catmull-Rom upscale (`sgsr2.js` FIRST, `hd3d-gpu.js` `firstFrame`), not
   the pass's own five small pixels round each screen pixel, which drew it blocky along every edge, and smoothed
@@ -1463,12 +1464,25 @@ const leafLook = looks.leaves(leafMaterial, { wind: .6 });      // sway, sun glo
   `[x0, z0, x1, z1]`) and puddles as it gets `wet`. `colours` swaps any of `grassA`, `grassB`, `dry`,
   `dirt`, `mud`, `rock`, `forest`, `cropA`, `cropB`, `plough`, `hedge`. `land.masks(fn)` says where each
   ground goes.
+  Near the camera the ground's bumps are real shape, not only painted: grass lumps, stones on rocky
+  ground, furrows, ruts and puddle hollows, out to 10, 16 or 24 m by quality (none on low). Rings of fine
+  squares round the camera do it, each twice as coarse as the one inside, and the land is lowered under
+  them so it never shows through. They only go down: nothing on the ground is buried, and `height()`,
+  rays and physics stay as they were. It needs `land.update(dt, camera)` each frame. On high over 5 m
+  squares it is about 49k triangles. `new Land({ bumps: false })` or `land.bumps = false` turns it off for
+  one land; `gs.hd.HD.groundRelief = false` turns it off everywhere (1..3 picks a quality).
 - **`horizon(land, o)`**: a ring of far ridges from `inner` to `outer` metres that meets the land's
   edge. `lower(x, z)` (0..1) keeps a side low for a view out; `colours: { meadow, forest, rock }`.
   `looks.hills(material)` is its look: woods, clearings and scree from noise.
 - **`looks.rock(material, o)`** and **`looks.leaves(material, o)`**: `rock({ scale, moss, mossy })`;
   `leaves({ time, wind, sun, sway, above, glow, atlas })`. Pass numbers, or shared uniforms
   (`{ value }`) when several materials should move together.
+  Rock drawn with `looks.rock` (the rock of `land.rocks()`, a boulder of your own) gets its joints and grit as
+  real shape by itself where real surface detail is on (medium quality and up). It is read where the look lays
+  them, by position, three ways: joints 5 cm deep, the grit standing a centimetre proud, lit by the new shape.
+  It is built in the background the first time the view sees the rock, and drawn through cluster detail, so
+  it costs triangles only up close. `land.rocks()`'s pieces are built apart and still meet. Off for all of it:
+  `gs.hd.HD.rockRelief = false`. Pictures: `node scripts/rocks.cjs out.png look [norelief] [--webgpu]`.
 - **`land.meadow(o)`**: thick grass for a camera that is down in it. A square of tufts travels with the
   camera: each tuft stays where it grows (a tuft is the same tuft whenever you come back to it), only
   the strip coming into the square is planted as you move, and tufts shrink to nothing towards the
@@ -1744,7 +1758,8 @@ gs.models.relief(house, { depth: .02 });     // every mesh under a group that ha
   It pays where the depth shows: roofs, stone walls, bark and cobbles seen close or against the light.
   A brick wall's thin mortar takes a great many triangles for little you can see; leave that to the
   normal map, or give it a larger `fine`. Not for materials laid on by position or scattered (`solid`,
-  `scatter`), skinned, morphing, instanced or multi-material meshes, or see-through ones.
+  `scatter`), skinned, morphing, instanced or multi-material meshes, or see-through ones. The one material
+  laid on by position it does take is rock drawn with `looks.rock`, and that needs no call: see below.
   `node scripts/detail-test.cjs --page relief [--webgpu]` draws a roof, a brick house and a trunk flat
   and with relief, and measures how much each flickers under a sliding camera (about the same in that
   scene: the gain is real depth that holds at glancing angles and along edges, not less shimmer).

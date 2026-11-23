@@ -23,6 +23,7 @@ import { Color, DataTexture, Float32BufferAttribute, BufferGeometry, Mesh, MeshS
 import { noiseTex } from './hd3d.js';
 import { fbm, rng } from './math.js';
 import { ORIGIN_U, ORIGIN_GLSL } from './origin.js';
+import { noteRock } from './relief.js';
 
 const EFFECTS = new Map();   // name -> spec, for the WebGPU port and for tests
 const SPECS = new WeakMap();   // material -> { name: spec }: the WebGPU version reads each material's own settings
@@ -201,6 +202,49 @@ float lkRoadDist(vec2 p) {
   for (int i = 0; i < LK_ROADS; i++) { if (i >= lkRoadN) break; vec4 s = lkRoads[i]; vec2 pa = p - s.xy, ba = s.zw - s.xy; float h = clamp(dot(pa, ba) / dot(ba, ba), 0., 1.); rd = min(rd, length(pa - ba * h)); }
   return rd;
 }`;
+// The ground's own shape, for real bumps near the camera (ground-relief.js): how far below the land's
+// surface the ground lies at a world point, in metres (0 at the tops, about 12 cm at most). Lumps of
+// grass and a rougher forest floor, stones with deep joints in rock, furrows where a field is ploughed,
+// two ruts down a lane with its middle and edges flatter, and the hollows the puddles gather in. lod is
+// the close detail picture's level to read and w the metres between the grid's points there: what is
+// finer than the grid can carry is left to the normal map. Vertex shader only (no derivatives); the
+// same sums as the paint above where they share a pattern, so the ruts lie where the dirt is.
+// ground-relief-gpu.js has it as nodes: change both.
+export const GROUND_DEPTH_GLSL = `
+#ifndef LK_GROUND_V
+#define LK_GROUND_V
+#define LK_ROADS ${MAX_ROADS}
+uniform sampler2D lkDetail, lkNoise; uniform float lkFieldAngle, lkFurrows, lkFieldsOn; uniform int lkRoadN; uniform vec3 lkScale, lkRoad; uniform vec2 lkFieldSize; uniform vec4 lkRoads[LK_ROADS];
+#endif
+float lkHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float lkRoadDist(vec2 p) {
+  float rd = 1e4;
+  for (int i = 0; i < LK_ROADS; i++) { if (i >= lkRoadN) break; vec4 s = lkRoads[i]; vec2 pa = p - s.xy, ba = s.zw - s.xy; float h = clamp(dot(pa, ba) / dot(ba, ba), 0., 1.); rd = min(rd, length(pa - ba * h)); }
+  return rd;
+}
+float lkGroundDepth(vec3 wp, vec4 mk, float lod, float w) {
+  vec2 p = wp.xz;
+  vec4 dt = textureLod(lkDetail, p * lkScale.x, lod), dt2 = textureLod(lkDetail, p * lkScale.y + .37, max(0., lod - 2.47)), nz = textureLod(lkNoise, p * lkScale.z, 0.);
+  float lump = dt.a * .55 + dt.g * .3 + dt.r * .15;
+  float d = (1. - lump) * mix(.05, .07, mk.y) + (1. - dt2.a) * .02;
+  float rk = smoothstep(.35, .7, mk.z + (dt2.b - .5) * .5);
+  d = mix(d, (1. - dt.b) * .075 + (1. - dt.a) * .02, rk);
+  d *= 1. - .5 * mk.w;
+  float farm = mk.x * smoothstep(.3, .5, nz.b + .25) * lkFieldsOn;
+  if (farm > .01) {
+    float A = lkFieldAngle; vec2 fp = vec2(cos(A) * p.x - sin(A) * p.y, sin(A) * p.x + cos(A) * p.y);
+    fp.x += lkHash(vec2(floor(fp.y / lkFieldSize.y), 3.1)) * lkFieldSize.x;
+    vec2 cell = floor(fp / lkFieldSize), f = fract(fp / lkFieldSize);
+    float ns = 1. + floor(lkHash(cell) * 3.), si = floor(f.y * ns), kind = lkHash(cell * 1.7 + si * 13.3 + 2.);
+    float amp = kind < .34 ? 0. : kind < .58 ? .025 : kind < .72 ? .06 : kind < .86 ? .04 : .025;
+    float fur = (.5 - .5 * sin(fp.y * lkFurrows)) * amp * (1. - smoothstep(.12, .3, w));
+    d = mix(d, d * .4 + fur, farm * step(.34, kind));
+  }
+  float rd = lkRoadDist(p) + (dt2.g - .5) * .9, road = 1. - smoothstep(lkRoad.x, lkRoad.y, rd);
+  float rut = smoothstep(.62, .0, abs(rd - lkRoad.z)), worn = 1. - smoothstep(lkRoad.z + .2, lkRoad.y, rd);
+  d = mix(d, d * .3 + (rut * rut * (3. - 2. * rut) * .1 + worn * .015) * (1. - smoothstep(.35, .9, w)), road);
+  return d + smoothstep(.45, .85, dt2.a * .6 + rut * road * .5 + nz.g * .3) * .025;
+}`;
 const GROUND_COLOUR = `
   float lkRough;
   { vec3 wp = vGsWorld; vec4 dt = texture2D(lkDetail, wp.xz * lkScale.x), dt2 = texture2D(lkDetail, wp.xz * lkScale.y + .37), nz = texture2D(lkNoise, wp.xz * lkScale.z);
@@ -280,6 +324,7 @@ function hills(m, { wood = [.035, .05, .022], scale = .0019, woods = .55 } = {})
  */
 function rock(m, { detail = groundDetail().detail, scale = .7, moss = [.07, .09, .03], mossy = .85 } = {}) {
   const U = { lkDetail: uni(detail), lkRockScale: uni(scale), lkMoss: col(moss), lkMossy: uni(mossy) };
+  noteRock(m, U);   // (real surface detail reads the same grit and cracks, by position: relief.js)
   lookPatch(m, 'rock', spec('rock', {
     uniforms: U, world: true,
     fragment: {

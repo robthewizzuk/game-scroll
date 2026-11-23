@@ -76,7 +76,7 @@ import { DetailMesh, DETAIL, clustersFor, clustersNow, canCluster, partsOf, cutT
 import { own } from './cleanup.js';
 import { linksFor } from './links.js';
 import { LOOKS as MOODS } from './look-presets.js';
-import { reliefOf, reliefNews, noteHeight } from './relief.js';
+import { reliefOf, reliefNews, noteHeight, relief as makeRelief, isRock } from './relief.js';
 import { eachThing, eachShown, thingsOf, BODY_BIT, BODY_LAYER } from './scene-list.js';
 import { stillFrame, stillOff, stillStats } from './still.js';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
@@ -114,12 +114,13 @@ export function rbox(w, h, d, r = Math.min(w, h, d) * .2) {
 // bloom: bloom resolution scale. 2x MSAA (not 4x) costs phone GPUs far less memory traffic, and the
 // time saved goes into more pixels.
 export const TIERS = [
-  { name: 'low', px: .5e6, shadow: 0, lights: 2, ao: 0, msaa: 0, bloom: .5, ssr: false, contact: 0, relief: 0 },
-  { name: 'medium', px: .85e6, shadow: 512, lights: 3, ao: 0, msaa: 0, bloom: .5, ssr: false, contact: 128, relief: 60000 },
-  { name: 'high', px: 1.3e6, shadow: 1024, lights: 4, ao: .5, msaa: 2, bloom: .5, ssr: false, contact: 256, relief: 150000 },
-  { name: 'ultra', px: 2e6, shadow: 1024, lights: 4, ao: 1, msaa: 2, bloom: .5, ssr: true, contact: 256, relief: 300000 },
+  { name: 'low', px: .5e6, shadow: 0, lights: 2, ao: 0, msaa: 0, bloom: .5, ssr: false, contact: 0, relief: 0, ground: 0 },
+  { name: 'medium', px: .85e6, shadow: 512, lights: 3, ao: 0, msaa: 0, bloom: .5, ssr: false, contact: 128, relief: 60000, ground: 1 },
+  { name: 'high', px: 1.3e6, shadow: 1024, lights: 4, ao: .5, msaa: 2, bloom: .5, ssr: false, contact: 256, relief: 150000, ground: 2 },
+  { name: 'ultra', px: 2e6, shadow: 1024, lights: 4, ao: 1, msaa: 2, bloom: .5, ssr: true, contact: 256, relief: 300000, ground: 3 },
 ];
-// (relief: the triangles real surface detail may draw a frame, 0 = its meshes draw flat: see HD.reliefPx)
+// (relief: the triangles real surface detail may draw a frame, 0 = its meshes draw flat: see HD.reliefPx; ground: real bumps on a
+// gs.outdoors Land near the camera, ground-relief.js RING_TIERS, 0 = none: see HD.groundRelief)
 // Where a phone starts: top phones (Fold 8, recent iPhone Pro) on high, others on high or medium.
 // Play never climbs above high on a phone (Rob, 2026-11-10: the Fold got hot and throttled in every 3D game on
 // ultra, and then stuttered). Ultra stays for HD.force (tests, screenshots, the frame lab's A/B).
@@ -613,6 +614,10 @@ export const HD = {
    * meshes draw flat): over that, everything is drawn a little coarser until it fits.
    */
   relief: true, reliefPx: 2.5, reliefTris: null,
+  /** Rock drawn with gs.outdoors looks.rock (land.rocks(), boulders) gets real joints and grit by itself where real surface detail is on (relief.js); false: drawn as it was. */
+  rockRelief: true,
+  /** Real bumps on the ground near the camera (a gs.outdoors Land drawn with looks.ground, ground-relief.js): false for none; 1 to 3 that quality's whatever the tier (by quality: none on low). */
+  groundRelief: true,
   /** Detail levels for copies (gs.props kinds and perCopy sets with none of their own; autoCopies below): false draws every copy whole. */
   copies: true,
   /**
@@ -690,13 +695,15 @@ export const HD = {
   /** Tests: true has WebGPU's scene pass write each pixel's motion for SGSR 2 off the card too (screenshots, scripts/upscale-compare.cjs), as it does for the game on the card. */
   motion: false,
   /**
-   * GSSR's learned blend (gssr-net.js): a small trained network weighs the history pixel by pixel. true (the usual):
-   * on WebGPU, and the hand-written blend on WebGL (trained with each thing's own motion, which WebGL's GSSR hasn't:
-   * there it left a moving box's trail 30% longer); false is the hand-written GSSR everywhere; an object is a
-   * network of its own on both (scripts/gssr-train, upscale-compare --net). Not with sgsrTune false. HD.info.gssrNet
-   * says which ran.
+   * GSSR's learned blend (gssr-net.js): a small trained network weighs the history pixel by pixel. false (the usual)
+   * is the hand-written blend everywhere: games stopped using the network on Rob's choice of 2026-11-23, after his
+   * Fold run timed it at 0.9 ms a frame and it stayed worse than the hand-written blend under a moving light even
+   * retrained with moving lights (settled 2.34 against 1.23 out of 255). true is the trained network on WebGPU (the
+   * hand-written blend on WebGL, where it left a moving box's trail 30% longer); an object is a network of its own
+   * on both (scripts/gssr-train, upscale-compare --net with the -learned modes). Not with sgsrTune false.
+   * HD.info.gssrNet says which ran.
    */
-  gssrNet: true,
+  gssrNet: false,
   /** The frame lab's switch and tests: false draws the kit's own WebGPU passes in full precision where the chip could do them in half (half.js). HD.info.half says which it is. */
   half: true,
   /** The frame lab's switch and tests: false sends each WebGPU pass to the chip by itself, as three does; true (default) holds a frame's passes and sends them together (submit.js). HD.info.submits: how many times the last frame went to the chip. */
@@ -751,6 +758,8 @@ Object.defineProperty(HD, 'fxStep', { enumerable: false }); Object.definePropert
 // A shader's text can be written from any of the kit's settings: the fingerprint of a kept text holds them (texts.js)
 { const ks = Object.entries(Object.getOwnPropertyDescriptors(HD)).filter(([k, d]) => 'value' in d && k !== 'direct' && k !== 'scale' && (d.value === null || typeof d.value !== 'function' && typeof d.value !== 'object')).map(([k]) => k); TEXTS.also = () => { let s = HD.tier + '|'; for (const k of ks) { const v = HD[k]; s += (v === null || typeof v !== 'object' ? v : '{}') + ','; } try { s += JSON.stringify(steered()); } catch (e) { /* no rules */ } return s; }; }
 const tier = () => TIERS[HD.tier];
+/** Kit use (outdoors.js): the quality of the real bumps on the ground near the camera (ground-relief.js RING_TIERS), 0 for none. */
+export const groundLevel = () => (HD.groundRelief === false ? 0 : typeof HD.groundRelief === 'number' ? Math.max(0, Math.min(3, HD.groundRelief | 0)) : tier().ground ?? 0);
 // Reflections ray traced: not switched off (HD.traced, the steering list), not after ray tracing lost this phone's
 // graphics chip (trace-guard.js), and on the best computers and games handhelds, or wherever it is asked for outright
 // (HD.traced = true). Phones only with HD.tracePhones: Rob's Fold 8 (2026-11-23, build 1.0.775) drew the engine test
@@ -4102,6 +4111,7 @@ PORTED_LOOKS.add('crowd');   // gs.props.Crowd (crowd.js, crowd-gpu.js)
 PORTED_LOOKS.add('rooms');   // gs.city's rooms behind the windows (city-rooms.js, city-gpu.js)
 PORTED_LOOKS.add('carpaint').add('carglass');   // gs.models.vehicle's paint and glass (models/vehicle-looks.js, models/vehicle-gpu.js)
 PORTED_LOOKS.add('groundpaint');   // gs.city's ground paint (ground-paint.js, ground-paint-gpu.js)
+PORTED_LOOKS.add('relief').add('sink');   // real bumps on a gs.outdoors Land near the camera (ground-relief.js, ground-relief-gpu.js)
 // kit ShaderMaterials with a node material twin (hd3d-gpu.js gpuMaterials; material.userData.gsGpu)
 const GPU_TWINS = new Set(['skyDome']);
 // (gs.props' InstancedMesh2 puts a material's own onBeforeCompile back as an own property after each draw: not a shader of its own)
@@ -4938,12 +4948,12 @@ const DETAIL_OWN_TRIS = 2000, DETAIL_SCAN = 400, DETAIL_ASK = 2, DETAIL_WORTH = 
 const DETAIL_SURE = 20000, TRI_MS = 9.3e-6, RUN_MS = .002, MESH_MS = .01, DETAIL_TRY = 90, DETAIL_AGAIN = 12000;
 const DETAIL_RESTS = new WeakMap();   // mesh -> when it may be tried again
 const DRAWN = [0, 0];
-const DETAIL_LOOKS = new Set(['air', 'pulse', 'room', 'ground', 'hills', 'rock', 'rooms']);   // kit looks that leave the points where they are
+const DETAIL_LOOKS = new Set(['air', 'pulse', 'room', 'ground', 'hills', 'rock', 'rooms', 'sink']);   // kit looks that leave the points where they are (sink: a land lowered a little near the camera, under its real bumps: ground-relief.js)
 const NO_DETAIL = new WeakSet();   // geometries that can't be clustered, aren't worth it, or keep changing
 let detailAsking = 0;
 const OBR = Object3D.prototype.onBeforeRender, OAR = Object3D.prototype.onAfterRender;
 function detailMaterial(m) {
-  if (!m || Array.isArray(m) || m.transparent || m.wireframe || m.displacementMap || m.positionNode || m.isShaderMaterial || m.isRawShaderMaterial) return false;
+  if (!m || Array.isArray(m) || m.transparent || m.wireframe || m.displacementMap || (m.positionNode && !m.gsSinkOnly) || m.isShaderMaterial || m.isRawShaderMaterial) return false;
   if (Object.hasOwn(m, 'onBeforeCompile') && m.onBeforeCompile !== BASE_OBC) { const l = looksOf(m); if (!l.length || !l.every(n => DETAIL_LOOKS.has(n))) return false; }
   return true;
 }
@@ -5111,7 +5121,9 @@ function autoDetail(v, now, quiet, ph = 1080) {
   if (quiet || (now - D.t < DETAIL_SCAN && D.news === reliefNews.n)) return; D.t = now; D.news = reliefNews.n;
   eachShown(v.scene, o => {
     if (D.map.has(o)) return;
-    const R = o.isMesh ? reliefOf(o) : undefined;
+    let R = o.isMesh ? reliefOf(o) : undefined;
+    // rock drawn with looks.rock gets real joints and grit by itself (relief.js): asked for the first time it is seen
+    if (!R && reliefOn && HD.rockRelief !== false && o.isMesh && detailFits(o) && detailKind(o) === 'mesh' && isRock(o.userData.gsGlMat || o.material)) { makeRelief(o); R = reliefOf(o); }
     if (R && reliefOn && reliefReady(o, R)) { if (detailFits(o) && !Array.isArray(o.material) && detailKind(o) === 'mesh') D.map.set(o, detailEntry(o, null, R)); return; }
     if (!detailable(o)) return;
     const rest = DETAIL_RESTS.get(o); if (rest && now < rest) return;   // (tried a moment ago, and it did not pay)

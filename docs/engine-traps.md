@@ -21,6 +21,16 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   a second or two each on the test machine. A look used by many things reads its numbers from the material being
   drawn instead (`uniform().onObjectUpdate(({ material }) => ...)`, as `models/vehicle-gpu.js` `own()` and 3D text
   do) and says only the shape of its shader (`lookPatch` `gpuKey`, or `gpuShared` when there is one shape).
+- A material's looks are turned into nodes once, at its first draw (`gpuLooked` in `hd3d-gpu.js`). A look added
+  with `lookPatch()` after that never takes on WebGPU, though it works on WebGL. Add every look a material will
+  need before it is first drawn: a `Land` adds its `sink` look in its constructor (`readySink`, `ground-relief.js`),
+  and only sets it to nothing until there are rings.
+- three's `normalMap()` node finds its tangents from the mesh's `uv` attribute. A mesh with no real uvs (one laid
+  on by position, like the ground's rings) gets a flat normal map with no error. Work out the uvs yourself and
+  write the normal as three's `perturbNormal2Arb` does, from `dFdx`/`dFdy` of the view position and those uvs
+  (`reliefLook` in `ground-relief-gpu.js`).
+- `material.clone()` copies `userData` through JSON. A material that keeps looks, textures or uniforms in
+  `userData` has to blank it round the clone and copy it back by hand (`ringMaterial` in `ground-relief.js`).
 - Never call `renderer.compileAsync` yourself. Every build goes through `compileGPU()` (`src/kit/hd3d.js`), one at a
   time, and takes its depth and picture kind from the pass it is for (`forPass`). A build made for another kind of
   picture never matches the frame, and the frame then builds its own in the middle of play.
@@ -35,6 +45,17 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 - A pipeline the chip refuses is caught by three in an error scope of its own: `uncapturederror` never fires for it, and
   three only says so through its console function. Both are sent to the performance report as "WebGPU refused: ..."
   (`refused()` in `gpu.js`), the first of each kind, so a thing missing on a phone can be read from its report.
+- A device gets only what WebGPU promises (16 point inputs a shader, 16 pictures a shader...) unless `requiredLimits`
+  asks for more, whatever the chip could do. `prepareGPU` (`gpu.js`) asks for the chip's own up to a ceiling, and goes
+  back to the plain promise if that device can't be made. Count a look's point inputs against the device's limit, not
+  against what your chip allows: an `InstancedMesh` adds 4 for its copies' places through vertex inputs (only when the
+  copies are too many for a small block: `gs.props` with a city's capacity is), 4 more when the scene pass draws motion
+  for GSSR (`builder.needsPreviousData()`), and 1 for copy colours. A palm's fronds read 18 that way and the Fold refused
+  them, every palm close by drawn bare (2026-11-23). A look that needs extra inputs checks the device's limit and does
+  without them where it is short (`fronds` `rootOf` in `hd3d-gpu.js`). `PICK=limits node scripts/look-compare.cjs save
+  <dir> --webgpu` draws every plant that way on a 16 input chip with motion on and fails on any refused pipeline; motion
+  is drawn only with GSSR on (the look compare turns it off), and a few copies use the small block, so it would pass
+  with the bug in place without both.
 - Putting off a view's first frame under the loading screen (its texts written a slice at a time by `nowait.js`, its
   pipelines made with `createRenderPipelineAsync`) took the first frame's 7.6 s task off Solis Bay's start on the build
   machine, and made the start 20 to 30 s longer there in every form tried (slices of 40 ms or 1 s, frames skipped while the
@@ -165,6 +186,21 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   words lived there made a little garbage at every step. In an `Int32Array(2)` the same fingerprint is about three
   times faster in Chrome, and no faster in Node: time such code in the browser.
 
+## Real surface detail on pieces built apart
+
+`land.rocks()` makes its rock in pieces, and each piece's relief is built on its own (`relief-build.js` `lockBorder`).
+Each of these left a crack along a piece's edge where the sky showed through:
+
+- An open edge cut because a triangle next to it needed more detail. The next piece never cut it, so the two met in a T.
+  A piece's open edges are cut only by what the edge itself wants.
+- One place pushed by a different sum in each piece: plain along the normal where the piece had one point there,
+  least squares (which comes out 3% shorter) where it had three. A piece always uses the least-squares sum.
+- Places snapped to a 16-bit grid of each piece's own (`gridPlaces`). Pieces keep their places as floats.
+- The flat piece put on top as the coarsest level. Drawn beside a neighbour still in relief, it met it with a crack
+  as deep as the relief. A piece's own coarsest clusters, with their open edges kept (`keep`), are its coarsest level.
+
+`scripts/kit-tests/relief.mjs` builds a rock in two halves and counts the edges with nothing on the other side.
+
 ## Depth is reversed on WebGPU
 
 The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane and 0 at the far one (`REVERSED` in
@@ -242,6 +278,11 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   brightness history) are new: the ones drawn this frame are fine, the brightness history reads zero for one frame
   and the flicker hold's "was it ever lit" guard covers it. A new pass that reads last frame's small picture needs
   the same guard.
+- **A pass of one pixel runs on one thread.** The cut check was a single pixel that went through its 2,304 points in a
+  loop, seven reads each, one after another: 2.0 ms of the Fold's chip a frame (Rob's GSSR tour, 2026-11-23), as much
+  as GSSR's whole blend, while the software renderer here showed nothing. Give each point a pixel of its own and add
+  them up in small steps (48 x 48, then 6 x 6 each adding 8 x 8, then the one pixel adding 36). A loop of more than a
+  few dozen reads in a pass of very few pixels is the same trap.
 - **One answer for the whole frame is read in the vertex stage.** The cut check's one pixel is read where a pass's
   three corners are worked out and handed on flat (`TSL.varying`, `flat varying` on WebGL), not once a pixel. On
   WebGL a `#define reset max(resetU, vCut)` after the uniform's own line keeps the shader's text as it was.
@@ -281,8 +322,8 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 - "Has a see-through thing just arrived" is read from the settled count: nothing settles behind one (the count is cut
   to 1 - cover's weight at most), so a history more settled than that is of the place without it. A plain threshold
   on the count fired every frame behind thin smoke, where the count rests in the middle.
-- The learned blend is later than the hand-written one wherever a pixel starts again with nothing announcing it:
-  under a moving light, and where a see-through thing has just left (`pane-moves` with `--shots`: split the `.moving`
+- The learned blend (no longer used by games, `HD.gssrNet` false) is later than the hand-written one wherever a
+  pixel starts again with nothing announcing it: under a moving light, and where a see-through thing has just left (`pane-moves` with `--shots`: split the `.moving`
   mask down the middle and score each half). That strip scores the same on main, so look there before blaming a
   change to the mask.
 - `scripts/upscale-compare.cjs` with no `--warm` scores a history 30 frames old: nothing has settled, and a rule that
@@ -396,6 +437,11 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   not in that build, so it opens on the CPU, which is the plugin's fallback).
 
 ## Tests and checks
+
+- **A test page that turns on GSSR (`HD.upscale`) off the card must also set `HD.motion = true`.** Off the card the scene pass
+  writes no motion, so anything that moves between the frames (a person breathing, `rig.update`) is blended with the history
+  where it no longer is: skin came out in sideways streaks and lashes vanished (face lab `&taa`, the photoreal test's faces,
+  2026-11-23). It looked like a skin or upscaler fault; a still rig, or the motion on, showed it was the test.
 
 - **The tour's time limit has to cover the loading screen after Play.** On the checks' software graphics Bunker
   Breakout draws a frame every 2 to 3 s, so getting its first round ready took longer than the 19 s a 2-second tour
