@@ -11,7 +11,7 @@ import { vehicle } from './vehicles.js';
 import { simplifierReady } from './sculpt-arrays.js';
 import { THING_KINDS, thingOf, thingSpec } from './gen-things.js';
 import { coat } from './gen-detail.js';
-import { changesOf, planOf, together, change } from './gen-change.js';
+import { changesOf, planOf, together, change, changeWord, AGED, NEWLY, SNOWY } from './gen-change.js';
 import { crestFor, isSymbol } from './gen-crests.js';
 
 // (the simplifier comes in with the weights: a generated sculpt is thinned the same wherever it is made)
@@ -638,10 +638,54 @@ const read = input => { const t = promptOf(input); if (!t) return input; const r
  * (a weapon's: its polymer parts), and a vehicle's style named in it (police, taxi, jet, fire...) is its style. What
  * the network picked is kept on the spec as suggested.
  */
+// The 28 old sculpt shapes as they are when nothing but their name is said (a crown, a sword): the network learned each
+// with a random finish, so a plain crown came out blue and a plain sword striped. One look a slot, in the slots' order
+// (scripts/gen3d-model/build-dataset.mjs ARCHETYPES); a colour, metal or stuff word then goes on the first slot.
+const GOLD = ['brushed', { colour: '#d4aa48' }], BRASS = ['brushed', { colour: '#c09a48' }], STEEL = ['brushed', { colour: '#c4c8ce' }], IRON = ['brushed', { colour: '#7a7e84' }];
+const DARK_IRON = ['gunmetal', { colour: '#2e3034' }], OAK = ['wood', { colour: '#8a5a32', dark: '#5a3a1e' }], GRIP = ['leather', { colour: '#5a3a22' }];
+const RUBY = ['crystal', { colour: '#d0242c', deep: '#5a0a10', frost: .15 }], GREY = ['stone', { colour: '#8a8780', dark: '#5c5a54' }];
+const SCULPT_LOOK = {
+  sword: [STEEL, BRASS, GRIP, RUBY], dagger: [STEEL, BRASS, GRIP], axe: [STEEL, OAK, IRON], hammer: [IRON, OAK, DARK_IRON],
+  shield: [OAK, IRON, IRON], trident: [STEEL, BRASS], crown: [GOLD, RUBY, GOLD], chalice: [GOLD, BRASS, RUBY], key: [BRASS, BRASS, RUBY],
+  helm: [STEEL, DARK_IRON, BRASS], bell: [['brushed', { colour: '#b8883e' }], OAK, IRON], anchor: [DARK_IRON, OAK],
+  staff: [['crystal', { colour: '#7ad0f0', deep: '#1a4a7a' }], ['wood', { colour: '#7a4e2a', dark: '#4a2e16' }], BRASS],
+  potion: [['crystal', { colour: '#c040d8', deep: '#3a0a50', frost: .1, glow: POTION_GLOW }], ['wood', { colour: '#b08858', dark: '#7a5a38' }], BRASS],
+  hourglass: [['crystal', { colour: '#f2ead8', deep: '#c8a060', frost: .2 }], BRASS, ['wood', { colour: '#6a4020', dark: '#40260e' }]],
+  crystal: [['crystal', { colour: '#8ad4f0', deep: '#2a5a8a' }], GREY], gemstone: [RUBY, GOLD, GREY],
+  monolith: [['runes', { colour: '#5c5a56', dark: '#3a3936', rune: '#5ae0ff' }], GREY, ['crystal', { colour: '#7ad0f0', deep: '#1a4a7a' }]],
+  portal: [['runes', { colour: '#5c5a56', dark: '#3a3936', rune: '#b070ff' }], GREY, ['crystal', { colour: '#c8a0ff', deep: '#4a1a8a' }]],
+  wingtotem: [OAK, BRASS, ['crystal', { colour: '#7ad0f0', deep: '#1a4a7a' }]],
+  mushroom: [['plastic', { colour: '#c43a2a', scuff: '#f2e8d8' }], ['fabric', { colour: '#efe6d2' }], GREY],
+  lantern: [{ surface: { col: '#ffd890', emit: '#ffb04a', rough: .28, metal: 0 }, glow: 1.6 }, DARK_IRON, BRASS],
+  cauldron: [{ surface: { col: '#6ad84a', emit: '#3ac82a', rough: .25, metal: 0 }, glow: 1.2 }, DARK_IRON, IRON],
+  rocket: [['paint', { colour: '#ecebe6', under: '#ecebe6', wear: 0 }], ['paint', { colour: '#c8302a', under: '#c8302a', wear: 0 }], ['crystal', { colour: '#7ac8f0', deep: '#1a3a5a' }]],
+  golem: [GREY, DARK_IRON, ['runes', { colour: '#5c5a56', dark: '#3a3936', rune: '#ffb040' }]],
+  pillar: [['marble', { colour: '#ece8e2' }], ['stone', { colour: '#c8c0b0', dark: '#a49c8c' }]],
+  gravestone: [GREY, ['cobbles', { colour: '#7a7872' }], ['stone', { colour: '#4a4a48', dark: '#2e2e2c' }]],
+  campfire: [{ surface: { col: '#ff9a24', emit: '#ff5e12', rough: .25, metal: 0 }, glow: 2.2 }, ['wood', { colour: '#5a3a1e', dark: '#2a1a0a' }], GREY],
+};
+// nothing said but its name and plain words (colours, a metal, a stuff, a size, its age): 'a crown', 'a big red crown'
+// (the words as said; the ones that only change it after it is made are plain too: 'a giant glowing crown')
+const PLAIN_LOOK = new Set('a an the some one my your this that plain simple normal basic regular ordinary standard classic new old clean'.split(' '));
+function plainOf(said, nm) {
+  const own = new Set(nm ? nm.name.split(' ') : []);
+  return tokens(said).every(w => own.has(w) || PLAIN_LOOK.has(w) || changeWord(w) || NAMED_COLOUR[w] || METAL_WORD[w] || THING_STUFF[w] || COLOUR_WORD.test(w) || formsOf(w).some(f => own.has(f)));
+}
 function builderSpec(spec, input, o) {
   if (spec.thing) return thingWords(spec, input, o);
   if (spec.domain === 'sculpt') {   // (thinned by a millimetre a metre: 25,000 triangles of mushroom are 5,000, the same picture)
-    const out = { simplify: .001, ...spec }, named = o.colour ?? o.color ?? promptOf(input).toLowerCase().split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).find(Boolean);
+    const out = { simplify: .001, ...spec }, words = tokens(promptOf(input));
+    const look = o.archetype && SCULPT_LOOK[o.archetype];
+    if (look && !out.freeform && Array.isArray(out.materials) && out.materials.length === look.length) {   // (a plain crown is gold with rubies)
+      const metal = words.map(w => METAL_WORD[w]).find(Boolean), stuff = stuffIn(words);
+      out.materials = look.map(m => (Array.isArray(m) ? [m[0], { ...m[1] }] : m));
+      if (stuff && stuff !== out.materials[0][0]) out.materials[0] = [stuff, STUFF_LOOK[stuff] || {}];   // ('a stone sword': its blade stone)
+      else if (metal && Array.isArray(out.materials[0])) out.materials[0] = ['brushed', { colour: metal }];   // ('a golden sword', 'a silver crown')
+      if (o.glowing && Array.isArray(out.materials[0])) out.materials[0][1].glow = 2;   // ('a glowing rune sword': its blade lit)
+      if (!words.some(w => NAMED_COLOUR[w] && !METAL_WORD[w])) delete out.colour;
+      out.look = o.archetype;
+    }
+    const named = o.colour ?? o.color ?? words.map(w => NAMED_COLOUR[w]).find(Boolean);
     // a colour named is its main material's, exactly (a 'golden crown' came out green: 'golden crown' is also one of its names);
     // a stuff it is made of (o.stuff: 'made of ice') its main material's recipe
     if ((named || o.stuff) && Array.isArray(out.materials) && Array.isArray(out.materials[0])) {
@@ -899,14 +943,28 @@ function wordsSpec(input, o) {
   const what = whatIs(promptOf(input), o.said ?? promptOf(input));
   const built = buildFinalSpec(input, what.named ? { ...o, named: { item: what.named.item, sure: what.sure, bare: what.bare } } : o), tensor = built.tensor, animal = animalOf(o.said ?? promptOf(input), o);
   if (animal && !animal.alive && FIGURE[animal.like] && built.spec.thing !== FIGURE[animal.like]) built.spec = thingSpec(FIGURE[animal.like], { seed: o.seed });   // (a toy lion is the lion sculpt, whatever else 'toy' brought to mind)
-  let spec = builderSpec(built.spec, input, o);
+  const it = what.named?.item, said0 = o.said ?? promptOf(input), archetype = it && !it.thing && it.domain === 'sculpt' && SCULPT_LOOK[it.kind] && plainOf(said0, what.named) ? it.kind : null;
+  let spec = builderSpec(built.spec, input, archetype ? { ...o, archetype, glowing: !!changesOf(said0).glow } : o);
   if (animal?.alive) {   // (the creature builder's own: its colour from the words, or its coat)
     delete animal.alive;
     const { like, size, ...look } = animal, named = (o.said ?? promptOf(input)).toLowerCase().split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).find(Boolean);
     spec = { domain: 'creature', kind: like, seed: spec.seed, anchor: 'bottom', ...(named ? { colour: named } : {}), options: { ...look, ...(size ? { size } : {}) }, confidence: spec.confidence };
   }
   if (promptOf(input)) spec = { ...spec, sure: what.sure, ...(what.unknown.length ? { unknown: what.unknown } : {}) };   // (what a game needs to say "did you mean" or "I don't know 'polka'")
+  const said = String(o.said ?? promptOf(input) ?? '').toLowerCase();
+  if (o.wear === false || (o.wear === undefined && (NEWLY.test(said) || !AGED.test(said)))) spec = fresh(spec, said);
   return { spec, tensor };
+}
+// New by default: no worn edges, dirt, moss or chipped paint unless the words say it is old (AGED: 'a rusty barrel', 'a
+// mossy tower'); snow asked for stays on a new thing ('a snowy pine'). A builder's own ageing is off too (wear: false).
+const WORN = new Set(['paint', 'hull', 'corrugated']);   // (the recipes that chip their paint by a look's wear)
+function fresh(spec, said) {
+  const out = { ...spec }, w = spec.wear, snow = w && typeof w === 'object' && w.snow > .05 && SNOWY.test(said) ? w.snow : 0;
+  out.wear = snow ? { edges: 0, dirt: 0, ground: 0, moss: 0, snow } : false;
+  const look = m => { if (!Array.isArray(m)) return m; const [r, { wear, ...rest } = {}] = m; return [r, WORN.has(r) ? { ...rest, wear: 0 } : rest]; };
+  if (Array.isArray(out.materials)) out.materials = out.materials.map(look);
+  else if (out.materials && typeof out.materials === 'object') out.materials = Object.fromEntries(Object.entries(out.materials).map(([k, m]) => [k, look(m)]));
+  return out;
 }
 function make(input, o) {
   const { spec, tensor } = wordsSpec(input, o);

@@ -185,6 +185,10 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 - Numbers that pass 31 bits are boxed by Chrome when they are kept in a module's `let`: a hash whose two running
   words lived there made a little garbage at every step. In an `Int32Array(2)` the same fingerprint is about three
   times faster in Chrome, and no faster in Node: time such code in the browser.
+- A recipe material WebGPU has drawn keeps its close-up twin in `userData.gsNear`, and the twin points back at it, so
+  three's `material.clone()` (which copies userData through JSON) throws "Converting circular structure". Clone with
+  userData set aside and copy it after without `gsNear` (wear.js, vehicle-looks.js `ownLook`): it showed when a shared
+  prop material was drawn plain first and then worn ('a barrel', then 'a rusty barrel').
 
 - HDR output (`outputType: HalfFloatType`, canvas tone mapping `extended`): the canvas holds sRGB-ENCODED colours, 1
   paper white, and past 1 the curve goes on. A screen's headroom (Android's HDR/SDR ratio, "2x") is in light: 2x the
