@@ -2,7 +2,7 @@
 // facility where every department of a game studio must sign off a door before it may ship. Each
 // room is one department's idea of what a door should do, played for laughs: 26 rooms in four
 // milestones (Concept, Alpha, Beta, Gold), then the door ships and the game ends. Nothing repeats.
-// A round that runs out of time picks up again from the milestone it reached.
+// Every round starts at Door 1 (Rob, 2026-11-23: starting at the last milestone reached read as a bug).
 // Inspired by Liz England's essay "The Door Problem" (2014), in which every job on a game turns out
 // to have its own questions about doors. Original facility, characters and lines.
 //
@@ -242,7 +242,7 @@ const ROOMS = {
     map: PLAIN, doors: { E: { type: 'auto', label: 'THE DOOR' } },
   },
 };
-// the project plan: four milestones, each a checkpoint
+// the project plan: four milestones, each approved with a little more time
 const PLAN = [
   { name: 'Concept', rooms: ['creative', 'level', 'code', 'ai', 'art', 'writing'], done: 'Concept is signed off. | Six doors, and nobody cried. | The committee is cautiously suspicious.' },
   { name: 'Alpha', rooms: ['money', 'sound', 'anim', 'ui', 'net', 'qa', 'physics'], done: 'Alpha is signed off. | Thirteen doors. | I have stopped sleeping, which helps.' },
@@ -835,7 +835,7 @@ function make(api) {
   }
   function nextRoom() {
     idx++;
-    const ms = FIRST.indexOf(idx);   // a milestone is done: a checkpoint, and a little more time
+    const ms = FIRST.indexOf(idx);   // a milestone is done: a little more time
     loadRoom(ALL[idx]);
     const sec = brief(ms > 0 ? PLAN[ms - 1].done : '', 4.2);
     if (ms > 0) {   // the clock waits while the Chair minutes it
@@ -1010,10 +1010,9 @@ function make(api) {
   }
   // what the Chair says before the first memo of a round
   function welcome() {
-    const days = Math.floor((api.away ? api.away() : 0) / 86400), ms = prog.at;
+    const days = Math.floor((api.away ? api.away() : 0) / 86400);
     let s;
-    if (ms > 0) s = 'Welcome back. | ' + PLAN[ms - 1].name + ' is still signed off. | Nobody has dared to touch it. || We resume at ' + PLAN[ms].name + '.';
-    else if (prog.shipped) s = 'The door shipped. | So, naturally, there is a sequel. | Door Two. || Same doors.';
+    if (prog.shipped) s = 'The door shipped. | So, naturally, there is a sequel. | Door Two. || Same doors.';
     else if (prog.runs) s = 'The committee has reconvened. | From the top.';
     else s = 'Welcome to the Hollowell Door Assurance Lab. | I am the Chair of the Door Committee. | Every department must sign off the door before it ships. || There are twenty-six departments.';
     if (prog.runs && days >= 2) s = 'You were away for ' + days + ' days. | The door did not notice. | I did. || ' + s;
@@ -1026,8 +1025,8 @@ function make(api) {
       if (!v) setup();
       const s = api.load(null) || {};
       prog = { at: Math.max(0, Math.min(PLAN.length - 1, s.at | 0)), runs: Math.max(0, s.runs | 0), shipped: Math.max(0, s.shipped | 0), fail: typeof s.fail === 'string' ? s.fail : '', failN: Math.max(0, s.failN | 0) };
-      idx = FIRST[prog.at];
-      score = 0; time = prog.at ? 60 : 50; t = 0; ended = false; endT = 0; fin = null; ready.reset(); banner = null; lowSaid = false;
+      idx = 0;   // (every round from Door 1)
+      score = 0; time = 50; t = 0; ended = false; endT = 0; fin = null; ready.reset(); banner = null; lowSaid = false;
       voice = { q: [], now: null, until: 0, pri: 0, hold: true }; counts = {};
       wedge = { state: idx > WEDGE_FROM ? 'hand' : 'none', issued: idx > WEDGE_FROM, t: 0, from: null, to: null, back: false };
       fade = 1; stamp = null; stampT = 0; quip = null; quipT = 0; quipWho = null; nextT = 0; warnT = 0;
@@ -1286,7 +1285,7 @@ function make(api) {
         c.textAlign = 'center'; c.font = font(600, 10); c.fillStyle = '#e9fff7'; c.globalAlpha = Math.max(0, Math.min(1, fin.t - 2));
         c.fillText('Inspired by Liz England\'s essay "The Door Problem"', W / 2, H * .5 + 54); c.globalAlpha = 1;
       } else if (ended) stampAt('ADJOURNED', 'OUT OF TIME · ' + room.dept.toUpperCase(), RED, Math.min(1, endT * 6), 1);
-      else if (banner) stampAt(banner.text, 'MILESTONE · CHECKPOINT SAVED · +10s', GOLD, Math.min(1, (banner.len - banner.t) * 6), Math.min(1, banner.t * 2), H * .6);
+      else if (banner) stampAt(banner.text, 'MILESTONE · +10s', GOLD, Math.min(1, (banner.len - banner.t) * 6), Math.min(1, banner.t * 2), H * .6);
       else if (stampT > 0 && stamp) stampAt('SIGNED OFF', stamp.dept.toUpperCase(), MINT, Math.min(1, (1.6 - stampT) * 6), Math.min(1, stampT * 2));
       if (fade > 0) { c.fillStyle = `rgba(13,17,21,${fade})`; c.fillRect(0, 0, W, H); }
     },
