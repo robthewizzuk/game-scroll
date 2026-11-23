@@ -643,7 +643,7 @@ const WEAVE_M = .12, WEAVES = new Map();
 export function weaveTexture(k = 1) {
   k = Math.round(Math.min(1, k) * 20) / 20;
   if (WEAVES.has(k)) return WEAVES.get(k);
-  const S = 512, cv = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(S, S) : Object.assign(document.createElement('canvas'), { width: S, height: S }), g = cv.getContext('2d');
+  const S = 512, cv = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(S, S) : Object.assign(document.createElement('canvas'), { width: S, height: S }), g = cv.getContext('2d', { willReadFrequently: true });
   let seed = 7; const R = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
   const base = 236 - 16 * k; g.fillStyle = `rgb(${base},${base},${base})`; g.fillRect(0, 0, S, S);
   // (soft mottling: big faint blots, drawn three times over the edges so the picture tiles)

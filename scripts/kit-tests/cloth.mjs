@@ -131,8 +131,9 @@ import assert from 'node:assert/strict';
     assert.ok(d.cols >= 36 && t.mesh.geometry.attributes.uv?.count === t.N, 'in points a few centimetres apart (' + d.cols + ' across), with where each is on the cloth for a woven look');
     // once fallen it rests: frames cost nothing and move nothing, until something moves it (indoors, open 0, no wind reaches it)
     const was = t.P.slice(), rt = performance.now(); run(t, 1); const restMs = (performance.now() - rt) / 60;
-    assert.ok(t.rested && t.P.every((v, i) => v === was[i]) && restMs < .05, 'at rest it stays as it is, at no cost (' + restMs.toFixed(4) + ' ms a frame)');
-    const y0 = d.at(d.cols >> 1, d.rows >> 1)[1]; d.top.set([d.top.a[0], d.top.a[1] + .01, d.top.a[2]]); run(t, .2);
+    assert.ok(t.rested && t.P.every((v, i) => v === was[i]), 'at rest it stays as it is');
+    const y0 = d.at(d.cols >> 1, d.rows >> 1)[1]; d.top.set([d.top.a[0], d.top.a[1] + .01, d.top.a[2]]); const mt = performance.now(); run(t, .2); const moveMs = (performance.now() - mt) / 12;
+    assert.ok(restMs < moveMs / 20, 'a frame at rest costs next to nothing: ' + restMs.toFixed(4) + ' ms, moving ' + moveMs.toFixed(3) + ' ms');
     assert.ok(!t.rested && finite(t) && d.at(d.cols >> 1, d.rows >> 1)[1] > y0 + .008, 'and moves again when the table under it does (' + y0.toFixed(3) + ' to ' + d.at(d.cols >> 1, d.rows >> 1)[1].toFixed(3) + ')');
   }
 }
