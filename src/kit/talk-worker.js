@@ -106,13 +106,16 @@ const piece = (id, pcm, text, last, speed = 0) => {
  * room under it, and a soft breath before most sentences after the first and in some long pauses. Change HUMAN with
  * them, so lines kept from before are made again.
  */
-const HUMAN = 'h9', LIVELY_WIDE = .3;
+const HUMAN = 'h10', LIVELY_WIDE = .3;
 // Second listening notes (Rob 11-17): the model alone was heard as cleaner than after this file's processing. Measured
 // (UTMOS, the same takes with one thing left out at a time): the added air cost .13, shimmer .09 and the slowest tunes
 // (pace under .95) .09; so the air and shimmer each voice was tuned to are used at a part.
 // A last pass (11-17) found the room tone under the voice the largest cost left (.05 of the .1 to the model alone): at a
 // quarter (about 66 dB under) it costs .01 and still fills the silence between words.
 const AIR = .35, SHIMMER = .5, ROOM = .25;
+// the breaths it adds (between sentences, in long pauses) 5 dB softer than voice-pitch.js makes them: heard in a
+// scene's quiet moments (a review of the reactor shaft scene, 11-23) they stood out from the voice around them
+const BREATH = .56;
 // the formants made a little sharper (voice-pitch.js clarify): words heard right through noise 6.4% wrong -> 4.1%
 const CLEAR = .3;
 // Another way of saying the same words (act.take 1 to 3, sound.js picks one a character hasn't used lately): a new take
@@ -166,7 +169,7 @@ function writer() {
     if (!frames.length && !last) return;
     const x = join(frames), [tw, tst] = TAKES[act?.take || 0], e = act?.effort || 0, [ust, uw, upace, ub] = urgencyOf(text) || [0, 1, 1, 0], [mst, mw, , mdb] = mood || [0, 1, 1, 0];
     const said = humanize(x, 24000, { ...fit, wide: (fit.wide + LIVELY_WIDE * lively) * tw * uw * mw * (1 + EFFORT.wide * e), shift: 2 ** ((tst + ust + mst + EFFORT.st * e) / 12), tilt: EFFORT.tilt * e, breathy: Math.max(fit.breathy * AIR, ub), shimmer: (fit.shimmer || 0) * SHIMMER, tone: (fit.tone || 0) * ROOM,
-      seed: seed + part, first: part === 0, end: endOf(text), clean: 1, deess: 1, pre: part === 0 ? act?.pre ?? null : null, stress: stressAt(text, x, act?.stress, used) });
+      breath: BREATH, seed: seed + part, first: part === 0, end: endOf(text), clean: 1, deess: 1, pre: part === 0 ? act?.pre ?? null : null, stress: stressAt(text, x, act?.stress, used) });
     part++;
     const pcm = louder(stretch(clarify(said, 24000, CLEAR), 24000, tempo * upace), mdb), copy = key ? pcm.slice() : null;
     secs += pcm.length / 24000;
