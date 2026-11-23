@@ -50,7 +50,7 @@ const PARTS = {
   // the QA panel from the logo and My games)
   'share-link': 'src/(main|share|remote|web|settings|style|qa|mygames)\\.(js|css)|src/kit/tabletop\\.js|scripts/(share-link|build-games|web-test)\\.mjs|index\\.html|vite\\.config\\.js',
   // the desktop app's built-in voice (Phonon 31M), its file, casting and the speech path in sound.js
-  talk: 'src/kit/(talk|talk-worker|talk-pack|talk-files|pocket-tts|gemm|voices|voice-fx|voice-pitch|voice-human|say-words|sound|cutscene)\\.js|src/desktop\\.js|scripts/(talk-pack\\.|talk-test\\.|talk-voices/)|vite\\.config\\.js',
+  talk: 'src/kit/(talk|talk-worker|talk-pack|talk-files|pocket-tts|gemm|voices|voice-fx|voice-pitch|voice-human|say-words|sound|cutscene)\\.js|src/desktop\\.js|scripts/(talk-pack\\.|talk-test\\.)|vite\\.config\\.js',
 };
 // Shared code runs inside every game, so a change there also plays a sample of games (scripts/pick-games.mjs).
 const SHARED = /^(src\/|public\/|index\.html|vite\.config\.js|package(-lock)?\.json|\.nvmrc|\.env|scripts\/(smoke|fold|sweep|stream-smoke|build-games|pick-games|ar-floor)\.|\.github\/workflows\/game-pr-check\.yml)/, NOT_SHARED = /^src\/(games\/|licences\.js)/;

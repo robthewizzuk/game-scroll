@@ -18,7 +18,7 @@ import { register, own } from './cleanup.js';
 import { SETS, VOICES, KITS, voiceFor, makeVoice, makeKit } from './instruments.js';
 import { cast as castVoice, wantOf, describe as describeVoice } from './voices.js';
 import { fxOf, pcm16, shape, canShape, wordTimes, goodMarks, marksFrom } from './voice-fx.js';
-import { ownVoice, ownVoices, castOwn, speak as ownSpeak, cancel as ownCancel, hurry as ownHurry, readyNow as ownReady, ownSpeed } from './talk.js';
+import { ownVoice, ownVoices, castOwn, speak as ownSpeak, cancel as ownCancel, hurry as ownHurry, readyNow as ownReady, warm as ownWarm, ownSpeed } from './talk.js';
 import { respell, spoken, casual as chatty } from './say-words.js';
 import { deliveries } from './voice-memory.js';
 import { caster, blocked, muffleOf, Room } from './acoustics.js';
@@ -1138,16 +1138,21 @@ register('mixer', { stop: () => mixer.reset() });
 // size as a small change of pitch and no fx. shaped() says which: true once a line has played shaped,
 // false where it can't be, null before the first try. A shaped line starts a moment later than a plain
 // one (the phone writes all of it first), so open with a short pause: say([.2, 'Ah. A door.'], ...).
-// The Mac, Windows and Linux app and the phone apps have a voice of their own built in (talk.js: Phonon 31M, 102 voices
-// and blends of two): there every English line is written to sound that way and played through the mixer, shaped or not,
-// a sentence at a time as it is written, and the cast comes from its voices. prepare(line, o) writes one ahead. Until it
-// has loaded (the first line ever, a 48 MB download), and for languages other than English, the device's own voices say it.
+// The Mac, Windows and Linux app, the phone apps and the web version have a voice of their own built in (talk.js: Phonon
+// 31M, 102 voices and blends of two): there every English line is written to sound that way and played through the
+// mixer, shaped or not, a sentence at a time as it is written, and the cast comes from its voices. prepare(line, o) writes
+// one ahead. It starts loading a few seconds after the app opens; a line said before it is in (the first launch: a 48 MB
+// download) waits for it, and a slow or busy device starts a line later rather than give it to another voice. Only for
+// languages other than English, and on a device it can't run on at all (talk.js ownVoice()), do the device's own voices say it.
 const TTS = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('TextToSpeech') ? registerPlugin('TextToSpeech') : null;
 const RENDER = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('SpeechAudio') ? registerPlugin('SpeechAudio') : null;   // plugins/speech-audio
 let talkingNow = 0, talkGen = 0, cancelTalk = null, voiceList = null;
 // shaped lines: whether this phone can (null: not tried yet), voices that could not be written to sound, lines already
 // made (the last few, so a line said twice starts at once), and the ones playing
 let OWN = ownVoice() && canShape();   // the built-in voice (false once it can't run here)
+// (loaded a few seconds after start, in its workers, so the first line a character says doesn't wait for the download;
+// sound is made on its own threads there, so the feed doesn't feel it)
+if (OWN) setTimeout(() => { try { ownWarm(); } catch { /* it loads with the first line instead */ } }, 4000);
 let shapedOk = (RENDER || OWN) && canShape() ? null : false, shapeFails = 0, rendering = 0, clipSecs = 0;
 const noShape = new Set(), clips = new Map(), live = new Set(), making = new Map();   // making: lines being written ahead (prepare)
 const badVoices = new Set();   // voices that failed here (not downloaded, say): not cast again this session
@@ -1172,7 +1177,7 @@ function listVoices() {
 /** What voices this phone has to cast from: [{ name, lang, kind: 'woman' | 'man' | null }] (joke voices left out). */
 export const voices = () => (OWN ? Promise.resolve(ownVoices()) : listVoices()).then(l => l.map(v => ({ v, d: describeVoice(v) })).filter(x => !x.d.joke).map(({ v, d }) => ({ name: String(v.name || v.voiceURI || ''), lang: String(v.lang || ''), kind: d.sex === 'f' ? 'woman' : d.sex === 'm' ? 'man' : null })));
 /** A voice or the phone that could not write a line to sound: three in a row with none working, and no more are tried. */
-function shapeFailed(who) { noShape.add(who); if (++shapeFails >= 3 && shapedOk !== true) shapedOk = false; }
+function shapeFailed(who) { if (OWN) return; noShape.add(who); if (++shapeFails >= 3 && shapedOk !== true) shapedOk = false; }   // (the built-in voice: a line that failed is that line, never all of them)
 /**
  * One part of a line written to sound by the phone and shaped (size, fx): { buffer, gain, seconds, total,
  * marks } to play, or null where it can't be (then the phone says it itself).
@@ -1266,6 +1271,8 @@ function ownClip(p, gen, stopped) {
 // how far an answer drifts toward the line before (people in conversation meet each other about a third of the way in pitch
 // movement and pace)
 const DRIFT = .35;
+// how long a line waits for the built-in voice to finish loading (the first launch: its download) before it goes unsaid
+const WAIT_READY = 9000;
 let lastOwn = null;
 const drifted = new Map();   // a line's key as said plainly -> the key it was last said drifted with
 /** What the line before was like: { uri, lively, rate } for the line a say() after: { text, voice, rate, lively } names. */
@@ -1287,16 +1294,19 @@ async function ownLine(p, gen, stopped, a, o) {
   const late = ms => ahead ? new Promise(() => {}) : new Promise(res => { clearTimeout(timer); timer = setTimeout(res, ms, 'late'); });
   if (!ahead) rendering++;
   try {
-    const up = await Promise.race([ownReady(), stopped, late(Math.min(4000, 1500 + p.text.length * 20))]);
+    // (still loading: the line waits for it, as long as a line can stay wanted, then goes unsaid, its words on screen.
+    // It used to be said by the device's voice, and a radio's DJ said their first lines in the phone's voice)
+    const up = await Promise.race([ownReady(), stopped, late(WAIT_READY)]);
     if (stale()) return null;
-    if (up === false) { OWN = false; if (!RENDER) shapedOk = false; return null; }   // it can't run here: the device's voices from now on
-    if (up !== true) return null;   // still loading: this line in the device's voice
+    if (up === false) { OWN = false; if (!RENDER) shapedOk = false; return null; }   // it can't run here at all: the device's voices from now on
+    if (up !== true) { p.skip = true; return null; }
     const lang = [].concat(p.lang)[0];
-    // the first piece is the first sentence: it has this long to come
-    const r = await Promise.race([ownSpeak({ text: p.said, voiceURI: o.uri, rate: o.rate, pitch: o.pitch, lively: o.lively, fresh: p.fresh, lang, keep: ahead, ticket: o.ticket, act: o.act }), stopped, late(3000 + Math.min(p.text.length, 120) * 40)]);
+    // the first piece is the first sentence: it has this long to come (a slow or busy device takes longer: it waits, and
+    // past this the line goes unsaid rather than to another voice)
+    const r = await Promise.race([ownSpeak({ text: p.said, voiceURI: o.uri, rate: o.rate, pitch: o.pitch, lively: o.lively, fresh: p.fresh, lang, keep: ahead, ticket: o.ticket, act: o.act }), stopped, late(6000 + Math.min(p.text.length, 120) * 60)]);
     if (stale()) return null;
     if (r === 'late') ownCancel();
-    if (!r || r === 'late' || !r.ok) { shapeFailed(o.uri); return null; }
+    if (!r || r === 'late' || !r.ok) { if (OWN) p.skip = true; return null; }
     // which words of the line each piece says: its share of the words as spoken, ended at the nearest sentence end
     const said = p.said, L = Math.max(1, spoken(said, { lang }).length);
     let chars = 0, from = 0, gain0 = 0, total = 0;
@@ -1344,7 +1354,7 @@ async function ownLine(p, gen, stopped, a, o) {
       return head;
     })();
     return head;
-  } catch { shapeFailed(o.uri); return null; } finally { clearTimeout(timer); if (!ahead) rendering--; }
+  } catch { p.skip = true; return null; } finally { clearTimeout(timer); if (!ahead) rendering--; }
 }
 /** Keeps a made line for a while (the last few, so one said twice starts at once). */
 function keepClip(key, clip) {
@@ -1394,6 +1404,7 @@ async function sayPart(p, gen, from, onWord, stopped) {
   if (p.clip) {   // a shaped part: the phone wrote it to sound (begun when the line was), and the kit plays it
     const clip = await Promise.race([p.clip, stopped]); if (gen !== talkGen) return false;
     if (clip) return playClip(clip, p, gen, from, onWord, stopped);
+    if (p.skip && OWN) return false;   // the built-in voice couldn't say it in time: unsaid (its words are on screen), not in another voice
   }
   let list = null, pick = null;
   if (p.voice) {

@@ -18,7 +18,7 @@
 //          down the port: first the weights it needs and where the decoder is cut (pocket-tts.js cutsFor)
 //   to the page, from whichever writes the sound: { type: 'piece', id, pcm: Float32Array (24 kHz) | null, text, last, speed }
 import { unpack } from './talk-pack.js';
-import { makeFlow, makeMimi, seeded, cutsFor, MIMI_BIG } from './pocket-tts.js';
+import { makeFlow, makeMimi, seeded, cutsFor, MIMI_PHONON } from './pocket-tts.js';
 import { stretch, marksFrom } from './voice-fx.js';
 import { humanize, endOf, clarify } from './voice-pitch.js';
 import { humanOf, moodOf } from './voice-human.js';
@@ -282,11 +282,11 @@ function beStage({ from, to, i }) {
 /** The lead's half of the start: the voice file, then the stages after it (if any) get their copies and where to cut. */
 async function load(m) {
   fileUrl = m.url;
-  const bytes = await bytesOf(m.url, m.sha), pack = unpack(bytes), cfg = pack.mimi || MIMI_BIG;
+  const bytes = await bytesOf(m.url, m.sha), pack = unpack(bytes), cfg = pack.mimi || MIMI_PHONON;
   flow = makeFlow(pack);
   let cores = 1;
   if (m.port) {
-    const port = m.port, cuts = cutsFor(cfg, m.cores || 2, pack.flow), send = bytes.slice(0);
+    const port = m.port, cuts = cutsFor(cfg, m.cores || 2), send = bytes.slice(0);
     if (cuts.length === (m.cores || 2)) {
       const up = await new Promise(res => { port.onmessage = e => res(e.data?.type === 'ready'); port.postMessage({ type: 'bytes', bytes: send, cuts }, [send]); });
       port.onmessage = null;
@@ -299,10 +299,13 @@ async function load(m) {
 }
 
 // How fast it speaks here: a line of its own, timed the first time the file is used on this device (the answer is kept
-// with the file's address); it also warms the maths up for the first real line.
+// beside the file); it also warms the maths up for the first real line. (Until 11-23 it was kept at the file's address
+// + '#speed', but cache storage ignores the part after '#': the time replaced the 48 MB file, so every launch fetched the
+// file again and timed it again, often while a big game ran.)
 const PROBE = 'One, two, three. The lantern is by the door, so mind the step.';
+const speedUrl = url => `${url}.speed`;   // (scripts/talk-test.mjs builds it the same way)
 async function timed() {
-  const at = `${fileUrl}#speed`;
+  const at = speedUrl(fileUrl);
   let store = null;
   try { store = await caches.open('gs-talk'); const r = await store.match(at); if (r) { const v = +(await r.text()); if (v > 0) return v; } } catch { /* not kept */ }
   flow.voiceOf(flow.voices[0]);   // (the voice made from its prompt first: that isn't timed)

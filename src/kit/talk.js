@@ -1,18 +1,22 @@
 // The app's own voice: Gradium's Phonon 31M (English) and its 102 voices, built in, so a character sounds the same on a
-// Mac, a Windows PC, a SteamOS handheld (whose own voice is espeak's) and a phone, and every line goes through the mixer. Kit use (sound.js).
+// Mac, a Windows PC, a SteamOS handheld (whose own voice is espeak's), a phone and the web version, and every line goes
+// through the mixer. Kit use (sound.js).
 // It runs in background workers (talk-worker.js): one, or a production line of 2 (4 threads) or 3 (8 threads) that
 // each run part of the model on the same line. The voice file (about 48 MB, talk-files.js) downloads from the games
-// host the first time a character speaks and stays in the cache; the first time, the worker times a line of its own,
-// and a device that can't write speech well ahead of playing it keeps its own voices. A line comes back a piece at a
-// time (the first sentence first) and is kept for the next launch. Until the file is in, or where it can't run (a
-// phone saving data or with under 4 GB, a device too slow), lines are said by the device's own voices as before.
-//   ownVoice()            true where the built-in voice is used (the desktop app and the phone apps; window.__gsOwnVoice = true or false in tests)
+// host a few seconds after the app opens (warm(); the web version: the first time a character speaks) and stays in the cache; the
+// first time, the worker times a line of its own. A line comes back a piece at a time (the first sentence first) and is
+// kept for the next launch. Every English line is Phonon's: a slow or busy device starts its lines later rather than
+// handing them to the device's own voice (Rob 11-23: "switch everything to phonon"). Only where it can't run at all (a
+// device saving data or with under 4 GB, no workers or WebAssembly, the file not downloadable) or for other languages
+// does the device's own voice speak.
+//   ownVoice()            true where the built-in voice is used (window.__gsOwnVoice = true or false in tests; a browser driven by a test is false unless set)
 //   ownVoices()           its voices for casting, listed as a phone lists its own: [{ name, voiceURI, lang, localService }]
 //   speak({ text, voiceURI, rate, pitch, lively, fresh, lang, keep })   -> a promise of the first piece
 //                         { ok, samples: Float32Array, rate, text, last, kept (all of it written before), more: promise of the next piece or null }, or null
 //   readyNow()            a promise: true once the voice can speak (it starts loading then), false where it can't
+//   warm()                in the apps, starts loading it now (sound.js calls it a few seconds after start), so the first line has it
 //   cancel()              ends the lines being written (not those written ahead: keep); hurry(ticket) one of those is wanted now
-//   ownCores()            1, 2 or 3 workers writing it (0 until ready); ownSpeed() how fast, timed at the start
+//   ownCores()            1, 2 or 3 workers writing it (0 until ready); ownSpeed() how fast (timed at the start, then from each line)
 import { desktop } from '../desktop.js';
 import { TALK_VERSION, TALK_FILE, TALK_SHA256, TALK_VOICES } from './talk-files.js';
 
@@ -23,15 +27,16 @@ const URL_OF = () => {
 };
 const RATE = 24000;
 
-// the phone apps too (Capacitor sets window.Capacitor), but not on a phone saving data or with little memory: the
-// file is 48 MB and the model wants about 130 MB while it speaks; those keep the phone's own voices
-const phone = () => {
-  const cap = globalThis.Capacitor; if (!cap?.isNativePlatform?.()) return false;
+// everywhere (the desktop app, the phone apps, a browser), but not on a device saving data or with little memory: the
+// file is 48 MB and the model wants about 130 MB while it speaks; those keep the device's own voices. A browser a test
+// drives (navigator.webdriver) keeps its own voices unless the test asks (__gsOwnVoice), so the checks don't download it.
+const roomy = () => {
   const nav = globalThis.navigator || {};
   return !nav.connection?.saveData && !(nav.deviceMemory && nav.deviceMemory < 4);
 };
+const anywhere = () => !!(desktop || globalThis.Capacitor?.isNativePlatform?.() || (globalThis.document && !globalThis.navigator?.webdriver));
 /** Whether this app speaks with the built-in voice. */
-export const ownVoice = () => globalThis.__gsOwnVoice !== false && !!(desktop || globalThis.__gsOwnVoice || phone()) && typeof Worker === 'function' && typeof WebAssembly === 'object';
+export const ownVoice = () => globalThis.__gsOwnVoice !== false && !!(globalThis.__gsOwnVoice || (anywhere() && roomy())) && typeof Worker === 'function' && typeof WebAssembly === 'object';
 
 /** The built-in voices, shaped like a phone's list so voices.js casts from them (kind and accent in the name). */
 export const ownVoices = () => TALK_VOICES.map(v => ({
@@ -67,9 +72,7 @@ export function castOwn(want) {
   return { at: c.at, pitch: NUDGE[Math.min(1 + Math.floor((take - n - pairs) / n), NUDGE.length - 1)], voiceURI: uri(c) };
 }
 
-let worker = null, stages = [], failed = false, ready = null, nextId = 1, cores = 0, slow = 0, speed = 0;
-// how fast it must write a line to speak it in time (seconds of speech a second, timed at the start)
-const FAST_ENOUGH = 1.4;
+let worker = null, stages = [], failed = false, ready = null, nextId = 1, cores = 0, speed = 0;
 const waiting = new Map();   // id -> { put(piece), keep }
 function start() {
   if (worker || failed) return worker;
@@ -80,8 +83,10 @@ function start() {
     const heard = e => {
       const m = e.data || {};
       if (m.type === 'ready') {
-        cores = m.cores || 1; speed = m.speed || 0;
-        if (speed < FAST_ENOUGH) { off(); res(false); } else res(true);   // too slow here: the device's own voices
+        // (however fast: a slow device starts its lines later, sound.js, and never swaps to its own voice. Until 11-23 a
+        // device timed under 1.4x was turned off, and the time was kept with the file: timed once while a big game ran,
+        // the radio and everyone else spoke in the phone's own voice from then on)
+        cores = m.cores || 1; speed = m.speed || 0; res(true);
       }
       else if (m.type === 'failed') { off(); res(false); }
       else if (m.type === 'piece') {
@@ -122,13 +127,19 @@ function off() {
   for (const [, w] of waiting) w.put(null, true);
   waiting.clear();
 }
-// too slow to keep up after all (a busy or hot device): two lines in a row written slower than they play, and the
-// device's own voices take over until the app is opened again
-function checkSpeed(x) { slow = x < 1.2 ? slow + 1 : 0; if (slow >= 2) off(); }
+// how fast it is writing now (a busy or hot device is slower than at the start): each finished line moves it a third of
+// the way, so sound.js starts a long line late enough not to stop mid-way
+function checkSpeed(x) { if (x > 0 && x < 50) speed = speed > 0 ? speed + (x - speed) / 3 : x; }
 // a number from the words and the voice, so a line is said the same way each time (it is written once, then kept)
 const hash = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193); return h | 0; };
 /** True once the built-in voice can speak (it starts loading on the first call), false where it can't. */
 export function readyNow() { if (!ownVoice() || failed) return Promise.resolve(false); start(); return ready || Promise.resolve(false); }
+/**
+ * Starts loading the built-in voice now, where it is used, so the first line a character says has it: in the apps (the
+ * file is kept, so after the first launch this is the workers starting). The web version loads it with the first line
+ * instead (48 MB is a lot for a visit that may never hear a voice): that line waits for it.
+ */
+export function warm() { if (ownVoice() && !failed && (desktop || globalThis.Capacitor?.isNativePlatform?.())) start(); }
 
 /**
  * Writes a line to sound, a piece at a time (the first sentence first, so it can play while the rest is written):
@@ -175,7 +186,7 @@ function actOf(a) {
 
 /** How many workers write the voice (2 or 3 where the computer has cores to spare), 0 before it is ready. */
 export const ownCores = () => cores;
-/** How fast it writes speech here (seconds of speech a second, timed at the start; 0 before). */
+/** How fast it writes speech here (seconds of speech a second, timed at the start and then from each line; 0 before). */
 export const ownSpeed = () => speed;
 
 /** A line written ahead (keep) that is wanted now after all: written before the others waiting. */

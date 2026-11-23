@@ -1,15 +1,14 @@
-// The voice file (src/kit/talk-files.js): the model's weights (Phonon 31M; the 7M before it), its word pieces and the
+// The voice file (src/kit/talk-files.js): the model's weights (Phonon 31M), its word pieces and the
 // voices, in one small file of 8-bit numbers. scripts/talk-pack.mjs writes it from Gradium's own files; src/kit/talk.js reads it.
 // Kit use only.
 //
 // Layout: 'GSVOICE1', a u32 (little end) header length, the header (JSON), then the numbers, each run starting on
 // 16 bytes. A weight is 'f32' (small ones: norms, biases) or 'i8' with an f32 scale for each `group` numbers along a
 // row (row = its first axis; no group: one a row);
-// a voice is what the model heard of its speaker (its prompt: a row of 224 numbers for each 80 ms of the recording,
-// after Kyutai's speaker projection), 8-bit with a scale for each row, once for each mood it has ('calm' and the
-// acted ones: scripts/talk-voices/prompt.py); the app runs it through the model to make the voice (pocket-tts.js
-// prompt()). A voice with no recording to hear is its key/value cache after hearing the speaker instead (8 layers x
-// keys and values x positions x 128), 8-bit with a scale for each 128.
+// a voice is what the model heard of its speaker (its prompt: a row of 512 numbers for each 80 ms, Gradium's
+// speaker latents through the model's speaker projection), 8-bit with a scale for each row ('calm': Phonon's voices
+// have no acted moods; a mood is made from it when said); the app runs it through the model to make the voice
+// (pocket-tts.js prompt()).
 
 const MAGIC = 'GSVOICE1';
 const align = n => (n + 15) & ~15;
@@ -28,15 +27,15 @@ function quantise(a, rows, group = 0) {
 // the decoder's weights get a scale for every 64 numbers along a row (measured: half the error of one a row, for 0.6 MB
 // more); the flow's keep one a row (so its takes stay as they were), and a voice's cache one a row of 128
 const GROUP = 64;
-// (a row of a voice's prompt is the flow's width: 224 for the 7M, 512 for Phonon)
+// (a row of a voice's prompt is the flow's width: 512)
 
 /**
  * Writes the file: tensors { name: Float32Array with .shape }, pieces, scores, voices [{ name, kind, hz, lang, credit,
- * and prompts: { calm, angry, ... : Float32Array of rows of 224 } or pos, k: [8 layers of Float32Array], v }], about (shown in credits); mimi: the shape of the decoder where it is not
- * the 7M's own (pocket-tts.js MIMI_BIG: the 100M model's). Small tensors stay 32-bit.
+ * and prompts: { calm: Float32Array of rows of flow.d } }], about (shown in credits); mimi and flow: the decoder's and the
+ * flow's shapes (pocket-tts.js MIMI_PHONON, FLOW_PHONON). Small tensors stay 32-bit.
  */
 export function pack({ tensors, pieces = [], scores = [], voices = [], about, mimi, flow, flowGroup = 0 }) {
-  const blobs = [], header = { about, tensors: {}, pieces, scores, voices: [], ...(mimi ? { mimi } : {}), ...(flow ? { flow } : {}) }, PROMPT = flow?.d || 224;
+  const blobs = [], header = { about, tensors: {}, pieces, scores, voices: [], mimi, flow }, PROMPT = flow.d;
   let at = 0;
   const add = view => { const b = new Uint8Array(view.buffer, view.byteOffset, view.byteLength); const o = at; blobs.push([o, b]); at = align(at + b.length); return o; };
   for (const name of Object.keys(tensors).sort()) {
@@ -49,16 +48,9 @@ export function pack({ tensors, pieces = [], scores = [], voices = [], about, mi
   }
   for (const v of voices) {
     const about = { name: v.name, kind: v.kind, hz: v.hz, lang: v.lang, credit: v.credit };
-    if (v.prompts) {
-      const prompts = {};
-      for (const [mood, a] of Object.entries(v.prompts)) { const T = a.length / PROMPT, { q, s } = quantise(a, T); prompts[mood] = { T, at: add(q), scales: add(s) }; }
-      header.voices.push({ ...about, prompts });
-      continue;
-    }
-    const rows = v.k.length * 2 * v.pos, all = new Float32Array(rows * 128);
-    v.k.forEach((k, l) => { all.set(k.subarray(0, v.pos * 128), (2 * l) * v.pos * 128); all.set(v.v[l].subarray(0, v.pos * 128), (2 * l + 1) * v.pos * 128); });
-    const { q, s } = quantise(all, rows);
-    header.voices.push({ ...about, pos: v.pos, layers: v.k.length, at: add(q), scales: add(s) });
+    const prompts = {};
+    for (const [mood, a] of Object.entries(v.prompts)) { const T = a.length / PROMPT, { q, s } = quantise(a, T); prompts[mood] = { T, at: add(q), scales: add(s) }; }
+    header.voices.push({ ...about, prompts });
   }
   const head = new TextEncoder().encode(JSON.stringify(header)), start = align(12 + head.length);
   const out = new Uint8Array(start + at);
@@ -69,12 +61,14 @@ export function pack({ tensors, pieces = [], scores = [], voices = [], about, mi
   return out;
 }
 
-/** Reads the file: { get(name) -> Float32Array, pieces, scores, voices: { name: { prompts: { calm, ...: () -> Float32Array } } or { pos, k, v } }, cast: [{ name, kind, hz, lang, credit }], about, mimi, forget() (drops the weights read so far: read again if wanted) }. */
+/** Reads the file: { get(name) -> Float32Array, pieces, scores, voices: { name: { prompts: { calm: () -> Float32Array } } }, cast: [{ name, kind, hz, lang, credit }], about, mimi, forget() (drops the weights read so far: read again if wanted) }. */
 export function unpack(bytes) {
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   if (new TextDecoder().decode(u8.subarray(0, 8)) !== MAGIC) throw new Error('voice: not a voice file');
   const n = new DataView(u8.buffer, u8.byteOffset).getUint32(8, true);
-  const header = JSON.parse(new TextDecoder().decode(u8.subarray(12, 12 + n))), start = align(12 + n), PROMPT = header.flow?.d || 224;
+  const header = JSON.parse(new TextDecoder().decode(u8.subarray(12, 12 + n))), start = align(12 + n);
+  if (!header.flow) throw new Error('voice: an old voice file (the 7M), not read any more');
+  const PROMPT = header.flow.d;
   const buf = u8.buffer, base = u8.byteOffset + start;
   const f32 = (o, len) => new Float32Array(buf.slice(base + o, base + o + len * 4));
   const deq = (o, so, rows, len, group = 0) => {
@@ -99,18 +93,6 @@ export function unpack(bytes) {
     return { q: new Int8Array(buf, base + t.at, len), s: f32(t.scales, t.shape[0]) };
   };
   const voices = {};
-  for (const v of header.voices) {
-    if (v.prompts) {
-      voices[v.name] = { prompts: Object.fromEntries(Object.entries(v.prompts).map(([mood, p]) => [mood, () => deq(p.at, p.scales, p.T, p.T * PROMPT)])) };
-      continue;
-    }
-    let all = null; const k = [], vv = [], per = v.pos * 128;
-    const load = () => { all ||= deq(v.at, v.scales, v.layers * 2 * v.pos, v.layers * 2 * per); };
-    voices[v.name] = {
-      pos: v.pos,
-      get k() { load(); if (!k.length) for (let l = 0; l < v.layers; l++) { k.push(all.subarray(2 * l * per, (2 * l + 1) * per)); vv.push(all.subarray((2 * l + 1) * per, (2 * l + 2) * per)); } return k; },
-      get v() { void this.k; return vv; },
-    };
-  }
+  for (const v of header.voices) if (v.prompts) voices[v.name] = { prompts: Object.fromEntries(Object.entries(v.prompts).map(([mood, p]) => [mood, () => deq(p.at, p.scales, p.T, p.T * PROMPT)])) };
   return { get, raw, pieces: header.pieces, scores: header.scores, voices, cast: header.voices.map(({ name, kind, hz, lang, credit }) => ({ name, kind, hz, lang, credit })), about: header.about, mimi: header.mimi || null, flow: header.flow || null, forget: () => cache.clear() };
 }

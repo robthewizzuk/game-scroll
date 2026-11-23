@@ -14,7 +14,7 @@ name: Games (Cloudflare R2)
 on:
   push:
     branches: [main]
-    paths: ['src/**', 'scripts/build-games.mjs', 'scripts/fetch-ml.mjs', 'scripts/talk-pack.mjs', 'scripts/talk-voices/**', 'scripts/sign-catalogue.mjs', 'store/app-update.json', '.env', '.github/workflows/games-r2.yml']
+    paths: ['src/**', 'scripts/build-games.mjs', 'scripts/fetch-ml.mjs', 'scripts/talk-pack.mjs', 'scripts/sign-catalogue.mjs', 'store/app-update.json', '.env', '.github/workflows/games-r2.yml']
   workflow_dispatch:
 
 permissions:
@@ -48,7 +48,7 @@ jobs:
         run: node scripts/build-games.mjs dist-games
 
       # Face and hand tracking files (gs.vision): the MediaPipe engine and models, under a versioned folder;
-      # and the desktop app's voice (Pocket TTS 7M, packed from Kyutai's files and checked against its SHA-256).
+      # and the app's built-in voice (Phonon 31M, packed from Gradium's files and checked against its SHA-256).
       - name: Get the face and hand tracking files and the voice
         run: node scripts/fetch-ml.mjs dist-games/ml
 

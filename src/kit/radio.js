@@ -19,7 +19,7 @@
 // made up. It plays on the music channel, so the player's Sound settings (sound, volume, music) rule it;
 // with music off, the DJs are quiet too.
 import { compose } from './compose.js';
-import { music, say, talking, stopTalking, tone, noise, kitBus, expectTune } from './sound.js';
+import { music, say, prepare, talking, stopTalking, tone, noise, kitBus, expectTune } from './sound.js';
 import { audio, sound } from '../sfx.js';
 import { rng } from './math.js';
 import { linksFor } from './links.js';
@@ -93,7 +93,9 @@ const SAY = {
 };
 const GREET = h => h >= 5 && h < 12 ? 'Good morning' : h < 17 && h >= 12 ? 'Good afternoon' : h < 22 && h >= 17 ? 'Good evening' : 'Hello, night owls';
 const fill = (t, f) => t.replace(/\{(\w+)\}/g, (_, k) => f[k] ?? '').replace(/\s+([.,!?])/g, '$1').replace(/\s+/g, ' ').trim();
-const talkTime = text => .6 + text.length * .065;   // about how long a line takes, said at an ordinary pace
+const talkTime = text => .6 + text.length * .065;
+// the DJs through the car's speakers (voice-fx.js): bright, a little thin and squeezed
+const SPEAKER_FX = { like: 'bright', low: 140, squeeze: .85 };   // about how long a line takes, said at an ordinary pace
 
 /** A made-up song: title, artist, the tune's seed and how long it plays. */
 function songOf(st, r, n) {
@@ -148,8 +150,22 @@ export class Radio {
     if (st.seg?.kind === 'song') st.prev = st.seg.song;
     st.seg = st.after || this.makeSong(st); st.seg.t = 0;
     st.after = st.seg.kind === 'song' ? this.makeBreak(st, st.seg.song, this.makeSong(st)) : st.seg.next;
-    if (st.after.kind === 'talk' && st === this.station && this.power) this.ask(st, st.after);
+    if (st.after.kind === 'talk' && st === this.station && this.power) { this.ask(st, st.after); this.ahead(st, st.after); }
     return st.seg;
+  }
+  /** How a part of a break is said: the DJ, or an advert in the next station's DJ's other kind of voice. */
+  voiceOf(st, part) {
+    const dj = st.dj, other = this.stations[(this.stations.indexOf(st) + 1) % this.stations.length].dj;
+    // (effort 0: a DJ in the studio doesn't speak up over the player's game; and the same each time, so a line written
+    // ahead is the one said)
+    const v = part.who === 'ad' ? { voice: { kind: dj.voice === 'woman' ? 'man' : 'woman', take: other.take || 0 }, pitch: 1, rate: 1.08 } : { voice: { kind: dj.voice, take: dj.take || 0 }, pitch: dj.pitch, rate: dj.rate };
+    return { ...v, effort: 0, fx: SPEAKER_FX };
+  }
+  /** Writes a break's lines to sound while the song before it plays (the built-in voice), so each starts on time. */
+  ahead(st, seg) {
+    if (seg.ahead || sound.muted || sound.music === false) return;
+    seg.ahead = true;
+    for (const p of seg.parts) if (!p.said && p.line) try { Promise.resolve(prepare(p.line, this.voiceOf(st, p))).catch(() => {}); } catch { /* said when its turn comes */ }
   }
   // ---- the DJ's lines
   facts(st, seg, part) {
@@ -320,11 +336,11 @@ export class Radio {
     part.said = true; this.line = part.line;
     const read = seg.t + talkTime(part.line);
     if (this.distance >= 8 || this.level < .05) { this.readUntil = read; return; }   // too far to make out: the break goes by
-    const dj = st.dj, other = this.stations[(this.stations.indexOf(st) + 1) % this.stations.length].dj;
-    const v = part.who === 'ad' ? { voice: { kind: dj.voice === 'woman' ? 'man' : 'woman', take: other.take || 0 }, pitch: 1, rate: 1.08 } : { voice: { kind: dj.voice, take: dj.take || 0 }, pitch: dj.pitch, rate: dj.rate };
-    const gen = this.saying = ++this.gen; this.sayEnd = seg.t + talkTime(part.line) * 1.8 + 3;
+    // (a line that never ends is let go after twice its reading time and 10 s: the built-in voice on a busy phone can
+    // take a few seconds to start one it hasn't written ahead)
+    const gen = this.saying = ++this.gen; this.sayEnd = seg.t + talkTime(part.line) * 2 + 10;
     let said;
-    try { said = say(part.line, { ...v, volume: Math.min(1, this.level * 1.2), fx: { like: 'bright', low: 140, squeeze: .85 } }); } catch { said = false; }
+    try { said = say(part.line, { ...this.voiceOf(st, part), volume: Math.min(1, this.level * 1.2) }); } catch { said = false; }
     Promise.resolve(said).then(ok => {
       if (this.saying !== gen) return;
       this.saying = 0;
@@ -341,7 +357,7 @@ export class Radio {
   // the hiss between stations as the dial turns (two pips for breaking news)
   switched(urgent = false) {
     this.quiet(true); this.switching = urgent ? .5 : .35;
-    const st = this.station; if (st.after?.kind === 'talk') this.ask(st, st.after); if (st.seg.kind === 'talk') this.ask(st, st.seg);
+    const st = this.station; if (st.after?.kind === 'talk') { this.ask(st, st.after); this.ahead(st, st.after); } if (st.seg.kind === 'talk') this.ask(st, st.seg);
     const ch = this.speakers(); if (!ch || sound.muted || sound.music === false) return;
     if (urgent) { tone(880, { len: .12, wave: 'sine', vol: .05, out: ch.input }); tone(660, { len: .18, wave: 'sine', vol: .05, at: .16, out: ch.input }); return; }
     noise(.32, { vol: .05, from: 5000, to: 1200, filter: 'bandpass', q: .8, out: ch.input });

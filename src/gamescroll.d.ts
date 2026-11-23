@@ -343,12 +343,12 @@ export interface SoundPart {
    * With either, the phone writes the line to sound and the kit plays it through the mixer's 'voice' channel, as loud on every phone,
    * with the room's echo, and onWord for every word (the Android and iPhone apps; elsewhere the line is spoken as before, size as a
    * lean of its pitch). It starts a moment later than a plain line: open with a short pause, say([.2, 'Ah. A door.'], { fx: 'tannoy' }).
-   * The Mac, Windows and Linux app and the phone apps speak every English line with their own built-in voice (Phonon 31M by
+   * The Mac, Windows and Linux app, the phone apps and the web version speak every English line with their own built-in voice (Phonon 31M by
    * Gradium, 102 voices: 48 women and 42 men with British and American accents and English with a French, German, Spanish, Mexican
    * or Brazilian accent (lang 'en-US', 'en-FR', 'en-DE', 'en-ES', 'en-MX', 'en-BR'), and 12 characters that come only by name,
    * like: ['ogre'], ['captain'], ['snow_queen']; a bigger cast gets voices made between two), shaped or not, through the mixer,
-   * starting once its first sentence is written; other languages,
-   * and lines before its file has downloaded the first time, are said by the device's voices. It reads numbers, money, times and
+   * starting once its first sentence is written (a line before its file is in waits for it, then goes unsaid); other languages,
+   * and a device it can't run on at all, are said by the device's voices. It reads numbers, money, times and
    * dates as words ('£5.99 at 3:30 pm on 01/02' -> 'five pounds ninety-nine at three thirty p m on the first of February'; lang
    * 'en-US' reads month first), says a line the same way each time it is said and keeps it for the next launch (fresh: true for a
    * new take), and lively (0 to 1) widens its intonation for an excitable character (left out: each voice its own, more on a shout).

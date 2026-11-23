@@ -1,27 +1,23 @@
-// Pocket TTS 7M (Kyutai, CC BY 4.0) in plain JavaScript: text in, 24 kHz speech out, made a frame at a time.
-// The engine's own voice where a computer has none worth hearing (src/kit/talk.js runs it in a worker; kit use only).
-// It also runs Phonon 31M en (Gradium, Apache 2.0), which is built on Pocket TTS (FLOW_PHONON, MIMI_PHONON: the voice
-// file's header says which). Given the same noise, Phonon's sound here matched Gradium's own runtime (xn-ptts) to 43 to
-// 57 dB over whole lines when it was written.
+// Phonon 31M en (Gradium, Apache 2.0, built on Kyutai's Pocket TTS) in plain JavaScript: text in, 24 kHz speech out,
+// made a frame at a time. The app's own voice (src/kit/talk.js runs it in workers; kit use only). Given the same noise,
+// its sound here matched Gradium's own runtime (xn-ptts) to 43 to 57 dB over whole lines when it was written. (The
+// Pocket TTS 7M voice it replaced was taken out 11-23, Rob: "remove old model as well, switch everything to phonon".)
 //
-// The model, as Kyutai's pocket-tts (Python, MIT) runs it, here for the english_7m_refl_2026-10 weights only:
-//   text -> SentencePiece pieces (4000, a low-rank lookup table) -> a causal transformer (8 layers, 224 wide, 8 query
-//   heads over 2 key/value heads) that starts from a voice (its key/value cache after hearing the speaker) -> each
-//   step a one-shot head turns the transformer's output and some noise into the next 32-number latent (12.5 a
-//   second) -> Mimi's decoder (an upsampling convolution, a 12-layer transformer at 200 a second and SEANet's
-//   convolutions) turns latents into sound. Every part keeps its state, so sound comes out as each latent is made.
-// Given the same noise its sound matched Kyutai's own when it was written (within 0.00005 a sample at first, drifting to
-// at most 0.02 late in a line as float sums in another order add up; the same words when transcribed). scripts/talk-test.mjs
-// checks every voice still speaks, at its pitch, the same way for the same seed.
+// The model, as Gradium's runtime runs it:
+//   text -> SentencePiece pieces (4000) -> a causal transformer (6 layers, 512 wide, 8 heads) that starts from a voice
+//   (its key/value cache after hearing the speaker), told on every frame there is one speaker and a pace -> each step a
+//   one-step LSD head turns the transformer's output and some noise into the next 32-number latent (12.5 a second) ->
+//   Mimi's decoder (an upsampling convolution, a 2-layer transformer at 200 a second and SEANet's convolutions) turns
+//   latents into sound. Every part keeps its state, so sound comes out as each latent is made.
+// scripts/talk-test.mjs checks every voice still speaks, at its pitch, the same way for the same seed.
 //
 //   const tts = makeTTS(pack)            pack: unpack() of the voice file (talk-pack.js)
-//   const line = tts.line('Hello there.', 'anna', { temp, rnd })   // one sentence or several
+//   const line = tts.line('Hello there.', 'maeve', { temp, rnd })   // one sentence or several
 //   for (let chunk; (chunk = line.next()); ) play(chunk)                   // Float32Array pieces of speech, then null
 
 import { gemm } from './gemm.js';
 
 const SR = 24000, FRAME = 1920;   // samples a second, and for each latent (24000 / 12.5)
-const SQRT1_2PI = Math.sqrt(2 / Math.PI);
 
 /* ---------- small maths in the heap (offsets count floats; a weight offset of 0 is none) ---------- */
 function norm(X, F, n, x, y, w, b, eps) {
@@ -30,15 +26,14 @@ function norm(X, F, n, x, y, w, b, eps) {
   const k = 1 / Math.sqrt(v + eps);
   for (let i = 0; i < n; i++) F[y + i] = (X[x + i] - mu) * k * (w ? F[w + i] : 1) + (b ? F[b + i] : 0);
 }
-// gelu and elu's curve from tables (a tenth of the time of tanh and expm1, within 0.000002 of them)
+// gelu and elu's curve from tables (a tenth of the time of erf and expm1, within 0.000002 of them)
 const table = (lo, hi, n, f) => { const t = new Float64Array(n + 2), k = n / (hi - lo); for (let i = 0; i <= n + 1; i++) t[i] = f(lo + i / k); return { t, lo, k }; };
-const GT = table(-6, 6, 8192, x => .5 * x * (1 + Math.tanh(SQRT1_2PI * (x + .044715 * x * x * x)))), ET = table(-16, 0, 8192, Math.expm1);
+const ET = table(-16, 0, 8192, Math.expm1);
 // erf in doubles (its series: to 1e-9 where the table reaches, |x| < 4.3), for the exact gelu Phonon was trained with
 const erf = x => { let s = 0, t = x, n = 0; const x2 = x * x; do { s += t / (2 * n + 1); n++; t *= -x2 / n; } while (Math.abs(t) > 1e-17 * Math.abs(s) && n < 200); return s * 2 / Math.sqrt(Math.PI); };
 const GE = table(-6, 6, 8192, x => .5 * x * (1 + erf(x / Math.SQRT2)));
 const lookup = T => x => { if (x >= 6) return x; if (x <= -6) return 0; const u = (x + 6) * T.k, i = u | 0, a = T.t[i]; return a + (u - i) * (T.t[i + 1] - a); };
-const gelu = lookup(GT), geluErf = lookup(GE);
-const GELU = { tanh: gelu, erf: geluErf };
+const gelu = lookup(GE);
 const expm1 = x => { if (x <= -16) return -1; const u = (x + 16) * ET.k, i = u | 0, a = ET.t[i]; return a + (u - i) * (ET.t[i + 1] - a); };
 const silu = x => x / (1 + Math.exp(-x));
 
@@ -161,8 +156,8 @@ function heap(floats) {
 }
 
 /* ---------- a streaming transformer layer stack (the flow LM's and Mimi's) ---------- */
-function stack(H, mm, W, pre, { layers, d, heads, kvHeads, headDim, ff, context = 0, scale = false, maxPeriod = 10000, maxT = 16, maxCap = 2048, lo = 0, hi = layers, act = 'tanh', q8 = null }) {
-  const { F } = H, L = [], g = GELU[act];
+function stack(H, mm, W, pre, { layers, d, heads, kvHeads, headDim, ff, context = 0, scale = false, maxPeriod = 10000, maxT = 16, maxCap = 2048, lo = 0, hi = layers, q8 = null }) {
+  const { F } = H, L = [], g = gelu;
   layers = hi - lo;   // (only layers lo..hi-1: a stack can be cut in two, a part for each core)
   for (let l = lo; l < hi; l++) {
     const p = `${pre}.layers.${l}.`, w = n => H.put(W(p + n)), m = n => { const r = q8?.(p + n); return r ? H.putQ(r) : w(n); };   // (q8: the matrices 8-bit where the file has them so)
@@ -290,16 +285,12 @@ function convT(H, mm, w, b, cin, cout, k, s) {
 /* ---------- the model in two halves, each with its own memory, so each can have a core of its own ---------- */
 const LAT = 32;
 /**
- * The two flow models the engine runs (a voice file's header says which: pack.flow, else the 7M).
- * FLOW_7M: Kyutai's Pocket TTS 7M (CC BY 4.0): 8 layers of 224, 8 query heads over 2 key/value heads, word pieces
- * from a low-rank table (64 wide), a projection to 64 for the head, a one-shot ("drifting") head.
- * FLOW_PHONON: Gradium's Phonon 31M en (Apache 2.0), built on Pocket TTS: 6 layers of 512 with a head each, word
- * pieces looked up whole, no projection, a one-step LSD head (noise + the head's step, the step's time fixed), the
- * exact gelu, and what it was trained to be told on every frame (one speaker, a pace: pace() below) added to its input.
- *   tail: frames kept after the model says the text is done, past Kyutai's 3 (up to 4 words) or 1; eosFrom: the
- *   first step it may say so; waste: Kyutai's code draws a latent after the text and throws it away.
+ * The flow model (the voice file's header holds it): Gradium's Phonon 31M en (Apache 2.0), built on Pocket TTS: 6 layers
+ * of 512 with a head each, word pieces looked up whole, a one-step LSD head (noise + the head's step, the step's time
+ * fixed), the exact gelu, and what it was trained to be told on every frame (one speaker, a pace: pace() below) added to
+ * its input. tail: frames kept after the model says the text is done, past Kyutai's 3 (up to 4 words) or 1. (lut, z,
+ * eosFrom and waste are the 7M's, packed as 0 and false: kept so the file and its TALK_SHA256 stay as they are.)
  */
-export const FLOW_7M = { d: 224, layers: 8, heads: 8, kvHeads: 2, ff: 224, lut: 64, z: 64, fd: 192, depth: 4, head: 'drift', gelu: 'tanh', temp: .3, eos: -1, eosFrom: 6, tail: 2, waste: true, heap: 8.8e6 };
 export const FLOW_PHONON = { d: 512, layers: 6, heads: 8, kvHeads: 8, ff: 2048, lut: 0, z: 0, fd: 512, depth: 6, head: 'lsd', gelu: 'erf', temp: .8, eos: 4, eosFrom: 0, tail: 1, waste: false, heap: 31.5e6 };   // (packed in the voice file's header as it is, so a change here changes the file and its TALK_SHA256: how the engine runs it is RUNS, below. heap: 126 MB, the matrices as floats)
 /** Phonon's head takes the time of its one step (s = 0, t = 1) as two embeddings averaged: made once, when packing. */
 export function lsdTime(W) {
@@ -336,34 +327,35 @@ const CLAMP = 0;
 // in memory, and the memory that leaves it (56 MB). Without pack.raw (scripts/talk-pack.mjs finding which weights the
 // engine reads) the matrices are floats, and the model's own heap holds them.
 const RUNS = { lsd: { q8: true, heap: 14e6, floatHeap: FLOW_PHONON.heap } };
-export function makeFlow(pack, { plain = false, cfg = pack.flow ? { ...pack.flow, ...RUNS[pack.flow.head] } : FLOW_7M } = {}) {
+export function makeFlow(pack, { plain = false, cfg = pack.flow ? { ...pack.flow, ...RUNS[pack.flow.head] } : null } = {}) {
+  if (cfg?.head !== 'lsd') throw new Error('voice: not a Phonon voice file');   // (the 7M's files are not read any more)
   const W = weightsOf(pack), tok = makeTokenizer(pack.pieces, pack.scores);
-  const { d: D, fd: FD } = cfg, Z = cfg.z || D, lsd = cfg.head === 'lsd', kvd = cfg.kvHeads * 64;
+  const { d: D, fd: FD } = cfg, kvd = cfg.kvHeads * 64;
   // the matrices stay 8-bit in memory where the file has them with a scale a row (Phonon: 126 MB of floats was 4 times
   // what the maths reads a frame from memory, which it waits on); the rest as floats
   const q8 = cfg.q8 && pack.raw ? pack.raw : null;
   const H = heap(cfg.q8 && !q8 ? cfg.floatHeap || cfg.heap : cfg.heap), { F } = H, mm = gemm(H.memory, { plain });
   const P = n => H.put(W(n)), Q = n => { const r = q8?.(n); return r ? H.putQ(r) : P(n); };
-  const lm = stack(H, mm, W, 'flow_lm.transformer', { layers: cfg.layers, d: D, heads: cfg.heads, kvHeads: cfg.kvHeads, headDim: 64, ff: cfg.ff, maxT: 64, act: cfg.gelu, q8 });
-  const embed = W('flow_lm.conditioner.embed.weight'), embProj = cfg.lut ? P('flow_lm.conditioner.proj.weight') : 0;
+  const lm = stack(H, mm, W, 'flow_lm.transformer', { layers: cfg.layers, d: D, heads: cfg.heads, kvHeads: cfg.kvHeads, headDim: 64, ff: cfg.ff, maxT: 64, q8 });
+  const embed = W('flow_lm.conditioner.embed.weight');
   const inLin = Q('flow_lm.input_linear.weight'), bos = W('flow_lm.bos_emb'), onw = P('flow_lm.out_norm.weight'), onb = P('flow_lm.out_norm.bias');
-  const zProj = cfg.z ? Q('flow_lm.z_proj.weight') : 0, eosW = W('flow_lm.out_eos.weight'), eosB = W('flow_lm.out_eos.bias');
-  // Phonon: its step's time (added to what the head hears), and what it is told on every frame: one speaker, and a pace
-  const tB = lsd ? P('flow_lm.flow_net.lsd_time') : 0, speakers = lsd ? W('flow_lm.cond.speakers') : null, paceW = lsd ? W('flow_lm.cond.pace.weight') : null;
+  const eosW = W('flow_lm.out_eos.weight'), eosB = W('flow_lm.out_eos.bias');
+  // its step's time (added to what the head hears), and what it is told on every frame: one speaker, and a pace
+  const tB = P('flow_lm.flow_net.lsd_time'), speakers = W('flow_lm.cond.speakers'), paceW = W('flow_lm.cond.pace.weight');
   const FN = 'flow_lm.flow_net.', blocks = Array.from({ length: cfg.depth }, (_, i) => ({
     ada: Q(`${FN}res_blocks.${i}.adaLN_modulation.1.weight`), adab: P(`${FN}res_blocks.${i}.adaLN_modulation.1.bias`), lnw: P(`${FN}res_blocks.${i}.in_ln.weight`), lnb: P(`${FN}res_blocks.${i}.in_ln.bias`),
     m0: Q(`${FN}res_blocks.${i}.mlp.0.weight`), m0b: P(`${FN}res_blocks.${i}.mlp.0.bias`), m2: Q(`${FN}res_blocks.${i}.mlp.2.weight`), m2b: P(`${FN}res_blocks.${i}.mlp.2.bias`) }));
   const fin = { ada: Q(FN + 'final_layer.adaLN_modulation.1.weight'), adab: P(FN + 'final_layer.adaLN_modulation.1.bias'), w: Q(FN + 'final_layer.linear.weight'), b: P(FN + 'final_layer.linear.bias') };
   const fIn = Q(FN + 'input_proj.weight'), fInB = P(FN + 'input_proj.bias'), fC = Q(FN + 'cond_embed.weight'), fCB = P(FN + 'cond_embed.bias');
   // fixed scratch for one step of the flow LM and its head
-  const xB = H.alloc(64 * D), hB = H.alloc(D), zB = zProj ? H.alloc(Z) : hB, sB = H.alloc(FD), yB = H.alloc(FD), aB = H.alloc(FD), modB = H.alloc(3 * FD), tB2 = H.alloc(FD), mB = H.alloc(FD), nB = H.alloc(LAT), lB = H.alloc(LAT), eB = H.alloc(64), cB = H.alloc(D);
+  const xB = H.alloc(64 * D), hB = H.alloc(D), sB = H.alloc(FD), yB = H.alloc(FD), aB = H.alloc(FD), modB = H.alloc(3 * FD), tB2 = H.alloc(FD), mB = H.alloc(FD), nB = H.alloc(LAT), lB = H.alloc(LAT), cB = H.alloc(D);
   const base = H.mark();   // everything above here is made again for each part of a line
 
   const lin = (w, x, y, n, m, b = 0) => mm(x, n, w, n, y, m, 1, m, n, b);
   // the flow head: the transformer's output (z) and noise (at nB) in, the next latent (at lB) out
   const head = () => {
-    lin(fIn, nB, aB, LAT, FD, fInB); lin(fC, zB, yB, Z, FD, fCB);
-    if (tB) for (let i = 0; i < FD; i++) F[yB + i] += F[tB + i];
+    lin(fIn, nB, aB, LAT, FD, fInB); lin(fC, hB, yB, D, FD, fCB);
+    for (let i = 0; i < FD; i++) F[yB + i] += F[tB + i];
     for (let i = 0; i < FD; i++) F[sB + i] = silu(F[yB + i]);
     for (const Bk of blocks) {
       lin(Bk.ada, sB, modB, FD, 3 * FD, Bk.adab);
@@ -377,10 +369,10 @@ export function makeFlow(pack, { plain = false, cfg = pack.flow ? { ...pack.flow
     norm(F, F, FD, aB, tB2, 0, 0, 1e-6);
     for (let i = 0; i < FD; i++) F[tB2 + i] = F[tB2 + i] * (1 + F[modB + FD + i]) + F[modB + i];
     lin(fin.w, tB2, lB, FD, LAT, fin.b);
-    if (lsd) for (let i = 0; i < LAT; i++) F[lB + i] += F[nB + i];   // (Phonon's head gives the step from the noise)
+    for (let i = 0; i < LAT; i++) F[lB + i] += F[nB + i];   // (the head gives the step from the noise)
   };
 
-  // A voice: 'anna', 'anna~angry' (a mood it was heard in: 'calm' when left out or it hasn't that one), or 'anna+vera'
+  // A voice: 'maeve', 'maeve~angry' (a mood it was heard in: 'calm' when left out or it hasn't that one), or 'maeve+hugh'
   // (a voice between two, the speakers' key/value caches averaged where both have them: their positions line up, so the
   // model hears one speaker between the two. Measured: words as clear, pitch and sound between the two). A packed voice
   // is its prompt, run through the model when first wanted (about as long as a word takes to write); the last few made
@@ -389,7 +381,7 @@ export function makeFlow(pack, { plain = false, cfg = pack.flow ? { ...pack.flow
   const kept = key => { const V = made.get(key); if (V) { made.delete(key); made.set(key, V); } return V; };
   const keep = (key, V) => { made.set(key, V); if (made.size > 10) made.delete(made.keys().next().value); return V; };
   const one = (name, mood) => {
-    const e = voices[name]; if (!e || !e.prompts) return e || null;
+    const e = voices[name]; if (!e?.prompts) return null;
     const m = e.prompts[mood] ? mood : 'calm', key = `${name}~${m}`;
     return kept(key) || keep(key, (rows => prompt(rows, rows.length / D))(e.prompts[m]()));
   };
@@ -408,7 +400,6 @@ export function makeFlow(pack, { plain = false, cfg = pack.flow ? { ...pack.flow
   /** One line in a voice (one at a time: a new one ends the last). Options as makeTTS's line(). */
   /** What Phonon is told on every frame at a pace (its duration_delta: 0 as trained; + slower, - quicker): into cB. */
   const pace = delta => {
-    if (!lsd) return;
     const k = paceW.length / D, half = k / 2, e = new Float64Array(k);
     for (let i = 0; i < half; i++) { const ph = 1000 * delta / Math.pow(10000, i / (half - 1)); e[i] = Math.cos(ph); e[half + i] = Math.sin(ph); }
     for (let o = 0; o < D; o++) { let v = speakers[o]; for (let i = 0; i < k; i++) v += paceW[o * k + i] * e[i]; F[cB + o] = v; }
@@ -431,11 +422,10 @@ export function makeFlow(pack, { plain = false, cfg = pack.flow ? { ...pack.flow
         const T = Math.min(64, ids.length - at);
         for (let t = 0; t < T; t++) {
           const id = ids[at + t];
-          if (embProj) { F.set(embed.subarray(id * 64, id * 64 + 64), eB); lin(embProj, eB, xB + t * D, 64, D); } else F.set(embed.subarray(id * D, id * D + D), xB + t * D);
+          F.set(embed.subarray(id * D, id * D + D), xB + t * D);
         }
         lm.run(xB, T, C);
       }
-      if (cfg.waste) draw();   // (Kyutai's code makes a latent after the text too, and throws it away: the same noise follows)
       F.set(bos, lB);
       return { C, maxLen, after: p.after, step: 0, eosAt: -1 };
     };
@@ -445,12 +435,11 @@ export function makeFlow(pack, { plain = false, cfg = pack.flow ? { ...pack.flow
         const s = cur;
         if (s.step >= s.maxLen) { cur = null; continue; }
         lin(inLin, lB, xB, LAT, D);
-        if (lsd) for (let i = 0; i < D; i++) F[xB + i] += F[cB + i];
+        for (let i = 0; i < D; i++) F[xB + i] += F[cB + i];
         lm.run(xB, 1, s.C);
         norm(F, F, D, xB, hB, onw, onb, 1e-5);
-        if (zProj) lin(zProj, hB, zB, D, Z);
-        let e = eosB[0]; for (let i = 0; i < Z; i++) e += eosW[i] * F[zB + i];
-        if (e > eos && s.eosAt < 0 && s.step >= cfg.eosFrom) s.eosAt = s.step;
+        let e = eosB[0]; for (let i = 0; i < D; i++) e += eosW[i] * F[hB + i];
+        if (e > eos && s.eosAt < 0) s.eosAt = s.step;
         if (s.eosAt >= 0 && s.step >= s.eosAt + s.after) { cur = null; continue; }
         draw(); head();
         if (s.step++) me.first = false;
@@ -464,8 +453,8 @@ export function makeFlow(pack, { plain = false, cfg = pack.flow ? { ...pack.flow
   }
   /**
    * A voice made from what the model heard (its prompt: rows of D numbers, the recording's sound as the model takes it in,
-   * after Kyutai's speaker projection), run through the model as it does when it clones: { pos, k, v } as a packed voice.
-   * Nine times smaller to keep than the voice itself, and the same voice to the last bit (checked against Kyutai's).
+   * after its speaker projection), run through the model as it does when it clones: { pos, k, v }. Much smaller to keep
+   * than the voice itself, and the same voice to the last bit.
    */
   function prompt(rows, T) {
     const m = H.mark(), C = lm.cache(T);
@@ -484,27 +473,20 @@ export function makeFlow(pack, { plain = false, cfg = pack.flow ? { ...pack.flow
  * It can be cut into stages, each in a worker of its own: a stage runs from place lo to place hi (places 0..layers are
  * before each transformer layer, then layers + k after k of the 8 steps to sound; cutsFor says where), from a latent
  * where it is the first, else from what the stage before made: mimi.step(S, latent or rows) -> rows, or the sound.
- * The decoder is the one Kyutai's 100M model speaks through (MIMI_BIG: 2 layers of 512, convolutions 64 wide), which
- * reads the 7M's latents just as well: the 7M's own (12 layers of 128, 32 wide; about a third of the work) puts a
- * steady whine at 3.6 kHz and a faint 200 Hz buzz into every voice (the "robotic twang"), so it isn't shipped.
+ * Phonon's decoder: 2 layers of 512, convolutions 64 wide, trained with the exact gelu (packed in the file's header as it
+ * is, in this order).
  */
-export const MIMI_BIG = { d: 512, layers: 2, heads: 8, ff: 2048, context: 250, nf: 64, k0: 7 };
-/** Phonon's decoder: MIMI_BIG's shape, its own weights, trained with the exact gelu. */
-export const MIMI_PHONON = { ...MIMI_BIG, gelu: 'erf' };
+export const MIMI_PHONON = { d: 512, layers: 2, heads: 8, ff: 2048, context: 250, nf: 64, k0: 7, gelu: 'erf' };
 const OPS = 8;   // the steps to sound, a stage can start or end between them (makeMimi)
-/**
- * Where n workers cut the decoder, as [0, where the second stage starts, ...]. Measured (ms for 80 ms of sound): the
- * flow 3, each layer 8 (the first with the upsampling), the steps to sound 3.4 2.5 1.5 2.8 2.3 3.3 3.1 1.0.
- */
-export function cutsFor(cfg, n, flow = null) {
+/** Where n workers cut the decoder, as [0, where the second stage starts, ...]; cfg: the decoder's. */
+export function cutsFor(cfg, n) {
   // Phonon's flow takes as long as half the decoder (measured a frame, one core: the flow 9.3 ms with its matrices
   // 8-bit; the decoder's two layers 4.8 and 4.7, its eight steps to sound 11.8 together, the first 1.7), so the lead
   // does less of the decoder: on 2, the flow + a layer | the rest (14.1 | 16.5 ms, against 18.9 | 11.8 cut after both
   // layers); on 3, the flow alone | both layers and the first step | the rest (9.3 | 11.2 | 10.1)
-  if (flow && flow.d >= 512) return n >= 3 ? [0, 0, cfg.layers + 1] : n === 2 ? [0, 1] : [0];
-  return n >= 3 ? [0, 1, cfg.layers + 2] : n === 2 ? [0, cfg.layers] : [0];   // flow + layer | layer + 2 steps | the rest
+  return n >= 3 ? [0, 0, cfg.layers + 1] : n === 2 ? [0, 1] : [0];
 }
-export function makeMimi(pack, { plain = false, lo = 0, hi, latent, cfg = pack.mimi || MIMI_BIG } = {}) {
+export function makeMimi(pack, { plain = false, lo = 0, hi, latent, cfg = pack.mimi || MIMI_PHONON } = {}) {
   const { d: D2, layers: NL, heads, ff, context, nf, k0 } = cfg, cap = context + 30, END = NL + OPS;
   hi ??= END;
   const W = weightsOf(pack), first = latent ?? lo === 0, olo = Math.max(0, lo - NL), ohi = Math.max(0, hi - NL);
@@ -526,7 +508,7 @@ export function makeMimi(pack, { plain = false, lo = 0, hi, latent, cfg = pack.m
   const convFloats = ohi > olo ? sizes.reduce((n, i) => n + W(`mimi.decoder.model.${i}.${i === '2' || i === '5' || i === '8' ? 'convtr' : 'conv'}.weight`).length, 0) * 2.1 + 1920 * nf * 14 : 0;
   const H = heap(.2e6 + (Math.min(hi, NL) - Math.min(lo, NL)) * (4 * D2 * D2 + 2 * D2 * ff + 2 * cap * D2 + T * (3 * D2 + ff) * 2) * 1.1 + convFloats), { F } = H, mm = gemm(H.memory, { plain });
   const P = n => H.put(W(n));
-  const mt = hi > lo && lo < NL ? stack(H, mm, W, 'mimi.decoder_transformer.transformer', { layers: NL, d: D2, heads, kvHeads: heads, headDim: D2 / heads, ff, context, scale: true, maxCap: cap, lo, hi: Math.min(hi, NL), act: cfg.gelu || 'tanh' }) : null;
+  const mt = hi > lo && lo < NL ? stack(H, mm, W, 'mimi.decoder_transformer.transformer', { layers: NL, d: D2, heads, kvHeads: heads, headDim: D2 / heads, ff, context, scale: true, maxCap: cap, lo, hi: Math.min(hi, NL) }) : null;
   let mean, std, quant, upW, nB, qB;
   if (first) {
     mean = W('flow_lm.emb_mean'); std = W('flow_lm.emb_std');
@@ -589,7 +571,7 @@ export function makeTTS(pack, { plain = false } = {}) {
   const flow = makeFlow(pack, { plain }), mimi = makeMimi(pack, { plain });
   /**
    * One line in a voice: { next() -> Float32Array of 1920 samples (24 kHz, 80 ms) or null at the end, stop() }.
-   * One line at a time (a new one ends the last). temp: how varied (Kyutai's 0.3), rnd: () => 0..1 for the noise,
+   * One line at a time (a new one ends the last). temp: how varied (Gradium's 0.8), rnd: () => 0..1 for the noise,
    * noise: () => Float32Array(32) to use instead (tests). quick: the first sentence
    * a part of its own. line.part: which of line.parts the last frame belongs to.
    */

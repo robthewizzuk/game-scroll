@@ -516,6 +516,19 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   the 8-bit size, so the pack script, which reads the weights as floats, ran out of memory, and the games upload
   (`games-r2.yml`, which makes the file) failed on every push from 2026-11-23 04:57Z until the next fix. The PR check
   missed it because `talk-test.mjs` took any error making the file for being offline; now only a failed download is.
+  (`MIMI_PHONON` is packed the same way: its keys stay in their order.)
+
+- **Cache storage ignores the part of a URL after `#`.** `put(url + '#speed', time)` replaces whatever is kept at `url`:
+  the built-in voice kept its speed that way until 2026-11-23, over its own 48 MB file, so every launch fetched the
+  file again and timed the voice again. Keep a second thing beside a file under another path (`url + '.speed'`).
+
+- **Never let the built-in voice swap itself out for the device's.** Up to 2026-11-23 `talk.js` turned Phonon off on a
+  device that timed under 1.4x at the start (timed again every launch, above); two
+  slow lines turned it off for the session, a late first piece gave that line to the phone's voice, and three of those
+  turned shaping off for every line (`shapeFailed`). Timed once while a big 3D game ran, a phone spoke in its own voice
+  from then on, and the radio's DJs sounded like the old voice. Now a slow device starts lines later
+  (`ownSpeed()` follows each line), a line too late goes unsaid (`p.skip`), and only a device that can't run it at all
+  (`ownVoice()` false, the file won't load) uses its own voices.
 
 - **A test page that turns on GSSR (`HD.upscale`) off the card must also set `HD.motion = true`.** Off the card the scene pass
   writes no motion, so anything that moves between the frames (a person breathing, `rig.update`) is blended with the history
