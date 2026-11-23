@@ -154,8 +154,10 @@ function makeGame(s,make,fresh,slice){
   // (a game being made under its own loading screen takes most of each frame: nothing else is moving, and the wait is the player's)
   if(slice)slices.begin(s,s.starting?WAKE_SHARE:active&&active!==s&&(active.state==='playing'||active.starting)?3:6,!fresh);else slices.forget(s);
   try{
-    // (a game made again after "Loading…" is a new game: tell it the size its card already has, as fit() told the first)
-    ownedBy(s,()=>{s.game=make(s.api);s.game.reset();if(s.w&&(s.w!==s.def.w||s.h!==s.def.h)&&s.game.resize)s.game.resize(s.w,s.h)});
+    // (a game made again after "Loading…" is a new game: tell it the size its card already has, as fit() told the first.
+    // Always, even the game's own w x h: most games keep their size in the file, outside make(), so a card made after
+    // one that grew (an unfolded Fold, a wide window) would otherwise still draw at the size that card had)
+    ownedBy(s,()=>{s.game=make(s.api);s.game.reset();if(s.w&&s.game.resize)s.game.resize(s.w,s.h)});
     let more=slices.end(s,true);
     if(fresh)KEPT.set(s.def,make);
     // (another card of this game may have left work with the workers that this one shares: wait for that too)
