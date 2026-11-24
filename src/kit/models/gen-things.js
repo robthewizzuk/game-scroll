@@ -561,9 +561,15 @@ T('maracas', 'music', .25, ['maracas', 'maraca', 'rattle', 'shaker'], [m('paint'
 
 // ================================================================ toys, games and sport
 T('ball', 'toys', .22, ['ball', 'balls', 'football', 'soccer ball', 'rubber ball', 'bouncy ball', 'volleyball'], [m('paint', '#f4f4f4'), m('paint', '#1a1a1c')], [ball(.5, 0, .5, 0, 0, { seg: 32 }), ...[[0, 1, 0], [.95, .5, 0], [-.95, .5, 0], [0, .5, .95], [0, .5, -.95], [.55, .9, .55], [-.55, .1, -.55]].map(([x, y, z]) => ball(.16, x * .41, y * .82 + (1 - y) * .09, z * .41, 1, { scale: [1, .5, 1] }))]);
-T('basketball', 'sports', .24, ['basketball', 'netball'], [m('rubber', '#d8682a'), m('plastic', '#1a1a1c')], [ball(.5, 0, .5, 0, 0, { seg: 32 }), tor(.5, .01, 0, .5, 0, 1, { tubSeg: 40 }), tor(.5, .01, 0, .5, 0, 1, { rot: [0, 0, Math.PI / 2], tubSeg: 40 }), tor(.5, .01, 0, .5, 0, 1, { rot: [Math.PI / 2, 0, 0], tubSeg: 40 })]);
-T('tennis ball', 'sports', .07, ['tennis ball', 'ping pong ball'], [m('fabric', '#c8e83a'), m('plastic', '#f4f4f4')], [ball(.5, 0, .5, 0, 0, { seg: 28 }), tor(.5, .02, 0, .5, 0, 1, { scale: [1, .5, 1], tubSeg: 40, rot: [.5, 0, .3] })]);
-T('rugby ball', 'sports', .3, ['rugby ball', 'american football'], [m('leather', '#8a4a2a'), m('plastic', '#f4f4f4')], [ball(.28, 0, .3, 0, 0, { scale: [1.75, 1, 1], seg: 28 }), box(.2, .02, .04, 0, .58, 0, 1), ...[-.06, -.02, .02, .06].map(x => box(.012, .02, .1, x, .59, 0, 1))]);
+T('basketball', 'sports', .24, ['basketball', 'netball'], [m('rubber', '#d8682a'), m('plastic', '#1a1a1c')], [
+  ball(.5, 0, .5, 0, 0, { seg: 40 }), tor(.5, .012, 0, .5, 0, 1, { seg: 6, tubSeg: 48 }), tor(.5, .012, 0, .5, 0, 1, { rot: [PI / 2, 0, 0], seg: 6, tubSeg: 48 }),
+  ...[-1, 1].map(s => tor(.4, .012, s * .3, .5, 0, 1, { rot: [0, 0, PI / 2], seg: 6, tubSeg: 40 }))]);
+T('tennis ball', 'sports', .07, ['tennis ball', 'ping pong ball'], [m('fabric', '#c8e83a'), m('plastic', '#f4f4f4')], [
+  ball(.5, 0, .5, 0, 0, { seg: 36 }),
+  sweep(Array.from({ length: 49 }, (_, i) => { const t = i / 48 * PI2, x = Math.cos(t) * .8 + Math.cos(3 * t) * .2, y = Math.sin(t) * .8 - Math.sin(3 * t) * .2, z = Math.sin(2 * t) * .6, l = Math.hypot(x, y, z); return [x / l * .497, .5 + z / l * .497, y / l * .497]; }), .022, 1, { sides: 8, smooth: 2, flat: [1, .5] })]);
+T('rugby ball', 'sports', .3, ['rugby ball', 'american football'], [m('leather', '#8a4a2a'), m('plastic', '#f4f4f4')], [
+  lathe(smooth([[0, 0], [.08, .06], [.2, .22], [.27, .38], [.29, .5], [.27, .62], [.2, .78], [.08, .94], [0, 1]], 2), 0, { seg: 48, ribs: 4, rib: .025, ribSharp: 3, rot: [0, 0, -PI / 2], at: [-.5, .3, 0] }),
+  box(.26, .018, .03, 0, .585, 0, 1, { round: .006 }), ...[-.1, -.06, -.02, .02, .06, .1].map(x => box(.014, .02, .08, x, .586, 0, 1, { round: .004 }))]);
 T('beach ball', 'toys', .4, ['beach ball', 'balloon ball'], [m('stripes', '#e8343a', { stripe: '#f4f4f4', angle: 0, count: 1 })], [ball(.5, 0, .5, 0, 0, { seg: 32, uv: [3, 1] })]);
 T('teddy bear', 'toys', .35, ['teddy bear', 'teddy', 'toy bear', 'stuffed animal', 'plush', 'soft toy', 'cuddly toy'], [m('fabric', '#a8703a'), m('plastic', '#1a1a1c'), m('fabric', '#d8b08a')], [
   sball(.28, 0, .3, 0, 0, { scale: [1, 1.1, .9] }), sball(.22, 0, .7, .02), sball(.08, -.17, .9, 0), sball(.08, .17, .9, 0), sball(.1, -.25, .1, .12), sball(.1, .25, .1, .12), sball(.09, -.3, .42, .05), sball(.09, .3, .42, .05),
@@ -588,19 +594,42 @@ T('toy blocks', 'toys', .15, ['toy blocks', 'building blocks', 'blocks', 'bricks
 T('rocking horse', 'toys', .8, ['rocking horse', 'hobby horse', 'toy horse'], [m('wood', '#c8803a'), m('paint', '#c8243a'), m('fabric', '#3a2414')], [
   sbox(.6, .22, .2, 0, .5, 0, 0, { round: .08 }), scap([.25, .55, 0], [.38, .85, 0], .09), sbox(.25, .14, .14, .45, .86, 0, 0, { round: .06 }), ...[[-.22, .1], [.22, .1], [-.22, -.1], [.22, -.1]].map(([x, z]) => cap([x, .45, z], [x * 1.2, .14, z], .035)),
   ...[.12, -.12].flatMap(z => [-.55, -.27, 0, .27].map(x => cap([x, .05 + .35 * x * x, z], [x + .27, .05 + .35 * (x + .27) ** 2, z], .025, 1))), sbox(.1, .3, .05, .32, .8, 0, 2)], { blend: .03 });
-T('skateboard', 'sports', .8, ['skateboard', 'skate board', 'longboard'], [m('paint', '#2a6ab8'), m('rubber', '#f2ead8'), m('brushed', '#c8ced6')], [box(1, .03, .26, 0, .12, 0, 0, { round: .012 }), ...[[-.35, .09], [-.35, -.09], [.35, .09], [.35, -.09]].flatMap(([x, z]) => part('wheel', [cyl(.04, .04, x, .045, z, 1, { rot: [Math.PI / 2, 0, 0] })])), box(.04, .04, .22, -.35, .08, 0, 2), box(.04, .04, .22, .35, .08, 0, 2)]);
-T('surfboard', 'sports', 2, ['surfboard', 'surf board', 'bodyboard', 'paddleboard'], [m('paint', '#f2ead8'), m('paint', '#e8743a')], [{ puff: around(40, a => .5 / Math.sqrt(Math.cos(a) ** 2 + (Math.sin(a) * 4.2) ** 2) * (1 + .15 * Math.cos(a))), depth: .04, slot: 0, rot: [-Math.PI / 2, 0, 0], at: [0, .02, 0] }, box(.9, .002, .02, 0, .042, 0, 1)]);
-T('tennis racket', 'sports', .7, ['tennis racket', 'racket', 'racquet', 'badminton racket', 'squash racket'], [m('carbon', '#2a2c30'), m('fabric', '#f4f4f4'), m('leather', '#3a2414')], [tor(.22, .025, 0, .7, 0, 0, { rot: [Math.PI / 2, 0, 0], scale: [1, 1.3, 1] }), cyl(.21, .005, 0, .7, 0, 1, { rot: [Math.PI / 2, 0, 0], scale: [1, 1.3, 1], seg: 30 }), cyl(.025, .45, 0, .22, 0, 2)]);
-T('golf club', 'sports', 1, ['golf club', 'putter', 'golf'], [m('brushed', '#c8ced6'), m('leather', '#1a1a1c')], [cyl(.012, .95, 0, .5, 0), cyl(.02, .25, 0, .85, 0, 1), box(.12, .05, .04, .05, .03, 0, 0, { round: .015 })]);
-T('hockey stick', 'sports', 1.5, ['hockey stick', 'ice hockey stick', 'lacrosse stick'], [m('wood', '#c8a06a'), m('fabric', '#1a1a1c')], [box(.04, .85, .025, 0, .5, 0), ext([[0, 0], [.25, 0], [.26, .06], [.03, .1]], .025, 0, .02, 0), box(.045, .2, .03, 0, .88, 0, 1)]);
+T('skateboard', 'sports', .8, ['skateboard', 'skate board', 'longboard'], [m('paint', '#2a6ab8', { gloss: .5 }), m('rubber', '#f2ead8'), m('brushed', '#c8ced6'), m('rubber', '#1a1a1c')], [
+  sweep([[-.5, .2, 0], [-.45, .16, 0], [-.38, .135, 0], [-.2, .13, 0], [.2, .13, 0], [.38, .135, 0], [.45, .16, 0], [.5, .2, 0]], [.06, .1, .125, .13, .13, .125, .1, .06], 0, { flat: [1, .1], sides: 24, smooth: 4, normal: [0, 1, 0] }),
+  sweep([[-.5, .208, 0], [-.45, .168, 0], [-.38, .143, 0], [-.2, .138, 0], [.2, .138, 0], [.38, .143, 0], [.45, .168, 0], [.5, .208, 0]], [.055, .095, .12, .125, .125, .12, .095, .055], 3, { flat: [1, .06], sides: 24, smooth: 4, normal: [0, 1, 0] }),
+  ...[-1, 1].flatMap(s => [box(.08, .014, .07, s * .33, .118, 0, 2, { round: .004 }), lathe([[0, 0], [.035, 0], [.02, .04], [0, .045]], 2, { seg: 12, rot: [PI, 0, 0], at: [s * .33, .112, 0] }),
+    cyl(.012, .26, s * .33, .055, 0, 2, { rot: [PI / 2, 0, 0], seg: 10 }), cylT(.022, .022, .2, s * .33, .055, 0, 2, { rot: [PI / 2, 0, 0], seg: 12 }),
+    ...[-1, 1].flatMap(z => part('wheel', [cyl(.045, .045, s * .33, .045, z * .11, 1, { rot: [PI / 2, 0, 0], seg: 20 }), cyl(.018, .047, s * .33, .045, z * .11, 2, { rot: [PI / 2, 0, 0], seg: 10 })]))])]);
+T('surfboard', 'sports', 2, ['surfboard', 'surf board', 'bodyboard', 'paddleboard'], [m('paint', '#f2ead8', { gloss: .7 }), m('paint', '#e8743a'), m('plastic', '#2a6ab8', { gloss: .6 })], [
+  { puff: around(56, a => .5 / Math.sqrt(Math.cos(a) ** 2 + (Math.sin(a) * 4.2) ** 2) * (1 + .15 * Math.cos(a))), depth: .045, slot: 0, rot: [-PI / 2, 0, 0], at: [0, .075, 0] },
+  box(.9, .002, .012, 0, .098, 0, 1, { round: 0 }), ...[[-.3, .028], [-.3, -.028]].map(([x, z]) => box(.86, .003, .006, x * 0, .098, z, 2, { round: 0 })),
+  ext([[0, 0], [.1, 0], [.03, -.07], [.0, -.07]], .006, -.43, .06, 0, 2, { bevel: .002 }), ...[-1, 1].map(s => ext([[0, 0], [.07, 0], [.02, -.05], [0, -.05]], .005, -.39, .062, s * .045, 2, { bevel: .002, rot: [s * .15, 0, 0] })),
+  cyl(.008, .006, -.47, .1, 0, 2, { seg: 10 })]);
+T('tennis racket', 'sports', .7, ['tennis racket', 'racket', 'racquet', 'badminton racket', 'squash racket'], [m('carbon', '#2a2c30'), m('fabric', '#f4f4f4'), m('leather', '#3a2414'), m('paint', '#e8c020')], [
+  tor(.22, .022, 0, .7, 0, 0, { rot: [PI / 2, 0, 0], scale: [1, 1, 1.3], seg: 10, tubSeg: 56 }), tor(.22, .01, 0, .7, 0, 3, { rot: [PI / 2, 0, 0], scale: [1, 1, 1.3], seg: 4, tubSeg: 56, at: [0, .7, 0] }),
+  ...Array.from({ length: 13 }, (_, i) => { const x = -.18 + i * .03, h = 2 * .286 * Math.sqrt(Math.max(0, 1 - (x / .215) ** 2)); return box(.004, h, .004, x, .7, 0, 1, { round: 0 }); }),
+  ...Array.from({ length: 17 }, (_, i) => { const y = -.24 + i * .03, w = 2 * .215 * Math.sqrt(Math.max(0, 1 - (y / .29) ** 2)); return box(w, .004, .004, 0, .7 + y, .003, 1, { round: 0 }); }),
+  ...[-1, 1].map(s => cap([s * .1, .44, 0], [s * .012, .33, 0], .018, 0, { seg: 10 })), box(.2, .02, .03, 0, .43, 0, 0, { round: .008 }),
+  cylT(.022, .026, .08, 0, .3, 0, 0, { seg: 12 }), cylT(.03, .03, .26, 0, .13, 0, 2, { seg: 8 }), ...[.04, .1, .16, .22].map(y => tor(.031, .004, 0, y, 0, 2, { seg: 4, tubSeg: 16, rot: [.25, 0, 0] })), cyl(.034, .02, 0, .01, 0, 0, { seg: 8 })]);
+T('golf club', 'sports', 1, ['golf club', 'putter', 'golf'], [m('brushed', '#c8ced6'), m('leather', '#1a1a1c'), m('gunmetal', '#5a6068')], [
+  cylT(.012, .007, .8, 0, .48, 0, 0, { seg: 12 }), lathe(smooth([[0, .76], [.02, .76], [.022, .85], [.024, .98], [.026, 1], [0, 1]], 2), 1, { seg: 16, ribs: 8, rib: .1 }),
+  cylT(.008, .014, .07, .005, .06, 0, 0, { seg: 12 }), ext([[-.01, 0], [.15, 0], [.17, .015], [.17, .045], [.13, .07], [.0, .06]], .03, 0, .005, 0, 2, { bevel: .006 }),
+  ...[.02, .032, .044].map(y => box(.1, .002, .002, .08, y, .016, 0, { round: 0 }))]);
+T('hockey stick', 'sports', 1.5, ['hockey stick', 'ice hockey stick', 'lacrosse stick'], [m('wood', '#c8a06a'), m('fabric', '#1a1a1c'), m('paint', '#c8243a')], [
+  box(.04, .85, .025, 0, .5, 0, 0, { round: .008 }), ext([[-.02, 0], [.25, 0], [.27, .02], [.27, .05], [.24, .07], [.03, .1], [-.02, .12]], .02, 0, .02, 0, 0, { bevel: .004 }),
+  box(.15, .05, .024, .12, .045, 0, 1, { round: .006 }), box(.046, .2, .031, 0, .86, 0, 1, { round: .006 }), cyl(.028, .03, 0, .965, 0, 1, { seg: 12 }), box(.041, .06, .026, 0, .55, 0, 2, { round: .004 })]);
 T('bowling pin', 'sports', .38, ['bowling pin', 'skittle', 'skittles', 'ninepin'], [m('plastic', '#f8f6f2'), m('paint', '#c8243a')], [lathe([[0, 0], [.16, 0], [.24, .2], [.24, .35], [.14, .55], [.08, .64], [.12, .82], [.08, .95], [0, .97]], 0, { seg: 32 }), tor(.085, .012, 0, .63, 0, 1), tor(.09, .012, 0, .67, 0, 1)]);
 T('bowling ball', 'sports', .22, ['bowling ball', 'cannonball', 'cannon ball', 'shot put'], [m('plastic', '#1e2a6a')], [ball(.5, 0, .5, 0, 0, { seg: 32 }), cyl(.05, .1, -.08, .92, .2, 0, { cut: true }), cyl(.05, .1, .08, .92, .2, 0, { cut: true })]);
 T('boxing glove', 'sports', .3, ['boxing glove', 'glove', 'mitt', 'gloves', 'baseball glove'], [m('leather', '#c8243a'), m('fabric', '#f4f4f4'), m('leather', '#9a1a2c')], [
   S(cap([0, .44, -.04], [0, .7, .06], .29, 0, { scale: [1.05, 1, .92] })), sball(.27, 0, .76, .16, 0, { scale: [1, .86, .92] }), sball(.2, 0, .62, .3, 0, { scale: [1, .9, .8] }),
   S(cap([.22, .42, .08], [.24, .6, .24], .072, 0)),
   S(cylT(.27, .25, .3, 0, .15, 0, 1)), tor(.265, .025, 0, .26, 0, 2, { tubSeg: 40 }), tor(.255, .025, 0, .06, 0, 2, { tubSeg: 40 }), S(tor(.26, .03, 0, .31, 0, 1))], { blend: .05 });
-T('frisbee', 'sports', .25, ['frisbee', 'flying disc', 'disc'], [m('plastic', '#f2843a')], [lathe([[0, .14], [.3, .13], [.48, .08], [.5, 0], [.46, 0], [.45, .06], [0, .1]], 0, { seg: 40 })]);
-T('skis', 'sports', 1.7, ['skis', 'ski', 'pair of skis'], [m('paint', '#c8243a'), m('gunmetal', '#2a2c30')], [box(1, .02, .08, 0, .02, .08, 0, { round: .006 }), box(1, .02, .08, 0, .02, -.08, 0, { round: .006 }), cap([.5, .02, .08], [.54, .06, .08], .01), cap([.5, .02, -.08], [.54, .06, -.08], .01), box(.12, .05, .07, 0, .05, .08, 1), box(.12, .05, .07, 0, .05, -.08, 1)]);
+T('frisbee', 'sports', .25, ['frisbee', 'flying disc', 'disc'], [m('plastic', '#f2843a', { gloss: .6 }), m('plastic', '#f4f4f4', { gloss: .6 })], [
+  lathe(smooth([[0, .14], [.3, .13], [.46, .09], [.5, .04], [.49, 0], [.46, 0], [.45, .06], [0, .1]], 2), 0, { seg: 56 }), ...[.22, .3, .38].map((r, i) => tor(r, .008, 0, .14 - i * .008 - (r - .22) * .05, 0, 1, { seg: 4, tubSeg: 48 })), cyl(.12, .004, 0, .141, 0, 1, { seg: 32 })]);
+T('skis', 'sports', 1.7, ['skis', 'ski', 'pair of skis'], [m('paint', '#c8243a', { gloss: .6 }), m('gunmetal', '#2a2c30'), m('paint', '#f4f4f4'), m('plastic', '#f0c020')], [
+  ...[-1, 1].flatMap(s => [sweep([[-.5, .025, s * .08], [-.3, .02, s * .08], [.1, .02, s * .08], [.36, .022, s * .08], [.44, .04, s * .08], [.49, .08, s * .08], [.5, .11, s * .08]], [.038, .042, .04, .042, .046, .04, .03], 0, { flat: [1, .22], sides: 16, smooth: 3, normal: [0, 1, 0] }),
+    box(.6, .003, .012, -.05, .031, s * .08, 2, { round: 0 }), box(.1, .04, .07, .06, .05, s * .08, 1, { round: .012 }), box(.12, .05, .07, -.12, .055, s * .08, 1, { round: .015 }), box(.18, .012, .065, -.03, .035, s * .08, 3, { round: .004 }),
+    box(.02, .06, .006, .08, .06, s * .08 + s * .036, 3, { round: 0, rot: [0, 0, .3] })])]);
 T('helmet', 'sports', .3, ['crash helmet', 'bike helmet', 'hard hat', 'motorcycle helmet', 'space helmet'], [m('paint', '#e8343a', { gloss: 1 }), SCREEN('#1a2430'), m('plastic', '#1a1a1c'), m('paint', '#f4f4f4', { gloss: 1 })], [
   sball(.46, 0, .5, 0, 0, { scale: [.9, 1, 1.1] }), S(box(.9, .5, .9, 0, -.12, 0, 0, { cut: true })), S(box(.6, .3, .4, 0, .47, .44, 0, { cut: true, round: .12 })),
   R(ball(.44, 0, .48, .03, 1, { scale: [.86, .7, 1.06], seg: 32 })),
@@ -843,8 +872,14 @@ T('bear trap', 'tools', .5, ['bear trap', 'trap', 'traps', 'snare', 'jaw trap', 
   cap([-.32, .03, 0], [-.6, .03, 0], .025), cap([.32, .03, 0], [.6, .03, 0], .025), cap([0, .03, 0], [0, .03, .55], .01, 1), tor(.04, .01, 0, .03, .58, 1)]);
 T('spikes', 'places', 1, ['spikes', 'spike', 'spike trap', 'floor spikes', 'spiky floor', 'spike pit'], [m('gunmetal', '#3a3c40'), m('brushed', '#c8ced6')], [
   box(1, .06, 1, 0, .03, 0), ...[-.36, -.12, .12, .36].flatMap(x => [-.36, -.12, .12, .36].map(z => cone(.07, .32, x, .22, z, 1)))]);
-T('fishing rod', 'sports', 2, ['fishing rod', 'fishing pole', 'rod and reel', 'fishing line'], [m('carbon', '#1a1a1c'), m('brushed', '#c8ced6'), m('wood', '#c8a06a'), m('plastic', '#e0282a'), m('fabric', '#f4f4f4')], [
-  cap([0, .02, 0], [.22, 1, 0], .012), cap([0, .02, 0], [.045, .22, 0], .022, 2), cyl(.06, .05, .07, .26, .05, 1, { rot: [PI / 2, 0, 0] }), cap([.22, 1, 0], [.42, .3, 0], .002, 4), ball(.035, .42, .28, 0, 3)]);
+T('fishing rod', 'sports', 2, ['fishing rod', 'fishing pole', 'rod and reel', 'fishing line'], [m('carbon', '#1a1a1c'), m('brushed', '#c8ced6'), m('wood', '#d8b080'), m('plastic', '#e0282a'), m('fabric', '#f4f4f4')], (() => {
+  const d = [.22 / Math.hypot(.22, .98), .98 / Math.hypot(.22, .98)], at = t => [d[0] * t, .02 + d[1] * t, 0], o = { rot: [0, 0, -Math.atan2(d[0], d[1])] };
+  return [cylT(.006, .016, .78, ...at(.62), 0, { ...o, seg: 10 }), cylT(.022, .026, .26, ...at(.15), 2, { ...o, seg: 14 }), cylT(.02, .024, .05, ...at(.04), 2, { ...o, seg: 14 }), cyl(.026, .03, ...at(.3), 1, { ...o, seg: 14 }),
+    ...[.4, .55, .7, .84, .96].map((t, i) => { const p = at(t); return tor(.018 - i * .002, .003, p[0] + d[1] * .03, p[1] - d[0] * .03, 0, 1, { ...o, rot: [PI / 2, 0, o.rot[2]], seg: 4, tubSeg: 12 }); }),
+    cyl(.012, .05, ...at(.24).map((v, i) => i === 0 ? v + .03 : v), 1, { rot: [0, 0, PI / 2], seg: 8 }), cyl(.055, .04, ...at(.24).map((v, i) => i === 0 ? v + .075 : v), 1, { rot: [0, 0, PI / 2], seg: 24 }),
+    cyl(.045, .042, ...at(.24).map((v, i) => i === 0 ? v + .08 : v), 0, { rot: [0, 0, PI / 2], seg: 24 }), cap(at(.24).map((v, i) => i === 0 ? v + .1 : i === 2 ? .03 : v), at(.24).map((v, i) => i === 0 ? v + .1 : i === 1 ? v - .05 : i === 2 ? .05 : v), .006, 1),
+    cap([.22, 1, 0], [.42, .33, 0], .002, 4), lathe(smooth([[0, 0], [.03, .015], [.035, .035], [0, .036]], 2), 4, { seg: 16, at: [.42, .26, 0] }), lathe(smooth([[0, .036], [.035, .037], [.028, .06], [0, .072]], 2), 3, { seg: 16, at: [.42, .26, 0] })];
+})());
 T('submarine', 'places', 30, ['submarine', 'submarines', 'sub', 'u boat', 'u-boat'], [m('hull', '#3a4048'), m('gunmetal', '#2a2c30'), GLASS('#9ad0e0', .6)], [
   cap([-.42, .22, 0], [.42, .22, 0], .18), box(.24, .2, .1, .08, .44, 0, 0, { round: .04 }), cap([.12, .52, 0], [.12, .64, 0], .012, 1), cap([.12, .64, 0], [.18, .64, 0], .012, 1),
   ...ring(3, a => box(.02, .14, .05, -.64, .22 + Math.cos(a) * .07, Math.sin(a) * .07, 1, { rot: [a, 0, 0] })), S(ext([[0, 0], [.14, 0], [.06, .1]], .3, -.5, .22, 0, 1, { rot: [PI / 2, 0, 0], bevel: 0 })),
@@ -1280,9 +1315,10 @@ T('puzzle cube', 'toys', .06, ['puzzle cube', 'rubiks cube', "rubik's cube", 'ru
 // sports
 const seam = (r, k = 48) => Array.from({ length: k + 1 }, (_, i) => { const t = i / k * PI * 2, x = Math.cos(t) * .8 + Math.cos(3 * t) * .2, y = Math.sin(t) * .8 - Math.sin(3 * t) * .2, z = Math.sin(2 * t) * .6, l = Math.hypot(x, y, z); return [x / l * r, .5 + z / l * r, y / l * r]; });
 T('baseball', 'sports', .075, ['baseball', 'baseballs', 'base ball', 'softball', 'rounders ball'], [m('leather', '#f2eee4'), m('plastic', '#c8242a')], [ball(.5, 0, .5, 0, 0, { seg: 36 }), ...tube(seam(.505), .014, 1)]);
-T('golf ball', 'sports', .06, ['golf ball', 'golf balls', 'golf ball on a tee', 'golf tee'], [m('plastic', '#f6f6f2', { gloss: .6 }), m('wood', '#d8b070'), m('plastic', '#e4e4de')], [
-  ball(.3, 0, .62, 0, 0, { seg: 32 }), ...[-.2, -.1, 0, .1, .2].flatMap(a => [-.25, -.12, 0, .12, .25].map(b => R({ ball: .045, at: [Math.sin(a * 2.2) * .3, .62 + Math.sin(b * 2.4) * .3, Math.cos(a * 2.2) * Math.cos(b * 2.4) * .3 - .02], slot: 2, scale: [1, 1, .25] }))),
-  cylT(.08, .025, .34, 0, .17, 0, 1, { seg: 14 }), cylT(.14, .08, .04, 0, .34, 0, 1, { seg: 16 })]);
+T('golf ball', 'sports', .06, ['golf ball', 'golf balls', 'golf ball on a tee', 'golf tee'], [m('plastic', '#f6f6f2', { gloss: .6 }), m('wood', '#d8b070'), m('plastic', '#e2e2dc', { gloss: .3 })], [
+  ball(.3, 0, .62, 0, 0, { seg: 32 }),
+  ...Array.from({ length: 70 }, (_, i) => { const y = 1 - 2 * (i + .5) / 70, rr = Math.sqrt(1 - y * y), a = i * 2.39996, nx = Math.cos(a) * rr, nz = Math.sin(a) * rr; return y < -.75 ? null : ball(.045, nx * .296, .62 + y * .296, nz * .296, 2, { scale: [1, 1, .3], rot: [Math.atan2(-y, nz), Math.asin(nx), 0], seg: 6 }); }).filter(Boolean),
+  lathe(smooth([[0, 0], [.012, 0], [.025, .04], [.03, .26], [.06, .3], [.11, .33], [.1, .345], [.05, .33], [0, .33]], 2), 1, { seg: 20 })]);
 T('cricket ball', 'sports', .075, ['cricket ball', 'cricket balls', 'leather ball', 'red ball'], [m('leather', '#a8181c', { gloss: .7 }), m('fabric', '#f2eee4')], [
   ball(.5, 0, .5, 0, 0, { seg: 36 }), ...[-.04, 0, .04].map(z => tor(.502, .008, 0, .5, z, 1, { tubSeg: 48 }))]);
 T('hockey puck', 'sports', .08, ['hockey puck', 'puck', 'ice hockey puck', 'pucks'], [m('rubber', '#1a1a1c'), m('rubber', '#2a2a2c')], [
