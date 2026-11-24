@@ -73,7 +73,7 @@ const missing = list => { const out = new Map(); for (const o of list) { const p
 
 // ================================================================= materials (shared by every creature)
 // what each kind of surface is drawn with: the coat (by its feel), eyes, hard things (horn, claw, beak, shell), clear wings
-const CLASS = { hide: 0, mane: 0, wing: 0, fin: 0, nose: 0, mouth: 0, lure: 0, comb: 0, hard: 2, hoof: 2, claw: 2, beak: 2, shank: 2, shell: 2, veil: 3 }, classOf = s => s.startsWith('eye') ? 1 : CLASS[s] ?? 0;
+const CLASS = { hide: 0, mane: 0, wing: 0, fin: 0, nose: 0, mouth: 0, lure: 0, comb: 0, paddle: 0, hard: 2, quill: 2, quilltip: 2, hoof: 2, claw: 2, beak: 2, shank: 2, shell: 2, veil: 3 }, classOf = s => s.startsWith('eye') ? 1 : CLASS[s] ?? 0;
 const COATS = { fur: { rough: .86 }, feathers: { rough: .78 }, skin: { rough: .66 }, scales: { rough: .46 }, slick: { rough: .3, clear: .4 }, shell: { rough: .34, clear: .5 } };
 let MATS = null;
 function mats(coat) {
@@ -136,6 +136,11 @@ function painter(look, meta) {
       if (eye && face) { k = ss(hd * .3, hd * .17, abs(y - eye[1] + hd * .04)) * ss(eye[2] - hd * .7, eye[2] - hd * .35, z); pale = (1 - k) * ss(.1, .5, nz); }
       else if (tails.has(bone)) k = ss(-.25, .25, Math.sin(z * 48 + 1));
     }
+    else if (pat === 'orca') {   // (a killer whale's: black, a crisp white chin and belly, a white patch behind each eye, a grey saddle behind the fin)
+      pale = ss(-.12, -.3, ny) * ss(-.34, -.18, z);
+      if (eye) pale = mx(pale, ss(1, .78, Math.hypot((z - eye[2] + .1) / .07, (y - eye[1] - .014) / .026)));
+      k = ss(.5, .75, ny) * ss(-.14, -.06, z) * ss(.1, .04, z);
+    }
     else if (pat === 'face') { if (face) pale = ss(.05, .45, nz) * (eye ? ss(eye[1] + hd * .45, eye[1] + hd * .2, y) : 1); }   // (a monkey's: a pale face under the brow)
     // a paler belly: what faces the ground, and the insides of the legs a little
     const under = mx(ss(.1, -.65, ny) * (limb ? .45 : 1), pale);
@@ -161,7 +166,7 @@ function furOf(sl, bone, furry, tail, tailK) {
  * build, coat and size (none: the animal as the book shows it; kind alone: the seed picks which).
  * size (metres long; tall, for one that stands up), colour, belly, accent, pattern ('plain' | 'spots' | 'stripes' |
  * 'patches' | 'bands' | 'socks' | 'back' | 'tips' | 'panda' (eye patches and ears too) | 'zebra' | 'rosettes' (a leopard's) |
- * 'dots' (a cheetah's) | 'net' (a giraffe's) | 'mask' (a raccoon's) | 'face' (a monkey's)), eyes (colour), horn, beak, mane, wing, nose, shell (colours),
+ * 'dots' (a cheetah's) | 'net' (a giraffe's) | 'mask' (a raccoon's) | 'face' (a monkey's) | 'orca' (a killer whale's)), quill, quilltip, paddle (a hedgehog's quills and their tips, a beaver's tail), eyes (colour), horn, beak, mane, wing, nose, shell (colours),
  * build ({ measure: value }: any of the kind's own measures, as creature.look.build lists them), detail (.5 coarser
  * .. 2 finer), shadows, fur (false: no layers of fur over a coat of fur, a mane or a tail of hair; or { length
  * (metres), layers, lean, tile (metres), from }: see fur.js; its tips catch a pale rim of light, sheen .8), statue (true: one
@@ -189,7 +194,7 @@ export function creature(o = {}) {
   // ---- the points, coloured for this creature
   const n = p.n, P = p.P, N = new Float32Array(n * 3), C = new Float32Array(n * 3), SI = new Uint16Array(n * 4), SW = new Float32Array(n * 4), cls = new Uint8Array(n);
   const paint = painter(look, meta), col = new Color(), iris = new Color(look.eyes), flat = {
-    mane: look.mane ?? look.accent, wing: look.wing ?? look.accent, fin: look.fin ?? look.accent, nose: look.nose ?? '#1e1715', mouth: '#3c1519', lure: look.lure ?? '#e8f4c8', hard: look.horn ?? '#cfc4ac', hoof: look.hoof ?? '#2b2622', claw: look.claw ?? '#3a332c', beak: look.beak ?? '#d99a2e', shank: look.legs ?? look.beak ?? '#3a332c', comb: look.comb ?? '#c8281e', shell: look.shell ?? look.accent, veil: '#e6eef6',
+    mane: look.mane ?? look.accent, wing: look.wing ?? look.accent, fin: look.fin ?? look.accent, nose: look.nose ?? '#1e1715', mouth: '#3c1519', lure: look.lure ?? '#e8f4c8', paddle: look.paddle ?? '#34302c', quill: look.quill ?? look.accent, quilltip: look.quilltip ?? '#e8dcc4', hard: look.horn ?? '#cfc4ac', hoof: look.hoof ?? '#2b2622', claw: look.claw ?? '#3a332c', beak: look.beak ?? '#d99a2e', shank: look.legs ?? look.beak ?? '#3a332c', comb: look.comb ?? '#c8281e', shell: look.shell ?? look.accent, veil: '#e6eef6',
     eye0: '#0b0a0a', eye1: look.eyes, eye2: '#' + iris.clone().multiplyScalar(.35).getHexString(), eye3: look.white ?? '#1a1412',
   };
   const slotC = p.slots.map(s => s === 'hide' ? null : new Color(flat[s] ?? '#888888')), slotK = p.slots.map(classOf), bi = p.names.map(nm => Math.max(0, names.indexOf(nm))), grain = plan.p.coat ?? meta.coat ?? 'fur';
