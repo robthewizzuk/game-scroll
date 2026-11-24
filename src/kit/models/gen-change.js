@@ -10,6 +10,7 @@ import { material } from './materials.js';
 import { lookCopy } from '../looks.js';
 import { CREST_GRID, coverOf, crestFor, crestLayers, crestMask, isSymbol, silhouetteMask, weightOf } from './gen-crests.js';
 import { BROKEN, STYLE_HALO, STYLE_WORD, blocks, lowPoly, outline, restyle, retint, snap, styleOf } from './gen-styles.js';
+import { PATTERN_PHRASE, PATTERN_WORD } from './gen-patterns.js';
 
 // how much bigger each word makes a thing (all ways), and the words that stretch it one way
 const SIZE = { big: 1.5, bigger: 1.5, large: 1.5, larger: 1.5, huge: 2.5, giant: 4, enormous: 4, massive: 3, gigantic: 4, colossal: 5, mega: 3,
@@ -28,8 +29,8 @@ export const AGED = /\b(old|ancient|worn|battered|broken|dirty|weathered|grimy|b
 // flaming sword' in stripes) and put on as each builder takes them (generate.js wordsShow, and change() here)
 const MOSSY = /\b(mossy|overgrown)\b/, SNOW_ON = /\b(snowy|snowed|snowcapped|frosty|frosted|wintry)\b/;
 const FIRE = /\b(flaming|fiery|burning|blazing|aflame)\b/, BOOM = /\b(exploding|explosive|volatile)\b/, HAUNTED = /\b(haunted|spooky|creepy|ghostly|eerie)\b/;
-/** Whether a word only changes a thing after it is made (a size, a stretch, spikes, a glow, a shine, its age, moss, snow, fire). */
-export const changeWord = w => SIZE[w] !== undefined || STRETCH[w] !== undefined || [SPIKES, GLOW, SHINY, MATTE, OLD, NEW, MOSSY, SNOW_ON, FIRE, BOOM, HAUNTED, STYLE_WORD, BROKEN].some(r => r.test(w));
+/** Whether a word only changes a thing after it is made (a size, a stretch, spikes, a glow, a shine, its age, moss, snow, fire, a pattern). */
+export const changeWord = w => SIZE[w] !== undefined || STRETCH[w] !== undefined || [SPIKES, GLOW, SHINY, MATTE, OLD, NEW, MOSSY, SNOW_ON, FIRE, BOOM, HAUNTED, STYLE_WORD, BROKEN, PATTERN_WORD].some(r => r.test(w));
 export const NEWLY = NEW, SNOWY = /\b(snowy|snow|snowed|snowcapped|frosty|frosted|frozen|wintry|winter)\b/;
 const NOT = /\b(no|without|not|less)\s+(spiky|spikes|spike|spikey|thorns|glow|glowing|shine|shiny)\b/g;
 // words that only change a thing: kept from the network (it never learnt 'giant' as a size: it is an ogre's name)
@@ -41,7 +42,7 @@ const ONLY_CHANGE = new RegExp(`\\b(${[...Object.keys(SIZE), ...Object.keys(STRE
 
 /**
  * The changes a prompt asks for: { scale: [x, y, z], long (stretched along its length), spikes, glow, shine (-1 matte, 1
- * shiny), wear (true old, false new), prompt (what is left for the network: 'a giant spiky red apple' is 'red apple') }.
+ * shiny), wear (true old, false new), pattern (a pattern named: gen-patterns.js), prompt (what is left for the network: 'a giant spiky red apple' is 'red apple') }.
  * A later word wins over an earlier one ('a red car ... make it blue' is blue, 'no spikes' takes them off).
  */
 export function changesOf(text) {
@@ -60,7 +61,8 @@ export function changesOf(text) {
   const o = t.search(OLD), n = t.search(NEW);
   if (o >= 0 || n >= 0) out.wear = o > n;
   for (const m of t.matchAll(NOT)) { if (/spik|thorn/.test(m[2])) out.spikes = false; else if (/glow/.test(m[2])) out.glow = false; else out.shine = 0; }
-  out.prompt = t.replace(NOT, ' ').replace(ONLY_CHANGE, ' ').replace(/\s+/g, ' ').trim().replace(/^(?:and|with|but|also)\s+|\s+(?:and|with|but|also)$/g, '');
+  out.pattern = t.search(PATTERN_PHRASE) >= 0;   // (put on by generate.js wordsSpec: gen-patterns.js)
+  out.prompt = t.replace(NOT, ' ').replace(PATTERN_PHRASE, ' ').replace(ONLY_CHANGE, ' ').replace(/\s+/g, ' ').trim().replace(/^(?:and|with|but|also)\s+|\s+(?:and|with|but|also)$/g, '');
   return out;
 }
 

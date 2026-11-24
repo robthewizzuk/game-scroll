@@ -6,7 +6,7 @@
 // plus a compact 320-float [0..1] tensor schema (decodeSpec / encodeSpec) for on-device NPU/ONNX generation.
 // Kit use only: games reach assemble, decodeSpec, encodeSpec and ASSEMBLE_SCHEMA on gs.models.
 import { Box3, Color, Group, Mesh, Object3D, Quaternion, Vector3 } from 'three';
-import { NAMES, RECIPES } from './recipes.js';
+import { NET_NAMES, RECIPES } from './recipes.js';
 import { sculpt, resolveMat } from './sculpt.js';
 import { wear } from './wear.js';
 import { prop, PROP_NAMES } from './props.js';
@@ -96,7 +96,7 @@ export const ASSEMBLE_SCHEMA = Object.freeze({
   tensorSize: TENSOR_SIZE,
   domains: Object.freeze([...DOMAINS]),
   domainKinds: Object.freeze({ ...DOMAIN_KINDS }),
-  recipes: Object.freeze([...NAMES]),
+  recipes: Object.freeze([...NET_NAMES]),   // (the network's: a recipe only words pick is not in it)
   profiles: PROFILE_NAMES,
   primitiveKinds: Object.freeze([...PRIM_KINDS]),
   maskKinds: Object.freeze([...MASK_KINDS]),
@@ -164,8 +164,8 @@ export function decodeSpec(vec, o = {}) {
   for (let s = 0; s < matCount; s++) {
     const base = SLOTS_OFFSET + s * SLOT_STRIDE;
     const sType = SLOT_TYPES[Math.round(f(base) * (SLOT_TYPES.length - 1))];
-    const recA = NAMES[Math.round(f(base + 1) * (NAMES.length - 1))];
-    const recB = NAMES[Math.round(f(base + 2) * (NAMES.length - 1))];
+    const recA = NET_NAMES[Math.round(f(base + 1) * (NET_NAMES.length - 1))];
+    const recB = NET_NAMES[Math.round(f(base + 2) * (NET_NAMES.length - 1))];
     const maskKind = MASK_KINDS[Math.round(f(base + 3) * (MASK_KINDS.length - 1))];
     const maskScale = 1 + Math.round(f(base + 4) * 15);
     const contrast = Number(lerp(.04, .5, f(base + 5)).toFixed(3));
@@ -299,11 +299,11 @@ export function encodeSpec(spec = {}) {
   mats.forEach((entry, s) => {
     const base = SLOTS_OFFSET + s * SLOT_STRIDE;
     const encodeNode = (node, offsetRecipe, isB = false) => {
-      if (typeof node === 'string') { out[offsetRecipe] = Math.max(0, NAMES.indexOf(node)) / (NAMES.length - 1); return; }
+      if (typeof node === 'string') { out[offsetRecipe] = Math.max(0, NET_NAMES.indexOf(node)) / (NET_NAMES.length - 1); return; }
       const o = Array.isArray(node) ? (node[1] || {}) : (node && typeof node === 'object' ? node : null);
       const rName = Array.isArray(node) ? node[0] : o?.recipe;
       if (!rName) return;
-      out[offsetRecipe] = Math.max(0, NAMES.indexOf(rName)) / (NAMES.length - 1);
+      out[offsetRecipe] = Math.max(0, NET_NAMES.indexOf(rName)) / (NET_NAMES.length - 1);
       const primary = o.colour ?? o.color;
       const secondary = o.rune ?? o.emblem ?? o.stripe ?? o.deep ?? o.dark ?? o.vein ?? o.rust ?? o.under ?? (typeof o.glow === 'string' ? o.glow : undefined);
       if (isB) {

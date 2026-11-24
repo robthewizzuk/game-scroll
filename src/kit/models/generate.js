@@ -17,6 +17,7 @@ import { crestFor, isSymbol } from './gen-crests.js';
 import { CREATURE_LIKES, CREATURE_SIZES } from './creature-shapes.js';
 import { Doodle, loadDoodle } from '../doodle.js';
 import { PROPS } from './props.js';
+import { patterned } from './gen-patterns.js';
 import { clone as cloneRig } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 // (the simplifier comes in with the weights: a generated sculpt is thinned the same wherever it is made)
@@ -1338,12 +1339,15 @@ function wordsSpec(input, o) {
   // an insect at a game size: a hand or two long, not its own (a ladybird was a few pixels tall); a size asked for stays
   if (spec.domain === 'creature' && CREATURE_LIKES[spec.kind] === 'insect' && !(spec.options?.size > 0)) { const real = CREATURE_SIZES[spec.kind] || .03; spec = { ...spec, options: { ...(spec.options || {}), size: Math.round(Math.max(real, Math.min(.35, .18 + real * 3)) * 1000) / 1000 } }; }
   const stood = what.swaps.filter(s => s.standIn).map(s => s.word);
-  if (promptOf(input)) spec = { ...spec, sure: what.sure, ...(what.unknown.length ? { unknown: what.unknown } : {}), ...(stood.length ? { standIn: stood } : {}) };   // (what a game needs to say "did you mean" or "I don't know 'polka'")
+  if (promptOf(input)) spec = { ...spec, sure: what.sure, ...(what.unknown.length ? { unknown: what.unknown } : {}), ...(stood.length ? { standIn: stood } : {}) };   // (what a game needs to say "did you mean" or "I don't know 'zorbleflux'")
   const said = String(o.said ?? promptOf(input) ?? '').toLowerCase();
   spec = wordsShow(spec, said);
+  spec = patterned(spec, said, coloursIn(said));   // ('a polka dot mug': its main material the pattern recipe, gen-patterns.js)
   if (o.wear === false || (o.wear === undefined && (NEWLY.test(said) || !AGED.test(said)))) spec = fresh(spec, said);
   return { spec, tensor };
 }
+// the colours a prompt names, in order ('a blue and white polka dot mug': blue, white)
+const coloursIn = said => tokens(said).map(w => !METAL_WORD[w] && NAMED_COLOUR[w]).filter(Boolean);
 // a glow's colour: the colour named, or its main material's, or a warm white
 function glowOf(spec, said) {
   const named = String(said || '').toLowerCase().split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).find(Boolean);
@@ -1556,7 +1560,7 @@ generate.choices = function choices(input, o = {}) {
  * How generate() reads a prompt: { prompt, swaps, thing, sure, unknown }. Each swap is a word it never saw and what it
  * read it as: { word: 'flamingo', as: 'bird', colour: 'pink', guess: true } (the word map: another thing near it), or
  * { word: 'bananna', as: 'banana' } (spelt wrong). thing: what the prompt names, by its last words ('a knight shield': a
- * shield), or null; sure: it is that thing by name, not a guess; unknown: words it could not read at all ('polka'). A
+ * shield), or null; sure: it is that thing by name, not a guess; unknown: words it could not read at all ('zorbleflux'). A
  * game can say "made a pink bird for flamingo", or ask "did you mean" (generate.choices) when it is not sure.
  */
 generate.understood = function understood(input) {

@@ -16,6 +16,16 @@ import assert from 'node:assert/strict';
       if (!R.metal) assert.equal(a.metal, 0, `${n} is not marked metal, and has none at ${x}, ${y}`);
     }
   }
+  // every pattern (camo, dots, checks, tartan, leopard, zebra, tiger, rainbow, glitter, gingham) tiles too, at any count
+  { const R = RECIPES.pattern;
+    for (let kind = 0; kind < 10; kind++) for (const count of [3, 4, 5]) {
+      const K = lookK(R, { ...R.look, kind, count }, JS);
+      for (let i = 0; i < 30; i++) {
+        const x = (i * .618) % R.P, y = (i * .377) % R.P, a = R.f(JS, { x, y }, K);
+        for (const b of [R.f(JS, { x: x + R.P, y }, K), R.f(JS, { x, y: y + R.P }, K)]) assert.ok(a.col.every((v, j) => Math.abs(v - b.col[j]) < 1e-6), `pattern ${kind} (count ${count}) tiles at ${x}, ${y}`);
+      }
+    }
+  }
   console.log('gs.models: material recipes tile ok');
   // paint damage (recipes.js paintDmg): more wear chips more of the paint to the undercoat, a plain-number look key stays a number
   { const R = RECIPES.paint, chips = wear => { const K = lookK(R, { ...R.look, wear }, JS); let n = 0; for (let i = 0; i < 400; i++) n += R.f(JS, { x: (i * .618) % 4, y: (i * .377) % 4 }, K).metal; return n; };
