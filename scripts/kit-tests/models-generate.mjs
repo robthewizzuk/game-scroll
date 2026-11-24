@@ -450,6 +450,20 @@ import * as T from 'three';
   { const [, drum] = crest('a drum with a moon on it'), [, tent] = crest('a tent with a lion on it'), [wardrobe, robe] = crest('a wardrobe with a horse on it');
     assert.ok(drum?.side === 'front' && tent?.side === 'front' && robe?.face[0] > .8 && wardrobe.getObjectByName('emblem field'),
       `drum ${JSON.stringify(drum)}, tent ${JSON.stringify(tent)}, wardrobe ${JSON.stringify(robe)}: crests where they can be seen`); }
+  // "did you mean" and learning the player's picks (gen-learn.js): a guessed word asks, a pick is learnt, then sure everywhere
+  { generate.forget();
+    const ask = generate.didYouMean('a condor');
+    assert.ok(ask && ask.words.includes('condor') && ask.choices[0].kind === 'songbird' && ask.choices.length === 3 && ask.choices.slice(1).every(c => c.domain === 'creature'), `a condor: asks, its kin after: ${JSON.stringify(ask && ask.choices.map(c => c.label))}`);
+    assert.equal(generate.didYouMean('a red apple'), null, 'a red apple: nothing to ask');
+    assert.ok(generate.learn('a condor', ask.choices.find(c => c.label === 'owl')), 'learns the pick');
+    const big = generate.spec('a big condor', { seed: 1 }), more = generate.spec('three condors', { seed: 1 });
+    assert.ok(big.domain === 'creature' && big.kind === 'owl' && big.sure && more.kind === 'owl', `a condor is now an owl, sure, in other words too: ${big.kind} ${more.kind}`);
+    assert.equal(generate.didYouMean('a condor'), null, 'a learnt word asks no more');
+    assert.ok(generate.learn('a zorbleflux sword', 'battle axe') && generate.learnt().some(([k, v]) => k === 'zorbleflux sword' && v === 'battle axe'), 'unknown words with a thing: the words together');
+    assert.equal(generate.learn('a red apple', 'apple'), false, 'a pick that is what the words make: nothing learnt');
+    assert.equal(generate.learn('a cat, a dog and a mouse', 'cat'), false, 'a list: nothing learnt');
+    generate.forget('condor'); assert.equal(generate.spec('a condor', { seed: 1 }).kind, 'songbird', 'forget: the word as it was');
+    generate.forget(); assert.equal(generate.learnt().length, 0, 'forget(): all of it'); }
   // pattern words: the thing as named, its main material the pattern (gen-patterns.js); an animal or a thing named so stays it
   { const mug = generate.spec('a polka dot mug', { seed: 1 }), tank = generate.spec('a desert camo tank', { seed: 1 }), crate = generate.spec('a pink camo crate', { seed: 1 });
     const shirt = generate.spec('a red gingham shirt', { seed: 1 }), two = generate.spec('a blue and white polka dot mug', { seed: 1 });
