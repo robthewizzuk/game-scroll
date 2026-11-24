@@ -4866,8 +4866,8 @@ export interface ClothPart {
   /** 'gpu' once the graphics chip runs it (WebGPU), else 'cpu'. */
   readonly mode: 'cpu' | 'gpu';
   wind: WindPart | { x?: number; y?: number; z?: number } | null; ground: number | ((x: number, z: number) => number) | null;
-  /** A flag: at, the top of its edge on the pole; size [across, down]; dir: the way it flies out at rest (radians about up, 0 = +x). */
-  flag(o?: ClothPieceOptions & { at?: Arr3; size?: [number, number]; dir?: number }): ClothPiece;
+  /** A flag: at, the top of its edge on the pole; size [across, down]; dir: the way it flies out at rest (radians about up, 0 = +x); taper: how much narrower its far end (0 to .95; a pennant .9). */
+  flag(o?: ClothPieceOptions & { at?: Arr3; size?: [number, number]; dir?: number; taper?: number }): ClothPiece;
   /** A banner pinned all along a rail from `from` to `to`, hanging `drop` metres. */
   banner(o?: ClothPieceOptions & { from?: Arr3; to?: Arr3; drop?: number }): ClothPiece;
   /** An awning over a door or window: at, the middle of where it meets the wall; width; depth out from the wall; fall (its front below the wall's edge); dir (radians about up, 0 = +z); valance (metres hanging from the front). */
@@ -5205,6 +5205,8 @@ export interface ModelFits {
   ride: { kit: 'mounts'; fly: boolean; seat: number } | null;
   sit: { kit: 'poses'; height: number } | null;
   parts: { part: string; names?: string[]; spin?: number; by: string }[];
+  /** Its small movement of its own when brought: an animal breathing ('breathe'), a flag flying as gs.outdoors Cloth ('wave'), a ghost or a balloon bobbing ('bob'), or null. */
+  idle: { how: 'breathe' | 'wave' | 'bob'; kit?: string; height?: number; rate?: number; by: string } | null;
 }
 /** What gs.models.bring hands back: the thing in play and what it was wired to. */
 export interface ModelBrought {
@@ -5212,6 +5214,7 @@ export interface ModelBrought {
   /** The pieces once broken (each with .body in a world), else null. */ broken: Loose[] | null;
   /** Its own moving parts (groups: userData.part 'wheel' | 'rotor' | 'blades' | 'lid' | 'door', userData.axis). */ parts: Loose[];
   /** How fast its rotors and blades turn, radians a second (0 stops them). */ spin: number;
+  /** A flag's cloth (gs.outdoors Cloth) while it flies, else null. */ cloth: Loose | null;
   /** Opens a lid or a door (its name, or 'lid', 'door', 'doors'), 0 shut to 1 wide open; it swings there. */ open(name?: string, amount?: number): this;
   /** Breaks it now (hit: where): its pieces. */ shatter(hit?: XYZ | null): Loose[];
   update(dt: number): this; remove(): this;
@@ -5267,10 +5270,11 @@ export interface ModelsPart {
    * Puts a thing made by gs.models into a game with the kits fits() says, wired: its body in the World3D (a vehicle on its chassis), its
    * light, its fire, breaking when hit hard enough, going up in a gs.combat Explosives, lying about as a pickup that bobs and spins, its
    * wheels rolling as it moves, rotors and blades spinning, lids and doors to open. Each part can be off (o.body, o.light, o.fire,
-   * o.breaks, o.explodes, o.drive, o.parts: false). view: a view or scene (it is added); world: a World3D (else the game's own, links.js;
-   * false: none). Call update(dt) each frame.
+   * o.breaks, o.explodes, o.drive, o.parts: false). Its small movement of its own (fits().idle: an animal breathing whenever the game has not
+   * moved it, a flag flying as cloth, a ghost bobbing) unless o.idle: false. view: a view or scene (it is added); world: a World3D (else the
+   * game's own, links.js; false: none). Call update(dt) each frame.
    */
-  bring(thing: Loose, view?: Loose, world?: Loose | false | null, o?: { as?: 'body' | 'pickup'; at?: XYZ; fx?: Loose; explosives?: Loose; pickups?: Loose; chassis?: Loose; bodyOptions?: Body3DOptions; spin?: number; body?: boolean; light?: boolean; fire?: boolean; breaks?: boolean; explodes?: boolean; drive?: boolean; pickup?: boolean; parts?: boolean }): ModelBrought;
+  bring(thing: Loose, view?: Loose, world?: Loose | false | null, o?: { as?: 'body' | 'pickup'; at?: XYZ; fx?: Loose; explosives?: Loose; pickups?: Loose; chassis?: Loose; bodyOptions?: Body3DOptions; spin?: number; body?: boolean; light?: boolean; fire?: boolean; breaks?: boolean; explodes?: boolean; drive?: boolean; pickup?: boolean; parts?: boolean; idle?: boolean }): ModelBrought;
   /**
    * A small picture of a 3D thing for a game's menus (an inventory slot, a "did you mean" list, a shop): a canvas size × size (128) to drawImage, three-quarter on and lit
    * softly on a clear background; null where nothing can be drawn. On WebGPU it is drawn in the background (canvas.ready resolves then; clear until then), on WebGL at once.

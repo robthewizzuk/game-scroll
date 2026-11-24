@@ -537,6 +537,17 @@ import * as T from 'three';
   const lying = bring(make('a coin'), null, false, { as: 'pickup' }), y0 = lying.thing.position.y; lying.update(.3);
   assert.ok(lying.pickup && !lying.body && lying.thing.position.y > y0 && lying.thing.rotation.y > 0, 'a coin lies about as a pickup: above the ground, turning');
   lying.remove(); assert.ok(!lying.thing.parent, 'remove() takes it away');
+  // small movements of its own: a ghost bobs, a flag flies as cloth (with a view), an animal breathes unless the game moves it
+  const ghost = bring(make('a ghost'), null, false), gy = ghost.thing.position.y; ghost.update(.4);
+  assert.ok(ghost.fits.idle?.how === 'bob' && ghost.thing.position.y !== gy, 'a ghost bobs where it floats');
+  assert.equal(bring(make('a ghost'), null, false, { idle: false }).update(.4).thing.position.y, gy, 'idle: false, still');
+  assert.equal(fits(make('a flag')).idle?.how, 'wave', 'a flag flies in the wind');
+  const live = async p => { for (;;) { try { return make(p); } catch (e) { if (!e.kitLoading) throw e; await e.kitLoading; } } };
+  const cat = await live('a cat'), cb = bring(cat, null, false), body = cat.getObjectByName('creature') || cat, head = body.bones?.head;
+  assert.ok(cb.fits.idle?.how === 'breathe' && head, `an animal breathes (${JSON.stringify(cb.fits.idle)})`);
+  const q0 = head.quaternion.clone(); for (let i = 0; i < 30; i++) cb.update(1 / 30);
+  assert.ok(head.quaternion.angleTo(q0) > 1e-3, 'its head moves while it stands');
+  const wrapped = body.move; cb.remove(); assert.ok(body.move !== wrapped && typeof body.move === 'function', 'remove() gives its move() back');
   console.log('gs.models: fits() and bring() ok');
 }
 
