@@ -92,7 +92,7 @@ function buildGroup(parts, o = {}) {
     mesh.userData.materialSlot = slot;
     mesh.castShadow = !!shadows;
     mesh.receiveShadow = !!receiveShadow;
-    if (wr) wear(mesh, { split: false, ...(typeof wr === 'object' ? wr : {}) });
+    if (wr) wear(mesh, { split: false, shared: true, ...(typeof wr === 'object' ? wr : {}) });
     if (p.part) { let pg = g.getObjectByName(p.part); if (!pg) { pg = new Group(); pg.name = p.part; g.add(pg); } pg.add(mesh); }
     else g.add(mesh);
     g.userData.slots.push(slot);
