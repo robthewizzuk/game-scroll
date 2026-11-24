@@ -5,6 +5,7 @@
 // Kit use only: games reach it via gs.models.generate.
 import { lazy } from '../lazy.js';
 import { begin, end, forget, loading } from '../slices.js';
+import { holdWorkers } from '../jobs.js';
 import { ASSEMBLE_SCHEMA, decodeSpec, assemble } from './assemble.js';
 import { IN_DIM, OUT_CONT_DIM, CAT_DEFS, SCULPT_KINDS, itemList, encodeInput } from './gen-features.js';
 import { vehicle } from './vehicles.js';
@@ -15,6 +16,7 @@ import { changesOf, planOf, together, change, changeWord, countOf, listOf, arran
 import { styleOf } from './gen-styles.js';
 import { crestFor, isSymbol } from './gen-crests.js';
 import { CREATURE_LIKES, CREATURE_SIZES } from './creature-shapes.js';
+import { warmCreatures } from './creature.js';
 import { Doodle, loadDoodle } from '../doodle.js';
 import { PROPS } from './props.js';
 import { patterned, PATTERN_PHRASE } from './gen-patterns.js';
@@ -92,12 +94,18 @@ function unpack(raw) {
   };
 }
 
+// (the inputs that are 0 are left out: after a ReLU about half of them, and most of a prompt's own inputs. Adding w * 0 to
+// a sum leaves it as it was, to the last bit, unless the sum is still -0; a row whose bias is -0 is summed in full)
+const NZ = new Int32Array(1024);
 function matvecAdd(x, W, b, outDim, inDim) {
-  const out = new Float32Array(outDim);
+  const out = new Float32Array(outDim), nz = inDim <= NZ.length ? NZ : new Int32Array(inDim);
+  let m = 0;
+  for (let c = 0; c < inDim; c++) if (x[c] !== 0) nz[m++] = c;
   for (let r = 0; r < outDim; r++) {
     let sum = b[r];
     const row = r * inDim;
-    for (let c = 0; c < inDim; c++) sum += W[row + c] * x[c];
+    if (Object.is(sum, -0)) for (let c = 0; c < inDim; c++) sum += W[row + c] * x[c];
+    else for (let k = 0; k < m; k++) { const c = nz[k]; sum += W[row + c] * x[c]; }
     out[r] = sum;
   }
   return out;
@@ -113,6 +121,17 @@ function sigmoidInPlace(v) {
 
 /** The network on one input: { yc, zk, zj } (zj: the item head, a score for every thing it can make). */
 export function runForward(net, x) {
+  // (the same input again, as a thing made in a few frames is asked for again each frame: the same answer, copied)
+  let h = 2166136261; const u = new Uint32Array(x.buffer, x.byteOffset, x.byteLength >> 2);
+  for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 16777619);
+  const kept = FORWARD.get(h), copy = f => ({ ...f, yc: f.yc.slice(), zk: f.zk.slice(), ...(f.zj ? { zj: f.zj.slice() } : {}) });
+  if (kept && kept.net === net && kept.x.length === x.length && kept.x.every((v, i) => Object.is(v, x[i]))) return copy(kept.f);
+  const f = forward(net, x);
+  FORWARD.set(h, { net, x: Float32Array.from(x), f: copy(f) }); if (FORWARD.size > 256) FORWARD.delete(FORWARD.keys().next().value);
+  return f;
+}
+const FORWARD = new Map();
+function forward(net, x) {
   const { W, inDim, hidden, outCont, outCat, version, protoTemp } = net;
   const h1 = matvecAdd(x, W.w1, W.b1, hidden, inDim);
   for (let i = 0; i < hidden; i++) if (h1[i] < 0) h1[i] = 0;
@@ -1467,6 +1486,7 @@ generate.edit = function edit(thing, words, o = {}) {
  * input and options) is already in the builders' memories and comes back at once.
  */
 generate.make = async function make(input, o = {}) {
+  holdWorkers(30000);   // (more may follow: the next one finds a worker started and warm)
   await model.load();
   if (o.doodle !== false && o.mode !== 'freeform' && !hasPromptText(input) && extractStrokes(input)) await loadDoodle().catch(() => {});   // (a drawing: named by gs.doodle when it is sure)
   while (loading()) await new Promise(r => setTimeout(r, 16));   // (a card being made: after its pass)
@@ -1677,7 +1697,13 @@ generate.known = function known(input) {
 };
 
 /** Preloads the ~416 KB int8 weights so synchronous `generate()` calls never throw `StillLoading`; `{ drawings: true }` also loads the drawing model (gs.doodle, about 440 KB) that names a drawing as a thing. */
-generate.load = (o = {}) => (o.drawings ? Promise.all([model.load(), loadDoodle()]).then(([m]) => m) : model.load());   // (drawings: true also loads gs.doodle's model, which names what is drawn)
+generate.load = (o = {}) => {
+  // (a game that loads it will make things in play: a worker for jobs and one for creatures started and warmed now, while
+  // the card loads, and kept for a while)
+  if (!warmed) { warmed = true; holdWorkers(30000); warmCreatures(); }
+  return o.drawings ? Promise.all([model.load(), loadDoodle()]).then(([m]) => m) : model.load();   // (drawings: true also loads gs.doodle's model, which names what is drawn)
+};
+let warmed = false;
 Object.defineProperty(generate, 'ready', { get: () => model.ready });
 generate.encodeInput = encodeInput;
 generate.runForward = runForward;
