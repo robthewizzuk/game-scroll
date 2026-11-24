@@ -482,9 +482,18 @@ T('pillow', 'home', .6, ['bed pillow'], [m('fabric', '#f4f2ee')], [{ puff: [[-.5
 T('hourglass timer', 'home', .2, ['egg timer', 'sand timer'], [m('wood', '#7a4e2a'), GLASS(), m('sand', '#e2c88a')], [cyl(.4, .06, 0, .03, 0), cyl(.4, .06, 0, .97, 0), lathe([[.3, .06], [.3, .3], [.04, .5], [.3, .7], [.3, .94]], 1), cone(.25, .2, 0, .06, 0, 2), ...ring(3, a => cyl(.025, .88, Math.cos(a) * .36, .5, Math.sin(a) * .36))]);
 
 // ================================================================ tools
-T('screwdriver', 'tools', .2, ['screwdriver', 'screw driver'], [m('plastic', '#d8342a'), m('brushed', '#c8ced6')], [cylT(.06, .08, .38, -.3, .08, 0, 0, { rot: [0, 0, Math.PI / 2], seg: 8 }), cyl(.02, .5, .14, .08, 0, 1, { rot: [0, 0, Math.PI / 2] }), box(.06, .04, .01, .42, .08, 0, 1)]);
-T('saw', 'tools', .6, ['saw', 'handsaw', 'hand saw'], [m('brushed', '#c8ced6'), m('wood', '#b0703a')], [ext([[-.2, -.1], [.6, -.05], [.62, .05], [-.2, .14]], .01, 0, .3, 0), ext([[-.45, -.1], [-.2, -.12], [-.18, .18], [-.45, .2]], .06, 0, .3, 0, 1, { holes: [[[-.38, -.02], [-.25, -.03], [-.25, .1], [-.38, .1]]] })]);
-T('shovel', 'tools', 1.2, ['shovel', 'spade', 'trowel'], [m('brushed', '#9aa2aa'), m('wood', '#b0703a')], [ext([[-.12, 0], [.12, 0], [.13, .2], [0, .3], [-.13, .2]], .02, 0, 0, 0, 0, { rot: [0, 0, Math.PI] , at: [0, .3, 0] }), cyl(.02, .7, 0, .62, 0, 1), cap([-.08, 1, 0], [.08, 1, 0], .025, 1)]);
+T('screwdriver', 'tools', .2, ['screwdriver', 'screw driver'], [m('plastic', '#d8342a', { gloss: .6 }), m('brushed', '#c8ced6'), m('plastic', '#f0c020', { gloss: .6 })], [
+  lathe(smooth([[0, 0], [.055, 0], [.07, .03], [.075, .15], [.07, .3], [.05, .37], [.035, .4], [0, .4]], 2), 0, { seg: 32, ribs: 6, rib: .12, rot: [0, 0, -PI / 2], at: [-.5, .08, 0] }),
+  ...[-.44, -.2].map(x => tor(.074, .008, x, .08, 0, 2, { rot: [0, 0, PI / 2], seg: 4, tubSeg: 24 })), cylT(.03, .036, .04, -.08, .08, 0, 1, { rot: [0, 0, -PI / 2], seg: 16 }),
+  cyl(.016, .46, .17, .08, 0, 1, { rot: [0, 0, PI / 2], seg: 12 }), ext([[.39, -.016], [.45, -.024], [.46, .024], [.39, .016]], .008, 0, .08, 0, 1, { bevel: 0 })]);
+T('saw', 'tools', .6, ['saw', 'handsaw', 'hand saw'], [m('brushed', '#c8ced6'), m('wood', '#b0703a'), m('brushed', '#c8a040')], [
+  ext([[-.22, .14], [.62, .05], [.62, -.04], ...Array.from({ length: 29 }, (_, i) => { const t = (i + 1) / 30; return [.62 - .84 * t, -.04 - .06 * t - (i % 2 ? 0 : .025)]; }), [-.22, -.1]], .008, 0, .3, 0, 0, { bevel: 0 }),
+  ext([[-.45, -.1], [-.2, -.12], [-.18, .18], [-.45, .2]], .06, 0, .3, 0, 1, { holes: [[[-.38, -.02], [-.25, -.03], [-.25, .1], [-.38, .1]]] }),
+  ...[[-.2, .38], [-.2, .28], [-.19, .44]].map(([x, y]) => cyl(.014, .07, x, y, 0, 2, { rot: [PI / 2, 0, 0], seg: 12 }))]);
+T('shovel', 'tools', 1.2, ['shovel', 'spade', 'trowel'], [m('brushed', '#9aa2aa'), m('wood', '#b0703a'), m('gunmetal', '#3a3c40')], [
+  ext([[-.12, 0], [.12, 0], [.13, .2], [0, .3], [-.13, .2]], .02, 0, 0, 0, 0, { rot: [0, 0, PI], at: [0, .3, 0] }), box(.27, .016, .035, 0, .302, 0, 0, { round: .006 }),
+  cylT(.024, .04, .16, 0, .37, 0, 2, { seg: 16 }), cyl(.02, .62, 0, .74, 0, 1, { seg: 14 }), cylT(.022, .026, .05, 0, 1.06, 0, 2, { seg: 14 }),
+  sweep([[-.015, 1.07, 0], [-.07, 1.11, 0], [-.075, 1.18, 0], [0, 1.21, 0], [.075, 1.18, 0], [.07, 1.11, 0], [.015, 1.07, 0]], .013, 2, { sides: 10, smooth: 3 }), cap([-.065, 1.175, 0], [.065, 1.175, 0], .02, 1, { seg: 12 })]);
 T('pickaxe', 'tools', 1, ['pickaxe', 'pick axe', 'pick', 'mattock'], [m('gunmetal', '#5a6068'), m('wood', '#8a5a32')], [
   cylT(.03, .036, 1, 0, .5, 0, 1), box(.11, .13, .11, 0, .9, 0, 0, { round: .02 }),
   ext([[-.54, -.16], [-.32, .0], [0, .07], [.32, .0], [.54, -.16], [.5, -.17], [.3, -.05], [0, -.0], [-.3, -.05], [-.5, -.17]], .07, 0, .9, -.035)]);
@@ -497,17 +506,35 @@ T('toolbox', 'tools', .5, ['toolbox', 'tool box', 'tool kit'], [m('paint', '#c82
 T('ladder', 'tools', 2, ['ladder', 'step ladder', 'stepladder'], [m('wood', '#c8a06a')], [box(.04, 1, .04, -.18, .5, 0), box(.04, 1, .04, .18, .5, 0), ...Array.from({ length: 7 }, (_, i) => cyl(.015, .36, 0, .08 + i * .14, 0, 0, { rot: [0, 0, Math.PI / 2] }))]);
 T('wheelbarrow', 'tools', 1.3, ['wheelbarrow', 'wheel barrow', 'barrow', 'cart', 'handcart'], [m('paint', '#2a6a3a'), m('rubber', '#1e1e20'), m('gunmetal', '#3a3c42')], [
   lathe([[0, .3], [.3, .3], [.42, .62], [.4, .62], [.28, .33], [0, .33]], 0, { scale: [1.2, 1, .8], seg: 24 }), tor(.15, .05, .55, .18, 0, 1, { rot: [Math.PI / 2, 0, 0] }), cap([.55, .18, 0], [-.7, .55, .2], .02, 2), cap([.55, .18, 0], [-.7, .55, -.2], .02, 2), cap([-.1, .3, .2], [-.1, 0, .2], .02, 2), cap([-.1, .3, -.2], [-.1, 0, -.2], .02, 2)]);
-T('watering can', 'tools', .4, ['watering can', 'watering pot'], [m('galvanised', '#9aa8b4')], [cyl(.28, .55, 0, .28, 0, 0, { seg: 30 }), cap([.22, .15, 0], [.75, .62, 0], .04), cone(.08, .1, .75, .62, 0, 0, { rot: [0, 0, -.8] }), tor(.2, .03, -.05, .62, 0, 0, { rot: [-Math.PI / 2, 0, 0], arc: Math.PI })]);
-T('paint can', 'tools', .2, ['paint can', 'paint tin', 'tin of paint', 'paint pot', 'bucket of paint'], [m('brushed', '#c8ced6'), m('paint', '#3a72c8')], [cyl(.42, .8, 0, .4, 0, 0, { seg: 32 }), cyl(.4, .4, 0, .42, 0, 1, { seg: 32 }), tor(.42, .015, 0, .7, 0, 0, { rot: [-Math.PI / 2, 0, 0], arc: Math.PI })]);
-T('flashlight', 'tools', .22, ['flashlight', 'torch light', 'electric torch'], [m('gunmetal', '#2a2c30'), m('crystal', '#fff4c0', { glow: 1.5 })], [cyl(.1, .7, -.1, .12, 0, 0, { rot: [0, 0, Math.PI / 2] }), cylT(.16, .1, .2, .33, .12, 0, 0, { rot: [0, 0, -Math.PI / 2] }), cyl(.15, .02, .44, .12, 0, 1, { rot: [0, 0, Math.PI / 2] })]);
-T('battery', 'tools', .06, ['battery', 'batteries', 'cell'], [m('paint', '#e8a02a'), m('plastic', '#1e1e20'), m('brushed', '#c8ced6')], [cyl(.18, .4, 0, .2, 0, 1), cyl(.181, .45, 0, .62, 0, 0), cyl(.06, .05, 0, .87, 0, 2)]);
+T('watering can', 'tools', .4, ['watering can', 'watering pot'], [m('galvanised', '#9aa8b4'), m('brushed', '#c8ced6')], [
+  lathe(smooth([[0, 0], [.27, 0], [.29, .03], [.3, .3], [.29, .5], [.24, .56], [0, .58]], 2), 0, { seg: 40 }), ...[.04, .3].map(y => tor(.3, .012, 0, y, 0, 1, { seg: 6, tubSeg: 40 })),
+  sweep([[.24, .12, 0], [.45, .3, 0], [.62, .5, 0], [.7, .6, 0]], [.05, .04, .032, .03], 0, { sides: 16, smooth: 3 }), lathe([[0, 0], [.03, 0], [.08, .06], [.085, .07], [0, .075]], 1, { seg: 24, rot: [0, 0, -.85], at: [.69, .59, 0] }),
+  sweep([[-.2, .52, 0], [-.17, .72, 0], [0, .78, 0], [.15, .7, 0], [.18, .55, 0]], .025, 0, { sides: 12, smooth: 3 }), sweep([[-.28, .48, 0], [-.4, .4, 0], [-.38, .2, 0], [-.29, .12, 0]], .022, 0, { sides: 12, smooth: 3 }),
+  tor(.08, .016, .06, .57, 0, 1, { seg: 6, tubSeg: 24 })]);
+T('paint can', 'tools', .2, ['paint can', 'paint tin', 'tin of paint', 'paint pot', 'bucket of paint'], [m('brushed', '#c8ced6'), m('paint', '#3a72c8', { gloss: .7 }), m('paint', '#f4f2ee')], [
+  lathe([[0, 0], [.4, 0], [.42, .02], [.42, .78], [0, .78]], 0, { seg: 48 }), tor(.415, .016, 0, .785, 0, 0, { seg: 6, tubSeg: 48 }), cyl(.4, .02, 0, .765, 0, 1, { seg: 48 }),
+  cyl(.424, .4, 0, .4, 0, 2, { seg: 48 }), cyl(.426, .08, 0, .46, 0, 1, { seg: 48 }), ...[[.6, .2], [1.4, .12], [2.6, .26], [3.6, .16]].map(([a, l]) => cap([Math.cos(a) * .426, .78, Math.sin(a) * .426], [Math.cos(a) * .43, .78 - l, Math.sin(a) * .43], .02, 1, { seg: 10 })),
+  tor(.43, .01, 0, .7, 0, 0, { rot: [-PI / 2, 0, 0], arc: PI, seg: 4, tubSeg: 32 }), ...[-1, 1].map(s => cyl(.04, .015, s * .425, .7, 0, 0, { rot: [0, 0, PI / 2], seg: 14 }))]);
+T('flashlight', 'tools', .22, ['flashlight', 'torch light', 'electric torch'], [m('gunmetal', '#2a2c30'), m('crystal', '#fff4c0', { glow: 1.5 }), m('brushed', '#c8ced6'), m('rubber', '#1a1a1c')], [
+  lathe(smooth([[0, 0], [.09, 0], [.1, .02], [.1, .5], [.105, .55], [.16, .7], [.17, .84], [.16, .86], [0, .86]], 2), 0, { seg: 32, rot: [0, 0, -PI / 2], at: [-.45, .17, 0] }),
+  ...[-.38, -.32, -.26, -.2, -.14].map(x => tor(.1, .008, x, .17, 0, 3, { rot: [0, 0, PI / 2], seg: 4, tubSeg: 24 })), box(.08, .03, .05, -.02, .275, 0, 3, { round: .012 }),
+  cyl(.15, .01, .417, .17, 0, 1, { rot: [0, 0, PI / 2], seg: 32 }), tor(.162, .014, .41, .17, 0, 2, { rot: [0, 0, PI / 2], seg: 6, tubSeg: 32 }), tor(.03, .008, -.47, .17, 0, 2, { seg: 4, tubSeg: 12 })]);
+T('battery', 'tools', .06, ['battery', 'batteries', 'cell'], [m('paint', '#e8a02a', { gloss: .6 }), m('plastic', '#1e1e20', { gloss: .6 }), m('brushed', '#c8ced6')], [
+  lathe([[0, .005], [.17, .005], [.18, .02], [.18, .4], [0, .4]], 1, { seg: 32 }), lathe([[0, .4], [.18, .4], [.18, .83], [.17, .85], [0, .85]], 0, { seg: 32 }),
+  cyl(.14, .012, 0, .856, 0, 2, { seg: 32 }), cyl(.06, .05, 0, .885, 0, 2, { seg: 20 }), cyl(.15, .008, 0, .004, 0, 2, { seg: 32 }),
+  box(.08, .02, .005, 0, .65, .18, 1, { round: 0 }), box(.02, .08, .005, 0, .65, .18, 1, { round: 0 }), box(.08, .02, .005, 0, .22, .18, 0, { round: 0 })]);
 T('magnet', 'tools', .12, ['magnet', 'horseshoe magnet'], [m('paint', '#c8243a'), m('brushed', '#c8ced6')], [tor(.3, .1, 0, .55, 0, 0, { rot: [Math.PI / 2, 0, 0], arc: Math.PI }), box(.2, .3, .2, -.3, .4, 0), box(.2, .3, .2, .3, .4, 0), box(.2, .12, .2, -.3, .2, 0, 1), box(.2, .12, .2, .3, .2, 0, 1)]);
-T('padlock', 'tools', .08, ['padlock', 'lock', 'lock and key'], [m('brushed', '#c8a040'), m('brushed', '#c8ced6')], [box(.6, .5, .25, 0, .25, 0, 0, { round: .06 }), tor(.2, .05, 0, .65, 0, 1, { rot: [-Math.PI / 2, 0, 0], arc: Math.PI }), cyl(.05, .2, -.2, .55, 0, 1), cyl(.05, .2, .2, .55, 0, 1)]);
+T('padlock', 'tools', .08, ['padlock', 'lock', 'lock and key'], [m('brushed', '#c8a040'), m('brushed', '#c8ced6'), m('gunmetal', '#2a2c30')], [
+  box(.6, .5, .25, 0, .25, 0, 0, { round: .06 }), box(.62, .04, .27, 0, .48, 0, 1, { round: .015 }), box(.62, .04, .27, 0, .03, 0, 1, { round: .015 }),
+  tor(.19, .045, 0, .65, 0, 1, { rot: [-PI / 2, 0, 0], arc: PI, seg: 12, tubSeg: 24 }), ...[-1, 1].map(s => cyl(.045, .2, s * .19, .56, 0, 1, { seg: 16 })),
+  cyl(.045, .01, 0, .28, .126, 2, { rot: [PI / 2, 0, 0], seg: 16 }), box(.028, .09, .01, 0, .215, .126, 2, { round: 0 })]);
 T('chain', 'tools', .5, ['chain', 'chains', 'shackle'], [m('gunmetal', '#5a6068')], Array.from({ length: 6 }, (_, i) => tor(.08, .025, -.4 + i * .16, .1, 0, 0, { rot: [i % 2 ? 0 : Math.PI / 2, 0, 0], scale: [1.4, 1, 1] })));
 T('rope', 'tools', .4, ['rope', 'coil of rope', 'lasso', 'lariat', 'string', 'cable coil'], [m('fabric', '#c8a06a')], [...[0, .06, .12, .18].map(y => tor(.4, .045, 0, .05 + y, 0, 0, { tubSeg: 32 }))]);
 T('bolt', 'tools', .08, ['bolt', 'screw', 'nail', 'nut and bolt'], [m('brushed', '#9aa2aa')], [cyl(.3, .15, 0, .9, 0, 0, { seg: 6 }), cyl(.12, .8, 0, .42, 0), ...Array.from({ length: 8 }, (_, i) => tor(.12, .02, 0, .1 + i * .085, 0))]);
 T('gear', 'tools', .3, ['gear', 'cog', 'gear wheel', 'cogwheel'], [m('brushed', '#9aa2aa')], [ext(around(32, (a, i) => (i % 4 < 2 ? .5 : .4)), .15, 0, .5, 0, 0, { holes: [around(16, () => .12)] })]);
-T('anvil block', 'tools', .4, ['kettlebell', 'kettlebells', 'kettle bell', 'weight'], [m('gunmetal', '#2a2c30')], [sball(.4, 0, .4, 0, 0, { scale: [1, .95, 1] }), S(tor(.2, .06, 0, .85, 0, 0, { rot: [Math.PI / 2, 0, 0] }))], { blend: .06 });
+T('anvil block', 'tools', .4, ['kettlebell', 'kettlebells', 'kettle bell', 'weight'], [m('gunmetal', '#2a2c30'), m('paint', '#e8c020')], [
+  lathe(smooth([[0, 0], [.25, 0], [.37, .12], [.41, .35], [.38, .55], [.28, .7], [0, .76]], 2), 0, { seg: 40 }),
+  sweep([[-.22, .6, 0], [-.28, .8, 0], [-.2, .98, 0], [0, 1.03, 0], [.2, .98, 0], [.28, .8, 0], [.22, .6, 0]], .055, 0, { sides: 16, smooth: 3 }), cyl(.1, .04, 0, .38, .39, 1, { rot: [PI / 2, 0, 0], seg: 28 })]);
 T('dumbbell', 'sports', .35, ['dumbbell', 'dumbbells', 'barbell', 'weights'], [m('gunmetal', '#2a2c30'), m('brushed', '#9aa2aa')], [cyl(.05, .6, 0, .2, 0, 1, { rot: [0, 0, Math.PI / 2] }), cyl(.2, .16, -.35, .2, 0, 0, { rot: [0, 0, Math.PI / 2], seg: 8 }), cyl(.2, .16, .35, .2, 0, 0, { rot: [0, 0, Math.PI / 2], seg: 8 })]);
 
 // ================================================================ instruments
@@ -1569,8 +1596,10 @@ T('jukebox', 'music', 1.6, ['jukebox', 'jukeboxes', 'juke box', 'music box'], [m
   tor(.37, .025, 0, .6, .2, 1, { arc: PI, tubSeg: 36 }), ...[-1, 1].map(s => box(.05, .58, .42, s * .37, .3, 0, 2, { round: .02 })), box(.5, .2, .02, 0, .2, .2, 3, { round: .01 }), ...Array.from({ length: 6 }, (_, i) => box(.012, .16, .01, -.2 + i * .08, .2, .212, 0, { round: 0 })), box(.4, .06, .02, 0, .44, .2, 2, { round: .01 })]);
 
 // tools
-T('tape measure', 'tools', .08, ['tape measure', 'tape measures', 'measuring tape', 'tape rule', 'retractable tape'], [m('plastic', '#f0c020'), m('plastic', '#1a1a1c'), m('brushed', '#e8e0a0'), m('brushed', '#c8ced6')], [
-  box(.8, .8, .4, 0, .42, 0, 0, { round: .2 }), cyl(.25, .42, -.05, .45, 0, 1, { rot: [PI / 2, 0, 0], seg: 24 }), box(.5, .04, .3, .6, .06, 0, 2, { round: .005 }), box(.04, .12, .3, .84, .1, 0, 3, { round: .005 }), box(.18, .1, .42, .3, .05, 0, 1, { round: .02 })]);
+T('tape measure', 'tools', .08, ['tape measure', 'tape measures', 'measuring tape', 'tape rule', 'retractable tape'], [m('plastic', '#f0c020', { gloss: .5 }), m('rubber', '#1a1a1c'), m('brushed', '#e8e0a0'), m('brushed', '#c8ced6')], [
+  box(.8, .8, .4, 0, .42, 0, 0, { round: .14 }), ...[-1, 1].map(s => cyl(.3, .03, -.02, .44, s * .205, 1, { rot: [PI / 2, 0, 0], seg: 36 })), cyl(.05, .02, -.02, .44, .225, 3, { rot: [PI / 2, 0, 0], seg: 16 }),
+  box(.5, .012, .28, .62, .026, 0, 2, { round: 0 }), ...Array.from({ length: 10 }, (_, i) => box(.006, .003, i % 2 ? .05 : .1, .42 + i * .045, .033, -.09 + (i % 2 ? -.025 : 0), 1, { round: 0 })),
+  box(.02, .1, .3, .875, .07, 0, 3, { round: 0 }), box(.12, .06, .16, .25, .84, 0, 1, { round: .02 }), box(.5, .5, .02, -.02, .5, -.215, 3, { round: .01 })]);
 T('paint roller', 'tools', .4, ['paint roller', 'paint rollers', 'roller', 'paint brush roller', 'decorating roller'], [m('fabric', '#f4f2ee'), m('brushed', '#c8ced6'), m('plastic', '#e8282a'), m('paint', '#3a8ae8')], [
   cyl(.12, .6, .2, .8, 0, 3, { rot: [0, 0, PI / 2], seg: 24 }), cyl(.121, .36, .3, .8, 0, 0, { rot: [0, 0, PI / 2], seg: 24 }), ...tube([[-.12, .8, 0], [-.18, .8, 0], [-.18, .6, 0], [0, .5, 0], [0, .35, 0]], .014, 1), cyl(.05, .34, 0, .18, 0, 2, { seg: 16 })]);
 T('scissors', 'tools', .2, ['scissors', 'pair of scissors', 'shears', 'garden shears', 'clippers', 'snips'], [m('brushed', '#d8dee6'), m('plastic', '#e8282a'), m('brushed', '#a8aeb6')], [
@@ -1615,7 +1644,10 @@ T('newspaper', 'tools', .4, ['newspaper', 'newspapers', 'paper', 'news paper', '
 T('clipboard', 'tools', .3, ['clipboard', 'clipboards', 'clip board', 'checklist', 'to do list', 'form'], [m('wood', '#a8723a'), m('cardboard', '#f8f8f4'), m('brushed', '#c8ced6'), m('paint', '#2a2c30')], [
   box(.72, 1, .02, 0, .5, 0, 0, { round: .02 }), box(.62, .82, .006, 0, .45, .013, 1, { round: 0 }), box(.3, .1, .05, 0, .92, .02, 2, { round: .02 }), ...Array.from({ length: 7 }, (_, i) => [box(.04, .04, .004, -.22, .74 - i * .1, .017, 3, { round: 0 }), box(.34, .012, .004, .06, .74 - i * .1, .017, 3, { round: 0 })]).flat()]);
 T('briefcase', 'tools', .45, ['briefcase', 'briefcases', 'attache case', 'suitcase', 'suitcases', 'luggage', 'case', 'travel case', 'laptop bag'], [m('leather', '#5a3a22'), m('brushed', '#e2b84b'), m('leather', '#3a2416')], [
-  box(1, .72, .24, 0, .36, 0, 0, { round: .05 }), ...tube([[-.16, .72, 0], [-.14, .84, 0], [.14, .84, 0], [.16, .72, 0]], .025, 2), ...[-1, 1].map(s => box(.08, .06, .03, s * .3, .66, .12, 1, { round: .01 })), box(1.01, .02, .245, 0, .62, 0, 2, { round: .005 })]);
+  box(1, .72, .24, 0, .36, 0, 0, { round: .05 }), box(1.01, .02, .245, 0, .62, 0, 2, { round: .005 }), ...[-1, 1].map(s => box(1, .006, .006, 0, .36 + s * .33, s * 0 + .121, 2, { round: 0 })),
+  ...[-1, 1].flatMap(s => [box(.08, .07, .03, s * .3, .64, .125, 1, { round: .01 }), cyl(.014, .01, s * .3, .64, .142, 2, { rot: [PI / 2, 0, 0], seg: 10 })]),
+  sweep([[-.17, .72, 0], [-.16, .82, 0], [-.1, .86, 0], [.1, .86, 0], [.16, .82, 0], [.17, .72, 0]], .028, 2, { sides: 12, smooth: 3, flat: [1, .7] }), ...[-1, 1].map(s => box(.05, .04, .06, s * .17, .73, 0, 1, { round: .01 })),
+  ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sy]) => box(.07, .07, .25, sx * .47, .36 + sy * .32, 0, 1, { round: .02 }))]);
 // clothes
 T('belt', 'clothes', .3, ['belt', 'belts', 'leather belt', 'waist belt', 'utility belt', 'champion belt', 'title belt'], [m('leather', '#5a3a22'), m('brushed', '#e2b84b')], [
   ...(() => { const p = Array.from({ length: 30 }, (_, i) => { const a = i / 29 * PI * 1.6 + .5; return [Math.cos(a) * .4, .06, Math.sin(a) * .4]; }); return p.slice(0, -1).map((a, i) => box(.09, .12, .02, (a[0] + p[i + 1][0]) / 2, .06, (a[2] + p[i + 1][2]) / 2, 0, { rot: [0, -Math.atan2(p[i + 1][2] - a[2], p[i + 1][0] - a[0]), 0], round: .005 })); })(),
