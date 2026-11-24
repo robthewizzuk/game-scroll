@@ -5,6 +5,7 @@
 // Kit use only: games reach it via gs.models.generate.
 import { lazy } from '../lazy.js';
 import { begin, end, forget, loading } from '../slices.js';
+import { holdWorkers } from '../jobs.js';
 import { ASSEMBLE_SCHEMA, decodeSpec, assemble } from './assemble.js';
 import { IN_DIM, OUT_CONT_DIM, CAT_DEFS, SCULPT_KINDS, itemList, encodeInput } from './gen-features.js';
 import { vehicle } from './vehicles.js';
@@ -15,6 +16,7 @@ import { changesOf, planOf, together, change, changeWord, countOf, listOf, arran
 import { styleOf } from './gen-styles.js';
 import { crestFor, isSymbol } from './gen-crests.js';
 import { CREATURE_LIKES, CREATURE_SIZES } from './creature-shapes.js';
+import { warmCreatures } from './creature.js';
 import { Doodle, loadDoodle } from '../doodle.js';
 import { PROPS } from './props.js';
 import { patterned, PATTERN_PHRASE } from './gen-patterns.js';
@@ -1467,6 +1469,7 @@ generate.edit = function edit(thing, words, o = {}) {
  * input and options) is already in the builders' memories and comes back at once.
  */
 generate.make = async function make(input, o = {}) {
+  holdWorkers(30000);   // (more may follow: the next one finds a worker started and warm)
   await model.load();
   if (o.doodle !== false && o.mode !== 'freeform' && !hasPromptText(input) && extractStrokes(input)) await loadDoodle().catch(() => {});   // (a drawing: named by gs.doodle when it is sure)
   while (loading()) await new Promise(r => setTimeout(r, 16));   // (a card being made: after its pass)
@@ -1677,7 +1680,13 @@ generate.known = function known(input) {
 };
 
 /** Preloads the ~416 KB int8 weights so synchronous `generate()` calls never throw `StillLoading`; `{ drawings: true }` also loads the drawing model (gs.doodle, about 440 KB) that names a drawing as a thing. */
-generate.load = (o = {}) => (o.drawings ? Promise.all([model.load(), loadDoodle()]).then(([m]) => m) : model.load());   // (drawings: true also loads gs.doodle's model, which names what is drawn)
+generate.load = (o = {}) => {
+  // (a game that loads it will make things in play: a worker for jobs and one for creatures started and warmed now, while
+  // the card loads, and kept for a while)
+  if (!warmed) { warmed = true; holdWorkers(30000); warmCreatures(); }
+  return o.drawings ? Promise.all([model.load(), loadDoodle()]).then(([m]) => m) : model.load();   // (drawings: true also loads gs.doodle's model, which names what is drawn)
+};
+let warmed = false;
 Object.defineProperty(generate, 'ready', { get: () => model.ready });
 generate.encodeInput = encodeInput;
 generate.runForward = runForward;

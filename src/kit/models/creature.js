@@ -67,6 +67,12 @@ function load(plan) {
   }
   return pr;
 }
+/**
+ * Kit use (gs.models.generate.load): a creature worker started now and given a mouse to sculpt, which it then forgets:
+ * its code compiled and run once, so the first animal asked for in play neither waits for the worker to start nor runs
+ * on its first, slower code (an elephant: 0.8 s cold, 0.5 s after a mouse). Nothing is kept or saved from it.
+ */
+export function warmCreatures() { if (canRunCreature()) runCreature(job(planOf({ like: 'mouse' }))).catch(() => {}); }
 // the HELD sculpts used last stay in memory (the rest have their saved copies)
 function tidy() { if (made.size <= HELD) return; for (const [k] of [...made].sort((a, b) => a[1].t - b[1].t).slice(0, made.size - HELD)) { made.delete(k); built.delete(k); } }
 const missing = list => { const out = new Map(); for (const o of list) { const pl = planOf(o); if (!made.has(pl.key)) out.set(pl.key, pl); } return [...out.values()]; };

@@ -15,10 +15,20 @@ const MOST = () => Math.max(1, Math.min(3, (typeof navigator !== 'undefined' && 
 
 // kinds nobody waits for behind a loading screen
 const LOW = new Set(['sound']);
-// a pool of up to most() workers, each made by start() (exported for the kit test: scripts/kit-tests/loading.mjs)
-export function pool(start, most) {
+// a pool of up to most() workers, each made by start(), let go `after` ms with nothing to do (exported for the kit test:
+// scripts/kit-tests/loading.mjs)
+export function pool(start, most, after = 4000) {
   const idle = [], waiting = new Map(), queue = [], slow = [], stats = { started: 0, done: 0, failed: 0, workers: 0 };
-  let workers = 0, off = typeof Worker !== 'function', seq = 0, rest = 0, lows = 0;
+  let workers = 0, off = typeof Worker !== 'function', seq = 0, rest = 0, lows = 0, keepUntil = 0, keepMost = 0;
+  const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  // idle workers let go a few seconds after the last job; kept a while longer when asked (hold): a thing asked for in play
+  // every few seconds then finds workers with their code loaded and warm, not new ones to start (a quarter of a second)
+  const letGo = () => {
+    const keep = clock() < keepUntil ? Math.min(keepMost, idle.length) : 0;
+    for (const w of idle.splice(keep)) { w.terminate(); workers--; }
+    stats.workers = workers;
+    if (keep) rest = setTimeout(letGo, keepUntil - clock() + 10);
+  };
   const over = q => { if (q.low) lows--; };
   function pump() {
     clearTimeout(rest);
@@ -45,10 +55,12 @@ export function pool(start, most) {
       catch (e) { waiting.delete(id); over(q); idle.push(w); stats.failed++; q.rej(e); }   // (something in the job that can't be sent: the caller does it here)
     }
     if (off) for (const q of [...queue.splice(0), ...slow.splice(0)]) { stats.failed++; q.rej(new Error('worker')); }
-    if (!queue.length && !slow.length && !waiting.size) rest = setTimeout(() => { for (const w of idle.splice(0)) { w.terminate(); workers--; } stats.workers = workers; }, 4000);
+    if (!queue.length && !slow.length && !waiting.size) rest = setTimeout(letGo, after);
   }
   return {
     stats, canRun: () => !off,
+    /** Keeps up to most idle workers for ms more (from now), not the usual few seconds. */
+    hold(ms, most = Infinity) { keepUntil = Math.max(keepUntil, clock() + ms); keepMost = most; },
     run(kind, data, transfer = []) {
       if (off) return Promise.reject(new Error('worker'));
       stats.started++;
@@ -79,6 +91,12 @@ export const canRun = work.canRun, canRunNav = maps.canRun;
  * or there are no workers, and the caller then does the work itself.
  */
 export const run = work.run;
+/**
+ * Things will be asked for in play for a while (gs.models.generate.make): the workers for jobs (a thing's textures go to
+ * several at once) and one for creatures (a creature is one job; a worker's memory is not given back while it lives, and
+ * a big animal's sculpt takes a lot) stay started for ms after their last job, not a few seconds.
+ */
+export const holdWorkers = (ms = 30000) => { work.hold(ms); beasts.hold(ms, 1); };
 /** The same for a path map (nav-worker.js): data { pos, idx, cfg }, the answer the map's bytes. */
 export const runNav = (data, transfer) => maps.run('nav', data, transfer);
 /** The same for a creature (creature-worker.js): data its plan, the answer its sculpted piece. canRunCreature(): is there a worker for it? */
