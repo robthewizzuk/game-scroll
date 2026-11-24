@@ -5457,7 +5457,7 @@ export interface ModelsPart {
    * points grip, fore (the left hand), muzzle, eject, sight, stock; userData.weapon { kind, hands, long, melee, length, upright }. A few draws each;
    * the same weapon asked for again shares its shapes. finish: the colour of its polymer parts. wield(person) holds it.
    */
-  weapon(kind?: WeaponKind, o?: { finish?: string | null; metal?: string | null; seed?: number; shadows?: boolean; style?: 'round' | 'heater' | 'kite' | null }): Loose & { points: Record<'grip' | 'fore' | 'muzzle' | 'eject' | 'sight' | 'stock', Loose | null> & { nock?: Loose }; wield(person: Loose): Wield;
+  weapon(kind?: WeaponKind, o?: { finish?: string | null; metal?: string | null; seed?: number; shadows?: boolean; style?: 'round' | 'heater' | 'kite' | 'lance' | 'javelin' | 'harpoon' | null }): Loose & { points: Record<'grip' | 'fore' | 'muzzle' | 'eject' | 'sight' | 'stock', Loose | null> & { nock?: Loose }; wield(person: Loose): Wield;
     /** A bow's: draws it (k 0..1, or the string to a point in the world: the drawing hand); load(arrow) puts an arrow on the string. */ pull?(k?: number, point?: Loose): Loose; load?(arrow?: Loose | null): Loose; draw?: number; arrow?: Loose | null };
   /** The weapons there are. */
   readonly weapons: readonly WeaponKind[];

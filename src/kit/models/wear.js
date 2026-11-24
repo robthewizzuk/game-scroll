@@ -49,9 +49,11 @@ export function curvature(geo) {
  */
 export function wear(mesh, { edges = .6, edgeColour = null, dirt = .5, dirtColour = '#2e261c', ground = .4, moss = 0, mossColour = '#4d6b2a', snow = 0, creep = 0, seed = 0, split = true } = {}) {
   let g = mesh.geometry;
-  if (split && g.attributes.position.count < 3000) {
-    // more corners to put wear on, the shape kept (flatOnly)
-    try { g = LoopSubdivision.modify(g, g.attributes.position.count < 600 ? 2 : 1, { split: true, flatOnly: true, preserveEdges: true, maxTriangles: 20000 }); } catch (e) { /* keep the original */ }
+  const tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
+  if (split && tris < 600) {
+    // more corners to put wear on, the shape kept (flatOnly); only a coarse part, and to about 3,000 triangles at most:
+    // a part already fine enough has the points (a snowy bowl of ramen was 215,000 triangles when every part was split)
+    try { g = LoopSubdivision.modify(g, tris < 100 ? 2 : 1, { split: true, flatOnly: true, preserveEdges: true, maxTriangles: 3000 }); } catch (e) { /* keep the original */ }
   } else g = g.clone();
   if (!g.attributes.normal) g.computeVertexNormals();
   g.computeBoundingBox();
