@@ -626,3 +626,30 @@ import * as T from 'three';
   assert.equal(key(a.userData.generatedSpec), key(b.userData.generatedSpec), 'generate() with same: true too');
   console.log('gs.models.generate: seeds vary builder things, same: true keeps them ok');
 }
+
+// Counts and lists: 'three apples' is three, 'a pile of apples' a heap, 'a cat, a dog and a mouse' all three
+{
+  const { generate } = await import('../../src/kit/models/generate.js');
+  const { countOf, listOf } = await import('../../src/kit/models/gen-change.js');
+  assert.deepEqual(countOf('three apples'), { n: 3, asked: 3, how: 'group', rest: 'apples' });
+  assert.equal(countOf('12 barrels').n, 12); assert.equal(countOf('a hundred apples').n, 12, 'at most twelve made'); assert.equal(countOf('a hundred apples').asked, 100);
+  assert.equal(countOf('a pile of apples').how, 'pile'); assert.equal(countOf('a stack of crates').how, 'stack'); assert.equal(countOf('a pair of boots').n, 2);
+  for (const one of ['a two headed dragon', 'a three storey house', 'a red apple', 'apples']) assert.equal(countOf(one), null, one + ' is not a count');
+  assert.deepEqual(listOf('a cat, a dog and a mouse'), ['a cat', 'a dog', 'a mouse']);
+  assert.equal(listOf('a sword and a shield and a helmet').length, 3);
+  assert.equal(listOf('a dog and a cat'), null, 'two things stay a pair');
+  assert.equal(listOf('a table with a teapot, a cup and a plate on it'), null, 'a list inside another join is that join');
+  assert.equal(generate.spec('three apples', { seed: 1 }).count.n, 3);
+  assert.ok(!generate.spec('a pile of coins', { seed: 1 }).count, "a thing's own name is not a count");
+  assert.ok(!generate.spec('a bunch of grapes', { seed: 1 }).count, "a thing's own name is not a count");
+  const l = generate.spec('a cat, a dog and a mouse', { seed: 1 }).list;
+  assert.deepEqual(l.map(x => x.kind), ['cat', 'dog', 'mouse'], 'each of a list made as itself');
+  const g = generate('three red apples', { seed: 2, res: 16 }), apples = g.children;
+  assert.ok(apples.length === 3 && g.userData.count.made === 3, 'three apples are three');
+  assert.equal(g.userData.generatedSpec.colour, '#c82d2d', 'and red, as said');
+  const pile = generate('a pile of apples', { seed: 2, res: 16 }), ys = pile.children.map(c => c.position.y);
+  assert.ok(pile.children.length === 7 && Math.max(...ys) > Math.min(...ys), 'a pile has some on top of others');
+  const same = generate('four apples', { seed: 2, same: true, res: 16 });
+  assert.equal(same.children.filter(c => c.children[0]?.geometry === same.children[0].children[0]?.geometry).length, 4, 'same: true: four copies of one apple');
+  console.log('gs.models.generate: counts and lists ok');
+}
