@@ -558,3 +558,27 @@ import * as T from 'three';
     ['a motorhome', 'motorhome'], ['a hutch', 'chicken coop'], ['pebbles', 'pebbles'], ['a donut', 'donut'], ['a violin', 'violin'], ['a crab', 'crab'], ['a rock', 'rock'], ['a caravan', 'caravan']])
     assert.equal(generate.spec(p, { seed: 1 }).thing, want, `${p} makes a ${want}`);
 }
+
+// small fixes from the 10,000-thing review: a colour, a metal or a stuff that is the thing ('an orange and a peanut', 'a ruby
+// made of paper'), two words run together ('sledgehammer'), snow without a flood of triangles, a spear that shows
+{
+  const { generate } = await import('../../src/kit/models/generate.js'); await generate.load();
+  const thingOf = o => o.userData.generatedSpec.thing || o.userData.generatedSpec.kind;
+  const pair = generate('an orange and a peanut', { seed: 1 }).userData.generatedSpec;
+  assert.ok(pair.thing === 'orange' && pair.with?.spec?.thing === 'peanut', `an orange and a peanut: both (${pair.thing} with ${pair.with?.spec?.thing})`);
+  const cane = generate('a candy cane and a ruby', { seed: 1 }).userData.generatedSpec;
+  assert.ok(cane.thing === 'candy cane' && cane.with?.spec?.thing === 'ruby', 'a candy cane and a ruby: both, the cane not melted into the ruby');
+  const crown = generate('a gold and silver crown', { seed: 1 }).userData.generatedSpec;
+  assert.ok(!crown.with, 'a gold and silver crown: one crown, its colours');
+  for (const [p, want] of [['a ruby made of paper', 'ruby'], ['an amethyst made of lego', 'amethyst'], ['an ice cream made of ice', 'ice cream']]) assert.equal(thingOf(generate(p, { seed: 1 })), want, `${p}: the thing, not the stuff`);
+  assert.equal(generate.understood('a sledgehammer').thing, 'hammer', 'a sledgehammer is a hammer, not a sledge');
+  const tris = o => { let n = 0; o.traverse(m => { if (m.isMesh) n += (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3; }); return n; };
+  const plain = tris(generate('a ramen', { seed: 1 })), snowy = tris(generate('a snowy ramen', { seed: 1 }));
+  assert.ok(snowy < plain * 4, `snow on a bowl of ramen: ${snowy} triangles, ${plain} without (it was 215,000)`);
+  const { weapon } = await import('../../src/kit/models/weapons.js'), sp = weapon('spear'), bb = new T.Box3().setFromObject(sp), sz = bb.getSize(new T.Vector3());
+  assert.ok(Math.min(sz.x, sz.z) > .04 && sz.y > 2.2, `a spear thick enough to see (${sz.x.toFixed(3)} by ${sz.y.toFixed(2)})`);
+  const len = st => new T.Box3().setFromObject(weapon('spear', { style: st })).getSize(new T.Vector3()).y;
+  assert.ok(len('lance') > 3.2 && len('javelin') > 2.2 && len('harpoon') > 2.1, 'a lance, a javelin and a harpoon each their own');
+  assert.equal(generate.spec('a jousting lance', { seed: 1 }).options?.style, 'lance', 'a lance asked for is a lance');
+  assert.equal(generate('a sledgehammer', { seed: 3 }).userData.generatedSpec.materials[0][0], generate('a hammer', { seed: 3 }).userData.generatedSpec.materials[0][0], 'a sledgehammer looks like a hammer (not a sled\'s runes)');
+}

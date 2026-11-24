@@ -184,12 +184,35 @@ const KINDS = {
     b.cyl('iron', .0, .016, .04, [0, .555, 0], 0, 8);
     return { grip: [0, 0, 0], fore: null, muzzle: [0, .48, 0], eject: null, sight: [0, 0, 0], length: .62, upright: true };
   } },
-  spear: { hands: 2, melee: true, make(b) {
-    b.cyl('ash', .014, .016, 2.0, [0, .4, 0], 0, 10);                                            // the shaft, from behind the hand to the head
-    b.cyl('iron', .016, .018, .1, [0, 1.42, 0], 0, 10); b.cyl('iron', .012, .016, .05, [0, -.62, 0], 0, 8);   // the socket and the butt cap
-    b.add('blade', new CylinderGeometry(.0, .032, .2, 4), [0, 1.57, 0], [0, 0, 0], [1, 1, .16]);  // a leaf head, flat
-    b.add('blade', new CylinderGeometry(.032, .012, .06, 4), [0, 1.44, 0], [0, 0, 0], [1, 1, .16]);
-    return { grip: [0, 0, 0], fore: [0, .5, 0], muzzle: [0, 1.62, 0], eject: null, sight: [0, 0, 0], length: 2.3, upright: true };
+  // a spear (style 'lance' | 'javelin' | 'harpoon'): at 1.4 cm across and two and a half metres long the old spear, a
+  // lance or a harpoon hardly showed in a picture of it whole, so a stout shaft and a broad head, and each its own
+  spear: { hands: 2, melee: true, make(b, r, style) {
+    if (style === 'lance') {   // a jousting lance: a long tapered shaft, a cone of iron over the hand, a blunt point
+      b.cyl('hide', .032, .032, .34, [0, -.05, 0], 0, 12); b.cyl('iron', .034, .03, .06, [0, -.25, 0], 0, 12);   // the grip and the butt
+      b.cyl('iron', .036, .16, .22, [0, .24, 0], 0, 20); b.ring('iron', .16, .008, [0, .13, 0], [Z, 0, 0]);       // the vamplate, wide towards the hand
+      b.cyl('ash', .016, .055, 2.7, [0, 1.7, 0], 0, 14);                                                          // the shaft
+      for (let i = 0; i < 6; i++) { const y = .55 + i * .4, rr = .055 - (y - .35) / 2.7 * .039 + .002; b.cyl('red', rr, rr + .002, .16, [0, y, 0], 0, 14); }   // painted bands
+      b.cyl('iron', .006, .018, .1, [0, 3.1, 0], 0, 10);
+      return { grip: [0, 0, 0], fore: null, muzzle: [0, 3.15, 0], eject: null, sight: [0, 0, 0], length: 3.45, upright: true };
+    }
+    b.cyl('ash', .019, .022, 2.0, [0, .4, 0], 0, 12);                                              // the shaft, from behind the hand to the head
+    b.cyl('iron', .022, .024, .12, [0, 1.42, 0], 0, 12); b.cyl('iron', .016, .022, .05, [0, -.62, 0], 0, 10);   // the socket and the butt cap
+    if (style === 'harpoon') {   // a narrow head with two barbs turned back, and a line tied on with a coil of it
+      b.add('blade', new CylinderGeometry(.0, .03, .2, 4), [0, 1.58, 0], [0, 0, 0], [1, 1, .3]);
+      for (const s of [-1, 1]) b.box('iron', .012, .12, .012, [s * .04, 1.5, 0], [0, 0, s * .45], .002);
+      b.cyl('iron', .02, .02, .12, [0, 1.44, 0], 0, 10); b.ring('string', .028, .006, [0, 1.36, 0], [Z, 0, 0]);
+      for (let i = 0; i < 4; i++) b.ring('string', .07, .008, [.04, -.4 + i * .02, 0], [Z, 0, 0]);         // the coil of line on the shaft
+      return { grip: [0, 0, 0], fore: [0, .5, 0], muzzle: [0, 1.68, 0], eject: null, sight: [0, 0, 0], length: 2.3, upright: true };
+    }
+    if (style === 'javelin') {   // to throw: a long slim iron point and a cord grip at its balance
+      b.cyl('string', .025, .025, .22, [0, .3, 0], 0, 10);
+      b.cyl('iron', .0, .022, .3, [0, 1.63, 0], 0, 8);
+      return { grip: [0, .3, 0], fore: null, muzzle: [0, 1.78, 0], eject: null, sight: [0, 0, 0], length: 2.4, upright: true };
+    }
+    for (const y of [-.08, .08, .52, .62]) b.cyl('hide', .024, .024, .03, [0, y, 0], 0, 10);       // the bindings where the hands go
+    b.add('blade', new CylinderGeometry(.0, .045, .26, 4), [0, 1.61, 0], [0, 0, 0], [1, 1, .2]);  // a leaf head, flat
+    b.add('blade', new CylinderGeometry(.045, .016, .07, 4), [0, 1.445, 0], [0, 0, 0], [1, 1, .2]);
+    return { grip: [0, 0, 0], fore: [0, .5, 0], muzzle: [0, 1.74, 0], eject: null, sight: [0, 0, 0], length: 2.36, upright: true };
   } },
   staff: { hands: 2, melee: true, make(b) {
     b.cyl('oak', .018, .02, 1.8, [0, .25, 0], 0, 10); b.cyl('iron', .022, .022, .06, [0, 1.12, 0], 0, 10); b.cyl('iron', .022, .02, .06, [0, -.62, 0], 0, 10);

@@ -648,6 +648,10 @@ function readPrompt(text) {
     if (later) { if (at !== last) return raw; swaps.push({ word: w, as: LATER[later][0], later: true }); return LATER[later][0]; }   // ('a witch': a witch hat, not yet a witch)
     if (forms.some(f => NAMED_COLOUR[f] || THING_STUFF[f]) && !(at === last && map.has(w))) return raw;   // (a colour or a stuff, unless it is the thing: 'a ruby' is a red gem, 'a ruby sword' a red sword)
     let hit = forms.map(f => map.get(f)).find(Boolean), word = w;
+    if (hit && !hit.sure && w.length >= 7) for (let i = 3; i <= w.length - 4; i++) {   // two words run together, the map's guess only the first and the last a name it knows ('sledgehammer' a hammer, not a sledge)
+      const a = w.slice(0, i), b = w.slice(i);
+      if (formsOf(a).includes(hit.as) && formsOf(b).some(f => all1.has(f))) { swaps.push({ word: w, as: b }); return b; }   // (the first left out: 'sledge' read as well gave the hammer a sled's runes)
+    }
     if (!hit && forms.some(f => words.has(f))) return raw;   // (a word it read: 'lion' it read only in 'lion beast', so the map has it)
     if (!hit && w.length >= 6 && !realWord(net, w)) {   // two words run together ('firetruck', 'icecream'): both halves ones it knows
       const knows = p => p.length >= 3 && formsOf(p).some(f => words.has(f) || map.has(f));
@@ -713,7 +717,7 @@ const SCULPT_SIZE = { sword: 1, dagger: .35, axe: .75, hammer: .45, shield: .75,
 const PLAIN_LOOK = new Set('a an the some one my your this that plain simple normal basic regular ordinary standard classic new old clean'.split(' '));
 function plainOf(said, nm) {
   const own = new Set(nm ? nm.name.split(' ') : []);
-  return tokens(said).every(w => own.has(w) || PLAIN_LOOK.has(w) || changeWord(w) || NAMED_COLOUR[w] || METAL_WORD[w] || THING_STUFF[w] || COLOUR_WORD.test(w) || formsOf(w).some(f => own.has(f)));
+  return tokens(said).every(w => own.has(w) || PLAIN_LOOK.has(w) || changeWord(w) || NAMED_COLOUR[w] || METAL_WORD[w] || THING_STUFF[w] || COLOUR_WORD.test(w) || formsOf(w).some(f => own.has(f)) || [...own].some(n => w.length > n.length + 2 && w.endsWith(n)));   // (a word run into its name is the name: 'sledgehammer')
 }
 const PAINTED = new Set(['paint', 'plain', 'polymer']);   // (a sculpt's coloured parts: what a stuff it is made of covers)
 function builderSpec(spec, input, o) {
@@ -791,6 +795,7 @@ function builderSpec(spec, input, o) {
   if (out.domain === 'weapon' && out.colour) { out.finish = out.colour; delete out.colour; }
   if (out.domain === 'building' && words.some(w => /^(cabin|cabins|hut|huts|shack|shacks|bungalow|bungalows|shed)$/.test(w))) out.options = { floors: 1, w: 7, d: 5.5, ...(out.options || {}) };   // (a log cabin is one storey)
   if (out.domain === 'building' && words.some(w => /^logs?$/.test(w))) { out.kind = 'timber'; out.options = { ...(out.options || {}), logs: true }; }   // (a log cabin or house: walls of logs)
+  if (out.domain === 'weapon' && out.kind === 'spear') { const st = ['lance', 'javelin', 'harpoon'].find(s => words.includes(s) || words.includes(s + 's')); if (st) out.options = { ...(out.options || {}), style: st }; }   // (a lance was the plain spear)
   if (out.domain === 'vehicle' && out.kind) {
     const styles = vehicle.kinds?.[out.kind] || [], more = STYLE_WORD[out.kind] || {};
     const st = styles.find(s => words.includes(s) || words.includes(s + 's')) ?? words.map(w => more[w]).find(Boolean)
@@ -949,6 +954,16 @@ function isThing(text) {
   return all.some((w, i) => !PLAIN.has(w) && !LIKE.has(w) && !NAMED_COLOUR[w] && !METAL_WORD[w] && (!THING_STUFF[w] || i === all.length - 1) && formsOf(w).some(f => words.has(f) || map?.has(f) || THING_NAME().has(f)));
 }
 
+// a side of a prompt that is a thing: isThing(), or a name that is also a colour, a metal or a stuff, said as a thing
+// beside another said so too ('an orange and a peanut', 'a candy cane and a ruby'; not 'a gold and silver crown'), or
+// anyhow before 'made of' ('gold made of ice', 'a ruby made of paper'): then it is the thing, not how the other side looks
+// (an orange peanut), and the stuff after 'made of' not a thing of its own. (planOf drops the 'an' of 'an orange')
+const articled = (side, whole) => new RegExp(`\\b(a|an|the|one|some|two|three) ${tokens(side).join(' ')}\\b`).test(tokens(whole).join(' '));
+const thingSaid = (text, other, how, whole) => {
+  if (isThing(text)) return true;
+  const t = tokens(text), n = namedIn(text);
+  return !!n && n.at + n.words === t.length && (how === 'made' || (articled(text, whole) && articled(other, whole)));
+};
 // whether words ask for a size ('a tiny frog', 'a giant rock'): together() then leaves it as asked
 const BRICKS = /^\W*(?:toy )?(?:lego|legos|lego bricks|lego blocks|toy bricks)\W*$/;
 const sized = text => { const c = changesOf(text); return c.long !== 1 || c.scale.some(v => v !== 1); };
@@ -959,10 +974,10 @@ export function generate(input, o = {}) {
   if (text) {
     // two things in one prompt ('a sword with a dragon on it', 'a cat on a table', 'a dog and a cat'), or one made of something
     const plan = planOf(text, keep()), asked = said ? planOf(said, keep()) : plan, same = !!asked.other === !!plan.other;
-    if (plan.other && isThing(plan.prompt)) {
+    if (plan.other && thingSaid(plan.prompt, plan.other, plan.how, text)) {
       if (plan.how === 'made' && BRICKS.test(plan.other)) return generate(withPrompt(input, 'lego ' + plan.prompt), { ...o, said: same ? 'lego ' + asked.prompt : undefined });   // ('made of lego': built from toy bricks, gen-styles.js)
       if (plan.how === 'made') { const st = stuffOf(plan.other); if (st) return generate(withPrompt(input, plan.prompt), { ...st, ...o, said: same ? asked.prompt : undefined }); }
-      else if (isThing(plan.other) || (plan.how === 'with' && crestFor(same ? asked.other : plan.other))) {
+      else if (thingSaid(plan.other, plan.prompt, plan.how, text) || (plan.how === 'with' && crestFor(same ? asked.other : plan.other))) {
         // (a crest that is a symbol, 'a shield with a star on it', is drawn in code: no second thing made for it; an animal
         // drawn as a crest is made only if it stands on the thing instead, 'a table with a cat on it')
         const words = same ? asked.other : plan.other, crest = plan.how === 'with' ? crestFor(words) : null, o2 = { ...o, colour: undefined, color: undefined, stuff: undefined, said: same ? asked.other : undefined };
