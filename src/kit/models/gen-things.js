@@ -2177,6 +2177,213 @@ T('platypus', 'animals', .5, ['platypus', 'platypuses', 'duck billed platypus', 
   ...[-1, 1].flatMap(s => [-.12, .15].map(x => S({ puff: [[-.05, 0], [.06, 0], [.08, .08], [-.06, .08]], depth: .02, slot: 1, at: [x, .01, s * .2], rot: [-PI / 2, 0, 0] }))), ...[-1, 1].flatMap(s => [scap([.15, .1, s * .14], [.15, .02, s * .19], .035, 0), scap([-.15, .1, s * .14], [-.15, .02, s * .19], .035, 0)]),
   ball(.018, .38, .23, .08, 2), ball(.018, .38, .23, -.08, 2)], { blend: .04 });
 
+// ================================================================ cousins
+// Names that were taught on the thing beside them and so made it exactly: a bagel was an iced donut, a cello a violin, a
+// stop sign a wooden signpost, a lobster a crab. Each is its own thing now, drawn here (often from its cousin's shapes).
+// take() moves the names off the cousin; C() makes one from the cousin's shapes and materials, changed by o.shapes and
+// o.materials. (New things go at the end: the item head numbers the things in order, and one taught before they were here
+// makes them by name until the next training.)
+const thingAt = key => THINGS.find(t => t.key === key);
+const take = (key, names) => { const t = thingAt(key); if (!names.some(n => t.names.includes(n))) throw new Error(`gen-things: ${key} has none of ${names}`); t.names = t.names.filter(n => !names.includes(n)); return t; };
+const C = (key, base, size, names, o = {}) => { const b = take(base, names); T(key, o.family || b.family, size, names, o.materials ? o.materials(b.materials) : b.materials, o.shapes ? o.shapes(b.shapes) : b.shapes, { view: b.view, blend: b.blend, res: b.res, tile: b.tile, ...o.t }); };
+const swap = (list, at) => list.map((x, i) => at[i] || x);
+// a shape moved by d (capsules and sweeps by their points)
+const moved = (s, d) => { const add = p => p.map((v, i) => v + d[i]); return s.capsule ? { ...s, capsule: s.capsule.map(add) } : s.sweep ? { ...s, sweep: s.sweep.map(add) } : { ...s, at: add(s.at || [0, 0, 0]) }; };
+
+// ---- food
+take('donut', ['bagel']);
+T('bagel', 'food', .11, ['bagel', 'bagels', 'sesame bagel'], [CRUST('#c8864a', '#8a4e22'), m('crust', '#f0dcae', { dark: '#c8a870', flour: 0 })], [
+  tor(.27, .17, 0, .15, 0, 0, { scale: [1, .82, 1], seg: 48, tubSeg: 24 }),
+  ...Array.from({ length: 46 }, (_, i) => { const a = i * 2.39996, b = -1.15 + 2.3 * ((i * .7549 + .3) % 1), r = .27 + .17 * Math.sin(b), y = .15 + .17 * .82 * Math.cos(b);
+    return ball(.016, Math.cos(a) * r, y + .004, Math.sin(a) * r, 1, { scale: [1.7, .55, 1], rot: [0, -a, 0], seg: 6 }); })]);
+take('ketchup bottle', ['mustard', 'mustard bottle']);
+T('mustard bottle', 'food', .2, ['mustard', 'mustard bottle', 'mustard bottles', 'yellow mustard'], [m('plastic', '#e8b818', { gloss: .8 }), m('plastic', '#f4f0e6'), m('plastic', '#c8241a', { gloss: .7 })], (() => {
+  const k = thingAt('ketchup bottle').shapes;
+  return [k[0], { ...k[1], slot: 2 }, { ...k[2], slot: 2 }, k[3], ...tube(Array.from({ length: 9 }, (_, i) => [-.16 + i * .04, .42 + (i % 2 ? .05 : -.05), .29]), .016, 0)];
+})());
+take('hot dog', ['corn dog']);
+T('corn dog', 'food', .24, ['corn dog', 'corn dogs', 'corndog', 'battered sausage'], [CRUST('#d89a40', '#9a5a1e'), m('wood', '#e8c890'), m('plastic', '#f0c020', { gloss: .7 })], [
+  S(cap([0, .42, 0], [0, .9, 0], .12, 0)), S(ball(.12, 0, .86, 0, 0, { scale: [1, .9, 1] })), cyl(.018, .5, 0, .25, 0, 1, { seg: 10 }),
+  ...tube(Array.from({ length: 9 }, (_, i) => { const a = i * .9; return [Math.sin(a) * .12, .48 + i * .05, Math.cos(a) * .12]; }), .016, 2, true)], { blend: .02 });
+take('mango', ['papaya']);
+T('papaya', 'food', .2, ['papaya', 'papayas', 'pawpaw', 'paw paw'], [m('peel', '#f0b23a', { second: '#7a9a3a', speck: '#f4d070', streaks: .8, specks: .2, gloss: .45 }), STALK('#6a5a2a')], [
+  lathe(smooth([[0, 0], [.12, .02], [.24, .1], [.3, .26], [.3, .46], [.26, .64], [.18, .8], [.1, .9], [.04, .94], [0, .94]]), 0, { seg: 48, ribs: 5, rib: .02 }), cylT(.03, .04, .06, 0, .96, 0, 1, { seg: 10 })]);
+for (const [key, names, size, peel, shape] of [
+  ['plum', ['plum', 'plums', 'damson', 'greengage'], .055, m('peel', '#4a1c46', { second: '#7a3a6a', speck: '#b8a0c8', streaks: .45, specks: .15, gloss: .3 }), [.92, 1.06, .9]],
+  ['apricot', ['apricot', 'apricots'], .05, m('peel', '#f0a03a', { second: '#e06a2a', speck: '#f4c880', streaks: .5, specks: .15, gloss: .15 }), [1, .96, .94]],
+  ['nectarine', ['nectarine', 'nectarines'], .07, m('peel', '#d03a2a', { second: '#f0b03a', speck: '#f4d080', streaks: .7, specks: .1, gloss: .65 }), [1, 1, 1]]])
+  C(key, 'peach', size, names, { materials: ms => swap(ms, { 0: peel }), shapes: s => s.map((x, i) => i === 0 ? { ...x, scale: shape } : x) });
+take('peanut', ['pistachio']);
+T('pistachio', 'food', .025, ['pistachio', 'pistachios', 'pistachio nut'], [m('peel', '#e2cca2', { second: '#c8a878', speck: '#a8885a', streaks: .5, specks: .4, gloss: .1 }), m('peel', '#8aa840', { second: '#7a3a5a', speck: '#c8d070', streaks: .6, specks: .1, gloss: .2 })], [
+  sball(.3, 0, .3, 0, 0, { scale: [1.45, 1, 1] }), S(box(.7, .2, .11, 0, .6, 0, 0, { cut: true, round: .03 })), S(box(.3, .3, .1, .3, .5, 0, 0, { cut: true, round: .03, rot: [0, 0, -.6] })),
+  sball(.27, 0, .31, 0, 1, { scale: [1.38, 1, .9] }), sball(.12, -.1, .52, 0, 1, { scale: [2, .6, .8] })], { blend: .015 });
+
+// ---- kitchen and home
+take('fork', ['knife and fork']);
+T('knife and fork', 'kitchen', .22, ['knife and fork', 'knife fork', 'cutlery set', 'knives and forks'], [m('brushed', '#c8ced6'), m('brushed', '#b0b6be')], [
+  ...thingAt('fork').shapes.map(s => moved(s, [0, 0, -.13])),
+  cap([-.47, .1, .13], [-.06, .065, .13], .032, 1, { scale: [1, .7, 1] }), ext([[-.08, -.028], [.36, -.03], [.44, -.006], [.42, .014], [.3, .03], [-.08, .028]], .012, 0, .062, .13, 0, { rot: [-PI / 2, 0, 0], bevel: .003 })]);
+take('milk churn', ['butter churn']);
+T('butter churn', 'kitchen', .9, ['butter churn', 'butter churns', 'wooden churn'], [m('wood', '#a87a4a'), m('gunmetal', '#4a4c50'), m('wood', '#d8b888')], [
+  lathe(smooth([[0, 0], [.2, 0], [.21, .02], [.19, .4], [.15, .74], [.155, .76], [0, .76]], 2), 0, { seg: 32, ribs: 14, rib: .006 }), ...[.06, .38, .68].map((y, i) => tor([.205, .19, .157][i], .012, 0, y, 0, 1, { tubSeg: 36, seg: 6 })),
+  lathe([[0, .76], [.17, .76], [.17, .79], [.06, .81], [0, .81]], 0, { seg: 28 }), cyl(.018, .42, 0, 1, 0, 2, { seg: 12 }), ball(.035, 0, 1.22, 0, 2, { scale: [1, .8, 1] }), ...[-1, 1].map(s => box(.03, .06, .02, s * .22, .5, 0, 1, { round: .005 }))]);
+take('window', ['porthole']);
+T('porthole', 'places', .5, ['porthole', 'portholes', 'ship window', 'round ship window'], [m('brushed', '#c8a040'), GLASS('#8ab8d0', .45), m('brushed', '#a8803a'), m('paint', '#2a3a4a')], [
+  cyl(.5, .02, 0, .5, -.02, 3, { rot: [PI / 2, 0, 0], seg: 48 }), tor(.4, .07, 0, .5, .03, 0, { rot: [PI / 2, 0, 0], seg: 12, tubSeg: 56 }), tor(.33, .025, 0, .5, .075, 2, { rot: [PI / 2, 0, 0], seg: 8, tubSeg: 48 }),
+  cyl(.34, .012, 0, .5, .06, 1, { rot: [PI / 2, 0, 0], seg: 48 }), ...ring(10, a => ball(.03, Math.cos(a) * .4, .5 + Math.sin(a) * .4, .1, 2, { seg: 10, scale: [1, 1, .6] })),
+  box(.1, .12, .06, -.46, .5, .05, 2, { round: .02 }), cyl(.025, .14, -.5, .5, .05, 2, { seg: 12 }), box(.08, .06, .06, .47, .5, .07, 2, { round: .015 }), cap([.5, .5, .1], [.6, .5, .1], .022, 2)]);
+take('chalkboard', ['cork board', 'notice board', 'pin board']);
+T('cork board', 'tools', 1.2, ['cork board', 'cork boards', 'corkboard', 'notice board', 'noticeboard', 'pin board', 'pinboard', 'bulletin board'], [m('cardboard', '#b8875a'), m('wood', '#8a5a32'), m('plastic', '#f8f8f4'), m('plastic', '#d82a2a', { gloss: .8 }), m('paint', '#f4e070'), m('plastic', '#2a7ad8', { gloss: .8 })], [
+  ...thingAt('chalkboard').shapes.slice(0, 5),
+  ...[[-.3, .78, .22, .26, .06, 2, 3], [.02, .84, .2, .14, -.08, 4, 5], [.3, .76, .24, .3, .04, 2, 3], [-.12, .5, .26, .18, -.03, 4, 3], [.22, .48, .18, .16, .1, 2, 5]].flatMap(([x, y, w, h, r, s, pin]) => [
+    box(w, h, .004, x, y, .018, s, { round: 0, rot: [0, 0, r] }), cyl(.012, .012, x - Math.sin(r) * h * .4, y + Math.cos(r) * h * .4, .026, pin, { rot: [PI / 2, 0, 0], seg: 10 }),
+    ...[0, 1, 2].map(i => box(w * .7, .006, .002, x + Math.sin(r) * (i * .04 - .02), y - Math.cos(r) * (i * .04 - .02), .021, 1, { round: 0, rot: [0, 0, r] }))])]);
+take('compass', ['pocket watch']);
+T('pocket watch', 'treasure', .06, ['pocket watch', 'pocket watches', 'fob watch'], [m('brushed', '#d8b050'), m('plastic', '#f8f6f0'), m('plastic', '#1a1a1c'), m('brushed', '#c8a040')], (() => {
+  const w = thingAt('stopwatch').shapes;
+  return [...w.filter((_, i) => i !== 5).map(s => s.slot === 3 ? { ...s, slot: 2 } : s), box(.016, .2, .008, -.06, .5, .094, 2, { rot: [0, 0, 1], round: 0 }),
+    ...Array.from({ length: 19 }, (_, i) => { const t = i / 18, x = .06 + t * .5, y = 1.12 - Math.sin(t * PI * .62) * 1.02; return tor(.026, .007, x, y, -.02, 3, { rot: [PI / 2, i % 2 ? PI / 2 : 0, 0], seg: 6, tubSeg: 12 }); })];
+})());
+take('record player', ['vinyl record', 'record', 'records']);
+T('vinyl record', 'music', .3, ['vinyl record', 'vinyl records', 'record', 'records', 'lp', 'gramophone record'], [m('plastic', '#141416', { gloss: .95 }), m('plastic', '#2a2a2e', { gloss: .6 }), m('paint', '#c8242a'), m('paint', '#f4f2ea')], [
+  cyl(.5, .014, 0, .5, 0, 0, { rot: [PI / 2, 0, 0], seg: 72 }), ...[.2, .26, .32, .38, .44].map(r => tor(r, .002, 0, .5, .008, 1, { rot: [PI / 2, 0, 0], seg: 4, tubSeg: 64 })),
+  cyl(.15, .018, 0, .5, 0, 2, { rot: [PI / 2, 0, 0], seg: 40 }), box(.12, .015, .004, 0, .56, .01, 3, { round: 0 }), box(.08, .01, .004, 0, .44, .01, 3, { round: 0 }), cyl(.012, .022, 0, .5, 0, 1, { rot: [PI / 2, 0, 0], seg: 12 })]);
+
+// ---- music
+C('cello', 'violin', 1.25, ['cello', 'cellos', 'violoncello'], { shapes: s => [...s.filter((_, i) => i !== 17), cap([0, .02, .02], [0, -.16, .02], .008, 3), ball(.012, 0, -.165, .02, 3)] });
+C('double bass', 'violin', 1.85, ['double bass', 'double basses', 'upright bass', 'contrabass', 'string bass'], { materials: ms => swap(ms, { 0: m('wood', '#6a3214', { gloss: .6 }) }),
+  shapes: s => [...s.filter((_, i) => i !== 17).map(x => x.slot === 0 && x.extrude ? { ...x, scale: [1.08, 1, 1.25] } : x), cap([0, .02, .02], [0, -.12, .02], .01, 3), ball(.014, 0, -.125, .02, 3)] });
+take('flute', ['clarinet', 'oboe']);
+T('clarinet', 'music', .66, ['clarinet', 'clarinets', 'oboe', 'oboes', 'bass clarinet', 'cor anglais'], [m('wood', '#1c1816', { gloss: .7 }), m('brushed', '#d8dce0'), m('wood', '#d8c088')], [
+  lathe([[0, 0], [.085, 0], [.08, .015], [.06, .06], [.045, .12], [.034, .2], [.032, .24], [.03, .86], [.026, .9], [.02, .96], [.014, .98], [0, .98]], 0, { seg: 28 }),
+  ...[.24, .45, .62, .86].map(y => tor(.034, .006, 0, y, 0, 1, { tubSeg: 24, seg: 6 })), tor(.084, .006, 0, .005, 0, 1, { tubSeg: 36, seg: 6 }),
+  ...[.3, .36, .42, .52, .58, .7, .76].map(y => tor(.01, .003, 0, y, .03, 1, { rot: [PI / 2, 0, 0], seg: 4, tubSeg: 12 })), ...[[.28, .44], [.5, .6], [.68, .8]].map(([a, b]) => cap([.016, a, .028], [.016, b, .028], .003, 1)),
+  ...[.33, .55].map(y => box(.016, .03, .01, -.02, y, .025, 1, { round: .003 })), box(.022, .07, .006, 0, .96, .016, 2, { round: .002, rot: [.12, 0, 0] }), cyl(.02, .02, 0, .93, 0, 1, { seg: 16 })]);
+take('guitar', ['banjo']);
+T('banjo', 'music', .95, ['banjo', 'banjos'], [m('wood', '#7a4a26', { gloss: .6 }), m('wood', '#a87040'), m('plastic', '#f4eee0'), m('brushed', '#d8dce0'), m('wood', '#2a1a10')], [
+  cyl(.21, .07, 0, .21, 0, 1, { rot: [PI / 2, 0, 0], seg: 48 }), cyl(.195, .006, 0, .21, .037, 2, { rot: [PI / 2, 0, 0], seg: 48 }), tor(.2, .008, 0, .21, .04, 3, { rot: [PI / 2, 0, 0], seg: 6, tubSeg: 48 }),
+  ...ring(18, a => box(.012, .05, .012, Math.cos(a) * .215, .21 + Math.sin(a) * .215, .01, 3, { round: .003, rot: [0, 0, a + PI / 2] })),
+  box(.05, .74, .03, 0, .62, .02, 0, { round: .01 }), box(.054, .62, .008, 0, .68, .038, 4, { round: 0 }), ...Array.from({ length: 14 }, (_, i) => box(.054, .003, .004, 0, .98 - .55 * (1 - Math.pow(.93, i + 1)) / (1 - Math.pow(.93, 14)), .043, 3, { round: 0 })),
+  box(.08, .13, .024, 0, 1.04, .02, 0, { rot: [-.2, 0, 0], round: .012 }), ...[-1, 1].flatMap(s => [0, 1].map(i => cyl(.008, .04, s * .055, 1.0 + i * .06, .02, 3, { rot: [0, 0, PI / 2], seg: 8 }))), cyl(.008, .04, .045, .7, .02, 3, { rot: [0, 0, PI / 2], seg: 8 }),
+  box(.07, .012, .012, 0, .14, .045, 1, { round: .002 }), ext([[-.03, 0], [.03, 0], [.015, .1], [-.015, .1]], .008, 0, -.01, .042, 3, { bevel: .002 }),
+  ...Array.from({ length: 5 }, (_, i) => box(.0022, i === 4 ? .66 : .9, .0022, -.016 + i * .008, i === 4 ? .38 : .5, .048, 3, { round: 0 }))]);
+
+// ---- places and odds and ends
+take('signpost', ['stop sign']);
+T('stop sign', 'places', 2.2, ['stop sign', 'stop signs', 'stop sign post'], [m('galvanised', '#b8bec6'), m('paint', '#c8141e', { gloss: .6 }), m('paint', '#f8f6f0'), m('concrete', '#9a9890')], (() => {
+  const oct = r => Array.from({ length: 8 }, (_, i) => { const a = PI / 8 + i * PI / 4; return [Math.cos(a) * r, Math.sin(a) * r]; });
+  const L = [[[0, 1, 1, .2], [0, .4, .2, .6], [0, .4, 1, .2], [.8, 0, .2, .6], [0, -.2, 1, .2]], [[0, 1, 1, .2], [.4, -.2, .2, 1.4]], [[0, 1, 1, .2], [0, -.2, 1, .2], [0, -.2, .2, 1.4], [.8, -.2, .2, 1.4]], [[0, -.2, .2, 1.4], [0, 1, 1, .2], [0, .4, 1, .2], [.8, .4, .2, .8]]];
+  return [cyl(.022, .76, 0, .38, -.03, 0, { seg: 14 }), cylT(.06, .07, .05, 0, .025, -.03, 3, { seg: 16 }), ext(oct(.27), .012, 0, .92, -.01, 2, { bevel: .002 }), ext(oct(.245), .02, 0, .92, 0, 1, { bevel: .004 }),
+    ...[-1, 1].map(s => cyl(.012, .02, 0, .92 + s * .2, .012, 0, { rot: [PI / 2, 0, 0], seg: 8 })), box(.06, .05, .03, 0, .92, -.035, 0, { round: .005 }),
+    ...L.flatMap((strokes, k) => strokes.map(([x, y, w, h]) => box(w * .07, h * .07, .006, -.165 + k * .105 + (x + w / 2) * .07, .9 + (y + h / 2) * .07, .012, 2, { round: 0 })))];
+})());
+take('tent', ['teepee', 'tipi', 'wigwam']);
+T('teepee', 'places', 3, ['teepee', 'teepees', 'tipi', 'tipis', 'wigwam', 'wigwams', 'tepee'], [m('leather', '#dcc092'), m('wood', '#8a5a32'), m('paint', '#b83a2a'), m('fabric', '#3a2a1e'), m('paint', '#2a5a8a')], [
+  lathe([[0, 0], [.5, 0], [.075, .82], [0, .82]], 0, { seg: 28 }), ...ring(9, a => cap([Math.cos(a) * .46, 0, Math.sin(a) * .46], [-Math.cos(a) * .12, 1.06, -Math.sin(a) * .12], .012, 1)),
+  ext([[-.13, 0], [.13, 0], [.07, .3], [-.07, .3]], .012, 0, .005, .5, 3, { rot: [-.49, 0, 0], bevel: 0 }), ...[[.1, .435, 2], [.16, .405, 4], [.52, .23, 2]].map(([y, r, s]) => tor(r + .006, .014, 0, y, 0, s, { scale: [1, .7, 1], seg: 6, tubSeg: 48 })),
+  ...[-1, 1].map(s => blade([[s * .03, .7, .05], [s * .09, .84, .06], [s * .12, .98, .04]], .07, 0, { normal: [0, 0, 1], thin: .1 }))]);
+take('flag', ['pennant']);
+T('pennant', 'places', 2.2, ['pennant', 'pennants', 'triangle flag', 'triangular flag', 'pennon'], [m('fabric', '#c8243a'), m('brushed', '#c8ced6'), m('brushed', '#e2b84b'), m('fabric', '#f4f2ea')], (() => {
+  const f = thingAt('flag').shapes, pts = Array.from({ length: 9 }, (_, i) => { const t = i / 8; return [.012 + t * .6, .83, Math.sin(t * 5) * .03 * t]; });
+  return [f[0], f[1], sweep(pts, pts.map((_, i) => .15 * (1 - i / 8.6)), 0, { flat: [1, .04], sides: 12, smooth: 3, normal: [0, 0, 1] }), box(.035, .3, .014, .03, .83, 0, 3, { round: .003 }), f[3], f[4]];
+})());
+take('glider', ['hang glider']);
+T('hang glider', 'places', 10, ['hang glider', 'hang gliders', 'hang-glider', 'hang gliding'], [m('fabric', '#d8283a'), m('fabric', '#f2c43a'), m('brushed', '#c8ced6'), m('fabric', '#2a4a8a'), m('plastic', '#f4f2ee', { gloss: .7 })], [
+  ext([[.52, 0], [-.36, -.75], [-.44, -.7], [-.4, 0], [-.44, .7], [-.36, .75]], .008, 0, .72, 0, 0, { rot: [-PI / 2, 0, 0], bevel: .002 }), ext([[.3, 0], [-.2, -.4], [-.24, -.36], [-.22, 0], [-.24, .36], [-.2, .4]], .004, 0, .727, 0, 1, { rot: [-PI / 2, 0, 0], bevel: 0 }),
+  cap([.52, .725, 0], [-.42, .725, 0], .01, 2), ...[-1, 1].flatMap(s => [cap([.52, .725, 0], [-.36, .725, s * .75], .009, 2), cap([.08, .725, 0], [-.1, .725, s * .45], .007, 2)]),
+  ...[-1, 1].map(s => cap([.02, .72, 0], [.14, .28, s * .26], .008, 2)), cap([.14, .28, -.26], [.14, .28, .26], .009, 2), cap([0, .73, 0], [0, .9, 0], .007, 2), ...[-1, 1].map(s => cap([0, .9, 0], [-.36, .725, s * .75], .002, 2)),
+  cap([-.02, .72, 0], [-.08, .44, 0], .005, 3), S(cap([-.36, .42, 0], [-.02, .4, 0], .055, 3)), S(ball(.045, .04, .43, 0, 4)), ...[-1, 1].map(s => cap([.02, .41, s * .04], [.13, .3, s * .1], .012, 3))], { blend: .01 });
+C('motorhome', 'caravan', 7, ['motorhome', 'motorhomes', 'motor home', 'rv', 'camper van', 'campervan', 'camper'], { shapes: s => [
+  ...s.filter((_, i) => ![11, 12, 23, 24, 29, 30, 32, 33, 34, 35, 36, 37, 38].includes(i)).map((x, i) => [20, 21, 22, 26, 27, 28].includes(s.indexOf(x)) ? moved(x, [-.18, 0, 0]) : x),
+  ...[20, 21, 22, 26, 27, 28].map(i => ({ ...moved(s[i], [.48, 0, 0]), ...(s[i].part ? { part: s[i].part + 'f' } : {}) })),
+  ext([[.42, .12], [.6, .12], [.62, .14], [.63, .24], [.56, .27], [.5, .37], [.44, .4], [.42, .4]], .34, 0, 0, 0, 0, { bevel: .01 }), ext([[.585, .265], [.53, .345], [.51, .345], [.51, .26]], .3, 0, 0, 0, 2, { bevel: 0 }),
+  ...[-1, 1].flatMap(s => [ext([[.44, .25], [.53, .25], [.48, .34], [.44, .34]], .006, 0, 0, s * .171, 2, { bevel: 0 }), box(.03, .025, .01, .62, .2, s * .12, 6, { round: .005 })]), box(.012, .05, .26, .632, .17, 0, 7, { round: .005 })] });
+C('hearse', 'limousine', 5.8, ['hearse', 'hearses'], { materials: ms => [...ms, m('fabric', '#9a9aa2')], shapes: s => [
+  ...s.filter((_, i) => ![4, 5, 6, 7, 8, 9, 11].includes(i)), box(.3, .075, .215, .12, .17, 0, 0, { round: .02 }), box(.26, .048, .218, .12, .176, 0, 2, { round: .01 }),
+  box(.5, .125, .215, -.24, .19, 0, 0, { round: .015 }), box(.36, .072, .218, -.2, .2, 0, 6, { round: .005 }), box(.01, .085, .18, -.493, .2, 0, 6, { round: 0 }),
+  ...[-1, 1].map(s => sweep([[-.4, .25, s * .109], [-.44, .23, s * .109], [-.42, .19, s * .109], [-.46, .16, s * .109]], .006, 3, { sides: 6, smooth: 3 }))] });
+take('carriage', ['pumpkin carriage']);
+T('pumpkin carriage', 'places', 4, ['pumpkin carriage', 'pumpkin carriages', 'fairy tale carriage', 'fairytale carriage', 'cinderella carriage'], [m('peel', '#e8761c', { second: '#f0a040', speck: '#c86010', streaks: .5, specks: .15, gloss: .4 }), m('brushed', '#e2b84b'), m('peel', '#4a7a2a', { second: '#2a5a1a', speck: '#8ab858', streaks: .5, specks: .05, gloss: .3 }), m('plastic', '#2a3440', { gloss: 1 }), m('leather', '#5a3a22')], (() => {
+  const c = thingAt('carriage').shapes, wheels = c.filter((x, i) => x.part || i === 63 || i === 64 || i >= 65);
+  return [lathe(smooth([[0, .12], [.2, .02], [.38, .04], [.48, .16], [.52, .34], [.48, .52], [.36, .64], [.18, .68], [.08, .62], [0, .6]]), 0, { seg: 64, ribs: 10, rib: .1, scale: [.58, .78, .4], at: [0, .25, 0] }),
+    ...wheels, sweep([[0, .7, 0], [.01, .8, 0], [.06, .86, .02], [.1, .84, .04]], [.035, .03, .025, .02], 2, { faces: 6, face: .4 }),
+    blade([[0, .76, 0], [-.08, .8, .03], [-.17, .78, .04]], .06, 2, { normal: [0, 1, .3] }), ext(around(24, () => .085, 0, 0).map(([x, y]) => [x, y * 1.3]), .02, 0, .53, .2, 3, { bevel: .004 }), tor(.088, .01, 0, .53, .205, 1, { scale: [1, 1, 1.3], rot: [PI / 2, 0, 0], seg: 6, tubSeg: 32 }),
+    ...[-1, 1].map(s => sweep([[s * .1, .29, .19], [s * .2, .3, .18], [s * .27, .36, .1], [s * .3, .44, 0]], .012, 1, { sides: 6, smooth: 3 }))];
+})());
+take('doghouse', ['birdhouse', 'bird house']);
+take('doghouse', ['hutch']); thingAt('chicken coop').names.push('hutch', 'hutches');
+T('birdhouse', 'places', .5, ['birdhouse', 'birdhouses', 'bird house', 'bird houses', 'nesting box', 'nest box', 'bird box'], [m('planks', '#c8945a'), m('wood', '#6a4a2a'), m('paint', '#3a7a4a'), m('paint', '#1a1a1c'), m('wood', '#e8d8b8')], [
+  box(.06, .62, .06, 0, .31, -.05, 1, { round: .005 }), box(.34, .34, .3, 0, .78, 0, 0, { round: .008 }), ext([[-.17, 0], [.17, 0], [0, .15]], .3, 0, .95, 0, 0, { bevel: 0 }),
+  ...[-1, 1].map(s => box(.26, .018, .38, s * .095, 1.035, 0, 2, { round: .004, rot: [0, 0, -s * .72] })), box(.03, .03, .4, 0, 1.11, 0, 2, { round: .008 }),
+  cyl(.05, .02, 0, .86, .145, 3, { rot: [PI / 2, 0, 0], seg: 20 }), cyl(.008, .07, 0, .77, .17, 4, { rot: [PI / 2, 0, 0], seg: 8 }), box(.2, .04, .2, 0, .61, -.02, 1, { round: .006 })]);
+
+// ---- tools, clothes, toys, nature, animals
+C('charging point', 'petrol pump', 1.6, ['charging point', 'charging points', 'ev charger', 'charging station', 'car charger', 'electric car charger'], { materials: ms => swap(ms, { 0: m('paint', '#2a9a5a', { gloss: .7 }) }),
+  shapes: s => [...s.filter((_, i) => ![5, 6, 7, 18, 19, 20, 21].includes(i)), ext([[.02, .05], [-.03, -.005], [0, -.005], [-.02, -.05], [.03, .005], [0, .005]], .006, 0, .88, .168, 0, { bevel: .001 }),
+    box(.2, .1, .006, 0, .72, .161, 2, { round: 0 }), box(.12, .015, .004, 0, .74, .165, 1, { round: 0 })] });
+take('grass', ['lawn']);
+T('lawn', 'nature', 2, ['lawn', 'lawns', 'turf', 'patch of grass', 'grass patch', 'patch of lawn'], [m('peel', '#4a9a3a', { second: '#3a7a2a', streaks: .6, specks: 0, gloss: .3 }), m('peel', '#6ab84a', { second: '#4a9a3a', streaks: .6, specks: 0, gloss: .3 }), m('dirt', '#5a4030')], [
+  box(1, .05, 1, 0, .025, 0, 2, { round: .01 }), box(1, .025, 1, 0, .06, 0, 0, { round: .008 }),
+  ...Array.from({ length: 260 }, (_, i) => { const x = ((i * .618034) % 1 - .5) * .96, z = ((i * .7549 + .13) % 1 - .5) * .96, h = .07 + ((i * 7) % 5) * .012; return cone(.012, h, x, .07, z, i % 3 ? 0 : 1, { seg: 3, rot: [Math.sin(i) * .25, i, Math.cos(i * 1.3) * .25] }); })], { view: 'top' });
+take('garden fork', ['hoe', 'hoes', 'garden hoe']);
+T('hoe', 'tools', 1.5, ['hoe', 'hoes', 'garden hoe', 'dutch hoe', 'draw hoe'], [m('wood', '#c8925a'), m('gunmetal', '#4a4e54')], [
+  cyl(.02, 1, 0, .55, 0, 0, { seg: 12 }), cyl(.028, .07, 0, .08, 0, 1, { seg: 12 }), cap([0, .05, 0], [0, .0, .05], .012, 1), cap([0, 0, .05], [0, .01, .1], .012, 1), box(.24, .09, .012, 0, .02, .1, 1, { round: .004, rot: [-.25, 0, 0] })]);
+C('kilt', 'skirt', .7, ['kilt', 'kilts', 'tartan skirt'], { materials: () => [m('stripes', '#1e5a3a', { stripe: '#22285a', under: '#1e5a3a', count: 5, angle: 2, ratio: .35, wear: 0 }), m('leather', '#3a2618'), m('fabric', '#a8242a'), m('brushed', '#c8ced6'), m('leather', '#6a4a2a')],
+  shapes: s => [...s.map((x, i) => i >= 2 && i % 3 === 0 ? { ...x, slot: 2 } : x), box(.05, .04, .02, 0, .58, .2, 3, { round: .005 }), cap([.14, .26, .27], [.2, .14, .32], .008, 3), ball(.014, .2, .14, .32, 3),
+    S(box(.16, .18, .06, 0, .42, .24, 4, { round: .05 })), ...[-.04, 0, .04].map(x => cap([x, .36, .27], [x, .26, .27], .012, 3))] });
+take('playing card', ['deck of cards', 'card deck']);
+T('deck of cards', 'toys', .09, ['deck of cards', 'card deck', 'pack of cards', 'deck of playing cards'], [m('cardboard', '#f6f4ee'), m('paint', '#c8242a'), m('paint', '#1a1a1c'), m('paint', '#2a4a9a')], [
+  ...Array.from({ length: 9 }, (_, i) => box(.62, .018, .88, Math.sin(i * 2.1) * .006, .009 + i * .018, Math.cos(i * 1.7) * .006, i === 8 ? 0 : i % 3 === 1 ? 3 : 0, { round: .004, rot: [0, Math.sin(i * 1.3) * .015, 0] })),
+  ext([[0, -.12], [.13, .04], [.07, .12], [0, .08], [-.07, .12], [-.13, .04]], .004, 0, .165, 0, 1, { rot: [-PI / 2, 0, 0], bevel: .001 }),
+  ...[[-.22, -.34], [.22, .34]].map(([x, z]) => ext([[0, -.04], [.04, .01], [.022, .04], [0, .025], [-.022, .04], [-.04, .01]], .004, x, .165, z, 1, { rot: [-PI / 2, 0, 0], bevel: .001 })),
+  box(.62, .004, .88, .16, .14, -.1, 3, { round: .002, rot: [0, .5, 0] })], { view: 'top' });
+take('crystal ball', ['marble']);
+T('marble', 'toys', .016, ['marble', 'marbles', 'glass marble', 'cats eye marble'], [GLASS('#c8e8ff', .3), m('crystal', '#2a7ad8', { glow: .2 }), m('crystal', '#f2a020', { glow: .2 })], (() => {
+  const b = thingAt('crystal ball').shapes;
+  return [{ ...b[0], seg: 32 }, { ...b[1], slot: 1 }, { ...b[2], slot: 2 }];
+})());
+take('rose', ['tulip']);
+T('tulip', 'nature', .35, ['tulip', 'tulips'], [m('fabric', '#e8303a'), LEAF('#4a7a3a'), m('fabric', '#c8202a'), m('fabric', '#f2c43a')], [
+  sweep([[0, 0, 0], [.01, .35, 0], [0, .6, .01], [0, .78, 0]], .012, 1, { sides: 8, smooth: 3 }), ball(.045, 0, .85, 0, 3, { scale: [1, 1.2, 1], seg: 16 }),
+  ...calyx(3, .022, .77, .03, .085, .17, 0, { thin: .28 }), ...calyx(3, .014, .78, .028, .08, .16, 2, { thin: .28, turn: PI / 3 }),
+  blade([[0, .02, 0], [.05, .2, .02], [.09, .44, .03]], .075, 1, { normal: [1, 0, .4] }), blade([[0, .02, 0], [-.05, .16, -.01], [-.08, .36, -.02]], .065, 1, { normal: [-1, 0, .4] })]);
+take('totem pole', ['tiki']);
+T('tiki', 'places', 1.4, ['tiki', 'tikis', 'tiki statue', 'tiki head', 'tiki totem'], [m('wood', '#8a5a32'), m('paint', '#c8243a'), m('paint', '#2a6ab8'), m('paint', '#f2c43a'), m('paint', '#1a1a1c'), m('paint', '#f4f2ee'), m('thatch', '#d8b860')], (() => {
+  const t = thingAt('totem pole').shapes;
+  return [cyl(.13, .3, 0, .15, 0, 0, { seg: 28 }), t[1], t[2], ...t.slice(4, 17), cylT(.11, .135, .05, 0, .325, 0, 0, { seg: 28 }),
+    ...ring(11, (a, i) => blade([[Math.cos(a) * .08, .34, Math.sin(a) * .08], [Math.cos(a) * .12, .42, Math.sin(a) * .12], [Math.cos(a) * .16, .5 + (i % 2) * .03, Math.sin(a) * .16]], .05, 6, { normal: [Math.cos(a), 0, Math.sin(a)], thin: .2 }))];
+})());
+take('crab', ['lobster', 'crayfish', 'shrimp', 'prawn']);
+T('lobster', 'animals', .45, ['lobster', 'lobsters', 'crayfish', 'crawfish', 'langoustine'], [m('plastic', '#c0301e', { gloss: .6 }), m('plastic', '#1a1a1c', { gloss: .9 }), m('plastic', '#e8a080')], [
+  sball(.15, .16, .2, 0, 0, { scale: [1.7, .85, .95] }), sball(.12, .16, .15, 0, 2, { scale: [1.6, .5, .85] }), S(cone(.05, .15, .44, .22, 0, 0, { rot: [0, 0, -PI / 2] })),
+  ...Array.from({ length: 6 }, (_, i) => sball(.12 - i * .013, -.12 - i * .075, .19 - i * .012, 0, 0, { scale: [.75, .72, 1] })),
+  ...[-1, 0, 1].map(k => sball(.07, -.6, .13, k * .065, 0, { scale: [1.2, .22, .55], rot: [0, k * .5, 0] })),
+  ...[-1, 1].flatMap(s => [scap([.34, .18, s * .08], [.46, .18, s * .2], .035), scap([.46, .18, s * .2], [.6, .2, s * .22], .03), sball(.07, .72, .21, s * .22, 0, { scale: [1.7, .7, .9] }),
+    S(cone(.035, .15, .84, .24, s * .23, 0, { rot: [0, 0, -PI / 2 - .1] })), S(cone(.028, .12, .84, .18, s * .2, 0, { rot: [0, 0, -PI / 2 + .15] })),
+    ...[0, 1, 2, 3].flatMap(i => { const x = .26 - i * .085, b = [x, .14, s * .07], k = [x + .02, .1, s * .17], f = [x + .05, 0, s * .23]; return [cap(b, k, .013), cap(k, f, .01)]; }),
+    sweep([[.44, .26, s * .03], [.62, .34, s * .1], [.86, .36, s * .18], [1.06, .3, s * .26]], .006, 0, { sides: 5, smooth: 3 }), cap([.42, .26, s * .05], [.5, .29, s * .07], .012), ball(.022, .43, .3, s * .055, 1, { seg: 10 })])], { blend: .03 });
+T('shrimp', 'animals', .1, ['shrimp', 'shrimps', 'prawn', 'prawns', 'king prawn'], [m('plastic', '#f08a6a', { gloss: .7 }), m('plastic', '#1a1a1c', { gloss: .9 }), m('plastic', '#f8c8b0')], [
+  ...[[.34, .3, .12], [.22, .4, .13], [.08, .45, .125], [-.06, .43, .115], [-.18, .37, .1], [-.27, .27, .085], [-.3, .16, .07], [-.26, .07, .055]].map(([x, y, r]) => sball(r, x, y, 0, 0, { scale: [1, 1, .85] })),
+  ...[-1, 0, 1].map(k => sball(.06, -.18, .03, k * .05, 0, { scale: [1.3, .25, .6], rot: [0, k * .5, 0] })), S(cone(.03, .16, .5, .33, 0, 0, { rot: [0, 0, -PI / 2 - .3] })),
+  ...[-1, 1].flatMap(s => [ball(.025, .42, .36, s * .06, 1, { seg: 10 }), sweep([[.44, .34, s * .03], [.66, .46, s * .08], [.86, .42, s * .14], [.98, .3, s * .18]], .005, 0, { sides: 5, smooth: 3 }),
+    ...[.3, .18, .06, -.06, -.16].map((x, i) => cap([x, .4 - .12 - i * .01 - (i > 2 ? .04 : 0), s * .04], [x + .05, .14 - i * .02, s * .08], .01, 2))])], { blend: .02 });
+C('puffin', 'penguin', .3, ['puffin', 'puffins', 'sea parrot'], { materials: ms => [...swap(ms, { 4: m('skin', '#f0f0ec') }), m('plastic', '#4a5a6a')],
+  shapes: s => [...s.filter((_, i) => i !== 6).map((x, i) => [9, 10, 13, 14].includes(s.indexOf(x)) ? moved(x, [0, 0, .05]) : x), ball(.15, 0, .83, .135, 4, { scale: [1.1, .85, .5], seg: 24 }), ext([[0, -.08], [.2, -.035], [.17, .0], [0, .1]], .085, 0, .79, .2, 2, { rot: [0, -PI / 2, 0], bevel: .014 }), ext([[0, -.08], [.035, -.072], [.035, .088], [0, .1]], .092, 0, .79, .202, 5, { rot: [0, -PI / 2, 0], bevel: .012 }),
+    ...[-1, 1].map(s2 => tor(.03, .007, s2 * .08, .865, .215, 2, { rot: [PI / 2, 0, 0], seg: 6, tubSeg: 16 }))] });
+C('cannonball', 'bowling ball', .2, ['cannonball', 'cannon ball', 'cannonballs', 'cannon balls', 'shot put', 'iron ball'], { family: 'treasure', materials: () => [m('gunmetal', '#2a2c30')], shapes: s => [{ ...s[0], seg: 40 }, tor(.5, .006, 0, .5, 0, 0, { seg: 4, tubSeg: 48 })] });
+
+// ---- pebbles: one rock made a handful of them
+take('rock', ['pebble', 'pebbles']);
+T('pebble', 'nature', .05, ['pebble', 'smooth stone', 'skimming stone'], [m('stone', '#9a958c')], [sball(.5, 0, .22, 0, 0, { scale: [1.3, .44, 1] })], { blend: .05 });
+T('pebbles', 'nature', .4, ['pebbles', 'pile of pebbles', 'handful of pebbles', 'gravel'], [m('stone', '#9a958c'), m('stone', '#7a756c'), m('stone', '#b8b0a2')],
+  Array.from({ length: 26 }, (_, i) => { const a = i * 2.39996, r = .46 * Math.sqrt((i + .5) / 26), k = .05 + ((i * 7) % 5) * .012; return ball(k, Math.cos(a) * r, k * .5 + (i < 5 ? .03 : 0), Math.sin(a) * r, i % 3, { scale: [1.3, .55, 1 + (i % 4) * .08], rot: [0, a, 0], seg: 14 }); }), { view: 'top' });
+// ---- binoculars
+take('telescope', ['binoculars']);
+T('binoculars', 'home', .18, ['binoculars', 'pair of binoculars', 'field glasses', 'opera glasses'], [m('rubber', '#2a2c30'), m('gunmetal', '#3a3c40'), GLASS('#6a8aa8', .6), m('plastic', '#1a1a1c')], [
+  ...[-1, 1].flatMap(s => [cyl(.15, .5, s * .19, .3, .04, 0, { rot: [PI / 2, 0, 0], seg: 32 }), tor(.15, .022, s * .19, .3, .29, 1, { rot: [PI / 2, 0, 0], seg: 6, tubSeg: 32 }), cyl(.13, .01, s * .19, .3, .285, 2, { rot: [PI / 2, 0, 0], seg: 32 }),
+    ...[-.06, .14].map(z => tor(.152, .01, s * .19, .3, z, 1, { rot: [PI / 2, 0, 0], seg: 4, tubSeg: 32 })), cylT(.09, .12, .16, s * .17, .32, -.29, 1, { rot: [PI / 2, 0, 0], seg: 24 }), cyl(.095, .07, s * .17, .32, -.4, 3, { rot: [PI / 2, 0, 0], seg: 24 })]),
+  box(.2, .09, .32, 0, .38, -.06, 1, { round: .025 }), cyl(.05, .13, 0, .47, -.1, 3, { rot: [0, 0, PI / 2], seg: 20 }), box(.06, .035, .1, 0, .43, -.3, 1, { round: .01 }), ...[-1, 1].map(s => tor(.025, .007, s * .32, .38, -.16, 1, { seg: 6, tubSeg: 12, rot: [0, 0, PI / 2] }))]);
+
 export { THINGS };
 /** The things' keys, in the order the item head numbers them after the sculpts and builders. */
 export const THING_KINDS = Object.freeze(THINGS.map(t => t.key));
