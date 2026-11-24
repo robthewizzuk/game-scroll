@@ -445,6 +445,11 @@ import * as T from 'three';
   assert.ok(lc?.cleared === 1 && boss === 2, `a shield with a lion on it: its boss cleared from under the crest (${JSON.stringify(lc)})`);
   assert.ok(car?.side === 'side' && car.setting === 'raised', `a car with a lightning bolt on it: on its side, not its roof (${JSON.stringify(car)})`);
   assert.ok(blade?.setting === 'etched', `a sword with a moon on it: etched on the blade (${JSON.stringify(blade)})`);
+  // a drum's, a cake's or a tent's crest on its front (sticks, candles and a sloping roof hid it on top), a wardrobe's across
+  // both its doors, on a painted ground as on a crate (printed straight on a crate's planks it was torn by their gaps)
+  { const [, drum] = crest('a drum with a moon on it'), [, tent] = crest('a tent with a lion on it'), [wardrobe, robe] = crest('a wardrobe with a horse on it');
+    assert.ok(drum?.side === 'front' && tent?.side === 'front' && robe?.face[0] > .8 && wardrobe.getObjectByName('emblem field'),
+      `drum ${JSON.stringify(drum)}, tent ${JSON.stringify(tent)}, wardrobe ${JSON.stringify(robe)}: crests where they can be seen`); }
   // every material recipe has a word that makes a thing of it (a recipe added with no word fails here)
   const { NAMES } = await import('../../src/kit/models/recipes.js');
   const WORD = { wood: 'wooden', planks: 'planked', bark: 'bark', palm: 'palm wood', brick: 'brick', stone: 'stone', cobbles: 'cobbled', tiles: 'tiled', concrete: 'concrete',
