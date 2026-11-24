@@ -132,7 +132,7 @@ function wing(K, { root, span, rows, par, slot = 'wing', names = ['wing', 'wingm
 // ================================================================= four legs
 const QUAD = { H: .62, long: 1, gw: 1, gh: 1, sq: 2.3, tuck: .35, rump: 1, arch: 0, neck: .24, neckA: .8, neckR: .075, neckB: 1.6, head: .1, headA: .3, snout: .15, snoutR: .048, cheek: 0, nose: 'ball', ear: 'point', earS: 1, eyeSide: .45, eyeS: 1, pupil: 'round', eyes: 2,
   tail: 'thin', tailL: .45, tailA: .3, tailCurl: .2, leg: 1, thigh: 1, wrist: .16, hock: .42, foot: 'paw', sprawl: 0, crouch: 0, horns: 'none', hornS: 1, mane: 0, spikes: 0, wings: 0, teeth: 0, tusks: 0, coat: 'fur',
-  ruff: 0, trunk: 0, ivory: 0, nosehorn: 0, hump: 0, tuft: 0 };
+  ruff: 0, trunk: 0, ivory: 0, nosehorn: 0, hump: 0, tuft: 0, quills: 0, quillL: .1, scutes: 0 };
 function quad(p) {
   const K = kit(), { gw, gh, H } = p, lr = .046 * p.leg, sp = p.sprawl, kc = p.crouch, th = p.thigh, lg = p.long;
   const ROWS = [[-.53, .035, .045], [-.47, .115, .125], [-.3, .15, .165], [-.02, .135, .15 * (1 - .3 * p.tuck)], [.22, .155, .19], [.42, .125, .165], [.52, .045, .06]];
@@ -197,7 +197,13 @@ function quad(p) {
   }
   // ---- the tail: 'thin' | 'thick' (a lizard's) | 'bushy' | 'hair' (a horse's) | 'stub' | 'curl'
   const Tb = [0, top(-.47 * lg) - wh(-.47 * lg)[1] * .6, -.49 * lg], tails = [];
-  if (p.tail === 'stub' || p.tail === 'curl') {
+  if (p.tail === 'paddle') {   // (a beaver's: a short root and a broad flat paddle, bare and scaled)
+    const pts = run(Tb, 2, p.tailL, p.tailA, 0), base = wh(-.47 * lg)[1];
+    K.bone('tail1', 'hips', pts[0]); K.bone('tail2', 'tail1', pts[1]); tails.push('tail1', 'tail2');
+    const c = K.chain(['tail1', 'tail2'], pts, 'hips', .07);
+    K.add(c, 'hide', { taper: [pts[0], mix(pts[0], pts[1], .8)], r: [base * .7, base * .4], blend: .05, lumpy: fur });
+    K.add(c, 'paddle', { ball: [.11 * p.tailL / .45 * gw, .02, p.tailL * .5], at: mix(pts[0], pts[2], .62), blend: .03 });
+  } else if (p.tail === 'stub' || p.tail === 'curl') {
     K.bone('tail1', 'hips', Tb); tails.push('tail1');
     if (p.tail === 'stub') K.add('tail1', 'hide', { ball: .045 * mx(.6, p.tailL * 2), at: add(Tb, [0, .02, -.035]), blend: .02, lumpy: fur });
     else K.add('tail1', 'hide', { torus: [.032, .0125], at: add(Tb, [0, .03, -.05]), rot: [0, 0, PI / 2], blend: .01 });
@@ -214,6 +220,19 @@ function quad(p) {
   if (p.hump) K.add(body, 'hide', { ball: [wh(-.04 * lg)[0] * 1.05, .2 * p.hump, .3 * p.hump], at: [0, top(-.04 * lg) + .07 * p.hump, -.04 * lg], blend: .08, lumpy: fur });   // (high enough to show over its back: at .04 it sank into the body)   // (a camel's, or a bison's over its shoulders: hump .6)
   if (p.tuft && tails.length) { const tip0 = run(Tb, 3, p.tailL, p.tailA, p.tailCurl)[3]; K.add(tails[tails.length - 1], 'mane', { ball: [.035 * p.tuft, .05 * p.tuft, .035 * p.tuft], at: tip0, blend: .015, lumpy: [.03, .008] }); }   // (a lion's: a tuft at the end)
   if (p.spikes) for (let i = 0; i < 8; i++) { const z = (.36 - i * .115) * lg, s = .06 * p.spikes * (.7 + .3 * sin(i * 1.3 + 1)); K.add(body, 'hard', { taper: [[0, top(z) - .015, z], [0, top(z) + s, z - s * .35]], r: [mx(.014, s * .32), .006], blend: .004 }); }
+  // quills (a hedgehog's, a porcupine's): over the back from the crown to the rump, lying back, pale at their tips
+  if (p.quills) for (let i = 0, n = Math.round(150 * p.quills); i < n; i++) {
+    const u = (i + .5) / n, z = (.46 - .98 * u) * lg, a = ((i * 2.39996) % (2 * PI)) - PI, [w, h] = wh(z);
+    if (abs(a) > 1.45) continue;
+    const q = [sin(a) * w * .92, mid(z) + cos(a) * h * .92, z], d = unit(add(unit([sin(a) / mx(.02, w), cos(a) / mx(.02, h), 0]), [0, 0, -1], 1.7)), L = p.quillL * (.8 + .2 * cos(a)) * (1 - .35 * ss(.3, .46, z / lg));
+    K.add(body, 'quill', { taper: [add(q, d, -.01), add(q, d, L * .62)], r: [mx(.011, L * .14), .0075], blend: .004 });
+    K.add(body, 'quilltip', { taper: [add(q, d, L * .58), add(q, d, L)], r: [.0075, .0045], blend: .002 });
+  }
+  // scutes (a crocodile's): rows of low ridged plates down the back
+  if (p.scutes) for (const sx of [-.62, -.22, .22, .62]) for (let i = 0; i < 13; i++) {
+    const z = (.33 - i * .066) * lg, [w] = wh(z), y = top(z);
+    K.add(body, 'hide', { ball: [.022 * p.scutes, .016 * p.scutes, .026 * p.scutes], at: [sx * w * .8, y - .004 - abs(sx) * .03, z], blend: .006 });
+  }
   let wings = null;
   if (p.wings) wings = batWings(K, [wf * .55, top(.16 * lg) - .03, .16 * lg], .95 * p.wings, 'spine');
   const legs = [['F', 1, S, 'spine'], ['F', -1, S, 'spine'], ['H', 1, Pj, 'hips'], ['H', -1, Pj, 'hips']].map(([q, side, j]) => ({ up: 'leg' + q + (side > 0 ? 'L' : 'R'), lo: 'shin' + q + (side > 0 ? 'L' : 'R'), ft: 'foot' + q + (side > 0 ? 'L' : 'R'), side, L: j[1], hind: q === 'H', out: sp > .5, bend: q === 'H' ? [0, 1, -.75] : [-.2, -.4, 1.5] }));
@@ -277,7 +296,7 @@ function bird(p) {
 }
 
 // ================================================================= fish
-const FISH = { bh: .15, bw: .065, peak: .1, snout: .5, dorsal: 'fin', dorsalH: .12, tailF: 'fork', tailS: 1, pect: 1, anal: 1, mouth: .5, low: 0, teeth: 0, eyeS: 1, lure: 0, spikes: 0, coat: 'scales' };
+const FISH = { bh: .15, bw: .065, peak: .1, snout: .5, dorsal: 'fin', dorsalH: .12, tailF: 'fork', tailS: 1, pect: 1, anal: 1, mouth: .5, low: 0, teeth: 0, eyeS: 1, lure: 0, spikes: 0, coat: 'scales', tusks: 0, ray: 0, sweep: 0, whip: 0, lobes: 0 };
 function fish(p) {
   const K = kit(), { bh, bw } = p, pk = p.peak, sn = 1 - p.snout, lerp = (a, b, t) => a + (b - a) * t;
   // slices from the tail's root (z = -.42) to the nose (z = .5): [z, share of the width, share of the height]
@@ -306,6 +325,13 @@ function fish(p) {
   const my = -bh * (.1 + .32 * p.low) * (.4 + .6 * sn + .6 * p.low), mw = mx(.02, at(.44)[0] * .95 * mn(1.3, p.mouth * 1.4)), md = .03 + .07 * p.mouth, mh = mn(.01 + .018 * p.mouth, at(.44)[1] * .4), mz = .5 - md * (p.low ? .9 : .35), nt = mn(p.teeth, Math.floor(mw * .7 / .028));
   K.add('head', 'mouth', { ball: [mw, mh, md], at: [0, my, mz], cut: true, blend: .006 });
   for (let i = 0; i < nt; i++) { const x = mw * (.2 + .68 * (i + .5) / nt), z = mz + md * .55 * Math.sqrt(mx(0, 1 - (x / mw) ** 2)); K.add('head', 'hard', { taper: [[x, my + mh + .004, z], [x, my + mh - .034, z + .003]], r: [.0125, .0065], mirror: true, blend: .003 }); }
+  // a walrus's tusks, down from the upper lip
+  if (p.tusks) K.add('head', 'hard', { taper: [[mw * .45, my + mh * .5, mz + md * .45], [mw * .55, my - .22 * p.tusks, mz + md * .15]], r: [.017, .006], mirror: true, blend: .004 });
+  // a ray's: wide flat fins from its sides (finL, finR: they beat when it swims), a long thin tail, a manta's horns at the front
+  if (p.ray) wing(K, { root: [bw * .8, 0, pk - .04], span: .44 * p.ray, par: 'spine', slot: 'fin', names: ['fin', 'fintip'], cuts: [.55], out: [1, 0, 0], chord: [0, 0, 1], blend: .03,
+    rows: [[-.2, .34, mx(.012, bh * .55)], [.45, .23, mx(.01, bh * .32), 0, -.05 - .08 * p.sweep], [1, .025, .0095, .02 * p.sweep, -.14 - .3 * p.sweep]] });
+  if (p.whip) { K.add('tail3', 'fin', { taper: [[0, 0, -.4], [0, .005, -.4 - .55 * p.whip]], r: [.016, .004], blend: .012 }); }
+  if (p.lobes) K.add('head', 'fin', { ball: [.016, .022, .075 * p.lobes], at: [bw * .62, -.004, .5], mirror: true, blend: .012 });
   const hd = mx(.07, mn(.14, at(.33)[1] * .75)), HEAD = fr([0, at(.33)[1] * .28, .3], [1, 0, 0], [0, 1, 0]);
   eyesOn(K, HEAD, K.S.filter(q => !q.cut), hd, { size: p.eyeS, side: .97, up: .1, fwd: .55 });
   if (p.lure) { const a = [0, at(.3)[1] * .8, .3], b = [0, at(.3)[1] + .14, .42], c = [0, at(.3)[1] + .1, .56]; K.add('head', 'hide', { taper: [a, b], r: [.016, .012], blend: .01 }); K.add('head', 'hide', { taper: [b, c], r: [.012, .0105], blend: .008 }); K.add('head', 'lure', { ball: .034 * p.lure, at: c, blend: .004 }); }
@@ -314,7 +340,7 @@ function fish(p) {
     if (n[2] > .8 || n[2] < -.75) continue;
     const q = [n[0] * w[0] * .96, n[1] * w[1] * .96, z], o = unit([n[0] / mx(.02, w[0]), n[1] / mx(.02, w[1]), n[2] * .6]); K.add(body, 'hard', { taper: [q, add(q, o, .05 * p.spikes)], r: [.0145, .0065], blend: .006 });
   }
-  return { K, meta: { gait: 'fish', H: mx(bh, .08), W: bw, span: p.tailF === 'point' ? 1.06 : .91 + .2 * T, coat: p.coat, legs: [], tail: ['tail1', 'tail2', 'tail3'], spine: ['spine'], head: 'head', fins: p.pect ? ['finL', 'finR'] : [], cell: .0062 } };
+  return { K, meta: { gait: 'fish', H: mx(bh, .08), W: bw, span: (p.tailF === 'point' ? 1.06 : .91 + .2 * T) + .55 * p.whip, coat: p.coat, legs: [], tail: ['tail1', 'tail2', 'tail3'], spine: ['spine'], head: 'head', fins: p.pect || p.ray ? ['finL', 'finR'] : [], cell: .0062 } };
 }
 
 // ================================================================= insects (and spiders)
@@ -504,7 +530,7 @@ const LIKES = {
   elephant: { kind: 'quad', more: 1, size: 5.5, look: { horn: '#f0e8d4', claw: '#e2d8c6' }, p: { H: 1.12, long: .92, arch: .05, gw: 1.4, gh: 1.35, sq: 2.6, tuck: .05, neck: .1, neckA: .3, neckR: .15, head: .21, headA: .2, snout: .06, snoutR: .075, nose: 'none', ear: 'fan', earS: 1.1, eyeSide: .9, eyeS: .55, tail: 'thin', tailL: .4, tailA: -1.4, tailCurl: 0, leg: 2.1, thigh: .85, wrist: .42, hock: .46, foot: 'pad', trunk: 1, ivory: any(1, 1, 0), coat: 'skin' }, coats: [['#8a8f96', '#9aa0a6', '#5a5f66'], ['#9a8e84', '#a89c92', '#6a5e54']], patterns: ['plain'], eyes: ['#2a1c12'] },
   camel: { kind: 'quad', more: 1, size: 3, p: { H: 1.1, long: .95, gw: .95, gh: 1.1, tuck: .3, neck: .5, neckA: .45, neckR: .065, neckB: 2, head: .1, headA: .9, snout: .17, snoutR: .05, ear: 'round', earS: .5, eyeSide: .9, eyeS: 1.1, tail: 'thin', tailL: .4, tailA: -1.3, tuft: .6, leg: .75, thigh: 1.3, wrist: .5, hock: .5, hump: 1, coat: 'skin' }, coats: [['#c89a5a', '#dcbc88', '#8a6a3a']], patterns: ['plain'], eyes: ['#2a1c12'] },
   sheep: { kind: 'quad', more: 1, size: 1.3, look: { nose: '#2a2624' }, p: { H: .62, gw: 1.35, gh: 1.35, sq: 2.1, tuck: 0, neck: .12, neckA: .45, neckR: .09, head: .09, headA: .7, snout: .1, snoutR: .045, ear: 'flop', earS: .9, eyeSide: .9, pupil: 'bar', tail: 'stub', tailL: .35, leg: .85, wrist: .45, hock: .5, foot: 'hoof', horns: any('none', 'none', 'curved') }, coats: [['#f0ece0', '#f4f0e6', '#2a2624'], ['#3a3432', '#4a4442', '#1a1616']], patterns: ['plain'], eyes: ['#c8a030'] },
-  crocodile: { kind: 'quad', more: 1, size: 4, p: { H: .25, long: 1.3, gw: 1, gh: .45, sq: 2.8, tuck: 0, neck: .14, neckA: .08, neckR: .07, head: .085, headA: .05, snout: .3, snoutR: .05, nose: 'none', ear: 'none', eyeSide: .7, pupil: 'slit', tail: 'thick', tailL: 1.2, tailA: -.05, tailCurl: 0, leg: .7, sprawl: 1, foot: 'claw', spikes: .45, teeth: 6, coat: 'scales' }, coats: [['#4a5a2c', '#a8a87a', '#2a3418'], ['#5a5a48', '#b8b090', '#34342a']], patterns: ['back', 'plain'], eyes: ['#c8a030'] },
+  crocodile: { kind: 'quad', more: 1, size: 4, p: { H: .27, long: 1.3, gw: 1.6, gh: .55, sq: 2.8, tuck: 0, neck: .14, neckA: .08, neckR: .09, head: .1, headA: .05, snout: .32, snoutR: .066, nose: 'none', ear: 'none', eyeSide: .7, pupil: 'slit', tail: 'thick', tailL: .95, tailA: -.05, tailCurl: 0, leg: .85, sprawl: 1, foot: 'claw', spikes: .22, scutes: 1, teeth: 6, coat: 'scales' }, look: { horn: '#3a4424' }, coats: [['#4a5a2c', '#a8a87a', '#2a3418'], ['#5a5a48', '#b8b090', '#34342a']], patterns: ['back', 'plain'], eyes: ['#c8a030'] },
   monkey: { kind: 'monster', gen: 'biped', more: 1, size: .9, look: { nose: '#3a2418' }, p: { hipH: .42, sw: .15, cw: .12, cd: .1, belly: .06, hunch: .35, head: .14, jawS: .9, snout: .05, arm: .6, armR: .036, hand: 1.2, leg: .8, legR: .046, foot: 1.3, ear: 'round', earS: 1.3, eyeS: 1.1, tail: any(.9, .9, 0), tailTip: 0, coat: 'fur' }, coats: [['#6a4426', '#d8b08a', '#3a2414'], ['#4a3a30', '#c8a888', '#2a1c14'], ['#a87a4a', '#e0c49a', '#6a4426']], patterns: ['face'], eyes: ['#3a2414'] },
 };
 /** The animals a creature can be like, and the kind of each. */
@@ -535,7 +561,7 @@ export function planOf(o = {}) {
   const coat = pick(A.coats), pat = pick(A.patterns), eyes = pick(A.eyes || ['#2a1c12']), big = seeded ? .88 + r() * .24 : 1, dh = seeded ? (r() - .5) * .03 : 0, dl = seeded ? (r() - .5) * .07 : 0, ps = seeded ? Math.floor(r() * 997) : 0;
   if (o.build) for (const [k, v] of Object.entries(o.build)) if (Object.hasOwn(GENS[gen][0], k) && (typeof v === 'number' || typeof v === 'string')) p[k] = v;
   const look = { colour: o.colour ?? o.color ?? shade(coat[0], dh, dl), belly: o.belly ?? shade(coat[1], dh, dl * .5), accent: o.accent ?? shade(coat[2], dh, dl), pattern: o.pattern ?? pat, eyes: o.eyes ?? eyes, ps };
-  for (const k of ['horn', 'hoof', 'claw', 'beak', 'legs', 'comb', 'mane', 'wing', 'fin', 'nose', 'shell', 'lure', 'white', 'marks']) { const v = o[k] ?? (k === (kind === 'fish' ? 'fin' : 'wing') && coat[3] ? shade(coat[3], dh, dl) : A.look?.[k]); if (typeof v === 'string') look[k] = v; }
+  for (const k of ['horn', 'hoof', 'claw', 'beak', 'legs', 'comb', 'mane', 'wing', 'fin', 'nose', 'shell', 'lure', 'white', 'marks', 'quill', 'quilltip', 'paddle']) { const v = o[k] ?? (k === (kind === 'fish' ? 'fin' : 'wing') && coat[3] ? shade(coat[3], dh, dl) : A.look?.[k]); if (typeof v === 'string') look[k] = v; }
   const detail = mx(.5, mn(2, +o.detail || 1));
   return { kind, gen, like, seed: o.seed ?? null, p, detail, size: +o.size > 0 ? +o.size : Math.round(A.size * big * 1000) / 1000, look, key: JSON.stringify([gen, p, detail]) };
 }

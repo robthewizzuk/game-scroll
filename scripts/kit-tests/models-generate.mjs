@@ -382,6 +382,10 @@ import * as T from 'three';
   assert.ok(zorb.thing === 'sword' && zorb.sure && zorb.unknown.includes('zorbleflux'), 'a word it cannot read changes nothing, and is listed as unknown');
   const guess = named('a dingo');   // (a seal made a coat, the word map sure of it, until it was taught as an animal; a platypus, until it was drawn; a wombat, until it had its own look)
   assert.ok(guess.sure === false && guess.confidence <= .5 && generate.choices('a dingo')[0].confidence <= .5, `a word read as a near one (dingo: ${what('a dingo').prompt}) is a guess: not sure, and under .9`);
+  // the animals that were blobs have the parts that make them (a hedgehog no grey lump, a stingray no flat stone)
+  { const { build, planOf } = await import('../../src/kit/models/creature-shapes.js'), parts = p => { const s = named(p); return new Set(build(planOf({ like: s.kind, ...s.options })).shapes.map(x => x.slot)); };
+    assert.ok(parts('a hedgehog').has('quill') && parts('a porcupine').has('quilltip') && parts('a beaver').has('paddle') && parts('a walrus').has('hard') && named('a manta ray').options.build.ray > 0 && named('a killer whale').options.pattern === 'orca',
+      'a hedgehog has quills, a beaver its paddle, a walrus tusks, a manta ray wings, a killer whale its patches'); }
   // each breed and kind its own look, not the family's one (a beagle is no plain brown dog, a carp no clownfish)
   const looks = ['a beagle', 'a dalmatian', 'a poodle', 'a carp', 'a tuna', 'a cockroach', 'an emu', 'a macaw', 'a gnu', 'two beagles'].map(p => named(p));
   assert.ok(looks.every(s => s.domain === 'creature' && s.options?.colour) && new Set(looks.slice(0, 3).map(s => s.options.colour)).size === 3 && looks[6].kind === 'heron' && looks[9].options.colour === looks[0].options.colour,

@@ -4225,11 +4225,11 @@ export interface CreatureOptions {
   /** Metres from nose to rump (a bird: beak to tail; one that stands up: its height). An insect is tiny at its real size: give it one the camera can see. */
   size?: number;
   colour?: string; color?: string; belly?: string; accent?: string;
-  /** zebra: close crisp stripes; rosettes: a leopard's; dots: a cheetah's; net: a giraffe's patches; panda: black legs, a band and ears, patches round the eyes; mask: a raccoon's band across the eyes, a ringed tail; face: a monkey's pale face. */
-  pattern?: 'plain' | 'spots' | 'stripes' | 'patches' | 'bands' | 'socks' | 'back' | 'tips' | 'hood' | 'panda' | 'zebra' | 'rosettes' | 'dots' | 'net' | 'mask' | 'face';
-  /** Colours of its parts: eyes (the iris), horn, hoof, claw, beak, legs (a bird's, an insect's), comb, mane, wing, fin, nose, shell, lure. */
-  eyes?: string; horn?: string; hoof?: string; claw?: string; beak?: string; legs?: string; comb?: string; mane?: string; wing?: string; fin?: string; nose?: string; shell?: string; lure?: string;
-  /** Any of its measures by name, as creature.look.build lists them ({ neck: .5, horns: 'antlers', wings: 1 }). */
+  /** zebra: close crisp stripes; rosettes: a leopard's; dots: a cheetah's; net: a giraffe's patches; panda: black legs, a band and ears, patches round the eyes; mask: a raccoon's band across the eyes, a ringed tail; face: a monkey's pale face; orca: a killer whale's white chin, belly and eye patches, a grey saddle. */
+  pattern?: 'plain' | 'spots' | 'stripes' | 'patches' | 'bands' | 'socks' | 'back' | 'tips' | 'hood' | 'panda' | 'zebra' | 'rosettes' | 'dots' | 'net' | 'mask' | 'face' | 'orca';
+  /** Colours of its parts: eyes (the iris), horn (and tusks), hoof, claw, beak, legs (a bird's, an insect's), comb, mane, wing, fin, nose, shell, lure, quill and quilltip (build quills), paddle (build tail 'paddle'). */
+  eyes?: string; horn?: string; hoof?: string; claw?: string; beak?: string; legs?: string; comb?: string; mane?: string; wing?: string; fin?: string; nose?: string; shell?: string; lure?: string; quill?: string; quilltip?: string; paddle?: string;
+  /** Any of its measures by name, as creature.look.build lists them ({ neck: .5, horns: 'antlers', wings: 1 }; four legs: quills, quillL, scutes, tail 'paddle'; a fish: tusks, ray, sweep, whip, lobes). */
   build?: Record<string, number | string>;
   /** .5 coarser .. 2 finer (1). */
   detail?: number; shadows?: boolean;
