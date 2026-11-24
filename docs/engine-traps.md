@@ -556,6 +556,11 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
 
 ## Tests and checks
 
+- **Web speech kills the test browser's page.** In the checks' Chromium, `SpeechRecognition` exists (with
+  `processLocally`), but `start()` crashes the page ("Target crashed"), even on a blank page with fake media flags. The
+  sweep found it in Forge, whose random taps hit the microphone. `gs.hear.Voice` says `available: false` when
+  `navigator.webdriver` is set, so a game under the checks shows its touch way. A check that wants to hear words
+  passes them to `voice.hear(text, true)` instead.
 - **The voice file's header holds `FLOW_PHONON` as it is** (`src/kit/pocket-tts.js`, packed by `scripts/talk-pack.mjs`).
   Adding a field to it, or changing one, changes the file and so its `TALK_SHA256`. How the engine runs the flow (8-bit
   matrices, the smaller heap) goes in `RUNS` beside `makeFlow`. #526 moved those into `FLOW_PHONON` and shrank its heap to
