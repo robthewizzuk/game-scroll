@@ -128,7 +128,7 @@ past whatever blocks the sky (not on the lowest tier).
 
 ## In real games
 
-39 games use it (`node scripts/examples.mjs gs.hd` lists them). The shortest:
+40 games use it (`node scripts/examples.mjs gs.hd` lists them). The shortest:
 
 `src/games/echo-drums.js` (Echo Drums, AR · Memory, 130 lines):
 

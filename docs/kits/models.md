@@ -45,7 +45,8 @@ blushes, specks, citrus pores, a waxy shine), `seeded` (a strawberry) and `crust
 
 Sculpt shapes for detail (`sculpt-arrays.js`): `sweep` carries a round section along a smooth path (a banana with five
 soft `faces`, a carrot, a stalk; `flat: [1, .14]` makes a leaf or a husk, `normal` turns its flat face); `lathe` takes
-`ribs` (a pumpkin's lobes, a paper cake case's pleats). gen-things.js has `sweep()`, `blade()` (a leaf), `calyx()` (a
+`ribs` (a pumpkin's lobes, a paper cake case's pleats) and `facets` (each face flat: a cut gem; a `crystal` gem also takes
+`frost: 0` so its facets read clear). gen-things.js has `sweep()`, `blade()` (a leaf), `calyx()` (a
 ring of leaves: a strawberry's top, a pineapple's crown), `bend()` and `helix()` (piped icing). The review sheet
 (`scripts/gen3d-model/sheet.cjs ... review`) fits the sun's shadow map to each cell; over its old 30 m a 10 cm thing's
 shade was a staircase. (That staircase also drew dark dashes along small things' edges on WebGL.)
@@ -212,7 +213,29 @@ More in docs/maker-kit.md: "Action and adventure kits", "Buildings that come apa
 
 ## In real games
 
-2 games use it (`node scripts/examples.mjs gs.models` lists them). The shortest:
+3 games use it (`node scripts/examples.mjs gs.models` lists them). The shortest:
+
+`src/games/chalk-ridge.js` (Chalk Ridge, hill, 1487 lines):
+
+```js
+const { Sky } = gs.sky;
+const { generate, fits, material } = gs.models;
+// …
+
+  matSnow = material('snow', { colour: '#cfe6ff' });
+// …
+  // Prepare all game 3D assets via gs.models.generate.prepare() inside setup() (runs during loading)
+  templates = generate.prepare([
+// …
+  function classifyBonus(label, thing) {
+    const f = fits(thing);
+// …
+    try {
+      const picks = generate.choices(rawStrokes, { n: 2 });
+// …
+    // ALWAYS generate the player's exact freeform stroke shape
+    generate.make(rawStrokes, {
+```
 
 `src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
 
@@ -234,30 +257,4 @@ const { human, vehicle } = gs.models;
 // …
 // the first of each face of a kind, made together the first time one of them is needed
 const folk = kind => PEOPLE[kind] ||= human.all(PEOPLE_SPEC[kind]);
-```
-
-`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
-
-```js
-const { WorldSave } = gs.missions;
-const { vehicle, human, prop, weapon, material, wear } = gs.models;
-// …
-    const placeProp = (kind, x, y, z, rotY = 0, opts = {}, solid = true, targetGroup = yardPropsGroup) => {
-      const g = prop(kind, opts);
-// …
-
-    const lockerMat = material('corrugated', { colour: '#4e6372', wear: 0.68 });
-    const hullTrimMat = material('hull', { colour: '#8f3428', wear: 0.55 });
-// …
-    locker.castShadow = locker.receiveShadow = true;
-    wear(locker, { edges: 0.65, dirt: 0.6, ground: 0.55, seed: 14 });
-// …
-    shack.castShadow = shack.receiveShadow = true;
-    wear(shack, { edges: 0.6, dirt: 0.5, ground: 0.45, seed: 8 });
-// …
-    try {
-      human.need(allLooks);
-// …
-
-    mako = human(MAKO_LOOK);
 ```

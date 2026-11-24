@@ -165,7 +165,7 @@ More in docs/maker-kit.md: "People who react", "Skinned people, faces and lip sy
 
 ## In real games
 
-249 games use it (`node scripts/examples.mjs gs.sound` lists them). The shortest:
+250 games use it (`node scripts/examples.mjs gs.sound` lists them). The shortest:
 
 `src/games/colour-flood.js` (Colour Flood, Pocket · Puzzle, 47 lines):
 

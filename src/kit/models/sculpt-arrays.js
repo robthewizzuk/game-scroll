@@ -464,6 +464,7 @@ function rigidOrExtrudeArrays(s, { uvTile = 1 } = {}) {
       for (let i = 0; i < q.count; i++) { const x = q.getX(i), z = q.getZ(i), a = Math.atan2(z, x), f = 1 - d * (1 - Math.abs(Math.cos(a * n / 2)) ** (s.ribSharp ?? .5)); q.setX(i, x * f); q.setZ(i, z * f); }
       g.deleteAttribute('normal'); g.computeVertexNormals();
     }
+    if (s.facets) { g = g.toNonIndexed(); g.deleteAttribute('normal'); g.computeVertexNormals(); }   // (facets: each face flat, a cut gem's)
   } else if (s.box !== undefined || Array.isArray(s.rigid)) {
     const [w, h, d] = s.box ?? s.rigid, r = s.round || 0;
     g = r > 0 ? new RoundedBoxGeometry(w, h, d, s.seg ?? 2, Math.min(r, w / 2, h / 2, d / 2) * .999) : new BoxGeometry(w, h, d);

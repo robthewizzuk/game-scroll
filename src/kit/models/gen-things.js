@@ -739,9 +739,12 @@ T('moon', 'nature', 1, ['moon', 'crescent', 'crescent moon', 'half moon'], [m('s
   ...[[-.3, .62, .05], [-.2, .28, .1], [-.36, .4, -.12], [-.12, .82, .06], [-.4, .55, .2], [-.25, .45, .3]].map(([x, y, r], i) => sball(.05 + .02 * (i % 3), x, y, .42 * Math.sqrt(Math.max(0, .48 * .48 - x * x - (y - .5) ** 2)) * (i % 2 ? 1 : -1) * 1.05, 0, { cut: true, scale: [1, 1, .6] }))], { blend: .03 });
 T('heart', 'toys', .3, ['heart', 'hearts', 'love heart', 'valentine', 'extra life', 'extra lives'], [m('plastic', '#e0283c')], [{ puff: Array.from({ length: 48 }, (_, i) => { const t = i / 48 * Math.PI * 2; return [+(Math.sin(t) ** 3 * .5).toFixed(4), +((13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) / 32 + .05).toFixed(4)]; }), depth: .3, slot: 0, at: [0, .5, 0] }]);
 T('skull', 'treasure', .22, ['skull', 'skulls', 'skull and crossbones', 'cranium'], [m('plastic', '#ece4cc'), m('plastic', '#241e1a')], [
-  sball(.4, 0, .6, 0, 0, { scale: [.92, .95, 1.08] }), sbox(.44, .26, .36, 0, .26, .12, 0, { round: .1 }), sball(.13, -.15, .5, .38, 0, { cut: true }), sball(.13, .15, .5, .38, 0, { cut: true }),
-  sball(.06, 0, .34, .46, 0, { cut: true, scale: [1, 1.4, 1] }), ball(.1, -.15, .5, .3, 1), ball(.1, .15, .5, .3, 1), ball(.045, 0, .34, .38, 1),
-  ...[-.12, -.04, .04, .12].map(x => box(.06, .09, .04, x, .16, .3, 0, { round: .012 }))], { blend: .05 });
+  sball(.4, 0, .62, -.04, 0, { scale: [.9, .92, 1.1] }), sbox(.4, .28, .3, 0, .36, .12, 0, { round: .1 }), sball(.08, -.17, .4, .25), sball(.08, .17, .4, .25), sbox(.3, .1, .24, 0, .16, .13, 0, { round: .045 }),
+  sball(.12, -.14, .5, .37, 0, { cut: true, scale: [1, .88, 1] }), sball(.12, .14, .5, .37, 0, { cut: true, scale: [1, .88, 1] }), sball(.04, -.022, .35, .42, 0, { cut: true, scale: [1, 1.5, 1] }), sball(.04, .022, .35, .42, 0, { cut: true, scale: [1, 1.5, 1] }),
+  sball(.08, -.36, .52, .1, 0, { cut: true }), sball(.08, .36, .52, .1, 0, { cut: true }),
+  ball(.085, -.14, .5, .25, 1, { scale: [1, .9, .8], seg: 14 }), ball(.085, .14, .5, .25, 1, { scale: [1, .9, .8], seg: 14 }), ball(.035, 0, .35, .33, 1, { scale: [1, 1.4, .8], seg: 10 }),
+  box(.26, .03, .1, 0, .215, .25, 1, { round: 0 }),
+  ...Array.from({ length: 8 }, (_, i) => { const x = -.122 + i * .035; return [box(.03, .06, .03, x, .25, .3 - x * x * 1.6, 0, { round: .008, seg: 1, rot: [0, -x * 3, 0] }), box(.03, .05, .03, x, .18, .29 - x * x * 1.6, 0, { round: .008, seg: 1, rot: [0, -x * 3, 0] })]; }).flat()], { blend: .05 });
 T('ghost', 'toys', .8, ['ghost', 'ghosts', 'spook', 'spectre', 'specter', 'phantom', 'spirit'], [m('plastic', '#f2f4f8', { transparent: true, opacity: .85 }), m('plastic', '#1a1a1c')], [
   sball(.34, 0, .64, 0, 0, { scale: [1, 1.05, 1] }), scap([0, .62, 0], [0, .26, 0], .35), ...ring(7, a => sball(.11, Math.cos(a) * .3, .16, Math.sin(a) * .3, 0, { scale: [1, 1.3, 1] })),
   sball(.08, -.36, .55, .12, 0, { scale: [1.6, .7, .8] }), sball(.08, .36, .55, .12, 0, { scale: [1.6, .7, .8] }),
@@ -848,32 +851,74 @@ T('asteroid', 'space', 5, ['asteroid', 'meteor', 'meteorite', 'comet'], [m('ston
 T('alien', 'space', 1.2, ['alien', 'aliens', 'martian', 'extraterrestrial'], [m('skin', '#7ad84a'), m('plastic', '#1a1a1c')], [sball(.28, 0, .78, 0, 0, { scale: [1, 1.2, 1] }), scap([0, .25, 0], [0, .55, 0], .13), ball(.08, -.1, .82, .22, 1, { scale: [1, 1.5, .6] }), ball(.08, .1, .82, .22, 1, { scale: [1, 1.5, .6] }), scap([-.08, .25, 0], [-.1, 0, 0], .05), scap([.08, .25, 0], [.1, 0, 0], .05), scap([-.14, .5, 0], [-.3, .3, .05], .04), scap([.14, .5, 0], [.3, .3, .05], .04), cap([-.12, 1.08, 0], [-.18, 1.25, 0], .012), cap([.12, 1.08, 0], [.18, 1.25, 0], .012), ball(.03, -.18, 1.26, 0), ball(.03, .18, 1.26, 0)], { blend: .05 });
 
 // ================================================================ treasure, magic and old things
-T('coin', 'treasure', .03, ['coin', 'coins', 'gold coin', 'penny', 'token', 'doubloon'], [m('brushed', '#e2b84b')], [
-  cyl(.48, .1, 0, .5, 0, 0, { seg: 40, rot: [Math.PI / 2, 0, 0] }), tor(.45, .035, 0, .5, .05, 0, { tubSeg: 40, rot: [Math.PI / 2, 0, 0] }), tor(.45, .035, 0, .5, -.05, 0, { tubSeg: 40, rot: [Math.PI / 2, 0, 0] }),
-  ext(star(5, .24, .1, 0, .5), .03, 0, 0, .05, 0, { bevel: .008 }), ext(star(5, .24, .1, 0, .5), .03, 0, 0, -.08, 0, { bevel: .008 })]);
+T('coin', 'treasure', .03, ['coin', 'coins', 'gold coin', 'penny', 'token', 'doubloon'], [m('brushed', '#e2b84b'), m('brushed', '#c8962e')], [
+  lathe([[0, .04], [.37, .04], [.4, .07], [.46, .07], [.5, .05], [.5, -.05], [.46, -.07], [.4, -.07], [.37, -.04], [0, -.04]], 0, { seg: 48, ribs: 72, rib: .01, ribSharp: 1, at: [0, .5, 0], rot: [PI / 2, 0, 0] }),
+  cyl(.372, .084, 0, .5, 0, 1, { rot: [PI / 2, 0, 0], seg: 48 }),
+  ext([[-.17, .4], [.17, .4], [.21, .6], [.1, .5], [0, .64], [-.1, .5], [-.21, .6]], .03, 0, 0, .05, 0, { bevel: .006 }), ...[-.21, 0, .21].map((x, i) => ball(.025, x, i === 1 ? .655 : .615, .055, 0, { seg: 8 })),
+  ...ring(24, a => ball(.016, Math.cos(a) * .33, .5 + Math.sin(a) * .33, .045, 0, { seg: 6 })), box(.3, .03, .02, 0, .34, .05, 0, { round: 0 }),
+  ext(star(5, .22, .09, 0, .5), .03, 0, 0, -.05, 0, { bevel: .006 })]);
 T('pile of coins', 'treasure', .3, ['pile of coins', 'treasure', 'gold', 'hoard', 'loot', 'riches', 'pile of gold', 'treasure pile'], [m('brushed', '#e2b84b'), m('crystal', '#e83a4a', { glow: .3 }), m('crystal', '#3a8ae8', { glow: .3 }), m('brushed', '#8a6418')], [
   sball(.34, 0, 0, 0, 3, { scale: [1, .38, .92] }),
   ...Array.from({ length: 190 }, (_, i) => { const u = (i + .5) / 190, r = .48 * Math.sqrt(u), a = i * 2.4, x = Math.cos(a) * r, z = Math.sin(a) * r * .92, hk = Math.max(0, 1 - (r / .48) ** 2), y = .27 * hk ** .8 - .012 * (i % 3), slope = Math.min(.9, 2 * .2 * .8 * (r / .48) / .48 * hk ** -.2 * .48 * .5), j = .5 * Math.sin(i * 7.3), q = .5 * Math.cos(i * 4.1); return cyl(.068, .015, x, Math.max(.008, y + .008), z, 0, { rot: [slope * Math.sin(a) + j, i * .7, -slope * Math.cos(a) + q], seg: 16 }); }),
   ...[[.46, .22], [-.44, .24], [.12, -.44]].flatMap(([x, z], k) => Array.from({ length: 6 - k }, (_, i) => cyl(.068, .015, x + .006 * Math.sin(i * 2), .008 + i * .017, z + .005 * Math.cos(i * 3), 0, { seg: 16 }))),
   R({ ball: .07, at: [.06, .29, .08], slot: 1, seg: 6 }), R({ ball: .06, at: [-.18, .22, .2], slot: 2, seg: 6 }), R({ ball: .05, at: [.25, .2, -.12], slot: 1, seg: 6 }), R({ ball: .055, at: [-.1, .26, -.18], slot: 2, seg: 6 })], { blend: .02 });
-T('magic wand', 'treasure', .35, ['magic wand', 'wand', 'fairy wand', 'rod'], [m('wood', '#3a2414'), m('crystal', '#f8e05a', { glow: 1.6 })], [cylT(.025, .035, .8, 0, .4, 0), { puff: star(5, .14, .06), depth: .04, slot: 1, at: [0, .92, 0] }]);
-T('scroll', 'treasure', .35, ['scroll', 'scrolls', 'parchment', 'rolled map'], [m('paint', '#e8d8b0'), m('wood', '#5a3418'), m('fabric', '#a8243a')], [cyl(.12, .8, 0, .12, 0, 0, { rot: [0, 0, Math.PI / 2] }), ...[-.45, .45].map(x => cyl(.04, .1, x, .12, 0, 1, { rot: [0, 0, Math.PI / 2] })), tor(.125, .015, 0, .12, 0, 2, { rot: [0, 0, Math.PI / 2] })]);
+T('magic wand', 'treasure', .35, ['magic wand', 'wand', 'fairy wand', 'rod'], [m('wood', '#3a2414', { gloss: .5 }), m('crystal', '#f8e05a', { glow: 1.6 }), m('brushed', '#e2b84b')], [
+  lathe(smooth([[0, 0], [.03, 0], [.038, .03], [.033, .1], [.04, .18], [.031, .25], [.026, .3], [.016, .86], [0, .87]], 3), 0, { seg: 16 }),
+  ...[[.015, .036], [.26, .03], [.3, .027]].map(([y, r]) => tor(r, .006, 0, y, 0, 2, { tubSeg: 20, seg: 6 })), ball(.024, 0, .87, 0, 2, { seg: 12 }),
+  { puff: star(5, .14, .06), depth: .04, slot: 1, at: [0, .95, 0] }, ...[[.15, .86, .02, .03], [-.13, .9, 0, .025], [.1, 1.06, -.01, .02], [-.09, 1.04, .02, .018]].map(([x, y, z, r]) => ({ puff: star(4, r, r * .3), depth: .01, slot: 1, at: [x, y, z] }))]);
+T('scroll', 'treasure', .35, ['scroll', 'scrolls', 'parchment', 'rolled map'], [m('paint', '#e8d8b0'), m('wood', '#5a3418'), m('fabric', '#a8243a'), m('paint', '#5a4028'), m('plastic', '#a01828', { gloss: .6 })], [
+  cyl(.11, .72, 0, .13, 0, 0, { rot: [0, 0, PI / 2], seg: 32 }), ...[-.361, .361].flatMap(x => [.035, .065, .095].map(r => tor(r, .005, x, .13, 0, 3, { rot: [0, 0, PI / 2], tubSeg: 24, seg: 4 }))),
+  cyl(.026, .84, 0, .13, 0, 1, { rot: [0, 0, PI / 2], seg: 12 }), ...[-1, 1].map(s => lathe(smooth([[0, 0], [.04, 0], [.05, .03], [.032, .06], [.04, .085], [0, .1]], 3), 1, { seg: 16, at: [s * .42, .13, 0], rot: [0, 0, -s * PI / 2] })),
+  sweep([[0, .06, .07], [0, .014, .16], [0, .01, .3], [0, .03, .4], [0, .065, .41]], .33, 0, { flat: [1, .025], sides: 16, smooth: 3, normal: [0, 1, 0] }),
+  ...[.17, .21, .25, .29].map((z, i) => box(.42 - (i % 2) * .1, .003, .012, -.04 + (i % 2) * .05, .02, z, 3, { round: 0 })),
+  tor(.112, .012, .17, .13, 0, 2, { rot: [0, 0, PI / 2], tubSeg: 28, seg: 6 }), cyl(.05, .02, .17, .13, .118, 4, { rot: [PI / 2, 0, 0], seg: 16 }), ext(star(5, .03, .013, 0, 0), .006, .17, .13, .13, 4, { bevel: .002 })]);
 T('compass', 'treasure', .08, ['compass', 'pocket watch', 'sundial'], [m('brushed', '#c8a040'), m('paint', '#f4f2ea'), m('paint', '#c8243a'), m('paint', '#2a2c32')], [
   cyl(.45, .12, 0, .06, 0, 0, { seg: 40 }), cyl(.4, .01, 0, .125, 0, 1, { seg: 40 }),
   ext([[0, .32], [.06, 0], [0, -.32], [-.06, 0]], .012, 0, .135, 0, 3, { rot: [-Math.PI / 2, 0, 0], bevel: 0 }), ext([[0, .32], [.06, 0], [0, 0], [-.06, 0]], .014, 0, .137, 0, 2, { rot: [-Math.PI / 2, 0, 0], bevel: 0 }),
   ...ring(4, a => box(.02, .005, .07, Math.cos(a) * .33, .132, Math.sin(a) * .33, 3, { rot: [0, -a, 0] })),
   cyl(.45, .05, 0, .5, -.47, 0, { seg: 40, rot: [Math.PI / 2 - .25, 0, 0] }), cyl(.4, .01, 0, .5, -.44, 1, { seg: 40, rot: [Math.PI / 2 - .25, 0, 0] }), tor(.07, .02, -.5, .1, 0, 0, { rot: [0, 0, Math.PI / 2] })]);
-T('horn', 'treasure', .4, ['drinking horn', 'hunting horn', 'war horn', 'tusk', 'antler', 'antlers'], [m('plastic', '#e8dcc0'), m('brushed', '#c8a040')], [tor(.4, .08, 0, .1, 0, 0, { arc: Math.PI * .7, rot: [Math.PI / 2, 0, 0], scale: [1, 1, 1] }), cylT(.11, .1, .08, .4, .1, 0, 1)]);
-T('sack of gold', 'treasure', .4, ['sack of gold', 'money bag', 'bag of gold', 'loot bag'], [m('fabric', '#a8844a'), m('fabric', '#5a3418'), m('brushed', '#e2b84b')], [sball(.35, 0, .35, 0, 0, { scale: [1, .95, 1] }), S(cylT(.08, .16, .2, 0, .72, 0)), S(tor(.1, .03, 0, .66, 0, 1)), S(cone(.16, .14, 0, .8, 0)), ...[[.15, .6], [-.1, .62]].map(([x, z]) => cyl(.06, .015, x, .7, z * .2, 2))], { blend: .06 });
-T('bomb', 'treasure', .3, ['bomb', 'cartoon bomb', 'cannon ball bomb', 'firework', 'dynamite'], [m('gunmetal', '#1e2024'), m('fabric', '#c8a06a'), m('crystal', '#f8b030', { glow: 2 })], [ball(.4, 0, .4, 0, 0, { seg: 28 }), cyl(.1, .1, 0, .82, 0), cap([0, .86, 0], [.12, 1, 0], .02, 1), ball(.04, .13, 1.02, 0, 2)]);
-T('cannon', 'treasure', 1.5, ['cannon', 'cannons', 'artillery'], [m('gunmetal', '#2a2c30'), m('wood', '#7a4e2a')], [cylT(.1, .14, .8, .05, .45, 0, 0, { rot: [0, 0, Math.PI / 2 + .2] }), ball(.14, -.33, .37, 0), tor(.1, .025, .45, .52, 0, 0, { rot: [0, 0, Math.PI / 2 + .2] }), box(.6, .2, .3, 0, .18, 0, 1), ...[-.25, .25].flatMap(x => [-.18, .18].map(z => cyl(.13, .05, x, .13, z, 1, { rot: [Math.PI / 2, 0, 0] })))]);
-T('ship wheel', 'treasure', .9, ['ship wheel', 'helm wheel', 'steering wheel', 'wheel', 'wagon wheel'], [m('wood', '#8a5a32'), m('brushed', '#c8a040')], [tor(.38, .04, 0, .5, 0, 0, { rot: [Math.PI / 2, 0, 0], tubSeg: 40 }), cyl(.08, .08, 0, .5, 0, 1, { rot: [Math.PI / 2, 0, 0] }), ...ring(8, a => cap([0, .5, 0], [Math.cos(a) * .48, .5 + Math.sin(a) * .48, 0], .02))]);
-T('totem pole', 'treasure', 5, ['totem pole', 'totem', 'tiki'], [m('wood', '#8a5a32'), m('paint', '#c8243a'), m('paint', '#2a6ab8'), m('paint', '#f2c43a')], [
-  cylT(.1, .12, .86, 0, .43, 0, 0, { seg: 16 }),
-  ...[.12, .4, .66].flatMap((y, i) => [box(.25, .2, .2, 0, y, 0, 0, { round: .04 }), box(.2, .04, .02, 0, y + .06, .1, 1 + (i % 3)), ...[-1, 1].map(sd => ball(.032, sd * .055, y + .02, .1, 3 - (i % 2))),
-    i === 1 ? cone(.035, .14, 0, y - .04, .14, 3, { rot: [Math.PI / 2 + .6, 0, 0] }) : box(.06, .05, .05, 0, y - .03, .11, 2 - (i % 2)), box(.14, .025, .02, 0, y - .08, .1, 1)]),
-  ext([[0, 0], [.42, .08], [.38, .14], [.12, .12], [0, .08], [-.12, .12], [-.38, .14], [-.42, .08]], .05, 0, .78, -.02, 1, { bevel: .01 }), cone(.06, .12, 0, .92, .07, 3, { rot: [Math.PI / 2 + .9, 0, 0] })]);
-T('lantern light', 'treasure', .35, ['paper lantern', 'chinese lantern', 'oil lamp', 'genie lamp', 'magic lamp'], [m('fabric', '#e8343a', { glow: 1 }), m('paint', '#1e1e22'), m('fabric', '#f2c43a')], [ball(.38, 0, .5, 0, 0, { scale: [1, .85, 1], seg: 24 }), cyl(.2, .06, 0, .86, 0, 1), cyl(.2, .06, 0, .14, 0, 1), cap([0, .1, 0], [0, -.15, 0], .02, 2)]);
+T('horn', 'treasure', .4, ['drinking horn', 'hunting horn', 'war horn', 'tusk', 'antler', 'antlers'], [m('peel', '#e8dcc0', { second: '#8a6a4a', streaks: .5, specks: 0, gloss: .5 }), m('brushed', '#c8a040'), m('leather', '#5a3a22'), m('plastic', '#2a1a10')], [
+  sweep([[.44, .66, 0], [.36, .44, 0], [.2, .26, 0], [0, .2, 0], [-.18, .24, 0], [-.32, .36, 0]], [.012, .03, .05, .068, .086, .1], 0, { sides: 24, smooth: 4 }),
+  tor(.1, .016, -.322, .362, 0, 1, { rot: [0, 0, .86], tubSeg: 32, seg: 8 }), cyl(.088, .01, -.325, .365, 0, 3, { rot: [0, 0, .86], seg: 28 }),
+  tor(.07, .012, .01, .2, 0, 1, { rot: [0, 0, PI / 2 + .1], tubSeg: 28, seg: 6 }), tor(.052, .01, .2, .26, 0, 1, { rot: [0, 0, .85], tubSeg: 24, seg: 6 }), R(lathe([[0, 0], [.018, 0], [.014, .05], [0, .07]], 1, { seg: 12, at: [.44, .66, 0], rot: [0, 0, -.35] })),
+  sweep([[.2, .22, .04], [.14, .1, .07], [.06, .05, .08], [-.02, .1, .08], [.0, .16, .06]], .012, 2, { flat: [1, .3], sides: 8, smooth: 3, normal: [0, 0, 1] })]);
+T('sack of gold', 'treasure', .4, ['sack of gold', 'money bag', 'bag of gold', 'loot bag'], [m('fabric', '#a8844a'), m('fabric', '#5a3418'), m('brushed', '#e2b84b')], [
+  sball(.35, 0, .35, 0, 0, { scale: [1, .95, 1] }), S(cylT(.08, .16, .2, 0, .72, 0)), S(tor(.1, .03, 0, .66, 0, 1)), S(cone(.16, .14, 0, .8, 0)), sbox(.14, .12, .04, -.14, .32, .3, 0, { round: .02, rot: [0, -.4, .2] }),
+  sweep([[.06, .66, .09], [.12, .6, .14], [.13, .5, .17]], .015, 1, { sides: 8, smooth: 3 }), sweep([[.04, .66, .1], [.0, .58, .15], [-.03, .49, .17]], .015, 1, { sides: 8, smooth: 3 }),
+  ...[[0, .9, 0, .3], [.06, .88, .05, -.4], [-.07, .89, -.03, .5], [.02, .92, -.06, .1]].map(([x, y, z, r]) => cyl(.055, .014, x, y, z, 2, { rot: [r, 0, r * .6], seg: 16 })),
+  ...[[.34, .3], [.42, .1], [.28, .44], [-.38, .32], [.46, -.12]].flatMap(([x, z], i) => Array.from({ length: 1 + (i % 3) }, (_, j) => cyl(.06, .013, x + j * .01, .007 + j * .014, z, 2, { rot: [j * .2, 0, i * .2], seg: 16 })))], { blend: .06 });
+T('bomb', 'treasure', .3, ['bomb', 'cartoon bomb', 'cannon ball bomb', 'firework', 'dynamite'], [m('gunmetal', '#1e2024'), m('fabric', '#c8a06a'), m('crystal', '#f8b030', { glow: 2 }), m('gunmetal', '#4a4e54')], [
+  ball(.4, 0, .4, 0, 0, { seg: 32 }), lathe([[0, .84], [.1, .84], [.12, .82], [.12, .76], [.15, .74], [.15, .72], [0, .72]], 3, { seg: 24 }), ...ring(8, a => ball(.012, Math.cos(a) * .145, .73, Math.sin(a) * .145, 3, { seg: 6 })),
+  sweep([[0, .84, 0], [.02, .92, 0], [.07, .98, .02], [.13, .99, .03], [.17, .95, .03]], .018, 1, { sides: 8, smooth: 3 }),
+  { puff: star(6, .07, .025), depth: .02, slot: 2, at: [.18, .94, .04] }, ...[[.22, 1.0, .06], [.13, 1.02, .07], [.24, .89, .02]].map(([x, y, z]) => ball(.012, x, y, z, 2, { seg: 6 })), ball(.08, -.15, .6, .3, 3, { scale: [1, .6, .3], seg: 12 })]);
+T('cannon', 'treasure', 1.5, ['cannon', 'cannons', 'artillery'], [m('gunmetal', '#2a2c30'), m('wood', '#7a4e2a'), m('gunmetal', '#0a0a0c')], [
+  lathe([[0, 0], [.07, 0], [.11, .03], [.13, .07], [.14, .11], [.13, .13], [.125, .3], [.135, .32], [.13, .34], [.118, .36], [.112, .62], [.104, .74], [.114, .77], [.122, .82], [.1, .86], [.07, .86], [.07, .82], [0, .82]], 0, { seg: 32, at: [-.38, .42, 0], rot: [0, 0, -(PI / 2 - .2)] }),
+  ball(.05, -.43, .41, 0, 0, { seg: 14 }), cyl(.06, .01, .462, .59, 0, 2, { rot: [0, 0, -(PI / 2 - .2)], seg: 20 }), cyl(.035, .34, -.05, .49, 0, 0, { rot: [PI / 2, 0, 0], seg: 12 }),
+  ...[-1, 1].map(s => ext([[-.46, .1], [.24, .1], [.24, .42], [.1, .48], [-.02, .48], [-.06, .38], [-.2, .38], [-.24, .3], [-.46, .26]], .05, 0, 0, s * .15, 1, { bevel: .01 })),
+  box(.62, .06, .3, -.1, .13, 0, 1, { round: .01 }), box(.06, .14, .3, -.42, .2, 0, 1, { round: .01 }),
+  ...[-.32, .14].flatMap(x => [cyl(.03, .66, x, .13, 0, 0, { rot: [PI / 2, 0, 0], seg: 10 }), ...[-1, 1].flatMap(s => [cyl(.13, .05, x, .13, s * .25, 1, { rot: [PI / 2, 0, 0], seg: 24 }), tor(.13, .012, x, .13, s * .25, 0, { rot: [PI / 2, 0, 0], tubSeg: 32, seg: 6 }), cyl(.04, .07, x, .13, s * .25, 0, { rot: [PI / 2, 0, 0], seg: 12 })])]),
+  ...[[.48, .3], [.62, .3], [.55, .18], [.55, .26]].map(([x, z], i) => ball(.07, x, i === 3 ? .18 : .07, z + (i === 3 ? .04 : 0), 0, { seg: 14 }))]);
+T('ship wheel', 'treasure', .9, ['ship wheel', 'helm wheel', 'steering wheel', 'wheel', 'wagon wheel'], [m('wood', '#8a5a32', { gloss: .5 }), m('brushed', '#c8a040')], [
+  tor(.36, .035, 0, .5, 0, 0, { rot: [PI / 2, 0, 0], tubSeg: 48, seg: 10 }), tor(.36, .012, 0, .5, .03, 1, { rot: [PI / 2, 0, 0], tubSeg: 48, seg: 6 }), tor(.2, .018, 0, .5, 0, 0, { rot: [PI / 2, 0, 0], tubSeg: 36, seg: 8 }),
+  cyl(.08, .1, 0, .5, 0, 0, { rot: [PI / 2, 0, 0], seg: 24 }), cyl(.06, .12, 0, .5, 0, 1, { rot: [PI / 2, 0, 0], seg: 24 }), ball(.03, 0, .5, .065, 1, { seg: 10 }),
+  ...ring(8, a => lathe(smooth([[0, 0], [.022, 0], [.022, .3], [.03, .33], [.02, .36], [.02, .4], [.028, .43], [.034, .47], [.026, .52], [.012, .54], [0, .545]], 2), 0, { seg: 10, at: [0, .5, 0], rot: [0, 0, a - PI / 2] }))]);
+T('totem pole', 'treasure', 5, ['totem pole', 'totem', 'tiki'], [m('wood', '#8a5a32'), m('paint', '#c8243a'), m('paint', '#2a6ab8'), m('paint', '#f2c43a'), m('paint', '#1a1a1c'), m('paint', '#f4f0e4')], [
+  cyl(.13, .9, 0, .45, 0, 0, { seg: 24 }), ...[.005, .27, .53].map(y => tor(.135, .012, 0, y, 0, 2, { tubSeg: 28, seg: 6 })),
+  ...[.14, .4, .66].flatMap((y, i) => [
+    box(.21, .03, .04, 0, y + .075, .12, 4, { round: 0, rot: [0, 0, 0] }),
+    ...[-1, 1].flatMap(s => [ext(around(16, () => .04), .02, s * .058, y + .03, .126, 5, { scale: [1, .7, 1], bevel: .004 }), ball(.02, s * .058, y + .03, .142, 4, { seg: 8 }), ext(around(12, () => .04), .01, s * .1, y - .04, .1, 2, { rot: [0, s * .7, 0], scale: [.7, 1, 1], bevel: .002 })]),
+    i === 1 ? sweep([[0, y, .12], [0, y - .01, .2], [0, y - .06, .24], [0, y - .1, .22]], [.04, .034, .02, .005], 3, { sides: 10, smooth: 3 }) : ball(.04, 0, y - .02, .13, 0, { scale: [1.3, .8, 1], seg: 12 }),
+    box(.15, .03, .03, 0, y - .08, .125, 1, { round: .008 }), ...[-.045, -.015, .015, .045].map(x => box(.018, .018, .01, x, y - .075, .142, 5, { round: 0 })),
+    ...(i === 2 ? [-1, 1].map(s => ball(.04, s * .11, y + .11, .02, 0, { seg: 10 })) : [])]),
+  ext([[0, 0], [.42, .08], [.44, .15], [.37, .13], [.38, .19], [.29, .16], [.28, .21], [.18, .15], [.1, .16], [0, .12], [-.1, .16], [-.18, .15], [-.28, .21], [-.29, .16], [-.38, .19], [-.37, .13], [-.44, .15], [-.42, .08]], .05, 0, .78, -.02, 1, { bevel: .01 }),
+  ...[-1, 1].map(s => ext([[0, 0], [.26, .05], [.27, .09], [.0, .06]].map(([x, yy]) => [s * (x + .1), yy]), .01, 0, .8, .01, 2, { bevel: .002 })),
+  ball(.09, 0, .92, .01, 0, { scale: [1, .9, 1.1], seg: 16 }), sweep([[0, .93, .09], [0, .92, .16], [0, .88, .19], [0, .85, .17]], [.035, .03, .016, .004], 3, { sides: 10, smooth: 3 }),
+  ...[-1, 1].flatMap(s => [ball(.022, s * .045, .95, .08, 5, { seg: 8 }), ball(.011, s * .045, .95, .1, 4, { seg: 6 })])]);
+T('lantern light', 'treasure', .35, ['paper lantern', 'chinese lantern', 'oil lamp', 'genie lamp', 'magic lamp'], [m('fabric', '#e8343a', { glow: 1 }), m('paint', '#1e1e22'), m('fabric', '#f2c43a'), m('brushed', '#c8a040')], [
+  lathe(smooth([[0, .17], [.2, .17], [.32, .26], [.38, .4], [.39, .5], [.36, .66], [.27, .78], [.2, .83], [0, .83]], 3), 0, { seg: 48, ribs: 16, rib: .035, ribSharp: 1 }),
+  cyl(.21, .05, 0, .855, 0, 1, { seg: 32 }), cyl(.21, .05, 0, .145, 0, 1, { seg: 32 }), tor(.21, .008, 0, .88, 0, 3, { tubSeg: 32, seg: 6 }), tor(.21, .008, 0, .12, 0, 3, { tubSeg: 32, seg: 6 }),
+  tor(.06, .01, 0, .93, 0, 3, { rot: [PI / 2, 0, 0], tubSeg: 20, seg: 6 }), ball(.035, 0, .1, 0, 2, { seg: 12 }),
+  ...ring(10, (a, i) => sweep([[Math.cos(a) * .012, .09, Math.sin(a) * .012], [Math.cos(a) * .025, 0, Math.sin(a) * .025], [Math.cos(a) * .035, -.14 - (i % 3) * .01, Math.sin(a) * .035]], .007, 2, { sides: 5, smooth: 2 })), tor(.03, .01, 0, .05, 0, 3, { tubSeg: 16, seg: 6 })]);
 
 // ================================================================ more animals (not the creature kit's)
 T('snail', 'animals', .1, ['snail', 'snails', 'slug'], [m('plastic', '#b88a5a'), m('skin', '#a8b07a'), m('plastic', '#1a1a1c')], [S(tor(.18, .14, -.05, .42, 0, 0, { rot: [Math.PI / 2, 0, 0] })), sball(.12, -.05, .42, 0), scap([-.35, .06, 0], [.35, .1, 0], .07, 1), scap([.35, .1, 0], [.4, .3, 0], .07, 1), cap([.38, .3, .03], [.45, .45, .06], .01, 1), cap([.42, .3, -.03], [.5, .45, -.06], .01, 1), ball(.02, .45, .46, .06, 2), ball(.02, .5, .46, -.06, 2)], { blend: .04 });
@@ -967,8 +1012,10 @@ T('hoverboard', 'toys', 1, ['hoverboard', 'hover board', 'flying skateboard', 'h
   sweep([[-.5, .34, 0], [-.44, .31, 0], [-.3, .3, 0], [.3, .3, 0], [.44, .31, 0], [.5, .34, 0]], [.08, .13, .15, .15, .13, .08], 0, { flat: [1, .16], sides: 28, smooth: 4, normal: [0, 1, 0] }),
   ...[-1, 1].flatMap(s => [cyl(.11, .05, s * .3, .255, 0, 1, { seg: 32 }), cyl(.085, .012, s * .3, .226, 0, 2, { seg: 32 }), tor(.1, .008, s * .3, .232, 0, 2, { seg: 4, tubSeg: 32 }), box(.2, .006, .2, s * .26, .326, 0, 3, { round: .02 })]),
   box(.7, .01, .015, 0, .3, .15, 2, { round: 0 }), box(.7, .01, .015, 0, .3, -.15, 2, { round: 0 })]);
-T('laser sword', 'treasure', 1.1, ['laser sword', 'energy sword', 'plasma sword', 'light sword', 'beam sword', 'lightsaber', 'light saber', 'laser blade'], [m('brushed', '#c8ced6'), m('crystal', '#4ad8ff', { glow: 3 }), m('gunmetal', '#2a2c30')], [
-  cyl(.04, .28, 0, .14, 0), ...[.06, .12, .18].map(y => cyl(.043, .02, 0, y, 0, 2)), cylT(.05, .042, .05, 0, .3, 0), cap([0, .32, 0], [0, 1.1, 0], .028, 1)]);
+T('laser sword', 'treasure', 1.1, ['laser sword', 'energy sword', 'plasma sword', 'light sword', 'beam sword', 'lightsaber', 'light saber', 'laser blade'], [m('brushed', '#c8ced6'), m('crystal', '#4ad8ff', { glow: 3 }), m('gunmetal', '#2a2c30'), m('paint', '#c82a1e', { glow: .6 })], [
+  lathe([[0, 0], [.04, 0], [.046, .015], [.04, .03], [.04, .22], [.046, .24], [.05, .27], [.056, .31], [.044, .32], [.03, .32], [0, .32]], 0, { seg: 24 }),
+  ...[.06, .085, .11, .135, .16, .185].map(y => tor(.041, .007, 0, y, 0, 2, { tubSeg: 24, seg: 6 })), box(.02, .03, .015, 0, .205, .045, 3, { round: 0 }), box(.03, .012, .012, 0, .27, .052, 2, { round: 0 }),
+  cap([0, .32, 0], [0, 1.1, 0], .028, 1, { seg: 16 })]);
 T('power up', 'toys', .5, ['power up', 'power-up', 'powerup', 'power ups', 'bonus box', 'boost', 'mystery box', 'lucky box'], [m('crystal', '#f8c83a', { glow: .8 }), m('plastic', '#ffffff', { glow: 1.5 })], [
   box(.6, .6, .6, 0, .55, 0, 0, { round: .1 }), { puff: star(5, .2, .09), depth: .04, slot: 1, at: [0, .55, .31] }, { puff: star(5, .2, .09), depth: .04, slot: 1, at: [0, .55, -.31], rot: [0, PI, 0] }]);
 T('spring', 'tools', .3, ['spring', 'springs', 'coil', 'coil spring', 'bounce spring', 'metal spring'], [m('brushed', '#c8ced6')], [...coil(.3, .04, .96, 6, .035)]);
@@ -988,8 +1035,11 @@ T('goal', 'sports', 4, ['goal', 'goals', 'football goal', 'soccer goal', 'goal p
 T('target', 'sports', 1, ['target', 'targets', 'archery target', 'bullseye', 'bulls eye', 'dartboard', 'dart board', 'practice target', 'shooting target'], [m('fabric', '#f4f2ee'), m('fabric', '#d8282a'), m('wood', '#7a4e2a')], [
   ...[[.42, .05, 0], [.32, .055, 1], [.22, .06, 0], [.11, .065, 1]].map(([r, d, s]) => cyl(r, d, 0, .55, 0, s, { rot: [PI / 2, 0, 0], seg: 40 })),
   cap([0, .7, -.04], [0, 0, -.35], .025, 2), cap([-.2, .4, -.04], [-.35, 0, .05], .025, 2), cap([.2, .4, -.04], [.35, 0, .05], .025, 2)]);
-T('pearl', 'treasure', .2, ['pearl', 'pearls', 'pearl in a clam', 'clam with a pearl', 'oyster pearl'], [m('plastic', '#c8a8b8'), m('plastic', '#f6f2ee', { rough: .15, clear: 1 })], [
-  ball(.42, 0, .14, 0, 0, { scale: [1, .32, .9] }), ball(.42, 0, .2, -.32, 0, { scale: [1, .32, .9], rot: [-1, 0, 0] }), ball(.12, 0, .3, .04, 1, { seg: 28 })]);
+T('pearl', 'treasure', .2, ['pearl', 'pearls', 'pearl in a clam', 'clam with a pearl', 'oyster pearl'], [m('plastic', '#c8a8b8'), m('plastic', '#f6f2ee', { rough: .15, clear: 1 }), m('plastic', '#ecdce4', { rough: .2, clear: 1 })], [
+  lathe(smooth([[0, 0], [.25, .02], [.4, .07], [.46, .12], [.44, .13], [.38, .09], [.22, .05], [0, .04]], 2), 0, { seg: 48, ribs: 16, rib: .07, ribSharp: 1, scale: [1, 1, .9] }),
+  lathe(smooth([[0, .036], [.22, .046], [.38, .085], [.43, .12], [0, .12]], 2), 2, { seg: 40, scale: [1, .5, .9], at: [0, .018, 0] }),
+  lathe(smooth([[0, 0], [.25, .02], [.4, .07], [.46, .12], [.44, .13], [.38, .09], [.22, .05], [0, .04]], 2), 0, { seg: 48, ribs: 16, rib: .07, ribSharp: 1, scale: [1, 1, .9], at: [0, .46, -.55], rot: [1.2, 0, 0] }),
+  ball(.12, 0, .17, .04, 1, { seg: 28 })]);
 T('scorpion', 'animals', .2, ['scorpion', 'scorpions'], [m('skin', '#3a2418'), m('plastic', '#1a1a1c')], [
   sball(.2, 0, .18, .1, 0, { scale: [1, .5, 1.4] }), ...[0, 1, 2, 3, 4].map(i => { const p = j => [0, .18 + Math.sin(j * .55) * .42, -.12 - Math.sin(j * .55 + .6) * .3 + j * .02]; return scap(p(i), p(i + 1), .065 - i * .007); }),
   S(cone(.035, .12, 0, .58, .12, 0, { rot: [2.4, 0, 0] })), ...[-1, 1].flatMap(s => [scap([s * .12, .17, .32], [s * .25, .17, .5], .04), sball(.08, s * .27, .17, .58, 0, { scale: [1, .6, 1.5] }), ...[0, 1, 2, 3].map(i => cap([s * .15, .15, .2 - i * .1], [s * .38, 0, .25 - i * .14], .018))]),
@@ -1009,14 +1059,22 @@ T('hydra', 'animals', 5, ['hydra', 'hydras', 'three headed dragon', 'many headed
   sball(.32, 0, .45, 0, 0, { scale: [1.3, .9, 1] }), scap([-.35, .4, 0], [-.85, .2, 0], .1), scap([-.85, .2, 0], [-1.05, .15, .1], .04), ...[[-.5, 0], [0, 0], [.5, 0]].map(([z]) => z).flatMap((z, i) => {
     const tip = [.55, 1.05 + (i === 1 ? .15 : 0), z * .9]; return [scap([.2, .6, z * .4], [.4, .85, z * .7], .09), scap([.4, .85, z * .7], tip, .07), sbox(.22, .1, .12, tip[0] + .08, tip[1] + .02, tip[2], 0, { round: .04 }), ball(.022, tip[0] + .1, tip[1] + .08, tip[2] + .05, 2), ball(.022, tip[0] + .1, tip[1] + .08, tip[2] - .05, 2)];
   }), ...[[.2, .2], [.2, -.2], [-.25, .2], [-.25, -.2]].map(([x, z]) => scap([x, .35, z], [x, .03, z], .08)), sball(.24, .05, .35, 0, 1, { scale: [1.2, .6, .8] })], { blend: .05 });
-T('katana', 'treasure', 1, ['katana', 'katanas', 'samurai sword', 'japanese sword', 'ninja sword', 'tachi'], [m('brushed', '#d8dde2'), m('gunmetal', '#2a2c30'), m('fabric', '#1a1a24'), m('brushed', '#c8a040')], [
+T('katana', 'treasure', 1, ['katana', 'katanas', 'samurai sword', 'japanese sword', 'ninja sword', 'tachi'], [m('brushed', '#d8dde2'), m('gunmetal', '#2a2c30'), m('fabric', '#1a1a24'), m('brushed', '#c8a040'), m('brushed', '#f4f6f8', { gloss: .9 }), m('plastic', '#ece6d8')], [
   ext([...Array.from({ length: 9 }, (_, i) => { const t = i / 8; return [-.016 + .05 * t * t, .3 + .68 * t]; }), [.04, 1.0], ...Array.from({ length: 9 }, (_, i) => { const t = 1 - i / 8; return [.02 + .05 * t * t - .004 * t, .3 + .66 * t]; })], .008, 0, 0, 0, 0, { bevel: .003 }),
-  cyl(.06, .015, 0, .29, 0, 1, { scale: [1, 1, .8] }), cylT(.022, .026, .26, 0, .15, 0, 2), cyl(.026, .02, 0, .02, 0, 3), cyl(.027, .02, 0, .27, 0, 3)]);
+  ext([...Array.from({ length: 9 }, (_, i) => { const t = i / 8; return [.008 + .05 * t * t + .004 * Math.sin(i * 2.1), .31 + .65 * t]; }), ...Array.from({ length: 9 }, (_, i) => { const t = 1 - i / 8; return [.019 + .05 * t * t - .004 * t, .31 + .65 * t]; })], .0095, 0, 0, 0, 4, { bevel: .001 }),
+  box(.05, .03, .016, .002, .315, 0, 3, { round: .004 }), ext(around(8, (a, i) => i % 2 ? .056 : .068), .012, 0, 0, 0, 1, { rot: [-PI / 2, 0, 0], at: [0, .298, 0], bevel: .003 }), tor(.062, .004, 0, .298, 0, 3, { tubSeg: 32, seg: 4 }),
+  cylT(.023, .026, .25, 0, .165, 0, 5, { seg: 12, scale: [1, 1, .75] }),
+  sweep(helix(30, 3, .026, .024, .045, .285), .007, 2, { sides: 5, smooth: 2 }), sweep(helix(30, -3, .026, .024, .045, .285, PI), .007, 2, { sides: 5, smooth: 2 }),
+  ball(.012, .022, .16, .012, 3, { seg: 8, scale: [1, 1.8, .6] }), lathe([[0, 0], [.028, 0], [.03, .02], [.028, .04], [0, .04]], 1, { seg: 16, at: [0, .01, 0], scale: [1, 1, .75] }), cyl(.028, .012, 0, .292, 0, 1, { seg: 16, scale: [1, 1, .75] })]);
 T('scythe', 'tools', 1.8, ['scythe', 'scythes', 'sickle', 'reaper scythe', 'grim reaper scythe'], [m('wood', '#5a3a22'), m('gunmetal', '#4a4e54')], [
   cap([0, 0, 0], [.06, 1, 0], .02), cap([.03, .5, 0], [.12, .52, 0], .015), ext(loop([[.07, .99], [-.15, 1.01], [-.38, .93], [-.54, .74], [-.36, .85], [-.14, .9], [.07, .93]]), .012, 0, 0, 0, 1, { bevel: .004 })]);
-T('crossbow', 'treasure', .8, ['crossbow', 'crossbows', 'cross bow', 'arbalest'], [m('wood', '#6a4426'), m('gunmetal', '#3a3c40'), m('fabric', '#e8e0d0'), m('brushed', '#c8ced6')], [
-  box(.8, .07, .06, 0, .5, 0, 0, { round: .02 }), box(.07, .18, .05, -.18, .4, 0, 0, { round: .02, rot: [0, 0, .25] }), cap([.35, .5, 0], [.25, .5, .38], .02, 1), cap([.35, .5, 0], [.25, .5, -.38], .02, 1),
-  cap([.25, .5, .38], [.04, .52, 0], .004, 2), cap([.25, .5, -.38], [.04, .52, 0], .004, 2), cap([.04, .55, 0], [.48, .55, 0], .009, 3), S(cone(.018, .06, .5, .55, 0, 3, { rot: [0, 0, -PI / 2] }))]);
+T('crossbow', 'treasure', .8, ['crossbow', 'crossbows', 'cross bow', 'arbalest'], [m('wood', '#6a4426', { gloss: .5 }), m('gunmetal', '#3a3c40'), m('fabric', '#e8e0d0'), m('brushed', '#c8ced6'), m('fabric', '#c8343a')], [
+  ext([[-.48, .36], [-.48, .5], [-.3, .52], [.44, .53], [.44, .48], [-.06, .47], [-.1, .4], [-.14, .33], [-.2, .33], [-.22, .42], [-.3, .44], [-.44, .36]], .06, 0, 0, 0, 0, { bevel: .012 }),
+  box(.52, .012, .016, .17, .536, 0, 1, { round: 0 }), box(.08, .05, .07, .4, .5, 0, 1, { round: .01 }), box(.05, .04, .07, .02, .54, 0, 1, { round: .01 }),
+  sweep([[.33, .52, -.42], [.38, .52, -.26], [.41, .52, 0], [.38, .52, .26], [.33, .52, .42]], [.012, .02, .026, .02, .012], 1, { flat: [1, .5], sides: 12, smooth: 4, normal: [0, 1, 0] }),
+  ...[-1, 1].map(s => cap([.33, .52, s * .42], [.04, .545, 0], .004, 2)), tor(.07, .009, .5, .5, 0, 1, { rot: [0, 0, PI / 2], tubSeg: 24, seg: 6, scale: [1, 1, 1] }),
+  sweep([[-.08, .44, 0], [-.07, .4, 0], [-.04, .38, 0]], .01, 1, { sides: 6, smooth: 2 }),
+  cap([.04, .555, 0], [.5, .555, 0], .008, 3), cone(.016, .05, .5, .555, 0, 3, { rot: [0, 0, -PI / 2], seg: 8 }), ...[0, 2.1, 4.2].map(a => ext([[0, 0], [.07, 0], [.07, .022], [.02, .03]], .004, .05, .555, 0, 4, { rot: [a, 0, 0], bevel: 0 }))]);
 T('armour', 'clothes', 1.8, ['armour', 'armor', 'suit of armour', 'suit of armor', 'knight armour', 'knight armor', 'plate armour', 'plate armor', 'breastplate', 'chestplate', 'chest plate', 'body armour'], [m('brushed', '#c8ced6'), m('gunmetal', '#1e2024'), m('fabric', '#9a1a2a')], [
   box(.36, .4, .24, 0, 1.24, 0, 0, { round: .11 }), box(.32, .2, .2, 0, .96, 0, 0, { round: .06 }), cap([0, 1.56, 0], [0, 1.66, 0], .11), box(.16, .02, .02, 0, 1.62, .11, 1), S(cone(.03, .2, 0, 1.82, -.04, 2, { rot: [-.4, 0, 0] })),
   ...[-1, 1].flatMap(s => [ball(.1, s * .24, 1.42, 0), cap([s * .26, 1.38, 0], [s * .3, 1.02, 0], .06), cap([s * .3, 1.02, 0], [s * .3, .78, .06], .05), ball(.055, s * .3, .74, .08), cap([s * .1, .9, 0], [s * .1, .5, 0], .075), cap([s * .1, .5, 0], [s * .1, .1, 0], .06), box(.11, .07, .22, s * .1, .035, .04, 0, { round: .03 }), ball(.06, s * .1, .5, .03)]),
@@ -1035,16 +1093,24 @@ T('shuriken', 'treasure', .12, ['shuriken', 'throwing star', 'ninja star', 'thro
 T('mine cart', 'places', 1.4, ['mine cart', 'minecart', 'mining cart', 'mine trolley', 'ore cart', 'mine wagon'], [m('rust', '#6a3a22'), m('gunmetal', '#2a2c30'), m('stone', '#26262a'), m('wood', '#5a3a22')], [
   ext([[-.36, .14], [.36, .14], [.48, .62], [-.48, .62]], .5, 0, 0, 0, 0, { bevel: .02 }), ...[-.26, .26].flatMap(x => [-.27, .27].flatMap(z => part('wheel', [cyl(.11, .05, x, .12, z, 1, { rot: [PI / 2, 0, 0] })]))),
   ...[0, 1, 2, 3, 4].map(i => sball(.12, -.3 + i * .15, .6, (i % 2 - .5) * .15, 2)), ...[-.22, .22].map(z => box(1.3, .04, .04, 0, .02, z, 1, { round: 0 })), ...[-.5, -.17, .17, .5].map(x => box(.1, .03, .6, x, .015, 0, 3, { round: 0 }))]);
-// (a cut gem: a brilliant's eight-sided pavilion and crown; 'a ruby' is a red one, the word map's)
+// (a cut gem: a brilliant's eight-sided pavilion and crown, each face flat; 'a ruby' is a red one, the word map's)
 T('cut gem', 'treasure', .12, ['gem', 'gems', 'gemstone', 'gemstones', 'jewel', 'jewels', 'cut gem', 'precious stone'],
-  [m('crystal', '#bfe4f8')], [lathe([[0, 0], [.5, .42], [.5, .47], [.3, .64], [0, .64]], 0, { seg: 8 })]);
+  [m('plastic', '#bfe4f8', { rough: .04, clear: 1, glow: .25 })], [lathe([[0, 0], [.28, .24], [.5, .42], [.5, .47], [.4, .57], [.28, .64], [0, .64]], 0, { seg: 8, facets: true })]);
 // (an iron block: a cube of metal with a raised panel on each side)
 T('metal block', 'tools', .6, ['iron block', 'metal block', 'steel block', 'block of iron', 'block of metal', 'iron cube', 'metal cube'], [m('gunmetal', '#4a4e54'), m('metal', '#5c6168')], [
   box(1, 1, 1, 0, .5, 0, 0, { round: .05 }), ...[[0, .5, .5, 0], [0, .5, -.5, 0], [.5, .5, 0, PI / 2], [-.5, .5, 0, PI / 2]].map(([x, y, z, r]) => box(.7, .7, .04, x, y, z, 1, { rot: [0, r, 0], round: .015 })), box(.7, .04, .7, 0, 1, 0, 1, { round: .015 })]);
-T('gold bar', 'treasure', .25, ['gold bar', 'gold bars', 'gold ingot', 'ingot', 'ingots', 'bar of gold', 'bullion', 'gold bullion'], [m('brushed', '#e2b84b')], [ext([[-.5, 0], [.5, 0], [.4, .28], [-.4, .28]], .42, 0, 0, 0, 0, { bevel: .03 })]);
-T('treasure map', 'treasure', .6, ['map', 'maps', 'treasure map', 'pirate map', 'old map', 'world map'], [m('fabric', '#e2cc98'), m('plastic', '#c8242a'), m('plastic', '#6a4426')], [
-  box(.9, .006, .6, 0, .02, 0, 0, { round: 0 }), cyl(.035, .6, -.46, .035, 0, 0, { rot: [PI / 2, 0, 0] }), cyl(.035, .6, .46, .035, 0, 0, { rot: [PI / 2, 0, 0] }),
-  box(.16, .01, .025, .2, .027, -.08, 1, { rot: [0, .78, 0], round: 0 }), box(.16, .01, .025, .2, .027, -.08, 1, { rot: [0, -.78, 0], round: 0 }), ...[0, 1, 2, 3, 4, 5].map(i => ball(.012, -.3 + i * .08, .025, .12 - Math.sin(i) * .1, 2))]);
+T('gold bar', 'treasure', .25, ['gold bar', 'gold bars', 'gold ingot', 'ingot', 'ingots', 'bar of gold', 'bullion', 'gold bullion'], [m('brushed', '#e2b84b'), m('brushed', '#c8962e')], [
+  ext([[-.5, 0], [.5, 0], [.4, .28], [-.4, .28]], .42, 0, 0, 0, 0, { bevel: .03 }), box(.4, .008, .2, 0, .282, 0, 1, { round: 0 }),
+  ...[-.12, -.06, 0, .06, .12].map((x, i) => box(.035, .008, .05, x, .289, .04, 0, { round: 0 })), box(.28, .008, .02, 0, .289, -.04, 0, { round: 0 }), ext(star(5, .03, .012, 0, 0), .006, -.16, .29, -.04, 0, { rot: [-PI / 2, 0, 0], bevel: 0 })]);
+T('treasure map', 'treasure', .6, ['map', 'maps', 'treasure map', 'pirate map', 'old map', 'world map'], [m('fabric', '#e2cc98'), m('plastic', '#c8242a'), m('plastic', '#6a4426'), m('paint', '#8a9a5a'), m('paint', '#5a8ab0')], [
+  box(.9, .006, .6, 0, .02, 0, 0, { round: 0 }), box(.92, .004, .62, 0, .018, 0, 2, { round: 0 }), cyl(.035, .64, -.46, .035, 0, 2, { rot: [PI / 2, 0, 0], seg: 16 }), cyl(.035, .64, .46, .035, 0, 2, { rot: [PI / 2, 0, 0], seg: 16 }),
+  ext(loop([[-.3, -.1], [-.05, -.2], [.25, -.16], [.32, .04], [.2, .2], [-.05, .17], [-.25, .14], [-.34, .04]], 3), .004, 0, .024, 0, 3, { rot: [-PI / 2, 0, 0], bevel: 0 }),
+  ext(loop([[-.38, -.24], [-.3, -.26], [-.26, -.2], [-.32, -.16]], 3), .004, 0, .024, 0, 3, { rot: [-PI / 2, 0, 0], bevel: 0 }),
+  ...[[-.12, -.05], [-.04, -.09], [.04, -.06]].map(([x, z]) => cone(.035, .05, x, .026, z, 2, { seg: 6 })), ...[[-.25, .05], [.25, -.02]].map(([x, z]) => cone(.025, .04, x, .026, z, 3, { seg: 6 })),
+  box(.1, .01, .02, .2, .03, .08, 1, { rot: [0, .78, 0], round: 0 }), box(.1, .01, .02, .2, .03, .08, 1, { rot: [0, -.78, 0], round: 0 }),
+  ...Array.from({ length: 9 }, (_, i) => { const t = i / 8; return ball(.009, -.28 + t * .44, .027, -.02 + Math.sin(t * 5) * .06 + t * .08, 1, { seg: 6 }); }),
+  ext(star(4, .06, .015, 0, 0), .004, .33, .024, .21, 2, { rot: [-PI / 2, 0, 0], bevel: 0 }), ext(star(4, .04, .012, 0, 0), .005, .33, .025, .21, 1, { rot: [-PI / 2, 0, .78], bevel: 0 }),
+  ...[-.25, -.18, .1].map((x, i) => box(.08, .003, .006, x + .02 * i, .024, -.2 + i * .02, 4, { round: 0 }))]);
 
 // ================================================================ taught by name (the review's missing foods, tools, home things and vehicles)
 // a smooth path through 3D points (Catmull-Rom, k points a span), and a tube along one as capsules (r a number, or of how far along it is, 0 to 1)
@@ -1310,8 +1376,10 @@ T('whip', 'treasure', .8, ['whip', 'whips', 'bullwhip', 'leather whip', 'lash'],
   cyl(.045, .34, -.36, .05, .2, 1, { rot: [0, 0, PI / 2 - .12], seg: 12 }), ball(.06, -.54, .03, .2, 2), cyl(.05, .03, -.18, .07, .2, 2, { rot: [0, 0, PI / 2 - .12] }),
   ...tube([[-.17, .07, .2], [0, .05, .25], ...Array.from({ length: 40 }, (_, i) => { const a = i / 40 * PI * 3.4, r = .32 - i * .006; return [.12 + Math.cos(a + PI) * r * -1, .03, Math.sin(a) * r * .9]; })], t => .028 - t * .02, 0)]);
 T('nunchucks', 'treasure', .6, ['nunchucks', 'nunchuck', 'nunchaku', 'nunchakus', 'chucks'], [m('wood', '#3a2418', { gloss: .6 }), m('brushed', '#c8ced6')], [
-  cyl(.06, .7, -.28, .04, 0, 0, { rot: [0, 0, PI / 2 - .25], seg: 14 }), cyl(.06, .7, .28, .04, .12, 0, { rot: [.4, 0, PI / 2 + .3], seg: 14 }),
-  ...ring(6, (a, i) => tor(.025, .008, .02 + i * .03, .08 + Math.sin(i) * .01, .04 + i * .012, 1, { rot: [i % 2 ? PI / 2 : 0, 0, 0] }))]);
+  lathe([[0, 0], [.05, 0], [.056, .02], [.056, .53], [.05, .55], [0, .55]], 0, { seg: 8, facets: true, at: [-.62, .056, .12], rot: [0, .2, -PI / 2] }),
+  lathe([[0, 0], [.05, 0], [.056, .02], [.056, .53], [.05, .55], [0, .55]], 0, { seg: 8, facets: true, at: [.62, .056, -.05], rot: [0, PI - .3, -PI / 2] }),
+  cyl(.03, .02, -.08, .056, .011, 1, { rot: [0, .2, -PI / 2], seg: 12 }), cyl(.03, .02, .095, .056, -.213, 1, { rot: [0, PI - .3, -PI / 2], seg: 12 }),
+  ...Array.from({ length: 6 }, (_, i) => { const t = (i + .5) / 6, x = -.08 + t * .175, z = .011 - t * .224 + Math.sin(t * PI) * .05; return tor(.02, .006, x, .03 + (i % 2) * .01, z, 1, { rot: i % 2 ? [PI / 2, .9, 0] : [0, .9, 0], scale: [1.5, 1, 1], tubSeg: 12, seg: 6 }); })]);
 T('tnt crate', 'treasure', .6, ['tnt', 'tnt crate', 'tnt box', 'box of tnt', 'crate of tnt', 'explosives crate', 'box of dynamite'], [m('wood', '#b8823c'), m('paint', '#c82a1e'), m('paint', '#f2ead8'), m('gunmetal', '#3a3c40')], [
   box(1, .8, .8, 0, .4, 0, 0, { round: .02 }), ...[-1, 1].flatMap(a => [-1, 1].flatMap(b => [box(.07, .82, .07, a * .48, .4, b * .38, 3, { round: .01 }), box(1.02, .07, .07, 0, b > 0 ? .78 : .02, a * .38, 3, { round: .01 }), box(.07, .07, .82, a * .48, b > 0 ? .78 : .02, 0, 3, { round: .01 })])),
   box(.7, .34, .02, 0, .4, .405, 1, { round: .01 }), ...[-.2, 0, .2].map(x => box(.12, .2, .012, x, .4, .42, 2, { round: 0 }))]);
@@ -1324,8 +1392,9 @@ T('catapult', 'treasure', 3, ['catapult', 'catapults', 'trebuchet', 'siege engin
 T('missile', 'space', 3, ['missile', 'missiles', 'guided missile', 'cruise missile', 'torpedo', 'warhead', 'homing missile'], [m('paint', '#e8e8e4', { gloss: .7 }), m('paint', '#c82a1e'), m('gunmetal', '#3a3c40')], [
   cyl(.1, .9, 0, .5, 0, 0, { rot: [0, 0, PI / 2], seg: 28 }), R(lathe([[0, 0], [.1, 0], [.09, .12], [.05, .22], [0, .27]], 1, { seg: 28, rot: [0, 0, -PI / 2], at: [.45, .5, 0] })),
   cylT(.08, .1, .08, -.47, .5, 0, 2, { rot: [0, 0, PI / 2] }), ...ring(4, a => ext([[0, 0], [.22, 0], [.12, .14], [0, .14]], .012, -.42, .5, 0, 1, { rot: [a, 0, 0] })), ...ring(4, a => ext([[0, 0], [.12, 0], [.06, .07], [0, .07]], .01, .3, .5, 0, 0, { rot: [a, 0, 0] }))]);
-T('bullet', 'treasure', .06, ['bullet', 'cartridge', 'round of ammo', 'shotgun shell', 'bullet casing'], [m('brushed', '#d8a840'), m('brushed', '#b87a40')], [
-  cyl(.2, .7, 0, .35, 0, 0, { seg: 24 }), cyl(.22, .04, 0, .02, 0, 0, { seg: 24 }), R(lathe([[0, 0], [.19, 0], [.18, .18], [.1, .36], [0, .42]], 1, { seg: 24, at: [0, .7, 0] }))]);
+T('bullet', 'treasure', .06, ['bullet', 'cartridge', 'round of ammo', 'shotgun shell', 'bullet casing'], [m('brushed', '#d8a840'), m('brushed', '#b87a40'), m('brushed', '#c8ced6')], [
+  lathe([[0, 0], [.21, 0], [.21, .04], [.18, .05], [.18, .07], [.2, .085], [.2, .66], [.19, .7], [0, .7]], 0, { seg: 32 }), cyl(.06, .006, 0, -.002, 0, 2, { seg: 16 }),
+  R(lathe(smooth([[0, 0], [.185, 0], [.18, .14], [.15, .26], [.1, .36], [.04, .41], [0, .42]], 2), 1, { seg: 32, at: [0, .69, 0] })), tor(.19, .008, 0, .69, 0, 0, { tubSeg: 32, seg: 6 })]);
 T('dart', 'sports', .15, ['dart', 'darts', 'throwing dart'], [m('brushed', '#c8ced6'), m('plastic', '#c82a1e'), m('brushed', '#2a2c30')], [
   cone(.022, .25, .5, .5, 0, 0, { rot: [0, 0, -PI / 2] }), cyl(.05, .34, .33, .5, 0, 2, { rot: [0, 0, PI / 2], seg: 16 }), cyl(.025, .3, .03, .5, 0, 1, { rot: [0, 0, PI / 2] }),
   ...ring(4, a => ext([[0, 0], [.26, 0], [.26, .1], [.08, .14]], .008, -.4, .5, 0, 1, { rot: [a, 0, 0] }))]);
@@ -1335,17 +1404,17 @@ T('amulet', 'treasure', .12, ['amulet', 'amulets', 'magic amulet', 'medallion', 
 T('magic orb', 'treasure', .25, ['orbs', 'magic orb', 'power orb', 'energy orb', 'glowing orb'], [m('crystal', '#8a5af0', { glow: 1.2 }), m('brushed', '#e2b84b'), m('stone', '#3a3440')], [
   ball(.36, 0, .56, 0, 0, { seg: 36 }), ...ring(4, a => cap([Math.cos(a) * .2, .2, Math.sin(a) * .2], [Math.cos(a) * .3, .4, Math.sin(a) * .3], .03, 1)), tor(.24, .03, 0, .24, 0, 1, { tubSeg: 36 }), cylT(.2, .26, .14, 0, .07, 0, 2, { seg: 24 })]);
 // gems, each its own cut and colour (they were one blue-white cut whatever the name)
-T('ruby', 'treasure', .08, ['ruby', 'rubies', 'red gem', 'red jewel', 'garnet'], [m('crystal', '#d0142a', { glow: .5 })], [
-  R({ lathe: [[0, 0], [.48, .38], [.5, .42], [.34, .56], [0, .56]], slot: 0, seg: 6, scale: [1, 1, .8] })]);
-T('emerald', 'treasure', .08, ['emerald', 'emeralds', 'green gem', 'green jewel', 'jade'], [m('crystal', '#14a84a', { glow: .5 })], [
-  R({ lathe: [[0, 0], [.36, 0], [.5, .12], [.5, .88], [.36, 1], [0, 1]], slot: 0, seg: 8, scale: [1, 1, .5] })]);
-T('sapphire', 'treasure', .08, ['sapphire', 'sapphires', 'blue gem', 'blue jewel'], [m('crystal', '#1a46d8', { glow: .5 })], [
-  R({ lathe: [[0, 0], [.5, .36], [.5, .42], [.32, .56], [0, .56]], slot: 0, seg: 10, scale: [1.2, 1, .85] })]);
-T('diamond', 'treasure', .06, ['diamond', 'diamonds', 'white gem', 'brilliant', 'cut diamond'], [m('crystal', '#eaf6ff', { glow: .4 })], [
-  R({ lathe: [[0, 0], [.5, .5], [.5, .54], [.32, .7], [0, .7]], slot: 0, seg: 16 })]);
-T('amethyst', 'treasure', .1, ['amethyst', 'amethysts', 'purple gem', 'purple crystal', 'violet gem', 'topaz', 'yellow gem'], [m('crystal', '#9a3ae0', { glow: .5 }), m('stone', '#8a8480')], [
-  sbox(.7, .16, .5, 0, .08, 0, 1, { round: .08 }), ...[[0, 0, .55, 0], [-.18, .05, .4, .35], [.2, -.04, .42, -.4], [.05, .15, .32, .15], [-.05, -.15, .3, -.2]].map(([x, z, h, r]) => R({ cylinder: [.0, .09, .14], at: [x + Math.sin(r) * h * .5, .16 + h, z], slot: 0, seg: 6, rot: [0, 0, -r] })),
-  ...[[0, 0, .55, 0], [-.18, .05, .4, .35], [.2, -.04, .42, -.4], [.05, .15, .32, .15], [-.05, -.15, .3, -.2]].map(([x, z, h, r]) => R({ cylinder: [.09, h], at: [x + Math.sin(r) * h * .25, .12 + h / 2, z], slot: 0, seg: 6, rot: [0, 0, -r] }))]);
+T('ruby', 'treasure', .08, ['ruby', 'rubies', 'red gem', 'red jewel', 'garnet'], [m('plastic', '#d0142a', { rough: .04, clear: 1, glow: .25 })], [
+  R({ lathe: [[0, 0], [.3, .22], [.48, .38], [.5, .42], [.42, .5], [.34, .56], [0, .56]], slot: 0, seg: 8, facets: true, scale: [1, 1, .8] })]);
+T('emerald', 'treasure', .08, ['emerald', 'emeralds', 'green gem', 'green jewel', 'jade'], [m('plastic', '#14a84a', { rough: .04, clear: 1, glow: .25 })], [
+  ext([[-.18, 0], [.18, 0], [.3, .12], [.3, .68], [.18, .8], [-.18, .8], [-.3, .68], [-.3, .12]], .3, 0, 0, 0, 0, { bevel: .09 })]);
+T('sapphire', 'treasure', .08, ['sapphire', 'sapphires', 'blue gem', 'blue jewel'], [m('plastic', '#1a46d8', { rough: .04, clear: 1, glow: .25 })], [
+  R({ lathe: [[0, 0], [.3, .2], [.5, .36], [.5, .4], [.4, .49], [.3, .55], [0, .55]], slot: 0, seg: 12, facets: true, scale: [1.2, 1, .9] })]);
+T('diamond', 'treasure', .06, ['diamond', 'diamonds', 'white gem', 'brilliant', 'cut diamond'], [m('plastic', '#eaf6ff', { rough: .04, clear: 1, glow: .25 })], [
+  R({ lathe: [[0, 0], [.3, .26], [.5, .46], [.5, .5], [.4, .6], [.28, .67], [0, .67]], slot: 0, seg: 16, facets: true })]);
+T('amethyst', 'treasure', .1, ['amethyst', 'amethysts', 'purple gem', 'purple crystal', 'violet gem', 'topaz', 'yellow gem'], [m('crystal', '#9a3ae0', { glow: .5, frost: .15, density: 1 }), m('stone', '#8a8480')], [
+  sbox(.7, .16, .5, 0, .08, 0, 1, { round: .08 }), sball(.14, -.28, .12, .14, 1, { scale: [1, .6, 1] }), sball(.12, .3, .1, -.12, 1, { scale: [1, .6, 1] }),
+  ...[[0, 0, .55, 0], [-.18, .05, .4, .35], [.2, -.04, .42, -.4], [.05, .15, .32, .15], [-.05, -.15, .3, -.2], [.26, .14, .2, -.6], [-.28, -.1, .22, .7]].map(([x, z, h, r], i) => lathe([[0, 0], [.09 - (i > 4 ? .03 : 0), 0], [.09 - (i > 4 ? .03 : 0), h], [0, h + .13 - (i > 4 ? .04 : 0)]], 0, { seg: 6, facets: true, at: [x, .1, z], rot: [r * .3, i * .7, -r] }))]);
 T('pouch', 'treasure', .2, ['pouch', 'pouches', 'coin purse', 'purse of coins', 'money pouch', 'drawstring bag', 'small bag', 'herb pouch'], [m('leather', '#8a5a34'), m('fabric', '#d8c8a0'), m('brushed', '#e2b84b')], [
   R(lathe(smooth([[0, 0], [.3, .03], [.42, .2], [.4, .4], [.24, .58], [.16, .64], [.22, .76], [0, .76]]), 0, { seg: 32 })), tor(.17, .025, 0, .62, 0, 1, { tubSeg: 28 }),
   ...tube([[.16, .62, .08], [.25, .5, .3], [.28, .38, .34]], .015, 1), ...[0, 1, 2].map(i => cyl(.08, .02, -.1 + i * .06, .78 + i * .015, .02 * i, 2, { rot: [.4 + i * .3, 0, .2], seg: 16 }))]);

@@ -166,7 +166,7 @@ More in docs/maker-kit.md: "Worlds, craft, soft things, cards and menus", "Big w
 
 ## In real games
 
-3 games use it (`node scripts/examples.mjs gs.physics3d` lists them). The shortest:
+4 games use it (`node scripts/examples.mjs gs.physics3d` lists them). The shortest:
 
 `src/games/totem-drop.js` (Totem Drop, floor, 837 lines):
 
@@ -194,26 +194,26 @@ const { World3D } = gs.physics3d;
     p.body = world.box(p.mesh, p.w, p.h, p.d, {
 ```
 
-`src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
+`src/games/chalk-ridge.js` (Chalk Ridge, hill, 1487 lines):
 
 ```js
-const { Bodies } = gs.stealth;
+const { Ink } = gs.sketch;
 const { World3D } = gs.physics3d;
 // …
-  // moves in it, so it is only stepped while something falls.
-  const phys = new World3D({ gravity: -9.81, link: false }), loose = [];
+    h.dead = true;
+    if (h.body) world.remove(h.body);
 // …
-    if (physMade) return; physMade = true;
-    phys.shapes(rooted(WD.coll), { tag: 'village', friction: .8, bounce: .05 });
-    phys.shapes(rooted(WD.solids.filter(b => !b.temp && !b.deck).map(boxOf)), { tag: 'walls', friction: .8, bounce: .05 });
+    p.dead = true;
+    if (p.body) world.remove(p.body);
 // …
-    physTemp?.remove(); const t = WD.solids.filter(b => b.temp);
-    physTemp = t.length ? phys.shapes(rooted(t.map(boxOf)), { tag: 'bags' }) : null;
+  function buildWorld() {
+    if (world) world.free();
+    world = new World3D({ gravity: -K.gravity, smooth: true });
 // …
-    physTemps(); if (!loose.length) return;
-    phys.step(dt);
+
+    world.ground(hillColliderMesh, { friction: 0.28, bounce: 0.22, tag: 'hill', sound: 'stone' });
+    world.ground(pitGroup, { friction: 0.45, bounce: 0.2, tag: 'pit', sound: 'stone' });
 // …
-    { const r = (shape.ball ?? Math.max(...shape.box) / 2), o = shape.off ? _gc.set(shape.off.x, shape.off.y, shape.off.z).applyQuaternion(mesh.quater
-      for (let k = 0; k < 3; k++) { const h = phys.outOf(o, Math.min(r, .12), phys.around(lo, hi).filter(q => !q.thin)); if (!h) break; mesh.position.
-    const b = phys.shape(mesh, shape, { vel, density: o.density ?? 400, friction: o.friction ?? .7, bounce: o.bounce ?? .15, spinDrag: .4, drag: .05 }
+      m.position.set(0, 6.2, wz);
+      world.box(m, 19, 14, 0.4, { fixed: true, friction: 0, bounce: 0.05, tag: 'lane' });
 ```
