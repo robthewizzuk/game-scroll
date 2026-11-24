@@ -554,6 +554,11 @@ import * as T from 'three';
   // (an anvil and a barrel are painted on a canvas, so not built in node: their stuff and the boom are seen in the browser)
   for (const p of ['a barrel of gunpowder', 'a powder keg', 'a crate of dynamite']) assert.ok(/drum|barrel|crate/.test(generate.spec(p, { seed: 3 }).kind), `${p} is still a barrel or crate, not a ball`);
   for (const p of ['a cup of tea', 'a sack of gold', 'a glass of water']) assert.ok(!/ball/.test(generate.spec(p, { seed: 3 }).kind), `${p} stays itself`);
+  // what keeps you warm (Forge, 11-24: a fireplace and the sun were cold), from what it is or the words as asked (a duvet is made as a cushion)
+  const warm = p => fits(make(p)).warm;
+  assert.deepEqual(['a fireplace', 'a fire', 'the sun', 'a heater', 'a cup of tea', 'a scarf', 'a duvet', 'a jumper', 'a banana', 'an ice cream'].map(warm),
+    ['fire', 'fire', 'heat', 'heat', 'heat', 'wrap', 'wrap', 'wrap', null, null], 'warm: alight, warm by itself, wrapped round you, or not');
+  assert.ok(fits(make('a cushion')).sit && fits(make('a fireplace')).light?.flicker && fits(make('a trampoline')).words.bouncy, 'a cushion is sat on, a fireplace flickers, a trampoline bounces');
   const cat = await live('a cat'), cb = bring(cat, null, false), body = cat.getObjectByName('creature') || cat, head = body.bones?.head;
   assert.ok(cb.fits.idle?.how === 'breathe' && head, `an animal breathes (${JSON.stringify(cb.fits.idle)})`);
   const q0 = head.quaternion.clone(); for (let i = 0; i < 30; i++) cb.update(1 / 30);
