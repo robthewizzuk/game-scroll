@@ -1030,7 +1030,7 @@ function bareOf(text, named) {
 }
 // names with a joining word in them that are one thing ('lock and key', 'corn on the cob')
 let KEEP = null;
-const keep = () => KEEP || (KEEP = [...THING_NAME().keys()].filter(n => /\b(and|on|with|under|made of)\b/.test(n)));
+const keep = () => KEEP || (KEEP = [...THING_NAME().keys()].filter(n => /\b(and|on|with|under|of)\b/.test(n)));
 // words that say what a thing is like, not what it is: a side of a prompt made only of these is not a thing of its own
 // ('black and white cow' is one cow, 'a sword with runes' one sword)
 const LIKE = new Set('magic magical royal mossy snowy frozen ancient haunted enchanted cursed holy sacred evil dark light fire fiery flaming icy mystic arcane wooden golden glowing old new rusty shiny'.split(' '));
@@ -1051,6 +1051,8 @@ const thingSaid = (text, other, how, whole) => {
   return !!n && n.at + n.words === t.length && (how === 'made' || (articled(text, whole) && articled(other, whole)));
 };
 // whether words ask for a size ('a tiny frog', 'a giant rock'): together() then leaves it as asked
+// what in a container makes it explode ('a barrel of gunpowder', 'a crate of dynamite')
+const EXPLOSIVE = /\b(gunpowder|powder|tnt|dynamite|explosives?|bombs?|fireworks?|grenades?)\b/;
 const BRICKS = /^\W*(?:toy )?(?:lego|legos|lego bricks|lego blocks|toy bricks)\W*$/;
 const sized = text => { const c = changesOf(text); return c.long !== 1 || c.scale.some(v => v !== 1); };
 // Several things in one prompt (gen-change.js): a list of three or more ('a cat, a dog and a mouse'), each made as itself
@@ -1127,6 +1129,10 @@ export function generate(input, o = {}) {
     if (many) return makeMany(many, input, o);
     // two things in one prompt ('a sword with a dragon on it', 'a cat on a table', 'a dog and a cat'), or one made of something
     const plan = planOf(text, keep()), asked = said ? planOf(said, keep()) : plan, same = !!asked.other === !!plan.other;
+    if (plan.how === 'full' && isThing(plan.prompt)) {   // ('a barrel of gunpowder': the barrel, and it explodes; 'a bottle of water': the bottle)
+      const boom = EXPLOSIVE.test(same ? asked.other : plan.other) ? 'explosive ' : '';
+      return generate(withPrompt(input, boom + plan.prompt), { ...o, said: same ? boom + asked.prompt : undefined });
+    }
     if (plan.other && thingSaid(plan.prompt, plan.other, plan.how, text)) {
       if (plan.how === 'made' && BRICKS.test(plan.other)) return generate(withPrompt(input, 'lego ' + plan.prompt), { ...o, said: same ? 'lego ' + asked.prompt : undefined });   // ('made of lego': built from toy bricks, gen-styles.js)
       if (plan.how === 'made') { const st = stuffOf(plan.other); if (st) return generate(withPrompt(input, plan.prompt), { ...st, ...o, said: same ? asked.prompt : undefined }); }
@@ -1146,6 +1152,7 @@ export function generate(input, o = {}) {
     // is not one ('a glowing spikes' is the spike trap glowing, not spiky)
     const nm = namedIn(text), t = tokens(text), mark = 'qqthingqq';
     const ch = changesOf(nm ? [...t.slice(0, nm.at), mark, ...t.slice(nm.at + nm.words)].join(' ') : text);
+    if (!ch.boom && changesOf(said || text).boom) ch.boom = true;   // (words that say it explodes, read as a name: 'an explosive barrel' is the oil drum, 'a powder keg' a barrel; it explodes)
     if (nm) ch.prompt = ch.prompt.replace(mark, t.slice(nm.at, nm.at + nm.words).join(' '));
     if (!ch.style && said) { const own = new Set(nm ? t.slice(nm.at, nm.at + nm.words) : []); ch.style = styleOf(tokens(said).filter(w => !own.has(w)).join(' ')); }   // (a style word the word map read as another: 'low poly', 'poly' read as 'pole')
     if (ch.prompt && ch.prompt !== text.toLowerCase().trim()) input = withPrompt(input, ch.prompt);
@@ -1361,6 +1368,9 @@ for (const [k, v] of Object.entries(KINDS_TOO)) {
 LIKE_WORDS['saint bernard'] ??= KINDS_TOO['st bernard']; LIKE_WORDS.wildebeest ??= KINDS_TOO.gnu; LIKE_WORDS.seagulls ??= LIKE_WORDS.seagull;
 // the animal words, as their words with single spaces ('polar bear')
 const LIKE_NAMES = Object.keys(LIKE_WORDS);
+// each look's own word, for what a game calls it ('a goat' is built as a deer and is a goat; 'goats' a goat)
+const LOOK_NAME = new Map();
+for (const [k, v] of Object.entries(LIKE_WORDS)) if (Array.isArray(v) && !LOOK_NAME.has(v)) LOOK_NAME.set(v, k);
 const NOT_ALIVE = /\b(toy|toys|plush|plushie|stuffed|teddy|cuddly|soft|figure|figurine|statue|sculpture|ornament|model|made|carved|wooden|stone|golden|gold|silver|metal|ice|glass|crystal|robot|robotic|mechanical|balloon|cartoon)\b/;
 // the sculpt that is a toy, a statue or a carving of each ('a toy lion', 'a golden elephant')
 const FIGURE = { lion: 'lion', tiger: 'tiger', leopard: 'tiger', hippo: 'hippo', rhino: 'rhino', elephant: 'elephant', monkey: 'monkey', sheep: 'sheep', zebra: 'horse figure', giraffe: 'horse figure', camel: 'horse figure', horse: 'horse figure', bear: 'teddy bear' };
@@ -1369,7 +1379,7 @@ function animalOf(text, o = {}) {
   const words = String(text || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim().split(' '), v = LIKE_WORDS[words.slice(-2).join(' ')] ?? LIKE_WORDS[words[words.length - 1]];
   if (!v) return null;
   const nm = namedIn(text); if (nm && nm.words > 1 && nm.item.thing) return null;   // (the last word of a longer thing's name: 'a rocking horse', 'a horse figure')
-  return { ...(Array.isArray(v) ? { like: v[0], ...v[1] } : { like: v }), alive: !o.stuff && !NOT_ALIVE.test(' ' + words.join(' ') + ' ') };
+  return { ...(Array.isArray(v) ? { like: v[0], ...v[1], animal: LOOK_NAME.get(v) } : { like: v }), alive: !o.stuff && !NOT_ALIVE.test(' ' + words.join(' ') + ' ') };
 }
 // what make() builds, by the network and the words: { spec, tensor }
 function wordsSpec(input, o) {
@@ -1382,8 +1392,8 @@ function wordsSpec(input, o) {
   if (it && !it.thing && it.domain === 'sculpt' && spec.domain === 'sculpt' && !spec.freeform) spec = { ...spec, as: it.kind };   // (what it is, for gs.models.fits: 'a flaming sword' is held as a sword)
   if (animal?.alive) {   // (the creature builder's own: its colour from the words, or its coat)
     delete animal.alive;
-    const { like, size, ...look } = animal, named = (o.said ?? promptOf(input)).toLowerCase().split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).find(Boolean);
-    spec = { domain: 'creature', kind: like, seed: spec.seed, anchor: 'bottom', ...(named ? { colour: named } : {}), options: { ...look, ...(size ? { size } : {}) }, confidence: spec.confidence };
+    const { like, size, animal: word, ...look } = animal, named = (o.said ?? promptOf(input)).toLowerCase().split(/[^a-z]+/).map(w => NAMED_COLOUR[w]).find(Boolean);
+    spec = { domain: 'creature', kind: like, ...(word && word !== like ? { animal: word } : {}), seed: spec.seed, anchor: 'bottom', ...(named ? { colour: named } : {}), options: { ...look, ...(size ? { size } : {}) }, confidence: spec.confidence };
   }
   // an insect at a game size: a hand or two long, not its own (a ladybird was a few pixels tall); a size asked for stays
   if (spec.domain === 'creature' && CREATURE_LIKES[spec.kind] === 'insect' && !(spec.options?.size > 0)) { const real = CREATURE_SIZES[spec.kind] || .03; spec = { ...spec, options: { ...(spec.options || {}), size: Math.round(Math.max(real, Math.min(.35, .18 + real * 3)) * 1000) / 1000 } }; }
@@ -1536,6 +1546,7 @@ generate.spec = function spec(input, o = {}) {
   const text = promptOf(input), plan = text ? planOf(text, keep()) : null, asked = said && plan ? planOf(said, keep()) : plan, same = !!asked?.other === !!plan?.other;
   if (plan?.other && isThing(plan.prompt)) {   // (what generate() would make: the first thing, made of a stuff, or with the second's spec beside it)
     const first = withPrompt(input, plan.prompt);
+    if (plan.how === 'full') { const boom = EXPLOSIVE.test(same ? asked.other : plan.other) ? 'explosive ' : ''; return spec(withPrompt(input, boom + plan.prompt), { ...o, said: same ? boom + asked.prompt : undefined }); }
     if (plan.how === 'made') { const st = stuffOf(plan.other); if (st) return spec(first, { ...st, ...o, said: same ? asked.prompt : undefined }); }
     else if (isThing(plan.other) || (plan.how === 'with' && crestFor(same ? asked.other : plan.other))) {
       const crest = plan.how === 'with' ? crestFor(same ? asked.other : plan.other) : null;

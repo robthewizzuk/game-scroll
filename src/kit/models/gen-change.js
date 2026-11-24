@@ -28,7 +28,7 @@ export const AGED = /\b(old|ancient|worn|battered|broken|dirty|weathered|grimy|b
 // words that put something on a thing or set it alight: kept from the network (it painted 'a mossy tower' teal and 'a
 // flaming sword' in stripes) and put on as each builder takes them (generate.js wordsShow, and change() here)
 const MOSSY = /\b(mossy|overgrown)\b/, SNOW_ON = /\b(snowy|snowed|snowcapped|frosty|frosted|wintry)\b/;
-const FIRE = /\b(flaming|fiery|burning|blazing|aflame)\b/, BOOM = /\b(exploding|explosive|volatile)\b/, HAUNTED = /\b(haunted|spooky|creepy|ghostly|eerie)\b/;
+const FIRE = /\b(flaming|fiery|burning|blazing|aflame)\b/, BOOM = /\b(exploding|explosive|volatile|gunpowder|powder(?=\s+kegs?\b))\b/, HAUNTED = /\b(haunted|spooky|creepy|ghostly|eerie)\b/;
 /** Whether a word only changes a thing after it is made (a size, a stretch, spikes, a glow, a shine, its age, moss, snow, fire, a pattern). */
 export const changeWord = w => SIZE[w] !== undefined || STRETCH[w] !== undefined || [SPIKES, GLOW, SHINY, MATTE, OLD, NEW, MOSSY, SNOW_ON, FIRE, BOOM, HAUNTED, STYLE_WORD, BROKEN, PATTERN_WORD].some(r => r.test(w));
 export const NEWLY = NEW, SNOWY = /\b(snowy|snow|snowed|snowcapped|frosty|frosted|frozen|wintry|winter)\b/;
@@ -38,7 +38,7 @@ const KEPT = new Set(['big', 'small', 'little', 'long', 'short']);   // (in name
 const ONLY_CHANGE = new RegExp(`\\b(${[...Object.keys(SIZE), ...Object.keys(STRETCH)].filter(w => !KEPT.has(w)).concat(['spiky', 'spikey', 'spiked', 'spikes', 'spike', 'thorny', 'thorns', 'prickly', 'studded',
   'shiny', 'glossy', 'polished', 'gleaming', 'sparkly', 'sparkling', 'matte', 'matt', 'dull', 'make it', 'make', 'it', 'very', 'really', 'super', 'extra',
   'please', 'covered in', 'covered with', 'mossy', 'overgrown', 'snowy', 'snowed', 'snowcapped', 'frosty', 'frosted', 'wintry', 'flaming', 'fiery',
-  'burning', 'blazing', 'aflame', 'exploding', 'explosive', 'volatile', 'haunted', 'spooky', 'creepy', 'ghostly', 'eerie', STYLE_WORD.source.slice(3, -3)]).join('|')})\\b`, 'g');
+  'burning', 'blazing', 'aflame', 'exploding', 'explosive', 'volatile', 'gunpowder', 'powder(?=\\s+kegs?\\b)', 'haunted', 'spooky', 'creepy', 'ghostly', 'eerie', STYLE_WORD.source.slice(3, -3)]).join('|')})\\b`, 'g');
 
 /**
  * The changes a prompt asks for: { scale: [x, y, z], long (stretched along its length), spikes, glow, shine (-1 matte, 1
@@ -68,9 +68,11 @@ export function changesOf(text) {
 
 // how two things in one prompt go together: [pattern, how]. 'on': the first stands on the second; 'under': the second on
 // the first; 'with': the second on the first (on its face when it is flat, a shield or a blade; on top when not); 'and':
-// side by side; 'made': the first made of what the second is made of ('a car made of ice', 'a house made of cheese')
+// side by side; 'made': the first made of what the second is made of ('a car made of ice', 'a house made of cheese');
+// 'full': the first a container and the second what is in it ('a barrel of gunpowder', 'a bottle of water': the barrel, the bottle)
 const JOINS = [
   [/^(.+?)\s+(?:made|built|carved)\s+(?:out\s+)?(?:of|from)\s+(.+)$/, 'made'],
+  [/^(.+?\b(?:barrels?|kegs?|crates?|box|boxes|bags?|sacks?|bottles?|jars?|buckets?|pails?|cups?|mugs?|bowls?|baskets?|pots?|cans?|tins?|chests?|carts?|wheelbarrows?|jugs?|tubs?|cartons?|vases?|trays?|plates?|pans?|cauldrons?|bins?|trunks?|flasks?|pouch|pouches|backpacks?|suitcases?|wagons?|teapots?|kettles?|glass|glasses))\s+(?:(?:full|filled)\s+(?:of|with)|of)\s+(.+)$/, 'full'],
   [/^(.+?)\s+(?:with|holding|carrying|wearing|that has|which has)\s+(.+?)(?:\s+on\s+(?:it|top|its \w+|the \w+))?$/, 'with'],
   [/^(.+?)\s+(?:on top of|sitting on|standing on|stood on|riding|on)\s+(.+)$/, 'on'],
   [/^(.+?)\s+(?:under|underneath|beneath|below)\s+(.+)$/, 'under'],

@@ -28,6 +28,10 @@ const FILL = { sculpt: .45, weapon: .5, building: .25, fort: .5, tree: .4, creat
 // the everyday things (gen-things.js) by family: solid ones and the share they fill; the rest (a cup, a television, a
 // drum, a hat) are shells
 const THING_FILL = { food: .9, nature: .8, animals: .9, toys: .6, treasure: .7, places: .5, space: .3 };
+// and the everyday things in those shell families that are solid all through (a bowling ball weighed 0.27 kg and a
+// metal block floated as shells)
+const SOLID_THING = new Set(['bowling ball', 'bowling pin', 'dumbbell', 'baseball', 'cricket ball', 'golf ball', 'hockey puck', 'metal block', 'anvil block',
+  'gear', 'magnet', 'chain', 'spring', 'bolt', 'padlock', 'crowbar', 'chisel', 'pliers', 'rolling pin', 'chopping board', 'eraser', 'soap', 'button', 'dart']);
 // a vehicle weighs what one of its kind does (kilograms), whatever its shell's room
 const VEHICLE_KG = { car: 1350, truck: 9000, tank: 40000, bus: 12000, bike: 180, train: 60000, boat: 900, plane: 2500, helicopter: 2600 };
 // and the everyday things that are vehicles or carry people, drawn as sculpts: what one of them weighs (their shells' room
@@ -47,9 +51,15 @@ const SCULPT_KG = {
   golem: [3000, 2.4], pillar: [6000, 3], gravestone: [250, 1], campfire: [30, .9], rocket: [400, 3],
 };
 // a creature weighs about an eighth of its bounds in water (a dog 30 kg, a cat 4): its coat's shells, mane and eyes each
-// counted whole made a horse two tonnes; the big ones, whose ears, trunks and necks fill their bounds with air, by name
+// counted whole made a horse two tonnes; the big ones, whose ears, trunks and necks fill their bounds with air, by name:
+// [kilograms, at this longest side in metres], bigger or smaller by the cube, as the sculpts (a horse's weight once went on
+// at its own size and then again for its scale: 2.7 tonnes; a goat, a deer's build at its own size, weighs a goat's)
 const CREATURE_FILL = 120;
-const CREATURE_KG = { horse: 500, cow: 700, camel: 500, elephant: 6000, rhino: 2300, hippo: 1500, giraffe: 1200, bear: 300, lion: 190, tiger: 220, deer: 120, whale: 40000, shark: 900, crocodile: 500 };
+const CREATURE_KG = { horse: [500, 2.9], cow: [700, 2.7], camel: [500, 3.1], elephant: [6000, 4.5], rhino: [2300, 3.8], hippo: [1500, 3.6], giraffe: [1200, 5.2],
+  bear: [300, 2.3], lion: [190, 3.7], tiger: [220, 3.9], deer: [120, 1.8], whale: [40000, 15], shark: [900, 4.5], crocodile: [500, 4.5] };
+// things whose stuff is the small heavy part, not what holds it up (an anvil's iron, not the stump under it: an anvil
+// sounded of wood and burned; a gong's bronze, not its frame; a harmonica's reeds and plates, not its comb)
+const OWN_STUFF = { anvil: 'metal', 'anvil block': 'metal', gong: 'brushed', harmonica: 'brushed' };
 const material0 = byMat => [...byMat].sort((a, b) => b[1] - a[1])[0]?.[0] || 'plastic';
 const notSolid = m => m.userData.flames || m.userData.glow;   // (a flaming sword's flames, a glowing thing's halo: light, not stuff)
 const recipeOf = m => m?.userData?.recipe?.name || (m?.name?.startsWith('models:') && !m.name.startsWith('models:graph') ? m.name.slice(7) : null);
@@ -88,7 +98,8 @@ export function solid(thing, o = {}) {
   thing.updateMatrixWorld?.(true);
   const inv = thing.matrixWorld.clone().invert(), pts = [], byMat = new Map(), kind = spec?.kind ?? thing.userData?.kind;
   const fam = spec?.thing ? spec.family : null;
-  const shell = (domain === 'prop' && !SOLID_PROP.has(kind)) || (!!fam && THING_FILL[fam] === undefined), fill = shell ? 1 : fam ? THING_FILL[fam] : FILL[domain] ?? 1;
+  const solidThing = !!fam && SOLID_THING.has(kind), shell = !solidThing && ((domain === 'prop' && !SOLID_PROP.has(kind)) || (!!fam && THING_FILL[fam] === undefined));
+  const fill = shell ? 1 : solidThing ? .9 : fam ? THING_FILL[fam] : FILL[domain] ?? 1;
   let total = 0, kg = 0;
   thing.traverse(m => {
     if (!m.isMesh || !m.geometry?.attributes?.position || notSolid(m)) return;
@@ -105,8 +116,8 @@ export function solid(thing, o = {}) {
   const as = domain === 'sculpt' && !fam ? SCULPT_KG[spec?.as ?? spec?.look] : null, metalAs = metal && as && DENSITY[material0(byMat)] >= 7 ? metal / 7.8 : 1;
   const mass = domain === 'vehicle' && VEHICLE_KG[kind] ? VEHICLE_KG[kind] : fam && THING_KG[kind] ? THING_KG[kind]
     : as ? as[0] * (Math.max(size.x, size.y, size.z) / as[1]) ** 3 * metalAs
-      : domain === 'creature' ? CREATURE_KG[kind] || Math.max(.01, CREATURE_FILL * size.x * size.y * size.z) : Math.max(.01, kg);
-  const material = material0(byMat);
+      : domain === 'creature' ? (CREATURE_KG[kind] ? CREATURE_KG[kind][0] * (Math.max(size.x, size.y, size.z) / CREATURE_KG[kind][1]) ** 3 : Math.max(.01, CREATURE_FILL * size.x * size.y * size.z)) : Math.max(.01, kg);
+  const material = OWN_STUFF[kind] || material0(byMat);
   // the body's own room: its outline (a hull), or its bounds when it fills them nearly as well
   let hull = null, hullV = 0; try { hull = new ConvexGeometry(pts); hullV = hullRoom(hull); hull.dispose(); } catch (e) { hullV = 0; }
   const boxV = size.x * size.y * size.z, useBox = !hullV || hullV > boxV * .8;

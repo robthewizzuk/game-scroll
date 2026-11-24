@@ -70,7 +70,7 @@ const sizeOf = t => new Box3().setFromObject(t).getSize(new Vector3());
 export function fits(thing, o = {}) {
   if (thing.userData?.fits && !o.metal) return thing.userData.fits;
   const spec = thing.userData?.generatedSpec || {}, ud = thing.userData || {};
-  const domain = spec.domain || ud.domain || null, kind = spec.kind ?? ud.kind ?? spec.as ?? spec.look ?? null, name = String(spec.thing || kind || '').toLowerCase();
+  const domain = spec.domain || ud.domain || null, kind = spec.kind ?? ud.kind ?? spec.as ?? spec.look ?? null, name = String(spec.thing || spec.animal || kind || '').toLowerCase();   // (spec.animal: 'a goat' is built as a deer, and is a goat)
   const family = spec.thing ? spec.family || null : null;
   // (solid() is in the thing's own frame: its scale, 'a giant sword' four times over, is put back here)
   const s = solid(thing, o), sc = thing.scale || { x: 1, y: 1, z: 1 }, own = s.size || sizeOf(thing);
@@ -88,7 +88,7 @@ export function fits(thing, o = {}) {
   out.burns = BURNS.has(s.material) && domain !== 'vehicle';
   out.fire = ud.fire ? { kit: 'fx3d', at: { x: 0, y: size.y, z: 0 }, size: Math.max(.15, Math.min(1.5, long * .35)) } : null;
   // gs.combat Explosives: an exploding thing (the bigger, the wider its blast)
-  const boom = ud.explosive || name === 'bomb' || name === 'oildrum';
+  const boom = ud.explosive || ['bomb', 'oildrum', 'tnt crate', 'landmine'].includes(name);
   out.explodes = boom ? { kit: 'combat', radius: Math.round(Math.min(8, 2 + Math.cbrt(Math.max(1, mass)) * .6) * 10) / 10, damage: Math.round(Math.min(150, 40 + mass * .5)), fuse: name === 'bomb' ? 3 : 0 } : null;
   // a light of its own: a glowing thing (its glow's colour) or one that gives light (a candle, a lamp, a torch)
   const lampColour = ud.glow?.colour || ud.glow?.color || LAMP[name] || (ud.fire ? '#ff8a30' : null);

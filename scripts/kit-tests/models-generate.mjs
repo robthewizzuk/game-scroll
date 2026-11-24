@@ -543,6 +543,17 @@ import * as T from 'three';
   assert.equal(bring(make('a ghost'), null, false, { idle: false }).update(.4).thing.position.y, gy, 'idle: false, still');
   assert.equal(fits(make('a flag')).idle?.how, 'wave', 'a flag flies in the wind');
   const live = async p => { for (;;) { try { return make(p); } catch (e) { if (!e.kitLoading) throw e; await e.kitLoading; } } };
+  // facts that were wrong (Forge, 11-24): big animals weighed by their own real size, solid balls and tools, an anvil of metal,
+  // a barrel of gunpowder still a barrel (and it explodes), a goat named a goat though built as a deer
+  const horse = fits(await live('a horse')), giraffe = fits(await live('a giraffe')), goat = fits(await live('a goat'));
+  assert.ok(horse.body.mass > 300 && horse.body.mass < 800 && giraffe.body.mass > 600 && giraffe.body.mass < 2000,
+    `a horse weighs about 500 kg and a giraffe about 1200 (${horse.body.mass.toFixed(0)}, ${giraffe.body.mass.toFixed(0)})`);
+  assert.ok(goat.name === 'goat' && goat.body.mass < 120, `a goat is a goat, and a goat's weight (${goat.name}, ${goat.body.mass.toFixed(0)} kg)`);
+  const ball = fits(make('a bowling ball'));
+  assert.ok(ball.body.mass > 3 && ball.body.mass < 8 && !ball.body.floats, `a bowling ball is solid: about 5 kg, sinks (${ball.body.mass.toFixed(2)} kg)`);
+  // (an anvil and a barrel are painted on a canvas, so not built in node: their stuff and the boom are seen in the browser)
+  for (const p of ['a barrel of gunpowder', 'a powder keg', 'a crate of dynamite']) assert.ok(/drum|barrel|crate/.test(generate.spec(p, { seed: 3 }).kind), `${p} is still a barrel or crate, not a ball`);
+  for (const p of ['a cup of tea', 'a sack of gold', 'a glass of water']) assert.ok(!/ball/.test(generate.spec(p, { seed: 3 }).kind), `${p} stays itself`);
   const cat = await live('a cat'), cb = bring(cat, null, false), body = cat.getObjectByName('creature') || cat, head = body.bones?.head;
   assert.ok(cb.fits.idle?.how === 'breathe' && head, `an animal breathes (${JSON.stringify(cb.fits.idle)})`);
   const q0 = head.quaternion.clone(); for (let i = 0; i < 30; i++) cb.update(1 / 30);
