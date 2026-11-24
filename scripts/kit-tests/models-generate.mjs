@@ -480,3 +480,41 @@ import * as T from 'three';
   lying.remove(); assert.ok(!lying.thing.parent, 'remove() takes it away');
   console.log('gs.models: fits() and bring() ok');
 }
+
+// game words (gen-styles.js): which look a prompt asks for, and each look on a plain built thing
+{
+  const { changesOf } = await import('../../src/kit/models/gen-change.js');
+  const { styleOf, snap, blocks, lowPoly, outline, restyle, retint } = await import('../../src/kit/models/gen-styles.js');
+  const { MeshoptSimplifier } = await import('three/examples/jsm/libs/meshopt_simplifier.module.js'); await MeshoptSimplifier.ready;
+  for (const [p, want] of [['a cursed car', 'cursed'], ['a toxic barrel', 'poison'], ['a low poly rock', 'lowpoly'], ['a voxel cartoon car', 'cartoon'], ['a cartoon voxel car', 'voxel'], ['a lego house', 'bricks'], ['a red car', null]]) assert.equal(styleOf(p), want, `styleOf('${p}')`);
+  const c = changesOf('a broken ancient robot sword');
+  assert.ok(c.broken && c.ancient && c.wear === true && c.style === 'robot' && !/robot/.test(c.prompt), 'changesOf reads broken, ancient (old) and a style, and takes the style out of what the network reads');
+  const thing = () => { const g = new T.Group(); const a = new T.Mesh(new T.BoxGeometry(.2, 1, .2, 2, 12, 2), new T.MeshStandardMaterial({ color: '#c04020' })); a.position.y = .5; const b = new T.Mesh(new T.SphereGeometry(.15, 24, 16), new T.MeshStandardMaterial({ color: '#d0d0d0', metalness: 1 })); b.position.y = 1.1; g.add(a, b); return g; };
+  const tris = o => { let n = 0; o.traverse(m => { if (m.isMesh) n += (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3; }); return n; };
+  const bounds = o => new T.Box3().setFromObject(o);
+  const broken = snap(thing()), bb = bounds(broken);
+  assert.ok(broken.userData.broken && bb.max.x > .5 && bb.max.y < 1, 'broken: the top piece lies beside it, nothing stands as tall as it did');
+  for (const kind of ['voxel', 'pixel', 'bricks']) {
+    const b = blocks(thing(), kind), meshes = []; b.traverse(m => { if (m.isMesh && m.geometry.attributes.position.count) meshes.push(m); });
+    assert.ok(meshes.length === 1 && meshes[0].userData.blocks === kind && meshes[0].geometry.attributes.color, `${kind}: one mesh of coloured blocks takes the parts' place`);
+    const col = meshes[0].geometry.attributes.color; let red = 0; for (let i = 0; i < col.count; i++) if (col.getX(i) > col.getZ(i) * 2) red++;
+    assert.ok(red > col.count * .3, `${kind}: the blocks keep the parts' colours`);
+  }
+  const plain = thing(), low = lowPoly(thing());
+  assert.ok(tris(low) < tris(plain) * .5, `low poly: fewer faces (${tris(low)} of ${tris(plain)})`);
+  { // a tree's leaves (cards cut out of a picture) become a few faceted clumps, not squares or nothing
+    const tex = new T.DataTexture(new Uint8Array(4 * 4 * 4).fill(200), 4, 4), leafMat = new T.MeshStandardMaterial({ map: tex, alphaTest: .5, color: '#40a040' });
+    const cards = []; for (let i = 0; i < 300; i++) { const q = new T.PlaneGeometry(.2, .2); q.translate(Math.sin(i) * (i % 7) * .2, 2 + Math.cos(i * 1.3) * .8, Math.sin(i * 2.1) * .9); cards.push(q); }
+    const { mergeGeometries } = await import('three/examples/jsm/utils/BufferGeometryUtils.js');
+    const tree = new T.Group(); tree.add(new T.Mesh(mergeGeometries(cards), leafMat)); lowPoly(tree);
+    const left = []; tree.traverse(m => { if (m.isMesh) left.push(m); });
+    assert.ok(left.length === 1 && !left[0].material.map && !(left[0].material.alphaTest > 0) && left[0].material.flatShading && tris(tree) >= 60 && tris(tree) <= 180, `low poly leaves: a few clumps (${tris(tree)} faces)`);
+  }
+  const lined = outline(thing()); let hulls = 0; lined.traverse(m => { if (m.userData.outline) hulls++; });
+  assert.equal(hulls, 2, 'cartoon: an outline on each part');
+  const gold = restyle(new T.MeshStandardMaterial({ color: '#808080', metalness: 1 }), 'royal');
+  assert.ok(gold.color.r > gold.color.b * 2, 'royal: metal goes gold');
+  const robot = restyle(new T.MeshStandardMaterial({ color: '#ff0000' }), 'robot', true);
+  assert.ok(robot.emissiveIntensity > 1, 'robot: its smallest part is lit');
+  assert.ok(retint(new T.MeshStandardMaterial({ color: '#ff8040' }), x => x.multiplyScalar(.5)).color.r < .6, 'retint: a colour with no picture is changed itself');
+}
