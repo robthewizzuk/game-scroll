@@ -40,6 +40,7 @@
 //     the store off on this phone until the next app update. So does a shader the graphics chip refuses.
 //   - scripts/texts-check.cjs: every kept text against a freshly written one, game by game (TEXTS.verify).
 // Kit use only: games never see this. pipes.js says which game's card is on screen.
+import { hitchNote } from './hitchnotes.js';
 
 const DB = 'gs-texts', STORE = 'games', V = 1, OFF = '!off';
 /**
@@ -49,9 +50,10 @@ const DB = 'gs-texts', STORE = 'games', V = 1, OFF = '!off';
  * build ends (tests). trace(what, thing): called through a fingerprint, to find what two starts read differently
  * (tests; _t.word() is the running word). spoil: the kept text used that many uses from now is turned away as one
  * that did not fit (tests). KEEP: games kept. MOST: builds kept a game. MISS: a build not met in this many readings
- * of its game is dropped. also(): the kit's own settings that a shader may be written from (hd3d.js).
+ * of its game is dropped. also(): the kit's own settings that a shader may be written from (hd3d.js). quiet(): a
+ * promise for the feed's next still moment, or null (the app: what is new is written down then, pipes.js PIPES.quiet).
  */
-export const TEXTS = { on: true, proved: '187', verify: false, log: null, trace: null, audit: 20, spoil: 0, KEEP: 30, MOST: 900, MISS: 4, also: () => '', code: typeof __GS_CODE__ === 'string' ? __GS_CODE__ : '' };
+export const TEXTS = { on: true, proved: '187', verify: false, log: null, trace: null, audit: 20, spoil: 0, KEEP: 30, MOST: 900, MISS: 4, also: () => '', quiet: () => null, code: typeof __GS_CODE__ === 'string' ? __GS_CODE__ : '' };
 /** Counts (tests, the phone tour): builds seen, kept texts used, new ones kept, builds that fit no stop, kept texts written again to compare and the ones that differed (with why), the main thread's ms in three's builds (ms) and, parts of it, in fingerprints (printMs; read: the nodes they read), in noting what a build leaves on its nodes (keepMs) and in putting kept texts back (backMs), kept texts that did not fit and were built by three after all (again), why some builds fit no stop (unfits), and why the store is off. */
 export const TEXT_STATS = { builds: 0, hits: 0, early: 0, misses: 0, kept: 0, unfit: 0, audits: 0, wrong: 0, ms: 0, printMs: 0, keepMs: 0, backMs: 0, read: 0, saves: 0, again: 0, off: '', why: [], unfits: [] };
 
@@ -580,7 +582,7 @@ function load(G) {
   return G.loading ||= (async () => {
     // (the row is read and unpacked while the graphics device is still being made: a small game's first shaders are
     // built within a frame or two of it, and a row read only after that was too late for them)
-    const read = (async () => { if (!TEXTS.on || typeof indexedDB === 'undefined') return null; const db = await open(), e = db && await tx(db, 'readonly', s => s.get(G.id)); return e && e.v === V ? [e.base, JSON.parse(await unsqueeze(e.data))] : null; })().catch(() => null);
+    const read = (async () => { if (!TEXTS.on || typeof indexedDB === 'undefined') return null; const db = await open(), e = db && await tx(db, 'readonly', s => s.get(G.id)); if (!e || e.v !== V) return null; const text = await unsqueeze(e.data), noted = hitchNote('shader texts read (' + G.id + ')'), got = JSON.parse(text); noted(); return [e.base, got]; })().catch(() => null);
     await Promise.all([ready, wasOff()]);
     const e = await read;
     G.loaded = true;
@@ -598,10 +600,12 @@ function load(G) {
     } catch (err) { /* unreadable: started again */ }
   })();
 }
-function save(G) {
+function save(G, now = false) {
   if (!G.dirty || TEXT_STATS.off) return;
   G.dirty = false;
   const job = (async () => {
+    // (written when the feed is still: the texts are megabytes turned into one string on the main thread; PIPES.quiet)
+    if (!now) { let q = null; try { q = TEXTS.quiet(); } catch (_) { /* now */ } if (q) await q; }
     await load(G);
     if (TEXT_STATS.off) return;
     let all = [...G.recs].filter(e => e[1].miss <= TEXTS.MISS);
@@ -609,7 +613,8 @@ function save(G) {
     for (const [fp] of G.recs) if (!all.some(e => e[0] === fp)) G.recs.delete(fp);
     const texts = [], at = new Map(), ix = s => { let i = at.get(s); if (i === undefined) { at.set(s, i = texts.length); texts.push(s); } return i; };
     const recs = all.map(([fp, e]) => [fp, { at: e.rec.at, p2: e.rec.p2, n: e.rec.n, reg: e.rec.reg, set: e.rec.set, g: e.rec.g, v: ix(e.rec.v), f: ix(e.rec.f), k: e.rec.k, miss: e.miss }]);
-    const data = await squeeze(JSON.stringify({ texts, recs }));
+    const noted = hitchNote('shader texts written (' + G.id + ')'), text = JSON.stringify({ texts, recs }); noted();
+    const data = await squeeze(text);
     const db = await open(); if (!db) return;
     await tx(db, 'readwrite', s => recs.length ? s.put({ v: V, base, t: Date.now(), n: recs.length, data }, G.id) : s.delete(G.id));
     TEXT_STATS.saves++;
@@ -631,7 +636,7 @@ export function openTexts(id) {
  * feed) is read in now, without being put in front: what is built from here on is still the front game's. */
 export function peekTexts(id) { if (TEXTS.on && typeof indexedDB !== 'undefined') load(row(String(id))); }
 /** pipes.js: a round has ended, a card has gone, or the app is being put away: what is new is written down. */
-export function saveTexts() { for (const G of games.values()) save(G); return Promise.all([...saving]); }
+export function saveTexts(now = false) { for (const G of games.values()) save(G, now); return Promise.all([...saving]); }
 /** Tests: wait for the game's kept texts to be read in. */
 export const textsRead = id => load(row(String(id)));
 /** Tests: every kept text forgotten, here and on the phone (and the store on again). */
