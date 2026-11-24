@@ -128,7 +128,7 @@ More in docs/maker-kit.md: "Feel, sound, touch and 2D animation (round 9)", "Ste
 
 ## In real games
 
-255 games use it (`node scripts/examples.mjs gs.device` lists them). The shortest:
+256 games use it (`node scripts/examples.mjs gs.device` lists them). The shortest:
 
 `src/games/colour-flood.js` (Colour Flood, Pocket · Puzzle, 47 lines):
 

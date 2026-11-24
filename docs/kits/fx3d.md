@@ -108,7 +108,33 @@ More in docs/maker-kit.md: "Smoke and fire that flow", "Vehicles made in code".
 
 ## In real games
 
-1 game uses it (`node scripts/examples.mjs gs.fx3d` lists them). The shortest:
+2 games use it (`node scripts/examples.mjs gs.fx3d` lists them). The shortest:
+
+`src/games/chalk-ridge.js` (Chalk Ridge, hill, 1487 lines):
+
+```js
+const { shatter, Rubble } = gs.destruction;
+const { Particles3D } = gs.fx3d;
+// …
+
+  fx = new Particles3D(v.scene);
+// …
+
+  fx.smoke(smokePos, { size: 0.48, color: '#9ca8bd' });
+  fx.boom({ x: 0, y: -4, z: -2 }, { size: 0.4 });
+// …
+  function emitDust(x, y, z, col = '#e6dec8', count = 14) {
+    fx.make({ x, y, z }, {
+// …
+    emitSparks(pos.x, pos.y, pos.z, 0.6, 2.8, 2.4, 26);
+    fx.boom(pos, { size: 0.75 });
+// …
+    world.blast(p, 3.8, 9.5);
+    fx.boom(p, { size: 1.15 });
+// …
+      sparks.clear();
+      fx.clear();
+```
 
 `src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
 

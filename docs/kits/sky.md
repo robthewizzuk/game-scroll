@@ -151,7 +151,7 @@ More in docs/maker-kit.md: "Ground that takes marks", "A yard, a street or a squ
 
 ## In real games
 
-3 games use it (`node scripts/examples.mjs gs.sky` lists them). The shortest:
+4 games use it (`node scripts/examples.mjs gs.sky` lists them). The shortest:
 
 `src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 223 lines):
 
@@ -166,12 +166,13 @@ const { Sky } = gs.sky;
       city.update(dt, _p); sky.update(dt);
 ```
 
-`src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
+`src/games/chalk-ridge.js` (Chalk Ridge, hill, 1487 lines):
 
 ```js
-const { Regions } = gs.regions;
-const { Sky, Weather } = gs.sky;
+const { Particles3D } = gs.fx3d;
+const { Sky } = gs.sky;
 // …
-      // (one sky and one weather for the world, which every card of this game shares: a second card used to add its own dome)
-      if (!WD.sky) { WD.sky = new Sky(WD.v, { time: MOODS.m1.time, tilt: MOODS.m1.tilt, stars: 300, sun: WD.sl, day: DAY_CLEAR, clouds: MOODS.m1.cloud
+
+  sky = new Sky(v, { time: 18.55, speed: 0, clouds: 0.3, stars: 260, light: false, sun: light });
+  sky.update(0);
 ```

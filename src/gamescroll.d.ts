@@ -5081,6 +5081,8 @@ export interface SculptShape {
   lathe?: [number, number][];
   /** A lathe's lobes: that many rounded ribs round it (a pumpkin, a paper cake case), `rib` deep as a share of the radius (.08). */
   ribs?: number; rib?: number; ribSharp?: number;
+  /** A lathe's faces each flat, not smoothed round: a cut gem's facets. */
+  facets?: boolean;
   /** A round section swept along a smooth path [[x, y, z], ...], crisp (rigid): a banana, a carrot, a stalk, a hose. `r` one radius or one a point
    * (the ends close); `sides` round it (24), `faces` flat sides (a banana's five; `face` 0..1 how flat), `ribs` lobes along it, `flat` [across, up]
    * squashes the section (a leaf: [1, .14]), `normal` which way its up starts, `twist` turns round it end to end, `smooth` points a step (6), `caps`. */

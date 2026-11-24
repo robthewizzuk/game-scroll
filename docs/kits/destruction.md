@@ -111,7 +111,33 @@ From [Towns that live](../maker-kit.md#towns-that-live):
 
 ## In real games
 
-1 game uses it (`node scripts/examples.mjs gs.destruction` lists them). The shortest:
+2 games use it (`node scripts/examples.mjs gs.destruction` lists them). The shortest:
+
+`src/games/chalk-ridge.js` (Chalk Ridge, hill, 1487 lines):
+
+```js
+const { World3D } = gs.physics3d;
+const { shatter, Rubble } = gs.destruction;
+// …
+  sparks = new Particles(v, { max: 180, additive: true });
+  rubble = new Rubble(v.scene, { max: 20, life: 2.2, shrink: 0.65 });
+// …
+          ch.updateMatrixWorld(true);
+          const frags = shatter(ch, {
+// …
+          });
+          rubble.add(frags);
+// …
+      mainMesh.updateMatrixWorld(true);
+      const frags = shatter(mainMesh, { pieces: 6, at: p, inside: mainMesh.material, world, push: 5.0 });
+      rubble.add(frags);
+// …
+      popups.length = 0;
+      rubble.clear();
+// …
+      world.step(stepDt);
+      rubble.update(stepDt);
+```
 
 `src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
 
