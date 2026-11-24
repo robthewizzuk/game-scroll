@@ -538,21 +538,59 @@ T('anvil block', 'tools', .4, ['kettlebell', 'kettlebells', 'kettle bell', 'weig
 T('dumbbell', 'sports', .35, ['dumbbell', 'dumbbells', 'barbell', 'weights'], [m('gunmetal', '#2a2c30'), m('brushed', '#9aa2aa')], [cyl(.05, .6, 0, .2, 0, 1, { rot: [0, 0, Math.PI / 2] }), cyl(.2, .16, -.35, .2, 0, 0, { rot: [0, 0, Math.PI / 2], seg: 8 }), cyl(.2, .16, .35, .2, 0, 0, { rot: [0, 0, Math.PI / 2], seg: 8 })]);
 
 // ================================================================ instruments
-T('guitar', 'music', 1, ['guitar', 'acoustic guitar', 'electric guitar', 'ukulele', 'banjo', 'lute'], [m('wood', '#c8803a'), m('wood', '#4a2a14'), m('plastic', '#1a1a1c')], [
-  ext(around(40, a => .2 + .02 * Math.cos(2 * a), 0, 0), .1, 0, .22, 0, 0, { rot: [0, 0, 0], scale: [1, 1.1, 1] }), ext(around(40, () => .16), .1, 0, .5, 0), cyl(.07, .02, 0, .3, .05, 2, { rot: [Math.PI / 2, 0, 0] }), box(.06, .45, .04, 0, .85, .01, 1), box(.09, .12, .04, 0, 1.12, 0, 1)], { tile: .12 });
-T('violin', 'music', .6, ['violin', 'fiddle', 'cello', 'viola', 'double bass'], [m('wood', '#a8501a'), m('plastic', '#1a1a1c')], [ext(around(40, a => .17 - .04 * Math.cos(2 * a) ** 8, 0, 0), .07, 0, .2, 0), ext(around(40, () => .14), .07, 0, .42, 0), box(.05, .4, .03, 0, .75, .02, 1), tor(.04, .015, 0, .97, 0, 1, { rot: [0, Math.PI / 2, 0] })]);
-T('drum', 'music', .5, ['drums', 'drum kit', 'snare drum', 'bass drum', 'tom tom', 'bongo'], [m('paint', '#c8243a'), m('fabric', '#f4f0e8'), m('brushed', '#c8ced6'), m('wood', '#c8a06a')], [
-  cyl(.48, .55, 0, .3, 0, 0, { seg: 36 }), cyl(.47, .01, 0, .58, 0, 1, { seg: 36 }), tor(.49, .025, 0, .57, 0, 2), tor(.49, .025, 0, .03, 0, 2), cap([.1, .62, .1], [.5, .9, .3], .015, 3), cap([-.1, .62, .1], [-.45, .95, .35], .015, 3)]);
-T('trumpet', 'music', .5, ['trumpet', 'horn', 'trombone', 'tuba', 'bugle', 'cornet'], [m('brushed', '#e2b84b')], [lathe([[.02, 0], [.03, .5], [.08, .75], [.2, .9], [.21, .92], [.09, .78], [.04, .5], [.03, 0]], 0, { rot: [0, 0, -Math.PI / 2], at: [-.45, .2, 0] }), tor(.12, .02, 0, .2, 0, 0, { rot: [Math.PI / 2, 0, 0], scale: [1.6, 1, 1] }), ...[-.08, 0, .08].map(x => cyl(.025, .12, x, .3, 0))]);
-T('flute', 'music', .6, ['flute', 'recorder', 'clarinet', 'oboe'], [m('brushed', '#c8ced6')], [cyl(.05, 1, 0, .06, 0, 0, { rot: [0, 0, Math.PI / 2] }), ...Array.from({ length: 6 }, (_, i) => cyl(.02, .02, -.2 + i * .08, .11, 0))]);
-T('piano', 'music', 1.5, ['piano', 'piano keyboard', 'organ', 'grand piano', 'upright piano'], [m('paint', '#141418'), m('plastic', '#f8f6f2'), m('plastic', '#141418')], [
-  box(1, .55, .4, 0, .62, -.08), box(1, .05, .2, 0, .5, .2, 0), box(.94, .03, .16, 0, .54, .2, 1, { round: .002 }), ...Array.from({ length: 14 }, (_, i) => box(.025, .03, .1, -.42 + i * .065 + (i % 7 === 2 || i % 7 === 6 ? 99 : 0), .565, .17, 2)).filter(s => s.at[0] < 1),
-  box(.05, .45, .3, -.47, .23, .05), box(.05, .45, .3, .47, .23, .05)]);
+T('guitar', 'music', 1, ['guitar', 'acoustic guitar', 'electric guitar', 'ukulele', 'banjo', 'lute'], [m('wood', '#d8a868'), m('wood', '#5a2e14'), m('plastic', '#1a1a1c'), m('brushed', '#d8dce0')], (() => {
+  const C = [[0, -.12, .2], [0, .16, .155], [0, .02, .13]], out = around(72, a => { const dx = Math.cos(a), dy = Math.sin(a); return Math.max(...C.map(([cx, cy, R]) => { const b = dx * cx + dy * cy, q = b * b - (cx * cx + cy * cy) + R * R; return q > 0 ? b + Math.sqrt(q) : 0; })); }, 0, .34);
+  return [ext(out, .1, 0, 0, 0, 1, { bevel: .012, seg: 12 }), ext(out.map(([x, y]) => [x * .985, .34 + (y - .34) * .985]), .004, 0, 0, .05, 0, { bevel: 0 }),
+    cyl(.062, .008, 0, .48, .051, 2, { rot: [PI / 2, 0, 0], seg: 32 }), tor(.075, .006, 0, .48, .053, 1, { rot: [PI / 2, 0, 0], seg: 4, tubSeg: 32 }),
+    box(.15, .022, .014, 0, .18, .057, 1, { round: .005 }), box(.08, .006, .008, 0, .19, .066, 3, { round: 0 }),
+    box(.055, .44, .035, 0, .77, .03, 1, { round: .01 }), box(.06, .44, .008, 0, .77, .051, 2, { round: 0 }), ...Array.from({ length: 12 }, (_, i) => box(.06, .003, .004, 0, .98 - .42 * (1 - Math.pow(.94, i + 1)) / (1 - Math.pow(.94, 12)), .056, 3, { round: 0 })),
+    box(.085, .15, .024, 0, 1.06, .026, 1, { rot: [-.2, 0, 0], round: .01 }), ...[-1, 1].flatMap(s => [0, 1, 2].map(i => cyl(.008, .04, s * .06, 1.01 + i * .045, .02, 3, { rot: [0, 0, PI / 2], seg: 8 }))),
+    ...Array.from({ length: 6 }, (_, i) => box(.0022, .8, .0022, -.022 + i * .0088, .59, .062, 3, { round: 0 }))];
+})(), { tile: .12 });
+T('violin', 'music', .6, ['violin', 'fiddle', 'cello', 'viola', 'double bass'], [m('wood', '#a8501a', { gloss: .7 }), m('plastic', '#1a1a1c'), m('wood', '#e8c890'), m('brushed', '#d8dce0')], (() => {
+  const C = [[0, -.12, .17], [0, .12, .14]], out = around(72, a => { const dx = Math.cos(a), dy = Math.sin(a); return Math.max(...C.map(([cx, cy, R]) => { const b = dx * cx + dy * cy, q = b * b - (cx * cx + cy * cy) + R * R; return q > 0 ? b + Math.sqrt(q) : 0; })); }, 0, .32).map(([x, y]) => [x * (1 - .28 * Math.exp(-(((y - .33) / .05) ** 2))), y]);
+  return [ext(out, .07, 0, 0, 0, 0, { bevel: .012, seg: 12 }), box(.03, .26, .015, 0, .6, .038, 1, { round: .004 }), box(.034, .2, .022, 0, .55, .02, 0, { round: .006 }),
+    box(.06, .03, .006, 0, .27, .045, 2, { round: .002 }), ext([[-.03, 0], [.03, 0], [.012, .12], [-.012, .12]], .008, 0, .12, .04, 1, { bevel: .002 }),
+    ...[-1, 1].map(s => sweep([[s * .07, .22, .036], [s * .055, .26, .037], [s * .07, .3, .037], [s * .06, .34, .036]], .005, 1, { sides: 4, smooth: 3 })),
+    box(.03, .07, .03, 0, .755, .02, 0, { round: .008 }), tor(.022, .01, 0, .8, .02, 0, { rot: [0, 0, PI / 2], seg: 6, tubSeg: 18 }), ...[-1, 1].flatMap(s => [.735, .77].map(y => cyl(.006, .06, s * .03, y, .02, 1, { rot: [0, 0, PI / 2], seg: 8 }))),
+    ...Array.from({ length: 4 }, (_, i) => box(.0018, .5, .0018, -.009 + i * .006, .49, .05, 3, { round: 0 })), box(.07, .03, .03, -.05, .04, .02, 1, { round: .01 })];
+})());
+T('drum', 'music', .5, ['drums', 'drum kit', 'snare drum', 'bass drum', 'tom tom', 'bongo'], [m('paint', '#c8243a', { gloss: .7 }), m('fabric', '#f4f0e8'), m('brushed', '#c8ced6'), m('wood', '#c8a06a')], [
+  cyl(.46, .5, 0, .3, 0, 0, { seg: 48 }), cyl(.465, .012, 0, .556, 0, 1, { seg: 48 }), cyl(.465, .012, 0, .044, 0, 1, { seg: 48 }),
+  tor(.475, .02, 0, .565, 0, 2, { seg: 6, tubSeg: 48 }), tor(.475, .02, 0, .035, 0, 2, { seg: 6, tubSeg: 48 }),
+  ...ring(8, a => box(.04, .1, .035, Math.cos(a) * .47, .3, Math.sin(a) * .47, 2, { rot: [0, -a, 0], round: .012 })),
+  ...ring(8, a => [[.56, .36], [.24, .04]].map(([y0, y1]) => cap([Math.cos(a) * .482, y0, Math.sin(a) * .482], [Math.cos(a) * .482, y1, Math.sin(a) * .482], .006, 2, { seg: 6 }))).flat(),
+  ...[[[.1, .6, .1], [.5, .88, .3]], [[-.1, .6, .1], [-.45, .93, .35]]].flatMap(([a, b]) => [cap(a, b, .015, 3, { seg: 10 }), ball(.022, ...a, 3, { seg: 10, scale: [1, .8, 1] })])]);
+T('trumpet', 'music', .5, ['trumpet', 'horn', 'trombone', 'tuba', 'bugle', 'cornet'], [m('brushed', '#e2b84b'), m('brushed', '#f0d88a'), m('plastic', '#f4f0e8')], [
+  lathe(smooth([[.018, 0], [.02, .2], [.03, .33], [.06, .43], [.12, .49], [.17, .52], [.172, .53], [.16, .525], [.11, .49], [.05, .42], [.022, .3], [.014, 0]], 2), 0, { seg: 40, rot: [0, 0, -PI / 2], at: [-.06, .32, 0] }),
+  ...[-.24, -.17, -.1].flatMap(x => [cyl(.026, .22, x, .24, 0, 0, { seg: 18 }), cyl(.031, .03, x, .365, 0, 1, { seg: 18 }), cyl(.031, .025, x, .12, 0, 1, { seg: 18 }), cyl(.011, .05, x, .405, 0, 1, { seg: 10 }), cyl(.022, .014, x, .435, 0, 2, { seg: 16 })]),
+  sweep([[-.62, .32, 0], [-.45, .32, 0], [-.3, .32, 0], [-.25, .32, 0]], [.012, .014, .016, .018], 0, { sides: 12, smooth: 2 }), lathe(smooth([[0, 0], [.025, .005], [.012, .04], [.01, .06], [0, .06]], 2), 1, { seg: 18, rot: [0, 0, PI / 2], at: [-.62, .32, 0] }),
+  sweep([[-.1, .32, 0], [-.07, .32, 0]], .018, 0, { sides: 12, smooth: 1 }),
+  sweep([[-.1, .18, 0], [.06, .18, 0], [.12, .15, 0], [.12, .11, 0], [.06, .08, 0], [-.3, .08, 0], [-.38, .11, 0], [-.38, .16, 0], [-.3, .18, 0], [-.24, .18, 0]], .014, 0, { sides: 10, smooth: 3 }),
+  sweep([[-.17, .16, 0], [-.17, .1, .05], [-.17, .08, .08]], .01, 0, { sides: 8, smooth: 2 })]);
+T('flute', 'music', .6, ['flute', 'recorder', 'clarinet', 'oboe'], [m('brushed', '#d8dee6'), m('brushed', '#b8bec6')], [
+  cyl(.04, .96, .02, .06, 0, 0, { rot: [0, 0, PI / 2], seg: 24 }), lathe(smooth([[0, 0], [.042, 0], [.044, .02], [.03, .04], [0, .045]], 2), 0, { seg: 20, rot: [0, 0, PI / 2], at: [-.46, .06, 0] }),
+  box(.09, .012, .055, -.34, .1, 0, 1, { round: .005 }), cyl(.012, .004, -.34, .107, 0, 0, { seg: 12, scale: [1.4, 1, 1] }), ...[-.2, .26].map(x => tor(.042, .006, x, .06, 0, 1, { rot: [0, 0, PI / 2], seg: 4, tubSeg: 20 })),
+  ...Array.from({ length: 13 }, (_, i) => cyl(.027, .012, -.13 + i * .045, .103, 0, 1, { seg: 16 })), cap([-.15, .09, -.035], [.44, .09, -.035], .006, 1, { seg: 6 }),
+  ...Array.from({ length: 6 }, (_, i) => cap([-.1 + i * .09, .1, -.01], [-.1 + i * .09, .092, -.035], .004, 1, { seg: 4 }))]);
+T('piano', 'music', 1.5, ['piano', 'piano keyboard', 'organ', 'grand piano', 'upright piano'], [m('paint', '#141418', { gloss: .9 }), m('plastic', '#f8f6f2'), m('plastic', '#141418'), m('brushed', '#e2b84b')], [
+  box(1, .72, .32, 0, .66, -.12, 0, { round: .01 }), box(1.03, .03, .36, 0, 1.035, -.11, 0, { round: .01 }), box(.8, .4, .012, 0, .74, .045, 0, { round: .01 }),
+  box(1, .06, .22, 0, .47, .14, 0, { round: .01 }), ...[-1, 1].map(s => box(.04, .1, .24, s * .48, .5, .14, 0, { round: .01 })), box(.94, .06, .02, 0, .55, .075, 0, { round: .004 }),
+  ...Array.from({ length: 28 }, (_, i) => box(.031, .022, .15, -.4535 + i * .0336, .511, .16, 1, { round: 0 })),
+  ...Array.from({ length: 28 }, (_, i) => [0, 1, 3, 4, 5].includes(i % 7) && i < 27 ? box(.018, .022, .09, -.4535 + i * .0336 + .0168, .532, .125, 2, { round: 0 }) : null).filter(Boolean),
+  box(.5, .14, .015, 0, .7, .09, 0, { rot: [-.2, 0, 0], round: .004 }),
+  ...[-1, 1].flatMap(s => [cyl(.028, .42, s * .44, .23, .2, 0, { seg: 14 }), box(.06, .04, .3, s * .44, .02, .07, 0, { round: .01 })]),
+  box(.22, .08, .04, 0, .05, .04, 0, { round: .01 }), ...[-.05, 0, .05].map(x => box(.026, .012, .09, x, .05, .1, 3, { round: .004 })), ...[-1, 1].map(s => box(.05, .03, .05, s * .4, .9, .06, 3, { round: .01 }))]);
 T('xylophone', 'music', .6, ['xylophone', 'glockenspiel', 'marimba'], [m('wood', '#c8a06a'), m('paint', '#c8243a'), m('paint', '#f2c43a'), m('paint', '#2a6ab8')], [box(1, .04, .04, 0, .02, .3), box(1, .04, .04, 0, .02, -.3), ...Array.from({ length: 8 }, (_, i) => box(.1, .05, .7 - i * .05, -.43 + i * .123, .07, 0, 1 + i % 3))]);
 T('harp', 'music', 1.2, ['harp', 'lyre'], [m('wood', '#c8903a'), m('brushed', '#f4f0d8')], [cap([-.3, 0, 0], [-.3, 1, 0], .04), cap([-.3, 1, 0], [0, .86, 0], .045), cap([0, .86, 0], [.3, .78, 0], .045), cap([-.24, .05, 0], [.3, .78, 0], .07),
   ...Array.from({ length: 7 }, (_, i) => { const x = -.2 + i * .075, yb = .05 + (x + .24) / .54 * .73, yt = x < 0 ? 1 - (x + .3) / .3 * .14 : .86 - x / .3 * .08; return cyl(.006, yt - yb, x, (yt + yb) / 2, 0, 1); })]);
-T('microphone', 'music', .25, ['microphone', 'mic', 'mike'], [m('brushed', '#9aa2aa'), m('plastic', '#1e1e20')], [ball(.2, 0, .82, 0, 0, { seg: 24 }), cylT(.1, .06, .55, 0, .45, 0, 1), tor(.12, .02, 0, .7, 0, 1)]);
-T('tambourine', 'music', .3, ['tambourine', 'cymbal'], [m('wood', '#c8a06a'), m('fabric', '#f4f0e8'), m('brushed', '#e2b84b')], [lathe([[.42, 0], [.5, 0], [.5, .15], [.42, .15]], 0, { seg: 40 }), cyl(.42, .01, 0, .14, 0, 1, { seg: 40 }), ...ring(5, a => cyl(.08, .02, Math.cos(a) * .46, .075, Math.sin(a) * .46, 2, { rot: [0, -a, Math.PI / 2] }))]);
+T('microphone', 'music', .25, ['microphone', 'mic', 'mike'], [m('brushed', '#9aa2aa'), m('plastic', '#1e1e20'), m('brushed', '#d8dce0')], [
+  ball(.17, 0, .84, 0, 0, { seg: 32 }), ...[-.12, -.06, 0, .06, .12].map(dy => tor(Math.sqrt(.172 ** 2 - dy * dy), .004, 0, .84 + dy, 0, 2, { seg: 4, tubSeg: 32 })),
+  ...ring(6, a => tor(.172, .004, 0, .84, 0, 2, { rot: [0, a / 2, PI / 2], seg: 4, tubSeg: 32 })),
+  cyl(.13, .06, 0, .66, 0, 2, { seg: 28 }), cylT(.13, .1, .05, 0, .61, 0, 1, { seg: 28 }), cylT(.1, .065, .5, 0, .34, 0, 1, { seg: 24 }), box(.04, .07, .02, 0, .42, .082, 2, { rot: [-.08, 0, 0], round: .008 }), cylT(.066, .06, .04, 0, .07, 0, 2, { seg: 20 })]);
+T('tambourine', 'music', .3, ['tambourine', 'cymbal'], [m('wood', '#c8a06a'), m('fabric', '#f4f0e8'), m('brushed', '#e2b84b'), m('paint', '#c8243a')], [
+  lathe([[.42, 0], [.5, 0], [.5, .15], [.42, .15]], 0, { seg: 56 }), cyl(.425, .01, 0, .145, 0, 1, { seg: 48 }), tor(.5, .012, 0, .148, 0, 3, { seg: 4, tubSeg: 48 }),
+  ...ring(5, a => [.055, .095].map(y => cyl(.07, .01, Math.cos(a) * .46, y, Math.sin(a) * .46, 2, { seg: 20 }))).flat(), ...ring(5, a => cyl(.008, .1, Math.cos(a) * .46, .075, Math.sin(a) * .46, 2, { seg: 6 }))]);
 T('maracas', 'music', .25, ['maracas', 'maraca', 'rattle', 'shaker'], [m('paint', '#e8a02a'), m('wood', '#8a5a32'), m('paint', '#c8243a'), m('paint', '#2a8a5a')], [
   ...[-1, 1].flatMap(sd => {
     const t = -sd * .3, at = (x, y) => [x * Math.cos(t) - y * Math.sin(t) + sd * .22, x * Math.sin(t) + y * Math.cos(t), 0];
@@ -1628,8 +1666,10 @@ T('record player', 'music', .45, ['record player', 'record players', 'turntable'
 T('triangle', 'music', .2, ['triangle', 'triangles', 'triangle instrument', 'music triangle', 'dinner gong'], [m('brushed', '#d8dee6'), m('brushed', '#a8aeb6'), m('plastic', '#e8282a')], [
   cap([-.42, .05, 0], [.42, .05, 0], .025), cap([.42, .05, 0], [.04, .74, 0], .025), cap([-.42, .05, 0], [-.02, .7, 0], .025), cap([.6, .3, .05], [.3, .7, .05], .015, 1), ...tube([[.02, .76, 0], [0, .92, 0], [.02, 1, 0]], .01, 2)]);
 T('jukebox', 'music', 1.6, ['jukebox', 'jukeboxes', 'juke box', 'music box'], [m('wood', '#8a3a20', { gloss: .8 }), m('plastic', '#f8c040', { glow: 1 }), m('plastic', '#e840a0', { glow: 1 }), m('brushed', '#d8dee6'), GLASS('#f0e0c0', .4)], [
-  box(.8, .6, .4, 0, .3, 0, 0, { round: .04 }), R({ cylinder: [.4, .4], at: [0, .6, 0], slot: 0, rot: [PI / 2, 0, 0], seg: 36 }), R({ cylinder: [.34, .42], at: [0, .6, 0], slot: 4, rot: [PI / 2, 0, 0], seg: 36 }),
-  tor(.37, .025, 0, .6, .2, 1, { arc: PI, tubSeg: 36 }), ...[-1, 1].map(s => box(.05, .58, .42, s * .37, .3, 0, 2, { round: .02 })), box(.5, .2, .02, 0, .2, .2, 3, { round: .01 }), ...Array.from({ length: 6 }, (_, i) => box(.012, .16, .01, -.2 + i * .08, .2, .212, 0, { round: 0 })), box(.4, .06, .02, 0, .44, .2, 2, { round: .01 })]);
+  box(.8, .6, .4, 0, .3, 0, 0, { round: .04 }), R({ cylinder: [.4, .4], at: [0, .6, 0], slot: 0, rot: [PI / 2, 0, 0], seg: 48 }), R({ cylinder: [.34, .42], at: [0, .6, 0], slot: 4, rot: [PI / 2, 0, 0], seg: 48 }),
+  tor(.37, .025, 0, .6, .2, 1, { rot: [-PI / 2, 0, 0], arc: PI, seg: 8, tubSeg: 40 }), tor(.31, .018, 0, .6, .21, 2, { rot: [-PI / 2, 0, 0], arc: PI, seg: 8, tubSeg: 36 }),
+  ...[-1, 1].map(s => box(.05, .58, .42, s * .37, .3, 0, 2, { round: .02 })), box(.5, .2, .02, 0, .2, .2, 3, { round: .01 }), ...Array.from({ length: 6 }, (_, i) => box(.012, .16, .01, -.2 + i * .08, .2, .212, 0, { round: 0 })),
+  box(.4, .06, .02, 0, .44, .2, 2, { round: .01 }), ...Array.from({ length: 5 }, (_, i) => cyl(.12, .006, 0, .48 + i * .05, 0, 3, { seg: 24 }))]);
 
 // tools
 T('tape measure', 'tools', .08, ['tape measure', 'tape measures', 'measuring tape', 'tape rule', 'retractable tape'], [m('plastic', '#f0c020', { gloss: .5 }), m('rubber', '#1a1a1c'), m('brushed', '#e8e0a0'), m('brushed', '#c8ced6')], [
