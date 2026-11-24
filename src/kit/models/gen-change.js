@@ -91,6 +91,81 @@ export function planOf(text, keep = []) {
   return { prompt: String(text || '') };
 }
 
+// how many of a thing a prompt asks for ('three apples', '12 barrels', 'a pair of boots', 'a dozen eggs', 'a pile of apples',
+// 'a stack of crates', 'a row of trees', 'a herd of cows') and how they lie: { n, how: 'group' | 'pile' | 'stack' | 'row',
+// rest } or null. A number before a word that makes it one thing is not a count ('a two headed dragon', 'a three storey
+// house'); a thing's own name is not one either (generate.js: 'a pile of coins', 'a bunch of grapes', 'a stack of books').
+// MANY is the most it makes (a hundred apples are twelve): userData.count says what was asked and made.
+export const MANY = 12;
+const NUMBER = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, twenty: 20, fifty: 50, hundred: 100 };
+const GATHER = [
+  [/^(?:a\s+)?(?:pair|couple)\s+of\s+/, 2, 'group'], [/^(?:a\s+)?dozen\s+/, 12, 'group'], [/^(?:a\s+)?few\s+/, 3, 'group'], [/^several\s+/, 4, 'group'],
+  [/^(?:a\s+)?(?:pile|heap|mound)\s+of\s+/, 7, 'pile'], [/^(?:a\s+)?(?:stack|tower)\s+of\s+/, 5, 'stack'], [/^(?:a\s+)?(?:row|line)\s+of\s+/, 5, 'row'],
+  [/^(?:a\s+)?(?:herd|flock|pack|group|bunch|family|crowd|swarm|school|bunch|set|collection)\s+of\s+/, 5, 'group'],
+];
+const ONE_THING = /^(?:headed|legged|eyed|wheeled|storey|story|storeyed|tiered|tier|handed|seater|door|doored|masted|faced|tailed|winged|horned|bladed|barrelled|barreled|layer|layered|scoop|piece|pronged|sided|stringed|wheel)\b/;
+export function countOf(text) {
+  let t = String(text || '').toLowerCase().trim().replace(/^the\s+/, '');
+  for (const [re, n, how] of GATHER) { const m = t.match(re); if (m) { const rest = t.slice(m[0].length).trim(); if (rest) return { n: Math.min(n, MANY), asked: n, how, rest }; } }
+  const m = t.match(/^(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|fifty|a hundred|hundred)(?:\s+of(?:\s+the)?)?\s+(.+)$/);
+  if (!m || ONE_THING.test(m[2]) || /^-/.test(m[2])) return null;
+  const asked = /\d/.test(m[1]) ? parseInt(m[1], 10) : NUMBER[m[1].replace(/^a /, '')];
+  return asked >= 1 ? { n: Math.min(asked, MANY), asked, how: 'group', rest: m[2].trim() } : null;
+}
+// a list of three or more things ('a cat, a dog and a mouse', 'a sword and a shield and a helmet', 'apples, pears,
+// plums'): their words, or null. Only a list with no other join in it (a table with a teapot and two cups on it is the
+// table and what is on it: planOf); names with a comma or 'and' in them stay whole (keep).
+export function listOf(text, keep = []) {
+  let t = String(text || '').toLowerCase().trim();
+  for (const k of keep) if (t.includes(k)) t = t.split(k).join(k.replace(/ /g, '_'));
+  if (JOINS.slice(0, 4).some(([re]) => re.test(t))) return null;
+  const parts = t.split(/\s*,\s*(?:and\s+|&\s+)?|\s+(?:and|&|plus)\s+/).map(x => x.replace(/_/g, ' ').trim()).filter(Boolean);
+  return parts.length >= 3 ? parts : null;
+}
+
+/**
+ * Several things laid out as a prompt asked (gs.models.generate: counts and lists), as one Group standing on y = 0, its
+ * middle at x = z = 0: 'row' side by side a little apart, each turned to show its broad side, the small at least a third of
+ * the biggest (a list: a mouse beside a horse is seen); 'group' a loose bunch, each turned a little its own way (two cats,
+ * a dozen eggs: rows of them); 'pile' a heap, each layer a smaller ring on the one below; 'stack' one on another. seed:
+ * where each lies, the same every time.
+ */
+export function arrange(things, how = 'row', o = {}) {
+  const g = new Group(); g.name = 'models:' + (how === 'row' && o.list ? 'list' : how);
+  let a = ((o.seed ?? 1) * 2654435761) >>> 0; const r = () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  // (an animal by its own body: a creature's bounds run wider than it, so a mouse beside a dog was left a speck)
+  const sizeOf = t => { const c = t.getObjectByName('creature'); if (c?.size) { const k = (t === c ? 1 : t.scale.x) * c.scale.x / (c.userData.scale0 ??= c.scale.x); const turned = Math.abs(Math.sin(t.rotation.y)) > .7; return new Vector3((turned ? c.size.length : c.size.width) * k, c.size.height * k, (turned ? c.size.width : c.size.length) * k); } return boundsOf(t).getSize(new Vector3()); };
+  const big = v => Math.max(v.x, v.y, v.z);
+  if (how === 'row' && o.list) {   // (each its own thing: turned broadside, none lost beside the biggest)
+    for (const t of things) { const s = sizeOf(t); if (s.x < .6 * s.z) t.rotation.y += Math.PI / 2; }
+    const most = Math.max(...things.map(t => big(sizeOf(t))));
+    for (const t of things) { const b = big(sizeOf(t)); if (b < most / 3) t.scale.multiplyScalar(most / 3 / b); }
+  }
+  const S = things.map(sizeOf), w = Math.max(...S.map(s => Math.max(s.x, s.z))), h = Math.max(...S.map(s => s.y));
+  const at = (t, x, y, z) => { const B = boundsOf(t), c = B.getCenter(new Vector3()); t.position.x += x - c.x; t.position.y += y - B.min.y; t.position.z += z - c.z; };
+  const n = things.length;
+  if (how === 'stack') {   // (one on another, each turned a little: a stack of crates, of plates)
+    let y = 0; for (const t of things) { t.rotation.y += (r() - .5) * .5; at(t, (r() - .5) * .06 * w, y, (r() - .5) * .06 * w); y = boundsOf(t).max.y; }
+  } else if (how === 'pile') {   // (a heap: the most on a ring at the bottom, fewer on each ring above, one on top)
+    let i = 0, layer = 0;
+    while (i < n) {
+      const left = n - i, k = layer === 0 ? Math.max(1, Math.ceil(left * .55)) : Math.max(1, Math.ceil(left * .6)), R = k === 1 ? 0 : w * .55 / Math.sin(Math.PI / k) * .9;
+      for (let j = 0; j < k && i < n; j++, i++) { const t = things[i], ang = j / k * Math.PI * 2 + layer * .6; t.rotation.set(r() * 6.28, r() * 6.28, r() * 6.28); at(t, Math.cos(ang) * R, layer * h * .62, Math.sin(ang) * R); }
+      layer++;
+    }
+  } else if (how === 'group' && n > 1) {   // (a loose bunch: rows of up to four, a little apart, each turned its own way)
+    const per = n <= 4 ? n : Math.ceil(Math.sqrt(n * 1.6)), gap = w * .25;
+    things.forEach((t, i) => { t.rotation.y += (r() - .5) * .7; const col = i % per, row = Math.floor(i / per); at(t, (col - (Math.min(per, n - row * per) - 1) / 2) * (w + gap) + (r() - .5) * gap, 0, row * (w + gap) * .9 + (r() - .5) * gap); });
+  } else {   // ('row' and a list: side by side along x, a gap a sixth of the biggest)
+    let x = 0; const gap = .15 * w;
+    for (const t of things) { const s = boundsOf(t).getSize(new Vector3()); at(t, x + s.x / 2, 0, 0); x += s.x + gap; }
+  }
+  for (const t of things) g.add(t);
+  const all = boundsOf(g), c = all.getCenter(new Vector3());
+  for (const t of things) { t.position.x -= c.x; t.position.z -= c.z; t.position.y -= all.min.y; }
+  return g;
+}
+
 const box = new Box3(), size = new Vector3(), mid = new Vector3();
 const boundsOf = o => { o.updateMatrixWorld(true); box.makeEmpty(); o.traverseVisible(m => { if (m.isMesh) box.expandByObject(m, true); }); return box.clone(); };
 

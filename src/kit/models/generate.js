@@ -11,12 +11,13 @@ import { vehicle } from './vehicles.js';
 import { simplifierReady } from './sculpt-arrays.js';
 import { THING_KINDS, thingOf, thingSpec } from './gen-things.js';
 import { coat } from './gen-detail.js';
-import { changesOf, planOf, together, change, changeWord, AGED, NEWLY, SNOWY } from './gen-change.js';
+import { changesOf, planOf, together, change, changeWord, countOf, listOf, arrange, AGED, NEWLY, SNOWY } from './gen-change.js';
 import { styleOf } from './gen-styles.js';
 import { crestFor, isSymbol } from './gen-crests.js';
 import { CREATURE_LIKES, CREATURE_SIZES } from './creature-shapes.js';
 import { Doodle, loadDoodle } from '../doodle.js';
 import { PROPS } from './props.js';
+import { clone as cloneRig } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 // (the simplifier comes in with the weights: a generated sculpt is thinned the same wherever it is made)
 // (and the word map: words it never saw, to the names it knows, gen-words.js)
@@ -1026,6 +1027,38 @@ const thingSaid = (text, other, how, whole) => {
 // whether words ask for a size ('a tiny frog', 'a giant rock'): together() then leaves it as asked
 const BRICKS = /^\W*(?:toy )?(?:lego|legos|lego bricks|lego blocks|toy bricks)\W*$/;
 const sized = text => { const c = changesOf(text); return c.long !== 1 || c.scale.some(v => v !== 1); };
+// Several things in one prompt (gen-change.js): a list of three or more ('a cat, a dog and a mouse'), each made as itself
+// and laid side by side; or a count ('three apples', 'a pile of apples', 'a stack of crates'), one made and copied (the
+// copies share its shapes and materials: three apples cost one), up to three of them each a little different by seed unless
+// same: true. A name that is one thing is not a count ('a pile of coins', 'a bunch of grapes'). null: one thing.
+function manyOf(text, said) {
+  if (!text) return null;
+  const bare = text.toLowerCase().trim().replace(/^(?:an?|the|some)\s+/, '');
+  if (THING_NAME().has(bare)) return null;
+  const list = listOf(text, keep());
+  if (list) { const as = said && listOf(said, keep()); return { list, said: as && as.length === list.length ? as : null }; }
+  const c = countOf(text);
+  if (!c || (c.n === 1 && c.asked === 1)) return c && c.n === 1 ? { one: c.rest } : null;
+  const sc = said && countOf(said);
+  return { count: c, said: sc ? sc.rest : null };
+}
+function makeMany(m, input, o) {
+  if (m.list) {
+    const parts = m.list.map((t, i) => generate(t, { ...o, said: m.said ? m.said[i] : undefined }));
+    const g = arrange(parts, 'row', { list: true, seed: o.seed });
+    g.userData.generatedSpec = { ...parts[0].userData.generatedSpec, list: parts.map(p => p.userData.generatedSpec) };
+    g.userData.generatedInput = input; return g;
+  }
+  const { n, asked, how, rest } = m.count, kinds = o.same ? 1 : Math.min(3, n), base = Number(o.seed ?? 1) | 0;
+  const made = Array.from({ length: kinds }, (_, k) => generate(rest, { ...o, said: m.said || undefined, ...(k ? { seed: base * 31 + k } : {}) }));
+  const alive = !!made[0].getObjectByName('creature');   // (an animal is made again, so each has its bones, its rig and move(); a clone drew on its original's bones)
+  const things = Array.from({ length: n }, (_, i) => (i < kinds ? made[i] : alive ? generate(rest, { ...o, said: m.said || undefined, ...(i % kinds ? { seed: base * 31 + i % kinds } : {}) }) : cloneRig(made[i % kinds])));
+  const g = arrange(things, how, { seed: base });
+  g.userData.generatedSpec = { ...made[0].userData.generatedSpec, count: { n, asked, how } };
+  g.userData.count = { asked, made: n, how };
+  g.userData.generatedInput = input; return g;
+}
+
 export function generate(input, o = {}) {
   if (o.same) { const { seed, ...rest } = o; o = { ...rest, same: true, vary: false }; }   // (the same thing every time: no seed, nothing varied)
   const drawn = drawnAs(input, o);
@@ -1039,6 +1072,9 @@ export function generate(input, o = {}) {
   input = read(input);
   const text = promptOf(input);
   if (text) {
+    const many = manyOf(text, said);   // (three or more things, or a count of one)
+    if (many?.one) return generate(withPrompt(input, many.one), { ...o, said: said ? (countOf(said)?.rest ?? said) : undefined });   // ('one apple')
+    if (many) return makeMany(many, input, o);
     // two things in one prompt ('a sword with a dragon on it', 'a cat on a table', 'a dog and a cat'), or one made of something
     const plan = planOf(text, keep()), asked = said ? planOf(said, keep()) : plan, same = !!asked.other === !!plan.other;
     if (plan.other && thingSaid(plan.prompt, plan.other, plan.how, text)) {
@@ -1437,6 +1473,10 @@ generate.spec = function spec(input, o = {}) {
   if (drawn) return { ...spec(drawn.name, { ...o, doodle: false }), drawn };
   const said = o.said ?? promptOf(input);
   input = read(input);
+  const many = manyOf(promptOf(input), said);   // (what generate() would make: each of a list, or one of a count and how many)
+  if (many?.one) return spec(withPrompt(input, many.one), o);
+  if (many?.list) { const specs = many.list.map((t, i) => spec(t, { ...o, said: many.said ? many.said[i] : undefined })); return { ...specs[0], list: specs }; }
+  if (many?.count) { const { n, asked, how, rest } = many.count; return { ...spec(rest, { ...o, said: many.said || undefined }), count: { n, asked, how } }; }
   const text = promptOf(input), plan = text ? planOf(text, keep()) : null, asked = said && plan ? planOf(said, keep()) : plan, same = !!asked?.other === !!plan?.other;
   if (plan?.other && isThing(plan.prompt)) {   // (what generate() would make: the first thing, made of a stuff, or with the second's spec beside it)
     const first = withPrompt(input, plan.prompt);
