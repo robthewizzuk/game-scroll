@@ -11,13 +11,14 @@ const { clamp, rnd } = gs.util;
 const { HDView, pbr, rbox, sun, surface, speckle, THREE } = gs.hd;
 const { Particles3D } = gs.fx3d;
 const { World3D } = gs.physics3d;
-const { generate, fits, bring, material, materials } = gs.models;
+const { generate, fits, bring, material, materials, prop, tree: plant } = gs.models;
 const { Keyboard } = gs.ui;
 const { Voice } = gs.hear;
 const { icon } = gs.icons;
 
 let W = 300, H = 520;
-const ROUND = 120;                      // seconds a round
+const ROUND = 300;                      // seconds a round
+const GOAL = 10;                        // jobs done in a round to win
 const ANVIL = new THREE.Vector3(-0.95, 0, 1.35);
 const WAIT = new THREE.Vector3(0.75, 0, 1.55);
 const JOB = new THREE.Vector3(0, 0, -5);
@@ -29,25 +30,32 @@ const CUSTOMERS = ['fox', 'rabbit', 'sheep', 'pig', 'duck', 'dog', 'bear', 'deer
 const LOOKS = [['red', 'something red'], ['blue', 'a blue one'], ['gold', 'something golden', 'golden'], ['pink', 'a pink one'],
   ['glowing', 'something glowing'], ['tiny', 'a tiny one'], ['giant', 'a giant one', 'huge', 'big'], ['camo', 'in camo'], ['stone', 'made of stone']];
 
-// The jobs. pass(f, h): f is gs.models.fits(thing), h the thing's height in metres. Nothing here reads its name.
+// The jobs. pass(f, h): f is gs.models.fits(thing), h the thing's height in metres. Nothing here reads its name: what it
+// does comes from what the kits know about it (floats, flies, gives light or heat, weighs, has a seat or wheels, its size).
 const JOBS = [
-  { id: 'river', ask: 'I need to cross the river!', pass: f => !!(f.body?.floats || f.drive?.with === 'Boat' || f.ride?.fly || f.words.flying),
-    yes: 'It floats!', no: 'It sank...', eg: 'a raft' },
-  { id: 'cave', ask: "It's too dark in my cave!", pass: f => !!(f.light || f.fire), yes: 'Light!', no: 'Still dark...', eg: 'a lantern' },
-  { id: 'tent', ask: 'The wind keeps blowing my tent away!', pass: f => massOf(f) >= 20, yes: 'Heavy enough!', no: 'Too light!', eg: 'an anvil' },
+  { id: 'river', ask: 'I need to cross the river!', pass: f => !!(f.body?.floats || f.drive?.with === 'Boat' || f.drive?.with === 'Hover' || f.drive?.with === 'Plane' || f.ride?.fly || f.words.flying || spans(f) || wades(f)),
+    yes: 'Across!', no: 'It sank...', eg: 'a raft' },
+  { id: 'cave', ask: "It's too dark in my cave!", pass: f => !!(f.light || f.fire || f.warm === 'fire'), yes: 'Light!', no: 'Still dark...', eg: 'a lantern' },
+  { id: 'tent', ask: 'The wind keeps blowing my tent away!', pass: f => massOf(f) >= 15, yes: 'Heavy enough!', no: 'Too light!', eg: 'an anvil' },
   { id: 'tower', ask: 'Knock that crate tower over!', pass: null, yes: 'Down it goes!', no: 'It held...', eg: 'a cannonball' },
-  { id: 'cold', ask: "Brrr! I'm so cold!", pass: f => !!(f.fire || f.light?.flicker), yes: 'Toasty!', no: 'Still freezing...', eg: 'a campfire' },
-  { id: 'apple', ask: 'I want that apple up in the tree!', pass: (f, h) => h >= 1.25 || (f.ride?.seat ?? 0) >= 1.25, yes: 'Got it!', no: "Can't reach...", eg: 'a ladder' },
+  { id: 'cold', ask: "Brrr! I'm so cold!", pass: f => !!(f.warm || f.fire || f.light?.flicker), yes: 'Toasty!', no: 'Still freezing...', eg: 'a campfire' },
+  { id: 'apple', ask: 'I want that apple up in the tree!', pass: (f, h) => h >= 1.25 || (f.ride?.seat ?? 0) >= 1.25 || !!(f.ride?.fly || f.words.flying || f.words.bouncy || f.drive?.with === 'Hover') || standOn(f, h),
+    yes: 'Got it!', no: "Can't reach...", eg: 'a ladder' },
   { id: 'sit', ask: 'My feet hurt. Somewhere to sit?', pass: f => !!f.sit, yes: 'Aaah, comfy.', no: 'Not a seat...', eg: 'a chair' },
-  { id: 'wall', ask: 'Get me through this wall!', pass: f => !!(f.explodes || f.hold?.how === 'melee' || f.hold?.how === 'gun' || f.breaks?.power >= 2 && massOf(f) >= 60),
+  { id: 'wall', ask: 'Get me through this wall!', pass: f => !!(f.explodes || f.hold?.how === 'melee' || f.hold?.how === 'gun' || f.breaks?.power >= 2 && massOf(f) >= 60 || massOf(f) >= 75 && !f.body?.floats),
     yes: 'Smashed through!', no: 'Bonk.', eg: 'a hammer' },
-  { id: 'market', ask: 'Can you get me to the market?', pass: f => !!(f.ride || f.drive || f.parts?.some(p => p.part === 'wheels' || p.part === 'wheel')),
+  { id: 'market', ask: 'Can you get me to the market?', pass: f => !!(f.ride || f.drive || f.words.flying || f.parts?.some(p => p.part === 'wheels' || p.part === 'wheel')),
     yes: 'Off to market!', no: "It won't go...", eg: 'a bicycle' },
 ];
+const RIVER = 3;                        // metres across the river: a thing at least this long lies across it as a bridge
+const spans = f => Math.max(f.size.x, f.size.z) >= RIVER && f.size.y < Math.max(f.size.x, f.size.z);
+const wades = f => !!f.ride && f.size.y >= 1.8;   // (a horse or an elephant walks across)
+// something to climb on and jump from: a seat, or a thing wide and firm enough to stand on
+const standOn = (f, h) => (f.sit?.height ?? 0) >= .4 || h >= .6 && Math.min(f.size.x, f.size.z) >= .45 && massOf(f) >= 3;
 const massOf = f => f.body?.mass ?? f.drive?.mass ?? 0;
 
 // Scene parts, made once (setup runs again on each loading pass; what it makes is kept by the kits)
-let v, light, fx, world, molten, ember, furnaceGlow, sets, made, crates, bricks, apple, waterMat;
+let v, light, fx, world, molten, ember, furnaceGlow, sets, made, crates, bricks, apple, waterMat, hammer, smokeAt, sparkle;
 
 function setup() {
   v = new HDView({ bg: '#9cc6e8', fog: .03, env: .55, sky: '#bfe0ff', ground: '#4d6a3a', amb: .45, fov: 46 });
@@ -59,18 +67,49 @@ function setup() {
   });
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), pbr('#ffffff', { tex: grass, rep: [14, 14], rough: .95 }));
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; v.scene.add(ground);
-  const dirt = pbr('#8a6a48', { rough: 1 });
-  const path = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 9), dirt); path.rotation.x = -Math.PI / 2; path.position.set(0, .006, -.6); path.receiveShadow = true; v.scene.add(path);
+  const dirt = material('dirt', { colour: '#8a6a48', repeat: [2, 2] }), lane = material('cobbles', { colour: '#9a8e80', repeat: [2, 8] });
+  const path = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 9), lane); path.rotation.x = -Math.PI / 2; path.position.set(0, .006, -.6); path.receiveShadow = true; v.scene.add(path);
   // the forge: a stone furnace with a glowing mouth, a chimney, and the anvil
-  const stone = pbr('#7d7a76', { rough: .9 }), brick = pbr('#8c4d3a', { rough: .85 });
+  const stone = material('stone', { colour: '#8a8580', repeat: [1, 1] }), brick = material('brick', { colour: '#9a5440', repeat: [1, 3] });
   const furnace = new THREE.Mesh(rbox(1.2, 1.1, 1, .08), stone); furnace.position.set(-1.95, .55, .55); furnace.castShadow = furnace.receiveShadow = true; v.scene.add(furnace);
-  const chimney = new THREE.Mesh(rbox(.5, 1.8, .5, .05), brick); chimney.position.set(-2.1, 1.9, .35); chimney.castShadow = true; v.scene.add(chimney);
+  const chimney = new THREE.Mesh(rbox(.5, 3.1, .5, .05), brick); chimney.position.set(-2.1, 1.55, .35); chimney.castShadow = true; v.scene.add(chimney);
   furnaceGlow = pbr('#ff7a1e', { glow: 2.2, rough: .4 });
   const mouth = new THREE.Mesh(rbox(.6, .45, .06, .05), furnaceGlow); mouth.position.set(-1.95, .48, 1.06); v.scene.add(mouth);
   // what the forge pours: a glowing ingot while it works, and a molten skin over a new thing as it cools
   ember = new THREE.Mesh(rbox(.34, .1, .18, .03), pbr('#ffb040', { glow: 3, rough: .3 })); ember.visible = false; v.scene.add(ember);
   molten = pbr('#ff8a2a', { glow: 3.2, rough: .3, transparent: true, opacity: .9, depthWrite: false });
   const warm = new THREE.Mesh(new THREE.SphereGeometry(.02, 6, 4), molten); warm.position.set(-1.95, .3, .5); warm.frustumCulled = false; v.scene.add(warm);   // (its shader built under the loading screen)
+  // the shop: four posts, a thatched roof, a plank wall behind the furnace, a lit sign, and what a smith keeps about
+  const timber = material('wood', { colour: '#6a4a2c', repeat: [1, 2] }), planks = material('planks', { colour: '#7a5634', repeat: [3, 1] }), thatch = material('thatch', { colour: '#b8964e', repeat: [3, 2] });
+  // (a lean-to against the plank wall: its front posts stand back, out of the way of the camera's look at the anvil)
+  for (const [x, z, h] of [[-3.05, -.15, 2.6], [-.3, -.15, 2.6], [-3.05, .95, 2.2], [-.3, .95, 2.2]]) { const p = new THREE.Mesh(rbox(.14, h, .14, .03), timber); p.position.set(x, h / 2, z); shade(p); v.scene.add(p); }
+  const beam = new THREE.Mesh(rbox(2.95, .14, .14, .03), timber); beam.position.set(-1.68, 2.2, .95); shade(beam); v.scene.add(beam);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(3.4, .14, 1.75), thatch); roof.position.set(-1.68, 2.45, .45); roof.rotation.x = .3; shade(roof); v.scene.add(roof);
+  const back = new THREE.Mesh(rbox(2.8, 2.2, .1, .02), planks); back.position.set(-1.68, 1.1, -.2); shade(back); v.scene.add(back);
+  const board = gs.hd.sign(1.1, .3, (c, w, h) => {
+    c.fillStyle = '#5a3a20'; c.fillRect(0, 0, w, h); c.strokeStyle = '#2e1c0e'; c.lineWidth = h * .08; c.strokeRect(h * .04, h * .04, w - h * .08, h - h * .08);
+    c.fillStyle = '#ffd27a'; c.font = `800 ${h * .62}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('FORGE', w / 2, h * .54);
+  }, { colour: '#ffb060', glow: .5, i: .4, reach: 1.5 });
+  board.position.set(-1.68, 1.95, 1.04); v.scene.add(board);
+  const keep = (o, x, z, size, ry = 0) => { fitTo(o, size); standAt(o, x, 0, z); o.rotation.y = ry; shade(o); v.scene.add(o); return o; };
+  keep(prop('barrel', { seed: 3 }), -1.05, .2, .7, .4);          // (the quench)
+  keep(prop('crate', { seed: 5 }), -2.75, 1.7, .55, .3);
+  keep(prop('hay', { seed: 2 }), 1.9, -.9, 1.1, .9);
+  keep(prop('bucket', { seed: 4 }), -1.55, 1.6, .3);
+  const lamp = keep(prop('torch', { seed: 1 }), -3.05, 1.08, .6);
+  lamp.position.y += 1.1;
+  // a magic hammer that strikes the anvil by itself while the forge works
+  hammer = new THREE.Group();
+  const head = new THREE.Mesh(rbox(.26, .12, .12, .02), material('gunmetal', { colour: '#5a5e66' })), handle = new THREE.Mesh(new THREE.CylinderGeometry(.022, .026, .5, 8), timber);
+  head.position.set(0, .5, 0); handle.position.set(0, .25, 0); hammer.add(head, handle); shade(hammer); v.scene.add(hammer);
+  // the country: trees and bushes, flowers by the lane, a fence, hills far off
+  const trees = /** @type {['oak' | 'pine' | 'bush', number, number, number][]} */ ([['oak', 3.4, -.6, 4.2], ['pine', -4.4, -2.6, 5.5], ['oak', 4.6, -6.5, 5], ['pine', -3.8, -8, 6], ['pine', 4.2, 3, 4.6], ['bush', 2.3, -2.6, 1.1], ['bush', -3.6, 2.4, 1], ['bush', 2.6, -7.8, 1.2]]);
+  for (const [k, x, z, h] of trees) { const t = plant(k, { seed: (x * 7 + z * 3) | 0, height: h }); t.position.set(x, 0, z); shade(t); v.scene.add(t); }
+  for (const [x, z] of [[1.4, 2.6], [-1.3, -2.8], [1.35, -3.4], [-1.4, 3.1]]) { const fl = plant('flowers', { seed: (x * 11 + z) | 0, height: .35 }); fl.position.set(x, 0, z); v.scene.add(fl); }
+  for (let i = 0; i < 4; i++) { const fe = prop('fence', { seed: i }); fitTo(fe, 1.6); standAt(fe, 1.45, 0, 2.4 - i * 1.65); fe.rotation.y = Math.PI / 2; shade(fe); v.scene.add(fe); }
+  const hillMat = pbr('#6f9a4c', { tex: grass, rep: [6, 6], rough: 1 });
+  for (const [x, z, r, h] of [[-10, -16, 7, .5], [6, -18, 9, .42], [16, -10, 6, .55], [-16, -6, 6, .5]]) { const hl = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), hillMat); hl.scale.y = h; hl.position.set(x, 0, z); hl.receiveShadow = true; v.scene.add(hl); }
+  smokeAt = { x: -2.1, y: 3.15, z: .35 };
   fx = new Particles3D(v.scene);
   world = new World3D({ gravity: -9.81 });
   world.floor(0, { friction: .8, tag: 'ground' });
@@ -94,10 +133,14 @@ function setup() {
   { const g = set('river');
     waterMat = pbr('#2f7fb4', { rough: .06, metal: .15, clear: 1 });
     const water = new THREE.Mesh(new THREE.PlaneGeometry(12, 2.4), waterMat); water.rotation.x = -Math.PI / 2; water.position.set(0, .03, 0); water.receiveShadow = true; g.add(water);
-    for (const [x, z, s] of [[-2.2, 1.35, .5], [1.9, 1.4, .4], [-1.4, -1.45, .45], [2.6, -1.35, .55]]) { const r = rock.clone(); fitTo(r, s); r.position.set(x, 0, z); r.rotation.y = x; shade(r); g.add(r); } }
+    for (const [x, z, s] of [[-2.2, 1.35, .5], [1.9, 1.4, .4], [-1.4, -1.45, .45], [2.6, -1.35, .55]]) { const r = rock.clone(); fitTo(r, s); r.position.set(x, 0, z); r.rotation.y = x; shade(r); g.add(r); }
+    // reeds along its banks and lilies on it
+    for (const [x, z] of [[-3, 1.25], [2.9, 1.3], [-2.6, -1.3], [3.4, -1.25], [1.3, -1.35]]) { const r = plant('reeds', { seed: (x * 5) | 0, height: .8 }); r.position.set(x, 0, z); g.add(r); }
+    for (const [x, z] of [[-1.9, .5], [2.2, -.4], [-3.4, -.6]]) { const l = plant('lily', { seed: (x * 3) | 0, height: .1 }); l.position.set(x, .035, z); g.add(l); } }
   // the cave: a mound of rock with a dark mouth
   { const g = set('cave');
-    const hill = new THREE.Mesh(new THREE.SphereGeometry(2.2, 28, 16, 0, Math.PI * 2, 0, Math.PI / 2), pbr('#6c645c', { rough: .95 })); hill.scale.set(1.2, .9, .8); hill.position.set(0, 0, -1.2); hill.castShadow = hill.receiveShadow = true; g.add(hill);
+    const hill = new THREE.Mesh(new THREE.SphereGeometry(2.2, 28, 16, 0, Math.PI * 2, 0, Math.PI / 2), material('stone', { colour: '#7a7068', repeat: [4, 2] })); hill.scale.set(1.2, .9, .8); hill.position.set(0, 0, -1.2); hill.castShadow = hill.receiveShadow = true; g.add(hill);
+    for (const [x, z, sz] of [[-2.4, .4, .6], [2.3, .3, .5], [1.6, .9, .3]]) { const r = rock.clone(); fitTo(r, sz); r.position.set(x, 0, z); r.rotation.y = z * 4; shade(r); g.add(r); }
     const mouthC = new THREE.Mesh(new THREE.CircleGeometry(.75, 24, 0, Math.PI), pbr('#08070a', { rough: 1 })); mouthC.position.set(0, .02, .6); g.add(mouthC);
     g.userData.gems = [];
     for (const [x, y, c] of [[-.35, .35, '#7ee0ff'], [.3, .5, '#ff7ad8'], [.05, .2, '#ffe27a']]) {
@@ -115,7 +158,10 @@ function setup() {
     const step = new THREE.Mesh(rbox(2.2, .3, 1.2, .05), stone); step.position.set(0, .15, -.4); step.castShadow = step.receiveShadow = true; g.add(step);
     g.userData.crate = crate; }
   // the cold: a patch of snow
-  { const g = set('cold'); const snow = new THREE.Mesh(new THREE.CircleGeometry(1.3, 32), pbr('#d6dde6', { rough: .9 })); snow.rotation.x = -Math.PI / 2; snow.position.y = .01; snow.receiveShadow = true; g.add(snow); }
+  { const g = set('cold'), snowy = material('snow', { repeat: [3, 3] });
+    const snow = new THREE.Mesh(new THREE.CircleGeometry(2.2, 40), snowy); snow.rotation.x = -Math.PI / 2; snow.position.y = .012; snow.receiveShadow = true; g.add(snow);
+    for (const [x, z, r] of [[-1.5, -.6, .45], [1.6, -.9, .55], [1.2, .9, .3], [-1.9, .8, .3]]) { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), snowy); m.scale.y = .55; m.position.set(x, 0, z); shade(m); g.add(m); }
+    for (const [x, z, h] of [[-2.1, -1.4, 2.2], [2.3, -1.6, 2.6]]) { const t = plant('pine', { seed: (x * 9) | 0, height: h, leaves: '#d8e4ea' }); t.position.set(x, 0, z); shade(t); g.add(t); } }
   // the apple tree
   { const g = set('apple'); const t = tree.clone(); fitTo(t, 3.4, 'y'); t.position.set(-.5, 0, -.9); shade(t); g.add(t);
     apple = appleT.clone(); fitTo(apple, .22); apple.position.set(.15, 2.35, -.25); shade(apple); g.add(apple); g.userData.apple = apple; }
@@ -125,7 +171,8 @@ function setup() {
   { set('wall').userData.stone = stone; }
   // the road to market, the stall far off
   { const g = set('market'); const road = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 12), dirt); road.rotation.x = -Math.PI / 2; road.position.set(0, .008, -5); road.receiveShadow = true; g.add(road);
-    const st = stall.clone(); fitTo(st, 2.6); st.position.set(.6, 0, -9.5); shade(st); g.add(st); }
+    const st = stall.clone(); fitTo(st, 2.6); st.position.set(.6, 0, -9.5); shade(st); g.add(st);
+    for (const [n, x, z, sz] of /** @type {['barrel' | 'crate' | 'sack', number, number, number][]} */ ([['barrel', -.9, -9.2, .7], ['crate', 2.2, -9.3, .6], ['sack', -.4, -8.8, .5], ['crate', 2.5, -8.7, .45]])) { const p = prop(n, { seed: (x * 7) | 0 }); fitTo(p, sz); standAt(p, x, 0, z); shade(p); g.add(p); } }
 }
 
 const _b = new THREE.Box3(), _v = new THREE.Vector3(), _q = new THREE.Vector3();
@@ -143,7 +190,7 @@ function make(api) {
   const feel = new Feel();
   const ready = new Ready({ eat: true, text: 'Tap to open the forge' });
   const K = gs.tweak('Feel', {
-    round: [ROUND, 60, 240, 'seconds a round lasts'],
+    round: [ROUND, 120, 480, 'seconds a round lasts'],
     trial: [3, 1.5, 5, 'seconds a trial takes'],
     carry: [.7, .3, 1.5, 'seconds the forged thing flies to the job'],
     throwSpeed: [8, 4, 14, 'how fast a thing is thrown at the crate tower (metres a second)'],
@@ -153,7 +200,7 @@ function make(api) {
   let shelf = (saved.shelf || []).slice(0, 24), best = saved.best || 0;
   const kb = new Keyboard({ enter: 'Forge', max: 60, suggest: text => suggest(text) });
   const voice = new Voice({ free: true });
-  let queued, jobs, coins, time, t, state, st, cust, custN, job, look, fails, thing, info, brought, picks, said, used, msg, msgT, draw, strokes, showShelf, cam, camTo, seed, timer, trial, bar, lastJob;
+  let forged = 0, queued, jobs, coins, time, t, state, st, cust, custN, job, look, fails, thing, info, brought, picks, said, used, msg, msgT, draw, strokes, showShelf, cam, camTo, seed, timer, trial, bar, lastJob;
   const layout = { kb: null, bar: null, land: false };
   function place() {
     const land = W > H * .9;
@@ -164,7 +211,7 @@ function make(api) {
   place();
 
   function suggest(text) {
-    if (!generate.ready) return [];
+    if (!generate.ready || forged) return [];   // (no help once the first thing is forged: the answers are the player's)
     const last = (text.toLowerCase().match(/[a-z]+$/) || [''])[0];
     if (last.length < 2) return [];
     try { return [...new Set(generate.choices(text, { n: 4 }).map(c => c.label).filter(l => l.startsWith(last) && l !== last))].slice(0, 3); }
@@ -199,7 +246,7 @@ function make(api) {
     forge(text);
   }
   function forge(text, from) {
-    said = text; seed = (seed + 1) % 100000;
+    forged++; said = text; seed = (seed + 1) % 100000;
     const s = from ? from.s : seed, mine = timer;
     info = { words: text, seed: s, shelf: !!from, drawn: false };
     thing = null; go('forge'); ember.visible = true; ember.position.set(ANVIL.x, ANVIL.y + .05, ANVIL.z);
@@ -211,7 +258,7 @@ function make(api) {
     const list = strokes.filter(s => s.length > 1);
     draw = false; strokes = [];
     if (!list.length || state !== 'wait') return;
-    said = 'your drawing'; seed = (seed + 1) % 100000; const mine = timer;
+    forged++; said = 'your drawing'; seed = (seed + 1) % 100000; const mine = timer;
     info = { words: null, seed, shelf: false, drawn: true };
     thing = null; go('forge'); ember.visible = true; ember.position.set(ANVIL.x, ANVIL.y + .05, ANVIL.z);
     generate.make(list, { seed }).then(th => {
@@ -220,7 +267,25 @@ function make(api) {
       thing = th;
     }).catch(() => { if (mine === timer) { ember.visible = false; say("The forge couldn't read that drawing."); go('wait'); } });
   }
-  let shell = [];
+  let shell = [], T0 = null, hammerHit = 0, bounce = 0, coinsFly = [], coinPulse = 0;
+  // small movements every frame: the magic hammer, the chimney's smoke, a happy hop or a sad shake, coins flying to the purse
+  function animate(dt) {
+    if (!smoke) smoke = fx.smoke(smokeAt, { size: .5, color: '#b8b2ac' });
+    hammerHit = Math.max(0, hammerHit - dt);
+    // (held by the end of its handle beside the anvil: lying flat its head is on the anvil's face; raised, swung back over)
+    const working = state === 'forge', p = 1 - hammerHit / .32, up = p < .8 ? Math.sin(p / .8 * Math.PI / 2) : 1 - (p - .8) / .2;
+    if (working) { hammer.position.set(ANVIL.x + .55, ANVIL.y + .07, ANVIL.z); hammer.rotation.set(0, 0, Math.PI / 2 - 1.1 * up); }
+    else { hammer.position.set(ANVIL.x + .48, 0, ANVIL.z + .18); hammer.rotation.set(0, 0, .2); }   // (resting, leant on the anvil's block)
+    if (working && hammerHit > .3) fx.sparks({ x: ANVIL.x + .05, y: ANVIL.y + .1, z: ANVIL.z }, { color: '#ffd070', count: 6, power: .4, light: false });
+    if (cust && state === 'verdict' && trial) {
+      if (trial.pass) { const hop = Math.max(0, Math.sin(st * 8)) * .18 * (st < 1.3 ? 1 : 0); cust.position.y = (trial.restY ??= cust.position.y) + hop; }
+      else cust.rotation.y = (trial.restR ??= cust.rotation.y) + Math.sin(st * 14) * .35 * Math.max(0, 1 - st / 1.1);
+    }
+    for (const c of coinsFly) c.t += dt;
+    if (coinsFly.length && coinsFly[0].t > coinsFly[0].d) { coinsFly.shift(); coinPulse = .25; sounds.click?.(); }
+    coinPulse = Math.max(0, coinPulse - dt);
+  }
+  let smoke = null;
   function cool(th) {   // a molten copy of its meshes over it, fading as it cools
     shell = [];
     th.traverse(m => { if (m.isMesh && !m.isSkinnedMesh && !m.isInstancedMesh && m.geometry) { const c = new THREE.Mesh(m.geometry, molten); c.matrixAutoUpdate = false; c.matrix.copy(m.matrixWorld); shell.push({ c, m }); } });
@@ -236,12 +301,16 @@ function make(api) {
     thing.rotation.set(0, 0, 0);
     brought = bring(thing, v, false, { body: false, fx, idle: true });
     const T = trial;
-    if (job.id === 'river') { fitShown(2.2); standAt(thing, JOB.x, 0, JOB.z + 1.45); T.from = thing.position.clone(); standAt(cust, JOB.x + 1.2, 0, JOB.z + 1.9); cust.rotation.y = -Math.PI * .75; }
+    if (job.id === 'river') {
+      // how it gets them over: it floats or sails, it flies, it is long enough to lie across, or it wades
+      T.how = !T.pass ? 'sink' : f.body?.floats || f.drive?.with === 'Boat' ? 'float' : f.ride?.fly || f.words.flying || f.drive?.with === 'Hover' || f.drive?.with === 'Plane' ? 'fly' : spans(f) ? 'span' : 'wade';
+      fitShown(T.how === 'span' ? 3.4 : 2.2); if (T.how === 'span') { boxOf(thing).getSize(_v); if (_v.x > _v.z) thing.rotation.y = Math.PI / 2; }
+      standAt(thing, JOB.x, 0, JOB.z + 1.45); T.from = thing.position.clone(); standAt(cust, JOB.x + 1.2, 0, JOB.z + 1.9); cust.rotation.y = -Math.PI * .75; }
     else if (job.id === 'cave') { fitShown(1); standAt(thing, JOB.x + .1, 0, JOB.z + .7); standAt(cust, JOB.x + 1.3, 0, JOB.z + 1.4); cust.rotation.y = -Math.PI * .8; }
     else if (job.id === 'tent') { fitShown(1.4); standAt(thing, JOB.x + .9, 0, JOB.z + .9); standAt(cust, JOB.x - 1.4, 0, JOB.z + 1.4); cust.rotation.y = Math.PI * .7; sounds.gust(); }
     else if (job.id === 'tower') { if (!crates) towerUp(); fitShown(1.1); standAt(thing, JOB.x - .2, 1.1, JOB.z + 3); T.from = thing.position.clone(); standAt(cust, JOB.x + 1.6, 0, JOB.z + 2); cust.rotation.y = -Math.PI * .8; }
     else if (job.id === 'cold') { fitShown(.9); standAt(thing, JOB.x - .7, 0, JOB.z + .5); standAt(cust, JOB.x + .3, 0, JOB.z + .6); cust.rotation.y = -Math.PI / 2; T.snow = fx.snow({ x: JOB.x, y: 3, z: JOB.z + .5 }, { area: 3, rate: 50 }); }
-    else if (job.id === 'apple') { fitShown(2.6); standAt(thing, JOB.x + .15, 0, JOB.z - .1); standAt(cust, JOB.x + 1.1, 0, JOB.z + .9); cust.rotation.y = -Math.PI * .8; sets.apple.userData.apple.position.set(.15, 2.35, -.25); }
+    else if (job.id === 'apple') { T.fly = !!(f.ride?.fly || f.words.flying || f.drive?.with === 'Hover'); T.bounce = !!f.words.bouncy; fitShown(T.fly ? 1.2 : 2.6); standAt(thing, JOB.x + .15, 0, JOB.z - .1); standAt(cust, JOB.x + 1.1, 0, JOB.z + .9); cust.rotation.y = -Math.PI * .8; sets.apple.userData.apple.position.set(.15, 2.35, -.25); }
     else if (job.id === 'sit') { fitShown(1.3); standAt(thing, JOB.x, 0, JOB.z); standAt(cust, JOB.x + 1.1, 0, JOB.z + .9); cust.rotation.y = -Math.PI * .75; }
     else if (job.id === 'wall') { if (!bricks) wallUp(); fitShown(1.1); standAt(thing, JOB.x, .6, JOB.z + 2.6); T.from = thing.position.clone(); standAt(cust, JOB.x + 1.3, 0, JOB.z + 2.2); cust.rotation.y = Math.PI; }
     else if (job.id === 'market') { fitShown(2.2); standAt(thing, JOB.x, 0, JOB.z + .5); T.from = thing.position.clone(); standAt(cust, JOB.x + 1.2, 0, JOB.z + 1.1); cust.rotation.y = -Math.PI * .75; }
@@ -290,9 +359,21 @@ function make(api) {
     const c = creature(cust), id = job.id;
     if (id === 'river') {
       const into = clamp(T.t / .6, 0, 1);
-      if (T.pass) {
-        const across = clamp((T.t - 1) / (K.trial - 1.4), 0, 1), bob = Math.sin(T.t * 3) * .04;
-        thing.position.set(T.from.x, T.from.y - .12 * into + bob, T.from.z - 1.4 * into - 2.6 * across);
+      if (T.how === 'span') {   // laid across the river, and walked over
+        const lay = clamp(T.t / .7, 0, 1), e = lay * lay * (3 - 2 * lay), over = clamp((T.t - .9) / (K.trial - 1.3), 0, 1);
+        thing.position.set(T.from.x, T.from.y + Math.sin(lay * Math.PI) * .5, T.from.z - 1.45 * e);
+        if (lay >= 1 && !T.thud) { T.thud = 1; sounds.thud(); feel.hit(W / 2, H * .35, { power: .2 }); }
+        if (T.t > .9) { boxOf(thing); cust.position.set(thing.position.x + T.off.x * 0, _b.max.y + Math.abs(Math.sin(over * 18)) * .04, JOB.z + 1.5 - 3.1 * over); cust.rotation.y = Math.PI; if (c) c.move(dt, 1.2); }
+      } else if (T.how === 'fly') {   // up and over
+        const up = clamp((T.t - .3) / .6, 0, 1), over = clamp((T.t - .9) / (K.trial - 1.3), 0, 1);
+        thing.position.set(T.from.x, T.from.y + up * 1.1 + Math.sin(T.t * 4) * .05, T.from.z - 3.2 * over * over * (3 - 2 * over));
+        if (T.t > .3) cust.position.set(thing.position.x + T.off.x, T.top + up * 1.1 + Math.sin(T.t * 4) * .05, thing.position.z + T.off.z);
+        if (T.t > .3 && !T.hop) { T.hop = 1; sounds.whoosh(); }
+      } else if (T.pass) {
+        const wade = T.how === 'wade', across = clamp((T.t - 1) / (K.trial - 1.4), 0, 1), bob = wade ? Math.abs(Math.sin(T.t * 6)) * .03 : Math.sin(T.t * 3) * .04;
+        if (wade) { const tc = creature(thing); if (tc && across > 0 && across < 1) tc.move(dt, 1.4); }
+        thing.position.set(T.from.x, T.from.y - (wade ? .25 : .12) * into + bob, T.from.z - 1.4 * into - 2.6 * across);
+        if (T.t > .8 && (T.t * 3 | 0) !== T.ripple) { T.ripple = T.t * 3 | 0; fx.make({ x: thing.position.x, y: .06, z: thing.position.z + .4 }, { burst: 8, life: [.3, .6], speed: [.4, 1], size: [.03, .06], colors: ['#e8f6ff', '#9fd4f2'], glow: false, loop: false, duration: .1 }); }
         if (T.t > .8) { cust.position.set(thing.position.x + T.off.x, T.top - .12 * into + bob, thing.position.z + T.off.z); cust.rotation.y = Math.PI; }
         if (T.t > .8 && !T.hop) { T.hop = 1; sounds.jump(); }
       } else {
@@ -330,8 +411,16 @@ function make(api) {
       if (T.pass && T.t > 1 && !T.warm) { T.warm = 1; trial.snow?.stop?.(); fx.magic({ x: cust.position.x, y: .6, z: cust.position.z }, { color: '#ffb060' }).stop?.(); }
     } else if (id === 'apple') {
       const up = clamp((T.t - .5) / .8, 0, 1), a = sets.apple.userData.apple;
-      if (T.pass) {
-        cust.position.set(T.cust.x + (T.spot.x - T.cust.x) * up, T.cust.y + (T.top - T.cust.y) * Math.sin(up * Math.PI / 2), T.cust.z + (T.spot.z - T.cust.z) * up);
+      if (T.pass && T.fly) {
+        const lift = clamp((T.t - .6) / .9, 0, 1), e = lift * lift * (3 - 2 * lift);
+        thing.position.y = T.from0 ?? (T.from0 = thing.position.y); thing.position.y = T.from0 + e * (2.1 - T.top * .5) + Math.sin(T.t * 5) * .04;
+        boxOf(thing); cust.position.set(thing.position.x + .05, _b.max.y, thing.position.z + .05);
+        if (T.t > 1.5) { const d = clamp((T.t - 1.5) / .5, 0, 1); a.position.y = 2.35 - d * .25; if (!T.got) { T.got = 1; sounds.munch(); } }
+      } else if (T.pass) {
+        const jump = T.top < 1.25 ? Math.max(0, Math.sin(clamp((T.t - 1.2) / .5, 0, 1) * Math.PI)) * (T.bounce ? 1.4 : .9) : 0;
+        if (T.bounce && T.t > .9 && T.t < 1.9) { thing.scale.y = thing.scale.x * (1 - .25 * Math.max(0, Math.sin((T.t - .9) * 9))); }
+        if (jump > .05 && !T.jumped) { T.jumped = 1; sounds[T.bounce ? 'boing' : 'jump']?.(); }
+        cust.position.set(T.cust.x + (T.spot.x - T.cust.x) * up, T.cust.y + (T.top - T.cust.y) * Math.sin(up * Math.PI / 2) + jump, T.cust.z + (T.spot.z - T.cust.z) * up);
         if (T.t > 1.5) { const d = clamp((T.t - 1.5) / .5, 0, 1); a.position.y = 2.35 - d * (2.35 - T.top - .3); if (!T.got) { T.got = 1; sounds.munch(); } }
       } else {
         const hop = Math.max(0, Math.sin((T.t - .5) * 7)) * .35 * (T.t > .5 ? 1 : 0);
@@ -381,6 +470,7 @@ function make(api) {
       if (!info.shelf && !used.has(name)) { got += 5; why.push('new idea'); }
       if (look && said && look.some((w, i) => i !== 1 && new RegExp('\\b' + w).test(said.toLowerCase()))) { got += 5; why.push(look[1]); }
       used.add(name); coins += got; jobs++; api.score(jobs);
+      for (let i = 0; i < Math.min(8, Math.round(got / 3)); i++) coinsFly.push({ x: at[0], y: at[1], t: -i * .07, d: .55 + i * .07, r: rnd(-30, 30) });
       feel.coin(at[0], at[1], { color: '#ffd84a', text: '+' + got + (why.length ? ' ' + why.join(', ') : ''), pitch: 1 + jobs * .04 });
       fx.magic({ x: cust.position.x, y: cust.position.y + .5, z: cust.position.z }, { color: '#ffe27a' }).stop?.();
       say(job.yes, 1.8);
@@ -402,11 +492,12 @@ function make(api) {
     forge: { pos: new THREE.Vector3(-.05, 1.55, 3.85), at: new THREE.Vector3(-.15, .35, 1.1) },
     job: { pos: new THREE.Vector3(.35, 2.2, JOB.z + 4.3), at: new THREE.Vector3(0, .45, JOB.z + .2) },
   };
-  const camAt = new THREE.Vector3();
+  const camAt = new THREE.Vector3(), WAY = new THREE.Vector3(1.5, 2.6, 1.9);
   function aim(dt) {
     const want = ['carry', 'trial', 'verdict'].includes(state) || (state === 'leave' && trial) ? CAM.job : CAM.forge;
     camTo = want; const k = 1 - Math.exp(-dt * 3);
-    v.cam.position.lerp(want.pos, k); camAt.lerp(want.at, k);
+    const by = v.cam.position.distanceTo(want.pos) > WAY.distanceTo(want.pos) + .3 ? WAY : want.pos;   // (over the lane, clear of the shop)
+    v.cam.position.lerp(by, k); camAt.lerp(want.at, 1 - Math.exp(-dt * 7));   // (it turns to look first, then goes)
     v.cam.lookAt(camAt);
   }
   // the camera's middle on the part of the screen the keyboard leaves free (the rest of the picture is under it)
@@ -424,7 +515,8 @@ function make(api) {
     reset() {
       if (!v) setup();
       clearTrial(); uncool();
-      jobs = 0; coins = 0; time = K.round; t = 0; custN = -1; if (cust) cust.visible = false; cust = null; job = null; look = null;
+      coinsFly = []; coinPulse = 0; hammerHit = 0; smoke = null;
+      jobs = 0; coins = 0; forged = 0; time = K.round; t = 0; custN = -1; if (cust) cust.visible = false; cust = null; job = null; look = null;
       fails = 0; thing = null; info = null; picks = null; queued = null; said = ''; used = new Set(); msg = ''; msgT = 0; draw = false; strokes = [];
       showShelf = false; seed = 0; timer = (timer || 0) + 1; ember.visible = false; lastJob = null;
       v.cam.position.copy(CAM.forge.pos); camAt.copy(CAM.forge.at); v.cam.lookAt(camAt);
@@ -442,6 +534,7 @@ function make(api) {
       const typed = kb.next(); if (typed) queued = typed;   // (entered while the forge is busy: made when it is free)
       if (queued && state === 'wait') { const q = queued; queued = null; enter(q); }
       const spoken = voice.listening || voice.available ? voice.next() : null; if (spoken) queued = spoken;
+      animate(dt);
       // the furnace breathes; it roars while it works
       furnaceGlow.emissiveIntensity = (state === 'forge' ? 3.4 : 2) + Math.sin(t * 7) * .25 + Math.sin(t * 13) * .15;
       if (state === 'arrive') {
@@ -450,7 +543,7 @@ function make(api) {
       } else if (state === 'wait' || state === 'pick') walk(dt, 0);
       else if (state === 'forge') {
         walk(dt, 0);
-        if (st % .32 < dt) { sounds.clang(.9 + Math.random() * .3); fx.sparks({ x: ANVIL.x, y: ANVIL.y + .08, z: ANVIL.z }, { color: '#ffb040', count: 14, power: .6, light: false }); }
+        if (st % .32 < dt) { hammerHit = .32; sounds.clang(.9 + Math.random() * .3); fx.sparks({ x: ANVIL.x, y: ANVIL.y + .08, z: ANVIL.z }, { color: '#ffb040', count: 14, power: .6, light: false }); }
         ember.material.emissiveIntensity = 2.5 + Math.sin(t * 20) * .6;
         if (thing && st > 1) {
           ember.visible = false;
@@ -485,10 +578,13 @@ function make(api) {
           else { clearTrial(); for (const id in sets) sets[id].visible = id === job.id; standAt(cust, WAIT.x, 0, WAIT.z); cust.rotation.y = -Math.PI * .4; go('wait'); }
         }
       } else if (state === 'leave') {
-        if (st > .8 || !trial) { clearTrial(); nextCustomer(); }
+        // off down the lane with what they were given, or empty handed
+        if (trial && st < .05) { T0 = cust.position.clone(); cust.rotation.y = 0; }
+        if (trial && st < 1.4) { cust.position.x = T0.x + st * 2.4; cust.position.y = Math.max(0, T0.y - st * 3) + (trial.pass ? Math.abs(Math.sin(st * 9)) * .12 : 0); cust.rotation.y = Math.PI / 2; walk(dt, 1.6); if (thing && trial.pass) { thing.position.x += dt * 2.4; } }
+        if (st > 1.4 || !trial) { clearTrial(); nextCustomer(); }
       }
       fx.update(dt); aim(dt);
-      if (time <= 0) { time = 0; best = Math.max(best, coins); api.save({ shelf, best }); if (jobs >= 6) feel.win(); else feel.lose(); api.over(); }
+      if (time <= 0) { time = 0; best = Math.max(best, coins); api.save({ shelf, best }); if (jobs >= GOAL) feel.win(); else feel.lose(); api.over(); }
     },
     draw(c) {
       frame();
@@ -502,9 +598,14 @@ function make(api) {
       icon(c, 'hourglass', 20, 19, 15, { color: time < 15 && (t * 4 | 0) % 2 ? '#ff7070' : '#fff' });
       c.fillStyle = '#fff'; c.fillText(Math.ceil(Math.max(0, time ?? 0)) + 's', 32, 20);
       c.textAlign = 'right'; c.fillStyle = '#00000066'; round(c, W - 82, 6, 76, 26, 9); c.fill();
-      icon(c, 'two-coins', W - 68, 19, 16, { color: '#ffd84a' }); c.fillStyle = '#ffe9a0'; c.fillText(String(coins ?? 0), W - 14, 20);
+      const pz = 1 + coinPulse * 1.2;
+      c.save(); c.translate(W - 68, 19); c.scale(pz, pz); icon(c, 'two-coins', 0, 0, 16, { color: '#ffd84a' }); c.restore(); c.fillStyle = '#ffe9a0'; c.fillText(String(coins ?? 0), W - 14, 20);
+      for (const k of coinsFly) {   // (each coin arcs up and over to the purse)
+        if (k.t < 0) continue; const e = Math.min(1, k.t / k.d), x = k.x + (W - 68 - k.x) * e + Math.sin(e * Math.PI) * k.r, y = k.y + (19 - k.y) * e - Math.sin(e * Math.PI) * 60;
+        icon(c, 'coin', x, y, 12 + 4 * Math.sin(e * Math.PI), { color: '#ffd84a' });
+      }
       c.textAlign = 'center'; c.font = `600 11px ${FONT}`; c.fillStyle = '#ffffffcc';
-      c.fillText(`${jobs ?? 0} of 6 jobs`, W / 2, top + 10);
+      c.fillText(`${jobs ?? 0} of ${GOAL} jobs`, W / 2, top + 10);
       if (state === 'pick') drawPicks(c);
       if (draw) drawPad(c);
       if (showShelf) drawShelf(c);
@@ -558,7 +659,7 @@ function make(api) {
     const heard = voice.listening ? voice.text : '', text = heard || kb.text;
     c.font = `600 13px ${FONT}`; c.textAlign = 'left'; c.textBaseline = 'middle';
     if (text) { c.fillStyle = '#2a1e14'; c.fillText(text + (heard || (t * 2 | 0) % 2 ? '' : '|'), b.x + 8, b.y + b.h / 2 + 1); }
-    else { c.fillStyle = '#9a8670'; c.fillText(state === 'forge' ? 'Forging ' + said + '...' : job ? 'Type anything, e.g. ' + job.eg : 'Type anything', b.x + 8, b.y + b.h / 2 + 1); }
+    else { c.fillStyle = '#9a8670'; c.fillText(state === 'forge' ? 'Forging ' + said + '...' : job && !forged ? 'Type anything, e.g. ' + job.eg : 'Type anything', b.x + 8, b.y + b.h / 2 + 1); }
     c.restore();
     for (const k of list) {
       const on = (k.id === 'mic' && voice.listening) || (k.id === 'draw' && draw) || (k.id === 'shelf' && showShelf);
@@ -640,8 +741,8 @@ export default {
   w: 300, h: 520, maxW: 760, maxH: 640,
   tick: 60,
   music: { mood: 'happy', style: 'jig' },
-  goal: 6,
-  hint: 'Type, say or draw anything and the forge makes it. Will it do the job? Six jobs in two minutes.',
+  goal: GOAL,
+  hint: 'Type, say or draw anything and the forge makes it. Will it do the job? Ten jobs in five minutes.',
   creator: 'Rob',
   make,
 };
