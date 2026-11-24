@@ -428,11 +428,14 @@ function areaOf(g) {
 const withColours = new WeakMap();   // (a part with vertex colours, its wear, keeps them on its new material)
 // a material that also takes the mesh's own colours (a copy, made once)
 const coloured = mat => { if (mat.vertexColors) return mat; let c = withColours.get(mat); if (!c) { c = lookCopy(mat, mat.clone()); c.vertexColors = true; withColours.set(mat, c); } return c; };   // (its looks kept: lookCopy)
-function applyReskin(root, matMap) {
+// two materials of one stuff, by their recipes (the woods are one: a builder's planks or bark are wood)
+const WOODY = /^(wood|planks|bark|palm)$/;
+const sameStuff = (a, b) => { const x = a?.userData?.recipe?.name, y = b?.userData?.recipe?.name; return typeof x === 'string' && typeof y === 'string' && WOODY.test(x) && WOODY.test(y); };
+function applyReskin(root, matMap, more = null) {
   if (!matMap) return;
   const meshes = []; root.traverse(o => { if (o.isMesh && !Array.isArray(o.material)) meshes.push(o); });
   // the main material: a builder's body by its name (a vehicle's paint, doors and all), or else what covers most of it
-  let main = null; const BODY = /^(paint|body|wall|hull)$/, bodies = new Set(meshes.filter(m => BODY.test(m.name)).map(m => m.material));
+  let main = null; const BODY = /^(paint|paint2|body|wall|hull|branches|wood|boards)$/, bodies = new Set(meshes.filter(m => BODY.test(m.name) || more?.test(m.name)).map(m => m.material));
   if (matMap.main && !bodies.size) {
     const by = new Map(); root.updateMatrixWorld(true);
     for (const m of meshes) { const s = new Vector3(); m.matrixWorld.decompose(_d, new Quaternion(), s); by.set(m.material, (by.get(m.material) || 0) + areaOf(m.geometry) * Math.abs(s.x * s.y)); }
@@ -442,6 +445,7 @@ function applyReskin(root, matMap) {
     const key = m.userData.materialSlot ?? m.name;
     let mat = (key !== '' && key !== undefined ? matMap[key] : undefined) ?? (matMap.main && (bodies.size ? bodies.has(m.material) : m.material === main) ? matMap.main : undefined) ?? matMap.default;
     if (!mat) continue;
+    if (mat === matMap.main && sameStuff(m.material, mat)) continue;   // (already of it: 'a wooden crate' keeps the crate's own planks)
     if (m.geometry.attributes.color) mat = coloured(mat);
     m.material = mat;
   }
@@ -547,9 +551,12 @@ export function assemble(spec, opts = {}, _depth = 0) {
       root = creature({ like: kind || 'dog', ...opt, ...(matMap?.main ? { statue: true } : {}) });
       if (matMap?.main) { const mat = coloured(matMap.main); root.traverse(o => { if (o.isMesh && o.name.startsWith('creature')) o.material = Array.isArray(o.material) ? o.material.map(() => mat) : mat; }); }
     }
-    else if (domain === 'tree') root = tree(kind || 'oak', opt);
+    else if (domain === 'tree') {   // (made of a stuff, 'a stone tree': a statue of one, its leaves the stuff's colour)
+      root = tree(kind || 'oak', { ...opt, ...(matMap?.main?.userData?.recipe?.look?.colour && !domCol ? { colour: matMap.main.userData.recipe.look.colour } : {}) });
+    }
     else throw new Error(`gs.models.assemble: unknown domain '${domain}' (try ${DOMAINS.join(', ')})`);
-    if (matMap && domain !== 'building' && domain !== 'fort') applyReskin(root, matMap);
+    // (a vehicle made of a stuff: its plates, iron and timbers too, 'a locomotive made of wood' not an iron one with a wooden cab)
+    if (matMap && domain !== 'building' && domain !== 'fort') applyReskin(root, matMap, domain === 'vehicle' ? /^(plates|iron|steel|timber)$/ : null);
   }
 
   if (name) root.name = name;

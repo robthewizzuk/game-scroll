@@ -35,8 +35,9 @@ const LOOKS = {
 const shared = new Map();
 // (where there is no page to paint the materials' pictures on, a worker or a test: plain ones in their colours)
 const SHOWN_METAL = new Set(['steel', 'blued', 'bright', 'blade', 'iron', 'bronze', 'brass']);   // (the metal a weapon shows: not its dark works or glass)
+const WOODS = new Set(['wood', 'walnut', 'ash', 'oak', 'yew']);   // (a metal named gilds the wood too: 'a golden bow' is gold, not a wooden bow with a gold tip)
 const matOf = (look, finish, metal) => {
-  const [name, o] = LOOKS[look], gilt = metal && SHOWN_METAL.has(look), key = look + (finish || '') + (gilt ? metal : ''), opt = { ...o, ...(finish && (look === 'poly' || look === 'field') ? { colour: finish, under: finish } : {}), ...(gilt ? { colour: metal } : {}) };
+  const gilt = metal && (SHOWN_METAL.has(look) || WOODS.has(look)), name = gilt ? 'metal' : LOOKS[look][0], o = LOOKS[look][1], key = look + (finish || '') + (gilt ? metal : ''), opt = { ...o, ...(finish && (look === 'poly' || look === 'field') ? { colour: finish, under: finish } : {}), ...(gilt ? { colour: metal } : {}) };
   if (!shared.has(key) && name === 'plain') shared.set(key, new MeshStandardMaterial({ color: opt.colour, roughness: .62, metalness: 0, name: look }));
   if (!shared.has(key)) shared.set(key, typeof document === 'undefined' ? new MeshStandardMaterial({ color: opt.colour, metalness: name === 'metal' ? .9 : 0, roughness: .5, name: look }) : material(name, opt));
   return shared.get(key);
@@ -300,7 +301,7 @@ const made = new Map();
 /**
  * A weapon made in code: kind 'pistol' | 'revolver' | 'smg' | 'shotgun' | 'rifle' | 'sniper' | 'launcher' | 'grenade' |
  * 'bat' | 'pipe' | 'wrench' | 'baton'. Options: finish (the colour of its polymer parts), metal (the colour of the metal
- * it shows: '#d4a537' a golden pistol's slide, a golden sword's blade; not its dark works), seed. The same weapon asked
+ * it shows and its wood: '#d4a537' a golden pistol's slide, a golden sword's blade, a golden bow; not its dark works or grips), seed. The same weapon asked
  * for again shares its shapes and materials. Returns a Group with points (see the top) and wield(person).
  */
 export function weapon(kind = 'pistol', { finish = null, metal = null, seed = 0, shadows = true, style = null } = {}) {

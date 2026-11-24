@@ -5311,7 +5311,7 @@ export interface ModelsPart {
    * With wind or bend left out, a plant made in make() or reset() sways in the gs.outdoors Wind the game made there and is brushed aside through its Marks (made before the plant); false: a breeze of its own, nothing brushes it.
    * A plant's leaves bounce, flutter and lean downwind from where each grows; group.userData.fronds lists them ({ id, root, dir, len }).
    */
-  tree(kind?: 'oak' | 'ash' | 'aspen' | 'pine' | 'bush' | 'palm' | 'fan' | 'banana' | 'fern' | 'taro' | 'cypress' | 'reeds' | 'flowers' | 'lily', o?: { size?: 'small' | 'medium' | 'large'; height?: number; seed?: number; leaves?: string; bark?: string; wind?: number | Loose | false; bend?: Loose | false;
+  tree(kind?: 'oak' | 'ash' | 'aspen' | 'pine' | 'bush' | 'palm' | 'fan' | 'banana' | 'fern' | 'taro' | 'cypress' | 'reeds' | 'flowers' | 'lily', o?: { size?: 'small' | 'medium' | 'large'; height?: number; seed?: number; leaves?: string; /** the leaves' colour when leaves is not given ('a golden tree') */ colour?: string; bark?: string; wind?: number | Loose | false; bend?: Loose | false;
     lean?: number; fronds?: number; dead?: number; fruit?: boolean; skirt?: boolean; trunk?: number; branches?: number; knees?: number; moss?: false | string; blades?: number; cattails?: number; stems?: number; petals?: string | string[]; pads?: number; blooms?: number; spread?: number }): Loose;
   /**
    * Ivy grown over meshes (walls, a house, a stump, a statue; their world places as they are now): vines start at the foot of steep faces (or from: points) and climb, keeping to the surface, branching out sideways,

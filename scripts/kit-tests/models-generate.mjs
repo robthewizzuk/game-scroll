@@ -390,6 +390,11 @@ import * as T from 'three';
   const nachos = named('nachos'), condor = named('a condor'), duvet = named('a duvet');
   assert.ok(nachos.standIn?.includes('nachos') && nachos.thing === 'bread' && condor.domain === 'creature' && duvet.standIn?.includes('duvet') && generate.understood('a duvet').swaps.some(s => s.standIn),
     `a word with no near thing is a stand-in of its own family (nachos: ${nachos.thing}, a condor: ${condor.domain}:${condor.kind || condor.thing}, a duvet: ${duvet.thing})`);
+  // a metal, wood or stuff named reaches a builder's thing and a sculpt's painted parts ('a golden boat' did nothing to the boat)
+  { const boat = named('a golden boat'), car = named('a wooden car'), barrel = named('a blue wooden barrel'), glock = named('a glockenspiel made of wood'), stone = named('a stone barrel');
+    assert.ok(boat.materials?.main?.[0] === 'brushed' && car.materials?.main?.[0] === 'wood' && barrel.colour && stone.materials.main[1].colour === undefined
+      && glock.materials.slice(1).every(m => m[0] === 'wood') && named('a golden spike trap').materials.every(m => m[1].colour === '#d4a537'),
+      `metal and stuff words reach builders and painted parts (boat ${JSON.stringify(boat.materials)}, glockenspiel ${JSON.stringify(glock.materials)})`); }
   assert.ok(what('an ocelot').prompt.startsWith('a ') && named('a ruby').materials[0][1].colour === '#a8122f', 'the article fits the word put in (an ocelot: a cat); a ruby is a red gem');
   // changes in words: size, spikes, glow
   const { changesOf, planOf } = await import('../../src/kit/models/gen-change.js');
@@ -525,4 +530,12 @@ import * as T from 'three';
   const robot = restyle(new T.MeshStandardMaterial({ color: '#ff0000' }), 'robot', true);
   assert.ok(robot.emissiveIntensity > 1, 'robot: its smallest part is lit');
   assert.ok(retint(new T.MeshStandardMaterial({ color: '#ff8040' }), x => x.multiplyScalar(.5)).color.r < .6, 'retint: a colour with no picture is changed itself');
+}
+
+// a colour said goes on the part that shows most: a door's panel, a sign's board, a bed's blanket, a stall's awning (prop()
+// itself paints its materials, which needs a page: the pictures check the colours; here, that each names a part it has)
+{
+  const { PROPS } = await import('../../src/kit/models/props.js');
+  for (const [name, part] of [['door', 'panel'], ['sign', 'board'], ['bed', 'blanket'], ['stall', 'awning']]) assert.ok(PROPS[name].main === part && PROPS[name].slots[part], `a ${name}'s colour goes on its ${part}`);
+  for (const [name, P] of Object.entries(PROPS)) if (P.main) assert.ok(P.slots[P.main], `${name}: its main part is one of its parts`);
 }
