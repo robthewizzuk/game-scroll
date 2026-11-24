@@ -106,7 +106,7 @@ const { sounds } = gs.sound, { haptic } = gs.device, { Feel } = gs.effects;
 | Cloth, ropes, jelly to cut and squish; a simple liquid | `gs.soft` | [Worlds, craft, soft things, cards and menus](#worlds-craft-soft-things-cards-and-menus) |
 | Decks, hands, poker and blackjack maths; dice | `gs.cards` (pokersolver), `gs.dice` | [Worlds, craft, soft things, cards and menus](#worlds-craft-soft-things-cards-and-menus) |
 | A dictionary for word games | `gs.words` (SCOWL) | [Worlds, craft, soft things, cards and menus](#worlds-craft-soft-things-cards-and-menus) |
-| Menus, shops and HUD layout in your own look | `gs.ui` (Yoga) | [Worlds, craft, soft things, cards and menus](#worlds-craft-soft-things-cards-and-menus) |
+| Menus, shops and HUD layout in your own look; an on-screen keyboard | `gs.ui` (Yoga) | [Worlds, craft, soft things, cards and menus](#worlds-craft-soft-things-cards-and-menus) |
 | Hear a dog bark, a whistle, clapping; spoken commands | `gs.hear` (YAMNet, the phone's own speech) | [Hearing, doodles and the phone's AI](#hearing-doodles-and-the-phones-ai) |
 | Know what the player drew (sword, bridge, umbrella...) | `gs.doodle` | [Hearing, doodles and the phone's AI](#hearing-doodles-and-the-phones-ai) |
 | Lines that change every time (a shopkeeper, a riddle) | `gs.phoneai` (the phone's built-in AI) | [Hearing, doodles and the phone's AI](#hearing-doodles-and-the-phones-ai) |
@@ -3164,6 +3164,22 @@ momentum, and moving focus with arrows or a controller (`key()`), and sends `tap
 and `back` events. `ui.each((node, box) => ...)` hands you every visible box with its state
 (`pressed`, `focused`, `press` for a bounce, your own `data`) and you paint it however your game
 looks. `wrap(c, text, width)` splits text into lines.
+
+**An on-screen keyboard** (`gs.ui.Keyboard`, ready at once): for a game where the player types a name, a word or a
+prompt for `gs.models.generate`. Give it a box in game units (`Keyboard.height(w)` is a good height for a width) and
+pass it your touches; it says which key a finger is on (the nearest one in its row when a fat finger lands between
+keys), types on release, repeats backspace while held, shifts once (twice: caps lock), has a page of numbers and
+marks, takes a real keyboard's keys from `key()`, and can offer up to three words over the keys
+(`suggest: text => words`). `next()` hands you each line entered once. `draw(c, { key, text, accent... })` paints it
+plainly in your colours, or `each(k => ...)` hands you every key to paint your own way.
+
+```js
+const { Keyboard } = gs.ui;
+reset() { kb = new Keyboard({ x: 0, y: H - 190, w: W, h: 190, enter: 'Make' }); }
+update(dt) { kb.update(dt); const said = kb.next(); if (said) make(said); }
+draw(c) { kb.draw(c, { key: '#3a3f4a', text: '#fff' }); }
+down(x, y, id) { kb.down(x, y, id); } move(x, y, p, id) { kb.move(x, y, id); } up(x, y, id) { kb.up(x, y, id); } key(k, d) { kb.key(k, d); }
+```
 
 ## Hearing, doodles and the phone's AI
 

@@ -2,7 +2,14 @@
 
 Flexbox layout and input for menus, with no look of its own.
 
-`gs.ui` (lazy: `UI` flexbox layout and input with no look; you draw it).
+`gs.ui` (lazy: `UI` flexbox layout and input with no look; you draw it. `Keyboard`, an on-screen keyboard, is ready at once).
+
+What to know about the keyboard:
+
+- It types on release, so a finger can slide to the right key before letting go; backspace is the one key that acts on the press (and repeats while held).
+- Pass it every touch and check what it returns: `down()` is true when the touch landed on the keyboard, so your game can ignore it.
+- After a turn or a fold, call `layout(x, y, w, h)` with its new box; `Keyboard.height(w, suggest)` gives keys a little taller than wide.
+- Suggestions are yours to give (`suggest: text => words`, up to three): `gs.models.generate.choices()` or a word list. A tap on one replaces the word being typed.
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
@@ -12,6 +19,9 @@ From `src/gamescroll.d.ts` (`UIPart`), where every option and field is described
 
 - `UI: new (w: number, h: number, tree?: Loose) => On<UINode> & { root: UINode | null; w: number; h: number; readonly focusable: UINode[]; readonly focused: UINode | null…` Flexbox layout (Yoga) and input with no look: your game draws every box.
 - `wrap(c: CanvasRenderingContext2D, text: string, width: number): string[]` Splits text into lines that fit width (with c's current font).
+- `Keyboard: KeyboardClass` An on-screen keyboard for typing in a game (a name, a word, a prompt for gs.models.generate), in game units, with no look unless you want draw()'s: letters, a page of numbers and marks, shift (twice: caps lock),…
+  - `new (o?: { x?: number; y?: number; w?: number; h?: number; text?: string; max?: number; enter?: string; suggest?: ((text: string) => string[]) | null; onEnter?: ((text…` x, y, w, h: its box in game units; text: typed already; max: the most letters (80); enter: the enter key's label ('Go'); suggest: text => up to three words to offer (a strip a sixth of its height); onEnter: called…
+  - `height(w: number, suggest?: boolean): number` Its height for a width: keys a little taller than wide (and the strip, with suggest).
 
 ## From the maker kit
 
@@ -32,6 +42,22 @@ momentum, and moving focus with arrows or a controller (`key()`), and sends `tap
 and `back` events. `ui.each((node, box) => ...)` hands you every visible box with its state
 (`pressed`, `focused`, `press` for a bounce, your own `data`) and you paint it however your game
 looks. `wrap(c, text, width)` splits text into lines.
+
+**An on-screen keyboard** (`gs.ui.Keyboard`, ready at once): for a game where the player types a name, a word or a
+prompt for `gs.models.generate`. Give it a box in game units (`Keyboard.height(w)` is a good height for a width) and
+pass it your touches; it says which key a finger is on (the nearest one in its row when a fat finger lands between
+keys), types on release, repeats backspace while held, shifts once (twice: caps lock), has a page of numbers and
+marks, takes a real keyboard's keys from `key()`, and can offer up to three words over the keys
+(`suggest: text => words`). `next()` hands you each line entered once. `draw(c, { key, text, accent... })` paints it
+plainly in your colours, or `each(k => ...)` hands you every key to paint your own way.
+
+```js
+const { Keyboard } = gs.ui;
+reset() { kb = new Keyboard({ x: 0, y: H - 190, w: W, h: 190, enter: 'Make' }); }
+update(dt) { kb.update(dt); const said = kb.next(); if (said) make(said); }
+draw(c) { kb.draw(c, { key: '#3a3f4a', text: '#fff' }); }
+down(x, y, id) { kb.down(x, y, id); } move(x, y, p, id) { kb.move(x, y, id); } up(x, y, id) { kb.up(x, y, id); } key(k, d) { kb.key(k, d); }
+```
 
 ## In real games
 

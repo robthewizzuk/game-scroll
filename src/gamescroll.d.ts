@@ -5913,6 +5913,46 @@ export interface UIPart {
   };
   /** Splits text into lines that fit width (with c's current font). */
   wrap(c: CanvasRenderingContext2D, text: string, width: number): string[];
+  /**
+   * An on-screen keyboard for typing in a game (a name, a word, a prompt for gs.models.generate), in game units, with no look
+   * unless you want draw()'s: letters, a page of numbers and marks, shift (twice: caps lock), backspace that repeats while held,
+   * up to three suggestions over the keys (suggest(text) => words), and a real keyboard's keys too. A tap types on release, on
+   * the key under the finger or the nearest in its row. Ready at once (no loading).
+   */
+  Keyboard: KeyboardClass;
+}
+export interface KeyboardKey {
+  id: string; kind: 'char' | 'shift' | 'back' | 'space' | 'enter' | 'page' | 'suggest'; label: string; x: number; y: number; w: number; h: number; row: number;
+  /** Pressed now (each()). */ down?: boolean; /** Shift that is on (each()). */ on?: boolean;
+}
+export interface KeyboardClass {
+  /** x, y, w, h: its box in game units; text: typed already; max: the most letters (80); enter: the enter key's label ('Go'); suggest: text => up to three words to offer (a strip a sixth of its height); onEnter: called with the text when enter is pressed (or read next()); gap: between keys, a share of a key's width (.12). */
+  new (o?: { x?: number; y?: number; w?: number; h?: number; text?: string; max?: number; enter?: string; suggest?: ((text: string) => string[]) | null; onEnter?: ((text: string) => void) | null; gap?: number }): Keyboard;
+  /** Its height for a width: keys a little taller than wide (and the strip, with suggest). */
+  height(w: number, suggest?: boolean): number;
+}
+export interface Keyboard {
+  /** What is typed so far. */ text: string; x: number; y: number; w: number; h: number; max: number; enter: string;
+  page: 'letters' | 'numbers'; /** 0 off, 1 the next letter, 2 caps lock. */ shift: 0 | 1 | 2; keys: KeyboardKey[]; suggestions: string[];
+  /** True for the frame after the text changed (update() clears it). */ changed: boolean;
+  /** Lays the keys out again in a new box (a turned or folded phone). */
+  layout(x?: number, y?: number, w?: number, h?: number): Keyboard;
+  /** The key at x, y: the one under it, else the nearest in its row; null outside the keyboard. */
+  hit(x: number, y: number): KeyboardKey | null;
+  /** Pass your game's touches on; each returns true when the keyboard took it. */
+  down(x: number, y: number, id?: number): boolean; move(x: number, y: number, id?: number): boolean; up(x: number, y: number, id?: number): boolean;
+  /** A real keyboard's key (from your game's key(k, isDown)): letters, Backspace, Enter, space. */
+  key(k: string, isDown?: boolean): boolean;
+  /** Each frame: backspace repeats while held. */
+  update(dt: number): Keyboard;
+  /** Puts this text in (and works the suggestions out again). */
+  set(text: string): Keyboard; clear(): Keyboard;
+  /** The text entered (enter pressed), each once, oldest first; null when there is none. */
+  next(): string | null;
+  /** Calls fn for each key, with down and on set: draw them your own way. */
+  each(fn: (k: KeyboardKey) => void): Keyboard;
+  /** Draws it plainly in these colours: back (behind the keys; null for none), key, mod (shift, back, page, enter), text, down, accent (enter, shift when on), font (a family), round (corners, a share of a key's width). */
+  draw(c: CanvasRenderingContext2D, look?: { back?: string | null; key?: string; mod?: string; text?: string; down?: string; accent?: string; font?: string; round?: number }): Keyboard;
 }
 
 /** gs.hear: everyday sounds (YAMNet) and spoken words, recognised on the phone itself. Always give a touch way to play. */
