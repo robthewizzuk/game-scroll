@@ -357,7 +357,7 @@ T('phone', 'home', .15, ['phone', 'mobile', 'smartphone', 'mobile phone', 'cellp
 T('book', 'home', .25, ['book', 'books', 'novel', 'spellbook', 'spell book', 'diary', 'journal', 'notebook', 'atlas'], [m('leather', '#7a1e1e'), m('paint', '#f2ead8'), m('brushed', '#c8a040')], [
   box(.7, .018, 1, 0, .009, 0, 0, { round: .006 }), box(.7, .018, 1, 0, .151, 0, 0, { round: .006 }), cyl(.08, 1, -.31, .08, 0, 0, { rot: [PI / 2, 0, 0], seg: 20 }),
   box(.66, .124, .97, .02, .08, 0, 1, { round: .003 }), ...[-.38, -.32, .32, .38].map(z => cyl(.084, .014, -.31, .08, z, 2, { rot: [PI / 2, 0, 0], seg: 20 })),
-  cyl(.12, .004, .03, .162, 0, 2, { scale: [1, 1, 1.4], seg: 32 }), ...[-1, 1].flatMap(s => [box(.5, .004, .012, .03, .161, s * .42, 2, { round: 0 }), box(.012, .004, .85, .03 + s * .25, .161, 0, 2, { round: 0 })])]);
+  ...[-1, 1].flatMap(s => [box(.5, .004, .012, .03, .161, s * .42, 2, { round: 0 }), box(.012, .004, .85, .03 + s * .25, .161, 0, 2, { round: 0 })])]);   // (no gold oval in the middle of the cover: a crest printed there left it showing round the crest as a dark patch)
 T('stack of books', 'home', .3, ['stack of books', 'pile of books', 'books pile'], [m('leather', '#7a1e1e'), m('leather', '#1e4a7a'), m('leather', '#2a6a3a'), m('paint', '#f2ead8')], [
   ...[[.8, .14, 1, 0, .07, 0, 0], [.7, .12, .9, .03, .2, .2, 1], [.75, .16, .95, -.02, .34, -.15, 2], [.6, .1, .8, 0, .47, .4, 0]].flatMap(([w, h, d, x, y, ry, sl]) => {
     const c = Math.cos(ry), s = Math.sin(ry), at = k => [x + c * k, y, -s * k];

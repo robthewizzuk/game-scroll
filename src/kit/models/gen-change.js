@@ -102,6 +102,9 @@ const boundsOf = o => { o.updateMatrixWorld(true); box.makeEmpty(); o.traverseVi
 // things whose top is a face a picture goes on: 'a book with a dragon on it' has one on its cover, where 'a table with a
 // cat on it' has a cat sat on it
 const FACE_UP = /^(book|books|plate|drum|snare drum|coin|frisbee|tambourine|pizza|cake|tray|board|chessboard|lid|record|notebook|map|envelope|letter|postcard|photo|painting|tablet|phone)$/;
+// things whose top is no place for one (a drum's sticks lie over its skin, a cake's candles stand on it, a tent's roof
+// slopes away: a heart there was a white triangle, a lion stood on the roof): it goes on the front
+const TOP_BUSY = /^(drum|snare drum|bass drum|drum kit|cake|birthday cake|wedding cake|tent|tents)$/;
 export function together(a, b, how, o = {}) {
   const g = new Group(); g.name = 'models:together';
   const A = boundsOf(a), sa = A.getSize(new Vector3()), crest = how === 'with' ? crestFor(o.words) : null;
@@ -110,7 +113,7 @@ export function together(a, b, how, o = {}) {
   // 'with' as an emblem: on a flat thing's face (a shield, a blade, a flag); a symbol on whichever face it shows most
   // (a mug's front, a car's side, a cake's top); an animal on a front or a side (a mug with a cat on it), but one
   // that would be on top stands there (a table with a cat on it), as does any other thing (a cake with a candle)
-  const flat = sa.z < .3 * Math.min(sa.x, sa.y), side = how === 'with' && !flat ? sideOf(a) : 'front';
+  const flat = sa.z < .3 * Math.min(sa.x, sa.y), side = how === 'with' && !flat ? (TOP_BUSY.test(nameOf(a)) ? 'front' : sideOf(a)) : 'front';
   const alive = () => { if (crest) return !isSymbol(crest); const spec = get()?.userData.generatedSpec || {}; return spec.domain === 'creature' || spec.family === 'animals'; };
   const shows = side !== 'top' || FACE_UP.test(a.userData?.generatedSpec?.thing || '');   // (a book's cover, a plate, a drum's skin: printed on, not stood on)
   if (how === 'with' && (flat || (crest && isSymbol(crest)) || (shows && (crest || get()) && alive()))) {
@@ -192,7 +195,10 @@ function faceOf(a, A) {
   if (!hits.length) return { at: new Vector3(A.getCenter(new Vector3()).x, A.getCenter(new Vector3()).y, A.max.z), w: s.x, h: s.y };
   // (the part most of them hit is the face: a sign's board, not its post; a sword's blade, not its guard)
   const count = new Map(); for (const h of hits) count.set(h.object, (count.get(h.object) || 0) + 1);
-  const most = [...count].sort((p, q) => q[1] - p[1])[0][0]; hits = hits.filter(h => h.object === most);
+  // (and the parts like it beside it, as far forward: a wardrobe's two doors, not one)
+  const most = [...count].sort((p, q) => q[1] - p[1])[0][0], mz = pct(hits.filter(h => h.object === most).map(h => h.point.z), .5);
+  const like = m => m === most.material || (m?.name === most.material?.name && m?.userData?.recipe?.look?.colour === most.material?.userData?.recipe?.look?.colour);
+  hits = hits.filter(h => h.object === most || (like(h.object.material) && Math.abs(h.point.z - mz) < .03 * s.z + .004));
   const xs = hits.map(h => h.point.x), ys = hits.map(h => h.point.y), w = pct(xs, .95) - pct(xs, .05) + s.x / n, h = pct(ys, .95) - pct(ys, .05) + s.y / n;
   const c = new Vector3((pct(xs, .95) + pct(xs, .05)) / 2, (pct(ys, .95) + pct(ys, .05)) / 2, 0), centre = at(c.x, c.y);
   c.z = (centre?.point || hits.reduce((m, q) => (q.point.z > m.z ? q.point : m), hits[0].point)).z;   // (how far forward it is just there: a shield's boss)
@@ -250,9 +256,11 @@ function sideOf(a) {
 //   - a shield's 'emblem' field: the field goes plain in its own colour and the crest raised in a heraldic tincture
 //     (heraldry's rule: a metal on a colour, a colour on a metal)
 //   - cloth (a flag, a banner, a shirt): printed, flat, dark on light or light on dark
-//   - a blade (a long face of a flat thing): inlaid in gold, nearly flush, across all of its width
-//   - wood (a crate, a barrel): painted on, as a crate's marks are, pale on dark wood, over its braces too (raised gold
-//     on planks read as a dark smudge, half of it behind the braces); not a wooden shield's, raised in gold as heraldry's
+//   - a blade (a long face of a flat thing): inlaid in gold, nearly flush, across all of its width, in a dark line (gold
+//     alone on bright steel was too faint to see)
+//   - wood (a crate, a barrel, a wardrobe): painted on a painted ground of its outline, as a crate's marks are, pale on
+//     dark wood, over its braces too (raised gold on planks read as a dark smudge, half of it behind the braces; printed
+//     straight on the planks it was torn by their gaps); not a wooden shield's, raised in gold as heraldry's
 //   - metal: low relief in the other metal (gold on steel, dark on gold)
 //   - anything else (wood, stone, paint, plastic): raised in gold, or dark iron on a gold face
 // All but etched have a dark edge; relief and raised clear the face under them (its own colour, plain).
@@ -266,7 +274,8 @@ function setting(a, face, blade) {
   }
   if (CLOTH.test(r) || /^(flag|pirate flag|banner|t-shirt|trousers|cloak)$/.test(a.userData?.generatedSpec?.thing || '')) return { kind: 'printed', crest: l > .45 ? '#1c1c1f' : '#f2efe6' };
   if (blade) return { kind: 'etched', crest: '#c9a23e' };
-  if (WOOD.test(r) && !/shield/.test(spec.as || spec.thing || '')) return { kind: 'printed', crest: l > .45 ? '#1c1c1f' : '#ece3cc', over: true };
+  if (/cake/.test(spec.thing || '')) return { kind: 'printed', crest: l > .5 ? '#c8306a' : '#f8f2e8', fit: .42 };   // (piped on in icing between its rows of beads: raised gold on a cake was a black fish standing off it)
+  if (WOOD.test(r) && !/shield/.test(spec.as || spec.thing || '')) return { kind: 'printed', crest: l > .45 ? '#1c1c1f' : '#ece3cc', over: true, clear: true, plate: l > .45 ? '#efe4c8' : '#2c2622' };
   if (face.metal) return { kind: 'relief', crest: contrast(face.colour), clear: true };
   return { kind: 'raised', crest: contrast(face.colour), clear: true };
 }
@@ -278,7 +287,7 @@ const contrast = col => { const c = new Color(col || '#888888'), hsl = c.getHSL(
 const DEEP = { raised: .05, relief: .035, etched: .006, printed: .003 };   // (how deep each is, of its size)
 const TURN = { top: [new Vector3(1, 0, 0), Math.PI / 2], side: [new Vector3(0, 1, 0), -Math.PI / 2] };
 /**
- * A crest (a mask of gen-crests.js) on a thing's face: two thirds of it (half on a round thing), its weight on the face's
+ * A crest (a mask of gen-crests.js) on a thing's face: two thirds of it (.6 on a round thing: at half a helmet's cross was a small gold piece), its weight on the face's
  * middle, along a long face, bent to lie on it (a grid of rays from the front gives the face's height under each point),
  * as the face's setting says. side: 'front', 'side' or 'top' (the thing turned so that face looks out the front, then
  * the crest turned back with it). A Group named 'emblem'.
@@ -290,14 +299,14 @@ function crestOn(a, side, mask, round) {
   a.position.set(0, 0, 0); if (turn) a.quaternion.premultiply(turn); a.updateMatrixWorld(true);   // (worked out about its own middle, then put back)
   try {
     const A = boundsOf(a), face = faceOf(a, A), long = face.h > 2.5 * face.w || face.w > 2.5 * face.h, how = setting(a, face, long && !round);
-    const along = how.kind === 'etched' && (face.h > face.w) !== (w.h > w.w), cw = along ? w.h : w.w, ch = along ? w.w : w.h, fit = how.kind === 'etched' ? .9 : !round ? .66 : side === 'top' ? .6 : .5;
+    const along = how.kind === 'etched' && (face.h > face.w) !== (w.h > w.w), cw = along ? w.h : w.w, ch = along ? w.w : w.h, fit = how.fit ?? (how.kind === 'etched' ? .9 : !round ? .66 : .6);
     const k = Math.min(fit * face.w / cw, fit * face.h / ch), size = k * Math.max(w.w, w.h), depth = DEEP[how.kind] * size;
     // (the face's middle, or a little below or above it where the face is much flatter: on a backpack's pocket, not
     // bent over the pocket's top edge, where half a key went out of sight and left a '?')
     const bump = dy => { const zs = []; for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) { const p = hitOf(a, new Vector3(face.at.x + k * cw * (i / 4 - .5), face.at.y + dy + k * ch * (j / 4 - .5), A.max.z + 1), new Vector3(0, 0, -1)); zs.push(p ? p.z : A.min.z); } return pct(zs, .9) - pct(zs, .1); };
     if (round && !along) { const r0 = bump(0), best = [-.18, .18].map(f => [f * face.h, bump(f * face.h)]).sort((p, q) => p[1] - q[1])[0]; if (best[1] < .5 * r0 && r0 > .15 * size) face.at.y += best[0]; }
-    const L = crestLayers(mask, CREST_GRID, size, depth, { Shape, Path, ExtrudeGeometry, ShapeGeometry }, { edge: how.kind === 'etched' ? 0 : undefined, field: how.clear && face.colour ? undefined : 0 });
-    const layers = [[L.field, 'emblem field', () => flat(face.colour, face.metal ? .6 : 0, .6)], [L.edge, 'emblem edge', () => flat('#1d1b1a', 0, .7)],
+    const L = crestLayers(mask, CREST_GRID, size, depth, { Shape, Path, ExtrudeGeometry, ShapeGeometry }, { field: how.clear && (how.plate || face.colour) ? undefined : 0 });
+    const layers = [[L.field, 'emblem field', () => flat(how.plate || face.colour, face.metal && !how.plate ? .6 : 0, .6)], [L.edge, 'emblem edge', () => flat('#1d1b1a', 0, .7)],
       [L.crest, 'emblem', () => (how.kind === 'printed' ? flat(how.crest, 0, .85) : how.kind === 'etched' ? flat(how.crest, .6, .55) : how.enamel ? flat(how.crest, 0, .35) : flat(how.crest, 1, .3))]].filter(([geo]) => geo);
     const box = new Box3(), inner = new Box3();
     for (const [geo, name] of layers) { if (along) geo.rotateZ(Math.PI / 2); geo.translate(face.at.x, face.at.y, 0); geo.computeBoundingBox(); box.union(geo.boundingBox); if (name === 'emblem') inner.copy(geo.boundingBox); }
