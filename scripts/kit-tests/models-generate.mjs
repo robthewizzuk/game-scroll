@@ -380,9 +380,13 @@ import * as T from 'three';
   assert.ok(named('a washing machine').thing === 'washing machine' && named('an energy drink').thing === 'energy drink' && read('an energy drink') === 'an energy drink', 'a name of two words is left whole when one word alone would be mapped (drink is not a cup)');
   const zorb = what('a zorbleflux sword');
   assert.ok(zorb.thing === 'sword' && zorb.sure && zorb.unknown.includes('zorbleflux'), 'a word it cannot read changes nothing, and is listed as unknown');
-  const guess = named('a wombat');   // (a seal made a coat, the word map sure of it, until it was taught as an animal; a platypus, until it was drawn)
-  assert.ok(guess.sure === false && guess.confidence <= .5 && generate.choices('a wombat')[0].confidence <= .5, `a word read as a near one (wombat: ${what('a wombat').prompt}) is a guess: not sure, and under .9`);
-  assert.ok(what('an aardvark').prompt.startsWith('a ') && named('a ruby').materials[0][1].colour === '#a8122f', 'the article fits the word put in (an aardvark: a dog); a ruby is a red gem');
+  const guess = named('a dingo');   // (a seal made a coat, the word map sure of it, until it was taught as an animal; a platypus, until it was drawn; a wombat, until it had its own look)
+  assert.ok(guess.sure === false && guess.confidence <= .5 && generate.choices('a dingo')[0].confidence <= .5, `a word read as a near one (dingo: ${what('a dingo').prompt}) is a guess: not sure, and under .9`);
+  // each breed and kind its own look, not the family's one (a beagle is no plain brown dog, a carp no clownfish)
+  const looks = ['a beagle', 'a dalmatian', 'a poodle', 'a carp', 'a tuna', 'a cockroach', 'an emu', 'a macaw', 'a gnu', 'two beagles'].map(p => named(p));
+  assert.ok(looks.every(s => s.domain === 'creature' && s.options?.colour) && new Set(looks.slice(0, 3).map(s => s.options.colour)).size === 3 && looks[6].kind === 'heron' && looks[9].options.colour === looks[0].options.colour,
+    `a breed or kind of animal has its own colours and build (${looks.map(s => s.kind + ':' + s.options?.colour).join(' ')})`);
+  assert.ok(what('an ocelot').prompt.startsWith('a ') && named('a ruby').materials[0][1].colour === '#a8122f', 'the article fits the word put in (an ocelot: a cat); a ruby is a red gem');
   // changes in words: size, spikes, glow
   const { changesOf, planOf } = await import('../../src/kit/models/gen-change.js');
   const ch = changesOf('a giant spiky glowing donut');
