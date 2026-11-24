@@ -1,0 +1,28 @@
+// For the builds on GitHub (android-play.yml, android-apk.yml, codeql.yml: ./gradlew --init-script maven-mirror.init.gradle).
+//
+// Maven Central (repo.maven.apache.org) turns GitHub's shared runners away now and then with
+// "429 Too Many Requests", and a build that needs anything not already in the Gradle cache then fails
+// (Google Play runs 847 and 849, CodeQL on 11-22). This points every mavenCentral() in the build, ours and
+// each Capacitor plugin's, in their buildscripts too, at Google's copy of Maven Central instead: the same
+// files, served from Google Cloud Storage, which doesn't limit runners. Where each repository sits in the
+// list is kept, so google() is still asked first for Google's own libraries.
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+def central = ['https://repo.maven.apache.org/maven2', 'https://repo1.maven.org/maven2']
+
+def useMirror = { RepositoryHandler repos ->
+    repos.configureEach { repo ->
+        if (repo instanceof MavenArtifactRepository && central.any { repo.url.toString().startsWith(it) }) {
+            repo.url = mirror
+        }
+    }
+}
+
+allprojects {
+    useMirror(buildscript.repositories)
+    useMirror(repositories)
+}
+
+settingsEvaluated { settings ->
+    useMirror(settings.pluginManagement.repositories)
+    useMirror(settings.dependencyResolutionManagement.repositories)
+}

@@ -658,3 +658,10 @@ test's own steps. Known ones:
   of Bunker Breakout's own materials that shows only now and then can first be drawn in the 1.5 s after the effect
   step (in one run another was built 5 s before the step). "recording summary" fails there every time ("not enough
   frames in play"). Both on main as well.
+- Android builds on GitHub (Google Play, APK, CodeQL's Java) failing with "Could not GET
+  'https://repo.maven.apache.org/...'. Received status code 429 from server: Too Many Requests": Maven Central
+  turning GitHub's shared runners away. The three share one Gradle cache, saved by whichever built first, so a release
+  build's own parts (lint's classpath) or CodeQL's plain `onnxruntime-android` are often fetched again. Since 11-24
+  each `./gradlew` there runs with `--init-script maven-mirror.init.gradle` (`android/`), which points every
+  `mavenCentral()` at Google's copy of Maven Central. A new Gradle call in a workflow needs it too. The "Deprecated
+  Gradle features ... incompatible with Gradle 9.0" line under a failure is only a warning, never the cause.

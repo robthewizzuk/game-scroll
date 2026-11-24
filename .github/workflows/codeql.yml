@@ -87,7 +87,7 @@ jobs:
         working-directory: android
         # The app and every plugin module it uses (Gradle compiles them first). -Pnpu.qnn=false leaves out
         # android/qnn, which only packs Qualcomm's downloaded libraries and has no code of ours.
-        run: ./gradlew :app:compileDebugJavaWithJavac -Pnpu.qnn=false --no-daemon --no-build-cache --stacktrace
+        run: ./gradlew :app:compileDebugJavaWithJavac --init-script maven-mirror.init.gradle -Pnpu.qnn=false --no-daemon --no-build-cache --stacktrace
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
