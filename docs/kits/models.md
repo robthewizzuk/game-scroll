@@ -226,7 +226,7 @@ who they are in (`stuck`; `gather(at)` picks them up). It returns `{ who, thing,
 `bow.show(view.scene, () => gs.models.weapon('arrow'))` keeps an arrow model on each. `weaponSound('bow', 'nock' | 'draw' |
 'fire' | 'thunk' | 'flesh')`, and `'clang'`, `'parry'` and `'bash'` for blades and shields.
 
-More in docs/maker-kit.md: "Action and adventure kits", "Buildings that come apart", "Weather that changes the world", "Ground that takes marks", "Cloth in the wind", "Vehicles made in code", "Fur and hair", "Towns that live", "People who change, and a character creator", "Companions", "Mounts".
+More in docs/maker-kit.md: "Action and adventure kits", "Worlds, craft, soft things, cards and menus", "Buildings that come apart", "Weather that changes the world", "Ground that takes marks", "Cloth in the wind", "Vehicles made in code", "Fur and hair", "Towns that live", "People who change, and a character creator", "Companions", "Mounts".
 
 ## In real games
 
