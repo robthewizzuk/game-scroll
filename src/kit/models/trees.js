@@ -59,7 +59,7 @@ function leafMat(type, colour, wind, part = null) {
  * 'banana' | 'fern' | 'taro' (tropical: banana, fern or tree fern, elephant ears) | 'cypress' | 'reeds' | 'lily'
  * (swamp: a bald cypress with knees and hanging moss, reeds and cattails, lily pads) | 'flowers'. Options: size
  * 'small' | 'medium' | 'large' (its shape), height (metres, whole tree), seed (another tree of the same kind),
- * leaves (colour), bark (bark colour), wind (how hard leaves sway, .6; or a gs.outdoors Wind), bend (a
+ * leaves (colour; or colour: 'a golden tree' has golden leaves), bark (bark colour), wind (how hard leaves sway, .6; or a gs.outdoors Wind), bend (a
  * gs.outdoors.Marks: leaves brushed aside by whoever walks through; make the Marks first). The plants' own
  * options are in plants.js. A Group (branches + leaves, and fruit, flowers or moss for some), its foot at
  * y = 0. The same options again give a copy sharing shapes and materials.
@@ -67,9 +67,9 @@ function leafMat(type, colour, wind, part = null) {
 export function tree(kind = 'oak', o = {}) {
   o = found(o);
   if (!TREE_KINDS.includes(kind)) throw new Error(`gs.models.tree: no tree '${kind}' (try ${TREE_KINDS.join(', ')})`);
-  if (PLANT_KINDS.includes(kind)) return plant(kind, { ...o, height: o.height ?? (o.size === 'small' ? .6 : o.size === 'large' ? 1.4 : 1) * plantHeight(kind) }, sway, tick);
+  if (PLANT_KINDS.includes(kind)) return plant(kind, { ...o, leaves: o.leaves ?? o.colour ?? o.color, height: o.height ?? (o.size === 'small' ? .6 : o.size === 'large' ? 1.4 : 1) * plantHeight(kind) }, sway, tick);
   if (!lib) throw new Error('gs.models.tree: not loaded yet (make trees in make() or reset())');
-  const { size = 'medium', seed = 0, height = HEIGHT[kind] * (size === 'small' ? .6 : size === 'large' ? 1.4 : 1), leaves = kind === 'pine' ? '#3f6a3a' : '#5a8a3a', bark = kind === 'aspen' ? '#c8c2b4' : '#6a5440', wind, bend } = o, part = fieldOf(bend);
+  const { size = 'medium', seed = 0, height = HEIGHT[kind] * (size === 'small' ? .6 : size === 'large' ? 1.4 : 1), leaves = o.colour ?? o.color ?? (kind === 'pine' ? '#3f6a3a' : '#5a8a3a'), bark = kind === 'aspen' ? '#c8c2b4' : '#6a5440', wind, bend } = o, part = fieldOf(bend);
   const key = JSON.stringify([kind, size, seed, height, bark]);
   let parts = made.get(key);
   if (!parts) {

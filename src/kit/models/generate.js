@@ -715,6 +715,7 @@ function plainOf(said, nm) {
   const own = new Set(nm ? nm.name.split(' ') : []);
   return tokens(said).every(w => own.has(w) || PLAIN_LOOK.has(w) || changeWord(w) || NAMED_COLOUR[w] || METAL_WORD[w] || THING_STUFF[w] || COLOUR_WORD.test(w) || formsOf(w).some(f => own.has(f)));
 }
+const PAINTED = new Set(['paint', 'plain', 'polymer']);   // (a sculpt's coloured parts: what a stuff it is made of covers)
 function builderSpec(spec, input, o) {
   if (spec.thing) return thingWords(spec, input, o);
   if (spec.domain === 'sculpt') {   // (thinned by a millimetre a metre: 25,000 triangles of mushroom are 5,000, the same picture)
@@ -724,18 +725,27 @@ function builderSpec(spec, input, o) {
       const metal = words.map(w => METAL_WORD[w]).find(Boolean), stuff = stuffIn(words);
       out.materials = look.map(m => (Array.isArray(m) ? [m[0], { ...m[1] }] : m));
       if (stuff && stuff !== out.materials[0][0]) out.materials[0] = [stuff, STUFF_LOOK[stuff] || {}];   // ('a stone sword': its blade stone)
-      else if (metal && Array.isArray(out.materials[0])) out.materials[0] = ['brushed', { colour: metal }];   // ('a golden sword', 'a silver crown')
+      else if (metal && Array.isArray(out.materials[0])) {   // ('a golden sword', 'a silver crown'; 'a golden spike trap': its spikes too)
+        out.materials = out.materials.map((m, i) => !i || (Array.isArray(m) && /^(brushed|metal)$/.test(m[0])) ? ['brushed', { ...(i ? {} : m[1]), colour: metal }] : m);
+        out.materials[0] = ['brushed', { colour: metal }];
+      }
       if (o.glowing && Array.isArray(out.materials[0])) out.materials[0][1].glow = 2;   // ('a glowing rune sword': its blade lit)
       if (!words.some(w => NAMED_COLOUR[w] && !METAL_WORD[w])) delete out.colour;
       out.look = o.archetype;
     }
-    const named = o.colour ?? o.color ?? words.map(w => NAMED_COLOUR[w]).find(Boolean);
+    // a metal named and no other colour ('a golden rocket'): made of that metal, not painted yellow
+    const metal = !o.stuff && !out.look && !words.some(w => NAMED_COLOUR[w] && !METAL_WORD[w]) && words.map(w => METAL_WORD[w]).find(Boolean);
+    const stuff = o.stuff || (metal ? 'brushed' : undefined);
+    const named = o.colour ?? o.color ?? (metal || words.map(w => NAMED_COLOUR[w]).find(Boolean));
     // a colour named is its main material's, exactly (a 'golden crown' came out green: 'golden crown' is also one of its names);
-    // a stuff it is made of (o.stuff: 'made of ice') its main material's recipe
-    if ((named || o.stuff) && Array.isArray(out.materials) && Array.isArray(out.materials[0])) {
+    // a stuff it is made of (o.stuff: 'made of ice') its main material's recipe, and its painted parts' too ('a glockenspiel
+    // made of wood': its bars wood, not the frame alone; 'a tractor made of gold': gold, its tyres rubber)
+    if ((named || stuff) && Array.isArray(out.materials) && Array.isArray(out.materials[0])) {
       const [rec, look = {}] = out.materials[0], next = { ...look, ...(named ? { colour: named } : {}) };
-      if (o.stuff && !named) delete next.colour;
-      out.materials = [[o.stuff || rec, next], ...out.materials.slice(1)];
+      if (stuff && !named) delete next.colour;
+      if (stuff) { delete next.sss; delete next.clear; delete next.glow; }
+      const painted = m => stuff && Array.isArray(m) && PAINTED.has(m[0]) && !m[1]?.transparent ? [stuff, metal ? { colour: metal } : o.colour ?? o.color ? { colour: o.colour ?? o.color } : {}] : m;
+      out.materials = [[stuff || rec, next], ...out.materials.slice(1).map(painted)];
       if (named) out.colour = named;
     }
     return out;
@@ -752,11 +762,20 @@ function builderSpec(spec, input, o) {
   else if (asked && out.materials?.length) {   // (the word's own stuff when it names one: a 'metal drum' is metal, whatever the network painted)
     const st = said && stuffIn(said[1].toLowerCase().split(/[^a-z]+/).filter(Boolean)), first = out.materials[0];
     // (an animal made of it, a statue, takes the stuff's own look: the network painted 'a stone duck' a duck's blue)
-    out.materials = o.reskin ? out.materials : { main: st && (first?.[0] !== st || out.domain === 'creature') ? [st, STUFF_LOOK[st] || {}] : first };
+    // (and its own colour, not the one the network gave it: 'a stone barrel' came out purple, 'a rusty car' teal; a colour named, that)
+    const c = text.toLowerCase().split(/[^a-z]+/).map(w => !METAL_WORD[w] && NAMED_COLOUR[w]).find(Boolean);
+    out.materials = o.reskin ? out.materials : { main: st ? [st, { ...(STUFF_LOOK[st] || {}), ...(c ? { colour: c } : {}) }] : first };
   }
   else delete out.materials;
   const words = text.toLowerCase().split(/[^a-z]+/).filter(Boolean);
   const metal = words.map(w => METAL_WORD[w]).find(Boolean), other = words.some(w => COLOUR_WORD.test(w) && !METAL_WORD[w]);
+  // a builder's thing of a metal or of wood ('a golden boat', 'a wooden car'): its body of it (a prop or weapon gilds itself
+  // from options.metal; a builder already of wood keeps its own wood: assemble's reskin)
+  const wooden = words.some(w => /^(wood|wooden|timber)$/.test(w));
+  if (!o.stuff && !out.materials && (out.domain === 'vehicle' || (wooden && !metal && (out.domain === 'prop' || out.domain === 'weapon')))) {
+    if (metal && !other) out.materials = { main: ['brushed', { colour: metal }] };
+    else if (wooden && !metal) { const c = words.map(w => !METAL_WORD[w] && NAMED_COLOUR[w]).find(Boolean); out.materials = { main: ['wood', c ? { colour: c } : {}] }; }
+  }
   if (metal && (out.domain === 'weapon' || out.domain === 'prop')) {
     // a golden pistol: a gold slide, its grip as it was; a golden chest: gold bands (a prop with no metal: all gold)
     out.options = { ...(out.options || {}), metal };
@@ -822,7 +841,9 @@ function thingWords(spec, input, o) {
   const main = [metal ? 'brushed' : stuff || rec, { ...look, ...(metal ? { colour: metal } : {}), ...(named ? { colour: named } : !metal && stuff && stuff !== rec ? { colour: undefined } : {}) }];
   if (main[1].colour === undefined) delete main[1].colour;   // (a stuff named and no colour: the stuff's own colour)
   if (main[0] !== rec) { delete main[1].sss; delete main[1].clear; delete main[1].rough; }   // (made of something else: not its skin's finish)
-  out.materials = [main, ...out.materials.slice(1)];
+  // (its painted parts of the stuff too: 'a glockenspiel made of wood' has wooden bars, 'a golden tractor' is gold but its tyres)
+  const over = metal || stuff ? [main[0], metal ? { colour: metal } : o.colour ?? o.color ? { colour: o.colour ?? o.color } : {}] : null;
+  out.materials = [main, ...out.materials.slice(1).map(m => over && Array.isArray(m) && (PAINTED.has(m[0]) || (metal && /^(brushed|metal)$/.test(m[0]))) && !m[1]?.transparent ? over : m)];
   if (named) out.colour = named;
   return out;
 }
