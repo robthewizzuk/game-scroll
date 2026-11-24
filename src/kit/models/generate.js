@@ -16,6 +16,7 @@ import { styleOf } from './gen-styles.js';
 import { crestFor, isSymbol } from './gen-crests.js';
 import { CREATURE_LIKES, CREATURE_SIZES } from './creature-shapes.js';
 import { Doodle, loadDoodle } from '../doodle.js';
+import { PROPS } from './props.js';
 
 // (the simplifier comes in with the weights: a generated sculpt is thinned the same wherever it is made)
 // (and the word map: words it never saw, to the names it knows, gen-words.js)
@@ -836,6 +837,30 @@ function builderSpec(spec, input, o) {
       ?? (out.kind === 'car' && words.includes('ambulance') ? 'ambulance' : undefined);
     if (st) out.options = { ...(out.options || {}), style: st };
   }
+  return seeded(out, words, o);
+}
+
+// What a seed changes on a builder's thing that its builder makes the same at every seed (a car's paint and a tree's shape
+// already come from the seed; a new crate, a house and a castle did not): a house's storeys, width and depth, a keep's
+// height, a wooden prop's wood (a few real tones, its grain kept). What the words say wins (a colour, a log cabin's one
+// storey), and no seed or same: true keeps it as its builder makes it: the same thing every time.
+const WOOD_TONES = ['#8a6a48', '#6e4e32', '#b08a5e', '#4e3420', '#94704a', '#7a5636', '#c09a6a'];   // (oak, walnut, pine, dark oak, teak, mahogany brown, birch)
+function seeded(out, words, o) {
+  if (o.seed === undefined || o.same || o.vary === false) return out;
+  const r = seededRng((Number(o.seed) | 0) * 7919 + 101), opt = { ...(out.options || {}) }, pick = a => a[Math.floor(r() * a.length) % a.length];
+  if (out.domain === 'building') {
+    if (out.kind === 'keep') { if (opt.floors === undefined) opt.floors = pick([2, 2, 3]); }
+    else {
+      if (opt.floors === undefined) opt.floors = pick(out.kind === 'concrete' ? [3, 4, 5] : [1, 2, 2, 3]);
+      if (opt.w === undefined) opt.w = Math.round((8 * (.85 + r() * .35)) * 2) / 2;
+      if (opt.d === undefined) opt.d = Math.round((6 * (.9 + r() * .25)) * 2) / 2;
+    }
+    out.options = opt;
+  } else if (out.domain === 'prop' && out.colour === undefined && !opt.metal) {
+    const P = PROPS[out.kind], main = P && (P.main ? P.slots[P.main] : Object.values(P.slots || {})[0]), m = out.materials?.main;
+    if (!out.materials && main && /^(wood|planks)$/.test(main[0])) out.colour = pick(WOOD_TONES);
+    else if (Array.isArray(m) && m[0] === 'wood' && !m[1]?.colour && !out.materials.length) out.materials = { ...out.materials, main: ['wood', { ...(m[1] || {}), colour: pick(WOOD_TONES) }] };   // ('a wooden crate')
+  }
   return out;
 }
 
@@ -1002,6 +1027,7 @@ const thingSaid = (text, other, how, whole) => {
 const BRICKS = /^\W*(?:toy )?(?:lego|legos|lego bricks|lego blocks|toy bricks)\W*$/;
 const sized = text => { const c = changesOf(text); return c.long !== 1 || c.scale.some(v => v !== 1); };
 export function generate(input, o = {}) {
+  if (o.same) { const { seed, ...rest } = o; o = { ...rest, same: true, vary: false }; }   // (the same thing every time: no seed, nothing varied)
   const drawn = drawnAs(input, o);
   if (drawn) {   // (a drawing it knows: the thing by its name, and what was drawn kept, userData.drawn)
     const obj = generate(drawn.name, { ...o, doodle: false });
@@ -1406,6 +1432,7 @@ generate.tensor = function tensor(input, o = {}) {
 
 /** Runs inference and decodes to an Option A+B+C `AssetSpec` without meshing. */
 generate.spec = function spec(input, o = {}) {
+  if (o.same) { const { seed, ...rest } = o; o = { ...rest, same: true, vary: false }; }
   const drawn = drawnAs(input, o);
   if (drawn) return { ...spec(drawn.name, { ...o, doodle: false }), drawn };
   const said = o.said ?? promptOf(input);
@@ -1452,6 +1479,7 @@ function labelOf(spec, kind = spec.kind) {
  * A drawing also gets { label: 'your drawing', freeform: true, spec } at the end: the strokes themselves made solid.
  */
 generate.choices = function choices(input, o = {}) {
+  if (o.same) { const { seed, ...rest } = o; o = { ...rest, same: true, vary: false }; }
   const asked = promptOf(input), later = asked && readPrompt(asked).swaps.find(s => s.later);
   if (later) return LATER[later.word in LATER ? later.word : formsOf(later.word).find(f => LATER[f])].slice(0, Math.max(1, o.n ?? 3)).map(p => ({ ...choices(withPrompt(input, 'a ' + p), { ...o, n: 1 })[0], label: p, standIn: later.word }));   // ('a witch': a witch hat, a broom, a cauldron)
   const drawnFirst = drawnGuesses(input, o, Math.max(1, o.n ?? 3));

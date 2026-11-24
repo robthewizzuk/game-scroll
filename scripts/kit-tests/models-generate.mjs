@@ -609,3 +609,20 @@ import * as T from 'three';
   assert.equal(obj.userData.drawn && obj.userData.drawn.name, 'apple', 'the made thing says what was drawn');
   console.log(`gs.models.generate: drawings named and made as things ok (${right} of ${Object.keys(QD).length})`);
 }
+
+// A seed varies a builder's thing its builder makes the same at every seed; no seed, or same: true, is the same thing every time
+{
+  const { generate } = await import('../../src/kit/models/generate.js');
+  const key = s => { const { seed, ...x } = s; return JSON.stringify(x); };
+  const houses = new Set([1, 2, 3, 4, 5, 6].map(s => key(generate.spec('a house', { seed: s })))), chests = new Set([1, 2, 3, 4, 5, 6].map(s => key(generate.spec('a treasure chest', { seed: s }))));
+  assert.ok(houses.size >= 3 && chests.size >= 3, `seeds vary a house (${houses.size} of 6) and a wooden chest (${chests.size} of 6)`);
+  for (const p of ['a house', 'a treasure chest', 'a cat', 'a red apple', 'a castle']) {
+    const one = key(generate.spec(p)), all = [1, 2, 3].map(s => key(generate.spec(p, { seed: s, same: true })));
+    assert.ok(all.every(k => k === one), `same: true is the same ${p} at every seed, and as with no seed`);
+  }
+  assert.equal(generate.spec('a log cabin', { seed: 4 }).options.floors, 1, "words win over a seed: a log cabin's one storey");
+  assert.equal(generate.spec('a red crate', { seed: 4 }).colour, '#c82d2d', 'a colour said wins over a seed');
+  const a = generate('a red apple', { seed: 3, same: true, res: 16 }), b = generate('a red apple', { same: true, res: 16 });   // (a building's materials need a page: an apple here)
+  assert.equal(key(a.userData.generatedSpec), key(b.userData.generatedSpec), 'generate() with same: true too');
+  console.log('gs.models.generate: seeds vary builder things, same: true keeps them ok');
+}
