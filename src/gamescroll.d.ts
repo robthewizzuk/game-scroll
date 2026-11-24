@@ -5133,6 +5133,8 @@ export interface AssetSpec {
   sure?: boolean;
   /** generate(): words of the prompt it could not read at all ('a polka dot mug': ['polka', 'dot']). */
   unknown?: string[];
+  /** generate(): words it made as a stand-in of their family, having no near thing for them ('nachos': food, made as bread; 'a duvet' a pillow): a game can say "made a stand-in for nachos". */
+  standIn?: string[];
   /** generate(): a prompt of two things put together ('a shield with a lion on it', 'a cat on a table', 'a dog and a cat'): how, the second thing's spec (none for a symbol drawn as a crest), and the crest drawn in code for it ('lion', 'star', 'swords') when it goes on the first thing's face. */
   with?: { how: 'with' | 'on' | 'under' | 'and'; spec?: AssetSpec; crest?: string };
   [k: string]: Loose;
@@ -5282,9 +5284,10 @@ export interface ModelsPart {
      * How a prompt is read: each word it never saw put as one it knows (the word map: 'kayak' a boat, 'flamingo' a pink bird, guess: true; or spelt wrong: 'bananna'). swaps lists them, for saying "made a pink bird for flamingo".
      * thing: what the prompt names by its last words ('a knight shield': 'shield'; 'a rocking horse': 'rocking horse'), null when its last word is no name it knows; that thing is what generate() makes.
      * sure: it is that thing by name, not a guess, so a game can ask "did you mean" (choices()) only when it is false; unknown: the words it could not read at all.
+     * A word with no near thing is made as a stand-in of its own family, never another family's (a condor a bird, nachos bread): standIn: true on its swap.
      * later: people and monsters it cannot make yet ('a witch', 'a knight', 'a pirate'): "not known yet". generate() makes the nearest thing it can (a witch hat, a helmet, a pirate flag; swaps has it, later: true) and choices() offers the nearest few (standIn: the word).
      */
-    understood(input: Loose): { prompt: string; swaps: { word: string; as: string; colour?: string; spelt?: string; guess?: boolean; later?: boolean }[]; thing: string | null; sure: boolean; unknown: string[]; later: string[] };
+    understood(input: Loose): { prompt: string; swaps: { word: string; as: string; colour?: string; spelt?: string; guess?: boolean; standIn?: boolean; later?: boolean }[]; thing: string | null; sure: boolean; unknown: string[]; later: string[] };
     spec(input: Loose, o?: Loose): AssetSpec;
     /** The best guesses, best first ("did you mean..."): up to n (3) things it can make, each with how sure it is of all it knows, and its spec (build one with gs.models.assemble(c.spec)). A drawing also gets itself made solid last ({ label: 'your drawing', freeform: true }). */
     choices(input: Loose, o?: Loose & { n?: number }): { label: string; domain: string; kind: string | null; confidence: number | null; freeform?: boolean; /** One of the everyday things (an apple, a teapot, a guitar), drawn as its code says. */ thing?: boolean; /** A stand-in for a person or monster it cannot make yet: that word ('witch'). */ standIn?: string; spec: AssetSpec }[];

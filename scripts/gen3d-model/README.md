@@ -48,7 +48,12 @@ WordNet's "is a kind of" chains and GloVe word vectors; neither ships, only the 
 mapped word (left whole), a Bloom filter of real words near ones it knows (spelling leaves them be), and the names it was
 taught for each sculpt and builder kind (`TAUGHT`: what `generate` reads as a thing named, 'a knight shield' a shield). A
 mapped word is a guess (`spec.sure` false) unless its row ends in `!` (`FORCE` in word-map.py: 'ruby' is a red gem, not
-something near one); a singular of a plural name maps to it ('reed' to reeds). Remake it after
+something near one); a singular of a plural name maps to it ('reed' to reeds), and a word met mostly as its plural
+('nachos') is mapped as its one. A word keeps to its family (`FAMILY`: birds, fish, insects, mammals, food and plants,
+clothes, vehicles, furniture...): a near name that makes a thing of another family is not taken (a condor is no 'raptor',
+which makes the t rex), and when no name of its own family is near, the family's stand-in is, its row ending in `~`
+(nachos bread, a duvet a pillow; `STAND` says a few by hand). generate() lists those words in `spec.standIn` and marks
+their swap `standIn`, so a game can say it made a stand-in. Remake it after
 the names change (it reads `names` from a dataset's meta.json; a small dataset is enough):
 ```bash
 pip install nltk gensim     # WordNet 3.0 through nltk.download('wordnet'); GloVe 6B 300d as gensim's glove-wiki-gigaword-300
