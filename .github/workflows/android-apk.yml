@@ -55,7 +55,7 @@ jobs:
       - name: Build the APK
         working-directory: android
         # (the app only: the qnn module is for the store build, android/qnn)
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+        run: ./gradlew :app:assembleDebug --init-script maven-mirror.init.gradle --no-daemon --stacktrace
 
       - name: Name the APK
         run: |

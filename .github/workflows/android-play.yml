@@ -104,7 +104,7 @@ jobs:
           PLAY_UPLOAD_STORE_PASSWORD: ${{ steps.key.outputs.signed == 'true' && secrets.PLAY_UPLOAD_STORE_PASSWORD || '' }}
           PLAY_UPLOAD_KEY_PASSWORD: ${{ steps.key.outputs.signed == 'true' && secrets.PLAY_UPLOAD_KEY_PASSWORD || '' }}
           PLAY_UPLOAD_KEY_ALIAS: ${{ steps.key.outputs.signed == 'true' && (secrets.PLAY_UPLOAD_KEY_ALIAS || 'upload') || '' }}
-        run: ./gradlew bundleRelease --no-daemon --stacktrace
+        run: ./gradlew bundleRelease --init-script maven-mirror.init.gradle --no-daemon --stacktrace
 
       - name: Remove the upload key
         if: always()
