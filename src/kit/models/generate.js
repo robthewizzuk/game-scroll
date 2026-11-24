@@ -21,7 +21,7 @@ import { CREATURE_LIKES, CREATURE_SIZES } from './creature-shapes.js';
 const model = lazy('3D generator', () => Promise.all([import('./gen-model.js'), import('./gen-words.js'), simplifierReady.catch(() => {})]).then(([m, w]) => ({ ...unpack(m.GEN_MODEL), ...wordMap(w) })));
 function wordMap({ WORDS, NAMES, COLOURS, KEEP = [], REAL = null, TAUGHT = '' }) {
   const map = new Map();
-  for (const r of WORDS.split(',')) { const [w, rest] = r.split(':'), sure = rest.endsWith('!'), [n, c] = rest.replace('!', '').split('.'); map.set(w, { as: NAMES[+n], colour: c === undefined ? null : COLOURS[+c], ...(sure ? { sure } : {}) }); }   // ('!': the word is that, 'a ruby' a red gem)
+  for (const r of WORDS.split(',')) { const [w, rest] = r.split(':'), sure = rest.endsWith('!'), stand = rest.endsWith('~'), [n, c] = rest.replace(/[!~]$/, '').split('.'); map.set(w, { as: NAMES[+n], colour: c === undefined ? null : COLOURS[+c], ...(sure ? { sure } : {}), ...(stand ? { stand } : {}) }); }   // ('!': the word is that, 'a ruby' a red gem; '~': a stand-in of its family, 'nachos' food, 'a condor' a bird)
   const keep = KEEP.length ? new RegExp(`\\b(${KEEP.join('|')})(e?s)?\\b`, 'gi') : null;
   let real = null;
   if (REAL) { const bin = atob(REAL.bits), bits = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bits[i] = bin.charCodeAt(i); real = { ...REAL, bits }; }
@@ -661,7 +661,7 @@ function readPrompt(text) {
     }
     if (!hit) return raw;
     const colour = !hasColour && hit.colour ? hit.colour : null;
-    swaps.push({ word: w, as: hit.as, ...(hit.sure ? {} : { guess: true }), ...(colour ? { colour } : {}), ...(word !== w ? { spelt: word } : {}) });   // (guess: another thing near it, not the word itself)
+    swaps.push({ word: w, as: hit.as, ...(hit.sure ? {} : { guess: true }), ...(hit.stand ? { standIn: true } : {}), ...(colour ? { colour } : {}), ...(word !== w ? { spelt: word } : {}) });   // (guess: another thing near it, not the word itself)
     return (colour ? colour + ' ' : '') + hit.as;
   };
   const out = text.replace(/[A-Za-z]+/g, (raw, at) => { const r = swap(raw, at); if (r !== raw) put.add(r.split(' ')[0]); return r; })
@@ -1198,7 +1198,8 @@ function wordsSpec(input, o) {
   }
   // an insect at a game size: a hand or two long, not its own (a ladybird was a few pixels tall); a size asked for stays
   if (spec.domain === 'creature' && CREATURE_LIKES[spec.kind] === 'insect' && !(spec.options?.size > 0)) { const real = CREATURE_SIZES[spec.kind] || .03; spec = { ...spec, options: { ...(spec.options || {}), size: Math.round(Math.max(real, Math.min(.35, .18 + real * 3)) * 1000) / 1000 } }; }
-  if (promptOf(input)) spec = { ...spec, sure: what.sure, ...(what.unknown.length ? { unknown: what.unknown } : {}) };   // (what a game needs to say "did you mean" or "I don't know 'polka'")
+  const stood = what.swaps.filter(s => s.standIn).map(s => s.word);
+  if (promptOf(input)) spec = { ...spec, sure: what.sure, ...(what.unknown.length ? { unknown: what.unknown } : {}), ...(stood.length ? { standIn: stood } : {}) };   // (what a game needs to say "did you mean" or "I don't know 'polka'")
   const said = String(o.said ?? promptOf(input) ?? '').toLowerCase();
   spec = wordsShow(spec, said);
   if (o.wear === false || (o.wear === undefined && (NEWLY.test(said) || !AGED.test(said)))) spec = fresh(spec, said);

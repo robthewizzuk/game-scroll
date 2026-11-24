@@ -386,6 +386,10 @@ import * as T from 'three';
   const looks = ['a beagle', 'a dalmatian', 'a poodle', 'a carp', 'a tuna', 'a cockroach', 'an emu', 'a macaw', 'a gnu', 'two beagles'].map(p => named(p));
   assert.ok(looks.every(s => s.domain === 'creature' && s.options?.colour) && new Set(looks.slice(0, 3).map(s => s.options.colour)).size === 3 && looks[6].kind === 'heron' && looks[9].options.colour === looks[0].options.colour,
     `a breed or kind of animal has its own colours and build (${looks.map(s => s.kind + ':' + s.options?.colour).join(' ')})`);
+  // a word with no near thing keeps to its own family, as a stand-in the game is told of (nachos made a saxophone, a condor a t rex)
+  const nachos = named('nachos'), condor = named('a condor'), duvet = named('a duvet');
+  assert.ok(nachos.standIn?.includes('nachos') && nachos.thing === 'bread' && condor.domain === 'creature' && duvet.standIn?.includes('duvet') && generate.understood('a duvet').swaps.some(s => s.standIn),
+    `a word with no near thing is a stand-in of its own family (nachos: ${nachos.thing}, a condor: ${condor.domain}:${condor.kind || condor.thing}, a duvet: ${duvet.thing})`);
   assert.ok(what('an ocelot').prompt.startsWith('a ') && named('a ruby').materials[0][1].colour === '#a8122f', 'the article fits the word put in (an ocelot: a cat); a ruby is a red gem');
   // changes in words: size, spikes, glow
   const { changesOf, planOf } = await import('../../src/kit/models/gen-change.js');
