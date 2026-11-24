@@ -464,6 +464,18 @@ import * as T from 'three';
     assert.equal(generate.learn('a cat, a dog and a mouse', 'cat'), false, 'a list: nothing learnt');
     generate.forget('condor'); assert.equal(generate.spec('a condor', { seed: 1 }).kind, 'songbird', 'forget: the word as it was');
     generate.forget(); assert.equal(generate.learnt().length, 0, 'forget(): all of it'); }
+  // small places of several things (gen-places.js): each part made by its words, laid out round the first
+  { const camp = generate.spec('a campsite', { seed: 1 }), snowy = generate.spec('a snowy campsite', { seed: 1 }), red = generate.spec('a red market stall', { seed: 1 });
+    assert.ok(camp.place?.key === 'campsite' && camp.kind === 'tent' && camp.place.parts.includes('campfire'), `a campsite: a tent and its camp: ${JSON.stringify(camp.place)}`);
+    assert.ok(snowy.place.parts.every(p => p.startsWith('snowy ')), 'a snowy campsite: snow on every part');
+    assert.ok(red.place.parts[0] === 'red market stall' && red.place.parts.slice(1).every(p => !/\bred\b/.test(p)) && red.kind === 'stall', 'a red market stall: only the stall red');
+    assert.ok(generate.spec('a market stall', { place: false }).kind === 'stall' && !generate.spec('a stall').place && !generate.spec('a beach ball').place && !generate.spec('a tent and a campsite').place, 'place: false, a stall, a beach ball and two things are not places');
+    const kept = [1, 2, 3, 4, 5, 6].map(seed => generate.spec('a beach', { seed }).place.parts.length), all = generate.spec('a beach', { same: true }).place.parts.length;
+    assert.ok(new Set(kept).size > 1 && all === 8 && kept.every(n => n <= all), `a seed leaves out some of a place's optional parts, same: true none: ${kept} of ${all}`);
+    const pic = generate('a picnic', { seed: 2 }), box = new T.Box3().setFromObject(pic), sz = box.getSize(new T.Vector3());
+    assert.ok(pic.name === 'models:place' && pic.userData.place.parts.length >= 5 && pic.children.length === pic.userData.place.parts.length && box.min.y > -.01 && sz.x < 3 && sz.z < 3, `a picnic: its things laid out on the ground round the rug, ${sz.x.toFixed(2)} by ${sz.z.toFixed(2)} m`);
+    const small = new T.Box3().setFromObject(generate('a picnic', { seed: 2, targetSize: 1 })).getSize(new T.Vector3());
+    assert.ok(Math.abs(Math.max(small.x, small.y, small.z) - 1) < .02, 'targetSize: the whole place that size, not each part'); }
   // pattern words: the thing as named, its main material the pattern (gen-patterns.js); an animal or a thing named so stays it
   { const mug = generate.spec('a polka dot mug', { seed: 1 }), tank = generate.spec('a desert camo tank', { seed: 1 }), crate = generate.spec('a pink camo crate', { seed: 1 });
     const shirt = generate.spec('a red gingham shirt', { seed: 1 }), two = generate.spec('a blue and white polka dot mug', { seed: 1 });
