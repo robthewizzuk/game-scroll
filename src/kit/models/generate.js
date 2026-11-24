@@ -17,8 +17,10 @@ import { crestFor, isSymbol } from './gen-crests.js';
 import { CREATURE_LIKES, CREATURE_SIZES } from './creature-shapes.js';
 import { Doodle, loadDoodle } from '../doodle.js';
 import { PROPS } from './props.js';
-import { patterned } from './gen-patterns.js';
+import { patterned, PATTERN_PHRASE } from './gen-patterns.js';
+import { placeOf, partsKept, layPlace } from './gen-places.js';
 import { learnWords, forgetWords, learnt, withLearnt } from './gen-learn.js';
+import { Box3, Vector3 } from 'three';
 import { clone as cloneRig } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 // (the simplifier comes in with the weights: a generated sculpt is thinned the same wherever it is made)
@@ -1047,6 +1049,28 @@ function manyOf(text, said) {
   const sc = said && countOf(said);
   return { count: c, said: sc ? sc.rest : null };
 }
+// the words before a place for each part: all of them for its first; for the rest, not a colour or a pattern ('a red
+// market stall' has a red stall, not red apples)
+function placeWords(place, i) {
+  if (!place.mods) return '';
+  if (!i) return place.mods + ' ';
+  const rest = tokens(place.mods.replace(PATTERN_PHRASE, ' ')).filter(w => !NAMED_COLOUR[w] && !COLOUR_WORD.test(w)).join(' ');
+  return rest ? rest + ' ' : '';
+}
+function placeParts(place, o) {
+  const kept = partsKept(place, o);
+  return place.parts.map(([w], i) => (kept[i] ? placeWords(place, i) + w.replace(/^(?:an?|the|some)\s+/, '') : null));
+}
+function makePlace(place, input, o) {
+  const base = Number(o.seed ?? 1) | 0, words = placeParts(place, o), { targetSize, ...po } = o;   // (a size asked for is the whole place's, not each part's)
+  const made = words.map((w, i) => (w ? generate(w, { ...po, place: false, said: undefined, ...(place.parts[i][1].size ? { targetSize: place.parts[i][1].size } : {}), ...(i ? { colour: undefined, color: undefined, seed: base * 17 + i } : {}) }) : null));
+  const g = layPlace(place, made, (a, b, how) => together(a, b, how), o);
+  if (targetSize > 0) { const sz = new Box3().setFromObject(g).getSize(new Vector3()), big = Math.max(sz.x, sz.y, sz.z); if (big > 1e-6) g.scale.multiplyScalar(targetSize / big); }
+  g.userData.generatedSpec = { ...made[0].userData.generatedSpec, place: { key: place.key, name: place.name, parts: words.filter(Boolean) } };
+  g.userData.place = { key: place.key, name: place.name, parts: words.filter(Boolean) };
+  g.userData.generatedInput = input;
+  return g;
+}
 function makeMany(m, input, o) {
   if (m.list) {
     const parts = m.list.map((t, i) => generate(t, { ...o, said: m.said ? m.said[i] : undefined }));
@@ -1074,6 +1098,8 @@ export function generate(input, o = {}) {
     return obj;
   }
   const said = taughtIn(o.said ?? promptOf(input));   // (the words as asked, before the word map: 'a wolf' is a wolf to the creature builder; what the player taught put in)
+  const place = o.place !== false && placeOf(said);   // ('a campsite': a tent, a campfire, logs round it... gen-places.js)
+  if (place) return makePlace(place, input, o);
   input = read(input);
   const text = promptOf(input);
   if (text) {
@@ -1480,6 +1506,8 @@ generate.spec = function spec(input, o = {}) {
   const drawn = drawnAs(input, o);
   if (drawn) return { ...spec(drawn.name, { ...o, doodle: false }), drawn };
   const said = taughtIn(o.said ?? promptOf(input));
+  const place = o.place !== false && placeOf(said);
+  if (place) { const words = placeParts(place, o); return { ...spec(words[0], { ...o, place: false, said: undefined }), place: { key: place.key, name: place.name, parts: words.filter(Boolean) } }; }
   input = read(input);
   const many = manyOf(promptOf(input), said);   // (what generate() would make: each of a list, or one of a count and how many)
   if (many?.one) return spec(withPrompt(input, many.one), o);
