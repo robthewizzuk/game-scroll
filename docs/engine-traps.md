@@ -507,6 +507,16 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   made the same way every time from code is kept by a key of the build's version (`vite.config.js`
   `sculptVersions`) and what it was made from.
 
+- **Nothing kept is read in, or written down, in the middle of a swipe.** The shaders' notes and texts are a few
+  megabytes of JSON a game: turned into text or back on the main thread when a card was left or reached (`releasePipes`,
+  `peekTexts` in `setActive`), they held the frames the swipe was moving in. They are read and written in a still
+  moment of the feed (`PIPES.quiet`, `TEXTS.quiet`), and at once only when the app is being put away.
+- **A resting card does not make the graphics device or the first Play's reads.** Made on a still feed, they still run
+  for a moment the next swipe cannot stop (the device's first-time setup on the graphics process; the saved bakes'
+  pictures decoded into memory). They are left to Play until they are made this session (`gpuPending`, main.js `restOn`).
+  A late frame of the feed on a phone is kept with what was noted just before it (`src/hitches.js`,
+  `src/kit/hitchnotes.js`: call `hitchNote(what)` around anything big that can start while the feed is in use).
+
 ## Native AR
 
 - **ARCore and ARKit send a pose while not tracking, and it means nothing** (often where the session began; ARKit's

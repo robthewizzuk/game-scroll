@@ -26,6 +26,7 @@
 import { waitsOn } from './getready.js';
 import { built } from './prof.js';
 import { openTexts, saveTexts } from './texts.js';
+import { hitchNote } from './hitchnotes.js';
 
 const DB = 'gs-pipes', STORE = 'games', V = 1;
 // free(): the app says whether making them may go on now. The card on screen's pipelines are made a few at a
@@ -34,7 +35,10 @@ const DB = 'gs-pipes', STORE = 'games', V = 1;
 // of the swipe (each new shader and pipeline is work the chip's driver does where the feed's own frames are
 // drawn), and Next Gen cards made the feed stutter as they came past.
 // rush(): the card is getting ready for its round (the loading screen is up): RUSH at a time, nothing to keep smooth.
-export const PIPES = { MAX: 400, KEEP: 30, MISS: 3, playedMs: 20000, on: true, BATCH: 2, RUSH: 24, free: () => true, rush: () => false };
+// quiet(): a promise for the next still moment of the feed (or null: now). Writing the notes down turns a few
+// megabytes of them into text in one go on the main thread: done when a card is left, which is in the middle of a
+// swipe, it held the very frames the swipe was moving in (Rob's Fold, 11-24: the 3D feed hanging now and then).
+export const PIPES = { MAX: 400, KEEP: 30, MISS: 3, playedMs: 20000, on: true, BATCH: 2, RUSH: 24, free: () => true, rush: () => false, quiet: () => null };
 
 let dev = null, rev = '';
 const meta = new WeakMap();   // shader module -> { code, h }; bind group layout and pipeline layout -> { d: plain data }
@@ -151,6 +155,7 @@ function build(card, H, R, d) {
     const x = {}; for (const k in v) x[k] = live(v[k]); return x;
   };
   const todo = R.pipes.filter(e => !H.made.has(e.key) && !e.bad);
+  if (todo.length) hitchNote(todo.length + ' shaders made ahead (' + H.id + ')');
   for (const e of todo) H.keys.add(e.key);
   // (each one still to make counts as on its way, so a loading screen that comes meanwhile waits for them all)
   H.left += todo.length;
@@ -213,7 +218,7 @@ export function playingPipes(card, warm = false) {
 
 // What the loading screen waits a little for: the card on screen's pipelines still being made
 waitsOn(() => front && front.left > 0 ? { soft: front.left, what: 'Shaders' } : null);
-if (typeof addEventListener === 'function') addEventListener('visibilitychange', () => { if (document.hidden) { for (const R of recs.values()) if (R.dirty) save(R.id); saveTexts(); } });
+if (typeof addEventListener === 'function') addEventListener('visibilitychange', () => { if (document.hidden) { for (const R of recs.values()) if (R.dirty) save(R.id, true); saveTexts(true); } });
 
 /* ---------- kept on this phone ---------- */
 let dbp = null;
@@ -236,7 +241,7 @@ async function load(id) {
     R.loaded = true;
     try {
       if (e && e.rev === rev && e.v === V) {
-        const got = JSON.parse(await unsqueeze(e.data)), old = (got.pipes || []).filter(p => !R.has.has(p.key));
+        const text = await unsqueeze(e.data), noted = hitchNote('shader notes read (' + id + ')'), got = JSON.parse(text); noted(); const old = (got.pipes || []).filter(p => !R.has.has(p.key));
         R.pipes = [...old, ...R.pipes]; R.has = new Set(R.pipes.map(p => p.key));
         R.mods = { ...got.mods, ...R.mods };
       }
@@ -244,15 +249,18 @@ async function load(id) {
   }
   return R;
 }
-function save(id) {
+function save(id, now = false) {
   const R = recs.get(id); if (!R || !R.dirty) return;
   R.dirty = false;
   const job = (async () => {
+    if (!now) { let q = null; try { q = PIPES.quiet(); } catch (_) { /* now */ } if (q) await q; }
     if (!R.loaded) await load(id);   // (noted before its notes were read: the two are merged first)
+    const noted = hitchNote('shader notes written (' + id + ')');
     const used = new Set(); for (const e of R.pipes) JSON.stringify(e.d, (k, v) => { if (k === '$m') used.add(v); return v; });
     const mods = {}; for (const h of used) if (R.mods[h]) mods[h] = R.mods[h];
     R.mods = mods;
-    const data = await squeeze(JSON.stringify({ pipes: R.pipes.map(({ key, kind, d, miss }) => ({ key, kind, d, miss })), mods }));
+    const text = JSON.stringify({ pipes: R.pipes.map(({ key, kind, d, miss }) => ({ key, kind, d, miss })), mods }); noted();
+    const data = await squeeze(text);
     const db = await open(); if (!db) return;
     await tx(db, 'readwrite', s => R.pipes.length ? s.put({ v: V, rev, t: Date.now(), n: R.pipes.length, data }, id) : s.delete(id));
     stats.saves++;
@@ -276,7 +284,7 @@ export function pipeStats() {
 /** Tests: wait for the notes being saved. */
 export const pipesSaved = () => Promise.all([...saving]);
 /** Tests: save every game's notes now. */
-export function savePipes() { for (const R of recs.values()) if (R.dirty || R.pipes.length) { R.dirty = true; save(R.id); } return pipesSaved(); }
+export function savePipes() { for (const R of recs.values()) if (R.dirty || R.pipes.length) { R.dirty = true; save(R.id, true); } return pipesSaved(); }
 /** Forgets every note (tests). */
 export async function forgetPipes() { recs.clear(); const db = await open(); if (db) await tx(db, 'readwrite', s => s.clear()); }
 /** Tests: a game's notes as they are now ({ pipes: [{ key, kind, d, miss }], mods: { hash: WGSL } }), or null. */
