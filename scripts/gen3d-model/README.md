@@ -32,6 +32,7 @@ node scripts/gen3d-model/sheet.cjs out.png "prompts=glowing cyan rune sword|drag
 node scripts/gen3d-model/sheet.cjs out.png prompts= sketch=vase,blob,heart,bottle mode=freeform shape=round choices
 node scripts/gen3d-model/sheet.cjs out.png "prompts=mushroom|golden pistol" perf   # main-thread time: generate() against generate.make()
 node scripts/gen3d-model/sheet.cjs out.png "prompts=a spoon|a bow|a car" review cols=5 cell=300x260 per=25   # the review camera: words in a band above, each thing fitted to its cell and seen from its widest side, a scale bar and its size; per=25 also writes out-01.jpg... a page of 25
+node scripts/gen3d-model/sheet.cjs out.png prompts= sketch=qd:cat,qd:teapot,qd:castle review per=25   # real drawings (drawings.json) made as the things drawn, each drawing in its cell's corner
 node scripts/gen3d-model/look-check.cjs --base origin/main   # the PR check's picture check: what each is, its colour, both backends, no worse than main
 node scripts/gen3d-model/play.cjs out.png [--webgpu]       # in play: a field of copies (gs.props), a few dropped as bodies (gs.models.solid), their icons, the numbers
 node scripts/gen3d-model/play.cjs --kept                    # two launches on one profile: the second must sculpt nothing
@@ -39,6 +40,8 @@ node scripts/gen3d-model/play.cjs --kept                    # two launches on on
 A cell for each prompt or test drawing, labelled with what the network picked; `plain` adds the builder's own thing
 under each one that went to a builder, `zoom` comes closer, `uv=` tries another texture repeat, `choices` writes the top three
 guesses, `simplify=0` draws sculpts unthinned, `shape=` makes drawings flat, puffy or round. Look at both backends.
+`drawings.json` holds one real drawing of each of 22 things from Google's Quick, Draw! (CC BY 4.0, quickdraw.withgoogle.com/data),
+as `[[xs, ys], ...]` a stroke: `sketch=qd:<name>` draws one, and the kit test checks a drawn thing is made as itself.
 The weights file (`src/kit/models/gen-model.js`) is about 720 KB as JavaScript (the weights written as base64), in
 its own chunk, loaded the first time a game asks for `generate`, with the word map (`gen-words.js`, about 70 KB).
 

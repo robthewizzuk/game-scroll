@@ -28,11 +28,15 @@ const SKETCH = {   // a few drawings as strokes in screen space (y down)
   // a bottle's whole outline (spun round with &shape=round)
   bottle: [[{ x: 45, y: 5 }, { x: 55, y: 5 }, { x: 55, y: 30 }, { x: 70, y: 45 }, { x: 70, y: 95 }, { x: 30, y: 95 }, { x: 30, y: 45 }, { x: 45, y: 30 }, { x: 45, y: 5 }]],
 };
+// real drawings from Google's Quick, Draw! (CC BY 4.0), one of each of 22 things, as [[xs, ys], ...] a stroke: &sketch=qd:cat,qd:tree
+// (generate names them with gs.doodle and makes the thing; the drawing is shown in the cell's corner)
+const QD = await fetch('../drawings.json').then(r => r.json()).catch(() => ({}));
+for (const k in QD) SKETCH['qd:' + k] = QD[k].map(([xs, ys]) => xs.map((x, i) => ({ x, y: ys[i] })));
 try {
   await loadParts();
   if (GPU && !await prepareGPU()) throw new Error('WebGPU did not start in this browser');
   const T = gs.THREE, frame = () => new Promise(r => requestAnimationFrame(r)), M = gs.models;
-  await M.generate.load();
+  await M.generate.load({ drawings: true });
   const items = [...(Q.get('prompts') || 'wooden crate|police car|glowing cyan rune sword|oak tree|dragon|magic staff').split('|').filter(Boolean).map(p => ({ label: p, input: p })),
     ...(Q.get('sketch') || '').split(',').filter(Boolean).map(k => ({ label: 'sketch: ' + k, input: SKETCH[k] })),
     ...(Q.get('things') ? THINGS.filter(t => { const w = Q.get('things').split(','); return w.includes('all') || w.includes(t.family) || w.includes(t.key); }).map(t => ({ label: t.key, thing: t.key })) : [])];
@@ -47,7 +51,7 @@ try {
   const sky = new gs.sky.Sky(v, { time: 15, env: true, clouds: .5 }); sky.update(0);
   const ground = new T.Mesh(new T.PlaneGeometry(400, 400).rotateX(-Math.PI / 2), gs.hd.pbr('#8a8884', { rough: .92 })); ground.receiveShadow = true; v.scene.add(ground);
   const info = [], cells = [], box = new T.Box3(), size = new T.Vector3(), mid = new T.Vector3();
-  const shoot = async (obj, x, y, text) => {
+  const shoot = async (obj, x, y, text, drawing = null) => {
     v.scene.add(obj); obj.updateMatrixWorld(true); const fit = () => { box.makeEmpty(); obj.traverseVisible(m => { if (m.isMesh) box.expandByObject(m, true); }); }; fit();
     if (box.isEmpty()) box.set(new T.Vector3(-.5, 0, -.5), new T.Vector3(.5, 1, .5));
     if (box.min.y < 0 || box.min.y > .05) { obj.position.y -= box.min.y; obj.updateMatrixWorld(true); fit(); }   // (stood on the ground)
@@ -98,6 +102,12 @@ try {
       m.vivid = V.map(c => Math.round(c / top.length));
     } sx.font = '12px sans-serif'; sx.fillStyle = '#000';
     text.forEach((t, i) => sx.fillText(t, x * cw + 5, y * ch + 14 + i * 14));
+    if (drawing) {   // (a drawing: the strokes themselves in the cell's top right corner)
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const s of drawing) for (const q of s) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); }
+      const S = 64, k = (S - 8) / Math.max(x1 - x0, y1 - y0, 1), bx = (x + 1) * cw - S - 4, by = y * ch + 4 + (REVIEW ? band : 0);
+      sx.fillStyle = 'rgba(255,255,255,.9)'; sx.fillRect(bx, by, S, S); sx.strokeStyle = '#111'; sx.lineWidth = 1.5; sx.lineCap = sx.lineJoin = 'round';
+      for (const s of drawing) { sx.beginPath(); s.forEach((q, i) => sx[i ? 'lineTo' : 'moveTo'](bx + 4 + (q.x - x0) * k + (S - 8 - (x1 - x0) * k) / 2, by + 4 + (q.y - y0) * k + (S - 8 - (y1 - y0) * k) / 2)); sx.stroke(); }
+    }
     v.scene.remove(obj);
     return m;
   };
@@ -114,12 +124,12 @@ try {
     }
     if (Q.has('open') && M.bring) { const b = M.bring(obj, null, false, { spin: 0 }); b.open('doors', 1); b.open('lid', 1); for (let i = 0; i < 40; i++) b.update(1 / 20); }   // (&open: its doors and lids swung open by gs.models.bring)
     const ms = performance.now() - t0, S = obj.userData.generatedSpec || obj.userData.assetSpec;
-    const what = S.domain + (S.kind ? ':' + S.kind : '') + (S.freeform ? ' freeform' : '') + '  ' + (S.confidence ?? '');
+    const what = S.domain + (S.kind ? ':' + S.kind : '') + (S.freeform ? ' freeform' : '') + '  ' + (S.confidence ?? '') + (S.drawn ? `  drawn: ${S.drawn.name} ${Math.round(S.drawn.sure * 100)}%` : '');
     const mats = [].concat(S.materials ? (Array.isArray(S.materials) ? S.materials : Object.entries(S.materials).map(([k, m]) => k + ':' + (Array.isArray(m) ? m[0] : m))) : (S.suggested || []).map(m => '(' + (Array.isArray(m) ? m[0] : m) + ')')).map(m => typeof m === 'string' ? m : Array.isArray(m) ? m[0] : Object.keys(m).find(k => k !== 'glow' && k !== 'bias')).join(', ');
     const guesses = Q.has('choices') ? M.generate.choices(it.input, opt).map(c => `${c.label}${c.confidence == null ? '' : ' ' + Math.round(c.confidence * 100) + '%'}`).join(' | ') : '';
     let meshes = 0; obj.traverse(o => { if (o.isMesh) meshes++; });
     info.push(`${it.label.padEnd(30)} ${what.padEnd(28)} ${String(tris(obj)).padStart(6)} tris ${String(meshes).padStart(3)} meshes ${ms.toFixed(0).padStart(5)} ms  ${mats}${guesses ? '  guesses: ' + guesses : ''}${obj.getObjectByName('emblem')?.userData.crest ? '  crest ' + JSON.stringify(obj.getObjectByName('emblem').userData.crest) : ''}`);
-    const m = await shoot(obj, x, y, [it.label, what, mats, ...(guesses ? [guesses] : [])]);
+    const m = await shoot(obj, x, y, [it.label, what, mats, ...(guesses ? [guesses] : [])], Array.isArray(it.input) ? it.input : null);
     cells.push({ label: it.label, domain: S.domain, kind: S.kind ?? null, freeform: !!S.freeform, shapes: (S.shapes || []).map(sh => Object.keys(sh).find(k => ['lathe', 'puff', 'extrude', 'capsule', 'box', 'ball', 'cylinder', 'cone', 'torus'].includes(k))), style: S.options?.style ?? null, metal: S.options?.metal ?? null, tris: tris(obj), ms: Math.round(ms), ...m });
     if (plain) {
       if (S.domain !== 'sculpt') { const own = await again(() => M.assemble({ domain: S.domain, kind: S.kind, seed: S.seed, anchor: S.anchor, targetSize: S.targetSize })); await shoot(own, x, y + 1, [it.label + ' (builder, own materials)']); }

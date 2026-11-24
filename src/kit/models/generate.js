@@ -15,6 +15,7 @@ import { changesOf, planOf, together, change, changeWord, AGED, NEWLY, SNOWY } f
 import { styleOf } from './gen-styles.js';
 import { crestFor, isSymbol } from './gen-crests.js';
 import { CREATURE_LIKES, CREATURE_SIZES } from './creature-shapes.js';
+import { Doodle, loadDoodle } from '../doodle.js';
 
 // (the simplifier comes in with the weights: a generated sculpt is thinned the same wherever it is made)
 // (and the word map: words it never saw, to the names it knows, gen-words.js)
@@ -267,6 +268,39 @@ function hasPromptText(input) {
   }
   return false;
 }
+
+// A drawing named by gs.doodle (its Quick, Draw! model of 200 things) is made as that thing: a drawn cat is 'a cat' from the
+// creature builder, not the strokes made solid. Only when it is sure (DRAWN_SURE of all it knows, or of `among`) and the
+// generator makes the thing by its name; shapes and what it can't make stay the drawing, as before (freeform, or the
+// network's own guess). The doodle model (about 440 KB) is fetched the first time a drawing comes in: generate.make()
+// waits for it, generate.load({ drawings: true }) loads it ahead, and a drawing given to generate() before it has come
+// is made as before. Measured on 660 real drawings of 22 things: 522 of 597 named when it was sure were right (87 in
+// 100); before, 3 of the 660 came out as the thing drawn. A game that wants the strokes themselves passes mode:
+// 'freeform', and doodle: false keeps it to the network alone.
+const DRAWN_SURE = .45;
+const DRAWN_NOT = new Set(['smiley face', 'circle', 'square', 'eye', 'hand', 'moustache', 'rain', 'tornado', 'mermaid', 'angel', 'church', 'tooth']);   // (a shape, a face, or a thing it would make as another)
+let doodler = null, doodleAsked = false;
+function drawnAs(input, o = {}) {
+  if (o.doodle === false || o.mode === 'freeform' || hasPromptText(input)) return null;
+  const strokes = extractStrokes(input); if (!strokes) return null;
+  if (!doodler) {
+    try { doodler = new Doodle(); } catch (e) { if (!doodleAsked) { doodleAsked = true; loadDoodle().catch(() => { doodleAsked = false; }); } return null; }
+  }
+  const among = Array.isArray(o.among) ? o.among : null;
+  for (const g of doodler.guess(strokes, among ? { among } : {}).slice(0, 3)) {
+    if (g.sure < DRAWN_SURE) return null;
+    if (DRAWN_NOT.has(g.name)) return null;
+    const u = generate.understood(g.name);
+    if (u.sure && u.thing) return { name: g.name, sure: Number(g.sure.toFixed(3)) };
+  }
+  return null;
+}
+const drawnGuesses = (input, o, n) => {
+  if (o.doodle === false || hasPromptText(input) || !extractStrokes(input) || !doodler) return [];
+  const among = Array.isArray(o.among) ? o.among : null;
+  return doodler.guess(extractStrokes(input), among ? { among } : {}).filter(g => !DRAWN_NOT.has(g.name) && g.sure >= .05).slice(0, n * 2)
+    .filter(g => { const u = generate.understood(g.name); return u.sure && u.thing; }).slice(0, n);
+};
 
 function rdp(pts, eps) {
   if (pts.length <= 3) return pts;
@@ -968,6 +1002,13 @@ const thingSaid = (text, other, how, whole) => {
 const BRICKS = /^\W*(?:toy )?(?:lego|legos|lego bricks|lego blocks|toy bricks)\W*$/;
 const sized = text => { const c = changesOf(text); return c.long !== 1 || c.scale.some(v => v !== 1); };
 export function generate(input, o = {}) {
+  const drawn = drawnAs(input, o);
+  if (drawn) {   // (a drawing it knows: the thing by its name, and what was drawn kept, userData.drawn)
+    const obj = generate(drawn.name, { ...o, doodle: false });
+    obj.userData.generatedSpec = { ...obj.userData.generatedSpec, drawn };
+    obj.userData.drawn = drawn;
+    return obj;
+  }
   const said = o.said ?? promptOf(input);   // (the words as asked, before the word map: 'a wolf' is a wolf to the creature builder)
   input = read(input);
   const text = promptOf(input);
@@ -1331,6 +1372,7 @@ generate.edit = function edit(thing, words, o = {}) {
  */
 generate.make = async function make(input, o = {}) {
   await model.load();
+  if (o.doodle !== false && o.mode !== 'freeform' && !hasPromptText(input) && extractStrokes(input)) await loadDoodle().catch(() => {});   // (a drawing: named by gs.doodle when it is sure)
   while (loading()) await new Promise(r => setTimeout(r, 16));   // (a card being made: after its pass)
   const card = {};
   for (let pass = 0; ; pass++) {
@@ -1364,6 +1406,8 @@ generate.tensor = function tensor(input, o = {}) {
 
 /** Runs inference and decodes to an Option A+B+C `AssetSpec` without meshing. */
 generate.spec = function spec(input, o = {}) {
+  const drawn = drawnAs(input, o);
+  if (drawn) return { ...spec(drawn.name, { ...o, doodle: false }), drawn };
   const said = o.said ?? promptOf(input);
   input = read(input);
   const text = promptOf(input), plan = text ? planOf(text, keep()) : null, asked = said && plan ? planOf(said, keep()) : plan, same = !!asked?.other === !!plan?.other;
@@ -1410,6 +1454,12 @@ function labelOf(spec, kind = spec.kind) {
 generate.choices = function choices(input, o = {}) {
   const asked = promptOf(input), later = asked && readPrompt(asked).swaps.find(s => s.later);
   if (later) return LATER[later.word in LATER ? later.word : formsOf(later.word).find(f => LATER[f])].slice(0, Math.max(1, o.n ?? 3)).map(p => ({ ...choices(withPrompt(input, 'a ' + p), { ...o, n: 1 })[0], label: p, standIn: later.word }));   // ('a witch': a witch hat, a broom, a cauldron)
+  const drawnFirst = drawnGuesses(input, o, Math.max(1, o.n ?? 3));
+  if (drawnFirst.length) {   // (a drawing gs.doodle knows: its guesses first, each the thing by its name, then the network's own and the drawing made solid)
+    const rest = choices(input, { ...o, doodle: false }), out = drawnFirst.map(g => ({ ...choices(g.name, { ...o, n: 1, doodle: false })[0], label: g.name, confidence: Number(g.sure.toFixed(3)), drawn: true }));
+    const free = rest.find(c => c.freeform);
+    return [...out, ...rest.filter(c => !c.freeform && !out.some(d => d.kind === c.kind && d.domain === c.domain))].slice(0, Math.max(1, o.n ?? 3)).concat(free ? [free] : []);
+  }
   input = read(input);
   const said = promptOf(input), plan = said ? planOf(said, keep()) : null, first = asked ? planOf(asked, keep()) : null;
   if (plan?.other && isThing(plan.prompt)) input = withPrompt(input, plan.prompt);   // (two things: guesses for the first, 'a sword' of 'a sword with a dragon on it')
@@ -1462,8 +1512,8 @@ generate.known = function known(input) {
   return out;
 };
 
-/** Preloads the ~416 KB int8 weights so synchronous `generate()` calls never throw `StillLoading`. */
-generate.load = () => model.load();
+/** Preloads the ~416 KB int8 weights so synchronous `generate()` calls never throw `StillLoading`; `{ drawings: true }` also loads the drawing model (gs.doodle, about 440 KB) that names a drawing as a thing. */
+generate.load = (o = {}) => (o.drawings ? Promise.all([model.load(), loadDoodle()]).then(([m]) => m) : model.load());   // (drawings: true also loads gs.doodle's model, which names what is drawn)
 Object.defineProperty(generate, 'ready', { get: () => model.ready });
 generate.encodeInput = encodeInput;
 generate.runForward = runForward;

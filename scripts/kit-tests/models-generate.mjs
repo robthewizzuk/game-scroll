@@ -582,3 +582,30 @@ import * as T from 'three';
   assert.equal(generate.spec('a jousting lance', { seed: 1 }).options?.style, 'lance', 'a lance asked for is a lance');
   assert.equal(generate('a sledgehammer', { seed: 3 }).userData.generatedSpec.materials[0][0], generate('a hammer', { seed: 3 }).userData.generatedSpec.materials[0][0], 'a sledgehammer looks like a hammer (not a sled\'s runes)');
 }
+
+// A drawing it knows (gs.doodle's Quick, Draw! model) is made as that thing; shapes, freeform and doodle: false as before
+{
+  const { generate } = await import('../../src/kit/models/generate.js');
+  const fs = await import('node:fs');
+  await generate.load({ drawings: true });
+  const QD = JSON.parse(fs.readFileSync(new URL('../gen3d-model/drawings.json', import.meta.url), 'utf8'));
+  const draw = k => QD[k].map(([xs, ys]) => xs.map((x, i) => ({ x, y: ys[i] })));
+  let right = 0;
+  for (const k of Object.keys(QD)) { const d = generate.spec(draw(k), { seed: 3 }).drawn; if (d && d.name === k) right++; }
+  assert.ok(right >= 20, `real drawings are made as the things drawn (${right} of ${Object.keys(QD).length})`);
+  const cat = generate.spec(draw('cat'), { seed: 3 });
+  assert.equal(cat.domain, 'creature', 'a drawn cat comes from the creature builder');
+  assert.ok(generate.spec({ strokes: draw('cat') }, { seed: 3 }).drawn, 'a drawing given as { strokes } is named too');
+  assert.ok(!generate.spec(draw('cat'), { seed: 3, doodle: false }).drawn, 'doodle: false leaves it to the network');
+  assert.ok(generate.spec(draw('cat'), { seed: 3, mode: 'freeform' }).freeform, "mode: 'freeform' keeps the drawing itself");
+  assert.ok(!generate.spec({ prompt: 'a red car', sketch: draw('cat') }, { seed: 3 }).drawn, 'words with a drawing: the words say what it is');
+  const among = generate.spec(draw('guitar'), { seed: 3, among: ['guitar', 'violin'] }).drawn;
+  assert.equal(among && among.name, 'guitar', 'among narrows what it may be');
+  const circle = Array.from({ length: 25 }, (_, i) => ({ x: 50 + Math.cos(i / 24 * Math.PI * 2) * 40, y: 50 + Math.sin(i / 24 * Math.PI * 2) * 40 }));
+  assert.ok(!generate.spec([circle], { seed: 3 }).drawn, 'a circle stays a drawing');
+  const ch = generate.choices(draw('teapot'), { seed: 3 });
+  assert.ok(ch[0].drawn && ch[0].label === 'teapot' && ch.at(-1).freeform && ch.length === 4, `choices: the drawing model's guesses first, the drawing made solid last (${ch.map(c => c.label).join(', ')})`);
+  const obj = generate(draw('apple'), { seed: 3, res: 16 });
+  assert.equal(obj.userData.drawn && obj.userData.drawn.name, 'apple', 'the made thing says what was drawn');
+  console.log(`gs.models.generate: drawings named and made as things ok (${right} of ${Object.keys(QD).length})`);
+}
