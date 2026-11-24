@@ -598,7 +598,12 @@ T('maracas', 'music', .25, ['maracas', 'maraca', 'rattle', 'shaker'], [m('paint'
   })], { blend: .02 });
 
 // ================================================================ toys, games and sport
-T('ball', 'toys', .22, ['ball', 'balls', 'football', 'soccer ball', 'rubber ball', 'bouncy ball', 'volleyball'], [m('paint', '#f4f4f4'), m('paint', '#1a1a1c')], [ball(.5, 0, .5, 0, 0, { seg: 32 }), ...[[0, 1, 0], [.95, .5, 0], [-.95, .5, 0], [0, .5, .95], [0, .5, -.95], [.55, .9, .55], [-.55, .1, -.55]].map(([x, y, z]) => ball(.16, x * .41, y * .82 + (1 - y) * .09, z * .41, 1, { scale: [1, .5, 1] }))]);
+T('ball', 'toys', .22, ['ball', 'balls', 'football', 'soccer ball', 'rubber ball', 'bouncy ball', 'volleyball'], [m('paint', '#f4f4f4', { gloss: .5 }), m('paint', '#1a1a1c', { gloss: .5 })], [
+  ball(.5, 0, .5, 0, 0, { seg: 40 }),
+  ...[[0, 1, 1.618], [0, 1, -1.618], [0, -1, 1.618], [0, -1, -1.618], [1, 1.618, 0], [-1, 1.618, 0], [1, -1.618, 0], [-1, -1.618, 0], [1.618, 0, 1], [-1.618, 0, 1], [1.618, 0, -1], [-1.618, 0, -1]].map(v => {
+    const l = Math.hypot(...v), [nx, ny, nz] = v.map(q => q / l);
+    return ext(around(5, () => .17), .03, nx * .49, .5 + ny * .49, nz * .49, 1, { rot: [Math.atan2(-ny, nz), Math.asin(nx), 0], bevel: .008 });
+  })]);
 T('basketball', 'sports', .24, ['basketball', 'netball'], [m('rubber', '#d8682a'), m('plastic', '#1a1a1c')], [
   ball(.5, 0, .5, 0, 0, { seg: 40 }), tor(.5, .012, 0, .5, 0, 1, { seg: 6, tubSeg: 48 }), tor(.5, .012, 0, .5, 0, 1, { rot: [PI / 2, 0, 0], seg: 6, tubSeg: 48 }),
   ...[-1, 1].map(s => tor(.4, .012, s * .3, .5, 0, 1, { rot: [0, 0, PI / 2], seg: 6, tubSeg: 40 }))]);
@@ -609,12 +614,19 @@ T('rugby ball', 'sports', .3, ['rugby ball', 'american football'], [m('leather',
   lathe(smooth([[0, 0], [.08, .06], [.2, .22], [.27, .38], [.29, .5], [.27, .62], [.2, .78], [.08, .94], [0, 1]], 2), 0, { seg: 48, ribs: 4, rib: .025, ribSharp: 3, rot: [0, 0, -PI / 2], at: [-.5, .3, 0] }),
   box(.26, .018, .03, 0, .585, 0, 1, { round: .006 }), ...[-.1, -.06, -.02, .02, .06, .1].map(x => box(.014, .02, .08, x, .586, 0, 1, { round: .004 }))]);
 T('beach ball', 'toys', .4, ['beach ball', 'balloon ball'], [m('stripes', '#e8343a', { stripe: '#f4f4f4', angle: 0, count: 1 })], [ball(.5, 0, .5, 0, 0, { seg: 32, uv: [3, 1] })]);
-T('teddy bear', 'toys', .35, ['teddy bear', 'teddy', 'toy bear', 'stuffed animal', 'plush', 'soft toy', 'cuddly toy'], [m('fabric', '#a8703a'), m('plastic', '#1a1a1c'), m('fabric', '#d8b08a')], [
+T('teddy bear', 'toys', .35, ['teddy bear', 'teddy', 'toy bear', 'stuffed animal', 'plush', 'soft toy', 'cuddly toy'], [m('fabric', '#a8703a'), m('plastic', '#1a1a1c', { gloss: .8 }), m('fabric', '#d8b08a'), m('fabric', '#c8243a')], [
   sball(.28, 0, .3, 0, 0, { scale: [1, 1.1, .9] }), sball(.22, 0, .7, .02), sball(.08, -.17, .9, 0), sball(.08, .17, .9, 0), sball(.1, -.25, .1, .12), sball(.1, .25, .1, .12), sball(.09, -.3, .42, .05), sball(.09, .3, .42, .05),
-  sball(.08, 0, .66, .2, 2), ball(.03, -.08, .76, .19, 1), ball(.03, .08, .76, .19, 1), ball(.03, 0, .69, .28, 1)], { blend: .05 });
+  sball(.08, 0, .66, .2, 2), sball(.18, 0, .3, .1, 2, { scale: [1, 1.1, .5] }),
+  ...[-1, 1].flatMap(s => [ball(.05, s * .17, .9, .045, 2, { scale: [1, 1, .4], seg: 14 }), ball(.06, s * .25, .1, .215, 2, { scale: [1, 1, .3], seg: 14 }), ball(.032, s * .08, .76, .19, 1, { seg: 14 })]),
+  ball(.035, 0, .7, .275, 1, { scale: [1.3, 1, 1], seg: 14 }), sweep([[0, .69, .275], [0, .63, .27], [-.03, .61, .26], [0, .63, .27], [.03, .61, .26]], .006, 1, { sides: 4, smooth: 2 }),
+  ...[-1, 1].map(s => cone(.06, .12, s * .14, .5, .2, 3, { rot: [0, 0, s * PI / 2], scale: [1, 1, .5], seg: 12 })), ball(.035, 0, .5, .21, 3, { seg: 12 })], { blend: .05 });
 T('rubber duck', 'toys', .1, ['rubber duck', 'rubber ducky', 'duck toy', 'bath duck'], [m('plastic', '#f2d43a'), m('plastic', '#e87a1a'), m('plastic', '#1a1a1c')], [sball(.38, 0, .32, 0, 0, { scale: [1.3, .85, 1] }), sball(.22, .2, .72, 0), S(cone(.1, .16, .4, .7, 0, 1, { rot: [0, 0, -Math.PI / 2], scale: [1, 1, .5] })), ball(.035, .34, .8, .12, 2), ball(.035, .34, .8, -.12, 2), sball(.1, -.42, .45, 0, 0, { scale: [1, .6, 1] })], { blend: .08 });
 T('dice', 'toys', .05, ['dice', 'die', 'cube'], [m('plastic', '#f4f4f4'), m('plastic', '#1a1a1c')], [box(1, 1, 1, 0, .5, 0, 0, { round: .15 }), ball(.09, 0, .5, .48, 1), ...[[-.25, .25], [.25, -.25]].map(([x, z]) => ball(.09, x, 1, z, 1)), ...[[-.25, .75], [0, .5], [.25, .25]].map(([z, y]) => ball(.09, .48, y, z, 1))]);
-T('kite', 'toys', .8, ['kite', 'kites'], [m('fabric', '#e8343a'), m('wood', '#c8a06a'), m('fabric', '#2a6ab8')], [ext([[0, 1], [.35, .62], [0, 0], [-.35, .62]], .01, 0, 0, 0), box(.01, 1, .01, 0, .5, .01, 1), box(.7, .01, .01, 0, .62, .01, 1), ...[.1, .25, .4].map((y, i) => ext([[0, 0], [.05, .04], [0, .08], [-.05, .04]], .01, (i % 2 ? .04 : -.04), -y, 0, 2))]);
+T('kite', 'toys', .8, ['kite', 'kites'], [m('fabric', '#e8343a'), m('wood', '#c8a06a'), m('fabric', '#2a6ab8'), m('fabric', '#f0c020')], [
+  ext([[0, 1], [.35, .62], [0, .62]], .008, 0, 0, 0, 0, { bevel: 0 }), ext([[0, 1], [0, .62], [-.35, .62]], .008, 0, 0, 0, 2, { bevel: 0 }), ext([[0, .62], [.35, .62], [0, 0]], .008, 0, 0, 0, 2, { bevel: 0 }), ext([[0, .62], [0, 0], [-.35, .62]], .008, 0, 0, 0, 0, { bevel: 0 }),
+  box(.012, 1, .012, 0, .5, .01, 1, { round: 0 }), box(.7, .012, .012, 0, .62, .01, 1, { round: 0 }), ...[[0, 1], [.35, .62], [0, 0], [-.35, .62]].map(([x, y], i, A) => { const [x2, y2] = A[(i + 1) % 4]; return cap([x, y, 0], [x2, y2, 0], .005, 1, { seg: 4 }); }),
+  sweep([[0, 0, 0], [.04, -.1, 0], [-.03, -.2, 0], [.04, -.3, 0], [-.02, -.42, 0]], .004, 1, { sides: 4, smooth: 3 }),
+  ...[[.035, -.1], [-.02, -.2], [.035, -.3]].flatMap(([x, y], i) => [-1, 1].map(s => ext([[0, 0], [s * .06, .03], [s * .06, -.03]], .008, x, y, 0, i % 2 ? 3 : 2, { bevel: .002 })))]);
 T('balloon', 'toys', .3, ['balloon', 'balloons', 'party balloon'], [m('plastic', '#e8343a', { gloss: 1 }), m('fabric', '#f4f4f4')], [
   R(lathe(smooth([[0, .3], [.08, .33], [.22, .43], [.3, .6], [.29, .78], [.2, .92], [0, .97]]), 0, { seg: 40 })), cylT(.02, .045, .05, 0, .29, 0), ball(.025, 0, .265, 0),
   ...[0, 1, 2, 3].map(i => cap([.04 * Math.sin(i * 1.6), .26 - i * .065, 0], [.04 * Math.sin((i + 1) * 1.6), .26 - (i + 1) * .065, 0], .005, 1))]);
@@ -930,8 +942,10 @@ T('ammo box', 'tools', .4, ['ammo box', 'ammo crate', 'ammo', 'ammunition', 'amm
   box(.9, .5, .4, 0, .25, 0, 0, { round: .03 }), box(.92, .06, .42, 0, .5, 0, 1), cap([-.15, .58, 0], [.15, .58, 0], .02, 1), box(.5, .07, .02, 0, .3, .2, 2), ...[-.3, .3].map(x => box(.06, .1, .04, x, .44, .21, 1))]);
 T('jetpack', 'space', .6, ['jetpack', 'jet pack', 'rocket pack', 'rocket backpack'], [m('brushed', '#c8ced6'), m('leather', '#3a2a1a'), m('gunmetal', '#2a2c30'), m('crystal', '#f8a030', { glow: 2.5 })], [
   ...[-1, 1].flatMap(s => [cap([s * .15, .5, 0], [s * .15, .95, 0], .13), cylT(.06, .09, .1, s * .15, .32, 0, 2), S(cone(.07, .26, s * .15, .3, 0, 3, { rot: [PI, 0, 0] }))]), box(.5, .55, .08, 0, .72, .16, 1, { round: .03 }), box(.12, .3, .1, 0, .72, 0, 2)]);
-T('hoverboard', 'toys', 1, ['hoverboard', 'hover board', 'flying skateboard', 'hover skateboard'], [m('paint', '#e8478a'), m('gunmetal', '#2a2c30'), m('crystal', '#4ad8ff', { glow: 2 })], [
-  box(1, .05, .3, 0, .3, 0, 0, { round: .02 }), ...[-.32, .32].flatMap(x => [cyl(.1, .05, x, .255, 0, 1), cyl(.08, .012, x, .225, 0, 2)]), box(.7, .012, .04, 0, .33, 0, 2)]);
+T('hoverboard', 'toys', 1, ['hoverboard', 'hover board', 'flying skateboard', 'hover skateboard'], [m('paint', '#e8478a', { gloss: .7 }), m('gunmetal', '#2a2c30'), m('crystal', '#4ad8ff', { glow: 2 }), m('rubber', '#1a1a1c')], [
+  sweep([[-.5, .34, 0], [-.44, .31, 0], [-.3, .3, 0], [.3, .3, 0], [.44, .31, 0], [.5, .34, 0]], [.08, .13, .15, .15, .13, .08], 0, { flat: [1, .16], sides: 28, smooth: 4, normal: [0, 1, 0] }),
+  ...[-1, 1].flatMap(s => [cyl(.11, .05, s * .3, .255, 0, 1, { seg: 32 }), cyl(.085, .012, s * .3, .226, 0, 2, { seg: 32 }), tor(.1, .008, s * .3, .232, 0, 2, { seg: 4, tubSeg: 32 }), box(.2, .006, .2, s * .26, .326, 0, 3, { round: .02 })]),
+  box(.7, .01, .015, 0, .3, .15, 2, { round: 0 }), box(.7, .01, .015, 0, .3, -.15, 2, { round: 0 })]);
 T('laser sword', 'treasure', 1.1, ['laser sword', 'energy sword', 'plasma sword', 'light sword', 'beam sword', 'lightsaber', 'light saber', 'laser blade'], [m('brushed', '#c8ced6'), m('crystal', '#4ad8ff', { glow: 3 }), m('gunmetal', '#2a2c30')], [
   cyl(.04, .28, 0, .14, 0), ...[.06, .12, .18].map(y => cyl(.043, .02, 0, y, 0, 2)), cylT(.05, .042, .05, 0, .3, 0), cap([0, .32, 0], [0, 1.1, 0], .028, 1)]);
 T('power up', 'toys', .5, ['power up', 'power-up', 'powerup', 'power ups', 'bonus box', 'boost', 'mystery box', 'lucky box'], [m('crystal', '#f8c83a', { glow: .8 }), m('plastic', '#ffffff', { glow: 1.5 })], [
@@ -988,8 +1002,10 @@ T('armour', 'clothes', 1.8, ['armour', 'armor', 'suit of armour', 'suit of armor
   box(.6, .04, .3, 0, .02, -.02, 1)]);
 T('cloak', 'clothes', 1.4, ['cloak', 'cloaks', 'cape', 'capes', 'robe', 'hooded cloak', 'wizard robe', 'mantle', 'poncho'], [m('fabric', '#4a2a6a'), m('brushed', '#e2b84b')], [
   lathe(smooth([[0, .98], [.13, .97], [.17, .88], [.2, .72], [.3, .3], [.38, .02], [.35, 0], [.27, .3], [.17, .72], [.14, .86], [.1, .92], [0, .92]], 3), 0, { seg: 36 }), ball(.13, 0, .98, -.03, 0, { scale: [1, 1.1, 1] }), ball(.03, 0, .82, .2, 1)]);
-T('boomerang', 'toys', .4, ['boomerang', 'boomerangs'], [m('wood', '#c88a4a'), m('paint', '#c8343a')], [
-  ext([[-.52, .3], [-.44, .22], [0, .5], [.44, .22], [.52, .3], [0, .64]], .05, 0, 0, 0, 0, { bevel: .015 }), box(.05, .14, .056, -.3, .41, 0, 1, { rot: [0, 0, -1.0], round: .005 }), box(.05, .14, .056, .3, .41, 0, 1, { rot: [0, 0, 1.0], round: .005 })]);
+T('boomerang', 'toys', .4, ['boomerang', 'boomerangs'], [m('wood', '#c88a4a', { gloss: .5 }), m('paint', '#c8343a'), m('paint', '#f4f0e4')], [
+  sweep([[-.52, .26, 0], [-.36, .4, 0], [-.16, .54, 0], [0, .6, 0], [.16, .54, 0], [.36, .4, 0], [.52, .26, 0]], [.05, .07, .075, .075, .075, .07, .05], 0, { flat: [1, .3], sides: 20, smooth: 4, normal: [0, 0, 1] }),
+  ...[-1, 1].flatMap(s => [.14, .3].map(t => box(.04, .15, .05, s * (.2 + t * .6), .58 - t * .8 + (t < .2 ? .02 : 0), 0, 1, { rot: [0, 0, s * (.6 + t)], round: .005 }))),
+  ...Array.from({ length: 7 }, (_, i) => { const x = -.3 + i * .1; return cyl(.012, .05, x, .6 - .5 * x * x - .03, 0, 2, { rot: [PI / 2, 0, 0], seg: 10 }); })]);
 T('slingshot', 'toys', .3, ['slingshot', 'sling shot', 'slingshots', 'sling'], [m('wood', '#7a4e2a'), m('rubber', '#c8343a'), m('leather', '#5a3a22')], [
   cap([0, 0, 0], [0, .45, 0], .045), cap([0, .45, 0], [-.18, .85, 0], .04), cap([0, .45, 0], [.18, .85, 0], .04), cap([-.18, .82, 0], [0, .72, .14], .012, 1), cap([.18, .82, 0], [0, .72, .14], .012, 1), box(.08, .05, .03, 0, .72, .15, 2, { round: .015 })]);
 T('button', 'home', .3, ['button', 'buttons', 'big red button', 'red button', 'push button', 'arcade button', 'switch button'], [m('gunmetal', '#3a3c40'), m('plastic', '#e0282a', { clear: 1, rough: .2 }), m('paint', '#e8c020')], [
