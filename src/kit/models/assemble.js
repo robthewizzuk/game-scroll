@@ -532,7 +532,7 @@ export function assemble(spec, opts = {}, _depth = 0) {
       mesh.userData.materialSlot = 0;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
-      if (wr) wear(mesh, { split: false, ...(typeof wr === 'object' ? wr : {}) });
+      if (wr) wear(mesh, { split: false, shared: true, ...(typeof wr === 'object' ? wr : {}) });
       root.add(mesh);
       root.userData.slots = [0];
     } else root = built;
