@@ -94,12 +94,18 @@ function unpack(raw) {
   };
 }
 
+// (the inputs that are 0 are left out: after a ReLU about half of them, and most of a prompt's own inputs. Adding w * 0 to
+// a sum leaves it as it was, to the last bit, unless the sum is still -0; a row whose bias is -0 is summed in full)
+const NZ = new Int32Array(1024);
 function matvecAdd(x, W, b, outDim, inDim) {
-  const out = new Float32Array(outDim);
+  const out = new Float32Array(outDim), nz = inDim <= NZ.length ? NZ : new Int32Array(inDim);
+  let m = 0;
+  for (let c = 0; c < inDim; c++) if (x[c] !== 0) nz[m++] = c;
   for (let r = 0; r < outDim; r++) {
     let sum = b[r];
     const row = r * inDim;
-    for (let c = 0; c < inDim; c++) sum += W[row + c] * x[c];
+    if (Object.is(sum, -0)) for (let c = 0; c < inDim; c++) sum += W[row + c] * x[c];
+    else for (let k = 0; k < m; k++) { const c = nz[k]; sum += W[row + c] * x[c]; }
     out[r] = sum;
   }
   return out;
@@ -115,6 +121,17 @@ function sigmoidInPlace(v) {
 
 /** The network on one input: { yc, zk, zj } (zj: the item head, a score for every thing it can make). */
 export function runForward(net, x) {
+  // (the same input again, as a thing made in a few frames is asked for again each frame: the same answer, copied)
+  let h = 2166136261; const u = new Uint32Array(x.buffer, x.byteOffset, x.byteLength >> 2);
+  for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 16777619);
+  const kept = FORWARD.get(h), copy = f => ({ ...f, yc: f.yc.slice(), zk: f.zk.slice(), ...(f.zj ? { zj: f.zj.slice() } : {}) });
+  if (kept && kept.net === net && kept.x.length === x.length && kept.x.every((v, i) => Object.is(v, x[i]))) return copy(kept.f);
+  const f = forward(net, x);
+  FORWARD.set(h, { net, x: Float32Array.from(x), f: copy(f) }); if (FORWARD.size > 256) FORWARD.delete(FORWARD.keys().next().value);
+  return f;
+}
+const FORWARD = new Map();
+function forward(net, x) {
   const { W, inDim, hidden, outCont, outCat, version, protoTemp } = net;
   const h1 = matvecAdd(x, W.w1, W.b1, hidden, inDim);
   for (let i = 0; i < hidden; i++) if (h1[i] < 0) h1[i] = 0;

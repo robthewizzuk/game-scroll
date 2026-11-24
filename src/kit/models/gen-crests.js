@@ -3,6 +3,7 @@
 // (circles, ellipses, polygons, thick lines, stars), traced to outlines with d3-contour: the outer edges and their holes,
 // as three Shapes to extrude. Drawn on a square from -1 to 1, y up, about filling it.
 import { contours } from 'd3-contour';
+import { pause, built } from '../slices.js';
 
 const N = 128;   // (the grid: a crest a few centimetres across shows nothing finer)
 
@@ -140,7 +141,7 @@ export function crestFor(text) {
 /** A crest's mask: an N x N grid (row 0 at the top), 1 inside. */
 export function crestMask(name, n = N) {
   const key = name + '|' + n; let m = MASKS.get(key);
-  if (!m) { m = maskOf(name, n); keep(MASKS, key, m); }
+  if (!m) { pause('Models'); try { m = maskOf(name, n); keep(MASKS, key, m); } finally { built(); } }   // (kept: while a thing loads, a frame may go by before it: slices.js)
   return m.slice();
 }
 // (worked out once a crest and size: a shield with a lion on it made again draws the same lion; at most a few dozen kept)
@@ -148,10 +149,9 @@ const MASKS = new Map(), OUTLINES = new Map(), KEEP = 48;
 function keep(map, key, v) { map.set(key, v); if (map.size > KEEP) map.delete(map.keys().next().value); return v; }
 // a mask's outlines, and those of it grown by r cells, kept by what is in the mask (the same crest or the same animal
 // seen from its side: the same outlines, bit for bit)
+const hashOf = (a, h = 2166136261) => { const u = new Uint32Array(a.buffer, a.byteOffset, a.byteLength >> 2); for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 16777619); return (h >>> 0) + ':' + u.length; };
 function outlinesKept(m, n, r) {
-  let h = 2166136261 ^ n; const u = new Uint32Array(m.buffer, m.byteOffset, m.length);
-  for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 16777619);
-  const key = h + '|' + m.length + '|' + r; let out = OUTLINES.get(key);
+  const key = hashOf(m, 2166136261 ^ n) + '|' + r; let out = OUTLINES.get(key);
   if (!out) out = keep(OUTLINES, key, outlinesOf(r ? grow(m, n, r) : m, n));
   return out;
 }
@@ -241,13 +241,20 @@ export function silhouetteMask(object, n = N) {
   object.updateMatrixWorld(true);
   const tris = trianglesOf(object);
   if (!tris.length) return { mask: new Float32Array(n * n), side: 'front' };
+  const key = hashOf(tris, 2166136261 ^ n), kept = SILHOUETTES.get(key);   // (the same thing again: the same outline)
+  if (kept) return { mask: kept.mask.slice(), side: kept.side };
   let best = null;
-  for (const [side, u, v, flip] of [['front', 0, 1, 1], ['side', 2, 1, -1]]) {   // (x up y from the front; z up y from the side, its front to the right)
-    const mask = fill(tris, n, u, v, flip), area = mask.reduce((s, q) => s + q, 0);
-    if (!best || area > best.area * 1.15) best = { mask, side, area };
-  }
+  pause('Models');
+  try {
+    for (const [side, u, v, flip] of [['front', 0, 1, 1], ['side', 2, 1, -1]]) {   // (x up y from the front; z up y from the side, its front to the right)
+      const mask = fill(tris, n, u, v, flip), area = mask.reduce((s, q) => s + q, 0);
+      if (!best || area > best.area * 1.15) best = { mask, side, area };
+    }
+    keep(SILHOUETTES, key, { mask: best.mask.slice(), side: best.side });
+  } finally { built(); }
   return { mask: best.mask, side: best.side };
 }
+const SILHOUETTES = new Map();
 /**
  * How much of each side a made thing covers, in square metres: { front, side, top } (rays-free: its triangles laid flat on
  * each plane, on a coarse grid). A table covers little of its front (legs) and all of its top.
@@ -319,7 +326,16 @@ function noBack(geo) {
   g.clearGroups(); if (g !== geo) geo.dispose();
   return g;
 }
-export function crestLayers(mask, n, size, depth, { Shape, Path, ExtrudeGeometry, ShapeGeometry }, o = {}) {
+export function crestLayers(mask, n, size, depth, three, o = {}) {
+  // (kept by everything they are made from, and handed out as copies: the one asking moves and bends them)
+  const key = hashOf(mask, 2166136261 ^ n) + '|' + size + '|' + depth + '|' + o.edge + '|' + o.field, copy = L => L && { crest: L.crest?.clone() ?? null, edge: L.edge?.clone() ?? null, field: L.field?.clone() ?? null, size: { ...L.size } };
+  if (LAYERS.has(key)) return copy(LAYERS.get(key));
+  pause('Models');
+  let L; try { L = layersOf(mask, n, size, depth, three, o); keep(LAYERS, key, L); } finally { built(); }
+  return copy(L);
+}
+const LAYERS = new Map();
+function layersOf(mask, n, size, depth, { Shape, Path, ExtrudeGeometry, ShapeGeometry }, o) {
   const w = weightOf(mask, n); if (!w) return null;
   const k = size / Math.max(w.w, w.h), cx = w.x + .5, cy = w.y + .5;
   // (each outline tried on its own: one that does not triangulate, a ring that touches itself, loses its holes, then
