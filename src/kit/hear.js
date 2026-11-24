@@ -270,6 +270,9 @@ export class Voice {
 function webRecognition(language, justAsk = false) {
   const R = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
   if (!R) return null;
+  // a browser driven by the checks (playwright) has the class, but its start() kills the whole page there (no speech
+  // service in the test browser): it can't listen, so it says so and the game shows its touch way
+  if (typeof navigator !== 'undefined' && navigator.webdriver) return null;
   const dev = !!(import.meta.env && import.meta.env.DEV);
   const local = 'processLocally' in R.prototype;
   if (!local && !dev) return null;
