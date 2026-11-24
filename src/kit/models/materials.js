@@ -51,7 +51,7 @@ export function bakeSet(nameOrGraph, look, size, seed) {
 /**
  * A material made from a recipe (recipes.js NAMES: wood, brick, concrete, metal, rust, paint, hull,
  * corrugated, asphalt, epoxy, galvanised, diamond, brushed, gunmetal, plastic, tarp, fabric, snow, stripes,
- * emblem, scales, crystal, runes...) or a bounded blend graph object (graph.js / materialGraph()).
+ * emblem, scales, crystal, runes, pattern...) or a bounded blend graph object (graph.js / materialGraph()).
  * Options: the recipe's colours (colour, dark, mortar, rust, under, vein...), wear (paint, hull,
  * corrugated, stripes: 0..1, chips, stains and rust runs), seed (another pattern), repeat ([u, v] tiles across the mesh's UVs), size
  * (texture pixels, 256), depth (parallax depth on WebGPU), and on WebGPU: closeUp (true: finest detail

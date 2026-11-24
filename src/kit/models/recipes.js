@@ -549,5 +549,62 @@ export const RECIPES = {
       return { col, rough: O.sub(O.add(.62, O.mul(fine, .12)), O.mul(brown, .12)), metal: 0, h: O.clamp(O.sub(O.add(.6, O.mul(fine, .15)), O.add(O.mul(hole, .4), O.mul(crack, .2)))) };
     },
   },
+  // printed and woven patterns a prompt names (gen-patterns.js: 'a camo car', 'a polka dot mug', 'a checkered vase', 'a
+  // tartan scarf', 'a leopard print hat', 'a zebra striped sofa', 'a rainbow umbrella', 'a glittery crown'): kind 0 camo
+  // (three layers of blotches), 1 dots, 2 checks, 3 tartan (wide bands both ways, a thin line over them), 4 leopard
+  // (rosettes: a broken dark ring round a darker middle), 5 zebra (wavy stripes), 6 tiger (thinner broken stripes), 7
+  // rainbow (bands of colour), 8 glitter (flakes that catch the light), 9 gingham (a woven check: half where one band crosses);
+  // colour the ground, a b c the pattern's own, count how many across a tile, gloss 0 (cloth) .. 1 (glazed). Only words pick
+  // it (words: true): the network's list of recipes (NET_NAMES) is as it was taught, so what it makes is unchanged
+  pattern: {
+    words: true, metal: true, P: 4, look: { colour: '#5d6b3a', a: '#3a4428', b: '#8a7a52', c: '#1f2218', kind: 0, count: 4, gloss: .3 },
+    nums: { kind: 1, count: 1, gloss: 1 },
+    f(O, p, k) {
+      const kind = Math.round(Number.isFinite(k.kind) ? k.kind : 0), n0 = Math.max(1, Math.min(16, Math.round(Number.isFinite(k.count) ? k.count : 4)));
+      const n = kind === 1 || kind === 2 ? 2 * Math.ceil(n0 / 2) : n0;   // (dots and checks repeat every two: an even count, so a tile meets the next)
+      const gloss = Math.max(0, Math.min(1, Number.isFinite(k.gloss) ? k.gloss : .3)), fine = O.fbm(O.scale(p, 16), 64, 2, 31);
+      const q = O.scale(p, n / 4), fx = O.sub(O.fract(O.x(q)), .5), fy = O.sub(O.fract(O.y(q)), .5);
+      let col = k.colour, metal = O.num(0), rough = O.num(.85 - gloss * .6), h = O.num(.5);
+      if (kind === 0) {   // camo: blotches of three colours over the ground, edges a little ragged
+        const lay = (s, t) => O.smooth(t - .015, t + .015, O.add(O.fbm(O.scale(p, 1), 4, 4, s), O.mul(O.sub(fine, .5), .04)));
+        col = O.mixc(O.mixc(O.mixc(col, k.a, lay(5, .5)), k.b, lay(6, .56)), k.c, lay(7, .6));
+      } else if (kind === 1) {   // dots in rows, every other row set half across
+        const gx = O.sub(O.fract(O.add(O.x(q), O.mul(O.step(.5, O.fract(O.mul(O.y(q), .5))), .5))), .5);
+        const dot = O.sub(1, O.smooth(.2, .23, O.sqrt(O.add(O.mul(gx, gx), O.mul(fy, fy)))));
+        col = O.mixc(col, k.a, dot); h = O.add(.5, O.mul(dot, .04));
+      } else if (kind === 2) {   // checks
+        const ck = O.abs(O.sub(O.step(.5, O.fract(O.mul(O.x(q), .5))), O.step(.5, O.fract(O.mul(O.y(q), .5)))));
+        col = O.mixc(col, k.a, ck);
+      } else if (kind === 3 || kind === 9) {   // tartan and gingham: bands both ways, crossing darker; tartan a thin line too
+        const band = v => O.sub(1, O.smooth(kind === 9 ? .22 : .16, kind === 9 ? .25 : .19, O.abs(v))), bx = band(fx), by = band(fy);
+        if (kind === 9) col = O.mixc(O.mixc(col, k.a, O.mul(O.add(bx, by), .5)), k.a, O.mul(O.mul(bx, by), 1));
+        else {
+          const thin = O.max(O.sub(1, O.smooth(.02, .035, O.abs(O.sub(O.abs(fx), .38)))), O.sub(1, O.smooth(.02, .035, O.abs(O.sub(O.abs(fy), .38)))));
+          col = O.mixc(O.mixc(O.mixc(col, k.a, O.mul(O.add(bx, by), .55)), k.b, O.mul(O.mul(bx, by), .7)), k.c, thin);
+        }
+        col = O.mulc(col, O.add(.9, O.mul(O.fract(O.mul(O.add(O.x(p), O.y(p)), 48)), .14)));   // (the twill's fine diagonal)
+      } else if (kind === 4) {   // leopard: rosettes over a tan ground
+        const c1 = O.cells(O.scale(p, n / 2), n * 2, 41, .85), wob = O.mul(O.sub(O.fbm(O.scale(p, 8), 32, 2, 43), .5), .16);
+        const r = O.add(c1.d, wob), ring = O.mul(O.sub(1, O.smooth(.3, .36, r)), O.smooth(.17, .23, r)), mid = O.sub(1, O.smooth(.15, .2, r));
+        const broken = O.step(.32, O.fbm(O.scale(p, 6), 24, 2, 44));
+        col = O.mixc(O.mixc(col, k.b, mid), k.a, O.mul(ring, broken));
+      } else if (kind === 5 || kind === 6) {   // zebra and tiger: stripes across, bent by noise; tiger's thinner, broken
+        const warp = O.add(O.mul(O.fbm(O.scale(p, .5), 2, 2, 51), 1.3), O.mul(O.fbm(O.scale(p, 2), 8, 2, 53), .22)), t = O.fract(O.add(O.mul(O.y(p), n / 4), warp));
+        let m = O.sub(1, O.smooth(kind === 5 ? .26 : .14, kind === 5 ? .3 : .18, O.abs(O.sub(t, .5))));
+        if (kind === 6) m = O.mul(m, O.step(.38, O.fbm(O.scale(p, 3), 12, 2, 52)));
+        col = O.mixc(col, k.a, m);
+      } else if (kind === 7) {   // rainbow: bands of red, orange, yellow, green, blue, violet down it
+        const t = O.fract(O.mul(O.y(p), n / 4)), hue = ['#d8302e', '#ec8a24', '#f0d23a', '#3aa852', '#2a6ad8', '#7a3ab8'].map(c => O.rgb(c));
+        col = hue[0]; for (let i = 1; i < 6; i++) col = O.mixc(col, hue[i], O.step(i / 6, t));
+      } else if (kind === 8) {   // glitter: flakes that catch the light, metal and smooth, over the ground
+        const f = O.cells(O.scale(p, 24), 96, 61, .95), flake = O.mul(O.step(.55, f.id), O.sub(1, O.smooth(.18, .3, f.d)));
+        col = O.mixc(O.mulc(col, .8), O.mulc(k.colour, 1.6), O.mul(flake, O.add(.4, O.mul(f.id, .6))));
+        metal = O.mul(flake, .9); rough = O.sub(.5, O.mul(flake, .35));
+      }
+      return { col: O.mulc(col, O.add(.95, O.mul(fine, .08))), rough, metal, h };
+    },
+  },
 };
 export const NAMES = Object.keys(RECIPES);
+/** The recipes the network knows, in the order it was taught (a recipe only words pick is not one of them). */
+export const NET_NAMES = NAMES.filter(n => !RECIPES[n].words);

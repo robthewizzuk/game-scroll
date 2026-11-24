@@ -450,13 +450,24 @@ import * as T from 'three';
   { const [, drum] = crest('a drum with a moon on it'), [, tent] = crest('a tent with a lion on it'), [wardrobe, robe] = crest('a wardrobe with a horse on it');
     assert.ok(drum?.side === 'front' && tent?.side === 'front' && robe?.face[0] > .8 && wardrobe.getObjectByName('emblem field'),
       `drum ${JSON.stringify(drum)}, tent ${JSON.stringify(tent)}, wardrobe ${JSON.stringify(robe)}: crests where they can be seen`); }
+  // pattern words: the thing as named, its main material the pattern (gen-patterns.js); an animal or a thing named so stays it
+  { const mug = generate.spec('a polka dot mug', { seed: 1 }), tank = generate.spec('a desert camo tank', { seed: 1 }), crate = generate.spec('a pink camo crate', { seed: 1 });
+    const shirt = generate.spec('a red gingham shirt', { seed: 1 }), two = generate.spec('a blue and white polka dot mug', { seed: 1 });
+    assert.ok(mug.kind === 'mug' && mug.pattern === 'dots' && mug.materials[0][0] === 'pattern' && !mug.unknown, `a polka dot mug: ${JSON.stringify(mug.materials?.[0])}`);
+    assert.ok(tank.kind === 'tank' && tank.materials?.main?.[0] === 'pattern' && tank.materials.main[1].colour === '#c8b08a', 'a desert camo tank: a tank in desert camo');
+    assert.ok(crate.materials?.main?.[1]?.colour === '#ec7fae', 'a pink camo crate: pink camo');
+    assert.ok(shirt.pattern === 'gingham' && shirt.materials[0][1].a === '#c82d2d', 'a red gingham shirt: red checks');
+    assert.ok(two.materials[0][1].colour !== two.materials[0][1].a && two.pattern === 'dots', 'a blue and white polka dot mug: two colours');
+    assert.equal(generate.spec('a zebra', { seed: 1 }).domain, 'creature', 'a zebra is the animal');
+    assert.ok(!generate.spec('a rainbow', { seed: 1 }).pattern, 'a rainbow is the rainbow, not a pattern');
+    assert.equal(generate.spec('a zebra print sofa', { seed: 1 }).pattern, 'zebra', 'a zebra print sofa: a sofa in zebra stripes'); }
   // every material recipe has a word that makes a thing of it (a recipe added with no word fails here)
   const { NAMES } = await import('../../src/kit/models/recipes.js');
   const WORD = { wood: 'wooden', planks: 'planked', bark: 'bark', palm: 'palm wood', brick: 'brick', stone: 'stone', cobbles: 'cobbled', tiles: 'tiled', concrete: 'concrete',
     metal: 'metal', rust: 'rusty', paint: 'painted', hull: 'riveted', corrugated: 'corrugated', asphalt: 'tarmac', epoxy: 'epoxy', galvanised: 'galvanised',
     diamond: 'diamond plate', brushed: 'steel', gunmetal: 'gunmetal', polymer: 'polymer', plastic: 'plastic', tarp: 'tarpaulin', cardboard: 'cardboard', rubber: 'rubber',
     carbon: 'carbon fibre', fabric: 'fabric', leather: 'leather', marble: 'marble', dirt: 'dirt', sand: 'sand', snow: 'snow', thatch: 'straw', skin: 'skin',
-    stripes: 'striped', emblem: 'heraldic', scales: 'scaled', crystal: 'crystal', runes: 'runic', peel: 'peel', seeded: 'seeded', crust: 'crusty' };
+    stripes: 'striped', emblem: 'heraldic', scales: 'scaled', crystal: 'crystal', runes: 'runic', peel: 'peel', seeded: 'seeded', crust: 'crusty', pattern: 'polka dot' };
   for (const r of NAMES) {
     assert.ok(WORD[r], `the recipe ${r} has a word in this test`);
     const sp = generate.spec(`a ${WORD[r]} apple`, { seed: 1 }), box = generate.spec(`a ${WORD[r]} crate`, { seed: 1 });
