@@ -42,7 +42,7 @@ under each one that went to a builder, `zoom` comes closer, `uv=` tries another 
 guesses, `simplify=0` draws sculpts unthinned, `shape=` makes drawings flat, puffy or round. Look at both backends.
 `drawings.json` holds one real drawing of each of 22 things from Google's Quick, Draw! (CC BY 4.0, quickdraw.withgoogle.com/data),
 as `[[xs, ys], ...]` a stroke: `sketch=qd:<name>` draws one, and the kit test checks a drawn thing is made as itself.
-The weights file (`src/kit/models/gen-model.js`) is about 720 KB as JavaScript (the weights written as base64), in
+The weights file (`src/kit/models/gen-model.js`) is about 880 KB as JavaScript (the weights written as base64), in
 its own chunk, loaded the first time a game asks for `generate`, with the word map (`gen-words.js`, about 70 KB).
 
 ## The word map
