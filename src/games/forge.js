@@ -234,6 +234,7 @@ function make(api) {
   function walk(dt, speed) { const c = creature(cust); if (c) c.move(dt, speed); }
 
   function go(s) { state = s; st = 0; }
+  const barText = () => (voice.listening ? voice.text : kb.text).trim();
   function say(text, s = 2.4) { msg = text; msgT = s; }
 
   // ---- forging
@@ -242,7 +243,7 @@ function make(api) {
     if (!text || !['wait', 'pick'].includes(state)) return;
     let dym = null;
     try { dym = generate.ready ? generate.didYouMean(text) : null; } catch { dym = null; }
-    if (dym && dym.choices.length > 1 && state === 'wait') { picks = { text, list: dym.choices.slice(0, 3) }; go('pick'); sounds.select(); return; }
+    if (dym && dym.choices.length > 1 && state === 'wait') { picks = { text, bar: barText(), list: dym.choices.slice(0, 3) }; go('pick'); sounds.select(); return; }
     forge(text);
   }
   function forge(text, from) {
@@ -532,8 +533,12 @@ function make(api) {
       if (state === 'idle') { nextCustomer(); generate.load({ drawings: true }).catch(() => {}); }
       t += dt; st += dt; time -= dt; msgT -= dt;
       const typed = kb.next(); if (typed) queued = typed;   // (entered while the forge is busy: made when it is free)
-      if (queued && state === 'wait') { const q = queued; queued = null; enter(q); }
       const spoken = voice.listening || voice.available ? voice.next() : null; if (spoken) queued = spoken;
+      if (state === 'pick') {   // (the player's own words win over "did you mean": the same words again are made as they are, new words are read afresh)
+        if (queued) { const q = queued, same = q === picks.text; queued = null; picks = null; go('wait'); if (same) forge(q); else enter(q); }
+        else if (barText() !== picks.bar) { picks = null; go('wait'); }   // (typing other words: the buttons go)
+      }
+      if (queued && state === 'wait') { const q = queued; queued = null; enter(q); }
       animate(dt);
       // the furnace breathes; it roars while it works
       furnaceGlow.emissiveIntensity = (state === 'forge' ? 3.4 : 2) + Math.sin(t * 7) * .25 + Math.sin(t * 13) * .15;
@@ -670,6 +675,7 @@ function make(api) {
   function barTap(x, y) {
     for (const k of buttons().list) if (x >= k.x && x <= k.x + k.s && y >= k.y && y <= k.y + k.s) {
       sounds.click();
+      if (state === 'pick' && k.id !== 'shelf') { picks = null; go('wait'); }   // (speaking or drawing instead of picking)
       if (k.id === 'mic') { if (voice.listening) voice.stop(); else voice.start(); }
       else if (k.id === 'draw') { if (draw && strokes.length) forgeDrawing(); else { draw = !draw; strokes = []; } }
       else if (k.id === 'shelf') showShelf = !showShelf;
@@ -692,7 +698,7 @@ function make(api) {
   function drawPicks(c) {
     const r0 = pickRects()[0];
     c.fillStyle = '#fff3dc'; c.font = `700 12px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillText(`Did you mean...`, W / 2, r0.y - 12);
+    c.fillText(`Did you mean... or press Forge`, W / 2, r0.y - 12);
     for (const r of pickRects()) {
       const g = c.createLinearGradient(0, r.y, 0, r.y + r.h); g.addColorStop(0, '#ffd27a'); g.addColorStop(1, '#d9822b');
       c.fillStyle = g; round(c, r.x, r.y, r.w, r.h, 10); c.fill();
