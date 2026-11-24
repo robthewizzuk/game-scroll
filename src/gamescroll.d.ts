@@ -5289,12 +5289,20 @@ export interface ModelsPart {
      * A word with no near thing is made as a stand-in of its own family, never another family's (a condor a bird, nachos bread): standIn: true on its swap.
      * later: people and monsters it cannot make yet ('a witch', 'a knight', 'a pirate'): "not known yet". generate() makes the nearest thing it can (a witch hat, a helmet, a pirate flag; swaps has it, later: true) and choices() offers the nearest few (standIn: the word).
      */
-    understood(input: Loose): { prompt: string; swaps: { word: string; as: string; colour?: string; spelt?: string; guess?: boolean; standIn?: boolean; later?: boolean }[]; thing: string | null; sure: boolean; unknown: string[]; later: string[] };
+    understood(input: Loose): { prompt: string; swaps: { word: string; as: string; colour?: string; spelt?: string; guess?: boolean; standIn?: boolean; later?: boolean; /** Taught by the player (generate.learn). */ learnt?: boolean }[]; thing: string | null; sure: boolean; unknown: string[]; later: string[] };
     spec(input: Loose, o?: Loose): AssetSpec;
     /** The best guesses, best first ("did you mean..."): up to n (3) things it can make, each with how sure it is of all it knows, and its spec (build one with gs.models.assemble(c.spec)). A drawing also gets itself made solid last ({ label: 'your drawing', freeform: true }). */
     choices(input: Loose, o?: Loose & { n?: number }): { label: string; domain: string; kind: string | null; confidence: number | null; freeform?: boolean; /** One of the everyday things (an apple, a teapot, a guitar), drawn as its code says. */ thing?: boolean; /** A stand-in for a person or monster it cannot make yet: that word ('witch'). */ standIn?: string; /** A drawing named by gs.doodle: confidence is how sure the drawing model is. */ drawn?: boolean; spec: AssetSpec }[];
     /** Which words of a prompt the network learned and which it never saw ('pumpkin'), so a game can say it doesn't know a thing. Plurals count as their word. */
     known(input: Loose): { known: string[]; unknown: string[] };
+    /** Whether to ask the player "did you mean": null when it is sure and read every word; else the words it guessed or could not read, and up to n (3) choices: its guess first, then that thing's kin (kin: true, its family or its animal kind) and the network's other guesses. */
+    didYouMean(input: Loose, o?: Loose & { n?: number }): { words: string[]; choices: { label: string; domain: string; kind: string | null; confidence: number | null; thing?: boolean; standIn?: string; /** One of the guess's kin, not the network's. */ kin?: boolean; spec: AssetSpec }[] } | null;
+    /** The player picked this for the prompt (a choice, or its label): the words that name the thing ('seal' of 'a big grey seal') are made as it from now on, on this device, in every game, and are sure. false when nothing was learnt (a drawing, a list, the thing the words already make, a pick it cannot make by name). */
+    learn(input: Loose, choice: string | { label: string; freeform?: boolean }): boolean;
+    /** Forgets what the player taught for these words, or everything taught. */
+    forget(words?: string): void;
+    /** What the player taught on this device: [words, thing], oldest first (200 at most). */
+    learnt(): [string, string][];
     /** generate() without stopping the game: the mesh and textures made in background workers, the rest a few ms a frame (share: 4). For a thing asked for during play. */
     make(input: Loose, o?: Loose & { share?: number }): Promise<Loose>;
     /** The things a game will ask for, made while its card loads (call in make() or reset()): asked for in play they come back at once, and their meshes and textures are kept on the phone for the next launch. Returns them in the list's order. */

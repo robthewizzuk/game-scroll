@@ -18,6 +18,7 @@ import { CREATURE_LIKES, CREATURE_SIZES } from './creature-shapes.js';
 import { Doodle, loadDoodle } from '../doodle.js';
 import { PROPS } from './props.js';
 import { patterned } from './gen-patterns.js';
+import { learnWords, forgetWords, learnt, withLearnt } from './gen-learn.js';
 import { clone as cloneRig } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 // (the simplifier comes in with the weights: a generated sculpt is thinned the same wherever it is made)
@@ -666,7 +667,8 @@ const LATER = {
 };
 const LATER_ONE = new Set(Object.keys(LATER).filter(k => !k.includes(' ')));
 function readPrompt(text) {
-  const net = model.get(), { words, map } = net, swaps = [];
+  const net = model.get(), { words, map } = net, taught = withLearnt(text), swaps = taught.swaps;   // (what the player taught first: gen-learn.js)
+  text = taught.text;
   if (!text || !map) return { prompt: text || '', swaps };
   const two = text.match(/([A-Za-z]+)[^A-Za-z]+([A-Za-z]+)[^A-Za-z]*$/), two1 = two && (two[1] + ' ' + two[2]).toLowerCase();
   if (two && LATER[two1] && LATER[two1].length && !LATER_ONE.has(two1)) {   // ('father christmas', 'a police officer': two words)
@@ -709,6 +711,8 @@ function readPrompt(text) {
     .replace(/\b(an?) ([a-z]+)/gi, (m, a, w) => put.has(w) ? (/^[aeiou]/i.test(w) ? a[0] + 'n' : a[0]) + ' ' + w : m);   // ('an otter': a dog)
   return { prompt: out, swaps };
 }
+// the words as asked with what the player taught put in ('a seal', taught to be a dog, is a dog to the creature builder too)
+const taughtIn = said => (said ? withLearnt(said).text : said);
 const read = input => { const t = promptOf(input); if (!t) return input; const r = readPrompt(t); return r.prompt === t ? input : withPrompt(input, r.prompt); };
 /**
  * A builder's thing (prop, weapon, vehicle, building, fort, creature, tree) keeps the builder's own materials, made for
@@ -1069,7 +1073,7 @@ export function generate(input, o = {}) {
     obj.userData.drawn = drawn;
     return obj;
   }
-  const said = o.said ?? promptOf(input);   // (the words as asked, before the word map: 'a wolf' is a wolf to the creature builder)
+  const said = taughtIn(o.said ?? promptOf(input));   // (the words as asked, before the word map: 'a wolf' is a wolf to the creature builder; what the player taught put in)
   input = read(input);
   const text = promptOf(input);
   if (text) {
@@ -1475,7 +1479,7 @@ generate.spec = function spec(input, o = {}) {
   if (o.same) { const { seed, ...rest } = o; o = { ...rest, same: true, vary: false }; }
   const drawn = drawnAs(input, o);
   if (drawn) return { ...spec(drawn.name, { ...o, doodle: false }), drawn };
-  const said = o.said ?? promptOf(input);
+  const said = taughtIn(o.said ?? promptOf(input));
   input = read(input);
   const many = manyOf(promptOf(input), said);   // (what generate() would make: each of a list, or one of a count and how many)
   if (many?.one) return spec(withPrompt(input, many.one), o);
@@ -1569,6 +1573,66 @@ generate.understood = function understood(input) {
   const later = r.swaps.filter(s => s.later).map(s => s.word);   // (a person or monster it cannot make yet: 'not known yet', and its stand-in made)
   return { ...r, thing: what.named ? what.named.name : null, sure: what.sure && !later.length, unknown: what.unknown, later };   // (the thing by the name it was asked for: 'unicorn', not its stand-in's)
 };
+
+/**
+ * Whether to ask the player "did you mean": null when it is sure of what the prompt names and read every word, else
+ * { words (the ones it guessed, made as a stand-in or could not read: 'seal', 'zorbleflux'), choices (generate.choices,
+ * best first) }. When the player picks one, generate.learn(prompt, choice) and the words are that thing from then on.
+ */
+generate.didYouMean = function didYouMean(input, o = {}) {
+  if (!promptOf(input)) return null;
+  const u = generate.understood(input), words = [...new Set([...u.swaps.filter(s => s.guess || s.standIn || s.later).map(s => s.word), ...u.unknown])];
+  if (u.sure && !words.length) return null;
+  const n = Math.max(1, o.n ?? 3), first = generate.choices(input, { ...o, n });
+  // (past the first, the network's other guesses are often far off, a condor's a wrench: its kin come before them, the
+  // things of its family or the animals of its kind nearest it in size)
+  const out = first.slice(0, 1), seen = new Set(out.map(c => c.domain + '.' + c.kind));
+  for (const k of kinOf(out[0])) { if (out.length >= n) break; const c = generate.choices(k, { ...o, n: 1 })[0]; if (c && !seen.has(c.domain + '.' + c.kind)) { seen.add(c.domain + '.' + c.kind); out.push({ ...c, label: k, confidence: 0, kin: true }); } }
+  for (const c of first.slice(1)) if (out.length < n && c.confidence >= .01 && !seen.has(c.domain + '.' + c.kind)) out.push(c);
+  return { words, choices: out };
+};
+// the names of a choice's kin, nearest in size first: an everyday thing's family ('pillow': a towel: made of the same, a third to three times its size), an
+// animal's kind ('bird': crow, hawk, duck...)
+function kinOf(c) {
+  if (!c) return [];
+  if (c.thing) {
+    const t = thingOf(c.kind); if (!t) return [];
+    const stuff = k => thingOf(k).materials?.[0]?.[0], far = k => Math.abs(Math.log(thingOf(k).size / t.size)) + (stuff(k) === stuff(c.kind) ? 0 : 1.5);   // (made of the same first, then nearest in size)
+    return THING_KINDS.filter(k => k !== c.kind && thingOf(k).family === t.family && KNOWN_THING.has(k) && far(k) < 1.2).sort((a, b) => far(a) - far(b)).map(k => thingOf(k).names[0]);   // (only close kin: a stool's family is the whole home, a picture and a coat hanger)
+  }
+  if (c.domain === 'creature' && CREATURE_LIKES[c.kind]) {
+    const size = CREATURE_SIZES[c.kind] || 1;
+    return Object.keys(CREATURE_LIKES).filter(k => k !== c.kind && CREATURE_LIKES[k] === CREATURE_LIKES[c.kind]).sort((a, b) => Math.abs(Math.log((CREATURE_SIZES[a] || 1) / size)) - Math.abs(Math.log((CREATURE_SIZES[b] || 1) / size)));
+  }
+  return [];
+}
+// the words of a prompt that say what the thing is: without its count, articles, colours, stuffs, patterns or the words
+// that change it ('a big grey seal' is 'seal', 'three wooden zorbleflux swords' 'zorbleflux swords'); the last word when
+// that leaves none ('a rock')
+function thingWordsOf(text) {
+  const rest = countOf(text)?.rest ?? text, t = tokens(changesOf(rest).prompt);
+  const keep = t.filter(w => !PLAIN.has(w) && !NAMED_COLOUR[w] && !METAL_WORD[w] && !THING_STUFF[w] && !COLOUR_WORD.test(w) && !changeWord(w));
+  return (keep.length ? keep : t.slice(-1)).join(' ');
+}
+/**
+ * The player picked a thing for a prompt (one of generate.choices, or its label): its words ('seal' of 'a big grey
+ * seal') are made as that thing from now on, on this device, in every game, and are sure. true when it learnt something;
+ * false for a drawing, a list, 'your drawing', a pick it cannot make by name, or the thing the words already make.
+ */
+generate.learn = function learn(input, choice) {
+  const prompt = promptOf(input), label = typeof choice === 'string' ? choice : choice?.label;
+  if (!prompt || !label || choice?.freeform || listOf(prompt, keep())) return false;
+  const to = namedIn(label), words = thingWordsOf(prompt);
+  if (!to || !words) return false;
+  const was = learnt().some(([k]) => k === words);
+  if (was && tokens(to.name).join(' ') === words) { forgetWords(words); return true; }   // (back to what the words are: taught no more)
+  if (!was && namedIn(read(words))?.item === to.item) return false;   // (already that)
+  return learnWords(words, to.name);
+};
+/** Forgets what the player taught for these words ('seal'), or everything taught when none are given. */
+generate.forget = words => forgetWords(words === undefined ? undefined : thingWordsOf(words));
+/** What the player taught on this device: [words, thing] pairs, oldest first. */
+generate.learnt = () => learnt();
 
 /**
  * Which words of a prompt the network learned and which it never saw ('pumpkin'): a game can say it does not know a
