@@ -12,6 +12,7 @@ import { simplifierReady } from './sculpt-arrays.js';
 import { THING_KINDS, thingOf, thingSpec } from './gen-things.js';
 import { coat } from './gen-detail.js';
 import { changesOf, planOf, together, change, changeWord, AGED, NEWLY, SNOWY } from './gen-change.js';
+import { styleOf } from './gen-styles.js';
 import { crestFor, isSymbol } from './gen-crests.js';
 import { CREATURE_LIKES, CREATURE_SIZES } from './creature-shapes.js';
 
@@ -928,6 +929,7 @@ function isThing(text) {
 }
 
 // whether words ask for a size ('a tiny frog', 'a giant rock'): together() then leaves it as asked
+const BRICKS = /^\W*(?:toy )?(?:lego|legos|lego bricks|lego blocks|toy bricks)\W*$/;
 const sized = text => { const c = changesOf(text); return c.long !== 1 || c.scale.some(v => v !== 1); };
 export function generate(input, o = {}) {
   const said = o.said ?? promptOf(input);   // (the words as asked, before the word map: 'a wolf' is a wolf to the creature builder)
@@ -937,6 +939,7 @@ export function generate(input, o = {}) {
     // two things in one prompt ('a sword with a dragon on it', 'a cat on a table', 'a dog and a cat'), or one made of something
     const plan = planOf(text, keep()), asked = said ? planOf(said, keep()) : plan, same = !!asked.other === !!plan.other;
     if (plan.other && isThing(plan.prompt)) {
+      if (plan.how === 'made' && BRICKS.test(plan.other)) return generate(withPrompt(input, 'lego ' + plan.prompt), { ...o, said: same ? 'lego ' + asked.prompt : undefined });   // ('made of lego': built from toy bricks, gen-styles.js)
       if (plan.how === 'made') { const st = stuffOf(plan.other); if (st) return generate(withPrompt(input, plan.prompt), { ...st, ...o, said: same ? asked.prompt : undefined }); }
       else if (isThing(plan.other) || (plan.how === 'with' && crestFor(same ? asked.other : plan.other))) {
         // (a crest that is a symbol, 'a shield with a star on it', is drawn in code: no second thing made for it; an animal
@@ -955,6 +958,7 @@ export function generate(input, o = {}) {
     const nm = namedIn(text), t = tokens(text), mark = 'qqthingqq';
     const ch = changesOf(nm ? [...t.slice(0, nm.at), mark, ...t.slice(nm.at + nm.words)].join(' ') : text);
     if (nm) ch.prompt = ch.prompt.replace(mark, t.slice(nm.at, nm.at + nm.words).join(' '));
+    if (!ch.style && said) { const own = new Set(nm ? t.slice(nm.at, nm.at + nm.words) : []); ch.style = styleOf(tokens(said).filter(w => !own.has(w)).join(' ')); }   // (a style word the word map read as another: 'low poly', 'poly' read as 'pole')
     if (ch.prompt && ch.prompt !== text.toLowerCase().trim()) input = withPrompt(input, ch.prompt);
     let obj = make(input, { ...(ch.wear !== null && o.wear === undefined ? { ...o, wear: ch.wear } : o), said });
     obj.userData.generatedInput = withPrompt(input, text);
@@ -963,6 +967,11 @@ export function generate(input, o = {}) {
       const spec = obj.userData.generatedSpec, crest = crestFor('flame');
       obj = together(obj, null, 'with', { words: 'flame' });
       Object.assign(obj.userData, { generatedSpec: { ...spec, with: { how: 'with', crest } }, generatedInput: withPrompt(input, text), explosive: true });
+    }
+    if (ch.style === 'pirate') {   // (a pirate thing: a skull and crossbones on its front, and weathered: change())
+      const spec = obj.userData.generatedSpec, crest = crestFor('crossbones');
+      obj = together(obj, null, 'with', { words: 'skull and crossbones' });
+      Object.assign(obj.userData, { generatedSpec: { ...spec, with: { how: 'with', crest } }, generatedInput: withPrompt(input, text) });
     }
     return change(obj, ch);
   }
@@ -1118,7 +1127,8 @@ function wordsShow(spec, said) {
   if (c.moss) { w.moss = Math.max(w.moss ?? 0, .85); w.creep = Math.max(w.creep ?? 0, .8); }   // (moss on its sides too, in patches)
   if (c.snow) { w.snow = Math.max(w.snow ?? 0, .9); w.creep = Math.max(w.creep ?? 0, .6); }   // (and snow over its rims and shoulders)
   if (c.haunted) Object.assign(w, { edges: Math.max(w.edges ?? 0, .7), dirt: Math.max(w.dirt ?? 0, .9), moss: Math.max(w.moss ?? 0, .35) });
-  if (c.moss || c.snow || c.haunted) out.wear = { ...(out.domain === 'sculpt' ? { split: true } : {}), ...(c.moss && !c.haunted ? { edges: .3 } : {}), ...w };   // (a plain sculpt's few corners split up first, so the patches have points to sit on; a builder's walls have their own)
+  if (c.ancient) { w.moss = Math.max(w.moss ?? 0, .5); w.creep = Math.max(w.creep ?? 0, .5); w.edges = Math.max(w.edges ?? 0, .6); w.dirt = Math.max(w.dirt ?? 0, .6); }   // (an ancient thing: worn, and moss in its hollows)
+  if (c.moss || c.snow || c.haunted || c.ancient) out.wear = { ...(out.domain === 'sculpt' ? { split: true } : {}), ...(c.moss && !c.haunted ? { edges: .3 } : {}), ...w };   // (a plain sculpt's few corners split up first, so the patches have points to sit on; a builder's walls have their own)
   if (c.haunted && out.domain === 'building' && !COLOUR_WORD.test(said)) out.colour = HAUNTED_WALL;
   if (c.boom && out.domain === 'prop' && /^(barrel|drum|oildrum)$/.test(out.kind)) {
     out.kind = 'drum'; delete out.materials;

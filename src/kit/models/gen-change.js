@@ -9,6 +9,7 @@ import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.j
 import { material } from './materials.js';
 import { lookCopy } from '../looks.js';
 import { CREST_GRID, coverOf, crestFor, crestLayers, crestMask, isSymbol, silhouetteMask, weightOf } from './gen-crests.js';
+import { BROKEN, STYLE_HALO, STYLE_WORD, blocks, lowPoly, outline, restyle, retint, snap, styleOf } from './gen-styles.js';
 
 // how much bigger each word makes a thing (all ways), and the words that stretch it one way
 const SIZE = { big: 1.5, bigger: 1.5, large: 1.5, larger: 1.5, huge: 2.5, giant: 4, enormous: 4, massive: 3, gigantic: 4, colossal: 5, mega: 3,
@@ -22,13 +23,13 @@ const SHINY = /\b(shiny|glossy|polished|gleaming|sparkly|sparkling)\b/, MATTE = 
 const OLD = /\b(old|ancient|worn|battered|broken|dirty|weathered|grimy|beat up|scruffy)\b/, NEW = /\b(new|clean|brand new|shiny new|pristine|spotless)\b/;
 // a thing is new unless its words say it has been used or left out (new by default): these and OLD keep its wear (its
 // worn edges, dirt, chipped paint, moss); SNOWY keeps the snow on a new one
-export const AGED = /\b(old|ancient|worn|battered|broken|dirty|weathered|grimy|beat up|scruffy|rusty|rusted|rusting|corroded|mossy|moss|overgrown|abandoned|ruined|ruins|derelict|wrecked|crumbling|haunted|dusty|muddy|used|scratched|chipped|dented|tatty|shabby|antique|war torn|battle worn|forgotten|decaying|rotten|rotting)\b/;
+export const AGED = /\b(old|ancient|worn|battered|broken|dirty|weathered|grimy|beat up|scruffy|rusty|rusted|rusting|corroded|mossy|moss|overgrown|abandoned|ruined|ruins|derelict|wrecked|crumbling|haunted|dusty|muddy|used|scratched|chipped|dented|tatty|shabby|antique|war torn|battle worn|forgotten|decaying|rotten|rotting|cursed|pirate|pirates|snapped|shattered|smashed|busted)\b/;
 // words that put something on a thing or set it alight: kept from the network (it painted 'a mossy tower' teal and 'a
 // flaming sword' in stripes) and put on as each builder takes them (generate.js wordsShow, and change() here)
 const MOSSY = /\b(mossy|overgrown)\b/, SNOW_ON = /\b(snowy|snowed|snowcapped|frosty|frosted|wintry)\b/;
 const FIRE = /\b(flaming|fiery|burning|blazing|aflame)\b/, BOOM = /\b(exploding|explosive|volatile)\b/, HAUNTED = /\b(haunted|spooky|creepy|ghostly|eerie)\b/;
 /** Whether a word only changes a thing after it is made (a size, a stretch, spikes, a glow, a shine, its age, moss, snow, fire). */
-export const changeWord = w => SIZE[w] !== undefined || STRETCH[w] !== undefined || [SPIKES, GLOW, SHINY, MATTE, OLD, NEW, MOSSY, SNOW_ON, FIRE, BOOM, HAUNTED].some(r => r.test(w));
+export const changeWord = w => SIZE[w] !== undefined || STRETCH[w] !== undefined || [SPIKES, GLOW, SHINY, MATTE, OLD, NEW, MOSSY, SNOW_ON, FIRE, BOOM, HAUNTED, STYLE_WORD, BROKEN].some(r => r.test(w));
 export const NEWLY = NEW, SNOWY = /\b(snowy|snow|snowed|snowcapped|frosty|frosted|frozen|wintry|winter)\b/;
 const NOT = /\b(no|without|not|less)\s+(spiky|spikes|spike|spikey|thorns|glow|glowing|shine|shiny)\b/g;
 // words that only change a thing: kept from the network (it never learnt 'giant' as a size: it is an ogre's name)
@@ -36,7 +37,7 @@ const KEPT = new Set(['big', 'small', 'little', 'long', 'short']);   // (in name
 const ONLY_CHANGE = new RegExp(`\\b(${[...Object.keys(SIZE), ...Object.keys(STRETCH)].filter(w => !KEPT.has(w)).concat(['spiky', 'spikey', 'spiked', 'spikes', 'spike', 'thorny', 'thorns', 'prickly', 'studded',
   'shiny', 'glossy', 'polished', 'gleaming', 'sparkly', 'sparkling', 'matte', 'matt', 'dull', 'make it', 'make', 'it', 'very', 'really', 'super', 'extra',
   'please', 'covered in', 'covered with', 'mossy', 'overgrown', 'snowy', 'snowed', 'snowcapped', 'frosty', 'frosted', 'wintry', 'flaming', 'fiery',
-  'burning', 'blazing', 'aflame', 'exploding', 'explosive', 'volatile', 'haunted', 'spooky', 'creepy', 'ghostly', 'eerie']).join('|')})\\b`, 'g');
+  'burning', 'blazing', 'aflame', 'exploding', 'explosive', 'volatile', 'haunted', 'spooky', 'creepy', 'ghostly', 'eerie', STYLE_WORD.source.slice(3, -3)]).join('|')})\\b`, 'g');
 
 /**
  * The changes a prompt asks for: { scale: [x, y, z], long (stretched along its length), spikes, glow, shine (-1 matte, 1
@@ -45,7 +46,7 @@ const ONLY_CHANGE = new RegExp(`\\b(${[...Object.keys(SIZE), ...Object.keys(STRE
  */
 export function changesOf(text) {
   const t = ' ' + String(text || '').toLowerCase().replace(/[^a-z ]+/g, ' ') + ' ';
-  const out = { scale: [1, 1, 1], long: 1, spikes: null, glow: null, shine: 0, wear: null, moss: false, snow: false, fire: false, boom: false, haunted: false };
+  const out = { scale: [1, 1, 1], long: 1, spikes: null, glow: null, shine: 0, wear: null, moss: false, snow: false, fire: false, boom: false, haunted: false, style: null, broken: false, ancient: false };
   for (const w of t.split(' ')) {
     if (SIZE[w]) out.scale = out.scale.map(v => v * SIZE[w]);
     const s = STRETCH[w];
@@ -55,6 +56,7 @@ export function changesOf(text) {
   if (GLOW.test(t)) out.glow = true;
   if (SHINY.test(t)) out.shine = 1; else if (MATTE.test(t)) out.shine = -1;
   out.moss = MOSSY.test(t); out.snow = SNOW_ON.test(t); out.fire = FIRE.test(t); out.boom = BOOM.test(t); out.haunted = HAUNTED.test(t);
+  out.style = styleOf(t); out.broken = BROKEN.test(t); out.ancient = /\b(ancient|antique)\b/.test(t);
   const o = t.search(OLD), n = t.search(NEW);
   if (o >= 0 || n >= 0) out.wear = o > n;
   for (const m of t.matchAll(NOT)) { if (/spik|thorn/.test(m[2])) out.spikes = false; else if (/glow/.test(m[2])) out.glow = false; else out.shine = 0; }
@@ -401,8 +403,13 @@ export function change(obj, c) {
   let sx = x, sz = z;
   if (c.long !== 1) { const s = boundsOf(obj).getSize(size); if (s.x >= s.z) sx *= c.long; else sz *= c.long; }
   if (sx !== 1 || y !== 1 || sz !== 1) obj.scale.set(obj.scale.x * sx, obj.scale.y * y, obj.scale.z * sz);
+  // a look that builds it again first (blocks, a few flat faces), then a break, so what follows lands on the new shape
+  if (c.style === 'voxel' || c.style === 'pixel' || c.style === 'bricks') blocks(obj, c.style);
+  else if (c.style === 'lowpoly') lowPoly(obj);
+  if (c.broken && obj.userData.generatedSpec?.domain !== 'tree') snap(obj);
   if (c.spikes) spikes(obj);
-  if (c.glow || c.shine || c.haunted) obj.traverse(m => {
+  const small = c.style === 'robot' ? smallestOf(obj) : null;   // (a robot's smallest part is lit: its eye, its lamp)
+  if (c.glow || c.shine || c.haunted || c.style || c.wear === true) obj.traverse(m => {
     if (!m.isMesh || m.userData.spikes || m.userData.flames) return;
     const list = Array.isArray(m.material) ? m.material : [m.material];
     const next = list.map(mat => {
@@ -418,7 +425,9 @@ export function change(obj, c) {
         if (n.userData?.gsGpu === 'recipe') delete n.userData.gsGpu;   // (WebGPU: no close-up recipe putting its roughness back)
       }
       if (c.shine < 0) { n.roughness = 1; n.metalness = Math.min(n.metalness ?? 0, .1); }
-      if (c.haunted && n.color) n.color.multiply(PALL);
+      if (c.haunted && n.color) retint(n, col => greyer(col, .4, .9).multiply(PALL));
+      else if (c.wear === true && n.color && !(n.emissiveIntensity > .5 && n.emissive?.getHex())) aged(n, c.ancient);   // (old shows on any stuff, not only on paint that chips)
+      if (c.style) restyle(n, c.style, small === mat);
       return n;
     });
     m.material = Array.isArray(m.material) ? next : next[0];
@@ -427,12 +436,36 @@ export function change(obj, c) {
   if (c.snow && dom !== 'tree') snowCap(obj);   // (a tree's: frosted leaves)
   if (c.fire) { flames(obj); halo(obj, HOT, 1.05, .45); obj.userData.fire = true; }
   if (c.glow) { halo(obj, vivid(c.colour || '#ffe2a0'), 1, .55); obj.userData.glow = { colour: '#' + new Color(c.colour || '#ffe2a0').getHexString() }; }
-  else if (c.haunted) halo(obj, GHOST, 1.15, .2);
+  else if (c.haunted) halo(obj, GHOST, 1.15, .3);
+  if (!c.glow && STYLE_HALO[c.style]) halo(obj, ...STYLE_HALO[c.style]);
+  if (c.style === 'cartoon') outline(obj);
   return obj;
 }
 // a glow's colour at its most vivid (a pale crust glows gold, not grey-white)
 const vivid = col => { const h = { h: 0, s: 0, l: 0 }; new Color(col).getHSL(h); return new Color().setHSL(h.h, Math.max(h.s, .85), Math.min(Math.max(h.l, .55), .65)); };
-const HOT = '#ff6a1c', FLAME_CORE = '#ffd65a', GHOST = '#a8f0d0', PALL = new Color(.6, .62, .68);
+const HOT = '#ff6a1c', FLAME_CORE = '#ffd65a', GHOST = '#a8f0d0', PALL = new Color(.6, .62, .68), RUST = new Color('#7a4a2a'), VERDIGRIS = new Color('#5aa088'), MOSS = new Color('#5e6a44');
+// a colour with less of its colour and light (s, l: how much of each is kept)
+const _hsl = { h: 0, s: 0, l: 0 }, greyer = (col, s, l) => { col.getHSL(_hsl); return col.setHSL(_hsl.h, _hsl.s * s, _hsl.l * l); };
+// old: faded and duller, its metal browned with rust; ancient: older still, its metal green with verdigris, the rest mossy
+function aged(n, ancient) {
+  if (!n.color) return;
+  const metal = n.metalness > .5;
+  retint(n, col => { greyer(col, ancient ? .5 : .6, ancient ? .8 : .86); return metal ? col.lerp(ancient ? VERDIGRIS : RUST, ancient ? .42 : .35) : ancient ? col.lerp(MOSS, .22) : col; });
+  if (metal) n.metalness = ancient ? .35 : .6;
+  n.roughness = Math.min(1, Math.max(n.roughness ?? .5, metal ? .6 : .5) + .15);
+}
+// the material on the fewest triangles, when there are a few and it is a small share of the thing (else null)
+function smallestOf(obj) {
+  const n = new Map(); let all = 0;
+  obj.traverse(m => {
+    if (!m.isMesh || !m.geometry?.attributes?.position || m.userData.spikes || m.userData.flames) return;
+    const g = m.geometry, total = g.index ? g.index.count : g.attributes.position.count, groups = g.groups.length ? g.groups : [{ count: total, materialIndex: 0 }];
+    for (const gr of groups) { const mat = Array.isArray(m.material) ? m.material[gr.materialIndex] : m.material; if (mat) { n.set(mat, (n.get(mat) || 0) + gr.count); all += gr.count; } }
+  });
+  if (n.size < 2) return null;
+  const [mat, k] = [...n].sort((a, b) => a[1] - b[1])[0];
+  return k < all * .25 ? mat : null;
+}
 // a material's copy; three's clone() copies userData through JSON, which a WebGPU near twin's link to its material (circular) breaks
 function copyOf(mat) {
   const ud = mat.userData; mat.userData = {};
