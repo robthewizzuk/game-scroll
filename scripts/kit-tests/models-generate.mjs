@@ -548,3 +548,13 @@ import * as T from 'three';
   for (const [name, part] of [['door', 'panel'], ['sign', 'board'], ['bed', 'blanket'], ['stall', 'awning']]) assert.ok(PROPS[name].main === part && PROPS[name].slots[part], `a ${name}'s colour goes on its ${part}`);
   for (const [name, P] of Object.entries(PROPS)) if (P.main) assert.ok(P.slots[P.main], `${name}: its main part is one of its parts`);
 }
+
+// names that made the thing beside them (a bagel was a donut, a stop sign a wooden signpost): each its own thing now
+{
+  const { generate } = await import('../../src/kit/models/generate.js'); await generate.load();
+  const { THINGS } = await import('../../src/kit/models/gen-things.js');
+  const owner = new Map(); for (const t of THINGS) for (const n of t.names) { assert.ok(!owner.has(n), `"${n}" names one thing (${owner.get(n)}, ${t.key})`); owner.set(n, t.key); }
+  for (const [p, want] of [['a bagel', 'bagel'], ['a stop sign', 'stop sign'], ['a cello', 'cello'], ['an oboe', 'clarinet'], ['a lobster', 'lobster'], ['a prawn', 'shrimp'], ['a deck of cards', 'deck of cards'],
+    ['a motorhome', 'motorhome'], ['a hutch', 'chicken coop'], ['pebbles', 'pebbles'], ['a donut', 'donut'], ['a violin', 'violin'], ['a crab', 'crab'], ['a rock', 'rock'], ['a caravan', 'caravan']])
+    assert.equal(generate.spec(p, { seed: 1 }).thing, want, `${p} makes a ${want}`);
+}
