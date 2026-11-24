@@ -33,16 +33,21 @@ const TWO = new Set(['rifle', 'sniper', 'shotgun', 'launcher', 'smg', 'longsword
 const PICK = { food: 'food', treasure: 'treasure', kitchen: 'item', tools: 'tool', toys: 'toy', sports: 'item', music: 'item', clothes: 'wear', space: 'item', home: 'item', nature: 'item', animals: 'item' };
 const PICK_OF = { coin: 'coin', 'pile of coins': 'coin', 'sack of gold': 'coin', 'gold bar': 'coin', 'cut gem': 'gem', gemstone: 'gem', crystal: 'gem', pearl: 'gem', key: 'key', potion: 'potion', 'first aid kit': 'health', 'power up': 'power', heart: 'health', battery: 'power', 'ammo box': 'ammo', 'energy drink': 'power', chalice: 'treasure', crown: 'treasure', 'crown jewel': 'treasure', 'treasure map': 'map', scroll: 'map' };
 // lights: things that give light of their own (their colour) whether or not the words say glowing
-const LAMP = { candle: '#ffb860', 'light bulb': '#fff0c8', 'floor lamp': '#ffe0a8', 'lamp shade': '#ffe0a8', chandelier: '#ffd890', flashlight: '#f4f0e0', lantern: '#ffc070', 'lantern light': '#ffc070', torch: '#ff9a40', campfire: '#ff8a30', 'jack o lantern': '#ff9a30', sun: '#fff0c0', 'traffic light': '#ff3020', lighthouse: '#fff4d0', lamp: '#ffe0a8' };
+const LAMP = { candle: '#ffb860', 'light bulb': '#fff0c8', 'floor lamp': '#ffe0a8', 'lamp shade': '#ffe0a8', chandelier: '#ffd890', flashlight: '#f4f0e0', lantern: '#ffc070', 'lantern light': '#ffc070', torch: '#ff9a40', campfire: '#ff8a30', fireplace: '#ff8a30', firefly: '#d8ff70', moon: '#cfdcff', star: '#fff2a8', 'jack o lantern': '#ff9a30', sun: '#fff0c0', 'traffic light': '#ff3020', lighthouse: '#fff4d0', lamp: '#ffe0a8' };
 // driven: the gs.craft kind for a thing that floats or flies, gs.physics3d's vehicle for one on wheels
 const CRAFT = { boat: 'Boat', raft: 'Boat', 'pirate ship': 'Boat', submarine: 'Boat', surfboard: 'Boat', plane: 'Plane', helicopter: 'Hover', drone: 'Hover', zeppelin: 'Hover', 'hot air balloon': 'Hover', ufo: 'Hover', hoverboard: 'Hover', jetpack: 'Hover', parachute: 'Hover' };
-const WHEELED = new Set(['tractor', 'bulldozer', 'forklift', 'wagon', 'chariot', 'tram', 'moon rover', 'mine cart', 'unicycle', 'wheelbarrow']);
+const WHEELED = new Set(['tractor', 'bulldozer', 'forklift', 'wagon', 'chariot', 'tram', 'moon rover', 'mine cart', 'unicycle', 'wheelbarrow', 'roller skate', 'roller skates', 'go kart', 'pram', 'shopping trolley']);
 const SLIDES = new Set(['sled', 'snowboard', 'skis', 'skateboard']);   // (stood or sat on, pushed along: gs.physics3d's rider)
 // ridden (gs.mounts): creatures big enough to sit on; fly: ones with wings
 const RIDE = new Set(['horse', 'camel', 'elephant', 'deer', 'cow', 'bear', 'dragon', 'griffin', 'beast', 'rhino', 'hippo', 'lion', 'tiger', 'wolf', 'ostrich']);
 const FLIES = new Set(['dragon', 'griffin', 'hawk', 'phoenix']);
 // sat on: where a person sits (the seat found by rays, gs.poses 'sit')
-const SEAT = new Set(['chair', 'bench', 'sofa', 'armchair', 'stool', 'throne', 'bench seat', 'swing', 'hammock', 'bed', 'toilet', 'stump', 'log', 'rock']);
+const SEAT = new Set(['chair', 'bench', 'sofa', 'armchair', 'stool', 'throne', 'bench seat', 'swing', 'hammock', 'bed', 'toilet', 'stump', 'log', 'rock', 'cushion', 'pillow', 'beanbag', 'pouffe', 'deckchair', 'rocking chair']);
+// keeps you warm (fits().warm): 'fire' alight, 'heat' warm by itself, 'wrap' worn or wrapped round you; by what it is, or by the words ('a hot cup of tea')
+const HEAT = new Set(['sun', 'radiator', 'heater', 'oven', 'stove', 'kettle', 'teapot', 'toaster', 'hot water bottle', 'hairdryer', 'volcano', 'dragon', 'phoenix', 'cup of coffee', 'cup of tea', 'mug', 'bowl of soup', 'soup', 'hot chocolate']);
+const WRAP = new Set(['jacket', 'coat', 'scarf', 'glove', 'gloves', 'mitten', 'mittens', 'boxing glove', 'cloak', 'beanie', 'woolly hat', 'bed', 'blanket', 'duvet', 'quilt', 'sleeping bag', 'boot', 'onesie', 'dressing gown']);
+const WARM_WORDS = /\b(?:hot|warm|heated|toasty|woolly|wool|woollen|fleece|fluffy|furry|thermal)\b/, WRAP_WORDS = /\b(?:coat|jacket|scarf|gloves?|mittens?|jumper|sweater|hoodie|cardigan|fleece|blanket|duvet|quilt|sleeping bag|cloak|poncho|onesie|earmuffs|dressing gown|parka|anorak)\b/;
+const ALIGHT = new Set(['campfire', 'fireplace', 'bonfire', 'torch', 'candle', 'lantern', 'jack o lantern', 'fire']);
 
 const scaled = (shape, sc) => sc.x === 1 && sc.y === 1 && sc.z === 1 ? shape
   : shape.box ? { box: [shape.box[0] * sc.x, shape.box[1] * sc.y, shape.box[2] * sc.z], off: { x: shape.off.x * sc.x, y: shape.off.y * sc.y, z: shape.off.z * sc.z } }
@@ -56,8 +61,9 @@ const ELEMENTS = [
   [/\b(?:poison|poisoned|toxic|venom|venomous|acid)\b/, 'nature'], [/\b(?:holy|sacred|divine|blessed)\b/, 'holy'],
   [/\b(?:shadow|cursed|haunted|evil|dark magic)\b/, 'shadow'], [/\b(?:earth|quake)\b/, 'earth'], [/\b(?:magic|magical|arcane|enchanted|rune|runic|mystic)\b/, 'arcane'],
 ];
-const FLYING = /\b(?:flying|winged|hover|hovering|floating|levitating|sky)\b/, BOUNCY = /\b(?:bouncy|bouncing|springy|rubbery)\b/;
-const saidOf = t => { const i = t.userData?.generatedInput; return String(typeof i === 'string' ? i : i?.prompt || '').toLowerCase(); };
+const FLYING = /\b(?:flying|winged|hover|hovering|floating|levitating|sky|magic carpet)\b/, BOUNCY = /\b(?:bouncy|bouncing|springy|rubbery)\b/;
+const BOUNCES = new Set(['trampoline', 'bouncy castle', 'pogo stick', 'spring', 'space hopper', 'bouncy ball']);   // (bouncy by what it is)
+const saidOf = t => { const i = t.userData?.generatedInput; return ((t.userData?.said || '') + ' ' + String(typeof i === 'string' ? i : i?.prompt || '')).trim().toLowerCase(); };   // (as asked, and as read)
 // how far lids and doors swing open (radians): a lid back past upright, a door most of the way round
 const OPENS = { lid: -1.9, hatch: -1.9, door: -1.6 };
 const wheelRadius = m => { if (m.userData.r) return m.userData.r; const b = new Box3(); for (const c of m.children) if (c.geometry) { c.geometry.boundingBox || c.geometry.computeBoundingBox(); b.union(c.geometry.boundingBox); } const z = b.getSize(new Vector3()); return (m.userData.r = Math.max(z.x, z.y, z.z) / 2 * Math.max(m.scale.x, m.scale.y)); };   // (in the thing's own units: the part's group is scaled with it)
@@ -75,7 +81,7 @@ export function fits(thing, o = {}) {
   // (solid() is in the thing's own frame: its scale, 'a giant sword' four times over, is put back here)
   const s = solid(thing, o), sc = thing.scale || { x: 1, y: 1, z: 1 }, own = s.size || sizeOf(thing);
   const size = { x: own.x * sc.x, y: own.y * sc.y, z: own.z * sc.z }, long = Math.max(size.x, size.y, size.z), mass = s.mass * sc.x * sc.y * sc.z;
-  const said = saidOf(thing), element = ELEMENTS.find(([re]) => re.test(said))?.[1] || null, flying = FLYING.test(said), bouncy = BOUNCY.test(said);
+  const said = saidOf(thing), element = ELEMENTS.find(([re]) => re.test(said))?.[1] || null, flying = FLYING.test(said), bouncy = BOUNCY.test(said) || BOUNCES.has(name);
   const out = { name: name || null, domain, kind, family, kits: [], size: { x: size.x, y: size.y, z: size.z }, words: { element, flying, bouncy } };
 
   // gs.physics3d: a body (world.shape(thing, body.shape, { density, sound })), and whether it floats on gs.outdoors' water
@@ -92,7 +98,12 @@ export function fits(thing, o = {}) {
   out.explodes = boom ? { kit: 'combat', radius: Math.round(Math.min(8, 2 + Math.cbrt(Math.max(1, mass)) * .6) * 10) / 10, damage: Math.round(Math.min(150, 40 + mass * .5)), fuse: name === 'bomb' ? 3 : 0 } : null;
   // a light of its own: a glowing thing (its glow's colour) or one that gives light (a candle, a lamp, a torch)
   const lampColour = ud.glow?.colour || ud.glow?.color || LAMP[name] || (ud.fire ? '#ff8a30' : null);
-  out.light = lampColour ? { colour: lampColour, intensity: ud.fire || name === 'campfire' || name === 'torch' ? 2 : 1, distance: Math.round(Math.max(2, Math.min(25, long * 6)) * 10) / 10, at: { x: 0, y: size.y * .7, z: 0 }, flicker: !!(ud.fire || /candle|torch|campfire|lantern|jack o lantern/.test(name)) } : null;
+  out.light = lampColour ? { colour: lampColour, intensity: ud.fire || name === 'campfire' || name === 'torch' ? 2 : 1, distance: Math.round(Math.max(2, Math.min(25, long * 6)) * 10) / 10, at: { x: 0, y: size.y * .7, z: 0 }, flicker: !!(ud.fire || /candle|torch|campfire|fireplace|bonfire|lantern|jack o lantern/.test(name)) } : null;
+  // keeps you warm: alight (its fire, a flickering flame), warm by itself (the sun, a heater, a hot drink), or wrapped round you
+  // (a coat, a scarf, a blanket); the warmest says (a fireplace is 'fire', not 'heat')
+  out.warm = out.fire || out.light?.flicker || ALIGHT.has(name) || element === 'fire' && !flying ? 'fire'
+    : HEAT.has(name) || /\b(?:hot|heated|toasty)\b/.test(said) && domain !== 'vehicle' ? 'heat'
+      : WRAP.has(name) || WRAP_WORDS.test(said) || WARM_WORDS.test(said) && family === 'clothes' ? 'wrap' : null;
   // held in a hand (gs.combat's arsenal): a weapon builder's thing by its kind, else what it is like to swing or throw
   const arms = domain === 'weapon' ? kind : HELD[name] ?? (domain === 'sculpt' && !spec.thing ? HELD[kind] ?? null : null) ?? null;
   const light = mass <= 25 && long <= 2.4;
@@ -116,7 +127,7 @@ export function fits(thing, o = {}) {
   const beast = domain === 'creature' ? String(ud.creature?.kind || kind || name) : null;
   out.ride = beast && (RIDE.has(beast) || RIDE.has(name)) && long >= 1.4 ? { kit: 'mounts', fly: FLIES.has(beast) || FLIES.has(name) || flying, seat: Math.round(size.y * .62 * 100) / 100 } : null;
   // sat on: a chair's, a bench's or a sofa's seat height (gs.poses 'sit' there)
-  out.sit = SEAT.has(name) || (domain === 'prop' && ['chair', 'bench', 'bed', 'hay'].includes(kind)) ? { kit: 'poses', height: seatHeight(thing, size) } : null;
+  out.sit = SEAT.has(name) || (domain === 'prop' && ['chair', 'bench', 'bed', 'hay', 'crate', 'barrel', 'chest'].includes(kind)) ? { kit: 'poses', height: seatHeight(thing, size) } : null;
   // the parts that move by themselves (a vehicle's wheels and doors, a propeller, a turret): what drives them
   out.parts = partsOf(thing);
   // small movements of its own while it stands about (bring() puts them on): an animal breathes and looks about, a flag

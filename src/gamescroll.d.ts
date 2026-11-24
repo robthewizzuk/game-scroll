@@ -5204,6 +5204,8 @@ export interface ModelFits {
   drive: { kit: 'craft' | 'physics3d'; with: 'Boat' | 'Plane' | 'Hover' | 'vehicle' | 'rider'; size: number[]; chassis?: boolean; bike?: boolean; mass?: number; slides?: boolean; flying?: boolean } | null;
   ride: { kit: 'mounts'; fly: boolean; seat: number } | null;
   sit: { kit: 'poses'; height: number } | null;
+  /** Whether it keeps you warm: 'fire' (alight: a campfire, a fireplace, a candle, a flaming thing), 'heat' (warm by itself: the sun, a heater, a hot drink), 'wrap' (worn or wrapped round you: a coat, a scarf, a blanket), or null. */
+  warm: 'fire' | 'heat' | 'wrap' | null;
   parts: { part: string; names?: string[]; spin?: number; by: string }[];
   /** Its small movement of its own when brought: an animal breathing ('breathe'), a flag flying as gs.outdoors Cloth ('wave'), a ghost or a balloon bobbing ('bob'), or null. */
   idle: { how: 'breathe' | 'wave' | 'bob'; kit?: string; height?: number; rate?: number; by: string } | null;

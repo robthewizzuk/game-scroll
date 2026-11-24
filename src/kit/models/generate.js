@@ -960,7 +960,8 @@ const THING_NAME = () => TN || (TN = new Map(THING_KINDS.flatMap(k => thingOf(k)
 const GUESSED = .5;
 // names the network learnt for the wrong thing, put right ('a drum' is the drum kit, not an oil drum)
 const NAME_FIX = { drum: 'thing.drum', 'snare drum': 'thing.drum', 'bass drum': 'thing.drum', 'metal drum': 'prop.drum', 'steel drum': 'prop.drum',
-  'taro plant': 'tree.taro', 'chain link fence': 'prop.mesh', 'wire fence': 'prop.mesh', 'mesh fence': 'prop.mesh', reed: 'tree.reeds' };
+  'taro plant': 'tree.taro', 'chain link fence': 'prop.mesh', 'wire fence': 'prop.mesh', 'mesh fence': 'prop.mesh', reed: 'tree.reeds',
+  fire: 'sculpt.campfire' };   // ('a fire' made an unknown stone lump; 'fire' before a name still changes it: 'a fire sword')
 const tokens = text => String(text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
 // every name it was taught, as its words with single spaces ('t shirt'), to what it makes (an item of items()): the everyday
 // things' own (gen-things.js), the builders' kinds' and the old shapes' (the training set's, in gen-words.js), NAME_FIX
@@ -1109,7 +1110,17 @@ function makeMany(m, input, o) {
   g.userData.generatedInput = input; return g;
 }
 
+const ON_FIRE = /^\s*(.*\S)\s+(?:on fire|in flames|alight|ablaze)\s*$/i;
 export function generate(input, o = {}) {
+  const obj = made(input, o);
+  // the words as asked, before the word map read them ('a duvet' is made as a cushion, and is still a duvet to fits())
+  const words = typeof (o.said ?? promptOf(input)) === 'string' ? String(o.said ?? promptOf(input)) : '';
+  if (obj?.userData && words) obj.userData.said = words;
+  return obj;
+}
+function made(input, o) {
+  const lit = ON_FIRE.exec(promptOf(input));   // ('a sword on fire' is a flaming sword, not a sword on a campfire)
+  if (lit) { input = withPrompt(input, 'flaming ' + lit[1]); if (o.said) o = { ...o, said: o.said.replace(ON_FIRE, (_, w) => 'flaming ' + w) }; }
   if (o.same) { const { seed, ...rest } = o; o = { ...rest, same: true, vary: false }; }   // (the same thing every time: no seed, nothing varied)
   const drawn = drawnAs(input, o);
   if (drawn) {   // (a drawing it knows: the thing by its name, and what was drawn kept, userData.drawn)
