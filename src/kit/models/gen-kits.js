@@ -119,6 +119,9 @@ export function fits(thing, o = {}) {
   out.sit = SEAT.has(name) || (domain === 'prop' && ['chair', 'bench', 'bed', 'hay'].includes(kind)) ? { kit: 'poses', height: seatHeight(thing, size) } : null;
   // the parts that move by themselves (a vehicle's wheels and doors, a propeller, a turret): what drives them
   out.parts = partsOf(thing);
+  // small movements of its own while it stands about (bring() puts them on): an animal breathes and looks about, a flag
+  // flies in the wind, a ghost or a balloon bobs where it floats
+  out.idle = idleOf(thing, name, domain, size, flying);
   for (const k of ['body', 'breaks', 'fire', 'explodes', 'hold', 'pickup', 'drive', 'ride', 'sit']) if (out[k]?.kit && !out.kits.includes(out[k].kit)) out.kits.push(out[k].kit);
   if (out.light && !out.kits.includes('light')) out.kits.push('light');
   if (!o.metal) thing.userData.fits = out;
@@ -159,6 +162,17 @@ function partsOf(thing) {
   for (const k of ['lid', 'hatch', 'door']) if (own[k]) out.push({ part: k === 'door' ? 'doors' : k, names: own[k], by: 'bring: open(name, 0..1)' });
   return out;
 }
+// things that float and bob where they are, and flags that fly as cloth in the wind (their sheet's colours, pinned to their pole)
+const FLOATS = new Set(['ghost', 'balloon', 'hot air balloon', 'ufo', 'cloud', 'bubble', 'magic orb', 'zeppelin', 'jellyfish', 'drone', 'power up', 'fireball', 'planet', 'asteroid', 'satellite']);
+const FLAGS = new Set(['flag', 'pennant', 'checkpoint flag']);
+const creatureOf = t => (typeof t.move === 'function' && t.rig ? t : t.getObjectByName?.('creature'));
+function idleOf(thing, name, domain, size, flying) {
+  const c = domain === 'creature' ? creatureOf(thing) : null;
+  if (c && typeof c.move === 'function') return { how: 'breathe', by: 'its idle cycle (move(dt, 0)) whenever the game has not moved it that frame' };
+  if (FLAGS.has(name)) return { how: 'wave', kit: 'outdoors', by: 'gs.outdoors Cloth: the sheet flies from its pole in the wind (the game\'s Wind, else a breeze)' };
+  if (FLOATS.has(name) || flying) return { how: 'bob', height: Math.round(Math.max(.01, Math.min(.4, size.y * .06)) * 1000) / 1000, rate: name === 'hot air balloon' || name === 'zeppelin' ? .35 : .9, by: 'up and down a little, turning a little' };
+  return null;
+}
 // how fast a thing's own blades turn by themselves (radians a second): a desk fan's whirr, a windmill's sails
 const SPIN = { fan: 14, windmill: 1.2, drone: 40 };
 
@@ -168,14 +182,15 @@ const SPIN = { fan: 14, windmill: 1.2, drone: 40 };
  * gs.combat Explosives, lying about as a pickup that bobs and spins. Each part can be off (o.body, o.light, o.fire, o.breaks,
  * o.explodes, o.pickup: false). o.as: 'pickup' to lie about as one (no body), else a body. o.fx: a gs.fx3d Particles3D to
  * share (else one of its own); o.explosives: a gs.combat Explosives; o.pickups: a gs.combat Pickups (it bobs and spins by
- * that, and hides when taken); o.at: where ({ x, y, z }). Call update(dt) each frame; remove() takes it all away.
+ * that, and hides when taken); o.at: where ({ x, y, z }); o.idle: false, none of its small movements of its own (fits().idle:
+ * an animal breathing, a flag flying as cloth, a ghost bobbing). Call update(dt) each frame; remove() takes it all away.
  */
 export function bring(thing, view = null, world = null, o = {}) {
   const f = fits(thing), on = k => o[k] !== false, scene = view?.scene || (view?.isScene ? view : null);
   if (o.at) thing.position.set(o.at.x || 0, o.at.y || 0, o.at.z || 0);
   if (scene && !thing.parent) scene.add(thing);
   world = linked(world, linksOf(thing), 'world');   // (links.js: with none given, the World3D the game made; false: none)
-  const out = { thing, fits: f, body: null, vehicle: null, light: null, fire: null, blast: null, pickup: null, broken: null, fx: null };
+  const out = { thing, fits: f, body: null, vehicle: null, light: null, fire: null, blast: null, pickup: null, broken: null, fx: null, cloth: null };
   const asPickup = o.as === 'pickup' && f.pickup && on('pickup'), P = new Vector3(), base = thing.position.y;
   const fx = () => out.fx || (out.fx = o.fx || (scene ? new Particles3D(scene) : null));
   const own = !o.fx;
@@ -229,6 +244,12 @@ export function bring(thing, view = null, world = null, o = {}) {
   out.open = (name = 'lid', amount = 1) => { for (const m of moving) if ((m.name === name || m.userData.part === name || (name === 'doors' && m.userData.part === 'door')) && OPENS[m.userData.part]) opened.set(m, Math.max(0, Math.min(1, amount))); return out; };
   const last = thing.position.clone(), D = new Vector3(), Q = thing.quaternion.clone();
   let t = 0;
+  // small movements of its own (fits().idle; o.idle: false, none): breathing, a flag in the wind, a bob
+  const idle = on('idle') && !asPickup ? f.idle : null, beast = idle?.how === 'breathe' ? creatureOf(thing) : null;
+  let moved = false; const ownMove = beast?.move;
+  if (beast) { beast.move = function (...a) { moved = true; return ownMove.apply(this, a); }; out.idleStop = () => { beast.move = ownMove; }; }   // (the game moving it this frame: no idle as well)
+  const floatY = thing.position.y, floatSpin = thing.rotation.y;
+  if (idle?.how === 'wave' && scene) flagCloth(thing, view, out);
   /** Each frame: the pickup's bob and spin, its fire and light where it is now, its wheels, rotors and doors, its own particles. */
   out.update = dt => {
     t += dt;
@@ -242,6 +263,9 @@ export function bring(thing, view = null, world = null, o = {}) {
            m.rotation[ax] += (want - m.rotation[ax]) * Math.min(1, dt * 6); }
       }
     }
+    if (beast) { if (!moved) ownMove.call(beast, dt, 0); moved = false; }
+    if (idle?.how === 'bob' && !out.body && !out.vehicle) { thing.position.y = floatY + Math.sin(t * idle.rate * Math.PI * 2 / 3) * idle.height; thing.rotation.y = floatSpin + Math.sin(t * idle.rate * .7) * .12; }
+    if (out.cloth) out.cloth.update(dt);
     if (out.pickup) {
       const p = out.pickup;
       if (!o.pickups) { p.spin += dt * f.pickup.spin; p.bob = Math.sin(t * 2.4) * f.pickup.bob; }
@@ -259,10 +283,51 @@ export function bring(thing, view = null, world = null, o = {}) {
   out.remove = () => {
     out.body?.remove?.(); out.vehicle?.remove?.(); out.body = out.vehicle = null;
     out.fire?.remove?.(); out.light?.stop?.(); if (out.light?.isLight) out.light.removeFromParent();
+    out.cloth?.dispose?.(); out.cloth = null; out.idleStop?.();
     if (out.pickup && o.pickups) o.pickups.remove(out.pickup);
     if (out.blast && o.explosives) out.blast.gone = true;
-    thing.removeFromParent();
+    thing.removeFromParent(); out.gone = true;
     return out;
   };
   return out;
+}
+
+// a flag's sheet flown as gs.outdoors Cloth (loaded the first time one is brought): the sheet's meshes hidden, a cloth
+// flag of their colours pinned where the sheet meets the pole, in world metres; until it has loaded, the sculpted sheet
+function flagCloth(thing, view, out) {
+  thing.updateMatrixWorld(true);
+  const sheet = [], pole = new Box3(), S = new Box3(), V = new Vector3(), B = new Box3();
+  thing.traverse(m => {
+    if (!m.isMesh) return;
+    const r = m.material?.userData?.recipe?.name || m.material?.userData?.recipe || '';
+    B.setFromObject(m); B.getSize(V);
+    // (cloth that hangs straight down, a rope or a cord on the pole, is the pole's)
+    if ((/fabric|tarp|stripes|plastic/.test(String(r)) || m.material?.side === 2) && Math.hypot(V.x, V.z) > V.y * .25) { sheet.push(m); S.union(B); }
+    else pole.union(B);
+  });
+  if (!sheet.length || pole.isEmpty()) return;
+  const sc = S.getCenter(new Vector3()), pc = pole.getCenter(new Vector3()), sz = S.getSize(new Vector3());
+  const along = new Vector3(sc.x - pc.x, 0, sc.z - pc.z); if (along.lengthSq() < 1e-8) return;
+  const w = Math.max(.05, Math.hypot(sz.x, sz.z)), h = Math.max(.05, sz.y), dir = Math.atan2(-along.z, along.x);
+  along.normalize();
+  // its colours, the big pieces' only (a hem or the strip at the pole is not a stripe; a recipe's colour is in its look, its material white
+  // under its pictures), from the pole out; and how much its far end narrows (a pennant's to a point), from the sheet's points out there
+  const big = sheet.map(m => { B.setFromObject(m); const s = B.getSize(V); return { m, size: s.x * s.y + s.y * s.z + s.z * s.x, out: B.getCenter(V).sub(pc).dot(along) }; });
+  const most = Math.max(...big.map(b => b.size)), cols = [];
+  for (const { m } of big.filter(b => b.size >= most * .3).sort((a, b) => a.out - b.out)) {
+    const lc = m.material?.userData?.recipe?.look?.colour, c = m.material?.color;
+    cols.push(typeof lc === 'string' ? lc : '#' + (c ? c.getHexString() : 'ffffff'));
+  }
+  let far = -Infinity, lo = Infinity, hi = -Infinity;
+  const each = f => { for (const m of sheet) { const p = m.geometry?.attributes?.position; if (p) for (let i = 0; i < p.count; i++) f(V.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld)); } };
+  each(v => { far = Math.max(far, v.clone().sub(pc).dot(along)); });
+  each(v => { if (v.clone().sub(pc).dot(along) > far - w * .12) { lo = Math.min(lo, v.y); hi = Math.max(hi, v.y); } });
+  const taper = hi > lo ? Math.min(.92, Math.max(0, 1 - (hi - lo) / h)) : 0;
+  const at = [sc.x - along.x * w / 2, S.max.y, sc.z - along.z * w / 2];
+  import('../cloth.js').then(({ Cloth }) => {
+    if (out.gone) return;
+    out.cloth = new Cloth(view);
+    out.cloth.flag({ at, size: [w, h], dir, taper: taper > .25 ? taper : 0, colours: [...new Set(cols)].slice(0, 3) });
+    for (const m of sheet) m.visible = false;
+  }).catch(() => {});
 }

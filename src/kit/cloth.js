@@ -103,12 +103,14 @@ export class Cloth {
 
   /**
    * A flag on a pole: at, the top of its edge on the pole; size [across, down] metres; dir: the way it flies out at rest (radians about up, 0 = +x).
-   * colour, or colours: stripes (along it from the pole, or across: true, from the top down); weight: kilograms a square metre (.15: nylon; .4: canvas).
+   * colour, or colours: stripes (along it from the pole, or across: true, from the top down); weight: kilograms a square metre (.15: nylon; .4: canvas);
+   * taper: how much narrower its far end is (0 to .95; a pennant's .9).
    */
-  flag({ at = [0, 5, 0], size = [1.5, 1], dir = 0, ...o } = {}) {
-    const [w, h] = size, c = this.n(w), r = this.n(h), dx = Math.cos(dir), dz = -Math.sin(dir);
+  flag({ at = [0, 5, 0], size = [1.5, 1], dir = 0, taper = 0, ...o } = {}) {
+    const [w, h] = size, c = this.n(w), r = this.n(h), dx = Math.cos(dir), dz = -Math.sin(dir), k = Math.min(.95, Math.max(0, taper));
     const pins = []; for (let j = 0; j < r; j++) pins.push(j * c);
-    return this.add(new Piece(this, 'flag', c, r, (i, j) => [at[0] + dx * w * i / (c - 1), at[1] - h * j / (r - 1), at[2] + dz * w * i / (c - 1)], { ...o, pins }));
+    // (taper: how much narrower its far end, a pennant's .9: the rows close toward the middle as they go out)
+    return this.add(new Piece(this, 'flag', c, r, (i, j) => [at[0] + dx * w * i / (c - 1), at[1] - h / 2 - h * (j / (r - 1) - .5) * (1 - k * i / (c - 1)), at[2] + dz * w * i / (c - 1)], { ...o, pins }));
   }
   /** A banner hung from a rail: from, to (the rail's ends), drop (metres it hangs). Pinned all along the top; the bottom is free. */
   banner({ from = [0, 3, 0], to = [1, 3, 0], drop = 2, ...o } = {}) {
