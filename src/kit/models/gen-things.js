@@ -691,23 +691,40 @@ T('trophy shield', 'sports', .4, ['plaque', 'award plaque'], [m('wood', '#5a3418
   ext(star(5, .14, .06, 0, .7), .02, 0, 0, .085, 1, { bevel: .006 })]);
 
 // ================================================================ plants and nature
-T('flower', 'nature', .3, ['flower', 'daisy', 'blossom', 'bloom'], [m('fabric', '#f4f0e8'), m('plastic', '#f2c43a'), m('fabric', '#3f8a35')], [
-  cap([0, 0, 0], [0, .45, .02], .016, 2), cap([0, .45, .02], [0, .76, .1], .016, 2),
-  ...ring(12, a => { const p = tiltX([Math.cos(a) * .13, 0, Math.sin(a) * .13], .93); return S(ball(.065, p[0], .8 + p[1], .1 + p[2], 0, { scale: [2.1, .3, .85], rot: [.93, -a, 0] })); }),
-  ball(.06, 0, .8, .1, 1, { scale: [1, .5, 1], rot: [.93, 0, 0] }),
-  ext([[0, 0], [.16, .06], [.24, .02], [.12, -.03]], .01, .01, .28, 0, 2, { rot: [0, -.4, .3] }), ext([[0, 0], [-.16, .06], [-.22, .02], [-.12, -.03]], .01, -.01, .38, .01, 2, { rot: [0, .5, -.3] })], { blend: .015 });
-T('rose', 'nature', .35, ['rose', 'roses', 'tulip', 'poppy'], [m('fabric', '#c8102a'), m('fabric', '#3f6a25')], [
-  cap([0, 0, 0], [0, .76, 0], .015, 1), lathe([[0, .72], [.05, .73], [.07, .78], [0, .79]], 1, { seg: 16 }),
-  ...ring(5, a => ext([[0, 0], [.03, .04], [0, .1], [-.03, .04]], .01, Math.cos(a) * .05, .74, Math.sin(a) * .05, 1, { rot: [.9, -a + Math.PI / 2, 0], bevel: .002 })),
-  ...[0, 1, 2].flatMap(k => ring(5, a => { const b = a + k * .6, r = .02 + .028 * k; return S(ball(.06 + .012 * k, Math.cos(b) * r, .86 + .006 * k, Math.sin(b) * r, 0, { scale: [.3, 1, 1], rot: [0, -b, -(.12 + .3 * k)] })); })),
-  ext([[0, 0], [.12, .04], [.15, 0], [.08, -.03]], .01, 0, .4, 0, 1)], { blend: .012 });
-T('sunflower', 'nature', 1.5, ['sunflower', 'sunflowers'], [m('fabric', '#f2c43a'), m('leather', '#4a2a14'), m('fabric', '#3f8a35')], [cap([0, 0, 0], [0, .85, 0], .02, 2), cyl(.1, .04, 0, .88, .02, 1, { rot: [Math.PI / 2 - .3, 0, 0], seg: 28 }), ...ring(14, a => ext([[0, 0], [.04, .1], [0, .16], [-.04, .1]], .005, Math.cos(a) * .09, .88 + Math.sin(a) * .09 * .96, .0, 0, { rot: [0, 0, a - Math.PI / 2] })), ...[.3, .55].map((y, i) => ext([[0, 0], [.14, .06], [.2, 0], [.14, -.05]], .01, 0, y, 0, 2, { rot: [0, i * Math.PI, 0] }))]);
+T('flower', 'nature', .3, ['flower', 'daisy', 'blossom', 'bloom'], [m('fabric', '#f4f0e8'), m('seeded', '#f2c43a', { seed: '#c8901a' }), LEAF()], (() => {
+  const C = [0, .8, .1], N = tiltX([0, 1, 0], .93), P = (a, r, lift = 0) => { const q = tiltX([Math.cos(a) * r, lift, Math.sin(a) * r], .93); return [C[0] + q[0], C[1] + q[1], C[2] + q[2]]; };
+  return [sweep([[0, 0, 0], [0, .3, 0], [0, .58, .03], [0, .8, .1]], [.016, .015, .014, .013], 2, { sides: 8, smooth: 3 }),
+    ...ring(16, a => blade([P(a, .03), P(a, .1, .004), P(a, .17, -.004), P(a, .2, -.01)], .05, 0, { normal: N, smooth: 3, sides: 10 })),
+    ball(.055, ...C, 1, { scale: [1, .45, 1], rot: [.93, 0, 0], seg: 20 }),
+    blade([[0, .26, 0], [.07, .32, .02], [.16, .34, .03], [.24, .31, .02]], .07, 2, { normal: [0, 1, .2] }), blade([[0, .4, .01], [-.07, .45, .03], [-.15, .47, .04], [-.22, .44, .03]], .06, 2, { normal: [0, 1, .2] })];
+})());
+T('rose', 'nature', .35, ['rose', 'roses', 'tulip', 'poppy'], [m('fabric', '#c8102a'), LEAF('#3f6a25'), m('fabric', '#a80c22')], [
+  sweep([[0, 0, 0], [.01, .3, 0], [0, .55, .01], [0, .76, 0]], .014, 1, { sides: 8, smooth: 3 }), ...[[.25, 0], [.42, 2.2], [.6, 4.1]].map(([y, a]) => cone(.008, .025, Math.cos(a) * .012, y, Math.sin(a) * .012, 1, { rot: [Math.sin(a) * 1.3, 0, -Math.cos(a) * 1.3], seg: 6 })),
+  lathe([[0, .73], [.03, .74], [.045, .78], [0, .79]], 1, { seg: 16 }), ...calyx(5, .02, .76, .06, .025, -.02, 1, { thin: .2 }),
+  ball(.045, 0, .87, 0, 2, { scale: [1, 1.3, 1], seg: 18 }),
+  ...calyx(4, .015, .8, .06, .07, .09, 2, { thin: .3, turn: .3 }), ...calyx(5, .025, .79, .08, .085, .08, 0, { thin: .3, turn: 1 }), ...calyx(6, .03, .78, .1, .095, .06, 0, { thin: .3, turn: .5, droop: .01 }),
+  blade([[0, .42, 0], [.06, .47, .01], [.12, .48, .01], [.17, .45, 0]], .06, 1, { normal: [0, 1, .3] }), blade([[0, .3, 0], [-.05, .34, .01], [-.11, .35, .01], [-.15, .32, 0]], .05, 1, { normal: [0, 1, .3] })]);
+T('sunflower', 'nature', 1.5, ['sunflower', 'sunflowers'], [m('fabric', '#f2c43a'), m('seeded', '#4a2a14', { seed: '#2a1608' }), LEAF()], (() => {
+  const C = [0, .9, .04], N = tiltX([0, 1, 0], 1.27), P = (a, r, lift = 0) => { const q = tiltX([Math.cos(a) * r, lift, Math.sin(a) * r], 1.27); return [C[0] + q[0], C[1] + q[1], C[2] + q[2]]; };
+  return [sweep([[0, 0, 0], [.01, .4, 0], [0, .75, 0], [0, .86, .01]], [.024, .022, .02, .02], 2, { sides: 10, smooth: 3 }),
+    cyl(.1, .04, ...C, 1, { rot: [1.27, 0, 0], seg: 36 }), lathe([[0, 0], [.1, 0], [.07, -.04], [0, -.05]], 2, { seg: 28, rot: [1.27, 0, 0], at: C }),
+    ...ring(18, a => blade([P(a, .09, -.005), P(a, .14, .0), P(a, .19, .005), P(a, .22, 0)], .045, 0, { normal: N, smooth: 3, sides: 10 })),
+    ...ring(18, a => blade([P(a + .17, .09, -.015), P(a + .17, .13, -.012), P(a + .17, .17, -.01), P(a + .17, .2, -.012)], .04, 0, { normal: N, smooth: 3, sides: 10 })),
+    ...[[.32, 1], [.55, -1]].map(([y, s]) => blade([[0, y, 0], [s * .07, y + .07, .02], [s * .16, y + .08, .03], [s * .24, y + .03, .02]], .12, 2, { normal: [0, 1, .3] }))];
+})());
 T('cactus', 'nature', .8, ['cactus', 'cacti', 'succulent'], [m('skin', '#3f8a45'), m('dirt', '#b07a4a')], [scap([0, .1, 0], [0, .85, 0], .16), scap([0, .45, 0], [.3, .45, 0], .09), scap([.3, .45, 0], [.3, .72, 0], .09), scap([0, .35, 0], [-.27, .35, 0], .08), scap([-.27, .35, 0], [-.27, .58, 0], .08), lathe([[0, 0], [.22, 0], [.26, .18], [0, .18]], 1)], { blend: .04 });
-T('potted plant', 'nature', .5, ['potted plant', 'plant', 'houseplant', 'house plant', 'flowerpot', 'flower pot', 'plant pot', 'bonsai'], [m('concrete', '#b8643a'), m('fabric', '#3f8a35'), m('dirt', '#4a3020')], [lathe([[0, 0], [.2, 0], [.26, .4], [.28, .42], [.28, .46], [0, .46]]), cyl(.25, .02, 0, .44, 0, 2), ...[[0, .72, 0], [-.15, .62, .05], [.16, .65, -.05], [.05, .6, .15], [-.05, .63, -.15], [0, .85, 0]].map(([x, y, z]) => sball(.14, x, y, z, 1))], { blend: .04 });
-T('rock', 'nature', .6, ['rock', 'rocks', 'boulder', 'pebble', 'pebbles'], [m('stone', '#8a8680')], [sball(.42, 0, .35, 0, 0, { scale: [1.2, .8, 1] }), sball(.3, .25, .3, .15), sball(.28, -.22, .28, -.1), S(box(.6, .5, .5, .1, .6, 0, 0, { cut: true, rot: [.4, .3, .5] }))], { blend: .12 });
+T('potted plant', 'nature', .5, ['potted plant', 'plant', 'houseplant', 'house plant', 'flowerpot', 'flower pot', 'plant pot', 'bonsai'], [m('concrete', '#b8643a'), LEAF('#3f8a35'), m('dirt', '#4a3020')], [
+  lathe([[0, 0], [.2, 0], [.26, .38], [.29, .39], [.29, .46], [.25, .46], [.24, .4], [0, .4]], 0, { seg: 40 }), cyl(.245, .02, 0, .43, 0, 2, { seg: 32 }),
+  ...ring(9, (a, i) => { const c = Math.cos(a + i * .3), s = Math.sin(a + i * .3), L = .22 + (i % 3) * .06, H = .3 + (i % 2) * .12; return blade([[c * .02, .44, s * .02], [c * L * .3, .44 + H * .7, s * L * .3], [c * L * .75, .44 + H, s * L * .75], [c * L, .44 + H * .8, s * L]], .1, 1, { normal: [c * .4, 1, s * .4] }); }),
+  ...ring(5, (a, i) => sweep([[0, .44, 0], [Math.cos(a) * .03, .55 + i * .03, Math.sin(a) * .03], [Math.cos(a) * .06, .62 + i * .04, Math.sin(a) * .06]], .008, 1, { sides: 6, smooth: 2 }))]);
+T('rock', 'nature', .6, ['rock', 'rocks', 'boulder', 'pebble', 'pebbles'], [m('stone', '#8a8680'), m('fabric', '#5a7a3a')], [
+  sball(.42, 0, .34, 0, 0, { scale: [1.2, .75, 1], lumps: .06 }), sball(.28, .28, .26, .15, 0, { lumps: .05 }), sball(.26, -.26, .22, -.1, 0, { lumps: .05 }), sball(.2, -.05, .56, .05, 1, { scale: [1.4, .25, 1.1] })], { blend: .12 });
 T('log', 'nature', 1, ['log', 'logs', 'firewood', 'trunk', 'branch', 'stick', 'twig'], [m('bark', '#6a4a2a'), m('wood', '#c8a06a')], [cyl(.16, .9, 0, .16, 0, 0, { rot: [0, 0, Math.PI / 2], seg: 16 }), cyl(.15, .91, 0, .16, 0, 1, { rot: [0, 0, Math.PI / 2], seg: 16, scale: [1, 1, 1] }), cap([.1, .25, 0], [.25, .45, .05], .04)], { tile: .1 });
 T('stump', 'nature', .6, ['stump', 'tree stump', 'tree trunk'], [m('bark', '#5a3a22'), m('wood', '#c8a06a')], [cylT(.35, .42, .5, 0, .25, 0, 0, { seg: 18 }), cyl(.34, .02, 0, .5, 0, 1, { seg: 18 }), ...ring(5, a => scap([Math.cos(a) * .3, .12, Math.sin(a) * .3], [Math.cos(a) * .55, 0, Math.sin(a) * .55], .07))]);
-T('leaf', 'nature', .15, ['leaf', 'leaves', 'maple leaf', 'oak leaf'], [m('fabric', '#4a9a2a'), m('bark', '#5a3a22')], [ext([[0, 0], [.18, .2], [.22, .5], [.1, .8], [0, 1], [-.1, .8], [-.22, .5], [-.18, .2]], .01, 0, .05, 0), cap([0, -.1, 0], [0, .5, .006], .01, 1)]);
+T('leaf', 'nature', .15, ['leaf', 'leaves', 'maple leaf', 'oak leaf'], [LEAF('#4a9a2a'), m('peel', '#8ac85a', { second: '#6aa83a', streaks: .2, specks: 0, gloss: .3 })], [
+  blade([[0, .05, 0], [.02, .3, .01], [.02, .6, .02], [0, .85, .01], [-.01, 1, 0]], .21, 0, { normal: [0, 0, 1], thin: .03, sides: 16 }),
+  sweep([[0, -.1, .0], [0, .05, .008], [.015, .4, .012], [.01, .8, .01]], [.012, .01, .007, .003], 1, { sides: 6, smooth: 3 }),
+  ...[.22, .38, .54, .7].flatMap((y, i) => [-1, 1].map(s => sweep([[.014, y, .012], [s * .07, y + .07, .01], [s * (.15 - i * .025), y + .12, .006]], .003, 1, { sides: 4, smooth: 2 })))]);
 T('seashell', 'nature', .1, ['seashell', 'shell', 'sea shell', 'conch', 'clam', 'scallop', 'oyster'], [m('plastic', '#f0d0b8')], [
   { puff: [[.1, 0], ...Array.from({ length: 33 }, (_, i) => { const a = .2 + i / 32 * (Math.PI - .4), r = .5 + .025 * Math.cos(a * 30); return [Math.cos(a) * r, .12 + Math.sin(a) * r * .9]; }), [-.1, 0]], depth: .2, slot: 0, at: [0, 0, 0] },
   box(.26, .1, .06, 0, .05, 0)]);
@@ -737,11 +754,15 @@ T('rainbow', 'nature', 2, ['rainbow', 'rainbows'], [m('paint', '#e8343a'), m('pa
 T('snowman', 'nature', 1.4, ['snowman', 'snow man', 'snowmen', 'snowball'], [m('snow', '#f4f6f8'), m('plastic', '#e87a1a'), m('plastic', '#1a1a1c'), m('fabric', '#c8243a')], [
   sball(.3, 0, .3, 0), sball(.22, 0, .68, 0), sball(.16, 0, .98, 0), cone(.04, .18, 0, 1, .14, 1, { rot: [Math.PI / 2, 0, 0] }), ball(.02, -.06, 1.04, .14, 2), ball(.02, .06, 1.04, .14, 2), cyl(.12, .18, 0, 1.18, 0, 2), cyl(.18, .02, 0, 1.1, 0, 2),
   tor(.17, .045, 0, .84, 0, 3), ...[.72, .62, .52].map(y => ball(.025, 0, y, .21, 2))], { blend: .04 });
-T('volcano', 'nature', 3, ['volcano', 'volcanoes', 'mountain', 'mountains', 'hill', 'peak'], [m('stone', '#5a4a40'), m('crystal', '#f04a1a', { glow: 2.2 }), m('snow', '#f4f6f8')], [lathe([[0, 0], [.5, 0], [.4, .2], [.22, .55], [.12, .62], [.08, .58], [0, .58]], 0, { seg: 24 }), cyl(.08, .04, 0, .6, 0, 1), sball(.06, .1, .52, .08, 1)]);
+T('volcano', 'nature', 3, ['volcano', 'volcanoes', 'mountain', 'mountains', 'hill', 'peak'], [m('stone', '#5a4a40'), m('crystal', '#f04a1a', { glow: 2.2 }), m('stone', '#3a302a')], [
+  lathe(smooth([[0, 0], [.5, 0], [.46, .06], [.36, .22], [.22, .5], [.14, .6], [.12, .62], [.09, .58], [0, .56]], 2), 0, { seg: 64, ribs: 11, rib: .07, ribSharp: 1.5 }), cyl(.09, .02, 0, .57, 0, 1, { seg: 24 }),
+  ...[[.4, 5], [2.3, 4], [4.4, 5]].map(([a, n]) => sweep([[.12, .6], [.16, .565], [.21, .52], [.26, .44], [.31, .34], [.36, .24], [.41, .14]].slice(0, n).map(([r, y], i) => [Math.cos(a + i * .06) * (r + .012), y, Math.sin(a + i * .06) * (r + .012)]), .03, 1, { flat: [1, .35], sides: 8, smooth: 3, normal: [Math.cos(a), .4, Math.sin(a)] }))], { blend: .03 });
 T('iceberg', 'nature', 2, ['iceberg', 'glacier', 'ice', 'ice block', 'ice cube'], [m('crystal', '#c8e8f4')], [
   cone(.48, .75, 0, .37, 0, 0, { seg: 6, rot: [0, .3, .05] }), cone(.34, .5, .3, .25, .12, 0, { seg: 5, rot: [.1, .9, -.12] }), cone(.3, .42, -.32, .21, -.05, 0, { seg: 5, rot: [-.08, 1.7, .1] }),
   cyl(.62, .1, 0, .05, 0, 0, { seg: 7, rot: [0, .2, 0] }), cone(.18, .34, .12, .55, -.2, 0, { seg: 4, rot: [.2, .4, .3] })]);
-T('crystal ball', 'nature', .25, ['crystal ball', 'snow globe', 'marble'], [m('crystal', '#a8d8f8', { glow: .8 }), m('brushed', '#c8a040')], [ball(.38, 0, .58, 0, 0, { seg: 32 }), lathe([[0, 0], [.35, 0], [.32, .1], [.2, .25], [0, .25]], 1)]);
+T('crystal ball', 'nature', .25, ['crystal ball', 'snow globe', 'marble'], [GLASS('#c8e8ff', .35), m('brushed', '#c8a040'), m('crystal', '#b070ff', { glow: 2 }), m('crystal', '#70d8ff', { glow: 1.5 })], [
+  ball(.38, 0, .6, 0, 0, { seg: 40 }), sweep(helix(24, 1.5, .05, .22, .38, .82), .022, 2, { sides: 8, smooth: 3 }), sweep(helix(24, 1.5, .05, .2, .4, .78, PI), .016, 3, { sides: 8, smooth: 3 }), ball(.06, 0, .6, 0, 2, { seg: 16 }),
+  lathe(smooth([[0, 0], [.34, 0], [.35, .03], [.3, .06], [.22, .12], [.24, .2], [.28, .26], [.26, .28], [0, .28]], 2), 1, { seg: 48, ribs: 8, rib: .08 })]);
 T('island', 'nature', 4, ['island', 'desert island', 'beach'], [m('sand', '#e2c88a'), m('bark', '#7a5a3a'), m('fabric', '#3f8a35')], [S(ball(.5, 0, 0, 0, 0, { scale: [1, .3, .8] })), cap([0, .1, 0], [.12, .75, 0], .03, 1), ...ring(5, a => ext([[0, 0], [.3, .05], [.35, -.02]], .01, .12, .75, 0, 2, { rot: [0, -a, -.35] }))]);
 T('tree house', 'nature', 3, ['treehouse', 'tree house'], [m('bark', '#5a3a22'), m('planks', '#a87a4a'), m('fabric', '#3a7a2a'), m('paint', '#8a2a1a')], [
   cylT(.07, .11, .95, 0, .47, 0), cap([0, .5, 0], [-.25, .85, .05], .035), cap([0, .6, 0], [.22, .95, -.08], .03),
@@ -1644,8 +1665,10 @@ T('telegraph pole', 'places', 9, ['telegraph pole', 'telegraph poles', 'telephon
   cylT(.02, .03, 1, 0, .5, 0, 0, { seg: 12 }), box(.4, .03, .03, 0, .9, 0, 1, { round: 0 }), box(.3, .03, .03, 0, .82, 0, 1, { round: 0 }), ...[-.17, -.06, .06, .17].map(x => cyl(.01, .03, x, .93, 0, 2, { seg: 8 })), ...[-.12, .12].map(x => cyl(.01, .03, x, .85, 0, 2, { seg: 8 })),
   ...[-.17, -.06, .06, .17].map(x => cap([x, .95, -.5], [x, .95, .5], .003, 3))]);
 // nature
-T('grass', 'nature', .3, ['grass', 'tuft of grass', 'grass tuft', 'clump of grass', 'tall grass', 'weeds', 'weed', 'lawn'], [m('fabric', '#4a9a3a'), m('fabric', '#6ab84a')], [
-  ...Array.from({ length: 22 }, (_, i) => { const a = i * 2.4, r = (i % 5) * .04, x = Math.cos(a) * r, z = Math.sin(a) * r, h = .5 + ((i * 7) % 5) * .1, lx = Math.cos(a) * (.1 + r), lz = Math.sin(a) * (.1 + r); return S(cone(.04, h, x, 0, z, i % 2, { rot: [lz * 1.2, 0, -lx * 1.2], scale: [1, 1, .3] })); })], { blend: .02 });
+T('grass', 'nature', .3, ['grass', 'tuft of grass', 'grass tuft', 'clump of grass', 'tall grass', 'weeds', 'weed', 'lawn'], [m('peel', '#4a9a3a', { second: '#3a7a2a', streaks: .6, specks: 0, gloss: .3 }), m('peel', '#6ab84a', { second: '#4a9a3a', streaks: .6, specks: 0, gloss: .3 }), m('dirt', '#5a4030')], [
+  lathe(smooth([[0, 0], [.22, 0], [.18, .03], [0, .05]], 2), 2, { seg: 24 }),
+  ...Array.from({ length: 26 }, (_, i) => { const a = i * 2.4, r = .02 + (i % 5) * .03, c = Math.cos(a), s = Math.sin(a), x = c * r, z = s * r, h = .55 + ((i * 7) % 5) * .1, lean = .15 + (i % 4) * .08;
+    return sweep([[x, 0, z], [x + c * lean * .2, h * .4, z + s * lean * .2], [x + c * lean * .6, h * .8, z + s * lean * .6], [x + c * lean, h, z + s * lean]], [.03, .025, .015, .002], i % 2, { flat: [1, .15], sides: 8, smooth: 3, normal: [c, 0, s] }); })]);
 T('coral', 'nature', .5, ['coral', 'corals', 'coral reef', 'reef', 'sea coral', 'brain coral', 'sea anemone', 'anemone'], [m('skin', '#f0705a'), m('skin', '#e85a8a'), m('stone', '#d8c8a8')], [
   sball(.2, 0, .08, 0, 2, { scale: [1.6, .5, 1.2] }), ...Array.from({ length: 9 }, (_, i) => { const a = i * 2.2, r = .08 + (i % 3) * .05, x = Math.cos(a) * r, z = Math.sin(a) * r, h = .4 + (i % 4) * .12; return [scap([x * .5, .1, z * .5], [x * 2.2, h, z * 2.2], .05, i % 2), sball(.06, x * 2.2, h, z * 2.2, i % 2), scap([x * 1.6, h * .6, z * 1.6], [x * 3, h * .8, z * 3], .035, i % 2)]; }).flat()], { blend: .05 });
 T('seaweed', 'nature', .8, ['seaweed', 'seaweeds', 'kelp', 'sea grass', 'algae', 'water weed', 'pond weed'], [m('skin', '#3a7a3a'), m('skin', '#6a8a2a')], [
@@ -1654,8 +1677,11 @@ T('cave', 'nature', 6, ['cave', 'caves', 'cave entrance', 'cavern', 'grotto', 'm
   sball(.5, 0, .1, -.1, 0, { scale: [1.2, 1, 1], lumps: .04 }), sball(.3, -.42, .1, .1, 0, { lumps: .04 }), sball(.28, .44, .06, .1, 0, { lumps: .04 }), S(R({ ball: .26, at: [0, .12, .32], slot: 1, scale: [1, 1.3, .3] })), sbox(1.4, .06, 1.1, 0, .0, 0, 2, { round: .03 })], { blend: .1 });
 T('puddle', 'nature', 1, ['puddle', 'puddles', 'pool of water', 'pond', 'ponds', 'water', 'mud', 'mud puddle', 'oil slick'], [m('crystal', '#5a8ab8', { transparent: true, opacity: .75, gloss: 1 }), m('dirt', '#6a5040')], [
   { puff: loop([[-.5, 0], [-.3, -.3], [.1, -.36], [.45, -.2], [.5, .1], [.3, .3], [-.1, .34], [-.42, .22]], 4), depth: .02, slot: 0, rot: [PI / 2, 0, 0], at: [0, .01, 0] }, { puff: loop([[-.55, 0], [-.33, -.34], [.1, -.4], [.5, -.23], [.56, .1], [.33, .34], [-.1, .38], [-.47, .25]], 4), depth: .012, slot: 1, rot: [PI / 2, 0, 0], at: [0, .004, 0] }], { view: 'top' });
-T('clover', 'nature', .1, ['clover', 'clovers', 'four leaf clover', 'four-leaf clover', 'shamrock', 'shamrocks', 'lucky clover'], [m('fabric', '#3a9a3a'), m('fabric', '#2a7a2a')], [
-  ...ring(4, a => ({ puff: loop([[0, 0], [.18, .14], [.22, .32], [.1, .4], [0, .3], [-.1, .4], [-.22, .32], [-.18, .14]], 3), depth: .03, slot: 0, at: [0, .6, 0], rot: [0, 0, a] })), ...tube([[0, .6, 0], [.04, .3, 0], [.12, 0, 0]], .022, 1)]);
+T('clover', 'nature', .1, ['clover', 'clovers', 'four leaf clover', 'four-leaf clover', 'shamrock', 'shamrocks', 'lucky clover'], [m('fabric', '#3a9a3a'), m('fabric', '#2a7a2a'), m('fabric', '#a8d890')], [
+  ...ring(4, a => ({ puff: loop([[0, .02], [.14, .12], [.18, .28], [.09, .36], [0, .28], [-.09, .36], [-.18, .28], [-.14, .12]], 3), depth: .025, slot: 0, at: [0, .6, 0], rot: [0, 0, a] })),
+  ...ring(4, a => box(.006, .26, .01, -Math.sin(a) * .15, .6 + Math.cos(a) * .15, .014, 1, { rot: [0, 0, a], round: 0 })),
+  ...ring(4, a => [-1, 1].map(s => box(.006, .08, .008, -Math.sin(a) * .15 + Math.cos(a) * s * .03, .6 + Math.cos(a) * .15 + Math.sin(a) * s * .03, .016, 2, { rot: [0, 0, a + s * .9], round: 0 }))).flat(),
+  sweep([[0, .6, 0], [.03, .4, -.01], [.06, .2, 0], [.12, 0, 0]], .02, 1, { sides: 8, smooth: 3 })]);
 T('bamboo', 'nature', 3, ['bamboo', 'bamboo stalk', 'bamboo shoot', 'bamboo stick', 'sugar cane', 'cane'], [m('wood', '#8ab84a', { gloss: .6 }), m('wood', '#6a9a3a'), m('fabric', '#4a9a3a')], [
   ...[[0, 0, 1], [.1, .06, .85], [-.08, .1, .7]].flatMap(([x, z, h]) => [cyl(.03, h, x, h / 2, z, 0, { seg: 14 }), ...Array.from({ length: Math.floor(h / .16) }, (_, i) => tor(.031, .006, x, .16 * (i + 1), z, 1, { tubSeg: 16 })), ...[-1, 1].map(s => S(R({ ball: .05, at: [x + s * .06, h - .1, z], slot: 2, scale: [2.2, .3, .7], rot: [0, 0, s * .4] })))])]);
 T('log pile', 'nature', 1.5, ['log pile', 'log piles', 'pile of logs', 'woodpile', 'wood pile', 'stack of logs', 'lumber'], [m('bark', '#5a3e28'), m('wood', '#d8a868')], [
