@@ -367,8 +367,10 @@ export interface SoundPart {
    * is. breaths (0..1): how loud the built-in voice's added breaths are (0: none; through a radio or phone fx, none).
    * An answer (after) to a line still being said waits for it, then comes in as people take turns (about a fifth of a
    * second later; now and then a short or heated answer a moment before it ends).
+   * The promise's heard(): the mouth for this line as the listener hears it now, from its sound (built-in voice, shaped
+   * lines), or null where the kit doesn't play its sound (the phone's own voice: onWord is all there is). Face.say uses it.
    */
-  say(text: string | SayPart[], o?: { pitch?: number; rate?: number; volume?: number; lang?: string | string[]; voice?: SayVoice | null; onWord?: (at: number) => void; size?: number | null; fx?: SayFx | null; respell?: Record<string, string> | null; lively?: number | null; fresh?: boolean; casual?: number; after?: SayAfter | null; mood?: SayMood | null; take?: number | null; effort?: number | null; breaths?: number | null; sounds?: boolean }): Promise<boolean>;
+  say(text: string | SayPart[], o?: SayOptions): SaidLine;
   /**
    * Writes a line to sound ahead of time with the built-in voice, so a say() with the same words and options starts at once (a
    * cutscene's next lines while this one plays; a Cutscene does its actors' lines itself). Resolves true once written, false
@@ -2075,10 +2077,17 @@ export interface ReactionsT {
   /** Each frame, after rig.update(dt). */
   update(dt: number): ReactionsT;
 }
+/** gs.sound.say()'s options. */
+export interface SayOptions { pitch?: number; rate?: number; volume?: number; lang?: string | string[]; voice?: SayVoice | null; onWord?: (at: number) => void; size?: number | null; fx?: SayFx | null; respell?: Record<string, string> | null; lively?: number | null; fresh?: boolean; casual?: number; after?: SayAfter | null; mood?: SayMood | null; take?: number | null; effort?: number | null; breaths?: number | null; sounds?: boolean }
+/** A mouth for a line as it is heard: level how open (0..1, from the sound), hiss (0..1: s, f, sh), at the place in the text being said, heard: its first sound has played. */
+export interface SayHeard { level: number; hiss: number; at: number; heard: boolean }
+/** gs.sound.say()'s promise (true once it was said), and heard(): its mouth now, or null where the phone's voice says it. */
+export type SaidLine = Promise<boolean> & { heard(): SayHeard | null };
 export interface FaceT {
   blinkEvery: number; readonly talking: boolean;
   set(name: string, amount?: number): FaceT;
-  say(text: string, o?: { pitch?: number; rate?: number; volume?: number; lang?: string }): Promise<boolean>;
+  /** Says it with the mouth following the sound (shut until it is heard). onStart: once, when its first sound is heard. */
+  say(text: string, o?: SayOptions & { onStart?: () => void }): SaidLine;
   hush(): FaceT; mouth(level: number | null): FaceT; blink(): FaceT; update(dt: number): FaceT;
 }
 /** What a gs.models.human() person's face can be set to. */

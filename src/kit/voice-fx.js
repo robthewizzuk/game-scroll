@@ -160,6 +160,34 @@ export function marksFrom(text, x, rate) {
 }
 
 /**
+ * How open a mouth saying this sound would be, every 10 ms: { open: Float32Array (0 shut .. about 1), hiss: Float32Array
+ * (0..1, how much of it is a hiss: s, f, sh, said with the teeth near together), hop: .01 }. From the sound itself, so the
+ * mouth shuts in every pause and opens with every syllable, however the voice paced the words. x: samples -1..1 at `rate`.
+ * Its loudest speech is 1 whatever the level it was written at (the 90th loudest in a hundred of its spoken frames).
+ */
+export function mouthTrack(x, rate) {
+  const hop = Math.max(1, Math.round(rate * .01)), win = hop * 2.5 | 0, n = Math.max(0, Math.floor(x.length / hop));
+  const e = new Float32Array(n), z = new Float32Array(n);
+  for (let f = 0; f < n; f++) {
+    const a = Math.max(0, f * hop + (hop >> 1) - (win >> 1)), b = Math.min(x.length, a + win);
+    let s2 = 0, zc = 0;
+    for (let i = a; i < b; i++) { s2 += x[i] * x[i]; if (i > a && (x[i] >= 0) !== (x[i - 1] >= 0)) zc++; }
+    e[f] = Math.sqrt(s2 / Math.max(1, b - a)); z[f] = zc / Math.max(1, b - a - 1) * rate;   // (crossings a second)
+  }
+  const open = new Float32Array(n), hiss = new Float32Array(n);
+  if (!n) return { open, hiss, hop: hop / rate };
+  const sorted = Float32Array.from(e).sort(), floor = Math.max(1e-4, sorted[Math.floor(n * .9)] * .1);
+  const voiced = sorted.filter(v => v >= floor), ref = Math.max(floor * 2, voiced.length ? voiced[Math.floor(voiced.length * .9)] : floor * 2);
+  for (let f = 0; f < n; f++) {
+    if (e[f] < floor) continue;
+    // a hiss crosses nought thousands of times a second; a vowel a few hundred (above 2.5 kHz it is mostly hiss)
+    hiss[f] = Math.max(0, Math.min(1, (z[f] - 1800) / 2200));
+    open[f] = Math.min(1.15, ((e[f] - floor) / (ref - floor)) ** .6) * (1 - .55 * hiss[f]);
+  }
+  return { open, hiss, hop: hop / rate };
+}
+
+/**
  * The engine's own word marks if they make sense for this line (in order, inside the text and the
  * sound, and most of the words), else null: then wordTimes() guesses.
  */
