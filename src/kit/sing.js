@@ -19,34 +19,57 @@ import { pitchOf, pace } from './voice-pitch.js';
 export const hzOf = m => 440 * 2 ** ((m - 69) / 12);
 const midiOf = hz => 69 + 12 * Math.log2(hz / 440);
 
-const VOWELS = /[aeiouy]+/g;
+/** The vowel groups of a word that are said, as [start, end) in it (a silent final e, es or ed left out). */
+function nuclei(w) {
+  const out = [];
+  for (const g of w.matchAll(/[aeiouy]+/g)) {
+    if (g.index === 0 && g[0] === 'y' && w.length > 1) continue;   // (a y that starts a word is a consonant: yes)
+    const a = g.index, b = a + g[0].length;
+    // two vowels said apart: li-on, vi-o-lin, du-et (not ia: dia-mond as it is sung)
+    if (b - a === 2 && /^(?:i[ou]|eo|ua|uo|ue(?!$))/.test(w.slice(a, b))) { out.push([a, a + 1], [a + 1, b]); continue; }
+    out.push([a, b]);
+  }
+  // ...ing after a vowel (going, being, doing, playing): the i is its own
+  const ing = /([aeiouy])(ing|in')$/.exec(w);
+  if (ing && out.length) { const last = out[out.length - 1]; if (last[1] - last[0] >= 2 && last[1] === w.length - (ing[2].length - 1)) { last[1]--; out.push([last[1], last[1] + 1]); } }
+  // a silent end: -e (make, smile; not -le after a consonant: lit-tle), -es and -ed after most consonants (cakes, jumped)
+  if (out.length > 1) {
+    const [a, b] = out[out.length - 1], tail = w.slice(a);
+    if (tail === 'e' && !/[^aeiouy]le$/.test(w)) out.pop();
+    else if (tail === 'es' && !/(?:[sxz]|ch|sh|ge|ce)es$/.test(w) && !/[^aeiouy]les$/.test(w)) out.pop();
+    else if (tail === 'ed' && !/[td]ed$/.test(w)) out.pop();
+  }
+  return out;
+}
 /** How many syllables an English word has (letters only; a guess from its vowels, right for most words). */
 export function countOf(word) {
-  let w = String(word).toLowerCase().replace(/[^a-z]/g, '');
+  const w = String(word).toLowerCase().replace(/[^a-z']/g, '').replace(/'/g, '');
   if (!w) return /\p{N}/u.test(String(word)) ? 1 : 0;
-  if (w.length <= 3) return 1;
-  w = w.replace(/(?:[^laeiouy]es|[^laeiouy]ed|[^laeiouy]e)$/, m => m[0]).replace(/^y/, '');
-  const n = (w.match(VOWELS) || []).length;
-  return Math.max(1, n);
+  return Math.max(1, nuclei(w).length);
 }
+// consonants that can start a syllable together (the rest of a run of them goes to the syllable before)
+const ONSETS = new Set(['bl', 'br', 'cl', 'cr', 'dr', 'fl', 'fr', 'gl', 'gr', 'pl', 'pr', 'sc', 'sk', 'sl', 'sm', 'sn', 'sp', 'st', 'sw', 'tr', 'tw', 'th', 'sh', 'ch', 'wh', 'ph', 'qu', 'thr', 'str', 'spr', 'scr', 'squ', 'shr']);
 /**
  * The syllables of a line, in order: { text (its letters, to light up as they are sung), word (which word), at (where
- * in the line it starts), end (where it ends) }. Words are split before the consonant ahead of each vowel after the first
- * (twin-kle, lit-tle, mel-o-dy), between two consonants where there are two.
+ * in the line it starts), end (where it ends) }. A run of consonants between two vowels is split so the next syllable
+ * starts as English words can (twin-kle, no-thing, birth-day, lit-tle, mel-o-dy).
  */
 export function syllables(text) {
   const out = [], re = /[\p{L}\p{N}']+/gu; let m, word = 0;
   while ((m = re.exec(String(text)))) {
-    const w = m[0], k = countOf(w);
-    if (k <= 1) { out.push({ text: w, word, at: m.index, end: m.index + w.length }); word++; continue; }
-    // the starts of the vowel groups that count (a silent final e doesn't)
-    const low = w.toLowerCase(), groups = [];
-    for (const g of low.matchAll(/[aeiouy]+/g)) if (!(g.index === 0 && g[0] === 'y' && low.length > 1)) groups.push(g.index);
-    const starts = groups.slice(0, k), cuts = [0];
-    for (let i = 1; i < starts.length; i++) {
-      const prevEnd = (() => { let e = starts[i - 1]; while (e < low.length && /[aeiouy]/.test(low[e])) e++; return e; })();
-      const cons = starts[i] - prevEnd;
-      cuts.push(cons >= 2 ? prevEnd + Math.floor(cons / 2) : Math.max(prevEnd, starts[i] - 1));
+    const w = m[0], low = w.toLowerCase(), nu = /[a-z]/.test(low) ? nuclei(low) : [];
+    if (nu.length <= 1) { out.push({ text: w, word, at: m.index, end: m.index + w.length }); word++; continue; }
+    const cuts = [0];
+    for (let i = 1; i < nu.length; i++) {
+      const from = nu[i - 1][1], to = nu[i][0], run = low.slice(from, to);
+      let k = run.length;   // how much of the run starts the next syllable: the longest legal onset (one consonant at least)
+      if (!run.length) { cuts.push(to); continue; }
+      for (let j = Math.min(3, run.length); j >= 1; j--) { const on = run.slice(run.length - j); if (j === 1 || ONSETS.has(on)) { k = j; break; } }
+      // (one consonant between short vowels goes with the next: me-lo-dy, ho-ney; x stays behind: tax-i)
+      if (run === 'x') k = 0;
+      // (a last syllable of consonant and le takes that consonant too: twin-kle, lit-tle, ta-ble)
+      if (i === nu.length - 1 && /[^aeiouy]le$/.test(low) && to === low.length - 1 && run.length >= 2) k = 2;
+      cuts.push(to - k);
     }
     cuts.push(w.length);
     for (let i = 0; i + 1 < cuts.length; i++) if (cuts[i + 1] > cuts[i]) out.push({ text: w.slice(cuts[i], cuts[i + 1]), word, at: m.index + cuts[i], end: m.index + cuts[i + 1] });

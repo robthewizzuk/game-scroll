@@ -8,7 +8,9 @@ import assert from 'node:assert/strict';
   const split = t => syllables(t).map(s => s.text).join('-');
   assert.equal(split('Twinkle twinkle little star'), 'Twin-kle-twin-kle-lit-tle-star');
   assert.equal(split('Reverie sings a melody'), 'Re-ve-rie-sings-a-me-lo-dy');
-  for (const [w, n] of [['cake', 1], ['make', 1], ['wonder', 2], ['beautiful', 3], ['the', 1], ['happy', 2], ['birthday', 2], ['Revurry', 3], ['jumped', 1], ['you', 1], ['are', 1]]) assert.equal(countOf(w), n, w);
+  assert.equal(split('Shining brighter when you smile, nothing, birthday, going'), 'Shi-ning-brigh-ter-when-you-smile-no-thing-birth-day-go-ing');
+  for (const [w, n] of [['cake', 1], ['make', 1], ['wonder', 2], ['beautiful', 3], ['the', 1], ['happy', 2], ['birthday', 2], ['Revurry', 3], ['jumped', 1], ['wanted', 2],
+    ['you', 1], ['are', 1], ['smile', 1], ['little', 2], ['lion', 2], ['diamond', 2], ['playing', 2], ['wishes', 2], ['cakes', 1]]) assert.equal(countOf(w), n, w);
   for (const s of syllables("Don't stop, it's only 7!")) assert.ok(s.end > s.at && s.text.length, 'each syllable has letters');
   // sharing notes: one each; a run on the last; syllables sharing a note split it
   const N = [0, 1, 2, 3].map(i => ({ midi: 60 + i, at: i * .5, len: .5 }));
