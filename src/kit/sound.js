@@ -17,7 +17,7 @@ import { lazy } from './lazy.js';
 import { register, own } from './cleanup.js';
 import { SETS, VOICES, KITS, voiceFor, makeVoice, makeKit } from './instruments.js';
 import { cast as castVoice, wantOf, describe as describeVoice } from './voices.js';
-import { fxOf, pcm16, shape, canShape, wordTimes, goodMarks, marksFrom } from './voice-fx.js';
+import { fxOf, pcm16, shape, canShape, wordTimes, goodMarks, marksFrom, mouthTrack } from './voice-fx.js';
 import { ownVoice, ownVoices, castOwn, speak as ownSpeak, cancel as ownCancel, hurry as ownHurry, readyNow as ownReady, warm as ownWarm, ownSpeed } from './talk.js';
 import { respell, spoken, casual as chatty } from './say-words.js';
 import { deliveries } from './voice-memory.js';
@@ -1110,6 +1110,8 @@ register('mixer', { stop: () => mixer.reset() });
 //   say('Watch out!', { pitch: 1.4, rate: 1.1 })      // returns a promise that ends when it's said
 //   say('Bonjour', { lang: 'fr-FR' });  stopTalking();  talking() -> true while speaking
 //   say(line, { onWord: at => ... })   at: where in the text each word starts, as it's spoken (where the phone says; lip sync)
+//   const p = say(line); p.heard()      the mouth for that line as it is heard now, from its sound: { level 0..1, hiss, at,
+//                                       heard }, or null where the kit doesn't play its sound (the phone's voice). Face uses it.
 // A cast: give each character a voice of their own, picked from the voices this phone has.
 //   say('Minuted.', { voice: 'woman' })                               // 'woman' | 'man' | 'any'
 //   say("I'll have that back.", { voice: { kind: 'man', lang: ['en-AU', 'en-GB'], take: 1 } })
@@ -1207,13 +1209,14 @@ async function clipFor(p, gen, stopped) {
     if (gen !== talkGen) return null;   // (stopped: stopTalking() has told the phone already)
     if (r === 'late') { try { Promise.resolve(RENDER.cancel()).catch(() => {}); } catch { /* gone */ } }
     if (!r || r === 'late' || !r.ok || !r.pcm || !(r.rate >= 4000)) { shapeFailed(who); return null; }
-    const made2 = await shape(pcm16(r.pcm), r.rate, { size: p.size, fx: p.fx, outRate: a.ctx.sampleRate, open: !p.joined, close: p.join == null, hold: p.join == null ? 0 : p.join + .06 });
+    const x = pcm16(r.pcm), made2 = await shape(x, r.rate, { size: p.size, fx: p.fx, outRate: a.ctx.sampleRate, open: !p.joined, close: p.join == null, hold: p.join == null ? 0 : p.join + .06 });
     // the engine's word marks are in seconds of what it wrote: less the silence cut off the front, slowed (or sped) by size
     const said = made2.seconds - made2.lead, own = Array.isArray(r.marks) ? r.marks.map((v, i) => i % 2 ? Math.max(0, (v - made2.cut) * p.size) : v) : null;
     const marks = goodMarks(own, p.said, said) || wordTimes(p.said, said);
     for (let i = 0; i < marks.length; i += 2) marks[i] = p.at(marks[i]);
     for (let i = 1; i < marks.length; i += 2) marks[i] += made2.lead;
-    return keepClip(key, { buffer: made2.buffer, gain: made2.gain, seconds: made2.seconds, total: made2.total, marks });
+    const mouth = { ...mouthTrack(x, r.rate), lead: made2.lead, cut: made2.cut, size: p.size };
+    return keepClip(key, { buffer: made2.buffer, gain: made2.gain, seconds: made2.seconds, total: made2.total, marks, mouth });
   } catch { shapeFailed(who); return null; } finally { clearTimeout(timer); rendering--; }
 }
 /**
@@ -1329,7 +1332,10 @@ async function ownLine(p, gen, stopped, a, o) {
       const { w, at } = words(r2), marks = marksFrom(w, r2.samples, r2.rate);
       for (let i = 0; i < marks.length; i += 2) { marks[i] = p.at(at + marks[i]); marks[i + 1] = made.lead + Math.max(0, marks[i + 1] - made.cut) * o.size; }
       total += made.total;
-      return { buffer: made.buffer, gain: made.gain, seconds: made.seconds, total: made.total, marks, last, more: null };
+      // how open a mouth saying it is, from the sound before its treatment (a radio's static opens no mouth), and how
+      // its time maps to the clip's: the same as the marks
+      const mouth = { ...mouthTrack(r2.samples, r2.rate), lead: made.lead, cut: made.cut, size: o.size };
+      return { buffer: made.buffer, gain: made.gain, seconds: made.seconds, total: made.total, marks, mouth, last, more: null };
     };
     const head = await one(r, true);
     if (stale()) return null;
@@ -1373,6 +1379,7 @@ function playClip(clip, p, gen, from, onWord, stopped) {
   return new Promise(res => {
     const { ctx } = a, words = typeof onWord === 'function', marks = [];
     let i = 0, done = false, tick = null, guard = null, end = Infinity, at = ctx.currentTime + .02 + (clip.wait || 0);
+    const me = hearing = { gen, ctx, from, len: p.text.length, marks, segs: [] };   // (what heard() reads: this part, as it plays)
     const finish = ok => { if (done) return; done = true; clearInterval(tick); clearTimeout(guard); res(ok); };
     const hold = secs => { clearTimeout(guard); guard = setTimeout(() => finish(true), (secs + 1.5) * 1000); };   // (sound that isn't running, say before the first touch, must not hold the line up)
     const play = c => {
@@ -1382,6 +1389,7 @@ function playClip(clip, p, gen, from, onWord, stopped) {
       src.onended = () => { live.delete(mine); try { g.disconnect(); } catch { /* gone */ } };
       live.add(mine); src.start(t0);
       for (let k = 0; k < c.marks.length; k += 2) marks.push(c.marks[k], t0 + c.marks[k + 1]);
+      if (c.mouth) me.segs.push({ t0, t1: t0 + c.seconds, m: c.mouth });
       at = t0 + c.seconds;
       hold(at - ctx.currentTime + c.total - c.seconds);
       speakingUntil = c.more ? Infinity : at;
@@ -1398,6 +1406,36 @@ function playClip(clip, p, gen, from, onWord, stopped) {
     }, 25);
     stopped.then(() => finish(false));
   });
+}
+// The part of a line playing now through the built-in voice, for mouths (heard()): its line, where it starts in the
+// line's text, its word marks and its sound's mouth track, each in the audio clock's time
+let hearing = null;
+const HEARD_LEAD = .04;   // a mouth makes a sound's shape a moment before it is heard (and the face eases into it)
+/**
+ * The mouth of line `gen` now, as the listener hears it: { level (how open, 0..1), hiss (0..1), at (the place in the
+ * line's text being said, between word starts), heard (true once its first sound has played) }, or null where its sound
+ * isn't played by the kit (the phone's own voice: onWord is all there is).
+ */
+function heardOf(gen) {
+  const h = hearing, ctx = h?.ctx;
+  if (!h || h.gen !== gen || !ctx || !h.segs.length) return null;
+  const t = ctx.currentTime - delay() + HEARD_LEAD;
+  let level = 0, hiss = 0, seg = null;
+  for (const s of h.segs) if (t >= s.t0 && t < s.t1) { seg = s; break; }
+  if (seg) {
+    const m = seg.m, raw = (t - seg.t0 - m.lead) / (m.size || 1) + m.cut, f = raw / m.hop, i = Math.floor(f), k = f - i;
+    if (i >= 0 && i + 1 < m.open.length) { level = m.open[i] + (m.open[i + 1] - m.open[i]) * k; hiss = m.hiss[i] + (m.hiss[i + 1] - m.hiss[i]) * k; }
+  }
+  // the place in the words: the word started last, moved on through it towards the next one's start
+  const w = h.marks; let j = -1;
+  for (let q = 0; q < w.length && w[q + 1] <= t; q += 2) j = q;
+  let at = 0;
+  if (j >= 0) {
+    const segEnd = (h.segs.find(s => w[j + 1] >= s.t0 - .001 && w[j + 1] < s.t1) || h.segs[h.segs.length - 1]).t1;
+    const nextAt = j + 2 < w.length ? w[j + 2] : h.len, nextT = j + 2 < w.length ? Math.min(w[j + 3], segEnd) : segEnd;
+    at = w[j] + (nextAt - w[j]) * Math.max(0, Math.min(1, (t - w[j + 1]) / Math.max(.02, nextT - w[j + 1])));
+  }
+  return { level: Math.max(0, level), hiss, at: h.from + at, heard: t >= h.segs[0].t0 };
 }
 /** One part of a line, said in the phone's voice or a cast one. Resolves true when it was said. */
 async function sayPart(p, gen, from, onWord, stopped) {
@@ -1570,11 +1608,14 @@ export function say(text, { onWord = null, ...o } = {}) {
     const gap = turnGap(text, o), before = turnTail, epoch = turnEpoch;
     let started = null; turnTail = new Promise(r => { started = r; }); turnsWaiting++;
     if (OWN) prepare(text, o).catch(() => {});   // (written while the other line ends)
-    return before.then(() => epoch === turnEpoch ? turnAt(gap) : null).then(() => {
+    let inner = null;
+    const q = before.then(() => epoch === turnEpoch ? turnAt(gap) : null).then(() => {
       turnsWaiting = Math.max(0, turnsWaiting - 1);
-      const p = epoch === turnEpoch ? say(text, { onWord, ...o, turned: gap }) : Promise.resolve(false);
+      const p = inner = epoch === turnEpoch ? say(text, { onWord, ...o, turned: gap }) : Promise.resolve(false);
       started(); return p;
     });
+    q.heard = () => inner?.heard?.() ?? null;
+    return q;
   }
   const parts = partsOf(text, o) || [], any = parts.length > 0;
   hushTalk(o.turned != null);   // (taking a turn: the line before rings out, not cut)
@@ -1589,16 +1630,22 @@ export function say(text, { onWord = null, ...o } = {}) {
   const stopped = new Promise(res => { cancelTalk = () => res(null); });
   // shaped parts are written to sound one after another from now, so each is ready (or nearly) when its turn comes
   if (shapedOk !== false) { let line = Promise.resolve(); for (const p of parts) if (p.shape) p.clip = line = line.then(() => gen === talkGen ? clipFor(p, gen, stopped) : null).catch(() => null); }
-  return (async () => {
+  let cur = null;
+  const line = (async () => {
     let ok = false, from = 0;
     for (const p of parts) {
       if (gen !== talkGen) return false;
+      cur = p;
       if (typeof p === 'number') { await Promise.race([new Promise(res => setTimeout(res, p * 1000)), stopped]); continue; }
       if (await sayPart(p, gen, from, onWord, stopped)) ok = true;
       from += p.text.length + 1;
     }
     return gen === talkGen ? done(ok) : false;
   })().catch(() => done(false));
+  // (a part the kit is still writing: the mouth waits for it, shut; one it couldn't write goes to the phone's voice)
+  for (const p of parts) if (p?.clip) p.clip.then(c => { if (!c) p.unclipped = true; }, () => { p.unclipped = true; });
+  line.heard = () => heardOf(gen) ?? (gen === talkGen && cur?.clip && !cur.unclipped && hearing?.gen !== gen ? { level: 0, hiss: 0, at: 0, heard: false } : null);
+  return line;
 }
 /** Stops speaking straight away (and drops the answers waiting their turn). */
 export function stopTalking() { turnEpoch++; turnsWaiting = 0; turnTail = Promise.resolve(); hushTalk(false); }
