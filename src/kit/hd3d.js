@@ -487,12 +487,12 @@ function decide(v, now, fps, budget) {
 }
 /** The slow verdict, GPU-bound, with no effect left to draw smaller: the final picture or the 3D's own a step down (pickSize). False if neither can. */
 function sizeDown(g, budget) {
-  const k = Q.cw > 0 ? pickSize(Q.cw, Q.ch, TIERS[HD.tier].px, Q.lvl, Q.out, g, HD.info.gpuParts) : Q.lvl < LEVELS.length - 1 ? 'lvl' : null;
+  const k = Q.cw > 0 ? pickSize(Q.cw, Q.ch, pxOf(HD.tier), Q.lvl, Q.out, g, HD.info.gpuParts) : Q.lvl < LEVELS.length - 1 ? 'lvl' : null;
   if (k === 'out') { Q.out++; Q.outCeil = Q.out; }
   else if (k === 'lvl') {
     let n = Math.max(1, lvlDown(Q.lvl, g, budget));
     // (one step that the 3D's floor leaves too small to count: two)
-    if (n === 1 && Q.cw > 0 && Q.lvl + 2 < LEVELS.length) { const px = TIERS[HD.tier].px, a = frameSizes(Q.cw, Q.ch, px, Q.lvl, Q.out, true), b = frameSizes(Q.cw, Q.ch, px, Q.lvl + 1, Q.out, true); if (!(b.pw * b.ph < a.pw * a.ph * .9)) n = 2; }
+    if (n === 1 && Q.cw > 0 && Q.lvl + 2 < LEVELS.length) { const px = pxOf(HD.tier), a = frameSizes(Q.cw, Q.ch, px, Q.lvl, Q.out, true), b = frameSizes(Q.cw, Q.ch, px, Q.lvl + 1, Q.out, true); if (!(b.pw * b.ph < a.pw * a.ph * .9)) n = 2; }
     Q.lvl = Math.min(LEVELS.length - 1, Q.lvl + n); Q.ceil = Q.lvl;
   }
   return !!k;
@@ -531,7 +531,7 @@ function applyTier() {
   // between rounds: one tier lower while hot, and no higher than the phone holds (each tier's chip work for these
   // frames as a share of what is drawn now: its pixels at full resolution over the drawn tier's at this step)
   const drawn = Math.min(Q.tier, Q.capNow ?? CAP), lv = LEVELS[Q.lvl] ** 2;
-  Q.capNow = Math.min(capFor(PC, hot(), power.onBattery && !handheld), heat.cap(t => TIERS[t].px / (TIERS[drawn].px * lv), drawn));
+  Q.capNow = Math.min(capFor(PC, hot(), power.onBattery && !handheld), heat.cap(t => pxOf(t) / (pxOf(drawn) * lv), drawn));
   if (Q.want == null) return;
   const down = Q.want < Q.tier; Q.tier = Q.want; Q.want = null; Q.lvl = L_HOT; Q.ceil = down ? L_HOT : 0; Q.out = Q.outCeil = 0; Q.sum = Q.cnt = Q.late = Q.slow = Q.fast = 0;
   if (!down) Q.room = !!Q.wantRoom;   // (room: climbed while the chip's times showed it; kept on the way down, as that climb was)
@@ -763,6 +763,14 @@ export const HD = {
   mipBias: null,
   /** Tests: draw the 3D at this fraction of the screen's size (null: the tier and frame rate decide). */
   scale: null,
+  /**
+   * An app on a computer (Reverie, not a game): the fewest pixels high and ultra may draw the 3D at, above the tier's
+   * own px (null: the tier's). A tier's px is a phone's budget, so a laptop's 2.4 million pixel window had its 3D drawn
+   * at about half that and upscaled, and the temporal upscaler stepped along the edges of things that keep moving (a
+   * breathing character's outline, a glass dome). The steps still shrink it when frames are slow, and medium and low
+   * keep their own sizes, so a computer that can't keep up still gets there.
+   */
+  leastPx: null,
   /** Show the 3D canvas directly on the card (false: copy each frame into the card's canvas, as tests and screenshots need). */
   direct: typeof navigator === 'undefined' || !navigator.webdriver,
 };
@@ -770,6 +778,8 @@ Object.defineProperty(HD, 'fxStep', { enumerable: false }); Object.definePropert
 // A shader's text can be written from any of the kit's settings: the fingerprint of a kept text holds them (texts.js)
 { const ks = Object.entries(Object.getOwnPropertyDescriptors(HD)).filter(([k, d]) => 'value' in d && k !== 'direct' && k !== 'scale' && (d.value === null || typeof d.value !== 'function' && typeof d.value !== 'object')).map(([k]) => k); TEXTS.also = () => { let s = HD.tier + '|'; for (const k of ks) { const v = HD[k]; s += (v === null || typeof v !== 'object' ? v : '{}') + ','; } try { s += JSON.stringify(steered()); } catch (e) { /* no rules */ } return s; }; }
 const tier = () => TIERS[HD.tier];
+/** The most pixels tier t draws its 3D at: the tier's own, or HD.leastPx where that is more (high and ultra only). */
+const pxOf = t => t >= 2 && HD.leastPx > TIERS[t].px ? HD.leastPx : TIERS[t].px;
 /** Kit use (outdoors.js): the quality of the real bumps on the ground near the camera (ground-relief.js RING_TIERS), 0 for none. */
 export const groundLevel = () => (HD.groundRelief === false ? 0 : typeof HD.groundRelief === 'number' ? Math.max(0, Math.min(3, HD.groundRelief | 0)) : tier().ground ?? 0);
 // Reflections ray traced: not switched off (HD.traced, the steering list), not after ray tracing lost this phone's
@@ -4052,7 +4062,7 @@ export class HDView {
     let fw = c.canvas.width, fh = c.canvas.height;
     const sized = !baking && !off && HD.scale == null && Q.force == null;
     if (sized) { Q.cw = fw; Q.ch = fh; }
-    let pw = fw, ph = fh; const px = baking === 'small' ? Math.min(T.px, PIC_PX) : T.px;
+    let pw = fw, ph = fh; const px = baking === 'small' ? Math.min(T.px, PIC_PX) : pxOf(HD.tier);
     if (sized) ({ pw, ph, fw, fh } = frameSizes(fw, fh, px, Q.lvl, Q.out, Q.lvl + Q.out > 0 || desktop));
     else { const q = HD.scale ?? Math.min(1, Math.sqrt(px / (pw * ph))) * HD.res; pw = Math.max(16, Math.round(pw * q)); ph = Math.max(16, Math.round(ph * q)); }
     // ...and only as big as the picture's own detail needs (detail-size.js; WebGPU with GSSR, HD.detailSize false: off): a
@@ -4426,7 +4436,7 @@ function originOff(v) {
 function gridRoom(r, view) {
   const n = r.gsClustered && view?.scene?.isScene ? r.lighting.getNode(view.scene) : null;
   if (!n?.isClusteredLightsNode) return;
-  const cv = r.domElement, px = HD.scale != null ? Math.max(cv.width * cv.height, 16384) : tier().px;
+  const cv = r.domElement, px = HD.scale != null ? Math.max(cv.width * cv.height, 16384) : pxOf(HD.tier);
   if ((gridAsked.get(n) || 0) >= px) return;
   gridAsked.set(n, px);
   const side = Math.ceil(Math.sqrt(px)); n.setSize(side, side);
