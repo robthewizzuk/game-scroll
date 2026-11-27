@@ -369,14 +369,19 @@ export interface SoundPart {
    * second later; now and then a short or heated answer a moment before it ends).
    * The promise's heard(): the mouth for this line as the listener hears it now, from its sound (built-in voice, shaped
    * lines), or null where the kit doesn't play its sound (the phone's own voice: onWord is all there is). Face.say uses it.
+   * sing: the line sung on a tune with the built-in voice, each syllable held on its note ([midi, at, len] a syllable, as
+   * syllables() counts them; more notes on the last syllable: a run), the tune moved whole octaves to the voice; the music
+   * isn't dipped under it. prepare() it, then say() it on the beat. Where there is no built-in voice it is said.
    */
   say(text: string | SayPart[], o?: SayOptions): SaidLine;
+  /** A line's syllables as say({ sing }) counts them, one note each: { text (its letters, to light up as sung), word, at, end (in the line) }. */
+  syllables(text: string): Array<{ text: string; word: number; at: number; end: number }>;
   /**
    * Writes a line to sound ahead of time with the built-in voice, so a say() with the same words and options starts at once (a
    * cutscene's next lines while this one plays; a Cutscene does its actors' lines itself). Resolves true once written, false
    * where there is no built-in voice (then say() works as usual). Never stops the line being said, and is written after it.
    */
-  prepare(text: string | SayPart[], o?: { pitch?: number; rate?: number; volume?: number; lang?: string | string[]; voice?: SayVoice | null; size?: number | null; fx?: SayFx | null; respell?: Record<string, string> | null; lively?: number | null; casual?: number; after?: SayAfter | null; mood?: SayMood | null; take?: number | null; effort?: number | null; breaths?: number | null; sounds?: boolean }): Promise<boolean>;
+  prepare(text: string | SayPart[], o?: { pitch?: number; rate?: number; volume?: number; lang?: string | string[]; voice?: SayVoice | null; size?: number | null; fx?: SayFx | null; respell?: Record<string, string> | null; lively?: number | null; casual?: number; after?: SayAfter | null; mood?: SayMood | null; take?: number | null; effort?: number | null; breaths?: number | null; sounds?: boolean; sing?: SayTune | null }): Promise<boolean>;
   /** The voices this phone has to cast from (joke voices left out). kind is null when the phone doesn't say. */
   voices(): Promise<{ name: string; lang: string; kind: 'woman' | 'man' | null }[]>;
   stopTalking(): void;
@@ -2078,7 +2083,8 @@ export interface ReactionsT {
   update(dt: number): ReactionsT;
 }
 /** gs.sound.say()'s options. */
-export interface SayOptions { pitch?: number; rate?: number; volume?: number; lang?: string | string[]; voice?: SayVoice | null; onWord?: (at: number) => void; size?: number | null; fx?: SayFx | null; respell?: Record<string, string> | null; lively?: number | null; fresh?: boolean; casual?: number; after?: SayAfter | null; mood?: SayMood | null; take?: number | null; effort?: number | null; breaths?: number | null; sounds?: boolean }
+export interface SayOptions { pitch?: number; rate?: number; volume?: number; lang?: string | string[]; voice?: SayVoice | null; onWord?: (at: number) => void; size?: number | null; fx?: SayFx | null; respell?: Record<string, string> | null; lively?: number | null; fresh?: boolean; casual?: number; after?: SayAfter | null; mood?: SayMood | null; take?: number | null; effort?: number | null; breaths?: number | null; sounds?: boolean; /** Sung on a tune (built-in voice): [midi, at, len] a syllable (syllables()), at and len in seconds from the line's start. */ sing?: SayTune | null }
+export type SayTune = Array<[number, number, number] | { midi: number; at: number; len: number }> | { notes: Array<[number, number, number] | { midi: number; at: number; len: number }>; vibrato?: number };
 /** A mouth for a line as it is heard: level how open (0..1, from the sound), hiss (0..1: s, f, sh), at the place in the text being said, heard: its first sound has played. */
 export interface SayHeard { level: number; hiss: number; at: number; heard: boolean }
 /** gs.sound.say()'s promise (true once it was said), and heard(): its mouth now, or null where the phone's voice says it. */

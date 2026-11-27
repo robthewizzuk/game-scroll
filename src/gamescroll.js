@@ -173,6 +173,7 @@ import * as paths from './kit/paths.js';
 import * as bones from './kit/bones.js';
 import { tick } from './kit/tick.js';
 import * as composer from './kit/compose.js';
+import { syllables } from './kit/sing.js';
 import * as foley from './kit/foley.js';
 import * as radio from './kit/radio.js';
 import * as filmScore from './kit/score.js';
@@ -290,7 +291,7 @@ export function offers(names) {
 }
 
 const core = {
-  sound: pick('sound', sound, sfx, composer, foley, radio, filmScore),
+  sound: pick('sound', sound, sfx, composer, foley, radio, filmScore, { syllables }),
   device: pick('device', device, phoneSensors),
   util: pick('util', util),
   math: pick('math', math),
