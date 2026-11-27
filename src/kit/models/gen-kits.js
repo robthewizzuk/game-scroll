@@ -83,6 +83,8 @@ export function fits(thing, o = {}) {
   const size = { x: own.x * sc.x, y: own.y * sc.y, z: own.z * sc.z }, long = Math.max(size.x, size.y, size.z), mass = s.mass * sc.x * sc.y * sc.z;
   const said = saidOf(thing), element = ELEMENTS.find(([re]) => re.test(said))?.[1] || null, flying = FLYING.test(said), bouncy = BOUNCY.test(said) || BOUNCES.has(name);
   const out = { name: name || null, domain, kind, family, kits: [], size: { x: size.x, y: size.y, z: size.z }, words: { element, flying, bouncy } };
+  // (worked out once, at the scale it had then: bring() puts its points back in its own frame and sizes its light, fire and bob for its scale now)
+  Object.defineProperty(out, 'scaled', { value: Math.max(Math.abs(sc.x), Math.abs(sc.y), Math.abs(sc.z)) || 1 });
 
   // gs.physics3d: a body (world.shape(thing, body.shape, { density, sound })), and whether it floats on gs.outdoors' water
   out.body = domain === 'vehicle' ? null : { kit: 'physics3d', shape: scaled(s.shape, sc), density: s.density, mass, sound: s.sound, floats: s.floats, bounce: bouncy ? .85 : null, gravity: flying ? 0 : null };
@@ -202,6 +204,10 @@ export function bring(thing, view = null, world = null, o = {}) {
   if (scene && !thing.parent) scene.add(thing);
   world = linked(world, linksOf(thing), 'world');   // (links.js: with none given, the World3D the game made; false: none)
   const out = { thing, fits: f, body: null, vehicle: null, light: null, fire: null, blast: null, pickup: null, broken: null, fx: null, cloth: null };
+  // fits() is in the units of the scale the thing had when it was first asked (a thing made, fitted to a hand and scaled
+  // after keeps the first answer): `back` turns its points into the thing's own frame, `now` its sizes into metres as it is now
+  thing.updateMatrixWorld(true);
+  const was = f.scaled || 1, back = 1 / was, now = thing.getWorldScale(new Vector3()), now1 = Math.max(Math.abs(now.x), Math.abs(now.y), Math.abs(now.z)) / was;
   const asPickup = o.as === 'pickup' && f.pickup && on('pickup'), P = new Vector3(), base = thing.position.y;
   const fx = () => out.fx || (out.fx = o.fx || (scene ? new Particles3D(scene) : null));
   const own = !o.fx;
@@ -211,13 +217,13 @@ export function bring(thing, view = null, world = null, o = {}) {
     else if (f.body && on('body')) out.body = world.shape(thing, f.body.shape, { density: f.body.density, sound: f.body.sound, ...(f.body.bounce != null ? { bounce: f.body.bounce } : {}), ...(f.body.gravity != null ? { gravity: f.body.gravity } : {}), ...(o.bodyOptions || {}) });
   }
   // its fire: a flame that goes where it goes (and lights what is round it in a Next Gen view)
-  const at = (a, v) => v.set(a.x, a.y, a.z).applyMatrix4(thing.matrixWorld);
-  if (f.fire && on('fire') && fx()) { thing.updateMatrixWorld(true); out.fire = out.fx.fire(at(f.fire.at, P), { size: f.fire.size }); }
+  const at = (a, v) => v.set(a.x * back, a.y * back, a.z * back).applyMatrix4(thing.matrixWorld);
+  if (f.fire && on('fire') && fx()) { thing.updateMatrixWorld(true); out.fire = out.fx.fire(at(f.fire.at, P), { size: f.fire.size * now1 }); }
   // its light: a Next Gen view's lamp, else a point light on it
   if (f.light && !out.fire && on('light')) {
     const L = f.light, gv = scene?.gsView;
-    if (gv?.flash) { thing.updateMatrixWorld(true); at(L.at, P); out.light = gv.flash(P.x, P.y, P.z, { col: L.colour, i: 6 * L.intensity, reach: L.distance, keep: true, flicker: L.flicker ? .5 : 0 }); }
-    else { const pl = new PointLight(L.colour, L.intensity * 10, L.distance, 2); pl.position.set(L.at.x, L.at.y, L.at.z); pl.name = 'models:light'; thing.add(pl); out.light = pl; }
+    if (gv?.flash) { thing.updateMatrixWorld(true); at(L.at, P); out.light = gv.flash(P.x, P.y, P.z, { col: L.colour, i: 6 * L.intensity, reach: Math.max(.5, L.distance * now1), keep: true, flicker: L.flicker ? .5 : 0 }); }
+    else { const pl = new PointLight(L.colour, L.intensity * 10, Math.max(.5, L.distance * now1), 2); pl.position.set(L.at.x * back, L.at.y * back, L.at.z * back); pl.name = 'models:light'; thing.add(pl); out.light = pl; }
   }
   // going up: one of a gs.combat Explosives, set off by a knock (its body) or a blast near it
   if (f.explodes && on('explodes') && o.explosives) {
@@ -259,7 +265,7 @@ export function bring(thing, view = null, world = null, o = {}) {
   const idle = on('idle') && !asPickup ? f.idle : null, beast = idle?.how === 'breathe' ? creatureOf(thing) : null;
   let moved = false; const ownMove = beast?.move;
   if (beast) { beast.move = function (...a) { moved = true; return ownMove.apply(this, a); }; out.idleStop = () => { beast.move = ownMove; }; }   // (the game moving it this frame: no idle as well)
-  const floatY = thing.position.y, floatSpin = thing.rotation.y;
+  const floatY = thing.position.y, floatSpin = thing.rotation.y, bobBy = (idle?.height || 0) * Math.abs(thing.scale.y) * back;   // (in its parent's units)
   if (idle?.how === 'wave' && scene) flagCloth(thing, view, out);
   /** Each frame: the pickup's bob and spin, its fire and light where it is now, its wheels, rotors and doors, its own particles. */
   out.update = dt => {
@@ -275,7 +281,7 @@ export function bring(thing, view = null, world = null, o = {}) {
       }
     }
     if (beast) { if (!moved) ownMove.call(beast, dt, 0); moved = false; }
-    if (idle?.how === 'bob' && !out.body && !out.vehicle) { thing.position.y = floatY + Math.sin(t * idle.rate * Math.PI * 2 / 3) * idle.height; thing.rotation.y = floatSpin + Math.sin(t * idle.rate * .7) * .12; }
+    if (idle?.how === 'bob' && !out.body && !out.vehicle) { thing.position.y = floatY + Math.sin(t * idle.rate * Math.PI * 2 / 3) * bobBy; thing.rotation.y = floatSpin + Math.sin(t * idle.rate * .7) * .12; }
     if (out.cloth) out.cloth.update(dt);
     if (out.pickup) {
       const p = out.pickup;

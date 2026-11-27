@@ -542,6 +542,16 @@ import * as T from 'three';
   assert.ok(ghost.fits.idle?.how === 'bob' && ghost.thing.position.y !== gy, 'a ghost bobs where it floats');
   assert.equal(bring(make('a ghost'), null, false, { idle: false }).update(.4).thing.position.y, gy, 'idle: false, still');
   assert.equal(fits(make('a flag')).idle?.how, 'wave', 'a flag flies in the wind');
+  // a thing scaled after fits() was first asked (made, then fitted to a hand, as a prop is): its light stays on it, reaching as far
+  // as a thing its size now does, and a ghost bobs as much as a ghost its size (fits' first answer was in life-size metres)
+  const lamp = make('a candle'), lf = fits(lamp); lamp.scale.multiplyScalar(.1);
+  const lb = bring(lamp, null, false), lbox = new T.Box3().setFromObject(lamp), lp = lb.light.getWorldPosition(new T.Vector3());
+  assert.ok(lp.y > lbox.min.y && lp.y < lbox.max.y + .01, `a shrunk candle's light is on it (${lp.y.toFixed(3)} in ${lbox.min.y.toFixed(3)}..${lbox.max.y.toFixed(3)})`);
+  assert.ok(Math.abs(lb.light.distance - Math.max(.5, lf.light.distance * .1)) < 1e-6, `and reaches a tenth as far (${lb.light.distance} of ${lf.light.distance})`);
+  const bobOf = g => { const y = []; for (let i = 0; i < 40; i++) { g.update(.1); y.push(g.thing.position.y); } return Math.max(...y) - Math.min(...y); };
+  const small = make('a ghost'); fits(small); small.scale.multiplyScalar(.1);
+  const full = bobOf(bring(make('a ghost'), null, false)), tiny = bobOf(bring(small, null, false));
+  assert.ok(Math.abs(tiny / full - .1) < .02, `a ghost a tenth the size bobs a tenth as much (${tiny.toFixed(4)} to ${full.toFixed(4)})`);
   const live = async p => { for (;;) { try { return make(p); } catch (e) { if (!e.kitLoading) throw e; await e.kitLoading; } } };
   // facts that were wrong (Forge, 11-24): big animals weighed by their own real size, solid balls and tools, an anvil of metal,
   // a barrel of gunpowder still a barrel (and it explodes), a goat named a goat though built as a deer
