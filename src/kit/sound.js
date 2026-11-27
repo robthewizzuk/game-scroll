@@ -1127,6 +1127,10 @@ register('mixer', { stop: () => mixer.reset() });
 // 300 characters (600 for all the parts of an array). A new line stops the one before. Music dips
 // while it talks. Speech follows the player's mute; it stops when the round ends. Always show the
 // words on screen too (some players play muted, and not every phone has every language).
+// Singing (the built-in voice): each syllable held on a note of a tune and moved to its pitch (sing.js), the band not dipped.
+//   say('Twinkle twinkle little star', { sing: [[60, 0, .5], [60, .5, .5], [67, 1, .5], ...] })   // [midi, at, len] a syllable
+//       sing.syllables(line) says how the line is counted (one note each; more notes on the last: a run). The tune is
+//       moved whole octaves to where the voice speaks. prepare() it first and say() it on the beat. Elsewhere it is said.
 // A shaped voice: the same phone voice made into a character.
 //   say('Door three is opening.', { voice: 'woman', fx: 'tannoy' })     // through a loudspeaker in a hall
 //   say('Copy that.', { voice: 'man', size: 1.15, fx: 'radio' })        // a bigger man, over a radio
@@ -1241,7 +1245,7 @@ function ownClip(p, gen, stopped) {
   // the pause, louder than the words; its squelch and hiss carry the pause instead. Through other fx that squeeze, the
   // breaths softer by as much as the squeeze lifts them, about 8 dB at full. A scene review, 11-23. breaths: the game's)
   const thru = p.fx, air = (p.breaths ?? 1) * (!thru ? 1 : thru.low >= 300 && thru.high <= 4000 ? 0 : thru.squeeze ? 10 ** (-8 * thru.squeeze / 20) : 1);
-  o.act = p.take || p.effort || p.stress.length || p.pre || air < 1 ? { take: p.take, effort: p.effort, stress: p.stress, pre: p.pre, breath: air } : null;
+  o.act = p.sing ? { take: p.take, sing: p.sing } : p.take || p.effort || p.stress.length || p.pre || air < 1 ? { take: p.take, effort: p.effort, stress: p.stress, pre: p.pre, breath: air } : null;
   const keyOf = () => JSON.stringify([p.said, o.uri, p.rate, o.pitch, p.size, p.fx, p.joined, p.join, o.lively, o.rate, [].concat(p.lang)[0], o.act]);
   const found = (key = o.key) => {
     if (p.fresh || !key) return null;
@@ -1537,23 +1541,24 @@ function gameLoudness() {
   return Math.max(0, Math.min(1, (10 * Math.log10(s / b.length + 1e-12) + 40) / 22));
 }
 /** The parts of a line for say() and prepare(): strings (or { text, pitch, ... }) and pauses in seconds. */
-function partsOf(text, { pitch = 1, rate = 1, volume = 1, lang = 'en-GB', voice = null, size = null, fx = null, respell: names = null, lively = null, fresh = false, casual = 0, after = null, mood = null, take = null, effort = null, breaths = null, sounds: noises = false } = {}) {
+function partsOf(text, { pitch = 1, rate = 1, volume = 1, lang = 'en-GB', voice = null, size = null, fx = null, respell: names = null, lively = null, fresh = false, casual = 0, after = null, mood = null, take = null, effort = null, breaths = null, sounds: noises = false, sing = null } = {}) {
   const parts = []; let room = Array.isArray(text) ? 600 : 300, any = false, heard = null;
   for (const raw of Array.isArray(text) ? text : [text]) {
     if (typeof raw === 'number') { if (raw > 0) parts.push(Math.min(5, raw)); continue; }
     const o = raw && typeof raw === 'object' ? raw : { text: raw };
     const t0 = String(o.text ?? '').replace(/\s+/g, ' ').trim().slice(0, Math.min(300, room)), md = Object.hasOwn(MOODS, o.mood ?? mood ?? '') ? o.mood ?? mood : null;
-    const sn = soundsOf(t0, md, (o.sounds ?? noises) === true, hashOf(`${t0}|${JSON.stringify(o.voice ?? voice)}`)), st = stressOf(sn.t), t = st.t;
+    const tune = o.sing ?? sing, sn = soundsOf(t0, md, !tune && (o.sounds ?? noises) === true, hashOf(`${t0}|${JSON.stringify(o.voice ?? voice)}`)), st = stressOf(sn.t), t = st.t;
     if (!t) continue;
     const e = o.effort ?? effort ?? (heard ??= gameLoudness());
     room -= t.length; any = true;
     const vol = clampN(o.volume ?? volume, 0, 1, 1), sz = o.size ?? size, f = o.fx ?? fx, lv = o.lively ?? lively;
     // casual: a person chatting, not reading (now and then a "well," an "um," a word said twice), the same each time
-    const cs = chatty(t, clampN(o.casual ?? casual, 0, 1, 0), hashOf(`${t}|${JSON.stringify(o.voice ?? voice)}`));
+    const cs = chatty(t, tune ? 0 : clampN(o.casual ?? casual, 0, 1, 0), hashOf(`${t}|${JSON.stringify(o.voice ?? voice)}`));
     const rs0 = respell(cs.text, o.respell || names ? { ...names, ...o.respell } : null), rs = { text: rs0.text, at: i => cs.at(rs0.at(i)) };
-    const part = { text: t, said: rs.text, at: rs.at, lively: lv == null ? null : clampN(lv, 0, 1, 0), fresh: !!(o.fresh ?? fresh), after: o.after ?? after, mood: md, pitch: clampN(o.pitch ?? pitch, .5, 2, 1), rate: clampN(o.rate ?? rate, .5, 2, 1), volume: vol * sound.volume, vol, voice: o.voice ?? voice, lang: o.lang ?? lang,
-      size: sz == null ? 1 : clampN(sz, .6, 1.6, 1), fx: fxOf(f), shape: OWN || sz != null || (f != null && f !== false),
-      effort: Math.round(clampN(e, 0, 1, 0) * 2) / 2, stress: st.words, pre: sn.pre, breaths: clampN(o.breaths ?? breaths, 0, 1, 1) };
+    // (sung: the tune sets its pitch and its time, so no size, pitch or rate)
+    const part = { text: t, said: rs.text, at: rs.at, lively: lv == null ? null : clampN(lv, 0, 1, 0), fresh: !!(o.fresh ?? fresh), after: o.after ?? after, mood: md, pitch: tune ? 1 : clampN(o.pitch ?? pitch, .5, 2, 1), rate: tune ? 1 : clampN(o.rate ?? rate, .5, 2, 1), volume: vol * sound.volume, vol, voice: o.voice ?? voice, lang: o.lang ?? lang,
+      size: sz == null || tune ? 1 : clampN(sz, .6, 1.6, 1), fx: fxOf(f), shape: OWN || sz != null || (f != null && f !== false),
+      effort: Math.round(clampN(e, 0, 1, 0) * 2) / 2, stress: tune ? [] : st.words, pre: tune ? null : sn.pre, breaths: clampN(o.breaths ?? breaths, 0, 1, 1), sing: tune || null };
     // (which take: o.take where the game says, else the way this character hasn't said it lately)
     const tk = o.take ?? take; part.take = tk != null ? Math.max(0, Math.min(3, tk | 0)) : part.fresh ? 0 : bankOf(part).pick(part.said);
     parts.push(part);
@@ -1625,7 +1630,9 @@ export function say(text, { onWord = null, ...o } = {}) {
   const gen = ++talkGen;
   talkingNow++;
   const g = channelNode('music');
-  if (g) { const t = g.context.currentTime; g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(g.level * .35, t, .05); }
+  // (the music dips under speech; under singing, it is the band: it stays)
+  const sung = parts.some(p => typeof p !== 'number' && p.sing);
+  if (g && !sung) { const t = g.context.currentTime; g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(g.level * .35, t, .05); }
   const done = ok => { if (gen === talkGen) { talkingNow = Math.max(0, talkingNow - 1); cancelTalk = null; if (g) setLevel(g, g.level, .4); } return ok; };
   const stopped = new Promise(res => { cancelTalk = () => res(null); });
   // shaped parts are written to sound one after another from now, so each is ready (or nearly) when its turn comes
