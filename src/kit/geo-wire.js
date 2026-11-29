@@ -36,6 +36,9 @@ export function wireOf(geos) {
   return { lists, attrs, geos: out, buffers: [...buffers] };
 }
 
+// (the lists a geometry can be morphed by: only these are read back, whatever else a message holds)
+const MORPHS = ['position', 'normal', 'color'];
+
 /** wireOf()'s answer (sent across) back into geometries, in the same order. */
 export function geosOf(w) {
   const lists = w.lists.map(l => (l.stride ? new InterleavedBuffer(l.a, l.stride) : l.a));
@@ -52,7 +55,7 @@ export function geosOf(w) {
     if (x.index >= 0) g.setIndex(attrs[x.index]);
     for (const [s, c, m] of x.groups) g.addGroup(s, c, m);
     g.setDrawRange(x.draw[0], x.draw[1]);
-    for (const k in x.morph) g.morphAttributes[k] = x.morph[k].map(i => attrs[i]);
+    for (const k of MORPHS) if (x.morph[k]) g.morphAttributes[k] = x.morph[k].map(i => attrs[i]);
     g.morphTargetsRelative = x.rel;
     if (x.bs) g.boundingSphere = new Sphere(new Vector3(x.bs[0], x.bs[1], x.bs[2]), x.bs[3]);
     if (x.bb) g.boundingBox = new Box3(new Vector3(x.bb[0], x.bb[1], x.bb[2]), new Vector3(x.bb[3], x.bb[4], x.bb[5]));
