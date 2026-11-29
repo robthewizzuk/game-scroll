@@ -516,7 +516,7 @@ export function change(obj, c) {
       if (c.shine < 0) { n.roughness = 1; n.metalness = Math.min(n.metalness ?? 0, .1); }
       if (c.haunted && n.color) retint(n, col => greyer(col, .4, .9).multiply(PALL));
       else if (c.wear === true && n.color && !(n.emissiveIntensity > .5 && n.emissive?.getHex())) aged(n, c.ancient);   // (old shows on any stuff, not only on paint that chips)
-      if (c.style) restyle(n, c.style, small === mat);
+      if (c.style && !c.styleNamed) restyle(n, c.style, small === mat);   // (a style in the thing's own name keeps its colours: styleNamed)
       return n;
     });
     m.material = Array.isArray(m.material) ? next : next[0];
@@ -526,7 +526,7 @@ export function change(obj, c) {
   if (c.fire) { flames(obj); halo(obj, HOT, 1.05, .45); obj.userData.fire = true; }
   if (c.glow) { halo(obj, vivid(c.colour || '#ffe2a0'), 1, .55); obj.userData.glow = { colour: '#' + new Color(c.colour || '#ffe2a0').getHexString() }; }
   else if (c.haunted) halo(obj, GHOST, 1.15, .3);
-  if (!c.glow && STYLE_HALO[c.style]) halo(obj, ...STYLE_HALO[c.style]);
+  if (!c.glow && !c.styleNamed && STYLE_HALO[c.style]) halo(obj, ...STYLE_HALO[c.style]);   // (no halo for a style in its name: a magic staff is not made bigger)
   if (c.style === 'cartoon') outline(obj);
   if (c.style === 'frozen') { if (!c.snow && dom !== 'tree') snowCap(obj); icicles(obj); }   // (frost on what faces up, icicles hanging under)
   if (STYLE_SPARKLE[c.style]) sparkles(obj, STYLE_SPARKLE[c.style]);

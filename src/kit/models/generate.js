@@ -1166,7 +1166,7 @@ function made(input, o) {
     if (!ch.boom && changesOf(said || text).boom) ch.boom = true;   // (words that say it explodes, read as a name: 'an explosive barrel' is the oil drum, 'a powder keg' a barrel; it explodes)
     if (nm) ch.prompt = ch.prompt.replace(mark, t.slice(nm.at, nm.at + nm.words).join(' '));
     if (!ch.style && said) { const own = new Set(nm ? t.slice(nm.at, nm.at + nm.words) : []); ch.style = styleOf(tokens(said).filter(w => !own.has(w)).join(' ')); }   // (a style word the word map read as another: 'low poly', 'poly' read as 'pole')
-    if (!ch.style) { const st = styleOf(said || text); if (st === 'magic' || st === 'enchanted' || st === 'legendary') { ch.style = st; if (st === 'legendary' && !ch.shine) ch.shine = 1; } }   // (in its name too: 'a magic sword' the network knows is still magic)
+    if (!ch.style) { const st = styleOf(said || text); if (st === 'magic' || st === 'enchanted' || st === 'legendary') { ch.style = st; ch.styleNamed = true; if (st === 'legendary' && !ch.shine) ch.shine = 1; } }   // (in its name too: 'a magic sword' the network knows is still magic: its sparkles, on its own colours and size, styleNamed)
     if (ch.prompt && ch.prompt !== text.toLowerCase().trim()) input = withPrompt(input, ch.prompt);
     let obj = make(input, { ...(ch.wear !== null && o.wear === undefined ? { ...o, wear: ch.wear } : o), said });
     obj.userData.generatedInput = withPrompt(input, text);
