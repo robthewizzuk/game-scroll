@@ -855,7 +855,7 @@ async function scenesAlone(b) {
   await q.game('bunker-breakout');
   // the village flown once alone first, on the small screen, as the full tour does before it in the same app: its surfaces are made
   // in that run and kept for the timed one below
-  const warm = await q.evaluate(async () => { const r = await __gs.tour({ scenes: true, seconds: 1, size: .1, only: ['village'] }); return { n: r.scenes.length, error: r.scenes[0]?.error || null, note: r.scenes[0]?.modes.find(m => m.key === 'on')?.note || '' }; });
+  const warm = await q.evaluate(async () => { const r = await __gs.tour({ scenes: true, seconds: 1, size: .1, only: ['village'] }); const on = r.scenes[0]?.modes.find(m => m.key === 'on'); return { n: r.scenes.length, error: r.scenes[0]?.error || null, note: on?.note || '', build: on?.build == null ? null : Math.round(on.build) }; });
   check(warm.n === 1 && !warm.error && /^\d+ surfaces made of [\d,]+ triangles$/.test(warm.note), 'the village alone makes its walls and roofs into real triangles', JSON.stringify(warm));
   // one scene alone, on a bigger screen: in a picture that small a brick's depth is under a pixel, and a surface is then drawn as flat as before.
   // Each of its timed frames is held up for over half a second, which is what a slow build machine's are at this size. They are frames
@@ -873,8 +873,10 @@ async function scenesAlone(b) {
     clearTimeout(guard); await new Promise(r => setTimeout(r, 400));
     return { n: res.scenes.length, stopped: res.stopped, error: res.scenes[0].error, plays, modes: res.scenes[0].modes.map(m => ({ key: m.key, tris: Math.round(m.tris), build: m.build == null ? null : Math.round(m.build), shown: m.ow + ' x ' + m.oh, frames: m.frames, longest: Math.round(m.worst) })), active: __gs.active?.def.id };
   });
-  check(one.n === 1 && !one.error && one.modes[1]?.tris > one.modes[0]?.tris * 1.5 && one.modes[1].build < 8000 && one.active === 'bunker-breakout',
-    'one scene can be run alone; close to, the village draws more triangles for its surfaces, which were kept from the first run', JSON.stringify(one));
+  // (kept: readied in well under the time the first run took to make them, on the same machine. A time of its own, 8 s, failed on GitHub
+  // machines three times slower than the build machine, 2026-11-29: 8.0 s kept there against 1.9 s kept and 5.5 s made here)
+  check(one.n === 1 && !one.error && one.modes[1]?.tris > one.modes[0]?.tris * 1.5 && warm.build > 0 && one.modes[1].build < warm.build * .75 && one.active === 'bunker-breakout',
+    'one scene can be run alone; close to, the village draws more triangles for its surfaces, which were kept from the first run', JSON.stringify({ ...one, made: warm.build }));
   check(!one.stopped && one.modes.length === 2 && one.modes.every(m => m.frames >= 1 && m.longest > 500),
     'a frame that takes over half a second is timed as a frame, and the run still ends by the clock', JSON.stringify(one));
   // (a run times every frame after its first: one fewer where the phone was away)
@@ -889,7 +891,9 @@ async function scenesAlone(b) {
     && /^Game Scroll engine test scenes, ray tracing · /.test(rt.text) && /\nHALL · ray traced reflections · a polished hall of 6 pillars and figures, /.test(rt.text) && /\n  = (from the screen against no reflections|reflections from the screen against none): /.test(rt.text) && rt.active === 'bunker-breakout',
     'ray tracing alone flies only the hall, with the engine test scenes\' report', JSON.stringify(rt));
   // the hair alone: four runs, no strands then a quarter, half and all of them, compared against none; the strand share is put back after
-  const hr = await q.evaluate(async () => { const r = await __gs.tour({ scenes: true, hair: true, seconds: 1.5, size: .1 }); const gs = (await __gs.gs()).default; return { keys: r.scenes.map(s => s.key), modes: r.scenes[0]?.modes.map(m => m.key + ':' + m.frames), error: r.scenes[0]?.error, text: r.text, share: gs.hd?.HD?.strandShare ?? null }; });
+  // (3 s a run: the hair scene draws at about 1 fps in software, and a run flies on to four times its time for its first frames: from
+  // 1.5 s that held 3 frames on a GitHub machine drawing one in 2.25 s, 2026-11-29)
+  const hr = await q.evaluate(async () => { const r = await __gs.tour({ scenes: true, hair: true, seconds: 3, size: .1 }); const gs = (await __gs.gs()).default; return { keys: r.scenes.map(s => s.key), modes: r.scenes[0]?.modes.map(m => m.key + ':' + m.frames), error: r.scenes[0]?.error, text: r.text, share: gs.hd?.HD?.strandShare ?? null }; });
   check(hr.keys.join() === 'hair' && !hr.error && hr.modes.length === 4 && hr.modes.every(m => +m.split(':')[1] > 3) && /^Game Scroll engine test scenes, hair · /.test(hr.text) && /\nHAIR · grown hair close up: /.test(hr.text)
     && /\n  = all the strands against none: /.test(hr.text) && hr.share == null,
     'the hair alone flies only the hair scene, four ways, with the engine test scenes\' report', JSON.stringify({ ...hr, text: hr.text.slice(0, 1500) }));
