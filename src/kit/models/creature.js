@@ -104,7 +104,7 @@ function loadDress(plan, p, o) {
   const key = dressKey(plan, o, fo, layers); if (dressings.has(key)) return Promise.resolve();
   let pr = dressing.get(key);
   if (!pr) {
-    pr = runCreatureDress({ job: job(plan), p, plan: planFor(plan), o: { statue: !!o.statue, fur: fo }, layers, slim: SLIM.on })
+    pr = runCreatureDress({ job: job(plan), p, plan: planFor(plan), o: { statue: !!o.statue, fur: fo ?? false }, layers, slim: SLIM.on })
       .then(r => keepDress(key, r), () => { keepDress(key, dressHere(plan, p, o, fo, layers)); })   // (a worker that failed: dressed here once, then kept)
       .finally(() => dressing.delete(key));
     dressing.set(key, pr);
@@ -113,17 +113,17 @@ function loadDress(plan, p, o) {
 }
 // dressed on this thread, kept as the worker's answer would be
 function dressHere(plan, p, o, fo, layers) {
-  const b = built.get(plan.key) || build(job(plan)), d = dress(p, b.meta, b.bones.map(q => q.name), planFor(plan), { statue: !!o.statue, fur: fo }, layers);
+  const b = built.get(plan.key) || build(job(plan)), d = dress(p, b.meta, b.bones.map(q => q.name), planFor(plan), { statue: !!o.statue, fur: fo ?? false }, layers);
   return { w: wireCopy(wireOf([...d.geos, d.shell])), lo: d.lo, hi: d.hi };
 }
 function dressed(plan, p, b, names, o, fo) {
   const layers = furNow();
-  if (!sendable(fo)) return dress(p, b.meta, names, planFor(plan), { statue: !!o.statue, fur: fo }, layers);   // (each time: its options can't be a key)
+  if (!sendable(fo)) return dress(p, b.meta, names, planFor(plan), { statue: !!o.statue, fur: fo ?? false }, layers);   // (each time: its options can't be a key)
   const key = dressKey(plan, o, fo, layers), have = dressings.get(key);
   if (have) return fromKept(have);
   // (while something is being made, the pass waits for the worker; at any other time the creature is dressed here, as it always was)
   if (inMaking() && !o.now) { const pr = loadDress(plan, p, o); if (pr) throw new StillLoading('gs.models.creature', pr); }
-  const d = dress(p, b.meta, names, planFor(plan), { statue: !!o.statue, fur: fo }, layers);
+  const d = dress(p, b.meta, names, planFor(plan), { statue: !!o.statue, fur: fo ?? false }, layers);
   keepDress(key, { w: wireCopy(wireOf([...d.geos, d.shell])), lo: d.lo, hi: d.hi });
   return d;
 }
