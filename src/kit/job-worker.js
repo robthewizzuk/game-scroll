@@ -8,7 +8,7 @@ import { rockArrays } from './land-rock.js';
 import { renderSound } from './sound-render.js';
 import { renderScorePart } from './score-render.js';
 import { soundKey, keptSound, keepSound } from './sound-store.js';
-import { blockArrays } from './models/gen-blocks.js';
+import { blockArrays, outlineArrays } from './models/gen-blocks.js';
 import { plannedArrays } from './models/vehicle-plan.js';
 
 const JOBS = {
@@ -22,6 +22,8 @@ const JOBS = {
   rock: ({ grid, o }) => rockArrays(grid, o),
   // a thing built again from blocks: the faces that show (gen-blocks.js, for gs.models.generate's 'a voxel car')
   blocks: d => blockArrays(d),
+  // a cartoon's outlines: each part's hull (gen-blocks.js)
+  outline: d => outlineArrays(d),
   // a vehicle's shape: its plan and its surfaces' geometry (vehicle-plan.js, for gs.models.vehicle)
   vehicle: d => plannedArrays(d),
   // a sound rendered into buffers: a gunshot's take, a gun's click, a place's tail (gunshots.js), a film score's stem (score.js)

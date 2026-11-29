@@ -1,8 +1,11 @@
-// Built again from blocks (gen-styles.js blocks()): the number work, from a thing's triangles and their colours to the faces of
-// the blocks that show. Plain arrays in and out with nothing from the page, so it runs in a background worker (job-worker.js)
-// while a thing is being made, or here. Kit use only.
-import { Box3, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Ray, Vector3 } from 'three';
+// The number work of two of gen-styles.js's looks: built again from blocks (blocks(): from a thing's triangles and their colours
+// to the faces of the blocks that show) and a cartoon's outline (outline(): each part's hull, pushed out along its normals).
+// Plain arrays in and out with nothing from the page, so it runs in a background worker (job-worker.js) while a thing is
+// being made, or here. Kit use only.
+import { Box3, BufferAttribute, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Ray, Vector3 } from 'three';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshBVH } from 'three-mesh-bvh';
+import { wireOf } from '../geo-wire.js';
 
 // toy brick colours: what a 'made of lego' thing's colours snap to
 const BRICK = ['#c4281c', '#0d69ac', '#f5cd30', '#287f47', '#f2f3f3', '#1b2a34', '#da8540', '#d7c599', '#5f3a24', '#a0a5a9', '#6c6e68', '#a4bd47', '#e8a6c4', '#6b3f8e', '#9ac4e2', '#184632'].map(c => new Color(c));
@@ -74,3 +77,20 @@ export function blockArrays({ P, C, G, kind }) {
   const f = a => new Float32Array(a);
   return { VP: f(VP), VN: f(VN), VC: f(VC), GP: f(GP), GN: f(GN), GC: f(GC) };
 }
+
+/**
+ * A cartoon's outlines: for each part { P (its points, Float32Array), norm (P's 'normalized'), I (its triangles, or null), k
+ * (how far out, in its own units) }, the hull: its points joined where they meet, pushed out along their normals. The hulls'
+ * geometry (outlineGeos), or as arrays to send back (outlineArrays: geo-wire.js).
+ */
+export function outlineGeos(parts) {
+  return parts.map(({ P: A, norm, I, k }) => {
+    const src = new BufferGeometry(); src.setAttribute('position', new BufferAttribute(A, 3, norm)); if (I) src.setIndex(new BufferAttribute(I, 1));
+    const g = mergeVertices(src, 1e-4); g.computeVertexNormals();
+    const P = g.attributes.position, N = g.attributes.normal;
+    for (let i = 0; i < P.count; i++) P.setXYZ(i, P.getX(i) + N.getX(i) * k, P.getY(i) + N.getY(i) * k, P.getZ(i) + N.getZ(i) * k);
+    g.deleteAttribute('normal');
+    return g;
+  });
+}
+export function outlineArrays(parts) { const w = wireOf(outlineGeos(parts)); return { lists: w.lists, attrs: w.attrs, geos: w.geos }; }

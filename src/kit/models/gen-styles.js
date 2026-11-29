@@ -6,10 +6,10 @@
 import { BackSide, Box3, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, IcosahedronGeometry, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Plane, Vector3 } from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
-import { blockArrays } from './gen-blocks.js';
-import { need } from '../slices.js';
+import { blockArrays, outlineGeos } from './gen-blocks.js';
+import { need, loading } from '../slices.js';
 import { canRun, run } from '../jobs.js';
-import { digestOf } from '../geo-wire.js';
+import { digestOf, geosOf } from '../geo-wire.js';
 
 let canSimplify = false; MeshoptSimplifier.ready.then(() => { canSimplify = true; }, () => {});
 
@@ -256,14 +256,15 @@ export function outline(obj) {
   const list = meshesOf(obj), bb = new Box3(); if (!list.length) return obj;
   for (const { m, rel } of list) { m.geometry.computeBoundingBox(); bb.union(m.geometry.boundingBox.clone().applyMatrix4(rel)); }
   const w = bb.getSize(new Vector3()).length() * .012, mat = new MeshBasicMaterial({ color: '#16121c', side: BackSide, transparent: true, depthWrite: false });   // (drawn with the see-through things, after the ground and out of the depth: a view's shading-in-corners read an opaque shell as a wall round the thing and darkened it)
-  for (const { m, rel } of list) {
+  // (each part's hull worked out in a background worker while a thing is being made: gen-blocks.js)
+  const parts = list.map(({ m, rel }) => { const s = new Vector3().setFromMatrixScale(rel), a = m.geometry.attributes.position, I = m.geometry.index; return { P: a.array, norm: a.normalized, I: I ? I.array : null, k: w / Math.max(1e-6, (s.x + s.y + s.z) / 3), plain: !a.isInterleavedBufferAttribute && a.array.length === a.count * 3 && (!I || I.array.length === I.count) }; });
+  const sendable = parts.every(q => q.plain), key = sendable && loading() && 'outline|' + parts.map(q => digestOf(q.P) + (q.I ? digestOf(q.I) : '-') + q.norm + q.k).join('|');
+  const sent = key ? need('Models', key, () => canRun() && run('outline', parts.map(({ plain, ...q }) => q), []).then(geosOf)) : undefined;
+  const hulls = sent || (sendable ? outlineGeos(parts) : list.map(({ m }, i) => {   // (a part whose points are kept another way: as it always was)
     const src = new BufferGeometry(); src.setAttribute('position', m.geometry.attributes.position.clone()); if (m.geometry.index) src.setIndex(m.geometry.index.clone());
-    const g = mergeVertices(src, 1e-4); g.computeVertexNormals();
-    const s = new Vector3().setFromMatrixScale(rel), k = w / Math.max(1e-6, (s.x + s.y + s.z) / 3), P = g.attributes.position, N = g.attributes.normal;
-    for (let i = 0; i < P.count; i++) P.setXYZ(i, P.getX(i) + N.getX(i) * k, P.getY(i) + N.getY(i) * k, P.getZ(i) + N.getZ(i) * k);
-    g.deleteAttribute('normal');
-    const hull = new Mesh(g, mat); hull.userData.outline = true; hull.castShadow = false; m.add(hull);
-  }
+    return outlineGeos([{ P: src.attributes.position.array, norm: src.attributes.position.normalized, I: src.index ? src.index.array : null, k: parts[i].k }])[0];
+  }));
+  list.forEach(({ m }, i) => { const hull = new Mesh(hulls[i], mat); hull.userData.outline = true; hull.castShadow = false; m.add(hull); });
   return obj;
 }
 
@@ -297,8 +298,8 @@ export function blocks(obj, kind) {
   }
   if (!C.length) return obj;
   // (the blocks are worked out in a background worker while a thing is made: gen-blocks.js)
-  const data = { P: new Float32Array(P), C: new Float64Array(C), G: new Uint8Array(G), kind }, key = 'blocks|' + kind + '|' + digestOf(data.P) + digestOf(data.C) + digestOf(data.G);
-  const { VP, VN, VC, GP, GN, GC } = need('Models', key, () => canRun() && run('blocks', data, [])) || blockArrays(data);
+  const data = { P: new Float32Array(P), C: new Float64Array(C), G: new Uint8Array(G), kind }, key = loading() && 'blocks|' + kind + '|' + digestOf(data.P) + digestOf(data.C) + digestOf(data.G);
+  const { VP, VN, VC, GP, GN, GC } = (key && need('Models', key, () => canRun() && run('blocks', data, []))) || blockArrays(data);
   const geoOf = (A, B, D) => { const g = new BufferGeometry(); g.setAttribute('position', new Float32BufferAttribute(A, 3)); g.setAttribute('normal', new Float32BufferAttribute(B, 3)); g.setAttribute('color', new Float32BufferAttribute(D, 3)); return g; };
   // the old parts go; the blocks take their place, in the thing's own space (clear ones, a window's, see-through)
   for (const { m } of list) { if (m === obj) m.geometry = none(); else m.parent?.remove(m); }
