@@ -9,7 +9,7 @@
 // Kit use only: games reach it through gs.models.sculpt (with a cell size) and gs.models.human.
 // (No three.js in here: people are sculpted in background workers, which load only this and the thinner.)
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
-import { core, coreReady, fresh, gridNets, R as REC, T as KT } from './sculpt-core.js';
+import { core, coreReady, fresh, gridNets, gridPart, R as REC, T as KT } from './sculpt-core.js';
 import { source as coreSource } from './sculpt-core-wasm.js';
 
 const sqrt = Math.sqrt, abs = Math.abs, mx = Math.max, mn = Math.min, PI = Math.PI;
@@ -378,6 +378,33 @@ function nets(F, nx, ny, nz, nearB, B, lo, cell) {
 }
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
+// the grid a mesh is measured on: its corner, its blocks of B cells, and how near a shape or a surface must be to count
+function layout(solid, cell, bounds) {
+  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  if (bounds) { for (let a = 0; a < 3; a++) { lo[a] = bounds[0][a]; hi[a] = bounds[1][a]; } }
+  else for (const s of solid) { if (s.cut) continue; for (let a = 0; a < 3; a++) { lo[a] = mn(lo[a], s.lo[a] - s.k * .25); hi[a] = mx(hi[a], s.hi[a] + s.k * .25); } }
+  const B = 4, bs = B * cell, pad = cell * 2, wob = solid.reduce((a, s) => mx(a, s.wob), 0);
+  // The grid measures the shapes smooth (without their lumps and folds: those are pressed in afterwards, only
+  // into the points that stay). skip: a block whose middle is further than this from any surface holds none;
+  // thr: a shape further than this from a block can't shape the surface in it
+  const skip = bs * .87 + cell * 1.75 + .002, thr = mx(.02, cell * 3);
+  for (let a = 0; a < 3; a++) lo[a] -= pad;
+  const nb = [0, 1, 2].map(a => mx(1, Math.ceil((hi[a] + pad - lo[a]) / bs)));
+  return { lo, B, bs, wob, skip, thr, nb };
+}
+/**
+ * One of `of` parts of the grid mesh() measures these shapes on (with the same cell, blend and bounds), for a worker of its
+ * own: a run of its layers of blocks (sculpt-core.js gridPart()), or null where there is no WebAssembly measure. Given back to
+ * mesh() as `grid: { parts, nearB }` (the parts in order, their near blocks one after another) it makes the same mesh, to the
+ * last bit, as it would measuring the grid itself.
+ */
+export function gridPartOf(shapes, { cell = .006, blend = .01, bounds = null } = {}, part = 0, of = 1) {
+  const X = core(); if (!X) return null;
+  fresh();
+  const S = ready(shapes, blend), solid = S.filter(s => !s.ghost && !s.paint), { lo, B, skip, thr, nb } = layout(solid, cell, bounds), bz = nb[2];
+  return gridPart(S, solid, lo, B, nb, cell, skip, thr, Math.floor(bz * part / of), Math.floor(bz * (part + 1) / of));
+}
+
 /**
  * The mesh of a list of shapes: { P, N, I, own, ao, n, shapes }: positions, normals, triangles, the
  * shape each point belongs to (an index into shapes) and how open each point is to the sky (1 open .. 0
@@ -398,27 +425,18 @@ const now = () => (typeof performance !== 'undefined' ? performance.now() : Date
  * period: a loop's length is made a whole number
  * of these, so where its count starts again the picture carries on.
  */
-export function mesh(shapes, { cell = .006, blend = .01, ao = true, reach = .1, keep = 1, error = .0015, bounds = null, lines = null, period = .0035, detail = null } = {}) {
+export function mesh(shapes, { cell = .006, blend = .01, ao = true, reach = .1, keep = 1, error = .0015, bounds = null, lines = null, period = .0035, detail = null, grid = null } = {}) {
   const t0 = now(), S = ready(shapes, blend), solid = S.filter(s => !s.ghost && !s.paint), ghosts = S.filter(s => s.ghost), paints = S.filter(s => s.paint);
   const LN = (lines || []).map(L => lineOf(L, period));
   for (const s of S) if (s.src.stitch && s.m && !s.ghost) LN.push(lineOf({ m: s.m, along: s.along || ((x, y, z) => y), kind: s.src.stitch === 'seam' ? 0 : 1, loop: s.loop, own: s.i }, period, s));
-  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
-  if (bounds) { for (let a = 0; a < 3; a++) { lo[a] = bounds[0][a]; hi[a] = bounds[1][a]; } }
-  else for (const s of solid) { if (s.cut) continue; for (let a = 0; a < 3; a++) { lo[a] = mn(lo[a], s.lo[a] - s.k * .25); hi[a] = mx(hi[a], s.hi[a] + s.k * .25); } }
-  const B = 4, bs = B * cell, pad = cell * 2, wob = solid.reduce((a, s) => mx(a, s.wob), 0);
-  // The grid measures the shapes smooth (without their lumps and folds: those are pressed in afterwards, only
-  // into the points that stay). skip: a block whose middle is further than this from any surface holds none;
-  // thr: a shape further than this from a block can't shape the surface in it
-  const skip = bs * .87 + cell * 1.75 + .002, thr = mx(.02, cell * 3);
-  for (let a = 0; a < 3; a++) lo[a] -= pad;
-  const nb = [0, 1, 2].map(a => mx(1, Math.ceil((hi[a] + pad - lo[a]) / bs))), [bx, by, bz] = nb, nx = bx * B + 1, ny = by * B + 1, nz = bz * B + 1, nxy = nx * ny, ic = 1 / cell;
+  const { lo, B, bs, wob, skip, thr, nb } = layout(solid, cell, bounds), [bx, by, bz] = nb, nx = bx * B + 1, ny = by * B + 1, nz = bz * B + 1, nxy = nx * ny, ic = 1 / cell;
   const measure = (l, x, y, z) => { let d = 1e9; for (let j = 0; j < l.length; j++) { const s = l[j], e = s.d(x, y, z); d = s.cut ? smax(d, -e, s.k) : smin(d, e, s.k); } return d; };
   const measure0 = (l, x, y, z) => { let d = 1e9; for (let j = 0; j < l.length; j++) { const s = l[j], e = s.d0(x, y, z); d = s.cut ? smax(d, -e, s.k) : smin(d, e, s.k); } return d; };
   // every shape, skipping those too far to matter (for the coarse grid)
   const all = (x, y, z) => { let d = 1e9; for (let j = 0; j < solid.length; j++) { const s = solid[j], g = boxGap(s, x, y, z); if (s.cut ? d + g >= s.k : g >= d + s.k) continue; const e = s.d0(x, y, z); d = s.cut ? smax(d, -e, s.k) : smin(d, e, s.k); } return d; };
   // (sculpt-core.c: the same sums in WebAssembly, the grid and the surface nets over it at once)
   const X = core(); if (X) fresh();
-  const W = X ? gridNets(S, solid, ghosts, paints, lo, B, nb, cell, skip, thr) : null;
+  const W = X ? gridNets(S, solid, ghosts, paints, lo, B, nb, cell, skip, thr, grid) : null;
   try {
   let F, lists, nearB;
   if (W) ({ F, nearB } = W);

@@ -12,7 +12,7 @@
 import { Bone, Group, Matrix4, Skeleton, SkinnedMesh, Sphere, Vector3 } from 'three';
 import { planOf, build, sculpt, VERSION, hashOf, CREATURE_KINDS, CREATURE_LIKES } from './creature-shapes.js';
 import { movesFor } from './creature-moves.js';
-import { runCreature, runCreatureDress, canRunCreature } from '../jobs.js';
+import { runCreature, runCreatureDress, canRunCreature, runCreaturePart, runCreatureFrom, creatureWorkers } from '../jobs.js';
 import { loading as inMaking } from '../slices.js';
 import { dress } from './creature-dress.js';
 import { wireOf, geosOf, wireCopy } from '../geo-wire.js';
@@ -63,12 +63,21 @@ function load(plan) {
   if (!pr) {
     pr = (async () => {
       let p = await saved(plan.key);
-      if (!p) { p = canRunCreature() ? await runCreature(job(plan)).catch(() => here(plan)) : await here(plan); save(plan.key, p); }
+      if (!p) { p = canRunCreature() ? await sculptAway(plan).catch(() => here(plan)) : await here(plan); save(plan.key, p); }
       return hold(plan.key, p);
     })().finally(() => loading.delete(plan.key));
     loading.set(plan.key, pr);
   }
   return pr;
+}
+// sculpted in the workers: its grid (a third of the sculpt) measured in parts on all of them at once, then the rest on one
+// (the same piece, to the last bit, as one worker makes alone: field.js gridPartOf)
+async function sculptAway(plan) {
+  const j = job(plan), of = creatureWorkers();
+  if (of < 2) return runCreature(j);
+  const parts = await Promise.all(Array.from({ length: of }, (_, part) => runCreaturePart({ job: j, part, of })));
+  if (parts.some(q => !q)) return runCreature(j);
+  return runCreatureFrom({ job: j, grid: { parts: parts.map(({ nearB, ...q }) => q), nearB: parts.map(q => q.nearB) } }, parts.flatMap(q => [q.F.buffer, q.nearB.buffer, q.lists.buffer, q.ld.buffer]));
 }
 /**
  * Kit use (gs.models.generate.load): a creature worker started now and given a mouse to sculpt, which it then forgets:

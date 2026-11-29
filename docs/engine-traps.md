@@ -465,6 +465,13 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   read the last person's numbers: the first person came out right, the second one wrong.
 - **One call into WebAssembly per point is slower than the JavaScript** (Node 22: lumps 70 ns a call against 35 in JavaScript). Hand it
   whole grids and lists of points (`grid`, `nets`, `own`, `normals`, `mfield`); a shape's own measure a point at a time stays JavaScript.
+- **Take a view of the memory after every `alloc()`, not before.** `X.alloc()` can grow the memory, and growing it detaches the old
+  `X.memory.buffer`: `new Float32Array(X.memory.buffer, X.alloc(n))` reads the buffer first and throws "Cannot perform Construct on a
+  detached ArrayBuffer" (only once the memory is big enough to grow: Node's runs passed, the browser's workers failed and sculpted on the
+  main thread instead, a 600 ms frame).
+- **A creature's grid can be measured in parts** (`field.js gridPartOf`, a run of layers of blocks each, in the job workers) and put
+  together for the rest of the sculpt (`mesh({ grid })`): the same piece to the bit, which the kit test checks for 2, 3 and 7 parts. The
+  thinning after it (meshopt) is a third to a half of a sculpt and can't be split without changing the mesh.
 - **A `field` shape is called back into JavaScript**, slowly. The hot ones (a head's hair, the neck going into a top) have a kind of their
   own in C with the same sums, given by the shape's `core`: change the JavaScript and the C together (the kit test catches one without the other).
 

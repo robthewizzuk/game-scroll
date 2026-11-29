@@ -101,6 +101,13 @@ export const holdWorkers = (ms = 30000) => { work.hold(ms); beasts.hold(ms, 1); 
 export const runNav = (data, transfer) => maps.run('nav', data, transfer);
 /** The same for a creature (creature-worker.js): data its plan, the answer its sculpted piece. canRunCreature(): is there a worker for it? */
 export const runCreature = plan => beasts.run('creature', plan), canRunCreature = beasts.canRun;
+/**
+ * A creature sculpted on several workers at once: its grid measured in `of` parts in the job workers (data { job, part, of },
+ * the answer a part, or null: they are the ones kept started in play, holdWorkers), then sculpted from them in a creature
+ * worker (runCreatureFrom: data { job, grid }, the parts' arrays handed over). creatureWorkers(): how many parts.
+ */
+export const runCreaturePart = data => work.run('creatureGrid', data), creatureWorkers = MOST;
+export const runCreatureFrom = (data, transfer) => beasts.run('creature', data, transfer);
 /** A creature dressed (creature-dress.js) in the same workers: data { job, p, plan, o, layers, slim }, the answer { w (geo-wire.js), lo, hi }. */
 export const runCreatureDress = data => beasts.run('dress', data);
 /** The same for a look for barcodes (code-worker.js): data { pixels, w, h, opts }, the answer what it found. canRunCode(): is there a worker for it? */

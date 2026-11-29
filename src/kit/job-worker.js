@@ -12,6 +12,7 @@ import { blockArrays, outlineArrays } from './models/gen-blocks.js';
 import { plannedArrays } from './models/vehicle-plan.js';
 import { maskOf, bestSide, crestLayersArrays } from './models/gen-crests.js';
 import { agedArrays } from './models/wear.js';
+import { gridPartOfPlan, thinReady as creatureReady } from './models/creature-shapes.js';
 import { Shape, Path, ExtrudeGeometry, ShapeGeometry } from 'three';
 
 const JOBS = {
@@ -33,6 +34,8 @@ const JOBS = {
   crestLayers: d => crestLayersArrays(d, { Shape, Path, ExtrudeGeometry, ShapeGeometry }),
   // a sculpted part aged (wear.js, a sculpt's wear: gs.models.generate's 'a snowy ramen')
   wear: d => agedArrays(d),
+  // a part of a creature's grid (creature.js: a sculpt shared between workers; null where there is no WebAssembly measure)
+  creatureGrid: ({ job, part, of }) => creatureReady.then(() => gridPartOfPlan(job, part, of)),
   // a vehicle's shape: its plan and its surfaces' geometry (vehicle-plan.js, for gs.models.vehicle)
   vehicle: d => plannedArrays(d),
   // a sound rendered into buffers: a gunshot's take, a gun's click, a place's tail (gunshots.js), a film score's stem (score.js)
