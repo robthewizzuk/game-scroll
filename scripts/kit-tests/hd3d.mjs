@@ -20,6 +20,26 @@ import assert from 'node:assert/strict';
   console.log('gs.hd effects that step down by their own cost ok');
 }
 
+// which of three's bounce light passes v.liveBounce asks for (hd3d.js liveBounceKind): 'traced' is the traced grid's alone
+{
+  const { liveBounceKind } = await import('../../src/kit/hd3d.js');
+  assert.equal(liveBounceKind(null), null); assert.equal(liveBounceKind(''), null);
+  assert.equal(liveBounceKind('screen'), 'screen'); assert.equal(liveBounceKind({ strength: 2 }), 'screen', 'an object with no kind is the screen\'s');
+  assert.equal(liveBounceKind('voxel'), 'voxel'); assert.equal(liveBounceKind({ kind: 'voxel', res: 32 }), 'voxel');
+  assert.equal(liveBounceKind('traced'), null, 'traced: no SSGI in its place where rays aren\'t traced, nor on top where they are');
+  assert.equal(liveBounceKind({ kind: 'traced', box: {}, spacing: .65 }), null);
+  console.log('gs.hd live bounce light: traced never falls back to the screen\'s ok');
+}
+
+// reflections are only worked out while a marked thing is still shiny (hd3d.js anyShiny)
+{
+  const { anyShiny } = await import('../../src/kit/hd3d.js');
+  const a = { userData: { gsReflect: true } }, b = { userData: { gsReflect: false } };
+  assert.equal(anyShiny([]), false); assert.equal(anyShiny([b]), false, 'one a mirror has taken over is not');
+  assert.equal(anyShiny([b, a]), true); assert.equal(anyShiny([null, { userData: {} }]), false);
+  console.log('gs.hd reflections wait for something shiny ok');
+}
+
 // the chip's own times are checked against the time its frames took (hd3d.js chipFits): Apple's chips time each pass
 // from stage boundaries, so a chain of passes overlap and add up to more than the frames take
 {

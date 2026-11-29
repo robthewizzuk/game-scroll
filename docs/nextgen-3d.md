@@ -882,6 +882,8 @@ side). Keep the HUD anchored to the edges of `W` × `H` and it just works.
   on the high tier (at half size) and ultra; on WebGL on ultra only (tests and `HD.force = 3`:
   play stops at high). On other phones those surfaces keep their normal look, so mark the few that
   matter (a wet floor, a polished hall), not everything. A rougher material reflects less sharply.
+  A marked thing that draws its own reflection (a planar mirror) sets `userData.gsReflect = false`; while no
+  marked thing has it true, the reflection pass is left out of the frame (it comes off a few seconds after the last).
 - `v.mirror(ground)` makes flat ground's puddles mirror what stands round them: the scene drawn a second
   time, small, from the camera turned over in the ground's plane (cut at it), laid on where the weather's
   puddles, the soaked band round them and the water in painted ground's joints are, bent by ripples and
