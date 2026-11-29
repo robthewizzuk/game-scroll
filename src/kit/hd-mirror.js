@@ -90,14 +90,10 @@ export function Mirror(glass, { hide = [], fresh = null, res = null, tint = .92,
           // (hidden while the mirror's picture is drawn: so never in a still area's render bundle (still.js), which a hide
           // made after the frame's still check would not reach, and the glass would read the picture it is drawn into)
           glass.userData.noBundle = true;
-          // (not before the pass has drawn the glass once: until its shader is built, the scene's pass leaves it out, nowait.js,
-          // and a picture of the whole scene drawn for a glass not on screen yet is a second scene's cost while shaders build)
-          let shown = false;
-          glass.onBeforeRender = () => { shown = true; };
           for (const o of hide) o.traverse(c => { c.userData.noBundle = true; });
           const draw = (renderer, scene, camera, nw) => {
             if (!renderer?.reversedDepthBuffer) return;
-            if (!glass.visible || !refl.target.parent || !shown) return;
+            if (!glass.visible || !refl.target.parent) return;
             for (let o = glass.parent; o; o = o.parent) if (!o.visible) return;
 
             camera.updateMatrixWorld();
