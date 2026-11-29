@@ -166,7 +166,33 @@ More in docs/maker-kit.md: "Worlds, craft, soft things, cards and menus", "Big w
 
 ## In real games
 
-4 games use it (`node scripts/examples.mjs gs.physics3d` lists them). The shortest:
+5 games use it (`node scripts/examples.mjs gs.physics3d` lists them). The shortest:
+
+`src/games/forge.js` (Forge, ground, 793 lines):
+
+```js
+const { Particles3D } = gs.fx3d;
+const { World3D } = gs.physics3d;
+// …
+  fx = new Particles3D(v.scene);
+  world = new World3D({ gravity: -9.81 });
+  world.floor(0, { friction: .8, tag: 'ground' });
+// …
+      c.position.set(x, y, base); boxOf(c); c.position.y += y - (_b.min.y + _b.max.y) / 2;
+      const b = world.box(c, S, S, S, { density: 60, friction: .6, bounce: .05, sound: 'wood' }); b.home = c.position.clone(); crates.push({ c, b }); 
+// …
+    }
+    crates.step = world.box(new THREE.Object3D(), 2.2, .3, 1.2, { fixed: true }); crates.step.place(JOB.x, .15, base);
+// …
+      const b = new THREE.Mesh(rbox(w, .4, .4, .04), m); b.castShadow = b.receiveShadow = true; b.position.set(x, y, JOB.z + .3); v.scene.add(b);
+      bricks.push({ m: b, b: world.box(b, w, .4, .4, { density: 900, friction: .7, sound: 'stone', fixed: true }) });
+// …
+        const s = boxOf(thing).getSize(new THREE.Vector3()), k = thing.scale.x / info.scale, kg = clamp(massOf(f) * k * k * k, .05, 5000);
+        T.body = world.shape(thing, { box: [s.x, s.y, s.z], off: { x: T.off.x, y: T.off.y, z: T.off.z } }, { density: kg / Math.max(1e-4, s.x * s.y * 
+// …
+        if (T.pass) {
+          for (const b of bricks) { b.b.remove(); b.b = world.box(b.m, .6, .4, .4, { density: 900, friction: .7, sound: 'stone' }); }
+```
 
 `src/games/totem-drop.js` (Totem Drop, floor, 837 lines):
 
@@ -192,28 +218,4 @@ const { World3D } = gs.physics3d;
 // …
     p.mesh.position.set(hx, hy, hz);
     p.body = world.box(p.mesh, p.w, p.h, p.d, {
-```
-
-`src/games/chalk-ridge.js` (Chalk Ridge, hill, 1487 lines):
-
-```js
-const { Ink } = gs.sketch;
-const { World3D } = gs.physics3d;
-// …
-    h.dead = true;
-    if (h.body) world.remove(h.body);
-// …
-    p.dead = true;
-    if (p.body) world.remove(p.body);
-// …
-  function buildWorld() {
-    if (world) world.free();
-    world = new World3D({ gravity: -K.gravity, smooth: true });
-// …
-
-    world.ground(hillColliderMesh, { friction: 0.28, bounce: 0.22, tag: 'hill', sound: 'stone' });
-    world.ground(pitGroup, { friction: 0.45, bounce: 0.2, tag: 'pit', sound: 'stone' });
-// …
-      m.position.set(0, 6.2, wz);
-      world.box(m, 19, 14, 0.4, { fixed: true, friction: 0, bounce: 0.05, tag: 'lane' });
 ```

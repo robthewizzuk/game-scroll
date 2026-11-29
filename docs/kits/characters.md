@@ -18,7 +18,7 @@ From `src/gamescroll.d.ts` (`CharactersPart`), where every option and field is d
   - `blinkEvery: number`
   - `readonly talking: boolean`
   - `set(name: string, amount?: number): FaceT`
-  - `say(text: string, o?: { pitch?: number; rate?: number; volume?: number; lang?: string }): Promise<boolean>`
+  - `say(text: string, o?: SayOptions & { onStart?: () => void }): SaidLine` Says it with the mouth following the sound (shut until it is heard).
   - `hush(): FaceT`
   - `mouth(level: number | null): FaceT`
   - `blink(): FaceT`

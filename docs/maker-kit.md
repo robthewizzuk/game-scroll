@@ -2678,6 +2678,19 @@ Every figure with arms and a head also knows nine gestures (`GESTURES`), each pl
 `rig.play('nod')`, `shake`, `bow` (a hand to the chest), `shrug`, `point`, `cheer`, `laugh`, `think` (a hand to the
 cheek) and `beckon`; `rig.done` when it is over.
 
+**Motion matching** (`gs.poses.MotionMatch`): starts, stops and turns played from a library rather than blended. The
+library is the lifelike moves played along about forty courses a stick might ask for (starts and stops at a walk, a jog
+and a run, turns of 45 to 180 degrees either way, circles, speeding up and slowing down), each frame posed knowing the
+course ahead, with its steps really taken; it is made in code, once, the first time (about half a second: make it in
+`make()`). Ten times a second the frame that best fits is picked: where the person will be over the next 0.7 s (the
+controller's springs run on ahead), how fast they go and where their feet are and in their stride. A jump between frames
+is carried over and dies away in about a tenth of a second, and the feet stay put: a `gs.models.human` takes its own steps
+over the frames, any other rig has the feet the frame has down locked where they were put down.
+`const mm = new MotionMatch(person.rig)`, then each frame `const m = mm.step(dt, { x: stickX * 5, z: stickY * 5 })` (the
+velocity wanted, m/s), `person.position.set(m.x, 0, m.z); person.rotation.y = m.yaw; person.rig.update(dt, { speed: m.speed })`.
+`mm.stop()` hands the rig back to `play()`; `gs.poses.motionSpring.velocity / heading` are the same springs, for moving
+others the same way. It suits the people the player watches close up; a crowd keeps its baked walk.
+
 **Steps that are really taken** (`gs.models.human` people, by themselves): a walk is drawn for a body going
 straight ahead at the walk's own speed, and a game turns its people, starts and stops them and moves them a
 little faster or slower than that. So the rig keeps each foot where it was put down: the leg is bent again as

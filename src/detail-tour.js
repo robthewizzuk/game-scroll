@@ -52,6 +52,8 @@ function scriptIn(t0, t1) {
 const TRACE_SCENES = ['hall'];
 // the hair alone, its strands at each share a tier draws (the tour's "Hair only"): not one of the engine test scenes
 const HAIR_SCENES = ['hair'];
+// (scenes that prove one thing, flown by name only: node scripts/scene-probe.cjs --q "scene=stick&mode=side")
+const PROOF_SCENES = ['stick'];
 // The scenes GSSR is timed in: thin leaves, and houses with shadows (Rob's Fold, 2026-11-22: the upscale 5.3 of the
 // forest's 12.6 ms and 6.4 of the town's 15.6).
 const GSSR_SCENES = ['forest', 'town'];
@@ -76,7 +78,7 @@ const GSSR_HD = ['gssrNet', 'sgsrFsr', 'sgsrTune', 'upscale'];
  */
 export async function runScenes(driver, { seconds = 20, size = 1, only = null, onStep = null, onPlay = null, signal = {}, traced = false, gssr = false, hair = false } = {}) {
   gssr = !!gssr; hair = !!hair && !gssr; traced = !!traced && !gssr && !hair;
-  const t0 = Date.now(), list = SCENES.filter(s => only ? only.includes(s[0]) : gssr ? GSSR_SCENES.includes(s[0]) : hair ? HAIR_SCENES.includes(s[0]) : traced ? TRACE_SCENES.includes(s[0]) : !HAIR_SCENES.includes(s[0])), stopped = () => !!signal.stop;
+  const t0 = Date.now(), list = SCENES.filter(s => only ? only.includes(s[0]) : gssr ? GSSR_SCENES.includes(s[0]) : hair ? HAIR_SCENES.includes(s[0]) : traced ? TRACE_SCENES.includes(s[0]) : !HAIR_SCENES.includes(s[0]) && !PROOF_SCENES.includes(s[0])), stopped = () => !!signal.stop;
   const out = { kind: 'scenes', traced, gssr, hair, at: new Date().toISOString(), seconds, size, asked: list.length, scenes: [], stopped: false };
   out.phone = await phone(); out.powerBefore = powerNow();
   await loadParts(['hd', 'props', 'models', 'poses', 'outdoors', 'sky', 'gas', 'city', 'fx3d', 'THREE']);

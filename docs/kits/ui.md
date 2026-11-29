@@ -61,4 +61,30 @@ down(x, y, id) { kb.down(x, y, id); } move(x, y, p, id) { kb.move(x, y, id); } u
 
 ## In real games
 
-No game uses `gs.ui` yet: the examples above are what there is.
+1 game uses it (`node scripts/examples.mjs gs.ui` lists them). The shortest:
+
+`src/games/forge.js` (Forge, ground, 793 lines):
+
+```js
+const { generate, fits, bring, material, materials, prop, tree: plant } = gs.models;
+const { Keyboard } = gs.ui;
+// …
+  let shelf = (saved.shelf || []).slice(0, 24), best = saved.best || 0;
+  const kb = new Keyboard({ enter: 'Forge', max: 60, suggest: text => suggest(text) });
+// …
+    const land = W > H * .9;
+    const kw = land ? Math.min(W * .5, 420) : W, kh = Math.min(Keyboard.height(kw, true), H * (land ? .62 : .4));
+    layout.land = land; kb.layout(W - kw, H - kh, kw, kh);
+// …
+      .catch(() => { if (mine === timer && state === 'forge') { ember.visible = false; say('The forge fizzled. Try other words!'); sounds.deny(); go('
+    kb.clear();
+// …
+      if (sets.tent.userData.tent) { sets.tent.userData.tent.position.set(0, 0, 0); sets.tent.userData.tent.rotation.set(0, 0, 0); }
+      kb.clear(); feel.clear(); ready.reset(); fx.clear();
+// …
+    update(dt) {
+      feel.update(dt); kb.update(dt);
+// …
+      t += dt; st += dt; time -= dt; msgT -= dt;
+      const typed = kb.next(); if (typed) queued = typed;   // (entered while the forge is busy: made when it is free)
+```

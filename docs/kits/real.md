@@ -53,6 +53,12 @@ Pass a second argument (a `Date` or a time in ms) to ask about another moment: t
 Keep these for flavour and for play that is as fair at night as by day. A game that can only be won at
 noon, on a full battery or with headphones in isn't quick or fair, so never make one the only way to win.
 
+From [Props that feel alive, mirrors and a room's light](../maker-kit.md#props-that-feel-alive-mirrors-and-a-rooms-light):
+
+**A room lit as it is outside** (`gs.sky.keysAt(keys, h)`, `dayPart`, `wmoWeather`, `lateness`): the game gives its light
+at a few heights of the sun and the kit mixes the two either side of `gs.real.sun().height`; `wmoWeather(code)` reads a
+forecast's code for an app that has one (games can't fetch).
+
 ## In real games
 
 No game uses `gs.real` yet: the examples above are what there is.

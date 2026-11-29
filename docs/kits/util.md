@@ -21,7 +21,7 @@ From `src/gamescroll.d.ts` (`UtilPart`), where every option and field is describ
 
 ## In real games
 
-189 games use it (`node scripts/examples.mjs gs.util` lists them). The shortest:
+190 games use it (`node scripts/examples.mjs gs.util` lists them). The shortest:
 
 `src/games/untangle.js` (Untangle, Casual · Puzzle, 58 lines):
 

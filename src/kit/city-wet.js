@@ -11,6 +11,7 @@
 // Kit use only (city.js: City makes one when it is on a Next Gen view; wet: false keeps it out).
 import { BufferAttribute, BufferGeometry, DataTexture, LinearFilter, LinearMipmapLinearFilter, Mesh, MeshStandardMaterial, RepeatWrapping, RGBAFormat, Vector2 } from 'three';
 import { Particles } from './hd3d.js';
+import { groundAt } from './city.js';
 
 const GUTTER_W = .34, GUTTER_IN = .07, GUTTER_Y = .014, STEAM_R = 30;
 
@@ -30,14 +31,20 @@ function ripples() {
   return t;
 }
 
-/** The gutters of a plan: a strip along each kerb of each road ({ position, normal, uv }), u along it in metres / 1.5. */
+/** The gutters of a plan: a strip along each kerb of each road ({ position, normal, uv }), u along it in metres / 1.5 (on a hillside, on the slope). */
 export function gutterGeometry(plan) {
-  const P = [], U = [];
+  const P = [], U = [], H = plan.hill, Y = z => GUTTER_Y + (H ? groundAt(plan, 0, z) : 0);
   const quad = (x0, z0, x1, z1, alongX, L) => {   // (an axis-lined strip: u along its length, v across it)
-    const a = [x0, GUTTER_Y, z0], b = alongX ? [x1, GUTTER_Y, z0] : [x0, GUTTER_Y, z1], c = [x1, GUTTER_Y, z1], d = alongX ? [x0, GUTTER_Y, z1] : [x1, GUTTER_Y, z0];
-    const u = L / 1.5;
+    if (H && !alongX) {   // (up a hill: cut where the climb bends, so the film lies on the road)
+      const zc = [z0, z1]; for (let j = 0; j < H.zs.length; j++) for (const o of [-1, 1]) { const z = H.zs[j] + o * H.wz[j] / 2; if (z > z0 && z < z1) zc.push(z); }
+      zc.sort((a, b) => a - b); if (zc.length > 2) { for (let i = 1; i < zc.length; i++) piece(x0, zc[i - 1], x1, zc[i], (zc[i - 1] - z0) / 1.5, (zc[i] - z0) / 1.5); return; }
+    }
+    piece(x0, z0, x1, z1, 0, L / 1.5, alongX);
+  };
+  const piece = (x0, z0, x1, z1, u0, u, alongX = false) => {
+    const a = [x0, Y(z0), z0], b = alongX ? [x1, Y(z0), z0] : [x0, Y(z1), z1], c = [x1, Y(z1), z1], d = alongX ? [x0, Y(z1), z1] : [x1, Y(z0), z0];
     // (two triangles facing up whichever way round the corners come)
-    for (const [p, q, r, uv] of [[a, b, c, [[0, 0], [u, 0], [u, 1]]], [a, c, d, [[0, 0], [u, 1], [0, 1]]]]) {
+    for (const [p, q, r, uv] of [[a, b, c, [[u0, 0], [u, 0], [u, 1]]], [a, c, d, [[u0, 0], [u, 1], [u0, 1]]]]) {
       const ny = (q[2] - p[2]) * (r[0] - p[0]) - (q[0] - p[0]) * (r[2] - p[2]);
       const tri = ny >= 0 ? [[p, uv[0]], [q, uv[1]], [r, uv[2]]] : [[p, uv[0]], [r, uv[2]], [q, uv[1]]];
       for (const [v, t] of tri) { P.push(...v); U.push(...t); }
@@ -89,7 +96,7 @@ export class WetStreet {
         const d = D[i]; if (Math.abs(d.x - f.x) > R || Math.abs(d.z - f.z) > R) continue;
         this.owed[i] += dt * want * 2.2;
         while (this.owed[i] >= 1) { this.owed[i]--; this.puffs++;
-          this.smoke.emit({ x: d.x + (Math.random() - .5) * .35, y: .06, z: d.z + (Math.random() - .5) * .35, vx: (Math.random() - .5) * .15, vy: .3 + Math.random() * .25, vz: (Math.random() - .5) * .15, life: 3 + Math.random() * 1.8, size: .45, grow: 3.2, col, a: .11 + wet * .05, drag: .25, fadeIn: true, ease: 1.4, blow: .6 }); }
+          this.smoke.emit({ x: d.x + (Math.random() - .5) * .35, y: (d.y || 0) + .06, z: d.z + (Math.random() - .5) * .35, vx: (Math.random() - .5) * .15, vy: .3 + Math.random() * .25, vz: (Math.random() - .5) * .15, life: 3 + Math.random() * 1.8, size: .45, grow: 3.2, col, a: .11 + wet * .05, drag: .25, fadeIn: true, ease: 1.4, blow: .6 }); }
       }
     }
     this.smoke.update(dt);

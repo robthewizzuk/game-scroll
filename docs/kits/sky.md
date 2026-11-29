@@ -36,7 +36,7 @@ From `src/gamescroll.d.ts` (`SkyPart`), where every option and field is describe
   - `wetAt(p: Fx3dPos): number` How wet a spot is now, 0..1: 0 under a roof (slippery floors, footsteps that splash, a dog that shakes itself indoors).
   - `snowAt(p: Fx3dPos): number` How deep the snow lies at a spot, in metres: 0 under a roof (footprints, slower walking).
   - `watch<T>(thing: T, o?: { amount?: number; height?: number; wheels?: number[][] }): T` From now on this vehicle throws spray off its tyres while the road under it is wet (Next Gen): a mist that hangs behind it and drops flung off the tread, from about 4 m/s and all of it by 25.
-  - `unwatch(thing: Loose): WeatherPart` Stops watching a vehicle.
+  - `unwatch(thing: Loose): WeatherPart` Stops watching a vehicle or a person.
 - `keysAt(keys: [number, Record<string, string | number | Loose>][], h: number, into?: Record<string, Loose>): Record<string, Loose>` The light at the sun's height h (degrees), from keys [[height, { name: '#colour' | number }], ...]: the two either side mixed ('#' values as THREE.Color).
 - `dayPart(h: number, morning?: boolean): { label: string; night: number; stars: number }` The part of the day the sun's height makes it: label ('night', 'dawn', 'sunrise', 'golden hour', 'day'...), night 0..1, stars 0..1.
 - `wmoWeather(code: number, cloud?: number | null): { cloud: number; rain: number; snow: number; fog: number; storm: boolean }` The weather from a forecast's WMO code: cloud, rain, snow, fog 0..1, storm.
@@ -136,10 +136,6 @@ weather.set('snow');                                    // it starts to settle; 
   it and drops flung off the tread while the road is wet, from about 4 m/s and all of it by 25; the back
   wheels throw most. Under a roof higher than the car (a tunnel, a bridge) the road stays dry. `amount`
   sets how much, `weather.unwatch(car)` stops it.
-- **Rain off people**: `weather.watch(person)` (anything with a `gs.poses` rig) splashes drops up off the head and
-  shoulders under the open sky, by how hard it rains, and off the feet of one walking on wet ground, more in
-  puddles. The game's `gs.characters Reactions` people splash by themselves (links.js), and a `gs.city` City
-  watches its full people. The nearest 12 a frame, in one pool of 420 soft drops lit by the lamps.
 - `water` (one `gs.outdoors.Water`, or a list): the rain falls on it too (it sets `water.rain`), and its
   drops hop off the water's surface.
 - Nothing settles on water, on people and animals (skinned meshes), or on anything whose mesh or material

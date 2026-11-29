@@ -4,6 +4,15 @@ Jointed 3D people: figures, skinned people with faces, blend spaces, foot IK, ke
 
 `gs.poses` (`figure`, `person` skinned with a face, `Rig` with `blend`/`blend2` blend spaces and `plant` foot IK, `LIFELIKE` strides whose feet don't slide, `keys([...])` key-pose actions; `GESTURES` every figure knows: `rig.play('nod' | 'shake' | 'bow' | 'shrug' | 'point' | 'cheer' | 'laugh' | 'think' | 'beckon')`)
 
+**Motion matching** (`new gs.poses.MotionMatch(rig)`, then `mm.step(dt, { x, z })` each frame with the velocity the stick asks for):
+starts, stops and turns played from a library of the lifelike moves made in code (half a second, once: make it in `make()`),
+picked ten times a second for where the person is going over the next 0.7 s, how fast they go and where their feet are and in
+their stride. A jump between frames is carried over and dies away. On a `gs.models.human` the person's own steps are taken over
+it (its feet slide about as little as the plain walk with its steps: 12 against 11 cm/s on the test course, 34 without steps);
+on a rig without steps the feet the frame has down are locked where they were put down. It costs about 0.2 ms a search
+here, ten a second. `mm.stop()` hands the rig back. Use it for the people the player watches up close: a crowd's far people
+keep the baked walk.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
@@ -48,6 +57,18 @@ From `src/gamescroll.d.ts` (`PosesPart`), where every option and field is descri
 - `visemes: CharactersPart['visemes']`
 - `FACE_SHAPES: string[]`
 - `figure(o?: { body?: string; skin?: string; legs?: string; shoes?: string; hair?: string; mat?: (colour: string) => Loose; scale?: number; shadows?: boolean }): Loose`
+- `MotionMatch: new (rig: RigT, o?: { half?: number; faceHalf?: number; every?: number; blend?: number; at?: { x: number; z: number; yaw?: number } | null; keep?: number;…` Motion matching: starts, stops and turns that look captured, from moves made in code.
+  - `step(dt: number, want?: { x: number; z: number }, face?: number | null): { x: number; z: number; yaw: number; speed: number; vx: number; vz: number }` One frame: want, the velocity wanted (m/s, world x and z); face: a heading to face (radians, as rotation.y; default the way they go).
+  - `place(x: number, z: number, yaw?: number): MotionMatchT` Puts them somewhere at once, standing still.
+  - `stop(): MotionMatchT` Hands the rig back to its own moves (its sway and steps): play() another move after.
+  - `readonly state: { x: number; z: number; yaw: number; speed: number }`
+  - `readonly course: string` The library course the frame playing comes from (for a test or a look).
+  - `readonly lib: MotionLibraryT`
+  - `readonly searches: number` Searches made, frames jumped to, and the time spent searching (ms in all).
+  - `readonly jumps: number`
+  - `readonly ms: number`
+- `motionLibrary(o?: { half?: number; faceHalf?: number; make?: (() => Loose) | null; key?: string }): MotionLibraryT` The library MotionMatch searches (made once a key: frames, how long it took, its courses' names).
+- `motionSpring: { velocity(s: { x: number; z: number; vx: number; vz: number; ax: number; az: number }, gx: number, gz: number, half: number, dt: number): { x: number; z…` The controller's two springs, for a game moving someone else the same way: velocity moves s { x, z, vx, vz, ax, az } towards the speed (gx, gz) with half-life half; heading moves s { yaw, w } towards goal, the short…
 
 ## From the maker kit
 

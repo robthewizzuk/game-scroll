@@ -66,7 +66,7 @@ draw(c) { scenes.draw(c); if (scenes.changing) { c.fillStyle = `rgba(0,0,0,${sce
 
 ## In real games
 
-112 games use it (`node scripts/examples.mjs gs.rounds` lists them). The shortest:
+113 games use it (`node scripts/examples.mjs gs.rounds` lists them). The shortest:
 
 `src/games/untangle.js` (Untangle, Casual · Puzzle, 58 lines):
 

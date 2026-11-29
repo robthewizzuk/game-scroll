@@ -109,7 +109,7 @@ From `src/gamescroll.d.ts` (`ModelsPart`), where every option and field is descr
 - `readonly looks: readonly LookShape[]` The shapes person.looks can set.
 - `readonly CREATOR_SLIDERS: readonly CreatorSlider[]`
 - `readonly CREATOR_PICKS: readonly CreatorPick[]`
-- `fort(o?: { kind?: 'wall' | 'tower' | 'gate'; length?: number; height?: number; thick?: number; radius?: number; width?: number; roof?: boolean; colour?: string; color?…`
+- `fort(o?: { kind?: 'wall' | 'tower' | 'gate'; length?: number; height?: number; thick?: number; radius?: number; width?: number; roof?: boolean; style?: 'wizard' | null…`
 - `readonly forts: readonly string[]` The castle pieces fort() makes.
 - `readonly buildings: Record<string, Record<string, Loose>>` The building styles (copy one and change it: { ...gs.models.buildings.brick, bay: 3 }).
 - `relief: { <M = Loose>(target: M, o?: false | { depth?: number; fine?: number; coarse?: number; error?: number; maxTris?: number; height?: Loose; mid?: number; auto?: b…` Real surface detail for a mesh (or every mesh under a group): the bumps its material only paints (the height layer of pbr({ tex: surface() }) or gs.models.material(): roof tiles, mortar, bark) made into real…

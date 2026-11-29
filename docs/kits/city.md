@@ -56,6 +56,23 @@ Made-up cities: streets, lit buildings with rooms to walk into, traffic and peop
   plan, shown once `weather.wet` passes a third; its ripples are a normal picture made in code that runs along the kerb)
   and steam from the drains at night. The governor names `sign lights` and `steam` as well. `wet: false` and
   `signs: false` keep them out.
+- **A hillside (step 12).** `style: 'hillside'` is a dense harbour hill: tall narrow towers (`narrow` lot widths), streets
+  that climb from the water (`hill`: metres a block; each cross street level, a steady climb between), `alleys` between
+  the towers (`plan.alleys`), a night `market` down a level cross street (stalls with striped awnings and bulbs, in
+  `b.stalls`, `b.covers` and `b.lit`) and `plan.roofHops`, where a runner can cross from roof to roof. The ground's height
+  is `groundAt(plan, x, z)` (`city.hy(x, z)` on a City): everything that stands on the street reads it (pavements, the
+  road sheet bent at each cross street, paint, drains, gutters, lamps, trees, people, the traffic, parked cars, finish
+  spots). `runThings` keep their heights above the ground under each, as `Runner` takes them. A building on a slope
+  stands at the street in front (`b.gy`) with a plinth down to the low side. The new draws use their own random stream,
+  so every other style is laid out exactly as before. `layout({ hand })` lays a plan out by hand: block widths, road
+  widths, each block's kind (`'b'`, `'p'`, `'z'` by rows) and floors.
+- **Busy streets (step 13).** On a Next Gen view, in the rain (`weather().rain` over .15) a little over half the people
+  walk and wait under umbrellas (`'brolly'` and `'brollyStand'` moves, the umbrellas one instanced mesh placed in the
+  hand; who carries one comes from their id, not the city's random numbers). A hawker stands behind every market stall
+  (`'hawk'`). `people.gather(at)` (or `city.event({ kind: 'fight', at })`) brings a ring of the street's own people to
+  watch, some filming (`'film'`), some cheering (`'cheer'`); call it again to keep them. On a PC or the Ally the nearest
+  twenty are full people (`full`, three on a fast phone), and the governor's `full people` step thins them. The ring's
+  list is `people.gathering`: `people.ring(b)` is a block's pavement, so don't name anything of People `ring`.
 - **Tests run as a low phone.** Headless Chromium draws with SwiftShader, which `phoneClass()` calls low: pin `speed.klass = 'high'` in a test page to see what a good phone sees (the facade pictures, skins).
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
