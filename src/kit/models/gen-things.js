@@ -637,7 +637,18 @@ T('yo-yo', 'toys', .06, ['yo-yo', 'yoyo', 'yo yo'], [m('plastic', '#3a72c8', { g
 T('spinning top', 'toys', .1, ['spinning top', 'top', 'dreidel', 'beyblade'], [m('stripes', '#e8343a', { stripe: '#f2c43a', angle: 2, count: 2 }), m('wood', '#c8a06a')], [lathe([[0, 0], [.08, .08], [.45, .4], [.48, .5], [.35, .6], [0, .62]], 0, { seg: 32 }), cyl(.05, .3, 0, .75, 0, 1)]);
 T('chess piece', 'toys', .1, ['chess piece', 'pawn', 'chess pawn', 'chessman'], [m('marble', '#f2ead8')], [lathe([[0, 0], [.38, 0], [.38, .08], [.3, .12], [.2, .2], [.13, .5], [.22, .58], [.1, .62], [.2, .72], [.2, .86], [.1, .95], [0, .97]], 0, { seg: 32 })]);
 T('chess king', 'toys', .12, ['chess king', 'king piece', 'chess queen', 'queen piece', 'bishop', 'rook', 'chess'], [m('marble', '#1e1e22')], [lathe([[0, 0], [.32, 0], [.32, .06], [.24, .1], [.16, .18], [.1, .6], [.2, .66], [.12, .7], [.18, .82], [.12, .86], [0, .87]], 0, { seg: 32 }), box(.04, .14, .04, 0, .93, 0), box(.12, .04, .04, 0, .94, 0)]);
-T('robot toy', 'toys', .3, ['toy robot', 'android', 'droid', 'cyborg'], [m('brushed', '#b8c0c8'), m('crystal', '#38d8f0', { glow: 1.2 }), m('paint', '#c8243a')], [
+// a robot as tall as a person: panelled limbs on dark joints, a chest light, a visor ('a robot' was a stone golem)
+T('robot', 'space', 1.7, ['robot', 'android', 'droid', 'cyborg', 'humanoid robot', 'mech'], [m('paint', '#d8dce2', { gloss: .6 }), m('gunmetal', '#3a3e46'), m('crystal', '#38d8f0', { glow: 1.4 }), m('paint', '#e8742a', { gloss: .6 })], [
+  ...[-1, 1].flatMap(s => [box(.13, .05, .19, s * .09, .025, .02, 1, { round: .015 }), cylT(.045, .052, .2, s * .09, .16, 0, 0, { seg: 20 }), ball(.046, s * .09, .27, 0, 1, { seg: 16 }),
+    cylT(.056, .046, .17, s * .09, .37, 0, 0, { seg: 20 }), box(.03, .08, .012, s * .09, .17, .05, 3, { round: .004 }),
+    ball(.062, s * .235, .775, 0, 1, { seg: 16 }), box(.11, .05, .13, s * .235, .815, 0, 0, { round: .02 }), cap([s * .25, .75, 0], [s * .27, .61, 0], .04, 0),
+    ball(.042, s * .27, .585, 0, 1, { seg: 16 }), cap([s * .27, .58, 0], [s * .28, .45, .02], .046, 0), box(.07, .075, .06, s * .28, .4, .02, 1, { round: .015 }),
+    cyl(.032, .03, s * .12, .935, 0, 1, { rot: [0, 0, PI / 2], seg: 16 })]),
+  box(.3, .08, .17, 0, .47, 0, 1, { round: .025 }), cylT(.1, .12, .07, 0, .53, 0, 1, { seg: 24 }), box(.37, .27, .22, 0, .68, 0, 0, { round: .05 }),
+  box(.2, .09, .02, 0, .72, .11, 3, { round: .01 }), cyl(.036, .02, 0, .615, .112, 2, { rot: [PI / 2, 0, 0], seg: 20 }), tor(.04, .006, 0, .615, .118, 1, { rot: [PI / 2, 0, 0], tubSeg: 20, seg: 6 }),
+  cyl(.04, .05, 0, .835, 0, 1, { seg: 16 }), box(.22, .16, .19, 0, .935, 0, 0, { round: .045 }), box(.17, .045, .02, 0, .945, .095, 2, { round: .012 }),
+  cyl(.008, .07, .07, 1.04, 0, 1, { seg: 8 }), ball(.018, .07, 1.085, 0, 3, { seg: 10 })]);
+T('robot toy', 'toys', .3, ['toy robot', 'robot toy', 'tin robot'], [m('brushed', '#b8c0c8'), m('crystal', '#38d8f0', { glow: 1.2 }), m('paint', '#c8243a')], [
   box(.5, .42, .32, 0, .52, 0, 0, { round: .04 }), box(.36, .28, .3, 0, .9, 0, 0, { round: .05 }), ball(.05, -.08, .92, .15, 1), ball(.05, .08, .92, .15, 1), cyl(.012, .14, 0, 1.1, 0, 0), ball(.035, 0, 1.18, 0, 2),
   box(.14, .3, .14, -.13, .15, 0, 0, { round: .03 }), box(.14, .3, .14, .13, .15, 0, 0, { round: .03 }), cap([-.3, .66, 0], [-.36, .36, 0], .055), cap([.3, .66, 0], [.36, .36, 0], .055), box(.2, .1, .02, 0, .55, .17, 2)]);
 T('toy blocks', 'toys', .15, ['toy blocks', 'building blocks', 'blocks', 'bricks toy', 'lego'], [m('paint', '#e8343a'), m('paint', '#2a6ab8'), m('paint', '#f2c43a'), m('paint', '#2a8a3a')], [box(.4, .4, .4, -.22, .2, 0, 0, { round: .03 }), box(.4, .4, .4, .22, .2, .05, 1, { rot: [0, .3, 0], round: .03 }), box(.4, .4, .4, 0, .6, 0, 2, { rot: [0, .7, 0], round: .03 }), cone(.22, .35, 0, .8, 0, 3, { seg: 4 })]);
@@ -1064,7 +1075,16 @@ T('totem pole', 'treasure', 5, ['totem pole', 'totem', 'tiki'], [m('wood', '#8a5
   ...[-1, 1].map(s => ext([[0, 0], [.26, .05], [.27, .09], [.0, .06]].map(([x, yy]) => [s * (x + .1), yy]), .01, 0, .8, .01, 2, { bevel: .002 })),
   ball(.09, 0, .92, .01, 0, { scale: [1, .9, 1.1], seg: 16 }), sweep([[0, .93, .09], [0, .92, .16], [0, .88, .19], [0, .85, .17]], [.035, .03, .016, .004], 3, { sides: 10, smooth: 3 }),
   ...[-1, 1].flatMap(s => [ball(.022, s * .045, .95, .08, 5, { seg: 8 }), ball(.011, s * .045, .95, .1, 4, { seg: 6 })])]);
-T('lantern light', 'treasure', .35, ['paper lantern', 'chinese lantern', 'oil lamp', 'genie lamp', 'magic lamp'], [m('fabric', '#e8343a', { glow: 1 }), m('paint', '#1e1e22'), m('fabric', '#f2c43a'), m('brushed', '#c8a040')], [
+// a genie's lamp: a long bowl on a foot, a spout curving up to a small flame, a handle, a domed lid ('a magic lamp' was a paper lantern)
+T('oil lamp', 'treasure', .35, ['oil lamp', 'genie lamp', 'magic lamp', 'genies lamp', 'wishing lamp'], [m('brushed', '#d8ac4a'), m('brushed', '#a8802e'), m('crystal', '#ffc860', { glow: 1.6 })], [
+  lathe(smooth([[0, 0], [.13, 0], [.145, .015], [.1, .045], [.075, .085], [0, .09]], 3), 1, { seg: 40 }),
+  lathe(smooth([[0, .08], [.12, .09], [.24, .15], [.29, .23], [.27, .3], [.17, .355], [0, .37]], 3), 0, { seg: 48, scale: [1.3, 1, 1] }),
+  tor(.27, .009, 0, .25, 0, 1, { scale: [1.3, 1, 1], tubSeg: 48, seg: 6 }), cylT(.075, .1, .05, 0, .38, 0, 1, { seg: 32 }),
+  lathe(smooth([[0, .4], [.11, .4], [.1, .43], [.06, .48], [.025, .52], [0, .53]], 3), 0, { seg: 32 }), ball(.03, 0, .555, 0, 1, { seg: 12 }),
+  sweep([[.3, .19, 0], [.45, .22, 0], [.58, .28, 0], [.68, .35, 0], [.75, .41, 0]], [.07, .05, .036, .027, .022], 0, { sides: 16, smooth: 3 }),
+  tor(.022, .006, .755, .415, 0, 1, { rot: [0, 0, -.7], tubSeg: 16, seg: 6 }), cap([.765, .43, 0], [.79, .5, 0], .018, 2),
+  sweep([[-.33, .3, 0], [-.47, .35, 0], [-.56, .27, 0], [-.5, .16, 0], [-.35, .15, 0]], .022, 1, { sides: 10, smooth: 3 })]);
+T('lantern light', 'treasure', .35, ['paper lantern', 'chinese lantern'], [m('fabric', '#e8343a', { glow: 1 }), m('paint', '#1e1e22'), m('fabric', '#f2c43a'), m('brushed', '#c8a040')], [
   lathe(smooth([[0, .17], [.2, .17], [.32, .26], [.38, .4], [.39, .5], [.36, .66], [.27, .78], [.2, .83], [0, .83]], 3), 0, { seg: 48, ribs: 16, rib: .035, ribSharp: 1 }),
   cyl(.21, .05, 0, .855, 0, 1, { seg: 32 }), cyl(.21, .05, 0, .145, 0, 1, { seg: 32 }), tor(.21, .008, 0, .88, 0, 3, { tubSeg: 32, seg: 6 }), tor(.21, .008, 0, .12, 0, 3, { tubSeg: 32, seg: 6 }),
   tor(.06, .01, 0, .93, 0, 3, { rot: [PI / 2, 0, 0], tubSeg: 20, seg: 6 }), ball(.035, 0, .1, 0, 2, { seg: 12 }),

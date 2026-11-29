@@ -756,9 +756,11 @@ const read = input => { const t = promptOf(input); if (!t) return input; const r
 // (scripts/gen3d-model/build-dataset.mjs ARCHETYPES); a colour, metal or stuff word then goes on the first slot.
 const GOLD = ['brushed', { colour: '#d4aa48' }], BRASS = ['brushed', { colour: '#c09a48' }], STEEL = ['brushed', { colour: '#c4c8ce' }], IRON = ['brushed', { colour: '#7a7e84' }];
 const DARK_IRON = ['gunmetal', { colour: '#2e3034' }], OAK = ['wood', { colour: '#8a5a32', dark: '#5a3a1e' }], GRIP = ['leather', { colour: '#5a3a22' }];
+// (a blade: rougher, darker steel than brushed, which mirrored the sky and read as glass)
+const BLADE = ['metal', { colour: '#9ea4ac' }];
 const RUBY = ['crystal', { colour: '#d0242c', deep: '#5a0a10', frost: .15 }], GREY = ['stone', { colour: '#8a8780', dark: '#5c5a54' }];
 const SCULPT_LOOK = {
-  sword: [STEEL, BRASS, GRIP, RUBY], dagger: [STEEL, BRASS, GRIP], axe: [STEEL, OAK, IRON], hammer: [IRON, OAK, DARK_IRON],
+  sword: [BLADE, BRASS, GRIP, RUBY], dagger: [BLADE, BRASS, GRIP], axe: [STEEL, OAK, IRON], hammer: [IRON, OAK, DARK_IRON],
   shield: [OAK, IRON, IRON], trident: [STEEL, BRASS], crown: [GOLD, RUBY, GOLD], chalice: [GOLD, BRASS, RUBY], key: [BRASS, BRASS, RUBY],
   helm: [STEEL, DARK_IRON, BRASS], bell: [['brushed', { colour: '#b8883e' }], OAK, IRON], anchor: [DARK_IRON, OAK],
   staff: [['crystal', { colour: '#7ad0f0', deep: '#1a4a7a' }], ['wood', { colour: '#7a4e2a', dark: '#4a2e16' }], BRASS],
@@ -865,6 +867,7 @@ function builderSpec(spec, input, o) {
   if (out.domain === 'weapon' && out.colour) { out.finish = out.colour; delete out.colour; }
   if (out.domain === 'building' && words.some(w => /^(cabin|cabins|hut|huts|shack|shacks|bungalow|bungalows|shed)$/.test(w))) out.options = { floors: 1, w: 7, d: 5.5, ...(out.options || {}) };   // (a log cabin is one storey)
   if (out.domain === 'building' && words.some(w => /^logs?$/.test(w))) { out.kind = 'timber'; out.options = { ...(out.options || {}), logs: true }; }   // (a log cabin or house: walls of logs)
+  if (out.domain === 'fort' && out.kind === 'tower' && words.some(w => /^(wizards?|mages?|sorcerers?|sorceress|witch|witches|magic|magical|enchanted|enchanter)$/.test(w))) out.options = { ...(out.options || {}), style: 'wizard' };   // (a wizard's tower: slender, a tall pointed roof, lit windows)
   if (out.domain === 'weapon' && out.kind === 'spear') { const st = ['lance', 'javelin', 'harpoon'].find(s => words.includes(s) || words.includes(s + 's')); if (st) out.options = { ...(out.options || {}), style: st }; }   // (a lance was the plain spear)
   if (out.domain === 'vehicle' && out.kind) {
     const styles = vehicle.kinds?.[out.kind] || [], more = STYLE_WORD[out.kind] || {};
@@ -1011,7 +1014,7 @@ const TEACH = {
 // names the network learnt for the wrong thing, put right ('a drum' is the drum kit, not an oil drum)
 const NAME_FIX = { drum: 'thing.drum', 'snare drum': 'thing.drum', 'bass drum': 'thing.drum', 'metal drum': 'prop.drum', 'steel drum': 'prop.drum',
   'taro plant': 'tree.taro', 'chain link fence': 'prop.mesh', 'wire fence': 'prop.mesh', 'mesh fence': 'prop.mesh', reed: 'tree.reeds',
-  fire: 'sculpt.campfire',
+  fire: 'sculpt.campfire', robot: 'thing.robot', lamp: 'thing.lamp shade',
   // names of two words it was never taught, to the nearest thing of their family it can make (the single words: TEACH)
   'banana split': 'thing.ice cream', 'lobster tail': 'thing.lobster', 'pork chop': 'thing.steak', 'lamb chop': 'thing.steak', 'flip flop': 'thing.shoe',
   'flip flops': 'thing.shoe', 'pool cue': 'thing.hockey stick', 'spirit level': 'thing.ruler', 'action figure': 'thing.robot toy', 'lego brick': 'thing.toy blocks',
