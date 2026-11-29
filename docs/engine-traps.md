@@ -193,6 +193,12 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   `_lights`, `clusteredLights` and `_lightSortOrder` on a clustered lights node are left out of the fingerprint (only whether there are
   any). In it, a game that places its lamps by chance (Gravity Grip: 24 or 26) gave every lit shader a new
   fingerprint at each start.
+- three's render list for a (scene, camera) keeps the lights node it was made with. Clustered lighting gives a render
+  nested in another of the same scene a node of its own, but a camera first drawn outside one (a reflector's camera met
+  in a compile or bake) keeps the scene's main node for good: drawn later inside the pass, it refits the main grid and
+  reads it with its own picture's pixels, and lamps drop out in squares. The upright mirror (hd-mirror.js) draws its
+  picture before the pass for this (v.beforeScene). A picture drawn with the main node needs room in its grid too
+  (gridRoom, v.gsGridPx), or the first one makes the cells' lists anew and every lit shader is written again.
 - The Classic Console renderer shares three's `WGSLNodeBuilder` (and its prototype, which the store wraps) with
   other settings (forward depth, no `sameText`). The store only takes builders of a renderer it was given
   (`renderer.gsTexts`, which is also that renderer's own facts in the fingerprint).

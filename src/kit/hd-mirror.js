@@ -15,14 +15,17 @@
 //
 // opts: hide (things not drawn into the planar reflection: the mirror's own back, which would cover it), fresh (makes
 // the glass's material again once the view has drawn: pass it when the game calls v.room()), res (the planar mirror's
-// picture size, 512 on phones and 1024 elsewhere), tint and lift (the planar mirror's colour: reflection * tint + lift).
+// picture size, 512 on phones and 1024 elsewhere), tint and lift (the planar mirror's colour: reflection * tint + lift),
+// around(drawing) (called with true just before the planar mirror's picture is drawn and false just after: the scene's
+// pass has light the mirror's picture doesn't, its screen-space bounce light (SSGI) and ambient occlusion, so a game can
+// stand something in for them there, a light's intensity turned up for the mirror alone).
 // state: 'init', 'wait' (seeing whether it is traced), 'traced', 'loading', 'planar'.
 import * as THREE from 'three';
 import { HD, traceWanted } from './hd3d.js';
 
 const phoneLike = () => typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
-export function Mirror(glass, { hide = [], fresh = null, res = null, tint = .92, lift = [.018, .022, .026] } = {}) {
+export function Mirror(glass, { hide = [], fresh = null, res = null, tint = .92, lift = [.018, .022, .026], around = null } = {}) {
   const me = { glass, state: 'init', reflector: null, update: null };
   glass.userData.noTrace = true; glass.castShadow = false; glass.receiveShadow = false;
   // Which way the glass reflects, decided once frames are drawing: 'traced' while the engine ray traces it; 'planar'
@@ -30,12 +33,17 @@ export function Mirror(glass, { hide = [], fresh = null, res = null, tint = .92,
   // whether it will (traceWanted), so a phone goes planar at once, not after a wait.
   let state = 'init', frames = 0, dry = 0;   // 'init' | 'wait' | 'traced' | 'loading' | 'planar'
   const WAIT = 600, LOST = 90, DRY = 120;   // (frames: for the tracing part to load and build its copy; traced frames missed before giving up; frames with no reflections)
+  const MIRROR_RES = res ?? (phoneLike() ? 512 : 1024);   // (the planar mirror's picture: one fixed size)
   function update(v) {
     if (!v?.drew || state === 'loading' || state === 'planar') return;
     if (state === 'init') {
       // a fresh glass, made after the scene's own reflections (v.room()) were handed to every material: with those,
       // the glass counted as having surroundings of its own, and the traced reflection came out as a pale grey veil
       if (fresh) glass.material = fresh();
+      // (the planar mirror's picture is drawn with the scene's lights node: its grid of cells is given room for the
+      // mirror's picture too from the start, hd3d.js gridRoom, or the first one drawn made the cells' lists anew and
+      // every lit shader was written again)
+      v.gsGridPx = Math.max(v.gsGridPx || 0, MIRROR_RES * MIRROR_RES);
       state = me.state = 'wait';
       return;
     }
@@ -61,36 +69,49 @@ export function Mirror(glass, { hide = [], fresh = null, res = null, tint = .92,
             import('three/webgpu'),
             import('three/tsl'),
           ]);
-                    const refl = reflector({ resolutionScale: .65, bounces: false, samples: 4 });   // (resolutionScale is overruled: one fixed size, below)
+          const refl = reflector({ resolutionScale: .65, bounces: false, samples: 4 });   // (resolutionScale is overruled: one fixed size, below)
           glass.add(refl.target);
 
-          // Three.js ReflectorBaseNode uses a forward-depth oblique near-plane clip formula, which inverts the clip
-          // plane under HDView's WebGPU reversedDepthBuffer (clipping what's in front of the mirror and showing what's
-          // behind it). Patch updateBefore with the exact reversed-depth Lengyel oblique clip (near = 1, far = 0).
           const base = refl.reflector;
-          const origUpdateBefore = base.updateBefore.bind(base);
           const _mPos = new THREE.Vector3(), _cPos = new THREE.Vector3(), _norm = new THREE.Vector3();
           const _view = new THREE.Vector3(), _look = new THREE.Vector3(), _targ = new THREE.Vector3();
           const _rotM = new THREE.Matrix4(), _invP = new THREE.Matrix4();
           const _plane = new THREE.Plane(), _C = new THREE.Vector4(), _Q = new THREE.Vector4();
-          const MIRROR_RES = res ?? (phoneLike() ? 512 : 1024);
-          let inMirror = false;
+          const _sphere = new THREE.Sphere(), _frustum = new THREE.Frustum(), _vp = new THREE.Matrix4();
 
-          base.updateBefore = function (frame) {
-            const { scene, camera, renderer, material } = frame;
-            if (!renderer?.reversedDepthBuffer) return origUpdateBefore(frame);
-            if (inMirror) return false;
+          // The mirror's picture is drawn before the scene's pass, as the puddle mirror's is (hd3d.js mirrorStep), not
+          // from three's own hook while the pass draws the glass. Drawn from inside the pass, three's clustered lights
+          // (hd3d-gpu.js manyLights) gave the mirrored camera either the pass's own lights node, its grid of cells fitted
+          // to the screen and read with the mirror picture's pixels (the lamps' light, Reverie's glow too, fell in squares
+          // across the reflection, and the pass's camera was swapped under it), or a node of its own, with every lit shader
+          // built again for it. Drawn first, it is a render of its own: the scene's node fits its grid to the mirror's
+          // picture, then to the screen for the pass, and every shader is the pass's own.
+          base.updateBefore = () => false;
+          // (hidden while the mirror's picture is drawn: so never in a still area's render bundle (still.js), which a hide
+          // made after the frame's still check would not reach, and the glass would read the picture it is drawn into)
+          glass.userData.noBundle = true;
+          for (const o of hide) o.traverse(c => { c.userData.noBundle = true; });
+          const draw = (renderer, scene, camera, nw) => {
+            if (!renderer?.reversedDepthBuffer) return;
+            if (!glass.visible || !refl.target.parent) return;
+            for (let o = glass.parent; o; o = o.parent) if (!o.visible) return;
 
-            const vc = this.getVirtualCamera(camera);
-            const rt = this.getRenderTarget(vc);
+            camera.updateMatrixWorld();
+            // (only while the camera sees the glass: three drew it from the glass's own hook, which ran only then)
+            glass.geometry.boundingSphere || glass.geometry.computeBoundingSphere();
+            _sphere.copy(glass.geometry.boundingSphere).applyMatrix4(glass.matrixWorld);
+            _vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+            _frustum.setFromProjectionMatrix(_vp, camera.coordinateSystem, camera.reversedDepth);
+            if (!_frustum.intersectsSphere(_sphere)) return;
+            const vc = base.getVirtualCamera(camera);
+            const rt = base.getRenderTarget(vc);
             // Keep a fixed crisp MSAA RT so adaptive resolution changes never reallocate WebGPU textures/bind-groups
             if (rt.width !== MIRROR_RES || rt.height !== MIRROR_RES) rt.setSize(MIRROR_RES, MIRROR_RES);
-            this.textureNode.value = rt.texture;
-            if (this.depth) this.textureNode.getDepthNode().value = rt.depthTexture;
+            base.textureNode.value = rt.texture;
+            if (base.depth) base.textureNode.getDepthNode().value = rt.depthTexture;
 
             // (every frame, phones too: drawn every other frame, the reflection trailed what moved in it)
-            inMirror = true;
-            const { target } = this;
+            const target = refl.target;
             target.updateWorldMatrix(true, false);
             _mPos.setFromMatrixPosition(target.matrixWorld);
             _cPos.setFromMatrixPosition(camera.matrixWorld);
@@ -99,10 +120,7 @@ export function Mirror(glass, { hide = [], fresh = null, res = null, tint = .92,
             _view.subVectors(_mPos, _cPos);
 
             const facingAway = _view.dot(_norm) > 0;
-            if (facingAway && !this.forceUpdate && !this.hasOutput) {
-              inMirror = false;
-              return;
-            }
+            if (facingAway && !base.forceUpdate && !base.hasOutput) return;
 
             _view.reflect(_norm).negate().add(_mPos);
             _rotM.extractRotation(camera.matrixWorld);
@@ -111,6 +129,7 @@ export function Mirror(glass, { hide = [], fresh = null, res = null, tint = .92,
 
             vc.coordinateSystem = camera.coordinateSystem;
             vc._reversedDepth = camera._reversedDepth;
+            vc.layers.mask = camera.layers.mask;
             vc.position.copy(_view);
             vc.up.set(0, 1, 0).applyMatrix4(_rotM).reflect(_norm);
             vc.lookAt(_targ);
@@ -121,7 +140,9 @@ export function Mirror(glass, { hide = [], fresh = null, res = null, tint = .92,
             vc.projectionMatrix.elements[8] *= -1;
             vc.projectionMatrix.elements[12] *= -1;
 
-            // Reversed-depth oblique near-plane clip (near = 1, far = 0): row 3 = row 4 - a * C
+            // Three.js ReflectorBaseNode uses a forward-depth oblique near-plane clip formula, which inverts the clip
+            // plane under HDView's WebGPU reversedDepthBuffer (clipping what's in front of the mirror and showing what's
+            // behind it): the exact reversed-depth Lengyel oblique clip (near = 1, far = 0): row 3 = row 4 - a * C
             _plane.setFromNormalAndCoplanarPoint(_norm, _mPos);
             _plane.applyMatrix4(vc.matrixWorldInverse);
             _C.set(_plane.normal.x, _plane.normal.y, _plane.normal.z, _plane.constant);
@@ -139,7 +160,7 @@ export function Mirror(glass, { hide = [], fresh = null, res = null, tint = .92,
             }
             vc.projectionMatrixInverse.copy(vc.projectionMatrix).invert();
 
-            material.visible = false;
+            glass.visible = false;
             const was = hide.map(o => o.visible);
             for (const o of hide) o.visible = false;
             const curRT = renderer.getRenderTarget();
@@ -148,6 +169,7 @@ export function Mirror(glass, { hide = [], fresh = null, res = null, tint = .92,
             const curShadowAuto = renderer.shadowMap?.autoUpdate;
             const prevName = scene.name;
 
+            if (around) around(true);
             renderer.setMRT(null);
             renderer.setRenderTarget(rt);
             renderer.autoClear = true;
@@ -155,12 +177,14 @@ export function Mirror(glass, { hide = [], fresh = null, res = null, tint = .92,
             scene.name = (scene.name || 'Scene') + ' [ Reflector ]';
 
             try {
-              if (facingAway && !this.forceUpdate) {
+              if (facingAway && !base.forceUpdate) {
                 renderer.clear();
-                this.hasOutput = false;
+                base.hasOutput = false;
               } else {
-                renderer.render(scene, vc);
-                this.hasOutput = true;
+                // (a thing whose shader isn't built yet sits the mirror out a frame or two, as in the scene's pass: nowait.js)
+                if (nw) nw.begin();
+                try { renderer.render(scene, vc); } finally { if (nw) nw.end(); }
+                base.hasOutput = true;
               }
             } finally {
               scene.name = prevName;
@@ -169,11 +193,12 @@ export function Mirror(glass, { hide = [], fresh = null, res = null, tint = .92,
               renderer.setRenderTarget(curRT);
               renderer.autoClear = curClear;
               hide.forEach((o, i) => { o.visible = was[i]; });
-              material.visible = true;
-              inMirror = false;
-              this.forceUpdate = false;
+              glass.visible = true;
+              base.forceUpdate = false;
+              if (around) around(false);
             }
           };
+          v.beforeScene(draw);
 
           const mat = new MeshBasicNodeMaterial();
           mat.name = 'gs-mirror-reflector';
@@ -196,6 +221,7 @@ export function Mirror(glass, { hide = [], fresh = null, res = null, tint = .92,
           });
           rMesh.position.copy(glass.position); rMesh.quaternion.copy(glass.quaternion); rMesh.scale.copy(glass.scale);
           rMesh.userData.noTrace = true;
+          if (around) { const ob = rMesh.onBeforeRender; rMesh.onBeforeRender = function (...a) { around(true); try { return ob.apply(this, a); } finally { around(false); } }; }
           const parent = glass.parent; parent?.add(rMesh); glass.visible = false; me.reflector = rMesh;
           state = me.state = 'planar';
           return;
