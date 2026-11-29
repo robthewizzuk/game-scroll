@@ -2384,6 +2384,21 @@ T('binoculars', 'home', .18, ['binoculars', 'pair of binoculars', 'field glasses
     ...[-.06, .14].map(z => tor(.152, .01, s * .19, .3, z, 1, { rot: [PI / 2, 0, 0], seg: 4, tubSeg: 32 })), cylT(.09, .12, .16, s * .17, .32, -.29, 1, { rot: [PI / 2, 0, 0], seg: 24 }), cyl(.095, .07, s * .17, .32, -.4, 3, { rot: [PI / 2, 0, 0], seg: 24 })]),
   box(.2, .09, .32, 0, .38, -.06, 1, { round: .025 }), cyl(.05, .13, 0, .47, -.1, 3, { rot: [0, 0, PI / 2], seg: 20 }), box(.06, .035, .1, 0, .43, -.3, 1, { round: .01 }), ...[-1, 1].map(s => tor(.025, .007, s * .32, .38, -.16, 1, { seg: 6, tubSeg: 12, rot: [0, 0, PI / 2] }))]);
 
+// ---- parts to build with (a roof, a chimney, a propeller): things that go on other things, put together a part at a
+// time (Reverie's Build together). A roof is a gable: two sloped boards of roof tiles meeting at a ridge along x, the
+// slopes facing the front and the back, white gable ends, eaves a little over the walls under it
+const PITCH = .62, HALF = .36, RISE = HALF * Math.tan(PITCH), SLOPE = HALF / Math.cos(PITCH) + .07;
+T('roof', 'places', 1.2, ['roof', 'roofs', 'rooftop', 'gable roof', 'pitched roof', 'house roof', 'tiled roof', 'roof tiles'], [m('tiles', '#b5462e', { grout: '#7a2e1e' }), m('paint', '#f2ece0'), m('tiles', '#8a3424', { grout: '#5a2216' })], [
+  ...[-1, 1].map(s => box(1.06, .035, SLOPE, 0, RISE / 2 + .02, s * (HALF / 2 + .02), 0, { round: .006, rot: [s * PITCH, 0, 0] })),
+  ...[-1, 1].map(s => ext([[-HALF, 0], [HALF, 0], [0, RISE]], .03, s * .49, .01, 0, 1, { rot: [0, PI / 2, 0] })),
+  cyl(.03, 1.08, 0, RISE + .03, 0, 2, { rot: [0, 0, PI / 2], seg: 14 })]);
+T('chimney', 'places', .9, ['chimney', 'chimneys', 'brick chimney', 'chimney pot', 'chimney pots', 'chimney stack'], [m('brick', '#a8502a'), m('stone', '#b8b2a6'), m('paint', '#b8643a'), m('plastic', '#1a1414')], [
+  box(.34, .78, .3, 0, .39, 0, 0, { round: .008 }), box(.4, .06, .36, 0, .81, 0, 1, { round: .01 }), box(.36, .04, .32, 0, .62, 0, 1, { round: .006 }),
+  ...[-1, 1].flatMap(s => [cylT(.055, .065, .16, s * .08, .92, 0, 2, { seg: 18 }), cyl(.04, .01, s * .08, 1.0, 0, 3, { seg: 14 })])]);
+T('propeller', 'tools', .8, ['propeller', 'propellers', 'plane propeller', 'boat propeller'], [m('paint', '#d8dde2'), m('paint', '#c8243a'), m('brushed', '#9aa0a8')], [
+  cyl(.06, .1, 0, .5, -.05, 2, { rot: [PI / 2, 0, 0], seg: 20 }),
+  ...part('blades', [...ring(3, a => ext([[0, .02], [.07, .1], [.06, .44], [0, .48], [-.05, .42], [-.06, .1]], .014, 0, .5, .02, 0, { rot: [0, 0, a] })), ball(.08, 0, .5, .05, 1, { scale: [1, 1, 1.4], seg: 18 })])]);
+
 export { THINGS };
 /** The things' keys, in the order the item head numbers them after the sculpts and builders. */
 export const THING_KINDS = Object.freeze(THINGS.map(t => t.key));
