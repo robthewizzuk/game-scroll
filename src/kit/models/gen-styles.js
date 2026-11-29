@@ -2,7 +2,9 @@
 // in two, the top piece lying beside it), cursed (dark, a purple glow), poison (sickly green, a green glow), royal (gold and
 // deep purple), pirate (weathered, brass; generate.js puts a skull and crossbones on it), alien (teal with a sheen and a
 // glow), robot (steel, its smallest part lit), cartoon (bright flat colours, a dark outline), low poly (a few flat faces),
-// voxel and pixel (built again from blocks) and toy bricks ('made of lego': blocks with studs on top). Kit use only.
+// voxel and pixel (built again from blocks), toy bricks ('made of lego': blocks with studs on top), magic (a violet glow
+// and sparkles round it), enchanted (blue sparkles and a halo, its colours its own), legendary (polished, its metal gold, a golden glow and sparkles),
+// paper (folded from cream paper: a few flat faces) and frozen (glazed with ice, frost on top, icicles under). Kit use only.
 import { BackSide, Box3, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, IcosahedronGeometry, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Plane, Vector3 } from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
@@ -19,6 +21,8 @@ const STYLES = [
   ['royal', 'royal|regal|kingly|queenly|majestic|imperial'], ['pirate', 'pirate|pirates|buccaneer'], ['alien', 'alien|martian|extraterrestrial'],
   ['robot', 'robot|robotic|mechanical'], ['cartoon', 'cartoon|cartoony|cartoonish|toon'], ['lowpoly', 'low poly|lowpoly|polygonal'],
   ['voxel', 'voxel|voxels|voxelated|blocky'], ['pixel', 'pixel|pixels|pixelated|pixely'], ['bricks', 'lego|legos|toy bricks'],
+  ['magic', 'magic|magical|mystic|mystical|arcane|sorcerous|wizardly'], ['enchanted', 'enchanted|bewitched|charmed|fairy|fae'],
+  ['legendary', 'legendary|epic|mythic|mythical|fabled|heroic'], ['paper', 'paper|papercraft|origami'], ['frozen', 'frozen|icy|iced|frostbitten|ice covered'],
 ].map(([k, w]) => [k, new RegExp(`\\b(${w})\\b`, 'g')]);
 /** Words that only give a thing a look (taken out of what the network reads). */
 export const STYLE_WORD = new RegExp(`\\b(${STYLES.map(([, r]) => r.source.slice(3, -3)).join('|')}|snapped|shattered|smashed|busted)\\b`);
@@ -34,7 +38,11 @@ const _c = new Color(), _h = { h: 0, s: 0, l: 0 };
 const CURSE = new Color('#2c1038'), VENOM = new Color('#62c83a'), PURPLE = new Color('#4a1a78'), GOLD = new Color('#e8bc4a'), BRASS = new Color('#b08a3a'), TAR = new Color('#3a2a1c');
 const TEAL = new Color('#30d0b0'), STEEL = new Color('#aeb6c0');
 /** The halo each look puts round a thing: [colour, size, opacity]. */
-export const STYLE_HALO = { cursed: ['#9a4aff', 1.15, .38], poison: ['#7aff4a', 1.1, .3], alien: ['#4affd8', 1.1, .3], royal: ['#ffd870', 1.08, .14] };
+export const STYLE_HALO = { cursed: ['#9a4aff', 1.15, .38], poison: ['#7aff4a', 1.1, .3], alien: ['#4affd8', 1.1, .3], royal: ['#ffd870', 1.08, .14],
+  magic: ['#b07aff', 1.15, .34], enchanted: ['#7ad8ff', 1.15, .3], legendary: ['#ffd36a', 1.15, .3], frozen: ['#bfe8ff', 1.08, .16] };
+/** The sparkles each look floats round a thing: their colour. */
+export const STYLE_SPARKLE = { magic: '#d8b0ff', enchanted: '#8ae4ff', legendary: '#ffe29a' };
+const ICE = new Color('#cfe8f4'), PAPER = new Color('#f4efe2');
 
 // a material's own colours where a picture gives them (its map), as one colour: a style that drops the picture keeps its colour
 function meanOf(map) {
@@ -103,6 +111,17 @@ export function restyle(n, style, small = false) {
     plain(n); n.color.getHSL(_h); n.color.setHSL(_h.h, Math.min(1, _h.s * 1.35 + .12), Math.min(.68, Math.max(.45, _h.l * 1.15)));
     n.roughness = .75; n.metalness = 0; if ('clearcoat' in n) n.clearcoat = 0;
   } else if (style === 'lowpoly') { plain(n); n.flatShading = true; n.needsUpdate = true; }
+  else if (style === 'magic') { n.color.lerp(_c.set('#6a3ab8'), .12); glowIn(n, '#7a3aff', .2); }
+  else if (style === 'legendary') {   // (polished: its metal gold, the rest richer; change() puts a clear coat over it)
+    if (metal(n)) { plain(n); n.color.copy(GOLD); n.roughness = .18; }
+    else if (!glass(n)) { n.color.getHSL(_h); n.color.setHSL(_h.h, Math.min(1, _h.s * 1.25), _h.l); }
+    glowIn(n, '#ffb030', .1);
+  } else if (style === 'paper') {   // (folded from paper: a hint of its colour left, no shine, flat faces: lowPoly() makes the folds)
+    plain(n); n.color.lerp(PAPER, .72); n.roughness = .95; n.metalness = 0; if ('clearcoat' in n) n.clearcoat = 0; n.transparent = false; n.opacity = 1;
+    n.flatShading = true; n.needsUpdate = true;
+  } else if (style === 'frozen') {   // (under a glaze of ice: paler and bluer; change() gives it the shine, the frost and the icicles)
+    plain(n); n.color.getHSL(_h); n.color.setHSL(_h.h, _h.s * .7, Math.min(.8, _h.l * 1.1 + .08)).lerp(ICE, .3); n.metalness = Math.min(n.metalness ?? 0, .2);
+  }
   return n;
 }
 
