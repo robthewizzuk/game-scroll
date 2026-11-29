@@ -1513,7 +1513,7 @@ generate.make = async function make(input, o = {}) {
   while (loading()) await new Promise(r => setTimeout(r, 16));   // (a card being made: after its pass)
   const card = {};
   for (let pass = 0; ; pass++) {
-    begin(card, o.share ?? 4, pass > 400);
+    begin(card, o.share ?? 4, pass > 400, 100);   // (its own code is the kit's: waiting for a worker beats making it in one go)
     let obj;
     try { obj = generate(input, o); } catch (e) {
       end(card, false);

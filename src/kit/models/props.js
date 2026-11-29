@@ -4,7 +4,7 @@
 // (few draw calls), its foot at y = 0, facing +z, ready to place.
 // Kit use only: games reach it as gs.models.prop.
 import { pause, built, loading } from '../slices.js';
-import { BoxGeometry, CylinderGeometry, SphereGeometry, TorusGeometry, LatheGeometry, ExtrudeGeometry, TubeGeometry, CatmullRomCurve3, Shape, Group, Mesh, Matrix4, Euler, Quaternion, Vector3, Vector2, BufferAttribute } from 'three';
+import { BoxGeometry, CylinderGeometry, SphereGeometry, TorusGeometry, LatheGeometry, ExtrudeGeometry, TubeGeometry, CatmullRomCurve3, Shape, Group, Mesh, Matrix4, Euler, Quaternion, Vector3, Vector2 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { material } from './materials.js';
@@ -14,17 +14,8 @@ import { YARD_PROPS } from './props-yard.js';
 
 export const rngOf = s => { let a = (s * 2654435761) >>> 0 || 1; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 
-// textures laid on by box projection in metres (every part of every prop at the same scale, no stretching)
-export function boxUV(g, tile) {
-  const P = g.attributes.position, N = g.attributes.normal, uv = new Float32Array(P.count * 2);
-  for (let i = 0; i < P.count; i++) {
-    const ax = Math.abs(N.getX(i)), ay = Math.abs(N.getY(i)), az = Math.abs(N.getZ(i)), x = P.getX(i), y = P.getY(i), z = P.getZ(i);
-    const [u, v] = ay >= ax && ay >= az ? [x, z] : ax >= az ? [z, y] : [x, y];
-    uv[i * 2] = u / tile; uv[i * 2 + 1] = v / tile;
-  }
-  g.setAttribute('uv', new BufferAttribute(uv, 2));
-  return g;
-}
+import { boxUV } from './box-uv.js';
+export { boxUV };   // (textures laid on by box projection in metres: box-uv.js, plain number work a worker can do too)
 
 const M = new Matrix4(), Q = new Quaternion(), E = new Euler(), S = new Vector3(), Tv = new Vector3();
 /** A prop under construction: shapes added per material slot, merged at the end. */

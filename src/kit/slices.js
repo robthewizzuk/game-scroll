@@ -53,12 +53,14 @@ const nextFrame = () => new Promise(res => {
 /**
  * The app: a pass of make() + reset() for this card starts now. share: the milliseconds of a frame
  * the pass may use (less while a game is being played). whole: this pass must run to the end (it is
- * not on a fresh copy of the game), so nothing stops it; work can still be left with the workers.
+ * not on a fresh copy of the game), so nothing stops it; work can still be left with the workers. slow: the milliseconds
+ * of its own code a pass may run and still be stopped (TOO_SLOW; gs.models.generate.make, whose own code is the kit's and
+ * whose passes are cheap to run again, waits for its workers longer rather than make a thing in one go).
  */
-export function begin(card, share = SHARE, whole = false) {
+export function begin(card, share = SHARE, whole = false, slow = TOO_SLOW) {
   let st = cards.get(card); if (!st) cards.set(card, st = { off: false, passes: 0, waits: new Set(), got: new Map(), needs: {} });
   if (++st.passes > MOST) st.off = true;
-  cur = { st, t0: now(), built: 0, share, whole, depth: 0, inBuild: 0, buildT0: 0 };
+  cur = { st, t0: now(), built: 0, share, whole, slow, depth: 0, inBuild: 0, buildT0: 0 };
 }
 /**
  * The app: the pass is over. made: true when the game was made (false: it is waiting for the next
@@ -100,15 +102,16 @@ export function pause(name) {
   const mine = own(p);
   // A game whose own code is the slow part: stopping would cost more than it saves, this pass and
   // every pass after, so it is made in one go from here.
-  if (mine > TOO_SLOW) { p.st.off = true; p.depth = 0; return; }
+  if (mine > p.slow) { p.st.off = true; p.depth = 0; return; }
   // The pass has built something and used its share: at least SHARE ms of building, and at least as
   // long building as running the game's own code (so loading in passes never costs twice the work).
   if (p.built > 0 && p.inBuild >= Math.max(p.share, mine)) throw new StillLoading(name, nextFrame());
-  p.built++; p.buildT0 = now();
+  p.built++; p.buildT0 = now(); p.who = (new Error().stack.split('\n')[3] || '').trim().replace(/\?[^:]*/, '').replace(/^at /, '').replace(/https?:\/\/[^/]+/, '');
 }
+export const LOG = [];
 /** The build that pause() let through is done (and in its builder's memory). */
 export function built() {
-  const p = cur; if (p && p.depth > 0 && --p.depth === 0) p.inBuild += now() - p.buildT0;
+  const p = cur; if (p && p.depth > 0 && --p.depth === 0) { const d = now() - p.buildT0; p.inBuild += d; if (d > 4) LOG.push(Math.round(d) + ' ' + p.who); }
 }
 
 /**
@@ -137,7 +140,7 @@ export function need(name, key, start) {
   }
   if (c.failed) { coming.delete(key); return undefined; }
   // (waiting means running the game's own code up to here again: not worth it for a game where that is the slow part)
-  if (!c.done && own(p) > TOO_SLOW) { st.off = true; return undefined; }
+  if (!c.done && own(p) > p.slow) { st.off = true; return undefined; }
   if (!c.done) { n.last = key; const got = st.got; throw new StillLoading(name, c.promise.then(() => { if (c.done) got.set(key, c.value); })); }
   st.got.set(key, c.value); return c.value;
 }

@@ -3,10 +3,13 @@
 // deep purple), pirate (weathered, brass; generate.js puts a skull and crossbones on it), alien (teal with a sheen and a
 // glow), robot (steel, its smallest part lit), cartoon (bright flat colours, a dark outline), low poly (a few flat faces),
 // voxel and pixel (built again from blocks) and toy bricks ('made of lego': blocks with studs on top). Kit use only.
-import { BackSide, Box3, Ray, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, IcosahedronGeometry, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Plane, Vector3 } from 'three';
+import { BackSide, Box3, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, IcosahedronGeometry, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Plane, Vector3 } from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { MeshBVH } from 'three-mesh-bvh';
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
+import { blockArrays, outlineGeos } from './gen-blocks.js';
+import { need, loading } from '../slices.js';
+import { canRun, run } from '../jobs.js';
+import { digestOf, geosOf } from '../geo-wire.js';
 
 let canSimplify = false; MeshoptSimplifier.ready.then(() => { canSimplify = true; }, () => {});
 
@@ -253,25 +256,23 @@ export function outline(obj) {
   const list = meshesOf(obj), bb = new Box3(); if (!list.length) return obj;
   for (const { m, rel } of list) { m.geometry.computeBoundingBox(); bb.union(m.geometry.boundingBox.clone().applyMatrix4(rel)); }
   const w = bb.getSize(new Vector3()).length() * .012, mat = new MeshBasicMaterial({ color: '#16121c', side: BackSide, transparent: true, depthWrite: false });   // (drawn with the see-through things, after the ground and out of the depth: a view's shading-in-corners read an opaque shell as a wall round the thing and darkened it)
-  for (const { m, rel } of list) {
+  // (each part's hull worked out in a background worker while a thing is being made: gen-blocks.js)
+  const parts = list.map(({ m, rel }) => { const s = new Vector3().setFromMatrixScale(rel), a = m.geometry.attributes.position, I = m.geometry.index; return { P: a.array, norm: a.normalized, I: I ? I.array : null, k: w / Math.max(1e-6, (s.x + s.y + s.z) / 3), plain: !a.isInterleavedBufferAttribute && a.array.length === a.count * 3 && (!I || I.array.length === I.count) }; });
+  const sendable = parts.every(q => q.plain), key = sendable && loading() && 'outline|' + parts.map(q => digestOf(q.P) + (q.I ? digestOf(q.I) : '-') + q.norm + q.k).join('|');
+  const sent = key ? need('Models', key, () => canRun() && run('outline', parts.map(({ plain, ...q }) => q), []).then(geosOf)) : undefined;
+  const hulls = sent || (sendable ? outlineGeos(parts) : list.map(({ m }, i) => {   // (a part whose points are kept another way: as it always was)
     const src = new BufferGeometry(); src.setAttribute('position', m.geometry.attributes.position.clone()); if (m.geometry.index) src.setIndex(m.geometry.index.clone());
-    const g = mergeVertices(src, 1e-4); g.computeVertexNormals();
-    const s = new Vector3().setFromMatrixScale(rel), k = w / Math.max(1e-6, (s.x + s.y + s.z) / 3), P = g.attributes.position, N = g.attributes.normal;
-    for (let i = 0; i < P.count; i++) P.setXYZ(i, P.getX(i) + N.getX(i) * k, P.getY(i) + N.getY(i) * k, P.getZ(i) + N.getZ(i) * k);
-    g.deleteAttribute('normal');
-    const hull = new Mesh(g, mat); hull.userData.outline = true; hull.castShadow = false; m.add(hull);
-  }
+    return outlineGeos([{ P: src.attributes.position.array, norm: src.attributes.position.normalized, I: src.index ? src.index.array : null, k: parts[i].k }])[0];
+  }));
+  list.forEach(({ m }, i) => { const hull = new Mesh(hulls[i], mat); hull.userData.outline = true; hull.castShadow = false; m.add(hull); });
   return obj;
 }
 
-// toy brick colours: what a 'made of lego' thing's colours snap to
-const BRICK = ['#c4281c', '#0d69ac', '#f5cd30', '#287f47', '#f2f3f3', '#1b2a34', '#da8540', '#d7c599', '#5f3a24', '#a0a5a9', '#6c6e68', '#a4bd47', '#e8a6c4', '#6b3f8e', '#9ac4e2', '#184632'].map(c => new Color(c));
-const GLASS = new Color('#cfe6f2');
-const nearestBrick = col => { let best = BRICK[0], d = 9; for (const b of BRICK) { const e = (b.r - col.r) ** 2 + (b.g - col.g) ** 2 + (b.b - col.b) ** 2; if (e < d) { d = e; best = b; } } return best; };
 /**
  * Built again from blocks: voxel (18 across its longest side), pixel (14, its colours in fewer steps) or bricks (14, toy
  * bricks a little taller than wide with a stud on each top, in toy colours). Only the faces that show are made.
  */
+const BLOCKS = new Map();
 export function blocks(obj, kind) {
   const list = meshesOf(obj, true); if (!list.length) return obj;
   // every triangle in the thing's space, with its colour
@@ -297,63 +298,13 @@ export function blocks(obj, kind) {
     }
   }
   if (!C.length) return obj;
-  const geo = new BufferGeometry(); geo.setAttribute('position', new Float32BufferAttribute(P, 3));
-  const bvh = new MeshBVH(geo), IX = geo.index.array, tri0 = f => Math.floor(IX[f * 3] / 3), bb = new Box3().setFromBufferAttribute(geo.attributes.position), size = bb.getSize(new Vector3());
-  const N = kind === 'voxel' ? 18 : 14, c = Math.max(size.x, size.y, size.z) / N, cy = kind === 'bricks' ? c * 1.2 : c;
-  const nx = Math.max(1, Math.ceil(size.x / c)), ny = Math.max(1, Math.ceil(size.y / cy)), nz = Math.max(1, Math.ceil(size.z / c));
-  const o = new Vector3(bb.min.x + (size.x - nx * c) / 2, bb.min.y, bb.min.z + (size.z - nz * c) / 2);
-  const fill = new Int32Array(nx * ny * nz).fill(-1), clear = new Uint8Array(nx * ny * nz), cols = [], hit = { point: new Vector3(), distance: 0, faceIndex: 0 }, reach = Math.hypot(c, cy, c) * .5;
-  const id = (x, y, z) => x + nx * (y + ny * z);
-  // a triangle's colour as blocks show it: in fewer steps (pixel) or the nearest toy colour (bricks)
-  const tone = (f, out) => {
-    f = tri0(f); out.setRGB(C[f * 3], C[f * 3 + 1], C[f * 3 + 2]);
-    if (kind === 'pixel') { out.convertLinearToSRGB(); out.setRGB(Math.round(out.r * 5) / 5, Math.round(out.g * 5) / 5, Math.round(out.b * 5) / 5).convertSRGBToLinear(); }
-    if (kind === 'bricks') out.copy(G[f] ? GLASS : nearestBrick(out));
-    return out;
-  };
-  for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
-    v.set(o.x + (x + .5) * c, o.y + (y + .5) * cy, o.z + (z + .5) * c);
-    if (!bvh.closestPointToPoint(v, hit, 0, reach)) continue;
-    fill[id(x, y, z)] = cols.length / 3; clear[id(x, y, z)] = G[tri0(hit.faceIndex)]; tone(hit.faceIndex, col); cols.push(col.r, col.g, col.b);
-  }
-  // the faces that show: a block's side with no block beyond it (a clear block's, none at all), each coloured by what is
-  // seen from that side (a ray in from outside: a car's side is its paint, not the seat nearest the block's middle), and a
-  // stud on each brick with nothing on top
-  const VP = [], VN = [], VC = [], GP = [], GN = [], GC = [], fc = new Color(), ray = new Ray(), FACES = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
-  let P_ = VP, N_ = VN, C_ = VC;
-  const tri = (p, n, cl) => { P_.push(...p); N_.push(...n); C_.push(cl.r, cl.g, cl.b); };
-  const quad = (pts, n, cl) => { for (const i of [0, 1, 2, 0, 2, 3]) tri(pts[i], n, cl); };
-  const stud = (cx, top, cz, cl) => {
-    const r = c * .3, h = cy * .16, s = 10, lid = cl.clone().multiplyScalar(1.04);
-    for (let i = 0; i < s; i++) {
-      const a0 = i / s * Math.PI * 2, a1 = (i + 1) / s * Math.PI * 2, x0 = cx + Math.cos(a0) * r, z0 = cz + Math.sin(a0) * r, x1 = cx + Math.cos(a1) * r, z1 = cz + Math.sin(a1) * r, am = (a0 + a1) / 2;
-      quad([[x0, top, z0], [x0, top + h, z0], [x1, top + h, z1], [x1, top, z1]], [Math.cos(am), 0, Math.sin(am)], cl);
-      for (const q of [[cx, top + h, cz], [x1, top + h, z1], [x0, top + h, z0]]) tri(q, [0, 1, 0], lid);
-    }
-  };
-  for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
-    const i0 = id(x, y, z), k = fill[i0]; if (k < 0) continue;
-    const x0 = o.x + x * c, x1 = x0 + c, y0 = o.y + y * cy, y1 = y0 + cy, z0 = o.z + z * c, z1 = z0 + c, see = clear[i0];
-    const shade = 1 + (((x * 73856093) ^ (y * 19349663) ^ (z * 83492791)) % 7 - 3) * .012;   // (each block a touch lighter or darker: they read as blocks)
-    if (see) { P_ = GP; N_ = GN; C_ = GC; } else { P_ = VP; N_ = VN; C_ = VC; }
-    for (const [dx, dy, dz] of FACES) {
-      const X = x + dx, Y = y + dy, Z = z + dz, j = X >= 0 && X < nx && Y >= 0 && Y < ny && Z >= 0 && Z < nz ? id(X, Y, Z) : -1;
-      if (j >= 0 && fill[j] >= 0 && (see || !clear[j])) continue;
-      fc.setRGB(cols[k * 3], cols[k * 3 + 1], cols[k * 3 + 2]);
-      if (!see) {
-        ray.origin.set(o.x + (x + .5 + dx * 1.2) * c, o.y + (y + .5 + dy * 1.2) * cy, o.z + (z + .5 + dz * 1.2) * c); ray.direction.set(-dx, -dy, -dz);
-        const h = bvh.raycastFirst(ray, DoubleSide, 0, Math.max(c, cy) * 2.2);
-        if (h && !G[tri0(h.faceIndex)]) tone(h.faceIndex, fc);
-      }
-      fc.multiplyScalar(shade);
-      if (dx === 1) quad([[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]], [1, 0, 0], fc);
-      else if (dx === -1) quad([[x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [x0, y0, z0]], [-1, 0, 0], fc);
-      else if (dy === 1) { quad([[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]], [0, 1, 0], fc); if (kind === 'bricks') stud(x0 + c / 2, y1, z0 + c / 2, fc); }
-      else if (dy === -1) quad([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [0, -1, 0], fc);
-      else if (dz === 1) quad([[x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [x0, y0, z1]], [0, 0, 1], fc);
-      else quad([[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]], [0, 0, -1], fc);
-    }
-  }
+  // (the blocks are worked out in a background worker while a thing is made: gen-blocks.js)
+  const data = { P: new Float32Array(P), C: new Float64Array(C), G: new Uint8Array(G), kind }, key = loading() && 'blocks|' + kind + '|' + digestOf(data.P) + digestOf(data.C) + digestOf(data.G);
+  // (while a thing is being made, built in a worker, and the last few kept: the same thing asked for again is not sent again;
+  // the arrays are copied into the geometry, so one kept answer serves every time)
+  const sent = key && (BLOCKS.get(key) || need('Models', key, () => canRun() && run('blocks', data, [])));
+  if (sent) { BLOCKS.delete(key); BLOCKS.set(key, sent); if (BLOCKS.size > 8) BLOCKS.delete(BLOCKS.keys().next().value); }
+  const { VP, VN, VC, GP, GN, GC } = sent || blockArrays(data);
   const geoOf = (A, B, D) => { const g = new BufferGeometry(); g.setAttribute('position', new Float32BufferAttribute(A, 3)); g.setAttribute('normal', new Float32BufferAttribute(B, 3)); g.setAttribute('color', new Float32BufferAttribute(D, 3)); return g; };
   // the old parts go; the blocks take their place, in the thing's own space (clear ones, a window's, see-through)
   for (const { m } of list) { if (m === obj) m.geometry = none(); else m.parent?.remove(m); }
