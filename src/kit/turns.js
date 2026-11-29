@@ -61,7 +61,7 @@ export function isBargeIn(text, h = null, { names = [] } = {}) {
 export function isPureHush(text, { names = [] } = {}) {
   const ns = nameList(names);
   const who = ns.length ? `(hey\\s+)?((${ns.map(esc).join('|')})[\\s,]+)?` : '(hey\\s+)?';
-  return new RegExp(`^\\s*${who}(${words(HUSH)})\\s*[.!?]*\\s*$`, 'i').test(String(text || ''));
+  return new RegExp(`^\\s*${who}(${words(HUSH)})[\\s.!?]*$`, 'i').test(String(text || ''));
 }
 
 /**
@@ -72,7 +72,7 @@ export function isPureHush(text, { names = [] } = {}) {
 export function settleDelay(text, { quick = [] } = {}) {
   const t = String(text || '').trim();
   if (!t) return 580;
-  if (new RegExp(`^\\s*(${words([...QUICK, ...quick.map(q => String(q).toLowerCase())])})\\s*[.!?]*\\s*$`, 'i').test(t)) return 320;
+  if (new RegExp(`^\\s*(${words([...QUICK, ...quick.map(q => String(q).toLowerCase())])})[\\s.!?]*$`, 'i').test(t)) return 320;
   if (HESITATION.test(t)) return 1100;
   return t.split(/\s+/).length <= 2 ? 420 : 580;
 }

@@ -326,7 +326,8 @@ self.onmessage = async e => {
   const m = e.data;
   if (!m) return;
   if (m.type === 'init') {
-    fixes = (m.fixes || []).map(([src, flags, rep]) => [new RegExp(src, flags), rep]);
+    // (RegExps as they are: a structured clone carries them, so nothing here builds a pattern from a message)
+    fixes = (m.fixes || []).filter(f => Array.isArray(f) && f[0] instanceof RegExp && typeof f[1] === 'string');
     try { await init(m.base, m.words || []); }
     catch (err) { postMessage({ type: 'failed', msg: String(err?.message || err) }); }
   } else if (m.type === 'audio') {

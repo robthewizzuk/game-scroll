@@ -84,7 +84,7 @@ export class LocalSpeech {
         this.stop();
         this.onFailed?.(msg);
       };
-      w.postMessage({ type: 'init', base: new URL(this.base, location.href).href, words: this._hotwords, fixes: this.fixes.map(([re, rep]) => [re.source, re.flags, rep]) });
+      w.postMessage({ type: 'init', base: new URL(this.base, location.href).href, words: this._hotwords, fixes: this.fixes.filter(([re]) => re instanceof RegExp).map(([re, rep]) => [re, String(rep)]) });
     } catch (e) {
       this.failed = true;
       this.onNote?.(`on-device recogniser did not start: ${e?.message || e}`);
