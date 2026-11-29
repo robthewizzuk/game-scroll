@@ -15,6 +15,9 @@ export { assemble, decodeSpec, encodeSpec, ASSEMBLE_SCHEMA } from './models/asse
 export { generate } from './models/generate.js';
 export { solid } from './models/solid.js';
 export { fits, bring } from './models/gen-kits.js';
+export { Springy, flexFor, squashScale, FEEL as SPRINGY } from './models/springy.js';
+export { describe, colourName } from './models/describe.js';
+export { surface, SURFACES } from './models/surface-maps.js';
 export { icon } from './models/icon.js';
 export { tree, ivy, weeds, TREE_KINDS as trees } from './models/trees.js';
 export { building, BUILDING_STYLES as buildings } from './models/buildings.js';

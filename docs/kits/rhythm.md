@@ -4,6 +4,9 @@ Rhythm games: a beat kept with the sound card, charts, calibration.
 
 `gs.rhythm` (`Beat`, `Chart`, `Calibrate`)
 
+`parseLrc(text)` and `lineAt(song, t)`: timed words (LRC, karaoke players' format) for singing along. A game never
+fetches lyrics: chart songs' words belong to their publishers.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
@@ -40,6 +43,8 @@ From `src/gamescroll.d.ts` (`RhythmPart`), where every option and field is descr
   - `missed(time: number): ChartNote[]`
   - `near(time: number, ahead?: number, behind?: number): ChartNote[]`
 - `Calibrate: new (o?: { bpm?: number; beats?: number; skip?: number }) => { beat: Beat; taps: number[]; done: boolean; lag: number; update(dt: number): Loose; tap(): Loo…`
+- `parseLrc(src: string): { title: string; artist: string; lines: { at: number; end: number; text: string; words: { text: string; at: number }[] | null }[] } | null` An LRC file (a song's words with the time each line starts: "[01:02.50]Words", word times "<01:02.80>") read: lines with at, end (s), text and words, or null.
+- `lineAt(song: Loose, t: number): { i: number; line: Loose | null; k: number; next: Loose | null }` The line being sung at t (s), how far through it (k 0..1), and the next.
 
 ## From the maker kit
 
@@ -55,6 +60,10 @@ From [Game kits](../maker-kit.md#game-kits):
 `gs.sound.music`. `Chart` reads notes written as text (one line per lane, `x` a note, `=` a hold) and
 judges taps as Perfect, Good or Miss, with combo and accuracy. `Calibrate` measures the player's tap
 lag (screens and Bluetooth headphones add delay) and every chart allows for it.
+
+From [Props that feel alive, mirrors and a room's light](../maker-kit.md#props-that-feel-alive-mirrors-and-a-rooms-light):
+
+**Timed words** (`gs.rhythm.parseLrc(text)`, `lineAt(song, t)`): LRC lines with word times, `[offset:]` applied.
 
 ## In real games
 

@@ -16,6 +16,10 @@ On the Mac, Windows and Linux app, and in the phone apps, every English `say()` 
 
 Gunshots from `gs.combat` (`weaponSound`, a `Loadout`, the city's police) are rendered too (`src/kit/gunshots.js`): each gun's report is layers of filtered noise with their own hold and decay on a thump and the muzzle's push, driven and closed down after the crack, with the action's clicks as struck metal and a spring after the bolt; several takes played in turn; a tail for indoors (close reflections, flutter, the room's hum) and one for outside (slaps off far walls, a long roll) picked by how closed in the `Ears` find the place (`place: 'in' | 'out'` says so yourself); and the music, other sounds and voices dip for a moment under the player's own shots. They are made in the background when a gun is armed; until then the old live sound plays.
 
+`Ambience()`: a background to mix by hand, made in code (rain, a fire with crackles, a café, waves, wind, a binaural
+beat for headphones): `mix({ rain: 60 })`, `preset('fireplace')`, `stop()`. It plays through the game's sound (the
+volume, and talkOver()), and costs nothing while every layer is 0.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
@@ -34,6 +38,10 @@ From `src/gamescroll.d.ts` (`SoundPart`), where every option and field is descri
 - `compose(o?: { mood?: MusicMood; style?: MusicStyle | null; seed?: string | number; tempo?: number; key?: string; bars?: 4 | 8 | null }): ComposedTune` Writes an original song from a mood, a style and a seed (same seed, same song): intro, verses, choruses, a bridge, then round again from the first verse.
 - `MOODS: Record<string, Loose>`
 - `STYLES: Record<MusicStyle, Loose>` The styles compose() writes in (their patterns and instruments, read only).
+- `Ambience: new () => { readonly active: boolean; readonly levels: Record<string, number>; readonly binauralMode: string; mix(layers?: Partial<Record<'rain' | 'fire' | '…` A background to mix, made in code: rain, fire (with crackles), cafe, waves, wind, binaural (a beat between the ears, for headphones).
+- `readonly AMBIENCE_LAYERS: readonly string[]`
+- `readonly AMBIENCE_PRESETS: Readonly<Record<string, { label: string; layers: Record<string, number>; binauralMode?: string }>>`
+- `readonly BINAURAL_MODES: Readonly<Record<string, { base: number; beat: number; label: string }>>`
 - `Radio: new (o?: { stations?: RadioStation[]; seed?: string; ai?: { ask(prompt: string, o?: { fallback?: string }): Promise<string> | string } | null; on?: boolean; sta…` A car radio: stations of original songs from compose(), each with a made-up DJ who talks between songs (say()), adverts, idents and the game's own news.
 - `STATIONS: RadioStation[]` The five stations that come with Radio (all made up).
 - `ADVERTS: string[]` The made-up adverts the stations play.
@@ -164,7 +172,7 @@ tune.start(); tune.speed(1.2); tune.stop();
   `new T.PolySynth(T.Synth).toDestination().triggerAttackRelease(['C4', 'E4', 'G4'], '8n')`. It plays
   through the app's volume and mute.
 
-More in docs/maker-kit.md: "People who react", "Skinned people, faces and lip sync", "Game kits", "Action and adventure kits", "Feel, sound, touch and 2D animation (round 9)", "Music composer", "Car radio", "Buildings that come apart", "Ground that takes marks", "Cliffs, caves and overhangs", "Vehicles made in code".
+More in docs/maker-kit.md: "People who react", "Skinned people, faces and lip sync", "Game kits", "Action and adventure kits", "Feel, sound, touch and 2D animation (round 9)", "Music composer", "Car radio", "Buildings that come apart", "Ground that takes marks", "Cliffs, caves and overhangs", "Vehicles made in code", "Props that feel alive, mirrors and a room's light".
 
 ## In real games
 

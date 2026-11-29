@@ -3276,6 +3276,47 @@ const best = doodle.guess(strokes, { among })[0];       // best.yours: true when
   model's first twenty guesses of the 200. So a scribble can't be taught as a cat, though a ring can
   be taught as a clock. Only call it when the game knows what was drawn; never on every guess.
 
+**Talking with a character** (`gs.hear.Voice`, `Conversation`, `talkOver`). `Voice` listens on the device only: the
+phone's own recogniser, Chrome's on-device one, or, where neither is there, ours (`speech.js`: Silero VAD v5 hears when
+someone is talking, a 20M streaming Zipformer writes it down as they say it, both in a worker on the CPU through ONNX
+Runtime's WebAssembly; English only; about 30 MB of models from the games host the first time, then the browser's cache).
+`voice.by` says which ('phone', 'browser', 'model'); `voice.loading` is true while ours downloads. With `free: true`,
+`turn()` gives each finished thing said as `{ text, more, at }`.
+
+```js
+const { Voice, Conversation } = gs.hear;
+reset() { voice = new Voice({ free: true, words: ['pip'] }); talk = new Conversation({ voice, names: ['Pip'] }); }
+// a tap: talk.start()   (the mic, and the game's sound through the echo canceller)
+// when Pip starts a line: talk.saying(line); when it ends or is cut off: talk.said()
+update(dt) {
+  const e = talk.update(dt, { speaking: pip.speaking, thinking: waiting });
+  if (e.take) answer(e.take.text);          // their turn is over (more: true: the whole phrase, answer it instead)
+  if (e.stop) pip.hush();                   // they talked over Pip, or said "stop"
+  if (e.nod) pip.nod();                     // "mm-hm" while Pip talks: they are listening
+}
+```
+
+- **Its own voice in the mic.** In Chromium browsers the echo canceller only knows sound played through WebRTC, so a
+  character's Web Audio voice reaches the mic as if someone were talking. `talkOver()` plays the game's whole sound
+  through a WebRTC loop inside the page (nothing leaves the device) so the canceller takes it out; it switches on only
+  once sound is seen coming through, and back to the speakers if the loop stops (and at the end of a round). Safari and
+  iPhones are left alone: their system voice processing does it. The words it said lately are still left out of what is
+  heard (`OwnWords`), in case.
+- **When they have finished.** A pause is the end of their turn after 320 ms for a short whole answer ("yes", "top
+  left", the game's `quick` words), 1100 ms after "and", "um" or "the", 580 ms otherwise (`settleDelay`), times `pace()`.
+  Words taken as finished that then go on come again whole (`more: true`), and `stop: 'they went on'` takes the answer back.
+- **Talking over it.** A stop word ("wait", "hang on", its name) counts only when it is the player's; else two or more
+  words all theirs, or three or more that are half of what was heard (`isBargeIn`). "Yeah", "mm-hm", "oh wow" are
+  listening (`isBackchannel`): a nod, unless it had just asked something, when they answer it.
+- **On a phone with no echo cancelling** ours hears nothing while the character speaks and for 640 ms after; elsewhere it
+  only takes more to count as speech (a louder, surer voice) while the voice plays.
+
+**The beat of the room** (`gs.hear.Groove`): any music playing nearby, heard through the mic (opened with no echo
+cancelling, which would take out the game's own music). Onsets in a low and a high band, matched with themselves a beat
+later for every tempo from 70 to 180, and a comb for where the beats fall; a clock keeps the beat between estimates.
+`now(dt)` each frame gives `{ beat, phase, bpm, sure }` or null; `steady: 116` dances at a tempo of its own when it
+hears none; `onBeat(fn)`.
+
 **The phone's own AI** (`gs.phoneai.PhoneAI`): newer phones have a language model built in (Apple
 Intelligence on iPhone, Gemini Nano on Android, the browser's own on the web). Use it for flavour:
 a greeting, a taunt, a riddle that changes each time. Most phones don't have one, so every `ask` has
@@ -4852,3 +4893,46 @@ update(dt) {
 - **From the saddle**: a blow's hit comes as a `strike` event, twice as hard at a full gallop as at a stand (a charge). `shoot(dir)` sends a `shoot` event.
 - `steerTo(x, z)` gives a stick that takes it somewhere: a companion's horse, or a horse led by the reins. `pack()` and `unpack()` keep where it is.
 - Without a World3D it keeps to `ground(x, z)`. `saddle: false` and `reins: false` leave the tack off, and `saddle: { colour, blanket }` colours it.
+
+## Props that feel alive, mirrors and a room's light
+
+**Springy props** (`gs.models.Springy`). A prop pops into being past full size and back, squashes as it is set down,
+stretches as it is picked up, rocks on its base when poked or brushed past, and swells a touch then twists away to
+nothing. Its shape sits in a group at the middle of its base (`flexFor(pivot, thing, size)`), so it squashes onto what it
+stands on. The springs are the camera kit's Spring, the same at any frame rate; a prop at rest costs nothing. `life(p, {
+still: true })` starts bring()'s own movements (breathing, a turning fan, a flag, a candle); at most `lights` of them
+light the scene at once, and `feel: { glow: { i, reach } }` tones that light for a small room.
+
+```js
+const pop = gs.models.Springy({ view: v, fx });
+const pivot = new THREE.Group(); gs.models.flexFor(pivot, thing, size); v.scene.add(pivot);
+pop.appear(pivot); pop.life(pivot, { still: true });
+update(dt) { pop.update(dt, [pivot]); }     // tap: pop.wobble(pivot); gone: pop.vanish(pivot, () => pivot.removeFromParent())
+```
+
+**What was made, in words** (`gs.models.describe(thing, words, { read })`): `short` ("a gold dragon") and `text`: its
+colours and materials as they show from outside (each face's colour where a ray from outside meets it, weighted by how
+much of it shows, so a car's seats don't name the car), its finish (metallic, glossy, glowing), its parts, its shape,
+and, with `read: generate.understood(words)`, what the maker could not make. It never names colours from `spec.suggested`
+(the network's guess at a builder's materials: a dull blue that made everything "steel blue"). `colourName(hex)` matches
+in OKLab, where equal steps look equal.
+
+**Surface grain** (`gs.models.surface(name, { repeat })`): limewash `plaster`, a woven `weave`, `brushed` metal and a
+potter's wheel's rings on glazed `ceramic`, as bump and roughness maps painted once in code, for a material of your own
+colour (`Object.assign(mat, gs.models.surface('plaster'))`).
+
+**An upright mirror** (`gs.hd.Mirror(glass, { hide })`): see the page ([kits/hd.md](kits/hd.md)). Traced in the view's
+own reflections where it ray traces them; else three's planar reflector with the oblique clip written for reversed
+depth, a second drawing of the scene every frame.
+
+**Floaties** (`gs.fx3d.Floaties(scene, { scale })`): hearts, a sleepy z, dizzy stars and a question mark, drawn in code,
+from a pool of sprites: `burst(at, { kind, n })`.
+
+**A background of sound** (`gs.sound.Ambience()`): rain, a fire with crackles, a café, waves, wind and a binaural beat,
+each 0..100, eased to; `AMBIENCE_PRESETS` for ready mixes.
+
+**Timed words** (`gs.rhythm.parseLrc(text)`, `lineAt(song, t)`): LRC lines with word times, `[offset:]` applied.
+
+**A room lit as it is outside** (`gs.sky.keysAt(keys, h)`, `dayPart`, `wmoWeather`, `lateness`): the game gives its light
+at a few heights of the sun and the kit mixes the two either side of `gs.real.sun().height`; `wmoWeather(code)` reads a
+forecast's code for an app that has one (games can't fetch).
