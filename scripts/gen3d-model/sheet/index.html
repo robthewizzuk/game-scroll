@@ -7,7 +7,7 @@
 //   &simplify=.001 (fewer triangles: the default; 0 as made)   &cell=300x260   &plain   &zoom=3 (closer)   &gpu (WebGPU)   &mode=freeform &shape=round|puffy|flat (drawings)   &choices (the top three guesses)   &metrics (each cell's cover, detail and colour, for look-check.cjs)
 //   &keep (one that fails is drawn as a cell that says so; without it the sheet stops)
 //   &review (the review camera: the words in a band over the picture, seen from where it shows most, as close as its box
-//   allows, with a scale bar and its size in metres)   &per=25 (pages of that many cells instead of one sheet: out-01.jpg...)
+//   allows, with a scale bar and its size in metres; &az=1.57 &el=.1 turn it: from the side, nearly level)   &per=25 (pages of that many cells instead of one sheet: out-01.jpg...)
 //   &things=all|food|cake,apple (the everyday things of gen-things.js, drawn as they are, by family or key)
 import gs, { loadParts } from '../../../src/gamescroll.js';
 import { THINGS, thingSpec } from '../../../src/kit/models/gen-things.js';
@@ -66,7 +66,7 @@ try {
       // then as close as all eight corners of its box allow, so a long low thing fills the cell and a tall one is not cut off
       const dims = [size.x, size.y, size.z], lo = Math.min(...dims), thin = dims.indexOf(lo);
       const so = lo < (thin === 1 ? .25 : .4) * Math.max(...dims) ? thin : -1;
-      const az = so === 2 ? .3 : so === 0 ? 1.25 : .67, el = so === 1 ? .85 : .3;
+      const az = Q.has('az') ? +Q.get('az') : so === 2 ? .3 : so === 0 ? 1.25 : .67, el = Q.has('el') ? +Q.get('el') : so === 1 ? .85 : .3;   // (&az=1.57 &el=.1: from a side of one's choosing)
       const dir = new T.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)), r = new T.Vector3().crossVectors(new T.Vector3(0, 1, 0), dir).normalize(), u = new T.Vector3().crossVectors(dir, r);
       const tv = Math.tan(T.MathUtils.degToRad(v.cam.fov / 2)) * .84, th = tv * v.cam.aspect; let D = .1;
       for (let k = 0; k < 8; k++) { const p = new T.Vector3(k & 1 ? box.max.x : box.min.x, k & 2 ? box.max.y : box.min.y, k & 4 ? box.max.z : box.min.z).sub(mid); D = Math.max(D, p.dot(dir) + Math.abs(p.dot(r)) / th, p.dot(dir) + Math.abs(p.dot(u)) / tv); }

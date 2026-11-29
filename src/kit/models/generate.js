@@ -1194,7 +1194,7 @@ const LIKE_WORDS = {
   rhino: 'rhino', rhinos: 'rhino', rhinoceros: 'rhino', elephant: 'elephant', elephants: 'elephant', mammoth: ['elephant', { colour: '#6a4a32', accent: '#3a2a1c' }],
   camel: 'camel', camels: 'camel', sheep: 'sheep', lamb: 'sheep', ram: ['sheep', { build: { horns: 'curved' } }], crocodile: 'crocodile', alligator: 'crocodile',
   croc: 'crocodile', monkey: 'monkey', monkeys: 'monkey', chimp: 'monkey', chimpanzee: 'monkey', ape: 'monkey', baboon: 'monkey', orangutan: ['monkey', { colour: '#a8582a' }],
-  gorilla: ['monkey', { colour: '#2a2624', belly: '#5a5048', pattern: 'plain', build: { tail: 0, head: .15, sw: .2, cw: .16 }, size: 1.7 }], donkey: ['horse', { colour: '#8a8480', belly: '#d8d2ca', accent: '#3a3430', pattern: 'plain', size: 1.6, build: { earS: 1.6 } }],
+  gorilla: ['monkey', { colour: '#2a2624', belly: '#5a5048', pattern: 'plain', build: { tail: 0, head: .15, sw: .2, cw: .16 }, size: 1.7 }], donkey: ['horse', { colour: '#8a8480', belly: '#d8d2ca', accent: '#3a3430', pattern: 'plain', size: 1.6, build: { ear: 'long', earS: 1.25, earOut: .5 } }],
   unicorn: ['horse', { colour: '#f4f2f0', belly: '#faf8f6', accent: '#e8d8f0', mane: '#e8d8f0', horn: '#f0dca0', pattern: 'plain', build: { horns: 'unicorn', mane: 1.5 } }], horse: 'horse', pony: ['horse', { size: 1.5 }],
   phoenix: ['hawk', { colour: '#e0461a', accent: '#f8c030', belly: '#f89a2a' }], firebird: ['hawk', { colour: '#e0461a', accent: '#f8c030', belly: '#f89a2a' }],
   // more animals, each one of the creature builder's own with its build and coat changed ('a flamingo' a pink heron with a
@@ -1260,7 +1260,7 @@ const LIKE_WORDS = {
   orca: ['shark', { colour: '#121214', belly: '#f4f4f2', accent: '#7e8288', fin: '#121214', pattern: 'orca', size: 6, build: { teeth: 0, mouth: .5, snout: .55, dorsalH: .28, low: 0, coat: 'slick' } }],
   'killer whale': ['shark', { colour: '#121214', belly: '#f4f4f2', accent: '#7e8288', fin: '#121214', pattern: 'orca', size: 6, build: { teeth: 0, mouth: .5, snout: .55, dorsalH: .28, low: 0, coat: 'slick' } }],
   clownfish: ['fish', { colour: '#f07a1c', belly: '#f49a3c', accent: '#f6f4ee', fin: '#e8641c', pattern: 'stripes', size: .1 }],
-  goldfish: ['fish', { colour: '#f08a1c', belly: '#f4b05a', accent: '#f8c870', fin: '#f49a3c', pattern: 'plain', size: .12, build: { tailF: 'fan', tailS: .3 } }],
+  goldfish: ['fish', { colour: '#f08a1c', belly: '#f4b05a', accent: '#f8c870', fin: '#f49a3c', pattern: 'plain', size: .12, build: { bh: .19, bw: .1, peak: .1, snout: .3, mouth: .3, eyeS: 1.6, dorsalH: .14, tailF: 'veil', tailS: 1.3, pect: 1.2, anal: 1.3 } }],
   koi: ['fish', { colour: '#f4f0e8', belly: '#f8f6f0', accent: '#e8501c', fin: '#f4ece0', pattern: 'patches', size: .6 }],
   piranha: ['fish', { colour: '#7a8a8a', belly: '#e0402a', accent: '#5a6a6a', fin: '#c8402a', pattern: 'plain', size: .3, build: { teeth: 5, mouth: .6, bh: .16 } }],
   'manta ray': ['fish', { colour: '#24262a', belly: '#ecebe6', accent: '#141416', fin: '#24262a', pattern: 'back', size: 4, build: { bh: .06, bw: .11, peak: .15, snout: .05, dorsal: 'none', tailF: 'point', pect: 0, anal: 0, mouth: .45, eyeS: .6, ray: 1.25, sweep: 1, whip: .35, lobes: 1 } }],
