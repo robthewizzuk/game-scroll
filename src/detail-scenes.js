@@ -1827,7 +1827,6 @@ function opencity({ gs, HD, size }) {
       const built = all.reduce((m, c) => m + [...c.chunks.values()].filter(c => c.group).length, 0), chunks = all.reduce((m, c) => m + c.chunks.size, 0), freed = all.reduce((m, c) => m + c.freed, 0);
       const parts = [`the city's code ${ms(sum.city)} ms, at most ${sum.most.toFixed(1)} in a frame`, `sky ${ms(sum.sky)} ms`];
       if (weather) parts.push(`rain and wet ${ms(sum.weather)} ms`);
-      const folk = city.people; if (folk?.crowd) parts.push(`the street's people: ${num(folk.list.length)} about, ${folk.fulls.size} full people, ${folk.brollies?.n ?? 0} umbrellas up, ${folk.hawks.length} hawkers${folk.gathering ? `, ${folk.gathering.list.filter(p => p.act && p.watching).length} of ${folk.gathering.list.length} come to watch` : ''}`);
       if (world) parts.push(`physics ${ms(sum.physics)} ms (${num(sum.hits)} hits)`);
       if (mode === 'hijack') { const D = stunt.done; parts.push(`the stunts ${ms(sum.fight)} ms (${D.leaps} leaps, ${D.hijacked} cars taken, ${D.fell} thrown off, ${D.rammed} shoved off the road, ${stunt.n} cars come up beside)`); }
       if (mode === 'run') { const M = chase.moves; parts.push(`the chase ${ms(sum.fight)} ms (${Object.entries(M).map(([k, n]) => `${n} ${k}`).join(', ') || 'nothing in the way'}; ${chase.a.legs.taken + chase.b.legs.taken} things gone over, the gap ${(chase.gap / chase.steps).toFixed(1)} m on average, ${chase.least.toFixed(1)} to ${chase.most.toFixed(1)}${chase.ended ? ', ' + chase.ended : ''})`); }
@@ -1836,6 +1835,8 @@ function opencity({ gs, HD, size }) {
       if (gps) parts.push(`the way ${num(gps.left)} m to go, worked out ${gps.routes} times`);
       if (city.districts) parts.push(`${all.length} of ${city.districts.length} districts made` + (sum.making ? `, the city's code at most ${sum.making.toFixed(1)} ms a frame while making one` : ''));
       parts.push(`${built} of ${chunks} city chunks built, ${num(freed)} let go`, `meshes ${(B.js / 1048576).toFixed(1)} MB in JavaScript, ${(B.chip / 1048576).toFixed(1)} MB on the chip`);
+      const folk = city.people, each = city.cities ? city.cities.map(c => c.people) : [folk], tot = f => each.reduce((m, q) => m + (q ? f(q) || 0 : 0), 0);   // (after the chunks: the tour's checks read what comes before; a whole city's people: each district's own)
+      if (folk?.crowd) parts.push(`the street's people: ${num(folk.list.length)} about, ${tot(q => q.fulls?.size)} full people, ${tot(q => q.brollies?.n)} umbrellas up, ${tot(q => q.hawks?.length)} hawkers${folk.gathering ? `, ${folk.gathering.list.filter(p => p.act && p.watching).length} of ${folk.gathering.list.length} come to watch` : ''}`);
       // (thinned by the budget governor: what is left out, scripts/detail-test/probe.html ?thin)
       if (city.sheds?.some(h => h.at) || weather?.shedding?.at) parts.push(`thinned: ${city.cars.list.length} cars and ${city.people.list.length} people left, lamps lit within ${city.lampReach} m, rain at ${Math.round((weather?.thinK ?? 1) * 100)}%`);
       if (heap) parts.push(`heap ${(heap / 1048576).toFixed(0)} MB`);
