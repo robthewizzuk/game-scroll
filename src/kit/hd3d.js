@@ -3185,6 +3185,11 @@ export class HDView {
     return this;
   }
   /**
+   * (WebGPU) fn(renderer, scene, camera, nw) is called each frame before the scene's pass, after the camera and its
+   * jitter are set: a picture the pass reads (gs.hd Mirror's planar glass) drawn as a render of its own. Returns a remover.
+   */
+  beforeScene(fn) { const l = this._before ||= []; l.push(fn); return () => { const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); }; }
+  /**
    * Flat ground whose puddles mirror what stands round them (mirror.js): wet, its standing water, soaked band and the water
    * in its joints show the buildings, props and people round it, upside down, bent by ripples and blurred where the water
    * is rough. For phones that don't ray trace their reflections (there the meshes are traced: they are marked as reflect()
@@ -3957,6 +3962,8 @@ export class HDView {
     // sharper textures while SGSR 2 upscales (hd3d-gpu.js sharpMips): read as the screen's size would read them
     G.fx.mipScale(s2 && HD.mipBias !== false ? Math.min(1, pw / o.fw * 2 ** (HD.mipBias ?? 0)) : 1);
     if (pm >= 0) enter('3D: puddle mirror'); this.mirrorStep(G, r, T, pw, ph, baking || off, nw); if (pm >= 0) leave(pm);
+    // pictures drawn before the scene's pass, each a render of its own (gs.hd Mirror's planar glass: hd-mirror.js)
+    if (this._before?.length && !off) { if (pm >= 0) enter('3D: upright mirrors'); for (const f of this._before) f(r, this.scene, this.cam, nw); if (pm >= 0) leave(pm); }
     if (!baking && !off && !HD.occludeShow) hideNow(this);
     // the far world from its pictures (v.farWorld): its still far things leave the camera's layer for the scene's pass
     if (pm >= 0) enter('3D: far world');
@@ -4506,7 +4513,7 @@ function originOff(v) {
 function gridRoom(r, view) {
   const n = r.gsClustered && view?.scene?.isScene ? r.lighting.getNode(view.scene) : null;
   if (!n?.isClusteredLightsNode) return;
-  const cv = r.domElement, px = HD.scale != null ? Math.max(cv.width * cv.height, 16384) : pxOf(HD.tier);
+  const cv = r.domElement, px = Math.max(HD.scale != null ? Math.max(cv.width * cv.height, 16384) : pxOf(HD.tier), view.gsGridPx || 0);   // (gsGridPx: a picture drawn before the pass with the same lights, gs.hd Mirror's)
   if ((gridAsked.get(n) || 0) >= px) return;
   gridAsked.set(n, px);
   const side = Math.ceil(Math.sqrt(px)); n.setSize(side, side);
