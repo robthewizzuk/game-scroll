@@ -16,7 +16,11 @@ self.onmessage = async e => {
       return;
     }
     await thinReady;
-    const p = sculpt(data);
+    let p;
+    if (data.grid) {   // (its grid measured in parts: their near blocks one after another)
+      const L = data.grid.nearB, nearB = new Int32Array(L.reduce((a, q) => a + q.length, 0)); let o = 0; for (const q of L) { nearB.set(q, o); o += q.length; }
+      p = sculpt(data.job, { parts: data.grid.parts, nearB });
+    } else p = sculpt(data);
     self.postMessage({ id, r: p }, [p.P.buffer, p.N.buffer, p.slot.buffer, p.ao.buffer, p.SI.buffer, p.SW.buffer, ...p.I.map(i => i.buffer)]);
   } catch (err) { self.postMessage({ id, error: String(err && err.message || err) }); }
 };

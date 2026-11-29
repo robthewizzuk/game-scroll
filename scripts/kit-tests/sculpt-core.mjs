@@ -92,4 +92,17 @@ import assert from 'node:assert/strict';
     jobs.forEach((j, i) => { const d = same(w[i], js[i]); assert.equal(d, null, `a person's ${j.kind} (${i + 1} of ${jobs.length}): the same in WebAssembly as in JavaScript (${d})`); });
     assert.ok(jobs.length >= 8, `${jobs.length} pieces of people compared`);
   }
+
+  // ---- a creature sculpted with its grid measured in parts (on several workers at once: creature.js) is the same piece, to the bit
+  {
+    const CS = await import('../../src/kit/models/creature-shapes.js');
+    for (const like of ['horse', 'dragon', 'mouse']) {
+      const pl = CS.planOf({ like }), job = { gen: pl.gen, p: pl.p, detail: pl.detail }, whole = CS.sculpt(job);
+      for (const of of [2, 3, 7]) {
+        const parts = Array.from({ length: of }, (_, k) => CS.gridPartOfPlan(job, k, of)), L = parts.map(q => q.nearB), nearB = new Int32Array(L.reduce((a, q) => a + q.length, 0));
+        let o = 0; for (const q of L) { nearB.set(q, o); o += q.length; }
+        const d = same(CS.sculpt(job, { parts, nearB }), whole); assert.equal(d, null, `a ${like} with its grid in ${of} parts: the same as in one (${d})`);
+      }
+    }
+  }
 }

@@ -8,7 +8,7 @@
 // sculpted about one unit long, whatever size it will be, so a mouse and a horse get the same care.
 // Nothing in here needs three.js or the page: it runs in a background worker (creature-worker.js).
 // Kit use only: games reach it as gs.models.creature.
-import { ready, smin, stamp, thinReady } from './field.js';
+import { ready, smin, stamp, thinReady, gridPartOf } from './field.js';
 import { finish, ss, hashOf } from './human-shapes.js';
 export { thinReady };
 
@@ -578,9 +578,15 @@ export function build(plan) {
   return { bones: K.bones, shapes: K.S, chains: K.chains, eye: K.eye, meta };
 }
 /** Sculpts a creature from its plan: a finished piece (see human-shapes.js finish) with the bones of every point. */
-export function sculpt(plan) {
+// (grid: its grid measured in parts by other workers, gridPartOfPlan()'s, put together: the same piece)
+export function sculpt(plan, grid = null) {
   const b = build(plan), cell = b.meta.cell / (plan.detail || 1);
-  return finish(b.shapes, { cell, bones: weigh(b.chains), keep: [.1, .032, .0075], err: [.002, .008, .03], reach: .1, blend: .02, extra: b.eye.P.length ? b.eye : null });
+  return finish(b.shapes, { cell, bones: weigh(b.chains), keep: [.1, .032, .0075], err: [.002, .008, .03], reach: .1, blend: .02, extra: b.eye.P.length ? b.eye : null, grid });
+}
+/** One of `of` parts of the grid sculpt(plan) measures (field.js gridPartOf), for a worker of its own; null without WebAssembly. */
+export function gridPartOfPlan(plan, part, of) {
+  const b = build(plan);
+  return gridPartOf(b.shapes, { cell: b.meta.cell / (plan.detail || 1), blend: .02 }, part, of);
 }
 export { hashOf };
 /** A number for all of the above as it stands: a saved sculpt made by other workings is not used. (A built app is given it, as people's is: human-shapes.js VERSION.) */
