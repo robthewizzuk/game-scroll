@@ -399,8 +399,21 @@ import * as T from 'three';
     `a breed or kind of animal has its own colours and build (${looks.map(s => s.kind + ':' + s.options?.colour).join(' ')})`);
   // a word with no near thing keeps to its own family, as a stand-in the game is told of (nachos made a saxophone, a condor a t rex)
   const nachos = named('nachos'), condor = named('a condor'), duvet = named('a duvet');
-  assert.ok(nachos.standIn?.includes('nachos') && nachos.thing === 'bread' && condor.domain === 'creature' && duvet.standIn?.includes('duvet') && generate.understood('a duvet').swaps.some(s => s.standIn),
+  assert.ok(nachos.standIn?.includes('nachos') && nachos.thing === 'taco' && condor.domain === 'creature' && duvet.standIn?.includes('duvet') && generate.understood('a duvet').swaps.some(s => s.standIn),
     `a word with no near thing is a stand-in of its own family (nachos: ${nachos.thing}, a condor: ${condor.domain}:${condor.kind || condor.thing}, a duvet: ${duvet.thing})`);
+  // words the 10,000-thing review found made unrelated things ('a chinchilla' a broom, 'a curry' a glue pot, 'a pork chop' a
+  // car): taught by hand to the nearest thing of their family, a stand-in the game is told of, in a colour when it says more
+  { const kind = p => { const s = named(p); return s.thing || s.kind; };
+    const want = { 'a chinchilla': 'mouse', 'a condor': 'hawk', 'a centipede': 'serpent', 'a curry': 'bowl of soup', 'a pork chop': 'steak', 'a tray': 'chopping board',
+      'a school': 'brick', 'a hairdryer': 'drill', 'a sea urchin': 'coconut', 'a piggy bank': 'pig', 'a curry please': 'bowl of soup', 'two hairdryers': 'drill', 'a bread roll': 'bread' };
+    const got = Object.fromEntries(Object.keys(want).map(p => [p, kind(p)]));
+    assert.ok(Object.entries(want).every(([p, k]) => got[p] === k), `words taught by hand make their family's thing: ${JSON.stringify(got)}`);
+    const curry = named('a curry'), u = generate.understood('a curry');
+    assert.ok(curry.standIn?.includes('curry') && !u.sure && u.swaps.some(x => x.word === 'curry' && x.colour === 'orange') && generate.understood('a green curry').prompt === 'a green bowl of soup',
+      'a curry: a stand-in, orange unless a colour is said');
+    // said before the thing, a word taught by hand is read as before ('a mint green mug' is a green mug, not a sweet one)
+    for (const p of ['a mint green mug', 'a tap shoe', 'a coal mine cart', 'a date palm', 'a tissue box']) assert.ok(!generate.understood(p).swaps.some(x => x.standIn), p + ': the word before the thing is not swapped');
+    assert.equal(generate.understood('a stone castle').prompt, 'a stone castle', 'a stuff stays a stuff'); }
   // a metal, wood or stuff named reaches a builder's thing and a sculpt's painted parts ('a golden boat' did nothing to the boat)
   { const boat = named('a golden boat'), car = named('a wooden car'), barrel = named('a blue wooden barrel'), glock = named('a glockenspiel made of wood'), stone = named('a stone barrel');
     assert.ok(boat.materials?.main?.[0] === 'brushed' && car.materials?.main?.[0] === 'wood' && barrel.colour && stone.materials.main[1].colour === undefined
@@ -459,17 +472,17 @@ import * as T from 'three';
       `drum ${JSON.stringify(drum)}, tent ${JSON.stringify(tent)}, wardrobe ${JSON.stringify(robe)}: crests where they can be seen`); }
   // "did you mean" and learning the player's picks (gen-learn.js): a guessed word asks, a pick is learnt, then sure everywhere
   { generate.forget();
-    const ask = generate.didYouMean('a condor');
-    assert.ok(ask && ask.words.includes('condor') && ask.choices[0].kind === 'songbird' && ask.choices.length === 3 && ask.choices.slice(1).every(c => c.domain === 'creature'), `a condor: asks, its kin after: ${JSON.stringify(ask && ask.choices.map(c => c.label))}`);
+    const ask = generate.didYouMean('a kookaburra');
+    assert.ok(ask && ask.words.includes('kookaburra') && ask.choices[0].kind === 'songbird' && ask.choices.length === 3 && ask.choices.slice(1).every(c => c.domain === 'creature'), `a kookaburra: asks, its kin after: ${JSON.stringify(ask && ask.choices.map(c => c.label))}`);
     assert.equal(generate.didYouMean('a red apple'), null, 'a red apple: nothing to ask');
-    assert.ok(generate.learn('a condor', ask.choices.find(c => c.label === 'owl')), 'learns the pick');
-    const big = generate.spec('a big condor', { seed: 1 }), more = generate.spec('three condors', { seed: 1 });
-    assert.ok(big.domain === 'creature' && big.kind === 'owl' && big.sure && more.kind === 'owl', `a condor is now an owl, sure, in other words too: ${big.kind} ${more.kind}`);
-    assert.equal(generate.didYouMean('a condor'), null, 'a learnt word asks no more');
+    assert.ok(generate.learn('a kookaburra', ask.choices.find(c => c.label === 'owl')), 'learns the pick');
+    const big = generate.spec('a big kookaburra', { seed: 1 }), more = generate.spec('three kookaburras', { seed: 1 });
+    assert.ok(big.domain === 'creature' && big.kind === 'owl' && big.sure && more.kind === 'owl', `a kookaburra is now an owl, sure, in other words too: ${big.kind} ${more.kind}`);
+    assert.equal(generate.didYouMean('a kookaburra'), null, 'a learnt word asks no more');
     assert.ok(generate.learn('a zorbleflux sword', 'battle axe') && generate.learnt().some(([k, v]) => k === 'zorbleflux sword' && v === 'battle axe'), 'unknown words with a thing: the words together');
     assert.equal(generate.learn('a red apple', 'apple'), false, 'a pick that is what the words make: nothing learnt');
     assert.equal(generate.learn('a cat, a dog and a mouse', 'cat'), false, 'a list: nothing learnt');
-    generate.forget('condor'); assert.equal(generate.spec('a condor', { seed: 1 }).kind, 'songbird', 'forget: the word as it was');
+    generate.forget('kookaburra'); assert.equal(generate.spec('a kookaburra', { seed: 1 }).kind, 'songbird', 'forget: the word as it was');
     generate.forget(); assert.equal(generate.learnt().length, 0, 'forget(): all of it'); }
   // small places of several things (gen-places.js): each part made by its words, laid out round the first
   { const camp = generate.spec('a campsite', { seed: 1 }), snowy = generate.spec('a snowy campsite', { seed: 1 }), red = generate.spec('a red market stall', { seed: 1 });

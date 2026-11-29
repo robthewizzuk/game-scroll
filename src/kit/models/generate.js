@@ -27,7 +27,7 @@ import { clone as cloneRig } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 // (the simplifier comes in with the weights: a generated sculpt is thinned the same wherever it is made)
 // (and the word map: words it never saw, to the names it knows, gen-words.js)
-const model = lazy('3D generator', () => Promise.all([import('./gen-model.js'), import('./gen-words.js'), simplifierReady.catch(() => {})]).then(([m, w]) => ({ ...unpack(m.GEN_MODEL), ...wordMap(w) })));
+const model = lazy('3D generator', () => Promise.all([import('./gen-model.js'), import('./gen-words.js'), simplifierReady.catch(() => {})]).then(([m, w]) => ({ ...unpack(m.GEN_MODEL), ...taughtToo(wordMap(w)) })));
 function wordMap({ WORDS, NAMES, COLOURS, KEEP = [], REAL = null, TAUGHT = '' }) {
   const map = new Map();
   for (const r of WORDS.split(',')) { const [w, rest] = r.split(':'), sure = rest.endsWith('!'), stand = rest.endsWith('~'), [n, c] = rest.replace(/[!~]$/, '').split('.'); map.set(w, { as: NAMES[+n], colour: c === undefined ? null : COLOURS[+c], ...(sure ? { sure } : {}), ...(stand ? { stand } : {}) }); }   // ('!': the word is that, 'a ruby' a red gem; '~': a stand-in of its family, 'nachos' food, 'a condor' a bird)
@@ -37,6 +37,12 @@ function wordMap({ WORDS, NAMES, COLOURS, KEEP = [], REAL = null, TAUGHT = '' })
   const taught = {};   // (the names it learnt for each builder's kind and old shape: 'sculpt.shield' is 'kite shield', 'heater shield'...)
   for (const r of TAUGHT ? TAUGHT.split(';') : []) { const [k, ns] = r.split(':'); taught[k] = ns.split('|'); }
   return { map, keep, real, taught };
+}
+// the word map with the words taught by hand put in (TEACH): each a stand-in of its family, its colour from the first word;
+// end: only as the thing itself, the last word ('a mint' is a sweet; 'a mint green mug' is read as before, was)
+function taughtToo(w) {
+  for (const [word, to] of Object.entries(TEACH)) { const [c, ...rest] = to.split(' '), colour = rest.length && NAMED_COLOUR[c] ? c : null; w.map.set(word, { as: colour ? rest.join(' ') : to, colour, stand: true, end: true, was: w.map.get(word) }); }
+  return w;
 }
 // a real word near one it knows ('skull' by 'scull'): a Bloom filter (word-map.py bloom(), hashed the same way)
 function realWord(net, w) {
@@ -699,6 +705,7 @@ function readPrompt(text) {
   const all = net.spell || (net.spell = [...words, ...map.keys()]);
   const whole = [], all1 = names();   // (names it knows are left whole: 'lion beast', 'wine glass')
   if (net.keep) for (const m of text.matchAll(net.keep)) whole.push([m.index, m.index + m[0].length]);
+  const thingAt = [...text.matchAll(/[A-Za-z]+/g)].filter(m => !TRAIL.has(m[0].toLowerCase())).pop()?.index ?? -1;   // (the thing's word: the last but 'please')
   const last = text.search(/[A-Za-z]+[^A-Za-z]*$/), hasColour = COLOUR_WORD.test(last >= 0 && map.has(text.slice(last).toLowerCase().replace(/[^a-z]/g, '')) ? text.slice(0, last) : text);   // ('a ruby': its colour is the gem's)
   const nm = namedIn(text), inName = new Set(nm && nm.words > 1 ? tokens(text).slice(nm.at, nm.at + nm.words) : []);   // (the words of a longer name it knows, said whole: 'energy drink', 'washing machine')
   const put = new Set(), swap = (raw, at) => {
@@ -708,6 +715,7 @@ function readPrompt(text) {
     if (later) { if (at !== last) return raw; swaps.push({ word: w, as: LATER[later][0], later: true }); return LATER[later][0]; }   // ('a witch': a witch hat, not yet a witch)
     if (forms.some(f => NAMED_COLOUR[f] || THING_STUFF[f]) && !(at === last && map.has(w))) return raw;   // (a colour or a stuff, unless it is the thing: 'a ruby' is a red gem, 'a ruby sword' a red sword)
     let hit = forms.map(f => map.get(f)).find(Boolean), word = w;
+    if (hit?.end && at !== thingAt) hit = hit.was || null;   // (a word taught by hand, said before the thing: read as before)
     if (hit && !hit.sure && w.length >= 7) for (let i = 3; i <= w.length - 4; i++) {   // two words run together, the map's guess only the first and the last a name it knows ('sledgehammer' a hammer, not a sledge)
       const a = w.slice(0, i), b = w.slice(i);
       if (formsOf(a).includes(hit.as) && formsOf(b).some(f => all1.has(f))) { swaps.push({ word: w, as: b }); return b; }   // (the first left out: 'sledge' read as well gave the hammer a sled's runes)
@@ -721,7 +729,7 @@ function readPrompt(text) {
       const max = w.length >= 7 ? 2 : 1;
       let best = null, bd = max + 1;
       for (const c of all) { if (Math.abs(c.length - w.length) > max) continue; const d = edits(w, c, max); if (d < bd || (d === bd && best && c[0] === w[0] && best[0] !== w[0])) { bd = d; best = c; } }
-      if (best) { word = best; if (words.has(best)) { swaps.push({ word: w, as: best }); return best; } hit = map.get(best); }
+      if (best) { word = best; if (words.has(best)) { swaps.push({ word: w, as: best }); return best; } hit = map.get(best); if (hit?.end && at !== thingAt) hit = hit.was || null; }
     }
     if (!hit) return raw;
     const colour = !hasColour && hit.colour ? hit.colour : null;
@@ -958,10 +966,69 @@ const THING_NAME = () => TN || (TN = new Map(THING_KINDS.flatMap(k => thingOf(k)
 // how sure it says it is at most of a thing it guessed (a word it never learnt read as a near one: 'a seal' made a coat,
 // the network sure of the coat): under .9 a game asks "did you mean" (choices())
 const GUESSED = .5;
+// words it was never taught, each to the nearest thing of its family it can make, in a colour when that says more
+// ('honey': a yellow jar): the 10,000-thing review's unknown words made unrelated things ('a chinchilla' a broom, 'a curry'
+// a glue pot). Stand-ins (spec.standIn): a game can say so. Names of two words are in NAME_FIX; animals in LIKE_WORDS.
+const TEACH = {
+  // food
+  brownie: 'brown cake', butter: 'yellow cheese', curry: 'orange bowl of soup', date: 'brown plum', fig: 'purple plum', gravy: 'brown bowl of soup',
+  honey: 'yellow jar', jam: 'red jar', marmalade: 'orange jar', nachos: 'taco', omelette: 'yellow pancakes', omelet: 'yellow pancakes',
+  spinach: 'green lettuce', kale: 'green lettuce', tofu: 'white cheese', yoghurt: 'white cup', yogurt: 'white cup',
+  risotto: 'bowl of soup', cheesecake: 'cake', quiche: 'pie', pasty: 'pie', samosa: 'pie', meatloaf: 'brown bread', jerky: 'steak', gumdrop: 'candy',
+  mint: 'candy', nougat: 'candy', crisps: 'fries', flapjack: 'cookie', crumpet: 'pancakes', bun: 'bread', bap: 'burger',
+  // in a house
+  ashtray: 'grey bowl', comb: 'black ruler', dustpan: 'shovel', hairdryer: 'drill', napkin: 'white towel', serviette: 'white towel',
+  nightlight: 'light bulb', tablecloth: 'rug', thermos: 'flask', tray: 'chopping board', coaster: 'rug', plunger: 'mop', sieve: 'bowl',
+  colander: 'bowl', tongs: 'spatula', grater: 'can', bedpan: 'white bowl', bidet: 'toilet', tap: 'sink', faucet: 'sink', sideboard: 'desk',
+  bureau: 'desk', futon: 'sofa', duvet: 'cushion', quilt: 'cushion', blanket: 'rug', mattress: 'bed', cradle: 'crib', airbag: 'white pillow',
+  tissue: 'white towel', toothpick: 'chopsticks', tweezers: 'pliers', razor: 'toothbrush', thimble: 'cup', tealight: 'candle', thumbtack: 'button',
+  doorbell: 'button', doorknob: 'door', hinge: 'bolt', hook: 'anchor', urchin: 'purple spiky coconut', sandpaper: 'chopping board', sharpener: 'eraser',
+  // nature and places
+  desert: 'cactus', dune: 'yellow rock', moss: 'grass', oasis: 'palm tree', thorn: 'rose', tornado: 'grey cloud', wave: 'surfboard', stone: 'rock',
+  crag: 'rock', galaxy: 'planet', bank: 'stone house', factory: 'concrete house', ruins: 'pillar', ruin: 'pillar', school: 'brick house',
+  shop: 'stall', store: 'stall', stadium: 'goal', hospital: 'concrete house', hotel: 'concrete house',
+  barracks: 'brick house', bakery: 'brick house', tavern: 'timber house', inn: 'timber house', pub: 'timber house', sauna: 'shed', kiln: 'oven',
+  grill: 'oven', barbecue: 'oven', bbq: 'oven', scaffolding: 'ladder', trellis: 'fence', bannister: 'staircase',
+  // getting about, making music, playing
+  gondola: 'canoe', tricycle: 'bicycle', trike: 'bicycle', bagpipes: 'accordion', bellows: 'accordion', blowpipe: 'flute', piccolo: 'flute',
+  mandolin: 'guitar', doll: 'teddy bear', puppet: 'teddy bear', slinky: 'spring', kneepad: 'cushion', treadmill: 'trampoline', seesaw: 'bench',
+  hacksaw: 'saw', vice: 'anvil', clamp: 'pliers', gavel: 'hammer', sledgehammer: 'hammer',
+  // to wear
+  turban: 'hat', wig: 'hat', bonnet: 'hat', fez: 'red hat', headband: 'bracelet', flipflops: 'shoe', clog: 'shoe', muzzle: 'mask',
+  monocle: 'magnifying glass', earring: 'ring', anklet: 'bracelet',
+  // magic, space, the future
+  grimoire: 'book', tome: 'book', hologram: 'crystal ball', atom: 'magic orb',
+  // at a desk, in a shop, in a lab
+  calendar: 'clipboard', chalk: 'white pencil', highlighter: 'yellow pencil', lipstick: 'red candle', matches: 'pencil', megaphone: 'horn',
+  perfume: 'pink bottle', cologne: 'bottle', poster: 'picture frame', receipt: 'newspaper', stamp: 'playing card', ticket: 'playing card',
+  voucher: 'playing card', thermometer: 'test tube', barometer: 'clock', metronome: 'clock', gauge: 'clock', aquarium: 'jar', fishbowl: 'jar',
+  artichoke: 'green pinecone', bookmark: 'ruler', buoy: 'life ring', cd: 'vinyl record', dvd: 'vinyl record',
+  chainmail: 'armour', coal: 'black rock', corkscrew: 'spring', corsage: 'flower', cowbell: 'bell', crutch: 'baton', defibrillator: 'first aid kit',
+  detonator: 'tnt crate', dreamcatcher: 'wreath', funnel: 'cone', horseshoe: 'magnet', hubcap: 'tyre', inkwell: 'black jar', nutcracker: 'pliers',
+  peeler: 'kitchen knife', pinwheel: 'propeller', projector: 'camera', router: 'radio', modem: 'radio', snorkel: 'pipe', sprinkler: 'watering can',
+  stethoscope: 'headphones', stretcher: 'bed', tripod: 'easel', ventilator: 'fan', abacus: 'calculator', hole: 'puddle',
+};
 // names the network learnt for the wrong thing, put right ('a drum' is the drum kit, not an oil drum)
 const NAME_FIX = { drum: 'thing.drum', 'snare drum': 'thing.drum', 'bass drum': 'thing.drum', 'metal drum': 'prop.drum', 'steel drum': 'prop.drum',
   'taro plant': 'tree.taro', 'chain link fence': 'prop.mesh', 'wire fence': 'prop.mesh', 'mesh fence': 'prop.mesh', reed: 'tree.reeds',
-  fire: 'sculpt.campfire' };   // ('a fire' made an unknown stone lump; 'fire' before a name still changes it: 'a fire sword')
+  fire: 'sculpt.campfire',
+  // names of two words it was never taught, to the nearest thing of their family it can make (the single words: TEACH)
+  'banana split': 'thing.ice cream', 'lobster tail': 'thing.lobster', 'pork chop': 'thing.steak', 'lamb chop': 'thing.steak', 'flip flop': 'thing.shoe',
+  'flip flops': 'thing.shoe', 'pool cue': 'thing.hockey stick', 'spirit level': 'thing.ruler', 'action figure': 'thing.robot toy', 'lego brick': 'thing.toy blocks',
+  'toy soldier': 'thing.chess piece', 'circuit board': 'thing.solar panel', 'force field': 'thing.bubble', 'moon base': 'thing.igloo', 'power core': 'thing.battery',
+  'robot arm': 'thing.robot toy', 'time machine': 'thing.grandfather clock', 'cash register': 'thing.calculator', 'ink pot': 'thing.jar', 'paper clip': 'thing.spring',
+  'walkie talkie': 'thing.phone', 'bale of straw': 'prop.hay', 'hay bale': 'prop.hay', 'battering ram': 'thing.log', 'bunsen burner': 'thing.test tube',
+  'butter knife': 'thing.kitchen knife', 'can opener': 'thing.pliers', 'tin opener': 'thing.pliers', 'candy floss': 'thing.lollipop', 'cotton candy': 'thing.lollipop',
+  'chimney pot': 'thing.chimney', 'coffee grinder': 'thing.blender', 'pepper grinder': 'thing.salt shaker', 'crane hook': 'sculpt.anchor', 'croquet mallet': 'sculpt.hammer',
+  'dental floss': 'thing.roll of tape', 'diving board': 'thing.surfboard', 'diving helmet': 'thing.astronaut helmet', 'drinking straw': 'thing.pencil',
+  'fairy lights': 'thing.light bulb', 'fire alarm': 'sculpt.bell', 'fire pit': 'sculpt.campfire', 'fly swatter': 'thing.table tennis bat', 'fondue pot': 'sculpt.cauldron',
+  'garden gnome': 'thing.statue', 'hearing aid': 'thing.headphones', 'hedge trimmer': 'thing.chainsaw', 'hula hoop': 'thing.life ring', 'incense stick': 'thing.candle',
+  'knitting needle': 'thing.pencil', 'manhole cover': 'thing.coin', 'model rocket': 'sculpt.rocket', 'nail polish': 'thing.bottle',
+  'oil rig': 'prop.crane', 'pizza cutter': 'thing.kitchen knife', 'pogo stick': 'thing.spring', 'pom pom': 'thing.ball', 'rain gauge': 'thing.test tube',
+  'roof tile': 'thing.roof', 'rubber band': 'thing.ring', 'rubber stamp': 'thing.eraser', 'see saw': 'prop.bench', 'sewing machine': 'thing.typewriter',
+  'skateboard ramp': 'thing.slide', 'smoke detector': 'thing.hockey puck', 'soap dispenser': 'thing.ketchup bottle', 'combine harvester': 'thing.tractor',
+  'bread roll': 'thing.bread', 'peanut butter': 'thing.jar', 'washing line': 'thing.finish line', 'clothes line': 'thing.finish line', 'ice pack': 'thing.pillow',
+  'hot water bottle': 'thing.pillow', 'spinning wheel': 'thing.ship wheel', 'water tower': 'thing.silo', 'bird bath': 'thing.fountain', 'birdbath': 'thing.fountain' };   // ('a fire' made an unknown stone lump; 'fire' before a name still changes it: 'a fire sword')
 const tokens = text => String(text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
 // every name it was taught, as its words with single spaces ('t shirt'), to what it makes (an item of items()): the everyday
 // things' own (gen-things.js), the builders' kinds' and the old shapes' (the training set's, in gen-words.js), NAME_FIX
@@ -1370,6 +1437,17 @@ const KINDS_TOO = {
   shrew: ['mouse', { colour: '#5a4a40', belly: '#8a7a6a', accent: '#3a2e24', pattern: 'plain', size: .08, build: { snout: .16, snoutR: .02, ear: 'round', earS: .6 } }],
   tapir: ['pig', { colour: '#3a3438', belly: '#4a4448', accent: '#2a2428', nose: '#2a2626', pattern: 'plain', size: 2.2, build: { H: .7, leg: 1.1, snout: .2, snoutR: .05, nose: 'ball', ear: 'round', tail: 'stub' } }],
   capybara: ['mouse', { colour: '#8a6a48', belly: '#9a7a58', accent: '#6a5034', pattern: 'plain', size: 1.1, build: { long: .9, gw: 1.3, gh: 1.25, arch: .1, leg: .8, head: .12, snout: .1, snoutR: .06, ear: 'round', earS: .5, tail: 'stub' } }],
+  // (unknown to it before: 'a chinchilla' made a broom, 'a dormouse' a doghouse, 'a centipede' a lobster)
+  chinchilla: ['mouse', { colour: '#9a9a98', belly: '#e0ded8', accent: '#6a6a68', pattern: 'plain', size: .3, build: { ear: 'round', earS: 1.35, tail: 'bushy', gw: 1.2, gh: 1.1, snout: .05 } }],
+  dormouse: ['mouse', { colour: '#c88a48', belly: '#f0e0c8', accent: '#8a5a2c', pattern: 'plain', size: .1, build: { ear: 'round', earS: 1.1, tail: 'bushy', gw: 1.2, eyeS: 1.3 } }],
+  gopher: ['mouse', { colour: '#8a6440', belly: '#b8946a', accent: '#5a4028', pattern: 'plain', size: .25, build: { ear: 'round', earS: .5, tail: 'thin', tailL: .4, gw: 1.25, leg: .7, snout: .06 } }],
+  mink: ['dog', { colour: '#3a2418', belly: '#4a3022', accent: '#2a1810', pattern: 'plain', size: .4, build: { H: .26, long: 1.45, gw: .72, gh: .68, leg: .5, snout: .07, ear: 'round', earS: .45, head: .1, tail: 'bushy', tailL: .55, tailA: -.1, tailCurl: 0 } }],
+  wildcat: ['cat', { colour: '#8a7a62', belly: '#c8b898', accent: '#2e2620', pattern: 'stripes', size: .7, build: { earS: 1.05 } }],
+  condor: ['hawk', { colour: '#1c1a1a', belly: '#2a2626', accent: '#c87a6a', wing: '#1c1a1a', pattern: 'hood', beak: '#d8c8a8', legs: '#8a8078', size: 1.1 }],
+  vulture: ['hawk', { colour: '#4a3a2e', belly: '#6a5a4a', accent: '#d8a8a0', pattern: 'hood', beak: '#d8c8a8', legs: '#8a8078', size: .95 }],
+  centipede: ['serpent', { colour: '#a8401c', belly: '#e8a04a', accent: '#3a1c10', pattern: 'bands', size: .3, build: { r: .05, head: .06, snout: .02, fangs: 0, eyeS: .8, pupil: 'round', spikes: .6, hood: 0, horns: 'none', crest: 0, rattle: 0, coat: 'skin' } }],
+  'piggy bank': ['pig', { colour: '#f4a0b4', belly: '#f8b8c8', accent: '#e888a0', pattern: 'plain', size: .22 }],
+  millipede: ['serpent', { colour: '#3a2a22', belly: '#6a4a3a', accent: '#c86a2a', pattern: 'bands', size: .3, build: { r: .06, head: .06, snout: .02, fangs: 0, eyeS: .8, pupil: 'round', spikes: .4, hood: 0, horns: 'none', crest: 0, rattle: 0, coat: 'skin' } }],
 };
 // (and two of each: 'two beagles', 'a school of sardines', 'fireflies')
 for (const [k, v] of Object.entries(KINDS_TOO)) {
