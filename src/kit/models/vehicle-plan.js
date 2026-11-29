@@ -17,7 +17,10 @@ export const MAKERS = { ...ROAD, bike, train: o => railcar(o.style, o), boat, pl
  * stretched along their length).
  */
 export function planned(kind, opts) {
-  const plan = MAKERS[kind](opts), geos = [];
+  // (a vehicle's own maker only: kind can come from a worker's message)
+  const make = Object.hasOwn(MAKERS, kind) ? MAKERS[kind] : null;
+  if (typeof make !== 'function') throw new Error(`gs.models.vehicle: no vehicle '${kind}'`);
+  const plan = make(opts), geos = [];
   const lay = shape => [...shape.merged()].map(([slot, g0]) => {
     boxUV(g0, 1);
     if (slot === 'wood') { const uv = g0.attributes.uv.array; for (let i = 0; i < uv.length; i += 2) uv[i] *= .3; }   // (long planks, not bricks of wood)
