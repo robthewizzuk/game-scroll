@@ -414,6 +414,15 @@ import * as T from 'three';
     // said before the thing, a word taught by hand is read as before ('a mint green mug' is a green mug, not a sweet one)
     for (const p of ['a mint green mug', 'a tap shoe', 'a coal mine cart', 'a date palm', 'a tissue box']) assert.ok(!generate.understood(p).swaps.some(x => x.standIn), p + ': the word before the thing is not swapped');
     assert.equal(generate.understood('a stone castle').prompt, 'a stone castle', 'a stuff stays a stuff'); }
+  // the review's weak stand-ins made right: a robot (was a stone golem), a lamp (a 3.4 m street lamp), a magic lamp (a paper
+  // lantern), a sword's blade (brushed steel that mirrored the sky like glass), a wizard tower (a plain castle tower)
+  { const robot = named('a robot'), lamp = named('a lamp'), genie = named('a magic lamp'), sword = named('a sword'), wiz = named('a wizard tower'), street = named('a street lamp');
+    assert.ok(robot.thing === 'robot' && lamp.thing === 'lamp shade' && genie.thing === 'oil lamp' && street.domain === 'prop' && sword.materials[0][0] === 'metal' && wiz.options?.style === 'wizard' && !named('a tower').options?.style,
+      `stand-ins made right: robot ${robot.thing}, lamp ${lamp.thing}, magic lamp ${genie.thing}, street lamp ${street.domain}, sword blade ${sword.materials[0][0]}, wizard tower ${JSON.stringify(wiz.options)}`);
+    const { fort } = await import('../../src/kit/models/castle.js'), names = f => { const n = []; f.traverse(m => m.isMesh && n.push(m.name)); return n; };
+    const own = Object.fromEntries(['wall', 'trim', 'roof', 'wood', 'iron', 'spire', 'gold', 'glass'].map(k => [k, new T.MeshStandardMaterial()])), w = fort({ kind: 'tower', style: 'wizard', wear: false, materials: own }), plain = fort({ kind: 'tower', wear: false, materials: own }), wb = new T.Box3().setFromObject(w), pb = new T.Box3().setFromObject(plain);
+    assert.ok(['spire', 'glass', 'gold'].every(k => names(w).includes(k)) && !names(plain).includes('spire') && wb.max.y > pb.max.y * 1.5 && wb.max.x < pb.max.x * 1.3 && w.userData.solid.length === 2,
+      `a wizard tower: slender, taller, its roof, lit windows and finial (${names(w)}; ${wb.max.y.toFixed(1)} m against ${pb.max.y.toFixed(1)} m)`); }
   // a metal, wood or stuff named reaches a builder's thing and a sculpt's painted parts ('a golden boat' did nothing to the boat)
   { const boat = named('a golden boat'), car = named('a wooden car'), barrel = named('a blue wooden barrel'), glock = named('a glockenspiel made of wood'), stone = named('a stone barrel');
     assert.ok(boat.materials?.main?.[0] === 'brushed' && car.materials?.main?.[0] === 'wood' && barrel.colour && stone.materials.main[1].colour === undefined

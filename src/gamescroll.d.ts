@@ -5392,7 +5392,7 @@ export interface ModelsPart {
   /** The shapes person.looks can set. */
   readonly looks: readonly LookShape[];
   readonly CREATOR_SLIDERS: readonly CreatorSlider[]; readonly CREATOR_PICKS: readonly CreatorPick[];
-  fort(o?: { kind?: 'wall' | 'tower' | 'gate'; length?: number; height?: number; thick?: number; radius?: number; width?: number; roof?: boolean; colour?: string; color?: string; seed?: number; wear?: false | Record<string, Loose>; materials?: Record<string, Loose> }): Loose;
+  fort(o?: { kind?: 'wall' | 'tower' | 'gate'; length?: number; height?: number; thick?: number; radius?: number; width?: number; roof?: boolean; style?: 'wizard' | null; colour?: string; color?: string; seed?: number; wear?: false | Record<string, Loose>; materials?: Record<string, Loose> }): Loose;
   /** The castle pieces fort() makes. */
   readonly forts: readonly string[];
   /** The building styles (copy one and change it: { ...gs.models.buildings.brick, bay: 3 }). */
