@@ -179,7 +179,7 @@ export async function runScenes(driver, { seconds = 20, size = 1, only = null, o
           const e = sys ? {} : (sys = S.modes[S.modes.length - 1], await sys.enter(d) || {});
           hdBack(); Object.assign(HD, g.hd);
           return { build: e.build ?? null, note: e.note };
-        } })) : S.modes;
+        } })) : S.modes.filter(m => !m.proof || only);   // (a mode that proves one thing is flown by name: scene-probe, or only)
         for (const m of modes) {
           if (stopped()) break;
           say(m.name, 'getting ready');

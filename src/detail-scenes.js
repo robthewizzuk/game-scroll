@@ -45,7 +45,7 @@
 //   opencity everything an open-city game asks for at once (gs.city, gs.sky Weather, gs.physics3d): a drive across a city of ten blocks
 //            a side behind a car: at midday, at night in the rain, then chased by three cars with the city solid in physics; each
 //            system's time a frame and the city's memory are told, for the budgets in docs/open-city.md
-// A scene: { v (its view), holds (what is in it, in words), modes: [{ key, name, enter(draw) }], path(t, cam),
+// A scene: { v (its view), holds (what is in it, in words), modes: [{ key, name, enter(draw), proof (flown by name only, not in the tour) }], path(t, cam),
 // tell() (a few words about the run just flown), dispose() }, and where it has more than one pair of runs to set
 // side by side, pairs: [[off key, on key, the comparison's own words (or the two names)]]. enter() sets the mode up and, where something has to be built
 // first, draws frames with draw() until it is: it gives { build (ms), note } or nothing. uncounted() says
@@ -1781,9 +1781,9 @@ function opencity({ gs, HD, size }) {
       { key: 'chase', name: 'a chase at night in the rain: three cars behind, the city solid in physics, people running', enter: enter('chase') },
       { key: 'metro', name: 'the whole city at midday: four districts with roads between, each made as the drive comes near', enter: enter('metro') },
       { key: 'brawl', name: 'a street brawl at night in the rain: four fights, a ring of people watching, the traffic braking round them', enter: enter('brawl') },
-      { key: 'hijack', name: 'car to car at night in the rain: up beside a car of the traffic, a leap onto its roof and in, or a shove off the road', enter: enter('hijack') },
-      { key: 'run', name: 'a foot chase at night in the rain: over bins, benches and parked cars, round the posts and corners, people getting out of the way', enter: enter('run') },
-      { key: 'gang', name: 'one against a gang at night in the rain: they take turns, counters, grabs and throws, finishes on the street\'s things, weapons that break', enter: enter('gang') },
+      { key: 'hijack', proof: true, name: 'car to car at night in the rain: up beside a car of the traffic, a leap onto its roof and in, or a shove off the road', enter: enter('hijack') },
+      { key: 'run', proof: true, name: 'a foot chase at night in the rain: over bins, benches and parked cars, round the posts and corners, people getting out of the way', enter: enter('run') },
+      { key: 'gang', proof: true, name: 'one against a gang at night in the rain: they take turns, counters, grabs and throws, finishes on the street\'s things, weapons that break', enter: enter('gang') },
     ],
     pairs: [['night', 'brawl', 'a street brawl against the drive alone'], ['day', 'night', 'night in the rain against a dry midday'], ['night', 'chase', 'a chase in physics against the drive alone'], ['day', 'metro', 'the whole city against downtown alone']],
     path(t, cam) {
