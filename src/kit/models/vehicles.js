@@ -9,16 +9,14 @@
 import { Group, Mesh, Object3D, InstancedMesh, Matrix4, BoxGeometry, BufferAttribute, DynamicDrawUsage, DataTexture, RGBAFormat, NearestFilter, NoColorSpace } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SLIM, slim } from '../slim.js';
-import { pause, built, loading } from '../slices.js';
+import { pause, built, loading, need } from '../slices.js';
 import { material } from './materials.js';
 import { wear } from './wear.js';
-import { boxUV } from './props.js';
 import { pbr, surface } from '../hd3d.js';
 import { rng } from '../math.js';
-import { MAKERS as ROAD, KINDS as ROADS } from './vehicle-shapes.js';
-import { railcar, RAIL } from './vehicle-rail.js';
-import { boat, plane, helicopter, CRAFT } from './vehicle-craft.js';
-import { bike, BIKE_KINDS } from './vehicle-bike.js';
+import { MAKERS, KINDS, planned } from './vehicle-plan.js';
+import { canRun, run } from '../jobs.js';
+import { geosOf } from '../geo-wire.js';
 import { wheelGeo, wheelsetGeo, WHEEL_SURFACES } from './vehicle-parts.js';
 import { carPaint, carGlass } from './vehicle-looks.js';
 import { wearAndTear } from './vehicle-damage.js';
@@ -26,7 +24,6 @@ import { wreckable } from './vehicle-wreck.js';
 import { riders } from './vehicle-seats.js';
 import { looksOf } from '../looks.js';
 
-const MAKERS = { ...ROAD, bike, train: o => railcar(o.style, o), boat, plane, helicopter }, KINDS = { ...ROADS, bike: BIKE_KINDS, train: RAIL, ...CRAFT };
 const ROADGOING = new Set(['car', 'truck', 'bus', 'bike']), WRECKS = new Set(['boat', 'helicopter']);   // (what wears a car's looks and its wear and tear: dirt, rain, dents, glass that breaks)
 
 // how each drives on World3D.vehicle (chassis()): density (its weight against what it hits: a bus shoves a car aside), power
@@ -135,13 +132,11 @@ const LOOKS = {
     by: { jet: { colours: ['#7f878c', '#5d6a72', '#8a8f86'], trim: '#565c62', finish: 'matt' }, biplane: { colours: ['#b3261e', '#d9b520', '#27456b', '#d8d4c8'], trim: '#d8d4c8' }, twin: { trim: '#8d9296' } } },
 };
 
-// one shape (slots of geometry) into what a mesh needs: geometry with UVs, its material, aged
-function dress(shape, k, seed, age) {
+// one shape's surfaces (vehicle-plan.js: [slot, number in geos]..., their UVs on) into what a mesh needs: its material, aged
+function dress(list, geos, k, seed, age) {
   const out = [];
-  for (const [slot, g0] of shape.merged()) {
-    const m = new Mesh(boxUV(g0, 1), matOf(slot, k)), a = (AGES[slot] ?? 0) * age;
-    if (slot === 'wood') { const uv = g0.attributes.uv.array; for (let i = 0; i < uv.length; i += 2) uv[i] *= .3; }   // (long planks, not bricks of wood)
-    if (slot === 'boards' || slot === 'timber') { const uv = g0.attributes.uv.array; for (let i = 0; i < uv.length; i += 2) { uv[i] *= .5; uv[i + 1] *= .735; } }   // (a wagon's: boards 17 cm wide)
+  for (const [slot, gi] of list) {
+    const m = new Mesh(geos[gi], matOf(slot, k)), a = (AGES[slot] ?? 0) * age;
     if (a > 0) wear(m, { seed, split: false, edges: (k.finish === 'gloss' && slot === 'paint' ? .15 : .6) * a, dirt: .75 * a, ground: .45 });
     out.push({ slot, geo: m.geometry, mat: m.material, tris: m.geometry.attributes.position.count / 3 });
   }
@@ -184,11 +179,13 @@ function one(kind, opts, k, age) {
   const key = JSON.stringify([kind, opts, k, age]);
   let v = made.get(key);
   if (!v) {
+    // (its shape is worked out in a background worker while a thing is being made: vehicle-plan.js)
+    const sent = need('Models', 'vehicle|' + JSON.stringify([kind, opts]), () => canRun() && run('vehicle', { kind, opts }).then(r => ({ ...r, geos: geosOf(r.w) })));
     pause('Models');   // (while a card loads, a frame may go by before each new vehicle: slices.js)
-    const plan = MAKERS[kind](opts), road = ROADGOING.has(kind);
+    const pl = sent || planned(kind, opts), plan = pl.plan, road = ROADGOING.has(kind);
     const kk = road ? { ...k, inside: !!plan.inside, fit: [plan.size.length, plan.size.height, plan.clear].map(mm).join() } : k;
-    v = { plan, k: kk, body: dress(plan.body, kk, opts.seed, age), parts: {} };
-    for (const [name, p] of Object.entries(plan.parts || {})) v.parts[name] = dress(p.shape, kk, opts.seed + 7, age);
+    v = { plan, k: kk, body: dress(pl.body, pl.geos, kk, opts.seed, age), parts: {} };
+    for (const name of Object.keys(plan.parts || {})) v.parts[name] = dress(pl.parts[name], pl.geos, kk, opts.seed + 7, age);
     if (road) looks(v, kk, opts.seed);
     if (made.size >= 48 && !loading()) made.delete(made.keys().next().value);
     made.set(key, v); built();

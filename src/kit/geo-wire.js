@@ -65,3 +65,11 @@ export function geosOf(w) {
 export function wireCopy(w) {
   return { lists: w.lists.map(l => (l.stride ? { a: l.a.slice(), stride: l.stride } : { a: l.a.slice() })), attrs: w.attrs, geos: w.geos.map(g => g && { ...g, ud: structuredClone(g.ud) }) };
 }
+
+/** A short name for a typed array's contents, to the last bit (two 32-bit FNV-1a hashes and its length): for keys of work
+ * handed to a worker (slices.js need()), which must say everything the answer depends on. */
+export function digestOf(a) {
+  const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); let h = 2166136261, k = 5381;
+  for (let i = 0; i < u.length; i++) { h = Math.imul(h ^ u[i], 16777619); k = Math.imul(k, 33) ^ u[i]; }
+  return (h >>> 0).toString(36) + '.' + (k >>> 0).toString(36) + '.' + u.length;
+}
