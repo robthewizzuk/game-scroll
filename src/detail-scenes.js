@@ -938,10 +938,6 @@ function street({ gs, size }) {
       let done = false, err = null; City.ready(opts).then(() => { done = true; }, e => { err = e; done = true; });
       await until(draw, () => done); if (err) throw err; if (!done) throw new Error('the city\'s people were not sculpted in time'); ready = true;
     }
-    if (key === 'brawl' && !brawlReady) {
-      let done = false, err = null; human.ready(BRAWL).then(() => { done = true; }, e => { err = e; done = true; });
-      await until(draw, () => done); if (err) throw err; if (!done) throw new Error('the brawlers were not sculpted in time'); brawlReady = true;
-    }
     city?.dispose(); city = new City(v, opts); city.warm(); mode = key; sum.n = sum.ms = 0; sum.t = 0; sum.hour = -1;
     const build = performance.now() - t0;
     for (let i = 0; i < 4; i++) await draw();
@@ -1463,9 +1459,10 @@ function opencity({ gs, HD, size }) {
   const crateGeo = new T.BoxGeometry(.8, .8, .8), crateMat = gs.hd.pbr('#8a6a44', { rough: .8 });
   const sum = { n: 0, t: 1e9, city: 0, weather: 0, physics: 0, sky: 0, heading: 0, scare: 0, hits: 0, making: 0, made: 0, fight: 0, people: 0, blows: 0, blocked: 0, falls: 0 }, P = {}, Q = {}, ahead = new T.Vector3();
   // the brawl: four pairs who fight, and a ring of people who watch them (sculpted once, as the city's people are)
-  const PAIRS = Math.max(2, Math.round(4 * Math.sqrt(k))), WATCH = Math.max(4, Math.round(12 * k)), CLOTHES = ['#2a2a30', '#6a2a24', '#24405a', '#3a4a2a', '#5a5048', '#1e1e22'];
-  const BRAWL = Array.from({ length: PAIRS * 2 + WATCH }, (_, i) => ({ seed: 301 + i, body: CLOTHES[i % CLOTHES.length], ...(i % 4 === 3 ? { sex: 'f' } : {}) }));
-  let brawlReady = false, crowd = [], pairs = [], spot = null, rng = null;
+  // (the city's own people, City.folk: sculpted already for its pavements, so the brawl costs no more sculpting)
+  const PAIRS = Math.max(2, Math.round(4 * Math.sqrt(k))), WATCH = Math.max(4, Math.round(12 * k)), FOLK = City.folk;
+  const BRAWL = Array.from({ length: PAIRS * 2 + WATCH }, (_, i) => FOLK[(i * 5 + (i >> 2)) % FOLK.length]);
+  let crowd = [], pairs = [], spot = null, rng = null;
   // the whole city: four districts side by side with land and roads between, each made as the drive comes near it (gs.city Metro)
   const DISTRICTS = [['downtown', 6], ['oldtown', 5], ['suburb', 5], ['harbour', [5, 3]]].map(([style, b]) => ({ style, blocks: size < .15 ? 2 : Array.isArray(b) ? b.map(n => Math.max(2, Math.round(n * Math.sqrt(k)))) : Math.max(2, Math.round(b * Math.sqrt(k))) }));
   const drop = () => { for (const w of crowd) w.f.removeFromParent(); crowd = []; pairs = []; spot = null; gps?.dispose(); gps = null; for (const m of crates) m.removeFromParent(); crates = []; weather?.dispose(); weather = null; world?.dispose?.(); world = body = null; city?.dispose(); city = null; if (v.drops) v.drops.on = false; };
@@ -1475,10 +1472,6 @@ function opencity({ gs, HD, size }) {
     if (!ready) {   // (the people are sculpted the first time a phone meets them, and kept)
       let done = false, err = null; City.ready(opts).then(() => { done = true; }, e => { err = e; done = true; });
       await until(draw, () => done); if (err) throw err; if (!done) throw new Error('the city\'s people were not sculpted in time'); ready = true;
-    }
-    if (key === 'brawl' && !brawlReady) {
-      let done = false, err = null; human.ready(BRAWL).then(() => { done = true; }, e => { err = e; done = true; });
-      await until(draw, () => done); if (err) throw err; if (!done) throw new Error('the brawlers were not sculpted in time'); brawlReady = true;
     }
     drop(); mode = key;
     if (key === 'chase') { let done = false; gs.physics3d.loadPhysics3D().then(() => { done = true; }, () => { done = true; }); await until(draw, () => done); }
