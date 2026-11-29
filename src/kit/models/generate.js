@@ -895,7 +895,7 @@ function seeded(out, words, o) {
 // main material's recipe; a metal named is shiny metal in that metal's colour
 const THING_STUFF = {
   rust: 'rust', rusty: 'rust', rusted: 'rust', corroded: 'rust', runic: 'runes', rune: 'runes', runes: 'runes', crystal: 'crystal', crystalline: 'crystal',
-  quartz: 'crystal', glass: 'crystal', ice: 'crystal', icy: 'crystal', frozen: 'crystal', dragonscale: 'scales', scaled: 'scales', scales: 'scales', scaly: 'scales',
+  quartz: 'crystal', glass: 'crystal', ice: 'crystal', dragonscale: 'scales', scaled: 'scales', scales: 'scales', scaly: 'scales',
   reptile: 'scales', striped: 'stripes', stripes: 'stripes', stripy: 'stripes', candy: 'stripes', metallic: 'metal', metal: 'metal', forged: 'metal', iron: 'metal',
   steel: 'brushed', tin: 'brushed', stone: 'stone', granite: 'stone', rock: 'stone', marble: 'marble', brick: 'brick', masonry: 'brick', concrete: 'concrete',
   cement: 'concrete', wood: 'wood', wooden: 'wood', timber: 'planks', plank: 'planks', bark: 'bark', plastic: 'plastic', rubber: 'rubber',
@@ -1166,6 +1166,7 @@ function made(input, o) {
     if (!ch.boom && changesOf(said || text).boom) ch.boom = true;   // (words that say it explodes, read as a name: 'an explosive barrel' is the oil drum, 'a powder keg' a barrel; it explodes)
     if (nm) ch.prompt = ch.prompt.replace(mark, t.slice(nm.at, nm.at + nm.words).join(' '));
     if (!ch.style && said) { const own = new Set(nm ? t.slice(nm.at, nm.at + nm.words) : []); ch.style = styleOf(tokens(said).filter(w => !own.has(w)).join(' ')); }   // (a style word the word map read as another: 'low poly', 'poly' read as 'pole')
+    if (!ch.style) { const st = styleOf(said || text); if (st === 'magic' || st === 'enchanted' || st === 'legendary') { ch.style = st; ch.styleNamed = true; if (st === 'legendary' && !ch.shine) ch.shine = 1; } }   // (in its name too: 'a magic sword' the network knows is still magic: its sparkles, on its own colours and size, styleNamed)
     if (ch.prompt && ch.prompt !== text.toLowerCase().trim()) input = withPrompt(input, ch.prompt);
     let obj = make(input, { ...(ch.wear !== null && o.wear === undefined ? { ...o, wear: ch.wear } : o), said });
     obj.userData.generatedInput = withPrompt(input, text);
@@ -1444,8 +1445,9 @@ function wordsShow(spec, said) {
   if (c.moss) { w.moss = Math.max(w.moss ?? 0, .85); w.creep = Math.max(w.creep ?? 0, .8); }   // (moss on its sides too, in patches)
   if (c.snow) { w.snow = Math.max(w.snow ?? 0, .9); w.creep = Math.max(w.creep ?? 0, .6); }   // (and snow over its rims and shoulders)
   if (c.haunted) Object.assign(w, { edges: Math.max(w.edges ?? 0, .7), dirt: Math.max(w.dirt ?? 0, .9), moss: Math.max(w.moss ?? 0, .35) });
+  if (c.wear === true) { w.edges = Math.max(w.edges ?? 0, .65); w.dirt = Math.max(w.dirt ?? 0, .6); }   // (an old thing: its edges worn through, dirt in its hollows)
   if (c.ancient) { w.moss = Math.max(w.moss ?? 0, .5); w.creep = Math.max(w.creep ?? 0, .5); w.edges = Math.max(w.edges ?? 0, .6); w.dirt = Math.max(w.dirt ?? 0, .6); }   // (an ancient thing: worn, and moss in its hollows)
-  if (c.moss || c.snow || c.haunted || c.ancient) out.wear = { ...(out.domain === 'sculpt' ? { split: true } : {}), ...(c.moss && !c.haunted ? { edges: .3 } : {}), ...w };   // (a plain sculpt's few corners split up first, so the patches have points to sit on; a builder's walls have their own)
+  if (c.moss || c.snow || c.haunted || c.ancient || c.wear === true) out.wear = { ...(out.domain === 'sculpt' ? { split: true } : {}), ...(c.moss && !c.haunted ? { edges: .3 } : {}), ...w };   // (a plain sculpt's few corners split up first, so the patches have points to sit on; a builder's walls have their own)
   if (c.haunted && out.domain === 'building' && !COLOUR_WORD.test(said)) out.colour = HAUNTED_WALL;
   if (c.boom && out.domain === 'prop' && /^(barrel|drum|oildrum)$/.test(out.kind)) {
     out.kind = 'drum'; delete out.materials;

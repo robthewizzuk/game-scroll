@@ -2,14 +2,14 @@
 // 'tall', 'flat'), spikes, a glow, a shine, its age ('old', 'brand new'), what it is made of ('made of ice'), and two things
 // in one prompt ('a sword with a dragon on it', 'a cat on a table', 'a dog and a cat'). generate.js reads a prompt with
 // planOf(), builds what it names, and puts the changes on with change(). Kit use only.
-import { AdditiveBlending, Box3, BufferGeometry, CanvasTexture, Color, ConeGeometry, ExtrudeGeometry, Float32BufferAttribute, Group, LatheGeometry, Matrix4, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Path, Quaternion, Raycaster, SRGBColorSpace, Shape, ShapeGeometry, Sprite, SpriteMaterial, Vector2, Vector3 } from 'three';
+import { AdditiveBlending, Box3, BufferGeometry, CanvasTexture, Color, ConeGeometry, ExtrudeGeometry, Float32BufferAttribute, Group, LatheGeometry, Matrix4, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, OctahedronGeometry, Path, Quaternion, Raycaster, SRGBColorSpace, Shape, ShapeGeometry, Sprite, SpriteMaterial, Vector2, Vector3 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.js';
 import { material } from './materials.js';
 import { lookCopy } from '../looks.js';
 import { CREST_GRID, coverOf, crestFor, crestLayers, crestMask, isSymbol, silhouetteMask, weightOf } from './gen-crests.js';
-import { BROKEN, STYLE_HALO, STYLE_WORD, blocks, lowPoly, outline, restyle, retint, snap, styleOf } from './gen-styles.js';
+import { BROKEN, STYLE_HALO, STYLE_SPARKLE, STYLE_WORD, blocks, lowPoly, outline, restyle, retint, snap, styleOf } from './gen-styles.js';
 import { PATTERN_PHRASE, PATTERN_WORD } from './gen-patterns.js';
 
 // how much bigger each word makes a thing (all ways), and the words that stretch it one way
@@ -58,6 +58,7 @@ export function changesOf(text) {
   if (SHINY.test(t)) out.shine = 1; else if (MATTE.test(t)) out.shine = -1;
   out.moss = MOSSY.test(t); out.snow = SNOW_ON.test(t); out.fire = FIRE.test(t); out.boom = BOOM.test(t); out.haunted = HAUNTED.test(t);
   out.style = styleOf(t); out.broken = BROKEN.test(t); out.ancient = /\b(ancient|antique)\b/.test(t);
+  if (!out.shine && (out.style === 'frozen' || out.style === 'legendary')) out.shine = 1;   // (glazed with ice; polished)
   const o = t.search(OLD), n = t.search(NEW);
   if (o >= 0 || n >= 0) out.wear = o > n;
   for (const m of t.matchAll(NOT)) { if (/spik|thorn/.test(m[2])) out.spikes = false; else if (/glow/.test(m[2])) out.glow = false; else out.shine = 0; }
@@ -171,7 +172,7 @@ export function arrange(things, how = 'row', o = {}) {
 }
 
 const box = new Box3(), size = new Vector3(), mid = new Vector3();
-const boundsOf = o => { o.updateMatrixWorld(true); box.makeEmpty(); o.traverseVisible(m => { if (m.isMesh) box.expandByObject(m, true); }); return box.clone(); };
+const boundsOf = o => { o.updateMatrixWorld(true); box.makeEmpty(); o.traverseVisible(m => { if (m.isMesh && !m.userData.sparkles) box.expandByObject(m, true); }); return box.clone(); };   // (sparkles float round it: not its size)
 
 /**
  * Two things put together as a prompt said (planOf's `how`): a Group holding both, standing on y = 0. o.words: the
@@ -493,7 +494,7 @@ export function change(obj, c) {
   if (sx !== 1 || y !== 1 || sz !== 1) obj.scale.set(obj.scale.x * sx, obj.scale.y * y, obj.scale.z * sz);
   // a look that builds it again first (blocks, a few flat faces), then a break, so what follows lands on the new shape
   if (c.style === 'voxel' || c.style === 'pixel' || c.style === 'bricks') blocks(obj, c.style);
-  else if (c.style === 'lowpoly') lowPoly(obj);
+  else if (c.style === 'lowpoly' || c.style === 'paper') lowPoly(obj);
   if (c.broken && obj.userData.generatedSpec?.domain !== 'tree') snap(obj);
   if (c.spikes) spikes(obj);
   const small = c.style === 'robot' ? smallestOf(obj) : null;   // (a robot's smallest part is lit: its eye, its lamp)
@@ -515,7 +516,7 @@ export function change(obj, c) {
       if (c.shine < 0) { n.roughness = 1; n.metalness = Math.min(n.metalness ?? 0, .1); }
       if (c.haunted && n.color) retint(n, col => greyer(col, .4, .9).multiply(PALL));
       else if (c.wear === true && n.color && !(n.emissiveIntensity > .5 && n.emissive?.getHex())) aged(n, c.ancient);   // (old shows on any stuff, not only on paint that chips)
-      if (c.style) restyle(n, c.style, small === mat);
+      if (c.style && !c.styleNamed) restyle(n, c.style, small === mat);   // (a style in the thing's own name keeps its colours: styleNamed)
       return n;
     });
     m.material = Array.isArray(m.material) ? next : next[0];
@@ -525,20 +526,22 @@ export function change(obj, c) {
   if (c.fire) { flames(obj); halo(obj, HOT, 1.05, .45); obj.userData.fire = true; }
   if (c.glow) { halo(obj, vivid(c.colour || '#ffe2a0'), 1, .55); obj.userData.glow = { colour: '#' + new Color(c.colour || '#ffe2a0').getHexString() }; }
   else if (c.haunted) halo(obj, GHOST, 1.15, .3);
-  if (!c.glow && STYLE_HALO[c.style]) halo(obj, ...STYLE_HALO[c.style]);
+  if (!c.glow && !c.styleNamed && STYLE_HALO[c.style]) halo(obj, ...STYLE_HALO[c.style]);   // (no halo for a style in its name: a magic staff is not made bigger)
   if (c.style === 'cartoon') outline(obj);
+  if (c.style === 'frozen') { if (!c.snow && dom !== 'tree') snowCap(obj); icicles(obj); }   // (frost on what faces up, icicles hanging under)
+  if (STYLE_SPARKLE[c.style]) sparkles(obj, STYLE_SPARKLE[c.style]);
   return obj;
 }
 // a glow's colour at its most vivid (a pale crust glows gold, not grey-white)
 const vivid = col => { const h = { h: 0, s: 0, l: 0 }; new Color(col).getHSL(h); return new Color().setHSL(h.h, Math.max(h.s, .85), Math.min(Math.max(h.l, .55), .65)); };
-const HOT = '#ff6a1c', FLAME_CORE = '#ffd65a', GHOST = '#a8f0d0', PALL = new Color(.6, .62, .68), RUST = new Color('#7a4a2a'), VERDIGRIS = new Color('#5aa088'), MOSS = new Color('#5e6a44');
+const DUST = new Color('#8a8070'), HOT = '#ff6a1c', FLAME_CORE = '#ffd65a', GHOST = '#a8f0d0', PALL = new Color(.6, .62, .68), RUST = new Color('#7a4a2a'), VERDIGRIS = new Color('#5aa088'), MOSS = new Color('#5e6a44');
 // a colour with less of its colour and light (s, l: how much of each is kept)
 const _hsl = { h: 0, s: 0, l: 0 }, greyer = (col, s, l) => { col.getHSL(_hsl); return col.setHSL(_hsl.h, _hsl.s * s, _hsl.l * l); };
 // old: faded and duller, its metal browned with rust; ancient: older still, its metal green with verdigris, the rest mossy
 function aged(n, ancient) {
   if (!n.color) return;
   const metal = n.metalness > .5;
-  retint(n, col => { greyer(col, ancient ? .5 : .6, ancient ? .8 : .86); return metal ? col.lerp(ancient ? VERDIGRIS : RUST, ancient ? .42 : .35) : ancient ? col.lerp(MOSS, .22) : col; });
+  retint(n, col => { greyer(col, ancient ? .5 : .5, ancient ? .8 : .74); if (!metal && !ancient) col.lerp(DUST, .2); return metal ? col.lerp(ancient ? VERDIGRIS : RUST, ancient ? .42 : .35) : ancient ? col.lerp(MOSS, .22) : col; });
   if (metal) n.metalness = ancient ? .35 : .6;
   n.roughness = Math.min(1, Math.max(n.roughness ?? .5, metal ? .6 : .5) + .15);
 }
@@ -651,6 +654,46 @@ function snowCap(obj) {
   const uv = []; for (let i = 0; i < pos.length; i += 3) uv.push(pos[i] * 4, pos[i + 2] * 4); geo.setAttribute('uv', new Float32BufferAttribute(uv, 2));   // (laid on from above, four times a metre)
   const mesh = new Mesh(geo, typeof document === 'undefined' ? new MeshStandardMaterial({ color: '#f2f5f8', roughness: .85 }) : material('snow'));
   mesh.name = 'snow'; mesh.userData.snow = true; mesh.castShadow = false; mesh.receiveShadow = true;
+  obj.add(mesh);
+}
+// icicles hanging from what faces down or out on a thing's upper three quarters (an apple's lower slopes, a sword's guard, a
+// roof's eaves): thin cones of clear ice, longer and shorter
+function icicles(obj, count = 16) {
+  obj.updateMatrixWorld(true);
+  const meshes = []; obj.traverseVisible(m => { if (m.isMesh && m.geometry?.attributes?.position && !m.isSkinnedMesh && !m.userData.flames && !m.userData.spikes && !m.userData.snow && !m.userData.ice) meshes.push(m); });
+  if (!meshes.length) return;
+  const inv = obj.matrixWorld.clone().invert(), bb = boundsOf(obj), s = bb.getSize(new Vector3()), big = Math.max(s.x, s.y, s.z), lo = bb.min.y + s.y * .25;
+  const host = hostOf(meshes), sampler = new MeshSurfaceSampler(host).build(), nm = new Matrix4().copy(host.matrixWorld).invert().transpose();
+  let rnd = 0x1ce1c1e5; sampler.setRandomGenerator(() => ((rnd = Math.imul(rnd ^ (rnd >>> 15), 0x2c1b3c6d) >>> 0) / 4294967296));
+  const cones = [], sc = new Vector3(1 / obj.scale.x, 1 / obj.scale.y, 1 / obj.scale.z), DOWN = new Vector3(0, -1, 0);
+  for (let tries = 0; cones.length < count && tries < count * 12; tries++) {
+    sampler.sample(P, N); P.applyMatrix4(host.matrixWorld); N.transformDirection(nm);
+    if (N.y > .1 || P.y < lo) continue;
+    const h = big * (.08 + .09 * ((cones.length * 5) % 7) / 6), r = h * .17;
+    const g = new ConeGeometry(r, h, 6, 1); g.translate(0, h / 2 - r, 0); Q.setFromUnitVectors(UP, DOWN);
+    M4.compose(P.clone().applyMatrix4(inv), Q, S.copy(sc)); g.applyMatrix4(M4); cones.push(g.index ? g.toNonIndexed() : g);
+  }
+  if (!cones.length) return;
+  const geo = mergeGeometries(cones); cones.forEach(c => c.dispose());
+  const mesh = new Mesh(geo, new MeshStandardMaterial({ color: '#d8eefa', roughness: .06, metalness: 0, transparent: true, opacity: .9, emissive: '#8ac8e8', emissiveIntensity: .18 }));
+  mesh.name = 'icicles'; mesh.userData.ice = true; mesh.castShadow = false; mesh.receiveShadow = false;
+  obj.add(mesh);
+}
+// sparkles floating round a thing (a magic, an enchanted, a legendary one): little four-pointed stars on a shell a little
+// way out from it, unlit and added to what is behind; kept out of every later change, as flames are (userData.flames)
+function sparkles(obj, colour, count = 18) {
+  const bb = boundsOf(obj); if (bb.isEmpty()) return;
+  const inv = obj.matrixWorld.clone().invert(), s = bb.getSize(new Vector3()), c = bb.getCenter(new Vector3()), big = Math.max(s.x, s.y, s.z), stars = [];
+  for (let i = 0; i < count; i++) {
+    const y = 1 - (i + .5) / count * 2, r = Math.sqrt(Math.max(0, 1 - y * y)), a = i * 2.39996, k = .62 + .18 * ((i * 7) % 5) / 4, z = big * (.018 + .014 * ((i * 3) % 4) / 3);
+    const at = new Vector3(c.x + Math.cos(a) * r * (s.x * .5 + big * .12) * k * 1.3, c.y + y * (s.y * .5 + big * .1) * k * 1.15, c.z + Math.sin(a) * r * (s.z * .5 + big * .12) * k * 1.3);
+    if (at.y < bb.min.y + z) continue;   // (none in the ground)
+    for (const [sx, sy] of [[.28, 1], [1, .28]]) { const g = new OctahedronGeometry(z, 0); g.scale(sx, sy, .28); M4.compose(at.clone().applyMatrix4(inv), Q.identity(), S.set(1 / obj.scale.x, 1 / obj.scale.y, 1 / obj.scale.z)); g.applyMatrix4(M4); stars.push(g); }
+  }
+  if (!stars.length) return;
+  const geo = mergeGeometries(stars); stars.forEach(g => g.dispose());
+  const mesh = new Mesh(geo, new MeshBasicMaterial({ color: colour, transparent: true, opacity: .95, blending: AdditiveBlending, depthWrite: false }));
+  mesh.name = 'sparkles'; mesh.userData.flames = true; mesh.userData.sparkles = true; mesh.castShadow = false; mesh.receiveShadow = false; mesh.renderOrder = 1; mesh.raycast = () => {};
   obj.add(mesh);
 }
 // the biggest part of a thing by its surface (a sword's blade, a car's body)

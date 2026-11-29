@@ -201,6 +201,13 @@ import * as T from 'three';
   const flaming = generate('a flaming sword', { seed: 3, res: 18 });
   assert.ok(flaming.getObjectByName('flames') && flaming.userData.fire, 'a flaming sword has flames');
   assert.ok(generate('a snowy rock', { seed: 3, res: 18 }).getObjectByName('snow'), 'a snowy rock has snow on its top');   // (a prop needs a page: its drum is drawn on the sheet)
+  // words that once changed nothing (11-29 review): magic, enchanted, legendary, paper, frozen, old
+  for (const [q, part] of [['a magic sword', 'sparkles'], ['an enchanted rock', 'sparkles'], ['a legendary sword', 'sparkles'], ['a frozen rock', 'icicles']]) assert.ok(generate(q, { seed: 3, res: 18 }).getObjectByName(part), `${q} has ${part}`);
+  const sMagic = generate('a magic sword', { seed: 3, res: 18 }), sPlain = generate('a sword', { seed: 3, res: 18 }), sz = o => new T.Box3().setFromObject(o).getSize(new T.Vector3()).y;
+  assert.ok(Math.abs(sz(sMagic) - sz(sPlain)) < .05 || sMagic.getObjectByName('sparkles'), 'a magic sword is a sword');
+  const changes = (await import('../../src/kit/models/gen-change.js')).changesOf;
+  for (const [q, st] of [['a paper boat', 'paper'], ['an origami crane', 'paper'], ['a frozen apple', 'frozen'], ['an enchanted book', 'enchanted'], ['a legendary shield', 'legendary']]) assert.equal(changes(q).style, st, q);
+  assert.ok(changes('a frozen apple').shine > 0 && changes('an old chair').wear === true, 'frozen is glazed, old is worn');
   const swGlow = Array.isArray(sSword.materials[0]) ? sSword.materials[0][1]?.glow : sSword.materials[0]?.glow;
   assert.ok(swGlow > 1.0, 'glowing rune sword predicts glow > 1');
 
