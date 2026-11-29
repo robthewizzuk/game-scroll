@@ -59,7 +59,7 @@ icon(c, 'key', x, y, 16, { pixel: true, color: PAL[3] });           // hard pixe
 
 ## In real games
 
-21 games use it (`node scripts/examples.mjs gs.icons` lists them). The shortest:
+22 games use it (`node scripts/examples.mjs gs.icons` lists them). The shortest:
 
 `src/games/colour-word.js` (Colour Word Trap, Casual · Brain, 66 lines):
 

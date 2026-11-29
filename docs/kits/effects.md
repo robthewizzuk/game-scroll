@@ -52,7 +52,7 @@ feel.score(x, y, 50); feel.win(x, y); feel.lose(); feel.click(); feel.play(zzfxN
 
 ## In real games
 
-202 games use it (`node scripts/examples.mjs gs.effects` lists them). The shortest:
+203 games use it (`node scripts/examples.mjs gs.effects` lists them). The shortest:
 
 `src/games/colour-flood.js` (Colour Flood, Pocket · Puzzle, 47 lines):
 

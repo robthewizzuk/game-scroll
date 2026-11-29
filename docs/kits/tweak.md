@@ -45,7 +45,7 @@ range). [Feel words](feel-words.md) says which knob each word moves, and the usu
 
 ## In real games
 
-21 games use it (`node scripts/examples.mjs gs.tweak` lists them). The shortest:
+22 games use it (`node scripts/examples.mjs gs.tweak` lists them). The shortest:
 
 `src/games/fast-maths.js` (Fast Maths, Pocket · Brain, 135 lines):
 

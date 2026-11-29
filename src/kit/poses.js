@@ -33,6 +33,7 @@ import { Lead } from './lead.js';
 // the manner of the person whose poses are being mixed (manner.js): how their walk swings its arms and hips, read by gait() below
 let MAN = null;
 export { person, Face, shapes, visemes, FACE_SHAPES } from './skin.js';
+export { MotionMatch, library as motionLibrary, springs as motionSpring } from './motion-match.js';
 
 const JOINTS = ['hips', 'spine', 'head', 'armL', 'foreL', 'handL', 'armR', 'foreR', 'handR', 'legL', 'shinL', 'footL', 'legR', 'shinR', 'footR'];
 // a full skeleton (gs.models.human's) has joints between those: the rig works most of them out by itself (fill())

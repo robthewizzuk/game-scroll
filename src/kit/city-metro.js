@@ -21,7 +21,7 @@
 // only its own streets and buildings: the 0.5 s a city takes to make is mostly its people being shaped.
 
 import { Group, Mesh } from 'three';
-import { City, layout, routeOn, roadOn, farColours, cityCrowd, cityFolkNeed, cityWarmers, FACADES, STYLES, LANE, KERB, TIER, Quads } from './city.js';
+import { City, layout, routeOn, roadOn, farColours, cityCrowd, cityFolkNeed, cityWarmers, FACADES, STYLES, LANE, KERB, TIER, Quads, groundAt } from './city.js';
 import { MetroCars, MetroPeople } from './city-metro-cars.js';
 import { Ears } from './sound.js';
 import { Skyline, Standins } from './city-far.js';
@@ -480,7 +480,7 @@ export class Metro {
   /** Which district's plan a road edge is of (gs.city Wanted reads the junctions of the edge the player is on). */
   planOf(e) { return this.cars.planOf(e); }
   /** The height a car at x, z drives at: 0 in a district, else the road there (the deck of a bridge it is on, the floor of a tunnel), or the land. y: its height now. */
-  carY(x, z, y = 0) { return this.districtAt(x, z, 0) ? 0 : this.ways.surface(x, z, y + .6) - .05; }
+  carY(x, z, y = 0) { const d = this.districtAt(x, z, 0); return d ? groundAt(d.plan, x, z) : this.ways.surface(x, z, y + .6) - .05; }   // (a hillside district's slope)
   /**
    * Something that happened ({ kind, at, car, person, by, power }), for everything that reads metro.events next frame: told to
    * the made district it happened in (its people look, run or phone it in), else kept by the big city.

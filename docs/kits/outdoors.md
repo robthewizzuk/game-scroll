@@ -215,7 +215,26 @@ More in docs/maker-kit.md: "The open sea and its shore", "Weather that changes t
 
 ## In real games
 
-1 game uses it (`node scripts/examples.mjs gs.outdoors` lists them). The shortest:
+2 games use it (`node scripts/examples.mjs gs.outdoors` lists them). The shortest:
+
+`src/games/forge.js` (Forge, ground, 793 lines):
+
+```js
+const { Sky } = gs.sky;
+const { Land, Wind } = gs.outdoors;
+// …
+  });
+  wind = new Wind({ x: 1.4, z: .5, gust: .3, gustSize: 30, sway: .08, grass: .5 });
+// …
+  const hills = (x, z) => { const k = smooth(13, 30, Math.hypot(x, z)); return k * (3 + 1.8 * Math.sin(x * .11 + 1) + 1.4 * Math.sin(z * .14 + 2)); };
+  land = new Land({ kind: hills, size: 110, segments: 88, bumps: false, material: pbr('#ffffff', { tex: grass, rep: [44, 44], rough: .95 }) });
+// …
+  };
+  v.onTier(T => { land.meadow(false); const r = MEADOW[T?.name]; if (r) land.meadow({ ...r, height: .2, colours: ['#4f7a2c', '#6f9a3a', '#9aa648'], wh
+// …
+      feel.update(dt); kb.update(dt);
+      land.update(dt, v.cam); sky.update(dt);
+```
 
 `src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
 

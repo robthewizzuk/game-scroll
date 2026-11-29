@@ -4518,6 +4518,43 @@ export interface PosesPart {
   person(o?: { body?: string; skin?: string; legs?: string; shoes?: string; hair?: string | null; eyes?: string; lips?: string; sleeves?: 'long' | 'short'; girth?: number; mat?: (colour: string) => Loose; scale?: number; shadows?: boolean }): Loose & { rig: RigT; face: FaceT; mesh: Loose; bones: Record<string, Loose> };
   Face: CharactersPart['Face']; shapes: CharactersPart['shapes']; visemes: CharactersPart['visemes']; FACE_SHAPES: string[];
   figure(o?: { body?: string; skin?: string; legs?: string; shoes?: string; hair?: string; mat?: (colour: string) => Loose; scale?: number; shadows?: boolean }): Loose;
+  /**
+   * Motion matching: starts, stops and turns that look captured, from moves made in code. A library of the lifelike walks, jogs
+   * and runs played along starts, stops, turns of 45 to 180 degrees, circles and changes of speed (each frame posed knowing the
+   * course ahead, its steps really taken) is searched ten times a second for the frame that best fits where the stick says to
+   * go over the next 0.7 s, how fast they go now and where their feet are and in their stride; a jump is carried over and dies
+   * away (nothing pops). A rig with steps of its own (gs.models.human) takes them over it; any other has its feet locked where
+   * they are put down. Make it in make() (the library takes about half a second, once):
+   *   const mm = new gs.poses.MotionMatch(person.rig);
+   *   const m = mm.step(dt, { x: stickX * 5, z: stickY * 5 });   // the velocity wanted, m/s
+   *   person.position.set(m.x, 0, m.z); person.rotation.y = m.yaw; person.rig.update(dt, { speed: m.speed });
+   * o: half (the velocity spring's half-life, .22 s), faceHalf (.14), every (seconds between searches, .1), blend (half-life of
+   * a jump dying away, .1), at { x, z, yaw } (where they stand), keep (.8: how much better a jump must be than playing on),
+   * make / key (a figure to make the library with, and the name it is kept under: people of another build).
+   */
+  MotionMatch: new (rig: RigT, o?: { half?: number; faceHalf?: number; every?: number; blend?: number; at?: { x: number; z: number; yaw?: number } | null; keep?: number; keepBy?: number; make?: (() => Loose) | null; key?: string; library?: MotionLibraryT | null }) => MotionMatchT;
+  /** The library MotionMatch searches (made once a key: frames, how long it took, its courses' names). */
+  motionLibrary(o?: { half?: number; faceHalf?: number; make?: (() => Loose) | null; key?: string }): MotionLibraryT;
+  /** The controller's two springs, for a game moving someone else the same way: velocity moves s { x, z, vx, vz, ax, az } towards the speed (gx, gz) with half-life half; heading moves s { yaw, w } towards goal, the short way round. Both return s. */
+  motionSpring: {
+    velocity(s: { x: number; z: number; vx: number; vz: number; ax: number; az: number }, gx: number, gz: number, half: number, dt: number): { x: number; z: number; vx: number; vz: number; ax: number; az: number };
+    heading(s: { yaw: number; w: number }, goal: number, half: number, dt: number): { yaw: number; w: number };
+  };
+}
+export interface MotionLibraryT { readonly frames: number; readonly ms: number; readonly courses: string[]; readonly joints: string[]; readonly feet: Uint8Array; readonly poses: Float32Array; readonly drawn: Float32Array }
+export interface MotionMatchT {
+  /** One frame: want, the velocity wanted (m/s, world x and z); face: a heading to face (radians, as rotation.y; default the way they go). Where the person is now, the way they face, and how fast they go. */
+  step(dt: number, want?: { x: number; z: number }, face?: number | null): { x: number; z: number; yaw: number; speed: number; vx: number; vz: number };
+  /** Puts them somewhere at once, standing still. */
+  place(x: number, z: number, yaw?: number): MotionMatchT;
+  /** Hands the rig back to its own moves (its sway and steps): play() another move after. */
+  stop(): MotionMatchT;
+  readonly state: { x: number; z: number; yaw: number; speed: number };
+  /** The library course the frame playing comes from (for a test or a look). */
+  readonly course: string;
+  readonly lib: MotionLibraryT;
+  /** Searches made, frames jumped to, and the time spent searching (ms in all). */
+  readonly searches: number; readonly jumps: number; readonly ms: number;
 }
 export interface DestructionPart {
   shatter(mesh: Loose, o?: { pieces?: number; at?: P3; flat?: boolean; inside?: Loose; /** Left out: the World3D the game made; false: none. */ world?: Loose | false; push?: number; seed?: number; density?: number; radius?: number }): Loose[];
@@ -5136,7 +5173,16 @@ export interface CityPlan {
   /** A marina's piers and the fingers off them (boxes { x0, x1, z0, z1, y }). */
   marina?: { piers: Loose[]; fingers: Loose[] };
   /** Reeds round the ponds. */ reeds?: { x: number; z: number; s: number }[];
+  /** A hillside's ground (style hill): each cross street level at its own height (rise metres a street, up away from the water: up -1 climbs towards -z), climbing steadily between them; gs.city groundAt(plan, x, z) reads it. */
+  hill?: { rise: number; zs: number[]; wz: number[]; up: 1 | -1 };
+  /** Narrow ways between the towers (style alleys). */ alleys?: { x0: number; x1: number; z0: number; z1: number }[];
+  /** The night market's streets (style market): the cross street's row, its z and its edges; stalls: how many stalls (on the buildings: CityBuilding.stalls). */
+  markets?: { row: number; z: number; edges: number[] }[]; stalls?: number;
+  /** Roofs a runner can cross: buildings a and b side by side, from a spot on a's roof to one on b's, the gap between them and how much higher b is. */
+  roofHops?: { a: number; b: number; from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number }; gap: number; rise: number }[];
 }
+/** A plan laid out by hand (layout({ hand })): block widths west to east (x) and north to south (z), the road widths between and round them (one more than the blocks), each block's kind by rows north to south ('b' buildings, 'p' a park, 'z' a plaza) and the floors of a block's buildings (0: the style's). */
+export interface CityHandPlan { x: number[]; z: number[]; streets?: { x?: number[]; z?: number[] }; kinds?: string[]; floors?: number[][] }
 /** A marina's berth: where a boat lies (x, z at the water, heading out to the open water), its length and width, and its pier. */
 export interface CitySlip { x: number; y: number; z: number; heading: number; len: number; width: number; pier: number }
 /**
@@ -5159,6 +5205,10 @@ export interface CityBuilding {
   doorway?: CityDoorway | null;
   /** The room behind the door while gs.city Interiors has it made, else null. */
   room?: CityRoom | null;
+  /** On a hillside: the ground at its front (its ground floor stands on it) and the lowest ground under it (its walls reach down to it). */
+  gy?: number; foot?: number;
+  /** Market stalls in front of it (style market): a table under an awning on the pavement, y its foot, n the way out to the street. */
+  stalls?: { x0: number; x1: number; z0: number; z1: number; y: number; n: 1 | -1; col: string; goods: number }[];
 }
 export interface CityDoorway { s: 0 | 1 | 2 | 3; t0: number; t1: number; x: number; z: number; ax: number; az: number; tx: number; tz: number; nx: number; nz: number; w: number; h: number; y: number; glass: boolean; shed: boolean; storey: number }
 /** A spot in a room: where to stand or sit, and which way to face (turn, radians, as a person's rotation.y). */
@@ -5658,6 +5708,8 @@ export interface CityPart {
     /** A wet night on a Next Gen view (default on): water running in the gutters once the street is wet through, steam out of the drains at night (more when wet; the budget governor may turn it off); false: neither; { gutters, steam } for one. */ wet?: boolean | { gutters?: boolean; steam?: boolean };
     /** Neon tubes and lit shop signs light what is round them at night (default: on WebGPU, where the lights are clustered; true: on WebGL too, where they take the few lights from the street lamps; false: they only glow). */ signs?: boolean;
     /** The weather the city is out in (default: the gs.sky Weather the game made): its gutters and steam read it, and its full people are watched for rain. */ weather?: Loose;
+    /** Umbrellas up over a little over half the people walking or waiting in the rain (Next Gen, with the crowd; default true). */ brollies?: boolean;
+    /** How many of the nearest people are full people (gs.models humans with Reactions; default by the machine: 3 on a fast phone, 20 on a PC or the Ally; the budget governor's 'full people' thins them). */ full?: number;
     /** Street dressing and depth on the fronts (ledges, balconies, shop signs with made-up names, kerbs, drains, name signs, bins, wires, roof huts...; default true). */ dress?: boolean;
     /** Parked cars along the kerbs wide enough for them, solid to collide() (default: on a Next Gen view). */ parked?: boolean;
     /** The ground painted round the camera with no repeats (patches, cracks and tar lines in the asphalt, slabs in a bond, stains, oil under parked cars, skid marks), read in place of the tiled ground pictures (default: on a Next Gen view). */ paint?: boolean;
@@ -5788,8 +5840,10 @@ export interface CityPart {
    */
   Town: new (view: Loose, o?: { plan?: TownPlan | TownPlanOptions; seed?: number; kind?: 'village' | 'castle'; houses?: number; name?: string; ground?: (x: number, z: number) => number; world?: Loose | false; floor?: boolean; clock?: Loose; sky?: Loose; lamps?: boolean; materials?: { road?: Loose; square?: Loose; field?: Loose; grass?: Loose }; link?: boolean }) => Town3D;
   /** The plan alone, as plain numbers (no 3D): for a map, a route or your own drawing. */
-  layout(o?: { seed?: number; blocks?: number | [number, number]; style?: string | Record<string, Loose>; side?: 'right' | 'left'; climate?: CityClimate; [style: string]: Loose }): CityPlan;
-  /** City styles (copy one and change it: { ...STYLES.oldtown, floors: [2, 4] }). beach: pastel art-deco hotels lit with neon at night, a palm promenade and a sandy beach with parasols, loungers and lifeguard huts down into the surf; marina: towers on a quay with piers and berths for boats; glades: a low wetland town round ponds with reeds and bald cypresses. */
+  layout(o?: { seed?: number; blocks?: number | [number, number]; style?: string | Record<string, Loose>; side?: 'right' | 'left'; climate?: CityClimate; /** Blocks, streets, kinds and heights laid out by hand (the rest from the style and seed). */ hand?: CityHandPlan; [style: string]: Loose }): CityPlan;
+  /** How high a plan's ground is at x, z (no kerb): 0 in a flat city, the slope of a hillside (plan.hill). */
+  groundAt(plan: CityPlan, x: number, z: number): number;
+  /** City styles (copy one and change it: { ...STYLES.oldtown, floors: [2, 4] }). hillside: a dense harbour hill of tall narrow towers, terraced streets climbing from the water, alleys, a night market under awnings and roofs close enough to cross. beach: pastel art-deco hotels lit with neon at night, a palm promenade and a sandy beach with parasols, loungers and lifeguard huts down into the surf; marina: towers on a quay with piers and berths for boats; glades: a low wetland town round ponds with reeds and bald cypresses. */
   STYLES: Record<CityStyleName, Record<string, Loose>>;
   /** The climates: what grows in the streets and parks, and the colour and hills of the land round. */
   CLIMATES: Record<CityClimate, { street: Record<string, number>; park: Record<string, number>; grass: string; hills: number }>;
@@ -5805,7 +5859,7 @@ export interface CityDistrict { name: string; style: string; plan: CityPlan; rec
  */
 export interface CityRoad { id: number | string; a: CityDistrict | Loose; b: CityDistrict | Loose; from: Loose; to: Loose; points: [number, number][]; at: number[]; len: number; width: number; lanes: number; speed: number;
   y: Float32Array; kind: Uint8Array; bridges: { s0: number; s1: number }[]; tunnels: { s0: number; s1: number }[]; ring?: boolean; loop?: boolean; median?: boolean; ramp?: boolean; ringS?: number; join?: 1 | -1 }
-export type CityStyleName = 'downtown' | 'oldtown' | 'harbour' | 'suburb' | 'beach' | 'marina' | 'glades';
+export type CityStyleName = 'downtown' | 'oldtown' | 'harbour' | 'suburb' | 'beach' | 'marina' | 'glades' | 'hillside';
 export type CityClimate = 'temperate' | 'tropical' | 'wetland';
 export interface CityMetro {
   /** The water of every district and between them (rivers, the bay, the sea), as one: what swimmers, boats and the rain find. Null with no water. */ water: CityWater | null; /** With { sea }: the gs.outdoors Sea drawn for it. */ sea: Loose | null;
@@ -5936,7 +5990,17 @@ export interface CityWorld {
     /** Has someone look at a point and phone it in (a 'call' event with about when they finish). */ report(person: CityPerson, at: { x: number; z: number }, about?: Loose): Loose;
     /** The driver gets out of a car and stands looking at it, then calls it in. */ fromCar(car: CityCar): Loose;
     /** Someone at x, z, walking off from there (the furthest person brought here). */ join(x: number, z: number): CityPerson;
-    /** A full person now (Next Gen): { body, react }. */ promote(person: CityPerson): { body: Loose; react: Loose } | null; demote(person: CityPerson): Loose };
+    /** A full person now (Next Gen): { body, react }. */ promote(person: CityPerson): { body: Loose; react: Loose } | null; demote(person: CityPerson): Loose;
+    /**
+     * A ring gathers to watch (a fight in the street): up to n people (14) from within `from` metres (45) walk over and stand r metres
+     * round it (4.5), two deep if need be, facing it for t seconds (12), a share filming it on their phones (film .35), some cheering
+     * (cheer .3). Called again on the same spot (within 3 m) it keeps them and tops it up. city.event({ kind: 'fight', at }) does it too.
+     */
+    gather(at: { x: number; z?: number; y?: number }, o?: { r?: number; n?: number; t?: number; film?: number; cheer?: number; from?: number }): CityPerson[];
+    /** The ring watching now ({ x, z, list }), or null. */ gathering?: { x: number; z: number; list: CityPerson[] } | null;
+    /** The hawkers behind the market stalls (crowd members, Next Gen). */ hawks: Loose[];
+    /** The umbrellas (Next Gen): n up this frame. */ brollies: { n: number; mesh: Loose } | null;
+    /** The full people now. */ fulls: Set<CityPerson> };
   /** What happened last frame (crashes, wrecks, knocks, calls, bangs, and anything a game or kit added with event()). */
   events: CityEvent[];
   /** Adds something that happened, for everything that reads city.events next frame. */
