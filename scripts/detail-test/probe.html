@@ -49,7 +49,7 @@ window.prep = async () => {
 // what the chip was asked to make in a frame (shaders, pipelines, textures): counted, so a long frame can say why
 const EV = { n: 0, list: [] }, note = (what, more = '') => { EV.n++; EV.list.push(what + (more ? ' ' + more : '')); };
 function tap() {
-  const G = GPU && window.__probeGpu, dev = G?.r.backend?.device; if (!dev || dev.__tapped) return; dev.__tapped = true;
+  const G = GPU ? window.__probeGpu : null, dev = G?.r?.backend?.device; if (!dev || dev.__tapped) return; dev.__tapped = true;
   for (const k of ['createShaderModule', 'createRenderPipeline', 'createRenderPipelineAsync', 'createComputePipeline', 'createComputePipelineAsync', 'createTexture', 'createBuffer']) {
     const f = dev[k].bind(dev); dev[k] = (d, ...a) => { note(k, k === 'createTexture' ? `${d.size?.width ?? d.size?.[0]}x${d.size?.height ?? d.size?.[1]} ${d.format}` : k === 'createBuffer' ? String(d.size) : (d.label || '')); return f(d, ...a); };
   }

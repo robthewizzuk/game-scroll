@@ -844,6 +844,19 @@ async function scenes(b) {
     && gl.text.includes('\n  = of GSSR as games have it: the sharp history read 20% · the flicker hold 10% · Qualcomm\'s SGSR 2 as it was would be 50%')
     && !/the same triangles|chip time/.test(gl.text) && /\n  = GSSR's parts: not compared \(this phone does not tell the chip's time by pass/.test(gl.blind),
     'GSSR\'s runs are set against each other by their passes\' share of the passes that stay the same, and each part is told as a share of GSSR', JSON.stringify(gl));
+  if (process.env.SHOTS) require('fs').writeFileSync(process.env.SHOTS + '/scenes-report.txt', sc.text);
+  await q.done();
+}
+
+/* ---------- the engine test scenes one at a time: a scene alone, ray tracing alone, the hair alone and GSSR's runs (a job of its own on GitHub, beside the tour) ---------- */
+async function scenesAlone(b) {
+  console.log('\nEngine test scenes, one at a time');
+  const q = await open(b, { width: 240, height: 320, dpr: 1 });
+  await q.game('bunker-breakout');
+  // the village flown once alone first, on the small screen, as the full tour does before it in the same app: its surfaces are made
+  // in that run and kept for the timed one below
+  const warm = await q.evaluate(async () => { const r = await __gs.tour({ scenes: true, seconds: 1, size: .1, only: ['village'] }); return { n: r.scenes.length, error: r.scenes[0]?.error || null, note: r.scenes[0]?.modes.find(m => m.key === 'on')?.note || '' }; });
+  check(warm.n === 1 && !warm.error && /^\d+ surfaces made of [\d,]+ triangles$/.test(warm.note), 'the village alone makes its walls and roofs into real triangles', JSON.stringify(warm));
   // one scene alone, on a bigger screen: in a picture that small a brick's depth is under a pixel, and a surface is then drawn as flat as before.
   // Each of its timed frames is held up for over half a second, which is what a slow build machine's are at this size. They are frames
   // all the same: they used to be taken for the phone having gone to another app, the run's clock stood still, and this step ran for
@@ -867,7 +880,6 @@ async function scenes(b) {
   // (a run times every frame after its first: one fewer where the phone was away)
   check(one.modes[0]?.frames === one.plays[0] - 2 && one.modes[1]?.frames === one.plays[1] - 1,
     'time spent in another app in the middle of a run is nobody\'s frame', JSON.stringify(one));
-  if (process.env.SHOTS) require('fs').writeFileSync(process.env.SHOTS + '/scenes-report.txt', sc.text);
   // ray tracing alone: only the hall, flown as in the engine test scenes; drawn with WebGL it has no ray traced run, and the report says so
   // (back on the small screen: at 720 x 960 the software renderer draws a frame in a quarter of a second)
   await q.setViewportSize({ width: 240, height: 320 }); await q.waitForTimeout(400);
@@ -1428,7 +1440,7 @@ async function updates(b) {
 (async () => {
   const server = await (await import('vite')).preview({ preview: { port: 4184 } });
   const b = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), only = process.argv.slice(2);
-  const parts = { awake, touch, pixels, music, saves, fonts, looks, tour, scenes, loading, ready, asleep, oldweb, reports, qa, updates };
+  const parts = { awake, touch, pixels, music, saves, fonts, looks, tour, scenes, 'scenes-alone': scenesAlone, loading, ready, asleep, oldweb, reports, qa, updates };
   const unknown = only.map(n => n.replace(/^-/, '')).filter(n => !parts[n]);
   if (unknown.length) { console.log(`no part called ${unknown.join(', ')}: the parts are ${Object.keys(parts).join(', ')}`); process.exit(1); }
   const want = only.filter(n => !n.startsWith('-')), skip = only.filter(n => n.startsWith('-')).map(n => n.slice(1));

@@ -499,21 +499,28 @@ jobs:
         run: npm run build:bundled
 
       - name: The app around a game (awake, touch, pixels, soundtrack, phone save, tour, loading...)
-        run: node scripts/app-test.cjs -scenes
+        run: node scripts/app-test.cjs -scenes -scenes-alone
 
       - name: Sound (ready-made sounds, limiter, instruments, music clock, shaped speech)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node scripts/sound-test.cjs
 
   # The engine test scenes (src/detail-tour.js) flown by the phone test tour, each detail system off and on:
-  # 18 scenes drawn small in software, one alone on a bigger screen with frames held over half a second, ray
-  # tracing alone (scripts/app-test.cjs scenes). About 6 minutes, so a machine of its own. Runs when the app
+  # 22 scenes drawn small in software (scripts/app-test.cjs scenes); and on a second machine one alone on a bigger
+  # screen with frames held over half a second, ray tracing alone, the hair alone and GSSR's runs (scenes-alone).
+  # The tour took 10 to 16 minutes on GitHub's machines in 2026-11, so it has a machine of its own. Runs when the app
   # shell, the tour or the scenes change (not for the sound and 2D look files that only "app" needs).
   app-scenes:
     needs: plan
     if: needs.plan.outputs.app-scenes == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # (two machines: the whole tour, then the scenes one at a time; the tour alone took 10 to 16 minutes there in 2026-11)
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['scenes', 'scenes-alone']
+    name: app-scenes (${{ matrix.part }})
     steps:
       - uses: actions/checkout@v7
 
@@ -524,7 +531,7 @@ jobs:
         run: npm run build:bundled
 
       - name: The engine test scenes
-        run: node scripts/app-test.cjs scenes
+        run: node scripts/app-test.cjs ${{ matrix.part }}
 
   # Shared game links: opens the streamed web app from a link to one game (?g=<id>) on quick, slow and
   # stale connections; that game must be the first card and the one Play starts, and a link to a game

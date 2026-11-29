@@ -85,8 +85,9 @@ const SLOW = [
     verify: ["node scripts/upscale-compare.cjs --webgpu --scenes '${{ matrix.scenes }}'", "scenes: 'still,camera-moves,box-moves'", "scenes: '=anti-aliasing,=anti-aliasing-still,textured-still'", "scenes: '=anti-aliasing-box,textured-camera'", "scenes: 'pane-moves,smoke-drifts,rain-falls'", "scenes: '=still,size-step,cut-,flash'"] },
   { job: 'sgsr-webgl', part: 'sgsr-webgl', github: 'about 10 min', run: ['node scripts/upscale-compare.cjs --warm 80 --modes plain,sgsr2,sgsr2-plain'] },
   { job: 'talk', part: 'talk', github: 'about 4 min', run: ['npm run talk-test -- --browser'] },
-  { job: 'app', part: 'app', github: 'about 9 min', run: ['npm run build:bundled', 'node scripts/app-test.cjs -scenes', 'node scripts/sound-test.cjs'] },
-  { job: 'app-scenes', part: 'app-scenes', github: 'about 12 min', run: ['npm run build:bundled', 'node scripts/app-test.cjs scenes'] },
+  { job: 'app', part: 'app', github: 'about 9 min', run: ['npm run build:bundled', 'node scripts/app-test.cjs -scenes -scenes-alone', 'node scripts/sound-test.cjs'] },
+  { job: 'app-scenes', part: 'app-scenes', github: '2 machines, 10 to 16 min and about 8 min', run: ['npm run build:bundled', 'node scripts/app-test.cjs scenes', 'node scripts/app-test.cjs scenes-alone'],
+    verify: ['npm run build:bundled', 'node scripts/app-test.cjs ${{ matrix.part }}', "part: ['scenes', 'scenes-alone']"] },
   { job: 'share-link', part: 'share-link', github: 'about 3 min', run: ['node scripts/share-link.mjs', 'node scripts/web-test.mjs'] },
 ];
 // Jobs of the workflow that are not in SLOW, and why (for --verify).

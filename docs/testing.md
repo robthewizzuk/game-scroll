@@ -153,7 +153,7 @@ the uniqueness check on the changed games (`unique.mjs --since`), and then smoke
 Brains, the AI playtester and budget on the changed games (plus a sample of engine-heavy games when shared code
 changes), dealt out over up to three machines by how long each game takes (`pick-games.mjs --deal`: Long Shadow
 and the swept Console games count for most). The slower checks run only when their parts change, each on a machine of its own:
-`app-test.cjs -scenes` and `sound-test.cjs` ("app"), `app-test.cjs scenes` ("app-scenes"), `close-up.cjs`, the dust
+`app-test.cjs -scenes -scenes-alone` and `sound-test.cjs` ("app"), `app-test.cjs scenes` and `app-test.cjs scenes-alone` on two machines ("app-scenes"), `close-up.cjs`, the dust
 look and the bloom looks ("looks-3d"), `gpu-loss.cjs` and `shader-replay.cjs` ("gpu-recovery"),
 `upscale-compare.cjs` in three WebGPU parts and the WebGL one ("sgsr"), `share-link.mjs`, the guards' mutation
 check, and `ar-floor.cjs` when the AR kit changes.
@@ -525,7 +525,8 @@ levels off (`HD.autoLod`), which would otherwise arrive part-way through it.
 
 In a test browser, `__gs.tour({ scenes: true, seconds, size, only })` runs them (`size: .1` for small
 scenes, `only: ['valley']` for one); `node scripts/app-test.cjs scenes` flies small ones and checks the
-counts, the stage, and that the feed comes back as it was. A new detail system gets a scene in
+counts, the stage, and that the feed comes back as it was; `node scripts/app-test.cjs scenes-alone` flies one scene alone on a
+bigger screen, ray tracing alone, the hair alone and GSSR's runs. A new detail system gets a scene in
 `src/detail-scenes.js`: `[key, name, what it tries, make]`, where `make({ gs, HD, size, gpu })` gives
 `{ v, holds, modes: [{ key, name, enter(draw) }], path(t, cam), tell(), dispose() }`.
 
