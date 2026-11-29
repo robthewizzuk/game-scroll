@@ -65,6 +65,18 @@ itself; a game that sees speckled self-shadowing ("acne") on something double-si
 oblique clip written for reversed depth). The planar one draws the scene a second time each frame, the biggest single
 cost on a phone: one mirror, not several.
 
+**The world thins before the picture does.** When the frames fall behind, the quality steps first thin a part of the
+game's own world, one step on each slow spell, and only then draw an effect smaller, lower the resolution, wait for a
+lower tier or drop to 30 (the budget governor, `shed()` in hd3d.js). A gs.city `City` names its people, cars, far street
+lamps and far cars' shadows, a gs.sky `Weather` its drops; a game names its own with `v.shed(name, { steps, kind, set,
+cost })`. `kind` matters: when the chip's own times show room the main thread is what is late, and fewer pixels would not
+help, so only `'cpu'` or `'both'` parts give there (before, nothing could but the tier or 30); when the chip is late, only
+`'chip'` or `'both'`. Of those, the one whose `cost()` (its ms a frame) is highest goes first, and a cost of 0 means it has
+nothing to give now. Thinned parts come back last first, after the effects, once the frames have had room for a while.
+`set(step)` must change nothing a shader depends on (count, reach, a share: not a light switched on or off, not a
+material), and hide what it takes away out of sight: City parks a car or a person only well away from the player.
+`__hd.sheds` lists them; the frame lab's step log says `people thinned (1 of 2)`.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
@@ -77,6 +89,8 @@ From `src/gamescroll.d.ts` (`HdPart`), where every option and field is described
 - `TIERS: Loose`
 - `hasHD(): boolean`
 - `groundLevel(): number` How finely a Land's real bumps near the camera are drawn now: 0 none (low quality, or HD.groundRelief false) to 3; a number in HD.groundRelief picks one.
+- `shed(name: string, o?: { steps?: number; kind?: 'cpu' | 'chip' | 'both'; set?: (step: number) => void; cost?: () => number }): { readonly at: number; readonly name: st…` The budget governor (as v.shed): a part of the world the quality steps may thin before the picture.
+- `pickShed(list: { name: string; steps: number; kind: string; at: number; cost?: () => number }[], by: 'cpu' | 'chip' | null): Loose` Which part the governor thins next (tests): by 'cpu' | 'chip' | null (the chip doesn't say).
 - `pbr: Loose`
 - `rbox: Loose`
 - `surface: Loose`

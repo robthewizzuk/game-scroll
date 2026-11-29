@@ -44,7 +44,8 @@ import {
   SRGBColorSpace, SphereGeometry, Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { slim } from './slim.js';
+import { slim, slimLists, slimPut } from './slim.js';
+import { run as runJob, canRun as canRunJob } from './jobs.js';
 import { rng, makeNoise } from './math.js';
 import { Props, simplify, simplifyReady } from './props.js';
 import { Path } from './paths.js';
@@ -436,6 +437,9 @@ const grassMat = (col = '#4f7a3a') => mat('grass' + (col === '#4f7a3a' ? '' : co
 const sandMat = () => mat('sand', () => new MeshStandardMaterial({ map: groundTex('sand', SAND_COLOUR), roughness: .95, vertexColors: true }));
 // neon tubes: their own colour, unlit, dim by day and over-bright at night (the bloom makes them glow)
 const neonMat = () => mat('neon', () => new MeshBasicMaterial({ color: '#ffffff', vertexColors: true, toneMapped: false }));
+/** Most of a frame's time a city spends making the chunks coming into view (they are made a piece at a time: City.chunkSteps). */
+export const BUILD_MS = 2;
+const WAIT = Symbol('waiting on a worker');
 export const asphaltMat = col => mat('asph' + col, () => new MeshStandardMaterial({ map: groundTex('asphalt', col), roughness: .85 }));
 export const paintMat = () => mat('paint', () => new MeshStandardMaterial({ vertexColors: true, roughness: .6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
 const waterMat = () => mat('water', () => new MeshStandardMaterial({ color: '#1b3a4c', roughness: .06, metalness: .2 }));
@@ -443,10 +447,24 @@ const waterMat = () => mat('water', () => new MeshStandardMaterial({ color: '#1b
 /* ---------- geometry made from many quads, one buffer per material ---------- */
 const UV4 = [0, 0, 1, 0, 1, 1, 0, 1];
 
+// A list of numbers that grows as it is pushed to, held in a typed array all along (a city chunk's mesh is tens of thousands
+// of points: made into a plain list and then copied into a Float32Array, the copy alone took 6 ms a mesh on the build machine)
+class Grow {
+  constructor(T = Float32Array, n = 768) { this.T = T; this.a = new T(n); this.length = 0; }
+  push() {
+    const k = arguments.length, l = this.length; let a = this.a;
+    if (l + k > a.length) { const b = new this.T(Math.max(a.length * 2, l + k)); b.set(a.subarray(0, l)); this.a = a = b; }
+    for (let i = 0; i < k; i++) a[l + i] = arguments[i];
+    return this.length = l + k;
+  }
+  /** Its numbers in an array of their own, exactly as long as the list (as T, or another typed array kind). */
+  out(T = this.T) { const v = this.a.subarray(0, this.length); return T === this.T ? v.slice() : new T(v); }
+}
+
 export class Quads {
   // rooms: every quad also says which rooms are behind it (gsRoom: bay width and storey height in metres, the
   // building's seed, 1 where a facade's windows open into rooms: city-rooms.js); room() sets it for the quads after
-  constructor(rooms = false) { this.p = []; this.n = []; this.u = []; this.c = []; this.i = []; this.r = rooms ? [] : null; this.rm = [0, 0, 0, 0]; }
+  constructor(rooms = false) { this.p = new Grow(); this.n = new Grow(); this.u = new Grow(); this.c = new Grow(); this.i = new Grow(Uint32Array); this.r = rooms ? new Grow() : null; this.rm = [0, 0, 0, 0]; }
   room(w = 0, h = 0, seed = 0, on = 0) { this.rm = [w, h, Math.round(seed * 8) / 8, on]; return this; }   // (the seed in eighths: the rooms' shaders round it back, city-rooms.js)
   // a, b, c, d: corners in order round the face (counter-clockwise seen from the front)
   quad(a, b, c, d, uv, col = null) { this.q12(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2], uv, col); }
@@ -495,16 +513,16 @@ export class Quads {
   slab(x0, y0, z0, x1, y1, z1, col = null, under = true) { this.box(x0, y0, z0, x1, y1, z1, col); if (under) this.under(x0, z0, x1, z1, y0, col); }
   box(x0, y0, z0, x1, y1, z1, col = null, uvScale = 0) { this.walls(x0, z0, x1, z1, y0, y1, uvScale ? (s, L, a, b) => [0, a / uvScale, L / uvScale, a / uvScale, L / uvScale, b / uvScale, 0, b / uvScale] : null, col); this.top(x0, z0, x1, z1, y1, uvScale, col); }
   get empty() { return !this.i.length; }
-  geometry() {
+  geometry(slimmed = true) {
     const g = new BufferGeometry();
-    g.setAttribute('position', new BufferAttribute(new Float32Array(this.p), 3));
-    g.setAttribute('normal', new BufferAttribute(new Float32Array(this.n), 3));
-    g.setAttribute('uv', new BufferAttribute(new Float32Array(this.u), 2));
-    if (this.c.length) g.setAttribute('color', new BufferAttribute(new Float32Array(this.c), 3));
-    if (this.r) g.setAttribute('gsRoom', new BufferAttribute(new Float32Array(this.r), 4));
-    const n = this.p.length / 3; g.setIndex(new BufferAttribute(n > 65535 ? new Uint32Array(this.i) : new Uint16Array(this.i), 1));
+    g.setAttribute('position', new BufferAttribute(this.p.out(), 3));
+    g.setAttribute('normal', new BufferAttribute(this.n.out(), 3));
+    g.setAttribute('uv', new BufferAttribute(this.u.out(), 2));
+    if (this.c.length) g.setAttribute('color', new BufferAttribute(this.c.out(), 3));
+    if (this.r) g.setAttribute('gsRoom', new BufferAttribute(this.r.out(), 4));
+    const n = this.p.length / 3; g.setIndex(new BufferAttribute(this.i.out(n > 65535 ? Uint32Array : Uint16Array), 1));
     g.computeBoundingSphere(); g.computeBoundingBox();
-    return slim(g);   // (a big one: its normals and colours in fewer bytes, slim.js)
+    return slimmed ? slim(g) : g;   // (a big one: its normals and colours in fewer bytes, slim.js)
   }
 }
 const C = hex => new Color(hex);
@@ -789,7 +807,7 @@ export class Traffic {
   stat(k) { this.stats[k]++; }
   reset(focus) {
     for (const c of this.list) if (c.body) c.body.remove();
-    this.list.length = 0; this.R = rng(this.city.seed * 13 + 1); this.loose = 0;
+    this.list.length = 0; this.R = rng(this.city.seed * 13 + 1); this.loose = 0; if (this.parkedOut) this.parkedOut.length = 0;
     for (let i = 0; i < this.max; i++) { const c = this.spawn(focus, 0); if (c) this.list.push(c); }
     this.fleet?.assign(this.list);
     this.draw(0);
@@ -831,6 +849,7 @@ export class Traffic {
     return { e: opts[0][0], k: 0 };
   }
   update(dt, focus, t) {
+    if ((this.share ?? 1) < 1 || this.parkedOut?.length) this.thinTick(focus);
     const by = byEdge(this), H = this.hazards, S = this.sirens; H.length = 0; S.length = 0;
     // what isn't in a lane is something in the road for those that are: the game's avoid(), wrecks, cars sliding or chasing
     for (const o of this.avoid) H.push(o);
@@ -876,6 +895,24 @@ export class Traffic {
     c.plan = null;
   }
   // gone too far from the player: comes back somewhere nearer, out of sight
+  /**
+   * The share of the city's own cars that drive (the budget governor, City sheds; 1: all of them). Above it, one car a
+   * frame that is well away from the player is parked out of the traffic (THIN_FAR), and below it one comes back
+   * out of sight, as a car does that went too far: none goes or comes where you'd see it.
+   */
+  thin(k = 1) { this.share = Math.max(0, Math.min(1, +k || 0)); this.parkedOut ||= []; return this; }
+  thinTick(focus) {
+    const own = this.list.length - this.list.reduce((n, c) => n + (c.keep || c.police ? 1 : 0), 0), want = Math.round(this.max * (this.share ?? 1)), out = this.parkedOut;
+    if (own > want) {
+      let far = null, fd = THIN_FAR;
+      for (const c of this.list) { if (c.keep || c.police || c.mode !== 'lane' || c.body || c.by) continue; const d = Math.hypot(c.x - focus.x, c.z - focus.z); if (d > fd) { fd = d; far = c; } }
+      if (far) { this.remove(far); out.push(far); }
+    } else if (own < want && out.length) {
+      const c = out[out.length - 1], n = this.spawn(focus, this.radius * .45, c); if (!n) return;
+      Object.assign(c, n, { id: c.id, ahead: null }); if (this.fleet && !this.fleet.slotFor(c)) return;
+      out.pop(); this.list.push(c);
+    }
+  }
   respawn(c, focus) {
     if (c.keep || Math.hypot(c.x - focus.x, c.z - focus.z) <= this.radius + 20) return;
     const n = this.spawn(focus, this.radius * .45, c); if (!n) return;
@@ -1167,7 +1204,7 @@ export class People {
   }
   reset(focus) {
     for (const p of [...this.fulls]) demote(this, p);
-    this.list.length = 0; this.R = rng(this.city.seed * 17 + 3); for (let i = 0; i < this.max; i++) { const p = this.spawn(focus, 0); if (p) this.list.push(p); }
+    this.list.length = 0; if (this.out) this.out.length = 0; this.R = rng(this.city.seed * 17 + 3); for (let i = 0; i < this.max; i++) { const p = this.spawn(focus, 0); if (p) this.list.push(p); }
     if (this.crowd) { if (this.ownCrowd) this.crowd.clear(); else for (const m of this.members) this.crowd.remove(m); this.members = this.list.map(p => this.crowd.add({ x: p.x, y: KERB, z: p.z, kind: p.kind, move: 'walk', size: p.h })); }
     this.draw();
   }
@@ -1182,7 +1219,24 @@ export class People {
     }
     return null;
   }
+  /** The share of the city's people out walking (the budget governor, City sheds; 1: all of them): as Traffic.thin, one a frame, well away from the player. */
+  thin(k = 1) { this.share = Math.max(0, Math.min(1, +k || 0)); this.out ||= []; return this; }
+  thinTick(focus) {
+    const want = Math.round(this.max * (this.share ?? 1)), out = this.out;
+    if (this.list.length > want) {
+      let far = -1, fd = THIN_FAR * .6;
+      this.list.forEach((p, i) => { if (p.full || p.down > 0 || p.seat || p.calling) return; const d = Math.hypot(p.x - focus.x, p.z - focus.z); if (d > fd) { fd = d; far = i; } });
+      if (far < 0) return;
+      const [p] = this.list.splice(far, 1); out.push(p);
+      if (this.crowd) { const [m] = this.members.splice(far, 1); if (m) this.crowd.remove(m); }
+    } else if (this.list.length < want && out.length) {
+      const p = out.pop(), n = this.spawn(focus, this.radius * .5, p); if (!n) { out.push(p); return; }
+      Object.assign(p, n, { id: p.id }); this.list.push(p);
+      if (this.crowd) this.members.push(this.crowd.add({ x: p.x, y: KERB, z: p.z, kind: p.kind, move: 'walk', size: p.h }));
+    }
+  }
   update(dt, focus, t) {
+    if ((this.share ?? 1) < 1 || this.out?.length) this.thinTick(focus);
     const city = this.city, P = this.plan, D = dangers(this);
     react(this, city.events);
     for (const p of this.list) {
@@ -1315,6 +1369,8 @@ const CYCLE = 26, GREEN = 10, AMBER = 2.5, HALF = 13;
 export const TIER = { top: 1, mid: .65, low: .4 };
 // the far city's wall colours (city-far.js): each facade the style uses, as often as it is picked (glass towers by their glass, a
 // little lighter, as they look from afar), or the houses' paints
+// the budget governor's steps (City sheds): the share of the people and cars kept, and how far round the player street lamps are lit (m)
+const THIN = [1, .6, .35], LAMP_REACH = [70, 45, 28], THIN_FAR = 60;   // (THIN_FAR: m from the player a car is parked out at; people at .6 of it)
 export function farColours(S) {
   if (S.houses) return HOUSE_COLOURS;
   const out = [];
@@ -1393,10 +1449,10 @@ export class City {
    */
   static *over(view, o = {}) { const c = new City(view, { ...o, steps: true }); yield* c.steps; c.steps = null; return c; }
   *making(view, { seed = 1, blocks = 6, style = 'downtown', side = 'right', traffic = 1, people = 1, night = null, sky = null, lamps = true, sound = true, at = null, detail = 260, occlude = true,
-    rooms = true, fleet = !!view.placeLamps, crowd = !!view.placeLamps, dress = true, parked = !!view.placeLamps, paint = !!view.placeLamps, walls = true, far = false, keep = 600, field = true, link = true, steps = false, doors = true, sea = false, shared = false, lean = false, trees = 'plain', ...over } = {}) {
+    rooms = true, fleet = !!view.placeLamps, crowd = !!view.placeLamps, dress = true, parked = !!view.placeLamps, paint = !!view.placeLamps, walls = true, far = false, keep = 600, field = true, link = true, steps = false, doors = true, sea = false, shared = false, lean = false, trees = 'plain', shed = true, ...over } = {}) {
     // (links.js: with no night and no sky given, the city follows the Sky the game made, until the game sets city.night itself)
     this.links = linksFor(view, link); this.links?.join('city', this); this.seeksSky = sky == null && night == null && !!this.links; night ??= 0;
-    this.view = view; this.seed = seed; this.sky = sky || null; this.lampsOn = lamps; this.soundOn = sound; this.detail = detail; this.keep = keep == null ? Infinity : +keep;
+    this.view = view; this.carMs = 0; this.folkMs = 0; this.lampReach = 70; this.seed = seed; this.sky = sky || null; this.lampsOn = lamps; this.soundOn = sound; this.detail = detail; this.keep = keep == null ? Infinity : +keep;
     this.opts = { rooms, doors: !!doors, fleet: fleet && traffic > 0, crowd: crowd && people > 0, dress, parked, paint, walls, far: far ? (far === true ? 6000 : +far) : 0, style: typeof style === 'string' ? style : 'downtown', shared, lean: !!lean, trees: trees === 'grown' ? 'grown' : 'plain' };
     this.sharedCrowd = crowd instanceof Crowd ? crowd : null; this.sharedPaint = paint instanceof GroundPaint ? paint : null;   // (a big city's districts share one of each: gs.city Metro)
     if (this.opts.crowd && !this.sharedCrowd) human.need(FOLK);   // (the city's people are sculpted first, in the background: the app makes the game again once they are)
@@ -1507,7 +1563,7 @@ export class City {
     this.people = new People(this, Math.round((this.opts.crowd ? 360 : 110) * people * scale));   // (a crowd costs a few draws however many: busier pavements)
     this.start = at || this.spot('pavement', { rnd: rng(seed + 9) }) || { x: 0, z: 0 };
     yield;
-    for (const c of [...this.chunks.values()].filter(c => Math.hypot(c.x - this.start.x, c.z - this.start.z) < 200)) { this.build(c); if (steps) yield; }
+    for (const c of [...this.chunks.values()].filter(c => Math.hypot(c.x - this.start.x, c.z - this.start.z) < 200)) { if (steps) yield* this.chunkSteps(c); else this.build(c); }   // (a step at a time: a piece of a chunk a step)
     // The far chunks are built as you get near them, and their materials (a facade first seen there)
     // would compile then, mid-round: a stutter. One tiny hidden mesh per material the plan can use lets
     // the view compile them all with the rest before play (HDView.warm / prepare draw hidden things too).
@@ -1517,6 +1573,15 @@ export class City {
     this.group.add(this.warmers);
     this.ears = null; this.hum = null;
     this.applyNight(); this.reset();
+    // what the budget governor may thin before the picture (hd3d.js shed(), on a Next Gen view): the people and the cars (the
+    // main thread's, each by its own time a frame), the far street lamps' lights and the far cars' shadows (the chip's).
+    // (not a big city's districts: gs.city Metro moves those together)
+    this.sheds = shed && !shared && view.shed ? [
+      view.shed('people', { kind: 'cpu', steps: THIN.length - 1, cost: () => Math.max(.01, this.folkMs), set: k => this.people.thin(THIN[k]) }),
+      view.shed('traffic', { kind: 'cpu', steps: THIN.length - 1, cost: () => Math.max(.01, this.carMs), set: k => this.cars.thin(THIN[k]) }),
+      view.shed('far lamps', { kind: 'chip', steps: LAMP_REACH.length - 1, cost: () => this.lampsOn && this.night > .05 ? .01 : 0, set: k => { this.lampReach = LAMP_REACH[k]; } }),
+      ...(this.cars.fleet ? [view.shed('far car shadows', { kind: 'chip', steps: 1, set: k => { this.cars.fleet.farShadows(!k); view.shadowsDirty?.(); } })] : []),
+    ] : [];
   }
   /** How far the blocks are kept built now: keep, less while the phone is short of memory (memory.js). */
   keepNow() { const L = memory.level; return this.keep * (L >= 3 ? .45 : L >= 2 ? .65 : L >= 1 ? .85 : 1); }
@@ -1640,7 +1705,12 @@ export class City {
   }
 
   // one chunk's meshes: pavements, parks, buildings (one mesh per material) and the near-only details
-  build(c) {
+  build(c) { if (!c.group) for (const _ of this.chunkSteps(c)); }
+  // the same a piece at a time (a generator that yields after each building, each mesh and each wall's marks), so update()
+  // can make a chunk over several frames within its budget (worker: its big meshes are slimmed in a worker meanwhile, and it
+  // yields WAIT until they are back: only for a caller that comes back next frame): a chunk made whole took 8 to 50 ms in one frame on the build
+  // machine (Rob's plan, step 2: no spikes while the city builds). Nothing is shown until the whole chunk is made.
+  *chunkSteps(c, worker = false) {
     if (c.group) return;
     const P = this.plan, S = P.style, bufs = new Map(), det = new Map();
     const Q = k => { if (!bufs.has(k)) bufs.set(k, new Quads(k.startsWith('f:') || k === 'shop')); return bufs.get(k); }, D = k => { if (!det.has(k)) det.set(k, new Quads()); return det.get(k); };
@@ -1657,20 +1727,34 @@ export class City {
       if (inner) Q(inner).top(b.x0 + b.sw, b.z0 + b.sw, b.x1 - b.sw, b.z1 - b.sw, KERB + .01, 4);
       if (this.dressing) { kerbs(D('plain'), b); blades(D('signs'), this.dressing.blades[b.id]); }
     }
-    for (const bl of P.buildings) if (c.blocks.some(b => b.id === bl.block)) buildBuilding(bl, Q, D, this.opts);
+    yield 'ground';
+    for (const bl of P.buildings) if (c.blocks.some(b => b.id === bl.block)) { buildBuilding(bl, Q, D, this.opts); yield 'building'; }
     const matOf = k => chunkMat(k, S);
-    const g = new Group(), d = new Group(); g.name = 'chunk ' + c.key;
+    const g = new Group(), d = new Group(), paint = []; g.name = 'chunk ' + c.key;
     for (const [k, q] of bufs) if (!q.empty) {
-      const m = new Mesh(q.geometry(), matOf(k)); m.castShadow = k !== 'pave' && k !== 'grass' && k !== 'plaza' && k !== 'neon'; m.receiveShadow = k !== 'neon'; m.userData.city = k; m.userData.noRelief = true; g.add(m);   // (no real surface detail made by itself: walls this big, their windows drawn as rooms)
-      if (this.groundPaint && GROUND_KIND[k]) { m.updateMatrixWorld(true); this.groundPaint.add(m, GROUND_KIND[k], { base: k === 'grass' ? climateOf(S).grass : k === 'plaza' ? shade(S.pavement, .85) : S.pavement }); }   // (pavements first: a park or plaza is painted over its block)
+      const m = new Mesh(q.geometry(false), matOf(k)); m.castShadow = k !== 'pave' && k !== 'grass' && k !== 'plaza' && k !== 'neon'; m.receiveShadow = k !== 'neon'; m.userData.city = k; m.userData.noRelief = true; g.add(m);   // (no real surface detail made by itself: walls this big, their windows drawn as rooms)
+      if (this.groundPaint && GROUND_KIND[k]) paint.push([m, k]); yield 'mesh';
     }
-    for (const [k, q] of det) if (!q.empty) { const m = new Mesh(q.geometry(), matOf(k)); m.castShadow = true; m.receiveShadow = true; d.add(m); }
+    for (const [k, q] of det) if (!q.empty) { const m = new Mesh(q.geometry(false), matOf(k)); m.castShadow = true; m.receiveShadow = true; d.add(m); yield 'detail'; }
+    let marks = null;
     if (this.opts.walls) {   // what the street walls wear: posters, tags, damp and grime (city-walls.js)
-      const marks = [], open = (x, z) => !this.buildingAt(x, z), busy = WALL_BUSY[this.opts.style] ?? .6;
-      for (const bl of P.buildings) if (c.blocks.some(b => b.id === bl.block)) { const F = FACADES[bl.facade]; wallMarks(bl, F, ROOM_KINDS[F.kind].win, KERB + (bl.shops ? 4.6 : 0), KERB, this.seed, open, busy, marks); }
-      if (marks.length) { const m = new Mesh(wallGeometry(marks), wallMat()); m.receiveShadow = true; m.name = 'city walls'; d.add(m); }
-      this.wallMarks = (this.wallMarks || 0) + marks.length; c.marks = marks.length;
+      const open = (x, z) => !this.buildingAt(x, z), busy = WALL_BUSY[this.opts.style] ?? .6; marks = [];
+      for (const bl of P.buildings) if (c.blocks.some(b => b.id === bl.block)) { const F = FACADES[bl.facade]; wallMarks(bl, F, ROOM_KINDS[F.kind].win, KERB + (bl.shops ? 4.6 : 0), KERB, this.seed, open, busy, marks); yield 'marks'; }
+      if (marks.length) { const m = new Mesh(wallGeometry(marks), wallMat()); m.receiveShadow = true; m.name = 'city walls'; d.add(m); yield 'walls'; }
     }
+    // the big meshes slimmed (slim.js) in a worker while this waits a frame at a time, else here one a step
+    const big = [], lists = []; g.add(d); g.traverse(o => { const L = o.isMesh ? slimLists(o.geometry) : null; if (L) { big.push(o.geometry); lists.push(L); } }); g.remove(d);
+    if (lists.length) {
+      let answer = null, failed = !worker || !canRunJob();   // (worker: only update() can wait on one, a frame at a time)
+      if (!failed) runJob('slim', { list: lists.map(L => ({ n: L.n, normal: L.normal?.slice() || null, color: L.color?.slice() || null })) }).then(r => { answer = r; }, () => { failed = true; });
+      while (!answer && !failed) yield WAIT;
+      if (answer) big.forEach((geo, i) => slimPut(geo, answer[i], lists[i].colorSize));
+      else for (const geo of big) { slim(geo); yield 'slim'; }
+    }
+    if (c.group || this.disposed) { g.traverse(o => o.geometry?.dispose()); return; }   // (made whole meanwhile by build(), or the city went)
+    // the ground paint takes the chunk's ground only now that it is shown (pavements first: a park or plaza is painted over its block)
+    for (const [m, k] of paint) { m.updateMatrixWorld(true); this.groundPaint.add(m, GROUND_KIND[k], { base: k === 'grass' ? climateOf(S).grass : k === 'plaza' ? shade(S.pavement, .85) : S.pavement }); }
+    if (marks) { this.wallMarks = (this.wallMarks || 0) + marks.length; c.marks = marks.length; }
     g.add(d); this.group.add(g); c.group = g; c.detail = d;
     if (c.stand) c.stand.visible = false;
     this.applyNight(); this.view.shadowsDirty?.(); this.view.patchAir?.(true);
@@ -1702,16 +1786,25 @@ export class City {
     const moved = !was || Math.abs(f.x - was.x) + Math.abs(f.z - was.z) > 3 || was.keep !== keep;
     if (moved || this._more) {
       const want = this.allBuilt && keep === Infinity ? [] : [...this.chunks.values()].filter(c => !c.group && dist(c) < keep).sort((a, b) => dist(a) - dist(b));
-      let made = 0; for (const c of want) { this.build(c); made++; if (performance.now() - t0 > 2.5) break; }
+      // a chunk is made a piece at a time (chunkSteps()), the nearest first, within BUILD_MS a frame, and may take several frames
+      let made = 0, job = this._job;
+      if (job && (job.c.group || !want.includes(job.c))) job = this._job = null;   // (made meanwhile, or no longer wanted)
+      while (performance.now() - t0 < BUILD_MS) {
+        if (!job) { const c = want.find(c => !c.group); if (!c) break; job = this._job = { c, it: this.chunkSteps(c, true) }; }
+        const step = job.it.next();
+        if (step.done) { job = this._job = null; made++; } else if (step.value === WAIT) break;   // (waiting on a worker: again next frame)
+      }
       if (!want.length) this.allBuilt = true;
-      this._more = made < want.length;
+      this._more = !!job || made < want.length;
       if (keep < Infinity) for (const c of this.chunks.values()) if (c.group && dist(c) > keep * 1.2 + 40) { this.unbuild(c); this._more = true; break; }
       for (const c of this.chunks.values()) if (c.detail) c.detail.visible = Math.hypot(c.x - f.x, c.z - f.z) < this.detail;
       if (moved) this._seenAt = { x: f.x, z: f.z, keep };
     }
-    this.cars.update(dt, f, this.t); this.people.update(dt, f, this.t);
+    // (each timed, for the budget governor: which of the two to thin first when the main thread holds the frames up)
+    const c0 = performance.now(); this.cars.update(dt, f, this.t); const c1 = performance.now(); this.people.update(dt, f, this.t); const c2 = performance.now();
     if (this.bodies) this.solidSync();   // (the bodies of the nearest cars and people, after city.solid(world))
-    this.cars.draw(this.night, dt); this.people.draw(dt); this.signalTick();
+    const c3 = performance.now(); this.cars.draw(this.night, dt); const c4 = performance.now(); this.people.draw(dt); const c5 = performance.now(); this.signalTick();
+    this.carMs += (c1 - c0 + c4 - c3 - this.carMs) * .05; this.folkMs += (c2 - c1 + c5 - c4 - this.folkMs) * .05;
     this.parkGlass?.update(this.view.cam.position); this.doors?.update(dt);
     if (this.lampsOn === 'shared') this.lampList(f);   // (a big city's districts: the big city lights the nearest of all of them)
     else if (this.lampsOn && this.view.placeLamps && (this.night > .05 || this.indoor?.length)) {
@@ -1719,8 +1812,8 @@ export class City {
       const near = this._near ||= []; near.length = 0;
       if (this.indoor?.length) for (let i = 0; i < this.indoor.length; i++) near.push(this.indoor[i]);
       if (this.night > .05) {
-        const spots = this.lampSpots, k = this.night * 9;
-        for (let i = 0; i < spots.length; i++) { const s = spots[i]; if (Math.abs(s.x - f.x) < 70 && Math.abs(s.z - f.z) < 70) { s.i = k; near.push(s); } }
+        const spots = this.lampSpots, k = this.night * 9, R = this.lampReach ?? 70;
+        for (let i = 0; i < spots.length; i++) { const s = spots[i]; if (Math.abs(s.x - f.x) < R && Math.abs(s.z - f.z) < R) { s.i = k; near.push(s); } }
         const F = this.cars.fleet;
         if (F?.close.size) { const hl = F.headlamps(this.night, this._hl ||= []); for (let i = 0; i < hl.length; i++) near.push(hl[i]); }
       }
@@ -1736,7 +1829,7 @@ export class City {
   // the street lamps near the player and the headlights of the cars drawn whole, lit by the night (for a big city to place)
   lampList(f, out = this._lamps ||= []) {
     out.length = 0; if (this.night <= .05) return out;
-    for (const s of this.lampSpots) if (Math.abs(s.x - f.x) < 70 && Math.abs(s.z - f.z) < 70) { s.i = this.night * 9; out.push(s); }
+    const R = this.lampReach ?? 70; for (const s of this.lampSpots) if (Math.abs(s.x - f.x) < R && Math.abs(s.z - f.z) < R) { s.i = this.night * 9; out.push(s); }
     const F = this.cars.fleet; if (F?.close.size) for (const l of F.headlamps(this.night, this._hl ||= [])) out.push(l);
     return out;
   }
@@ -2126,6 +2219,7 @@ export class City {
   }
   /** Takes the city out of the scene and frees its meshes (the shared textures stay for the next city). */
   dispose() {
+    this.disposed = true; this._job = null; for (const h of this.sheds || []) h.remove(); this.sheds = [];
     const hits = this.bodies?.world?.hits, h = hits ? hits.indexOf(this._onHit) : -1; if (h >= 0) hits.splice(h, 1);
     if (this.sharedPaint && this.group) this.group.traverse(o => { if (o.isMesh) this.sharedPaint.remove(o); });
     for (const t of [...(this.solids || []), ...(this.bodies?.cars || []), ...(this.bodies?.people || [])]) t?.remove?.(); this.solids = null; this.bodies = null;

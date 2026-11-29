@@ -278,6 +278,8 @@ export class Fleet {
   /** A car taken out: its slot drawn as nothing until another car takes it. */
   freeSlot(c) { const F = this.far[c.style]; if (!F || c.slot == null) return; this.drop(c); F.paint.setMatrixAt(c.slot, ZERO); F.rest.setMatrixAt(c.slot, ZERO); (F.free ||= []).push(c.slot); F.paint.instanceMatrix.needsUpdate = F.rest.instanceMatrix.needsUpdate = true; }
   kitOf(c) { return this.kits[c.style]; }
+  /** Whether the far cars' copies cast shadows (the budget governor's 'far car shadows', City sheds): the cars drawn whole keep theirs. */
+  farShadows(on = true) { for (const F of this.far) F.paint.castShadow = F.rest.castShadow = !!on; return this; }
   draw(list, night, dt) {
     if (!list.length && !this.close.size) return;
     // which cars are drawn whole: the nearest few within reach (a car already close keeps it a little further)

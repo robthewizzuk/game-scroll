@@ -114,6 +114,27 @@ import assert from 'node:assert/strict';
   console.log('city traffic and police: lane changes, crashes, chases across the city, sirens, the rules, escaping and being caught ok');
 }
 
+// the budget governor's thinning (Traffic.thin): fewer of the city's own cars, only ever parked well away from the
+// player (and brought back out of sight), the game's own cars kept; all of them back at 1
+{
+  const { layout, Traffic, City } = await import('../../src/kit/city.js'), { Group } = await import('three');
+  const plan = layout({ seed: 11, blocks: 6 });
+  const fake = { plan, seed: 11, opts: {}, group: new Group(), view: {}, t: 0, next: [], events: [], night: 0, signal: City.prototype.signal, signalLeft: City.prototype.signalLeft, honk() {},
+    event(e) { this.next.push(e); }, collide: () => null, ray: () => null, road: City.prototype.road, route: City.prototype.route, spot: City.prototype.spot, ground: () => 0,
+    people: { witness: () => [], report() {}, fromCar() {}, list: [] } };
+  const T = new Traffic(fake, 40), focus = { x: 0, z: 0 }; fake.cars = T; T.reset(focus);
+  const mine = T.add({ x: plan.bounds.x1 - 5, z: plan.bounds.z1 - 5, keep: true });
+  let t = 0, near = 0; const own = () => T.list.filter(c => !c.keep).length;
+  const step = n => { for (let i = 0; i < n; i++) { t += 1 / 60; fake.t = t; fake.events = fake.next; fake.next = []; const before = new Set(T.list); T.update(1 / 60, focus, t); for (const c of before) if (!T.list.includes(c) && Math.hypot(c.x - focus.x, c.z - focus.z) < 60) near++; } };
+  const all = own(); T.thin(.35); step(60 * 40);
+  assert.ok(own() <= Math.round(40 * .35) + 2 && own() >= Math.round(40 * .35), 'thinned: about a third of the city\'s own cars drive (' + own() + ' of ' + all + ')');
+  assert.equal(near, 0, 'none parked within 60 m of the player');
+  assert.ok(T.list.includes(mine), 'the game\'s own car is never parked');
+  T.thin(1); step(60 * 10);
+  assert.equal(own(), all, 'back at 1: every car again (' + own() + ')');
+  console.log('city traffic thinned for the budget governor, far from the player, and back ok');
+}
+
 // the police when it gets serious (city-force.js): armed officers hurt and going down, the player's shots, the shots fired
 // at the player (hits by chance, none through walls), a helicopter that comes at three stars and keeps the player seen,
 // police launches on the water that close in and fire at three stars, a boat blown up sinks, and the support brain's rules

@@ -1457,7 +1457,7 @@ function opencity({ gs, HD, size }) {
   v.scene.add(car); for (const c of chasers) { c.visible = false; v.scene.add(c); }
   let city = null, weather = null, world = null, body = null, path = null, mode = '', ready = false, crates = [], gps = null;
   const crateGeo = new T.BoxGeometry(.8, .8, .8), crateMat = gs.hd.pbr('#8a6a44', { rough: .8 });
-  const sum = { n: 0, t: 1e9, city: 0, weather: 0, physics: 0, sky: 0, heading: 0, scare: 0, hits: 0, making: 0, made: 0, fight: 0, people: 0, blows: 0, blocked: 0, falls: 0 }, P = {}, Q = {}, ahead = new T.Vector3();
+  const sum = { n: 0, t: 1e9, city: 0, weather: 0, physics: 0, sky: 0, heading: 0, scare: 0, hits: 0, making: 0, made: 0, most: 0, fight: 0, people: 0, blows: 0, blocked: 0, falls: 0 }, P = {}, Q = {}, ahead = new T.Vector3();
   // the brawl: four pairs who fight, and a ring of people who watch them (sculpted once, as the city's people are)
   // (the city's own people, City.folk: sculpted already for its pavements, so the brawl costs no more sculpting)
   const PAIRS = Math.max(2, Math.round(4 * Math.sqrt(k))), WATCH = Math.max(4, Math.round(12 * k)), FOLK = City.folk;
@@ -1524,7 +1524,7 @@ function opencity({ gs, HD, size }) {
         const f = person(PAIRS * 2 + i, x, z, Math.atan2(-x, -z)); f.rig.play('idle', { fade: 0 }); crowd.push({ f, watch: true });
       }
     }
-    Object.assign(sum, { n: 0, t: 1e9, city: 0, weather: 0, physics: 0, sky: 0, scare: 0, hits: 0, making: 0, made: 0, fight: 0, people: 0, blows: 0, blocked: 0, falls: 0 });
+    Object.assign(sum, { n: 0, t: 1e9, city: 0, weather: 0, physics: 0, sky: 0, scare: 0, hits: 0, making: 0, made: 0, most: 0, fight: 0, people: 0, blows: 0, blocked: 0, falls: 0 });
     const build = performance.now() - t0;
     for (let i = 0; i < 4; i++) await draw();
     if (key === 'brawl') return { build, note: `${PAIRS} fights and ${WATCH} people watching at a crossing of ${num(city.plan.buildings.length)} buildings, ${num(city.cars.list.length)} cars, ${num(city.people.list.length)} people` };
@@ -1565,7 +1565,7 @@ function opencity({ gs, HD, size }) {
       w.f.rig.update(dt); w.f.see?.(cam, 800);
     }
     sum.people += performance.now() - t0;
-    t0 = performance.now(); city.update(dt, spot); sum.city += performance.now() - t0;
+    t0 = performance.now(); city.update(dt, spot); const took = performance.now() - t0; sum.city += took; sum.most = Math.max(sum.most, took);
     if (weather) { t0 = performance.now(); weather.update(dt); sum.weather += performance.now() - t0; }
     sum.n++;
   };
@@ -1595,7 +1595,7 @@ function opencity({ gs, HD, size }) {
         if ((sum.scare -= dt) <= 0) { city.people.scare(car.position, 14, 3); sum.scare = 1; }
       }
       gps?.update(dt, { x: P.x, z: P.z, heading: sum.heading });
-      const making = !!city.making; t0 = performance.now(); city.update(dt, car.position); const took = performance.now() - t0; sum.city += took;
+      const making = !!city.making; t0 = performance.now(); city.update(dt, car.position); const took = performance.now() - t0; sum.city += took; sum.most = Math.max(sum.most, took);
       if (making) sum.making = Math.max(sum.making, took);
       if (weather) { t0 = performance.now(); weather.update(dt); sum.weather += performance.now() - t0; }
       if (world) {
@@ -1609,7 +1609,7 @@ function opencity({ gs, HD, size }) {
       if (!city || !sum.n) return null;
       const n = sum.n, ms = x => (x / n).toFixed(2), B = HD.meshBytes(v.scene), heap = performance.memory?.usedJSHeapSize, all = city.districts ? city.cities : [city];
       const built = all.reduce((m, c) => m + [...c.chunks.values()].filter(c => c.group).length, 0), chunks = all.reduce((m, c) => m + c.chunks.size, 0), freed = all.reduce((m, c) => m + c.freed, 0);
-      const parts = [`the city's code ${ms(sum.city)} ms`, `sky ${ms(sum.sky)} ms`];
+      const parts = [`the city's code ${ms(sum.city)} ms, at most ${sum.most.toFixed(1)} in a frame`, `sky ${ms(sum.sky)} ms`];
       if (weather) parts.push(`rain and wet ${ms(sum.weather)} ms`);
       if (world) parts.push(`physics ${ms(sum.physics)} ms (${num(sum.hits)} hits)`);
       if (mode === 'brawl') parts.push(`the fights ${ms(sum.fight)} ms (${num(sum.blows)} blows landed, ${num(sum.blocked)} blocked, ${num(sum.falls)} falls)`, `${crowd.length} people posed in ${ms(sum.people)} ms`);

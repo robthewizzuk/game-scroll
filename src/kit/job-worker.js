@@ -14,8 +14,11 @@ import { maskOf, bestSide, crestLayersArrays } from './models/gen-crests.js';
 import { agedArrays } from './models/wear.js';
 import { gridPartOfPlan, thinReady as creatureReady } from './models/creature-shapes.js';
 import { Shape, Path, ExtrudeGeometry, ShapeGeometry } from 'three';
+import { normals8 } from './slim-core.js';
 
 const JOBS = {
+  // a city chunk's meshes slimmed (slim.js slimLists / slimPut): each one's normals in 8 bits, its colours as half floats
+  slim: ({ list }) => list.map(({ n, normal, color }) => ({ normal: normal ? normals8(normal, n) : null, color: color && typeof Float16Array !== 'undefined' ? new Float16Array(color) : null })),
   // a surface's normal map and rougher small copies, from its height and roughness layers (gs.hd.surface)
   surface: ({ hd, rd, size, strength }) => surfaceMath(hd, rd, size, strength),
   // a recipe material or blend graph painted off-thread (gs.models.material / materialGraph)

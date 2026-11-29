@@ -6,7 +6,7 @@
 // metres like the rest of the dressing. Only walls that face the street wear anything. From the city's seed, with random
 // numbers of its own, so a city's layout is the same with it or without it (City option walls: false for none).
 // Kit use only: city.js calls these.
-import { BufferGeometry, Float32BufferAttribute, CanvasTexture, Color, MeshStandardMaterial, LinearMipmapLinearFilter, SRGBColorSpace } from 'three';
+import { BufferGeometry, BufferAttribute, CanvasTexture, Color, MeshStandardMaterial, LinearMipmapLinearFilter, SRGBColorSpace } from 'three';
 import { rng } from './math.js';
 import { font } from './fontlib.js';
 import { phoneClass } from './speed.js';
@@ -173,16 +173,22 @@ const paint = R => { const c = PAINTS[Math.floor(R() * PAINTS.length)]; return [
 
 /** The marks as one geometry (positions, normals, picture and colour). */
 export function wallGeometry(list) {
-  const P = [], N = [], U = [], Cl = [], I = [];
-  for (const m of list) {
-    const rx = m.nz, rz = -m.nx, [u0, v0, u1, v1] = uvOf(m.q), a = m.flip ? u1 : u0, b = m.flip ? u0 : u1, hw = m.w / 2, i = P.length / 3;
-    for (const [s, y, u, v] of [[-1, m.y0, a, v0], [1, m.y0, b, v0], [1, m.y0 + m.h, b, v1], [-1, m.y0 + m.h, a, v1]]) {
-      P.push(m.x + rx * hw * s, y, m.z + rz * hw * s); N.push(m.nx, 0, m.nz); U.push(u, v); Cl.push(...m.col);
+  // (straight into typed arrays of the right size: a chunk's marks are thousands of quads, made while the game plays)
+  const n = list.length * 4, P = new Float32Array(n * 3), N = new Float32Array(n * 3), U = new Float32Array(n * 2), Cl = new Float32Array(n * 3), I = n > 65535 ? new Uint32Array(list.length * 6) : new Uint16Array(list.length * 6);
+  let k = 0;
+  for (let j = 0; j < list.length; j++) {
+    const m = list[j], rx = m.nz, rz = -m.nx, [u0, v0, u1, v1] = uvOf(m.q), a = m.flip ? u1 : u0, b = m.flip ? u0 : u1, hw = m.w / 2, c = m.col;
+    for (let q = 0; q < 4; q++, k++) {
+      const s = q === 0 || q === 3 ? -1 : 1, y = q < 2 ? m.y0 : m.y0 + m.h;
+      P[k * 3] = m.x + rx * hw * s; P[k * 3 + 1] = y; P[k * 3 + 2] = m.z + rz * hw * s;
+      N[k * 3] = m.nx; N[k * 3 + 1] = 0; N[k * 3 + 2] = m.nz;
+      U[k * 2] = s < 0 ? a : b; U[k * 2 + 1] = q < 2 ? v0 : v1;
+      Cl[k * 3] = c[0]; Cl[k * 3 + 1] = c[1]; Cl[k * 3 + 2] = c[2];
     }
-    I.push(i, i + 1, i + 2, i, i + 2, i + 3);
+    const i = j * 4, o = j * 6; I[o] = i; I[o + 1] = i + 1; I[o + 2] = i + 2; I[o + 3] = i; I[o + 4] = i + 2; I[o + 5] = i + 3;
   }
   const g = new BufferGeometry();
-  g.setAttribute('position', new Float32BufferAttribute(P, 3)); g.setAttribute('normal', new Float32BufferAttribute(N, 3));
-  g.setAttribute('uv', new Float32BufferAttribute(U, 2)); g.setAttribute('color', new Float32BufferAttribute(Cl, 3)); g.setIndex(I);
+  g.setAttribute('position', new BufferAttribute(P, 3)); g.setAttribute('normal', new BufferAttribute(N, 3));
+  g.setAttribute('uv', new BufferAttribute(U, 2)); g.setAttribute('color', new BufferAttribute(Cl, 3)); g.setIndex(new BufferAttribute(I, 1));
   return g;
 }

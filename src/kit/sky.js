@@ -296,7 +296,7 @@ export class Sky {
  * drops land on the lens while the camera looks out under the open sky (lens: false keeps it dry; view.drops).
  */
 export class Weather {
-  constructor(view, { kind = 'rain', amount = 1, area, wind = null, max = 900, color, flake, level = null, ground = null, cover = null, water = null, soak = 20, dry = 90, settle = 40, melt = 150, deep = .25, hops = 96, lens = true, link = true } = {}) {
+  constructor(view, { kind = 'rain', amount = 1, area, wind = null, max = 900, color, flake, level = null, ground = null, cover = null, water = null, soak = 20, dry = 90, settle = 40, melt = 150, deep = .25, hops = 96, lens = true, link = true, shed = true } = {}) {
     // (links.js: with no wind given the game's Wind slants the rain, and with no water given the rain falls on every Water it made; false: none.
     // The marks, the sounds and the blasts made beside it find this weather by themselves)
     this.links = linksFor(view, link); this.links?.join('weather', this); this.seeksWater = water == null && !!this.links;
@@ -329,6 +329,10 @@ export class Weather {
     this.lens = lens && view.drops ? view.drops : null; if (this.lens) this.lens.on = true;
     this.watched = []; this.mist = null; this.flung = null; this.road = 0;   // (spray off tyres: watch())
     this.set(kind, amount);
+    // (the budget governor, hd3d.js shed(): fewer drops or flakes before the picture gives, as the frames fall behind; ms: this
+    // weather's own time a frame, by which the governor picks what to thin first)
+    this.thinK = 1; this.ms = 0;
+    this.shedding = shed && view.shed ? view.shed('rain', { kind: 'both', steps: THIN_DROPS.length - 1, cost: () => (this.rainMesh.visible || this.snowMesh.visible) && this.amount > 0 ? Math.max(.01, this.ms) : 0, set: k => { this.thinK = THIN_DROPS[k]; } }) : null;
   }
   set(kind, amount = this.amount ?? 1) {
     this.kind = kind; this.amount = Math.max(0, Math.min(1, amount));
@@ -341,7 +345,7 @@ export class Weather {
     this.onFlash?.(far); return this;
   }
   update(dt) {
-    this.t += dt; const cam = this.view.cam, A = this.area, n = Math.floor(this.max * this.amount);
+    const t0 = performance.now(); this.t += dt; const cam = this.view.cam, A = this.area, n = Math.floor(this.max * this.amount * this.thinK);
     const cx = cam?.position.x ?? 0, cy = cam?.position.y ?? 0, cz = cam?.position.z ?? 0, W = this.wind || (this.wind === null && this.links?.one('wind')) || CALM, wx = W.x ?? W[0] ?? 0, wz = W.z ?? W[1] ?? 0, o = this.off;
     this.rain = this.rainMesh.visible ? this.amount : 0; this.snowing = this.snowMesh.visible ? this.amount : 0;
     if (this.world) this.soakIn(dt, cx, cy, cz);
@@ -395,6 +399,7 @@ export class Weather {
       if (this.lit && h) { h.intensity = this.hemiBase; this.lit = false; }
       if (this.skyLit) { this.skyLit.flash = 0; this.skyLit = null; }
     }
+    this.ms += (performance.now() - t0 - this.ms) * .05;
     return this;
   }
   // The world under the weather: how wet it is, how much lies in puddles, how much snow has settled; the map of
@@ -492,7 +497,7 @@ export class Weather {
   get waters() { return this.seeksWater ? this.links.all('water') : this.given; }
   dispose() {
     for (const w of this.waters) w.rain = 0;
-    this.links?.leave(this);
+    this.links?.leave(this); this.shedding?.remove(); this.shedding = null;
     for (const m of [this.rainMesh, this.snowMesh]) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); }
     for (const s of [this.hops, this.flung]) if (s) { s.mesh.removeFromParent(); s.mesh.geometry.dispose(); s.mesh.material.dispose(); }
     this.mist?.dispose(); this.mist = null; this.watched.length = 0;
@@ -502,6 +507,7 @@ export class Weather {
   }
 }
 
+const THIN_DROPS = [1, .65, .4];   // (the share of the drops kept at each of the governor's steps)
 const LOOK = new Vector3(), TP = new Vector3(), TQ = new Vector3(), TS = [], CALM = [0, 0];
 // per-frame work, timed while the frame lab is open (prof.js)
 timed(Sky.prototype, 'update', 'sky and weather');
