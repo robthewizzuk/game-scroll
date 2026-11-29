@@ -673,7 +673,8 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   when the voxels were made, so keep it for levels whose shape stays put. `strength` (1) scales it.
   `'traced'` (or `{ kind: 'traced', strength, box, spacing, res, rays, batch }`) is bounce light from the
   rays ray traced reflections send, on the phones and qualities that trace them (elsewhere none, or the
-  baked `v.bounce()` where the game has one): a grid of probes, each relit every few frames by `rays`
+  baked `v.bounce()` where the game has one; `fallback: 'screen'` or `'voxel'` draws that one there in its
+  place, and never on top of the traced light): a grid of probes, each relit every few frames by `rays`
   (64) rays into the traced copy of the level, so it follows the sun, lamps and doors, counts walls off
   screen and behind you, and bounces on and on (a white room fills with light). Over `box` the grid stays
   put (`spacing` 1.5 m between probes); without one it follows the camera, a quarter of it ahead (`res`
@@ -882,6 +883,8 @@ side). Keep the HUD anchored to the edges of `W` × `H` and it just works.
   on the high tier (at half size) and ultra; on WebGL on ultra only (tests and `HD.force = 3`:
   play stops at high). On other phones those surfaces keep their normal look, so mark the few that
   matter (a wet floor, a polished hall), not everything. A rougher material reflects less sharply.
+  A marked thing that draws its own reflection (a planar mirror) sets `userData.gsReflect = false`; while no
+  marked thing has it true, the reflection pass is left out of the frame (it comes off a few seconds after the last).
 - `v.mirror(ground)` makes flat ground's puddles mirror what stands round them: the scene drawn a second
   time, small, from the camera turned over in the ground's plane (cut at it), laid on where the weather's
   puddles, the soaked band round them and the water in painted ground's joints are, bent by ripples and

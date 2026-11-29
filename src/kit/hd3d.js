@@ -537,6 +537,21 @@ function applyTier() {
   if (!down) Q.room = !!Q.wantRoom;   // (room: climbed while the chip's times showed it; kept on the way down, as that climb was)
   settle(Q.game?.id, { tier: Q.tier, lvl: Q.lvl, out: Q.out, room: Q.room || undefined });
 }
+/** Is any of these marked things (HDView.reflect) still to be given reflections (pure: tests)? One a mirror took over is not. */
+export function anyShiny(meshes) { for (const m of meshes) if (m?.userData?.gsReflect) return true; return false; }
+const SHINY_HOLD = 5000;   // ms the reflection pass stays in the chain after the last shiny thing
+/**
+ * Which of three's own bounce light passes v.liveBounce asks for (pure: tests): 'screen' (SSGI), 'voxel' (VXGI) or null.
+ * 'traced' asks for neither: its light is the traced grid's (HDView.bounceGrid). Where that isn't lit (traced: false),
+ * the one its `fallback` names takes its place, or none.
+ */
+export function liveBounceKind(lb, traced = false) {
+  if (!lb) return null;
+  const k = typeof lb === 'string' ? lb : lb.kind;
+  if (k !== 'traced') return k === 'voxel' ? 'voxel' : 'screen';
+  const f = traced ? null : lb.fallback;
+  return f === 'screen' || f === 'voxel' ? f : null;
+}
 // what the phone and driver steering list says for this device and the game on screen (src/steer.js): a highest tier,
 // no ray tracing, no half precision, a game kept on WebGL
 const steered = () => steerFor(speed.game?.id);
@@ -3741,7 +3756,11 @@ export class HDView {
     // ultra here (WebGL: ultra only), traced at half size on high
     o.fx = this.extras?.length ? this.extras : null;
     // (ray traced where the phone and the chip can, at half size: hd3d-gpu-trace.js; a tracer that has stopped leaves the screen-space ones)
-    const wantRefl = this.reflectors.length && T.ao > 0 && !this.clearBg;
+    // (only while a marked thing is still shiny: one a mirror has taken over (mirrorStep, a game's own planar reflector) has
+    // userData.gsReflect false, and with none left the pass read the whole picture every frame to add nothing. Held on a
+    // few seconds after the last one, so a puddle that dries and wets again doesn't have the chain built again each time)
+    if (anyShiny(this.reflectors)) this._shinyAt = now;
+    const wantRefl = this.reflectors.length && now - (this._shinyAt ?? -1e9) < SHINY_HOLD && T.ao > 0 && !this.clearBg;
     let tr = null;
     // (the tracing part loads the first time it is wanted: until it is in, and on a chip that can't, reflections come from the screen)
     const traceable = traceWanted() && this.scene.environment && G.fx.traceFits(r);
@@ -3792,10 +3811,13 @@ export class HDView {
     // a camera like a real lens (v.lens; bokeh, focus pulls): in the chain from the first time the view uses it, high and ultra
     this._lensUsed ||= !!this.lens; o.lensOn = this._lensUsed && T.ao > 0; o.lensL = o.lensOn ? ls : null;
     // live bounce light (v.liveBounce, WebGPU, high and ultra): 'screen' (three's SSGI) or 'voxel' (three's VXGI)
-    const lb = this.liveBounce;
-    if (lb && T.ao > 0) {
+    // ('traced' is the traced grid's alone, above. It used to draw three's SSGI as well, always: on top of the grid where
+    // rays are traced, in its place where they aren't, which no page said. Now a game that wants a stand-in where rays
+    // aren't traced names it, { kind: 'traced', fallback: 'screen' }, and it is drawn only there)
+    const lb = this.liveBounce, lbKind = liveBounceKind(lb, wantBounce);
+    if (lbKind && T.ao > 0) {
       const spec = typeof lb === 'string' ? { kind: lb } : lb, gi = this._gi ||= { kind: 'screen', strength: 1, res: 64, box: null, rebuild: false };
-      gi.kind = spec.kind === 'voxel' ? 'voxel' : 'screen'; gi.strength = spec.strength ?? 1; gi.res = Math.min(128, Math.max(16, spec.res ?? 64)); gi.box = spec.box || null;
+      gi.kind = lbKind; gi.strength = spec.strength ?? 1; gi.res = Math.min(128, Math.max(16, spec.res ?? 64)); gi.box = spec.box || null;
       gi.rebuild = !!this._giRebuild; this._giRebuild = false; o.gi = gi;
     }
     // volumetric light and motion blur: the same tiers as WebGL (high and ultra, and shadows for the light)
