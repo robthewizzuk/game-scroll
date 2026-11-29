@@ -87,6 +87,8 @@ export function slimShared(geos, o = {}) {
   }
   return geos;
 }
+/** A geometry slimmed in a worker (geo-wire.js), counted here as if slim() had made it on this thread (SLIM.stats). */
+export function counted(geometry) { const s = geometry?.userData?.gsSlim; if (s && s.was >= 0) count(geometry, s.was, s.now); return geometry; }
 function count(geometry, was, now) {
   const S = SLIM.stats; S.meshes++; S.was += was; S.now += now;
   const gone = () => { geometry.removeEventListener('dispose', gone); S.meshes--; S.was -= was; S.now -= now; };

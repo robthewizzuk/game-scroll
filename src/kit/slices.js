@@ -104,11 +104,12 @@ export function pause(name) {
   // The pass has built something and used its share: at least SHARE ms of building, and at least as
   // long building as running the game's own code (so loading in passes never costs twice the work).
   if (p.built > 0 && p.inBuild >= Math.max(p.share, mine)) throw new StillLoading(name, nextFrame());
-  p.built++; p.buildT0 = now();
+  p.built++; p.buildT0 = now(); p.who = (new Error().stack.split('\n')[3] || '').trim().replace(/\?[^:]*/, '').replace(/^at /, '').replace(/https?:\/\/[^/]+/, '');
 }
+export const LOG = [];
 /** The build that pause() let through is done (and in its builder's memory). */
 export function built() {
-  const p = cur; if (p && p.depth > 0 && --p.depth === 0) p.inBuild += now() - p.buildT0;
+  const p = cur; if (p && p.depth > 0 && --p.depth === 0) { const d = now() - p.buildT0; p.inBuild += d; if (d > 4) LOG.push(Math.round(d) + ' ' + p.who); }
 }
 
 /**
