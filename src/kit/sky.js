@@ -35,6 +35,7 @@ import { HD, noiseTex, Particles } from './hd3d.js';
 import { Cover } from './cover.js';
 import { Spray } from './water.js';
 import { airOf, luts, skyLight, transmittance, RG, SKY_K } from './atmosphere.js';
+export { keysAt, dayPart, wmoWeather, lateness } from './sky-keys.js';
 // A see-through material the upscaler takes from the new frame wherever it covers (hd3d-gpu-motion.js motionMRT's reactive mask); its own shader key, as three's leaves userData out
 const reactive = m => { if (m.userData.reactive) return m; m.userData.reactive = true; const k = m.customProgramCacheKey; m.customProgramCacheKey = function () { return k.call(this) + '|reactive'; }; return m; };
 

@@ -60,6 +60,11 @@ of a texel of its map (`BIAS_M` in hd3d.js). It was 4.8 cm, which lit a line alo
 a gap under things on the ground. three draws a shadow map from the backs of things, so a lit face is never tested against
 itself; a game that sees speckled self-shadowing ("acne") on something double-sided can raise `sun.shadow.normalBias`.
 
+**An upright mirror.** `new Mirror(glass, { hide: [back] })` and `v.reflect(glass)`, then `mirror.update(v)` after each
+`v.draw`: traced where the view ray traces reflections, else a planar mirror for good (three's reflector, with the
+oblique clip written for reversed depth). The planar one draws the scene a second time each frame, the biggest single
+cost on a phone: one mirror, not several.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
@@ -85,6 +90,7 @@ From `src/gamescroll.d.ts` (`HdPart`), where every option and field is described
 - `distress(c: CanvasRenderingContext2D, s: number, o?: { amount?: number; grime?: number; seed?: number; scale?: number }): void` distress(c, s, { amount, grime, seed, scale }): wears a picture you painted (s x s on c) the way marks are: worn through in patches, broken edges, grime low down.
 - `pulse(m: Loose, o?: { at?: { value: Loose }; radius?: { value: number }; strength?: { value: number }; color?: number[] | Loose; width?: number; fill?: number }): Loose` pulse(material, { at, radius, strength, color, width, fill }): a glowing ring sweeping out from a point (sonar, shockwave).
 - `Particles: Loose`
+- `Mirror: new (glass: Loose, o?: { hide?: Loose[]; fresh?: () => Loose; res?: number; tint?: number; lift?: number[] }) => { glass: Loose; readonly state: 'init' | 'wait…` An upright mirror (a dressing mirror, a shop window): traced where the view ray traces its reflections, else a planar mirror (the scene drawn again from the mirrored camera: one mirror, not several).
 - `GPUParticles: new (view: Loose, o?: { max?: number; additive?: boolean; gravity?: number; drag?: number; bounce?: number; floor?: number | null; turbulence?: { strengt…` Tens of thousands of particles moved on the graphics chip with WebGPU (capped on the CPU with WebGL).
 - `sun: Loose`
 - `spot: Loose`
@@ -126,9 +132,15 @@ and caves pick up the colour of their walls and windows (several blend as the ca
 `v.probeAt`, moves; bake once after building the level: it returns a promise and joins a frame or two later), `v.bounce(box)` adds bounce light over a level (a grid of probes: a red wall tints the floor, light from a door fills a room; WebGL and WebGPU), `v.room(box)` gives shiny things in a room box-projected reflections of that room, `v.detail(meshes)` asks for cluster detail on meshes under 8,000 triangles (big meshes get it by themselves, still or moving, copies, several materials, cut-outs, skinned and morphing: each part is drawn only as finely as shows, see docs/nextgen-3d.md; `v.detail(meshes, false)` draws them whole), what is fully hidden behind other things is left out of the frame by itself (occlusion culling, from the last frame's own depth: nothing to list; `mesh.userData.noOcclude = true` always draws a mesh, and `v.occluders(boxes)` adds big solid boxes of your own, as `gs.city` does for its buildings), and `v.shafts = 1` adds sun shafts streaming
 past whatever blocks the sky (not on the lowest tier).
 
+From [Props that feel alive, mirrors and a room's light](../maker-kit.md#props-that-feel-alive-mirrors-and-a-rooms-light):
+
+**An upright mirror** (`gs.hd.Mirror(glass, { hide })`): see the page ([kits/hd.md](kits/hd.md)). Traced in the view's
+own reflections where it ray traces them; else three's planar reflector with the oblique clip written for reversed
+depth, a second drawing of the scene every frame.
+
 ## In real games
 
-40 games use it (`node scripts/examples.mjs gs.hd` lists them). The shortest:
+41 games use it (`node scripts/examples.mjs gs.hd` lists them). The shortest:
 
 `src/games/echo-drums.js` (Echo Drums, AR · Memory, 130 lines):
 

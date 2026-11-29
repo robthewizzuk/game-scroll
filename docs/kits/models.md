@@ -72,6 +72,14 @@ A thing the PR check draws (`PROMPTS` in `scripts/gen3d-model/look-check.cjs`: t
 crown, the mushroom, the canoe, the pirate ship...) fails at half again its triangles on main and over 2000. A redraw
 of one keeps `seg`, `smooth(pts, 2)`, `sides` and capsule `seg` low; a `smooth()` lathe at seg 56 is ~3,700 alone.
 
+**Props that feel alive, and saying what was made.** `Springy({ view, fx })` springs a prop: `appear`, `land`, `lift`,
+`wobble`, `vanish(p, then)`, and `life(p, { still })` for bring()'s own movements; put each prop's shape in a group at its
+base first (`flexFor(pivot, thing, size)`), so it squashes onto what it stands on. `feel: { glow: { i: .35, reach: .85 } }`
+tones a prop's own light down for a small room. `describe(thing, words, { read: generate.understood(words) })` says what
+was really made, from the meshes seen from outside (not `spec.suggested`, the network's guess, which made everything
+"steel blue"); `colourName(hex)` names a colour in OKLab. `surface('plaster' | 'weave' | 'brushed' | 'ceramic')` is fine
+surface grain for a material of your own colour.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
@@ -122,6 +130,14 @@ From `src/gamescroll.d.ts` (`ModelsPart`), where every option and field is descr
   - `readonly turned?: number` How far it was turned out of the body or a wall this frame (radians).
   - `drop(): Loose` Takes it off the person: the weapon.
 - `curvature(geometry: Loose): { curve: Float32Array; up: Float32Array }` Per-vertex curvature of a geometry (convex > 0, concave < 0) and how much each vertex faces up.
+- `Springy: new (o?: { view?: Loose; fx?: Loose; feel?: Partial<ModelsPart['SPRINGY']>; sound?: Loose }) => { FEEL: ModelsPart['SPRINGY']; appear(p: Loose, delay?: number…` Props that move like they're alive: pop in, squash as they land, stretch as they are lifted, wobble when poked, swell and twist away, and bring()'s own small movements.
+- `readonly SPRINGY: { size: { freq: number; damp: number }; squash: { freq: number; damp: number }; tilt: { freq: number; damp: number }; pop: number; land: number; lift…` How Springy's moves feel: springs (freq Hz, damp), kicks, lights at once, glow ({ i, reach } or null).
+- `flexFor(pivot: Loose, thing: Loose, size: XYZ): Loose` Puts a thing (already centred on its pivot) in a group at the middle of its base, so it squashes onto what it stands on.
+- `squashScale(q: number, k?: number): { y: number; xz: number }` The scale a squash value gives: taller and thinner above 0, flatter and wider below, about the same volume.
+- `describe(thing: Loose, words: string, o?: { size?: Loose; read?: Loose; asked?: string }): { short: string; text: string }` What the generator really made, in words: short ('a gold dragon') and text (colours and materials from its meshes, finish, parts, shape, what the maker could not make).
+- `colourName(hex: string, o?: { metal?: boolean | null }): string` A colour's name ('gold', 'steel blue', 'light grey'), matched in OKLab.
+- `surface(name: 'plaster' | 'weave' | 'brushed' | 'ceramic', o?: { repeat?: number[] }): { bumpMap: Loose; roughnessMap?: Loose }` Surface grain painted in code, for materials of your own: 'plaster', 'weave', 'brushed', 'ceramic'.
+- `readonly SURFACES: readonly string[]`
 
 ## From the maker kit
 
@@ -226,38 +242,32 @@ who they are in (`stuck`; `gather(at)` picks them up). It returns `{ who, thing,
 `bow.show(view.scene, () => gs.models.weapon('arrow'))` keeps an arrow model on each. `weaponSound('bow', 'nock' | 'draw' |
 'fire' | 'thunk' | 'flesh')`, and `'clang'`, `'parry'` and `'bash'` for blades and shields.
 
-More in docs/maker-kit.md: "Action and adventure kits", "Worlds, craft, soft things, cards and menus", "Buildings that come apart", "Weather that changes the world", "Ground that takes marks", "Cloth in the wind", "Vehicles made in code", "Fur and hair", "Towns that live", "People who change, and a character creator", "Companions", "Mounts".
+More in docs/maker-kit.md: "Action and adventure kits", "Worlds, craft, soft things, cards and menus", "Buildings that come apart", "Weather that changes the world", "Ground that takes marks", "Cloth in the wind", "Vehicles made in code", "Fur and hair", "Towns that live", "People who change, and a character creator", "Companions", "Mounts", "Props that feel alive, mirrors and a room's light".
 
 ## In real games
 
 4 games use it (`node scripts/examples.mjs gs.models` lists them). The shortest:
 
-`src/games/forge.js` (Forge, ground, 655 lines):
+`src/games/forge.js` (Forge, ground, 793 lines):
 
 ```js
 const { World3D } = gs.physics3d;
-const { generate, fits, bring, material, materials } = gs.models;
+const { generate, fits, bring, material, materials, prop, tree: plant } = gs.models;
 // …
-
-  made = generate.prepare([
+  v.onTier(T => { land.meadow(false); const r = MEADOW[T?.name]; if (r) land.meadow({ ...r, height: .2, colours: ['#4f7a2c', '#6f9a3a', '#9aa648'], wh
+  const dirt = material('dirt', { colour: '#8a6a48', repeat: [2, 2] }), lane = material('cobbles', { colour: '#b4a898', repeat: [3, 12] });
 // …
-  // the customers wait in the scene, hidden, so their shaders are built under the loading screen
-  for (const c of made.slice(7)) { fitTo(c, .85); shade(c); c.visible = false; v.scene.add(c); }
+  // the forge: a stone furnace with a glowing mouth, a chimney, and the anvil
+  const stone = material('stone', { colour: '#8a8580', repeat: [1, 1] }), brick = material('brick', { colour: '#9a5440', repeat: [1, 3] });
 // …
-  const chip = new THREE.BoxGeometry(.01, .01, .01);
-  for (const n of materials) { const m = new THREE.Mesh(chip, material(n)); m.visible = false; m.castShadow = true; v.scene.add(m); }
+  // the shop: four posts, a thatched roof, a plank wall behind the furnace, a lit sign, and what a smith keeps about
+  const timber = material('wood', { colour: '#6a4a2c', repeat: [1, 2] }), planks = material('planks', { colour: '#7a5634', repeat: [3, 1] }), thatch =
 // …
-    if (last.length < 2) return [];
-    try { return [...new Set(generate.choices(text, { n: 4 }).map(c => c.label).filter(l => l.startsWith(last) && l !== last))].slice(0, 3); }
-// …
-    let dym = null;
-    try { dym = generate.ready ? generate.didYouMean(text) : null; } catch { dym = null; }
-// …
-    thing = null; go('forge'); ember.visible = true; ember.position.set(ANVIL.x, ANVIL.y + .05, ANVIL.z);
-    generate.make(text, { seed: s }).then(th => { if (mine === timer && state === 'forge') thing = th; })
-// …
-    thing = null; go('forge'); ember.visible = true; ember.position.set(ANVIL.x, ANVIL.y + .05, ANVIL.z);
-    generate.make(list, { seed }).then(th => {
+  const keep = (o, x, z, size, ry = 0) => { fitTo(o, size); standAt(o, x, 0, z); o.rotation.y = ry; shade(o); v.scene.add(o); return o; };
+  keep(prop('barrel', { seed: 3 }), -1.05, .2, .7, .4);          // (the quench)
+  keep(prop('crate', { seed: 5 }), -2.75, 1.7, .55, .3);
+  keep(prop('hay', { seed: 2 }), 1.9, -.9, 1.1, .9);
+  keep(prop('bucket', { seed: 4 }), -1.55, 1.6, .3);
 ```
 
 `src/games/chalk-ridge.js` (Chalk Ridge, hill, 1487 lines):

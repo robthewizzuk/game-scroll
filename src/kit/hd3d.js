@@ -805,7 +805,8 @@ export const groundLevel = () => (HD.groundRelief === false ? 0 : typeof HD.grou
 // a phone's rays and traced copy: half as many rays as a computer's (Ray Regeneration makes up the rest from the frames
 // before) through a third of the triangles (a tree two levels shallower, about 9 MB on the chip in place of 25)
 const TRACE_PHONE = .35, TRACE_PHONE_TRIS = 1e5;
-const traceWanted = () => HD.traced !== false && steered().traced !== false && traceMay(HD.traced === true) && (HD.traced === true || phoneClass() === 'top' && (computer() || HD.tracePhones));
+/** Kit use (hd-mirror.js): will this view ray trace its reflections here? */
+export const traceWanted = () => HD.traced !== false && steered().traced !== false && traceMay(HD.traced === true) && (HD.traced === true || phoneClass() === 'top' && (computer() || HD.tracePhones));
 // test hook: __hd.force = 3 pins ultra. Dev and test builds and test browsers only, not the store apps.
 // (window.__hdView: the view drawn last, for the test scripts)
 const TEST = typeof window !== 'undefined' && (import.meta.env?.MODE !== 'production' || navigator.webdriver);
@@ -5830,3 +5831,4 @@ timed(HDView.prototype, 'render', '3D render');
 
 // ready-made decal pictures for v.decal (decal-marks.js): signs, stencils, stains and damage, with a distress pass
 export { mark, marks, distress } from './decal-marks.js';
+export { Mirror } from './hd-mirror.js';

@@ -4,6 +4,10 @@ Time of day, and weather that changes the world: rain, puddles, snow that settle
 
 `gs.sky` (`Sky` time of day, `Weather` rain/snow/storm; `new Weather(view, { level: world, ground: land.height })` changes the world too: rain and snow stop at roofs, the open ground gets wet and puddled and dries, snow settles and melts, floors indoors stay dry, water runs down walls and glass, drops land on the lens (`view.drops`); `watch(car)` throws spray off its tyres; `wetAt(p)`, `snowAt(p)`, `open(p)`).
 
+**Light that follows the real sun.** `keysAt(keys, gs.real.sun().height)` mixes a game's own light keys (its look at a few
+heights of the sun) to where the sun is now; `dayPart(h, morning)` names the part of the day; `wmoWeather(code)` reads a
+forecast's weather code (the app's to fetch: games can't); `lateness(hour)` says how late it is for a cosy evening.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
@@ -33,6 +37,10 @@ From `src/gamescroll.d.ts` (`SkyPart`), where every option and field is describe
   - `snowAt(p: Fx3dPos): number` How deep the snow lies at a spot, in metres: 0 under a roof (footprints, slower walking).
   - `watch<T>(thing: T, o?: { amount?: number; height?: number; wheels?: number[][] }): T` From now on this vehicle throws spray off its tyres while the road under it is wet (Next Gen): a mist that hangs behind it and drops flung off the tread, from about 4 m/s and all of it by 25.
   - `unwatch(thing: Loose): WeatherPart` Stops watching a vehicle.
+- `keysAt(keys: [number, Record<string, string | number | Loose>][], h: number, into?: Record<string, Loose>): Record<string, Loose>` The light at the sun's height h (degrees), from keys [[height, { name: '#colour' | number }], ...]: the two either side mixed ('#' values as THREE.Color).
+- `dayPart(h: number, morning?: boolean): { label: string; night: number; stars: number }` The part of the day the sun's height makes it: label ('night', 'dawn', 'sunrise', 'golden hour', 'day'...), night 0..1, stars 0..1.
+- `wmoWeather(code: number, cloud?: number | null): { cloud: number; rain: number; snow: number; fog: number; storm: boolean }` The weather from a forecast's WMO code: cloud, rain, snow, fog 0..1, storm.
+- `lateness(hour: number): number` How late it is for a cosy evening, 0..1, from the hour (0..24).
 
 ## From the maker kit
 
@@ -147,11 +155,11 @@ weather.set('snow');                                    // it starts to settle; 
   water runs down walls only as a look (it does not drip off eaves or gather at a wall's foot), and nothing
   piles up on things that move.
 
-More in docs/maker-kit.md: "Ground that takes marks", "A yard, a street or a square to stand on", "Towns that live".
+More in docs/maker-kit.md: "Ground that takes marks", "A yard, a street or a square to stand on", "Towns that live", "Props that feel alive, mirrors and a room's light".
 
 ## In real games
 
-4 games use it (`node scripts/examples.mjs gs.sky` lists them). The shortest:
+5 games use it (`node scripts/examples.mjs gs.sky` lists them). The shortest:
 
 `src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 223 lines):
 
@@ -166,13 +174,16 @@ const { Sky } = gs.sky;
       city.update(dt, _p); sky.update(dt);
 ```
 
-`src/games/chalk-ridge.js` (Chalk Ridge, hill, 1487 lines):
+`src/games/forge.js` (Forge, ground, 793 lines):
 
 ```js
-const { Particles3D } = gs.fx3d;
+const { Voice } = gs.hear;
 const { Sky } = gs.sky;
 // …
-
-  sky = new Sky(v, { time: 18.55, speed: 0, clouds: 0.3, stars: 260, light: false, sun: light });
+  light = sun('#ffcf9a', 3, 16, sunDir.toArray()); light.softShadows(2); v.scene.add(light, light.target); v.onTier(T => light.setTier(T));
+  sky = new Sky(v, { time: SUN_TIME, tilt: SUN_TILT, speed: 0, stars: 0, physical: true, clouds: .35, gap: .55, env: true, fog: false, light: false, s
   sky.update(0);
+// …
+      feel.update(dt); kb.update(dt);
+      land.update(dt, v.cam); sky.update(dt);
 ```

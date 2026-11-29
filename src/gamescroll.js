@@ -6,7 +6,7 @@
 //   const { sfx, sounds } = gs.sound, { haptic } = gs.device, { clamp, rnd } = gs.util;
 //
 // What's on it (docs/maker-kit.md has the full guide):
-//   gs.sound     beeps, ready-made sounds, ZzFX designs, music loops (and compose(): original tunes from a mood and a seed), Tone.js synths, the mixer (and a voice cap), the sounds a world makes by itself (Foley), speech (say), a car radio (Radio: stations of original songs and made-up DJs), a film score (score: rendered stems, hits, risers)
+//   gs.sound     beeps, ready-made sounds, ZzFX designs, music loops (and compose(): original tunes from a mood and a seed), Tone.js synths, the mixer (and a voice cap), the sounds a world makes by itself (Foley), speech (say), a car radio (Radio: stations of original songs and made-up DJs), a film score (score: rendered stems, hits, risers), a background to mix (Ambience: rain, fire, café, waves, wind, a binaural beat)
 //   gs.device    haptics (and rich haptic patterns), tilt, shake, mic (level, pitch, claps, blowing), camera, compass, steps, air pressure, room light, proximity
 //   gs.util      clamp, rnd, pix, hash, fmt, disc, flickTracker
 //   gs.math      seeded random, daily seed, smooth noise, vectors, overlap tests, Grid, Timers
@@ -62,7 +62,7 @@
 //   gs.sports    team sports AI from above: formations that slide, chase, mark, find space, shoot or pass
 //   gs.idle      idle maths: rising prices, affordable counts, short big numbers, Earner (and api.away())
 //   gs.party     pass-and-play turns with a hand-over screen, and split-screen halves for two to four
-//   gs.rhythm    a beat clock in step with the music, note charts, Perfect/Good/Miss, tap-lag calibration
+//   gs.rhythm    a beat clock in step with the music, note charts, Perfect/Good/Miss, tap-lag calibration, timed words (LRC)
 //   gs.strokes   drawn lines and gesture shapes (circle, zigzag, star... or your own), lines into physics
 //   gs.solve     Puzzle (one-answer puzzles: solve, carve clues, grade, fair hints) and Search (turn-based opponents: minimax, MCTS, skill)
 //   gs.tabletop  Board games: a table in a room (3D) or in your real room (AR), camera, picking, moves, dice, pieces, chess rules and opponent
@@ -103,7 +103,7 @@
 //   gs.words     an English dictionary (SCOWL): check, pick, find words in letters or grids, compare guesses
 //   gs.trivia    about 2,700 quiz questions (Open Trivia Database): seeded quizzes, no repeats, streaks, climbing difficulty, 50:50
 //   gs.ui        layout with no look (Yoga flexbox): boxes, taps, holds, drags, scrolling lists, focus for pads
-//   gs.hear      hearing everyday sounds (YAMNet: dog, whistle, clapping...) and spoken words, on the phone itself
+//   gs.hear      hearing everyday sounds (YAMNet: dog, whistle, clapping...) and spoken words, on the phone itself (with our own recogniser where it has none), talking with a character (Conversation: turns, talking over it), and the beat of music in the room (Groove)
 //   gs.doodle    knows what the player drew (46 things: sword, umbrella, bridge...), a tiny model on the phone
 //   gs.phoneai   the phone's own built-in AI for flavour lines, with a written fallback and guard rails
 //   gs.THREE     three.js itself
@@ -176,6 +176,7 @@ import * as composer from './kit/compose.js';
 import { syllables } from './kit/sing.js';
 import * as foley from './kit/foley.js';
 import * as radio from './kit/radio.js';
+import * as ambience from './kit/ambience.js';
 import * as filmScore from './kit/score.js';
 import * as solve from './kit/solve.js';
 import * as phoneSensors from './kit/sensors.js';
@@ -203,7 +204,7 @@ export const HIDDEN = {
   doodle: ['loadDoodle'],
   phoneai: ['phoneAIStatus'],
   brains: ['liveBrains', 'brainStats', 'brainSlot'],   // the debug overlay's list of live brains; where the kits' own learners keep what they learn
-  hd: ['FINAL_EFFECTS', 'gpuFits', 'pickEffect', 'chipFits', 'startTier', 'mayClimb', 'capFor', 'frameSizes', 'pickSize', 'stepsRun', 'lvlDown', 'liveBounceKind', 'anyShiny'],   // (pickEffect: the effects ladder's choice; chipFits: whether the chip's times fit its frames; startTier, mayClimb, capFor: where a tier starts, when it may climb and how high it may go; frameSizes, pickSize, stepsRun, lvlDown: the sizes a frame is drawn at, which of them a slow chip steps, the steps over made-up windows, and how many of the 3D's steps at once; liveBounceKind: which of three's bounce light passes v.liveBounce asks for; anyShiny: whether a marked thing still wants reflections; for the kit tests)
+  hd: ['FINAL_EFFECTS', 'gpuFits', 'pickEffect', 'chipFits', 'startTier', 'mayClimb', 'capFor', 'frameSizes', 'pickSize', 'stepsRun', 'lvlDown', 'liveBounceKind', 'anyShiny', 'traceWanted'],   // (pickEffect: the effects ladder's choice; chipFits: whether the chip's times fit its frames; startTier, mayClimb, capFor: where a tier starts, when it may climb and how high it may go; frameSizes, pickSize, stepsRun, lvlDown: the sizes a frame is drawn at, which of them a slow chip steps, the steps over made-up windows, and how many of the 3D's steps at once; liveBounceKind: which of three's bounce light passes v.liveBounce asks for; anyShiny: whether a marked thing still wants reflections; for the kit tests)
   toon: ['TOON', 'celReady'],   // test switches, and whether three's toon shader still has the lines the cel look changes
   props: ['simplifyReady'],
   city: ['Traffic', 'People'],   // (the city's own: a game reaches them as city.cars and city.people)
@@ -291,7 +292,7 @@ export function offers(names) {
 }
 
 const core = {
-  sound: pick('sound', sound, sfx, composer, foley, radio, filmScore, { syllables }),
+  sound: pick('sound', sound, sfx, composer, foley, radio, filmScore, ambience, { syllables }),
   device: pick('device', device, phoneSensors),
   util: pick('util', util),
   math: pick('math', math),
