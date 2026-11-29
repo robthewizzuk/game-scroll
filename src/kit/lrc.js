@@ -30,7 +30,7 @@ export function parseLrc(src) {
     if (/<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>/.test(rest)) {
       words = [];
       for (const w of rest.matchAll(/<(\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?)>([^<]*)/g)) if (w[2].trim()) words.push({ text: w[2], at: secs(w[1]) });
-      rest = rest.replace(/<[^>]*>/g, '');
+      rest = rest.replace(/<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>/g, '');   // (only the word times: the words stay as written)
     }
     const text = rest.replace(/\s+/g, ' ').trim();
     for (const at of times) if (isFinite(at)) lines.push({ at, text, words: words && times.length === 1 ? words : null });
