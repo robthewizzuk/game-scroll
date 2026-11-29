@@ -1440,10 +1440,13 @@ function skyline({ gs, size }) {
 // streets wet and drops on the lens; 'chase' the night drive with three cars chasing, the city made solid in physics
 // (gs.physics3d: buildings, kerbs, street furniture, parked cars, the nearest traffic and people), the car a body that
 // shoves the crates left in the road, people running from it and traffic braking for it. The city is not built ahead: it builds as the
-// drive comes to it, as a game's would. tell() gives each system's own time a frame and what the city holds in memory,
-// so a phone says what a city game can spend where (the budgets in docs/open-city.md).
+// drive comes to it, as a game's would. 'brawl' (Rob's plan to take the engine past Sleeping Dogs, step 1, 2026-11-29) stops at
+// a crossing in the middle of the city at night in the rain: four street fights at once (gs.fight Melee and Brawler, the blows
+// passed to gs.characters Reactions), a ring of people watching them and the traffic braking round them, the camera walking
+// round. tell() gives each system's own time a frame and what the city holds in memory, so a phone, the Ally or a computer
+// says what a city game can spend where (the budgets in docs/open-city.md).
 function opencity({ gs, HD, size }) {
-  const T = gs.THREE, { City, Metro } = gs.city, { vehicle } = gs.models, k = Math.min(1, Math.max(.2, size));
+  const T = gs.THREE, { City, Metro } = gs.city, { vehicle, human } = gs.models, k = Math.min(1, Math.max(.2, size));
   const v = new gs.hd.HDView({ bg: '#8a98b0', fog: .0009, env: .5, amb: .5, fov: 62 });
   v.cam.near = .2; v.cam.far = 10800; v.cam.updateProjectionMatrix();
   const sun = gs.hd.sun('#fff0d8', 2.6, 70, [-.5, .8, .35]); v.scene.add(sun, sun.target); v.sun = sun; v.onTier(t => sun.setTier(t));
@@ -1454,12 +1457,17 @@ function opencity({ gs, HD, size }) {
   v.scene.add(car); for (const c of chasers) { c.visible = false; v.scene.add(c); }
   let city = null, weather = null, world = null, body = null, path = null, mode = '', ready = false, crates = [], gps = null;
   const crateGeo = new T.BoxGeometry(.8, .8, .8), crateMat = gs.hd.pbr('#8a6a44', { rough: .8 });
-  const sum = { n: 0, t: 1e9, city: 0, weather: 0, physics: 0, sky: 0, heading: 0, scare: 0, hits: 0, making: 0, made: 0 }, P = {}, Q = {}, ahead = new T.Vector3();
+  const sum = { n: 0, t: 1e9, city: 0, weather: 0, physics: 0, sky: 0, heading: 0, scare: 0, hits: 0, making: 0, made: 0, fight: 0, people: 0, blows: 0, blocked: 0, falls: 0 }, P = {}, Q = {}, ahead = new T.Vector3();
+  // the brawl: four pairs who fight, and a ring of people who watch them (sculpted once, as the city's people are)
+  // (the city's own people, City.folk: sculpted already for its pavements, so the brawl costs no more sculpting)
+  const PAIRS = Math.max(2, Math.round(4 * Math.sqrt(k))), WATCH = Math.max(4, Math.round(12 * k)), FOLK = City.folk;
+  const BRAWL = Array.from({ length: PAIRS * 2 + WATCH }, (_, i) => FOLK[(i * 5 + (i >> 2)) % FOLK.length]);
+  let crowd = [], pairs = [], spot = null, rng = null;
   // the whole city: four districts side by side with land and roads between, each made as the drive comes near it (gs.city Metro)
   const DISTRICTS = [['downtown', 6], ['oldtown', 5], ['suburb', 5], ['harbour', [5, 3]]].map(([style, b]) => ({ style, blocks: size < .15 ? 2 : Array.isArray(b) ? b.map(n => Math.max(2, Math.round(n * Math.sqrt(k)))) : Math.max(2, Math.round(b * Math.sqrt(k))) }));
-  const drop = () => { gps?.dispose(); gps = null; for (const m of crates) m.removeFromParent(); crates = []; weather?.dispose(); weather = null; world?.dispose?.(); world = body = null; city?.dispose(); city = null; if (v.drops) v.drops.on = false; };
+  const drop = () => { for (const w of crowd) w.f.removeFromParent(); crowd = []; pairs = []; spot = null; gps?.dispose(); gps = null; for (const m of crates) m.removeFromParent(); crates = []; weather?.dispose(); weather = null; world?.dispose?.(); world = body = null; city?.dispose(); city = null; if (v.drops) v.drops.on = false; };
   const enter = key => async draw => {
-    const t0 = performance.now(), night = key === 'night' || key === 'chase';
+    const t0 = performance.now(), night = key === 'night' || key === 'chase' || key === 'brawl';
     const opts = { seed: 23, blocks, style: 'downtown', sky, traffic: busy, people: busy, sound: false, far: true };
     if (!ready) {   // (the people are sculpted the first time a phone meets them, and kept)
       let done = false, err = null; City.ready(opts).then(() => { done = true; }, e => { err = e; done = true; });
@@ -1479,7 +1487,9 @@ function opencity({ gs, HD, size }) {
     } else {
       const plan = gs.city.layout(opts), xs = plan.nodes.map(n => n.x), zs = plan.nodes.map(n => n.z);
       lo = { x: Math.min(...xs) + 20, z: Math.min(...zs) + 20 }; hi = { x: Math.max(...xs) - 20, z: Math.max(...zs) - 20 };
-      city = new City(v, { ...opts, at: lo });
+      // the brawl's crossing: the one nearest the middle of the city, built first
+      if (key === 'brawl') { const mx = (lo.x + hi.x) / 2, mz = (lo.z + hi.z) / 2; spot = plan.nodes.reduce((b, n) => Math.hypot(n.x - mx, n.z - mz) < Math.hypot(b.x - mx, b.z - mz) ? n : b, plan.nodes[0]); spot = { x: spot.x, z: spot.z }; }
+      city = new City(v, { ...opts, at: spot || lo });
     }
     // (the whole city: up downtown's slip road, along the highway and down to the harbour, over the river and back by the road between)
     const up = key === 'metro' && city.ramps.find(r => r.a === city.districts[0]), via = up && city.along(city.ring, up.ringS + up.join * 80);
@@ -1499,9 +1509,25 @@ function opencity({ gs, HD, size }) {
       }
     }
     for (const c of chasers) c.visible = key === 'chase';
-    Object.assign(sum, { n: 0, t: 1e9, city: 0, weather: 0, physics: 0, sky: 0, scare: 0, hits: 0, making: 0, made: 0 });
+    car.visible = key !== 'brawl';
+    if (key === 'brawl') {
+      let seed = 7; rng = () => (seed = (seed * 16807) % 2147483647) / 2147483647;   // (the same fights in every run)
+      const { Melee, Brawler } = gs.fight, { Reactions } = gs.characters, person = (i, x, z, yaw) => { const f = human(BRAWL[i]); f.position.set(spot.x + x, 0, spot.z + z); f.rotation.y = yaw; v.scene.add(f); return f; };
+      for (let i = 0; i < PAIRS; i++) {
+        const a = i / PAIRS * Math.PI * 2 + .4, cx = Math.cos(a) * 2.2, cz = Math.sin(a) * 2.2, side = [cx - .7, cz, cx + .7, cz];
+        const fa = person(i * 2, side[0], side[1], Math.PI / 2), fb = person(i * 2 + 1, side[2], side[3], -Math.PI / 2);
+        const me = f => { const r = new Reactions(f, { world: false, link: false }); return { f, react: r, m: new Melee(f, { react: r }), ai: new Brawler({ skill: .35 + .15 * (i % 4), rng, mean: .3 + .1 * i }), pose: '' }; };
+        pairs.push([me(fa), me(fb)]); crowd.push(pairs[i][0], pairs[i][1]);
+      }
+      for (let i = 0; i < WATCH; i++) {   // the ring: stood five metres or so round the fights, facing them
+        const a = (i + .5) / WATCH * Math.PI * 2, r = 5 + (i % 3) * .6, x = Math.cos(a) * r, z = Math.sin(a) * r;
+        const f = person(PAIRS * 2 + i, x, z, Math.atan2(-x, -z)); f.rig.play('idle', { fade: 0 }); crowd.push({ f, watch: true });
+      }
+    }
+    Object.assign(sum, { n: 0, t: 1e9, city: 0, weather: 0, physics: 0, sky: 0, scare: 0, hits: 0, making: 0, made: 0, fight: 0, people: 0, blows: 0, blocked: 0, falls: 0 });
     const build = performance.now() - t0;
     for (let i = 0; i < 4; i++) await draw();
+    if (key === 'brawl') return { build, note: `${PAIRS} fights and ${WATCH} people watching at a crossing of ${num(city.plan.buildings.length)} buildings, ${num(city.cars.list.length)} cars, ${num(city.people.list.length)} people` };
     if (key === 'metro') return { build, note: `${city.districts.length} districts of ${num(city.districts.reduce((n, d) => n + d.plan.buildings.length, 0))} buildings, ${city.connectors.length} roads between them, a drive of ${num(path.length)} m` };
     return { build, note: `${num(city.plan.buildings.length)} buildings, ${num(city.cars.list.length)} cars, ${num(city.parked.length)} parked, ${num(city.people.list.length)} people, a drive of ${num(path.length)} m` };
   };
@@ -1512,6 +1538,37 @@ function opencity({ gs, HD, size }) {
     m.position.set(P.x, y, P.z); m.rotation.order = 'YXZ'; m.rotation.set(Math.atan2(yq - y, 3), Math.atan2(Q.x - P.x, Q.z - P.z) + Math.PI, 0); m.move(dt, SPEED, { steer: 0 }); m.updateMatrixWorld(true);
     return Math.atan2(Q.x - P.x, Q.z - P.z);
   };
+  // the brawl, by the clock: the camera walks round the crossing at 7 m; each pair fights on (a fighter put down gets up and
+  // goes again at full health), the watchers turn their heads to the nearest fight, and the traffic brakes for them all
+  const near = (x, z) => { let b = null, d = 1e9; for (const [a] of pairs) { const p = a.f.position, e = Math.hypot(p.x - x, p.z - z); if (e < d) { d = e; b = a.f; } } return b; };
+  const brawl = (t, cam) => {
+    const back = t < sum.t, dt = back ? 1 / 60 : Math.min(.1, t - sum.t); sum.t = t;
+    const a = t * .22, cy = 1.7 + .4 * Math.sin(t * .3); cam.position.set(spot.x + Math.cos(a) * 7, cy, spot.z + Math.sin(a) * 7); ahead.set(spot.x, 1.1, spot.z); cam.lookAt(ahead); cam.updateMatrixWorld();
+    sun.follow(spot.x, 0, spot.z);
+    let t0 = performance.now(); sky.update(dt); sum.sky += performance.now() - t0;
+    t0 = performance.now();
+    for (const pair of pairs) for (let i = 0; i < 2; i++) {
+      const me = pair[i], foe = pair[1 - i], o = me.ai.think(dt, me.m, foe.m);
+      me.m.attack(o.attack); me.m.block(o.block); if (o.dodge) me.m.dodge(o.dodge);
+      for (const hit of me.m.update(dt, [foe.m])) { if (hit.blocked) sum.blocked++; else { sum.blows++; hit.who.hp -= hit.damage; if (hit.knock) sum.falls++; } }
+      if (me.m.hp <= 0 && me.react.state === 'steady') me.m.hp = me.m.maxHp;   // (up again and back in)
+      const p = me.f.position, w = o.walk || { x: 0, z: 0 }, sx = (me.m.walk.x + w.x) * dt, sz = (me.m.walk.z + w.z) * dt;
+      if (!me.react.busy) { p.x = Math.max(spot.x - 4, Math.min(spot.x + 4, p.x + sx)); p.z = Math.max(spot.z - 4, Math.min(spot.z + 4, p.z + sz)); }
+      me.f.rotation.y = me.m.facing ?? o.face ?? me.f.rotation.y;
+      city.avoid(p, 1.2);
+    }
+    sum.fight += performance.now() - t0;
+    t0 = performance.now();
+    for (const w of crowd) {
+      if (w.m) { const pose = w.m.pose || w.m.guardPose; if (w.m.pose) { w.f.rig.play(pose, { at: w.m.at, fade: .06 }); w.pose = ''; } else if (w.pose !== pose) { w.pose = pose; w.f.rig.play(pose, { fade: .15 }); } w.react.update(dt); }
+      else if (w.watch && w.f.rig.face) w.f.rig.face.look(near(w.f.position.x, w.f.position.z)?.position || ahead);
+      w.f.rig.update(dt); w.f.see?.(cam, 800);
+    }
+    sum.people += performance.now() - t0;
+    t0 = performance.now(); city.update(dt, spot); sum.city += performance.now() - t0;
+    if (weather) { t0 = performance.now(); weather.update(dt); sum.weather += performance.now() - t0; }
+    sum.n++;
+  };
   return {
     v, holds: `a drive at ${SPEED} m/s across a made-up downtown of ${blocks} blocks a side and back, behind a car, the city to the horizon, its traffic and people round it; then down from downtown to the harbour of a city of four districts`,
     modes: [
@@ -1519,10 +1576,12 @@ function opencity({ gs, HD, size }) {
       { key: 'night', name: 'at night in the rain: lamps, headlights, wet streets, drops on the lens', enter: enter('night') },
       { key: 'chase', name: 'a chase at night in the rain: three cars behind, the city solid in physics, people running', enter: enter('chase') },
       { key: 'metro', name: 'the whole city at midday: four districts with roads between, each made as the drive comes near', enter: enter('metro') },
+      { key: 'brawl', name: 'a street brawl at night in the rain: four fights, a ring of people watching, the traffic braking round them', enter: enter('brawl') },
     ],
-    pairs: [['day', 'night', 'night in the rain against a dry midday'], ['night', 'chase', 'a chase in physics against the drive alone'], ['day', 'metro', 'the whole city against downtown alone']],
+    pairs: [['night', 'brawl', 'a street brawl against the drive alone'], ['day', 'night', 'night in the rain against a dry midday'], ['night', 'chase', 'a chase in physics against the drive alone'], ['day', 'metro', 'the whole city against downtown alone']],
     path(t, cam) {
       if (!city) return;
+      if (mode === 'brawl') return brawl(t, cam);
       const back = t < sum.t, dt = back ? 1 / 60 : Math.min(.1, t - sum.t); sum.t = t;
       const d = (t * SPEED) % path.length, h = place(car, d, dt);
       if (back) sum.heading = h; else sum.heading += Math.atan2(Math.sin(h - sum.heading), Math.cos(h - sum.heading)) * Math.min(1, dt * 3);
@@ -1553,6 +1612,7 @@ function opencity({ gs, HD, size }) {
       const parts = [`the city's code ${ms(sum.city)} ms`, `sky ${ms(sum.sky)} ms`];
       if (weather) parts.push(`rain and wet ${ms(sum.weather)} ms`);
       if (world) parts.push(`physics ${ms(sum.physics)} ms (${num(sum.hits)} hits)`);
+      if (mode === 'brawl') parts.push(`the fights ${ms(sum.fight)} ms (${num(sum.blows)} blows landed, ${num(sum.blocked)} blocked, ${num(sum.falls)} falls)`, `${crowd.length} people posed in ${ms(sum.people)} ms`);
       if (gps) parts.push(`the way ${num(gps.left)} m to go, worked out ${gps.routes} times`);
       if (city.districts) parts.push(`${all.length} of ${city.districts.length} districts made` + (sum.making ? `, the city's code at most ${sum.making.toFixed(1)} ms a frame while making one` : ''));
       parts.push(`${built} of ${chunks} city chunks built, ${num(freed)} let go`, `meshes ${(B.js / 1048576).toFixed(1)} MB in JavaScript, ${(B.chip / 1048576).toFixed(1)} MB on the chip`);

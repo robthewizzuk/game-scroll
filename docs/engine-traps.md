@@ -222,6 +222,11 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   asks the phone (screenrate.js `nativeHdr`: HDR capable and its HDR/SDR ratio said, Android 14+).
 - A browser that has `getConfiguration()` but leaves `toneMapping` out of its answer has no HDR canvas (it clips at
   white): gpu.js `canvasMode` takes that as SDR, so the view's highlights stop at white too.
+- A node kept in a material's `userData` does not survive `material.clone()`: three's `Material.copy` copies userData
+  through JSON, so the clone holds a plain object where the node was, and a shader that reads it writes
+  `[object Object]` into its WGSL (the pipeline is refused and the thing is not drawn). Ground paint's `gsGroove` did
+  this to the second `City` made on a view (its road is a clone of the shared asphalt, painted by the first city):
+  read such keys only when `.isNode` (hd3d-gpu.js `gpuWet`), or set them again on the clone.
 ## Real surface detail on pieces built apart
 
 `land.rocks()` makes its rock in pieces, and each piece's relief is built on its own (`relief-build.js` `lockBorder`).

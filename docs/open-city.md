@@ -1,16 +1,19 @@
-# Open-city games: what a phone can carry
+# Open-city games: what the Ally and a computer can carry
 
 An open-city game (an original crime-action game in a made-up city: driving, on foot, police, missions)
 asks for every heavy system at once: the city to the horizon, its traffic and people, night lights,
 rain, physics and a chase. The **Open city** engine test scene (`opencity` in `src/detail-scenes.js`;
-QA panel › Phone test tour › Engine test scenes) drives through all of that on the phone in your hand,
+QA panel › Phone test tour › Engine test scenes) drives through all of that on the device in your hand,
 so each system can be given a budget, and a game can be built to it.
+
+Rob, 2026-11-29: the open city is for **PC and handhelds like the ROG Ally**, at a locked 60, not phones. The kits it
+uses keep their phone tiers for the feed's other games; the open city's own budgets are set on the Ally.
 
 ## The scene
 
 A drive at 16 m/s across a made-up downtown of ten blocks a side, corner to corner and back, with the
 camera in a chase behind a car. The city is not built ahead: it builds as the drive reaches it, as a
-game's would. Four runs, the first three each adding more:
+game's would. Five runs, the first three each adding more:
 
 | Run | What is on |
 | --- | --- |
@@ -18,6 +21,7 @@ game's would. Four runs, the first three each adding more:
 | `night` | The same drive at night in the rain: street lamps and headlights casting shadows, wet streets, drops on the lens, spray off the tyres |
 | `chase` | The night drive with three cars behind, the city solid in `gs.physics3d` (buildings, kerbs, street furniture, parked cars, the nearest traffic and people), crates in the road for the car to shove, people running from it and traffic braking for it |
 | `metro` | The whole city at midday: four districts (downtown, an old town, a suburb, a harbour) with land and roads between them (`gs.city` `Metro`), driven from the middle of downtown down to the harbour's quay and back. The districts round the start are made before the run, as a game's loading screen would; the harbour is made a step at a time on the way |
+| `brawl` | The night street in the rain, stopped at the crossing nearest the middle: four street fights at once (`gs.fight` Melee and Brawler, the blows passed to `gs.characters` Reactions), a ring of twelve people watching and turning their heads to the fights, the traffic braking round them, the camera walking round at 7 m. Its line adds the fights' code a frame (blows landed, blocked, falls) and the time to pose all the people |
 
 Each run's report line gives each system's own time a frame (the city's code, the sky, the rain and
 wet, physics and how many hits), how many of the city's chunks are built, what the meshes keep in
@@ -28,28 +32,28 @@ run on the build machine (no phone timing; the code's time by function is what t
 
 ## Budgets
 
-These are starting budgets for a Galaxy Z Fold 8 at 60 fps (16.7 ms a frame). They are set again from
-the first run of the scene on the Fold; until then they are targets, not measurements.
+Starting budgets for a ROG Ally (Z1 Extreme, SteamOS, the desktop app) at a locked 60 fps (16.7 ms a frame). They are
+targets until the first run of the scene on Rob's Ally; then they are set again from it, and a computer's from a
+computer's run.
 
 | System | Code a frame | Notes |
 | --- | --- | --- |
-| City (building, traffic, people, lamps) | 2.0 ms | builds within 2.5 ms a frame; more cars and people cost here |
+| City (building, traffic, people, lamps) | 2.0 ms | builds within 2.5 ms a frame and never more in one frame; more cars and people cost here |
 | Physics | 1.5 ms | the nearest 10 cars and 14 people are bodies; keep loose things in the tens |
+| Fights and the people near you | 1.5 ms | eight fighters and a dozen watchers posed (the `brawl` run) |
 | Rain and wet | 0.8 ms | |
 | Sky | 0.3 ms | |
 | The game's own code | 2.0 ms | AI, missions, HUD |
 | Drawing (the 3D kit's code) | 6.0 ms | the frame lab splits it by pass |
 | Memory | | |
-| Meshes on the chip | 400 MB | |
-| JavaScript heap | 400 MB | the memory guard steps detail down before the phone runs short |
+| Meshes on the chip | 1 GB | the Ally's chip shares 16 GB with the system |
+| JavaScript heap | 600 MB | the memory guard steps detail down before it runs short |
 
-Measured on the build machine (software WebGPU, size 0.25, so three blocks a side, 2026-11-15): city
-3.8 to 4.7 ms, sky 0.4 ms, rain and wet 5.1 ms, physics 2.9 ms, 34 MB of meshes on the chip, 98 MB heap.
-The build machine is several times slower than a phone, so these say where the time goes, not what a
-phone takes.
-
-In the `metro` run the report line also says how many of the four districts were made and the most the city's code
-took in one frame while making one.
+Measured on the build machine (software WebGPU, size 0.25, so three blocks a side), 2026-11-29: city 1.5 to 1.6 ms,
+sky 0.4 to 0.5 ms, rain and wet 2.2 to 2.4 ms, physics 1.6 ms in the chase (11 hits), the brawl's fights 0.16 ms and
+eight people posed in 1.4 ms; 44 to 73 MB of meshes on the chip, a 78 MB heap. On 2026-11-15 the same machine took
+3.8 to 4.7 ms for the city, 5.1 ms for rain and 2.9 ms for physics. The build machine is several times slower than
+the Ally, so these say where the time goes, not what the Ally takes.
 
 ## What the scene shows today
 

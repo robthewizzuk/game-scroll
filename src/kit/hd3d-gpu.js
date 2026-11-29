@@ -949,7 +949,9 @@ export function gpuWet(m, o, AIR, dry = false, noise = AIR.gsNoise.value, world 
   if (dry) { m.roughnessNode = rough; afterColor(m, o, c => wetTint(c, w, por).mul(rw.out.w.oneMinus())); m.normalNode = wetN; return; }
   // the puddles (AIR_WET's sums, Saltline's way): one water level against how low the ground lies, a shore that wanders at 40, 15 and
   // 5 cm, standing water, a soaked band, a damp halo; water left in the joints and cracks of painted ground (gv: ground-paint-gpu.js)
-  const gv = m.userData.gsGroove ? float(m.userData.gsGroove) : null, gvUp = gv ? max(gv, 0) : null;
+  // (only a node: a material cloned after its ground was painted carries a JSON copy of it in userData, three's Material.copy,
+  // and that wrote '[object Object]' into the shader: a second City on one view, its road a clone of the painted asphalt)
+  const gv = m.userData.gsGroove?.isNode ? float(m.userData.gsGroove) : null, gvUp = gv ? max(gv, 0) : null;
   const n1 = texture(noise, wp.xz.mul(.05)), n2 = texture(noise, wp.xz.mul(.021)).r.mul(.4), pl = mix(float(.86), float(.55), wx.z), fl = smoothstep(.97, .995, gg.y).mul(open).mul(on);
   const tm = TSL.mod(wp.xz, 512), dc = distance(cameraPosition, positionWorld), f2 = smoothstep(18, 45, dc).oneMinus(), f3 = smoothstep(6, 16, dc).oneMinus();
   const sn1 = VN(tm.mul(2.5).add(3)).toVar(), shore = sn1.mul(.5).add(mix(float(.5), VN(tm.mul(6.7).add(17)), f2).mul(.3)).add(mix(float(.5), VN(tm.mul(20).add(9)), f3).mul(.2));
