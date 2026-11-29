@@ -2778,6 +2778,14 @@ the eyes a moment later (`person.face.look(point)`), the body too for something 
 `idle.watch(thing)`. Gestures: `person.idle.gesture('nod')`, `'shake'`, `'shrug'`, `'wave'`, `'point'` (`{ at: [x, y, z] }`),
 `'hips'` and `'cross'` (held until `gesture(null)`). `idle.on = false` stops it; `idle.turn = 0` leaves the head to you.
 
+**Acting what they say** (`gs.models.human` people, by themselves, close up): a line said through `person.face` (`face.say`,
+a cutscene step, a `gs.story` Talk line) is read for how it is meant (`gs.characters.readLine(text)`: its feeling, stressed
+words, a question, a doubt, a no, a yes, a hesitation) and acted as it is heard. The brows go up with the voice's pitch and on the
+stressed words (down in anger), and the head nods on stressed words, more as the voice gets louder. A question tilts the head,
+a doubt shrugs, a no shakes the head a little, and the line's feeling comes up on the face. The eyes leave the one spoken to
+now and then and come back. Someone whose eyes are on a speaker listens: they nod now and then, blink at phrase ends and show a
+little of the speaker's feeling. `person.act.on = false` turns it off; `person.act.amount` makes it bigger or smaller (1).
+
 **A live face** (`gs.models.human` people, by themselves): close up, a person blinks, and the eyes keep to a
 spot in the world while the head moves, as eyes do, and jump to a new one now and then or when the head has
 turned away from the old one. Nothing to call: the rig steps the face with the body. `person.face` takes what
@@ -2880,7 +2888,10 @@ It directs people too: a step with `actor: mara` and `walk: { x, z }` (`speed`, 
 stops), `turn` (an angle or a point), `look` (a point or a thing; `null` lets the eyes go), `play: 'bow'` (a gesture
 or move), `mood: 'smile'` + `amount`, and `say` with `voice` (her own voice, the mouth moving to it). Update each
 rig once a frame with what the cutscene says it is doing: `person.rig.update(dt, cut.motion(person))`. `skip()`
-puts everyone where they were going.
+puts everyone where they were going. Two people talking: `talk([{ actor: mara, say, voice, who }, { actor: kade, say }, ...])`
+makes the steps. Each line is said to the other, eye to eye, and waits while it is said, with the next following by `gap`. Each
+has a shot ('two', then over the listener's shoulder; `shot: 'close'` on a line), kept to one side of the two, and
+`scene.shot.cut` is true on a cut's frame.
 
 **Quick-time prompts** (`gs.prompts`): `Prompts().start([{ kind: 'tap', x, y }, { kind: 'swipe', dir: 'left' },
 { kind: 'hold', hold: 1 }, { kind: 'mash', count: 8 }])` checks taps, swipes, holds and mashing in

@@ -20,7 +20,7 @@
 //   to the page, from whichever writes the sound: { type: 'piece', id, pcm: Float32Array (24 kHz) | null, text, last, speed }
 import { unpack } from './talk-pack.js';
 import { makeFlow, makeMimi, seeded, cutsFor, MIMI_PHONON } from './pocket-tts.js';
-import { stretch, marksFrom } from './voice-fx.js';
+import { stretch, marksFrom, pitchTrack } from './voice-fx.js';
 import { humanize, endOf, clarify } from './voice-pitch.js';
 import { humanOf, moodOf } from './voice-human.js';
 import { spoken } from './say-words.js';
@@ -97,7 +97,8 @@ const join = parts => { let n = 0; for (const p of parts) n += p.length; const a
 let probing = null;
 const piece = (id, pcm, text, last, speed = 0) => {
   if (id === 0 && probing) { if (last || !pcm) probing(pcm ? speed : 0); return; }
-  if (pcm) postMessage({ type: 'piece', id, pcm, text, last, speed }, [pcm.buffer]);
+  // (with the voice's pitch every 20 ms, worked out here rather than where it plays: a face acts to it, models/human-act.js)
+  if (pcm) { const t = pitchTrack(pcm, 24000); postMessage({ type: 'piece', id, pcm, text, last, speed, pitch: t.pitch, phopN: t.phop * 24000 }, [pcm.buffer, t.pitch.buffer]); }
   else postMessage({ type: 'piece', id, pcm: null, text: '', last: true, speed: 0 });
 };
 

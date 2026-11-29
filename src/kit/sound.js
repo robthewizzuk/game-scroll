@@ -1126,7 +1126,8 @@ register('mixer', { stop: () => mixer.reset() });
 //   say('Bonjour', { lang: 'fr-FR' });  stopTalking();  talking() -> true while speaking
 //   say(line, { onWord: at => ... })   at: where in the text each word starts, as it's spoken (where the phone says; lip sync)
 //   const p = say(line); p.heard()      the mouth for that line as it is heard now, from its sound: { level 0..1, hiss, at,
-//                                       heard }, or null where the kit doesn't play its sound (the phone's voice). Face uses it.
+//                                       heard, pitch (Hz; the built-in voice's) }, or null where the kit doesn't play its sound
+//                                       (the phone's voice). Face uses it, and a person's acting (models/human-act.js).
 // A cast: give each character a voice of their own, picked from the voices this phone has.
 //   say('Minuted.', { voice: 'woman' })                               // 'woman' | 'man' | 'any'
 //   say("I'll have that back.", { voice: { kind: 'man', lang: ['en-AU', 'en-GB'], take: 1 } })
@@ -1353,7 +1354,7 @@ async function ownLine(p, gen, stopped, a, o) {
       total += made.total;
       // how open a mouth saying it is, from the sound before its treatment (a radio's static opens no mouth), and how
       // its time maps to the clip's: the same as the marks
-      const mouth = { ...mouthTrack(r2.samples, r2.rate), lead: made.lead, cut: made.cut, size: o.size };
+      const mouth = { ...mouthTrack(r2.samples, r2.rate, r2.pitch ? { pitch: r2.pitch, phop: r2.phop } : null), lead: made.lead, cut: made.cut, size: o.size };
       return { buffer: made.buffer, gain: made.gain, seconds: made.seconds, total: made.total, marks, mouth, last, more: null };
     };
     const head = await one(r, true);
@@ -1432,18 +1433,20 @@ let hearing = null;
 const HEARD_LEAD = .04;   // a mouth makes a sound's shape a moment before it is heard (and the face eases into it)
 /**
  * The mouth of line `gen` now, as the listener hears it: { level (how open, 0..1), hiss (0..1), at (the place in the
- * line's text being said, between word starts), heard (true once its first sound has played) }, or null where its sound
+ * line's text being said, between word starts), heard (true once its first sound has played), pitch (the voice's, Hz, 0 where
+ * it isn't voiced or isn't known: the built-in voice's worker works it out) }, or null where its sound
  * isn't played by the kit (the phone's own voice: onWord is all there is).
  */
 function heardOf(gen) {
   const h = hearing, ctx = h?.ctx;
   if (!h || h.gen !== gen || !ctx || !h.segs.length) return null;
   const t = ctx.currentTime - delay() + HEARD_LEAD;
-  let level = 0, hiss = 0, seg = null;
+  let level = 0, hiss = 0, seg = null, pitch = 0;
   for (const s of h.segs) if (t >= s.t0 && t < s.t1) { seg = s; break; }
   if (seg) {
     const m = seg.m, raw = (t - seg.t0 - m.lead) / (m.size || 1) + m.cut, f = raw / m.hop, i = Math.floor(f), k = f - i;
     if (i >= 0 && i + 1 < m.open.length) { level = m.open[i] + (m.open[i + 1] - m.open[i]) * k; hiss = m.hiss[i] + (m.hiss[i + 1] - m.hiss[i]) * k; }
+    if (m.pitch && m.phop) { const q = Math.floor(raw / m.phop); if (q >= 0 && q < m.pitch.length) pitch = m.pitch[q]; }
   }
   // the place in the words: the word started last, moved on through it towards the next one's start
   const w = h.marks; let j = -1;
@@ -1454,7 +1457,7 @@ function heardOf(gen) {
     const nextAt = j + 2 < w.length ? w[j + 2] : h.len, nextT = j + 2 < w.length ? Math.min(w[j + 3], segEnd) : segEnd;
     at = w[j] + (nextAt - w[j]) * Math.max(0, Math.min(1, (t - w[j + 1]) / Math.max(.02, nextT - w[j + 1])));
   }
-  return { level: Math.max(0, level), hiss, at: h.from + at, heard: t >= h.segs[0].t0 };
+  return { level: Math.max(0, level), hiss, at: h.from + at, heard: t >= h.segs[0].t0, pitch };
 }
 /** One part of a line, said in the phone's voice or a cast one. Resolves true when it was said. */
 async function sayPart(p, gen, from, onWord, stopped) {
@@ -1666,7 +1669,7 @@ export function say(text, { onWord = null, ...o } = {}) {
   })().catch(() => done(false));
   // (a part the kit is still writing: the mouth waits for it, shut; one it couldn't write goes to the phone's voice)
   for (const p of parts) if (p?.clip) p.clip.then(c => { if (!c) p.unclipped = true; }, () => { p.unclipped = true; });
-  line.heard = () => heardOf(gen) ?? (gen === talkGen && cur?.clip && !cur.unclipped && hearing?.gen !== gen ? { level: 0, hiss: 0, at: 0, heard: false } : null);
+  line.heard = () => heardOf(gen) ?? (gen === talkGen && cur?.clip && !cur.unclipped && hearing?.gen !== gen ? { level: 0, hiss: 0, at: 0, heard: false, pitch: 0 } : null);
   return line;
 }
 /** Stops speaking straight away (and drops the answers waiting their turn). */

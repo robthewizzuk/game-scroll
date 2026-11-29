@@ -27,6 +27,7 @@ import { Idle } from './human-idle.js';
 import { Looks } from './human-looks.js';
 import { reach } from '../characters.js';
 import { LiveFace, MOVES } from './human-face.js';
+import { Act } from './human-act.js';
 import { FACE, FACE_REAL, LINES, HAIR, IRIS, SEAM, CARD, faceUV, paintLook, COIL, paintShared } from './human-paint.js';
 import { stripsOn, easeEdge } from './human-hair.js';
 import { strandsOn, CURLS } from './human-strands.js';
@@ -402,7 +403,7 @@ const rigOf = (B, scale, body, sp, n = 0) => {
 /** Kit use (tests, tools): the bare skeleton a person of these options stands on, with its rig and nothing sculpted (a Group with .bones and .rig). */
 export function skeleton(o = {}) {
   const sp = specOf(o), B = frameOf(sp).tree(), root = new Group(), scale = (o.scale ?? sp.tall) * (sp.fem ? .945 : 1);
-  root.add(B.hips); root.scale.setScalar(scale); root.bones = B; root.rig = rigOf(B, scale, root, sp); root.face = root.rig.face = new LiveFace(root, B); root.updateMatrixWorld(true);
+  root.add(B.hips); root.scale.setScalar(scale); root.bones = B; root.rig = rigOf(B, scale, root, sp); root.face = root.rig.face = new LiveFace(root, B); root.act = root.rig.act = new Act(root, root.rig); root.updateMatrixWorld(true);
   return root;
 }
 const DETAIL = [.5, .75, 1, 1];   // see(): how tall a person counts as, by quality tier
@@ -1060,6 +1061,7 @@ export function human(o = {}) {
     root.face = root.rig.face = new LiveFace(root, B, { lid: headP?.lid, droop: sp.face.real ? (sp.face.gnm ? -.12 + .12 * ss(45, 75, sp.face.age ?? 30) : .14) : 0 });   // blinks, eyes, brows and mouth: the rig steps it with the body
     root.breath = root.rig.breath;   // (breathing and soft flesh: it runs by itself; set breath.on = false to hold it, breath.puff for a winded one)
     root.idle = root.rig.idle = new Idle(root, root.rig);   // (fidgets, the head after the eyes, glances, gestures: person.idle)
+    root.act = root.rig.act = new Act(root, root.rig);   // (acting what they say, and listening: person.act)
     // (looks that change while the game runs, made the first time they are asked for: human-looks.js)
     let looks = null; Object.defineProperty(root, 'looks', { get: () => (looks ||= new Looks(root, { skin: pal.skin, hair: pal.hair, fem: sp.fem })) });
     // (a real face's eyeballs a hair smaller than the lids were sculpted round: the lower lid lies on the ball, and where it dipped a fraction

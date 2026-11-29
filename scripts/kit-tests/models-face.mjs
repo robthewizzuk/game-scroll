@@ -58,7 +58,8 @@ import assert from 'node:assert/strict';
       assert.ok(p.lid > .6 && p.lid < 1 && open > 100 && half > open * .3 && half < open * .65 && shut < open * .02, `the upper lid closes the eye in ${p.lid.toFixed(2)} rad: ${open.toFixed(0)} mm2 of the eyeball shows open, ${half.toFixed(0)} half way, ${shut.toFixed(1)} shut`); }
   }
   // ---- the face at work, on a bare skeleton
-  const mk = () => { const p = skeleton({}); p.face.blinkEvery = 0; return p; }, run = (p, secs, each) => { for (let i = 0; i < Math.round(secs / dt); i++) { p.rig.update(dt); p.updateMatrixWorld(true); each?.(i); } };
+  // (acting off: what a person's acting adds over a line, its brows, nods and feelings, is checked in acting.mjs)
+  const mk = () => { const p = skeleton({}); p.face.blinkEvery = 0; p.act.on = false; return p; }, run = (p, secs, each) => { for (let i = 0; i < Math.round(secs / dt); i++) { p.rig.update(dt); p.updateMatrixWorld(true); each?.(i); } };
   const v = new Vector3(), gaze = b => { b.getWorldDirection(v); return [Math.atan2(v.x, v.z), Math.asin(-v.y)]; }, headAt = p => p.bones.head.getWorldPosition(new Vector3());
   { const p = skeleton({}), f = p.face, B = p.bones;
     assert.ok(f instanceof LiveFace && p.rig.face === f && FACE.every(b => B[b]?.isBone) && LIVE_SHAPES.includes('blink') && LIVE_SHAPES.includes('winkL'), 'a person has a live face, and bones for it');

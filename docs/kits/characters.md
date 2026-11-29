@@ -26,6 +26,7 @@ From `src/gamescroll.d.ts` (`CharactersPart`), where every option and field is d
 - `shapes(geo: Loose, fns: Record<string, (p: Loose, out: Loose) => void>): Loose` Adds blend shapes to a geometry: fn sets out to how far each rest point p moves.
 - `visemes(text: string, o?: { rate?: number }): { t: number; ch: string; open: number; wide: number; round: number }[] & { end: number }` Mouth shapes over time for a line of speech.
 - `FACE_SHAPES: string[]`
+- `readLine(text: string): LineReading` How a line of dialogue is meant, read from its words on the device: feeling, stress, question, doubt, no, yes, hesitation (cheap; the last 64 kept).
 - `Reactions: new (body: Loose, o?: ReactionsOptions) => ReactionsT` People who react physically: one for each character on a gs.poses rig (figure(), person(), gs.models.human()).
   - `readonly busy: boolean` true while the character is not the game's to steer (staggering, falling, down or getting up).
   - `readonly down: boolean` true while it lies on the ground.

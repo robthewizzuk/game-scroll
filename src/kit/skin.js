@@ -265,7 +265,7 @@ export function visemes(text, { rate = 1 } = {}) {
 
 // the mouth's shape at a place in a line of text: the letter there, or the nearest one before it with a shape of its
 // own (a vowel, or m, b, p, f, v), within its word; lips: m, b or p, said with the lips shut
-function shapeAt(text, at) {
+export function shapeAt(text, at) {
   const i0 = Math.max(0, Math.min(text.length - 1, Math.floor(at)));
   for (let i = i0; i >= 0 && i > i0 - 3; i--) {
     const ch = text[i]?.toLowerCase(); if (!ch || !/\p{L}/u.test(ch)) break;

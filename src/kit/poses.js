@@ -710,6 +710,7 @@ export class Rig {
     else if (turn) (out.spine ||= [0, 0, 0])[2] -= turn * .1;
     if (this.follow?.body) { if (this.near === false) this.follow.on = false; else this.follow.pose(dt, out); }   // follow-through: what the body carries goes on a moment and settles
     if (this.idle) this.idle.pose(dt, out, speed, this.fine !== false, this.near !== false);   // a person standing about (gs.models.human's person.idle): fidgets close up, the head after the eyes, glances, gestures
+    if (this.act) this.act.pose(dt, out, this.near !== false && this.fine !== false);   // acting a line as it is said, and listening (gs.models.human's person.act), close up only
     if (this.lead) this.lead.pose(dt, out, toward);   // the eyes and the head go first into a turn
     this.phase = last.phase;
     // (forEach: a for...of over a Map's entries makes a list for each joint, each frame)
