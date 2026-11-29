@@ -5,6 +5,7 @@
 // set out by function.
 //   ?gpu  ?scene=square  ?mode=on  ?size=1  ?frames=120  ?w=238&h=376  ?tier=2  ?set=detailPx:2,relief:false (HD settings)
 //   ?tier=free (nothing pinned: the result's steps are what the quality steps did, sheds what the governor thinned)
+//   ?thin=cpu:4 | chip:4 (the governor's choices for that many slow spells, made before the flight: steps, sheds)
 //   ?keys (with each shader's text made: the keys three keeps it under, to see why one was made twice)
 //   ?grid (each time three's clustered lights make their grid: for which picture, and called from where)
 import gs, { loadParts } from '../../src/gamescroll.js';
@@ -38,13 +39,17 @@ window.prep = async () => {
   for (const m of S.modes) { mode = m; e = await m.enter(draw) || {}; if (m.key === want) break; }
   for (let i = 0; i < 45; i++) { S.path(seconds * i / 45, S.v.cam); await draw(); }
   S.path(0, S.v.cam); for (let i = 0; i < 20; i++) await draw();
+  // ?thin=cpu:4 / chip:4: the budget governor's choices for that many slow spells (two windows each) held up by the CPU or the
+  // chip, made on the scene's own parts (hd3d.js stepsRun 'live'), so the run shows what a slow machine would draw and spend
+  if (Q.has('thin')) { const [by, n] = Q.get('thin').split(':'), w = by === 'chip' ? { v: 'slow', g: 15, worst: 20 } : { v: 'slow', g: 6, worst: 8 }; const { stepsRun } = await import('../../src/kit/hd3d.js');
+    window.thinned = stepsRun(Array(2 * (+n || 1)).fill(w), { cw: W, ch: H, tier: HD.force ?? 2, sheds: 'live' }).filter(Boolean); for (let i = 0; i < 240; i++) { S.path(seconds * i / 240, S.v.cam); await draw(); } }
   window.prepEvents = EV.list.filter(e => /near|compileAsync|\^ for/.test(e)); EV.list.length = 0;
   return { made, holds: S.holds, mode: mode.name, build: e.build ?? null, note: e.note || '' };
 };
 // what the chip was asked to make in a frame (shaders, pipelines, textures): counted, so a long frame can say why
 const EV = { n: 0, list: [] }, note = (what, more = '') => { EV.n++; EV.list.push(what + (more ? ' ' + more : '')); };
 function tap() {
-  const G = GPU && window.__probeGpu, dev = G?.r.backend?.device; if (!dev || dev.__tapped) return; dev.__tapped = true;
+  const G = GPU ? window.__probeGpu : null, dev = G?.r?.backend?.device; if (!dev || dev.__tapped) return; dev.__tapped = true;
   for (const k of ['createShaderModule', 'createRenderPipeline', 'createRenderPipelineAsync', 'createComputePipeline', 'createComputePipelineAsync', 'createTexture', 'createBuffer']) {
     const f = dev[k].bind(dev); dev[k] = (d, ...a) => { note(k, k === 'createTexture' ? `${d.size?.width ?? d.size?.[0]}x${d.size?.height ?? d.size?.[1]} ${d.format}` : k === 'createBuffer' ? String(d.size) : (d.label || '')); return f(d, ...a); };
   }
@@ -73,7 +78,7 @@ window.fly = async () => {
   const med = a => +[...a].sort((p, q) => p - q)[a.length >> 1].toFixed(2), mean = a => +(a.reduce((s, q) => s + q, 0) / a.length).toFixed(2);
   let objs = 0, vis = 0; S.v.scene.traverse(() => objs++); S.v.scene.traverseVisible(() => vis++);
   return { backend: HD.info.backend, why: HD.info.webgl || '', cpuMed: med(cpu), cpuMean: mean(cpu), pathMed: med(path), frameMed: med(dts), tris: Math.round(mean(tris)), calls: Math.round(mean(calls)), objects: objs, visible: vis, tell: S.tell() || '', rw: HD.info.rw, rh: HD.info.rh, chip: HD.info.gpuMs == null ? null : +HD.info.gpuMs.toFixed(2), chipBy: HD.info.gpuParts && Object.fromEntries(Object.entries(HD.info.gpuParts).map(([k, v]) => [k, +v.toFixed(2)])),
-    steps: HD.force == null ? HD.steps.log.filter(l => l.did && l.did !== 'holds').map(l => l.did) : undefined, sheds: HD.force == null ? HD.sheds : undefined,
+    steps: HD.force == null ? HD.steps.log.filter(l => l.did && l.did !== 'holds').map(l => l.did) : window.thinned, sheds: HD.force == null || window.thinned ? HD.sheds : undefined,
     detail: DS.meshes || det.meshes.some(Boolean) ? Object.fromEntries(Object.entries(det).map(([k, a]) => [k, mean(a)])) : null };   // (cluster detail: meshes, clusters, runs (a drawIndexed each on WebGPU), triangles, picks made again and their milliseconds, a frame)
 };
 // What cluster detail would draw along the flight in a picture `height` pixels high, for each error in `pxs`

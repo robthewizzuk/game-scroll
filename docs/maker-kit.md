@@ -81,6 +81,7 @@ const { sounds } = gs.sound, { haptic } = gs.device, { Feel } = gs.effects;
 | Guns, recoil, health that comes back, explosions | `gs.combat` | [Action and adventure kits](#action-and-adventure-kits) |
 | Enemies that take cover, flank and call out | `gs.tactics` | [Action and adventure kits](#action-and-adventure-kits) |
 | Hang from ledges, shimmy, climb, swing on ropes | `gs.climb` | [Action and adventure kits](#action-and-adventure-kits) |
+| Free running (vault, slide across a car, climb over, slide under) and foot chases | `gs.climb` Runner, Flee | [Action and adventure kits](#action-and-adventure-kits) |
 | Run, aim, hang and climb poses on a 3D figure | `gs.poses` | [Action and adventure kits](#action-and-adventure-kits) |
 | Mission scripts, objectives, checkpoints | `gs.missions` | [Action and adventure kits](#action-and-adventure-kits) |
 | Jobs around an open world, a phone that rings with them, retry mid-city, the world saved in 8 KB | `gs.missions` `Jobs`, `Phone`, `WorldSave` | [Action and adventure kits](#action-and-adventure-kits) |
@@ -2597,6 +2598,18 @@ go to `rig.play(m.pose, { at: m.at, fade: .06 })` (gs.poses has `guard`, `jab`, 
 `moves: SWINGS` with `weapon: { reach, damage }` for a bat, a pipe or a stick. `Brawler({ skill })` is a ready-made
 foe: `think(dt, me, foe)` gives `{ walk, face, attack, block, dodge }`: it closes in, circles, throws combos when you
 are open, blocks or steps out of what it sees coming no faster than a person, and backs off when hurt.
+`counter()` is a button of its own: it catches a blow coming at you while it is still starting and strikes back at once
+(unblockable; `m.tell`, 0..1, says how close each foe's blow is, to show a flash), and a press that catches nothing locks
+it for a moment, so mashing doesn't work. For a fight against several, `new Gang({ tokens: 2 })`, `gang.add(melee)` each
+foe and `gang.think(dt, me)` each frame (a Map of each foe's `{ walk, face, attack, block, dodge, counter }`): two attack
+at once, the rest circle round you at a distance, apart, and step in by turns, and they throw more of what lands on you
+(`gang.works`). `attack('grab')` takes hold through a guard: while holding, `light` knees, `heavy` throws
+(`throwDir`, or the way you face), `push` shoves them off; held, press anything to struggle free (`grip`). Both bodies'
+poses come from `m.pair`, and the kit keeps the one held in front of the holder by their `walk`. With `finishes` (a `Finishes`:
+your spots, or `city.finishSpots` for a street), `heavy` near a wall, a bin, a post, a parked car or a bench finishes the
+hold on it instead of throwing (`m.finishNear` says which, for a prompt): a knockout, cartoon style. `new Weapons()` holds what lies
+about (`city.streetWeapons()`): `take(m)` picks one up, it breaks after its `wear`, and a counter on an armed blow takes it
+off them (`m.takes = true` keeps it).
 
 Swords, axes, spears and shields: `new Melee(body, { weapon: 'sword', shield: true, armour: 'auto' })`. The weapon
 (`gs.fight.ARMS`: `sword`, `longsword`, `dagger`, `axe`, `mace`, `spear`, `staff`, and the bat and friends) brings its
@@ -2630,6 +2643,16 @@ gravity off; `down` dives under (`'diveDown'`, `'dive'`, `'diveUp'`) and the bre
 pool's edge up to `climb` metres (.9) over the water pulls them out onto it (`'climbOut'` with `swim.at`). A Water made
 with ripples splashes and leaves a wake by itself. Then `rig.play(swim.pose, { at: swim.at })` when there is one and
 face `swim.facing`. With no mover, move `{ x, y, z }` feet by `swim.vel`.
+
+**Free running and foot chases** (`gs.climb`): `new Runner({ things })` goes over, across, up and under what is in the
+way at a run. `things` are boxes `{ x, z, w, d, h, y0, turn }` (`(x, z, r) => city.runThings(x, z, r)` for a gs.city
+street). Each frame `run.update(dt, { x, z, yaw, speed }, runHeld)`: with the run held it takes what it meets, by the
+thing's top and how far across it is (`vault`, `hoodSlide` over a car's bonnet, `mantle` over a wall, `climbUp` onto
+something deep and a `drop` or `roll` off it, `slideUnder` a barrier); while `run.busy` it places the body (`run.pos`)
+and names the pose (`run.pose`, `run.at` for gs.poses), else your walker moves it and `run.steer` turns it round what is
+too high. `new Flee({ things })` is someone running from the player: `flee.think(dt, runaway, player)` gives
+`{ yaw, speed, free }` for the runaway's own Runner, the open way away from the player and over what is in it, sprinting
+while it has breath, then `tired` for a moment, `caught` within reach or `lost` far off.
 
 **Poses** (`gs.poses`, 3D): `figure()` builds a simple jointed person and `Rig` blends poses on it:
 idle, walk, run, sprint, crouch, sneak, aim, jump, fall, land, hang, shimmy, climb, swing, cover,
@@ -3482,6 +3505,14 @@ uses them), and `new World3D({ smooth: true })` moves its meshes between ticks j
 (aim the camera in `draw()` from the meshes then, so they agree). `gs.tick.rate`, `.on`, `.dt` and
 `.count` (ticks this round) are there too. Physics worlds take exactly one step per tick, so a round
 is the same on every phone.
+
+**Slow motion** is one clock the app keeps for every game: `gs.tick.slow(.25, { for: 2 })` slows the world to a
+quarter for two real seconds (eased in over `in`, .15 s, and out over `out`, .3 s; it returns `{ end(), on }`).
+`update(dt)` then gets real time times `gs.tick.scale`, so everything moved with dt slows together, physics, fights,
+people, particles and rain with it, and the effects' sound drops lower and duller (`sound: false` keeps it). What must
+keep up with the player (the camera, aim, a menu) uses `gs.tick.real`. A hit-stop for the whole world is
+`gs.tick.slow(0, { for: .05, in: 0, out: 0 })`. The ticks stay 60 a second with less world time each, so a replay
+slows exactly as it did; the round's end, or `gs.tick.unslow()`, puts it back.
 
 ## Music composer
 

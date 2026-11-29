@@ -23,6 +23,7 @@ import { respell, spoken, casual as chatty } from './say-words.js';
 import { deliveries } from './voice-memory.js';
 import { caster, blocked, muffleOf, Room } from './acoustics.js';
 import { linksFor } from './links.js';
+import { onScale } from './tick.js';
 
 /* ---------- notes ---------- */
 const NOTE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
@@ -48,7 +49,8 @@ export function freq(n) {
 export function tone(f, { len = .1, wave = 'square', vol = .05, slide = 0, attack = .005, hold = 0, wobble = null, at = 0, when = null, out = null, bus = null } = {}) {
   if (sound.muted || !sound.volume) return;
   const a = audio(); if (!a) return;
-  const hz = freq(f) * tune; if (!hz) return;
+  const sp = pitchFor(bus), hz = freq(f) * tune * sp; if (!hz) return;
+  if (sp !== 1) { len /= sp; attack /= sp; hold /= sp; slide *= sp; }
   try {
     const { ctx } = a, t = when == null ? ctx.currentTime + at : Math.max(when, ctx.currentTime), v = Math.max(.0002, vol * level);
     const vc = counted(bus) ? claim(ctx, t, len + .02, v * near, wave + Math.round(Math.log2(hz) * 24)) : null; if (vc === false) return;
@@ -65,6 +67,15 @@ export function tone(f, { len = .1, wave = 'square', vol = .05, slide = 0, attac
 // While a ready-made sound plays with a little variation (see vary below), its notes are tuned and
 // levelled by these.
 let tune = 1, level = 1;
+// Slow motion (gs.tick.slow): the effects started while the world is slowed play lower and longer (not the
+// music or the voices), and the whole mix is dulled with it, so the sound slows with the picture.
+let slowPitch = 1;
+const pitchFor = bus => { if (slowPitch === 1) return 1; const b = bus || playBus; return b === 'music' || b === 'voice' ? 1 : slowPitch; };
+onScale(k => {
+  slowPitch = k >= .999 ? 1 : Math.max(.5, Math.pow(Math.max(0, k), .3));
+  const m = mix; if (!m) return;
+  try { m.slow.frequency.setTargetAtTime(20000 * Math.pow(1200 / 20000, 1 - Math.max(0, Math.min(1, k))), m.ctx.currentTime, .03); } catch { /* audio unavailable */ }
+});
 
 /* ---------- the voice cap: only so many sounds at once ---------- */
 // However many sounds a game asks for at once, only so many play (32 voices, a voice being one tone or one
@@ -125,6 +136,7 @@ function noiseBuffer(ctx) {
 export function noise(len = .25, { vol = .08, from = 3000, to = 300, filter = 'lowpass', q = 1, at = 0, when = null, attack = 0, hold = 0, out = null, bus = null } = {}) {
   if (sound.muted || !sound.volume) return;
   const a = audio(); if (!a) return;
+  const sp = pitchFor(bus); if (sp !== 1) { len /= sp; attack /= sp; hold /= sp; from *= sp; to *= sp; }
   try {
     const { ctx } = a, t = when == null ? ctx.currentTime + at : Math.max(when, ctx.currentTime), v = Math.max(.0002, vol * level);
     const vc = counted(bus) ? claim(ctx, t, Math.max(len, attack + .01) + .02, v * near, filter + Math.round(Math.log2(Math.max(40, from)) * 12) + ':' + Math.round(Math.log2(Math.max(40, to)) * 12) + ':' + Math.round(len * 40)) : null; if (vc === false) return;
@@ -370,9 +382,10 @@ function playZ(params, out) {
       if (zcache.size > 64) zcache.delete(zcache.keys().next().value);
       zcache.set(key, buf);
     }
-    const vc = counted() ? claim(a.ctx, a.ctx.currentTime, buf.duration + .02, .3 * (params[0] ?? 1) * near * .2, 'z' + key) : null; if (vc === false) return;
+    const sp = out ? 1 : pitchFor(null);
+    const vc = counted() ? claim(a.ctx, a.ctx.currentTime, buf.duration / sp + .02, .3 * (params[0] ?? 1) * near * .2, 'z' + key) : null; if (vc === false) return;
     const src = a.ctx.createBufferSource(), g = a.ctx.createGain(); if (vc) vc.cut = cutter(a.ctx, g, src);
-    src.buffer = buf; g.gain.value = .3; src.connect(g); g.connect(out || busIn(playBus)); src.start();
+    src.buffer = buf; if (sp !== 1) src.playbackRate.value = sp; g.gain.value = .3; src.connect(g); g.connect(out || busIn(playBus)); src.start();
   } catch { /* audio unavailable */ }
 }
 /** Makes a reusable sound from ZzFX numbers: const zap = zsound(...numbers); zap(); zap(1.5) plays it higher. */
@@ -916,6 +929,7 @@ export class Ears {
 export function kitPlay(ab, { at = null, ears = null, vol = 1, rate = 1, bus = 'sfx', when = null, offset = 0, key = null } = {}) {
   if (sound.muted || !sound.volume || !ab) return null;
   const a = audio(); if (!a) return null;
+  rate *= pitchFor(bus);
   let src = null;
   const go = out => {
     const { ctx } = a, t = when == null ? ctx.currentTime : Math.max(when, ctx.currentTime), len = (ab.duration - offset) / rate;
@@ -960,16 +974,17 @@ let mix = null;
 function mixGraph() {
   const a = audio(); if (!a) return null;
   if (mix && mix.ctx === a.ctx) return mix;
-  const ctx = a.ctx, input = ctx.createGain(), muffle = ctx.createBiquadFilter(), dry = ctx.createGain(),
+  const ctx = a.ctx, input = ctx.createGain(), slow = ctx.createBiquadFilter(), muffle = ctx.createBiquadFilter(), dry = ctx.createGain(),
     verb = ctx.createConvolver(), verbGain = ctx.createGain(), delay = ctx.createDelay(1.5), fb = ctx.createGain(), echoGain = ctx.createGain();
   muffle.type = 'lowpass'; muffle.frequency.value = 20000; muffle.Q.value = .7;
   verb.normalize = false;
-  input.connect(muffle); muffle.connect(dry); dry.connect(a.out);
+  slow.type = 'lowpass'; slow.frequency.value = slowPitch === 1 ? 20000 : 2400; slow.Q.value = .7;   // (slow motion's dulling: see onScale above)
+  input.connect(slow); slow.connect(muffle); muffle.connect(dry); dry.connect(a.out);
   verbGain.gain.value = 0; muffle.connect(verb); verb.connect(verbGain); verbGain.connect(a.out);
   echoGain.gain.value = 0; fb.gain.value = 0; muffle.connect(delay); delay.connect(fb); fb.connect(delay); delay.connect(echoGain); echoGain.connect(a.out);
   // (how loud the game is, everything but the voices: a voice speaks up over it, say()'s effort)
   const meter = ctx.createAnalyser(); meter.fftSize = 32768;
-  mix = { ctx, input, muffle, verb, verbGain, delay, fb, echoGain, meter, buses: new Map(), roomKey: '' };
+  mix = { ctx, input, slow, muffle, verb, verbGain, delay, fb, echoGain, meter, buses: new Map(), roomKey: '' };
   for (const b of BUSES) channelNode(b);
   return mix;
 }

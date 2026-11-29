@@ -68,6 +68,7 @@ import { memory } from './memory.js';
 import { DECO, NEON, COAST_SHAPES, SAND_COLOUR, WATER_Y, POND_Y, climateOf, treeKind, shorePlan, pondOf, planWater, buildShore, shoreSolid, shoreFrame, CityWater } from './city-coast.js';
 import { wallMarks, wallGeometry, wallMat } from './city-walls.js';
 import { facadeSkin } from './city-skin.js';
+import { WetStreet } from './city-wet.js';
 import { human } from './models/human.js';
 import { vehicle } from './models/vehicles.js';
 import { tree as modelTree, loadTrees, treesIn } from './models/trees.js';
@@ -531,9 +532,12 @@ function ring(o, h, fn) { fn(o.x0, o.z0, o.x1, h.z0); fn(o.x0, h.z1, o.x1, o.z1)
 
 // One building into the chunk's buffers (by material). d: the detail buffers (shops' awnings,
 // cornices, fire escapes), hidden far away.
-function buildBuilding(b, Q, D, { rooms = true, dress = false, doors = false } = {}) {
+export function buildBuilding(b, Q, D, { rooms = true, dress = false, doors = false } = {}) {   // (exported for the kit tests)
   const F = FACADES[b.facade], fq = Q('f:' + b.facade), g0 = b.shops ? 4.6 : 0, base = KERB + g0, hole = doors ? b.doorway : null;
   const tint = b.colour ? C(b.colour) : null, seed = b.id * 1.618 % 97;
+  // what this building lights at night (b.lit: lamp spots for its neon and its signs, City.signLights) and what it keeps the rain
+  // off besides its own walls (b.covers: its awnings, as boxes, for City.ray and so the weather's cover)
+  const lit = b.lit = [], covers = b.covers = [];
   const facadeUV = (part, s, L, y0, y1) => {
     const n = Math.max(1, Math.round(L / F.win)), u0 = (b.u + s * 3) / CELLS, v0 = b.v / CELLS;
     fq.room(L / n, F.floor, seed + s * 13, rooms ? 1 : 0);   // (the rooms behind this wall: its bay width, storey height, seed)
@@ -549,6 +553,10 @@ function buildBuilding(b, Q, D, { rooms = true, dress = false, doors = false } =
     const nq = Q('neon'), col = C(b.neon), o = .07;
     nq.walls(top.x0 - o, top.z0 - o, top.x1 + o, top.z1 + o, top.y1 - .62, top.y1 - .5, null, col);
     if (b.shops) nq.walls(p0.x0 - o, p0.z0 - o, p0.x1 + o, p0.z1 + o, base + .25, base + .33, null, col);
+    // each side's tube a light along it (a tube light: a long highlight on the wet road under it), the shop band's nearer and brighter
+    const tubes = (p, y, reach, i) => { const X0 = p.x0 - o - .05, Z0 = p.z0 - o - .05, X1 = p.x1 + o + .05, Z1 = p.z1 + o + .05;
+      for (const [ax, az, bx, bz] of [[X0, Z0, X1, Z0], [X1, Z0, X1, Z1], [X1, Z1, X0, Z1], [X0, Z1, X0, Z0]]) lit.push({ x: ax, y, z: az, tube: [bx, y, bz], col: b.neon, i: 0, k: i, reach, kind: 'neon' }); };
+    tubes(top, top.y1 - .56, 9, 1); if (b.shops) tubes(p0, base + .29, 6, 1.4);
   }
   if (b.shops) {
     const sq = Q('shop'), u = (b.u % 4) / 4;
@@ -564,8 +572,10 @@ function buildBuilding(b, Q, D, { rooms = true, dress = false, doors = false } =
       const [q0, q1] = (b.face === 0 || b.face === 1) ? [c, a] : [a, c];
       dq.quad(P(q0, 0, y1), P(q1, 0, y1), P(q1, out, y0), P(q0, out, y0), undefined, col);
       dq.quad(P(q1, 0, y1), P(q0, 0, y1), P(q0, out, y0), P(q1, out, y0), undefined, col);   // and its underside
+      const [ax, , az] = P(q0, 0, y1), [bx, , bz] = P(q1, out, y0);
+      covers.push({ x0: Math.min(ax, bx), x1: Math.max(ax, bx), y0, y1, z0: Math.min(az, bz), z1: Math.max(az, bz), awning: true });
     }
-    if (dress) dressShops(b, D, base, g0);
+    if (dress) dressShops(b, D, base, g0, lit);
   }
   // the roof: flat (gravel) or a pitched roof of tiles over the house
   if (b.roof === 'gable') {
@@ -1370,7 +1380,7 @@ export const TIER = { top: 1, mid: .65, low: .4 };
 // the far city's wall colours (city-far.js): each facade the style uses, as often as it is picked (glass towers by their glass, a
 // little lighter, as they look from afar), or the houses' paints
 // the budget governor's steps (City sheds): the share of the people and cars kept, and how far round the player street lamps are lit (m)
-const THIN = [1, .6, .35], LAMP_REACH = [70, 45, 28], THIN_FAR = 60;   // (THIN_FAR: m from the player a car is parked out at; people at .6 of it)
+const THIN = [1, .6, .35], LAMP_REACH = [70, 45, 28], SIGN_REACH = [35, 18, 0], THIN_FAR = 60;   // (THIN_FAR: m from the player a car is parked out at; people at .6 of it)
 export function farColours(S) {
   if (S.houses) return HOUSE_COLOURS;
   const out = [];
@@ -1449,11 +1459,11 @@ export class City {
    */
   static *over(view, o = {}) { const c = new City(view, { ...o, steps: true }); yield* c.steps; c.steps = null; return c; }
   *making(view, { seed = 1, blocks = 6, style = 'downtown', side = 'right', traffic = 1, people = 1, night = null, sky = null, lamps = true, sound = true, at = null, detail = 260, occlude = true,
-    rooms = true, fleet = !!view.placeLamps, crowd = !!view.placeLamps, dress = true, parked = !!view.placeLamps, paint = !!view.placeLamps, walls = true, far = false, keep = 600, field = true, link = true, steps = false, doors = true, sea = false, shared = false, lean = false, trees = 'plain', shed = true, ...over } = {}) {
+    rooms = true, fleet = !!view.placeLamps, crowd = !!view.placeLamps, dress = true, parked = !!view.placeLamps, paint = !!view.placeLamps, walls = true, far = false, keep = 600, field = true, link = true, steps = false, doors = true, sea = false, shared = false, lean = false, trees = 'plain', shed = true, wet = undefined, signs = undefined, weather = null, ...over } = {}) {
     // (links.js: with no night and no sky given, the city follows the Sky the game made, until the game sets city.night itself)
     this.links = linksFor(view, link); this.links?.join('city', this); this.seeksSky = sky == null && night == null && !!this.links; night ??= 0;
     this.view = view; this.carMs = 0; this.folkMs = 0; this.lampReach = 70; this.seed = seed; this.sky = sky || null; this.lampsOn = lamps; this.soundOn = sound; this.detail = detail; this.keep = keep == null ? Infinity : +keep;
-    this.opts = { rooms, doors: !!doors, fleet: fleet && traffic > 0, crowd: crowd && people > 0, dress, parked, paint, walls, far: far ? (far === true ? 6000 : +far) : 0, style: typeof style === 'string' ? style : 'downtown', shared, lean: !!lean, trees: trees === 'grown' ? 'grown' : 'plain' };
+    this.opts = { rooms, doors: !!doors, fleet: fleet && traffic > 0, crowd: crowd && people > 0, dress, parked, paint, walls, far: far ? (far === true ? 6000 : +far) : 0, style: typeof style === 'string' ? style : 'downtown', shared, lean: !!lean, trees: trees === 'grown' ? 'grown' : 'plain', wet, signs, weather };
     this.sharedCrowd = crowd instanceof Crowd ? crowd : null; this.sharedPaint = paint instanceof GroundPaint ? paint : null;   // (a big city's districts share one of each: gs.city Metro)
     if (this.opts.crowd && !this.sharedCrowd) human.need(FOLK);   // (the city's people are sculpted first, in the background: the app makes the game again once they are)
     this.plan = layout({ seed, blocks, style, side, ...over }); const P = this.plan, S = P.style;
@@ -1572,6 +1582,8 @@ export class City {
     if (this.opts.walls) { const m = new Mesh(WARM_GEO(), wallMat()); m.receiveShadow = true; m.visible = false; m.frustumCulled = false; this.warmers.add(m); }
     this.group.add(this.warmers);
     this.ears = null; this.hum = null;
+    // a wet night: water running in the gutters, steam out of the drains (city-wet.js; Next Gen views; wet: false keeps it out)
+    this.wetStreet = this.view.placeLamps && this.opts.wet !== false ? new WetStreet(this, this.opts.wet || {}) : null;
     this.applyNight(); this.reset();
     // what the budget governor may thin before the picture (hd3d.js shed(), on a Next Gen view): the people and the cars (the
     // main thread's, each by its own time a frame), the far street lamps' lights and the far cars' shadows (the chip's).
@@ -1580,6 +1592,8 @@ export class City {
       view.shed('people', { kind: 'cpu', steps: THIN.length - 1, cost: () => Math.max(.01, this.folkMs), set: k => this.people.thin(THIN[k]) }),
       view.shed('traffic', { kind: 'cpu', steps: THIN.length - 1, cost: () => Math.max(.01, this.carMs), set: k => this.cars.thin(THIN[k]) }),
       view.shed('far lamps', { kind: 'chip', steps: LAMP_REACH.length - 1, cost: () => this.lampsOn && this.night > .05 ? .01 : 0, set: k => { this.lampReach = LAMP_REACH[k]; } }),
+      view.shed('sign lights', { kind: 'chip', steps: SIGN_REACH.length - 1, cost: () => this.lampsOn && this.night > .05 && this.view.lampPool?.gpu ? .012 : 0, set: k => { this.signReach = SIGN_REACH[k]; } }),
+      ...(this.wetStreet?.smoke ? [view.shed('steam', { kind: 'both', steps: 1, cost: () => this.wetStreet.puffs > 0 ? .01 : 0, set: k => { this.wetStreet.steamK = k ? 0 : 1; } })] : []),
       ...(this.cars.fleet ? [view.shed('far car shadows', { kind: 'chip', steps: 1, set: k => { this.cars.fleet.farShadows(!k); view.shadowsDirty?.(); } })] : []),
     ] : [];
   }
@@ -1756,6 +1770,7 @@ export class City {
     for (const [m, k] of paint) { m.updateMatrixWorld(true); this.groundPaint.add(m, GROUND_KIND[k], { base: k === 'grass' ? climateOf(S).grass : k === 'plaza' ? shade(S.pavement, .85) : S.pavement }); }
     if (marks) { this.wallMarks = (this.wallMarks || 0) + marks.length; c.marks = marks.length; }
     g.add(d); this.group.add(g); c.group = g; c.detail = d;
+    c.lit = []; for (const bl of P.buildings) if (bl.lit?.length && c.blocks.some(b => b.id === bl.block)) for (const l of bl.lit) c.lit.push(l);   // (its neon and signs' lights: signLights)
     if (c.stand) c.stand.visible = false;
     this.applyNight(); this.view.shadowsDirty?.(); this.view.patchAir?.(true);
   }
@@ -1763,7 +1778,7 @@ export class City {
   unbuild(c) {
     if (!c.group) return;
     c.group.traverse(o => { if (o.isMesh) { this.groundPaint?.remove(o); o.geometry?.dispose(); } });
-    c.group.removeFromParent(); c.group = c.detail = null; this.wallMarks = (this.wallMarks || 0) - (c.marks || 0); c.marks = 0;
+    c.group.removeFromParent(); c.group = c.detail = c.lit = null; this.wallMarks = (this.wallMarks || 0) - (c.marks || 0); c.marks = 0;
     if (c.stand) c.stand.visible = true;
     this.allBuilt = false; this._more = true; this.freed++; this.view.shadowsDirty?.();
   }
@@ -1816,12 +1831,14 @@ export class City {
         for (let i = 0; i < spots.length; i++) { const s = spots[i]; if (Math.abs(s.x - f.x) < R && Math.abs(s.z - f.z) < R) { s.i = k; near.push(s); } }
         const F = this.cars.fleet;
         if (F?.close.size) { const hl = F.headlamps(this.night, this._hl ||= []); for (let i = 0; i < hl.length; i++) near.push(hl[i]); }
+        this.signLights(f, near);
       }
       this.view.placeLamps(near, f.x, 2, f.z, this.t);
     } else if (this.view.lamps?.length) for (const l of this.view.lamps) l.intensity = 0;
     if (this.soundOn) this.listen(dt, f); else if (this.hum) { this.hum.stop(); this.hum = null; }
     if (!this.sharedPaint && this.groundPaint && this.view._groundPaint !== this.groundPaint) this.groundPaint.update(this.view.cam.position);   // (a shared one is moved by whoever shares it)
     this.far?.update(this.night);
+    this.wetStreet?.update(dt, f);
     this.sea?.update(dt, this.view.cam.position);
     this.plantTick?.(null, this.view.scene);   // (the palms' fronds sway on the plants' clock)
     return this;
@@ -1831,6 +1848,26 @@ export class City {
     out.length = 0; if (this.night <= .05) return out;
     const R = this.lampReach ?? 70; for (const s of this.lampSpots) if (Math.abs(s.x - f.x) < R && Math.abs(s.z - f.z) < R) { s.i = this.night * 9; out.push(s); }
     const F = this.cars.fleet; if (F?.close.size) for (const l of F.headlamps(this.night, this._hl ||= [])) out.push(l);
+    this.signLights(f, out);
+    return out;
+  }
+  /** The weather the city is out in: the game's gs.sky Weather (links.js), or null. */
+  weather() { return this.opts.weather || this.links?.one('weather') || null; }
+  /**
+   * Every neon tube and lit shop sign within signReach (35 m) of the player as a lamp spot (out: the frame's list): a tube light
+   * along each tube, a glowing rect on each sign's face. Only on WebGPU, where the lights are clustered (8 times the lamps for
+   * about the cost) and tubes and signs light as their shapes: there the nearest lamps still come first (a sign ranks as a lamp
+   * 1.4 times as far off). On WebGL, with its few lights, the signs only glow, as before (signs: false: there too).
+   */
+  signLights(f, out) {
+    const R = this.signReach ?? 35, gpu = this.view.lampPool?.gpu; if (!(R > 0) || this.night <= .05 || (!gpu && this.opts.signs !== true) || this.opts.signs === false) return out;
+    const k = this.night, R2 = R * R;
+    for (const c of this.chunks.values()) {
+      const L = c.lit; if (!L?.length || Math.abs(c.x - f.x) > R + 70 || Math.abs(c.z - f.z) > R + 70) continue;
+      for (let i = 0; i < L.length; i++) { const s = L[i], dx = s.x - f.x, dz = s.z - f.z; if (dx * dx + dz * dz > R2 && !s.tube) continue;
+        if (s.tube) { const mx = (s.x + s.tube[0]) / 2 - f.x, mz = (s.z + s.tube[2]) / 2 - f.z; if (mx * mx + mz * mz > R2 * 1.5) continue; }
+        s.i = (s.kind === 'sign' ? 3.2 : 2.4) * (s.k ?? 1) * k; s.rank = 1.96; out.push(s); }
+    }
     return out;
   }
   /**
@@ -1877,6 +1914,58 @@ export class City {
   near(x, z, r = 0) {
     const out = new Set(), c = this.cell;
     for (let gx = Math.floor((x - r) / c); gx <= Math.floor((x + r) / c); gx++) for (let gz = Math.floor((z - r) / c); gz <= Math.floor((z + r) / c); gz++) for (const b of this.grid.get(gx + ',' + gz) || []) out.add(b);
+    return out;
+  }
+  /**
+   * The things near x, z (within r metres, 4) a hold can be finished on (gs.fight Finishes: new Finishes((x, z, r) =>
+   * city.finishSpots(x, z, r)) for Melee's finishes): bins, lamp posts and the poles of the street, benches, parked cars
+   * (the side towards x, z) and the walls of buildings (the nearest point of each, its face out). Each { x, z, kind, face, y };
+   * the street's are the same objects every time, so one a finish has taken stays taken.
+   */
+  finishSpots(x, z, r = 4) {
+    const P = this.plan, Dr = this.dressing, out = [];
+    const things = this._finish ||= [
+      ...(Dr?.bins || []).map(b => ({ x: b.x, z: b.z, y: KERB, kind: 'bin' })), ...P.lamps.map(l => ({ x: l.x, z: l.z, y: KERB, kind: 'post' })),
+      ...(Dr?.poles || []).map(l => ({ x: l.x, z: l.z, y: KERB, kind: 'post' })), ...P.benches.map(b => ({ x: b.x, z: b.z, y: KERB, kind: 'bench' })),
+    ];
+    for (const t of things) if (Math.abs(t.x - x) < r && Math.abs(t.z - z) < r) out.push(t);
+    for (const c of this.parked) if (Math.abs(c.x - x) < r + 2 && Math.abs(c.z - z) < r + 2) {
+      const sx = Math.cos(c.heading), sz = -Math.sin(c.heading), side = (x - c.x) * sx + (z - c.z) * sz >= 0 ? 1 : -1;   // (the side towards x, z)
+      const s = (c.finish ||= [{ kind: 'car', y: 0 }, { kind: 'car', y: 0 }])[side > 0 ? 0 : 1];
+      s.x = c.x + sx * side * c.wid * .5; s.z = c.z + sz * side * c.wid * .5; s.face = Math.atan2(sx * side, sz * side); out.push(s);
+    }
+    for (const b of this.near(x, z, r)) {
+      const px = Math.max(b.x0, Math.min(b.x1, x)), pz = Math.max(b.z0, Math.min(b.z1, z)), dx = x - px, dz = z - pz;
+      if (!dx && !dz) continue; if (Math.hypot(dx, dz) > r) continue;
+      out.push({ x: px, z: pz, y: KERB, kind: 'wall', face: Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? Math.PI / 2 : -Math.PI / 2) : (dz > 0 ? 0 : Math.PI) });
+    }
+    return out;
+  }
+  /**
+   * What is in the way of someone running through the streets near x, z (gs.climb Runner and Flee's things), as boxes
+   * { x, z, w, d, h, y0, turn, kind }: bins and benches to vault, parked cars to slide across or climb, lamp posts and the
+   * street's poles to go round, and the buildings (walls too high to cross). Kerbs are left to the walker's own stride.
+   */
+  runThings(x, z, r = 8) {
+    const P = this.plan, Dr = this.dressing, out = [];
+    const things = this._run ||= [
+      ...(Dr?.bins || []).map(b => ({ x: b.x, z: b.z, w: .6, d: .6, h: KERB + .94, y0: 0, turn: 0, kind: 'bin' })),
+      ...P.benches.map(b => ({ x: b.x, z: b.z, w: 1.8, d: .55, h: KERB + .8, y0: 0, turn: b.rot || 0, kind: 'bench' })),
+      ...P.lamps.map(l => ({ x: l.x, z: l.z, w: .3, d: .3, h: 6, y0: 0, turn: 0, kind: 'post' })),
+      ...(Dr?.poles || []).map(l => ({ x: l.x, z: l.z, w: .25, d: .25, h: 3, y0: 0, turn: 0, kind: 'post' })),
+    ];
+    for (const t of things) if (Math.abs(t.x - x) < r && Math.abs(t.z - z) < r) out.push(t);
+    for (const c of this.parked) if (Math.abs(c.x - x) < r + 2.5 && Math.abs(c.z - z) < r + 2.5) out.push(c.run ||= { x: c.x, z: c.z, w: c.wid, d: c.len, h: (c.y || 0) + 1.45, y0: 0, turn: c.heading, kind: 'car', car: c });
+    for (const b of this.near(x, z, r)) out.push(b.run ||= { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2, w: b.x1 - b.x0, d: b.z1 - b.z0, h: b.h, y0: 0, turn: 0, kind: 'building' });
+    return out;
+  }
+  /**
+   * Things lying about the streets to fight with (gs.fight Weapons: for (const w of city.streetWeapons()) weapons.add(w.kind,
+   * w.x, w.z)): a plank, a pipe, a lid or a broom beside some of the bins, the same each time for a seed. share: of the bins (.35).
+   */
+  streetWeapons({ share = .35, seed = this.seed } = {}) {
+    const R = rng(seed * 7 + 29), K = ['plank', 'pipe', 'lid', 'broom', 'plank', 'bat'], out = [];
+    for (const b of this.dressing?.bins || []) { if (R() > share) { R(); continue; } const a = R() * Math.PI * 2; out.push({ kind: K[R() * K.length | 0], x: b.x + Math.cos(a) * .55, z: b.z + Math.sin(a) * .55, y: KERB, turn: a }); }
     return out;
   }
   /** The building standing at x, z (or null). */
@@ -1930,7 +2019,8 @@ export class City {
       const x = from.x + d.x * t, z = from.z + d.z * t;
       for (const b of this.near(x, z, this.cell * .5)) {
         if (seen.has(b)) continue; seen.add(b);
-        for (const part of b.parts) {
+        for (let pi = 0, np = b.parts.length, nc = b.covers?.length || 0; pi < np + nc; pi++) {
+          const part = pi < np ? b.parts[pi] : b.covers[pi - np];   // (its walls, then its awnings: under one the pavement stays dry)
           let t0 = 0, t1 = far, n = null;
           for (const [o, v, lo, hi, nn] of [[from.x, d.x, part.x0, part.x1, 'x'], [from.y, d.y, part.y0 - .2, part.y1, 'y'], [from.z, d.z, part.z0, part.z1, 'z']]) {
             if (Math.abs(v) < 1e-9) { if (o < lo || o > hi) { t0 = Infinity; break; } continue; }
@@ -2223,6 +2313,7 @@ export class City {
     const hits = this.bodies?.world?.hits, h = hits ? hits.indexOf(this._onHit) : -1; if (h >= 0) hits.splice(h, 1);
     if (this.sharedPaint && this.group) this.group.traverse(o => { if (o.isMesh) this.sharedPaint.remove(o); });
     for (const t of [...(this.solids || []), ...(this.bodies?.cars || []), ...(this.bodies?.people || [])]) t?.remove?.(); this.solids = null; this.bodies = null;
+    this.wetStreet?.dispose(); this.wetStreet = null;
     this.hum?.stop(); this.hum = null; this.props?.clear(); if (!this.opts?.shared) this.water?.dispose(); this.sea?.dispose(); this.sea = null; this.doors?.dispose(); this.cars?.fleet?.dispose(); this.parkGlass?.dispose(); (this.sharedPaint ? null : this.groundPaint)?.dispose(); this.far?.dispose(); this.standins?.dispose(); if (this.people?.ownCrowd) this.people.crowd?.dispose(); else for (const m of this.people?.members || []) this.people.crowd?.remove(m);
     if (!this.group) return;   // (one let go before it was made at all: gs.city Metro.switchTo)
     this.group.removeFromParent();
@@ -2242,5 +2333,7 @@ export { Metro, metroPlan } from './city-metro.js';
 export { Gps } from './city-gps.js';
 // the police and the wanted level (city-police.js)
 export { Wanted, CRIMES, TACTICS } from './city-police.js';
+// stunts between cars: a leap from yours onto one alongside, and shoving one off the road (city-stunts.js)
+export { Hijack, Ram } from './city-stunts.js';
 // rooms behind the doors: shops, diners, bars, homes, lobbies and warehouses to walk into (city-inside.js)
 export { Interiors, roomPlan, roomKind, INSIDE_KINDS, ROOM_PEOPLE } from './city-inside.js';
