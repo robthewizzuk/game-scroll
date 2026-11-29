@@ -1523,6 +1523,24 @@ export interface TickPart {
   readonly count: number;
   mix(before: number, now: number, alpha?: number): number;
   turn(before: number, now: number, alpha?: number): number;
+  /** How fast the game's world runs now: 1 normally, less in slow motion (0 holds it still). update(dt) gets real time times this. */
+  readonly scale: number;
+  /** This update's real seconds, before slowing: for what keeps up with the player in slow motion (the camera, aim, a menu). */
+  readonly real: number;
+  /** World seconds since the round started (slowed with the world). */
+  readonly world: number;
+  /** True while any slow is on. */
+  readonly slowed: boolean;
+  /**
+   * One clock for slow motion: slows the game's world to `k` of its speed (0..1; 0 a hit-stop) for `for` real seconds
+   * (default Infinity: until end()), eased in over `in` (.15) and out over `out` (.3). Everything the game moves with
+   * dt slows with it (physics, fights, people, particles, rain) and the sound drops lower and duller (sound: false
+   * keeps it). Several at once: the slowest wins. Ticks stay 60 a second (smaller steps, not fewer), so replays slow
+   * exactly. The round's end clears them.
+   */
+  slow(k?: number, o?: { for?: number; in?: number; out?: number; sound?: boolean }): { end(): void; readonly on: boolean };
+  /** Back to full speed at once, every slow ended. */
+  unslow(): void;
 }
 export interface PrefsPart { readonly reduceMotion: boolean; /** 1 normally, smaller with Reduce motion: scale your own shakes and flashes by it. */ readonly motion: number }
 
@@ -3229,11 +3247,16 @@ export interface Fighter {
 export interface MeleeMove { button?: string; start: number; active: number; recover: number; reach: number; arc: number; height: 'high' | 'mid' | 'low'; damage: number; push: number; up?: number; stun?: number; lunge?: number; then?: Record<string, string>; knock?: boolean; trip?: boolean; unblockable?: boolean; pose?: string; armed?: boolean;
   /** How armour takes it. */ edge?: 'cut' | 'point' | 'blunt'; /** Blocked, it knocks the guard aside (a hook, a bash). */ guardBreak?: boolean; /** Only with a shield. */ shield?: boolean }
 /** A weapon's numbers for Melee (gs.fight ARMS): added to its move set's (moves: its name), quick (sooner moves), hands. */
-export interface MeleeArm { reach?: number; damage?: number; arc?: number; moves?: 'BLADES' | 'AXES' | 'SPEARS' | 'STAVES' | 'SWINGS' | 'FISTS'; edge?: 'cut' | 'point' | 'blunt'; quick?: number; hands?: 1 | 2; kind?: string }
+export interface MeleeArm { /** Blows that land (or are blocked) before it breaks; left: how many are left. */ wear?: number; left?: number; broken?: boolean; reach?: number; damage?: number; arc?: number; moves?: 'BLADES' | 'AXES' | 'SPEARS' | 'STAVES' | 'SWINGS' | 'FISTS'; edge?: 'cut' | 'point' | 'blunt'; quick?: number; hands?: 1 | 2; kind?: string }
 /** How a shield guards: the arc it covers (radians), the share of a blow that gets through, parry frames. */
 export interface MeleeShield { arc: number; chip: number; parry: number }
 export interface MeleeHit { who: Loose; by: MeleeT; move: MeleeMove; name: string; blocked: boolean; damage: number; at: P3; push: P3; knock: boolean; trip: boolean; combo: number; left?: number;
   /** Turned aside by a guard raised just in time (no damage; the one who swung is left open). */ parried: boolean; /** What armour took. */ soaked: number; /** A shield took it. */ shield: boolean; /** The guard was knocked aside. */ guardBroken: boolean }
+/** What a Brawler (or a Gang's member) wants to do this frame: walk (m/s), face (yaw), attack (a button), block, dodge (a way), counter (press counter()). */
+export interface BrawlerThought { walk: { x: number; z: number }; face: number | null; attack: string | null; block: boolean; dodge: { x: number; z: number } | null; counter: boolean }
+/** A thing a hold can be finished on: where, what (a FINISHES kind), the yaw its open side faces (walls, cars); taken while in use, holds: who was put in it (a bin). */
+export interface FinishSpot { x: number; z: number; kind: 'wall' | 'post' | 'bin' | 'car' | 'bench' | string; face?: number; y?: number; taken?: boolean; holds?: MeleeT }
+export interface FinishesT { reach: number; spots: FinishSpot[]; add(spot: FinishSpot): FinishesT; near(m: MeleeT): FinishSpot | null }
 export interface MeleeT {
   body: Loose; moves: Record<string, MeleeMove>; radius: number; height: number; hp: number; maxHp: number; react: Loose; weapon: MeleeArm | null;
   shield: MeleeShield | null; parryWindow: number; armour: number | 'auto' | { high?: number; mid?: number; low?: number };
@@ -3246,10 +3269,22 @@ export interface MeleeT {
   readonly pos: P3; readonly yaw: number; readonly phase: 'start' | 'active' | 'recover' | 'stun' | 'dodge' | 'block' | 'idle'; readonly busy: boolean; readonly untouchable: boolean;
   /** Presses a button ('light', 'heavy', 'low', 'push'): kept a moment, so a press early in a combo counts. */
   attack(button: string | null | undefined): MeleeT; block(on?: boolean): MeleeT; dodge(dir: { x: number; z: number }): boolean;
+  /** Counters (a button of its own): a blow coming at this one, still starting (or just out), is caught on the next update; the one who swung is thrown off and left open, and this one strikes back at once ('counter': unblockable). Kept COUNTER_KEEP s; one that caught nothing locks it for COUNTER_LOCK s. False while it can't. */ counter(): boolean;
+  /** How close this one's blow is to landing, 0..1 through its start-up, for the game to show (a red flash that grows); 0 with nothing coming that can be countered. */ readonly tell: number;
+  /** The one caught by a counter this frame (or null), and how many it has made. */ caught: MeleeT | null; counters: number;
+  /** A hold (attack('grab'), fists): the one this one holds, or is held by; pair says who is with whom and in which paired move ('clinch' | 'knee' | 'throw') how far through, for both their poses ('clinch', 'clinchKnee', 'throw'; 'held', 'heldHit'). While holding, 'light' knees, 'heavy' throws (throwDir, or the way it faces), 'push' shoves off; the one held presses to take the grip (0..1) and breaks free at none. */
+  holding: MeleeT | null; heldBy: MeleeT | null; pair: { with: MeleeT; as: 'holding' | 'held'; move: 'clinch' | 'knee' | 'throw'; at: number } | null; grip: number; knees: number; throwDir: { x: number; z: number } | null;
+  /** Things in the world it can finish a hold on (a Finishes), the one 'heavy' would use now (for a prompt), the finish under way, and whether this one was finished (out of the fight). */
+  finishes: FinishesT | null; finishNear: FinishSpot | null; finishing: Loose; out: boolean;
+  /** Finishes the one held on this spot now (false if none is held or the kind isn't in FINISHES). */ finish(spot: FinishSpot): boolean;
+  /** Takes up a weapon (a kind of ARMS or its numbers): its move set, its guard, its blows left (weapon.left). */ arm(weapon: string | MeleeArm): MeleeArm;
+  /** Lets go of the weapon (back to its hands): returns it, or null. */ disarm(): MeleeArm | null;
+  /** What it fights with with nothing in its hands (FISTS, or the moves it was made with). takes: a counter on an armed blow keeps the weapon it takes off them. */ hand: Record<string, MeleeMove>; takes: boolean;
+  /** Lets go (push: { x, z } m/s the one held goes off with; stun: their frames). */ release(push?: { x: number; z: number } | null, stun?: number): MeleeT;
   pick(foes: Loose[]): Loose; start(name: string): boolean; stats(m: MeleeMove): MeleeMove; reset(): MeleeT;
   /** Steps the frames, takes buffered presses, turns and steps in onto the foe locked on to, and returns what landed this frame. Hits on a Melee give it stun and take its hp; with react (Reactions) on the one hit, it staggers, trips or falls. */
   update(dt: number, foes?: Loose[]): MeleeHit[];
-  on(ev: 'start' | 'active' | 'end' | 'hit' | 'blocked' | 'parried' | 'hurt' | 'block' | 'parry' | 'dodge', fn: (...a: Loose[]) => void): MeleeT;
+  on(ev: 'start' | 'active' | 'end' | 'hit' | 'blocked' | 'parried' | 'hurt' | 'block' | 'parry' | 'dodge' | 'counter' | 'countered' | 'grab' | 'grabbed' | 'throw' | 'thrown' | 'let go' | 'free' | 'broke free' | 'finishing' | 'finish' | 'finished' | 'armed' | 'unarmed' | 'broke' | 'disarm', fn: (...a: Loose[]) => void): MeleeT;
 }
 export interface FightPart {
   /**
@@ -3259,9 +3294,30 @@ export interface FightPart {
    * shield (true or { arc, chip, parry }: a wider guard that takes low blows and lets nothing through; 'push' bashes), parry (frames before a blow
    * lands that a guard raised then parries it, 6), armour (0..1, { high, mid, low }, or 'auto': what a gs.models.human body wears).
    */
-  Melee: new (body: Loose, o?: { moves?: Record<string, MeleeMove>; radius?: number; height?: number; lock?: number; turn?: number; react?: Loose; buffer?: number; weapon?: MeleeArm | keyof FightPart['ARMS'] | null; hp?: number; shield?: boolean | Partial<MeleeShield> | null; parry?: number; armour?: number | 'auto' | { high?: number; mid?: number; low?: number } }) => MeleeT;
+  Melee: new (body: Loose, o?: { moves?: Record<string, MeleeMove>; radius?: number; height?: number; lock?: number; turn?: number; react?: Loose; buffer?: number; weapon?: MeleeArm | keyof FightPart['ARMS'] | null; hp?: number; shield?: boolean | Partial<MeleeShield> | null; parry?: number; armour?: number | 'auto' | { high?: number; mid?: number; low?: number }; finishes?: FinishesT | null }) => MeleeT;
   /** A ready-made 3D brawler: think(dt, me, foe) gives { walk, face, attack, block, dodge } for your game to do. skill 0..1 or a gs.brains Dial (result(playerWon) at the end). */
-  Brawler: new (o?: { skill?: Skill | number; speed?: number; rng?: () => number; mean?: number }) => { skill: Loose; think(dt: number, me: MeleeT, foe: MeleeT): { walk: { x: number; z: number }; face: number | null; attack: string | null; block: boolean; dodge: { x: number; z: number } | null }; result(playerWon: boolean): Loose };
+  Brawler: new (o?: { skill?: Skill | number; speed?: number; rng?: () => number; mean?: number; counters?: boolean }) => { skill: Loose; /** Your own pick of the button for a fresh attack (foe, me) => button, or null for its own. */ choose: ((foe: MeleeT, me: MeleeT) => string | null) | null; think(dt: number, me: MeleeT, foe: MeleeT): BrawlerThought; result(playerWon: boolean): Loose };
+  /**
+   * A group of foes against one, taking turns: tokens (2) may attack at once, the rest circle at ring metres (2.6), kept apart, guard up; a token goes
+   * to the one best placed (in front and near, now and then one from behind) and back when its attack ends (or after hold s, 2.5), then rest s (.6).
+   * It learns what lands on this player (works: each button's share of blows that landed, learn: how fast, .15) and throws more of it. add(melee, o)
+   * each foe; while the player holds one, the rest hold off their next blow for grace s (1.4); think(dt, player) each frame gives each Melee's { walk, face, attack, block, dodge, counter } to do.
+   */
+  Gang: new (o?: { tokens?: number; ring?: number; hold?: number; rest?: number; learn?: number; skill?: Skill | number; speed?: number; rng?: () => number; mean?: number; counters?: boolean; grace?: number }) => {
+    tokens: number; ring: number; members: { melee: MeleeT; ai: Loose; token: boolean }[];
+    /** What lands on this player, 0..1 a button: keep it for the next fight with them. */ works: Record<'light' | 'heavy' | 'low' | 'push' | 'grab', number>;
+    stats: { turns: number; most: number; landed: number; stopped: number; countered: number };
+    add(melee: MeleeT, o?: { skill?: Skill | number; speed?: number; counters?: boolean }): { melee: MeleeT; ai: Loose; token: boolean };
+    remove(melee: MeleeT): Loose; pick(foe?: MeleeT): string; think(dt: number, foe: MeleeT): Map<MeleeT, BrawlerThought>;
+  };
+  /** A counter press is kept this long (s); one that caught nothing locks counters for COUNTER_LOCK s. */ COUNTER_KEEP: number; COUNTER_LOCK: number;
+  /** Weapons lying about: add(kind, x, z), drop(weapon, x, z) (keeps its blows left), near(m, r) for a prompt, take(m, item) arms m (what it held is dropped). items for the game to draw. */
+  Weapons: new () => { items: { kind: string; x: number; z: number; y: number; turn: number; weapon: MeleeArm }[]; add(kind: string, x: number, z: number, o?: { y?: number; turn?: number }): Loose; drop(w: MeleeArm, x: number, z: number, o?: { y?: number; turn?: number }): Loose; near(m: MeleeT, r?: number): Loose; take(m: MeleeT, item?: Loose): MeleeArm | null };
+  /** The finishes by kind: off (m out from the thing), len (s), at (0..1, when it lands), damage, push (m/s into it), pose (the holder's), stays (the one held is kept there: a bin). */
+  FINISHES: Record<string, { off: number; len: number; at: number; damage: number; push: number; pose: string; stays?: boolean }>;
+  /** The things a hold can be finished on: spots, or (x, z, r) => spots near there (gs.city: city.finishSpots); reach (2.4 m). Give it to Melee's finishes. */
+  Finishes: new (spots?: FinishSpot[] | ((x: number, z: number, r: number) => FinishSpot[]), o?: { reach?: number }) => FinishesT;
+  /** Holds: gap (m in front), most (s), knee (damage), knees (a hold's most), throwV and throwUp (m/s), press (grip a press takes), regrip (a second), kneeT and throwT (s). */ HOLD: { gap: number; most: number; knee: number; knees: number; throwV: number; throwUp: number; press: number; regrip: number; kneeT: number; throwT: number };
   /** Fists and feet: jab, cross, hook, uppercut (light chain), kick, knee (heavy), sweep (low: trips), shove (push: unblockable). */
   FISTS: Record<string, MeleeMove>;
   /** Swinging something held: swing, backhand, overhead, jabWith, sweep. */
@@ -3579,9 +3635,12 @@ export interface WeatherPart {
    * flung off the tread, from about 4 m/s and all of it by 25. A gs.models.vehicle (behind each wheel), a World3D.vehicle() made with its
    * wheel meshes, or any Object3D that moves (wheels: where its tyres touch, [[x, z], ...] in its own frame, nose along -z; default its
    * back corners). amount: how much (1). height: of the vehicle (metres; a roof higher than this over the road keeps the road dry). Returns the thing.
+   * A person (anything with a gs.poses rig: gs.models.human, a figure) is watched for rain instead: drops splash up off the head and shoulders
+   * under the open sky, by how hard it rains (amount: how much, 1), and off the feet of one walking on wet ground, more in puddles. The people
+   * who react the game made (gs.characters Reactions) splash by themselves, and a gs.city City watches its full people; the nearest 12 a frame.
    */
   watch<T>(thing: T, o?: { amount?: number; height?: number; wheels?: number[][] }): T;
-  /** Stops watching a vehicle. */ unwatch(thing: Loose): WeatherPart;
+  /** Stops watching a vehicle or a person. */ unwatch(thing: Loose): WeatherPart;
 }
 /** What the sky can see, as numbers on a grid round the camera (weather.cover). */
 export interface SkyCover {
@@ -3773,12 +3832,59 @@ export interface TacticsPart {
 }
 /** A 3D cover spot: x, y (the floor), z where one stands; nx, nz out of the wall; top: the cover's height over the floor; left/right: metres to an end you can lean out of (null: none near). */
 export interface Cover3DSpot { x: number; y: number; z: number; nx: number; nz: number; low: boolean; top: number; left: number | null; right: number | null; by: Loose; bad: number }
+/** Something in a runner's way: x, z its middle, w and d its size (local x and z, turned by turn as rotation.y), h its top, y0 its bottom. */
+export interface RunThing { x: number; z: number; w: number; d: number; h: number; y0?: number; turn?: number; kind?: string; [k: string]: unknown }
+export interface RunnerT {
+  /** 'run' on its feet, or the move under way: 'vault' | 'hoodSlide' | 'mantle' | 'climbUp' | 'slideUnder' | 'drop'. */
+  state: string; readonly busy: boolean;
+  /** Where the feet are (y: over a thing during a move, or on top of one it climbed onto). */
+  pos: P3; pose: string | null; at: number;
+  /** The next thing in the way and the move it would take ('blocked' when too high to cross). */
+  ahead: { kind: string; thing: RunThing; d: number } | null;
+  /** -1, 0 or 1: the way to turn round a thing too high to cross (+ towards a bigger yaw). */
+  steer: number;
+  /** The thing stood on, after climbUp (null on the ground). */
+  on: RunThing | null;
+  /** This frame: a move's name as it starts, 'over' and 'landed' as it ends. */
+  events: string[]; taken: number;
+  /** me: the body's x, z, yaw and forward speed; free: take what is ahead by itself (a run button held). */
+  update(dt: number, me: { x: number; z: number; yaw?: number; speed?: number; free?: boolean }, free?: boolean): this;
+  /** The move for what is ahead, on a press (from a stand too). False when there is nothing to take. */
+  go(me: { x: number; z: number; yaw?: number; speed?: number }): boolean;
+  cast(x: number, z: number, yaw: number, far: number, y?: number, skip?: RunThing | null): { thing: RunThing; d: number; out: number } | null;
+  moveFor(hit: { thing: RunThing; d: number; out: number }, y?: number): string | null;
+  reset(): void;
+}
+export interface FleeT {
+  state: 'run' | 'tired' | 'caught' | 'lost';
+  /** Breath left (seconds of sprinting). */
+  left: number;
+  /** This frame: 'tired', 'second wind', 'caught', 'lost'. */
+  events: string[];
+  think(dt: number, me: { x: number; z: number; yaw?: number; speed?: number }, chaser: { x: number; z: number }): { yaw: number; speed: number; free: boolean; look: boolean };
+  reset(): void;
+}
 export interface ClimbPart {
   Ledges: { new (): { list: Loose[]; add(a: P3, b: P3, normal: { x: number; z: number }, o?: Loose): Loose; closest(p: P3, filter?: (l: Loose) => boolean): Loose }; fromLevel(level: Loose, o?: { min?: number }): Loose };
   Climber: new (ledges: Loose, o?: { height?: number; reach?: number; shimmy?: number; leap?: number; upTime?: number; leapTime?: number; out?: number }) => {
     state: 'free' | 'hang' | 'shimmy' | 'up' | 'leap' | 'swing'; pos: P3; facing: number; ledge: Loose; events: string[]; launch: P3 | null; fling: P3 | null;
     grab(feet: P3, vy?: number): boolean; update(dt: number, input?: { x?: number; y?: number; jump?: boolean }): Loose; leapOrKick(x: number, y: number): Loose; letGo(up?: number, kick?: boolean): Loose; swing(rope: Loose, vel?: P3): Loose;
   };
+  /**
+   * Free running: goes over, across, up and under what is in the way at a run (a bin vaulted, a car's bonnet slid across, a
+   * wall climbed over, a barrier slid under, a drop rolled out of). things: boxes { x, z, w, d, h, y0?, turn?, kind? } near
+   * x, z ((x, z, r) => list, e.g. city.runThings), or a list. update() each frame; while busy it places the body (pos) and
+   * names the pose (gs.poses vault, hoodSlide, mantle, slideUnder, roll, land) with at 0..1.
+   */
+  Runner: new (o?: { things?: RunThing[] | ((x: number, z: number, r: number) => RunThing[]); height?: number; look?: number; min?: number; moves?: Loose }) => RunnerT;
+  /**
+   * A foot chase: someone running from the player through the streets, choosing the open way and the way over things,
+   * away from who chases (and towards goal), sprinting while it has breath, tiring, caught within catch metres or lost past
+   * lose metres for gone seconds. think() gives { yaw, speed, free, look } for its own Runner and walker.
+   */
+  Flee: new (o?: { things?: RunThing[] | ((x: number, z: number, r: number) => RunThing[]); speed?: number; sprint?: number; breath?: number; back?: number; tired?: number; catch?: number; lose?: number; gone?: number; goal?: { x: number; z: number } | null; rng?: () => number; ways?: number; far?: number; /** How much it likes putting what it can go over between it and a close chaser (.45; 0: goes round). */ bold?: number }) => FleeT;
+  /** What each free-running move takes: the highest top (most), the furthest across, how long it lasts, its pose. */
+  RUN_MOVES: Loose;
   Rope: new (anchor: P3, length?: number, o?: { gravity?: number; pump?: number; damping?: number }) => { anchor: P3; length: number; catch(feet: P3, vel: P3, height?: number): Loose; update(dt: number, push?: number): Loose; readonly hands: P3; feet(height?: number): P3; release(): P3 };
   /**
    * Swimming: wading in the shallows (slower the deeper), swimming at the surface, treading water, diving under with a breath that runs
@@ -5549,6 +5655,9 @@ export interface CityPart {
     /** The water drawn as a gs.outdoors Sea (swell, surf up the beach, wet sand), or its options ({ waves, wind... }); default false: flat water. Either way city.water answers swimmers and boats. */ sea?: boolean | Loose;
     traffic?: number; people?: number; night?: number; /** A gs.sky.Sky: the city lights up as it darkens. Left out (and no night given): the Sky the game made. */ sky?: Loose; link?: boolean; lamps?: boolean; sound?: boolean; at?: { x: number; z: number } | null; detail?: number;
     /** Rooms behind every window (default true). */ rooms?: boolean; /** Every building's own front door in its street wall, shut, that city.door() swings and gs.city Interiors opens onto a room (default true). */ doors?: boolean; /** Real cars (default: on a Next Gen view). */ fleet?: boolean; /** Sculpted people as one crowd (default: on a Next Gen view). */ crowd?: boolean; /** People seen close cost less (default false): the full people nearest the camera, officers on foot and drivers pulled from cars stay at the middle level of detail, without planted steps, breathing and idle shifts, and calm ones are posed every other frame. For a game short of frame time. */ lean?: boolean; /** Street and park trees on a Next Gen view (default 'plain'): 'plain' turns each grown tree into its plain low shape past 70 m (and an ash into a thinner one past 20 m); 'grown' keeps the grown tree at every distance, simpler copies of it far off (fewer triangles, fewer but bigger leaves), so no tree changes into another as you near it. Costs more triangles far away. */ trees?: 'plain' | 'grown'; /** The budget governor may thin this city on a Next Gen view (default true): when the frames fall behind, before any of the picture gives, fewer of its people and cars (the far ones, out of sight), street lamps lit nearer round the player, and the far cars' copies without shadows; all of it back as the frames have room again. Not a big city's districts. */ shed?: boolean;
+    /** A wet night on a Next Gen view (default on): water running in the gutters once the street is wet through, steam out of the drains at night (more when wet; the budget governor may turn it off); false: neither; { gutters, steam } for one. */ wet?: boolean | { gutters?: boolean; steam?: boolean };
+    /** Neon tubes and lit shop signs light what is round them at night (default: on WebGPU, where the lights are clustered; true: on WebGL too, where they take the few lights from the street lamps; false: they only glow). */ signs?: boolean;
+    /** The weather the city is out in (default: the gs.sky Weather the game made): its gutters and steam read it, and its full people are watched for rain. */ weather?: Loose;
     /** Street dressing and depth on the fronts (ledges, balconies, shop signs with made-up names, kerbs, drains, name signs, bins, wires, roof huts...; default true). */ dress?: boolean;
     /** Parked cars along the kerbs wide enough for them, solid to collide() (default: on a Next Gen view). */ parked?: boolean;
     /** The ground painted round the camera with no repeats (patches, cracks and tar lines in the asphalt, slabs in a bond, stains, oil under parked cars, skid marks), read in place of the tiled ground pictures (default: on a Next Gen view). */ paint?: boolean;
@@ -5599,6 +5708,27 @@ export interface CityPart {
    * them seen); on the water police launches come after a player in a boat or swimming. Tiny Brains choose how the helicopter and
    * the launches close in (brains), learning from escapes and busts like the cars' brain.
    */
+  /**
+   * Action hijack: a car alongside the one you drive (beside, going your way at about your speed, a moment) is ready; jump(me)
+   * leaps onto its roof, you hold on (hold() on each tap) while it swerves, and swing in: the car is taken (city.cars.take,
+   * driver in it) and said in events as { kind: 'hijacked', car, vehicle }; a grip that runs out throws you off ({ kind:
+   * 'fell', why, at, vel }). While busy, pos, yaw, pose (gs.poses carLeap, roofHold, swingIn) and at place the person.
+   * me: { x, z, heading, speed, wid?, len? } (heading as the city's: 0 drives +z).
+   */
+  Hijack: new (city: CityWorld | CityMetro, o?: { reach?: number; ahead?: number; match?: number; steady?: number; leap?: number; roof?: number; into?: number; grip?: number; by?: string }) => {
+    target: Loose | null; side: number; ready: boolean; readonly busy: boolean; state: 'drive' | 'leap' | 'roof' | 'in'; pos: P3; yaw: number; pose: string | null; at: number; grip: number;
+    events: { kind: string; car?: Loose; vehicle?: Loose; why?: string; at?: P3; vel?: P3; speed?: number }[]; stats: { jumps: number; hijacked: number; fell: number };
+    update(dt: number, me: Loose): unknown; jump(me: Loose): boolean; hold(k?: number): unknown; alongside(me: Loose): Loose | null;
+  };
+  /**
+   * Ram: hit(side) shoves the car you drive across (-1 left, 1 right; 0 a shunt from behind) for time s at push m/s (shift:
+   * that move, for your car to add); a car of the traffic met on that side is knocked off its line (city.cars.crash) and
+   * said in events as { kind: 'rammed', car, power, side }. cool s between shoves; aim(me, side) the car a shove would meet.
+   */
+  Ram: new (city: CityWorld | CityMetro, o?: { push?: number; time?: number; cool?: number; reach?: number; power?: number; by?: string }) => {
+    readonly busy: boolean; shift: { x: number; z: number }; side: number; events: { kind: string; car: Loose; power: number; side: number }[]; stats: { shoves: number; rammed: number };
+    hit(side?: number): boolean; update(dt: number, me: Loose): unknown; aim(me: Loose, side: number): Loose | null;
+  };
   Wanted: (new (city: CityWorld | CityMetro, api?: Loose | null, o?: { max?: number; cars?: number | null; officers?: boolean; brains?: boolean; sight?: number;
     /** Officers armed from two stars (true). */ armed?: boolean; /** The police helicopter at three stars and up (true). */ air?: boolean; /** Police launches on the water (true). */ water?: boolean }) => {
     stars: number; heat: number; seen: boolean; /** Seconds the police still know where you are after losing sight (a radio call). */ know: number;
@@ -5821,6 +5951,18 @@ export interface CityWorld {
   /** Traffic light state for traffic along axis at a junction: 'g' | 'a' | 'r'. */
   signal(node: CityPlan['nodes'][number], axis: 'x' | 'z', t?: number): 'g' | 'a' | 'r';
   signalLeft(node: CityPlan['nodes'][number], axis: 'x' | 'z', t?: number): number;
+  /** The things near x, z (within r m, 4) a hold can be finished on (gs.fight Finishes): bins, lamp posts and poles, benches, parked cars (the side towards x, z), walls (the nearest point of each, its face out). */
+  finishSpots(x: number, z: number, r?: number): FinishSpot[];
+  /** Things lying about to fight with (gs.fight Weapons.add each): a plank, a pipe, a lid, a broom or a bat beside some of the bins (share, .35), the same for a seed. */
+  /** What is in the way of someone running near x, z (gs.climb Runner and Flee's things): bins, benches, parked cars, posts, the buildings. */
+  runThings(x: number, z: number, r?: number): RunThing[];
+  /** The neon tubes and lit shop signs within signReach (35 m) of f as lamp spots, pushed onto out (a tube light along each tube, a glowing rect on each sign; at night, on WebGPU or with signs: true). update() and lampList() do this. */
+  signLights(f: { x: number; z: number }, out: Loose[]): Loose[];
+  /** Metres from the player within which signs light (35; the budget governor's 'sign lights' steps it to 18, then 0). */
+  signReach: number;
+  /** The weather the city is out in: the one given, or the game's gs.sky Weather, or null. */
+  weather(): Loose;
+  streetWeapons(o?: { share?: number; seed?: number }): { kind: string; x: number; z: number; y: number; turn: number }[];
   buildingAt(x: number, z: number): CityBuilding | null;
   ground(x: number, z: number): number;
   /** Pushes a circle out of the buildings and parked cars (changes p); the building (or parked car) touched, or null. */

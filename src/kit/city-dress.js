@@ -210,18 +210,26 @@ export function dressBits(b, F, base, CELLS, block) {
  * A shopfront's depth on its street sides: pilasters between the bays, a fascia over them and a sign for
  * each shop (one or two bays) with its own name. Its awnings go under the fascia (city.js).
  */
-export function dressShops(b, D, base, g0) {
+export function dressShops(b, D, base, g0, lit = null) {
   const R = rng(b.id * 104729 + 3), pq = D('plain'), sq = D('signs');
   const fascia = R.pick(['#2a2826', '#1e2a34', '#3a2a22', '#2c3a30', '#e2dcd0', '#5a1e1e']), pil = C(R.pick(['#8a847a', '#2a2a2c', '#b8ae9c', '#4a4440']));
-  for (const s of b.streets || [b.face]) shopfront(b.parts[0], s, R, pq, sq, base, C(fascia), pil);
+  for (const s of b.streets || [b.face]) shopfront(b.parts[0], s, R, pq, sq, base, C(fascia), pil, lit);
 }
-function shopfront(p0, s, R, pq, sq, base, fascia, pil) {
+// the light a shop sign throws at night (a lamp spot for HDView.placeLamps: a glowing rect on its face): a lit box's own colour
+// (its background, unless that is too dark to light anything), a neon sign's letters'
+const lum = h => { const n = parseInt(h.slice(1), 16); return ((n >> 16) * .3 + ((n >> 8) & 255) * .59 + (n & 255) * .11) / 255; };
+function signLight(w, c, o, y, sw, sh, k) {
+  const [bg, fg] = SIGN_COLOURS[k % SIGN_COLOURS.length], neon = k % 4 === 3;
+  return { x: w.ax + w.dx * c + w.nx * o, y, z: w.az + w.dz * c + w.nz * o, rect: { w: sw, h: sh, normal: [w.nx, 0, w.nz] }, col: neon || lum(bg) < .2 ? fg : bg, i: 0, reach: 5, kind: 'sign' };
+}
+function shopfront(p0, s, R, pq, sq, base, fascia, pil, lit = null) {
   const w = side(p0, s), n = Math.max(1, Math.round(w.L / 5)), bw = w.L / n;
   wbox(pq, w, -.05, w.L + .05, 0, .2, base - 1.08, base - .08, fascia);
   for (let i = 0; i <= n; i++) { const t = Math.max(.02, Math.min(w.L - .02, i * bw)); wbox(pq, w, t - .17, t + .17, 0, .13, KERB, base - 1.08, pil, false); }
   for (let i = 0; i < n;) {
     const span = i + 1 < n && R() < .45 ? 2 : 1, t0 = i * bw, t1 = (i + span) * bw, sw = Math.min(4.3, (t1 - t0) * .82), sh = Math.min(.8, sw / 5.33), c = (t0 + t1) / 2;   // (a sign as wide for its height as its picture)
-    wquad(sq, w, c - sw / 2, c + sw / 2, .205, base - .58 - sh / 2, base - .58 + sh / 2, shopUV(R() * SHOP_NAMES.length | 0));
+    const k = R() * SHOP_NAMES.length | 0; wquad(sq, w, c - sw / 2, c + sw / 2, .205, base - .58 - sh / 2, base - .58 + sh / 2, shopUV(k));
+    if (lit) lit.push(signLight(w, c, .3, base - .58, sw, sh, k));
     i += span;
   }
 }

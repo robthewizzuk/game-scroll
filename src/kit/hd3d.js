@@ -542,12 +542,12 @@ function sizeDown(g, budget) {
  * from steps o.lvl and o.out, with o.fx the effects drawn. Gives what each window did: 'out 1', 'lvl 2', 'fx',
  * 'shed people' (a part of the world thinned, shed()), 'back people', 'tier 1' (wanted, from the next round), 'round at 30'
  * (speed.js holdRound) or ''. o.sheds: parts to thin, as shed() takes them with a name each (the game's own are left out
- * meanwhile). o.game: a definition ({ id }) the steps are saved for (none: nothing saved). The game being played is left as it was.
+ * meanwhile), or 'live': the game's own, left where the run put them (a test scene thinned as a slow machine would). o.game: a definition ({ id }) the steps are saved for (none: nothing saved). The game being played is left as it was.
  */
 export function stepsRun(list, o = {}) {
   const keep = { ...Q, fx: { ...Q.fx }, fxLast: [...Q.fxLast] }, parts0 = HD.info.gpuParts, on0 = new Set(fxOn), did = [];
-  const sheds0 = SHEDS.splice(0), last0 = SHED_LAST.splice(0);
-  for (const o2 of o.sheds || []) shed(o2.name, o2);
+  const live = o.sheds === 'live', sheds0 = live ? null : SHEDS.splice(0), last0 = live ? null : SHED_LAST.splice(0);
+  if (!live) for (const o2 of o.sheds || []) shed(o2.name, o2);
   Object.assign(Q, { game: o.game || null, force: null, tier: o.tier ?? 2, capNow: CAP, lvl: o.lvl | 0, ceil: 0, out: o.out | 0, outCeil: 0, cw: o.cw, ch: o.ch, slow: 0, fast: 0, easy: 0, want: null, held: false, fx: {}, fxLast: [], ceilT: -1e9, upT: -1e9, hold: HOLD, tierCeil: 3 });
   fxOn = new Set(o.fx || []);
   try {
@@ -558,7 +558,7 @@ export function stepsRun(list, o = {}) {
       decide(w.v, now, 60, 1000 / 60);
       did.push(Q.out !== was.out ? 'out ' + Q.out : Q.lvl !== was.lvl ? 'lvl ' + Q.lvl : Q.fxLast.length !== was.fx ? 'fx' : SHED_LAST.length > was.shed ? 'shed ' + SHED_LAST[SHED_LAST.length - 1].name : SHED_LAST.length < was.shed ? 'back ' + was.shedName : Q.want !== was.want ? 'tier ' + Q.want : Q.held && !was.held ? 'round at 30' : '');
     }
-  } finally { if (Q.held) holdRound(null); Object.assign(Q, keep); HD.info.gpuParts = parts0; fxOn = on0; SHEDS.splice(0, SHEDS.length, ...sheds0); SHED_LAST.splice(0, SHED_LAST.length, ...last0); }
+  } finally { if (Q.held) holdRound(null); Object.assign(Q, keep); HD.info.gpuParts = parts0; fxOn = on0; if (!live) { SHEDS.splice(0, SHEDS.length, ...sheds0); SHED_LAST.splice(0, SHED_LAST.length, ...last0); } }
   return did;
 }
 // A new tier changes which shaders every material needs (shadows, lights, edge smoothing), so three.js

@@ -136,6 +136,10 @@ weather.set('snow');                                    // it starts to settle; 
   it and drops flung off the tread while the road is wet, from about 4 m/s and all of it by 25; the back
   wheels throw most. Under a roof higher than the car (a tunnel, a bridge) the road stays dry. `amount`
   sets how much, `weather.unwatch(car)` stops it.
+- **Rain off people**: `weather.watch(person)` (anything with a `gs.poses` rig) splashes drops up off the head and
+  shoulders under the open sky, by how hard it rains, and off the feet of one walking on wet ground, more in
+  puddles. The game's `gs.characters Reactions` people splash by themselves (links.js), and a `gs.city` City
+  watches its full people. The nearest 12 a frame, in one pool of 420 soft drops lit by the lamps.
 - `water` (one `gs.outdoors.Water`, or a list): the rain falls on it too (it sets `water.rain`), and its
   drops hop off the water's surface.
 - Nothing settles on water, on people and animals (skinned meshes), or on anything whose mesh or material

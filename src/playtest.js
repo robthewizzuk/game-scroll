@@ -9,7 +9,7 @@
 import { ownedBy, release, stopAll } from './kit/cleanup.js';
 import { sound } from './sfx.js';
 import { rng as makeRng } from './kit/math.js';
-import { tickRate } from './kit/tick.js';
+import { tickRate, clockStep } from './kit/tick.js';
 
 const KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '];
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -68,7 +68,7 @@ function runner(def, baseApi, maxSec) {
           game.move?.(held.x, held.y, true, 0);
         }
         if (held && t >= held.end) { const u = held.up; held = null; u(); }
-        game.update(h); t += h; ticks++;
+        game.update(clockStep(owner, h)); t += h; ticks++;   // (slowed in a game's slow motion, gs.tick.slow, as the app does)
         if (ticks % 15 === 0) { game.draw(ctx, 1); if (realNow.call(performance) - t0 > realLimit) break; }
       }
     } catch (e) { errors.add(String(e && e.message || e)); }

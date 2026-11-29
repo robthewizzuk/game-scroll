@@ -520,7 +520,16 @@ export class Metro {
     return hit;
   }
   /** The first building along a ray in any made district: as City.ray(). */
-  ray(from, dir, far = 300) { let best = null; for (const c of this.cities) { const h = c.ray(from, dir, far); if (h && (!best || h.dist < best.dist)) best = h; } return best; }
+  ray(from, dir, far = 300) {
+    let best = null; for (const c of this.cities) { const h = c.ray(from, dir, far); if (h && (!best || h.dist < best.dist)) best = h; }
+    // straight down between the districts: the deck of a bridge or of the highway on its piers (so the weather's cover keeps the rain off what is under it)
+    const l = Math.hypot(dir.x, dir.y, dir.z) || 1;
+    if (dir.y / l < -.98 && !this.districtAt(from.x, from.z, 0)) {
+      const n = this.ways.near(from.x, from.z, 14);
+      if (n && n.d < n.road.width / 2 + .4 && n.y < from.y && n.y > this.ways.landAt(from.x, from.z) + 1.5) { const d = (from.y - n.y) * l / -dir.y; if (d <= far && (!best || d < best.dist)) best = { dist: d, point: { x: from.x, y: n.y, z: from.z }, normal: { x: 0, y: 1, z: 0 }, building: null, road: n.road }; }
+    }
+    return best;
+  }
   /** A place to use, as City.spot(), in the district `in` (a name, or the one the player is in). */
   spot(kind = 'pavement', { in: name = null, ...o } = {}) {
     // a lane near a point (police cars coming to the player): any made district's streets, or the roads between and the highway

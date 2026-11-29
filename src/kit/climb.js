@@ -22,8 +22,10 @@
 //
 // Units are metres with y up, like the 3D styles. A ledge's normal points out from the wall.
 // In the water: Swimmer (swim.js) wades, swims, dives with a breath and climbs out onto the bank.
+// At a run: Runner (freerun.js) vaults, slides across, climbs over and slides under what is in the way; Flee runs from the player.
 
 export { Swimmer } from './swim.js';
+export { Runner, Flee, MOVES as RUN_MOVES } from './freerun.js';
 
 const V = (x = 0, y = 0, z = 0) => ({ x, y, z });
 const lerp = (a, b, t) => a + (b - a) * t;

@@ -327,7 +327,7 @@ export class Weather {
     if (this.hops) { view.scene.add(this.hops.mesh); this.floor = (x, z) => this.landAt(x, z); }
     // rain on the lens of a Next Gen view (lens-drops.js): turned on now, so its shaders are built with it before the first frame
     this.lens = lens && view.drops ? view.drops : null; if (this.lens) this.lens.on = true;
-    this.watched = []; this.mist = null; this.flung = null; this.road = 0;   // (spray off tyres: watch())
+    this.watched = []; this.folk = new Map(); this.splash = null; this.mist = null; this.flung = null; this.road = 0;   // (spray off tyres: watch())
     this.set(kind, amount);
     // (the budget governor, hd3d.js shed(): fewer drops or flakes before the picture gives, as the frames fall behind; ms: this
     // weather's own time a frame, by which the governor picks what to thin first)
@@ -389,6 +389,7 @@ export class Weather {
       this.lens.update(dt, rate);
     }
     if (this.mist) this.tyres(dt);
+    if (this.view.parts && (this.folk.size || this.links?.all('reactions').length || this.splash)) this.splashes(dt);
     if (this.kind === 'storm') { this.nextFlash -= dt; if (this.nextFlash <= 0) { this.flash(); this.nextFlash = 4 + Math.random() * 7 / Math.max(.3, this.amount); } }
     const h = this.view.hemi;
     if (this.flashLeft > 0) {
@@ -436,12 +437,42 @@ export class Weather {
   watch(thing, o = {}) {
     if (!this.view.parts || thing.kind === 'boat' || thing.kind === 'train') return thing;   // (a boat's wake is gs.outdoors Water's; rails throw no spray)
     this.unwatch(thing);
+    if (thing.rig?.parts?.head) { this.folk.set(thing, { was: null, owed: 0, feet: 0, o }); return thing; }   // (a person: rain splashes off them: splashes())
     if (!this.mist) { this.mist = new Particles(this.view, { max: 600, additive: false }); this.flung = new Spray(160, '#dfe9f2'); this.flung.mesh.name = 'weather:tyre spray'; this.view.scene.add(this.flung.mesh); }
     const wheels = thing.wheels?.length ? thing.wheels : thing.wheelMeshes?.filter(Boolean).length ? thing.wheelMeshes.filter(Boolean) : null;
     this.watched.push({ thing, o, wheels, was: null, vx: 0, vz: 0, owed: 0, drops: 0 });
     return thing;
   }
-  unwatch(thing) { this.watched = this.watched.filter(w => w.thing !== thing); return this; }
+  unwatch(thing) { this.watched = this.watched.filter(w => w.thing !== thing); this.folk.delete(thing); return this; }
+  // Rain off the people watched (watch(person)) and the people who react the game made (gs.fight Reactions, links.js): drops
+  // splashing up off the head and shoulders under the open sky, by how hard it rains, and off the feet of one walking on wet
+  // ground, more where it lies in puddles. A few tiny soft drops each (lit by the lamps near them), at most 12 people a frame.
+  splashes(dt) {
+    const rain = this.rain, wet = this.world ? this.wet : rain; if (!(rain > 0) && !(wet > .2)) { this.splash?.update(dt); return; }
+    let P = this.splash; if (!P) P = this.splash = new Particles(this.view, { max: 420, additive: false, wind: false });
+    const col = this.splashCol ||= [.78, .82, .88], cam = this.view.cam?.position, near = [];
+    const add = b => { if (b?.parent && b.visible !== false && (!cam || Math.abs(b.position.x - cam.x) + Math.abs(b.position.z - cam.z) < 40)) near.push(b); };
+    for (const b of this.folk.keys()) add(b);
+    for (const r of this.links?.all('reactions') || []) if (!this.folk.has(r.body)) add(r.body);
+    if (cam && near.length > 12) near.sort((a, b) => Math.hypot(a.position.x - cam.x, a.position.z - cam.z) - Math.hypot(b.position.x - cam.x, b.position.z - cam.z)), near.length = 12;
+    for (const b of near) {
+      const w = this.folk.get(b) || (this.folkOwn ||= new WeakMap()).get(b) || (() => { const n = { was: null, owed: 0, feet: 0, o: {} }; this.folkOwn.set(b, n); return n; })();
+      const p = b.position, h = 1.75 * (b.scale?.y || 1), up = TP.set(p.x, p.y + h, p.z);
+      const sp = w.was && dt > 0 ? Math.hypot(p.x - w.was.x, p.z - w.was.z) / dt : 0; (w.was ||= { x: 0, z: 0 }).x = p.x; w.was.z = p.z;
+      if (rain > 0 && this.open(up)) {
+        w.owed += dt * rain * 26 * (w.o.amount ?? 1);
+        while (w.owed >= 1) { w.owed--; const a = Math.random() * 6.283, r = Math.random() < .4 ? .05 : .2, y = r < .1 ? h + .02 : h - .22;
+          P.emit({ x: p.x + Math.cos(a) * r, y: p.y + y, z: p.z + Math.sin(a) * r, vx: Math.cos(a) * (.4 + Math.random() * .6), vy: .6 + Math.random() * .9, vz: Math.sin(a) * (.4 + Math.random() * .6), life: .18 + Math.random() * .14, size: .018, col, a: .55, grav: 9.8 }); }
+      } else w.owed = 0;
+      const ground = TQ.set(p.x, p.y + .05, p.z), wg = this.world ? this.wetAt(ground) : rain;
+      if (sp > .6 && wg > .2) {   // (each footfall throws a little off the wet ground, more in a puddle and the faster they go)
+        w.feet += dt * Math.min(sp, 7) * 1.6;
+        if (w.feet >= 1) { w.feet = 0; const n = 2 + Math.round((this.pools || 0) * 4 + sp * .4);
+          for (let i = 0; i < n; i++) { const a = Math.random() * 6.283; P.emit({ x: p.x + Math.cos(a) * .12, y: p.y + .03, z: p.z + Math.sin(a) * .12, vx: Math.cos(a) * .7, vy: .5 + Math.random() * .7, vz: Math.sin(a) * .7, life: .2 + Math.random() * .1, size: .022, col, a: .5 * wg, grav: 9.8 }); } }
+      }
+    }
+    P.update(dt);
+  }
   // spray off the tyres of what is watched: mist and drops behind each wheel on a wet road, by how fast it goes
   tyres(dt) {
     const M = this.mist, F = this.flung, fog = this.view.scene.fog?.color, col = this.mistCol ||= [.75, .78, .8];
@@ -500,7 +531,7 @@ export class Weather {
     this.links?.leave(this); this.shedding?.remove(); this.shedding = null;
     for (const m of [this.rainMesh, this.snowMesh]) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); }
     for (const s of [this.hops, this.flung]) if (s) { s.mesh.removeFromParent(); s.mesh.geometry.dispose(); s.mesh.material.dispose(); }
-    this.mist?.dispose(); this.mist = null; this.watched.length = 0;
+    this.mist?.dispose(); this.mist = null; this.watched.length = 0; this.splash?.dispose(); this.splash = null; this.folk.clear();
     if (this.air?.world === this.shown) this.air.world = null;
     this.lens?.clear();
     if (this.cover && this.ownCover) this.cover.dispose();

@@ -139,6 +139,135 @@ import assert from 'node:assert/strict';
   console.log('fight 3D: blows that step in and land, combos, guard, dodge, from behind, weapons, a ready-made brawler ok');
 }
 
+// counters: a blow still coming is caught and struck back through; mashing doesn't work; a gang takes turns and learns
+{
+  const { Melee, Gang, COUNTER_LOCK } = await import('../../src/kit/fight.js');
+  const A = { x: 0, y: 0, z: 0, yaw: 0 }, B = { x: 0, y: 0, z: 1.4, yaw: Math.PI }, a = new Melee(A), b = new Melee(B); let hits = [], ev = [];
+  b.on('counter', c => ev.push('counter ' + c.name)); a.on('countered', c => ev.push('countered ' + c.name));
+  const run = (n, fa = () => {}, fb = () => {}) => { for (let i = 0; i < n; i++) { fa(i); fb(i); for (const h of [...a.update(1 / 60, [b]), ...b.update(1 / 60, [a])]) hits.push(h); for (const [m, P] of [[a, A], [b, B]]) { P.x += m.walk.x / 60; P.z += m.walk.z / 60; if (m.facing != null) P.yaw = m.facing; } } };
+  let tells = [];
+  run(4, i => { if (i === 0) a.attack('heavy'); tells.push(a.tell); });
+  assert.ok(tells[1] > 0 && tells[3] > tells[1] && tells[3] < 1, 'a blow coming says how close it is to landing: ' + tells.map(t => t.toFixed(2)));
+  run(40, i => { if (i === 0) b.counter(); });
+  assert.deepEqual(ev, ['counter kick', 'countered kick'], 'a counter catches the kick still coming');
+  assert.ok(hits.length === 1 && hits[0].by === b && hits[0].name === 'counter' && !hits[0].blocked, 'and strikes back at once: ' + hits.map(h => h.by === b ? 'b ' + h.name : 'a ' + h.name));
+  assert.ok(b.hp === 100 && a.hp < 100, 'the kick never landed, the counter did');
+  // a counter with nothing coming: it locks a moment, so a blow that follows straight after lands
+  hits = []; ev = []; a.reset(); b.reset(); a.hp = b.hp = 100; A.z = 0; B.z = 1.4; A.yaw = 0; B.yaw = Math.PI;
+  run(16, i => { if (i === 0) b.counter(); if (i === 14) a.attack('light'); if (i === 15) b.counter(); });
+  run(30);
+  assert.ok(!ev.length && hits.some(h => h.by === a && !h.blocked), 'a counter pressed at nothing locks for ' + COUNTER_LOCK + ' s: the jab after it lands');
+  // a gang of five against one who guards (turned to whoever comes at them): never more than its tokens attack at once,
+  // they keep apart round the ring, and one at a time they learn that the shove and the low blow get past the guard
+  const fightGang = (tokens, seed, secs) => {
+    const R = (s => () => (s = (s * 16807) % 2147483647) / 2147483647)(seed), H = { x: 0, y: 0, z: 0, yaw: 0 }, hero = new Melee(H);
+    const gang = new Gang({ tokens, rng: R, skill: .7 }), bodies = [];
+    for (let i = 0; i < 5; i++) { const t = i / 5 * Math.PI * 2, P = { x: Math.sin(t) * 4, y: 0, z: Math.cos(t) * 4, yaw: t + Math.PI }; bodies.push(P); gang.add(new Melee(P, { hp: 1e9 })); }
+    const mel = gang.members.map(g => g.melee); let near = 0, frames = 0, most = 0;
+    for (let i = 0; i < 60 * secs; i++) {
+      hero.block(true); hero.hp = 100;
+      { let nb = null, nd = 9; for (const m of mel) { const d = Math.hypot(m.body.x - H.x, m.body.z - H.z) - (m.move ? 1 : 0); if (d < nd) { nd = d; nb = m.body; } } if (nb) H.yaw = Math.atan2(nb.x - H.x, nb.z - H.z); }
+      for (const [m, o] of gang.think(1 / 60, hero)) { m.attack(o.attack); m.block(o.block); if (o.dodge) m.dodge(o.dodge); const P = m.body; P.x += (o.walk.x + m.walk.x) / 60; P.z += (o.walk.z + m.walk.z) / 60; P.yaw = m.facing ?? o.face ?? P.yaw; }
+      for (const m of mel) m.update(1 / 60, [hero]); hero.update(1 / 60, mel);
+      most = Math.max(most, mel.filter(m => m.move).length);
+      for (let j = 0; j < 5; j++) for (let k = j + 1; k < 5; k++) { frames++; if (Math.hypot(bodies[j].x - bodies[k].x, bodies[j].z - bodies[k].z) < .5) near++; }
+    }
+    return { gang, most, near: near / frames, mel };
+  };
+  const two = fightGang(2, 5, 40);
+  assert.ok(two.most <= 2 && two.gang.stats.most <= 2 && two.gang.stats.turns > 10, 'they take turns: at most ' + two.most + ' attacking at once, ' + two.gang.stats.turns + ' turns');
+  assert.ok(two.near < .02, 'kept apart round the ring (' + (two.near * 100).toFixed(1) + '% of pairs within half a metre)');
+  const one = fightGang(1, 9, 60), W = one.gang.works, show = JSON.stringify(Object.fromEntries(Object.entries(W).map(([k, v]) => [k, +v.toFixed(2)])));
+  assert.ok(one.most <= 1, 'one token: one at a time');
+  assert.ok(Math.min(W.push, W.low) > W.light + .3 && W.push > W.heavy, 'against a guard they learn what gets past it (and throw less of the jabs it stops): ' + show);
+  two.gang.remove(two.mel[0]); assert.equal(two.gang.members.length, 4, 'one taken out');
+  // grace: while the player has just taken hold of one, the rest hold off their next blow
+  { const R = (q => () => (q = (q * 16807) % 2147483647) / 2147483647)(4), g = new Gang({ tokens: 2, rng: R, skill: 1, mean: 1, rest: 0 }), H = { x: 0, y: 0, z: 0, yaw: 0 }, hero = new Melee(H);
+    const foes = [0, 1].map(i => new Melee({ x: i ? 1 : -1, y: 0, z: 1, yaw: Math.PI })); for (const f of foes) g.add(f);
+    let held = 0, after = 0; hero.holding = foes[0]; hero.holdT = 0;
+    for (let i = 0; i < 180; i++) { hero.holdT = i / 60; for (const [m, o] of g.think(1 / 60, hero)) if (m !== foes[0] && o.attack) { if (hero.holdT < g.grace) held++; else after++; } }
+    hero.holding = null; assert.ok(held === 0 && after > 0, 'the rest wait out the grace of a fresh hold (' + held + ' blows in it, ' + after + ' after)'); }
+  console.log('fight 3D: counters that catch a blow coming and strike back, no mashing, a gang that takes turns, keeps apart and learns ok');
+}
+
+// grabs: no guard stops one, the two are paired (the one held in front, facing the holder), knees, a throw, struggling free,
+// a blow from someone else breaking the hold; each paired move has a pose for both
+{
+  const { Melee, HOLD } = await import('../../src/kit/fight.js'), { POSES } = await import('../../src/kit/poses.js');
+  const A = { x: 0, y: 0, z: 0, yaw: 0 }, B = { x: 0, y: 0, z: 1.2, yaw: Math.PI }, C = { x: 1.5, y: 0, z: 1.2, yaw: -Math.PI / 2 }, a = new Melee(A), b = new Melee(B), c = new Melee(C); let hits = [], ev = [];
+  for (const [m, n] of [[a, 'a'], [b, 'b']]) for (const e of ['grab', 'grabbed', 'throw', 'thrown', 'broke free', 'let go']) m.on(e, () => ev.push(n + ' ' + e));
+  const all = [a, b, c], step = (fa = () => {}) => { fa(); for (const m of all) for (const h of m.update(1 / 60, all.filter(o => o !== m))) hits.push(h); for (const m of all) { const P = m.body; P.x += m.walk.x / 60; P.z += m.walk.z / 60; if (m.facing != null) P.yaw = m.facing; } };
+  const run = (n, f) => { for (let i = 0; i < n; i++) step(() => f?.(i)); };
+  run(30, i => { b.block(true); if (i === 0) a.attack('grab'); });
+  assert.ok(a.holding === b && b.heldBy === a && ev.includes('a grab') && ev.includes('b grabbed'), 'a grab through a raised guard takes hold: ' + ev);
+  const gap = Math.hypot(B.x - A.x, B.z - A.z), facing = Math.abs(Math.atan2(Math.sin(B.yaw - A.yaw - Math.PI), Math.cos(B.yaw - A.yaw - Math.PI)));
+  assert.ok(Math.abs(gap - HOLD.gap) < .08 && facing < .15, 'paired: the one held kept ' + gap.toFixed(2) + ' m in front, facing the holder');
+  assert.ok(a.pose === 'clinch' && b.pose === 'held' && POSES.clinch && POSES.held && POSES.grab, 'a pose for each: ' + a.pose + ' / ' + b.pose);
+  const hp = b.hp; let kneed = false;
+  run(40, i => { if (i === 0) a.attack('light'); if (a.pose === 'clinchKnee' && b.pose === 'heldHit') kneed = true; });
+  assert.ok(b.hp === hp - HOLD.knee && kneed && a.holding === b, 'a knee while holding, both in the paired move, and still held');
+  A.yaw = 0; run(60, i => { if (i === 0) { a.throwDir = { x: 1, z: 0 }; a.attack('heavy'); } });
+  assert.ok(!a.holding && !b.heldBy && ev.includes('a throw') && ev.includes('b thrown') && B.x > .8, 'a throw sends them off the way given: ' + B.x.toFixed(2));
+  assert.ok(hits.some(h => h.thrown && h.push.x > 4), 'and says so, with the push');
+  // struggling free: pressing takes the grip
+  a.reset(); b.reset(); Object.assign(A, { x: 0, z: 0, yaw: 0 }); Object.assign(B, { x: 0, z: 1.2, yaw: Math.PI }); Object.assign(C, { x: 9, z: 9 }); ev = [];
+  run(30, i => { if (i === 0) a.attack('grab'); }); assert.ok(a.holding === b, 'held again');
+  run(90, i => { if (i % 4 === 0) b.attack('light'); }); assert.ok(!b.heldBy && ev.includes('b broke free') && a.stun > 0, 'pressing, the one held breaks free and the holder staggers: ' + ev);
+  // someone else's blow on the holder breaks the hold
+  a.reset(); b.reset(); c.reset(); Object.assign(A, { x: 0, z: 0, yaw: 0 }); Object.assign(B, { x: 0, z: 1.2, yaw: Math.PI }); Object.assign(C, { x: -1.1, z: 0, yaw: Math.PI / 2 });
+  run(30, i => { if (i === 0) a.attack('grab'); }); assert.ok(a.holding === b, 'held a third time');
+  run(30, i => { if (i === 0) c.attack('light'); }); assert.ok(!a.holding && !b.heldBy, 'a blow on the one holding breaks the hold');
+  console.log('fight 3D: grabs past a guard, paired holds with knees and a throw, struggling free, a blow breaking it ok');
+}
+
+// finishes on things in the world: near a wall, a bin, a post, the heavy press while holding is a finish, not a throw;
+// both are walked to it, it lands at its moment, the one held is out; a wall only from its open side; nothing near, a throw
+{
+  const { Melee, Finishes, FINISHES } = await import('../../src/kit/fight.js'), { POSES } = await import('../../src/kit/poses.js');
+  const wall = { x: 0, z: 2.4, kind: 'wall', face: Math.PI }, bin = { x: 1.9, z: 1.6, kind: 'bin' }, spots = new Finishes([wall, bin]);
+  const setup = () => { const A = { x: 0, y: 0, z: 0, yaw: 0 }, B = { x: 0, y: 0, z: 1.2, yaw: Math.PI }; return { A, B, a: new Melee(A, { finishes: spots }), b: new Melee(B) }; };
+  const go = (a, b, n, f) => { const hits = []; for (let i = 0; i < n; i++) { f?.(i); for (const [m, o] of [[a, b], [b, a]]) for (const h of m.update(1 / 60, [o])) hits.push(h); for (const m of [a, b]) { const P = m.body; P.x += m.walk.x / 60; P.z += m.walk.z / 60; if (m.facing != null) P.yaw = m.facing; } } return hits; };
+  let { A, B, a, b } = setup(), ev = [];
+  a.on('finish', h => ev.push(h.finish)); go(a, b, 30, i => { if (i === 0) a.attack('grab'); });
+  assert.ok(a.holding === b && a.finishNear === wall, 'held by a wall, the wall is the finish to hand: ' + a.finishNear?.kind);
+  let hits = go(a, b, 90, i => { if (i === 0) a.attack('heavy'); });
+  const h = hits.find(h => h.finish);
+  assert.ok(h && h.finish === 'wall' && ev[0] === 'wall' && b.out && b.hp <= 100 - FINISHES.wall.damage, 'a finish on the wall: ' + (h && h.finish) + ', out: ' + b.out);
+  assert.ok(Math.abs(B.z - (wall.z - FINISHES.wall.off)) < .25, 'the one held ended up against it: ' + B.z.toFixed(2));
+  assert.ok(!a.holding && !b.heldBy && !wall.taken, 'let go after, and the wall is free again');
+  assert.ok(POSES.slam && POSES.heldFinish, 'the poses for both');
+  // the wall's back side doesn't count; with nothing in reach, heavy throws
+  const back = new Finishes([{ x: 0, z: 3.2, kind: 'wall', face: 0 }]);
+  ({ A, B, a, b } = setup()); a.finishes = back; go(a, b, 30, i => { if (i === 0) a.attack('grab'); });
+  assert.equal(a.finishNear, null, 'a wall from its back: no finish');
+  hits = go(a, b, 60, i => { if (i === 0) a.attack('heavy'); });
+  assert.ok(hits.some(h => h.thrown) && !hits.some(h => h.finish), 'nothing to finish on: a throw');
+  // a bin keeps the one put in it
+  ({ A, B, a, b } = setup()); a.finishes = new Finishes([bin]); go(a, b, 30, i => { if (i === 0) a.attack('grab'); });
+  hits = go(a, b, 90, i => { if (i === 0) a.attack('heavy'); });
+  assert.ok(hits.some(h => h.finish === 'bin') && bin.holds === b && bin.taken, 'into the bin, and it holds them');
+  console.log('fight 3D: finishes on a wall, a bin, from the open side only, a throw with nothing near ok');
+}
+
+// street weapons: picked up off the ground, they wear and break; a counter on an armed blow takes it off them (and keeps
+// it with takes); dropped ones keep their blows left
+{
+  const { Melee, Weapons, ARMS, SWINGS, FISTS } = await import('../../src/kit/fight.js');
+  const A = { x: 0, y: 0, z: 0, yaw: 0 }, B = { x: 0, y: 0, z: 1.5, yaw: Math.PI }, a = new Melee(A), b = new Melee(B, { hp: 1e9 }), ground = new Weapons(), ev = [];
+  for (const [m, n] of [[a, 'a'], [b, 'b']]) for (const e of ['armed', 'unarmed', 'broke', 'disarm']) m.on(e, w => ev.push(n + ' ' + e + ' ' + (w.kind || w.weapon?.kind)));
+  const go = (n, f) => { const hits = []; for (let i = 0; i < n; i++) { f?.(i); for (const [m, o] of [[a, b], [b, a]]) for (const h of m.update(1 / 60, [o])) hits.push(h); for (const m of [a, b]) { const P = m.body; P.x += m.walk.x / 60; P.z += m.walk.z / 60; if (m.facing != null) P.yaw = m.facing; } } return hits; };
+  ground.add('plank', .3, .2); assert.equal(ground.near(a)?.kind, 'plank', 'a plank by their feet');
+  ground.take(a); assert.ok(a.weapon?.kind === 'plank' && a.moves === SWINGS && !ground.items.length && a.weapon.left === ARMS.plank.wear, 'picked up: swung, ' + a.weapon.left + ' blows in it');
+  let n = 0; while (a.weapon && n < 40) { go(60, i => { if (i === 0) a.attack('light'); }); A.x = 0; A.z = 0; B.x = 0; B.z = 1.5; n++; }
+  assert.ok(!a.weapon && a.moves === FISTS && ev.includes('a broke plank'), 'it breaks after its blows, and it is fists again: ' + n + ' swings');
+  // a counter on a swing with a pipe: taken off them; with takes, kept
+  a.reset(); b.reset(); b.arm('pipe'); a.takes = true; Object.assign(A, { x: 0, z: 0, yaw: 0 }); Object.assign(B, { x: 0, z: 1.5, yaw: Math.PI });
+  go(3, i => { if (i === 0) b.attack('light'); }); go(30, i => { if (i === 0) a.counter(); });
+  assert.ok(!b.weapon && a.weapon?.kind === 'pipe' && ev.includes('a disarm pipe'), 'a counter takes the pipe off them, and keeps it: ' + a.weapon?.kind);
+  const w = a.disarm(); ground.drop(w, 0, 0); assert.ok(ground.items[0].weapon.left === w.left && ground.items[0].kind === 'pipe', 'dropped, it keeps its blows left');
+  console.log('fight 3D: street weapons picked up, worn and broken, taken off someone by a counter, dropped ok');
+}
+
 {
   // the old world's weapons: swords, axes, spears and shields in gs.fight's Melee (parries, guards broken, armour that soaks), bows, the models
   const { Melee, Brawler, BLADES, SPEARS, ARMS } = await import('../../src/kit/fight.js');

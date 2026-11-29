@@ -238,12 +238,14 @@ export function promote(L, p) {
   L.city.group.add(body);
   const react = new Reactions(body, { rest: 1.1 + L.R() * .8 });
   p.full = { body, react, move: null, speed: 0, look: 0, rigTick: 0, rigDt: 0 }; m.hide = true;
+  L.city.weather?.()?.watch(body);   // (the rain splashes off them: gs.sky Weather)
   L.fulls.add(p);
   return p.full;
 }
 /** Back into the crowd. */
 export function demote(L, p) {
   const f = p.full; if (!f) return;
+  L.city.weather?.()?.unwatch(f.body);
   f.body.removeFromParent(); f.body.traverse?.(o => { if (o.isSkinnedMesh) o.skeleton?.dispose?.(); });
   const m = L.members[L.list.indexOf(p)]; if (m) { m.hide = false; m.x = p.x; m.z = p.z; m.turn = p.heading; }
   p.full = null; L.fulls.delete(p);

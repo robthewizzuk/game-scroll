@@ -26,6 +26,9 @@ Made-up cities: streets, lit buildings with rooms to walk into, traffic and peop
   the worker: a generator that yields its `WAIT` only works for a caller that comes back next frame, and a loop that runs
   one to the end would spin for ever. `Quads` keeps its lists in typed arrays that grow (`q.p.length` still works; there is
   no `q.p[i]`).
+- **Fights finish on the street.** `city.finishSpots(x, z, r)` gives gs.fight `Finishes` the bins, lamp posts and poles,
+  benches, parked cars (the side towards you) and building walls near a hold; the street's spots are the same objects each
+  call (a bin someone was put in stays `taken`), the walls' are made per call.
 - **The city thins itself when the frames fall behind** (on a Next Gen view; `shed: false` keeps it whole). It names four
   parts to the budget governor (gs.hd's page): `people` and `traffic` (the main thread's, each by its own ms a frame,
   `city.folkMs` / `city.carMs`), `far lamps` (street lamps lit within 70, 45, then 28 m) and `far car shadows`.
@@ -33,6 +36,26 @@ Made-up cities: streets, lit buildings with rooms to walk into, traffic and peop
   list once it is well away from the player (60 m for cars, 36 for people), and comes back out of sight, as one that went
   too far does. The game's own cars (`keep`, police) and the full people near the player are never parked. So a
   `cars.list` or `people.list` can be shorter than the count the city was made with.
+- **Runs go over the street.** `city.runThings(x, z, r)` gives gs.climb `Runner` and `Flee` the boxes near a point: bins
+  and benches (vaulted), parked cars (slid across, or climbed when run along), lamp posts and poles (gone round), and the
+  buildings (too high). Kerbs are left to the walker's own stride. The street's boxes are the same objects each call.
+- **Between cars: `Hijack` and `Ram`.** `new Hijack(city)` watches for a car alongside the one you drive (beside, your
+  way, at about your speed for `steady` s: `ready`, `target`, `side`); `jump(me)` leaps onto its roof, which swerves to
+  throw you (`hold()` on each tap keeps the `grip`), then in through the window: `city.cars.take(car, { driver: true })`
+  and `{ kind: 'hijacked', vehicle }` in `events` (pull its driver out with the vehicle's own `pull`). A grip run out,
+  or the car gone from beside mid-leap, is `{ kind: 'fell', vel }` for the person's Reactions. `new Ram(city)`'s
+  `hit(side)` shoves your car across for a moment (`ram.shift`, which your own car adds) and knocks the car met there
+  off its line with `cars.crash`, harder the faster you go. Both take `me` as `{ x, z, heading, speed, wid, len }`
+  with the city's heading (0 drives +z), so the game's own car can be anything.
+- **A wet night (step 11 of Rob's plan).** On a Next Gen view each neon tube (a tube light along it) and each lit shop sign
+  (a glowing rect on its face) within `signReach` (35 m) is a lamp spot at night, on WebGPU only by default: there the
+  lights are clustered and the nearest street lamps still come first (a sign ranks as a lamp 1.4 times as far off). A
+  building's lights and awnings are only known once it is built (`b.lit`, `b.covers`, made in `buildBuilding`), so a chunk
+  carries its own list (`c.lit`). `City.ray` meets the awnings too, so the weather's cover keeps the pavement under them
+  dry, and Metro's ray meets a bridge's deck straight down. `city-wet.js` adds the gutters (one mesh, made once from the
+  plan, shown once `weather.wet` passes a third; its ripples are a normal picture made in code that runs along the kerb)
+  and steam from the drains at night. The governor names `sign lights` and `steam` as well. `wet: false` and
+  `signs: false` keep them out.
 - **Tests run as a low phone.** Headless Chromium draws with SwiftShader, which `phoneClass()` calls low: pin `speed.klass = 'high'` in a test page to see what a good phone sees (the facade pictures, skins).
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
@@ -121,6 +144,8 @@ From `src/gamescroll.d.ts` (`CityPart`), where every option and field is describ
   - `hide(): CityGps`
   - `dispose(): void`
 - `metroPlan(o?: { seed?: number; districts?: Loose; between?: [number, number]; side?: 'right' | 'left'; coast?: 'south' | 'bay'; bay?: number; climate?: CityClimate; [s…` Where a big city's districts go, as plain numbers (no view).
+- `Ram: new (city: CityWorld | CityMetro, o?: { push?: number; time?: number; cool?: number; reach?: number; power?: number; by?: string }) => { readonly busy: boolean; s…` Ram: hit(side) shoves the car you drive across (-1 left, 1 right; 0 a shunt from behind) for time s at push m/s (shift: that move, for your car to add); a car of the traffic met on that side is knocked off its line…
+- `Wanted: (new (city: CityWorld | CityMetro, api?: Loose | null, o?: { max?: number; cars?: number | null; officers?: boolean; brains?: boolean; sight?: number; /** Offi…`
 - `CRIMES: Record<string, number>` How bad each crime is, in heat (stars at 1, 4, 9, 16 and 26 heat).
 - `Interiors: new (city: CityWorld | CityMetro, o?: { /** A World3D for the rooms' bodies (the game's own, if left out; false for none). */ world?: Loose | false | null; …` The rooms behind the city's front doors (a City, or every district of a Metro): walk up to one and the room behind it is made, a few pieces a frame (a corner shop, a diner, a bar, a front room, an office lobby, a…
   - `room: CityRoom | null` The room the player is in, or null.
@@ -129,8 +154,6 @@ From `src/gamescroll.d.ts` (`CityPart`), where every option and field is describ
   - `rooms: Map<string, CityRoom>` Made rooms, by name.
   - `near(p: { x: number; z?: number; y?: number }, r?: number): { building: CityBuilding; door: CityDoorway; city: CityWorld; room: CityRoom | null; ready: boolean } | null` The nearest front door to p within r (6): its building, door, city, and room once made (ready).
   - `at(p: { x: number; z?: number; y?: number }): CityRoom | null` The made room p is in, or null.
-  - `update(dt: number, player: { x: number; z?: number; y?: number }): this` Once a frame, after the city's update: makes the room behind the nearest door, opens and shuts the doors, says where the player is.
-  - `on(name: 'enter' | 'leave' | 'made' | string, fn: (room: CityRoom) => void): this` 'enter' and 'leave' (room) as the player comes in and goes out; 'made' (room) once a room and its people are made.
 - …more: `CityPart` in src/gamescroll.d.ts
 
 ## From the maker kit
@@ -141,6 +164,18 @@ From [3D physics](../maker-kit.md#3d-physics):
   off, turn })` for a body of a size you give (not the mesh's). `shapes([{ box, at, turn, part }...], { tag, sound })`
   puts thousands of still shapes (a street's posts, a forest's trunks) in one fixed body: `add`, `drop(part)`,
   `set(part, at, turn)`, and a ray's `hit.part` says which one. `gs.props`' `solid()` and `gs.city`'s `solid()` use it.
+
+From [Action and adventure kits](../maker-kit.md#action-and-adventure-kits):
+
+**Free running and foot chases** (`gs.climb`): `new Runner({ things })` goes over, across, up and under what is in the
+way at a run. `things` are boxes `{ x, z, w, d, h, y0, turn }` (`(x, z, r) => city.runThings(x, z, r)` for a gs.city
+street). Each frame `run.update(dt, { x, z, yaw, speed }, runHeld)`: with the run held it takes what it meets, by the
+thing's top and how far across it is (`vault`, `hoodSlide` over a car's bonnet, `mantle` over a wall, `climbUp` onto
+something deep and a `drop` or `roll` off it, `slideUnder` a barrier); while `run.busy` it places the body (`run.pos`)
+and names the pose (`run.pose`, `run.at` for gs.poses), else your walker moves it and `run.steer` turns it round what is
+too high. `new Flee({ things })` is someone running from the player: `flee.think(dt, runaway, player)` gives
+`{ yaw, speed, free }` for the runaway's own Runner, the open way away from the player and over what is in it, sprinting
+while it has breath, then `tired` for a moment, `caught` within reach or `lost` far off.
 
 From [Worlds, craft, soft things, cards and menus](../maker-kit.md#worlds-craft-soft-things-cards-and-menus):
 
