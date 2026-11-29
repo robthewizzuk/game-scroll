@@ -10,6 +10,9 @@ import { renderScorePart } from './score-render.js';
 import { soundKey, keptSound, keepSound } from './sound-store.js';
 import { blockArrays, outlineArrays } from './models/gen-blocks.js';
 import { plannedArrays } from './models/vehicle-plan.js';
+import { maskOf, bestSide, crestLayersArrays } from './models/gen-crests.js';
+import { agedArrays } from './models/wear.js';
+import { Shape, Path, ExtrudeGeometry, ShapeGeometry } from 'three';
 
 const JOBS = {
   // a surface's normal map and rougher small copies, from its height and roughness layers (gs.hd.surface)
@@ -24,6 +27,12 @@ const JOBS = {
   blocks: d => blockArrays(d),
   // a cartoon's outlines: each part's hull (gen-blocks.js)
   outline: d => outlineArrays(d),
+  // an emblem (gen-crests.js, for 'a shield with a lion on it'): a crest's mask, a thing's outline from its best side, the layers
+  crestMask: ({ name, n }) => maskOf(name, n),
+  silhouette: ({ tris, n }) => bestSide(tris, n),
+  crestLayers: d => crestLayersArrays(d, { Shape, Path, ExtrudeGeometry, ShapeGeometry }),
+  // a sculpted part aged (wear.js, a sculpt's wear: gs.models.generate's 'a snowy ramen')
+  wear: d => agedArrays(d),
   // a vehicle's shape: its plan and its surfaces' geometry (vehicle-plan.js, for gs.models.vehicle)
   vehicle: d => plannedArrays(d),
   // a sound rendered into buffers: a gunshot's take, a gun's click, a place's tail (gunshots.js), a film score's stem (score.js)

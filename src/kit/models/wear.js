@@ -8,7 +8,9 @@
 import { BufferAttribute, Color, Vector3 } from 'three';
 import { LoopSubdivision } from 'three-subdivide';
 import { JS } from './ops.js';
-import { pause, built } from '../slices.js';
+import { pause, built, need, loading } from '../slices.js';
+import { canRun, run } from '../jobs.js';
+import { wireOf, geosOf } from '../geo-wire.js';
 
 /**
  * Per vertex: curvature (convex > 0 at outer edges and corners, concave < 0 in creases), as how far the
@@ -77,51 +79,66 @@ export function wear(mesh, { edges = .6, edgeColour = null, dirt = .5, dirtColou
   const mat0 = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material, key = shared && JSON.stringify([edges, edgeColour, dirt, dirtColour, ground, moss, mossColour, snow, creep, seed, split, mat0?.color ? mat0.color.toArray() : null]);
   const kept = key && WORN.get(mesh.geometry)?.get(key);
   if (kept) { mesh.geometry = kept.clone(); return withColours(mesh); }
-  if (key) { pause('Models'); try { return aged(); } finally { built(); } }   // (kept: while a thing loads, a frame may go by before it: slices.js)
-  return aged();
-  function aged() {
-    const src = mesh.geometry;
-    let g = mesh.geometry;
-    const tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
-    if (split && tris < 600) {
-      // more corners to put wear on, the shape kept (flatOnly); only a coarse part, and to about 3,000 triangles at most:
-      // a part already fine enough has the points (a snowy bowl of ramen was 215,000 triangles when every part was split)
-      try { g = LoopSubdivision.modify(g, tris < 100 ? 2 : 1, { split: true, flatOnly: true, preserveEdges: true, maxTriangles: 3000 }); } catch (e) { /* keep the original */ }
-    } else g = g.clone();
-    if (!g.attributes.normal) g.computeVertexNormals();
-    g.computeBoundingBox();
-    const { curve, up } = curvature(g), P = g.attributes.position, n = P.count, y0 = g.boundingBox.min.y;
-    const size = g.boundingBox.getSize(new Vector3()).length() || 1;
-    const col = new Float32Array(n * 3), base = new Color(1, 1, 1);
-    const ec = edgeColour ? new Color(edgeColour) : null, dc = new Color(dirtColour), mc = new Color(mossColour), sn = new Color(1.25, 1.25, 1.3), c = new Color();
-    const own = mat0?.color ? mat0.color : base;
-    const p = { x: 0, y: 0 }, by = q => new Color(q.r / Math.max(own.r, .05), q.g / Math.max(own.g, .05), q.b / Math.max(own.b, .05));
-    const ecBy = ec && by(ec), dcBy = by(dc), mcBy = by(mc), grey = new Color();   // (the same for every point: worked out once)
-    for (let i = 0; i < n; i++) {
-      const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
-      p.x = (x + z) * 3 / size * 4 + seed * 17.1; p.y = (y - z * .5) * 3 / size * 4;
-      const nz = JS.fbm(p, 64, 3, seed), cv = curve[i];
-      c.copy(base);
-      // edges: rubbed (convex), patchy
-      const e = Math.min(1, Math.max(0, cv * 5 - .1)) * edges * (.55 + nz * .9);
-      if (e > 0) { if (ec) c.lerp(ecBy, Math.min(1, e)); else { const k = Math.min(1, e), l = (c.r + c.g + c.b) / 3; c.lerp(grey.setRGB(l, l, l), .35 * k).multiplyScalar(1 + 1.1 * k); } }
-      // dirt: creases (concave) and near the ground
-      const cav = Math.min(1, Math.max(0, -cv * 5)), low = ground > 0 ? Math.max(0, 1 - (y - y0) / ground) : 0;
-      const dd = Math.min(1, (cav * .8 + low * .7) * (.6 + nz * .8)) * dirt;
-      if (dd > 0) c.lerp(dcBy, dd);
-      // moss and snow on what faces up
-      // (creep 0..1: patches of it down the sides too, fewer the more a face turns down: 'a mossy bowl' green outside too)
-      const top = Math.max(0, (up[i] - .55) / .45), side = creep > 0 ? Math.min(1, creep) * Math.min(1, Math.max(0, (up[i] + .6) / 1.2)) * Math.min(1, Math.max(0, (nz - .45) / .1)) : 0;
-      if (moss > 0) c.lerp(mcBy, Math.max(0, Math.min(1, Math.max(top * moss * (nz * 2 - .3), side * moss * 1.6))));
-      if (snow > 0) c.lerp(sn, Math.min(1, Math.max(top * snow * 1.4, side * snow * 1.3)));
-      col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
-    }
-    g.setAttribute('color', new BufferAttribute(col, 3));
+  const o = { edges, edgeColour, dirt, dirtColour, ground, moss, mossColour, snow, creep, seed, split }, own = mat0?.color || null, src = mesh.geometry;
+  const put = g => {
     mesh.geometry = g;
     if (key) { let m = WORN.get(src); if (!m) WORN.set(src, m = new Map()); m.set(key, g.clone()); }
     return withColours(mesh);
+  };
+  if (key) {
+    // (while a thing is being made, aged in a worker: job-worker.js 'wear'; the geometry never changes, so it is known by
+    // which one it is)
+    if (loading()) {
+      const sent = need('Models', 'wear|' + idOf(src) + '|' + key, () => canRun() && run('wear', { w: wireOf([src]), o, own: own && own.toArray() }).then(r => geosOf(r)[0]));
+      if (sent) return put(sent);
+    }
+    pause('Models'); try { return put(agedOf(src, o, own)); } finally { built(); }   // (kept: while a thing loads, a frame may go by before it: slices.js)
   }
+  return put(agedOf(src, o, own));
 }
+let ids = 0; const IDS = new WeakMap(), idOf = g => { let i = IDS.get(g); if (i === undefined) IDS.set(g, i = ++ids); return i; };
+/** wear()'s work: a copy of the geometry (split where it is coarse) with the worn colours on (also job-worker.js 'wear'). */
+export function agedOf(src, { edges, edgeColour, dirt, dirtColour, ground, moss, mossColour, snow, creep, seed, split }, own0) {
+  let g = src;
+  const tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
+  if (split && tris < 600) {
+    // more corners to put wear on, the shape kept (flatOnly); only a coarse part, and to about 3,000 triangles at most:
+    // a part already fine enough has the points (a snowy bowl of ramen was 215,000 triangles when every part was split)
+    try { g = LoopSubdivision.modify(g, tris < 100 ? 2 : 1, { split: true, flatOnly: true, preserveEdges: true, maxTriangles: 3000 }); } catch (e) { /* keep the original */ }
+  } else g = g.clone();
+  if (!g.attributes.normal) g.computeVertexNormals();
+  g.computeBoundingBox();
+  const { curve, up } = curvature(g), P = g.attributes.position, n = P.count, y0 = g.boundingBox.min.y;
+  const size = g.boundingBox.getSize(new Vector3()).length() || 1;
+  const col = new Float32Array(n * 3), base = new Color(1, 1, 1);
+  const ec = edgeColour ? new Color(edgeColour) : null, dc = new Color(dirtColour), mc = new Color(mossColour), sn = new Color(1.25, 1.25, 1.3), c = new Color();
+  const own = own0 || base;
+  const p = { x: 0, y: 0 }, by = q => new Color(q.r / Math.max(own.r, .05), q.g / Math.max(own.g, .05), q.b / Math.max(own.b, .05));
+  const ecBy = ec && by(ec), dcBy = by(dc), mcBy = by(mc), grey = new Color();   // (the same for every point: worked out once)
+  for (let i = 0; i < n; i++) {
+    const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+    p.x = (x + z) * 3 / size * 4 + seed * 17.1; p.y = (y - z * .5) * 3 / size * 4;
+    const nz = JS.fbm(p, 64, 3, seed), cv = curve[i];
+    c.copy(base);
+    // edges: rubbed (convex), patchy
+    const e = Math.min(1, Math.max(0, cv * 5 - .1)) * edges * (.55 + nz * .9);
+    if (e > 0) { if (ec) c.lerp(ecBy, Math.min(1, e)); else { const k = Math.min(1, e), l = (c.r + c.g + c.b) / 3; c.lerp(grey.setRGB(l, l, l), .35 * k).multiplyScalar(1 + 1.1 * k); } }
+    // dirt: creases (concave) and near the ground
+    const cav = Math.min(1, Math.max(0, -cv * 5)), low = ground > 0 ? Math.max(0, 1 - (y - y0) / ground) : 0;
+    const dd = Math.min(1, (cav * .8 + low * .7) * (.6 + nz * .8)) * dirt;
+    if (dd > 0) c.lerp(dcBy, dd);
+    // moss and snow on what faces up
+    // (creep 0..1: patches of it down the sides too, fewer the more a face turns down: 'a mossy bowl' green outside too)
+    const top = Math.max(0, (up[i] - .55) / .45), side = creep > 0 ? Math.min(1, creep) * Math.min(1, Math.max(0, (up[i] + .6) / 1.2)) * Math.min(1, Math.max(0, (nz - .45) / .1)) : 0;
+    if (moss > 0) c.lerp(mcBy, Math.max(0, Math.min(1, Math.max(top * moss * (nz * 2 - .3), side * moss * 1.6))));
+    if (snow > 0) c.lerp(sn, Math.min(1, Math.max(top * snow * 1.4, side * snow * 1.3)));
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
+  g.setAttribute('color', new BufferAttribute(col, 3));
+  return g;
+}
+/** agedOf for a worker: { w (geo-wire.js), o, own } in, the aged geometry as wire out. */
+export function agedArrays({ w, o, own }) { const g = agedOf(geosOf(w)[0], o, own && new Color().fromArray(own)), x = wireOf([g]); return { lists: x.lists, attrs: x.attrs, geos: x.geos }; }
 const WORN = new WeakMap();   // shared geometry -> its aged copies, by the wear asked for
 // the mesh's material copied with its points' colours on
 function withColours(mesh) {

@@ -3,7 +3,9 @@
 // (circles, ellipses, polygons, thick lines, stars), traced to outlines with d3-contour: the outer edges and their holes,
 // as three Shapes to extrude. Drawn on a square from -1 to 1, y up, about filling it.
 import { contours } from 'd3-contour';
-import { pause, built } from '../slices.js';
+import { pause, built, need, loading } from '../slices.js';
+import { canRun, run } from '../jobs.js';
+import { wireOf, geosOf } from '../geo-wire.js';
 
 const N = 128;   // (the grid: a crest a few centimetres across shows nothing finer)
 
@@ -141,6 +143,8 @@ export function crestFor(text) {
 /** A crest's mask: an N x N grid (row 0 at the top), 1 inside. */
 export function crestMask(name, n = N) {
   const key = name + '|' + n; let m = MASKS.get(key);
+  // (while a thing is being made, worked out in a worker: job-worker.js 'crestMask')
+  if (!m && loading() && CRESTS[name]) { const got = need('Models', 'crest|' + key, () => canRun() && run('crestMask', { name, n })); if (got) m = keep(MASKS, key, got); }
   if (!m) { pause('Models'); try { m = maskOf(name, n); keep(MASKS, key, m); } finally { built(); } }   // (kept: while a thing loads, a frame may go by before it: slices.js)
   return m.slice();
 }
@@ -155,7 +159,7 @@ function outlinesKept(m, n, r) {
   if (!out) out = keep(OUTLINES, key, outlinesOf(r ? grow(m, n, r) : m, n));
   return out;
 }
-function maskOf(name, n) {
+export function maskOf(name, n) {
   const steps = CRESTS[name], f = testOf(steps), m = new Float32Array(n * n);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     let k = 0;   // (four samples a cell: edges a little soft, so the outline is smooth)
@@ -243,15 +247,21 @@ export function silhouetteMask(object, n = N) {
   if (!tris.length) return { mask: new Float32Array(n * n), side: 'front' };
   const key = hashOf(tris, 2166136261 ^ n), kept = SILHOUETTES.get(key);   // (the same thing again: the same outline)
   if (kept) return { mask: kept.mask.slice(), side: kept.side };
+  // (while a thing is being made, filled in a worker: job-worker.js 'silhouette')
+  const sent = loading() && need('Models', 'outline|' + key, () => canRun() && run('silhouette', { tris: tris.slice(), n }));
+  if (sent) { keep(SILHOUETTES, key, { mask: sent.mask.slice(), side: sent.side }); return { mask: sent.mask.slice(), side: sent.side }; }
   let best = null;
   pause('Models');
-  try {
-    for (const [side, u, v, flip] of [['front', 0, 1, 1], ['side', 2, 1, -1]]) {   // (x up y from the front; z up y from the side, its front to the right)
-      const mask = fill(tris, n, u, v, flip), area = mask.reduce((s, q) => s + q, 0);
-      if (!best || area > best.area * 1.15) best = { mask, side, area };
-    }
-    keep(SILHOUETTES, key, { mask: best.mask.slice(), side: best.side });
-  } finally { built(); }
+  try { best = bestSide(tris, n); keep(SILHOUETTES, key, { mask: best.mask.slice(), side: best.side }); } finally { built(); }
+  return { mask: best.mask, side: best.side };
+}
+/** silhouetteMask's work on the triangles (trianglesOf): { mask, side } (also what job-worker.js 'silhouette' answers). */
+export function bestSide(tris, n) {
+  let best = null;
+  for (const [side, u, v, flip] of [['front', 0, 1, 1], ['side', 2, 1, -1]]) {   // (x up y from the front; z up y from the side, its front to the right)
+    const mask = fill(tris, n, u, v, flip), area = mask.reduce((s, q) => s + q, 0);
+    if (!best || area > best.area * 1.15) best = { mask, side, area };
+  }
   return { mask: best.mask, side: best.side };
 }
 const SILHOUETTES = new Map();
@@ -330,6 +340,11 @@ export function crestLayers(mask, n, size, depth, three, o = {}) {
   // (kept by everything they are made from, and handed out as copies: the one asking moves and bends them)
   const key = hashOf(mask, 2166136261 ^ n) + '|' + size + '|' + depth + '|' + o.edge + '|' + o.field, copy = L => L && { crest: L.crest?.clone() ?? null, edge: L.edge?.clone() ?? null, field: L.field?.clone() ?? null, size: { ...L.size } };
   if (LAYERS.has(key)) return copy(LAYERS.get(key));
+  // (while a thing is being made, made in a worker: job-worker.js 'crestLayers')
+  if (loading()) {
+    const sent = need('Models', 'layers|' + key, () => canRun() && run('crestLayers', { mask: mask.slice(), n, size, depth, o: { edge: o.edge, field: o.field } }).then(r => r && (([crest, edge, field]) => ({ crest, edge, field, size: r.size }))(geosOf(r.w))));
+    if (sent !== undefined) { keep(LAYERS, key, sent); return copy(sent); }
+  }
   pause('Models');
   let L; try { L = layersOf(mask, n, size, depth, three, o); keep(LAYERS, key, L); } finally { built(); }
   return copy(L);
@@ -354,4 +369,11 @@ function layersOf(mask, n, size, depth, { Shape, Path, ExtrudeGeometry, ShapeGeo
   const edge = o.edge === 0 ? null : plain(toShapes(edgeR));
   const field = o.field === 0 ? null : plain(toShapes(fieldR));
   return { crest, edge, field, size: { w: w.w * k, h: w.h * k } };
+}
+
+/** crestLayers' work for a worker (job-worker.js 'crestLayers'): the layers as wire (geo-wire.js), or null. */
+export function crestLayersArrays({ mask, n, size, depth, o }, three) {
+  const L = layersOf(mask, n, size, depth, three, o); if (!L) return null;
+  const w = wireOf([L.crest, L.edge, L.field]);
+  return { w: { lists: w.lists, attrs: w.attrs, geos: w.geos }, size: L.size };
 }

@@ -272,6 +272,7 @@ export function outline(obj) {
  * Built again from blocks: voxel (18 across its longest side), pixel (14, its colours in fewer steps) or bricks (14, toy
  * bricks a little taller than wide with a stud on each top, in toy colours). Only the faces that show are made.
  */
+const BLOCKS = new Map();
 export function blocks(obj, kind) {
   const list = meshesOf(obj, true); if (!list.length) return obj;
   // every triangle in the thing's space, with its colour
@@ -299,7 +300,11 @@ export function blocks(obj, kind) {
   if (!C.length) return obj;
   // (the blocks are worked out in a background worker while a thing is made: gen-blocks.js)
   const data = { P: new Float32Array(P), C: new Float64Array(C), G: new Uint8Array(G), kind }, key = loading() && 'blocks|' + kind + '|' + digestOf(data.P) + digestOf(data.C) + digestOf(data.G);
-  const { VP, VN, VC, GP, GN, GC } = (key && need('Models', key, () => canRun() && run('blocks', data, []))) || blockArrays(data);
+  // (while a thing is being made, built in a worker, and the last few kept: the same thing asked for again is not sent again;
+  // the arrays are copied into the geometry, so one kept answer serves every time)
+  const sent = key && (BLOCKS.get(key) || need('Models', key, () => canRun() && run('blocks', data, [])));
+  if (sent) { BLOCKS.delete(key); BLOCKS.set(key, sent); if (BLOCKS.size > 8) BLOCKS.delete(BLOCKS.keys().next().value); }
+  const { VP, VN, VC, GP, GN, GC } = sent || blockArrays(data);
   const geoOf = (A, B, D) => { const g = new BufferGeometry(); g.setAttribute('position', new Float32BufferAttribute(A, 3)); g.setAttribute('normal', new Float32BufferAttribute(B, 3)); g.setAttribute('color', new Float32BufferAttribute(D, 3)); return g; };
   // the old parts go; the blocks take their place, in the thing's own space (clear ones, a window's, see-through)
   for (const { m } of list) { if (m === obj) m.geometry = none(); else m.parent?.remove(m); }
