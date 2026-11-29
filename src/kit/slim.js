@@ -73,6 +73,29 @@ export function slim(geometry, { normal = 8, uv = false, colour = true, skin = t
   return geometry;
 }
 /**
+ * slim() in two halves, for a mesh made while a game plays (a city's chunk): slimLists(geometry) says which plain lists
+ * slim() would rewrite (its normals, its colours: { normal, color } as their float arrays, or null when it would leave the
+ * mesh alone), a worker turns them (job-worker.js 'slim', with slim-core.js), and slimPut(geometry, answer) puts them on
+ * it, the same lists, numbers and counts as slim() gives (City.chunkSteps: 3 to 7 ms a mesh no longer on the main thread).
+ */
+export function slimLists(geometry) {
+  const A = geometry?.attributes, P = A?.position;
+  if (!SLIM.on || !P || geometry.userData.gsSlim || (geometry.index ? geometry.index.count : P.count) / 3 < SLIM.min) return null;
+  const normal = isPlain(A.normal) && A.normal.itemSize === 3 ? A.normal.array : null;
+  const color = F16 && isPlain(A.color) && biggest(A.color.array) <= 65504 ? A.color.array : null;
+  return normal || color ? { n: P.count, normal, color, colorSize: A.color?.itemSize || 3 } : null;
+}
+export function slimPut(geometry, { normal, color }, colorSize = 3) {
+  const A = geometry.attributes; let was = 0, now = 0; const did = [];
+  const put = (name, a) => { was += bytesOf(A[name]); now += bytesOf(a); geometry.setAttribute(name, named(a, A[name])); did.push(name); };
+  if (normal && A.normal) put('normal', new BufferAttribute(normal, 3, true));
+  if (color && A.color) put('color', new BufferAttribute(color, colorSize));
+  if (!did.length) return geometry;
+  geometry.userData.gsSlim = { lists: did, was, now };
+  count(geometry, was, now);
+  return geometry;
+}
+/**
  * Geometries that share their lists (a figure's levels of detail: the same points, other triangles): the
  * first is slimmed and the others are given its lists, so the points are still kept once.
  */

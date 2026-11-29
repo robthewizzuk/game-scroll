@@ -295,6 +295,40 @@ function fxDown(g) {
 }
 function fxUp() { const k = Q.fxLast.pop(); if (!k) return false; Q.fx[k] = Math.max(0, (Q.fx[k] | 0) - 1); if (!Q.fx[k]) delete Q.fx[k]; return true; }
 const fxSaved = () => Object.keys(Q.fx).length ? { ...Q.fx } : null;
+// The budget governor (the open-city plan's step 3, 2026-11-29). What a game's own world can let go of, before its picture
+// does: a kit (or the game) names a part it can thin, shed(name, { steps, kind, set, cost }), HDView.shed. On a slow window
+// the quality steps thin one of them by a step before an effect is drawn smaller, the resolution drops, the tier waits for
+// the next round or the frame rate drops to 30; on fast windows what was thinned comes back last first, after the effects
+// and before the tier climbs. kind says whose time it is: 'cpu' (the main thread's: people, traffic), 'chip' (the graphics
+// chip's: far lamps, shadow casters) or 'both' (rain: a loop over its drops, then their overdraw). Held up by the CPU (the
+// chip's own times show room) only a cpu or both part can give, where before nothing could but the tier or 30; held up by
+// the chip, a chip or both part; where the chip doesn't say (WebGL, a chip without timestamps), any. Of those that fit, the
+// one whose cost() (its ms a frame now) is most goes first, else the first named; a cost of 0 has nothing to give now. set(step) is called with 0 (all of it)
+// to steps (as thin as it goes), between frames; a new game starts every part at 0. Each part is the kit's to free
+// (the handle's remove()) when what it thins goes.
+const SHEDS = [], SHED_LAST = [];
+/** Names a part the quality steps may thin before the picture (above). Returns { at (its step now), remove() }; a second part of the same name replaces the first. */
+export function shed(name, { steps = 1, kind = 'both', set = null, cost = null } = {}) {
+  for (let i = SHEDS.length; i--;) if (SHEDS[i].name === name) dropShed(SHEDS[i]);
+  const s = { name: String(name), steps: Math.max(0, steps | 0), kind: kind === 'cpu' || kind === 'chip' ? kind : 'both', set, cost, at: 0 };
+  SHEDS.push(s);
+  return { get at() { return s.at; }, get name() { return s.name; }, remove: () => dropShed(s) };
+}
+function dropShed(s) { const i = SHEDS.indexOf(s); if (i >= 0) SHEDS.splice(i, 1); for (let j = SHED_LAST.length; j--;) if (SHED_LAST[j] === s) SHED_LAST.splice(j, 1); }
+/** Which part to thin next (pure: tests): list of { name, steps, kind, at, cost? }; by: 'cpu' (the CPU holds the frames up), 'chip', or null (the chip doesn't say). Null when none fits. */
+export function pickShed(list, by) {
+  let best = null, most = -1;
+  for (const s of list) {
+    if (!(s.at < s.steps) || (by === 'cpu' && s.kind === 'chip') || (by === 'chip' && s.kind === 'cpu')) continue;
+    let c = 0; if (typeof s.cost === 'function') { try { c = +s.cost() || 0; } catch { c = 0; } if (c <= 0) continue; }   // (a cost of 0: nothing to give now, as rain on a dry day)
+    if (c > most) { best = s; most = c; }
+  }
+  return best;
+}
+const shedSet = s => { try { s.set?.(s.at); } catch (e) { console.warn(`3D: thinning ${s.name} failed`, e); } };
+function shedDown(by) { const s = pickShed(SHEDS, by); if (!s) return false; s.at++; SHED_LAST.push(s); shedSet(s); return true; }
+function shedUp() { const s = SHED_LAST.pop(); if (!s) return false; s.at = Math.max(0, s.at - 1); shedSet(s); return true; }
+function shedReset() { SHED_LAST.length = 0; for (const s of SHEDS) if (s.at) { s.at = 0; shedSet(s); } }
 // a new game is on screen: start from where it settled last time, or from the phone's class
 // (and the resolution step it settled on, so a round doesn't start too sharp, stutter and step down again)
 function startGame(def) {
@@ -305,7 +339,7 @@ function startGame(def) {
   Q.lvl = Math.min(LEVELS.length - 1, s?.lvl ?? 0); Q.ceil = Q.lvl; Q.ceilT = performance.now(); Q.tierCeil = 3;
   Q.out = Math.min(UPS.length - 1, s?.out | 0); Q.outCeil = Q.out;
   Q.sum = Q.cnt = Q.late = Q.slow = Q.fast = Q.easy = Q.gsum = Q.gcnt = Q.gmax = 0; Q.lastT = 0; Q.want = null; Q.hold = HOLD; Q.upT = -1e9; Q.fpsHold = 60000;
-  Q.fx = {}; Q.fxLast = []; Q.fxPin = false; resetSize();
+  Q.fx = {}; Q.fxLast = []; Q.fxPin = false; resetSize(); shedReset();
   for (const k of FX_ORDER) { const n = Math.min(FXS[k].length - 1, s?.fx?.[k] | 0); if (n > 0) { Q.fx[k] = n; for (let i = 0; i < n; i++) Q.fxLast.push(k); } }
 }
 // WebGPU timestamps: three times every pass on the GPU, the picture's and the compute passes' (GPU particles,
@@ -417,6 +451,8 @@ function stepped(t, a, late, v, was) {
   let did = '';
   if (Q.out !== was.out) did = `final picture ${UPS[was.out]}x to ${UPS[Q.out]}x the 3D's size`;
   else if (Q.lvl !== was.lvl) did = `resolution ${Math.round(LEVELS[was.lvl] * 100)}% to ${Math.round(LEVELS[Q.lvl] * 100)}%`;
+  else if (SHED_LAST.length > was.shed) { const k = SHED_LAST[SHED_LAST.length - 1]; did = `${k.name} thinned (${k.at} of ${k.steps})`; }
+  else if (SHED_LAST.length < was.shed) did = `${was.shedName} back`;
   else if (Q.fxLast.length > was.fx) did = `${Q.fxLast[Q.fxLast.length - 1]} smaller`;
   else if (Q.fxLast.length < was.fx) did = 'an effect back';
   else if (Q.want != null && Q.want !== was.want) did = `${TIERS[Q.want].name} wanted (from the next round)`;
@@ -433,7 +469,7 @@ function adapt(gap) {
   Q.sum += gap; if (gap > budget * 1.5) Q.late++;   // a frame a whole refresh (or more) late: a stutter you can see
   if (++Q.cnt < 45) return;
   const a = Q.sum / Q.cnt, now = performance.now(), v = qualityVerdict(a, Q.late, budget), late = Q.late; Q.sum = Q.cnt = Q.late = 0;
-  const was = { lvl: Q.lvl, out: Q.out, fx: Q.fxLast.length, want: Q.want, fps };
+  const was = { lvl: Q.lvl, out: Q.out, fx: Q.fxLast.length, want: Q.want, fps, shed: SHED_LAST.length, shedName: SHED_LAST[SHED_LAST.length - 1]?.name };
   decide(v, now, fps, budget);
   stepped(now, a, late, v, was);
 }
@@ -457,7 +493,9 @@ function decide(v, now, fps, budget) {
     if (fps > 60 && (Q.lvl >= L_HOT || cpuBound) && stepDown(Q.game)) { Q.lvl = 0; Q.ceil = 0; Q.fpsT = now; if (now - Q.fpsUpT < 20000) Q.fpsHold = Math.min(8 * 60000, Q.fpsHold * 2); }
     // A 3D game is locked at 60 (speed.js): what gives is its picture, an effect drawn smaller, then the final picture or
     // the 3D's own, then the tier. 30 is the last step of all (below), and a game that took it keeps it.
-    else if (!cpuBound && fxDown(g)) { /* an effect drawn smaller first */ }
+    // (before any of the picture: a part of the game's world thinned, the governor above; by whose time holds the frames up)
+    else if (shedDown(cpuBound ? 'cpu' : g != null ? 'chip' : null)) { /* a part of the world thinned first */ }
+    else if (!cpuBound && fxDown(g)) { /* an effect drawn smaller next */ }
     else if (!cpuBound && sizeDown(g, budget)) { /* the final picture, or the 3D's own, smaller */ }
     // (from the tier being drawn: while hot that is one under the game's own, HD.tier, and a step to the one it already draws would change nothing)
     // (the tier itself waits for the round's end, applyTier; it is saved now, so that a game left mid-round starts on it next time:
@@ -477,6 +515,7 @@ function decide(v, now, fps, budget) {
     if (Q.lvl > Q.ceil && !top) { Q.lvl--; Q.upT = now; }
     else if (Q.out > Q.outCeil) { Q.out--; Q.upT = now; }
     else if (Q.lvl === 0 && Q.fxLast.length && now - Q.ceilT > Q.hold && !hot(now)) { fxUp(); Q.upT = now; }
+    else if (Q.lvl === 0 && Q.out === 0 && SHED_LAST.length && now - Q.ceilT > Q.hold && !hot(now)) { shedUp(); Q.upT = now; }
     else if (top && Q.out === 0 && Q.want == null && Q.tier < Math.min(Q.tierCeil, Q.capNow) && mayClimb(Q.tier, phoneClass(), PC, gpuRoom)) { Q.want = Q.tier + 1; Q.upT = now; Q.wantRoom = gpuRoom; }
     // a long spell of easy frames at the top tier, a while after stepping the frame rate down: try one notch up
     // (speed.js stepUp: a computer's whole refreshes only. A phone's 3D game that fell from 60 to 30 keeps 30 until
@@ -501,21 +540,25 @@ function sizeDown(g, budget) {
  * Tests: the quality steps run over a list of windows of frames, each { v: 'slow' | 'fast' | 'ok', g: the chip's ms a
  * frame (or none), worst: its longest reading, parts: HD.info.gpuParts }, for a screen of o.cw x o.ch on tier o.tier
  * from steps o.lvl and o.out, with o.fx the effects drawn. Gives what each window did: 'out 1', 'lvl 2', 'fx',
- * 'tier 1' (wanted, from the next round), 'round at 30' (speed.js holdRound) or ''. o.game: a definition ({ id }) the steps are saved for (none: nothing saved). The game being played is left as it was.
+ * 'shed people' (a part of the world thinned, shed()), 'back people', 'tier 1' (wanted, from the next round), 'round at 30'
+ * (speed.js holdRound) or ''. o.sheds: parts to thin, as shed() takes them with a name each (the game's own are left out
+ * meanwhile). o.game: a definition ({ id }) the steps are saved for (none: nothing saved). The game being played is left as it was.
  */
 export function stepsRun(list, o = {}) {
   const keep = { ...Q, fx: { ...Q.fx }, fxLast: [...Q.fxLast] }, parts0 = HD.info.gpuParts, on0 = new Set(fxOn), did = [];
+  const sheds0 = SHEDS.splice(0), last0 = SHED_LAST.splice(0);
+  for (const o2 of o.sheds || []) shed(o2.name, o2);
   Object.assign(Q, { game: o.game || null, force: null, tier: o.tier ?? 2, capNow: CAP, lvl: o.lvl | 0, ceil: 0, out: o.out | 0, outCeil: 0, cw: o.cw, ch: o.ch, slow: 0, fast: 0, easy: 0, want: null, held: false, fx: {}, fxLast: [], ceilT: -1e9, upT: -1e9, hold: HOLD, tierCeil: 3 });
   fxOn = new Set(o.fx || []);
   try {
     let now = performance.now();
     for (const w of list) {
       now += 750; Q.gcnt = w.g != null ? 9 : 0; Q.gsum = (w.g || 0) * 9; Q.gmax = w.worst ?? w.g ?? 0; HD.info.gpuParts = w.parts || null;
-      const was = { lvl: Q.lvl, out: Q.out, fx: Q.fxLast.length, want: Q.want, held: Q.held };
+      const was = { lvl: Q.lvl, out: Q.out, fx: Q.fxLast.length, want: Q.want, held: Q.held, shed: SHED_LAST.length, shedName: SHED_LAST[SHED_LAST.length - 1]?.name };
       decide(w.v, now, 60, 1000 / 60);
-      did.push(Q.out !== was.out ? 'out ' + Q.out : Q.lvl !== was.lvl ? 'lvl ' + Q.lvl : Q.fxLast.length !== was.fx ? 'fx' : Q.want !== was.want ? 'tier ' + Q.want : Q.held && !was.held ? 'round at 30' : '');
+      did.push(Q.out !== was.out ? 'out ' + Q.out : Q.lvl !== was.lvl ? 'lvl ' + Q.lvl : Q.fxLast.length !== was.fx ? 'fx' : SHED_LAST.length > was.shed ? 'shed ' + SHED_LAST[SHED_LAST.length - 1].name : SHED_LAST.length < was.shed ? 'back ' + was.shedName : Q.want !== was.want ? 'tier ' + Q.want : Q.held && !was.held ? 'round at 30' : '');
     }
-  } finally { if (Q.held) holdRound(null); Object.assign(Q, keep); HD.info.gpuParts = parts0; fxOn = on0; }
+  } finally { if (Q.held) holdRound(null); Object.assign(Q, keep); HD.info.gpuParts = parts0; fxOn = on0; SHEDS.splice(0, SHEDS.length, ...sheds0); SHED_LAST.splice(0, SHED_LAST.length, ...last0); }
   return did;
 }
 // A new tier changes which shaders every material needs (shadows, lights, edge smoothing), so three.js
@@ -563,6 +606,8 @@ export const HD = {
   set force(t) { Q.force = t; }, get force() { return Q.force; },
   /** The quality steps' record (the frame lab): { log: [{ t, avg, late, v, did }] each window of frames, off: frames not counted, by why }. */
   get steps() { return STEPS; },
+  /** The parts of the world the governor can thin (shed()): [{ name, kind, at, steps }], at 0 is all of it. */
+  get sheds() { return SHEDS.map(({ name, kind, at, steps }) => ({ name, kind, at, steps })); },
   /** The effects drawn smaller by their cost now (FXS): { name: size, 1 = as the tier has it }; {} when none is. */
   get fx() { const o = {}; for (const k in Q.fx) o[k] = fxK(k); return o; },
   /** Tests and the frame lab: draw this effect smaller by n of its steps now (0: full size), also under HD.force; until the next game. */
@@ -3311,6 +3356,8 @@ export class HDView {
   }
   /** What the lamps' shadows did last frame (WebGPU): slots with a lamp, slots drawn, slots waiting their turn. */
   get lampShadows() { return this.lampPool?.stats || null; }
+  /** A part of the game's world the quality steps may thin before the picture (the budget governor, hd3d.js shed()): { steps, kind: 'cpu' | 'chip' | 'both', set(step), cost() }. Returns { at, remove() }. */
+  shed(name, o) { return shed(name, o); }
   /**
    * A soft light on a person's face from beside the camera, as a film crew's fill or eye light, for close-ups and cutscenes: it lifts the
    * shadow side of the face, puts a small bright point in each eye and falls off within a couple of steps, so it hardly touches anything

@@ -20,6 +20,19 @@ Made-up cities: streets, lit buildings with rooms to walk into, traffic and peop
 - **The skin repeats, the facade picture doesn't.** The colour map carries `repeat` (8 / 4 bays), so the WebGL rooms find their bays from `vMapUv / gsRmRep`; the WebGPU rooms read `uv()` itself. Anything new that reads the facade's bays from the map's uvs has to undo the repeat the same way.
 - **Grown street trees.** On a Next Gen view (and once EZ-Tree is in: `City.ready()` waits for it) the pavement and park trees are `gs.models` trees, `ash` for round and `pine` for pines, as instanced props: whole to 20 m (about 20,000 triangles an ash), branches simplified and three leaves in ten (each bigger) to 70 m (about 4,400), the plain shape past that. Elsewhere, or before EZ-Tree is in, the plain shapes.
 - **`trees: 'grown'` keeps them grown with no switch you can see.** For a game that would rather spend triangles than see a tree change shape as it walks up to it (Solis Bay, at 30 fps): whole to 40 m, then the leaves thinned in two steps out to 200 m (`GROWN` in `city.js`), simplified without locking their edges so each step is close to the last, and the plain shape only past 200 m. About twice the triangles of the default on a tree-lined street (1.0M against 0.63M down a road).
+- **Chunks are made a piece at a time.** `update()` makes the chunks coming into view within `BUILD_MS` (2 ms) a frame, a
+  building, a mesh or a wall's marks a step (`chunkSteps`), and shows a chunk only once it is whole; its big meshes are
+  slimmed in a worker meanwhile. `warm()`, `build(c)` and a city made a step at a time (`City.over`, Metro) never wait on
+  the worker: a generator that yields its `WAIT` only works for a caller that comes back next frame, and a loop that runs
+  one to the end would spin for ever. `Quads` keeps its lists in typed arrays that grow (`q.p.length` still works; there is
+  no `q.p[i]`).
+- **The city thins itself when the frames fall behind** (on a Next Gen view; `shed: false` keeps it whole). It names four
+  parts to the budget governor (gs.hd's page): `people` and `traffic` (the main thread's, each by its own ms a frame,
+  `city.folkMs` / `city.carMs`), `far lamps` (street lamps lit within 70, 45, then 28 m) and `far car shadows`.
+  `cars.thin(k)` and `people.thin(k)` keep that share of the city's own (1, .6, .35): one a frame is parked out of the
+  list once it is well away from the player (60 m for cars, 36 for people), and comes back out of sight, as one that went
+  too far does. The game's own cars (`keep`, police) and the full people near the player are never parked. So a
+  `cars.list` or `people.list` can be shorter than the count the city was made with.
 - **Tests run as a low phone.** Headless Chromium draws with SwiftShader, which `phoneClass()` calls low: pin `speed.klass = 'high'` in a test page to see what a good phone sees (the facade pictures, skins).
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->

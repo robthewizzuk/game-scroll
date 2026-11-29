@@ -145,6 +145,24 @@ import assert from 'node:assert/strict';
     assert.deepEqual(stepsRun([far, far, far, far], { cw: 1080, ch: 2340, tier: 2 }), ['', 'lvl 2', '', 'lvl 4'], 'a scene far over its frame: two steps at a time');
     assert.deepEqual(stepsRun([{ v: 'slow' }, { v: 'slow' }], { cw: 1080, ch: 2340, tier: 2 }), ['', 'lvl 2'], 'frames late and no chip times: two steps'); }
   assert.deepEqual(stepsRun([...Array(8).fill(fast), ...Array(8).fill(fast)], { cw: 2446, ch: 1848, tier: 2, lvl: 2, out: 1 }).filter(Boolean), ['lvl 1', 'lvl 0', 'out 0'], 'climbing back: the 3D\'s own pixels first, a fine step at a time, then the final picture');
+  // the budget governor (hd3d.js shed()): the world's own parts thin before the picture, by whose time holds the frames up
+  { const { pickShed, shed, HD: H } = await import('../../src/kit/hd3d.js');
+    const P = [{ name: 'people', kind: 'cpu', steps: 2, at: 0, cost: () => 1.2 }, { name: 'traffic', kind: 'cpu', steps: 2, at: 0, cost: () => 2 }, { name: 'lamps', kind: 'chip', steps: 2, at: 0 }, { name: 'rain', kind: 'both', steps: 1, at: 1 }];
+    assert.equal(pickShed(P, 'cpu').name, 'traffic', 'held up by the CPU: the CPU part that costs most');
+    assert.equal(pickShed(P, 'chip').name, 'lamps', 'held up by the chip: never a CPU part (rain is as thin as it goes)');
+    assert.equal(pickShed(P, null).name, 'traffic', 'the chip doesn\'t say: any part, the costliest');
+    assert.equal(pickShed([{ name: 'a', kind: 'chip', steps: 1, at: 0 }], 'cpu'), null, 'nothing fits');
+    assert.equal(pickShed([{ name: 'rain', kind: 'both', steps: 2, at: 0, cost: () => 0 }, { name: 'b', kind: 'both', steps: 1, at: 0 }], null).name, 'b', 'a part that costs nothing now (rain on a dry day) is passed over');
+    const sets = [], parts = [{ name: 'people', kind: 'cpu', steps: 2, set: k => sets.push('people ' + k), cost: () => 3 }, { name: 'lamps', kind: 'chip', steps: 1, set: k => sets.push('lamps ' + k) }];
+    const cpu = { ...slow, worst: 12 }, before = H.sheds.length;
+    assert.deepEqual(stepsRun([cpu, cpu, cpu, cpu, cpu, cpu], { cw: 2446, ch: 1848, tier: 2, sheds: parts }), ['', 'shed people', '', 'shed people', '', 'tier 1'], 'held up by the CPU: the people thin twice before the tier waits (where before the tier went at once)');
+    assert.deepEqual(sets, ['people 1', 'people 2'], 'each part told its step as it is taken');
+    assert.deepEqual(stepsRun([slow, slow, slow, slow], { cw: 2446, ch: 1848, tier: 2, sheds: parts }), ['', 'shed lamps', '', 'out 1'], 'held up by the chip: the far lamps before the picture, the people left as they are');
+    const back = stepsRun([cpu, cpu, cpu, cpu, ...Array(400).fill(fast)], { cw: 2446, ch: 1848, tier: 2, sheds: parts }).filter(Boolean);
+    assert.deepEqual(back.slice(0, 4), ['shed people', 'shed people', 'back people', 'back people'], 'fast again for a while: back, the last thinned first');
+    assert.equal(H.sheds.length, before, 'the test\'s parts gone again, the game\'s own back');
+    const h = shed('test part', { steps: 1, kind: 'chip' }); assert.ok(H.sheds.some(x => x.name === 'test part' && x.at === 0)); h.remove(); assert.ok(!H.sheds.some(x => x.name === 'test part'), 'remove() lets go'); }
+  console.log('gs.hd budget governor: the world thins before the picture ok');
   // Rob's folded Fold on medium (2026-11-15): every size step taken, the chip 13.1 ms a frame in the middle and 22 at its worst.
   // Low is wanted from the next round, and saved at once: a mission left mid-round starts on low next time
   { const sp = await import('../../src/kit/speed.js'), fold = { v: 'slow', g: 13.1, worst: 22.3, parts: { scene: 7.2, upscale: 1.8, skinning: 1.6, shadows: 1.2, show: .19 } };

@@ -803,7 +803,7 @@ async function scenes(b) {
     'the works yard is drawn with effects that light nothing and then with fire, sparks and blasts that light it', JSON.stringify(sby.embers));
   // the open city: everything an open-city game asks for at once, each system's time a frame and the city's memory told
   const ocDay = M('opencity', 'day').tell || '', ocChase = M('opencity', 'chase').tell || '', ocMetro = M('opencity', 'metro').tell || '', ocMade = /(\d+) of 4 districts made/.exec(ocMetro);
-  check(/^the city's code [\d.]+ ms · sky [\d.]+ ms · \d+ of \d+ city chunks built, \d+ let go · meshes [\d.]+ MB/.test(ocDay) && /rain and wet [\d.]+ ms · physics [\d.]+ ms \(\d+ hits\)/.test(ocChase) && ocMade && +ocMade[1] >= 2 && !/rain/.test(ocMetro) && /the way [\d,]+ m to go, worked out \d+ times/.test(ocMetro),
+  check(/^the city's code [\d.]+ ms, at most [\d.]+ in a frame · sky [\d.]+ ms · \d+ of \d+ city chunks built, \d+ let go · meshes [\d.]+ MB/.test(ocDay) && /rain and wet [\d.]+ ms · physics [\d.]+ ms \(\d+ hits\)/.test(ocChase) && ocMade && +ocMade[1] >= 2 && !/rain/.test(ocMetro) && /the way [\d,]+ m to go, worked out \d+ times/.test(ocMetro),
     'the open city is driven through at midday, at night in the rain, in a chase and across a whole city of districts, each made as the drive comes near, with the way shown, and says what each system took and what the city holds', JSON.stringify({ ocDay, ocChase, ocMetro }));
   // the open city's street brawl: fights at a crossing at night in the rain, a ring watching, the fights' and the people's time told
   const ocBrawl = M('opencity', 'brawl').tell || '';

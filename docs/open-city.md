@@ -60,9 +60,18 @@ the Ally, so these say where the time goes, not what the Ally takes.
 A city lets go of the blocks it has driven past (`keep`, 600 m) and they stand as lit boxes, so its memory stays
 bounded however far the drive goes. A big city of districts (`Metro`) makes each district a step at a time as the
 drive comes near: on the build machine the longest step went from 105 ms (a new style of car, then the parked cars'
-shapes) to about 7 ms once every district's cars are shaped with the first. What is left is the city's own: a block
-of buildings is built whole in one frame (8 to 30 ms on the build machine), and each made district's traffic and
-people cost their own time, so three made at once took 9 ms a frame against 4 ms for one.
+shapes) to about 7 ms once every district's cars are shaped with the first. What was left was the city's own: a chunk of
+buildings was built whole in one frame (8 to 50 ms on the build machine). Since 2026-11-29 (Rob's plan, step 2) a chunk is made a piece at a time within `BUILD_MS` (2 ms) a frame: a building, a mesh, a
+wall's marks a step, its lists typed from the start and its big meshes slimmed in a worker, and it is shown only once
+whole. The run lines' "at most ... in a frame" is the longest the city's code took in one frame. Each made district's
+traffic and people cost their own time, so three made at once took 9 ms a frame against 4 ms for one.
+
+When the frames fall behind the budget, the budget governor (step 3, gs.hd's page) thins the city's world before any of
+the picture gives: the people and the cars (when the main thread is late, the costlier of the two first), street lamps
+lit only nearer the player and the far cars' shadows (when the chip is late), and the rain's drops (either). Only after
+that does an effect draw smaller, the resolution drop, a lower tier wait for the next round, and 30 come last. Before, a
+city held up by the main thread had nothing to give but the tier and 30. Probe it with `--q "...&tier=free"`: the run's
+`steps` say what was done, in order, and `sheds` where each part is.
 
 Next for the big city: a highway with ramps, bridges over the water, tunnels and hills under the roads, and traffic
 on the roads between districts.
