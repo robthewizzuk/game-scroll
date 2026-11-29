@@ -542,12 +542,15 @@ export function anyShiny(meshes) { for (const m of meshes) if (m?.userData?.gsRe
 const SHINY_HOLD = 5000;   // ms the reflection pass stays in the chain after the last shiny thing
 /**
  * Which of three's own bounce light passes v.liveBounce asks for (pure: tests): 'screen' (SSGI), 'voxel' (VXGI) or null.
- * 'traced' asks for neither: its light is the traced grid's (HDView.bounceGrid), and where rays aren't traced there is none.
+ * 'traced' asks for neither: its light is the traced grid's (HDView.bounceGrid). Where that isn't lit (traced: false),
+ * the one its `fallback` names takes its place, or none.
  */
-export function liveBounceKind(lb) {
+export function liveBounceKind(lb, traced = false) {
   if (!lb) return null;
   const k = typeof lb === 'string' ? lb : lb.kind;
-  return k === 'traced' ? null : k === 'voxel' ? 'voxel' : 'screen';
+  if (k !== 'traced') return k === 'voxel' ? 'voxel' : 'screen';
+  const f = traced ? null : lb.fallback;
+  return f === 'screen' || f === 'voxel' ? f : null;
 }
 // what the phone and driver steering list says for this device and the game on screen (src/steer.js): a highest tier,
 // no ray tracing, no half precision, a game kept on WebGL
@@ -3808,9 +3811,10 @@ export class HDView {
     // a camera like a real lens (v.lens; bokeh, focus pulls): in the chain from the first time the view uses it, high and ultra
     this._lensUsed ||= !!this.lens; o.lensOn = this._lensUsed && T.ao > 0; o.lensL = o.lensOn ? ls : null;
     // live bounce light (v.liveBounce, WebGPU, high and ultra): 'screen' (three's SSGI) or 'voxel' (three's VXGI)
-    // ('traced' is the traced grid's alone, above: where rays aren't traced it is none, never three's SSGI in its place.
-    // Reverie asked for 'traced' and every phone on high drew SSGI at the picture's size each frame, on top of its baked light)
-    const lb = this.liveBounce, lbKind = liveBounceKind(lb);
+    // ('traced' is the traced grid's alone, above. It used to draw three's SSGI as well, always: on top of the grid where
+    // rays are traced, in its place where they aren't, which no page said. Now a game that wants a stand-in where rays
+    // aren't traced names it, { kind: 'traced', fallback: 'screen' }, and it is drawn only there)
+    const lb = this.liveBounce, lbKind = liveBounceKind(lb, wantBounce);
     if (lbKind && T.ao > 0) {
       const spec = typeof lb === 'string' ? { kind: lb } : lb, gi = this._gi ||= { kind: 'screen', strength: 1, res: 64, box: null, rebuild: false };
       gi.kind = lbKind; gi.strength = spec.strength ?? 1; gi.res = Math.min(128, Math.max(16, spec.res ?? 64)); gi.box = spec.box || null;

@@ -28,7 +28,12 @@ import assert from 'node:assert/strict';
   assert.equal(liveBounceKind('voxel'), 'voxel'); assert.equal(liveBounceKind({ kind: 'voxel', res: 32 }), 'voxel');
   assert.equal(liveBounceKind('traced'), null, 'traced: no SSGI in its place where rays aren\'t traced, nor on top where they are');
   assert.equal(liveBounceKind({ kind: 'traced', box: {}, spacing: .65 }), null);
-  console.log('gs.hd live bounce light: traced never falls back to the screen\'s ok');
+  // a stand-in a game names, drawn only where the traced grid isn't lit
+  const lb = { kind: 'traced', fallback: 'screen' };
+  assert.equal(liveBounceKind(lb), 'screen'); assert.equal(liveBounceKind(lb, false), 'screen'); assert.equal(liveBounceKind(lb, true), null, 'not on top of the traced light');
+  assert.equal(liveBounceKind({ kind: 'traced', fallback: 'voxel' }), 'voxel'); assert.equal(liveBounceKind({ kind: 'traced', fallback: 'traced' }), null);
+  assert.equal(liveBounceKind('screen', true), 'screen', 'a game that asked for the screen\'s has it either way');
+  console.log('gs.hd live bounce light: traced draws the screen\'s only as a named stand-in ok');
 }
 
 // reflections are only worked out while a marked thing is still shiny (hd3d.js anyShiny)

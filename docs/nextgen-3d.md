@@ -673,7 +673,8 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   when the voxels were made, so keep it for levels whose shape stays put. `strength` (1) scales it.
   `'traced'` (or `{ kind: 'traced', strength, box, spacing, res, rays, batch }`) is bounce light from the
   rays ray traced reflections send, on the phones and qualities that trace them (elsewhere none, or the
-  baked `v.bounce()` where the game has one): a grid of probes, each relit every few frames by `rays`
+  baked `v.bounce()` where the game has one; `fallback: 'screen'` or `'voxel'` draws that one there in its
+  place, and never on top of the traced light): a grid of probes, each relit every few frames by `rays`
   (64) rays into the traced copy of the level, so it follows the sun, lamps and doors, counts walls off
   screen and behind you, and bounces on and on (a white room fills with light). Over `box` the grid stays
   put (`spacing` 1.5 m between probes); without one it follows the camera, a quarter of it ahead (`res`
