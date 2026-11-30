@@ -4,6 +4,16 @@ Thousands of 3D props in few draws (instancing, LOD), areas, chunks, crowds of a
 
 `gs.props` (`Props` instancing + LOD (a kind with no `lod` gets simpler far shapes by itself; `kind(name, thing)` takes a thing of several meshes, a gs.models crate or generated sword, merged one part a material by `merge(thing)`), `perCopy(instancedMesh)` skips off-screen copies, `Areas`, `Chunks`, `simplify`; `Crowd(view, { of: [human(...), creature(...)], moves: ['idle', 'walk', 'run'] })` hundreds of animated people or animals in a few draws, nobody posed in JavaScript: `add({ x, z, turn, kind, move, size, tint })` gives a member to move as you like, `update(dt)` each frame, `near`, `ray` (a shot or a tap), `clear()` in `reset()`; no faces, hair strands or fur in a crowd, so swap the one the player is looking at for a real `human()`).
 
+**Drawn together on WebGPU** (`src/kit/props-merge.js`, `HD.gpuMerge`, on by default): every kind whose levels all use one
+plain material (a standard material with no pictures, no shader of its own, not see-through; colours from its points and
+copies) is cut into clusters of 32 triangles and drawn with the other kinds on that material as one mesh: the chip picks
+each copy (in view, in a light's view, hidden, its level and fade) and each of its clusters, and draws them all in two
+indirect draws a view. A kind that does not fit draws as before; `whyNot(set)` says why. WebGL draws kind by kind. Proof:
+`node scripts/detail-test.cjs --page merge --webgpu` (the same picture as kind by kind, fewer draws).
+Each pool is its own shader (two pools sharing one drew each other's buffers), so a pool is made with room for the levels
+to come, and one that outgrows it is drawn with new shaders, hidden while they build. On the open city's night drive (6 pools)
+it draws 464 times a frame against 541 kind by kind.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it

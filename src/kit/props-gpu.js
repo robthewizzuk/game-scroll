@@ -77,12 +77,12 @@ export function gpuCullFits(levels) {
 // whenever its answers may have changed); gen: a new texture (a picture of another size), so every set's
 // pass is made again with it.
 let PYR = null;
-function pyramid() {
+export function pyramid() {
   return PYR ||= { tex: null, w: 0, h: 0, oc: null, stamp: -1, gen: 0,
     U: { vp: uniform(new Matrix4()), f: uniform(new Vector4()), lv: uniformArray(Array.from({ length: PYR_LEVELS }, () => new Vector4())), nl: uniform(0, 'int') } };
 }
 // sends oc's pyramid if it isn't on the chip yet; false when it can't be asked (too many levels: drawn whole)
-function sendPyramid(oc) {
+export function sendPyramid(oc) {
   const P = pyramid(), Ls = oc.levels;
   if (Ls.length > PYR_LEVELS || !Ls.length) return false;
   if (P.oc === oc && P.stamp === oc.stamp && P.tex) return true;
@@ -103,7 +103,37 @@ function sendPyramid(oc) {
 }
 // (a stand-in until the first picture: a set's pass is made before occlusion has one)
 let NO_PYR = null;
-const pyrTex = () => pyramid().tex || (NO_PYR ||= Object.assign(new DataTexture(new Float32Array(1), 1, 1, RedFormat, FloatType), { minFilter: NearestFilter, magFilter: NearestFilter, generateMipmaps: false, needsUpdate: true }));
+export const pyrTex = () => pyramid().tex || (NO_PYR ||= Object.assign(new DataTexture(new Float32Array(1), 1, 1, RedFormat, FloatType), { minFilter: NearestFilter, magFilter: NearestFilter, generateMipmaps: false, needsUpdate: true }));
+
+// (Pz: the pyramid's texture node, PU: its uniforms; props-merge.js asks it too)
+  // Occlusion.hiddenSphere() on the chip: the ball's rectangle on the picture and nearest 1/w, then every
+  // texel of one level over it (the finest where it covers at most eight texels each way) at least that near
+export function occTest(Pz, PU) {
+  return (pc, rad) => {
+    const res = int(0).toVar();
+    const q = PU.vp.mul(vec4(pc, 1)), cw = q.w, wn = cw.sub(rad);
+    If(wn.greaterThanEqual(1e-2), () => {   // (reaching behind the camera: drawn)
+      const L0 = PU.lv.element(0), W0 = L0.x, H0 = L0.y, g = PU.f.z;
+      const nx = q.x.div(cw), ny = q.y.div(cw), k = rad.div(wn);
+      const rx = k.mul(PU.f.x.add(abs(nx))).mul(.5).mul(W0), ry = k.mul(PU.f.y.add(abs(ny))).mul(.5).mul(H0), sx = nx.mul(.5).add(.5).mul(W0), sy = float(.5).sub(ny.mul(.5)).mul(H0);
+      const x0 = max(int(0), int(floor(sx.sub(rx))).sub(int(g))).toVar(), y0 = max(int(0), int(floor(sy.sub(ry))).sub(int(g))).toVar();
+      const x1 = min(int(W0).sub(1), int(ceil(sx.add(rx))).sub(1).add(int(g))).toVar(), y1 = min(int(H0).sub(1), int(ceil(sy.add(ry))).sub(1).add(int(g))).toVar();
+      If(x0.lessThanEqual(x1).and(y0.lessThanEqual(y1)), () => {   // (off the picture: the frustum test's business)
+        const need = float(1).div(wn).mul(float(1).add(PU.f.w)), span = max(x1.sub(x0), y1.sub(y0)), l = int(0).toVar();
+        Loop({ start: int(0), end: PU.nl.sub(1), type: 'int', name: 'pl' }, () => { If(span.shiftRight(l).lessThanEqual(6), () => { Break(); }); l.addAssign(1); });
+        const Lv = PU.lv.element(l), row = int(Lv.z), all = int(1).toVar();
+        Loop({ start: y0.shiftRight(l), end: y1.shiftRight(l).add(1), type: 'int', name: 'py' }, ({ py }) => {
+          Loop({ start: x0.shiftRight(l), end: x1.shiftRight(l).add(1), type: 'int', name: 'px' }, ({ px }) => {
+            If(Pz.load(ivec2(px, row.add(py))).x.lessThan(need), () => { all.assign(0); Break(); });
+          });
+          If(all.equal(0), () => { Break(); });
+        });
+        res.assign(all);
+      });
+    });
+    return res.equal(1);
+  };
+}
 
 /**
  * GPU-culled twins of an InstancedMesh2's detail levels. levels: [{ obj, dist (squared) }]; pad: how far
@@ -113,7 +143,7 @@ const pyrTex = () => pyramid().tex || (NO_PYR ||= Object.assign(new DataTexture(
  */
 export function gpuCull(im, levels, group, pad = 0) {
   const L = levels.length;
-  let sends = 0, cap = 0, src = null, col = null, meshes = [], fades = [], draw = null, nodes = null, sent = -1, dirty = true, key = '';
+  let sends = 0, cap = 0, src = null, col = null, meshes = [], fades = [], draw = null, nodes = null, sent = -1, dirty = true, key = '', pz = null;
   let fcap = 0, state = null, slots = null, fadeAt = 0, FB = 0, HID = 0;
   let mainCam = null, statF = 0, statBusy = false, hiddenTris = 0, lastHidden = null;
   // the game moving, hiding or recolouring a copy sends the copies again (the library's own setters)
@@ -137,7 +167,7 @@ export function gpuCull(im, levels, group, pad = 0) {
   const build = r => {
     for (const m of [...meshes, ...fades]) { m.removeFromParent(); m.dispose(); }
     const sg = subgroupsWanted(r), P = pyramid();
-    key = (sg ? 's' : 'p') + P.gen + (P.tex ? '' : '-');
+    key = sg ? 's' : 'p';
     cap = Math.max(64, im._capacity || im._instancesArrayCount || 64); fcap = Math.min(cap, FADE_COPIES);
     src = new StorageInstancedBufferAttribute(cap * 16, 1);   // every copy's matrix (w of the last column 0: hidden)
     col = im.colorsTexture ? new StorageInstancedBufferAttribute(cap * 4, 1) : null;
@@ -177,39 +207,14 @@ export function gpuCull(im, levels, group, pad = 0) {
     fades = levels.map(({ obj }, i) => twin(obj, i, FB + i * 5, fcap, true));
     const S = storage(src, 'vec4', cap * 4).toReadOnly(), C = col && storage(col, 'vec4', cap).toReadOnly(), D = storage(draw, 'uint', HID + L).toAtomic();
     const ST = storage(state, 'vec4', cap), STr = storage(state, 'vec4', cap).toReadOnly(), SL = storage(slots, 'vec2', cap), SLr = storage(slots, 'vec2', cap).toReadOnly();
-    const Pz = texture(pyrTex()), PU = P.U;
+    const Pz = pz = texture(pyrTex()), PU = P.U;   // (a new pyramid when the picture's size changes: its node is pointed at it, the shaders kept)
     const reset = Fn(() => { for (let k = 0; k < L; k++) { atomicStore(D.element(k * 10 + 1), uint(0)); atomicStore(D.element(k * 10 + 6), uint(0)); atomicStore(D.element(FB + k * 5 + 1), uint(0)); atomicStore(D.element(HID + k), uint(0)); } })().compute(1);
     // (a fading list that ran out of room: its count back to what it holds)
     const clampF = Fn(() => { for (let k = 0; k < L; k++) atomicMin(D.element(FB + k * 5 + 1), uint(fcap)); })().compute(1);
     // the copies only the other views draw go after the ones the camera draws
     const mid = Fn(() => { for (let k = 0; k < L; k++) atomicStore(D.element(k * 10 + 6), atomicLoad(D.element(k * 10 + 1))); })().compute(1);
     const inside = (k0, p, rad) => { let ok = dot(U.planes.element(k0).xyz, p).add(U.planes.element(k0).w).greaterThanEqual(rad.negate()); for (let k = 1; k < 6; k++) ok = ok.and(dot(U.planes.element(k0.add ? k0.add(k) : k0 + k).xyz, p).add(U.planes.element(k0.add ? k0.add(k) : k0 + k).w).greaterThanEqual(rad.negate())); return ok; };
-    // Occlusion.hiddenSphere() on the chip: the ball's rectangle on the picture and nearest 1/w, then every
-    // texel of one level over it (the finest where it covers at most eight texels each way) at least that near
-    const hidden = (pc, rad) => {
-      const res = int(0).toVar();
-      const q = PU.vp.mul(vec4(pc, 1)), cw = q.w, wn = cw.sub(rad);
-      If(wn.greaterThanEqual(1e-2), () => {   // (reaching behind the camera: drawn)
-        const L0 = PU.lv.element(0), W0 = L0.x, H0 = L0.y, g = PU.f.z;
-        const nx = q.x.div(cw), ny = q.y.div(cw), k = rad.div(wn);
-        const rx = k.mul(PU.f.x.add(abs(nx))).mul(.5).mul(W0), ry = k.mul(PU.f.y.add(abs(ny))).mul(.5).mul(H0), sx = nx.mul(.5).add(.5).mul(W0), sy = float(.5).sub(ny.mul(.5)).mul(H0);
-        const x0 = max(int(0), int(floor(sx.sub(rx))).sub(int(g))).toVar(), y0 = max(int(0), int(floor(sy.sub(ry))).sub(int(g))).toVar();
-        const x1 = min(int(W0).sub(1), int(ceil(sx.add(rx))).sub(1).add(int(g))).toVar(), y1 = min(int(H0).sub(1), int(ceil(sy.add(ry))).sub(1).add(int(g))).toVar();
-        If(x0.lessThanEqual(x1).and(y0.lessThanEqual(y1)), () => {   // (off the picture: the frustum test's business)
-          const need = float(1).div(wn).mul(float(1).add(PU.f.w)), span = max(x1.sub(x0), y1.sub(y0)), l = int(0).toVar();
-          Loop({ start: int(0), end: PU.nl.sub(1), type: 'int', name: 'pl' }, () => { If(span.shiftRight(l).lessThanEqual(6), () => { Break(); }); l.addAssign(1); });
-          const Lv = PU.lv.element(l), row = int(Lv.z), all = int(1).toVar();
-          Loop({ start: y0.shiftRight(l), end: y1.shiftRight(l).add(1), type: 'int', name: 'py' }, ({ py }) => {
-            Loop({ start: x0.shiftRight(l), end: x1.shiftRight(l).add(1), type: 'int', name: 'px' }, ({ px }) => {
-              If(Pz.load(ivec2(px, row.add(py))).x.lessThan(need), () => { all.assign(0); Break(); });
-            });
-            If(all.equal(0), () => { Break(); });
-          });
-          res.assign(all);
-        });
-      });
-      return res.equal(1);
-    };
+    const hidden = occTest(Pz, PU);
     // each copy: who sees it, its level and fade (and its places in the fading lists), and the copies occlusion hid
     const pick = Fn(() => {
       whole(sg);
@@ -327,8 +332,9 @@ export function gpuCull(im, levels, group, pad = 0) {
      * shaders built. oc: the view's Occlusion, when its culling is on.
      */
     sync(r, cam, shadowCams, ready = null, oc = null) {
-      const occ = !!(oc?.ready && pad !== null && sendPyramid(oc)), Y = pyramid();
-      if (!cap || (im._capacity || 0) > cap || key !== (subgroupsWanted(r) ? 's' : 'p') + Y.gen + (Y.tex ? '' : '-')) build(r);
+      const occ = !!(oc?.ready && pad !== null && sendPyramid(oc));
+      if (!cap || (im._capacity || 0) > cap || key !== (subgroupsWanted(r) ? 's' : 'p')) build(r);
+      if (pz.value !== pyrTex()) pz.value = pyrTex();
       const now = performance.now(), dt = Math.min(.1, Math.max(0, (now - fadeAt) / 1000)); fadeAt = now;
       const on = !!(FADE.on && ready && L > 1 && fades.every(m => ready(m)));
       U.fade.value = on ? 1 : 0; U.step.value = dt / Math.max(.01, FADE.s);

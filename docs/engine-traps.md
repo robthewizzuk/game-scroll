@@ -228,6 +228,26 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   asks the phone (screenrate.js `nativeHdr`: HDR capable and its HDR/SDR ratio said, Android 14+).
 - A browser that has `getConfiguration()` but leaves `toneMapping` out of its answer has no HDR canvas (it clips at
   white): gpu.js `canvasMode` takes that as SDR, so the view's highlights stop at white too.
+- A material whose points are placed by a `positionNode` reading its own buffers (the merged props, `props-merge.js`)
+  still needs a `normal` attribute on its geometry, even one never read. three asks `geometry.hasAttribute('normal')`
+  in two places: `normalLocal` falls back to (0, 1, 0), and `getGeometryRoughness` returns 0, which drops the standard
+  material's specular anti-aliasing, so far things shine brighter (1% of the pixels in `detail-test --page merge`).
+  The real normal goes in by overriding the material's `setupPosition` and assigning `normalLocal` before three's own
+  runs: assigned from inside `positionNode` it is lost, because that node is built in a sub-build of its own.
+- three's indirect draws (`geometry.setIndirect`) are not in `renderer.info`: no draw call and no triangle is counted,
+  so the view's `HD.info.calls`/`tris` add the merged meshes' own counts (`drawn`: the lists' lengths read back every
+  4 frames). A `texture()` node's `.value` can be swapped for a new texture without new shaders (the merged pick's depth
+  pyramid when the picture's size changes); a new `texture()` node means every shader that read the old one is built again.
+- Anything that walks a scene's `gs.props` sets (occlusion `occlude.js`, `hd3d.js` autoCopies, the shadow cache's hash)
+  must follow a merged mesh's `userData.gsMergedSets` to the sets in it: the mesh itself has `gsMoved` and no bounds,
+  which reads as "moved, everywhere" (no culling, every shadow tile drawn each frame), and the sets' own twins are hidden.
+- Two node materials whose nodes have the same shapes share one built shader, and with it the first one's storage-buffer
+  bindings: three keys a render object's built state by the material's node shapes, not by which buffers the nodes read. Two
+  merged pools (`props-merge.js`) each with buffers of its own drew the first pool's copies twice and their own never (their
+  shadows, drawn with another material, were right). Each pool's material gets a `customProgramCacheKey` of its own; the cost
+  is that a new pool, or a pool whose buffers grow, is a new shader (hidden while it builds: nowait), so pools are made with room.
+- `material.clone()` copies `userData` through JSON: on a material the view has dressed (its looks keep their state there)
+  that was 25 ms a clone on the open city's night drive. Clone with `userData` set aside when the copy does not need it.
 - A node kept in a material's `userData` does not survive `material.clone()`: three's `Material.copy` copies userData
   through JSON, so the clone holds a plain object where the node was, and a shader that reads it writes
   `[object Object]` into its WGSL (the pipeline is refused and the thing is not drawn). Ground paint's `gsGroove` did

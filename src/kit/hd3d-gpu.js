@@ -80,6 +80,7 @@ export function bounceGrid(w, h, d, nx, ny, nz) {
   return g;
 }
 export { bakeProbe };   // v.bakeLight() on this renderer
+export { fits as mergeFits, mergedProps, MERGE } from './props-merge.js';   // many kinds of gs.props in one draw a view (HD.gpuMerge)
 export { FarWorld } from './hd3d-gpu-far.js';   // v.farWorld: the far world drawn into pictures round the camera
 export { Mirror } from './hd3d-gpu-mirror.js';   // v.mirror(): the puddle mirror
 import { mirrorLight } from './hd3d-gpu-mirror.js';

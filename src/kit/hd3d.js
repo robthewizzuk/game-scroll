@@ -615,6 +615,8 @@ export const HD = {
   /** Last frame: draw calls, triangles, milliseconds spent in render() on the CPU, and whether the shadows were redrawn. */
   /** GPU culling of gs.props copies on WebGPU: 'auto' (sets of GPU_CULL_MIN copies or more), true (every set), false (CPU). */
   gpuCull: 'auto',
+  /** WebGPU: the kinds of gs.props that share a plain material drawn as one, picked and drawn by the chip in one draw a view (props-merge.js); false: kind by kind, as before. */
+  gpuMerge: true,
   /** WebGPU: false gives each full-size effect step (volumetric mix, depth of field, motion blur, the finish under SGSR 2) a picture of its own, to compare; by default a step draws into the picture of the step two back. info.shared: pictures saved so. */
   shareTargets: true,
   /** WebGPU: true keeps three's colour picture beside each shadow map's depth (16 MB a 2048 map, never read), for maps made from then on, to compare. */
@@ -3610,6 +3612,7 @@ export class HDView {
       // (a set of copies counts up when one of them is moved, hidden or shown: props.js watched(); nothing else about it changes)
       if (o.isInstancedMesh2) h += ((o._parentLOD || o).userData.gsChanged || 0) * 13 * w;
       if (tw?.matrixWorld) { h += ((tw.instanceCount ?? 0) * 7 + (tw.matricesTexture?.version ?? 0) + (tw.userData.gsChanged || 0) * 13 + tw.matrixWorld.elements[12] * 3 + tw.matrixWorld.elements[14] * 5) * w; wide = true; copies = o.count; }
+      else if (o.userData.gsMergedSets) { copies = 0; for (const m of o.userData.gsMergedSets) { const q = m._parentLOD || m; h += ((q.userData.gsChanged || 0) * 13 + (q.instancesCount ?? 0) * 7 + (q.matricesTexture?.version ?? 0) + q.matrixWorld.elements[12] * 3 + q.matrixWorld.elements[14] * 5) * w; copies += q.instancesCount ?? 0; } wide = true; }   // (sets drawn as one, props-merge.js: by the sets themselves, as when each drew itself)
       else if (o.userData.gsMoved !== undefined) { h += (o.userData.gsMoved + 1) * 7 * w; wide = !o.userData.gsBall; copies = g?.isInstancedBufferGeometry ? g.instanceCount : o.count ?? 1; }   // (moved on the graphics chip: a count that goes up when it does, gs.fluid's drops; gsBall: its shape's ball is kept round where it is drawn, gs.props.Crowd)
       // (a gs.props set by how many copies it has, not by how many of them the last camera to draw it could see: that changes as the camera turns, and nothing about the shadows does)
       else if (o.isInstancedMesh2) { h += (((o._parentLOD || o).instancesCount ?? 0) * 7 + (o.matricesTexture?.version ?? 0)) * w; wide = true; copies = (o._parentLOD || o).instancesCount ?? 1; }
@@ -3781,7 +3784,17 @@ export class HDView {
     const gc = HD.gpuCull, gcOk = gc !== false, occ = !baking && !off && HD.occlude !== false && !HD.occludeShow;
     const ocNow = occ ? occlusionNow(this) : null;   // (GPU culling asks the same depth pyramid on the chip: props-gpu.js)
     const fr = baking || off ? null : fadeReady(this, G, r, 'copy');   // (copies changing level fade: lod-fade.js)
-    for (const o of this.sets) if (o.userData.gpuHid) o.userData.gpuTwin.sync(this.cam, occ ? copiesHidden(this, o) : null, shc, gcOk && (gc === true || (o._instancesArrayCount || 0) >= GPU_CULL_MIN) ? r : null, fr, ocNow);   // (the sets gpuSwap's walk found)
+    // many kinds that share a plain material: one pool, picked and drawn by the chip in one draw a view (props-merge.js; HD.gpuMerge)
+    const mg = HD.gpuMerge !== false && !baking && !off, byKey = this._mergeNow ||= new Map(); byKey.clear();
+    for (const o of this.sets) {
+      if (!o.userData.gpuHid) continue;
+      const tw = o.userData.gpuTwin, k = mg && tw.group.visible ? G.fx.mergeFits(o) : null;
+      if (k) { let l = byKey.get(k); if (!l) byKey.set(k, l = []); l.push(o); tw.group.visible = false; continue; }
+      tw.sync(this.cam, occ ? copiesHidden(this, o) : null, shc, gcOk && (gc === true || (o._instancesArrayCount || 0) >= GPU_CULL_MIN) ? r : null, fr, ocNow);   // (the sets gpuSwap's walk found)
+    }
+    const MG = this.merged ||= new Map();
+    for (const [k, l] of byKey) { let M = MG.get(k); if (!M || M.r !== r) { M?.dispose(); MG.set(k, M = Object.assign(G.fx.mergedProps(this.scene, l[0].material), { r })); } M.take(l); M.sync(r, this.cam, shc, ocNow); }
+    for (const [k, M] of MG) if (!byKey.has(k)) { if (mg) { M.dispose(); MG.delete(k); } else if (M.mesh) M.mesh.visible = false; }   // (a frame baked or drawn off screen: kept for the next)
     if (pm >= 0) { leave(pm); enter('3D: skinning'); }
     HD.info.skin = SK?.on ? (SK.run(this.cam, shc), SK.info) : null;
     if (pm >= 0) { leave(pm); enter('3D: contact shadows'); }
@@ -4008,7 +4021,9 @@ export class HDView {
     if (!baking && !off) {
       gpuTime(r);
       { const C = G.fx.SHADOW_COST; HD.info.shTris = (HD.info.shTris || 0) + C[0]; HD.info.shCalls = (HD.info.shCalls || 0) + C[1]; C[0] = C[1] = 0; }
-      HD.info.calls = r.info.render.drawCalls; HD.info.tris = r.info.render.triangles; (this.drew ||= [0, 0])[0] = HD.info.tris; this.drew[1] = HD.info.calls; HD.info.cpu = performance.now() - now; HD.info.shadows = T.shadow > 0; HD.info.upscaled = s2 ? 'sgsr2' : up ? 'sgsr1' : false; HD.info.backend = 'webgpu'; HD.info.hdr = !!r.gsHdr; if (r.gsHdr) hdrShown(); HD.info.detail = detailStats;
+      HD.info.calls = r.info.render.drawCalls; HD.info.tris = r.info.render.triangles;
+      if (this.merged) for (const M of this.merged.values()) if (M.mesh?.visible) { const d = M.drawn; HD.info.calls += d.calls; HD.info.tris += d.tris; }   // (draws the chip sizes itself, props-merge.js: three counts none)
+      (this.drew ||= [0, 0])[0] = HD.info.tris; this.drew[1] = HD.info.calls; HD.info.cpu = performance.now() - now; HD.info.shadows = T.shadow > 0; HD.info.upscaled = s2 ? 'sgsr2' : up ? 'sgsr1' : false; HD.info.backend = 'webgpu'; HD.info.hdr = !!r.gsHdr; if (r.gsHdr) hdrShown(); HD.info.detail = detailStats;
     }
     } finally { this.scene.matrixWorldAutoUpdate = worldAuto; }
   }
@@ -4612,6 +4627,7 @@ function gpuSwap(v, G) {
     return;
   }
   v._sunsT = null;
+  if (!G && v.merged?.size) { for (const M of v.merged.values()) M.dispose(); v.merged.clear(); }   // (drawn with WebGL again: the sets draw themselves)
   const seen = G ? v.shSeen ||= new Set() : null, props = v.sets ||= []; props.length = suns.length = 0;
   if (AREA_LTC && G && !AREA_GPU) { G.fx.areaLTC(AREA_LTC); AREA_GPU = true; }   // area lights' tables for WebGPU (panel)
   // shadow maps: each renderer keeps its own. WebGL drew into WebGPU's map when it found one on the light
@@ -5439,6 +5455,7 @@ function autoCopies(v, ph, now, quiet) {
   }
   if (!scan) return; C.t = now;
   eachShown(v.scene, o => {
+    const ms = o.userData.gsMergedSets; if (ms) { for (const s of ms) if (!C.map.has(s) && copyable(s)) copiesAsk(C, s); return; }   // (sets drawn together, props-merge.js)
     const set = o.isInstancedMesh2 ? o : o.userData.gsTwin;   // (on WebGPU a set is itself hidden and its twins draw)
     if (set?.isInstancedMesh2 && !C.map.has(set) && copyable(set)) copiesAsk(C, set);
   });
