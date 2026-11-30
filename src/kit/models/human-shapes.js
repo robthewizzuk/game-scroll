@@ -208,7 +208,10 @@ function trunk(a) {
     // (and round the neck it ends under its collar: at the sides a round hole, a finger out from the neck, cuts the shoulders' cloth square; at
     // the back a level line cuts the cloth rising to the nape square. Cut by the neck's egg-shaped opening, which runs nearly along the back
     // there, the edge was a sliver thinner than the grid and came out in teeth)
-    const Rc = .062 * nk + .014, hole = (x, y, z) => Math.min(Math.max(Math.hypot(x, (z + .018) * .95) - Rc, 1.43 - y), 1.497 - y);
+    // (the level line only within the collar's reach: cut right across, it took the cloth off the tops of the shoulders beside the collar,
+    // where a sloping-shouldered person's rise over it, and the top under it showed there in ragged patches. Over a hoodie, to the outside of its
+    // hood's roll, which lies round the neck there: hoodOf)
+    const Rc = .062 * nk + .014, Rl = .062 * nk + (kind === 'hoodie' ? .04 + ej * .55 : .03), hole = (x, y, z) => { const r = Math.hypot(x, (z + .018) * .95); return Math.min(Math.max(r - Rc, 1.43 - y), Math.max(r - Rl, 1.497 - y)); };
     const opening = (x, y, z) => Math.max(-keep(x, y, z), -hole(x, y, z)), field = L => (x, y, z) => smax(L.d(x, y, z) + near(x, y, z), opening(x, y, z), .002);
     jacketT = { field: field(Jt), m: opening, out: lth, lo: [-.32, .97, -.3], hi: [.32, 1.62, .3], slot: 'jacket', part: 'torso', folds: jfold, foldMax: .011, lumpy: [.09, lump], blend: .004 };
     const JK = { field: field(hemL), m: opening, out: lth, lo: [-.32, len - .02, -.3], hi: [.32, 1.06, .3], slot: 'jacket', part: 'torso', folds: jfold, foldMax: .011, lumpy: [.09, lump], blend: .02 };
@@ -485,7 +488,7 @@ function hoodOf(S, X, nk, e, over = 0, torso = null) {
 // A jacket's collar (JACKETS collar): 'point' a shirt's collar, bigger, standing at the back of the neck and folded down over the jacket's
 // shoulders, its points on the chest either side of the open front; 'band' a band lying round the foot of the neck; 'rib' a knitted one; 'lapel' a collar that turns into
 // the lapels down the open front (the lapels are the trunk's). ej: how far the jacket stands off the body
-function jacketCollar(S, kind, nk, ej, Jt) {
+function jacketCollar(S, kind, nk, ej, Jt, hooded = false) {
   const g = ej * .55, R0 = .062 * nk + .006;
   if (kind === 'point' || kind === 'lapel') {
     // a fold-down collar: a band lying on the jacket's shoulders round the foot of the neck, a little proud of them, standing up a little behind
@@ -501,7 +504,8 @@ function jacketCollar(S, kind, nk, ej, Jt) {
   // behind, open in front between the two fronts (its outline is its own, m). Stood off the neck as a wall of its own, it had been a thin
   // sliver from in front and a dish from behind
   const r = (x, z) => Math.hypot(x, (z + .018) * .95), W = kind === 'rib' ? .03 : .026;
-  const m = (x, y, z) => Math.max(abs(r(x, z) - R0 - W / 2) - W / 2, z > .0 ? .05 + .4 * Math.max(0, 1.5 - y) - abs(x) : -1, y - 1.53 - .02 * ss(0, -.1, z));
+  // (over a hoodie only its front half: behind, the hood's roll lies over it, and what stood out between the roll and the neck was a ragged edge)
+  const m = (x, y, z) => Math.max(abs(r(x, z) - R0 - W / 2) - W / 2, z > .0 ? .05 + .4 * Math.max(0, 1.5 - y) - abs(x) : -1, y - 1.53 - .02 * ss(0, -.1, z), hooded ? .015 - z : -1);
   const out = kind === 'rib' ? .006 : .0045, d = (x, y, z) => smax(Jt.d(x, y, z) - out - .008 * ss(R0 + .01, R0, r(x, z)), m(x, y, z), .002);
   S.push({ field: d, m, out, lo: [-.16, 1.36, -.15], hi: [.16, 1.6, .16], slot: 'jacket', part: 'torso', lumpy: kind === 'rib' ? null : [.03, .0008], blend: 0, stitch: kind !== 'rib', along: (x, y, z) => (Math.atan2(x, z + .018) + PI) / (2 * PI) * .5, loop: .5 });
 }
@@ -509,7 +513,7 @@ function collar(a) {
   const { build: b, top } = a, nk = b.neck ?? 1, S = [], X = studs(), hoodie = top.kind === 'hoodie', jk = a.jacket ? JACKETS[a.jacket.kind] : null, ej = jk ? jacketEase(a) : 0;
   const torso = jk ? torsoOf(b, 'jacket', { e: ej, h: jk.h + .5 * easeOf(top.kind) }) : torsoOf(b, top.kind), neck = neckRows(nk), low = top.collar === false;
   if (hoodie) hoodOf(S, X, nk, easeOf('hoodie'), jk ? ej * .55 : 0, torso);
-  if (jk) jacketCollar(S, jk.collar, nk, ej, torso);
+  if (jk) jacketCollar(S, jk.collar, nk, ej, torso, hoodie);
   if (hoodie || jk) S.push({ loft: neck.map(([y, w, d, c]) => [y, w + .0035, d + .0035, c]), cut: true, blend: .002 });   // (room for the neck)
   // a scarf: wound twice round the neck, the turns crossing at the throat. Inside a collar it stands a finger over the rim, sloping as the rim
   // does, and comes out of it within the rim's own thickness (lapped over the collar's outside, the line between the two wandered); without
@@ -937,7 +941,9 @@ export function sculpt({ kind, a }) {
     // (and its strands, for WebGPU close up: human-strands.js. Curly and Afro hair take the short hair's strips on WebGL)
     if (f.real && a.hair && a.hair !== 'bald' && !a.hat) {
       // (a grown head of hair, human-groom.js: made with the head's shapes, human-head.js head(), and kept for these)
-      const fem = f.soft > .5, groom = groomKept(JSON.stringify(a)), st = groom?.style === 'afro' ? null : hairStrips(p, { style: a.hair === 'afro' || a.hair === 'curly' ? 'short' : a.hair, fem, groom }); if (st) p.strips = st;   // (a grown Afro: none, its round is its body; its locks laid as strips stood out of it as spikes) if (groom?.hem) p.hem = groom.hem;
+      const fem = f.soft > .5, groom = groomKept(JSON.stringify(a)), st = groom?.style === 'afro' ? null : hairStrips(p, { style: a.hair === 'afro' || a.hair === 'curly' ? 'short' : a.hair, fem, groom }); if (st) p.strips = st;   // (a grown Afro: none, its round is its body; its locks laid as strips stood out of it as spikes)
+      if (groom?.hem) p.hem = groom.hem;   // (where its body ends and dissolves into its strands: human.js. Left at the end of a comment, it had never been set,
+      // so long hair's body ended in one hard line, with its strands hanging under it in a lighter band)
       const more = a.stubble || a.beard || a.moustache ? stubbleStrands(p, { face: f, amount: a.stubble || 0, beard: a.beard || 0, moustache: !!a.moustache }) : null;
       const sd = hairStrands(p, { style: a.hair, fem, curl: a.curl || 0, groom, more }); if (sd) p.strands = sd;
       if (groom) p.grown = groom.style;   // (its hair is grown: human.js colours its hairline and scalp for that)

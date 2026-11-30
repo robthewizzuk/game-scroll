@@ -41,6 +41,10 @@ import assert from 'node:assert/strict';
     assert.ok(b.field(q.p[k][0], q.p[k][1], q.p[k][2]) < 0 && b.field(0, HC[1] + .3, 0) > 0 && b.field(.3, HC[1], 0) > 0, 'the body: a point on a lock is inside it, points off the head are not');
     const low = B.map(q => tip(q)).filter(p => p[1] < HC[1] - .19), under = low.filter(p => b.field(p[0], p[1], p[2]) < 0).length;
     assert.ok(low.length > 20 && under === 0, `the body ends above the hairs' ends: ${under} of the ${low.length} lowest tips are inside it`);
+    // (and its body reaches near the ends, dissolving over its last few centimetres (g.hem, human.js): ended well above them, long hair's last
+    // hand's width had been strands alone, a lighter band under a hard line)
+    const longEnds = B.filter(q => q.len > .2).map(q => tip(q)[1]), gap = g.hem ? g.hem[0] - mean(longEnds) : 1;
+    assert.ok(g.hem && gap < .025 && g.hem[2] <= .06, `the body ends ${(gap * 100).toFixed(1)} cm above the long locks' ends on average and dissolves over its last ${g.hem ? (g.hem[2] * 100).toFixed(0) : '?'} cm`);
     assert.ok(b.lo.every((v, a) => v < b.hi[a]) && b.hi[1] - b.lo[1] > .25 && typeof g.field === 'function', 'its box holds the hair, and the groom keeps the body for its strands');
   }
   // ---- a bob ends at the jaw; a man's short hair is short, shorter down the sides, and lies along the head
