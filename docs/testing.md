@@ -148,11 +148,18 @@ and a job in `.github/workflows/game-pr-check.yml` with `if: needs.plan.outputs.
 | Everything (before a big engine PR) | `node scripts/smoke.cjs` (all 162 games) | about 3.5 min |
 
 The PR check (`.github/workflows/game-pr-check.yml`) runs the node checks (`npm run games`, the store
-apps' web build, `licences`, `types-check`, `game-types`, the starter templates, `kit-test`, `brains`, `recommend`, `site`),
-the uniqueness check on the changed games (`unique.mjs --since`), and then smoke, streamed, fold, sweep, Tiny
-Brains, the AI playtester and budget on the changed games (plus a sample of engine-heavy games when shared code
-changes), dealt out over up to three machines by how long each game takes (`pick-games.mjs --deal`: Long Shadow
-and the swept Console games count for most). The slower checks run only when their parts change, each on a machine of its own:
+apps' web build, `licences`, `types-check`, `game-types`, the starter templates, the `kit-test` parts that reach the
+changed files (`--since`), `brains`, `recommend`, `site`), the uniqueness check on the changed games (`unique.mjs --since`),
+and then smoke, streamed, fold, sweep, Tiny Brains, the AI playtester and budget on the changed games. When shared code
+changes it also plays a sample of engine-heavy games: from each style the 3 that use the most of `gs`, of the games
+the change reaches (`pick-games.mjs --changed`, `scripts/lib/game-reach.mjs`: a game reaches a kit file through the
+parts of `gs` it names and what they import; a 3D game also makes `models` and `props` ready; the app, a package or a
+test script reaches every game). The sample gets smoke, fold and sweep, and the streamed test only when the streamed
+way itself changed (`src/remote.js`, `gamescroll.js`, the chunks, `build-games.mjs`...: "stream" in
+`check-changed.mjs`). The games are dealt out to jobs of about 6 minutes by how long each takes (`pick-games.mjs
+--deal auto`: Long Shadow and the swept Console games count for most). A game that takes over 10 minutes there
+(`MEASURED` in `pick-games.mjs`: Forge, 15 to 35 minutes a job alone in 2026-11) is played when it changes, not in
+the sample. The slower checks run only when their parts change, each on a machine of its own:
 `app-test.cjs -scenes -scenes-alone` and `sound-test.cjs` ("app"), `app-test.cjs scenes` and `app-test.cjs scenes-alone` on two machines ("app-scenes"), `close-up.cjs`, the dust
 look and the bloom looks ("looks-3d"), `gpu-loss.cjs` and `shader-replay.cjs` ("gpu-recovery"),
 `upscale-compare.cjs` in three WebGPU parts and the WebGL one ("sgsr"), `share-link.mjs`, the guards' mutation
@@ -788,8 +795,8 @@ instead of a normal one.
 What has gone wrong before in the test scripts and pages (ports, waiting, runs that share the machine, checks that
 fail by chance) is in [engine-traps.md](engine-traps.md#tests-and-checks).
 
-- Test the games you changed, not all of them; for engine changes, `pick-games.mjs` gives the few
-  per style that use the most of `gs`.
+- Test the games you changed, not all of them; for engine changes, `node scripts/pick-games.mjs 3 --changed <files>`
+  gives the few per style that use the most of `gs`, of the games your files reach.
 - Run long checks in the background and read their log when they finish, rather than waiting on them.
 - One check at a time when you are timing something; parallel checks slow each other down.
 - The `--webgpu` pages of `detail-test.cjs`, `shader-hold.cjs` and `look-compare.cjs` are not in the PR check (software
