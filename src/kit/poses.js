@@ -455,10 +455,11 @@ for (const k of ['hips', 'spine', 'head', 'legL', 'shinL', 'footL', 'legR', 'shi
 const idleInto = p => {
   const a = p * TAU, br = S(a * 3), w = S(a), look = S(a + 1.1) * .5 + S(a * 2 + .4) * .5, J = IDLE.j;
   put(J.hips, 0, .04 * w, .035 * w); put(J.spine, .03 + .012 * br, -.03 * w, -.03 * w); put(J.head, -.02 - .008 * br, .16 * look, -.01 * w);
-  // (the toes a little out; the arms hang a little out from the shoulders, so the hands lie beside the thighs and not in them)
+  // (the toes a little out; the arms hang close, out only by what the body's Manner adds for heavy or muscled builds, and the
+  //  elbows bend a little, so the hands rest beside the thighs: held further out, people stood like shop dummies)
   put(J.legL, -.03 - .04 * Math.max(0, -w), .1, -.035 * w + .03); put(J.shinL, .06 + .16 * Math.max(0, -w), 0, 0); put(J.footL, -.03 - .12 * Math.max(0, -w), 0, 0);
   put(J.legR, -.03 - .04 * Math.max(0, w), -.1, -.035 * w - .03); put(J.shinR, .06 + .16 * Math.max(0, w), 0, 0); put(J.footR, -.03 - .12 * Math.max(0, w), 0, 0);
-  put(J.armL, .03 + .01 * br, 0, .065); put(J.armR, .03 + .01 * br, 0, -.065); put(J.foreL, -.24, -.35, 0); put(J.foreR, -.24, .35, 0); put(J.handL, -.15, -.35, 0); put(J.handR, -.15, .35, 0);
+  put(J.armL, .03 + .01 * br, 0, .025); put(J.armR, .03 + .01 * br, 0, -.025); put(J.foreL, -.3, -.35, 0); put(J.foreR, -.3, .35, 0); put(J.handL, -.15, -.35, 0); put(J.handR, -.15, .35, 0);
   IDLE.drop = .004 + .003 * Math.abs(w); put(IDLE.shift, .022 * w, 0, 0);
   return IDLE;
 };
