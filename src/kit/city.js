@@ -1289,14 +1289,9 @@ const headGeo = () => coloured(at(new IcosahedronGeometry(.13, 1), 0, 1.66, 0), 
 const legGeo = () => coloured(at(new BoxGeometry(.16, .86, .18), 0, -.43, 0), '#ffffff');   // hangs from the hip, so it swings
 
 // the people of a city on a Next Gen view (a gs.props.Crowd of sculpted people; no strands: a crowd has none)
-const FOLK = [
-  { seed: 31, body: '#3d6fb6', legs: '#2a3242', strands: false },
-  { seed: 32, sex: 'f', hairStyle: 'long', body: '#c8483c', legs: '#30364a', strands: false },
-  { seed: 33, body: '#d8d2c2', legs: '#5a4a38', strands: false },
-  { seed: 34, sex: 'f', hairStyle: 'bun', body: '#2e5e48', legs: '#1d1d22', strands: false },
-  { seed: 35, body: '#2a2a30', legs: '#3a3a3a', strands: false },
-  { seed: 36, sex: 'f', hairStyle: 'short', body: '#e0b84a', legs: '#24324f', strands: false },
-];
+// (twelve people as a town's pavements have them, each from a seed: their faces, builds and hair the real look's, dressed as people are today,
+// tees and hoodies, jeans, jackets open over them, trainers; gs.models.human.street)
+const FOLK = Array.from({ length: 12 }, (_, i) => human.street(31 + i));
 /** One of the city's people as a full person (gs.models human), for the wheel of a car taken from the traffic. */
 // (lean: City option lean, the person kept at the middle level of detail with no fade between levels)
 export const cityDriver = (i = 0, lean = false) => { const h = human(FOLK[Math.abs(i | 0) % FOLK.length]); if (lean) { h.lod = 1; h.userData.noFade = true; } return h; };

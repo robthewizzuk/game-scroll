@@ -207,6 +207,14 @@ too high. `new Flee({ things })` is someone running from the player: `flee.think
 `{ yaw, speed, free }` for the runaway's own Runner, the open way away from the player and over what is in it, sprinting
 while it has breath, then `tired` for a moment, `caught` within reach or `lost` far off.
 
+**People on a town's pavements** (`human.street(seed)`): the options for one person dressed as people are today, the
+same person from the same seed on every phone: a real face, build and hair, a T-shirt or a hoodie worn loose over the
+waistband (a hoodie's hood lies on the back, drawstrings down the chest, a front pocket, ribbed cuffs and hem), a shirt
+or a blouse, jeans worn pale on the thighs and knees and stacked at the hem, or trousers, trainers or shoes, and often a
+jacket open over it (`outfit.jacket: { kind: 'denim' | 'leather' | 'bomber' | 'blazer', colour }`, with its own collar,
+buttons or zip line, pockets and hem). `human(human.street(7))`, or `human.street(7, { jacket: 1, sex: 'f' })`; any of
+human()'s options win. gs.city's pavements are twelve of them.
+
 From [Worlds, craft, soft things, cards and menus](../maker-kit.md#worlds-craft-soft-things-cards-and-menus):
 
 **Cities** (`gs.city`, 3D): `new City(view, { seed, blocks: 6, style: 'downtown' | 'oldtown' | 'harbour' | 'suburb' })`
@@ -263,34 +271,7 @@ make() {
 update(dt) { clock.update(dt); town.update(dt); folk.update(dt); night.update(dt, hero); }
 ```
 
-- The clock: `hour`, `day`, `night`, `dark` (0..1 over an hour at dawn and dusk), `part`; `clock.wait(3)` passes
-  three hours over 2.5 seconds (`{ over: 0 }`: at once) and `clock.sleep('dawn')` waits till dawn; both are promises.
-  `clock.every(18, day => ...)` calls each day as the clock passes six in the evening, waiting or not.
-- The plan: `roads` (a main road and lanes that bend), `square`, `buildings` (role `inn`, `smithy`, `store`,
-  `bakery`, `hall`, `home`, `house`, `keep`, `barracks`; each with `door`, `front` (on the road outside) and its
-  `turn`: the door faces `(sin turn, cos turn)`), `props` (the well, market stalls, the anvil...), `walls` and
-  `gates` (castle), `lights` (torches by doors), `fields` (village), `edge` (where the wild begins) and the walking
-  graph; `gs.town.route(plan, from, to)` walks it.
-- Folk: each person has a job (`smith`, `keeper`, `baker`, `innkeeper`, `farmer`, `guard`, `nightwatch`, `elder`,
-  `idler`), a home and a routine (`gs.town.ROUTINES`, or yours: `routines: { smith: [{ from: 6, to: 12, at: 'work',
-  do: 'work' }, ...] }`). Read `doing`, `moving`, `inside` (a building id: indoors), `x`, `z`, `turn`.
-  `folk.hold(person, 6, hero)` stops one to talk, `folk.near(x, z, r)`, `folk.at(building)`, `folk.of(job)`.
-  After a wait everyone is where the clock says.
-- Sleep and wait: `folk.rest('dawn', hero)` gives `{ ok, done }`, or `{ ok: false, why: 'danger' }` with a monster
-  within 30 m. Fade the screen while `clock.waiting`.
-- Shops: `open` by their hours and their keeper (shut while the keeper is away or hiding), `buy(id, n, wallet,
-  inventory)` and `sell(...)` with a wallet `{ money }` and a `gs.items` Inventory, restocked each morning.
-- The night: monsters come in from the edge after dusk, prowl the roads to the square, keep out of the torches'
-  light, hunt the hero inside `sense` metres and go back at dawn; townsfolk go home while any are about. The kit
-  moves them (`steer: false`: you do); the game draws them and decides who is hurt (`night.kill(m)`).
-- Buildings in code: `gs.models.building({ style: 'cottage' | 'timberframe' | 'keep' })` (daub between oak beams
-  under thatch, a timber-framed house under slate, a stone keep with battlements; roofs `thatch` and `battlement`;
-  `logs: true` a log cabin, round logs with chinking and their ends crossing at the corners),
-  `gs.models.fort({ kind: 'wall' | 'tower' | 'gate' })` and the props `stall`, `well`, `anvil`, `torch`, `lever`,
-  `bed`, `hay` and `signboard`. All of them come apart in `gs.destruction.Structure` too.
-- Saving: `clock`, `folk`, each `Shop` and `night` have `pack()` / `unpack(d)` (for `WorldSave.keep`).
-- To look it over: `node scripts/town.cjs sheet.png [kind=castle] [views=square,street,cottage,inn,gate,keep,high,map]
-  [times=10,21.5] [seed=7] [--webgpu]` (`map` shows each townsperson where the hour has them).
+More in docs/maker-kit.md: "Towns that live".
 
 ## In real games
 
