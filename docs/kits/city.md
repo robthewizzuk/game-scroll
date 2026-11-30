@@ -26,6 +26,10 @@ Made-up cities: streets, lit buildings with rooms to walk into, traffic and peop
   the worker: a generator that yields its `WAIT` only works for a caller that comes back next frame, and a loop that runs
   one to the end would spin for ever. `Quads` keeps its lists in typed arrays that grow (`q.p.length` still works; there is
   no `q.p[i]`).
+- **The city lights its own sky.** On a Next Gen view a City gives its sky a city glow (`CITY_GLOW`: a warm horizon,
+  fill light so the dark between lamps is blue, warm light from below), joined through `sky.fromCity` as it updates;
+  `glow: false` turns it off, `glow: { colour, amount, fill, ground }` sets it. A night city wants the `'city night'` look
+  too (`v.look('city night')`: wet streets and deep puddles, rain, exposure and the eye for streets lit by lamps).
 - **Fights finish on the street.** `city.finishSpots(x, z, r)` gives gs.fight `Finishes` the bins, lamp posts and poles,
   benches, parked cars (the side towards you) and building walls near a hold; the street's spots are the same objects each
   call (a bin someone was put in stays `taken`), the walls' are made per call.

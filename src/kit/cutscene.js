@@ -11,7 +11,7 @@
 //     { at: 4, cam: [{ x: 4, y: 2, z: 4 }], look: villain, time: 2 },
 //     { at: 4.5, say: 'You should not have come back.', who: 'Kade' },
 //     { at: 5, lens: { fstop: 1.8, focus: villain, pull: .8 } },   // a Next Gen lens (v.lens): a focus pull onto Kade
-//   ], { bars: .12 });
+//   ], { bars: .12 });   // light: v (a Next Gen view): the actors lit by key lights while it plays (v.keyLight)
 //   update(dt) { if (intro.playing) { intro.update(dt); const s = intro.shot; cam.position.set(s.x, s.y, s.z); cam.lookAt(s.look.x, s.look.y, s.look.z); v.lens = intro.lens; } }
 //   down() { if (intro.playing) intro.skip(); }                    // jumps to the end, running every action it passed
 //   draw(c) { intro.drawBars(c, W, H); intro.drawLine(c, W, H); } // or draw your own from intro.bars and intro.line
@@ -69,9 +69,11 @@ export class Cutscene {
    * shake: strength + time; bars: 0..1 (letterbox height share); lens: a Next Gen view's lens from then on (v.lens:
    * f-stop, focus, pull...; null for none), read as this.lens }]. Options: bars (default letterbox), skippable.
    */
-  constructor(steps, { bars = .1, skippable = true } = {}) {
+  constructor(steps, { bars = .1, skippable = true, light = null } = {}) {
     this.steps = steps.map((s, i) => ({ ...s, at: s.at ?? 0, i, ran: false })).sort((a, b) => a.at - b.at || a.i - b.i);
     this.barsTo = bars; this.skippable = skippable; this.handlers = {};
+    // light: a Next Gen view whose key lights (v.keyLight) light the actors while it plays, faded in and out, as a film lights its actors
+    this.light = light?.keyLight ? light : null; this.actors = [...new Set(this.steps.map(s => s.actor).filter(a => a?.isObject3D))]; this.lit = null; this.litK = 0;
     this.length = Math.max(0, ...this.steps.map(s => s.at + (s.time ?? (s.say ? Math.max(2, s.say.length * .06) : 0))));
     this.reset();
   }
@@ -80,7 +82,7 @@ export class Cutscene {
   reset() { this.acting = new Map(); this.waiting = null; this.side = 0; this.t = 0; this.playing = true; this.done = false; this.bars = 0; this.line = null; this.shot = null; this.shakeLeft = 0; this.shakeAmt = 0; for (const s of this.steps) s.ran = false; this.camStep = null; this.lens = null; return this; }
   get progress() { return this.length ? Math.min(1, this.t / this.length) : 1; }
   update(dt) {
-    if (!this.playing) { this.bars = Math.max(0, this.bars - dt * 1.5 * this.barsTo); return this; }
+    if (!this.playing) { this.bars = Math.max(0, this.bars - dt * 1.5 * this.barsTo); this.keyLights(dt); return this; }
     if (!this.t && !this.prepared) {   // the lines actors speak, written to sound ahead (the built-in voice), so each starts on its step
       this.prepared = true;
       for (const s of this.steps) if (s.say != null && s.actor?.face?.say) { prepare(s.say, this.sayOpts(s)).catch(() => {}); readLine(s.say); }   // (and read for how it's meant, for the face that acts it)
@@ -108,9 +110,17 @@ export class Cutscene {
     this.shakeLeft = Math.max(0, this.shakeLeft - dt);
     if (this.shot && this.shakeLeft > 0) { const a = this.shakeAmt * prefs.motion * this.shakeLeft; this.shot.x += (Math.random() - .5) * a; this.shot.y += (Math.random() - .5) * a; }
     this.bars += (this.barsTo - this.bars) * Math.min(1, dt * 4);
+    this.keyLights(dt);
     this.cutNow = false;   // (shot.cut: true on the frame of a cut only)
     if (this.t >= this.length) this.finish();
     return this;
+  }
+  // the actors' key lights (light: a view): in over half a second as it starts, out as it ends
+  keyLights(dt) {
+    if (!this.light || !this.actors.length) return;
+    this.litK = Math.max(0, Math.min(1, this.litK + (this.playing ? 1 : -1) * dt * 2));
+    if (this.litK > 0 && !this.lit) this.lit = this.light.keyLight(this.actors, { amount: 0 });
+    if (this.lit) { this.lit.amount = this.litK; if (this.litK <= 0) { this.lit.stop(); this.lit = null; } }
   }
   start(s) {
     if (s.actor) this.direct(s);
