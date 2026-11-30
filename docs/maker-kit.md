@@ -2771,6 +2771,14 @@ so on), leather has its grain, and sleeves and trousers crease where the elbows 
 under the open sky by itself, `gs.outdoors` Marks splashes mud up the legs of someone it watches, and you can set
 any of it (`person.grime.wet = 1` after a fall in a river; `grime.clean()`). Wet dries and snow melts by themselves.
 
+**People on a town's pavements** (`human.street(seed)`): the options for one person dressed as people are today, the
+same person from the same seed on every phone: a real face, build and hair, a T-shirt or a hoodie worn loose over the
+waistband (a hoodie's hood lies on the back, drawstrings down the chest, a front pocket, ribbed cuffs and hem), a shirt
+or a blouse, jeans worn pale on the thighs and knees and stacked at the hem, or trousers, trainers or shoes, and often a
+jacket open over it (`outfit.jacket: { kind: 'denim' | 'leather' | 'bomber' | 'blazer', colour }`, with its own collar,
+buttons or zip line, pockets and hem). `human(human.street(7))`, or `human.street(7, { jacket: 1, sex: 'f' })`; any of
+human()'s options win. gs.city's pavements are twelve of them on a PC or a handheld, six with plain faces on a phone.
+
 **Standing about** (`gs.models.human` people, by themselves, close up): a person fidgets now and then (shoulders
 rolled, the neck stretched, a look down, a sigh, a swallow, a hand shaken out, a look about), and the head follows
 the eyes a moment later (`person.face.look(point)`), the body too for something far round. A glance and back:

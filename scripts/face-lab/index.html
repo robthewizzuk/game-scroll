@@ -3,7 +3,7 @@
 // The face lab for scripts/face-lab.cjs: people's faces close up, one row for each person, one column for each
 // light and view, so skin, eyes, hair and the shape of a head can be judged (and tuned) by eye under the light
 // a game might put them in. Twelve people of different ages, builds and skin unless asked otherwise.
-//   &who=0,3,7 (which of the twelve)   &kin=off (each head fitted to the one head scan, as before heritage)   &cols=sun:face,overcast:face,lamp:face,indoor:face   light:view
+//   &who=0,3,7 (which of the twelve)   &street=31,32 (people from gs.models.human.street seeds)   &kin=off (each head fitted to the one head scan, as before heritage)   &cols=sun:face,overcast:face,lamp:face,indoor:face   light:view
 //   lights: sun (a clear day), overcast (soft and even), lamp (a street lamp at night), indoor (a window to one side), back (the sun behind)
 //   views: face (three quarters, close), head (the whole head, a little further: big hair), eyes (the eyes and the lids, closest), nose (closer still: the nose and the mouth), front, side, back (from behind, three quarters), hairline (the hairline and the hair over the brow, close), bust (head and shoulders), body (the whole person)
 //   light:view:expr: that column's face set (expr: smile, or smile+squint, or browInnerUp.7+frown: shapes or face-capture movements, each at 1 or the amount after it)
@@ -47,6 +47,8 @@ try {
   const pick = Q.has('who') ? Q.get('who').split(',').map(Number) : LAB.map((_, i) => i);
   // &vary=jaw:-1,jaw:1,weight:1+muscle:1,mark=tattoo/cheekL/spiral (a row of each person for each: person.looks.set, or a mark, human-looks.js)
   if (Q.has('vary')) { const rows = []; for (const i of pick) for (const vs of ['', ...Q.get('vary').split(',')]) { LAB.push({ ...LAB[i], name: LAB[i].name + (vs ? ' ' + vs : ''), _looks: vs }); rows.push(LAB.length - 1); } pick.splice(0, pick.length, ...rows); }
+  // &street=31,32,33 (a row for each of the people gs.models.human.street draws from these seeds, as a city's pavements have them)
+  if (Q.has('street')) pick.splice(0, pick.length, ...Q.get('street').split(',').map(n => { const o = human.street(+n); LAB.push({ name: `Street ${n}: ${o.sex}, ${o.age}`, ...o }); return LAB.length - 1; }));
   if (Q.has('ref')) { LAB.push({ name: 'Scan (reference)', scan: true }); pick.push(LAB.length - 1); }
   for (const g of (Q.get('gnm') || '').split(',').filter(Boolean)) { LAB.push({ name: 'GNM ' + g, gnm: g }); pick.push(LAB.length - 1); }
   const cols = (Q.get('cols') || 'sun:face,overcast:face,lamp:face,indoor:face').split(',').map(c => { const [light, view = 'face', expr = '', pose = '', dirt = ''] = c.split(':'); return { light, view, expr, pose, dirt }; });
@@ -79,7 +81,16 @@ try {
   sheet.width = cw * WRAP; sheet.height = (ch + LABEL) * Math.ceil(cells / WRAP); const sx = sheet.getContext('2d'); document.body.append(sheet);
   sx.fillStyle = '#1c1c1e'; sx.fillRect(0, 0, sheet.width, sheet.height);
   const info = [], t0 = performance.now();
-  const optsOf = i => { const o = { ...LAB[i] }; delete o.name; delete o._looks; if (Q.has('look')) o.look = Q.get('look'); if (Q.has('gnmface')) o.gnm = Q.get('gnmface') !== 'off'; if (Q.has('strands')) o.strands = Q.get('strands') !== 'off'; if (o.hairStyle === 'bald') o.hair = null; if (Q.has('sleeves')) o.sleeves = Q.get('sleeves'); if (Q.get('kin') === 'off') o.heritage = false; if (Q.has('hs')) { const l = Q.get('hs').split(','); o.hairStyle = l[pick.indexOf(i)] || l[l.length - 1]; } if (Q.has('tex')) o.hairTexture = Q.get('tex'); return o; };
+  // &dress=street: each person in street clothes, a different set each (gs.models.human outfits: T-shirts, hoodies, jeans, trainers...)
+  const DRESS = [
+    { top: { kind: 'tee', colour: '#e8e6e0' }, legs: { kind: 'jeans', colour: '#2c3e5c' }, feet: { kind: 'trainers', colour: '#f0eee8' }, jacket: { kind: 'denim', colour: '#5a7aa4' } },
+    { top: { kind: 'hoodie', colour: '#6a6e72' }, legs: { kind: 'jeans', colour: '#1e2024' }, feet: { kind: 'trainers', colour: '#26282c', sole: '#f2f0ea' } },
+    { top: { kind: 'tee', colour: '#1c1c1e' }, legs: { kind: 'slacks', colour: '#4a4a3c' }, feet: { kind: 'shoes', colour: '#3a2414' }, jacket: { kind: 'leather', colour: '#1a1614' } },
+    { top: { kind: 'hoodie', colour: '#8a2e2a' }, legs: { kind: 'jeans', colour: '#3a5274' }, feet: { kind: 'trainers', colour: '#e0ddd4' } },
+    { top: { kind: 'tee', colour: '#c8b890' }, legs: { kind: 'jeans', colour: '#22252c' }, feet: { kind: 'trainers', colour: '#1a1a1c' }, jacket: { kind: 'bomber', colour: '#3c4a34' } },
+    { top: { kind: 'hoodie', colour: '#2a2c30' }, legs: { kind: 'slacks', colour: '#3a3c40' }, feet: { kind: 'shoes', colour: '#151515' }, jacket: { kind: 'blazer', colour: '#4a4038' } },
+  ];
+  const optsOf = i => { const o = { ...LAB[i] }; delete o.name; delete o._looks; if (Q.get('dress') === 'street') o.outfit = DRESS[pick.indexOf(i) % DRESS.length]; if (Q.has('look')) o.look = Q.get('look'); if (Q.has('gnmface')) o.gnm = Q.get('gnmface') !== 'off'; if (Q.has('strands')) o.strands = Q.get('strands') !== 'off'; if (o.hairStyle === 'bald') o.hair = null; if (Q.has('sleeves')) o.sleeves = Q.get('sleeves'); if (Q.get('kin') === 'off') o.heritage = false; if (Q.has('hs')) { const l = Q.get('hs').split(','); o.hairStyle = l[pick.indexOf(i)] || l[l.length - 1]; } if (Q.has('tex')) o.hairTexture = Q.get('tex'); return o; };
   await human.ready(pick.filter(i => !LAB[i].scan && !LAB[i].gnm).map(optsOf));
   const scan = Q.has('ref') ? await refHead(T, v) : null;
   info.push('sculpted ' + pick.length + ' in ' + Math.round(performance.now() - t0) + ' ms');
