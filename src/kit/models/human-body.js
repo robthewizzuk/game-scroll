@@ -158,7 +158,10 @@ export const hoseRows = rows => rows.map(r => {
  * knee most of the way down and a little narrower at the hem, which rests on the shoe; the calf is inside them, not shaped by them.
  */
 export function fallRows(b, kind) {
-  const LM = b.limbs, k = kind === 'jeans' ? 1 : 1.07;
+  const LM = b.limbs, k = 1.07;
+  // (jeans are cut slim: they narrow from the knee to a hem round the top of the shoe; cut as wide as trousers they read as a sack)
+  if (kind === 'jeans') return [row(.058, .054 * LM, .059 * LM, -.068 * LM, -.004, 2.3, 2.3, .098), row(.13, .056 * LM, .059 * LM, -.071 * LM, -.007, 2.3, 2.25, .098),
+    row(.27, .062 * LM, .064 * LM, -.079 * LM, -.011, 2.25, 2.2, .0978), row(.4, .0685 * LM, .071 * LM, -.086 * LM, -.011, 2.2, 2.2, .0975), row(.47, .0725 * LM, .0755 * LM, -.087 * LM, -.008, 2.2, 2.2, .097)];
   return [row(.058, .064 * LM * k, .072 * LM * k, -.079 * LM * k, -.004, 2.35, 2.3, .098), row(.13, .066 * LM * k, .071 * LM * k, -.082 * LM * k, -.007, 2.3, 2.25, .098),
     row(.27, .068 * LM * k, .071 * LM * k, -.085 * LM * k, -.011, 2.25, 2.2, .0978), row(.4, .0705 * LM * k, .073 * LM * k, -.087 * LM * k, -.011, 2.2, 2.2, .0975), row(.47, .0725 * LM, .0755 * LM, -.087 * LM, -.008, 2.2, 2.2, .097)];
 }

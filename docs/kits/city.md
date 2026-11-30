@@ -213,7 +213,7 @@ waistband (a hoodie's hood lies on the back, drawstrings down the chest, a front
 or a blouse, jeans worn pale on the thighs and knees and stacked at the hem, or trousers, trainers or shoes, and often a
 jacket open over it (`outfit.jacket: { kind: 'denim' | 'leather' | 'bomber' | 'blazer', colour }`, with its own collar,
 buttons or zip line, pockets and hem). `human(human.street(7))`, or `human.street(7, { jacket: 1, sex: 'f' })`; any of
-human()'s options win. gs.city's pavements are twelve of them.
+human()'s options win. gs.city's pavements are twelve of them on a PC or a handheld, six with plain faces on a phone.
 
 From [Worlds, craft, soft things, cards and menus](../maker-kit.md#worlds-craft-soft-things-cards-and-menus):
 
