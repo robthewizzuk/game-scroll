@@ -5,6 +5,10 @@
 # JavaScript, Python and the workflows are read without building. Java is the real Android build:
 # node_modules (Capacitor's Android library and the plugins live there), `cap sync` and a Gradle compile.
 # Results in third-party code (node_modules) are dropped before upload; only our own code is reported.
+#
+# A pull request scans only the languages it changes ("languages" below: JavaScript for .js/.ts/.mjs/.cjs/.html files,
+# Python for .py, the workflows for .github/, Java for android/ and the plugins' Android code); main, the Monday run and
+# "Run workflow" scan all four, so every alert is still found on main.
 name: CodeQL
 
 on:
@@ -26,7 +30,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  languages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Which languages changed
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          all='[{"language":"actions","build-mode":"none"},{"language":"javascript-typescript","build-mode":"none"},{"language":"python","build-mode":"none"},{"language":"java-kotlin","build-mode":"manual"}]'
+          if [ "$EVENT" != pull_request ]; then echo "matrix={\"include\":$all}" >> "$GITHUB_OUTPUT"; exit 0; fi
+          files=$(git diff --name-only "origin/$BASE...HEAD")
+          pick() { echo "$files" | grep -qE "$2" && echo "$1" || true; }
+          echo "$all" | jq -c --arg want "$(pick actions '^\.github/'; pick javascript-typescript '\.(m?js|cjs|ts|html)$'; pick python '\.py$'; pick java-kotlin '^(android/|plugins/[^/]+/android/)|\.(java|kt|gradle)$')" \
+            '{include: [.[] | select(.language as $l | $want | split("\n") | index($l))]}' | sed 's/^/matrix=/' >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+
   analyze:
+    needs: languages
+    if: needs.languages.outputs.matrix != '{"include":[]}'
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-24.04  # pinned: move to a newer image on purpose, not when ubuntu-latest flips
     timeout-minutes: 30
@@ -36,16 +65,7 @@ jobs:
       security-events: write
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - language: actions
-            build-mode: none
-          - language: javascript-typescript
-            build-mode: none
-          - language: python
-            build-mode: none
-          - language: java-kotlin
-            build-mode: manual
+      matrix: ${{ fromJSON(needs.languages.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
 

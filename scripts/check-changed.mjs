@@ -49,6 +49,9 @@ const PARTS = {
   // the feed, the link code and the games catalogue; and the web version (src/web.js, the board kit's AR chip, Settings,
   // the QA panel from the logo and My games)
   'share-link': 'src/(main|share|remote|web|settings|style|qa|mygames)\\.(js|css)|src/kit/tabletop\\.js|scripts/(share-link|build-games|web-test)\\.mjs|index\\.html|vite\\.config\\.js',
+  // the way the store apps run a game, streamed from the games host (src/remote.js): the streamed test plays the sample
+  // of games too (the "play" jobs; the changed games are always played streamed)
+  stream: 'src/(remote|game-modules|gamescroll|gs-[a-z0-9-]+|main|starts)\\.js|src/kit/lazy\\.js|scripts/(build-games|stream-smoke)\\.|vite\\.config\\.js',
   // the desktop app's built-in voice (Phonon 31M), its file, casting and the speech path in sound.js
   talk: 'src/kit/(talk|talk-worker|talk-pack|talk-files|pocket-tts|gemm|voices|voice-fx|voice-pitch|voice-human|say-words|sound|cutscene)\\.js|src/desktop\\.js|scripts/(talk-pack\\.|talk-test\\.)|vite\\.config\\.js',
 };
@@ -165,9 +168,9 @@ if (!files.length) process.exit(0);
 const slow = SLOW.filter(s => P.parts[s.part]).map(s => ({ ...s }));
 let sample = [];
 if (P.shared.length) {
-  const picked = (await sh('node scripts/pick-games.mjs 3')).out.split(/\s+/).filter(Boolean); sample = [...new Set([...picked, ...P.games])];
-  const sweep = sample.filter(sweepable);
-  slow.unshift({ job: 'play', github: '3 machines, 3 to 6 min each', why: `shared code changed, so ${sample.length} engine-heavy games are played`, run: ['npm run build:bundled', `node scripts/smoke.cjs ${sample.join(' ')}`, `node scripts/stream-smoke.mjs ${sample.join(' ')}`, `node scripts/fold.cjs ${sample.join(' ')}`, ...(sweep.length ? [`node scripts/sweep.cjs ${sweep.join(' ')}`] : [])] });
+  const picked = (await sh(`node scripts/pick-games.mjs 3 --changed ${P.shared.join(' ')}`)).out.split(/\s+/).filter(Boolean); sample = [...new Set([...picked, ...P.games])];
+  const sweep = sample.filter(sweepable), streamed = P.parts.stream ? sample : P.games;
+  if (sample.length) slow.unshift({ job: 'play', github: `${count(Math.min(3, Math.ceil(sample.length / 8)), 'machine')}, 3 to 6 min each`, why: `shared code changed, so ${count(picked.length, 'engine-heavy game')} that use it ${picked.length === 1 ? 'is' : 'are'} played`, run: ['npm run build:bundled', `node scripts/smoke.cjs ${sample.join(' ')}`, ...(streamed.length ? [`node scripts/stream-smoke.mjs ${streamed.join(' ')}`] : []), `node scripts/fold.cjs ${sample.join(' ')}`, ...(sweep.length ? [`node scripts/sweep.cjs ${sweep.join(' ')}`] : [])] });
 }
 if (P.ar) slow.push({ job: 'ar', github: 'in the play job', run: ['npm run build:bundled', 'node scripts/ar-floor.cjs'] });
 
