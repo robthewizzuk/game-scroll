@@ -5764,6 +5764,7 @@ export interface CityPart {
     /** Neon tubes and lit shop signs light what is round them at night (default: on WebGPU, where the lights are clustered; true: on WebGL too, where they take the few lights from the street lamps; false: they only glow). */ signs?: boolean;
     /** The weather the city is out in (default: the gs.sky Weather the game made): its gutters and steam read it, and its full people are watched for rain. */ weather?: Loose;
     /** Umbrellas up over a little over half the people walking or waiting in the rain (Next Gen, with the crowd; default true). */ brollies?: boolean;
+    /** What each district sells, made by gs.models.generate a piece a frame and set out on its market stalls' trays and on stands in front of its shops, with its shop signs' names to go with it (default false; needs dress). Call gs.models.generate.load() in make() so the card waits for what makes them. */ wares?: boolean;
     /** How many of the nearest people are full people (gs.models humans with Reactions; default by the machine: 3 on a fast phone, 20 on a PC or the Ally; the budget governor's 'full people' thins them). */ full?: number;
     /** Street dressing and depth on the fronts (ledges, balconies, shop signs with made-up names, kerbs, drains, name signs, bins, wires, roof huts...; default true). */ dress?: boolean;
     /** Parked cars along the kerbs wide enough for them, solid to collide() (default: on a Next Gen view). */ parked?: boolean;
@@ -6056,6 +6057,8 @@ export interface CityWorld {
     /** The hawkers behind the market stalls (crowd members, Next Gen). */ hawks: Loose[];
     /** The umbrellas (Next Gen): n up this frame. */ brollies: { n: number; mesh: Loose } | null;
     /** The full people now. */ fulls: Set<CityPerson> };
+  /** The district's wares (wares: true), else null: what it sells (plan: six trades of three things each, its sixteen shop names), done once every thing is made and set out, info: { made, copies, kinds, steps, most (its longest step, ms), ms, words }, the props kinds it made ('ware:' + word, 'ware-stand'). */
+  wares: { plan: { seed: number; style: string; trades: { key: string; words: string[]; stand: boolean }[]; names: string[]; shops: { name: string; trade: string }[] }; done: boolean; failed: unknown; info: { made: number; copies: number; kinds: number; steps: number; most: number; ms: number; words: number; parts: Record<string, number> }; kinds: string[]; spots: { spots: { word: string; x: number; y: number; z: number; w: number; d: number; rot: number }[]; stands: { x: number; y: number; z: number; rot: number; n: [number, number]; k: number }[] } } | null;
   /** What happened last frame (crashes, wrecks, knocks, calls, bangs, and anything a game or kit added with event()). */
   events: CityEvent[];
   /** Adds something that happened, for everything that reads city.events next frame. */

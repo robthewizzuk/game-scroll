@@ -73,6 +73,19 @@ Made-up cities: streets, lit buildings with rooms to walk into, traffic and peop
   watch, some filming (`'film'`), some cheering (`'cheer'`); call it again to keep them. On a PC or the Ally the nearest
   twenty are full people (`full`, three on a fast phone), and the governor's `full people` step thins them. The ring's
   list is `people.gathering`: `people.ring(b)` is a block's pavement, so don't name anything of People `ring`.
+- **A city the generator fills (step 17).** `wares: true` (with `dress`) gives each district its own trades by its style
+  and seed (`city-wares.js` `districtWares`: six of fifteen, three things each, sixteen made-up shop names such as
+  "Venett's Noodles"); the shop signs are cut from a picture of the district's own names (`signAtlasSteps(names)`, a
+  material a district: `'signs:' + names`), and `shopLayout(b)` says where each sign is, as `dressShops` draws it. Each
+  thing is made by `gs.models.generate.make` (workers, its own few ms a frame), then baked in a worker (`city-wares-bake.js`,
+  job `'wares'`: its points placed, coloured by its material and its picture read small, welded, a near copy of 600
+  triangles and two simpler ones, none past 60 m) into a `gs.props` kind in the plain material, so on WebGPU it joins the
+  street's merged draw. Copies go on every stall's four trays (low crates) and on a stand out from each shop whose trade
+  sets one out (`waresSpots`). `Wares.step()` runs from `update()` within `WARES.share` (3 ms). Traps: a made thing's
+  materials are white with a 256 x 256 canvas picture (in node: the recipe colour, no picture), so its colour is read per
+  point from the picture at its uv, not from `material.color`; reading that canvas on the main thread took 12 ms, so it is
+  copied small with `createImageBitmap` first; the first `generate.load()` is a 50 ms task, so a game loads it in make().
+  The wares page tells a pause the collector took (the heap smaller after it) from the wares' own work.
 - **Tests run as a low phone.** Headless Chromium draws with SwiftShader, which `phoneClass()` calls low: pin `speed.klass = 'high'` in a test page to see what a good phone sees (the facade pictures, skins).
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->

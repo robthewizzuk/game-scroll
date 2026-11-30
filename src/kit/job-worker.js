@@ -15,6 +15,7 @@ import { agedArrays } from './models/wear.js';
 import { gridPartOfPlan, thinReady as creatureReady } from './models/creature-shapes.js';
 import { Shape, Path, ExtrudeGeometry, ShapeGeometry } from 'three';
 import { normals8 } from './slim-core.js';
+import { bakeArrays, bakeReady } from './city-wares-bake.js';
 
 const JOBS = {
   // a city chunk's meshes slimmed (slim.js slimLists / slimPut): each one's normals in 8 bits, its colours as half floats
@@ -39,6 +40,8 @@ const JOBS = {
   wear: d => agedArrays(d),
   // a part of a creature's grid (creature.js: a sculpt shared between workers; null where there is no WebAssembly measure)
   creatureGrid: ({ job, part, of }) => creatureReady.then(() => gridPartOfPlan(job, part, of)),
+  // a made thing baked into one mesh of coloured points and its simpler copies (city-wares-bake.js, for gs.city's wares)
+  wares: d => bakeReady.then(() => bakeArrays(d), () => bakeArrays(d)),
   // a vehicle's shape: its plan and its surfaces' geometry (vehicle-plan.js, for gs.models.vehicle)
   vehicle: d => plannedArrays(d),
   // a sound rendered into buffers: a gunshot's take, a gun's click, a place's tail (gunshots.js), a film score's stem (score.js)
