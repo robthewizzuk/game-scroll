@@ -66,6 +66,16 @@ hero has walked to `walkTo(spot)`. `combine(a, b)` for items in the bag, `flag(k
 `map()` / `drawMap(c, x, y)` for the rooms seen, `save` / `load`. Use an `Inventory` as the bag for
 slots and limits, and `gs.story` for conversations.
 
+From [Action and adventure kits](../maker-kit.md#action-and-adventure-kits):
+
+**Acting what they say** (`gs.models.human` people, by themselves, close up): a line said through `person.face` (`face.say`,
+a cutscene step, a `gs.story` Talk line) is read for how it is meant (`gs.characters.readLine(text)`: its feeling, stressed
+words, a question, a doubt, a no, a yes, a hesitation) and acted as it is heard. The brows go up with the voice's pitch and on the
+stressed words (down in anger), and the head nods on stressed words, more as the voice gets louder. A question tilts the head,
+a doubt shrugs, a no shakes the head a little, and the line's feeling comes up on the face. The eyes leave the one spoken to
+now and then and come back. Someone whose eyes are on a speaker listens: they nod now and then, blink at phrase ends and show a
+little of the speaker's feeling. `person.act.on = false` turns it off; `person.act.amount` makes it bigger or smaller (1).
+
 ## In real games
 
 1 game uses it (`node scripts/examples.mjs gs.story` lists them). The shortest:

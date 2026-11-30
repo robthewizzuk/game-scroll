@@ -1,0 +1,131 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#222">
+<script type="module">
+// Two people talking, filmed frame by frame for scripts/acting-film.cjs, before and after faces that act (models/human-act.js):
+// a gs.cutscene talk() of six lines, each said in the built-in voice (written first, then played on the film's own clock so every
+// frame is where the sound is), with ?mode=today (the face as it was: the mouth by the letters, timed by the words, no acting) or
+// ?mode=acting (the mouth by the sound, and each person acting their lines and listening to the other's).
+//   ?mode=today|acting &cell=480x270 &fps=24 &gpu (WebGPU) &lines=3 (only the first three)
+// window.frame() steps the film's clock a frame on and returns it drawn, as a JPEG data URL (null once it has ended); then
+// window.sound() is the whole film's sound as 16-bit samples (base64) at window.film.rate, and window.film.lines when each was said;
+// window.takes() the lines' sound as made here, which the other film is handed (window.__takes) so both have the same takes.
+import gs, { loadParts } from '../../src/gamescroll.js';
+import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
+import { mouthTrack, marksFrom } from '../../src/kit/voice-fx.js';
+import { visemes } from '../../src/kit/skin.js';
+const Q = new URLSearchParams(location.search), GPU = Q.has('gpu'), ACT = Q.get('mode') !== 'today', FPS = +(Q.get('fps') || 24);
+setGpuPick(GPU ? 'webgpu' : 'webgl');
+try {
+  await loadParts();
+  if (GPU && !await prepareGPU()) throw new Error('WebGPU did not start in this browser');
+  const T = gs.THREE, talkKit = await import('../../src/kit/talk.js');
+  if (!await talkKit.readyNow()) throw new Error('the built-in voice did not load (ml-cache/ needs the voice file: npm run talk-test makes it)');
+  const [cw, ch] = (Q.get('cell') || '480x270').split('x').map(Number);
+  window.__hd.force = 2; window.__hd.upscale = false;
+  const v = new gs.hd.HDView({ bg: '#9db4c8', fog: 0, env: .5, amb: .32 }), cell = document.createElement('canvas'); cell.width = cw; cell.height = ch; const cx = cell.getContext('2d');
+  const sun = gs.hd.sun('#fff0d6', 1.6, 8, [.5, .9, .6]); v.scene.add(sun, sun.target); v.sun = sun;
+  const pbr = gs.hd.pbr, box = (w, h, d, c, x, y, z) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), pbr(c, { rough: .9 })); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; v.scene.add(m); return m; };
+  box(30, .2, 30, '#7c7466', 0, -.1, 0); box(6, 2.8, .3, '#a99a80', 0, 1.4, -1.6); box(.5, 1.05, .5, '#6a4a30', 1.3, .52, .4); box(.3, 2.8, 6, '#9a8c74', -2.4, 1.4, .4);
+  const looks = [{ seed: 'mara-2', sex: 'f', look: 'real', hair: '#3a2416', hairStyle: 'bun', outfit: { top: { kind: 'blouse', colour: '#7a3048' }, legs: { kind: 'trousers', colour: '#3a3a44' }, feet: { kind: 'shoes', colour: '#2a2020' } } },
+    { seed: 'kade-7', sex: 'm', look: 'real', outfit: { top: { kind: 'jacket', colour: '#3a4a5a' }, legs: { kind: 'trousers', colour: '#2a2a30' }, feet: { kind: 'boots', colour: '#2a1e14' } } }];
+  await gs.models.human.ready(looks);
+  const [mara, kade] = looks.map(o => gs.models.human(o));
+  mara.position.set(0, 0, 0); kade.position.set(0, 0, 1.15); kade.rotation.y = Math.PI;
+  for (const h of [mara, kade]) { v.scene.add(h); h.act.on = ACT; h.updateMatrixWorld(true); }
+  const LINES = [
+    { actor: mara, say: 'You came back. I honestly never thought you would.', voice: 'gs-voice:maeve', who: 'Mara' },
+    { actor: kade, say: 'Neither did I. Is the boat still here?', voice: 'gs-voice:hugh', who: 'Kade' },
+    { actor: mara, say: 'Maybe. Why do you want to know?', voice: 'gs-voice:maeve', who: 'Mara', shot: 'close' },
+    { actor: kade, say: "No! I told you, I'm never going back to that place.", voice: 'gs-voice:hugh', who: 'Kade' },
+    { actor: mara, say: 'Well... I suppose we could try the old road. Together?', voice: 'gs-voice:maeve', who: 'Mara' },
+    { actor: kade, say: 'Yes. Thank you, really. That means a lot.', voice: 'gs-voice:hugh', who: 'Kade', shot: 'close' },
+  ].slice(0, +(Q.get('lines') || 6));
+  // each line written to sound first (all of its pieces), with its mouth, pitch and word marks, as sound.js keeps them for heard()
+  const clips = new Map();
+  const b64 = a => { const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
+  const unb64 = (s, T) => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new T(u.buffer); };
+  for (const l of LINES) {
+    const t = window.__takes?.[l.say];   // (a take handed over from the other film: the same sound in both)
+    let x, rate, pitch;
+    if (t) { x = unb64(t.x, Float32Array); rate = t.rate; pitch = unb64(t.pitch, Float32Array); }
+    else {
+      let pc = await talkKit.speak({ text: l.say, voiceURI: l.voice, fresh: true }); if (!pc) throw new Error('no sound for: ' + l.say);
+      const parts = []; for (; pc; pc = pc.last ? null : await pc.more) parts.push(pc);
+      rate = parts[0].rate; const n = parts.reduce((a, p) => a + p.samples.length, 0), F = Math.ceil(n / rate / .02); x = new Float32Array(n); pitch = new Float32Array(F);
+      let o = 0; for (const p of parts) { x.set(p.samples, o); if (p.pitch) for (let f = 0; f < p.pitch.length; f++) { const g = Math.round((o / rate + f * p.phop) / .02); if (g < F) pitch[g] = p.pitch[f]; } o += p.samples.length; }
+    }
+    const m = mouthTrack(x, rate), marks = marksFrom(l.say, x, rate);
+    clips.set(l.say, { x, rate, m, pitch, marks, seconds: x.length / rate });
+  }
+  window.takes = () => Object.fromEntries([...clips].map(([k, c]) => [k, { x: b64(c.x), rate: c.rate, pitch: b64(c.pitch) }]));
+  // the people say their lines on the film's clock: the mouth (and in acting, the body) as heard at that moment of the clip
+  let now = 0; const LEAD = .04;
+  const heardAt = (c, t) => {
+    t += LEAD; if (t < 0) return { level: 0, hiss: 0, at: 0, heard: false, pitch: 0 };
+    const f = t / c.m.hop, i = Math.floor(f), k = f - i, ok = i >= 0 && i + 1 < c.m.open.length;
+    const level = ok ? c.m.open[i] + (c.m.open[i + 1] - c.m.open[i]) * k : 0, hiss = ok ? c.m.hiss[i] + (c.m.hiss[i + 1] - c.m.hiss[i]) * k : 0;
+    const w = c.marks; let j = -1; for (let q = 0; q < w.length && w[q + 1] <= t; q += 2) j = q;
+    let at = 0; if (j >= 0) { const nextAt = j + 2 < w.length ? w[j + 2] : c.text.length, nextT = j + 2 < w.length ? w[j + 3] : c.seconds; at = w[j] + (nextAt - w[j]) * Math.max(0, Math.min(1, (t - w[j + 1]) / Math.max(.02, nextT - w[j + 1]))); }
+    return { level: Math.max(0, level), hiss, at, heard: true, pitch: c.pitch[Math.floor(t / .02)] || 0 };
+  };
+  const playing = [];   // [{ person, clip, from }] (from: the film time its sound starts)
+  for (const p of [mara, kade]) {
+    // (talking while its sound plays, in both films: so the scene's lines start at the same moments in each, under the one sound)
+    Object.defineProperty(p.face, 'talking', { get: () => playing.some(q => q.p === p && now - q.from < q.c.seconds + .05) });
+    p.face.say = (text, o = {}) => {
+      const c = clips.get(text); c.text = text; const face = p.face, from = now + .15;   // (a moment to start, as the voice has)
+      const line = { v: visemes(text, o), t: 0, i: 0, text: String(text), started: false, p: null, onStart: null };
+      const done = Promise.resolve(true);
+      // today: no sound to follow (the mouth by the letters, put to each word as it is heard, as the voice's word marks did); acting: the sound
+      line.p = ACT ? Object.assign(done, { heard: () => heardAt(c, now - from) }) : done;
+      face.line = line; playing.push({ p, c, from, line, mark: 0 });
+      p.act?.begin(text, face);
+      return line.p;
+    };
+  }
+  const film = new gs.cutscene.Cutscene(gs.cutscene.talk(LINES, { gap: .45 }), { bars: .1, skippable: false });
+  v.cam.fov = 34; v.cam.aspect = cw / ch; v.cam.near = .05; v.cam.far = 200; v.cam.updateProjectionMatrix();
+  const dt = 1 / FPS, sub = 4;   // (the people and the scene stepped four times a frame)
+  const step = () => {
+    for (let s = 0; s < sub; s++) {
+      const d = dt / sub; now += d;
+      for (const q of playing) {
+        if (q.line !== q.p.face.line) continue;
+        const t = now - q.from;
+        if (!ACT && t >= 0) {   // today: the letters run from the moment the line is said, put to each word as it is heard (Face.say's onWord, as it was)
+          const w = q.c.marks; while (q.mark < w.length && w[q.mark + 1] <= t) { const at = w[q.mark]; q.line.started = true; const k = q.line.v.findIndex((x, j) => j >= at); if (k >= 0 && k < q.line.v.length) q.line.t = q.line.v[k].t; q.mark += 2; }
+        }
+        if (t >= q.c.seconds + .05) q.p.face.line = null;   // (its sound has played out)
+      }
+      film.update(d);
+      for (const h of [mara, kade]) { h.updateMatrixWorld(true); h.rig.update(d); }
+    }
+  };
+  // warm up: the people settled and stood, before the film starts
+  for (let i = 0; i < 40; i++) for (const h of [mara, kade]) { h.updateMatrixWorld(true); h.rig.update(1 / 30); }
+  // the film frame by frame: window.frame() steps the clock a frame on and draws it, null once the scene has ended (and a moment more)
+  window.film = { fps: FPS, rate: clips.get(LINES[0].say).rate, mode: ACT ? 'acting' : 'today', backend: GPU ? 'WebGPU' : 'WebGL' };
+  let tail = 0, n = 0;
+  window.sound = () => {
+    window.film.lines = playing.map(q => ({ who: q.p === mara ? 'Mara' : 'Kade', from: +q.from.toFixed(3), seconds: +q.c.seconds.toFixed(3), text: q.line.text }));
+    const rate = window.film.rate, N = Math.ceil(n / FPS * rate), out = new Int16Array(N);
+    for (const q of playing) { const o = Math.round(q.from * rate); for (let i = 0; i < q.c.x.length && o + i < N; i++) out[o + i] = Math.max(-32767, Math.min(32767, q.c.x[i] * 32767 * .9)); }
+    let s = ''; const b = new Uint8Array(out.buffer); for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s);
+  };
+  window.ready = true;
+  window.frame = async () => {
+    if (!film.playing && ++tail > FPS * .8 || n > FPS * 90) return null;
+    step(); n++;
+    const f = { shot: film.shot, line: film.line };
+    if (f.shot) { v.cam.position.set(f.shot.x, f.shot.y, f.shot.z); v.cam.lookAt(f.shot.look.x, f.shot.look.y, f.shot.look.z); }
+    v.cam.updateMatrixWorld(); v.render(cx, cw, ch);
+    const c = document.createElement('canvas'); c.width = cw; c.height = ch; const g = c.getContext('2d'); g.drawImage(cell, 0, 0);
+    if (f.line) {
+      g.font = `600 ${Math.round(ch * .055)}px sans-serif`; g.textAlign = 'center'; const t = (f.line.who ? f.line.who + ': ' : '') + f.line.text;
+      g.fillStyle = 'rgba(0,0,0,.6)'; g.fillText(t, cw / 2 + 1, ch * .93 + 1); g.fillStyle = '#fff'; g.fillText(t, cw / 2, ch * .93);
+    }
+    g.font = `700 ${Math.round(ch * .05)}px sans-serif`; g.textAlign = 'left'; g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 0, ch * .62, ch * .085); g.fillStyle = ACT ? '#ffd25a' : '#ddd';
+    g.fillText(ACT ? 'Acting' : 'Today', 8, ch * .062);
+    return c.toDataURL('image/jpeg', .9);
+  };
+} catch (e) { window.ready = true; window.error = String(e && e.stack || e); }
+</script>

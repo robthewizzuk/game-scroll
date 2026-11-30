@@ -44,6 +44,7 @@ From `src/gamescroll.d.ts` (`PosesPart`), where every option and field is descri
   - `breath?: BreathT` A gs.models.human person's breathing and soft flesh (the same as person.breath); update() steps it.
   - `grime?: GrimeT` A gs.models.human person's wet, mud, dust and snow (the same as person.grime): drawn on WebGPU.
   - `idle?: IdleT` A gs.models.human person standing about: fidgets, the head after the eyes, glances, gestures (the same as person.idle).
+  - `act?: ActT` A gs.models.human person acting what they say, and listening (the same as person.act).
   - `steps?: boolean` Steps that are really taken (gs.models.human people; on by itself): in the poses that stand on the ground (the lifelike walks and runs, standing easy, and your own added with { ground: true }) a foot stays where it…
   - `readonly stride?: { readonly feet: { readonly down: boolean; readonly landed: boolean }[]; plan: boolean } | null` The feet as they stand (people with steps): feet[0] the left, feet[1] the right; landed is true on the update a foot touches the ground (a footstep sound), down while it stands.
   - `readonly lead?: { amount: number; reset(): void } | null` The eyes and the head go first into a turn (gs.models.human people; on by itself): the eyes flick round, the head follows, then the rib cage, and the hips and feet come last.

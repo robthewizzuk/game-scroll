@@ -2008,6 +2008,8 @@ export interface CharactersPart {
   /** Mouth shapes over time for a line of speech. */
   visemes(text: string, o?: { rate?: number }): { t: number; ch: string; open: number; wide: number; round: number }[] & { end: number };
   FACE_SHAPES: string[];
+  /** How a line of dialogue is meant, read from its words on the device: feeling, stress, question, doubt, no, yes, hesitation (cheap; the last 64 kept). */
+  readLine(text: string): LineReading;
   /**
    * People who react physically: one for each character on a gs.poses rig (figure(), person(), gs.models.human()).
    * It flinches where it is hit, steps to keep its balance when shoved, puts its hands out against a wall it
@@ -2111,7 +2113,7 @@ export interface ReactionsT {
 export interface SayOptions { pitch?: number; rate?: number; volume?: number; lang?: string | string[]; voice?: SayVoice | null; onWord?: (at: number) => void; size?: number | null; fx?: SayFx | null; respell?: Record<string, string> | null; lively?: number | null; fresh?: boolean; casual?: number; after?: SayAfter | null; mood?: SayMood | null; take?: number | null; effort?: number | null; breaths?: number | null; sounds?: boolean; /** Sung on a tune (built-in voice): [midi, at, len] a syllable (syllables()), at and len in seconds from the line's start. */ sing?: SayTune | null }
 export type SayTune = Array<[number, number, number] | { midi: number; at: number; len: number }> | { notes: Array<[number, number, number] | { midi: number; at: number; len: number }>; vibrato?: number };
 /** A mouth for a line as it is heard: level how open (0..1, from the sound), hiss (0..1: s, f, sh), at the place in the text being said, heard: its first sound has played. */
-export interface SayHeard { level: number; hiss: number; at: number; heard: boolean }
+export interface SayHeard { level: number; hiss: number; at: number; heard: boolean; /** The voice's pitch now (Hz; 0 unvoiced, or where it isn't known: only the built-in voice gives it). */ pitch: number }
 /** gs.sound.say()'s promise (true once it was said), and heard(): its mouth now, or null where the phone's voice says it. */
 export type SaidLine = Promise<boolean> & { heard(): SayHeard | null };
 export interface FaceT {
@@ -2200,6 +2202,48 @@ export interface IdleT {
   readonly doing: string | null;
   /** Back to rest: no fidget, glance or gesture. */
   stop(): IdleT;
+}
+/**
+ * A gs.models.human person acting what they say and listening (person.act), close up, with nothing to call: each line said through the
+ * face is read for how it is meant (gs.characters.readLine) and played as it is heard: the brows with the voice's pitch and on the
+ * stressed words (down in anger), a nod on each stressed word, bigger as it gets louder, a tilted head and lifted brows at a question,
+ * a shrug at a doubt, a small shake at a no, a nod at a yes, the line's feeling on the face, and the eyes away now and then as a phrase
+ * starts (up to think, down in sorrow). One whose eyes are on someone speaking nods now and then, blinks at the ends of phrases, lifts
+ * the brows at a question and shows a little of the speaker's feeling.
+ */
+export interface ActT {
+  /** false: no acting (the face and body as they were: eyes, mouth and the game's own moods only). */
+  on: boolean;
+  /** How big it all is (1): .5 a quiet, held-in person, 1.5 a big one. */
+  amount: number;
+  /** false: no nods, blinks or feeling while someone else speaks. */
+  listens: boolean;
+  /** True while this person is saying a line. */
+  readonly speaking: boolean;
+  /** The feeling on the face now (a face shape: smile, angry, sad, fear, surprise) and how much of it. */
+  readonly mood: string | null; readonly moodA: number;
+  /** Back to rest. */
+  stop(): ActT;
+}
+/** How a line is meant (gs.characters.readLine): read from its words on the device, with rules (not a learned model). */
+export interface LineReading {
+  text: string;
+  /** The feeling: a voice's mood name (happy, angry, sad, scared) or surprise; null for calm. */
+  mood: 'happy' | 'angry' | 'sad' | 'scared' | 'surprise' | null;
+  /** The face shape for it: smile, angry, sad, fear, surprise. */
+  face: string | null;
+  /** How strong, 0..1. */
+  amount: number;
+  /** Each feeling's score. */
+  score: Record<'happy' | 'angry' | 'sad' | 'scared' | 'surprise', number>;
+  /** Where in the text each is said ([places]), or false: a question (near its end), a hesitation, a doubt, a no, a yes. */
+  ask: number[] | false; think: number[] | false; doubt: number[] | false; deny: number[] | false; agree: number[] | false;
+  /** The stressed words: from at to end in the text, w 0..1. */
+  stress: { at: number; end: number; w: number }[];
+  /** Where each phrase ends in the text. */
+  phrases: number[];
+  /** How loud it is written (marks and capitals), 0..1. */
+  loud: number;
 }
 export interface LiveFaceT extends FaceT {
   set(name: LiveShape, amount?: number): LiveFaceT;
@@ -4004,11 +4048,20 @@ export interface MissionsPart {
  * focus now), stops (the exposure it adds).
  */
 export interface Lens { fstop?: number; focal?: number; focus?: number | 'auto' | P3 | Loose; spot?: [number, number]; pull?: number; blades?: number; turn?: number; bokeh?: number; max?: number; blur?: number; sensor?: number; shutter?: number; iso?: number | 'auto'; ev?: number; key?: number; night?: number; speed?: number; readonly at?: number; readonly stops?: number }
-export interface CutsceneStep { /** A person it directs: walk to { x, z } at speed, turn (an angle or a point), look (a point or thing; null: free), play (a gesture or move), mood + amount, and say in voice with the mouth moving. */ actor?: Loose; walk?: { x: number; z: number }; speed?: number; turn?: number | P3; play?: string; mood?: string; amount?: number; voice?: SayVoice | null; pitch?: number; rate?: number; fx?: SayFx | null; size?: number; at?: number; cam?: P3[]; look?: P3 | ((t: number) => P3); time?: number; ease?: 'linear' | 'in' | 'out' | 'inOut'; say?: string; who?: string; /** The voice's mood for say (a smile on the step is said happy). */ sayMood?: SayMood; do?: (c: Loose) => void; shake?: number; bars?: number; /** a Next Gen lens from then on (the game sets v.lens = cutscene.lens), null for none */ lens?: Lens | null }
+export interface CutsceneStep { /** A person it directs: walk to { x, z } at speed, turn (an angle or a point), look (a point or thing; null: free), play (a gesture or move), mood + amount, and say in voice with the mouth moving. */ actor?: Loose; walk?: { x: number; z: number }; speed?: number; turn?: number | P3; play?: string; mood?: string; amount?: number; voice?: SayVoice | null; pitch?: number; rate?: number; fx?: SayFx | null; size?: number; at?: number; cam?: P3[]; look?: P3 | ((t: number) => P3); time?: number; ease?: 'linear' | 'in' | 'out' | 'inOut'; say?: string; who?: string; /** The voice's mood for say (a smile on the step is said happy). */ sayMood?: SayMood; do?: (c: Loose) => void; shake?: number; bars?: number; /** a Next Gen lens from then on (the game sets v.lens = cutscene.lens), null for none */ lens?: Lens | null;
+  /** The one this line is said to (with actor and say): eye to eye, each on the other's face; they listen (person.act). */ to?: Loose;
+  /** A shot for this line, of its actor speaking to `to`: 'over' (the listener's shoulder) | 'close' | 'two' | 'wide' | 'none'; side: 1 or -1, which side of the two the camera keeps to (the first shot's holds). */ shot?: 'over' | 'close' | 'two' | 'wide' | 'none'; side?: number;
+  /** true: the scene holds before the next step while this line is still being said, and moves on gap seconds (.35) before it once it ends. */ wait?: boolean; gap?: number }
 export interface CutscenePart {
   along(points: P3[], u: number): P3;
+  /**
+   * Two (or more) people talking, as steps: each line said to the one it is said to (to; else the last who spoke to them, or the other of the two),
+   * eye to eye, waiting while it is said, the next following it by gap (.35 s), and a shot each ('two' first, then 'over'; a line's own shot, or
+   * shots: false) from one side of the two. pause: seconds before a line. Any step option goes on a line (voice, mood, who...).
+   */
+  talk(lines: (CutsceneStep & { actor: Loose; say: string; pause?: number })[], o?: { at?: number; gap?: number; shots?: boolean; side?: number }): CutsceneStep[];
   Cutscene: new (steps: CutsceneStep[], o?: { bars?: number; skippable?: boolean }) => On<Loose> & {
-    playing: boolean; done: boolean; bars: number; line: { text: string; who: string | null } | null; shot: { x: number; y: number; z: number; look: P3 } | null; readonly progress: number; /** the lens the last lens step set (for v.lens) */ lens: Lens | null;
+    playing: boolean; done: boolean; bars: number; line: { text: string; who: string | null } | null; shot: { x: number; y: number; z: number; look: P3; /** true on the frame of a cut (a step's shot): view.cut() then */ cut?: boolean } | null; readonly progress: number; /** the lens the last lens step set (for v.lens) */ lens: Lens | null;
     /** What an actor is doing, for its rig: person.rig.update(dt, cut.motion(person)). */ motion(person: Loose): { speed?: number };
     update(dt: number): Loose; skip(): Loose; reset(): Loose; drawBars(c: CanvasRenderingContext2D, w: number, h: number, colour?: string): void; drawLine(c: CanvasRenderingContext2D, w: number, h: number, o?: Loose): void;
   };
@@ -4440,6 +4493,8 @@ export interface RigT {
   grime?: GrimeT;
   /** A gs.models.human person standing about: fidgets, the head after the eyes, glances, gestures (the same as person.idle). */
   idle?: IdleT;
+  /** A gs.models.human person acting what they say, and listening (the same as person.act). */
+  act?: ActT;
   /**
    * Steps that are really taken (gs.models.human people; on by itself): in the poses that stand on the ground (the lifelike walks and runs, standing easy,
    * and your own added with { ground: true }) a foot stays where it was put down while the body goes on over it, footfalls follow the way the body really

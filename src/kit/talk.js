@@ -168,7 +168,7 @@ export async function speak({ text, voiceURI = '', rate = 1, pitch = 1, lively =
   waiting.set(id, { keep, put(m, last) {
     if (!m) { cur.put(null); return; }
     const nxt = last ? null : link();
-    cur.put({ ok: true, samples: m.pcm, rate: Math.round(RATE * pitch), text: m.text || '', last: !!last, kept: m.speed === 99, more: nxt ? nxt.p : Promise.resolve(null) });
+    cur.put({ ok: true, samples: m.pcm, rate: Math.round(RATE * pitch), text: m.text || '', last: !!last, kept: m.speed === 99, more: nxt ? nxt.p : Promise.resolve(null), pitch: m.pitch || null, phop: m.pitch ? m.phopN / Math.round(RATE * pitch) : 0 });
     if (nxt) cur = nxt;
   } });
   worker.postMessage({ type: 'say', id, text: String(text), voice, lang: String(lang || 'en-GB'), tempo: rate / pitch, lively, seed, ahead: !!keep, act: actOf(act) });

@@ -9,7 +9,7 @@
 // (close up only: further off the face's bones stand in as the head), so there is nothing to call.
 // Kit use only: games reach it as a person's `face`.
 import { Matrix4, Vector3, Vector4 } from 'three';
-import { Face } from '../skin.js';
+import { Face, shapeAt } from '../skin.js';
 
 /**
  * The face's single movements, face.set(name, 0..1): the set face capture records (Apple's ARKit names; all but the tongue's), which the
@@ -75,9 +75,13 @@ export class LiveFace extends Face {
     this.droop = droop;
     this.sides = SIDE.map(S => ({ S, b: S.b.map(n => B[n]), r: S.b.map(n => this.rest[n]) }));
     this.A = new Float32Array(MOVES.length); this.talk.press = this.talk.tuck = 0; this.bt = Math.random() * 9; this.wr = new Vector4(0, 0, 0, 0); this.lines = 0;
+    /** Kit use: the line's sound as heard this frame (sound.js heard()), or null; and a share of each shape added over the game's (person.act's). */
+    this.heard = null; this.extra = null;
   }
   /** One blink now: shut in a twentieth of a second, open again in a little longer. */
   blink() { this.blinking = .2; this.since = 0; return this; }
+  /** Says a line (gs.characters.Face's say: the mouth follows its sound), and the person acts it (person.act). */
+  say(text, o) { const p = super.say(text, o); this.person.act?.begin(text, this); return p; }
   /**
    * The eyes onto something: a point in the world ([x, y, z] or { x, y, z }), an Object3D (followed as it moves), or null to
    * let them wander again. They turn as far as eyes do (about 30 degrees to either side): turning the head is the game's.
@@ -102,10 +106,22 @@ export class LiveFace extends Face {
     if (this.blinkEvery > 0 && !asleep && (this.blinkT -= dt) <= 0) { this.blink(); this.blinkT = Math.random() < .12 ? .3 : this.blinkEvery * (.55 + Math.random() * .9); }
     this.blinking = Math.max(0, this.blinking - dt); this.since += dt;
     const m = this.talk; let mo = 0, mw = 0, mr = 0, mp = 0, mf = 0;
-    if (this.line) { const L = this.line; L.t += dt; while (L.i < L.v.length - 1 && L.v[L.i + 1].t <= L.t) L.i++; const a = L.v[L.i]; mo = a.open; mw = a.wide; mr = a.round; mp = MBP.test(a.ch) ? 1 : 0; mf = FV.test(a.ch) ? 1 : 0; if (L.t >= L.v.end) this.line = null; }
-    else if (this.level != null) { mo = cl(this.level, 0, 1); mw = mo * .25; }
+    // (a line the kit plays the sound of, the built-in voice: the mouth shut until it is heard, then as open as it is loud, shaped by
+    // the letters being said, as gs.characters.Face's; one the device's own voice says: the letters, timed by its words)
+    const h = this.heard = this.line ? this.line.p?.heard?.() ?? null : null;
+    if (this.line && h) {
+      const L = this.line;
+      if (h.heard) {
+        L.live = true; this.start(L);
+        const lv = Math.min(1, h.level), sh = shapeAt(L.text, h.at), ch = L.text[Math.floor(h.at)]?.toLowerCase() || '';
+        mo = lv * (sh.lips ? .12 : .5 + .5 * sh.open) * (1 - .3 * h.hiss); mw = sh.wide * Math.min(1, lv * 1.6) + .25 * h.hiss * lv; mr = sh.round * Math.min(1, lv * 1.6);
+        mp = sh.lips ? 1 : 0; mf = FV.test(ch) ? lv : 0;
+      }
+    } else if (this.line && !this.line.live) { const L = this.line; L.t += dt; while (L.i < L.v.length - 1 && L.v[L.i + 1].t <= L.t) L.i++; const a = L.v[L.i]; mo = a.open; mw = a.wide; mr = a.round; mp = MBP.test(a.ch) ? 1 : 0; mf = FV.test(a.ch) ? 1 : 0; if (L.t >= L.v.end) this.line = null; }
+    else if (!this.line && this.level != null) { mo = cl(this.level, 0, 1); mw = mo * .25; }
     const km = 1 - Math.exp(-30 * dt), ke = 1 - Math.exp(-this.speed * dt); m.open += (mo - m.open) * km; m.wide += (mw - m.wide) * km; m.round += (mr - m.round) * km; m.press += (mp - m.press) * km; m.tuck += (mf - m.tuck) * km;
-    for (let i = 0; i < V.length; i++) { const w = W[LIVE_SHAPES[i]]; V[i] += ((w ?? 0) - V[i]) * ke; I[i] = V[i]; }
+    const X = this.extra;   // (a person's acting: its own share over the game's, models/human-act.js)
+    for (let i = 0; i < V.length; i++) { const w = W[LIVE_SHAPES[i]]; V[i] += ((w ?? 0) - V[i]) * ke; I[i] = X ? V[i] + X[i] : V[i]; }
     I[0] = cl(V[0] + m.open * .85, 0, 1.5); I[1] = cl(V[1] + m.wide, 0, 1.5); I[2] = cl(V[2] + m.round, 0, 1.5);   // (talking, a jaw moves less than it can)
     if (this.blinking > 0) { const q = 1 - this.blinking / .2, c = q < .28 ? q / .28 : 1 - (q - .28) / .72; I[6] = Math.max(I[6], c * c * (3 - 2 * c)); }
     // ---- the movements: each as set, with each expression's share of it, and the lips' shapes for m, b, p (pressed together) and f, v (the lower lip
