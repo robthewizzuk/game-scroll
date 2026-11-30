@@ -1454,6 +1454,9 @@ function opencity({ gs, HD, size }) {
   const sun = gs.hd.sun('#fff0d8', 2.6, 70, [-.5, .8, .35]); v.scene.add(sun, sun.target); v.sun = sun; v.onTier(t => sun.setTier(t));
   v.air({ haze: .0006, colour: '#9aa6bc' });
   const sky = new gs.sky.Sky(v, { time: 13, speed: 0, stars: 200, sun, physical: true, fog: true, env: true });
+  // (what v.look('city night') changes, as the scene sets it by day: put back for the runs by day after a night run)
+  const DAY_LOOK = Object.fromEntries(['exposure', 'bloom', 'glare', 'shafts', 'envI', 'grade', 'lut', 'lutAmount', 'flare', 'film', 'autoExposure', 'beams'].map(n => [n, v[n]]));
+  const { world: _w, sun: _s, ...AIR0 } = v._air, DAY_AIR = { ...AIR0, colour: v._air.colour && '#' + v._air.colour.getHexString(), sunColour: v._air.sunColour && '#' + v._air.sunColour.getHexString() };
   const blocks = size < .15 ? 2 : size < .3 ? 3 : Math.max(4, Math.round(10 * Math.sqrt(k))), busy = 1.3 * k, SPEED = 16, BACK = [12, 21, 30];
   const car = vehicle('car', { style: 'sports', seed: 11, colour: '#c8321e' }), chasers = BACK.map((_, i) => vehicle('car', { style: 'saloon', seed: 40 + i, colour: '#e8e8ea' }));
   v.scene.add(car); for (const c of chasers) { c.visible = false; v.scene.add(c); }
@@ -1470,7 +1473,8 @@ function opencity({ gs, HD, size }) {
   const armGeo = new T.BoxGeometry(1, 1, 1), armMat = gs.hd.pbr('#6a5a48', { rough: .7 }), ARM_SIZE = { plank: [.1, .03, 1.1], pipe: [.05, .05, .9], lid: [.55, .05, .55], broom: [.04, .04, 1.3], bat: [.07, .07, .85], bottle: [.07, .07, .28] };
   // the whole city: four districts side by side with land and roads between, each made as the drive comes near it (gs.city Metro)
   const DISTRICTS = [['downtown', 6], ['oldtown', 5], ['suburb', 5], ['harbour', [5, 3]]].map(([style, b]) => ({ style, blocks: size < .15 ? 2 : Array.isArray(b) ? b.map(n => Math.max(2, Math.round(n * Math.sqrt(k)))) : Math.max(2, Math.round(b * Math.sqrt(k))) }));
-  const drop = () => { for (const w of crowd) w.f.removeFromParent(); crowd = []; pairs = []; spot = null; gang = hero = weapons = chase = null; if (stunt) { stunt.who.removeFromParent(); for (const m of stunt.taken) m.removeFromParent(); } stunt = null; for (const m of arms.values()) m.removeFromParent(); arms.clear(); gps?.dispose(); gps = null; for (const m of crates) m.removeFromParent(); crates = []; weather?.dispose(); weather = null; world?.dispose?.(); world = body = null; city?.dispose(); city = null; if (v.drops) v.drops.on = false; };
+  let keyLit = null;
+  const drop = () => { keyLit?.stop(); keyLit = null; for (const w of crowd) w.f.removeFromParent(); crowd = []; pairs = []; spot = null; gang = hero = weapons = chase = null; if (stunt) { stunt.who.removeFromParent(); for (const m of stunt.taken) m.removeFromParent(); } stunt = null; for (const m of arms.values()) m.removeFromParent(); arms.clear(); gps?.dispose(); gps = null; for (const m of crates) m.removeFromParent(); crates = []; weather?.dispose(); weather = null; world?.dispose?.(); world = body = null; city?.dispose(); city = null; if (v.drops) v.drops.on = false; };
   const enter = key => async draw => {
     const t0 = performance.now(), night = key === 'night' || key === 'chase' || key === 'brawl' || key === 'gang' || key === 'run' || key === 'hijack' || key === 'hill';
     const opts = { seed: 23, blocks, style: key === 'hill' ? 'hillside' : 'downtown', sky, traffic: busy, people: busy, sound: false, far: true };
@@ -1503,6 +1507,9 @@ function opencity({ gs, HD, size }) {
     path = new gs.paths.Path(pts.filter((p, i) => !i || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 2).map(([x, z]) => ({ x, y: 0, z })), { loop: true, kind: 'smooth', tension: .3 });
     sky.time = night ? 22.5 : 13; sky.update(0);
     if (night) { weather = new gs.sky.Weather(v, { kind: 'rain', amount: .6, level: city, area: 28, max: Math.round(900 * k), lens: true }); weather.wet = 1; weather.pools = .4; weather.watch(car); }
+    // the city at night as a game would show it: v.look('city night') (the eye opened up, the grade, the bloom, soaked
+    // streets; the sky's city glow gives the fill); by day the view's own settings, as the scene made them
+    if (night) v.look('city night', { sun: false }); else if (v._look) { v.look(null); Object.assign(v, DAY_LOOK, { grade: DAY_LOOK.grade && { ...DAY_LOOK.grade } }); v.air(DAY_AIR); }
     if (key === 'chase') {
       world = new gs.physics3d.World3D(); city.solid(world);
       body = world.box(null, 1.9, 1.3, 4.4, { moving: true, at: { x: lo.x, y: .7, z: lo.z }, tag: 'car', sound: 'metal' });
@@ -1575,6 +1582,8 @@ function opencity({ gs, HD, size }) {
       }
     }
     Object.assign(sum, { n: 0, t: 1e9, city: 0, weather: 0, physics: 0, sky: 0, scare: 0, hits: 0, making: 0, made: 0, most: 0, fight: 0, people: 0, blows: 0, blocked: 0, falls: 0, counter: 0, countered: 0, grab: 0, throw: 0, finish: 0, armed: 0, broke: 0, disarm: 0, taken: 0, clock: 0 });
+    // the fighters lit as a film lights its actors at night (v.keyLight: a soft key from the camera's side, a cool rim behind)
+    if (night && (key === 'brawl' || key === 'gang')) keyLit = v.keyLight?.(crowd.filter(w => !w.watch).map(w => w.f)) || null;
     const build = performance.now() - t0;
     for (let i = 0; i < 4; i++) await draw();
     if (key === 'hijack') return { build, note: `car to car in the traffic of a crossing of ${num(city.plan.buildings.length)} buildings, ${num(city.cars.list.length)} cars` };

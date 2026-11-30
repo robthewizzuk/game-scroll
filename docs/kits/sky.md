@@ -4,6 +4,18 @@ Time of day, and weather that changes the world: rain, puddles, snow that settle
 
 `gs.sky` (`Sky` time of day, `Weather` rain/snow/storm; `new Weather(view, { level: world, ground: land.height })` changes the world too: rain and snow stop at roofs, the open ground gets wet and puddled and dries, snow settles and melts, floors indoors stay dry, water runs down walls and glass, drops land on the lens (`view.drops`); `watch(car)` throws spray off its tyres; `wetAt(p)`, `snowAt(p)`, `open(p)`).
 
+**A city's night.** Over a city a night sky is not black: the street lights light the air and the low clouds from below. A
+`Sky` with `cityGlow: { colour, amount, fill, ground }` (or a gs.city `City` on a Next Gen view, which gives its sky one by
+itself: `CITY_GLOW` in city.js, `glow: false` turns it off) warms the horizon and a little of the zenith with the glow, lifts
+the fill light by `fill` x night (so the streets between the lamps read dark blue, not black) and turns the fill from below
+warm, the lamps' bounce off the road; it grows with `night` and goes by day. On a physical dome it is added to the air's own
+colour (`glow` in the dome's shaders, sky.js and hd3d-gpu.js). Stars thin under it.
+
+**Rain that the lights catch.** On Next Gen the rain's streaks are lit (a rough standard material, so a lamp, a sign or a
+headlight shows in the drops near it and the ones in the dark are faint), thin, and soft at both ends (a 1 x 32 alpha
+picture, `streakTex()`), rather than unlit pale sticks. Toon and Console views keep the flat ones. Drops on the lens glint
+with the light behind them (`lens-drops.js`): bright in front of a lamp, hardly there against a dark wall.
+
 **Light that follows the real sun.** `keysAt(keys, gs.real.sun().height)` mixes a game's own light keys (its look at a few
 heights of the sun) to where the sun is now; `dayPart(h, morning)` names the part of the day; `wmoWeather(code)` reads a
 forecast's weather code (the app's to fetch: games can't); `lateness(hour)` says how late it is for a cosy evening.

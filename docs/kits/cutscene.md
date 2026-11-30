@@ -4,6 +4,10 @@ Cutscenes: camera paths, lines, and actors who walk, turn, look, gesture and spe
 
 `gs.cutscene` (camera paths, lines, and actors: `{ actor, walk, turn, look, play: 'bow', mood, say, voice }`, `rig.update(dt, cut.motion(person))`)
 
+**Lit like a film.** `new Cutscene(steps, { light: v })` with a Next Gen view lights the steps' actors with `v.keyLight`
+(a warm key and a cool rim each) while it plays, faded in over half a second as it starts and out as it ends, so a night
+cutscene's faces read without lighting the whole street.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it

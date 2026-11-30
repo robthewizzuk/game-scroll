@@ -50,6 +50,18 @@ export const LOOKS = {
     eye: { amount: .45, min: .9, max: 1.8, speed: .7 }, beams: null,
     weather: { kind: 'rain', amount: 1, wet: 1, pools: 1 },
   },
+  // a lit city at night in the rain (to go with a gs.city City and a gs.sky Sky: the sky glows over the streets and gives the
+  // fill light; the look sets how it is seen): dark blue, never black, between the lamps, warm pools under them, the neon
+  // saturated and blooming, the street soaked and shining, the eye opened up as a camera at night would be
+  'city night': {
+    bg: '#141826', sky: '#55628c', ground: '#3a2c22', amb: .6, sun: ['#8ea6d8', .3, [.3, .7, -.4]],
+    air: { haze: .0024, colour: '#2c2a3a', sunColour: '#3a4058', mist: .003, mistFall: .12, patchy: .7, clouds: .75, cloudShade: .25, wet: 1, macro: .6 },
+    grade: { saturation: 1.08, contrast: 1.1, shadows: '#b4c6ff', highlights: '#ffd6b0' }, glare: .55, shafts: 0, exposure: 1.2, bloom: .8, env: 1,
+    lut: grade(1.04, [-.02, 0, .05], [.04, .012, -.02], .02), lutAmount: .55,
+    flare: { strength: .4, threshold: .35, dirt: .45, tint: [1, .85, .7] }, film: { halation: .45, grain: 1.6, fringe: .02 },
+    eye: { amount: .5, min: 1, max: 1.7, speed: .7 }, beams: null,
+    weather: { kind: 'rain', amount: .75, wet: 1, pools: .85 },
+  },
   // thick fog: the far world gone, the sun a pale disc, light beams through anything with gaps
   fog: {
     bg: '#b6bcc0', sky: '#cfd5d9', ground: '#55534f', amb: .65, sun: ['#f4eee2', .9, [-.3, .55, .4]],

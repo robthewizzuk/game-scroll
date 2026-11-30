@@ -523,7 +523,10 @@ const sandMat = () => mat('sand', () => new MeshStandardMaterial({ map: groundTe
 // neon tubes: their own colour, unlit, dim by day and over-bright at night (the bloom makes them glow)
 const neonMat = () => mat('neon', () => new MeshBasicMaterial({ color: '#ffffff', vertexColors: true, toneMapped: false }));
 /** Most of a frame's time a city spends making the chunks coming into view (they are made a piece at a time: City.chunkSteps). */
-export const BUILD_MS = 2;
+export // a lit city's light in the night sky over it (sky.js fromCity): the colour the haze and clouds glow, how strong (0..1), how much
+// it adds to the fill light, and the warm bounce off the lit streets from below
+const CITY_GLOW = { colour: '#b07a66', amount: 1, fill: .55, ground: '#7a5636' };
+const BUILD_MS = 2;
 const WAIT = Symbol('waiting on a worker');
 export const asphaltMat = col => mat('asph' + col, () => new MeshStandardMaterial({ map: groundTex('asphalt', col), roughness: .85 }));
 export const paintMat = () => mat('paint', () => new MeshStandardMaterial({ vertexColors: true, roughness: .6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
@@ -1604,9 +1607,11 @@ export class City {
    */
   static *over(view, o = {}) { const c = new City(view, { ...o, steps: true }); yield* c.steps; c.steps = null; return c; }
   *making(view, { seed = 1, blocks = 6, style = 'downtown', side = 'right', traffic = 1, people = 1, night = null, sky = null, lamps = true, sound = true, at = null, detail = 260, occlude = true,
-    rooms = true, fleet = !!view.placeLamps, crowd = !!view.placeLamps, dress = true, parked = !!view.placeLamps, paint = !!view.placeLamps, walls = true, far = false, keep = 600, field = true, link = true, steps = false, doors = true, sea = false, shared = false, lean = false, trees = 'plain', shed = true, wet = undefined, signs = undefined, weather = null, brollies = true, full = null, wares = false, ...over } = {}) {
+    rooms = true, fleet = !!view.placeLamps, crowd = !!view.placeLamps, dress = true, parked = !!view.placeLamps, paint = !!view.placeLamps, walls = true, far = false, keep = 600, field = true, link = true, steps = false, doors = true, sea = false, shared = false, lean = false, trees = 'plain', shed = true, wet = undefined, signs = undefined, weather = null, brollies = true, full = null, wares = false, glow = undefined, ...over } = {}) {
     // (links.js: with no night and no sky given, the city follows the Sky the game made, until the game sets city.night itself)
     this.links = linksFor(view, link); this.links?.join('city', this); this.seeksSky = sky == null && night == null && !!this.links; night ??= 0;
+    // (its light in the sky at night: the sky it follows glows over it, and the fill light takes that colour; Next Gen only by default)
+    this.glow = glow === false ? null : glow === true || (glow == null && !!view.placeLamps) ? { ...CITY_GLOW } : glow || null;
     this.view = view; this.carMs = 0; this.folkMs = 0; this.lampReach = 70; this.seed = seed; this.sky = sky || null; this.lampsOn = lamps; this.soundOn = sound; this.detail = detail; this.keep = keep == null ? Infinity : +keep;
     this.opts = { rooms, doors: !!doors, fleet: fleet && traffic > 0, crowd: crowd && people > 0, dress, parked, paint, walls, far: far ? (far === true ? 6000 : +far) : 0, style: typeof style === 'string' ? style : 'downtown', shared, lean: !!lean, trees: trees === 'grown' ? 'grown' : 'plain', wet, signs, weather, brollies: brollies !== false, full, wares: !!wares && !!dress };
     this.sharedCrowd = crowd instanceof Crowd ? crowd : null; this.sharedPaint = paint instanceof GroundPaint ? paint : null;   // (a big city's districts share one of each: gs.city Metro)
@@ -1958,7 +1963,7 @@ export class City {
     this.events = this.next; this.next = [];   // (what happened last frame, for the game and the kits: event())
     if (this.wares && !this.wares.done && !this.wares.failed) this.wares.step();   // (what the district sells, a piece a frame: city-wares.js)
     const sky = this.sky || (this.seeksSky ? this.links.one('sky') : null);
-    if (sky) { this.following = true; this.night = sky.night ?? 0; this.following = false; }
+    if (sky) { this.following = true; this.night = sky.night ?? 0; this.following = false; if (this.glow && sky.fromCity !== this.glow) { sky.fromCity = this.glow; this.glowSky = sky; } }
     // build what's coming into range: nearest first, within about 2.5 ms a frame; and let go of one chunk a frame that is
     // well out of range behind (a little further than it was built at, so a chunk on the line isn't built and freed in turn)
     // (the chunks are looked over again only once the player has gone a few metres, or while some are still to build)
@@ -2474,6 +2479,7 @@ export class City {
   }
   /** Takes the city out of the scene and frees its meshes (the shared textures stay for the next city). */
   dispose() {
+    if (this.glowSky?.fromCity === this.glow) this.glowSky.fromCity = null;
     this.disposed = true; this._job = null; for (const h of this.sheds || []) h.remove(); this.sheds = [];
     const hits = this.bodies?.world?.hits, h = hits ? hits.indexOf(this._onHit) : -1; if (h >= 0) hits.splice(h, 1);
     if (this.sharedPaint && this.group) this.group.traverse(o => { if (o.isMesh) this.sharedPaint.remove(o); });
