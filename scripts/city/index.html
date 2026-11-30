@@ -4,11 +4,14 @@
 //   ?views=street,close,shop,corner,high,far   &times=18.3,21.5   &cell=480x360   &seed=7   &style=downtown   &blocks=6
 //   &gpu (WebGPU)   &old (the city as it was before the close-up work: rooms: false, dress: false, fleet: false, crowd: false)
 //   &off=rooms,dress,fleet,crowd,parked (switch single parts off)   views also: up, parked, beside, roofs   &frames=12
+//   &klass=top (the machine class: headless Chromium is a low phone otherwise)
 //   &horizon=6000 (City option far: the city to the horizon; views skyline, outskirts, edge)   &fog=.0022 &haze=.0012 (the air)
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
+import { speed } from '../../src/kit/speed.js';
 const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
 setGpuPick(GPU ? 'webgpu' : 'webgl');
+if (Q.get('klass')) speed.klass = Q.get('klass');   // (&klass=top: what a PC or the Ally gets; headless is a low phone otherwise)
 try {
   await loadParts();
   if (GPU && !await prepareGPU()) throw new Error('WebGPU did not start in this browser');
@@ -91,6 +94,7 @@ try {
     for (let c = 0; c < views.length; c++) {
       const V = VIEWS[views[c]]; if (!V) throw new Error('no view ' + views[c]);
       const [at, look] = V();
+      if (city.hy) { at[1] += city.hy(at[0], at[2]); look[1] += city.hy(look[0], look[2]); }   // (a hillside: the cameras stand on its ground)
       v.cam.aspect = cw / ch; v.cam.updateProjectionMatrix(); v.cam.position.set(...at); v.cam.lookAt(...look); v.cam.updateMatrixWorld();
       sun.follow(at[0], 0, at[2]); v.cut?.();
       const focus = { x: at[0], z: at[2] };
