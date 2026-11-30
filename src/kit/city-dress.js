@@ -42,17 +42,20 @@ const SHOP_H = 96 / 1024, INSET = .003;
 export function shopUV(i) { const x = (i % 2) * .5, y = (i >> 1) * SHOP_H; return [x + INSET, 1 - y - SHOP_H + INSET, x + .5 - INSET, 1 - y - INSET]; }
 export function streetUV(i) { const x = (i % 4) * .25, y = .75 + (i >> 2) / 32; return [x + INSET, 1 - y - 1 / 32 + INSET, x + .25 - INSET, 1 - y - INSET]; }
 
-let ATLAS = null;
-/** The signs' picture (colour) and its glow at night (light): made once. */
-export function signAtlas() {
-  if (ATLAS) return ATLAS;
-  pause('Textures');
+const ATLASES = new Map();
+/** The signs' picture (colour) and its glow at night (light), for these sixteen shop names (a district's own: city-wares.js): made once a list. */
+export function signAtlas(names = SHOP_NAMES) { const it = signAtlasSteps(names, false); let r; while (!(r = it.next()).done); return r.value; }
+/** The same a few names at a time (steps: a generator that yields after every four signs; returns the picture). */
+export function* signAtlasSteps(names = SHOP_NAMES, steps = true) {
+  const key = names.join('|'); if (ATLASES.has(key)) return ATLASES.get(key);
+  if (!steps) pause('Textures');
   const S = phoneClass() === 'low' ? 512 : 1024, L = S / 2, k = S / 1024;
   const col = document.createElement('canvas'), em = document.createElement('canvas'); col.width = col.height = S; em.width = em.height = L;
   const g = col.getContext('2d', { willReadFrequently: true }), e = em.getContext('2d', { willReadFrequently: true });
   g.fillStyle = '#202224'; g.fillRect(0, 0, S, S); e.fillStyle = '#000'; e.fillRect(0, 0, L, L);
   const fit = (text, w, size, weight) => { g.font = font('Rubik', size, weight); const m = g.measureText(text).width; return m > w ? size * w / m : size; };
-  SHOP_NAMES.forEach((name, i) => {
+  for (let i = 0; i < SHOP_NAMES.length; i++) {
+    const name = names[i] ?? SHOP_NAMES[i];
     const x = (i % 2) * S / 2, y = (i >> 1) * SHOP_H * S, w = S / 2, h = SHOP_H * S, [bg, fg] = SIGN_COLOURS[i % SIGN_COLOURS.length], neon = i % 4 === 3, caps = i % 3 !== 1;
     const text = caps ? name.toUpperCase() : name, weight = i % 2 ? 700 : 500;
     g.fillStyle = bg; g.fillRect(x, y, w, h);
@@ -64,7 +67,8 @@ export function signAtlas() {
     if (!neon) { e.fillStyle = bg; e.globalAlpha = .55; e.fillRect(x, y, w, h); e.globalAlpha = 1; }
     e.font = g.font; e.fillStyle = fg; e.textAlign = 'center'; e.textBaseline = 'middle'; e.fillText(text, x + w / 2, y + h / 2 + 2 * k);
     e.restore();
-  });
+    if (steps && i % 4 === 3) yield;
+  }
   STREET_NAMES.forEach((name, i) => {
     const x = (i % 4) * S / 4, y = S * .75 + (i >> 2) * S / 32, w = S / 4, h = S / 32, bg = i < 16 ? '#1d5a3a' : '#1f3f78';
     g.fillStyle = bg; g.fillRect(x, y, w, h);
@@ -72,10 +76,11 @@ export function signAtlas() {
     const text = name.toUpperCase(), size = fit(text, w * .86, 19 * k, 700);
     g.font = font('Rubik', size, 700); g.fillStyle = '#f6f6f2'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, x + w / 2, y + h / 2 + k);
   });
+  if (steps) yield;
   const tex = (cv, srgb) => { const t = new CanvasTexture(cv); t.colorSpace = srgb ? SRGBColorSpace : t.colorSpace; t.anisotropy = 8; t.minFilter = LinearMipmapLinearFilter; return t; };
-  ATLAS = { map: tex(col, true), light: tex(em, true) };
-  built();
-  return ATLAS;
+  const A = { map: tex(col, true), light: tex(em, true) }; ATLASES.set(key, A);
+  if (!steps) built();
+  return A;
 }
 
 /* ---------- shapes for the street's props (vertex-coloured, so one material draws them all) ---------- */
@@ -211,9 +216,16 @@ export function dressBits(b, F, base, CELLS, block) {
  * each shop (one or two bays) with its own name. Its awnings go under the fascia (city.js).
  */
 export function dressShops(b, D, base, g0, lit = null) {
-  const R = rng(b.id * 104729 + 3), pq = D('plain'), sq = D('signs');
-  const fascia = R.pick(['#2a2826', '#1e2a34', '#3a2a22', '#2c3a30', '#e2dcd0', '#5a1e1e']), pil = C(R.pick(['#8a847a', '#2a2a2c', '#b8ae9c', '#4a4440']));
-  for (const s of b.streets || [b.face]) shopfront(b.parts[0], s, R, pq, sq, base, C(fascia), pil, lit);
+  const L = shopLayout(b), pq = D('plain'), sq = D('signs'), fascia = C(L.fascia);
+  for (const f of L.fronts) {
+    const w = f.w;
+    wbox(pq, w, -.05, w.L + .05, 0, .2, base - 1.08, base - .08, fascia);
+    for (let i = 0; i <= f.n; i++) { const t = Math.max(.02, Math.min(w.L - .02, i * f.bw)); wbox(pq, w, t - .17, t + .17, 0, .13, KERB, base - 1.08, L.pil, false); }
+    for (const s of f.shops) {
+      wquad(sq, w, s.c - s.sw / 2, s.c + s.sw / 2, .205, base - .58 - s.sh / 2, base - .58 + s.sh / 2, shopUV(s.k));
+      if (lit) lit.push(signLight(w, s.c, .3, base - .58, s.sw, s.sh, s.k));
+    }
+  }
 }
 // the light a shop sign throws at night (a lamp spot for HDView.placeLamps: a glowing rect on its face): a lit box's own colour
 // (its background, unless that is too dark to light anything), a neon sign's letters'
@@ -222,16 +234,25 @@ function signLight(w, c, o, y, sw, sh, k) {
   const [bg, fg] = SIGN_COLOURS[k % SIGN_COLOURS.length], neon = k % 4 === 3;
   return { x: w.ax + w.dx * c + w.nx * o, y, z: w.az + w.dz * c + w.nz * o, rect: { w: sw, h: sh, normal: [w.nx, 0, w.nz] }, col: neon || lum(bg) < .2 ? fg : bg, i: 0, reach: 5, kind: 'sign' };
 }
-function shopfront(p0, s, R, pq, sq, base, fascia, pil, lit = null) {
-  const w = side(p0, s), n = Math.max(1, Math.round(w.L / 5)), bw = w.L / n;
-  wbox(pq, w, -.05, w.L + .05, 0, .2, base - 1.08, base - .08, fascia);
-  for (let i = 0; i <= n; i++) { const t = Math.max(.02, Math.min(w.L - .02, i * bw)); wbox(pq, w, t - .17, t + .17, 0, .13, KERB, base - 1.08, pil, false); }
-  for (let i = 0; i < n;) {
-    const span = i + 1 < n && R() < .45 ? 2 : 1, t0 = i * bw, t1 = (i + span) * bw, sw = Math.min(4.3, (t1 - t0) * .82), sh = Math.min(.8, sw / 5.33), c = (t0 + t1) / 2;   // (a sign as wide for its height as its picture)
-    const k = R() * SHOP_NAMES.length | 0; wquad(sq, w, c - sw / 2, c + sw / 2, .205, base - .58 - sh / 2, base - .58 + sh / 2, shopUV(k));
-    if (lit) lit.push(signLight(w, c, .3, base - .58, sw, sh, k));
-    i += span;
+/**
+ * Where a building's shops are, as plain data (the same as dressShops draws): its fascia and pilasters' colours, and on each
+ * street side (w: the wall, t along it and o out from it; n bays of bw) its shops, each { c: its middle along the wall,
+ * sw x sh: its sign, k: its name's cell in the signs' picture (city-wares.js: the trade it sells) }.
+ */
+export function shopLayout(b) {
+  const R = rng(b.id * 104729 + 3);
+  const fascia = R.pick(['#2a2826', '#1e2a34', '#3a2a22', '#2c3a30', '#e2dcd0', '#5a1e1e']), pil = C(R.pick(['#8a847a', '#2a2a2c', '#b8ae9c', '#4a4440']));
+  const fronts = [];
+  for (const s of b.streets || [b.face]) {
+    const w = side(b.parts[0], s), n = Math.max(1, Math.round(w.L / 5)), bw = w.L / n, shops = [];
+    for (let i = 0; i < n;) {
+      const span = i + 1 < n && R() < .45 ? 2 : 1, t0 = i * bw, t1 = (i + span) * bw, sw = Math.min(4.3, (t1 - t0) * .82), sh = Math.min(.8, sw / 5.33), c = (t0 + t1) / 2;   // (a sign as wide for its height as its picture)
+      shops.push({ c, sw, sh, k: R() * SHOP_NAMES.length | 0, t0, t1 });
+      i += span;
+    }
+    fronts.push({ w, n, bw, shops });
   }
+  return { fascia, pil, fronts };
 }
 
 /* ---------- the streets ---------- */

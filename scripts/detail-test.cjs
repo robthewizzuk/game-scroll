@@ -23,6 +23,7 @@
 //   node scripts/detail-test.cjs --page bundles --webgpu [--shots dir] [--q "scenes="]   still scenery drawn from render bundles (src/kit/still.js, HD.bundle): a yard changed every way a game changes things, then the town, village and street, each against every thing drawn by itself
 //   node scripts/detail-test.cjs --page memory --webgpu [--shots dir] [--q "scene=town&fx=dof,mb&w=1080&h=2340"]   what the 3D view's pictures hold, pass by pass, which could share, and the view as before its memory savings (shadow maps' colour, effect steps' own pictures) against now: less memory, the same picture
 //   node scripts/detail-test.cjs --page fades [--webgpu] [--shots dir]       detail levels that fade (lod-fade.js): a person and a dog half way through a change, its end against a plain switch, turned round; on WebGPU copies stepping back, picked on the CPU and on the chip
+//   node scripts/detail-test.cjs --page wares [--webgpu] [--shots dir]       a city the generator fills (gs.city { wares: true }): two hillside districts' own things and shop names, made a piece a frame with no long tasks, set out on every stall and stand, drawn merged on WebGPU, pictures of a stall and a shop
 //   node scripts/detail-test.cjs --page aoback --webgpu [--shots dir]       ambient occlusion on the light that bounces only (HD.aoBack): a sunlit and a shaded corner against the occlusion on the whole picture, cuts, a moving camera, no new shaders when the chain is built anew
 //   node scripts/detail-test.cjs --page particles [--webgpu] [--shots dir]   particles pulled, pushed, swirled, taken and carried by a flow (GPUParticles pull() and flow()), against the same burst left alone
 //   node scripts/detail-test.cjs --page decals [--webgpu] [--shots dir]      decals in the lamps' grid (HDView.decal on WebGPU): marks on a floor, a wall and a panel against the same marks as meshes, draws, shaders, a thing that asks for none, a lamp beside them, life, past 16 pictures
@@ -41,9 +42,11 @@ const fs = require('fs'), path = require('path');
   const vite = await import('vite');
   const port = +(process.env.PORT || 4187), server = await vite.createServer({ server: { port }, mode: 'bundled', logLevel: 'error' }); await server.listen();
   const icd = path.join(path.dirname(chromium.executablePath()), 'vk_swiftshader_icd.json');
+  // (--enable-precise-memory-info: performance.memory to the byte, so a page can tell a pause the collector took, the heap
+  // smaller after it, from its own work: the wares page)
   const b = await chromium.launch(gpu
-    ? { args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--use-angle=vulkan', '--enable-features=Vulkan'], env: { ...process.env, VK_ICD_FILENAMES: icd } }
-    : { args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] }), p = await b.newPage();
+    ? { args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--use-angle=vulkan', '--enable-features=Vulkan', '--enable-precise-memory-info'], env: { ...process.env, VK_ICD_FILENAMES: icd } }
+    : { args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info'] }), p = await b.newPage();
   const errs = [], warns = new Set(); p.on('pageerror', e => { if (e.message !== 'bench done') errs.push(e.message); }); p.on('console', m => { if ((m.type() === 'warning' || m.type() === 'error') && !/GPU stall due to ReadPixels/.test(m.text())) warns.add(m.text().slice(0, 400)); });
   await p.goto(`http://localhost:${port}/scripts/detail-test/${page ? page + '.html' : ''}?${gpu ? 'gpu&' : ''}${q}`);
   await p.waitForFunction(() => window.result, null, { timeout: 900000 });

@@ -696,6 +696,11 @@ When a check fails on a change that cannot have caused it, measure how often bef
 test's own steps. Known ones:
 
 - Sound levels of sounds made of noise vary by 1 to 2 dB between runs (`scripts/sound-test.cjs`).
+- A "no long task" check on the main thread meets the garbage collector: a 30 to 40 ms pause lands in a random piece
+  of work about one run in three (a props kind made, copies set out, boxes made: never the same piece). It is told
+  apart by the heap: `detail-test.cjs` starts the browser with `--enable-precise-memory-info`, and a pause after which
+  `performance.memory.usedJSHeapSize` is smaller is the collector's (the wares page counts those and bounds them on
+  their own). Less garbage made in play makes them rarer; it does not make a timed check of one piece safe without it.
 - A check that reads the app's waiting reports after 60 s finds none: the app drops them at its 60 s send.
 - The engine test scenes' timed run takes far longer when every frame is slow: that is the machine, not the scene.
 - "Async render pipeline creation failed" lines in look runs appear at random on main too.
