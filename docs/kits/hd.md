@@ -112,7 +112,7 @@ From `src/gamescroll.d.ts` (`HdPart`), where every option and field is described
 - `distress(c: CanvasRenderingContext2D, s: number, o?: { amount?: number; grime?: number; seed?: number; scale?: number }): void` distress(c, s, { amount, grime, seed, scale }): wears a picture you painted (s x s on c) the way marks are: worn through in patches, broken edges, grime low down.
 - `pulse(m: Loose, o?: { at?: { value: Loose }; radius?: { value: number }; strength?: { value: number }; color?: number[] | Loose; width?: number; fill?: number }): Loose` pulse(material, { at, radius, strength, color, width, fill }): a glowing ring sweeping out from a point (sonar, shockwave).
 - `Particles: Loose`
-- `Mirror: new (glass: Loose, o?: { hide?: Loose[]; fresh?: () => Loose; res?: number; tint?: number; lift?: number[] }) => { glass: Loose; readonly state: 'init' | 'wait…` An upright mirror (a dressing mirror, a shop window): traced where the view ray traces its reflections, else a planar mirror (the scene drawn again from the mirrored camera: one mirror, not several).
+- `Mirror: new (glass: Loose, o?: { hide?: Loose[]; fresh?: () => Loose; res?: number; tint?: number; lift?: number[]; around?: (drawing: boolean) => void }) => { glass: …` An upright mirror (a dressing mirror, a shop window): traced where the view ray traces its reflections, else a planar mirror (the scene drawn again from the mirrored camera: one mirror, not several).
 - `GPUParticles: new (view: Loose, o?: { max?: number; additive?: boolean; gravity?: number; drag?: number; bounce?: number; floor?: number | null; turbulence?: { strengt…` Tens of thousands of particles moved on the graphics chip with WebGPU (capped on the CPU with WebGL).
 - `sun: Loose`
 - `spot: Loose`
