@@ -57,7 +57,7 @@ export function torsoOf(b, kind, o = null) {
     row(1.30, .159 * C + e, .118 * C + e + bu * .016, -.109 * C - e, .002, 2.45, 2.6),              // the chest
     row(1.36, .163 * (C + SH) / 2 + e * .7, .113 * C + e + bu * .008, -.115 * C - e, -.004, 2.4, 2.6),   // under the arms; the shoulder blades behind
     row(1.41, .173 * SH + e * .3, .098 * C + e * .6, -.113 - e * .6, -.009, 2.3, 2.5),
-    ...shoulderRows(SH, nk, LOOSE[kind] ? 0 : e * .45),   // (a loose top lies on the shoulders and round the neck as a shirt does: stood off them, its round neck came out ragged at the nape)
+    ...shoulderRows(SH, nk, LOOSE[kind] || kind === 'blouse' ? 0 : e * .45),   // (a loose top lies on the shoulders and round the neck as a shirt does: stood off them, its round neck came out ragged at the nape)
   ];
   return new Loft(LOOSE[kind] || o ? hangFrom(rows, kind) : rows);
 }
