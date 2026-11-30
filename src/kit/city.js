@@ -1735,7 +1735,7 @@ export class City {
       if (this.quay) this.groundPaint.add(this.quay, 'paving', { base: S.pavement });
     }
     // past the streets, out to the horizon: a made-up city of stand-ins in this one's colours, its lights, and hills (city-far.js)
-    this.far = this.opts.far ? new Skyline(view, P, { seed, colours: farColours(S), street: S.ground, reach: this.opts.far, floors: S.floors, tall: S.tall, water: P.water?.side || false, scale }) : null;
+    this.far = this.opts.far ? new Skyline(view, P, { seed, colours: farColours(S), street: S.ground, reach: this.opts.far, floors: S.floors, tall: S.tall, water: P.water?.side || false, scale, landmarks: Math.round((S.core ?? .5) * 6) }) : null;   // (a business district's landmark towers by how much of a centre the style has: a downtown six, a suburb none)
     // chunks of 2 x 2 blocks, built a few at a time, nearest first
     const cs = P.nx * P.nz > 9 ? 2 : 1; this.chunks = new Map();
     for (const b of P.blocks) {
@@ -2081,7 +2081,7 @@ export class City {
     } else if (this.view.lamps?.length) for (const l of this.view.lamps) l.intensity = 0;
     if (this.soundOn) this.listen(dt, f); else if (this.hum) { this.hum.stop(); this.hum = null; }
     if (!this.sharedPaint && this.groundPaint && this.view._groundPaint !== this.groundPaint) this.groundPaint.update(this.view.cam.position);   // (a shared one is moved by whoever shares it)
-    this.far?.update(this.night);
+    this.far?.update(this.night, dt);
     this.wetStreet?.update(dt, f);
     this.sea?.update(dt, this.view.cam.position);
     this.plantTick?.(null, this.view.scene);   // (the palms' fronds sway on the plants' clock)

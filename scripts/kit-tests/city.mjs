@@ -211,7 +211,7 @@ import assert from 'node:assert/strict';
     assert.ok(!inner && !wet && !coarse, style + ': none on the city\'s own ground, the water, or wider than its block near by (' + [inner, wet, coarse] + ')');
     const L = s.land.geometry.attributes.position.array; let near = Infinity; for (let i = 0; i < L.length; i += 3) near = Math.min(near, Math.max(Math.abs(L[i] - cx) - (B.x1 - B.x0) / 2, Math.abs(L[i + 2] - cz) - (B.z1 - B.z0) / 2));
     assert.ok(near > (p.water ? 2900 : 3030) && near < 3050, style + ': the land starts where the city\'s ground ends (' + near.toFixed(0) + ' m out)');
-    assert.ok(v.cam.far >= 10000 && s.triangles === s.count * 10 + s.pads.geometry.index.count / 3 + s.land.geometry.index.count / 3, style + ': the camera sees it, ten triangles a stand-in');
+    assert.ok(v.cam.far >= 10000 && s.triangles === s.count * 10 + s.pads.geometry.index.count / 3 + s.land.geometry.index.count / 3 + (s.towers?.geometry.index.count || 0) / 3 + (s.glow?.geometry.index.count || 0) / 3, style + ': the camera sees it, ten triangles a stand-in');
     s.update(1); assert.ok(s.mat.emissiveIntensity > 1, 'its windows light at night'); s.update(0); assert.equal(s.mat.emissiveIntensity, 0, 'and not by day');
     s.dispose(); s2.dispose(); assert.ok(!v.scene.children.includes(s.group), 'disposed: gone from the scene');
   }
@@ -226,7 +226,32 @@ import assert from 'node:assert/strict';
     assert.ok(s.lights.list[0] === first, 'the same dots, only their brightness set again');
     s.update(0); assert.equal(s.lights.n, 0, 'none by day'); s.dispose(); t.dispose();
   }
-  console.log('city to the horizon: the same for a seed, never on the city or the water, finer near, land from the city\'s edge, lit at night ok');
+  {   // its skyline (Rob's 11-30 pick): a business district off the city and the water, landmark towers in it, the blocks round
+    // them taller, boards lit on the roofs, red lights on the tallest tops, the masts' blinking; none of it with landmarks: 0
+    for (const style of ['downtown', 'harbour']) {
+      const p = layout({ seed: 5, blocks: [4, 4], style }), B = p.bounds, cx = (B.x0 + B.x1) / 2, cz = (B.z0 + B.z1) / 2, water = p.water?.side || false;
+      const mk = o => { const v = { scene: new THREE.Scene(), cam: new THREE.PerspectiveCamera(60, 1, .2, 900), parts: [], _air: { haze: .0002 } }; return [v, new Skyline(v, p, { seed: 5, colours: ['#a45a45', '#d8cdb8'], water, ...o })]; };
+      const [, s] = mk({ landmarks: 5 }), [, s2] = mk({ landmarks: 5 }), [, none] = mk({ landmarks: 0, signs: false, beacons: false }), L = s.landmarks;
+      assert.equal(JSON.stringify(L), JSON.stringify(s2.landmarks), style + ': the same seed, the same landmarks');
+      assert.ok(L.length >= 4 && new Set(L.map(l => l.kind)).size >= 3 && L.every(l => l.h >= 140), style + ': landmark towers of different kinds (' + L.map(l => l.kind + ' ' + l.h.toFixed(0)) + ')');
+      for (const l of L) {
+        assert.ok(Math.abs(l.x - cx) > (B.x1 - B.x0) / 2 + 60 || Math.abs(l.z - cz) > (B.z1 - B.z0) / 2 + 60, style + ': a landmark off the city\'s own ground');
+        if (water === 'south') assert.ok(!(l.z > B.z1 && Math.abs(l.x - cx) < (B.x1 - B.x0) / 2 + 40), style + ': and off the water');
+        for (const m of L) if (m !== l) assert.ok(Math.hypot(m.x - l.x, m.z - l.z) >= 150, style + ': landmarks apart');
+      }
+      const hx = L.reduce((a, l) => a + l.x, 0) / L.length, hz = L.reduce((a, l) => a + l.z, 0) / L.length, tall = (S, near) => { let n = 0, h = 0; for (const m of S.meshes) { const P = m.geometry.attributes.position.array; for (let i = 0; i < P.length; i += 60) { const d = Math.hypot(P[i] - hx, P[i + 2] - hz); if (near ? d < 300 : d > 700 && d < 1000) { n++; h += P[i + 7]; } } } return h / Math.max(1, n); };
+      assert.ok(tall(s, true) > 1.6 * tall(s, false), style + ': the blocks round the landmarks taller (' + tall(s, true).toFixed(0) + ' m against ' + tall(s, false).toFixed(0) + ' m)');
+      assert.ok(s.boards > 40 && s.beacons > 10 && s.glow && s.towers, style + ': boards and red lights (' + s.boards + ', ' + s.beacons + ')');
+      assert.ok(!none.landmarks.length && !none.towers && !none.glow && !none.reds && none.draws < s.draws, style + ': none of it asked for none');
+      s.update(0, .1); assert.ok(!s.reds.n, 'no red lights by day');
+      const c0 = s.glowMat.emissiveIntensity; s.update(1, .1); assert.ok(s.glowMat.emissiveIntensity > c0 * 10, 'the boards lit at night');
+      const a = s.reds.list.map(d => d.a), first = s.reds.list[0]; s.update(1, .75); const b = s.reds.list.map(d => d.a);
+      assert.ok(a.length === b.length && a.length === s.beacons && a.some((x, i) => x !== b[i]) && a.filter((x, i) => x === b[i]).length > a.length / 3, 'the masts\' lights blink, the others steady (' + a.length + ')');
+      assert.ok(s.reds.list[0] === first, 'the same dots each frame');
+      s.dispose(); s2.dispose(); none.dispose();
+    }
+  }
+  console.log('city to the horizon: the same for a seed, never on the city or the water, finer near, land from the city\'s edge, lit at night, its landmarks and their lights ok');
 }
 
 // districts side by side (layout centre) and the stand-ins for chunks not built (city-far.js Standins): a city moved is the
