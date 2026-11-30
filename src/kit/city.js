@@ -522,11 +522,11 @@ const grassMat = (col = '#4f7a3a') => mat('grass' + (col === '#4f7a3a' ? '' : co
 const sandMat = () => mat('sand', () => new MeshStandardMaterial({ map: groundTex('sand', SAND_COLOUR), roughness: .95, vertexColors: true }));
 // neon tubes: their own colour, unlit, dim by day and over-bright at night (the bloom makes them glow)
 const neonMat = () => mat('neon', () => new MeshBasicMaterial({ color: '#ffffff', vertexColors: true, toneMapped: false }));
-/** Most of a frame's time a city spends making the chunks coming into view (they are made a piece at a time: City.chunkSteps). */
-export // a lit city's light in the night sky over it (sky.js fromCity): the colour the haze and clouds glow, how strong (0..1), how much
+// a lit city's light in the night sky over it (sky.js fromCity): the colour the haze and clouds glow, how strong (0..1), how much
 // it adds to the fill light, and the warm bounce off the lit streets from below
 const CITY_GLOW = { colour: '#a8754e', amount: 1, fill: .55, ground: '#7a5636' };
-const BUILD_MS = 2;
+/** Most of a frame's time a city spends making the chunks coming into view (they are made a piece at a time: City.chunkSteps). */
+export const BUILD_MS = 2;
 const WAIT = Symbol('waiting on a worker');
 export const asphaltMat = col => mat('asph' + col, () => new MeshStandardMaterial({ map: groundTex('asphalt', col), roughness: .85 }));
 export const paintMat = () => mat('paint', () => new MeshStandardMaterial({ vertexColors: true, roughness: .6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
