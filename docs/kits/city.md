@@ -90,6 +90,31 @@ Made-up cities: streets, lit buildings with rooms to walk into, traffic and peop
   point from the picture at its uv, not from `material.color`; reading that canvas on the main thread took 12 ms, so it is
   copied small with `createImageBitmap` first; the first `generate.load()` is a 50 ms task, so a game loads it in make().
   The wares page tells a pause the collector took (the heap smaller after it) from the wares' own work.
+- **Busy streets overhead (`street`, Rob's 11-30 pick: streets packed like Sleeping Dogs').** With `dress` (`street: false`
+  for none), `city-street.js` hangs over each street what its style calls for (`STREET`: a hillside packs every shopfront
+  and narrow street, a downtown has fewer, a suburb none; `busy` by the machine, so fewer on a slow phone): blade signs
+  standing out from the walls over the shopfronts (a word down each, a light box or neon letters; a second higher up the
+  same front now and then), box signs sticking out from the floors above, boards flat over the shops, billboards on the
+  flat roofs on iron legs with a lamp on an arm at each end, all cut from one picture made in code (`streetSigns()`:
+  16 blades, 16 made-up brands), in the chunk's near-only buffers (`hangSigns`, from `buildBuilding`); and over the road
+  bundles of cables wall to wall and strings of bulbs and paper lanterns across the narrow streets (`streetHangs`: the
+  cables join the city's one wires mesh, the bulbs and lanterns are `gs.props` in their own glowing material, each copy its
+  own colour). At night the neon blades are tube lights and the boards and billboards glowing rects in the chunk's `c.lit`,
+  and each string a tube light from the block its first wall stands in, so the wet road carries their colours. A billboard's
+  lamps are `b.bits` made when the city is (`signBits`, with the board's own random numbers), as the roofs' huts are.
+  The same option brings three more layers. **The facade kit** (`city-facade.js` `facadeKit`, `FACADE_KIT` by style): many
+  more air-con boxes under the windows of the walled blocks (on every side: an alley is hung with them too), iron cages out
+  from the lower windows with pots in some, poles of washing, drainpipes on brackets, roller shutters part way down over the
+  shops (some shut, never over the door), and aerials and round tanks on the flat roofs; it runs twice with the same random
+  numbers, for the props when the city is made and for the iron, washing, pipes and shutters when the chunk is (a kit test
+  checks the two agree). **Clutter** (`city-clutter.js` `clutterPlan`, `CLUTTER`): crates, cartons, rubbish bags, stools,
+  sandwich boards, planters and vending machines against the walls, railings round the corners, rows of scooters and
+  bicycles, newspaper boxes and cones at the kerb, a bus shelter now and then; all plain, so on WebGPU they join the
+  street's merged draw; kept clear of trees, lamps, bins, posts, front doors and the shops' middles (where the wares' stands
+  go). **Wear** (`WEAR` by style): `city-walls.js` `wearMarks` puts runs down from the roofs' edges, a stain under every
+  air-con box, streaks under the sills all the way up and rust under the fire escapes on every open wall; the ground paint
+  polishes every lane where the wheels run and leaves oil where cars wait; the road paint gets square covers and patches
+  where the road was dug up. `busy` thins all of it on a slower phone.
 - **Tests run as a low phone.** Headless Chromium draws with SwiftShader, which `phoneClass()` calls low: pin `speed.klass = 'high'` in a test page to see what a good phone sees (the facade pictures, skins).
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
