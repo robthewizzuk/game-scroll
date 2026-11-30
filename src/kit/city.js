@@ -62,6 +62,8 @@ import { byEdge, laneCar, laneMove, chaseCar, looseCar, meet } from './city-driv
 import { addMoves, lifeStep, ambient, dangers, dodge, react, cower, witness, report, fromCar, promote, demote, fullStep, toRing, gather, hawkersOf, Brollies, carries } from './city-life.js';
 import { DRESS_SHAPES, signAtlas, signAtlasSteps, shopLayout, dressBuilding, dressBits, dressShops, dressPlan, kerbs, blades, wires, drain } from './city-dress.js';
 import { districtWares, waresSpots, Wares, WARE_TRAY } from './city-wares.js';
+import { FACADE_SHAPES, facadeKit } from './city-facade.js';
+import { CLUTTER_SHAPES, clutterPlan } from './city-clutter.js';
 import { STREET_SHAPES, streetSigns, streetSignsSteps, hangSigns, signBits, streetHangs } from './city-street.js';
 import { Crowd } from './crowd.js';
 import { GroundPaint } from './ground-paint.js';
@@ -69,7 +71,7 @@ import { Skyline, Standins } from './city-far.js';
 import { memory } from './memory.js';
 import { sideName } from './city-coast.js';
 import { DECO, NEON, COAST_SHAPES, SAND_COLOUR, WATER_Y, POND_Y, climateOf, treeKind, shorePlan, pondOf, planWater, buildShore, shoreSolid, shoreFrame, CityWater } from './city-coast.js';
-import { wallMarks, wallGeometry, wallMat } from './city-walls.js';
+import { wallMarks, wearMarks, WEAR, wallGeometry, wallMat } from './city-walls.js';
 import { facadeSkin } from './city-skin.js';
 import { WetStreet } from './city-wet.js';
 import { human } from './models/human.js';
@@ -745,7 +747,11 @@ export function buildBuilding(b, Q, D, { rooms = true, dress = false, doors = fa
     }
   }
   if (dress) dressBuilding(b, F, D, base, CELLS, null, hole);   // (ledges, fins, balconies, sills: city-dress.js)
-  if (dress && street) hangSigns(b, D, { base, F, fronts: b.shops ? shopLayout(b).fronts : null, style, busy, lit });   // (blade signs, boards, billboards: city-street.js)
+  if (dress && street) {
+    const fronts = b.shops ? shopLayout(b).fronts : null;
+    hangSigns(b, D, { base, F, fronts, style, busy, lit });   // (blade signs, boards, billboards: city-street.js)
+    facadeKit(b, F, D, { base, hole, fronts, style, busy });   // (cages, washing, drainpipes, shutters: city-facade.js)
+  }
   if (hole) doorFrame(hole, Q('plain'), C(F.kind === 'curtain' || b.shops ? '#2c3034' : F.trim || '#e8e4dc').multiplyScalar(F.kind === 'curtain' || b.shops ? 1 : .8));
 }
 // a doorway's sides, head and step (the wall's thickness, so the hole isn't paper thin) and a frame round it on the street side
@@ -763,7 +769,7 @@ function doorFrame(h, q, col) {
 
 // The road paint: centre lines, lane lines, kerb lines, zebra crossings and stop lines (worn here and
 // there, and the drains in the gutters, when the city is dressed).
-function buildPaint(plan, dressing = null) {
+function buildPaint(plan, dressing = null, wear = 0) {
   const Q0 = new Quads(), W = C('#e4e2da'), Y = C('#e0b22e'), y = .012, sideK = plan.side === 'left' ? -1 : 1, R = rng(plan.seed * 17 + 5), worn = new Color();
   // (on a hillside the paint and the drains lie on the slope)
   const q = plan.hill ? { top: (x0, z0, x1, z1, yy, s, col) => hillTop(Q0, plan, x0, z0, x1, z1, yy, col) } : Q0;
@@ -786,12 +792,44 @@ function buildPaint(plan, dressing = null) {
     }
   }
   if (dressing) for (const d of dressing.drains) drain(q, d, y - .004);
+  // (with street wear: square covers over the pipes in the lanes, and patches where the road was dug up and filled again)
+  if (wear > 0) {
+    const W = rng(plan.seed * 23 + 3), frame = C('#4a4844'), plate = C('#2e2d2b'), rib = C('#3c3a37'), patch = C('#2a2b2d'), seam = C('#1e1f20');
+    for (const e of plan.edges) {
+      const A = plan.nodes[e.a], B = plan.nodes[e.b]; if (e.dx < 0 || e.dz < 0) continue;
+      const alongX = e.axis === 'x', c = alongX ? A.z : A.x, a = alongX ? A.x + A.hx : A.z + A.hz, b = alongX ? B.x - B.hx : B.z - B.hz, half = e.width / 2;
+      if (b - a < 12) continue;
+      const rect = (s0, o0, s1, o1, yy, col) => alongX ? q.top(s0, c + o0, s1, c + o1, yy, 0, col) : q.top(c + o0, s0, c + o1, s1, yy, 0, col);
+      for (let k = 1 + (W() * 3 * wear | 0); k-- > 0;) {
+        const s = a + 5 + W() * (b - a - 10), o = (W() - .5) * (half * 2 - 2.4), r = .38;
+        rect(s - r - .06, o - r - .06, s + r + .06, o + r + .06, y - .003, frame); rect(s - r, o - r, s + r, o + r, y - .002, plate);
+        for (let j = -2; j <= 2; j++) rect(s - r + .05, o + j * .14 - .02, s + r - .05, o + j * .14 + .02, y - .001, rib);
+      }
+      if (W() < .7 * wear) {   // a patch: across a lane, or a long strip where a pipe was laid
+        const long = W() < .4, s = a + 4 + W() * (b - a - 8), o = (W() - .5) * (half * 2 - 3), ls = long ? 6 + W() * 14 : 1.2 + W() * 2.5, lo = long ? .7 + W() * .5 : 1.4 + W() * 1.6, s1 = Math.min(b - 2, s + ls);
+        rect(s - .05, o - lo / 2 - .05, s1 + .05, o + lo / 2 + .05, y - .006, seam); rect(s, o - lo / 2, s1, o + lo / 2, y - .005, patch);
+      }
+    }
+  }
   return Q0;
 }
 
 // The marks the ground paint lays on the roads: oil under some parked cars, skid marks before some stop lines.
-function groundMarks(gp, plan, parked, seed) {
+function groundMarks(gp, plan, parked, seed, wear = 0) {
   const R = rng(seed * 13 + 41), sideK = plan.side === 'left' ? -1 : 1;
+  // (with street wear, city-street.js's pick: every lane polished where the wheels run, more oil where cars wait at the lights)
+  if (wear > 0) {
+    const W = rng(seed * 31 + 7);
+    for (const e of plan.edges) {
+      const A = plan.nodes[e.a], B = plan.nodes[e.b]; if (e.dx < 0 || e.dz < 0) continue;
+      const alongX = e.axis === 'x', c = alongX ? A.z : A.x, a = alongX ? A.x + A.hx : A.z + A.hz, b = alongX ? B.x - B.hx : B.z - B.hz;
+      if (b - a < 8) continue;
+      for (let j = 0; j < e.lanes; j++) for (const sg of [-1, 1]) {
+        const o = sg * (j + .5) * LANE; alongX ? gp.lane(a, c + o, b, c + o, { width: 2.3, strength: (.35 + W() * .4) * wear, seed: W() * 100 }) : gp.lane(c + o, a, c + o, b, { width: 2.3, strength: (.35 + W() * .4) * wear, seed: W() * 100 });
+        for (const end of [a + 5 + W() * 6, b - 5 - W() * 6]) if (W() < .6 * wear) gp.stamp(alongX ? end : c + o, alongX ? c + o : end, 'oil', { size: .7 + W() * 1.1, strength: .3 + W() * .4, seed: W() * 100 });
+      }
+    }
+  }
   for (const c of parked) if (R() < .35) {
     const nx = Math.sin(c.heading), nz = Math.cos(c.heading), f = (R() - .3) * c.len * .6;
     gp.stamp(c.x + nx * f, c.z + nz * f, 'oil', { size: .5 + R() * .7, strength: .4 + R() * .5, seed: R() * 100 });
@@ -836,7 +874,7 @@ const FURNITURE = {
   palm: [() => tree({ kind: 'palm', height: 8.5, leaves: '#5d8a34', trunk: '#8c7c64' }), [70, 160]],
   cypress: [() => tree({ kind: 'pine', height: 10, leaves: '#4f6e34', trunk: '#6a5444' }), [70, 160]],
   bush: [() => tree({ kind: 'bush', height: 2.4, leaves: '#4a7a36', trunk: '#4a7a36' }), [50]],
-  ...DRESS_SHAPES, ...COAST_SHAPES, ...STREET_SHAPES,
+  ...DRESS_SHAPES, ...COAST_SHAPES, ...STREET_SHAPES, ...FACADE_SHAPES, ...CLUTTER_SHAPES,
 };
 const TREE_PROP = { round: 'tree', pine: 'pine', palm: 'palm', cypress: 'cypress', bush: 'bush' };
 // a gs.models plant (palm, cypress, reeds) as props: a kind for each of its parts (trunk, leaves, moss...), the plain shape
@@ -1716,17 +1754,28 @@ export class City {
     if (this.dressing && P.hill) { const D = this.dressing; for (const c of D.parked) c.y = this.hy(c.x, c.z); for (const d of D.drains) d.y = this.hy(d.x, d.z); }
     if (dress) for (const b of P.buildings) dressBits(b, FACADES[b.facade], (b.gy || 0) + KERB + (b.shops ? 4.6 : 0), CELLS, P.blocks[b.block]);
     // what hangs over the street (city-street.js): the billboards' lamps on the roofs, and the cables, bulbs and lanterns strung across
-    if (this.opts.street) for (const b of P.buildings) signBits(b, (b.gy || 0) + KERB + (b.shops ? 4.6 : 0), FACADES[b.facade], this.opts.style, this.opts.busy);
+    if (this.opts.street) for (const b of P.buildings) {
+      const base = (b.gy || 0) + KERB + (b.shops ? 4.6 : 0), F = FACADES[b.facade];
+      signBits(b, base, F, this.opts.style, this.opts.busy);
+      // (the facade kit's air-con boxes, aerials and tanks: city-facade.js, with what buildBuilding gives it)
+      facadeKit(b, F, null, { base, hole: this.opts.doors ? b.doorway : null, fronts: b.shops ? shopLayout(b).fronts : null, style: this.opts.style, busy: this.opts.busy, bits: b.bits });
+    }
+    // the pavements' clutter (city-clutter.js): clear of the trees, lamps, bins, posts, front doors and the shops' middles
+    if (this.opts.street) {
+      const D = this.dressing, taken = [...P.trees, ...P.lamps, ...(D ? [...D.bins, ...D.posts, ...D.psigns, ...D.poles, ...D.bollards] : [])], stands = [];
+      for (const b of P.buildings) if (b.shops) for (const f of shopLayout(b).fronts) for (const sh of f.shops) stands.push({ x: f.w.ax + f.w.dx * sh.c + f.w.nx * .62, z: f.w.az + f.w.dz * sh.c + f.w.nz * .62 });
+      this.clutter = clutterPlan(P, seed, { style: this.opts.style, busy: this.opts.busy, taken, stands });
+    } else this.clutter = null;
     this.hangs = this.opts.street ? streetHangs(P, seed, { style: this.opts.style, buildingAt: (x, z) => this.buildingAt(x, z), hy: this.hy, busy: this.opts.busy }) : null;
     yield;
-    const lines = new Mesh(buildPaint(P, this.dressing).geometry(), paintMat()); lines.receiveShadow = true; this.group.add(lines);
+    const lines = new Mesh(buildPaint(P, this.dressing, this.opts.street ? (WEAR[this.opts.style] ?? .5) * this.opts.busy : 0).geometry(), paintMat()); lines.receiveShadow = true; this.group.add(lines);
     const cables = [...(this.dressing?.wires || []), ...(this.hangs?.cables || []), ...(this.hangs?.strings || []).map(s => s.cable)];
     if (cables.length) { const q = new Quads(); wires(q, cables); const m = new Mesh(q.geometry(), plainMat()); m.name = 'city wires'; this.group.add(m); }
     // parked cars: solid (collide()), in a grid of their own
     this.parked = this.dressing?.parked || []; this.pgrid = new Map();
     for (const c of this.parked) { const ax = Math.abs(Math.sin(c.heading)) > .5, hx = (ax ? c.len : c.wid) / 2, hz = (ax ? c.wid : c.len) / 2; Object.assign(c, { parked: true, x0: c.x - hx, x1: c.x + hx, z0: c.z - hz, z1: c.z + hz }); const k = Math.floor(c.x / 32) + ',' + Math.floor(c.z / 32); if (!this.pgrid.has(k)) this.pgrid.set(k, []); this.pgrid.get(k).push(c); }
     this.parkStyles = parkStyles;
-    if (this.groundPaint) groundMarks(this.groundPaint, P, this.parked, seed);
+    if (this.groundPaint) groundMarks(this.groundPaint, P, this.parked, seed, this.opts.street ? (WEAR[this.opts.style] ?? .5) : 0);
     yield; this.props = yield* this.furnishing();
     // what the district sells, made by gs.models.generate a piece a frame from now on (update) and set out on its stalls and in front of its shops
     if (this.waresPlan) {
@@ -1820,8 +1869,14 @@ export class City {
     for (const b of P.buildings) for (const bit of b.bits) count[bit.kind] = (count[bit.kind] || 0) + 1;
     if (Dr) for (const [name, list] of [['post', Dr.posts], ['bin', Dr.bins], ['bollard', Dr.bollards], ['psign', Dr.psigns], ['upole', Dr.poles]]) count[name] = list.length;
     // the dressing's kinds, only where there are some (each kind is a draw or two)
-    for (const name of ['ac', 'hut', 'vent', 'dish', 'post', 'bin', 'bollard', 'psign', 'upole', 'flood']) if (count[name]) { furniture(props, name, pm, { capacity: count[name], shadows: name !== 'post' && name !== 'psign' && name !== 'flood' }); yield; }
+    for (const name of ['ac', 'hut', 'vent', 'dish', 'post', 'bin', 'bollard', 'psign', 'upole', 'flood', 'aerial', 'rtank']) if (count[name]) { furniture(props, name, pm, { capacity: count[name], shadows: name !== 'post' && name !== 'psign' && name !== 'flood' }); yield; }
     for (const b of P.buildings) for (const bit of b.bits) props.add(bit.kind, bit.x, bit.y, bit.z, { rot: bit.rot ?? bit.x, scale: bit.s });
+    // the pavements' clutter (city-clutter.js): crates, bags, scooters, railings... (plain: on WebGPU in the street's merged draw)
+    if (this.clutter?.length) {
+      const n = {}; for (const c of this.clutter) n[c.kind] = (n[c.kind] || 0) + 1;
+      for (const kind in n) { furniture(props, kind, pm, { capacity: n[kind], shadows: kind !== 'rail' && kind !== 'cone' }); yield; }
+      for (const c of this.clutter) props.add(c.kind, c.x, this.hy(c.x, c.z) + KERB, c.z, c.colour ? { rot: c.rot, color: c.colour } : { rot: c.rot });
+    }
     // the bulbs and lanterns strung over the street (city-street.js), each its own colour, glowing at night
     if (this.hangs?.strings.length) {
       for (const kind of ['bulb', 'lantern']) { const n = this.hangs.strings.reduce((a, s) => a + (s.kind === kind ? s.lights.length : 0), 0); if (n) { furniture(props, kind, hangMat(), { capacity: n, shadows: false }); yield; } }
@@ -1934,7 +1989,9 @@ export class City {
     let marks = null;
     if (this.opts.walls) {   // what the street walls wear: posters, tags, damp and grime (city-walls.js)
       const open = (x, z) => !this.buildingAt(x, z), busy = WALL_BUSY[this.opts.style] ?? .6; marks = [];
-      for (const bl of P.buildings) if (c.blocks.some(b => b.id === bl.block)) { const F = FACADES[bl.facade]; wallMarks(bl, F, ROOM_KINDS[F.kind].win, (bl.gy || 0) + KERB + (bl.shops ? 4.6 : 0), (bl.gy || 0) + KERB, this.seed, open, busy, marks); yield 'marks'; }
+      for (const bl of P.buildings) if (c.blocks.some(b => b.id === bl.block)) { const F = FACADES[bl.facade], base = (bl.gy || 0) + KERB + (bl.shops ? 4.6 : 0); wallMarks(bl, F, ROOM_KINDS[F.kind].win, base, (bl.gy || 0) + KERB, this.seed, open, busy, marks);
+        if (this.opts.street) wearMarks(bl, F, ROOM_KINDS[F.kind].win, base, this.seed, open, (WEAR[this.opts.style] ?? .5) * this.opts.busy, marks);   // (and all the way up: city-walls.js)
+        yield 'marks'; }
       if (marks.length) { const m = new Mesh(wallGeometry(marks), wallMat()); m.receiveShadow = true; m.name = 'city walls'; d.add(m); yield 'walls'; }
     }
     // the big meshes slimmed (slim.js) in a worker while this waits a frame at a time, else here one a step

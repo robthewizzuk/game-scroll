@@ -91,9 +91,10 @@ export function* streetSignsSteps(steps = true) {
     const n = word.length, top = 52 * k, step = Math.min(66 * k, (h - top - 18 * k) / n), size = Math.min(46 * k, step * .82);
     for (const c of [g, e]) { c.fillStyle = fg; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = font('Rubik', size, 800); }
     for (let j = 0; j < n; j++) { const y = top + step * (j + .5); g.fillText(word[j], x + w / 2, y); e.fillText(word[j], x + w / 2, y); }
-    // the mark at the top: a ring, a diamond or a dot
-    const m = i % 3, cx = x + w / 2, cy = 28 * k;
-    for (const c of [g, e]) { c.beginPath(); if (m === 0) { c.lineWidth = 4 * k; c.strokeStyle = fg; c.arc(cx, cy, 11 * k, 0, 7); c.stroke(); } else if (m === 1) { c.moveTo(cx, cy - 13 * k); c.lineTo(cx + 11 * k, cy); c.lineTo(cx, cy + 13 * k); c.lineTo(cx - 11 * k, cy); c.fill(); } else { c.arc(cx, cy, 7 * k, 0, 7); c.fill(); } }
+    // the mark at the top: a diamond or two bars
+    // (never a ring: read down the sign it would be a letter O)
+    const m = i % 2, cx = x + w / 2, cy = 28 * k;
+    for (const c of [g, e]) { c.beginPath(); if (m === 0) { c.moveTo(cx, cy - 12 * k); c.lineTo(cx + 9 * k, cy); c.lineTo(cx, cy + 12 * k); c.lineTo(cx - 9 * k, cy); c.fill(); } else { c.fillRect(cx - 14 * k, cy - 2 * k, 28 * k, 4 * k); c.fillRect(cx - 9 * k, cy + 5 * k, 18 * k, 3 * k); } }
     if (steps && i % 4 === 3) yield;
   }
   // boards: a ground with a sweep of light, the thing it sells drawn big, the brand and a line under it
@@ -224,8 +225,9 @@ export function hangSigns(b, D, { base, F, fronts = null, style = 'downtown', bu
         if (lit) lit.push({ x, y, z, rect: { w: bwid, h: bh, normal: [w.nx, 0, w.nz] }, col: boardGlow(k), i: 0, k: .6, reach: 7, kind: 'sign' });
       }
       // box signs sticking out from the floors above, one or two a front
+      // (low on the building, where a passer-by reads them: never high up a tower)
       for (let n = floors > 2 ? (R() < St.boxes * busy ? 1 + (R() < .4 ? 1 : 0) : 0) : 0; n-- > 0;) {
-        const k = R() * 16 | 0, bw = 1.5 + R() * .6, bh = bw / 2, t = .8 + R() * (w.L - 1.6), y = base + F.floor * (1 + R() * Math.min(4, floors - 2)) + bh / 2, gap = .3;
+        const k = R() * 16 | 0, bw = 1.5 + R() * .6, bh = bw / 2, t = .8 + R() * (w.L - 1.6), y = base + F.floor * (1 + R() * Math.min(2.2, floors - 2)) + bh / 2, gap = .3;
         const [x, z] = P(t, gap + bw / 2); board(sq, pq, x, y, z, w.dx, w.dz, bw, bh, .22, boardUV(k), boardUV(k), dark);
         const [ax, az] = P(t - .03, 0), [bx, bz] = P(t + .03, gap); box(mq, ax, y + bh / 2 - .08, az, bx, y + bh / 2 - .02, bz, null);
         if (lit && R() < .5) lit.push({ x, y, z, rect: { w: bw, h: bh, normal: [w.dx, 0, w.dz] }, col: boardGlow(k), i: 0, k: .5, reach: 5, kind: 'sign' });
