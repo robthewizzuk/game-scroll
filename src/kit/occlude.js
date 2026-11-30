@@ -288,8 +288,7 @@ function occludeWork(view, cam, o, A) {
   // what the camera draws: what has moved, who sways, what could be hidden
   const f = ++A.f, recs = A.recs, list = A.list; list.length = 0; let soft = false, copies = 0; A.softN = 0; A.softAll = false;
   if (o.world !== false) view.scene.updateMatrixWorld();
-  eachShown(view.scene, ob => {
-    if (ob.isLight) { if (ob.shadow) ob.shadow.camera.layers.enable(OCC_LAYER); return; }
+  const visit = ob => {
     if (!(ob.isMesh || ob.isPoints || ob.isLine || ob.isSprite) || !(ob.layers.mask & 1) || ob._parentLOD) return;
     const set = ob.isInstancedMesh2 ? ob : ob.userData.gsTwin?.isInstancedMesh2 ? ob.userData.gsTwin : null;
     const kind = objKind(ob), can = !set && testable(ob);
@@ -308,6 +307,13 @@ function occludeWork(view, cam, o, A) {
     else trackOne(ob, r, oc, kind, fresh);
     r.kind = kind; if (kind === 2) { soft = true; swaying(A, r, f, 2); }
     if (can && r.known === 1) list.push(ob, r);
+  };
+  eachShown(view.scene, ob => {
+    if (ob.isLight) { if (ob.shadow) ob.shadow.camera.layers.enable(OCC_LAYER); return; }
+    // (many sets drawn as one mesh on the chip, props-merge.js: each set is followed as when it drew itself, copy by copy; the mesh
+    // itself, placed on the chip with no bounds of its own, would have every frame taken for one where anything could have moved)
+    const ms = ob.userData.gsMergedSets; if (ms) { for (let i = 0; i < ms.length; i++) visit(ms[i]); return; }
+    visit(ob);
   });
   // what was drawn last frame and is not now (gone, switched off, held back, merged) is no longer where the picture has it
   for (const [key, r] of recs) if (r.f !== f) { gone(oc, r); if (r.set) { delete r.set.userData.occWatch; r.set.userData.occCells = null; } recs.delete(key); }

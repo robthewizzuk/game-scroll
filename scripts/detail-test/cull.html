@@ -20,6 +20,7 @@ if (!GPU || !await prepareGPU()) { window.result = { error: 'this page needs Web
 const T = gs.THREE, HD = window.__hd, W = +(Q.get('w') || 480), H = +(Q.get('h') || 360), { Props } = gs.props, NP = +(Q.get('posts') || 2500);
 const nextFrame = () => new Promise(r => requestAnimationFrame(r));
 HD.force = +(Q.get('tier') ?? 2); HD.upscale = false; HD.grain = 0; HD.spread = false; HD.hold = false; HD.still = false; HD.gpuCull = true; HD.occludeSleep = false;
+HD.gpuMerge = false;   // (the posts share one plain material, so they would be drawn together, props-merge.js: this page is about the chip picking a set's copies on its own, the way the kinds that cannot be merged are drawn)
 const out = {}, info = {}, checks = [];
 const check = (name, ok, note = '') => checks.push({ name, ok: !!ok, note: String(note) });
 const differ = (a, b, tol = 12) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) > tol || Math.abs(a[i + 1] - b[i + 1]) > tol || Math.abs(a[i + 2] - b[i + 2]) > tol) n++; return n; };

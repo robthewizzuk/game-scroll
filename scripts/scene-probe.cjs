@@ -2,6 +2,7 @@
 // scripts/detail-test/probe.html flies the run while this takes a CPU profile of the page, then lists
 // the functions by their own time and by the time spent under them, in milliseconds a frame.
 //   node scripts/scene-probe.cjs [--webgpu] [--q "scene=square&mode=on&size=1&frames=120"] [--top 30] [--under name] [--long 60] [--prep]
+//   --q "scene=opencity&mode=night&draws": also what each draw was for, by thing and pass (screen, shadow map, other targets), a frame; --sets: the sets of copies; --shots dir,t1,t2: pictures at those seconds
 //   node scripts/scene-probe.cjs --q "scene=village&mode=on" --count 1,2,3 [--height 1434]   (no flight: what cluster detail would draw in a picture that high)
 // The software renderer here says nothing about a phone's chip; JavaScript time by function is what to read.
 const { chromium } = require('playwright');
@@ -27,6 +28,11 @@ const path = require('path');
   const run = await p.evaluate(() => window.fly());
   const { profile } = await cdp.send('Profiler.stop');
   console.log('run  ', JSON.stringify(run));
+  if (arg('--shots')) { const fs = require('fs'), [dir, ...ts] = arg('--shots').split(','); fs.mkdirSync(dir, { recursive: true }); for (const t of ts) { const u = await p.evaluate(t => window.shot(+t), t); fs.writeFileSync(`${dir}/at-${t}.png`, Buffer.from(u.split(',')[1], 'base64')); } console.log('pictures in', dir); }
+  if (argv.includes('--sets')) { console.log('\nsets of copies (name, copies, triangles by level, points, materials):'); for (const r of await p.evaluate(() => window.sets())) console.log('  ' + JSON.stringify(r)); }
+  if (/(^|&)draws(&|=|$)/.test(q)) { console.log('\ndraws a frame, by thing and pass:'); const D = Object.entries(await p.evaluate(() => window.draws())), pass = {}, fam = {}; for (const [k, n] of D) { const [what, ps] = k.split(' | '); pass[ps] = (pass[ps] || 0) + n; const f = what.replace(/^props:.*/, 'gs.props kinds').replace(/^chunk .*/, 'city chunks').replace(/^cars:.*/, 'traffic cars').replace(/^\(no name: .*/, 'no name'); fam[f + ' | ' + ps] = (fam[f + ' | ' + ps] || 0) + n; }
+    const show = o => Object.entries(o).sort((a, b) => b[1] - a[1]).forEach(([k, n]) => console.log(`  ${n.toFixed(1).padStart(7)}  ${k}`));
+    console.log('by pass:'); show(pass); console.log('by family and pass:'); show(Object.fromEntries(Object.entries(fam).filter(([, n]) => n >= 3))); console.log('each:'); for (const [k, n] of D.slice(0, +(arg('--each') || 40))) console.log(`  ${String(n).padStart(7)}  ${k}`); }
   if (argv.includes('--long')) { const long = await p.evaluate(() => window.long); console.log(`\nframes that took long or made something (${long.length}):`); for (const f of long.slice(0, +(arg('--long') || 60) || 60)) console.log(' ', JSON.stringify(f).slice(0, 700)); }
   const frames = +(new URLSearchParams(q).get('frames') || 120);
   // the profile: each sample's stack, a function's own time and the time under it (once a sample, however deep it calls itself)

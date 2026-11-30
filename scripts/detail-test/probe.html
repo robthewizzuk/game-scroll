@@ -62,14 +62,33 @@ function tap() {
   const P = G.r._pipelines, gf = P.getForRender.bind(P);
   P.getForRender = (ro, promises = null) => { const n = EV.list.length, out = gf(ro, promises); if (EV.list.length > n && EV.list.slice(n).some(e => e.startsWith('createRenderPipeline '))) note('  ^ for', `${about(ro.object, ro.material)} ctx=${ro.context?.stateKey}`); return out; };
 }
+// ?draws: what each draw of the flight was for, by thing and by pass (the screen, a shadow map, another target), told by window.draws
+// as draws a frame (WebGPU: three's own draw of each thing, _renderObjectDirect; WebGL: renderBufferDirect)
+const DR = { on: Q.has('draws'), by: new Map(), frames: 0 };
+const kindOf = o => { let n = ''; for (let q = o; q && !n; q = q.parent) n = q.userData?.kind || q.name || ''; if (!n) n = `(no name: ${o.geometry?.type || ''} ${o.geometry?.attributes?.position?.count ?? ''} points, ${o.material?.type || ''}${o.material?.name ? ' ' + o.material.name : ''}, under ${o.parent?.type || 'nothing'})`; const t = o.isBatchedMesh ? 'batched' : o.isInstancedMesh ? `instanced` : o.isSkinnedMesh ? 'skinned' : o.isMesh ? 'mesh' : o.type; return `${n || '(no name)'} · ${t}${o.count != null && o.isInstancedMesh ? '' : ''}`; };
+function drawsTap(r, gl) {
+  if (!DR.on || r.__drawsTapped) return; r.__drawsTapped = true;
+  const passOf = (cam) => { const rt = r.getRenderTarget?.(); return cam?.isOrthographicCamera && rt ? 'shadow' : !rt ? 'screen' : rt.isWebGLCubeRenderTarget || rt.isCubeRenderTarget ? 'cube' : cam?.userData?.shadow || /shadow/i.test(rt.texture?.name || '') ? 'shadow' : `target ${rt.width}x${rt.height}`; };
+  const tally = (object, cam) => { const k = kindOf(object) + ' | ' + passOf(cam); DR.by.set(k, (DR.by.get(k) || 0) + 1); };
+  if (gl) { const f = r.renderBufferDirect.bind(r); r.renderBufferDirect = (camera, scene, geometry, material, object, group) => { tally(object, camera); return f(camera, scene, geometry, material, object, group); }; }
+  else { const f = r._renderObjectDirect.bind(r); r._renderObjectDirect = (object, material, scene, camera, ...a) => { tally(object, camera); return f(object, material, scene, camera, ...a); }; }
+}
+// the scene's sets of copies (gs.props kinds and the like: each an InstancedMesh2 with its levels), as window.sets() tells them
+window.sets = async () => { const out = [], fx = GPU ? await import('../../src/kit/props-merge.js') : null, why = fx?.whyNot || (() => ''); S.v.scene.traverse(o => { if (!o.isInstancedMesh2) return; const lv = [o, ...(o.LODinfo?.render?.levels || []).map(l => l.object).filter(x => x && x !== o)], m = o.material, M = Array.isArray(m) ? m : [m];
+  out.push({ name: o.name, copies: o._instancesArrayCount || 0, levels: lv.map(l => (l.geometry.index ? l.geometry.index.count : l.geometry.attributes.position.count) / 3 | 0), attrs: Object.keys(o.geometry.attributes).join(','), mats: M.map(x => `${x.type}#${x.id}${x.name ? ' ' + x.name : ''}${x.map ? ' map' : ''}${x.normalMap ? ' nmap' : ''}${x.positionNode ? ' POS' : ''}${x.transparent ? ' transp' : ''}${x.vertexColors ? ' vc' : ''}`).join('+'), shadow: o.castShadow, colours: !!o.colorsTexture, gpu: !!o.userData.gpuTwin?.isGpu?.(), merged: fx ? fx.fits(o) || 'no: ' + why(o) : null }); });
+  return out; };
+// a picture of the run at time t (seconds along its path), after n frames there (copies changing level settle): a PNG data URL
+window.shot = async (t, n = 30) => { for (let i = 0; i < n; i++) { S.path(t, S.v.cam); await draw(); } return c.toDataURL('image/png'); };
+window.draws = () => { const out = {}; for (const [k, n] of [...DR.by].sort((a, b) => b[1] - a[1])) out[k] = +(n / Math.max(1, DR.frames)).toFixed(1); return out; };
 window.fly = async () => {
   tap();
+  if (DR.on) drawsTap(GPU ? window.__probeGpu.r : (await import('../../src/kit/hd3d.js')).bakeRenderer(), !GPU); DR.by.clear(); DR.frames = 0;
   const cpu = [], tris = [], calls = [], dts = [], path = [], long = [], det = { meshes: [], clusters: [], draws: [], tris: [], picks: [], ms: [] }; let last = 0;
   for (let i = 0; i < frames; i++) {
     const t = seconds * i / frames, a = performance.now(); S.path(t, S.v.cam); path.push(performance.now() - a);
     EV.n = 0; EV.list.length = 0; const t0 = performance.now();
     const pr = draw(), render = performance.now() - t0, evs = EV.list.slice(); EV.list.length = 0;
-    const now = await pr; if (last) dts.push(now - last); last = now;
+    const now = await pr; if (last) dts.push(now - last); last = now; DR.frames++;
     cpu.push(HD.info.cpu); tris.push(HD.info.tris); calls.push(HD.info.calls); for (const k in det) det[k].push(DS[k]);
     long.push({ i, t: +t.toFixed(2), cpu: +HD.info.cpu.toFixed(1), render: +render.toFixed(1), tris: HD.info.tris, calls: HD.info.calls, in: evs, after: EV.list.slice() });
   }
@@ -77,7 +96,8 @@ window.fly = async () => {
   window.long = long.filter(f => f.cpu > cm * 2.5 || f.in.length || f.after.length);
   const med = a => +[...a].sort((p, q) => p - q)[a.length >> 1].toFixed(2), mean = a => +(a.reduce((s, q) => s + q, 0) / a.length).toFixed(2);
   let objs = 0, vis = 0; S.v.scene.traverse(() => objs++); S.v.scene.traverseVisible(() => vis++);
-  return { backend: HD.info.backend, why: HD.info.webgl || '', cpuMed: med(cpu), cpuMean: mean(cpu), pathMed: med(path), frameMed: med(dts), tris: Math.round(mean(tris)), calls: Math.round(mean(calls)), objects: objs, visible: vis, tell: S.tell() || '', rw: HD.info.rw, rh: HD.info.rh, chip: HD.info.gpuMs == null ? null : +HD.info.gpuMs.toFixed(2), chipBy: HD.info.gpuParts && Object.fromEntries(Object.entries(HD.info.gpuParts).map(([k, v]) => [k, +v.toFixed(2)])),
+  const MG = GPU ? (await import('../../src/kit/props-merge.js')).MERGE.made : null;
+  return { merged: MG && { pools: MG.n, shaders: MG.shaders, ms: +MG.ms.toFixed(1), most: +MG.most.toFixed(1) }, backend: HD.info.backend, why: HD.info.webgl || '', cpuMed: med(cpu), cpuMean: mean(cpu), pathMed: med(path), frameMed: med(dts), tris: Math.round(mean(tris)), calls: Math.round(mean(calls)), objects: objs, visible: vis, tell: S.tell() || '', rw: HD.info.rw, rh: HD.info.rh, chip: HD.info.gpuMs == null ? null : +HD.info.gpuMs.toFixed(2), chipBy: HD.info.gpuParts && Object.fromEntries(Object.entries(HD.info.gpuParts).map(([k, v]) => [k, +v.toFixed(2)])),
     steps: HD.force == null ? HD.steps.log.filter(l => l.did && l.did !== 'holds').map(l => l.did) : window.thinned, sheds: HD.force == null || window.thinned ? HD.sheds : undefined,
     detail: DS.meshes || det.meshes.some(Boolean) ? Object.fromEntries(Object.entries(det).map(([k, a]) => [k, mean(a)])) : null };   // (cluster detail: meshes, clusters, runs (a drawIndexed each on WebGPU), triangles, picks made again and their milliseconds, a frame)
 };
