@@ -56,7 +56,7 @@ const PARTS = {
   talk: 'src/kit/(talk|talk-worker|talk-pack|talk-files|pocket-tts|gemm|voices|voice-fx|voice-pitch|voice-human|say-words|sound|cutscene)\\.js|src/desktop\\.js|scripts/(talk-pack\\.|talk-test\\.)|vite\\.config\\.js',
 };
 // Shared code runs inside every game, so a change there also plays a sample of games (scripts/pick-games.mjs).
-const SHARED = /^(src\/|public\/|index\.html|vite\.config\.js|package(-lock)?\.json|\.nvmrc|\.env|scripts\/(smoke|fold|sweep|stream-smoke|build-games|pick-games|ar-floor)\.|\.github\/workflows\/game-pr-check\.yml)/, NOT_SHARED = /^src\/(games\/|licences\.js)/;
+const SHARED = /^(src\/|public\/|index\.html|vite\.config\.js|package(-lock)?\.json|\.nvmrc|\.env|scripts\/(smoke|fold|sweep|stream-smoke|build-games|pick-games|ar-floor|lib\/game-reach)\.|\.github\/workflows\/game-pr-check\.yml)/, NOT_SHARED = /^src\/(games\/|licences\.js)/;
 // The AR kit, its phone bridge or its test scene changed: also play the pretend-room scenes.
 const AR = /^(src\/kit\/(ar3d|ar-floor|ar-room|native-ar)\.js|src\/games\/ar-lab\.js|scripts\/(ar-floor\.cjs|lib\/fake-native-ar\.js))$/;
 

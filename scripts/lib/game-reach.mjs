@@ -108,7 +108,7 @@ export function reached(files) {
     let any = false;
     for (const [g, set] of Object.entries(groupBase)) if (set.has(f)) { groups.add(g); any = true; }
     for (const [p, set] of Object.entries(parts)) if (set.has(f)) { hit.add(p); any = true; }
-    if (!any && !/^src\/kit\//.test(f)) return { all: `${f} is the app's, not a kit's`, parts: hit, groups };
+    if (!any && !/^src\/kit\//.test(f)) return { all: `${f} is the app's or a check's, not a kit's`, parts: hit, groups };
     if (!any && existsSync(join(ROOT, f))) return { all: `${f} is reached by no part's imports`, parts: hit, groups };
   }
   return { all: '', parts: hit, groups };
