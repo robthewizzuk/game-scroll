@@ -55,7 +55,7 @@ export const LOOKS = {
   // saturated and blooming, the street soaked and shining, the eye opened up as a camera at night would be
   'city night': {
     bg: '#141826', sky: '#55628c', ground: '#3a2c22', amb: .6, sun: ['#8ea6d8', .3, [.3, .7, -.4]],
-    air: { haze: .0024, colour: '#2c2a3a', sunColour: '#3a4058', mist: .003, mistFall: .12, patchy: .7, clouds: .75, cloudShade: .25, wet: 1, macro: .6 },
+    air: { haze: .0011, colour: '#2c2a3a', sunColour: '#3a4058', mist: .0014, mistFall: .12, patchy: .7, clouds: .75, cloudShade: .25, wet: 1, macro: .6 },
     grade: { saturation: 1.08, contrast: 1.1, shadows: '#b4c6ff', highlights: '#ffd6b0' }, glare: .55, shafts: 0, exposure: 1.2, bloom: .8, env: 1,
     lut: grade(1.04, [-.02, 0, .05], [.04, .012, -.02], .02), lutAmount: .55,
     flare: { strength: .4, threshold: .35, dirt: .45, tint: [1, .85, .7] }, film: { halation: .45, grain: 1.6, fringe: .02 },

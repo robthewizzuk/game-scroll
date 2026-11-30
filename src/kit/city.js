@@ -525,7 +525,7 @@ const neonMat = () => mat('neon', () => new MeshBasicMaterial({ color: '#ffffff'
 /** Most of a frame's time a city spends making the chunks coming into view (they are made a piece at a time: City.chunkSteps). */
 export // a lit city's light in the night sky over it (sky.js fromCity): the colour the haze and clouds glow, how strong (0..1), how much
 // it adds to the fill light, and the warm bounce off the lit streets from below
-const CITY_GLOW = { colour: '#b07a66', amount: 1, fill: .55, ground: '#7a5636' };
+const CITY_GLOW = { colour: '#a8754e', amount: 1, fill: .55, ground: '#7a5636' };
 const BUILD_MS = 2;
 const WAIT = Symbol('waiting on a worker');
 export const asphaltMat = col => mat('asph' + col, () => new MeshStandardMaterial({ map: groundTex('asphalt', col), roughness: .85 }));

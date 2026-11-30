@@ -240,7 +240,7 @@ export class Sky {
     const G = this.cityGlow === false ? null : this.cityGlow || this.fromCity, gk = G ? this.night * (G.amount ?? 1) : 0;
     this.glowC.setRGB(0, 0, 0);
     if (gk > 0) {
-      const gc = GLOW.set(G.colour || '#b07a66');
+      const gc = GLOW.set(G.colour || '#a8754e');
       this.horizon.lerp(gc, Math.min(.85, .7 * gk)); this.top.lerp(gc, .06 * gk);
       if (this.phys) this.glowC.copy(gc).multiplyScalar(.85 * gk);   // (a physical dome draws the air, not these colours: it adds the glow)
     }
@@ -348,7 +348,7 @@ export class Weather {
       g.setAttribute('normal', new BufferAttribute(nrm, 3)); g.setAttribute('uv', new BufferAttribute(uv, 2));
     }
     this.rainMesh = new Mesh(g, lit
-      ? new MeshStandardMaterial({ color: color ?? '#9aaec8', roughness: .5, metalness: 0, transparent: true, opacity: .6, alphaMap: streakTex(), depthWrite: false, side: DoubleSide })
+      ? new MeshStandardMaterial({ color: color ?? '#c8d6ea', roughness: .45, metalness: 0, transparent: true, opacity: .85, alphaMap: streakTex(), depthWrite: false, side: DoubleSide })
       : new MeshBasicMaterial({ color: color ?? '#a8c0e0', transparent: true, opacity: .55, depthWrite: false, side: DoubleSide }));
     const pg = new BufferGeometry(); pg.setAttribute('position', new BufferAttribute(new Float32Array(max * 3), 3));
     this.snowMesh = new Points(pg, new PointsMaterial({ color: color ?? '#ffffff', size: flake ?? (level || ground || cover ? Math.min(.07, this.area * .012) : this.area * .012), transparent: true, opacity: .9, depthWrite: false }));
