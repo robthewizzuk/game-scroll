@@ -30,6 +30,12 @@ Made-up cities: streets, lit buildings with rooms to walk into, traffic and peop
   fill light so the dark between lamps is blue, warm light from below), joined through `sky.fromCity` as it updates;
   `glow: false` turns it off, `glow: { colour, amount, fill, ground }` sets it. A night city wants the `'city night'` look
   too (`v.look('city night')`: wet streets and deep puddles, rain, exposure and the eye for streets lit by lamps).
+- **A skyline to know the city by.** With `far`, the stand-ins round the city get a business district 700 to 1300 m
+  out, away from the water, where the blocks climb two to three times as high round landmark towers (city-far.js
+  `LANDMARKS`: stepped back, a spire and needle, a crown of light, twins with a bridge; by the style's `core`: six for a
+  downtown, none for a suburb). Taller roofs carry boards lit like neon facing the city's middle, and tops over 60 m a red
+  light for the aircraft, the masts' blinking. It adds about three draws (`skyline.draws`). Each part has its own random
+  numbers, so the blocks stand where they did (`Skyline` options `landmarks`, `signs`, `beacons`).
 - **Fights finish on the street.** `city.finishSpots(x, z, r)` gives gs.fight `Finishes` the bins, lamp posts and poles,
   benches, parked cars (the side towards you) and building walls near a hold; the street's spots are the same objects each
   call (a bin someone was put in stays `taken`), the walls' are made per call.
