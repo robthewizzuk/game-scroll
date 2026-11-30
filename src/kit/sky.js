@@ -28,8 +28,9 @@
 // then only set how strong the sun and fill lights are.
 
 import { timed } from './prof.js';
-import { AdditiveBlending, BackSide, BufferAttribute, BufferGeometry, Color, DoubleSide, Mesh, MeshBasicMaterial, Points, PointsMaterial, Scene, ShaderMaterial, SphereGeometry, Vector3, Vector4 } from 'three';
+import { AdditiveBlending, BackSide, BufferAttribute, BufferGeometry, Color, DataTexture, DoubleSide, LinearFilter, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, PointsMaterial, Scene, ShaderMaterial, SphereGeometry, Vector3, Vector4 } from 'three';
 import { prefs } from './prefs.js';
+import { phoneClass } from './speed.js';
 import { linksFor } from './links.js';
 import { HD, noiseTex, Particles } from './hd3d.js';
 import { Cover } from './cover.js';
@@ -81,6 +82,16 @@ export const DAY = [
   [24, { top: '#05070f', horizon: '#141a30', sun: '#7088c0', sunI: .12, amb: .35 }],
 ];
 const isToon = v => 'elev' in v && v.pools instanceof Map;   // toon views ink everything on layer 0
+const GLOW = C('#000');
+// a rain streak's soft ends: clear at the top and bottom, solid along the middle (in its alpha map's green, up the streak)
+let STREAK = null;
+const streakTex = () => {
+  if (STREAK) return STREAK;
+  const n = 32, d = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) { const v = Math.round(255 * Math.pow(Math.sin(Math.PI * (i + .5) / n), .8)); d.set([v, v, v, 255], i * 4); }
+  STREAK = new DataTexture(d, 1, n); STREAK.magFilter = STREAK.minFilter = LinearFilter; STREAK.needsUpdate = true;
+  return STREAK;
+};
 const radiusOf = cam => Math.max(10, (cam?.far ?? 100) * .9);
 
 export class Sky {
@@ -91,10 +102,11 @@ export class Sky {
    * fog: recolour the scene's fog to the horizon (default true). light: false leaves your lights alone.
    */
   constructor(view, { time = 12, speed = 0, day = DAY, stars = 400, physical = false, fog = true, light = true, sun = view.sun, hemi = view.hemi, tilt = .35,
-    clouds = null, cloudLight = null, cloudDark = null, gap = 0, env = false, sunSize = 1 } = {}) {
+    clouds = null, cloudLight = null, cloudDark = null, gap = 0, env = false, sunSize = 1, cityGlow = null } = {}) {
     this.pq = {};
     linksFor(view)?.join('sky', this);   // (links.js: a city made beside it lights up as this sky darkens)
-    Object.assign(this, { view, time, speed, day, fog, light, sunLight: sun || null, hemi: hemi || null, tilt, physical, clouds: clouds ?? 0, gap, env, flash: 0 });
+    Object.assign(this, { view, time, speed, day, fog, light, sunLight: sun || null, hemi: hemi || null, tilt, physical, clouds: clouds ?? 0, gap, env, flash: 0, cityGlow });
+    this.fromCity = null; this.glowC = C('#000'); this.groundBase = hemi?.groundColor?.clone() ?? null;
     this.base = { sun: sun?.intensity ?? 1, amb: hemi?.intensity ?? 1 };
     this.sunDir = new Vector3(); this.top = C('#000'); this.horizon = C('#000'); this.sunCol = C('#fff'); this.night = 0;
     this.cloudLight = cloudLight ? C(cloudLight) : null; this.cloudDark = cloudDark ? C(cloudDark) : null;
@@ -108,10 +120,10 @@ export class Sky {
         side: BackSide, depthWrite: false, fog: false,
         uniforms: { top: { value: this.top }, horizon: { value: this.horizon }, sunCol: { value: this.sunCol }, sunDir: { value: this.sunDir }, size: { value: 1 - .0006 * sunSize * sunSize },
           disc: { value: hd ? 24 : 1.5 }, cloud: { value: new Vector4() }, cloudLit: { value: this.cLit }, cloudDark: { value: this.cDark }, noise: { value: clouds != null ? noiseTex() : null },
-          pBR: { value: new Vector3() }, pBM: { value: new Vector3() }, pSun: { value: new Vector4() } },
+          pBR: { value: new Vector3() }, pBM: { value: new Vector3() }, pSun: { value: new Vector4() }, glow: { value: this.glowC } },
         defines: clouds != null ? { CLOUDS: '' } : {},
         vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }',
-        fragmentShader: `varying vec3 vDir; uniform vec3 top, horizon, sunCol, sunDir, cloudLit, cloudDark, pBR, pBM; uniform float size, disc; uniform vec4 cloud, pSun; uniform sampler2D noise;
+        fragmentShader: `varying vec3 vDir; uniform vec3 top, horizon, sunCol, sunDir, cloudLit, cloudDark, pBR, pBM, glow; uniform float size, disc; uniform vec4 cloud, pSun; uniform sampler2D noise;
           void main(){ vec3 d = normalize(vDir), sd = normalize(sunDir); float h = clamp(d.y, -1., 1.), s = max(dot(d, sd), 0.);
             vec3 c;
             if (pSun.z > 0.) {
@@ -123,6 +135,7 @@ export class Sky {
             vec3 lin = pow(pSun.x * r * (1. - fex), vec3(1.5)); lin *= mix(vec3(1.), sqrt(pSun.x * r * fex), pSun.w);
             c = ((lin + .1 * fex) * .04 + vec3(0., .0003, .00075)) * pSun.z; c = mix(c, c * .55, clamp(-h * 3., 0., 1.));
             float l = max(c.r, max(c.g, c.b)); if (l > 1.) c *= (1. + (l - 1.) / (1. + (l - 1.) / 1.5)) / l;   // soft knee: the glow round a low sun is bright, but no brighter than a painted sky's (2.5 at most)
+            c += glow * (pow(1. - max(h, 0.), 5.) * .9 + .03) * (1. - clamp(-h * 3., 0., 1.) * .45);   // a city's light in the sky at night (glow; the painted sky takes it in its horizon)
             } else {
             c = mix(horizon, top, pow(max(h, 0.), .55)); c = mix(c, horizon * .55, clamp(-h * 3., 0., 1.));
             c += sunCol * (pow(s, 24.) * .35 + pow(s, 90.) * .4);
@@ -222,7 +235,16 @@ export class Sky {
       // drawn on WebGPU: the air as the dome draws it there (Hillaire's sums) in place of these
       if (this.view._onGpu && HD.atmosphere !== false) this.hillaire(a, b, k);
     } else if (this.mat.uniforms?.pSun) { this.mat.uniforms.pSun.value.z = 0; this.view.shaftsAt = null; }
-    if (this.stars) this.stars.material.opacity = this.night * .9;
+    // a city's light in the sky at night (cityGlow, or what a gs.city City beside it gives: links.js): the haze over the streets
+    // lit from below, the horizon glowing, the clouds lit underneath, and the fill light and reflections taking its colour
+    const G = this.cityGlow === false ? null : this.cityGlow || this.fromCity, gk = G ? this.night * (G.amount ?? 1) : 0;
+    this.glowC.setRGB(0, 0, 0);
+    if (gk > 0) {
+      const gc = GLOW.set(G.colour || '#a8754e');
+      this.horizon.lerp(gc, Math.min(.85, .7 * gk)); this.top.lerp(gc, .06 * gk);
+      if (this.phys) this.glowC.copy(gc).multiplyScalar(.85 * gk);   // (a physical dome draws the air, not these colours: it adds the glow)
+    }
+    if (this.stars) this.stars.material.opacity = this.night * .9 * (1 - .7 * Math.min(1, gk));   // (a lit city hides most of them)
     if (this.light && this.sunLight) {
       const L = this.sunLight;
       L.color.copy(this.sunCol); L.intensity = this.base.sun * sunI;
@@ -245,7 +267,13 @@ export class Sky {
       air.clouds = this.clouds;
       if (this.fog) { air.colour.copy(this.horizon).lerp(this.top, .12); (air.sunColour ||= C('#fff')).copy(this.horizon).lerp(this.sunCol, .45).multiplyScalar(1.1); }
     }
-    if (this.light && this.hemi) { this.hemi.intensity = this.base.amb * amb; this.hemi.color.copy(this.top).lerp(C('#ffffff'), .5); }
+    if (this.light && this.hemi) {
+      this.hemi.intensity = this.base.amb * (amb + (gk > 0 ? (G.fill ?? .6) * gk : 0)); this.hemi.color.copy(this.top).lerp(C('#ffffff'), .5);
+      // (and from below, the street lights' warm bounce off the ground: given back as it was when the glow goes)
+      const gr = this.hemi.groundColor;
+      if (gk > 0 && gr) { if (!this.groundSet) { (this.groundBase ||= gr.clone()).copy(gr); this.groundSet = true; } gr.copy(this.groundBase).lerp(GLOW.set(G.ground || '#7a5636'), .65 * Math.min(1, gk)); }
+      else if (this.groundSet) { gr.copy(this.groundBase); this.groundSet = false; }
+    }
     const s = this.view.scene;
     if (this.fog && s.fog) s.fog.color.copy(this.horizon);
     if (s.background?.isColor) s.background.copy(this.horizon);
@@ -309,7 +337,19 @@ export class Weather {
     const g = new BufferGeometry(), I = max * 4 > 65535 ? new Uint32Array(max * 6) : new Uint16Array(max * 6);
     for (let i = 0; i < max; i++) I.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3], i * 6);
     g.setAttribute('position', new BufferAttribute(new Float32Array(max * 12), 3)); g.setIndex(new BufferAttribute(I, 1));
-    this.rainMesh = new Mesh(g, new MeshBasicMaterial({ color: color ?? '#a8c0e0', transparent: true, opacity: .55, depthWrite: false, side: DoubleSide }));
+    // on Next Gen the streaks are lit as everything else is: faint in the dark, bright where they fall
+    // through a lamp's light or past a sign, soft at both ends (a drop's blur), and as bright as the sky makes them by day
+    // (facing up, so a lamp above lights the drops under it; the other views keep a plain colour, and so do low phones, where
+    // every streak's pixels walking the lamps would cost more than the rain is worth: HD.litRain true / false to choose)
+    const lit = !!view.placeLamps && !isToon(view) && (HD.litRain ?? phoneClass() !== 'low');
+    if (lit) {
+      const nrm = new Float32Array(max * 12), uv = new Float32Array(max * 8);
+      for (let i = 0; i < max; i++) { for (let q = 0; q < 4; q++) nrm[i * 12 + q * 3 + 1] = 1; uv.set([0, 0, 1, 0, 0, 1, 1, 1], i * 8); }
+      g.setAttribute('normal', new BufferAttribute(nrm, 3)); g.setAttribute('uv', new BufferAttribute(uv, 2));
+    }
+    this.rainMesh = new Mesh(g, lit
+      ? new MeshStandardMaterial({ color: color ?? '#c8d6ea', roughness: .45, metalness: 0, transparent: true, opacity: .85, alphaMap: streakTex(), depthWrite: false, side: DoubleSide })
+      : new MeshBasicMaterial({ color: color ?? '#a8c0e0', transparent: true, opacity: .55, depthWrite: false, side: DoubleSide }));
     const pg = new BufferGeometry(); pg.setAttribute('position', new BufferAttribute(new Float32Array(max * 3), 3));
     this.snowMesh = new Points(pg, new PointsMaterial({ color: color ?? '#ffffff', size: flake ?? (level || ground || cover ? Math.min(.07, this.area * .012) : this.area * .012), transparent: true, opacity: .9, depthWrite: false }));
     // (streaks and flakes: faint, thin and somewhere new every frame, so the upscaler takes them from the new frame, hd3d-gpu-motion.js motionMRT)

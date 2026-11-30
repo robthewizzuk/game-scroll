@@ -51,7 +51,7 @@ import { Props, simplify, simplifyReady } from './props.js';
 import { Path } from './paths.js';
 import { tree } from './outdoors.js';
 import { Sea } from './sea.js';
-import { phoneClass } from './speed.js';
+import { phoneClass, speed } from './speed.js';
 import { sendUsed } from './gpu.js';
 import { bed, tone, Ears } from './sound.js';
 import { pause, built } from './slices.js';
@@ -529,6 +529,9 @@ const grassMat = (col = '#4f7a3a') => mat('grass' + (col === '#4f7a3a' ? '' : co
 const sandMat = () => mat('sand', () => new MeshStandardMaterial({ map: groundTex('sand', SAND_COLOUR), roughness: .95, vertexColors: true }));
 // neon tubes: their own colour, unlit, dim by day and over-bright at night (the bloom makes them glow)
 const neonMat = () => mat('neon', () => new MeshBasicMaterial({ color: '#ffffff', vertexColors: true, toneMapped: false }));
+// a lit city's light in the night sky over it (sky.js fromCity): the colour the haze and clouds glow, how strong (0..1), how much
+// it adds to the fill light, and the warm bounce off the lit streets from below
+const CITY_GLOW = { colour: '#a8754e', amount: 1, fill: .55, ground: '#7a5636' };
 /** Most of a frame's time a city spends making the chunks coming into view (they are made a piece at a time: City.chunkSteps). */
 export const BUILD_MS = 2;
 const WAIT = Symbol('waiting on a worker');
@@ -1333,27 +1336,26 @@ const headGeo = () => coloured(at(new IcosahedronGeometry(.13, 1), 0, 1.66, 0), 
 const legGeo = () => coloured(at(new BoxGeometry(.16, .86, .18), 0, -.43, 0), '#ffffff');   // hangs from the hip, so it swings
 
 // the people of a city on a Next Gen view (a gs.props.Crowd of sculpted people; no strands: a crowd has none)
-const FOLK = [
-  { seed: 31, body: '#3d6fb6', legs: '#2a3242', strands: false },
-  { seed: 32, sex: 'f', hairStyle: 'long', body: '#c8483c', legs: '#30364a', strands: false },
-  { seed: 33, body: '#d8d2c2', legs: '#5a4a38', strands: false },
-  { seed: 34, sex: 'f', hairStyle: 'bun', body: '#2e5e48', legs: '#1d1d22', strands: false },
-  { seed: 35, body: '#2a2a30', legs: '#3a3a3a', strands: false },
-  { seed: 36, sex: 'f', hairStyle: 'short', body: '#e0b84a', legs: '#24324f', strands: false },
-];
+// (twelve people as a town's pavements have them, each from a seed: their faces, builds and hair the real look's, dressed as people are today,
+// tees and hoodies, jeans, jackets open over them, trainers; gs.models.human.street)
+// On a PC or a top handheld, where the open city runs: twelve with real faces (a real face takes about nine seconds to sculpt, a plain one one).
+// On a phone: six in the same clothes with plain faces, which sculpt in about the time the six plain people in one skin-tight top did. Which
+// is settled the first time it is asked, so a city's people stay the same people all the while it runs.
+let FOLK = null;
+const folkOf = () => FOLK ||= phoneClass() === 'top' && (speed.desktop || speed.handheld) ? Array.from({ length: 12 }, (_, i) => human.street(31 + i)) : Array.from({ length: 6 }, (_, i) => human.street(31 + i, { look: 'clean' }));
 /** One of the city's people as a full person (gs.models human), for the wheel of a car taken from the traffic. */
 // (lean: City option lean, the person kept at the middle level of detail with no fade between levels)
-export const cityDriver = (i = 0, lean = false) => { const h = human(FOLK[Math.abs(i | 0) % FOLK.length]); if (lean) { h.lod = 1; h.userData.noFade = true; } return h; };
+export const cityDriver = (i = 0, lean = false) => { const F = folkOf(), h = human(F[Math.abs(i | 0) % F.length]); if (lean) { h.lod = 1; h.userData.noFade = true; } return h; };
 /** The sculpted people a city's pavements are full of, as one gs.props Crowd (a big city's districts share one: gs.city Metro); its folk and sizes are the figures it was made from (city-life.js promote). */
 export function cityCrowd(view) {
-  const folk = FOLK.map(o => { const h = human(o); addMoves(h.rig); return h; }), sizes = folk.map(h => h.scale.y || 1);
+  const folk = folkOf().map(o => { const h = human(o); addMoves(h.rig); return h; }), sizes = folk.map(h => h.scale.y || 1);
   const crowd = new Crowd(view, { of: folk, moves: ['idle', 'walk', 'run', 'downed', 'sit', 'talk', 'phone', 'cower', 'drive', 'film', 'cheer', 'hawk', 'brolly', 'brollyStand'], far: 140 });
   folk.forEach((h, i) => h.scale.setScalar(sizes[i])); crowd.folk = folk; crowd.sizes = sizes;
   return crowd;
 }
 /** What a city's people are sculpted from: await this before making a crowd of them (cityCrowd). */
-export const cityFolkReady = () => human.ready(FOLK);
-export const cityFolkNeed = () => human.need(FOLK);
+export const cityFolkReady = () => human.ready(folkOf());
+export const cityFolkNeed = () => human.need(folkOf());
 /**
  * The people of a city: they walk round the pavements, wait for the green man and cross at the corners, stop to
  * chat, phone, sit and look in windows, come to look at a crash and phone it in, jump out of the way, and (the
@@ -1401,7 +1403,7 @@ export class People {
     for (let tries = 0; tries < 80; tries++) {
       const b = B[R() * B.length | 0], s = R() * this.perim(b), p = this.at(b, s);
       const d = Math.hypot(p.x - focus.x, p.z - focus.z); if (d > this.radius || d < min || (!min && R() > Math.exp(-d / this.spread))) continue;
-      return { id: this.nextId = (this.nextId || 0) + 1, block: b, s, dir: R() < .5 ? 1 : -1, side: (R() - .5) * 1.4, speed: 1.1 + R() * .5, x: p.x, z: p.z, heading: 0, kind: keep?.kind ?? (R() * FOLK.length | 0),
+      return { id: this.nextId = (this.nextId || 0) + 1, block: b, s, dir: R() < .5 ? 1 : -1, side: (R() - .5) * 1.4, speed: 1.1 + R() * .5, x: p.x, z: p.z, heading: 0, kind: keep?.kind ?? (R() * (this.folk?.length || folkOf().length) | 0),
         shirt: R.pick(SHIRTS), pants: R.pick(PANTS), skin: R.pick(SKIN), h: .92 + R() * .16, phase: R() * 6, wait: 0, cross: null, panic: 0, down: 0, fall: 0, fx: 0, fz: 0,
         act: null, free: null, full: keep?.full ?? null, seat: null, calling: null, think: 2 + R() * 8, look: 0, waitFor: null };
     }
@@ -1648,13 +1650,15 @@ export class City {
    */
   static *over(view, o = {}) { const c = new City(view, { ...o, steps: true }); yield* c.steps; c.steps = null; return c; }
   *making(view, { seed = 1, blocks = 6, style = 'downtown', side = 'right', traffic = 1, people = 1, night = null, sky = null, lamps = true, sound = true, at = null, detail = 260, occlude = true,
-    rooms = true, fleet = !!view.placeLamps, crowd = !!view.placeLamps, dress = true, parked = !!view.placeLamps, paint = !!view.placeLamps, walls = true, far = false, keep = 600, field = true, link = true, steps = false, doors = true, sea = false, shared = false, lean = false, trees = 'plain', shed = true, wet = undefined, signs = undefined, weather = null, brollies = true, full = null, wares = false, street = true, ...over } = {}) {
+    rooms = true, fleet = !!view.placeLamps, crowd = !!view.placeLamps, dress = true, parked = !!view.placeLamps, paint = !!view.placeLamps, walls = true, far = false, keep = 600, field = true, link = true, steps = false, doors = true, sea = false, shared = false, lean = false, trees = 'plain', shed = true, wet = undefined, signs = undefined, weather = null, brollies = true, full = null, wares = false, street = true, glow = undefined, ...over } = {}) {
     // (links.js: with no night and no sky given, the city follows the Sky the game made, until the game sets city.night itself)
     this.links = linksFor(view, link); this.links?.join('city', this); this.seeksSky = sky == null && night == null && !!this.links; night ??= 0;
+    // (its light in the sky at night: the sky it follows glows over it, and the fill light takes that colour; Next Gen only by default)
+    this.glow = glow === false ? null : glow === true || (glow == null && !!view.placeLamps) ? { ...CITY_GLOW } : glow || null;
     this.view = view; this.carMs = 0; this.folkMs = 0; this.lampReach = 70; this.seed = seed; this.sky = sky || null; this.lampsOn = lamps; this.soundOn = sound; this.detail = detail; this.keep = keep == null ? Infinity : +keep;
     this.opts = { rooms, doors: !!doors, fleet: fleet && traffic > 0, crowd: crowd && people > 0, dress, parked, paint, walls, far: far ? (far === true ? 6000 : +far) : 0, style: typeof style === 'string' ? style : 'downtown', shared, lean: !!lean, trees: trees === 'grown' ? 'grown' : 'plain', wet, signs, weather, brollies: brollies !== false, full, wares: !!wares && !!dress, street: !!street && !!dress, busy: TIER[phoneClass()] ?? .65 };
     this.sharedCrowd = crowd instanceof Crowd ? crowd : null; this.sharedPaint = paint instanceof GroundPaint ? paint : null;   // (a big city's districts share one of each: gs.city Metro)
-    if (this.opts.crowd && !this.sharedCrowd) human.need(FOLK);   // (the city's people are sculpted first, in the background: the app makes the game again once they are)
+    if (this.opts.crowd && !this.sharedCrowd) human.need(folkOf());   // (the city's people are sculpted first, in the background: the app makes the game again once they are)
     this.plan = layout({ seed, blocks, style, side, ...over }); const P = this.plan, S = P.style;
     this.hy = P.hill ? (x, z) => groundAt(P, x, z) : () => 0;   // (how high the ground is: 0, or the hill's: groundAt)
     // What a city keeps from one making to the next comes first: its textures and materials, and the
@@ -1818,7 +1822,7 @@ export class City {
   /** How far the blocks are kept built now: keep, less while the phone is short of memory (memory.js). */
   keepNow() { const L = memory.level; return this.keep * (L >= 3 ? .45 : L >= 2 ? .65 : L >= 1 ? .85 : 1); }
   /** Resolves when everything a city is made from is in (the simplifier for far shapes): await City.ready() before a screenshot. */
-  static ready({ crowd = true, people = 1 } = {}) { return Promise.all([simplifyReady, crowd && people > 0 ? human.ready(FOLK) : null, loadTrees()]); }
+  static ready({ crowd = true, people = 1 } = {}) { return Promise.all([simplifyReady, crowd && people > 0 ? human.ready(folkOf()) : null, loadTrees()]); }
   /** Cars and people back to the start (call from your game's reset()). */
   reset(focus = this.start) { this.t = 0; this.cars.reset(focus); this.people.reset(focus); this.signalTick(); return this; }
 
@@ -2033,7 +2037,7 @@ export class City {
     this.events = this.next; this.next = [];   // (what happened last frame, for the game and the kits: event())
     if (this.wares && !this.wares.done && !this.wares.failed) this.wares.step();   // (what the district sells, a piece a frame: city-wares.js)
     const sky = this.sky || (this.seeksSky ? this.links.one('sky') : null);
-    if (sky) { this.following = true; this.night = sky.night ?? 0; this.following = false; }
+    if (sky) { this.following = true; this.night = sky.night ?? 0; this.following = false; if (this.glow && sky.fromCity !== this.glow) { sky.fromCity = this.glow; this.glowSky = sky; } }
     // build what's coming into range: nearest first, within about 2.5 ms a frame; and let go of one chunk a frame that is
     // well out of range behind (a little further than it was built at, so a chunk on the line isn't built and freed in turn)
     // (the chunks are looked over again only once the player has gone a few metres, or while some are still to build)
@@ -2549,6 +2553,7 @@ export class City {
   }
   /** Takes the city out of the scene and frees its meshes (the shared textures stay for the next city). */
   dispose() {
+    if (this.glowSky?.fromCity === this.glow) this.glowSky.fromCity = null;
     this.disposed = true; this._job = null; for (const h of this.sheds || []) h.remove(); this.sheds = [];
     const hits = this.bodies?.world?.hits, h = hits ? hits.indexOf(this._onHit) : -1; if (h >= 0) hits.splice(h, 1);
     if (this.sharedPaint && this.group) this.group.traverse(o => { if (o.isMesh) this.sharedPaint.remove(o); });
@@ -2561,7 +2566,7 @@ export class City {
     if (this.view.lamps) for (const l of this.view.lamps) l.intensity = 0;
   }
 }
-City.folk = FOLK;
+Object.defineProperty(City, 'folk', { get: folkOf });   // (the options the city's people are made from)
 const norm = (x, z) => { const l = Math.hypot(x, z) || 1; return { x: x / l, z: z / l }; };
 
 // per-frame work, timed while the frame lab is open (prof.js)

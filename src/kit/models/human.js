@@ -14,8 +14,10 @@
 // Kit use only: games reach it as gs.models.human.
 import { AdditiveBlending, MeshBasicMaterial, MeshPhysicalMaterial, Bone, BufferAttribute, BufferGeometry, ClampToEdgeWrapping, Color, DataTexture, Group, InterleavedBuffer, InterleavedBufferAttribute, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, Object3D, Quaternion, Raycaster, RGBAFormat, RepeatWrapping, SRGBColorSpace, Skeleton, SkinnedMesh, Sphere, UnsignedByteType, Vector3 } from 'three';
 import { lumps } from './field.js';
-import { outside, LINE_F, LINE_M, BONES, PARENT, AT, BETWEEN, BULGE, PIVOT, HC, ARM, EYE, eyeOf, esOf, eyeRim, MOUTH, mouthHalf, lipLine, beardArea, faceBones, ss, bump, jobsFor, sculpt, mirrored, turned, handPlan, fingerBones, other, VERSION, hashOf } from './human-shapes.js';
+import { LOOSE } from './human-body.js';
+import { outside, LINE_F, LINE_M, BONES, PARENT, AT, BETWEEN, BULGE, PIVOT, HC, ARM, EYE, eyeOf, esOf, eyeRim, MOUTH, mouthHalf, lipLine, beardArea, faceBones, ss, bump, jobsFor, sculpt, mirrored, turned, handPlan, fingerBones, other, VERSION, hashOf, JACKETS } from './human-shapes.js';
 import { KIN } from './human-fit.js';
+import { streetFolk } from './human-wardrobe.js';
 import { gnmDraw, gnmMarks, gnmReady } from './human-gnm.js';
 // GNM faces (look 'real'): every real face is one of GNM Head's, as they beat the sculpted ones beside real scans; gnm: false keeps the sculpted one
 const GNM_ON = true;
@@ -40,10 +42,11 @@ import { fur } from './fur.js';
 import { slimShared, floatsOf, pickLists } from '../slim.js';
 
 const PI = Math.PI, abs = Math.abs;
+const _fade = new Color();
 
 // ---- which material each kind of surface is drawn with (a maker's own slots say theirs: { colour, as })
 const AS = { skin: 'skin', lips: 'skin', lid: 'skin', lash: 'skin', lashes: 'lash', browhair: 'lash', beardhair: 'beard', beardgrey: 'beard', caruncle: 'eyes', mouth: 'hard', teeth: 'hard', tongue: 'hard', eyes: 'eyes', hair: 'hair', brow: 'skin', top: 'cloth', legs: 'cloth', kit: 'cloth', trim: 'cloth', tab: 'cloth', band: 'cloth', hatband: 'cloth', scarf: 'cloth', hat: 'cloth', glove: 'cloth', roll: 'cloth',
-  plate: 'steel', rivet: 'steel', hide: 'leather', padding: 'cloth', belt: 'leather', boots: 'leather', strap: 'leather', pouch: 'leather', sole: 'leather', holster: 'leather', helm: 'hard', visor: 'hard', wood: 'hard', flask: 'hard', case: 'hard', buckle: 'steel', button: 'steel', steel: 'steel', badge: 'steel' };
+  plate: 'steel', rivet: 'steel', hide: 'leather', padding: 'cloth', belt: 'leather', boots: 'leather', strap: 'leather', pouch: 'leather', sole: 'leather', rubber: 'hard', lace: 'cloth', cord: 'cloth', jacket: 'cloth', holster: 'leather', helm: 'hard', visor: 'hard', wood: 'hard', flask: 'hard', case: 'hard', buckle: 'steel', button: 'steel', steel: 'steel', badge: 'steel' };
 const CLASSES = ['skin', 'eyes', 'cloth', 'leather', 'hard', 'steel', 'hair', 'lash', 'beard'];   // (what is in the mouth is 'hard': plain, with none of the skin's pores)
 
 // ---- the grain's seams, worked out once for a piece and kept with it (and with its mirrored and turned copies, made once too)
@@ -293,10 +296,13 @@ function mats() {
 // small loops of a T-shirt or a jumper), canvas (a coarse, even weave: webbing, a bag), wool (a soft twill under a fuzz that catches the light at
 // a glance: a coat, a hat, a scarf, a blanket), fine (shirting: too small to see but at the closest). A garment's own weave: outfit.top.weave and so on.
 export const WEAVES = ['plain', 'twill', 'denim', 'knit', 'canvas', 'wool', 'fine'];
+const DENIM = WEAVES.indexOf('denim');
 function weaveOf(sp, o, slot) {
   const own = typeof o.slots?.[slot] === 'object' && o.slots[slot].weave; if (own) return own;
-  if (slot === 'top') return sp.top.weave || { shirt: 'knit', tunic: 'twill', smock: 'twill', blouse: 'fine', gambeson: 'canvas' }[sp.top.kind] || 'plain';
-  if (slot === 'legs') return sp.legs.weave || (sp.legs.kind === 'breeches' ? 'wool' : 'twill');
+  if (slot === 'top') return sp.top.weave || { shirt: 'knit', tee: 'knit', hoodie: 'knit', tunic: 'twill', smock: 'twill', blouse: 'fine', gambeson: 'canvas' }[sp.top.kind] || 'plain';
+  if (slot === 'legs') return sp.legs.weave || (sp.legs.kind === 'breeches' ? 'wool' : sp.legs.kind === 'jeans' ? 'denim' : 'twill');
+  if (slot === 'lace' || slot === 'cord') return 'canvas';
+  if (slot === 'jacket') return sp.jacket?.weave || { denim: 'denim', bomber: 'fine', blazer: 'wool' }[sp.jacket?.kind] || 'plain';
   if (slot === 'hat' || slot === 'hatband') return sp.hat?.weave || 'wool';
   if (slot === 'scarf' || slot === 'roll') return 'wool';
   if (slot === 'glove') return 'knit';
@@ -502,7 +508,8 @@ export function realBody(o, fem, f) {
 function specOf(o) {
   const fem = o.sex === 'f' || o.sex === 'female', g = o.girth ?? 1, real = (LOOKS.includes(o.look) ? o.look : LOOK) === 'real';
   const build = { shoulders: fem ? .9 : 1, chest: (fem ? .92 : 1) * g, waist: (fem ? .87 : 1) * g, hips: (fem ? 1.04 : 1) * g ** .5, limbs: fem ? .88 : 1, bust: fem ? 1 : 0, neck: fem ? .8 : .92, ...(o.build || {}) };
-  const of = o.outfit || {}, top = { kind: 'shirt', colour: o.body ?? '#3a6ea5', sleeves: o.sleeves ?? 'long', pockets: 0, buttons: null, collar: undefined, ...(of.top || {}) };
+  const of = o.outfit || {}, top = { kind: 'shirt', colour: o.body ?? '#3a6ea5', sleeves: o.sleeves ?? (of.top?.kind === 'tee' ? 'short' : 'long'), pockets: 0, buttons: null, collar: undefined, ...(of.top || {}) };
+  if (LOOSE[top.kind]) top.collar = false;   // (a T-shirt and a hoodie are round-necked: a hoodie's hood lies round the back of it)
   if (top.kind === 'tunic') { top.pockets ??= 4; } if (top.collar === undefined) top.collar = top.kind === 'shirt' ? false : null;
   const legs = { kind: 'trousers', colour: o.legs ?? '#2b2b38', ...(of.legs || {}) }, feet = { kind: 'shoes', colour: o.shoes ?? '#1a1a1a', ...(of.feet || {}) };
   let face = { jaw: o.jaw ?? (fem ? .94 : 1), chin: fem ? .9 : 1, brow: fem ? .62 : .82, nose: o.nose ?? (fem ? .86 : 1), lips: fem ? 1.12 : 1, cheeks: 1, eyes: fem ? 1.08 : 1, soft: fem ? 1 : 0, ...(o.face || {}) };
@@ -516,7 +523,11 @@ function specOf(o) {
     o = { ...o, skin: realSkin(o.skin ?? seeded.skin ?? DEF.skin), hair: o.hair === undefined ? seeded.hair ?? undefined : o.hair, iris: o.iris ?? seeded.iris ?? undefined };
   }
   const hat = of.hat ? { kind: 'helmet', ...of.hat } : null;
-  return { stubble: fem ? 0 : o.stubble ?? .35, build, top, legs, feet, face, hat, belt: of.belt || null, web: of.webbing || null, extras: of.extras || {}, pack: of.pack || null, gear: o.gear || [], armour: of.armour || null, hands: o.hands || 'open', gloves: of.gloves || null,
+  // (how muddy the clothes are low down: a soldier's or a farmhand's, as the kit's people always were; street clothes in a town are kept clean)
+  const street = LOOSE[top.kind] || legs.kind === 'jeans' || legs.kind === 'slacks' || feet.kind === 'trainers' || !!of.jacket, dirt = Math.max(0, Math.min(1, of.dirt ?? (street ? .12 : 1)));
+  // a jacket worn open over the top (human-shapes.js JACKETS: 'denim', 'leather', 'bomber', 'blazer')
+  const jacket = of.jacket ? { colour: '#2f4a6e', ...of.jacket, kind: JACKETS[of.jacket.kind] ? of.jacket.kind : 'denim' } : null;
+  return { stubble: fem ? 0 : o.stubble ?? .35, dirt, jacket, build, top, legs, feet, face, hat, belt: of.belt || null, web: of.webbing || null, extras: of.extras || {}, pack: of.pack || null, gear: o.gear || [], armour: of.armour || null, hands: o.hands || 'open', gloves: of.gloves || null,
     hair: o.hair === null ? null : o.hair ?? DEF.hair, hairStyle: o.hairStyle || 'short', curl: real ? curlOf(o, face) : 0, moustache: !!o.moustache, beard: o.beard === true ? .6 : Math.max(0, Math.min(1.5, +o.beard || 0)), fem, tall: body?.tall ?? 1, o };
 }
 // how a real face's hair curls (human-strands.js CURLS): what the game asks (hairTexture: 'straight' | 'wavy' | 'curly' | 'coily', or 0..1), else by
@@ -668,7 +679,7 @@ function palette(sp) {
     lashes: lashColour(sp.hair), browhair: browHex(sp, .8), beardhair: beardHex(sp), beardgrey: '#' + new Color(sp.hair || '#2a1c12').lerp(new Color('#e2ded6'), .85).getHexString(), caruncle: '#' + new Color(o.skin ?? DEF.skin).lerp(new Color('#b8625c'), .4).multiplyScalar(.9).getHexString(),
     teeth: '#d6cdbb', tongue: '#7d3f3c', skin: o.skin ?? DEF.skin, lid: o.skin ?? DEF.skin, lash: '#' + new Color(o.skin ?? DEF.skin).lerp(new Color('#1c120c'), sp.fem ? .94 : .86).getHexString(), lips: sp.face.real && !o.lips ? realLips(o.skin ?? DEF.skin, sp.fem) : sp.fem ? o.lips ?? DEF.lips : '#' + new Color(o.skin ?? DEF.skin).lerp(new Color(o.lips ?? DEF.lips), .62).getHexString(), mouth: '#2e1512', hair: sp.hair || '#3b2a1a', brow: browHex(sp, .6), glove: sp.gloves?.colour ?? '#4a3d2c',
     top: top.colour, trim: top.collar || top.cuffs || top.strapColour || top.colour, tab: top.tabs || top.colour, band: top.band || '#d9c25a', hatband: hat?.band ?? hat?.colour ?? '#4b5249', button: top.buttons || '#8a8270',
-    legs: legs.colour, boots: feet.colour, sole: '#16120e', kit: feet.gaiter || ex.bag || ex.kit || '#6e6a4c', strap: web?.colour ?? belt?.colour ?? '#2b2723', pouch: web?.pouchColour ?? web?.colour ?? belt?.colour ?? '#2b2723',
+    legs: legs.colour, boots: feet.colour, sole: feet.sole ?? '#16120e', rubber: feet.sole ?? '#e9e7e0', lace: feet.laces ?? feet.sole ?? '#e9e7e0', cord: top.cord ?? '#' + new Color(top.colour).lerp(new Color('#e8e4dc'), .25).getHexString(), jacket: sp.jacket?.colour ?? '#2f4a6e', kit: feet.gaiter || ex.bag || ex.kit || '#6e6a4c', strap: web?.colour ?? belt?.colour ?? '#2b2723', pouch: web?.pouchColour ?? web?.colour ?? belt?.colour ?? '#2b2723',
     belt: belt?.colour ?? '#2b2723', buckle: belt?.buckle ?? '#8a8270', holster: ex.holsterColour ?? belt?.colour ?? '#2b2723', flask: ex.canteen === true ? '#4a4034' : ex.canteen || '#4a4034', scarf: ex.scarf === true ? top.colour : ex.scarf || top.colour,
     hat: hat?.colour ?? '#4b5249', helm: hat?.colour ?? '#4b5249', visor: hat?.visor ?? '#111111', badge: hat?.badge ?? '#b8a050', roll: sp.pack?.roll ?? '#5a5a54', case: sp.pack?.colour ?? '#454a40', steel: '#2a2c2e', wood: '#5a3e26', ...armourColours(sp),
     ...Object.fromEntries(Object.entries(o.slots || {}).map(([k, v]) => [k, c(typeof v === 'string' ? v : v.colour)])),
@@ -766,7 +777,7 @@ export function human(o = {}) {
 
   // ---- one set of points for all three levels, coloured for this person (after each piece's own points, the twins its seams need)
   const col = new Color(), dirt = new Color('#6a5c48'), skinC = new Color(pal.skin), eyeC = eyeColours(o.eyes ?? DEF.eyes, o.iris ?? DEF.iris), uv1 = [0, 0], hairC = new Color(pal.hair), BA = [0, 0], BCs = [0, 0, 0];
-  const asOf = name => (typeof o.slots?.[name] === 'object' && o.slots[name].as) || AS[name] || (name.startsWith('eye') ? 'eyes' : 'hard');
+  const asOf = name => (typeof o.slots?.[name] === 'object' && o.slots[name].as) || (name === 'jacket' && sp.jacket?.kind === 'leather' ? 'leather' : AS[name]) || (name.startsWith('eye') ? 'eyes' : 'hard');
   const camoOf = {}; for (const [slot, part] of [['top', sp.top], ['legs', sp.legs], ['hat', sp.hat]]) if (part?.camo) camoOf[slot] = [].concat(part.camo).map(c => new Color(c));
   const slotsOf = pieces.map(p => p.slots.map(s => { const a = asOf(s); return { a, camo: camoOf[s], k: CLASSES.indexOf(a), w: WEAVES.indexOf(weaveOf(sp, o, s)), c: s.startsWith('eye') ? eyeC[+s[3]] : new Color(pal[s] ?? '#888888') }; }));
   const seam = pieces.map((p, pi) => seams(p.from || p, slotsOf[pi].map(s => s.k)));
@@ -800,8 +811,16 @@ export function human(o = {}) {
         const n1 = lumps(x * 13 + 3.1, y * 9 + 1.7, z * 13 + 5.3) + .35 * lumps(x * 37, y * 31, z * 37); col.lerp(s.camo[0], ss(.1, .26, n1));
         if (s.camo[1]) { const n2 = lumps(x * 17 - 4.2, y * 12 + 8.1, z * 17 + 2.6) + .35 * lumps(x * 41 + 9, y * 35, z * 41); col.lerp(s.camo[1], ss(.2, .36, n2)); }
       }
-      if (s.a === 'cloth') { col.multiplyScalar(.94 + .09 * lumps(x * 9, y * 9, z * 9)); const mud = (1 - ss(0, .55, y)) * (.35 + .3 * lumps(x * 6, y * 4, z * 6)); if (mud > 0) col.lerp(dirt, Math.min(.5, mud)); }
-      else if (s.a === 'leather') { col.multiplyScalar(.95 + .1 * lumps(x * 14, y * 14, z * 14)); const mud = (1 - ss(0, .12, y)) * .25; if (mud > 0) col.lerp(dirt, mud); }
+      if (s.a === 'cloth' && s.w === DENIM) {
+        // denim wears pale where it is rubbed and stretched (the fronts of the thighs, the knees, the seat; on a jacket the shoulders, the
+        // chest and the elbows) and keeps its dark indigo in the creases and under the hems, in soft patches, never the same twice
+        const legsOf = p.slots[p.slot[i]] === 'legs', hi = legsOf ? ss(.2, .9, nz) * (bump(y, .77, .12) * .9 + bump(y, .53, .05) * .7) + ss(.3, .9, -nz) * bump(y, .89, .055) * .6
+          : ss(.4, 1, ny) * ss(1.35, 1.45, y) * .5 + ss(.3, .9, nz) * bump(y, 1.3, .1) * .35 + bump(y, 1.17, .05) * .3;
+        const f = Math.max(0, Math.min(.62, hi * (.55 + .35 * lumps(x * 11 + 3.3, y * 7, z * 11)) + .08 * lumps(x * 23, y * 23, z * 23) - .04)) * (1 - .6 * (1 - ao));
+        col.lerp(_fade.setRGB(Math.min(1, col.r * 1.7 + .07), Math.min(1, col.g * 1.65 + .08), Math.min(1, col.b * 1.5 + .1)), f);
+      }
+      if (s.a === 'cloth') { col.multiplyScalar(.94 + .09 * lumps(x * 9, y * 9, z * 9)); const mud = (1 - ss(0, .55, y)) * (.35 + .3 * lumps(x * 6, y * 4, z * 6)) * sp.dirt; if (mud > 0) col.lerp(dirt, Math.min(.5, mud)); }
+      else if (s.a === 'leather') { col.multiplyScalar(.95 + .1 * lumps(x * 14, y * 14, z * 14)); const mud = (1 - ss(0, .12, y)) * .25 * sp.dirt; if (mud > 0) col.lerp(dirt, mud); }
       else if (s.a === 'skin' && p === headP) {
         const hy = y - HC[1], hz = z - HC[2], name = p.slots[p.slot[i]], face = name === 'lips' || name === 'lash';
         if (face) col.copy(skinC);   // lips and the lids' edges are in the face's paint (human-paint.js, with the brows), whatever the points were sculpted as
@@ -1298,6 +1317,8 @@ human.all = list => {
 human.need = list => { const miss = missing(list.filter(o => !o.now)); if (miss.length) throw new StillLoading('gs.models.human', Promise.all(miss.map(load))); };
 /** The 51 single movements a person's face can be set to (face.set(move, 0..1)): face capture's own, by ARKit's names. */
 human.moves = MOVES;
+/** The options for one person on a town's pavements today, from a seed (human-wardrobe.js): human(human.street(7)). */
+human.street = streetFolk;
 /** For tools and tests: a promise that settles once human(options) for each of these would come straight back. */
 human.ready = list => Promise.all(missing([].concat(list)).map(load)).then(() => true);
 /** Loads GNM faces' whole numbers (2.9 MB), for a tool that sculpts one on the spot (now: true); the app's own loading does it by itself. */

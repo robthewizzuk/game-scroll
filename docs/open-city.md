@@ -18,10 +18,10 @@ game's would. Five runs, the first three each adding more:
 | Run | What is on |
 | --- | --- |
 | `day` | The city to the horizon (`far: true`), traffic and people at 1.3 times normal, parked cars, at midday and dry |
-| `night` | The same drive at night in the rain: street lamps and headlights casting shadows, wet streets, drops on the lens, spray off the tyres |
+| `night` | The same drive at night in the rain (the `'city night'` look, the city's glow in the sky, lit rain): street lamps and headlights casting shadows, wet streets and deep puddles, drops on the lens, spray off the tyres |
 | `chase` | The night drive with three cars behind, the city solid in `gs.physics3d` (buildings, kerbs, street furniture, parked cars, the nearest traffic and people), crates in the road for the car to shove, people running from it and traffic braking for it |
 | `metro` | The whole city at midday: four districts (downtown, an old town, a suburb, a harbour) with land and roads between them (`gs.city` `Metro`), driven from the middle of downtown down to the harbour's quay and back. The districts round the start are made before the run, as a game's loading screen would; the harbour is made a step at a time on the way |
-| `brawl` | The night street in the rain, stopped at the crossing nearest the middle: four street fights at once (`gs.fight` Melee and Brawler, the blows passed to `gs.characters` Reactions), a ring of twelve people watching and turning their heads to the fights, the traffic braking round them, the camera walking round at 7 m. Its line adds the fights' code a frame (blows landed, blocked, falls) and the time to pose all the people |
+| `brawl` | The night street in the rain, stopped at the crossing nearest the middle: four street fights at once (`gs.fight` Melee and Brawler, the blows passed to `gs.characters` Reactions), a ring of twelve people watching and turning their heads to the fights, the fighters lit by key and rim lights (`v.keyLight`), the traffic braking round them, the camera walking round at 7 m. Its line adds the fights' code a frame (blows landed, blocked, falls) and the time to pose all the people |
 
 Each run's report line gives each system's own time a frame (the city's code, the sky, the rain and
 wet, physics and how many hits), how many of the city's chunks are built, what the meshes keep in

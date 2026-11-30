@@ -14,7 +14,7 @@ material swapped in later: `v.warm(material)`; a new level made mid-game: `v.pre
 A light switched on or off changes every lit shader (the lamps keep their lights on and go dark instead:
 `v.lampLights`, `v.flash`). `node scripts/budget.cjs <id>` says if a shader was still built in play.
 
-**One line for a mood.** `v.look('rainy dusk' | 'golden hour' | 'overcast' | 'night rain' | 'fog')` sets the sky colour,
+**One line for a mood.** `v.look('rainy dusk' | 'golden hour' | 'overcast' | 'night rain' | 'city night' | 'fog')` sets the sky colour,
 fill light, sun, air (wet, mist, the world's own variation), grade, film look table, glare, shafts, beams, bloom, the eye,
 lens flare and a film finish together; make a `gs.sky.Weather` first and it rains or dries to match. Put used-looking
 marks on things with `v.decal(mesh, point, normal, gs.hd.mark('rust'))` (hazard signs, stencils, stripes, logos, grime,
@@ -38,6 +38,14 @@ a faint soft blob, never a copy of the lamp ([docs/look-rules.md](../look-rules.
   by the lamp and gone before the floor, and fade it out close up (`src/games/bunker-breakout.js`).
 - *Particles from something fast keep its speed.* Exhaust or sparks left standing where they were made become a row
   of glowing balls behind the car. Give each most of its maker's velocity (`vx`, `vy`, `vz`).
+
+**People lit at night, as a film lights them.** In a dark street a fighter between two lamps is a silhouette. `v.keyLight(who, o)`
+follows each person in `who` with two of the lamps' lights: a soft warm key from the camera's side and above the head, and a
+cool rim from behind on the other side, moved every frame to where the camera sees them from (`keyFrame()` in hd3d.js). `amount`
+(0..1) fades both: up for a fight, down after it; `stop()` gives the lights back. A gs.cutscene `Cutscene` with `light: v`
+does this for its actors while it plays. Two lights a person: on WebGPU among the clustered lights, on WebGL two of a
+handful, so light the people in the fight, not the crowd (the Open city brawl lights its fighters, not its watchers).
+`v.faceLight` is the other tool: one soft light on one face for close-ups.
 
 **The screen reacts to play.** `v.hit(damage)` pulses the edges red and splits and drains the colours for a moment (10
 a light hit, 40 a heavy one); `v.health` (0..1) below a half drains the colour and closes the edges in with a heartbeat
@@ -104,7 +112,7 @@ From `src/gamescroll.d.ts` (`HdPart`), where every option and field is described
 - `distress(c: CanvasRenderingContext2D, s: number, o?: { amount?: number; grime?: number; seed?: number; scale?: number }): void` distress(c, s, { amount, grime, seed, scale }): wears a picture you painted (s x s on c) the way marks are: worn through in patches, broken edges, grime low down.
 - `pulse(m: Loose, o?: { at?: { value: Loose }; radius?: { value: number }; strength?: { value: number }; color?: number[] | Loose; width?: number; fill?: number }): Loose` pulse(material, { at, radius, strength, color, width, fill }): a glowing ring sweeping out from a point (sonar, shockwave).
 - `Particles: Loose`
-- `Mirror: new (glass: Loose, o?: { hide?: Loose[]; fresh?: () => Loose; res?: number; tint?: number; lift?: number[] }) => { glass: Loose; readonly state: 'init' | 'wait…` An upright mirror (a dressing mirror, a shop window): traced where the view ray traces its reflections, else a planar mirror (the scene drawn again from the mirrored camera: one mirror, not several).
+- `Mirror: new (glass: Loose, o?: { hide?: Loose[]; fresh?: () => Loose; res?: number; tint?: number; lift?: number[]; around?: (drawing: boolean) => void }) => { glass: …` An upright mirror (a dressing mirror, a shop window): traced where the view ray traces its reflections, else a planar mirror (the scene drawn again from the mirrored camera: one mirror, not several).
 - `GPUParticles: new (view: Loose, o?: { max?: number; additive?: boolean; gravity?: number; drag?: number; bounce?: number; floor?: number | null; turbulence?: { strengt…` Tens of thousands of particles moved on the graphics chip with WebGPU (capped on the CPU with WebGL).
 - `sun: Loose`
 - `spot: Loose`

@@ -750,6 +750,8 @@ export const HD = {
    * quality tier (human.js STRANDS); a number in its place (the phone tour's "Hair only" times a quarter, half and all).
    */
   strandShare: null,
+  /** Rain lit by the lamps and the sky on Next Gen (gs.sky Weather, made then): null by the phone (not on low phones), true or false to choose. */
+  litRain: null,
   traceAgain() { traceAgain(); HD.info.traceOff = ''; },
   /** Upscale when the 3D is drawn below the screen's size (false: plain stretch). */
   upscale: true,
@@ -2497,7 +2499,7 @@ export class HDView {
     return a;
   }
   /**
-   * A whole mood in one line: 'rainy dusk' | 'golden hour' | 'overcast' | 'night rain' | 'fog' (look-presets.js). Sets
+   * A whole mood in one line: 'rainy dusk' | 'golden hour' | 'overcast' | 'night rain' | 'city night' | 'fog' (look-presets.js). Sets
    * the sky colour and fill light, the sun's colour, strength and height (v.sun, from sun()), the air (haze, mist,
    * clouds, how wet, the world's variation), grade and a film look table, glare, shafts and beams, bloom, exposure and
    * the eye adapting, lens flare and dirt, a film camera's finish; a gs.sky.Weather made for
@@ -3326,6 +3328,36 @@ export class HDView {
     return f;
   }
   /**
+   * Light on people, as a film lights its actors at night: a soft warm key from the camera's side and above, and a cool rim
+   * from behind, following each of `who` (a person, a thing, or a list of them) so they read against a dark street. Two
+   * flashes that stay (v.flash keep), first among the lamps, moved each frame to where the camera sees them from; the ground
+   * round their feet takes a little of it, as under a film light. o: { key (strength, 5), rim (7), reach (metres, 3.5), height
+   * (of the head, 1.6), col ('#ffe4cc'), rimCol ('#a8c0ff'), amount (0..1, scales both: fade it in for a fight or a cutscene) }.
+   * Returns { who, amount, stop() }. Each is two of the lamps' lights: on WebGPU among hundreds, on WebGL two of a few.
+   */
+  keyLight(who, o = {}) {
+    const k = { who: [].concat(who).filter(Boolean), amount: o.amount ?? 1, o: { key: 5, rim: 7, reach: 3.5, height: 1.6, col: '#ffe4cc', rimCol: '#a8c0ff', ...o }, lights: [], on: true };
+    for (const w of k.who) {
+      const key = this.flash(0, -1e4, 0, { keep: true, col: k.o.col, i: 0, reach: k.o.reach, decay: 2 }), rim = this.flash(0, -1e4, 0, { keep: true, col: k.o.rimCol, i: 0, reach: k.o.reach * .85, decay: 2 });
+      k.lights.push({ w, key, rim });
+    }
+    k.stop = () => { k.on = false; for (const l of k.lights) { l.key.stop(); l.rim.stop(); } this.keyLit = this.keyLit.filter(x => x !== k); return k; };
+    (this.keyLit ||= []).push(k);
+    return k;
+  }
+  // (each frame, before the flashes are placed: the key lights moved to where the camera sees their people from)
+  keyFrame() {
+    const c = this.cam.getWorldPosition(FLASH_P), cx = c.x, cz = c.z;
+    for (const k of this.keyLit) for (const L of k.lights) {
+      const w = L.w; w.updateWorldMatrix?.(true, false); const e = w.matrixWorld?.elements, x = e ? e[12] : w.x ?? 0, y = e ? e[13] : w.y ?? 0, z = e ? e[14] : w.z ?? 0;
+      let dx = cx - x, dz = cz - z; const d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d;
+      const h = y + k.o.height, sx = -dz, sz = dx, a = Math.max(0, k.amount);
+      // the key: towards the camera, a little to one side and above the head; the rim: behind them, on the other side
+      L.key.at(x + dx * 1.3 + sx * .9, h + .7, z + dz * 1.3 + sz * .9); L.key.i0 = k.o.key * a;
+      L.rim.at(x - dx * 1.1 - sx * .6, h + .4, z - dz * 1.1 - sz * .6); L.rim.i0 = k.o.rim * a;
+    }
+  }
+  /**
    * Ready for flashes before any is wanted (kits that make them call it when they are made, in make() or reset()): on WebGL a
    * game with no lamps then has one light of its own for them from the start (a light added later would rebuild every shader).
    */
@@ -3342,6 +3374,7 @@ export class HDView {
   // The frame's flashes, faded by their age; placed with the game's lamps (or, when it placed none since the last frame,
   // with the ones it placed last, from where it placed them), and once more when the last has gone, to put its light out.
   flashFrame(now) {
+    if (this.keyLit?.length) this.keyFrame();
     const F = this.flashes; if (!F?.length && !this.flashLit) { this.lampsPlaced = false; return; }
     const dt = Math.min(.1, Math.max(0, (now - (this.flashT ?? now)) / 1000)), on = HD.effectLights !== false; this.flashT = now;
     const S = this.flashSpots ||= []; S.length = 0;

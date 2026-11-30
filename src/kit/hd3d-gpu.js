@@ -481,6 +481,8 @@ export const gpuMaterials = {
         c.mulAssign(select(l.greaterThan(1), float(1).add(e.div(float(1).add(e.div(1.5)))).div(max(l, 1e-4)), float(1)));
         // on WebGPU, Hillaire's air (hd3d-gpu-sky.js) in place of Preetham's sums: below the horizon, the horizon's own, darkened as before
         if (SG) If(SG.atmOn.greaterThan(.5), () => { const a = SG.domeAir(normalize(vec3(d.x, max(d.y, 0), d.z)), sd); c.assign(knee(mix(a, a.mul(.55), clamp(h.negate().mul(3), 0, 1)))); });
+        // a city's light in the sky at night (sky.js glow; the painted sky takes it in its horizon)
+        if (u.glow) c.addAssign(L('glow').mul(pow(float(1).sub(max(h, 0)), 5).mul(.9).add(.03)).mul(float(1).sub(clamp(h.negate().mul(3), 0, 1).mul(.45))));
       }).Else(() => {
         const c1 = mix(L('horizon'), L('top'), pow(max(h, 0), .55));
         c.assign(mix(c1, L('horizon').mul(.55), clamp(h.negate().mul(3), 0, 1)).add(sunCol.mul(pow(s, 24).mul(.35).add(pow(s, 90).mul(.4)))));
