@@ -24,6 +24,7 @@ import { lut3D } from 'three/examples/jsm/tsl/display/Lut3DNode.js';
 import { tslOps } from './models/ops.js';
 import { gpuCull, gpuCullFits, fewerLists } from './props-gpu.js';
 import { FADE } from './lod-fade.js';
+import { ATLAS, atlasNode } from './models/bake-atlas.js';
 export { fadeTwin } from './lod-fade-gpu.js';
 import { OCC_LAYER, copiesPad } from './occlude.js';
 import { sendUsed } from './gpu.js';
@@ -423,12 +424,20 @@ export const gpuMaterials = {
       const left = attribute('gsThin', 'vec2').x, P = positionGeometry, cell = floor(vec2(P.x, P.z).mul(800));
       m.maskNode = left.greaterThanEqual(1).or(left.greaterThan(hash21(cell).mul(.94).add(.03)));
     }
+    if (gm.userData.gsBaked) { m.normalNode = bakedN(TSL.materialNormal); m.colorNode = materialColor.mul(vec4(vec3(bakedShade()), 1)); }   // (the near level: its curls and locks from the close one's, baked)
     // lit as the strands over it are (HairModel), as Unreal lights its hair cards and meshes with the same hair shading as its strands: lit as
     // a smooth surface with a stretched shine, the body had been a different, matte stuff from the strands at its ends. The way the hair runs
     // is down its picture's v (u runs round the head, v up it toward the crown), found from how v changes across the pixel (no tangents kept)
     const pv = positionView, nv = normalView, dp1 = dFdx(pv), dp2 = dFdy(pv), q = uv(), dv1 = dFdx(q.y), dv2 = dFdy(q.y);
     const up = TSL.cross(dp2, nv).mul(dv1).add(TSL.cross(nv, dp1).mul(dv2)), down = up.negate(), T = down.div(max(length(down), 1e-9));
     if (gm.anisotropy > 0) m.setupLightingModel = function () { return new HairModel(this, T); };   // (not coily hair's: its coils turn every way)
+    return m;
+  },
+  // gs.models.human's near level, a material with no look of its own on WebGPU (the plain sculpted hair): as it is, lit by the baked fine surface
+  baked(gm) {
+    const m = new MeshPhysicalNodeMaterial();
+    for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k];
+    m.name = gm.name || 'baked'; m.normalNode = bakedN(TSL.materialNormal); m.colorNode = materialColor.mul(vec4(vec3(bakedShade()), 1));
     return m;
   },
   // (what is drawn on WebGL alone: a real head of hair's strips, where the strands are drawn on WebGPU)
@@ -503,12 +512,13 @@ export const gpuMaterials = {
     }
     });
     return vec2(fold, dark); })().toVar('gsFolds'), fold = folds.x, dark = folds.y;
-    m.normalNode = bumpN(h.mul(near).mul(leather ? .00018 : .00024).add(fold.mul(leather ? .0034 : .0042)), 1, TSL.materialNormal);
+    m.normalNode = bumpN(h.mul(near).mul(leather ? .00018 : .00024).add(fold.mul(leather ? .0034 : .0042)), 1, gm.userData.gsBaked ? bakedN(TSL.materialNormal) : TSL.materialNormal);
     const valley = float(1).sub(dark.min(1).mul(leather ? .3 : .42)).toVar('gsFoldShade');
     m.aoNode = valley;
-    m.colorNode = materialColor.mul(vec4(vec3(valley), 1));
+    const shade = gm.userData.gsBaked ? valley.mul(bakedShade()) : valley;
+    m.colorNode = materialColor.mul(vec4(vec3(shade), 1));
     if (!leather) {
-      m.colorNode = materialColor.mul(vec4(vec3(mix(float(1), tone, near).mul(valley)), 1));
+      m.colorNode = materialColor.mul(vec4(vec3(mix(float(1), tone, near).mul(shade)), 1));
       // the sheen of a cloth's fibres at a glance: most on wool and knits, least on smooth canvas and denim
       m.sheen = 1; m.sheenNode = diffuseColor.rgb.mul(.6).add(.4).mul(by(WEAVE_SHEEN, .12)); m.sheenRoughnessNode = by([.6, .6, .6, .7, .6, .8, .5], .6);
     }
@@ -1772,6 +1782,25 @@ const bumpN = (h, k, n) => {
   const g = TSL.sign(det).mul(dFdx(h).mul(k).mul(r1).add(dFdy(h).mul(k).mul(r2)));
   return normalize(abs(det).mul(n).sub(g));
 };
+// gs.models.human's near level (bake-normals.js, bake-atlas.js): the close level's fine surface, baked into the shared array of pictures,
+// read where gsBake says (across, up, layer) and turned from the frame it was baked in, the one worked out here from how the place and the
+// picture's place change across the pixel (Schüler's cotangent frame, divided by the triangle's facing as the baker's is, so a chart laid
+// on either way round, or a mirrored piece, reads the same), about the surface's own normal. n: the material's own bent normal (a cloth's
+// weave), whose bend from the surface is added on top. Only within the normal's own build (there normalView is the surface's).
+let BAKE_BASE = null;
+const bakedTexel = () => { const b = attribute('gsBake', 'vec3'); BAKE_BASE ||= atlasNode(texture(ATLAS.tex)); return BAKE_BASE.sample(b.xy).depth(b.z.add(.5).floor()); };
+const bakedN = (n = null) => {
+  const st = attribute('gsBake', 'vec3').xy, N = normalView;
+  const rg = bakedTexel().xy.mul(2).sub(1), m = vec3(rg, sqrt(max(float(0), float(1).sub(dot(rg, rg)))));
+  const q0 = dFdx(positionView), q1 = dFdy(positionView), s0 = dFdx(st), s1 = dFdy(st), q1p = cross(q1, N), q0p = cross(N, q0);
+  const f = select(dot(cross(q0, q1), N).lessThan(0), float(-1), float(1));
+  const T = q1p.mul(s0.x).add(q0p.mul(s1.x)).mul(f), B = q1p.mul(s0.y).add(q0p.mul(s1.y)).mul(f), d = max(dot(T, T), dot(B, B));
+  const baked = normalize(T.mul(m.x).add(B.mul(m.y)).mul(select(d.greaterThan(0), d.inverseSqrt(), float(0))).add(N.mul(m.z)));
+  return n ? normalize(baked.add(n).sub(N)) : baked;
+};
+// (and the close level's shade there over the near one's, its third number (bake-normals.js SHADE): the near level's colours are its fewer
+// points' own, darkened as each is shut in, and between them they had run as long streaks down a head of hair whose close grooves are fine)
+const bakedShade = () => TSL.exp2(bakedTexel().z.mul(255).sub(128).div(48));
 const hash21 = q => fract(sin(dot(q, vec2(127.1, 311.7))).mul(43758.5453));
 // the close-up look's share of a pixel by the baked texels it covers: all of it up to half a texel, none from one texel
 const NEAR_FADE = [.5, 1];

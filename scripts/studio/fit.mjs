@@ -227,6 +227,9 @@ function region(b = '') {
 }
 
 const RANDOM = Math.random, dice = s => { let a = s * 2654435761 >>> 0; return () => { a = a + 0x6D2B79F5 >>> 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; };
+// (the dice for what a person draws by itself: a breath's phase, a blink. three draws four numbers for each thing's id as it is made, so
+// those come from elsewhere: on one stream, a person made of one more mesh breathed at another point and measured a hem 5 mm off)
+const seeded = s => { const d = dice(s); return () => { const k = Error.stackTraceLimit; Error.stackTraceLimit = 2; const st = new Error().stack; Error.stackTraceLimit = k; return st.includes('generateUUID') ? RANDOM() : d(); }; };
 // ---- running it --------------------------------------------------------------------------------------------------------
 /** Runs the scenes for each person: [{ who, outfit, scenes: { name: measure() } }]. */
 export async function fit({ street = CAST, scenes = Object.keys(SCENES), real = false, log = () => {} } = {}) {
@@ -235,7 +238,7 @@ export async function fit({ street = CAST, scenes = Object.keys(SCENES), real = 
     const o = { ...human.street(seed, real ? {} : { look: 'clean' }), slotsOut: true, strands: false };
     const t0 = Date.now(); await human.ready([o]);
     // each scene from a fresh person (the pieces are kept, so it is quick) and the same dice: a scene measured alone or after others reads the same
-    const fresh = () => { Math.random = dice(seed); const p = human(o); let m; p.traverse(c => { if (!m && c.isSkinnedMesh && c.name === 'human0') m = c; });
+    const fresh = () => { Math.random = seeded(seed); const p = human(o); let m; p.traverse(c => { if (!m && c.isSkinnedMesh && c.name === 'human0') m = c; });
       if (!m || !p.userData.slots) throw new Error('no close mesh with garments for street ' + seed);
       p.rig.steps = false; if (p.idle) p.idle.on = false; return { p, m }; };
     const settle = (p, secs, speed = 0) => { for (let i = 0, n = Math.round(secs * 30); i < n; i++) p.rig.update(1 / 30, speed ? { speed } : undefined); };
