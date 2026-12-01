@@ -1,0 +1,50 @@
+# The studio (docs/studio.md) on GitHub's machines: long studio runs go here, from a pushed branch, as Rob asked of long runs.
+# Run by hand (Actions > Studio > Run workflow, or the REST call in docs/studio.md) with any studio command, e.g.
+# "people", "people --flaws", "clip stop,walkaway street=37", "compare people street=33 cams=seat,hem". What it makes is kept as
+# the run's artifact "studio-out" for 14 days. It does not run on pull requests by itself: the quick sheet took 26 minutes there,
+# and Rob wants PR checks short (the fit budget in the kit tests is the check; run the sheet by hand on the branch before the PR).
+name: Studio
+
+on:
+  workflow_dispatch:
+    inputs:
+      args:
+        description: 'a studio command and its arguments (node scripts/studio.mjs <this>)'
+        default: 'people --quick'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  studio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Node, packages and the test browser
+        uses: ./.github/actions/browser
+
+      - name: Run
+        env:
+          ARGS: ${{ inputs.args }}
+        run: |
+          set -o pipefail
+          # (the arguments as words, as a shell would split them; ffmpeg is on the runner for clips)
+          read -r -a A <<< "$ARGS"
+          node scripts/studio.mjs "${A[@]}" --out studio-out 2>&1 | tee studio-out.log
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: studio-out
+          path: |
+            studio-out
+            studio-out.log
+          retention-days: 14

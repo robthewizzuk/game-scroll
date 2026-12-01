@@ -2,7 +2,7 @@
 
 Thousands of 3D props in few draws (instancing, LOD), areas, chunks, crowds of animated people.
 
-`gs.props` (`Props` instancing + LOD (a kind with no `lod` gets simpler far shapes by itself; `kind(name, thing)` takes a thing of several meshes, a gs.models crate or generated sword, merged one part a material by `merge(thing)`), `perCopy(instancedMesh)` skips off-screen copies, `Areas`, `Chunks`, `simplify`; `Crowd(view, { of: [human(...), creature(...)], moves: ['idle', 'walk', 'run'] })` hundreds of animated people or animals in a few draws, nobody posed in JavaScript: `add({ x, z, turn, kind, move, size, tint })` gives a member to move as you like, `update(dt)` each frame, `near`, `ray` (a shot or a tap), `clear()` in `reset()`; no faces, hair strands or fur in a crowd, so swap the one the player is looking at for a real `human()`).
+`gs.props` (`Props` instancing + LOD (a kind with no `lod` gets simpler far shapes by itself; `kind(name, thing)` takes a thing of several meshes, a gs.models crate or generated sword, merged one part a material by `merge(thing)`), `perCopy(instancedMesh)` skips off-screen copies, `Areas`, `Chunks`, `simplify`; `Crowd(view, { of: [human(...), creature(...)], moves: ['idle', 'walk', 'run'] })` hundreds of animated people or animals in a few draws, nobody posed in JavaScript: `add({ x, z, turn, kind, move, size, tint, wear })` gives a member to move as you like (`wear`: its own colours over a human figure's clothes and hair, `[top, legs, jacket, feet, hair]`; `human.streetWear(folk, seed)` draws a set, `person.dress(wear)` puts the same on a full person), `update(dt)` each frame, `near`, `ray` (a shot or a tap), `clear()` in `reset()`; no faces, hair strands or fur in a crowd, so swap the one the player is looking at for a real `human()`).
 
 **Drawn together on WebGPU** (`src/kit/props-merge.js`, `HD.gpuMerge`, on by default): every kind whose levels all use one
 plain material (a standard material with no pictures, no shader of its own, not see-through; colours from its points and
@@ -27,7 +27,7 @@ From `src/gamescroll.d.ts` (`PropsPart`), where every option and field is descri
   - `minLod: number` Coarsest own level allowed when picking by size on screen (0: all levels; 1: skip level 0).
   - `far: number` Metres past which nobody is drawn.
   - `readonly info: { members: number; drawn: number; levels: number[]; draws: number; triangles: number }` What the last update() drew: members, how many were sent to be drawn, how many at each level of detail (finest first), draws and triangles a frame.
-  - `add(o?: { x?: number; y?: number; z?: number; turn?: number; kind?: number; move?: string; size?: number; tint?: string | number; phase?: number; data?: Loose }): Crow…` Adds a member. move: one of the crowd's moves (the first by default); phase: where in it to start (by default each starts somewhere else, so the crowd is out of step); tint: a colour its own are multiplied by; data:…
+  - `add(o?: { x?: number; y?: number; z?: number; turn?: number; kind?: number; move?: string; size?: number; tint?: string | number; wear?: CrowdWear | null; phase?: numb…` Adds a member. move: one of the crowd's moves (the first by default); phase: where in it to start (by default each starts somewhere else, so the crowd is out of step); tint: a colour its own are multiplied by; wear:…
   - `remove(member: CrowdMember): CrowdT`
   - `clear(): CrowdT` Takes everyone out (call in reset()).
   - `near(x: number, z: number, r: number, out?: CrowdMember[]): CrowdMember[]` The members within r metres of (x, z).
@@ -52,6 +52,17 @@ From [3D physics](../maker-kit.md#3d-physics):
   `set(part, at, turn)`, and a ray's `hit.part` says which one. `gs.props`' `solid()` and `gs.city`'s `solid()` use it.
 
 From [Action and adventure kits](../maker-kit.md#action-and-adventure-kits):
+
+**People on a town's pavements** (`human.street(seed)`): the options for one person dressed as people are today, the
+same person from the same seed on every phone: a real face, build and hair, a T-shirt or a hoodie worn loose over the
+waistband (a hoodie's hood lies on the back, drawstrings down the chest, a front pocket, ribbed cuffs and hem), a shirt
+or a blouse, jeans worn pale on the thighs and knees and stacked at the hem, or trousers, trainers or shoes, and often a
+jacket open over it (`outfit.jacket: { kind: 'denim' | 'leather' | 'bomber' | 'blazer', colour }`, with its own collar,
+buttons or zip line, pockets and hem). `human(human.street(7))`, or `human.street(7, { jacket: 1, sex: 'f' })`; any of
+human()'s options win. gs.city's pavements are twelve of them on a PC or a handheld, six with plain faces on a phone, and
+each passer-by, driver and stall keeper wears colours of their own over them (`human.streetWear(folk, seed)`: each garment
+from its own kind's colours, the hair a little lighter, darker or greyer; a gs.props.Crowd member's `wear`), the same each
+time they are seen: a full person standing in for one close up is dressed the same (`person.dress(wear)`).
 
 **Bigger levels on phones** (`gs.props`, 3D, InstancedMesh2): `Props` draws thousands of the same thing
 (trees, rocks, crates) in one go, skips the ones off screen and swaps far ones for simpler shapes
@@ -115,26 +126,7 @@ From [Vehicles made in code](../maker-kit.md#vehicles-made-in-code):
   little slower); trees, bollards and poles stop it. `city.props.mend()` stands them up again. Your own
   `gs.props`: `props.solid(world, 'post', { shape: 'trunk', knock: 6 })` (m/s), `props.knock(name, id)`, `props.mend()`.
 
-From [Towns that live](../maker-kit.md#towns-that-live):
-
-`gs.town` is a village or a castle town as rules: a world clock, a layout from a seed, townsfolk who live their
-day by the clock, shops and monsters that come at night. It is plain data, so a 2D game can use it too;
-`gs.city.Town` builds the same plan in a Next Gen view. Reputation is the `gs.rpg` kit's: a shop given a `faction`
-finds the game's Reputation and prices by the hero's standing with it (dearer when they dislike the hero, and they
-pay less), and `rep.mood(faction)` says how a townsperson meets the hero.
-
-```js
-const { Clock, Folk, Shop, Night } = gs.town, { Town } = gs.city;
-make() {
-  sky = new gs.sky.Sky(view, { physical: true });
-  clock = new Clock({ hour: 8, speed: 1 / 30 });              // a day in 12 minutes; drives the Sky by itself
-  town = new Town(view, { seed: 7, kind: 'castle', houses: 16 });   // solid in the game's World3D by itself
-  folk = new Folk(town.plan, { crowd });                      // a gs.props.Crowd of human() kinds: moved by itself
-  night = new Night(town.plan, { kinds: ['ghoul', { kind: 'wolf', speed: 2.4 }] });
-  inn = new Shop({ stock: { stew: { price: 4, count: 6 }, room: { price: 10, count: 3 } }, keeper: folk.of('innkeeper')[0], faction: 'town' });
-}
-update(dt) { clock.update(dt); town.update(dt); folk.update(dt); night.update(dt, hero); }
-```
+More in docs/maker-kit.md: "Towns that live".
 
 ## In real games
 

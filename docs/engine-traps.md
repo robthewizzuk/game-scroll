@@ -316,6 +316,11 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   `gpu.js` sends only what changed).
 - A light coming or going on WebGL rebuilds every lit program. Pool lights and rest them (`LampPool.rest()`), do
   not add and remove them.
+- "Send the whole list while a full send may still be on its way" must not put itself off again each frame. The ray
+  tracer's tree over its blocks did (`tlas()` moved its own "sent whole at" mark on every frame it ran), so in any
+  scene where something moved every frame, the whole node list (8 to 12 MB in a city) went to the chip every frame for
+  good, until 2026-12-01. Mark parts of a list (`addUpdateRange`) and count what goes: `node scripts/studio.mjs trace`
+  does it for the ray tracer the way three sends it.
 - Count before and after: `node scripts/gpu-calls.cjs --q "scene=street&size=1&frames=60&seconds=1&tier=2" --uploads --uniforms`.
   Its default flies 30 s in 40 frames, which makes everything change every frame: pass `seconds=1&frames=60`.
 

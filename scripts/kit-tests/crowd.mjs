@@ -86,3 +86,25 @@ await (await import('../../src/kit/models/field.js')).thinReady;   // the mesh s
   crowd.dispose(); assert.ok(scene.children.length === 0 && scene.userData.gsPosed.size === 0, 'dispose takes it out of the scene');
   console.log(`crowds: rows that are the figures' own poses (${worst.toExponential(1)} off at most), levels made between and after a figure's own, who is sent and how finely, strides, blends, a move that plays once, rays, growing ok`);
 }
+
+// wear: other colours over a figure's garments, a member at a time. A figure that says which garment each point is of (userData.wear, wearOwn, as
+// gs.models.human's do) has those points' colours sent as their shade of the garment's colour, the garment in the bone list's spare bytes, and
+// each member's colours (its figure's own where it wears none) packed one a float as the shader reads them
+{
+  const THREE = await import('three'), { Crowd } = await import('../../src/kit/props.js'), { person } = await import('../../src/kit/poses.js');
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(40, 16 / 9, .1, 400); cam.position.set(0, 1.6, 6); cam.lookAt(0, 1, 0);
+  const man = person({ hair: null }), meshes = (man.lods || [man.mesh]).filter(Boolean);
+  const own = [[.5, .25, .1], [.04, .06, .1], null, [.8, .8, .8], null];
+  for (const m of meshes) { const g = m.geometry, n = g.attributes.position.count, W = new Uint8Array(n), C = new Float32Array(n * 3); for (let i = 0; i < n; i++) { W[i] = i % 3 === 0 ? 1 : i % 3 === 1 ? 2 : 0; const c = own[W[i] - 1] || [.3, .3, .3]; C.set(c.map(v => v * .7), i * 3); } g.setAttribute('color', new THREE.BufferAttribute(C, 3)); g.userData.wear = W; g.userData.wearOwn = own; }
+  const crowd = new Crowd({ scene, cam }, { of: [man], moves: ['idle'] }), lv = crowd.kinds[0].levels[0], G = lv.geo, sc = G.attributes.color, part = G.attributes.gsPart;
+  let bad = 0; for (let i = 0; i < sc.count; i++) { const w = part.getX(i), want = w ? .7 : .3 * .7; if (w !== [1, 2, 0][i % 3]) bad++; if (Math.abs(sc.getX(i) - want) > 1e-5) bad++; }
+  assert.equal(bad, 0, 'the crowd\'s colours of a garment are its shade of it, and each point knows its garment');
+  assert.ok(G.attributes.gsSkinI.data === part.data && part.data.stride === 12, 'the garment rides in the bone list (WebGPU takes eight lists a shape at most)');
+  const a = crowd.add({ x: 0, z: 0 }), b = crowd.add({ x: 1, z: 0, wear: ['#ffffff', null, '#ff0000', '#000000', 'grey'] });
+  crowd.update(0);
+  const A = lv.a, S = 24, hex = c => 1 + new THREE.Color().setRGB(...c).getHex(), row = i => [A[i * S + 20], A[i * S + 21], A[i * S + 22], A[i * S + 23], A[i * S + 11]];
+  assert.deepEqual(row(0), [hex(own[0]), hex(own[1]), 0, hex(own[3]), 0], 'a member who wears nothing else: its figure\'s own colours (none for what it has none of)');
+  assert.deepEqual(row(1), [1 + 0xffffff, hex(own[1]), 0, 1, 0], 'a member\'s own colours, the figure\'s where it leaves a garment, nothing for garments the figure has none of');
+  b.wear = [null, '#00ff00']; crowd.update(0); assert.equal(row(1)[1], 1 + 0x00ff00, 'a new wear is worked out again');
+  crowd.dispose();
+}

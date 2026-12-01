@@ -3,6 +3,8 @@
 // a shirt, a blouse; jeans or trousers; trainers or shoes; and often a jacket open over it (denim, leather, a bomber,
 // a blazer), in the colours such clothes come in. Their faces, builds and hair are the real look's, from the same
 // seed. gs.city dresses its pavements with these. Kit use: the game's own options (o) win over anything drawn here.
+import { Color } from 'three';
+
 const rngOf = seed => { let a = (Math.imul(String(seed).split('').reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261) >>> 0, 1) ^ 0x9e3779b9) >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 // (each list weighted by how often it is seen: [what, how often])
 const pick = (R, list) => { let t = 0; for (const [, w] of list) t += w; let x = R() * t; for (const [v, w] of list) if ((x -= w) <= 0) return v; return list[list.length - 1][0]; };
@@ -45,4 +47,44 @@ export function streetFolk(seed, o = {}) {
   const hairStyle = fem ? pick(R, [['long', 4], ['ponytail', 2], ['bun', 2], ['short', 2], ['curly', 1]]) : pick(R, [['short', 7], ['curly', 1], ['bald', age > 40 ? 2 : .3]]);
   const beard = !fem && R() < .3 ? .25 + .6 * R() : 0, moustache = !fem && !beard && R() < .08;
   return { seed, sex, age, look: 'real', strands: false, hairStyle, ...(hairStyle === 'bald' ? { hair: null } : {}), ...(beard ? { beard } : {}), ...(moustache ? { moustache } : {}), outfit: { top, legs, feet, ...(jacket ? { jacket } : {}) }, ...o };
+}
+/**
+ * Another set of colours for the same clothes, from a seed: [top, legs, jacket, feet, hair] as hex (null: the person's own).
+ * A crowd member or a person in a car wears it over one of the few sculpted street people (gs.props.Crowd wear, human().dress),
+ * so a dozen cuts read as a whole town (perception studies of crowds: what tells two people apart first is the colour of their
+ * clothes and their head, not their shape or how they walk). Each garment's colour comes from its own kind's list (a leather
+ * jacket stays a leather colour, jeans stay denim), and the hair stays near its own (a little lighter or darker, greying with
+ * age), as the face and brows under it are the person's. The same folk and seed always give the same colours.
+ */
+export function streetWear(folk, seed) {
+  const R = rngOf('wear:' + seed), of = folk?.outfit || {}, col = part => part && COLOURS[part.kind] ? pick(R, COLOURS[part.kind]) : null;
+  const top = col(of.top), legs = col(of.legs), jacket = col(of.jacket), feet = col(of.feet);
+  let hair = null;
+  if (folk?.hairStyle !== 'bald') {
+    const age = folk?.age ?? 30, r = R(), grey = age > 38 && R() < (age - 38) / 45;
+    hair = grey ? 'grey' : r < .3 ? 'darker' : r < .6 ? 'lighter' : null;   // (named here: human().dress and the crowd make it from the person's own hair)
+  }
+  return [top, legs, jacket, feet, hair];
+}
+/** The garments a person's colours can be changed on (human().dress, gs.props.Crowd wear), in this order. */
+export const WEAR_PARTS = ['top', 'legs', 'jacket', 'feet', 'hair'];
+const _wc = new Color(), GREY = new Color('#9a9894');
+/**
+ * What each garment's colour becomes, as linear [r, g, b] (null: as it is): wear as streetWear gives it (hex or a Color a part,
+ * or for the hair 'darker', 'lighter', 'grey'), own the person's own colours, linear [r, g, b] a part (null for a part they have none of).
+ */
+export function wearTargets(wear, own, out = []) {
+  for (let i = 0; i < WEAR_PARTS.length; i++) {
+    const w = wear?.[i], o = own?.[i]; out[i] = null;
+    if (w == null || !o) continue;
+    if (i === 4 && typeof w === 'string' && !w.startsWith('#')) {
+      _wc.setRGB(o[0], o[1], o[2]);
+      if (w === 'darker') _wc.multiplyScalar(.6);
+      else if (w === 'lighter') { _wc.multiplyScalar(1.55); _wc.r = Math.min(_wc.r, .75); _wc.g = Math.min(_wc.g, .62); _wc.b = Math.min(_wc.b, .5); }
+      else if (w === 'grey') _wc.lerp(GREY, .6);
+      else continue;
+    } else _wc.set(w);
+    out[i] = [_wc.r, _wc.g, _wc.b];
+  }
+  return out;
 }

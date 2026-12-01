@@ -348,7 +348,7 @@ export function kitOut(body, p) {
 export function promote(L, p) {
   if (p.full || !L.crowd || !L.folk) return p.full || null;
   const src = L.folk[p.kind], m = L.members[L.list.indexOf(p)]; if (!src || !m) return null;
-  const body = src.twin(); addMoves(body.rig);
+  const body = src.twin(); addMoves(body.rig); body.dress?.(m.wear);   // (in the colours they wore in the crowd)
   if (L.city.opts?.lean) leanBody(body);
   body.scale.setScalar(L.sizes[p.kind] * p.h); body.position.set(p.x, L.yOf(p), p.z); body.rotation.y = p.heading;
   L.city.group.add(body);
@@ -367,11 +367,14 @@ export function demote(L, p) {
   p.full = null; L.fulls.delete(p);
 }
 const WALK_BLEND = { idle: 0, walk: 1.4, run: 4 };
+/** How tall a calm full person must stand on the screen (a share of the picture's height) to be posed every frame, and every other frame. */
+export const POSE_EVERY = [1 / 8, 1 / 20];
 const _rigOpts = { speed: 0, toward: null }, _toward = { x: 0, z: 0 };
 /** Each frame: who is promoted (the nearest few to the camera), and the full people posed from what they are doing. */
 export function fullStep(L, dt) {
   if (!L.crowd || !L.folk) return;
-  const cam = L.city.view.cam?.position, cx = cam?.x ?? 0, cz = cam?.z ?? 0;
+  const C = L.city.view.cam, cam = C?.position, cx = cam?.x ?? 0, cz = cam?.z ?? 0;
+  L.fullPx = C?.fov ? (C.zoom || 1) / (2 * Math.tan(C.fov * Math.PI / 360)) : 1;   // (the share of the picture's height one metre takes, one metre off)
   if ((L.pickT -= dt) <= 0 && cam) {
     L.pickT = .3;
     const k = phoneClass(), big = k === 'top' && (speed.desktop || speed.handheld), max = Math.round((L.fullMax ?? (big ? FULL.big : FULL[k] ?? 2)) * (L.fullK ?? 1)), reach = PROMOTE * Math.max(1, Math.sqrt(max / 3)), drop = reach + DEMOTE - PROMOTE;
@@ -391,10 +394,15 @@ export function fullStep(L, dt) {
     const sp = dt > 0 ? Math.hypot(p.x - ox, p.z - oz) / dt : 0; f.speed += (Math.min(sp, 7) - f.speed) * Math.min(1, dt * 8);
     B.rotation.y += wrap(p.heading - B.rotation.y) * Math.min(1, dt * 9);
     const move = p.act ? p.act.move : null;
-    // (a lean city's calm people are posed every other frame, with both frames' time)
-    const calm = !!L.city.opts?.lean && R.state === 'steady' && !R.own && !(R.guardT > 0) && !(R.ik > 0);
+    // (calm people are posed less often the smaller they are on the screen, with the frames' time between: every frame while they stand
+    // over an eighth of the picture's height, every other frame down to a twentieth, every third below that; a lean city's calm people every
+    // other frame at most. Where they are and which way they face still follow every frame, and anyone stumbling, fighting or reaching is
+    // posed every frame. On a PC, where the nearest twenty are full people, most of them are a long way down the street)
+    const calm = R.state === 'steady' && !R.own && !(R.guardT > 0) && !(R.ik > 0), lean = !!L.city.opts?.lean;
+    const tall = 1.8 * (B.scale.y || 1) * L.fullPx / Math.max(.5, Math.hypot(p.x - cx, p.z - cz));
+    const every = !calm ? 1 : tall >= POSE_EVERY[0] ? (lean ? 2 : 1) : tall >= POSE_EVERY[1] ? 2 : 3;
     f.rigDt = (f.rigDt || 0) + dt;
-    if (!calm || (f.rigTick = (f.rigTick || 0) ^ 1)) {
+    if (every === 1 || (f.rigTick = ((f.rigTick || 0) + 1) % every) === 0) {
       const rdt = f.rigDt; f.rigDt = 0;
       if (move) { if (f.move !== move) { B.rig.play(move); f.move = move; } }
       else { f.move = null; B.rig.blend(WALK_BLEND, f.speed); }

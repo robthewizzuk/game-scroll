@@ -138,5 +138,62 @@ import assert from 'node:assert/strict';
     assert.ok(tr.info.lists > lists && seen.wrong === 0 && seen.worst < 2e-3 && tr.info.tris > 70000 && tr.info.mb > 1, 'six big balls more: bigger lists, and every ray still right: ' + JSON.stringify({ ...tr.info, ...seen })); }
   tr.dispose(); assert.ok(held.every(o => o.userData.gsTraced === false) && !tr.ready, 'dispose lets go of the lists, and no mesh says it is traced');
   assert.equal(tr.frame(0, () => null), false, 'a tracer that failed or was let go draws nothing more');
-  console.log('gs.hd ray traced reflections: blocks, looks, what goes in, and the level\'s lists walked as the shader walks them ok');
+  // the still things in parts (squares of the ground): a thing added, taken away or set moving makes only its part again,
+  // the rest stay where they are on the chip's lists and are not sent again; and every ray still finds what it should
+  { const { partOf } = await import('../../src/kit/trace-scene.js');
+    const sc = new THREE.Scene(), boxes = [], add = (x, z, s = 2) => { const o = new THREE.Mesh(boxG, std(0xffffff)); o.position.set(x, s / 2, z); o.scale.setScalar(s); sc.add(o); boxes.push(o); return o; };
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(600, 600).rotateX(-Math.PI / 2), std(0x808080)); sc.add(ground);
+    for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) add(i * 90 - 225 + R() * 20, j * 90 - 225 + R() * 20, 2 + R() * 6);
+    const ball2 = new THREE.Mesh(ballG, std(0x00ff00)); ball2.userData.moves = true; sc.add(ball2); sc.updateMatrixWorld();
+    assert.equal(partOf(boxG, boxes[0].matrixWorld.elements, 64).split(':')[0], '0', 'a small thing is in the finest squares');
+    assert.equal(partOf(ground.geometry, ground.matrixWorld.elements, 64).split(':')[0], '4', 'a floor 600 m wide in squares of 1,024 m');
+    const t2 = new Tracer(null, sc, { budget: 1e5 }), fr = () => t2.frame(performance.now() + 1e6, () => null);
+    const until = async ok => { for (let i = 0; i < 600 && !ok(); i++) { fr(); await new Promise(r => setTimeout(r, 2)); } fr(); };
+    // the walk again, through this tracer's lists
+    const walk2 = (ro, rd) => {
+      const N = t2.A.nodes.array, F = t2.F.nodes, I = t2.A.index.array, A = t2.F.attrs, TU = t2.A.tf.array, TF = t2.F.tf; let best = Infinity;
+      const box = (w, o, d) => { let t0 = 0, t1 = best; for (let a = 0; a < 3; a++) { const lo = (F[w + a] - o[a]) / d[a], hi = (F[w + 3 + a] - o[a]) / d[a]; t0 = Math.max(t0, Math.min(lo, hi)); t1 = Math.min(t1, Math.max(lo, hi)); } return t0 <= t1; };
+      const tri = (i, o, d) => { const a = I[i * 3] * VERT, b = I[i * 3 + 1] * VERT, c = I[i * 3 + 2] * VERT; const ab = new THREE.Vector3(A[a], A[a + 1], A[a + 2]), bb = new THREE.Vector3(A[b], A[b + 1], A[b + 2]), cb = new THREE.Vector3(A[c], A[c + 1], A[c + 2]); const hit = new THREE.Ray(new THREE.Vector3(...o), new THREE.Vector3(...d)).intersectTriangle(ab, bb, cb, false, new THREE.Vector3()); if (hit) { const t = hit.sub(new THREE.Vector3(...o)).length(); if (t > 1e-6 && t < best) best = t; } };
+      const block = (root, o, d) => { const st = [root]; while (st.length) { const n = st.pop(), w = n * 16, x = N[w + 13]; if (x >>> 16 === 0xFFFF) { for (let i = N[w + 12]; i < N[w + 12] + (x & 0xFFFF); i++) tri(i, o, d); continue; } if (box(w, o, d)) st.push(n + 1); if (box(w + 6, o, d)) st.push(n + N[w + 12]); } };
+      const st = [0];
+      while (st.length) { const n = st.pop(), w = n * 16, x = N[w + 13];
+        if (x >>> 24 === 0xFF) { const t = (x & 0xFFFFFF) * 36; if (!TU[t + 32]) continue; const m = TF.subarray(t + 16, t + 32); block(N[w + 12], [m[0] * ro[0] + m[4] * ro[1] + m[8] * ro[2] + m[12], m[1] * ro[0] + m[5] * ro[1] + m[9] * ro[2] + m[13], m[2] * ro[0] + m[6] * ro[1] + m[10] * ro[2] + m[14]], [m[0] * rd[0] + m[4] * rd[1] + m[8] * rd[2], m[1] * rd[0] + m[5] * rd[1] + m[9] * rd[2], m[2] * rd[0] + m[6] * rd[1] + m[10] * rd[2]]); continue; }
+        if (box(w, ro, rd)) st.push(n + 1); if (box(w + 6, ro, rd)) st.push(n + N[w + 12]); }
+      return best;
+    };
+    const check = (list, n = 300) => { let wrong = 0, worst = 0, hits = 0; for (let i = 0; i < n; i++) { const b = list[i % list.length].position; o3.set(b.x + R() * 30 - 15, 3 + R() * 12, b.z + R() * 30 - 15); d3.set(b.x + R() * 2 - 1, R() * 2, b.z + R() * 2 - 1).sub(o3).normalize(); caster.set(o3, d3); const real = caster.intersectObjects([ground, ...list, ball2], false)[0], got = walk2([o3.x, o3.y, o3.z], [d3.x, d3.y, d3.z]); if (!real !== !(got < Infinity)) { wrong++; continue; } if (real) { hits++; worst = Math.max(worst, Math.abs(real.distance - got)); } } return { wrong, worst, hits }; };
+    await until(() => t2.info.builds && !t2.info.busy);
+    let seen = check(boxes);
+    assert.ok(t2.info.parts >= 20 && t2.info.parts <= 64 && seen.wrong === 0 && seen.worst < 2e-3 && seen.hits > 250, 'thirty-six boxes over 450 m and a floor, in parts, every ray right: ' + JSON.stringify({ parts: t2.info.parts, ...seen }));
+    // a box added in one corner: that part alone is made again, in its own room (the others don't move), and only it is sent
+    const at = new Map([...t2.regions].map(([k, g]) => [k, g.node])), b0 = t2.info.builds; for (const k in t2.A) t2.A[k].clearUpdateRanges();
+    const extra = add(boxes[0].position.x + 3, boxes[0].position.z + 3, 1); sc.updateMatrixWorld();
+    await until(() => t2.info.builds > b0 && !t2.info.busy && extra.userData.gsTraced);
+    const sentNodes = t2.A.nodes.updateRanges.reduce((n, r) => n + r.count, 0), stay = [...t2.regions].filter(([k, g]) => at.get(k) === g.node).length;
+    seen = check(boxes);
+    assert.ok(t2.info.made === 1 && stay >= t2.regions.size - 1 && sentNodes > 0 && sentNodes * 4 < t2.A.nodes.array.length && t2.info.kb * 1024 < t2.info.mb * 1048576 / 4 && seen.wrong === 0 && seen.worst < 2e-3,
+      'a thing added makes its part alone again, the others stay where they are, and only that much is sent: ' + JSON.stringify({ made: t2.info.made, stay, of: t2.regions.size, sentNodes, kb: t2.info.kb, mb: t2.info.mb, ...seen }));
+    // only the moving thing moved: the root and the moving things' side of the top tree are sent, not the parts' side
+    for (const k in t2.A) t2.A[k].clearUpdateRanges(); t2.fullAt = -9;
+    ball2.position.set(40, 3, 40); sc.updateMatrixWorld(); fr();
+    const rs = t2.A.nodes.updateRanges;
+    assert.ok(rs.length === 2 && rs[0].start === 0 && rs[0].count === 16 && rs[1].start === t2.partsEnd * 16 && rs[1].count === 16, 'a moving thing moved sends the top tree\'s root and its own side: ' + JSON.stringify(rs));
+    seen = check([ball2, ...boxes]); assert.ok(seen.wrong === 0 && seen.worst < 2e-3, 'and the moved ball is found where it now is: ' + JSON.stringify(seen));
+    // all of one part taken away: its block is off the lists at once
+    const p0 = t2.info.parts, b1 = t2.info.builds; boxes[35].removeFromParent(); sc.updateMatrixWorld();
+    await until(() => t2.info.builds > b1 && !t2.info.busy);
+    seen = check(boxes.slice(0, 35));
+    assert.ok(t2.info.parts === p0 - 1 && seen.wrong === 0, 'a part emptied is taken off: ' + JSON.stringify({ parts: t2.info.parts, was: p0, ...seen }));
+    // more parts than the top tree takes: the squares grow until there are few enough
+    t2.level.maxParts = 6; const b2 = t2.info.builds; boxes[0].visible = false; sc.updateMatrixWorld(); boxes[0].visible = true; sc.updateMatrixWorld();
+    await until(() => t2.info.builds > b2 && !t2.info.busy && !t2.level.dirtyStill);
+    seen = check(boxes.slice(0, 35));
+    assert.ok(t2.info.parts <= 6 && t2.level.cell >= 256 && seen.wrong === 0 && seen.worst < 2e-3, 'six parts at most: bigger squares, every ray right: ' + JSON.stringify({ parts: t2.info.parts, cell: t2.level.cell, ...seen }));
+    // lists packed again (a part made again that has outgrown its room, with no room at the end)
+    const packs = t2.info.packs, b3 = t2.info.builds; t2.top[0] = t2.cap.nodes; for (let i = 0; i < 40; i++) add(boxes[5].position.x + (i % 8) * 3 - 12, boxes[5].position.z + (i >> 3) * 3 + 4, 1); sc.updateMatrixWorld();
+    await until(() => t2.info.builds > b3 && !t2.info.busy && !t2.level.dirtyStill);
+    seen = check(boxes.filter(o => o.parent));
+    assert.ok(t2.info.packs > packs && seen.wrong === 0 && seen.worst < 2e-3, 'lists packed again, every ray right: ' + JSON.stringify({ packs: t2.info.packs, ...seen }));
+    t2.dispose(); }
+  console.log('gs.hd ray traced reflections: blocks, looks, what goes in, the level\'s lists walked as the shader walks them, and its parts ok');
 }
