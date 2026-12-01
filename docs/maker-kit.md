@@ -3020,7 +3020,13 @@ of those. Then:
 - Every sound is **muffled by what stands between it and the ears**: quieter and duller behind a
   wall, more so behind a thick one, less through a doorway or round a corner (sound finds the way
   round). A `loop()` is checked again as it and the ears move, so an engine dulls as it passes behind
-  a barn and clears as it comes out. `muffled: true` or a number 0..1 still says so yourself, and
+  a barn and clears as it comes out.
+- **Sound bends round corners**, as real sound does (its waves are centimetres to metres long, so it
+  diffracts round doorways and pillars where light would leave a sharp shadow). A sound round a
+  corner is heard from the doorway or the corner it comes round, as far off as the way round is, and
+  its high notes are shadowed more than its deep ones by how far it bends (Maekawa's edge loss: a door
+  jamb 20 cm out of the way takes about 12 dB off at 500 Hz and 20 dB at 4 kHz). A pillar in the way
+  only dulls a sound a little. Through a wall with no way round, it stays where it is, muffled. `muffled: true` or a number 0..1 still says so yourself, and
   `muffled: false` leaves one sound clear (a voice in the player's own head).
 - **The place gets its own echo**: a few rays a frame feel out the walls and the roof round the ears,
   and effects and voices (never the music) ring like the place they are in: a cupboard, a hall, a
@@ -3028,13 +3034,16 @@ of those. Then:
   the player walks from one to the next.
 
 `ears.room` is what it has worked out (`{ size, walls, roof, enclosed, tail, wet, echo, delay }`),
-`ears.blocked(pos)` is how muffled a point is (0 clear to 1 behind a thick wall) and `ears.heard(pos)`
+`ears.blocked(pos)` is how muffled a point is (0 clear to 1 behind a thick wall), `ears.way(pos)` the whole
+answer (`{ k, edge, tilt, via, path, delta, wall }`: `via` the edge it bends round), `ears.heardFrom(pos)` where it
+seems to be, and `ears.heard(pos)`
 is quieter behind walls too, so subtitles and "you heard that" hints agree with the sound. Options:
 `hard` (0 carpet, snow and forest to 1 bare stone, default .6), `unit` (level units to a metre: 16 for
 a map of 16-pixel tiles a metre across), `rays` (4 a frame) and `auto: false` to read `ears.room` and
 set the echo yourself with `mixer.place({ tail, wet, echo, delay })`. Set `ears.level` again when the
-level is another one. The sums alone, with no audio, are `gs.sound.acoustics` (`caster`, `blocked`,
-`muffleOf`, `Room`). It costs a few rays a frame and one small search per sound behind a wall.
+level is another one. The sums alone, with no audio, are `gs.sound.acoustics` (`caster`, `blocked`, `bend`,
+`edgeLoss`, `muffleOf`, `Room`). It costs a few rays a frame and one small search per sound behind a wall (about 50
+to 70 rays, kept a quarter of a second for every sound from the same half metre).
 
 ```js
 const ears = new Ears({ level: world, hard: .8 });          // a stone keep

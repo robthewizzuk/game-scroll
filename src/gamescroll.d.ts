@@ -280,6 +280,10 @@ export interface SoundPart {
     readonly room: SoundPlace | null;
     /** How much the level keeps a sound at p from the ears: 0 nothing in the way .. 1 behind a thick wall (0 without a level). */
     blocked(p: { x: number; y: number; z?: number }): number;
+    /** The way a sound at p reaches the ears (acoustics.bend): round a doorway or a corner, via is the edge it bends round. */
+    way(p: { x: number; y: number; z?: number }): SoundWay;
+    /** Where a sound at p seems to be (the panner's place): where it is, or round a corner, along the way to the edge it bends round and as far off as the way round is. */
+    heardFrom(p: { x: number; y: number; z?: number }, w?: SoundWay): { x: number; y: number; z: number };
     /** muffled: true (behind a wall, as you say), or 0..1, says so yourself; false leaves it clear; left out, the level decides. */
     tone(f: number | string, p: { x: number; y: number; z?: number }, o?: Loose): Loose; noise(len: number, p: { x: number; y: number; z?: number }, o?: Loose): Loose; zzfx(p: { x: number; y: number; z?: number }, ...params: (number | undefined)[]): Loose;
     play(name: string, p: { x: number; y: number; z?: number }, pitch?: number, o?: { muffled?: boolean | number }): Loose;
@@ -304,7 +308,11 @@ export interface SoundPart {
    */
   acoustics: {
     caster(level: SoundLevel | null, o?: { flat?: boolean }): SoundCast | null;
-    blocked(cast: SoundCast | null, ear: { x: number; y: number; z?: number }, source: { x: number; y: number; z?: number }, o?: { spread?: number; thick?: number; flat?: boolean }): number;
+    blocked(cast: SoundCast | null, ear: { x: number; y: number; z?: number }, source: { x: number; y: number; z?: number }, o?: { spread?: number; thick?: number; flat?: boolean; unit?: number }): number;
+    /** blocked()'s whole answer: through the wall, or bent round an edge (a doorway, a corner, a pillar) when that way is louder. */
+    bend(cast: SoundCast | null, ear: { x: number; y: number; z?: number }, source: { x: number; y: number; z?: number }, o?: { spread?: number; thick?: number; flat?: boolean; unit?: number }): SoundWay;
+    /** dB an edge takes off a sound at hz that bends round it, delta metres further than the straight line (Maekawa: deep notes bend, high ones are shadowed). */
+    edgeLoss(delta: number, hz: number): number;
     muffleOf(amount: number): { gain: number; hz: number };
     Room: new (o?: { far?: number; hard?: number; flat?: boolean; roof?: number; unit?: number }) => { probe(cast: SoundCast | null, ear: { x: number; y: number; z?: number }, n?: number): Loose; read(): SoundPlace; clear(): Loose; readonly known: boolean };
   };
@@ -443,6 +451,13 @@ export type SoundLevel = { ray(...a: Loose[]): Loose } | { sees(...a: Loose[]): 
 export type SoundCast = (from: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, max: number) => number;
 /** A place as it sounds: size (metres to the walls on average), walls and roof (0..1 closed), enclosed (0 open country .. 1 shut in), tail (seconds the echo rings), wet (0..1 how much), echo and delay (a slap back off far walls outdoors). */
 export interface SoundPlace { size: number; walls: number; roof: number; enclosed: number; tail: number; wet: number; echo: number; delay: number }
+/**
+ * The way a sound reaches the ears (gs.sound.acoustics.bend). k: 0 clear .. 1 as muffled as behind a thick wall; via: the
+ * edge it bends round (a doorway, a corner, a pillar), or null through a wall or in plain sight; path: the level's units
+ * along the way it is heard; delta: metres further than the straight line; edge: the k of the bend alone (without the
+ * longer way's spreading); tilt: dB more lost at 4 kHz than at 500 Hz; wall: the wall's thickness on the straight line.
+ */
+export interface SoundWay { k: number; edge: number; tilt: number; via: { x: number; y: number; z: number } | null; path: number; delta: number; wall: number }
 /** A character's voice for gs.sound.say: a kind, or which accents to try, which take of that kind, and voices to prefer by name. */
 export type SayVoice = 'woman' | 'man' | 'any' | { kind?: 'woman' | 'man' | 'any'; lang?: string | string[]; take?: number; like?: string | string[] };
 /** One part of a spoken line: words, a pause in seconds, or words with their own delivery. */
