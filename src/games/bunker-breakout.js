@@ -167,6 +167,9 @@ function looks() {
       box: new BoxGeometry(1, 1, 1), ball: new SphereGeometry(1, 24, 16), cyl: new CylinderGeometry(1, 1, 1, 20), pill: new CapsuleGeometry(1, 1, 6, 16),
       cone: new ConeGeometry(1, 1, 24, 1, true), torus: new TorusGeometry(1, .08, 10, 40), plane: new PlaneGeometry(1, 1), gem: new OctahedronGeometry(1),
       shade: new CylinderGeometry(.12, .32, .2, 20, 1, true), barrel: new CylinderGeometry(.34, .34, 1, 24),
+      // small round things with fewer sides: a ball a few centimetres across is a few pixels on screen, so 24 x 16 sides
+      // drew triangles far under a pixel (each still costs four); these keep its outline within half a pixel at arm's length
+      bead: new SphereGeometry(1, 16, 12), dot: new SphereGeometry(1, 12, 8),
     },
   };
   return M;
@@ -200,13 +203,13 @@ function makeGuard(kind) {
   torso.add(P(G.pill, coat, { sx: .3 * wide, sy: .3, sz: .24 * wide, y: .3 }));                 // greatcoat
   torso.add(P(G.cyl, coat, { sx: .34 * wide, sy: .3, sz: .27 * wide, y: .02 }));                 // coat skirt
   torso.add(P(G.cyl, m.belt, { sx: .31 * wide, sy: .06, sz: .25 * wide, y: .2 }), P(G.box, m.buckle, { sx: .08, sy: .06, sz: .04, y: .2, z: .25 * wide }));
-  for (const y of [.36, .5]) for (const sx of [-1, 1]) torso.add(P(G.ball, m.buckle, { s: .025, x: sx * .07, y, z: .23 * wide, cast: false }));
+  for (const y of [.36, .5]) for (const sx of [-1, 1]) torso.add(P(G.dot, m.buckle, { s: .025, x: sx * .07, y, z: .23 * wide, cast: false }));
   const head = new Group(); head.position.y = .82; torso.add(head);
   head.add(P(G.ball, m.skin, { sx: .25, sy: .24, sz: .24 }));
-  head.add(P(G.ball, m.nose, { s: .075, y: -.02, z: .24 }));
+  head.add(P(G.bead, m.nose, { s: .075, y: -.02, z: .24 }));
   head.add(P(G.pill, m.hair, { sx: .045, sy: .11, sz: .045, y: -.09, z: .21, rz: Math.PI / 2 }));               // moustache
   for (const sx of [-1, 1]) {
-    head.add(P(G.ball, m.eye, { sx: .055, sy: .06, sz: .03, x: sx * .085, y: .06, z: .215, cast: false }), P(G.ball, m.pupil, { s: .026, x: sx * .085, y: .055, z: .24, cast: false }));
+    head.add(P(G.bead, m.eye, { sx: .055, sy: .06, sz: .03, x: sx * .085, y: .06, z: .215, cast: false }), P(G.dot, m.pupil, { s: .026, x: sx * .085, y: .055, z: .24, cast: false }));
     head.add(P(G.box, m.hair, { sx: .09, sy: .025, sz: .03, x: sx * .09, y: .13, z: .22, rz: sx * .35, cast: false }));    // angry brows
   }
   const hat = new Group(); hat.position.y = .15; head.add(hat);
@@ -223,7 +226,7 @@ function makeGuard(kind) {
   }
   // arms + gun (right arm holds the rifle across the body)
   const arms = new Group(); arms.position.y = .55; torso.add(arms);
-  for (const sx of [-1, 1]) arms.add(P(G.pill, coat, { sx: .085, sy: .2, sz: .085, x: sx * .3 * wide, y: -.12, z: .12, rx: -1.1 }), P(G.ball, m.glove, { s: .07, x: sx * .18, y: -.12, z: .34 }));
+  for (const sx of [-1, 1]) arms.add(P(G.pill, coat, { sx: .085, sy: .2, sz: .085, x: sx * .3 * wide, y: -.12, z: .12, rx: -1.1 }), P(G.bead, m.glove, { s: .07, x: sx * .18, y: -.12, z: .34 }));
   const gun = new Group(); gun.position.set(.08, -.1, .3); arms.add(gun);
   if (kind === 'heavy') {
     gun.add(P(G.box, m.gunmetal, { sx: .12, sy: .14, sz: .5 }), P(G.cyl, m.gunmetal, { sx: .14, sy: .1, sz: .14, y: -.12, rz: Math.PI / 2 }), P(G.cyl, m.gunmetal, { sx: .03, sy: .4, sz: .03, z: .42, rx: Math.PI / 2 }));
@@ -442,7 +445,7 @@ function make(api) {
     }
     L.doorIx = new Map(doors.map(d => [d.y * S + d.x, d]));
     // lamps: instanced fittings + light shafts
-    const N = L.lamps.length, shades = new InstancedMesh(G.shade, m.shade, N), bulbs = new InstancedMesh(G.ball, m.bulb, N), shafts = new InstancedMesh(G.plane, m.shaft, N), mx = new Object3D(), white = new Color(1, 1, 1);
+    const N = L.lamps.length, shades = new InstancedMesh(G.shade, m.shade, N), bulbs = new InstancedMesh(G.bead, m.bulb, N), shafts = new InstancedMesh(G.plane, m.shaft, N), mx = new Object3D(), white = new Color(1, 1, 1);
     L.lamps.forEach((l, i) => {
       mx.position.set(l.x, WH - .1, l.z); mx.scale.set(1, 1, 1); mx.rotation.set(0, 0, 0); mx.updateMatrix(); shades.setMatrixAt(i, mx.matrix);
       mx.position.y = WH - .2; mx.scale.setScalar(.08); mx.updateMatrix(); bulbs.setMatrixAt(i, mx.matrix);
