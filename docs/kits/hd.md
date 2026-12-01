@@ -55,6 +55,18 @@ does this for its actors while it plays. Two lights a person: on WebGPU among th
 handful, so light the people in the fight, not the crowd (the Open city brawl lights its fighters, not its watchers).
 `v.faceLight` is the other tool: one soft light on one face for close-ups.
 
+**Every lamp lights the scene** where the level is ray traced (WebGPU on the best computers and games handhelds:
+`src/kit/hd3d-gpu-lamps.js`). The pool's real lights still light the nearest few dozen lamps of `v.placeLamps` (with
+light shapes, and an atlas shadow for the nearest that ask); every lamp spot goes into one list on the chip as well, with a
+grid over the ground of which lamps reach where. What a traced ray hits (reflections off screen, traced bounce light) is lit
+by one lamp picked from all of them by its light there, with a shadow ray; what the camera sees takes, by ReSTIR at half
+size, the light the pool leaves out (lamps further off or past its number, a lamp fading in) and the shadows of the lamps it
+lights without one. Nothing for a game to do: hand `placeLamps` all of a street's lamps, not only the nearest, and they
+all count (a list of up to 1024, the nearest past that; a point 160 m off the camera has no lamp light). Its noise is
+averaged over 10 frames and the picks carry over frames, so a lamp switched on takes a few frames to show its full shadow.
+`HD.manyLamps = false` / `HD.lampPixels = false` turn the two parts off; `HD.lampShow = 3` draws what the lamp stage adds
+alone (red where it takes light off). Check: `node scripts/detail-test.cjs --page lamps --webgpu`.
+
 **The screen reacts to play.** `v.hit(damage)` pulses the edges red and splits and drains the colours for a moment (10
 a light hit, 40 a heavy one); `v.health` (0..1) below a half drains the colour and closes the edges in with a heartbeat
 that quickens as it falls; `v.aiming` (0..1) softens the edges round the middle (a `gs.camera.GunRig` sets it as it aims).

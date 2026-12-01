@@ -18,6 +18,8 @@ try {
   const T = gs.THREE, frame = () => new Promise(r => requestAnimationFrame(r));
   const views = (Q.get('views') || 'street,close,high').split(','), times = (Q.get('times') || '18.3').split(',').map(Number), [cw, ch] = (Q.get('cell') || '480x360').split('x').map(Number);
   window.__hd.force = 2; window.__hd.upscale = false; window.__hd.hold = false;
+  // (&hd=key:value,...: any engine switch, e.g. hd=traced:true,lampPixels:false)
+  for (const kv of (Q.get('hd') || '').split(',').filter(Boolean)) { const [k, val] = kv.split(':'); window.__hd[k] = JSON.parse(val); }
   const cell = document.createElement('canvas'); cell.width = cw; cell.height = ch; const cx = cell.getContext('2d');
   const sheet = document.createElement('canvas'); sheet.width = cw * views.length; sheet.height = ch * times.length; const sx = sheet.getContext('2d'); document.body.append(sheet);
   const v = new gs.hd.HDView({ bg: '#8a98b0', fog: +(Q.get('fog') ?? .0022), env: .5, amb: .5, fov: 60 });

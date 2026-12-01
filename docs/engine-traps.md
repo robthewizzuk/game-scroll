@@ -253,6 +253,12 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   `[object Object]` into its WGSL (the pipeline is refused and the thing is not drawn). Ground paint's `gsGroove` did
   this to the second `City` made on a view (its road is a clone of the shared asphalt, painted by the first city):
   read such keys only when `.isNode` (hd3d-gpu.js `gpuWet`), or set them again on the clone.
+- The effects chain is built once for its key (`hd3d-gpu.js` render's `xKey`), and its traced passes read the tracer's
+  buffers and shaders. A tracer made again (a switch that changes what its hit shader reads, like `HD.manyLamps`) starts
+  at the same `gen`, so a key of `gen` alone kept the old tracer's passes: the key carries the tracer's own `id` too.
+- A storage buffer read in a fragment shader counts against `maxStorageBuffersInFragmentStage`, which can be lower than
+  the per-stage limit (four on some chips). The traced copy already reads four; the lamp list is a fifth, so it is made
+  only where the chip allows five (`Tracer.lampsFit`), and hits fall back to the 8 nearest lamps elsewhere.
 ## Real surface detail on pieces built apart
 
 `land.rocks()` makes its rock in pieces, and each piece's relief is built on its own (`relief-build.js` `lockBorder`).
