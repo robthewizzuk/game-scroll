@@ -182,3 +182,18 @@ import assert from 'node:assert/strict';
     } finally { sp.speed.klass = k0; } }
   console.log('gs.hd frame sizes: the final picture follows the 3D, the 3D keeps a floor ok');
 }
+
+// lens starbursts (bloom.js starPlan): the iris's blades make the star, the spikes' tips run red
+{
+  const { starPlan, starGlsl, STAR } = await import('../../src/kit/bloom.js');
+  const spikes = n => { const p = starPlan(n); return p.L * 2; };
+  assert.ok(spikes(6) === 6 && spikes(8) === 8 && spikes(5) === 10 && spikes(7) === 14 && starPlan(0).N === 6, 'an even iris gives its blade count of spikes, an odd one twice as many');
+  for (const n of [5, 6, 7, 8, 12]) {
+    const p = starPlan(n), g = p.w.map(w => w[1]), last = p.w[p.w.length - 1], mid = g[Math.floor(g.length / 2)];
+    assert.ok(g.every((x, i) => !i || x < g[i - 1]) && g[0] <= STAR.peak && g[0] > STAR.peak / 4 && mid > g[0] / 20 && last[1] < g[0] / 50, `${n} blades: brightest at the root, still there half way out (falling as 1 / r, not gone in a few pixels), fading at the tip`);
+    assert.ok(p.L * 2 * p.T <= 96 + 1e-9 && last[0] > last[1] && last[1] > last[2], `${n} blades: at most 96 reads, red reaching furthest`);
+    assert.ok(p.f.every((f, i) => f > 0 && f <= 1 && (!i || f > p.f[i - 1])) && p.w[0][1] > last[1] * 20, 'taps outwards, brightest at the core');
+    assert.ok(/gl_FragColor/.test(starGlsl(p)) && (starGlsl(p).match(/texture2D/g) || []).length === p.L * 2 * p.T, 'the WebGL pass reads each tap once');
+  }
+  console.log('lens starbursts: spikes from the blades, red tips, 96 reads at most ok');
+}

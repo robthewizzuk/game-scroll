@@ -66,7 +66,7 @@ import { traceDrew, traceMay, traceOff, traceLostChip, traceAgain } from './trac
 import { SLIM, isSlim, meshBytes, SKIN_POOLED } from './slim.js';
 import { makeRenderer } from './renderer.js';
 import { LensDrops, DROPS_HEAD, DROPS_GLSL, DROPS_N } from './lens-drops.js';
-import { BLOOM, BLOOM_OVER_GLSL, FLARE_GLSL, STREAK_TAPS } from './bloom.js';
+import { BLOOM, BLOOM_OVER_GLSL, FLARE_GLSL, STREAK_TAPS, starPlan, starGlsl, STAR_HOT_GLSL } from './bloom.js';
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
 import { Occlusion } from './occlusion.js';
 import { ShadowTiles, TILES } from './shadow-tiles.js';
@@ -1078,6 +1078,9 @@ export const FINAL_EFFECTS = [
   #ifdef FLARE
   uniform sampler2D tDirt; uniform float flareTh, flareSp, flareFade, flareK, dirtK; uniform vec3 flareTint;
   #endif
+  #ifdef STAR
+  uniform sampler2D tStar; uniform float starK; uniform vec3 starTint;   // (v.star's spikes, read out of the hot points at a quarter of the screen: bloom.js starHot, starGlsl)
+  #endif
 ${DROPS_HEAD}  // (three.js adds its tone mapping and sRGB helpers to every ShaderMaterial drawn to the screen; when
   // SGSR upscales after this pass, it draws into a buffer and three leaves tone mapping out, so here it is)
   #ifndef TONE_MAPPING
@@ -1122,6 +1125,10 @@ ${ShaderChunk.tonemapping_pars_fragment}
     col += texture2D(tBloom, vUv).rgb * halTint * hal;
     // anamorphic streaks: what is bright smeared sideways, as an anamorphic lens draws it (STREAK)
     if (streak > 0.) col += texture2D(tStreak, vUv).rgb * streakTint * streak;
+  #endif
+` },
+  { name: 'star', what: 'lens starbursts (v.star: the iris\'s diffraction spikes round lamps and headlights; bloom.js starPlan)', glsl: `  #ifdef STAR
+    col += texture2D(tStar, vUv).rgb * starTint * starK * bloom;
   #endif
 ` },
   { name: 'flare', what: 'lens flare and dirt (v.flare: faint soft ghosts of what blooms, mirrored through the middle; bloom.js)', glsl: FLARE_GLSL },
@@ -1201,7 +1208,9 @@ class FinalPass extends Pass {
       gradeOn: { value: 0 }, sat: { value: 1 }, con: { value: 1 }, lo: { value: new Vector3(1, 1, 1) }, hi: { value: new Vector3(1, 1, 1) }, glare: { value: 0 }, sunUV: { value: new Vector2() }, sunCol: { value: new Color() }, aspect: { value: 1 }, tLut: { value: null }, lutS: { value: 1 }, lutO: { value: 0 }, lutK: { value: 1 }, tDirt: { value: null }, flareTh: { value: .3 }, flareSp: { value: .25 }, flareFade: { value: 25 }, flareK: { value: 1 }, dirtK: { value: 0 }, flareTint: { value: new Vector3(1, 1, 1) },
       drops: { value: Array.from({ length: DROPS_N }, () => new Vector4()) }, dropN: { value: 0 },
       fringe: { value: .012 }, gLum: { value: 0 }, gSize: { value: 1 }, gCol: { value: 0 }, flick: { value: 0 },
-      tBloom1: { value: null }, tStreak: { value: null }, hal: { value: 0 }, streak: { value: 0 }, halTint: { value: new Vector3(1, .3, .1) }, streakTint: { value: new Vector3(.35, .55, 1) } }, { defines: { SRGB_TRANSFER: '', TONE_FN: TONE_FN.aces } });
+      tBloom1: { value: null }, tStreak: { value: null }, hal: { value: 0 }, streak: { value: 0 }, halTint: { value: new Vector3(1, .3, .1) }, streakTint: { value: new Vector3(.35, .55, 1) },
+      tStar: { value: null }, starK: { value: 0 }, starTint: { value: new Vector3(1, 1, 1) } }, { defines: { SRGB_TRANSFER: '', TONE_FN: TONE_FN.aces } });
+    this.starM = null; this.starT = null; this.starH = null; this.starHM = null; this.starKey = '';
     this.streakM = qmat(STREAK, { tDiffuse: { value: null }, len: { value: .2 } }); this.streakT = null;
     this.box = qmat(BOX4, { tDiffuse: { value: null }, px: { value: new Vector2() } }); this.big = [];   // (the OLED dimming's picture of how bright each area is: drawn only while it dims)
     this.quad = new FullScreenQuad(null); this.mips = []; this.scale = .5; this.w = 0; this.h = 0; this.fxaa = false; this.strength = .7;
@@ -1215,7 +1224,7 @@ class FinalPass extends Pass {
     }
     const bw = Math.max(1, Math.round(w * this.scale)), bh = Math.max(1, Math.round(h * this.scale));
     if (this.mips[0] && this.mips[0].width === bw && this.mips[0].height === bh) return;
-    for (const m of this.mips) m.dispose(); this.mips = []; this.streakT?.dispose(); this.streakT = null;
+    for (const m of this.mips) m.dispose(); this.mips = []; this.streakT?.dispose(); this.streakT = null; this.starT?.dispose(); this.starT = null; this.starH?.dispose(); this.starH = null;
     for (let i = 0, x = bw, y = bh; i < MIPS && x >= 2 && y >= 2; i++, x = Math.max(1, x >> 1), y = Math.max(1, y >> 1))
       this.mips.push(new WebGLRenderTarget(x, y, { type: HalfFloatType, depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter }));
   }
@@ -1234,6 +1243,19 @@ class FinalPass extends Pass {
     if (on) { u.flareTh.value = f.threshold; u.flareSp.value = f.spacing; u.flareFade.value = f.fade; u.flareK.value = f.strength; u.dirtK.value = f.dirt; u.flareTint.value.copy(f.tint); u.tDirt.value = f.dirtTex; }
     if (on === ('FLARE' in this.final.defines)) return;
     if (on) this.final.defines.FLARE = ''; else delete this.final.defines.FLARE;
+    this.final.needsUpdate = true;
+  }
+  // v.star: lens starbursts (starSet: null for none; needs bloom). Its pass is made for the iris's blade count (starGlsl)
+  setStar(st) {
+    const u = this.final.uniforms, on = !!st;
+    if (on) {
+      u.starK.value = st.strength; u.starTint.value.copy(st.tint);
+      if (this.starKey !== st.plan.key) { this.starM?.dispose(); this.starM = qmat(starGlsl(st.plan), { tDiffuse: { value: null }, len: { value: .15 }, turn: { value: 0 }, aspect: { value: 1 } }); this.starKey = st.plan.key; }
+      const m = this.starM.uniforms; m.len.value = st.length; m.turn.value = st.turn;
+    }
+    this.starOn = on;
+    if (on === ('STAR' in this.final.defines)) return;
+    if (on) this.final.defines.STAR = ''; else delete this.final.defines.STAR;
     this.final.needsUpdate = true;
   }
   // v.drops: rain on the lens (null: none can land, and the loop is left out)
@@ -1264,10 +1286,19 @@ class FinalPass extends Pass {
       const b = this.bright.uniforms; b.tDiffuse.value = readBuffer.texture; b.px.value.set(.5 / readBuffer.width, .5 / readBuffer.height);
       this.pass(r, this.bright, M[0]);
       for (let i = 1; i < M.length; i++) { const u = this.down.uniforms; u.tDiffuse.value = M[i - 1].texture; u.px.value.set(1 / M[i - 1].width, 1 / M[i - 1].height); this.pass(r, this.down, M[i]); }
+      if (this.starOn && 'STAR' in this.final.defines) {   // v.star's spikes, out of the hot points at a quarter of the screen
+        // (first the hot points: what is far over the threshold, gathered from the picture itself at that size, as bloom.js starHot says why)
+        const S = M[1], rt = () => new WebGLRenderTarget(S.width, S.height, { type: HalfFloatType, depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter });
+        if (this.starT?.width !== S.width || this.starT?.height !== S.height) { this.starT?.dispose(); this.starH?.dispose(); this.starT = rt(); this.starH = rt(); }
+        const h = (this.starHM ||= qmat(STAR_HOT_GLSL, { tDiffuse: { value: null }, tSur: { value: null }, px: { value: new Vector2() } })).uniforms;
+        h.tDiffuse.value = readBuffer.texture; h.tSur.value = M[Math.min(3, M.length - 1)].texture; h.px.value.set(.25 / S.width, .25 / S.height); this.pass(r, this.starHM, this.starH);
+        const u = this.starM.uniforms; u.tDiffuse.value = this.starH.texture; u.aspect.value = this.w / Math.max(1, this.h); this.pass(r, this.starM, this.starT); F.tStar.value = this.starT.texture;
+      }
       r.autoClear = false;   // grow back up, adding a share of each softer level onto the sharper one (bloom.js: fall)
       for (let i = M.length - 1; i > 0; i--) { const u = this.up.uniforms; u.tDiffuse.value = M[i].texture; u.px.value.set(.5 / M[i].width, .5 / M[i].height); u.k.value = BLOOM.fall; this.pass(r, this.up, M[i - 1]); }
       r.autoClear = auto;
     }
+    if (!(on && this.starOn)) F.tStar.value = M[0]?.texture ?? null;
     F.tDiffuse.value = readBuffer.texture; F.tBloom.value = M[0]?.texture ?? null; F.tBloom1.value = M[1]?.texture ?? M[0]?.texture ?? null; F.bloom.value = on ? this.strength * .8 : 0;
     if (on && F.streak.value > 0 && 'FILM' in this.final.defines) {   // v.film's streaks: smeared sideways at an eighth of the screen (STREAK)
       const S = M[2] || M[1];
@@ -1291,7 +1322,7 @@ class FinalPass extends Pass {
     }
     this.pass(r, this.final, this.renderToScreen ? null : writeBuffer);
   }
-  dispose() { this.eyeM?.rt.dispose(); this.eyeM?.mat.dispose(); for (const m of [...this.mips, ...this.big]) m.dispose(); for (const m of [this.bright, this.down, this.up, this.final, this.box]) m.dispose(); this.quad.dispose(); }
+  dispose() { this.eyeM?.rt.dispose(); this.eyeM?.mat.dispose(); for (const m of [...this.mips, ...this.big]) m.dispose(); for (const m of [this.bright, this.down, this.up, this.final, this.box, this.starM, this.starHM]) m?.dispose(); this.starT?.dispose(); this.starH?.dispose(); this.quad.dispose(); }
 }
 // Sun shafts (v.shafts): light streaming past trees, through windows and round a hill top. A small
 // pass of its own (so it can be swapped for a WebGPU node later without touching the final pass):
@@ -1681,15 +1712,19 @@ function thinGlass(m, g, smooth) {
  * A PBR material. col: base colour; rough/metal 0..1; glow: emissive strength (values above 1
  * bloom); tex: a surface() set; rep: texture repeat [u, v]. Extra options pass to three.js.
  */
-export function pbr(col = '#ffffff', { rough = .6, metal = 0, glow, glowCol, tex, rep, clear = 0, sss, depth = 0, aniso = 0, anisoDir = 0, film = 0, glass, wet = 0, porosity, smudge, ...o } = {}) {
+export function pbr(col = '#ffffff', { rough = .6, metal = 0, glow, glowCol, tex, rep, clear = 0, sss, depth = 0, aniso = 0, anisoDir = 0, film = 0, grating = null, glass, wet = 0, porosity, smudge, ...o } = {}) {
   const M = clear || o.sheen || sss || aniso || film || glass || wet ? MeshPhysicalMaterial : MeshStandardMaterial;
   const m = new M({ color: col, roughness: rough, metalness: metal, ...o });
   if (clear) { m.clearcoat = clear; m.clearcoatRoughness = .15; }
   // richer surfaces, all three.js's own physical material (both backends):
   // aniso: brushed metal, hair, satin, a CD's streaks (highlights stretched along anisoDir, radians)
   if (aniso) { m.anisotropy = aniso; m.anisotropyRotation = anisoDir; }
-  // film: a thin rainbow film (soap bubbles, oil on water, beetle shells, tempered metal)
-  if (film) { m.iridescence = film; m.iridescenceIOR = 1.3; m.iridescenceThicknessMinimum = 120; m.iridescenceThicknessMaximum = 480; }
+  // film: a thin rainbow film (soap bubbles, oil on water, beetle shells, coated lenses, tempered metal): see thinFilm
+  if (film) thinFilm(m, film);
+  // grating: scratch glints, the rainbow fans a lamp throws off brushed steel, a CD or scratched paint (hd3d-gpu-grating.js;
+  // 'brushed' | 'radial' | 'scratched' | { pattern, spacing, strength, spread, orders, scale }). WebGPU: one more term in each
+  // light's sum; WebGL: the plain shine (give brushed metal aniso too)
+  if (grating) scratchGlints(m, grating);
   // glass: light through it, bent (true or { thickness, ior, tint }); costs a picture of what's behind
   if (glass?.thin) thinGlass(m, glass, o.roughness === undefined && rough === .6);
   else if (glass) { const g = glass === true ? {} : glass; m.transmission = 1; m.thickness = g.thickness ?? .3; m.ior = g.ior ?? 1.5; m.attenuationColor = new Color(g.tint ?? '#ffffff'); m.attenuationDistance = g.distance ?? (g.tint ? .5 : Infinity); if (o.roughness === undefined && rough === .6) m.roughness = .05; }
@@ -1723,6 +1758,66 @@ export function pbr(col = '#ffffff', { rough = .6, metal = 0, glow, glowCol, tex
 // picture, its own roughness where it is clean, rougher on the marks. Both backends, one picture shared by all of a kind.
 // Not on a material with a roughness picture of its own (a recipe): a second one in a clear coat took a wooden table's
 // materials past the 16 pictures a WebGPU shader may read, and it failed to build.
+// film: a film a few hundred nanometres thick on a surface, light reflected off its top and off its bottom meeting again a
+// little out of step, so some colours add and others cancel: the rainbow of a soap bubble, oil on a wet road, a beetle's
+// shell, a coated lens's purple. It is three's own iridescence (Belcour and Barla's model: the two reflections summed as
+// waves, worked out in the material, no extra rays), both backends. A number is the old even film (120 to 480 nm, IOR 1.3);
+// { amount, pattern, ior, thin, thick } picks how thick the film lies where, from a picture made in code (FILM_KINDS): an
+// even film shows one colour shifting with the angle, a film that varies shows bands. thin/thick: nanometres; rep: the
+// picture's repeat; channel: the uv it is read by (1: uv1). Only the reflection is coloured, so a film shows where the surface catches light.
+export const FILM_KINDS = {
+  /** one thickness: a coated lens or glass (purple to green with the angle), tempered steel */
+  even: { ior: 1.38, thin: 140, thick: 140 },
+  /** oil on water: patches and swirls from grey through gold, magenta and blue to green */
+  oil: { ior: 1.47, thin: 150, thick: 900 },
+  /** a soap bubble: thin at the top (gold, then clear), thick at the bottom, swirling (for a sphere's uv) */
+  bubble: { ior: 1.33, thin: 60, thick: 900 },
+  /** a beetle's or a fly's shell: one strong colour with a little drift (green to blue, by the thickness) */
+  shell: { ior: 1.56, thin: 260, thick: 360 },
+};
+const FILMS = new Map();
+// a picture of how thick the film is (green; three's iridescence thickness map) and how much of it there is (red), repeating
+function filmTex(kind) {
+  let t = FILMS.get(kind); if (t) return t;
+  const N = 256, P = 8, d = new Uint8Array(N * N * 4);
+  // repeating value noise: P cells across the picture at the first octave
+  const vn = (x, y, f, s) => {
+    const X = x * P * f, Y = y * P * f, i = Math.floor(X), j = Math.floor(Y), u = X - i, v = Y - j, a = u * u * (3 - 2 * u), b = v * v * (3 - 2 * v), q = P * f;
+    const H = (a1, b1) => { const v1 = Math.sin((((i + a1) % q + q) % q) * 127.1 + (((j + b1) % q + q) % q) * 311.7 + s * 74.7 + f * 9.1) * 43758.5453; return v1 - Math.floor(v1); };
+    return (H(0, 0) * (1 - a) + H(1, 0) * a) * (1 - b) + (H(0, 1) * (1 - a) + H(1, 1) * a) * b;
+  };
+  const fbm = (x, y, s) => vn(x, y, 1, s) * .55 + vn(x, y, 2, s) * .28 + vn(x, y, 4, s) * .17;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const u = x / N, v = y / N, i = (y * N + x) * 4;
+    // a warped field: the film is pushed round into swirls, as oil spreads on water and a bubble's film drains
+    const wu = u + (fbm(u, v, 3) - .5) * .5, wv = v + (fbm(u, v, 7) - .5) * .5;
+    let k;
+    if (kind === 'bubble') k = Math.min(1, Math.max(0, .12 + .78 * Math.pow(1 - v, 1.4) + (fbm(wu, v * .5, 11) - .5) * .5));   // (a sphere's uv: v 0 at the bottom, where the film drains to)
+    else if (kind === 'shell') k = .5 + (fbm(u * .5, v * .5, 5) - .5) * .8;
+    else k = Math.min(1, Math.max(0, (fbm(wu, wv, 1) - .25) * 1.6));
+    d[i] = 255; d[i + 1] = Math.round(k * 255); d[i + 2] = 0; d[i + 3] = 255;
+  }
+  t = new DataTexture(d, N, N, RGBAFormat); t.wrapS = t.wrapT = RepeatWrapping; t.colorSpace = NoColorSpace; t.magFilter = LinearFilter; t.minFilter = LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true;
+  t.name = 'film:' + kind; FILMS.set(kind, t); return t;
+}
+/** Kit use (pbr's grating): scratch glints on a standard or physical material (hd3d-gpu-grating.js says what each option does). */
+export function scratchGlints(m, g) {
+  const o = g === true ? {} : typeof g === 'string' ? { pattern: g } : { ...g };
+  return lookPatch(m, 'grating', { grating: o, gpuKey: JSON.stringify(o) });
+}
+/** Kit use (pbr's film): a thin film on a physical material (see FILM_KINDS). */
+export function thinFilm(m, film) {
+  const o = typeof film === 'number' ? { amount: film } : film === true ? {} : film, K = o.pattern ? FILM_KINDS[o.pattern] || FILM_KINDS.oil : null;
+  m.iridescence = Math.max(0, o.amount ?? 1);
+  if (!K) { m.iridescenceIOR = o.ior ?? 1.3; m.iridescenceThicknessMinimum = o.thin ?? 120; m.iridescenceThicknessMaximum = o.thick ?? 480; return m; }
+  m.iridescenceIOR = o.ior ?? K.ior; m.iridescenceThicknessMinimum = o.thin ?? K.thin; m.iridescenceThicknessMaximum = o.thick ?? K.thick;
+  if (o.pattern !== 'even') {
+    let t = filmTex(o.pattern);
+    if (o.rep || o.channel) { t = t.clone(); if (o.rep) t.repeat.set(o.rep[0] ?? o.rep, o.rep[1] ?? o.rep); t.channel = o.channel | 0; t.needsUpdate = true; }
+    m.iridescenceThicknessMap = t;
+  }
+  return m;
+}
 const SMUDGES = new Map();
 function smudgeTex(clean, k, seed) {
   const key = `${clean.toFixed(2)}|${k.toFixed(2)}|${seed}`; let t = SMUDGES.get(key); if (t) return t;
@@ -2463,7 +2558,7 @@ export class HDView {
     if (fog) this.scene.fog = new FogExp2(bg, fog);
     this.envI = env; this.hemi = new HemisphereLight(sky, ground, amb); this.scene.add(this.hemi);
     this.cam = new PerspectiveCamera(fov, 1, .05, 120); this.scene.add(this.cam);
-    this.hurt = 0; this.health = 1; this.aiming = 0; this.pain = 0; this._react = { at: 0, low: 0, ph: 0, beat: 0 }; this.t = 0; this.W = 240; this.H = 320; this.exposure = 1; this.bloom = .7; this.tone = 'aces'; this.autoExposure = false; this.eye = null; this.lut = null; this.lutAmount = 1; this.oit = false; this.flare = null; this.film = null; this.fog3d = null; this.liveBounce = null;
+    this.hurt = 0; this.health = 1; this.aiming = 0; this.pain = 0; this._react = { at: 0, low: 0, ph: 0, beat: 0 }; this.t = 0; this.W = 240; this.H = 320; this.exposure = 1; this.bloom = .7; this.tone = 'aces'; this.autoExposure = false; this.eye = null; this.lut = null; this.lutAmount = 1; this.oit = false; this.flare = null; this.star = null; this.film = null; this.fog3d = null; this.liveBounce = null;
     this.drops = new LensDrops();   // rain on the lens (lens-drops.js): gs.sky.Weather lands drops while it rains; add() for a splash of your own
     this.lamps = []; this.tierSeen = -1; this.parts = []; this.reflectors = []; this.contacts = [];
     this.env = null; this.envMaker = null; this.grade = null; this.glare = 0; this._air = null;
@@ -2519,7 +2614,7 @@ export class HDView {
     if (P.sun && this.sun) { const [c, i, d] = P.sun; this.sun.color.set(c); this.sun.intensity = i; this.sun.aim?.(d[0], d[1], d[2]); }
     this.air(P.air);
     this.grade = P.grade ? { ...P.grade } : null; this.glare = P.glare; this.shafts = P.shafts; this.exposure = P.exposure; this.bloom = P.bloom; this.envI = P.env;
-    this.lut = P.lut; this.lutAmount = P.lutAmount; this.flare = P.flare ? { ...P.flare } : null; this.film = P.film ? { ...P.film } : null;
+    this.lut = P.lut; this.lutAmount = P.lutAmount; this.flare = P.flare ? { ...P.flare } : null; this.film = P.film ? { ...P.film } : null; this.star = P.star ? { ...P.star } : null;
     this.autoExposure = P.eye ? { ...P.eye } : false; this.eye = null;
     this.beams = P.beams ? { ...P.beams } : null;
     const w = P.weather && linksFor(this)?.one('weather');
@@ -3456,6 +3551,17 @@ export class HDView {
     toRGB(o.tint ?? [1, .92, .85], F.tint); F.dirtTex = lensDirt();
     return F;
   }
+  // v.star as numbers: true, a strength, or { strength, blades, turn (degrees), length (a part of the picture's height), tint }.
+  // blades: the iris's (6 left out, or v.lens's own when it has some): an even count gives that many spikes, an odd one twice as many
+  starSet() {
+    const s = this.star; if (!s) return null;
+    const o = s === true ? {} : typeof s === 'number' ? { strength: s } : s, S = this._starO ||= { tint: new Vector3() };
+    const blades = o.blades ?? (this.lens?.blades >= 3 ? this.lens.blades : 6);
+    if (S.plan?.N !== Math.min(12, Math.round(blades >= 3 ? blades : 6))) S.plan = starPlan(blades);
+    S.strength = Math.max(0, o.strength ?? 1); S.length = Math.max(.01, o.length ?? .14); S.turn = ((o.turn ?? (this.lens?.turn || 0) + 15)) * Math.PI / 180;
+    toRGB(o.tint ?? [1, 1, 1], S.tint);
+    return S.strength > 0 ? S : null;
+  }
   // v.film as numbers: true / 'film', 'anamorphic', 'old', or { halation, grain, grainSize, grainColour, fringe, streaks,
   // streakLength, flicker, halationTint, streakTint } (what an object leaves out is the 'film' look's)
   filmSet() {
@@ -3846,7 +3952,7 @@ export class HDView {
     // smoothing (FXAA) does the work, as on the tiers without MSAA; it had been left off as if MSAA were on, and its place taken by the lens
     // fringing, which turns a dark hair or a lash over skin or sky magenta and green, a pixel to each side)
     const ms = T.msaa >= 4 ? 4 : 0;
-    const o = { tone: this.tone, w: pw, h: ph, fw: r.domElement.width, fh: r.domElement.height, s2: null, s1: !!up?.s1, ao: T.ao * fxK('ao'), msaa: ms, bloomScale: T.bloom * fxK('bloom'), smooth: !ms, bloom: this.bloom, t: this.t % 10, hurt: this.hurt, grade: null, glare: 0, lut: this.lutAmount > 0 ? this.lutTex() : null, lutK: this.lutAmount, oit: !!this.oit, drops: this.drops.on ? this.drops : null, flare: this.bloom > 0 ? this.flareSet() : null, sunUV: GQ.set(.5, .5), sunCol: C_WARM, aspect: this.W / this.H,
+    const o = { tone: this.tone, w: pw, h: ph, fw: r.domElement.width, fh: r.domElement.height, s2: null, s1: !!up?.s1, ao: T.ao * fxK('ao'), msaa: ms, bloomScale: T.bloom * fxK('bloom'), smooth: !ms, bloom: this.bloom, t: this.t % 10, hurt: this.hurt, grade: null, glare: 0, lut: this.lutAmount > 0 ? this.lutTex() : null, lutK: this.lutAmount, oit: !!this.oit, drops: this.drops.on ? this.drops : null, flare: this.bloom > 0 ? this.flareSet() : null, star: this.bloom > 0 ? this.starSet() : null, sunUV: GQ.set(.5, .5), sunCol: C_WARM, aspect: this.W / this.H,
       dofOn: false, lens: null, near: this.cam.near, far: this.cam.far, shaftsOn: false, shaft: 0, shaftCol: null, film: this.filmSet(), grain: HD.grain };
     if (o.film && HD.grain == null) o.grain = .035 * o.film.grain;
     o.oled = baking || off ? 0 : heat.oled() * OLED_MAX;   // (big bright areas dimmer while saving power: FINAL_EFFECTS oled)
@@ -4268,7 +4374,7 @@ export class HDView {
       const F = P.final, aoK = T.ao * fxK('ao'), blK = T.bloom * fxK('bloom'); P.ao.enabled = T.ao > 0; if (T.ao > 0 && P.ao.scale !== aoK) { P.ao.scale = aoK; P.ao.setSize(P.ao.fw || pw, P.ao.fh || ph); }
       if (F.scale !== blK) { F.scale = blK; if (F.w) F.setSize(F.w, F.h); }   // (the effects ladder, FXS: the bloom's pictures smaller)
       if (!baking && !off) { fxFrame(); if (T.ao > 0) fxOn.add('ao'); if (this.bloom > 0 && T.bloom) fxOn.add('bloom'); }
-      F.strength = this.bloom; F.setTone(this.tone); F.setLut(this.lutTex(), this.lutAmount); F.setFlare(this.bloom > 0 && T.bloom ? this.flareSet() : null); F.setDrops(this.drops.on ? this.drops : null); F.eyeView = baking || off ? null : this; F.setFxaa(!s2 && (!T.msaa || ssr));   // SGSR 2 smooths edges itself
+      F.strength = this.bloom; F.setTone(this.tone); F.setLut(this.lutTex(), this.lutAmount); F.setFlare(this.bloom > 0 && T.bloom ? this.flareSet() : null); F.setStar(this.bloom > 0 && T.bloom ? this.starSet() : null); F.setDrops(this.drops.on ? this.drops : null); F.eyeView = baking || off ? null : this; F.setFxaa(!s2 && (!T.msaa || ssr));   // SGSR 2 smooths edges itself
       const film = this.filmSet(); F.setFilm(film && T.bloom ? film : film && { ...film, halation: 0, streaks: 0 });
       const u = F.final.uniforms, rx = this.reactions(now, baking || off); u.t.value = this.t % 10; u.hurt.value = this.hurt; u.pain.value = rx.pain; u.low.value = rx.low; u.beat.value = rx.beat; u.aimK.value = rx.aim; u.grain.value = HD.grain ?? .035 * (film ? film.grain : 1); u.oled.value = baking || off ? 0 : heat.oled() * OLED_MAX;
       const g = this.grade; u.gradeOn.value = g ? 1 : 0;
@@ -4379,6 +4485,7 @@ PORTED_LOOKS.add('carpaint').add('carglass');   // gs.models.vehicle's paint and
 PORTED_LOOKS.add('groundpaint');   // gs.city's ground paint (ground-paint.js, ground-paint-gpu.js)
 PORTED_LOOKS.add('thinglass');   // pbr glass: { thin: true } (THIN_GLASS; hd3d-gpu.js gpuLooks.thinglass)
 PORTED_LOOKS.add('relief').add('sink');   // real bumps on a gs.outdoors Land near the camera (ground-relief.js, ground-relief-gpu.js)
+PORTED_LOOKS.add('grating');   // pbr grating: scratch glints (hd3d-gpu-grating.js; a phone keeps the plain shine where its spec says phones: false)
 // kit ShaderMaterials with a node material twin (hd3d-gpu.js gpuMaterials; material.userData.gsGpu)
 const GPU_TWINS = new Set(['skyDome']);
 // (gs.props' InstancedMesh2 puts a material's own onBeforeCompile back as an own property after each draw: not a shader of its own)
@@ -4604,6 +4711,8 @@ function twinOf(gl, G, o, air) {
     // (a person's skin and clothes: wet, muddy, dusty and snowy by person.grime as well as the weather, hd3d-gpu.js grime)
     if (gl.userData.grime && tw.m.isMeshStandardNodeMaterial) G.fx.grime(tw.m, gl.userData.grime, o, AIR, gl.fog !== false ? air : null);
     else if (air && gl.isMeshStandardMaterial && gl.fog !== false) for (const t of [tw.m, tw.m.userData.gsNear]) if (t?.isMeshStandardNodeMaterial) G.fx.gpuWet(t, o, AIR, noSettle(gl, o), noiseTex(), !!air.world);
+    // (scratch glints on a twin too: a brushed steel recipe, pbr's grating with depth)
+    if (looksOf(gl).includes('grating')) for (const t of [tw.m, tw.m.userData.gsNear]) if (t?.isMeshStandardNodeMaterial) G.fx.gpuLooks.grating(t, lookSpec(gl, 'grating'));
   }
   return tw;
 }
@@ -5216,7 +5325,7 @@ const DETAIL_OWN_TRIS = 2000, DETAIL_SCAN = 400, DETAIL_ASK = 2, DETAIL_WORTH = 
 const DETAIL_SURE = 20000, TRI_MS = 9.3e-6, RUN_MS = .002, MESH_MS = .01, DETAIL_TRY = 90, DETAIL_AGAIN = 12000;
 const DETAIL_RESTS = new WeakMap();   // mesh -> when it may be tried again
 const DRAWN = [0, 0];
-const DETAIL_LOOKS = new Set(['air', 'pulse', 'room', 'ground', 'hills', 'rock', 'rooms', 'sink']);   // kit looks that leave the points where they are (sink: a land lowered a little near the camera, under its real bumps: ground-relief.js)
+const DETAIL_LOOKS = new Set(['air', 'pulse', 'room', 'ground', 'hills', 'rock', 'rooms', 'sink', 'grating']);   // kit looks that leave the points where they are (sink: a land lowered a little near the camera, under its real bumps: ground-relief.js)
 const NO_DETAIL = new WeakSet();   // geometries that can't be clustered, aren't worth it, or keep changing
 let detailAsking = 0;
 const OBR = Object3D.prototype.onBeforeRender, OAR = Object3D.prototype.onAfterRender;

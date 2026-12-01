@@ -18,6 +18,15 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   mesh's instances adds two or three (its matrices, colours), and a plant with colour, uv1 and wind lists went over:
   "Vertex buffer count (9) exceeds the maximum", and the whole frame was dropped. `fewerLists` (`props-gpu.js`)
   interleaves plain float lists into one first.
+- **A new `lookPatch()` look has to go in `PORTED_LOOKS` (hd3d.js)**, or any material wearing it makes `gpuFits` say
+  the view doesn't fit WebGPU and the WHOLE view quietly draws on WebGL: no error, the pictures look right, only far
+  slower or without WebGPU's parts. Scratch glints (`grating`) on every car's paint did this to the open city
+  (2026-12-01); a look that leaves the points where they are goes in `DETAIL_LOOKS` too. Check `HD.info.webgl` is ''.
+- A lighting term that needs `dFdx`/`fwidth` (a direction across a surface's grooves) works it out in the lighting
+  model's `start()`, before three's loop over the lights: derivatives inside the loop are not uniform control flow in
+  WGSL (`hd3d-gpu-grating.js`).
+- three reads an `alphaMap`'s GREEN channel, not its alpha: a soft-edged blob painted white with the edge in alpha
+  came out as hard squares (`city-wet.js` oil patches).
 - A classic material's shader is shared by its settings, not by its nodes. Two materials with the same settings and
   different node code share one shader unless `lookPatch()` gives them a `material.gsGpuKey`.
 - The other side of that: a look whose nodes read each material's own `{ value }` objects (`live()`) makes a shader
