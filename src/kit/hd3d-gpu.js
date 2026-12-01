@@ -32,7 +32,7 @@ import { built } from './prof.js';
 import { FROND } from './looks.js';
 import { SkyGpu, SKY, skyAt, cloudShadeAt, knee, cloudKnee } from './hd3d-gpu-sky.js';
 export { SKY };
-import { eachShown, listPipeline, RIDE } from './scene-list.js';
+import { eachShown, listPipeline, RIDE, BODY_LAYER } from './scene-list.js';
 import { sendEarly } from './submit.js';
 import { fwdDepth, noDepth } from './depth-gpu.js';
 import { stillRenderer } from './still.js';
@@ -97,6 +97,9 @@ import { KitLampsNode } from './lamps-gpu.js';
 export { lampAtlas, drawSlot, dropAtlas, lampAtlasInfo } from './lamps-gpu.js';
 import { sunMaskAt, sunMask, gasSunAt, BUSY } from './sunmask-gpu.js';
 export { BUSY, sunMaskOn, sunMaskOwner, sunCaps, sunMaskInfo, farTiles, farTilesOff, farTilesInfo, sunGas, gasSunAt } from './sunmask-gpu.js';
+// a distance field of the level round the camera (v.distanceField: field.js, field-gpu.js)
+import { fieldAO } from './field-gpu.js';
+export { FieldGpu, FieldTracer, fieldOff } from './field-gpu.js';
 import { denoise } from 'three/examples/jsm/tsl/display/DenoiseNode.js';
 import { SimplexNoise } from 'three/examples/jsm/math/SimplexNoise.js';
 import { fxaa } from 'three/examples/jsm/tsl/display/FXAANode.js';
@@ -2008,7 +2011,7 @@ export function noAO(m) { m.mrtNode = new SoftMRT({ output, normal: normalOut(tr
 /* ---------- gs.props on WebGPU ---------- */
 // Props draws each kind as an InstancedMesh2 (@three.ez/instanced-mesh), which reads its matrices from a
 // texture through a WebGL shader patch. Here each of its detail levels is a plain InstancedMesh instead,
-// filled each frame with the copies in view (a little wider, for their shadows) at that level's distance,
+// filled each frame with the copies in view (and each sun's, for its shadows: PROP_SHADOW below) at that level's distance,
 // from the same matrices, visibility and colours.
 // Each copy keeps its place (slot) in a level's list while it stays in view: three works out motion
 // (SGSR 2, motion blur) from what each slot held last frame, so a list packed afresh every frame gave
@@ -2023,8 +2026,18 @@ export function noAO(m) { m.mrtNode = new SoftMRT({ output, normal: normalOut(tr
 // a few short ranges. three keeps "last frame's" list in a copy of each list for motion, sent whole
 // whenever the list changes: it is handed the same ranges a frame later. (Every copy in view written and
 // sent every frame, twice over, was most of what a forest cost while its motion was written.)
-const PF = new Frustum(), PS = new Sphere(), PM = new Matrix4(), PV = new Vector3(), SF = [];
-const PROP_LINGER = 20;   // frames a copy that left the view keeps its slot
+// A set that casts shadows has a list for each sun too, and one for the lamps (PROP_SHADOW): each shadow map is
+// drawn with the copies in its own light's view, and the picture with those in the camera's. One list for all
+// of them (the copies in the view or in any light's) drew every map with every other map's copies and the
+// picture with copies only a light could see: in the open city by day half of what the sun maps drew of the
+// trees and parked cars, and two in three of what the picture drew, were out of the camera that drew them.
+const PF = new Frustum(), PF2 = new Frustum(), PS = new Sphere(), PM = new Matrix4(), PV = new Vector3(), SF = [];
+/** Tests: `on: false` draws a set's shadows from its one list again (the copies in the view or in any light's). */
+export const PROP_SHADOW = { on: true };
+const PROP_SUNS = 4;   // suns with lists of their own (the rest of the shadow cameras share one)
+const VIEW = 1, REST = 128, SB = [];   // inL bits: the picture's list, a sun's (2 << its number), the other lights'
+const PROP_PAD = 2;   // metres round a copy's own ball when asking whether a camera sees it (trees sway past it)
+const PROP_LINGER = 20, SHADOW_LINGER = 3;   // frames a copy that left the view keeps its slot (a shadow list's: nothing is worked out from what its slots held last frame)
 const PROP_RANGES = 48, PROP_GAP = 6;   // most ranges of changed slots sent for a list in a frame (more: one range over them all); slots apart that still share a range
 // the slots of a list that changed this frame, as ranges [start, end) in R (n of them), slots given in any order
 function touchSlot(R, s) {
@@ -2061,37 +2074,55 @@ export function gpuProps(im) {
   const dists = () => { for (const l of levels) if (l.lod) l.dist = l.lod.distance * (1 - (l.lod.hysteresis || 0)); };
   dists();
   const group = new Group(); group.name = im.name + ':webgpu';
-  let cap = 0, tw = [], want = null, sph = null;
+  let cap = 0, tw = [], want = null, inL = null, sph = null;
   // fading: fd (a list a level), shownL (the level each copy is drawn at; -1 none), fromL (the one it is leaving), ft (how far: 1 settled)
   let fd = [], shownL = null, fromL = null, ft = null, fadeAt = 0, fcap = 0; const fading = [];
   // stale: the game has moved or recoloured a copy since the lists were filled (every such write goes through the library's textures)
   let stale = true, mt = null, ct = null; const wmWas = new Float64Array(16);
   const hook = t => { if (!t) return; if (!t.gsHooked) { t.gsHooked = true; const own = t.enqueueUpdate; t.enqueueUpdate = function (i) { this.gsStale?.(); return own.call(this, i); }; } t.gsStale = () => { stale = true; }; };
   const watch = () => { if (im.matricesTexture !== mt) { mt = im.matricesTexture; hook(mt); stale = true; } if (im.colorsTexture !== ct) { ct = im.colorsTexture; hook(ct); stale = true; } };
+  // a level's list: the picture's (k null), a sun's (k its number) or the other lights' ('rest'); a shadow list is on
+  // the layer only shadow passes draw (scene-list.js BODY_LAYER), and each list is drawn only by its own cameras (drawsFor)
+  let sw = [], rw = [], split = false, mainCam = null;
+  const sunCam = [], restCams = new Set(), lit = new Set();   // lit: the cameras with lists of their own this frame
+  // A sun's map drawn in parts (hd3d.js shadowTiles: its camera looks at one part alone) draws the copies of the sun's
+  // list in that part, packed into the sun list's part list as it is drawn: the whole list drew in each part, and
+  // one part in a hundred of it was in there.
+  const other = c => !lit.has(c) && c !== mainCam;   // (any other camera, a mirror's or the contact shadows', draws them all: what it used to have)
+  const drawsFor = (k, c) => k === null ? !split || !lit.has(c) : k === 'rest' ? restCams.has(c) || other(c)
+    : k >= 0 ? (c === sunCam[k] && !c.view?.enabled) || other(c) : c === sunCam[-1 - k] && !!c.view?.enabled;
+  const twin = (L, k) => {
+    const obj = levels[L].obj, src = k === null ? obj.geometry : tw[L].geometry, g = new BufferGeometry();   // the same buffers, without the library's index attribute (a shadow list: the picture list's own, already few)
+    for (const a in src.attributes) if (a !== 'instanceIndex') g.setAttribute(a, src.attributes[a]);
+    g.setIndex(src.index); g.groups = src.groups;
+    if (!src.boundingSphere) src.computeBoundingSphere(); g.boundingSphere = src.boundingSphere;
+    const m = new InstancedMesh(g, obj.material, cap); m.count = 0; m.frustumCulled = false;
+    m.castShadow = im.castShadow; m.receiveShadow = im.receiveShadow;
+    m.userData.gsTwin = im; m.userData.linger = k === null ? PROP_LINGER : SHADOW_LINGER;   // (hd3d.js shadowLights: its shadow changes when the props do, not when this view's culling does)
+    if (k !== null) { m.layers.set(BODY_LAYER); m.castShadow = true; m.receiveShadow = false; m.visible = false; m.name = (im.name || 'props') + ':shadow' + (k === 'rest' ? 'R' : k < 0 ? 'P' + (-1 - k) : k) + '.' + L; }
+    // (a camera that isn't the list's draws none of it: the count is put back after, three.js reads it as it draws)
+    m.onBeforeRender = (r, sc, c) => { m.gsN = m.count; if (!drawsFor(k, c)) m.count = 0; else if (k < 0) m.count = inPart(m, c); };
+    m.onAfterRender = () => { m.count = m.gsN; };
+    if (im.colorsTexture) m.instanceColor = new IBA(new Float32Array(cap * 3), 3);   // (a shadow list too: the same shader as the picture's list, none made new)
+    if (k === null) fewerLists(g, 2 + (im.colorsTexture ? 1 : 0));   // (the copies' places, where they were last frame, their colours: props-gpu.js fewerLists)
+    // slotOf: copy -> slot + 1 (0: none); owner: slot -> copy + 1; idle: frames since its copy left the view;
+    // now, last: the slots changed this frame and last, as ranges; fresh: the slots taken this frame;
+    // prev: three's copy of the list for motion, once it makes one
+    m.userData.slots = { slotOf: new Int32Array(cap), owner: new Int32Array(cap), idle: new Uint16Array(cap), top: 0,
+      now: { a: new Int32Array(PROP_RANGES * 2), n: 0 }, last: { a: new Int32Array(PROP_RANGES * 2), n: 0 }, fresh: { a: new Int32Array(PROP_RANGES * 2), n: 0 }, prev: null, pv: 0 };
+    const list = m.instanceMatrix, clone = list.clone; list.clone = function () { const c = clone.call(this); m.userData.slots.prev = c; return c; };
+    group.add(m); return m;
+  };
   const make = () => {
     for (const t of tw) { t.removeFromParent(); t.dispose(); }
     for (const t of fd) { t.removeFromParent(); t.dispose(); }
     cap = Math.max(16, im._capacity || im._instancesArrayCount || 16);
-    want = new Int8Array(cap); sph = new Float32Array(cap * 4); stale = true;
+    want = new Int8Array(cap); inL = new Uint8Array(cap); sph = new Float32Array(cap * 4); stale = true;
     shownL = new Int8Array(cap).fill(-1); fromL = new Int8Array(cap); ft = new Float32Array(cap).fill(1); fcap = Math.min(cap, FADE_COPIES);
-    tw = levels.map(({ obj }) => {
-      const src = obj.geometry, g = new BufferGeometry();   // the same buffers, without the library's index attribute
-      for (const k in src.attributes) if (k !== 'instanceIndex') g.setAttribute(k, src.attributes[k]);
-      g.setIndex(src.index); g.groups = src.groups;
-      if (!src.boundingSphere) src.computeBoundingSphere(); g.boundingSphere = src.boundingSphere;
-      const m = new InstancedMesh(g, obj.material, cap); m.count = 0; m.frustumCulled = false;
-      m.castShadow = im.castShadow; m.receiveShadow = im.receiveShadow;
-      m.userData.gsTwin = im;   // (hd3d.js shadowLights: its shadow changes when the props do, not when this view's culling does)
-      if (im.colorsTexture) m.instanceColor = new IBA(new Float32Array(cap * 3), 3);
-      fewerLists(g, 2 + (im.colorsTexture ? 1 : 0));   // (the copies' places, where they were last frame, their colours: props-gpu.js fewerLists)
-      // slotOf: copy -> slot + 1 (0: none); owner: slot -> copy + 1; idle: frames since its copy left the view;
-      // now, last: the slots changed this frame and last, as ranges; fresh: the slots taken this frame;
-      // prev: three's copy of the list for motion, once it makes one
-      m.userData.slots = { slotOf: new Int32Array(cap), owner: new Int32Array(cap), idle: new Uint16Array(cap), top: 0,
-        now: { a: new Int32Array(PROP_RANGES * 2), n: 0 }, last: { a: new Int32Array(PROP_RANGES * 2), n: 0 }, fresh: { a: new Int32Array(PROP_RANGES * 2), n: 0 }, prev: null, pv: 0 };
-      const list = m.instanceMatrix, clone = list.clone; list.clone = function () { const c = clone.call(this); m.userData.slots.prev = c; return c; };
-      group.add(m); return m;
-    });
+    tw = levels.map((_, L) => twin(L, null));
+    for (const l of sw) for (const t of l) for (const x of [t, t.userData.part]) if (x) { x.removeFromParent(); x.dispose(); }
+    for (const t of rw) { t.removeFromParent(); t.dispose(); }
+    sw = []; rw = [];
     fd = levels.map(({ obj }, L) => {
       const src = tw[L].geometry, g = new BufferGeometry();
       for (const k in src.attributes) g.setAttribute(k, src.attributes[k]);
@@ -2148,9 +2179,60 @@ export function gpuProps(im) {
   };
   // GPU culling (props-gpu.js; hd3d.js says when): its own meshes, so the CPU lists keep their slots for switching back
   let gc = null, onGpu = false;
-  const useGpu = on => { if (on && !gc) gc = gpuCull(im, levels, group, copiesPad(levels.map(l => l.obj))); if (on === onGpu) return; onGpu = on; for (const t of tw) t.visible = false; for (const m of gc?.meshes || []) m.visible = on; shownL?.fill(-1); };
+  const useGpu = on => { if (on && !gc) gc = gpuCull(im, levels, group, copiesPad(levels.map(l => l.obj))); if (on === onGpu) return; onGpu = on; for (const t of tw) t.visible = false; for (const t of lists()) { t.visible = false; empty(t); } for (const m of gc?.meshes || []) m.visible = on; shownL?.fill(-1); };
   // a slot drawn as nothing: every point at the copy's own place
   const hide = (M, m0) => { const x = M[m0 + 12], y = M[m0 + 13], z = M[m0 + 14]; M.fill(0, m0, m0 + 16); M[m0 + 12] = x; M[m0 + 13] = y; M[m0 + 14] = z; M[m0 + 15] = 1; };
+  // a part list: the copies of its sun list in the part of the map the camera now looks at (k < 0), sent at once
+  const inPart = (m, c) => {
+    const S = m.userData.of, sl = S.userData.slots, M = S.instanceMatrix.array, A = S.instanceColor?.array, to = m.instanceMatrix.array, B = m.instanceColor?.array;
+    PM.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse); PF2.setFromProjectionMatrix(PM, c.coordinateSystem);
+    let n = 0;
+    for (let s = 0; s < sl.top; s++) {
+      const i = sl.owner[s] - 1; if (i < 0) continue;
+      const q = i * 4; PS.center.set(sph[q], sph[q + 1], sph[q + 2]); PS.radius = sph[q + 3];
+      if (!PF2.intersectsSphere(PS)) continue;
+      const a = s * 16, b = n * 16; for (let j = 0; j < 16; j++) to[b + j] = M[a + j];
+      if (A && B) { B[n * 3] = A[s * 3]; B[n * 3 + 1] = A[s * 3 + 1]; B[n * 3 + 2] = A[s * 3 + 2]; }
+      n++;
+    }
+    for (const a of [m.instanceMatrix, m.instanceColor]) if (a && n) { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }
+    return n;
+  };
+  // a list with nothing in it, its slots all free
+  const lists = () => { const o = [...rw]; for (const l of sw) for (const t of l) { o.push(t); if (t.userData.part) o.push(t.userData.part); } return o; };
+  const empty = t => { const S = t.userData.slots; S.top = 0; S.slotOf.fill(0); S.owner.fill(0); };
+  // a level's list: the copies wanted at that level in it (inL & bit), each in the slot it had (all: the game changed copies, all written again)
+  const fill = (t, L, bit, n, D, C, all) => {
+    const S = t.userData.slots, M = t.instanceMatrix.array, A = t.instanceColor?.array;
+    // (copied number by number: a subarray view per copy per frame was garbage for the collector)
+    const R = S.now, was = S.last; S.now = was; S.last = R;   // (last frame's ranges, for three's copy of the list; this frame's start empty)
+    sendPrev(S, R);
+    const N = S.now, F = S.fresh, P = S.prev?.array; N.n = 0; F.n = 0;
+    const put = (s, i) => { const m0 = s * 16, o = i * 16; for (let j = 0; j < 16; j++) M[m0 + j] = D[o + j]; if (C && A) { const a0 = s * 3, c0 = i * 4; A[a0] = C[c0]; A[a0 + 1] = C[c0 + 1]; A[a0 + 2] = C[c0 + 2]; } touchSlot(N, s); };
+    // the copies already here: stay put (written again only if the game has changed a copy); gone: linger a while (unless now drawn at another level), then free the slot
+    for (let s = 0; s < S.top; s++) {
+      const i = S.owner[s] - 1; if (i < 0) continue;
+      const w = i < n ? want[i] : -3;
+      if (w === L && (inL[i] & bit)) { if (all) put(s, i); S.idle[s] = 0; continue; }
+      if ((w === -1 || w === L) && im.getActiveAndVisibilityAt(i) && ++S.idle[s] <= t.userData.linger) { if (all) put(s, i); continue; }   // (one changing level, -2, leaves at once: it is in the fade lists)
+      hide(M, s * 16); S.owner[s] = 0; S.slotOf[i] = 0; touchSlot(N, s);
+    }
+    // the copies new to this list: the lowest free slots
+    let free = 0;
+    for (let i = 0; i < n; i++) {
+      if (want[i] !== L || !(inL[i] & bit) || S.slotOf[i]) continue;
+      while (free < S.top && S.owner[free]) free++;
+      const s = free < S.top ? free : S.top++;
+      S.owner[s] = i + 1; S.slotOf[i] = s + 1; S.idle[s] = 0; put(s, i);
+      // (last frame it stood where it stands now, as far as anyone knows: not where the slot's last copy did)
+      if (P) { const m0 = s * 16; for (let j = 0; j < 16; j++) P[m0 + j] = M[m0 + j]; touchSlot(F, s); }
+    }
+    while (S.top && !S.owner[S.top - 1]) S.top--;
+    t.count = S.top;
+    // (only the slots that changed go up to the chip)
+    sendRanges(t.instanceMatrix, N); sendRanges(t.instanceColor, N); sendPrev(S, F);
+    t.visible = t.count > 0;
+  };
   return {
     group,
     /** Copies this many or more draw with GPU culling where allowed (HD.gpuCull 'auto'). */
@@ -2165,16 +2247,22 @@ export function gpuProps(im) {
     fades: () => onGpu ? gc.fades : fd,
     /** How many copies are changing level now. */
     fadingNow: () => onGpu ? -1 : fading.length,
-    sync(cam, occ = null, shadowCams = null, gpuR = null, ready = null, oc = null) {   // occ: occlusion culling, a function of the copy's number (occlude.js copiesHidden; only for props without shadows: one list feeds both here); shadowCams: the lights' shadow cameras (a copy off screen that casts into view is kept); gpuR: the renderer, to cull on the GPU instead; ready(mesh): are a fade list's dithered shaders built (lod-fade.js); oc: the view's Occlusion when its culling is on (the GPU's own test, which keeps shadows)
+    sync(cam, occ = null, shadowCams = null, gpuR = null, ready = null, oc = null) {   // occ: occlusion culling, a function of the copy's number (occlude.js copiesHidden; only for props without shadows: one list feeds both here); shadowCams: the lights' shadow cameras (each sun's map draws a list of the copies in its view, the other lights one list together); gpuR: the renderer, to cull on the GPU instead; ready(mesh): are a fade list's dithered shaders built (lod-fade.js); oc: the view's Occlusion when its culling is on (the GPU's own test, which keeps shadows)
       dists();
       useGpu(!!gpuR && this.gpuFits);
       if (onGpu) { for (const t of fd) t.visible = false; gc.sync(gpuR, cam, shadowCams, ready, oc); for (const m of gc.meshes) m.visible = true; return; }
       if ((im._capacity || 0) > cap) make();
       const n = Math.min(cap, im._instancesArrayCount || 0), D = im.matricesTexture?._data, C = im.colorsTexture?._data, wm = im.matrixWorld;
-      if (!D) { for (const t of tw) { t.count = 0; t.userData.slots.top = 0; t.userData.slots.slotOf.fill(0); t.userData.slots.owner.fill(0); } for (const t of fd) { t.count = 0; t.visible = false; } shownL.fill(-1); stale = true; return; }
+      if (!D) { for (const t of [...tw, ...lists()]) { t.count = 0; t.visible = false; empty(t); } for (const t of fd) { t.count = 0; t.visible = false; } shownL.fill(-1); stale = true; return; }
       cam.updateMatrixWorld(); PM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); PF.setFromProjectionMatrix(PM, cam.coordinateSystem);
       const nsf = im.castShadow && shadowCams ? shadowCams.length : 0;
       for (let j = 0; j < nsf; j++) { const c = shadowCams[j]; (SF[j] ||= new Frustum()).setFromProjectionMatrix(PM.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse), c.coordinateSystem); }
+      // each shadow camera's list: a sun's own (SB[j]: its bit), the rest together (SB[j] = REST)
+      split = PROP_SHADOW.on && nsf > 0; mainCam = cam; lit.clear(); restCams.clear(); sunCam.length = 0;
+      if (split) for (let j = 0; j < nsf; j++) {
+        const c = shadowCams[j]; lit.add(c);
+        if (c.isOrthographicCamera && !c.gsPoint && sunCam.length < PROP_SUNS) { SB[j] = 2 << sunCam.length; sunCam.push(c); } else { SB[j] = REST; restCams.add(c); }
+      }
       const cp = cam.getWorldPosition(PV), cx = cp.x, cy = cp.y, cz = cp.z, R0 = levels[0].obj.geometry.boundingSphere?.radius ?? 1;
       // where each copy is and how far it reaches, worked out again only when a copy or the whole set has moved
       watch();
@@ -2184,54 +2272,42 @@ export function gpuProps(im) {
         for (let i = 0; i < n; i++) {
           const o = i * 16, sx = Math.sqrt(D[o] * D[o] + D[o + 1] * D[o + 1] + D[o + 2] * D[o + 2]), sy = Math.sqrt(D[o + 4] * D[o + 4] + D[o + 5] * D[o + 5] + D[o + 6] * D[o + 6]), sz = Math.sqrt(D[o + 8] * D[o + 8] + D[o + 9] * D[o + 9] + D[o + 10] * D[o + 10]);   // (Math.hypot made garbage for each copy)
           PS.center.set(D[o + 12], D[o + 13], D[o + 14]).applyMatrix4(wm);
-          const q = i * 4; sph[q] = PS.center.x; sph[q + 1] = PS.center.y; sph[q + 2] = PS.center.z; sph[q + 3] = R0 * Math.max(sx, sy, sz) + 8;   // (+8 m: things just out of view still cast their shadows in)
+          const q = i * 4; sph[q] = PS.center.x; sph[q + 1] = PS.center.y; sph[q + 2] = PS.center.z; sph[q + 3] = R0 * Math.max(sx, sy, sz) + PROP_PAD;
         }
         sph.r0 = R0; sph.n = n;
       }
-      // which level each copy is drawn at this frame (-1: not drawn)
+      // which level each copy is drawn at this frame (-1: not drawn), and in which lists (inL: VIEW, a sun's bit, REST)
       want.fill(-1, 0, n);
+      const hideOcc = occ && (split || !im.castShadow);   // (occlusion leaves out copies hidden from the camera: only from a list no shadow map draws)
       for (let i = 0; i < n; i++) {
         if (!im.getActiveAndVisibilityAt(i)) continue;
         const q = i * 4; PS.center.set(sph[q], sph[q + 1], sph[q + 2]); PS.radius = sph[q + 3];
-        if (!PF.intersectsSphere(PS)) { let j = 0; while (j < nsf && !SF[j].intersectsSphere(PS)) j++; if (j === nsf) continue; }
-        if (occ && !im.castShadow && occ(i)) continue;
+        let b = PF.intersectsSphere(PS) && !(hideOcc && occ(i)) ? VIEW : 0;
+        if (split) { for (let j = 0; j < nsf; j++) if (!(b & SB[j]) && SF[j].intersectsSphere(PS)) b |= SB[j]; }
+        else if (!b) for (let j = 0; j < nsf; j++) if (SF[j].intersectsSphere(PS)) { b = VIEW; break; }   // (one list: the copies in the view or in any light's)
+        inL[i] = b; if (!b) continue;
         const d = (PS.center.x - cx) ** 2 + (PS.center.y - cy) ** 2 + (PS.center.z - cz) ** 2;   // squared, like the levels
         let L = 0; while (L + 1 < levels.length && d >= levels[L + 1].dist) L++;
         want[i] = L;
       }
       fadeCopies(n, ready);
-      for (let L = 0; L < tw.length; L++) {
-        const t = tw[L], S = t.userData.slots, M = t.instanceMatrix.array, A = t.instanceColor?.array;
-        // (copied number by number: a subarray view per copy per frame was garbage for the collector)
-        const R = S.now, was = S.last; S.now = was; S.last = R;   // (last frame's ranges, for three's copy of the list; this frame's start empty)
-        sendPrev(S, R);
-        const N = S.now, F = S.fresh, P = S.prev?.array; N.n = 0; F.n = 0;
-        const put = (s, i) => { const m0 = s * 16, o = i * 16; for (let j = 0; j < 16; j++) M[m0 + j] = D[o + j]; if (C && A) { const a0 = s * 3, c0 = i * 4; A[a0] = C[c0]; A[a0 + 1] = C[c0 + 1]; A[a0 + 2] = C[c0 + 2]; } touchSlot(N, s); };
-        // the copies already here: stay put (written again only if the game has changed a copy); gone: linger a while (unless now drawn at another level), then free the slot
-        for (let s = 0; s < S.top; s++) {
-          const i = S.owner[s] - 1; if (i < 0) continue;
-          if (i < n && want[i] === L) { if (all) put(s, i); S.idle[s] = 0; continue; }
-          if (i < n && want[i] === -1 && im.getActiveAndVisibilityAt(i) && ++S.idle[s] <= PROP_LINGER) continue;   // (one changing level, -2, leaves at once: it is in the fade lists)
-          hide(M, s * 16); S.owner[s] = 0; S.slotOf[i] = 0; touchSlot(N, s);
+      for (let L = 0; L < tw.length; L++) fill(tw[L], L, VIEW, n, D, C, all);
+      // the shadow lists (made when first wanted; a list not filled this frame starts again empty when it is)
+      for (let k = 0; k <= PROP_SUNS; k++) {
+        const on = split && (k < PROP_SUNS ? k < sunCam.length : restCams.size > 0), bit = k < PROP_SUNS ? 2 << k : REST;
+        let ts = k < PROP_SUNS ? sw[k] : rw.length ? rw : null;
+        if (!on) { if (ts) for (const t of ts) { if (t.visible || t.userData.slots.top) { t.visible = false; t.count = 0; empty(t); } const P = t.userData.part; if (P) P.visible = false; } continue; }
+        if (!ts) {
+          ts = levels.map((_, L) => twin(L, k < PROP_SUNS ? k : 'rest')); if (k < PROP_SUNS) sw[k] = ts; else rw = ts;
+          if (k < PROP_SUNS) for (let L = 0; L < ts.length; L++) { const P = ts[L].userData.part = twin(L, -1 - k); P.userData.of = ts[L]; }
         }
-        // the copies new to this level: the lowest free slots
-        let free = 0;
-        for (let i = 0; i < n; i++) {
-          if (want[i] !== L || S.slotOf[i]) continue;
-          while (free < S.top && S.owner[free]) free++;
-          const s = free < S.top ? free : S.top++;
-          S.owner[s] = i + 1; S.slotOf[i] = s + 1; S.idle[s] = 0; put(s, i);
-          // (last frame it stood where it stands now, as far as anyone knows: not where the slot's last copy did)
-          if (P) { const m0 = s * 16; for (let j = 0; j < 16; j++) P[m0 + j] = M[m0 + j]; touchSlot(F, s); }
+        for (let L = 0; L < ts.length; L++) {
+          fill(ts[L], L, bit, n, D, C, all);
+          const P = ts[L].userData.part; if (P) { P.count = ts[L].count; P.visible = ts[L].visible; }   // (as many as its sun list at most: inPart says how many as it draws)
         }
-        while (S.top && !S.owner[S.top - 1]) S.top--;
-        t.count = S.top;
-        // (only the slots that changed go up to the chip)
-        sendRanges(t.instanceMatrix, N); sendRanges(t.instanceColor, N); sendPrev(S, F);
-        t.visible = t.count > 0;
       }
     },
-    dispose() { for (const t of tw) t.dispose(); for (const t of fd) t.dispose(); gc?.dispose(); },
+    dispose() { for (const t of [...tw, ...fd, ...lists()]) t.dispose(); gc?.dispose(); },
   };
 }
 
@@ -3547,7 +3623,8 @@ export class GpuChain {
       const rt = AOB.rt;
       // (the shared texture only grows, in steps of 64, so views of other sizes don't make it anew each frame)
       if (rt.width < w || rt.height < h) rt.setSize(Math.max(rt.width, Math.ceil(w / 64) * 64), Math.max(rt.height, Math.ceil(h / 64) * 64));
-      r.copyTextureToTexture(src, rt.texture);
+      // (with the level's distance field on: the shade of deep streets and courtyards laid in as it is copied, field-gpu.js fieldAO)
+      if (!(this.fieldK > 0 && fieldAO(r, src, rt, w, h, A.lastV, A.lastP, this.fieldK))) r.copyTextureToTexture(src, rt.texture);
       AOB.prevV.value.copy(A.lastV); AOB.prevP.value.copy(A.lastP); AOB.size.value.set(w, h);
     }
     AOB.k.value = fits ? A.k : 0;
@@ -3569,7 +3646,7 @@ export class GpuChain {
     // (ray traced reflections: built again too when the traced level's lists on the chip are made anew, bigger)
     { const tr = o.refl?.traced || null, xk = this.clear ? '' : fxPlan(this, o.fx) + (o.refl ? (tr ? '|traced' + tr.gen + (tr.cache ? 'c' + tr.cache.id : '') + (tr.show ? 's' : '') + (o.refl.regen ? 'r' : '') + (o.refl.screen ? 'f' : '') + (o.refl.lite ? 'l' + o.refl.lite : '') : '|refl') : ''); this.reflOn = !!o.refl; this.tracer = tr; this.trScreen = !!(tr && o.refl.screen); this.trLite = tr && o.refl.lite || 0; this.regenOn = !!(tr && o.refl.regen); if (xk !== this.xKey) { this.xKey = xk; this.key = ''; } }
     const fx = !this.clear && o.ao > 0;
-    this.aoBack = fx && o.aoBack !== false;
+    this.aoBack = fx && o.aoBack !== false; this.fieldK = fx ? o.fieldShade || 0 : 0;   // (the distance field's shade laid into it: aoScene)
     this.s2Net = o.s2Net || null;
     this.build(fx, !!o.smooth && !f, o.msaa, f ? (o.s2Plain ? 'plain' : (o.s2Net ? 'net:' + o.s2Net.id : 'hand') + '#' + s2Shape(f.fsr)) : false, !this.clear && !!o.dofOn, !this.clear && !!o.shaftsOn, live, s1, !this.clear && !!o.volOn, !this.clear && !!o.mbOn, !!o.mrt, o.tone, !this.clear && !!o.lut, !this.clear && !!o.oit, !this.clear && !!o.flare, fx && o.gi ? o.gi.kind : false, fx && o.spread ? o.spread : false, !this.clear && !!o.drops, fx && !!o.lensOn, !this.clear && !!o.film && o.bloom > 0 && o.bloomScale > 0 && (o.film.halation > 0 || o.film.streaks > 0), fx && !!o.skin && !!this.cam.isPerspectiveCamera);
     // (spread over frames: the camera this frame and last, before anything is drawn; stirred when a shadow map was drawn

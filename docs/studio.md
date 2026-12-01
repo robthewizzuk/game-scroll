@@ -17,6 +17,7 @@ node scripts/studio.mjs scene hall modes=none,traced     # an engine test scene 
 node scripts/studio.mjs game sling-smash --webgpu        # a game played with seeded taps, filmed, with its numbers
 node scripts/studio.mjs compare scene square              # main against your change, for scenes and games too
 node scripts/studio.mjs trace                             # the ray tracer's level kept up to date in a city drive (node, 20 s)
+node scripts/studio.mjs trace --warps                     # its bounce rays walked as a chip's groups of 32 or 64 walk them, side by side against sorted
 ```
 
 Output goes to `scripts/studio/out/` (never committed) unless `--out <dir>` says otherwise. Each tool's options are at

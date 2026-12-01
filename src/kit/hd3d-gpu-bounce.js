@@ -36,6 +36,8 @@ const Y = d => [0.282095, d.y.mul(0.488603), d.z.mul(0.488603), d.x.mul(0.488603
   d.z.mul(d.z).mul(3).sub(1).mul(0.315392), d.x.mul(d.z).mul(1.092548), d.x.mul(d.x).sub(d.y.mul(d.y)).mul(0.546274)].map(v => typeof v === 'number' ? float(v) : v);
 let RS;
 const Q = new QuadMesh();
+/** Bounce rays sorted by their way (below); off: laid out a probe's rays side by side, as before (tests, to compare). */
+export const SORT = { on: true };
 
 export class TracedBounce {
   /** grid: the LightProbeGrid with a bounceAtlas picture; rays: a probe's rays a batch; batch: probes a frame. */
@@ -78,9 +80,20 @@ export class TracedBounce {
     };
     // a ray from each probe of this frame's batch: rgb what it brings (the light leaving what it hit), a how bright that is
     // without the light the grid already held (lit straight from the sun, the sky and the lamps), -1 where it met a back
+    // Rays sorted by their way (our take on the newest chips' sorting of rays before they are traced and shaded, which WebGPU
+    // can't reach): the chip runs a picture's pixels in groups (32 or 64 together, a small square of the picture), and a group
+    // goes as slowly as its slowest pixel. A ray a pixel, laid out as a probe's rays side by side, put 8 ways out of a probe
+    // in a group, each down its own branch of the trees. So each 8 x 8 square of the picture holds rays going the SAME way
+    // from 64 probes in a row of the batch (neighbours in the grid, so they start near each other and walk the same
+    // branches): the n-th pixel of the picture, counted square by square, is ray n / B of probe n % B. Where the picture
+    // isn't in whole squares, as it was. (HD.bounceSort = false: as it was, to compare)
+    const sq = SORT.on && R % 8 === 0 && B % 8 === 0, sw = R / 8;
+    this.sorted = sq;
+    const rayOf = (x, y) => { const n = y.shiftRight(3).mul(sw).add(x.shiftRight(3)).mul(64).add(y.bitAnd(7).mul(8)).add(x.bitAnd(7)); return [n.div(B), n.mod(B)]; };
+    this.pixOf = (i, b) => { if (!sq) return ivec2(i, b); const n = i.mul(B).add(b), q = n.shiftRight(6), k = n.bitAnd(63); return ivec2(q.mod(sw).mul(8).add(k.bitAnd(7)), q.div(sw).mul(8).add(k.shiftRight(3))); };
     this.traceMat = new NodeMaterial(); this.traceMat.name = 'Bounce rays';
     this.traceMat.outputNode = Fn(() => {
-      const i = int(screenCoordinate.x), b = int(screenCoordinate.y), p = U.start.add(b).mod(N), c = cell(p);
+      const [i, b] = sq ? rayOf(int(screenCoordinate.x), int(screenCoordinate.y)) : [int(screenCoordinate.x), int(screenCoordinate.y)], p = U.start.add(b).mod(N), c = cell(p);
       const Pw = U.min.add(vec3(c).add(.5).mul(U.sp)).toVar(), rd = fib(i).toVar();
       const H = S.hit(Pw, rd, L.far).toVar(), hn = H.element(int(0)), hl = H.element(int(1)), did = H.element(int(2)).w.greaterThan(.5), back = H.element(int(3)).x.lessThan(0);
       const out = vec4(0).toVar();
@@ -103,7 +116,7 @@ export class TracedBounce {
       If(b.lessThan(B), () => {
         const sum = vec3(0).toVar(), lit = float(0).toVar(), lit2 = float(0).toVar(), backs = float(0).toVar();
         Loop(R, ({ i }) => {
-          const s = raysN.load(ivec2(i, b)), l = max(s.a, 0);
+          const s = raysN.load(this.pixOf(int(i), b)), l = max(s.a, 0);
           sum.addAssign(s.rgb.mul(array(Y(fib(i))).element(k))); lit.addAssign(l); lit2.addAssign(l.mul(l)); backs.addAssign(select(s.a.lessThan(-.5), float(1), float(0)));
         });
         // (light that has changed a lot since, a sun gone in or a lamp switched on, is taken up at once, not over many batches:

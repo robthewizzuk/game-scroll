@@ -12,6 +12,9 @@
 //   node scripts/studio.mjs trace secs=40 chunks=10    a longer drive through a bigger city (chunks: a side of the grid)
 //   node scripts/studio.mjs trace --json               the numbers as JSON
 //   node scripts/studio.mjs compare trace              main against here
+//   node scripts/studio.mjs trace --warps             the traced bounce light's rays in the city, walked as the chip walks
+//                                                     them: how much of each group of 32 or 64 a ray's walk keeps busy,
+//                                                     with the rays laid out a probe's side by side and sorted by their way
 import { fileURLToPath } from 'node:url';
 
 const T = await import('three');
@@ -96,6 +99,62 @@ export async function drive({ secs = 20, chunks = 8, budget = 3e5, seed = 5 } = 
   return r;
 }
 
+/**
+ * The bounce light's rays (hd3d-gpu-bounce.js) from a grid of probes in the drive's city, each walked through the
+ * tracer's lists as the shader walks them, counting the boxes and triangles it tests. A chip runs pixels in groups (a
+ * warp: 32, or 64 on some), each group as long as its longest walk; so a group's cost is its longest walk times its
+ * size, and the share of that the walks fill is how busy the group was. Laid out as a probe's rays side by side (as
+ * before) and sorted by their way (8 x 8 squares of one way from 64 probes), for groups of 8 x 4 and 8 x 8 pixels.
+ */
+export async function warps({ chunks = 6, seed = 5, rays = 64, batch = 96, spacing = 4, res = [16, 6, 16] } = {}) {
+  await traceReady;
+  const R0 = rng(seed), scene = new T.Scene(), CH = 180, mats = ['#8a7a6a', '#6a7a8a', '#9a8a70'].map(c => new T.MeshStandardMaterial({ color: c }));
+  scene.add(new T.Mesh(new T.PlaneGeometry(CH * chunks, CH * chunks, 8, 8).rotateX(-Math.PI / 2), mats[0]));
+  for (let k = 0; k < chunks * chunks * 14; k++) { const w = 14 + R0() * 20, d = 14 + R0() * 20, h = 8 + R0() * 50, m = new T.Mesh(new T.BoxGeometry(w, h, d, 6, 10, 6), mats[k % 3]); m.position.set((R0() - .5) * CH * chunks, h / 2, (R0() - .5) * CH * chunks); scene.add(m); }
+  scene.updateMatrixWorld();
+  const tr = new Tracer(null, scene, { budget: 3e5 });
+  for (let i = 0; i < 600 && !(tr.info.builds && !tr.info.busy); i++) { tr.frame(performance.now() + 1e6, () => null); await new Promise(r => setTimeout(r, 1)); }
+  const N = tr.A.nodes.array, F = tr.F.nodes, I = tr.A.index.array, A = tr.F.attrs, TU = tr.A.tf.array, TF = tr.F.tf;
+  // a walk, counting its steps (boxes tested and triangles tested): the shader's, here
+  const walk = (ro, rd) => {
+    let best = 1e9, steps = 0;
+    const box = (w, o, d) => { steps++; let t0 = 0, t1 = best; for (let a = 0; a < 3; a++) { const lo = (F[w + a] - o[a]) / d[a], hi = (F[w + 3 + a] - o[a]) / d[a]; t0 = Math.max(t0, Math.min(lo, hi)); t1 = Math.min(t1, Math.max(lo, hi)); } return t0 <= t1; };
+    const tri = (i, o, d) => {
+      steps++; const a = I[i * 3] * 8, b = I[i * 3 + 1] * 8, c = I[i * 3 + 2] * 8, e1 = [A[b] - A[a], A[b + 1] - A[a + 1], A[b + 2] - A[a + 2]], e2 = [A[c] - A[a], A[c + 1] - A[a + 1], A[c + 2] - A[a + 2]];
+      const px = d[1] * e2[2] - d[2] * e2[1], py = d[2] * e2[0] - d[0] * e2[2], pz = d[0] * e2[1] - d[1] * e2[0], det = e1[0] * px + e1[1] * py + e1[2] * pz; if (Math.abs(det) < 1e-12) return;
+      const tx = o[0] - A[a], ty = o[1] - A[a + 1], tz = o[2] - A[a + 2], u = (tx * px + ty * py + tz * pz) / det; if (u < 0 || u > 1) return;
+      const qx = ty * e1[2] - tz * e1[1], qy = tz * e1[0] - tx * e1[2], qz = tx * e1[1] - ty * e1[0], v = (d[0] * qx + d[1] * qy + d[2] * qz) / det; if (v < 0 || u + v > 1) return;
+      const t = (e2[0] * qx + e2[1] * qy + e2[2] * qz) / det; if (t > 1e-6 && t < best) best = t;
+    };
+    const block = (root, o, d) => { const st = [root]; while (st.length) { const n = st.pop(), w = n * 16, x = N[w + 13]; if (x >>> 16 === 0xFFFF) { for (let i = N[w + 12]; i < N[w + 12] + (x & 0xFFFF); i++) tri(i, o, d); continue; } if (box(w, o, d)) st.push(n + 1); if (box(w + 6, o, d)) st.push(n + N[w + 12]); } };
+    const st = [0];
+    while (st.length) { const n = st.pop(), w = n * 16, x = N[w + 13]; if (x >>> 24 === 0xFF) { const t = (x & 0xFFFFFF) * 36; if (!TU[t + 32]) continue; const m = TF.subarray(t + 16, t + 32); block(N[w + 12], [m[0] * ro[0] + m[4] * ro[1] + m[8] * ro[2] + m[12], m[1] * ro[0] + m[5] * ro[1] + m[9] * ro[2] + m[13], m[2] * ro[0] + m[6] * ro[1] + m[10] * ro[2] + m[14]], [m[0] * rd[0] + m[4] * rd[1] + m[8] * rd[2], m[1] * rd[0] + m[5] * rd[1] + m[9] * rd[2], m[2] * rd[0] + m[6] * rd[1] + m[10] * rd[2]]); continue; } if (box(w, ro, rd)) st.push(n + 1); if (box(w + 6, ro, rd)) st.push(n + N[w + 12]); }
+    return steps;
+  };
+  // the probes' rays as hd3d-gpu-bounce.js sends them: fib(i) from the middle of each probe's cell, a batch at a time
+  const [nx, ny, nz] = res, G = 2.399963, dir = i => { const z = 1 - (2 * i + 1) / rays, s2 = Math.sqrt(Math.max(0, 1 - z * z)), a = i * G; return [s2 * Math.cos(a), z, s2 * Math.sin(a)]; };
+  const at = p => [(p % nx - nx / 2 + .5) * spacing, (Math.floor(p / (nx * nz)) + .5) * spacing, (Math.floor(p / nx) % nz - nz / 2 + .5) * spacing];
+  const sw = rays / 8, sortedRay = (x, y) => { const n = ((y >> 3) * sw + (x >> 3)) * 64 + (y & 7) * 8 + (x & 7); return [Math.floor(n / batch), n % batch]; };
+  const out = {}, total = nx * ny * nz;
+  for (const [name, layout] of [['side by side', (x, y) => [x, y]], ['sorted by way', sortedRay]]) {
+    const r = {};
+    for (const [gw, gh] of [[8, 4], [8, 8]]) {
+      let work = 0, cost = 0;
+      for (let start = 0; start < total; start += batch * 4) {
+        const cnt = new Float64Array(rays * batch);
+        for (let y = 0; y < batch; y++) for (let x = 0; x < rays; x++) { const [i, b] = layout(x, y); cnt[y * rays + x] = walk(at((start + b) % total), dir(i)); }
+        for (let ty = 0; ty < batch; ty += gh) for (let tx = 0; tx < rays; tx += gw) { let mx = 0, s3 = 0; for (let y = ty; y < ty + gh; y++) for (let x = tx; x < tx + gw; x++) { const v = cnt[y * rays + x]; s3 += v; if (v > mx) mx = v; } work += s3; cost += mx * gw * gh; }
+      }
+      r[`groups of ${gw * gh}`] = { busy: +(work / cost).toFixed(3), cost };
+    }
+    out[name] = r;
+  }
+  out.gain = Object.fromEntries(Object.keys(out['side by side']).map(k => [k, +(out['side by side'][k].cost / out['sorted by way'][k].cost).toFixed(2)]));
+  out.level = { tris: tr.info.tris, parts: tr.info.parts };
+  tr.dispose();
+  return out;
+}
+
 export function table(r) {
   return [
     `a ${r.secs} s drive: ${r.chunksIn} chunks came into view and ${r.chunksOut} went, ${r.pushed} parked cars pushed into the road`,
@@ -110,6 +169,7 @@ export function table(r) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const argv = process.argv.slice(2), kv = Object.fromEntries(argv.filter(a => a.includes('=')).map(a => a.split('=')));
+  if (argv.includes('--warps')) { const w = await warps({ spacing: +(kv.spacing || 4) }); console.log(argv.includes('--json') ? JSON.stringify(w) : JSON.stringify(w, null, 1)); process.exit(0); }
   const r = await drive({ secs: +(kv.secs || 20), chunks: +(kv.chunks || 8), budget: +(kv.budget || 3e5), seed: +(kv.seed || 5) });
   console.log(argv.includes('--json') ? JSON.stringify(r) : table(r));
   process.exit(0);

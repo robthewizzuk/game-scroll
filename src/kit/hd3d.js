@@ -91,6 +91,7 @@ import { lensFrame, afTake, AF_LOG } from './lens.js';
 import { DS, measured, resetSize, fromPixels } from './detail-size.js';
 import { FADE, FADING, fadeStep, fadeAheadList, fadeSceneParts, glTwins, hookGL, twinList, fadingCount } from './lod-fade.js';
 import { ORIGIN, ORIGIN_U, ORIGIN_SET, ORIGIN_GLSL, follow as originFollow } from './origin.js';
+import { BOX as FIELD_BOX } from './field.js';
 import { MIRROR, mirrorCamera, mirrorCam, depthOf } from './mirror.js';
 const MIR_CC = new Color();
 import { memory } from './memory.js';
@@ -2481,7 +2482,7 @@ export class HDView {
     this.details = null; own(this);   // (cluster detail's twins hold index lists on the graphics chip: free() lets them go when the card leaves the feed)
   }
   /** Called when the card leaves the feed (cleanup.js): lets go of what this view holds on the graphics chip for cluster detail. */
-  free() { this._mirGpu?.dispose(); this._mirGpu = null; this._mirRT?.dispose(); this._mirRT = null; MIRROR.on = 0; detailDropAll(this); this.bounceGrid(null, null); this._tracer?.dispose(); this._tracer = null; this._far?.dispose(); this._far = null; }
+  free() { this._mirGpu?.dispose(); this._mirGpu = null; this._mirRT?.dispose(); this._mirRT = null; MIRROR.on = 0; detailDropAll(this); this.bounceGrid(null, null); this._tracer?.dispose(); this._tracer = null; this._far?.dispose(); this._far = null; this._field?.dispose(); this._field = null; this._fieldOn = this._fieldWant = false; this._fieldTr?.dispose(); this._fieldTr = null; }
   /**
    * Outdoor air for every lit material in the scene: haze (how thick the air is: .001 is about 1 km of
    * view), colour (far away fades to it) and sunColour (towards the sun), mist (thickness at mistY,
@@ -3000,6 +3001,37 @@ export class HDView {
   // live bounce light from traced rays (v.liveBounce = 'traced', WebGPU; hd3d-gpu-bounce.js): the grid of probes in the
   // scene and where it stands this frame (spec null: none). A grid over spec.box stays put; otherwise it follows the
   // camera in whole steps of its probes, two at a time, and says how far it moved (the probes keep what they found)
+  /**
+   * The level's distance field (v.distanceField, field.js): a maker of the level's shapes hands them over (gs.city does), or
+   * takes them back with on false. A source has fieldBoxes() ({ boxes: Float32Array of field.js BOX numbers each, count }),
+   * fieldRev (a number that changes when its shapes do), and may have fieldGround(x, z) (the ground's height there, or null
+   * where it isn't its own) and fieldGroundColour (a Color).
+   */
+  fieldShapes(src, on = true) { const s = this._fieldSrc ||= new Set(); if (on) s.add(src); else s.delete(src); this._fieldKey = null; return this; }
+  // what lights the field's bounce rays: the scene's lights, looked for again every half second
+  fieldLights() { const c = this._fl ||= { n: 0, list: [] }; if (c.n++ % 30 === 0) { c.list.length = 0; this.scene.traverseVisible(o => { if (o.isLight) c.list.push(o); }); } return c.list; }
+  // The field this frame (WebGPU, high and ultra, on a computer: a PC, a Mac, a handheld; HD.distanceField true anywhere, false
+  // never): its windows follow the camera and the slabs due are worked out on the chip (field-gpu.js FieldGpu). Sets _fieldWant
+  // (the field is wanted: the bounce grid stands in) and _fieldOn (some of it can be read this frame).
+  fieldFrame(G, r, T, skip) {
+    let spec = this.distanceField; if (spec === true) spec = this.distanceField = {};
+    const want = !!spec && !!G.fx.FieldGpu && !!this._fieldSrc?.size && T.ao > 0 && !this.clearBg && HD.distanceField !== false && (computer() || HD.distanceField === true);
+    this._fieldWant = want;
+    if (!want) { if (this._field) { this._field.dispose(); this._field = null; this._fieldKey = null; } this._fieldOn = false; G.fx.fieldOff?.(); HD.info.field = null; return; }
+    let F = this._field; if (F?.r !== r) { F?.dispose(); F = this._field = new G.fx.FieldGpu(r); this._fieldKey = null; }
+    // the shapes again when a maker's changed
+    let key = ''; for (const src of this._fieldSrc) key += (src.fieldRev ?? 0) + ',';
+    if (key !== this._fieldKey) {
+      this._fieldKey = key; const parts = []; let n = 0, colour = null;
+      for (const src of this._fieldSrc) { const b = src.fieldBoxes?.(); if (b?.count) { parts.push(b); n += b.count; } colour ||= src.fieldGroundColour || null; }
+      const all = new Float32Array(Math.max(1, n) * FIELD_BOX); let at = 0; for (const b of parts) { all.set(b.boxes.subarray(0, b.count * FIELD_BOX), at); at += b.count * FIELD_BOX; }
+      const srcs = [...this._fieldSrc], ground = (x, z) => { for (const s of srcs) { const g = s.fieldGround?.(x, z); if (g != null) return g; } return 0; };
+      F.shapes(all, n, ground, colour);
+    }
+    // (a card's picture or a frame drawn off the screen moves nothing: the windows stay where the game's own frames put them)
+    if (!skip) { const p = this.cam.getWorldPosition(GV).add(ORIGIN); this._fieldOn = F.frame(p.x, p.y, p.z); } else this._fieldOn = F.frame(NaN, NaN, NaN);
+    HD.info.field = F.info;
+  }
   bounceGrid(G, spec) {
     // (while the traced grid runs it stands in for v.bounce()'s baked one, which is hidden: both are bounce light, and every lit
     // material reads a picture for each grid in the scene; with both, a wooden table's and the grapes' materials went past the
@@ -3068,12 +3100,12 @@ export class HDView {
     tr.cache = ok || (c && tr.cache === c) ? c : null;
     HD.info.lightCache = c ? { ...c.info, on: ok } : null;
   }
-  bounceRun(TK, r, spec) {
+  bounceRun(TK, r, spec, tracer = this._tracer) {
     const b = this._tb; if (!b) return;
-    if (b.run?.r !== r) { b.run?.dispose(); b.run = new TK.TracedBounce(r, b.grid, { rays: spec.rays ?? 64, batch: spec.batch ?? 96, follow: b.follow }); }
-    const ok = b.run.frame(this._tracer, b.minW, b.sp, b.shift, this.scene.environment);
+    if (b.run?.r !== r || b.run.gsKind !== spec.kind) { b.run?.dispose(); b.run = new TK.TracedBounce(r, b.grid, { rays: spec.rays ?? 64, batch: spec.batch ?? 96, follow: b.follow }); b.run.gsKind = spec.kind; }
+    const ok = b.run.frame(tracer, b.minW, b.sp, b.shift, this.scene.environment);
     if (b.run.failed) { this._tbFailed = true; this.bounceGrid(null, null); return; }
-    HD.info.bounce = { ...b.run.info, on: ok, follow: b.follow, spacing: +b.sp.x.toFixed(2) };
+    HD.info.bounce = { ...b.run.info, on: ok, follow: b.follow, spacing: +b.sp.x.toFixed(2), kind: spec.kind };
   }
   // bounce light and room reflections, baked by the renderer drawing this frame (G: WebGPU) when they need it
   bakeExtras(G, r) {
@@ -3746,14 +3778,16 @@ export class HDView {
     const cs = this.cascade, sun = cs?.far?.parent ? cs.far : this.suns.find(l => l.visible && l.castShadow && l.parent);
     const ok = !still && !this.clearBg && T.shadow > 0 && !!sun && HD.sunMask !== false;
     const cw = this.contactShadows, contact = ok && (cw ?? HD.tier >= 3) ? { length: .3, thickness: .25, out: 40, ...(typeof cw === 'object' ? cw : {}) } : null;
-    const far = ok && !!this.farShadows;
+    // (the level's distance field, where it is on, gives the far part: field-gpu.js fieldShadow, in place of the map of heights)
+    const field = ok && !!this._fieldOn && this.distanceField?.shadows !== false && HD.fieldShadows !== false;
+    const far = ok && (field || !!this.farShadows);
     // gs.gas's smoke: its shadow goes in the mask, and the froxel fog reads it too (so it is handed over even when the mask is off)
     const lit = HD.effectLights !== false, gas = lit ? this.extras?.find(e => e.gsFx?.kind === 'gas')?.gas : null, smoke = !!(ok && gas?.draws && gas.twin?.lightT);
     G.fx.sunGas(gas || null);
     this.gsCapsules = ok && HD.capsules !== false;
     const list = this._capList ||= []; list.length = 0;
     if (this.gsCapsules) for (const c of this.scene.userData.gsPosed || []) c.capsules?.(list, this.cam);
-    if (far) { const p = this.cam.getWorldPosition(SM_P); G.fx.farTiles(r, this.scene, p.x, p.y, p.z, this.cam.layers.mask | BODY_BIT, typeof this.farShadows === 'object' ? this.farShadows : {}); this._farOn = true; }
+    if (far && !field) { const p = this.cam.getWorldPosition(SM_P); G.fx.farTiles(r, this.scene, p.x, p.y, p.z, this.cam.layers.mask | BODY_BIT, typeof this.farShadows === 'object' ? this.farShadows : {}); this._farOn = true; }
     else if (this._farOn) { G.fx.farTilesOff(); this._farOn = false; }
     if (!contact && !far && !list.length && !smoke) { G.fx.sunMaskOn(false); HD.info.sunMask = null; return null; }
     sun.updateMatrixWorld(); sun.target.updateMatrixWorld();
@@ -3761,9 +3795,9 @@ export class HDView {
     let caps = null;
     if (list.length) { list.sort((a, b) => a[7] - b[7]); const { caps: cA, grid } = G.fx.sunCaps(); caps = binCapsules(list, [L.x, L.y, L.z], cA, grid, 40, ORIGIN); }
     G.fx.sunMaskOn(!cut && G.fx.sunMaskOwner() === this);
-    HD.info.sunMask = { contact: !!contact, far, caps: caps?.n || 0, full: caps?.full || 0, smoke };
-    const reach = typeof this.farShadows === 'object' && this.farShadows.reach;
-    return { owner: this, L, contact, far, farReach: reach || 0, box: sun.castShadow && sun.shadow.map ? sun.shadow.matrix : null, caps, k: fxK('sun mask') };
+    HD.info.sunMask = { contact: !!contact, far: field ? 'field' : far, caps: caps?.n || 0, full: caps?.full || 0, smoke };
+    const reach = field ? this.distanceField?.reach : typeof this.farShadows === 'object' && this.farShadows.reach;
+    return { owner: this, L, contact, far, field, farReach: reach || 0, box: sun.castShadow && sun.shadow.map ? sun.shadow.matrix : null, caps, k: fxK('sun mask') };
   }
   drawGPU(G, r, T, baking, off, now, up, direct) {
     const s2 = up && !up.s1 ? up : null;
@@ -3878,6 +3912,8 @@ export class HDView {
     // gs.fx3d's screen effects, and reflections where the game marked shiny things: high and
     // ultra here (WebGL: ultra only), traced at half size on high
     o.fx = this.extras?.length ? this.extras : null;
+    // the level's distance field round the camera (v.distanceField: field.js), before what reads it: the sun mask, the bounce light, the shade
+    if (pm >= 0) enter('3D: distance field'); this.fieldFrame(G, r, T, baking || off); if (pm >= 0) leave(pm);
     // (ray traced where the phone and the chip can, at half size: hd3d-gpu-trace.js; a tracer that has stopped leaves the screen-space ones)
     // (only while a marked thing is still shiny: one a mirror has taken over (mirrorStep, a game's own planar reflector) has
     // userData.gsReflect false, and with none left the pass read the whole picture every frame to add nothing. Held on a
@@ -3889,11 +3925,17 @@ export class HDView {
     const traceable = traceWanted() && this.scene.environment && G.fx.traceFits(r);
     // live bounce light from the same rays (v.liveBounce = 'traced', hd3d-gpu-bounce.js): its grid stands in the scene from the
     // first frame it is wanted, before the tracing part is in, so no material is built again when the light starts
-    const lbs = this.liveBounce, lbSpec = lbs && (typeof lbs === 'string' ? { kind: lbs } : lbs);
-    const wantBounce = lbSpec?.kind === 'traced' && T.ao > 0 && !this.clearBg && traceable && HD.tracedBounce !== false && !this._tbFailed;
+    const lbs = this.liveBounce;
+    // (the level's distance field, v.distanceField, lights a grid of its own from rays through the field where the game asked for
+    // no other bounce light: field-gpu.js FieldTracer, no ray tracing part's copy of the level. Its grid stands in from the first
+    // frame the field is wanted too. Where the chip reads only 16 pictures a shader, never: the grid is one more for every material)
+    const fs = this._fieldWant ? this.distanceField : null, fb = !!fs && !lbs && fs.bounce !== false && HD.fieldBounce !== false && !this._tbFailed && (HD.fieldBounce === true || (r.backend?.device?.limits?.maxSampledTexturesPerShaderStage ?? 16) > 16);
+    const lbSpec = fb ? { kind: 'field', strength: fs.bounce?.strength ?? 1, spacing: fs.bounce?.spacing ?? 4, res: fs.bounce?.res || [24, 8, 24], rays: fs.bounce?.rays ?? 48, batch: fs.bounce?.batch ?? 96 } : lbs && (typeof lbs === 'string' ? { kind: lbs } : lbs);
+    const fieldB = lbSpec?.kind === 'field';
+    const wantBounce = fieldB ? T.ao > 0 : lbSpec?.kind === 'traced' && T.ao > 0 && !this.clearBg && traceable && HD.tracedBounce !== false && !this._tbFailed;
     this.bounceGrid(G, wantBounce ? lbSpec : null);
-    const TK = (wantRefl && traceable) || wantBounce ? G.fx.traceKit() : null;
-    if (TK) {
+    const traced = (wantRefl && traceable) || (wantBounce && !fieldB), TK = traced || wantBounce ? G.fx.traceKit() : null;
+    if (TK && traced) {
       if (this._tracer?.r !== r) { this._tracer?.dispose(); this._tracer = new TK.Tracer(r, this.scene, { bits: 1 | BATCH_BIT | HOLD_BIT | OCC_BIT, budget: HD.traceTris || (computer() ? 3e5 : TRACE_PHONE_TRIS), twins: fn => { const D = this.details; if (D) for (const e of D.map.values()) for (const p of e.parts) fn(e.o, p.twin); } }); }
       this._tracer.show = !!HD.traceShow;
       if (pm >= 0) enter('3D: traced reflections');
@@ -3901,11 +3943,17 @@ export class HDView {
         if (wantRefl) tr = this._tracer;
         // the light cache for the whole world (hd3d-gpu-cache.js), filled before anything reads it this frame
         if (!baking && !off) { if (pm >= 0) { leave(pm); enter('3D: light cache'); } this.cacheRun(TK, r); }
-        if (wantBounce && !baking && !off) { if (pm >= 0) { leave(pm); enter('3D: traced bounce light'); } this.bounceRun(TK, r, lbSpec); }
+        if (wantBounce && !fieldB && !baking && !off) { if (pm >= 0) { leave(pm); enter('3D: traced bounce light'); } this.bounceRun(TK, r, lbSpec); }
       }
       if (pm >= 0) leave(pm);
     } else if (this._tracer) { this._tracer.dispose(); this._tracer = null; }
     if (!this._tracer && this._lc) { this._lc.dispose(); this._lc = null; HD.info.lightCache = null; }
+    if (TK && fieldB && wantBounce && !baking && !off) {
+      if (pm >= 0) enter('3D: field bounce light');
+      const ft = this._fieldTr ||= new G.fx.FieldTracer(); ft.on = !!this._fieldOn; ft.lights(traceLights(this, this.fieldLights()));
+      this.bounceRun(TK, r, lbSpec, ft);
+      if (pm >= 0) leave(pm);
+    }
     // (Ray Regeneration, HD.regen: the rays rebuilt at the picture's size from the frames before; HD.regenRef, tests: the
     // reference, a ray for every pixel and every frame kept)
     if (tr) { const t = this._traceRefl ||= { scale: .5, traced: null, regen: true, ref: false }; t.traced = tr; t.regen = HD.regen !== false; t.ref = t.regen ? HD.regenRef || 0 : 0; t.scale = HD.traceScale || (computer() || !t.regen ? .5 : TRACE_PHONE); t.screen = !!HD.traceScreen; t.lite = HD.regenLite === true ? 3 : +HD.regenLite || 0; }
@@ -3949,7 +3997,7 @@ export class HDView {
       const spec = typeof lb === 'string' ? { kind: lb } : lb, gi = this._gi ||= { kind: 'screen', strength: 1, res: 64, box: null, rebuild: false };
       gi.kind = lbKind; gi.strength = spec.strength ?? 1; gi.res = Math.min(128, Math.max(16, spec.res ?? 64)); gi.box = spec.box || null;
       gi.rebuild = !!this._giRebuild; this._giRebuild = false; o.gi = gi;
-    } else if (wantBounce && T.ao > 0 && this._tracer?.cache && this._tb && HD.lightCacheScreen !== false) {
+    } else if (wantBounce && !fieldB && T.ao > 0 && this._tracer?.cache && this._tb && HD.lightCacheScreen !== false) {
       // past the traced grid, the light cache's bounce light on the screen (hd3d-gpu-cache.js cacheStage): the whole world
       const c = this._tracer.cache, gi = this._gc ||= { kind: '', strength: 1, cache: null, grid: null, follow: false };
       gi.kind = 'cache:' + c.id; gi.cache = c; gi.grid = this._tb.grid; gi.follow = this._tb.follow; gi.strength = lbSpec.strength ?? 1; o.gi = gi;
@@ -4037,6 +4085,7 @@ export class HDView {
     // (a card's picture is a frame of its own: it keeps nothing from the last one baked)
     o.spread = HD.spread === false ? false : typeof HD.spread === 'string' ? HD.spread : true; o.cut = cut || !!baking;
     o.aoBack = HD.aoBack !== false; o.aoDirect = HD.aoDirect;   // (ambient occlusion on bounce light only, and the share still on the whole picture: hd3d-gpu.js aoInShading)
+    { const f = this._fieldOn ? this.distanceField : null; o.fieldShade = f && f.shade !== false && HD.fieldShade !== false ? f.shade?.strength ?? 1 : 0; }   // (the field's shade in the ambient occlusion: field-gpu.js fieldAO)
     // the effects drawn smaller by their cost (FXS), and which this frame draws (for the next step down)
     o.fxK = { reflections: fxK('reflections'), vol: fxK('volumetric light'), shafts: fxK('light shafts') };
     if (!baking && !off) { fxFrame(); if (o.ao > 0) fxOn.add('ao'); if (o.bloom > 0) fxOn.add('bloom'); if (o.refl) fxOn.add('reflections'); if (o.vol) fxOn.add('volumetric light'); if (o.shaft > 0) fxOn.add('light shafts'); if (o.sunMask) fxOn.add('sun mask'); }
