@@ -107,6 +107,17 @@ one sample: a chain of `If`s with a read each inside the bounce rays' march made
 compiling. The bounce grid is one more picture for every lit material, so it is only made where the chip reads more than
 16 a shader (`__hd.fieldBounce = true` forces it, as the test page does). `detail-test.cjs --page field --webgpu`.
 
+**Bounce light with no noise, phones too.** `v.liveBounce = 'cascades'` (WebGPU, high and ultra) lights what is round the
+floor and the walls with the light they bounce, from screen-space radiance cascades (`hd3d-gpu-cascades.js`): nothing random
+and nothing kept from frame to frame, so a still picture holds still, the sun going in takes its bounce with it in the same
+frame and it costs the same every frame. On the Fold's picture size it took the test machine's chip about a seventh of what
+three's SSGI (`'screen'`) takes, a little under the ambient occlusion. What it draws is what is on screen: a lamp or a sunlit
+floor off screen bounces nothing, so it suits rooms and small scenes better than open ground seen from far. A white room
+gets bright, as a real one does (light bounces again each frame): bring it down with `strength`. A game that wants the
+traced kind where rays are traced and this one on phones says `{ kind: 'traced', fallback: 'cascades' }`. On a slow phone
+the effects ladder spaces its probes out (8 pixels, then 11, then 16) before the resolution drops. WebGL has none.
+Checked by `node scripts/detail-test.cjs --page cascades --webgpu`.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it

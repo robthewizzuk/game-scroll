@@ -111,6 +111,7 @@ import { groundPaintLook } from './ground-paint-gpu.js';
 import { reliefLook, sinkLook } from './ground-relief-gpu.js';
 export { groundPaintRender } from './ground-paint-gpu.js';
 import { SpreadFrame, SpreadNode, ownFrames } from './hd3d-gpu-spread.js';
+import { CascadesNode } from './hd3d-gpu-cascades.js';
 import { LensNode } from './hd3d-gpu-lens.js';
 import { sdfLook, fxPlan, fxStages, fxFrame, fxDispose, reflMRT, reflStage, reflFrame, reflDispose, bakeProbe } from './hd3d-gpu-fx.js';
 // Ray traced reflections (hd3d-gpu-trace.js) load the first time a view wants them (something marked shiny on
@@ -3364,6 +3365,11 @@ export class GpuChain {
         n.volume.layers.enable(FAR_LAYER);   // (and so is the far world while its picture stands in for it: hd3d-gpu-far.js)
         const gi = n.getGINode(), vao = n.getAONode();
         g = Fn(() => vec4(C.sample(uv()).rgb.mul(mix(float(1), vao.sample(uv()).r, .5)).add(dif.sample(uv()).rgb.mul(gi.sample(uv()).rgb).mul(U.giK)), 1))();
+      } else if (giOn === 'cascades') {
+        // 'cascades': screen-space radiance cascades (hd3d-gpu-cascades.js): soft and with no noise, nothing random and no
+        // history, so it costs the same every frame and nothing is spread or blended over frames (phones too)
+        const n = this.giN = new CascadesNode(C, dN, nN, this.cam, { spacing: this.giSpacing, diffuse: dif });
+        g = Fn(() => vec4(C.sample(uv()).rgb.add(dif.sample(uv()).rgb.mul(n.at(uv())).mul(U.giK)), 1))();
       } else {
         const n = this.giN = ssgi(C, dN, nN, this.cam); n.useTemporalFiltering = false;
         n.sliceCount.value = 3; n.stepCount.value = 8; n.radius.value = 6; n.giIntensity.value = 4; n.aoIntensity.value = 0;
@@ -3658,7 +3664,7 @@ export class GpuChain {
     // o.mrt: the scene's pass also writes motion and the see-through mask (SGSR 2)
     const f = !this.clear && o.s2 ? o.s2 : null, s1 = !f && !!o.s1, live = !!o.live;
     DRAWN.n++;
-    if (o.gi) { this.giRes = o.gi.res; this.giBox = o.gi.box; }
+    if (o.gi) { this.giRes = o.gi.res; this.giBox = o.gi.box; this.giSpacing = o.gi.spacing; }
     // gs.fx3d's screen effects and reflections have a key of their own: the chain is built again when it changes
     // (ray traced reflections: built again too when the traced level's lists on the chip are made anew, bigger)
     { const tr = o.refl?.traced || null, xk = this.clear ? '' : fxPlan(this, o.fx) + (o.refl ? (tr ? '|traced' + tr.gen + (tr.show ? 's' : '') + (o.refl.regen ? 'r' : '') + (o.refl.screen ? 'f' : '') + (o.refl.lite ? 'l' + o.refl.lite : '') : '|refl') : ''); this.reflOn = !!o.refl; this.tracer = tr; this.trScreen = !!(tr && o.refl.screen); this.trLite = tr && o.refl.lite || 0; this.regenOn = !!(tr && o.refl.regen); if (xk !== this.xKey) { this.xKey = xk; this.key = ''; } }
@@ -3705,7 +3711,7 @@ export class GpuChain {
       SKIN_SCATTER.value = this.skinOn ? 1 : 0;
       if (this.skinOn) { const P = this.cam.projectionMatrix.elements, S = this.skinU; this.skinA.setSize(o.w, o.h); this.skinB.setSize(o.w, o.h);
         S.mm.value.set(P[0] * .0005, P[5] * .0005); S.nf.value.set(this.cam.near, this.cam.far); S.reach.value = o.skinReach ?? 1; }
-      if (o.gi) { U.giK.value = o.gi.strength; if (o.gi.rebuild && this.giN?.volume) this.giN.needsUpdate = true; }
+      if (o.gi) { U.giK.value = o.gi.strength; if (o.gi.rebuild && this.giN?.volume) this.giN.needsUpdate = true; if (this.giN?.isCascades) { this.giN.spacing = o.gi.spacing; this.giN.U.reach.value = o.gi.reach; } }
       U.glare.value = o.glare; U.sunUV.value.set(o.sunUV.x, 1 - o.sunUV.y); U.sunCol.value.copy(o.sunCol); U.aspect.value = o.aspect;
       U.px.value.set(1 / o.w, 1 / o.h);
       // (o.fxK: the effects hd3d.js's ladder draws smaller by their cost, FXS; only picture sizes change)
