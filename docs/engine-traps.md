@@ -27,6 +27,16 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   WGSL (`hd3d-gpu-grating.js`).
 - three reads an `alphaMap`'s GREEN channel, not its alpha: a soft-edged blob painted white with the edge in alpha
   came out as hard squares (`city-wet.js` oil patches).
+- **Two meshes that share a material must lay out lists of the same name the same way.** A person's near level (`human.js`
+  `nearLevel`) shares the close level's skin and eye materials, and had `gsThin` and `uv1` interleaved seven numbers a point
+  with its own `gsBake`, where the close level's are four a point. The pipeline built for one layout was used for the
+  other: a second person in the same clothes read `gsThin` (how much of a hair's body is left) from the wrong places, and
+  their hair dissolved into streaks. Only the second, only once the near level existed, never on WebGL. Give a list of
+  your own its own attribute rather than another stride for a shared one.
+- **A `DataArrayTexture`'s first upload sends only the layers you named with `addLayerUpdate`.** three uploads the named
+  layers, and on a new texture the others are left empty on the chip (zeros: a normal lying flat along the surface,
+  read as black clothes). Name layers only once the texture has been sent whole (`bake-atlas.js`: `whole` until
+  `onUpdate`).
 - A classic material's shader is shared by its settings, not by its nodes. Two materials with the same settings and
   different node code share one shader unless `lookPatch()` gives them a `material.gsGpuKey`.
 - The other side of that: a look whose nodes read each material's own `{ value }` objects (`live()`) makes a shader
@@ -733,6 +743,10 @@ When a check fails on a change that cannot have caused it, measure how often bef
 test's own steps. Known ones:
 
 - Sound levels of sounds made of noise vary by 1 to 2 dB between runs (`scripts/sound-test.cjs`).
+- A seeded `Math.random` is not seeded for what three makes: each mesh, geometry, material and texture draws four numbers
+  for its id as it is made. A person made of one more mesh then drew its breath's phase (and its face's first blink) from
+  further along the dice, and the studio's fit measured a hem 5 mm further out with nothing about the hem changed. The
+  fit tool (`scripts/studio/fit.mjs`, `seeded`) now gives those id draws real random numbers and keeps its dice for the rest.
 - A "no long task" check on the main thread meets the garbage collector: a 30 to 40 ms pause lands in a random piece
   of work about one run in three (a props kind made, copies set out, boxes made: never the same piece). It is told
   apart by the heap: `detail-test.cjs` starts the browser with `--enable-precise-memory-info`, and a pause after which

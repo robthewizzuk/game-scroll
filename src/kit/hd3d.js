@@ -762,6 +762,12 @@ export const HD = {
    * quality tier (human.js STRANDS); a number in its place (the phone tour's "Hair only" times a quarter, half and all).
    */
   strandShare: null,
+  /**
+   * People a few metres off (under about 700 pixels tall) drawn at their near level (gs.models.human, WebGPU): about half the close
+   * level's triangles and points, the close level's fine surface and shade baked into pictures made on the device (bake-normals.js),
+   * half a brow's hairs and a quarter of a beard's, each wider. false: the close level all the way (the frame lab's before and after).
+   */
+  bakedNear: true,
   /** Rain lit by the lamps and the sky on Next Gen (gs.sky Weather, made then): null by the phone (not on low phones), true or false to choose. */
   litRain: null,
   /**
