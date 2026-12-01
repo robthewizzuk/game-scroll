@@ -18,6 +18,15 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   mesh's instances adds two or three (its matrices, colours), and a plant with colour, uv1 and wind lists went over:
   "Vertex buffer count (9) exceeds the maximum", and the whole frame was dropped. `fewerLists` (`props-gpu.js`)
   interleaves plain float lists into one first.
+- **A new `lookPatch()` look has to go in `PORTED_LOOKS` (hd3d.js)**, or any material wearing it makes `gpuFits` say
+  the view doesn't fit WebGPU and the WHOLE view quietly draws on WebGL: no error, the pictures look right, only far
+  slower or without WebGPU's parts. Scratch glints (`grating`) on every car's paint did this to the open city
+  (2026-12-01); a look that leaves the points where they are goes in `DETAIL_LOOKS` too. Check `HD.info.webgl` is ''.
+- A lighting term that needs `dFdx`/`fwidth` (a direction across a surface's grooves) works it out in the lighting
+  model's `start()`, before three's loop over the lights: derivatives inside the loop are not uniform control flow in
+  WGSL (`hd3d-gpu-grating.js`).
+- three reads an `alphaMap`'s GREEN channel, not its alpha: a soft-edged blob painted white with the edge in alpha
+  came out as hard squares (`city-wet.js` oil patches).
 - **Two meshes that share a material must lay out lists of the same name the same way.** A person's near level (`human.js`
   `nearLevel`) shares the close level's skin and eye materials, and had `gsThin` and `uv1` interleaved seven numbers a point
   with its own `gsBake`, where the close level's are four a point. The pipeline built for one layout was used for the
@@ -520,6 +529,16 @@ point with every shape (`npm run kit-test sculpt-arrays` compares the two, and i
   may leave out only what is skipped at every point within three cells of it (the normals measure half a cell off a point).
 - **A copy of surface nets keeps its sums.** Same order, same doubles; a different rounding moves every point a little.
 
+## Thinning a mesh (meshopt)
+
+- **A mesh split at every seam stops thinning early.** A dressed figure's garments are 40 to 70 pieces with their points split
+  wherever the colour or the normal changes, so `simplify` (even with error 1 and no `LockBorder`) stalls at 700 to 1,200
+  triangles: every split point is an edge it may only slide along. `['Permissive']` lets edges slide over seams and
+  `simplifySloppy` merges points on a grid; both go far lower, and both move the surface more, so hold them to an error
+  you mean (`crowd.js` draws each such level only for a member short enough that it moved under half a pixel).
+- **`simplify` with error 1 is unbounded.** It returns its target count whatever it costs; read the error it gives back
+  (relative to `getScale(positions)`) before trusting a level at a distance.
+
 ## Rapier physics
 
 - Ball (spherical) joints get limits and motors through the raw API (`joint.rawSet.jointSetLimits`,
@@ -602,6 +621,15 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   pictures decoded into memory). They are left to Play until they are made this session (`gpuPending`, main.js `restOn`).
   A late frame of the feed on a phone is kept with what was noted just before it (`src/hitches.js`,
   `src/kit/hitchnotes.js`: call `hitchNote(what)` around anything big that can start while the feed is in use).
+- **"In a still moment" never comes while a round is played.** `calm()` is false while a finger is on the screen, so a
+  job left by `setActive` for the feed's next still moment (`whenCalm`) waits for the whole round. A Console card's
+  round has no loading screen (`startGame` begins it directly, not through `getReady`), so when Play came less than
+  `QUIET` plus the queued still-moment jobs after the card was reached, its shader notes were never opened
+  (`primePipes`): nothing was made ahead, and what the round made was noted for no one, nor its shader texts kept for it
+  (`openTexts`). On GitHub that was one launch in three of the `shader-replay` check ("noted 1", then "read back 0,
+  made ahead 0 of 0"). Play opens them now (`startGame`), and `__gs.pipes.stats().unwatched` counts pipelines first made
+  in a round whose notes were not open: the check fails on it and presses Play and taps at once. Anything a round needs
+  from the feed's quiet jobs is started by Play itself.
 
 ## Native AR
 
@@ -754,6 +782,9 @@ test's own steps. Known ones:
   `performance.memory.usedJSHeapSize` is smaller is the collector's (the wares page counts those and bounds them on
   their own). Less garbage made in play makes them rarer; it does not make a timed check of one piece safe without it.
 - A check that reads the app's waiting reports after 60 s finds none: the app drops them at its 60 s send.
+- `shader-replay` Paint Run "read back 0, made ahead 0 of 0" after run 1 "noted 1" was not chance but the app: a Console
+  round started before the feed's still moment never opened its notes ([kept between launches](#what-is-kept-between-launches)).
+  Fixed 12-01. If it comes back, read the `unwatched` line the check prints.
 - The engine test scenes' timed run takes far longer when every frame is slow: that is the machine, not the scene.
 - "Async render pipeline creation failed" lines in look runs appear at random on main too.
 - The look compare's `bloom` scene, drawn on WebGPU after a dozen other scenes in one page, can measure a step before

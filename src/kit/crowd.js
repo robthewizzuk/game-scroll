@@ -40,7 +40,8 @@ import { wearTargets } from './models/human-wardrobe.js';
 
 const CYCLE = 32, FPS = 24, FADE = .25, STRIDE = 24;   // rows a stride cycle, rows a second for moves by the clock, seconds a blend takes, numbers a member
 const FINE = .15, KEEP = 1.4, NOMINAL = 800;            // triangles a member wants for each pixel of its height, squared (of a screen 800 high: triangles about two pixels across); a level is kept until one 1.4 times as fine would do
-const APART = 4, LAST = 500;                            // levels are at most this many times apart in triangles (more are made between); the coarsest has about this many
+const APART = 4, LAST = 500, LEAST = 100;              // levels are at most this many times apart in triangles (more are made between); the coarsest with each piece's edges held has about LAST, and those after it (held to half a pixel instead) down to about LEAST
+const HOLD = Math.sqrt(KEEP);                           // (the same in pixels of height, for a level held to how tall its members may stand: px)
 const TIER = [.5, .75, 1, 1];                           // how tall a member counts as, by quality tier (as human().see())
 const CAP_NEAR = 15;   // (WebGPU, sun mask: members nearer than this keep a real shadow; their level's further members too)
 const M4 = new Matrix4(), INV = new Matrix4(), PS = new Matrix4(), FR = new Frustum(), BALL = new Sphere(), V = new Vector3();
@@ -173,14 +174,20 @@ function shaded(C, W, mine, seen) {
 }
 const trisOf = g => (g.index ? g.index.count : g.attributes.position.count) / 3;
 // A coarser shape from a crowd's shape: the same points (the same lists on the chip), about `keep` of its triangles,
-// material by material. null if the simplifier is not in yet.
-function thinned(geo, keep) {
+// material by material. null if the simplifier is not in yet. err: 0 keeps each piece's edges where they are; otherwise
+// the most its surface may move, in metres, with `loose` its edges free to slide ('seams') or its points merged on a grid ('grid':
+// sloppy, for a shape of many small pieces that a member a few pixels tall draws as one); null if that is more than err
+function thinned(geo, keep, err = 0, loose = 'seams') {
   const P = geo.attributes.position, ix = geo.index?.array; if (!ix) return null;
   const pos = P.isInterleavedBufferAttribute || P.itemSize !== 3 || !(P.array instanceof Float32Array) ? Float32Array.from({ length: P.count * 3 }, (_, i) => P.getComponent(i / 3 | 0, i % 3)) : P.array;
   const groups = geo.groups.length ? geo.groups : [{ start: 0, count: ix.length, materialIndex: 0 }], parts = []; let n = 0;
   try {
+    var scale = err && MeshoptSimplifier.getScale(pos, 3), rel = err && err / scale, me = 0;   // (the simplifier's errors are of the shape's size)
     for (const g of groups) {
-      const sub = Uint32Array.from(ix.subarray(g.start, g.start + g.count)), [res] = MeshoptSimplifier.simplify(sub, pos, 3, Math.max(3, Math.floor(sub.length * keep / 3) * 3), 1, ['LockBorder']);
+      const sub = Uint32Array.from(ix.subarray(g.start, g.start + g.count)), to = Math.max(3, Math.floor(sub.length * keep / 3) * 3);
+      const [res, e] = !err ? MeshoptSimplifier.simplify(sub, pos, 3, to, 1, ['LockBorder']) : loose === 'grid' ? MeshoptSimplifier.simplifySloppy(sub, pos, 3, null, to, rel)
+        : MeshoptSimplifier.simplify(sub, pos, 3, to, rel, ['Permissive']);
+      if (err && e > rel) return null; me = Math.max(me, e);
       parts.push({ res, start: n, materialIndex: g.materialIndex }); n += res.length;
     }
   } catch (_) { return null; }
@@ -188,7 +195,7 @@ function thinned(geo, keep) {
   for (const p of parts) { out.set(p.res, p.start); if (geo.groups.length) o.addGroup(p.start, p.res.length, p.materialIndex); }
   o.setIndex(new BufferAttribute(out, 1));
   for (const k in geo.attributes) if (!geo.attributes[k].data?.isInstancedInterleavedBuffer) o.setAttribute(k, geo.attributes[k]);
-  o.instanceCount = 0; o.boundingSphere = new Sphere(new Vector3(), 1e-3);
+  o.instanceCount = 0; o.boundingSphere = new Sphere(new Vector3(), 1e-3); if (err) o.loose = me * scale;
   return o;
 }
 // Where a shape's points are in one row of a kind's moves, worked out here as the shader does it: [x0, y0, z0, x1, y1, z1].
@@ -248,13 +255,25 @@ export class Crowd {
     const group = this.group = new Group(); group.name = 'gs-crowd'; this.scene.add(group); (this.scene.userData.gsPosed ||= new Set()).add(this);
     this.kinds = baked.map(b => {
       // its shapes, finest first: the figure's own levels of detail, with more made between any two of them over four times apart
-      // in triangles, and after its last down to about 500 (a figure's own coarsest is made for a squad, not for hundreds a few pixels tall)
-      const seen = new Map(), own = b.meshes.map((m, i) => ({ geo: crowdGeo(m.geometry, seen), material: m.material, own: i })), shapes = [];
+      // in triangles, and after its last down to about LAST (a figure's own coarsest is made for a squad, not for hundreds a few pixels tall).
+      // It is thinned with each piece's edges held; that stops at 700 to 1,200 triangles for a dressed figure of 40 to 70 pieces split at
+      // every seam (which a member 40 pixels tall draws at under a pixel a triangle), so the coarser ones after it are held by how far
+      // they moved its surface instead
+      const tall = Math.max(.2, b.box[4] - Math.min(0, b.box[1])), seen = new Map(), own = b.meshes.map((m, i) => ({ geo: crowdGeo(m.geometry, seen), material: m.material, own: i })), shapes = [];
       own.forEach((o, i) => {
         shapes.push(o);
         const next = own[i + 1], t = trisOf(o.geo), to = next ? trisOf(next.geo) : t > LAST * 2 ? LAST : 0; let from = o, tt = t;
-        while (to && tt / to > APART) { const g = thinned(from.geo, Math.sqrt(to / tt)); if (!g || trisOf(g) > tt * .8) break; from = { geo: g, material: o.material, own: -1 }; tt = trisOf(g); shapes.push(from); }
-        if (!next && to && tt > to * 1.5) { const g = thinned(from.geo, to / tt); if (g && trisOf(g) < tt * .8) shapes.push({ geo: g, material: o.material, own: -1 }); }
+        const thin = k => { const g = thinned(from.geo, k); return g && trisOf(g) <= tt * .8 ? g : null; };
+        while (to && tt / to > APART) { const g = thin(Math.sqrt(to / tt)); if (!g) break; from = { geo: g, material: o.material, own: -1 }; tt = trisOf(g); shapes.push(from); }
+        if (!next && to && tt > to * 1.5) { const g = thin(to / tt); if (g) { from = { geo: g, material: o.material, own: -1 }; tt = trisOf(g); shapes.push(from); } }
+        // then coarser still from the figure's own last shape, its edges let slide or its points merged on a grid, whichever moves its
+        // surface less: each such level is drawn only for a member short enough on screen that its surface moved under half a pixel (px)
+        for (let px = Infinity; !next && tt > LEAST * 1.5;) {
+          const n = Math.max(LEAST, tt / 1.8), lim = tall * .1, a = thinned(o.geo, n / t, lim, 'seams'), b = thinned(o.geo, n / t, lim, 'grid');
+          const g = [a, b].filter(g => g && trisOf(g) <= tt * .8).sort((x, y) => x.loose - y.loose)[0]; if (!g) break;
+          const p = .5 * tall / Math.max(1e-4, g.loose);
+          if (p >= px) break; px = p; tt = trisOf(g); shapes.push({ geo: g, material: o.material, own: -1, px });
+        }
       });
       // h: how tall it stands; r: a ball round it whatever its move (a stride reaches further than it stands); w: how thick it is, for ray()
       const [x0, y0, z0, x1, y1, z1] = b.box, h = Math.max(.2, y1 - Math.min(0, y0)), ex = x1 - x0, ez = z1 - z0, r = Math.hypot(h / 2, Math.max(ex, ez) / 2) * 1.5;
@@ -266,19 +285,21 @@ export class Crowd {
         mesh.customDepthMaterial = depth; mesh.customDistanceMaterial = dist;
         // (its ball is kept round the members it draws, and it says when they moved: hd3d.js shadowLights; the rest is for big still meshes)
         Object.assign(mesh.userData, { gsMoved: 0, gsBall: true, noBatch: true, noLod: true, noOcclude: true, noContact: true, detail: false });
-        const lv = { mesh, geo, n: 0, cap: 0, buf: null, a: null, held: -1, tris: trisOf(geo), draws: Array.isArray(s.material) ? Math.max(1, geo.groups.length) : 1 };
+        const lv = { mesh, geo, n: 0, cap: 0, buf: null, a: null, held: -1, tris: trisOf(geo), px: s.px || Infinity, draws: Array.isArray(s.material) ? Math.max(1, geo.groups.length) : 1 };
         // WebGL: drawn with a material that is not the crowd's (a pass that draws everything with one material of its own), every
         // member would stand unposed at the middle of the world: it draws nothing then. (WebGPU hands such a pass the crowd's own nodes.)
         mesh.onBeforeRender = (r, sc, cam, g, m) => { if (r.isWebGLRenderer && !m.userData.gsCrowd) { lv.held = g.instanceCount; g.instanceCount = 0; } };
         mesh.onAfterRender = (r, sc, cam, g) => { if (lv.held >= 0) { g.instanceCount = lv.held; lv.held = -1; } };
         this.grow(lv, 64); k.levels.push(lv); group.add(mesh);
       }
+      // (the levels held to half a pixel cast as the edge-held one before them: a near member at any of them, and all of them cast)
+      { let b = 0; k.levels.forEach((l, i) => { if (l.px === Infinity) b = i; l.base = b; }); }
       // the shadow body (as each gs.models.human has, shadowBody): every member whose level casts, in the shape after the kind's
-      // coarsest own one (a person's: about 1,000 triangles), in one material, on a layer only the passes that draw shadow
+      // coarsest own one with its edges held (a person's: about 1,000 triangles), in one material, on a layer only the passes that draw shadow
       // casters see; the levels shown then cast nothing. A member close up went into every shadow map and every part of one
       // whole, to fill a few texels.
       if (this.shadows) {
-        const last = k.levels[Math.min(k.levels.length - 1, k.own[k.own.length - 1] + 1)], g0 = last.geo, geo = new InstancedBufferGeometry();
+        const o1 = k.own[k.own.length - 1], last = k.levels[o1 + 1]?.px === Infinity ? k.levels[o1 + 1] : k.levels[o1], g0 = last.geo, geo = new InstancedBufferGeometry();
         if (g0.index) geo.setIndex(g0.index);
         for (const n in g0.attributes) if (!n.startsWith('gs') || n === 'gsSkinI' || n === 'gsSkinW' || n === 'gsPart') geo.setAttribute(n, g0.attributes[n]);
         geo.boundingSphere = new Sphere(); geo.instanceCount = 0;
@@ -356,7 +377,8 @@ export class Crowd {
     const caps = !!this.view.gsCapsules && this.shadows, near2 = CAP_NEAR * CAP_NEAR;
     for (const k of this.kinds) for (const lv of k.levels) { lv.n = 0; lv.near = false; }
     this.capN = 0;
-    let fr = null, cx = 0, cy = 0, cz = 0, pxAt1 = 1;
+    // (a level held to half a pixel is held to the picture's own pixels: those of the final picture, an upscaled one's too)
+    let fr = null, cx = 0, cy = 0, cz = 0, pxAt1 = 1; const real = (HD.info.oh || HD.info.rh || NOMINAL) / NOMINAL;
     if (cam) {
       cam.updateMatrixWorld(); PS.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); fr = FR.setFromProjectionMatrix(PS, cam.coordinateSystem, cam.reversedDepth).planes;
       const e = cam.matrixWorld.elements; cx = e[12]; cy = e[13]; cz = e[14];
@@ -382,9 +404,9 @@ export class Crowd {
       // how finely: the coarsest level with triangles enough for how tall it stands on screen (one already in use is kept a little longer, so none flickers between two)
       const px = k.h * s * pxAt1 / Math.max(.1, Math.sqrt(d2)), L = k.levels, want = px * px * FINE; let lv = L.length - 1;
       if (this.lod != null) lv = k.own[Math.max(0, Math.min(k.own.length - 1, this.lod | 0))];
-      else { const lo = this.minLod > 0 ? (k.own[Math.min(k.own.length - 1, this.minLod | 0)] ?? 0) : 0; while (lv > lo && L[lv].tris < want) lv--; if (lv > c.lv && c.lv >= lo) { let l2 = lv; while (l2 > c.lv && L[l2].tris < want * KEEP) l2--; lv = l2; } }
+      else { const lo = this.minLod > 0 ? (k.own[Math.min(k.own.length - 1, this.minLod | 0)] ?? 0) : 0; const pr = c.px = px * real; while (lv > lo && (L[lv].tris < want || pr > L[lv].px)) lv--; if (lv > c.lv && c.lv >= lo) { let l2 = lv; while (l2 > c.lv && (L[l2].tris < want * KEEP || pr * HOLD > L[l2].px)) l2--; lv = l2; } }
       c.lv = lv;
-      const T = k.levels[lv]; if (caps && d2 < near2) T.near = true; if (T.n >= T.cap) this.grow(T, Math.max(T.cap * 2, 2 ** Math.ceil(Math.log2(this.list.length))));   // (room for them all at once: a list that grows leaves its old one on the chip)
+      const T = k.levels[lv]; if (caps && d2 < near2) k.levels[T.base].near = true; if (T.n >= T.cap) this.grow(T, Math.max(T.cap * 2, 2 ** Math.ceil(Math.log2(this.list.length))));   // (room for them all at once: a list that grows leaves its old one on the chip)
       // its numbers: where and which way, the two rows and how far between them, how big; its colour; and the same as the last frame drew them
       const a = T.a, o = T.n++ * STRIDE; let rowA, rowB, mix;
       if (c.fade < 1) { const t = c.fade; rowA = c.from; rowB = rowOf(m, p.phase, true); mix = t * t * (3 - 2 * t); }
@@ -401,7 +423,7 @@ export class Crowd {
     I.draws = 0; I.triangles = 0; I.levels.length = 0;
     for (const k of this.kinds) for (let li = 0; li < k.levels.length; li++) {
       const lv = k.levels[li], n = lv.n, a = lv.a; lv.geo.instanceCount = n; lv.mesh.visible = n > 0; I.levels[li] = (I.levels[li] || 0) + n;
-      const cast = this.shadows && (!caps || lv.near), own = cast && !(k.body && HD.shadowBody !== false);   // (with the shadow body it casts for them: below)
+      const cast = this.shadows && (!caps || k.levels[lv.base].near), own = cast && !(k.body && HD.shadowBody !== false);   // (with the shadow body it casts for them: below)
       lv.casts = cast;
       if (lv.mesh.castShadow !== own) { lv.mesh.castShadow = own; lv.mesh.userData.gsMoved++; }
       if (!n) continue;

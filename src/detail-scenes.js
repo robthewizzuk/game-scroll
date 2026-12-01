@@ -1457,7 +1457,7 @@ function opencity({ gs, HD, size }) {
   v.air({ haze: .0006, colour: '#9aa6bc' });
   const sky = new gs.sky.Sky(v, { time: 13, speed: 0, stars: 200, sun, physical: true, fog: true, env: true });
   // (what v.look('city night') changes, as the scene sets it by day: put back for the runs by day after a night run)
-  const DAY_LOOK = Object.fromEntries(['exposure', 'bloom', 'glare', 'shafts', 'envI', 'grade', 'lut', 'lutAmount', 'flare', 'film', 'autoExposure', 'beams'].map(n => [n, v[n]]));
+  const DAY_LOOK = Object.fromEntries(['exposure', 'bloom', 'glare', 'shafts', 'envI', 'grade', 'lut', 'lutAmount', 'flare', 'star', 'film', 'autoExposure', 'beams'].map(n => [n, v[n]]));
   const { world: _w, sun: _s, ...AIR0 } = v._air, DAY_AIR = { ...AIR0, colour: v._air.colour && '#' + v._air.colour.getHexString(), sunColour: v._air.sunColour && '#' + v._air.sunColour.getHexString() };
   const blocks = size < .15 ? 2 : size < .3 ? 3 : Math.max(4, Math.round(10 * Math.sqrt(k))), busy = 1.3 * k, SPEED = 16, BACK = [12, 21, 30];
   const car = vehicle('car', { style: 'sports', seed: 11, colour: '#c8321e' }), chasers = BACK.map((_, i) => vehicle('car', { style: 'saloon', seed: 40 + i, colour: '#e8e8ea' }));

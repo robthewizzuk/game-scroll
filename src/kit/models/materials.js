@@ -69,7 +69,7 @@ export function material(nameOrGraph, o = {}) {
   const look = lookOf(nameOrGraph, o), set = bakeSet(nameOrGraph, look, Math.max(64, Math.min(1024, size)), seed), t = set.repeat(repeat[0], repeat[1]);
   if (R.emissive && rest.glow === undefined) { rest.glow = look.glowAmt ?? 1.6; rest.glowCol ??= '#ffffff'; }
   else if (!R.emissive && rest.glow && !rest.glowCol) { rest.glowCol = look.colour || '#ffffff'; }
-  const m = pbr('#ffffff', { rough: 1, metal: 1, tex: t, depth, ...rest });
+  const m = pbr('#ffffff', { rough: 1, metal: 1, tex: t, depth, ...(R.grating && rest.grating === undefined ? { grating: R.grating } : {}), ...rest });
   m.name = 'models:' + nameOrGraph;
   // (a recipe with no metal in it has a metal picture of zeros: not read. On WebGPU a shader may read 16 pictures and a scene's lights, sky
   // and air take up to 12 of them, so each one a material does without is one the scene can have: detail-test's pictures page)
