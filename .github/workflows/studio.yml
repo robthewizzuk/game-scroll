@@ -1,9 +1,8 @@
 # The studio (docs/studio.md) on GitHub's machines: long studio runs go here, from a pushed branch, as Rob asked of long runs.
 # Run by hand (Actions > Studio > Run workflow, or the REST call in docs/studio.md) with any studio command, e.g.
 # "people", "people --flaws", "clip stop,walkaway street=37", "compare people street=33 cams=seat,hem". What it makes is kept as
-# the run's artifact "studio-out" for 14 days. On a pull request that changes how people are built, it draws the quick people sheet
-# and what the fit checks find, for whoever reviews it to look at (it never fails the pull request for how they look: the fit
-# budget in the kit tests is the check).
+# the run's artifact "studio-out" for 14 days. It does not run on pull requests by itself: the quick sheet took 26 minutes there,
+# and Rob wants PR checks short (the fit budget in the kit tests is the check; run the sheet by hand on the branch before the PR).
 name: Studio
 
 on:
@@ -12,14 +11,6 @@ on:
       args:
         description: 'a studio command and its arguments (node scripts/studio.mjs <this>)'
         default: 'people --quick'
-  pull_request:
-    paths:
-      - 'src/kit/models/human*.js'
-      - 'src/kit/models/carried.js'
-      - 'src/kit/poses.js'
-      - 'src/kit/follow.js'
-      - 'scripts/studio/**'
-      - '.github/workflows/studio.yml'
 
 permissions:
   contents: read
@@ -42,13 +33,12 @@ jobs:
 
       - name: Run
         env:
-          ARGS: ${{ github.event_name == 'workflow_dispatch' && inputs.args || 'people --quick' }}
+          ARGS: ${{ inputs.args }}
         run: |
           set -o pipefail
           # (the arguments as words, as a shell would split them; ffmpeg is on the runner for clips)
           read -r -a A <<< "$ARGS"
           node scripts/studio.mjs "${A[@]}" --out studio-out 2>&1 | tee studio-out.log
-          if [ "${{ github.event_name }}" = pull_request ]; then node scripts/studio.mjs people --quick --flaws --out studio-out 2>&1 | tee -a studio-out.log; fi
 
       - uses: actions/upload-artifact@v7
         if: always()
