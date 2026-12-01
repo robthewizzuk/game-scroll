@@ -9,7 +9,7 @@
 //   &toward (the game says where the body is turning to: rig.update's toward)
 //   &cmp=lead,plan (each act twice: those parts of the movement off in the row above, on in the row below)
 //   rows may be act:mood~build (walk:tired, walk~old, run~heavy, walk:limp~s7): a mood (manner.js) and a person's build (old, young, heavy,
-//   built, or sN for seed N)
+//   built, or sN for seed N), and %outgoing1+nervy0 a temper (manner.temper: outgoing, nervy, tidy, warm, curious)
 //   &who=human|figure   &seed=3   &street=35 (a person from gs.models.human.street, in street clothes; &strands with their hair's strands)   &from=0&to=1 (the share of each act filmed)   &dbg=6 (numbers every sixth frame on the console: ALLWARN=1)
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
@@ -56,11 +56,12 @@ try {
   const VIEW = { side: [1, .16, .1], three: [.8, .35, .75], front: [.12, .2, 1], back: [.8, .3, -.75], top: [.02, 1, .2] }, view = VIEW[Q.get('view')] || VIEW.three;
   const markGeo = new T.BoxGeometry(.09, .006, .24), markMat = [gs.hd.pbr('#2050c0', { rough: .8 }), gs.hd.pbr('#c03030', { rough: .8 })];
   for (let r = 0; r < rows.length; r++) {
-    const [name, on] = rows[r], [act, mood] = name.split('~')[0].split(':'), A = ACTS[act]; if (!A) throw new Error('no act ' + act + ': ' + Object.keys(ACTS).join(', '));
+    const [full, on] = rows[r], [name, tq] = full.split('%'), [act, mood] = name.split('~')[0].split(':'), A = ACTS[act]; if (!A) throw new Error('no act ' + act + ': ' + Object.keys(ACTS).join(', '));
     const world = new T.Group(); v.scene.add(world);
     const floor = new T.Mesh(new T.BoxGeometry(200, .4, 200), gs.hd.pbr('#7d8274', { rough: .9 })); floor.position.y = -.2 / Math.cos(Math.atan(A.grade || 0)); floor.rotation.x = -Math.atan(A.grade || 0); floor.receiveShadow = true; world.add(floor);
     const body = who === 'human' ? gs.models.human({ ...opts, ...buildOf(name.split('~')[1]) }) : gs.poses.figure({ mat: c => gs.hd.pbr(c) }); world.add(body);
     if (mood && body.rig.manner) body.rig.manner.mood = mood;
+    if (tq && body.rig.manner) body.rig.manner.temper = Object.fromEntries(tq.split(/[+ ]/).filter(Boolean).map(e => [e.replace(/[\d.]+$/, ''), +(e.match(/[\d.]+$/)?.[0] ?? 1)]));   // (walk%outgoing1+nervy0: a temper)
     const rig = body.rig, P = rig.parts;
     if (on != null) for (const k of cmp) { if (k === 'steps') rig.steps = on; else if (k === 'plan') { if (rig.stride) rig.stride.plan = on; } else if (k === 'momentum') rig.momentum = on; else if (k === 'follow') { if (rig.follow) rig.follow.amount = on ? 1 : 0; } else if (rig[k] && typeof rig[k] === 'object' && 'amount' in rig[k]) rig[k].amount = on ? 1 : 0; else rig[k] = on ? (typeof rig[k] === 'number' ? 1 : true) : (typeof rig[k] === 'number' ? 0 : false); }
     const dt = 1 / 60, N = Math.round(A.secs / dt), segs = (A.seg || []).map(([t, s]) => [Math.round(t / dt), s]);
@@ -103,7 +104,7 @@ try {
       by.push(yaw); hy.push(yaw + wrap(hdy - yaw)); ey.push(yaw + wrap(edy - yaw));
       track.push([body.position.x, body.position.z, yaw, hdy, edy]);
       if (stopAt != null && settle == null && speed === 0 && i * dt > stopAt) { const still = !st || (st[0].down && st[1].down); if (still) settle = i * dt; }
-      if (Q.has('dbg') && i % (+Q.get('dbg') || 6) === 0) console.warn(`${name}${on == null ? '' : on ? '+' : '-'} ${(i * dt).toFixed(2)}s v ${speed.toFixed(2)} yaw ${(yaw / D).toFixed(0)} head ${(wrap(hdy - yaw) / D).toFixed(1)} eyes ${(wrap(edy - yaw) / D).toFixed(1)} feet ${st ? st.map(f => (f.down ? 'D' : 'u') + f.sw + ' ' + (Math.hypot(f.T.x - f.F.x, f.T.z - f.F.z) * 100).toFixed(0) + 'cm').join(' ') : ''}${rig.stride ? ` sk ${rig.stride.sk.toFixed(2)} rest ${rig.stride.rx.toFixed(2)},${rig.stride.rz.toFixed(2)} ac ${rig.stride.ac.toFixed(1)} stand ${rig.stride.stand.map(a => a.map(x => x.toFixed(3)).join(',')).join(' ')}` : ''} hips ${P.hips.getWorldPosition(new T.Vector3()).toArray().map(x => x.toFixed(3)).join(' ')}`);
+      if (Q.has('dbg') && i % (+Q.get('dbg') || 6) === 0) console.warn(`${full}${on == null ? '' : on ? '+' : '-'} ${(i * dt).toFixed(2)}s v ${speed.toFixed(2)} yaw ${(yaw / D).toFixed(0)} head ${(wrap(hdy - yaw) / D).toFixed(1)} eyes ${(wrap(edy - yaw) / D).toFixed(1)} feet ${st ? st.map(f => (f.down ? 'D' : 'u') + f.sw + ' ' + (Math.hypot(f.T.x - f.F.x, f.T.z - f.F.z) * 100).toFixed(0) + 'cm').join(' ') : ''}${rig.stride ? ` sk ${rig.stride.sk.toFixed(2)} rest ${rig.stride.rx.toFixed(2)},${rig.stride.rz.toFixed(2)} ac ${rig.stride.ac.toFixed(1)} stand ${rig.stride.stand.map(a => a.map(x => x.toFixed(3)).join(',')).join(' ')}` : ''} hips ${P.hips.getWorldPosition(new T.Vector3()).toArray().map(x => x.toFixed(3)).join(' ')}`);
       const k = shots.indexOf(i);
       if (k >= 0) {
         const near = Q.has('near'), hp = P.hips.getWorldPosition(new T.Vector3()), aim = new T.Vector3(hp.x, (near ? 1.35 : .85) + body.position.y, hp.z), len = Math.hypot(...view), dist = near ? 2.3 : 4.4;
@@ -112,7 +113,7 @@ try {
         sun.follow(hp.x, 0, hp.z);
         for (let n = 0; n < (k ? 2 : 5); n++) { v.t = 0; v.render(cx, cw, ch); await frame(); }
         sx.drawImage(cell, k * cw, r * ch);
-        sx.font = '11px sans-serif'; sx.fillStyle = '#000'; sx.fillText(`${name}${on == null ? '' : on ? ' (on)' : ' (off)'} ${(i * dt).toFixed(2)}s`, k * cw + 4, r * ch + 12);
+        sx.font = '11px sans-serif'; sx.fillStyle = '#000'; sx.fillText(`${full}${on == null ? '' : on ? ' (on)' : ' (off)'} ${(i * dt).toFixed(2)}s`, k * cw + 4, r * ch + 12);
       }
     }
     // the plan from above: the path, the footprints, and every quarter second the way the body, head and eyes point
@@ -129,12 +130,12 @@ try {
         const [x, z, b, h, e] = track[j], ray = (a, l, col) => { sx.strokeStyle = col; sx.beginPath(); sx.moveTo(X(x), Y(z)); sx.lineTo(X(x + Math.sin(a) * l), Y(z + Math.cos(a) * l)); sx.stroke(); };
         ray(b, .35, '#777'); ray(h, .5, '#2a6ad0'); ray(e, .65, '#d03a2a');
       }
-      sx.fillStyle = '#000'; sx.font = '11px sans-serif'; sx.fillText(`${name}${on == null ? '' : on ? ' on' : ' off'}: ${steps} steps`, ox + 4, oy + 12);
+      sx.fillStyle = '#000'; sx.font = '11px sans-serif'; sx.fillText(`${full}${on == null ? '' : on ? ' on' : ' off'}: ${steps} steps`, ox + 4, oy + 12);
     }
     // how far ahead of the body the head and the eyes turned, and how much sooner (the shift that best lines each up with the body's own turning)
     const lead = (a, b) => { let best = Infinity, bl = 0; for (let L = -30; L <= 30; L++) { let sum = 0, n = 0; for (let j = Math.max(0, -L); j < a.length && j + L < a.length; j++) { const d = a[j] - b[j + L]; sum += d * d; n++; } if (sum / n < best - 1e-9) { best = sum / n; bl = L; } } return bl * dt * 1000; };
     const most = arr => Math.max(...arr.map((h, j) => Math.abs(h - by[j]))) / D, turned = Math.max(...by) - Math.min(...by) > 20 * D;
-    info.push(`${name}${on == null ? '' : on ? ' (on)' : ' (off)'}: ${steps} steps; planted feet slid ${(slide * 100).toFixed(1)} cm (${(slide * 100 / Math.max(.5, moved)).toFixed(2)} cm a metre over ${moved.toFixed(2)} m); head up to ${most(hy).toFixed(1)} deg off the body${turned ? `, ${lead(hy, by).toFixed(0)} ms ahead` : ''}; eyes ${most(ey).toFixed(1)} deg${turned ? `, ${lead(ey, by).toFixed(0)} ms ahead` : ''}${stopAt != null ? `; stop asked at ${stopAt.toFixed(2)}s, last footfall ${lastFall?.toFixed(2) ?? '-'}s, settled ${settle?.toFixed(2) ?? '-'}s` : ''}; ${(cost / N).toFixed(3)} ms a frame`);
+    info.push(`${full}${on == null ? '' : on ? ' (on)' : ' (off)'}: ${steps} steps; planted feet slid ${(slide * 100).toFixed(1)} cm (${(slide * 100 / Math.max(.5, moved)).toFixed(2)} cm a metre over ${moved.toFixed(2)} m); head up to ${most(hy).toFixed(1)} deg off the body${turned ? `, ${lead(hy, by).toFixed(0)} ms ahead` : ''}; eyes ${most(ey).toFixed(1)} deg${turned ? `, ${lead(ey, by).toFixed(0)} ms ahead` : ''}${stopAt != null ? `; stop asked at ${stopAt.toFixed(2)}s, last footfall ${lastFall?.toFixed(2) ?? '-'}s, settled ${settle?.toFixed(2) ?? '-'}s` : ''}; ${(cost / N).toFixed(3)} ms a frame`);
     if (Object.keys(swung).length) info.push(`  swung (most, deg fore-aft / side, mm up-down): ${Object.entries(swung).map(([k, m]) => `${k} ${(m[0] / D).toFixed(1)}/${(m[1] / D).toFixed(1)}/${(m[2] * 1000).toFixed(1)}`).join(', ')}`);
     v.scene.remove(world);
   }
