@@ -78,6 +78,7 @@ import { human } from './models/human.js';
 import { vehicle } from './models/vehicles.js';
 import { tree as modelTree, loadTrees, treesIn } from './models/trees.js';
 import { PLANT_KINDS } from './models/plants.js';
+import { solidify, solidFrom } from './models/solid-cards.js';
 
 /* ---------- looks ---------- */
 
@@ -894,15 +895,18 @@ function plantKind(props, name, kind, { height, far = null, pm, capacity = 128, 
   let tick = null;
   g.children.forEach((m, i) => {
     if (!m.isMesh) return;
-    const n = i === 0 ? name : name + '~' + m.name, geo = m.geometry.clone();
-    if (geo.attributes.color === undefined && m.material.vertexColors) { const c = new Float32Array(geo.attributes.position.count * 3).fill(1); geo.setAttribute('color', new BufferAttribute(c, 3)); }
+    // (solid leaves, solid-cards.js: the simpler copies are made from the cards they were cut from, then cut again, more coarsely
+    // the further off they are drawn: level 1, 2)
+    const n = i === 0 ? name : name + '~' + m.name, from = solidFrom(m.geometry), white = g => { if (g.attributes.color === undefined && m.material.vertexColors) g.setAttribute('color', new BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3)); return g; };
+    const geo = white(m.geometry.clone()), cards = from ? white(from.cards.clone()) : geo;
     // (EZ-Tree's leaves are cards in fours, thinned whole; a plant's own leaves and every trunk are simplified)
-    const fewer = (keep, leafKeep) => m.name === 'leaves' && !PLANT_KINDS.includes(kind) && geo.attributes.position.count % 8 === 0 ? thinLeaves(geo, leafKeep) : simplify(geo, m.name === 'leaves' ? leafKeep : keep, { border: false });
+    const thin = (keep, leafKeep) => m.name === 'leaves' && !PLANT_KINDS.includes(kind) && cards.attributes.position.count % 8 === 0 ? thinLeaves(cards, leafKeep) : simplify(cards, m.name === 'leaves' ? leafKeep : keep, { border: false });
+    const fewer = (keep, leafKeep, level = 1) => { const c = thin(keep, leafKeep); return from ? solidify(c, from.tex, from.pic, level) || NOTHING : c; };
     // (and past GROWN.plain, a few pixels high, the plain shape: no switch to see there)
     // (an EZ-Tree tree is 20,000 triangles whole: its first simpler copy comes at 20 m, as it does without grown, fewer but bigger leaves)
     const ez = !PLANT_KINDS.includes(kind), near = ez ? GROWN.ezNear : GROWN.near;
-    const lod = grown ? [[near, fewer(...(ez ? GROWN.ezMid : GROWN.mid))], [GROWN.far, fewer(...(ez ? GROWN.ezLow : GROWN.low))], [GROWN.plain, ...(i === 0 && far ? [shaped(far).geo.clone(), pm] : [NOTHING])]] : i === 0 && far ? [[70, shaped(far).geo.clone(), pm]] : [[70, NOTHING]];
-    if (mid && !grown) lod.unshift([20, m.name === 'leaves' ? thinLeaves(geo, .3) : simplify(geo, .12)]);
+    const lod = grown ? [[near, fewer(...(ez ? GROWN.ezMid : GROWN.mid), 1)], [GROWN.far, fewer(...(ez ? GROWN.ezLow : GROWN.low), 2)], [GROWN.plain, ...(i === 0 && far ? [shaped(far).geo.clone(), pm] : [NOTHING])]] : i === 0 && far ? [[70, shaped(far).geo.clone(), pm]] : [[70, NOTHING]];
+    if (mid && !grown) lod.unshift([20, m.name === 'leaves' ? (from ? solidify(thinLeaves(cards, .3), from.tex, from.pic, 1) || NOTHING : thinLeaves(cards, .3)) : simplify(geo, .12)]);
     props.kind(n, geo, m.material, { capacity, lod, shadows: m.castShadow }); names.push(n);
     if (m.onBeforeRender && !tick) tick = m.onBeforeRender;
   });

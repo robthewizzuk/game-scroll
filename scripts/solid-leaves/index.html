@@ -1,0 +1,97 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#222">
+<script type="module">
+// Leaves as cut-outs and as solid shapes (src/kit/models/solid-cards.js), side by side, for scripts/solid-leaves.cjs: a row for each
+// tree or plant, and for each view the cut-out cards then the solid shapes. It notes each one's triangles, and the pixels the
+// leaves cost in each view: how many pixels their draws cover in all (every layer: what a chip shades when the leaves can't
+// fill its early depth test, as cut-outs can't), and how many are seen (what it shades when they can, as solid ones do).
+//   ?kinds=oak,ash,aspen,bush,pine,palm,fan,banana,fern,taro,reeds,flowers,lily,cypress,ivy,weeds   &views=near,mid   &cell=300x300   &gpu
+import gs, { loadParts } from '../../src/gamescroll.js';
+import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
+import { SOLID_LEAVES, solidFrom } from '../../src/kit/models/solid-cards.js';
+const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
+setGpuPick(GPU ? 'webgpu' : 'webgl');
+try {
+  await loadParts();
+  if (GPU && !await prepareGPU()) throw new Error('WebGPU did not start in this browser');
+  const T = gs.THREE, frame = () => new Promise(r => requestAnimationFrame(r));
+  const ALL = 'oak,ash,aspen,bush,pine,palm,fan,banana,fern,taro,reeds,flowers,lily,cypress,ivy,weeds';
+  const kinds = (Q.get('kinds') || ALL).split(','), views = (Q.get('views') || 'near,mid').split(','), [cw, ch] = (Q.get('cell') || '300x300').split('x').map(Number);
+  window.__hd.force = 2; window.__hd.upscale = false; window.__hd.hold = false;
+  const cell = document.createElement('canvas'); cell.width = cw; cell.height = ch; const cx = cell.getContext('2d');
+  const sheet = document.createElement('canvas'); sheet.width = cw * views.length * 2; sheet.height = ch * kinds.length; const sx = sheet.getContext('2d'); document.body.append(sheet);
+  const info = [], rows = [];
+  const v = new gs.hd.HDView({ bg: '#9ab4d0', fog: 0, env: .6, amb: .55 });
+  const sun = gs.hd.sun('#fff2d8', 2.4, 30, [.5, .8, -.6]); v.scene.add(sun, sun.target); v.sun = sun;
+  const sky = new gs.sky.Sky(v, { time: 15, env: true, clouds: .2 });
+  const ground = new T.Mesh(new T.PlaneGeometry(400, 400).rotateX(-Math.PI / 2), gs.hd.pbr('#8a7a5a', { rough: .95 })); ground.receiveShadow = true; v.scene.add(ground);
+  // pixel counts on a plain WebGL renderer of its own: the scene's other things fill the depth first, then the leaves add one to
+  // each pixel they touch (every layer: `all`), and then only where they are the nearest thing (`seen`)
+  const glc = document.createElement('canvas'), gl = new T.WebGLRenderer({ canvas: glc, antialias: false }); gl.setSize(cw, ch, false);
+  const rt = new T.WebGLRenderTarget(cw, ch, { depthBuffer: true }), px = new Uint8Array(cw * ch * 4);
+  const add = new T.MeshBasicMaterial({ color: new T.Color(1 / 255, 0, 0), blending: T.AdditiveBlending, transparent: true, depthWrite: false, side: T.DoubleSide });
+  const sumR = () => { gl.readRenderTargetPixels(rt, 0, 0, cw, ch, px); let s = 0; for (let i = 0; i < px.length; i += 4) s += px[i]; return s; };
+  function count(world, cam) {
+    const leaves = [], other = []; v.scene.traverse(o => { if (o.isMesh && o.visible) (world.getObjectById(o.id) && /leaves|flowers|weeds|moss/.test(o.name) ? leaves : other).push(o); });
+    const vis = new Map(); v.scene.traverse(o => vis.set(o, o.visible));
+    const tints = leaves.filter(o => o.instanceColor).map(o => [o, o.instanceColor]); for (const [o] of tints) o.instanceColor = null;   // (a copy's colour would scale the count)
+    const show = list => { for (const o of [...leaves, ...other]) o.visible = list.includes(o); for (const o of list) { let p = o.parent; while (p) { p.visible = true; p = p.parent; } } };
+    const depthOnly = m => new T.MeshBasicMaterial({ colorWrite: false, side: T.DoubleSide, map: m.alphaTest > 0 ? m.map : null, alphaTest: m.alphaTest || 0 });
+    const run = (list, matOf, clear) => { show(list); const was = list.map(o => o.material); list.forEach(o => { o.material = matOf(o.material); }); gl.setRenderTarget(rt); if (clear) gl.clear(); gl.render(v.scene, cam); list.forEach((o, i) => { if (matOf(was[i]) !== was[i] && o.material !== add) o.material.dispose(); o.material = was[i]; }); };
+    gl.autoClear = false; gl.setClearColor(0x000000, 0); const bg = v.scene.background; v.scene.background = null;
+    run(other, depthOnly, true); run(leaves, () => add, false); const all = sumR();
+    // seen: the leaves' own depth in (cut where they are cut), then one to each pixel where a leaf is the nearest thing
+    run(leaves, depthOnly, false); gl.clear(true, false, false);
+    const eq = m => new T.MeshBasicMaterial({ color: new T.Color(1 / 255, 0, 0), depthFunc: T.EqualDepth, depthWrite: false, side: T.DoubleSide, map: m.alphaTest > 0 ? m.map : null, alphaTest: m.alphaTest || 0 });
+    run(leaves, eq, false); const seen = sumR();
+    for (const [o, b] of vis) o.visible = b; v.scene.background = bg; for (const [o, c] of tints) o.instanceColor = c;
+    return { all, seen };
+  }
+  const triOf = g => (g.index ? g.index.count : g.attributes.position.count) / 3;
+  for (let r = 0; r < kinds.length; r++) {
+    const k = kinds[r], row = { kind: k };
+    for (const solid of [false, true]) {
+      SOLID_LEAVES.on = solid;
+      const world = new T.Group(); v.scene.add(world); let aim, size, tris = 0, leafTris = 0; const t0 = performance.now();
+      if (k === 'ivy') {
+        const house = new T.Mesh(new T.BoxGeometry(6, 4.5, 5).translate(0, 2.25, 0), gs.models.material('brick', { repeat: [3, 2] })); house.castShadow = house.receiveShadow = true; world.add(house); house.updateMatrixWorld();
+        world.add(gs.models.ivy(house, { seed: 1, length: 6, roots: 12 })); aim = [1.5, 1.8, 2.5]; size = 5; if (Q.has('turn')) world.rotation.y = +Q.get('turn');
+      } else if (k === 'weeds') {
+        const wall = new T.Mesh(new T.BoxGeometry(8, 1.2, .3).translate(0, .6, -1.2), gs.models.material('stone', { repeat: [4, 1] })); wall.castShadow = wall.receiveShadow = true; world.add(wall); wall.updateMatrixWorld();
+        world.add(gs.models.weeds({ walls: wall, lines: [[[-4, .3], [-2, .1], [0, .5], [1.5, .2], [4, .6]]], seed: 3 })); aim = [0, .3, 0]; size = 3;
+      } else {
+        const p = gs.models.tree(k, { seed: 1 }); world.add(p);
+        const bb = new T.Box3().setFromObject(p), c = bb.getCenter(new T.Vector3()), sz = bb.getSize(new T.Vector3()); aim = [c.x, c.y, c.z]; size = Math.max(sz.x, sz.y, sz.z, .6);
+      }
+      const ms = performance.now() - t0;
+      if (solid && Q.has('cardsgeo')) world.traverse(o => { const f = o.isMesh && solidFrom(o.geometry); if (f) o.geometry = f.cards; });   // (debug: the solid material on the cards)
+      if (solid && Q.has('nogrow')) world.traverse(o => { if (o.isMesh && o.material.defines?.LK_GROW !== undefined) { delete o.material.defines.LK_GROW; o.material.needsUpdate = true; } });
+      if (Q.has('noshadow')) world.traverse(o => { if (/leaves|flowers|weeds|moss/.test(o.name)) o.castShadow = false; });
+      if (Q.has('still')) v.t = 0;
+      let cutLeaves = false;
+      world.traverse(o => { if (!o.isMesh) return; const n = triOf(o.geometry) * (o.isInstancedMesh ? o.count : 1); tris += n; if (/leaves|flowers|weeds|moss/.test(o.name)) { leafTris += n; if (o.material.alphaTest > 0) cutLeaves = true; } });
+      const side = row[solid ? 'solid' : 'cut'] = { tris, leafTris, cutLeaves, ms: Math.round(ms), views: {} };
+      for (let c = 0; c < views.length; c++) {
+        const view = views[c], d = size * (view === 'near' ? .55 : 1.6);
+        v.cam.fov = 50; v.cam.aspect = cw / ch; v.cam.near = .05; v.cam.far = 500; v.cam.updateProjectionMatrix();
+        v.cam.position.set(aim[0] + d * .7, aim[1] + d * (view === 'near' ? .05 : .2), aim[2] + d * .75); v.cam.lookAt(...aim); v.cam.updateMatrixWorld();
+        sun.follow(aim[0], 0, aim[2]); v.t = Q.has("still") ? 0 : 2; sky.update(1 / 30);
+        v.cut?.();
+        for (let n = 0; n < (c || solid ? 3 : 6); n++) { v.render(cx, cw, ch); await frame(); }
+        // (frame time: the mean of a few more frames, the CPU's side of it on this machine's software renderer)
+        const f0 = performance.now(); for (let n = 0; n < 4; n++) { v.render(cx, cw, ch); await frame(); } const fms = (performance.now() - f0) / 4;
+        sx.drawImage(cell, (c * 2 + (solid ? 1 : 0)) * cw, r * ch);
+        sx.font = '12px sans-serif'; sx.fillStyle = '#000'; sx.fillText(`${k} · ${view} · ${solid ? 'solid' : 'cut-out'}`, (c * 2 + (solid ? 1 : 0)) * cw + 4, r * ch + 14);
+        const px = GPU ? null : count(world, v.cam);
+        side.views[view] = { ...px, ms: Math.round(fms) };
+      }
+      v.scene.remove(world);
+    }
+    rows.push(row);
+    const f = n => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(Math.round(n));
+    info.push(`${k}: leaf triangles ${f(row.cut.leafTris)} -> ${f(row.solid.leafTris)} (x${(row.solid.leafTris / Math.max(1, row.cut.leafTris)).toFixed(1)}), made in ${row.solid.ms} ms` +
+      views.map(vw => { const a = row.cut.views[vw], b = row.solid.views[vw]; return a.all == null ? ` · ${vw} frame ${a.ms} -> ${b.ms} ms` : ` · ${vw}: leaf pixels drawn ${f(a.all)} (seen ${f(a.seen)}) -> solid ${f(b.all)} (seen ${f(b.seen)}), shaded ${f(a.all)} -> ${f(row.solid.cutLeaves ? b.all : b.seen)} (${(100 - (row.solid.cutLeaves ? b.all : b.seen) / Math.max(1, a.all) * 100).toFixed(0)}% fewer${row.solid.cutLeaves ? ', still cut-outs' : ''}); frame ${a.ms} -> ${b.ms} ms`; }).join(''));
+  }
+  SOLID_LEAVES.on = true;
+  window.result = { sheet: sheet.toDataURL(), info, rows, backend: window.__hd.info.backend };
+} catch (e) { window.result = { error: String(e && e.stack || e) }; }
+</script>

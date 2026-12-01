@@ -73,6 +73,7 @@ import { ShadowTiles, TILES } from './shadow-tiles.js';
 import { LampPool, lampLightAt } from './lamps.js';
 import { binCapsules } from './sunmask.js';
 import { Caustic } from './caustics.js';
+import { SOLID_LEAVES } from './models/solid-cards.js';
 import { OCC_BIT, occludeFrame, hideNow, showAll, copiesHidden, occlusionNow, depthBack, occludeDrop, DepthMeter } from './occlude.js';
 import { DetailMesh, DETAIL, clustersFor, clustersNow, canCluster, partsOf, cutTwin, cutUpdate, headsOf, drawnOf, levelsFor, levelGeometry, frame as detailFrame, tick as detailTick, stats as detailStats, drawnTris } from './detail.js';
 import { own } from './cleanup.js';
@@ -255,16 +256,18 @@ const Q = { gsum: 0, gcnt: 0, gmax: 0, tier: 2, lvl: 0, out: 0, outCeil: 0, cw: 
 // step, in FX_ORDER, before the resolution does. Climbing back is the other way round: once the resolution
 // is full again, the last effect stepped down comes back first. Where a game settles is kept with its tier
 // and resolution.
-const FXS = { ao: [1, .7, .5], bloom: [1, .7, .5], reflections: [1, .7, .5], 'volumetric light': [1, .7, .5], 'light shafts': [1, .7, .5], 'sun mask': [1, .7, .5] };
+const FXS = { ao: [1, .7, .5], bloom: [1, .7, .5], reflections: [1, .7, .5], 'volumetric light': [1, .7, .5], 'light shafts': [1, .7, .5], 'sun mask': [1, .7, .5], 'bounce light': [1, .7, .5] };
 // Which to step is a rate-distortion choice, as a video encoder makes one (Rob's pick 8 of 2026-11-15): the chip time a
 // step saves for the picture it costs. FX_SEEN is what each step costs the picture, measured on eight test scenes on
 // WebGPU with the camera still (scripts/detail-test, each effect at .7 and .5 against its full size, as a share of the
 // difference between two full-size frames a moment apart: 0 is lost in that, 1 is as much again). Bloom's smaller
 // sizes showed plainly where it is strong (the hall's lamps, the embers: 1.7 to 2.4 at .7, 6.6 to 9.6 at .5); every
 // other effect's were lost in the frame-to-frame difference everywhere. So bloom, the cheapest, steps last.
-const FX_SEEN = { ao: [0, .05, .1], bloom: [0, 2, 8], reflections: [0, .05, .1], 'volumetric light': [0, .05, .1], 'light shafts': [0, .05, .1], 'sun mask': [0, .05, .1] };
+// (bounce light: the radiance cascades' probes further apart, 8 pixels to 11 and 16, measured the same way on the cascades page's
+// room, 240 x 320: 5.6 and 11.8. It shows, nearly as bloom does, so it steps late)
+const FX_SEEN = { ao: [0, .05, .1], bloom: [0, 2, 8], reflections: [0, .05, .1], 'volumetric light': [0, .05, .1], 'light shafts': [0, .05, .1], 'sun mask': [0, .05, .1], 'bounce light': [0, 6, 12] };
 const FX_SEEN_MIN = .25;   // (a step that shows nothing measurable still counts as this much: saved time decides between those)
-const FX_ORDER = ['ao', 'reflections', 'sun mask', 'volumetric light', 'light shafts', 'bloom'];   // (without the chip's times: by the same measure, the costliest that shows least first)
+const FX_ORDER = ['ao', 'reflections', 'sun mask', 'volumetric light', 'light shafts', 'bounce light', 'bloom'];   // (without the chip's times: by the same measure, the costliest that shows least first)
 const FX_SHARE = .12, FX_MS = .5;
 let fxOn = new Set();   // the effects the last frame drew (the frame sets it)
 const FX_FRAME = new Set();   // (the one a frame fills: not a new one a frame)
@@ -587,16 +590,17 @@ const SHINY_HOLD = 5000;   // ms the reflection pass stays in the chain after th
 /** Whether a real face's skin (pbr sss.skin) has been made: the chain then carries light on under skin (hd3d-gpu.js skinStage). */
 let skinMade = false;
 /**
- * Which of three's own bounce light passes v.liveBounce asks for (pure: tests): 'screen' (SSGI), 'voxel' (VXGI) or null.
- * 'traced' asks for neither: its light is the traced grid's (HDView.bounceGrid). Where that isn't lit (traced: false),
- * the one its `fallback` names takes its place, or none.
+ * Which of the chain's bounce light passes v.liveBounce asks for (pure: tests): 'screen' (three's SSGI), 'voxel' (three's
+ * VXGI), 'cascades' (screen-space radiance cascades, hd3d-gpu-cascades.js) or null. 'traced' asks for none: its light is
+ * the traced grid's (HDView.bounceGrid). Where that isn't lit (traced: false), the one its `fallback` names takes its
+ * place, or none.
  */
 export function liveBounceKind(lb, traced = false) {
   if (!lb) return null;
   const k = typeof lb === 'string' ? lb : lb.kind;
-  if (k !== 'traced') return k === 'voxel' ? 'voxel' : 'screen';
+  if (k !== 'traced') return k === 'voxel' || k === 'cascades' ? k : 'screen';
   const f = traced ? null : lb.fallback;
-  return f === 'screen' || f === 'voxel' ? f : null;
+  return f === 'screen' || f === 'voxel' || f === 'cascades' ? f : null;
 }
 // what the phone and driver steering list says for this device and the game on screen (src/steer.js): a highest tier,
 // no ray tracing, no half precision, a game kept on WebGL
@@ -634,6 +638,8 @@ export const HD = {
   hdrSmall: true,
   /** Still scenery drawn from render bundles on WebGPU (still.js): what keeps still is recorded by area once and replayed. false: every thing draws itself. info.bundled / info.bundles: things and areas in bundles last frame. */
   bundle: true,
+  /** Leaves, fronds, ferns, flowers and weeds (gs.models trees, plants, ivy, weeds) drawn as solid shapes cut to their pictures (models/solid-cards.js), so a phone chip's early depth test stays on; false: as cut-out cards, for plants made from then on, to compare. */
+  get solidLeaves() { return SOLID_LEAVES.on; }, set solidLeaves(on) { SOLID_LEAVES.on = on !== false; },
   /** Detail levels fade into each other (lod-fade.js: people, animals, and gs.props copies on WebGPU) instead of popping; false: they switch at once. */
   get lodFade() { return FADE.on; }, set lodFade(on) { FADE.on = on !== false; },
   /** How long one fade takes (seconds). */
@@ -748,6 +754,8 @@ export const HD = {
    * and every frame added to the ones before (another number starts it again).
    */
   traced: null, tracePhones: false, traceSunMap: true, traceScreen: false, regenLite: false, traceTris: null, traceShow: false, regen: null, regenRef: false, traceScale: 0,
+  /** Screen-space radiance cascades' bounce light (v.liveBounce = 'cascades'): drawn pixels between its nearest probes (4..32; null: the game's, else 8). Fewer probes cost less and miss small things. */
+  cascadeSpacing: null,
   /**
    * The light cache for the whole world (hd3d-gpu-cache.js; WebGPU, wherever rays are traced): how much bounced light
    * reaches each patch of surface, kept in one table, read by traced reflections' hits, the bounce grid's rays past the
@@ -3988,14 +3996,19 @@ export class HDView {
     // too, false off): once a real face's skin has been made (hd3d-gpu.js skinStage)
     o.skin = skinMade && T.ao > 0 && !this.clearBg && HD.skinScatter !== false && (computer() || HD.skinScatter === true); o.skinReach = HD.skinReach ?? 1;
     HD.info.skinScatter = o.skin;
-    // live bounce light (v.liveBounce, WebGPU, high and ultra): 'screen' (three's SSGI) or 'voxel' (three's VXGI)
+    // live bounce light (v.liveBounce, WebGPU, high and ultra): 'screen' (three's SSGI), 'voxel' (three's VXGI) or 'cascades'
+    // (screen-space radiance cascades: no noise, the same cost every frame, phones too; spacing: pixels between its nearest
+    // probes, reach: how far its rays go, against the default)
     // ('traced' is the traced grid's alone, above. It used to draw three's SSGI as well, always: on top of the grid where
     // rays are traced, in its place where they aren't, which no page said. Now a game that wants a stand-in where rays
     // aren't traced names it, { kind: 'traced', fallback: 'screen' }, and it is drawn only there)
     const lb = this.liveBounce, lbKind = liveBounceKind(lb, wantBounce);
     if (lbKind && T.ao > 0) {
-      const spec = typeof lb === 'string' ? { kind: lb } : lb, gi = this._gi ||= { kind: 'screen', strength: 1, res: 64, box: null, rebuild: false };
+      const spec = typeof lb === 'string' ? { kind: lb } : lb, gi = this._gi ||= { kind: 'screen', strength: 1, res: 64, box: null, rebuild: false, spacing: 8, reach: 1 };
       gi.kind = lbKind; gi.strength = spec.strength ?? 1; gi.res = Math.min(128, Math.max(16, spec.res ?? 64)); gi.box = spec.box || null;
+      // (spacing and reach are the cascades' own when it asked for them: a traced grid's spacing, falling back to these, is in metres)
+      const own = spec.kind === 'cascades' ? spec : {};
+      gi.spacing = gi.spacing0 = Math.min(32, Math.max(4, Math.round(HD.cascadeSpacing ?? own.spacing ?? 8))); gi.reach = Math.max(.1, own.reach ?? 1);
       gi.rebuild = !!this._giRebuild; this._giRebuild = false; o.gi = gi;
     } else if (wantBounce && !fieldB && T.ao > 0 && this._tracer?.cache && this._tb && HD.lightCacheScreen !== false) {
       // past the traced grid, the light cache's bounce light on the screen (hd3d-gpu-cache.js cacheStage): the whole world
@@ -4088,7 +4101,9 @@ export class HDView {
     { const f = this._fieldOn ? this.distanceField : null; o.fieldShade = f && f.shade !== false && HD.fieldShade !== false ? f.shade?.strength ?? 1 : 0; }   // (the field's shade in the ambient occlusion: field-gpu.js fieldAO)
     // the effects drawn smaller by their cost (FXS), and which this frame draws (for the next step down)
     o.fxK = { reflections: fxK('reflections'), vol: fxK('volumetric light'), shafts: fxK('light shafts') };
-    if (!baking && !off) { fxFrame(); if (o.ao > 0) fxOn.add('ao'); if (o.bloom > 0) fxOn.add('bloom'); if (o.refl) fxOn.add('reflections'); if (o.vol) fxOn.add('volumetric light'); if (o.shaft > 0) fxOn.add('light shafts'); if (o.sunMask) fxOn.add('sun mask'); }
+    // (bounce light steps only where it is the radiance cascades': their probes further apart, so fewer)
+    if (o.gi?.kind === 'cascades') o.gi.spacing = Math.round(o.gi.spacing0 / fxK('bounce light'));
+    if (!baking && !off) { fxFrame(); if (o.ao > 0) fxOn.add('ao'); if (o.bloom > 0) fxOn.add('bloom'); if (o.refl) fxOn.add('reflections'); if (o.gi?.kind === 'cascades') fxOn.add('bounce light'); if (o.vol) fxOn.add('volumetric light'); if (o.shaft > 0) fxOn.add('light shafts'); if (o.sunMask) fxOn.add('sun mask'); }
     // sharper textures while SGSR 2 upscales (hd3d-gpu.js sharpMips): read as the screen's size would read them
     G.fx.mipScale(s2 && HD.mipBias !== false ? Math.min(1, pw / o.fw * 2 ** (HD.mipBias ?? 0)) : 1);
     if (pm >= 0) enter('3D: puddle mirror'); this.mirrorStep(G, r, T, pw, ph, baking || off, nw); if (pm >= 0) leave(pm);
@@ -4108,7 +4123,7 @@ export class HDView {
     fadeOn(this, G, r, !!s2, baking || off);   // (things changing detail level: drawn dithered, lod-fade.js)
     sendEarly('before the scene');   // (skinning, compute, the kit's shadow maps and the sky's pictures go to the chip now, to be drawn while the scene is encoded: submit.js)
     if (nw) nw.begin();
-    try { ch.render(o); HD.info.spread = ch.spread ? ch.spread.trim() : ''; HD.info.shared = ch.shared || 0; } finally { showAll(this); if (farOn) this._far.back(); lodBack(this); fadeBack(this); G.fx.mipScale(1); for (const e of empty) e.visible = true; if (s2) o.s2.end(this.cam); if (nw) { nw.end(); noWaitFrame(r); } if (pm >= 0) leave(pm); }
+    try { ch.render(o); HD.info.spread = ch.spread ? ch.spread.trim() : ''; HD.info.shared = ch.shared || 0; HD.info.cascades = ch.giN?.isCascades ? ch.giN.info : null; } finally { showAll(this); if (farOn) this._far.back(); lodBack(this); fadeBack(this); G.fx.mipScale(1); for (const e of empty) e.visible = true; if (s2) o.s2.end(this.cam); if (nw) { nw.end(); noWaitFrame(r); } if (pm >= 0) leave(pm); }
     if (pm >= 0) enter('3D: shaders ahead');
     if (!baking && !off && HD.hold !== false) { this.envCheck(r); this.buildAhead(r, ch); }
     if (pm >= 0) leave(pm);
