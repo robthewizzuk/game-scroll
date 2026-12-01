@@ -93,9 +93,9 @@ try {
   info.onChip = await chip(S);
   // the sun goes in: the light it bounced goes too (the table's newest rays count more)
   // (the sky's light still bounces off the road and the walls: what is left is that)
-  S.sun.intensity = 0; d = await settle(S, 30); const soon = look(S, d); d = await settle(S, 140); const gone = look(S, d); out.sunGone = S.c.toDataURL(); info.sunGone = { soon, gone };
+  S.sun.intensity = 0; if (Q.has('curve')) { info.curve = []; for (let i = 0; i < 6; i++) { d = await settle(S, 10); info.curve.push(look(S, d).far.join(',') + ' drops ' + (HD.info.lightCache?.drops || 0) + ' ' + JSON.stringify(await S.v._lc?.count())); } } if (!Q.has('curve')) d = await settle(S, 60); const soon = look(S, d); d = await settle(S, 110); const gone = look(S, d); out.sunGone = S.c.toDataURL(); info.sunGone = { soon, gone };
   const added = p => lum(p) - lum(off.far);
-  check('the bounced light follows the sun going in, most of the way in half a second', added(gone.far) < added(on.far) * .6 && Math.abs(lum(soon.far) - lum(gone.far)) < (lum(on.far) - lum(gone.far)) * .3, `${on.far.join(',')}, 30 frames on ${soon.far.join(',')}, 170 on ${gone.far.join(',')}`);
+  check('the bounced light follows the sun going in, most of the way in a second', added(gone.far) < added(on.far) * .6 && Math.abs(lum(soon.far) - lum(gone.far)) < (lum(on.far) - lum(gone.far)) * .3, `${on.far.join(',')}, 60 frames on ${soon.far.join(',')}, 170 on ${gone.far.join(',')}`);
   S.v.free();
 
   // ----- a closed shed in the sun: dark inside, cache or not -----

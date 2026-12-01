@@ -4,7 +4,7 @@
 // (hd3d-gpu-bounce.js). After NVIDIA's SHaRC (spatially hashed radiance cache), with no learning in it.
 //
 // The table: a patch is a cell of the world, small near the camera and twice as big each time the distance doubles (a
-// sixty-fourth of the distance, from a quarter of a metre), and one of six facings (which way its surface faces most:
+// thirty-second of the distance, from a quarter of a metre), and one of six facings (which way its surface faces most:
 // the two sides of a wall are two patches, so light doesn't come through it). A patch's place in the table is a hash of
 // its cell, its size and its facing; it holds the light reaching it from all round (irradiance: the sky it can see and
 // the light off everything else, not the sun's or the lamps' own) and how many rays have told it so.
@@ -17,11 +17,11 @@
 //     nearest lamps, its own glow) with the light all round it from the table, so light bounces on and on over the
 //     frames; one that meets nothing brings the sky's light that way;
 //   - its light goes into the patch the first ray met; the second pass takes each patch's rays this frame into what
-//     it held (the newest count more, so a lamp switched on shows in a fraction of a second) and forgets patches no ray
+//     it held (the newest count more; after the lights change, only the last few) and forgets patches no ray
 //     has met for a while.
 // Read by: traced reflections' hits the camera can't see, the bounce grid's rays (where they leave the grid), and the
-// screen (v.liveBounce 'traced': past the grid, each pixel's own patch, its place jittered across the patch so the
-// upscaler's history blends patches together). What is read for a picture only ever adds to the sky's light every
+// screen (v.liveBounce 'traced': past the grid, four reads a pixel across its patch and the next, jittered each frame so
+// the upscaler's history blends patches together). What is read for a picture only ever adds to the sky's light every
 // material has: what bounced off other things, where it is more than the sky the place can't see (a material seen by
 // the camera can't give its sky light back, and a reflection has to agree with it). Inside the table the light is what
 // really arrives, so a closed room doesn't fill with light bounced round from a sky it can't see.
@@ -42,13 +42,19 @@ import { ORIGIN } from './origin.js';
 const ORG = uniform(ORIGIN);
 // BASE: the smallest patch (m); LOD: a patch's size as a share of its distance from the camera; LEVELS: the most doublings;
 // PROBE: places tried in the table for a patch; MAXN: rays a patch counts before each new one counts the same share
-// (while the lights stay as they were: when they change, every patch's count drops to one, so its next rays count most);
+// (while the lights stay as they were: when they change, every patch counts FAST_N rays at most for FAST frames, then
+// its cap grows back, so its next rays count most);
 // SURE: rays for a patch's light to count whole when read; STALE: frames a patch is kept with no ray meeting it;
 // EMAX: the most a ray may bring (a stray bright speck can't light a patch for seconds); FX: fixed point for the adds;
 // GATHER: how far the second ray looks (m); FRUSTUM: the share of rays spread over the screen
-const BASE = .25, LOD = 1 / 64, LEVELS = 14, PROBE = 8, MAXN = 64, SURE = 3, STALE = 900, EMAX = 48, FX = 512, GATHER = 60, FRUSTUM = .75;
+const BASE = .25, LOD = 1 / 32, LEVELS = 14, PROBE = 8, MAXN = 64, SURE = 3, STALE = 900, EMAX = 48, FX = 512, GATHER = 60, FRUSTUM = .75;
 // AWAY_COS: the cosine past which a spot is off to the side of the view; AWAY: doublings more there
 const AWAY_COS = .35, AWAY = 2;
+// TAPS: reads a pixel past the grid takes of the table; SPREAD: how far apart, in patches
+const TAPS = 4, SPREAD = 2;
+// FAST_N, FAST: after the lights change, rays a patch counts at most, for how many frames; OLD: the age word's mark for a
+// patch no ray has met since
+const FAST_N = 4, FAST = 30, OLD = 0x80000000;
 const R2 = [.7548776662, .5698402910];   // (Roberts' R2: points spread evenly however many are taken)
 // a 32 bit hash (PCG, after Jarzynski and Olano)
 const HASH = wgslFn('fn gsCacheHash( v: u32 ) -> u32 { let s = v * 747796405u + 2891336453u; let w = ( ( s >> ( ( s >> 28u ) + 4u ) ) ^ s ) * 277803737u; return ( w >> 22u ) ^ w; }');
@@ -74,8 +80,12 @@ const levelAt = (Pw, cam, fwd) => {
 /** How wide a patch is d metres from the camera (away: off to the side of the view or behind it): levelAt's sizes, for tests and pages. */
 export function patchSize(d, away = false) { return BASE * 2 ** Math.min(LEVELS, Math.max(0, Math.floor(Math.log2(Math.max(d * LOD / BASE, 1)))) + (away ? AWAY : 0)); }
 /** A patch's first place in the table and the number that says a place is its own (never 0: an empty place). */
+// (the spot is taken half a patch out from its surface first, along the way it faces: a wall on a patch's edge, as walls
+// on round numbers are, would otherwise fall into one patch or the next by rounding, splitting its rays and its reads
+// between two; and the two sides of a thin wall move apart)
 function keyOf(Pw, lv, face, mask) {
-  const q = Pw.div(exp2(lv).mul(BASE)).floor(), qi = vec3(q).toVar();
+  const w = exp2(lv).mul(BASE), ax = face.div(uint(2)), out = select(face.bitAnd(uint(1)).equal(uint(0)), float(.5), float(-.5)).mul(w);
+  const q = Pw.add(vec3(select(ax.equal(uint(0)), out, float(0)), select(ax.equal(uint(1)), out, float(0)), select(ax.equal(uint(2)), out, float(0)))).div(w).floor(), qi = vec3(q).toVar();
   const h = hsh(uint(int(qi.x)).add(hsh(uint(int(qi.y)).add(hsh(uint(int(qi.z)).add(hsh(uint(lv).mul(8).add(face)))))))).toVar();
   return { at: h.bitAnd(uint(mask)), check: hsh(h.bitXor(uint(0x5bd1e995))).bitOr(uint(1)) };
 }
@@ -101,7 +111,7 @@ export class LightCache {
     this.Aa = storage(this.acc, 'uint', N * 4).toAtomic().setName('gs_cache_add');
     this.U = {
       cam: uniform(new Vector3()), fwd: uniform(new Vector3(0, 0, -1)), invProj: uniform(new Matrix4()), camRot: uniform(new Matrix4()),
-      turn: uniform(new Vector4()), seed: uniform(0, 'uint'), drop: uniform(0),
+      turn: uniform(new Vector4()), seed: uniform(0, 'uint'), cap: uniform(MAXN), drop: uniform(0),
     };
     this.sig = null;
     this.info = { cells: N, rays: K, frames: 0, mb: +(N * 32 / 1048576).toFixed(1) };
@@ -110,9 +120,10 @@ export class LightCache {
    * The light the table holds for a spot, as a node: rgb the light reaching it (irradiance, the sky's own left out), a
    * how sure it is (0: nothing known, 1: enough rays). Pw: the spot in the world's own numbers; n: its surface's facing
    * (toward where it is seen from); jit: a vec3 node of numbers in -0.5..0.5 to move the spot across its patch by (null:
-   * not moved). For any shader: compute passes read the table as the pass that fills it does (read: true).
+   * not moved). For any shader: compute passes read the table as the pass that fills it does (own: true); fresh: a patch
+   * no ray has met since the lights changed counts as unknown (the table's own rays).
    */
-  read(Pw, n, jit = null, own = false) {
+  read(Pw, n, jit = null, own = false, fresh = false) {
     const U = this.U, E = own ? this.Ea : this.Er, word = i => (own ? atomicLoad(E.element(i)) : E.element(i));
     const lv = levelAt(Pw, U.cam, U.fwd).toVar();
     let P = Pw;
@@ -122,7 +133,10 @@ export class LightCache {
       const s = base.add(uint(i)).bitAnd(uint(this.N - 1)).mul(4).toVar();
       If(word(s).equal(want), () => {
         const a = unpackHalf2x16(word(s.add(1))), b = unpackHalf2x16(word(s.add(2)));
-        out.assign(vec4(a.x, a.y, b.x, min(b.y.div(SURE), 1)));
+        // (the table's own rays take nothing from a patch no ray has met since the lights changed: what it holds is the old
+        // light, and light bounced on from it would keep the old light going round for seconds)
+        const sure = min(b.y.div(SURE), 1);
+        out.assign(vec4(a.x, a.y, b.x, fresh ? select(word(s.add(3)).bitAnd(uint(OLD)).notEqual(uint(0)), float(0), sure) : sure));
         Break();
       });
     });
@@ -137,7 +151,7 @@ export class LightCache {
    * round inside a closed room from a sky it can't see.
    */
   ambient(jit = null, own = false) {
-    return (Pw, n, sky) => { const c = this.read(Pw, n, jit); return own ? mix(sky, c.rgb, c.a) : sky.add(max(c.rgb.sub(sky), 0).mul(c.a)); };
+    return (Pw, n, sky) => { const c = this.read(Pw, n, jit, false, own); return own ? mix(sky, c.rgb, c.a) : sky.add(max(c.rgb.sub(sky), 0).mul(c.a)); };
   }
   // the passes, made again when the tracer's lists on the chip are made anew
   build(tr) {
@@ -222,15 +236,17 @@ export class LightCache {
       const s = uint(instanceIndex).mul(4).toVar(), key = atomicLoad(Ea.element(s)).toVar();
       If(key.notEqual(uint(0)), () => {
         const n = atomicLoad(Aa.element(s.add(3))).toVar(), age = atomicLoad(Ea.element(s.add(3))).toVar();
-        // (the lights changed: what each patch holds counts as one ray's worth)
-        If(U.drop.greaterThan(.5), () => { const b = unpackHalf2x16(atomicLoad(Ea.element(s.add(2)))); atomicStore(Ea.element(s.add(2)), packHalf2x16(vec2(b.x, min(b.y, 1)))); });
+        // (the lights changed: what each patch holds counts as only a few rays' worth for a while, never under SURE, so the
+        // picture doesn't dim meanwhile; and it is marked old, for the table's own rays, until a ray meets it again)
+        If(U.cap.lessThan(MAXN), () => { const b = unpackHalf2x16(atomicLoad(Ea.element(s.add(2)))); atomicStore(Ea.element(s.add(2)), packHalf2x16(vec2(b.x, min(b.y, U.cap)))); });
+        If(U.drop.greaterThan(.5), () => { age.assign(age.bitOr(uint(OLD))); atomicStore(Ea.element(s.add(3)), age); });
         If(n.greaterThan(uint(0)), () => {
           const a = unpackHalf2x16(atomicLoad(Ea.element(s.add(1)))), b = unpackHalf2x16(atomicLoad(Ea.element(s.add(2)))), fn = float(n);
           const now = vec3(float(atomicLoad(Aa.element(s))), float(atomicLoad(Aa.element(s.add(1)))), float(atomicLoad(Aa.element(s.add(2))))).div(fn.mul(FX));
           const cnt = min(b.y.add(fn), MAXN), c = mix(vec3(a.x, a.y, b.x), now, fn.div(cnt)).toVar();
           atomicStore(Ea.element(s.add(1)), packHalf2x16(c.xy)); atomicStore(Ea.element(s.add(2)), packHalf2x16(vec2(c.z, cnt))); atomicStore(Ea.element(s.add(3)), uint(0));
           for (let k = 0; k < 4; k++) atomicStore(Aa.element(s.add(k)), uint(0));
-        }).ElseIf(age.greaterThan(uint(STALE)), () => {
+        }).ElseIf(age.bitAnd(uint(OLD - 1)).greaterThan(uint(STALE)), () => {
           for (let k = 0; k < 4; k++) atomicStore(Ea.element(s.add(k)), uint(0));
         }).Else(() => { atomicStore(Ea.element(s.add(3)), age.add(1)); });
       });
@@ -252,7 +268,9 @@ export class LightCache {
     cam.getWorldPosition(U.cam.value).add(ORIGIN);
     U.invProj.value.copy(cam.projectionMatrixInverse); U.camRot.value.copy(cam.matrixWorld); cam.getWorldDirection(U.fwd.value);
     U.turn.value.set(Math.random(), Math.random(), Math.random(), Math.random()); U.seed.value = (Math.random() * 4294967295) >>> 0;
-    U.drop.value = this.changed(tr.U) ? 1 : 0;
+    const ch = this.changed(tr.U); U.drop.value = ch ? 1 : 0; if (ch) this.info.drops = (this.info.drops || 0) + 1;
+    this.since = ch ? 0 : (this.since ?? 1e6) + 1;
+    U.cap.value = Math.min(MAXN, FAST_N + Math.max(0, this.since - FAST) * 2);
     const r = this.r, run = () => {
       RS = RendererUtils.resetRendererState(r, RS);
       try { r.setRenderTarget(this.rays); Q.material = this.rayMat; Q.name = 'Light cache rays'; Q.render(r); } finally { RendererUtils.restoreRendererState(r, RS); }
@@ -281,8 +299,9 @@ export class LightCache {
   async count() {
     const a = new Uint32Array(await this.r.getArrayBufferAsync(this.ent));
     let used = 0, lit = 0;
-    for (let s = 0; s < a.length; s += 4) if (a[s]) { used++; if (a[s + 1] & 0x7fff || a[s + 2] & 0x7fff) lit++; }
-    return { used, lit, of: this.N };
+    let met = 0, old = 0;
+    for (let s = 0; s < a.length; s += 4) if (a[s]) { used++; if (a[s + 1] & 0x7fff || a[s + 2] & 0x7fff) lit++; if ((a[s + 3] & 0x7fffffff) < 2) met++; if (a[s + 3] & 0x80000000) old++; }
+    return { used, lit, of: this.N, met, old };
   }
   fail(e) { this.failed = true; console.warn('[gs] light cache stopped: ' + (e?.message || e)); }
   dispose(keep = false) {
@@ -299,8 +318,9 @@ export function cacheFits(r) {
 
 /* ---------- bounce light on the screen, past the grid ---------- */
 // (v.liveBounce 'traced', where the light cache runs: hd3d-gpu.js builds it as the bounce light's stage, giOn 'cache')
-// Each pixel's own patch, read at a place jittered across it each frame (the upscaler's history blends the patches into
-// each other), where the camera's grid of probes doesn't reach: outside its box, and over its last step at a side it
+// Each pixel's own patch and its neighbours, read at places jittered across them each frame (four reads, weighed by how
+// sure each is; the upscaler's history blends what is left), where the camera's grid of probes doesn't reach: outside
+// its box, and over its last step at a side it
 // fades out at (a grid that follows the camera). Its light, as three's materials take a grid's: by the surface's colour.
 /** The scene's colour with the table's bounce light added past the grid (a node). */
 export function cacheStage(ch, sp, C, cache, giK) {
@@ -318,9 +338,16 @@ export function cacheStage(ch, sp, C, cache, giK) {
       const inGrid = select(up.greaterThanEqual(0).and(side.greaterThanEqual(0)), mix(float(1), smoothstep(.5, 1.5, side), U.gFade), float(0));
       const w = float(1).sub(inGrid).toVar();
       If(w.greaterThan(.01), () => {
-        const sc = screenCoordinate.xy, jit = fract(vec3(interleavedGradientNoise(sc), interleavedGradientNoise(sc.add(vec2(47.3, 11.9))), interleavedGradientNoise(sc.add(vec2(13.1, 71.7)))).add(vec3(U.turn, U.turn.x.add(U.turn.y)))).sub(.5);
+        const sc = screenCoordinate.xy, j0 = fract(vec3(interleavedGradientNoise(sc), interleavedGradientNoise(sc.add(vec2(47.3, 11.9))), interleavedGradientNoise(sc.add(vec2(13.1, 71.7)))).add(vec3(U.turn, U.turn.x.add(U.turn.y)))).toVar();
+        // (TAPS reads spread over a patch either way, each patch's light weighed by how sure it is: neighbouring patches
+        // blend, and one patch's own noise is shared out, so far walls show no grain even before the upscaler's history)
+        const sum = vec4(0).toVar(), Pw = wp.add(ORG).toVar();
+        for (let k = 0; k < TAPS; k++) {
+          const e = cache.read(Pw, nw, fract(j0.add(vec3(R2[0] * k, R2[1] * k, (R2[0] + R2[1]) * k))).sub(.5).mul(SPREAD));
+          sum.addAssign(vec4(e.rgb.mul(e.a), e.a));
+        }
         // (what bounced off other things: what the table says arrives, over the sky's light the material has already)
-        const e = cache.read(wp.add(ORG), nw, jit), more = max(e.rgb.sub(skyAround(L, envAt, nw)), 0).mul(e.a);
+        const more = max(sum.rgb.div(max(sum.a, 1e-4)).sub(skyAround(L, envAt, nw)), 0).mul(sum.a.div(TAPS));
         out.addAssign(a.mul(more).mul(giK.mul(w).mul(1 / Math.PI)));
       });
     });

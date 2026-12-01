@@ -197,8 +197,8 @@ import assert from 'node:assert/strict';
     t2.dispose(); }
   // the light cache for the whole world (hd3d-gpu-cache.js): its patches' sizes, its table, when the lights count as changed
   { const { LightCache, patchSize, cacheFits } = await import('../../src/kit/hd3d-gpu-cache.js');
-    assert.deepEqual([1, 16, 31, 32, 64, 256, 1000].map(d => patchSize(d)), [.25, .25, .25, .5, 1, 4, 8], 'a patch is a quarter metre near, then a sixty-fourth of its distance, in doublings');
-    assert.equal(patchSize(16, true), 1, 'off to the side of the view, four times as wide');
+    assert.deepEqual([1, 16, 31, 32, 64, 256, 1000].map(d => patchSize(d)), [.25, .5, .5, 1, 2, 8, 16], 'a patch is a quarter metre near, then a thirty-second of its distance, in doublings');
+    assert.equal(patchSize(16, true), 2, 'off to the side of the view, four times as wide');
     const fake = { backend: { device: { limits: { maxStorageBuffersPerShaderStage: 8, maxStorageBuffersInFragmentStage: 8 } } } };
     assert.ok(cacheFits(fake) && !cacheFits({ backend: { device: { limits: { maxStorageBuffersPerShaderStage: 8, maxStorageBuffersInFragmentStage: 4 } } } }) && !cacheFits({}), 'it needs six lists where pixels are drawn');
     const c = new LightCache(null, { cells: 100000, rays: 1000 });
