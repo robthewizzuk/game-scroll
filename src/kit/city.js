@@ -1351,6 +1351,9 @@ export function cityCrowd(view) {
   const folk = folkOf().map(o => { const h = human(o); addMoves(h.rig); return h; }), sizes = folk.map(h => h.scale.y || 1);
   const crowd = new Crowd(view, { of: folk, moves: ['idle', 'walk', 'run', 'downed', 'sit', 'talk', 'phone', 'cower', 'drive', 'film', 'cheer', 'hawk', 'brolly', 'brollyStand'], far: 140 });
   folk.forEach((h, i) => h.scale.setScalar(sizes[i])); crowd.folk = folk; crowd.sizes = sizes;
+  // each member in colours of its own over its figure's clothes and hair (the same seed, the same colours: a person looks the same each time
+  // they are seen, in the crowd, at the wheel or close up as a full person), so a dozen sculpted people read as a town of them
+  const F = folkOf(); crowd.wearOf = (kind, seed) => human.streetWear(F[kind], seed);
   return crowd;
 }
 /** What a city's people are sculpted from: await this before making a crowd of them (cityCrowd). */
@@ -1393,11 +1396,13 @@ export class People {
     this.list.length = 0; if (this.out) this.out.length = 0; this.R = rng(this.city.seed * 17 + 3); for (let i = 0; i < this.max; i++) { const p = this.spawn(focus, 0); if (p) this.list.push(p); }
     if (this.crowd) {
       if (this.ownCrowd) this.crowd.clear(); else for (const m of [...this.members, ...this.hawks]) this.crowd.remove(m);
-      this.members = this.list.map(p => this.crowd.add({ x: p.x, y: this.yOf(p), z: p.z, kind: p.kind, move: 'walk', size: p.h }));
-      this.hawks = hawkersOf(this.plan, this.folk.length).map(h => this.crowd.add({ ...h, move: this.crowd.kinds[0].plan.hawk ? 'hawk' : 'idle' }));   // (one behind each market stall, calling out)
+      this.members = this.list.map(p => this.crowd.add({ x: p.x, y: this.yOf(p), z: p.z, kind: p.kind, move: 'walk', size: p.h, wear: this.wearOf(p) }));
+      this.hawks = hawkersOf(this.plan, this.folk.length).map((h, i) => this.crowd.add({ ...h, move: this.crowd.kinds[0].plan.hawk ? 'hawk' : 'idle', wear: this.crowd.wearOf?.(h.kind, this.city.seed * 7919 + 50000 + i) }));   // (one behind each market stall, calling out)
     }
     this.draw();
   }
+  // the colours someone wears over their figure's clothes, from who they are (kept while they are out of the city: thinTick)
+  wearOf(p) { return p.wear ||= this.crowd?.wearOf?.(p.kind, this.city.seed * 7919 + p.id) ?? null; }
   spawn(focus, min, keep = null) {
     const R = this.R, B = this.plan.blocks;
     for (let tries = 0; tries < 80; tries++) {
@@ -1422,7 +1427,7 @@ export class People {
     } else if (this.list.length < want && out.length) {
       const p = out.pop(), n = this.spawn(focus, this.radius * .5, p); if (!n) { out.push(p); return; }
       Object.assign(p, n, { id: p.id }); this.list.push(p);
-      if (this.crowd) this.members.push(this.crowd.add({ x: p.x, y: this.yOf(p), z: p.z, kind: p.kind, move: 'walk', size: p.h }));
+      if (this.crowd) this.members.push(this.crowd.add({ x: p.x, y: this.yOf(p), z: p.z, kind: p.kind, move: 'walk', size: p.h, wear: this.wearOf(p) }));
     }
   }
   update(dt, focus, t) {

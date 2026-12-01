@@ -347,7 +347,7 @@ export class Fleet {
     if (!crowd) { if (r.driver) { this.crowdOf()?.remove(r.driver); r.driver = null; } return; }
     if (!r.driver || !crowd.list.includes(r.driver)) {   // (a crowd that was cleared, as a new round starts, gets its drivers again)
       const kinds = crowd.kinds?.length || 1, n = Math.floor(hashOf('driver' + c.slot + ':' + c.style) * 9973);
-      r.driver = crowd.add({ x: c.x, y: 0, z: c.z, kind: n % kinds, move: 'drive', size: .94 + (n % 7) * .02, phase: (n % 13) / 13 });
+      r.driver = crowd.add({ x: c.x, y: 0, z: c.z, kind: n % kinds, move: 'drive', size: .94 + (n % 7) * .02, phase: (n % 13) / 13, wear: crowd.wearOf?.(n % kinds, 'driver' + n) ?? null });
     }
     const d = k.driver, yaw = c.heading + Math.PI, cs = Math.cos(yaw), sn = Math.sin(yaw), m = r.driver, size = m.size || 1;
     const roof = k.roof || k.size.height || 1.45, floorMin = (k.clear || .15) + .22, hipY = Math.min(d.y + .02, Math.max(floorMin, roof - .11 - .78 * size));

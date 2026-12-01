@@ -2786,7 +2786,10 @@ waistband (a hoodie's hood lies on the back, drawstrings down the chest, a front
 or a blouse, jeans worn pale on the thighs and knees and stacked at the hem, or trousers, trainers or shoes, and often a
 jacket open over it (`outfit.jacket: { kind: 'denim' | 'leather' | 'bomber' | 'blazer', colour }`, with its own collar,
 buttons or zip line, pockets and hem). `human(human.street(7))`, or `human.street(7, { jacket: 1, sex: 'f' })`; any of
-human()'s options win. gs.city's pavements are twelve of them on a PC or a handheld, six with plain faces on a phone.
+human()'s options win. gs.city's pavements are twelve of them on a PC or a handheld, six with plain faces on a phone, and
+each passer-by, driver and stall keeper wears colours of their own over them (`human.streetWear(folk, seed)`: each garment
+from its own kind's colours, the hair a little lighter, darker or greyer; a gs.props.Crowd member's `wear`), the same each
+time they are seen: a full person standing in for one close up is dressed the same (`person.dress(wear)`).
 
 **Standing about** (`gs.models.human` people, by themselves, close up): a person fidgets now and then (shoulders
 rolled, the neck stretched, a look down, a sigh, a swallow, a hand shaken out, a look about), and the head follows
@@ -3017,7 +3020,13 @@ of those. Then:
 - Every sound is **muffled by what stands between it and the ears**: quieter and duller behind a
   wall, more so behind a thick one, less through a doorway or round a corner (sound finds the way
   round). A `loop()` is checked again as it and the ears move, so an engine dulls as it passes behind
-  a barn and clears as it comes out. `muffled: true` or a number 0..1 still says so yourself, and
+  a barn and clears as it comes out.
+- **Sound bends round corners**, as real sound does (its waves are centimetres to metres long, so it
+  diffracts round doorways and pillars where light would leave a sharp shadow). A sound round a
+  corner is heard from the doorway or the corner it comes round, as far off as the way round is, and
+  its high notes are shadowed more than its deep ones by how far it bends (Maekawa's edge loss: a door
+  jamb 20 cm out of the way takes about 12 dB off at 500 Hz and 20 dB at 4 kHz). A pillar in the way
+  only dulls a sound a little. Through a wall with no way round, it stays where it is, muffled. `muffled: true` or a number 0..1 still says so yourself, and
   `muffled: false` leaves one sound clear (a voice in the player's own head).
 - **The place gets its own echo**: a few rays a frame feel out the walls and the roof round the ears,
   and effects and voices (never the music) ring like the place they are in: a cupboard, a hall, a
@@ -3025,13 +3034,16 @@ of those. Then:
   the player walks from one to the next.
 
 `ears.room` is what it has worked out (`{ size, walls, roof, enclosed, tail, wet, echo, delay }`),
-`ears.blocked(pos)` is how muffled a point is (0 clear to 1 behind a thick wall) and `ears.heard(pos)`
+`ears.blocked(pos)` is how muffled a point is (0 clear to 1 behind a thick wall), `ears.way(pos)` the whole
+answer (`{ k, edge, tilt, via, path, delta, wall }`: `via` the edge it bends round), `ears.heardFrom(pos)` where it
+seems to be, and `ears.heard(pos)`
 is quieter behind walls too, so subtitles and "you heard that" hints agree with the sound. Options:
 `hard` (0 carpet, snow and forest to 1 bare stone, default .6), `unit` (level units to a metre: 16 for
 a map of 16-pixel tiles a metre across), `rays` (4 a frame) and `auto: false` to read `ears.room` and
 set the echo yourself with `mixer.place({ tail, wet, echo, delay })`. Set `ears.level` again when the
-level is another one. The sums alone, with no audio, are `gs.sound.acoustics` (`caster`, `blocked`,
-`muffleOf`, `Room`). It costs a few rays a frame and one small search per sound behind a wall.
+level is another one. The sums alone, with no audio, are `gs.sound.acoustics` (`caster`, `blocked`, `bend`,
+`edgeLoss`, `muffleOf`, `Room`). It costs a few rays a frame and one small search per sound behind a wall (about 50
+to 70 rays, kept a quarter of a second for every sound from the same half metre).
 
 ```js
 const ears = new Ears({ level: world, hard: .8 });          // a stone keep
@@ -3148,6 +3160,18 @@ on slopes (give each member its ground height as `y`). For the one the player wa
 and stand a real `human()` in its place. Three hundred people and dogs walking in a field, on a build
 machine's software renderer: 750 draws and 29 ms of the engine's time a frame with a skeleton each, 42
 draws and 2.3 ms as a crowd (WebGL; 500 draws and 35 ms against 28 and 1.9 on WebGPU), for 370 KB of texture.
+
+**Each member in its own colours** (`wear`): a few sculpted people read as a whole town when each member wears other
+colours. Perception studies of crowds found that what gives clones away first is the colour of their clothes and their
+heads, not their shape or their walk, and open-world games (MetaHuman crowds' per-instance outfit data, Assassin's Creed
+Unity's palettes) hide a few dozen models this way. For a figure that is a `gs.models.human`, `add({ ..., wear })` takes
+`[top, legs, jacket, feet, hair]` (hex; `null` leaves a garment as it is; the hair also `'darker'`, `'lighter'` or `'grey'`),
+and `member.wear = [...]` changes it. Each point of a garment keeps its own shade (its creases, a pale knee on jeans, the
+light it was sculpted in) in the new colour; it costs four numbers a member and nothing a frame. `gs.models.human.streetWear(folk, seed)`
+draws a set from the colours each kind of garment comes in (a leather jacket stays a leather colour), the same for the
+same seed. For the one the player walks up to, `person.dress(wear)` puts the same colours on a full `human()`, so the
+member and the person standing in for it are the same person. gs.city dresses its pavements, its drivers and its full
+people so.
 
 ## Worlds, craft, soft things, cards and menus
 

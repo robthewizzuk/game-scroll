@@ -445,8 +445,11 @@ export const gpuMaterials = {
     const N = leather ? float(10) : by(WEAVE_N), per = max(dqx, dqy).mul(N), facing = abs(dot(normalView, positionViewDirection)).toVar('gsFacing');
     // (and both the weave and the creases go where the cloth is seen edge on, where bumps only sparkle along the outline)
     const near = smoothstep(.4, .15, per).mul(smoothstep(20, 40, tight)).mul(smoothstep(.12, .35, facing)).toVar('gsNear');
-    // the threads' height (0..1) and each yarn's own shade
-    const ht = leather ? vec2(mx_noise_float(vec3(q.mul(10), 3.7)).abs().min(.35).mul(1.6), 1)   // (pebbled grain: creases where the noise crosses nought)
+    // the threads' height (0..1) and each yarn's own shade, worked out only where they show (near over nought): everywhere else both are
+    // weighed by near, so they came to nothing there, but the weave's sums and the grain's or wool's noise were still worked out in every
+    // pixel of every person every frame (a branch a person's own pixels mostly take the same way, so the chip skips it as a whole)
+    const ht = Fn(() => { const t = vec2(0, 1).toVar();
+    If(near.greaterThan(0), () => { t.assign(leather ? vec2(mx_noise_float(vec3(q.mul(10), 3.7)).abs().min(.35).mul(1.6), 1)   // (pebbled grain: creases where the noise crosses nought)
       : Fn(() => {
         const h = float(0).toVar(), tone = float(1).toVar(), t = q.mul(N), c = floor(t), r = ridge;
         // over or under at each crossing: plain (canvas, shirting) alternates; a 2/2 twill (drill, wool) and a 3/1 (denim) step one along each row
@@ -463,7 +466,7 @@ export const gpuMaterials = {
           .ElseIf(wv.equal(4).or(wv.equal(6)), () => { own(woven(TSL.mod(c.x.add(c.y), 2).lessThan(1))); });
         If(wv.equal(5), () => { h.addAssign(mx_noise_float(vec3(q.mul(40), 1.3)).mul(.45)); });   // (wool's fuzz over its twill)
         return vec2(h, tone);
-      })().toVar('gsThread');
+      })()); }); return t; })().toVar('gsThread');
     const h = ht.x, tone = ht.y;
     // the creases where an elbow or a knee bends, as far as it is bent: the cloth of the inside of the bend (the crook of an elbow, the back of
     // a knee) is pushed together into a few folds, the deepest at the middle of the bend and smaller either side, that run slanting across
@@ -471,10 +474,14 @@ export const gpuMaterials = {
     // between it and the next (the valley's own shade: little light gets into it), which is what reads as a crease from a few metres off.
     // As a game's wrinkle maps are, they are weighted in by the pose (here by how far each joint is bent, userData.gsBends), but drawn in code.
     // Where each joint was as the mesh was made (the person bound standing, arms out by ARM).
-    const n = mx_noise_float(P.mul(18)).toVar('gsFoldN');
-    let fold = float(0), dark = float(0);
+    // (worked out only while a joint is bent at all: a person standing straight has none, and the fold's noise and the four joints' sums were
+    // worked out in every pixel of their clothes for nothing. How far each is bent is the same for the whole person, so the whole draw goes one way)
+    const Js = [0, 1, 2, 3].map(i => uniform(new Vector4(0, -9, 0, 0)).onObjectUpdate(({ object }) => lookOf(object)?.gsBends?.[i] ?? NO_BEND));
+    const folds = Fn(() => { const fold = float(0).toVar(), dark = float(0).toVar();
+    If(Js[0].w.add(Js[1].w).add(Js[2].w).add(Js[3].w).greaterThan(0), () => {
+    const n = mx_noise_float(P.mul(18)).toVar();
     for (let i = 0; i < 4; i++) {
-      const J = uniform(new Vector4(0, -9, 0, 0)).onObjectUpdate(({ object }) => lookOf(object)?.gsBends?.[i] ?? NO_BEND), arm = i < 2;
+      const J = Js[i], arm = i < 2;
       const ax = arm ? vec3(TSL.sign(J.x).mul(Math.sin(ARM_OUT)), -Math.cos(ARM_OUT), 0) : vec3(0, -1, 0);
       const d = P.sub(J.xyz), along = dot(d, ax), off = d.sub(ax.mul(along)), r = length(off), inside = arm ? NG.z : NG.z.negate();
       // (round the limb: which way from its middle, so the folds slant, and a fold's place wanders with the noise)
@@ -484,9 +491,11 @@ export const gpuMaterials = {
       const env = smoothstep(reach, .01, abs(along)).mul(smoothstep(.13, .085, r)).mul(smoothstep(-.45, .5, inside)).mul(bend).mul(smoothstep(.45, .2, fwidth(along).div(.025))).mul(smoothstep(.12, .4, facing));
       const ph = along.mul(2 * Math.PI / .03).add(th.mul(1.3)).add(n.mul(1.6)), v = abs(sin(ph));
       const deep = env.mul(float(1).sub(abs(along).div(reach).min(1).mul(.55)));   // (the middle folds the deepest)
-      fold = fold.add(sqrt(v).sub(.62).mul(deep));
-      dark = dark.add(float(1).sub(sqrt(v)).mul(deep));
+      fold.addAssign(sqrt(v).sub(.62).mul(deep));
+      dark.addAssign(float(1).sub(sqrt(v)).mul(deep));
     }
+    });
+    return vec2(fold, dark); })().toVar('gsFolds'), fold = folds.x, dark = folds.y;
     m.normalNode = bumpN(h.mul(near).mul(leather ? .00018 : .00024).add(fold.mul(leather ? .0034 : .0042)), 1, TSL.materialNormal);
     const valley = float(1).sub(dark.min(1).mul(leather ? .3 : .42)).toVar('gsFoldShade');
     m.aoNode = valley;
@@ -1091,7 +1100,6 @@ function openSky(AIR, facing) {
 const MUD = vec3(.075, .052, .034), DUST = vec3(.42, .37, .3), SNOW = vec3(.68, .72, .78);
 export function grime(m, kind, o, AIR, air) {
   const g = uniform(new Vector4()).onObjectUpdate(({ object }) => lookOf(object)?.gsGrime ?? NO_GRIME), P = positionGeometry;
-  const n = mx_noise_float(P.mul(11)).toVar('gsGrimeN');
   let ww = float(0), ws = float(0);
   if (air) {
     const on = frameWide(AIR.gsAirOn);
@@ -1099,10 +1107,20 @@ export function grime(m, kind, o, AIR, air) {
     else ww = frameWide(AIR.gsWet).mul(on);
   }
   const skin = kind === 'skin', leather = kind === 'leather', w = max(g.x, ww);
-  const soak = smoothstep(.05, .3, w.mul(1.3).sub(float(1).sub(P.y.div(1.8)).mul(.35)).add(n.mul(.1))).toVar('gsSoak');
-  const top = g.y.mul(.55), mud = smoothstep(top, top.sub(.1), P.y.add(n.mul(.05))).mul(smoothstep(0, .2, g.y)).mul(n.mul(.2).add(.85)).min(1).toVar('gsMud');
-  const dust = g.z.mul(smoothstep(1.5, .2, P.y).mul(.6).add(.4)).mul(n.mul(.3).add(.7)).mul(skin ? .5 : 1).toVar('gsDust');
-  const snow = skin ? float(0) : smoothstep(.5, .95, normalWorld.y.add(n.mul(.35))).mul(max(g.w, ws.mul(.9)).mul(1.5).min(1)).toVar('gsSnow');
+  // worked out only on a person who is wet, muddy, dusty or snowy (or stands in the rain or snow): on everyone else all four are nought, and
+  // the noise they share had been worked out in every pixel of every person each frame. (Soaking now needs some wet: with none, the
+  // noise had left the top of a dry head up to a tenth soaked, a little darker and shinier.)
+  const sn = skin ? float(0) : max(g.w, ws.mul(.9));
+  const all = Fn(() => { const soak = float(0).toVar(), mud = float(0).toVar(), dust = float(0).toVar(), snow = float(0).toVar();
+  If(w.add(g.y).add(g.z).add(sn).greaterThan(0), () => {
+    const n = mx_noise_float(P.mul(11)).toVar('gsGrimeN');
+    soak.assign(smoothstep(.05, .3, w.mul(1.3).sub(float(1).sub(P.y.div(1.8)).mul(.35)).add(n.mul(.1))).mul(step(1e-6, w)));
+    const top = g.y.mul(.55);
+    mud.assign(smoothstep(top, top.sub(.1), P.y.add(n.mul(.05))).mul(smoothstep(0, .2, g.y)).mul(n.mul(.2).add(.85)).min(1));
+    dust.assign(g.z.mul(smoothstep(1.5, .2, P.y).mul(.6).add(.4)).mul(n.mul(.3).add(.7)).mul(skin ? .5 : 1));
+    if (!skin) snow.assign(smoothstep(.5, .95, normalWorld.y.add(n.mul(.35))).mul(sn.mul(1.5).min(1)));
+  });
+  return vec4(soak, mud, dust, snow); })().toVar('gsGrime'), soak = all.x, mud = all.y, dust = all.z, snow = all.w;
   const dark = skin ? .06 : leather ? .3 : .45, wetR = skin ? .4 : leather ? .28 : .6;   // (wet skin glistens, but rain on a face is beads and a film, not a varnish)
   let r = m.roughnessNode ? float(m.roughnessNode) : materialRoughness;
   r = mix(r, wetR, soak.mul(skin ? .55 : 1)); r = mix(r, .6, mud); r = mix(r, .95, dust); if (!skin) r = mix(r, .9, snow);
