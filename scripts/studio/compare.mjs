@@ -8,6 +8,7 @@
 //   node scripts/studio.mjs compare fit street=38                            the fit numbers, main against here
 //   node scripts/studio.mjs compare scene hall mode=traced                   an engine test scene filmed on main and here
 //   node scripts/studio.mjs compare game sling-smash --webgpu                a game with the same taps on main and here
+//   node scripts/studio.mjs compare trace                                    the ray tracer's level kept up to date in a drive, main against here
 //   --base <ref> (default origin/main)   --out <dir> (default scripts/studio/out/compare)
 // The base is a git worktree in the system's temp folder, made once a commit and kept, with this checkout's node_modules linked in.
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -33,7 +34,8 @@ export function baseTree(ref) {
 }
 
 const run = (root, tool, args, out) => {
-  const r = spawnSync(process.execPath, [join(root, 'scripts/studio', tool + '.mjs'), ...args, ...(tool === 'fit' ? ['--json'] : ['--out', out])], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28, stdio: tool === 'fit' ? ['ignore', 'pipe', 'inherit'] : 'inherit' });
+  const json = tool === 'fit' || tool === 'trace';
+  const r = spawnSync(process.execPath, [join(root, 'scripts/studio', tool + '.mjs'), ...args, ...(json ? ['--json'] : ['--out', out])], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28, stdio: json ? ['ignore', 'pipe', 'inherit'] : 'inherit' });
   if (r.status) throw new Error(`${tool} failed in ${root}`);
   return r.stdout;
 };
@@ -41,7 +43,7 @@ const run = (root, tool, args, out) => {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const argv = process.argv.slice(2), opt = k => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : null; };
   const [tool, ...rest] = argv.filter((a, i) => !['--base', '--out'].includes(a) && !['--base', '--out'].includes(argv[i - 1]));
-  if (!['people', 'clip', 'fit', 'scene', 'game'].includes(tool)) { console.log('usage: node scripts/studio.mjs compare people|clip|fit|scene|game [their arguments] [--base origin/main] [--out dir]'); process.exit(2); }
+  if (!['people', 'clip', 'fit', 'scene', 'game', 'trace'].includes(tool)) { console.log('usage: node scripts/studio.mjs compare people|clip|fit|scene|game|trace [their arguments] [--base origin/main] [--out dir]'); process.exit(2); }
   const ref = opt('base') || 'origin/main', out = resolve(opt('out') || join(OUT, 'compare')), { dir, sha } = baseTree(ref), here = git('rev-parse', '--short', 'HEAD') + (git('status', '--porcelain', '--', 'src').length ? '+changes' : '');
   console.log(`base: ${ref} (${sha.slice(0, 9)}) in ${dir}\nhere: ${here}`);
   if (tool === 'fit') {
@@ -53,6 +55,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (came.length) console.log(`\nnew (${came.length}):\n  ` + came.join('\n  '));
     if (moved.length) console.log(`\nnumbers that moved (${moved.length}):\n  ` + moved.join('\n  '));
     process.exit(came.length ? 1 : 0);
+  }
+  if (tool === 'trace') {
+    const { table } = await import('./trace.mjs'), a = JSON.parse(run(dir, 'trace', rest)), b = JSON.parse(run(ROOT, 'trace', rest));
+    console.log(`\nbefore (${ref}):\n` + table(a) + `\n\nafter (here):\n` + table(b));
+    process.exit(0);
   }
   const A = join(out, 'base'), B = join(out, 'here'); rmSync(out, { recursive: true, force: true }); mkdirSync(A, { recursive: true }); mkdirSync(B, { recursive: true });
   run(dir, tool, rest, A); run(ROOT, tool, rest, B);
