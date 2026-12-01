@@ -2249,6 +2249,9 @@ export interface LiveFaceT extends FaceT {
   set(name: LiveShape, amount?: number): LiveFaceT;
   /** The eyes onto a point in the world, or an Object3D (followed as it moves); null lets them wander again. Each eye turns by itself, as far as eyes do (about 30 degrees to either side): turn the head yourself for more. */
   look(target: [number, number, number] | { x: number; y: number; z: number } | Loose | null): LiveFaceT;
+  /** true (as made): eyes on a look() target move as real ones do: tiny jumps while they hold it, now and then a glance away and back, and
+   *  on a person's head (or a person) from one of its eyes to the other and now and then to its mouth. false: they hold the very point. */
+  scan: boolean;
   /** Eyes screwed shut and the mouth pulled back for a moment, as at a blow (gs.characters.Reactions does it by itself). amount 0..1 (1), seconds (.3). */
   wince(amount?: number, seconds?: number): LiveFaceT;
   /** true: awake whatever; false: eyes closed and still; null (as made): awake unless the head lies over, low down (a body on the ground). */

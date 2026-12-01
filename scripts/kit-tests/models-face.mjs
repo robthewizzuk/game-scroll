@@ -68,7 +68,10 @@ import assert from 'node:assert/strict';
     f.blinkEvery = 0; run(p, 1); const lid0 = B.lidL.rotation.x; f.blink(); const seen = []; run(p, .3, () => seen.push(B.lidL.rotation.x));
     assert.ok(Math.abs(lid0) < .2 * f.lid && Math.max(...seen.slice(0, 5)) > f.lid * .9 && Math.abs(B.lidR.rotation.x - B.lidL.rotation.x) < 1e-9 && seen.at(-1) < f.lid * .2, `a blink: open ${lid0.toFixed(2)}, shut ${Math.max(...seen).toFixed(2)} of ${f.lid} within five updates, open again ${seen.at(-1).toFixed(2)}`); }
   // set(): every shape moves what it names
+  // (the eyes held on a point ahead that moves with the head, so that they keep still in it: the lids follow the eyes, and eyes wandering
+  // down by chance had the lids lower than a look asks; scan off: no tiny jumps either)
   { const p = mk(), f = p.face, B = p.bones, R = f.rest, put = (s, a = 1) => { for (const k of LIVE_SHAPES) f.set(k, 0); if (s) f.set(s, a); run(p, .7); };
+    const ahead = new Object3D(); ahead.position.set(0, .165, 2); B.head.add(ahead); f.scan = false; f.look(ahead);
     put('blink'); assert.ok(Math.abs(B.lidL.rotation.x - f.lid) < .01 && Math.abs(B.lidR.rotation.x - f.lid) < .01, 'blink: both lids down');
     put('winkL'); assert.ok(B.lidL.rotation.x > f.lid * .97 && B.lidR.rotation.x < f.lid * .2, 'a wink: one lid'); put('winkR'); assert.ok(B.lidR.rotation.x > f.lid * .97 && B.lidL.rotation.x < f.lid * .2);
     put('open'); const jaw = B.jaw.rotation.x; assert.ok(jaw > .06 && jaw < .09 && B.cornerL.position.y < R.cornerL.y - .001, `open: the jaw drops (${jaw.toFixed(3)} rad) and the corners come some of the way`);
@@ -84,14 +87,14 @@ import assert from 'node:assert/strict';
     put('fear'); assert.ok(B.browInL.position.y > R.browInL.y + .003 && B.lidL.rotation.x < -.05 && B.cornerL.position.x > R.cornerL.x + .002, 'fear: the inner brows up, the eyes wide, the mouth stretched');
     put('contempt'); assert.ok(B.cornerL.position.y > R.cornerL.y + .002 && Math.abs(B.cornerR.position.y - R.cornerR.y) < 5e-4, 'contempt: one corner up');
     // every single movement moves the face (the eyes' looks turn the eyes), and those of one side that side's bones only
-    // (the eyes held on a point ahead, so that they don't wander and take the lids with them)
+    // (the eyes on that point ahead, so that they don't move and take the lids with them)
     { const pose = () => { const d = {}; for (const k in R) { const b = B[k]; d[k] = [b.position.x, b.position.y, b.position.z, b.rotation.x, b.rotation.y]; } return d; }, still = [], wrong = [];
-      f.breathe = false; p.updateMatrixWorld(true); f.look(B.head.localToWorld(new Vector3(0, .165, 2))); put(null); const base = pose();
+      f.breathe = false; p.updateMatrixWorld(true); f.look(ahead); put(null); const base = pose();
       for (const mv of MOVES) { let b = base; if (mv === 'mouthClose') { put('jawOpen'); b = pose(); f.set('mouthClose', 1); run(p, .7); } else put(mv);   // (mouthClose closes the lips of an open jaw)
         const d = pose(), any = Object.keys(d).filter(k => d[k].reduce((a, v, j) => a + Math.abs(v - b[k][j]) / (j < 3 ? 4e-4 : .01), 0) > 1 && !(k.startsWith('eye') && !mv.startsWith('eyeLook'))); if (!any.length) still.push(mv);
         const side = /^mouth(Left|Right)$/.test(mv) ? null : mv.endsWith('Left') ? 'R' : mv.endsWith('Right') ? 'L' : null;   // (mouthLeft and mouthRight move the whole mouth)
         if (side && any.some(k => k.endsWith(side) && !k.startsWith('eye'))) wrong.push(mv + ' (' + any.filter(k => k.endsWith(side) && !k.startsWith('eye')).join(' ') + ')'); }
-      assert.ok(MOVES.length === 51 && !still.length && !wrong.length, `all ${MOVES.length} movements move the face (${still.join(', ') || 'none still'}), each side's its own side (${wrong.join(', ') || 'none crossed'})`); f.look(null); }
+      assert.ok(MOVES.length === 51 && !still.length && !wrong.length, `all ${MOVES.length} movements move the face (${still.join(', ') || 'none still'}), each side's its own side (${wrong.join(', ') || 'none crossed'})`); f.look(null); f.scan = true; B.head.remove(ahead); }
     put('smile'); const wr = p.mesh?.userData.gsWrinkle ?? f.wr; assert.ok(wr.z > .5 && wr.w > .9 && wr.x < .05, `a smile folds the skin at the eyes' corners and from the nose to the mouth, not the forehead (${wr.toArray().map(v => v.toFixed(2))})`);
     put('surprise'); assert.ok(f.wr.x > .9 && f.wr.y < .05, 'surprise lines the forehead');
     put(null); assert.ok(Math.abs(B.jaw.rotation.x) < 1e-3 && B.cornerL.position.distanceTo(R.cornerL) < 1e-4 && B.browL.position.distanceTo(R.browL) < 1e-4, 'and back to rest');
@@ -105,6 +108,21 @@ import assert from 'node:assert/strict';
     const near = new Object3D(), before = (x, y, z) => B.head.localToWorld(near.position.set(x, y, z)); before(0, .165, .3); f.look(near); run(p, .3); assert.ok(B.eyeL.rotation.y < -.05 && B.eyeR.rotation.y > .05, `both eyes turn in onto something close: ${B.eyeL.rotation.y.toFixed(2)}, ${B.eyeR.rotation.y.toFixed(2)}`);
     before(.08, .165, .3); run(p, .3); assert.ok(B.eyeL.rotation.y > .1 && B.eyeR.rotation.y > B.eyeL.rotation.y + .1, 'and follow it as it moves');
     f.look(null); run(p, 1); assert.ok(Math.abs(f.yaw) < .36 && f.target === null, 'look(null): they wander again'); }
+  // the eyes' jumps as real ones make them: a long one over in about a tenth of a second, not at once, nor eased in slowly; tiny jumps of under
+  // half a degree while they hold a point; on a person's face, between its eyes (now and then its mouth), and now and then away and back again;
+  // and the lids go with them: the upper and the lower lid down as they look down, both a little round as they look aside
+  { const p = mk(), f = p.face, B = p.bones, R = f.rest; if (p.idle) p.idle.on = false; const spot = new Object3D(); spot.position.set(0, .165, 2); B.head.add(spot); f.scan = false; f.look(spot); run(p, .5);
+    const y0 = f.eye[0]; spot.position.set(1.4, .165, 2); const seen = []; run(p, .25, () => seen.push(f.eye[0])); const y1 = seen.at(-1), share = seen.map(v => (v - y0) / (y1 - y0)), done = share.findIndex(v => v > .95);
+    assert.ok(y1 - y0 > .4 && share[0] > .02 && share[0] < .6 && done >= 2 && done <= 8 && share.every((v, i) => !i || v >= share[i - 1] - 1e-6), `a jump of ${(y1 - y0).toFixed(2)} rad: ${(share[0] * 100).toFixed(0)}% of the way in the first frame, there in ${done + 1} frames`);
+    const lid0 = B.lidL.rotation.y, low0 = B.lowLidL.position.x; assert.ok(lid0 > .05 && low0 > R.lowLidL.x + .0005, `looking aside the lids go a little round with the eye: upper ${lid0.toFixed(3)} rad, lower ${((low0 - R.lowLidL.x) * 1000).toFixed(2)} mm`);
+    spot.position.set(0, -1.2, 2); run(p, .3); assert.ok(f.pitch > .4 && B.lidL.rotation.x > .32 && B.lowLidL.position.y < R.lowLidL.y - .0012, `looking down both lids follow: upper ${B.lidL.rotation.x.toFixed(2)} rad, lower ${((B.lowLidL.position.y - R.lowLidL.y) * 1000).toFixed(1)} mm`);
+    spot.position.set(0, .165, 2); f.scan = true; f.withT = 99; run(p, .5); const at = []; let moves = 0, far = 0;
+    run(p, 6, () => { at.push(f.eye[0], f.eye[1]); const n = at.length; if (n > 2 && Math.abs(at[n - 2] - at[n - 4]) + Math.abs(at[n - 1] - at[n - 3]) > .002) moves++; far = Math.max(far, Math.abs(f.eye[0] - at[0]), Math.abs(f.eye[1] - at[1])); });
+    assert.ok(moves >= 3 && far < .02, `holding a point, tiny jumps: ${moves} in 6 seconds, never more than ${far.toFixed(3)} rad off it`);
+    const q = mk(); q.position.set(0, 0, 1.1); q.rotation.y = Math.PI; run(q, .2); f.look(q.bones.head); f.withT = 99; const ys = []; run(p, 8, () => ys.push(gaze(B.eyeL)[0]));
+    const lo = Math.min(...ys.slice(30)), hi = Math.max(...ys.slice(30)); assert.ok(f.ofE && hi - lo > .03 && hi - lo < .3, `on a face, from one of its eyes to the other: ${(hi - lo).toFixed(3)} rad between`);
+    const was = gaze(B.eyeL); f.withT = 0; let off = 0; run(p, .3, () => { const g = gaze(B.eyeL); off = Math.max(off, Math.abs(g[0] - was[0]) + Math.abs(g[1] - was[1])); }); run(p, 1.6);
+    assert.ok(off > .08 && f.awayT <= 0 && f.withT > 1, `now and then away from the face (${off.toFixed(2)} rad) and back`); B.head.remove(spot); }
   // by themselves the eyes keep to a spot in the world while the head turns, and jump on when it has turned too far
   // (the eyes are put looking ahead and left to settle, with no jump due: waiting for a jump that happened to land ahead failed one run in
   // sixty, when a glance aside was still easing back, or when the standing pose had come to where it turns the head against the body)
