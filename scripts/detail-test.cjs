@@ -9,6 +9,7 @@
 //   node scripts/detail-test.cjs --page merge --webgpu [--shots dir] [--q "n=600"]   many kinds of gs.props drawn as one (props-merge.js): a field of crates, posts, bins and cones merged against kind by kind, the same picture along a walk, a copy moved and hidden, the draws a frame
 //   node scripts/detail-test.cjs --page crowd [--webgpu] [--shots dir]       crowds (gs.props.Crowd): people and a dog posed by their own skeletons against the same as members of a crowd, then a field of 300
 //   node scripts/detail-test.cjs --page crowd --bench [--webgpu] --q "n=300"   300 with a skeleton each against 300 in a crowd: draws, triangles, posing and drawing time a frame
+//   node scripts/detail-test.cjs --page crowd --q wear [--webgpu] [--shots dir]   members in their own colours (wear), and a full person dressed in a member's colours against that member
 //   node scripts/detail-test.cjs --page slim [--webgpu] [--shots dir]        smaller meshes (src/kit/slim.js): people, a furred dog, a fused train, a relief wall and a crowd as plain floats against kept small
 //   node scripts/detail-test.cjs --page traced --webgpu [--shots dir]        ray traced reflections (v.reflect() on WebGPU): a floor and a chrome ball that show what is above the screen and behind the camera, a moved thing, copies found on the screen, against screen-space reflections
 //   node scripts/detail-test.cjs --page traced --bench --webgpu --q "size=.3"   the engine test scenes' hall with no reflections, screen-space ones and ray traced: what each draws, and what the traced copy holds

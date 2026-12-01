@@ -15,9 +15,9 @@
 import { AdditiveBlending, MeshBasicMaterial, MeshPhysicalMaterial, Bone, BufferAttribute, BufferGeometry, ClampToEdgeWrapping, Color, DataTexture, Group, InterleavedBuffer, InterleavedBufferAttribute, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, Object3D, Quaternion, Raycaster, RGBAFormat, RepeatWrapping, SRGBColorSpace, Skeleton, SkinnedMesh, Sphere, UnsignedByteType, Vector3 } from 'three';
 import { lumps } from './field.js';
 import { LOOSE } from './human-body.js';
-import { outside, LINE_F, LINE_M, BONES, PARENT, AT, BETWEEN, BULGE, PIVOT, HC, ARM, EYE, eyeOf, esOf, eyeRim, MOUTH, mouthHalf, lipLine, beardArea, faceBones, ss, bump, jobsFor, sculpt, mirrored, turned, handPlan, fingerBones, other, VERSION, hashOf, JACKETS } from './human-shapes.js';
+import { thinReady, outside, LINE_F, LINE_M, BONES, PARENT, AT, BETWEEN, BULGE, PIVOT, HC, ARM, EYE, eyeOf, esOf, eyeRim, MOUTH, mouthHalf, lipLine, beardArea, faceBones, ss, bump, jobsFor, sculpt, mirrored, turned, handPlan, fingerBones, other, VERSION, hashOf, JACKETS } from './human-shapes.js';
 import { KIN } from './human-fit.js';
-import { streetFolk } from './human-wardrobe.js';
+import { streetFolk, streetWear, wearTargets } from './human-wardrobe.js';
 import { gnmDraw, gnmMarks, gnmReady } from './human-gnm.js';
 // GNM faces (look 'real'): every real face is one of GNM Head's, as they beat the sculpted ones beside real scans; gnm: false keeps the sculpted one
 const GNM_ON = true;
@@ -48,6 +48,8 @@ const _fade = new Color();
 // ---- which material each kind of surface is drawn with (a maker's own slots say theirs: { colour, as })
 const AS = { skin: 'skin', lips: 'skin', lid: 'skin', lash: 'skin', lashes: 'lash', browhair: 'lash', beardhair: 'beard', beardgrey: 'beard', caruncle: 'eyes', mouth: 'hard', teeth: 'hard', tongue: 'hard', eyes: 'eyes', hair: 'hair', brow: 'skin', top: 'cloth', legs: 'cloth', kit: 'cloth', trim: 'cloth', tab: 'cloth', band: 'cloth', hatband: 'cloth', scarf: 'cloth', hat: 'cloth', glove: 'cloth', roll: 'cloth',
   plate: 'steel', rivet: 'steel', hide: 'leather', padding: 'cloth', belt: 'leather', boots: 'leather', strap: 'leather', pouch: 'leather', sole: 'leather', rubber: 'hard', lace: 'cloth', cord: 'cloth', jacket: 'cloth', holster: 'leather', helm: 'hard', visor: 'hard', wood: 'hard', flask: 'hard', case: 'hard', buckle: 'steel', button: 'steel', steel: 'steel', badge: 'steel' };
+// (the palette's slots for the first four of human-wardrobe.js WEAR_PARTS: top, legs, jacket, feet; the fifth, the hair, is the slot 'hair')
+const WEAR_SLOTS = ['top', 'legs', 'jacket', 'boots'];
 const CLASSES = ['skin', 'eyes', 'cloth', 'leather', 'hard', 'steel', 'hair', 'lash', 'beard'];   // (what is in the mouth is 'hard': plain, with none of the skin's pores)
 
 // ---- the grain's seams, worked out once for a piece and kept with it (and with its mirrored and turned copies, made once too)
@@ -149,7 +151,9 @@ function pump() {
   if (!queue.length && !waiting.size) rest = setTimeout(() => { for (const w of idle.splice(0)) { w.terminate(); workers--; } }, 4000);
 }
 const inWorker = job => new Promise((res, rej) => { queue.push({ job, res, rej }); queue.sort((a, b) => heavy[b.job.kind] - heavy[a.job.kind]); pump(); });
-const here = job => (job.kind !== 'paint' && job.a?.face?.gnm ? gnmReady() : Promise.resolve()).then(() => new Promise((res, rej) => setTimeout(() => { try { res(makeOf(job)); } catch (e) { rej(e); } }, 0)));
+// (here, as in a worker, a piece waits for the mesh simplifier: one sculpted before it had loaded kept every level at the finest, 389,000
+// triangles each, and was saved so for the next launch; found by the studio's fit checks, which build people in node)
+const here = job => Promise.all([job.kind !== 'paint' && job.a?.face?.gnm ? gnmReady() : null, job.kind !== 'paint' ? thinReady : null]).then(() => new Promise((res, rej) => setTimeout(() => { try { res(makeOf(job)); } catch (e) { rej(e); } }, 0)));
 const hold = (key, p) => { made.set(key, { p, t: clock() }); return p; };
 /** A promise for a piece: from memory, the saved copy, or sculpted now (in a worker where it can be). */
 function load(job) {
@@ -396,6 +400,7 @@ function ownPoints(g) {
   out.setIndex(new BufferAttribute(src.length > 65535 ? J : Uint16Array.from(J), 1));
   for (const gr of g.groups) out.addGroup(gr.start, gr.count, gr.materialIndex);
   out.boundingSphere = g.boundingSphere.clone(); out.userData = { ...g.userData };
+  if (g.userData.wear) out.userData.wear = Uint8Array.from(src, v => g.userData.wear[v]);   // (which garment each point is of: the points it keeps)
   return out;
 }
 // what it is drawn with: one material for every person's body, so their shadows share one shader (only its depth is ever drawn)
@@ -729,6 +734,46 @@ function palette(sp) {
  * people? Make them together with human.all([...]), first thing, so they are sculpted side by side.
  * now: true sculpts on the spot instead (tools and tests; the page stops while it does).
  */
+/**
+ * Long hair over what is worn at the neck. The hair is grown on the head alone, resting on rounds for the shoulders and the back (human-groom.js),
+ * and the clothes are sculpted by themselves, so a hood rolled round the neck, a collar or a jacket's back stood up through the hair's lower
+ * part: through the gaps where the hair's body thins into its strands the hood's top edge showed as a dark line across the hair, and the
+ * strands' ends came out on the far side of the hood. Here, for each person, the walls of what is worn round the neck (worn: the trunk's and
+ * the collar's pieces) are measured round the neck by height and direction, and a point of the hair inside them is moved out to lie on
+ * them: the hair comes down over a collar as real hair does, easing out over the few centimetres above it. Returns (A, i) that moves the
+ * point at A[i..i+2], or null when nothing is worn there.
+ */
+export function wearPush(worn) {
+  const Y0 = 1.4, Y1 = 1.64, DY = .004, NY = Math.ceil((Y1 - Y0) / DY), NA = 32, CZ = -.02, W = new Float32Array(NY * NA), PI2 = Math.PI * 2;
+  const dirOf = (x, z) => Math.min(NA - 1, Math.floor((Math.atan2(x, z - CZ) / PI2 + .5) * NA));   // (0 and NA - 1: straight behind; NA / 2: the throat)
+  let any = false;
+  for (const p of worn) for (let i = 0; i < p.n; i++) {
+    const y = p.P[i * 3 + 1]; if (y < Y0 || y >= Y1 || Math.abs(p.N[i * 3 + 1] / 32767) > .75) continue;   // (walls only: a shoulder's top is not one, and the hair lies on it)
+    const x = p.P[i * 3], z = p.P[i * 3 + 2], r = Math.hypot(x, z - CZ), k = Math.floor((y - Y0) / DY) * NA + dirOf(x, z);
+    if (r > W[k] && r < .16) { W[k] = r; any = true; }   // (and only round the neck: further out it is the shoulders)
+  }
+  if (!any) return null;
+  // what a point at each height and direction must clear: a wall at its height or a little under it (the hair has come down over it), and
+  // over the 4 cm above one, less and less; each direction with its neighbours'. Not in front, where no hair hangs
+  const need = new Float32Array(NY * NA);
+  for (let a = 0; a < NA; a++) {
+    const t = (a + .5) / NA * PI2 - Math.PI, back = ss(.35, -.1, Math.cos(t));   // (cos t: 1 at the throat, -1 behind)
+    if (!back) continue;
+    for (let yb = 0; yb < NY; yb++) {
+      let m = 0;
+      for (let kb = Math.max(0, yb - 9); kb < Math.min(NY, yb + 11); kb++) {
+        const d = (kb - yb) * DY, f = d <= 0 ? ss(-.04, 0, d) : ss(.03, 0, d);
+        for (const da of [-1, 0, 1]) m = Math.max(m, W[kb * NA + (a + da + NA) % NA] * f);
+      }
+      need[yb * NA + a] = m > 0 ? (m + .004) * back : 0;
+    }
+  }
+  return (A, i) => {
+    const x = A[i], y = A[i + 1], z = A[i + 2]; if (y < Y0 || y >= Y1) return;
+    const n = need[Math.floor((y - Y0) / DY) * NA + dirOf(x, z)], r = Math.hypot(x, z - CZ); if (r >= n || r < 1e-6) return;
+    A[i] = x * n / r; A[i + 2] = CZ + (z - CZ) * n / r;
+  };
+}
 export function human(o = {}) {
   const sp = specOf(o), pal = palette(sp), stub = stubbleOf(sp, o), look = paintJob(sp, pal, stub), jobs = jobsFor(sp), miss = jobs.filter(j => !made.has(j.key));
   // The look's pictures come with the pieces while a card is being made (a worker paints them, or they are read back). Anywhere
@@ -747,7 +792,7 @@ export function human(o = {}) {
   // (from: the piece this is a copy of, moved or put on another bone: the same shape, so its seams are that one's)
   const onBone = (p, b) => ({ ...p, names: p.names.map(() => b), from: p.from || p });
   const moved = (p, dx) => { if (!dx) return p; const Q = p.P.slice(); for (let i = 0; i < p.n; i++) Q[i * 3] += dx; return { ...p, P: Q, from: p.from || p }; };
-  let headP = null; const STUB = { face: sp.face, beard: 1, moustache: true };   // (where stubble grows: a full beard's ground)
+  let headP = null; const worn = [], STUB = { face: sp.face, beard: 1, moustache: true };   // (where stubble grows: a full beard's ground)
   for (const j of jobs) {
     const e = made.get(j.key), p = e.p; e.t = clock();
     if (j.kind === 'hand') pieces.push(moved(copyOf(p, 'L', () => turned(p, 1)), -inset), moved(copyOf(p, 'R', () => turned(mirrored(p), -1)), inset));   // sculpted hanging straight down, then turned out with the arms
@@ -756,7 +801,7 @@ export function human(o = {}) {
     else if (j.kind === 'pack') { const sa = atOf('spine'); pieces.push(onBone(p, ownBone('pack', 'spine'))); hung.push(['pack', { pivot: [0, 1.45 - sa[1], -.1 - sa[2]], swing: .008, bounce: .0016, stiff: 200, damp: 12, most: .08, away: [0, 0, -1] }]); }   // (it hangs from the shoulders)
     else if (j.kind === 'armour') { const q = j.q, b = q.bone; armourAt.push({ ...q, name: ownBone(`armour:${q.slot}:${q.kind}:${q.piece}${q.side === 'R' ? 'R' : 'L'}`, b) }); pieces.push(onBone(ARMB.test(b) ? moved(p, b.endsWith('L') ? -inset : inset) : p, armourAt[armourAt.length - 1].name)); }
     else if (j.kind === 'gear') { const b = j.g.bone || 'spine'; pieces.push(onBone(ARMB.test(b) ? moved(p, b.endsWith('L') ? -inset : inset) : p, j.g.hide ? ownBone(j.g.name, b) : b)); }
-    else { if (p.hang) for (const name in p.hang) { const { at, parent: par = 'hips', ...how } = p.hang[name]; if (!hung.some(h => h[0] === name)) hung.push([kit(name, par, at), how]); } pieces.push(p); }   // (the trunk, and what hangs from its belt; the collar, and its hood and drawstrings)
+    else { if (p.hang) for (const name in p.hang) { const { at, parent: par = 'hips', ...how } = p.hang[name]; if (!hung.some(h => h[0] === name)) hung.push([kit(name, par, at), how]); } pieces.push(p); worn.push(p); }   // (the trunk, and what hangs from its belt; the collar, and its hood and drawstrings)
   }
   tidy();
   // a grown head of hair that hangs (long hair, a bob): three bones of its own on the head, at the sides and the back where it falls from, that
@@ -798,9 +843,14 @@ export function human(o = {}) {
   const col = new Color(), dirt = new Color('#6a5c48'), skinC = new Color(pal.skin), eyeC = eyeColours(sp.o.eyes ?? DEF.eyes, sp.o.iris ?? DEF.iris), uv1 = [0, 0], hairC = new Color(pal.hair), BA = [0, 0], BCs = [0, 0, 0];
   const asOf = name => (typeof o.slots?.[name] === 'object' && o.slots[name].as) || (name === 'jacket' && sp.jacket?.kind === 'leather' ? 'leather' : AS[name]) || (name.startsWith('eye') ? 'eyes' : 'hard');
   const camoOf = {}; for (const [slot, part] of [['top', sp.top], ['legs', sp.legs], ['hat', sp.hat]]) if (part?.camo) camoOf[slot] = [].concat(part.camo).map(c => new Color(c));
-  const slotsOf = pieces.map(p => p.slots.map(s => { const a = asOf(s); return { a, camo: camoOf[s], k: CLASSES.indexOf(a), w: WEAVES.indexOf(weaveOf(sp, o, s)), c: s.startsWith('eye') ? eyeC[+s[3]] : new Color(pal[s] ?? '#888888') }; }));
+  // (which of a street person's garments each slot is, for colours put on over them later: human().dress, gs.props.Crowd wear. A slot
+  // in a garment's very colour (a shirt's collar, a cuff) goes with it; what is only near it (a hoodie's cord, buttons, soles) keeps its own)
+  const wearOf = s => { const a = asOf(s); if (s === 'hair') return a === 'hair' ? 5 : 0; if ((a !== 'cloth' && a !== 'leather') || camoOf[s]) return 0; const i = WEAR_SLOTS.indexOf(s); if (i >= 0) return i + 1; const j = WEAR_SLOTS.findIndex(w => pal[w] != null && pal[s] === pal[w] && !camoOf[w] && (w !== 'jacket' || sp.jacket)); return j >= 0 && s !== 'cord' && s !== 'button' ? j + 1 : 0; };
+  const slotsOf = pieces.map(p => p.slots.map(s => { const a = asOf(s); return { a, camo: camoOf[s], k: CLASSES.indexOf(a), w: WEAVES.indexOf(weaveOf(sp, o, s)), c: s.startsWith('eye') ? eyeC[+s[3]] : new Color(pal[s] ?? '#888888'), wear: wearOf(s) }; }));
   const seam = pieces.map((p, pi) => seams(p.from || p, slotsOf[pi].map(s => s.k)));
-  const n = pieces.reduce((a, p, pi) => a + p.n + seam[pi].n, 0), P = new Float32Array(n * 3), N = new Float32Array(n * 3), C = new Float32Array(n * 3), U = new Float32Array(n * 2), SI = new Uint16Array(n * 4), SW = new Float32Array(n * 4), cls = new Uint8Array(n), TU = new Float32Array(n * 4);   // (TU: how thin the flesh is and how open behind, then where the point is on the face's paint)
+  const n = pieces.reduce((a, p, pi) => a + p.n + seam[pi].n, 0), P = new Float32Array(n * 3), N = new Float32Array(n * 3), C = new Float32Array(n * 3), U = new Float32Array(n * 2), SI = new Uint16Array(n * 4), SW = new Float32Array(n * 4), cls = new Uint8Array(n), TU = new Float32Array(n * 4), WR = new Uint8Array(n);   // (TU: how thin the flesh is and how open behind, then where the point is on the face's paint)
+  // (o.slotsOut: each point's garment or part by name, for the studio's fit checks, scripts/studio/fit.mjs; nothing is kept otherwise)
+  const SLOT = o.slotsOut ? new Uint8Array(n).fill(255) : null, SLOTN = [], slotIx = nm => { const k = SLOTN.indexOf(nm); return k < 0 ? SLOTN.push(nm) - 1 : k; };   // (TU: how thin the flesh is and how open behind, then where the point is on the face's paint)
   // (where the head's hair is, in a grid of 8 mm cells, for the shade it throws on the skin by it: hairShade)
   const hairUnder = hairC.clone().multiplyScalar(.5).lerp(skinC.clone().multiplyScalar(.6), .25);   // (skin under the hair's edge: its roots and its shade, the hair's colour in shadow)
   const hairNear = sp.face.real && headP && sp.hair && sp.hairStyle !== 'bald' && !sp.hat ? hairGrid(headP, slotsOf[pieces.indexOf(headP)]) : null;
@@ -820,13 +870,16 @@ export function human(o = {}) {
     for (let i = 0; i < p.n; i++) {
       const j = at + i, x = p.P[i * 3], y = p.P[i * 3 + 1], z = p.P[i * 3 + 2], s = cs[p.slot[i]], ao = p.ao[i] / 255;
       const nx = p.N[i * 3] / 32767, ny = p.N[i * 3 + 1] / 32767, nz = p.N[i * 3 + 2] / 32767; N[j * 3] = nx; N[j * 3 + 1] = ny; N[j * 3 + 2] = nz;
-      col.copy(s.c); cls[j] = s.k; TU[j * 4 + 2] = TU[j * 4 + 3] = 1;   // (off the face's paint: its plain corner)
+      col.copy(s.c); cls[j] = s.k; WR[j] = s.wear; if (SLOT) SLOT[j] = slotIx(p.slots[p.slot[i]]); TU[j * 4 + 2] = TU[j * 4 + 3] = 1;   // (off the face's paint: its plain corner)
       if (s.a === 'cloth' || s.a === 'leather') { TU[j * 4 + 2] = p.seam ? p.seam[i * 2] : .5; TU[j * 4 + 3] = p.seam ? p.seam[i * 2 + 1] : 0; }   // (where it is on the picture of seams)
       if (s.a === 'cloth') TU[j * 4] = Math.max(0, s.w) / 8;   // (how it is woven: WEAVES; in the first of gsThin's two, which only skin reads)
       // (a grown head of hair's body: how much of it is left (1 all, 0 none) over its last few centimetres (the groom's hem), where on WebGPU it dissolves into its
       // strands in streaks; cut off at one line, its end had read as a hem with a fringe of strands hung under it. gpuMaterials.hairBody)
       // (what faces down there goes first: the undersides of the locks' ends, cut in streaks across them, had been left as dark specks along the hem)
-      if (s.k === HAIRK) { const t = p.hem ? ss(-.005, p.hem[2], y - p.hem[0] + p.hem[1] * (z - HC[2])) : 1, dn = ss(-.75, -.25, ny); TU[j * 4] = t * (dn + (1 - dn) * ss(.6, 1, t)); }
+      // (and it is gone before its locks thin to their points (the groom's feather): what was left of them there showed as a dark ragged line
+      // round the hair a little above its ends. In light from behind a few dark dashes are still left where the body ends: the strands glow
+      // with the light through them and the body's last pieces, solid, do not)
+      if (s.k === HAIRK) { const e0 = p.hem?.[3] ?? 0, t = p.hem ? ss(e0 - .005, e0 + p.hem[2], y - p.hem[0] + p.hem[1] * (z - HC[2])) : 1, dn = ss(-.75, -.25, ny); TU[j * 4] = t * (dn + (1 - dn) * ss(.6, 1, t)); }
       if (s.camo) {   // camouflage: a second and a third colour brushed on in blotches
         const n1 = lumps(x * 13 + 3.1, y * 9 + 1.7, z * 13 + 5.3) + .35 * lumps(x * 37, y * 31, z * 37); col.lerp(s.camo[0], ss(.1, .26, n1));
         if (s.camo[1]) { const n2 = lumps(x * 17 - 4.2, y * 12 + 8.1, z * 17 + 2.6) + .35 * lumps(x * 41 + 9, y * 35, z * 41); col.lerp(s.camo[1], ss(.2, .36, n2)); }
@@ -907,11 +960,14 @@ export function human(o = {}) {
     for (let t = 0, j = at + p.n; t < sm.n; t++, j++) {
       const v = at + sm.src[t], lk = sm.way[t], sc = sm.size[t], x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2];
       P[j * 3] = x; P[j * 3 + 1] = y; P[j * 3 + 2] = z; N[j * 3] = N[v * 3]; N[j * 3 + 1] = N[v * 3 + 1]; N[j * 3 + 2] = N[v * 3 + 2]; C[j * 3] = C[v * 3]; C[j * 3 + 1] = C[v * 3 + 1]; C[j * 3 + 2] = C[v * 3 + 2];
-      U[j * 2] = (lk === 1 ? z : x) * sc; U[j * 2 + 1] = (lk ? y : z) * sc; cls[j] = cls[v]; for (let q = 0; q < 4; q++) TU[j * 4 + q] = TU[v * 4 + q];
+      U[j * 2] = (lk === 1 ? z : x) * sc; U[j * 2 + 1] = (lk ? y : z) * sc; cls[j] = cls[v]; WR[j] = WR[v]; if (SLOT) SLOT[j] = SLOT[v]; for (let q = 0; q < 4; q++) TU[j * 4 + q] = TU[v * 4 + q];
       for (let q = 0; q < 4; q++) { SI[j * 4 + q] = SI[v * 4 + q]; SW[j * 4 + q] = SW[v * 4 + q]; }
     }
     at += p.n + sm.n;
   }
+  // (grown hair moved out over what is worn round the neck: wearPush. Its body here, its strands and strips below)
+  const overWear = headP?.grown ? wearPush(worn) : null;
+  if (overWear) { const o0 = offs[pieces.indexOf(headP)], o1 = o0 + headP.n + seam[pieces.indexOf(headP)].n; for (let j = o0; j < o1; j++) if (cls[j] === HAIRK) overWear(P, j * 3); }
   // a real head of hair: strips over it, its strands breaking up its outline, hairline and ends (human-hair.js, worked out with the head; not
   // under a hat, nor where the hair wears layers of strands, strands: true), and the sculpted hair's edge eased into the skin under them
   // (and its strands, human-strands.js: drawn on WebGPU close up in place of the strips, which stay for WebGL. Taken before the sculpted hair's
@@ -924,7 +980,8 @@ export function human(o = {}) {
     // (a pale grey asked for: white strands with grey ones among them, a quarter as light; hair going grey with age: white among its own colour)
     const W = new Color('#e6e3dc'), D = hc.clone().multiplyScalar(.42), Bd = new Color(pal.beardhair);   // (a face's own hairs, stubble and beard: the beard's colour)
     const on = strandsOn(sd, { off: offs[pieces.indexOf(headP)], C, SI, SW, hair: [hc.r, hc.g, hc.b], grey: Math.min(.8, pale * .78 + old), white: [W.r, W.g, W.b], dark: pale > .05 ? [D.r, D.g, D.b] : null, beard: [Bd.r, Bd.g, Bd.b], beardGrey: Math.min(.8, pale * .78 + ss(36, 72, sp.face.age || 30) * .4) });
-    if (hairHangs) for (let j = 0; j < sd.at.length; j++) if (!sd.face?.[j]) hangOn(on.SI, on.SW, j, sd.P[j * 3], sd.P[j * 3 + 1], sd.P[j * 3 + 2]);   // (its strands as the hair they hang in)
+    const SP = overWear ? sd.P.slice() : sd.P; if (overWear) for (let j = 0; j < sd.at.length; j++) if (!sd.face?.[j]) overWear(SP, j * 3);   // (a copy: the saved head's own is shared)
+    if (hairHangs) for (let j = 0; j < sd.at.length; j++) if (!sd.face?.[j]) hangOn(on.SI, on.SW, j, SP[j * 3], SP[j * 3 + 1], SP[j * 3 + 2]);   // (its strands as the hair they hang in)
     // (and the sculpted hair's edge fades into the skin over its last centimetre or so, as short hair is cut and grows thin at the nape and over
     // the ears: a few rings of points in from where hair meets skin, more of the skin's colour the nearer they are. It had ended in a hard bowl)
     { const HK = CLASSES.indexOf('hair'), o0 = offs[pieces.indexOf(headP)], I0 = headP.I[0], ring = new Uint8Array(headP.n).fill(255), sk = new Color(pal.skin).multiplyScalar(.82), wr = [.62, .45, .3, .17, .07];
@@ -932,7 +989,7 @@ export function human(o = {}) {
       for (let r = 0; r < wr.length - 1; r++) for (let t = 0; t < I0.length; t += 3) { const v = [I0[t], I0[t + 1], I0[t + 2]]; if (v.some(q => ring[q] === r)) v.forEach(q => { if (cls[o0 + q] === HK && ring[q] > r + 1) ring[q] = r + 1; }); }
       for (let i = 0; i < headP.n; i++) if (ring[i] < wr.length) { const j = (o0 + i) * 3, w = wr[ring[i]] * (grownLine ? atLine(headP.P[i * 3], headP.P[i * 3 + 1], headP.P[i * 3 + 2]) : 1); C[j] += (sk.r - C[j]) * w; C[j + 1] += (sk.g - C[j + 1]) * w; C[j + 2] += (sk.b - C[j + 2]) * w; } }
     strandGeo = new BufferGeometry(); strandGeo.name = 'human:hair strands';
-    strandGeo.setAttribute('position', new BufferAttribute(sd.P, 3)); strandGeo.setAttribute('normal', new BufferAttribute(sd.N, 3, true)); strandGeo.setAttribute('color', new BufferAttribute(on.C, 3));
+    strandGeo.setAttribute('position', new BufferAttribute(SP, 3)); strandGeo.setAttribute('normal', new BufferAttribute(sd.N, 3, true)); strandGeo.setAttribute('color', new BufferAttribute(on.C, 3));
     strandGeo.setAttribute('uv', new BufferAttribute(sd.U, 2)); strandGeo.setAttribute('tangent', new BufferAttribute(sd.T, 4)); strandGeo.setAttribute('skinIndex', new BufferAttribute(on.SI, 4)); strandGeo.setAttribute('skinWeight', new BufferAttribute(on.SW, 4));
     strandGeo.setIndex(new BufferAttribute(sd.I, 1));
     strandGeo.boundingSphere = new Sphere(new Vector3(0, .95, 0), 1.3);
@@ -941,12 +998,23 @@ export function human(o = {}) {
   let cardGeo = null;
   if (st) {
     const hoff = offs[pieces.indexOf(headP)], on = stripsOn(st, { off: hoff, C, SI, SW }); easeEdge(st, { off: hoff, C });
-    if (hairHangs) for (let j = 0, n = st.P.length / 3; j < n; j++) hangOn(on.SI, on.SW, j, st.P[j * 3], st.P[j * 3 + 1], st.P[j * 3 + 2]);   // (the strips too)
+    const TP = overWear ? st.P.slice() : st.P; if (overWear) for (let j = 0, n = TP.length / 3; j < n; j++) overWear(TP, j * 3);
+    if (hairHangs) for (let j = 0, n = TP.length / 3; j < n; j++) hangOn(on.SI, on.SW, j, TP[j * 3], TP[j * 3 + 1], TP[j * 3 + 2]);   // (the strips too)
     cardGeo = new BufferGeometry(); cardGeo.name = 'human:hair strips';
-    cardGeo.setAttribute('position', new BufferAttribute(st.P, 3)); cardGeo.setAttribute('normal', new BufferAttribute(st.N, 3, true)); cardGeo.setAttribute('color', new BufferAttribute(on.C, 3));
+    cardGeo.setAttribute('position', new BufferAttribute(TP, 3)); cardGeo.setAttribute('normal', new BufferAttribute(st.N, 3, true)); cardGeo.setAttribute('color', new BufferAttribute(on.C, 3));
     cardGeo.setAttribute('uv', new BufferAttribute(st.U, 2)); cardGeo.setAttribute('skinIndex', new BufferAttribute(on.SI, 4)); cardGeo.setAttribute('skinWeight', new BufferAttribute(on.SW, 4)); cardGeo.setIndex(new BufferAttribute(st.I, 1));
     cardGeo.boundingSphere = new Sphere(new Vector3(0, .95, 0), 1.3);
   }
+  // which garment each point is of (WR: 1 top, 2 legs, 3 jacket, 4 feet, 5 hair, 0 none: human-wardrobe.js WEAR_PARTS), and each garment's own
+  // colour, for colours put on over the person's own (dress, gs.props.Crowd wear: each point's colour times the new one over the old). A point
+  // much lighter than its garment is something else blended in (the skin at a hairline, a hem gone pale): it keeps its own colour
+  const wearOwn = [pal.top, pal.legs, sp.jacket ? pal.jacket : null, pal.boots, sp.hair && sp.hairStyle !== 'bald' ? pal.hair : null].map(h => { if (h == null) return null; const c = new Color(h); return [c.r, c.g, c.b]; }), wearUsed = [0, 0, 0, 0, 0];
+  for (let j = 0; j < n; j++) {
+    const w = WR[j]; if (!w) continue; const c = wearOwn[w - 1];
+    if (!c) { WR[j] = 0; continue; }
+    const k = (C[j * 3] + C[j * 3 + 1] + C[j * 3 + 2]) / Math.max(1e-5, c[0] + c[1] + c[2]); if (k > (w === 5 ? 1.6 : 2.2)) WR[j] = 0; else wearUsed[w - 1]++;
+  }
+  const wearInfo = { wear: WR, wearOwn: wearOwn.map((c, i) => wearUsed[i] ? c : null) };
   // (gsThin and uv1 share one list: WebGPU takes eight lists a mesh at most, and these would have been the seventh and the eighth)
   const tu = new InterleavedBuffer(TU, 4);
   const attrs = { position: new BufferAttribute(P, 3), normal: new BufferAttribute(N, 3), color: new BufferAttribute(C, 3), uv: new BufferAttribute(U, 2), skinIndex: new BufferAttribute(SI, 4), skinWeight: new BufferAttribute(SW, 4), gsThin: new InterleavedBufferAttribute(tu, 2, 0), uv1: new InterleavedBufferAttribute(tu, 2, 2) };
@@ -958,7 +1026,7 @@ export function human(o = {}) {
     const g = new BufferGeometry(); for (const k in attrs) g.setAttribute(k, attrs[k]);
     const all = new Uint32Array(by.reduce((a, l) => a + l.length, 0)); let s = 0; by.forEach((l, i) => { all.set(l, s); if (l.length) g.addGroup(s, l.length, i); s += l.length; });
     g.setIndex(new BufferAttribute(n > 65535 ? all : new Uint16Array(all), 1));
-    g.boundingSphere = new Sphere(new Vector3(0, .95, 0), 1.3); return g;
+    g.boundingSphere = new Sphere(new Vector3(0, .95, 0), 1.3); Object.assign(g.userData, wearInfo); return g;
   });
   slimShared(geos);   // (normals, colours and bone weights in fewer bytes: slim.js; gsThin and uv1 share one list and stay as floats)
   // (the middle and far levels with only the points their own triangles use: the far level drew 2,200 triangles of a list of 35,000 to
@@ -1039,6 +1107,38 @@ export function human(o = {}) {
 
   const sh = o.shadows !== false, scale = (o.scale ?? sp.tall) * (sp.fem ? .945 : 1), tris = geos.map(g => g.index.count / 3);
   const wetGeo = headP && sp.face.real ? wetOf(sp.face, bones) : null, occGeo = headP && sp.face.real ? occOf(sp.face, bones) : null;
+  // Colours put on over the person's own clothes (dress): each level's colours again, each garment's points times its new colour over its
+  // old, and the hair's strips and strands by the hair's; the rest of each level's lists are the person's own, shared, never sent again.
+  // Kept for the few last asked for (a city's full people come and go as the camera walks by them, wearing the colours they wore in the
+  // crowd); one nobody still standing in the scene wears is let go after DRESS_KEEP more, only its colours freed on the chip.
+  const dressed = new Map(), DRESS_KEEP = 4, ownWear = geos[0].userData.wearOwn;
+  const recolour = (g, T, all = -1) => {
+    const A = g?.attributes.color; if (!A) return g;
+    const W = g.userData.wear, n = A.count, sz = A.itemSize, a = A.array, b = new a.constructor(a.length), K = T.map((t, i) => t && ownWear[i] ? t.map((v, c) => v / Math.max(1e-5, ownWear[i][c])) : null);
+    for (let j = 0; j < n; j++) { const o = j * sz, k = K[(all >= 0 ? all + 1 : W ? W[j] : 0) - 1]; for (let c = 0; c < sz; c++) b[o + c] = k && c < 3 ? a[o + c] * k[c] : a[o + c]; }
+    const d = new BufferGeometry(); for (const name in g.attributes) d.setAttribute(name, g.attributes[name]);
+    const nc = new BufferAttribute(b, sz, A.normalized); nc.gpuType = A.gpuType; nc.name = A.name; d.setAttribute('color', nc);
+    d.setIndex(g.index); for (const gr of g.groups) d.addGroup(gr.start, gr.count, gr.materialIndex); d.boundingSphere = g.boundingSphere?.clone() || null; d.userData = { ...g.userData, gsKeyAs: g };   // (cluster detail: the person's own clusters, detail.js keyOf)
+    return d;
+  };
+  // (only the new colours freed: three frees what a geometry lists when it is disposed of, and the rest is still the person's)
+  const freeColours = d => { if (!d || d.gsDressOf === undefined) return; const A = d.attributes, I = d.index; d.attributes = { color: A.color }; d.index = null; d.dispose(); d.attributes = A; d.index = I; };
+  const dressOf = wear => {
+    const T = wearTargets(wear, ownWear); if (!T.some(Boolean)) return null;
+    const key = T.map(t => t ? t.map(v => v.toFixed(4)).join(',') : '-').join('|'); let e = dressed.get(key);
+    if (!e) {
+      const hair = T[4] ? 4 : -1, mk = g => { const d = recolour(g, T); if (d !== g) d.gsDressOf = key; return d; };
+      e = { key, geos: geos.map(g => mk(g)), cards: hair >= 0 && cardGeo ? recolour(cardGeo, T, hair) : null, strands: hair >= 0 && strandGeo ? recolour(strandGeo, T, hair) : null, who: new Set() };
+      for (const d of [e.cards, e.strands]) if (d) d.gsDressOf = key;
+    } else dressed.delete(key);
+    dressed.set(key, e);   // (the last asked for last: the first ones are the oldest)
+    let spare = 0; for (const [k, x] of [...dressed].reverse()) {
+      for (const r of x.who) if (r.gsDress !== k || !r.parent) x.who.delete(r);
+      if (x.who.size || x === e || ++spare <= DRESS_KEEP) continue;
+      dressed.delete(k); for (const d of [...x.geos, x.cards, x.strands]) freeColours(d);
+    }
+    return e;
+  };
   let born = 0;   // (each twin walks a little differently: a squad of two or three faces is not a squad of clones on the move)
   const stand = () => {
     const B = tree(), root = new Group(), n = born++;
@@ -1336,13 +1436,27 @@ export function human(o = {}) {
     /** What each hand carries ({ L, R }: the things, or null). */
     root.carrying = inHand;
     root.gear = gear; root.armour = armour; root.tris = tris; root.twin = stand;
+    /**
+     * Other colours over this one's clothes and hair: [top, legs, jacket, feet, hair] (hex; the hair also 'darker', 'lighter' or 'grey';
+     * null leaves a part as it is: human-wardrobe.js streetWear draws a set), or null for the person's own again. Instant (no sculpting): the
+     * levels' colours again, kept for the few sets last asked for. The same set as a gs.props.Crowd member's wear shows the same person.
+     */
+    root.dress = wear => {
+      const e = wear ? dressOf(wear) : null;
+      lods.forEach((m, L) => { m.geometry = e?.geos[L] || geos[L]; });
+      for (const c of strips) c.geometry = e?.cards || cardGeo;
+      if (strandMesh) strandMesh.geometry = e?.strands || strandGeo;
+      root.gsDress = e?.key ?? null; e?.who.add(root);
+      return root;
+    };
     // (strands show once a head is big on screen: every layer when he stands about 800 pixels tall, every other one from about 360)
     // (a real face's roots less dark: with the coat's own dark roots a dark beard had become a black mass; and a beard by itself, not the hair
     // of the head too, of short strands standing out and curling over, fur's, not the long combed strands of hair, which lay on it like brush strokes)
     root.hair = hairGeo ? fur(lods[0], { kind: sp.face.real && !onHead ? 'fur' : 'hair', lean: .9, rough: sp.face.real && !onHead ? .72 : .5, root: sp.face.real ? .72 : .55, tip: sp.face.real ? 1.5 : 1.3, ...so, shell: hairGeo, size: .6 }) : null;
     return root;
   };
-  return stand();
+  const person = stand(); if (SLOT) person.userData.slots = { of: SLOT, names: SLOTN };
+  return person;
 }
 /**
  * Several people at once: human.all([options, options...]) => the people, in the same order. Everything
@@ -1359,6 +1473,8 @@ human.need = list => { const miss = missing(list.filter(o => !o.now)); if (miss.
 human.moves = MOVES;
 /** The options for one person on a town's pavements today, from a seed (human-wardrobe.js): human(human.street(7)). */
 human.street = streetFolk;
+/** Another set of colours for a street person's clothes, from a seed: [top, legs, jacket, feet, hair], for person.dress() or a gs.props.Crowd member's wear. */
+human.streetWear = streetWear;
 /** For tools and tests: a promise that settles once human(options) for each of these would come straight back. */
 human.ready = list => Promise.all(missing([].concat(list)).map(load)).then(() => true);
 /** Loads GNM faces' whole numbers (2.9 MB), for a tool that sculpts one on the spot (now: true); the app's own loading does it by itself. */

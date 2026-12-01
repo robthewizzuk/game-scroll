@@ -196,7 +196,7 @@ export async function runScenes(driver, { seconds = 20, size = 1, only = null, o
           // (a graphics chip lost in the run, and its new one still on its way: waited for and drawn on, so what the run says last is how it ended)
           if (gpuLosses().n > lost0) { for (const t1 = performance.now(); gpuLosses().mending && performance.now() - t1 < 20000 && !stopped();) await frame(); for (let i = 0; i < 8 && !stopped(); i++) { S.path(seconds, S.v.cam); await draw(); } }
           const L = gpuLosses(), lost = L.n - lost0;
-          res.modes.push({ key: m.key, name: m.name, rate: m.rate || 0, build: e.build ?? null, note: e.note || '', tell: S.tell() || '', uncounted: !!S.uncounted?.(), lost, lostLast: lost ? L.last : null, ...run });
+          res.modes.push({ key: m.key, name: m.name, rate: m.rate || 0, build: e.build ?? null, made: e.made ?? null, note: e.note || '', tell: S.tell() || '', uncounted: !!S.uncounted?.(), lost, lostLast: lost ? L.last : null, ...run });
           done++;
         }
       } catch (e) { if (e !== STOP) { res.error = String(e?.stack || e?.message || e).split('\n').slice(0, 2).join(' '); console.error('engine test scene', key, e); } }
