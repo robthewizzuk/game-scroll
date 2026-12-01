@@ -2741,6 +2741,15 @@ along the slope and keep the point they stand on. A mood: `person.rig.manner.moo
 `null` for none), eased in over a second. A mood changes how a person walks at the speed you give, so slow a tired or
 limping person yourself. `rig.manner.amount = 0` leaves the walk as drawn.
 
+A temper of their own, from the seed: `person.rig.manner.temper` is `{ outgoing, nervy, tidy, warm, curious }`, each 0..1
+(.5 is the middle of people). An outgoing person walks more upright with the head
+up and the arms and hips swinging wider; a nervy one smaller, shoulders up, head down, each stride less like the last; a
+tidy one steadier. Standing, it sets how often they fidget (a nervy person about twice as often as a calm one) and which
+(hands and swallows when nervy, looks about when outgoing or curious, looks down when quiet), how quick their gestures
+are, and how fast they breathe at rest (12 to 18 a minute). Set some of it to change a character: `manner.temper = { nervy: .9 }`
+keeps the rest. A city's full people take theirs with their habits (`habitsOf`), so the nervy fold their arms more and
+the outgoing put their hands on their hips.
+
 **Momentum and follow-through** (`gs.models.human` people, by themselves): a body has weight. A new move begins
 at once and takes up what the body was doing: how far each joint was from where the new move has it, and how
 fast it was turning, die away smoothly in about the fade you ask for (`rig.play(name, { fade })`), so a limb in
