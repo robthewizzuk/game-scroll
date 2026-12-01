@@ -528,6 +528,9 @@ function startGame(s,now=false){
   if(now&&s.asleep)wake(s,false);   // (tests: the game is made now, in one go)
   if(now&&s.loading)return;
   if(!now&&(s.loading||usesHD(s.def))){getReady(s);return}
+  // (a Console card's round starts here, with no loading screen: what its rounds made before is made now, and what this one makes
+  // is noted. setActive left it for the feed's next still moment, and a round being played is never still: pipes.js)
+  if(!s.asleep&&(usesHD(s.def)||s.def.era==='console'))primePipes(s,s.def.id);
   const items=prepRound(s);if(!items)return;
   beginRound(s,items);
   if(now&&usesHD(s.def)){const rate=tickRate(s.def);try{runTicks(s,rate,rate?1/rate:1/60,h=>s.game.update(h))}catch(e){console.error(s.def.id,e);perf.error(e,s.def.id)}paint(s)}   // (a 3D round is one frame old before its first touch, as after its loading screen: a game that builds its world in its first update() or draw() is ready for it)

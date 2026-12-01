@@ -24,12 +24,14 @@ import { lut3D } from 'three/examples/jsm/tsl/display/Lut3DNode.js';
 import { tslOps } from './models/ops.js';
 import { gpuCull, gpuCullFits, fewerLists } from './props-gpu.js';
 import { FADE } from './lod-fade.js';
+import { ATLAS, atlasNode } from './models/bake-atlas.js';
 export { fadeTwin } from './lod-fade-gpu.js';
 import { OCC_LAYER, copiesPad } from './occlude.js';
 import { sendUsed } from './gpu.js';
 import { ORIGIN } from './origin.js';
 import { built } from './prof.js';
 import { FROND } from './looks.js';
+import { gratingLook } from './hd3d-gpu-grating.js';
 import { SkyGpu, SKY, skyAt, cloudShadeAt, knee, cloudKnee } from './hd3d-gpu-sky.js';
 export { SKY };
 import { eachShown, listPipeline, RIDE, BODY_LAYER } from './scene-list.js';
@@ -44,7 +46,7 @@ import { seeded } from './models/materials.js';
 import { compileGraph, graphMeta } from './models/graph.js';
 import { oitPass } from 'three/examples/jsm/tsl/display/OITPassNode.js';
 import { dropsNode, DROPS_N } from './lens-drops.js';
-import { BLOOM, bloomOver, flareGhosts, STREAK_TAPS } from './bloom.js';
+import { BLOOM, bloomOver, flareGhosts, STREAK_TAPS, starNode, starHot } from './bloom.js';
 import { SeaFFT } from './sea-gpu.js';
 import { ssgi } from 'three/examples/jsm/tsl/display/SSGINode.js';
 import { vxgi } from 'three/examples/jsm/lighting/vxgi/VXGINode.js';
@@ -423,12 +425,20 @@ export const gpuMaterials = {
       const left = attribute('gsThin', 'vec2').x, P = positionGeometry, cell = floor(vec2(P.x, P.z).mul(800));
       m.maskNode = left.greaterThanEqual(1).or(left.greaterThan(hash21(cell).mul(.94).add(.03)));
     }
+    if (gm.userData.gsBaked) { m.normalNode = bakedN(TSL.materialNormal); m.colorNode = materialColor.mul(vec4(vec3(bakedShade()), 1)); }   // (the near level: its curls and locks from the close one's, baked)
     // lit as the strands over it are (HairModel), as Unreal lights its hair cards and meshes with the same hair shading as its strands: lit as
     // a smooth surface with a stretched shine, the body had been a different, matte stuff from the strands at its ends. The way the hair runs
     // is down its picture's v (u runs round the head, v up it toward the crown), found from how v changes across the pixel (no tangents kept)
     const pv = positionView, nv = normalView, dp1 = dFdx(pv), dp2 = dFdy(pv), q = uv(), dv1 = dFdx(q.y), dv2 = dFdy(q.y);
     const up = TSL.cross(dp2, nv).mul(dv1).add(TSL.cross(nv, dp1).mul(dv2)), down = up.negate(), T = down.div(max(length(down), 1e-9));
     if (gm.anisotropy > 0) m.setupLightingModel = function () { return new HairModel(this, T); };   // (not coily hair's: its coils turn every way)
+    return m;
+  },
+  // gs.models.human's near level, a material with no look of its own on WebGPU (the plain sculpted hair): as it is, lit by the baked fine surface
+  baked(gm) {
+    const m = new MeshPhysicalNodeMaterial();
+    for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k];
+    m.name = gm.name || 'baked'; m.normalNode = bakedN(TSL.materialNormal); m.colorNode = materialColor.mul(vec4(vec3(bakedShade()), 1));
     return m;
   },
   // (what is drawn on WebGL alone: a real head of hair's strips, where the strands are drawn on WebGPU)
@@ -503,12 +513,13 @@ export const gpuMaterials = {
     }
     });
     return vec2(fold, dark); })().toVar('gsFolds'), fold = folds.x, dark = folds.y;
-    m.normalNode = bumpN(h.mul(near).mul(leather ? .00018 : .00024).add(fold.mul(leather ? .0034 : .0042)), 1, TSL.materialNormal);
+    m.normalNode = bumpN(h.mul(near).mul(leather ? .00018 : .00024).add(fold.mul(leather ? .0034 : .0042)), 1, gm.userData.gsBaked ? bakedN(TSL.materialNormal) : TSL.materialNormal);
     const valley = float(1).sub(dark.min(1).mul(leather ? .3 : .42)).toVar('gsFoldShade');
     m.aoNode = valley;
-    m.colorNode = materialColor.mul(vec4(vec3(valley), 1));
+    const shade = gm.userData.gsBaked ? valley.mul(bakedShade()) : valley;
+    m.colorNode = materialColor.mul(vec4(vec3(shade), 1));
     if (!leather) {
-      m.colorNode = materialColor.mul(vec4(vec3(mix(float(1), tone, near).mul(valley)), 1));
+      m.colorNode = materialColor.mul(vec4(vec3(mix(float(1), tone, near).mul(shade)), 1));
       // the sheen of a cloth's fibres at a glance: most on wool and knits, least on smooth canvas and denim
       m.sheen = 1; m.sheenNode = diffuseColor.rgb.mul(.6).add(.4).mul(by(WEAVE_SHEEN, .12)); m.sheenRoughnessNode = by([.6, .6, .6, .7, .6, .8, .5], .6);
     }
@@ -739,6 +750,8 @@ export const gpuLooks = {
   carglass: (m, s, o) => carGlassLook(m, s, o, { afterColor, live }),
   // gs.city's ground paint (ground-paint.js, ground-paint-gpu.js): the ground read from the pictures painted round the camera
   groundpaint: (m, s, o) => groundPaintLook(m, s, o, { live }),
+  // hd3d.js pbr grating: scratch glints, the spectra of grooves and scratches added to each light's sum (hd3d-gpu-grating.js)
+  grating: (m, s) => gratingLook(m, s?.grating),
   // hd3d.js pbr glass: { thin: true }: what's behind shows less edge on, to a mirror (THIN_GLASS there)
   thinglass(m) {
     const c = float(1).sub(abs(dot(normalView, positionViewDirection)));
@@ -1772,6 +1785,25 @@ const bumpN = (h, k, n) => {
   const g = TSL.sign(det).mul(dFdx(h).mul(k).mul(r1).add(dFdy(h).mul(k).mul(r2)));
   return normalize(abs(det).mul(n).sub(g));
 };
+// gs.models.human's near level (bake-normals.js, bake-atlas.js): the close level's fine surface, baked into the shared array of pictures,
+// read where gsBake says (across, up, layer) and turned from the frame it was baked in, the one worked out here from how the place and the
+// picture's place change across the pixel (Schüler's cotangent frame, divided by the triangle's facing as the baker's is, so a chart laid
+// on either way round, or a mirrored piece, reads the same), about the surface's own normal. n: the material's own bent normal (a cloth's
+// weave), whose bend from the surface is added on top. Only within the normal's own build (there normalView is the surface's).
+let BAKE_BASE = null;
+const bakedTexel = () => { const b = attribute('gsBake', 'vec3'); BAKE_BASE ||= atlasNode(texture(ATLAS.tex)); return BAKE_BASE.sample(b.xy).depth(b.z.add(.5).floor()); };
+const bakedN = (n = null) => {
+  const st = attribute('gsBake', 'vec3').xy, N = normalView;
+  const rg = bakedTexel().xy.mul(2).sub(1), m = vec3(rg, sqrt(max(float(0), float(1).sub(dot(rg, rg)))));
+  const q0 = dFdx(positionView), q1 = dFdy(positionView), s0 = dFdx(st), s1 = dFdy(st), q1p = cross(q1, N), q0p = cross(N, q0);
+  const f = select(dot(cross(q0, q1), N).lessThan(0), float(-1), float(1));
+  const T = q1p.mul(s0.x).add(q0p.mul(s1.x)).mul(f), B = q1p.mul(s0.y).add(q0p.mul(s1.y)).mul(f), d = max(dot(T, T), dot(B, B));
+  const baked = normalize(T.mul(m.x).add(B.mul(m.y)).mul(select(d.greaterThan(0), d.inverseSqrt(), float(0))).add(N.mul(m.z)));
+  return n ? normalize(baked.add(n).sub(N)) : baked;
+};
+// (and the close level's shade there over the near one's, its third number (bake-normals.js SHADE): the near level's colours are its fewer
+// points' own, darkened as each is shut in, and between them they had run as long streaks down a head of hair whose close grooves are fine)
+const bakedShade = () => TSL.exp2(bakedTexel().z.mul(255).sub(128).div(48));
 const hash21 = q => fract(sin(dot(q, vec2(127.1, 311.7))).mul(43758.5453));
 // the close-up look's share of a pixel by the baked texels it covers: all of it up to half a texel, none from one texel
 const NEAR_FADE = [.5, 1];
@@ -2452,23 +2484,35 @@ function bloomChain(src, aoF, P = HALF4) {
     if (sizes) ST.setSize(...sizes[Math.min(2, N - 1)]);
     return ST;
   };
+  // v.star's spikes (bloom.js starPlan): the hot points (what is far over the threshold, gathered from the picture itself at a
+  // quarter of the screen: bloom.js starHot says why), then read along each spike's line at that size; made the first time
+  // the final pass asks (only with a star on)
+  let SR = null, SH = null; const hotPx = uniform(new Vector2(1, 1));
+  const star = (pl, len, turn, aspect) => {
+    if (SR) return SR;
+    SH = rtt(hdrOut(vec4(starHot(src, M[Math.min(3, N - 1)], uv(), hotPx, aoF), 1), P), 1, 1, P); SH.renderTarget.gsPart = 'bloom';
+    SR = rtt(hdrOut(vec4(starNode(pl, SH, uv(), len, turn, aspect), 1), P), 1, 1, P); SR.renderTarget.gsPart = 'bloom';
+    if (sizes) { const z = sizes[Math.min(1, N - 1)]; SH.setSize(...z); SR.setSize(...z); }
+    return SR;
+  };
   return {
     out,
     // (the second level grown back up: the softer bloom, read by v.flare's ghosts; hd3d.js FinalPass tBloom1)
     wide: Us[1] || M[1],
-    streak,
+    streak, star,
     size(w, h, scale) {
       // the same sizes as FinalPass.setSize: the tier's scale, then halving
       let bw = Math.max(1, Math.round(w * scale)), bh = Math.max(1, Math.round(h * scale));
       const sz = [];
       for (let i = 0; i < N; i++) { sz.push([bw, bh]); bw = Math.max(1, bw >> 1); bh = Math.max(1, bh >> 1); }
-      if (this.key === `${w}x${h}x${scale}`) return; this.key = `${w}x${h}x${scale}`; sizes = sz; ST?.setSize(...sz[Math.min(2, N - 1)]);
+      if (this.key === `${w}x${h}x${scale}`) return; this.key = `${w}x${h}x${scale}`; sizes = sz; ST?.setSize(...sz[Math.min(2, N - 1)]); SR?.setSize(...sz[Math.min(1, N - 1)]); SH?.setSize(...sz[Math.min(1, N - 1)]);
+      { const z = sz[Math.min(1, N - 1)]; hotPx.value.set(.25 / z[0], .25 / z[1]); }
       px[0].value.set(.5 / w, .5 / h);
       for (let i = 0; i < N; i++) { nodes[i].setSize(sz[i][0], sz[i][1]); if (i) px[i].value.set(1 / sz[i - 1][0], 1 / sz[i - 1][1]); }
       for (let i = 0; i < N - 1; i++) upPx[i].value.set(.5 / sz[i + 1][0], .5 / sz[i + 1][1]);
       for (let i = 1; i < N - 1; i++) Us[i].setSize(sz[i][0], sz[i][1]);
     },
-    dispose() { for (const n of [...nodes, ...Us, ST]) n?.renderTarget?.dispose(); },
+    dispose() { for (const n of [...nodes, ...Us, ST, SR, SH]) n?.renderTarget?.dispose(); },
   };
 }
 // How bright each part of the screen is on the whole, for the OLED dimming (hd3d.js FINAL_EFFECTS oled): the picture
@@ -3267,6 +3311,8 @@ export class GpuChain {
       // v.film (hd3d.js FinalPass setFilm): lens fringing, the grain's brightness, clumps and colour, flicker; halation and streaks
       fringe: uniform(.012), gLum: uniform(0), gSize: uniform(1), gCol: uniform(0), flick: uniform(0),
       hal: uniform(0), streak: uniform(0), streakLen: uniform(.2), halTint: uniform(new Vector3(1, .3, .1)), streakTint: uniform(new Vector3(.35, .55, 1)),
+      // v.star (bloom.js starPlan): the spikes' strength, length (a part of the height), turn (radians), tint
+      starK: uniform(0), starLen: uniform(.15), starTurn: uniform(0), starTint: uniform(new Vector3(1, 1, 1)),
     };
     // volumetric light and motion blur (hd3d.js VOL and MB: the same numbers, from beamsFrame and blurFrame)
     this.V = {
@@ -3286,12 +3332,12 @@ export class GpuChain {
     // gs.fx3d's screen effects (hd3d-gpu-fx.js): the slots they take in the chain, and reflections (v.reflect())
     this.fxSlots = []; this.fxR = []; this.fxN = []; this.fxK = 1; this.xKey = ''; this.reflOn = false; this.tracer = null; this.lampTr = null;
   }
-  build(aoOn, smooth, msaa, s2 = false, dofOn = false, shaftsOn = false, live = false, s1 = false, volOn = false, mbOn = false, mrtOn = false, tone = 'aces', lutOn = false, oitOn = false, flareOn = false, giOn = false, spreadOn = false, dropsOn = false, lensOn = false, filmOn = false, skinOn = false) {
-    const key = `${aoOn}|${smooth}|${msaa}|${this.clear}|${s2}|${dofOn}|${shaftsOn}|${live}|${s1}|${volOn}|${mbOn}|${mrtOn}|${tone}|${lutOn}|${oitOn}|${flareOn}|${giOn}|${spreadOn}|${dropsOn}|${lensOn}|${filmOn}|${skinOn}|${halfKey()}|${this.aoBack}|${SHARE.on}|${HDR_SMALL.on}`;
+  build(aoOn, smooth, msaa, s2 = false, dofOn = false, shaftsOn = false, live = false, s1 = false, volOn = false, mbOn = false, mrtOn = false, tone = 'aces', lutOn = false, oitOn = false, flareOn = false, giOn = false, spreadOn = false, dropsOn = false, lensOn = false, filmOn = false, skinOn = false, starOn = null) {
+    const key = `${aoOn}|${smooth}|${msaa}|${this.clear}|${s2}|${dofOn}|${shaftsOn}|${live}|${s1}|${volOn}|${mbOn}|${mrtOn}|${tone}|${lutOn}|${oitOn}|${flareOn}|${giOn}|${spreadOn}|${dropsOn}|${lensOn}|${filmOn}|${skinOn}|${halfKey()}|${this.aoBack}|${SHARE.on}|${HDR_SMALL.on}|${starOn ? starOn.key : ''}`;
     const TM = TONE[tone] ?? ACESFilmicToneMapping;
     if (key === this.key) return;
     // (for the frame lab: what changed since the chain was last built, when it is built again)
-    const NAMES = ['ao', 'smooth', 'msaa', 'clear', 'sgsr2', 'depth of field', 'shafts', 'live', 'sgsr1', 'volumetric light', 'motion blur', 'motion pictures', 'tone', 'lut', 'oit', 'flare', 'bounce light', 'spread', 'lens drops', 'lens', 'film', 'skin', 'half', 'ao on bounce'];
+    const NAMES = ['ao', 'smooth', 'msaa', 'clear', 'sgsr2', 'depth of field', 'shafts', 'live', 'sgsr1', 'volumetric light', 'motion blur', 'motion pictures', 'tone', 'lut', 'oit', 'flare', 'bounce light', 'spread', 'lens drops', 'lens', 'film', 'skin', 'half', 'ao on bounce', 'shared pictures', 'small hdr', 'star'];
     if (this.builtKey) {
       const a = this.builtKey.split('|'), b = key.split('|'), why = NAMES.filter((n, i) => a[i] !== b[i]);
       if (this.builtX !== this.xKey) why.push('screen effects or reflections');
@@ -3568,6 +3614,8 @@ export class GpuChain {
         col = col.add(this.bloomN.out.mul(U.halTint).mul(U.hal));
         col = col.add(this.bloomN.streak(U.streakLen).sample(uv).rgb.mul(U.streakTint).mul(U.streak));
       }
+      // lens starbursts (v.star): the iris's diffraction spikes round lamps and headlights (bloom.js starPlan; hd3d.js FINAL_EFFECTS star)
+      if (starOn) col = col.add(this.bloomN.star(starOn, U.starLen, U.starTurn, U.aspect).sample(uv).rgb.mul(U.starTint).mul(U.starK).mul(this.bloomK));
       // lens flare (v.flare): faint soft ghosts of what blooms, and the lens dirt lit by it (bloom.js; hd3d.js FINAL_EFFECTS flare)
       if (flareOn) {
         const F = this.F, bl = this.bloomN.out.mul(this.bloomK), fl = flareGhosts(this.bloomN.wide, this.bloomK, uv, F);
@@ -3678,7 +3726,7 @@ export class GpuChain {
     const fx = !this.clear && o.ao > 0;
     this.aoBack = fx && o.aoBack !== false; this.fieldK = fx ? o.fieldShade || 0 : 0;   // (the distance field's shade laid into it: aoScene)
     this.s2Net = o.s2Net || null;
-    this.build(fx, !!o.smooth && !f, o.msaa, f ? (o.s2Plain ? 'plain' : (o.s2Net ? 'net:' + o.s2Net.id : 'hand') + '#' + s2Shape(f.fsr)) : false, !this.clear && !!o.dofOn, !this.clear && !!o.shaftsOn, live, s1, !this.clear && !!o.volOn, !this.clear && !!o.mbOn, !!o.mrt, o.tone, !this.clear && !!o.lut, !this.clear && !!o.oit, !this.clear && !!o.flare, fx && o.gi ? o.gi.kind : false, fx && o.spread ? o.spread : false, !this.clear && !!o.drops, fx && !!o.lensOn, !this.clear && !!o.film && o.bloom > 0 && o.bloomScale > 0 && (o.film.halation > 0 || o.film.streaks > 0), fx && !!o.skin && !!this.cam.isPerspectiveCamera);
+    this.build(fx, !!o.smooth && !f, o.msaa, f ? (o.s2Plain ? 'plain' : (o.s2Net ? 'net:' + o.s2Net.id : 'hand') + '#' + s2Shape(f.fsr)) : false, !this.clear && !!o.dofOn, !this.clear && !!o.shaftsOn, live, s1, !this.clear && !!o.volOn, !this.clear && !!o.mbOn, !!o.mrt, o.tone, !this.clear && !!o.lut, !this.clear && !!o.oit, !this.clear && !!o.flare, fx && o.gi ? o.gi.kind : false, fx && o.spread ? o.spread : false, !this.clear && !!o.drops, fx && !!o.lensOn, !this.clear && !!o.film && o.bloom > 0 && o.bloomScale > 0 && (o.film.halation > 0 || o.film.streaks > 0), fx && !!o.skin && !!this.cam.isPerspectiveCamera, !this.clear && o.bloom > 0 && o.bloomScale > 0 && o.star ? o.star.plan : null);
     // (spread over frames: the camera this frame and last, before anything is drawn; stirred when a shadow map was drawn
     // again or the volumetric light's light moved, which change the picture though the camera didn't)
     if (this.spread) {
@@ -3726,6 +3774,7 @@ export class GpuChain {
       fxFrame(this, o.w, o.h, k); if (o.refl) { reflFrame(this, o.w, o.h, rs * k); if (this.tracer) TR.traceFrame(this, o.w, o.h, rs, { cut: !!o.cut, f, ref: o.refl.ref || 0 }); }
       if (this.lmG) TR.lampFrame(this, o.w, o.h, { cut: !!o.cut, f, show: o.lampShow || 0 });
       if (o.drops) { const D = this.D, v = o.drops.vecs; for (let i = 0; i < DROPS_N; i++) D.drops.array[i].copy(v[i]); D.dropN.value = o.drops.count; }
+      if (o.star) { U.starK.value = o.star.strength; U.starLen.value = o.star.length; U.starTurn.value = o.star.turn; U.starTint.value.copy(o.star.tint); }
       if (o.flare) { const F = this.F, f = o.flare; F.tint.value.copy(f.tint); F.th.value = f.threshold; F.sp.value = f.spacing; F.fade.value = f.fade; F.k.value = f.strength; F.dk.value = f.dirt; F.dirt.value = f.dirtTex; }
       if (this.lutN) { this.lutN.lutNode.value = o.lut; this.lutN.size.value = o.lut.image.width; U.lutK.value = Math.min(1, o.lutK ?? 1); }
       if (this.lensN) this.lensN.set(o.lensL, o.near, o.far, o.h);

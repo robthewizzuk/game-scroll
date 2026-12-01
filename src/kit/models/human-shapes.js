@@ -8,6 +8,7 @@ import { Loft, mesh as meshOf, thin, thickness, ready, smin, smax, lumps, stamp,
 export { thinReady };
 import { head as headOf, eyeOf, mouthY, noseOf, mouthAt, eyeRim, browOf, faceBones, faceShare, partLips, mouthInside, lidPlan, eyeParts, lipLine, mouthHalf, beardArea, ss, bump, HC, Hd, EYE, ES, esOf, CORNER, MOUTH, JAW, HEAD_STAMP, outside, LINE_F, LINE_M } from './human-head.js';
 import { SEAM, seamUV } from './human-paint.js';
+import { bakeNear, BAKE_STAMP } from './bake-normals.js';
 import { hairStrips, hairGuides } from './human-hair.js';
 import { hairStrands, stubbleStrands } from './human-strands.js';
 import { groomKept, groomKeep } from './human-groom.js';
@@ -847,7 +848,7 @@ const fake = i => [((i * 53) % 7) / 6, ((i * 29) % 5) / 4, ((i * 17) % 3) / 2];
  * skull is behind an ear; all of it with 7 cm clear).
  * creases(x, y, z, shape) => -1..1: where the bones' shares ripple (a trunk's creases): thinning keeps the points that lie along them.
  */
-export function finish(shapes, { cell, bones, keep = [.3, .07, .012], err = [.0012, .006, .03], reach = .09, blend = .008, extra = null, after = null, flesh = null, creases = null, grid = null }) {
+export function finish(shapes, { cell, bones, keep = [.3, .07, .012], err = [.0012, .006, .03], reach = .09, blend = .008, extra = null, after = null, flesh = null, creases = null, grid = null, near = null }) {
   let m = meshOf(shapes, { cell, blend, reach, keep: keep[0], error: err[0], lines: shapes.lines || null, period: SEAM.L, detail: creases, grid }); const X = [].concat(extra || []), solid = m.at;
   if (after) { m = after(m); if (m.extra) X.push(...[].concat(m.extra)); }
   let { P, N, I } = m; const n0 = m.n, slots = [], names = [], side = m.side;
@@ -903,7 +904,42 @@ export function finish(shapes, { cell, bones, keep = [.3, .07, .012], err = [.00
     for (let i = 0; i < n; i++) { if (i < n0) seamUV(L[i * 3], L[i * 3 + 1], L[i * 3 + 2], q); else { q[0] = .5; q[1] = 0; } sv[i * 2] = q[0]; sv[i * 2 + 1] = q[1]; }
     evenStitches(out);
   }
+  if (near) out.near = nearOf(out, n0, n, near);
   return out;
+}
+/**
+ * The piece's near level, its fine surface baked into a picture (bake-normals.js): about a quarter of the close triangles, where the near
+ * level used to draw all of them. o: { lock(x, y, z, slot name): true to keep a point with all its triangles (a face), texel, error, keep }.
+ * What was joined on whole (an eye, a button) keeps every point. Kept with the piece; null where it saves too little.
+ */
+function nearOf(p, n0, nx, o) {
+  const n = p.n, Nf = new Float32Array(n * 3), C = new Float32Array(n * 3), lock = new Uint8Array(n), shade = new Float32Array(n), head = p.names.indexOf('head'), neck = p.names.indexOf('neck');
+  for (let i = 0; i < n * 3; i++) Nf[i] = p.N[i] / 32767;
+  for (let i = 0; i < n; i++) {
+    const c = fake(p.slot[i]), ao = p.ao[i] / 255; C[i * 3] = c[0] * .6 + ao * .4; C[i * 3 + 1] = c[1] * .6 + ao * .4; C[i * 3 + 2] = c[2];
+    shade[i] = .28 + .72 * ao;   // (as human.js darkens a point's colour by it, k0: the face's skin is not baked)
+    // (rigid: on one bone alone, so it moves with its neighbours whatever the face does: what a smile, a blink or the jaw bends is kept)
+    let w = 0, b = -1; for (let k = 0; k < 4; k++) if (p.SW[i * 4 + k] > w) { w = p.SW[i * 4 + k]; b = p.SI[i * 4 + k]; }
+    const rigid = w >= 250 && (b === head || b === neck);
+    lock[i] = (i >= n0 && i < nx) || (o.lock && o.lock(p.P[i * 3], p.P[i * 3 + 1], p.P[i * 3 + 2], p.slots[p.slot[i]], rigid)) ? 1 : 0;
+  }
+  // a face's own hairs (a brow's, a beard's: rings of three points along each, human-head.js eyeParts): only a share of them (`hairs`, by
+  // slot), each found whole, by its own number; human.js draws each kept one as much wider (rod), so the brow is as dark and as full. They are a third of a
+  // real head's triangles, each far under a pixel across where the near level is drawn (its shader widens it to a pixel, as see-through as
+  // it is thinner: hd3d-gpu.js hairs). Fewer and wider, as the strands are further off (human-strands.js)
+  let I = p.I[0], thick = null;
+  if (o.hairs) {
+    const up = new Int32Array(n).map((_, i) => i), root = i => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }, share = new Float32Array(n).fill(1);
+    for (let i = 0; i < n; i++) share[i] = o.hairs[p.slots[p.slot[i]]] ?? 1;
+    for (let t = 0; t < I.length; t += 3) if (share[I[t]] < 1) { const a = root(I[t]); up[root(I[t + 1])] = a; up[root(I[t + 2])] = a; }
+    const kept = i => ((Math.imul(root(i) + 1, 2654435761) >>> 0) / 4294967296) < share[i], J = [];
+    for (let t = 0; t < I.length; t += 3) if (share[I[t]] >= 1 || kept(I[t])) J.push(I[t], I[t + 1], I[t + 2]);
+    I = n <= 65535 ? Uint16Array.from(J) : Uint32Array.from(J); thick = Uint8Array.from(share, v => v < 1 ? Math.round(1 / v) : 0);
+  }
+  // (worth it against the piece's whole close level, its hairs and all)
+  const r = bakeNear(I, p.P, Nf, C, { lock, shade, keep: o.keep ?? .25, error: o.error ?? .004, texel: o.texel ?? .003, coarse: o.coarse, most: o.most ?? 512, least: .7 * p.I[0].length / I.length });
+  if (r && thick) r.rod = Uint8Array.from(r.src, v => thick[v]);
+  return r;
 }
 // Where a line's count of stitches starts again (the end of a loop round a cuff, or where two lines meet), or where a long triangle runs from
 // a line out to cloth too far off to count stitches, its corners could be hundreds of stitches apart, and it would be
@@ -986,11 +1022,17 @@ const whole = () => [['$', 1]];
 function listed(list, kind) { const f = list.get(kind); if (typeof f === 'function') return f; return null; }
 /** Sculpts one piece (a job from jobsFor). The slow part: a tenth of a second for a hand, a second or two for a trunk on a phone. */
 const CLOTH = [.12, .05, .0085];
+// each piece's near level (nearOf): what it keeps whole, how fine its picture. A head keeps its face, ears and all but its hair and its neck
+// (the face is judged against real ones close up, and its outline is its points); hands keep every point (bakeNear is not asked)
+const NEAR = {
+  trunk: { texel: .0035, coarse: .006, error: .004 }, collar: { texel: .002, coarse: .003, error: .003 },
+  head: { texel: .0014, coarse: .0032, error: .0012, hairs: { browhair: .5, beardhair: .25, beardgrey: .25 }, lock: (x, y, z, s, rigid) => !(s === 'hair' || (s === 'skin' && (rigid || y < HC[1] - .135))) },
+};
 export function sculpt({ kind, a }) {
   // (clothes are thinned close up as far as a millimetre and a bit of error lets them: what is finer than that, seams and stitching, the
   // weave and the grain, is in pictures, so flat cloth is a few big triangles, but for the creases at the joints. Each level after it is about a quarter of the one before)
-  if (kind === 'trunk') { const S = trunk(a), p = finish(S, { cell: .006, bones: trunkBones(a), extra: S.extra, creases: trunkCreases(a), keep: CLOTH }); p.hang = S.hang; return p; }
-  if (kind === 'collar') { const S = collar(a), p = finish(S, { cell: .003, bones: trunkBones(a), keep: [.15, .04, .01], err: [.001, .004, .02], blend: .004, extra: S.extra }); if (Object.keys(S.hang).length) p.hang = S.hang; return p; }
+  if (kind === 'trunk') { const S = trunk(a), p = finish(S, { cell: .006, bones: trunkBones(a), extra: S.extra, creases: trunkCreases(a), keep: CLOTH, near: NEAR.trunk }); p.hang = S.hang; return p; }
+  if (kind === 'collar') { const S = collar(a), p = finish(S, { cell: .003, bones: trunkBones(a), keep: [.15, .04, .01], err: [.001, .004, .02], blend: .004, extra: S.extra, near: NEAR.collar }); if (Object.keys(S.hang).length) p.hang = S.hang; return p; }
   if (kind === 'hand') return finish(hand(a), { cell: .0032, bones: handBones(a), keep: [.2, .035, .006], err: [.0006, .004, .02], blend: .004 });
   if (kind === 'head') {
     // the eyes: each a ball of its own that turns on its own bone; the lips parted along the line between them, with teeth and the inside of the mouth behind
@@ -998,7 +1040,7 @@ export function sculpt({ kind, a }) {
     for (const [s, sd] of [[1, 'L'], [-1, 'R']]) { const EF = eyeOf(f), e = f.real ? realEyeball(Hd(s * EF[0], EF[1], EF[2]), .0122 * esOf(f)) : eyeball(Hd(s * EYE[0], EYE[1], EYE[2]), .0122 * esOf(f), 24, 1), base = eye.P.length / 3, on = { bone: 'eye' + sd }; eye.P.push(...e.P); eye.N.push(...e.N); eye.K.push(...e.K.map(k => 'eye' + k)); eye.I.push(...e.I.map(i => i + base)); if (e.ao) eye.ao.push(...e.ao); for (let i = 0; i < e.K.length; i++) eye.src.push(on); }
     const hat = a.hat && listed(HATS, a.hat.kind);   // the hat stands over the face: a brim's shadow on the brow
     let lids = null;
-    const p = finish(headOf(a, (hat && hat(a.hat).ghost) || []), { cell: .002, bones: headBonesOf(f, () => lids), keep: [.16, .023, .0036], err: [.0004, .004, .02], reach: .07, blend: .01, extra: eye, flesh: [.004, .013],
+    const p = finish(headOf(a, (hat && hat(a.hat).ghost) || []), { cell: .002, bones: headBonesOf(f, () => lids), keep: [.16, .023, .0036], err: [.0004, .004, .02], reach: .07, blend: .01, extra: eye, flesh: [.004, .013], near: NEAR.head,
       after: m => { const r = partLips(m, f), inside = mouthInside(r, f); lids = lidPlan(r, f); r.extra = [inside, ...(f.real ? eyeParts(r, f, { moustache: a.moustache, beard: a.beard, grey: a.grey || 0 }) : [])].filter(Boolean); return r; } });
     p.lid = lids.turn;   // (how far the upper lids turn to close, for human-face.js)
     // (a real face's hair: the strips laid over it close up, worked out here with the head, human-hair.js)
@@ -1027,5 +1069,5 @@ export function sculpt({ kind, a }) {
 // minifier's there, and changes with any other code in the chunk, so every app update had every person sculpted again.
 const cyrb = s => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909); return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36); };
 export const hashOf = cyrb;
-export const VERSION = typeof __GS_SCULPT_HUMAN__ === 'string' ? __GS_SCULPT_HUMAN__ : cyrb(stamp() + [trunk, trunkBones, trunkCreases, crook, ham, lap, RIPPLE, BONES, BETWEEN, BULGE, AT, OUT, collar, collarRows, turnOf, RIM, BODY_STAMP, sleeves, bar, JACKETS, jacketEase, hoodOf, handPlan, hand, handBones, HEAD_STAMP, headBonesOf, hairStrips, hairGuides, hairStrands, stubbleStrands, eyeball, realEyeball, stud, finish, evenStitches, seamUV, SEAM, sculpt, CLOTH, HOLLOW, ARMOUR_STAMP, ...HATS.values(), ...PACKS.values()].map(v => typeof v === 'function' ? String(v) : JSON.stringify(v)).join(''));
+export const VERSION = typeof __GS_SCULPT_HUMAN__ === 'string' ? __GS_SCULPT_HUMAN__ : cyrb(stamp() + [trunk, trunkBones, trunkCreases, crook, ham, lap, RIPPLE, BONES, BETWEEN, BULGE, AT, OUT, collar, collarRows, turnOf, RIM, BODY_STAMP, sleeves, bar, JACKETS, jacketEase, hoodOf, handPlan, hand, handBones, HEAD_STAMP, headBonesOf, hairStrips, hairGuides, hairStrands, stubbleStrands, eyeball, realEyeball, stud, finish, evenStitches, nearOf, BAKE_STAMP, JSON.stringify(NEAR, (k, v) => typeof v === 'function' ? String(v) : v), seamUV, SEAM, sculpt, CLOTH, HOLLOW, ARMOUR_STAMP, ...HATS.values(), ...PACKS.values()].map(v => typeof v === 'function' ? String(v) : JSON.stringify(v)).join(''));
 export { trunk as trunkShapes };   // (the trunk's shapes before they are sculpted: for checks)

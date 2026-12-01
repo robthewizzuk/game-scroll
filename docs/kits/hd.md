@@ -27,6 +27,16 @@ bare bulb seen small. A big glowing thing close to the camera needs less than a 
 all of it; `v.film`'s halation and streaks and `v.flare`'s ghosts are made from the same light, and a ghost is always
 a faint soft blob, never a copy of the lamp ([docs/look-rules.md](../look-rules.md), `src/kit/bloom.js`).
 
+**Wave optics, done where it shows and no rays.** Light is a wave, but treating it as one in the whole frame would only make
+tracing slower; it shows in three places and each is worked out on its own: `v.star` (lens starbursts: the iris's blades
+diffract a lamp into spikes, an even count that many, an odd one twice as many, red at the tips; only from points far brighter than
+what is round them, so a headlight throws one and a lit sign's face does not; two passes at a quarter of the screen, 96 reads a
+pixel there at most; 'city night' has one), `pbr`'s `film` with a `pattern` (a
+thin film's colours: oil on a wet road, a soap bubble, a beetle's shell, a coated lens; three's own iridescence, both backends;
+the city lays oil where cars wait, shown on a wet street) and `pbr`'s `grating` (scratch glints: the rainbow fans a lamp throws
+off brushed steel, a CD or scratched car paint, one more term in each light's sum on WebGPU, `src/kit/hd3d-gpu-grating.js`;
+WebGL keeps the plain shine). Sound bends round corners for the same reason: `gs.sound`'s Ears.
+
 **Skin carries light under it.** A real face's skin (`pbr`'s `sss.skin`, the one `gs.models.human` gives a real face) works out
 light under the skin twice on WebGPU: at a light's edge in its own shader (pre-integrated: soft and warm where the face turns),
 and, on a computer at high and ultra, in two screen passes after the scene (`skinStage` in `hd3d-gpu.js`: each skin pixel's
@@ -168,6 +178,9 @@ From `src/gamescroll.d.ts` (`HdPart`), where every option and field is described
 - `rbox: Loose`
 - `surface: Loose`
 - `speckle: Loose`
+- `thinFilm(m: Loose, film: number | { amount?: number; pattern?: 'even' | 'oil' | 'bubble' | 'shell'; ior?: number; thin?: number; thick?: number; rep?: number; channel?…` thinFilm(material, film): the pbr film option on a material of your own (a MeshPhysicalMaterial): a number 0..1 (an even coat) or { amount, pattern, ior, thin, thick, rep, channel }.
+- `readonly FILM_KINDS: Readonly<Record<'even' | 'oil' | 'bubble' | 'shell', { ior: number; thin: number; thick: number }>>` The film patterns thinFilm and pbr's film know, with their ior and thickness range in nanometres.
+- `scratchGlints(m: Loose, g: true | 'brushed' | 'radial' | 'scratched' | { pattern?: 'brushed' | 'radial' | 'scratched'; by?: 'uv' | 'position'; spacing?: number; streng…` scratchGlints(material, grating): the pbr grating option on a material of your own (as pbr's grating).
 - `panel(col?: string | number, i?: number, w?: number, h?: number, o?: { glow?: boolean }): Loose` panel(colour, intensity, w, h, { glow }): an area light, a glowing w x h rectangle shining out of its front (-z; aim with lookAt).
 - `neon(points: (number[] | Loose)[], o?: { colour?: string; thick?: number; glow?: number; i?: number; reach?: number; lights?: number }): Loose` neon(points, { colour, thick, glow, i, reach, lights }): a glowing neon tube along [[x, y, z], ...] (a Group); g.spots(list?) gives its longest runs as lamp spots for v.placeLamps (tube lights: a long tube makes a…
 - `sign(w: number, h: number, paint?: (c: CanvasRenderingContext2D, w: number, h: number) => void, o?: { colour?: string; glow?: number; i?: number; reach?: number; px?: …` sign(w, h, paint(ctx, pw, ph), { colour, glow, i, reach, px, picture }): a lit sign w x h metres facing +z (turn the group to aim it) whose face you paint on a canvas; g.spots(list?) gives one lamp spot that lights…

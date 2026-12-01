@@ -59,6 +59,8 @@ export const LOOKS = {
     grade: { saturation: 1.08, contrast: 1.1, shadows: '#b4c6ff', highlights: '#ffd6b0' }, glare: .55, shafts: 0, exposure: 1.2, bloom: .8, env: 1,
     lut: grade(1.04, [-.02, 0, .05], [.04, .012, -.02], .02), lutAmount: .55,
     flare: { strength: .4, threshold: .35, dirt: .45, tint: [1, .85, .7] }, film: { halation: .45, grain: 1.6, fringe: .02 },
+    // (a camera's iris stopped down a little at night: six-pointed stars round the lamps and headlights)
+    star: { strength: 1, blades: 6, length: .14 },
     eye: { amount: .5, min: 1, max: 1.7, speed: .7 }, beams: null,
     weather: { kind: 'rain', amount: .75, wet: 1, pools: .85 },
   },
