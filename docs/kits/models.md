@@ -96,6 +96,25 @@ reddens the whole face slowly, over half a minute, with a sweat sheen on the for
 skin, as the paint's own redness. Where on the face comes from the paint's own coordinates (`uv1`, `material.userData.faceSpan`). `face-lab.cjs`
 columns take `blush.8`, `effort1`, `pale.7` in their expression.
 
+Leaves as solid shapes (`solid-cards.js`, `gs.hd.HD.solidLeaves`, on by default): a tree's leaves, palm fronds, fern, banana and taro
+leaves, flowers, ivy and weeds are drawn as solid triangles cut to their pictures' outlines, not as cards with `alphaTest`. A draw that may
+throw pixels away keeps a phone chip's early depth test (Adreno's LRZ, Mali's and Apple's hidden surface removal) off, so every hidden layer
+of a canopy was shaded, and the see-through parts of each card ran the shader only to be thrown away: with the cards cut, an oak's leaves
+shade about 95% fewer pixels, a palm's about 70% (`node scripts/solid-leaves.cjs` prints them for every kind, with a sheet of both). The
+outline is traced once a picture (marching squares at the alpha test's own .5, kept within `DETAIL[pic]` texels: 5 for a grown tree's small
+leaves, 1 to 2 for the big ones) and each card (two triangles of a flat quad are cut as one) keeps the part of it its uvs cover, every
+number it carries (colour, the sway's `lkFrond`, a palm's bend) worked out at each new point; a stalk drawn as a line of one spot is kept
+whole where that spot is solid. That is more triangles (an oak's leaves about 8 times, a fern's or a palm's frond 25 to 30 times, made in
+a tenth to half a second once a kind): the grove scene of the phone tour times the two on a chip, and `HD.solidLeaves = false` before the
+plants are made draws the cards again. Needles stay cut-outs (`pine`, a cypress's `spray`, hanging `moss`: a needle each would cost more
+than the layers saved). Small on screen, a solid leaf grows out from its outline (`lkGrow`, a texel along the outline's way out, by half
+of each pixel past a texel, at most 10) as a cut-out's alpha held up in its picture's small copies; without it a far tree thinned out.
+gs.city's simpler copies of its trees cut the thinned cards three and nine times as coarsely (`solidFrom(geometry)` gives the cards a
+solid mesh was cut from). Traps: a canvas keeps no colour where it is see-through, so the small copies of a leaf picture darkened its
+edges toward black and a tree went darker the further off it stood: `solidPicture()` carries the colour out past the outline (the
+cut-outs that are left use it too, with their own alpha). Solid leaves are kept out of the screen-space shade (`userData.noAO`), as the
+cards were by being cut-outs: the shade's depth pass draws them without their sway, and dark patches crawled over a moving tree.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it

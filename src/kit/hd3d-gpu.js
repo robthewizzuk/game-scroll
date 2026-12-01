@@ -97,6 +97,9 @@ import { KitLampsNode } from './lamps-gpu.js';
 export { lampAtlas, drawSlot, dropAtlas, lampAtlasInfo } from './lamps-gpu.js';
 import { sunMaskAt, sunMask, gasSunAt, BUSY } from './sunmask-gpu.js';
 export { BUSY, sunMaskOn, sunMaskOwner, sunCaps, sunMaskInfo, farTiles, farTilesOff, farTilesInfo, sunGas, gasSunAt } from './sunmask-gpu.js';
+// a distance field of the level round the camera (v.distanceField: field.js, field-gpu.js)
+import { fieldAO } from './field-gpu.js';
+export { FieldGpu, FieldTracer, fieldOff } from './field-gpu.js';
 import { denoise } from 'three/examples/jsm/tsl/display/DenoiseNode.js';
 import { SimplexNoise } from 'three/examples/jsm/math/SimplexNoise.js';
 import { fxaa } from 'three/examples/jsm/tsl/display/FXAANode.js';
@@ -413,8 +416,12 @@ export const gpuMaterials = {
     const m = new MeshPhysicalNodeMaterial();
     for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k];
     m.name = gm.name || 'hair body';
-    const left = attribute('gsThin', 'vec2').x, P = positionGeometry, cell = floor(vec2(P.x, P.z).mul(800));
-    m.maskNode = left.greaterThanEqual(1).or(left.greaterThan(hash21(cell).mul(.94).add(.03)));
+    // (the hair's solid body, gm.userData.hairSolid: triangles whole at every corner, human.js, so no mask: nothing thrown away, and a phone
+    // chip's early depth test stays on. The band at the ends that may throw pixels away is drawn after the solid things: userData.gsCut, gpu.js isCut)
+    if (!gm.userData.hairSolid) {
+      const left = attribute('gsThin', 'vec2').x, P = positionGeometry, cell = floor(vec2(P.x, P.z).mul(800));
+      m.maskNode = left.greaterThanEqual(1).or(left.greaterThan(hash21(cell).mul(.94).add(.03)));
+    }
     // lit as the strands over it are (HairModel), as Unreal lights its hair cards and meshes with the same hair shading as its strands: lit as
     // a smooth surface with a stretched shine, the body had been a different, matte stuff from the strands at its ends. The way the hair runs
     // is down its picture's v (u runs round the head, v up it toward the crown), found from how v changes across the pixel (no tangents kept)
@@ -681,6 +688,17 @@ function seeThroughLeaf(m, o, u) {
   afterColor(m, o, c => c.mul(float(1).add(live(u.lkGlow).mul(pow(max(dot(normalize(positionWorld.sub(cameraPosition)), live(u.lkSun)), 0), 4)))));
   if (!m.normalMap) m.normalNode = normalViewGeometry;
 }
+// looks.js GROW_GLSL: solid leaves (solid-cards.js) grow out along lkGrow when small on screen, by half of each pixel past one texel
+// they cover, to at most 10 texels (a cut-out's outline holding up in the picture's small copies). A local offset, or null: no
+// lkGrow, no grow asked, or copies (an InstancedMesh: weeds, gs.props' plants; turning lkGrow by each copy's matrix takes inputs
+// more than a phone's chip may allow, gpu.js, so they are drawn as they are)
+function leafGrow(u, builder) {
+  const o = builder.object; if (!u.lkScreen || !o?.geometry?.attributes?.lkGrow || o.isInstancedMesh) return null;
+  const g = attribute('lkGrow', 'vec3'), p11 = uniform(1).onRenderUpdate(({ camera }) => camera?.projectionMatrix?.elements[5] ?? 1), persp = uniform(1).onRenderUpdate(({ camera }) => camera?.isOrthographicCamera ? 0 : 1);
+  const gv = TSL.modelViewMatrix.mul(vec4(g, 0)).xyz, tx = max(length(gv), 1e-7), depth = max(TSL.modelViewMatrix.mul(vec4(positionLocal, 1)).z.negate(), 1e-3);
+  const px = mix(float(1), depth, persp).mul(2).div(p11.mul(screenSize.y));
+  return g.mul(min(max(px.div(tx).sub(1), 0).mul(.5), 10));
+}
 // looks.js PART_GLSL: a leaf brushed aside by what walks through a gs.outdoors.Marks grass field, more the higher it
 // is on its plant: (world point, height) => a world offset. Only for a material given the field before it was first drawn.
 function partPush(u) {
@@ -899,7 +917,11 @@ export const gpuLooks = {
     const push = partPush(u), pushAt = push ? (sw, wp) => sw.add(modelWorldMatrixInverse.mul(vec4(push(wp, positionGeometry.y), 0)).xyz) : sw => sw;
     // the leaves where they swayed to last frame as well, for the motion three works out (SGSR 2,
     // motion blur): without it every leaf seemed to move by its whole sway each frame, and smeared
-    m.positionNode = Fn(builder => { if (builder.needsPreviousData()) positionPrevious.assign(positionPrevious.add(sway(lastFrame(u.lkTime), kWas, dWas))); return positionLocal.add(pushAt(sway(t, k, dir), wp)); })();
+    m.positionNode = Fn(builder => {
+      const gr = leafGrow(u, builder);
+      if (builder.needsPreviousData()) positionPrevious.assign(positionPrevious.add(sway(lastFrame(u.lkTime), kWas, dWas)).add(gr ?? vec3(0)));
+      return positionLocal.add(pushAt(sway(t, k, dir), wp)).add(gr ?? vec3(0));
+    })();
     seeThroughLeaf(m, o, u);
   },
   // looks.js fronds(): long leaves from one point (palms, banana, fern, reeds, ivy, moss, weeds): each a springy
@@ -929,7 +951,8 @@ export const gpuLooks = {
     // (where the leaf was last frame as well, for the motion three works out: see leaves)
     m.positionNode = Fn(builder => {
       wp = modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz.add(ORG); rw = modelWorldMatrix.mul(rootOf(builder)).xyz.add(ORG); v = wp.sub(rw);
-      if (builder.needsPreviousData()) positionPrevious.assign(positionPrevious.add(off(lastFrame(u.lkTime), lastFrame(u.lkWind), lastFrame(u.lkWindDir)))); return positionLocal.add(off(live(u.lkTime), live(u.lkWind), live(u.lkWindDir)));
+      const gr = leafGrow(u, builder) ?? vec3(0);
+      if (builder.needsPreviousData()) positionPrevious.assign(positionPrevious.add(off(lastFrame(u.lkTime), lastFrame(u.lkWind), lastFrame(u.lkWindDir))).add(gr)); return positionLocal.add(off(live(u.lkTime), live(u.lkWind), live(u.lkWindDir))).add(gr);
     })();
     seeThroughLeaf(m, o, u);
   },
@@ -3621,7 +3644,8 @@ export class GpuChain {
       const rt = AOB.rt;
       // (the shared texture only grows, in steps of 64, so views of other sizes don't make it anew each frame)
       if (rt.width < w || rt.height < h) rt.setSize(Math.max(rt.width, Math.ceil(w / 64) * 64), Math.max(rt.height, Math.ceil(h / 64) * 64));
-      r.copyTextureToTexture(src, rt.texture);
+      // (with the level's distance field on: the shade of deep streets and courtyards laid in as it is copied, field-gpu.js fieldAO)
+      if (!(this.fieldK > 0 && fieldAO(r, src, rt, w, h, A.lastV, A.lastP, this.fieldK))) r.copyTextureToTexture(src, rt.texture);
       AOB.prevV.value.copy(A.lastV); AOB.prevP.value.copy(A.lastP); AOB.size.value.set(w, h);
     }
     AOB.k.value = fits ? A.k : 0;
@@ -3643,7 +3667,7 @@ export class GpuChain {
     // (ray traced reflections: built again too when the traced level's lists on the chip are made anew, bigger)
     { const tr = o.refl?.traced || null, lt = this.clear ? null : o.lamps || null, xk = this.clear ? '' : fxPlan(this, o.fx) + (o.refl ? (tr ? '|traced' + tr.id + '.' + tr.gen + (tr.show ? 's' : '') + (o.refl.regen ? 'r' : '') + (o.refl.screen ? 'f' : '') + (o.refl.lite ? 'l' + o.refl.lite : '') : '|refl') : '') + (lt ? '|lamps' + lt.id + '.' + lt.gen : ''); this.lampTr = lt; this.reflOn = !!o.refl; this.tracer = tr; this.trScreen = !!(tr && o.refl.screen); this.trLite = tr && o.refl.lite || 0; this.regenOn = !!(tr && o.refl.regen); if (xk !== this.xKey) { this.xKey = xk; this.key = ''; } }
     const fx = !this.clear && o.ao > 0;
-    this.aoBack = fx && o.aoBack !== false;
+    this.aoBack = fx && o.aoBack !== false; this.fieldK = fx ? o.fieldShade || 0 : 0;   // (the distance field's shade laid into it: aoScene)
     this.s2Net = o.s2Net || null;
     this.build(fx, !!o.smooth && !f, o.msaa, f ? (o.s2Plain ? 'plain' : (o.s2Net ? 'net:' + o.s2Net.id : 'hand') + '#' + s2Shape(f.fsr)) : false, !this.clear && !!o.dofOn, !this.clear && !!o.shaftsOn, live, s1, !this.clear && !!o.volOn, !this.clear && !!o.mbOn, !!o.mrt, o.tone, !this.clear && !!o.lut, !this.clear && !!o.oit, !this.clear && !!o.flare, fx && o.gi ? o.gi.kind : false, fx && o.spread ? o.spread : false, !this.clear && !!o.drops, fx && !!o.lensOn, !this.clear && !!o.film && o.bloom > 0 && o.bloomScale > 0 && (o.film.halation > 0 || o.film.streaks > 0), fx && !!o.skin && !!this.cam.isPerspectiveCamera);
     // (spread over frames: the camera this frame and last, before anything is drawn; stirred when a shadow map was drawn
