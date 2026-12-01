@@ -41,6 +41,13 @@ await (await import('../../src/kit/models/field.js')).thinReady;   // the mesh s
   assert.ok(near.c.lv === 0 && far.c.lv === L0.length - 1 && L0[0].geo.instanceCount === 1 && L0[0].mesh.visible && !L0[1].mesh.visible, 'the near one at the finest level, the far one at the coarsest');
   assert.equal(crowd.info.triangles, L0[0].tris + L0[L0.length - 1].tris + K[1].levels[puss.c.lv].tris, 'info counts the triangles it sends');
   { const a = K[1].levels[puss.c.lv].a; assert.deepEqual([a[0], a[2], a[7], a[8], a[9]].map(n => +n.toFixed(3)), [1, -6, +(1.5 * K[1].size).toFixed(3), 1, 0], 'a member is its place, its size and its colour'); }
+  { // the levels after the edge-held ones are each drawn only for a member short enough that its surface moved under half a pixel
+    const held = L0.filter(l => l.px < Infinity); assert.ok(held.length >= 2 && held.every((l, i) => !i || (l.px < held[i - 1].px && l.tris < held[i - 1].tris)), 'coarser levels held to how tall a member may stand: ' + held.map(l => l.tris + ' tris to ' + l.px.toFixed(1) + ' px'));
+    const was = [far.x, far.z], used = new Set(); let bad = '';
+    for (let d = 400; d > 5; d /= 1.02) { far.x = 0; far.z = -d; crowd.update(0); used.add(far.c.lv); if (far.c.px > L0[far.c.lv].px) bad += ` ${d.toFixed(0)} m: ${far.c.px.toFixed(1)} px at a level held to ${L0[far.c.lv].px.toFixed(1)}`; }
+    assert.ok(!bad && held.every(l => used.has(L0.indexOf(l))), 'each held level is drawn, and only for members short enough' + bad);
+    [far.x, far.z] = was; crowd.update(0);
+  }
   crowd.lod = 0; crowd.update(0); assert.equal(far.c.lv, K[0].own[0], 'lod = 0: everyone at the figure\'s finest'); crowd.lod = null; crowd.update(0);
   // nothing moved: the shadow maps are not told to draw them again; a step tells them
   const said = L0[0].mesh.userData.gsMoved; crowd.update(0); assert.equal(L0[0].mesh.userData.gsMoved, said, 'a frame in which nobody moved says so');
