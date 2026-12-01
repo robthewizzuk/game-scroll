@@ -187,7 +187,8 @@ function trunk(a) {
   const even = top.collar === false ? 1.47 : 1.5, wear = (x, y, z) => forms(x, y, z) * (loose ? .5 : 1) + .002 * lumps(x / .07, y / .07 + 7.3, z / .07) * ss(even, even - .05, y) + (belt ? gather(x, y, z) : 0) + (padded ? quilt(x, y, z, 0, torso.sec(y)[2], 11) * ss(1.5, 1.44, y) : 0) + (hangs ? hangs(x, y, z) : 0);
   const T = { loft: torso, slot: 'top', part: 'torso', folds: wear, foldMax: .011, blend: 0 }; S.push(T);
   const arms = sleeves(a, .176 * (b.shoulders - 1)); S.push(...arms);   // the arms, of one skin with it (in the jacket's sleeves, if one is worn)
-  // (a loose top's skirt is laid out first, so that a jacket over it knows what its hem must clear)
+  // (a loose top's skirt and the seat of the trousers are laid out first, so that a jacket over them knows what its hem must clear)
+  const seat = seatOf(b, torso, skirted);
   const skirt0 = skirted ? (() => {
     const len = loose ? (hood ? .9 : .893) : kind === 'smock' ? .74 : padded ? .72 : .8, fl = kind === 'smock' ? 1.04 : padded ? 1.08 : 1;
     // (it hangs from the belt out over the seat and then straight down; a loose top's from the chest over the hips, to a hem round the top of
@@ -215,14 +216,23 @@ function trunk(a) {
     // band, its rows out of order, rolled out round the waist in a ring)
     // (and never inside what is under it: a loose top's skirt, which hangs to the hips like the jacket, or the trousers' seat. Taken in round a
     // bomber's band by its own measure, the hem had sunk into the seat and into a hoodie's hem, which showed through in ragged patches)
-    const jc = .009 + .3 * ej, US = skirt0?.skirt, JR = (y, d = 0) => { const r = over(Jt, Math.min(y, 1.0), d, y), up = Math.max(d, 0) + jc, us = Math.max(d, 0) + lth + (loose ? .012 : .007);   // (us: over the skirt's own folds, a loose top's deeper)
-      r[1] = Math.max(r[1], .181 * HP + up); r[6] = Math.max(r[6], r[3] + .138 * HP + up);
-      if (US) { const u = US.sec(Math.min(Math.max(y, US.y0), US.y1)); r[1] = Math.max(r[1], u[0] + us); r[2] = Math.max(r[2], u[2] + u[1] - r[3] + us); r[6] = Math.max(r[6], r[3] - u[2] + u[6] + us); }
+    const jc = .009 + .3 * ej, US = skirt0?.skirt, clear = (r, y, d, sm = .016) => { const us = Math.max(d, 0) + lth + (loose ? .012 : .007);   // (us: over the skirt's own folds, a loose top's deeper)
+      const out = (L, m, front = true) => { const u = L.sec(Math.min(Math.max(y, L.y0), L.y1)); r[1] = Math.max(r[1], u[0] + m); if (front) r[2] = Math.max(r[2], u[2] + u[1] - r[3] + m); r[6] = Math.max(r[6], r[3] - u[2] + u[6] + m); };
+      if (US && y <= US.y1 + .01) out(US, us);
+      // (and the seat, with the rounds blended into it and the top over it: where the hem came back in to the jacket's body just above the
+      // seat, a finger's breadth over its loft, a tucked blouse showed through all round the back in a band)
+      if (y <= seat.y1) out(seat, Math.max(d, 0) + lth + sm, false);   // (a bomber's snug band closer: sm. Not in front, where the seat is only the waistband and the fronts lie on the top)
       return r; };
+    const JR = (y, d = 0, sm) => { const r = over(Jt, Math.min(y, 1.0), d, y), up = Math.max(d, 0) + jc; r[2] = Math.min(Jt.sec(Math.min(y, 1.0))[1], .086 + ej - r[3]) + Math.max(d, 0);
+      // (in front it hangs as far out as the hips want, not as the belly: carried down from the waist, a fuller figure's fronts stood 5 or 6 cm off
+      // the thighs below. And a snug band is taken in at the sides and back, not in front, where near() lays the fronts down on the top by the
+      // jacket's own ease: taken in there as well, they went in under the top and the trousers showed beside the zip)
+      r[1] = Math.max(r[1], .181 * HP + up); r[6] = Math.max(r[6], r[3] + .138 * HP + up);
+      return clear(r, y, d, sm); }, JU = (y, d = 0) => clear(over(Jt, y, d), y, d);
     // (a bomber's cloth blouses out over its snug band, never in under it)
-    let band = null; const blouse = r => { for (const k of [1, 2, 6]) r[k] = Math.max(r[k], band[k] + .004); return r; };
-    const lift = Math.max(len + .06, .96) + .04, hemL = new Loft(jk.rib ? [JR(len, -.012), band = JR(len + jk.band - .005, -.012), blouse(JR(len + jk.band + .03, .003)), over(Jt, len + jk.band + .07, 0), over(Jt, len + jk.band + .1, 0)]
-      : [JR(len), JR(len + .03), JR(Math.max(len + .06, .96)), over(Jt, lift, 0), over(Jt, lift + .04, 0)]), hemTop = (jk.rib ? len + jk.band + .1 : lift + .04) + .01;
+    let band = null; const blouse = r => { for (const k of [1, 2, 6]) r[k] = Math.max(r[k], band[k] + .01); return r; };
+    const lift = Math.max(len + .06, .96) + .04, hemL = new Loft(jk.rib ? [JR(len, -.012, .008), band = JR(len + jk.band - .005, -.012, .008), blouse(JR(len + jk.band + .03, .003)), JU(len + jk.band + .07), JU(len + jk.band + .1)]
+      : [JR(len), JR(len + .03), JR(Math.max(len + .06, .96)), JU(lift), JU(lift + .04), JU(lift + .08)]), hemTop = (jk.rib ? len + jk.band + .1 : lift + .08) + .01;
     const sharp = jk.sleek ? .55 : 1, st = jk.stiff, lump = jk.sleek ? .0006 : .0015;   // (leather lies smooth over the body, in a few creases)
     const jfold = (x, y, z) => { const th = Math.atan2(x, z), ax = abs(x), w = lumps(x * 6, y * 5, z * 6);
       return .0035 * ss(1.32, 1.1, y) * sin(th * 5 + 2.4 * w + .7) * (1.4 - .5 * st) * sharp + .0028 * sharp * ss(.08, .15, ax) * bump(y, 1.1, .1) * sin((y + .6 * ax) * 60 + 3 * w)
@@ -243,7 +253,7 @@ function trunk(a) {
     const JK = { field: field(hemL), m: opening, out: lth, lo: [-.32, len - .02, -.3], hi: [.32, hemTop, .3], slot: 'jacket', part: 'torso', folds: jfold, foldMax: .011, lumpy: [.09, lump], blend: .006 };
     // (and the jacket's body starts only where the hem has come back to it: cut off at .97 as it was, the body stood out over a bomber's
     // snug band and ended there in an edge)
-    jacketT.lo = [-.32, (jk.rib ? len + jk.band + .07 : lift) - .005, -.3];
+    jacketT.lo = [-.32, (jk.rib ? len + jk.band + .07 : lift + .04) - .005, -.3];
     S.push(jacketT, JK);
     // its hem: a band (stitched along its top), or a turned edge; what is under its line is in its shade
     if (jk.band) S.push({ ...JK, field: (x, y, z) => JK.field(x, y, z) - .0016, m: (x, y, z) => Math.max(abs(y - (len + jk.band / 2)) - jk.band / 2, opening(x, y, z)), out: .0016, stitch: true, along: (x, y, z) => (Math.atan2(x, z) + PI) / (2 * PI) * 1.1, loop: 1.1, blend: .002 });
@@ -276,7 +286,6 @@ function trunk(a) {
     if (hood) S.push(on(T, { patch: torso, at: [0, 1.085], size: [.27, .15], round: .03, out: .0035, slot: 'top', part: 'torso', stitch: true }));
   } else if (kind === 'blouse') S.push(on(T, { band: torso, y: [1.0, 1.07], out: .0075, slot: 'top', part: 'torso', edge: .006, stitch: true }));   // the waistband the blouse gathers into
   // the seat and legs
-  const seat = seatOf(b, torso, skirted);
   S.push({ loft: seat, slot: 'legs', part: 'hips', blend: .005 }, { ...seatRounds(b), mirror: true, slot: 'legs', part: 'hips', blend: .03 });
   if (!skirted && kind !== 'blouse') S.push({ band: torso, y: [1.0, 1.056], out: .0042, slot: 'legs', part: 'hips', edge: .0025, stitch: true });   // the waistband, over a shirt tucked in
   const fl = legs.kind === 'breeches' ? 1.16 : 1, tall = feet.kind === 'tall', gait = feet.kind === 'gaiters', tuck = tall || gait;

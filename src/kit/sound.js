@@ -21,7 +21,7 @@ import { fxOf, pcm16, shape, canShape, wordTimes, goodMarks, marksFrom, mouthTra
 import { ownVoice, ownVoices, castOwn, speak as ownSpeak, cancel as ownCancel, hurry as ownHurry, readyNow as ownReady, warm as ownWarm, ownSpeed } from './talk.js';
 import { respell, spoken, casual as chatty } from './say-words.js';
 import { deliveries } from './voice-memory.js';
-import { caster, blocked, muffleOf, Room } from './acoustics.js';
+import { caster, bend, blocked, edgeLoss, muffleOf, Room } from './acoustics.js';
 import { linksFor } from './links.js';
 import { onScale } from './tick.js';
 
@@ -783,12 +783,16 @@ if (typeof document !== 'undefined') {
 // Sound that knows the level: new Ears({ level: world }) (a gs.physics3d World3D, a TileMap, a City,
 // Voxels, a function, or a list of them: see acoustics.js). Every sound is then muffled by the walls
 // between it and the ears by itself (less through a doorway or round a corner, more behind something
-// thick; a loop is checked again as it and the ears move), and the place the ears stand in is felt out
+// thick; a loop is checked again as it and the ears move). A sound round a corner bends round it, as sound
+// waves do (they are centimetres to metres long): it is heard from the doorway or the corner it comes round,
+// as far off as the way round is, its high notes dulled more than its deep ones by how far it bends
+// (acoustics.js bend, edgeLoss). And the place the ears stand in is felt out
 // with a few rays a frame: a small room, a hall, a cave, a street or open country each gets its own
 // echo, changing as the player walks from one to the next. ears.room is what it has worked out
 // ({ size, walls, roof, enclosed, tail, wet, echo, delay }), ears.blocked(p) how muffled a point is.
 const P3 = p => ({ x: p?.x || 0, y: p?.z == null ? 0 : (p.y || 0), z: p?.z == null ? (p?.y || 0) : p.z });
 const OLD_MUFFLE = { gain: 1, hz: 700 };   // muffled: true, as it has always sounded
+const NO_WAY = Object.freeze({ k: 0, edge: 0, tilt: 0, via: null, path: 0, delta: 0, wall: 0 });
 export class Ears {
   /**
    * ref: distance at full volume; max: past this it doesn't get quieter; rolloff: how fast it falls; hrtf: false for plain stereo (cheaper).
@@ -835,16 +839,32 @@ export class Ears {
   /** The place round the ears, as the level says it is so far: { size, walls, roof, enclosed, tail, wet, echo, delay } (null without a level). */
   get room() { return this.cast ? this.place0.read() : null; }
   /** How much the level keeps a sound at p from the ears: 0 nothing in the way .. 1 behind a thick wall (0 without a level). */
-  blocked(p) {
-    if (!this.cast) return 0;
+  blocked(p) { return this.way(p).k; }
+  /**
+   * The way a sound at p reaches the ears (acoustics.js bend): { k, edge, tilt, via, path, delta, wall }. Round a doorway
+   * or a corner, via is the edge it bends round and it is heard from there (see heardFrom).
+   */
+  way(p) {
+    if (!this.cast) return NO_WAY;
     // (a volley of sounds from one spot asks once: answers are kept a quarter of a second, by half-metre cells)
     const e = this.at, now = typeof performance !== 'undefined' ? performance.now() : Date.now(), M = this.memo ||= new Map();
     const ek = Math.round(e.x * 2 / this.unit) + ',' + Math.round(e.y * 2 / this.unit) + ',' + Math.round(e.z * 2 / this.unit);
     if (ek !== this.memoAt || now - this.memoT > 250 || M.size > 64) { M.clear(); this.memoAt = ek; this.memoT = now; }
     const key = Math.round((p.x || 0) / this.unit * 2) + ',' + Math.round((p.y || 0) / this.unit * 2) + ',' + Math.round((p.z || 0) / this.unit * 2);
     let k = M.get(key);
-    if (k == null) { k = blocked(this.cast, e, this.flat ? { x: p.x || 0, y: p.y || 0 } : p, { flat: this.flat, spread: .6 * this.unit, thick: 1.2 * this.unit }); M.set(key, k); }
+    if (k == null) { k = bend(this.cast, e, this.flat ? { x: p.x || 0, y: p.y || 0 } : p, { flat: this.flat, spread: .6 * this.unit, thick: 1.2 * this.unit, unit: this.unit }); M.set(key, k); }
     return k;
+  }
+  /**
+   * Where a sound at p seems to be, as the ears hear it (in the panner's space, { x, y, z }): where it is, or round a
+   * doorway or a corner, along the way to the edge it bends round and as far off as the way round is. w: way(p).
+   */
+  heardFrom(p, w = this.way(p)) {
+    const q = this.flat ? P3(p) : { x: p.x, y: p.y, z: p.z || 0 }, v = w?.via;
+    if (!v) return q;
+    const a = this.at, l1 = Math.hypot(v.x - a.x, v.y - a.y, v.z - a.z), l2 = Math.hypot((p.x || 0) - v.x, (p.y || 0) - v.y, (this.flat ? 0 : p.z || 0) - v.z), k = l1 > 1e-4 ? (l1 + l2) / l1 : 0;
+    const r = { x: a.x + (v.x - a.x) * k, y: a.y + (v.y - a.y) * k, z: a.z + (v.z - a.z) * k };
+    return this.flat ? P3(r) : r;
   }
   /**
    * A panner at p. With a level the sound is muffled by what stands between it and the ears; muffled: true
@@ -854,16 +874,20 @@ export class Ears {
     const { muffled, track = false, len = .6 } = o;
     const a = audio(); if (!a) return null;
     try {
-      const q = this.flat ? P3(p) : { x: p.x, y: p.y, z: p.z || 0 }, pn = a.ctx.createPanner();
+      const own = muffled === true || muffled === false || typeof muffled === 'number', w = own ? NO_WAY : this.way(p), q = this.heardFrom(p, w), pn = a.ctx.createPanner();
       // (HRTF costs the phone far more than a plain left and right: eight at once, the rest plain)
       pn.panningModel = this.hrtf && hrtfRoom(a.ctx, track ? Infinity : len, pn) ? 'HRTF' : 'equalpower'; pn.distanceModel = 'inverse'; pn.refDistance = this.ref; pn.maxDistance = this.max; pn.rolloffFactor = this.rolloff;
       if (pn.positionX) { pn.positionX.value = q.x; pn.positionY.value = q.y; pn.positionZ.value = q.z; } else pn.setPosition(q.x, q.y, q.z);
-      const own = muffled === true || muffled === false || typeof muffled === 'number', k = muffled === true ? 1 : own ? +muffled : this.blocked(p);
+      const k = muffled === true ? 1 : own ? +muffled : w.k;
       let end = pn;
       if (k > .02 || (track && this.cast && !own)) {
-        const f = a.ctx.createBiquadFilter(), g = a.ctx.createGain(), m = muffled === true ? OLD_MUFFLE : muffleOf(k);
-        f.type = 'lowpass'; f.frequency.value = m.hz; f.Q.value = .5; g.gain.value = m.gain; pn.connect(f); f.connect(g); end = g;
-        if (!own) pn.gsMuffle = { f, g, k };
+        // through a wall: dulled above muffleOf's hz; round an edge: high notes shadowed more than deep ones (a shelf,
+        // tilt dB down from about 1.5 kHz), and as loud as the bend alone leaves it (the panner is as far off as the way round)
+        const f = a.ctx.createBiquadFilter(), g = a.ctx.createGain(), m = muffled === true ? OLD_MUFFLE : muffleOf(w.via ? 0 : k);
+        f.type = 'lowpass'; f.frequency.value = m.hz; f.Q.value = .5; g.gain.value = w.via ? muffleOf(w.edge).gain : m.gain; pn.connect(f); end = f;
+        let sh = null;
+        if (!own) { sh = a.ctx.createBiquadFilter(); sh.type = 'highshelf'; sh.frequency.value = 1500; sh.gain.value = -w.tilt; f.connect(sh); end = sh; pn.gsMuffle = { f, sh, g, k, via: w.via, w: w.via ? w : null }; }
+        end.connect(g); end = g;
       }
       // with a space, some of each sound also goes into the place's echo (far sounds keep more of it)
       if (this.space?.tail) { const s = a.ctx.createGain(); s.gain.value = this.send; end.connect(s); s.connect(this.space.tail); }
@@ -904,11 +928,19 @@ export class Ears {
       const o = a.ctx.createOscillator(), g = a.ctx.createGain(); o.type = wave; o.frequency.value = hz; g.gain.value = vol; o.connect(g); g.connect(n); o.start();
       const self = this; let at = p;
       const h = {
-        move(q) { at = q; const r = self.flat ? P3(q) : { x: q.x, y: q.y, z: q.z || 0 }, t = a.ctx.currentTime; if (n.positionX) { n.positionX.setTargetAtTime(r.x, t, .03); n.positionY.setTargetAtTime(r.y, t, .03); n.positionZ.setTargetAtTime(r.z, t, .03); } else n.setPosition(r.x, r.y, r.z); return h; },
+        move(q) { at = q; const mf = n.gsMuffle, r = mf?.w ? self.heardFrom(q, mf.w) : self.flat ? P3(q) : { x: q.x, y: q.y, z: q.z || 0 }, t = a.ctx.currentTime; if (n.positionX) { n.positionX.setTargetAtTime(r.x, t, .03); n.positionY.setTargetAtTime(r.y, t, .03); n.positionZ.setTargetAtTime(r.z, t, .03); } else n.setPosition(r.x, r.y, r.z); return h; },
         pitch(f) { o.frequency.setTargetAtTime(f, a.ctx.currentTime, .05); return h; },
         volume(v) { g.gain.setTargetAtTime(v, a.ctx.currentTime, .05); return h; },
-        // (kit: the walls between it and the ears, looked at again; it glides to the new sound over a fifth of a second)
-        hear() { const mf = n.gsMuffle; if (!mf) return; const k = self.blocked(at); if (Math.abs(k - mf.k) < .02) return; mf.k = k; const m = muffleOf(k), t = a.ctx.currentTime; mf.f.frequency.setTargetAtTime(m.hz, t, .07); mf.g.gain.setTargetAtTime(m.gain, t, .07); },
+        // (kit: the walls between it and the ears, looked at again; it glides to the new sound, and to where it is
+        // heard from, over a fifth of a second)
+        hear() {
+          const mf = n.gsMuffle; if (!mf) return; const w = self.way(at), k = w.k;
+          if (Math.abs(k - mf.k) < .02 && !w.via === !mf.via && (!w.via || Math.hypot(w.via.x - mf.via.x, w.via.y - mf.via.y, w.via.z - mf.via.z) < .25 * self.unit)) return;
+          mf.k = k; mf.via = w.via; mf.w = w.via ? w : null;
+          const m = muffleOf(w.via ? 0 : k), t = a.ctx.currentTime, r = self.heardFrom(at, w);
+          mf.f.frequency.setTargetAtTime(m.hz, t, .07); mf.sh.gain.setTargetAtTime(-w.tilt, t, .07); mf.g.gain.setTargetAtTime(w.via ? muffleOf(w.edge).gain : m.gain, t, .07);
+          if (n.positionX) { n.positionX.setTargetAtTime(r.x, t, .07); n.positionY.setTargetAtTime(r.y, t, .07); n.positionZ.setTargetAtTime(r.z, t, .07); } else n.setPosition(r.x, r.y, r.z);
+        },
         /** 0..1: how muffled the level makes it now. */
         get muffled() { return n.gsMuffle?.k ?? 0; },
         stop() { try { g.gain.setTargetAtTime(0, a.ctx.currentTime, .05); o.stop(a.ctx.currentTime + .2); } catch { /* stopped */ } loops.delete(h); hrtfFree(n); const i = self.live.indexOf(h); if (i >= 0) self.live.splice(i, 1); },
@@ -943,8 +975,8 @@ export function kitPlay(ab, { at = null, ears = null, vol = 1, rate = 1, bus = '
   } catch { /* audio unavailable */ }
   return src;
 }
-/** The sums behind sound that knows the level, for your own sounds: caster(level), blocked(cast, ear, source), muffleOf(amount), Room (see Ears). */
-export const acoustics = { caster, blocked, muffleOf, Room };
+/** The sums behind sound that knows the level, for your own sounds: caster(level), blocked(cast, ear, source), bend (the way round), edgeLoss, muffleOf(amount), Room (see Ears). */
+export const acoustics = { caster, blocked, bend, edgeLoss, muffleOf, Room };
 let route = null;   // while set, tone() and noise() play into this node (for Ears.play)
 const loops = new Set();
 // panners drawn with HRTF now: { end, pn } (a sound that goes on: end Infinity until it stops)

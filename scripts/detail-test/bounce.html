@@ -8,6 +8,7 @@
 // grid that follows the camera moves with it and keeps its light, that no material is built again when the light
 // starts, and how much of the chip's frame it takes (by part). WebGL: the same scene draws as with no bounce light.
 //   ?gpu  ?tier=2  ?w=240&h=320  ?rays=64&batch=96
+// Also that the rays sorted by their way (hd3d-gpu-bounce.js SORT) find the same as laid out side by side.
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
 const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
@@ -82,6 +83,24 @@ try {
   // (the chip's time by part, from the frames the view timed: the reflections' rays are what this is measured against)
   for (let i = 0; i < 12; i++) { draw(S); await frame(); }
   info.chip = { all: HD.info.gpuMs, parts: HD.info.gpuParts, compute: HD.info.gpuCompute };
+  // the rays sorted by their way (hd3d-gpu-bounce.js SORT) are the same rays as laid out a probe's side by side: each ray
+  // found the same, only in another pixel; and the time the rays' pass takes either way (alone, ten times)
+  {
+    const BK = await import('../../src/kit/hd3d-gpu-bounce.js'), { QuadMesh } = await import('three/webgpu'), q = new QuadMesh(), run = S.v._tb.run, dev = G.r.backend.device, got = {};
+    for (const on of [false, true, false, true]) {
+      BK.SORT.on = on; run.build(S.v._tracer); q.material = run.traceMat;
+      G.r.setRenderTarget(run.rays); q.render(G.r); await dev.queue.onSubmittedWorkDone();
+      const t = performance.now(); for (let i = 0; i < 10; i++) { G.r.setRenderTarget(run.rays); q.render(G.r); } await dev.queue.onSubmittedWorkDone();
+      const px = await G.r.readRenderTargetPixelsAsync(run.rays, 0, 0, run.R, run.B), byRay = new Float32Array(px.length), sw = run.R / 8;
+      for (let i = 0; i < run.R; i++) for (let b = 0; b < run.B; b++) { let x = i, y = b; if (run.sorted) { const n = i * run.B + b, k = n & 63, qq = n >> 6; x = (qq % sw) * 8 + (k & 7); y = Math.floor(qq / sw) * 8 + (k >> 3); } for (let c = 0; c < 4; c++) byRay[(b * run.R + i) * 4 + c] = T.DataUtils.fromHalfFloat(px[(y * run.R + x) * 4 + c]); }
+      (got[on] ||= { ms: [], rays: byRay }).ms.push(+((performance.now() - t) / 10).toFixed(2));
+      G.r.setRenderTarget(null);
+    }
+    BK.SORT.on = true; run.build(S.v._tracer);
+    let diff = 0; for (let i = 0; i < got.true.rays.length; i++) if (!(Math.abs(got.true.rays[i] - got.false.rays[i]) <= 1e-3 * Math.max(1, Math.abs(got.false.rays[i])))) diff++;
+    info.sortRays = { sorted: got.true.ms, sideBySide: got.false.ms };
+    check('the bounce rays sorted by their way find what they found laid out side by side, each in its own place', run.sorted && diff === 0, `${diff} of ${got.true.rays.length} numbers differ; the rays' pass ${got.true.ms.join(', ')} ms sorted, ${got.false.ms.join(', ')} ms side by side`);
+  }
   // the sun goes in: the bounce light goes with it, down to what the sky's light alone bounces in this white room (the
   // probes' own light read back: the picture's brightness is the tone mapper's, which squeezes the top)
   const held = async () => { const run = S.v._tb.run, a = await G.r.readRenderTargetPixelsAsync(run.store[run.cur], 0, 0, 9, run.N); let s = 0; for (let p = 0; p < run.N; p++) s += a[p * 36] + a[p * 36 + 1] + a[p * 36 + 2]; return s / run.N; };
