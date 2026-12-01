@@ -17,10 +17,12 @@
 //     nothing at its edges, so there is no line where it ends.
 // Measured against the reflections: a ray of this costs about what one of theirs does (one ray and one shadow ray);
 // the default grid sends 6,144 a frame against up to 325,000 for reflections on a Fold at high quality.
+// Past the grid, its rays take the light that has bounced on from the light cache for the whole world (computers,
+// hd3d-gpu-cache.js), so a room's light comes in from the sunlit street outside it as well.
 // Kit use only (hd3d.js makes the grid and decides when; this file loads with the ray tracing part).
 import { RenderTarget, HalfFloatType, FloatType, RGBAFormat, NearestFilter, NodeMaterial, QuadMesh, RendererUtils, Vector3, Matrix3 } from 'three/webgpu';
 import { Fn, uniform, texture, textureStore, pmremTexture, vec3, vec4, ivec2, ivec3, int, float, If, Loop, select, screenCoordinate, instanceIndex, getShIrradianceAt, array, max, min, clamp, sqrt, cos, sin, smoothstep, abs, dot, mix } from 'three/tsl';
-import { hitShader } from './hd3d-gpu-trace.js';
+import { hitShader, skyAround } from './hd3d-gpu-trace.js';
 import { ORIGIN } from './origin.js';
 
 const ORG = uniform(ORIGIN);
@@ -61,12 +63,20 @@ export class TracedBounce {
     const cell = p => ivec3(p.mod(nx), p.div(nx * nz), p.div(nx).mod(nz));   // (x, y, z: the order three's bake keeps)
     const index = c => c.x.add(c.z.mul(nx)).add(c.y.mul(nx * nz));
     const fib = i => { const z = float(1).sub(float(i).mul(2).add(1).div(R)), s = sqrt(max(float(1).sub(z.mul(z)), 0)), a = float(i).mul(GOLDEN); return U.rot.mul(vec3(s.mul(cos(a)), z, s.mul(sin(a)))).normalize(); };
-    // the bounce light the grid holds at a spot (the nearest probe's), for light that goes on bouncing
-    const held = (Pw, n) => {
+    // the bounce light the grid holds at a spot (the nearest probe's), for light that goes on bouncing; past the grid, the
+    // light cache's for the whole world where it runs (hd3d-gpu-cache.js: not on moving things, which don't keep it)
+    const cache = tr.cache || null;
+    const held = (Pw, n, still) => {
       const g = Pw.sub(U.min).div(U.sp).sub(.5), c = ivec3(clamp(g.add(.5).floor(), vec3(0), vec3(nx - 1, ny - 1, nz - 1))), p = index(c);
       const inGrid = g.x.greaterThan(-1).and(g.y.greaterThan(-1)).and(g.z.greaterThan(-1)).and(g.x.lessThan(nx)).and(g.y.lessThan(ny)).and(g.z.lessThan(nz));
       const sh = array(Array.from({ length: 9 }, (_, k) => prevN.load(ivec2(k, p)).rgb));
-      return select(inGrid.and(prevN.load(ivec2(1, p)).a.lessThan(INSIDE)), getShIrradianceAt(n, sh).max(vec3(0)), vec3(0));
+      const own = select(inGrid.and(prevN.load(ivec2(1, p)).a.lessThan(INSIDE)), getShIrradianceAt(n, sh).max(vec3(0)), vec3(0));
+      if (!cache) return own;
+      const out = own.toVar();
+      // (the table holds all the light round a spot, the sky's too: the grid's is what bounced off other things, the light
+      // over the sky's that every material has)
+      If(inGrid.not().and(still), () => { const e = cache.read(Pw, n); out.assign(max(e.rgb.sub(skyAround(L, envAt, n)), 0).mul(e.a)); });
+      return out;
     };
     // a ray from each probe of this frame's batch: rgb what it brings (the light leaving what it hit), a how bright that is
     // without the light the grid already held (lit straight from the sun, the sky and the lamps), -1 where it met a back
@@ -91,7 +101,7 @@ export class TracedBounce {
         const Q = Pw.add(rd.mul(hn.w)).toVar();
         // (shade takes a spot where the drawing has it; held one in the world's own numbers)
         const lit = shade(Q.sub(ORG), hn.xyz, hl.xyz, hl.w, rd).toVar();
-        out.assign(vec4(lit.add(hl.xyz.mul(held(Q.add(hn.xyz.mul(.05)), hn.xyz)).mul(1 / Math.PI)), dot(lit, vec3(.2126, .7152, .0722))));
+        out.assign(vec4(lit.add(hl.xyz.mul(held(Q.add(hn.xyz.mul(.05)), hn.xyz, H.element(int(3)).y.lessThan(.5))).mul(1 / Math.PI)), dot(lit, vec3(.2126, .7152, .0722))));
       });
       return out;
     })();
@@ -157,7 +167,7 @@ export class TracedBounce {
       k.gsPart = 'bounce light';
       return k;
     });
-    this.prevN = prevN; this.gen = tr.gen; this.trial = 6;
+    this.prevN = prevN; this.gen = tr.gen; this.cacheId = cache?.id || 0; this.trial = 6;
   }
   /**
    * Once a frame, after the tracer's frame (its lists and lights this frame's). box: where the grid stands in the
@@ -167,7 +177,7 @@ export class TracedBounce {
   frame(tr, min, sp, shift, env) {
     if (this.failed || !tr?.ready || !env) return false;
     this.envTex = env;
-    if (this.gen !== tr.gen || !this.traceMat) this.build(tr);
+    if (this.gen !== tr.gen || !this.traceMat || this.cacheId !== (tr.cache?.id || 0)) this.build(tr);
     for (const n of this.envs) if (n.value !== env) n.value = env;
     const U = this.U, r = this.r;
     U.min.value.copy(min); U.sp.value.copy(sp); U.start.value = this.start; U.fresh.value = this.fresh ? 1 : 0;

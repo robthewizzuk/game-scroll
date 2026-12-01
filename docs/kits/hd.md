@@ -129,6 +129,26 @@ one sample: a chain of `If`s with a read each inside the bounce rays' march made
 compiling. The bounce grid is one more picture for every lit material, so it is only made where the chip reads more than
 16 a shader (`__hd.fieldBounce = true` forces it, as the test page does). `detail-test.cjs --page field --webgpu`.
 
+**A light cache for the whole world (WebGPU, PC, Mac and handheld, wherever rays are traced).** `src/kit/hd3d-gpu-cache.js`,
+after NVIDIA's SHaRC with no learning: one table on the chip of how much light reaches each patch of surface (a quarter
+metre near, a thirty-second of the distance further off, four times wider off to the side of the view; one of six
+facings, so the two sides of a wall are two patches). 8,192 rays a frame from the camera (three in four over the screen,
+the rest all round) each meet a patch and send a second ray off it; what that meets is lit as a reflection's hit is,
+with the table's own light, so light bounces on over the frames. Read by traced reflections' unseen hits (a wall behind
+the camera, seen only in a shop window, takes the light bounced onto it), the traced bounce grid's rays where they leave
+the grid, and with `v.liveBounce = 'traced'` the screen past the grid (four reads a pixel across its patch and the
+next, weighed by how sure each is, jittered each frame for the upscaler's history to blend). Nothing to call: on by itself (`__hd.lightCache = false` off, `true` on phones that trace
+too; `lightCacheRays`, `lightCacheCells`; `__hd.info.lightCache`). What to know: it never darkens what a material
+shows: a picture reads only the light over the sky's that every material already has, but inside the table the light
+is what really arrives, so a closed room doesn't fill with light from a sky it can't see. Moving things neither write
+nor read it (no trails, no lag: they keep the light they had). A patch is found half its width out from its surface, so
+a wall on a round number doesn't split its rays between two patches (that halved how often each was met). When the sun
+or sky changes by more than 8% (or the sun turns), every patch counts only its last few rays for half a second, and the
+table's own rays treat a patch no ray has met since as unknown: the bounced light follows about two thirds of the way in
+half a second, nearly all in a second (`--q curve` on the page prints it every ten frames). Traps: `pmremTexture` can't
+be read in a compute pass (three asks for the camera there): the rays are a pass of pixels and only the adds are
+compute. `detail-test.cjs --page cache --webgpu`.
+
 **Bounce light with no noise, phones too.** `v.liveBounce = 'cascades'` (WebGPU, high and ultra) lights what is round the
 floor and the walls with the light they bounce, from screen-space radiance cascades (`hd3d-gpu-cascades.js`): nothing random
 and nothing kept from frame to frame, so a still picture holds still, the sun going in takes its bounce with it in the same

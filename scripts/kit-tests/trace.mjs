@@ -195,5 +195,19 @@ import assert from 'node:assert/strict';
     seen = check(boxes.filter(o => o.parent));
     assert.ok(t2.info.packs > packs && seen.wrong === 0 && seen.worst < 2e-3, 'lists packed again, every ray right: ' + JSON.stringify({ packs: t2.info.packs, ...seen }));
     t2.dispose(); }
-  console.log('gs.hd ray traced reflections: blocks, looks, what goes in, the level\'s lists walked as the shader walks them, and its parts ok');
+  // the light cache for the whole world (hd3d-gpu-cache.js): its patches' sizes, its table, when the lights count as changed
+  { const { LightCache, patchSize, cacheFits } = await import('../../src/kit/hd3d-gpu-cache.js');
+    assert.deepEqual([1, 16, 31, 32, 64, 256, 1000].map(d => patchSize(d)), [.25, .5, .5, 1, 2, 8, 16], 'a patch is a quarter metre near, then a thirty-second of its distance, in doublings');
+    assert.equal(patchSize(16, true), 2, 'off to the side of the view, four times as wide');
+    const fake = { backend: { device: { limits: { maxStorageBuffersPerShaderStage: 8, maxStorageBuffersInFragmentStage: 8 } } } };
+    assert.ok(cacheFits(fake) && !cacheFits({ backend: { device: { limits: { maxStorageBuffersPerShaderStage: 8, maxStorageBuffersInFragmentStage: 4 } } } }) && !cacheFits({}), 'it needs six lists where pixels are drawn');
+    const c = new LightCache(null, { cells: 100000, rays: 1000 });
+    assert.ok(c.N === 131072 && c.ent.array.length === c.N * 4 && c.acc.array.length === c.N * 4 && c.RW * c.RH >= c.K && c.info.mb === 4, 'its table rounds to a power of two, four words a place: ' + JSON.stringify(c.info));
+    const L = { sunCol: { value: new THREE.Color(1, 1, 1) }, sky: { value: new THREE.Color(.3, .3, .4) }, ground: { value: new THREE.Color(.1, .1, .1) }, envI: { value: 1 }, sunDir: { value: new THREE.Vector3(0, 1, 0) } };
+    assert.ok(!c.changed(L) && !c.changed(L), 'the same lights twice: no change');
+    L.sunCol.value.multiplyScalar(1.03); assert.ok(!c.changed(L), 'a sun 3% brighter: no change');
+    L.sunCol.value.setRGB(0, 0, 0); assert.ok(c.changed(L) && !c.changed(L), 'the sun gone in: a change, once');
+    L.sunDir.value.set(.1, 1, 0).normalize(); assert.ok(c.changed(L), 'the sun turned six degrees: a change');
+    c.dispose(); }
+  console.log('gs.hd ray traced reflections: blocks, looks, what goes in, the level\'s lists walked as the shader walks them, and its parts; the light cache\'s patches and table ok');
 }
