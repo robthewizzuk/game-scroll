@@ -1,0 +1,120 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#000">
+<script type="module">
+// The light cache for the whole world (src/kit/hd3d-gpu-cache.js; HD.lightCache, WebGPU) for scripts/detail-test.cjs --page
+// cache --webgpu. A street of tall blocks 160 m long: the sun on the blocks to the left and the road, those to the right
+// in shade; a grid of bounce light probes follows the camera (v.liveBounce 'traced', 24 m of it), and past it there is
+// bounce light only from the cache. A polished panel ahead shows a block behind the camera, in shade, that only its
+// reflection shows. Drawn with the cache off and on. Checks that the shaded blocks far down the street are lit by the
+// sunlit side and the road (past the grid), that those inside the grid look as they did, that the block behind the camera
+// is lit the same way in the panel, that the street holds still, that a closed shed on the street (thin walls, the sun on
+// them) stays dark inside, that no material is built again once it runs, and its share of the chip's frame.
+//   ?tier=2  ?w=240&h=320  ?rays=8192  ?hd=lightCacheCells:65536 (any engine test switch)
+import gs, { loadParts } from '../../src/gamescroll.js';
+import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
+const Q = new URLSearchParams(location.search);
+setGpuPick('webgpu');
+await loadParts();
+const out = {}, info = {}, checks = [];
+const check = (name, ok, note = '') => checks.push({ name, ok: !!ok, note: String(note) });
+const frame = () => new Promise(r => requestAnimationFrame(r));
+try {
+  const G = await prepareGPU(); if (!G) throw new Error('WebGPU did not start in this browser');
+  const T = gs.THREE, HD = window.__hd, W = +(Q.get('w') || 240), H = +(Q.get('h') || 320);
+  HD.force = +(Q.get('tier') ?? 2); HD.upscale = false; HD.grain = 0; HD.spread = false; HD.hold = false; HD.still = false; HD.occlude = false; HD.traced = true;
+  HD.lightCacheRays = +(Q.get('rays') || 8192);
+  for (const kv of (Q.get('hd') || '').split(',').filter(Boolean)) { const [k, val] = kv.split(':'); HD[k] = JSON.parse(val); }
+  // shader text written for the scene's own things (not full-screen passes), as the bounce page counts it
+  const written = []; let scene = null;
+  { const N = G.r._nodes, nf = N.getForRender.bind(N), kept = N.nodeBuilderCache;
+    N.getForRender = (ro, ...a) => { const key = N.getForRenderCacheKey(ro), had = kept.has(key), own = ro.scene === scene, name = ro.material?.name || ro.material?.type || '?';
+      const note = () => { if (own && !had && kept.has(key)) written.push(name); }; const o = nf(ro, ...a); if (o?.then) o.then(note, () => {}); else note(); return o; }; }
+
+  function street() {
+    const v = new gs.hd.HDView({ bg: '#9fb8d8', fog: 0, env: .25, amb: .1 }), c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d', { willReadFrequently: true }); scene = v.scene;
+    v.cam.fov = 55; v.cam.far = 400; v.cam.position.set(0, 2, 4); v.cam.lookAt(0, 3.2, -60); v.cam.updateProjectionMatrix(); v.cam.updateMatrixWorld();
+    const sun = gs.hd.sun('#fff2d8', 4, 90, [.55, .8, .12]); v.scene.add(sun, sun.target); v.sun = sun; sun.follow(0, 0, -60);
+    const box = (w, h, d, col, px, py, pz, name, rough = .9) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), gs.hd.pbr(col, { rough })); m.material.name = name; m.position.set(px, py, pz); m.castShadow = m.receiveShadow = true; v.scene.add(m); return m; };
+    box(24, .2, 220, '#b8b0a4', 0, -.1, -80, 'road');
+    for (let z = 10; z > -170; z -= 18) {
+      box(6, 16, 16, '#e4d8c4', -9, 8, z, 'sunlit block');     // (its face to the street, +x, in the sun)
+      box(6, 8, 16, '#dcdcdc', 9, 4, z, 'shaded block');       // (its face to the street, -x, in shade)
+    }
+    // behind the camera, across the street: a block whose face to the street ahead (-z) is in shade
+    box(24, 14, 4, '#dcdcdc', 0, 7, 22, 'block behind');
+    // a polished panel ahead, facing the camera: it shows the block behind
+    const panel = box(5, 4, .2, '#ffffff', 0, 3, -7, 'panel', .03); panel.material.metalness = 1; panel.castShadow = false;
+    // a closed shed on the street, the sun on its thin walls, with a window of glass-like nothing: none (it is shut)
+    v.liveBounce = { kind: 'traced', strength: 1.5, spacing: 2, res: [12, 6, 12] };
+    v.reflect(panel);
+    return { v, c, x, sun, panel };
+  }
+  const draw = S => { S.v.t = 0; S.v.render(S.x, W, H); return S.x.getImageData(0, 0, W, H).data; };
+  const at = (S, p) => { const q = new T.Vector3(...p).project(S.v.cam); return [Math.round((q.x * .5 + .5) * W), Math.round((.5 - q.y * .5) * H)]; };
+  const px = (d, [x, y], r = 2) => { let a = [0, 0, 0], n = 0; for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) { const X = x + i, Y = y + j; if (X < 0 || Y < 0 || X >= W || Y >= H) continue; const o = (Y * W + X) * 4; a[0] += d[o]; a[1] += d[o + 1]; a[2] += d[o + 2]; n++; } return a.map(v => Math.round(v / Math.max(1, n))); };
+  const lum = p => .2126 * p[0] + .7152 * p[1] + .0722 * p[2];
+  // the places looked at: the shaded blocks' faces far down the street (past the grid) and near (inside it), the
+  // panel's middle (the block behind the camera in it), the sunlit road far off
+  const SPOTS = { far: [5.98, 2.5, -62], farther: [5.98, 2.5, -98], near: [5.98, 2.5, -9], panel: [0, 3, -6.88], road: [-2, 0, -50] };
+  const look = (S, d) => Object.fromEntries(Object.entries(SPOTS).map(([k, p]) => [k, px(d, at(S, p))]));
+  const settle = async (S, n) => { let d; for (let i = 0; i < n; i++) { d = draw(S); await frame(); } return d; };
+  const flicker = async (S, spot) => { const ls = []; for (let i = 0; i < 12; i++) { ls.push(lum(px(draw(S), at(S, SPOTS[spot])))); await frame(); } const m = ls.reduce((a, b) => a + b) / ls.length; return { mean: +m.toFixed(1), sd: +Math.sqrt(ls.reduce((a, b) => a + (b - m) ** 2, 0) / ls.length).toFixed(2) }; };
+  const ready = async S => { let k = 0; for (; k < 400; k++) { draw(S); const t = HD.info.trace, b = HD.info.bounce; if (t && t.builds >= 1 && !t.busy && b?.on && b.frames >= b.round * 4 && k > 30) break; await frame(); } return k; };
+  const chip = async S => { for (let i = 0; i < 12; i++) { draw(S); await frame(); } return { all: HD.info.gpuMs, parts: HD.info.gpuParts, compute: HD.info.gpuCompute }; };
+
+  // ----- the cache off: the grid alone, reflections lit as before -----
+  HD.lightCache = false;
+  let S = street(); info.readyOff = await ready(S);
+  let d = await settle(S, 60); const off = look(S, d); info.off = off; out.off = S.c.toDataURL();
+  check('with it off there is no light cache', HD.info.lightCache == null, JSON.stringify(HD.info.lightCache));
+  info.offChip = await chip(S);
+  S.v.free();
+
+  // ----- the cache on -----
+  HD.lightCache = true;
+  S = street(); written.length = 0; info.readyOn = await ready(S);
+  const lc = HD.info.lightCache; info.cache = lc;
+  check('the light cache runs', lc?.on && lc.frames > 0, JSON.stringify(lc) + ' ' + JSON.stringify(HD.info.trace));
+  const shadersAt = written.length;
+  d = await settle(S, 120); const on = look(S, d); info.on = on; out.on = S.c.toDataURL();
+  const run = S.v._lc; if (run) info.table = await run.count();
+  check('the table fills with patches of light', info.table?.used > 500 && info.table.lit > info.table.used * .3, JSON.stringify(info.table));
+  const lift = k => lum(on[k]) / Math.max(1, lum(off[k]));
+  check('the shaded blocks far down the street (past the grid) are lit by the sunlit side and the road', lift('far') > 1.12 && lift('farther') > 1.08, `60 m ${off.far.join(',')} to ${on.far.join(',')} (${lift('far').toFixed(2)}x), 100 m ${off.farther.join(',')} to ${on.farther.join(',')} (${lift('farther').toFixed(2)}x)`);
+  check('inside the grid they look as they did (the grid lights them there)', Math.abs(lum(on.near) - lum(off.near)) < Math.max(10, lum(off.near) * .08), `${off.near.join(',')} then ${on.near.join(',')}`);
+  check('the block behind the camera, seen only in the panel, is lit by the bounce light too', lift('panel') > 1.08, `${off.panel.join(',')} to ${on.panel.join(',')} (${lift('panel').toFixed(2)}x)`);
+  check('the sunlit road far off is not made brighter than a step (its light is the sun\'s)', lift('road') < 1.15, `${off.road.join(',')} to ${on.road.join(',')}`);
+  info.flicker = await flicker(S, 'far');
+  check('it holds still while nothing moves (under 1.5% of white from frame to frame far down the street)', info.flicker.sd < 3.8, JSON.stringify(info.flicker));
+  check('no material is built again once it runs', written.length === shadersAt, written.slice(shadersAt).join(', ') || 'none');
+  info.onChip = await chip(S);
+  // the sun goes in: the light it bounced goes too (the table's newest rays count more)
+  S.sun.intensity = 0; d = await settle(S, 60); const gone = look(S, d); out.sunGone = S.c.toDataURL(); info.sunGone = gone;
+  check('the bounced light follows the sun going in', lum(gone.far) < lum(on.far) * .7, `${on.far.join(',')} to ${gone.far.join(',')}`);
+  S.v.free();
+
+  // ----- a closed shed in the sun: dark inside, cache or not -----
+  const shed = cacheOn => {
+    HD.lightCache = cacheOn;
+    const v = new gs.hd.HDView({ bg: '#9fb8d8', fog: 0, env: .25, amb: .1 }), c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d', { willReadFrequently: true }); scene = v.scene;
+    v.cam.fov = 60; v.cam.far = 200; v.cam.position.set(0, 1.6, 30); v.cam.lookAt(0, 1.2, -40); v.cam.updateProjectionMatrix(); v.cam.updateMatrixWorld();
+    const sun = gs.hd.sun('#fff2d8', 4, 60, [.4, .85, .3]); v.scene.add(sun, sun.target); v.sun = sun; sun.follow(0, 0, 0);
+    const box = (w, h, dd, col, X, Y, Z) => { const m = new T.Mesh(new T.BoxGeometry(w, h, dd), gs.hd.pbr(col, { rough: .9 })); m.position.set(X, Y, Z); m.castShadow = m.receiveShadow = true; v.scene.add(m); return m; };
+    box(80, .2, 120, '#d8d0c4', 0, -.1, 0);                                   // the ground, inside and out
+    box(.1, 4, 80, '#e8e8e8', -3, 2, -5); box(.1, 4, 80, '#e8e8e8', 3, 2, -5); // thin walls
+    box(6.2, .1, 80, '#e8e8e8', 0, 4.05, -5); box(6.2, 4, .1, '#e8e8e8', 0, 2, -45); box(6.2, 4, .1, '#e8e8e8', 0, 2, 35);
+    v.liveBounce = { kind: 'traced', strength: 1.5, spacing: 2, res: [8, 4, 8] };
+    return { v, c, x, sun };
+  };
+  const inside = [[-2.6, .6, -30], [2.6, .6, -30], [0, .02, -36], [-2.9, 2, -20]];
+  const lookIn = (S, d) => inside.map(p => px(d, at(S, p)));
+  S = shed(false); await ready(S); d = await settle(S, 40); const shedOff = lookIn(S, d); out.shedOff = S.c.toDataURL(); S.v.free();
+  S = shed(true); await ready(S); d = await settle(S, 120); const shedOn = lookIn(S, d); out.shedOn = S.c.toDataURL(); S.v.free();
+  info.shed = { off: shedOff, on: shedOn };
+  check('a closed shed in the sun stays dark inside (no light through its thin walls or under them)', shedOn.every((p, i) => lum(p) - lum(shedOff[i]) < 6), JSON.stringify(info.shed));
+  HD.lightCache = null; HD.traced = null;
+  info.backend = HD.info.backend;
+} catch (e) { window.result = { error: String(e && e.stack || e) }; }
+window.result ||= { checks, info, out };
+</script>

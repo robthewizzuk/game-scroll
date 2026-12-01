@@ -144,8 +144,9 @@ export class Tracer {
     };
     // three-mesh-bvh's walk through the two trees, reading these lists
     const like = { storage: st, getShapecastFn(o) { return getShapecastFn(this, o); } }, first = getRaycastFirstHitFn(like), any = getRaycastAnyHitFn(like);
-    // what a ray hit: its facing (toward the ray) and how far, its colour and its place in the glow table, and which
-    // side of the triangle it met (1 its front, -1 its back: inside something solid), all nothing on a miss
+    // what a ray hit: its facing (toward the ray) and how far, its colour and its place in the glow table, which side of
+    // the triangle it met (1 its front, -1 its back: inside something solid) and whose it is (0 the still block, more a
+    // moving thing's place), all nothing on a miss
     const hit = wgslTagFn/* wgsl */`
       fn gsTraceHit( ro: vec3f, rd: vec3f, far: f32 ) -> mat4x4f {
         var ray: ${ rayStruct };
@@ -168,7 +169,7 @@ export class Tracer {
         let cb = vec3f( f32( lb & 31u ) / 31.0, f32( ( lb >> 5u ) & 63u ) / 63.0, f32( ( lb >> 11u ) & 31u ) / 31.0 );
         let cc = vec3f( f32( lc & 31u ) / 31.0, f32( ( lc >> 5u ) & 63u ) / 63.0, f32( ( lc >> 11u ) & 31u ) / 31.0 );
         let col = ca * w.x + cb * w.y + cc * w.z;
-        return mat4x4f( vec4f( n, hit.dist ), vec4f( col * col, f32( la >> 16u ) ), vec4f( hit.normal, 1.0 ), vec4f( hit.side, 0.0, 0.0, 0.0 ) );
+        return mat4x4f( vec4f( n, hit.dist ), vec4f( col * col, f32( la >> 16u ) ), vec4f( hit.normal, 1.0 ), vec4f( hit.side, f32( hit.objectIndex ), 0.0, 0.0 ) );
       }
     `;
     // is the way to a light clear? (1: yes)
@@ -401,10 +402,12 @@ export function tracedMRT(m) {
  * glow table, +128 for metal). L, S: the Tracer's uniforms and walk; pal: its glow table; envAt(dir, rough): the
  * sky's light that way; camPos: the camera, to fog the spot by how far it is (null: no fog); sunMap: the Tracer's
  * shT, to read the sun's shadow from its map where the map covers the spot (a pixel shader only; null: a shadow ray
- * always). P is where the drawing has it (the walk is in the world's own numbers: ORIGIN added).
+ * always); bounce(Pw, n): the light that has bounced off other things reaching a spot in the world's own numbers (the
+ * light cache's, hd3d-gpu-cache.js; null: none), taken where still (the hit's own last argument, a bool node) holds.
+ * P is where the drawing has it (the walk is in the world's own numbers: ORIGIN added).
  */
-export function hitShader(L, S, pal, envAt, camPos = null, sunMap = null) {
-  return (P, n, alb, look, rd) => {
+export function hitShader(L, S, pal, envAt, camPos = null, sunMap = null, bounce = null) {
+  return (P, n, alb, look, rd, still = null) => {
     const metal = look.greaterThan(127.5), glow = look.sub(select(metal, float(128), float(0)));
     const lit = vec3(0).toVar();
     const ndl = max(dot(n, L.sunDir), 0);
@@ -430,6 +433,8 @@ export function hitShader(L, S, pal, envAt, camPos = null, sunMap = null) {
       const cone = select(k.z.greaterThan(.5), smoothstep(k.x, k.y, dot(dir.negate(), ld.xyz)), float(1));
       lit.addAssign(lc.xyz.mul(nl.mul(cut).mul(cone).div(max(pow(dl, lc.w), .01))));
     });
+    // (light that has bounced off other things, from the light cache, hd3d-gpu-cache.js: not on moving things, which don't keep it)
+    if (bounce) { const add = () => { lit.addAssign(bounce(P.add(ORG).add(n.mul(.02)), n)); }; if (still) If(still, add); else add(); }
     const col = alb.mul(select(metal, envAt(reflect(rd, n), float(.3)), lit.mul(1 / Math.PI).add(envAt(n, float(1))))).add(pal.load(ivec2(int(glow.add(.5)), int(0))).rgb).toVar();
     if (!camPos) return col;
     // the scene's fog, by how far the spot is from the camera
@@ -509,7 +514,9 @@ export function traceStage(ch, sp, colT, tr) {
   const off = q => q.x.lessThan(0).or(q.x.greaterThan(1)).or(q.y.lessThan(0)).or(q.y.greaterThan(1));
   const envAt = (dir, rough) => { const n = pmremTexture(ch.scene.environment, dir, rough); (ch.trEnvs ||= []).push(n); return n.rgb.mul(L.envI); };
   // a hit the camera can't see, lit simply (hitShader below), fogged by how far it is from the camera
-  const shade = hitShader(L, S, pal, envAt, U.camPos, tr.shT);
+  // (with the light cache where it runs: its patch read at a place jittered across it, as the screen's own bounce light is)
+  const sc = screenCoordinate.xy, jit = tr.cache ? fract(vec3(interleavedGradientNoise(sc.add(vec2(5.3, 9.1))), interleavedGradientNoise(sc.add(vec2(61.7, 3.9))), interleavedGradientNoise(sc.add(vec2(23.3, 41.1)))).add(vec3(U.turn, U.turn.x))).sub(.5) : null;
+  const shade = hitShader(L, S, pal, envAt, U.camPos, tr.shT, tr.cache ? tr.cache.bounce(jit) : null);
   // tests (HD.traceShow): the traced level itself, as rays from the camera find it, lit as a hit the camera can't see is
   if (tr.show) {
     ch.trH = null;
@@ -597,7 +604,7 @@ export function traceStage(ch, sp, colT, tr) {
           const seen = off(s).not().and(pv.z.lessThan(0)).and(abs(zAt(s).sub(pv.z)).lessThan(abs(pv.z).mul(.02).add(.04)));
           const w = select(seen, smoothstep(0, .04, min(min(s.x, s.y), min(s.x.oneMinus(), s.y.oneMinus()))), float(0)).toVar();
           const own = vec3(0).toVar();
-          If(w.lessThan(.999), () => { own.assign(shade(P, hn.xyz, hl.xyz, hl.w, rd)); });
+          If(w.lessThan(.999), () => { own.assign(shade(P, hn.xyz, hl.xyz, hl.w, rd, H.element(int(3)).y.lessThan(.5))); });
           col.assign(mix(own, C.sample(s).rgb, w)); got.assign(1);
         });
       });
@@ -974,3 +981,5 @@ export function traceFrame(ch, w, h, scale, { cut = false, f = null, ref = false
 export function traceDispose(ch) { ch.trH?.renderTarget?.dispose(); if (ch.trG) ch.trG.dispose(); else ch.trT?.renderTarget?.dispose(); ch.trH = ch.trT = ch.trG = ch.trU = ch.trEnvs = null; }
 // bounce light from the same rays (v.liveBounce = 'traced'), in this part with them
 export { TracedBounce } from './hd3d-gpu-bounce.js';
+// the light cache for the whole world (computers), read by the reflections and the bounce light above
+export { LightCache, cacheFits, cacheStage, cacheFrame } from './hd3d-gpu-cache.js';

@@ -3186,7 +3186,7 @@ export class GpuChain {
     this.key = key; this.still?.reset();
     this.aoN?.dispose?.(); this.dnN?.dispose?.(); this.dnT?.renderTarget?.dispose(); this.bloomN?.dispose(); this.bigN?.dispose(); this.s2?.dispose(); this.s1?.dispose(); this.dofT?.renderTarget?.dispose(); this.shM?.renderTarget?.dispose(); this.shB?.renderTarget?.dispose();
     for (const t of [this.volT, this.baseT, this.mbT]) t?.renderTarget?.dispose();
-    this.giN?.dispose?.(); this.giT?.renderTarget?.dispose(); this.giN = this.giT = null;
+    this.giN?.dispose?.(); this.giT?.renderTarget?.dispose(); this.giN = this.giT = null; this.lcU = null;
     for (const k of ['spAO', 'spVol', 'spGI', 'lensN']) { this[k]?.dispose(); this[k] = null; }
     for (const t of [this.skinA, this.skinB]) t?.renderTarget?.dispose(); this.skinA = this.skinB = null;
     this.spread = ''; this.skinOn = false;
@@ -3243,7 +3243,10 @@ export class GpuChain {
     if (giOn && aoOn) {
       const dN = sp.getTextureNode('depth'), nN = this.nrmN, dif = sp.getTextureNode('diffuse'), C = colT;
       let g;
-      if (giOn === 'voxel') {
+      if (String(giOn).startsWith('cache:')) {
+        // the light cache for the whole world, past the traced grid (hd3d-gpu-cache.js; v.liveBounce 'traced' on computers)
+        g = TR.cacheStage(this, sp, C, this.giCache, U.giK);
+      } else if (giOn === 'voxel') {
         const n = this.giN = vxgi(dN, nN, this.scene, this.cam, this.giRes || 64); n.useTemporalFiltering = false; n.bounces = 1;
         if (this.giBox) n.volume.bounds.copy(this.giBox);
         n.volume.layers.enable(OCC_LAYER);   // (what the camera's occlusion culling hides this frame is still part of the level)
@@ -3543,10 +3546,10 @@ export class GpuChain {
     // o.mrt: the scene's pass also writes motion and the see-through mask (SGSR 2)
     const f = !this.clear && o.s2 ? o.s2 : null, s1 = !f && !!o.s1, live = !!o.live;
     DRAWN.n++;
-    if (o.gi) { this.giRes = o.gi.res; this.giBox = o.gi.box; }
+    if (o.gi) { this.giRes = o.gi.res; this.giBox = o.gi.box; this.giCache = o.gi.cache || null; }
     // gs.fx3d's screen effects and reflections have a key of their own: the chain is built again when it changes
     // (ray traced reflections: built again too when the traced level's lists on the chip are made anew, bigger)
-    { const tr = o.refl?.traced || null, xk = this.clear ? '' : fxPlan(this, o.fx) + (o.refl ? (tr ? '|traced' + tr.gen + (tr.show ? 's' : '') + (o.refl.regen ? 'r' : '') + (o.refl.screen ? 'f' : '') + (o.refl.lite ? 'l' + o.refl.lite : '') : '|refl') : ''); this.reflOn = !!o.refl; this.tracer = tr; this.trScreen = !!(tr && o.refl.screen); this.trLite = tr && o.refl.lite || 0; this.regenOn = !!(tr && o.refl.regen); if (xk !== this.xKey) { this.xKey = xk; this.key = ''; } }
+    { const tr = o.refl?.traced || null, xk = this.clear ? '' : fxPlan(this, o.fx) + (o.refl ? (tr ? '|traced' + tr.gen + (tr.cache ? 'c' + tr.cache.id : '') + (tr.show ? 's' : '') + (o.refl.regen ? 'r' : '') + (o.refl.screen ? 'f' : '') + (o.refl.lite ? 'l' + o.refl.lite : '') : '|refl') : ''); this.reflOn = !!o.refl; this.tracer = tr; this.trScreen = !!(tr && o.refl.screen); this.trLite = tr && o.refl.lite || 0; this.regenOn = !!(tr && o.refl.regen); if (xk !== this.xKey) { this.xKey = xk; this.key = ''; } }
     const fx = !this.clear && o.ao > 0;
     this.aoBack = fx && o.aoBack !== false;
     this.s2Net = o.s2Net || null;
@@ -3590,7 +3593,7 @@ export class GpuChain {
       SKIN_SCATTER.value = this.skinOn ? 1 : 0;
       if (this.skinOn) { const P = this.cam.projectionMatrix.elements, S = this.skinU; this.skinA.setSize(o.w, o.h); this.skinB.setSize(o.w, o.h);
         S.mm.value.set(P[0] * .0005, P[5] * .0005); S.nf.value.set(this.cam.near, this.cam.far); S.reach.value = o.skinReach ?? 1; }
-      if (o.gi) { U.giK.value = o.gi.strength; if (o.gi.rebuild && this.giN?.volume) this.giN.needsUpdate = true; }
+      if (o.gi) { U.giK.value = o.gi.strength; if (o.gi.rebuild && this.giN?.volume) this.giN.needsUpdate = true; if (o.gi.cache && this.lcU) TR.cacheFrame(this, this.cam, o.gi.grid, o.gi.follow); }
       U.glare.value = o.glare; U.sunUV.value.set(o.sunUV.x, 1 - o.sunUV.y); U.sunCol.value.copy(o.sunCol); U.aspect.value = o.aspect;
       U.px.value.set(1 / o.w, 1 / o.h);
       // (o.fxK: the effects hd3d.js's ladder draws smaller by their cost, FXS; only picture sizes change)

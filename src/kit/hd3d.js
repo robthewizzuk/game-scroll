@@ -748,6 +748,14 @@ export const HD = {
    */
   traced: null, tracePhones: false, traceSunMap: true, traceScreen: false, regenLite: false, traceTris: null, traceShow: false, regen: null, regenRef: false, traceScale: 0,
   /**
+   * The light cache for the whole world (hd3d-gpu-cache.js; WebGPU, wherever rays are traced): how much bounced light
+   * reaches each patch of surface, kept in one table, read by traced reflections' hits, the bounce grid's rays past the
+   * grid, and (v.liveBounce 'traced') the screen past the grid. null: on computers and handhelds, false: off, true: on
+   * phones that trace too (tests). lightCacheRays: rays from the camera a frame (each brings a second ray and a shadow
+   * ray); lightCacheCells: places in its table (16 bytes each, and 16 more). HD.info.lightCache says what it holds.
+   */
+  lightCache: null, lightCacheRays: 8192, lightCacheCells: 1 << 18,
+  /**
    * The most of a real head of hair's strands drawn (0..1; the rest drawn as that much thicker: gs.models.human, WebGPU). null: by the
    * quality tier (human.js STRANDS); a number in its place (the phone tour's "Hair only" times a quarter, half and all).
    */
@@ -3047,6 +3055,19 @@ export class HDView {
     if (on) F.hide(this.cam, shc);
     return on;
   }
+  // the light cache for the whole world (HD.lightCache; hd3d-gpu-cache.js): on computers wherever rays are traced, the
+  // tracer's own (the reflections and the bounce grid read it through the tracer); dropped when it stops or fails
+  cacheRun(TK, r) {
+    const tr = this._tracer, want = (HD.lightCache === true || (HD.lightCache !== false && computer())) && !this._lcFailed && !!TK.LightCache && TK.cacheFits(r);
+    let c = this._lc;
+    if (c && (!want || c.r !== r || c.K !== Math.max(256, Math.round(HD.lightCacheRays || 8192)) || c.N !== 1 << Math.round(Math.log2(Math.max(1024, HD.lightCacheCells || 1 << 18))))) { c.dispose(); c = this._lc = null; }
+    if (want && !c) c = this._lc = new TK.LightCache(r, { rays: HD.lightCacheRays || 8192, cells: HD.lightCacheCells || 1 << 18 });
+    const ok = !!c && c.frame(tr, this.cam, this.scene.environment);
+    if (c?.failed) { this._lcFailed = true; c.dispose(); c = this._lc = null; }
+    // (the reflections' chain and the bounce grid build their shaders again when this changes: they read the table)
+    tr.cache = ok || (c && tr.cache === c) ? c : null;
+    HD.info.lightCache = c ? { ...c.info, on: ok } : null;
+  }
   bounceRun(TK, r, spec) {
     const b = this._tb; if (!b) return;
     if (b.run?.r !== r) { b.run?.dispose(); b.run = new TK.TracedBounce(r, b.grid, { rays: spec.rays ?? 64, batch: spec.batch ?? 96, follow: b.follow }); }
@@ -3878,10 +3899,13 @@ export class HDView {
       if (pm >= 0) enter('3D: traced reflections');
       if (this._tracer.frame(now, this._trLights ||= list => traceLights(this, list))) {
         if (wantRefl) tr = this._tracer;
+        // the light cache for the whole world (hd3d-gpu-cache.js), filled before anything reads it this frame
+        if (!baking && !off) { if (pm >= 0) { leave(pm); enter('3D: light cache'); } this.cacheRun(TK, r); }
         if (wantBounce && !baking && !off) { if (pm >= 0) { leave(pm); enter('3D: traced bounce light'); } this.bounceRun(TK, r, lbSpec); }
       }
       if (pm >= 0) leave(pm);
     } else if (this._tracer) { this._tracer.dispose(); this._tracer = null; }
+    if (!this._tracer && this._lc) { this._lc.dispose(); this._lc = null; HD.info.lightCache = null; }
     // (Ray Regeneration, HD.regen: the rays rebuilt at the picture's size from the frames before; HD.regenRef, tests: the
     // reference, a ray for every pixel and every frame kept)
     if (tr) { const t = this._traceRefl ||= { scale: .5, traced: null, regen: true, ref: false }; t.traced = tr; t.regen = HD.regen !== false; t.ref = t.regen ? HD.regenRef || 0 : 0; t.scale = HD.traceScale || (computer() || !t.regen ? .5 : TRACE_PHONE); t.screen = !!HD.traceScreen; t.lite = HD.regenLite === true ? 3 : +HD.regenLite || 0; }
@@ -3925,6 +3949,10 @@ export class HDView {
       const spec = typeof lb === 'string' ? { kind: lb } : lb, gi = this._gi ||= { kind: 'screen', strength: 1, res: 64, box: null, rebuild: false };
       gi.kind = lbKind; gi.strength = spec.strength ?? 1; gi.res = Math.min(128, Math.max(16, spec.res ?? 64)); gi.box = spec.box || null;
       gi.rebuild = !!this._giRebuild; this._giRebuild = false; o.gi = gi;
+    } else if (wantBounce && T.ao > 0 && this._tracer?.cache && this._tb && HD.lightCacheScreen !== false) {
+      // past the traced grid, the light cache's bounce light on the screen (hd3d-gpu-cache.js cacheStage): the whole world
+      const c = this._tracer.cache, gi = this._gc ||= { kind: '', strength: 1, cache: null, grid: null, follow: false };
+      gi.kind = 'cache:' + c.id; gi.cache = c; gi.grid = this._tb.grid; gi.follow = this._tb.follow; gi.strength = lbSpec.strength ?? 1; o.gi = gi;
     }
     // volumetric light and motion blur: the same tiers as WebGL (high and ultra, and shadows for the light)
     this._volUsed ||= !!this.beams; this._mbUsed ||= !!this.motionBlur;
