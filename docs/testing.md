@@ -70,6 +70,7 @@ and a job in `.github/workflows/game-pr-check.yml` with `if: needs.plan.outputs.
 | A starter template (`scripts/templates/`) | `npm run new zz-try --style <style>`, then lint, types and smoke it like any game, and delete it | under 30 s |
 | The 3D look (hd3d, toon3d, post effects, a three.js update) | `node scripts/look-compare.cjs save base` **before** the change, `check base` after; add `--webgpu` to check the WebGPU path | about 16 s each |
 | The AR kit (`ar3d.js`, `ar-floor.js`, `ar-room.js`, `native-ar.js`) or a native AR plugin | `npm run kit-test` (rooms played through the floor search, depth pictures and room light through the room maths), then `node scripts/ar-floor.cjs [word] [--shots dir] [--webgpu]`: Bin Flick and AR Lab against a pretend native AR phone ([ar-3d.md](ar-3d.md), Testing). Then AR Lab on a real phone | about 4 min |
+| Leaves as solid shapes (`src/kit/models/solid-cards.js`, the leaves of `trees.js` and `plants.js`, `lkGrow` in `looks.js` and `leafGrow` in `hd3d-gpu.js`) | `npm run kit-test solid-leaves` (a traced disc, cut cards and their numbers, stalks, the way out, the colour carried out), then `node scripts/solid-leaves.cjs sheet.png [kinds=oak,palm,ivy] [views=near,mid] [cell=300x300] [--webgpu]`: a row a kind, cut-out cards beside solid shapes near and further off, and on WebGL how many triangles the leaves are and how many leaf pixels each way shades with a chip's early depth test (`nogrow`: no growing when small; `cardsgeo`: the solid look on the cards); then `node scripts/look-compare.cjs check base` on both backends (trees, city) | 2 s, then about 2 min |
 | Creatures (`gs.models.creature`: `src/kit/models/creature*.js`) | `npm run kit-test` and `npm run kit-browser` (every animal's bones, poses, speeds and sculpt), then `node scripts/creatures.cjs sheet.png [like=dog,cat] [seed=3] [cols=walk@.25:side,fly:three] [lod=1] [bones] [--webgpu]`: a sheet with one row an animal and one column a pose, to look at; `PICK=creatures node scripts/look-compare.cjs` for the look | about 20 s, then 2 s an animal |
 | People who react (`src/kit/reactions.js`, `src/kit/ragdoll.js`, `World3D.ragdoll`) | `npm run kit-test` (the ragdoll's limits and muscles; a nudge, a shove, falls from each side, limp, a trip, a blast, bracing, a wall, a ledge, acted falls, a mover), then `node scripts/reactions.cjs film.png [who=human\|person\|figure] [acts=shove,fallBack,runTrip] [view=side\|three\|front\|back] [cols=10] [phys=0] [--webgpu]`: a row for each thing that happens to a person, a picture every so often along it, to look at, and what happened when (`ALLWARN=1` with `dbg=6 joints=armL,foreL` prints joint angles) | 2 s, then about 15 s an act |
 | Cover in 3D and shooting from a car (`src/kit/cover3d.js`, `DriveBy` in `src/kit/combat.js`), swimming (`src/kit/swim.js`), weapons (`src/kit/arsenal.js`, `src/kit/models/weapons.js`, `src/kit/impacts.js`), and poses of any kind (`src/kit/poses.js`) | `npm run kit-test` (cover found from a World3D, snapping, sliding, running to the next, peeking, blind fire, a squad in 3D; the windows a seat shoots through; the arsenal, pouch, loadout and pickups, a rifle in both hands, cases that land; swimming in a pool: wade, tread, dive, breath, climb out), then `node scripts/pose-sheet.cjs sheet.png poses=coverHighL,coverLowL+blindOver,sit+carAimL [who=human\|person\|figure] [views=three,front,side,top] [prop=wall\|low\|seat\|water] [--webgpu]`: a picture of each pose from each side, to look at; a weapon held: `poses=idle+aim~rifle:aim,idle~bat:ready` (`~kind:how`); hits on each surface, a muzzle flash and spent cases (`src/kit/impacts.js`): `page=impacts [surfaces=metal,stone,glass] [t=.06]` | 2 s, then about 2 s a picture |
@@ -382,7 +383,7 @@ and compare pictures; it can't say what a phone's graphics chip gains. The tour 
 
 1. QA panel, **Phone test tour**, and under **Play** choose **Engine test scenes**. Pick the seconds
    for each run and press **Start**.
-2. Twenty-two scenes made in code (`src/detail-scenes.js`) are each flown through with one system off
+2. Twenty-five scenes made in code (`src/detail-scenes.js`) are each flown through with one system off
    and then on (`src/detail-tour.js`): a **valley** of about 1.9 million triangles (cluster detail), a
    **forest** of 20,000 firs and 2,000 rocks (detail levels for copies; on WebGPU it is flown twice over,
    with the chip picking the copies and then the CPU, `HD.gpuCull` off), a **village** of twelve houses
@@ -479,6 +480,11 @@ and compare pictures; it can't say what a phone's graphics chip gains. The tour 
    the vent's smoke lit by the lamps near it and, on WebGPU, the smoke of the drum and the blasts (gs.gas) shading the sun's light
    (`gasSunAt` in `sunmask-gpu.js`). The second run says how many flashes were lit a frame, and on WebGPU in
    how many frames the smoke's shadow was drawn.
+   Then a **grove**: a walk round a mixed wood (oaks, ashes, aspens, bushes, palms, ferns, banana and taro
+   plants, flowers) and a cottage with ivy over it, once with the leaves as cut-out cards (`alphaTest`) and
+   then as solid shapes cut to their pictures (`src/kit/models/solid-cards.js`, `HD.solidLeaves`): many times
+   the triangles, but a chip's early depth test kept on and no see-through pixels shaded. Each run says how
+   many triangles the wood is and how many of them leaves; the frame rates say which a chip wants.
    About 21 minutes at 20 seconds a run on WebGPU (43 runs), longer the
    first time: the systems build what they need in the background, which the report times, and keep it
    on the phone.

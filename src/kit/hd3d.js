@@ -73,6 +73,7 @@ import { ShadowTiles, TILES } from './shadow-tiles.js';
 import { LampPool, lampLightAt } from './lamps.js';
 import { binCapsules } from './sunmask.js';
 import { Caustic } from './caustics.js';
+import { SOLID_LEAVES } from './models/solid-cards.js';
 import { OCC_BIT, occludeFrame, hideNow, showAll, copiesHidden, occlusionNow, depthBack, occludeDrop, DepthMeter } from './occlude.js';
 import { DetailMesh, DETAIL, clustersFor, clustersNow, canCluster, partsOf, cutTwin, cutUpdate, headsOf, drawnOf, levelsFor, levelGeometry, frame as detailFrame, tick as detailTick, stats as detailStats, drawnTris } from './detail.js';
 import { own } from './cleanup.js';
@@ -633,6 +634,8 @@ export const HD = {
   hdrSmall: true,
   /** Still scenery drawn from render bundles on WebGPU (still.js): what keeps still is recorded by area once and replayed. false: every thing draws itself. info.bundled / info.bundles: things and areas in bundles last frame. */
   bundle: true,
+  /** Leaves, fronds, ferns, flowers and weeds (gs.models trees, plants, ivy, weeds) drawn as solid shapes cut to their pictures (models/solid-cards.js), so a phone chip's early depth test stays on; false: as cut-out cards, for plants made from then on, to compare. */
+  get solidLeaves() { return SOLID_LEAVES.on; }, set solidLeaves(on) { SOLID_LEAVES.on = on !== false; },
   /** Detail levels fade into each other (lod-fade.js: people, animals, and gs.props copies on WebGPU) instead of popping; false: they switch at once. */
   get lodFade() { return FADE.on; }, set lodFade(on) { FADE.on = on !== false; },
   /** How long one fade takes (seconds). */
