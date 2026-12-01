@@ -12,7 +12,8 @@ export const TOOLS = {
   clip: 'people moving, as GIF + MP4: walk away, walk by, stop, turn, tote, pocket, sit, alive, eyes',
   scene: 'an engine test scene (src/detail-scenes.js) flown along its path as GIF + MP4 or stills, one mode or several side by side',
   game: 'a game played with seeded taps, filmed as GIF + MP4 with its numbers (score, rounds, frame times); WebGPU for 3D',
-  compare: 'any of people, clip, fit, scene or game on main (or --base <ref>) and here, side by side',
+  trace: 'the ray tracer\'s level kept up to date in a drive through a streaming city: build time, MB sent to the chip, chunks missing from reflections (node)',
+  compare: 'any of people, clip, fit, scene, game or trace on main (or --base <ref>) and here, side by side',
   review: 'the brief for a fresh-eyes reviewer of a sheet or a clip, with what Rob has caught before',
 };
 const [tool, ...args] = process.argv.slice(2);

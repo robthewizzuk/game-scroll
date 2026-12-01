@@ -190,9 +190,9 @@ function village({ gs, HD, size }) {
       { key: 'on', name: 'real surface detail', async enter(draw) {
         on = true; for (const h of houses) gs.models.relief(h, { auto: true });
         let done = false; Promise.all(houses.map(h => gs.models.relief.ready(h))).then(() => { done = true; }, () => { done = true; });
-        const build = await until(draw, () => done) + await until(draw, () => shown().length >= got().length, 20000);
+        const made = await until(draw, () => done), build = made + await until(draw, () => shown().length >= got().length, 20000);
         let tris = 0; for (const e of shown()) tris += e.relief.info?.tris || 0;
-        return { build, note: done ? `${got().length} surfaces made of ${num(tris)} triangles` : 'the surfaces did not arrive in time' };
+        return { build, made, note: done ? `${got().length} surfaces made of ${num(tris)} triangles` : 'the surfaces did not arrive in time' };
       } },
     ],
     // a walk along the pavement and back, 2.5 metres a second and two from the house fronts (where a wall's
