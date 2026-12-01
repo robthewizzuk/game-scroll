@@ -20,7 +20,7 @@
 //   &gnm=f-white-0,m-black-1 (more rows: GNM Head's heads, written by gnm-heads.py into ref/gnm/, in a plain skin of their group's tone)
 //   &ref (one more row: a reference head scan, ref/LeePerrySmith.glb from three.js's examples (CC BY 3.0, Lee Perry-Smith / Infinite Realities), drawn
 //   under the same lights to judge our faces' shapes and skin against a real one: fetch it into scripts/face-lab/ref/ yourself, it is never committed)
-//   &carry=R:cup,L:tote (something carried in a hand: phone, cup, tote, shopping)   &strands (strands on the hair too; &strands=off: none, not even on a beard)   &wrap=4 (cells to a row of the sheet: people run on across rows)   &look=clean|real (every person drawn in that look)   &pose=idle   &mouth=.5 (open it)   &expr=smile:1 (a face shape set)
+//   &carry=R:cup,L:tote (something carried in a hand: phone, cup, tote, shopping)   &strands (the old fur shells on the hair too, strands: true, in place of a real face's single strands, which WebGPU draws by itself without it; &strands=off: none, not even on a beard)   &wrap=4 (cells to a row of the sheet: people run on across rows)   &look=clean|real (every person drawn in that look)   &pose=idle   &mouth=.5 (open it)   &expr=smile:1 (a face shape set)
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
 const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');

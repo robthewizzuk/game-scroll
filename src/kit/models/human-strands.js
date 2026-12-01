@@ -297,8 +297,9 @@ export function hairStrands(head, { style = 'short', fem = false, curl = 0, groo
       const op = s.face ? null : OPEN.get(key6(p[0], p[1], p[2])), m3 = op ? .8 : 0;   // (the way out of the hair, with a little of the surface's own)
       let nx = p[3] * (1 - m3) + (op ? op[0] * m3 : 0), ny = p[4] * (1 - m3) + (op ? op[1] * m3 : 0), nz = p[5] * (1 - m3) + (op ? op[2] * m3 : 0); const dn = nx * tx + ny * ty + nz * tz; nx -= dn * tx; ny -= dn * ty; nz -= dn * tz; const nl = hyp(nx, ny, nz) || 1;
       // (the strands hanging past the body are in the open: counted as the ones over the body are, the bundle they hang in shaded them darker
-      // than the hair just above, and a line showed where the body ends)
-      const deep = mx(Math.exp(-1.1 * shadeAt(p) / med), s.open ? .6 : 0), sh = s.shade * (.3 + .7 * deep) * (.78 + .22 * ss(0, .5, f)), r = s.r * (1 - .7 * f * f);
+      // than the hair just above, and a line showed where the body ends; as light as the hair at the top of the head, .6, they had read as a
+      // paler, greyer band under the body, lit as that is: .4)
+      const deep = mx(Math.exp(-1.1 * shadeAt(p) / med), s.open ? .4 : 0), sh = s.shade * (.3 + .7 * deep) * (.78 + .22 * ss(0, .5, f)), r = s.r * (1 - .7 * f * f);
       for (let e = 0; e < 2; e++) {
         const j = v + e;
         P[j * 3] = p[0]; P[j * 3 + 1] = p[1]; P[j * 3 + 2] = p[2];
@@ -401,8 +402,9 @@ export function strandsOn(st, { off, C, SI, SW, hair, grey = 0, white = [.78, .7
     // (a strand is the hair's colour, a little lighter or darker strand by strand: not the head's point it grows from, which at the hairline is skin)
     const fc = st.face?.[j] && beard, a = off + st.at[j], pg = st.pig[j], w = pg < (fc ? beardGrey * 255 : cut), d = st.dim[j] / 200 * (w ? 1 : .8 + .4 * ((pg * 37) % 256) / 255);
     // (along each hair: its last half lighter and warmer, as the ends are that have seen the sun longest, and each strand's own warmth a little
-    // more or less, as no two hairs of a head are quite one colour. One colour from root to tip had read as a painted wig)
-    const f = st.U ? st.U[j * 2 + 1] : 0, tip = w || fc ? 0 : .26 * ss(.4, 1, f), hue = w ? 0 : .09 * (((pg * 73) % 256) / 255 - .5), warm = [1 + 1.25 * tip + hue, 1 + tip, 1 + .55 * tip - hue];
+    // more or less, as no two hairs of a head are quite one colour. One colour from root to tip had read as a painted wig. A quarter lighter
+    // at the tip had read as a pale band where the strands hang past the hair's body, which has no such change: a tenth)
+    const f = st.U ? st.U[j * 2 + 1] : 0, tip = w || fc ? 0 : .1 * ss(.4, 1, f), hue = w ? 0 : .09 * (((pg * 73) % 256) / 255 - .5), warm = [1 + 1.25 * tip + hue, 1 + tip, 1 + .55 * tip - hue];
     // (a face's hair, stubble, a beard, a moustache: the beard's own colour, which is the hair's lighter and warmer)
     for (let q = 0; q < 3; q++) Cp[j * 3 + q] = (w ? white[q] : fc ? beard[q] : base ? base[q] : C[a * 3 + q]) * d * warm[q];
     for (let q = 0; q < 4; q++) { Jp[j * 4 + q] = SI[a * 4 + q]; Wp[j * 4 + q] = SW[a * 4 + q]; }
