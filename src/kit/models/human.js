@@ -185,6 +185,7 @@ const missing = list => {
 let MATS = null;
 // everyone's pictures (human-paint.js paintShared): painted in a worker with the first people's pieces and kept on the phone with them
 const SHARED = { kind: 'shared', key: 'shared pictures', a: null };
+const BAG_OUT = { tote: .08, shopping: .1 };   // (how far, radians, an arm carrying a bag stands out from the side: hands.step)
 // skin: pores and fine lines (the 'skin' recipe, a tile every 16 mm), and light through the ears (sss.thin: see `gsThin` below)
 // (the pores are faint: any stronger and where a cheek turns from the sun they speckle it dark, like dirt)
 // (a real face's skin, real: works out the light under it on WebGPU (hd3d-gpu.js FleshModel.skin), soft and warm where it turns from the light;
@@ -220,7 +221,7 @@ function skinOf(sp, job) {
     // face shows it (hd3d-gpu.js sss, human-face.js). One picture, not one each: a shader may read 16 and the lights and the air take 12.
     const d = new DataTexture(px.lines, FACE_REAL.w, FACE_REAL.h, RGBAFormat, UnsignedByteType);
     d.channel = 1; d.wrapS = d.wrapT = ClampToEdgeWrapping; d.magFilter = LinearFilter; d.minFilter = LinearMipmapLinearFilter; d.generateMipmaps = true; d.needsUpdate = true; d.name = 'human:face-lines';
-    m.userData.faceLines = d; m.userData.faceLinesAt = LINES;   // (and where its kinds of line part)
+    m.userData.faceLines = d; m.userData.faceLinesAt = LINES; m.userData.faceSpan = [FACE_REAL.x1, FACE_REAL.y0, FACE_REAL.y1];   // (and where its kinds of line part)
   }
   looks.set(job.look, m); return m;
 }
@@ -430,7 +431,10 @@ const rngOf = seed => { let h = 2166136261 >>> 0; for (const c of String(seed)) 
 // skin from very fair to very dark (each a little warmer or cooler), hair and eyes as they come with it
 const SKINS = ['#f3d6c4', '#ecc6a8', '#e2b496', '#d4a07c', '#c48c64', '#ac7450', '#8e5a3a', '#6e4429', '#55321e', '#3c2216'];
 const HAIRS = { dark: ['#141210', '#1e1712', '#2a1c12', '#3b2a1a'], light: ['#141210', '#2a1c12', '#3b2a1a', '#5a3c22', '#6a4a2c', '#8a6a42', '#b89a68', '#7a3418'] };
-const IRISES = { dark: ['#2a1810', '#3a2416', '#2e1c10', '#4a3020'], light: ['#3a2416', '#4a3020', '#5a7a9a', '#4a6a3a', '#6a8090', '#5a4028', '#7a8ea0'] };
+const IRISES = { dark: ['#2a1810', '#3a2416', '#2e1c10', '#4a3020'], light: ['#3a2416', '#4a3020', '#5a7a9a', '#4a6a3a', '#6a8090', '#5a4028', '#7a8ea0'], brown: ['#2a1810', '#3a2416', '#2e1c10', '#4a3020', '#5a4028'], pale: ['#5a7a9a', '#4a6a3a', '#6a8090', '#7a8ea0', '#5e6a48'] };
+// (how often eyes are blue, green or grey by heritage (f.kin), about as among real people: half of Europeans, a few in the Middle East, almost
+// none elsewhere, and fewer in a mix (pale eyes are recessive) or with dark skin. By skin tone alone, fair-skinned East Asian faces had come out blue-eyed three times in seven)
+const PALE = { european: .55, 'middle-eastern': .1, 'east-asian': .002, african: .001 };
 /**
  * A real face's heritage: which of the fits of each sex and heritage its head takes (human-fit.js kinTable: the middle of each of the four
  * groups GNM Head was learned from), as { african, 'east-asian', european, 'middle-eastern' } weights summing to 1. The game's own
@@ -482,7 +486,9 @@ export function realFace(o, fem, base) {
   let hair = o.hair === undefined && has ? pickOf(dark ? HAIRS.dark : HAIRS.light) : undefined;
   const grey = ss(38, 72, age) * (.55 + .45 * r());
   if (hair && grey > 0) hair = '#' + new Color(hair).lerp(new Color('#b8b6b0'), grey).getHexString();
-  return { f, skin, hair, iris: o.iris === undefined && has ? pickOf(dark ? IRISES.dark : IRISES.light) : null };
+  let iris = null;
+  if (o.iris === undefined && has) { const k = f.kin; if (k) { let pl = 0; for (const n in k) pl += k[n] * (PALE[n] ?? .3); pl *= (dark ? .3 : 1) * (k.european > 0 && k.european < .5 ? .35 : 1); iris = pickOf(r() < pl ? IRISES.pale : IRISES.brown); } else iris = pickOf(dark ? IRISES.dark : IRISES.light); }
+  return { f, skin, hair, iris };
 }
 /**
  * A real body's build from the seed (or the game's own): from the person's weight, age and how muscular they are (o.muscle 0..1, from the seed
@@ -1244,7 +1250,9 @@ export function human(o = {}) {
     root.rig.hands = { step(dt, speed = 0) {
       frame++; const run = .22 * ss(2.2, 5, Math.abs(speed));
       for (const sd of ['L', 'R']) {
-        const t = inHand[sd]; if (t) { hang(t); if (auto[sd]) closeOnThing(sd, t, ZERO); }   // (what is carried: the fingers round it, a bag hanging from it)
+        // (a bag held a little out from the side, as a bag is: hung from an arm that hangs close, it went into the thigh, and the hand into a loose top's hem)
+        const t = inHand[sd], out = t ? BAG_OUT[t.userData.carried] : 0; if (out) B['arm' + sd].rotateZ(sd === 'L' ? out : -out);
+        if (t) { hang(t); if (auto[sd]) closeOnThing(sd, t, ZERO); }   // (what is carried: the fingers round it, a bag hanging from it)
         if (!auto[sd]) continue;
         const held = gripped[sd] >= frame - 2, c = curl[sd], w = wrap[sd], ease = (a, to) => a + (to - a) * (1 - Math.exp(-dt * (to > a ? 14 : 7)));   // (closing quicker than letting go)
         for (let f = 0; f < 5; f++) { c[f] = ease(c[f], held ? want[sd][f] : RELAX[f] + run * (f ? 1 : .4)); w[f] = ease(w[f], held ? wantW[sd][f] : 0); bend(sd, f, c[f], w[f]); }

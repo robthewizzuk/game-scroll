@@ -140,3 +140,14 @@ import assert from 'node:assert/strict';
   assert.equal(r._getShadowNodes(plain).colorNode, 'colour', 'HD.shadowLook: three\'s own, to compare'); SHADOW_LOOK.on = false;
   console.log('shadows: one plain shadow shader for casters that cut no holes ok');
 }
+
+// light carried on under real skin (skinStage): the spread's weights, from d'Eon and Luebke's measured profile. Each colour's light is all
+// kept (its weights sum to 1); red goes furthest, blue hardly leaves the pixel (millimetres in skin, as measured)
+{
+  const { skinKernel } = await import('../../src/kit/hd3d-gpu.js'), K = skinKernel();
+  for (let c = 0; c < 3; c++) assert.ok(Math.abs(K.reduce((a, [r, w]) => a + w[c] * (r ? 2 : 1), 0) - 1) < 1e-9, 'all of each colour kept');
+  const reach = c => K.reduce((a, [r, w]) => a + 2 * r * w[c], 0), [R, G, B] = [0, 1, 2].map(reach);
+  assert.ok(R > .5 && R > G * 3 && G > B && B < .1, `how far each colour is carried on average: red ${R.toFixed(2)} mm, green ${G.toFixed(2)}, blue ${B.toFixed(2)}`);
+  assert.ok(K[0][1][2] > .6 && K[0][1][0] < .45 && K.every(([, w]) => w.every(x => x >= 0)), 'most of the blue stays in its own pixel, less than half the red');
+  console.log(`skin: light carried under it, red ${R.toFixed(2)} mm, green ${G.toFixed(2)}, blue ${B.toFixed(2)} on average ok`);
+}
