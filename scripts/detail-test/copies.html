@@ -201,6 +201,14 @@ try {
       p.move('post', id, q.x + .5, 0, q.z); await draw(s, 1); const all = sent; p.move('post', id, q.x, 0, q.z); await draw(s, 2);
       check(mode + ': the game moving a copy sends its kind\'s lists again', all >= 1, `${all} slots`);
       v.cam.position.x -= .4; v.cam.updateMatrixWorld(); await draw(s, 2);
+      // each sun's map draws the copies in the sun's view and the picture those in the camera's (hd3d-gpu.js PROP_SHADOW):
+      // the same picture as one list for all of them, with fewer copies in the picture's list
+      const kept = () => { let view = 0, sh = 0; for (const m of Object.values(s.K)) for (const o of m.userData.gpuTwin?.group.children || []) if (o.userData.slots && o.visible && !/:shadowP/.test(o.name)) { if (o.layers.mask & (1 << 24)) sh += o.count; else view += o.count; } return { view, sh }; };
+      const { PROP_SHADOW } = await import('../../src/kit/hd3d-gpu.js'), own = async on => { PROP_SHADOW.on = on; v.shadowsDirty(); await draw(s, 30); return [kept(), shot()]; };
+      await own(true); const [A, picA] = await own(true), [B, picB] = await own(false), [, picC] = await own(true), d = diff(picA, picB), d2 = diff(picA, picC);
+      info[mode + '-lists'] = { own: A, one: B, oneToOwn: diff(picB, picC).share };
+      check(mode + ': each sun\'s map draws its own copies and the picture its own: the same picture as one list for all', A.sh > 0 && B.sh === 0 && A.view < B.view && d.share < .0002 && d2.share < .0002,
+        `picture's list ${A.view} copies against ${B.view}, the sun's ${A.sh}; ${pc(d)} of pixels apart, ${pc(d2)} back again`);
       HD.gpuMerge = mergeWas;
     }
   }
