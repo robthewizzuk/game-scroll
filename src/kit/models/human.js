@@ -15,7 +15,7 @@
 import { AdditiveBlending, MeshBasicMaterial, MeshPhysicalMaterial, Bone, BufferAttribute, BufferGeometry, ClampToEdgeWrapping, Color, DataTexture, Group, InterleavedBuffer, InterleavedBufferAttribute, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, Object3D, Quaternion, Raycaster, RGBAFormat, RepeatWrapping, SRGBColorSpace, Skeleton, SkinnedMesh, Sphere, UnsignedByteType, Vector3 } from 'three';
 import { lumps } from './field.js';
 import { LOOSE } from './human-body.js';
-import { outside, LINE_F, LINE_M, BONES, PARENT, AT, BETWEEN, BULGE, PIVOT, HC, ARM, EYE, eyeOf, esOf, eyeRim, MOUTH, mouthHalf, lipLine, beardArea, faceBones, ss, bump, jobsFor, sculpt, mirrored, turned, handPlan, fingerBones, other, VERSION, hashOf, JACKETS } from './human-shapes.js';
+import { thinReady, outside, LINE_F, LINE_M, BONES, PARENT, AT, BETWEEN, BULGE, PIVOT, HC, ARM, EYE, eyeOf, esOf, eyeRim, MOUTH, mouthHalf, lipLine, beardArea, faceBones, ss, bump, jobsFor, sculpt, mirrored, turned, handPlan, fingerBones, other, VERSION, hashOf, JACKETS } from './human-shapes.js';
 import { KIN } from './human-fit.js';
 import { streetFolk } from './human-wardrobe.js';
 import { gnmDraw, gnmMarks, gnmReady } from './human-gnm.js';
@@ -149,7 +149,9 @@ function pump() {
   if (!queue.length && !waiting.size) rest = setTimeout(() => { for (const w of idle.splice(0)) { w.terminate(); workers--; } }, 4000);
 }
 const inWorker = job => new Promise((res, rej) => { queue.push({ job, res, rej }); queue.sort((a, b) => heavy[b.job.kind] - heavy[a.job.kind]); pump(); });
-const here = job => (job.kind !== 'paint' && job.a?.face?.gnm ? gnmReady() : Promise.resolve()).then(() => new Promise((res, rej) => setTimeout(() => { try { res(makeOf(job)); } catch (e) { rej(e); } }, 0)));
+// (here, as in a worker, a piece waits for the mesh simplifier: one sculpted before it had loaded kept every level at the finest, 389,000
+// triangles each, and was saved so for the next launch; found by the studio's fit checks, which build people in node)
+const here = job => Promise.all([job.kind !== 'paint' && job.a?.face?.gnm ? gnmReady() : null, job.kind !== 'paint' ? thinReady : null]).then(() => new Promise((res, rej) => setTimeout(() => { try { res(makeOf(job)); } catch (e) { rej(e); } }, 0)));
 const hold = (key, p) => { made.set(key, { p, t: clock() }); return p; };
 /** A promise for a piece: from memory, the saved copy, or sculpted now (in a worker where it can be). */
 function load(job) {
@@ -840,7 +842,9 @@ export function human(o = {}) {
   const camoOf = {}; for (const [slot, part] of [['top', sp.top], ['legs', sp.legs], ['hat', sp.hat]]) if (part?.camo) camoOf[slot] = [].concat(part.camo).map(c => new Color(c));
   const slotsOf = pieces.map(p => p.slots.map(s => { const a = asOf(s); return { a, camo: camoOf[s], k: CLASSES.indexOf(a), w: WEAVES.indexOf(weaveOf(sp, o, s)), c: s.startsWith('eye') ? eyeC[+s[3]] : new Color(pal[s] ?? '#888888') }; }));
   const seam = pieces.map((p, pi) => seams(p.from || p, slotsOf[pi].map(s => s.k)));
-  const n = pieces.reduce((a, p, pi) => a + p.n + seam[pi].n, 0), P = new Float32Array(n * 3), N = new Float32Array(n * 3), C = new Float32Array(n * 3), U = new Float32Array(n * 2), SI = new Uint16Array(n * 4), SW = new Float32Array(n * 4), cls = new Uint8Array(n), TU = new Float32Array(n * 4);   // (TU: how thin the flesh is and how open behind, then where the point is on the face's paint)
+  const n = pieces.reduce((a, p, pi) => a + p.n + seam[pi].n, 0), P = new Float32Array(n * 3), N = new Float32Array(n * 3), C = new Float32Array(n * 3), U = new Float32Array(n * 2), SI = new Uint16Array(n * 4), SW = new Float32Array(n * 4), cls = new Uint8Array(n), TU = new Float32Array(n * 4);
+  // (o.slotsOut: each point's garment or part by name, for the studio's fit checks, scripts/studio/fit.mjs; nothing is kept otherwise)
+  const SLOT = o.slotsOut ? new Uint8Array(n).fill(255) : null, SLOTN = [], slotIx = nm => { const k = SLOTN.indexOf(nm); return k < 0 ? SLOTN.push(nm) - 1 : k; };   // (TU: how thin the flesh is and how open behind, then where the point is on the face's paint)
   // (where the head's hair is, in a grid of 8 mm cells, for the shade it throws on the skin by it: hairShade)
   const hairUnder = hairC.clone().multiplyScalar(.5).lerp(skinC.clone().multiplyScalar(.6), .25);   // (skin under the hair's edge: its roots and its shade, the hair's colour in shadow)
   const hairNear = sp.face.real && headP && sp.hair && sp.hairStyle !== 'bald' && !sp.hat ? hairGrid(headP, slotsOf[pieces.indexOf(headP)]) : null;
@@ -860,7 +864,7 @@ export function human(o = {}) {
     for (let i = 0; i < p.n; i++) {
       const j = at + i, x = p.P[i * 3], y = p.P[i * 3 + 1], z = p.P[i * 3 + 2], s = cs[p.slot[i]], ao = p.ao[i] / 255;
       const nx = p.N[i * 3] / 32767, ny = p.N[i * 3 + 1] / 32767, nz = p.N[i * 3 + 2] / 32767; N[j * 3] = nx; N[j * 3 + 1] = ny; N[j * 3 + 2] = nz;
-      col.copy(s.c); cls[j] = s.k; TU[j * 4 + 2] = TU[j * 4 + 3] = 1;   // (off the face's paint: its plain corner)
+      col.copy(s.c); cls[j] = s.k; if (SLOT) SLOT[j] = slotIx(p.slots[p.slot[i]]); TU[j * 4 + 2] = TU[j * 4 + 3] = 1;   // (off the face's paint: its plain corner)
       if (s.a === 'cloth' || s.a === 'leather') { TU[j * 4 + 2] = p.seam ? p.seam[i * 2] : .5; TU[j * 4 + 3] = p.seam ? p.seam[i * 2 + 1] : 0; }   // (where it is on the picture of seams)
       if (s.a === 'cloth') TU[j * 4] = Math.max(0, s.w) / 8;   // (how it is woven: WEAVES; in the first of gsThin's two, which only skin reads)
       // (a grown head of hair's body: how much of it is left (1 all, 0 none) over its last few centimetres (the groom's hem), where on WebGPU it dissolves into its
@@ -950,7 +954,7 @@ export function human(o = {}) {
     for (let t = 0, j = at + p.n; t < sm.n; t++, j++) {
       const v = at + sm.src[t], lk = sm.way[t], sc = sm.size[t], x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2];
       P[j * 3] = x; P[j * 3 + 1] = y; P[j * 3 + 2] = z; N[j * 3] = N[v * 3]; N[j * 3 + 1] = N[v * 3 + 1]; N[j * 3 + 2] = N[v * 3 + 2]; C[j * 3] = C[v * 3]; C[j * 3 + 1] = C[v * 3 + 1]; C[j * 3 + 2] = C[v * 3 + 2];
-      U[j * 2] = (lk === 1 ? z : x) * sc; U[j * 2 + 1] = (lk ? y : z) * sc; cls[j] = cls[v]; for (let q = 0; q < 4; q++) TU[j * 4 + q] = TU[v * 4 + q];
+      U[j * 2] = (lk === 1 ? z : x) * sc; U[j * 2 + 1] = (lk ? y : z) * sc; cls[j] = cls[v]; if (SLOT) SLOT[j] = SLOT[v]; for (let q = 0; q < 4; q++) TU[j * 4 + q] = TU[v * 4 + q];
       for (let q = 0; q < 4; q++) { SI[j * 4 + q] = SI[v * 4 + q]; SW[j * 4 + q] = SW[v * 4 + q]; }
     }
     at += p.n + sm.n;
@@ -1390,7 +1394,8 @@ export function human(o = {}) {
     root.hair = hairGeo ? fur(lods[0], { kind: sp.face.real && !onHead ? 'fur' : 'hair', lean: .9, rough: sp.face.real && !onHead ? .72 : .5, root: sp.face.real ? .72 : .55, tip: sp.face.real ? 1.5 : 1.3, ...so, shell: hairGeo, size: .6 }) : null;
     return root;
   };
-  return stand();
+  const person = stand(); if (SLOT) person.userData.slots = { of: SLOT, names: SLOTN };
+  return person;
 }
 /**
  * Several people at once: human.all([options, options...]) => the people, in the same order. Everything
