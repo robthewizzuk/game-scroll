@@ -2815,7 +2815,11 @@ the nose to the mouth deepens; young faces fold less deeply. And it looks:
 `face.look(point)` puts the eyes on a point in the world (`[x, y, z]` or `{ x, y, z }`) or on an `Object3D`,
 followed as it moves, each eye by itself, so they cross a little onto something close; `face.look(null)` lets
 them wander again. Eyes turn about 30 degrees to either side and less up and down, so turn the head yourself
-for more (`gs.characters.lookAt`); `face.yaw` and `face.pitch` say where they are turned. `face.wince()` screws
+for more (`gs.characters.lookAt`); `face.yaw` and `face.pitch` say where they are turned. They move as real eyes
+do: in quick jumps (a long one takes about a tenth of a second), with tiny jumps of under half a degree while they
+hold a point; looking at a person's head (or a person) they go from one of its eyes to the other and now and then
+to its mouth, and now and then away for a moment and back (more often while this person speaks). `face.scan = false`
+holds the very point instead. The lids go with the eyes: down as they look down, a little round as they look aside. `face.wince()` screws
 the eyes shut for a moment (`Reactions` does it at a blow). The eyes of someone lying on the ground close by
 themselves (the head lying over, low down): `face.awake = true` keeps them open (the wounded), `false` closes
 them wherever he is, `null` is as made. The head has bones for all of it (`bones.eyeL`, `lidL`, `lowLidL`, `browL`,

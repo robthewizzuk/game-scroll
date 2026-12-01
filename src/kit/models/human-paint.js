@@ -270,9 +270,12 @@ export function paintFace(o) {
       if (abs(hy - EF[1]) < .02 && x > ex0 - .004 && x < ex0 + exw + .006) {
         const q = rim(x, hy), d = q[0], up = q[1], a = (x - ex0) / exw, pink = d < .0004 ? ss(.0098 * ES, .0118 * ES, EF[0] - x) : 0;
         if (up) {
-          const wl = (fem ? .0021 : .0016) * (R ? (fem ? .55 : .42) : 1) * (.55 + .95 * ss(0, 1, a)) * (1 + (fem ? .3 : .2) * (R ? .3 : 1) * lumps(a * 46, 4.1, 7.7)) * ss(-.04, .1, a);
-          const line = d <= 0 ? 1 : ss(wl + .0003, wl - .0001, d), shade = ss(.0062, .001, d) * ss(-.1, .25, a) * ss(1.25, .9, a) * (fem ? .2 : .14) * (R ? .6 : 1);
-          put(LA, mx(line * (fem ? .96 : R ? .78 : .92), shade) * (1 - pink));   // (a real man's lash line lighter: as dark as a woman's, it read as eyeliner)
+          const wl = (fem ? .0021 : .0016) * (R ? (fem ? .55 : .42) : 1) * (.55 + (R ? .55 : .95) * ss(0, 1, a)) * (1 + (fem ? .3 : .2) * (R ? .3 : 1) * lumps(a * 46, 4.1, 7.7)) * ss(-.04, .1, a);
+          // (a real face's: inside the opening the upper lid's edge is its margin, skin going pink and wet towards the eye, under the lashes'
+          // roots; painted lash-black right back, it read as a thick band of eyeliner and a black wedge at the outer corner)
+          const line = d <= 0 ? (R ? ss(-.0008, -.0002, d) : 1) : ss(wl + .0003, wl - .0001, d), shade = ss(.0062, .001, d) * ss(-.1, .25, a) * ss(1.25, .9, a) * (fem ? .2 : .14) * (R ? .6 : 1);
+          put(LA, mx(line * (fem ? (R ? .9 : .96) : R ? .78 : .92), shade) * (1 - pink));   // (a real man's lash line lighter: as dark as a woman's, it read as eyeliner; a real woman's thinner at its outer end too, where it had swept out past the corner in a wing of eyeliner)
+          if (R && d < -.0002) { const wk = ss(-.0002, -.0012, d) * (1 - pink); r *= 1 - .1 * wk; g *= 1 - .3 * wk; b *= 1 - .26 * wk; }
           // (a GNM face's crease across the upper lid, where the skin above folds in over it when the eye is open: a shadow five or six
           // millimetres over the lashes, sharp along its top and fading down the lid, lower and deeper with age as the skin over it
           // slackens; GNM's own is too fine for the sculpting's grid)
