@@ -27,6 +27,14 @@ bare bulb seen small. A big glowing thing close to the camera needs less than a 
 all of it; `v.film`'s halation and streaks and `v.flare`'s ghosts are made from the same light, and a ghost is always
 a faint soft blob, never a copy of the lamp ([docs/look-rules.md](../look-rules.md), `src/kit/bloom.js`).
 
+**Skin carries light under it.** A real face's skin (`pbr`'s `sss.skin`, the one `gs.models.human` gives a real face) works out
+light under the skin twice on WebGPU: at a light's edge in its own shader (pre-integrated: soft and warm where the face turns),
+and, on a computer at high and ultra, in two screen passes after the scene (`skinStage` in `hd3d-gpu.js`: each skin pixel's
+scattered light spread over the skin round it as far as millimetres are on screen, red furthest, by d'Eon and Luebke's measured
+profile; the shine stays put). It takes one more picture from the scene pass, left out first when the chip's bytes a pixel run
+short, and the frame lab shows its time as `skin`. `__hd.skinScatter = true` turns it on on a phone, `false` off;
+`__hd.skinReach` scales how far it carries (1, as measured). `face-lab.cjs ... sss` draws it, `sss=0` without.
+
 **Light that belongs to the place.** Three things that read as stray light, each found in a game in November 2026:
 - *Indoors or underground, make the reflections from the place.* Until a game says otherwise the reflections are the
   kit's studio, which has a bright ceiling panel. In a tunnel, a cave or a bunker, anything glossy (a lacquered car, a
