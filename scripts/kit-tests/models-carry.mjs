@@ -46,6 +46,10 @@ import assert from 'node:assert/strict';
     const t = carried(n, sd); t.userData.body = p; palm.add(t); p.updateMatrixWorld(true); hang(t); p.updateMatrixWorld(true);
     const b = new T.Box3().setFromObject(t.userData.hang.children[0]), s = sd === 'L' ? 1 : -1, inner = s > 0 ? b.min.x : -b.max.x;
     assert.ok(inner > .14 && b.max.x - b.min.x < (n === 'tote' ? .08 : .14) && b.max.z - b.min.z > .24, `${n} in the ${sd} hand: beside the leg (its inner side ${inner.toFixed(3)} m out), broad side out (${(b.max.x - b.min.x).toFixed(3)} m thick, ${(b.max.z - b.min.z).toFixed(3)} m along the way they face)`);
+    // (and its handles in the hand: their tops where the fingers close, a bar's width in from the palm, not below the hand or out beside it)
+    const grip = new T.Vector3(sd === 'L' ? -.02 : .02, 0, 0).applyMatrix4(palm.matrixWorld), hb = new T.Box3(); t.userData.hang.children.slice(1).forEach(h => hb.expandByObject(h));
+    const top = t.userData.hang.getWorldPosition(new T.Vector3());   // (where the handles meet)
+    assert.ok(Math.abs(hb.max.y - top.y) < .025 && top.distanceTo(grip) < .02, `${n}'s handles in the ${sd} hand: their tops ${(top.distanceTo(grip) * 100).toFixed(1)} cm from where the fingers close`);
   }
 
   // ---- a city's people: each their own, the same every time; nobody puts a hand that holds something in a pocket
