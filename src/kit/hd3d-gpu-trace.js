@@ -456,17 +456,22 @@ export function tracedMRT(m) {
 }
 
 /**
+ * The sky's light reaching a surface facing n, as every material takes it however much of the sky it can see (the
+ * hemisphere light and the environment's: irradiance, a node). L: the Tracer's uniforms; envAt(dir, rough): the sky's light that way.
+ */
+export const skyLight = (L, envAt, n) => mix(L.ground, L.sky, n.y.mul(.5).add(.5)).add(envAt(n, float(1)).mul(Math.PI));
+/**
  * What lights a spot a ray hit, worked out without the picture (kit use: the reflections' hits the camera can't see,
  * and the bounce light's probes, hd3d-gpu-bounce.js): the sun (through a shadow ray), the sky's light, the nearest
  * lamps, its own glow; polished metal shows the sky and room around it in its colour instead (look: its place in the
  * glow table, +128 for metal). L, S: the Tracer's uniforms and walk; pal: its glow table; envAt(dir, rough): the
  * sky's light that way; camPos: the camera, to fog the spot by how far it is (null: no fog); sunMap: the Tracer's
  * shT, to read the sun's shadow from its map where the map covers the spot (a pixel shader only; null: a shadow ray
- * always); bounce(Pw, n): the light that has bounced off other things reaching a spot in the world's own numbers (the
- * light cache's, hd3d-gpu-cache.js; null: none), taken where still (the hit's own last argument, a bool node) holds.
+ * always); ambient(Pw, n, sky): the light all round a spot in the world's own numbers, from the sky's, sky (the light
+ * cache's, hd3d-gpu-cache.js; null: the sky's), taken where still (the hit's own last argument, a bool node) holds.
  * P is where the drawing has it (the walk is in the world's own numbers: ORIGIN added).
  */
-export function hitShader(L, S, pal, envAt, camPos = null, sunMap = null, bounce = null) {
+export function hitShader(L, S, pal, envAt, camPos = null, sunMap = null, ambient = null) {
   return (P, n, alb, look, rd, still = null) => {
     const metal = look.greaterThan(127.5), glow = look.sub(select(metal, float(128), float(0)));
     const lit = vec3(0).toVar();
@@ -483,7 +488,6 @@ export function hitShader(L, S, pal, envAt, camPos = null, sunMap = null, bounce
       } else vis.assign(S.clear(P.add(n.mul(.03)).add(ORG), L.sunDir, L.far));
       lit.addAssign(L.sunCol.mul(ndl.mul(vis)));
     });
-    lit.addAssign(mix(L.ground, L.sky, n.y.mul(.5).add(.5)));
     Loop({ start: 0, end: LAMPS }, ({ i }) => {
       If(float(i).greaterThanEqual(L.nl), () => { Break(); });
       const lp = L.lPos.element(i), lc = L.lCol.element(i), ld = L.lDir.element(i), k = L.lCone.element(i);
@@ -493,9 +497,13 @@ export function hitShader(L, S, pal, envAt, camPos = null, sunMap = null, bounce
       const cone = select(k.z.greaterThan(.5), smoothstep(k.x, k.y, dot(dir.negate(), ld.xyz)), float(1));
       lit.addAssign(lc.xyz.mul(nl.mul(cut).mul(cone).div(max(pow(dl, lc.w), .01))));
     });
-    // (light that has bounced off other things, from the light cache, hd3d-gpu-cache.js: not on moving things, which don't keep it)
-    if (bounce) { const add = () => { lit.addAssign(bounce(P.add(ORG).add(n.mul(.02)), n)); }; if (still) If(still, add); else add(); }
-    const col = alb.mul(select(metal, envAt(reflect(rd, n), float(.3)), lit.mul(1 / Math.PI).add(envAt(n, float(1))))).add(pal.load(ivec2(int(glow.add(.5)), int(0))).rgb).toVar();
+    // the light all round it: the sky's (the hemisphere's and the environment's), as every material takes it, seen or not;
+    // where the light cache runs (hd3d-gpu-cache.js), what it says reaches the spot (light bounced off other things in
+    // it), not on moving things, which don't keep it
+    const sky = skyLight(L, envAt, n);
+    if (ambient) { const amb = sky.toVar(), take = () => { amb.assign(ambient(P.add(ORG).add(n.mul(.02)), n, sky)); }; if (still) If(still, take); else take(); lit.addAssign(amb); }
+    else lit.addAssign(sky);
+    const col = alb.mul(select(metal, envAt(reflect(rd, n), float(.3)), lit.mul(1 / Math.PI))).add(pal.load(ivec2(int(glow.add(.5)), int(0))).rgb).toVar();
     if (!camPos) return col;
     // the scene's fog, by how far the spot is from the camera
     const fd = length(P.sub(camPos)).mul(L.fogK);
@@ -576,7 +584,7 @@ export function traceStage(ch, sp, colT, tr) {
   // a hit the camera can't see, lit simply (hitShader below), fogged by how far it is from the camera
   // (with the light cache where it runs: its patch read at a place jittered across it, as the screen's own bounce light is)
   const sc = screenCoordinate.xy, jit = tr.cache ? fract(vec3(interleavedGradientNoise(sc.add(vec2(5.3, 9.1))), interleavedGradientNoise(sc.add(vec2(61.7, 3.9))), interleavedGradientNoise(sc.add(vec2(23.3, 41.1)))).add(vec3(U.turn, U.turn.x))).sub(.5) : null;
-  const shade = hitShader(L, S, pal, envAt, U.camPos, tr.shT, tr.cache ? tr.cache.bounce(jit) : null);
+  const shade = hitShader(L, S, pal, envAt, U.camPos, tr.shT, tr.cache ? tr.cache.ambient(jit) : null);
   // tests (HD.traceShow): the traced level itself, as rays from the camera find it, lit as a hit the camera can't see is
   if (tr.show) {
     ch.trH = null;
