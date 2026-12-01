@@ -188,6 +188,61 @@ let MATS = null;
 // everyone's pictures (human-paint.js paintShared): painted in a worker with the first people's pieces and kept on the phone with them
 const SHARED = { kind: 'shared', key: 'shared pictures', a: null };
 const BAG_OUT = { tote: .08, shopping: .1 };   // (how far, radians, an arm carrying a bag stands out from the side: hands.step)
+/**
+ * The shape round each of some bones (a thigh, the hips) as the close mesh has it: for each step of 1.5 cm along the bone and each of 24
+ * ways round it, the furthest point of what that bone carries most, in the bone's own space. Each zone's depth(p) says how far a world
+ * point is inside that shape, less a finger's half thickness (negative: outside, by that much). Worked out once a mesh (its geometry's
+ * userData: twins share it) from every third point, a slice of them a call (KEEP_SLICE), so a person coming close costs no frame more
+ * than a fraction of a millisecond: null until it is done. (All at once it was 8 ms in node, a frame's worth on a phone.)
+ */
+const KEEP_SLICE = 1500;
+function keepZones(mesh, bones) {
+  const g = mesh.geometry, sk = mesh.skeleton, U = g.userData, idx = bones.map(b => sk.bones.indexOf(b));
+  if (!U.keepZones) {
+    let K = U.keepBuild;
+    if (!K) {
+      const NA = 24, frames = idx.map(bi => {
+        if (bi < 0) return null;
+        const bone = sk.bones[bi], kids = bone.children.filter(c => c.isBone && c.position.lengthSq() > 1e-6), kid = kids.find(c => /^spine/.test(c.name)) || kids[0];   // (the hips' along the spine, not to a leg)
+        const m = new Matrix4().copy(sk.boneInverses[bi]).multiply(mesh.bindMatrix), ax = (kid ? kid.position.clone() : new Vector3(0, 1, 0)).normalize(), u = new Vector3(1, 0, 0).addScaledVector(ax, -ax.x);
+        if (u.lengthSq() < 1e-4) u.set(0, 0, 1).addScaledVector(ax, -ax.z); u.normalize();
+        return { bi, m, ax, u, w: new Vector3().crossVectors(ax, u), pts: [] };
+      });
+      K = U.keepBuild = { i: 0, NA, frames };
+    }
+    // (read straight from the lists: getComponent was a third of the cost; only which weight is biggest counts, so they need no scaling)
+    const raw = A => A.isInterleavedBufferAttribute ? { a: A.data.array, s: A.data.stride, o: A.offset } : { a: A.array, s: A.itemSize, o: 0 };
+    const P = g.attributes.position, W = raw(g.attributes.skinWeight), I = raw(g.attributes.skinIndex), v = new Vector3(), end = Math.min(P.count, K.i + KEEP_SLICE * 3);
+    for (let i = K.i; i < end; i += 3) {
+      const w0 = i * W.s + W.o, i0 = i * I.s + I.o; let top = 0, tw = -1, sum = 0;
+      for (let q = 0; q < 4; q++) { const k = W.a[w0 + q]; sum += k; if (k > tw) { tw = k; top = I.a[i0 + q]; } }
+      if (tw < .5 * sum) continue;
+      for (const F of K.frames) if (F && F.bi === top) { v.fromBufferAttribute(P, i).applyMatrix4(F.m); const a = v.dot(F.u), b = v.dot(F.w); F.pts.push(v.dot(F.ax), Math.atan2(b, a), Math.hypot(a, b)); }
+    }
+    K.i = end; if (end < P.count) return null;
+    const ST = .015, NA = K.NA;
+    U.keepZones = K.frames.map(F => {
+      if (!F || !F.pts.length) return null;
+      const pts = F.pts; let t0 = 1e9, t1 = -1e9; for (let i = 0; i < pts.length; i += 3) { t0 = Math.min(t0, pts[i]); t1 = Math.max(t1, pts[i]); }
+      const NT = Math.max(1, Math.ceil((t1 - t0) / ST)), R = new Float32Array(NT * NA);
+      for (let i = 0; i < pts.length; i += 3) { const ti = Math.min(NT - 1, Math.floor((pts[i] - t0) / ST)), ai = ((Math.round((pts[i + 1] + Math.PI) / (2 * Math.PI) * NA) % NA) + NA) % NA; R[ti * NA + ai] = Math.max(R[ti * NA + ai], pts[i + 2]); }
+      return { ax: F.ax, u: F.u, w: F.w, t0, t1, NT, NA, ST, R };
+    });
+    U.keepBuild = null;
+  }
+  const pad = .007, q = new Vector3();   // (a finger's half thickness: the points measured are its bones, down its middle)
+  // (a skinned point is boneWorld x boneInverse x bindMatrix x its place, so its place in the bone's own space is the bone's world inverted;
+  // begin() takes that once a frame, before the hand's points are measured)
+  return U.keepZones.map((Z, k) => Z && {
+    inv: new Matrix4(), begin() { bones[k].updateWorldMatrix(true, false); this.inv.copy(bones[k].matrixWorld).invert(); },
+    depth(p) {
+      q.copy(p).applyMatrix4(this.inv);
+      const t = q.dot(Z.ax); if (t < Z.t0 || t > Z.t1) return -1;
+      const a = q.dot(Z.u), b = q.dot(Z.w), r = Math.hypot(a, b), ti = Math.min(Z.NT - 1, Math.floor((t - Z.t0) / Z.ST)), ai = Math.round((Math.atan2(b, a) + Math.PI) / (2 * Math.PI) * Z.NA);
+      let R = 0; for (let dt = -1; dt <= 1; dt++) { const tt = ti + dt; if (tt < 0 || tt >= Z.NT) continue; for (let da = -1; da <= 1; da++) R = Math.max(R, Z.R[tt * Z.NA + ((ai + da) % Z.NA + Z.NA) % Z.NA]); }   // (and the steps either side, along and round: 1.5 cm, 15 degrees)
+      return R > 0 ? R + pad - r : -1;
+    } }).filter(Boolean);
+}
 // skin: pores and fine lines (the 'skin' recipe, a tile every 16 mm), and light through the ears (sss.thin: see `gsThin` below)
 // (the pores are faint: any stronger and where a cheek turns from the sun they speckle it dark, like dirt)
 // (a real face's skin, real: works out the light under it on WebGPU (hd3d-gpu.js FleshModel.skin), soft and warm where it turns from the light;
@@ -1352,8 +1407,41 @@ export function human(o = {}) {
         if (!auto[sd]) continue;
         const held = gripped[sd] >= frame - 2, c = curl[sd], w = wrap[sd], ease = (a, to) => a + (to - a) * (1 - Math.exp(-dt * (to > a ? 14 : 7)));   // (closing quicker than letting go)
         for (let f = 0; f < 5; f++) { c[f] = ease(c[f], held ? want[sd][f] : RELAX[f] + run * (f ? 1 : .4)); w[f] = ease(w[f], held ? wantW[sd][f] : 0); bend(sd, f, c[f], w[f]); }
+        keepOff(sd, dt);
       }
     } };
+    // ---- hands kept off the thighs and hips: a hand left to the engine hangs where its pose puts it, and that pose is everyone's; on a person
+    // with full thighs, a loose top's hem or a jacket over the hips, its fingers had gone a centimetre into the trousers standing and two
+    // walking. Each frame (close up) the fingers are measured against what the thighs and hips wear, as sculpted, and the arm is swung
+    // out from the shoulder just far enough to clear it, then let back slowly once there is room (so a hand does not tick in and out).
+    // The shape round each bone: for each step along it and each way round it, the furthest point of the mesh that bone carries,
+    // in its own space (keepZones: worked out once a body, kept with its mesh)
+    const keep = { L: 0, R: 0 }, kh = new Vector3(), kv = new Vector3(), km = new Matrix4(), KEEP_BONES = ['legL', 'legR', 'hips'];
+    let zones = null;
+    const keepOff = (sd, dt) => {
+      if (root.rig.fine === false || !lods[0].skeleton) return;
+      if (!zones && !(zones = keepZones(lods[0], KEEP_BONES.map(n => B[n])))) return;   // (worked out a slice a frame: until then, the pose as it is)
+      if (!zones.length) return;
+      const arm = B['arm' + sd], sg = sd === 'L' ? 1 : -1, sc = root.scale.y;
+      if (keep[sd] > 0) arm.rotateZ(sg * keep[sd]);
+      // (measured a frame in three, each hand on its own frame, the arm kept where it was found in between: a third of the cost, and a hand
+      // moves little in two frames; dt counted over the three)
+      if ((frame + (sd === 'L' ? 0 : 1)) % 3) return; dt *= 3;
+      for (const z of zones) z.begin();
+      arm.parent.updateWorldMatrix(true, false); arm.updateMatrixWorld(true);   // (once; the points are then read from the matrices as they stand)
+      for (let it = 0; it < 3; it++) {
+        // (the knuckles and the tips of the fingers, and the hand's own bone: how deep the deepest is, and how far it is from the shoulder)
+        let pen = -1, dist = 1;
+        kv.setFromMatrixPosition(arm.matrixWorld);
+        const test = p => { for (const z of zones) { const d = z.depth(p); if (d > pen) { pen = d; dist = Math.max(.15 * sc, p.distanceTo(kv)); } } };
+        kh.setFromMatrixPosition(B['hand' + sd].matrixWorld); test(kh);
+        for (let f = 0; f < 5; f++) { const list = FB[sd][f], end = list[list.length - 1]; for (const b of list) { kh.setFromMatrixPosition(b.matrixWorld); test(kh); } kh.copy(TIP[sd][f]).multiplyScalar(.85).applyMatrix4(end.matrixWorld); test(kh); }
+        if (pen > 0) { const d = Math.min(.25, pen * sc / dist * 1.15); keep[sd] += d; arm.rotateZ(sg * d); arm.updateMatrixWorld(true); continue; }
+        // (room to spare: back towards the pose, a little a frame, never past where it would touch again)
+        if (it === 0 && keep[sd] > 0) { const back = Math.min(keep[sd], dt * .35, Math.max(0, -pen - .004) * sc / dist); keep[sd] -= back; arm.rotateZ(-sg * back); arm.updateMatrixWorld(true); }
+        break;
+      }
+    };
     // the distance from the segment p..q to the line through a along the unit direction d
     const lineGap = (p, q, a, d) => {
       const ux = q.x - p.x, uy = q.y - p.y, uz = q.z - p.z, wx = p.x - a.x, wy = p.y - a.y, wz = p.z - a.z, uu = ux * ux + uy * uy + uz * uz, ud = ux * d.x + uy * d.y + uz * d.z, uw = ux * wx + uy * wy + uz * wz, dw = d.x * wx + d.y * wy + d.z * wz, den = uu - ud * ud;
