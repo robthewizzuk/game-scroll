@@ -46,7 +46,8 @@ let everMade = new Set();     // pipelines this device has made this session (by
 const cards = new Map();      // card -> { id, keys (noted pipelines made again for it), used, made (pipelines held), left, dev, played }
 const recs = new Map();       // game id -> { id, pipes: [{ key, kind, d, miss }], mods: { hash: WGSL }, has: Set, loaded, dirty }
 let front = null, playingCard = null, playingAt = 0, playingWarm = false;
-const stats = { noted: 0, primed: 0, ready: 0, failed: 0, hits: 0, saves: 0, made: 0, midRound: 0, midRoundReady: 0, warm: 0 };
+// (unwatched: pipelines first made in a round whose card the app never handed here, primePipes: neither made ahead nor noted)
+const stats = { noted: 0, primed: 0, ready: 0, failed: 0, hits: 0, saves: 0, made: 0, midRound: 0, midRoundReady: 0, warm: 0, unwatched: 0 };
 const saving = new Set();
 
 // a short hash of a string (cyrb53)
@@ -112,7 +113,7 @@ function made(desc, out, kind) {
   let had = false;
   for (const H of cards.values()) if (H.keys.has(key)) { had = true; if (!H.used.has(key)) { H.used.add(key); stats.hits++; } }
   const card = playingCard, H = card && cards.get(card);
-  if (!H) return;
+  if (!H) { if (card && first) stats.unwatched++; return; }
   // held while the card is on screen (Play again, a thing made again after three let it go)
   if (out && typeof out.then === 'function') out.then(p => { if (cards.get(card) === H && H.dev === dev) H.made.set(key, p); }, () => {}); else if (out) H.made.set(key, out);
   if (!first) return;   // (made before this session: by an earlier card, or ahead from the notes)

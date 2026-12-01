@@ -9,7 +9,12 @@
 // ahead), the frames that made one (only frames that made one in the frame itself: three's own, not the kit's
 // background builds) and the longest of them, and what was read and made ahead. The software renderer's pipelines
 // take far longer than a phone's, so read the counts and the gap between the two runs, not the milliseconds.
-// Exit 1 if a game noted pipelines in its first run and the second made none of them ahead, or a page threw.
+// Play is pressed as soon as the card is made, as a player does who swipes to a card and taps it at once: before the
+// feed has been still long enough for the card's notes to be opened in the feed (a Console card's round has no loading
+// screen, so Play itself must open them; rounds played before that fix noted nothing and made nothing ahead, and which
+// world a launch landed in was chance: see docs/engine-traps.md).
+// Exit 1 if a game noted pipelines in its first run and the second made none of them ahead, a round made pipelines
+// that were never noted (unwatched: its card's notes were not open), or a page threw.
 const { chromium } = require('playwright');
 const path = require('path'), fs = require('fs'), os = require('os');
 (async () => {
@@ -35,8 +40,6 @@ const path = require('path'), fs = require('fs'), os = require('os');
       await p.evaluate(async () => { while (!window.__gpu) await new Promise(r => setTimeout(r, 50)); window.__gpu.pick('webgpu'); await window.__gpu.ready(); });
       await p.evaluate(id => __gs.only(id, true), id);
       await p.waitForFunction(() => __gs.active && !__gs.active.loading, null, { timeout: 300000 });
-      await p.waitForTimeout(1000);
-      const before = await p.evaluate(() => __gs.pipes.stats());
       // frames, and the pipelines three makes in the frame itself (the kit's background ones are made between frames)
       await p.evaluate(() => {
         const L = window.__sr = { frames: [], made: [], on: false, t0: 0 };
@@ -49,6 +52,7 @@ const path = require('path'), fs = require('fs'), os = require('os');
       await p.evaluate(() => __gs.play());
       await p.waitForFunction(() => __gs.active.state === 'playing' && !__gs.active.starting, null, { timeout: 120000, polling: 100 });
       const ready = (Date.now() - t0) / 1000;
+      // (and the taps start at once: a round being played is never a still moment, so nothing the feed left for one happens)
       await p.evaluate(async () => { const gpu = await window.__gpu.ready(); window.__sr.watch(gpu?.r?.backend?.device); window.__sr.on = true; });
       const box = await p.evaluate(() => { const c = __gs.active.canvas.getBoundingClientRect(); return { x: c.x, y: c.y, w: c.width, h: c.height }; });
       const rnd = taps(7), end = Date.now() + secs * 1000;
@@ -63,12 +67,14 @@ const path = require('path'), fs = require('fs'), os = require('os');
       }
       const L = await p.evaluate(() => { const L = window.__sr; L.on = false; return { frames: L.frames, made: L.made }; });
       const st = await p.evaluate(() => __gs.pipes.stats()), notes = await p.evaluate(id => __gs.pipes.notes(id), id);
+      // (the notes read back from the last launch: what the game holds now, less what this one noted)
+      const back = Math.max(0, (st.games.find(g => g.id === id)?.pipes ?? 0) - st.noted);
       await p.evaluate(() => __gs.pipes.save());
       // the frames that made a pipeline in them, and their gaps
       const gaps = [];
       for (let i = 0; i + 1 < L.frames.length; i++) if (L.made.some(t => t >= L.frames[i] && t < L.frames[i + 1])) gaps.push(L.frames[i + 1] - L.frames[i]);
       const usual = L.frames.length > 2 ? L.frames.slice(1).map((t, i) => t - L.frames[i]).sort((a, b) => a - b)[L.frames.length >> 1] : 0;
-      return { ready, before, st, notes, inFrame: L.made.length, frames: gaps.length, worst: Math.max(0, ...gaps), usual, errs };
+      return { ready, back, st, notes, inFrame: L.made.length, frames: gaps.length, worst: Math.max(0, ...gaps), usual, errs };
     } finally { await ctx.close(); }
   };
   for (const id of list) {
@@ -77,11 +83,13 @@ const path = require('path'), fs = require('fs'), os = require('os');
       const R = []; for (let k = 1; k <= runs; k++) R.push(await run(dir, id, k));
       const a = R[R.length - 2], b = R[R.length - 1];
       if (process.env.DUMP) fs.writeFileSync(path.join(process.env.DUMP, id + '.json'), JSON.stringify(R.map(r => r.notes), null, 1));
-      const line = (n, r) => `   run ${n}: ready in ${r.ready.toFixed(1)} s · in play: ${r.st.midRound} pipelines first made${n > 1 ? `, ${r.st.midRoundReady} of them made ahead` : ''}, ${r.inFrame} made in the frame (${r.frames} frames, longest ${r.worst.toFixed(0)} ms; usual ${r.usual.toFixed(0)} ms) · noted ${r.st.noted}${n > 1 ? ` · read back ${r.before.games.find(g => g.id === id)?.pipes ?? 0}, made ahead ${r.st.ready} of ${r.st.primed}${r.st.failed ? `, ${r.st.failed} FAILED` : ''}, three asked for ${r.st.hits}` : ''}`;
-      const noted = a.st.noted, fail = (noted > 0 && !(b.st.ready > 0)) || a.errs.length || b.errs.length;
+      const line = (n, r) => `   run ${n}: ready in ${r.ready.toFixed(1)} s · in play: ${r.st.midRound} pipelines first made${n > 1 ? `, ${r.st.midRoundReady} of them made ahead` : ''}, ${r.inFrame} made in the frame (${r.frames} frames, longest ${r.worst.toFixed(0)} ms; usual ${r.usual.toFixed(0)} ms) · noted ${r.st.noted}${n > 1 ? ` · read back ${r.back}, made ahead ${r.st.ready} of ${r.st.primed}${r.st.failed ? `, ${r.st.failed} FAILED` : ''}, three asked for ${r.st.hits}` : ''}`;
+      const noted = a.st.noted, unwatched = R.some(r => r.st.unwatched > 0);
+      const fail = (noted > 0 && !(b.st.ready > 0)) || unwatched || a.errs.length || b.errs.length;
       if (fail) bad++;
       console.log(`${fail ? 'BAD ' : 'ok  '} ${id}`);
       R.forEach((r, i) => console.log(line(i + 1, r)));
+      if (unwatched) console.log('     ! pipelines made in a round whose notes were never opened (Play did not call primePipes): ' + R.map(r => r.st.unwatched).join(', '));
       for (const e of [...new Set(R.flatMap(r => r.errs))].slice(0, 4)) console.log('     ! ' + e.slice(0, 220));
     } catch (e) { bad++; console.log(`FAIL ${id} ${String(e.message).split('\n')[0]}`); }
     if (!keep) fs.rmSync(dir, { recursive: true, force: true });
