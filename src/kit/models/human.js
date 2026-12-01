@@ -273,6 +273,10 @@ function mats() {
   // (and its own picture: springs packed every way, about half a centimetre each (u runs about 10 a metre round the head, v 16 a metre up it))
   { const { colour, normal } = pics.coil, tex = (px, srgb) => { const t = new DataTexture(px, COIL.w, COIL.w, RGBAFormat, UnsignedByteType); if (srgb) t.colorSpace = SRGBColorSpace; t.wrapS = t.wrapT = RepeatWrapping; t.repeat.set(3.2, 2); t.magFilter = LinearFilter; t.minFilter = LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t; };
     MATS.hairCoil.map = tex(colour, true); MATS.hairCoil.normalMap = tex(normal, false); MATS.hairCoil.normalScale.set(.9, .9); }
+  // (and each as a solid body: a real head of hair's triangles that are whole at all three corners (gsThin.x 1: above the groom's hem and its
+  // feather) can't be cut into streaks, so they are drawn with a body that never throws a pixel away (gpuMaterials.hairBody): a phone chip's
+  // early depth test stays on for most of the hair, and only the band where it dissolves into its strands is drawn as a cut-out, after it)
+  for (const k of ['hairReal', 'hairCoil']) { const m = MATS[k + 'Solid'] = MATS[k].clone(); m.userData.hairSolid = true; MATS[k].userData.gsCut = true; }
   // a real head of hair's strips (human-hair.js), lit as that hair is: drawn twice, first what is mostly hair (solid, kept to: the alpha test),
   // then what is between and round it, see-through, over that (no MSAA on the phones' WebGPU, so the alpha test's edge alone stepped and crawled)
   { const { px, mips } = pics.cards, t = new DataTexture(px, CARD.w, CARD.h, RGBAFormat, UnsignedByteType);
@@ -1018,11 +1022,12 @@ export function human(o = {}) {
   // (gsThin and uv1 share one list: WebGPU takes eight lists a mesh at most, and these would have been the seventh and the eighth)
   const tu = new InterleavedBuffer(TU, 4);
   const attrs = { position: new BufferAttribute(P, 3), normal: new BufferAttribute(N, 3), color: new BufferAttribute(C, 3), uv: new BufferAttribute(U, 2), skinIndex: new BufferAttribute(SI, 4), skinWeight: new BufferAttribute(SW, 4), gsThin: new InterleavedBufferAttribute(tu, 2, 0), uv1: new InterleavedBufferAttribute(tu, 2, 2) };
-  // each level: its triangles in groups by material (close: all six; middle: skin and the rest; far: one)
-  const matsFor = [[skin, sp.face.real ? M.eyesReal : M.eyes, M.cloth, M.leather, M.hard, M.steel, sp.face.real ? (sp.curl > .55 ? M.hairCoil : M.hairReal) : M.hair, M.lash, sd?.beard ? M.beardUnder : M.lash], [skin, M.far], [M.far]], groupOf = [k => k, k => k <= 1 ? 0 : 1, () => 0];
+  // each level: its triangles in groups by material (close: each its own, a real head of hair's whole body apart from its ends; middle: skin and the rest; far: one)
+  const matsFor = [[skin, sp.face.real ? M.eyesReal : M.eyes, M.cloth, M.leather, M.hard, M.steel, sp.face.real ? (sp.curl > .55 ? M.hairCoil : M.hairReal) : M.hair, M.lash, sd?.beard ? M.beardUnder : M.lash, sp.curl > .55 ? M.hairCoilSolid : M.hairRealSolid], [skin, M.far], [M.far]], groupOf = [k => k, k => k <= 1 ? 0 : 1, () => 0];
+  const whole = (a, b, c) => sp.face.real && TU[a * 4] >= 1 && TU[b * 4] >= 1 && TU[c * 4] >= 1;   // (a real head of hair's solid body: its tenth material)
   const geos = [0, 1, 2].map(L => {
     const by = matsFor[L].map(() => []);
-    pieces.forEach((p, pi) => { const I = L ? p.I[L] : seam[pi].I, off = offs[pi]; for (let t = 0; t < I.length; t += 3) { const a = I[t] + off, b = I[t + 1] + off, c = I[t + 2] + off, k = cls[b] === cls[c] ? cls[b] : cls[a]; by[groupOf[L](k)].push(a, b, c); } });
+    pieces.forEach((p, pi) => { const I = L ? p.I[L] : seam[pi].I, off = offs[pi]; for (let t = 0; t < I.length; t += 3) { const a = I[t] + off, b = I[t + 1] + off, c = I[t + 2] + off, k = cls[b] === cls[c] ? cls[b] : cls[a]; by[!L && k === HAIRK && whole(a, b, c) ? 9 : groupOf[L](k)].push(a, b, c); } });
     const g = new BufferGeometry(); for (const k in attrs) g.setAttribute(k, attrs[k]);
     const all = new Uint32Array(by.reduce((a, l) => a + l.length, 0)); let s = 0; by.forEach((l, i) => { all.set(l, s); if (l.length) g.addGroup(s, l.length, i); s += l.length; });
     g.setIndex(new BufferAttribute(n > 65535 ? all : new Uint16Array(all), 1));

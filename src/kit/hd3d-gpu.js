@@ -413,8 +413,12 @@ export const gpuMaterials = {
     const m = new MeshPhysicalNodeMaterial();
     for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k];
     m.name = gm.name || 'hair body';
-    const left = attribute('gsThin', 'vec2').x, P = positionGeometry, cell = floor(vec2(P.x, P.z).mul(800));
-    m.maskNode = left.greaterThanEqual(1).or(left.greaterThan(hash21(cell).mul(.94).add(.03)));
+    // (the hair's solid body, gm.userData.hairSolid: triangles whole at every corner, human.js, so no mask: nothing thrown away, and a phone
+    // chip's early depth test stays on. The band at the ends that may throw pixels away is drawn after the solid things: userData.gsCut, gpu.js isCut)
+    if (!gm.userData.hairSolid) {
+      const left = attribute('gsThin', 'vec2').x, P = positionGeometry, cell = floor(vec2(P.x, P.z).mul(800));
+      m.maskNode = left.greaterThanEqual(1).or(left.greaterThan(hash21(cell).mul(.94).add(.03)));
+    }
     // lit as the strands over it are (HairModel), as Unreal lights its hair cards and meshes with the same hair shading as its strands: lit as
     // a smooth surface with a stretched shine, the body had been a different, matte stuff from the strands at its ends. The way the hair runs
     // is down its picture's v (u runs round the head, v up it toward the crown), found from how v changes across the pixel (no tangents kept)
