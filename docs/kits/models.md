@@ -89,6 +89,12 @@ What moves on a person by itself (the springs of `follow.js` `hang`, close up on
 - Long hair is grown on the head alone and the clothes by themselves, so `wearPush` (human.js) moves the hair's body, strands and strips out over what is worn round the neck, per person. A hood or collar had stood up through the hair's ends.
 - To find which part of the hair a mark belongs to, tint it: hide the hair body's material, or colour its points by `gsThin.x`. Hair looks different close up and at a normal distance (fewer strands drawn), so check both.
 
+Blood in a real face (`person.face.flush` and `.pale`, 0..1; WebGPU, `hd3d-gpu.js` in the skin's `sss`): the cheeks, nose, ears, chin and forehead redden
+as a blush comes on over a second or two and goes over a few; anger flushes and fear pales by themselves, and hard work (`person.rig.breath.puff`)
+reddens the whole face slowly, over half a minute, with a sweat sheen on the forehead and nose, and stays a minute or more after. Less shows on darker
+skin, as the paint's own redness. Where on the face comes from the paint's own coordinates (`uv1`, `material.userData.faceSpan`). `face-lab.cjs`
+columns take `blush.8`, `effort1`, `pale.7` in their expression.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it

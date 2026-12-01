@@ -583,6 +583,8 @@ function applyTier() {
 /** Is any of these marked things (HDView.reflect) still to be given reflections (pure: tests)? One a mirror took over is not. */
 export function anyShiny(meshes) { for (const m of meshes) if (m?.userData?.gsReflect) return true; return false; }
 const SHINY_HOLD = 5000;   // ms the reflection pass stays in the chain after the last shiny thing
+/** Whether a real face's skin (pbr sss.skin) has been made: the chain then carries light on under skin (hd3d-gpu.js skinStage). */
+let skinMade = false;
 /**
  * Which of three's own bounce light passes v.liveBounce asks for (pure: tests): 'screen' (SSGI), 'voxel' (VXGI) or null.
  * 'traced' asks for neither: its light is the traced grid's (HDView.bounceGrid). Where that isn't lit (traced: false),
@@ -655,7 +657,7 @@ export const HD = {
    */
   get origin() { return ORIGIN_SET.far; }, set origin(m) { ORIGIN_SET.far = Math.max(0, +m || 0); },
   get originAt() { return ORIGIN_SET.at; }, set originAt(p) { ORIGIN_SET.at = p || null; },
-  info: { skin: null, subgroups: '', gpuMs: null, gpuOff: false, gpuCompute: 0, gpuParts: null, gpuSteps: null, see: 0, calls: 0, tris: 0, cpu: 0, shadows: false, upscaled: false, backend: 'webgl', webgl: '', still: false, rw: 0, rh: 0, ow: 0, oh: 0, trace: null, refl: '', origin: null, half: 'full', spread: '', sky: '', gssrNet: '' },
+  info: { skin: null, subgroups: '', gpuMs: null, gpuOff: false, gpuCompute: 0, gpuParts: null, gpuSteps: null, see: 0, calls: 0, tris: 0, cpu: 0, shadows: false, upscaled: false, backend: 'webgl', webgl: '', still: false, rw: 0, rh: 0, ow: 0, oh: 0, trace: null, refl: '', origin: null, half: 'full', spread: '', sky: '', gssrNet: '', skinScatter: false },
   /** Things needing a shader not built yet wait (hidden) at most this long while it builds in the background (v.holdNew); hold = false: build it in the frame instead. */
   holdMs: 500, hold: true,
   /** WebGPU: a shader the view's frame would build is left out of that frame and built in the background (nowait.js). Unset: on while hold is; true / false: on / off whatever hold says. Never on a view's first frame. */
@@ -1698,6 +1700,7 @@ export function pbr(col = '#ffffff', { rough = .6, metal = 0, glow, glowCol, tex
   // and Bouchard, as in Frostbite); WebGL phones get a soft tinted rim (sheen) in its place.
   if (sss) {
     const S = m.userData.sss = { colour: new Color(sss.colour ?? sss.color ?? '#ff5a3c'), power: sss.power ?? 3, scale: sss.scale ?? 1, distortion: sss.distortion ?? .2, ambient: sss.ambient ?? .02, attenuation: sss.attenuation ?? .35, thin: !!sss.thin, back: sss.back ?? .8, skin: sss.skin || false };
+    if (S.skin) skinMade = true;
     m.userData.gsGpu = 'sss'; if (!o.sheen) { m.sheen = .5; m.sheenColor = S.colour.clone(); m.sheenRoughness = .7; }
   }
   if (glow) { m.emissive = new Color(glowCol || col); m.emissiveIntensity = glow; }
@@ -3909,6 +3912,10 @@ export class HDView {
     if (o.dofOn && this.focus) { const f = this.focus; o.lens = [f.at ?? 50, f.range ?? 2, f.depth ?? .5, (f.blur ?? 6) * ph / 640]; }
     // a camera like a real lens (v.lens; bokeh, focus pulls): in the chain from the first time the view uses it, high and ultra
     this._lensUsed ||= !!this.lens; o.lensOn = this._lensUsed && T.ao > 0; o.lensL = o.lensOn ? ls : null;
+    // light carried on under real skin (WebGPU, high and ultra, on a computer: a PC, a Mac, a handheld; HD.skinScatter true on a phone
+    // too, false off): once a real face's skin has been made (hd3d-gpu.js skinStage)
+    o.skin = skinMade && T.ao > 0 && !this.clearBg && HD.skinScatter !== false && (computer() || HD.skinScatter === true); o.skinReach = HD.skinReach ?? 1;
+    HD.info.skinScatter = o.skin;
     // live bounce light (v.liveBounce, WebGPU, high and ultra): 'screen' (three's SSGI) or 'voxel' (three's VXGI)
     // ('traced' is the traced grid's alone, above. It used to draw three's SSGI as well, always: on top of the grid where
     // rays are traced, in its place where they aren't, which no page said. Now a game that wants a stand-in where rays

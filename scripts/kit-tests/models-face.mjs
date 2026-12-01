@@ -97,6 +97,14 @@ import assert from 'node:assert/strict';
       assert.ok(MOVES.length === 51 && !still.length && !wrong.length, `all ${MOVES.length} movements move the face (${still.join(', ') || 'none still'}), each side's its own side (${wrong.join(', ') || 'none crossed'})`); f.look(null); f.scan = true; B.head.remove(ahead); }
     put('smile'); const wr = p.mesh?.userData.gsWrinkle ?? f.wr; assert.ok(wr.z > .5 && wr.w > .9 && wr.x < .05, `a smile folds the skin at the eyes' corners and from the nose to the mouth, not the forehead (${wr.toArray().map(v => v.toFixed(2))})`);
     put('surprise'); assert.ok(f.wr.x > .9 && f.wr.y < .05, 'surprise lines the forehead');
+    // blood in the face (gsFlush, drawn by a real face's skin on WebGPU): a blush on in a second or two and off over a few; anger flushes, fear pales;
+    // hard work (the breath's puff) flushes slowly, over half a minute, and stays a while after
+    { const F = f.fl; put(null); f.flush = 1; run(p, 2); const on2 = F.x; f.flush = 0; run(p, 2); const off2 = F.x;
+      assert.ok(on2 > .7 && off2 < on2 * .8 && off2 > .2, `a blush: ${on2.toFixed(2)} after two seconds, ${off2.toFixed(2)} two seconds after it is let go`);
+      run(p, 30); put('angry'); run(p, 3); assert.ok(F.x > .35 && F.z < .05, 'anger flushes the face: ' + F.x.toFixed(2));
+      put('fear'); run(p, 3); assert.ok(F.z > .4, 'fear pales it: ' + F.z.toFixed(2)); put(null);
+      const br = p.rig.breath; if (br) { br.puff = 1; const y0 = F.y; run(p, 5); const y5 = F.y; assert.ok(y5 > y0 + .1 && y5 < .5, `out of breath, the face reddens slowly: ${y5.toFixed(2)} after five seconds`); }
+      assert.equal(p.mesh?.userData.gsFlush ?? F, F, 'on the face\'s mesh for its skin to draw'); }
     put(null); assert.ok(Math.abs(B.jaw.rotation.x) < 1e-3 && B.cornerL.position.distanceTo(R.cornerL) < 1e-4 && B.browL.position.distanceTo(R.browL) < 1e-4, 'and back to rest');
     // eased, never snapped
     f.set('open', 1); p.rig.update(dt); assert.ok(B.jaw.rotation.x > 0 && B.jaw.rotation.x < .03, 'a shape is eased in'); }
@@ -217,6 +225,9 @@ import assert from 'node:assert/strict';
     assert.ok(a.f.real === 1 && a.f.es === 1 && a.f.age === 25 && Object.values(a.f).every(v => typeof v !== 'number' || Math.round(v * 1e4) / 1e4 === v), 'life-size eyes, its age, every measure to four figures (the face names the saved shape)');
     assert.ok(old.f.lips < a.f.lips * .85 && old.f.lidFold > a.f.lidFold && old.f.eyes < a.f.eyes && old.f.ears > a.f.ears && old.f.nose > a.f.nose, `older: thinner lips (${a.f.lips} to ${old.f.lips}), lower lids, smaller eyes, bigger ears, a longer nose`);
     const lum = h => new Color(h).getHSL({}).l; assert.ok(a.skin && a.hair && a.iris && lum(old.hair) > lum(a.hair), `a skin, hair and eyes from the seed, the hair greying with age (${a.hair} to ${old.hair})`);
+    // eye colours by heritage, as among real people: blue, green or grey for about half of European faces, hardly ever for African or East Asian ones
+    { const pale = new Set(['#5a7a9a', '#4a6a3a', '#6a8090', '#7a8ea0', '#5e6a48']), by = {}; for (let s = 0; s < 300; s++) { const r = realFace({ seed: s, gnm: false }, s % 2 === 0, base), k = r.f.kin; if (!k) continue; const top = Object.keys(k).find(n => k[n] >= .99); if (top) { const b = by[top] ||= [0, 0]; b[0]++; if (pale.has(r.iris)) b[1]++; } }
+      const share = n => by[n] ? by[n][1] / by[n][0] : 0; assert.ok(share('european') > .3 && share('european') < .8 && share('african') < .02 && share('east-asian') < .03 && (by.african?.[0] || 0) > 20, `pale eyes by heritage: ${JSON.stringify(by)}`); }
     const given = realFace({ seed: 7, skin: '#5c3a26', hair: null, iris: '#123456' }, false, base); assert.ok(given.skin === null && given.hair === undefined && given.iris === null, 'what the game gave is its own: no skin, hair or eyes picked for it');
     const plain = realFace({}, false, base); assert.ok(plain.f.age === 30 && plain.f.fat === .5 && plain.f.asym === .3 && plain.skin === null, 'no seed: an average face of thirty'); }
   // ---- the folds: nothing far from the face, never more than RELIEF, deeper with age, both sides alike unless the face is uneven

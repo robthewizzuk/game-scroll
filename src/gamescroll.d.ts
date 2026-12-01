@@ -2260,6 +2260,11 @@ export interface LiveFaceT extends FaceT {
   readonly yaw: number; readonly pitch: number;
   /** The nostrils widen a little on each breath (true); false stills them. */
   breathe: boolean;
+  /** Blood in the face, 0..1 (a real face's skin draws it, on WebGPU): flushed cheeks, nose and ears, coming on over a second or two and going over a few
+   *  (shy, caught out, furious). Anger flushes by itself, and so does hard work (the breath's puff, over half a minute, with a sweat sheen). */
+  flush: number;
+  /** Pale, 0..1: the red gone from the face (fear does it by itself). */
+  pale: number;
 }
 /** Thousands of flockers: on the graphics chip (WebGPU compute) where the phone can, else the CPU. */
 export declare class Swarm {
