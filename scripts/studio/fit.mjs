@@ -12,7 +12,7 @@
 //
 // How: the person's close mesh is posed on the CPU (three's SkinnedMesh.applyBoneTransform, as the chip does it), its normals
 // worked out again, and each point told which garment it is (human({ slotsOut: true })). "Covered" means: in the standing pose,
-// the garment over it is within 1.5 cm in front of it along its own normal, away from that garment's edges. A poke is a covered
+// the garment over it is within 1.5 cm in front of it along its own normal, away from that garment's edges (and a sleeve covers only the arm). A poke is a covered
 // point that has come out through the garment over it by more than 1.5 mm. What it cannot see: anything the graphics chip adds
 // after posing (WebGPU cloth creases and the hair's strands are drawn there), and colour or light: that is the people sheet's job.
 import './lib/no-canvas.mjs';
@@ -127,6 +127,9 @@ function anatomy(p, m) {
   return { by, edge, touch, islands, top, bones, slotOf, hand: { L: hand('L'), R: hand('R') } };
 }
 
+/** Whether a point rides the arm (the sleeve, the hand): moved most by a bone from the upper arm out. */
+const onArm = (A, i) => /^(arm|bicep|elbow|fore|twist|hand)/.test(A.bones[A.top[i]]);
+
 /** At rest: for each inner garment's points, the garment over them (when one is), as [inner, outer, the outer's point]. */
 function covered(rest, A) {
   const out = [];
@@ -136,7 +139,8 @@ function covered(rest, A) {
     for (const i of In) {
       if (A.edge[i]) continue;
       // (the outer garment's outer face: its normal the way the inner point's is; a collar's or a hem's inside faces the body)
-      const j = g.near(rest.P[i * 3], rest.P[i * 3 + 1], rest.P[i * 3 + 2], .02, rest.P, q => facing(rest.N, i, q) > .5); if (j < 0) continue;
+      // (and not a sleeve over what is not the arm: one hanging by the thigh lies close over the jeans but does not cover them, and an arm held out lifts it off)
+      const j = g.near(rest.P[i * 3], rest.P[i * 3 + 1], rest.P[i * 3 + 2], .02, rest.P, q => facing(rest.N, i, q) > .5 && (onArm(A, i) || !onArm(A, q))); if (j < 0) continue;
       const along = -dot3(rest.P, i, rest.P, j, rest.N, i), dx = rest.P[j * 3] - rest.P[i * 3], dy = rest.P[j * 3 + 1] - rest.P[i * 3 + 1], dz = rest.P[j * 3 + 2] - rest.P[i * 3 + 2];
       const side = Math.sqrt(Math.max(0, dx * dx + dy * dy + dz * dz - along * along));
       if (along > .0005 && along < .015 && side < .012) out.push([i, a, b]);
@@ -153,7 +157,7 @@ function measure(p, m, A, cover, sc, rest) {
   const by = new Map();
   for (const [i, a, b] of cover) {
     const g = grids[a] ||= grid(now.P, A.by[LAYERS[a]].filter(q => !A.edge[q]));
-    const j = g.near(now.P[i * 3], now.P[i * 3 + 1], now.P[i * 3 + 2], .03, now.P, q => facing(now.N, i, q) > .5); if (j < 0) continue;
+    const j = g.near(now.P[i * 3], now.P[i * 3 + 1], now.P[i * 3 + 2], .03, now.P, q => facing(now.N, i, q) > .5 && (onArm(A, i) || !onArm(A, q))); if (j < 0) continue;
     const d = dot3(now.P, i, now.P, j, now.N, j); if (d <= .0015) continue;
     const k = LAYERS[b] + ' through ' + LAYERS[a] + ' at ' + region(A.bones[A.top[i]]); let e = by.get(k); if (!e) by.set(k, e = { what: k, pts: 0, mm: 0, at: null });
     e.pts++; if (d * 1000 > e.mm) { e.mm = d * 1000; e.at = [now.P[i * 3], now.P[i * 3 + 1], now.P[i * 3 + 2]].map(v => +v.toFixed(3)); }
