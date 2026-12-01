@@ -40,6 +40,7 @@ import { ORIGIN } from './origin.js';
 const ORG = uniform(ORIGIN);
 import { buildBlock, traceReady, VERT, BLOCK_DEPTH } from './trace-build.js';
 import { runTrace, canRunTrace } from './jobs.js';
+import { LampList } from './hd3d-gpu-lamps.js';
 
 // TLAS: nodes kept at the head of the node list for the tree over the blocks (two a block: the still things'
 // parts and the moving things); SLOTS: places (the still things', then the moving things'); TF: words a place
@@ -109,13 +110,15 @@ const same = (a, e) => { for (let i = 0; i < 16; i++) if (Math.abs(a[i] - e[i]) 
 const shown = (o, scene) => { for (let p = o; p; p = p.parent) { if (!p.visible) return false; if (p === scene) return true; } return false; };
 const runBlock = job => (canRunTrace() ? runTrace(job).catch(() => traceReady.then(() => buildBlock(job))) : traceReady.then(() => buildBlock(job)));
 
+// (each tracer its own number: the effects chain is built again for another, whose lists are other lists even at the same gen)
+let TRACERS = 0;
 /** A scene's traced level on one renderer: its lists on the graphics chip, kept up to date frame by frame. */
 export class Tracer {
   /** twins(fn): calls fn(mesh, twin) for each mesh the renderer draws through a stand-in (cluster detail). */
   constructor(r, scene, { bits = 1, budget = 3e5, twins = null } = {}) {
     Object.assign(this, { r, scene, twins });
     this.level = new TraceLevel({ bits, budget });
-    this.gen = 0; this.show = false; this.failed = false; this.busy = false; this.dead = false; this.n = 0; this.builtAt = -1e9; this.gap = GAP; this.trial = 0; this.fullAt = -9; this.moved = true;
+    this.id = ++TRACERS; this.gen = 0; this.show = false; this.failed = false; this.busy = false; this.dead = false; this.n = 0; this.builtAt = -1e9; this.gap = GAP; this.trial = 0; this.fullAt = -9; this.moved = true;
     this.S = null; this.A = null; this.F = null; this.cap = { nodes: 0, index: 0, verts: 0 };
     // the blocks' rooms on the chip's lists, by key ('p' and a part's, 'm' and a moving shape's): { node, tri, vert: where
     // each starts, nn, nt, nv: what it holds, cn, ct, cv: room for, box, tris, was }; top: where the next one goes
@@ -135,6 +138,12 @@ export class Tracer {
       shM: uniform(new Matrix4()), shOn: uniform(0),
     };
     this.shT = texture(NO_SUNMAP);
+    // every lamp, for what a ray hits and the lit pixels (hd3d-gpu-lamps.js): its list is one more list a pixel reads,
+    // so only where the chip lets a pixel shader read five (else a ray's hit is lit by the nearest 8 lamps, as before)
+    const lim = r?.backend?.device?.limits;
+    this.lampsFit = !!lim && Math.min(lim.maxStorageBuffersInFragmentStage ?? lim.maxStorageBuffersPerShaderStage ?? 0, lim.maxStorageBuffersPerShaderStage ?? 0) >= 5;
+    this.lamps = HD_LAMPS.on && this.lampsFit ? new LampList() : null;
+    this.U.lamps = this.lamps;
   }
   get ready() { return !!this.S && !this.failed; }
   // room on the chip for this many nodes, corner numbers and corners (made again, `more` times bigger, when it runs out)
@@ -433,11 +442,12 @@ export class Tracer {
     U.fogCol.value.copy(m.fogCol); U.fogK.value = m.fogK; U.nl.value = m.lamps.length;
     this.shT.value = m.sunMap || NO_SUNMAP; U.shOn.value = m.sunMap ? 1 : 0; if (m.sunMap) U.shM.value = m.sunM;   // (the light's own: three sets it as it draws the map, before the rays are sent)
     for (let i = 0; i < m.lamps.length; i++) { const l = m.lamps[i]; U.lPos.array[i].copy(l.p); U.lCol.array[i].copy(l.c); U.lDir.array[i].copy(l.d); U.lCone.array[i].copy(l.k); }
+    this.lamps?.update(m); if (this.lamps) this.info.lamps = this.lamps.info;
   }
   dispose() {
     this.dead = true;
     if (this.A) for (const k in this.A) this.A[k].dispose();
-    this.pal.dispose(); this.A = this.S = this.F = null;
+    this.pal.dispose(); this.lamps?.dispose(); this.A = this.S = this.F = null;
     for (const r of this.level.recs.values()) r.o.userData.gsTraced = false;
     this.marks();
   }
@@ -488,7 +498,9 @@ export function hitShader(L, S, pal, envAt, camPos = null, sunMap = null, ambien
       } else vis.assign(S.clear(P.add(n.mul(.03)).add(ORG), L.sunDir, L.far));
       lit.addAssign(L.sunCol.mul(ndl.mul(vis)));
     });
-    Loop({ start: 0, end: LAMPS }, ({ i }) => {
+    // every lamp (hd3d-gpu-lamps.js): one picked from those that reach the spot, by the light each gives it, with a shadow ray
+    if (L.lamps) { const LL = L.lamps; lit.addAssign(LL.shaders(S).hit(P, n, ORG, LL.U.grid, vec3(screenCoordinate.xy, LL.U.frame))); }
+    else Loop({ start: 0, end: LAMPS }, ({ i }) => {
       If(float(i).greaterThanEqual(L.nl), () => { Break(); });
       const lp = L.lPos.element(i), lc = L.lCol.element(i), ld = L.lDir.element(i), k = L.lCone.element(i);
       const v = lp.xyz.sub(P), dd = max(dot(v, v), 1e-4), dl = sqrt(dd), dir = v.div(dl), nl = max(dot(n, dir), 0);
@@ -1051,3 +1063,7 @@ export function traceDispose(ch) { ch.trH?.renderTarget?.dispose(); if (ch.trG) 
 export { TracedBounce } from './hd3d-gpu-bounce.js';
 // the light cache for the whole world (computers), read by the reflections and the bounce light above
 export { LightCache, cacheFits, cacheStage, cacheFrame } from './hd3d-gpu-cache.js';
+// every lamp lighting the lit pixels (ReSTIR), in this part too
+export { lampStage, lampFrame, lampDispose } from './hd3d-gpu-lamps.js';
+/** Kit use (hd3d.js HD.manyLamps): false keeps the nearest 8 lamps for traced hits and no lamp stage (a tracer made after it changes). */
+export const HD_LAMPS = { on: true };

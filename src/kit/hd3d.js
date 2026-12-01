@@ -256,6 +256,7 @@ const Q = { gsum: 0, gcnt: 0, gmax: 0, tier: 2, lvl: 0, out: 0, outCeil: 0, cw: 
 // step, in FX_ORDER, before the resolution does. Climbing back is the other way round: once the resolution
 // is full again, the last effect stepped down comes back first. Where a game settles is kept with its tier
 // and resolution.
+const LAMPS_FAR = 140;   // (m: the lamp list's grid reaches 160 m round the camera, hd3d-gpu-lamps.js GN * CELL / 2)
 const FXS = { ao: [1, .7, .5], bloom: [1, .7, .5], reflections: [1, .7, .5], 'volumetric light': [1, .7, .5], 'light shafts': [1, .7, .5], 'sun mask': [1, .7, .5], 'bounce light': [1, .7, .5] };
 // Which to step is a rate-distortion choice, as a video encoder makes one (Rob's pick 8 of 2026-11-15): the chip time a
 // step saves for the picture it costs. FX_SEEN is what each step costs the picture, measured on eight test scenes on
@@ -352,7 +353,7 @@ function startGame(def) {
 // kinds, and divided by the frames drawn since: the GPU's time for a frame. (One read at a time: the answer comes
 // back a frame or two later.)
 // HD.info.gpuParts says where that time went, by what each pass is for: { scene (the game's things), shadows (the
-// shadow maps), ao, bloom, reflections, 'volumetric light', 'light shafts', 'sun mask' (finer sun shadows), 'bounce light', 'depth of field',
+// shadow maps), ao, bloom, reflections, 'volumetric light', 'light shafts', 'sun mask' (finer sun shadows), 'bounce light', lamps (every lamp on the lit pixels), 'depth of field',
 // 'motion blur', 'screen effects' (gs.fx3d's), finish (under an upscaler: the small picture finished, with the
 // ambient occlusion and bloom laid on, graded and tone mapped), upscale (SGSR's own passes), effects (the other passes
 // drawn into pictures of their own), show (the last pass, onto the screen), compute }, in
@@ -771,6 +772,17 @@ export const HD = {
   strandShare: null,
   /** Rain lit by the lamps and the sky on Next Gen (gs.sky Weather, made then): null by the phone (not on low phones), true or false to choose. */
   litRain: null,
+  /**
+   * Every lamp lights the scene where the level is ray traced (WebGPU on the best computers and games handhelds;
+   * hd3d-gpu-lamps.js). manyLamps: null or true, what a traced ray hits (reflections, traced bounce light) is lit by
+   * one lamp picked from all of a frame's lamps, with a shadow ray (false: the nearest 8, no shadows, as before).
+   * lampPixels: null or true, what the camera sees also takes every lamp's light (ReSTIR at half size: the lamps the
+   * pool's lights leave out, and shadows for the ones they light without one); false: the pool's lights alone.
+   * HD.info.lamps says what the list holds (lamps, listed: cells' entries, cut: left out past 1024, pool: lit by the
+   * pool too, shadowed: with a shadow of their own). lampShow (tests): a number draws the light the lamp stage adds alone,
+   * times it (red where it takes light off).
+   */
+  manyLamps: null, lampPixels: null, lampShow: 0,
   traceAgain() { traceAgain(); HD.info.traceOff = ''; },
   /** Upscale when the 3D is drawn below the screen's size (false: plain stretch). */
   upscale: true,
@@ -1521,6 +1533,13 @@ function traceLights(v, list) {
   m.sunMap = sun && HD.traceSunMap !== false && sun.castShadow && sun.shadow?.map?.depthTexture || null; m.sunM = m.sunMap ? sun.shadow.matrix : null;
   const f = v.scene.fog; if (f?.isFogExp2) { m.fogCol.copy(f.color); m.fogK = f.density; } else m.fogK = 0;
   const cp = CW.setFromMatrixPosition(v.cam.matrixWorld);
+  // every lamp (hd3d-gpu-lamps.js, where the chip can list them): the frame's lamp spots, the pool that lights the nearest,
+  // and the scene's other point and spot lights. The spots count while the game places them, or the pool still has a
+  // light lit (a game that placed its lamps once); a game that turns its lamps off for the day leaves them all dark
+  const P = v.lampPool, pl = m.extra ||= []; pl.length = 0; (m.cam ||= new Vector3()).copy(cp);
+  m.pool = P || null; m.spots = P?.spots && (performance.now() - (P.placedAt ?? -1e9) < 250 || v.lamps.some(l => l.visible && l.intensity > 0)) ? P.spots : null;
+  const served = m.spots ? (m.served ||= new Set()) : null; if (served) { served.clear(); for (const l of P.used.values()) served.add(l); }
+  for (const o of TR_L) if (!served?.has(o)) pl.push(o);
   if (TR_L.length > 8) TR_L.sort((a, b) => a.getWorldPosition(GV).distanceToSquared(cp) - b.getWorldPosition(GW).distanceToSquared(cp));
   const n = Math.min(8, TR_L.length);
   while (m.lamps.length < n) m.lamps.push({ p: new Vector4(), c: new Vector4(), d: new Vector4(), k: new Vector4() });
@@ -3340,6 +3359,11 @@ export class HDView {
     for (let i = 0; i < 4; i++) { const l = new PointLight('#ffd8a0', 0, dist, 1.6); this.scene.add(l); this.lamps.push(l); P.adopt(l); }
     return this;
   }
+  /**
+   * How far out (metres) to list lamp spots for placeLamps: while every lamp lights the scene (a PC or handheld's
+   * traced view, HD.manyLamps) as far as its grid reaches round the camera, else 0 (the pool's own reach is enough).
+   */
+  get lampsFar() { return this._lampsAll ? LAMPS_FAR : 0; }
   placeLamps(spots, x, y, z, t = 0) {
     // (kept, so the frame's flashes can be placed with them when the game doesn't place its lamps every frame)
     this.gameLamps = spots; (this.gameLampsAt ||= [0, 0, 0, 0]).splice(0, 4, x, y, z, t); this.lampsPlaced = true;
@@ -3928,7 +3952,7 @@ export class HDView {
     // few seconds after the last one, so a puddle that dries and wets again doesn't have the chain built again each time)
     if (anyShiny(this.reflectors)) this._shinyAt = now;
     const wantRefl = this.reflectors.length && now - (this._shinyAt ?? -1e9) < SHINY_HOLD && T.ao > 0 && !this.clearBg;
-    let tr = null;
+    let tr = null, lampTr = null;
     // (the tracing part loads the first time it is wanted: until it is in, and on a chip that can't, reflections come from the screen)
     const traceable = traceWanted() && this.scene.environment && G.fx.traceFits(r);
     // live bounce light from the same rays (v.liveBounce = 'traced', hd3d-gpu-bounce.js): its grid stands in the scene from the
@@ -3942,15 +3966,21 @@ export class HDView {
     const fieldB = lbSpec?.kind === 'field';
     const wantBounce = fieldB ? T.ao > 0 : lbSpec?.kind === 'traced' && T.ao > 0 && !this.clearBg && traceable && HD.tracedBounce !== false && !this._tbFailed;
     this.bounceGrid(G, wantBounce ? lbSpec : null);
-    const traced = (wantRefl && traceable) || (wantBounce && !fieldB), TK = traced || wantBounce ? G.fx.traceKit() : null;
+    // every lamp lighting what the camera sees (ReSTIR, hd3d-gpu-lamps.js lampStage): wherever the level is traced and the game has lamps
+    const wantLamps = traceable && T.ao > 0 && !this.clearBg && !!this.lampPool && HD.manyLamps !== false && HD.lampPixels !== false;
+    const traced = (wantRefl && traceable) || (wantBounce && !fieldB) || wantLamps, TK = traced || wantBounce ? G.fx.traceKit() : null;
     if (TK && traced) {
-      if (this._tracer?.r !== r) { this._tracer?.dispose(); this._tracer = new TK.Tracer(r, this.scene, { bits: 1 | BATCH_BIT | HOLD_BIT | OCC_BIT, budget: HD.traceTris || (computer() ? 3e5 : TRACE_PHONE_TRIS), twins: fn => { const D = this.details; if (D) for (const e of D.map.values()) for (const p of e.parts) fn(e.o, p.twin); } }); }
+      // (HD.manyLamps changed: a tracer made again, with its lamp list or without)
+      TK.HD_LAMPS.on = HD.manyLamps !== false;
+      if (this._tracer?.r !== r || (this._tracer && !!this._tracer.lamps !== (TK.HD_LAMPS.on && this._tracer.lampsFit))) { this._tracer?.dispose(); this._tracer = new TK.Tracer(r, this.scene, { bits: 1 | BATCH_BIT | HOLD_BIT | OCC_BIT, budget: HD.traceTris || (computer() ? 3e5 : TRACE_PHONE_TRIS), twins: fn => { const D = this.details; if (D) for (const e of D.map.values()) for (const p of e.parts) fn(e.o, p.twin); } }); }
       this._tracer.show = !!HD.traceShow;
       if (pm >= 0) enter('3D: traced reflections');
       if (this._tracer.frame(now, this._trLights ||= list => traceLights(this, list))) {
         if (wantRefl) tr = this._tracer;
-        // the light cache for the whole world (hd3d-gpu-cache.js), filled before anything reads it this frame
-        if (!baking && !off) { if (pm >= 0) { leave(pm); enter('3D: light cache'); } this.cacheRun(TK, r); }
+        if (wantLamps && this._tracer.lamps) lampTr = this._tracer;
+        // the light cache for the whole world (hd3d-gpu-cache.js), filled before anything reads it this frame (the reflections
+        // and the traced bounce light read it; a tracer made for the lamps alone has no use for it)
+        if (!baking && !off && (wantRefl || (wantBounce && !fieldB))) { if (pm >= 0) { leave(pm); enter('3D: light cache'); } this.cacheRun(TK, r); }
         if (wantBounce && !fieldB && !baking && !off) { if (pm >= 0) { leave(pm); enter('3D: traced bounce light'); } this.bounceRun(TK, r, lbSpec); }
       }
       if (pm >= 0) leave(pm);
@@ -3966,6 +3996,7 @@ export class HDView {
     // reference, a ray for every pixel and every frame kept)
     if (tr) { const t = this._traceRefl ||= { scale: .5, traced: null, regen: true, ref: false }; t.traced = tr; t.regen = HD.regen !== false; t.ref = t.regen ? HD.regenRef || 0 : 0; t.scale = HD.traceScale || (computer() || !t.regen ? .5 : TRACE_PHONE); t.screen = !!HD.traceScreen; t.lite = HD.regenLite === true ? 3 : +HD.regenLite || 0; }
     o.refl = wantRefl ? (tr ? this._traceRefl : T.ssr ? REFL_FULL : REFL_HALF) : null;
+    o.lamps = lampTr; this._lampsAll = !!lampTr; o.lampShow = HD.lampShow || 0; HD.info.lamps = lampTr ? lampTr.lamps.info : null;
     HD.info.trace = tr ? tr.info : null; HD.info.refl = o.refl ? (tr ? 'traced' : 'screen') : ''; HD.info.traceOff = traceOff(); if (!baking && !off) traceDrew(!!tr);
     // SGSR 2 smooths every edge from its history (also at full size, where it is the anti-aliasing), and the
     // picture measured the same with MSAA under it as without: so the scene is drawn without, which saves the

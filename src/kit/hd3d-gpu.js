@@ -3284,7 +3284,7 @@ export class GpuChain {
     // touches, so a still scene can be shown again without drawing it. still: the still-picture check
     this.still = null; this.lastColor = null;
     // gs.fx3d's screen effects (hd3d-gpu-fx.js): the slots they take in the chain, and reflections (v.reflect())
-    this.fxSlots = []; this.fxR = []; this.fxN = []; this.fxK = 1; this.xKey = ''; this.reflOn = false; this.tracer = null;
+    this.fxSlots = []; this.fxR = []; this.fxN = []; this.fxK = 1; this.xKey = ''; this.reflOn = false; this.tracer = null; this.lampTr = null;
   }
   build(aoOn, smooth, msaa, s2 = false, dofOn = false, shaftsOn = false, live = false, s1 = false, volOn = false, mbOn = false, mrtOn = false, tone = 'aces', lutOn = false, oitOn = false, flareOn = false, giOn = false, spreadOn = false, dropsOn = false, lensOn = false, filmOn = false, skinOn = false) {
     const key = `${aoOn}|${smooth}|${msaa}|${this.clear}|${s2}|${dofOn}|${shaftsOn}|${live}|${s1}|${volOn}|${mbOn}|${mrtOn}|${tone}|${lutOn}|${oitOn}|${flareOn}|${giOn}|${spreadOn}|${dropsOn}|${lensOn}|${filmOn}|${skinOn}|${halfKey()}|${this.aoBack}|${SHARE.on}|${HDR_SMALL.on}`;
@@ -3306,7 +3306,7 @@ export class GpuChain {
     for (const t of [this.skinA, this.skinB]) t?.renderTarget?.dispose(); this.skinA = this.skinB = null;
     this.spread = ''; this.skinOn = false;
     this.aoN = this.dnN = this.dnT = this.bloomN = this.s2 = this.s1 = this.dofT = this.shM = this.shB = this.volT = this.baseT = this.mbT = null;
-    fxDispose(this); reflDispose(this); TR?.traceDispose(this);
+    fxDispose(this); reflDispose(this); TR?.traceDispose(this); TR?.lampDispose(this);
     // v.oit: three's weighted blended order-independent transparency (McGuire and Bavoil) in place of the plain
     // scene pass: see-through things blend right whatever order they're drawn in (glass behind glass, smoke in water)
     const sp = this.sp = (oitOn ? oitPass : pass)(this.scene, this.cam, { samples: msaa || 0 });
@@ -3328,14 +3328,16 @@ export class GpuChain {
     // leaf cards and anything marked noAO write 1, as WebGL's AO leaves them out: noAO() above; and what is
     // drawn over the scene without writing depth leaves these pictures as the surface behind it wrote them)
     // (live bounce light, v.liveBounce: each pixel's own surface colour too, which the bounced light tints)
-    const nrm = aoOn ? { normal: normalOut(false), ...(giOn ? { diffuse: surface(vec4(diffuseColor.rgb, 1)) } : {}) } : {};
     // reflections (v.reflect()): one more picture, of which pixels are shiny things and how rough
     // (ray traced, hd3d-gpu-trace.js: each pixel's own mirror colour and smoothness, and whether the traced level holds the thing)
     const reflOn = aoOn && this.reflOn && fit >= (giOn ? 2 : 1), tr = reflOn ? this.tracer : null;
+    // every lamp's light on what the camera sees (hd3d-gpu-lamps.js lampStage): the surface colour picture, as live bounce light reads it
+    const lampsOn = aoOn && !!this.lampTr && (!!giOn || fit >= 1 + (reflOn ? 1 : 0));
+    const nrm = aoOn ? { normal: normalOut(false), ...(giOn || lampsOn ? { diffuse: surface(vec4(diffuseColor.rgb, 1)) } : {}) } : {};
     if (reflOn) nrm.gsRefl = tr ? new PerMaterial(m => drawnOver(m) ? vec4(0) : TR.tracedMRT(m)) : new PerMaterial(m => drawnOver(m) ? vec4(0) : reflMRT(m));
     // light carried on under real skin (skinOn: computers, high and ultra): one more picture, the light each skin pixel scatters, and
     // where there is skin (left out first when the bytes run short)
-    this.skinOn = skinOn = !!skinOn && aoOn && fit >= 1 + (giOn ? 1 : 0) + (reflOn ? 1 : 0);
+    this.skinOn = skinOn = !!skinOn && aoOn && fit >= 1 + (giOn || lampsOn ? 1 : 0) + (reflOn ? 1 : 0);
     if (skinOn) nrm.gsSkin = new PerMaterial(m => drawnOver(m) ? vec4(0) : m.gsSkin ? vec4(SKIN_DIFF, 1) : vec4(0));
     // (motion blur alone: velocity for each thing's own move; see-through things leave the motion behind them, as motionMRT's do)
     const pics = mrtOn ? motionMRT(nrm) : mbOn ? ownBlend(mrt({ output, velocity: new PerMaterial(m => seeThrough(m) ? vec4(0) : vec4(velocity, 0, 1)), ...nrm }), ['velocity']) : aoOn ? mrt({ output, ...nrm }) : null;
@@ -3388,6 +3390,8 @@ export class GpuChain {
     // (after the bounce light, before the ambient occlusion and everything else the chain does to the picture)
     // (Ray Regeneration, hd3d-gpu-trace.js regenStage: the rays rebuilt at the picture's size from the frames before; it
     // follows things that move by themselves where the scene draws its motion)
+    // every lamp's light (ReSTIR, hd3d-gpu-lamps.js): on the lit picture, before the reflections (so what they show of it is lit too)
+    if (lampsOn) colT = TR.lampStage(this, sp, colT, this.lampTr, sp.getTextureNode('diffuse'));
     this.trRegen = tr && this.regenOn ? { vel: mrtOn || mbOn ? sp.getTextureNode('velocity') : null } : null;
     if (reflOn) colT = tr ? TR.traceStage(this, sp, colT, tr) : reflStage(this, sp, colT);
     if (skinOn) colT = skinStage(this, sp, colT);
@@ -3670,7 +3674,7 @@ export class GpuChain {
     if (o.gi) { this.giRes = o.gi.res; this.giBox = o.gi.box; this.giSpacing = o.gi.spacing; this.giCache = o.gi.cache || null; }
     // gs.fx3d's screen effects and reflections have a key of their own: the chain is built again when it changes
     // (ray traced reflections: built again too when the traced level's lists on the chip are made anew, bigger)
-    { const tr = o.refl?.traced || null, xk = this.clear ? '' : fxPlan(this, o.fx) + (o.refl ? (tr ? '|traced' + tr.gen + (tr.cache ? 'c' + tr.cache.id : '') + (tr.show ? 's' : '') + (o.refl.regen ? 'r' : '') + (o.refl.screen ? 'f' : '') + (o.refl.lite ? 'l' + o.refl.lite : '') : '|refl') : ''); this.reflOn = !!o.refl; this.tracer = tr; this.trScreen = !!(tr && o.refl.screen); this.trLite = tr && o.refl.lite || 0; this.regenOn = !!(tr && o.refl.regen); if (xk !== this.xKey) { this.xKey = xk; this.key = ''; } }
+    { const tr = o.refl?.traced || null, lt = this.clear ? null : o.lamps || null, xk = this.clear ? '' : fxPlan(this, o.fx) + (o.refl ? (tr ? '|traced' + tr.id + '.' + tr.gen + (tr.cache ? 'c' + tr.cache.id : '') + (tr.show ? 's' : '') + (o.refl.regen ? 'r' : '') + (o.refl.screen ? 'f' : '') + (o.refl.lite ? 'l' + o.refl.lite : '') : '|refl') : '') + (lt ? '|lamps' + lt.id + '.' + lt.gen : ''); this.lampTr = lt; this.reflOn = !!o.refl; this.tracer = tr; this.trScreen = !!(tr && o.refl.screen); this.trLite = tr && o.refl.lite || 0; this.regenOn = !!(tr && o.refl.regen); if (xk !== this.xKey) { this.xKey = xk; this.key = ''; } }
     const fx = !this.clear && o.ao > 0;
     this.aoBack = fx && o.aoBack !== false; this.fieldK = fx ? o.fieldShade || 0 : 0;   // (the distance field's shade laid into it: aoScene)
     this.s2Net = o.s2Net || null;
@@ -3720,6 +3724,7 @@ export class GpuChain {
       // (o.fxK: the effects hd3d.js's ladder draws smaller by their cost, FXS; only picture sizes change)
       const fk = o.fxK || NO_FXK, rs = o.refl ? o.refl.scale * fk.reflections : 0;
       fxFrame(this, o.w, o.h, k); if (o.refl) { reflFrame(this, o.w, o.h, rs * k); if (this.tracer) TR.traceFrame(this, o.w, o.h, rs, { cut: !!o.cut, f, ref: o.refl.ref || 0 }); }
+      if (this.lmG) TR.lampFrame(this, o.w, o.h, { cut: !!o.cut, f, show: o.lampShow || 0 });
       if (o.drops) { const D = this.D, v = o.drops.vecs; for (let i = 0; i < DROPS_N; i++) D.drops.array[i].copy(v[i]); D.dropN.value = o.drops.count; }
       if (o.flare) { const F = this.F, f = o.flare; F.tint.value.copy(f.tint); F.th.value = f.threshold; F.sp.value = f.spacing; F.fade.value = f.fade; F.k.value = f.strength; F.dk.value = f.dirt; F.dirt.value = f.dirtTex; }
       if (this.lutN) { this.lutN.lutNode.value = o.lut; this.lutN.size.value = o.lut.image.width; U.lutK.value = Math.min(1, o.lutK ?? 1); }
@@ -3740,7 +3745,7 @@ export class GpuChain {
         const t = Math.max(1.1, o.shaftAt ?? 1.1), lit = t > 1.1; U.shThr.value = t; U.shHi.value = lit ? t * 1.2 : t * 2.2; U.shCap.value = lit ? t * 1.2 : 1e9; U.shGain.value = 1.1 / t; }
     }
     // (ray traced reflections: the first frames with new lists on the chip are a trial; a chip that won't take them goes back to screen-space ones)
-    if (this.tracer?.trial > 0) return this.tracer.tried(() => this.present(o, f, live));
+    { const t = this.tracer || (this.lmG ? this.lampTr : null); if (t?.trial > 0) return t.tried(() => this.present(o, f, live)); }
     return this.present(o, f, live);
   }
   present(o, f, live) {
@@ -3786,7 +3791,7 @@ export class GpuChain {
   dispose() {
     this.lensN?.dispose(); this.lensN = null;
     this.aoN?.dispose?.(); this.dnN?.dispose?.(); this.dnT?.renderTarget?.dispose(); this.bloomN?.dispose?.(); this.bigN?.dispose?.(); this.s2?.dispose(); this.s1?.dispose(); this.dofT?.renderTarget?.dispose(); this.shM?.renderTarget?.dispose(); this.shB?.renderTarget?.dispose(); for (const t of [this.volT, this.baseT, this.mbT, this.skinA, this.skinB]) t?.renderTarget?.dispose(); this.pp.dispose?.();
-    fxDispose(this); reflDispose(this); TR?.traceDispose(this);
+    fxDispose(this); reflDispose(this); TR?.traceDispose(this); TR?.lampDispose(this);
     this.still?.dispose(); this.liveRT?.dispose(); this.showQ?.material.dispose(); this.still = this.liveRT = this.showQ = null; this.lastColor = null;
     this._bf?.rt.dispose(); this._bf = null;
     this.busyM?.dispose(); this.dsM?.dispose(); this.busyM = this.dsM = null;   // (the visual masking map and the detail meter, hd3d.js)

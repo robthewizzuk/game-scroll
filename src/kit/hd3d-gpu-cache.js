@@ -237,7 +237,7 @@ export class LightCache {
     })().compute(N).setName('Light cache settle');
     this.store.gsPart = this.settle.gsPart = 'light cache';
     this.list = [this.store, this.settle];
-    this.gen = tr.gen; this.trial = 6;
+    this.gen = tr.gen; this.trId = tr.id; this.trial = 6;
   }
   /**
    * Once a frame, after the tracer's frame (its lists and lights this frame's) and before anything reads the table.
@@ -246,7 +246,7 @@ export class LightCache {
   frame(tr, cam, env) {
     if (this.failed || !tr?.ready || !env) return false;
     this.envTex = env;
-    if (this.gen !== tr.gen || !this.rayMat) this.build(tr);
+    if (this.gen !== tr.gen || this.trId !== tr.id || !this.rayMat) this.build(tr);
     for (const n of this.envs) if (n.value !== env) n.value = env;
     const U = this.U;
     cam.getWorldPosition(U.cam.value).add(ORIGIN);

@@ -1,0 +1,105 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#000">
+<script type="module">
+// Every lamp lights the scene (src/kit/hd3d-gpu-lamps.js: HD.manyLamps, HD.lampPixels), for
+// scripts/detail-test.cjs --page lamps --webgpu. A long street at night with two rows of 48 lamps, more than the pool's
+// real lights reach (the nearest 32 on high), a pillar beside a lamp with no shadow of its own, a crate under a lamp
+// with one, a car's headlights coming down the street, and a polished patch of floor.
+// Drawn with the pool's lights alone (HD.lampPixels false, HD.manyLamps false: as before), then with every lamp. Checks:
+//   - the far lamps, past the pool's, light the street under them;
+//   - the pillar throws the shadow of the lamp beside it (one the pool lights with no shadow), and the street round it
+//     keeps its light;
+//   - the crate's lamp, with a shadow of its own, is no darker or brighter than it was (its slot's shadow is kept);
+//   - the picture holds still with nothing moving (the picks settle);
+//   - the headlights driving on make no shader;
+//   - what the polished floor reflects (lit by a lamp picked of all of them, with its shadow) is lit there too.
+// info: the chip's time for each, and its part for the lamps.
+//   ?w=360&h=480   ?tier=2|3   ?hd=key:value,...   ?n=48 (lamps a row)
+import gs, { loadParts } from '../../src/gamescroll.js';
+import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
+const Q = new URLSearchParams(location.search);
+setGpuPick('webgpu');
+await loadParts();
+const out = {}, info = {}, checks = [];
+const check = (name, ok, note = '') => checks.push({ name, ok: !!ok, note: String(note) });
+try {
+  const G = await prepareGPU(); if (!G) throw new Error('WebGPU did not start in this browser');
+  const T = gs.THREE, HD = window.__hd, W = +(Q.get('w') || 360), H = +(Q.get('h') || 480), N = +(Q.get('n') || 48);
+  const frame = () => new Promise(r => requestAnimationFrame(r));
+  HD.force = +(Q.get('tier') ?? 2); HD.upscale = false; HD.grain = 0; HD.spread = false; HD.hold = false; HD.still = false; HD.occlude = false; HD.traced = true;
+  for (const kv of (Q.get('hd') || '').split(',').filter(Boolean)) { const [k, val] = kv.split(':'); HD[k] = JSON.parse(val); }
+  const v = new gs.hd.HDView({ bg: '#05070c', env: .05, amb: .01, sky: '#101828', ground: '#080604', fog: 0 }), c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  const add = (g, m, px, py, pz) => { const mesh = new T.Mesh(g, m); mesh.position.set(px, py, pz); mesh.castShadow = mesh.receiveShadow = true; v.scene.add(mesh); return mesh; };
+  const grey = gs.hd.pbr('#a8a8a8', { rough: .75 });
+  add(new T.BoxGeometry(30, .2, 240), grey, 0, -.1, -100);
+  const ball = add(new T.SphereGeometry(1, 48, 32), gs.hd.pbr('#e8e8e8', { rough: .03, metal: 1 }), -2.5, 1, -30);
+  // buildings along both sides
+  for (const sx of [-10, 10]) add(new T.BoxGeometry(2, 12, 240), gs.hd.pbr('#7c7468', { rough: .85 }), sx, 6, -100);
+  add(new T.BoxGeometry(.5, 3.2, .5), gs.hd.pbr('#c8c0b0', { rough: .7 }), 3.4, 1.6, -36.6);
+  add(new T.BoxGeometry(1, 1, 1), gs.hd.pbr('#b89058', { rough: .7 }), -3.6, .5, -40.6);
+  // behind the camera: a red wall only the chrome ball shows, lit by the lamps beside it
+  add(new T.BoxGeometry(16, 6, .3), gs.hd.pbr('#c04030', { rough: .8 }), 0, 3, 2);
+  v.lampLights(16);
+  // two rows of lamps, every 5 m; the one by the pillar and the one over the crate, with and without a shadow of its own
+  const spots = [];
+  for (let i = 0; i < N; i++) for (const sx of [-4.4, 4.4]) spots.push({ x: sx, y: 4.6, z: 10 - i * 5, col: '#ffd8a8', i: 2.5, reach: 12 });
+  const byPillar = spots.find(s => s.x > 0 && Math.abs(s.z + 35) < .1); byPillar.x = 4.6;
+  const overCrate = spots.find(s => s.x < 0 && Math.abs(s.z + 40) < .1); overCrate.shadow = true;
+  const car = [{ x: -1.2, y: .7, z: -160, dir: [0, -.08, 1], angle: .45, soft: .4, col: '#fff4e0', i: 20, reach: 40, shape: 'headlamp', near: .3 }, { x: .4, y: .7, z: -160, dir: [0, -.08, 1], angle: .45, soft: .4, col: '#fff4e0', i: 20, reach: 40, shape: 'headlamp', near: .3 }];
+  for (const s of car) spots.push(s);
+  // from above the street, looking down it: the pool lights the nearest 32 (z -55 to 25), the rest are the lamp stage's
+  v.cam.fov = 60; v.cam.far = 400; v.cam.position.set(0, 12, -15); v.cam.lookAt(0, 0, -55); v.cam.updateProjectionMatrix(); v.cam.updateMatrixWorld();
+  v.reflect(ball);
+  let t = 0;
+  const draw = () => { t += 1 / 60; v.placeLamps(spots, v.cam.position.x, 2, v.cam.position.z, t); v.t = t; v.render(x, W, H); };
+  const settle = async n => { for (let i = 0; i < n; i++) { draw(); x.getImageData(0, 0, 1, 1); await frame(); } return x.getImageData(0, 0, W, H).data.slice(); };
+  const P = new T.Vector3(), sp = (wx, wy, wz) => { P.set(wx, wy, wz).project(v.cam); return [Math.round((P.x + 1) / 2 * W), Math.round((1 - P.y) / 2 * H)]; };
+  const at = (d, wx, wy, wz, r = 2) => { const [cx, cy] = sp(wx, wy, wz); let s = 0, n = 0; for (let y = cy - r; y <= cy + r; y++) for (let xx = cx - r; xx <= cx + r; xx++) { if (xx < 0 || y < 0 || xx >= W || y >= H) continue; const i = (y * W + xx) * 4; s += .2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2]; n++; } return +(s / Math.max(1, n)).toFixed(1); };
+  // the floor: behind the pillar from its lamp, beside that shadow, under a far lamp, the crate's top and side
+  // (the ball's top shows what is above and behind the camera: the red wall)
+  const look = d => ({ shadow: at(d, 2.5, 0, -37.8), open: at(d, 1.6, 0, -35), far: at(d, -4.4, 0, -85), farOff: at(d, 0, 0, -85), crate: at(d, -3.6, 1, -40.6), patch: at(d, -2.5, 1.6, -29.4, 2) });
+  const chip = async () => { for (let i = 0; i < 12; i++) { draw(); await frame(); } return { ms: HD.info.gpuMs, parts: HD.info.gpuParts }; };
+
+  // ----- as before: the pool's lights alone, the nearest 8 for what a ray hits -----
+  HD.manyLamps = false; HD.lampPixels = false;
+  const was = await settle(40), w0 = look(was); out.before = c.toDataURL(); info.before = w0; info.beforeChip = await chip();
+  // ----- every lamp -----
+  HD.manyLamps = null; HD.lampPixels = null;
+  await settle(10); const k0 = performance.now(); let k = 0;
+  for (; k < 300 && !HD.info.lamps; k++) { draw(); await frame(); }
+  const now = await settle(40), w1 = look(now); out.after = c.toDataURL(); info.after = w1; info.lamps = HD.info.lamps; info.trace = HD.info.trace; info.ready = { frames: k, ms: Math.round(performance.now() - k0) };
+  info.afterChip = await chip();
+  check('every lamp is listed for the lit pixels', HD.info.lamps && HD.info.lamps.lamps >= spots.length - 2 && HD.info.lamps.cut === 0, JSON.stringify(HD.info.lamps));
+  check('the lamps past the pool\'s light the street under them', w1.far > w0.far + 4 && w1.far > w1.farOff, `under a far lamp ${w0.far} to ${w1.far} (the middle of the street there ${w1.farOff})`);
+  check('the pillar throws the shadow of the lamp beside it', w1.shadow < w0.shadow * .92 && Math.abs(w1.open - w0.open) < Math.max(6, w0.open * .12), `behind it ${w0.shadow} to ${w1.shadow}; beside it ${w0.open} to ${w1.open}`);
+  check('the crate\'s lamp keeps its own shadow and light', Math.abs(w1.crate - w0.crate) < Math.max(6, w0.crate * .12), `crate top ${w0.crate} to ${w1.crate}`);
+  // still: two frames apart with nothing moving (the car parked a moment)
+  const keep = car.map(s => s.z);
+  const a = await settle(4), b = await settle(4);
+  let diff = 0; for (let i = 0; i < a.length; i += 4) diff += (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2])) / 3;
+  info.still = +(diff / (W * H)).toFixed(2);
+  check('it holds still while nothing moves', info.still < 1.5, `mean change ${info.still}/255 a pixel`);
+  // the car drives on: its headlights move through the list, and no shader is made
+  const dev = G.r.backend.device, made = [], cs = dev.createShaderModule.bind(dev);
+  dev.createShaderModule = d => { made.push(d.label || '?'); return cs(d); };
+  try { for (let i = 0; i < 30; i++) { for (const s of car) s.z += 4; draw(); await frame(); } } finally { dev.createShaderModule = cs; }
+  out.car = c.toDataURL(); car.forEach((s, i) => { s.z = keep[i]; });
+  check('headlights driving on make no shader', made.length === 0, `${made.length} made`);
+  // what the polished patch shows of the red wall behind the camera: lit by its lamp with every lamp as with the nearest 8
+  check('the chrome ball shows the red wall behind the camera, lit', w1.patch > 8 && w1.patch > w0.patch * .5, `${w0.patch} to ${w1.patch}`);
+  // a picture of the light the lamp stage adds alone (red: light taken off)
+  HD.lampShow = 3; await settle(3); out.added = c.toDataURL(); HD.lampShow = 0;
+  // what a ray hits (the traced copy itself, as a ray finds it: HD.traceShow), lit by the nearest 8 lamps with no shadows,
+  // then by a lamp picked from all of them with its shadow ray (one a hit a frame: noisy, so over a wider patch)
+  const ts = d => ({ far: at(d, -4.4, 0, -85, 5), farOff: at(d, 0, 0, -85, 5), shadow: at(d, 2.5, 0, -37.8, 3), open: at(d, 1.6, 0, -35, 3) });
+  HD.traceShow = true; HD.manyLamps = false; HD.lampPixels = false; const h0 = ts(await settle(60)); out.hitsBefore = c.toDataURL();
+  HD.manyLamps = null; const h1 = ts(await settle(60)); out.hitsAfter = c.toDataURL(); HD.traceShow = false; HD.lampPixels = null;
+  info.hits = { before: h0, after: h1 };
+  check('what a ray hits is lit by every lamp: the far ones too', h1.far > h0.far + 4, `under a far lamp ${h0.far} to ${h1.far}`);
+  check('what a ray hits is in the pillar\'s shadow', h1.shadow < h1.open * .9, `behind the pillar ${h1.shadow}, beside it ${h1.open} (before ${h0.shadow}, ${h0.open})`);
+  await settle(60);
+  info.backend = HD.info.backend;
+  v.free();
+} catch (e) { window.result = { error: String(e && e.stack || e) }; }
+window.result ||= { checks, info, out };
+</script>
