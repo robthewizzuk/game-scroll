@@ -601,6 +601,15 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   pictures decoded into memory). They are left to Play until they are made this session (`gpuPending`, main.js `restOn`).
   A late frame of the feed on a phone is kept with what was noted just before it (`src/hitches.js`,
   `src/kit/hitchnotes.js`: call `hitchNote(what)` around anything big that can start while the feed is in use).
+- **"In a still moment" never comes while a round is played.** `calm()` is false while a finger is on the screen, so a
+  job left by `setActive` for the feed's next still moment (`whenCalm`) waits for the whole round. A Console card's
+  round has no loading screen (`startGame` begins it directly, not through `getReady`), so when Play came less than
+  `QUIET` plus the queued still-moment jobs after the card was reached, its shader notes were never opened
+  (`primePipes`): nothing was made ahead, and what the round made was noted for no one, nor its shader texts kept for it
+  (`openTexts`). On GitHub that was one launch in three of the `shader-replay` check ("noted 1", then "read back 0,
+  made ahead 0 of 0"). Play opens them now (`startGame`), and `__gs.pipes.stats().unwatched` counts pipelines first made
+  in a round whose notes were not open: the check fails on it and presses Play and taps at once. Anything a round needs
+  from the feed's quiet jobs is started by Play itself.
 
 ## Native AR
 
@@ -753,6 +762,9 @@ test's own steps. Known ones:
   `performance.memory.usedJSHeapSize` is smaller is the collector's (the wares page counts those and bounds them on
   their own). Less garbage made in play makes them rarer; it does not make a timed check of one piece safe without it.
 - A check that reads the app's waiting reports after 60 s finds none: the app drops them at its 60 s send.
+- `shader-replay` Paint Run "read back 0, made ahead 0 of 0" after run 1 "noted 1" was not chance but the app: a Console
+  round started before the feed's still moment never opened its notes ([kept between launches](#what-is-kept-between-launches)).
+  Fixed 12-01. If it comes back, read the `unwatched` line the check prints.
 - The engine test scenes' timed run takes far longer when every frame is slow: that is the machine, not the scene.
 - "Async render pipeline creation failed" lines in look runs appear at random on main too.
 - The look compare's `bloom` scene, drawn on WebGPU after a dozen other scenes in one page, can measure a step before
