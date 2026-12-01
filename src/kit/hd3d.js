@@ -6035,3 +6035,5 @@ timed(HDView.prototype, 'render', '3D render');
 // ready-made decal pictures for v.decal (decal-marks.js): signs, stencils, stains and damage, with a distress pass
 export { mark, marks, distress } from './decal-marks.js';
 export { Mirror } from './hd-mirror.js';
+/** The last view drawn, for the frame lab's "Small triangles" line (tri-size.js measures it). */
+export const labView = () => lastView;
