@@ -34,6 +34,10 @@ const FIDGETS = {
   look: { time: 2.8, often: .9, look: true },
 };
 const NAMES = Object.keys(FIDGETS);
+// (how a temper (gs.manner: rig.manner.temper, each trait less .5) changes how often each comes: a nervy person touches and swallows and
+// stretches more, an outgoing or curious one looks about more, a quiet one looks down)
+const BY_TEMPER = { hand: t => 1 + 2.5 * t.nervy, swallow: t => 1 + 2 * t.nervy, neck: t => 1 + t.nervy, shoulders: t => 1 + t.nervy - .5 * t.tidy, look: t => 1 + 1.6 * t.curious + 1.2 * t.outgoing, down: t => 1 - 1.4 * t.outgoing, sigh: t => 1 - t.outgoing + .6 * t.nervy };
+const NONE = { outgoing: 0, nervy: 0, tidy: 0, warm: 0, curious: 0 };
 // (poses where nobody fidgets or glances about: hanging, climbing, in the air, a blow, down on the ground; and the rig's own wave)
 const BUSY = /^(downed|hang|shimmy|climb|swing|fall|jump|land|punch|takedown|wave)$/;
 
@@ -60,9 +64,9 @@ const GESTURES = {
   } },
   // ---- ways of standing about with the hands busy (held until gesture(null) or another; side: 'L' | 'R', the hand that does it, default R)
   // (a hand in the front pocket of the trousers: the wrist at its mouth, the elbow out and back, the fingers flat and out of sight in it)
-  pocket: { time: 1.1, peak: .5, hold: true, fingers: .08, j: (t, o, q, g) => pocketOf(o, g.side) },
+  pocket: { time: 1.1, peak: .5, hold: true, fingers: .3, j: (t, o, q, g) => pocketOf(o, g.side) },
   // (both of them)
-  pockets: { time: 1.2, peak: .5, hold: true, fingers: .08, both: true, j: (t, o) => { pocketOf(o, 'L'); pocketOf(o, 'R'); o.spine = [.02, 0, 0]; } },
+  pockets: { time: 1.2, peak: .5, hold: true, fingers: .3, both: true, j: (t, o) => { pocketOf(o, 'L'); pocketOf(o, 'R'); o.spine = [.02, 0, 0]; } },
   // (looking at a phone held in front of the chest, the head bent over it; a thumb moving on it now and then)
   phone: { time: 1.2, peak: .45, hold: true, fingers: [.25, .42, .5, .56, .62], j: (t, o, q, g) => {
     const s = g.side === 'L' ? -1 : 1, k = g.side === 'L' ? 'L' : 'R';
@@ -83,10 +87,12 @@ const GESTURES = {
   } },
 };
 
-// a hand in its front pocket (arm-solve.mjs: the wrist at the pocket's mouth, palm to the thigh)
+// a hand in its front pocket (arm-solve.mjs: the wrist at the pocket's mouth on the front of the hip, the palm flat to the thigh and the
+// fingers down into it, under the cloth, so only the wrist and the back of the hand show. Further out to the side, the whole hand had lain
+// on top of the trousers as if pressed against them)
 function pocketOf(o, side) {
   const s = side === 'L' ? 1 : -1, k = side === 'L' ? 'L' : 'R';
-  o['arm' + k] = [.28, -.39 * s, .08 * s]; o['fore' + k] = [-.8, -.36 * s, 0]; o['hand' + k] = [.09, 0, .11 * s];
+  o['arm' + k] = [.42, -.74 * s, .36 * s]; o['fore' + k] = [-.9, -.58 * s, 0]; o['hand' + k] = [.17, 0, -.14 * s];
 }
 
 export class Idle {
@@ -107,8 +113,12 @@ export class Idle {
     this.handsBusy = 0;   // (person.hold and touch set it: no hand shaken out of a grip)
   }
   /** A fidget now (by name: shoulders, neck, down, sigh, swallow, hand, look; none: one chosen as by itself). */
+  // the person's temper, each trait less .5 (none: everybody's middle), and how much longer than drawn their fidgets and gestures take
+  // (quick in a nervy or outgoing person, slow in a quiet calm one: Laban's Time)
+  get temper() { const t = this.rig?.manner?.temper; if (!t) return NONE; if (t !== this._tk) { this._tk = t; this._t = {}; for (const k in NONE) this._t[k] = (t[k] ?? .5) - .5; } return this._t; }
+  get slow() { const e = this.rig?.manner?.effort; return e ? cl(1 - .22 * e.time, .75, 1.3) : 1; }
   fidget(name) {
-    if (!name) { const can = this.handsBusy > 0 ? NAMES.filter(n => n !== 'hand') : NAMES; let r = Math.random() * can.reduce((a, n) => a + FIDGETS[n].often, 0); name = can.find(n => (r -= FIDGETS[n].often) <= 0) || 'shoulders'; }
+    if (!name) { const can = this.handsBusy > 0 ? NAMES.filter(n => n !== 'hand') : NAMES, t = this.temper, w = n => FIDGETS[n].often * Math.max(.1, BY_TEMPER[n]?.(t) ?? 1); let r = Math.random() * can.reduce((a, n) => a + w(n), 0); name = can.find(n => (r -= w(n)) <= 0) || 'shoulders'; }
     const f = FIDGETS[name]; if (!f) return this;
     this.cur = { name, f, t: 0, s: Math.random() < .5 ? 1 : -1 }; f.start?.(this.person);
     if (f.look) { const s = this.cur.s, a = rnd(.5, 1.2) * s, d = rnd(3, 7); this.person.updateWorldMatrix(true, false); const p = new Vector3(Math.sin(a) * d, 1.6 + rnd(-.3, .2), Math.cos(a) * d).applyMatrix4(this.person.matrixWorld); this.notice(p, { hold: f.time }); }
@@ -156,9 +166,9 @@ export class Idle {
     // ---- what is heard and seen nearby: a glance (not while a gesture plays)
     if (this.on && near && calm && !this.g && (this.ears.length || this.eyes.length)) this.senses(dt);
     // ---- a fidget now and then
-    if (this.on && close && this.every > 0 && this.still >= 1 && !this.cur && !this.g && this.glanceT <= 0 && (this.next -= dt) <= 0) { this.fidget(); this.next = this.every * rnd(.6, 1.5); }
+    if (this.on && close && this.every > 0 && this.still >= 1 && !this.cur && !this.g && this.glanceT <= 0 && (this.next -= dt) <= 0) { this.fidget(); const t = this.temper; this.next = this.every * cl(1 - 1.1 * t.nervy - .4 * t.outgoing + .4 * t.tidy, .4, 1.7) * rnd(.6, 1.5); }
     if (this.cur) {
-      const c = this.cur; c.t += dt / c.f.time;
+      const c = this.cur; c.t += dt / (c.f.time * this.slow);
       if (c.t >= 1 || this.still < .2 && !c.f.look || !close) this.cur = null;
       else if (c.f.j) { const o = {}; c.f.j(c.t, c.s, o); const k = Math.min(1, this.still * 4); for (const j in o) { const a = o[j], d = out[j] ||= [0, 0, 0]; d[0] += a[0] * k; d[1] += a[1] * k; d[2] += a[2] * k; } }
     }
@@ -186,7 +196,7 @@ export class Idle {
     // ---- a gesture: in, held at its fullest or played through, and out
     const g = this.g;
     if (g) {
-      const G = g.G; g.t += dt / G.time; g.q += dt / G.time;
+      const G = g.G, k = G.add || G.loop ? 1 : this.slow; g.t += dt / (G.time * k); g.q += dt / G.time;
       if (g.at) { at(g.at, _p); P.updateWorldMatrix(true, false); _m.copy(P.matrixWorld).invert(); _p.applyMatrix4(_m); const sh = P.bones?.armR ? _h.setFromMatrixPosition(P.bones.armR.matrixWorld).applyMatrix4(_m) : _h.set(-.18, 1.42, 0); _p.sub(sh); if (_p.lengthSq() > 1e-6) { _p.normalize(); g.dir = [_p.x, _p.y, _p.z]; } }
       if (G.add) {
         if (g.t >= 1) this.g = null; else { const o = {}; G.j(g.t, o); for (const j in o) { const a = o[j], d = out[j] ||= [0, 0, 0]; d[0] += a[0]; d[1] += a[1]; d[2] += a[2]; } }

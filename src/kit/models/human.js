@@ -405,6 +405,7 @@ const rigOf = (B, scale, body, sp, n = 0) => {
   const rig = new Rig(B, { height: 1.8, poses: LIFELIKE, weight: 1, size: scale, full: true, body, momentum: true, follow: true }); rig.feet = [B.footL, B.footR];
   if (sp && B.chest) rig.breath = new Breath(B, { fem: sp.fem, fat: sp.face.fat ?? (sp.build.waist > 1.05 ? .7 : .5), muscle: sp.build.muscle ?? .45 });
   if (sp) rig.manner = new Manner(rig, body, { seed: n ? (sp.o.seed ?? '') + '/' + n : sp.o.seed ?? null, age: sp.face.age ?? 30, fat: sp.face.fat ?? (sp.build.waist > 1.05 ? .7 : .5), muscle: sp.build.muscle ?? .45, fem: sp.fem });   // a walk of one's own (and moods, no two steps alike, footfalls felt, slopes)
+  if (rig.breath && rig.manner) rig.breath.manner = rig.manner;   // (the temper sets how fast they breathe at rest)
   return rig;
 };
 /** Kit use (tests, tools): the bare skeleton a person of these options stands on, with its rig and nothing sculpted (a Group with .bones and .rig). */
@@ -506,7 +507,7 @@ export function realBody(o, fem, f) {
     tall: has && o.scale == null ? k3(1 + g(.032)) : 1,
   };
 }
-function specOf(o) {
+export function specOf(o) {
   const fem = o.sex === 'f' || o.sex === 'female', g = o.girth ?? 1, real = (LOOKS.includes(o.look) ? o.look : LOOK) === 'real';
   const build = { shoulders: fem ? .9 : 1, chest: (fem ? .92 : 1) * g, waist: (fem ? .87 : 1) * g, hips: (fem ? 1.04 : 1) * g ** .5, limbs: fem ? .88 : 1, bust: fem ? 1 : 0, neck: fem ? .8 : .92, ...(o.build || {}) };
   const of = o.outfit || {}, top = { kind: 'shirt', colour: o.body ?? '#3a6ea5', sleeves: o.sleeves ?? (of.top?.kind === 'tee' ? 'short' : 'long'), pockets: 0, buttons: null, collar: undefined, ...(of.top || {}) };
@@ -1321,7 +1322,7 @@ export function human(o = {}) {
     root.carry = (what, { hand = 'R', ...o } = {}) => {
       const sd = hand === 'L' ? 'L' : 'R';
       if (inHand[sd]) { inHand[sd].removeFromParent(); inHand[sd] = null; seen[sd] = null; sceneEdited(root); }
-      if (what) { inHand[sd] = typeof what === 'string' ? carried(what, sd, o) : what; palm[sd].add(inHand[sd]); sceneEdited(root); }
+      if (what) { inHand[sd] = typeof what === 'string' ? carried(what, sd, o) : what; inHand[sd].userData.body = root; palm[sd].add(inHand[sd]); sceneEdited(root); }
       return inHand[sd];
     };
     /** What each hand carries ({ L, R }: the things, or null). */
