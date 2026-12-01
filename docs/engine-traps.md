@@ -523,6 +523,16 @@ point with every shape (`npm run kit-test sculpt-arrays` compares the two, and i
   may leave out only what is skipped at every point within three cells of it (the normals measure half a cell off a point).
 - **A copy of surface nets keeps its sums.** Same order, same doubles; a different rounding moves every point a little.
 
+## Thinning a mesh (meshopt)
+
+- **A mesh split at every seam stops thinning early.** A dressed figure's garments are 40 to 70 pieces with their points split
+  wherever the colour or the normal changes, so `simplify` (even with error 1 and no `LockBorder`) stalls at 700 to 1,200
+  triangles: every split point is an edge it may only slide along. `['Permissive']` lets edges slide over seams and
+  `simplifySloppy` merges points on a grid; both go far lower, and both move the surface more, so hold them to an error
+  you mean (`crowd.js` draws each such level only for a member short enough that it moved under half a pixel).
+- **`simplify` with error 1 is unbounded.** It returns its target count whatever it costs; read the error it gives back
+  (relative to `getScale(positions)`) before trusting a level at a distance.
+
 ## Rapier physics
 
 - Ball (spherical) joints get limits and motors through the raw API (`joint.rawSet.jointSetLimits`,
