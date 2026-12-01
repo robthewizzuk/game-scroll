@@ -83,6 +83,11 @@ Made-up cities: streets, lit buildings with rooms to walk into, traffic and peop
   watch, some filming (`'film'`), some cheering (`'cheer'`); call it again to keep them. On a PC or the Ally the nearest
   twenty are full people (`full`, three on a fast phone), and the governor's `full people` step thins them. The ring's
   list is `people.gathering`: `people.ring(b)` is a block's pavement, so don't name anything of People `ring`.
+- **Habits of their own.** Each full person has habits from their id (`habitsOf(p)` in city-life.js, kept on `p.full.habits`):
+  what they carry (a phone, a coffee, a tote or a shopping bag, about half of them, `person.carry`), the hand it is in, how
+  they stand still (looking at the phone, a hand or both in pockets, arms crossed, hands on hips) and how they walk (on
+  the phone, hands in pockets). A hand that holds something never goes in a pocket; an umbrella takes the right hand,
+  so whatever else they carry is in the left. A city move (`'phone'`, `'film'`...) wins over the habit while it plays.
 - **A city the generator fills (step 17).** `wares: true` (with `dress`) gives each district its own trades by its style
   and seed (`city-wares.js` `districtWares`: six of fifteen, three things each, sixteen made-up shop names such as
   "Venett's Noodles"); the shop signs are cut from a picture of the district's own names (`signAtlasSteps(names)`, a

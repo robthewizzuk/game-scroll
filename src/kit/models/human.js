@@ -26,6 +26,7 @@ import { Rig, LIFELIKE, Between, Bulge } from '../poses.js';
 import { Manner } from '../manner.js';
 import { Breath, Grime } from './human-life.js';
 import { Idle } from './human-idle.js';
+import { carried, hang } from './carried.js';
 import { Looks } from './human-looks.js';
 import { reach } from '../characters.js';
 import { LiveFace, MOVES } from './human-face.js';
@@ -1120,6 +1121,7 @@ export function human(o = {}) {
     // armour: each piece on a bone of its own, the kinds not worn ready and hidden, so changing what is worn builds nothing
     const armour = armourOf(armourAt, gear, sp.hat?.kind);
     // hands that take hold of things: a point in each palm, and both arms bent to bring them where they are wanted
+    const inHand = { L: null, R: null }, ZERO = [0, 0, 0];   // (what each hand carries: root.carry)
     const palm = {}; for (const sd of ['L', 'R']) { const q = new Object3D(); q.position.set(sd === 'L' ? -.014 : .014, -.082, .012); B['hand' + sd].add(q); palm[sd] = q; }
     const tgt = new Vector3(), pole = new Vector3();
     /**
@@ -1215,7 +1217,10 @@ export function human(o = {}) {
     // little more closed at a run, and eases from one to the other. Close up only (rig.fine), like the other small bones.
     // a hand hanging at rest: the thumb and the index straightest, each finger after a little more curled. A hand sculpted closed (hands: 'grip')
     // opens no further than OPEN: its fingertips are sculpted against the palm, and opened further the skin between them draws out into a thread
-    const OPEN = HAND.grip ? .3 : 0, RELAX = HAND.grip ? [.55, .3, .33, .38, .44] : [.16, .2, .28, .35, .42];
+    // (each person's own: a little more or less curled, as no two people's hands hang alike. Held flatter, a crowd's hands had hung open
+    // like a shop dummy's: a real hand at rest is curled about a quarter of the way at the index to a half at the little finger)
+    const hr = rngOf('hand:' + (sp.o.seed ?? JSON.stringify([sp.o.sex, sp.face.age]))), own = (hr() - .5) * .12;
+    const OPEN = HAND.grip ? .3 : 0, RELAX = HAND.grip ? [.55, .3, .33, .38, .44] : [.2, .26, .34, .42, .5].map((v, f) => v + own + (hr() - .5) * .05 * (f > 0));
     const five = () => [0, 0, 0, 0, 0], auto = { L: true, R: true }, curl = { L: RELAX.slice(), R: RELAX.slice() }, wrap = { L: five(), R: five() }, gripped = { L: -9, R: -9 };
     const want = { L: five(), R: five() }, wantW = { L: five(), R: five() }, touched = { L: five(), R: five() }, touchedW = { L: five(), R: five() };   // (what the last grip asked for, and where each finger met it)
     let frame = 0;
@@ -1223,6 +1228,7 @@ export function human(o = {}) {
     root.rig.hands = { step(dt, speed = 0) {
       frame++; const run = .22 * ss(2.2, 5, Math.abs(speed));
       for (const sd of ['L', 'R']) {
+        const t = inHand[sd]; if (t) { hang(t); if (auto[sd]) closeOnThing(sd, t, ZERO); }   // (what is carried: the fingers round it, a bag hanging from it)
         if (!auto[sd]) continue;
         const held = gripped[sd] >= frame - 2, c = curl[sd], w = wrap[sd], ease = (a, to) => a + (to - a) * (1 - Math.exp(-dt * (to > a ? 14 : 7)));   // (closing quicker than letting go)
         for (let f = 0; f < 5; f++) { c[f] = ease(c[f], held ? want[sd][f] : RELAX[f] + run * (f ? 1 : .4)); w[f] = ease(w[f], held ? wantW[sd][f] : 0); bend(sd, f, c[f], w[f]); }
@@ -1296,6 +1302,19 @@ export function human(o = {}) {
       }
       return root;
     };
+    /**
+     * Something carried in a hand: carry('phone' | 'cup' | 'tote' | 'shopping', { hand: 'R' | 'L', colour, ... }) (drawn in code: carried.js),
+     * or an Object3D of the game's own, set in the palm (its origin there; the palm faces +x of a right hand, the fingers -y, the thumb +z),
+     * or null to put it down. The fingers close round it by themselves, close up. Returns the thing (or null).
+     */
+    root.carry = (what, { hand = 'R', ...o } = {}) => {
+      const sd = hand === 'L' ? 'L' : 'R';
+      if (inHand[sd]) { inHand[sd].removeFromParent(); inHand[sd] = null; seen[sd] = null; sceneEdited(root); }
+      if (what) { inHand[sd] = typeof what === 'string' ? carried(what, sd, o) : what; palm[sd].add(inHand[sd]); sceneEdited(root); }
+      return inHand[sd];
+    };
+    /** What each hand carries ({ L, R }: the things, or null). */
+    root.carrying = inHand;
     root.gear = gear; root.armour = armour; root.tris = tris; root.twin = stand;
     // (strands show once a head is big on screen: every layer when he stands about 800 pixels tall, every other one from about 360)
     // (a real face's roots less dark: with the coat's own dark roots a dark beard had become a black mass; and a beard by itself, not the hair
