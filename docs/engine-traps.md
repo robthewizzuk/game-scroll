@@ -289,6 +289,16 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   finishes compiling: memory climbed 70 MB a second until the machine's 16 GB ran out, with only 6 steps, while the WGSL was
   only 39 KB with one 3D picture bound. Pick the level with `select`s and read once, and read what a hit needs (its colour,
   its slope) once after the loop, not in a branch inside it. A real chip pays for the branches too.
+
+**Skinning on the CPU** (a skinned mesh's points where the chip draws them, to measure against: `human.js` `pocketSurface`)
+
+- **A rig sets its bones' turns and leaves their matrices for the draw.** Read in the rig's own step, a leg's `matrixWorld`
+  was last frame's (or the rest pose's): the jeans measured where they had been, and a hand fitted to them lay on the
+  cloth. Call `updateWorldMatrix(true, true)` on the root bone first.
+- **A packed `skinWeight` (8-bit, `normalized`) holds whole numbers.** Read straight from `.array` they are 0..255, and a
+  point's four weights must be divided by their sum (or by 255) before blending the bones' matrices: unscaled, every
+  point flew off 255 times too far. The same for packed positions and normals (`normalized` 16-bit). `human.js` `raw()`
+  gives the multiplier with the array.
 ## Real surface detail on pieces built apart
 
 `land.rocks()` makes its rock in pieces, and each piece's relief is built on its own (`relief-build.js` `lockBorder`).

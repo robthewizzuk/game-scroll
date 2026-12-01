@@ -194,7 +194,9 @@ export class Idle {
     this.sv += ((sb - this.sy) * w2 * w2 - 2 * w2 * this.sv) * dt; this.sy += this.sv * dt;
     if (Math.abs(this.hy) + Math.abs(this.hp) + Math.abs(this.sy) > 1e-4) { const h = out.head ||= [0, 0, 0], s = out.spine ||= [0, 0, 0]; h[0] += this.hp; h[1] += this.hy; s[1] += this.sy; }
     // ---- a gesture: in, held at its fullest or played through, and out
-    const g = this.g;
+    const g = this.g, hands = rig.hands;
+    // (a hand in a pocket: how far, for the hands' own step, which fits it to this person's hips: human.js pocketIn)
+    if (hands) { const pk = hands.pocket ||= { L: 0, R: 0 }, w = g && /^pockets?$/.test(g.name) ? g.w : 0; pk.L = w && (g.G.both || g.side === 'L') ? w : 0; pk.R = w && (g.G.both || g.side === 'R') ? w : 0; }
     if (g) {
       const G = g.G, k = G.add || G.loop ? 1 : this.slow; g.t += dt / (G.time * k); g.q += dt / G.time;
       if (g.at) { at(g.at, _p); P.updateWorldMatrix(true, false); _m.copy(P.matrixWorld).invert(); _p.applyMatrix4(_m); const sh = P.bones?.armR ? _h.setFromMatrixPosition(P.bones.armR.matrixWorld).applyMatrix4(_m) : _h.set(-.18, 1.42, 0); _p.sub(sh); if (_p.lengthSq() > 1e-6) { _p.normalize(); g.dir = [_p.x, _p.y, _p.z]; } }
