@@ -258,7 +258,7 @@ export function groomBody(g, { cell = .004, melt = g.S.melt || .0045 } = {}) {
   // locks showed as dark teeth between them)
   const AF = g.S.afro, hemY = g.S.to == null || g.curl > .55 ? -1e9 : g.HC[1] + g.S.to + .5 * g.S.ends + (g.S.bare ?? .03), toZ = g.S.toZ || 0, feather = g.S.feather || .04, thin = g.S.thin || .0065, rag = g.S.rag || 1;
   g.field = field;   // (kept with the groom: the strips and strands are laid on this surface)
-  if (hemY > -1e8 && g.S.fade) g.hem = [hemY, toZ, g.S.fade];   // (and where its body ends, and over how much of it the body dissolves into its strands, fade: human.js. Only where the strands hang
+  if (hemY > -1e8 && g.S.fade) g.hem = [hemY, toZ, g.S.fade, feather];   // (and where its body ends, and over how much of it the body dissolves into its strands, fade: human.js. Only where the strands hang
   // well past the body, long hair: a bob's strands end just under it, and there the holes showed)
   return { field, lo, hi };
 }
