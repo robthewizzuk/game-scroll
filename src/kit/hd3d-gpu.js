@@ -336,6 +336,19 @@ export const gpuMaterials = {
         // (and less of it where the skin is dry, and where the pores are too small to see: a pore's hollow shines little, so as they blur into
         // the surface it is their average that shows, a duller sheen. Kept at full strength, a dark face read as plastic, one smooth sheen)
         m.specularIntensityNode = D.g.mul(.4).add(.72).mul(float(1).sub(spread.div(.18).mul(.25)));
+        // blood in the face (human-face.js gsFlush: x a blush, y hard work, z fear): redder where small vessels lie near the surface and fill
+        // first, the cheeks, the nose, the ears (the thin parts), the chin and the forehead; after hard work the whole face a little, and the
+        // forehead and nose shine with sweat; pale, less red all over. Where on the face from the paint's own coordinates (human-paint.js faceUV; faceSpan: its x1, y0, y1)
+        const fl = uniform(new Vector4()).onObjectUpdate(({ object }) => lookOf(object)?.gsFlush ?? NO_WRINKLE);
+        const SPAN = gm.userData.faceSpan || [.08, -.125, .085], fx = u1.x.mul(SPAN[0]), fy = u1.y.mul(SPAN[2] - SPAN[1]).add(SPAN[1]), blob = (cx, cy, r) => exp(fx.sub(cx).mul(fx.sub(cx)).add(fy.sub(cy).mul(fy.sub(cy))).div(-r * r));
+        const cheek = blob(.036, -.032, .02), nose = blob(0, -.036, .012), chin = blob(0, -.1, .016), ears = smoothstep(.3, .7, at.x).mul(select(u1.x.greaterThan(.99), float(1), float(0))).mul(smoothstep(-.07, -.05, fy)).mul(smoothstep(.05, .03, fy));   // (thin, at the side, as high as the face: not a thin finger)
+        const brow = smoothstep(.02, .04, fy).mul(smoothstep(.085, .07, fy)).mul(smoothstep(.06, .04, fx));
+        const red = fl.x.mul(cheek.add(nose.mul(.6)).add(ears.mul(.8)).add(chin.mul(.3)).add(brow.mul(.25)))
+          .add(fl.y.mul(cheek.mul(.9).add(nose.mul(.7)).add(ears.mul(.7)).add(brow.mul(.5)).add(chin.mul(.4)).add(.15))).min(1);
+        // (less of it the darker the skin, as the paint's own redness: melanin over the vessels hides more of them)
+        const lum = dot(materialColor.rgb.mul(vertexColor().rgb), vec3(.3, .59, .11)), seen = smoothstep(.04, .16, lum).mul(.55).add(.45), rd = red.mul(seen), pale = fl.z.mul(cheek.mul(.5).add(.5));
+        m.colorNode = vec4(materialColor.rgb.mul(vec3(rd.mul(.03).add(1).sub(pale.mul(.18)), rd.mul(-.2).add(1).sub(pale.mul(.04)), rd.mul(-.16).add(1).add(pale.mul(.02)))), materialColor.a);
+        m.specularIntensityNode = m.specularIntensityNode.mul(fl.y.mul(brow.add(nose.mul(.6)).add(.15)).mul(.4).add(1));
       }
       if (S.skin) m.gsSkin = true;
       m.setupLightingModel = function () { return new FleshModel(this, F); };

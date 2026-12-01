@@ -86,6 +86,12 @@ What moves on a person by itself (the springs of `follow.js` `hang`, close up on
 - A jacket's hem melted into the rest with a wide blend (.02) webbed to the sleeves beside it: black shards at the hips once the arms hung down.
 - The face lab's `&strands` is the old fur shells over the hair, not the single strands (which a real face draws by itself on WebGPU, and only while `strands` is left out).
 
+Blood in a real face (`person.face.flush` and `.pale`, 0..1; WebGPU, `hd3d-gpu.js` in the skin's `sss`): the cheeks, nose, ears, chin and forehead redden
+as a blush comes on over a second or two and goes over a few; anger flushes and fear pales by themselves, and hard work (`person.rig.breath.puff`)
+reddens the whole face slowly, over half a minute, with a sweat sheen on the forehead and nose, and stays a minute or more after. Less shows on darker
+skin, as the paint's own redness. Where on the face comes from the paint's own coordinates (`uv1`, `material.userData.faceSpan`). `face-lab.cjs`
+columns take `blush.8`, `effort1`, `pale.7` in their expression.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
