@@ -62,7 +62,9 @@ const ball3 = (x, y, z, rx, ry, rz) => { const X = x / rx, Y = y / ry, Z = z / r
  */
 export function eyeOpening(open, es = ES, tilt = 0, real = false, g = null) {
   const E = g?.eye || EYE, ex = E[0], ey = HC[1] + E[1], ez = HC[2] + E[2], rim = eyeRim(open, es, tilt, real, g), w = rim.w, cx = rim.cx;
-  const ni = real ? .0145 : .01, field = (x, y, z) => mx(rim(x, y - HC[1])[0], ez + .0035 * es + .75 * mx(0, ex - ni * es - x) + .5 * mx(0, x - ex - .01 * es) - z);
+  // (a real face's cut stops at the eyeball's round too: carved straight back, beside the ball it left a slot between the lid and the ball
+  // that read as a black wedge at the outer corner, a doll's eye in a hole. Real lids lie on the eye right round to the corners)
+  const ni = real ? .0145 : .01, rb = real ? .0122 * es : 0, field = (x, y, z) => mx(rim(x, y - HC[1])[0], ez + .0035 * es + .75 * mx(0, ex - ni * es - x) + .5 * mx(0, x - ex - .01 * es) - z, rb - hyp(x - ex, y - ey, z - ez));
   const R = g?.rim, ry0 = R ? HC[1] + R.cy - mx(R.hu, R.hl) * open - .003 - abs(tilt + R.ang) * w : ey - .009 * es - abs(tilt) * w, ry1 = R ? HC[1] + R.cy + mx(R.hu, R.hl) * open + .003 + abs(tilt + R.ang) * w : ey + .01 * es + abs(tilt) * w;
   return { field, lo: [cx - w - .003, ry0, ez], hi: [cx + w + .003, ry1, ez + .03 * es] };
 }
