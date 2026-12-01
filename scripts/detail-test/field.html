@@ -56,7 +56,7 @@ const pics = {};
 try {
   // (the city first settled in every view with no field, so what each mode changes is the field's alone)
   MODES.none(); for (const k of views) { place(VIEWS[k]); await settle(40); }
-  const ONLY = Q.get('modes') ? Q.get('modes').split(',').filter(m => Object.hasOwn(MODES, m)) : Object.keys(MODES);
+  const asked = (Q.get('modes') || '').split(','), ONLY = Object.keys(MODES).filter(m => !Q.get('modes') || asked.includes(m));   // (names from MODES, never the address's own text)
   for (const m of ONLY) {
     MODES[m](); pics[m] = {}; console.log('mode', m);
     for (const k of views) {
