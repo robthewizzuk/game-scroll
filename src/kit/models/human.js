@@ -1311,7 +1311,7 @@ export function human(o = {}) {
     root.carry = (what, { hand = 'R', ...o } = {}) => {
       const sd = hand === 'L' ? 'L' : 'R';
       if (inHand[sd]) { inHand[sd].removeFromParent(); inHand[sd] = null; seen[sd] = null; sceneEdited(root); }
-      if (what) { inHand[sd] = typeof what === 'string' ? carried(what, sd, o) : what; palm[sd].add(inHand[sd]); sceneEdited(root); }
+      if (what) { inHand[sd] = typeof what === 'string' ? carried(what, sd, o) : what; inHand[sd].userData.body = root; palm[sd].add(inHand[sd]); sceneEdited(root); }
       return inHand[sd];
     };
     /** What each hand carries ({ L, R }: the things, or null). */

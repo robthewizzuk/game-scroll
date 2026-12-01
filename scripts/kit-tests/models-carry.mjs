@@ -20,7 +20,7 @@ import assert from 'node:assert/strict';
   { const s = stand('phone', 'L'), w = s.w('L'); assert.ok(w.y > 1.12 && w.z > .2 && Math.abs(w.x) < .12, 'and in the left hand'); }
   { const s = stand('pocket', 'L'), w = s.w('L'), R = s.w('R');
     assert.ok(w.y > L0.y + .02 && w.y < 1.02 && w.x < L0.x - .03 && w.z > -.02 && R.distanceTo(R0) < .02, `a hand in the left front pocket: the wrist ${w.toArray().map(v => v.toFixed(2))} at its mouth, the right left alone`);
-    assert.ok(s.F.some(o => o.L === .08), 'its fingers flat');
+    assert.ok(s.F.some(o => o.L === .3), 'its fingers a little curled, down in the pocket');
     s.I.gesture(null); for (let i = 0; i < 60; i++) s.p.rig.update(1 / 30); s.p.updateMatrixWorld(true);
     assert.ok(s.I.doing === null && s.w('L').distanceTo(L0) < .03 && s.F.at(-1).L === 'auto', 'and out of it again, the fingers given back'); }
   { const s = stand('pockets'), l = s.w('L'), r = s.w('R'); assert.ok(l.x < L0.x - .03 && r.x > R0.x + .03 && Math.abs(l.y - r.y) < .02, 'both hands in their pockets, level'); }
@@ -37,6 +37,15 @@ import assert from 'node:assert/strict';
     const arm = new T.Group(), t = carried(n, 'R'); arm.add(t); arm.rotation.set(.9, .4, -1.3); hang(t);
     const up = new T.Vector3(0, 1, 0).applyQuaternion(t.userData.hang.getWorldQuaternion(new T.Quaternion()));
     assert.ok(up.y > .999, `${n}: upright with the arm turned (its up ${up.y.toFixed(4)})`);
+  }
+
+  // (held by a person standing, a bag hangs beside the leg, its width along the way they face, clear of the thigh: not across it)
+  for (const sd of ['L', 'R']) for (const n of ['tote', 'shopping']) {
+    const p = skeleton({ look: 'real', seed: 5 }); p.rig.steps = false; p.rig.play('idle', { fade: 0 }); for (let i = 0; i < 40; i++) p.rig.update(1 / 30);
+    const palm = new T.Object3D(); palm.position.set(sd === 'L' ? -.014 : .014, -.082, .012); p.bones['hand' + sd].add(palm);
+    const t = carried(n, sd); t.userData.body = p; palm.add(t); p.updateMatrixWorld(true); hang(t); p.updateMatrixWorld(true);
+    const b = new T.Box3().setFromObject(t.userData.hang.children[0]), s = sd === 'L' ? 1 : -1, inner = s > 0 ? b.min.x : -b.max.x;
+    assert.ok(inner > .14 && b.max.x - b.min.x < (n === 'tote' ? .08 : .14) && b.max.z - b.min.z > .24, `${n} in the ${sd} hand: beside the leg (its inner side ${inner.toFixed(3)} m out), broad side out (${(b.max.x - b.min.x).toFixed(3)} m thick, ${(b.max.z - b.min.z).toFixed(3)} m along the way they face)`);
   }
 
   // ---- a city's people: each their own, the same every time; nobody puts a hand that holds something in a pocket

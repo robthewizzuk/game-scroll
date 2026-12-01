@@ -64,9 +64,9 @@ const GESTURES = {
   } },
   // ---- ways of standing about with the hands busy (held until gesture(null) or another; side: 'L' | 'R', the hand that does it, default R)
   // (a hand in the front pocket of the trousers: the wrist at its mouth, the elbow out and back, the fingers flat and out of sight in it)
-  pocket: { time: 1.1, peak: .5, hold: true, fingers: .08, j: (t, o, q, g) => pocketOf(o, g.side) },
+  pocket: { time: 1.1, peak: .5, hold: true, fingers: .3, j: (t, o, q, g) => pocketOf(o, g.side) },
   // (both of them)
-  pockets: { time: 1.2, peak: .5, hold: true, fingers: .08, both: true, j: (t, o) => { pocketOf(o, 'L'); pocketOf(o, 'R'); o.spine = [.02, 0, 0]; } },
+  pockets: { time: 1.2, peak: .5, hold: true, fingers: .3, both: true, j: (t, o) => { pocketOf(o, 'L'); pocketOf(o, 'R'); o.spine = [.02, 0, 0]; } },
   // (looking at a phone held in front of the chest, the head bent over it; a thumb moving on it now and then)
   phone: { time: 1.2, peak: .45, hold: true, fingers: [.25, .42, .5, .56, .62], j: (t, o, q, g) => {
     const s = g.side === 'L' ? -1 : 1, k = g.side === 'L' ? 'L' : 'R';
@@ -87,10 +87,12 @@ const GESTURES = {
   } },
 };
 
-// a hand in its front pocket (arm-solve.mjs: the wrist at the pocket's mouth, palm to the thigh)
+// a hand in its front pocket (arm-solve.mjs: the wrist at the pocket's mouth on the front of the hip, the palm flat to the thigh and the
+// fingers down into it, under the cloth, so only the wrist and the back of the hand show. Further out to the side, the whole hand had lain
+// on top of the trousers as if pressed against them)
 function pocketOf(o, side) {
   const s = side === 'L' ? 1 : -1, k = side === 'L' ? 'L' : 'R';
-  o['arm' + k] = [.28, -.39 * s, .08 * s]; o['fore' + k] = [-.8, -.36 * s, 0]; o['hand' + k] = [.09, 0, .11 * s];
+  o['arm' + k] = [.42, -.74 * s, .36 * s]; o['fore' + k] = [-.9, -.58 * s, 0]; o['hand' + k] = [.17, 0, -.14 * s];
 }
 
 export class Idle {
