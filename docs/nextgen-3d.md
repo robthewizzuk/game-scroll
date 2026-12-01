@@ -681,7 +681,12 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   [12, 6, 12] probes `spacing` 2 m apart), keeping what it found as it moves and fading out at its edges.
   `batch` (96) probes are relit a frame; a sun going in takes a couple of rounds. Moving things and
   people are not in the traced copy, so they take the light but don't bounce it. `HD.info.bounce` says
-  what it holds; `HD.tracedBounce = false` turns it off.
+  what it holds; `HD.tracedBounce = false` turns it off. On a PC, a Mac or a handheld, past the grid the
+  light cache takes over (`src/kit/hd3d-gpu-cache.js`, docs/kits/hd.md): a table on the chip of how much
+  light reaches each patch of surface in the whole world, filled by its own rays from the camera; each
+  pixel past the grid takes the light bounced onto its patch, so the shaded side of a street 100 m off is
+  lit by its sunlit side, and the same table lights what traced reflections show behind the camera
+  (`HD.lightCache = false` turns it off, `HD.info.lightCache` says what it holds).
 - `v.farWorld = true | { from, every, res, slack }` (WebGPU): the far world drawn into four pictures
   round the camera, one looking each way, and shown from them instead of drawn again every frame. What
   is still and at least `from` metres off (150) goes in: plain meshes and plain sets of copies, opaque,

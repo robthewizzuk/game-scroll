@@ -36,7 +36,7 @@ import {
   normalize, dot, cross, sqrt, cos, sin, fract, mix, instanceIndex, atomicLoad, atomicStore, atomicAdd, atomicMax, packHalf2x16, unpackHalf2x16,
   pmremTexture, texture, uv, getViewPosition, interleavedGradientNoise, screenCoordinate, smoothstep, property, outputStruct, ivec2,
 } from 'three/tsl';
-import { hitShader, skyLight } from './hd3d-gpu-trace.js';
+import { hitShader, skyAround } from './hd3d-gpu-trace.js';
 import { ORIGIN } from './origin.js';
 
 const ORG = uniform(ORIGIN);
@@ -71,6 +71,8 @@ const levelAt = (Pw, cam, fwd) => {
   const v = Pw.sub(cam), d = length(v);
   return clamp(floor(log2(max(d.mul(LOD / BASE), 1))).add(select(dot(v, fwd).lessThan(d.mul(AWAY_COS)), float(AWAY), float(0))), 0, LEVELS);
 };
+/** How wide a patch is d metres from the camera (away: off to the side of the view or behind it): levelAt's sizes, for tests and pages. */
+export function patchSize(d, away = false) { return BASE * 2 ** Math.min(LEVELS, Math.max(0, Math.floor(Math.log2(Math.max(d * LOD / BASE, 1)))) + (away ? AWAY : 0)); }
 /** A patch's first place in the table and the number that says a place is its own (never 0: an empty place). */
 function keyOf(Pw, lv, face, mask) {
   const q = Pw.div(exp2(lv).mul(BASE)).floor(), qi = vec3(q).toVar();
@@ -128,7 +130,7 @@ export class LightCache {
   }
   /**
    * The light all round a hit (hitShader's ambient): what the table holds, where it knows; sky is what every material
-   * takes from the sky (skyLight). Read for a picture (own false), the table only ever adds to the sky's light: a
+   * takes from the sky (skyAround). Read for a picture (own false), the table only ever adds to the sky's light: a
    * material seen by the camera can't take any of its sky light away, and what the camera sees and what a reflection
    * shows must agree; so the light bounced off other things counts, and the sky a place can't see is still counted.
    * Read by the table's own rays (own true), it says what really reaches the spot, so light doesn't go on bouncing
@@ -318,7 +320,7 @@ export function cacheStage(ch, sp, C, cache, giK) {
       If(w.greaterThan(.01), () => {
         const sc = screenCoordinate.xy, jit = fract(vec3(interleavedGradientNoise(sc), interleavedGradientNoise(sc.add(vec2(47.3, 11.9))), interleavedGradientNoise(sc.add(vec2(13.1, 71.7)))).add(vec3(U.turn, U.turn.x.add(U.turn.y)))).sub(.5);
         // (what bounced off other things: what the table says arrives, over the sky's light the material has already)
-        const e = cache.read(wp.add(ORG), nw, jit), more = max(e.rgb.sub(skyLight(L, envAt, nw)), 0).mul(e.a);
+        const e = cache.read(wp.add(ORG), nw, jit), more = max(e.rgb.sub(skyAround(L, envAt, nw)), 0).mul(e.a);
         out.addAssign(a.mul(more).mul(giK.mul(w).mul(1 / Math.PI)));
       });
     });

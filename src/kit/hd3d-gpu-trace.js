@@ -459,7 +459,7 @@ export function tracedMRT(m) {
  * The sky's light reaching a surface facing n, as every material takes it however much of the sky it can see (the
  * hemisphere light and the environment's: irradiance, a node). L: the Tracer's uniforms; envAt(dir, rough): the sky's light that way.
  */
-export const skyLight = (L, envAt, n) => mix(L.ground, L.sky, n.y.mul(.5).add(.5)).add(envAt(n, float(1)).mul(Math.PI));
+export const skyAround = (L, envAt, n) => mix(L.ground, L.sky, n.y.mul(.5).add(.5)).add(envAt(n, float(1)).mul(Math.PI));
 /**
  * What lights a spot a ray hit, worked out without the picture (kit use: the reflections' hits the camera can't see,
  * and the bounce light's probes, hd3d-gpu-bounce.js): the sun (through a shadow ray), the sky's light, the nearest
@@ -500,7 +500,7 @@ export function hitShader(L, S, pal, envAt, camPos = null, sunMap = null, ambien
     // the light all round it: the sky's (the hemisphere's and the environment's), as every material takes it, seen or not;
     // where the light cache runs (hd3d-gpu-cache.js), what it says reaches the spot (light bounced off other things in
     // it), not on moving things, which don't keep it
-    const sky = skyLight(L, envAt, n);
+    const sky = skyAround(L, envAt, n);
     if (ambient) { const amb = sky.toVar(), take = () => { amb.assign(ambient(P.add(ORG).add(n.mul(.02)), n, sky)); }; if (still) If(still, take); else take(); lit.addAssign(amb); }
     else lit.addAssign(sky);
     const col = alb.mul(select(metal, envAt(reflect(rd, n), float(.3)), lit.mul(1 / Math.PI))).add(pal.load(ivec2(int(glow.add(.5)), int(0))).rgb).toVar();

@@ -104,6 +104,12 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 - three makes one submit for every pass and every `renderer.compute()` call. Put a frame's compute nodes in one list
   (`renderer.compute([a, b, a, b])` is one pass and one submit), keep the list object, and change no uniform between
   two passes of a list. A storage buffer is 4 bytes bigger than you asked for: leave a margin under the device's limit.
+- A compute pass has no camera: a node that reads one (`pmremTexture`, anything using `cameraViewMatrix` or
+  `cameraWorldMatrix` underneath) fails its build with "Cannot read properties of null (reading 'isArrayCamera')". Do the
+  part that reads the sky in a pass of pixels (a `QuadMesh` into a small target) and hand its results to the compute
+  pass in pictures (`hd3d-gpu-cache.js`: the rays, then the adds).
+- `RendererUtils.resetRendererState(r, state)` makes a new state only when `state` is `undefined`: start the kept one as
+  `let RS;`, never `null` ("Cannot set properties of null (setting 'toneMapping')").
 - With shadows off (the lowest tier), `hd3d-gpu.js` patches three's `ShadowNode.setup` to answer `float(1)`. Without
   it a shadow catcher draws dark all over ("Invalid generated code, expected a float"): keep the patch.
 - **A view that has not drawn yet does not know its renderer** (`v._onGpu` is undefined until its first frame). Code

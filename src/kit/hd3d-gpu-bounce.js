@@ -22,7 +22,7 @@
 // Kit use only (hd3d.js makes the grid and decides when; this file loads with the ray tracing part).
 import { RenderTarget, HalfFloatType, FloatType, RGBAFormat, NearestFilter, NodeMaterial, QuadMesh, RendererUtils, Vector3, Matrix3 } from 'three/webgpu';
 import { Fn, uniform, texture, textureStore, pmremTexture, vec3, vec4, ivec2, ivec3, int, float, If, Loop, select, screenCoordinate, instanceIndex, getShIrradianceAt, array, max, min, clamp, sqrt, cos, sin, smoothstep, abs, dot, mix } from 'three/tsl';
-import { hitShader, skyLight } from './hd3d-gpu-trace.js';
+import { hitShader, skyAround } from './hd3d-gpu-trace.js';
 import { ORIGIN } from './origin.js';
 
 const ORG = uniform(ORIGIN);
@@ -75,7 +75,7 @@ export class TracedBounce {
       const out = own.toVar();
       // (the table holds all the light round a spot, the sky's too: the grid's is what bounced off other things, the light
       // over the sky's that every material has)
-      If(inGrid.not().and(still), () => { const e = cache.read(Pw, n); out.assign(max(e.rgb.sub(skyLight(L, envAt, n)), 0).mul(e.a)); });
+      If(inGrid.not().and(still), () => { const e = cache.read(Pw, n); out.assign(max(e.rgb.sub(skyAround(L, envAt, n)), 0).mul(e.a)); });
       return out;
     };
     // a ray from each probe of this frame's batch: rgb what it brings (the light leaving what it hit), a how bright that is
