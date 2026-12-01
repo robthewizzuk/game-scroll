@@ -88,7 +88,7 @@ export class LiveFace extends Face {
     /** How far the upper lids hang at rest, a share of their whole closing (a real face's .14: over the top of the iris, as relaxed lids are; a GNM face's -.12: its head's own upper lid lies low over the iris, and lifted by its bone it keeps the lid's own edge; less lifted with age, to none at 75, as lids hang lower; eyeWide lifts them). */
     this.droop = droop;
     this.sides = SIDE.map(S => ({ S, b: S.b.map(n => B[n]), r: S.b.map(n => this.rest[n]) }));
-    this.A = new Float32Array(MOVES.length); this.talk.press = this.talk.tuck = 0; this.bt = Math.random() * 9; this.wr = new Vector4(0, 0, 0, 0); this.lines = 0;
+    this.A = new Float32Array(MOVES.length); this.talk.press = this.talk.tuck = 0; this.bt = Math.random() * 9; this.wr = new Vector4(0, 0, 0, 0); this.lines = 0; this.fl = new Vector4(0, 0, 0, 0); this.flush = 0; this.pale = 0;
     /** Kit use: the line's sound as heard this frame (sound.js heard()), or null; and a share of each shape added over the game's (person.act's). */
     this.heard = null; this.extra = null;
   }
@@ -266,6 +266,12 @@ export class LiveFace extends Face {
     this.wr.set(Math.min(1, Math.max(inUp, both(0))), Math.min(1, Math.max(both(1), .7 * sn)), Math.min(1, Math.max(both(2), .7 * both(3))), Math.min(1, Math.max(both(4), sn, .8 * both(5))));
     if (this.lines) { const L = this.lines; this.wr.set(Math.max(this.wr.x, L), Math.max(this.wr.y, L * .8), Math.max(this.wr.z, L * .7), Math.max(this.wr.w, L * .9)); }   // (older: the lines stay in a little, person.looks age)
     if (this.mesh) this.mesh.userData.gsWrinkle = this.wr;
+    // ---- blood in the face (a real face's skin, on WebGPU: hd3d-gpu.js): x, flushed in anger and as a game sets it (face.flush: shy, caught out),
+    // on in a second or two and off over a few; y, flushed by hard work (the body's breath.puff: it comes on over half a minute and goes in a
+    // minute or two, after the breath has settled); z, pale in fear (face.pale too)
+    const F = this.fl, ease = (to, now, up, down) => now + (to - now) * (1 - Math.exp(-dt / (to > now ? up : down)));
+    F.x = ease(cl(Math.max(this.flush, .6 * I[9]), 0, 1), F.x, 1.5, 6); F.y = ease(this.person.rig?.breath?.puff ?? 0, F.y, 20, 70); F.z = ease(cl(Math.max(this.pale, .7 * I[14]), 0, 1), F.z, 1, 4);
+    if (this.mesh) this.mesh.userData.gsFlush = F;
     return this;
   }
 }

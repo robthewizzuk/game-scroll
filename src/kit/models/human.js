@@ -183,6 +183,7 @@ const missing = list => {
 let MATS = null;
 // everyone's pictures (human-paint.js paintShared): painted in a worker with the first people's pieces and kept on the phone with them
 const SHARED = { kind: 'shared', key: 'shared pictures', a: null };
+const BAG_OUT = { tote: .08, shopping: .1 };   // (how far, radians, an arm carrying a bag stands out from the side: hands.step)
 // skin: pores and fine lines (the 'skin' recipe, a tile every 16 mm), and light through the ears (sss.thin: see `gsThin` below)
 // (the pores are faint: any stronger and where a cheek turns from the sun they speckle it dark, like dirt)
 // (a real face's skin, real: works out the light under it on WebGPU (hd3d-gpu.js FleshModel.skin), soft and warm where it turns from the light;
@@ -218,7 +219,7 @@ function skinOf(sp, job) {
     // face shows it (hd3d-gpu.js sss, human-face.js). One picture, not one each: a shader may read 16 and the lights and the air take 12.
     const d = new DataTexture(px.lines, FACE_REAL.w, FACE_REAL.h, RGBAFormat, UnsignedByteType);
     d.channel = 1; d.wrapS = d.wrapT = ClampToEdgeWrapping; d.magFilter = LinearFilter; d.minFilter = LinearMipmapLinearFilter; d.generateMipmaps = true; d.needsUpdate = true; d.name = 'human:face-lines';
-    m.userData.faceLines = d; m.userData.faceLinesAt = LINES;   // (and where its kinds of line part)
+    m.userData.faceLines = d; m.userData.faceLinesAt = LINES; m.userData.faceSpan = [FACE_REAL.x1, FACE_REAL.y0, FACE_REAL.y1];   // (and where its kinds of line part)
   }
   looks.set(job.look, m); return m;
 }
@@ -1245,7 +1246,9 @@ export function human(o = {}) {
     root.rig.hands = { step(dt, speed = 0) {
       frame++; const run = .22 * ss(2.2, 5, Math.abs(speed));
       for (const sd of ['L', 'R']) {
-        const t = inHand[sd]; if (t) { hang(t); if (auto[sd]) closeOnThing(sd, t, ZERO); }   // (what is carried: the fingers round it, a bag hanging from it)
+        // (a bag held a little out from the side, as a bag is: hung from an arm that hangs close, it went into the thigh, and the hand into a loose top's hem)
+        const t = inHand[sd], out = t ? BAG_OUT[t.userData.carried] : 0; if (out) B['arm' + sd].rotateZ(sd === 'L' ? out : -out);
+        if (t) { hang(t); if (auto[sd]) closeOnThing(sd, t, ZERO); }   // (what is carried: the fingers round it, a bag hanging from it)
         if (!auto[sd]) continue;
         const held = gripped[sd] >= frame - 2, c = curl[sd], w = wrap[sd], ease = (a, to) => a + (to - a) * (1 - Math.exp(-dt * (to > a ? 14 : 7)));   // (closing quicker than letting go)
         for (let f = 0; f < 5; f++) { c[f] = ease(c[f], held ? want[sd][f] : RELAX[f] + run * (f ? 1 : .4)); w[f] = ease(w[f], held ? wantW[sd][f] : 0); bend(sd, f, c[f], w[f]); }

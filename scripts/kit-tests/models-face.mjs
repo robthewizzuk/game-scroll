@@ -97,6 +97,14 @@ import assert from 'node:assert/strict';
       assert.ok(MOVES.length === 51 && !still.length && !wrong.length, `all ${MOVES.length} movements move the face (${still.join(', ') || 'none still'}), each side's its own side (${wrong.join(', ') || 'none crossed'})`); f.look(null); f.scan = true; B.head.remove(ahead); }
     put('smile'); const wr = p.mesh?.userData.gsWrinkle ?? f.wr; assert.ok(wr.z > .5 && wr.w > .9 && wr.x < .05, `a smile folds the skin at the eyes' corners and from the nose to the mouth, not the forehead (${wr.toArray().map(v => v.toFixed(2))})`);
     put('surprise'); assert.ok(f.wr.x > .9 && f.wr.y < .05, 'surprise lines the forehead');
+    // blood in the face (gsFlush, drawn by a real face's skin on WebGPU): a blush on in a second or two and off over a few; anger flushes, fear pales;
+    // hard work (the breath's puff) flushes slowly, over half a minute, and stays a while after
+    { const F = f.fl; put(null); f.flush = 1; run(p, 2); const on2 = F.x; f.flush = 0; run(p, 2); const off2 = F.x;
+      assert.ok(on2 > .7 && off2 < on2 * .8 && off2 > .2, `a blush: ${on2.toFixed(2)} after two seconds, ${off2.toFixed(2)} two seconds after it is let go`);
+      run(p, 30); put('angry'); run(p, 3); assert.ok(F.x > .35 && F.z < .05, 'anger flushes the face: ' + F.x.toFixed(2));
+      put('fear'); run(p, 3); assert.ok(F.z > .4, 'fear pales it: ' + F.z.toFixed(2)); put(null);
+      const br = p.rig.breath; if (br) { br.puff = 1; const y0 = F.y; run(p, 5); const y5 = F.y; assert.ok(y5 > y0 + .1 && y5 < .5, `out of breath, the face reddens slowly: ${y5.toFixed(2)} after five seconds`); }
+      assert.equal(p.mesh?.userData.gsFlush ?? F, F, 'on the face\'s mesh for its skin to draw'); }
     put(null); assert.ok(Math.abs(B.jaw.rotation.x) < 1e-3 && B.cornerL.position.distanceTo(R.cornerL) < 1e-4 && B.browL.position.distanceTo(R.browL) < 1e-4, 'and back to rest');
     // eased, never snapped
     f.set('open', 1); p.rig.update(dt); assert.ok(B.jaw.rotation.x > 0 && B.jaw.rotation.x < .03, 'a shape is eased in'); }
