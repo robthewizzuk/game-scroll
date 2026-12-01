@@ -292,6 +292,8 @@ export class Crowd {
         mesh.onAfterRender = (r, sc, cam, g) => { if (lv.held >= 0) { g.instanceCount = lv.held; lv.held = -1; } };
         this.grow(lv, 64); k.levels.push(lv); group.add(mesh);
       }
+      // (the levels held to half a pixel cast as the edge-held one before them: a near member at any of them, and all of them cast)
+      { let b = 0; k.levels.forEach((l, i) => { if (l.px === Infinity) b = i; l.base = b; }); }
       // the shadow body (as each gs.models.human has, shadowBody): every member whose level casts, in the shape after the kind's
       // coarsest own one with its edges held (a person's: about 1,000 triangles), in one material, on a layer only the passes that draw shadow
       // casters see; the levels shown then cast nothing. A member close up went into every shadow map and every part of one
@@ -404,7 +406,7 @@ export class Crowd {
       if (this.lod != null) lv = k.own[Math.max(0, Math.min(k.own.length - 1, this.lod | 0))];
       else { const lo = this.minLod > 0 ? (k.own[Math.min(k.own.length - 1, this.minLod | 0)] ?? 0) : 0; const pr = c.px = px * real; while (lv > lo && (L[lv].tris < want || pr > L[lv].px)) lv--; if (lv > c.lv && c.lv >= lo) { let l2 = lv; while (l2 > c.lv && (L[l2].tris < want * KEEP || pr * HOLD > L[l2].px)) l2--; lv = l2; } }
       c.lv = lv;
-      const T = k.levels[lv]; if (caps && d2 < near2) T.near = true; if (T.n >= T.cap) this.grow(T, Math.max(T.cap * 2, 2 ** Math.ceil(Math.log2(this.list.length))));   // (room for them all at once: a list that grows leaves its old one on the chip)
+      const T = k.levels[lv]; if (caps && d2 < near2) k.levels[T.base].near = true; if (T.n >= T.cap) this.grow(T, Math.max(T.cap * 2, 2 ** Math.ceil(Math.log2(this.list.length))));   // (room for them all at once: a list that grows leaves its old one on the chip)
       // its numbers: where and which way, the two rows and how far between them, how big; its colour; and the same as the last frame drew them
       const a = T.a, o = T.n++ * STRIDE; let rowA, rowB, mix;
       if (c.fade < 1) { const t = c.fade; rowA = c.from; rowB = rowOf(m, p.phase, true); mix = t * t * (3 - 2 * t); }
@@ -421,7 +423,7 @@ export class Crowd {
     I.draws = 0; I.triangles = 0; I.levels.length = 0;
     for (const k of this.kinds) for (let li = 0; li < k.levels.length; li++) {
       const lv = k.levels[li], n = lv.n, a = lv.a; lv.geo.instanceCount = n; lv.mesh.visible = n > 0; I.levels[li] = (I.levels[li] || 0) + n;
-      const cast = this.shadows && (!caps || lv.near), own = cast && !(k.body && HD.shadowBody !== false);   // (with the shadow body it casts for them: below)
+      const cast = this.shadows && (!caps || k.levels[lv.base].near), own = cast && !(k.body && HD.shadowBody !== false);   // (with the shadow body it casts for them: below)
       lv.casts = cast;
       if (lv.mesh.castShadow !== own) { lv.mesh.castShadow = own; lv.mesh.userData.gsMoved++; }
       if (!n) continue;
