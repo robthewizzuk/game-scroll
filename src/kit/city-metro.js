@@ -20,8 +20,8 @@
 // The districts share one crowd of people, one ground painter and one set of lamps, so a district made late costs
 // only its own streets and buildings: the 0.5 s a city takes to make is mostly its people being shaped.
 
-import { Group, Mesh } from 'three';
-import { City, layout, routeOn, roadOn, farColours, cityCrowd, cityFolkNeed, cityWarmers, FACADES, STYLES, LANE, KERB, TIER, Quads, groundAt } from './city.js';
+import { Color, Group, Mesh } from 'three';
+import { City, layout, routeOn, roadOn, farColours, cityCrowd, cityFolkNeed, cityWarmers, FACADES, STYLES, LANE, KERB, TIER, Quads, groundAt, fieldBoxesOf } from './city.js';
 import { MetroCars, MetroPeople } from './city-metro-cars.js';
 import { Ears } from './sound.js';
 import { Skyline, Standins } from './city-far.js';
@@ -193,6 +193,10 @@ export class Metro {
     }
     const S0 = this.districts[0].plan.style, scale = TIER[phoneClass()] ?? .65;
     this.far = far ? new Skyline(view, { bounds: U, seed }, { seed, colours: farColours(S0), street: S0.ground, reach: far === true ? 6000 : +far, floors: S0.floors, tall: S0.tall, water: this.districts.some(d => d.harbour), scale, ground: LAND }) : null;
+    // the level's distance field (gs.hd v.distanceField, field.js): every district's buildings (made or not) and the far stand-ins as
+    // boxes, the land and the roads between under them; on a Next Gen view the field on unless the game set it (as a City)
+    this.shapesOn = over.shapes !== false && !!view.fieldShapes && !!view.placeLamps;
+    if (this.shapesOn) { view.fieldShapes(this); if (view.distanceField === undefined) view.distanceField = true; }
     // every car and person of the big city as one (city-metro-cars.js); the big city's own cars (police, chases) drive anywhere
     this.cars = new MetroCars(this, { fleet: (over.fleet ?? !!view.placeLamps) && traffic > 0, cap: 12 });
     this.people = new MetroPeople(this);
@@ -202,6 +206,12 @@ export class Metro {
     this.start = at || first.city.start;
     this.focus = { x: this.start.x, z: this.start.z ?? this.start.y };
   }
+  /** The big city's shapes for the view's distance field (gs.hd v.fieldShapes): every district's buildings and the far stand-ins. */
+  fieldBoxes() { return this._fieldB ||= fieldBoxesOf(this.districts.map(d => d.plan), [this.far]); }
+  get fieldRev() { return 1; }
+  /** The ground's height under the field: a district's (a hillside's climb), the land and roads between. */
+  fieldGround(x, z) { const d = this.districtAt(x, z, 0); return d ? groundAt(d.plan, x, z) : this.ways.landAt(x, z); }
+  get fieldGroundColour() { return this._fieldG ||= new Color(this.districts[0].plan.style.ground || '#3b3d40'); }
   /** The districts made now (Cities). */
   get cities() { return this.districts.filter(d => d.city).map(d => d.city); }
   /** The made district the player is in, or null on the roads between. */
@@ -213,7 +223,7 @@ export class Metro {
   static ready(o) { return City.ready(o); }
 
   /* ---------- making and letting go of districts ---------- */
-  cityOptions(d, at) { return { ...this.make, ...d.extra, seed: d.plan.seed, blocks: [d.plan.nx, d.plan.nz], style: d.style, centre: d.plan.centre, night: this._night, at: at ? { x: at.x, z: at.z ?? at.y } : null }; }
+  cityOptions(d, at) { return { ...this.make, ...d.extra, shapes: false, seed: d.plan.seed, blocks: [d.plan.nx, d.plan.nz], style: d.style, centre: d.plan.centre, night: this._night, at: at ? { x: at.x, z: at.z ?? at.y } : null }; }
   makeNow(d, at) { const it = City.over(this.view, this.cityOptions(d, at)); let r; while (!(r = it.next()).done); this.made(d, r.value); }
   made(d, city) {
     d.city = city; d.making = null; d.partial = null; d.stand.group.visible = false;
@@ -620,6 +630,7 @@ export class Metro {
   }
   /** Takes the whole city out of the scene and frees it. */
   dispose() {
+    if (this.shapesOn) { this.view.fieldShapes(this, false); this.shapesOn = false; }
     for (const d of this.districts) { if (d.city) d.city.dispose(); d.city = null; d.making = null; d.stand.dispose(); }
     this.cars.dispose(); for (const d of this.districts) { d.partial?.dispose(); d.partial = null; }
     this.making = null; for (const b of [this.floorBody].flat()) b?.remove?.(); this.floorBody = null; this.water?.dispose(); this.sea?.dispose(); this.waysBody?.remove?.(); this.waysBody = null;
