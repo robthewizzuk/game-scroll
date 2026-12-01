@@ -31,6 +31,7 @@ import { sendUsed } from './gpu.js';
 import { ORIGIN } from './origin.js';
 import { built } from './prof.js';
 import { FROND } from './looks.js';
+import { gratingLook } from './hd3d-gpu-grating.js';
 import { SkyGpu, SKY, skyAt, cloudShadeAt, knee, cloudKnee } from './hd3d-gpu-sky.js';
 export { SKY };
 import { eachShown, listPipeline, RIDE, BODY_LAYER } from './scene-list.js';
@@ -45,7 +46,7 @@ import { seeded } from './models/materials.js';
 import { compileGraph, graphMeta } from './models/graph.js';
 import { oitPass } from 'three/examples/jsm/tsl/display/OITPassNode.js';
 import { dropsNode, DROPS_N } from './lens-drops.js';
-import { BLOOM, bloomOver, flareGhosts, STREAK_TAPS } from './bloom.js';
+import { BLOOM, bloomOver, flareGhosts, STREAK_TAPS, starNode, starHot } from './bloom.js';
 import { SeaFFT } from './sea-gpu.js';
 import { ssgi } from 'three/examples/jsm/tsl/display/SSGINode.js';
 import { vxgi } from 'three/examples/jsm/lighting/vxgi/VXGINode.js';
@@ -749,6 +750,8 @@ export const gpuLooks = {
   carglass: (m, s, o) => carGlassLook(m, s, o, { afterColor, live }),
   // gs.city's ground paint (ground-paint.js, ground-paint-gpu.js): the ground read from the pictures painted round the camera
   groundpaint: (m, s, o) => groundPaintLook(m, s, o, { live }),
+  // hd3d.js pbr grating: scratch glints, the spectra of grooves and scratches added to each light's sum (hd3d-gpu-grating.js)
+  grating: (m, s) => gratingLook(m, s?.grating),
   // hd3d.js pbr glass: { thin: true }: what's behind shows less edge on, to a mirror (THIN_GLASS there)
   thinglass(m) {
     const c = float(1).sub(abs(dot(normalView, positionViewDirection)));
@@ -2481,23 +2484,35 @@ function bloomChain(src, aoF, P = HALF4) {
     if (sizes) ST.setSize(...sizes[Math.min(2, N - 1)]);
     return ST;
   };
+  // v.star's spikes (bloom.js starPlan): the hot points (what is far over the threshold, gathered from the picture itself at a
+  // quarter of the screen: bloom.js starHot says why), then read along each spike's line at that size; made the first time
+  // the final pass asks (only with a star on)
+  let SR = null, SH = null; const hotPx = uniform(new Vector2(1, 1));
+  const star = (pl, len, turn, aspect) => {
+    if (SR) return SR;
+    SH = rtt(hdrOut(vec4(starHot(src, M[Math.min(3, N - 1)], uv(), hotPx, aoF), 1), P), 1, 1, P); SH.renderTarget.gsPart = 'bloom';
+    SR = rtt(hdrOut(vec4(starNode(pl, SH, uv(), len, turn, aspect), 1), P), 1, 1, P); SR.renderTarget.gsPart = 'bloom';
+    if (sizes) { const z = sizes[Math.min(1, N - 1)]; SH.setSize(...z); SR.setSize(...z); }
+    return SR;
+  };
   return {
     out,
     // (the second level grown back up: the softer bloom, read by v.flare's ghosts; hd3d.js FinalPass tBloom1)
     wide: Us[1] || M[1],
-    streak,
+    streak, star,
     size(w, h, scale) {
       // the same sizes as FinalPass.setSize: the tier's scale, then halving
       let bw = Math.max(1, Math.round(w * scale)), bh = Math.max(1, Math.round(h * scale));
       const sz = [];
       for (let i = 0; i < N; i++) { sz.push([bw, bh]); bw = Math.max(1, bw >> 1); bh = Math.max(1, bh >> 1); }
-      if (this.key === `${w}x${h}x${scale}`) return; this.key = `${w}x${h}x${scale}`; sizes = sz; ST?.setSize(...sz[Math.min(2, N - 1)]);
+      if (this.key === `${w}x${h}x${scale}`) return; this.key = `${w}x${h}x${scale}`; sizes = sz; ST?.setSize(...sz[Math.min(2, N - 1)]); SR?.setSize(...sz[Math.min(1, N - 1)]); SH?.setSize(...sz[Math.min(1, N - 1)]);
+      { const z = sz[Math.min(1, N - 1)]; hotPx.value.set(.25 / z[0], .25 / z[1]); }
       px[0].value.set(.5 / w, .5 / h);
       for (let i = 0; i < N; i++) { nodes[i].setSize(sz[i][0], sz[i][1]); if (i) px[i].value.set(1 / sz[i - 1][0], 1 / sz[i - 1][1]); }
       for (let i = 0; i < N - 1; i++) upPx[i].value.set(.5 / sz[i + 1][0], .5 / sz[i + 1][1]);
       for (let i = 1; i < N - 1; i++) Us[i].setSize(sz[i][0], sz[i][1]);
     },
-    dispose() { for (const n of [...nodes, ...Us, ST]) n?.renderTarget?.dispose(); },
+    dispose() { for (const n of [...nodes, ...Us, ST, SR, SH]) n?.renderTarget?.dispose(); },
   };
 }
 // How bright each part of the screen is on the whole, for the OLED dimming (hd3d.js FINAL_EFFECTS oled): the picture
@@ -3296,6 +3311,8 @@ export class GpuChain {
       // v.film (hd3d.js FinalPass setFilm): lens fringing, the grain's brightness, clumps and colour, flicker; halation and streaks
       fringe: uniform(.012), gLum: uniform(0), gSize: uniform(1), gCol: uniform(0), flick: uniform(0),
       hal: uniform(0), streak: uniform(0), streakLen: uniform(.2), halTint: uniform(new Vector3(1, .3, .1)), streakTint: uniform(new Vector3(.35, .55, 1)),
+      // v.star (bloom.js starPlan): the spikes' strength, length (a part of the height), turn (radians), tint
+      starK: uniform(0), starLen: uniform(.15), starTurn: uniform(0), starTint: uniform(new Vector3(1, 1, 1)),
     };
     // volumetric light and motion blur (hd3d.js VOL and MB: the same numbers, from beamsFrame and blurFrame)
     this.V = {
@@ -3315,12 +3332,12 @@ export class GpuChain {
     // gs.fx3d's screen effects (hd3d-gpu-fx.js): the slots they take in the chain, and reflections (v.reflect())
     this.fxSlots = []; this.fxR = []; this.fxN = []; this.fxK = 1; this.xKey = ''; this.reflOn = false; this.tracer = null; this.lampTr = null;
   }
-  build(aoOn, smooth, msaa, s2 = false, dofOn = false, shaftsOn = false, live = false, s1 = false, volOn = false, mbOn = false, mrtOn = false, tone = 'aces', lutOn = false, oitOn = false, flareOn = false, giOn = false, spreadOn = false, dropsOn = false, lensOn = false, filmOn = false, skinOn = false) {
-    const key = `${aoOn}|${smooth}|${msaa}|${this.clear}|${s2}|${dofOn}|${shaftsOn}|${live}|${s1}|${volOn}|${mbOn}|${mrtOn}|${tone}|${lutOn}|${oitOn}|${flareOn}|${giOn}|${spreadOn}|${dropsOn}|${lensOn}|${filmOn}|${skinOn}|${halfKey()}|${this.aoBack}|${SHARE.on}|${HDR_SMALL.on}`;
+  build(aoOn, smooth, msaa, s2 = false, dofOn = false, shaftsOn = false, live = false, s1 = false, volOn = false, mbOn = false, mrtOn = false, tone = 'aces', lutOn = false, oitOn = false, flareOn = false, giOn = false, spreadOn = false, dropsOn = false, lensOn = false, filmOn = false, skinOn = false, starOn = null) {
+    const key = `${aoOn}|${smooth}|${msaa}|${this.clear}|${s2}|${dofOn}|${shaftsOn}|${live}|${s1}|${volOn}|${mbOn}|${mrtOn}|${tone}|${lutOn}|${oitOn}|${flareOn}|${giOn}|${spreadOn}|${dropsOn}|${lensOn}|${filmOn}|${skinOn}|${halfKey()}|${this.aoBack}|${SHARE.on}|${HDR_SMALL.on}|${starOn ? starOn.key : ''}`;
     const TM = TONE[tone] ?? ACESFilmicToneMapping;
     if (key === this.key) return;
     // (for the frame lab: what changed since the chain was last built, when it is built again)
-    const NAMES = ['ao', 'smooth', 'msaa', 'clear', 'sgsr2', 'depth of field', 'shafts', 'live', 'sgsr1', 'volumetric light', 'motion blur', 'motion pictures', 'tone', 'lut', 'oit', 'flare', 'bounce light', 'spread', 'lens drops', 'lens', 'film', 'skin', 'half', 'ao on bounce'];
+    const NAMES = ['ao', 'smooth', 'msaa', 'clear', 'sgsr2', 'depth of field', 'shafts', 'live', 'sgsr1', 'volumetric light', 'motion blur', 'motion pictures', 'tone', 'lut', 'oit', 'flare', 'bounce light', 'spread', 'lens drops', 'lens', 'film', 'skin', 'half', 'ao on bounce', 'shared pictures', 'small hdr', 'star'];
     if (this.builtKey) {
       const a = this.builtKey.split('|'), b = key.split('|'), why = NAMES.filter((n, i) => a[i] !== b[i]);
       if (this.builtX !== this.xKey) why.push('screen effects or reflections');
@@ -3594,6 +3611,8 @@ export class GpuChain {
         col = col.add(this.bloomN.out.mul(U.halTint).mul(U.hal));
         col = col.add(this.bloomN.streak(U.streakLen).sample(uv).rgb.mul(U.streakTint).mul(U.streak));
       }
+      // lens starbursts (v.star): the iris's diffraction spikes round lamps and headlights (bloom.js starPlan; hd3d.js FINAL_EFFECTS star)
+      if (starOn) col = col.add(this.bloomN.star(starOn, U.starLen, U.starTurn, U.aspect).sample(uv).rgb.mul(U.starTint).mul(U.starK).mul(this.bloomK));
       // lens flare (v.flare): faint soft ghosts of what blooms, and the lens dirt lit by it (bloom.js; hd3d.js FINAL_EFFECTS flare)
       if (flareOn) {
         const F = this.F, bl = this.bloomN.out.mul(this.bloomK), fl = flareGhosts(this.bloomN.wide, this.bloomK, uv, F);
@@ -3704,7 +3723,7 @@ export class GpuChain {
     const fx = !this.clear && o.ao > 0;
     this.aoBack = fx && o.aoBack !== false; this.fieldK = fx ? o.fieldShade || 0 : 0;   // (the distance field's shade laid into it: aoScene)
     this.s2Net = o.s2Net || null;
-    this.build(fx, !!o.smooth && !f, o.msaa, f ? (o.s2Plain ? 'plain' : (o.s2Net ? 'net:' + o.s2Net.id : 'hand') + '#' + s2Shape(f.fsr)) : false, !this.clear && !!o.dofOn, !this.clear && !!o.shaftsOn, live, s1, !this.clear && !!o.volOn, !this.clear && !!o.mbOn, !!o.mrt, o.tone, !this.clear && !!o.lut, !this.clear && !!o.oit, !this.clear && !!o.flare, fx && o.gi ? o.gi.kind : false, fx && o.spread ? o.spread : false, !this.clear && !!o.drops, fx && !!o.lensOn, !this.clear && !!o.film && o.bloom > 0 && o.bloomScale > 0 && (o.film.halation > 0 || o.film.streaks > 0), fx && !!o.skin && !!this.cam.isPerspectiveCamera);
+    this.build(fx, !!o.smooth && !f, o.msaa, f ? (o.s2Plain ? 'plain' : (o.s2Net ? 'net:' + o.s2Net.id : 'hand') + '#' + s2Shape(f.fsr)) : false, !this.clear && !!o.dofOn, !this.clear && !!o.shaftsOn, live, s1, !this.clear && !!o.volOn, !this.clear && !!o.mbOn, !!o.mrt, o.tone, !this.clear && !!o.lut, !this.clear && !!o.oit, !this.clear && !!o.flare, fx && o.gi ? o.gi.kind : false, fx && o.spread ? o.spread : false, !this.clear && !!o.drops, fx && !!o.lensOn, !this.clear && !!o.film && o.bloom > 0 && o.bloomScale > 0 && (o.film.halation > 0 || o.film.streaks > 0), fx && !!o.skin && !!this.cam.isPerspectiveCamera, !this.clear && o.bloom > 0 && o.bloomScale > 0 && o.star ? o.star.plan : null);
     // (spread over frames: the camera this frame and last, before anything is drawn; stirred when a shadow map was drawn
     // again or the volumetric light's light moved, which change the picture though the camera didn't)
     if (this.spread) {
@@ -3752,6 +3771,7 @@ export class GpuChain {
       fxFrame(this, o.w, o.h, k); if (o.refl) { reflFrame(this, o.w, o.h, rs * k); if (this.tracer) TR.traceFrame(this, o.w, o.h, rs, { cut: !!o.cut, f, ref: o.refl.ref || 0 }); }
       if (this.lmG) TR.lampFrame(this, o.w, o.h, { cut: !!o.cut, f, show: o.lampShow || 0 });
       if (o.drops) { const D = this.D, v = o.drops.vecs; for (let i = 0; i < DROPS_N; i++) D.drops.array[i].copy(v[i]); D.dropN.value = o.drops.count; }
+      if (o.star) { U.starK.value = o.star.strength; U.starLen.value = o.star.length; U.starTurn.value = o.star.turn; U.starTint.value.copy(o.star.tint); }
       if (o.flare) { const F = this.F, f = o.flare; F.tint.value.copy(f.tint); F.th.value = f.threshold; F.sp.value = f.spacing; F.fade.value = f.fade; F.k.value = f.strength; F.dk.value = f.dirt; F.dirt.value = f.dirtTex; }
       if (this.lutN) { this.lutN.lutNode.value = o.lut; this.lutN.size.value = o.lut.image.width; U.lutK.value = Math.min(1, o.lutK ?? 1); }
       if (this.lensN) this.lensN.set(o.lensL, o.near, o.far, o.h);

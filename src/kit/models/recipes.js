@@ -252,9 +252,10 @@ export const RECIPES = {
       return { col: O.mixc(O.mulc(k.colour, O.add(.72, O.mul(lug, .4))), k.grime, O.mul(dirt, .45)), rough: O.add(O.mix(.5, .28, lug), O.mul(dirt, .35)), metal: O.sub(1, O.mul(dirt, .7)), h: O.add(.3, O.mul(lug, .6)) };
     },
   },
-  // brushed steel or aluminium: fine straight lines along x, a soft sheen across them
+  // brushed steel or aluminium: fine straight lines along x, a soft sheen across them, and on WebGPU the faint rainbow
+  // fans a lamp throws across the lines (hd3d.js pbr grating; grating: false on the material leaves them off)
   brushed: {
-    metal: true, P: 4, look: { colour: '#c3c7cb' },
+    metal: true, P: 4, look: { colour: '#c3c7cb' }, grating: { pattern: 'brushed', strength: .5 },
     f(O, p, k) {
       const l = O.noise(O.scale(p, 1, 128), 4, 1), l2 = O.noise(O.scale(p, 2, 64), 8, 2), sm = O.fbm(p, 4, 3, 3);
       return { col: O.mulc(k.colour, O.add(.86, O.add(O.mul(l, .1), O.mul(sm, .06)))), rough: O.add(.22, O.add(O.mul(l2, .12), O.mul(sm, .1))), metal: 1, h: O.add(.5, O.mul(l, .08)) };

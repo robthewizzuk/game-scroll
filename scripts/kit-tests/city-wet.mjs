@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 {
   const t0 = performance.now();
   const { layout, Quads, buildBuilding, City } = await import('../../src/kit/city.js');
-  const { gutterGeometry } = await import('../../src/kit/city-wet.js');
+  const { gutterGeometry, oilGeometry } = await import('../../src/kit/city-wet.js');
   const { Metro } = await import('../../src/kit/city-metro.js');
   const p = layout({ seed: 7, blocks: [4, 4], style: 'downtown' }), sea = layout({ seed: 7, blocks: [4, 4], style: 'beach' });
   // the buildings' lights and awnings, made as each is built
@@ -35,7 +35,7 @@ import assert from 'node:assert/strict';
   assert.ok(deck && Math.abs(deck.dist - 28) < 1e-6 && deck.point.y === 12, 'the rain stops on a bridge');
   assert.equal(Metro.prototype.ray.call({ ...metro, ways: { ...metro.ways, landAt: () => 11 } }, { x: 0, y: 40, z: 0 }, { x: 0, y: -1, z: 0 }), null, 'not on a road on the land');
   // the gutters: a strip each side of every road, facing up, along the kerb inside the road
-  const g = gutterGeometry(p), P = g.attributes.position.array, N = g.attributes.normal.array, tris = P.length / 9;
+  const GUTTER_TOP = .014, g = gutterGeometry(p), P = g.attributes.position.array, N = g.attributes.normal.array, tris = P.length / 9;
   const roads = p.edges.filter(e => e.dx >= 0 && e.dz >= 0).length;
   assert.ok(tris >= roads * 2 * 2 * .8, `two strips a road (${tris} triangles for ${roads} roads)`);
   for (let i = 0; i < P.length; i += 9) {
@@ -43,5 +43,14 @@ import assert from 'node:assert/strict';
     assert.ok(az * bx - ax * bz >= -1e-9, 'gutter triangles face up'); assert.ok(P[i + 1] > 0 && P[i + 1] < .05 && N[i / 3 * 3 + 1] === 1, 'on the road, normals up');
     assert.ok(!p.buildings.some(b => P[i] > b.x0 && P[i] < b.x1 && P[i + 2] > b.z0 && P[i + 2] < b.z1), 'not in a building');
   }
-  console.log(`city wet night: ${tubes} neon tube lights, ${signs} sign lights, ${awnings} awnings that keep the rain off, a bridge's deck, ${tris} gutter triangles ok (${(performance.now() - t0).toFixed(0)} ms)`);
+  // oil on the road where cars wait (a thin film's colours: three's iridescence), in the lanes before each junction
+  const og = oilGeometry(p), OP = og.attributes.position.array, ON = og.attributes.normal.array, oils = OP.length / 18;
+  assert.ok(og.attributes.uv && og.attributes.uv1 && oils >= roads * 2 && oils <= roads * 2 * 2 * 2 * 2, `oil patches before the junctions (${oils} for ${roads} roads)`);
+  const inRoad = (x, z) => p.edges.some(e => { const A = p.nodes[e.a], B = p.nodes[e.b], h = e.width / 2; return e.axis === 'x' ? Math.abs(z - A.z) < h && x > Math.min(A.x, B.x) && x < Math.max(A.x, B.x) : Math.abs(x - A.x) < h && z > Math.min(A.z, B.z) && z < Math.max(A.z, B.z); });
+  for (let i = 0; i < OP.length; i += 9) {
+    const ax = OP[i + 3] - OP[i], az = OP[i + 5] - OP[i + 2], bx = OP[i + 6] - OP[i], bz = OP[i + 8] - OP[i + 2];
+    assert.ok(az * bx - ax * bz >= -1e-9 && ON[i / 3 * 3 + 1] === 1 && OP[i + 1] > GUTTER_TOP && OP[i + 1] < .05, 'oil lies on the road, facing up, just over the gutters');
+    assert.ok(inRoad(OP[i], OP[i + 2]), 'oil only on the road');
+  }
+  console.log(`city wet night: ${tubes} neon tube lights, ${signs} sign lights, ${awnings} awnings that keep the rain off, a bridge's deck, ${tris} gutter triangles, ${oils} oil patches ok (${(performance.now() - t0).toFixed(0)} ms)`);
 }
