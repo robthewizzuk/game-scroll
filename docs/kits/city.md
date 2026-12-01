@@ -128,6 +128,12 @@ Made-up cities: streets, lit buildings with rooms to walk into, traffic and peop
   polishes every lane where the wheels run and leaves oil where cars wait; the road paint gets square covers and patches
   where the road was dug up. `busy` thins all of it on a slower phone.
 - **Tests run as a low phone.** Headless Chromium draws with SwiftShader, which `phoneClass()` calls low: pin `speed.klass = 'high'` in a test page to see what a good phone sees (the facade pictures, skins).
+- **The distance field (`shapes`, default true).** A City gives the view's distance field (`v.distanceField`, hd.md)
+  its buildings' parts and the far skyline's walls as boxes (`fieldBoxesOf` in city.js, the colour from each facade's wall
+  or glass) and the ground (`hy`), and turns the field on unless the game set `v.distanceField`. A `CityMetro` gives every
+  district's plan and its own skyline and ground (its districts are made with `shapes: false`). On a PC or the Ally this
+  brings far soft shadows past the sun's map, darker deep streets and the sunlit street's bounce on the walls. People,
+  cars and props are not in it.
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 

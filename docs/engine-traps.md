@@ -253,6 +253,11 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   `[object Object]` into its WGSL (the pipeline is refused and the thing is not drawn). Ground paint's `gsGroove` did
   this to the second `City` made on a view (its road is a clone of the shared asphalt, painted by the first city):
   read such keys only when `.isNode` (hd3d-gpu.js `gpuWet`), or set them again on the clone.
+- A march through a 3D picture that picks its level with a chain of `If`s, each holding its own `texture3D(...).sample()`,
+  inside a `Loop` (the distance field's bounce rays, `field-gpu.js`) is a shader SwiftShader (the test machine's chip) never
+  finishes compiling: memory climbed 70 MB a second until the machine's 16 GB ran out, with only 6 steps, while the WGSL was
+  only 39 KB with one 3D picture bound. Pick the level with `select`s and read once, and read what a hit needs (its colour,
+  its slope) once after the loop, not in a branch inside it. A real chip pays for the branches too.
 ## Real surface detail on pieces built apart
 
 `land.rocks()` makes its rock in pieces, and each piece's relief is built on its own (`relief-build.js` `lockBorder`).
