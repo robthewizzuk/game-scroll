@@ -33,6 +33,9 @@ import assert from 'node:assert/strict';
   assert.equal(liveBounceKind(lb), 'screen'); assert.equal(liveBounceKind(lb, false), 'screen'); assert.equal(liveBounceKind(lb, true), null, 'not on top of the traced light');
   assert.equal(liveBounceKind({ kind: 'traced', fallback: 'voxel' }), 'voxel'); assert.equal(liveBounceKind({ kind: 'traced', fallback: 'traced' }), null);
   assert.equal(liveBounceKind('screen', true), 'screen', 'a game that asked for the screen\'s has it either way');
+  // screen-space radiance cascades: asked outright, or as the traced grid's stand-in (phones, where rays aren't traced)
+  assert.equal(liveBounceKind('cascades'), 'cascades'); assert.equal(liveBounceKind({ kind: 'cascades', spacing: 12 }), 'cascades'); assert.equal(liveBounceKind('cascades', true), 'cascades');
+  assert.equal(liveBounceKind({ kind: 'traced', fallback: 'cascades' }), 'cascades'); assert.equal(liveBounceKind({ kind: 'traced', fallback: 'cascades' }, true), null);
   console.log('gs.hd live bounce light: traced draws the screen\'s only as a named stand-in ok');
 }
 

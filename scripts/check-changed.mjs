@@ -35,7 +35,7 @@ const PARTS = {
   // the Worker and the licence list: the guards' mutation check
   guards: 'workers/hearts/|src/licences\\.js|scripts/(licence-check|mutants)\\.mjs',
   // the 3D kit's WebGPU path, SGSR 2, frame pacing, shaders made ahead and their checks
-  gpu3d: 'src/kit/(hd3d|hd3d-gpu|hd3d-gpu-motion|hd3d-gpu-trace|trace-guard|sgsr2|speed|particles-gpu|power|gpu|toon3d|bloom|props)\\.js|src/detail-(tour|scenes)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops|trees|plants)\\.js|src/kit/(pipes|texts)\\.js|scripts/(upscale-compare|close-up|look-compare|gpu-loss|shader-replay|texts-check)',
+  gpu3d: 'src/kit/(hd3d|hd3d-gpu|hd3d-gpu-motion|hd3d-gpu-trace|hd3d-gpu-cascades|trace-guard|sgsr2|speed|particles-gpu|power|gpu|toon3d|bloom|props)\\.js|src/detail-(tour|scenes)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops|trees|plants)\\.js|src/kit/(pipes|texts)\\.js|scripts/(upscale-compare|close-up|look-compare|gpu-loss|shader-replay|texts-check)',
   // gs.models.generate and what it builds with: the generated things drawn on both renderers (scripts/gen3d-model/look-check.cjs)
   gen3d: 'src/kit/models/(generate|gen-features|gen-model|gen-things|gen-change|gen-detail|gen-words|assemble|sculpt|sculpt-arrays|sculpt-store|solid|icon|graph|materials|recipes|recipe-paint|ops|props|props-yard|weapons|vehicles|buildings|castle|trees|creature|creature-shapes|fur)\\.js|src/kit/(hd3d|hd3d-gpu|job-worker|props)\\.js|scripts/gen3d-model/',
   // the upscalers on WebGPU

@@ -42,6 +42,8 @@
 //   embers   light from effects (hd3d.js flash, lamps.js lampLightAt, sunmask-gpu.js gasSunAt): a works yard at dusk with a burning drum,
 //            sparks, a turret firing, blasts and smoke: once lighting nothing, then lighting the yard, the smoke lit by the lamps, the
 //            drum's smoke shading the ground from the low sun (WebGPU)
+//   grove    leaves as solid shapes (src/kit/models/solid-cards.js, HD.solidLeaves): a walk under a mixed wood of broadleaf trees, palms,
+//            ferns and flowers, ivy over a cottage: once with the leaves as cut-out cards (alphaTest), then cut to their pictures' outlines
 //   opencity everything an open-city game asks for at once (gs.city, gs.sky Weather, gs.physics3d): a drive across a city of ten blocks
 //            a side behind a car: at midday, at night in the rain, then chased by three cars with the city solid in physics; each
 //            system's time a frame and the city's memory are told, for the budgets in docs/open-city.md
@@ -1918,6 +1920,50 @@ function stick({ gs, size }) {
   };
 }
 
+/* ---------- grove: leaves as solid shapes ---------- */
+function grove({ gs, HD, size }) {
+  const T = gs.THREE, n = Math.max(3, Math.round(8 * Math.sqrt(size))), GAP = 6, span = n * GAP, { v, sun } = view(gs, 260, .004), was = HD.solidLeaves;
+  sun.position.set(-.6, .8, .35).normalize().multiplyScalar(80);
+  const ground = new T.Mesh(new T.PlaneGeometry(span + 80, span + 80).rotateX(-Math.PI / 2), gs.hd.pbr('#6f7a4a', { rough: .95 })); ground.receiveShadow = true; v.scene.add(ground);
+  // a mixed wood: broadleaf trees, palms and the plants under them, and a cottage with ivy over its walls; two of each kind (two seeds), placed
+  // the same each time, so the two sets are the same wood: once with the leaves as cut-out cards, once as solid shapes
+  const KINDS = ['oak', 'ash', 'aspen', 'bush', 'palm', 'fan', 'fern', 'banana', 'taro', 'fern', 'bush', 'flowers'];
+  const rnd = (i, k) => { const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return x - Math.floor(x); };
+  const house = new T.Mesh(new T.BoxGeometry(6, 4.5, 5).translate(0, 2.25, 0), gs.models.material('brick', { repeat: [3, 2] })); house.castShadow = house.receiveShadow = true; v.scene.add(house); house.updateMatrixWorld();
+  const sets = {}, tris = {};
+  for (const key of ['cut', 'solid']) {
+    HD.solidLeaves = key === 'solid';
+    const g = new T.Group(); g.visible = false; v.scene.add(g); sets[key] = g;
+    for (let i = 0; i < n * n; i++) {
+      const x = (i % n + .5) * GAP - span / 2 + (rnd(i, 1) - .5) * GAP * .6, z = (Math.floor(i / n) + .5) * GAP - span / 2 + (rnd(i, 2) - .5) * GAP * .6;
+      if (Math.abs(x) < 6 && Math.abs(z) < 6) continue;   // (the cottage's clearing)
+      const p = gs.models.tree(KINDS[i % KINDS.length], { seed: i % 2 }); p.position.set(x, 0, z); p.rotation.y = rnd(i, 3) * 6.28; g.add(p);
+    }
+    g.add(gs.models.ivy(house, { seed: 1, length: 6, roots: 12 }));
+    let t = 0, leaf = 0; g.traverse(o => { if (!o.isMesh) return; const k = trisOf(o.geometry) * (o.isInstancedMesh ? o.count : 1); t += k; if (/leaves|flowers|moss/.test(o.name)) leaf += k; });
+    tris[key] = { all: t, leaf };
+  }
+  HD.solidLeaves = was;
+  let shown = null;
+  const show = key => async draw => { shown = key; for (const k in sets) sets[k].visible = k === key; v.shadowsDirty?.(); for (let i = 0; i < 4; i++) await draw(); return null; };
+  const ahead = new T.Vector3();
+  return {
+    v, holds: `${n * n} trees and plants of ${KINDS.length - 2} kinds and ivy over a cottage: leaves of ${num(tris.cut.leaf)} triangles as cards, ${num(tris.solid.leaf)} as solid shapes`,
+    modes: [
+      { key: 'cut', name: 'leaves as cut-out cards', enter: show('cut') },
+      { key: 'solid', name: 'leaves as solid shapes', enter: show('solid') },
+    ],
+    // a walk round the wood at 1.5 metres a second, under the trees, looking a little ahead and up into the leaves
+    path(t, cam) {
+      const R = span * .32, a = t * 1.5 / R;
+      cam.position.set(Math.cos(a) * R, 1.7, Math.sin(a) * R); ahead.set(Math.cos(a + .6) * R * .7, 2.2 + 1.2 * Math.sin(t * .4), Math.sin(a + .6) * R * .7);
+      cam.lookAt(ahead); cam.updateMatrixWorld(); sun.follow(cam.position.x, 0, cam.position.z);
+    },
+    tell() { return shown ? `${num(tris[shown].all)} triangles in the wood, ${num(tris[shown].leaf)} of them leaves` : null; },
+    dispose() { HD.solidLeaves = was; clear(v); },
+  };
+}
+
 export const SCENES = [
   ['valley', 'Valley', 'cluster detail', valley],
   ['forest', 'Forest', 'detail for copies', forest],
@@ -1943,4 +1989,5 @@ export const SCENES = [
   ['embers', 'Embers', 'light from fire, sparks and explosions, lamp-lit smoke, smoke\'s shadow', embers],
   ['stick', 'Stick', 'starts, stops and turns: the walk blended by speed against motion matching', stick],
   ['opencity', 'Open city', 'everything an open-city game asks for at once: the city to the horizon, traffic, people, night, rain, a chase in physics', opencity],
+  ['grove', 'Grove', 'leaves as solid shapes against cut-out cards (a phone chip\'s early depth test kept on)', grove],
 ];

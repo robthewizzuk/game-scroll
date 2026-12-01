@@ -366,25 +366,48 @@ const PART_GLSL = (h, cap = '1.') => `
       vec2 ln = (pk.rg * 2. - 1.00392) * step(.5, pk.a); float up = smoothstep(0., lkPartK.y, ${h}) * ${cap};
       sw.xz += ln * lkPartK.x * up; sw.y -= length(ln) * lkPartK.x * up * .35; }
 #endif`;
+// Solid leaves (solid-cards.js) grow when they are small on screen, as a cut-out's outline holds up in the picture's small
+// copies (the alpha lifted above): each point of a solid leaf carries lkGrow, where a texel out of its outline lies (in the
+// card's metres), and moves out by half of each pixel past one texel it covers there, to at most 10 texels. So a palm's
+// leaflets stay a pixel wide far off and the crown keeps its fill, where drawn as they are they thinned to a sparse dust.
+// (lkScreen: the height in pixels of what is being drawn; an orthographic camera's pixel is the same size everywhere)
+const GROW_HEAD = '\n#ifdef LK_GROW\nattribute vec3 lkGrow; uniform float lkScreen;\n#endif';
+const GROW_GLSL = `
+#ifdef LK_GROW
+    { vec3 gw = lkGrow;
+#ifdef USE_INSTANCING
+      gw = mat3(instanceMatrix) * gw;
+#endif
+      gw = mat3(modelViewMatrix) * gw; float tx = max(length(gw), 1e-7), px = (projectionMatrix[2][3] < -.5 ? -mvPosition.z : 1.) * 2. / (projectionMatrix[1][1] * lkScreen);
+      mvPosition.xyz += gw * min(.5 * max(px / tx - 1., 0.), 10.); }
+#endif
+    `;
+/** The pixels-high uniform solid leaves grow by (looks.leaves / fronds grow), set from the renderer before they draw. */
+export function growScreen(u, r) { const t = r?.getRenderTarget?.(); u.value = t ? t.height : r?.domElement ? r.domElement.height : u.value; }
+// a look grows its solid leaves (option grow: a shared { value } of the pixels high drawn, or true)
+function growOf(m, U, grow) {
+  if (!grow) return;
+  U.lkScreen = uni(grow === true ? 1080 : grow); m.defines ||= {}; m.defines.LK_GROW = ''; m.needsUpdate = true;
+}
 // the field a look's material reads (null: none): its picture, where its square lies, and the define that turns the code on
 function partOf(m, U, field) {
   U.lkPart.value = field ? field.texture : null; if (field) U.lkPartAt.value = field.where;
   const had = !!m.defines && 'LK_PART' in m.defines; if (!!field !== had) { m.defines ||= {}; if (field) m.defines.LK_PART = ''; else delete m.defines.LK_PART; m.needsUpdate = true; }
 }
 
-function leaves(m, { time = 0, wind = .6, sun = new Vector3(0, 1, 0), sway = .012, above = 2, glow = .6, atlas = [1024, 512], part = null, push = [.35, 1.2] } = {}) {
+function leaves(m, { time = 0, wind = .6, sun = new Vector3(0, 1, 0), sway = .012, above = 2, glow = .6, atlas = [1024, 512], part = null, push = [.35, 1.2], grow = null } = {}) {
   const W = wind?.uniforms?.lkWindDir ? wind.uniforms : null;
   const U = { lkTime: uni(time), lkWind: W ? W.lkWind : uni(wind), lkWindDir: W ? W.lkWindDir : uni(new Vector2()), lkSun: uni(sun), lkSway: uni(new Vector2(sway, above)), lkGlow: uni(glow), lkAtlas: uni(new Vector2(...atlas)),
     lkPart: uni(null), lkPartAt: uni(new Vector4()), lkPartK: uni(new Vector2(...push)) };
   lookPatch(m, 'leaves', spec('leaves', {
     uniforms: U, world: true,
     vertex: {
-      head: 'uniform float lkTime, lkWind; uniform vec2 lkSway, lkWindDir;' + PART_HEAD,
+      head: 'uniform float lkTime, lkWind; uniform vec2 lkSway, lkWindDir;' + PART_HEAD + GROW_HEAD,
       after: { project_vertex: `  { vec3 wp = transpose(mat3(viewMatrix)) * (mvPosition.xyz - viewMatrix[3].xyz) + gsOrigin;
     float hh = max(position.y - lkSway.y, 0.), ph = wp.x * .19 + wp.z * .23;
     vec3 sw = vec3(sin(lkTime * 1.7 + ph) + sin(lkTime * 3.1 + ph * 2.3) * .3, 0., cos(lkTime * 1.3 + ph * 1.4)) * lkWind * hh * lkSway.x;
     sw.xz += lkWindDir * lkWind * hh * lkSway.x * (1.2 + .6 * sin(lkTime * .9 + ph * .5));   // a lean downwind (none without a Wind)${PART_GLSL('position.y')}
-    mvPosition.xyz += mat3(viewMatrix) * sw; gl_Position = projectionMatrix * mvPosition; }` },
+    mvPosition.xyz += mat3(viewMatrix) * sw;${GROW_GLSL}gl_Position = projectionMatrix * mvPosition; }` },
     },
     fragment: {
       head: 'uniform vec3 lkSun; uniform float lkGlow; uniform vec2 lkAtlas;',
@@ -395,7 +418,7 @@ function leaves(m, { time = 0, wind = .6, sun = new Vector3(0, 1, 0), sway = .01
       },
     },
   }));
-  if (part) partOf(m, U, part);
+  growOf(m, U, grow); if (part) partOf(m, U, part);
   return { uniforms: U, part: f => partOf(m, U, f) };
 }
 
@@ -467,14 +490,14 @@ vec3 lkFrondSway(vec3 v, float a, float id, float len, float t, float wind, vec2
  * and push ([metres a leaf's tip is pushed, how far along a leaf (metres) it gets all of that]; nothing above
  * 2.6 m, out of a passer-by's reach). Returns { uniforms, part(field) }.
  */
-function fronds(m, { time = 0, wind = .6, sun = new Vector3(0, 1, 0), sway = .08, glow = .5, atlas = [128, 256], part = null, push = [.4, 1] } = {}) {
+function fronds(m, { time = 0, wind = .6, sun = new Vector3(0, 1, 0), sway = .08, glow = .5, atlas = [128, 256], part = null, push = [.4, 1], grow = null } = {}) {
   const W = wind?.uniforms?.lkWindDir ? wind.uniforms : null;
   const U = { lkTime: uni(time), lkWind: W ? W.lkWind : uni(wind), lkWindDir: W ? W.lkWindDir : uni(new Vector2()), lkSun: uni(sun), lkSway: uni(sway), lkGlow: uni(glow), lkAtlas: uni(new Vector2(...atlas)),
     lkPart: uni(null), lkPartAt: uni(new Vector4()), lkPartK: uni(new Vector2(...push)) };
   lookPatch(m, 'fronds', spec('fronds', {
     uniforms: U, world: true,
     vertex: {
-      head: 'attribute vec4 lkFrond; attribute vec2 lkFrondId; uniform float lkTime, lkWind, lkSway; uniform vec2 lkWindDir;' + PART_HEAD + FROND_GLSL,
+      head: 'attribute vec4 lkFrond; attribute vec2 lkFrondId; uniform float lkTime, lkWind, lkSway; uniform vec2 lkWindDir;' + PART_HEAD + GROW_HEAD + FROND_GLSL,
       after: { project_vertex: `  { vec3 wp = transpose(mat3(viewMatrix)) * (mvPosition.xyz - viewMatrix[3].xyz) + gsOrigin;
     vec4 rm = vec4(lkFrond.xyz, 1.);   // (its leaf's root, put where the point is put)
 #ifdef USE_INSTANCING
@@ -482,7 +505,7 @@ function fronds(m, { time = 0, wind = .6, sun = new Vector3(0, 1, 0), sway = .08
 #endif
     rm = modelViewMatrix * rm; vec3 rw = transpose(mat3(viewMatrix)) * (rm.xyz - viewMatrix[3].xyz) + gsOrigin;
     float a = lkFrond.w; vec3 sw = lkFrondSway(wp - rw, a, lkFrondId.x, lkFrondId.y, lkTime, lkWind, lkWindDir, lkSway, rw.xz);   // (frondSway, below)${PART_GLSL('a * lkFrondId.y', '(1. - smoothstep(1.8, 2.6, position.y))')}
-    mvPosition.xyz += mat3(viewMatrix) * sw; gl_Position = projectionMatrix * mvPosition; }` },
+    mvPosition.xyz += mat3(viewMatrix) * sw;${GROW_GLSL}gl_Position = projectionMatrix * mvPosition; }` },
     },
     fragment: {
       head: 'uniform vec3 lkSun; uniform float lkGlow; uniform vec2 lkAtlas;',
@@ -493,7 +516,7 @@ function fronds(m, { time = 0, wind = .6, sun = new Vector3(0, 1, 0), sway = .08
       },
     },
   }));
-  if (part) partOf(m, U, part);
+  growOf(m, U, grow); if (part) partOf(m, U, part);
   return { uniforms: U, part: f => partOf(m, U, f) };
 }
 

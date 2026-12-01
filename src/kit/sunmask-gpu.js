@@ -17,6 +17,7 @@ import { RenderTarget, HalfFloatType, FloatType, RGFormat, RedFormat, RGBAFormat
 import { Fn, Loop, If, Break, float, int, vec2, vec4, ivec2, uniform, renderGroup, texture, uv, positionWorld, positionGeometry, select, smoothstep, clamp, min, max, abs, dot, length, mix, fract, floor, pow, getViewPosition, interleavedGradientNoise, screenCoordinate, dFdx, dFdy, texture3D, vec3 } from 'three/tsl';
 import { CAPS, GRID, HeightTiles } from './sunmask.js';
 import { ORIGIN } from './origin.js';
+import { fieldShadow, fieldOrigin } from './field-gpu.js';
 
 const NOTHING_V = -10000;
 const STEPS = 12, FAR_STEPS = 24, MS = 768;   // (the mask's picture is MS x MS, the mask drawn into a corner of it: see MASK)
@@ -120,7 +121,8 @@ const capShade = (P, L, A, B) => {
   return select(own.lessThan(r.mul(1.2)), float(0), smoothstep(r.sub(pen.mul(.5)), r.add(pen), d).oneMinus());
 };
 
-function maskMaterial(depthTex, rev) {
+// field: the far part from the level's distance field (field-gpu.js) in place of the map of heights
+function maskMaterial(depthTex, rev, field = false) {
   const m = new NodeMaterial(); m.name = 'Sun mask';
   const dT = texture(depthTex), hT = texture(HT.rt ? HT.rt.texture : HT.none), cT = texture(capT), gT = texture(gridT), bT = texture(BUSY.rt.texture);
   const depthAt = q => dT.sample(q).x;
@@ -152,6 +154,11 @@ function maskMaterial(depthTex, rev) {
       If(U.far.x.greaterThan(.5), () => {
         const sc = U.box.mul(vec4(W, 1)), e = min(sc.xy, sc.xy.oneMinus()), inBox = U.boxOn.mul(smoothstep(0, .06, min(e.x, e.y)));
         If(inBox.lessThan(.999), () => {
+          if (field) {
+            // (a ray through the level's distance field: soft, with overhangs and the far side of a tower, and nothing drawn from above)
+            vis.mulAssign(mix(fieldShadow(W.add(fieldOrigin), L, { far: U.farB.w }), float(1), inBox));
+            return;
+          }
           // (the steps grow as they go, so far out one can step over a tower: each pixel starts at its own point between
           // two steps, and the smoothing pass after evens the grain into a softer edge)
           const size = U.far.y, hv = float(1).toVar(), fj = interleavedGradientNoise(screenCoordinate.add(vec2(17, 5)));
@@ -214,12 +221,14 @@ export function sunMask(r, depthTex, cam, o) {
   if (!depthTex?.image) return;
   const t0 = performance.now(), rev = !!r.reversedDepthBuffer, W = depthTex.image.width, H = depthTex.image.height, k = Math.min(.5 * (o.k || 1), MS / W, MS / H);
   const w = Math.max(1, Math.round(W * k)), h = Math.max(1, Math.round(H * k)); U.maskK.value.set(w / MS, h / MS);
-  if (MASK.depth !== depthTex || MASK.rev !== rev || MASK.ht !== HT.rt) { MASK.mat?.dispose(); MASK.mat = maskMaterial(depthTex, rev); MASK.depth = depthTex; MASK.rev = rev; MASK.ht = HT.rt; }
+  const fld = !!o.field;
+  if (MASK.depth !== depthTex || MASK.rev !== rev || MASK.ht !== HT.rt || MASK.field !== fld) { MASK.mat?.dispose(); MASK.mat = maskMaterial(depthTex, rev, fld); MASK.depth = depthTex; MASK.rev = rev; MASK.ht = HT.rt; MASK.field = fld; }
   cam.updateMatrixWorld();
   U.invProj.value.copy(cam.projectionMatrixInverse); U.proj.value.copy(cam.projectionMatrix); U.camWorld.value.copy(cam.matrixWorld);
   U.sunW.value.copy(o.L); U.sunV.value.copy(o.L).transformDirection(cam.matrixWorldInverse);
   const c = o.contact; U.contact.value.set(c ? 1 : 0, c?.length ?? .3, c?.thickness ?? .25, c?.out ?? 40);
-  if (o.far && HT.tiles) { const [mx, mz] = HT.tiles.mid, T = HT.tiles; U.far.value.set(1, T.size, mx, mz); U.farB.value.set(.8, T.tile / T.tpx * 1.5, Math.pow(Math.max(2, o.farReach || T.size * .5) / (T.tile / T.tpx * 1.5), 1 / (FAR_STEPS - 1)), 0); }
+  if (fld) U.far.value.set(1, 0, 0, 0), U.farB.value.set(0, 0, 0, o.farReach || 700);
+  else if (o.far && HT.tiles) { const [mx, mz] = HT.tiles.mid, T = HT.tiles; U.far.value.set(1, T.size, mx, mz); U.farB.value.set(.8, T.tile / T.tpx * 1.5, Math.pow(Math.max(2, o.farReach || T.size * .5) / (T.tile / T.tpx * 1.5), 1 / (FAR_STEPS - 1)), 0); }
   else U.far.value.x = 0;
   U.boxOn.value = o.box ? 1 : 0; if (o.box) U.box.value.copy(o.box);
   const cp = o.caps; U.caps.value.set(cp?.n || 0, cp?.x0 || 0, cp?.z0 || 0, cp?.cell || 1);

@@ -663,9 +663,20 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   draw it); grain and flicker go on in the last pass, as the picture is shown.
   Off by default: each game picks its own look. Pair it with `v.lut = 'film'` and `v.tone = 'aces'` for a
   whole film look.
-- `v.liveBounce = 'screen' | 'voxel' | 'traced' | { kind, strength, res, box }` (WebGPU, high and ultra): light
+- `v.liveBounce = 'cascades' | 'screen' | 'voxel' | 'traced' | { kind, strength, res, box }` (WebGPU, high and ultra): light
   bounced off walls and floors onto what's near them, worked out every frame, so it follows a moving
   sun, a lamp switched on or a door opened (`v.bounce()` instead bakes it once, on every renderer).
+  `'cascades'` (or `{ kind: 'cascades', strength, spacing, reach }`) is screen-space radiance cascades
+  (`src/kit/hd3d-gpu-cascades.js`): probes on the surfaces on screen, in four cascades, each twice as far apart
+  as the one below and looking four times as many ways four times further; each ray is marched over its own
+  stretch and what lies past it is taken from the cascade above. Nothing is random and nothing is kept from
+  frame to frame, so it has no noise, holds still on a still picture, follows the sun in the same frame and
+  costs the same every frame, small enough for phones (about a seventh of `'screen'` in the test room at the Fold's picture size). Light
+  goes on bouncing: what the last frame bounced lights what this frame's rays meet, so a wall lit only by the
+  floor tints the next with its colour. What is off screen doesn't count, as with `'screen'`. `spacing` (8) is
+  the pixels between its nearest probes (more: cheaper, small things miss out; `HD.cascadeSpacing` pins it),
+  `reach` (1) how far its rays go against the probes' spacing (a room 5 m across at 3 m from the camera is
+  covered at 1). Checked by `node scripts/detail-test.cjs --page cascades --webgpu`.
   `'screen'` is three.js's SSGI: what's on screen bounces, cheapest. `'voxel'` is three.js's VXGI: the
   level is turned into voxels once (`res` along its longest side, 64; `box` a Box3 to cover only part of
   a big world) and light is traced through them in cones, so walls off screen and behind you count
@@ -673,7 +684,7 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   when the voxels were made, so keep it for levels whose shape stays put. `strength` (1) scales it.
   `'traced'` (or `{ kind: 'traced', strength, box, spacing, res, rays, batch }`) is bounce light from the
   rays ray traced reflections send, on the phones and qualities that trace them (elsewhere none, or the
-  baked `v.bounce()` where the game has one; `fallback: 'screen'` or `'voxel'` draws that one there in its
+  baked `v.bounce()` where the game has one; `fallback: 'cascades'`, `'screen'` or `'voxel'` draws that one there in its
   place, and never on top of the traced light): a grid of probes, each relit every few frames by `rays`
   (64) rays into the traced copy of the level, so it follows the sun, lamps and doors, counts walls off
   screen and behind you, and bounces on and on (a white room fills with light). Over `box` the grid stays
