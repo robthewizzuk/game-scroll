@@ -416,8 +416,12 @@ export const gpuMaterials = {
     const m = new MeshPhysicalNodeMaterial();
     for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k];
     m.name = gm.name || 'hair body';
-    const left = attribute('gsThin', 'vec2').x, P = positionGeometry, cell = floor(vec2(P.x, P.z).mul(800));
-    m.maskNode = left.greaterThanEqual(1).or(left.greaterThan(hash21(cell).mul(.94).add(.03)));
+    // (the hair's solid body, gm.userData.hairSolid: triangles whole at every corner, human.js, so no mask: nothing thrown away, and a phone
+    // chip's early depth test stays on. The band at the ends that may throw pixels away is drawn after the solid things: userData.gsCut, gpu.js isCut)
+    if (!gm.userData.hairSolid) {
+      const left = attribute('gsThin', 'vec2').x, P = positionGeometry, cell = floor(vec2(P.x, P.z).mul(800));
+      m.maskNode = left.greaterThanEqual(1).or(left.greaterThan(hash21(cell).mul(.94).add(.03)));
+    }
     // lit as the strands over it are (HairModel), as Unreal lights its hair cards and meshes with the same hair shading as its strands: lit as
     // a smooth surface with a stretched shine, the body had been a different, matte stuff from the strands at its ends. The way the hair runs
     // is down its picture's v (u runs round the head, v up it toward the crown), found from how v changes across the pixel (no tangents kept)
@@ -684,6 +688,17 @@ function seeThroughLeaf(m, o, u) {
   afterColor(m, o, c => c.mul(float(1).add(live(u.lkGlow).mul(pow(max(dot(normalize(positionWorld.sub(cameraPosition)), live(u.lkSun)), 0), 4)))));
   if (!m.normalMap) m.normalNode = normalViewGeometry;
 }
+// looks.js GROW_GLSL: solid leaves (solid-cards.js) grow out along lkGrow when small on screen, by half of each pixel past one texel
+// they cover, to at most 10 texels (a cut-out's outline holding up in the picture's small copies). A local offset, or null: no
+// lkGrow, no grow asked, or copies (an InstancedMesh: weeds, gs.props' plants; turning lkGrow by each copy's matrix takes inputs
+// more than a phone's chip may allow, gpu.js, so they are drawn as they are)
+function leafGrow(u, builder) {
+  const o = builder.object; if (!u.lkScreen || !o?.geometry?.attributes?.lkGrow || o.isInstancedMesh) return null;
+  const g = attribute('lkGrow', 'vec3'), p11 = uniform(1).onRenderUpdate(({ camera }) => camera?.projectionMatrix?.elements[5] ?? 1), persp = uniform(1).onRenderUpdate(({ camera }) => camera?.isOrthographicCamera ? 0 : 1);
+  const gv = TSL.modelViewMatrix.mul(vec4(g, 0)).xyz, tx = max(length(gv), 1e-7), depth = max(TSL.modelViewMatrix.mul(vec4(positionLocal, 1)).z.negate(), 1e-3);
+  const px = mix(float(1), depth, persp).mul(2).div(p11.mul(screenSize.y));
+  return g.mul(min(max(px.div(tx).sub(1), 0).mul(.5), 10));
+}
 // looks.js PART_GLSL: a leaf brushed aside by what walks through a gs.outdoors.Marks grass field, more the higher it
 // is on its plant: (world point, height) => a world offset. Only for a material given the field before it was first drawn.
 function partPush(u) {
@@ -902,7 +917,11 @@ export const gpuLooks = {
     const push = partPush(u), pushAt = push ? (sw, wp) => sw.add(modelWorldMatrixInverse.mul(vec4(push(wp, positionGeometry.y), 0)).xyz) : sw => sw;
     // the leaves where they swayed to last frame as well, for the motion three works out (SGSR 2,
     // motion blur): without it every leaf seemed to move by its whole sway each frame, and smeared
-    m.positionNode = Fn(builder => { if (builder.needsPreviousData()) positionPrevious.assign(positionPrevious.add(sway(lastFrame(u.lkTime), kWas, dWas))); return positionLocal.add(pushAt(sway(t, k, dir), wp)); })();
+    m.positionNode = Fn(builder => {
+      const gr = leafGrow(u, builder);
+      if (builder.needsPreviousData()) positionPrevious.assign(positionPrevious.add(sway(lastFrame(u.lkTime), kWas, dWas)).add(gr ?? vec3(0)));
+      return positionLocal.add(pushAt(sway(t, k, dir), wp)).add(gr ?? vec3(0));
+    })();
     seeThroughLeaf(m, o, u);
   },
   // looks.js fronds(): long leaves from one point (palms, banana, fern, reeds, ivy, moss, weeds): each a springy
@@ -932,7 +951,8 @@ export const gpuLooks = {
     // (where the leaf was last frame as well, for the motion three works out: see leaves)
     m.positionNode = Fn(builder => {
       wp = modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz.add(ORG); rw = modelWorldMatrix.mul(rootOf(builder)).xyz.add(ORG); v = wp.sub(rw);
-      if (builder.needsPreviousData()) positionPrevious.assign(positionPrevious.add(off(lastFrame(u.lkTime), lastFrame(u.lkWind), lastFrame(u.lkWindDir)))); return positionLocal.add(off(live(u.lkTime), live(u.lkWind), live(u.lkWindDir)));
+      const gr = leafGrow(u, builder) ?? vec3(0);
+      if (builder.needsPreviousData()) positionPrevious.assign(positionPrevious.add(off(lastFrame(u.lkTime), lastFrame(u.lkWind), lastFrame(u.lkWindDir))).add(gr)); return positionLocal.add(off(live(u.lkTime), live(u.lkWind), live(u.lkWindDir))).add(gr);
     })();
     seeThroughLeaf(m, o, u);
   },

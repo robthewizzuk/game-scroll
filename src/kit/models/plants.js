@@ -16,6 +16,7 @@ import { material } from './materials.js';
 import { looks } from '../looks.js';
 import { pbr } from '../hd3d.js';
 import { pause, built, loading } from '../slices.js';
+import { solidify, solidPicture, SOLID_LEAVES } from './solid-cards.js';
 
 const TAU = Math.PI * 2, GOLD = 2.39996323, UP = new Vector3(0, 1, 0);
 const rand = seed => { let s = (Math.imul(seed + 1, 2654435761) >>> 0) % 2147483647 || 7; return () => (s = (s * 16807) % 2147483647) / 2147483647; };
@@ -320,15 +321,18 @@ const mats = new Map(), matsOf = new WeakMap(), made = new Map(), fieldIds = new
 const shelf = (wind, part) => { const o = wind && typeof wind === 'object' ? wind : part; if (!o) return mats; let m = matsOf.get(o); if (!m) matsOf.set(o, m = new Map()); return m; };
 const fieldId = f => { if (!f) return 0; let i = fieldIds.get(f); if (!i) fieldIds.set(f, i = ++fieldN); return i; };
 const fieldOf = bend => bend ? (bend.grass?.texture ? bend.grass : bend.texture ? bend : null) : null;   // (a gs.outdoors.Marks, or its grass field)
-function leafMat(pic, colour, wind, clock, sway, part) {
-  const k = [pic, colour, typeof wind === 'number' ? wind : 'w' + fieldId(wind), sway, fieldId(part)].join('|'), mats = shelf(wind, part);
+// (solid: the leaves are their solid shapes, solid-cards.js: the picture with its colour carried past the outline, no alpha test)
+function leafMat(pic, colour, wind, clock, sway, part, solid = false) {
+  const k = [pic, colour, typeof wind === 'number' ? wind : 'w' + fieldId(wind), sway, fieldId(part), solid].join('|'), mats = shelf(wind, part);
   if (mats.has(k)) return mats.get(k);
-  const map = plantTexture(pic), m = new MeshStandardMaterial({ map, color: colour, alphaTest: .5, side: DoubleSide, roughness: .72, vertexColors: true });
-  looks.fronds(m, { time: clock.lkTime, wind: wind ?? clock.lkWind, sway, glow: .45, atlas: map.userData.atlas, part });
-  m.name = 'plants:' + pic; mats.set(k, m);
+  const map = plantTexture(pic), m = new MeshStandardMaterial({ map: solidPicture(map, !solid), color: colour, alphaTest: solid ? 0 : .5, side: DoubleSide, roughness: .72, vertexColors: true });
+  looks.fronds(m, { time: clock.lkTime, wind: wind ?? clock.lkWind, sway, glow: .45, atlas: map.userData.atlas, part, grow: solid ? clock.lkScreen || true : null });
+  m.name = 'plants:' + pic + (solid ? ' (solid)' : ''); mats.set(k, m);
   return m;
 }
 const plainMats = new Map();
+// a part's leaves as solid shapes (made once and kept with it, at part[2]; null: its picture stays a cut-out, or SOLID_LEAVES is off)
+const solidOf = (part, pic) => { if (!SOLID_LEAVES.on) return null; if (part[2] === undefined) part[2] = solidify(part[0], plantTexture(pic), pic); return part[2]; };
 const plain = (c, rough = .7) => { const k = c + rough; if (!plainMats.has(k)) { const m = pbr(c, { rough }); m.vertexColors = true; plainMats.set(k, m); } return plainMats.get(k); };
 
 /**
@@ -362,8 +366,10 @@ export function plant(kind, o, clock, tick) {
   const out = new Group(); out.name = 'tree:' + kind; out.userData.tree = kind; out.userData.fronds = parts.list;
   for (const [name, part] of [['branches', parts.trunk], ['leaves', parts.leaves], ['fruit', parts.fruit], ['flowers', parts.flowers], ['moss', parts.moss]]) {
     if (!part) continue;
-    const mat = name === 'leaves' ? leafMat(K.pic, leaves, wind, clock, K.sway, fieldOf(bend)) : name === 'flowers' ? leafMat('petals', '#ffffff', wind, clock, K.sway, fieldOf(bend)) : name === 'moss' ? leafMat('moss', typeof o.moss === 'string' ? o.moss : '#9aa684', wind, clock, .12, fieldOf(bend)) : part[1];
-    const m = new Mesh(part[0], mat); m.name = name; m.castShadow = kind !== 'lily'; m.receiveShadow = true;
+    // (leaves, petals and moss as solid shapes where their picture allows, solid-cards.js: made once, part[0] stays the cards)
+    const pic = name === 'leaves' ? K.pic : name === 'flowers' ? 'petals' : name === 'moss' ? 'moss' : null, solid = pic ? solidOf(part, pic) : null;
+    const mat = name === 'leaves' ? leafMat(K.pic, leaves, wind, clock, K.sway, fieldOf(bend), !!solid) : name === 'flowers' ? leafMat('petals', '#ffffff', wind, clock, K.sway, fieldOf(bend), !!solid) : name === 'moss' ? leafMat('moss', typeof o.moss === 'string' ? o.moss : '#9aa684', wind, clock, .12, fieldOf(bend), !!solid) : part[1];
+    const m = new Mesh(solid || part[0], mat); m.name = name; m.castShadow = kind !== 'lily'; m.receiveShadow = true; if (solid) m.userData.noAO = true;   // (no shade from the screen, as cut-outs: solid-cards.js)
     if (name !== 'branches' && name !== 'fruit') m.onBeforeRender = tick;
     out.add(m);
   }
@@ -400,7 +406,8 @@ export function ivy(targets, o = {}, clock, tick) {
   }
   const out = new Group(); out.name = 'ivy'; out.userData.ivy = { ...got.info };
   if (got.vines) { const m = new Mesh(got.vines, plain(stem, .85)); m.name = 'branches'; m.castShadow = false; m.receiveShadow = true; out.add(m); }
-  if (got.leaves) { const m = new Mesh(got.leaves, leafMat('ivy', leaves, wind, clock, .05, part)); m.name = 'leaves'; m.castShadow = true; m.receiveShadow = true; m.onBeforeRender = tick; out.add(m); }
+  if (got.leaves) { got.lv ||= [got.leaves]; const solid = solidOf(got.lv, 'ivy');   // (as solid shapes: solid-cards.js)
+    const m = new Mesh(solid || got.leaves, leafMat('ivy', leaves, wind, clock, .05, part, !!solid)); if (solid) m.userData.noAO = true; m.name = 'leaves'; m.castShadow = true; m.receiveShadow = true; m.onBeforeRender = tick; out.add(m); }
   return out;
 }
 function growIvy(pos, n, { seed, roots, from, length, size, density, up }) {
@@ -535,8 +542,8 @@ export function weeds(o = {}, clock, tick) {
     }
   }
   for (const s of spots) at.push([s[0], s.length > 2 ? s[1] : yAt(s[0], s[1]), s.length > 2 ? s[2] : s[1], null]);
-  const n = Math.min(max, at.length), geo = weedTuft(R), mat = leafMat('weed', '#ffffff', wind, clock, .08, fieldOf(bend));
-  const mesh = new InstancedMesh(geo, mat, Math.max(1, n)); mesh.name = 'weeds'; mesh.count = n; mesh.castShadow = false; mesh.receiveShadow = true; mesh.onBeforeRender = tick;
+  const n = Math.min(max, at.length), tuft = [weedTuft(R)], solid = solidOf(tuft, 'weed'), geo = solid || tuft[0], mat = leafMat('weed', '#ffffff', wind, clock, .08, fieldOf(bend), !!solid);
+  const mesh = new InstancedMesh(geo, mat, Math.max(1, n)); mesh.name = 'weeds'; mesh.count = n; mesh.castShadow = false; mesh.receiveShadow = true; mesh.onBeforeRender = tick; if (solid) mesh.userData.noAO = true;
   mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(Math.max(1, n) * 3), 3);
   const cs = colours.map(c => new Color(c)), c = new Color(), m = new Matrix4(), q = new Quaternion();
   for (let i = 0; i < n; i++) {
