@@ -1,8 +1,15 @@
 // The traced level's list (ray traced reflections, hd3d-gpu-trace.js): which of a scene's meshes go
-// into the copy the rays are sent through, which of them stand still (one block for them all) and
-// which move (a block for each shape, placed by its mesh every frame), and the plain arrays
-// trace-build.js makes the blocks from. Looked at again every so often: things added, taken away,
-// reshaped, set moving or come to rest ask for the blocks to be made again.
+// into the copy the rays are sent through, which of them stand still and which move (a block for each
+// shape, placed by its mesh every frame), and the plain arrays trace-build.js makes the blocks from.
+// Looked at again every so often: things added, taken away, reshaped, set moving or come to rest ask
+// for the blocks they are in to be made again.
+// The still things are in parts, a block a part (our own take on the partitioned top level that the
+// newest ray tracing chips have, which WebGPU can't reach): a thing's part is the square of a grid on
+// the ground its middle stands in, the grid's squares as big as the thing (a floor, a city chunk's
+// meshes: a coarser square of their own, so a big thing is not in the same part as every small one
+// near it). A thing added, taken away or set moving makes only its part again, so a city building
+// the street ahead remakes that street's part and none of the rest, where it made the whole still
+// level again before (and sent it all to the chip again).
 // What it leaves out: skinned and morphing meshes, copies (instanced sets), see-through and cut-out
 // materials, lines and points. Those still show in reflections where they are on screen.
 // Needs nothing from the page beyond a 2D canvas for a texture's average colour (without one: white).
@@ -10,6 +17,8 @@
 import { ORIGIN } from './origin.js';
 import { eachShown } from './scene-list.js';
 const BACK = 1, SETTLE = 8, SETTLE_OVER = 24, GLOWS = 127, OTHERS = 48;
+// CELL: the grid's smallest square (m); PARTS: the most parts (more, and the squares are made twice as big)
+const CELL = 64, PARTS = 64;
 // A thing's matrix in the world's own numbers: while a view draws, matrixWorld is about the drawing's centre (origin.js),
 // and the copy is kept in the world's numbers so a move of that centre moves nothing in it (rays are sent with it added back)
 const OWN = new Float64Array(16);
@@ -68,6 +77,22 @@ export function glowOf(m, out = [0, 0, 0]) {
 }
 
 const same = (a, e) => { for (let i = 0; i < 16; i++) if (Math.abs(a[i] - e[i]) > 1e-5) return false; return true; };
+const trisOf = g => (g.index ? g.index.count : g.attributes.position.count) / 3;
+/**
+ * The part a still thing goes in, for a grid of squares `cell` metres: the square its middle stands in, of a grid
+ * as coarse as it is wide (a thing up to a square wide: the finest; up to two: squares of two; and so on), as
+ * `<level>:<x>:<z>`. g: its shape, m: where it stands (16 numbers).
+ */
+export function partOf(g, m, cell = CELL) {
+  if (!g.boundingBox) g.computeBoundingBox();
+  const b = g.boundingBox; if (!b || !(b.max.x >= b.min.x)) return 'x';
+  const cx = (b.min.x + b.max.x) / 2, cy = (b.min.y + b.max.y) / 2, cz = (b.min.z + b.max.z) / 2, hx = (b.max.x - b.min.x) / 2, hy = (b.max.y - b.min.y) / 2, hz = (b.max.z - b.min.z) / 2;
+  const X = m[0] * cx + m[4] * cy + m[8] * cz + m[12], Z = m[2] * cx + m[6] * cy + m[10] * cz + m[14];
+  const W = 2 * Math.max(Math.abs(m[0]) * hx + Math.abs(m[4]) * hy + Math.abs(m[8]) * hz, Math.abs(m[2]) * hx + Math.abs(m[6]) * hy + Math.abs(m[10]) * hz);
+  if (!Number.isFinite(X + Z + W)) return 'x';
+  const lv = W <= cell ? 0 : Math.min(20, Math.ceil(Math.log2(W / cell))), s = cell * 2 ** lv;
+  return lv + ':' + Math.floor(X / s) + ':' + Math.floor(Z / s);
+}
 // an attribute as plain floats, n a corner (as it is where it already is that)
 function floats(at, n) {
   if (!at) return null;
@@ -80,21 +105,45 @@ function floats(at, n) {
 export class TraceLevel {
   /**
    * bits: the layers the level's things are drawn from; budget: triangles for the still block;
-   * moverMax: how many moving things; moverTris: triangles for all their shapes; shapeTris: for one.
+   * moverMax: how many moving things; moverTris: triangles for all their shapes; shapeTris: for one;
+   * cell: the still things' grid's smallest square (m); maxParts: the most parts (the squares grow to keep to it).
    */
-  constructor({ bits = 1, budget = 3e5, moverMax = 128, moverTris = 12e4, shapeTris = 2e4 } = {}) {
-    Object.assign(this, { bits, budget, moverMax, moverTris, shapeTris });
+  constructor({ bits = 1, budget = 3e5, moverMax = 128, moverTris = 12e4, shapeTris = 2e4, cell = CELL, maxParts = PARTS } = {}) {
+    Object.assign(this, { bits, budget, moverMax, moverTris, shapeTris, cell, maxParts });
     this.recs = new Map(); this.n = 0; this.other = 0; this.others = []; this.lights = []; this.moving = 0;
     this.gone = new WeakSet();   // meshes that were hidden and may come back (below)
-    // what has changed since the blocks were last asked for: among the still things (one block for them all,
+    // what has changed since the blocks were last asked for: which parts of the still things (a block a part,
     // made again whole) and among the moving ones (a block a shape, kept while its shape is in use)
-    this.dirtyStill = false; this.dirtyMovers = false; this.calm = 0;   // (calm: looks since the still things last changed)
+    this.dirtyParts = new Set(); this.dirtyMovers = false; this.calm = 0;   // (calm: looks since the still things last changed)
+    // the parts: how many still things and triangles each holds, and the look that last changed it; stillTris: in all
+    this.parts = new Map(); this.partAt = new Map(); this.stillTris = 0;
     // the glow table: [material] by its place (0: none). The blocks keep places, not colours, and the
     // colours are read from the materials each frame: a lamp switched on shows without a new build
     this.glows = [null]; this.glowAt = new Map();
   }
+  /** Has anything among the still things changed since their blocks were last asked for? */
+  get dirtyStill() { return this.dirtyParts.size > 0; }
   /**
-   * Looks the scene over: sets `dirtyStill` and `dirtyMovers` when what the blocks were made from has
+   * The changed parts that have not changed again since the look before last (made again, they stay so: a part a city is
+   * still filling waits for it to finish, and the others don't wait for it).
+   */
+  settled() { const out = []; for (const k of this.dirtyParts) if ((this.partAt.get(k) ?? -1) < this.n) out.push(k); return out; }
+  /** The triangles in those parts, as a share of the level's budget or of all its still things where they are more (what making them again costs, against the most it can). */
+  dirtyShare(parts = this.settled()) { let t = 0; for (const k of parts) t += this.parts.get(k)?.tris || 0; return Math.min(1, t / Math.max(1, this.stillTris, this.budget)); }
+  // a still thing into its part, and out of it (either way the part is made again)
+  join(r) {
+    r.part = partOf(r.g, r.m, this.cell); r.tris = trisOf(r.g);
+    let p = this.parts.get(r.part); if (!p) this.parts.set(r.part, p = { n: 0, tris: 0 });
+    p.n++; p.tris += r.tris; this.stillTris += r.tris; this.dirtyParts.add(r.part); this.partAt.set(r.part, this.n);
+  }
+  leave(r) {
+    const p = this.parts.get(r.part); if (r.part == null || !p) { r.part = null; return; }
+    p.n--; p.tris -= r.tris; this.stillTris -= r.tris; this.dirtyParts.add(r.part); this.partAt.set(r.part, this.n);
+    if (p.n <= 0) this.parts.delete(r.part);
+    r.part = null;
+  }
+  /**
+   * Looks the scene over: sets `dirtyParts` and `dirtyMovers` when what the blocks were made from has
    * changed (until build() takes them). `other` counts what was seen that the level leaves out
    * (copies, skinned things...): they show in reflections by the screen; `others` lists the first few.
    * `lights` lists the scene's lights (for whoever lights the hits).
@@ -106,25 +155,31 @@ export class TraceLevel {
   scan(scene) {
     const n = ++this.n, { recs, bits, gone } = this, others = this.others, lights = this.lights, settle = this.moving > SETTLE_OVER; let still = false, movers = false, other = 0, moving = 0;
     others.length = 0; lights.length = 0;
-    const hit = r => { if (r.moving) movers = true; else still = true; };
+    const hit = r => { if (r.moving) movers = true; else { still = true; this.leave(r); this.join(r); } };
     eachShown(scene, o => {
       if (!o.isMesh) { if (o.isLight) lights.push(o); return; }
       if (!traceable(o, bits)) { if (o.userData.gsTraced) o.userData.gsTraced = false; if ((o.layers.mask & bits) && !o.userData.noTrace && !o.isDetailMesh && !o.isCutMesh) { other++; if (others.length < OTHERS) others.push(o); } return; }
       const g = shapeOf(o), ver = g.attributes.position.version + (g.index ? g.index.version : 0), ms = mats(o), e = ownMatrix(o.matrixWorld.elements);
       let r = recs.get(o);
-      if (!r) { const pin = !!o.userData.moves || gone.has(o); recs.set(o, r = { o, g, ver, ms, m: Float64Array.from(e), moving: pin, pin, still: 0, at: null, seen: n }); hit(r); }
+      if (!r) { const pin = !!o.userData.moves || gone.has(o); recs.set(o, r = { o, g, ver, ms, m: Float64Array.from(e), moving: pin, pin, still: 0, at: null, seen: n, part: null, tris: 0 }); hit(r); }
       else {
         if (r.g !== g || r.ver !== ver || r.ms.length !== ms.length || r.ms.some((m, i) => m !== ms[i])) { r.g = g; r.ver = ver; r.ms = ms; hit(r); }
-        if (!same(r.m, e)) { r.m.set(e); r.still = 0; if (!r.moving) { r.moving = true; still = movers = true; } }
-        else if (r.moving && !r.pin && !o.userData.moves && ++r.still >= SETTLE && settle) { r.moving = false; still = movers = true; }   // come to rest: back among the still things
+        if (!same(r.m, e)) { r.m.set(e); r.still = 0; if (!r.moving) { r.moving = true; this.leave(r); still = movers = true; } }
+        else if (r.moving && !r.pin && !o.userData.moves && ++r.still >= SETTLE && settle) { r.moving = false; this.join(r); still = movers = true; }   // come to rest: back among the still things
         // a material that has begun to glow since its block was made
         if (r.at && this.glows.length <= GLOWS) for (const m of ms) if (solid(m) && !this.glowAt.has(m) && glowOf(m)) hit(r);
       }
       r.seen = n; if (r.moving) moving++;
     });
-    for (const [o, r] of recs) if (r.seen !== n) { recs.delete(o); if (o.userData.gsTraced) o.userData.gsTraced = false; if (o.parent) gone.add(o); hit(r); }
+    for (const [o, r] of recs) if (r.seen !== n) { recs.delete(o); if (o.userData.gsTraced) o.userData.gsTraced = false; if (o.parent) gone.add(o); if (r.moving) movers = true; else { still = true; this.leave(r); } }
+    // more parts than the top tree takes: the grid's squares twice as big, and every part made again
+    while (this.parts.size > this.maxParts) {
+      this.cell *= 2; const was = [...this.dirtyParts, ...this.parts.keys()]; this.parts.clear(); this.stillTris = 0;
+      for (const r of recs.values()) if (!r.moving) { r.part = null; this.join(r); }
+      for (const k of was) { this.dirtyParts.add(k); this.partAt.set(k, this.n); }   // (the old parts too, taken off the chip as the new ones go on)
+    }
     this.other = other; this.moving = moving;
-    if (still) { this.dirtyStill = true; this.calm = 0; } else this.calm++;
+    if (still) this.calm = 0; else this.calm++;
     if (movers) this.dirtyMovers = true;
     return still || movers;
   }
@@ -156,19 +211,26 @@ export class TraceLevel {
   /** The key moving things of one shape and look share a block under. */
   key(r) { return r.g.id + ':' + r.ver + ':' + r.ms.map(m => m.id + (this.glowAt.has(m) || glowOf(m) ? 'g' : '')).join(','); }
   /**
-   * What to build now. still: make the still things' block again (false: it is kept as it is); have(key):
-   * is a moving shape's block already made? Returns { still: the still things' job (null with none, undefined
-   * when kept), owners: the record each of its items came from, movers: [{ key, job (null when there is
-   * one already), recs }] the moving shapes, left: moving things over the count }.
-   * A job is what trace-build.js's buildBlock takes. Clears `dirtyMovers`, and `dirtyStill` with still.
+   * What to build now. parts: make the changed parts of the still things again (true: those settled(); a list: those;
+   * false: they are kept as they are);
+   * have(key): is a moving shape's block already made? Returns { parts: [{ key, job (null: the part is empty now, take
+   * it away), owners: the record each of its job's items came from }], movers: [{ key, job (null when there is one
+   * already), recs }] the moving shapes, left: moving things over the count }.
+   * A job is what trace-build.js's buildBlock takes: a part's budget is its share of the level's, simplified as much
+   * as the whole level would be to fit its budget. Clears `dirtyMovers`, and the parts it makes from `dirtyParts`.
    */
-  build({ still = true, have = null } = {}) {
-    if (still) this.dirtyStill = false; this.dirtyMovers = false;
-    const job = () => ({ shapes: [], items: [], budget: 0, tris: 0, seen: new Map() }), sj = job(), owners = [], byShape = new Map(), none = new Set(), left = [];
-    sj.budget = this.budget;
+  build({ parts = true, have = null } = {}) {
+    const want = parts ? new Set(parts === true ? this.settled() : parts) : null; this.dirtyMovers = false;
+    if (want) for (const k of want) { this.dirtyParts.delete(k); this.partAt.delete(k); }
+    const job = () => ({ shapes: [], items: [], budget: 0, tris: 0, seen: new Map() }), pj = new Map(), byShape = new Map(), none = new Set(), left = [];
+    if (want) for (const k of want) pj.set(k, { key: k, job: job(), owners: [] });
     let movers = 0;
     for (const r of this.recs.values()) {
-      if (!r.moving) { if (still) { this.add(sj, r, Float32Array.from(r.m)); while (owners.length < sj.items.length) owners.push(r); } continue; }
+      if (!r.moving) {
+        const p = want && pj.get(r.part); if (!p) continue;
+        this.add(p.job, r, Float32Array.from(r.m)); while (p.owners.length < p.job.items.length) p.owners.push(r);
+        continue;
+      }
       if (movers >= this.moverMax) { left.push(r); continue; }
       const key = this.key(r); if (none.has(key)) { left.push(r); continue; }
       let s = byShape.get(key);
@@ -181,7 +243,9 @@ export class TraceLevel {
     }
     const list = [...byShape.values()], made = list.filter(s => s.job), sum = made.reduce((n, s) => n + Math.min(this.shapeTris, s.job.tris), 0), k = Math.min(1, this.moverTris / Math.max(1, sum));
     for (const s of made) s.job.budget = Math.max(64, Math.floor(Math.min(this.shapeTris, s.job.tris) * k));
-    const clean = j => { delete j.seen; return j; };
-    return { still: !still ? undefined : sj.items.length ? clean(sj) : null, owners, movers: list.map(s => ({ key: s.key, job: s.job && clean(s.job), recs: s.recs })), left };
+    const clean = j => { delete j.seen; return j; }, keep = Math.min(1, this.budget / Math.max(1, this.stillTris));
+    const out = [];
+    for (const p of pj.values()) { if (p.job.items.length) { p.job.budget = Math.max(64, Math.ceil(p.job.tris * keep)); clean(p.job); } else p.job = null; out.push(p); }
+    return { parts: out, movers: list.map(s => ({ key: s.key, job: s.job && clean(s.job), recs: s.recs })), left };
   }
 }

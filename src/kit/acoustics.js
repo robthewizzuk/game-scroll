@@ -5,6 +5,7 @@
 //
 //   const cast = caster(world);                      // a gs.physics3d World3D, a TileMap, a City, Voxels, a function...
 //   const k = blocked(cast, ear, source);            // 0 clear .. 1 behind a thick wall
+//   const w = bend(cast, ear, source);               // and the way it goes: { k, tilt, via, path } (round a doorway: via its edge)
 //   room = new Room(); room.probe(cast, ear, 4);     // a few rays each frame
 //   room.read()   ->   { size, walls, roof, enclosed, tail, wet, echo, delay }
 //
@@ -52,17 +53,46 @@ const P3 = (p, flat) => flat ? V(p.x || 0, p.y || 0, 0) : V(p.x || 0, p.y || 0, 
  * thick wall with no way round. Sound finds its way through doorways and round corners, so when the
  * straight line is shut it also tries lines to points round the source and from points round the ear
  * (spread metres to each side), looks for a bent way round (out through a gap the ear can see to a spot
- * that can see the source: the longer the way round, the more is lost), and counts a thin wall as less
- * than a thick one. o: spread (metres, default .6), thick (metres of wall that count as solid, default
- * 1.2), flat (a 2D level).
+ * that can see the source), and counts a thin wall as less than a thick one. o: spread (metres, default
+ * .6), thick (metres of wall that count as solid, default 1.2), flat (a 2D level), unit (level units to a
+ * metre). bend() gives the whole answer: where a sound that goes round seems to come from, and how dull it is.
  */
-export function blocked(cast, ear, src, { spread = .6, thick = 1.2, flat = false } = {}) {
-  if (!cast) return 0;
+export function blocked(cast, ear, src, o) { return bend(cast, ear, src, o).k; }
+
+/** The speed of sound, metres a second. */
+export const SPEED = 343;
+// a bent way round is heard against a wall's muffle on one scale: dB lost at 500 Hz over this is as muffled as a thick wall
+// (a real one keeps out 40 to 50 dB)
+const EDGE_DB = 40, TILT_MAX = 12;
+/**
+ * What an edge takes off a sound that bends round it, in dB at `hz` (Maekawa's barrier chart, 10 log10(3 + 20 N)
+ * with N = 2 delta f / c, the Fresnel number: delta is how much longer the way round the edge is than the straight
+ * line, in metres). Sound waves are centimetres to metres long, so they bend round doorways and pillars, deep
+ * notes far more than high ones: a door's edge 20 cm out of the way takes about 12 dB off at 500 Hz and 20 dB at
+ * 4 kHz. Nothing while the edge is not in the way (delta <= 0).
+ */
+export function edgeLoss(delta, hz) {
+  if (!(delta > 0)) return 0;
+  return 10 * Math.log10(3 + 40 * delta * hz / SPEED) * Math.min(1, delta / .02);   // (fading in over the first 2 cm, so a sound stepping behind an edge glides)
+}
+
+const CLEAR = Object.freeze({ k: 0, edge: 0, tilt: 0, via: null, path: 0, delta: 0, wall: 0 });
+/**
+ * The whole answer of blocked(): { k, edge, tilt, via, path, delta, wall }. k: 0 clear .. 1 as muffled as a sound behind
+ * a thick wall (blocked()'s answer). When the louder way to the ear bends round an edge (a doorway, a corner, a pillar)
+ * rather than going through the wall: via is the point it bends round (the sound seems to come from that way), path
+ * the level's units along the bent way, delta how much longer that is than straight (metres), edge the k of the bend
+ * alone (k also counts the longer way's spreading: a sound placed at path's distance along via's way has that already),
+ * and tilt the dB more it loses at 4 kHz than at 500 Hz (edgeLoss: deep notes bend, high ones are shadowed). Through a
+ * wall: via null, edge = k, and muffleOf(k)'s dulling. wall: the wall's thickness on the straight line. Options as blocked().
+ */
+export function bend(cast, ear, src, { spread = .6, thick = 1.2, flat = false, unit = 1 } = {}) {
+  if (!cast) return CLEAR;
   const a = P3(ear, flat), b = P3(src, flat), dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, d = len(dx, dy, dz);
-  if (d < 1e-3) return 0;
+  if (d < 1e-3) return CLEAR;
   const ux = dx / d, uy = dy / d, uz = dz / d, dir = V(ux, uy, uz), e = Math.min(spread * .13, d * .1);
   const d1 = cast(a, dir, d);
-  if (!(d1 < d - e)) return 0;   // the straight line is clear
+  if (!(d1 < d - e)) return CLEAR;   // the straight line is clear
   // two directions across the line (in a flat level: one, in the plane)
   let rx, ry, rz, sx = 0, sy = 0, sz = 0;
   if (flat) { rx = -uy; ry = ux; rz = 0; }
@@ -72,32 +102,59 @@ export function blocked(cast, ear, src, { spread = .6, thick = 1.2, flat = false
     sx = uy * rz - uz * ry; sy = uz * rx - ux * rz; sz = ux * ry - uy * rx;
   }
   const offs = flat ? [[rx, ry, 0], [-rx, -ry, 0]] : [[rx, ry, rz], [-rx, -ry, -rz], [sx, sy, sz], [-sx, -sy, -sz]];
-  let shut = 1, n = 1;
+  let shut = 1, n = 1, best = Infinity, bx = 0, by = 0, bz = 0;
   const open = (p, q) => { const x = q.x - p.x, y = q.y - p.y, z = q.z - p.z, l = len(x, y, z); return l < 1e-3 || cast(p, V(x / l, y / l, z / l), l) >= l - e; };
+  const way = (v, l1) => { const w = l1 + len(b.x - v.x, b.y - v.y, b.z - v.z); if (w < best) { best = w; bx = v.x; by = v.y; bz = v.z; } };
   for (const o of offs) {
     const qs = V(b.x + o[0] * spread, b.y + o[1] * spread, b.z + o[2] * spread), qe = V(a.x + o[0] * spread, a.y + o[1] * spread, a.z + o[2] * spread);
     // (a point pushed off the source may itself be inside a wall: it only counts if the source can reach it)
-    if (cast(b, V(o[0], o[1], o[2]), spread) >= spread - e) { n++; if (!open(a, qs)) shut++; }
-    if (cast(a, V(o[0], o[1], o[2]), spread) >= spread - e) { n++; if (!open(qe, b)) shut++; }
+    if (cast(b, V(o[0], o[1], o[2]), spread) >= spread - e) { n++; if (!open(a, qs)) shut++; else way(qs, len(qs.x - a.x, qs.y - a.y, qs.z - a.z)); }
+    if (cast(a, V(o[0], o[1], o[2]), spread) >= spread - e) { n++; if (!open(qe, b)) shut++; else way(qe, spread); }
   }
   // how much wall: from the far side back towards the ear, what is left between the two first hits
   const d2 = cast(b, V(-ux, -uy, -uz), d), wall = d2 < d ? Math.max(0, d - d1 - d2) : d - d1;
   const part = shut / n, heavy = clamp01(.35 + .65 * wall / thick), straight = clamp01(part * part * heavy + (part >= 1 ? .15 : 0));
-  if (part < 1) return straight;
-  // a way round: a fan of lines from the ear either side of the straight one; from points along each that
-  // the ear can see, can the source be seen? The shortest such way says how much gets round
-  let best = Infinity; const reach = d * 1.3 + 2 * spread, via = V();
-  const fan = flat ? [[.3, 0], [-.3, 0], [.7, 0], [-.7, 0], [1.15, 0], [-1.15, 0]] : [[.3, 0], [-.3, 0], [.7, 0], [-.7, 0], [1.15, 0], [-1.15, 0], [0, .6], [0, -.6]];
-  for (const [ar, as] of fan) {
-    const c = Math.cos(ar || as), sn = Math.sin(ar || as), ox = ar ? rx : sx, oy = ar ? ry : sy, oz = ar ? rz : sz, f = V(ux * c + ox * sn, uy * c + oy * sn, uz * c + oz * sn);
-    const clear = Math.min(cast(a, f, reach), reach) - spread * .4; if (clear < spread) continue;
-    for (const t of [1, .66, .33]) {
-      const l = clear * t; via.x = a.x + f.x * l; via.y = a.y + f.y * l; via.z = a.z + f.z * l;
-      const rest = len(b.x - via.x, b.y - via.y, b.z - via.z), way = (l + rest) / d;
-      if (way < best && open(via, b)) best = way;
+  if (part >= 1) {
+    // a way round: a fan of lines from the ear either side of the straight one; from points along each that
+    // the ear can see, can the source be seen? The shortest such way is the edge the sound bends round
+    const reach = d * 1.3 + 2 * spread, via = V();
+    const fan = flat ? [[.3, 0], [-.3, 0], [.7, 0], [-.7, 0], [1.15, 0], [-1.15, 0]] : [[.3, 0], [-.3, 0], [.7, 0], [-.7, 0], [1.15, 0], [-1.15, 0], [0, .6], [0, -.6]];
+    for (const [ar, as] of fan) {
+      const c = Math.cos(ar || as), sn = Math.sin(ar || as), ox = ar ? rx : sx, oy = ar ? ry : sy, oz = ar ? rz : sz, f = V(ux * c + ox * sn, uy * c + oy * sn, uz * c + oz * sn);
+      const clear = Math.min(cast(a, f, reach), reach) - spread * .4; if (clear < spread) continue;
+      for (const t of [1, .66, .33]) {
+        const l = clear * t; via.x = a.x + f.x * l; via.y = a.y + f.y * l; via.z = a.z + f.z * l;
+        if (l + len(b.x - via.x, b.y - via.y, b.z - via.z) < best && open(via, b)) way(via, l);
+      }
     }
   }
-  return best < Infinity ? Math.min(straight, clamp01(.16 + (best - 1) * 1.1)) : straight;
+  const walled = { k: straight, edge: straight, tilt: 0, via: null, path: d, delta: 0, wall };
+  if (!(best < Infinity)) return walled;
+  // the found point is somewhere out in the gap; the way that is heard hugs the gap's edge. So slide it in towards the
+  // straight line as far as it still sees both ends (halving the step, four times), at three places along the line,
+  // and keep the shortest: a door's jamb, a pillar's side
+  {
+    const ox = bx - a.x, oy = by - a.y, oz = bz - a.z, u0 = ox * ux + oy * uy + oz * uz, px = ox - u0 * ux, py = oy - u0 * uy, pz = oz - u0 * uz, w0 = len(px, py, pz);
+    if (w0 > 1e-3) {
+      const nx = px / w0, ny = py / w0, nz = pz / w0, P = V();
+      const at = (u, w) => { P.x = a.x + ux * u + nx * w; P.y = a.y + uy * u + ny * w; P.z = a.z + uz * u + nz * w; return P; };
+      const both = (u, w) => { at(u, w); if (!open(a, P)) return false; const q = V(P.x, P.y, P.z); return open(q, b); };
+      const hug = u => {
+        let lo = 0, hi = w0 * (u === u0 ? 1 : 1.5);
+        if (u !== u0 && !both(u, hi)) return;
+        for (let i = 0; i < 4; i++) { const m = (lo + hi) / 2; if (both(u, m)) hi = m; else lo = m; }
+        at(u, hi); way(P, len(P.x - a.x, P.y - a.y, P.z - a.z));
+      };
+      for (const u of [u0, u0 * .7, u0 + (d - u0) * .35]) if (u > 0 && u < d) hug(u);
+    }
+  }
+  // the way round, by its edge: how much longer than straight (metres), what that takes off at 500 Hz and 4 kHz, and
+  // what spreading out over the longer way takes (the square of the distance: 20 log10 of how much further). A way
+  // much longer than the straight line turns more corners than the one it is counted by (out of a door and round the
+  // house): each further straight line's length of it counts a quarter of a thick wall more
+  const r = best / d, delta = Math.max(0, best - d) / unit, lo = edgeLoss(delta, 500), k = clamp01((lo + 20 * Math.log10(r)) / EDGE_DB + (r - 1) * .25);
+  if (k >= straight) return walled;   // (through the wall is louder)
+  return { k, edge: clamp01(lo / EDGE_DB), tilt: Math.min(TILT_MAX, edgeLoss(delta, 4000) - lo), via: V(bx, by, bz), path: best, delta, wall };
 }
 
 /**
