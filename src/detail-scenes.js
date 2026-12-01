@@ -1988,6 +1988,6 @@ export const SCENES = [
   ['coast', 'Coast', 'the open sea and rain that runs', coast],
   ['embers', 'Embers', 'light from fire, sparks and explosions, lamp-lit smoke, smoke\'s shadow', embers],
   ['stick', 'Stick', 'starts, stops and turns: the walk blended by speed against motion matching', stick],
-  ['grove', 'Grove', 'leaves as solid shapes against cut-out cards (a phone chip\'s early depth test kept on)', grove],
   ['opencity', 'Open city', 'everything an open-city game asks for at once: the city to the horizon, traffic, people, night, rain, a chase in physics', opencity],
+  ['grove', 'Grove', 'leaves as solid shapes against cut-out cards (a phone chip\'s early depth test kept on)', grove],
 ];
