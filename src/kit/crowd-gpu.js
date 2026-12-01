@@ -3,7 +3,7 @@
 // rows of its 3 by 4 matrix), is turned, sized and put where its member stands, and does the same with
 // last frame's numbers for the motion three works out (SGSR 2, motion blur).
 // The shadow maps draw it with the same nodes: three hands a material's positionNode to its shadow pass.
-import { Fn, If, attribute, textureLoad, ivec2, int, vec3, vec4, dot, cos, sin, normalize, positionLocal, positionPrevious, normalLocal, tangentLocal } from 'three/tsl';
+import { Fn, If, attribute, textureLoad, ivec2, int, uint, float, vec3, vec4, dot, cos, sin, normalize, select, varying, vertexColor, max, sRGBTransferEOTF, positionLocal, positionPrevious, normalLocal, tangentLocal } from 'three/tsl';
 
 /** m: a crowd level's material (still a classic one); s: its look ({ uniforms: { gsBake } }); o: the mesh; afterColor: hd3d-gpu.js's. */
 export function crowdLook(m, s, o, afterColor) {
@@ -43,6 +43,14 @@ export function crowdLook(m, s, o, afterColor) {
     if (hasT) tangentLocal.assign(normalize(turned(r.t, at.w)));
     return stood(r.p, at, cr.w);
   })();
-  // each member's own tint over the material's colour
-  afterColor(m, o, c => c.mul(attribute('gsTint', 'vec4').rgb));
+  // each member's own tint over the material's colour, and its garment's colour on this member (crowd.js gsWearOf: the crowd's colours of a
+  // garment are each point's shade of it), worked out a point at a time and handed on
+  const T = attribute('gsTint', 'vec4'), Wr = attribute('gsWear', 'vec4'), k = attribute('gsPart', 'uvec4').x;
+  const v = select(k.equal(uint(1)), Wr.x, select(k.equal(uint(2)), Wr.y, select(k.equal(uint(3)), Wr.z, select(k.equal(uint(4)), Wr.w, select(k.equal(uint(5)), T.w, float(0))))));
+  const u = uint(v.max(1)).sub(uint(1)), ch = sh => float(u.shiftRight(uint(sh)).bitAnd(uint(255))).div(255);
+  const wear = select(v.greaterThan(.5), sRGBTransferEOTF(vec3(ch(16), ch(8), ch(0))), vec3(1));
+  // (times the point's own colour a point at a time, then spread across the triangle: the colour three spreads is taken out and this put in
+  // its place. Times each other only after both were spread, a point of a garment's lighter shade beside one of another garment had made a pale smear)
+  if (m.vertexColors && o?.geometry?.attributes?.color) { const worn = varying(vertexColor().rgb.mul(wear), 'vGsWorn'); afterColor(m, o, c => c.div(max(vertexColor().rgb, 1e-4)).mul(worn).mul(T.rgb)); }
+  else { const tint = varying(T.rgb.mul(wear), 'vGsTint'); afterColor(m, o, c => c.mul(tint)); }
 }

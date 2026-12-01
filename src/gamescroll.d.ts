@@ -4709,6 +4709,11 @@ export interface StructureT {
   remove(): void;
 }
 /** One of a gs.props.Crowd: change these as your game likes, then call crowd.update(dt). */
+/**
+ * Colours over a gs.models.human's clothes and hair: [top, legs, jacket, feet, hair], each a hex colour or null (as the figure has it); the hair also
+ * 'darker' | 'lighter' | 'grey' (from its own). Each point of a garment keeps its shade (creases, wear, the light it was sculpted in) in the new colour.
+ */
+export type CrowdWear = [top?: string | null, legs?: string | null, jacket?: string | null, feet?: string | null, hair?: string | null];
 export interface CrowdMember {
   x: number; y: number; z: number;
   /** Which way it faces, radians, as rotation.y (0 faces +z). */
@@ -4720,6 +4725,8 @@ export interface CrowdMember {
   size: number;
   /** A colour its own colours are multiplied by (a THREE.Color: member.tint.set('#c9d8ff')). */
   tint: Loose;
+  /** Other colours for its clothes and hair (set a new array to change them: it is worked out again when the array is another one). */
+  wear: CrowdWear | null;
   /** true: not drawn (and not hit by ray()). */
   hide: boolean;
   /** Where in its move it is, 0..1. */
@@ -4746,8 +4753,8 @@ export interface CrowdT {
   far: number;
   /** What the last update() drew: members, how many were sent to be drawn, how many at each level of detail (finest first), draws and triangles a frame. */
   readonly info: { members: number; drawn: number; levels: number[]; draws: number; triangles: number };
-  /** Adds a member. move: one of the crowd's moves (the first by default); phase: where in it to start (by default each starts somewhere else, so the crowd is out of step); tint: a colour its own are multiplied by; data: yours. */
-  add(o?: { x?: number; y?: number; z?: number; turn?: number; kind?: number; move?: string; size?: number; tint?: string | number; phase?: number; data?: Loose }): CrowdMember;
+  /** Adds a member. move: one of the crowd's moves (the first by default); phase: where in it to start (by default each starts somewhere else, so the crowd is out of step); tint: a colour its own are multiplied by; wear: other colours for its clothes and hair where its figure is a gs.models.human (CrowdWear: gs.models.human.streetWear(folk, seed) draws a set); data: yours. */
+  add(o?: { x?: number; y?: number; z?: number; turn?: number; kind?: number; move?: string; size?: number; tint?: string | number; wear?: CrowdWear | null; phase?: number; data?: Loose }): CrowdMember;
   remove(member: CrowdMember): CrowdT;
   /** Takes everyone out (call in reset()). */
   clear(): CrowdT;
@@ -5639,7 +5646,7 @@ export interface ModelsPart {
   };
   /**
    * A person to see up close, sculpted in code (a face with eyes, hands with fingers, clothes cut and worn, hats, webbing, a pack; creases in soft shadow, no texture files), on gs.poses' skeleton in three levels of detail.
-   * Returns a Group with rig, bones, mesh, lods, shadowBody (what casts its shadow: its far level on a layer only shadows draw; null with shadows: false), lod (0 close .. 2 far), see(camera, screenHeightPx), twin() (another of the same person, nearly free), hold(thing, rightPoint, leftPoint) (both hands onto a thing: after rig.update()), touch({ handL, handR, footL, footR }, { blend, elbows, knees, palms, level, round }) (hands and feet onto points in the world, after rig.update(): a rung, a bar, a ledge; a hand's grip or palm and the ball of a foot land on the point; palms: { L: [x, y, z] } the way a palm faces; level: 0..1 the sole held flat; elbows and knees: the way they point; blend: 0..1 or one for each; round: the radius of the bar a hand closes its fingers round, metres, or { L, R }), gear (gear.hat.visible = false; gear.hat.loose(): a loose copy, a plain mesh), armour (outfit.armour: { chest: 'plate' | 'leather' | 'brigandine' | [kinds ready], shoulders, arms, hands, thighs, shins, feet, colour, leather, cloth, rivets }: armour.wear(part, kind | null) at once, armour.worn, armour.kinds(part), armour.over(bone) for what a hit there strikes; helms are hats: 'nasal' | 'kettle' | 'sallet' | 'great' | 'circlet'; tops add 'gambeson', legs 'hose'), fingers({ L: 0..1, R: [thumb, index, middle, ring, little] }) (how far each hand is closed: 0 flat, 1 a fist, null as sculpted; they stay as set until 'auto' gives a hand back: left to themselves hands lie relaxed, each person's a little their own, and close round what hold() or touch() puts them on, each finger until it meets it), carry('phone' | 'cup' | 'tote' | 'shopping' | Object3D | null, { hand: 'L' | 'R', colour, lid, sleeve, lit }) (something carried in a hand, drawn in code; a bag hangs straight down from its handles and a cup stays upright; the fingers close round it; carrying: { L, R } what each hand holds), face.
+   * Returns a Group with rig, bones, mesh, lods, shadowBody (what casts its shadow: its far level on a layer only shadows draw; null with shadows: false), lod (0 close .. 2 far), see(camera, screenHeightPx), twin() (another of the same person, nearly free), dress(wear) (other colours over this one's clothes and hair, CrowdWear, or null for its own: instant, the same as a gs.props.Crowd member's wear), hold(thing, rightPoint, leftPoint) (both hands onto a thing: after rig.update()), touch({ handL, handR, footL, footR }, { blend, elbows, knees, palms, level, round }) (hands and feet onto points in the world, after rig.update(): a rung, a bar, a ledge; a hand's grip or palm and the ball of a foot land on the point; palms: { L: [x, y, z] } the way a palm faces; level: 0..1 the sole held flat; elbows and knees: the way they point; blend: 0..1 or one for each; round: the radius of the bar a hand closes its fingers round, metres, or { L, R }), gear (gear.hat.visible = false; gear.hat.loose(): a loose copy, a plain mesh), armour (outfit.armour: { chest: 'plate' | 'leather' | 'brigandine' | [kinds ready], shoulders, arms, hands, thighs, shins, feet, colour, leather, cloth, rivets }: armour.wear(part, kind | null) at once, armour.worn, armour.kinds(part), armour.over(bone) for what a hit there strikes; helms are hats: 'nasal' | 'kettle' | 'sallet' | 'great' | 'circlet'; tops add 'gambeson', legs 'hose'), fingers({ L: 0..1, R: [thumb, index, middle, ring, little] }) (how far each hand is closed: 0 flat, 1 a fist, null as sculpted; they stay as set until 'auto' gives a hand back: left to themselves hands lie relaxed, each person's a little their own, and close round what hold() or touch() puts them on, each finger until it meets it), carry('phone' | 'cup' | 'tote' | 'shopping' | Object3D | null, { hand: 'L' | 'R', colour, lid, sleeve, lit }) (something carried in a hand, drawn in code; a bag hangs straight down from its handles and a cup stays upright; the fingers close round it; carrying: { L, R } what each hand holds), face.
    * The skeleton: the joints poses turn (hips, spine (the rib cage), head, armL/R, foreL/R, handL/R, legL/R, shinL/R, footL/R) and, between them, a waist, a neck, a collar bone to each arm, the turn along each forearm, toes and three joints a finger, which the rig sets by itself (rig.fill() after turning joints yourself). Further off the small ones stand still and cost nothing.
    * A cut of clothes this phone hasn't sculpted yet takes a second or two in the background: the app shows "Loading…" and makes the game again (make people in make() or reset()); it is then saved. Several kinds: human.all([...]) first thing.
    * A painted face and combed hair, with no texture files: brows, lashes, the line of the lids and the lips are painted in a small picture the engine makes itself for each look, and the hair is a clean sculpted shape with a crisp hairline and combed strands in a second picture, laid round the head from the crown. Nothing to set, and the same on WebGL and WebGPU.
@@ -5683,6 +5690,11 @@ export interface ModelsPart {
      * human(human.street(7)). o: sex, age, jacket (0..1: how likely a jacket is, .4), smart (0..1: how likely shirt, blazer and shoes are, .2), and any of human()'s options, which win.
      */
     street(seed: number | string, o?: { sex?: 'm' | 'f'; age?: number; jacket?: number; smart?: number; [k: string]: Loose }): Loose;
+    /**
+     * Another set of colours for a street person's clothes and hair, from a seed (the same seed, the same colours): each garment from the colours its own
+     * kind comes in (a leather jacket stays a leather colour), the hair near its own. For a gs.props.Crowd member's wear, or person.dress(wear).
+     */
+    streetWear(folk: Loose, seed: number | string): CrowdWear;
   };
   /**
    * Fur or hair on any mesh, in layers: copies of the surface pushed out along its normals, each cut by one picture of strands made in code, so strands seem to stand in the coat. three.js's own materials (a map with an alpha cut, vertex colours, two morph targets the layers share), so WebGL and WebGPU draw it alike, skinned or not.

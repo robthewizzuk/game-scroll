@@ -87,6 +87,40 @@ try {
     throw new Error('bench done');
   }
 
+  if (Q.has('wear')) {
+    // members in their own colours (wear): a line of street people from three sculpted ones, as they are and each in a set of its own
+    // (human.streetWear), and a full person dressed in a member's set (person.dress, as gs.city's full people are) against that member
+    const FOLK = [31, 32, 33, 34, 35, 36].map(i => human.street(i, { look: 'clean' })); await human.ready(FOLK);   // (gs.city's people on a phone)
+    const S = stage(), src = FOLK.map(o => human(o)), crowd = new Crowd(S.v, { of: src, moves: ['idle', 'walk'] }), R = gs.math.rng(3);
+    // (three rows of six: each sculpted person three times over)
+    const LINE = Array.from({ length: 18 }, (_, i) => ({ kind: (i + (i / 6 | 0) * 2) % 6, move: i % 4 ? 'walk' : 'idle', phase: R(), x: (i % 6 - 2.5) * 1.15 + (i / 6 | 0) * .45 + (R() - .5) * .3, z: -(i / 6 | 0) * 2.2, turn: (R() - .5) * 1.2, size: .95 + R() * .1 }));
+    look(S, [0, 1.8, 9.5], [0, .9, -1.8]);
+    crowd.clear(); for (const o of LINE) crowd.add(o); crowd.update(0); const a = await shot(S); out['wear-0-own'] = S.c.toDataURL();
+    crowd.clear(); for (const [i, o] of LINE.entries()) crowd.add({ ...o, wear: human.streetWear(FOLK[o.kind], 'line' + i) }); crowd.update(0); const b = await shot(S); out['wear-1-own-colours'] = S.c.toDataURL();
+    check('members in their own colours look different from the figures they are copies of', differ(a, b, 12) > W * H * .02, differ(a, b, 12) + ' pixels differ');
+    info.wear = crowd.list.map(p => p.wear?.join(' '));
+    // a full person in a member's colours is the same picture as that member, at each level of detail
+    const PLAIN = new Map(), plain = m => { let c = PLAIN.get(m); if (!c) { c = m.clone(); c.userData = { ...m.userData }; delete c.userData.gsLooks; delete c.userData.gsGpu; for (const n of looksOf(m)) lookPatch(c, n, lookSpec(m, n)); PLAIN.set(m, c); } return c; };
+    const level = (f, L) => { const m = f.lods?.[L], whole = f.lods?.[0]?.skeleton; if (!L || !m || !whole || m.skeleton === whole) { f.lod = L; return; } f.lod = 0; f.lods[0].visible = false; m.bind(whole, m.bindMatrix); m.visible = true; };
+    look(S, [0, 1.3, 4.2], [0, .9, 0]);
+    const two = [{ kind: 0, move: 'idle', phase: 0, x: -.6, z: 0, turn: .3, size: 1, wear: ['#c86a2a', '#6a84a8', null, '#c43a2a', 'lighter'] }, { kind: 1, move: 'idle', phase: 0, x: .6, z: 0, turn: -.3, size: 1, wear: human.streetWear(FOLK[1], 9) }];
+    for (const L of [0, 2]) {
+      crowd.clear(); crowd.update(0); const e = await shot(S);
+      const real = two.map(o => { const f = src[o.kind].twin(); f.dress(o.wear); f.traverse(x => { if (x.isMesh && x.material) x.material = Array.isArray(x.material) ? x.material.map(plain) : plain(x.material); }); f.position.set(o.x, 0, o.z); f.rotation.y = o.turn; level(f, L); pin(f, o.move, o.phase); S.v.scene.add(f); S.v.detail(f, false); return f; });
+      const p = await shot(S); out['wear-dressed-' + L] = S.c.toDataURL(); for (const f of real) { S.v.scene.remove(f); }
+      crowd.lod = L; for (const o of two) crowd.add(o); crowd.update(0); const q = await shot(S); out['wear-member-' + L] = S.c.toDataURL(); crowd.lod = null;
+      const there = differ(p, e, 6), off = differ(p, q, 12);
+      check(`level ${L}: a full person dressed in a member's colours is the same picture as the member`, there > 2000 && off <= there * .01, `${off} of the ${there} pixels they cover differ by more than 12 of 255`);
+      for (const f of real) f.dress(null);
+    }
+    { const f = src[0].twin(), g0 = f.lods[0].geometry; f.dress(two[0].wear); const g1 = f.lods[0].geometry; f.dress(null);
+      check('dress shares every list but the colours, and null gives the person\'s own back', g1 !== g0 && f.lods[0].geometry === g0 && Object.keys(g0.attributes).every(k => k === 'color' ? g1.attributes[k] !== g0.attributes[k] : g1.attributes[k] === g0.attributes[k]) && g1.index === g0.index);
+      const { keyOf, partsOf } = await import('../../src/kit/detail.js'), p0 = partsOf(g0), p1 = partsOf(g1);
+      check('cluster detail draws a dressed person from the person\'s own clusters (none built or saved again for each set of colours)', keyOf(g1) === keyOf(g0) && p0.length === p1.length && p1.every((q, i) => keyOf(q.g) === keyOf(p0[i].g) && q.g.attributes.color === g1.attributes.color)); }
+    window.result = { out, info, checks };
+    throw new Error('bench done');
+  }
+
   /* ---------- 1. the same picture as skeletons ---------- */
   // On WebGPU a person close up wears cloth woven at the size of its threads and skin the light goes a little way into (a material's
   // userData.gsGpu: hd3d-gpu.js cloth, sss). A crowd's members wear the same materials without those (crowd.js mat), so the people the

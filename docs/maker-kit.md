@@ -2786,7 +2786,10 @@ waistband (a hoodie's hood lies on the back, drawstrings down the chest, a front
 or a blouse, jeans worn pale on the thighs and knees and stacked at the hem, or trousers, trainers or shoes, and often a
 jacket open over it (`outfit.jacket: { kind: 'denim' | 'leather' | 'bomber' | 'blazer', colour }`, with its own collar,
 buttons or zip line, pockets and hem). `human(human.street(7))`, or `human.street(7, { jacket: 1, sex: 'f' })`; any of
-human()'s options win. gs.city's pavements are twelve of them on a PC or a handheld, six with plain faces on a phone.
+human()'s options win. gs.city's pavements are twelve of them on a PC or a handheld, six with plain faces on a phone, and
+each passer-by, driver and stall keeper wears colours of their own over them (`human.streetWear(folk, seed)`: each garment
+from its own kind's colours, the hair a little lighter, darker or greyer; a gs.props.Crowd member's `wear`), the same each
+time they are seen: a full person standing in for one close up is dressed the same (`person.dress(wear)`).
 
 **Standing about** (`gs.models.human` people, by themselves, close up): a person fidgets now and then (shoulders
 rolled, the neck stretched, a look down, a sigh, a swallow, a hand shaken out, a look about), and the head follows
@@ -3148,6 +3151,18 @@ on slopes (give each member its ground height as `y`). For the one the player wa
 and stand a real `human()` in its place. Three hundred people and dogs walking in a field, on a build
 machine's software renderer: 750 draws and 29 ms of the engine's time a frame with a skeleton each, 42
 draws and 2.3 ms as a crowd (WebGL; 500 draws and 35 ms against 28 and 1.9 on WebGPU), for 370 KB of texture.
+
+**Each member in its own colours** (`wear`): a few sculpted people read as a whole town when each member wears other
+colours. Perception studies of crowds found that what gives clones away first is the colour of their clothes and their
+heads, not their shape or their walk, and open-world games (MetaHuman crowds' per-instance outfit data, Assassin's Creed
+Unity's palettes) hide a few dozen models this way. For a figure that is a `gs.models.human`, `add({ ..., wear })` takes
+`[top, legs, jacket, feet, hair]` (hex; `null` leaves a garment as it is; the hair also `'darker'`, `'lighter'` or `'grey'`),
+and `member.wear = [...]` changes it. Each point of a garment keeps its own shade (its creases, a pale knee on jeans, the
+light it was sculpted in) in the new colour; it costs four numbers a member and nothing a frame. `gs.models.human.streetWear(folk, seed)`
+draws a set from the colours each kind of garment comes in (a leather jacket stays a leather colour), the same for the
+same seed. For the one the player walks up to, `person.dress(wear)` puts the same colours on a full `human()`, so the
+member and the person standing in for it are the same person. gs.city dresses its pavements, its drivers and its full
+people so.
 
 ## Worlds, craft, soft things, cards and menus
 

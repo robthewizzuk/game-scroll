@@ -525,6 +525,9 @@ export function canCluster(g, morphs = false) {
 /** The key a geometry's build is kept under (worked out once for a geometry, and again when its points or triangles are marked changed). */
 const KEYS = new WeakMap();
 export function keyOf(g, o = {}) {
+  // (a geometry that is another's in other colours, the same points, triangles and colour seams: gs.models.human dress. Its clusters are that one's,
+  // not built and saved again for every set of colours)
+  if (g.userData.gsKeyAs) return keyOf(g.userData.gsKeyAs, o);
   const p = g.attributes.position, ver = p.version + (g.index ? g.index.version * 65537 : 0), keep = g.userData.gsKeep;
   const opt = (o.maxTris || 512) + '-' + (o.group || 8) + (o.sloppy === false ? '-n' : '') + (keep ? '-k' + keepKey(keep) : '') + (o.heads ? '-p' + keepKey(o.heads) : '') + (o.morphs ? '-m' : '');
   const c = KEYS.get(g); if (c && c.ver === ver && c.opt === opt) return c.key;
@@ -628,6 +631,7 @@ export function partsOf(g) {
     pg.userData.gsKeep = rest; pg.userData.gsSource = g; pg.name = (g.name || 'mesh') + ':part' + parts.length;
     parts.push({ g: pg, material: gr.materialIndex ?? 0, tris: (b - a) / 3 });
   }
+  if (g.userData.gsKeyAs) { const base = partsOf(g.userData.gsKeyAs); if (base?.length === parts.length) parts.forEach((q, i) => { q.g.userData.gsKeyAs = base[i].g; }); }   // (its parts' clusters are the other's parts')
   PARTS.set(g, { ver, parts });
   return parts;
 }
