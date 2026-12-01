@@ -101,8 +101,12 @@ function sample() {
 // the first walk works out the shapes' boxes (tens of ms in a big scene)
 function smallTris(R) {
   if (!HD || !is3D(UI.s?.def)) return;   // (the last 3D view could be a game played before this one)
-  try { const r = hdKit?.triSizesNow?.(); if (r && r.tris) R.tri = r; } catch (_) { /* (a view taken down mid-walk: no reading) */ }
+  const v = hdKit?.labView?.(); if (!v?.scene || !v.cam || !HD.info.rh) return;
+  try { const r = triKit?.triSizes(v.scene, v.cam, HD.info.rh); if (r?.tris) { R.tri = r; R.triText = triKit.triSizesText(r); } } catch (_) { /* (a view taken down mid-walk: no reading) */ }
 }
+// (loaded as the lab opens, not with the 3D kit: its code and its timing stay as they were)
+let triKit = null;
+const loadTri = () => import('./kit/tri-size.js').then(m => { triKit = m; }).catch(() => {});
 const heapMB = () => performance.memory ? r1(performance.memory.usedJSHeapSize / 1048576) : null;
 
 /* ---------- long animation frames (which script held the frame) ---------- */
@@ -620,7 +624,7 @@ export function summary(R = lastRec) {
     cpuLine(R),
     sysLine(R),
     chipLine(R),
-    R.tri ? hdKit?.triSizesText?.(R.tri) : '',
+    R.triText || '',
     stepsLine(R),
     memLine(S),
     energyLine(S, m),
@@ -896,7 +900,7 @@ let api = null;
 /** Turns the lab on. ctx.active() is the card on screen; returns the hooks the feed calls. */
 export function openLab(ctx = {}) {
   if (api) return api;
-  store.set(KEY, true); PROF.on = true; take(); panel(); obs = observe(); sampler = setInterval(sample, 2000); setTimeout(sample, 300); pace('lab', 1000);
+  store.set(KEY, true); PROF.on = true; take(); loadTri(); panel(); obs = observe(); sampler = setInterval(sample, 2000); setTimeout(sample, 300); pace('lab', 1000);
   addEventListener('resize', onResize); document.addEventListener('visibilitychange', onVis);
   raf = requestAnimationFrame(loop);
   api = {

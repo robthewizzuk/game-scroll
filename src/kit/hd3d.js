@@ -80,8 +80,6 @@ import { linksFor } from './links.js';
 import { LOOKS as MOODS } from './look-presets.js';
 import { reliefOf, reliefNews, noteHeight, relief as makeRelief, isRock, hasBumps } from './relief.js';
 import { eachThing, eachShown, thingsOf, BODY_BIT, BODY_LAYER } from './scene-list.js';
-import { triSizes } from './tri-size.js';
-export { triSizesText } from './tri-size.js';
 import { stillFrame, stillOff, stillStats } from './still.js';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -5945,5 +5943,5 @@ timed(HDView.prototype, 'render', '3D render');
 // ready-made decal pictures for v.decal (decal-marks.js): signs, stencils, stains and damage, with a distress pass
 export { mark, marks, distress } from './decal-marks.js';
 export { Mirror } from './hd-mirror.js';
-/** The last view drawn: how big its triangles are on the screen this moment (tri-size.js; the frame lab's "Small triangles" line). null without one. */
-export function triSizesNow(o) { const v = lastView; return v?.scene && v.cam && HD.info.rh ? triSizes(v.scene, v.cam, HD.info.rh, o) : null; }
+/** The last view drawn, for the frame lab's "Small triangles" line (tri-size.js measures it). */
+export const labView = () => lastView;
