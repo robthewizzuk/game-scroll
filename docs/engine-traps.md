@@ -728,6 +728,10 @@ When a check fails on a change that cannot have caused it, measure how often bef
 test's own steps. Known ones:
 
 - Sound levels of sounds made of noise vary by 1 to 2 dB between runs (`scripts/sound-test.cjs`).
+- A seeded `Math.random` is not seeded for what three makes: each mesh, geometry, material and texture draws four numbers
+  for its id as it is made. A person made of one more mesh then drew its breath's phase (and its face's first blink) from
+  further along the dice, and the studio's fit measured a hem 5 mm further out with nothing about the hem changed. The
+  fit tool (`scripts/studio/fit.mjs`, `seeded`) now gives those id draws real random numbers and keeps its dice for the rest.
 - A "no long task" check on the main thread meets the garbage collector: a 30 to 40 ms pause lands in a random piece
   of work about one run in three (a props kind made, copies set out, boxes made: never the same piece). It is told
   apart by the heap: `detail-test.cjs` starts the browser with `--enable-precise-memory-info`, and a pause after which
