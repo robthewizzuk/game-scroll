@@ -138,6 +138,20 @@ export function lampLightAt(lit, x, y, z, out) {
   }
   out[0] = r; out[1] = g; out[2] = b; return out;
 }
+/** How bright a flickering lamp spot is at time t (1, or .25 in a flicker): the pool's lights and the traced ones alike. */
+export const lampFlick = (s, t) => s.flick ? (Math.sin(t * 31 + s.x * 7) > .6 || Math.sin(t * 3.1 + s.z) > .95 ? .25 : 1) : 1;
+/** A sign that lights with its own picture: the picture's average colour (linear), as WebGL lights it; else null. */
+export function lampPictureMean(s) { const p = s.picture ? picOf(s.picture, s.live) : null; return p ? meanOf(p) : null; }
+/**
+ * How much of a lamp spot's light the pool's real lights give this frame (hd3d-gpu-lamps.js lights the rest): out[0]
+ * the share (0 for a spot with no pool light, up to 1 as it fades in), out[1] 1 when that light has a shadow of its
+ * own (a slot of the atlas, drawn), else 0.
+ */
+export function lampShare(pool, s, out) {
+  const l = pool?.used.get(s); if (!l || !(l.intensity > 0) || !l.visible) { out[0] = 0; out[1] = 0; return out; }
+  const L = l.userData.gsLamp; out[0] = Math.max(0, Math.min(1, pool.fades?.get(s) ?? 1)); out[1] = L && L.slot >= 0 && L.proj ? 1 : 0;
+  return out;
+}
 const DOWN = new Vector3(0, -1, 0), V = new Vector3(), W = new Vector3(), SHADOW_ANGLE = 1.15;
 const KIND = { point: 0, tube: 1, rect: 2 };
 const restKey = (ti, many, gpu) => 1 + ti * 4 + (gpu ? 2 : 0) + (many ? 1 : 0);
@@ -199,6 +213,7 @@ export class LampPool {
    */
   place(spots, x, y, z, t, T, ti, many, gpu) {
     const v = this.view, shadowOn = T.shadow > 0; this.gpu = gpu;
+    this.spots = spots; this.t = t;   // (every lamp of the frame, for the traced lights that light them all: hd3d-gpu-lamps.js)
     const nMax = this.most(T, many, gpu); this.restK = restKey(ti, many, gpu);
     // the nearest first, by how far each is (a spot's rank shrinks that: a flash goes before the lamps round it)
     const near = this.near ||= [], nearPool = this._nearPool ||= []; near.length = 0; let nI = 0;
@@ -269,7 +284,7 @@ export class LampPool {
       cur.set(s, l);
       const L = l.userData.gsLamp, reach = s.reach ?? this.dist;
       l.color.set(s.col || '#ffd8a0'); l.decay = s.decay ?? 1.6;
-      const fl = s.flick ? (Math.sin(t * 31 + s.x * 7) > .6 || Math.sin(t * 3.1 + s.z) > .95 ? .25 : 1) : 1;
+      const fl = lampFlick(s, t);
       // the lights nearly as far as the first one left unlit fade out towards it, so a lamp that moves past it (a car's
       // headlights as it drives along, the lamps as the player goes down a street) dims to nothing before its light goes
       // to another, which comes in from nothing: swapping which lamps are lit never pops. (This was once only the very
