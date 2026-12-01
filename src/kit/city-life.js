@@ -312,7 +312,7 @@ export function leanBody(body) {
 export function promote(L, p) {
   if (p.full || !L.crowd || !L.folk) return p.full || null;
   const src = L.folk[p.kind], m = L.members[L.list.indexOf(p)]; if (!src || !m) return null;
-  const body = src.twin(); addMoves(body.rig);
+  const body = src.twin(); addMoves(body.rig); body.dress?.(m.wear);   // (in the colours they wore in the crowd)
   if (L.city.opts?.lean) leanBody(body);
   body.scale.setScalar(L.sizes[p.kind] * p.h); body.position.set(p.x, L.yOf(p), p.z); body.rotation.y = p.heading;
   L.city.group.add(body);
