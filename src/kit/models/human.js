@@ -40,7 +40,9 @@ import { loading as making } from '../slices.js';
 import { sceneEdited, BODY_LAYER } from '../scene-list.js';
 import { fadeable, fadeLevels } from '../lod-fade.js';
 import { fur } from './fur.js';
-import { slimShared, floatsOf, pickLists } from '../slim.js';
+import { slimShared, slim, floatsOf, pickLists } from '../slim.js';
+import { ready as bakeReady, seen as bakeSeen, atlasClear } from './bake-atlas.js';
+import { speed } from '../speed.js';
 
 const PI = Math.PI, abs = Math.abs;
 const _fade = new Color();
@@ -289,6 +291,9 @@ function mats() {
     t.mipmaps = mips; t.generateMipmaps = false; t.colorSpace = SRGBColorSpace; t.channel = 1; t.wrapS = ClampToEdgeWrapping; t.wrapT = RepeatWrapping;
     t.magFilter = LinearFilter; t.minFilter = LinearMipmapLinearFilter; t.anisotropy = 8; t.name = 'human:seams'; t.needsUpdate = true; m.map = t; m.color.setScalar(1 / plain);
   }
+  // the near level's cloth, leather and hair: the same, lit by the fine surface baked into the pictures (WebGPU: hd3d-gpu.js bakedNormal;
+  // on WebGL the near level is not drawn)
+  for (const k of ['cloth', 'leather', 'hair', 'hairReal', 'hairCoil']) { const b = MATS[k].clone(); b.userData = { ...MATS[k].userData, gsBaked: true, gsGpu: MATS[k].userData.gsGpu || 'baked' }; MATS[k + 'B'] = b; }
   for (const [k, m] of Object.entries(MATS)) m.name = 'human:' + k;
   return MATS;
 }
@@ -397,6 +402,80 @@ function ownPoints(g) {
   for (const gr of g.groups) out.addGroup(gr.start, gr.count, gr.materialIndex);
   out.boundingSphere = g.boundingSphere.clone(); out.userData = { ...g.userData };
   return out;
+}
+// The near level (WebGPU): each piece's own near triangles where it has them (bake-normals.js: about a quarter of the close ones, its fine
+// surface baked into a picture), its close ones where it has none (a hand), over points of its own picked from the person's lists (L: P, N,
+// C, U, SI, SW, TU, cls, as made for the close level). Where a near triangle spans two ways of laying on the grain, or many stitches of a
+// seam, its corners get twins as the close level's do (seams(), human-shapes.js evenStitches). Its groups go by material as the close
+// level's do, but cloth, leather and hair are drawn with the baked materials (BAKED: their place in the near level's list of materials).
+// userData.bake: { spans (each piece's run of points and its near level), uv (each point's place on its piece's picture) }: bake-atlas.js
+// writes where each picture went into the points' gsBake.
+const BAKED = { 2: 9, 3: 10, 6: 11 };
+// (how tall on screen, in pixels, a person is drawn at the near level below, and back at the close level above)
+const NEAR_PX = [700, 820];
+function nearLevel(pieces, offs, seam, L) {
+  const src = [], tw = [], sh = [], uv = [], tris = [], spans = [];
+  for (let pi = 0; pi < pieces.length; pi++) {
+    const p = pieces[pi], nr = p.near, sm = seam[pi], start = src.length, at = offs[pi];
+    let I;
+    if (nr) { for (let j = 0; j < nr.src.length; j++) { src.push(at + nr.src[j]); tw.push(-1); sh.push(0); uv.push(nr.uv[j * 2], nr.uv[j * 2 + 1]); } I = nr.I; }
+    else { const k = p.n + sm.n; for (let j = 0; j < k; j++) { src.push(at + j); tw.push(-1); sh.push(0); uv.push(0, 0); } I = sm.I; }
+    const twins = new Map(), J = new Uint32Array(I.length);
+    for (let t = 0; t < I.length; t++) J[t] = start + I[t];
+    if (nr) {
+      const twin = (j, k, size, shift) => {
+        const key = j + ',' + k + ',' + size + ',' + shift; let w = twins.get(key);
+        if (w === undefined) { w = src.length; twins.set(key, w); src.push(src[j]); tw.push(k < 0 ? tw[j] : k * 128 + size); sh.push(sh[j] + shift); uv.push(uv[j * 2], uv[j * 2 + 1]); }
+        return w;
+      };
+      for (let t = 0; t < J.length; t += 3) {
+        // the grain: a triangle whose corners lie it on different ways takes the way it faces itself (as seams() does for the close level)
+        const g = [J[t], J[t + 1], J[t + 2]].map(j => src[j]), k0 = L.cls[g[1]] === L.cls[g[2]] ? L.cls[g[1]] : L.cls[g[0]];
+        if (GRAIN[k0]) {
+          const lay = g.map(v => sm.lay[v - at] ?? 0), sc = TILES(k0); let k = lay[0];
+          if (k !== lay[1] || k !== lay[2]) {
+            const P = L.P, a = g[0] * 3, b = g[1] * 3, c = g[2] * 3, ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+            const fx = abs(uy * vz - uz * vy), fy = abs(uz * vx - ux * vz), fz = abs(ux * vy - uy * vx); k = fy >= fx && fy >= fz ? 0 : fx >= fz ? 1 : 2;
+          }
+          for (let e = 0; e < 3; e++) if (lay[e] !== k || TILES(L.cls[g[e]]) !== sc) J[t + e] = twin(J[t + e], k, sc, 0);
+        }
+        // the seams' stitches: corners brought within a stitch of the others (evenStitches)
+        const V = [0, 1, 2].map(e => L.TU[src[J[t + e]] * 4 + 3] + sh[J[t + e]]), spread = Math.max(...V) - Math.min(...V);
+        if (spread >= 3) {
+          const P = L.P, d = (a, b) => Math.hypot(P[a * 3] - P[b * 3], P[a * 3 + 1] - P[b * 3 + 1], P[a * 3 + 2] - P[b * 3 + 2]), q = [0, 1, 2].map(e => src[J[t + e]]);
+          if (spread >= 1.6 * Math.max(d(q[0], q[1]), d(q[1], q[2]), d(q[2], q[0])) / SEAM.L + 2) {
+            const on = [0, 1, 2].filter(e => L.TU[q[e] * 4 + 2] !== .5).map(e => V[e]).sort((x, y) => x - y);
+            if (on.length) { const ref = on[(on.length - 1) >> 1]; for (let e = 0; e < 3; e++) { const m = Math.round(ref - V[e]); if (m && abs(ref - V[e]) >= 1.5) J[t + e] = twin(J[t + e], -1, 0, m); } }
+          }
+        }
+      }
+    }
+    for (let t = 0; t < J.length; t++) tris.push(J[t]);
+    spans.push({ start, count: src.length - start, near: nr || null });
+  }
+  // the points' lists, picked from the person's
+  const n = src.length, P = new Float32Array(n * 3), N = new Float32Array(n * 3), C = new Float32Array(n * 3), U = new Float32Array(n * 2), SI = new Uint16Array(n * 4), SW = new Float32Array(n * 4), TB = new Float32Array(n * 4), GB = new Float32Array(n * 3);
+  for (let j = 0; j < n; j++) {
+    const v = src[j];
+    for (let k = 0; k < 3; k++) { P[j * 3 + k] = L.P[v * 3 + k]; N[j * 3 + k] = L.N[v * 3 + k]; C[j * 3 + k] = L.C[v * 3 + k]; }
+    for (let k = 0; k < 4; k++) { SI[j * 4 + k] = L.SI[v * 4 + k]; SW[j * 4 + k] = L.SW[v * 4 + k]; TB[j * 4 + k] = L.TU[v * 4 + k]; }
+    TB[j * 4 + 3] += sh[j];
+    if (tw[j] >= 0) { const k = tw[j] >> 7, sc = tw[j] & 127, x = P[j * 3], y = P[j * 3 + 1], z = P[j * 3 + 2]; U[j * 2] = (k === 1 ? z : x) * sc; U[j * 2 + 1] = (k ? y : z) * sc; }
+    else { U[j * 2] = L.U[v * 2]; U[j * 2 + 1] = L.U[v * 2 + 1]; }
+  }
+  // (a face's hairs kept at the near level, each as much wider as there are fewer: its ring's reach, gsThin and uv1's first, hairRings)
+  for (const sp of spans) if (sp.near?.rod) for (let j = 0; j < sp.near.src.length; j++) { const w = sp.near.rod[j]; if (w) { const k = (sp.start + j) * 4; TB[k] *= w; TB[k + 1] *= w; TB[k + 2] *= w; } }
+  // the groups: by material, the baked ones for cloth, leather and hair
+  const by = Array.from({ length: 12 }, () => []);
+  for (let t = 0; t < tris.length; t += 3) { const a = src[tris[t]], b = src[tris[t + 1]], c = src[tris[t + 2]], k = L.cls[b] === L.cls[c] ? L.cls[b] : L.cls[a]; by[BAKED[k] ?? k].push(tris[t], tris[t + 1], tris[t + 2]); }
+  const g = new BufferGeometry(), tb = new InterleavedBuffer(TB, 4);
+  g.setAttribute('position', new BufferAttribute(P, 3)); g.setAttribute('normal', new BufferAttribute(N, 3)); g.setAttribute('color', new BufferAttribute(C, 3)); g.setAttribute('uv', new BufferAttribute(U, 2));
+  g.setAttribute('skinIndex', new BufferAttribute(SI, 4)); g.setAttribute('skinWeight', new BufferAttribute(SW, 4));
+  g.setAttribute('gsThin', new InterleavedBufferAttribute(tb, 2, 0)); g.setAttribute('uv1', new InterleavedBufferAttribute(tb, 2, 2)); g.setAttribute('gsBake', new BufferAttribute(GB, 3));
+  const all = new Uint32Array(tris.length); let s = 0; by.forEach((l, i) => { all.set(l, s); if (l.length) g.addGroup(s, l.length, i); s += l.length; });
+  g.setIndex(new BufferAttribute(n > 65535 ? all : new Uint16Array(all), 1));
+  g.userData.bake = { spans, uv: Float32Array.from(uv) };
+  return g;
 }
 // what it is drawn with: one material for every person's body, so their shadows share one shader (only its depth is ever drawn)
 let BODY_MAT = null;
@@ -960,6 +1039,9 @@ export function human(o = {}) {
     g.setIndex(new BufferAttribute(n > 65535 ? all : new Uint16Array(all), 1));
     g.boundingSphere = new Sphere(new Vector3(0, .95, 0), 1.3); return g;
   });
+  // the near level, where the pieces have one (WebGPU: see nearLevel)
+  const nearGeo = pieces.some(p => p.near) ? slim(nearLevel(pieces, offs, seam, { P, N, C, U, SI, SW, TU, cls }), { force: true }) : null;
+  const nearMats = nearGeo ? matsFor[0].concat([M.clothB, M.leatherB, sp.face.real ? (sp.curl > .55 ? M.hairCoilB : M.hairRealB) : M.hairB]) : null;
   slimShared(geos);   // (normals, colours and bone weights in fewer bytes: slim.js; gsThin and uv1 share one list and stay as floats)
   // (the middle and far levels with only the points their own triangles use: the far level drew 2,200 triangles of a list of 35,000 to
   // 52,000 points, and the chip posed every one of them each frame, skin-gpu.js; the far level is the shadow body too, see stand())
@@ -1060,6 +1142,13 @@ export function human(o = {}) {
       if (this.boneTexture !== null) this.boneTexture.needsUpdate = true;
     };
     const lods = geos.map((g, L) => { const m = new SkinnedMesh(g, matsFor[L]); m.castShadow = m.receiveShadow = sh; m.name = 'human' + L; m.frustumCulled = true; m.boundingSphere = new Sphere(new Vector3(0, .95, 0), 1.7); root.add(m); m.bind(L ? far : skel, new Matrix4()); m.visible = L === 0; return m; });
+    // the near level (nearLevel): on the close level's bones, shown in its place on WebGPU from where the person is a few metres off
+    // (NEAR_PX) to where the middle level takes over; its pieces' pictures put on the chip as it is first wanted (bake-atlas.js)
+    const near = nearGeo ? new SkinnedMesh(nearGeo, nearMats) : null;
+    if (near) {
+      near.name = 'human:near'; near.castShadow = false; near.receiveShadow = sh; near.frustumCulled = true; near.boundingSphere = new Sphere(new Vector3(0, .95, 0), 1.7);
+      root.add(near); near.bind(skel, new Matrix4()); near.visible = false; near.onBeforeRender = () => bakeSeen(nearGeo);
+    }
     // The shadow body. Each level drew its own shadow: close up 52,000 to 78,000 triangles a person went into every shadow
     // map and every part of one again (HD.info.shTris: twelve people close by, 513,000 a frame), to fill a few hundred
     // texels each, a texel being 2 to 5 cm across. The far level (2,200 triangles, one material) is as good a shadow at
@@ -1072,7 +1161,7 @@ export function human(o = {}) {
     if (body) {
       body.name = 'human:shadow body'; body.castShadow = true; body.receiveShadow = false; body.layers.set(BODY_LAYER); body.userData.noAO = true;
       body.frustumCulled = true; body.boundingSphere = new Sphere(new Vector3(0, .95, 0), 1.7); root.add(body); body.bind(far, new Matrix4());
-      body.userData.gsShadowFor = lods;
+      body.userData.gsShadowFor = near ? [...lods, near] : lods;
       for (const m of lods) m.castShadow = false;
       // (WebGL poses the far bones only for a mesh the picture draws: close up, none of those is on them, so the shadow's own pass does)
       body.onBeforeShadow = r => { const f = r.info?.render?.frame; if (f === undefined || far.gsFrame !== f) { far.gsFrame = f; far.update(); } };
@@ -1092,10 +1181,10 @@ export function human(o = {}) {
       for (const c of strips) c.material = c.material === M.cards ? M.cardsUnder : M.cardsSoftUnder;
     }
     root.scale.setScalar(scale);
-    root.name = 'human'; root.mesh = lods[0]; root.lods = lods; root.shadowBody = body; root.bones = B; root.wet = wet; root.eyeShadow = occ; root.strips = strips; root.strands = strandMesh;
+    root.name = 'human'; root.mesh = lods[0]; root.lods = lods; root.near = near; root.shadowBody = body; root.bones = B; root.wet = wet; root.eyeShadow = occ; root.strips = strips; root.strands = strandMesh;
     root.rig = rigOf(B, scale, root, sp, n);
     root.grime = root.rig.grime = new Grime(B, jointAt);   // (how wet, muddy, dusty and snowy, and the elbows' and knees' bends: what the clothes' and skin's look reads on WebGPU)
-    for (const m of lods) { m.userData.gsGrime = root.grime.v; m.userData.gsBends = root.grime.bends; }
+    for (const m of near ? [...lods, near] : lods) { m.userData.gsGrime = root.grime.v; m.userData.gsBends = root.grime.bends; }
     for (const [name, how] of hung) root.rig.hang(B[name], how);   // a pack, a bag, a canteen, a holster: they bounce and swing as he moves (close up)
     root.face = root.rig.face = new LiveFace(root, B, { lid: headP?.lid, droop: sp.face.real ? (sp.face.gnm ? -.12 + .12 * ss(45, 75, sp.face.age ?? 30) : .14) : 0 });   // blinks, eyes, brows and mouth: the rig steps it with the body
     root.breath = root.rig.breath;   // (breathing and soft flesh: it runs by itself; set breath.on = false to hold it, breath.puff for a winded one)
@@ -1106,9 +1195,9 @@ export function human(o = {}) {
     // (a real face's eyeballs a hair smaller than the lids were sculpted round: the lower lid lies on the ball, and where it dipped a fraction
     // of a millimetre into it the white showed through the lid's edge as the eye turned and the iris, set back in the ball, went by)
     if (sp.face.real) root.face.eyeSize = .975;
-    let cur = 0, posed = 0;
+    let cur = 0, posed = 0, nearOn = false;
     // what is shown at a level: close up the wet eyes, the lids' shadow and the hair strips go with the body
-    const parts = L => L ? [lods[L]] : [lods[0], wet, occ, ...strips, strandMesh].filter(Boolean);
+    const parts = (L, nr = nearOn) => L ? [lods[L]] : [nr ? near : lods[0], wet, occ, ...strips, strandMesh].filter(Boolean);
     // the bones and the rig for a level (while a fade runs, for the finer of the two drawn)
     const posedAs = L => {
       if (!L !== !posed) {
@@ -1123,13 +1212,20 @@ export function human(o = {}) {
       // (seen on screen: both levels drawn for a moment, each dithered, rather than a pop: lod-fade.js)
       if (fadeLevels(root, parts(from), parts(v), () => posedAs(cur))) posedAs(Math.min(from, v, posed));
     } });
-    const fadeParts = [...lods, wet, occ, ...strips, strandMesh].filter(Boolean);   // (one list: lod-fade.js asks for it each frame the person is on screen)
+    // (between the near level and the close one while close: faded like any change of level; further off, the one coming close will show)
+    const toNear = nr => { if (nr === nearOn) return; if (cur === 0) { const from = parts(0); nearOn = nr; fadeLevels(root, from, parts(0)); } else nearOn = nr; };
+    /** The near level in place of the close one: true always (tools, comparisons; WebGPU only), false never, undefined by distance (see()). */
+    root.nearLevel = undefined;
+    const fadeParts = [...lods, near, wet, occ, ...strips, strandMesh].filter(Boolean);   // (one list: lod-fade.js asks for it each frame the person is on screen)
     fadeable(root, () => fadeParts);
     /** Picks the level of detail by how tall the person stands on screen (pixels): call each frame, or now and then. A phone on a lower quality tier moves to the coarser levels sooner. */
     const wp = new Vector3();
     root.see = (cam, screenH = 800) => {
       const d = cam.position.distanceTo(root.getWorldPosition(wp)), px = 1.8 * root.scale.y / (2 * Math.max(.1, d) * Math.tan((cam.fov || 50) * PI / 360)) * screenH * (DETAIL[HD.tier] ?? 1);
-      root.lod = px > (cur === 0 ? 190 : 230) ? 0 : px > (cur <= 1 ? 48 : 60) ? 1 : 2;
+      const L = px > (cur === 0 ? 190 : 230) ? 0 : px > (cur <= 1 ? 48 : 60) ? 1 : 2;
+      // (the near level in place of the close one: on WebGPU, from a few metres off, once its pictures are on the chip)
+      if (L === 0) toNear(!!near && (root.nearLevel ?? (speed.gpu && HD.bakedNear !== false && px < NEAR_PX[nearOn ? 1 : 0])) && bakeReady(nearGeo));
+      root.lod = L;
       // (the strands: all of them with the head filling much of the screen, a share of them further off, each drawn as much thicker: human-strands.js)
       if (strandMesh) strandMesh.userData.gsKeep = Math.max(.0625, Math.min(HD.strandShare ?? STRANDS[HD.tier] ?? 1, px / 5000));
       return root.lod;
@@ -1365,4 +1461,4 @@ human.ready = list => Promise.all(missing([].concat(list)).map(load)).then(() =>
 human.gnmReady = gnmReady;
 /** Forgets every saved sculpt (Settings › clear cache, tests). */
 /** The look people are made in when they don't say: 'clean' (as made, a simpler, friendlier face) or 'real' (see human()'s look). */
-human.clear = async () => { made.clear(); const db = await open(); if (db) await tx(db, 'readwrite', (s, w) => { s.clear(); w.clear(); }); };
+human.clear = async () => { made.clear(); atlasClear(); const db = await open(); if (db) await tx(db, 'readwrite', (s, w) => { s.clear(); w.clear(); }); };

@@ -18,6 +18,16 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   mesh's instances adds two or three (its matrices, colours), and a plant with colour, uv1 and wind lists went over:
   "Vertex buffer count (9) exceeds the maximum", and the whole frame was dropped. `fewerLists` (`props-gpu.js`)
   interleaves plain float lists into one first.
+- **Two meshes that share a material must lay out lists of the same name the same way.** A person's near level (`human.js`
+  `nearLevel`) shares the close level's skin and eye materials, and had `gsThin` and `uv1` interleaved seven numbers a point
+  with its own `gsBake`, where the close level's are four a point. The pipeline built for one layout was used for the
+  other: a second person in the same clothes read `gsThin` (how much of a hair's body is left) from the wrong places, and
+  their hair dissolved into streaks. Only the second, only once the near level existed, never on WebGL. Give a list of
+  your own its own attribute rather than another stride for a shared one.
+- **A `DataArrayTexture`'s first upload sends only the layers you named with `addLayerUpdate`.** three uploads the named
+  layers, and on a new texture the others are left empty on the chip (zeros: a normal lying flat along the surface,
+  read as black clothes). Name layers only once the texture has been sent whole (`bake-atlas.js`: `whole` until
+  `onUpdate`).
 - A classic material's shader is shared by its settings, not by its nodes. Two materials with the same settings and
   different node code share one shader unless `lookPatch()` gives them a `material.gsGpuKey`.
 - The other side of that: a look whose nodes read each material's own `{ value }` objects (`live()`) makes a shader
