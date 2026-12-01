@@ -2076,7 +2076,7 @@ export class City {
       const near = this._near ||= []; near.length = 0;
       if (this.indoor?.length) for (let i = 0; i < this.indoor.length; i++) near.push(this.indoor[i]);
       if (this.night > .05) {
-        const spots = this.lampSpots, k = this.night * 9, R = this.lampReach ?? 70;
+        const spots = this.lampSpots, k = this.night * 9, R = this.lampsOut();
         for (let i = 0; i < spots.length; i++) { const s = spots[i]; if (Math.abs(s.x - f.x) < R && Math.abs(s.z - f.z) < R) { s.i = k; near.push(s); } }
         const F = this.cars.fleet;
         if (F?.close.size) { const hl = F.headlamps(this.night, this._hl ||= []); for (let i = 0; i < hl.length; i++) near.push(hl[i]); }
@@ -2093,9 +2093,11 @@ export class City {
     return this;
   }
   // the street lamps near the player and the headlights of the cars drawn whole, lit by the night (for a big city to place)
+  /** How far out to list lamps (or signs, with their own reach): further while every lamp lights the scene (view.lampsFar), unless the governor has thinned them. */
+  lampsOut(R = this.lampReach ?? 70, full = LAMP_REACH[0]) { const far = this.view.lampsFar || 0; return R >= full && far > R ? far : R; }
   lampList(f, out = this._lamps ||= []) {
     out.length = 0; if (this.night <= .05) return out;
-    const R = this.lampReach ?? 70; for (const s of this.lampSpots) if (Math.abs(s.x - f.x) < R && Math.abs(s.z - f.z) < R) { s.i = this.night * 9; out.push(s); }
+    const R = this.lampsOut(); for (const s of this.lampSpots) if (Math.abs(s.x - f.x) < R && Math.abs(s.z - f.z) < R) { s.i = this.night * 9; out.push(s); }
     const F = this.cars.fleet; if (F?.close.size) for (const l of F.headlamps(this.night, this._hl ||= [])) out.push(l);
     this.signLights(f, out);
     return out;
@@ -2109,7 +2111,7 @@ export class City {
    * 1.4 times as far off). On WebGL, with its few lights, the signs only glow, as before (signs: false: there too).
    */
   signLights(f, out) {
-    const R = this.signReach ?? 35, gpu = this.view.lampPool?.gpu; if (!(R > 0) || this.night <= .05 || (!gpu && this.opts.signs !== true) || this.opts.signs === false) return out;
+    const R = this.lampsOut(this.signReach ?? 35, SIGN_REACH[0]), gpu = this.view.lampPool?.gpu; if (!(R > 0) || this.night <= .05 || (!gpu && this.opts.signs !== true) || this.opts.signs === false) return out;
     const k = this.night, R2 = R * R;
     for (const c of this.chunks.values()) {
       const L = c.lit; if (!L?.length || Math.abs(c.x - f.x) > R + 70 || Math.abs(c.z - f.z) > R + 70) continue;

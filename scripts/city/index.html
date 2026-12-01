@@ -125,6 +125,7 @@ try {
       sx.drawImage(cell, c * cw, r * ch);
       sx.font = '12px sans-serif'; sx.fillStyle = '#fff'; sx.fillText(`${views[c]} ${times[r]}h`, c * cw + 5, r * ch + 14);
       const I = window.__hd.info; info.push(`${views[c].padEnd(7)} ${String(times[r]).padEnd(5)} draws ${I.calls ?? '?'} triangles ${I.tris ?? "?"} (+ shadows ${I.shCalls ?? 0} draws) · ${city.cars.list.length} cars, ${city.people.list.length} people${city.people.crowd ? ` (${city.people.crowd.info.drawn} drawn in ${city.people.crowd.info.draws} draws)` : ''}`);
+      if (I.trace || I.lamps) info.push(`        traced ${I.trace ? JSON.stringify(I.trace).slice(0, 160) : '-'} lamps ${I.lamps ? JSON.stringify(I.lamps) : '-'}`);
     }
   }
   window.result = { sheet: sheet.toDataURL(), info, backend: window.__hd.info.backend };

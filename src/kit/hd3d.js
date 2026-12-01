@@ -254,6 +254,7 @@ const Q = { gsum: 0, gcnt: 0, gmax: 0, tier: 2, lvl: 0, out: 0, outCeil: 0, cw: 
 // step, in FX_ORDER, before the resolution does. Climbing back is the other way round: once the resolution
 // is full again, the last effect stepped down comes back first. Where a game settles is kept with its tier
 // and resolution.
+const LAMPS_FAR = 140;   // (m: the lamp list's grid reaches 160 m round the camera, hd3d-gpu-lamps.js GN * CELL / 2)
 const FXS = { ao: [1, .7, .5], bloom: [1, .7, .5], reflections: [1, .7, .5], 'volumetric light': [1, .7, .5], 'light shafts': [1, .7, .5], 'sun mask': [1, .7, .5] };
 // Which to step is a rate-distortion choice, as a video encoder makes one (Rob's pick 8 of 2026-11-15): the chip time a
 // step saves for the picture it costs. FX_SEEN is what each step costs the picture, measured on eight test scenes on
@@ -3297,6 +3298,11 @@ export class HDView {
     for (let i = 0; i < 4; i++) { const l = new PointLight('#ffd8a0', 0, dist, 1.6); this.scene.add(l); this.lamps.push(l); P.adopt(l); }
     return this;
   }
+  /**
+   * How far out (metres) to list lamp spots for placeLamps: while every lamp lights the scene (a PC or handheld's
+   * traced view, HD.manyLamps) as far as its grid reaches round the camera, else 0 (the pool's own reach is enough).
+   */
+  get lampsFar() { return this._lampsAll ? LAMPS_FAR : 0; }
   placeLamps(spots, x, y, z, t = 0) {
     // (kept, so the frame's flashes can be placed with them when the game doesn't place its lamps every frame)
     this.gameLamps = spots; (this.gameLampsAt ||= [0, 0, 0, 0]).splice(0, 4, x, y, z, t); this.lampsPlaced = true;
@@ -3909,7 +3915,7 @@ export class HDView {
     // reference, a ray for every pixel and every frame kept)
     if (tr) { const t = this._traceRefl ||= { scale: .5, traced: null, regen: true, ref: false }; t.traced = tr; t.regen = HD.regen !== false; t.ref = t.regen ? HD.regenRef || 0 : 0; t.scale = HD.traceScale || (computer() || !t.regen ? .5 : TRACE_PHONE); t.screen = !!HD.traceScreen; t.lite = HD.regenLite === true ? 3 : +HD.regenLite || 0; }
     o.refl = wantRefl ? (tr ? this._traceRefl : T.ssr ? REFL_FULL : REFL_HALF) : null;
-    o.lamps = lampTr; o.lampShow = HD.lampShow || 0; HD.info.lamps = lampTr ? lampTr.lamps.info : null;
+    o.lamps = lampTr; this._lampsAll = !!lampTr; o.lampShow = HD.lampShow || 0; HD.info.lamps = lampTr ? lampTr.lamps.info : null;
     HD.info.trace = tr ? tr.info : null; HD.info.refl = o.refl ? (tr ? 'traced' : 'screen') : ''; HD.info.traceOff = traceOff(); if (!baking && !off) traceDrew(!!tr);
     // SGSR 2 smooths every edge from its history (also at full size, where it is the anti-aliasing), and the
     // picture measured the same with MSAA under it as without: so the scene is drawn without, which saves the
