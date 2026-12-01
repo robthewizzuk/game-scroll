@@ -33,4 +33,25 @@ for (const kind of Object.keys(JACKETS)) {
   for (let i = 0; i < P.length; i += 3) { if (P[i + 2] < -.1 && P[i + 1] < 1.45) back++; if (P[i + 2] > .1 && P[i + 1] < 1.4) chest++; }
   assert.ok(back > 100 && chest > 20, `the hood on the back (${back}) and the strings on the chest (${chest})`);
 }
+// layers kept apart, measured on the shapes themselves (seconds, no meshing): a T-shirt's or a hoodie's skirt over the jeans at the seat (the
+// jeans once came through it at the back in dark patches), and a jacket over whatever top is under it, round the back and sides from its hem
+// to the chest (a blouse once showed in a ragged strip above a leather jacket's band, a hoodie through a bomber's rib hem)
+{ const F = await import('../../src/kit/models/field.js'); await F.thinReady;
+  const { trunkShapes, jobsFor } = await import('../../src/kit/models/human-shapes.js'), { human, specOf } = await import('../../src/kit/models/human.js');
+  const { LOOSE } = await import('../../src/kit/models/human-body.js'), seen = new Set();
+  for (const seed of [0, 1, 4, 8, 11, 13, 33, 35, 36, 37, 43, 50]) {
+    const sp = specOf(human.street(seed)), job = jobsFor(sp).find(j => j.kind === 'trunk'), S = trunkShapes(job.a), parts = F.ready(S);
+    const of = f => parts.filter((p, i) => !p.cut && !p.ghost && f(p, S[i])), hit = (l, x, y, z) => l.some(p => p.d(x, y, z) <= 0), who = `street ${seed} (${sp.top.kind}, ${sp.legs.kind}, ${sp.jacket?.kind ?? 'no jacket'})`;
+    seen.add(sp.top.kind + '/' + (sp.jacket?.kind ?? '-'));
+    if (LOOSE[sp.top.kind]) { const cover = of((p, s) => (p.slot === 'top' || p.slot === 'jacket') && !s.band && !s.patch), legs = of((p, s) => p.slot === 'legs' && !s.paint);
+      const back = (l, x, y) => { let z0 = null; for (let z = -.06; z >= -.3; z -= .0005) if (hit(l, x, y, z)) z0 = z; return z0; };
+      let least = 9; for (let y = .915; y <= 1.0; y += .01) for (let x = 0; x <= .14; x += .02) { const t = back(cover, x, y), l = back(legs, x, y); if (t != null && l != null) least = Math.min(least, l - t); }
+      assert.ok(least > .005, `${who}: the top over the jeans at the seat by ${(least * 1000).toFixed(1)} mm`); }
+    if (sp.jacket) { const J = of(p => p.slot === 'jacket'), T = of(p => p.slot === 'top');
+      const out = (l, y, a) => { let r = null; for (let t = .03; t <= .3; t += .0005) if (hit(l, t * Math.sin(a), y, -t * Math.cos(a))) r = t; return r; };
+      let least = 9, at = ''; for (let y = .96; y <= 1.2; y += .02) for (let a = 0; a <= 2.1; a += Math.PI / 12) { const j = out(J, y, a), t = out(T, y, a); if (j != null && t != null && j - t < least) { least = j - t; at = `${(a * 57.3).toFixed(0)}° round from the back, ${y.toFixed(2)} m up`; } }
+      assert.ok(least > .0025, `${who}: the jacket over the top by ${(least * 1000).toFixed(1)} mm at its closest (${at})`); }
+  }
+  for (const k of ['tee/-', 'hoodie/-', 'tee/leather', 'hoodie/leather', 'hoodie/bomber', 'blouse/bomber', 'tee/denim', 'shirt/blazer']) assert.ok(seen.has(k), 'measured ' + k + ': ' + [...seen]);
+}
 console.log('models-wardrobe: ok');

@@ -122,7 +122,7 @@ export const JACKETS = {
   blazer: { e: .017, h: .016, len: .79, open: [.035, .12], buttons: 1, collar: 'lapel', stiff: 1 },
 };
 /** How far a jacket stands off the body, with what it is worn over (a: a trunk's job: { top, jacket }). */
-export const jacketEase = a => JACKETS[a.jacket.kind].e + .7 * easeOf(a.top.kind);
+export const jacketEase = a => JACKETS[a.jacket.kind].e + .7 * easeOf(a.top.kind) + (a.top.kind === 'hoodie' ? .005 : 0);   // (a hoodie's thick folds want a little more)
 /**
  * The arms in their sleeves, shoulder to cuff, for the trunk to be sculpted with: one skin from the chest over the
  * shoulder and down the arm, with no line where an arm is set into the body (they were pieces of their own once, turning
@@ -197,8 +197,12 @@ function trunk(a) {
     const xo = y => o0 + (o1 - o0) * ss(top0, len, y) + .025 * ss(1.43, 1.49, y), lth = .0045;   // (and wider at the foot of the neck, where it turns back round it: there it had stood up off the top's neckline in a sliver)
     // (how far a point is from the opening, out into the cloth: positive where the jacket is; its fronts lie down near it)
     const keep = (x, y, z) => Math.max(abs(x) - xo(y), .015 - z), near = (x, y, z) => Math.max(0, ej - easeOf(kind) - .004 * (1 + +(kind === 'hoodie')) - lth) * ss(.05, 0, abs(x) - xo(y)) * ss(-.01, .05, z);   // (down to the top's own cloth and its folds, not into them)
-    const jw = .181 * HP + ej, jf = .1 + ej, jb = -.138 * HP - ej * 1.2, JR = (y, d = 0) => row(y, jw + d, jf + d, jb - Math.max(d, 0), -.014, 2.5, 2.6);
-    const hemL = new Loft(jk.rib ? [JR(len, -.012), JR(len + jk.band - .005, -.012), JR(len + jk.band + .03, .004), over(Jt, 1.0, 0), over(Jt, 1.04, 0)] : [JR(len), JR(len + .03), JR(Math.max(len + .06, .96), -.002), over(Jt, 1.0, 0), over(Jt, 1.04, 0)]);
+    // (over a loose top, as much more room at the seat as the top's own skirt takes there: below)
+    const lz = y => LOOSE[kind] ? (Math.max(easeOf(kind), .016) - easeOf(kind)) * ss(.985, .955, y) : 0, sr = y => LOOSE[kind] ? ss(.985, .955, y) : 0, jf = .1 + ej;
+    const JR = (y, d = 0) => row(y, .181 * HP + ej + lz(y) + d, jf + d, -.138 * HP - (ej + lz(y)) * 1.2 - .006 * sr(y) - Math.max(d, 0), -.014, 2.5, 2.6 + .4 * sr(y));
+    const hemL = new Loft(jk.rib ? (LOOSE[kind] ? [JR(len), JR(len + jk.band - .005), JR(len + jk.band + .03, .01), over(Jt, 1.045, .008), over(Jt, 1.085, 0)] : [JR(len, -.012), JR(len + jk.band - .005, -.012), JR(len + jk.band + .03, .004), over(Jt, 1.0, 0), over(Jt, 1.04, 0)]) : (LOOSE[kind] ? [JR(len), JR(len + .03), JR(Math.max(len + .06, .99), .01), over(Jt, 1.035, .008), over(Jt, 1.075, 0)] : [JR(len), JR(len + .03), JR(Math.max(len + .06, .96), .004), over(Jt, 1.0, .008), over(Jt, 1.04, .004), over(Jt, 1.08, 0)]));
+    // (over a loose top it keeps its hem's width up past the top's own skirt, to the waist: taken in at once above its hem, the top's skirt had
+    // come through it at the small of the back)
     const sharp = jk.sleek ? .55 : 1, st = jk.stiff, lump = jk.sleek ? .0006 : .0015;   // (leather lies smooth over the body, in a few creases)
     const jfold = (x, y, z) => { const th = Math.atan2(x, z), ax = abs(x), w = lumps(x * 6, y * 5, z * 6);
       return .0035 * ss(1.32, 1.1, y) * sin(th * 5 + 2.4 * w + .7) * (1.4 - .5 * st) * sharp + .0028 * sharp * ss(.08, .15, ax) * bump(y, 1.1, .1) * sin((y + .6 * ax) * 60 + 3 * w)
@@ -234,7 +238,11 @@ function trunk(a) {
     const len = loose ? (hood ? .9 : .893) : kind === 'smock' ? .74 : padded ? .72 : .8, fl = kind === 'smock' ? 1.04 : padded ? 1.08 : 1;
     // (it hangs from the belt out over the seat and then straight down; a loose top's from the chest over the hips, to a hem round the top of
     // the thighs: a hoodie's gathered a little into its ribbed band, which the cloth above blouses over)
-    const e = easeOf(kind), w0 = .181 * HP + e, f0 = .1 + e, b0 = -.138 * HP - e * 1.2, R = (y, d = 0) => row(y, w0 + d, f0 + d, b0 - Math.max(d, 0), -.014, 2.5, 2.6);   // (the band is not taken in behind: the seat stands out there)
+    // (a loose top's skirt stands off the seat as well as the hips: hung as close as a tee's ease, the seat of the jeans came through it at the
+    // back, where the two halves of it stand out to each side of the middle further than the skirt's rounded back did)
+    // (only over the seat, up to about the top of the jeans' back pockets: above it, it hangs as it did, under a jacket's own)
+    const e = easeOf(kind), seatRoom = y => loose ? ss(.985, .955, y) : 0, f0 = .1 + e;
+    const R = (y, d = 0) => { const k = seatRoom(y), es = e + (Math.max(e, .016) - e) * k; return row(y, .181 * HP + es + d, f0 + d, -.138 * HP - es * 1.2 - .006 * k - Math.max(d, 0), -.014, 2.5, 2.6 + .4 * k); };   // (the band is not taken in behind: the seat stands out there)
     const skirt = new Loft(loose ? (hood ? [R(len, -.007), R(len + .048, -.007), R(len + .085, .003), over(torso, 1.03, .0015), over(torso, 1.075, .0005)] : [R(len), R(len + .03), R(.96, -.002), over(torso, 1.03, .0015), over(torso, 1.075, .0005)]) : [row(len, .204 * HP * fl, .122 * fl, -.16 * HP * fl, -.014, 2.3, 2.5), row(len + .03, .204 * HP * fl, .122 * fl, -.16 * HP * fl, -.014, 2.3, 2.5), row(.92, .198 * HP, .114, -.157 * HP, -.014, 2.3, 2.5), row(.97, .19 * HP, .112, -.147 * HP, -.012, 2.3, 2.5), over(torso, 1.03, .0015), over(torso, 1.075, .0005)]);
     const flute = padded ? (x, y, z) => quilt(x, y, z, 0, -.014, 13) : loose ? (x, y, z) => hangs(x, y, z) + .0026 * ss(.99, .92, y) * sin(Math.atan2(x, z) * 7 + 3 * lumps(x * 6, 1, z * 6)) : (x, y, z) => { const th = Math.atan2(x, z); return .0035 * ss(1.04, .9, y) * sin(th * 9 + 3 * lumps(x * 7, 1, z * 7)); };
     K = { loft: skirt, slot: 'top', part: 'skirt', lumpy: [.08, .003], folds: flute, foldMax: loose ? .01 : .006, blend: .012 }; S.push(K);
@@ -964,3 +972,4 @@ export function sculpt({ kind, a }) {
 const cyrb = s => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909); return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36); };
 export const hashOf = cyrb;
 export const VERSION = typeof __GS_SCULPT_HUMAN__ === 'string' ? __GS_SCULPT_HUMAN__ : cyrb(stamp() + [trunk, trunkBones, trunkCreases, crook, ham, lap, RIPPLE, BONES, BETWEEN, BULGE, AT, OUT, collar, collarRows, turnOf, RIM, BODY_STAMP, sleeves, bar, JACKETS, jacketEase, hoodOf, handPlan, hand, handBones, HEAD_STAMP, headBonesOf, hairStrips, hairGuides, hairStrands, stubbleStrands, eyeball, realEyeball, stud, finish, evenStitches, seamUV, SEAM, sculpt, CLOTH, HOLLOW, ARMOUR_STAMP, ...HATS.values(), ...PACKS.values()].map(v => typeof v === 'function' ? String(v) : JSON.stringify(v)).join(''));
+export { trunk as trunkShapes };   // (the trunk's shapes before they are sculpted: for checks)

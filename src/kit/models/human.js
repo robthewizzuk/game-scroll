@@ -507,7 +507,7 @@ export function realBody(o, fem, f) {
     tall: has && o.scale == null ? k3(1 + g(.032)) : 1,
   };
 }
-function specOf(o) {
+export function specOf(o) {
   const fem = o.sex === 'f' || o.sex === 'female', g = o.girth ?? 1, real = (LOOKS.includes(o.look) ? o.look : LOOK) === 'real';
   const build = { shoulders: fem ? .9 : 1, chest: (fem ? .92 : 1) * g, waist: (fem ? .87 : 1) * g, hips: (fem ? 1.04 : 1) * g ** .5, limbs: fem ? .88 : 1, bust: fem ? 1 : 0, neck: fem ? .8 : .92, ...(o.build || {}) };
   const of = o.outfit || {}, top = { kind: 'shirt', colour: o.body ?? '#3a6ea5', sleeves: o.sleeves ?? (of.top?.kind === 'tee' ? 'short' : 'long'), pockets: 0, buttons: null, collar: undefined, ...(of.top || {}) };
