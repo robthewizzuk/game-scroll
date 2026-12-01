@@ -13,6 +13,7 @@ For any change outside `src/games/`: a kit, `gs`, the app, a check. (Making or f
 | Types of all of `gs` | `src/gamescroll.d.ts` |
 | The app (feed, cards, settings, saves) | `src/main.js` and the other files in `src/` |
 | Checks and tools | `scripts/` (kit tests: one file a kit in `scripts/kit-tests/`) |
+| The studio: dev tools that show and measure what the engine makes (people's fit, torture sheets, clips, before/after, review) | `scripts/studio/`, `node scripts/studio.mjs`, [studio.md](studio.md) |
 | The PR check, and which job runs for which file | `.github/workflows/game-pr-check.yml`, table in `scripts/check-changed.mjs` |
 | A page for each kit; the long guide; testing | `docs/kits/`, `docs/maker-kit.md`, `docs/testing.md` |
 | Phone and desktop shells, native plugins, the api | `android/`, `ios/`, `desktop/`, `plugins/`, `workers/` |
@@ -37,6 +38,9 @@ npm run kit-test -- --changed    # the kit test parts that reach what you change
 npm run check-changed            # what the PR check's fast job would run for your changes, then the names of the slower jobs
 npm run check-changed -- --only guards    # one of those slower jobs here, when your change is the kind it guards
 ```
+
+A change to how people look or move goes through the studio's loop before Rob sees it: fit numbers, the torture sheet before and
+after, clips for motion, a fresh-eyes review ([studio.md](studio.md#working-on-people-the-loop)).
 
 All of the kit tests take about a minute (`npm run kit-test`), and a pass prints one line. Re-run only what failed
 while you fix it. Which check fits which change: the table in [testing.md](testing.md) (`npm run map docs/testing.md`).
