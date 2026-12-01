@@ -73,8 +73,8 @@ const shots = [];         // pictures for the report: { kind, title, notes, imag
 const C = { progs: -1, tex: -1, heap: 0, tier: null, res: null, rw: 0, id: '', state: '', resizeAt: -1e9, hiddenAt: -1e9, gpuProgs: -1 };
 let pend = [];            // causes collected since the last picture
 
-let HD = null, hdLoading = null;
-const loadHD = () => hdLoading ||= import('./kit/hd3d.js').then(m => { HD = m.HD; }).catch(() => {});
+let HD = null, hdLoading = null, hdKit = null;
+const loadHD = () => hdLoading ||= import('./kit/hd3d.js').then(m => { HD = m.HD; hdKit = m; }).catch(() => {});
 
 /* ---------- phone readings every 2 s ---------- */
 const PROBE = new Float64Array(2048); let probeBest = Infinity;
@@ -96,6 +96,12 @@ function sample() {
     w: power.watts != null ? r2(power.watts) : null, bt: power.batteryTemp, plan: heat.settles != null ? r2(heat.settles) : null, ahead: heat.ahead, hint: hint.on };
   samples.push(s); if (samples.length > 300) samples.shift();
   if (rec) rec.samples.push(s);
+}
+// How big the 3D view's triangles are on the screen as a recording ends (kit/tri-size.js): after its last frame, as
+// the first walk works out the shapes' boxes (tens of ms in a big scene)
+function smallTris(R) {
+  if (!HD || !is3D(UI.s?.def)) return;   // (the last 3D view could be a game played before this one)
+  try { const r = hdKit?.triSizesNow?.(); if (r && r.tris) R.tri = r; } catch (_) { /* (a view taken down mid-walk: no reading) */ }
 }
 const heapMB = () => performance.memory ? r1(performance.memory.usedJSHeapSize / 1048576) : null;
 
@@ -278,7 +284,7 @@ function startRec(s) {
   rec.off0 = HD?.steps && is3D(s?.def) ? { ...HD.steps.off } : null;   // (3D games only: the quality steps are the 3D kit's)
 }
 function stopRec() {
-  if (!rec) return; rec.t1 = performance.now(); rec.nw1 = { ...NOWAIT_STATS }; rec.cfg.push(config(UI.s)); keepSteps(rec); lastRec = rec; rec = null;
+  if (!rec) return; rec.t1 = performance.now(); rec.nw1 = { ...NOWAIT_STATS }; rec.cfg.push(config(UI.s)); keepSteps(rec); smallTris(rec); lastRec = rec; rec = null;
   UI.render?.(); UI.flash?.('Recorded. Report shares it, Copy puts a summary on the clipboard.');
 }
 let lastRec = null;
@@ -614,6 +620,7 @@ export function summary(R = lastRec) {
     cpuLine(R),
     sysLine(R),
     chipLine(R),
+    R.tri ? hdKit?.triSizesText?.(R.tri) : '',
     stepsLine(R),
     memLine(S),
     energyLine(S, m),

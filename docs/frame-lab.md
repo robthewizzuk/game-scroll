@@ -162,6 +162,11 @@ One HTML file with everything in it, readable in any browser, phone or desktop:
 - CPU by part: the average a frame and the worst frame for each part of the engine
 - the chip by pass: the graphics chip's own time a frame for the scene, its shadows and each pass after
   it (where the phone gives the chip's times: WebGPU with timestamps), and the draws and triangles a frame
+- small triangles (3D games, read as the recording ends; `src/kit/tri-size.js`): the share of the triangles facing
+  the camera that cover under 4 pixels (a chip shades four pixels at a time, so a smaller triangle costs as much)
+  and under 1, and the things with most of them: copies, their pixels a triangle, the nearest copy and the
+  distance beyond which its triangles are under 4 pixels, which is where a simpler level should take over. Each
+  thing is measured by its box seen from the camera, so a triangle is never called smaller than it is
 - the phone: CPU speed, heat, thermal headroom, battery, memory, power and where the heat model says the
   load settles, over time; the summary gives the average power, millijoules a real frame, the battery's
   temperature, the heat plan and how much of the recording was stepped down ahead of the heat
