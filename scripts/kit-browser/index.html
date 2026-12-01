@@ -898,6 +898,13 @@ try {
       ok(rs.userData.sss?.skin === true && rs.userData.sss.thin === true && rs.name === 'human:skin:real' && rs.sheen < M[0].sheen && M[0].userData.sss.skin === false && rs.map !== M[0].map && other2.map !== rs.map && real.mesh.geometry !== plain.mesh.geometry && rs.userData.faceLines?.isDataTexture && rs.userData.faceLines.channel === 1 && rs.userData.faceLines.image.data.length === 256 * 512 * 4 && !M[0].userData.faceLines
         && rs.userData.faceLinesAt?.brow > rs.userData.faceLinesAt?.nose && !rs.metalnessMap && !M[0].metalnessMap,
         `real look: its own skin (light under it, a rim of ${rs.sheen.toFixed(2)} where the clean look's is ${M[0].sheen.toFixed(2)}), its own sculpt and paint, one picture of its fine lines and oil and of the lines its expressions bring, no metal picture, another seed another face`);
+      // a real head of hair's body in two (human.js, hd3d-gpu.js hairBody): what is whole at every corner drawn solid (its tenth material, no mask:
+      // a phone chip's early depth test stays on), only the band where it dissolves into its strands as a cut-out, drawn after the solid things
+      { const g = real.mesh.geometry, TH = g.attributes.gsThin, I = g.index.array, MS = real.mesh.material, count = k => g.groups.filter(q => q.materialIndex === k).reduce((a, q) => a + q.count / 3, 0);
+        let wrong = 0; for (const q of g.groups) if (q.materialIndex === 6 || q.materialIndex === 9) for (let t = q.start; t < q.start + q.count; t += 3) { const whole = [0, 1, 2].every(k => TH.getX(I[t + k]) >= 1); if (whole !== (q.materialIndex === 9)) wrong++; }
+        const solid = count(9), cut = count(6);
+        ok(solid > cut * 2 && cut > 0 && wrong === 0 && MS[9].userData.hairSolid === true && MS[9].userData.gsGpu === 'hairBody' && !MS[9].userData.gsCut && MS[6].userData.gsCut === true && !MS[6].userData.hairSolid,
+          `a real head of hair drawn solid but for its ends: ${solid} triangles solid, ${cut} in the band that dissolves into strands, ${wrong} in the wrong one`); }
       // a real face's eyes: an iris painted in code under no shine of its own, and a wet film over them (the cornea, the tears along the lower
       // lid) that adds only its light, on the eyes' and the head's bones, close up only; none on the clean look
       const re = real.mesh.material[1], wet = real.wet, wg = wet?.geometry, wb = wg && new Set(Array.from(wg.attributes.skinIndex.array).filter((v, i) => i % 4 === 0).map(i => wet.skeleton.bones[i].name));

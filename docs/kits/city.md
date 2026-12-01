@@ -128,6 +128,12 @@ Made-up cities: streets, lit buildings with rooms to walk into, traffic and peop
   polishes every lane where the wheels run and leaves oil where cars wait; the road paint gets square covers and patches
   where the road was dug up. `busy` thins all of it on a slower phone.
 - **Tests run as a low phone.** Headless Chromium draws with SwiftShader, which `phoneClass()` calls low: pin `speed.klass = 'high'` in a test page to see what a good phone sees (the facade pictures, skins).
+- **The distance field (`shapes`, default true).** A City gives the view's distance field (`v.distanceField`, hd.md)
+  its buildings' parts and the far skyline's walls as boxes (`fieldBoxesOf` in city.js, the colour from each facade's wall
+  or glass) and the ground (`hy`), and turns the field on unless the game set `v.distanceField`. A `CityMetro` gives every
+  district's plan and its own skyline and ground (its districts are made with `shapes: false`). On a PC or the Ally this
+  brings far soft shadows past the sun's map, darker deep streets and the sunlit street's bounce on the walls. People,
+  cars and props are not in it.
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
@@ -254,7 +260,22 @@ waistband (a hoodie's hood lies on the back, drawstrings down the chest, a front
 or a blouse, jeans worn pale on the thighs and knees and stacked at the hem, or trousers, trainers or shoes, and often a
 jacket open over it (`outfit.jacket: { kind: 'denim' | 'leather' | 'bomber' | 'blazer', colour }`, with its own collar,
 buttons or zip line, pockets and hem). `human(human.street(7))`, or `human.street(7, { jacket: 1, sex: 'f' })`; any of
-human()'s options win. gs.city's pavements are twelve of them on a PC or a handheld, six with plain faces on a phone.
+human()'s options win. gs.city's pavements are twelve of them on a PC or a handheld, six with plain faces on a phone, and
+each passer-by, driver and stall keeper wears colours of their own over them (`human.streetWear(folk, seed)`: each garment
+from its own kind's colours, the hair a little lighter, darker or greyer; a gs.props.Crowd member's `wear`), the same each
+time they are seen: a full person standing in for one close up is dressed the same (`person.dress(wear)`).
+
+**Each member in its own colours** (`wear`): a few sculpted people read as a whole town when each member wears other
+colours. Perception studies of crowds found that what gives clones away first is the colour of their clothes and their
+heads, not their shape or their walk, and open-world games (MetaHuman crowds' per-instance outfit data, Assassin's Creed
+Unity's palettes) hide a few dozen models this way. For a figure that is a `gs.models.human`, `add({ ..., wear })` takes
+`[top, legs, jacket, feet, hair]` (hex; `null` leaves a garment as it is; the hair also `'darker'`, `'lighter'` or `'grey'`),
+and `member.wear = [...]` changes it. Each point of a garment keeps its own shade (its creases, a pale knee on jeans, the
+light it was sculpted in) in the new colour; it costs four numbers a member and nothing a frame. `gs.models.human.streetWear(folk, seed)`
+draws a set from the colours each kind of garment comes in (a leather jacket stays a leather colour), the same for the
+same seed. For the one the player walks up to, `person.dress(wear)` puts the same colours on a full `human()`, so the
+member and the person standing in for it are the same person. gs.city dresses its pavements, its drivers and its full
+people so.
 
 From [Worlds, craft, soft things, cards and menus](../maker-kit.md#worlds-craft-soft-things-cards-and-menus):
 
@@ -287,32 +308,7 @@ and caves pick up the colour of their walls and windows (several blend as the ca
 `v.probeAt`, moves; bake once after building the level: it returns a promise and joins a frame or two later), `v.bounce(box)` adds bounce light over a level (a grid of probes: a red wall tints the floor, light from a door fills a room; WebGL and WebGPU), `v.room(box)` gives shiny things in a room box-projected reflections of that room, `v.detail(meshes)` asks for cluster detail on meshes under 8,000 triangles (big meshes get it by themselves, still or moving, copies, several materials, cut-outs, skinned and morphing: each part is drawn only as finely as shows, see docs/nextgen-3d.md; `v.detail(meshes, false)` draws them whole), what is fully hidden behind other things is left out of the frame by itself (occlusion culling, from the last frame's own depth: nothing to list; `mesh.userData.noOcclude = true` always draws a mesh, and `v.occluders(boxes)` adds big solid boxes of your own, as `gs.city` does for its buildings), and `v.shafts = 1` adds sun shafts streaming
 past whatever blocks the sky (not on the lowest tier).
 
-From [A yard, a street or a square to stand on](../maker-kit.md#a-yard-a-street-or-a-square-to-stand-on):
-
-- `ground.add(mesh, kind)` paints a kerb's top or a pavement the same way. A `gs.city` lays its own.
-
-From [Towns that live](../maker-kit.md#towns-that-live):
-
-`gs.town` is a village or a castle town as rules: a world clock, a layout from a seed, townsfolk who live their
-day by the clock, shops and monsters that come at night. It is plain data, so a 2D game can use it too;
-`gs.city.Town` builds the same plan in a Next Gen view. Reputation is the `gs.rpg` kit's: a shop given a `faction`
-finds the game's Reputation and prices by the hero's standing with it (dearer when they dislike the hero, and they
-pay less), and `rep.mood(faction)` says how a townsperson meets the hero.
-
-```js
-const { Clock, Folk, Shop, Night } = gs.town, { Town } = gs.city;
-make() {
-  sky = new gs.sky.Sky(view, { physical: true });
-  clock = new Clock({ hour: 8, speed: 1 / 30 });              // a day in 12 minutes; drives the Sky by itself
-  town = new Town(view, { seed: 7, kind: 'castle', houses: 16 });   // solid in the game's World3D by itself
-  folk = new Folk(town.plan, { crowd });                      // a gs.props.Crowd of human() kinds: moved by itself
-  night = new Night(town.plan, { kinds: ['ghoul', { kind: 'wolf', speed: 2.4 }] });
-  inn = new Shop({ stock: { stew: { price: 4, count: 6 }, room: { price: 10, count: 3 } }, keeper: folk.of('innkeeper')[0], faction: 'town' });
-}
-update(dt) { clock.update(dt); town.update(dt); folk.update(dt); night.update(dt, hero); }
-```
-
-More in docs/maker-kit.md: "Towns that live".
+More in docs/maker-kit.md: "A yard, a street or a square to stand on", "Towns that live".
 
 ## In real games
 

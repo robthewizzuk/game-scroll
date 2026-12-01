@@ -78,6 +78,7 @@ import { human } from './models/human.js';
 import { vehicle } from './models/vehicles.js';
 import { tree as modelTree, loadTrees, treesIn } from './models/trees.js';
 import { PLANT_KINDS } from './models/plants.js';
+import { solidify, solidFrom } from './models/solid-cards.js';
 
 /* ---------- looks ---------- */
 
@@ -894,15 +895,18 @@ function plantKind(props, name, kind, { height, far = null, pm, capacity = 128, 
   let tick = null;
   g.children.forEach((m, i) => {
     if (!m.isMesh) return;
-    const n = i === 0 ? name : name + '~' + m.name, geo = m.geometry.clone();
-    if (geo.attributes.color === undefined && m.material.vertexColors) { const c = new Float32Array(geo.attributes.position.count * 3).fill(1); geo.setAttribute('color', new BufferAttribute(c, 3)); }
+    // (solid leaves, solid-cards.js: the simpler copies are made from the cards they were cut from, then cut again, more coarsely
+    // the further off they are drawn: level 1, 2)
+    const n = i === 0 ? name : name + '~' + m.name, from = solidFrom(m.geometry), white = g => { if (g.attributes.color === undefined && m.material.vertexColors) g.setAttribute('color', new BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3)); return g; };
+    const geo = white(m.geometry.clone()), cards = from ? white(from.cards.clone()) : geo;
     // (EZ-Tree's leaves are cards in fours, thinned whole; a plant's own leaves and every trunk are simplified)
-    const fewer = (keep, leafKeep) => m.name === 'leaves' && !PLANT_KINDS.includes(kind) && geo.attributes.position.count % 8 === 0 ? thinLeaves(geo, leafKeep) : simplify(geo, m.name === 'leaves' ? leafKeep : keep, { border: false });
+    const thin = (keep, leafKeep) => m.name === 'leaves' && !PLANT_KINDS.includes(kind) && cards.attributes.position.count % 8 === 0 ? thinLeaves(cards, leafKeep) : simplify(cards, m.name === 'leaves' ? leafKeep : keep, { border: false });
+    const fewer = (keep, leafKeep, level = 1) => { const c = thin(keep, leafKeep); return from ? solidify(c, from.tex, from.pic, level) || NOTHING : c; };
     // (and past GROWN.plain, a few pixels high, the plain shape: no switch to see there)
     // (an EZ-Tree tree is 20,000 triangles whole: its first simpler copy comes at 20 m, as it does without grown, fewer but bigger leaves)
     const ez = !PLANT_KINDS.includes(kind), near = ez ? GROWN.ezNear : GROWN.near;
-    const lod = grown ? [[near, fewer(...(ez ? GROWN.ezMid : GROWN.mid))], [GROWN.far, fewer(...(ez ? GROWN.ezLow : GROWN.low))], [GROWN.plain, ...(i === 0 && far ? [shaped(far).geo.clone(), pm] : [NOTHING])]] : i === 0 && far ? [[70, shaped(far).geo.clone(), pm]] : [[70, NOTHING]];
-    if (mid && !grown) lod.unshift([20, m.name === 'leaves' ? thinLeaves(geo, .3) : simplify(geo, .12)]);
+    const lod = grown ? [[near, fewer(...(ez ? GROWN.ezMid : GROWN.mid), 1)], [GROWN.far, fewer(...(ez ? GROWN.ezLow : GROWN.low), 2)], [GROWN.plain, ...(i === 0 && far ? [shaped(far).geo.clone(), pm] : [NOTHING])]] : i === 0 && far ? [[70, shaped(far).geo.clone(), pm]] : [[70, NOTHING]];
+    if (mid && !grown) lod.unshift([20, m.name === 'leaves' ? (from ? solidify(thinLeaves(cards, .3), from.tex, from.pic, 1) || NOTHING : thinLeaves(cards, .3)) : simplify(geo, .12)]);
     props.kind(n, geo, m.material, { capacity, lod, shadows: m.castShadow }); names.push(n);
     if (m.onBeforeRender && !tick) tick = m.onBeforeRender;
   });
@@ -1351,6 +1355,9 @@ export function cityCrowd(view) {
   const folk = folkOf().map(o => { const h = human(o); addMoves(h.rig); return h; }), sizes = folk.map(h => h.scale.y || 1);
   const crowd = new Crowd(view, { of: folk, moves: ['idle', 'walk', 'run', 'downed', 'sit', 'talk', 'phone', 'cower', 'drive', 'film', 'cheer', 'hawk', 'brolly', 'brollyStand'], far: 140 });
   folk.forEach((h, i) => h.scale.setScalar(sizes[i])); crowd.folk = folk; crowd.sizes = sizes;
+  // each member in colours of its own over its figure's clothes and hair (the same seed, the same colours: a person looks the same each time
+  // they are seen, in the crowd, at the wheel or close up as a full person), so a dozen sculpted people read as a town of them
+  const F = folkOf(); crowd.wearOf = (kind, seed) => human.streetWear(F[kind], seed);
   return crowd;
 }
 /** What a city's people are sculpted from: await this before making a crowd of them (cityCrowd). */
@@ -1393,11 +1400,13 @@ export class People {
     this.list.length = 0; if (this.out) this.out.length = 0; this.R = rng(this.city.seed * 17 + 3); for (let i = 0; i < this.max; i++) { const p = this.spawn(focus, 0); if (p) this.list.push(p); }
     if (this.crowd) {
       if (this.ownCrowd) this.crowd.clear(); else for (const m of [...this.members, ...this.hawks]) this.crowd.remove(m);
-      this.members = this.list.map(p => this.crowd.add({ x: p.x, y: this.yOf(p), z: p.z, kind: p.kind, move: 'walk', size: p.h }));
-      this.hawks = hawkersOf(this.plan, this.folk.length).map(h => this.crowd.add({ ...h, move: this.crowd.kinds[0].plan.hawk ? 'hawk' : 'idle' }));   // (one behind each market stall, calling out)
+      this.members = this.list.map(p => this.crowd.add({ x: p.x, y: this.yOf(p), z: p.z, kind: p.kind, move: 'walk', size: p.h, wear: this.wearOf(p) }));
+      this.hawks = hawkersOf(this.plan, this.folk.length).map((h, i) => this.crowd.add({ ...h, move: this.crowd.kinds[0].plan.hawk ? 'hawk' : 'idle', wear: this.crowd.wearOf?.(h.kind, this.city.seed * 7919 + 50000 + i) }));   // (one behind each market stall, calling out)
     }
     this.draw();
   }
+  // the colours someone wears over their figure's clothes, from who they are (kept while they are out of the city: thinTick)
+  wearOf(p) { return p.wear ||= this.crowd?.wearOf?.(p.kind, this.city.seed * 7919 + p.id) ?? null; }
   spawn(focus, min, keep = null) {
     const R = this.R, B = this.plan.blocks;
     for (let tries = 0; tries < 80; tries++) {
@@ -1422,7 +1431,7 @@ export class People {
     } else if (this.list.length < want && out.length) {
       const p = out.pop(), n = this.spawn(focus, this.radius * .5, p); if (!n) { out.push(p); return; }
       Object.assign(p, n, { id: p.id }); this.list.push(p);
-      if (this.crowd) this.members.push(this.crowd.add({ x: p.x, y: this.yOf(p), z: p.z, kind: p.kind, move: 'walk', size: p.h }));
+      if (this.crowd) this.members.push(this.crowd.add({ x: p.x, y: this.yOf(p), z: p.z, kind: p.kind, move: 'walk', size: p.h, wear: this.wearOf(p) }));
     }
   }
   update(dt, focus, t) {
@@ -1572,6 +1581,21 @@ export const TIER = { top: 1, mid: .65, low: .4 };
 // little lighter, as they look from afar), or the houses' paints
 // the budget governor's steps (City sheds): the share of the people and cars kept, and how far round the player street lamps are lit (m)
 const THIN = [1, .6, .35], LAMP_REACH = [70, 45, 28], SIGN_REACH = [35, 18, 0], THIN_FAR = 60;   // (THIN_FAR: m from the player a car is parked out at; people at .6 of it)
+/**
+ * The plans' buildings (every part a box) and the far stand-ins' boxes, for the view's distance field (gs.hd v.distanceField,
+ * field.js): { boxes: Float32Array of field.js BOX numbers each (world metres, then a linear colour: the wall with its windows),
+ * count }.
+ */
+export function fieldBoxesOf(plans, skylines = []) {
+  const out = [], c = new Color();
+  for (const P of plans) for (const b of P.buildings) {
+    const F = FACADES[b.facade]; c.set(b.colour || F.wall || F.glass); if (!F.wall) c.lerp(C(F.trim), .3);   // (a curtain wall: its glass and its frame)
+    c.multiplyScalar(F.kind === 'curtain' ? .9 : .8);   // (the windows, darker than the wall)
+    for (const p of b.parts) out.push(p.x0, p.y0 - .3, p.z0, p.x1, p.y1, p.z1, c.r, c.g, c.b);
+  }
+  for (const sk of skylines) if (sk?.boxes) for (let i = 0; i < sk.boxes.length; i++) out.push(sk.boxes[i]);
+  return { boxes: new Float32Array(out), count: out.length / 9 };
+}
 export function farColours(S) {
   if (S.houses) return HOUSE_COLOURS;
   const out = [];
@@ -1650,7 +1674,7 @@ export class City {
    */
   static *over(view, o = {}) { const c = new City(view, { ...o, steps: true }); yield* c.steps; c.steps = null; return c; }
   *making(view, { seed = 1, blocks = 6, style = 'downtown', side = 'right', traffic = 1, people = 1, night = null, sky = null, lamps = true, sound = true, at = null, detail = 260, occlude = true,
-    rooms = true, fleet = !!view.placeLamps, crowd = !!view.placeLamps, dress = true, parked = !!view.placeLamps, paint = !!view.placeLamps, walls = true, far = false, keep = 600, field = true, link = true, steps = false, doors = true, sea = false, shared = false, lean = false, trees = 'plain', shed = true, wet = undefined, signs = undefined, weather = null, brollies = true, full = null, wares = false, street = true, glow = undefined, ...over } = {}) {
+    rooms = true, fleet = !!view.placeLamps, crowd = !!view.placeLamps, dress = true, parked = !!view.placeLamps, paint = !!view.placeLamps, walls = true, far = false, keep = 600, field = true, shapes = true, link = true, steps = false, doors = true, sea = false, shared = false, lean = false, trees = 'plain', shed = true, wet = undefined, signs = undefined, weather = null, brollies = true, full = null, wares = false, street = true, glow = undefined, ...over } = {}) {
     // (links.js: with no night and no sky given, the city follows the Sky the game made, until the game sets city.night itself)
     this.links = linksFor(view, link); this.links?.join('city', this); this.seeksSky = sky == null && night == null && !!this.links; night ??= 0;
     // (its light in the sky at night: the sky it follows glows over it, and the fill light takes that colour; Next Gen only by default)
@@ -1736,6 +1760,11 @@ export class City {
     }
     // past the streets, out to the horizon: a made-up city of stand-ins in this one's colours, its lights, and hills (city-far.js)
     this.far = this.opts.far ? new Skyline(view, P, { seed, colours: farColours(S), street: S.ground, reach: this.opts.far, floors: S.floors, tall: S.tall, water: P.water?.side || false, scale, landmarks: Math.round((S.core ?? .5) * 6) }) : null;   // (a business district's landmark towers by how much of a centre the style has: a downtown six, a suburb none)
+    // the level's distance field (gs.hd v.distanceField, field.js): the city hands over its buildings and far stand-ins as boxes, and on a
+    // Next Gen view turns the field on unless the game set it (it runs on a PC or a handheld: far soft sun shadows, the shade of deep
+    // streets, bounce light). shapes: false keeps them (a big city's districts: gs.city Metro hands over all of them as one)
+    this.shapesOn = shapes !== false && !!view.fieldShapes && !!view.placeLamps;
+    if (this.shapesOn) { view.fieldShapes(this); if (view.distanceField === undefined) view.distanceField = true; }
     // chunks of 2 x 2 blocks, built a few at a time, nearest first
     const cs = P.nx * P.nz > 9 ? 2 : 1; this.chunks = new Map();
     for (const b of P.blocks) {
@@ -2336,6 +2365,12 @@ export class City {
    * The buildings as boxes { x0, x1, z0, z1, y0, y1 } (world metres), for occlusion culling: what
    * sits fully behind them needn't be drawn. near / r: only the boxes within r metres of a point.
    */
+  /** The city's shapes for the view's distance field (gs.hd v.fieldShapes): its buildings and its far stand-ins as boxes. */
+  fieldBoxes() { return this._fieldB ||= fieldBoxesOf([this.plan], [this.far]); }
+  get fieldRev() { return 1; }
+  /** The ground's height under the field (a hillside's climb), and its colour. */
+  fieldGround(x, z) { return this.hy(x, z); }
+  get fieldGroundColour() { return this._fieldG ||= new Color(this.plan.style.ground || '#3b3d40'); }
   occluders(near = null, r = Infinity) {
     const out = [];
     for (const b of this.plan.buildings) {
@@ -2554,6 +2589,7 @@ export class City {
   /** Takes the city out of the scene and frees its meshes (the shared textures stay for the next city). */
   dispose() {
     if (this.glowSky?.fromCity === this.glow) this.glowSky.fromCity = null;
+    if (this.shapesOn) { this.view.fieldShapes(this, false); this.shapesOn = false; }
     this.disposed = true; this._job = null; for (const h of this.sheds || []) h.remove(); this.sheds = [];
     const hits = this.bodies?.world?.hits, h = hits ? hits.indexOf(this._onHit) : -1; if (h >= 0) hits.splice(h, 1);
     if (this.sharedPaint && this.group) this.group.traverse(o => { if (o.isMesh) this.sharedPaint.remove(o); });

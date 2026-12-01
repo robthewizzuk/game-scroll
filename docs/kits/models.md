@@ -90,12 +90,35 @@ People on a town's pavements (`human-wardrobe.js`, `human.street(seed)`): the op
 What moves on a person by itself (the springs of `follow.js` `hang`, close up only, on bones of the person's own): long hair, a bob and a ponytail hang in two links a side and behind (`hairL`, `hairL2`...), as game characters' spring-bone hair does, so the ends go on after the hair above them; a jacket's hem and a loose top's swing on three bones under the hips (`coatL`, `coatR`, `coatB`, `COAT` in human-shapes.js: each front and the back, lifting a little with each step, never into the body); a hoodie's hood lifts off the back (`hood`) and its drawstrings swing (`cordL`, `cordR`). Each is pushed by the middle of what it carries (`arm`), so it is left behind in a turn as well as a stop. `scripts/moves.cjs <out> street=35 acts=stop,spin` films one and prints how far each swung. On WebGPU the clothes crease at a bent elbow and the back of a bent knee as far as it is bent (`gsBends`): a few slanting folds with dark valleys, the deepest in the middle. A real head of hair's sculpted body is lit with the strands' own hair shading (HairModel), as Unreal lights cards and strands alike.
 - A jacket's hem melted into the rest with a wide blend (.02) webbed to the sleeves beside it: black shards at the hips once the arms hung down.
 - The face lab's `&strands` is the old fur shells over the hair, not the single strands (which a real face draws by itself on WebGPU, and only while `strands` is left out).
+- A jacket's hem is cut from the jacket's own section at the waist, carried straight down and widened only to clear what is under it (a loose top's skirt, the seat): cut round the hips with an ease of its own, its back stood out as a ledge over the seat. `models-wardrobe` measures the gaps. Every one of its rows, up to where it meets the jacket's body, clears the seat with the seat rounds blended into it (about 2 cm over the seat's own loft just above it): a row held only to the jacket's own cut there let a tucked blouse through all round the back. In front the hem hangs from the hips, not the belly, and a bomber's snug band is taken in at the sides and back only: `near()` lays the fronts on the top by the jacket's own ease, and a band taken in in front as well went in under the top beside the zip. `node scripts/studio.mjs fit` measures all of it (islands, hems).
+- A hand left to the engine is kept off the thighs and hips (human.js `keepOff`, in `rig.hands.step`): its knuckles and fingertips are measured against the shape round `legL`, `legR` and `hips` as the close mesh has it (`keepZones`, built a slice a frame), and the arm swings out from the shoulder just enough, then back slowly. The idle and walk poses are everyone's, so on full thighs or over a loose hem the fingers had gone 1 to 2 cm into the trousers. A hand a gesture sets (a pocket) is left alone. `node scripts/studio.mjs fit` counts what is left.
+- Long hair is grown on the head alone and the clothes by themselves, so `wearPush` (human.js) moves the hair's body, strands and strips out over what is worn round the neck, per person. A hood or collar had stood up through the hair's ends.
+- To find which part of the hair a mark belongs to, tint it: hide the hair body's material, or colour its points by `gsThin.x`. Hair looks different close up and at a normal distance (fewer strands drawn), so check both.
 
 Blood in a real face (`person.face.flush` and `.pale`, 0..1; WebGPU, `hd3d-gpu.js` in the skin's `sss`): the cheeks, nose, ears, chin and forehead redden
 as a blush comes on over a second or two and goes over a few; anger flushes and fear pales by themselves, and hard work (`person.rig.breath.puff`)
 reddens the whole face slowly, over half a minute, with a sweat sheen on the forehead and nose, and stays a minute or more after. Less shows on darker
 skin, as the paint's own redness. Where on the face comes from the paint's own coordinates (`uv1`, `material.userData.faceSpan`). `face-lab.cjs`
 columns take `blush.8`, `effort1`, `pale.7` in their expression.
+
+Leaves as solid shapes (`solid-cards.js`, `gs.hd.HD.solidLeaves`, on by default): a tree's leaves, palm fronds, fern, banana and taro
+leaves, flowers, ivy and weeds are drawn as solid triangles cut to their pictures' outlines, not as cards with `alphaTest`. A draw that may
+throw pixels away keeps a phone chip's early depth test (Adreno's LRZ, Mali's and Apple's hidden surface removal) off, so every hidden layer
+of a canopy was shaded, and the see-through parts of each card ran the shader only to be thrown away: with the cards cut, an oak's leaves
+shade about 95% fewer pixels, a palm's about 70% (`node scripts/solid-leaves.cjs` prints them for every kind, with a sheet of both). The
+outline is traced once a picture (marching squares at the alpha test's own .5, kept within `DETAIL[pic]` texels: 5 for a grown tree's small
+leaves, 1 to 2 for the big ones) and each card (two triangles of a flat quad are cut as one) keeps the part of it its uvs cover, every
+number it carries (colour, the sway's `lkFrond`, a palm's bend) worked out at each new point; a stalk drawn as a line of one spot is kept
+whole where that spot is solid. That is more triangles (an oak's leaves about 8 times, a fern's or a palm's frond 25 to 30 times, made in
+a tenth to half a second once a kind): the grove scene of the phone tour times the two on a chip, and `HD.solidLeaves = false` before the
+plants are made draws the cards again. Needles stay cut-outs (`pine`, a cypress's `spray`, hanging `moss`: a needle each would cost more
+than the layers saved). Small on screen, a solid leaf grows out from its outline (`lkGrow`, a texel along the outline's way out, by half
+of each pixel past a texel, at most 10) as a cut-out's alpha held up in its picture's small copies; without it a far tree thinned out.
+gs.city's simpler copies of its trees cut the thinned cards three and nine times as coarsely (`solidFrom(geometry)` gives the cards a
+solid mesh was cut from). Traps: a canvas keeps no colour where it is see-through, so the small copies of a leaf picture darkened its
+edges toward black and a tree went darker the further off it stood: `solidPicture()` carries the colour out past the outline (the
+cut-outs that are left use it too, with their own alpha). Solid leaves are kept out of the screen-space shade (`userData.noAO`), as the
+cards were by being cut-outs: the shade's depth pass draws them without their sway, and dark patches crawled over a moving tree.
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 

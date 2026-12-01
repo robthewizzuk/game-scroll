@@ -4,10 +4,13 @@
 // (A phone's ray tracing hardware can't be reached from WebGPU, so the rays are traced in our own
 // shader: the tree is three-mesh-bvh's and so is the shader code that walks it.)
 //
-// The copy: the level's still things in one block of triangles with one tree over them, each moving
-// shape in a block of its own, and a small tree over the blocks that is made again whenever something
-// moves (trace-scene.js picks them, trace-build.js makes the blocks in a worker). A corner keeps where
-// it is, which way it faces and its look: a colour and a place in a table of the materials that glow.
+// The copy: the level's still things in parts, a block of triangles with one tree over it a part (squares
+// of the ground, trace-scene.js), each moving shape in a block of its own, and a small tree over the blocks
+// that is made again whenever something moves (trace-scene.js picks them, trace-build.js makes the blocks
+// in a worker). A corner keeps where it is, which way it faces and its look: a colour and a place in a
+// table of the materials that glow. A part made again goes back in its own room on the chip's lists where
+// it fits (each has a tenth to spare), else at their end, and only what changed is sent to the chip; the
+// lists are packed again only when the end is reached.
 //
 // A frame, at half size: a ray from each shiny pixel along its reflection. What it hits is coloured
 // from the picture itself where the camera can see that spot too (so it has its real material, light
@@ -38,9 +41,10 @@ const ORG = uniform(ORIGIN);
 import { buildBlock, traceReady, VERT, BLOCK_DEPTH } from './trace-build.js';
 import { runTrace, canRunTrace } from './jobs.js';
 
-// TLAS: nodes kept at the head of the node list for the tree over the blocks; SLOTS: places (the still
-// block's, then the moving things'); TF: words a place (two matrices and whether it shows)
-const TLAS = 320, SLOTS = 129, TF = 36, LAMPS = 8, STEPS = 12, BOXES = 4, SCAN = 20, GAP = 1500, FAR_BOX = 3e30;
+// TLAS: nodes kept at the head of the node list for the tree over the blocks (two a block: the still things'
+// parts and the moving things); SLOTS: places (the still things', then the moving things'); TF: words a place
+// (two matrices and whether it shows); ROOM: what a part's room on the lists has to spare, to be made again in place
+const TLAS = 400, SLOTS = 129, ROOM = 1.1, TF = 36, LAMPS = 8, STEPS = 12, BOXES = 4, SCAN = 20, GAP = 1500, FAR_BOX = 3e30;
 const ROUGH_MAX = .65, ROUGH_FADE = .45;   // rougher than this a surface shows no reflection worth a ray
 // Ray Regeneration: smoother than ROUGH_SHARP a surface is a mirror (one direction); LOBE_KEEP: the share of a rough
 // surface's cone of directions that rays are sent into (all but its far tail, whose few rays are mostly bright
@@ -93,7 +97,7 @@ export function regenSettings(o) {
   return { LOBE_KEEP, CONE_FULL, SHARE_WIDE, SHARE_TAIL, SHARE_THIN, HOLD_STRAIGHT, STILL_KEEP, HIST_WIDE, HIST_FINE, USUAL, KEEP_ROUGH, KEEP_SLIDE, SLIDE_LEAST, FILL_KEEPS, HIST_TURN, HOLD_MOVING };
 }
 const REGEN_DISC = Array.from({ length: 4 }, (_, i) => { const r = Math.sqrt((i + .5) / 4), a = i * 2.399963; return [r * Math.cos(a), r * Math.sin(a)]; });
-// (the walk's stack: the tree over the blocks is at most 9 deep, a block's BLOCK_DEPTH)
+// (the walk's stack: the tree over the blocks, at most 64 parts and 128 moving things, is at most 9 deep, a block's BLOCK_DEPTH)
 BVH_STACK_DEPTH.value = Math.min(BVH_STACK_DEPTH.value, BLOCK_DEPTH + 12);
 const CORNER = new StructTypeNode({ position: 'vec4f', normal: 'vec4f' }, 'bvh_GeometryStruct');
 const HALF = { depthBuffer: false, type: HalfFloatType };
@@ -113,8 +117,12 @@ export class Tracer {
     this.level = new TraceLevel({ bits, budget });
     this.gen = 0; this.show = false; this.failed = false; this.busy = false; this.dead = false; this.n = 0; this.builtAt = -1e9; this.gap = GAP; this.trial = 0; this.fullAt = -9; this.moved = true;
     this.S = null; this.A = null; this.F = null; this.cap = { nodes: 0, index: 0, verts: 0 };
-    this.still = null; this.shapes = new Map(); this.inst = []; this.leaves = []; this.loose = []; this.looseAll = true;
-    this.info = { tris: 0, was: 0, things: 0, movers: 0, other: 0, left: 0, ms: 0, builds: 0, busy: false, mb: 0, lists: 0 };
+    // the blocks' rooms on the chip's lists, by key ('p' and a part's, 'm' and a moving shape's): { node, tri, vert: where
+    // each starts, nn, nt, nv: what it holds, cn, ct, cv: room for, box, tris, was }; top: where the next one goes
+    this.regions = new Map(); this.top = [TLAS, 0, 0]; this.partsDirty = true; this.partsEnd = -1;
+    this.shapes = new Map(); this.inst = []; this.loose = []; this.looseAll = true;
+    // (parts: the still things' parts; made: parts made again last time; kb: sent to the chip last time; packs: times the lists were packed again)
+    this.info = { tris: 0, was: 0, things: 0, movers: 0, other: 0, left: 0, ms: 0, builds: 0, busy: false, mb: 0, lists: 0, parts: 0, made: 0, kb: 0, packs: 0 };
     // the glow table as a strip of pixels, and what lights a hit (hd3d.js traceLights)
     this.pal = new DataTexture(new Uint16Array(256 * 4), 256, 1, RGBAFormat, HalfFloatType); this.pal.minFilter = this.pal.magFilter = NearestFilter; this.pal.needsUpdate = true;
     const v4 = (n = LAMPS) => uniformArray(Array.from({ length: n }, () => new Vector4()), 'vec4');
@@ -129,15 +137,15 @@ export class Tracer {
     this.shT = texture(NO_SUNMAP);
   }
   get ready() { return !!this.S && !this.failed; }
-  // room on the chip for this many nodes, corner numbers and corners (made again, bigger, when it runs out)
-  alloc(nodes, index, verts) {
+  // room on the chip for this many nodes, corner numbers and corners (made again, `more` times bigger, when it runs out)
+  alloc(nodes, index, verts, more = 1.3) {
     const c = this.cap; if (this.S && nodes <= c.nodes && index <= c.index && verts <= c.verts) return false;
-    const grow = (need, had, least) => Math.max(least, need > had ? Math.ceil(need * 1.3) : had);
+    const grow = (need, had, least) => Math.max(least, need > had ? Math.ceil(need * more) : had);
     c.nodes = grow(nodes, c.nodes, TLAS + 64); c.index = grow(index, c.index, 192); c.verts = grow(verts, c.verts, 64);
     const mk = (words, item) => new StorageBufferAttribute(new Uint32Array(words), item);
     const A = this.A = { nodes: mk(c.nodes * 16, 1), tf: mk(SLOTS * TF, 1), index: mk(c.index, 1), attrs: mk(c.verts * VERT, VERT) };
     this.F = { nodes: new Float32Array(A.nodes.array.buffer), tf: new Float32Array(A.tf.array.buffer), attrs: new Float32Array(A.attrs.array.buffer) };
-    M.identity(); this.F.tf.set(M.elements, 0); this.F.tf.set(M.elements, 16); A.tf.array[32] = 1;   // the still block stands where it was made
+    M.identity(); this.F.tf.set(M.elements, 0); this.F.tf.set(M.elements, 16); A.tf.array[32] = 1;   // the still things' parts stand where they were made
     const st = {
       nodes: storage(A.nodes, bvhNodeStruct).toReadOnly().setName('bvh_nodes'), transforms: storage(A.tf, transformStruct).toReadOnly().setName('bvh_transforms'),
       index: storage(A.index, 'uint').toReadOnly().setName('bvh_index'), attributes: storage(A.attrs, CORNER).toReadOnly().setName('bvh_attributes'),
@@ -181,7 +189,7 @@ export class Tracer {
       }
     `;
     this.S = { ...st, hit, clear };
-    this.gen++; this.trial = 6; this.info.lists = this.gen; this.info.mb = +((A.nodes.array.byteLength + A.index.array.byteLength + A.attrs.array.byteLength) / 1048576).toFixed(1);
+    this.gen++; this.trial = 6; this.info.lists = this.gen; this.partsDirty = true; this.info.mb = +((A.nodes.array.byteLength + A.index.array.byteLength + A.attrs.array.byteLength) / 1048576).toFixed(1);
     return true;
   }
   /**
@@ -197,14 +205,16 @@ export class Tracer {
         // room for what the first look found, as much of it as the budgets let in (a tree has four or five nodes to ten triangles)
         let st = 0, sv = 0, mt = 0, mv = 0;
         for (const r of lv.recs.values()) { const g = r.g, t = (g.index ? g.index.count : g.attributes.position.count) / 3, c = g.attributes.position.count; if (r.moving) { mt += t; mv += c; } else { st += t; sv += c; } }
-        const ks = Math.min(1, lv.budget * 1.05 / Math.max(1, st)), km = Math.min(1, lv.moverTris / Math.max(1, mt)), tris = st * ks + mt * km;
-        this.alloc(TLAS + Math.ceil(tris * .5) + 64, Math.ceil(tris) * 3, Math.ceil(sv * ks + mv * km)); this.full();
+        const ks = Math.min(1, lv.budget * 1.05 / Math.max(1, st)), km = Math.min(1, lv.moverTris / Math.max(1, mt)), tris = st * ks * ROOM + mt * km;
+        this.alloc(TLAS + Math.ceil(tris * .5) + 64, Math.ceil(tris) * 3, Math.ceil(sv * ks * ROOM + mv * km)); this.full();
       }
       if (!this.busy) {
-        // (a level whose still things keep changing is made again less and less often: 1.5 s apart, then 3, 6... 24)
-        const still = lv.dirtyStill && lv.calm >= 1 && now - this.builtAt >= (this.info.builds ? this.gap : 0);
-        if (still) this.gap = now - this.builtAt < this.gap * 4 ? Math.min(this.gap * 2, GAP * 16) : GAP;
-        if (still || lv.dirtyMovers) this.go(still);
+        // (a level whose still things keep changing is made again less and less often: 1.5 s apart, then 3, 6... 24, when
+        // most of it changes; a few of its parts at that share of 1.5 s, as making them again costs that share)
+        const ready = lv.dirtyStill ? lv.settled() : null, share = ready?.length ? lv.dirtyShare(ready) : 0, big = share > .5;
+        const still = !!ready?.length && now - this.builtAt >= (this.info.builds ? big ? this.gap : GAP * Math.max(.1, share) : 0);
+        if (still && big) this.gap = now - this.builtAt < this.gap * 4 ? Math.min(this.gap * 2, GAP * 16) : GAP;
+        if (still || lv.dirtyMovers) this.go(still && ready);
       }
       this.movers(); this.boxes(); this.glows(); this.lights(lights(lv.lights)); this.info.busy = this.busy || lv.dirtyStill || lv.dirtyMovers;
     } catch (e) { this.fail(e); return false; }
@@ -248,54 +258,95 @@ export class Tracer {
     U.nb.value = n;
     for (let i = 0; i < n; i++) { const b = BX[i]; U.bMin.array[i].set(b[0], b[1], b[2], 0); U.bMax.array[i].set(b[3], b[4], b[5], 0); }
   }
-  // the blocks made again, in the background, for what the last look found changed
-  go(still) {
-    const plan = this.level.build({ still, have: k => this.shapes.has(k) }), t0 = performance.now(), jobs = [];
-    if (plan.still) jobs.push(plan.still);
+  // the blocks made again, in the background, for what the last look found changed (parts: the still things' changed parts too)
+  go(parts) {
+    const plan = this.level.build({ parts, have: k => this.regions.has('m' + k) }), t0 = performance.now(), jobs = [];
+    for (const p of plan.parts) if (p.job) jobs.push(p.job);
     for (const s of plan.movers) if (s.job) jobs.push(s.job);
-    if (!jobs.length) { this.install(plan, plan.still === null ? { tris: 0, left: [] } : undefined); return; }
+    if (!jobs.length) { this.install(plan); if (plan.parts.length) { this.info.builds++; this.builtAt = performance.now(); } return; }   // (parts emptied: taken off at once)
     this.busy = true;
     Promise.all(jobs.map(runBlock)).then(res => {
       if (this.dead || this.failed) return;
-      let i = 0; const st = plan.still ? res[i++] : plan.still === null ? { tris: 0, left: [] } : undefined;
+      let i = 0;
+      for (const p of plan.parts) if (p.job) p.block = res[i++];
       for (const s of plan.movers) if (s.job) s.block = res[i++];
-      this.install(plan, st); this.info.ms = Math.round(performance.now() - t0); this.info.builds++; if (st) this.builtAt = performance.now();
+      this.install(plan); this.info.ms = Math.round(performance.now() - t0); this.info.builds++; if (plan.parts.length) this.builtAt = performance.now();
     }).catch(e => { if (!this.dead) this.fail(e); }).finally(() => { this.busy = false; });
   }
-  // the new blocks onto the chip's lists: the still block first (it stays where it is when it wasn't made
-  // again), then each moving shape's, and the moving things given their places
-  install(plan, st) {
-    const lv = this.level, shapes = new Map();
-    for (const s of plan.movers) { const b = s.block || this.shapes.get(s.key); if (b?.tris) shapes.set(s.key, b); }
-    this.shapes = shapes;
-    const still = st === undefined ? this.still : st.tris ? { nodes: st.nodes.length / 16, tris: st.tris, verts: st.verts, box: st.box, was: st.was } : null;
-    let nn = TLAS + (still?.nodes || 0), ni = (still?.tris || 0) * 3, nv = still?.verts || 0, mt = 0, mw = 0;
-    for (const b of shapes.values()) { nn += b.nodes.length / 16; ni += b.index.length; nv += b.verts; mt += b.tris; mw += b.was; }
-    const old = this.A, oldF = this.F;
-    const grew = this.alloc(nn, ni, nv), A = this.A, F = this.F;
-    if (st === undefined) {
-      if (grew && still) { A.nodes.array.set(old.nodes.array.subarray(TLAS * 16, (TLAS + still.nodes) * 16), TLAS * 16); A.index.array.set(old.index.array.subarray(0, still.tris * 3)); F.attrs.set(oldF.attrs.subarray(0, still.verts * VERT)); }
-    } else if (st.tris) { A.nodes.array.set(st.nodes, TLAS * 16); A.index.array.set(st.index); F.attrs.set(st.attrs); }
-    if (grew && old) for (const k in old) old[k].dispose();
-    this.still = still;
-    let on = TLAS + (still?.nodes || 0), oi = (still?.tris || 0) * 3, ov = still?.verts || 0;
-    for (const b of shapes.values()) {
-      // a block's leaves count triangles from its own first, its triangles corners from its own first: moved to where it now lies
-      const N = A.nodes.array, at = on * 16, tri = oi / 3; N.set(b.nodes, at);
-      for (let w = at; w < at + b.nodes.length; w += 16) if (N[w + 13] >>> 16 === 0xFFFF) N[w + 12] += tri;
-      const I = A.index.array, src = b.index; for (let i = 0; i < src.length; i++) I[oi + i] = src[i] + ov;
-      F.attrs.set(b.attrs, ov * VERT);
-      b.node = on; on += b.nodes.length / 16; oi += src.length; ov += b.verts;
+  // the new blocks onto the chip's lists, each in its own room where it fits (else at the end, else the lists packed
+  // again, bigger if need be), only what changed sent; then the moving things given their places
+  install(plan) {
+    const lv = this.level, R = this.regions, want = [], use = new Set(plan.movers.map(s => 'm' + s.key));
+    for (const p of plan.parts) want.push(['p' + p.key, p.block?.tris ? p.block : null, ROOM]);
+    for (const s of plan.movers) if (s.block) want.push(['m' + s.key, s.block.tris ? s.block : null, 1]);
+    for (const k of R.keys()) if (k[0] === 'm' && !use.has(k)) want.push([k, null, 1]);
+    const put = [], c = this.cap, top = this.top; let pack = false;
+    this.sent = 0;
+    for (const [k, b, room] of want) {
+      let g = R.get(k);
+      if (!b) { R.delete(k); continue; }
+      const nn = b.nodes.length / 16, nt = b.tris, nv = b.verts, same = { nn, nt, nv, box: b.box, tris: b.tris, was: b.was, verts: b.verts };
+      if (g && nn <= g.cn && nt <= g.ct && nv <= g.cv) { Object.assign(g, same); put.push([g, b]); continue; }
+      R.delete(k);
+      g = { key: k, node: 0, tri: 0, vert: 0, cn: Math.ceil(nn * room), ct: Math.ceil(nt * room), cv: Math.ceil(nv * room), slot: 0, ...same }; R.set(k, g);
+      if (!pack && this.S && top[0] + g.cn <= c.nodes && (top[1] + g.ct) * 3 <= c.index && top[2] + g.cv <= c.verts) { g.node = top[0]; g.tri = top[1]; g.vert = top[2]; top[0] += g.cn; top[1] += g.ct; top[2] += g.cv; }
+      else pack = true;
+      put.push([g, b]);
     }
+    if (pack) this.pack(new Set(put.map(([g]) => g)));
+    for (const [g, b] of put) this.write(g, b);
+    if (pack) this.full();
+    this.info.kb = Math.round((pack ? this.A.nodes.array.byteLength + this.A.index.array.byteLength + this.A.attrs.array.byteLength : this.sent) / 1024);
     // the moving things' places
+    const shapes = this.shapes = new Map();
+    for (const s of plan.movers) { const g = R.get('m' + s.key); if (g) shapes.set(s.key, g); }
     this.inst = []; let slot = 1;
     for (const s of plan.movers) { const b = shapes.get(s.key); for (const r of s.recs) { if (b && slot < SLOTS) this.inst.push(r.at = { r, o: r.o, b, node: 0, slot: slot++, m: new Float64Array(16), vis: -1, box: [0, 0, 0, 0, 0, 0] }); else r.at = null; } }
-    // which meshes the level now holds (the rest are found on the screen)
-    if (st !== undefined) { const out = new Set((st.left || []).map(k => plan.owners[k])); for (const r of plan.owners) r.at = out.has(r) ? null : 'still'; this.info.left = out.size; }
+    // which meshes the level now holds (the rest are found on the screen): a part made again holds its things but those
+    // left out to fit; a thing come to rest whose part is still to be made again is in no block yet
+    for (const p of plan.parts) { const out = new Set((p.block?.left || []).map(k => p.owners[k])); for (const r of p.owners) r.at = out.has(r) ? null : 'still'; }
     for (const r of plan.left) r.at = null;
-    for (const r of lv.recs.values()) r.o.userData.gsTraced = !!r.at;
-    this.marks(); this.full(); this.moved = true;
-    Object.assign(this.info, { tris: (still?.tris || 0) + mt, was: (still?.was || 0) + mw, things: lv.recs.size, movers: this.inst.length });
+    for (const r of lv.recs.values()) { if (!r.moving && r.at && r.at !== 'still') r.at = null; r.o.userData.gsTraced = !!r.at; }
+    this.marks(); this.moved = this.partsDirty = true;
+    let tris = 0, was = 0, parts = 0; for (const g of R.values()) if (g.key[0] === 'p') { tris += g.tris; was += g.was; parts++; }
+    for (const g of shapes.values()) { tris += g.tris; was += g.was; }
+    let left = 0; for (const r of lv.recs.values()) if (!r.moving && !r.at) left++;
+    Object.assign(this.info, { tris, was, things: lv.recs.size, movers: this.inst.length, parts, made: plan.parts.length, left });
+  }
+  // the lists packed again: every block in use one after another (keep: the ones about to be written anew, the rest
+  // are moved from where they were), the lists made bigger when they don't hold them all
+  pack(keep) {
+    const R = this.regions; let nn = TLAS, nt = 0, nv = 0;
+    for (const g of R.values()) { nn += g.cn; nt += g.ct; nv += g.cv; }
+    const old = this.A, oldF = this.F, moving = [...R.values()].filter(g => !keep.has(g) && old);
+    // (what is moved, copied out first: in the same lists, blocks can be moved over each other)
+    const src = moving.map(g => ({ g, N: old.nodes.array.slice(g.node * 16, (g.node + g.nn) * 16), I: old.index.array.slice(g.tri * 3, (g.tri + g.nt) * 3), V: oldF.attrs.slice(g.vert * VERT, (g.vert + g.nv) * VERT), tri: g.tri, vert: g.vert }));
+    // (with less than a sixth to spare, made bigger: by twice as much, as a level that has grown once, a city filling in
+    // as it is driven through, will grow again, and new lists cost new shaders)
+    const grew = this.alloc(Math.ceil(nn * 1.15), Math.ceil(nt * 1.15) * 3, Math.ceil(nv * 1.15), 1.75);
+    const at = [TLAS, 0, 0];
+    for (const g of R.values()) { g.node = at[0]; g.tri = at[1]; g.vert = at[2]; at[0] += g.cn; at[1] += g.ct; at[2] += g.cv; }
+    this.top = at;
+    for (const m of src) this.write(m.g, { nodes: m.N, index: m.I, attrs: m.V }, m.tri, m.vert);
+    if (grew && old) for (const k in old) old[k].dispose();
+    this.info.packs++;
+  }
+  // a block into its room: its leaves count triangles from its own first (or from tri0), its triangles corners from its
+  // own first (or from vert0), moved to where its room starts; and that much marked to be sent
+  write(g, b, tri0 = 0, vert0 = 0) {
+    const A = this.A, N = A.nodes.array, at = g.node * 16, dt = g.tri - tri0, dv = g.vert - vert0;
+    N.set(b.nodes, at);
+    if (dt) for (let w = at; w < at + b.nodes.length; w += 16) if (N[w + 13] >>> 16 === 0xFFFF) N[w + 12] += dt;
+    const I = A.index.array, src = b.index, i0 = g.tri * 3;
+    if (dv) for (let i = 0; i < src.length; i++) I[i0 + i] = src[i] + dv; else I.set(src, i0);
+    this.F.attrs.set(b.attrs, g.vert * VERT);
+    this.send(A.nodes, at, b.nodes.length); this.send(A.index, i0, src.length); this.send(A.attrs, g.vert * VERT, b.attrs.length);
+  }
+  // part of a list to the chip (all of it, while the whole list is on its way there)
+  send(at, start, count) {
+    if (!count) return;
+    this.sent += count * 4; at.needsUpdate = true;
+    if (this.n - this.fullAt > 2) at.addUpdateRange(start, count); else at.clearUpdateRanges();
   }
   // everything on the chip's lists is sent again
   full() { const A = this.A; for (const k of ['nodes', 'index', 'attrs', 'tf']) { A[k].clearUpdateRanges(); A[k].needsUpdate = true; } this.fullAt = this.n; }
@@ -321,20 +372,22 @@ export class Tracer {
     this.A.tf.needsUpdate = true; this.tlas();
   }
   // the tree over the blocks, written at the head of the node list in the library's packed form: a node
-  // holds its two children's boxes; a leaf says which block's tree to go on into, and by which place
+  // holds its two children's boxes; a leaf says which block's tree to go on into, and by which place.
+  // With both still things' parts and moving things: the parts on one side of the root and the moving things on the
+  // other, so a frame in which only moving things moved writes (and sends) the root and their side, not the parts'
   tlas() {
-    const L = this.leaves; L.length = 0;
-    if (this.still) L.push({ box: this.still.box, node: TLAS, slot: 0 });
-    for (const it of this.inst) if (it.vis && this.A.tf.array[it.slot * TF + 32]) L.push(it);
-    const U = this.A.nodes.array, F = this.F.nodes; let n = 0;
+    const P = this.pl ||= [], M = this.ml ||= [], TU = this.A.tf.array;
+    if (this.partsDirty) { P.length = 0; for (const g of this.regions.values()) if (g.key[0] === 'p') P.push(g); }   // (the still things' parts: where they were made, place 0)
+    M.length = 0; for (const it of this.inst) if (it.vis && TU[it.slot * TF + 32]) M.push(it);
+    const U = this.A.nodes.array, F = this.F.nodes, A = this.A.nodes; let n = 0;
     const none = at => { F[at] = F[at + 1] = F[at + 2] = FAR_BOX; F[at + 3] = F[at + 4] = F[at + 5] = FAR_BOX; };   // (a box no ray reaches)
-    const bounds = (lo, hi, at) => {
+    const bounds = (L, lo, hi, at) => {
       let a = Infinity, b = Infinity, c = Infinity, d = -Infinity, e = -Infinity, f = -Infinity;
       for (let i = lo; i < hi; i++) { const x = L[i].box; if (x[0] < a) a = x[0]; if (x[1] < b) b = x[1]; if (x[2] < c) c = x[2]; if (x[3] > d) d = x[3]; if (x[4] > e) e = x[4]; if (x[5] > f) f = x[5]; }
       F[at] = a; F[at + 1] = b; F[at + 2] = c; F[at + 3] = d; F[at + 4] = e; F[at + 5] = f;
     };
     const leaf = x => { const w = n++ * 16; U[w + 12] = x.node; U[w + 13] = (0xFF000000 | x.slot) >>> 0; };
-    const node = (lo, hi) => {
+    const node = (L, lo, hi) => {
       if (hi - lo === 1) { leaf(L[lo]); return; }
       const i = n++, w = i * 16;
       // split across the longest side of the boxes' middles, the lower half first
@@ -342,19 +395,26 @@ export class Tracer {
       for (let a = 0; a < 3; a++) { let mn = Infinity, mx = -Infinity; for (let k = lo; k < hi; k++) { const c = L[k].box[a] + L[k].box[a + 3]; if (c < mn) mn = c; if (c > mx) mx = c; } if (mx - mn > best) { best = mx - mn; ax = a; } }
       const part = L.slice(lo, hi).sort((p, q) => (p.box[ax] + p.box[ax + 3]) - (q.box[ax] + q.box[ax + 3])); for (let k = lo; k < hi; k++) L[k] = part[k - lo];
       const mid = (lo + hi) >> 1;
-      bounds(lo, mid, w); bounds(mid, hi, w + 6);
-      node(lo, mid); const right = n; node(mid, hi);
+      bounds(L, lo, mid, w); bounds(L, mid, hi, w + 6);
+      node(L, lo, mid); const right = n; node(L, mid, hi);
       U[w + 12] = right - i; U[w + 13] = ax;
     };
-    if (L.length < 2) {
-      // none or one: a root whose other side is nowhere
-      n = 1; none(0); none(6); U[12] = 1; U[13] = 0;
-      if (L.length) { bounds(0, 1, 0); leaf(L[0]); } else { U[16 + 12] = 0; U[16 + 13] = 0; none(16); none(22); n = 2; }
-    } else node(0, L.length);
-    const A = this.A.nodes;
-    // (while everything is on its way to the chip, the tree goes with it; afterwards only the tree is sent)
-    if (this.n - this.fullAt > 2) A.addUpdateRange(0, n * 16); else { A.clearUpdateRanges(); this.fullAt = Math.max(this.fullAt, this.n - 1); }
-    A.needsUpdate = true;
+    if (P.length && M.length) {
+      // the root: the parts' side (kept as it was when no part changed), then the moving things'
+      if (this.partsDirty || this.partsEnd < 0) { n = 1; node(P, 0, P.length); this.partsEnd = n; bounds(P, 0, P.length, 0); }
+      else n = this.partsEnd;
+      const right = n; node(M, 0, M.length); bounds(M, 0, M.length, 6); U[12] = right; U[13] = 0;
+      if (this.partsDirty) this.send(A, 0, n * 16); else { this.send(A, 0, 16); this.send(A, right * 16, (n - right) * 16); }
+    } else {
+      const L = P.length ? P : M; this.partsEnd = -1;
+      if (L.length < 2) {
+        // none or one: a root whose other side is nowhere
+        n = 1; none(0); none(6); U[12] = 1; U[13] = 0;
+        if (L.length) { bounds(L, 0, 1, 0); leaf(L[0]); } else { U[16 + 12] = 0; U[16 + 13] = 0; none(16); none(22); n = 2; }
+      } else node(L, 0, L.length);
+      this.send(A, 0, n * 16);
+    }
+    this.partsDirty = false;
   }
   // the glow table: each glowing material's light as it is now
   glows() {

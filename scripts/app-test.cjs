@@ -709,8 +709,8 @@ async function scenes(b) {
       after: { stage: !!document.querySelector('.tour-stage'), touring: document.body.classList.contains('touring'), force: window.__hd.force, active: __gs.active?.def.id, loading: !!__gs.active?.loading, awake: __gs.awake.on, msg: !!document.querySelector('.feed-msg') } };
   });
   const sby = Object.fromEntries(sc.scenes.map(s => [s.key, s])), M = (k, m) => sby[k]?.modes.find(x => x.key === m) || {};
-  check(sc.scenes.length === 22 && sc.scenes.every(s => !s.error && s.modes.length >= 2 && s.modes.every(m => m.frames > 3 && m.tris > 0)) && !sc.stopped,
-    'the engine test scenes fly through a valley, a forest, a village, a town, a square, a field, a yard, along a cliff, down a lane, a hall, a parade, a line-up, faces close up, a street, a street at night, parked cars, the ground and walls, a café by a square under a low sun, a skyline, a coast, a works yard at dusk and an open city, each with its system off and then on', JSON.stringify(sc.scenes));
+  check(sc.scenes.length === 23 && sc.scenes.every(s => !s.error && s.modes.length >= 2 && s.modes.every(m => m.frames > 3 && m.tris > 0)) && !sc.stopped,
+    'the engine test scenes fly through a valley, a forest, a village, a town, a square, a field, a yard, along a cliff, down a lane, a hall, a parade, a line-up, faces close up, a street, a street at night, parked cars, the ground and walls, a café by a square under a low sun, a skyline, a coast, a works yard at dusk, an open city and a grove, each with its system off and then on', JSON.stringify(sc.scenes));
   // the hall: walked with no reflections and with the ones the picture has (ray traced too where it is drawn with WebGPU; WebGL at this quality has none, and says so)
   check(M('hall', 'none').frames > 3 && (M('hall', 'traced').frames ? /^traced copy [\d,]+ triangles \([\d,]+ before simplifying\) of \d+ things, 3 of them moving, /.test(M('hall', 'traced').tell) : M('hall', 'screen').backend === 'webgl' && M('hall', 'screen').tell === 'this quality draws no reflections here')
     && /\nHALL · ray traced reflections · a polished hall of 6 pillars and figures, [\d,]+ triangles, with 3 things moving · made in /.test(sc.text) && /\n  = (from the screen against no reflections|reflections from the screen against none): /.test(sc.text),
@@ -855,7 +855,7 @@ async function scenesAlone(b) {
   await q.game('bunker-breakout');
   // the village flown once alone first, on the small screen, as the full tour does before it in the same app: its surfaces are made
   // in that run and kept for the timed one below
-  const warm = await q.evaluate(async () => { const r = await __gs.tour({ scenes: true, seconds: 1, size: .1, only: ['village'] }); const on = r.scenes[0]?.modes.find(m => m.key === 'on'); return { n: r.scenes.length, error: r.scenes[0]?.error || null, note: on?.note || '', build: on?.build == null ? null : Math.round(on.build) }; });
+  const warm = await q.evaluate(async () => { const r = await __gs.tour({ scenes: true, seconds: 1, size: .1, only: ['village'] }); const on = r.scenes[0]?.modes.find(m => m.key === 'on'); return { n: r.scenes.length, error: r.scenes[0]?.error || null, note: on?.note || '', build: on?.build == null ? null : Math.round(on.build), made: on?.made == null ? null : Math.round(on.made) }; });
   check(warm.n === 1 && !warm.error && /^\d+ surfaces made of [\d,]+ triangles$/.test(warm.note), 'the village alone makes its walls and roofs into real triangles', JSON.stringify(warm));
   // one scene alone, on a bigger screen: in a picture that small a brick's depth is under a pixel, and a surface is then drawn as flat as before.
   // Each of its timed frames is held up for over half a second, which is what a slow build machine's are at this size. They are frames
@@ -871,12 +871,15 @@ async function scenesAlone(b) {
       onStep(s) { clearTimeout(guard); if (s.what === '0 s') { plays.push(0); guard = setTimeout(() => { signal.stop = true; }, 60000); } },
       onPlay() { hold(520); if (++plays[plays.length - 1] === 1 && plays.length === 1) setTimeout(away); } });
     clearTimeout(guard); await new Promise(r => setTimeout(r, 400));
-    return { n: res.scenes.length, stopped: res.stopped, error: res.scenes[0].error, plays, modes: res.scenes[0].modes.map(m => ({ key: m.key, tris: Math.round(m.tris), build: m.build == null ? null : Math.round(m.build), shown: m.ow + ' x ' + m.oh, frames: m.frames, longest: Math.round(m.worst) })), active: __gs.active?.def.id };
+    return { n: res.scenes.length, stopped: res.stopped, error: res.scenes[0].error, plays, modes: res.scenes[0].modes.map(m => ({ key: m.key, tris: Math.round(m.tris), build: m.build == null ? null : Math.round(m.build), made: m.made == null ? null : Math.round(m.made), shown: m.ow + ' x ' + m.oh, frames: m.frames, longest: Math.round(m.worst) })), active: __gs.active?.def.id };
   });
-  // (kept: readied in well under the time the first run took to make them, on the same machine. A time of its own, 8 s, failed on GitHub
-  // machines three times slower than the build machine, 2026-11-29: 8.0 s kept there against 1.9 s kept and 5.5 s made here)
-  check(one.n === 1 && !one.error && one.modes[1]?.tris > one.modes[0]?.tris * 1.5 && warm.build > 0 && one.modes[1].build < warm.build * .75 && one.active === 'bunker-breakout',
-    'one scene can be run alone; close to, the village draws more triangles for its surfaces, which were kept from the first run', JSON.stringify({ ...one, made: warm.build }));
+  // (kept: made in well under the time the first run took to make them, on the same machine. A time of its own, 8 s, failed on GitHub
+  // machines three times slower than the build machine, 2026-11-29: 8.0 s kept there against 1.9 s kept and 5.5 s made here. Set against
+  // the whole wait, which ends with the frames the view takes to show the surfaces, it failed there too, 2026-12-01: those frames are
+  // drawn on the big screen, two seconds each there, and the kept run's three of them came to 6.0 s against 6.2 s made on the small one.
+  // So only the making is compared: one frame when kept, 0.9 s against 5.4 s made here)
+  check(one.n === 1 && !one.error && one.modes[1]?.tris > one.modes[0]?.tris * 1.5 && warm.made > 0 && one.modes[1].made < warm.made * .75 && one.active === 'bunker-breakout',
+    'one scene can be run alone; close to, the village draws more triangles for its surfaces, which were kept from the first run', JSON.stringify({ ...one, warm }));
   check(!one.stopped && one.modes.length === 2 && one.modes.every(m => m.frames >= 1 && m.longest > 500),
     'a frame that takes over half a second is timed as a frame, and the run still ends by the clock', JSON.stringify(one));
   // (a run times every frame after its first: one fewer where the phone was away)

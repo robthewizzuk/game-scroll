@@ -93,6 +93,31 @@ nothing to give now. Thinned parts come back last first, after the effects, once
 material), and hide what it takes away out of sight: City parks a car or a person only well away from the player.
 `__hd.sheds` lists them; the frame lab's step log says `people thinned (1 of 2)`.
 
+**A distance field of the level (`v.distanceField`, WebGPU, PC and handheld).** The level's makers give boxes
+(`v.fieldShapes(maker)`: a gs.city `City` or `CityMetro` gives its buildings and far skyline and turns the field on), and
+the chip works out "how far to the nearest wall" round the camera from them, with no triangles (`src/kit/field.js` the
+bookkeeping, `field-gpu.js` the passes and readers). Three levels, 2 m, 8 m and 32 m cells, 128 a side, in one half-float
+3D picture; each wraps in x and z, so a move works out only the slab that came in (a move up or down redoes the level).
+A distance is kept to 6 cells and each cell reads only the boxes binned near it. Read three ways: soft sun shadows past
+the sun map's box (the sun mask's far part, in place of `farShadows`' map of heights), the shade of a deep street (six
+reads up the normal, laid into the ambient occlusion), and bounce light from rays through it into a probe grid that
+follows the camera (`FieldTracer` stands in for the ray tracer in `TracedBounce`). Off on phones: on by `computer()`,
+`__hd.distanceField = true` forces it. Traps: a read is the finest level that holds the point picked with selects, then
+one sample: a chain of `If`s with a read each inside the bounce rays' march made a shader SwiftShader ran out of 16 GB
+compiling. The bounce grid is one more picture for every lit material, so it is only made where the chip reads more than
+16 a shader (`__hd.fieldBounce = true` forces it, as the test page does). `detail-test.cjs --page field --webgpu`.
+
+**Bounce light with no noise, phones too.** `v.liveBounce = 'cascades'` (WebGPU, high and ultra) lights what is round the
+floor and the walls with the light they bounce, from screen-space radiance cascades (`hd3d-gpu-cascades.js`): nothing random
+and nothing kept from frame to frame, so a still picture holds still, the sun going in takes its bounce with it in the same
+frame and it costs the same every frame. On the Fold's picture size it took the test machine's chip about a seventh of what
+three's SSGI (`'screen'`) takes, a little under the ambient occlusion. What it draws is what is on screen: a lamp or a sunlit
+floor off screen bounces nothing, so it suits rooms and small scenes better than open ground seen from far. A white room
+gets bright, as a real one does (light bounces again each frame): bring it down with `strength`. A game that wants the
+traced kind where rays are traced and this one on phones says `{ kind: 'traced', fallback: 'cascades' }`. On a slow phone
+the effects ladder spaces its probes out (8 pixels, then 11, then 16) before the resolution drops. WebGL has none.
+Checked by `node scripts/detail-test.cjs --page cascades --webgpu`.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it

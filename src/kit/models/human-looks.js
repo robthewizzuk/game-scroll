@@ -80,19 +80,19 @@ export class Looks {
       }
       m.geometry = g;
     }
-    // which points are hair (they grey and take the hair's colour): the close level's hair and hairs (its sixth and seventh materials),
+    // which points are hair (they grey and take the hair's colour): the close level's hair and hairs (its sixth and seventh materials, and the hair's solid body, its tenth),
     // and the same points on the coarser levels (found by where they are)
     const L0 = this.parts.find(q => q.hair === 0);
     if (L0) {
       const g = L0.g, I = g.index.array, n = g.attributes.position.count, mask = new Uint8Array(n), keys = new Set(), key = (A, i) => A[i * 3].toFixed(5) + ',' + A[i * 3 + 1].toFixed(5) + ',' + A[i * 3 + 2].toFixed(5);
-      for (const gr of g.groups) if (gr.materialIndex === 6 || gr.materialIndex === 7) for (let t = gr.start; t < gr.start + gr.count; t++) mask[I[t]] = 1;
+      for (const gr of g.groups) if (gr.materialIndex === 6 || gr.materialIndex === 7 || gr.materialIndex === 9) for (let t = gr.start; t < gr.start + gr.count; t++) mask[I[t]] = 1;
       for (let i = 0; i < n; i++) if (mask[i]) keys.add(key(L0.P0, i));
       L0.mask = mask;
       for (const q of this.parts) if (typeof q.hair === 'number' && q.hair > 0) { const c = q.g.attributes.position.count, M = new Uint8Array(c); for (let i = 0; i < c; i++) if (keys.has(key(q.P0, i))) M[i] = 1; q.mask = M; }
     }
     for (const q of this.parts) if (q.hair === 'all') q.mask = new Uint8Array(q.g.attributes.position.count).fill(1);
-    // (the near level, human.js nearLevel: its hair is in its own groups, the close level's hairs and its baked hair, the twelfth material)
-    for (const q of this.parts) if (q.hair === 'near') { const I = q.g.index.array, M = q.mask = new Uint8Array(q.g.attributes.position.count); for (const gr of q.g.groups) if (gr.materialIndex === 6 || gr.materialIndex === 7 || gr.materialIndex === 11) for (let t = gr.start; t < gr.start + gr.count; t++) M[I[t]] = 1; }
+    // (the near level, human.js nearLevel: its hair is in its own groups: the close level's hair and hairs, and its baked hair, the last two)
+    for (const q of this.parts) if (q.hair === 'near') { const I = q.g.index.array, M = q.mask = new Uint8Array(q.g.attributes.position.count); for (const gr of q.g.groups) if (gr.materialIndex === 6 || gr.materialIndex === 7 || gr.materialIndex === 9 || gr.materialIndex >= 12) for (let t = gr.start; t < gr.start + gr.count; t++) M[I[t]] = 1; }
     return this.parts;
   }
   // how far each point goes at 1 for one shape: a list of moves, worked out once per geometry

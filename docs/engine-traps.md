@@ -263,6 +263,11 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   `[object Object]` into its WGSL (the pipeline is refused and the thing is not drawn). Ground paint's `gsGroove` did
   this to the second `City` made on a view (its road is a clone of the shared asphalt, painted by the first city):
   read such keys only when `.isNode` (hd3d-gpu.js `gpuWet`), or set them again on the clone.
+- A march through a 3D picture that picks its level with a chain of `If`s, each holding its own `texture3D(...).sample()`,
+  inside a `Loop` (the distance field's bounce rays, `field-gpu.js`) is a shader SwiftShader (the test machine's chip) never
+  finishes compiling: memory climbed 70 MB a second until the machine's 16 GB ran out, with only 6 steps, while the WGSL was
+  only 39 KB with one 3D picture bound. Pick the level with `select`s and read once, and read what a hit needs (its colour,
+  its slope) once after the loop, not in a branch inside it. A real chip pays for the branches too.
 ## Real surface detail on pieces built apart
 
 `land.rocks()` makes its rock in pieces, and each piece's relief is built on its own (`relief-build.js` `lockBorder`).
@@ -321,6 +326,11 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   `gpu.js` sends only what changed).
 - A light coming or going on WebGL rebuilds every lit program. Pool lights and rest them (`LampPool.rest()`), do
   not add and remove them.
+- "Send the whole list while a full send may still be on its way" must not put itself off again each frame. The ray
+  tracer's tree over its blocks did (`tlas()` moved its own "sent whole at" mark on every frame it ran), so in any
+  scene where something moved every frame, the whole node list (8 to 12 MB in a city) went to the chip every frame for
+  good, until 2026-12-01. Mark parts of a list (`addUpdateRange`) and count what goes: `node scripts/studio.mjs trace`
+  does it for the ray tracer the way three sends it.
 - Count before and after: `node scripts/gpu-calls.cjs --q "scene=street&size=1&frames=60&seconds=1&tier=2" --uploads --uniforms`.
   Its default flies 30 s in 40 frames, which makes everything change every frame: pass `seconds=1&frames=60`.
 
@@ -419,6 +429,18 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   and one bounce ray meeting it turned the whole grid, and so the frame, to NaN. `trace-build.js` leaves such normals at zero.
 - Transmission (`pbr` `glass`) samples a picture of the solid things only: other glass, liquids and smoke behind it
   are missing, so a wine glass showed the wall through its own wine. Small glassware and panes take `glass: { thin: true }`.
+
+## Pictures with see-through parts, and what is drawn into the shade pass
+
+- A canvas keeps no colour where it is see-through (premultiplied: a transparent texel is black). The small copies the
+  chip makes of the picture for far off average that black into the edges, so a cut-out leaf darkened toward its rim and
+  a whole tree went darker the further off it stood. Carry the colour out past the outline before it is a texture
+  (`solidPicture()` in `src/kit/models/solid-cards.js`, ring by ring), with alpha kept or made whole.
+- The WebGL screen-space shade (AO) draws its own depth with plain materials, without the looks' vertex sway. Anything
+  that sways in its vertex shader and is not a cut-out (cut-outs are left out by `seeThrough3d`) gets dark patches that
+  crawl over it as it moves: mark it `userData.noAO` (solid leaves do).
+- `userData` is copied as JSON by `clone()` and `toJSON()`: never keep a geometry, a texture or anything big there.
+  Keep it in a `WeakMap` keyed by the object (`solidFrom()`).
 
 ## GSSR and see-through things
 
