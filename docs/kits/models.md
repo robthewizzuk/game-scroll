@@ -114,7 +114,16 @@ a tenth to half a second once a kind): the grove scene of the phone tour times t
 plants are made draws the cards again. Needles stay cut-outs (`pine`, a cypress's `spray`, hanging `moss`: a needle each would cost more
 than the layers saved). Small on screen, a solid leaf grows out from its outline (`lkGrow`, a texel along the outline's way out, by half
 of each pixel past a texel, at most 10) as a cut-out's alpha held up in its picture's small copies; without it a far tree thinned out.
-gs.city's simpler copies of its trees cut the thinned cards three and nine times as coarsely (`solidFrom(geometry)` gives the cards a
+Where a plant is small on screen its leaves are drawn coarser (hd3d.js `autoLod`, which the simplifier's levels can't do for thousands of
+separate leaves, all edge). Each level is traced from the leaf picture made 4, 6, 8, 11 or 16 times smaller (`pictureShape` `mip`: each
+texel the mean of those it covers, as the chip's own small copies are, cut where it covers as much as the whole picture, so leaflets a
+texel apart join and none thin out), made with the plant, and drawn where that small picture's texels are under a pixel: where the cut-out
+it replaces was drawn from that small a copy, so it is the shape the cut-out showed there, its outline within `LEAF_PX` (2) pixels.
+At 720p an oak's 90,000 leaf triangles are 26,600 from 9 m and its cards' 10,640 from 18 m; an ash's 109,000 are 38,000 from 13 m
+(`solidLevels(geometry)`; `SOLID_LEAVES.levels = false` before the plants are made leaves them out, to compare). gs.props copies go by
+distance, not size on the screen: gs.city puts each level before its own first simpler copy, at its distance in a 720-high picture
+(`solidRungs`). Level 0 keeps each leaf's area (`pictureShape` `keep`: a simpler outline cuts corners, and across a thin part that is
+much of it; an ash's leaves covered 74% of the cut-out's area without it). gs.city's simpler copies of its trees cut the thinned cards three and nine times as coarsely (`solidFrom(geometry)` gives the cards a
 solid mesh was cut from). Traps: a canvas keeps no colour where it is see-through, so the small copies of a leaf picture darkened its
 edges toward black and a tree went darker the further off it stood: `solidPicture()` carries the colour out past the outline (the
 cut-outs that are left use it too, with their own alpha). Solid leaves are kept out of the screen-space shade (`userData.noAO`), as the

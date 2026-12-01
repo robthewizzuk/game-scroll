@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 // whose picture is one spot kept whole where that spot is solid; each point's way out of the shape; the picture's colour carried
 // out past the outline
 {
-  const T = await import('three'), { pictureShape, solidCards, solidPicture } = await import('../../src/kit/models/solid-cards.js');
+  const T = await import('three'), { pictureShape, solidCards, solidPicture, solidify, solidLevels, solidRungs, LEAF_PX } = await import('../../src/kit/models/solid-cards.js');
   // a picture: a disc 20 texels across the middle of 64 (a DataTexture: row 0 is v 0), green where it is solid, see-through round it
   const W = 64, R = 20, px = new Uint8Array(W * W * 4);
   for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) { const d = Math.hypot(x + .5 - 32, y + .5 - 32), a = Math.max(0, Math.min(1, R + .5 - d)), i = (y * W + x) * 4; px[i + 1] = a > 0 ? 200 : 0; px[i + 3] = Math.round(a * 255); }
@@ -48,5 +48,17 @@ import assert from 'node:assert/strict';
   assert.ok(sp.image.data[c0 + 1] > 150 && sp.image.data[c0 + 3] === 255 && cp.image.data[c0 + 1] > 150 && cp.image.data[c0 + 3] === 0 && cp.image.data[mid + 3] === 255,
     'the picture keeps its colour where it is see-through (green in the corner, not black), whole or with its own alpha');
   assert.equal(solidPicture(tex), sp, 'made once a picture');
-  console.log('solid leaves: traced shapes, cut cards with their numbers, stalks kept or left out, the way out, the colour carried out ok');
+  // coarser levels for where they're small (hd3d.js autoLod draws one whose outline is off by under LEAF_PX): fewer triangles each,
+  // further off by more, made with the leaves drawn whole; none of their own for a coarser level, nor anything for a mesh that isn't leaves
+  const whole = solidify(card(null), tex, 'heart'), L = solidLevels(whole);
+  assert.ok(L && L.length >= 2 && L[0].g === whole && L.every((l, i) => !i || (l.tris < L[i - 1].tris && l.err > L[i - 1].err && l.g.userData.gsLodOf === whole && l.g.attributes.lkGrow && l.g.boundingSphere === whole.boundingSphere)),
+    `coarser levels: ${L?.map(l => `${l.tris} triangles off by ${(l.err * 1000).toFixed(0)} mm`).join(', ')}`);
+  assert.ok(Math.abs(L[0].err - 2 / W) < .5 * 2 / W, `level 0 is off by about a texel of the card (${(L[0].err * 1000).toFixed(1)} mm; a texel ${(2000 / W).toFixed(1)} mm)`);
+  assert.ok(solidLevels(L[1].g) === null && solidLevels(card(null)) === undefined && LEAF_PX > 0, 'a coarser level has none of its own; other meshes none');
+  // a level is traced from a smaller copy of the picture that covers as much as the whole one; for gs.props, at a distance each
+  const m0 = pictureShape(tex), m2 = pictureShape(tex, { mip: 2, tol: 2, keep: true });
+  assert.ok(m2.cover / m0.cover > .94 && m2.cover / m0.cover < 1.12 && m2.tris < m0.tris, `four times smaller: as much covered (${(m2.cover / m0.cover * 100).toFixed(1)}%), fewer triangles (${m0.tris} -> ${m2.tris})`);
+  const R2 = solidRungs(whole);
+  assert.ok(R2.length === L.length - 1 && R2.every(([d, g], i) => g === L[i + 1].g && d > 0 && (!i || d > R2[i - 1][0])) && solidRungs(card(null)).length === 0, 'rungs for copies: each level at a distance, further off by more');
+  console.log('solid leaves: traced shapes, cut cards with their numbers, stalks kept or left out, the way out, the colour carried out, coarser levels and their distances ok');
 }
