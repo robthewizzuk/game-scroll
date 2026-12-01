@@ -76,6 +76,7 @@ export class Skyline {
    */
   constructor(view, plan, { seed = 1, colours = ['#a8a090'], street = '#3b3d40', reach = 6000, land = 10000, floors = [3, 10], tall = 20, water = false, scale = 1, clear = 60, ground = 3040, landmarks = 4, signs = true, beacons = true } = {}) {
     this.view = view; this.group = new Group(); this.group.name = 'city to the horizon'; view.scene.add(this.group);
+    this.boxes = [];   // (every box, for the view's distance field: x0, y0, z0, x1, y1, z1 and its colour; city.js fieldBoxesOf)
     const B = plan.bounds, cx = (B.x0 + B.x1) / 2, cz = (B.z0 + B.z1) / 2, R = rng(seed * 61 + 7), noise = makeNoise(seed * 13 + 5), n01 = (x, z) => .5 + .5 * noise(x, z);
     const pal = colours.map(h => new Color(h)), roof = new Color('#55575a'), road = new Color(street);
     // the city's own ground: its blocks and the asphalt round them (plus a gap), and the harbour's water
@@ -86,6 +87,7 @@ export class Skyline {
     const quad = (s, p, n, uv, c) => { const i = s.P.length / 3; for (let k = 0; k < 4; k++) { s.P.push(...p[k]); if (n) s.N.push(...n); if (uv) s.U.push(...uv[k]); s.C.push(c.r, c.g, c.b); } s.I.push(i, i + 1, i + 2, i, i + 2, i + 3); };
     // four walls (24 m and 28 m a picture across and up: eight windows of 3 m, eight storeys of 3.5 m) and a roof; plain: no windows
     const walls = (s, x0, z0, x1, z1, y0, y1, col, du, dv, top = roof, plain = false) => {
+      if (s !== glow) this.boxes.push(x0, y0, z0, x1, y1, z1, col.r * .8, col.g * .8, col.b * .8);
       for (const [ax, az, bx, bz, nx, nz] of WALLS(x0, z0, x1, z1)) {
         const L = Math.hypot(bx - ax, bz - az) / 24, H = (y1 - y0) / 28;
         quad(s, [[ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az]], [nx, 0, nz], plain ? NO : [[du, dv], [du + L, dv], [du + L, dv + H], [du, dv + H]], col);
