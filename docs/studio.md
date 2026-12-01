@@ -13,6 +13,9 @@ node scripts/studio.mjs people --flaws                 # each flaw fit finds, dr
 node scripts/studio.mjs clip stop,walkaway street=37      # people moving, as GIF + MP4
 node scripts/studio.mjs compare people street=33 cams=seat,hem   # main against your change, one over the other
 node scripts/studio.mjs review <sheet.png> [clips...]     # the brief for a fresh-eyes reviewer
+node scripts/studio.mjs scene hall modes=none,traced     # an engine test scene filmed, its modes side by side
+node scripts/studio.mjs game sling-smash --webgpu        # a game played with seeded taps, filmed, with its numbers
+node scripts/studio.mjs compare scene square              # main against your change, for scenes and games too
 ```
 
 Output goes to `scripts/studio/out/` (never committed) unless `--out <dir>` says otherwise. Each tool's options are at
@@ -36,6 +39,15 @@ hair in `hd3d-gpu.js`, `city-life.js`) is not done until it has been through thi
 5. **Show Rob** the before/after board and a clip, with what the reviewer found and what you fixed. Add anything he catches
    that the tools missed to "What Rob has caught" below, and if a check could have caught it, add the check.
 
+## Working on 3D scenes and games
+
+- **A change to how the engine draws** (a detail system, light, shadow, material, sky, the city): `compare scene <the scene
+  that shows it>` films it on main and here side by side; `scene <key> modes=off,on` shows what the system is worth. The
+  pixel-exact proof that nothing else moved is still `look-compare.cjs` (docs/testing.md, "Pictures").
+- **A change to a game** (or a kit a game uses): `game <id>` films a round with its numbers; `compare game <id>` plays the same
+  taps on main and here. `npm run watch <id> knob*1.2` stays the quick way to try a knob.
+- Give the films to a fresh reviewer the same way (`review`), and show Rob a film, not only stills.
+
 One thread owns the shared person body at a time (the coordinator says which); others build on its merged PRs.
 
 ## The tools
@@ -45,8 +57,10 @@ One thread owns the shared person body at a time (the coordinator says which); o
 | `fit` | Builds each person of the cast in node (no browser: ~4 s a plain face), poses them in 13 scenes (standing, walking, sitting, crouching, hands in pockets, a phone, a cup, a tote, a shopping bag, arms crossed) on the CPU as the chip would, and measures the drawn mesh: patches of one garment showing through another, inner clothes poking out of outer ones in a pose, things held off the hand or through the body, a pocket hand lying on the cloth, hems standing out over what is under them | `scripts/studio/fit.mjs` |
 | `people` | Draws people by a fixed plan: the torture sheet (the cast in rows, 13 views in columns: front, back, side, seat, back hem from below, waist from the side, seat sitting, hand in pocket, tote in hand, cup in hand, hair's ends, face, bust in sun), or `--flaws` (fit's findings, ringed), with `--refs <dir>` real photos over the columns | `scripts/studio/people.mjs` |
 | `clip` | Films a person moving as games move them: walk away, walk by, stop, turn, tote, pocket, sit, alive (breath, fidgets, blinks), eyes | `scripts/studio/clip.mjs` |
-| `compare` | Runs `people`, `clip` or `fit` on a base (default `origin/main`) and here with the same arguments; the base is a git worktree in the temp folder with today's studio tools copied in | `scripts/studio/compare.mjs` |
+| `compare` | Runs `people`, `clip`, `fit`, `scene` or `game` on a base (default `origin/main`) and here with the same arguments; the base is a git worktree in the temp folder with today's studio tools copied in | `scripts/studio/compare.mjs` |
 | `review` | Writes the brief for a reviewer who has not seen the work | `scripts/studio/review.mjs` |
+| `scene` | Flies one of the engine test scenes (`src/detail-scenes.js`: valley, forest, town, square, hall, street, night, opencity...) along its own path and films it as GIF + MP4 (or stills at given seconds), in one mode or several side by side (what a detail system is worth: `modes=off,on`). About 2 s a frame on software WebGPU | `scripts/studio/scene.mjs` |
+| `game` | Plays a game in the app at phone size with seeded taps and films it in real time (Playwright's video, cropped to the card) as GIF + MP4, with score over time, rounds and frame times. `--webgpu` for the Next Gen look | `scripts/studio/game.mjs` |
 
 Under them:
 

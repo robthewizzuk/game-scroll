@@ -6,6 +6,8 @@
 //   node scripts/studio.mjs compare people street=33 cams=seat,hem          the seat and hem of one person, main against here
 //   node scripts/studio.mjs compare clip stop street=37 -- --webgl           a clip, main against here
 //   node scripts/studio.mjs compare fit street=38                            the fit numbers, main against here
+//   node scripts/studio.mjs compare scene hall mode=traced                   an engine test scene filmed on main and here
+//   node scripts/studio.mjs compare game sling-smash --webgpu                a game with the same taps on main and here
 //   --base <ref> (default origin/main)   --out <dir> (default scripts/studio/out/compare)
 // The base is a git worktree in the system's temp folder, made once a commit and kept, with this checkout's node_modules linked in.
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -39,7 +41,7 @@ const run = (root, tool, args, out) => {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const argv = process.argv.slice(2), opt = k => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : null; };
   const [tool, ...rest] = argv.filter((a, i) => !['--base', '--out'].includes(a) && !['--base', '--out'].includes(argv[i - 1]));
-  if (!['people', 'clip', 'fit'].includes(tool)) { console.log('usage: node scripts/studio.mjs compare people|clip|fit [their arguments] [--base origin/main] [--out dir]'); process.exit(2); }
+  if (!['people', 'clip', 'fit', 'scene', 'game'].includes(tool)) { console.log('usage: node scripts/studio.mjs compare people|clip|fit|scene|game [their arguments] [--base origin/main] [--out dir]'); process.exit(2); }
   const ref = opt('base') || 'origin/main', out = resolve(opt('out') || join(OUT, 'compare')), { dir, sha } = baseTree(ref), here = git('rev-parse', '--short', 'HEAD') + (git('status', '--porcelain', '--', 'src').length ? '+changes' : '');
   console.log(`base: ${ref} (${sha.slice(0, 9)}) in ${dir}\nhere: ${here}`);
   if (tool === 'fit') {

@@ -10,7 +10,9 @@ export const TOOLS = {
   fit: 'people posed in 13 scenes and measured: clothes through clothes, things off the hand, pocket hands, hem ledges (node, ~30 s)',
   people: 'the people torture sheet: a row a person, 13 views incl. seat, back hem, pockets, carried things, hair ends (--flaws: what fit found)',
   clip: 'people moving, as GIF + MP4: walk away, walk by, stop, turn, tote, pocket, sit, alive, eyes',
-  compare: 'any of people, clip or fit on main (or --base <ref>) and here, side by side',
+  scene: 'an engine test scene (src/detail-scenes.js) flown along its path as GIF + MP4 or stills, one mode or several side by side',
+  game: 'a game played with seeded taps, filmed as GIF + MP4 with its numbers (score, rounds, frame times); WebGPU for 3D',
+  compare: 'any of people, clip, fit, scene or game on main (or --base <ref>) and here, side by side',
   review: 'the brief for a fresh-eyes reviewer of a sheet or a clip, with what Rob has caught before',
 };
 const [tool, ...args] = process.argv.slice(2);

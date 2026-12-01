@@ -51,3 +51,17 @@ export async function runPage(path, query = '', { gpu = false, timeout = 30 * 60
 
 /** A data: URL's bytes (what the pages hand back for a picture). */
 export const bytesOf = dataUrl => Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
+
+/**
+ * Opens a page and hands it back to drive (for pages with no window.result of their own: the app, the engine test scenes).
+ * opts: gpu, context (Playwright context options: a device, recordVideo...), wait (a function the page must make true). close() ends it all.
+ */
+export async function openPage(path, query = '', { gpu = false, context = {}, wait = null, timeout = 5 * 60e3 } = {}) {
+  const sv = await server(), b = await browser({ gpu }), ctx = await b.newContext(context), p = await ctx.newPage(), errors = [];
+  p.on('pageerror', e => errors.push(String(e.message || e).slice(0, 300)));
+  p.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text().slice(0, 300)); });
+  const close = async () => { await ctx.close().catch(() => {}); await b.close().catch(() => {}); await sv.s.close().catch(() => {}); };
+  try { await p.goto(sv.url + path.replace(/^\//, '') + (query ? '?' + (gpu ? 'gpu&' : '') + query : gpu ? '?gpu' : '')); if (wait) await p.waitForFunction(wait, null, { timeout, polling: 250 }); }
+  catch (e) { await close(); throw e; }
+  return { page: p, ctx, errors, close, url: sv.url };
+}
