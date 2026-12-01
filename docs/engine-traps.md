@@ -352,6 +352,10 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   scene where something moved every frame, the whole node list (8 to 12 MB in a city) went to the chip every frame for
   good, until 2026-12-01. Mark parts of a list (`addUpdateRange`) and count what goes: `node scripts/studio.mjs trace`
   does it for the ray tracer the way three sends it.
+- hd3d.js `autoLod` swaps a mesh's geometry for a simpler level at the start of a frame and puts it back at its end, so a count
+  of triangles taken after `render()` (`triSizes`, `geometry.index.count`) sees level 0 and says the levels did nothing. Count
+  during the draw: `onAfterRender` on the mesh, or `scene.onAfterRender`. gs.props copies are not autoLod's: their levels go
+  by distance (`props.kind(..., { lod })`).
 - Count before and after: `node scripts/gpu-calls.cjs --q "scene=street&size=1&frames=60&seconds=1&tier=2" --uploads --uniforms`.
   Its default flies 30 s in 40 frames, which makes everything change every frame: pass `seconds=1&frames=60`.
 

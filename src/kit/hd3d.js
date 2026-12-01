@@ -73,7 +73,7 @@ import { ShadowTiles, TILES } from './shadow-tiles.js';
 import { LampPool, lampLightAt } from './lamps.js';
 import { binCapsules } from './sunmask.js';
 import { Caustic } from './caustics.js';
-import { SOLID_LEAVES } from './models/solid-cards.js';
+import { SOLID_LEAVES, solidLevels, LEAF_PX } from './models/solid-cards.js';
 import { OCC_BIT, occludeFrame, hideNow, showAll, copiesHidden, occlusionNow, depthBack, occludeDrop, DepthMeter } from './occlude.js';
 import { DetailMesh, DETAIL, clustersFor, clustersNow, canCluster, partsOf, cutTwin, cutUpdate, headsOf, drawnOf, levelsFor, levelGeometry, frame as detailFrame, tick as detailTick, stats as detailStats, drawnTris } from './detail.js';
 import { own } from './cleanup.js';
@@ -5146,6 +5146,16 @@ function autoLod(v, ph) {
   let built = 0;
   eachShown(v.scene, o => {
     if (!o.isMesh || o.isInstancedMesh || o.isInstancedMesh2 || o.isBatchedMesh || o.userData.noLod) return;
+    // leaves as solid shapes (models/solid-cards.js) bring their own coarser levels, cut to coarser outlines of their picture (the
+    // simplifier can do little with thousands of separate leaves, all edge): one is drawn where its outline is off by under LEAF_PX
+    const sl = solidLevels(o.geometry);
+    if (sl !== undefined) {
+      if (!sl) return;
+      const px = pxPerMetre(o, sl[0].g, cam, k); let pick = null;
+      for (let i = sl.length - 1; i > 0; i--) if (sl[i].err * px < LEAF_PX) { pick = sl[i].g; break; }
+      if (pick) { o.geometry = pick; (v.lodOn ||= []).push(o); }
+      return;
+    }
     let L = o.userData.gsLod;
     if (L === undefined) {
       if (v.details?.map.has(o)) return;   // (cluster detail has it, or its clusters are on their way)
@@ -5160,15 +5170,21 @@ function autoLod(v, ph) {
     const E = lodEntry(g, now);
     if (E.due && lodReady && now - E.at >= LOD_STILL && built++ === 0) { E.due = false; try { E.lv = lodLevels(g); } catch (err) { E.lv = null; } }   // one a frame
     const lv = E.lv; if (!lv || !g.boundingSphere) return;
-    const bs = g.boundingSphere, e = o.matrixWorld.elements, sc = Math.sqrt(Math.max(e[0] * e[0] + e[1] * e[1] + e[2] * e[2], e[4] * e[4] + e[5] * e[5] + e[6] * e[6], e[8] * e[8] + e[9] * e[9] + e[10] * e[10]));
-    LOD_V.copy(bs.center).applyMatrix4(o.matrixWorld);
-    const d = Math.max(.01, LOD_V.distanceTo(CW.setFromMatrixPosition(cam.matrixWorld)) - bs.radius * sc), px = k * sc / d;
+    const px = pxPerMetre(o, g, cam, k);
     let pick = null;
     for (let i = lv.length - 1; i > 0; i--) if (lv[i].err * px < LOD_PX) { pick = lv[i].g; break; }
     if (!pick) return;
     pick.boundingSphere = g.boundingSphere; pick.boundingBox = g.boundingBox;   // (the game may have made new ones)
     o.geometry = pick; (v.lodOn ||= []).push(o);
   });
+}
+// how many pixels a metre of o's geometry g (as made) covers at its nearest point to the camera (k: pixels per metre at 1 m)
+function pxPerMetre(o, g, cam, k) {
+  if (!g.boundingSphere) g.computeBoundingSphere();
+  const bs = g.boundingSphere, e = o.matrixWorld.elements, sc = Math.sqrt(Math.max(e[0] * e[0] + e[1] * e[1] + e[2] * e[2], e[4] * e[4] + e[5] * e[5] + e[6] * e[6], e[8] * e[8] + e[9] * e[9] + e[10] * e[10]));
+  LOD_V.copy(bs.center).applyMatrix4(o.matrixWorld);
+  const d = Math.max(.01, LOD_V.distanceTo(CW.setFromMatrixPosition(cam.matrixWorld)) - bs.radius * sc);
+  return k * sc / d;
 }
 // after the frame: every mesh drawn by a simpler copy gets its own geometry back
 function lodBack(v) {

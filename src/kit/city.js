@@ -78,7 +78,7 @@ import { human } from './models/human.js';
 import { vehicle } from './models/vehicles.js';
 import { tree as modelTree, loadTrees, treesIn } from './models/trees.js';
 import { PLANT_KINDS } from './models/plants.js';
-import { solidify, solidFrom } from './models/solid-cards.js';
+import { solidify, solidFrom, solidRungs } from './models/solid-cards.js';
 
 /* ---------- looks ---------- */
 
@@ -907,6 +907,9 @@ function plantKind(props, name, kind, { height, far = null, pm, capacity = 128, 
     const ez = !PLANT_KINDS.includes(kind), near = ez ? GROWN.ezNear : GROWN.near;
     const lod = grown ? [[near, fewer(...(ez ? GROWN.ezMid : GROWN.mid), 1)], [GROWN.far, fewer(...(ez ? GROWN.ezLow : GROWN.low), 2)], [GROWN.plain, ...(i === 0 && far ? [shaped(far).geo.clone(), pm] : [NOTHING])]] : i === 0 && far ? [[70, shaped(far).geo.clone(), pm]] : [[70, NOTHING]];
     if (mid && !grown) lod.unshift([20, m.name === 'leaves' ? (from ? solidify(thinLeaves(cards, .3), from.tex, from.pic, 1) || NOTHING : thinLeaves(cards, .3)) : simplify(geo, .12)]);
+    // (solid leaves drawn whole have coarser levels of their own, each where its outline is within LEAF_PX in a 720-high picture,
+    // the 3D picture a phone draws: those that come before the first simpler copy, so a tree a few metres off isn't cut finer than a pixel)
+    if (from) lod.unshift(...solidRungs(m.geometry).filter(([d]) => d < lod[0][0]).map(([d, l]) => [d, white(l)]));
     props.kind(n, geo, m.material, { capacity, lod, shadows: m.castShadow }); names.push(n);
     if (m.onBeforeRender && !tick) tick = m.onBeforeRender;
   });

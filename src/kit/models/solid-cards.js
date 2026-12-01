@@ -13,7 +13,8 @@
 // Kit use only (trees.js, plants.js).
 import { BufferGeometry, BufferAttribute, Float32BufferAttribute, DataTexture, RGBAFormat, UnsignedByteType, LinearFilter, LinearMipmapLinearFilter, Vector2, ShapeUtils } from 'three';
 
-export const SOLID_LEAVES = { on: true };
+// on: leaves drawn as solid shapes; levels: and drawn coarser where they're small (hd3d.js autoLod). Both for plants made from then on.
+export const SOLID_LEAVES = { on: true, levels: true };
 
 const shapes = new WeakMap(), solids = new WeakMap();
 
@@ -82,16 +83,43 @@ function inside(L, x, y) {
 
 /**
  * The solid shape of a picture: where its alpha is at least `cut` (the alpha test's own edge), traced, kept to within `tol`
- * texels and cut into triangles, in the picture's uv (0..1). { P: Float32Array (u, v pairs), I: Uint32Array, tris, cover (the
- * share of the picture it covers) }, kept per picture and options; null where the picture can't be read.
+ * texels (keep: with the area it had before, as the alpha test drew it) and cut into triangles, in the picture's uv (0..1). mip:
+ * traced from a copy 2^mip times smaller, its texels those of tol, as much of it covered as of the picture. { P: Float32Array (u, v
+ * pairs), I: Uint32Array, tris, cover (the share of the picture it covers) }, kept per picture and options; null where it can't be read.
  */
-export function pictureShape(tex, { cut = .5, tol = .6, least = .75 } = {}) {
-  const key = cut + '|' + tol + '|' + least; let kept = shapes.get(tex); if (kept?.[key]) return kept[key];
+export function pictureShape(tex, { cut = .5, tol = .6, least = .75, keep = false, mip = 0 } = {}) {
+  const key = cut + '|' + tol + '|' + least + '|' + keep + '|' + mip; let kept = shapes.get(tex); if (kept?.[key]) return kept[key];
   const pic = pixels(tex); if (!pic) return null;
-  const { w, h, px, flip } = pic, a = new Float32Array(w * h); for (let i = 0; i < w * h; i++) a[i] = px[i * 4 + 3] / 255;
-  const all = loops(a, w, h, cut).map(L => simplify(L, tol)).filter(L => L.length >= 6 && Math.abs(area(L)) >= least);
+  let { w, h, px, flip } = pic, a = new Float32Array(w * h); for (let i = 0; i < w * h; i++) a[i] = px[i * 4 + 3] / 255;
+  const W0 = w, H0 = h;
+  // mip: traced from the picture made 2^mip times smaller (each texel the mean of those it covers, as the chip's own smaller copies are),
+  // cut where it covers as much as the whole picture does (a thin part, too thin for the small copy, gives its area to what is near it:
+  // leaflets a texel apart join into one shape, as they do in the small copy, and the plant doesn't thin out as an alpha test's does)
+  if (mip > 0) {
+    const s = 2 ** mip, w2 = Math.max(1, Math.ceil(w / s)), h2 = Math.max(1, Math.ceil(h / s)), b = new Float32Array(w2 * h2), n = new Float32Array(w2 * h2);
+    let full = 0; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = a[y * w + x], k = (y / s | 0) * w2 + (x / s | 0); b[k] += v; n[k]++; if (v >= cut) full++; }
+    for (let k = 0; k < b.length; k++) b[k] /= n[k];
+    // (the cut found by halving: the area its outlines hold, holes taken off, against the whole picture's share)
+    const want = full / (w * h) * b.length, held = c => { const Ls = loops(b, w2, h2, c); return Ls.reduce((t, L, i) => t + (Ls.reduce((d, M, j) => d + (j !== i && inside(M, L[0], L[1]) ? 1 : 0), 0) % 2 ? -1 : 1) * Math.abs(area(L)), 0); };
+    let lo = .02, hi = .98; for (let k = 0; k < 9; k++) { const c = (lo + hi) / 2; if (held(c) > want) lo = c; else hi = c; }
+    cut = (lo + hi) / 2; a = b; w = w2; h = h2;
+  }
+  const all = [], was = [];
+  for (const L of loops(a, w, h, cut)) {
+    // (keep: a small part that a coarse outline would take down to a line, an ash's leaflet, is kept to four points at least, taken finer)
+    let S = simplify(L, tol); for (let t = tol / 2; keep && S.length < 8 && t > .25 && Math.abs(area(L)) >= least; t /= 2) S = simplify(L, t);
+    if (S.length >= 6 && Math.abs(area(S)) >= least) { all.push(S); was.push(Math.abs(area(L))); }
+  }
   // loops inside an even number of others are outlines, the rest holes in the one just round them
   const depth = all.map((L, i) => all.reduce((d, M, j) => d + (j !== i && inside(M, L[0], L[1]) ? 1 : 0), 0));
+  // keep: each loop moved out (or in) along its way out until it holds the area it had before it was made simpler. A simpler outline
+  // cuts corners, and across a thin part (an ash's or a fern's leaflets) that is much of its area: a coarse level thinned the plant out
+  if (keep) for (let i = 0; i < all.length; i++) {
+    const L = all[i], hole = depth[i] % 2 === 1, n = L.length / 2; let per = 0;
+    for (let k = 0; k < n; k++) { const j = (k + 1) % n; per += Math.hypot(L[j * 2] - L[k * 2], L[j * 2 + 1] - L[k * 2 + 1]); }
+    const now = Math.abs(area(L)), d = Math.max(-tol, Math.min(tol, (hole ? now - was[i] : was[i] - now) / Math.max(per, 1e-6)));
+    const out = outward(L, hole); for (let k = 0; k < n; k++) { L[k * 2] += out[k][0] * d; L[k * 2 + 1] += out[k][1] * d; }
+  }
   const P = [], N = [], I = []; let covered = 0;
   for (let i = 0; i < all.length; i++) {
     if (depth[i] % 2) continue;
@@ -100,7 +128,7 @@ export function pictureShape(tex, { cut = .5, tol = .6, least = .75 } = {}) {
     const outer = v2(all[i]), hs = holes.map(v2), faces = ShapeUtils.triangulateShape(outer, hs), base = P.length / 2;
     for (const p of [outer, ...hs].flat()) P.push((p.x + .5) / w, flip ? 1 - (p.y + .5) / h : (p.y + .5) / h);
     // (each point's way out of the shape, a texel long along each edge it ends: where the leaf grows when it is small on screen)
-    for (let q = 0; q < loopsHere.length; q++) for (const [nx, ny] of outward(loopsHere[q], q > 0)) N.push(nx / w, flip ? -ny / h : ny / h);
+    for (let q = 0; q < loopsHere.length; q++) for (const [nx, ny] of outward(loopsHere[q], q > 0)) N.push(nx / W0, flip ? -ny / H0 : ny / H0);
     for (const f of faces) I.push(base + f[0], base + f[1], base + f[2]);
     covered += Math.abs(area(all[i])) - holes.reduce((s, M) => s + Math.abs(area(M)), 0);
   }
@@ -319,10 +347,68 @@ export const DETAIL = { oak: 5, ash: 5, aspen: 3, pine: null, frond: 1.2, fan: 1
  */
 export function solidify(geometry, tex, pic, level = 0) {
   if (!SOLID_LEAVES.on || DETAIL[pic] == null || !tex) return null;
-  const shape = pictureShape(tex, { tol: DETAIL[pic] * 3 ** level }), g = shape && solidCards(geometry, shape);
-  if (g) FROM.set(g, { cards: geometry, tex, pic, level });
+  const shape = pictureShape(tex, { tol: DETAIL[pic] * 3 ** level, keep: true }), g = shape && solidCards(geometry, shape);
+  if (!g) return null;
+  FROM.set(g, { cards: geometry, tex, pic, level });
+  // (the tree drawn whole gets its coarser levels now, while it is being made, not in a frame: hd3d.js autoLod draws them where they're small)
+  if (level === 0) LEVELS.set(g, SOLID_LEAVES.levels ? levelsOf(g, geometry, tex, pic) : null);
   return g;
 }
-const FROM = new WeakMap();
+const FROM = new WeakMap(), LEVELS = new WeakMap();
 /** What solid leaves were cut from ({ cards, tex, pic, level }; null: not solid leaves): to make simpler copies of the cards, and cut those. */
 export const solidFrom = g => FROM.get(g) || null;
+
+// How many pixels a solid leaf's outline may be out by before a coarser level is drawn. A cut-out's own outline crawled by about a
+// pixel or two as it went in and out of its texels; the solid one also grows out where it is small (lkGrow), which holds its size as
+// it is drawn coarser.
+export const LEAF_PX = 2;
+// The coarser levels: the picture made 4, 6, 8, 11 and 16 times smaller (pictureShape mip 2 to 4), its outline kept to within MIP_TOL of the
+// smaller picture's texels. A level is drawn where its texels are under a pixel: where the cut-out it replaces was itself drawn from
+// the chip's copy of its picture that small, or smaller, so it is the shape the cut-out showed there (and its outline is within
+// LEAF_PX of it). Twice as small (mip 1) was tried: it cut the leaves into as many triangles as the picture whole.
+const MIPS = [2, 2.5, 3, 3.5, 4], MIP_TOL = 2, COVER = .06;
+// Coarser levels of leaves drawn whole (solidify level 0): [{ g, err (metres, as made: how far its outline may be off), tris, cover }],
+// level 0 first; null when no coarser level is simpler. Each level's points are its own (not the whole tree's), so it is a mesh of its own.
+function levelsOf(g0, cards, tex, pic) {
+  // (a texel of the leaves' picture in metres, as the cards hold it: the middle of their triangles' sizes over the texels they show)
+  const P = cards.attributes.position, U = cards.attributes.uv, X = cards.index, least = (X ? X.count : P.count) / 3, img = pixels(tex), L = [];
+  if (!U || !img) return null;
+  const at = i => X ? X.getX(i) : i, e1 = [0, 0, 0], e2 = [0, 0, 0];
+  for (let t = 0, step = Math.max(1, Math.floor(least / 256)); t < least; t += step) {
+    const a = at(t * 3), b = at(t * 3 + 1), c = at(t * 3 + 2);
+    for (let k = 0; k < 3; k++) { e1[k] = P.getComponent(b, k) - P.getComponent(a, k); e2[k] = P.getComponent(c, k) - P.getComponent(a, k); }
+    const world = Math.hypot(e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]);
+    const texels = Math.abs((U.getX(b) - U.getX(a)) * (U.getY(c) - U.getY(a)) - (U.getX(c) - U.getX(a)) * (U.getY(b) - U.getY(a))) * img.w * img.h;
+    if (texels > 1e-6 && world > 0) L.push(Math.sqrt(world / texels));
+  }
+  if (!L.length) return null;
+  L.sort((a, b) => a - b); const texel = L[L.length >> 1], tris = g => g.index.count / 3;
+  const out = [{ g: g0, err: DETAIL[pic] * texel, tris: tris(g0) }];
+  const cover0 = pictureShape(tex, { tol: DETAIL[pic], keep: true }).cover;
+  for (const mip of MIPS) {
+    // (one that covers less than the leaf by more than COVER, its thin parts gone, would thin the plant out, which its outline's
+    // error alone doesn't say; one barely simpler than the level before isn't worth a switch)
+    const shape = pictureShape(tex, { tol: MIP_TOL, keep: true, mip });
+    if (!(shape?.cover >= cover0 * (1 - COVER))) continue;
+    const g = solidCards(cards, shape);
+    if (!g || tris(g) > out.at(-1).tris * .8) continue;
+    g.boundingSphere = g0.boundingSphere; g.boundingBox = g0.boundingBox; g.name = g0.name + ' level ' + out.length; g.userData.gsLodOf = g0;
+    FROM.set(g, { cards, tex, pic, level: out.length });
+    out.push({ g, err: MIP_TOL * 2 ** mip * texel, tris: tris(g), cover: shape.cover / cover0 });
+    if (tris(g) <= least) break;   // (a triangle a card's triangle: nothing simpler than the cards themselves)
+  }
+  return out.length > 1 ? out : null;
+}
+/**
+ * Solid leaves' levels for hd3d.js autoLod: undefined when g is not solid leaves (other meshes get the simplifier's levels), null for
+ * solid leaves with none of their own (a coarser level already, the city's copies), else [{ g, err, tris }] level 0 first.
+ */
+export function solidLevels(g) { const l = LEVELS.get(g); return l !== undefined ? l : FROM.has(g) ? null : undefined; }
+/**
+ * Solid leaves' coarser levels as distances, for sets of copies (gs.props, whose levels go by distance, not by size on the screen):
+ * [[metres, geometry]], where each is drawn in a picture `h` pixels high with a camera `fov` degrees high; [] when g has none.
+ */
+export function solidRungs(g, { h = 720, fov = 50 } = {}) {
+  const l = LEVELS.get(g), k = h / (2 * Math.tan(fov * Math.PI / 360));
+  return l ? l.slice(1).map(v => [v.err * k / LEAF_PX, v.g]) : [];
+}
