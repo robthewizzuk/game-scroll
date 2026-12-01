@@ -204,10 +204,13 @@ class FleshModel extends PhysicalLightingModel {
 const HAIR_F0 = ((1 - 1.55) / (1 + 1.55)) ** 2, HAIR_ROUGH = .34, HAIR_SHIFT = .035;
 const hairF = c => float(HAIR_F0).add(float(1 - HAIR_F0).mul(pow(float(1).sub(c).max(0), 5)));
 const hairM = (b, th) => TSL.exp(th.mul(th).mul(-.5).div(b.mul(b))).div(b.mul(Math.sqrt(2 * Math.PI)));
+// (T: the way the hair runs, root to tip, in the view's space, where the mesh has no tangents of its own: the sculpted body, hairBody below.
+// spec: how strong the white glint R is: Unreal's Specular .5 times 2. It had been multiplied by the material's own reflectance of a few
+// hundredths as well, on top of the fibre's Fresnel in R itself, so there was no white glint at all and hair read as matte wool)
 class HairModel extends PhysicalLightingModel {
-  constructor(m) { super(false, false, false, false, false, false); }
+  constructor(m, T = null, spec = 1) { super(false, false, false, false, false, false); this.T = T; this.spec = spec; }
   direct({ lightDirection: L, lightColor, reflectedLight }) {
-    const t0 = TSL.tangentView, T = t0.div(max(length(t0), 1e-6)), N = normalView, V = positionViewDirection;   // (guarded: a nought-long way would be NaN, and one NaN pixel blooms over the frame)
+    const t0 = this.T || TSL.tangentView, T = t0.div(max(length(t0), 1e-6)), N = normalView, V = positionViewDirection;   // (guarded: a nought-long way would be NaN, and one NaN pixel blooms over the frame)
     const nl = dot(N, L), col = diffuseContribution.max(1e-4);
     // (the side of the head away from the light is in the shade of the head, whichever way a strand there runs)
     const side = nl.add(.35).div(1.35).saturate();
@@ -224,7 +227,7 @@ class HairModel extends PhysicalLightingModel {
     const fTRT = hairF(cD.mul(.5)), TRT = TSL.exp2(logC.mul(float(.8).div(cD))).mul(hairM(float(r2 * 2), sum.sub(HAIR_SHIFT * 4))).mul(TSL.exp(cP.mul(17).sub(16.78))).mul(float(1).sub(fTRT).pow(2).mul(fTRT));
     // (light from behind reaches through the hair at its outline, where the head does not stand in its way)
     const back = nl.negate().add(.2).saturate().mul(VoL.negate().saturate());
-    reflectedLight.directSpecular.addAssign(lightColor.mul(specularColor.mul(R).mul(side).add(TRT.mul(side).mul(1.4)).add(TT.mul(mix(side, float(1), back)).mul(2.2))));
+    reflectedLight.directSpecular.addAssign(lightColor.mul(R.mul(this.spec).mul(side).add(TRT.mul(side).mul(1.4)).add(TT.mul(mix(side, float(1), back)).mul(2.2))));
     // (scattered on through many fibres: soft, and deeper in colour where the light has gone further through the hair)
     const kk = float(1).sub(TSL.abs(sL)), wrap = dot(N, L).add(1).div(4).saturate(), lum = TSL.log2(TSL.luminance(col).max(1e-4));
     const tint = TSL.exp2(logC.sub(lum).mul(float(1).sub(side).mul(.8)));
@@ -376,7 +379,7 @@ export const gpuMaterials = {
     const depth = max(TSL.modelViewMatrix.mul(vec4(positionLocal, 1)).z.negate(), 1e-3), px = half.mul(p11).mul(TSL.screenSize.y).mul(.5).div(depth);
     const wide = max(float(1), float(HAIR_MIN_PX).div(max(px, 1e-6))).min(HAIR_MOST);
     m.positionNode = positionLocal.add(across.mul(half.mul(wide).mul(sign(w))));
-    m.opacityNode = materialOpacity.mul(TSL.varying(float(1).div(wide), 'gsStrandCover')).mul(float(1).sub(smoothstep(.8, 1, uv().y).mul(.6)));
+    m.opacityNode = materialOpacity.mul(TSL.varying(float(1).div(wide), 'gsStrandCover')).mul(float(1).sub(smoothstep(.85, 1, uv().y).mul(.45)));
     // (blended, from the innermost strand out, in the order they are listed: hashed see-through, which needs no order, left a dust of dots the
     // smoothing over frames turned purple at the outline)
     m.transparent = true; m.depthWrite = false;   // (the corners are laid so a ribbon always faces the camera the front way: one side drawn)
@@ -393,6 +396,12 @@ export const gpuMaterials = {
     m.name = gm.name || 'hair body';
     const left = attribute('gsThin', 'vec2').x, P = positionGeometry, cell = floor(vec2(P.x, P.z).mul(800));
     m.maskNode = left.greaterThanEqual(1).or(left.greaterThan(hash21(cell).mul(.94).add(.03)));
+    // lit as the strands over it are (HairModel), as Unreal lights its hair cards and meshes with the same hair shading as its strands: lit as
+    // a smooth surface with a stretched shine, the body had been a different, matte stuff from the strands at its ends. The way the hair runs
+    // is down its picture's v (u runs round the head, v up it toward the crown), found from how v changes across the pixel (no tangents kept)
+    const pv = positionView, nv = normalView, dp1 = dFdx(pv), dp2 = dFdy(pv), q = uv(), dv1 = dFdx(q.y), dv2 = dFdy(q.y);
+    const up = TSL.cross(dp2, nv).mul(dv1).add(TSL.cross(nv, dp1).mul(dv2)), down = up.negate(), T = down.div(max(length(down), 1e-9));
+    if (gm.anisotropy > 0) m.setupLightingModel = function () { return new HairModel(this, T); };   // (not coily hair's: its coils turn every way)
     return m;
   },
   // (what is drawn on WebGL alone: a real head of hair's strips, where the strands are drawn on WebGPU)
@@ -436,21 +445,34 @@ export const gpuMaterials = {
         return vec2(h, tone);
       })().toVar('gsThread');
     const h = ht.x, tone = ht.y;
-    // the creases where an elbow or a knee bends: rings round the limb that wander a little, on the inside of the bend (the front of an elbow,
-    // the back of a knee), deeper the further it is bent. Where it was as the mesh was made (the person bound standing, arms out by ARM).
+    // the creases where an elbow or a knee bends, as far as it is bent: the cloth of the inside of the bend (the crook of an elbow, the back of
+    // a knee) is pushed together into a few folds, the deepest at the middle of the bend and smaller either side, that run slanting across
+    // the limb and break up round it, as a sleeve's and a trouser leg's do (not rings). Each fold is a broad ridge with a narrow dark valley
+    // between it and the next (the valley's own shade: little light gets into it), which is what reads as a crease from a few metres off.
+    // As a game's wrinkle maps are, they are weighted in by the pose (here by how far each joint is bent, userData.gsBends), but drawn in code.
+    // Where each joint was as the mesh was made (the person bound standing, arms out by ARM).
     const n = mx_noise_float(P.mul(18)).toVar('gsFoldN');
-    let fold = float(0);
+    let fold = float(0), dark = float(0);
     for (let i = 0; i < 4; i++) {
       const J = uniform(new Vector4(0, -9, 0, 0)).onObjectUpdate(({ object }) => lookOf(object)?.gsBends?.[i] ?? NO_BEND), arm = i < 2;
       const ax = arm ? vec3(TSL.sign(J.x).mul(Math.sin(ARM_OUT)), -Math.cos(ARM_OUT), 0) : vec3(0, -1, 0);
-      const d = P.sub(J.xyz), along = dot(d, ax), r = length(d.sub(ax.mul(along))), inside = arm ? NG.z : NG.z.negate();
+      const d = P.sub(J.xyz), along = dot(d, ax), off = d.sub(ax.mul(along)), r = length(off), inside = arm ? NG.z : NG.z.negate();
+      // (round the limb: which way from its middle, so the folds slant, and a fold's place wanders with the noise)
+      const th = TSL.atan(off.x.mul(TSL.sign(J.x)), arm ? off.z : off.z.negate());
+      const bend = J.w.mul(2).min(1), reach = float(.05).add(bend.mul(.025));
       // (a bent joint squeezes the skin of its inside into a few pixels: the folds go before they are finer than the pixels can show)
-      const env = smoothstep(.06, .012, abs(along)).mul(smoothstep(.12, .08, r)).mul(smoothstep(-.35, .45, inside)).mul(J.w.mul(2).min(1)).mul(smoothstep(.45, .2, fwidth(along).div(.03))).mul(smoothstep(.15, .4, facing));
-      fold = fold.add(sin(along.mul(2 * Math.PI / .03).add(n.mul(2.4))).mul(env));
+      const env = smoothstep(reach, .01, abs(along)).mul(smoothstep(.13, .085, r)).mul(smoothstep(-.45, .5, inside)).mul(bend).mul(smoothstep(.45, .2, fwidth(along).div(.025))).mul(smoothstep(.12, .4, facing));
+      const ph = along.mul(2 * Math.PI / .03).add(th.mul(1.3)).add(n.mul(1.6)), v = abs(sin(ph));
+      const deep = env.mul(float(1).sub(abs(along).div(reach).min(1).mul(.55)));   // (the middle folds the deepest)
+      fold = fold.add(sqrt(v).sub(.62).mul(deep));
+      dark = dark.add(float(1).sub(sqrt(v)).mul(deep));
     }
-    m.normalNode = bumpN(h.mul(near).mul(leather ? .00018 : .00024).add(fold.mul(.0018)), 1, TSL.materialNormal);
+    m.normalNode = bumpN(h.mul(near).mul(leather ? .00018 : .00024).add(fold.mul(leather ? .0034 : .0042)), 1, TSL.materialNormal);
+    const valley = float(1).sub(dark.min(1).mul(leather ? .3 : .42)).toVar('gsFoldShade');
+    m.aoNode = valley;
+    m.colorNode = materialColor.mul(vec4(vec3(valley), 1));
     if (!leather) {
-      m.colorNode = materialColor.mul(vec4(vec3(mix(float(1), tone, near)), 1));
+      m.colorNode = materialColor.mul(vec4(vec3(mix(float(1), tone, near).mul(valley)), 1));
       // the sheen of a cloth's fibres at a glance: most on wool and knits, least on smooth canvas and denim
       m.sheen = 1; m.sheenNode = diffuseColor.rgb.mul(.6).add(.4).mul(by(WEAVE_SHEEN, .12)); m.sheenRoughnessNode = by([.6, .6, .6, .7, .6, .8, .5], .6);
     }

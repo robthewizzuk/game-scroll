@@ -10,7 +10,7 @@
 //   &cmp=lead,plan (each act twice: those parts of the movement off in the row above, on in the row below)
 //   rows may be act:mood~build (walk:tired, walk~old, run~heavy, walk:limp~s7): a mood (manner.js) and a person's build (old, young, heavy,
 //   built, or sN for seed N)
-//   &who=human|figure   &seed=3   &from=0&to=1 (the share of each act filmed)   &dbg=6 (numbers every sixth frame on the console: ALLWARN=1)
+//   &who=human|figure   &seed=3   &street=35 (a person from gs.models.human.street, in street clothes; &strands with their hair's strands)   &from=0&to=1 (the share of each act filmed)   &dbg=6 (numbers every sixth frame on the console: ALLWARN=1)
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
 const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
@@ -51,7 +51,7 @@ try {
   const sun = gs.hd.sun('#fff2d8', 1.9, 4, [.5, .9, .6]); v.scene.add(sun, sun.target); v.sun = sun;
   const sheet = document.createElement('canvas'); sheet.width = cw * cols + plan; sheet.height = ch * rows.length; const sx = sheet.getContext('2d'); document.body.append(sheet);
   sx.fillStyle = '#222'; sx.fillRect(0, 0, sheet.width, sheet.height);
-  const info = [], opts = { seed: +(Q.get('seed') || 3), build: 'medium' };
+  const info = [], opts = Q.has('street') ? { ...gs.models.human.street(+Q.get('street')), ...(Q.has('strands') ? { strands: true } : {}) } : { seed: +(Q.get('seed') || 3), build: 'medium' };   // (&street=35: one of a city's pavement people, in street clothes; &strands: with its hair's strands)
   if (who === 'human') await gs.models.human.ready([opts, ...new Set(rows.map(([n]) => n.split('~')[1]).filter(Boolean))].map(b => typeof b === 'string' ? { ...opts, ...buildOf(b) } : b));
   const VIEW = { side: [1, .16, .1], three: [.8, .35, .75], front: [.12, .2, 1], back: [.8, .3, -.75], top: [.02, 1, .2] }, view = VIEW[Q.get('view')] || VIEW.three;
   const markGeo = new T.BoxGeometry(.09, .006, .24), markMat = [gs.hd.pbr('#2050c0', { rough: .8 }), gs.hd.pbr('#c03030', { rough: .8 })];
@@ -67,7 +67,7 @@ try {
     let speed = A.v0 || 0, want = speed, acc = 3, yaw = 0, aimYaw = null, w = 2, rate = 0, steps = 0, slide = 0, moved = 0, stopAt = null, lastFall = null, settle = null;
     const shots = Array.from({ length: cols }, (_, i) => Math.round((from + (to - from) * (i + .5) / cols) * N));
     const track = [], prints = [], down = [null, null], hy = [], by = [], ey = [];
-    let cost = 0;
+    let cost = 0; const swung = {};
     for (let i = 0; i <= N; i++) {
       for (const [at, s] of segs) if (at === i) { if (s.v != null) { want = s.v; if (s.v === 0 && speed > 0) stopAt = i * dt; } if (s.a) acc = s.a; if (s.yaw != null) aimYaw = s.yaw * D; if (s.w) w = s.w; if (s.rate != null) rate = s.rate; }
       // the body moved as a game moves one: speed eased to what is wanted, turned toward a heading at most w rad/s
@@ -79,6 +79,8 @@ try {
       if (rig.poses.jog) rig.blend({ idle: 0, walk: 1.4, jog: 3.4, run: 5.6 }, speed); else rig.play(speed > 3 ? 'run' : speed > .3 ? 'walk' : 'idle');
       body.updateMatrixWorld(true); rig.update(dt, { speed, turn, toward: Q.has('toward') && aimYaw != null ? aimYaw : null }); if (A.grade) rig.plant((x, z) => z * A.grade, body); body.updateMatrixWorld(true);
       cost += performance.now() - c0;
+      // (how far each thing that hangs swung: hair, a jacket's hem, a hood, a drawstring; follow.js hang)
+      for (const h of rig.follow?.things || []) { const k = h.thing.name, m = (swung[k] ||= [0, 0, 0]); m[0] = Math.max(m[0], Math.abs(h.x)); m[1] = Math.max(m[1], Math.abs(h.z)); m[2] = Math.max(m[2], Math.abs(h.y)); }
       // where the feet came down, and how far a planted one slid
       const feet = [P.footL || P.shinL, P.footR || P.shinR].map(f => f.getWorldPosition(new T.Vector3()));
       // (the point of each sole that is lowest, heel or ball: what stands on the ground, which a planted foot keeps where it is)
@@ -133,6 +135,7 @@ try {
     const lead = (a, b) => { let best = Infinity, bl = 0; for (let L = -30; L <= 30; L++) { let sum = 0, n = 0; for (let j = Math.max(0, -L); j < a.length && j + L < a.length; j++) { const d = a[j] - b[j + L]; sum += d * d; n++; } if (sum / n < best - 1e-9) { best = sum / n; bl = L; } } return bl * dt * 1000; };
     const most = arr => Math.max(...arr.map((h, j) => Math.abs(h - by[j]))) / D, turned = Math.max(...by) - Math.min(...by) > 20 * D;
     info.push(`${name}${on == null ? '' : on ? ' (on)' : ' (off)'}: ${steps} steps; planted feet slid ${(slide * 100).toFixed(1)} cm (${(slide * 100 / Math.max(.5, moved)).toFixed(2)} cm a metre over ${moved.toFixed(2)} m); head up to ${most(hy).toFixed(1)} deg off the body${turned ? `, ${lead(hy, by).toFixed(0)} ms ahead` : ''}; eyes ${most(ey).toFixed(1)} deg${turned ? `, ${lead(ey, by).toFixed(0)} ms ahead` : ''}${stopAt != null ? `; stop asked at ${stopAt.toFixed(2)}s, last footfall ${lastFall?.toFixed(2) ?? '-'}s, settled ${settle?.toFixed(2) ?? '-'}s` : ''}; ${(cost / N).toFixed(3)} ms a frame`);
+    if (Object.keys(swung).length) info.push(`  swung (most, deg fore-aft / side, mm up-down): ${Object.entries(swung).map(([k, m]) => `${k} ${(m[0] / D).toFixed(1)}/${(m[1] / D).toFixed(1)}/${(m[2] * 1000).toFixed(1)}`).join(', ')}`);
     v.scene.remove(world);
   }
   window.result = { sheet: sheet.toDataURL(), info, backend: window.__hd.info.backend };

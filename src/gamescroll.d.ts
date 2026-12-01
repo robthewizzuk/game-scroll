@@ -4551,9 +4551,10 @@ export interface RigT {
    * pivot is pushed (.03 a bag on a strap, .008 a pack); bounce: metres up and down (.0016 a pack); stiff, damp: its spring (120, 10); most: the
    * furthest it swings (radians); away: the way out from the body where it hangs, in its parent's space (on the back: [0, 0, -1]), so it never swings
    * into the body. apply: false leaves the thing alone, for one you place yourself each frame: add the returned x and z (radians about the pivot,
-   * forward-and-back and side to side) and y (metres) to it. Close up only. A person's own pack, bag, canteen and holster are hung already.
+   * forward-and-back and side to side) and y (metres) to it. Close up only. A person's own pack, bag, canteen and holster are hung already, and so are their long hair (two links a side and
+   * behind), a jacket's or a loose top's hem (each front and the back) and a hoodie's hood and drawstrings.
    */
-  hang(thing: Loose, o?: { pivot?: [number, number, number]; swing?: number; bounce?: number; stiff?: number; damp?: number; most?: number; away?: [number, number, number]; apply?: boolean }): { readonly x: number; readonly z: number; readonly y: number };
+  hang(thing: Loose, o?: { pivot?: [number, number, number]; swing?: number; bounce?: number; stiff?: number; damp?: number; most?: number; away?: [number, number, number]; apply?: boolean; /** 0..1: keeps hanging toward the ground by that much as its parent tips (hair on a nodding head). */ down?: number; /** From the pivot to the middle of what hangs, in its parent's space: the push is that point's, so it also swings as its parent turns (a jacket's back in a spin, hair as the head turns). */ arm?: [number, number, number] }): { readonly x: number; readonly z: number; readonly y: number };
 }
 export interface PosesPart {
   POSES: Record<string, Loose>;
