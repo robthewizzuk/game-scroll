@@ -2,7 +2,8 @@
 // fidget (the shoulders rolled to loosen them, the neck stretched one way and the other, a look down, a sigh, a swallow, a hand shaken
 // out, a look about); where the eyes go the head follows a moment later and, for a thing far round to the side, the body a moment after
 // that (the eyes lead, as they do); a glance at a noise or at something that moves nearby (notice, listen to gs.senses Noises, watch);
-// and gestures by name: nod, shake (the head), shrug, wave, point, hips (hands on the hips) and cross (arms crossed). The rig steps it
+// and gestures by name: nod, shake (the head), shrug, wave, point, hips (hands on the hips), cross (arms crossed), and ways of standing
+// about with the hands busy: pocket, pockets, phone (looking at one), cup (held, sipped now and then) and watch (a look at it). The rig steps it
 // with the body (gs.poses Rig.update), so there is nothing to call. Kit use: games reach it as person.idle.
 import { Vector3, Matrix4 } from 'three';
 
@@ -57,11 +58,36 @@ const GESTURES = {
   hips: { time: 1.2, peak: .5, hold: true, j: (t, o) => {
     o.armL = [1.13, -.64, 1.02]; o.armR = [1.13, .64, -1.02]; o.foreL = [-1.47, .36, 0]; o.foreR = [-1.47, -.36, 0]; o.handL = [.26, 0, .35]; o.handR = [.26, 0, -.35]; o.spine = [-.03, 0, 0];
   } },
+  // ---- ways of standing about with the hands busy (held until gesture(null) or another; side: 'L' | 'R', the hand that does it, default R)
+  // (a hand in the front pocket of the trousers: the wrist at its mouth, the elbow out and back, the fingers flat and out of sight in it)
+  pocket: { time: 1.1, peak: .5, hold: true, fingers: .08, j: (t, o, q, g) => pocketOf(o, g.side) },
+  // (both of them)
+  pockets: { time: 1.2, peak: .5, hold: true, fingers: .08, both: true, j: (t, o) => { pocketOf(o, 'L'); pocketOf(o, 'R'); o.spine = [.02, 0, 0]; } },
+  // (looking at a phone held in front of the chest, the head bent over it; a thumb moving on it now and then)
+  phone: { time: 1.2, peak: .45, hold: true, fingers: [.25, .42, .5, .56, .62], j: (t, o, q, g) => {
+    const s = g.side === 'L' ? -1 : 1, k = g.side === 'L' ? 'L' : 'R';
+    o['arm' + k] = [-.07, .4 * s, 0]; o['fore' + k] = [-1.69, -.49 * s, 0]; o['hand' + k] = [-.13 + .04 * S(q * 3.1) ** 8, 0, .19 * s];   // (arm-solve: the wrist 27 cm out at 1.2 m, the screen to the face)
+    o.head = [.38, -.06 * s, 0]; o.spine = [.04, 0, 0];
+  } },
+  // (a cup held in front at the waist, the elbow at the side bent square; raised to the lips now and then)
+  cup: { time: 1.1, peak: .5, hold: true, j: (t, o, q, g) => {
+    const s = g.side === 'L' ? -1 : 1, k = g.side === 'L' ? 'L' : 'R', sip = env(cl((q % 14 - 10) / 2.4, 0, 1), .35, .35);
+    o['arm' + k] = [-.01 - .45 * sip, .23 * s, -.02 * s]; o['fore' + k] = [-.99 - .95 * sip, .52 * s, 0]; o['hand' + k] = [.11, 0, -.07 * s];
+    if (sip > 0) o.head = [-.12 * sip, 0, 0];
+  } },
+  // (a look at a watch on the left wrist: the forearm raised across in front, the head down to it, and back)
+  watch: { time: 2.8, peak: .35, j: (t, o) => { o.armL = [-.31, -.63, .06]; o.foreL = [-1.71, -1.88, 0]; o.handL = [-.23, 0, -.22]; o.head = [.38, .22, 0]; } },
   // (the forearms folded across the chest, the right over the left, each hand on the other arm)
   cross: { time: 1.2, peak: .5, hold: true, j: (t, o) => {
     o.armL = [-.3, -1.18, -.01]; o.armR = [-.4, 1.08, .01]; o.foreL = [-1.54, -.37, 0]; o.foreR = [-1.54, .74, 0]; o.handL = [-.21, 0, -.22]; o.handR = [-.28, 0, .26]; o.collarL = [0, -.04, 0]; o.collarR = [0, .04, 0];
   } },
 };
+
+// a hand in its front pocket (arm-solve.mjs: the wrist at the pocket's mouth, palm to the thigh)
+function pocketOf(o, side) {
+  const s = side === 'L' ? 1 : -1, k = side === 'L' ? 'L' : 'R';
+  o['arm' + k] = [.28, -.39 * s, .08 * s]; o['fore' + k] = [-.8, -.36 * s, 0]; o['hand' + k] = [.09, 0, .11 * s];
+}
 
 export class Idle {
   /** person: the human(); rig: its Rig. */
@@ -102,13 +128,18 @@ export class Idle {
   watch(thing, { near = 8, fast = 1.5 } = {}) { this.eyes.push({ thing, near, fast, was: null, quiet: 0 }); return this; }
   /**
    * A gesture by name: nod, shake (the head), shrug, wave, point (at: where, [x, y, z] or an Object3D), hips (hands on the hips), cross (arms
-   * crossed); null ends a held one. hold: true stays at its fullest until gesture(null) or another (hips and cross always do; a wave goes on waving).
+   * crossed), pocket (a hand in the front pocket), pockets (both), phone (looking at one held in front), cup (held at the waist, sipped now and
+   * then), watch (a look at the left wrist); null ends a held one. hold: true stays at its fullest until gesture(null) or another (hips, cross,
+   * pocket, pockets, phone and cup always do; a wave goes on waving). side: 'L' | 'R', the hand a pocket, phone or cup gesture uses (R).
    */
-  gesture(name, { hold, at: where } = {}) {
+  gesture(name, { hold, at: where, side } = {}) {
     if (!name) { if (this.g) this.g.ending = true; return this; }
     const G = GESTURES[name]; if (!G) throw new Error(`person.idle.gesture: no gesture '${name}' (try ${Object.keys(GESTURES).join(', ')})`);
-    this.g = { name, G, t: 0, q: 0, hold: hold ?? !!(G.hold || G.loop), ending: false, at: where || null, dir: [0, 0, 1], w: this.g && !this.g.G.add && !G.add ? this.g.w : 0 };
+    if (this.g?.G.fingers && !G.add) this.person.fingers?.({ L: 'auto', R: 'auto' });   // (the hands the last one held as it wanted given back)
+    this.g = { name, G, t: 0, q: 0, hold: hold ?? !!(G.hold || G.loop), ending: false, at: where || null, dir: [0, 0, 1], side: side === 'L' ? 'L' : 'R', w: this.g && !this.g.G.add && !G.add ? this.g.w : 0 };
     if (name === 'point') this.person.fingers?.({ R: [.55, -.05, 1, 1, 1] });
+    // (fingers flat in a pocket, or round a phone: on the hand or hands it uses, unless that hand carries something, which they close round)
+    if (G.fingers) for (const sd of G.both ? ['L', 'R'] : [this.g.side]) if (!this.person.carrying?.[sd] || name === 'phone') this.person.fingers?.({ [sd]: G.fingers });
     return this;
   }
   /** The gesture playing (its name), or null. */
@@ -166,7 +197,7 @@ export class Idle {
         if (g.ending && g.t < peak) g.t = peak;
         const want = g.t < peak ? ease(g.t / peak) : ease(cl(1 - (g.t - peak) / (1 - peak), 0, 1));
         g.w = g.t < peak ? Math.max(g.w, want) : want;
-        if (g.t >= 1) { if (g.name === 'point') P.fingers?.({ R: 'auto' }); this.g = null; }
+        if (g.t >= 1) { if (g.name === 'point') P.fingers?.({ R: 'auto' }); if (G.fingers) P.fingers?.({ L: 'auto', R: 'auto' }); this.g = null; }
         else { const o = {}, w = g.w; G.j(g.t, o, g.q, g); for (const j in o) { const a = o[j], d = out[j] ||= [0, 0, 0]; if (j === 'head') for (let i = 0; i < 3; i++) d[i] += a[i] * w; else for (let i = 0; i < 3; i++) d[i] += (a[i] - d[i]) * w; } }   // (the head's turn is added, so a look still shows; the rest set over the pose)
       }
     }
@@ -187,6 +218,6 @@ export class Idle {
     }
   }
   /** Back to rest: no fidget, glance or gesture. */
-  stop() { this.cur = null; if (this.g?.name === 'point') this.person.fingers?.({ R: 'auto' }); this.g = null; if (this.glanceT > 0 && this.person.face?.target === this.glanceAt) this.person.face.look(this.before ?? null); this.glanceT = 0; this.hy = this.hp = this.sy = 0; this.hv[0] = this.hv[1] = this.sv = 0; return this; }
+  stop() { this.cur = null; if (this.g?.name === 'point') this.person.fingers?.({ R: 'auto' }); if (this.g?.G.fingers) this.person.fingers?.({ L: 'auto', R: 'auto' }); this.g = null; if (this.glanceT > 0 && this.person.face?.target === this.glanceAt) this.person.face.look(this.before ?? null); this.glanceT = 0; this.hy = this.hp = this.sy = 0; this.hv[0] = this.hv[1] = this.sv = 0; return this; }
 }
 export const IDLE_FIDGETS = NAMES, GESTURE_NAMES = Object.keys(GESTURES);

@@ -7,7 +7,7 @@
 //   lights: sun (a clear day), overcast (soft and even), lamp (a street lamp at night), indoor (a window to one side), back (the sun behind)
 //   views: face (three quarters, close), head (the whole head, a little further: big hair), eyes (the eyes and the lids, closest), nose (closer still: the nose and the mouth), front, side, back (from behind, three quarters), hairline (the hairline and the hair over the brow, close), bust (head and shoulders), body (the whole person)
 //   light:view:expr: that column's face set (expr: smile, or smile+squint, or browInnerUp.7+frown: shapes or face-capture movements, each at 1 or the amount after it)
-//   light:view:expr:pose: that column's pose too (crouch, sit, aim...; the person stands in it a moment first); pose~gesture plays a gesture held at its fullest (idle~shrug, ~hips, ~cross, ~wave, ~point); views arm (the left arm from the front), legs (hips to feet, from the side) and profile (the whole person from the side)
+//   light:view:expr:pose: that column's pose too (crouch, sit, aim...; the person stands in it a moment first); pose~gesture plays a gesture held at its fullest (idle~shrug, ~hips, ~cross, ~wave, ~point, ~pocket@L, ~pockets, ~phone, ~cup, ~watch; @L or @R the hand); views arm (the left arm from the front), legs (hips to feet, from the side) and profile (the whole person from the side)
 //   light:view:expr:pose:dirt: and how wet, muddy, dusty or snowy (wet.8+mud.6+dust+snow: person.grime, drawn on WebGPU); views chest (the cloth close up, to see
 //   its weave), knee (the back of the left knee, its creases) and elbow (the inside of the left elbow)
 //   &weather=rain|snow (a gs.sky.Weather over the open sky: people wet or snowed on by the weather alone)
@@ -20,7 +20,7 @@
 //   &gnm=f-white-0,m-black-1 (more rows: GNM Head's heads, written by gnm-heads.py into ref/gnm/, in a plain skin of their group's tone)
 //   &ref (one more row: a reference head scan, ref/LeePerrySmith.glb from three.js's examples (CC BY 3.0, Lee Perry-Smith / Infinite Realities), drawn
 //   under the same lights to judge our faces' shapes and skin against a real one: fetch it into scripts/face-lab/ref/ yourself, it is never committed)
-//   &strands (strands on the hair too; &strands=off: none, not even on a beard)   &wrap=4 (cells to a row of the sheet: people run on across rows)   &look=clean|real (every person drawn in that look)   &pose=idle   &mouth=.5 (open it)   &expr=smile:1 (a face shape set)
+//   &carry=R:cup,L:tote (something carried in a hand: phone, cup, tote, shopping)   &strands (the old fur shells on the hair too, strands: true, in place of a real face's single strands, which WebGPU draws by itself without it; &strands=off: none, not even on a beard)   &wrap=4 (cells to a row of the sheet: people run on across rows)   &look=clean|real (every person drawn in that look)   &pose=idle   &mouth=.5 (open it)   &expr=smile:1 (a face shape set)
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
 const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
@@ -105,6 +105,7 @@ try {
     if (Q.has('noocc') && p.eyeShadow) p.eyeShadow.visible = false;   // (&noocc: the lids' shadow over the eyes left out)
     if (Q.has('nowet') && p.wet) p.wet.visible = false;   // (&nowet: a real face's wet film over the eyes left out)
     if (Q.has('facelight')) v.faceLight(p, { strength: +Q.get('facelight') || .5 });   // (&facelight=.5: a soft light beside the camera on the face, HDView.faceLight)
+    if (Q.has('carry')) for (const e of Q.get('carry').split(',')) { const [hand, what] = e.split(':'); p.carry?.(what, { hand }); }   // (&carry=R:cup,L:tote: something in a hand)
     if (p.idle && !Q.has('idle')) p.idle.on = false;   // (a sheet wants a person held still: &idle lets them fidget and turn the head after the eyes)
     p.rig.play?.(Q.get('pose') || 'idle'); for (let i = 0; i < 30; i++) p.rig.update(1 / 30);
     if (Q.has('expr')) for (const e of Q.get('expr').split(';')) { const [k, a] = e.split(':'); p.face?.set?.(k, +a); }
@@ -117,7 +118,7 @@ try {
       const { light, view, expr, pose, dirt } = cols[k], d = VIEW[view] || VIEW.face;
       if (p.grime) { Object.assign(p.grime, { wet: 0, mud: 0, dust: 0, snow: 0 }); for (const e of dirt.split(/[+ ]/).filter(Boolean)) { const m = /^([a-z]+)([\d.]*)$/.exec(e); p.grime[m[1]] = m[2] ? +m[2] : 1; } p.grime.step(0); }
       if (cols.some(c => c.pose)) { const [pn, gn] = pose.split('~'); p.rig.play?.(pn || Q.get('pose') || 'idle'); p.idle?.stop();   // (pose~gesture: idle~shrug, ~cross, ~point (at a place ahead and to the right, up a little))
-        if (gn) p.idle?.gesture(gn, { hold: true, at: [-2.2, 2.1, 2.6] }); for (let i = 0; i < 40; i++) p.rig.update(1 / 30); }
+        if (gn) { const [g, side] = gn.split('@'); p.idle?.gesture(g, { hold: true, at: [-2.2, 2.1, 2.6], side }); } for (let i = 0; i < 40; i++) p.rig.update(1 / 30); }
       if (p.face && cols.some(c => c.expr)) { const one = e => { const m = /^([a-zA-Z]+)([\d.]*)$/.exec(e); return [m[1], m[2] ? +m[2] : 1]; };
         for (const c of cols) for (const e of c.expr.split(/[+ ]/).filter(Boolean)) p.face.set(one(e)[0], 0); for (const e of expr.split(/[+ ]/).filter(Boolean)) p.face.set(...one(e)); for (let i = 0; i < 30; i++) p.rig.update(1 / 30); }
       const len = Math.hypot(d[0], d[1], d[2]), dist = d[3] / +(Q.get('zoom') || 1);   // (&zoom=2: every view twice as close)

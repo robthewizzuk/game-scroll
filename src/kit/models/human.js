@@ -26,6 +26,7 @@ import { Rig, LIFELIKE, Between, Bulge } from '../poses.js';
 import { Manner } from '../manner.js';
 import { Breath, Grime } from './human-life.js';
 import { Idle } from './human-idle.js';
+import { carried, hang } from './carried.js';
 import { Looks } from './human-looks.js';
 import { reach } from '../characters.js';
 import { LiveFace, MOVES } from './human-face.js';
@@ -313,7 +314,7 @@ function weaveOf(sp, o, slot) {
 }
 // ================================================================= putting a person together
 const ARMB = /^(shoulder|arm|bicep|elbow|fore|twist|hand|(thumb|index|middle|ring|little)\d)[LR]$/;   // what sits in or out with the shoulders
-const FINE = /^((twist|toe|eye|lid|brow|browIn|corner|lowLid|cheek|nose|lipUp|lipLow|hair|(thumb|index|middle|ring|little)\d)[LR]|jaw|chin|hairB)$/, _m4 = new Matrix4(), _v3 = new Vector3();   // the small bones, which only show close up (fingers, toes, the face's own)
+const FINE = /^((twist|toe|eye|lid|brow|browIn|corner|lowLid|cheek|nose|lipUp|lipLow|hair|(thumb|index|middle|ring|little)\d)[LR]|jaw|chin|hairB|hair[LRB]2)$/, _m4 = new Matrix4(), _v3 = new Vector3();   // the small bones, which only show close up (fingers, toes, the face's own)
 /**
  * The skeleton a person of this build stands on: the bones' names, their parents and where each is (atOf), with
  * tree() to make them. Narrow or broad shoulders bring the arms (their bones, and all that rides them) in or out;
@@ -590,14 +591,14 @@ function wetOf(f, bones) {
     // the line of tears: a thin tube along the lower lid's edge, as far as the eye reaches under it
     const lb = bones.indexOf(s > 0 ? 'lowLidL' : 'lowLidR'), hb = lb >= 0 ? lb : Math.max(0, bones.indexOf('head')), path = [];   // (on the lower lid's bone: it rises with the lid in a smile)
     for (let k = 0; k <= 24; k++) {
-      const t = -.8 + 1.65 * k / 24; rim.edge(t, false, e); const dx = e[0] - E[0], dy = e[1] - E[1], d2 = dx * dx + dy * dy; if (d2 > (.97 * r) ** 2) continue;
+      const t = -.9 + 1.82 * k / 24; rim.edge(t, false, e); const dx = e[0] - E[0], dy = e[1] - E[1], d2 = dx * dx + dy * dy; if (d2 > (.97 * r) ** 2) continue;
       const dz = Math.sqrt(r * r - d2), k2 = (r + .00012) / r; path.push([s * (E[0] + dx * k2), HC[1] + E[1] + dy * k2, HC[2] + E[2] + dz * k2, Math.sin(PI * k / 24) ** .5]);
     }
     const b0 = P.length / 3;
     for (let k = 0; k < path.length; k++) {
       const p = path[k], p0 = path[Math.max(0, k - 1)], p1 = path[Math.min(path.length - 1, k + 1)], T = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], tl = Math.hypot(...T) || 1; T[0] /= tl; T[1] /= tl; T[2] /= tl;
       const R = [p[0] - c[0], p[1] - c[1], p[2] - c[2]], rl = Math.hypot(...R); R[0] /= rl; R[1] /= rl; R[2] /= rl;   // (round the tube: out from the eye, and across)
-      const B = [T[1] * R[2] - T[2] * R[1], T[2] * R[0] - T[0] * R[2], T[0] * R[1] - T[1] * R[0]], tr = .00026 * es * p[3];
+      const B = [T[1] * R[2] - T[2] * R[1], T[2] * R[0] - T[0] * R[2], T[0] * R[1] - T[1] * R[0]], tr = .00034 * es * p[3];   // (a third of a millimetre: thinner, the line of tears hardly caught the light)
       for (let v = 0; v < 4; v++) { const an = v * PI / 2, nx = R[0] * cos(an) + B[0] * sin(an), ny = R[1] * cos(an) + B[1] * sin(an), nz = R[2] * cos(an) + B[2] * sin(an); P.push(p[0] + tr * nx, p[1] + tr * ny, p[2] + tr * nz); N.push(nx, ny, nz); SI.push(hb); }
     }
     for (let k = 0; k < path.length - 1; k++) for (let v = 0; v < 4; v++) { const a = b0 + k * 4 + v, b = b0 + k * 4 + (v + 1) % 4; I.push(a, b, b + 4, a, b + 4, a + 4); }
@@ -751,35 +752,46 @@ export function human(o = {}) {
     else if (j.kind === 'pack') { const sa = atOf('spine'); pieces.push(onBone(p, ownBone('pack', 'spine'))); hung.push(['pack', { pivot: [0, 1.45 - sa[1], -.1 - sa[2]], swing: .008, bounce: .0016, stiff: 200, damp: 12, most: .08, away: [0, 0, -1] }]); }   // (it hangs from the shoulders)
     else if (j.kind === 'armour') { const q = j.q, b = q.bone; armourAt.push({ ...q, name: ownBone(`armour:${q.slot}:${q.kind}:${q.piece}${q.side === 'R' ? 'R' : 'L'}`, b) }); pieces.push(onBone(ARMB.test(b) ? moved(p, b.endsWith('L') ? -inset : inset) : p, armourAt[armourAt.length - 1].name)); }
     else if (j.kind === 'gear') { const b = j.g.bone || 'spine'; pieces.push(onBone(ARMB.test(b) ? moved(p, b.endsWith('L') ? -inset : inset) : p, j.g.hide ? ownBone(j.g.name, b) : b)); }
-    else { if (p.hang) for (const name in p.hang) { const { at, ...how } = p.hang[name]; hung.push([kit(name, 'hips', at), how]); } pieces.push(p); }   // (the trunk, and what hangs from its belt)
+    else { if (p.hang) for (const name in p.hang) { const { at, parent: par = 'hips', ...how } = p.hang[name]; if (!hung.some(h => h[0] === name)) hung.push([kit(name, par, at), how]); } pieces.push(p); }   // (the trunk, and what hangs from its belt; the collar, and its hood and drawstrings)
   }
   tidy();
   // a grown head of hair that hangs (long hair, a bob): three bones of its own on the head, at the sides and the back where it falls from, that
   // swing as the head moves and keep it hanging as the head tips (follow.js hang, down); the hair below them is weighted onto them (hairOf)
   const hairHangs = headP?.hem || headP?.grown === 'ponytail' ? 1 : headP?.grown === 'bob' || headP?.grown === 'curly' ? .5 : 0;   // (a ponytail's tail swings; curls and a bob less)
+  // Each side and the back hang in two links, as the spring-bone chains of game characters' hair do (VRM's spring bones, Unreal's
+  // AnimDynamics): a bone where the hair falls from, and under it a second a hand's width lower that swings on its own spring from the first's
+  // push. So the ends go on after the hair above them has stopped and come back after it, and a lock bends as it swings instead of turning
+  // stiffly about the ear. Each link's push is that of the middle of the hair it carries (arm), so it is left behind as the head turns.
   if (hairHangs) {
-    const hb = [['hairL', [.055, HC[1] - .005, HC[2] - .01]], ['hairR', [-.055, HC[1] - .005, HC[2] - .01]], ['hairB', [0, HC[1] + .01, HC[2] - .07]]];
-    for (const [name, at] of hb) { kit(name, 'head', at); hung.push([name, { swing: .045 * hairHangs, bounce: 0, stiff: 38, damp: 5.5, most: .45, down: .85 * hairHangs }]); }
+    const y1 = HC[1] - .005, y2 = HC[1] - .105, hb = [['hairL', 'head', [.055, y1, HC[2] - .01]], ['hairR', 'head', [-.055, y1, HC[2] - .01]], ['hairB', 'head', [0, HC[1] + .01, HC[2] - .07]],
+      ['hairL2', 'hairL', [.072, y2, HC[2] - .02]], ['hairR2', 'hairR', [-.072, y2, HC[2] - .02]], ['hairB2', 'hairB', [0, y2, HC[2] - .1]]];
+    for (const [name, par, at] of hb) {
+      const end = name.endsWith('2'); kit(name, par, at);
+      hung.push([name, end ? { swing: .075 * hairHangs, bounce: .0025 * hairHangs, stiff: 30, damp: 3.6, most: .5, down: .4 * hairHangs, arm: [0, -.06, 0] }   // (the ends lift and settle with each step)
+        : { swing: .06 * hairHangs, bounce: .0008 * hairHangs, stiff: 40, damp: 5, most: .45, down: .85 * hairHangs, arm: [0, -.08, 0] }]);
+    }
   }
-  // (how much of a hair point is the hanging hair's: none above the ears, all of it a hand's width below; on which of the three bones)
-  const hairOf = (x, y, z, out) => {
+  // (how much of a hair point is the hanging hair's: none above the ears, all of it a hand's width below; on which of the three bones, and how
+  // much of that on the lower link: none above its own place, all of it by the ends)
+  const Y2 = HC[1] - .105, hairOf = (x, y, z, out) => {
     const w = hairHangs * ss(HC[1] + .01, HC[1] - .1, y); if (!(w > 0)) return 0;
-    const back = ss(-.01, .05, HC[2] - .02 - z); out[0] = x >= 0 ? 'hairL' : 'hairR'; out[1] = w * (1 - back); out[2] = w * back; return w;
+    const back = ss(-.01, .05, HC[2] - .02 - z), lo = ss(Y2 + .03, Y2 - .07, y);
+    out[0] = x >= 0 ? 'hairL' : 'hairR'; out[1] = w * (1 - back) * (1 - lo); out[2] = w * back * (1 - lo); out[3] = w * (1 - back) * lo; out[4] = w * back * lo; return w;
   };
   // (a point's four bones and weights, its own taken down by the hair's share and the hair's bones put in, the four heaviest kept)
-  const HB = [0, 0, 0], hairIx = hairHangs ? { hairL: bones.indexOf('hairL'), hairR: bones.indexOf('hairR'), hairB: bones.indexOf('hairB') } : null, mix4 = [];
+  const HB = [0, 0, 0, 0, 0], hairIx = hairHangs ? Object.fromEntries(['hairL', 'hairR', 'hairB', 'hairL2', 'hairR2', 'hairB2'].map(b => [b, bones.indexOf(b)])) : null, hairSet = new Set(hairIx ? Object.values(hairIx) : []), mix4 = [];
   const hangOn = (SIa, SWa, j, x, y, z) => {
     const w = hairOf(x, y, z, HB); if (!w) return;
     // (what it had from the point it grew from, less any hair bones there: a strand copies its root's, and is weighted again by its own place)
-    let own = 0; mix4.length = 0; for (let q = 0; q < 4; q++) { const b = SIa[j * 4 + q], v = SWa[j * 4 + q]; if (v > 0 && b !== hairIx.hairL && b !== hairIx.hairR && b !== hairIx.hairB) { mix4.push([b, v]); own += v; } }
+    let own = 0; mix4.length = 0; for (let q = 0; q < 4; q++) { const b = SIa[j * 4 + q], v = SWa[j * 4 + q]; if (v > 0 && !hairSet.has(b)) { mix4.push([b, v]); own += v; } }
     for (const m of mix4) m[1] *= (1 - w) / (own || 1);
-    if (HB[1] > 0) mix4.push([hairIx[HB[0]], HB[1]]); if (HB[2] > 0) mix4.push([hairIx.hairB, HB[2]]);
+    if (HB[1] > 0) mix4.push([hairIx[HB[0]], HB[1]]); if (HB[2] > 0) mix4.push([hairIx.hairB, HB[2]]); if (HB[3] > 0) mix4.push([hairIx[HB[0] + '2'], HB[3]]); if (HB[4] > 0) mix4.push([hairIx.hairB2, HB[4]]);
     mix4.sort((a, b) => b[1] - a[1]); let t = 0; for (let q = 0; q < 4; q++) t += mix4[q]?.[1] || 0;
     for (let q = 0; q < 4; q++) { SIa[j * 4 + q] = mix4[q]?.[0] ?? 0; SWa[j * 4 + q] = (mix4[q]?.[1] || 0) / (t || 1); }
   };
 
   // ---- one set of points for all three levels, coloured for this person (after each piece's own points, the twins its seams need)
-  const col = new Color(), dirt = new Color('#6a5c48'), skinC = new Color(pal.skin), eyeC = eyeColours(o.eyes ?? DEF.eyes, o.iris ?? DEF.iris), uv1 = [0, 0], hairC = new Color(pal.hair), BA = [0, 0], BCs = [0, 0, 0];
+  const col = new Color(), dirt = new Color('#6a5c48'), skinC = new Color(pal.skin), eyeC = eyeColours(sp.o.eyes ?? DEF.eyes, sp.o.iris ?? DEF.iris), uv1 = [0, 0], hairC = new Color(pal.hair), BA = [0, 0], BCs = [0, 0, 0];
   const asOf = name => (typeof o.slots?.[name] === 'object' && o.slots[name].as) || (name === 'jacket' && sp.jacket?.kind === 'leather' ? 'leather' : AS[name]) || (name.startsWith('eye') ? 'eyes' : 'hard');
   const camoOf = {}; for (const [slot, part] of [['top', sp.top], ['legs', sp.legs], ['hat', sp.hat]]) if (part?.camo) camoOf[slot] = [].concat(part.camo).map(c => new Color(c));
   // (which of a street person's garments each slot is, for colours put on over them later: human().dress, gs.props.Crowd wear. A slot
@@ -1168,6 +1180,7 @@ export function human(o = {}) {
     // armour: each piece on a bone of its own, the kinds not worn ready and hidden, so changing what is worn builds nothing
     const armour = armourOf(armourAt, gear, sp.hat?.kind);
     // hands that take hold of things: a point in each palm, and both arms bent to bring them where they are wanted
+    const inHand = { L: null, R: null }, ZERO = [0, 0, 0];   // (what each hand carries: root.carry)
     const palm = {}; for (const sd of ['L', 'R']) { const q = new Object3D(); q.position.set(sd === 'L' ? -.014 : .014, -.082, .012); B['hand' + sd].add(q); palm[sd] = q; }
     const tgt = new Vector3(), pole = new Vector3();
     /**
@@ -1263,7 +1276,10 @@ export function human(o = {}) {
     // little more closed at a run, and eases from one to the other. Close up only (rig.fine), like the other small bones.
     // a hand hanging at rest: the thumb and the index straightest, each finger after a little more curled. A hand sculpted closed (hands: 'grip')
     // opens no further than OPEN: its fingertips are sculpted against the palm, and opened further the skin between them draws out into a thread
-    const OPEN = HAND.grip ? .3 : 0, RELAX = HAND.grip ? [.55, .3, .33, .38, .44] : [.16, .2, .28, .35, .42];
+    // (each person's own: a little more or less curled, as no two people's hands hang alike. Held flatter, a crowd's hands had hung open
+    // like a shop dummy's: a real hand at rest is curled about a quarter of the way at the index to a half at the little finger)
+    const hr = rngOf('hand:' + (sp.o.seed ?? JSON.stringify([sp.o.sex, sp.face.age]))), own = (hr() - .5) * .12;
+    const OPEN = HAND.grip ? .3 : 0, RELAX = HAND.grip ? [.55, .3, .33, .38, .44] : [.2, .26, .34, .42, .5].map((v, f) => v + own + (hr() - .5) * .05 * (f > 0));
     const five = () => [0, 0, 0, 0, 0], auto = { L: true, R: true }, curl = { L: RELAX.slice(), R: RELAX.slice() }, wrap = { L: five(), R: five() }, gripped = { L: -9, R: -9 };
     const want = { L: five(), R: five() }, wantW = { L: five(), R: five() }, touched = { L: five(), R: five() }, touchedW = { L: five(), R: five() };   // (what the last grip asked for, and where each finger met it)
     let frame = 0;
@@ -1271,6 +1287,7 @@ export function human(o = {}) {
     root.rig.hands = { step(dt, speed = 0) {
       frame++; const run = .22 * ss(2.2, 5, Math.abs(speed));
       for (const sd of ['L', 'R']) {
+        const t = inHand[sd]; if (t) { hang(t); if (auto[sd]) closeOnThing(sd, t, ZERO); }   // (what is carried: the fingers round it, a bag hanging from it)
         if (!auto[sd]) continue;
         const held = gripped[sd] >= frame - 2, c = curl[sd], w = wrap[sd], ease = (a, to) => a + (to - a) * (1 - Math.exp(-dt * (to > a ? 14 : 7)));   // (closing quicker than letting go)
         for (let f = 0; f < 5; f++) { c[f] = ease(c[f], held ? want[sd][f] : RELAX[f] + run * (f ? 1 : .4)); w[f] = ease(w[f], held ? wantW[sd][f] : 0); bend(sd, f, c[f], w[f]); }
@@ -1344,6 +1361,19 @@ export function human(o = {}) {
       }
       return root;
     };
+    /**
+     * Something carried in a hand: carry('phone' | 'cup' | 'tote' | 'shopping', { hand: 'R' | 'L', colour, ... }) (drawn in code: carried.js),
+     * or an Object3D of the game's own, set in the palm (its origin there; the palm faces +x of a right hand, the fingers -y, the thumb +z),
+     * or null to put it down. The fingers close round it by themselves, close up. Returns the thing (or null).
+     */
+    root.carry = (what, { hand = 'R', ...o } = {}) => {
+      const sd = hand === 'L' ? 'L' : 'R';
+      if (inHand[sd]) { inHand[sd].removeFromParent(); inHand[sd] = null; seen[sd] = null; sceneEdited(root); }
+      if (what) { inHand[sd] = typeof what === 'string' ? carried(what, sd, o) : what; palm[sd].add(inHand[sd]); sceneEdited(root); }
+      return inHand[sd];
+    };
+    /** What each hand carries ({ L, R }: the things, or null). */
+    root.carrying = inHand;
     root.gear = gear; root.armour = armour; root.tris = tris; root.twin = stand;
     /**
      * Other colours over this one's clothes and hair: [top, legs, jacket, feet, hair] (hex; the hair also 'darker', 'lighter' or 'grey';

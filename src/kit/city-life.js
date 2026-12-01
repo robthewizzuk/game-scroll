@@ -308,6 +308,27 @@ export function leanBody(body) {
   if (body.rig?.follow) body.rig.follow.amount = 0;
   return body;
 }
+// What each person has in hand and how they stand about, by who they are (so the same person is the same every time they come
+// close, with no draw from the city's random numbers): a phone, a coffee, a tote or a shopping bag in about half of them; standing,
+// a hand or both in their pockets, arms folded, hands on hips, looking at the phone or holding the cup up; walking, some with their
+// hands in their pockets or reading their phone. (Promoted out of the crowd standing square, arms down and hands empty, every one
+// of them had read as a shop dummy beside photographs of a real street.)
+const own = (p, k) => { let a = (p.id * 2654435761 + k * 40503) >>> 0; a = Math.imul(a ^ (a >>> 15), a | 1); a ^= a + Math.imul(a ^ (a >>> 7), a | 61); return ((a ^ (a >>> 14)) >>> 0) / 4294967296; };
+export function habitsOf(p) {
+  const r = own(p, 1), thing = r < .2 ? 'phone' : r < .3 ? 'cup' : r < .42 ? 'tote' : r < .47 ? 'shopping' : null;
+  const hand = carries(p) || own(p, 2) < .35 ? 'L' : 'R', free = hand === 'L' ? 'R' : 'L', s = own(p, 3), w = own(p, 4);
+  const stand = thing === 'phone' && s < .6 ? { name: 'phone', side: hand } : thing === 'cup' && s < .7 ? { name: 'cup', side: hand }
+    : s < .2 ? (thing ? { name: 'pocket', side: free } : { name: 'pockets' }) : s < .38 ? { name: 'pocket', side: free } : !thing && s < .52 ? { name: 'cross' } : !thing && s < .58 ? { name: 'hips' } : null;
+  const walk = thing === 'phone' && w < .3 ? { name: 'phone', side: hand } : w < .12 && !thing ? { name: 'pockets' } : w < .24 ? { name: 'pocket', side: free } : null;
+  return { thing, hand, stand, walk };
+}
+const THING_COL = { phone: ['#1c1d22', '#d8d8dc', '#2a3a5a', '#8a2a3a'], cup: ['#f1eee6', '#f1eee6', '#2a2a2a'], tote: ['#d9d2c0', '#2a3040', '#7a2a2a', '#c8b48a'], shopping: ['#b48a5c', '#f0efe8'] };
+/** A full person given what they carry (habitsOf): kept on the person's full record for the stances in fullStep. */
+export function kitOut(body, p) {
+  const h = habitsOf(p);
+  if (h.thing && body.carry) { const cols = THING_COL[h.thing]; body.carry(h.thing, { hand: h.hand, colour: cols[Math.floor(own(p, 5) * cols.length)] }); }
+  return h;
+}
 /** One of the crowd as a full person in the same place: a twin of the crowd's figure with Reactions. */
 export function promote(L, p) {
   if (p.full || !L.crowd || !L.folk) return p.full || null;
@@ -317,7 +338,7 @@ export function promote(L, p) {
   body.scale.setScalar(L.sizes[p.kind] * p.h); body.position.set(p.x, L.yOf(p), p.z); body.rotation.y = p.heading;
   L.city.group.add(body);
   const react = new Reactions(body, { rest: 1.1 + L.R() * .8 });
-  p.full = { body, react, move: null, speed: 0, look: 0, rigTick: 0, rigDt: 0 }; m.hide = true;
+  p.full = { body, react, move: null, speed: 0, look: 0, rigTick: 0, rigDt: 0, habits: kitOut(body, p), stance: null }; m.hide = true;
   L.city.weather?.()?.watch(body);   // (the rain splashes off them: gs.sky Weather)
   L.fulls.add(p);
   return p.full;
@@ -362,6 +383,11 @@ export function fullStep(L, dt) {
       const rdt = f.rigDt; f.rigDt = 0;
       if (move) { if (f.move !== move) { B.rig.play(move); f.move = move; } }
       else { f.move = null; B.rig.blend(WALK_BLEND, f.speed); }
+      // (how they hold themselves: standing about or walking, each their own way; nothing over a pose of its own, a phone call, filming)
+      if (B.idle) {
+        const H = f.habits, want = move && move !== 'idle' ? null : f.speed < .35 ? H.stand : f.speed < 2.2 ? H.walk : null;
+        if (want !== f.stance) { B.idle.gesture(want ? want.name : null, want ? { side: want.side } : undefined); f.stance = want; }
+      }
       if (p.free) { _toward.x = p.free.x; _toward.z = p.free.z; _rigOpts.toward = _toward; } else _rigOpts.toward = null;
       _rigOpts.speed = f.speed;
       B.rig.update(rdt, _rigOpts);
