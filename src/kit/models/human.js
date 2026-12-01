@@ -313,8 +313,9 @@ function mats() {
   MATS.beardUnder = MATS.lash.clone(); MATS.beardUnder.name = 'human:beard under strands'; MATS.beardUnder.userData.gsGpu = 'hidden';
   MATS.wet = pbr('#000000', { rough: .05 }); Object.assign(MATS.wet, { transparent: true, depthWrite: false, blending: AdditiveBlending });
   // (the sky's reflection in it a share of what a mirror's is: in full, a dark iris read as pale grey and the eye as glass. Games keep the light's
-  // own glint, the catchlight, and little of the sky over the iris, as a socket under a brow and lashes sees little of the sky)
-  MATS.wet.envMapIntensity = .35;
+  // own glint, the catchlight, and little of the sky over the iris, as a socket under a brow and lashes sees little of the sky. At a third, brown
+  // eyes were brown from a hand away and blue-grey from a face's width off, the sky's wash over a dark iris then as bright as the iris)
+  MATS.wet.envMapIntensity = .12;
   MATS.occ = new MeshBasicMaterial({ color: 0x000000, transparent: true, depthWrite: false, vertexColors: true }); MATS.occ.name = 'human:eye shadow';   // (occOf: as dark as each point says)
   // hair: combed strands in a small picture made in code (human-paint.js), over the hair's own colour and its sculpted locks
   { const { colour, normal } = pics.hair, tex = (px, srgb) => { const t = new DataTexture(px, HAIR.w, HAIR.h, RGBAFormat, UnsignedByteType); if (srgb) t.colorSpace = SRGBColorSpace; t.wrapS = t.wrapT = RepeatWrapping; t.magFilter = LinearFilter; t.minFilter = LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t; };
@@ -1502,12 +1503,13 @@ export function human(o = {}) {
     const want = { L: five(), R: five() }, wantW = { L: five(), R: five() }, touched = { L: five(), R: five() }, touchedW = { L: five(), R: five() };   // (what the last grip asked for, and where each finger met it)
     let frame = 0;
     for (const sd of ['L', 'R']) curl[sd].forEach((k, f) => bend(sd, f, k));
-    root.rig.hands = { step(dt, speed = 0) {
+    root.rig.hands = { far() { B.handL.scale.setScalar(1); B.handR.scale.setScalar(1); }, step(dt, speed = 0) {
       frame++; const run = .22 * ss(2.2, 5, Math.abs(speed));
       for (const sd of ['L', 'R']) {
         // (a bag held a little out from the side, as a bag is: hung from an arm that hangs close, it went into the thigh, and the hand into a loose top's hem)
         const t = inHand[sd], out = t ? BAG_OUT[t.userData.carried] : 0; if (out) B['arm' + sd].rotateZ(sd === 'L' ? out : -out);
         if (t) { hang(t); if (auto[sd]) closeOnThing(sd, t, ZERO); }   // (what is carried: the fingers round it, a bag hanging from it)
+        pocketIn(sd, dt);
         if (!auto[sd]) continue;
         const held = gripped[sd] >= frame - 2, c = curl[sd], w = wrap[sd], ease = (a, to) => a + (to - a) * (1 - Math.exp(-dt * (to > a ? 14 : 7)));   // (closing quicker than letting go)
         for (let f = 0; f < 5; f++) { c[f] = ease(c[f], held ? want[sd][f] : RELAX[f] + run * (f ? 1 : .4)); w[f] = ease(w[f], held ? wantW[sd][f] : 0); bend(sd, f, c[f], w[f]); }
@@ -1546,6 +1548,136 @@ export function human(o = {}) {
         break;
       }
     };
+    // ---- a hand in a pocket, fitted to the person: the pocket gesture's pose is everyone's, and on one person the index lay along the
+    // top of the jeans, on another the little finger, and the cloth cut the fingers off at ragged knuckles. There is no pocket in the
+    // cloth to take the hand, so the hand goes in under the cloth, past the knuckles, with the wrist at the pocket's mouth: while
+    // rig.hands.pocket[sd] is up (Idle's pocket gestures set it), the wrist and the arm are turned a little, each measured frame, to put
+    // the knuckles, the fingers' middles, the thumb and the palm's edges under the clothes' surface there (pocketSurface: the trousers,
+    // and the top or the jacket where it hangs over them) without the wrist going in after them. And the hand is made a third smaller
+    // while it is in (PK_SHRINK): at its full size its back and knuckles still came out through the cloth as ragged patches, there
+    // being no pocket's room under it, and smaller, what shows at the mouth is a hand going in. Kept and put back each frame like
+    // keep; eased away as the gesture ends.
+    const pk = { L: [0, 0, 0, 0], R: [0, 0, 0, 0] }, pkRest = { L: 0, R: 0 }, pkLook = { L: { i: 0 }, R: { i: 0 } }, PK_GRID = [];
+    for (let i = 0; i < 81; i++) PK_GRID.push([i % 3, (i / 3 | 0) % 3, (i / 9 | 0) % 3, i / 27 | 0].map(v => (v - 1) * .6));
+    const PK_SHRINK = .35, PK_IN = .015, PK_WRIST = .02, PK_STEP = [.05, .07, .05, .03], PK_TURN = [.4, .5, .4, .1], kp = new Vector3();
+    const pocketIn = (sd, dt) => {
+      const w = root.rig.hands.pocket?.[sd] ?? 0, c = pk[sd];
+      const hand = B['hand' + sd], arm = B['arm' + sd], k = Math.max(w, .001);
+      hand.scale.setScalar(1 - PK_SHRINK * Math.max(0, w));
+      if (w <= 0) { pkLook[sd].i = 0; if (!(c[0] || c[1] || c[2] || c[3])) return; for (let i = 0; i < 4; i++) c[i] = Math.abs(c[i]) < .002 ? 0 : c[i] * Math.exp(-dt * 6); }
+      const put = a => { arm.rotateZ(a[3] * k); hand.rotateX(a[0] * k); hand.rotateY(a[1] * k); hand.rotateZ(a[2] * k); };
+      const q0 = hand.quaternion.clone(), a0 = arm.quaternion.clone();
+      put(c);
+      if (w <= 0 || root.rig.fine === false || !lods[0].skeleton || (frame + (sd === 'L' ? 1 : 2)) % 3) return;
+      if (pkRest[sd] > 0 && w >= 1) { pkRest[sd]--; return; }   // (settled: looked at again a third as often, while the gesture is held)
+      const S = pocketSurface(sd); if (!S) return;
+      arm.parent.updateWorldMatrix(true, false);
+      // (how wrong a turn is: each point of the hand less deep under the cloth than it should be, the wrist deeper than PK_WRIST, and a
+      // little for the turn itself; the points are the bones' joints, down the middle of a finger: PK_IN is a finger's half thickness and a bit)
+      // (out: how far a point stands out of the clothes, the trousers or what hangs over them, whichever it is further under; legs: of the
+      // trousers alone, for the wrist; poke: a point under the cloth over the trousers but within a hand's half thickness of its face, or
+      // just through it: the back of a hand had shown through a hoodie's front)
+      const sc = root.scale.y || 1, far = (T, p) => T.P?.length ? T.at(p, null) ?? T.at(p, .12, .12) : .12, th = FB[sd][0], tb = th[th.length - 1];
+      const out = p => Math.min(far(S.legs, p), S.over.P?.length ? S.over.at(p, .12, .06, true) : .12) / sc, legs = p => far(S.legs, p) / sc;
+      const poke = (p, r = .012) => { if (!S.over.P?.length) return 0; const d = S.over.at(p, -1, .03) / sc; return d > -r && d < .025 ? (d + r) ** 2 : 0; };
+      const under = (p, k, wt) => { const d = out(p) + PK_IN * k; return d > 0 ? d * d * wt : 0; };
+      const cost = a => {
+        hand.quaternion.copy(q0); arm.quaternion.copy(a0); put(a); arm.updateMatrixWorld(true);
+        kh.setFromMatrixPosition(hand.matrixWorld);
+        let e = 0;
+        for (let f = 1; f < 5; f++) { const L = FB[sd][f]; for (let j = 0; j < L.length; j++) e += under(kp.setFromMatrixPosition(L[j].matrixWorld), 1, j ? .6 : 1);
+          if (L.length) e += under(kp.copy(TIP[sd][f]).multiplyScalar(.85).applyMatrix4(L[L.length - 1].matrixWorld), .6, .4); }   // (and the tips, which come out lower down)
+        // (the thumb's last joint and its tip, in too, not down the outside of the jeans; and the palm's two edges, half way from the wrist
+        // to the thumb's middle joint and to the little finger's knuckle: the side of a hand had lain along the cloth as a thin strip)
+        if (tb) { e += under(kp.setFromMatrixPosition(tb.matrixWorld), .6, .5); e += under(kp.copy(TIP[sd][0]).multiplyScalar(.85).applyMatrix4(tb.matrixWorld), .6, .5); }
+        for (const t of [th[1], FB[sd][4][0]]) if (t) e += under(kp.setFromMatrixPosition(t.matrixWorld).lerp(kh, .45), .5, .5);
+        const dw = -legs(kh) - PK_WRIST; if (dw > 0) e += dw * dw * 2;
+        e += poke(kh, .024); for (let f = 1; f < 5; f++) e += poke(kp.setFromMatrixPosition(FB[sd][f][0].matrixWorld)); e += poke(kp.lerp(kh, .5));
+        for (let i = 0; i < 4; i++) e += 2e-5 * (a[i] / PK_TURN[i]) ** 2;
+        return e;
+      };
+      let best = cost(c); const was = c.slice();
+      // (first, once the hand is all but there, a look over the whole range: 81 turns, a few dozen a measured frame, the best of them
+      // kept. Stepping down from wherever the last gesture left it, the hand had settled into whichever hollow was nearest, a different
+      // one each time, and some of those left the knuckles out)
+      const look = pkLook[sd];
+      if (look.i < PK_GRID.length && w >= .95) {
+        if (look.i === 0) { look.e = best; look.c = c.slice(); }
+        for (let n = 0; n < 27 && look.i < PK_GRID.length; n++, look.i++) { const g = PK_GRID[look.i], a = g.map((v, i) => v * PK_TURN[i]), e = cost(a); if (e < look.e) { look.e = e; look.c = a; } }
+        for (let i = 0; i < 4; i++) c[i] = look.c[i]; best = look.e;
+      }
+      for (let pass = 0; pass < 2; pass++) for (let i = 0; i < 4; i++) for (const s of [1, -1]) {
+        const v = c[i]; c[i] = Math.max(-PK_TURN[i], Math.min(PK_TURN[i], v + s * PK_STEP[i] * (pass ? .4 : 1)));
+        const e = cost(c); if (e < best - 1e-9) best = e; else c[i] = v;
+      }
+      hand.quaternion.copy(q0); arm.quaternion.copy(a0); put(c); arm.updateMatrixWorld(true);
+      pkRest[sd] = c.every((v, i) => v === was[i]) ? 2 : 0;
+    };
+    // the clothes round a pocket's mouth, as posed now: the trousers there, and the top or the jacket where it hangs over them (the
+    // trousers under a top are not sculpted: its surface is the outside there). Their points (picked once a body, kept with the geometry)
+    // are skinned on the CPU as the chip skins them, in a grid; at(p) is how far a world point stands out of that surface, along the
+    // nearest point's normal (negative: under it), looked for within r (miss: when none is)
+    const PKS = {}, sv = new Vector3(), sn = new Vector3(), sm = new Matrix4(), CELL = .06, PK_SLICE = 6000;
+    // (a buffer read straight, and what its numbers are to be multiplied by: a packed one (16-bit places, 8-bit weights) stores fractions as whole numbers)
+    const NORM = { Int8Array: 1 / 127, Uint8Array: 1 / 255, Int16Array: 1 / 32767, Uint16Array: 1 / 65535 };
+    const raw = A => { const a = A.isInterleavedBufferAttribute ? A.data.array : A.array, k = A.normalized ? NORM[a.constructor.name] ?? 1 : 1;
+      return A.isInterleavedBufferAttribute ? { a, s: A.data.stride, o: A.offset, k } : { a, s: A.itemSize, o: 0, k }; };
+    const pocketSurface = sd => {
+      const m = lods[0], g = m.geometry, U = g.userData, WE = U.wear, sk = m.skeleton;
+      // (the points, picked a slice a call like keepZones, so a person coming close costs no frame more than a fraction of a millisecond)
+      const K = (U.pocketPts ||= {})[sd] ||= { i: 0, ids: [], done: false };
+      if (!K.done) {
+        const bi = ['leg' + sd, 'hip' + sd, 'hips', 'waist', 'belly'].map(n => sk.bones.indexOf(B[n])).filter(i => i >= 0), SI = raw(g.attributes.skinIndex), SW = raw(g.attributes.skinWeight), P = raw(g.attributes.position), NA0 = raw(g.attributes.normal);
+        const hy = sv.setFromMatrixPosition(sm.copy(sk.boneInverses[sk.bones.indexOf(B.hips)]).invert()).y, sx = sd === 'L' ? 1 : -1, known = WE?.includes(2), n = g.attributes.position.count, end = Math.min(n, K.i + PK_SLICE * 2);
+        for (let i = K.i; i < end; i += 2) {
+          if (known && WE[i] !== 2 && WE[i] !== 1 && WE[i] !== 3) continue;   // (the trousers, the top, the jacket: not the skin, a belt or a buckle)
+          const p0 = i * P.s + P.o, x = P.a[p0] * P.k * sx, y = P.a[p0 + 1] * P.k, z = P.a[p0 + 2] * P.k; if (x < .02 || y < hy - .32 || y > hy + .12 || z < -.04) continue;
+          const w0 = i * SW.s + SW.o, i0 = i * SI.s + SI.o; let on = 0, sum = 0; for (let q = 0; q < 4; q++) { sum += SW.a[w0 + q]; if (bi.includes(SI.a[i0 + q])) on += SW.a[w0 + q]; } if (on < .5 * sum) continue;
+          // (only the cloth's outer face, turned out from the middle of the body: a hem's or a waistband's inside, turned in, had counted a
+          // hand in front of it as under the cloth)
+          const n0 = i * NA0.s + NA0.o; if ((NA0.a[n0] * x * sx + NA0.a[n0 + 2] * z) * NA0.k < .25 * Math.hypot(x, z)) continue;
+          K.ids.push(i);
+        }
+        K.i = end; if (end < n) return null;
+        const isLegs = i => !known || WE[i] === 2;
+        K.legs = Int32Array.from(K.ids.filter(isLegs)); K.over = Int32Array.from(K.ids.filter(i => !isLegs(i))); K.ids = null; K.done = true;
+      }
+      if (!K.legs.length && !K.over.length) return null;
+      const S = PKS[sd] ||= { legs: { P: null, N: null, grid: new Map(), at: surfAt }, over: { P: null, N: null, grid: new Map(), at: surfAt } };
+      // (skinned as three does: the mesh's world x bindMatrixInverse x the sum of weight x boneWorld x boneInverse, x bindMatrix; the
+      // outer two are the same for every bone, so each bone's whole matrix is made once and the weights sum those)
+      const P = raw(g.attributes.position), NA = raw(g.attributes.normal), SI = raw(g.attributes.skinIndex), SW = raw(g.attributes.skinWeight), bm = [];
+      B.hips.updateWorldMatrix(true, true);   // (the legs as posed this frame: the rig sets the bones and leaves their matrices for the draw)
+      const world = new Matrix4().multiplyMatrices(m.matrixWorld, m.bindMatrixInverse);
+      const boneM = b => bm[b] ||= new Matrix4().multiplyMatrices(sk.bones[b].matrixWorld, sk.boneInverses[b]).premultiply(world).multiply(m.bindMatrix).elements;
+      for (const k of ['legs', 'over']) { const ids = K[k], T = S[k]; skinIn(T, ids, P, NA, SI, SW, boneM); }
+      return S;
+    };
+    // (the points, skinned, into a surface)
+    const skinIn = (T, ids, P, NA, SI, SW, boneM) => {
+      if (T.P?.length !== ids.length * 3) { T.P = new Float32Array(ids.length * 3); T.N = new Float32Array(ids.length * 3); }
+      T.grid.clear(); const S = T;
+      for (let n = 0; n < ids.length; n++) {
+        const i = ids[n], d = sm.elements, w0 = i * SW.s + SW.o, i0 = i * SI.s + SI.o; d.fill(0);
+        let ws = 0; for (let q = 0; q < 4; q++) ws += SW.a[w0 + q];
+        for (let q = 0; q < 4; q++) { const wq = SW.a[w0 + q] / (ws || 1); if (wq <= 0) continue; const e = boneM(SI.a[i0 + q]); for (let r = 0; r < 16; r++) d[r] += e[r] * wq; }
+        const p0 = i * P.s + P.o, n0 = i * NA.s + NA.o;
+        sv.set(P.a[p0], P.a[p0 + 1], P.a[p0 + 2]).multiplyScalar(P.k).applyMatrix4(sm); sn.set(NA.a[n0], NA.a[n0 + 1], NA.a[n0 + 2]).transformDirection(sm);
+        S.P[n * 3] = sv.x; S.P[n * 3 + 1] = sv.y; S.P[n * 3 + 2] = sv.z; S.N[n * 3] = sn.x; S.N[n * 3 + 1] = sn.y; S.N[n * 3 + 2] = sn.z;
+        const key = cellKey(Math.floor(sv.x / CELL), Math.floor(sv.y / CELL), Math.floor(sv.z / CELL)); let l = S.grid.get(key); if (!l) S.grid.set(key, l = []); l.push(n);
+      }
+    };
+    const cellKey = (x, y, z) => x * 73856093 ^ y * 19349663 ^ z * 83492791;
+    function surfAt(p, miss, r = .06, below = false) {
+      const cx = Math.floor(p.x / CELL), cy = Math.floor(p.y / CELL), cz = Math.floor(p.z / CELL), s = Math.ceil(r / CELL); let best = -1, bd = r * r;
+      for (let a = -s; a <= s; a++) for (let b = -s; b <= s; b++) for (let c = -s; c <= s; c++) {
+        const l = this.grid.get(cellKey(cx + a, cy + b, cz + c)); if (!l) continue;
+        for (const n of l) { const d = (this.P[n * 3] - p.x) ** 2 + (this.P[n * 3 + 1] - p.y) ** 2 + (this.P[n * 3 + 2] - p.z) ** 2; if (d < bd) { bd = d; best = n; } }
+      }
+      if (best < 0) return miss;
+      if (below && p.y < this.P[best * 3 + 1] - .01) return Math.max(.005, this.P[best * 3 + 1] - p.y);   // (below a hem: out in the open, as far out as it is below)
+      return (p.x - this.P[best * 3]) * this.N[best * 3] + (p.y - this.P[best * 3 + 1]) * this.N[best * 3 + 1] + (p.z - this.P[best * 3 + 2]) * this.N[best * 3 + 2];
+    }
     // the distance from the segment p..q to the line through a along the unit direction d
     const lineGap = (p, q, a, d) => {
       const ux = q.x - p.x, uy = q.y - p.y, uz = q.z - p.z, wx = p.x - a.x, wy = p.y - a.y, wz = p.z - a.z, uu = ux * ux + uy * uy + uz * uz, ud = ux * d.x + uy * d.y + uz * d.z, uw = ux * wx + uy * wy + uz * wz, dw = d.x * wx + d.y * wy + d.z * wz, den = uu - ud * ud;

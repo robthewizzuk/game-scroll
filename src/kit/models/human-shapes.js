@@ -490,9 +490,12 @@ const trunkBones = a => {
       const f = part === 'boot' ? 1 - ss(.07, .15, y) : 0, uk = cl01(.5 + (y - .52) / .19 + RIPPLE * ham(ax, y, z) * Math.max(-1, Math.min(1, (y - .52) / .02))), sh = 1 - ss(0, .5, uk), th = ss(.5, 1, uk);
       out.push(['foot' + sd, f], ['shin' + sd, (1 - f) * sh], ['knee' + sd, (1 - f) * (1 - sh - th)]);
       if (th > 0) {
-        // (the seat and the top of a thigh go with the leg by the same measure, whichever shape a place is on; between the legs it all stays with the hips)
-        const in0 = ss(.015, .07, ax), uh = cl01((.99 - y) / .2 + RIPPLE * lap(ax, y, z) * Math.max(-1, Math.min(1, (.955 - y) / .02))) * (in0 + (1 - in0) * ss(.82, .76, y)), hp = 1 - ss(0, .5, uh), lg = ss(.5, 1, uh);
-        out.push(['hips', th * hp], ['hip' + sd, th * (1 - hp - lg)], ['leg' + sd, th * lg]);
+        // (the seat and the top of a thigh go with the leg by the same measure, whichever shape a place is on; between the legs in front it
+        // all stays with the hips. Behind, down the middle of the seat, it goes with both legs, half and half at the seam: left with the
+        // hips there, it stayed put as the legs came up to sit, the seat of the trousers a tongue under the hem of a top that went with them)
+        const bk = ss(-.02, -.07, z) * ss(.76, .84, y), in0 = ss(.015, .07, ax), in1 = in0 + (1 - in0) * bk;
+        const uh = cl01((.99 - y) / .2 + RIPPLE * lap(ax, y, z) * Math.max(-1, Math.min(1, (.955 - y) / .02))) * (in1 + (1 - in1) * ss(.82, .76, y)), hp = 1 - ss(0, .5, uh), lg = ss(.5, 1, uh), o = bk * .5 * (1 - ss(0, .05, ax));
+        out.push(['hips', th * hp], ['hip' + sd, th * (1 - hp - lg)], ['leg' + sd, th * lg * (1 - o)], ['leg' + (sd === 'L' ? 'R' : 'L'), th * lg * o]);
       }
       return out;
     }
