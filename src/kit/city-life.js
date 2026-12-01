@@ -12,6 +12,7 @@
 
 import { POSES } from './poses.js';
 import { Reactions } from './reactions.js';
+import { temperOf } from './manner.js';
 import { phoneClass, speed } from './speed.js';
 import { ConeGeometry, CylinderGeometry, DoubleSide, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -316,16 +317,30 @@ export function leanBody(body) {
 const own = (p, k) => { let a = (p.id * 2654435761 + k * 40503) >>> 0; a = Math.imul(a ^ (a >>> 15), a | 1); a ^= a + Math.imul(a ^ (a >>> 7), a | 61); return ((a ^ (a >>> 14)) >>> 0) / 4294967296; };
 export function habitsOf(p) {
   const r = own(p, 1), thing = r < .2 ? 'phone' : r < .3 ? 'cup' : r < .42 ? 'tote' : r < .47 ? 'shopping' : null;
-  const hand = carries(p) || own(p, 2) < .35 ? 'L' : 'R', free = hand === 'L' ? 'R' : 'L', s = own(p, 3), w = own(p, 4);
-  const stand = thing === 'phone' && s < .6 ? { name: 'phone', side: hand } : thing === 'cup' && s < .7 ? { name: 'cup', side: hand }
-    : s < .2 ? (thing ? { name: 'pocket', side: free } : { name: 'pockets' }) : s < .38 ? { name: 'pocket', side: free } : !thing && s < .52 ? { name: 'cross' } : !thing && s < .58 ? { name: 'hips' } : null;
-  const walk = thing === 'phone' && w < .3 ? { name: 'phone', side: hand } : w < .12 && !thing ? { name: 'pockets' } : w < .24 ? { name: 'pocket', side: free } : null;
-  return { thing, hand, stand, walk };
+  const hand = carries(p) || own(p, 2) < .35 ? 'L' : 'R', free = hand === 'L' ? 'R' : 'L', T = temperOf('city' + p.id);
+  const o = T.outgoing - .5, n = T.nervy - .5, d = T.tidy - .5, w = T.warm - .5;
+  // (by their temper: a nervy or shy person keeps the hands in pockets or the arms folded, an outgoing one stands hands on hips, a
+  // tidy one stands with the arms down; a shy one reads the phone)
+  const pick = (u, opts) => { let sum = 0; for (const [, v] of opts) sum += Math.max(0, v); let x = u * sum; for (const [g, v] of opts) if ((x -= Math.max(0, v)) < 0) return g; return null; };
+  const stand = pick(own(p, 3), [
+    [thing === 'phone' ? { name: 'phone', side: hand } : thing === 'cup' ? { name: 'cup', side: hand } : null, thing === 'phone' ? 1.5 - 1.2 * o : thing === 'cup' ? 2.3 : 0],
+    [thing ? null : { name: 'pockets' }, thing ? 0 : .2 + .3 * n - .2 * o],
+    [{ name: 'pocket', side: free }, .18 + .15 * n - .1 * d],
+    [thing ? null : { name: 'cross' }, thing ? 0 : .14 + .25 * n - .2 * w],
+    [thing ? null : { name: 'hips' }, thing ? 0 : .06 + .2 * o],
+    [null, .42 + .4 * d]]);
+  const walk = pick(own(p, 4), [
+    [thing === 'phone' ? { name: 'phone', side: hand } : null, thing === 'phone' ? .45 - .3 * o : 0],
+    [thing ? null : { name: 'pockets' }, thing ? 0 : .12 + .2 * n - .1 * o],
+    [{ name: 'pocket', side: free }, .12 + .1 * n],
+    [null, .76 + .3 * d + .2 * o]]);
+  return { thing, hand, stand, walk, temper: T };
 }
 const THING_COL = { phone: ['#1c1d22', '#d8d8dc', '#2a3a5a', '#8a2a3a'], cup: ['#f1eee6', '#f1eee6', '#2a2a2a'], tote: ['#d9d2c0', '#2a3040', '#7a2a2a', '#c8b48a'], shopping: ['#b48a5c', '#f0efe8'] };
 /** A full person given what they carry (habitsOf): kept on the person's full record for the stances in fullStep. */
 export function kitOut(body, p) {
   const h = habitsOf(p);
+  if (body.rig?.manner) body.rig.manner.temper = h.temper;   // (the same temper as their habits: it sets how they walk, fidget and breathe)
   if (h.thing && body.carry) { const cols = THING_COL[h.thing]; body.carry(h.thing, { hand: h.hand, colour: cols[Math.floor(own(p, 5) * cols.length)] }); }
   return h;
 }

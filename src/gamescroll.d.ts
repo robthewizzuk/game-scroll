@@ -2260,6 +2260,11 @@ export interface LiveFaceT extends FaceT {
   readonly yaw: number; readonly pitch: number;
   /** The nostrils widen a little on each breath (true); false stills them. */
   breathe: boolean;
+  /** Blood in the face, 0..1 (a real face's skin draws it, on WebGPU): flushed cheeks, nose and ears, coming on over a second or two and going over a few
+   *  (shy, caught out, furious). Anger flushes by itself, and so does hard work (the breath's puff, over half a minute, with a sweat sheen). */
+  flush: number;
+  /** Pale, 0..1: the red gone from the face (fear does it by itself). */
+  pale: number;
 }
 /** Thousands of flockers: on the graphics chip (WebGPU compute) where the phone can, else the CPU. */
 export declare class Swarm {
@@ -4533,7 +4538,11 @@ export interface RigT {
    * 'proud' | 'sad' | 'limp' (side: the leg that hurts, 'L' or 'R'), or { tired: .5, limp: 1 }, eased in over a second; null for none. A mood
    * changes how a person walks at the speed you give: slow a tired or hurt person yourself. amount: 0 the walk as drawn, 1 a person's own.
    */
-  manner?: { mood: string | Record<string, number> | null; side: 'L' | 'R'; amount: number; readonly pace: number; readonly limp: number; reset(): void } | null;
+  manner?: { mood: string | Record<string, number> | null; side: 'L' | 'R'; amount: number; readonly pace: number; readonly limp: number; reset(): void;
+    /** The person's temper (each 0..1, .5 the middle; from the seed): how big, quick and steady they move, fidget and breathe. Set some of it to change them; the rest is kept. */
+    temper: Partial<Record<'outgoing' | 'nervy' | 'tidy' | 'warm' | 'curious', number>>;
+    /** Laban's Efforts from the temper, each -1..1: space (direct +), weight (strong +), time (sudden +), flow (bound +). */
+    readonly effort: { space: number; weight: number; time: number; flow: number } } | null;
   /**
    * Momentum between moves (gs.models.human people; on by itself): a new move begins at once and takes up what the body was doing. How far each joint was
    * from where the new move has it, and how fast it was turning, die away smoothly in about the fade asked for, so a limb in mid swing swings on a

@@ -147,6 +147,9 @@ export function envFrom(r, scene, { size = 256, blur = .03 } = {}) {
   return pm.fromScene(scene, blur, .1, ENV_FAR, { size });
 }
 
+// The light a real face's skin scatters (FleshModel.finish), for the screen's pass that carries it on under the skin (skinStage), and
+// whether that pass is on this frame (a uniform: the pre-integrated reach is cut back while it is, without building the material again)
+const SKIN_DIFF = TSL.property('vec3', 'gsSkinDiff'), SKIN_SCATTER = uniform(0);
 // Light through thin flesh (pbr's sss with `thin`: a person's skin). Two things on top of the usual light, both only where the
 // mesh says it is thin (F.thin 0..1, measured when it was sculpted): the far side lit, glowing through wherever you look from
 // (an ear with the sun behind it), and three's own term, brighter still seen straight against the light.
@@ -154,6 +157,8 @@ export function envFrom(r, scene, { size = 256, blur = .03 } = {}) {
 // the skull is behind an ear, and a shadow map is too coarse to tell an ear from the head a centimetre behind it).
 class FleshModel extends PhysicalLightingModel {
   constructor(m, F) { super(m.useClearcoat, m.useSheen, m.useIridescence, m.useAnisotropy, m.useTransmission, m.useDispersion); this.F = F; }
+  // (real skin: the light it scatters, direct and from round about, left for the screen's pass that carries it on under the skin, skinStage)
+  finish(builder) { super.finish(builder); if (this.F.skin) { const R = builder.context.reflectedLight; SKIN_DIFF.assign(R.directDiffuse.add(R.indirectDiffuse)); } }
   direct(input, builder) {
     const { lightDirection, lightColor, reflectedLight } = input, F = this.F;
     if (input.lightNode?.light?.userData.gsFill) {   // (HDView.faceLight: a film crew's fill lights skin softly, as a big source does, and puts no shine
@@ -179,7 +184,7 @@ class FleshModel extends PhysicalLightingModel {
   skin({ lightDirection: L, lightColor, reflectedLight }) {
     const F = this.F, nG = normalViewGeometry, lg = nG.dot(L), ld = normalView.dot(L), nl = vec3(lg, mix(lg, ld, .45), ld);
     const curve = length(fwidth(nG)).div(max(length(fwidth(positionView)), 1e-6));   // (1 / metres: a nose's tip is about 150, a cheek 20)
-    const w = vec3(.62, .27, .14).mul(curve.mul(.02).clamp(.35, 1)).mul(F.wrap);
+    const w = vec3(.62, .27, .14).mul(curve.mul(.02).clamp(.35, 1)).mul(F.wrap).mul(SKIN_SCATTER.mul(-.55).add(1));   // (less where skinStage carries the light on itself)
     const d = nl.add(w).div(w.add(1)).saturate(), lit = pow(d, w.add(1));   // (lit side as Lambert's; the reach past the edge in a tail, red's longest)
     const H = L.add(positionViewDirection).normalize(), fr = F_Schlick({ f0: specularColor, f90: specularF90, dotVH: positionViewDirection.dot(H).saturate() });
     reflectedLight.directDiffuse.addAssign(lit.mul(lightColor).mul(BRDF_Lambert({ diffuseColor: diffuseContribution })).mul(fr.oneMinus()));
@@ -331,7 +336,21 @@ export const gpuMaterials = {
         // (and less of it where the skin is dry, and where the pores are too small to see: a pore's hollow shines little, so as they blur into
         // the surface it is their average that shows, a duller sheen. Kept at full strength, a dark face read as plastic, one smooth sheen)
         m.specularIntensityNode = D.g.mul(.4).add(.72).mul(float(1).sub(spread.div(.18).mul(.25)));
+        // blood in the face (human-face.js gsFlush: x a blush, y hard work, z fear): redder where small vessels lie near the surface and fill
+        // first, the cheeks, the nose, the ears (the thin parts), the chin and the forehead; after hard work the whole face a little, and the
+        // forehead and nose shine with sweat; pale, less red all over. Where on the face from the paint's own coordinates (human-paint.js faceUV; faceSpan: its x1, y0, y1)
+        const fl = uniform(new Vector4()).onObjectUpdate(({ object }) => lookOf(object)?.gsFlush ?? NO_WRINKLE);
+        const SPAN = gm.userData.faceSpan || [.08, -.125, .085], fx = u1.x.mul(SPAN[0]), fy = u1.y.mul(SPAN[2] - SPAN[1]).add(SPAN[1]), blob = (cx, cy, r) => exp(fx.sub(cx).mul(fx.sub(cx)).add(fy.sub(cy).mul(fy.sub(cy))).div(-r * r));
+        const cheek = blob(.036, -.032, .02), nose = blob(0, -.036, .012), chin = blob(0, -.1, .016), ears = smoothstep(.3, .7, at.x).mul(select(u1.x.greaterThan(.99), float(1), float(0))).mul(smoothstep(-.07, -.05, fy)).mul(smoothstep(.05, .03, fy));   // (thin, at the side, as high as the face: not a thin finger)
+        const brow = smoothstep(.02, .04, fy).mul(smoothstep(.085, .07, fy)).mul(smoothstep(.06, .04, fx));
+        const red = fl.x.mul(cheek.add(nose.mul(.6)).add(ears.mul(.8)).add(chin.mul(.3)).add(brow.mul(.25)))
+          .add(fl.y.mul(cheek.mul(.9).add(nose.mul(.7)).add(ears.mul(.7)).add(brow.mul(.5)).add(chin.mul(.4)).add(.15))).min(1);
+        // (less of it the darker the skin, as the paint's own redness: melanin over the vessels hides more of them)
+        const lum = dot(materialColor.rgb.mul(vertexColor().rgb), vec3(.3, .59, .11)), seen = smoothstep(.04, .16, lum).mul(.55).add(.45), rd = red.mul(seen), pale = fl.z.mul(cheek.mul(.5).add(.5));
+        m.colorNode = vec4(materialColor.rgb.mul(vec3(rd.mul(.03).add(1).sub(pale.mul(.18)), rd.mul(-.2).add(1).sub(pale.mul(.04)), rd.mul(-.16).add(1).add(pale.mul(.02)))), materialColor.a);
+        m.specularIntensityNode = m.specularIntensityNode.mul(fl.y.mul(brow.add(nose.mul(.6)).add(.15)).mul(.4).add(1));
       }
+      if (S.skin) m.gsSkin = true;
       m.setupLightingModel = function () { return new FleshModel(this, F); };
       // what light comes through throws no shadow: an ear would shade its own far side, where the light comes out
       // (a face turned from the light is tested against itself in the shadow map, and the map's own grain shows)
@@ -3059,6 +3078,52 @@ export function plainShadows(r) {
     return p;
   };
 }
+/* ---------- light carried on under real skin (screen-space subsurface scattering) ---------- */
+// Light goes into skin and comes out a little way off, red furthest: millimetres. FleshModel's pre-integrated term gives that at a
+// light's edge, where the surface turns; what it can't give is the light carried across what is small and flat: the pores and fine
+// lines lit in each pixel's own light, a shadow's edge hard where it falls across a cheek, the light under a nose or round a lip. So,
+// as the films' and the big engines' skin does (Jimenez and others, "Separable Subsurface Scattering", 2015; d'Eon and Luebke's
+// measured profile, GPU Gems 3 ch. 14, six Gaussians), each skin pixel's scattered light is spread over the skin round it on the
+// screen, as far as millimetres are on the screen at its depth, in two passes (across, then down), each colour by its own reach.
+// It follows the surface: a pixel much nearer or further (the nose's side against the cheek behind it) or not skin keeps its own.
+// The shine stays where it is: only the scattered light moves (lit - its own scattered light + the spread one).
+// d'Eon and Luebke's six (variance, mm^2; weight red, green, blue)
+const SKIN_GAUSS = [[.0064, [.233, .455, .649]], [.0484, [.1, .336, .344]], [.187, [.118, .198, 0]], [.567, [.113, .007, .007]], [1.99, [.358, .004, 0]], [7.41, [.078, 0, 0]]];
+const SKIN_TAPS = [0, .3, .7, 1.2, 1.9, 2.9, 4.2, 6];   // (mm out from the pixel, each way: closer in, where the blue and green are)
+/** The spread's taps: [mm, [r, g, b] weight each way]; each colour's weights over both sides sum to 1 (pure: tests). */
+export function skinKernel(taps = SKIN_TAPS) {
+  const prof = r => SKIN_GAUSS.reduce((a, [v, w]) => { const g = Math.exp(-r * r / (2 * v)) / Math.sqrt(2 * Math.PI * v); return a.map((x, i) => x + w[i] * g); }, [0, 0, 0]);
+  const K = taps.map((r, i) => { const lo = i ? (taps[i - 1] + r) / 2 : -taps[1] / 2, hi = i < taps.length - 1 ? (taps[i + 1] + r) / 2 : r + (r - taps[i - 1]) / 2; return [r, prof(r).map(x => x * (hi - lo))]; });
+  const sum = [0, 1, 2].map(c => K.reduce((a, [r, w]) => a + w[c] * (r ? 2 : 1), 0));
+  return K.map(([r, w]) => [r, w.map((x, c) => x / sum[c])]);
+}
+function skinStage(ch, sp, colT) {
+  const D = sp.getTextureNode('gsSkin'), dT = sp.getTextureNode('depth'), C = colT, K = skinKernel();
+  const U = ch.skinU ||= { mm: uniform(new Vector2()), nf: uniform(new Vector2(.1, 1000)), reach: uniform(1) };
+  SKIN_SCATTER.value = 1;
+  const zAt = q => perspectiveDepthToViewZ(fwdDepth(dT.sample(q).x), U.nf.x, U.nf.y).negate();
+  // one way (dir: across or down): what reached this pixel from the skin either side; non-skin and other surfaces lend it its own
+  // (worked out only where there is skin: the rest of the screen reads its own pixel and goes on)
+  const spread = (src, dir) => Fn(() => {
+    const q = uv(), c = src.sample(q).toVar(), acc = c.rgb.toVar();
+    If(c.a.greaterThan(.004), () => {
+      const z = zAt(q).toVar(), step = vec2(dir).mul(U.mm).mul(U.reach).div(max(z, 1e-3)).toVar();
+      acc.mulAssign(vec3(...K[0][1]));
+      for (const [r, w] of K.slice(1)) for (const sg of [-1, 1]) {
+        const p = q.add(step.mul(r * sg)), t = src.sample(p), off = abs(zAt(p).sub(z)), keep = t.a.oneMinus().max(off.div(r * .002 + .002).saturate());
+        acc.addAssign(mix(t.rgb, c.rgb, keep).mul(vec3(...w)));
+      }
+    });
+    return vec4(acc, c.a);
+  })();
+  const pic = { type: HalfFloatType, depthBuffer: false };
+  ch.skinA = rtt(spread(D, [1, 0]), 1, 1, pic); ch.skinA.renderTarget.gsPart = 'skin';
+  const across = ch.skinA;
+  const both = spread(across, [0, 1]);
+  ch.skinB = rtt(Fn(() => { const c = C.sample(uv()), own = D.sample(uv()), out = both; return vec4(c.rgb.sub(own.rgb).add(out.rgb).max(0), c.a); })(), 1, 1, pic);
+  ch.skinB.renderTarget.gsPart = 'skin';
+  return ch.skinB;
+}
 const VOL_MAX = 48, MB_N = 8;   // (hd3d.js VOL_MAX and MB_N)
 export class GpuChain {
   constructor(r, scene, cam, clear) {
@@ -3106,12 +3171,12 @@ export class GpuChain {
     // gs.fx3d's screen effects (hd3d-gpu-fx.js): the slots they take in the chain, and reflections (v.reflect())
     this.fxSlots = []; this.fxR = []; this.fxN = []; this.fxK = 1; this.xKey = ''; this.reflOn = false; this.tracer = null;
   }
-  build(aoOn, smooth, msaa, s2 = false, dofOn = false, shaftsOn = false, live = false, s1 = false, volOn = false, mbOn = false, mrtOn = false, tone = 'aces', lutOn = false, oitOn = false, flareOn = false, giOn = false, spreadOn = false, dropsOn = false, lensOn = false, filmOn = false) {
-    const key = `${aoOn}|${smooth}|${msaa}|${this.clear}|${s2}|${dofOn}|${shaftsOn}|${live}|${s1}|${volOn}|${mbOn}|${mrtOn}|${tone}|${lutOn}|${oitOn}|${flareOn}|${giOn}|${spreadOn}|${dropsOn}|${lensOn}|${filmOn}|${halfKey()}|${this.aoBack}|${SHARE.on}|${HDR_SMALL.on}`;
+  build(aoOn, smooth, msaa, s2 = false, dofOn = false, shaftsOn = false, live = false, s1 = false, volOn = false, mbOn = false, mrtOn = false, tone = 'aces', lutOn = false, oitOn = false, flareOn = false, giOn = false, spreadOn = false, dropsOn = false, lensOn = false, filmOn = false, skinOn = false) {
+    const key = `${aoOn}|${smooth}|${msaa}|${this.clear}|${s2}|${dofOn}|${shaftsOn}|${live}|${s1}|${volOn}|${mbOn}|${mrtOn}|${tone}|${lutOn}|${oitOn}|${flareOn}|${giOn}|${spreadOn}|${dropsOn}|${lensOn}|${filmOn}|${skinOn}|${halfKey()}|${this.aoBack}|${SHARE.on}|${HDR_SMALL.on}`;
     const TM = TONE[tone] ?? ACESFilmicToneMapping;
     if (key === this.key) return;
     // (for the frame lab: what changed since the chain was last built, when it is built again)
-    const NAMES = ['ao', 'smooth', 'msaa', 'clear', 'sgsr2', 'depth of field', 'shafts', 'live', 'sgsr1', 'volumetric light', 'motion blur', 'motion pictures', 'tone', 'lut', 'oit', 'flare', 'bounce light', 'spread', 'lens drops', 'lens', 'half', 'ao on bounce'];
+    const NAMES = ['ao', 'smooth', 'msaa', 'clear', 'sgsr2', 'depth of field', 'shafts', 'live', 'sgsr1', 'volumetric light', 'motion blur', 'motion pictures', 'tone', 'lut', 'oit', 'flare', 'bounce light', 'spread', 'lens drops', 'lens', 'film', 'skin', 'half', 'ao on bounce'];
     if (this.builtKey) {
       const a = this.builtKey.split('|'), b = key.split('|'), why = NAMES.filter((n, i) => a[i] !== b[i]);
       if (this.builtX !== this.xKey) why.push('screen effects or reflections');
@@ -3123,7 +3188,8 @@ export class GpuChain {
     for (const t of [this.volT, this.baseT, this.mbT]) t?.renderTarget?.dispose();
     this.giN?.dispose?.(); this.giT?.renderTarget?.dispose(); this.giN = this.giT = null;
     for (const k of ['spAO', 'spVol', 'spGI', 'lensN']) { this[k]?.dispose(); this[k] = null; }
-    this.spread = '';
+    for (const t of [this.skinA, this.skinB]) t?.renderTarget?.dispose(); this.skinA = this.skinB = null;
+    this.spread = ''; this.skinOn = false;
     this.aoN = this.dnN = this.dnT = this.bloomN = this.s2 = this.s1 = this.dofT = this.shM = this.shB = this.volT = this.baseT = this.mbT = null;
     fxDispose(this); reflDispose(this); TR?.traceDispose(this);
     // v.oit: three's weighted blended order-independent transparency (McGuire and Bavoil) in place of the plain
@@ -3152,6 +3218,10 @@ export class GpuChain {
     // (ray traced, hd3d-gpu-trace.js: each pixel's own mirror colour and smoothness, and whether the traced level holds the thing)
     const reflOn = aoOn && this.reflOn && fit >= (giOn ? 2 : 1), tr = reflOn ? this.tracer : null;
     if (reflOn) nrm.gsRefl = tr ? new PerMaterial(m => drawnOver(m) ? vec4(0) : TR.tracedMRT(m)) : new PerMaterial(m => drawnOver(m) ? vec4(0) : reflMRT(m));
+    // light carried on under real skin (skinOn: computers, high and ultra): one more picture, the light each skin pixel scatters, and
+    // where there is skin (left out first when the bytes run short)
+    this.skinOn = skinOn = !!skinOn && aoOn && fit >= 1 + (giOn ? 1 : 0) + (reflOn ? 1 : 0);
+    if (skinOn) nrm.gsSkin = new PerMaterial(m => drawnOver(m) ? vec4(0) : m.gsSkin ? vec4(SKIN_DIFF, 1) : vec4(0));
     // (motion blur alone: velocity for each thing's own move; see-through things leave the motion behind them, as motionMRT's do)
     const pics = mrtOn ? motionMRT(nrm) : mbOn ? ownBlend(mrt({ output, velocity: new PerMaterial(m => seeThrough(m) ? vec4(0) : vec4(velocity, 0, 1)), ...nrm }), ['velocity']) : aoOn ? mrt({ output, ...nrm }) : null;
     if (pics) { sp.setMRT(ownBlend(pics, Object.keys(nrm))); slimPictures(sp, { normals: !!nrm.normal, motion: mrtOn || mbOn, mask: mrtOn }); }
@@ -3197,6 +3267,7 @@ export class GpuChain {
     // follows things that move by themselves where the scene draws its motion)
     this.trRegen = tr && this.regenOn ? { vel: mrtOn || mbOn ? sp.getTextureNode('velocity') : null } : null;
     if (reflOn) colT = tr ? TR.traceStage(this, sp, colT, tr) : reflStage(this, sp, colT);
+    if (skinOn) colT = skinStage(this, sp, colT);
     let lit = colT.rgb, aoF = float(1);
     if (aoOn) {
       this.aoN = ao(sp.getTextureNode('depth'), this.nrmN, this.cam);
@@ -3479,7 +3550,7 @@ export class GpuChain {
     const fx = !this.clear && o.ao > 0;
     this.aoBack = fx && o.aoBack !== false;
     this.s2Net = o.s2Net || null;
-    this.build(fx, !!o.smooth && !f, o.msaa, f ? (o.s2Plain ? 'plain' : (o.s2Net ? 'net:' + o.s2Net.id : 'hand') + '#' + s2Shape(f.fsr)) : false, !this.clear && !!o.dofOn, !this.clear && !!o.shaftsOn, live, s1, !this.clear && !!o.volOn, !this.clear && !!o.mbOn, !!o.mrt, o.tone, !this.clear && !!o.lut, !this.clear && !!o.oit, !this.clear && !!o.flare, fx && o.gi ? o.gi.kind : false, fx && o.spread ? o.spread : false, !this.clear && !!o.drops, fx && !!o.lensOn, !this.clear && !!o.film && o.bloom > 0 && o.bloomScale > 0 && (o.film.halation > 0 || o.film.streaks > 0));
+    this.build(fx, !!o.smooth && !f, o.msaa, f ? (o.s2Plain ? 'plain' : (o.s2Net ? 'net:' + o.s2Net.id : 'hand') + '#' + s2Shape(f.fsr)) : false, !this.clear && !!o.dofOn, !this.clear && !!o.shaftsOn, live, s1, !this.clear && !!o.volOn, !this.clear && !!o.mbOn, !!o.mrt, o.tone, !this.clear && !!o.lut, !this.clear && !!o.oit, !this.clear && !!o.flare, fx && o.gi ? o.gi.kind : false, fx && o.spread ? o.spread : false, !this.clear && !!o.drops, fx && !!o.lensOn, !this.clear && !!o.film && o.bloom > 0 && o.bloomScale > 0 && (o.film.halation > 0 || o.film.streaks > 0), fx && !!o.skin && !!this.cam.isPerspectiveCamera);
     // (spread over frames: the camera this frame and last, before anything is drawn; stirred when a shadow map was drawn
     // again or the volumetric light's light moved, which change the picture though the camera didn't)
     if (this.spread) {
@@ -3516,6 +3587,9 @@ export class GpuChain {
       const g = o.grade; U.gradeOn.value = g ? 1 : 0;
       if (g) { U.sat.value = g.sat; U.con.value = g.con; U.lo.value.copy(g.lo); U.hi.value.copy(g.hi); }
       if (this.giT) this.giT.setSize(o.w, o.h);
+      SKIN_SCATTER.value = this.skinOn ? 1 : 0;
+      if (this.skinOn) { const P = this.cam.projectionMatrix.elements, S = this.skinU; this.skinA.setSize(o.w, o.h); this.skinB.setSize(o.w, o.h);
+        S.mm.value.set(P[0] * .0005, P[5] * .0005); S.nf.value.set(this.cam.near, this.cam.far); S.reach.value = o.skinReach ?? 1; }
       if (o.gi) { U.giK.value = o.gi.strength; if (o.gi.rebuild && this.giN?.volume) this.giN.needsUpdate = true; }
       U.glare.value = o.glare; U.sunUV.value.set(o.sunUV.x, 1 - o.sunUV.y); U.sunCol.value.copy(o.sunCol); U.aspect.value = o.aspect;
       U.px.value.set(1 / o.w, 1 / o.h);
@@ -3587,7 +3661,7 @@ export class GpuChain {
   }
   dispose() {
     this.lensN?.dispose(); this.lensN = null;
-    this.aoN?.dispose?.(); this.dnN?.dispose?.(); this.dnT?.renderTarget?.dispose(); this.bloomN?.dispose?.(); this.bigN?.dispose?.(); this.s2?.dispose(); this.s1?.dispose(); this.dofT?.renderTarget?.dispose(); this.shM?.renderTarget?.dispose(); this.shB?.renderTarget?.dispose(); for (const t of [this.volT, this.baseT, this.mbT]) t?.renderTarget?.dispose(); this.pp.dispose?.();
+    this.aoN?.dispose?.(); this.dnN?.dispose?.(); this.dnT?.renderTarget?.dispose(); this.bloomN?.dispose?.(); this.bigN?.dispose?.(); this.s2?.dispose(); this.s1?.dispose(); this.dofT?.renderTarget?.dispose(); this.shM?.renderTarget?.dispose(); this.shB?.renderTarget?.dispose(); for (const t of [this.volT, this.baseT, this.mbT, this.skinA, this.skinB]) t?.renderTarget?.dispose(); this.pp.dispose?.();
     fxDispose(this); reflDispose(this); TR?.traceDispose(this);
     this.still?.dispose(); this.liveRT?.dispose(); this.showQ?.material.dispose(); this.still = this.liveRT = this.showQ = null; this.lastColor = null;
     this._bf?.rt.dispose(); this._bf = null;
