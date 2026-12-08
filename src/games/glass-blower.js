@@ -5,6 +5,7 @@
 import gs from '../gamescroll.js';
 const { Feel } = gs.effects, { Ready } = gs.rounds;
 const { sfx, sounds, notes, bed, noise } = gs.sound, { haptic } = gs.device, { clamp, rnd } = gs.util;
+const { sticker } = gs.gfx;
 
 // Fluid height: the vase keeps its size (fair at every height) and slides down into the extra room; the bench and
 // its HUD stay on the bottom edge.
@@ -21,8 +22,25 @@ const by = i => TOP + (i + .5) * BH;
 function make(api) {
   let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
   const OFF = () => (SW - W) / 2;
+  const KN = gs.tweak('Feel', {
+    puffRate: [78, 20, 200, 2, 'how fast a held band puffs out'],
+    coolStart: [8, 3, 20, 0.5, 'seconds before the first vases cool'],
+    coolMin: [2.6, 1, 8, 0.2, 'shortest cooling time later on (s)'],
+    passStart: [36, 10, 80, 1, 'first pass mark (%)'],
+  });
   const feel = new Feel(), ready = new Ready();
-  let r, r0, tgt, heat, coolT, vase, lives, score, phase, showT, hold, spin, crackAt, last, hiss, t, curY;
+  let r, r0, tgt, heat, coolT, vase, made, lives, score, phase, showT, hold, spin, crackAt, last, hiss, t, curY;
+  let picQ = -1, vaseDirty = true, bgGrad = null, pipeGrad = null, glowGrad = null, glowQ = -1;
+  // the glowing vase (shadowBlur + gradient fill) cached as a picture: redrawn only when r moves or heat crosses a 1/16 step
+  const pic = sticker(320, 470, g => {
+    if (!r) return;
+    const qh = picQ / 16, hc = heatCol(qh);
+    g.save(); g.translate(-(CX - 160), -(TOP - 40));
+    g.shadowColor = rgb(hc, .9); g.shadowBlur = 40 * qh;
+    const bg = g.createLinearGradient(CX - 120, 0, CX + 120, 0);
+    bg.addColorStop(0, rgb(mixc(hc, [40, 20, 10], .45))); bg.addColorStop(.5, rgb(mixc(hc, [255, 250, 220], .3 * qh))); bg.addColorStop(1, rgb(mixc(hc, [40, 20, 10], .45)));
+    g.fillStyle = bg; outline(g, r); g.fill(); g.restore();
+  });
 
   function profile() {                                   // a vase: a few control radii eased together
     const k = 4 + (Math.random() * 3 | 0), pts = [rnd(16, 30)];
@@ -33,12 +51,12 @@ function make(api) {
     });
   }
   function newVase() {
-    vase++; phase = 'shape'; heat = 1; crackAt = -1; last = null;
-    coolT = Math.max(2.6, 8 - vase * .5);
+    vase++; phase = 'shape'; heat = 1; crackAt = -1; last = null; vaseDirty = true;
+    coolT = Math.max(KN.coolMin, KN.coolStart - made * .5);   // difficulty follows successes, not attempts
     r0 = Array.from({ length: N }, (_, i) => 10 + 16 * Math.sin(Math.PI * (i + .5) / N) ** .7);
     r = r0.slice(); tgt = profile().map((v, i) => Math.max(v, r0[i] + 12));
   }
-  const pass = () => Math.min(80, 36 + vase * 4);
+  const pass = () => Math.min(80, KN.passStart + made * 4);
   const matchOf = () => {
     let err = 0, span = 0; for (let i = 0; i < N; i++) { err += Math.abs(r[i] - tgt[i]); span += tgt[i] - r0[i]; }
     return clamp(1 - err / Math.max(1, span), 0, 1);
@@ -48,7 +66,7 @@ function make(api) {
     phase = 'show'; showT = 1.7; hold = null;
     const pts = crackAt >= 0 ? 0 : Math.round(matchOf() * 100); last = pts;
     if (crackAt < 0 && pts >= pass()) {
-      score += pts; api.score(score);
+      made++; score += pts; api.score(score);
       feel.coin(CX, TOP + 60, { color: '#ffd27a', text: pts + '%', pitch: .8 + pts / 200 });
       notes(pts >= 85 ? 'C5 E5 G5 C6' : pts >= 65 ? 'C5 E5 G5' : 'C5 E5', { len: .07 });
       haptic(pts >= 85 ? 'success' : 'medium');
@@ -57,7 +75,7 @@ function make(api) {
     }
     lives--; feel.hurt(CX, (TOP + BOT) / 2);
     if (crackAt < 0) { sounds.sad(); feel.juice.pop(CX, TOP + 60, `UNDER ${pass()}%`, { color: '#ff9a7a', size: 22 }); }
-    if (lives <= 0) { feel.lose(); phase = 'end'; api.over(); }
+    if (lives <= 0) { feel.lose(); phase = 'end'; hiss?.stop(); hiss = null; api.over(); }
   }
   function crack(i) {
     crackAt = i; sounds.shatter(); haptic('error'); feel.juice.shake(8);
@@ -65,13 +83,13 @@ function make(api) {
     feel.juice.pop(CX, by(i) - 30, 'CRACK!', { color: '#ff6b5a', size: 28 });
     finish();
   }
-  function outline(c, rad, k = 1) {                       // the mirrored profile as one smooth path
-    const L = rad.map((v, i) => [CX - v * k, by(i)]), R = rad.map((v, i) => [CX + v * k, by(i)]).reverse();
+  function outline(c, rad, k = 1) {                       // the mirrored profile as one smooth path, no point arrays
+    const lx = i => CX - rad[i] * k, rx = i => CX + rad[i] * k;
     c.beginPath(); c.moveTo(CX - rad[0] * k * .8, TOP - 4);
-    for (let i = 0; i < N - 1; i++) c.quadraticCurveTo(L[i][0], L[i][1], (L[i][0] + L[i + 1][0]) / 2, (L[i][1] + L[i + 1][1]) / 2);
+    for (let i = 0; i < N - 1; i++) c.quadraticCurveTo(lx(i), by(i), (lx(i) + lx(i + 1)) / 2, (by(i) + by(i + 1)) / 2);
     const b = rad[N - 1] * k;
-    c.lineTo(L[N - 1][0], L[N - 1][1]); c.bezierCurveTo(CX - b, BOT + b * .35, CX + b, BOT + b * .35, R[0][0], R[0][1]);
-    for (let i = 0; i < N - 1; i++) c.quadraticCurveTo(R[i][0], R[i][1], (R[i][0] + R[i + 1][0]) / 2, (R[i][1] + R[i + 1][1]) / 2);
+    c.lineTo(lx(N - 1), by(N - 1)); c.bezierCurveTo(CX - b, BOT + b * .35, CX + b, BOT + b * .35, rx(N - 1), by(N - 1));
+    for (let i = N - 1; i > 0; i--) c.quadraticCurveTo(rx(i), by(i), (rx(i) + rx(i - 1)) / 2, (by(i) + by(i - 1)) / 2);
     c.lineTo(CX + rad[0] * k * .8, TOP - 4); c.closePath();
   }
 
@@ -79,19 +97,19 @@ function make(api) {
     resize(w, h) { SW = w;
       const top0 = TOP; layout(h); const d = TOP - top0;
       if (curY != null) curY += d; if (hold) hold.y += d;
+      bgGrad = null; glowGrad = null; vaseDirty = true;
     },
-    reset() { hiss?.stop(); hiss = null; vase = 0; lives = 3; score = 0; hold = null; spin = 0; t = 0; curY = (TOP + BOT) / 2; newVase(); feel.clear(); ready.reset(); },
+    reset() { hiss?.stop(); hiss = bed({ vol: 0, from: 2600, filter: 'highpass' }); vase = 0; made = 0; lives = 3; score = 0; hold = null; spin = 0; t = 0; curY = (TOP + BOT) / 2; newVase(); feel.clear(); ready.reset(); },
     update(dt) {
       feel.update(dt); t += dt; spin += dt * (2 + heat * 4);
-      if (!hiss) hiss = bed({ vol: 0, from: 2600, filter: 'highpass' });
       const puffing = phase === 'shape' && hold && heat > 0 && ready.playing;
-      hiss.set({ vol: puffing ? .02 + heat * .04 : 0, from: 1800 + heat * 1600 }, .08);
+      hiss?.set({ vol: puffing ? .02 + heat * .04 : 0, from: 1800 + heat * 1600 }, .08);
       if (feel.frozen || !ready.update(dt)) return;
       if (phase === 'show') { showT -= dt; if (showT <= 0) newVase(); return; }
       if (phase !== 'shape') return;
       heat = Math.max(0, heat - dt / coolT);
       if (puffing) {
-        const b = (hold.y - TOP) / BH - .5, rate = 78 * Math.sqrt(heat);
+        const b = (hold.y - TOP) / BH - .5, rate = KN.puffRate * Math.sqrt(heat); vaseDirty = true;
         for (let j = 0; j < N; j++) {
           const w = Math.exp(-((j - b) ** 2) / 5.2); r[j] += rate * w * dt;
           if (r[j] > tgt[j] + 5) { crack(j); return; }
@@ -104,22 +122,20 @@ function make(api) {
     fx(dt) { feel.update(dt); spin += dt * 2; hiss?.set({ vol: 0 }, .1); },
     draw(c) {
       c.save(); c.translate(OFF(), 0);
-      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#1c100c'); g.addColorStop(1, '#2e1610'); c.fillStyle = g; c.fillRect(-OFF(), 0, SW, H);
-      const hc = heatCol(heat), mid = (TOP + BOT) / 2;
-      const glow = c.createRadialGradient(CX, mid, 20, CX, mid, 260); glow.addColorStop(0, rgb(hc, .25 * heat + .04)); glow.addColorStop(1, 'rgba(0,0,0,0)');
-      c.fillStyle = glow; c.fillRect(-OFF(), 0, SW, H);
+      if (!bgGrad) { bgGrad = c.createLinearGradient(0, 0, 0, H); bgGrad.addColorStop(0, '#1c100c'); bgGrad.addColorStop(1, '#2e1610'); } c.fillStyle = bgGrad; c.fillRect(-OFF(), 0, SW, H);
+      const hc = heatCol(heat), mid = (TOP + BOT) / 2, q = Math.round(heat * 16);
+      if (!glowGrad || q !== glowQ) { glowQ = q; glowGrad = c.createRadialGradient(CX, mid, 20, CX, mid, 260); glowGrad.addColorStop(0, rgb(hc, .25 * (q / 16) + .04)); glowGrad.addColorStop(1, 'rgba(0,0,0,0)'); }
+      c.fillStyle = glowGrad; c.fillRect(-OFF(), 0, SW, H);
       c.fillStyle = '#3a2219'; c.fillRect(-OFF(), H - 92, SW, 92);              // the bench
       c.restore();
       feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
-      const pg = c.createLinearGradient(CX - 6, 0, CX + 6, 0); pg.addColorStop(0, '#4a5560'); pg.addColorStop(.5, '#c9d2da'); pg.addColorStop(1, '#4a5560');
-      c.fillStyle = pg; c.fillRect(CX - 5, 0, 10, TOP + 6);                 // the blowpipe
+      if (!pipeGrad) { pipeGrad = c.createLinearGradient(CX - 6, 0, CX + 6, 0); pipeGrad.addColorStop(0, '#4a5560'); pipeGrad.addColorStop(.5, '#c9d2da'); pipeGrad.addColorStop(1, '#4a5560'); }
+      c.fillStyle = pipeGrad; c.fillRect(CX - 5, 0, 10, TOP + 6);                 // the blowpipe
       for (let i = 0; i < 4; i++) { const yy = ((i * 34 + spin * 30) % 136); c.fillStyle = '#2a3036'; c.fillRect(CX - 5, yy, 10, 2); }
       c.save(); c.setLineDash([6, 6]); c.lineWidth = 2; c.strokeStyle = 'rgba(200,235,255,.55)'; outline(c, tgt); c.stroke(); c.restore();
       if (crackAt < 0 || phase !== 'show' || (t * 8 | 0) % 2) {
-        c.save(); c.shadowColor = rgb(hc, .9); c.shadowBlur = 40 * heat;
-        const bg = c.createLinearGradient(CX - 120, 0, CX + 120, 0);
-        bg.addColorStop(0, rgb(mixc(hc, [40, 20, 10], .45))); bg.addColorStop(.5, rgb(mixc(hc, [255, 250, 220], .3 * heat))); bg.addColorStop(1, rgb(mixc(hc, [40, 20, 10], .45)));
-        c.fillStyle = bg; outline(c, r); c.fill(); c.restore();
+        if (vaseDirty || q !== picQ) { picQ = q; vaseDirty = false; pic.redraw(); }
+        pic.draw(c, CX - 160, TOP - 40, { anchor: [0, 0] });
         c.save(); outline(c, r); c.clip();                                  // spinning highlights, front bright, back faint
         for (const off of [0, Math.PI]) {
           const s = Math.sin(spin + off), front = Math.cos(spin + off) > 0;
@@ -155,15 +171,16 @@ function make(api) {
       ready.draw(c, W, H, { text: 'Hold on the glass to blow', y: H * .5, color: '#fff3df' });
       c.restore();
     },
-    down(x, y) { x -= OFF();
+    down(x, y, id = 0) { x -= OFF();
       if (ready.go()) return;
+      if (hold && id !== hold.id) return;   // a second finger can't tap DONE mid-puff
       if (x >= DONE.x && x <= DONE.x + DONE.w && y >= DONE.y - 6 && y <= DONE.y + DONE.h + 6) { sounds.click(); return finish(); }
-      if (y > TOP - 30 && y < BOT + 30) hold = { y };
+      if (y > TOP - 30 && y < BOT + 30) hold = { y, id };
     },
-    move(x, y, pr) { x -= OFF(); if (pr && hold) hold.y = clamp(y, TOP, BOT); },
-    up() { hold = null; },
+    move(x, y, pr, id = 0) { x -= OFF(); if (pr && hold && id === hold.id) hold.y = clamp(y, TOP, BOT); },
+    up(x, y, id = 0) { if (hold && id === hold.id) hold = null; },
     key(k, d) {
-      if (k === ' ') { if (d) { if (ready.go()) return; hold = { y: curY }; } else hold = null; }
+      if (k === ' ') { if (d) { if (ready.go()) return; hold = { y: curY, id: 'key' }; } else if (hold?.id === 'key') hold = null; }
       if (d && (k === 'ArrowUp' || k === 'ArrowDown')) { curY = clamp(curY + (k === 'ArrowUp' ? -BH : BH), TOP, BOT); if (hold) hold.y = curY; }
       if (d && k === 'Enter') finish();
     },
@@ -174,7 +191,7 @@ function make(api) {
 export default {
   id: 'glass-blower', title: 'Glass Blower', tag: 'Casual · Craft', retro: false, w: W, h: 640, maxH: 800, maxW: 1400, tick: 60, music: 'calm',
   goal: 300,
-  hint: 'Hold a finger at a height on the glowing glass to puff it out to the dotted vase before it cools. Past the line it cracks; under the pass mark it slumps.',
+  hint: 'Hold a finger at a height on the glowing glass to puff it out to the dotted vase before it cools — past the line it cracks and under the pass mark it slumps.',
   creator: 'Noctizzle',
   make,
 };

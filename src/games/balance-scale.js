@@ -12,6 +12,10 @@ let W = 360, H = 640;
 const HOOKS = [-4, -3, -2, -1, 1, 2, 3, 4];
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    baseTime: [30, 10, 90, 'seconds on the clock before the per-weight bonus'],
+    perWeight: [6, 0, 20, 'extra seconds for each tray weight'],
+  });
   const feel = new Feel();
   let fixed, tray, placed, drag, angle, level, score, time, t, banner;
   const beamY = () => H * .36, unit = () => (W - 60) / 9, trayY = () => H * .78;
@@ -19,7 +23,8 @@ function make(api) {
   const hookXY = (h, k = 0) => { const a = angle, d = h * unit(); return [W / 2 + Math.cos(a) * d, beamY() + Math.sin(a) * d + 22 + k * 30]; };
 
   function newLevel() {
-    for (let tries = 0; tries < 500; tries++) {
+    let made = false;
+    for (let tries = 0; tries < 500 && !made; tries++) {
       const n = Math.min(5, 2 + Math.floor(level / 2));
       const kgs = Array.from({ length: n }, () => 1 + Math.random() * (level < 3 ? 4 : 6) | 0);
       const sol = kgs.map(() => HOOKS[Math.random() * HOOKS.length | 0]);
@@ -33,9 +38,10 @@ function make(api) {
       fixed = [{ kg: Math.abs(T) / d, hook: side * d, fixed: true }];
       // the tray mustn't already balance by just hanging everything at the obvious spots
       tray = kgs.map((kg, i) => ({ kg, id: i })).sort((a, b) => a.kg - b.kg);
-      break;
+      made = true; break;
     }
-    placed = []; drag = null; angle = 0; time = 30 + tray.length * 6;
+    if (!made) { fixed = [{ kg: 2, hook: -2, fixed: true }]; tray = [{ kg: 2, id: 0 }, { kg: 2, id: 1 }]; } // e.g. 2kg on hook 3 and 2kg on hook -1
+    placed = []; drag = null; angle = 0; time = K.baseTime + tray.length * K.perWeight;
     banner = { txt: `Level ${level}`, l: 1 };
   }
   const trayXY = i => [W / 2 + (i - (tray.length - 1) / 2) * 62, trayY()];
@@ -56,7 +62,7 @@ function make(api) {
       t += dt;
       const T = torque();
       angle = approach(angle, clamp(T * .025, -.42, .42), 4, dt);
-      if (banner) { banner.l -= dt; if (banner.l <= 0) { const b = banner; banner = null; if (b.over) return api.over(); if (b.next) { level++; newLevel(); } } if (banner?.next || banner?.over) return; }
+      if (banner) { banner.l -= dt; if (banner.l <= 0) { const b = banner; banner = null; if (b.over) return api.over(); if (b.next) { level++; newLevel(); } } return; } // every banner, intro included, pauses the clock
       time -= dt;
       if (time <= 0) { feel.lose(); banner = { txt: 'Out of time', l: 1.3, over: true }; return; }
       if (!tray.length && !drag && T === 0 && Math.abs(angle) < .01) {
@@ -97,9 +103,9 @@ function make(api) {
       if (banner?.next || banner?.over) return;
       const i = tray.findIndex((w, k) => { const [tx, ty] = trayXY(k); return Math.abs(tx - x) < 30 && Math.abs(ty + 10 - y) < 40; });
       if (i >= 0) { drag = { w: tray[i], x, y, from: 'tray' }; sfx(400, .03, 'sine', .03); haptic('tick'); return; }
-      // pick a placed weight back off its hook
+      // pick a placed weight back off its hook (stacked exactly as draw() stacks [...fixed, ...placed])
       const stack = new Map(); let hit = null;
-      for (const w of placed) { const k = stack.get(w.hook) || 0; stack.set(w.hook, k + 1); const [hx, hy] = hookXY(w.hook, k); if (Math.abs(hx - x) < 24 && Math.abs(hy + 10 - y) < 26) hit = w; }
+      for (const w of [...fixed, ...placed]) { const k = stack.get(w.hook) || 0; stack.set(w.hook, k + 1); if (w.fixed) continue; const [hx, hy] = hookXY(w.hook, k); if (Math.abs(hx - x) < 24 && Math.abs(hy + 10 - y) < 26) hit = w; }
       if (hit) { placed = placed.filter(w => w !== hit); tray.push({ kg: hit.kg }); tray.sort((a, b) => a.kg - b.kg); drag = { w: tray.find(w => w.kg === hit.kg), x, y }; sfx(300, .03, 'sine', .03); }
     },
     move(x, y, p) { if (p && drag) { drag.x = x; drag.y = y; } },
@@ -121,7 +127,7 @@ export default {
   tag: 'Casual · Logic',
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
-  goal: 30,
-  hint: 'Drag every weight from the tray onto the hooks so the beam balances. Hooks further out pull harder.',
+  goal: 30, music: 'puzzle',
+  hint: 'Drag every weight from the tray onto the hooks so the beam balances, remembering that hooks further out pull harder.',
   make,
 };

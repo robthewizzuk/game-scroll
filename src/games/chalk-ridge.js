@@ -5,7 +5,6 @@ import gs from '../gamescroll.js';
 const { sounds } = gs.sound;
 const { haptic } = gs.device;
 const { clamp, rnd } = gs.util;
-const { Timers } = gs.math;
 const { Feel } = gs.effects;
 const { Ready } = gs.rounds;
 const { Ink } = gs.sketch;
@@ -54,13 +53,10 @@ const FONT_SM = '700 10px Rubik, sans-serif';
 const FONT_MD = '700 12px Rubik, sans-serif';
 const FONT_POP = '800 13px Rubik, sans-serif';
 
-// Reusable math temporaries (zero per-frame allocations)
-const _ndc = new THREE.Vector3();
-const _rayDir = new THREE.Vector3();
-const _box = new THREE.Box3();
-const _sz = new THREE.Vector3();
-const _ctr = new THREE.Vector3();
-const _v1 = new THREE.Vector3();
+// Reusable math temporaries (zero per-frame allocations); made in setup() so the lazy 3D stack
+// is not touched at import time while scrolling the feed.
+let _ndc, _rayDir, _box, _sz, _ctr, _v1;
+let fuseGeo;   // one shared barrel-fuse geometry (was a fresh OctahedronGeometry per barrel)
 
 // Persistent scene & pre-built shared assets (created once in setup())
 let v, sky, light, fx, sparks, rubble;
@@ -415,6 +411,9 @@ function buildEnvironment() {
 }
 
 function setup() {
+  _ndc = new THREE.Vector3(); _rayDir = new THREE.Vector3(); _box = new THREE.Box3();
+  _sz = new THREE.Vector3(); _ctr = new THREE.Vector3(); _v1 = new THREE.Vector3();
+  fuseGeo = new THREE.OctahedronGeometry(0.14, 0);
   v = new HDView({ bg: '#181d38', fog: 0.012, env: 0.58, sky: '#ff8e58', ground: '#24223a', amb: 0.4, fov: 42 });
   v.lampLights(14);
   light = sun('#ff9f58', 3.4, 22, [-0.65, 0.55, 0.52]);
@@ -440,7 +439,6 @@ function setup() {
 function make(api) {
   const feel = new Feel();
   const ready = new Ready({ eat: false });
-  const timers = new Timers();
 
   const K = gs.tweak('Feel', {
     gravity: [15.5, 10, 26, 'downhill gravity (metres a second squared)'],
@@ -570,6 +568,10 @@ function make(api) {
     }
   }
 
+  // Generated piece geometry is unique per drawing: free it on removal (materials are shared, keep them).
+  // Hazard meshes are template clones sharing geometry, so they are only removed from the scene.
+  function disposePiece(p) { p.group?.traverse((o) => { if (o.isMesh) o.geometry?.dispose(); }); }
+
   function removeHazard(h) {
     if (h.dead) return;
     h.dead = true;
@@ -609,6 +611,7 @@ function make(api) {
       sounds.crumble(0.95);
     }
     v.scene.remove(p.group);
+    disposePiece(p);   // shatter fragments have their own geometry (Rubble disposes those)
     const idx = pieces.indexOf(p);
     if (idx >= 0) pieces.splice(idx, 1);
   }
@@ -802,7 +805,7 @@ function make(api) {
       });
       mesh.add(tpl);
       // Small glowing fuse spark on barrel top while keeping full generated wood/iron hoops look
-      const fuse = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), matBarrelFuse);
+      const fuse = new THREE.Mesh(fuseGeo, matBarrelFuse);
       fuse.position.set(0, 0.52, 0);
       mesh.add(fuse);
       mesh.position.set(sx, sy, 0);
@@ -1022,13 +1025,12 @@ function make(api) {
       if (!v) setup();
       v.hurt = 0;
       roundGen++;
-      timers.clear();
       feel.clear();
       ready.reset();
 
       for (const h of hazards) { if (h.mesh) v.scene.remove(h.mesh); }
       hazards.length = 0;
-      for (const p of pieces) { if (p.group) v.scene.remove(p.group); }
+      for (const p of pieces) { if (p.group) { v.scene.remove(p.group); disposePiece(p); } }
       pieces.length = 0;
       pendingStrokes.length = 0;
       popups.length = 0;
@@ -1101,7 +1103,6 @@ function make(api) {
         stepDt = dt * k;
       }
 
-      timers.update(stepDt);
       world.step(stepDt);
       rubble.update(stepDt);
       fx.update(stepDt);
@@ -1479,7 +1480,7 @@ export default {
   tick: 60,
   touch: 'fine',
   music: 'heroic',
-  goal: 220,
+  goal: 90,
   hint: 'Draw on the hillside to turn your strokes solid and steer rolling boulders into the quarry pit.',
   creator: 'Rob',
   make,

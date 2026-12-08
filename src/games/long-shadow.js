@@ -17,7 +17,7 @@ import gs from '../gamescroll.js';
 const { sounds, noise, tone, space, bed, Ears, music, compose } = gs.sound;
 const { haptic, hapticPattern } = gs.device;
 const { clamp, rnd } = gs.util;
-const { fbm, rng, noise3 } = gs.math;
+const { fbm, rng, noise3, Timers } = gs.math;
 const { Juice } = gs.juice;
 const { HDView, Particles, pbr, rbox, sun, surface, speckle, THREE } = gs.hd;
 const { Land, Water, Wind, looks, groundDetail, horizon, impostor } = gs.outdoors;
@@ -43,6 +43,7 @@ const { keys } = gs.poses;
 const { Group, Mesh, InstancedMesh, Object3D, Vector3, BoxGeometry, CylinderGeometry, PlaneGeometry, SphereGeometry, TorusGeometry, Color } = THREE;
 
 let W = 300, H = 420;
+let liveMotionOff = null;   // the newest card's tilt-aim handler: a re-made card unsubscribes the old one, so handlers never stack
 const TAU = Math.PI * 2;
 const mono = (size, weight = 700) => gs.fonts.font('Courier Prime', size, weight);   // the typewriter of the HUD and the papers (bundled: the same on every phone)
 const sm = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -1541,9 +1542,21 @@ const WIN_LIGHT = 6, VILLAGE_Y = 6, STAGE = [6, 1.3];
 // ------------------------------------------------------------------ the game
 function make(api) {
   gs.fonts.use('Courier Prime');   // (the moves' caption: in before the first frame)
+  // the numbers that set how it feels, in one place (docs/feel-words.md). (KN, not K: world() has its own K of village materials.)
+  const KN = gs.tweak('Feel', {
+    fireRate: [.95, .3, 2, 'seconds between your shots (working the bolt)'],
+    reload: [2.6, .5, 6, 'seconds to reload the magazine'],
+    sway: [.0032, 0, .01, 'how much the scope wanders (hold BREATH to still it)'],
+    heatMasked: [.04, 0, .3, 'heat from a shot covered by the train, bell or thunder'],
+    heatHeard: [.16, 0, .5, 'heat from a covered shot when they are listening for that cover'],
+    heatLoud: [.3, 0, .8, 'heat from a shot fired in silence'],
+    foeAim: [1, .3, 2, 'how well enemy fire finds you and your allies (1 is as shipped)'],
+    mortarCool: [16, 4, 60, 'seconds between mortar calls on one nest'],
+    runV: [5.6, 2, 10, 'how fast Wren runs between nests, metres a second'],
+  });
   const fx = new Juice();
   const camp = new Campaign(CHAPTERS).attach(api);
-  const gun = new Gun({ damage: 100, rate: .95, mag: 5, reload: 2.6, spread: 0, bloom: 0, recoil: .03, sideways: .3, recover: 3, auto: false, range: 600, head: 2 });
+  const gun = new Gun({ damage: 100, rate: KN.fireRate, mag: 5, reload: KN.reload, spread: 0, bloom: 0, recoil: .03, sideways: .3, recover: 3, auto: false, range: 600, head: 2 });
   const me = new Health({ max: 100, regen: 14, delay: 4 });
   const bodies = new Bodies({ range: 22 });
   // What is solid, for this card (gs.physics3d, Rapier): the valley's walls, posts, carts and kerbs as world() built them (WD.coll), the
@@ -1680,8 +1693,8 @@ function make(api) {
     lastCall = t; say(l[(Math.random() * l.length) | 0], 'GREY ORDER · RADIO', 1.6, true);
     noise(.12, { vol: .035, from: 3200, to: 1800 }); tone(1250, { len: .04, wave: 'square', vol: .012 });
   }
-  let mission, mid, state, t, score, men, allies, nest, nestId, look, scoped, glass, zoom, breath, gasp, heat, located, alertedN, squad, shots, bulletCam, train, timers;
-  let cut, qte, qteKind, zip, move, mortar, bell, storm, sky, rain, tower, drums, car, op, cs, mgNest, sel, favour, saveNest, tagT, hits, ptr, pinch, lastShotT, firstShotHit, opTime, coverMsg, lineFx, slowmo, keys, endT, outroDone, briefT, quietT, mortarCool;
+  let mission, mid, state, t, score, men, allies, nest, nestId, look, scoped, glass, zoom, breath, gasp, heat, located, squad, shots, bulletCam, train, timers;
+  let cut, qte, qteKind, zip, move, mortar, bell, storm, sky, rain, tower, drums, car, op, cs, mgNest, sel, favour, tagT, hits, ptr, pinch, lastShotT, opTime, coverMsg, lineFx, keys, endT, outroDone, briefT, quietT, mortarCool;
 
   const tmpV = new Vector3(), tmpA = new Vector3(), tmpB = new Vector3();
   const HOLD = 1.25;   // seconds the camera holds on a hit
@@ -1856,7 +1869,7 @@ function make(api) {
     // listening for that (he said so on the radio) it covers it only half as well
     const how = train.on && Math.abs(train.x) < 190 ? 'the train' : bell.ring > 0 || b.atBell ? 'the bell' : storm > 0 ? 'the thunder' : 'silence';
     marr.see(how); const heard = b.masked && guard === how;
-    heat = clamp(heat + (b.masked ? (heard ? .16 : .04) : .3), 0, 1.2);
+    heat = clamp(heat + (b.masked ? (heard ? KN.heatHeard : KN.heatMasked) : KN.heatLoud), 0, 1.2);
     for (const f of WD.flocks) if (Math.hypot(f.x - eye.x, f.z - eye.z) < (b.masked ? 40 : 130)) flush(f, 'shot');
     // the crack carries a long way across the valley: whoever hears it turns towards the hills (gs.senses)
     noises.make(eye.x, eye.z, b.masked ? (heard ? 220 : 50) : 520);
@@ -1927,7 +1940,7 @@ function make(api) {
   }
   function sway() {
     if (!scoped) return [0, 0];
-    const amp = .0032 * (breath.held && breath.v > 0 ? .1 : 1) * (gasp > 0 ? 2.6 : 1) * (1 + (1 - me.frac) * .8) * (8 / zoom) ** .3;
+    const amp = KN.sway * (breath.held && breath.v > 0 ? .1 : 1) * (gasp > 0 ? 2.6 : 1) * (1 + (1 - me.frac) * .8) * (8 / zoom) ** .3;
     return [(Math.sin(t * 1.1) * .6 + Math.sin(t * 2.3 + 1) * .4) * amp, (Math.sin(t * 1.7 + 2) * .6 + Math.sin(t * .7) * .4) * amp * .8];
   }
   function predict(b0) {
@@ -1987,15 +2000,8 @@ function make(api) {
       for (let i = 0; i < steps && !b.dead; i++) {
         const x0 = b.x, y0 = b.y, z0 = b.z; stepBullet(b, dt / steps);
         let h = hitTest(x0, y0, z0, b.x, b.y, b.z);
-        // a shot shown in the bullet cam was worked out as a hit when it left the barrel: it stays one
-        // even if he took a step since (no slow motion that ends in a miss)
-        if (b.cam && !b.cam.s.ko) {
-          const gone = Math.hypot(b.x - b.x0, b.y - b.y0, b.z - b.z0);
-          if ((h && h.s !== b.cam.s) || gone >= b.cam.d - .3 || b.life <= 0) {
-            const s = b.cam.s, k = b.cam.head ? 1.62 : 1.2; h = { t: 1, s, head: b.cam.head, d: b.cam.d };
-            b.x = s.x; b.y = s.gy + k; b.z = s.y; b.dead = true; impact(b, h, b.x, b.y, b.z); break;
-          }
-        }
+        // the bullet cam only rides the round: it lands where the real flight lands, so a man who
+        // steps behind a wall during the slow flight is honestly missed, not teleported onto
         if (h) { b.dead = true; const hx = x0 + (b.x - x0) * h.t, hy = y0 + (b.y - y0) * h.t, hz = z0 + (b.z - z0) * h.t; impact(b, h, hx, hy, hz); }
         else if (b.life <= 0) b.dead = true;
       }
@@ -2040,10 +2046,8 @@ function make(api) {
         if (!bestShot || sc > bestShot.sc) { const rel = Math.atan2(wind.z, wind.x) + Math.atan2(-(x - b.x0), -(z - b.z0)); bestShot = { sc, s: h.s, head: h.head, d: Math.round(h.d || 0), from: { x: b.x0, y: b.y0, z: b.z0 }, to: { x, y, z }, wind: Math.cos(rel) * Math.hypot(wind.x, wind.z), covered: b.masked }; } }
       { const l = Math.hypot(b.vx, b.vz) || 1; h.s.hitAt = { x, y, z, dx: b.vx / l, dz: b.vz / l, part: h.part || (h.head ? 'head' : 'chest') }; }
       knockOut(h.s, h.head, h.d, viaCam, { x: b.x0, z: b.z0 });
-      if (firstShotHit == null) firstShotHit = true;
       if (h.s === cs && gun.shotsAtCs === 1) cs.oneShot = true;
     } else {
-      if (firstShotHit == null) firstShotHit = false;
       if (h.bell) { ringBell(x, y, z); return; }
       const stoneHit = h.box && h.box.kind !== 'house';
       for (const f of WD.flocks) if (Math.hypot(f.x - x, f.z - z) < 35) flush(f, 'hit');
@@ -2150,11 +2154,14 @@ function make(api) {
       if (!onGun) { from.x += ux * .75; from.y += uy * .75; from.z += uz * .75; } muzzle(from.x, from.y, from.z, ux, uy, uz, kind === 'mg' ? .8 : kind === 'cs' ? 1.2 : 1);
     }
     const d = toMe ? Math.hypot(from.x - eye.x, from.z - eye.z) : Math.hypot(from.x - target.x, from.z - target.y);
+    // cover counts both ways: with no clear line (walls, then the ground, as your own rounds see it)
+    // the shot is still fired, traced and heard, but it spends itself on what is in the way — no damage
+    const tp = toMe ? eye : { x: target.x, y: target.gy + 1, z: target.y }, clear = clearLine(from, tp) && overLand(from, tp);
     if (toMe) {
       const exposed = scoped || glass ? 1 : .55;
       const skill = .6 + boss.skill * .6;
-      const chance = clamp((kind === 'cs' ? .9 : kind === 'mg' ? .3 : .42) - d / (kind === 'cs' ? 900 : 320), .04, .9) * exposed * skill;
-      const hit = Math.random() < chance, duel = s.mind ? watched(s) : false;   // a duel: he fired while you had him in your sights
+      const chance = clamp((kind === 'cs' ? .9 : kind === 'mg' ? .3 : .42) - d / (kind === 'cs' ? 900 : 320), .04, .9) * exposed * skill * KN.foeAim;
+      const hit = clear && Math.random() < chance, duel = s.mind ? watched(s) : false;   // a duel: he fired while you had him in your sights
       tracer(from, { x: eye.x + rnd(-2, 2) * (hit ? .2 : 1), y: eye.y + rnd(-1, 1.4) * (hit ? .2 : 1), z: eye.z + rnd(-2, 2) * (hit ? .2 : 1) });
       setTimeout0(d / 600, () => {
         if (state !== 'play' || move) return;
@@ -2165,8 +2172,8 @@ function make(api) {
     } else {
       { const e = WD.v.cam.position; farReport(from, Math.hypot(from.x - e.x, from.y - e.y, from.z - e.z), kind); }
       tracer(from, { x: target.x + rnd(-1, 1), y: target.gy + 1, z: target.y + rnd(-1, 1) });
-      const chance = (kind === 'mg' ? .4 : .22) * (target.crouch ? .35 : 1);
-      if (Math.random() < chance && !target.ko) { target.hp -= kind === 'mg' ? 12 : 18; if (target.hp <= 0) allyDown(target); }
+      const chance = (kind === 'mg' ? .4 : .22) * (target.crouch ? .35 : 1) * KN.foeAim;
+      if (clear && Math.random() < chance && !target.ko) { target.hp -= kind === 'mg' ? 12 : 18; if (target.hp <= 0) allyDown(target); }
     }
   };
   function tracer(a, b) {
@@ -2188,8 +2195,8 @@ function make(api) {
     me.hurt(n); const e = WD.v.cam.position, rel = angDiff(Math.atan2(-(from.x - e.x), -(from.z - e.z)), look.yaw);
     hits.push({ angle: -rel, life: 1.2 });
   }
-  // game-time delays (they pause with the game)
-  function setTimeout0(sec, fn) { timers.push({ at: t + sec, fn }); }
+  // game-time delays (gs.math.Timers: they pause with the game, and run on the same slowed dt as t)
+  function setTimeout0(sec, fn) { timers.after(sec, fn); }
 
   // ---- masking sounds: the train and the church bell
   // the church bell: shoot it and it rings for six seconds of cover (then it needs a while to settle)
@@ -2207,7 +2214,7 @@ function make(api) {
   // ---- mortars (the commander's call)
   function callMortars() {
     if (mortar || mortarCool > 0 || !nest) return;
-    mortar = { n: 3, next: 1.2, at: nestEye(nest) }; mortarCool = 16;
+    mortar = { n: 3, next: 1.2, at: nestEye(nest) }; mortarCool = KN.mortarCool;
     say('Mortars! Move, Wren!', OAKE, 2);
   }
   function updateMortar(dt) {
@@ -2232,7 +2239,7 @@ function make(api) {
   }
 
   // ---- moving between nests
-  const RUN_V = 5.6, CLIMB_V = 1.05, GAITS = { walk: 1.5, jog: 3.2, run: 5.6 }, KNEES = { L: [.3, -.1, 1], R: [-.3, -.1, 1] }, ELBOWS = { L: [.3, -1, -.05], R: [-.3, -1, -.05] };
+  const CLIMB_V = 1.05, GAITS = { walk: 1.5, jog: 3.2, run: 5.6 }, KNEES = { L: [.3, -.1, 1], R: [-.3, -.1, 1] }, ELBOWS = { L: [.3, -1, -.05], R: [-.3, -1, -.05] };
   function nextNest() { const list = mission.nests; const i = list.indexOf(nestId); return list[i + 1] || (mid === 'm2' ? list[0] : null); }
   // Moving shows Wren doing it, in third person: riding the zip line, running the last stretch and
   // climbing in (a ladder or a door), or climbing the belfry at the start. Tap to skip; the fight goes on.
@@ -2254,8 +2261,8 @@ function make(api) {
     const pts = runRoute(from, foot, kind === 'climb' ? 14 : 26), len = pts.reduce((a, p, i) => i ? a + Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z) : 0, 0);
     // flat out, slowing into the door or the foot of the ladder; then a walk in at the door, or onto the ladder,
     // the first stretch of the climb, (a cut) the last stretch and in over the sill
-    const vEnd = climb ? .8 : 2.4, slow = Math.min(.7, len / RUN_V * .5), runT = Math.max(.6, (len - (RUN_V + vEnd) / 2 * slow) / RUN_V + slow);
-    const m = { to, kind: kind || 'run', climb, t: 0, start: pts[0], foot, pts, len, runT, slow, vEnd, mountT: climb ? .6 : 0, climbA: climb ? 2.3 : 0, climbB: climb ? 2.5 : 0, inT: climb ? MOVES.OVER : 1.7, side: Math.random() < .5 ? -1 : 1, fade: 1, yaw: null };
+    const vRun = KN.runV, vEnd = climb ? .8 : 2.4, slow = Math.min(.7, len / vRun * .5), runT = Math.max(.6, (len - (vRun + vEnd) / 2 * slow) / vRun + slow);
+    const m = { to, kind: kind || 'run', climb, t: 0, start: pts[0], foot, pts, len, runT, slow, vEnd, vRun, mountT: climb ? .6 : 0, climbA: climb ? 2.3 : 0, climbB: climb ? 2.5 : 0, inT: climb ? MOVES.OVER : 1.7, side: Math.random() < .5 ? -1 : 1, fade: 1, yaw: null };
     m.dur = runT + m.mountT + m.climbA + m.climbB + m.inT + (climb ? .05 : .25);
     return m;
   }
@@ -2301,8 +2308,8 @@ function make(api) {
     const t = m.t, f = m.foot, now = m.now ||= { fig: { x: 0, y: 0, z: 0, yaw: 0, speed: 0, turn: 0, pose: null, at: null, fade: .15, touch: null, how: null }, cam: { p: [0, 0, 0], l: [0, 0, 0], fov: 60 } }, fig = now.fig, cam = now.cam;
     fig.pose = null; fig.at = null; fig.touch = null; fig.turn = 0; fig.fade = .15; cam.fov = 58;
     if (t < m.runT) {
-      const t1 = m.runT - m.slow, u = Math.max(0, t - t1), v = RUN_V + (m.vEnd - RUN_V) * u / m.slow, s0 = m.len - RUN_V * t1 - (RUN_V + m.vEnd) / 2 * m.slow;
-      const s = clamp(s0 + RUN_V * Math.min(t, t1) + RUN_V * u + (m.vEnd - RUN_V) * u * u / (2 * m.slow), 0, m.len), k = t / m.runT;
+      const t1 = m.runT - m.slow, u = Math.max(0, t - t1), v = m.vRun + (m.vEnd - m.vRun) * u / m.slow, s0 = m.len - m.vRun * t1 - (m.vRun + m.vEnd) / 2 * m.slow;
+      const s = clamp(s0 + m.vRun * Math.min(t, t1) + m.vRun * u + (m.vEnd - m.vRun) * u * u / (2 * m.slow), 0, m.len), k = t / m.runT;
       const { x, z, yaw } = along(m.pts, s), look = along(m.pts, Math.min(m.len, s + 4)), yawL = Math.atan2(look.x - x, look.z - z) || yaw;
       // he turns into a corner rather than snapping round it (and leans into it), and squares up to the ladder or the door
       const want = t > m.runT - .3 ? (m.climb ? -Math.PI / 2 : Math.PI) : yaw, was = m.yaw ?? want;
@@ -2734,7 +2741,7 @@ function make(api) {
     b.visible = true; m.hold(b, BINO.right, BINO.left, { right: [-.4, -.3, .1], left: [.4, -.3, .1] });
   }
   // where its muzzle is now (for the flash and the rounds)
-  function mgMuzzle(g = mgNest.g) { g.updateWorldMatrix(true, false); const p = new Vector3().fromArray(MG.muzzle).applyMatrix4(g.matrixWorld); return { x: p.x, y: p.y, z: p.z }; }
+  function mgMuzzle(g = mgNest.g) { g.updateWorldMatrix(true, false); const p = tmpA.fromArray(MG.muzzle).applyMatrix4(g.matrixWorld); return { x: p.x, y: p.y, z: p.z }; }
   function truckIn() {
     // four more come down the east road
     for (let i = 0; i < 4; i++) { const s = soldier({ x: 150 + i * 3, y: -72 - i, yaw: -Math.PI / 2 }); s.route = [[60 - i * 6, -86 + i * 2, 2]]; s.late = true; s.sus = .7; men.push(s); }
@@ -2952,7 +2959,7 @@ function make(api) {
           if ((s.fireT -= dt) <= 0 && !speed) { s.fireT = rnd(1.8, 3.2); s.shotAt = t; s.peekShots = (s.peekShots | 0) + 1; const ally = allies && nearestAlly(s); if (ally) enemyShot(s, ally, 'rifle'); else if (located && nest && !move) enemyShot(s, 'me', 'rifle'); }
         } else if (o.do === 'throw') {
           s.order = { do: 'hold' };
-          if (nest && !move && Math.hypot(s.x - nest.x, s.y - nest.z) < 40) { const e = nestEye(nest); setTimeout0(2, () => { if (nestId && !move && nest && Math.hypot(e.x - nest.x, e.z - nest.z) < 1) { hurtMe(24, { x: s.x, y: s.gy, z: s.y }); fx.shake(8); noise(.8, { vol: .4, from: 800, to: 60 }); } }); say('Grenade!', null, 1.2); }
+          if (nest && !move && Math.hypot(s.x - nest.x, s.y - nest.z) < 40) { const nid = nestId; setTimeout0(2, () => { if (nestId === nid && !move && nest) { hurtMe(24, { x: s.x, y: s.gy, z: s.y }); fx.shake(8); noise(.8, { vol: .4, from: 800, to: 60 }); } }); say('Grenade!', null, 1.2); }
         } else { s.crouch = !!o.spot || s.shaken > .3; if (allies) { const ally = nearestAlly(s); if (ally && (s.fireT -= dt) <= 0) { s.fireT = rnd(2, 3.5); enemyShot(s, ally, 'rifle'); } } }
         // stopped: on a knee with his rifle up, or (between shots from cover) right down behind it
         s.low = s.crouch && o.do === 'shoot' && !speed; stance = s.low ? 'duck' : s.crouch ? 'kneel' : 'idle'; m.rig.upper(speed > 0 || s.low ? null : 'aim');
@@ -3163,7 +3170,7 @@ function make(api) {
   function begin(id) {
     mid = id; const def = missions[id];
     for (const s of men || []) endMind(s);
-    freeMen(); men = []; allies = null; shots = []; timers = []; bestShot = null;
+    freeMen(); men = []; allies = null; shots = []; timers = new Timers(); bestShot = null;
     // Wren himself, seen when he moves between nests
     WD.wren ||= wrenFigure(); WD.wren.visible = false; WD.wren.rig.follow?.reset();
     echoFor(missions[id]?.weather === 'rain');   // made here (silent) rather than in the first frame of play
@@ -3265,7 +3272,8 @@ function make(api) {
   }
   // ---- optional tilt aim: turn the phone to fine-tune the aim while looking through the scope or glasses
   let tiltAim = false;
-  gs.device.onMotion(m => {
+  liveMotionOff?.();   // a re-made card replaces the old card's handler instead of stacking on it
+  liveMotionOff = gs.device.onMotion(m => {
     if (!tiltAim || !(scoped || glass) || state !== 'play' || move || bulletCam) return;
     const land = W > H * 1.15, yawR = land ? m.rb : m.rg, pitchR = land ? -m.rg : m.rb, dt = Math.min(.05, m.dt || .016), k = Math.PI / 180 * (scoped ? .6 : .85);
     if (Math.abs(yawR) > .7) look.yaw += yawR * dt * k;
@@ -3366,13 +3374,13 @@ function make(api) {
       if (!WD.sky) { WD.sky = new Sky(WD.v, { time: MOODS.m1.time, tilt: MOODS.m1.tilt, stars: 300, sun: WD.sl, day: DAY_CLEAR, clouds: MOODS.m1.clouds, gap: MOODS.m1.gap, env: true, fog: false }); WD.rain = new Weather(WD.v, { kind: 'clear', amount: 0, wind: AIR, area: 30, max: 2400 }); if (WD.rain.rainMesh) { WD.rain.rainMesh.material.opacity = .28; WD.rain.rainMesh.material.color.set('#9aa8b8'); } }
       sky = WD.sky; rain = WD.rain; rain.onFlash = far => { storm = 1.6; thunder(far); };
       fx.clear(); me.reset(); gun.ammo = gun.mag; gun.reloadLeft = 0; gun.reserve = Infinity; gun.shotsAtCs = 0;
-      state = 'brief'; briefT = 0; t = 0; score = 0; heat = 0; located = false; alertedN = 0; frame = 0; markAt = -1; markV = null;
+      state = 'brief'; briefT = 0; t = 0; score = 0; heat = 0; located = false; frame = 0; markAt = -1; markV = null;
       scoped = false; glass = false; zoom = 7; breath = { v: 1, held: false }; gasp = 0; storm = 0;
       bulletCam = null; WD.bullet.visible = false; move = null; zip = null; mortar = null; mortarCool = 0; qte = new Prompts({ radius: 56, swipe: 40 }); qteKind = null;
-      ptr = new Map(); pinch = null; lastShotT = -99; firstShotHit = null; opTime = null; coverMsg = null; lineFx = null; endT = 0; outroDone = false; quietT = 0;
+      ptr = new Map(); pinch = null; lastShotT = -99; opTime = null; coverMsg = null; lineFx = null; endT = 0; outroDone = false; quietT = 0;
       keys = {}; hits = []; tagT = 0; spotting = false;
       sel = (camp.next() || camp.missions[0]).id;
-      favour = api.load({})?.nests || {}; tiltAim = !!api.load({})?.tilt;
+      const saved = api.load({}) || {}; favour = saved.nests || {}; tiltAim = !!saved.tilt;
       WD.regions.want(sel);   // (only the picked mission's own things: made now, under the loading screen)
       begin(sel);
       rehearse();
@@ -3387,6 +3395,7 @@ function make(api) {
     update(dtReal) {
       frame++; lastDt = dtReal;
       fx.update(dtReal); breathT(dtReal); runLater(dtReal);
+      if (lineFx) { lineFx.life -= dtReal; if (lineFx.life <= 0) lineFx = null; }   // (radio-line lifetime: real dt in update, not an assumed 60 fps in draw)
       if (state === 'brief') {
         briefT += dtReal; sky.update(dtReal); rain.update(dtReal);
         // the field file has its own quiet tune (written by gs.sound.compose from the game's name); play is silent but for the valley
@@ -3403,9 +3412,8 @@ function make(api) {
       qte.update(dtReal); if (qte.active) ts *= qte.timeScale;
       const dt = Math.min(dtReal, 1 / 20) * ts;
       t += dt;
-      // timers
-      for (const tm of timers) if (t >= tm.at && !tm.done) { tm.done = true; tm.fn(); }
-      timers = timers.filter(tm => !tm.done);
+      // timers (gs.math.Timers, on the same slowed dt as t, so bullet-cam delays stretch with it)
+      timers.update(dt);
       valley(dtReal, dt);
       if (state === 'intro' || state === 'outro') {
         cut.update(dt); audioTick(dt);
@@ -3461,7 +3469,7 @@ function make(api) {
         if (car.x < 30) { car.stopped = true; mission.fail('The armoured car reached the bridge.'); }
         if (car.gunner?.ko) { car.stopped = true; car.smoke = true; }
         noise(.05, { vol: .015, from: 200, to: 120 });
-        if ((car.fireT -= dt) <= 0) { car.fireT = 1.4; const a = alive(allies || [])[0]; if (a) enemyShot(car.gunner, a, 'mg'); }
+        if (!car.stopped && (car.fireT -= dt) <= 0) { car.fireT = 1.4; const a = alive(allies || [])[0]; if (a) enemyShot(car.gunner, a, 'mg'); }
         for (const b of drums || []) if (!b.gone && Math.hypot(car.x - b.x, car.z - b.z) < 9) car.near = true;
       }
       if (car?.smoke) WD.smoke.emit({ x: car.x, y: WD.land.height(car.x, car.z) + 2.4, z: car.z, vx: rnd(-.3, .3), vy: 2, vz: rnd(-.3, .3), life: 3, size: 1.4, grow: 2, col: [.15, .14, .13], a: .7 });
@@ -3813,7 +3821,6 @@ function make(api) {
   }
   // a radio line in play: one slim strip across the top, two lines at most (the speaker's name leads)
   function radioTop(c, l, brass, y, tight) {
-    if (lineFx) { lineFx.life -= 1 / 60; if (lineFx.life <= 0) lineFx = null; }
     if (!l || !l.text) return;
     const w = Math.min(W - 20, 360), x = W / 2 - w / 2, accent = l.enemy ? '#d26450' : brass;
     c.save(); c.font = '500 11px Rubik, sans-serif';
@@ -3832,7 +3839,6 @@ function make(api) {
     c.restore();
   }
   function radioLine(c, l, brass) {
-    if (lineFx) { lineFx.life -= 1 / 60; if (lineFx.life <= 0) lineFx = null; }
     if (!l || !l.text) return;
     const y = H - (cut?.playing ? H * .07 + 8 : 120), w = Math.min(W - 24, 340);
     c.save(); c.font = '500 12px Rubik, sans-serif';
@@ -3872,7 +3878,7 @@ function make(api) {
     return bottom;
   }
   function windGauge(c, brass) {
-    const x = W - 58, y = 12, w = 48, h = 46;
+    const x = W - 58, w = 48, h = 46, sa = api.scoreArea(), y = sa && x + w > sa.x - 4 && 12 < sa.bottom ? sa.bottom + 4 : 12;   // under the score badge when it would sit on it
     c.save(); c.fillStyle = '#12110ebb'; roundRect(c, x, y, w, h, 6); c.fill();
     // wind relative to where you look: the arrow points the way the bullet will drift
     const rel = Math.atan2(wind.z, wind.x) + look.yaw, cross = Math.cos(rel) * Math.hypot(wind.x, wind.z);
@@ -4139,8 +4145,8 @@ export default {
   // 60 frames a second at most: a top phone's Auto would try 120 first, which a valley this big can't hold, and give up
   // sharpness on the way down to 60 (Rob, 2026-11-13: "I want 60fps")
   fps: 60,
-  goal: 1500, reward: 30,
-  hint: 'A sniper campaign in a 1944 valley. Drag to look, tap GLASS to tag soldiers, SCOPE in, hold BREATH and FIRE: aim above far targets and into the wind. Shoot while the train or bell is loud (or ring the bell yourself), and MOVE when they find you.',
+  goal: 400, reward: 30,
+  hint: 'Drag to look, tap GLASS to tag soldiers, SCOPE in, hold BREATH and FIRE — aim above far targets and into the wind, shoot while the train or bell covers you, and MOVE when they find you.',
   traits: ['theme:military', 'genre:shooter'],
   creator: 'Game Scroll',
   make,

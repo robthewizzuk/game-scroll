@@ -46,23 +46,35 @@ const MICROS = [
     down(s, x, y) { s.st = { x, y }; }, up(s, x, y) { if (!s.st || s.ball.fly || x == null) return; const dx = x - s.st.x, dy = y - s.st.y; if (dy > -20) return; s.ball.fly = true; s.ball.vx = clamp(dx / -dy * 80, -160, 160); s.ball.vy = -300; } },
   { verb: 'DON\'T TOUCH!', survive: true, init(s) { s.btn = { x: W / 2, y: H * .6 }; },
     update() {},
-    draw(s, c) { c.fillStyle = '#801818'; c.beginPath(); c.ellipse(s.btn.x, s.btn.y + 5, 26, 12, 0, 0, 7); c.fill(); c.fillStyle = (s.t * 6 | 0) % 2 ? '#f84040' : '#e02828'; c.beginPath(); c.ellipse(s.btn.x, s.btn.y, 26, 12, 0, 0, 7); c.fill(); c.fillStyle = '#f8f8f0'; c.textAlign = 'center'; c.font = '6px "Press Start 2P", monospace'; c.fillText('PRESS ME', s.btn.x, s.btn.y + 2); },
+    draw(s, c) { c.fillStyle = '#801818'; c.beginPath(); c.ellipse(s.btn.x, s.btn.y + 5, 26, 12, 0, 0, 7); c.fill(); c.fillStyle = (s.t * 6 | 0) % 2 ? '#f84040' : '#e02828'; c.beginPath(); c.ellipse(s.btn.x, s.btn.y, 26, 12, 0, 0, 7); c.fill(); text(c, 'PRESS ME', s.btn.x, s.btn.y - 4, { color: '#f8f8f0', align: 'center' }); },
     down(s) { s.lose = true; } },
+  { verb: 'TRACE!', init(s) { s.pts = [0, 1, 2, 3].map(i => ({ x: Math.round(W * (.14 + .24 * i)), y: Math.round(H * (i % 2 ? .68 : .36) + rnd(-8, 8)) })); s.i = 0; },
+    update(s) { if (s.i >= s.pts.length) s.win = true; },
+    draw(s, c) { c.strokeStyle = '#20202860'; c.setLineDash([4, 4]); c.beginPath(); s.pts.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)); c.stroke(); c.setLineDash([]); s.pts.forEach((p, i) => { c.fillStyle = i < s.i ? '#58c858' : i === s.i ? ((s.t * 6 | 0) % 2 ? '#f8f8f0' : '#f8e040') : '#20202880'; c.beginPath(); c.arc(p.x, p.y, i === s.i ? 9 : 7, 0, 7); c.fill(); }); },
+    move(s, x, y) { const p = s.pts[s.i]; if (p && Math.hypot(x - p.x, y - p.y) < 16) { s.i++; sfx(700 + s.i * 120, .05, 'square', .03); } }, down(s, x, y) { this.move(s, x, y); } },
+  { verb: 'COUNT!', init(s) { s.n = 3 + (Math.random() * 3 | 0); s.c = 0; },
+    update(s) { if (s.c >= s.n) s.win = true; },
+    draw(s, c) { text(c, `${s.n - s.c}`, W / 2, H * .34, { color: '#202028', align: 'center', font: 'big' }); for (let i = 0; i < s.n; i++) { c.fillStyle = i < s.c ? '#58c858' : '#20202860'; c.beginPath(); c.arc(W / 2 + (i - (s.n - 1) / 2) * 22, H * .68, 7, 0, 7); c.fill(); } },
+    down(s) { if (s.c < s.n) { s.c++; sfx(500 + s.c * 100, .05, 'square', .03); } } },
 ];
 
 function make(api) {
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
   const ready = new Ready();                                            // the first micro game waits for a tap
+  const K = gs.tweak('Feel', {
+    dur: [4.2, 3, 6, 'seconds per micro game at the start'],
+    minDur: [2.6, 1.8, 4, 'fastest a micro game gets'],
+  });
   let cur, s, wins, lives, t, phase, pt, speed, order, last;
   function next() {
     if (!order.length) { order = shuffle(MICROS.map((_, i) => i)); if (order[0] === last) order.push(order.shift()); }
     last = order.shift(); cur = MICROS[last]; s = { t: 0, sp: speed, win: false, lose: false }; cur.init(s); phase = 'intro'; pt = 0;
   }
-  const dur = () => Math.max(2.6, 4.2 - (speed - 1) * 1.6);
+  const dur = () => Math.max(K.minDur, K.dur - (speed - 1) * 1.6);
   const self = {
     reset() { wins = 0; lives = 4; t = 0; speed = 1; order = []; last = -1; feel.clear(); ready.reset(); next(); phase = 'intro'; pt = -.6; },
     fx(dt) { feel.update(dt); },
-    resize(w, h) { W = w; H = h; if (cur && phase !== 'play') { s = { t: 0, sp: speed, win: false, lose: false }; cur.init(s); } },
+    resize(w, h) { W = w; H = h; if (cur && phase !== 'play') { const keep = { win: s.win, lose: s.lose, won: s.won }; s = { t: 0, sp: speed, win: keep.win, lose: keep.lose }; cur.init(s); s.win = keep.win; s.lose = keep.lose; s.won = keep.won; } },
     update(dt) {
       feel.update(dt); if (!ready.update(dt)) return;
       t += dt; pt += dt;
@@ -96,7 +108,7 @@ function make(api) {
         if (phase === 'intro') { const sc = 1 + Math.max(0, .3 - pt) * 2; c.save(); c.translate(W / 2, H / 2); c.scale(sc, sc); c.fillStyle = '#202028'; text(c, cur.verb, 2, -6, { color: '#202028', align: 'center', font: 'big' }); c.fillStyle = '#f8f8f0'; text(c, cur.verb, 0, -8, { color: '#f8f8f0', align: 'center', font: 'big' }); c.restore(); }
         else if (phase === 'result') { text(c, s.won ? 'NICE!' : 'MISS!', W / 2, H / 2 - 8 - 8, { color: c.fillStyle, align: 'center', font: 'big' }); }
         else { text(c, 'GAME OVER', W / 2, H / 2 - 8, { color: c.fillStyle, align: 'center', font: 'big' }); }
-        c.font = '6px "Press Start 2P", monospace'; c.fillText(`${wins}`, W / 2, H / 2 + 14);
+        text(c, `${wins}`, W / 2, H / 2 + 6, { color: '#f8f8f0', align: 'center' });
         for (let i = 0; i < 4; i++) { c.fillStyle = i < lives ? '#f83858' : '#20202860'; c.beginPath(); const x = W / 2 - 21 + i * 14, y = H - 20; c.arc(x - 2, y, 3, 0, 7); c.arc(x + 2, y, 3, 0, 7); c.moveTo(x - 5, y + 1); c.lineTo(x, y + 6); c.lineTo(x + 5, y + 1); c.fill(); }
         return;
       }
@@ -104,10 +116,10 @@ function make(api) {
       // fuse timer
       const left = 1 - pt / dur(); c.fillStyle = '#202028'; c.fillRect(0, 0, W, 12); c.fillStyle = left < .3 ? '#f84040' : '#f8f8f0'; c.fillRect(2, 3, (W - 4) * clamp(left, 0, 1), 6);
       c.fillStyle = '#f8a020'; c.fillRect(2 + (W - 4) * clamp(left, 0, 1) - 2, 2, 4, 8);
-      c.fillStyle = '#202028'; c.textAlign = 'left'; c.fillText(cur.verb, 4, 22);
+      text(c, cur.verb, 4, 14, { color: '#202028' });
     },
     down(x, y) { if (ready.go()) return; if (phase === 'play' && cur.down && !s.endT) cur.down(s, x, y); },
-    move(x, y, p) { if (phase === 'play' && cur.move && !s.endT) cur.move(s, x, y, p); },
+    move(x, y, p) { if (!p) return; if (phase === 'play' && cur.move && !s.endT) cur.move(s, x, y, p); },
     up(x, y) { if (phase === 'play' && cur.up && !s.endT) cur.up(s, x, y); },
     key(k, d) { if (d && k === ' ') self.down(W / 2, H / 2); else if (!d && k === ' ') self.up(W / 2, H / 4); },
   };
@@ -115,7 +127,7 @@ function make(api) {
 }
 
 export default {
-  id: 'blitz-bits', title: 'Blitz Bits', tag: 'Advance · Micro', retro: true, era: 'advance', pal: 'lemon', w: 176, h: 176, maxW: 260, maxH: 300, goal: 20,
+  id: 'blitz-bits', title: 'Blitz Bits', tag: 'Advance · Micro', retro: true, era: 'advance', pal: 'lemon', w: 176, h: 176, maxW: 260, maxH: 300, goal: 20, music: 'happy',
   hint: 'Four-second micro games, one after another. Read the word and do it fast: squash the fly, catch the egg, dodge the rocks, pop five balloons, stop the needle in the green, rub the window clean, plug in the cable, flick the ball into the bin, and sometimes... don\'t touch anything. Four misses and you\'re out.',
   make,
 };

@@ -14,13 +14,19 @@ let W = 160, H = 160;
 const N = 6, DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    walkSpeed: [6, 2, 14, 'robot steps per second while a run plays'],
+    slack: [1, 0, 4, 'extra turns beyond the exact un-scramble cost'],
+  });
   const feel = new Feel({ pixel: true });
   let budget0, arrows, orig, start, goal, cells, turns, level, score, lives, t, run, banner, bats;
   const geo = () => { const s = Math.floor(Math.min(W - 8, H - 34) / N), x = Math.round((W - s * N) / 2), y = 14; return { s, x, y }; };
-  const goBtn = () => { const { s, y } = geo(); return { x: W / 2 - 22, y: y + s * N + 4, w: 44, h: 14 }; };
+  const goBtn = () => { const { s, y } = geo(); return { x: W / 2 - 2, y: y + s * N + 4, w: 44, h: 14 }; };
+  const resetBtn = () => { const { s, y } = geo(); return { x: W / 2 - 50, y: y + s * N + 4, w: 44, h: 14 }; };
 
   function newLevel() {
-    for (let tries = 0; tries < 200; tries++) {
+    let made = false;
+    for (let tries = 0; tries < 200 && !made; tries++) {
       arrows = Array.from({ length: N * N }, () => Math.random() * 4 | 0);
       start = [0, Math.random() * N | 0];
       // a random self-avoiding walk to the goal; set the arrows along it
@@ -39,7 +45,11 @@ function make(api) {
       const k = Math.min(6, 1 + Math.floor(level / 1.5));
       const idx = shuffle(path.slice(0, -1).map(([a, b]) => b * N + a)).slice(0, k);
       let need = 0; for (const i of idx) { const r = 1 + Math.random() * 3 | 0; arrows[i] = (arrows[i] + r) % 4; need += 4 - r; }
-      turns = budget0 = need + 1 + (level < 3 ? 2 : 0); orig = [...arrows]; break;
+      turns = budget0 = need + K.slack + (level < 3 ? 2 : 0); orig = [...arrows]; made = true; break;
+    }
+    if (!made) { // guaranteed fallback: a straight walk across the middle row
+      arrows = Array.from({ length: N * N }, () => 1); start = [0, 2]; goal = [N - 1, 2]; bats = new Set();
+      arrows[2 * N + 1] = 0; turns = budget0 = 4; orig = [...arrows];
     }
     run = null; banner = { txt: `MAZE ${level}`, sub: `${turns} TURNS`, l: 1.1 };
   }
@@ -57,7 +67,7 @@ function make(api) {
       t += dt;
       if (banner) { banner.l -= dt; if (banner.l <= 0) { const b = banner; banner = null; if (b.next === 'over') return api.over(); if (b.next === 'win') { level++; newLevel(); } if (b.next === 'retry') { run = null; arrows = [...orig]; turns = budget0; } } return; }
       if (!run) return;
-      run.k += dt * 6;
+      run.k += dt * K.walkSpeed;
       if (run.k >= 1) {
         run.k = 0; const i = run.y * N + run.x;
         if (run.seen.has(i)) return fail('LOOPED!');
@@ -66,7 +76,7 @@ function make(api) {
         sfx(300 + (run.steps % 8) * 40, .03, 'square', .02);
         if (run.x < 0 || run.y < 0 || run.x >= N || run.y >= N) return fail('OFF THE EDGE!');
         const j = run.y * N + run.x;
-        if (bats.has(j) && !run.got.has(j)) { run.got.add(j); feel.coin(W / 2, H / 2); }
+        if (bats.has(j) && !run.got.has(j)) { run.got.add(j); const { s, x: X, y: Y } = geo(); feel.coin(X + run.x * s + (s >> 1), Y + run.y * s + (s >> 1)); }
         if (run.x === goal[0] && run.y === goal[1]) {
           const pts = 3 + run.got.size * 2 + turns; score += pts; api.score(score);
           notes('C5 E5 G5 C6', { len: .07 }); feel.win(W / 2, H / 2); haptic('success');
@@ -100,17 +110,19 @@ function make(api) {
       text(c, `TURNS ${turns}`, 4, 4, { color: R[0] });
       for (let i = 0; i < lives; i++) { c.fillStyle = R[0]; c.fillRect(W - 8 - i * 6, 4, 4, 4); }
       const b = goBtn(); c.fillStyle = run ? R[2] : R[0]; c.fillRect(b.x, b.y, b.w, b.h); text(c, 'GO!', b.x + b.w / 2, b.y + 4, { align: 'center', color: R[3] });
+      const rb = resetBtn(); c.fillStyle = run ? R[2] : R[1]; c.fillRect(rb.x, rb.y, rb.w, rb.h); text(c, 'RESET', rb.x + rb.w / 2, rb.y + 4, { align: 'center', color: R[3] });
       if (banner) { text(c, banner.txt, W / 2, H / 2 - 8, { font: 'big', align: 'center', color: R[3], outline: R[0] }); if (banner.sub) text(c, banner.sub, W / 2, H / 2 + 6, { align: 'center', color: R[3], outline: R[0] }); }
     },
     down(x, y) {
       if (banner || run) return;
+      const rb = resetBtn(); if (x > rb.x - 4 && x < rb.x + rb.w + 4 && y > rb.y - 3 && y < rb.y + rb.h + 6) { arrows = [...orig]; turns = budget0; run = null; sfx(400, .05, 'square', .03); haptic('tick'); return; }
       const b = goBtn(); if (x > b.x - 4 && x < b.x + b.w + 4 && y > b.y - 3 && y < b.y + b.h + 6) return go();
       const { s, x: X, y: Y } = geo(), cx = Math.floor((x - X) / s), cy = Math.floor((y - Y) / s);
       if (cx < 0 || cy < 0 || cx >= N || cy >= N) return;
       if (turns <= 0) { haptic('warning'); feel.juice.pop(x, y - 6, 'NO TURNS', { color: R[0] }); return; }
       const i = cy * N + cx; arrows[i] = (arrows[i] + 1) % 4; turns--; sfx(500, .03, 'square', .03); haptic('tick');
     },
-    key(k, d) { if (d && k === ' ') go(); },
+    key(k, d) { if (!d) return; if (k === ' ') go(); if ((k === 'r' || k === 'R') && !banner && !run) { arrows = [...orig]; turns = budget0; } },
   };
 }
 
@@ -121,7 +133,7 @@ export default {
   tag: 'Pocket · Puzzle',
   retro: true, pal: 'moss',
   w: 160, h: 160, maxW: 220, maxH: 240,
-  goal: 30,
-  hint: 'The robot follows the arrows. Tap tiles to turn their arrows (you have a few turns), then press GO to walk it to the flag.',
+  goal: 30, music: 'puzzle',
+  hint: 'Tap tiles to turn their arrows within your turn budget, then press GO so the robot follows them to the flag, or RESET to start the maze again for free.',
   make,
 };

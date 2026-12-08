@@ -13,7 +13,7 @@ const { Group, Mesh, InstancedMesh, Object3D, Vector3, BufferGeometry, BufferAtt
 // faster your points pile up (watch the multiplier), and gold rings give a burst of speed and a
 // bonus. Clip the rock and you lose a shield; three and the jet is done.
 let W = 300, H = 300;
-const SEG = 4, NS = 900, LEN = SEG * NS, CEIL = 46;
+const SEG = 4, NS = 900, LEN = SEG * NS;
 const cx = z => Math.sin(z * .006) * 40 + Math.sin(z * .017 + 1) * 16 + Math.sin(z * .041) * 5;
 const half = z => 17 + Math.sin(z * .009 + 2) * 6 + Math.sin(z * .027) * 3 - Math.min(5, z / 900);
 const floorY = z => Math.sin(z * .013) * 3 + Math.sin(z * .05 + 1) * 1.2;
@@ -50,6 +50,15 @@ function makeJet() {
 }
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    speed: [52, 30, 80, 'starting flight speed'],
+    top: [78, 50, 120, 'top flight speed before boost'],
+    boost: [25, 0, 60, 'extra speed from a gold ring'],
+    ceil: [46, 20, 80, 'radar ceiling height'],
+    skim1: [11, 4, 20, 'distance to rock for a x2 multiplier'],
+    skim2: [7, 2, 15, 'distance to rock for a x3 multiplier'],
+    skim3: [4, 1, 10, 'distance to rock for a x4 multiplier'],
+  });
   const stick = new Stick({ floating: true, dead: 0, zone: [0, 0, 1e5, 1e5] });   // drag like a joystick where the finger lands
   want('motion');
   let v, sunL, jet, rings, ringIM, trail, dust, boom, built;
@@ -93,7 +102,7 @@ function make(api) {
     ringIM = new InstancedMesh(new TorusGeometry(4.5, .35, 10, 40), m.ring, rings.length); ringIM.castShadow = true; ringIM.frustumCulled = false; v.scene.add(ringIM);
     trail = new Particles(v, { max: 400, additive: true }); dust = new Particles(v, { max: 300, additive: false }); boom = new Particles(v, { max: 200, additive: true });
   }
-  function writeRings() { rings.forEach((r, i) => { mx.position.set(r.x, r.y, r.z); mx.rotation.set(0, 0, t * .5 + i); mx.scale.setScalar(r.got ? 0 : 1); mx.updateMatrix(); ringIM.setMatrixAt(i, mx.matrix); }); ringIM.instanceMatrix.needsUpdate = true; }
+  function writeRings() { for (let i = 0; i < rings.length; i++) { const r = rings[i]; mx.position.set(r.x, r.y, r.z); mx.rotation.set(0, 0, t * .5 + i); mx.scale.setScalar(r.got ? 0 : 1); mx.updateMatrix(); ringIM.setMatrixAt(i, mx.matrix); } ringIM.instanceMatrix.needsUpdate = true; }
   function crash(why) {
     if (hurtT > 0) return; shields--; hurtT = 1.5; haptic('error'); sounds.boom(.9); msg = { txt: shields > 0 ? 'SCRAPED!' : 'GOING DOWN', sub: why, l: 1.3, col: '#ff5a4a' }; mult = 1;
     for (let i = 0; i < 40; i++) boom.emit({ x: p.x, y: p.y, z: p.z + 2, vx: rnd(-8, 8), vy: rnd(-4, 8), vz: rnd(-4, 10), life: rnd(.3, .8), size: rnd(.4, 1), col: [6, 2.5, .6], drag: 2, grav: 6 });
@@ -102,14 +111,13 @@ function make(api) {
     fdt = dt;
     if (!ready.update(dt)) return fx(dt);
     t += dt; hurtT = Math.max(0, hurtT - dt); boost = Math.max(0, boost - dt); if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
-    if (t < 1.2) return fx(dt);
     // input: tilt is the stick (left/right banks, forward/back noses down/up); drag fallback
     let ix = stick.x, iy = stick.y; const tl = tilt();
     if (!stick.active && tl) { ix = clamp(tl.x * 1.3, -1, 1); iy = clamp(tl.y * 1.3, -1, 1); }
     if (keys.has('ArrowLeft') || keys.has('a')) ix = -1; if (keys.has('ArrowRight') || keys.has('d')) ix = 1; if (keys.has('ArrowUp') || keys.has('w')) iy = -1; if (keys.has('ArrowDown') || keys.has('s')) iy = 1;
     vyaw = approach(vyaw, -ix * 1.15, 4, dt); yaw += vyaw * dt; yaw = clamp(yaw, -1, 1);
     climb = approach(climb, iy * 18, 4, dt);
-    speed = Math.min(78, 52 + t * .3) + (boost > 0 ? 25 : 0);
+    speed = Math.min(K.top, K.speed + t * .3) + (boost > 0 ? K.boost : 0);
     p.x += Math.sin(yaw) * speed * dt; p.z += Math.cos(yaw) * speed * dt; p.y += climb * dt;
     // the canyon pulls your heading back along its line a little, so it never feels unfair
     const ahead = cx(p.z + 30) - cx(p.z), want = Math.atan2(ahead, 30); yaw = approach(yaw, want, .4, dt);
@@ -117,9 +125,9 @@ function make(api) {
     if (dl < 2.4) { p.x = c - hw + 4; yaw = Math.abs(yaw) * .5 + .2; crash('Hit the canyon wall'); }
     if (dr < 2.4) { p.x = c + hw - 4; yaw = -Math.abs(yaw) * .5 - .2; crash('Hit the canyon wall'); }
     if (df < 1.2) { p.y = fy + 4; climb = 8; crash('Hit the ground'); }
-    if (p.y > CEIL) { p.y = CEIL; climb = Math.min(climb, 0); if (!msg) msg = { txt: 'TOO HIGH: RADAR!', l: .8, col: '#ffcc30' }; mult = 1; }
+    if (p.y > K.ceil) { p.y = K.ceil; climb = Math.min(climb, 0); if (!msg) msg = { txt: 'TOO HIGH: RADAR!', l: .8, col: '#ffcc30' }; mult = 1; }
     // proximity multiplier: skim the rock
-    prox = Math.min(dl, dr, df * 1.4); const target = prox < 4 ? 4 : prox < 7 ? 3 : prox < 11 ? 2 : 1;
+    prox = Math.min(dl, dr, df * 1.4); const target = prox < K.skim3 ? 4 : prox < K.skim2 ? 3 : prox < K.skim1 ? 2 : 1;
     mult += (target - mult) * Math.min(1, dt * (target > mult ? 1.5 : 3));
     if (prox < 6 && (t * 14 | 0) !== ((t - dt) * 14 | 0)) haptic('tick');
     const dd = p.z / 10; if (dd > dist) { score += (dd - dist) * Math.round(mult); dist = dd; }
@@ -135,13 +143,13 @@ function make(api) {
     trail.update(dt); dust.update(dt); boom.update(dt);
   }
   function draw(c) {
-    if (!built) self.reset();
+    if (!built || !v) return;   // the scene is built in reset(); never construct state on the render path
     jet.position.copy(p); jet.rotation.set(-climb * .025, yaw, -vyaw * .9, 'YXZ'); jet.userData.flame.scale.set(1, boost > 0 ? 1.8 + Math.random() * .4 : .8 + Math.random() * .3, 1);
     jet.visible = hurtT <= 0 || (t * 12 | 0) % 2 === 0;
     tmp.set(p.x - Math.sin(yaw) * 13, p.y + 3.6, p.z - Math.cos(yaw) * 13);
     if (!camPos.lengthSq()) camPos.copy(tmp); camPos.lerp(tmp, 1 - Math.pow(.82, fdt * 60));
     v.cam.position.copy(camPos); v.cam.up.set(Math.sin(-vyaw * .25), 1, 0).normalize(); v.cam.lookAt(p.x + Math.sin(yaw) * 20, p.y + climb * .3, p.z + Math.cos(yaw) * 20);
-    const fov = 66 + (boost > 0 ? 12 : 0) + clamp((speed - 52) * .3, 0, 8); if (Math.abs(v.cam.fov - fov) > .2) { v.cam.fov += (fov - v.cam.fov) * (1 - Math.pow(.88, fdt * 60)); v.cam.updateProjectionMatrix(); }
+    const fov = 66 + (boost > 0 ? 12 : 0) + clamp((speed - K.speed) * .3, 0, 8); if (Math.abs(v.cam.fov - fov) > .2) { v.cam.fov += (fov - v.cam.fov) * (1 - Math.pow(.88, fdt * 60)); v.cam.updateProjectionMatrix(); }
     sunL.follow(p.x, p.y - 10, p.z + 20); writeRings(); v.hurt = hurtT * .4;
     v.render(c, W, H); hud(c);
   }
@@ -169,7 +177,7 @@ function make(api) {
   const self = {
     reset() {
       if (!v) setup();
-      p = new Vector3(cx(20), floorY(20) + 12, 20); yaw = 0; vyaw = 0; climb = 0; speed = 52; shields = 3; hurtT = 0; score = 0; mult = 1; t = 0; msg = null; fingers = {}; keys = new Set(); boost = 0; dist = 2; prox = 20; ringsGot = 0;
+      p = new Vector3(cx(20), floorY(20) + 12, 20); yaw = 0; vyaw = 0; climb = 0; speed = K.speed; shields = 3; hurtT = 0; score = 0; mult = 1; t = 0; msg = null; fingers = {}; keys = new Set(); boost = 0; dist = 2; prox = 20; ringsGot = 0;
       stick.release(); rings.forEach(r => r.got = false); camPos.set(0, 0, 0); trail.clear(); dust.clear(); boom.clear(); calibrateTilt(); built = true; ready.reset();
     },
     resize(w, h) { W = w; H = h; },
@@ -189,8 +197,8 @@ export default {
   tag: 'Next Gen · Flying',
   retro: true, era: 'nextgen', pal: 'grape',
   w: 300, h: 300, maxW: 600, maxH: 420,
-  goal: 1500, reward: 25,
-  hint: 'Fly a jet low through a desert canyon. Tilt the phone to fly (or drag like a joystick): bank to turn, tip forward to dive, back to climb. Skim the walls and the floor to push the multiplier up to x4, fly through gold rings for an afterburner boost. Three scrapes and the jet is done.',
+  goal: 900, reward: 25, music: 'chase',
+  hint: 'Tilt or drag to fly low through the canyon, skim the rock for a x4 multiplier and thread gold rings for boost — three scrapes end the run.',
   traits: ['theme:desert'],
   make,
 };

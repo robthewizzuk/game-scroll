@@ -295,7 +295,7 @@ function make(api) {
   let vaultFlash, wrongFlash, warnMsg, warnT, dead;
   let lastL, lastC, lastR;
 
-  function syncGates(snap) {
+  function syncGates() {
     const eL = sstep(0, 1, slideL), eR = sstep(0, 1, slideR);
     const lx = GATE_CLOSED.lx + (GATE_OPEN.lx - GATE_CLOSED.lx) * eL;
     const ly = GATE_CLOSED.y + (GATE_OPEN.y - GATE_CLOSED.y) * eL;
@@ -314,11 +314,6 @@ function make(api) {
     gateMeshR.position.set(rx, ry, rz);
     gateMeshR.quaternion.copy(_qR);
     gateSolidR.set(rx, ry, rz, _qR);
-
-    if (snap) {
-      gateSolidL.set(lx, ly, lz, _qL);
-      gateSolidR.set(rx, ry, rz, _qR);
-    }
   }
 
   function emitSparks(wx, wy, wz, count, r, g, b, spd = 4.5) {
@@ -362,7 +357,7 @@ function make(api) {
     if (!ready.playing || dead || quenchCD > 0) return;
     quenchCD = K.quenchCool;
     fluid.push(0, 0.95, -0.1, { radius: 1.9, strength: K.quenchPush, up: 2.3 });
-    vaultHeat = Math.max(0, vaultHeat - K.vaultMax * 0.18);
+    vaultHeat = Math.max(0, vaultHeat - K.vaultMax * 0.5);
     const [sx, sy] = v.toScreen(0, 1.2, -0.1);
     feel.powerup(sx, sy, { color: '#78f2ff', text: 'QUENCH!' });
     v.flash(0, 1.3, -0.1, { col: '#78f2ff', i: 14, reach: 5.5, life: 0.32 });
@@ -394,7 +389,7 @@ function make(api) {
     const scr = v.toScreen(cx, 1.05, 2.35);
     const sx = scr[0], sy = scr[1];
     if (isDem) {
-      const pct = clamp(Math.round((batchAcc / K.batchVol) * 100), 0, 100);
+      const pct = clamp(Math.round((batchAcc[demand] / K.batchVol) * 100), 0, 100);
       c.fillStyle = 'rgba(18, 12, 8, 0.82)';
       c.beginPath();
       c.roundRect(sx - 36, sy - 12, 72, 22, 7);
@@ -450,7 +445,7 @@ function make(api) {
       sideTimer = 0;
       switchWarn = 0;
       goodAcc = 0;
-      batchAcc = 0;
+      batchAcc = [0, 0];
       vaultHeat = 0;
       wrongHeat = 0;
       jamTime = 0;
@@ -549,7 +544,6 @@ function make(api) {
         if (switchWarn <= 0) {
           demand = 1 - demand;
           batchesOnSide = 0;
-          batchAcc = 0;
           sideTimer = 0;
           wrongHeat = 0;
           feel.click();
@@ -571,7 +565,7 @@ function make(api) {
 
       if (dGood > 0) {
         goodAcc += dGood;
-        batchAcc += dGood;
+        batchAcc[demand] += dGood;
         const bx = demand === 0 ? -1.95 : 1.95;
         if (Math.random() < 0.45) emitSparks(bx, 0.35, 2.35, 2, 3.2, 2.0, 0.5, 2.8);
         while (goodAcc >= 0.065) {
@@ -579,8 +573,8 @@ function make(api) {
           score++;
           api.score(score);
         }
-        if (batchAcc >= K.batchVol) {
-          batchAcc -= K.batchVol;
+        if (batchAcc[demand] >= K.batchVol) {
+          batchAcc[demand] -= K.batchVol;
           score += 5;
           api.score(score);
           batchesOnSide++;
@@ -792,7 +786,7 @@ export default {
   tick: 60,
   music: 'tense',
   goal: 100,
-  hint: 'Tap Left or Right to divert molten lava into the lit Forge Crucible. Guard the Center Crystal Vault and tap the top to Quench surges.',
+  hint: 'Tap Left or Right to divert lava into the lit crucible, guard the centre vault, and tap the top to quench surges.',
   creator: 'Antigravity',
   make,
 };

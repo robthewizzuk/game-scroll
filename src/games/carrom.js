@@ -1,7 +1,7 @@
 // Carrom: the flicking game of India's front rooms. Slide your striker along the baseline, pull back
 // from it and let go to flick it into the pack. Sink your pale discs in the corner pockets (1 point
 // each) or the red queen (3); a disc of yours down means another go, and a striker in the pocket is a
-// foul that gives a disc back. First to 6 points wins. Nuri plays the dark discs from the far side.
+// foul that gives a disc back. First to 5 points wins. Nuri plays the dark discs from the far side.
 // The discs slide in gs.physics (real collisions); the board stands in a 3D room or on your floor in AR.
 import gs from '../gamescroll.js';
 const { haptic } = gs.device;
@@ -10,7 +10,7 @@ const { Table, slab, disc, dot, sounds } = gs.tabletop;
 const { clamp } = gs.util;
 
 let W = 300, H = 460;
-const GOAL = 6, HALF = 4, RD = .27, RS = .36, BASE = 2.95, REACH = 2.5, POCKET = 3.64, MOUTH = .5;
+const GOAL = 5, HALF = 4, RD = .27, RS = .36, BASE = 2.95, REACH = 2.5, POCKET = 3.64, MOUTH = .5;
 const POCKETS = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => ({ x: a * POCKET, z: b * POCKET }));
 const WHO = [{ name: 'You', col: '#ecd9a8' }, { name: 'Nuri', col: '#4a3a34' }];
 const QUEEN = 2, STRIKER = 3;
@@ -23,7 +23,13 @@ const START = () => {                                               // the queen
 const off = (p, ax, az, bx, bz) => { const dx = bx - ax, dz = bz - az, l = dx * dx + dz * dz || 1, k = clamp(((p.x - ax) * dx + (p.z - az) * dz) / l, 0, 1); return Math.hypot(p.x - ax - dx * k, p.z - az - dz * k); };
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    flick: [20, 8, 40, 'striker speed at full pull'],
+    flickBase: [5, 0, 15, 'striker speed at the lightest pull'],
+    rub: [2.4, 0, 6, 'board friction slowing a sliding disc'],
+  });
   let T, phys, men, S, dots, state, turn, pts, queenBy, sunk, settled, still, age, pull, slideId, note, lastHit;
+  let everyone = null, gen = 0;   // cached [...men, S]; gen guards the async turn loop across reset()
 
   function setup() {
     T = new Table(api, { span: 10, room: 'parlour', table: 'square', pitch: 63 });
@@ -55,8 +61,9 @@ function make(api) {
     men = START().map(m => { const mesh = disc(m.kind === QUEEN ? '#c2303a' : WHO[m.kind].col, { r: RD, h: .12 }); T.board.add(mesh); return { kind: m.kind, mesh, t: body(RD), out: false }; });
     S = { kind: STRIKER, mesh: disc('#3f8fd6', { r: RS, h: .13 }), t: body(RS, true), out: false }; T.board.add(S.mesh);
     dots = Array.from({ length: 7 }, (_, i) => { const d = dot('#ffffff', { r: .075 - i * .004, glow: 1.1 }); d.visible = false; T.board.add(d); return d; });
+    everyone = [...men, S];
   }
-  const all = () => [...men, S];
+  const all = () => everyone;
   const put = (m, x, z) => { m.out = false; m.t.place(x, z, 0); m.t.vx = 0; m.t.vy = 0; m.t.spin = 0; m.mesh.visible = true; m.mesh.scale.setScalar(1); m.mesh.position.set(x, 0, z); };
   const away = (m, i) => { m.out = true; m.t.place(40 + i * 2, 40, 0); m.t.vx = 0; m.t.vy = 0; };
   const free = (x, z, r, skip) => men.every(m => m.out || m === skip || Math.hypot(m.t.x - x, m.t.y - z) > r + RD + .02);
@@ -95,10 +102,11 @@ function make(api) {
     const wob = (Math.random() - .5) * .075, c = Math.cos(wob), s = Math.sin(wob);
     return { sx: best.sx, ax: best.ax * c - best.az * s, az: best.ax * s + best.az * c, power: best.power };
   }
-  async function shot(who, ax, az, power) {                        // flick, wait for everything to stop, then count up; true if `who` goes again
+  async function shot(who, ax, az, power, g) {                     // flick, wait for everything to stop, then count up; true if `who` goes again
     state = 'rolling'; sunk = []; still = 0; age = 0; note = '';
-    const v = 5 + power * 20; S.t.vx = ax * v; S.t.vy = az * v; sounds.clack(1.1); haptic('medium');
+    const v = K.flickBase + power * K.flick; S.t.vx = ax * v; S.t.vy = az * v; sounds.clack(1.1); haptic('medium');
     await T.until(new Promise(res => { settled = res; }));
+    if (g !== gen) return false;                                   // a reset() superseded this shot while it rolled
     const foul = sunk.includes(S), queen = sunk.find(m => m.kind === QUEEN);
     if (queen) queenBy = who;
     let again = !foul && sunk.some(m => m.kind === who || m.kind === QUEEN);
@@ -111,21 +119,22 @@ function make(api) {
     if (pts[0] >= GOAL || pts[1] >= GOAL) {
       state = 'done'; const won = pts[0] >= GOAL && (pts[1] < GOAL || who === 0); note = won ? 'You win!' : 'Nuri wins';
       if (won) { sounds.gong(); haptic('success'); api.win(); } else sounds.thud(1.4);
-      await T.wait(1.7); api.clearSave(); T.stop(); api.over(); return false;
+      await T.wait(1.7); if (g !== gen) return false; api.clearSave(); T.stop(); api.over(); return false;
     }
-    await T.wait(foul || queen ? 1.1 : .35);
+    await T.wait(foul || queen ? 1.1 : .35); if (g !== gen) return false;
     return again;
   }
   async function play(ax, az, power) {                             // your flick, then Nuri's, until it's your go again
+    const g = gen;
     let who = 0;
     for (;;) {
-      const again = await shot(who, ax, az, power); if (state === 'done') return;
+      const again = await shot(who, ax, az, power, g); if (g !== gen || state === 'done') return;
       if (!again) who = 1 - who; else if (!note) note = who ? 'Nuri goes again' : 'One down: go again';
       turn = who; strikerTo(0, who);
       if (who === 0) { state = 'aim'; keep(); return; }
-      state = 'think'; await T.wait(.8);
+      state = 'think'; await T.wait(.8); if (g !== gen) return;
       const p = plan(); strikerTo(p.sx, 1); note = '';
-      aimDots(S.t.x, S.t.y, p.ax, p.az, p.power); await T.wait(.55); aimDots(0, 0, 0, 0, 0);
+      aimDots(S.t.x, S.t.y, p.ax, p.az, p.power); await T.wait(.55); if (g !== gen) return; aimDots(0, 0, 0, 0, 0);
       ({ ax, az, power } = p);
     }
   }
@@ -135,11 +144,17 @@ function make(api) {
       if (!T) setup();
       T.reset();
       const v = api.load(null), ok = v && Array.isArray(v.m) && v.m.length === men.length && v.m.some(p => p) && v.m.every(p => p === 0 || (Array.isArray(p) && p.length === 2 && p.every(n => Math.abs(n) <= HALF * 100)));
-      const at = START(); queenBy = ok && (v.q === 0 || v.q === 1) ? v.q : -1;
+      const at = START(); queenBy = ok && (v.q === 0 || v.q === 1) ? v.q : -1;   // unknown queen credit goes to nobody, never the player
       men.forEach((m, i) => { const p = ok ? v.m[i] : null; if (ok && !p) { away(m, i); m.mesh.visible = false; } else put(m, ok ? p[0] / 100 : at[i].x, ok ? p[1] / 100 : at[i].z); });
-      if (ok && queenBy < 0 && men[0].out) queenBy = 0;
-      turn = 0; state = 'aim'; sunk = []; settled = null; pull = null; slideId = null; note = ''; lastHit = 0;
+      gen++; const wake = settled; settled = null; wake?.();        // wake any rolling shot so its gen check can retire it
+      turn = 0; state = 'aim'; sunk = []; pull = null; slideId = null; note = ''; lastHit = 0;
       strikerTo(0, 0); aimDots(0, 0, 0, 0, 0); tell(true);
+      if (pts[0] >= GOAL || pts[1] >= GOAL) {                      // a restored position can already be decided: end it now, not after the next flick
+        state = 'done'; const won = pts[0] >= GOAL && pts[1] < GOAL; note = won ? 'You win!' : 'Nuri wins';
+        if (won) api.win();
+        const g = gen;
+        T.run(async () => { await T.wait(1.7); if (g !== gen) return; api.clearSave(); T.stop(); api.over(); });
+      }
     },
     resize(w, h) { W = w; H = h; },
     update(dt) {
@@ -147,7 +162,7 @@ function make(api) {
       phys.step(dt);
       for (const m of all()) {
         if (m.out) continue;
-        const sp = m.t.speed; if (sp > 0) { const k = Math.max(0, sp - 2.4 * dt) / sp; m.t.vx *= k; m.t.vy *= k; }   // the board's rub: a sliding disc stops dead, it doesn't creep
+        const sp = m.t.speed; if (sp > 0) { const k = Math.max(0, sp - K.rub * dt) / sp; m.t.vx *= k; m.t.vy *= k; }   // the board's rub: a sliding disc stops dead, it doesn't creep
         m.mesh.position.x = m.t.x; m.mesh.position.z = m.t.y; m.mesh.rotation.y = -m.t.angle;
         if (state === 'rolling') for (const p of POCKETS) if (Math.hypot(m.t.x - p.x, m.t.y - p.z) < MOUTH - .04) { sink(m, p); break; }
       }
@@ -197,7 +212,7 @@ export default {
   retro: true, era: 'board', pal: 'grape', music: { mood: 'happy', vol: .5 },
   w: 300, h: 460, maxW: 600, maxH: 680,
   goal: GOAL,
-  hint: 'Pull back from the blue striker and let go to flick it (drag along your line to move it first). Sink your pale discs for a point each or the red queen for 3; first to 6 wins, and don’t sink the striker. Tap AR to play on your floor.',
+  hint: 'Pull back from the blue striker and let go to flick it (drag along your line to move it first). Sink your pale discs for a point each or the red queen for 3; first to 5 wins, and don’t sink the striker. Tap AR to play on your floor.',
   creator: 'Game Scroll',
   make,
 };

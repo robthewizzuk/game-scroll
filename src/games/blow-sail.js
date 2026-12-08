@@ -14,12 +14,21 @@ let W = 360, H = 640;
 function make(api) {
   const feel = new Feel();
   const ready = new Ready({ eat: false, text: 'Tap to set sail' });     // the storm waits for the first touch
-  let mic, asked, boat, cam, rocks, gates, nextY, storm, score, dist, lives, t, wind, steerX, holding, hurt, puffs, waves, windBed;
+  const K = gs.tweak('Feel', {
+    push: [260, 150, 400, 'top sailing speed from a full blow'],
+    storm: [34, 15, 60, 'storm speed at the start'],
+  });
+  let mic, asked, boat, cam, rocks, gates, nextY, storm, score, dist, lives, t, wind, steerX, holding, hurt, waves, windBed, prevY;
+  let micGen = 0;   // bumped when the mic stops, so a late startMic() cannot revive it
+  let seaGrad = null, stormGrad = null;   // gradients built once, rebuilt on resize
 
   function spawn() {
     while (nextY > cam - H) {
       const y = nextY, k = Math.random();
-      if (k < .55) { const n = 1 + (Math.random() * (1 + Math.min(3, t / 30)) | 0); for (let i = 0; i < n; i++) rocks.push({ x: rnd(30, W - 30), y: y + rnd(-30, 30), r: rnd(14, 26), seed: Math.random() * 9 }); }
+      if (k < .55) { const n = 1 + (Math.random() * (1 + Math.min(3, t / 30)) | 0), row = []; for (let i = 0; i < n; i++) row.push({ x: rnd(30, W - 30), y: y + rnd(-30, 30), r: rnd(14, 26), seed: Math.random() * 9 });
+        // always leave a boat-wide gap: drop rocks until a 70px run of open water exists
+        let open = false; while (row.length && !open) { const iv = row.map(r => [r.x - r.r - 16, r.x + r.r + 16]).sort((a, b) => a[0] - b[0]); let edge = 16; for (const [a, b] of iv) { if (a - edge >= 70) { open = true; break; } edge = Math.max(edge, b); } if (W - 16 - edge >= 70) open = true; if (!open) row.pop(); }
+        rocks.push(...row); }
       else { const gx = rnd(80, W - 80), gw = Math.max(80, 130 - t); gates.push({ x: gx, y, w: gw, got: false }); }
       nextY -= rnd(120, 180);
     }
@@ -27,32 +36,32 @@ function make(api) {
 
   return {
     reset() {
-      stopMic(); mic = null; asked = false;
+      stopMic(); mic = null; asked = false; micGen++;
       boat = { x: W / 2, y: 0, vx: 0, speed: 0, heading: 0 }; cam = -H * .7;
-      rocks = []; gates = []; nextY = -260; storm = 260; score = 0; dist = 0; lives = 3; t = 0; wind = 0; steerX = null; holding = false; hurt = 0; puffs = []; windBed = null;
+      rocks = []; gates = []; nextY = -260; storm = 260; score = 0; dist = 0; lives = 3; t = 0; wind = 0; steerX = null; holding = false; hurt = 0; windBed = null; prevY = 0;
       waves = Array.from({ length: 40 }, () => ({ x: Math.random() * W, y: Math.random() * H, l: 8 + Math.random() * 14 }));
       spawn(); feel.clear(); ready.reset();
     },
-    resize(w, h) { W = w; H = h; },
+    resize(w, h) { W = w; H = h; seaGrad = null; },
     update(dt) {
       feel.update(dt); if (!ready.update(dt) || feel.frozen) return;
       t += dt;
-      if (!asked) { asked = true; startMic().then(m => { mic = m; }); windBed = bed({ vol: .0, from: 600, filter: 'lowpass' }); }
+      if (!asked) { asked = true; const g = micGen; startMic().then(m => { if (g === micGen) mic = m; }); windBed = bed({ vol: .0, from: 600, filter: 'lowpass' }); }
       // wind from the breath (or a held finger)
-      const breath = Math.max(mic ? mic.blow() : 0, holding ? .85 : 0);
+      const breath = Math.max(mic ? mic.blow() : 0, holding && !mic ? .85 : 0);   // hold-to-blow is only the no-mic fallback: with a live mic, breath is the game
       wind = approach(wind, breath, breath > wind ? 6 : 1.5, dt);
       windBed?.set({ vol: wind * .08, from: 300 + wind * 900 }, .1);
-      if (breath > .2 && Math.random() < dt * 30) puffs.push({ x: boat.x + rnd(-40, 40), y: boat.y + 70, l: .6 });
+      if (breath > .2 && Math.random() < dt * 30) feel.juice.burst(boat.x + rnd(-40, 40), boat.y - cam + 70, { n: 1, speed: 140, life: .6, size: 3, color: '#ffffff', angle: -Math.PI / 2, arc: .3 });
       // sailing: wind pushes, water drags
-      boat.speed += (wind * 260 - boat.speed * .9) * dt;
+      boat.speed += (wind * K.push - boat.speed * .9) * dt;
       if (hurt > 0) { hurt -= dt; boat.speed *= Math.pow(.97, dt * 60); }
       if (steerX != null) boat.vx = approach(boat.vx, clamp((steerX - boat.x) * 4, -220, 220), 8, dt);
       else boat.vx = approach(boat.vx, 0, 3, dt);
       boat.x = clamp(boat.x + boat.vx * dt, 16, W - 16);
       boat.heading = approach(boat.heading, boat.vx / 500, 6, dt);
-      boat.y -= boat.speed * dt;
+      prevY = boat.y; boat.y -= boat.speed * dt;
       // the storm creeps up from behind, faster as time goes on
-      storm -= (34 + t * .9) * dt;
+      storm -= (K.storm + t * .9) * dt;
       cam = approach(cam, boat.y - H * .68, 5, dt);
       const d = Math.floor(-boat.y / 150);
       if (d > dist) { score += d - dist; dist = d; api.score(score); }
@@ -60,16 +69,15 @@ function make(api) {
       for (const r of rocks) if (!r.hit && Math.hypot(r.x - boat.x, r.y - boat.y) < r.r + 10) {
         r.hit = true; lives--; hurt = 1; boat.speed *= .2; boat.vx = (boat.x - r.x) * 4;
         feel.hit(boat.x, boat.y - cam, { power: 1 }); feel.hurt(boat.x, boat.y - cam); haptic('error');
-        if (lives <= 0) { feel.lose(); stopMic(); return api.over(); }
+        if (lives <= 0) { feel.lose(); stopMic(); mic = null; micGen++; return api.over(); }
       }
-      for (const g of gates) if (!g.got && Math.abs(boat.y - g.y) < 12 && Math.abs(boat.x - g.x) < g.w / 2) { g.got = true; score += 3; api.score(score); feel.coin(boat.x, boat.y - cam); feel.juice.pop(boat.x, boat.y - cam - 30, '+3', { color: '#ffd23f' }); }
-      if (storm - boat.y < 26) { feel.lose(); feel.juice.flash('#203040', .4); stopMic(); return api.over(); }
+      for (const g of gates) if (!g.got && prevY > g.y && boat.y <= g.y && Math.abs(boat.x - g.x) < g.w / 2) { g.got = true; score += 3; api.score(score); feel.coin(boat.x, boat.y - cam); feel.juice.pop(boat.x, boat.y - cam - 30, '+3', { color: '#ffd23f' }); }   // swept crossing: a frame hitch cannot step over the gate
+      if (storm - boat.y < 26) { feel.lose(); feel.juice.flash('#203040', .4); stopMic(); mic = null; micGen++; return api.over(); }
       rocks = rocks.filter(r => r.y < cam + H + 60); gates = gates.filter(g => g.y < cam + H + 60);
-      for (const p of puffs) { p.l -= dt; p.y -= 140 * dt; } puffs = puffs.filter(p => p.l > 0);
       spawn();
     },
     draw(c) {
-      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#1e88b8'); g.addColorStop(1, '#0b5e86'); c.fillStyle = g; c.fillRect(0, 0, W, H);
+      if (!seaGrad) { seaGrad = c.createLinearGradient(0, 0, 0, H); seaGrad.addColorStop(0, '#1e88b8'); seaGrad.addColorStop(1, '#0b5e86'); } c.fillStyle = seaGrad; c.fillRect(0, 0, W, H);
       c.strokeStyle = '#ffffff30'; c.lineWidth = 2;
       for (const w of waves) { const y = ((w.y - cam * .9) % H + H) % H, x = w.x + Math.sin(t + w.y) * 6; c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + w.l / 2, y - 4, x + w.l, y); c.stroke(); }
       feel.begin(c);
@@ -96,11 +104,9 @@ function make(api) {
       c.fillStyle = '#fbf8f0'; c.beginPath(); c.moveTo(-14, 2); c.quadraticCurveTo(0, 2 - bill, 14, 2); c.lineTo(14, 6); c.quadraticCurveTo(0, 6 - bill * .6, -14, 6); c.fill();
       c.strokeStyle = '#5a3a1a'; c.lineWidth = 2; c.beginPath(); c.moveTo(-15, 4); c.lineTo(15, 4); c.stroke();
       c.globalAlpha = 1; c.restore();
-      // breath puffs
-      c.strokeStyle = '#ffffff'; for (const p of puffs) { c.globalAlpha = p.l; c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x, p.y + 14); c.stroke(); } c.globalAlpha = 1;
       // the storm behind
-      const sg = c.createLinearGradient(0, storm - 60, 0, storm + 40); sg.addColorStop(0, '#1a243300'); sg.addColorStop(.6, '#1a2433dd'); sg.addColorStop(1, '#0e141c');
-      c.fillStyle = sg; c.fillRect(0, storm - 60, W, H + 200);
+      if (!stormGrad) { stormGrad = c.createLinearGradient(0, 0, 0, 100); stormGrad.addColorStop(0, '#1a243300'); stormGrad.addColorStop(.6, '#1a2433dd'); stormGrad.addColorStop(1, '#0e141c'); }
+      c.save(); c.translate(0, storm - 60); c.fillStyle = stormGrad; c.fillRect(0, 0, W, H + 200); c.restore();
       if (Math.sin(t * 7.3) > .97) { c.fillStyle = '#ffffff30'; c.fillRect(0, storm - 20, W, H); }
       c.restore();
       feel.end(c, W, H);
@@ -108,7 +114,7 @@ function make(api) {
       for (let i = 0; i < lives; i++) icon(c, 'sailboat', 24 + i * 22, H - 28, 20, { color: '#ffffffdd' });
       c.fillStyle = '#ffffff30'; c.fillRect(W - 110, H - 34, 90, 10); c.fillStyle = '#9ff0ff'; c.fillRect(W - 110, H - 34, 90 * wind, 10);
       c.fillStyle = '#ffffffcc'; c.font = '600 12px Rubik, sans-serif'; c.textAlign = 'right'; c.fillText('WIND', W - 116, H - 25);
-      if (t < 5) { c.textAlign = 'center'; c.font = '700 17px Rubik, sans-serif'; c.fillStyle = '#fff'; c.fillText(mic ? 'Blow on the mic to sail!' : 'Hold to blow · slide to steer', W / 2, H * .3); c.font = '500 13px Rubik, sans-serif'; c.fillText(mic ? 'Drag to steer · or hold to blow' : 'The storm is behind you', W / 2, H * .3 + 22); }
+      if (t < 5) { c.textAlign = 'center'; c.font = '700 17px Rubik, sans-serif'; c.fillStyle = '#fff'; c.fillText(mic ? 'Blow on the mic to sail!' : 'Hold to blow · slide to steer', W / 2, H * .3); c.font = '500 13px Rubik, sans-serif'; c.fillText(mic ? 'Drag to steer' : 'The storm is behind you', W / 2, H * .3 + 22); }
       ready.draw(c, W, H);
     },
     down(x) { ready.go(); steerX = x; holding = true; if (!mic) sfx(400, .05, 'sine', .02); },

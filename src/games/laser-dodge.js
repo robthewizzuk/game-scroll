@@ -2,7 +2,7 @@
 // (it moves with your finger, not under it). Each laser blinks as a dotted line before it fires, then
 // sweeps round. Grab the chips that pop up. Three zaps and the alarm goes off.
 import gs from '../gamescroll.js';
-const { Feel } = gs.effects;
+const { Feel } = gs.effects; const { Ready } = gs.rounds; const { Keys } = gs.controls;
 const { PAL } = gs.palettes;
 const { text } = gs.pixel;
 const { haptic } = gs.device;
@@ -14,26 +14,29 @@ let W = 160, H = 160;
 
 function make(api) {
   const feel = new Feel({ pixel: true });
-  let p, beams, chip, score, lives, t, inv, last, nextBeam, keys;
+  const K = gs.tweak('Feel', { warnTime: [1.1, .4, 2, 'seconds a beam blinks dotted before firing'], keySpeed: [70, 30, 140, 'spark speed on arrow keys'], dragGain: [1.2, .5, 2.5, 'how much the spark moves per finger move'] });
+  const ready = new Ready({ eat: false });                              // no beam until the first touch
+  const keys = new Keys();
+  let p, beams, chip, score, lives, t, inv, last, nextBeam;
 
   function addBeam() {
     // a pivot on the edge or in the middle, sweeping one way
     const side = Math.random() * 5 | 0, m = 12;
     const px = side === 0 ? m : side === 1 ? W - m : side === 4 ? W / 2 : rnd(m, W - m), py = side === 2 ? 14 + m : side === 3 ? H - m : side === 4 ? H / 2 : rnd(20, H - m);
     const a = Math.atan2(p.y - py, p.x - px) + rnd(-1.2, 1.2);
-    beams.push({ x: Math.round(px), y: Math.round(py), a, spin: (Math.random() < .5 ? -1 : 1) * rnd(.5, .9 + t / 80), warn: 1.1, life: rnd(3.5, 6) });
+    beams.push({ x: Math.round(px), y: Math.round(py), a, spin: (Math.random() < .5 ? -1 : 1) * rnd(.5, .9 + t / 80), warn: K.warnTime, life: rnd(3.5, 6) });
   }
   function newChip() { chip = { x: Math.round(rnd(14, W - 14)), y: Math.round(rnd(26, H - 14)) }; }
   const segDist = (b, x, y) => { const dx = Math.cos(b.a), dy = Math.sin(b.a), u = (x - b.x) * dx + (y - b.y) * dy; if (u < 0) return Math.hypot(x - b.x, y - b.y); return Math.abs((x - b.x) * dy - (y - b.y) * dx); };
 
   return {
-    reset() { p = { x: W / 2, y: H * .7 }; beams = []; score = 0; lives = 3; t = 0; inv = 1; last = null; nextBeam = 1; keys = {}; newChip(); feel.clear(); },
-    resize(w, h) { W = w; H = h; p.x = clamp(p.x, 4, W - 4); p.y = clamp(p.y, 18, H - 4); },
+    reset() { p = { x: W / 2, y: H * .7 }; beams = []; score = 0; lives = 3; t = 0; inv = 1; last = null; nextBeam = 1; keys.clear(); newChip(); feel.clear(); ready.reset(); },
+    resize(w, h) { W = w; H = h; if (p) { p.x = clamp(p.x, 4, W - 4); p.y = clamp(p.y, 18, H - 4); } },
     update(dt) {
-      feel.update(dt); if (feel.frozen) return;
+      feel.update(dt); if (!ready.update(dt) || feel.frozen) return;
       t += dt; inv = Math.max(0, inv - dt);
-      const kx = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0), ky = (keys.ArrowDown ? 1 : 0) - (keys.ArrowUp ? 1 : 0);
-      p.x = clamp(p.x + kx * 70 * dt, 4, W - 4); p.y = clamp(p.y + ky * 70 * dt, 18, H - 4);
+      const ax = keys.axis();
+      p.x = clamp(p.x + ax.x * K.keySpeed * dt, 4, W - 4); p.y = clamp(p.y + ax.y * K.keySpeed * dt, 18, H - 4);
       nextBeam -= dt;
       const most = Math.min(5, 1 + Math.floor(t / 12));
       if (nextBeam <= 0 && beams.length < most) { addBeam(); nextBeam = Math.max(.8, 2.5 - t / 40); sfx(1200, .05, 'square', .02); }
@@ -56,7 +59,7 @@ function make(api) {
       for (const b of beams) {
         const dx = Math.cos(b.a), dy = Math.sin(b.a);
         if (b.warn > 0) { if (Math.floor(b.warn * 8) % 2) { c.fillStyle = R[1]; for (let k = 6; k < L; k += 5) c.fillRect(Math.round(b.x + dx * k), Math.round(b.y + dy * k), 1, 1); } }
-        else { c.fillStyle = R[0]; for (let k = 0; k < L; k++) c.fillRect(Math.round(b.x + dx * k) - 1, Math.round(b.y + dy * k) - 1, 2, 2); }
+        else { c.strokeStyle = R[0]; c.lineWidth = 2; c.beginPath(); c.moveTo(b.x, b.y); c.lineTo(b.x + dx * L, b.y + dy * L); c.stroke(); }
         c.fillStyle = R[0]; c.fillRect(b.x - 3, b.y - 3, 7, 7); c.fillStyle = R[2]; c.fillRect(b.x - 1, b.y - 1, 3, 3);
       }
       // chip
@@ -68,15 +71,16 @@ function make(api) {
       text(c, `${score}`, 4, 3, { color: R[0] });
       for (let i = 0; i < lives; i++) { c.fillStyle = R[0]; c.fillRect(W - 8 - i * 6, 3, 4, 4); }
       if (t < 3) text(c, 'DRAG TO MOVE', W / 2, H - 12, { align: 'center', color: R[0] });
+      ready.draw(c, W, H, { text: 'DRAG TO START', pixel: true, color: R[0], y: Math.round(H * .4) });
     },
-    down(x, y) { last = { x, y }; },
+    down(x, y) { ready.go(); last = { x, y }; },
     move(x, y, pr) {
       if (!pr || !last) return;
-      p.x = clamp(p.x + (x - last.x) * 1.2, 4, W - 4); p.y = clamp(p.y + (y - last.y) * 1.2, 18, H - 4);
+      p.x = clamp(p.x + (x - last.x) * K.dragGain, 4, W - 4); p.y = clamp(p.y + (y - last.y) * K.dragGain, 18, H - 4);
       last = { x, y };
     },
     up() { last = null; },
-    key(k, d) { keys[k] = d; },
+    key(k, d) { if (d) ready.go(); keys.key(k, d); },
   };
 }
 
@@ -87,7 +91,7 @@ export default {
   tag: 'Pocket · Dodge',
   retro: true, pal: 'mono',
   w: 160, h: 160, maxW: 220, maxH: 240,
-  goal: 25,
-  hint: 'Drag anywhere to slide your spark. Dotted lines turn into sweeping lasers: dodge them and grab the chips. Three zaps and it is over.',
+  goal: 25, music: 'tense',
+  hint: 'Drag to slide your spark, dodging the sweeping lasers the dotted lines warn of and grabbing chips.',
   make,
 };

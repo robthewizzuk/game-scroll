@@ -7,7 +7,6 @@ const { PAL } = gs.palettes;
 const { text } = gs.pixel;
 const { haptic } = gs.device;
 const { sfx, sounds, music } = gs.sound;
-const { Keys } = gs.controls;
 const { approach } = gs.juice;
 
 const R = PAL.moss;
@@ -16,20 +15,20 @@ const GAP = 14;
 
 function make(api) {
   const feel = new Feel({ pixel: true });
-  const keys = new Keys();
+  const K = gs.tweak('Feel', { floodBase: [.8, .2, 2, 'flood speed at the start, rungs per second'], floodRamp: [35, 10, 80, 'seconds for the flood to gain 1 rung per second'], floodMax: [3, 1, 6, 'fastest the flood ever rises, rungs per second'], slipTime: [.35, .1, 1, 'seconds you cannot grab after a slip'] });
   const ready = new Ready({ eat: false });                              // the flood waits for the first grab
-  let rungs, height, flood, climbY, score, t, side, slip, dead, tune, started, combo, beat;
+  let rungs, rung0, height, flood, climbY, score, t, side, slip, dead, tune, started, combo, beat;
 
   // rung i: which side is solid (0 left, 1 right, 2 both) and whether a crow sits on it
   function rung(i) {
-    while (rungs.length <= i) {
-      const k = rungs.length, prev = rungs[k - 1];
+    while (rungs.length <= i - rung0) {
+      const k = rung0 + rungs.length;
       const both = k < 4 || Math.random() < .25;
       const s = both ? 2 : Math.random() * 2 | 0;
       const crow = k > 12 && s === 2 && Math.random() < .35 ? (Math.random() * 2 | 0) : -1;
-      rungs.push({ s, crow, prev });
+      rungs.push({ s, crow });
     }
-    return rungs[i];
+    return rungs[i - rung0];
   }
   const can = (i, sd) => { const r = rung(i); return (r.s === 2 || r.s === sd) && r.crow !== sd; };
 
@@ -42,13 +41,13 @@ function make(api) {
       sfx(300 + (combo % 8) * 40, .04, 'square', .03); haptic('tick');
       if (combo % 20 === 0) { feel.juice.pop(sd ? 110 : 50, 60, 'GREAT!', { color: R[0] }); sounds.powerup(); flood -= 2; }
     } else {
-      combo = 0; slip = .35; height = Math.max(0, height - 2); sounds.hurt(); haptic('warning'); feel.juice.shake(3);
+      combo = 0; slip = K.slipTime; height = Math.max(0, height - 2); sounds.hurt(); haptic('warning'); feel.juice.shake(3);
       if (rung(i).crow === sd) feel.juice.pop(sd ? 110 : 50, 50, 'CAW!', { color: R[0] });
     }
   }
 
   return {
-    reset() { rungs = []; height = 0; flood = -3; score = 0; t = 0; side = 0; slip = 0; dead = 0; combo = 0; started = false; beat = 0; keys.clear(); feel.clear(); climbY = 0; ready.reset(); },
+    reset() { tune?.stop(); tune = null; rungs = []; rung0 = 0; height = 0; flood = -3; score = 0; t = 0; side = 0; slip = 0; dead = 0; combo = 0; started = false; beat = 0; feel.clear(); climbY = 0; ready.reset(); },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       feel.update(dt); if (!ready.update(dt) || feel.frozen) return;
@@ -56,9 +55,11 @@ function make(api) {
       t += dt;
       if (dead) { dead += dt; if (dead > 1) { tune?.stop(); api.over(); } return; }
       if (slip > 0) slip -= dt;
-      flood += dt * (.8 + t / 22);                       // rungs per second the water rises
+      flood += dt * Math.min(K.floodMax, K.floodBase + t / K.floodRamp);   // rungs per second the water rises
       if (flood > height + .3) { dead = .01; feel.lose(); haptic('error'); tune?.stop(); }
       climbY = approach(climbY, height, 16, dt);
+      const dropTo = Math.max(0, Math.floor(climbY - H * .66 / GAP) - 2);
+      if (dropTo > rung0) { rungs.splice(0, dropTo - rung0); rung0 = dropTo; }
       tune?.speed(1 + Math.min(.6, t / 90));
     },
     draw(c) {
@@ -108,6 +109,6 @@ export default {
   retro: true, pal: 'moss',
   w: 160, h: 160, maxW: 220, maxH: 240,
   goal: 80,
-  hint: 'Tap left or right to grab the next rung on that side. Gaps and crows make you slip. Outclimb the rising flood.',
+  hint: 'Tap left or right to grab the next good rung, avoiding gaps and crows, and outclimb the rising flood.',
   make,
 };

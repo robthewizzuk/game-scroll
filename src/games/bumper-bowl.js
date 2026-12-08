@@ -9,27 +9,25 @@ const { Juice } = gs.juice;
 const { Stick, Keys } = gs.controls;
 const { View, G, part, grp, blob } = gs.toon;
 
-let W = 192, H = 176;
 const COLS = ['#e84848', '#f8c030', '#48b8f0', '#a060e0', '#f080b0', '#60d070'];
 
-let v3;
-function view3d() {
-  if (!v3) {
-    v3 = new View({ bg: '#283850', sun: [-.5, 1, .5] });
-    v3.def('table', () => part(G.cyl, '#e8d8b0', { y: -.5 }));
-    v3.def('rim', () => part(G.cyl, '#b08850', { y: -.5 }));
-    for (let i = 0; i < COLS.length; i++) v3.def('car' + i, () => grp(
-      part(G.box, COLS[i], { sx: 10, sy: 4, sz: 8, y: 3 }),
-      part(G.box, '#202830', { sx: 11.5, sy: 2, sz: 9.5, y: 1.2 }),
-      part(G.ball, '#f8c890', { s: 4, y: 7.5, x: -1 }),
-      part(G.pill, '#d0d8e0', { sx: 1, sy: 8, sz: 1, y: 9, x: 3 }),
-      blob(6)));
-  }
-  v3.board(W, H, .75);
-  return v3;
-}
-
 function make(api) {
+  let W = 192, H = 176;
+  const K = gs.tweak('Feel', {
+    playerAccel: [150, 50, 300, 'how hard your car accelerates'],
+    rivalAccel: [95, 30, 250, 'how hard rival cars accelerate'],
+    friction: [1.8, .2, 5, 'how quickly cars slow down'],
+  });
+  const v3 = new View({ bg: '#283850', sun: [-.5, 1, .5] });
+  v3.def('table', () => part(G.cyl, '#e8d8b0', { y: -.5 }));
+  v3.def('rim', () => part(G.cyl, '#b08850', { y: -.5 }));
+  for (let i = 0; i < COLS.length; i++) v3.def('car' + i, () => grp(
+    part(G.box, COLS[i], { sx: 10, sy: 4, sz: 8, y: 3 }),
+    part(G.box, '#202830', { sx: 11.5, sy: 2, sz: 9.5, y: 1.2 }),
+    part(G.ball, '#f8c890', { s: 4, y: 7.5, x: -1 }),
+    part(G.pill, '#d0d8e0', { sx: 1, sy: 8, sz: 1, y: 9, x: 3 }),
+    blob(6)));
+  v3.board(W, H, .75);
   const ready = new Ready({ eat: false });   // the round starts on the first touch
   const fx = new Juice();
   const stick = new Stick({ r: 26, floating: true, zone: [0, 0, 9999, 9999] });
@@ -49,14 +47,14 @@ function make(api) {
   }
 
   return {
-    reset() { score = 0; lives = 3; round = 0; t = 0; me = null; ready.reset(); ended = false; respawn = 0; newRound(); fx.clear(); stick.release(); keys.clear(); },
-    resize(w, h) { W = w; H = h; },
+    reset() { v3.board(W, H, .75); score = 0; lives = 3; round = 0; t = 0; me = null; ready.reset(); ended = false; respawn = 0; newRound(); fx.clear(); stick.release(); keys.clear(); },
+    resize(w, h) { W = w; H = h; v3.board(W, H, .75); },
     update(dt) {
       fx.update(dt); t += dt; if (ml > 0) ml -= dt;
       if (!ready.playing) return;
       // you: push toward where you drag
       const k = keys.axis(), ax = stick.active ? stick.x : k.x, ay = stick.active ? stick.y : k.y;
-      if (!me.out) { me.vx += ax * 150 * dt; me.vy += ay * 150 * dt; if (Math.hypot(ax, ay) > .2) me.a = Math.atan2(ay, ax); }
+      if (!me.out) { me.vx += ax * K.playerAccel * dt; me.vy += ay * K.playerAccel * dt; if (Math.hypot(ax, ay) > .2) me.a = Math.atan2(ay, ax); }
       // rivals: drive at the nearest car that is closer to the edge than they are, but back off the rim
       for (const c of cars) {
         if (!c.ai || c.out) continue;
@@ -66,13 +64,13 @@ function make(api) {
         if (tgt) { dx = tgt.x - c.x; dy = tgt.y - c.y; }
         const fromC = Math.hypot(c.x - CX(), c.y - CY());
         if (fromC > R - 16) { dx += (CX() - c.x) * 2; dy += (CY() - c.y) * 2; }
-        const l = Math.hypot(dx, dy) || 1, pow = 95 + round * 6;
-        dx += Math.sin(t * 2 + c.wob) * l * .3;
-        c.vx += dx / l * pow * dt; c.vy += dy / l * pow * dt; c.a = Math.atan2(c.vy, c.vx);
+        const l = Math.hypot(dx, dy) || 1, pow = K.rivalAccel + round * 6;
+        let ux = dx / l, uy = dy / l; const wob = Math.sin(t * 2 + c.wob) * .3; const wx = ux - uy * wob, wy = uy + ux * wob, wl = Math.hypot(wx, wy) || 1; ux = wx / wl; uy = wy / wl;
+        c.vx += ux * pow * dt; c.vy += uy * pow * dt; if (Math.hypot(c.vx, c.vy) > 5) c.a = Math.atan2(c.vy, c.vx);
       }
       for (const c of cars) {
         if (c.out) { c.out += dt; continue; }
-        const f = Math.exp(-1.8 * dt); c.vx *= f; c.vy *= f;
+        const f = Math.exp(-K.friction * dt); c.vx *= f; c.vy *= f;
         c.x += c.vx * dt; c.y += c.vy * dt; c.hit = Math.max(0, c.hit - dt);
       }
       // bumps: springy, and the faster car shoves harder
@@ -98,12 +96,12 @@ function make(api) {
       }
       if (respawn > 0) {
         respawn -= dt;
-        if (respawn <= 0) { if (lives <= 0) { if (!ended) { ended = true; api.over(); } return; } me.out = 0; me.x = CX(); me.y = CY(); me.vx = me.vy = 0; }
+        if (respawn <= 0) { if (lives <= 0) { if (!ended) { ended = true; api.over(); } return; } me.out = 0; let bx = CX(), by = CY(); for (let a = 0; a < 8; a++) { const tx = CX() + Math.cos(a * .785) * R * .35 * (a ? 1 : 0), ty = CY() + Math.sin(a * .785) * R * .35 * (a ? 1 : 0); if (cars.every(o => o === me || o.out || Math.hypot(o.x - tx, o.y - ty) > me.r * 3)) { bx = tx; by = ty; break; } } me.x = bx; me.y = by; me.vx = me.vy = 0; me.last = null; }
       }
       if (!me.out && cars.every(c => c === me || c.out)) { sounds.powerup(); newRound(); }
     },
     draw(c) {
-      const v = view3d(); v.frame();
+      const v = v3; v.frame();
       v.put('rim', v.at(CX(), CY(), -1.5), { sx: R + 3, sy: 2, sz: (R + 3) / v.sin });
       v.put('table', v.at(CX(), CY()), { sx: R, sy: 1, sz: R / v.sin });
       for (const k of cars) {
@@ -133,7 +131,7 @@ export default {
   tag: 'Console · Party',
   retro: true, era: 'console', pal: 'berry',
   w: 192, h: 176, maxW: 300, maxH: 280,
-  goal: 20,
+  goal: 8, music: 'happy',
   hint: 'Drag to drive your red bumper car. Ram the others off the round table without falling off yourself. Fall off three times and it is over.',
   make,
 };

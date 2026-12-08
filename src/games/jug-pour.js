@@ -5,14 +5,17 @@ import gs from '../gamescroll.js';
 const { Feel } = gs.effects;
 const { haptic } = gs.device;
 const { sfx, notes, noise } = gs.sound;
-const { ease } = gs.juice;
 
-let W = 360, H = 640;
 const COLS = ['#4cc9f0', '#f72585', '#7209b7'];
 
 function make(api) {
+  let W = 360, H = 640;   // per-instance: two live cards must not share a size
   const feel = new Feel();
-  let caps, water, target, par, moves, held, level, score, time, t, banner, pourFx;
+  const K = gs.tweak('Feel', {
+    startTime: [60, 20, 180, 'seconds on the clock at the start'],
+    bonusTime: [15, 0, 60, 'seconds added per solve'],
+  });
+  let caps, water, target, par, moves, held, level, score, time, t, banner, pourFx, lay;
 
   function bfs(caps, target) {
     const start = caps.map(() => 0), seen = new Map([[start.join(), 0]]), q = [start];
@@ -30,6 +33,8 @@ function make(api) {
     return -1;
   }
   function newPuzzle() {
+    const lo = Math.min(8, 2 + level), hi = 4 + level * 2;
+    let best = null, bestDist = 1e9, found = false;   // closest solvable candidate to the par band, in case none lands in it
     for (let tries = 0; tries < 400; tries++) {
       const n = level < 4 ? 2 : 3;
       caps = Array.from({ length: n }, () => 2 + Math.random() * (level < 3 ? 8 : 12) | 0).sort((a, b) => a - b);
@@ -37,12 +42,18 @@ function make(api) {
       target = 1 + Math.random() * (caps[n - 1] - 1) | 0;
       if (caps.includes(target)) continue;
       par = bfs(caps, target);
-      if (par >= Math.min(8, 2 + level) && par <= 4 + level * 2) break;
+      if (par > 0) { const d = par < lo ? lo - par : par > hi ? par - hi : 0; if (d < bestDist) { bestDist = d; best = { caps: caps.slice(), target, par }; } }
+      if (par >= lo && par <= hi) { found = true; break; }
     }
-    water = caps.map(() => 0); moves = 0; held = -1; pourFx = null;
+    if (!found) {   // never serve an unreachable (par -1) target
+      if (best) { caps = best.caps; target = best.target; par = best.par; }
+      else { caps = [3, 5]; target = 4; par = bfs(caps, target); }
+    }
+    water = caps.map(() => 0); moves = 0; held = -1; pourFx = null; relayout();
     banner = { txt: `Make ${target} L`, sub: `par ${par}`, l: 1.3 };
   }
-  const layout = () => { const n = caps.length, gap = W / (n + 1), mx = Math.max(...caps); return caps.map((cap, i) => { const h = 60 + cap / mx * 170, w = 60 + cap / mx * 30; return { x: gap * (i + 1), y: H * .7, w, h }; }); };
+  function relayout() { if (!caps) { lay = []; return; } const n = caps.length, gap = W / (n + 1), mx = Math.max(...caps); lay = caps.map((cap, i) => { const h = 60 + cap / mx * 170, w = 60 + cap / mx * 30; return { x: gap * (i + 1), y: H * .7, w, h }; }); }
+  const layout = () => lay;
   const tapRect = () => ({ x: 40, y: 118, w: 90, h: 64 }), drainRect = () => ({ x: W - 130, y: 118, w: 90, h: 64 });
   const inR = (r, x, y) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h;
 
@@ -55,19 +66,19 @@ function make(api) {
     const hit = water.indexOf(target);
     if (hit >= 0) {
       const bonus = Math.max(0, par + 2 - moves), pts = 3 + bonus;
-      score += pts; api.score(score); time += 15;
+      score += pts; api.score(score); time += K.bonusTime;
       const L = layout()[hit]; feel.win(L.x, L.y - L.h / 2); notes('C5 E5 G5 C6:2', { len: .07 }); haptic('success');
       banner = { txt: moves <= par ? 'Perfect pour!' : 'Measured!', sub: `+${pts}`, l: 1.5, next: true };
     }
   }
 
   return {
-    reset() { level = 1; score = 0; time = 60; t = 0; feel.clear(); newPuzzle(); },
-    resize(w, h) { W = w; H = h; },
+    reset() { level = 1; score = 0; time = K.startTime; t = 0; feel.clear(); newPuzzle(); },
+    resize(w, h) { W = w; H = h; relayout(); },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt; if (pourFx) { pourFx.l -= dt; if (pourFx.l <= 0) pourFx = null; }
-      if (banner) { banner.l -= dt; if (banner.l <= 0) { const b = banner; banner = null; if (b.next) { level++; newPuzzle(); } } if (banner?.next) return; }
+      if (banner) { banner.l -= dt; if (banner.l <= 0) { const b = banner; banner = null; if (b.next) { level++; newPuzzle(); } } return; }   // the clock waits out both banners
       time -= dt; if (time <= 0) { feel.lose(); api.over(); }
     },
     draw(c) {
@@ -101,7 +112,7 @@ function make(api) {
       if (banner) { c.fillStyle = '#1d3557e0'; c.fillRect(0, H * .38 - 40, W, 84); c.fillStyle = '#fff'; c.font = '800 30px Rubik, sans-serif'; c.fillText(banner.txt, W / 2, H * .38); c.font = '600 17px Rubik, sans-serif'; if (banner.sub) c.fillText(banner.sub, W / 2, H * .38 + 28); }
     },
     down(x, y) {
-      if (banner?.next) return;
+      if (banner) return;   // no live input under the intro/win overlay
       const L = layout(), j = L.findIndex(l => x > l.x - l.w / 2 - 10 && x < l.x + l.w / 2 + 10 && y > l.y - l.h - 40 && y < l.y + 40);
       if (held < 0) { if (j >= 0) { held = j; sfx(500, .04, 'sine', .03); haptic('tick'); } return; }
       if (inR(tapRect(), x, y)) return act('tap');
@@ -119,7 +130,7 @@ export default {
   tag: 'Casual · Logic',
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
-  goal: 25,
+  goal: 25, music: 'puzzle',
   hint: 'Tap a jug, then tap another jug to pour into it, or FILL or EMPTY. Measure exactly the target amount in any jug.',
   make,
 };

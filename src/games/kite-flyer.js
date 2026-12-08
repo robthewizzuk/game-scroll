@@ -15,6 +15,7 @@ let W = 160, H = 160;
 
 function make(api) {
   const feel = new Feel({ pixel: true });
+  const K = gs.tweak('Feel', { narrowH: [26, 18, 38, 'band height where scoring doubles'], birdGap: [5, 2, 10, 'seconds between birds at the start'], tug: [70, 30, 120, 'climb strength when holding'] });
   const ready = new Ready({ eat: false });                              // the wind waits for the first tug
   let k, pull, tension, band, kites, score, t, inBand, birds, birdT, hurt, tailT, gust;
 
@@ -26,7 +27,7 @@ function make(api) {
 
   return {
     reset() { k = { x: W * .55, y: H * .45, vx: 0, vy: 0 }; pull = false; tension = 0; band = { y: H * .35, h: 34 }; kites = 3; score = 0; t = 0; inBand = 0; birds = []; birdT = 4; hurt = 0; tailT = 0; gust = 0; feel.clear(); ready.reset(); },
-    resize(w, h) { W = w; H = h; },
+    resize(w, h) { W = w; H = h; if (k) { k.x = clamp(k.x, 20, W - 8); k.y = clamp(k.y, 10, Math.max(10, H - 30)); } if (band) band.y = clamp(band.y, 22, Math.max(22, H - 50 - band.h)); },
     update(dt) {
       feel.update(dt); if (!ready.update(dt) || feel.frozen) return;
       t += dt; if (hurt > 0) hurt -= dt;
@@ -36,7 +37,7 @@ function make(api) {
       gust = Math.max(0, noise2(t * .7, 9)) * (1 + t / 60);
       const wind = .4 + gust;                                   // stronger wind lifts more and pulls harder
       // flight: tug climbs, slack sinks; gusts shove it sideways
-      k.vy += ((pull ? -70 : 34) * (pull ? wind : 1) - k.vy * 1.6) * dt;
+      k.vy += ((pull ? -K.tug : 34) * (pull ? wind : 1) - k.vy * 1.6) * dt;
       k.vx += ((W * .6 + noise2(t * .5, 1) * W * .25 - k.x) * .8 + gust * 30 - k.vx * 1.2) * dt;
       k.x = clamp(k.x + k.vx * dt, 20, W - 8); k.y += k.vy * dt;
       if (k.y < 10) { k.y = 10; k.vy = 0; }
@@ -48,11 +49,11 @@ function make(api) {
         if (k.y > H - 24) { sounds.hurt(); lose('CRASH!'); return; }
       }
       // birds
-      birdT -= dt; if (birdT <= 0) { birdT = Math.max(1.6, 5 - t / 25); const left = Math.random() < .5; birds.push({ x: left ? -10 : W + 10, y: 16 + Math.random() * (H - 60), vx: (left ? 1 : -1) * (30 + Math.random() * 20 + t * .3) }); }
+      birdT -= dt; if (birdT <= 0) { birdT = Math.max(1.6, K.birdGap - t / 25); const left = Math.random() < .5; birds.push({ x: left ? -10 : W + 10, y: 16 + Math.random() * (H - 60), vx: (left ? 1 : -1) * (30 + Math.random() * 20 + t * .3) }); }
       for (const b of birds) { b.x += b.vx * dt; if (hurt <= 0 && Math.abs(b.x - k.x) < 8 && Math.abs(b.y - k.y) < 7) { b.hit = true; lose('TANGLED!'); return; } }
       birds = birds.filter(b => b.x > -20 && b.x < W + 20 && !b.hit);
       // scoring: a point for each second inside the band
-      if (hurt <= 0 && k.y > band.y && k.y < band.y + band.h) { inBand += dt; if (inBand >= 1) { inBand -= 1; score++; api.score(score); sfx(700 + (score % 5) * 80, .04, 'square', .03); if (score % 10 === 0) feel.juice.pop(Math.round(k.x), Math.round(k.y) - 12, `${score}!`, { color: R[0] }); } }
+      if (hurt <= 0 && k.y > band.y && k.y < band.y + band.h) { const iv = band.h < K.narrowH ? .5 : 1; inBand += dt; if (inBand >= iv) { inBand -= iv; score++; api.score(score); sfx(700 + (score % 5) * 80, .04, 'square', .03); if (score % 10 === 0) feel.juice.pop(Math.round(k.x), Math.round(k.y) - 12, `${score}!`, { color: R[0] }); } }
       tailT += dt;
     },
     draw(c) {
@@ -102,7 +103,7 @@ export default {
   tag: 'Pocket · Skill',
   retro: true, pal: 'rose',
   w: 160, h: 160, maxW: 220, maxH: 240,
-  goal: 45,
-  hint: 'Hold to tug the kite up, let go to let it drift down. Keep it in the band of wind to score, without snapping the string or crashing.',
+  goal: 45, music: 'calm',
+  hint: 'Hold to tug up and let go to drift down, keeping the kite in the wind band without snapping or crashing.',
   make,
 };

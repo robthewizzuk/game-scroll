@@ -7,12 +7,17 @@ const { haptic } = gs.device;
 const { sfx, notes } = gs.sound;
 const { rng } = gs.math;
 const { clamp } = gs.util;
-
-let W = 360, H = 640;
+const { sticker } = gs.gfx;
 
 function make(api) {
+  let W = 360, H = 640;   // per-instance: two live cards must not share a size
   const feel = new Feel();
-  let pieces, cols, rows, seed, kind, held, score, solved, time, tmax, t, banner, ended;
+  const K = gs.tweak('Feel', {
+    timeBase: [20, 5, 60, 'seconds on the sand timer before the per-piece extra'],
+    timePerPiece: [5, 1, 15, 'extra seconds per piece'],
+    snapFrac: [.35, .1, .8, 'how close (in tile sizes) a piece snaps in'],
+  });
+  let pieces, cols, rows, seed, kind, held, score, solved, time, tmax, t, banner, ended, pic, picW, picH, doneCount;
   const FW = () => Math.min(W, 360) - 40, FH = () => Math.round(FW() * .7), FX = () => (W - FW()) / 2, FY = 70;   // wide screens: the frame keeps its phone size in the middle, the loose pieces spread out
 
   // paint the whole picture at (x, y) size w x h; pieces clip a window of it
@@ -55,14 +60,21 @@ function make(api) {
       pieces.push({ c, r, tx, ty, x: 24 + Math.random() * (W - 48 - pw), y: FY + FH() + 30 + Math.random() * (H - FY - FH() - 60 - ph), w: pw, h: ph, done: false, z: Math.random() });
     }
     pieces.sort((a, b) => a.z - b.z);
-    tmax = time = 20 + pieces.length * 5; held = null;
+    picW = FW(); picH = FH(); pic = sticker(picW, picH, g => paint(g, 0, 0, picW, picH));   // painted once; pieces draw clipped slices of it
+    doneCount = 0;
+    tmax = time = K.timeBase + pieces.length * K.timePerPiece; held = null;
   }
 
   return {
     reset() { score = 0; solved = 0; t = 0; banner = null; ended = false; newPuzzle(); feel.clear(); },
     resize(w, h) {
-      const fx0 = FX(); W = w; H = h; const dx = FX() - fx0; if (!pieces) return;
-      for (const p of pieces) { p.tx += dx; p.x = p.done ? p.tx : Math.max(4, Math.min(W - p.w - 4, p.x + dx)); }
+      W = w; H = h; if (!pieces) return;
+      const pw = FW() / cols, ph = FH() / rows;   // rebuild the whole geometry at the new size so slices and targets still match the ghost
+      for (const p of pieces) {
+        p.w = pw; p.h = ph; p.tx = FX() + p.c * pw; p.ty = FY + p.r * ph;
+        if (p.done) { p.x = p.tx; p.y = p.ty; } else { p.x = clamp(p.x, 4, Math.max(4, W - pw - 4)); p.y = clamp(p.y, 4, Math.max(4, H - ph - 28)); }
+      }
+      picW = FW(); picH = FH(); pic = sticker(picW, picH, g => paint(g, 0, 0, picW, picH));   // same seed, same picture
     },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
@@ -76,7 +88,7 @@ function make(api) {
       c.fillStyle = '#ffffff10'; for (let i = 0; i < 40; i++) c.fillRect((i * 83) % W, (i * 47) % H, 4, 4);
       // frame with a faint ghost of the picture
       c.fillStyle = '#3d2b3d'; c.fillRect(FX() - 6, FY - 6, FW() + 12, FH() + 12);
-      c.save(); c.globalAlpha = .15; paint(c, FX(), FY, FW(), FH()); c.restore();
+      pic.draw(c, FX(), FY, { anchor: [0, 0], alpha: .15 });
       c.strokeStyle = '#ffffff20'; c.lineWidth = 1; for (let i = 1; i < cols; i++) { c.beginPath(); c.moveTo(FX() + FW() * i / cols, FY); c.lineTo(FX() + FW() * i / cols, FY + FH()); c.stroke(); } for (let i = 1; i < rows; i++) { c.beginPath(); c.moveTo(FX(), FY + FH() * i / rows); c.lineTo(FX() + FW(), FY + FH() * i / rows); c.stroke(); }
       // sand timer bar
       c.fillStyle = '#00000040'; c.fillRect(FX(), 40, FW(), 8); c.fillStyle = time / tmax < .25 ? '#ff6b6b' : '#ffd166'; c.fillRect(FX(), 40, FW() * Math.max(0, time / tmax), 8);
@@ -85,13 +97,13 @@ function make(api) {
         const lift = p === held ? 4 : 0;
         if (!p.done) { c.fillStyle = '#00000050'; c.fillRect(p.x + 4, p.y + 5, p.w, p.h); }
         c.save(); c.beginPath(); c.rect(p.x - lift, p.y - lift, p.w, p.h); c.clip();
-        paint(c, p.x - lift - (p.tx - FX()), p.y - lift - (p.ty - FY), FW(), FH());
+        pic.draw(c, p.x - lift - (p.tx - FX()), p.y - lift - (p.ty - FY), { anchor: [0, 0] });
         c.restore();
         if (!p.done) { c.strokeStyle = p === held ? '#ffd166' : '#ffffffa0'; c.lineWidth = 2; c.strokeRect(p.x - lift, p.y - lift, p.w, p.h); }
       }
       feel.end(c, W, H);
       c.textAlign = 'center'; c.fillStyle = '#ffffffc0'; c.font = '600 13px Rubik, sans-serif';
-      c.fillText(`${pieces.filter(p => p.done).length} / ${pieces.length} pieces`, W / 2, H - 16);
+      c.fillText(`${doneCount} / ${pieces.length} pieces`, W / 2, H - 16);
       if (solved === 0 && t < 5) c.fillText('Drag pieces into the frame', W / 2, FY + FH() + 22);
       if (banner) { c.fillStyle = '#000000b0'; c.fillRect(0, H * .45 - 34, W, 64); c.fillStyle = '#fff'; c.font = '800 24px Rubik, sans-serif'; c.fillText(banner.txt, W / 2, H * .45 + 6); }
     },
@@ -102,8 +114,8 @@ function make(api) {
     move(x, y, pr) { if (held && pr) { held.x = clamp(x - held.ox, -held.w / 2, W - held.w / 2); held.y = clamp(y - held.oy, 0, H - held.h / 2); } },
     up() {
       if (!held) return; const p = held; held = null;
-      if (Math.hypot(p.x - p.tx, p.y - p.ty) < Math.min(p.w, p.h) * .35) {
-        p.x = p.tx; p.y = p.ty; p.done = true; pieces.splice(pieces.indexOf(p), 1); pieces.unshift(p);
+      if (Math.hypot(p.x - p.tx, p.y - p.ty) < Math.min(p.w, p.h) * K.snapFrac) {
+        p.x = p.tx; p.y = p.ty; p.done = true; doneCount++; pieces.splice(pieces.indexOf(p), 1); pieces.unshift(p);
         sfx(900, .05, 'triangle', .04); haptic('light');
         if (pieces.every(q => q.done)) {
           solved++; const pts = pieces.length / 3 + Math.floor(time / tmax * 4); score += pts; api.score(score);
@@ -121,7 +133,7 @@ export default {
   tag: 'Casual · Puzzle',
   retro: false,
   w: 360, h: 640, maxH: 800, maxW: 1400,
-  goal: 30,
+  goal: 30, music: 'calm',
   hint: 'Drag the pieces into the frame where they belong; they snap in when close. Finish the picture before the sand runs out.',
   make,
 };

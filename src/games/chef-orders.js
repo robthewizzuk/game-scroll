@@ -1,7 +1,7 @@
 import gs from '../gamescroll.js';
 const { sfx } = gs.sound;
 const { haptic } = gs.device;
-const { clamp, rnd } = gs.util;
+const { clamp } = gs.util;
 const { Feel } = gs.effects;
 
 // Customers line up with burger orders. Tap the ingredients to stack them in the order on the ticket,
@@ -17,6 +17,12 @@ function make(api) {
   let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
   const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
+  const K = gs.tweak('Feel', {
+    patience: [22, 10, 40, 'seconds the first customer waits'],
+    patienceMin: [9, 4, 20, 'least patience late in the round'],
+    spawnGap: [12, 5, 20, 'seconds between new customers at the start'],
+    tipMax: [5, 0, 10, 'biggest speed tip on top of the 3-coin base'],
+  });
   let queue, stack, served, walked, t, spawn, msg, coins;
   function order() {
     const n = clamp(2 + Math.floor(served / 3), 2, 6), mid = [];
@@ -24,12 +30,12 @@ function make(api) {
     if (!mid.includes(1)) mid[0] = 1;
     return [0, ...mid, 0];
   }
-  function addCustomer() { queue.push({ ord: order(), pat: Math.max(9, 22 - served * .5), wait: 0, face: FACES[Math.random() * 4 | 0], x: W + OFF() + 40 }); }
+  function addCustomer() { queue.push({ ord: order(), pat: Math.max(K.patienceMin, K.patience - served * .5), wait: 0, face: FACES[Math.random() * 4 | 0], x: W + 40 }); }
   function serve() {
     if (!queue.length || !stack.length) return;
     const cu = queue[0], ok = stack.length === cu.ord.length && stack.every((k, i) => k === cu.ord[i]);
     if (ok) {
-      const tip = Math.max(0, Math.round((1 - cu.wait / cu.pat) * 5)); served++; coins += 3 + tip; api.score(coins);
+      const tip = Math.max(0, Math.round((1 - cu.wait / cu.pat) * K.tipMax)); served++; coins += 3 + tip; api.score(coins);
       msg = { txt: tip >= 4 ? `PERFECT +${3 + tip}` : `+${3 + tip}`, l: 1, good: true }; haptic('success');
       feel.juice.burst(W / 2, 400, { n: 10 + tip * 4, speed: 170, life: .6, size: 3.5, color: ['#ffd34a', '#ffffff'], angle: -Math.PI / 2, arc: 2.2, gravity: 420 }); sfx(880, .15, 'triangle', .05, 300);
       queue.shift(); if (queue.length < 2) addCustomer();
@@ -42,7 +48,7 @@ function make(api) {
     fx(dt) { feel.update(dt); },
     update(dt) {
       feel.update(dt); t += dt; if (msg) msg.l -= dt; spawn -= dt;
-      if (spawn <= 0) { spawn = Math.max(5, 12 - served * .3); if (queue.length < 3) addCustomer(); }
+      if (spawn <= 0) { spawn = Math.max(5, K.spawnGap - served * .3); if (queue.length < 3) addCustomer(); }
       queue.forEach((cu, i) => { cu.x += ((60 + i * 110) - cu.x) * Math.min(1, dt * 4); cu.wait += dt * (i === 0 ? 1 : .5); });
       const gone = queue.filter(cu => cu.wait > cu.pat);
       for (const cu of gone) { queue.splice(queue.indexOf(cu), 1); walked++; feel.juice.shake(6).flash('#ff4040', .2); haptic('error'); sfx(200, .3, 'square', .04, -60); msg = { txt: 'WALKED OUT', l: 1 }; if (walked >= 3) return api.over(); }
@@ -86,18 +92,20 @@ function make(api) {
       c.restore();
     },
     down(x, y) { x -= OFF();
-      if (y >= 598 && y <= 634) { if (x < 120) { stack = []; haptic('warning'); sfx(200, .1, 'triangle', .03); } else serve(); return; }
+      if (y >= 598 && y <= 634) { if (x >= 14 && x <= 114) { stack = []; haptic('warning'); sfx(200, .1, 'triangle', .03); } else if (x >= 126 && x <= 346) serve(); return; }
+      // tap the plate/stack to take just the top ingredient back off
+      if (stack.length && Math.abs(x - W / 2) <= 90 && y >= 300 && y <= 446) { stack.pop(); haptic('tick'); sfx(240, .05, 'triangle', .03); return; }
       for (let i = 0; i < 6; i++) {
         const bx = 14 + (i % 3) * 112, by = 470 + (i / 3 | 0) * 62;
         if (x >= bx && x <= bx + 100 && y >= by && y <= by + 54 && stack.length < 9) { stack.push(i); haptic('tick'); sfx(300 + i * 60, .05, 'triangle', .04); }
       }
     },
-    key(k, d) { if (d && k === ' ' && queue.length) { stack = queue[0].ord.slice(); serve(); } },
+    key(k, d) { if (!d) return; const n = '123456'.indexOf(k); if (n >= 0 && stack.length < 9) stack.push(n); if (k === 'Backspace') stack.pop(); if (k === 'Enter') serve(); },
   };
 }
 
 export default {
-  id: 'chef-orders', title: 'Chef Orders', tag: 'Casual · Time', retro: false, w: W, h: H, maxW: 1400, goal: 40,
-  hint: 'Build each burger from the bottom up, in the order on the highlighted ticket, then tap Serve. Quick service earns tips. Three walk-outs and you are closed.',
+  id: 'chef-orders', title: 'Chef Orders', tag: 'Casual · Time', retro: false, w: W, h: H, maxW: 1400, goal: 40, music: 'happy',
+  hint: 'Stack each burger bottom-up to match the highlighted ticket, tap the plate to remove the top layer, then tap Serve before three customers walk out.',
   make,
 };

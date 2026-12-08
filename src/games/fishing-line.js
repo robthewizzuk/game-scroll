@@ -4,6 +4,8 @@ const { haptic } = gs.device;
 const { clamp, rnd } = gs.util;
 const { PAL } = gs.palettes;
 const { Feel } = gs.effects;
+const { Ready } = gs.rounds;
+const text = gs.pixel.text;
 
 // Hold to sink the hook, let go to reel it in. The first fish it touches on the way UP is caught,
 // so slip past the small ones on the way down. Deeper fish are worth more. Jellyfish cut the line.
@@ -11,34 +13,48 @@ const P = PAL.ice, W = 160, H = 160, SURF = 26, BOTTOM = 152;
 
 function make(api) {
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
-  let hook, fish, time, score, lines, t, held, boatX, pop, caught, started;
+  const ready = new Ready({ eat: false });
+  const K = gs.tweak('Feel', {
+    seconds: [45, 15, 90, 'seconds on the clock'],
+    lines: [3, 1, 6, 1, 'lines before it is over'],
+    sink: [60, 20, 140, 'hook sink speed'],
+    reel: [90, 30, 200, 'reel speed empty'],
+    reelLoaded: [50, 20, 140, 'reel speed with a fish'],
+    boatSpeed: [140, 40, 400, 'boat follow speed'],
+    maxFish: [9, 3, 20, 1, 'most fish at once'],
+    jellyBase: [.12, 0, .5, 'jellyfish chance at the surface'],
+    jellyDeep: [.1, 0, .5, 'extra jellyfish chance at the bottom'],
+  });
+  let hook, fish, time, score, lines, t, held, boatX, caught, fingerX, prevY;
   function spawn() {
     const depth = rnd(SURF + 14, BOTTOM - 6), dir = Math.random() < .5 ? 1 : -1, d = (depth - SURF) / (BOTTOM - SURF);
-    const jelly = Math.random() < .12 + d * .1;
+    const jelly = Math.random() < K.jellyBase + d * K.jellyDeep;
     fish.push({ x: dir > 0 ? -12 : W + 12, y: depth, dir, sp: rnd(14, 26) + d * 18, size: jelly ? 0 : d < .35 ? 1 : d < .7 ? 2 : 3, jelly, ph: rnd(0, 6) });
   }
   return {
-    reset() { hook = { y: SURF, state: 'idle', fish: null }; fish = []; for (let i = 0; i < 6; i++) { spawn(); fish[i].x = rnd(10, 150); } time = 45; score = 0; lines = 3; t = 0; held = false; boatX = 80; pop = []; caught = null; started = false; feel.clear(); },
+    reset() { hook = { y: SURF, state: 'idle', fish: null }; fish = []; for (let i = 0; i < 6; i++) { spawn(); fish[i].x = rnd(10, 150); } time = K.seconds; score = 0; lines = K.lines; t = 0; held = false; boatX = 80; fingerX = 80; prevY = SURF; caught = null; feel.clear(); ready.reset(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
-      feel.update(dt); t += dt; if (started) time -= dt;   // the clock waits for the first cast
+      feel.update(dt); t += dt; const playing = ready.update(dt); if (playing) time -= dt;   // the clock waits for the first cast
       if (time <= 0) { haptic('success'); return api.over(); }
-      if (Math.random() < dt * 1.1 && fish.length < 9) spawn();
+      if (Math.random() < dt * 1.1 && fish.length < K.maxFish) spawn();
       for (const f of fish) { f.x += f.dir * f.sp * dt; f.ph += dt * 6; if (f.jelly) f.y += Math.sin(f.ph * .4) * dt * 8; }
       fish = fish.filter(f => f.x > -20 && f.x < W + 20);
-      if (held && !hook.fish) { hook.y = Math.min(BOTTOM, hook.y + 60 * dt); hook.state = 'down'; }
-      else if (hook.y > SURF) { hook.y = Math.max(SURF, hook.y - (hook.fish ? 50 : 90) * dt); hook.state = 'up'; }
-      else { hook.state = 'idle'; if (hook.fish) { const v = [0, 1, 3, 6][hook.fish.size]; score += v; api.score(score); pop.push({ txt: '+' + v, l: 1 }); haptic('success'); sfx(880, .12, 'square', .04, 200); feel.juice.burst(boatX, SURF, { n: 4 + v * 2, speed: 40, life: .4, size: 2, color: [P[3], P[0]], gravity: 120 }); hook.fish = null; } }
+      boatX += clamp(clamp(fingerX, 24, 136) - boatX, -K.boatSpeed * dt, K.boatSpeed * dt);
+      prevY = hook.y;
+      if (playing && held && !hook.fish) { hook.y = Math.min(BOTTOM, hook.y + K.sink * dt); hook.state = 'down'; }
+      else if (playing && hook.y > SURF) { hook.y = Math.max(SURF, hook.y - (hook.fish ? K.reelLoaded : K.reel) * dt); hook.state = 'up'; }
+      else { hook.state = 'idle'; if (hook.fish) { const v = [0, 1, 3, 6][hook.fish.size]; score += v; api.score(score); feel.juice.pop(boatX + 30, SURF - 8, '+' + v, { color: P[0] }); haptic('success'); sfx(880, .12, 'square', .04, 200); feel.juice.burst(boatX, SURF, { n: 4 + v * 2, speed: 40, life: .4, size: 2, color: [P[3], P[0]], gravity: 120 }); hook.fish = null; } }
       for (const f of fish) {
         if (f === hook.fish) continue;
-        const near = Math.abs(f.x - boatX) < (f.jelly ? 6 : 4 + f.size * 2) && Math.abs(f.y - hook.y) < 4;
+        const lo = Math.min(prevY, hook.y) - 4, hi = Math.max(prevY, hook.y) + 4;
+        const near = playing && Math.abs(f.x - boatX) < (f.jelly ? 6 : 4 + f.size * 2) && f.y >= lo && f.y <= hi;
         if (!near) continue;
-        if (f.jelly) { lines--; hook.fish = null; hook.y = SURF; haptic('error'); sfx(110, .3, 'square', .05, -40); feel.juice.shake(4); pop.push({ txt: 'SNAP', l: 1 }); if (lines <= 0) return api.over(); break; }
+        if (f.jelly) { lines--; hook.fish = null; hook.y = SURF; haptic('error'); sfx(110, .3, 'square', .05, -40); feel.juice.shake(4); feel.juice.pop(boatX + 30, SURF - 8, 'SNAP', { color: P[0] }); if (lines <= 0) return api.over(); break; }
         if (hook.state === 'up' && !hook.fish) { hook.fish = f; f.hooked = true; haptic('medium'); sfx(400, .08, 'square', .04, 300); }
       }
       if (hook.fish) { hook.fish.x = boatX; hook.fish.y = hook.y + 3; }
       fish = fish.filter(f => !(f.hooked && f !== hook.fish));
-      for (const p of pop) p.l -= dt; pop = pop.filter(p => p.l > 0);
     },
     draw(c) {
       c.fillStyle = P[3]; c.fillRect(0, 0, W, SURF);
@@ -60,19 +76,21 @@ function make(api) {
         c.fillStyle = P[2]; c.fillRect(Math.round(f.x + f.dir * (L / 2 - 2)), Math.round(f.y - 1), 1, 1);
       }
       feel.end(c, W, H);
-      c.fillStyle = P[0]; c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillText(`${Math.ceil(time)}s`, 4, 10);
-      for (let i = 0; i < 3; i++) { c.fillStyle = i < lines ? P[0] : P[2]; c.fillRect(W - 8 - i * 7, 4, 2, 7); }
-      for (const p of pop) { c.globalAlpha = Math.min(1, p.l * 2); c.fillStyle = P[0]; c.textAlign = 'center'; c.fillText(p.txt, boatX + 30, SURF - 8 - (1 - p.l) * 10); c.globalAlpha = 1; }
-      if (t < 3) { c.fillStyle = P[1]; c.textAlign = 'center'; c.fillText('HOLD TO SINK', 80, BOTTOM - 10); }
+      text(c, `${Math.ceil(time)}s`, 4, 4, { color: P[0] });
+      for (let i = 0; i < K.lines; i++) { c.fillStyle = i < lines ? P[0] : P[2]; c.fillRect(W - 8 - i * 7, 4, 2, 7); }
+      if (t < 3 && ready.playing) text(c, 'HOLD TO SINK', 80, BOTTOM - 16, { color: P[1], align: 'center' });
+      ready.draw(c, W, H, { pixel: true, color: P[0], y: 80, text: 'HOLD TO CAST' });
     },
-    down() { held = true; started = true; },
+    down(x) { ready.go(); held = true; if (x != null) fingerX = x; },
+    move(x, y, pressed) { if (pressed) fingerX = x; },
     up() { held = false; },
-    key(k, d) { if (k === ' ' || k === 'ArrowDown') { held = d; started = true; } },
+    key(k, d) { if (k === ' ' || k === 'ArrowDown') { held = d; ready.go(); } if (d && k === 'ArrowLeft') fingerX = boatX - 24; if (d && k === 'ArrowRight') fingerX = boatX + 24; },
   };
 }
 
 export default {
   id: 'fishing-line', title: 'Fishing Line', tag: 'Pocket · Timing', retro: true, w: W, h: H, pal: 'ice', goal: 20,
-  hint: 'Hold to sink the hook and let go to reel up. You catch the first fish you touch on the way up. Deep fish are worth more. Jellyfish snap your line.',
+  hint: 'Hold to sink, drag to move the boat, let go to reel — catch the first fish on the way up (deeper pays more) and dodge the jellyfish.',
+  music: 'calm',
   make,
 };

@@ -18,10 +18,12 @@ const FRUIT_ICON_OPTS = FRUIT_COLS.map(color => ({ color, outline: '#111a26', wi
 const HEART_OPT_ON = { color: '#ff4d6d', outline: '#09111b', width: 2 };
 const HEART_OPT_OFF = { color: '#ffffff26', outline: '#09111b', width: 2 };
 const FRUIT_NAMES = ['+5', '+5', '+5'];
-const KEYS_DOWN = new Set();
+const GOAL = 45;
 const METER_LABELS = Array.from({ length: 200 }, (_, i) => `${i}m`);
 
 function make(api) {
+  const KEYS_DOWN = new Set();
+  const flick = gs.util.flickTracker();
   const feel = new Feel();
   const ready = new Ready({ text: 'TAP TO CLIMB' });
   const K = gs.tweak('Feel', {
@@ -267,7 +269,7 @@ function make(api) {
       feel.coin(wx, wy - camY, { color: col, text: label, pitch: 1 + Math.min(score, 40) * 0.01 });
       sounds.gem(1.15);
     }
-    if (!goalShown && score >= 45) {
+    if (!goalShown && score >= GOAL) {
       goalShown = true;
       feel.win(W * 0.5, H * 0.35);
     }
@@ -282,7 +284,7 @@ function make(api) {
         world: phys,
         bounds: [12, -1e6, W - 12, H + 500],
         damping: 0.96,
-        iterations: 6,
+        iterations: 3,
         weight: 0.65,
         bounce: 0.32,
         friction: 0.85,
@@ -295,7 +297,6 @@ function make(api) {
       addShelf(W * 0.5, H - 72, W - 28, 22, 'base');
 
       jelly = soft.jelly(W * 0.5, H - 120, 28, 12, { pressure: K.pressure, stiff: 0.88, mass: 1 });
-      soft.iterations = 3;
       soft.step = 1 / 90;
       startY = H - 120;
       camY = 0;
@@ -329,9 +330,21 @@ function make(api) {
     },
 
     resize(w, h) {
+      const oldW = W;
       W = w; H = h;
       bgGrad = null;
       if (soft) soft.bounds = [12, -1e6, W - 12, H + 500];
+      if (!phys || !shelves || !oldW || oldW === w) return;
+      const ratio = w / oldW;
+      for (const sh of shelves) { phys.remove(sh.body); sh.x *= ratio; sh.w *= ratio; sh.body = phys.box(sh.x, sh.y, sh.w, sh.h, { fixed: true, friction: 0.35, bounce: 0.2, tag: 'shelf' }); }
+      if (flaps.length) { const old = flaps; flaps = []; for (const f of old) { f.joint.remove(); phys.remove(f.body); addFlap(f.px * ratio, f.py, f.len, f.dir); } }
+      for (const pn of pistons) {
+        if (pn.spinner) { pn.cx *= ratio; pn.body.place(pn.cx, pn.cy, pn.ang); }
+        else { phys.remove(pn.left); phys.remove(pn.right); pn.span = (W - 28) * 0.5; pn.left = phys.box(14 - pn.span * 0.5, pn.cy, pn.span, pn.h, { moving: true, friction: 0.4, tag: 'piston' }); pn.right = phys.box(W - 14 + pn.span * 0.5, pn.cy, pn.span, pn.h, { moving: true, friction: 0.4, tag: 'piston' }); }
+      }
+      for (const sw of saws) { sw.baseX *= ratio; sw.x *= ratio; sw.body.place(sw.x, sw.y, sw.ang); }
+      for (const fr of fruits) fr.x *= ratio;
+      if (jelly) for (const pt of jelly.points) { pt.x *= ratio; pt.px *= ratio; }
     },
 
     update(dt) {
@@ -832,7 +845,7 @@ function make(api) {
 
       if (bestAltPts !== lastClimbedM) {
         lastClimbedM = bestAltPts;
-        climbedText = `${bestAltPts * 2}m CLIMBED`;
+        climbedText = `${bestAltPts}m CLIMBED`;
       }
       c.fillStyle = '#c8f7a6';
       c.font = '700 13px Rubik, sans-serif';
@@ -861,6 +874,7 @@ function make(api) {
       lastPtrY = wy;
       dragVX = 0;
       dragVY = 0;
+      flick.start(wx, wy);
       sounds.pop(1.3);
       haptic('light');
     },
@@ -868,9 +882,7 @@ function make(api) {
     move(x, y, pressed, id) {
       if (!activeGrab || id !== pointerId) return;
       const wx = x, wy = y + camY;
-      const dx = wx - lastPtrX, dy = wy - lastPtrY;
-      dragVX = dragVX * 0.55 + clamp(dx * 60, -850, 850) * 0.45;
-      dragVY = dragVY * 0.55 + clamp(dy * 60, -950, 850) * 0.45;
+      flick.add(wx, wy);
       lastPtrX = wx;
       lastPtrY = wy;
       grabWX = wx;
@@ -888,7 +900,10 @@ function make(api) {
       activeGrab = null;
       pointerId = null;
 
-      // Apply release sling impulse to jelly points
+      // Apply release sling impulse to jelly points (rate-independent release velocity)
+      const fv = flick.velocity();
+      dragVX = clamp(fv.vx, -850, 850);
+      dragVY = clamp(fv.vy, -950, 850);
       const spd = Math.hypot(dragVX, dragVY);
       if (spd > 45) {
         const boost = K.slingBoost * soft.step;
@@ -930,7 +945,7 @@ export default {
   w: W, h: H, maxW: 1400, maxH: 800,
   tick: 60,
   music: 'silly',
-  goal: 45,
+  goal: GOAL,
   hint: 'Grab and stretch the jelly upward through squeeze gaps and flap-gates ahead of rising sludge.',
   creator: 'Antigravity',
   make,

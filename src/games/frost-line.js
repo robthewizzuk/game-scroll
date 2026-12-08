@@ -53,8 +53,16 @@ function make(api) {
   let v, sunL, tiles, trees, rocks, ramps, flags, rider, snowFx, avFx, aval, built;
   let x, z, y, vy, hd, speed, air, spin, flip, trick, avGap, avSpeed, stumble, score, t, msg, fingers, keys, steer, dist, lastZ, objs;
   const ready = new Ready({ eat: false, text: 'Tap to drop in' });      // the rider and the avalanche wait for the first touch
+  const KN = gs.tweak('Feel', {
+    maxSpeed: [40, 20, 60, 1, 'top speed down the fall line'],
+    spinRate: [11, 5, 20, 0.5, 'spin speed in the air (rad/s)'],
+    flipRate: [9, 5, 20, 0.5, 'flip speed in the air (rad/s)'],
+    avalancheRamp: [0.22, 0, 1, 0.02, 'how fast the avalanche speeds up per second'],
+    gatePts: [50, 10, 200, 5, 'points per gate'],
+    trickPts: [150, 50, 400, 10, 'points per whole turn landed'],
+  });
   let fdt = 1 / 60;
-  const mx = new Object3D(), camPos = new Vector3();
+  const mx = new Object3D(), camPos = new Vector3(), camTgt = new Vector3();
 
   function setup() {
     v = new HDView({ bg: '#8ab8e8', fog: .007, env: .4, sky: '#b8d8ff', ground: '#8090a8', amb: .45, fov: 66 });
@@ -93,7 +101,6 @@ function make(api) {
   }
   function writeObjs() {
     const c = { tree: 0, rock: 0, ramp: 0, gate: 0 };
-    objs = objs.filter(o => o.z > z - 30);
     for (const o of objs) {
       const gy = ground(o.x, o.z);
       if (o.k === 'tree' && c.tree < 260) { const i = c.tree++; mx.rotation.set(0, 0, 0); mx.position.set(o.x, gy + o.s * .2, o.z); mx.scale.set(.25, o.s * .4, .25); mx.updateMatrix(); trees.trunk.setMatrixAt(i, mx.matrix); mx.position.y = gy + o.s * .85; mx.scale.set(o.s * .38, o.s * 1.1, o.s * .38); mx.updateMatrix(); trees.pine.setMatrixAt(i, mx.matrix); mx.position.y = gy + o.s * 1.2; mx.scale.set(o.s * .22, o.s * .45, o.s * .22); mx.updateMatrix(); trees.cap.setMatrixAt(i, mx.matrix); }
@@ -115,7 +122,7 @@ function make(api) {
     const turns = Math.round(sp) + Math.round(fl);
     if (turns > 0) {
       const names = [], degs = Math.round(sp) * 360; if (degs) names.push(degs + (Math.round(sp) > 1 ? ' SPIN' : '')); if (Math.round(fl)) names.push(Math.round(fl) > 1 ? 'DOUBLE FLIP' : 'FLIP');
-      const pts = turns * 150 + (Math.round(sp) && Math.round(fl) ? 200 : 0); score += pts; api.score(score);
+      const pts = turns * KN.trickPts + (Math.round(sp) && Math.round(fl) ? 200 : 0); score += pts; api.score(score);
       speed = Math.min(36, speed + 4 * turns); avGap += 3 * turns;
       msg = { txt: names.join(' + ') || 'NICE', sub: `+${pts}`, l: 1.4, col: '#ffd040' }; haptic('success'); sounds.coin(1.1);
     } else { haptic('medium'); }
@@ -131,12 +138,13 @@ function make(api) {
     if (keys.has('ArrowLeft') || keys.has('a')) s = -1; if (keys.has('ArrowRight') || keys.has('d')) s = 1;
     if (!air && stumble <= 0) hd += (-s * .95 - hd) * Math.min(1, dt * 4);
     // speed: gravity down the fall line, drag when carving across it
-    if (!air) { speed += (9.8 * SLOPE * Math.cos(hd) * .9 - speed * speed * .0032 - Math.abs(hd) * 3.2) * dt; speed = clamp(speed, 4, 40); }
+    if (!air) { speed += (9.8 * SLOPE * Math.cos(hd) * .9 - speed * speed * .0032 - Math.abs(hd) * 3.2) * dt; speed = clamp(speed, 4, KN.maxSpeed); }
     x += Math.sin(hd) * speed * dt; z += Math.cos(hd) * speed * dt;
     if (Math.abs(x) > 34) { x = Math.sign(x) * 34; hd *= -.3; wipe('Off the piste'); }
     const gy = ground(x, z);
     if (air) { vy -= 20 * dt; y += vy * dt; spin += trick?.spin * dt || 0; flip += trick?.flip * dt || 0; if (y <= gy) { y = gy; land(); } }
-    else { const prev = y; y = gy; }
+    else { y = gy; }
+    while (objs.length && objs[0].z < z - 30) objs.shift();   // prune here, not only in writeObjs
     // objects
     for (const o of objs) {
       if (Math.abs(o.z - z) > 1.6) continue;
@@ -144,12 +152,12 @@ function make(api) {
       if (o.k === 'tree' && dx < o.s * .25 + .3 && !air) wipe('Tree!');
       else if (o.k === 'rock' && dx < o.s * .9 && (!air || y - gy < o.s)) wipe('Rock!');
       else if (o.k === 'ramp' && dx < 2 && !air && !o.used) { o.used = true; air = true; vy = 6 + speed * .28; haptic('medium'); tone(400, { len: .2, wave: 'triangle', vol: .04, slide: 300 }); msg = msg || { txt: 'AIR! SWIPE FOR A TRICK', l: .9, col: '#fff' }; }
-      else if (o.k === 'gate' && dx < 3 && !o.got) { o.got = true; score += 50; api.score(score); sounds.coin(1.3); haptic('light'); avGap += 1.5; }
+      else if (o.k === 'gate' && dx < 3 && !o.got) { o.got = true; score += KN.gatePts; api.score(score); sounds.coin(1.3); haptic('light'); avGap += 1.5; }
     }
     // distance points
     const dd = Math.floor(z / 10); if (dd > dist) { score += dd - dist; dist = dd; api.score(score); }
     // the avalanche gains on you when you're slow
-    avSpeed = Math.min(30, 13 + t * .22);
+    avSpeed = Math.min(30, 13 + t * KN.avalancheRamp);
     avGap += (speed - avSpeed) * dt; avGap = Math.min(avGap, 60);
     if (avGap < 14 && (t * (20 - avGap) | 0) !== ((t - dt) * (20 - avGap) | 0)) haptic(avGap < 7 ? 'heavy' : 'light');
     if (avGap <= 0) { haptic('error'); noise(1.4, { vol: .18, from: 600, to: 40 }); return api.over(); }
@@ -166,11 +174,11 @@ function make(api) {
     snowFx.update(dt); avFx.update(dt);
   }
   function draw(c) {
-    if (!built) self.reset();
+    if (!built) return;
     rider.position.set(x, y, z); rider.rotation.set(flip, hd + spin, -hd * .5 * (air ? 0 : 1)); rider.userData.body.rotation.x = stumble > 0 ? Math.sin(stumble * 9) * .5 : 0;
     const az = z - avGap - 6; aval.position.set(0, ground(0, az) + 2, az);
     // camera: behind and above, looking down the slope
-    const tx = x - Math.sin(hd) * 3, tz = z - 6.5; camPos.lerp(new Vector3(tx, Math.max(y, ground(tx, tz)) + 3.3, tz), camPos.lengthSq() ? 1 - Math.pow(.85, fdt * 60) : 1);
+    const tx = x - Math.sin(hd) * 3, tz = z - 6.5; camPos.lerp(camTgt.set(tx, Math.max(y, ground(tx, tz)) + 3.3, tz), camPos.lengthSq() ? 1 - Math.pow(.85, fdt * 60) : 1);
     v.cam.position.copy(camPos); v.cam.lookAt(x, y + .6, z + 8);
     const fov = 62 + clamp((speed - 15) * .6, 0, 16); if (Math.abs(v.cam.fov - fov) > .2) { v.cam.fov += (fov - v.cam.fov) * (1 - Math.pow(.9, fdt * 60)); v.cam.updateProjectionMatrix(); }
     sunL.follow(x, y, z + 6); v.hurt = avGap < 12 ? (12 - avGap) / 12 * .7 : 0;
@@ -192,8 +200,12 @@ function make(api) {
     ready.draw(c, W, H, { size: 13 * u, y: H * .62, color: '#0a1830', shadow: '#ffffffb0' });
   }
   function trickIn(dir) {
-    if (!air || trick) return;
-    trick = dir === 'up' || dir === 'down' ? { flip: (dir === 'up' ? -1 : 1) * 9, spin: 0 } : { spin: (dir === 'left' ? 1 : -1) * 11, flip: 0 };
+    if (!air) return;
+    const nt = dir === 'up' || dir === 'down' ? { flip: (dir === 'up' ? -1 : 1) * KN.flipRate, spin: 0 } : { spin: (dir === 'left' ? 1 : -1) * KN.spinRate, flip: 0 };
+    if (!trick) trick = nt;
+    else if (nt.spin && !trick.spin) trick.spin = nt.spin;        // spin-then-flip (or flip-then-spin) combo
+    else if (nt.flip && !trick.flip) trick.flip = nt.flip;
+    else { trick = null; tone(500, { len: .08, wave: 'triangle', vol: .03 }); haptic('tick'); return; }   // same-axis swipe again: stop rotating where you are
     tone(700, { len: .12, wave: 'triangle', vol: .04, slide: 400 }); haptic('light');
   }
   const self = {
@@ -206,10 +218,11 @@ function make(api) {
     resize(w, h) { W = w; H = h; },
     update, draw,
     fx(dt) { if (v) { snowFx.update(dt); avFx.update(dt); } },
-    down(x0, y0, id = 0) { if (ready.waiting) { ready.go(); calibrateTilt(); } const f = { id, ax: x0, ay: y0, x: x0, y: y0 }; fingers[id] = f; if (!fingers.steer) fingers.steer = f; },
+    down(x0, y0, id = 0) { if (air && trick) { trick = null; haptic('tick'); }   // tap mid-air stops the rotation where it is
+      if (ready.waiting) { ready.go(); calibrateTilt(); } const f = { id, ax: x0, ay: y0, x: x0, y: y0 }; fingers[id] = f; if (!fingers.steer) fingers.steer = f; },
     move(x0, y0, p, id = 0) {
       const f = fingers[id]; if (!f || !p) return; const dx = x0 - f.x, dy = y0 - f.y; f.x = x0; f.y = y0;
-      if (air && !trick && Math.hypot(x0 - f.ax, y0 - f.ay) > 26) { const ax = x0 - f.ax, ay = y0 - f.ay; trickIn(Math.abs(ax) > Math.abs(ay) ? (ax > 0 ? 'right' : 'left') : (ay < 0 ? 'up' : 'down')); f.ax = x0; f.ay = y0; return; }
+      if (air && Math.hypot(x0 - f.ax, y0 - f.ay) > 26) { const ax = x0 - f.ax, ay = y0 - f.ay; trickIn(Math.abs(ax) > Math.abs(ay) ? (ax > 0 ? 'right' : 'left') : (ay < 0 ? 'up' : 'down')); f.ax = x0; f.ay = y0; return; }
       if (fingers.steer === f) steer = clamp((x0 - f.ax) / (W * .18), -1, 1);
     },
     up(x0, y0, id = 0) { const f = fingers[id]; delete fingers[id]; if (fingers.steer === f) { fingers.steer = Object.values(fingers).find(q => q.id !== undefined && q !== f) || null; steer = 0; } },
@@ -224,7 +237,7 @@ export default {
   tag: 'Next Gen · Sports',
   retro: true, era: 'nextgen', pal: 'grape',
   w: 300, h: 300, maxW: 600, maxH: 420,
-  goal: 600, reward: 25,
+  goal: 600, reward: 25, music: 'chase',
   hint: 'Snowboard down a mountain ahead of an avalanche. Tilt the phone (or drag) to carve round trees and rocks: straight lines are fastest. Hit a kicker to launch and swipe in the air for a trick, sideways to spin, up or down to flip. Land straight for points and speed. Too slow and the snow catches you.',
   traits: ['theme:snow'],
   make,

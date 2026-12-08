@@ -3,15 +3,45 @@ const { sfx } = gs.sound;
 const { haptic } = gs.device;
 const { clamp, rnd } = gs.util;
 const { Feel } = gs.effects;
+const { Platformer } = gs.movers;
+const { text } = gs.pixel;
 
 // A side-scrolling platformer. Floating ledges can be jumped through from below. Drag left or right to run, flick up (or tap) to jump. Grab coins,
 // bounce on bugs, hop the gaps and spikes, and reach the flag at the end of each stage.
-const G = 640, JUMP = 250, RUN = 82;
 let W = 160, H = 160;
 
 function make(api) {
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
-  let solids, coins, bugs, spikes, flagX, p, cam, stage, score, t, ctl, msg, dead, parts;
+  const K = gs.tweak('Feel', {
+    jump: [49, 20, 80, 'full jump height in pixels'],
+    jumpTime: [.39, .2, .6, 'seconds to the top of a jump — lower is snappier, higher floatier'],
+    run: [82, 40, 140, 'run speed'],
+  });
+  // Hero physics (coyote time, jump buffer, variable jump) from gs.movers.Platformer; x/y are its centre.
+  const p = new Platformer({ w: 8, h: 11, jump: K.jump, jumpTime: K.jumpTime, run: K.run, fall: 400 });
+  let solids, coins, bugs, spikes, flagX, cam, stage, score, t, ctl, msg, dead;
+  let latch = false, latchT = 0, latchJumped = false;
+  // TileMap-free box world over the existing solid rects, in the shape Platformer expects (map.move + onGround).
+  const overlap = (b, s) => b.left < s.x + s.w && b.right > s.x && b.top < s.y + s.h && b.bottom > s.y;
+  const world = {
+    move(box, dx, dy) {
+      const hit = { left: false, right: false, up: false, down: false };
+      box.x += dx;
+      for (const s of solids) if (!s.float && overlap(box, s)) {
+        if (dx > 0) { box.x = s.x - box.w / 2; hit.right = true; } else if (dx < 0) { box.x = s.x + s.w + box.w / 2; hit.left = true; }
+      }
+      const prevBottom = box.bottom;
+      box.y += dy;
+      for (const s of solids) if (overlap(box, s)) {
+        if (s.float) { if (dy < 0 || prevBottom > s.y + .5) continue; box.y = s.y - box.h / 2; hit.down = true; }
+        else if (dy >= 0) { box.y = s.y - box.h / 2; hit.down = true; } else { box.y = s.y + s.h + box.h / 2; hit.up = true; }
+      }
+      box.onGround = hit.down;
+      return hit;
+    },
+  };
+  // A touch jump (tap or flick) latches "held" through the rise, so tap and flick reach the same height.
+  function triggerJump() { if (!dead) { latch = true; latchT = .2; latchJumped = false; } }
   const gy = () => H - 16;
   function build() {
     solids = []; coins = []; bugs = []; spikes = []; const g = gy(), len = 1300 + stage * 300;
@@ -29,41 +59,38 @@ function make(api) {
       x += seg;
     }
     solids.push({ x, y: g, w: 260, h: 40 }); flagX = x + 120;
-    p = { x: 20, y: g - 12, vx: 0, vy: 0, ground: true, face: 1 }; cam = 0;
+    p.x = 24; p.y = g - 6.5; p.vx = 0; p.vy = 0; p.onGround = true; p.facing = 1; cam = 0;
   }
   const hit = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-  function jump() { if (!p.ground || dead) return; p.vy = -JUMP; p.ground = false; haptic('light'); sfx(420, .08, 'square', .04, 400); }
   function die() { if (dead) return; dead = .9; p.vy = -200; feel.juice.shake(4); haptic('error'); sfx(300, .5, 'square', .05, -250); }
   const self = {
-    reset() { stage = 1; score = 0; t = 0; ctl = null; msg = null; dead = 0; parts = []; self.kdir = 0; self.khold = false; feel.clear(); build(); },
+    reset() { stage = 1; score = 0; t = 0; ctl = null; msg = null; dead = 0; latch = false; latchJumped = false; self.kdir = 0; self.khold = false; feel.clear(); build(); },
     resize(w, h) { const d = h - H; W = w; H = h; if (solids) { for (const s of solids) s.y += d; for (const o of [...coins, ...bugs, ...spikes]) o.y += d; p.y += d; } },
     update(dt) {
       feel.update(dt); t += dt; if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
-      for (const q of parts) { q.y += q.vy * dt; q.vy += 200 * dt; q.l -= dt; } parts = parts.filter(q => q.l > 0);
-      if (dead) { p.vy += G * dt; p.y += p.vy * dt; dead -= dt; if (dead <= 0) return api.over(); return; }
-      const dir = ctl ? ctl.dir : self.kdir || 0; const target = dir * RUN;
-      p.vx += (target - p.vx) * Math.min(1, dt * (p.ground ? 12 : 5)); if (dir) p.face = dir;
-      p.vy = Math.min(400, p.vy + G * dt * (p.vy < 0 && !(ctl && ctl.hold) && !self.khold ? 1.8 : 1));
-      const box = { x: p.x + p.vx * dt, y: p.y, w: 8, h: 11 };
-      for (const s of solids) if (!s.float && hit(box, s)) { box.x = p.vx > 0 ? s.x - 8 : s.x + s.w; p.vx = 0; }
-      p.x = Math.max(cam, box.x); box.y = p.y + p.vy * dt; p.ground = false;
-      for (const s of solids) if (hit(box, s)) { if (s.float && (p.vy < 0 || p.y + 11 > s.y + .5)) continue; if (p.vy >= 0) { box.y = s.y - 11; p.ground = true; } else box.y = s.y + s.h; p.vy = 0; }
-      p.y = box.y;
-      if (p.y > H + 10) return die();
-      const me = { x: p.x, y: p.y, w: 8, h: 11 };
-      for (const c of coins) if (!c.got && Math.abs(c.x - p.x - 4) < 7 && Math.abs(c.y - p.y - 5) < 8) { c.got = true; score++; api.score(score); sfx(1300, .06, 'square', .03, 300); haptic('tick'); feel.juice.burst(c.x - cam, c.y, { n: 4, speed: 40, life: .25, size: 1, color: ['#f8c838', '#fff0a0'] }); }
+      if (dead) { p.vy += p.gravity * dt; p.y += p.vy * dt; dead -= dt; if (dead <= 0) return api.over(); return; }
+      const dir = ctl ? ctl.dir : self.kdir || 0;
+      p.jump = K.jump; p.jumpTime = K.jumpTime; p.run = K.run;
+      if (latch && !latchJumped) { latchT -= dt; if (latchT <= 0) latch = false; }
+      p.update(dt, world, { x: dir, jump: !!(latch || self.khold) });
+      if (p.jumped) { latchJumped = true; haptic('light'); sfx(420, .08, 'square', .04, 400); }
+      if (latch && latchJumped && p.vy >= 0) { latch = false; latchJumped = false; }
+      if (p.left < cam) p.x = cam + p.w / 2;
+      if (p.top > H + 10) return die();
+      const me = { x: p.left, y: p.top, w: 8, h: 11 };
+      for (const c of coins) if (!c.got && Math.abs(c.x - p.x) < 7 && Math.abs(c.y - p.y) < 8) { c.got = true; score++; api.score(score); sfx(1300, .06, 'square', .03, 300); haptic('tick'); feel.juice.burst(c.x - cam, c.y, { n: 4, speed: 40, life: .25, size: 1, color: ['#f8c838', '#fff0a0'] }); }
       for (const s of spikes) if (hit(me, { x: s.x + 2, y: s.y + 1, w: s.w - 4, h: 4 })) return die();
       for (const b of bugs) {
         if (!b.alive) continue; b.x += b.vx * dt; if (b.x < b.lo || b.x > b.hi) { b.vx *= -1; b.x = clamp(b.x, b.lo, b.hi); }
         if (hit(me, { x: b.x, y: b.y, w: 8, h: 8 })) {
-          if (p.vy > 0 && p.y + 11 - b.y < 6) { b.alive = false; p.vy = -JUMP * .75; score += 2; api.score(score); haptic('medium'); sfx(700, .1, 'square', .04, -300); for (let i = 0; i < 5; i++) parts.push({ x: b.x + rnd(0, 8), y: b.y + 4, vy: rnd(-80, -20), l: .5 }); }
+          if (p.vy > 0 && p.bottom - b.y < 6) { b.alive = false; p.vy = -p.jumpSpeed * .75; score += 2; api.score(score); haptic('medium'); sfx(700, .1, 'square', .04, -300); feel.juice.burst(b.x - cam + 4, b.y + 4, { n: 5, speed: 40, life: .4, size: 1, color: ['#b078f0', '#8848c8'] }); }
           else return die();
         }
       }
       if (p.x > flagX - 4) { stage++; score += 5; api.score(score); msg = { txt: `STAGE ${stage}`, l: 1.5 }; haptic('success'); sfx(880, .4, 'square', .05, 600); feel.juice.burst(W / 2, H * .4, { n: 22, speed: 90, life: .7, size: 2, color: ['#f8d838', '#e04040', '#f8f8f0'] }); build(); return; }
       cam = Math.max(cam, Math.min(p.x - W * .4, flagX + 60 - W));
     },
-    fx(dt) { feel.update(dt); for (const q of parts) { q.y += q.vy * dt; q.l -= dt; } },
+    fx(dt) { feel.update(dt); },
     draw(c) {
       const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#78c8f8'); g.addColorStop(1, '#d8f0f8'); c.fillStyle = g; c.fillRect(0, 0, W, H);
       feel.begin(c);
@@ -80,36 +107,35 @@ function make(api) {
       // flag
       c.fillStyle = '#e8e8f0'; c.fillRect(flagX, gy() - 50, 2, 50); c.fillStyle = '#e04040'; c.fillRect(flagX + 2, gy() - 50 + Math.round(Math.sin(t * 6)), 12, 8); c.fillStyle = '#f8d838'; c.fillRect(flagX - 1, gy() - 53, 4, 3);
       // hero: a kid in a teal cap and red scarf
-      const x = Math.round(p.x), y = Math.round(p.y), run = p.ground && Math.abs(p.vx) > 10 ? (t * 12 | 0) % 2 : 0, f = p.face;
+      const x = Math.round(p.left), y = Math.round(p.top), run = p.onGround && Math.abs(p.vx) > 10 ? (t * 12 | 0) % 2 : 0, f = p.facing;
       c.fillStyle = '#20a0a0'; c.fillRect(x, y, 8, 3); c.fillRect(f > 0 ? x + 5 : x - 2, y + 2, 5, 1);
       c.fillStyle = '#f8d0a8'; c.fillRect(x + 1, y + 3, 6, 3); c.fillStyle = '#101018'; c.fillRect(f > 0 ? x + 5 : x + 2, y + 4, 1, 1);
       c.fillStyle = '#e04040'; c.fillRect(x + 1, y + 6, 6, 1); c.fillStyle = '#f8f8f0'; c.fillRect(x + 1, y + 7, 6, 2);
       c.fillStyle = '#3858d8'; c.fillRect(x + 1 + run, y + 9, 2, 2); c.fillRect(x + 5 - run, y + 9, 2, 2);
-      for (const q of parts) { c.fillStyle = '#b078f0'; c.fillRect(q.x | 0, q.y | 0, 2, 2); }
       c.restore();
       feel.end(c, W, H);
-      c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillStyle = '#101018'; c.fillText(`ST${stage}`, 3, 9);
+      text(c, `ST${stage}`, 3, 3, { font: 'small', color: '#101018' });
       const prog = clamp(p.x / flagX, 0, 1); c.fillStyle = '#ffffff80'; c.fillRect(W - 44, 4, 40, 3); c.fillStyle = '#e04040'; c.fillRect(W - 44 + 38 * prog, 3, 2, 5);
-      if (msg) { c.textAlign = 'center'; c.fillStyle = '#101018'; c.fillText(msg.txt, W / 2, H * .35); }
-      if (t < 5 && stage === 1) { c.textAlign = 'center'; c.fillStyle = '#101018'; c.fillText('DRAG: RUN  FLICK UP: JUMP', W / 2, Math.round(api.scoreArea().bottom + 10)); }   // below the app's score badge
+      if (msg) text(c, msg.txt, Math.round(W / 2), Math.round(H * .35), { font: 'small', align: 'center', color: '#101018' });
+      if (t < 5 && stage === 1) text(c, 'DRAG: RUN  FLICK UP: JUMP', Math.round(W / 2), Math.round(api.scoreArea().bottom + 6), { font: 'small', align: 'center', color: '#101018' });   // below the app's score badge
     },
     down(x, y) { ctl = { sx: x, ay: y, dir: 0, hold: true, t: t, moved: false }; },
     move(x, y, pr) {
       if (!pr || !ctl) return; const dx = x - ctl.sx;
       if (Math.abs(dx) > 6) { ctl.dir = Math.sign(dx); ctl.moved = true; if (Math.abs(dx) > 30) ctl.sx = x - Math.sign(dx) * 30; } else if (Math.abs(dx) < 3) ctl.dir = 0;
-      if (ctl.ay - y > 12) { jump(); ctl.ay = y; ctl.moved = true; } else if (y > ctl.ay) ctl.ay = y;
+      if (ctl.ay - y > 12) { triggerJump(); ctl.ay = y; ctl.moved = true; } else if (y > ctl.ay) ctl.ay = y;
     },
-    up() { if (ctl && !ctl.moved && t - ctl.t < .3) jump(); ctl = null; },
+    up() { if (ctl && !ctl.moved && t - ctl.t < .3) triggerJump(); ctl = null; },
     key(k, d) {
       if (k === 'ArrowLeft' || k === 'ArrowRight') self.kdir = d ? (k === 'ArrowLeft' ? -1 : 1) : 0;
-      if (k === ' ' || k === 'ArrowUp') { self.khold = d; if (d) jump(); }
+      if (k === ' ' || k === 'ArrowUp') self.khold = d;
     },
   };
   return self;
 }
 
 export default {
-  id: 'hop-quest', title: 'Hop Quest', tag: 'Advance · Platformer', retro: true, era: 'advance', pal: 'teal', w: 160, h: 160, maxW: 260, maxH: 240, goal: 30,
-  hint: 'Drag left or right to run. Flick up while dragging, or tap, to jump. Bounce on bugs, dodge spikes and gaps, grab coins and reach the flag.',
+  id: 'hop-quest', title: 'Hop Quest', tag: 'Advance · Platformer', retro: true, era: 'advance', pal: 'teal', w: 160, h: 160, maxW: 260, maxH: 240, goal: 30, music: 'happy',
+  hint: 'Drag to run and flick up or tap to jump, bouncing on bugs and dodging spikes and gaps to grab coins and reach the flag.',
   make,
 };

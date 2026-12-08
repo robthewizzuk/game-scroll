@@ -3,8 +3,8 @@ const { sfx } = gs.sound;
 const { haptic } = gs.device;
 const { clamp, rnd } = gs.util;
 const { Ready } = gs.rounds;
-const { ball, glow, backdrop } = gs.gfx;
-const { brick, stud, brick3d, BRICK, BRICK_KEYS } = gs.bricks;
+const { Feel } = gs.effects;
+const { brick3d, BRICK_KEYS } = gs.bricks;
 const { View, G, part, grp, blob, toon, THREE } = gs.toon;
 const { Group } = THREE;
 const coreA = toon('#f8e040', { glow: 1 }), coreB = toon('#f8a020', { glow: 1 }), coreOff = toon('#404048');
@@ -16,8 +16,13 @@ const coreA = toon('#f8e040', { glow: 1 }), coreB = toon('#f8a020', { glow: 1 })
 let W = 176, H = 192;
 
 function make(api) {
-  let px, tx, boss, drops, piles, launchers, shots, hp, inv, beaten, score, t, parts, msg, dead, tapStart, between;
+  let px, tx, boss, drops, piles, launchers, shots, hp, inv, beaten, score, t, msg, dead, tapStart, between;
   const ready = new Ready({ eat: false });                              // the robot waits for the first touch
+  const feel = new Feel({ pixel: true, sound: false, buzz: false });    // bursts and floating text on the overlay
+  const K = gs.tweak('Feel', {
+    tapWindow: [.2, .05, .5, 'seconds: a touch shorter than this (that did not drag) fires the launchers'],
+    dropEvery: [1.3, .4, 3, 'seconds between brick drops at the start'],
+  });
   const fy = () => H - 14, bossY = () => 30;
   function newBoss() { const n = beaten; boss = { x: W / 2, dir: 1, sp: 30 + n * 8, hp: 3 + Math.min(3, n), max: 3 + Math.min(3, n), core: 0, coreT: 2.5, dropT: 1.2, hit: 0, slam: 0, col: BRICK_KEYS[n % BRICK_KEYS.length] }; drops = []; shots = []; between = 1.4; msg = { txt: `ROBOT ${beaten + 1}`, l: 1.4 }; }
   let v3;
@@ -41,6 +46,7 @@ function make(api) {
       v3.def('warn', () => part(G.cone, '#f84040', { sx: 2.4, sy: 6, sz: 2.4, rx: Math.PI, glow: .8 }));
       v3.def('blob', () => blob(1, .45));
       for (const col of BRICK_KEYS.concat(['grey', 'tan', 'black'])) { v3.def('drop:' + col, () => brick3d(col, 12, 6, 10, 4)); v3.def('pb:' + col, () => brick3d(col, 10, 4, 10, 5)); }
+      for (const col of BRICK_KEYS) v3.def('boss:' + col, () => robot(col));
       v3.def('launcher', () => grp(brick3d('orange', 14, 6, 12, 7), part(G.cyl, '#585c64', { sx: 2, sy: 10, sz: 2, y: 11 }), part(G.cyl, '#f0c020', { sx: 3, sy: 3, sz: 3, y: 17 })));
       v3.def('shot', () => grp(part(G.cyl, '#f8e040', { sx: 2, sy: 8, sz: 2, glow: .9 }), part(G.cone, '#fff8c0', { sx: 2, sy: 3, sz: 2, y: 5.5, glow: 1, line: false })));
       v3.def('hero', () => {
@@ -52,14 +58,16 @@ function make(api) {
     }
     v3.side(W, H, 36, 0, H * .3); return v3;
   }
-  function burst(x, y, col, n = 10) { for (let i = 0; i < n; i++) parts.push({ x, y, vx: rnd(-70, 70), vy: rnd(-90, 20), l: .5, col }); }
+  function burst(x, y, col, n = 10) { feel.juice.burst(x, y, { n, speed: 90, life: .5, size: 2, color: [col], gravity: 240 }); }
+  function say(txt, x, y, col) { feel.juice.pop(x, y, txt, { color: col, size: 6 }); }
   function hurt() { if (inv > 0) return; hp--; inv = 1.3; haptic('heavy'); sfx(130, .3, 'sawtooth', .05, -60); if (hp <= 0) { dead = .01; msg = { txt: 'FLATTENED!', l: 9 }; sfx(90, .8, 'square', .05, -40); } }
   const self = {
-    reset() { px = tx = W / 2; piles = []; launchers = []; hp = 3; inv = 0; beaten = 0; score = 0; t = 0; parts = []; dead = 0; newBoss(); ready.reset(); },
-    resize(w, h) { const s = w / W; W = w; H = h; if (boss) { px *= s; tx *= s; boss.x *= s; for (const a of [piles, launchers]) for (const o of a) o.x *= s; } },
+    reset() { view3d(); px = tx = W / 2; piles = []; launchers = []; hp = 3; inv = 0; beaten = 0; score = 0; t = 0; dead = 0; tapStart = null; feel.clear(); newBoss(); ready.reset(); },
+    resize(w, h) { const s = w / W; W = w; H = h; if (boss) { px *= s; tx *= s; boss.x *= s; for (const a of [piles, launchers, drops, shots]) for (const o of a) o.x *= s; } },
     update(dt) {
+      feel.update(dt); if (tapStart) tapStart.age += dt;
       if (!ready.update(dt)) return;
-      t += dt; for (const p of parts) { p.l -= dt; if (p.vx != null) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 240 * dt; } else p.y -= 16 * dt; } parts = parts.filter(p => p.l > 0);
+      t += dt;
       if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
       if (dead) { dead += dt; if (dead > 1.5) api.over(); return; }
       inv = Math.max(0, inv - dt);
@@ -69,7 +77,7 @@ function make(api) {
       const b = boss; b.hit = Math.max(0, b.hit - dt);
       b.x += b.dir * b.sp * dt; if (b.x < 26 || b.x > W - 26) b.dir *= -1; b.x = clamp(b.x, 26, W - 26);
       b.coreT -= dt; if (b.coreT <= 0) { b.core = b.core ? 0 : 1; b.coreT = b.core ? 2.2 - Math.min(1, beaten * .15) : rnd(2, 3.4); }
-      b.dropT -= dt; if (b.dropT <= 0) { b.dropT = Math.max(.45, 1.3 - beaten * .12 - (b.max - b.hp) * .08); const n = Math.random() < .25 ? 3 : 1; for (let i = 0; i < n; i++) drops.push({ x: clamp(n > 1 ? px + (i - 1) * 22 : (Math.random() < .6 ? px : rnd(10, W - 10)), 8, W - 8), y: bossY() + 10, vy: 0, warn: .5, col: BRICK_KEYS[Math.random() * 6 | 0] }); sfx(300, .05, 'square', .03, -100); }
+      b.dropT -= dt; if (b.dropT <= 0) { b.dropT = Math.max(.45, K.dropEvery - beaten * .12 - (b.max - b.hp) * .08); const n = Math.random() < .25 ? 3 : 1; for (let i = 0; i < n; i++) drops.push({ x: clamp(n > 1 ? px + (i - 1) * 22 : (Math.random() < .6 ? px : rnd(10, W - 10)), 8, W - 8), y: bossY() + 10, vy: 0, warn: .5, col: BRICK_KEYS[Math.random() * 6 | 0] }); sfx(300, .05, 'square', .03, -100); }
       for (const d of drops) {
         if (d.warn > 0) { d.warn -= dt; continue; }
         d.vy += 380 * dt; d.y += d.vy * dt;
@@ -78,10 +86,10 @@ function make(api) {
       }
       drops = drops.filter(d => !d.done);
       // standing on a pile builds a launcher
-      for (const p of piles) { if (Math.abs(p.x - px) < 10 && Math.abs(tx - px) < 2) { p.prog += dt / (.9 + p.n * .1); if ((t * 20 | 0) % 3 === 0) haptic('tick'); if (p.prog >= 1) { p.built = true; launchers.push({ x: p.x, power: p.n }); haptic('success'); sfx(700, .2, 'square', .05, 400); parts.push({ txt: 'LAUNCHER!', x: p.x, y: fy() - 24, l: .9, col: '#f0c020' }); } } }
+      for (const p of piles) { if (Math.abs(p.x - px) < 10 && Math.abs(tx - px) < 2) { p.prog += dt / (.9 + p.n * .1); if ((t * 20 | 0) % 3 === 0) haptic('tick'); if (p.prog >= 1) { p.built = true; launchers.push({ x: p.x, power: p.n }); haptic('success'); sfx(700, .2, 'square', .05, 400); say('LAUNCHER!', p.x, fy() - 24, '#f0c020'); } } }
       piles = piles.filter(p => !p.built);
       if (launchers.length > 4) launchers.shift();
-      for (const s of shots) { s.y -= 260 * dt; if (!s.done && s.y < bossY() + 14 && Math.abs(s.x - b.x) < 26) { s.done = true; if (b.core) { b.hp -= 1; b.hit = .3; score += 10; api.score(score); burst(s.x, bossY() + 10, '#f8e040', 14); haptic('success'); sfx(200, .25, 'square', .06, -100); parts.push({ txt: 'CORE HIT!', x: b.x, y: bossY() + 30, l: .9, col: '#f8e040' }); b.core = 0; b.coreT = 1.5; } else { burst(s.x, bossY() + 14, '#c8ccd4', 6); sfx(800, .05, 'square', .03); parts.push({ txt: 'CLANG', x: s.x, y: bossY() + 30, l: .6, col: '#c8ccd4' }); } } }
+      for (const s of shots) { s.y -= 260 * dt; if (!s.done && s.y < bossY() + 14 && Math.abs(s.x - b.x) < 26) { s.done = true; if (b.core) { const dmg = s.power || 1; b.hp -= dmg; b.hit = .3; score += 10 * dmg; api.score(score); burst(s.x, bossY() + 10, '#f8e040', 14); haptic('success'); sfx(200, .25, 'square', .06, -100); say('CORE HIT!', b.x, bossY() + 30, '#f8e040'); b.core = 0; b.coreT = 1.5; } else { burst(s.x, bossY() + 14, '#c8ccd4', 6); sfx(800, .05, 'square', .03); say('CLANG', s.x, bossY() + 30, '#c8ccd4'); } } }
       shots = shots.filter(s => !s.done && s.y > -10);
       if (b.hp <= 0) { beaten++; score += 25; api.score(score); haptic('success'); sfx(880, .6, 'square', .05, 600); burst(b.x, bossY(), '#f0c020', 30); hp = Math.min(3, hp + 1); newBoss(); }
     },
@@ -89,7 +97,6 @@ function make(api) {
       const v = view3d(); v.frame();
       v.put('ceiling', v.sv(W / 2, 12, 0)); v.put('floor', v.sv(W / 2, fy(), 0));
       const b = boss, by = bossY(), k = 'boss:' + b.col;
-      if (!v.kinds.has(k)) v.def(k, () => robot(b.col));
       const r = v.put(k, v.sv(b.x, by, 0)), u = r.userData; r.visible = !(b.hit > 0 && (t * 20 | 0) % 2);
       u.core.material = b.core ? ((t * 10 | 0) % 2 ? coreA : coreB) : coreOff; u.core.scale.setScalar(b.core ? 5 + Math.sin(t * 12) * .6 : 5);
       u.legs.forEach((l, i) => l.rotation.z = Math.sin(t * 6 + i * Math.PI) * .3); u.rail.scale.y = by - 12;
@@ -99,27 +106,26 @@ function make(api) {
       for (const sh of shots) v.put('shot', v.sv(sh.x, sh.y, 0));
       if (!(inv > 0 && (t * 14 | 0) % 2)) { const h = v.put('hero', v.sv(px, fy(), 0), { ry: clamp((tx - px) * .05, -1.2, 1.2) }); h.userData.legs.forEach((l, i) => l.rotation.x = Math.abs(tx - px) > 2 ? Math.sin(t * 16 + i * Math.PI) * .6 : 0); }
       v.render(c, W, H);
+      feel.begin(c); feel.end(c, W, H);
       for (let i = 0; i < b.max; i++) { c.fillStyle = i < b.hp ? '#f84040' : '#403848'; c.fillRect(W / 2 - b.max * 5 + i * 10, 3, 8, 5); }
       for (const p of piles) if (p.prog > 0) { c.fillStyle = '#00000080'; c.fillRect(p.x - 10, fy() - 26, 20, 3); c.fillStyle = '#f0c020'; c.fillRect(p.x - 10, fy() - 26, 20 * p.prog, 3); }
       c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'center';
-      for (const p of parts) { if (p.txt) { c.fillStyle = '#000'; c.fillText(p.txt, p.x + 1, p.y + 1); c.fillStyle = p.col; c.fillText(p.txt, p.x, p.y); } else { c.fillStyle = p.col; c.fillRect(p.x, p.y, 2, 2); } }
       c.textAlign = 'left'; for (let i = 0; i < 3; i++) { c.fillStyle = i < hp ? '#f84858' : '#403848'; c.fillRect(4 + i * 7, 3, 5, 5); }
-      c.textAlign = 'right'; c.fillStyle = '#f8f8f0'; c.fillText(String(score), W - 4, 9);
       if (msg) { c.textAlign = 'center'; c.fillStyle = '#000b'; c.fillRect(0, H * .45 - 9, W, 13); c.fillStyle = dead ? '#f86060' : '#f0c020'; c.fillText(msg.txt, W / 2, H * .45); }
       if (t < 8 && !msg) { c.textAlign = 'center'; c.fillStyle = '#f8f8f0'; c.fillText('DRAG · STAND ON PILES', W / 2, H * .45); c.fillText('TAP TO FIRE AT THE CORE', W / 2, H * .45 + 10); }
       ready.draw(c, W, H, { text: 'TAP TO START', pixel: true, color: '#f8f8f0', shadow: '#101018', y: Math.round(H * .7) });
     },
-    down(x, y) { ready.go(); tapStart = { x, y, t: performance.now() }; },
-    move(x, y, p) { if (p) tx = x; },
-    up() { if (tapStart && performance.now() - tapStart.t < 200) self.fire(); tapStart = null; },
-    fire() { if (dead || !launchers.length) { sfx(200, .03, 'square', .02); return; } for (const l of launchers) shots.push({ x: l.x, y: fy() - 18 }); launchers = []; haptic('medium'); sfx(500, .15, 'square', .05, 600); },
+    down(x, y) { ready.go(); tapStart = { x, y, age: 0, moved: false }; },
+    move(x, y, p) { if (p) { tx = x; if (tapStart && Math.hypot(x - tapStart.x, y - tapStart.y) > 12) tapStart.moved = true; } },
+    up() { if (tapStart && tapStart.age < K.tapWindow && !tapStart.moved) self.fire(); tapStart = null; },
+    fire() { if (dead || !launchers.length) { sfx(200, .03, 'square', .02); return; } for (const l of launchers) shots.push({ x: l.x, y: fy() - 18, power: l.power }); launchers = []; haptic('medium'); sfx(500, .15, 'square', .05, 600); },
     key(k, d) { if (!d) return; ready.go(); if (k === 'ArrowLeft') tx = px - 24; if (k === 'ArrowRight') tx = px + 24; if (k === ' ') self.fire(); },
   };
   return self;
 }
 
 export default {
-  id: 'boss-brickfall', title: 'Boss Brickfall', tag: 'Bricks · Boss', retro: true, era: 'console', pal: 'grape', w: 176, h: 192, maxW: 260, maxH: 320, goal: 120,
-  hint: 'Drag to move and dodge the falling bricks (red marks show where). Fallen bricks make piles: stand on one to build a launcher. Tap to fire all your launchers straight up. Only hits while the robot\'s core glows yellow do damage.',
+  id: 'boss-brickfall', title: 'Boss Brickfall', tag: 'Bricks · Boss', retro: true, era: 'console', pal: 'grape', w: 176, h: 192, maxW: 260, maxH: 320, goal: 120, music: 'tense',
+  hint: 'Drag to dodge the falling bricks (red marks show where), stand on a fallen pile to build a launcher, then tap to fire straight up at the robot while its core glows yellow.',
   make,
 };

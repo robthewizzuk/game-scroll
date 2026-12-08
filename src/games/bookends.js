@@ -10,11 +10,16 @@ const shuffle = gs.math.rng().shuffle;   // a fair shuffle (a sort with a random
 // then: they can be trapped like any book but never work as bookends.
 const COLS = 6, ROWS = 12, BOX = 9;
 const COL = [['#d84848', '#ffa8a0', '#8a2020'], ['#40a850', '#a8eaa0', '#1c6428'], ['#4078e0', '#a8c8ff', '#1c3a8a'], ['#f0c030', '#fff0a0', '#8a6a10'], ['#a058d8', '#e0b0ff', '#562880']];
-let W = 160, H = 192, CS = 14;
 
 function make(api) {
+  let W = 160, H = 192, CS = 14;
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // own sounds and buzzes
   const ready = new Ready({ eat: false });                               // the first pair waits for the first touch
+  const K = gs.tweak('Feel', {
+    lockDelay: [.45, .1, 1, 'seconds a landed pair can still slide before it settles'],
+    startSpeed: [.7, .2, 1.2, 'seconds per row at the start (lower falls faster)'],
+    boxEvery: [14, 5, 30, 1, 'pairs between dusty-box drops'],
+  });
   let g, cur, next, score, t, fallT, speed, phase, chain, msg, drag, kinds, boxT, dead;
   const L = () => Math.max(4, (W - COLS * CS - 48) >> 1), T = () => H - ROWS * CS - 5;
   const size = () => { CS = Math.max(10, Math.min(22, Math.floor((H - 30) / ROWS), Math.floor((W - 56) / COLS))); };
@@ -25,12 +30,12 @@ function make(api) {
   const fits = p => cells(p).every(([x, y]) => free(x, y));
   function spawn() {
     cur = { ...next, x: 2, y: 0, r: 0, land: 0 }; next = pair();
-    if (!fits(cur) || g[0][2] || g[0][3]) { dead = .01; haptic('error'); sfx(110, .6, 'square', .05, -40); feel.juice.shake(4); }
+    if (!fits(cur)) { dead = .01; haptic('error'); sfx(110, .6, 'square', .05, -40); feel.juice.shake(4); }
   }
-  function tryMove(dx, dy) { const p = { ...cur, x: cur.x + dx, y: cur.y + dy }; if (fits(p)) { cur = p; return true; } return false; }
+  function tryMove(dx, dy) { const p = { ...cur, x: cur.x + dx, y: cur.y + dy }; if (fits(p)) { cur = p; cur.land = 0; return true; } return false; }
   function spin() {
     const r = (cur.r + 1) % 4;
-    for (const [kx, ky] of [[0, 0], [-1, 0], [1, 0], [0, -1]]) { const p = { ...cur, r, x: cur.x + kx, y: cur.y + ky }; if (fits(p)) { cur = p; sfx(700, .03, 'square', .03); haptic('tick'); return; } }
+    for (const [kx, ky] of [[0, 0], [-1, 0], [1, 0], [0, -1]]) { const p = { ...cur, r, x: cur.x + kx, y: cur.y + ky }; if (fits(p)) { cur = p; cur.land = 0; sfx(700, .03, 'square', .03); haptic('tick'); return; } }
   }
   function place() {
     for (const [x, y, k] of cells(cur)) if (y >= 0) g[y][x] = { k, pop: 0 }; else dead = .01;
@@ -89,7 +94,7 @@ function make(api) {
   }
   const self = {
     reset() {
-      size(); g = Array.from({ length: ROWS }, () => Array(COLS).fill(null)); kinds = 4; score = 0; t = 0; fallT = 0; speed = .7; chain = 0;
+      size(); g = Array.from({ length: ROWS }, () => Array(COLS).fill(null)); kinds = 4; score = 0; t = 0; fallT = 0; speed = K.startSpeed; chain = 0;
       msg = null; drag = null; boxT = 16; dead = 0; phase = 'play'; self.soft = false; feel.clear(); ready.reset(); next = pair(); spawn();
     },
     resize(w, h) { W = w; H = h; size(); },
@@ -99,12 +104,12 @@ function make(api) {
       t += dt; if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
       if (dead) { dead += dt; if (dead > 1.4) return api.over(); return; }
       if (t > 70 && kinds === 4) { kinds = 5; msg = { txt: 'NEW COLOUR', l: 1.5 }; }
-      speed = Math.max(.14, .7 - t / 320);
+      speed = Math.max(.14, K.startSpeed - t / 320);
       if (phase === 'fall') {
         fallT -= dt; if (fallT > 0) return; fallT = .05; if (gravity()) return;
         const found = findTraps();
         if (found.hit.size) { clear(found); phase = 'pop'; fallT = .4; }
-        else { phase = 'play'; boxT--; if (boxT <= 0) { boxT = Math.max(7, 14 - (t / 40 | 0)); dropBoxes(); phase = 'fall'; return; } spawn(); }
+        else { phase = 'play'; boxT--; if (boxT <= 0) { boxT = Math.max(7, K.boxEvery - (t / 40 | 0)); dropBoxes(); phase = 'fall'; return; } spawn(); }
         return;
       }
       if (phase === 'pop') {
@@ -115,8 +120,8 @@ function make(api) {
       }
       if (!cur) return;
       fallT += dt * (self.soft ? 10 : 1);
-      if (fallT >= speed) { fallT = 0; if (!tryMove(0, 1)) cur.land += speed; else cur.land = 0; }
-      if (cur.land > 0 && !fits({ ...cur, y: cur.y + 1 })) { cur.land += dt; if (cur.land > .5 || self.soft) place(); }
+      if (fallT >= speed) { fallT = 0; tryMove(0, 1); }
+      if (!fits({ ...cur, y: cur.y + 1 })) { cur.land += dt; if (cur.land > K.lockDelay || self.soft) place(); } else cur.land = 0;
     },
     fx(dt) { feel.update(dt); },
     draw(c) {

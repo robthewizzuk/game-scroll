@@ -36,6 +36,13 @@ const pattern = s => { const out = new Array(N * N).fill(false); for (const c of
 
 function make(api) {
   const feel = new Feel({ pixel: true }), ready = new Ready({ eat: false, text: 'TAP AN ARROW TO FOLD' });
+  const K = gs.tweak('Feel', {
+    seconds: [75, 30, 180, 'seconds on the clock'],
+    bonus: [8, 0, 30, 'seconds back per matched card'],
+    maxFolds: [2, 1, 3, 1, 'folds per sheet'],
+    maxPunches: [2, 1, 4, 1, 'punches per sheet'],
+    strikes: [3, 1, 6, 1, 'wrong sheets before it is over'],
+  });
   let sheet, history, folds, punches, target, card, strikes, score, time, t, anim, result, msg;
 
   function newCard() {
@@ -57,7 +64,7 @@ function make(api) {
     return m;
   }
   function doFold(d) {
-    if (anim || result || punches.length || folds >= 2 || !canFold(sheet, d)) { sfx(160, .08, 'square', .04); return; }
+    if (anim || result || punches.length || folds >= K.maxFolds || !canFold(sheet, d)) { sfx(160, .08, 'square', .04); return; }
     history.push({ before: copy(sheet), d }); fold(sheet, d); folds++;
     anim = { kind: 'fold', k: 0, step: history.length - 1 };
     sounds.swoosh(1.1); haptic('light');
@@ -65,6 +72,7 @@ function make(api) {
   function unfold() {
     if (anim || result) return;
     if (!punches.length) { if (folds) { anim = { kind: 'flat', k: 0, step: history.length - 1 }; sounds.swoosh(.8); } return; }
+    if (folds === 0) { msg = 1.4; sfx(160, .12, 'square', .05); haptic('error'); return; }   // no judging a flat sheet: fold first (un-tap punches to re-fold)
     // holes go through to every layer; play the folds back in reverse
     if (!history.length) { judge(); return; }
     const holes = pattern(sheet);
@@ -75,9 +83,9 @@ function make(api) {
     const got = pattern(sheet), ok = got.every((v, i) => v === target[i]);
     result = { ok, got, k: 0 };
     if (ok) {
-      const pts = 1 + (card >= 4 ? 1 : 0); score += pts; api.score(score); time += 8;
+      const pts = 1 + (card >= 4 ? 1 : 0); score += pts; api.score(score); time += K.bonus;
       feel.win(SX + 40, SY + 40); feel.score(SX + 40, SY + 30, pts, { color: FRONT }); haptic('success');
-    } else { strikes++; feel.hurt(); sounds.buzzer(); if (strikes >= 3) { feel.lose(); result.end = true; } }
+    } else { strikes++; feel.hurt(); sounds.buzzer(); if (strikes >= K.strikes) { feel.lose(); result.end = true; } }
   }
 
   // draw one sheet state; a fold in motion shows its moving half turning about the fold line
@@ -108,11 +116,11 @@ function make(api) {
   }
 
   return {
-    reset() { strikes = 0; score = 0; time = 75; t = 0; card = 0; target = null; msg = 0; newCard(); feel.clear(); ready.reset(); },
+    reset() { strikes = 0; score = 0; time = K.seconds; t = 0; card = 0; target = null; msg = 0; newCard(); feel.clear(); ready.reset(); },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       if (!ready.update(dt)) return;
-      t += dt;
+      t += dt; if (msg > 0) msg -= dt;
       if (anim) {
         anim.k += dt / FOLD_T;
         if (anim.k >= 1) {
@@ -151,7 +159,7 @@ function make(api) {
       }
       feel.end(c, W, H);
       // the fold arrows, while folding is still allowed
-      const live = !anim && !result && !punches.length && folds < 2;
+      const live = !anim && !result && !punches.length && folds < K.maxFolds;
       for (const [d, [x, y, w, h, a]] of Object.entries(BTN)) {
         const on = live && canFold(sheet, d);
         c.fillStyle = on ? C16[8] : C16[15]; c.fillRect(x, y, w, h);
@@ -162,10 +170,11 @@ function make(api) {
       const can = !anim && !result && (punches.length || folds);
       c.fillStyle = can ? (punches.length ? C16[2] : C16[11]) : C16[15]; c.fillRect(100, 14, 57, 18);
       text(c, punches.length ? 'UNFOLD' : 'FLATTEN', 128, 20, { align: 'center', color: can ? C16[1] : C16[13] });
-      text(c, `FOLDS ${2 - folds}  HOLES ${2 - punches.length}`, W / 2, 166, { align: 'center', color: C16[1] });
-      text(c, 'X'.repeat(strikes) + '.'.repeat(3 - strikes), 3, 3, { color: C16[2] });
+      text(c, `FOLDS ${K.maxFolds - folds}  HOLES ${K.maxPunches - punches.length}`, W / 2, 166, { align: 'center', color: C16[1] });
+      text(c, 'X'.repeat(strikes) + '.'.repeat(Math.max(0, K.strikes - strikes)), 3, 3, { color: C16[2] });
       text(c, `${Math.ceil(time)}S`, W - 3, 3, { align: 'right', color: time < 10 ? C16[2] : C16[4] });
       if (result) text(c, result.ok ? 'MATCH!' : 'NOPE', W / 2, 36, { font: 'big', align: 'center', color: result.ok ? C16[4] : C16[2], outline: INK });
+      else if (msg > 0) text(c, 'FOLD WITH AN ARROW', W / 2, 36, { font: 'big', align: 'center', color: C16[2], outline: INK });
       else if (card === 0 && !anim) text(c, folds ? 'TAP THE PAPER TO PUNCH' : 'FOLD WITH AN ARROW', 98, 37, { align: 'center', color: C16[1] });
       ready.draw(c, W, H, { pixel: true, color: C16[1], y: 160 });
     },
@@ -179,7 +188,7 @@ function make(api) {
       if (px < r.x || px >= r.x + r.w || py < r.y || py >= r.y + r.h) return;
       const i = punches.findIndex(([a, b]) => a === px && b === py);
       if (i >= 0) { punches.splice(i, 1); for (const cl of sheet.cells) if (cl.x === px && cl.y === py) cl.hole = false; sounds.pop(.8); return; }
-      if (punches.length >= 2) { sfx(160, .08, 'square', .04); return; }
+      if (punches.length >= K.maxPunches) { sfx(160, .08, 'square', .04); return; }
       punches.push([px, py]); punch(sheet, px, py);
       feel.hit(SX + px * CS + 10, SY + py * CS + 10, { color: FRONT, power: .3 }); sounds.punch(1.2);
     },
@@ -201,7 +210,7 @@ export default {
   tick: 60,
   music: 'puzzle',
   goal: 8,
-  hint: 'Tap the arrows to fold the paper, tap it to punch through every layer, then UNFOLD to match the card. Three misses and it is over.',
+  hint: 'Tap the arrows to fold the paper, tap it to punch through every layer, then UNFOLD to match the card — three misses ends it.',
   creator: 'Noctizzle',
   make,
 };

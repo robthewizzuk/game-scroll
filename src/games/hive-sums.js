@@ -188,11 +188,11 @@ function make(api) {
     }
   }
 
-  function tryGenerate(seed, hiveIdx) {
+  function tryGenerate(seed, hiveIdx, useDefaults = false) {
     const r = rng(seed);
     const keepMin = hiveIdx === 0 ? 4 : hiveIdx === 1 ? 3 : 2;
-    const wantGates = clamp(Math.round(K.gates), 2, 4);
-    const preferFive = Math.round(K.cages) >= 5;
+    const wantGates = useDefaults ? 3 : clamp(Math.round(K.gates), 2, 4);
+    const preferFive = useDefaults ? true : Math.round(K.cages) >= 5;
     let best = null;
 
     for (let attempt = 0; attempt < 32; attempt++) {
@@ -271,12 +271,30 @@ function make(api) {
     return best;
   }
 
-  function loadHive(hiveIdx) {
+  let nextGen = null, nextGenIdx = -1, needPregen = false, curHive = 0;
+
+  function genFor(hiveIdx) {
     let gen = null;
     for (let off = 0; off < 6 && !gen; off++) {
       gen = tryGenerate(runSeed + hiveIdx * 7919 + off * 313, hiveIdx);
     }
-    if (!gen) gen = tryGenerate(FALLBACK_SEEDS[hiveIdx % FALLBACK_SEEDS.length], hiveIdx);
+    // Guard: fallback seeds were verified at default knobs, so retry them at defaults (never null through to board build).
+    for (let i = 0; i < FALLBACK_SEEDS.length && !gen; i++) gen = tryGenerate(FALLBACK_SEEDS[i], hiveIdx, true);
+    for (let off = 1; off <= 12 && !gen; off++) gen = tryGenerate(runSeed + hiveIdx * 104729 + off * 7919, hiveIdx, true);
+    return gen;
+  }
+
+  function loadHive(hiveIdx) {
+    curHive = hiveIdx;
+    let gen = nextGen && nextGenIdx === hiveIdx ? nextGen : null;
+    nextGen = null; nextGenIdx = -1;
+    if (!gen) gen = genFor(hiveIdx);
+    if (!gen) { // last-resort guard: end cleanly rather than throw on gen.cages
+      ended = true; endT = 0.65;
+      board = { puz: null, sol: {}, clues: {}, moves: {}, cages: [], cellCageIdx: new Array(IDS.length).fill(0), gates: [], values: new Array(IDS.length).fill(1), given: new Array(IDS.length).fill(true), edges: [], rails: [] };
+      cacheVisuals(); sel = -1; clearT = 0; return;
+    }
+    needPregen = hiveIdx + 1 < 5;
 
     // Shuffle cage palette per hive so every board looks fresh
     const pal = rng(runSeed + hiveIdx * 97 + 11).shuffle([...CAGE_COLS]);
@@ -512,6 +530,7 @@ function make(api) {
       msg = '';
       msgCol = CREAM;
       msgT = 0;
+      nextGen = null; nextGenIdx = -1; needPregen = false; curHive = 0;
       runSeed = 1 + Math.floor(Math.random() * 9999999);
       feel.clear();
       ready.reset();
@@ -543,10 +562,14 @@ function make(api) {
         if (endT <= 0) { endT = 99; api.over(); }
         return;
       }
+      if (needPregen && clearT <= 0 && !ended) {
+        // Pre-generate the next hive during play so the between-hive load never blocks on the solver.
+        needPregen = false; nextGenIdx = curHive + 1; nextGen = genFor(nextGenIdx);
+      }
       if (clearT > 0) {
         clearT -= dt;
         if (clearT <= 0) {
-          if (wonRun) { api.win(); wonRun = false; }
+          if (wonRun) { api.win(); wonRun = false; ended = true; endT = 0.65; }
           else loadHive(score);
         }
       }
@@ -797,7 +820,7 @@ export default {
   tick: 60,
   music: 'puzzle',
   goal: 5,
-  hint: 'Fill blank hexes 1-4 so each cage meets its sum with no repeats, rows never repeat, and arrows hold. 3 mistakes ends it.',
+  hint: 'Fill blank hexes 1-4 so each cage meets its sum with no repeats, rows never repeat and arrows hold — 3 mistakes ends it.',
   creator: 'Antigravity',
   make,
 };

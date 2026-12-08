@@ -12,28 +12,38 @@ let W = 360, H = 640;
 const N = 6;
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    gravity: [1000, 200, 2000, 10, 'how hard the dummy falls (px/s²)'],
+    bumpStep: [250, 50, 600, 10, 'impact speed per point scored'],
+    flingGain: [5, 1, 12, .5, 'throw speed per pixel dragged back'],
+    stillSpeed: [25, 5, 100, 1, 'below this speed (every part) a dummy counts as stopped'],
+    stillTime: [1.2, .3, 4, .1, 'seconds stopped before the fling ends'],
+    flingTime: [12, 4, 30, 1, 'seconds before a fling times out'],
+  });
   const feel = new Feel();
   let phys, parts, crates, bin, score, throws, t, aim, still, run, cool, binHit;
+  let BW = W, BH = H, stairPts = null, dirtySize = false;   // the size the physics staircase was built for
   const START = () => ({ x: 50, y: 150 });
-  const SW = () => (W - 150) / N, SH = () => (H - 300) / N;
+  const SW = () => (BW - 150) / N, SH = () => (BH - 300) / N;
   function steps() {
     const pts = [[-10, 0], [-10, 180], [70, 180]];
     let x = 70, y = 180;
     for (let i = 0; i < N; i++) { y += SH(); pts.push([x, y]); x += SW(); pts.push([x, y]); }
-    pts.push([W + 10, y], [W + 10, 0]);
+    pts.push([BW + 10, y], [BW + 10, 0]);
     return pts;
   }
 
   function build() {
-    phys = new Physics({ gravity: 1000 });
+    BW = W; BH = H; dirtySize = false;
+    if (!phys) { phys = new Physics({ gravity: K.gravity }); phys.onHit((a, b, speed, x, y) => hit(a, b, speed, x, y)); }
+    else phys.clear();   // reuse the one world instead of a fresh one every reset
     // the staircase: one solid line down the steps, plus side walls
-    const pts = steps();
-    phys.line(pts, { friction: .6, bounce: .15, tag: 'stairs' });
+    stairPts = steps();
+    phys.line(stairPts, { friction: .6, bounce: .15, tag: 'stairs' });
     // a padded bin at the bottom right
-    bin = { x: W - 40, y: 180 + SH() * N };
+    bin = { x: BW - 40, y: 180 + SH() * N };
     phys.box(bin.x, bin.y - 20, 50, 4, { fixed: true, sensor: true, tag: 'bin' });
     crates = []; setCrates();
-    phys.onHit((a, b, speed, x, y) => hit(a, b, speed, x, y));
   }
   function setCrates() {
     for (const cr of crates) phys.remove(cr);
@@ -45,9 +55,9 @@ function make(api) {
       const d =a.tag === 'dummy' ? a : b.tag === 'dummy' ? b : null; if (!d || !run) return;
       const other = d === a ? b : a;
       if (other.tag === 'bin') { if (!binHit) { binHit = true; feel.juice.pop(x, y, 'IN THE BIN! +15', { color: '#d00000', life: 1.4, rise: 42 }); score += 15; api.score(score); notes('C5 E5 G5 C6', { len: .06 }); haptic('success'); } return; }
-      if (speed < 250 || (cool.get(d) || 0) > t) return;
+      if (speed < K.bumpStep || (cool.get(d) || 0) > t) return;
       cool.set(d, t + .15);
-      const p = Math.floor(speed / 250) * (d.head ? 2 : 1);
+      const p = Math.floor(speed / K.bumpStep) * (d.head ? 2 : 1);
       score += p; api.score(score); run.got += p;
       feel.juice.pop(x, y, `+${p}`, { color: '#d00000', life: .7, rise: 21 });
       sfx(140 + speed * .1, .06, 'square', .04); haptic(speed > 500 ? 'medium' : 'light');
@@ -75,7 +85,12 @@ function make(api) {
 
   return {
     reset() { score = 0; throws = 3; t = 0; aim = null; still = 0; run = null; parts = null; cool = new Map(); binHit = false; build(); feel.clear(); },
-    resize(w, h) { W = w; H = h; },
+    resize(w, h) {
+      W = w; H = h;
+      if (!phys || (w === BW && h === BH)) return;
+      // the drawn stairs must stay the collided stairs: rebuild now if no dummy is flying, else between flings
+      if (!run && !parts) { aim = null; build(); } else dirtySize = true;
+    },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt;
@@ -83,21 +98,23 @@ function make(api) {
       if (!run) return;
       run.time += dt;
       for (const c of crates) if (!c.out && c.y > c.y0 + SH() * 1.5) { c.out = true; score += 5; api.score(score); feel.juice.pop(c.x, c.y - 20, 'CRATE +5', { color: '#d00000', life: 1, rise: 30 }); notes('E5 G5', { len: .05 }); }
-      const torso = parts[0], sp = Math.hypot(torso.vx, torso.vy);
-      still = sp < 25 ? still + dt : 0;
-      if (still > 1.2 || run.time > 12 || torso.y > H + 100) {
+      const torso = parts[0];
+      let sp = 0; for (const p of parts) sp = Math.max(sp, Math.hypot(p.vx, p.vy));   // every part, not just the torso: swinging limbs keep scoring
+      still = sp < K.stillSpeed ? still + dt : 0;
+      if (still > K.stillTime || run.time > K.flingTime || torso.y > BH + 100) {
         throws--; run = null; still = 0;
         if (throws <= 0) { api.over(); return; }
         // tidy up for the next fling
         for (const p of parts) phys.remove(p);
-        setCrates(); parts = null; binHit = false;
+        parts = null; binHit = false;
+        if (dirtySize) build(); else setCrates();
       }
     },
     draw(c) {
       c.fillStyle = '#e9edc9'; c.fillRect(0, 0, W, H);
       c.fillStyle = '#ccd5ae'; for (let y = 0; y < H; y += 40) c.fillRect(0, y, W, 2);
       // the steps
-      const pts = steps(); c.fillStyle = '#6b705c'; c.beginPath(); c.moveTo(-10, H); for (const [x, y] of pts.slice(1, -1)) c.lineTo(x, y); c.lineTo(W + 10, H); c.fill();
+      const pts = stairPts || steps(); c.fillStyle = '#6b705c'; c.beginPath(); c.moveTo(-10, H); for (let i = 1; i < pts.length - 1; i++) c.lineTo(pts[i][0], pts[i][1]); c.lineTo(W + 10, H); c.fill();
       c.fillStyle = '#a5a58d'; for (let i = 1; i < pts.length - 2; i += 2) c.fillRect(pts[i][0], pts[i][1], pts[i + 1][0] - pts[i][0], 5);
       c.fillStyle = '#3a3d2f'; c.fillRect(0, bin.y + 5, W, H - bin.y);
       // bin
@@ -115,13 +132,13 @@ function make(api) {
         c.fillRect(s.x - 8, s.y - 15, 16, 30); c.beginPath(); c.arc(s.x, s.y - 24, 9, 0, 7); c.fill();
         c.fillRect(s.x - 22, s.y - 9, 44, 6); c.fillRect(s.x - 9, s.y + 14, 7, 40); c.fillRect(s.x + 2, s.y + 14, 7, 40);
         c.fillStyle = '#000'; c.fillRect(s.x - 1, s.y - 33, 2, 18); c.fillRect(s.x - 9, s.y - 25, 18, 2);
-        if (aim) { const v = fling(); c.strokeStyle = '#d00000'; c.lineWidth = 3; c.setLineDash([6, 6]); c.beginPath(); c.moveTo(s.x, s.y); c.lineTo(s.x + v.vx * .15, s.y + v.vy * .15); c.stroke(); c.setLineDash([]); }
+        if (aim) { const v = fling(); c.fillStyle = '#d00000'; for (let i = 1; i <= 12; i++) { const tt = i * .08, px = s.x + v.vx * tt, py = s.y + v.vy * tt + .5 * K.gravity * tt * tt; c.beginPath(); c.arc(px, py, 3, 0, 7); c.fill(); } }
       }
       feel.end(c, W, H);
       c.textAlign = 'right'; c.fillStyle = '#283618'; c.font = '700 15px Rubik, sans-serif'; c.fillText(`flings ${throws}`, W - 16, 60);
       if (!run && !aim && throws === 3) { c.textAlign = 'center'; c.font = '700 16px Rubik, sans-serif'; c.fillText('Drag back from the dummy, let go', W / 2, 110); }
     },
-    down(x, y) { if (run || parts) return; aim = { x0: x, y0: y, x, y }; },
+    down(x, y) { if (run || parts) return; const s = START(); if (Math.hypot(x - s.x, y - s.y) > 80) return; aim = { x0: x, y0: y, x, y }; },
     move(x, y, pr) { if (aim && pr) { aim.x = x; aim.y = y; } },
     up() {
       if (!aim) return;
@@ -132,7 +149,7 @@ function make(api) {
     },
   };
 
-  function fling() { const dx = aim.x0 - aim.x, dy = aim.y0 - aim.y; return { vx: clamp(dx * 5, -900, 900), vy: clamp(dy * 5, -900, 900) }; }
+  function fling() { const dx = aim.x0 - aim.x, dy = aim.y0 - aim.y; return { vx: clamp(dx * K.flingGain, -900, 900), vy: clamp(dy * K.flingGain, -900, 900) }; }
 }
 
 /** @type {import('../gamescroll.js').GameDef} */
@@ -142,7 +159,7 @@ export default {
   tag: 'Casual · Physics',
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
-  goal: 40,
-  hint: 'Drag back from the crash-test dummy and let go to fling it down the stairs. Hard bumps score, head bumps double; knock crates off and land in the bin. Three flings.',
+  goal: 40, music: 'silly',
+  hint: 'Drag back from the dummy and let go to fling it down the stairs for bump points (heads double), crates and the bin in three flings.',
   make,
 };

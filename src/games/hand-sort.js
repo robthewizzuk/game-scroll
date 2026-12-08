@@ -19,6 +19,11 @@ const RULES = [
 
 function make(api) {
   const feel = new Feel();
+  const ready = new gs.rounds.Ready({ eat: false, text: 'Tap a card to start' });
+  const K = gs.tweak('Feel', {
+    baseSecs: [8, 3, 15, 'base seconds per hand'],
+    secsPerCard: [2.4, 1, 4, 'extra seconds per card in the hand'],
+  });
   let drag, rule, hand, drags, round, score, time, tmax, t, banner;
   const ordered = () => { const o = drag.order; return o.every((p, i) => i === 0 || rule.cmp(o[i - 1], p) <= 0); };
 
@@ -29,16 +34,18 @@ function make(api) {
     const ch = (H - 210) / n - 6, cw = Math.min(W - 80, 230);
     drag = new Drag({ list: { x: W / 2, y: 150, gap: 6, axis: 'y' } });
     const used = new Set(); hand = [];
-    while (hand.length < n) { const v = 1 + Math.random() * 12 | 0, s = Math.random() * (rule.needSuits ? 3 : 4) | 0, k = v + ',' + s; if (used.has(k)) continue; used.add(k); hand.push({ v, s }); }
+    while (hand.length < n) { const v = 1 + Math.random() * 12 | 0, s = Math.random() * 4 | 0, k = v + ',' + s; if (used.has(k)) continue; used.add(k); hand.push({ v, s }); }
+    if (hand.every(c => c.v === hand[0].v)) { for (let v2 = 1; v2 <= 12; v2++) if (!used.has(v2 + ',' + hand[0].s)) { hand[0].v = v2; break; } }   // all-equal values would be ordered under every rule
     // make sure it starts unsorted
     hand = shuffle(hand);
     for (const c of hand) drag.piece({ ...c, x: W / 2, y: 150, w: cw, h: ch });
-    if (ordered()) { const ps = drag.order; [ps[0].index, ps[1].index] = [ps[1].index, ps[0].index]; drag.layout(); }
-    drags = 0; tmax = time = 8 + n * 2.4;
+    for (let tries = 0; ordered() && tries < 20; tries++) { const ps = drag.order, a = Math.random() * ps.length | 0; let b = Math.random() * ps.length | 0; if (b === a) b = (b + 1) % ps.length; [ps[a].index, ps[b].index] = [ps[b].index, ps[a].index]; drag.layout(); }
+    drags = 0; tmax = time = K.baseSecs + n * K.secsPerCard;
     drag.on('drop', () => { drags++; sfx(400 + drags * 20, .04, 'triangle', .03); haptic('tick'); check(); }).on('pick', () => { sfx(700, .02, 'square', .02); });
     banner = { txt: rule.txt, l: 1.4 };
   }
   function check() {
+    if (banner?.next || banner?.over) return;
     if (!ordered()) return;
     const n = drag.pieces.length, pts = 2 + Math.max(0, n - drags) + Math.floor(time / tmax * 3);
     score += pts; api.score(score); notes('C5 E5 G5 C6:2', { len: .06 }); feel.win(W / 2, H / 2); haptic('success');
@@ -46,7 +53,7 @@ function make(api) {
   }
 
   return {
-    reset() { round = 0; score = 0; t = 0; feel.clear(); deal(); },
+    reset() { round = 0; score = 0; t = 0; feel.clear(); ready.reset(); deal(); },
     resize(w, h) {
       // folded or unfolded mid-round: keep the hand in the middle, and its cards' height fitting the screen
       const dx = (w - W) / 2; W = w; H = h;
@@ -59,7 +66,8 @@ function make(api) {
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt; drag.update(dt);
-      if (banner) { banner.l -= dt; if (banner.l <= 0) { const b = banner; banner = null; if (b.over) return api.over(); if (b.next) deal(); } if (banner?.next || banner?.over) return; }
+      if (banner) { banner.l -= dt; if (banner.l <= 0) { const b = banner; banner = null; if (b.over) return api.over(); if (b.next) deal(); } return; }   // no clock burn while any banner (incl. the rule banner) is up
+      if (!ready.update(dt)) return;
       time -= dt;
       if (time <= 0) { feel.lose(); banner = { txt: 'Time up', l: 1.2, over: true }; }
     },
@@ -79,11 +87,12 @@ function make(api) {
       }
       feel.end(c, W, H);
       c.fillStyle = '#ffffffb0'; c.font = '600 13px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText(`drags ${drags} · hand ${round}`, W / 2, H - 22);
+      if (!banner) ready.draw(c, W, H, { y: H - 60 });
       if (banner) { c.fillStyle = '#000000b0'; c.fillRect(0, H * .45 - 40, W, 84); c.fillStyle = '#fff'; c.font = '800 26px Rubik, sans-serif'; c.fillText(banner.txt, W / 2, H * .45); if (banner.sub) { c.font = '600 17px Rubik, sans-serif'; c.fillText(banner.sub, W / 2, H * .45 + 28); } }
     },
-    down(x, y, id) { if (!banner) drag.down(x, y, id); },
-    move(x, y, p, id) { drag.move(x, y, id); },
-    up(x, y, id) { drag.up(x, y, id); },
+    down(x, y, id) { ready.go(); if (!banner) drag.down(x, y, id); },
+    move(x, y, p, id) { if (banner?.next || banner?.over) return; drag.move(x, y, id); },
+    up(x, y, id) { if (banner?.next || banner?.over) return; drag.up(x, y, id); },
   };
 }
 
@@ -94,7 +103,7 @@ export default {
   tag: 'Casual · Cards',
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
-  goal: 40,
-  hint: 'Drag the cards up and down into the order the rule asks for before the bar runs out. Fewer drags score more.',
+  goal: 40, music: 'puzzle',
+  hint: 'Drag the cards into the order the rule asks for before the bar runs out, in as few drags as you can.',
   make,
 };

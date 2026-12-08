@@ -5,47 +5,55 @@ const { clamp, rnd } = gs.util;
 const { PAL } = gs.palettes;
 const { Feel } = gs.effects;
 const { Ready } = gs.rounds;
+const { text } = gs.pixel;
 
 // A hungry frog on a lily pad. Tap anywhere to flick its tongue that way: it takes a moment to
 // reach, so lead your target. Flies are food, wasps sting. The frog gets hungrier as time goes on.
 const P = PAL.moss, W = 160, H = 160, FX = 80, FY = 128, REACH = 110;
 
 function make(api) {
+  const KN = gs.tweak('Feel', {
+    tongueRate: [3.6, 1, 8, 0.1, 'tongue extension speed (per second)'],
+    hungerDrain: [0.05, 0.01, 0.2, 0.01, 'hunger lost per second at the start'],
+    spawnMin: [0.5, 0.1, 2, 0.1, 'shortest gap between bugs (s)'],
+    spawnMax: [1.1, 0.3, 3, 0.1, 'longest gap between bugs (s)'],
+  });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
   const ready = new Ready({ eat: false });                             // the frog doesn't get hungry until the first flick
-  let bugs, tongue, hunger, score, t, spawn, stings, pops;
+  let bugs, tongue, hunger, score, t, spawn;
+  const segDist = (px, py, x1, y1, x2, y2) => { const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy; const u = l2 ? clamp(((px - x1) * dx + (py - y1) * dy) / l2, 0, 1) : 0; return Math.hypot(px - (x1 + dx * u), py - (y1 + dy * u)); };
   function add() {
     const wasp = Math.random() < Math.min(.3, .1 + score * .01), y = rnd(20, 100), dir = Math.random() < .5 ? 1 : -1;
     bugs.push({ x: dir > 0 ? -6 : W + 6, y, dir, sp: rnd(22, 40) + score * .8, ph: rnd(0, 6), wasp, big: !wasp && Math.random() < .15 });
   }
   const self = {
-    reset() { bugs = []; tongue = null; hunger = 1; score = 0; t = 0; spawn = .4; stings = 0; pops = []; feel.clear(); ready.reset(); },
+    reset() { bugs = []; tongue = null; hunger = 1; score = 0; t = 0; spawn = .4; feel.clear(); ready.reset(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
       feel.update(dt); if (!ready.update(dt)) return;
-      t += dt; hunger -= dt * (.05 + Math.min(.06, t / 900)); if (hunger <= 0) { haptic('error'); sfx(130, .4, 'square', .05, -40); feel.juice.shake(4); return api.over(); }
-      spawn -= dt; if (spawn <= 0) { spawn = rnd(.5, 1.1); if (bugs.length < 7) add(); }
+      t += dt; hunger -= dt * (KN.hungerDrain + Math.min(.06, t / 900)); if (hunger <= 0) { haptic('error'); sfx(130, .4, 'square', .05, -40); feel.juice.shake(4); return api.over(); }
+      spawn -= dt; if (spawn <= 0) { spawn = rnd(KN.spawnMin, KN.spawnMax); if (bugs.length < 7) add(); }
       for (const b of bugs) { b.ph += dt * 3; b.x += b.dir * b.sp * dt; b.y += Math.sin(b.ph) * 18 * dt; }
       bugs = bugs.filter(b => b.x > -10 && b.x < W + 10 && !b.eaten);
       if (tongue) {
-        tongue.k += dt * (tongue.back ? 5 : 3.6);
+        const ptx = tongue.tx, pty = tongue.ty;
+        tongue.k += dt * (tongue.back ? 5 : KN.tongueRate);
         const ext = tongue.back ? Math.max(0, 1 - (tongue.k - 1)) : Math.min(1, tongue.k), tx = FX + Math.cos(tongue.a) * tongue.len * ext, ty = FY - 6 + Math.sin(tongue.a) * tongue.len * ext;
         tongue.tx = tx; tongue.ty = ty;
-        if (!tongue.held) for (const b of bugs) if (Math.hypot(b.x - tx, b.y - ty) < (b.big ? 7 : 5)) {
+        if (!tongue.held) for (const b of bugs) if (segDist(b.x, b.y, ptx, pty, tx, ty) < (b.big ? 7 : 5)) {
           tongue.held = b; tongue.back = true; tongue.k = 2 - Math.min(1, tongue.k);
-          if (b.wasp) { stings++; hunger -= .25; haptic('error'); sfx(200, .3, 'sawtooth', .04, -60); feel.juice.shake(4); pops.push({ x: tx, y: ty, txt: 'OW', l: .8 }); }
+          if (b.wasp) { hunger -= .25; haptic('error'); sfx(200, .3, 'sawtooth', .04, -60); feel.juice.shake(4); feel.juice.pop(tx, ty, 'OW', { color: P[0], life: .8 }); }
           else { haptic('success'); sfx(700, .06, 'square', .04, 200); }
           break;
         }
         if (tongue.k >= 1 && !tongue.back) tongue.back = true;
         if (tongue.held) { tongue.held.x = tx; tongue.held.y = ty; }
         if (tongue.back && tongue.k >= 2) {
-          const b = tongue.held; if (b && !b.wasp) { const v = b.big ? 3 : 1; score += v; hunger = Math.min(1, hunger + (b.big ? .3 : .14)); api.score(score); pops.push({ x: FX, y: FY - 20, txt: `+${v}`, l: .8 }); sfx(400, .05, 'square', .03); feel.juice.burst(FX, FY - 8, { n: b.big ? 10 : 5, speed: 40, life: .35, size: 2, color: [P[0], P[1]] }); }
+          const b = tongue.held; if (b && !b.wasp) { const v = b.big ? 3 : 1; score += v; hunger = Math.min(1, hunger + (b.big ? .3 : .14)); api.score(score); feel.juice.pop(FX, FY - 20, `+${v}`, { color: P[0], life: .8 }); sfx(400, .05, 'square', .03); feel.juice.burst(FX, FY - 8, { n: b.big ? 10 : 5, speed: 40, life: .35, size: 2, color: [P[0], P[1]] }); }
           if (b) b.eaten = true; tongue = null;
           if (hunger <= 0) return api.over();
         }
       }
-      for (const p of pops) p.l -= dt; pops = pops.filter(p => p.l > 0);
     },
     draw(c) {
       c.fillStyle = P[3]; c.fillRect(0, 0, W, H);
@@ -66,20 +74,19 @@ function make(api) {
       feel.end(c, W, H);
       // hunger bar top-left
       c.fillStyle = P[0]; c.fillRect(4, 4, 42, 6); c.fillStyle = hunger < .3 ? P[3] : P[2]; c.fillRect(5, 5, 40 * clamp(hunger, 0, 1), 4);
-      for (const p of pops) { c.globalAlpha = Math.min(1, p.l * 2); c.fillStyle = P[0]; c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(p.txt, p.x, p.y - (1 - p.l) * 10); c.globalAlpha = 1; }
-      if (t < 4) { c.fillStyle = P[0]; c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText('TAP TO FLICK', 80, 154); }
+      if (t < 4) text(c, 'TAP TO FLICK', 80, 148, { color: P[0], align: 'center' });
     },
     down(x, y) {
-      ready.go(); if (tongue) return; const a = Math.atan2(Math.min(y, FY - 10) - (FY - 6), x - FX), len = Math.min(REACH, Math.hypot(x - FX, y - (FY - 6)) + 8);
+      ready.go(); if (tongue) return; const cy = Math.min(y, FY - 10), a = Math.atan2(cy - (FY - 6), x - FX), len = Math.min(REACH, Math.hypot(x - FX, cy - (FY - 6)) + 8);
       tongue = { a, len, k: 0, back: false, held: null, tx: FX, ty: FY - 6 }; haptic('tick'); sfx(300, .05, 'square', .03, 400);
     },
-    key(k, d) { if (d) ready.go(); if (d && k === ' ' && !tongue) { const b = bugs.find(q => !q.wasp); if (b) self.down(b.x + b.dir * 12, b.y); } },
+    key(k, d) { if (d) ready.go(); },
   };
   return self;
 }
 
 export default {
-  id: 'frog-tongue', title: 'Frog Tongue', tag: 'Pocket · Aim', retro: true, w: W, h: H, pal: 'moss', goal: 30,
+  id: 'frog-tongue', title: 'Frog Tongue', tag: 'Pocket · Aim', retro: true, w: W, h: H, pal: 'moss', goal: 30, music: 'happy',
   hint: 'Tap where you want the frog to flick its tongue. It takes a moment to get there, so aim ahead of the bugs. Flies feed you, wasps sting. Do not go hungry.',
   make,
 };

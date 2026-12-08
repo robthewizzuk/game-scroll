@@ -13,6 +13,18 @@ const N = 10;
 
 function make(api) {
   const feel = new Feel({ pixel: true });
+  const K = gs.tweak('Feel', {
+    firstFire: [.5, 0, 5, 'seconds to the first fire'],
+    spawnStart: [5.5, 2, 10, 'seconds between fires at the start'],
+    spawnMin: [2.2, .5, 5, 'fastest seconds between fires'],
+    spawnRamp: [20, 5, 60, 'seconds of play per second off the spawn gap'],
+    truckSpeed: [3.2, 1, 8, 'engine speed in tiles per second'],
+    spray: [.35, .1, 1, 'fire put out per second'],
+    waterUse: [.12, 0, .5, 'water used per second spraying'],
+    refill: [.5, .1, 2, 'water refilled per second at a hydrant'],
+    grow: [.05, 0, .2, 'fire growth per second'],
+    houses: [5, 1, 10, 1, 'houses lost before it is over'],
+  });
   let tiles, trucks, sel, score, lost, t, nextFire, hydrants, smoke;
   const TS = () => Math.floor(Math.min(W - 4, H - 40) / N), OX = () => Math.round((W - TS() * N) / 2), OY = 18;
   const road = (r, c) => r % 3 === 0 || c % 3 === 0;
@@ -37,34 +49,34 @@ function make(api) {
       hydrants = [[0, 9], [9, 0], [9, 9], [3, 6]];
       trucks = [{ r: 6, c: 3, x: 0, y: 0, path: [], water: 1, job: null }, { r: 3, c: 3, x: 0, y: 0, path: [], water: 1, job: null }];
       for (const tk of trucks) { tk.x = tk.c; tk.y = tk.r; }
-      sel = null; score = 0; lost = 0; t = 0; nextFire = 2; smoke = []; feel.clear();
+      sel = null; score = 0; lost = 0; t = 0; nextFire = K.firstFire; smoke = []; feel.clear();
     },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt;
       nextFire -= dt;
-      if (nextFire <= 0) { const homes = tiles.filter(x => !x.road && !x.burnt && !x.fire); if (homes.length) { homes[Math.random() * homes.length | 0].fire = .2; sfx(200, .2, 'sawtooth', .03); haptic('warning'); } nextFire = Math.max(3, 8 - t / 25) + rnd(0, 2); }
+      if (nextFire <= 0) { const homes = tiles.filter(x => !x.road && !x.burnt && !x.fire); if (homes.length) { homes[Math.random() * homes.length | 0].fire = .2; sfx(200, .2, 'sawtooth', .03); haptic('warning'); } nextFire = Math.max(K.spawnMin, K.spawnStart - t / K.spawnRamp) + rnd(0, 2); }
       for (const x of tiles) {
         if (!x.fire) continue;
-        x.fire = Math.min(1, x.fire + dt * .05);
+        x.fire = Math.min(1, x.fire + dt * K.grow);
         if (x.fire > .6 && Math.random() < dt * .08) { const n = nb(x.r, x.c).map(([a, b]) => tile(a, b)).filter(y => !y.road && !y.burnt && !y.fire); if (n.length) n[Math.random() * n.length | 0].fire = .15; }
-        if (x.fire >= 1) { x.burnT += dt; if (x.burnT > 6) { x.fire = 0; x.burnt = true; lost++; feel.hurt(OX() + x.c * TS(), OY + x.r * TS()); haptic('error'); if (lost >= 5) { feel.lose(); return api.over(); } } }
+        if (x.fire >= 1) { x.burnT += dt; if (x.burnT > 6) { x.fire = 0; x.burnt = true; lost++; feel.hurt(OX() + x.c * TS(), OY + x.r * TS()); haptic('error'); if (lost >= K.houses) { feel.lose(); return api.over(); } } }
         if (Math.random() < dt * 4 * x.fire) smoke.push({ x: x.c + .5 + rnd(-.3, .3), y: x.r + .3, l: 1 });
       }
       for (const s of smoke) { s.y -= dt * .8; s.l -= dt; } smoke = smoke.filter(s => s.l > 0);
       for (const tk of trucks) {
         if (tk.path.length) {
-          const [r, c] = tk.path[0], dx = c - tk.x, dy = r - tk.y, d = Math.hypot(dx, dy), sp = 3.2 * dt;
+          const [r, c] = tk.path[0], dx = c - tk.x, dy = r - tk.y, d = Math.hypot(dx, dy), sp = K.truckSpeed * dt;
           if (d <= sp) { tk.x = c; tk.y = r; tk.r = r; tk.c = c; tk.path.shift(); } else { tk.x += dx / d * sp; tk.y += dy / d * sp; }
           continue;
         }
         // at a hydrant: refill
-        if (hydrants.some(([a, b]) => a === tk.r && b === tk.c) && tk.water < 1) { tk.water = Math.min(1, tk.water + dt * .5); if (tk.water >= 1) sfx(800, .05, 'triangle', .03); }
+        if (hydrants.some(([a, b]) => a === tk.r && b === tk.c) && tk.water < 1) { tk.water = Math.min(1, tk.water + dt * K.refill); if (tk.water >= 1) sfx(800, .05, 'triangle', .03); }
         // spray any fire next door
         if (tk.water > 0) {
-          const f = nb(tk.r, tk.c).map(([a, b]) => tile(a, b)).find(y => y.fire > 0);
-          if (f) { f.fire = Math.max(0, f.fire - dt * .35); tk.water = Math.max(0, tk.water - dt * .12); tk.spray = f; if (Math.random() < dt * 8) noise(.05, { vol: .02, from: 4000, to: 2000 }); if (f.fire === 0) { f.burnT = 0; score++; api.score(score); notes('E5 G5', { len: .05 }); feel.coin(OX() + (f.c + .5) * TS(), OY + (f.r + .5) * TS()); haptic('success'); tk.spray = null; } }
+          const f = nb(tk.r, tk.c).map(([a, b]) => tile(a, b)).filter(y => y.fire > 0).sort((a, b) => (b.fire + b.burnT) - (a.fire + a.burnT))[0];
+          if (f) { f.fire = Math.max(0, f.fire - dt * K.spray); tk.water = Math.max(0, tk.water - dt * K.waterUse); tk.spray = f; if (Math.random() < dt * 8) noise(.05, { vol: .02, from: 4000, to: 2000 }); if (f.fire === 0) { f.burnT = 0; score++; api.score(score); notes('E5 G5', { len: .05 }); feel.coin(OX() + (f.c + .5) * TS(), OY + (f.r + .5) * TS()); haptic('success'); tk.spray = null; } }
           else tk.spray = null;
         } else tk.spray = null;
       }
@@ -92,14 +104,13 @@ function make(api) {
       }
       for (const s of smoke) { c.fillStyle = '#88889880'; c.fillRect(Math.round(ox + s.x * ts), Math.round(OY + s.y * ts), 2, 2); }
       feel.end(c, W, H);
-      text(c, `${score}`, 4, 3, { color: '#f8f8f0' });
-      for (let i = 0; i < 5 - lost; i++) { c.fillStyle = '#f8f8f0'; c.fillRect(W - 8 - i * 6, 4, 4, 4); }
+      for (let i = 0; i < K.houses - lost; i++) { c.fillStyle = '#f8f8f0'; c.fillRect(W - 8 - i * 6, 4, 4, 4); }
       const tip = sel ? (sel.water < .15 ? 'EMPTY: TAP A RED HYDRANT' : 'NOW TAP A FIRE OR HYDRANT') : t < 8 ? 'TAP A FIRE ENGINE' : '';
       if (tip) text(c, tip, W / 2, H - 14, { align: 'center', color: '#f8f8f0', outline: '#203820' });
     },
     down(x, y) {
       const ts = TS(), c0 = Math.floor((x - OX()) / ts), r0 = Math.floor((y - OY) / ts);
-      const tk = trucks.find(k => Math.abs(k.x - (x - OX()) / ts + .5) < .9 && Math.abs(k.y - (y - OY) / ts + .5) < .9);
+      const tk = trucks.find(k => Math.abs(k.x - (x - OX()) / ts + .5) < .55 && Math.abs(k.y - (y - OY) / ts + .5) < .55);
       if (tk) { sel = tk; sfx(600, .04, 'square', .03); haptic('tick'); return; }
       if (!sel) return;
       const tl = tile(r0, c0); if (!tl) return;
@@ -107,8 +118,9 @@ function make(api) {
       if (hydrants.some(([a, b]) => Math.abs(a - r0) + Math.abs(b - c0) <= 1)) goals = hydrants.filter(([a, b]) => Math.abs(a - r0) + Math.abs(b - c0) <= 1);
       else if (!tl.road) goals = roadNext(r0, c0);
       else goals = [[r0, c0]];
-      const p = path([sel.r, sel.c], goals);
-      if (p) { sel.path = p.slice(1); sfx(500, .1, 'square', .03, 300); haptic('light'); sel = null; }
+      const mid = sel.path.length && (sel.x !== sel.c || sel.y !== sel.r) ? sel.path[0] : null;
+      const p = path(mid || [sel.r, sel.c], goals);
+      if (p) { sel.path = mid ? [mid, ...p.slice(1)] : p.slice(1); sfx(500, .1, 'square', .03, 300); haptic('light'); sel = null; }
     },
   };
 }
@@ -120,7 +132,8 @@ export default {
   tag: 'Advance · Strategy',
   retro: true, era: 'advance', pal: 'grape',
   w: 176, h: 208, maxW: 240, maxH: 280,
-  goal: 20,
+  goal: 12,
+  music: 'chase',
   hint: 'Tap a fire engine, then tap a burning house to send it; it sprays when it arrives. Refill empty engines at a red hydrant. Five houses lost and it is over.',
   make,
 };

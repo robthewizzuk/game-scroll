@@ -14,10 +14,12 @@ const JUMPS = [[1, 2], [2, 1], [2, -1], [1, -2], [-1, -2], [-2, -1], [-2, 1], [-
 
 function make(api) {
   const feel = new Feel({ pixel: true });
-  let tmax, n, cells, kx, ky, lit, level, score, time, t, banner, hop, trail;
+  const K = gs.tweak('Feel', { undoCost: [1, 0, 3, 'seconds lost when tapping the knight to step back'], timePerLit: [2.2, 1, 4, 'seconds per lit square on the timer'] });
+  let tmax, n, cells, kx, ky, lit, level, score, time, t, banner, hop, trail, canSet;
 
   const at = (x, y) => x >= 0 && y >= 0 && x < n && y < n ? cells[y * n + x] : -1;   // 0 floor, 1 lit, 2 hole
   const moves = (x, y) => JUMPS.map(([dx, dy]) => [x + dx, y + dy]).filter(([a, b]) => at(a, b) === 0 || at(a, b) === 1);
+  const refresh = () => { canSet = new Set(moves(kx, ky).map(([a, b]) => b * n + a)); };
 
   function newBoard() {
     n = level < 3 ? 5 : level < 6 ? 6 : 7;
@@ -37,18 +39,25 @@ function make(api) {
       for (let h = 0; h < holes; h++) { const i = Math.random() * n * n | 0; if (cells[i] === 0 && !path.has(i)) cells[i] = 2; }
       break;
     }
-    time = tmax = 12 + lit * 2.2; trail = [];
+    if (!cells || !lit) { cells = new Array(n * n).fill(0); kx = 0; ky = 0; cells[1 * n + 2] = 1; cells[2 * n + 1] = 1; lit = 2; }
+    time = tmax = 12 + lit * K.timePerLit; trail = []; refresh();
     banner = { txt: `BOARD ${level}`, l: 1 };
   }
   function jump(x, y) {
-    if (banner) return;
+    if (banner || (hop && hop.k < 1)) return;
     if (!JUMPS.some(([dx, dy]) => kx + dx === x && ky + dy === y) || at(x, y) < 0 || at(x, y) === 2) { sfx(110, .06, 'square', .03); haptic('warning'); time -= .5; return; }
-    trail.push([kx, ky]); if (trail.length > 3) trail.shift();
+    trail.push({ x: kx, y: ky, dx: x, dy: y, lit: cells[y * n + x] === 1 }); if (trail.length > 3) trail.shift();
     hop = { fx: kx, fy: ky, k: 0 }; kx = x; ky = y;
     if (cells[y * n + x] === 1) {
       cells[y * n + x] = 0; lit--; score++; api.score(score); sfx(600 + (20 - lit) * 30, .06, 'square', .04); haptic('light');
       if (lit === 0) { const bonus = Math.floor(time / 3); score += bonus; api.score(score); notes('C5 E5 G5 C6', { len: .07 }); feel.win(W / 2, H / 2); banner = { txt: 'CLEAR!', sub: `+${bonus} TIME BONUS`, l: 1.4, next: true }; }
     } else { sfx(330, .04, 'square', .03); haptic('tick'); }
+    refresh();
+  }
+  function undo() {
+    if (banner || (hop && hop.k < 1) || !trail.length) return;
+    const p = trail.pop(); if (p.lit) { cells[p.dy * n + p.dx] = 1; lit++; score = Math.max(0, score - 1); api.score(score); }
+    hop = { fx: kx, fy: ky, k: 0 }; kx = p.x; ky = p.y; time -= K.undoCost; sfx(220, .05, 'square', .03); haptic('tick'); refresh();
   }
 
   return {
@@ -61,12 +70,12 @@ function make(api) {
       if (hop) { hop.k += dt * 7; if (hop.k >= 1) hop = null; }
       time -= dt;
       if (time <= 0) { feel.lose(); banner = { txt: 'TIME UP', l: 1.2, over: true }; }
-      else if (!moves(kx, ky).length) { feel.lose(); banner = { txt: 'STUCK!', l: 1.2, over: true }; }
+      else if (!canSet.size && !trail.length) { feel.lose(); banner = { txt: 'STUCK!', l: 1.2, over: true }; }
     },
     draw(c) {
       c.fillStyle = R[3]; c.fillRect(0, 0, W, H);
       const top = 14, cs = Math.floor(Math.min((W - 8) / n, (H - top - 8) / n)), ox = Math.round((W - cs * n) / 2), oy = top + Math.round((H - top - 4 - cs * n) / 2);
-      const can = new Set(moves(kx, ky).map(([a, b]) => b * n + a));
+      const can = canSet;
       feel.begin(c);
       for (let i = 0; i < n * n; i++) {
         const x = ox + (i % n) * cs, y = oy + (i / n | 0) * cs, v = cells[i], dark = ((i % n) + (i / n | 0)) % 2;
@@ -91,7 +100,7 @@ function make(api) {
     down(x, y) {
       const top = 14, cs = Math.floor(Math.min((W - 8) / n, (H - top - 8) / n)), ox = Math.round((W - cs * n) / 2), oy = top + Math.round((H - top - 4 - cs * n) / 2);
       const cx = Math.floor((x - ox) / cs), cy = Math.floor((y - oy) / cs);
-      if (cx >= 0 && cy >= 0 && cx < n && cy < n) jump(cx, cy);
+      if (cx === kx && cy === ky) undo(); else if (cx >= 0 && cy >= 0 && cx < n && cy < n) jump(cx, cy);
     },
   };
 }
@@ -103,7 +112,7 @@ export default {
   tag: 'Pocket · Logic',
   retro: true, pal: 'mono',
   w: 160, h: 160, maxW: 220, maxH: 240,
-  goal: 30,
-  hint: 'The knight jumps in an L. Tap a marked square to jump, and land on every lit square before the sand runs out. Get stuck and it is over.',
+  goal: 30, music: 'puzzle',
+  hint: 'Tap marked L-jumps to land on every lit square before the sand runs out — tap the knight to step back.',
   make,
 };

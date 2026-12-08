@@ -21,17 +21,24 @@ const PUZZLES = [
   { rule: 'BOAT HOLDS 80 KG. ANYONE CAN ROW.', cap: 2, max: 80, par: 9,
     who: [{ n: 'DAD', c: 8, row: true, kg: 80 }, { n: 'MUM', c: 10, row: true, kg: 80 }, { n: 'TIM', c: 5, row: true, kg: 40 }, { n: 'SUE', c: 2, row: true, kg: 40 }],
     bad() { return null; } },
-  { rule: 'ONLY GROWN-UPS ROW. THE CAT EATS THE MOUSE IF ALONE.', cap: 2, par: 7,
+  { rule: 'ONLY GROWN-UPS ROW. CAT EATS MOUSE, MOUSE EATS CHEESE IF ALONE.', cap: 2, par: 7,
     who: [{ n: 'GRAN', c: 9, row: true }, { n: 'CAT', c: 13 }, { n: 'MOUSE', c: 14 }, { n: 'CHEESE', c: 4 }],
     bad(bank, all) { const has = n => bank.some(i => all[i].n === n); if (has('GRAN')) return null; if (has('CAT') && has('MOUSE')) return 'THE CAT CAUGHT THE MOUSE'; if (has('MOUSE') && has('CHEESE')) return 'THE MOUSE ATE THE CHEESE'; return null; } },
 ];
 
 function make(api) {
   const feel = new Feel({ pixel: true });
-  let pz, side, at, boat, moves, score, lives, solved, t, banner, rowing;
+  const TK = gs.tweak('Feel', {
+    lives: [3, 1, 6, 1, 'mistakes before it is over'],
+    rowTime: [.8, .2, 2, 'seconds to row across'],
+    solvePts: [3, 0, 10, 1, 'points for a full solve'],
+    parBonus: [2, 0, 10, 1, 'extra points at or under par'],
+    arrivalPts: [1, 0, 5, 1, 'points per safe arrival'],
+  });
+  let pz, side, at, boat, moves, score, lives, solved, t, banner, rowing, ruleLines = [];
   const RIV = () => [Math.round(W * .36), Math.round(W * .64)];
 
-  function load() { pz = PUZZLES[solved % PUZZLES.length]; side = 0; at = pz.who.map(() => 0); boat = []; moves = 0; rowing = 0; }
+  function load() { pz = PUZZLES[solved % PUZZLES.length]; side = 0; at = pz.who.map(() => 0); boat = []; moves = 0; rowing = 0; ruleLines = []; let line = ''; for (const w of pz.rule.split(' ')) { if ((line + ' ' + w).length > 30) { ruleLines.push(line.trim()); line = ''; } line += ' ' + w; } if (line.trim()) ruleLines.push(line.trim()); }
   const pos = i => { // where a person stands
     if (boat.includes(i)) { const [a, b] = RIV(), bx = side === 0 ? a + 4 : b - 26; return [bx + 4 + boat.indexOf(i) * 12, 96]; }
     const list = pz.who.map((_, k) => k).filter(k => at[k] === at[i] && !boat.includes(k)), j = list.indexOf(i);
@@ -39,7 +46,7 @@ function make(api) {
   };
 
   return {
-    reset() { score = 0; lives = 3; solved = 0; t = 0; banner = null; load(); feel.clear(); },
+    reset() { score = 0; lives = TK.lives; solved = 0; t = 0; banner = null; load(); feel.clear(); },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
@@ -53,7 +60,7 @@ function make(api) {
       c.fillStyle = K[14]; for (let i = 0; i < 8; i++) c.fillRect(a + 4 + (i * 13) % (b - a - 8), (i * 29 + Math.floor(t * 10)) % H, 4, 1);
       feel.begin(c);
       // boat
-      const k = rowing > 0 ? 1 - rowing / .8 : 0, bx = Math.round((side === 0 ? a + 4 : b - 26) + (side === 0 ? 1 : -1) * k * (b - a - 30));
+      const k = rowing > 0 ? 1 - rowing / TK.rowTime : 0, bx = Math.round((side === 0 ? a + 4 : b - 26) + (side === 0 ? 1 : -1) * k * (b - a - 30));
       c.fillStyle = K[11]; c.fillRect(bx, 104, 26, 6); c.fillStyle = K[12]; c.fillRect(bx + 2, 110, 22, 2);
       pz.who.forEach((p, i) => {
         let [x, y] = pos(i); if (boat.includes(i)) x += bx - (side === 0 ? a + 4 : b - 26);
@@ -64,10 +71,7 @@ function make(api) {
       // GO button and rule card
       c.fillStyle = boat.some(i => pz.who[i].row) && !rowing ? K[2] : K[13]; c.fillRect(W / 2 - 14, 126, 28, 14); text(c, 'GO', W / 2, 130, { align: 'center', color: K[1] });
       c.fillStyle = K[0]; c.fillRect(0, H - 30, W, 30);
-      const words = pz.rule.split(' '); let line = '', ly = H - 27;
-      for (const w of words) { if ((line + ' ' + w).length > 30) { text(c, line.trim(), W / 2, ly, { align: 'center', color: K[1], font: 'small' }); ly += 8; line = ''; } line += ' ' + w; }
-      text(c, line.trim(), W / 2, ly, { align: 'center', color: K[1], font: 'small' });
-      text(c, `${score}`, 4, 3, { color: K[0] });
+      ruleLines.forEach((ln, li) => text(c, ln, W / 2, H - 27 + li * 8, { align: 'center', color: K[1], font: 'small' }));
       text(c, `MOVES ${moves}/${pz.par}`, W - 4, 3, { align: 'right', color: K[0] });
       for (let i = 0; i < lives; i++) { c.fillStyle = K[2]; c.fillRect(4 + i * 6, 12, 4, 4); }
       if (banner) { c.fillStyle = K[0]; c.fillRect(0, 58, W, 20); text(c, banner.txt, W / 2, 65, { align: 'center', color: K[4] }); }
@@ -88,15 +92,16 @@ function make(api) {
 
   function go() {
     if (!boat.some(i => pz.who[i].row)) { sfx(150, .08, 'square', .03); return; }
-    rowing = .8; moves++; sfx(300, .3, 'triangle', .03, -100);
+    rowing = TK.rowTime; moves++; sfx(300, .3, 'triangle', .03, -100);
   }
   function arrive() {
     side = 1 - side; for (const i of boat) at[i] = side;
     // check both banks: the one left behind and the one arrived at (everyone off the boat counts there)
     for (const s of [0, 1]) { const bank = pz.who.map((_, i) => i).filter(i => at[i] === s); const why = pz.bad(bank, pz.who); if (why) { lives--; feel.hurt(W / 2, 70); haptic('error'); banner = { txt: why, l: 1.6, over: lives <= 0 }; return; } }
     boat = [];
+    score += TK.arrivalPts; api.score(score);
     if (at.every(v => v === 1)) {
-      solved++; const pts = 3 + (moves <= pz.par ? 2 : 0); score += pts; api.score(score);
+      solved++; const pts = TK.solvePts + (moves <= pz.par ? TK.parBonus : 0); score += pts; api.score(score);
       notes('C5 E5 G5 C6', { len: .06 }); feel.win(W / 2, 70); haptic('success');
       banner = { txt: moves <= pz.par ? `PERFECT! +${pts}` : `ALL ACROSS +${pts}`, l: 1.4 };
     }
@@ -110,7 +115,8 @@ export default {
   tag: 'Color · Logic',
   retro: true, era: 'color', pal: 'lemon',
   w: 160, h: 176, maxW: 220, maxH: 240,
-  goal: 15,
+  goal: 10,
+  music: 'puzzle',
   hint: 'Tap people to put them in the boat, tap GO to row across. Follow the river\'s rule about who can be left together, who rows and the weight limit. Get everyone over.',
   make,
 };

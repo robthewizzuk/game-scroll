@@ -123,20 +123,19 @@ function make(api) {
   }
 
   function drawUnique() {
-    for (let guard = 0; guard < 140; guard++) {
+    // Never deck.reset(): a fresh shoe would reintroduce cards already sitting in lanes.
+    // Lane/tray cards are never in the discard pile, so refilling from discards is safe.
+    for (let guard = 0; guard < 280; guard++) {
       if (deck.empty) deck.refill();
       const c = deck.top();
-      if (!c) break;
+      if (!c) return null;
       if (!roundSeen.has(c.id)) {
         roundSeen.add(c.id);
         return c;
       }
       deck.discard(c);
     }
-    deck.reset();
-    const c = deck.top();
-    if (c) roundSeen.add(c.id);
-    return c;
+    return null;
   }
 
   function evalPartial(hand, extra) {
@@ -231,11 +230,20 @@ function make(api) {
       labelsArr[laneIdx] = SHORT_HAND[p.name] || p.name;
       return;
     }
-    const p = poker(h);
-    if (p.rank >= 2) {
-      labelsArr[laneIdx] = SHORT_HAND[p.name] || p.name;
-      return;
+    // Short hands: poker() is only documented for 5+ cards, so count ranks directly.
+    rankCnt.fill(0);
+    for (let i = 0; i < h.length; i++) rankCnt[h[i].rank]++;
+    let pairs = 0, trips = false, quads = false;
+    for (let r = 1; r <= 13; r++) {
+      if (rankCnt[r] === 2) pairs++;
+      else if (rankCnt[r] === 3) trips = true;
+      else if (rankCnt[r] === 4) quads = true;
     }
+    if (quads) { labelsArr[laneIdx] = 'Quads'; return; }
+    if (trips && pairs) { labelsArr[laneIdx] = 'Full Hse'; return; }
+    if (trips) { labelsArr[laneIdx] = 'Trips'; return; }
+    if (pairs === 2) { labelsArr[laneIdx] = '2 Pair'; return; }
+    if (pairs === 1) { labelsArr[laneIdx] = 'Pair'; return; }
     // Check flush draw
     let sameSuit = h.length >= 3;
     const s0 = h[0].suit;
@@ -794,7 +802,12 @@ function make(api) {
       c.font = '700 11px Rubik, sans-serif';
       c.fillStyle = selectedTray >= 0 ? '#ffd166' : '#a7d7c5';
       if (phase === 'pick') {
-        c.fillText(selectedTray >= 0 ? 'TAP AN OPEN LANE BELOW' : 'TAP A TRAY CARD TO DRAFT', W * 0.5, 379);
+        c.fillText(selectedTray >= 0 ? 'TAP AN OPEN LANE BELOW' : 'TAP A TRAY CARD TO DRAFT', W * 0.5, roundNum === 1 ? 372 : 379);
+        if (roundNum === 1) {   // first showdown only: what beats what, for non-poker players
+          c.font = '600 9px Rubik, sans-serif';
+          c.fillStyle = '#ffffff99';
+          c.fillText('Pair < 2 Pair < Trips < Straight < Flush < Full Hse < Quads', W * 0.5, 384);
+        }
       }
 
       // Your 3 lanes (bottom half)

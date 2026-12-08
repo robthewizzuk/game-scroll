@@ -28,36 +28,48 @@ function view3d() {
 }
 
 function make(api) {
+  const KN = gs.tweak('Feel', {
+    fuseStart: [6, 3, 12, 0.5, 'longest fuse at the start (s)'],
+    fuseMin: [2.4, 1, 6, 0.2, 'shortest fuse later on (s)'],
+    nerveMax: [5, 1, 10, 1, 'most points for a last-moment throw'],
+  });
   const ready = new Ready();   // the first touch starts the round and does nothing else
   const fx = new Juice();
-  let kids, nap, holder, fuse, fuseMax, fly, score, hats, t, thinkT, ended, msg, ml, passes;
+  let nap, holder, fuse, fuseMax, fly, score, hats, t, thinkT, ended, msg, ml, passes;
   const CX = () => W / 2, CY = () => H / 2 + 8;
-  const seat = i => { const a = Math.PI / 2 + i * Math.PI * 2 / 5; return [CX() + Math.cos(a) * 58, CY() + Math.sin(a) * 44]; };
+  let SEATS = [];
+  const calcSeats = () => { SEATS = [0, 1, 2, 3, 4].map(i => { const a = Math.PI / 2 + i * Math.PI * 2 / 5; return [CX() + Math.cos(a) * 58, CY() + Math.sin(a) * 44]; }); };
+  const seat = i => SEATS[i];
 
-  function newCake(to) { fuseMax = Math.max(2.4, 6 - passes * .06); fuse = fuseMax * rnd(.6, 1); holder = to; fly = null; if (to === 0) doze(); thinkT = holder === 0 ? 0 : rnd(.35, 1.1) * Math.max(.45, 1 - passes * .015); }
+  function newCake(to) { fuseMax = Math.max(KN.fuseMin, KN.fuseStart - passes * .06); fuse = fuseMax * rnd(.6, 1); holder = to; fly = null; if (to === 0) doze(); thinkT = holder === 0 ? 0 : rnd(.35, 1.1) * Math.max(.45, 1 - passes * .015); }
   // when the cake reaches you, one or two friends nod off: throw to them and it bounces straight back
   function doze() { const k = shuffle([1, 2, 3, 4]); nap = k.slice(0, passes > 14 ? 2 : 1); }
   function throwTo(from, to) {
+    if (from === 0) { const pts = Math.max(1, Math.min(KN.nerveMax, 1 + Math.floor((1 - fuse / fuseMax) * KN.nerveMax))); score += pts; api.score(score); const [sx, sy] = seat(0); fx.pop(sx, sy - 26, `+${pts}${pts >= 4 ? ' NERVE!' : ''}`); }   // pay for nerve: less fuse left, more points
     fly = { from, to, k: 0 }; holder = -1; passes++; sounds.jump?.(); haptic('light');
   }
   function pop() {
-    const [x, y] = holder >= 0 ? seat(holder) : [CX(), CY()];
+    const eff = holder >= 0 ? holder : (fly ? fly.from : -1);   // mid-flight: the thrower threw too late, so it pops on them
+    let x, y;
+    if (holder >= 0) [x, y] = seat(holder);
+    else if (fly) { const [ax, ay] = seat(fly.from), [bx, by] = seat(fly.to); x = ax + (bx - ax) * fly.k; y = ay + (by - ay) * fly.k; }
+    else { x = CX(); y = CY(); }
     sounds.boom(); fx.shake(5).burst(x, y - 14, { n: 30, speed: 120, size: 3, color: ['#ffe060', '#f080b0', '#60d0ff', '#fff'] });
-    if (holder === 0) { hats--; haptic('error'); fx.flash('#ff8040', .3); msg = hats > 0 ? 'POP! LOST A HAT' : 'PARTY OVER'; ml = 1.4; }
+    if (eff === 0) { hats--; haptic('error'); fx.flash('#ff8040', .3); msg = hats > 0 ? 'POP! LOST A HAT' : 'PARTY OVER'; ml = 1.4; }
     else { score += 2; api.score(score); fx.pop(x, y - 30, '+2'); haptic('medium'); msg = 'POP! NOT YOU'; ml = 1; }
     if (hats <= 0) { if (!ended) { ended = true; api.over(); } return; }
     newCake(Math.random() * 5 | 0);
   }
 
   return {
-    reset() { kids = [0, 1, 2, 3, 4]; nap = []; score = 0; hats = 3; t = 0; ready.reset(); ended = false; msg = ''; ml = 0; passes = 0; newCake(0); fx.clear(); },
-    resize(w, h) { W = w; H = h; },
+    reset() { view3d(); calcSeats(); nap = []; score = 0; hats = 3; t = 0; ready.reset(); ended = false; msg = ''; ml = 0; passes = 0; newCake(0); fx.clear(); },
+    resize(w, h) { W = w; H = h; calcSeats(); },
     update(dt) {
       fx.update(dt); t += dt; if (ml > 0) ml -= dt;
       if (!ready.playing || ended) return;
       fuse -= dt;
+      if (fuse <= 0) { pop(); return; }   // before flight lands, so a catcher never pops on the landing frame
       if (fly) { fly.k += dt / .45; if (fly.k >= 1) { if (fly.from === 0 && nap.includes(fly.to)) { fuse *= .6; msg = 'ASLEEP! IT BOUNCED BACK'; ml = 1.2; sounds.hit(); haptic('warning'); fly = { from: fly.to, to: 0, k: 0, back: true }; return; } holder = fly.to; const back = fly.back; fly = null; if (holder === 0) doze(); if (holder === 0 && !back) { score++; api.score(score); sounds.coin(1 + passes * .01); fx.pop(...seat(0).map((v, i) => v - (i ? 26 : 0)), '+1'); } thinkT = holder === 0 ? 0 : rnd(.25, 1.1) * Math.max(.4, 1 - passes * .015); } }
-      if (fuse <= 0) { pop(); return; }
       if (holder > 0) {
         thinkT -= dt;
         if (thinkT <= 0) {
@@ -77,7 +89,7 @@ function make(api) {
       if (cx != null) {
         v.put('cake', v.at(cx, cy, cz), { ry: t * 3 });
         const low = fuse / fuseMax;
-        v.put('spark', v.at(cx, cy, cz + 8 + low * 4 + Math.random()), { s: 1 + Math.random() * .6 });
+        v.put('spark', v.at(cx, cy, cz + 8 + low * 4 + Math.sin(t * 37) * .5), { s: 1.3 + Math.sin(t * 53) * .3 });
       }
       fx.begin(c); v.render(c, W, H); fx.end(c, W, H);
       // fuse bar
@@ -108,7 +120,7 @@ export default {
   tag: 'Console · Party',
   retro: true, era: 'console', pal: 'grape',
   w: 192, h: 176, maxW: 300, maxH: 280,
-  goal: 60,
-  hint: 'A fizzing party cake gets passed round the table. When it lands with you, tap a friend who is awake to throw it on before it pops (sleepy ones bounce it back). Get caught holding it three times and the party is over.',
+  goal: 60, music: 'silly',
+  hint: 'Tap an awake friend to pass the fizzing cake before it pops — the longer you dare hold it the more your throw scores, sleepy friends bounce it back, and three pops on you end the party.',
   make,
 };

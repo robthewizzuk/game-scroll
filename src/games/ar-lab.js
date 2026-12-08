@@ -30,7 +30,7 @@ const CHIPS = [['hide', 'Hide'], ['walls', 'Walls'], ['light', 'Light'], ['mesh'
 
 function make(api) {
   want('motion');
-  let v, cube, ball, flag, drops, planeG, planes, placed, tap, note, noteT, anc, ancFrom, mk, open = true, showArt = false, chips = [], panelH = 0;
+  let v, cube, ball, flag, drops, planeG, planes, placed, tap, note, noteT, anc, ancFrom, mk, open = true, showArt = false, chips = [], panelH = 0, frameDt = 1 / 60;
   const mats = COLS.map(c => pbr(c, { rough: .35 }));
   const box = new BoxGeometry(1, 1, 1), flat = new PlaneGeometry(1, 1);
   const fill = new MeshBasicMaterial({ color: '#19e3b1', transparent: true, opacity: .12, depthWrite: false, side: DoubleSide, toneMapped: false });
@@ -62,13 +62,13 @@ function make(api) {
       seen.add(s.id);
       let g = planes.get(s.id);
       if (!g) {
-        g = new Group(); const f = new Mesh(flat, s.wall ? wallFill : fill), e = new LineSegments(edges, s.wall ? wallEdge : edge);
+        g = new Group(); const f = new Mesh(flat, s.wall ? wallFill : fill.clone()), e = new LineSegments(edges, s.wall ? wallEdge : edge);
         f.rotation.x = e.rotation.x = -Math.PI / 2; g.add(f, e); planeG.add(g); planes.set(s.id, g);
       }
       g.position.copy(s.p); g.quaternion.copy(s.q); g.scale.set(s.w, 1, s.d);
       if (!s.wall) g.children[0].material.opacity = s.floor ? .18 : .1;
     }
-    for (const [id, g] of planes) if (!seen.has(id)) { planeG.remove(g); planes.delete(id); }
+    for (const [id, g] of planes) if (!seen.has(id)) { const m = g.children[0].material; if (m !== wallFill && m !== fill) m.dispose?.(); planeG.remove(g); planes.delete(id); }
   }
   // the cube's anchor: made once the floor is in, and made again when the floor's height changes
   function hold() {
@@ -90,22 +90,26 @@ function make(api) {
     if (k === 'mesh') { if (v) v.showDepth = opt.mesh; return; }
     v.off(); v = null; anc = null; mk = null;   // draw() makes a new view with what is asked for now
   }
+  setup();
   return {
     reset() {
+      if (!v) setup();
       v?.off(); v?.recenter();
       placed = 0; tap = null; note = null; noteT = 0; anc = null; ancFrom = null; showArt = false;
       if (v) { drops.clear(); cube.position.copy(home); cube.rotation.set(0, 0, 0); ball.position.set(.3, FLOOR + .07, -1.5); flag.visible = false; }
     },
     resize(w, h) { W = w; H = h; },
     update(dt) {
-      if (!v) return; v.live(); noteT -= dt;
+      frameDt = dt > 0 ? dt : 1 / 60;
+      if (!v) { setup(); this.reset(); }
+      v.live(); noteT -= dt;
       if (v.calibrating) return;
       hold();
       if (mk) flag.visible = mk.found;
     },
     draw(c) {
       if (!v) { setup(); this.reset(); }
-      v.look(1 / 60); showPlanes();
+      v.look(frameDt); showPlanes();
       v.draw(c, W, H);
       v.pointers(c, W, H, [{ p: cube.position, col: '#f2f5fb' }]);
       if (showArt && art) {

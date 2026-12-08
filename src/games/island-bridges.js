@@ -8,12 +8,16 @@ const { text } = gs.pixel;
 const { haptic } = gs.device;
 const { sfx, notes } = gs.sound;
 
-let W = 160, H = 192;
 const K = C16;
 
 function make(api) {
+  let W = 160, H = 192;   // per-instance: two live cards must not share a size
   const feel = new Feel({ pixel: true });
-  let N, isl, need, links, drag, score, solved, time, t, banner, ended;
+  const Tk = gs.tweak('Feel', {
+    timeBase: [40, 10, 120, 'seconds on the clock before the per-island extra'],
+    timePerIsland: [6, 0, 20, 'extra seconds per island'],
+  });
+  let N, isl, need, links, drag, score, solved, time, timeMax, counts, t, banner, ended;
   const CS = () => Math.floor(Math.min(W - 12, H - 40) / N), GX = () => Math.round((W - CS() * N) / 2), GY = () => 18 + Math.round((H - 30 - CS() * N) / 2);
   const at = (r, c) => isl.findIndex(p => p.r === r && p.c === c);
   const key = (a, b) => a < b ? a + '-' + b : b + '-' + a;
@@ -29,6 +33,7 @@ function make(api) {
   function newPuzzle() {
     N = solved < 3 ? 5 : solved < 7 ? 6 : 7;
     const want = Math.min(12, 5 + solved);
+    let best = null;   // biggest attempt seen, so a failed run of attempts still serves a playable board
     for (let attempt = 0; attempt < 50; attempt++) {
       isl = [{ r: Math.random() * N | 0, c: Math.random() * N | 0 }]; need = [0];
       const occ = new Map([[isl[0].r + ',' + isl[0].c, 'I']]);
@@ -44,11 +49,15 @@ function make(api) {
         occ.set(r + ',' + c, 'I'); isl.push({ r, c }); need.push(0);
         const n = Math.random() < .4 ? 2 : 1; need[i] += n; need[isl.length - 1] += n;
       }
+      if (!best || isl.length > best.isl.length) best = { isl: isl.map(p => ({ ...p })), need: need.slice() };
       if (isl.length >= Math.min(want, 5)) break;
     }
-    links = new Map(); drag = null; time = 40 + isl.length * 6;
+    if (isl.length < Math.min(want, 5) && best) { isl = best.isl; need = best.need; }
+    if (isl.length < 2) { isl = [{ r: 0, c: 0 }, { r: 0, c: 2 }]; need = [1, 1]; }   // a 1-island board can never solve
+    links = new Map(); drag = null; time = timeMax = Tk.timeBase + isl.length * Tk.timePerIsland; counts = isl.map(() => 0);
   }
-  const count = i => { let s = 0; for (const [k, n] of links) { const [a, b] = k.split('-').map(Number); if (a === i || b === i) s += n; } return s; };
+  const count = i => counts[i];
+  const recount = () => { counts = isl.map(() => 0); for (const [k, n] of links) { const [a, b] = k.split('-').map(Number); counts[a] += n; counts[b] += n; } };
   function connected() {
     const seen = new Set([0]), q = [0];
     while (q.length) { const i = q.pop(); for (const [k, n] of links) if (n) { const [a, b] = k.split('-').map(Number); const o = a === i ? b : b === i ? a : -1; if (o >= 0 && !seen.has(o)) { seen.add(o); q.push(o); } } }
@@ -62,8 +71,7 @@ function make(api) {
       feel.update(dt); if (feel.frozen) return;
       t += dt;
       if (banner) { banner.l -= dt; if (banner.l <= 0) { const b = banner; banner = null; if (b.over) return api.over(); newPuzzle(); } return; }
-      time -= dt;
-      if (time <= 0 && !ended) { ended = true; feel.lose(); banner = { txt: 'TIME UP', l: 1.2, over: true }; }
+      time = Math.max(0, time - dt);   // score-only clock: running out just loses the speed point, never the run
     },
     draw(c) {
       c.fillStyle = K[8]; c.fillRect(0, 0, W, H);
@@ -85,7 +93,7 @@ function make(api) {
         text(c, String(need[i]), x, y - 3, { align: 'center', color: K[0] });
       });
       feel.end(c, W, H);
-      c.fillStyle = K[0]; c.fillRect(4, 4, 40, 5); c.fillStyle = time < 10 ? K[2] : K[5]; c.fillRect(4, 4, Math.round(40 * Math.max(0, time / (40 + isl.length * 6))), 5);
+      c.fillStyle = K[0]; c.fillRect(4, 4, 40, 5); c.fillStyle = time < 10 ? K[2] : K[5]; c.fillRect(4, 4, Math.round(40 * Math.max(0, time / timeMax)), 5);
       text(c, `${score}`, W - 4, 3, { align: 'right', color: K[1] });
       if (banner) { c.fillStyle = K[0]; c.fillRect(0, H / 2 - 10, W, 20); text(c, banner.txt, W / 2, H / 2 - 5, { font: 'big', align: 'center', color: K[4] }); }
       else if (solved === 0 && t < 6) text(c, 'DRAG ISLAND TO ISLAND', W / 2, H - 9, { align: 'center', color: K[1] });
@@ -97,7 +105,7 @@ function make(api) {
       if (j == null || j === a) return;
       const k = key(a, j), n = ((links.get(k) || 0) + 1) % 3;
       if (n > 0) { const u = used(k); if (cellsBetween(a, j).some(([r, c]) => u.has(r + ',' + c))) { sfx(150, .1, 'square', .03); haptic('warning'); return; } }
-      links.set(k, n); sfx(n ? 500 + n * 200 : 300, .05, 'triangle', .03); haptic('light');
+      links.set(k, n); recount(); sfx(n ? 500 + n * 200 : 300, .05, 'triangle', .03); haptic('light');
       if (isl.every((p, i) => count(i) === need[i]) && connected()) {
         solved++; const pts = 2 + Math.floor(isl.length / 3) + (time > 20 ? 1 : 0); score += pts; api.score(score);
         notes('C5 E5 G5 C6', { len: .06 }); feel.win(W / 2, H / 2); haptic('success'); banner = { txt: `LINKED +${pts}`, l: 1.1 };
@@ -123,7 +131,7 @@ export default {
   tag: 'Color · Logic',
   retro: true, era: 'color', pal: 'lemon',
   w: 160, h: 192, maxW: 220, maxH: 260,
-  goal: 20,
+  goal: 8, music: 'puzzle',
   hint: 'Drag between islands in straight lines to build bridges (again for double, again to remove). Match every number, link them all, and never cross bridges.',
   make,
 };

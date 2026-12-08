@@ -250,7 +250,7 @@ function make(api) {
       if (gems.some(g => g.col === cell.c && g.row === cell.r)) continue;
       wardens.push({
         col: cell.c, row: cell.r,
-        fromCol: cell.c, fromRow: cell.r,
+        fromCol: cell.c, fromRow: cell.r, lungeCol: -1, lungeRow: -1,
         animT: 0, dir: pr.int(0, 3), alive: true,
       });
     }
@@ -306,15 +306,20 @@ function make(api) {
       }
 
       if (pick.nc === pCol && pick.nr === pRow) {
-        w.fromCol = pick.nc; w.fromRow = pick.nr; w.animT = 1;
+        w.fromCol = w.col; w.fromRow = w.row; w.lungeCol = pick.nc; w.lungeRow = pick.nr; w.animT = 1;   // draw lunges from its own tile toward the hero and back
         damagePlayer(OX + pCol * TILE + 6, OY + pRow * TILE + 6, 'STRUCK!');
         if (hearts <= 0) return;
       } else {
-        w.fromCol = w.col; w.fromRow = w.row;
+        w.fromCol = w.col; w.fromRow = w.row; w.lungeCol = -1; w.lungeRow = -1;
         w.col = pick.nc; w.row = pick.nr;
         w.dir = pick.d; w.animT = 1;
       }
     }
+  }
+
+  // Wardens step at most once per even beat, whoever asks (a move, a wall, an off-beat tap, update).
+  function stepWardensOnBeat(b) {
+    if (b >= 2 && b % 2 === 0 && enemyBeat < b) { enemyBeat = b; stepWardens(); }
   }
 
   function attemptMove(dirName) {
@@ -336,7 +341,7 @@ function make(api) {
         if (hearts <= 0) return;
         torch = Math.max(2, Math.ceil(K.torch / 2));
       }
-      stepWardens();
+      stepWardensOnBeat(nearest);
       return;
     }
 
@@ -352,7 +357,7 @@ function make(api) {
         if (hearts <= 0) return;
         torch = Math.max(2, Math.ceil(K.torch / 2));
       }
-      stepWardens();
+      stepWardensOnBeat(nearest);
       return;
     }
 
@@ -374,10 +379,7 @@ function make(api) {
         if (hearts <= 0) return;
         torch = Math.max(2, Math.ceil(K.torch / 2));
       }
-      if (nearest >= 2 && nearest % 2 === 0 && enemyBeat < nearest) {
-        enemyBeat = nearest;
-        stepWardens();
-      }
+      stepWardensOnBeat(nearest);
       return;
     }
 
@@ -454,10 +456,7 @@ function make(api) {
       return;
     }
 
-    if (nearest >= 2 && nearest % 2 === 0 && enemyBeat < nearest) {
-      enemyBeat = nearest;
-      stepWardens();
-    }
+    stepWardensOnBeat(nearest);
   }
 
   const gestures = new Gestures({
@@ -465,7 +464,7 @@ function make(api) {
     swipeSpeed: 90,
     swipe: dir => attemptMove(dir),
     tap: (x, y) => {
-      const dx = x - W / 2, dy = y - MAZE_CY;
+      const dx = x - (OX + pCol * TILE + TILE / 2), dy = y - (OY + pRow * TILE + TILE / 2);   // direction from the hero, not the screen centre
       attemptMove(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up'));
     },
   });
@@ -598,8 +597,9 @@ function make(api) {
       const moveNext = ((Math.max(0, Math.floor(beat.beat)) + 1) % 2) === 0;
       for (const w of wardens) {
         if (!w.alive || !vis[w.row * GW + w.col]) continue;
-        const wx = Math.round(OX + (w.fromCol + (w.col - w.fromCol) * (1 - w.animT)) * TILE + 1);
-        const wy = Math.round(OY + (w.fromRow + (w.row - w.fromRow) * (1 - w.animT)) * TILE + 1);
+        const lunge = w.lungeCol >= 0 && w.animT > 0 ? Math.sin((1 - w.animT) * Math.PI) * .65 : 0;
+        const wx = Math.round(OX + (lunge ? w.col + (w.lungeCol - w.col) * lunge : w.fromCol + (w.col - w.fromCol) * (1 - w.animT)) * TILE + 1);
+        const wy = Math.round(OY + (lunge ? w.row + (w.lungeRow - w.row) * lunge : w.fromRow + (w.row - w.fromRow) * (1 - w.animT)) * TILE + 1);
         (moveNext ? wardenB : wardenA).draw(c, wx, wy);
       }
 

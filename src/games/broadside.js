@@ -15,6 +15,10 @@ const cellM = (c, r) => ({ x: OX + c * PW + PW / 2, y: MY + r * PH + PH / 2 }); 
 function make(api) {
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // own sounds and buzzes
   const ready = new Ready({ eat: false });                               // the other crew waits for your first move
+  const K = gs.tweak('Feel', {
+    fireGap: [.35, .1, 1, 'seconds between deck-gun shots'],
+    hpGrow: [.18, 0, .5, 'extra crew toughness per crew beaten'],
+  });
   let me, foes, balls, marks, fx, barrel, barrelT, armed, hp, wave, score, t, fireCd, msg, waveT;
 
   function newWave() {
@@ -22,7 +26,7 @@ function make(api) {
     const used = new Set();
     for (let i = 0; i < n; i++) {
       let c, r; do { c = Math.random() * COLS | 0; r = Math.random() * 2 | 0; } while (used.has(c + ',' + r)); used.add(c + ',' + r);
-      const k = kinds[Math.random() * kinds.length | 0], base = { gunner: 6, mortar: 7, boarder: 9 }[k], max = Math.round(base * (1 + wave * .18));
+      const k = kinds[Math.random() * kinds.length | 0], base = { gunner: 3, mortar: 4, boarder: 5 }[k], max = Math.round(base * (1 + wave * K.hpGrow));
       foes.push({ k, c, r, hp: max, max, cd: rnd(1.4, 2.4), moveT: rnd(1, 2), warn: 0, hit: 0, swing: null });
     }
     msg = { txt: 'CREW ' + wave, l: 1.2 };
@@ -30,7 +34,7 @@ function make(api) {
   const taken = (c, r) => foes.some(f => !f.dead && f.c === c && f.r === r);
   function damage(f, n) {
     if (!f || f.dead) return; const p = cellE(f.c, f.r); f.hp -= n; f.hit = .15; feel.juice.pop(p.x, p.y - 12, String(n), { color: '#f8f8f0' });
-    if (f.hp <= 0) { f.dead = true; score++; api.score(score); haptic('medium'); sfx(180, .25, 'square', .05, -60); feel.juice.burst(p.x, p.y, { n: 12, speed: 80, life: .45, size: 2, color: ['#f86060', '#f8d838', '#f8f8f0'] }); }
+    if (f.hp <= 0) { f.dead = true; score += 2; api.score(score); haptic('medium'); sfx(180, .25, 'square', .05, -60); feel.juice.burst(p.x, p.y, { n: 12, speed: 80, life: .45, size: 2, color: ['#f86060', '#f8d838', '#f8f8f0'] }); }
     else { haptic('light'); sfx(600, .04, 'square', .03); }
   }
   function hurt(n) {
@@ -38,9 +42,10 @@ function make(api) {
     feel.juice.shake(4).pop(p.x, p.y - 14, '-' + n, { color: '#f86060' });
   }
   function fire() {
-    if (fireCd > 0) return; fireCd = .35;
-    const col = foes.filter(f => !f.dead && !f.swing && f.c === me.c).sort((a, b) => b.r - a.r), kind = armed, from = cellM(me.c, me.r); armed = null;
+    if (fireCd > 0) return; fireCd = K.fireGap;
+    const col = foes.filter(f => !f.dead && !f.swing && f.c === me.c).sort((a, b) => b.r - a.r), from = cellM(me.c, me.r);
     const first = col[0], to = first ? cellE(first.c, first.r).y : EY - 10;
+    let kind = armed; if (kind === 'SHELL' && !first) kind = null; else armed = null;   // a shell up an empty column stays loaded instead of being wasted
     fx.push({ shot: true, x: from.x, y0: from.y - 10, y1: kind === 'CHAIN' ? EY - 10 : to, l: .12, col: kind ? SHOTS[kind] : '#101018' });
     if (!kind) { damage(first, me.r === 0 ? 2 : 1); sfx(160, .08, 'square', .05, -40); haptic('tick'); return; }
     haptic('medium'); feel.juice.shake(2);
@@ -98,7 +103,7 @@ function make(api) {
         } else if (f.cd <= 0) { f.warn = f.k === 'boarder' ? .7 : .55; if (f.k === 'mortar') f.at = { c: me.c, r: me.r }; sfx(1500, .03, 'square', .02); }
       }
       if (foes.length && foes.every(f => f.dead && f.hit <= 0)) { score += 3; api.score(score); haptic('success'); sfx(880, .3, 'square', .05, 500); msg = { txt: 'CREW BEATEN +3', l: 1 }; foes = []; }
-      for (const b of balls) { b.y += 120 * dt; if (!b.hit && b.c === me.c && Math.abs(b.y - cellM(me.c, me.r).y) < 8) { b.hit = true; hurt(2); } }
+      for (const b of balls) { b.y += 120 * dt; if (!b.hit && me.inv <= 0 && b.c === me.c && Math.abs(b.y - cellM(me.c, me.r).y) < 8) { b.hit = true; hurt(2); } }
       balls = balls.filter(b => !b.hit && b.y < MY + PH * 2 + 8);
       for (const m of marks) { m.t -= dt; if (m.t <= 0) { m.done = true; fx.push({ boom: true, p: cellM(m.c, m.r), l: .25 }); sfx(100, .2, 'square', .05, -30); feel.juice.shake(2); if (me.c === m.c && me.r === m.r) hurt(3); } }
       marks = marks.filter(m => !m.done);
@@ -175,6 +180,6 @@ function pirate(c, x, y, coat, flash, cap) {
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
   id: 'broadside', title: 'Broadside', tag: 'Advance · Battle', retro: true, era: 'advance', pal: 'teal', w: W, h: H, goal: 30, music: 'heroic',
-  hint: 'Tap a plank on your deck to hop there, and tap the other ship to fire up your column. Step on a barrel to load a special shot. Flashing crew are about to attack.',
+  hint: 'Tap a plank to hop there (tapping your own plank or the other ship fires up your column), step on barrels for special shots, and dodge flashing crew.',
   make,
 };

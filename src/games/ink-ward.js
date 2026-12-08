@@ -8,15 +8,22 @@ const { haptic } = gs.device;
 const { sfx, sounds } = gs.sound;
 const { rng } = gs.math;
 
-let W = 360, H = 640;
+const W = 360;
 const BR = 9, COLS = ['#ff5d8f', '#ffb547', '#5ad1ff', '#8ee05a', '#b48cff'];
 
 function make(api) {
-  let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  let SW = 360, H = 640;   // per-instance size (a game made without resize stays 360x640); the 360-wide layout (W) is drawn in the middle
   const OFF = () => (SW - W) / 2;
   const feel = new Feel();
   const ready = new Ready({ eat: false, text: 'Draw a line to start' });   // the spout waits for the first line
-  let phys, level, lines, stroke, ink, inkMax, blobs, left, jar, inJar, need, spout, pour, spikes, score, t, banner, ended, erasing;
+  const K = gs.tweak('Feel', {
+    gravity: [700, 200, 1500, 'how fast blobs fall'],
+    bounce: [.55, .1, .9, 'how springy ink lines are'],
+    pourEvery: [.75, .2, 2, 'seconds between blobs from the spout'],
+    settleTimeout: [6, 2, 15, 'seconds after the last blob before the level ends anyway'],
+    inkBase: [700, 200, 1500, 'ink in the pot on level 1'],
+  });
+  let phys, level, lines, stroke, strokePaid, ink, inkMax, blobs, left, jar, inJar, need, spout, pour, spikes, statics, score, t, banner, ended, erasing, settle;
 
   function segDist(px, py, a, b) {
     const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy || 1;
@@ -26,28 +33,29 @@ function make(api) {
   const lineNear = (x, y) => lines.find(l => l.pts.some((p, i) => i && segDist(x, y, l.pts[i - 1], p) < 16));
 
   function build() {
-    phys?.free?.();
-    phys = new Physics({ gravity: 700, scale: 30 });
+    const fresh = !phys;
+    if (fresh) phys = new Physics({ gravity: K.gravity, scale: 30 });   // made once in reset(); later levels reuse the world
+    else { for (const s of statics || []) s.remove?.(); for (const l of lines || []) l.thing.remove?.(); for (const b of blobs || []) b.remove?.(); }
     const r = rng(level * 977 + 13);
-    lines = []; blobs = []; spikes = []; stroke = null; inJar = 0; ended = 0;
-    phys.line([[0, -200], [0, H + 50]]); phys.line([[W, -200], [W, H + 50]]);
+    lines = []; blobs = []; spikes = []; statics = []; stroke = null; strokePaid = 0; inJar = 0; ended = 0; settle = 0;
+    statics.push(phys.line([[0, -200], [0, H + 50]]), phys.line([[W, -200], [W, H + 50]]));
     spout = { x: r.range(50, W - 50), y: 70 };
     // the jar sits low, away from under the spout
     let jx; do { jx = r.range(60, W - 60); } while (Math.abs(jx - spout.x) < 90);
     jar = { x: jx, y: H - 150, w: 84, h: 70 };
-    phys.line([[jar.x - jar.w / 2 - 6, jar.y - 6], [jar.x - jar.w / 2, jar.y + jar.h], [jar.x + jar.w / 2, jar.y + jar.h], [jar.x + jar.w / 2 + 6, jar.y - 6]], { friction: .6, bounce: .05 });
+    statics.push(phys.line([[jar.x - jar.w / 2 - 6, jar.y - 6], [jar.x - jar.w / 2, jar.y + jar.h], [jar.x + jar.w / 2, jar.y + jar.h], [jar.x + jar.w / 2 + 6, jar.y - 6]], { friction: .6, bounce: .05 }));
     // spike bars between spout and jar
     const n = Math.min(4, 1 + Math.floor(level / 2));
     for (let i = 0; i < n; i++) {
       const w = r.range(70, 130), x = r.range(w / 2 + 10, W - w / 2 - 10), y = r.range(190, H - 250);
       if (Math.abs(y - jar.y) < 80 && Math.abs(x - jar.x) < w / 2 + 50) continue;
-      spikes.push({ x, y, w, thing: phys.box(x, y, w, 12, { fixed: true, tag: 'spike' }) });
+      const thing = phys.box(x, y, w, 12, { fixed: true, tag: 'spike' }); statics.push(thing); spikes.push({ x, y, w, thing });
     }
     // a ledge right under the spout from level 3, so the first bounce matters
-    if (level >= 3) { const lx = spout.x + (r() < .5 ? -1 : 1) * 30; phys.line([[lx - 40, 150], [lx + 40, 158]]); spikes.push({ ledge: true, x: lx, y: 154 }); }
+    if (level >= 3) { const lx = spout.x + (r() < .5 ? -1 : 1) * 30; statics.push(phys.line([[lx - 40, 150], [lx + 40, 158]])); spikes.push({ ledge: true, x: lx, y: 154 }); }
     left = 14 + Math.min(6, level); need = Math.min(left - 3, 7 + level);
-    inkMax = ink = 700 + level * 40; pour = -2.2;
-    phys.onHit((a, b) => {
+    inkMax = ink = K.inkBase + level * 40; pour = -2.2;
+    if (fresh) phys.onHit((a, b) => {   // onHit pushes a handler; register once or levels stack duplicates
       const blob = a.tag === 'blob' ? a : b.tag === 'blob' ? b : null, other = blob === a ? b : a;
       if (blob && other.tag === 'spike' && !blob.popped) { blob.popped = true; feel.hit(blob.x, blob.y, { power: .5 }); feel.juice.burst(blob.x, blob.y, { n: 12, speed: 160, color: blob.col, gravity: 400 }); haptic('warning'); }
       if (blob && other.tag === 'ink') sfx(300 + Math.random() * 200, .05, 'sine', .03, 300);
@@ -57,8 +65,9 @@ function make(api) {
 
   function addLine(s) {
     const pts = s.simplify(3); if (pts.length < 2) return;
-    const thing = phys.line(pts, { bounce: .55, friction: .1, tag: 'ink' });
-    lines.push({ pts, thing, cost: s.length });
+    const thing = phys.line(pts, { bounce: K.bounce, friction: .1, tag: 'ink' });
+    lines.push({ pts, thing, cost: strokePaid });   // refund only what was actually paid
+    strokePaid = 0;
   }
 
   return {
@@ -69,7 +78,7 @@ function make(api) {
       t += dt; if (banner) { banner.l -= dt; if (banner.l <= 0) banner = null; }
       if (ended) { ended -= dt; if (ended <= 0) { if (inJar >= need) { level++; build(); } else api.over(); } return; }
       pour += dt;
-      if (pour > .75 && left > 0) { pour = 0; left--; const b = phys.circle(spout.x + (Math.random() - .5) * 4, spout.y + 14, BR, { bounce: .35, friction: .2, tag: 'blob' }); b.col = COLS[(Math.random() * COLS.length) | 0]; blobs.push(b); sfx(500, .06, 'sine', .04, -200); }
+      if (pour > K.pourEvery && left > 0) { pour = 0; left--; const b = phys.circle(spout.x + (Math.random() - .5) * 4, spout.y + 14, BR, { bounce: .35, friction: .2, tag: 'blob' }); b.col = COLS[(Math.random() * COLS.length) | 0]; blobs.push(b); sfx(500, .06, 'sine', .04, -200); }
       phys.step(dt);
       for (const b of blobs) {
         if (b.popped) { b.remove(); b.gone = true; continue; }
@@ -83,7 +92,8 @@ function make(api) {
       // settled blobs in the jar fade out to keep things tidy
       for (const b of blobs) if (b.counted) { b.fade = (b.fade || 0) + dt; if (b.fade > 3) { b.remove(); b.gone = true; } }
       blobs = blobs.filter(b => !b.gone);
-      if (left === 0 && blobs.every(b => b.counted || Math.hypot(b.vx, b.vy) < 5) && pour > 2.5) {
+      settle = left === 0 ? settle + dt : 0;
+      if (left === 0 && ((blobs.every(b => b.counted || Math.hypot(b.vx, b.vy) < 5) && pour > 2.5) || settle > K.settleTimeout)) {
         ended = 1.4;
         if (inJar >= need) { feel.win(W / 2, H / 2); banner = { txt: 'JAR FULL!', sub: `+${Math.round(ink / 50)} INK BONUS`, l: 1.4 }; score += Math.round(ink / 50); api.score(score); }
         else { feel.lose(); banner = { txt: 'NOT ENOUGH', sub: `${inJar} / ${need}`, l: 1.4 }; }
@@ -137,22 +147,22 @@ function make(api) {
       ready.draw(c, W, H, { color: '#1d3557', shadow: null, y: H / 2 + 78 });
       c.restore();
     },
-    down(x, y) { x -= OFF(); ready.go(); if (ended) return; erasing = lineNear(x, y); stroke = new Stroke().add(x, y); },
+    down(x, y) { x -= OFF(); ready.go(); if (ended) return; erasing = lineNear(x, y); stroke = new Stroke().add(x, y); strokePaid = 0; },
     move(x, y, p) { x -= OFF();
       if (!p || !stroke || ended) return;
       const before = stroke.length; stroke.add(x, y);
       if (stroke.length > 14) erasing = null;
-      ink -= stroke.length - before;
+      const paid = Math.min(stroke.length - before, ink); ink -= paid; strokePaid += paid;
       if (ink <= 0) { ink = 0; addLine(stroke); stroke = null; haptic('warning'); sounds.hurt(); }
     },
     up() {
       if (!stroke) return;
       if (erasing && stroke.length < 14) {
-        ink = Math.min(inkMax, ink + stroke.length + erasing.cost); erasing.thing.remove(); lines = lines.filter(l => l !== erasing);
+        ink = Math.min(inkMax, ink + strokePaid + erasing.cost); erasing.thing.remove(); lines = lines.filter(l => l !== erasing);
         sfx(200, .1, 'sawtooth', .03, -100); haptic('light');
       } else if (stroke.length >= 14) { addLine(stroke); haptic('tick'); sfx(700, .05, 'triangle', .03, 200); }
-      else ink = Math.min(inkMax, ink + stroke.length);
-      stroke = null; erasing = null;
+      else ink = Math.min(inkMax, ink + strokePaid);
+      stroke = null; erasing = null; strokePaid = 0;
     },
   };
 }
@@ -164,7 +174,7 @@ export default {
   tag: 'Casual · Drawing',
   retro: false,
   w: 360, h: 640, maxH: 800, maxW: 1400,
-  goal: 25,
+  goal: 25, music: 'happy',
   hint: 'Draw springy ink lines to bounce the falling blobs past the spikes and into the jar. Tap a line to rub it out.',
   make,
 };

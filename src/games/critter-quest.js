@@ -430,11 +430,40 @@ function make(api) {
         warden: { text: 'FACE THE GROVE WARDEN', at: at(npc('warden')), next: 'done' },
         done: { end: 'done', text: 'THE GROVE IS AT PEACE' } } },
     }, { link: false });
-    quests.on('stage', (id, stage) => { const st = quests.table[id].stages[stage]; if (st && !st.end) { trackI = id; banner = { txt: 'QUEST: ' + st.text, l: 2.4, quest: true }; sounds.select(); } });
-    quests.on('end', id => { addScore(4); banner = { txt: 'QUEST DONE: ' + quests.table[id].name, l: 2.6, quest: true }; sounds.fanfare(); haptic('success'); feel.powerup(hero.x, hero.y - 12, { color: '#f8d040' }); });
+    quests.on('stage', (id, stage) => { const st = quests.table[id].stages[stage]; if (st && !st.end) { trackI = id; banner = { txt: 'QUEST: ' + st.text, l: 2.4, quest: true }; sounds.select(); } saveGame(); });
+    quests.on('end', id => { addScore(4); banner = { txt: 'QUEST DONE: ' + quests.table[id].name, l: 2.6, quest: true }; sounds.fanfare(); haptic('success'); feel.powerup(hero.x, hero.y - 12, { color: '#f8d040' }); saveGame(); });
     quests.on('reward', (id, r) => { if (r.jars) bag.add('jar', r.jars); if (r.berries) bag.add('berry', r.berries); if (r.gold) bag.add('gold', r.gold); });
   }
   const addScore = n => { score += n; api.score(score); };
+
+  // ---------------------------------------------------------- save / resume (a long campaign: keep it across scrolls)
+  function saveGame() {
+    if (!party?.length || !party.some(f => f.alive) || !hero) return;
+    api.save({ v: 1, score, gateOpen, hx: Math.round(hero.x), hy: Math.round(hero.y),
+      party: party.map(f => ({ sp: f.sp, level: f.level, hp: f.hp, maxHp: f.maxHp, atk: f.atk, def: f.def, spd: f.spd, xp: f.xp, learn: (f.learn || []).map(m => Object.keys(MV).find(k => MV[k] === m)).filter(Boolean) })),
+      bag: { jar: bag.count('jar'), gold: bag.count('gold'), berry: bag.count('berry') },
+      quests: quests.pack(), beaten: npcs.filter(n => n.beaten).map(n => n.id),
+      got: items.map((it, i) => it.got ? i : -1).filter(i => i >= 0), follow: !!follower });
+  }
+  function restoreSave() {
+    const sv = api.load(null);
+    if (!sv || sv.v !== 1 || !Array.isArray(sv.party) || !sv.party.length) return;
+    if (!sv.party.every(p => p && SPECIES[p.sp] && Number.isFinite(p.level) && p.level >= 1 && p.level <= 99 && Number.isFinite(p.hp))) return;
+    party = sv.party.map(p => { const f = critter(p.sp, p.level | 0); f.maxHp = Math.max(1, p.maxHp | 0 || f.maxHp); f.hp = clamp(p.hp | 0, 0, f.maxHp); if (Number.isFinite(p.atk)) f.atk = p.atk; if (Number.isFinite(p.def)) f.def = p.def; if (Number.isFinite(p.spd)) f.spd = p.spd; if (Number.isFinite(p.xp)) f.xp = p.xp; if (Array.isArray(p.learn) && p.learn.length) f.learn = p.learn.map(id => MV[id]).filter(Boolean).slice(-4); return f; });
+    if (!party.some(f => f.alive)) for (const f of party) f.hp = f.maxHp;
+    bag = new Bag({ jar: { name: 'JAR' }, gold: { name: 'GOLD JAR' }, berry: { name: 'BERRY', heal: 20 } });
+    for (const id of ['jar', 'gold', 'berry']) if (sv.bag?.[id] > 0) bag.add(id, sv.bag[id] | 0);
+    quests.unpack(sv.quests);
+    for (const id of sv.beaten || []) { const n = npc(id); if (n) n.beaten = true; }
+    for (const i of sv.got || []) if (items[i]) items[i].got = true;
+    if (sv.gateOpen) { gateOpen = true; for (let x = 13; x <= 14; x++) { map.set(x, 11, '.'); nav.set(x, 11, false); } }
+    if (Number.isFinite(sv.hx) && Number.isFinite(sv.hy) && !map.solid(Math.floor(sv.hx / T), Math.floor(sv.hy / T))) { hero.x = sv.hx; hero.y = sv.hy; }
+    if (sv.follow && quests.is('pup', 'home')) { follower = { x: hero.x, y: hero.y }; trail = []; }
+    score = Number.isFinite(sv.score) ? sv.score : 0; api.score(score);
+    trackI = ['seals', 'log', 'pup'].find(q => quests.active(q)) || 'seals';
+    mode = 'walk'; cam.snap(hero.x, hero.y);
+    banner = { txt: 'WELCOME BACK, KEEPER!', l: 2, quest: true };
+  }
 
   // ---------------------------------------------------------- talking
   function say(lines, then = null, who = null) {
@@ -472,7 +501,7 @@ function make(api) {
       return say([`${n.name.split(' ')[1]} HERE! KEEPER OF THE ${n.seal.split(' ')[0]}.`, 'SHOW ME WHAT YOUR TEAM CAN DO!'], () => startBattle(n.team.map(([id, l]) => critter(id, l)), 'keeper', n), n.name);
     }
     if (n.boss) {
-      if (!quests.is('seals', 'warden')) return;
+      if (!quests.is('seals', 'warden')) return say(['THE GROVE WARDEN SLEEPS, DEEP IN DREAMS OF ROOTS.', 'WIN THE SEALS AND OPEN THE GATE BEFORE IT WILL WAKE.'], null, 'GROVE WARDEN');
       return say(['...WHO WAKES THE GROVE?', 'PROVE YOUR BOND WITH YOUR CRITTERS, LITTLE KEEPER!'], () => startBattle([critter('ELDERBARK', 12)], 'boss', n), 'GROVE WARDEN');
     }
   }
@@ -480,6 +509,7 @@ function make(api) {
   function openGate() {
     if (gateOpen) return;
     gateOpen = true; for (let x = 13; x <= 14; x++) { map.set(x, 11, '.'); nav.set(x, 11, false); }
+    saveGame();
     sounds.unlock(); feel.boom(14 * T, 11 * T + 8, { color: '#f8e070' }); haptic('heavy');
     if (quests.is('seals', 'gate')) quests.to('seals', 'warden');
     say(['THE THREE SEALS GLOW... THE GROVE GATE SWINGS OPEN!'], null, 'GATE');
@@ -584,7 +614,7 @@ function make(api) {
       queue.push({ txt: `YOU BEAT ${who.name}!`, d: 1, big: true }, { txt: `YOU EARNED THE ${who.seal}! AND A BERRY.`, d: 1.1, seal: true }, { done: true, d: 0, after: () => quests.count('seal') });
     } else if (kind === 'boss') {
       addScore(10);
-      queue.push({ txt: 'ELDERBARK IS CALM AGAIN...', d: 1.2 }, { txt: 'THE GROVE BLOOMS. YOU ARE A TRUE KEEPER!', d: 1.6, big: true }, { done: true, d: 0, after: () => { quests.to('seals', 'done'); endT = 2.5; mode = 'won'; } });
+      queue.push({ txt: 'ELDERBARK IS CALM AGAIN...', d: 1.2 }, { txt: 'THE GROVE BLOOMS. YOU ARE A TRUE KEEPER!', d: 1.6, big: true }, { done: true, d: 0, after: () => { quests.to('seals', 'done'); api.save({ cleared: 1 }); endT = 2.5; mode = 'won'; } });
     }
   }
   function loseBattle() {
@@ -592,8 +622,11 @@ function make(api) {
     queue.push({ txt: 'YOUR WHOLE TEAM IS WORN OUT...', d: 1.4 }, { done: true, d: 0, after: () => { mode = 'end'; endT = 1; feel.lose(); } });
   }
   function endBattle() {
+    const wasBoss = foeKind === 'boss';
     fight = null; foes = null; mode = mode === 'battle' ? 'walk' : mode; wipe = 0; grace = 3;
     for (const f of party) { f.buffs = []; f.statuses.delete('stun'); f.statuses.delete('sleep'); }
+    saveGame();
+    if (wasBoss) return;   // the boss-win 'after' sets mode='won': never open the evolve screen over it
     const e = party.find(f => SPECIES[f.sp].evolve && f.level >= SPECIES[f.sp].evolve[0]);
     if (e && mode === 'walk') { evo = { f: e, from: e.sp, to: SPECIES[e.sp].evolve[1], t: 0 }; mode = 'evolve'; sounds.charge(); }
   }
@@ -617,6 +650,7 @@ function make(api) {
     addScore(2); quests.count('catch');
     foe.statuses.clear(); foe.buffs = []; foe.hp = Math.max(foe.hp, foe.maxHp >> 1);
     if (party.length < 4) party.push(foe); else { banner = { txt: `${foe.name} WENT TO THE LODGE`, l: 2 }; }
+    saveGame();   // catchIt runs after endBattle(), so save the new party member here too
   }
   function choose(i) {
     const m = me();
@@ -702,10 +736,14 @@ function make(api) {
 
   // ---------------------------------------------------------- layout
   const MENU_H = 48;
-  function layout() {
-    const menuY = H - MENU_H, sa = api.scoreArea(), sk = H > 210 ? 4 : 3, S = 16 * sk;
+  let layoutCache = null, layoutKey = '';
+  function layout() {   // cached: spot() asks every frame, and only W/H (resize) ever change it
+    const sa0 = api.scoreArea(), key = W + 'x' + H + ':' + sa0.bottom + ':' + sa0.x;
+    if (layoutCache && key === layoutKey) return layoutCache;
+    const menuY = H - MENU_H, sa = sa0, sk = H > 210 ? 4 : 3, S = 16 * sk;
     const foeX = W - S - 10, foeY = Math.max(sa.bottom + 4, Math.min(28, menuY - 2 * S - 22)), meX = 12, meY = menuY - S - 6;
-    return { menuY, sk, S, foeX, foeY, meX, meY, plate1: { x: 4, y: Math.max(4, sa.x < 92 ? sa.bottom + 2 : 4), w: 92 }, plate2: { x: W - 98, y: menuY - 36, w: 94 } };
+    layoutKey = key;
+    return layoutCache = { menuY, sk, S, foeX, foeY, meX, meY, plate1: { x: 4, y: Math.max(4, sa.x < 92 ? sa.bottom + 2 : 4), w: 92 }, plate2: { x: W - 98, y: menuY - 36, w: 94 } };
   }
   function spot(f) {   // a fighter's middle on screen
     const L = layout(), mine = side(f) === 0, S = L.S;
@@ -727,7 +765,7 @@ function make(api) {
   let held = {};
   const keysHeld = () => held.ArrowLeft || held.ArrowRight || held.ArrowUp || held.ArrowDown;
   function thingAt(tx, ty) {
-    const n = npcs.find(q => q.tx === tx && q.ty === ty && !(q.boss && !quests.is('seals', 'warden')));
+    const n = npcs.find(q => q.tx === tx && q.ty === ty);
     if (n) return n;
     if (tx === WELL.tx && ty === WELL.ty) return { id: 'well', x: tx * T + 8, y: ty * T + 8, tx, ty };
     if (!gateOpen && ty === 11 && (tx === 13 || tx === 14)) return { id: 'gate', x: tx * T + 8, y: ty * T + 8, tx, ty };
@@ -803,6 +841,7 @@ function make(api) {
       fight = null; foes = null; menu = null; queue = []; cur = null; proj = []; wipe = 0; evo = null; endT = 0; gdist = 0; grace = 4; pickI = -1; trackI = 'seals';
       spotted = null; marker = null; held = {};
       motes = Array.from({ length: 26 }, (_, i) => ({ x: Math.random() * W, y: Math.random() * H, s: Math.random(), i }));
+      restoreSave();
     },
     resize(w, h) { W = w; H = h; if (cam) { const x = cam.x, y = cam.y; cam = new Camera2D(W, H, { pixel: true, bounds: [0, 0, WW, WH], lag: .12, deadzone: [10, 8] }); cam.snap(x, y); } if (stick) stick.place(0, 0, [0, 0, W, H]); },
     update(dt) {
@@ -813,7 +852,7 @@ function make(api) {
       if (mode === 'talk') { tw.update(dt); if (!tw.done && tw.ticked && (t * 30 | 0) % 2) sounds.blip(1.6); return; }
       if (mode === 'evolve') {
         evo.t += dt;
-        if (evo.t > 3.2 && !evo.done) { evo.done = true; const f = evo.f; f.sp = evo.to; f.name = evo.to; f.maxHp += 8; f.hp = f.maxHp; f.atk += 3; f.def += 2; f.spd += 2; sounds.fanfare(); haptic('success'); feel.boom(W / 2, H / 2 - 10, { color: '#f8f0a0' }); addScore(2); }
+        if (evo.t > 3.2 && !evo.done) { evo.done = true; const f = evo.f; f.sp = evo.to; f.name = evo.to; f.maxHp += 8; f.hp = f.maxHp; f.atk += 3; f.def += 2; f.spd += 2; sounds.fanfare(); haptic('success'); feel.boom(W / 2, H / 2 - 10, { color: '#f8f0a0' }); addScore(2); saveGame(); }
         if (evo.t > 5) say([`WHAT? ${evo.from} EVOLVED INTO ${evo.to}!`], () => { evo = null; const e = party.find(q => SPECIES[q.sp].evolve && q.level >= SPECIES[q.sp].evolve[0]); if (e) { evo = { f: e, from: e.sp, to: SPECIES[e.sp].evolve[1], t: 0 }; mode = 'evolve'; } });
         return;
       }
@@ -838,7 +877,7 @@ function make(api) {
       const tx = Math.floor(hero.x / T), ty = Math.floor(hero.y / T), z = zoneAt(ty);
       if (z !== zone) { if (zone) { banner = { txt: z.name, l: 2, zone: true }; sounds.chirp(); } zone = z; }
       for (const it of items) if (!it.got && it.tx === tx && it.ty === ty) {
-        it.got = true; bag.add(it.kind); feel.coin(hero.x, hero.y - 10, { color: it.kind === 'jar' ? '#a8d8f0' : '#f05060', text: it.kind === 'jar' ? '+JAR' : '+BERRY' }); haptic('light');
+        it.got = true; bag.add(it.kind); feel.coin(hero.x, hero.y - 10, { color: it.kind === 'jar' ? '#a8d8f0' : '#f05060', text: it.kind === 'jar' ? '+JAR' : '+BERRY' }); haptic('light'); saveGame();
       }
       quests.update(dt, hero);
       if (quests.is('pup', 'find') && Math.hypot(hero.x - (PUP.tx * T + 8), hero.y - (PUP.ty * T + 8)) < 20) {
@@ -1247,7 +1286,7 @@ export default {
   id: 'critter-quest', title: 'Critter Quest', tag: 'Advance · RPG', retro: true, era: 'advance', pal: 'grape',
   w: 192, h: 176, maxW: 240, maxH: 300,
   music: 'heroic',
-  goal: 15,
-  hint: 'Pick a partner and explore: drag to walk, tap to go or talk. Battle and catch the critters in the tall grass, beat the three Keepers for their seals, and face the Grove Warden. Ember beats Sprout, Sprout beats Ripple and Stone, Ripple beats Ember and Stone, Stone beats Ember.',
+  goal: 15, save: { version: 1 },
+  hint: 'Drag to walk and tap to talk: catch critters in the tall grass, win the three Keeper seals and face the Grove Warden (your adventure is saved as you go).',
   make,
 };

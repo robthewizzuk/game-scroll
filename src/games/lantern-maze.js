@@ -7,16 +7,16 @@ const { PAL } = gs.palettes;
 const { text } = gs.pixel;
 const { haptic } = gs.device;
 const { sfx, sounds } = gs.sound;
-const { Gestures, Keys } = gs.controls;
+const { Gestures } = gs.controls;
 
 const R = PAL.ice;
 let W = 160, H = 160;
 
 function make(api) {
   const feel = new Feel({ pixel: true });
-  let n, walls, px, py, ex, ey, glow, oil, wisps, level, score, t, seen, dead, moveT, banner, lightR;
+  const K = gs.tweak('Feel', { darkSecs: [10, 4, 30, 'seconds in total darkness once the oil is gone before the round ends'], glowFade: [.7, .2, 2, 'how fast a flare fades'], memoryFade: [.09, .02, .3, 'how fast remembered walls fade'] });
+  let n, walls, px, py, ex, ey, glow, oil, wisps, level, score, t, seen, dead, moveT, banner, lightR, darkT;
   const g = new Gestures({ tap: () => flare(), swipe: dir => step(dir) });
-  const keys = new Keys();
 
   function maze(size) {
     n = size; walls = Array.from({ length: n * n }, () => [1, 1, 1, 1]);   // up right down left
@@ -36,7 +36,7 @@ function make(api) {
     px = 0; py = 0; ex = n - 1; ey = n - 1;
     if (Math.random() < .5) { ex = n - 1; ey = Math.random() * n | 0; }
     wisps = Array.from({ length: Math.min(4, level) }, () => ({ x: 2 + Math.random() * (n - 2) | 0, y: 2 + Math.random() * (n - 2) | 0, t: Math.random() }));
-    seen = new Float32Array(n * n); glow = 0; oil = Math.max(4, 8 - level * .3 | 0) + 1;
+    seen = new Float32Array(n * n); glow = 0; darkT = K.darkSecs; oil = Math.max(4, 8 - level * .3 | 0) + 1;
     banner = { txt: `MAZE ${level}`, l: 1.2 }; flare(true);
   }
   function flare(free) {
@@ -56,15 +56,19 @@ function make(api) {
   }
 
   return {
-    reset() { level = 1; score = 0; t = 0; dead = 0; moveT = 0; g.release(); keys.clear(); feel.clear(); newLevel(); },
+    reset() { level = 1; score = 0; t = 0; dead = 0; moveT = 0; darkT = K.darkSecs; g.release(); feel.clear(); newLevel(); },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       feel.update(dt); g.update(); if (feel.frozen) return;
       t += dt;
       if (banner) { banner.l -= dt; if (banner.l <= 0) { const nx = banner.next; banner = null; if (nx) { level++; newLevel(); } } }
       if (dead) { dead += dt; if (dead > 1.2) api.over(); return; }
-      glow = Math.max(0, glow - dt * .7);
-      for (let i = 0; i < seen.length; i++) seen[i] = Math.max(0, seen[i] - dt * .09);   // memory fades
+      glow = Math.max(0, glow - dt * K.glowFade);
+      if (!banner?.next) {
+        if (oil <= 0 && glow <= 0) { darkT -= dt; if (darkT <= 0) { dead = .01; feel.lose(); haptic('error'); } }
+        else darkT = K.darkSecs;
+      }
+      for (let i = 0; i < seen.length; i++) seen[i] = Math.max(0, seen[i] - dt * K.memoryFade);   // memory fades
       if (moveT > 0) moveT -= dt;
       // wisps drift through the maze, a cell at a time, not caring about walls
       for (const w of wisps) {
@@ -95,6 +99,7 @@ function make(api) {
       c.fillStyle = dead ? R[1] : R[3]; c.fillRect(x - 2, y - 2, 4, 5); c.fillStyle = R[2]; c.fillRect(x + 2, y - 1, 2, 3);
       feel.end(c, W, H);
       text(c, 'OIL', 4, 3, { color: R[2] }); for (let i = 0; i < oil; i++) { c.fillStyle = R[3]; c.fillRect(18 + i * 5, 3, 3, 5); }
+      if (oil <= 0 && glow <= 0 && !dead) text(c, `DARK ${Math.ceil(darkT)}`, W / 2, 3, { align: 'center', color: R[3] });
       text(c, `M${level}`, W - 4, 3, { color: R[2], align: 'right' });
       if (banner) { text(c, banner.txt, W / 2, H / 2 - 8, { font: 'big', align: 'center', color: R[3], outline: R[0] }); if (banner.sub) text(c, banner.sub, W / 2, H / 2 + 6, { align: 'center', color: R[3], outline: R[0] }); }
       else if (t < 3.5 && level === 1) { text(c, 'SWIPE TO WALK', W / 2, H - 20, { align: 'center', color: R[3], outline: R[0] }); text(c, 'TAP TO FLARE', W / 2, H - 12, { align: 'center', color: R[3], outline: R[0] }); }
@@ -113,7 +118,7 @@ export default {
   tag: 'Pocket · Maze',
   retro: true, pal: 'ice',
   w: 160, h: 160, maxW: 220, maxH: 240,
-  goal: 20,
-  hint: 'Swipe to walk the dark maze, tap to flare your lantern and see the walls for a moment. Find the door and dodge the wisps.',
+  goal: 20, music: 'mystery',
+  hint: 'Swipe to walk and tap to flare your lantern, finding the door and dodging wisps before the oil runs out.',
   make,
 };

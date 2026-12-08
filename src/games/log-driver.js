@@ -121,7 +121,7 @@ function make(api) {
     fastest: [0.64, 0.35, 1.0, 'shortest gap between log waves at top speed'],
   });
 
-  const spawner = new Spawner({
+  let spawner = new Spawner({
     every: K.spawn,
     fastest: K.fastest,
     over: K.ramp,
@@ -143,7 +143,7 @@ function make(api) {
   let curLog, lane, px, wpx, py, wpy, pz, wpz, bal, camX;
   let airT, airDur, airStartX, airTargetX, hopT, hopFromX, hopToX;
   let lastSafeLane;
-  const touch = { active: false, id: -1, downX: 0, downY: 0, curX: 0, curY: 0, downT: 0, swipedUp: false, jumpQueued: false };
+  const touch = { active: false, id: -1, downX: 0, downY: 0, curX: 0, curY: 0, downT: 0, swipedUp: false, jumpQueued: false, jumpAge: 0 };
 
   function alloc(pool) {
     for (let i = 0; i < pool.length; i++) if (!pool[i].active) return pool[i];
@@ -368,7 +368,8 @@ function make(api) {
     spawnWaveAt(-26.6, false);
 
     touch.active = false;
-    touch.jumpQueued = false;
+    touch.jumpQueued = false; touch.jumpAge = 0;
+    spawner = new Spawner({ every: K.spawn, fastest: K.fastest, over: K.ramp, jitter: 0.1, first: 0.25 });   // rebuilt per round so live knob edits apply
     spawner.reset();
     feel.clear();
     ready.reset();
@@ -459,11 +460,11 @@ function make(api) {
       wpx = px; wpy = py; wpz = pz;
       const steer = getSteer();
 
+      if (touch.jumpQueued) touch.jumpAge += dt; else touch.jumpAge = 0;
       if ((touch.jumpQueued || keys.held('ArrowUp') || keys.held('w') || keys.held('W') || keys.held(' ')) && curLog && airT === 0 && hopT === 0) {
-        touch.jumpQueued = false;
+        touch.jumpQueued = false; touch.jumpAge = 0;
         startJump();
-      }
-      touch.jumpQueued = false;
+      } else if (touch.jumpAge > 0.15) { touch.jumpQueued = false; touch.jumpAge = 0; }   // buffered jumps live 0.15s, so a swipe just before landing still leaps
 
       if (airT > 0) {
         airT += dt;
@@ -484,8 +485,8 @@ function make(api) {
           }
           curLog = landed;
           py = LOG_R;
+          bal = clamp((px - LANES[lane]) * 0.4 + rnd(-0.1, 0.1), -0.45, 0.45);   // off-centre landings start tilted (read px before snapping it)
           px = LANES[lane];
-          bal = clamp((px - LANES[lane]) * 0.4 + rnd(-0.1, 0.1), -0.45, 0.45);
           const [sx, sy] = projectTo2D(px, py + 0.5, pz);
           feel.land(sx, sy, 1);
           if (!landed.scored) {
