@@ -4,7 +4,7 @@
 // foot at y = 0 and its outside facing +z, with userData.solid: the boxes a physics world should know of
 // (gs.town makes them solid in its World3D). Kit use only: games reach it as gs.models.fort.
 import { pause, built, loading } from '../slices.js';
-import { Group, Mesh, Shape, Path, ExtrudeGeometry, CylinderGeometry, ConeGeometry } from 'three';
+import { Group, Mesh, Shape, Path, ExtrudeGeometry, CylinderGeometry, ConeGeometry, SphereGeometry, TorusGeometry } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { slim } from '../slim.js';
 import { Build, boxUV, rngOf } from './props.js';
@@ -17,6 +17,10 @@ const SLOTS = {
   roof: ['stone', { colour: '#4e5058', dark: '#2e3036' }],
   wood: ['planks', { colour: '#5a3a1f', dark: '#30200e' }],
   iron: ['metal', { colour: '#2e2c2a' }],
+  // a wizard's tower (style 'wizard'): its roof of blue-violet slate, a gold finial, windows lit from inside
+  spire: ['stone', { colour: '#4a3e86', dark: '#2a2252' }],
+  gold: ['brushed', { colour: '#d4aa48' }],
+  glass: ['plastic', { colour: '#ffc860', glow: 1.6 }],
 };
 const mats = new Map(), made = new Map();
 const matOf = (slot, colour) => { const [n, look] = SLOTS[slot], o = { ...look, ...(colour && slot === 'wall' ? { colour } : {}) }, k = n + JSON.stringify(o); if (!mats.has(k)) mats.set(k, material(n, o)); return mats.get(k); };
@@ -27,6 +31,7 @@ export const FORT_KINDS = ['wall', 'tower', 'gate'];
  * battlements on its outside (+z) and a low parapet inside), 'tower' (radius, 3; height: the wall's + 3; roof: true for
  * a cone of slate, else battlements), 'gate' (width of the way through, 3.4; height; a gatehouse with a tower each side,
  * the way through along z, and its portcullis: the child named 'portcullis', userData.lift metres up it goes to be open).
+ * style: 'wizard' (a tower only: slender and taller, a balcony, lit windows and a tall pointed roof of violet slate).
  * colour (the stone), seed, wear (wear() options or false), materials ({ wall, trim, roof, wood, iron }: your own).
  * The same options again give a copy sharing shapes and materials. userData.solid: [{ at: [x, y, z], size: [w, h, d] }]
  * in the piece's own frame; userData.walk: the height of its wall walk.
@@ -34,12 +39,12 @@ export const FORT_KINDS = ['wall', 'tower', 'gate'];
 export function fort(o = {}) {
   const kind = o.kind || 'wall';
   if (!FORT_KINDS.includes(kind)) throw new Error(`gs.models.fort: no kind '${kind}' (try ${FORT_KINDS.join(', ')})`);
-  const { length = 12, height = 7, thick = 2.6, radius = 3, width = 3.4, roof = false, colour = o.color, seed = 0, wear: wr = {}, materials: own = null } = o;
-  const key = JSON.stringify([kind, length, height, thick, radius, width, roof, colour, seed, wr, own && Object.entries(own).map(([k, m]) => k + m.uuid)]);
+  const { length = 12, height = 7, thick = 2.6, radius = 3, width = 3.4, roof = false, style = null, colour = o.color, seed = 0, wear: wr = {}, materials: own = null } = o;
+  const key = JSON.stringify([kind, length, height, thick, radius, width, roof, style, colour, seed, wr, own && Object.entries(own).map(([k, m]) => k + m.uuid)]);
   let p = made.get(key);
   if (!p) {
     pause('Models');
-    p = make(kind, { length, height, thick, radius, width, roof, colour, seed, wr, own });
+    p = make(kind, { length, height, thick, radius, width, roof, style, colour, seed, wr, own });
     if (made.size >= 32 && !loading()) made.delete(made.keys().next().value);
     made.set(key, p); built();
   }
@@ -53,7 +58,7 @@ export function fort(o = {}) {
   return out;
 }
 
-function make(kind, { length: L, height: H, thick: T, radius: R, width: GW, roof, colour, seed, wr, own }) {
+function make(kind, { length: L, height: H, thick: T, radius: R, width: GW, roof, style, colour, seed, wr, own }) {
   const b = new Build(), r = rngOf(seed + 5), solid = [];
   // battlements along a line at height y: merlons across [x0, x1] at z, coped
   const crenel = (x0, x1, y, z, depth, along = 'x') => {
@@ -90,6 +95,36 @@ function make(kind, { length: L, height: H, thick: T, radius: R, width: GW, roof
     b.box('wall', L, .8, .35, [0, H + .14 + .4, -T / 2 + .17]); b.box('trim', L, .08, .42, [0, H + .98, -T / 2 + .17]);   // parapet inside
     solid.push({ at: [0, H / 2, 0], size: [L, H, T] });
     walk = H + .14;
+  } else if (kind === 'tower' && style === 'wizard') {
+    // a wizard's tower: a slender shaft with string courses, a balcony two thirds up, an overhanging top room with lit
+    // windows, a tall pointed roof with a little dormer spire, a gold finial; a door and lit slits round the shaft
+    const rad = R * .75, h = H + 4, top = h + 2.6, rr = rad * 1.16, A = (a, d) => [Math.sin(a) * d, Math.cos(a) * d];
+    b.add('wall', new CylinderGeometry(rad * .94, rad * 1.06, h, 32, 1), [0, h / 2, 0]);
+    b.add('wall', new CylinderGeometry(rad * 1.16, rad * 1.26, 1, 32, 1), [0, .5, 0]);
+    for (const y of [h * .3, h * .62]) b.add('trim', new CylinderGeometry(rad * (1.06 - .12 * y / h) + .1, rad * (1.06 - .12 * y / h) + .1, .22, 32, 1), [0, y, 0]);
+    const by = h * .62, br = rad * (1.06 - .12 * .62) + .9;   // the balcony: a ledge on corbels, a rail on posts
+    b.add('trim', new CylinderGeometry(br, br - .1, .2, 32, 1), [0, by + .11, 0]);
+    for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2, [x, z] = A(a, br - .55); b.box('trim', .22, .5, .9, [x, by - .2, z], [0, a, 0]); }
+    for (let i = 0; i < 20; i++) { const a = i / 20 * Math.PI * 2, [x, z] = A(a, br - .08); b.box('iron', .06, .8, .06, [x, by + .6, z]); }
+    b.add('iron', new TorusGeometry(br - .08, .045, 6, 48), [0, by + 1, 0], [Math.PI / 2, 0, 0]);
+    b.add('trim', new CylinderGeometry(rr + .05, rad * .92, .9, 32, 1), [0, h + .4, 0]);   // corbelling out to the top room
+    b.add('wall', new CylinderGeometry(rr, rr, top - h - .8, 32, 1), [0, (h + .8 + top) / 2, 0]);
+    b.add('trim', new CylinderGeometry(rr + .14, rr + .14, .25, 32, 1), [0, top + .1, 0]);
+    for (let i = 0; i < 5; i++) {   // the top room's windows: lit, arched, in dressed surrounds
+      const a = i / 5 * Math.PI * 2 + .3, y = h + 1.8, [x, z] = A(a, rr - .02), [x2, z2] = A(a, rr + .06);
+      b.box('glass', .62, 1, .12, [x, y, z], [0, a, 0]); b.add('glass', new CylinderGeometry(.31, .31, .12, 12, 1, false, 0, Math.PI), [x, y + .5, z], [Math.PI / 2, 0, a + Math.PI / 2]);
+      b.box('trim', .8, .12, .2, [x2, y - .56, z2], [0, a, 0]);
+    }
+    for (let i = 0; i < 6; i++) { const a = i * 2.1 + .7, y = h * (.2 + .11 * i), [x, z] = A(a, rad * (1.06 - .12 * y / h) - .01); b.box('glass', .2, .75, .1, [x, y, z], [0, a, 0]); }   // lit slits winding up
+    b.box('wood', 1.1, 2, .3, [0, 1.15, rad * 1.05]); b.add('wood', new CylinderGeometry(.55, .55, .3, 12, 1, false, 0, Math.PI), [0, 2.15, rad * 1.05], [Math.PI / 2, 0, Math.PI / 2]);   // the door, arched
+    b.add('trim', new CylinderGeometry(.75, .75, .2, 14, 1, false, 0, Math.PI), [0, 2.15, rad * 1.05 + .12], [Math.PI / 2, 0, Math.PI / 2]);
+    b.add('spire', new ConeGeometry(rr + .7, rr * 3, 32, 1), [0, top + .22 + rr * 1.5, 0]);
+    const [dx, dz] = A(.3 + Math.PI, rr * .62);   // a dormer spire on the roof's back
+    b.add('spire', new ConeGeometry(.5, 1.9, 12, 1), [dx, top + 1.9, dz]); b.box('wall', .7, .9, .7, [dx, top + .6, dz]);
+    b.add('gold', new SphereGeometry(.22, 12, 8), [0, top + .22 + rr * 3 + .1, 0]);
+    b.add('gold', new ConeGeometry(.08, .9, 8, 1), [0, top + .22 + rr * 3 + .65, 0]);
+    solid.push({ at: [0, h / 2, 0], size: [rad * 1.9, h, rad * 1.9] }, { at: [0, (h + top) / 2, 0], size: [rr * 1.9, top - h, rr * 1.9] });
+    walk = by + .21;
   } else if (kind === 'tower') {
     tower(0, 0, R, H + 3, roof);
     walk = H + 3.35;

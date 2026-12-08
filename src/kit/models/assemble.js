@@ -6,7 +6,7 @@
 // plus a compact 320-float [0..1] tensor schema (decodeSpec / encodeSpec) for on-device NPU/ONNX generation.
 // Kit use only: games reach assemble, decodeSpec, encodeSpec and ASSEMBLE_SCHEMA on gs.models.
 import { Box3, Color, Group, Mesh, Object3D, Quaternion, Vector3 } from 'three';
-import { NAMES, RECIPES } from './recipes.js';
+import { NET_NAMES, RECIPES } from './recipes.js';
 import { sculpt, resolveMat } from './sculpt.js';
 import { wear } from './wear.js';
 import { prop, PROP_NAMES } from './props.js';
@@ -96,7 +96,7 @@ export const ASSEMBLE_SCHEMA = Object.freeze({
   tensorSize: TENSOR_SIZE,
   domains: Object.freeze([...DOMAINS]),
   domainKinds: Object.freeze({ ...DOMAIN_KINDS }),
-  recipes: Object.freeze([...NAMES]),
+  recipes: Object.freeze([...NET_NAMES]),   // (the network's: a recipe only words pick is not in it)
   profiles: PROFILE_NAMES,
   primitiveKinds: Object.freeze([...PRIM_KINDS]),
   maskKinds: Object.freeze([...MASK_KINDS]),
@@ -164,8 +164,8 @@ export function decodeSpec(vec, o = {}) {
   for (let s = 0; s < matCount; s++) {
     const base = SLOTS_OFFSET + s * SLOT_STRIDE;
     const sType = SLOT_TYPES[Math.round(f(base) * (SLOT_TYPES.length - 1))];
-    const recA = NAMES[Math.round(f(base + 1) * (NAMES.length - 1))];
-    const recB = NAMES[Math.round(f(base + 2) * (NAMES.length - 1))];
+    const recA = NET_NAMES[Math.round(f(base + 1) * (NET_NAMES.length - 1))];
+    const recB = NET_NAMES[Math.round(f(base + 2) * (NET_NAMES.length - 1))];
     const maskKind = MASK_KINDS[Math.round(f(base + 3) * (MASK_KINDS.length - 1))];
     const maskScale = 1 + Math.round(f(base + 4) * 15);
     const contrast = Number(lerp(.04, .5, f(base + 5)).toFixed(3));
@@ -299,11 +299,11 @@ export function encodeSpec(spec = {}) {
   mats.forEach((entry, s) => {
     const base = SLOTS_OFFSET + s * SLOT_STRIDE;
     const encodeNode = (node, offsetRecipe, isB = false) => {
-      if (typeof node === 'string') { out[offsetRecipe] = Math.max(0, NAMES.indexOf(node)) / (NAMES.length - 1); return; }
+      if (typeof node === 'string') { out[offsetRecipe] = Math.max(0, NET_NAMES.indexOf(node)) / (NET_NAMES.length - 1); return; }
       const o = Array.isArray(node) ? (node[1] || {}) : (node && typeof node === 'object' ? node : null);
       const rName = Array.isArray(node) ? node[0] : o?.recipe;
       if (!rName) return;
-      out[offsetRecipe] = Math.max(0, NAMES.indexOf(rName)) / (NAMES.length - 1);
+      out[offsetRecipe] = Math.max(0, NET_NAMES.indexOf(rName)) / (NET_NAMES.length - 1);
       const primary = o.colour ?? o.color;
       const secondary = o.rune ?? o.emblem ?? o.stripe ?? o.deep ?? o.dark ?? o.vein ?? o.rust ?? o.under ?? (typeof o.glow === 'string' ? o.glow : undefined);
       if (isB) {
@@ -428,11 +428,14 @@ function areaOf(g) {
 const withColours = new WeakMap();   // (a part with vertex colours, its wear, keeps them on its new material)
 // a material that also takes the mesh's own colours (a copy, made once)
 const coloured = mat => { if (mat.vertexColors) return mat; let c = withColours.get(mat); if (!c) { c = lookCopy(mat, mat.clone()); c.vertexColors = true; withColours.set(mat, c); } return c; };   // (its looks kept: lookCopy)
-function applyReskin(root, matMap) {
+// two materials of one stuff, by their recipes (the woods are one: a builder's planks or bark are wood)
+const WOODY = /^(wood|planks|bark|palm)$/;
+const sameStuff = (a, b) => { const x = a?.userData?.recipe?.name, y = b?.userData?.recipe?.name; return typeof x === 'string' && typeof y === 'string' && WOODY.test(x) && WOODY.test(y); };
+function applyReskin(root, matMap, more = null) {
   if (!matMap) return;
   const meshes = []; root.traverse(o => { if (o.isMesh && !Array.isArray(o.material)) meshes.push(o); });
   // the main material: a builder's body by its name (a vehicle's paint, doors and all), or else what covers most of it
-  let main = null; const BODY = /^(paint|body|wall|hull)$/, bodies = new Set(meshes.filter(m => BODY.test(m.name)).map(m => m.material));
+  let main = null; const BODY = /^(paint|paint2|body|wall|hull|branches|wood|boards)$/, bodies = new Set(meshes.filter(m => BODY.test(m.name) || more?.test(m.name)).map(m => m.material));
   if (matMap.main && !bodies.size) {
     const by = new Map(); root.updateMatrixWorld(true);
     for (const m of meshes) { const s = new Vector3(); m.matrixWorld.decompose(_d, new Quaternion(), s); by.set(m.material, (by.get(m.material) || 0) + areaOf(m.geometry) * Math.abs(s.x * s.y)); }
@@ -442,6 +445,7 @@ function applyReskin(root, matMap) {
     const key = m.userData.materialSlot ?? m.name;
     let mat = (key !== '' && key !== undefined ? matMap[key] : undefined) ?? (matMap.main && (bodies.size ? bodies.has(m.material) : m.material === main) ? matMap.main : undefined) ?? matMap.default;
     if (!mat) continue;
+    if (mat === matMap.main && sameStuff(m.material, mat)) continue;   // (already of it: 'a wooden crate' keeps the crate's own planks)
     if (m.geometry.attributes.color) mat = coloured(mat);
     m.material = mat;
   }
@@ -528,7 +532,7 @@ export function assemble(spec, opts = {}, _depth = 0) {
       mesh.userData.materialSlot = 0;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
-      if (wr) wear(mesh, { split: false, ...(typeof wr === 'object' ? wr : {}) });
+      if (wr) wear(mesh, { split: false, shared: true, ...(typeof wr === 'object' ? wr : {}) });
       root.add(mesh);
       root.userData.slots = [0];
     } else root = built;
@@ -547,9 +551,12 @@ export function assemble(spec, opts = {}, _depth = 0) {
       root = creature({ like: kind || 'dog', ...opt, ...(matMap?.main ? { statue: true } : {}) });
       if (matMap?.main) { const mat = coloured(matMap.main); root.traverse(o => { if (o.isMesh && o.name.startsWith('creature')) o.material = Array.isArray(o.material) ? o.material.map(() => mat) : mat; }); }
     }
-    else if (domain === 'tree') root = tree(kind || 'oak', opt);
+    else if (domain === 'tree') {   // (made of a stuff, 'a stone tree': a statue of one, its leaves the stuff's colour)
+      root = tree(kind || 'oak', { ...opt, ...(matMap?.main?.userData?.recipe?.look?.colour && !domCol ? { colour: matMap.main.userData.recipe.look.colour } : {}) });
+    }
     else throw new Error(`gs.models.assemble: unknown domain '${domain}' (try ${DOMAINS.join(', ')})`);
-    if (matMap && domain !== 'building' && domain !== 'fort') applyReskin(root, matMap);
+    // (a vehicle made of a stuff: its plates, iron and timbers too, 'a locomotive made of wood' not an iron one with a wooden cab)
+    if (matMap && domain !== 'building' && domain !== 'fort') applyReskin(root, matMap, domain === 'vehicle' ? /^(plates|iron|steel|timber)$/ : null);
   }
 
   if (name) root.name = name;

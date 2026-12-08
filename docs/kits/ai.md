@@ -217,7 +217,7 @@ const { NavGrid } = gs.ai;
       for (let i = 0; i < w.steps; i++) nav.set(n.tx - w.d[0] * (i + 1), n.ty - w.d[1] * (i + 1), false);
 ```
 
-`src/games/door-committee.js` (Door Committee, Next Gen · Puzzle, 1341 lines):
+`src/games/door-committee.js` (Door Committee, Next Gen · Puzzle, 1340 lines):
 
 ```js
 const { Ready } = gs.rounds;

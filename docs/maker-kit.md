@@ -81,6 +81,7 @@ const { sounds } = gs.sound, { haptic } = gs.device, { Feel } = gs.effects;
 | Guns, recoil, health that comes back, explosions | `gs.combat` | [Action and adventure kits](#action-and-adventure-kits) |
 | Enemies that take cover, flank and call out | `gs.tactics` | [Action and adventure kits](#action-and-adventure-kits) |
 | Hang from ledges, shimmy, climb, swing on ropes | `gs.climb` | [Action and adventure kits](#action-and-adventure-kits) |
+| Free running (vault, slide across a car, climb over, slide under) and foot chases | `gs.climb` Runner, Flee | [Action and adventure kits](#action-and-adventure-kits) |
 | Run, aim, hang and climb poses on a 3D figure | `gs.poses` | [Action and adventure kits](#action-and-adventure-kits) |
 | Mission scripts, objectives, checkpoints | `gs.missions` | [Action and adventure kits](#action-and-adventure-kits) |
 | Jobs around an open world, a phone that rings with them, retry mid-city, the world saved in 8 KB | `gs.missions` `Jobs`, `Phone`, `WorldSave` | [Action and adventure kits](#action-and-adventure-kits) |
@@ -106,7 +107,7 @@ const { sounds } = gs.sound, { haptic } = gs.device, { Feel } = gs.effects;
 | Cloth, ropes, jelly to cut and squish; a simple liquid | `gs.soft` | [Worlds, craft, soft things, cards and menus](#worlds-craft-soft-things-cards-and-menus) |
 | Decks, hands, poker and blackjack maths; dice | `gs.cards` (pokersolver), `gs.dice` | [Worlds, craft, soft things, cards and menus](#worlds-craft-soft-things-cards-and-menus) |
 | A dictionary for word games | `gs.words` (SCOWL) | [Worlds, craft, soft things, cards and menus](#worlds-craft-soft-things-cards-and-menus) |
-| Menus, shops and HUD layout in your own look | `gs.ui` (Yoga) | [Worlds, craft, soft things, cards and menus](#worlds-craft-soft-things-cards-and-menus) |
+| Menus, shops and HUD layout in your own look; an on-screen keyboard | `gs.ui` (Yoga) | [Worlds, craft, soft things, cards and menus](#worlds-craft-soft-things-cards-and-menus) |
 | Hear a dog bark, a whistle, clapping; spoken commands | `gs.hear` (YAMNet, the phone's own speech) | [Hearing, doodles and the phone's AI](#hearing-doodles-and-the-phones-ai) |
 | Know what the player drew (sword, bridge, umbrella...) | `gs.doodle` | [Hearing, doodles and the phone's AI](#hearing-doodles-and-the-phones-ai) |
 | Lines that change every time (a shopkeeper, a riddle) | `gs.phoneai` (the phone's built-in AI) | [Hearing, doodles and the phone's AI](#hearing-doodles-and-the-phones-ai) |
@@ -2531,7 +2532,7 @@ who they are in (`stuck`; `gather(at)` picks them up). It returns `{ who, thing,
 'fire' | 'thunk' | 'flesh')`, and `'clang'`, `'parry'` and `'bash'` for blades and shields.
 
 **Weapons you can see** (`gs.models` and `gs.fx3d`, Next Gen): `gs.models.weapon('rifle')` is one made in code, our own
-designs, a few draws each (the old world's too: `sword`, `longsword`, `dagger`, `axe`, `mace`, `spear`, `staff`,
+designs, a few draws each (the old world's too: `sword`, `longsword`, `dagger`, `axe`, `mace`, `spear` (`style` `'lance'`, `'javelin'` or `'harpoon'`), `staff`,
 `shield` in `style` `'round'`, `'heater'` or `'kite'` painted in `finish`, `bow`, `arrow`, `quiver`; held with `Carry`), with `points` for the right hand's `grip`, the left hand's `fore`, the `muzzle`, `eject`,
 `sight` and `stock`. `weapon.wield(person)` puts it in the hands of a `gs.models.human`, a `gs.poses` person or a figure:
 each frame after `rig.update()`, `held.update(dt, { how, pitch, yaw })` holds it `'aim'` (a long gun's stock in the
@@ -2597,6 +2598,18 @@ go to `rig.play(m.pose, { at: m.at, fade: .06 })` (gs.poses has `guard`, `jab`, 
 `moves: SWINGS` with `weapon: { reach, damage }` for a bat, a pipe or a stick. `Brawler({ skill })` is a ready-made
 foe: `think(dt, me, foe)` gives `{ walk, face, attack, block, dodge }`: it closes in, circles, throws combos when you
 are open, blocks or steps out of what it sees coming no faster than a person, and backs off when hurt.
+`counter()` is a button of its own: it catches a blow coming at you while it is still starting and strikes back at once
+(unblockable; `m.tell`, 0..1, says how close each foe's blow is, to show a flash), and a press that catches nothing locks
+it for a moment, so mashing doesn't work. For a fight against several, `new Gang({ tokens: 2 })`, `gang.add(melee)` each
+foe and `gang.think(dt, me)` each frame (a Map of each foe's `{ walk, face, attack, block, dodge, counter }`): two attack
+at once, the rest circle round you at a distance, apart, and step in by turns, and they throw more of what lands on you
+(`gang.works`). `attack('grab')` takes hold through a guard: while holding, `light` knees, `heavy` throws
+(`throwDir`, or the way you face), `push` shoves them off; held, press anything to struggle free (`grip`). Both bodies'
+poses come from `m.pair`, and the kit keeps the one held in front of the holder by their `walk`. With `finishes` (a `Finishes`:
+your spots, or `city.finishSpots` for a street), `heavy` near a wall, a bin, a post, a parked car or a bench finishes the
+hold on it instead of throwing (`m.finishNear` says which, for a prompt): a knockout, cartoon style. `new Weapons()` holds what lies
+about (`city.streetWeapons()`): `take(m)` picks one up, it breaks after its `wear`, and a counter on an armed blow takes it
+off them (`m.takes = true` keeps it).
 
 Swords, axes, spears and shields: `new Melee(body, { weapon: 'sword', shield: true, armour: 'auto' })`. The weapon
 (`gs.fight.ARMS`: `sword`, `longsword`, `dagger`, `axe`, `mace`, `spear`, `staff`, and the bat and friends) brings its
@@ -2631,6 +2644,16 @@ pool's edge up to `climb` metres (.9) over the water pulls them out onto it (`'c
 with ripples splashes and leaves a wake by itself. Then `rig.play(swim.pose, { at: swim.at })` when there is one and
 face `swim.facing`. With no mover, move `{ x, y, z }` feet by `swim.vel`.
 
+**Free running and foot chases** (`gs.climb`): `new Runner({ things })` goes over, across, up and under what is in the
+way at a run. `things` are boxes `{ x, z, w, d, h, y0, turn }` (`(x, z, r) => city.runThings(x, z, r)` for a gs.city
+street). Each frame `run.update(dt, { x, z, yaw, speed }, runHeld)`: with the run held it takes what it meets, by the
+thing's top and how far across it is (`vault`, `hoodSlide` over a car's bonnet, `mantle` over a wall, `climbUp` onto
+something deep and a `drop` or `roll` off it, `slideUnder` a barrier); while `run.busy` it places the body (`run.pos`)
+and names the pose (`run.pose`, `run.at` for gs.poses), else your walker moves it and `run.steer` turns it round what is
+too high. `new Flee({ things })` is someone running from the player: `flee.think(dt, runaway, player)` gives
+`{ yaw, speed, free }` for the runaway's own Runner, the open way away from the player and over what is in it, sprinting
+while it has breath, then `tired` for a moment, `caught` within reach or `lost` far off.
+
 **Poses** (`gs.poses`, 3D): `figure()` builds a simple jointed person and `Rig` blends poses on it:
 idle, walk, run, sprint, crouch, sneak, aim, jump, fall, land, hang, shimmy, climb, swing, cover,
 punch, takedown, downed, wave, sit, in the water (`tread`, `swim`, `dive`, `diveDown`, `diveUp`, `wade`, `climbOut`), in cover with the back to the wall (`coverHighL`, `coverLowL` and their `R`
@@ -2654,6 +2677,19 @@ the game hold the phase itself, in step with a ladder or a cutscene. `gs.models.
 Every figure with arms and a head also knows nine gestures (`GESTURES`), each played once from standing at ease:
 `rig.play('nod')`, `shake`, `bow` (a hand to the chest), `shrug`, `point`, `cheer`, `laugh`, `think` (a hand to the
 cheek) and `beckon`; `rig.done` when it is over.
+
+**Motion matching** (`gs.poses.MotionMatch`): starts, stops and turns played from a library rather than blended. The
+library is the lifelike moves played along about forty courses a stick might ask for (starts and stops at a walk, a jog
+and a run, turns of 45 to 180 degrees either way, circles, speeding up and slowing down), each frame posed knowing the
+course ahead, with its steps really taken; it is made in code, once, the first time (about half a second: make it in
+`make()`). Ten times a second the frame that best fits is picked: where the person will be over the next 0.7 s (the
+controller's springs run on ahead), how fast they go and where their feet are and in their stride. A jump between frames
+is carried over and dies away in about a tenth of a second, and the feet stay put: a `gs.models.human` takes its own steps
+over the frames, any other rig has the feet the frame has down locked where they were put down.
+`const mm = new MotionMatch(person.rig)`, then each frame `const m = mm.step(dt, { x: stickX * 5, z: stickY * 5 })` (the
+velocity wanted, m/s), `person.position.set(m.x, 0, m.z); person.rotation.y = m.yaw; person.rig.update(dt, { speed: m.speed })`.
+`mm.stop()` hands the rig back to `play()`; `gs.poses.motionSpring.velocity / heading` are the same springs, for moving
+others the same way. It suits the people the player watches close up; a crowd keeps its baked walk.
 
 **Steps that are really taken** (`gs.models.human` people, by themselves): a walk is drawn for a body going
 straight ahead at the walk's own speed, and a game turns its people, starts and stops them and moves them a
@@ -2705,6 +2741,15 @@ along the slope and keep the point they stand on. A mood: `person.rig.manner.moo
 `null` for none), eased in over a second. A mood changes how a person walks at the speed you give, so slow a tired or
 limping person yourself. `rig.manner.amount = 0` leaves the walk as drawn.
 
+A temper of their own, from the seed: `person.rig.manner.temper` is `{ outgoing, nervy, tidy, warm, curious }`, each 0..1
+(.5 is the middle of people). An outgoing person walks more upright with the head
+up and the arms and hips swinging wider; a nervy one smaller, shoulders up, head down, each stride less like the last; a
+tidy one steadier. Standing, it sets how often they fidget (a nervy person about twice as often as a calm one) and which
+(hands and swallows when nervy, looks about when outgoing or curious, looks down when quiet), how quick their gestures
+are, and how fast they breathe at rest (12 to 18 a minute). Set some of it to change a character: `manner.temper = { nervy: .9 }`
+keeps the rest. A city's full people take theirs with their habits (`habitsOf`), so the nervy fold their arms more and
+the outgoing put their hands on their hips.
+
 **Momentum and follow-through** (`gs.models.human` people, by themselves): a body has weight. A new move begins
 at once and takes up what the body was doing: how far each joint was from where the new move has it, and how
 fast it was turning, die away smoothly in about the fade you ask for (`rig.play(name, { fade })`), so a limb in
@@ -2735,12 +2780,34 @@ so on), leather has its grain, and sleeves and trousers crease where the elbows 
 under the open sky by itself, `gs.outdoors` Marks splashes mud up the legs of someone it watches, and you can set
 any of it (`person.grime.wet = 1` after a fall in a river; `grime.clean()`). Wet dries and snow melts by themselves.
 
+**People on a town's pavements** (`human.street(seed)`): the options for one person dressed as people are today, the
+same person from the same seed on every phone: a real face, build and hair, a T-shirt or a hoodie worn loose over the
+waistband (a hoodie's hood lies on the back, drawstrings down the chest, a front pocket, ribbed cuffs and hem), a shirt
+or a blouse, jeans worn pale on the thighs and knees and stacked at the hem, or trousers, trainers or shoes, and often a
+jacket open over it (`outfit.jacket: { kind: 'denim' | 'leather' | 'bomber' | 'blazer', colour }`, with its own collar,
+buttons or zip line, pockets and hem). `human(human.street(7))`, or `human.street(7, { jacket: 1, sex: 'f' })`; any of
+human()'s options win. gs.city's pavements are twelve of them on a PC or a handheld, six with plain faces on a phone, and
+each passer-by, driver and stall keeper wears colours of their own over them (`human.streetWear(folk, seed)`: each garment
+from its own kind's colours, the hair a little lighter, darker or greyer; a gs.props.Crowd member's `wear`), the same each
+time they are seen: a full person standing in for one close up is dressed the same (`person.dress(wear)`).
+
 **Standing about** (`gs.models.human` people, by themselves, close up): a person fidgets now and then (shoulders
 rolled, the neck stretched, a look down, a sigh, a swallow, a hand shaken out, a look about), and the head follows
 the eyes a moment later (`person.face.look(point)`), the body too for something far round. A glance and back:
 `person.idle.notice(point)`; at noises and at things that hurry past: `idle.listen(noises)` (`gs.senses.Noises`),
 `idle.watch(thing)`. Gestures: `person.idle.gesture('nod')`, `'shake'`, `'shrug'`, `'wave'`, `'point'` (`{ at: [x, y, z] }`),
-`'hips'` and `'cross'` (held until `gesture(null)`). `idle.on = false` stops it; `idle.turn = 0` leaves the head to you.
+`'hips'` and `'cross'` (held until `gesture(null)`), and ways of standing about with the hands busy, held too: `'pocket'` (a hand in
+the front pocket), `'pockets'`, `'phone'` (looking at one), `'cup'` (held, sipped now and then) and `'watch'` (a look at it), with
+`{ side: 'L' }` for the other hand. `person.carry('phone' | 'cup' | 'tote' | 'shopping', { hand, colour })` puts a thing drawn in code
+in a hand (the fingers close round it, a bag hangs, a cup stays upright). `idle.on = false` stops it; `idle.turn = 0` leaves the head to you.
+
+**Acting what they say** (`gs.models.human` people, by themselves, close up): a line said through `person.face` (`face.say`,
+a cutscene step, a `gs.story` Talk line) is read for how it is meant (`gs.characters.readLine(text)`: its feeling, stressed
+words, a question, a doubt, a no, a yes, a hesitation) and acted as it is heard. The brows go up with the voice's pitch and on the
+stressed words (down in anger), and the head nods on stressed words, more as the voice gets louder. A question tilts the head,
+a doubt shrugs, a no shakes the head a little, and the line's feeling comes up on the face. The eyes leave the one spoken to
+now and then and come back. Someone whose eyes are on a speaker listens: they nod now and then, blink at phrase ends and show a
+little of the speaker's feeling. `person.act.on = false` turns it off; `person.act.amount` makes it bigger or smaller (1).
 
 **A live face** (`gs.models.human` people, by themselves): close up, a person blinks, and the eyes keep to a
 spot in the world while the head moves, as eyes do, and jump to a new one now and then or when the head has
@@ -2760,7 +2827,11 @@ the nose to the mouth deepens; young faces fold less deeply. And it looks:
 `face.look(point)` puts the eyes on a point in the world (`[x, y, z]` or `{ x, y, z }`) or on an `Object3D`,
 followed as it moves, each eye by itself, so they cross a little onto something close; `face.look(null)` lets
 them wander again. Eyes turn about 30 degrees to either side and less up and down, so turn the head yourself
-for more (`gs.characters.lookAt`); `face.yaw` and `face.pitch` say where they are turned. `face.wince()` screws
+for more (`gs.characters.lookAt`); `face.yaw` and `face.pitch` say where they are turned. They move as real eyes
+do: in quick jumps (a long one takes about a tenth of a second), with tiny jumps of under half a degree while they
+hold a point; looking at a person's head (or a person) they go from one of its eyes to the other and now and then
+to its mouth, and now and then away for a moment and back (more often while this person speaks). `face.scan = false`
+holds the very point instead. The lids go with the eyes: down as they look down, a little round as they look aside. `face.wince()` screws
 the eyes shut for a moment (`Reactions` does it at a blow). The eyes of someone lying on the ground close by
 themselves (the head lying over, low down): `face.awake = true` keeps them open (the wounded), `false` closes
 them wherever he is, `null` is as made. The head has bones for all of it (`bones.eyeL`, `lidL`, `lowLidL`, `browL`,
@@ -2844,7 +2915,10 @@ It directs people too: a step with `actor: mara` and `walk: { x, z }` (`speed`, 
 stops), `turn` (an angle or a point), `look` (a point or a thing; `null` lets the eyes go), `play: 'bow'` (a gesture
 or move), `mood: 'smile'` + `amount`, and `say` with `voice` (her own voice, the mouth moving to it). Update each
 rig once a frame with what the cutscene says it is doing: `person.rig.update(dt, cut.motion(person))`. `skip()`
-puts everyone where they were going.
+puts everyone where they were going. Two people talking: `talk([{ actor: mara, say, voice, who }, { actor: kade, say }, ...])`
+makes the steps. Each line is said to the other, eye to eye, and waits while it is said, with the next following by `gap`. Each
+has a shot ('two', then over the listener's shoulder; `shot: 'close'` on a line), kept to one side of the two, and
+`scene.shot.cut` is true on a cut's frame.
 
 **Quick-time prompts** (`gs.prompts`): `Prompts().start([{ kind: 'tap', x, y }, { kind: 'swipe', dir: 'left' },
 { kind: 'hold', hold: 1 }, { kind: 'mash', count: 8 }])` checks taps, swipes, holds and mashing in
@@ -2946,7 +3020,13 @@ of those. Then:
 - Every sound is **muffled by what stands between it and the ears**: quieter and duller behind a
   wall, more so behind a thick one, less through a doorway or round a corner (sound finds the way
   round). A `loop()` is checked again as it and the ears move, so an engine dulls as it passes behind
-  a barn and clears as it comes out. `muffled: true` or a number 0..1 still says so yourself, and
+  a barn and clears as it comes out.
+- **Sound bends round corners**, as real sound does (its waves are centimetres to metres long, so it
+  diffracts round doorways and pillars where light would leave a sharp shadow). A sound round a
+  corner is heard from the doorway or the corner it comes round, as far off as the way round is, and
+  its high notes are shadowed more than its deep ones by how far it bends (Maekawa's edge loss: a door
+  jamb 20 cm out of the way takes about 12 dB off at 500 Hz and 20 dB at 4 kHz). A pillar in the way
+  only dulls a sound a little. Through a wall with no way round, it stays where it is, muffled. `muffled: true` or a number 0..1 still says so yourself, and
   `muffled: false` leaves one sound clear (a voice in the player's own head).
 - **The place gets its own echo**: a few rays a frame feel out the walls and the roof round the ears,
   and effects and voices (never the music) ring like the place they are in: a cupboard, a hall, a
@@ -2954,13 +3034,16 @@ of those. Then:
   the player walks from one to the next.
 
 `ears.room` is what it has worked out (`{ size, walls, roof, enclosed, tail, wet, echo, delay }`),
-`ears.blocked(pos)` is how muffled a point is (0 clear to 1 behind a thick wall) and `ears.heard(pos)`
+`ears.blocked(pos)` is how muffled a point is (0 clear to 1 behind a thick wall), `ears.way(pos)` the whole
+answer (`{ k, edge, tilt, via, path, delta, wall }`: `via` the edge it bends round), `ears.heardFrom(pos)` where it
+seems to be, and `ears.heard(pos)`
 is quieter behind walls too, so subtitles and "you heard that" hints agree with the sound. Options:
 `hard` (0 carpet, snow and forest to 1 bare stone, default .6), `unit` (level units to a metre: 16 for
 a map of 16-pixel tiles a metre across), `rays` (4 a frame) and `auto: false` to read `ears.room` and
 set the echo yourself with `mixer.place({ tail, wet, echo, delay })`. Set `ears.level` again when the
-level is another one. The sums alone, with no audio, are `gs.sound.acoustics` (`caster`, `blocked`,
-`muffleOf`, `Room`). It costs a few rays a frame and one small search per sound behind a wall.
+level is another one. The sums alone, with no audio, are `gs.sound.acoustics` (`caster`, `blocked`, `bend`,
+`edgeLoss`, `muffleOf`, `Room`). It costs a few rays a frame and one small search per sound behind a wall (about 50
+to 70 rays, kept a quarter of a second for every sound from the same half metre).
 
 ```js
 const ears = new Ears({ level: world, hard: .8 });          // a stone keep
@@ -3078,6 +3161,18 @@ and stand a real `human()` in its place. Three hundred people and dogs walking i
 machine's software renderer: 750 draws and 29 ms of the engine's time a frame with a skeleton each, 42
 draws and 2.3 ms as a crowd (WebGL; 500 draws and 35 ms against 28 and 1.9 on WebGPU), for 370 KB of texture.
 
+**Each member in its own colours** (`wear`): a few sculpted people read as a whole town when each member wears other
+colours. Perception studies of crowds found that what gives clones away first is the colour of their clothes and their
+heads, not their shape or their walk, and open-world games (MetaHuman crowds' per-instance outfit data, Assassin's Creed
+Unity's palettes) hide a few dozen models this way. For a figure that is a `gs.models.human`, `add({ ..., wear })` takes
+`[top, legs, jacket, feet, hair]` (hex; `null` leaves a garment as it is; the hair also `'darker'`, `'lighter'` or `'grey'`),
+and `member.wear = [...]` changes it. Each point of a garment keeps its own shade (its creases, a pale knee on jeans, the
+light it was sculpted in) in the new colour; it costs four numbers a member and nothing a frame. `gs.models.human.streetWear(folk, seed)`
+draws a set from the colours each kind of garment comes in (a leather jacket stays a leather colour), the same for the
+same seed. For the one the player walks up to, `person.dress(wear)` puts the same colours on a full `human()`, so the
+member and the person standing in for it are the same person. gs.city dresses its pavements, its drivers and its full
+people so.
+
 ## Worlds, craft, soft things, cards and menus
 
 As everywhere in the kit, these work things out and your game decides how it all looks.
@@ -3164,6 +3259,22 @@ momentum, and moving focus with arrows or a controller (`key()`), and sends `tap
 and `back` events. `ui.each((node, box) => ...)` hands you every visible box with its state
 (`pressed`, `focused`, `press` for a bounce, your own `data`) and you paint it however your game
 looks. `wrap(c, text, width)` splits text into lines.
+
+**An on-screen keyboard** (`gs.ui.Keyboard`, ready at once): for a game where the player types a name, a word or a
+prompt for `gs.models.generate`. Give it a box in game units (`Keyboard.height(w)` is a good height for a width) and
+pass it your touches; it says which key a finger is on (the nearest one in its row when a fat finger lands between
+keys), types on release, repeats backspace while held, shifts once (twice: caps lock), has a page of numbers and
+marks, takes a real keyboard's keys from `key()`, and can offer up to three words over the keys
+(`suggest: text => words`). `next()` hands you each line entered once. `draw(c, { key, text, accent... })` paints it
+plainly in your colours, or `each(k => ...)` hands you every key to paint your own way.
+
+```js
+const { Keyboard } = gs.ui;
+reset() { kb = new Keyboard({ x: 0, y: H - 190, w: W, h: 190, enter: 'Make' }); }
+update(dt) { kb.update(dt); const said = kb.next(); if (said) make(said); }
+draw(c) { kb.draw(c, { key: '#3a3f4a', text: '#fff' }); }
+down(x, y, id) { kb.down(x, y, id); } move(x, y, p, id) { kb.move(x, y, id); } up(x, y, id) { kb.up(x, y, id); } key(k, d) { kb.key(k, d); }
+```
 
 ## Hearing, doodles and the phone's AI
 
@@ -3260,6 +3371,47 @@ const best = doodle.guess(strokes, { among })[0];       // best.yours: true when
   model's first twenty guesses of the 200. So a scribble can't be taught as a cat, though a ring can
   be taught as a clock. Only call it when the game knows what was drawn; never on every guess.
 
+**Talking with a character** (`gs.hear.Voice`, `Conversation`, `talkOver`). `Voice` listens on the device only: the
+phone's own recogniser, Chrome's on-device one, or, where neither is there, ours (`speech.js`: Silero VAD v5 hears when
+someone is talking, a 20M streaming Zipformer writes it down as they say it, both in a worker on the CPU through ONNX
+Runtime's WebAssembly; English only; about 30 MB of models from the games host the first time, then the browser's cache).
+`voice.by` says which ('phone', 'browser', 'model'); `voice.loading` is true while ours downloads. With `free: true`,
+`turn()` gives each finished thing said as `{ text, more, at }`.
+
+```js
+const { Voice, Conversation } = gs.hear;
+reset() { voice = new Voice({ free: true, words: ['pip'] }); talk = new Conversation({ voice, names: ['Pip'] }); }
+// a tap: talk.start()   (the mic, and the game's sound through the echo canceller)
+// when Pip starts a line: talk.saying(line); when it ends or is cut off: talk.said()
+update(dt) {
+  const e = talk.update(dt, { speaking: pip.speaking, thinking: waiting });
+  if (e.take) answer(e.take.text);          // their turn is over (more: true: the whole phrase, answer it instead)
+  if (e.stop) pip.hush();                   // they talked over Pip, or said "stop"
+  if (e.nod) pip.nod();                     // "mm-hm" while Pip talks: they are listening
+}
+```
+
+- **Its own voice in the mic.** In Chromium browsers the echo canceller only knows sound played through WebRTC, so a
+  character's Web Audio voice reaches the mic as if someone were talking. `talkOver()` plays the game's whole sound
+  through a WebRTC loop inside the page (nothing leaves the device) so the canceller takes it out; it switches on only
+  once sound is seen coming through, and back to the speakers if the loop stops (and at the end of a round). Safari and
+  iPhones are left alone: their system voice processing does it. The words it said lately are still left out of what is
+  heard (`OwnWords`), in case.
+- **When they have finished.** A pause is the end of their turn after 320 ms for a short whole answer ("yes", "top
+  left", the game's `quick` words), 1100 ms after "and", "um" or "the", 580 ms otherwise (`settleDelay`), times `pace()`.
+  Words taken as finished that then go on come again whole (`more: true`), and `stop: 'they went on'` takes the answer back.
+- **Talking over it.** A stop word ("wait", "hang on", its name) counts only when it is the player's; else two or more
+  words all theirs, or three or more that are half of what was heard (`isBargeIn`). "Yeah", "mm-hm", "oh wow" are
+  listening (`isBackchannel`): a nod, unless it had just asked something, when they answer it.
+- **On a phone with no echo cancelling** ours hears nothing while the character speaks and for 640 ms after; elsewhere it
+  only takes more to count as speech (a louder, surer voice) while the voice plays.
+
+**The beat of the room** (`gs.hear.Groove`): any music playing nearby, heard through the mic (opened with no echo
+cancelling, which would take out the game's own music). Onsets in a low and a high band, matched with themselves a beat
+later for every tempo from 70 to 180, and a comb for where the beats fall; a clock keeps the beat between estimates.
+`now(dt)` each frame gives `{ beat, phase, bpm, sure }` or null; `steady: 116` dances at a tempo of its own when it
+hears none; `onBeat(fn)`.
+
 **The phone's own AI** (`gs.phoneai.PhoneAI`): newer phones have a language model built in (Apple
 Intelligence on iPhone, Gemini Nano on Android, the browser's own on the web). Use it for flavour:
 a greeting, a taunt, a riddle that changes each time. Most phones don't have one, so every `ask` has
@@ -3309,6 +3461,14 @@ it for a place you know (`{ tail: 3.5, wet: .4 }` is a cathedral). It all goes b
 voices (no sound files; iPhone and Android speech, the browser's on the web). It returns a promise
 that ends when the line is said, dips the music while it talks, follows the player's mute and stops
 with the round. `stopTalking()`, `talking()`. Always show the words on screen too.
+
+**Singing**: `say('Twinkle twinkle little star', { sing: [[60, 0, .5], [60, .5, .5], [67, 1, .5], [67, 1.5, .5], [69, 2, .5], [69, 2.5, .5], [67, 3, 1]] })`
+sings the line with the built-in voice, one note (`[midi, at, len]`, seconds from the first) a syllable as
+`gs.sound.syllables(line)` counts them (more notes on the last syllable make a run). Each vowel is held for its note
+and moved to its pitch, the consonants kept as said, with a slide into each note and vibrato on long ones
+(`src/kit/sing.js`); the tune is moved whole octaves to where the voice speaks, so it stays in the band's key, and
+the music isn't dipped under it. Write a song's lines ahead with `prepare(line, { sing })`, then `say()` each when the
+tune's `pos` reaches its first note. Where there's no built-in voice the line is spoken instead.
 
 Give each character **a voice of their own**, cast from the voices the phone has:
 `say('Minuted.', { voice: 'woman' })`, `say("I'll have that back.", { voice: { kind: 'man', lang: ['en-AU', 'en-GB'], take: 1 } })`.
@@ -3417,6 +3577,14 @@ uses them), and `new World3D({ smooth: true })` moves its meshes between ticks j
 (aim the camera in `draw()` from the meshes then, so they agree). `gs.tick.rate`, `.on`, `.dt` and
 `.count` (ticks this round) are there too. Physics worlds take exactly one step per tick, so a round
 is the same on every phone.
+
+**Slow motion** is one clock the app keeps for every game: `gs.tick.slow(.25, { for: 2 })` slows the world to a
+quarter for two real seconds (eased in over `in`, .15 s, and out over `out`, .3 s; it returns `{ end(), on }`).
+`update(dt)` then gets real time times `gs.tick.scale`, so everything moved with dt slows together, physics, fights,
+people, particles and rain with it, and the effects' sound drops lower and duller (`sound: false` keeps it). What must
+keep up with the player (the camera, aim, a menu) uses `gs.tick.real`. A hit-stop for the whole world is
+`gs.tick.slow(0, { for: .05, in: 0, out: 0 })`. The ticks stay 60 a second with less world time each, so a replay
+slows exactly as it did; the round's end, or `gs.tick.unslow()`, puts it back.
 
 ## Music composer
 
@@ -4828,3 +4996,46 @@ update(dt) {
 - **From the saddle**: a blow's hit comes as a `strike` event, twice as hard at a full gallop as at a stand (a charge). `shoot(dir)` sends a `shoot` event.
 - `steerTo(x, z)` gives a stick that takes it somewhere: a companion's horse, or a horse led by the reins. `pack()` and `unpack()` keep where it is.
 - Without a World3D it keeps to `ground(x, z)`. `saddle: false` and `reins: false` leave the tack off, and `saddle: { colour, blanket }` colours it.
+
+## Props that feel alive, mirrors and a room's light
+
+**Springy props** (`gs.models.Springy`). A prop pops into being past full size and back, squashes as it is set down,
+stretches as it is picked up, rocks on its base when poked or brushed past, and swells a touch then twists away to
+nothing. Its shape sits in a group at the middle of its base (`flexFor(pivot, thing, size)`), so it squashes onto what it
+stands on. The springs are the camera kit's Spring, the same at any frame rate; a prop at rest costs nothing. `life(p, {
+still: true })` starts bring()'s own movements (breathing, a turning fan, a flag, a candle); at most `lights` of them
+light the scene at once, and `feel: { glow: { i, reach } }` tones that light for a small room.
+
+```js
+const pop = gs.models.Springy({ view: v, fx });
+const pivot = new THREE.Group(); gs.models.flexFor(pivot, thing, size); v.scene.add(pivot);
+pop.appear(pivot); pop.life(pivot, { still: true });
+update(dt) { pop.update(dt, [pivot]); }     // tap: pop.wobble(pivot); gone: pop.vanish(pivot, () => pivot.removeFromParent())
+```
+
+**What was made, in words** (`gs.models.describe(thing, words, { read })`): `short` ("a gold dragon") and `text`: its
+colours and materials as they show from outside (each face's colour where a ray from outside meets it, weighted by how
+much of it shows, so a car's seats don't name the car), its finish (metallic, glossy, glowing), its parts, its shape,
+and, with `read: generate.understood(words)`, what the maker could not make. It never names colours from `spec.suggested`
+(the network's guess at a builder's materials: a dull blue that made everything "steel blue"). `colourName(hex)` matches
+in OKLab, where equal steps look equal.
+
+**Surface grain** (`gs.models.surface(name, { repeat })`): limewash `plaster`, a woven `weave`, `brushed` metal and a
+potter's wheel's rings on glazed `ceramic`, as bump and roughness maps painted once in code, for a material of your own
+colour (`Object.assign(mat, gs.models.surface('plaster'))`).
+
+**An upright mirror** (`gs.hd.Mirror(glass, { hide })`): see the page ([kits/hd.md](kits/hd.md)). Traced in the view's
+own reflections where it ray traces them; else three's planar reflector with the oblique clip written for reversed
+depth, a second drawing of the scene every frame.
+
+**Floaties** (`gs.fx3d.Floaties(scene, { scale })`): hearts, a sleepy z, dizzy stars and a question mark, drawn in code,
+from a pool of sprites: `burst(at, { kind, n })`.
+
+**A background of sound** (`gs.sound.Ambience()`): rain, a fire with crackles, a café, waves, wind and a binaural beat,
+each 0..100, eased to; `AMBIENCE_PRESETS` for ready mixes.
+
+**Timed words** (`gs.rhythm.parseLrc(text)`, `lineAt(song, t)`): LRC lines with word times, `[offset:]` applied.
+
+**A room lit as it is outside** (`gs.sky.keysAt(keys, h)`, `dayPart`, `wmoWeather`, `lateness`): the game gives its light
+at a few heights of the sun and the kit mixes the two either side of `gs.real.sun().height`; `wmoWeather(code)` reads a
+forecast's code for an app that has one (games can't fetch).

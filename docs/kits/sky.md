@@ -4,6 +4,22 @@ Time of day, and weather that changes the world: rain, puddles, snow that settle
 
 `gs.sky` (`Sky` time of day, `Weather` rain/snow/storm; `new Weather(view, { level: world, ground: land.height })` changes the world too: rain and snow stop at roofs, the open ground gets wet and puddled and dries, snow settles and melts, floors indoors stay dry, water runs down walls and glass, drops land on the lens (`view.drops`); `watch(car)` throws spray off its tyres; `wetAt(p)`, `snowAt(p)`, `open(p)`).
 
+**A city's night.** Over a city a night sky is not black: the street lights light the air and the low clouds from below. A
+`Sky` with `cityGlow: { colour, amount, fill, ground }` (or a gs.city `City` on a Next Gen view, which gives its sky one by
+itself: `CITY_GLOW` in city.js, `glow: false` turns it off) warms the horizon and a little of the zenith with the glow, lifts
+the fill light by `fill` x night (so the streets between the lamps read dark blue, not black) and turns the fill from below
+warm, the lamps' bounce off the road; it grows with `night` and goes by day. On a physical dome it is added to the air's own
+colour (`glow` in the dome's shaders, sky.js and hd3d-gpu.js). Stars thin under it.
+
+**Rain that the lights catch.** On Next Gen the rain's streaks are lit (a rough standard material, so a lamp, a sign or a
+headlight shows in the drops near it and the ones in the dark are faint), thin, and soft at both ends (a 1 x 32 alpha
+picture, `streakTex()`), rather than unlit pale sticks. Toon and Console views keep the flat ones. Drops on the lens glint
+with the light behind them (`lens-drops.js`): bright in front of a lamp, hardly there against a dark wall.
+
+**Light that follows the real sun.** `keysAt(keys, gs.real.sun().height)` mixes a game's own light keys (its look at a few
+heights of the sun) to where the sun is now; `dayPart(h, morning)` names the part of the day; `wmoWeather(code)` reads a
+forecast's weather code (the app's to fetch: games can't); `lateness(hour)` says how late it is for a cosy evening.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
@@ -32,7 +48,11 @@ From `src/gamescroll.d.ts` (`SkyPart`), where every option and field is describe
   - `wetAt(p: Fx3dPos): number` How wet a spot is now, 0..1: 0 under a roof (slippery floors, footsteps that splash, a dog that shakes itself indoors).
   - `snowAt(p: Fx3dPos): number` How deep the snow lies at a spot, in metres: 0 under a roof (footprints, slower walking).
   - `watch<T>(thing: T, o?: { amount?: number; height?: number; wheels?: number[][] }): T` From now on this vehicle throws spray off its tyres while the road under it is wet (Next Gen): a mist that hangs behind it and drops flung off the tread, from about 4 m/s and all of it by 25.
-  - `unwatch(thing: Loose): WeatherPart` Stops watching a vehicle.
+  - `unwatch(thing: Loose): WeatherPart` Stops watching a vehicle or a person.
+- `keysAt(keys: [number, Record<string, string | number | Loose>][], h: number, into?: Record<string, Loose>): Record<string, Loose>` The light at the sun's height h (degrees), from keys [[height, { name: '#colour' | number }], ...]: the two either side mixed ('#' values as THREE.Color).
+- `dayPart(h: number, morning?: boolean): { label: string; night: number; stars: number }` The part of the day the sun's height makes it: label ('night', 'dawn', 'sunrise', 'golden hour', 'day'...), night 0..1, stars 0..1.
+- `wmoWeather(code: number, cloud?: number | null): { cloud: number; rain: number; snow: number; fog: number; storm: boolean }` The weather from a forecast's WMO code: cloud, rain, snow, fog 0..1, storm.
+- `lateness(hour: number): number` How late it is for a cosy evening, 0..1, from the hour (0..24).
 
 ## From the maker kit
 
@@ -147,11 +167,11 @@ weather.set('snow');                                    // it starts to settle; 
   water runs down walls only as a look (it does not drip off eaves or gather at a wall's foot), and nothing
   piles up on things that move.
 
-More in docs/maker-kit.md: "Ground that takes marks", "A yard, a street or a square to stand on", "Towns that live".
+More in docs/maker-kit.md: "Ground that takes marks", "A yard, a street or a square to stand on", "Towns that live", "Props that feel alive, mirrors and a room's light".
 
 ## In real games
 
-3 games use it (`node scripts/examples.mjs gs.sky` lists them). The shortest:
+5 games use it (`node scripts/examples.mjs gs.sky` lists them). The shortest:
 
 `src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 223 lines):
 
@@ -166,12 +186,16 @@ const { Sky } = gs.sky;
       city.update(dt, _p); sky.update(dt);
 ```
 
-`src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
+`src/games/forge.js` (Forge, ground, 793 lines):
 
 ```js
-const { Regions } = gs.regions;
-const { Sky, Weather } = gs.sky;
+const { Voice } = gs.hear;
+const { Sky } = gs.sky;
 // …
-      // (one sky and one weather for the world, which every card of this game shares: a second card used to add its own dome)
-      if (!WD.sky) { WD.sky = new Sky(WD.v, { time: MOODS.m1.time, tilt: MOODS.m1.tilt, stars: 300, sun: WD.sl, day: DAY_CLEAR, clouds: MOODS.m1.cloud
+  light = sun('#ffcf9a', 3, 16, sunDir.toArray()); light.softShadows(2); v.scene.add(light, light.target); v.onTier(T => light.setTier(T));
+  sky = new Sky(v, { time: SUN_TIME, tilt: SUN_TILT, speed: 0, stars: 0, physical: true, clouds: .35, gap: .55, env: true, fog: false, light: false, s
+  sky.update(0);
+// …
+      feel.update(dt); kb.update(dt);
+      land.update(dt, v.cam); sky.update(dt);
 ```

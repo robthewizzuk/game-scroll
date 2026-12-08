@@ -4,6 +4,21 @@ The fixed 60 Hz tick: how far between ticks a frame is, and smooth mixing for dr
 
 `gs.tick` (games with `tick: 60`): `alpha` (also `draw(c, alpha)`), `mix(before, now)`, `turn`, `rate`, `count`; Physics `sx`/`sy`/`sangle`, `World3D({ smooth: true })`.
 
+**Slow motion is one clock, for every game** (with or without a tick). `gs.tick.slow(.25, { for: 2 })` slows the
+world to a quarter for two real seconds, eased in over `in` (.15 s) and out over `out` (.3 s); it returns
+`{ end(), on }`, and the round's end clears it. The app hands `update(dt)` real time times `gs.tick.scale`, so
+everything moved with that dt slows together: physics (smaller steps, not fewer), fights (`gs.fight` counts its
+frames in dt), people, particles, rain, cars, timers. The sound follows: effects started in slow motion play lower
+and longer and the mix is dulled (not the music's notes or voices; `sound: false` keeps it as it is).
+
+- What should keep up with the player (the camera, aim, a menu, a HUD timer that counts real seconds) uses
+  `gs.tick.real`, this update's seconds before slowing. `gs.tick.world` is world seconds this round.
+- A hit-stop for the whole world: `gs.tick.slow(0, { for: .05, in: 0, out: 0 })` holds three ticks.
+- Several slows at once: the slowest wins; `gs.tick.unslow()` ends them all at once.
+- The ticks stay 60 a second, each with less world time: the same input replays the same slow motion.
+- Kits: `onScale(fn)` in `src/kit/tick.js` hears the scale change (sound.js uses it); the playtester steps through
+  `clockStep(card, h)` as the app does.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
@@ -17,6 +32,12 @@ From `src/gamescroll.d.ts` (`TickPart`), where every option and field is describ
 - `readonly count: number` Ticks since the round started.
 - `mix(before: number, now: number, alpha?: number): number`
 - `turn(before: number, now: number, alpha?: number): number`
+- `readonly scale: number` How fast the game's world runs now: 1 normally, less in slow motion (0 holds it still).
+- `readonly real: number` This update's real seconds, before slowing: for what keeps up with the player in slow motion (the camera, aim, a menu).
+- `readonly world: number` World seconds since the round started (slowed with the world).
+- `readonly slowed: boolean` True while any slow is on.
+- `slow(k?: number, o?: { for?: number; in?: number; out?: number; sound?: boolean }): { end(): void; readonly on: boolean }` One clock for slow motion: slows the game's world to `k` of its speed (0..1; 0 a hit-stop) for `for` real seconds (default Infinity: until end()), eased in over `in` (.15) and out over `out` (.3).
+- `unslow(): void` Back to full speed at once, every slow ended.
 
 ## From the maker kit
 
@@ -39,6 +60,14 @@ uses them), and `new World3D({ smooth: true })` moves its meshes between ticks j
 (aim the camera in `draw()` from the meshes then, so they agree). `gs.tick.rate`, `.on`, `.dt` and
 `.count` (ticks this round) are there too. Physics worlds take exactly one step per tick, so a round
 is the same on every phone.
+
+**Slow motion** is one clock the app keeps for every game: `gs.tick.slow(.25, { for: 2 })` slows the world to a
+quarter for two real seconds (eased in over `in`, .15 s, and out over `out`, .3 s; it returns `{ end(), on }`).
+`update(dt)` then gets real time times `gs.tick.scale`, so everything moved with dt slows together, physics, fights,
+people, particles and rain with it, and the effects' sound drops lower and duller (`sound: false` keeps it). What must
+keep up with the player (the camera, aim, a menu) uses `gs.tick.real`. A hit-stop for the whole world is
+`gs.tick.slow(0, { for: .05, in: 0, out: 0 })`. The ticks stay 60 a second with less world time each, so a replay
+slows exactly as it did; the round's end, or `gs.tick.unslow()`, puts it back.
 
 ## In real games
 

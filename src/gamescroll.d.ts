@@ -209,6 +209,11 @@ export interface SoundPart {
   MOODS: Record<string, Loose>;
   /** The styles compose() writes in (their patterns and instruments, read only). */
   STYLES: Record<MusicStyle, Loose>;
+  /** A background to mix, made in code: rain, fire (with crackles), cafe, waves, wind, binaural (a beat between the ears, for headphones). mix({ rain: 60 }) sets layers 0..100 and eases to them; preset(name); stop(). Nothing plays while all are 0. */
+  Ambience: new () => { readonly active: boolean; readonly levels: Record<string, number>; readonly binauralMode: string; mix(layers?: Partial<Record<'rain' | 'fire' | 'cafe' | 'waves' | 'wind' | 'binaural', number>>, mode?: string | null): string; preset(name: string): boolean; stop(): void; summary(): string };
+  readonly AMBIENCE_LAYERS: readonly string[];
+  readonly AMBIENCE_PRESETS: Readonly<Record<string, { label: string; layers: Record<string, number>; binauralMode?: string }>>;
+  readonly BINAURAL_MODES: Readonly<Record<string, { base: number; beat: number; label: string }>>;
   /**
    * A car radio: stations of original songs from compose(), each with a made-up DJ who talks between songs
    * (say()), adverts, idents and the game's own news. Stations carry on while you listen to another. Inside the
@@ -275,6 +280,10 @@ export interface SoundPart {
     readonly room: SoundPlace | null;
     /** How much the level keeps a sound at p from the ears: 0 nothing in the way .. 1 behind a thick wall (0 without a level). */
     blocked(p: { x: number; y: number; z?: number }): number;
+    /** The way a sound at p reaches the ears (acoustics.bend): round a doorway or a corner, via is the edge it bends round. */
+    way(p: { x: number; y: number; z?: number }): SoundWay;
+    /** Where a sound at p seems to be (the panner's place): where it is, or round a corner, along the way to the edge it bends round and as far off as the way round is. */
+    heardFrom(p: { x: number; y: number; z?: number }, w?: SoundWay): { x: number; y: number; z: number };
     /** muffled: true (behind a wall, as you say), or 0..1, says so yourself; false leaves it clear; left out, the level decides. */
     tone(f: number | string, p: { x: number; y: number; z?: number }, o?: Loose): Loose; noise(len: number, p: { x: number; y: number; z?: number }, o?: Loose): Loose; zzfx(p: { x: number; y: number; z?: number }, ...params: (number | undefined)[]): Loose;
     play(name: string, p: { x: number; y: number; z?: number }, pitch?: number, o?: { muffled?: boolean | number }): Loose;
@@ -299,7 +308,11 @@ export interface SoundPart {
    */
   acoustics: {
     caster(level: SoundLevel | null, o?: { flat?: boolean }): SoundCast | null;
-    blocked(cast: SoundCast | null, ear: { x: number; y: number; z?: number }, source: { x: number; y: number; z?: number }, o?: { spread?: number; thick?: number; flat?: boolean }): number;
+    blocked(cast: SoundCast | null, ear: { x: number; y: number; z?: number }, source: { x: number; y: number; z?: number }, o?: { spread?: number; thick?: number; flat?: boolean; unit?: number }): number;
+    /** blocked()'s whole answer: through the wall, or bent round an edge (a doorway, a corner, a pillar) when that way is louder. */
+    bend(cast: SoundCast | null, ear: { x: number; y: number; z?: number }, source: { x: number; y: number; z?: number }, o?: { spread?: number; thick?: number; flat?: boolean; unit?: number }): SoundWay;
+    /** dB an edge takes off a sound at hz that bends round it, delta metres further than the straight line (Maekawa: deep notes bend, high ones are shadowed). */
+    edgeLoss(delta: number, hz: number): number;
     muffleOf(amount: number): { gain: number; hz: number };
     Room: new (o?: { far?: number; hard?: number; flat?: boolean; roof?: number; unit?: number }) => { probe(cast: SoundCast | null, ear: { x: number; y: number; z?: number }, n?: number): Loose; read(): SoundPlace; clear(): Loose; readonly known: boolean };
   };
@@ -367,14 +380,21 @@ export interface SoundPart {
    * is. breaths (0..1): how loud the built-in voice's added breaths are (0: none; through a radio or phone fx, none).
    * An answer (after) to a line still being said waits for it, then comes in as people take turns (about a fifth of a
    * second later; now and then a short or heated answer a moment before it ends).
+   * The promise's heard(): the mouth for this line as the listener hears it now, from its sound (built-in voice, shaped
+   * lines), or null where the kit doesn't play its sound (the phone's own voice: onWord is all there is). Face.say uses it.
+   * sing: the line sung on a tune with the built-in voice, each syllable held on its note ([midi, at, len] a syllable, as
+   * syllables() counts them; more notes on the last syllable: a run), the tune moved whole octaves to the voice; the music
+   * isn't dipped under it. prepare() it, then say() it on the beat. Where there is no built-in voice it is said.
    */
-  say(text: string | SayPart[], o?: { pitch?: number; rate?: number; volume?: number; lang?: string | string[]; voice?: SayVoice | null; onWord?: (at: number) => void; size?: number | null; fx?: SayFx | null; respell?: Record<string, string> | null; lively?: number | null; fresh?: boolean; casual?: number; after?: SayAfter | null; mood?: SayMood | null; take?: number | null; effort?: number | null; breaths?: number | null; sounds?: boolean }): Promise<boolean>;
+  say(text: string | SayPart[], o?: SayOptions): SaidLine;
+  /** A line's syllables as say({ sing }) counts them, one note each: { text (its letters, to light up as sung), word, at, end (in the line) }. */
+  syllables(text: string): Array<{ text: string; word: number; at: number; end: number }>;
   /**
    * Writes a line to sound ahead of time with the built-in voice, so a say() with the same words and options starts at once (a
    * cutscene's next lines while this one plays; a Cutscene does its actors' lines itself). Resolves true once written, false
    * where there is no built-in voice (then say() works as usual). Never stops the line being said, and is written after it.
    */
-  prepare(text: string | SayPart[], o?: { pitch?: number; rate?: number; volume?: number; lang?: string | string[]; voice?: SayVoice | null; size?: number | null; fx?: SayFx | null; respell?: Record<string, string> | null; lively?: number | null; casual?: number; after?: SayAfter | null; mood?: SayMood | null; take?: number | null; effort?: number | null; breaths?: number | null; sounds?: boolean }): Promise<boolean>;
+  prepare(text: string | SayPart[], o?: { pitch?: number; rate?: number; volume?: number; lang?: string | string[]; voice?: SayVoice | null; size?: number | null; fx?: SayFx | null; respell?: Record<string, string> | null; lively?: number | null; casual?: number; after?: SayAfter | null; mood?: SayMood | null; take?: number | null; effort?: number | null; breaths?: number | null; sounds?: boolean; sing?: SayTune | null }): Promise<boolean>;
   /** The voices this phone has to cast from (joke voices left out). kind is null when the phone doesn't say. */
   voices(): Promise<{ name: string; lang: string; kind: 'woman' | 'man' | null }[]>;
   stopTalking(): void;
@@ -431,6 +451,13 @@ export type SoundLevel = { ray(...a: Loose[]): Loose } | { sees(...a: Loose[]): 
 export type SoundCast = (from: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, max: number) => number;
 /** A place as it sounds: size (metres to the walls on average), walls and roof (0..1 closed), enclosed (0 open country .. 1 shut in), tail (seconds the echo rings), wet (0..1 how much), echo and delay (a slap back off far walls outdoors). */
 export interface SoundPlace { size: number; walls: number; roof: number; enclosed: number; tail: number; wet: number; echo: number; delay: number }
+/**
+ * The way a sound reaches the ears (gs.sound.acoustics.bend). k: 0 clear .. 1 as muffled as behind a thick wall; via: the
+ * edge it bends round (a doorway, a corner, a pillar), or null through a wall or in plain sight; path: the level's units
+ * along the way it is heard; delta: metres further than the straight line; edge: the k of the bend alone (without the
+ * longer way's spreading); tilt: dB more lost at 4 kHz than at 500 Hz; wall: the wall's thickness on the straight line.
+ */
+export interface SoundWay { k: number; edge: number; tilt: number; via: { x: number; y: number; z: number } | null; path: number; delta: number; wall: number }
 /** A character's voice for gs.sound.say: a kind, or which accents to try, which take of that kind, and voices to prefer by name. */
 export type SayVoice = 'woman' | 'man' | 'any' | { kind?: 'woman' | 'man' | 'any'; lang?: string | string[]; take?: number; like?: string | string[] };
 /** One part of a spoken line: words, a pause in seconds, or words with their own delivery. */
@@ -1511,6 +1538,24 @@ export interface TickPart {
   readonly count: number;
   mix(before: number, now: number, alpha?: number): number;
   turn(before: number, now: number, alpha?: number): number;
+  /** How fast the game's world runs now: 1 normally, less in slow motion (0 holds it still). update(dt) gets real time times this. */
+  readonly scale: number;
+  /** This update's real seconds, before slowing: for what keeps up with the player in slow motion (the camera, aim, a menu). */
+  readonly real: number;
+  /** World seconds since the round started (slowed with the world). */
+  readonly world: number;
+  /** True while any slow is on. */
+  readonly slowed: boolean;
+  /**
+   * One clock for slow motion: slows the game's world to `k` of its speed (0..1; 0 a hit-stop) for `for` real seconds
+   * (default Infinity: until end()), eased in over `in` (.15) and out over `out` (.3). Everything the game moves with
+   * dt slows with it (physics, fights, people, particles, rain) and the sound drops lower and duller (sound: false
+   * keeps it). Several at once: the slowest wins. Ticks stay 60 a second (smaller steps, not fewer), so replays slow
+   * exactly. The round's end clears them.
+   */
+  slow(k?: number, o?: { for?: number; in?: number; out?: number; sound?: boolean }): { end(): void; readonly on: boolean };
+  /** Back to full speed at once, every slow ended. */
+  unslow(): void;
 }
 export interface PrefsPart { readonly reduceMotion: boolean; /** 1 normally, smaller with Reduce motion: scale your own shakes and flashes by it. */ readonly motion: number }
 
@@ -1694,8 +1739,8 @@ export interface ToonPart {
   figure(o?: { h?: number; body?: string; skin?: string; legs?: string; shoes?: string; hair?: string | null; eyes?: string | null }): Loose & { rig: RigT };
 }
 /** An HDView's extras for the ray-traced look: v.reflect(...meshes) (reflections on shiny things; on the best phones they are ray traced on WebGPU, so a floor shows what is above the screen or behind the camera, and Ray Regeneration makes the rays into a full-size picture from the frames before, with nothing to set: smooth mirror edges and a real blur on rough surfaces; mesh.userData.moves = true for a thing that will move, mesh.userData.noTrace = true keeps one out of reflections), v.mirror(...meshes, { y }) (flat ground whose puddles mirror what stands round them, upside down, bent by ripples and blurred where the water is rough: on phones without ray traced reflections, medium tier up, while something is wet; gs.outdoors.Ground does it for its ground; __hd.mirror = false turns it off, __hd.info.mirror says what it drew), v.contact({ y, size }) (soft contact shadows) (mesh.userData.noAO = true keeps a mesh out of ambient occlusion), v.faceLight(person | null, { strength, colour, side, up }) (a soft fill light on a person's face from beside the camera for close-ups: call it once in make(); another person moves it, null dims it; returns the light). */
-/** HDView extras: v.lampLights(range) once, then v.placeLamps(spots, x, y, z, t) each frame (the nearest of many lamps get real lights, the rest only glow; spots: [{ x, y, z, col, i, flick, reach, dir: [x, y, z] (a spot light shining that way), angle (its half width, radians), soft (0..1, its edge), shadow: true (it casts shadows: the nearest few by quality, from one shared atlas on WebGPU, redrawn only when something they see moves), shape: 'headlamp' | 'window' | 'blinds' | 'cage' | 'leaves' | 'grille' | 'stained' | 'bars' (a light shape drawn in code that it shines through), near (metres from the lamp its shadow starts), tube: [x, y, z] (a neon tube's far end), rect: { w, h, normal } (a lit sign's face), picture (a sign's canvas or CanvasTexture that it lights with: a TV, a video wall, a stained window), live: true (a canvas redrawn every frame; a texture is read again when its version moves on) }]; v.lampShadows: { slots, drawn, waiting } last frame), v.flash(x, y, z, { col, i, reach, life, decay, keep, flicker }) or v.flash(point, o) (a short-lived light among the lamps, first in line: a muzzle flash, an explosion, sparks; keep: true stays until f.stop(), flicker 0..1 wavers; returns { at(x, y, z), stop(), on }; gs.fx3d fire/boom/sparks, GPUParticles bursts with flash and gs.gas bursts make theirs by themselves), v.wantFlashes() (in make(): WebGL's light for flashes made from the start), v.lightAt(x, y, z) ([r, g, b]: the lamps' and flashes' light at a point, for things you light yourself; soft particles take it by themselves; __hd.effectLights = false turns flashes, lamp-lit particles and gs.gas's sun shadow off), v.decal(mesh, point, normal, { size, colour, paint, life }) (gs.hd.mark(kind, o) gives ready-made ones: v.decal(mesh, p, n, gs.hd.mark('rust'))), v.clearDecals(), v.caustics(thing, { tint, shade, strength, focus, every }) (the light a glass, a bottle, a vase or a jug of water throws on what it stands on: a tinted shadow, darker at its rim, and the light its round body gathers into a bright patch along it; both backends, follows v.sun and the thing, fades where the sun doesn't reach; the thing's own shadow goes off; returns { dispose() }), v.look('rainy dusk' | 'golden hour' | 'overcast' | 'night rain' | 'fog', o) (a whole mood in one line: sky colour and fill light, the sun's colour, strength and height, air with wet and the world's variation, grade and film look table, glare, shafts, beams, bloom, exposure and the eye, lens flare and dirt, a film finish, and a gs.sky.Weather already made for the view set raining or dry; o changes any of it, { sun: false } keeps your sun), v.bakeLight(at, { radius, strength }) (light probes, blended by v.probeAt or the camera), v.bakeLight({ box, spacing, most, maps, mapSize, rays, reach, bounce, wait }) (baked light for a whole level: the phone works out the still scenery's light itself the first time it is played, in background workers while the loading screen builds the shaders, keeps it on the phone tile by tile and reads it back after: light probes over box (the sky's and the sun's light bounced off what is round each spot, added to the view's hemisphere light; people and vehicles moving through take it up) and light maps in the aoMap of maps (big still meshes with UVs, like Land's ground: how much sky each texel sees); on WebGPU only where the chip lets a material read more than 16 pictures; the sun, shadows, lamps and moving things stay live; a sun that moves is traced again, things that move are left out and the tiles round them baked again; call once in make() after the level's view is made; returns { progress, rebake(), remove() }; __hd.baked = false hides it), v.clearProbes(), v.bounce(box, { spacing, bounces, size }) (bounce light from a probe grid; returns { bake(), remove() }), v.clearBounce(), v.room(box, { size, strength, meshes }) (box-projected room reflections; returns { bake(), remove() }), v.detail(meshes, { px } | false) (cluster detail, a Nanite-style level of detail: big meshes of 8,000 triangles or more (still or moving, sets of copies, several materials, cut-outs, skinned and morphing) are drawn in clusters by themselves, each part only as finely as shows; this asks for it on smaller meshes from 2,000 triangles, sets how many pixels the simpler parts may be out by, or with false draws them whole; also mesh.userData.detail = true | px | false), occlusion culling by itself (what is fully hidden behind other things is left out of the frame, found from the last frame's own depth with nothing to list; mesh.userData.noOcclude = true always draws a mesh, v.autoOcclude = false stops it for the view; v.occluders(boxes | null, { max, w }) adds big solid boxes of your own { x0, x1, y0, y1, z0, z1 }, Box3s or box meshes; v.occlusion.stats), v.shafts = 0..2 (sun shafts), v.upscaler = 'sgsr1' (one-frame upscaling instead of Snapdragon GSR 2), v.focus = { at, range, depth, blur } | null (depth of field, high and ultra), v.lens = Lens | null (a camera like a real lens: depth of field from the f-stop, focal length and focus, round or bladed bokeh discs on WebGPU, focus pulls and autofocus, exposure in stops from f-stop, shutter and ISO or iso 'auto'; v.lens.at is where it is focused now; high and ultra for the blur), v.beams = { light, density, far, glow, strength, steps } | null (volumetric light: sun or spot beams through shadows, high and ultra), v.motionBlur = { amount, max, sharp, objects } | null (motion blur, high and ultra: the camera's move, and on WebGPU each thing's own; objects: false for the camera only), v.cut() (the camera jumped somewhere new: the upscaler, motion blur and the effects spread over frames start fresh), v.aimNow(fn) (does nothing now: it pointed the frames that frame generation made, which the engine no longer has; kept so a game that calls it still runs), v.precompile() (a promise: compiles the shaders of things added since, like a new floor, in the background; fade back in when it resolves), v.shadersLeft (how many things' shaders are still being built in the background: hidden things and what is behind the camera are built over a view's first frames), things needing a new shader mid-round wait hidden a frame or two while it builds in the background (mesh.userData.noHold = true draws at once), sun().fit(view, { far, near }) (near: a sharp shadow cascade over the first metres), sun().softShadows(deg = 2) (soft shadows that stay sharp where things touch: PCSS on WebGPU; deg is the sun's width in the sky), v.contactShadows = true | false | { length, thickness, out } (WebGPU: short rays towards the sun through the depth picture, so cups, fingers and noses throw shadows the sun's map is too coarse for; on by itself at ultra), v.farShadows = true | false | { size, px, tiles, reach } (WebGPU: shadows past the sun map's box, from a map of heights round the camera; crowds' far members throw capsule shadows instead of being drawn into the sun's map by themselves: __hd.capsules = false keeps them in it, __hd.sunMask = false turns all three off), v.tone = 'aces' | 'neutral' | 'agx' (three.js's tone mappers: ACES the default film look, Neutral true colours, AgX soft bright hues), v.flare = true | { strength, threshold, spacing, fade, tint, dirt } (lens flare ghosts and lens dirt), v.film = true | 'film' | 'anamorphic' | 'old' | { halation, grain, grainSize, grainColour, fringe, streaks, streakLength, flicker, halationTint, streakTint } (a film camera's finish: halation round bright things, grain that follows the brightness in clumps with a touch of colour, lens fringing, anamorphic streaks, flicker; halation and streaks need bloom; off by default), v.oit = true (WebGPU: order-independent transparency, see-through things blend right in any order), v.liveBounce = 'screen' | 'voxel' | 'traced' | { kind, strength, res, box, spacing, rays, batch } | null (WebGPU, high and ultra: bounce light worked out every frame, following a moving sun or lamps; 'screen' is three's SSGI, 'voxel' three's VXGI, which also counts walls off screen, 'traced' a grid of probes relit by rays through the ray traced reflections' copy of the level, where those run: over box, or following the camera), v.farWorld = true | { from, every, res, slack } | null (WebGPU: what is still and at least from metres off (150) drawn into four pictures round the camera, one redrawn every `every` frames, and shown from them while the camera keeps within slack metres and doesn't zoom in; near and moving things stay live; mesh.userData.noFar = true keeps one live, userData.hollow = r: nothing within r metres of its middle; HD.info.far), v.levelChanged() (the level's big still pieces changed: voxel bounce light rebuilds its picture of them), v.fog3d = { density, height, falloff, far, colour, glow, ambient, strength, noise, wind, lamps } | null (WebGPU, high and ultra: froxel fog lit by the sun through its shadows and by nearby lamps; WebGL keeps the view's plain fog), v.lut = 'film' | 'bleach' | 'noir' | 'sepia' | 'warm' | 'cold' | 'faded' | 'vivid' | 'night' | ((r, g, b) => [r, g, b]) | cubeFileText | null and v.lutAmount 0..1 (a colour look on the finished picture), v.autoExposure = true | { amount, min, max, speed, darken, key } (the eye adapts to dark and bright places, from how the scene looked when turned on; v.eye = null re-measures), v.drops (rain on the lens: drops that land on the camera's glass while it rains and it looks out under the open sky, each bending what is behind it, and the big ones running down; a gs.sky.Weather lands them by itself, its lens: false keeps the lens dry; v.drops.add(x, y, r) a splash of your own, x and y 0..1 across and up the screen, r a part of the screen's height; v.drops.clear() wipes the lens; v.drops.count), v.shadowsDirty() (redraw every shadow map next frame; still and moving shadows are kept apart by themselves: __hd.shadowCache = false turns it off), the screen reacting to play: v.hit(damage) (a hit taken: the edges pulse red, the colours split and drain for a moment, more for a bigger hit: 10 a light one, 40 a heavy one), v.health = 0..1 (below a half the colour drains and the edges close in with a heartbeat that quickens as it falls; 1 by default), v.aiming = 0..1 (the edges round the middle go soft; a gs.camera GunRig sets it as it aims), far from the world's centre the view draws about a centre that moves along with its camera by itself, so places 20 km out don't shake (a floating origin: v.origin is where it is; __hd.origin is how far, 1024 m, the camera goes before it moves, 0 never; a gs.physics3d World3D follows it: world.at, world.centre(x, z) for a world with no view). */
-export interface HdPart { ContactShadows: new (o?: { y?: number; size?: number; blur?: number; darkness?: number; opacity?: number; height?: number }) => Loose; HDView: new (...a: Loose[]) => Loose; HD: Loose; TIERS: Loose; hasHD(): boolean; /** How finely a Land's real bumps near the camera are drawn now: 0 none (low quality, or HD.groundRelief false) to 3; a number in HD.groundRelief picks one. */ groundLevel(): number; pbr: Loose; rbox: Loose; surface: Loose; speckle: Loose; /** pbr(col, { rough, metal, glow, clear, sheen, tex, depth (parallax occlusion on WebGPU, in texture widths, e.g. .05), sss: true | { colour, power, scale, distortion, ambient, attenuation, thin (light only where the mesh's gsThin attribute says it is thin and open behind), back }, aniso (brushed metal streaks 0..1), anisoDir (radians), film (soap bubble / oil rainbow 0..1), glass: true | { thickness, ior, tint, distance } | { thin: true, tint } (thin glass: a wine glass, a pane, a bulb, a bottle; drawn over what is behind it, so other glass and the wine in it show; clear: a mirror edge on; a tint colours what is behind it), smudge (0..1 or { amount, repeat, seed }: fingerprints, smears, hairline scratches and dust in the shine; materials without a roughness picture), wet (rain-soaked 0..1, porosity) }) (sss: subsurface scattering, light glowing through skin, wax, leaves). */ /** detail(big, fine, { times, strength }): mix a fine surface() normal (repeated `times` over) into a big one, so close-ups keep grain. Give it sets without repeat. */ detail(big: Loose, fine: Loose, o?: { times?: number; strength?: number }): Loose; /** panel(colour, intensity, w, h, { glow }): an area light, a glowing w x h rectangle shining out of its front (-z; aim with lookAt). */ panel(col?: string | number, i?: number, w?: number, h?: number, o?: { glow?: boolean }): Loose; /** neon(points, { colour, thick, glow, i, reach, lights }): a glowing neon tube along [[x, y, z], ...] (a Group); g.spots(list?) gives its longest runs as lamp spots for v.placeLamps (tube lights: a long tube makes a long highlight on a wet road). */ neon(points: (number[] | Loose)[], o?: { colour?: string; thick?: number; glow?: number; i?: number; reach?: number; lights?: number }): Loose; /** sign(w, h, paint(ctx, pw, ph), { colour, glow, i, reach, px, picture }): a lit sign w x h metres facing +z (turn the group to aim it) whose face you paint on a canvas; g.spots(list?) gives one lamp spot that lights from its face, in front only. picture: true lights with its own picture (a TV, a video wall, a stained window: each part of the light takes the colour of the face where it comes from, on WebGPU; the face's average colour on WebGL); g.paint(fn) paints the face again (each frame for a screen that plays). */ sign(w: number, h: number, paint?: (c: CanvasRenderingContext2D, w: number, h: number) => void, o?: { colour?: string; glow?: number; i?: number; reach?: number; px?: number; picture?: boolean }): Loose; /** lut(look, { size }): a colour look table for v.lut, from a name, (r, g, b) => [r, g, b] (screen colours 0..1) or .cube file text. */ lut(look: string | ((r: number, g: number, b: number) => number[]), o?: { size?: number }): Loose; /** mark(kind, o): a ready-made decal picture for v.decal, painted in code and worn by a distress pass: v.decal(mesh, hit.point, hit.normal, gs.hd.mark('hazard', { sign: 'bolt' })). kinds: 'hazard' (a warning triangle; sign '!' | 'bolt' | 'flame' | 'drop'; word: true or your words on a plate), 'stencil' (text sprayed through a stencil, with drips), 'number', 'stripes' (caution), 'arrow' (on a floor), 'logo' (a made-up company's badge), 'grime' (a dark streak down a wall), 'rust' (running down from the top), 'leak', 'oil', 'scorch', 'crack', 'bullet', 'graffiti' (a tag in made-up letters). size (metres, or [w, h]), wear 0..1, grime 0..1, colour, dark, text, seed, angle (upright kinds come with 0). Returns { paint, key, size, angle, rough } for v.decal. */ mark(kind: 'hazard' | 'stencil' | 'number' | 'stripes' | 'arrow' | 'logo' | 'grime' | 'rust' | 'leak' | 'oil' | 'scorch' | 'crack' | 'bullet' | 'graffiti', o?: { size?: number | number[]; text?: string | number; colour?: string; dark?: string; sign?: '!' | 'bolt' | 'flame' | 'drop'; word?: boolean | string; wear?: number; grime?: number; seed?: number; angle?: number; depth?: number; rough?: number; life?: number; max?: number; opacity?: number }): { paint: (c: CanvasRenderingContext2D, s: number) => void; key: string; size: number[]; angle?: number; rough: number; [k: string]: Loose }; /** The kinds gs.hd.mark makes. */ readonly marks: readonly string[]; /** distress(c, s, { amount, grime, seed, scale }): wears a picture you painted (s x s on c) the way marks are: worn through in patches, broken edges, grime low down. */ distress(c: CanvasRenderingContext2D, s: number, o?: { amount?: number; grime?: number; seed?: number; scale?: number }): void; /** pulse(material, { at, radius, strength, color, width, fill }): a glowing ring sweeping out from a point (sonar, shockwave). */ pulse(m: Loose, o?: { at?: { value: Loose }; radius?: { value: number }; strength?: { value: number }; color?: number[] | Loose; width?: number; fill?: number }): Loose; Particles: Loose;
+/** HDView extras: v.lampLights(range) once, then v.placeLamps(spots, x, y, z, t) each frame (the nearest of many lamps get real lights, the rest only glow; spots: [{ x, y, z, col, i, flick, reach, dir: [x, y, z] (a spot light shining that way), angle (its half width, radians), soft (0..1, its edge), shadow: true (it casts shadows: the nearest few by quality, from one shared atlas on WebGPU, redrawn only when something they see moves), shape: 'headlamp' | 'window' | 'blinds' | 'cage' | 'leaves' | 'grille' | 'stained' | 'bars' (a light shape drawn in code that it shines through), near (metres from the lamp its shadow starts), tube: [x, y, z] (a neon tube's far end), rect: { w, h, normal } (a lit sign's face), picture (a sign's canvas or CanvasTexture that it lights with: a TV, a video wall, a stained window), live: true (a canvas redrawn every frame; a texture is read again when its version moves on) }]; v.lampShadows: { slots, drawn, waiting } last frame; v.lampsFar: how far out, in metres, to list spots while every lamp lights the scene (a PC or handheld's traced view, __hd.manyLamps), else 0: gs.city lists its lamps and signs that far by itself), v.flash(x, y, z, { col, i, reach, life, decay, keep, flicker }) or v.flash(point, o) (a short-lived light among the lamps, first in line: a muzzle flash, an explosion, sparks; keep: true stays until f.stop(), flicker 0..1 wavers; returns { at(x, y, z), stop(), on }; gs.fx3d fire/boom/sparks, GPUParticles bursts with flash and gs.gas bursts make theirs by themselves), v.keyLight(who, { key, rim, reach, height, col, rimCol, amount }) (light on people, as a film lights its actors at night: a soft warm key from the camera's side and above and a cool rim from behind, following each of who (a person, a thing or a list) so they read against a dark street; two keep flashes each, first among the lamps; amount 0..1 fades them; returns { who, amount, stop() }; a gs.cutscene Cutscene with light: v lights its actors while it plays), v.wantFlashes() (in make(): WebGL's light for flashes made from the start), v.lightAt(x, y, z) ([r, g, b]: the lamps' and flashes' light at a point, for things you light yourself; soft particles take it by themselves; __hd.effectLights = false turns flashes, lamp-lit particles and gs.gas's sun shadow off), v.decal(mesh, point, normal, { size, colour, paint, life }) (gs.hd.mark(kind, o) gives ready-made ones: v.decal(mesh, p, n, gs.hd.mark('rust'))), v.clearDecals(), v.caustics(thing, { tint, shade, strength, focus, every }) (the light a glass, a bottle, a vase or a jug of water throws on what it stands on: a tinted shadow, darker at its rim, and the light its round body gathers into a bright patch along it; both backends, follows v.sun and the thing, fades where the sun doesn't reach; the thing's own shadow goes off; returns { dispose() }), v.look('rainy dusk' | 'golden hour' | 'overcast' | 'night rain' | 'city night' | 'fog', o) (a whole mood in one line: sky colour and fill light, the sun's colour, strength and height, air with wet and the world's variation, grade and film look table, glare, shafts, beams, bloom, exposure and the eye, lens flare and dirt, a film finish, and a gs.sky.Weather already made for the view set raining or dry; o changes any of it, { sun: false } keeps your sun), v.bakeLight(at, { radius, strength }) (light probes, blended by v.probeAt or the camera), v.bakeLight({ box, spacing, most, maps, mapSize, rays, reach, bounce, wait }) (baked light for a whole level: the phone works out the still scenery's light itself the first time it is played, in background workers while the loading screen builds the shaders, keeps it on the phone tile by tile and reads it back after: light probes over box (the sky's and the sun's light bounced off what is round each spot, added to the view's hemisphere light; people and vehicles moving through take it up) and light maps in the aoMap of maps (big still meshes with UVs, like Land's ground: how much sky each texel sees); on WebGPU only where the chip lets a material read more than 16 pictures; the sun, shadows, lamps and moving things stay live; a sun that moves is traced again, things that move are left out and the tiles round them baked again; call once in make() after the level's view is made; returns { progress, rebake(), remove() }; __hd.baked = false hides it), v.clearProbes(), v.bounce(box, { spacing, bounces, size }) (bounce light from a probe grid; returns { bake(), remove() }), v.clearBounce(), v.room(box, { size, strength, meshes }) (box-projected room reflections; returns { bake(), remove() }), v.detail(meshes, { px } | false) (cluster detail, a Nanite-style level of detail: big meshes of 8,000 triangles or more (still or moving, sets of copies, several materials, cut-outs, skinned and morphing) are drawn in clusters by themselves, each part only as finely as shows; this asks for it on smaller meshes from 2,000 triangles, sets how many pixels the simpler parts may be out by, or with false draws them whole; also mesh.userData.detail = true | px | false), occlusion culling by itself (what is fully hidden behind other things is left out of the frame, found from the last frame's own depth with nothing to list; mesh.userData.noOcclude = true always draws a mesh, v.autoOcclude = false stops it for the view; v.occluders(boxes | null, { max, w }) adds big solid boxes of your own { x0, x1, y0, y1, z0, z1 }, Box3s or box meshes; v.occlusion.stats), v.shafts = 0..2 (sun shafts), v.upscaler = 'sgsr1' (one-frame upscaling instead of Snapdragon GSR 2), v.focus = { at, range, depth, blur } | null (depth of field, high and ultra), v.lens = Lens | null (a camera like a real lens: depth of field from the f-stop, focal length and focus, round or bladed bokeh discs on WebGPU, focus pulls and autofocus, exposure in stops from f-stop, shutter and ISO or iso 'auto'; v.lens.at is where it is focused now; high and ultra for the blur), v.beams = { light, density, far, glow, strength, steps } | null (volumetric light: sun or spot beams through shadows, high and ultra), v.motionBlur = { amount, max, sharp, objects } | null (motion blur, high and ultra: the camera's move, and on WebGPU each thing's own; objects: false for the camera only), v.cut() (the camera jumped somewhere new: the upscaler, motion blur and the effects spread over frames start fresh), v.aimNow(fn) (does nothing now: it pointed the frames that frame generation made, which the engine no longer has; kept so a game that calls it still runs), v.precompile() (a promise: compiles the shaders of things added since, like a new floor, in the background; fade back in when it resolves), v.shadersLeft (how many things' shaders are still being built in the background: hidden things and what is behind the camera are built over a view's first frames), things needing a new shader mid-round wait hidden a frame or two while it builds in the background (mesh.userData.noHold = true draws at once), sun().fit(view, { far, near }) (near: a sharp shadow cascade over the first metres), sun().softShadows(deg = 2) (soft shadows that stay sharp where things touch: PCSS on WebGPU; deg is the sun's width in the sky), v.contactShadows = true | false | { length, thickness, out } (WebGPU: short rays towards the sun through the depth picture, so cups, fingers and noses throw shadows the sun's map is too coarse for; on by itself at ultra), v.farShadows = true | false | { size, px, tiles, reach } (WebGPU: shadows past the sun map's box, from a map of heights round the camera; crowds' far members throw capsule shadows instead of being drawn into the sun's map by themselves: __hd.capsules = false keeps them in it, __hd.sunMask = false turns all three off), v.distanceField = true | false | { reach, shadows: false, shade: false | { strength }, bounce: false | { strength, spacing, res, rays, batch } } (WebGPU, high and ultra, on a PC, a Mac or a handheld; __hd.distanceField = true anywhere, false never: a signed distance field of the level worked out on the chip from the boxes its makers give (a gs.city City or CityMetro gives its buildings and far skyline by itself and turns it on), in three levels round the camera (2 m cells over 256 m, 8 m over 1 km, 32 m over 4 km), each moved a slab at a time; from it soft sun shadows past the sun map's box out to reach metres (700) in place of v.farShadows, the shade of a deep street in the ambient occlusion, and bounce light from rays through it into a grid of probes following the camera where v.liveBounce is not set (only where the chip reads more than 16 pictures a shader; __hd.fieldBounce = true anywhere); small things (people, cars, props) are not in it; __hd.fieldShadows, __hd.fieldShade, __hd.fieldBounce = false turn each off; __hd.info.field: boxes, cells worked out, pending, ready), v.fieldShapes(maker, on = true) (adds a maker of the field's shapes: { fieldBoxes(): { boxes: Float32Array of 9 numbers a box (x0, y0, z0, x1, y1, z1, linear r, g, b), count }, fieldRev (changes when the boxes do), fieldGround?(x, z): height | null, fieldGroundColour?: Color }; on false takes it away), v.tone = 'aces' | 'neutral' | 'agx' (three.js's tone mappers: ACES the default film look, Neutral true colours, AgX soft bright hues), v.flare = true | { strength, threshold, spacing, fade, tint, dirt } (lens flare ghosts and lens dirt), v.star = true | strength | { strength, blades, turn, length, tint } (lens starbursts: the iris's diffraction spikes round lamps and headlights, worked out from its blade count (6, or v.lens's): an even count that many spikes, an odd one twice as many, the tips running red; only round points far brighter than what is round them (lamps, headlights, glints), not a lit sign's face; length a part of the picture's height (.14), turn degrees; needs bloom; 'city night' has one), v.film = true | 'film' | 'anamorphic' | 'old' | { halation, grain, grainSize, grainColour, fringe, streaks, streakLength, flicker, halationTint, streakTint } (a film camera's finish: halation round bright things, grain that follows the brightness in clumps with a touch of colour, lens fringing, anamorphic streaks, flicker; halation and streaks need bloom; off by default), v.oit = true (WebGPU: order-independent transparency, see-through things blend right in any order), v.liveBounce = 'screen' | 'voxel' | 'traced' | 'cascades' | { kind, strength, res, box, spacing, reach, rays, batch, fallback } | null (WebGPU, high and ultra: bounce light worked out every frame, following a moving sun or lamps; 'cascades' screen-space radiance cascades, soft with no noise and the same small cost every frame, phones included, bouncing on from frame to frame (spacing: pixels between its nearest probes, 8; reach: how far its rays go, 1; HD.cascadeSpacing pins the spacing), 'screen' is three's SSGI, 'voxel' three's VXGI, which also counts walls off screen, 'traced' a grid of probes relit by rays through the ray traced reflections' copy of the level, where those run (fallback: 'cascades' | 'screen' | 'voxel' draws that one where they don't, as on phones): over box, or following the camera; on a PC, a Mac or a handheld, past the grid, bounce light for the whole world from the light cache, a table of how much light reaches each patch of surface that traced reflections read too: __hd.lightCache = false turns it off, __hd.info.lightCache), v.farWorld = true | { from, every, res, slack } | null (WebGPU: what is still and at least from metres off (150) drawn into four pictures round the camera, one redrawn every `every` frames, and shown from them while the camera keeps within slack metres and doesn't zoom in; near and moving things stay live; mesh.userData.noFar = true keeps one live, userData.hollow = r: nothing within r metres of its middle; HD.info.far), v.levelChanged() (the level's big still pieces changed: voxel bounce light rebuilds its picture of them), v.fog3d = { density, height, falloff, far, colour, glow, ambient, strength, noise, wind, lamps } | null (WebGPU, high and ultra: froxel fog lit by the sun through its shadows and by nearby lamps; WebGL keeps the view's plain fog), v.lut = 'film' | 'bleach' | 'noir' | 'sepia' | 'warm' | 'cold' | 'faded' | 'vivid' | 'night' | ((r, g, b) => [r, g, b]) | cubeFileText | null and v.lutAmount 0..1 (a colour look on the finished picture), v.autoExposure = true | { amount, min, max, speed, darken, key } (the eye adapts to dark and bright places, from how the scene looked when turned on; v.eye = null re-measures), v.drops (rain on the lens: drops that land on the camera's glass while it rains and it looks out under the open sky, each bending what is behind it, and the big ones running down; a gs.sky.Weather lands them by itself, its lens: false keeps the lens dry; v.drops.add(x, y, r) a splash of your own, x and y 0..1 across and up the screen, r a part of the screen's height; v.drops.clear() wipes the lens; v.drops.count), v.shed(name, { steps, kind: 'cpu' | 'chip' | 'both', set(step), cost() }) (the budget governor: a part of your world the quality steps may thin before the picture, one step on a slow spell, before an effect is drawn smaller, the resolution drops, the tier waits or the frame rate drops to 30, and back on a long easy one; kind says whose time it is, the main thread's or the graphics chip's, and only a part of the kind holding the frames up is thinned; cost() is its ms a frame now, the costliest first, 0 when it has nothing to give; set(0) is all of it, set(steps) the thinnest; returns { at, remove() }; gs.city City and gs.sky Weather name theirs by themselves; __hd.sheds lists them and where each is), v.shadowsDirty() (redraw every shadow map next frame; still and moving shadows are kept apart by themselves: __hd.shadowCache = false turns it off), the screen reacting to play: v.hit(damage) (a hit taken: the edges pulse red, the colours split and drain for a moment, more for a bigger hit: 10 a light one, 40 a heavy one), v.health = 0..1 (below a half the colour drains and the edges close in with a heartbeat that quickens as it falls; 1 by default), v.aiming = 0..1 (the edges round the middle go soft; a gs.camera GunRig sets it as it aims), far from the world's centre the view draws about a centre that moves along with its camera by itself, so places 20 km out don't shake (a floating origin: v.origin is where it is; __hd.origin is how far, 1024 m, the camera goes before it moves, 0 never; a gs.physics3d World3D follows it: world.at, world.centre(x, z) for a world with no view). */
+export interface HdPart { ContactShadows: new (o?: { y?: number; size?: number; blur?: number; darkness?: number; opacity?: number; height?: number }) => Loose; HDView: new (...a: Loose[]) => Loose; HD: Loose; TIERS: Loose; hasHD(): boolean; /** How finely a Land's real bumps near the camera are drawn now: 0 none (low quality, or HD.groundRelief false) to 3; a number in HD.groundRelief picks one. */ groundLevel(): number; /** The budget governor (as v.shed): a part of the world the quality steps may thin before the picture. Returns { at, remove() }. */ shed(name: string, o?: { steps?: number; kind?: 'cpu' | 'chip' | 'both'; set?: (step: number) => void; cost?: () => number }): { readonly at: number; readonly name: string; remove(): void }; /** Which part the governor thins next (tests): by 'cpu' | 'chip' | null (the chip doesn't say). */ pickShed(list: { name: string; steps: number; kind: string; at: number; cost?: () => number }[], by: 'cpu' | 'chip' | null): Loose; pbr: Loose; rbox: Loose; surface: Loose; speckle: Loose; /** thinFilm(material, film): the pbr film option on a material of your own (a MeshPhysicalMaterial): a number 0..1 (an even coat) or { amount, pattern, ior, thin, thick, rep, channel }. */ thinFilm(m: Loose, film: number | { amount?: number; pattern?: 'even' | 'oil' | 'bubble' | 'shell'; ior?: number; thin?: number; thick?: number; rep?: number; channel?: number }): Loose; /** The film patterns thinFilm and pbr's film know, with their ior and thickness range in nanometres. */ readonly FILM_KINDS: Readonly<Record<'even' | 'oil' | 'bubble' | 'shell', { ior: number; thin: number; thick: number }>>; /** scratchGlints(material, grating): the pbr grating option on a material of your own (as pbr's grating). */ scratchGlints(m: Loose, g: true | 'brushed' | 'radial' | 'scratched' | { pattern?: 'brushed' | 'radial' | 'scratched'; by?: 'uv' | 'position'; spacing?: number; strength?: number; spread?: number; orders?: number; scale?: number; phones?: boolean }): Loose; /** pbr(col, { rough, metal, glow, clear, sheen, tex, depth (parallax occlusion on WebGPU, in texture widths, e.g. .05), sss: true | { colour, power, scale, distortion, ambient, attenuation, thin (light only where the mesh's gsThin attribute says it is thin and open behind), back }, aniso (brushed metal streaks 0..1), anisoDir (radians), film (a thin film's rainbow, three's iridescence: 0..1 even, or { amount, pattern: 'even' (a coated lens or glass) | 'oil' (oil on water: patches and swirls) | 'bubble' (a soap bubble, for a sphere's uv: thin at the top) | 'shell' (a beetle's shell), ior, thin, thick (nanometres), rep, channel }), grating ('brushed' | 'radial' | 'scratched' | { pattern, spacing (nm between grooves), strength, spread, orders, scale, phones }: scratch glints, the rainbow fans a lamp throws off brushed steel, a CD's grooves or the fine scratches on car paint, worked out per light on WebGPU; WebGL keeps the plain shine), glass: true | { thickness, ior, tint, distance } | { thin: true, tint } (thin glass: a wine glass, a pane, a bulb, a bottle; drawn over what is behind it, so other glass and the wine in it show; clear: a mirror edge on; a tint colours what is behind it), smudge (0..1 or { amount, repeat, seed }: fingerprints, smears, hairline scratches and dust in the shine; materials without a roughness picture), wet (rain-soaked 0..1, porosity) }) (sss: subsurface scattering, light glowing through skin, wax, leaves). */ /** detail(big, fine, { times, strength }): mix a fine surface() normal (repeated `times` over) into a big one, so close-ups keep grain. Give it sets without repeat. */ detail(big: Loose, fine: Loose, o?: { times?: number; strength?: number }): Loose; /** panel(colour, intensity, w, h, { glow }): an area light, a glowing w x h rectangle shining out of its front (-z; aim with lookAt). */ panel(col?: string | number, i?: number, w?: number, h?: number, o?: { glow?: boolean }): Loose; /** neon(points, { colour, thick, glow, i, reach, lights }): a glowing neon tube along [[x, y, z], ...] (a Group); g.spots(list?) gives its longest runs as lamp spots for v.placeLamps (tube lights: a long tube makes a long highlight on a wet road). */ neon(points: (number[] | Loose)[], o?: { colour?: string; thick?: number; glow?: number; i?: number; reach?: number; lights?: number }): Loose; /** sign(w, h, paint(ctx, pw, ph), { colour, glow, i, reach, px, picture }): a lit sign w x h metres facing +z (turn the group to aim it) whose face you paint on a canvas; g.spots(list?) gives one lamp spot that lights from its face, in front only. picture: true lights with its own picture (a TV, a video wall, a stained window: each part of the light takes the colour of the face where it comes from, on WebGPU; the face's average colour on WebGL); g.paint(fn) paints the face again (each frame for a screen that plays). */ sign(w: number, h: number, paint?: (c: CanvasRenderingContext2D, w: number, h: number) => void, o?: { colour?: string; glow?: number; i?: number; reach?: number; px?: number; picture?: boolean }): Loose; /** lut(look, { size }): a colour look table for v.lut, from a name, (r, g, b) => [r, g, b] (screen colours 0..1) or .cube file text. */ lut(look: string | ((r: number, g: number, b: number) => number[]), o?: { size?: number }): Loose; /** mark(kind, o): a ready-made decal picture for v.decal, painted in code and worn by a distress pass: v.decal(mesh, hit.point, hit.normal, gs.hd.mark('hazard', { sign: 'bolt' })). kinds: 'hazard' (a warning triangle; sign '!' | 'bolt' | 'flame' | 'drop'; word: true or your words on a plate), 'stencil' (text sprayed through a stencil, with drips), 'number', 'stripes' (caution), 'arrow' (on a floor), 'logo' (a made-up company's badge), 'grime' (a dark streak down a wall), 'rust' (running down from the top), 'leak', 'oil', 'scorch', 'crack', 'bullet', 'graffiti' (a tag in made-up letters). size (metres, or [w, h]), wear 0..1, grime 0..1, colour, dark, text, seed, angle (upright kinds come with 0). Returns { paint, key, size, angle, rough } for v.decal. */ mark(kind: 'hazard' | 'stencil' | 'number' | 'stripes' | 'arrow' | 'logo' | 'grime' | 'rust' | 'leak' | 'oil' | 'scorch' | 'crack' | 'bullet' | 'graffiti', o?: { size?: number | number[]; text?: string | number; colour?: string; dark?: string; sign?: '!' | 'bolt' | 'flame' | 'drop'; word?: boolean | string; wear?: number; grime?: number; seed?: number; angle?: number; depth?: number; rough?: number; life?: number; max?: number; opacity?: number }): { paint: (c: CanvasRenderingContext2D, s: number) => void; key: string; size: number[]; angle?: number; rough: number; [k: string]: Loose }; /** The kinds gs.hd.mark makes. */ readonly marks: readonly string[]; /** distress(c, s, { amount, grime, seed, scale }): wears a picture you painted (s x s on c) the way marks are: worn through in patches, broken edges, grime low down. */ distress(c: CanvasRenderingContext2D, s: number, o?: { amount?: number; grime?: number; seed?: number; scale?: number }): void; /** pulse(material, { at, radius, strength, color, width, fill }): a glowing ring sweeping out from a point (sonar, shockwave). */ pulse(m: Loose, o?: { at?: { value: Loose }; radius?: { value: number }; strength?: { value: number }; color?: number[] | Loose; width?: number; fill?: number }): Loose; Particles: Loose; /** An upright mirror (a dressing mirror, a shop window): traced where the view ray traces its reflections, else a planar mirror (the scene drawn again from the mirrored camera: one mirror, not several). Call v.reflect(glass) too, and update(v) after each v.draw. hide: not drawn into it (its back); fresh: makes the glass's material again once drawn (after v.room()); around(drawing): called with true just before the planar mirror's picture is drawn and false after (light the scene's pass has from its screen-space bounce and occlusion, stood in for in the mirror alone). The planar picture is drawn before the scene's pass (v.beforeScene). */ Mirror: new (glass: Loose, o?: { hide?: Loose[]; fresh?: () => Loose; res?: number; tint?: number; lift?: number[]; around?: (drawing: boolean) => void }) => { glass: Loose; readonly state: 'init' | 'wait' | 'traced' | 'loading' | 'planar'; reflector: Loose; update(v: Loose): void };
   /** Tens of thousands of particles moved on the graphics chip with WebGPU (capped on the CPU with WebGL). new GPUParticles(view, opts); p.emit(count, burst); p.update(dt). Looks only: positions can't be read back. */
   GPUParticles: new (view: Loose, o?: { max?: number; additive?: boolean; gravity?: number; drag?: number; bounce?: number; floor?: number | null; turbulence?: { strength?: number; scale?: number; speed?: number } | null; wind?: Loose }) => {
     max: number; n: number;
@@ -1917,6 +1962,8 @@ export interface Fx3dPart {
   /** Big chunky pixels (Next Gen views). size in screen pixels (pass.size = 8 changes it). */
   pixelate(view: Loose, size?: number): { size: number; remove(): void; [k: string]: Loose };
   loadFx3d(): Promise<Loose>;
+  /** Little things that float up and fade: hearts, a sleepy z, stars, a question mark. burst(at, { kind, n, colour, size, spread, rise }); update(dt). scale: the game's scale (1: a pet a few cm tall). */
+  Floaties: new (scene: Loose, o?: { scale?: number; pool?: number }) => { burst(at: XYZ, o?: { kind?: 'heart' | 'z' | 'star' | 'what'; n?: number; colour?: string; size?: number; spread?: number; rise?: number }): void; update(dt: number): void; clear(): void; dispose(): void; readonly flying: number };
 }
 export type RigMode = 'chase' | 'shoulder' | 'first' | 'top' | 'side' | 'orbit' | 'rail' | 'fixed';
 export interface CameraPart {
@@ -1976,6 +2023,8 @@ export interface CharactersPart {
   /** Mouth shapes over time for a line of speech. */
   visemes(text: string, o?: { rate?: number }): { t: number; ch: string; open: number; wide: number; round: number }[] & { end: number };
   FACE_SHAPES: string[];
+  /** How a line of dialogue is meant, read from its words on the device: feeling, stress, question, doubt, no, yes, hesitation (cheap; the last 64 kept). */
+  readLine(text: string): LineReading;
   /**
    * People who react physically: one for each character on a gs.poses rig (figure(), person(), gs.models.human()).
    * It flinches where it is hit, steps to keep its balance when shoved, puts its hands out against a wall it
@@ -2075,10 +2124,18 @@ export interface ReactionsT {
   /** Each frame, after rig.update(dt). */
   update(dt: number): ReactionsT;
 }
+/** gs.sound.say()'s options. */
+export interface SayOptions { pitch?: number; rate?: number; volume?: number; lang?: string | string[]; voice?: SayVoice | null; onWord?: (at: number) => void; size?: number | null; fx?: SayFx | null; respell?: Record<string, string> | null; lively?: number | null; fresh?: boolean; casual?: number; after?: SayAfter | null; mood?: SayMood | null; take?: number | null; effort?: number | null; breaths?: number | null; sounds?: boolean; /** Sung on a tune (built-in voice): [midi, at, len] a syllable (syllables()), at and len in seconds from the line's start. */ sing?: SayTune | null }
+export type SayTune = Array<[number, number, number] | { midi: number; at: number; len: number }> | { notes: Array<[number, number, number] | { midi: number; at: number; len: number }>; vibrato?: number };
+/** A mouth for a line as it is heard: level how open (0..1, from the sound), hiss (0..1: s, f, sh), at the place in the text being said, heard: its first sound has played. */
+export interface SayHeard { level: number; hiss: number; at: number; heard: boolean; /** The voice's pitch now (Hz; 0 unvoiced, or where it isn't known: only the built-in voice gives it). */ pitch: number }
+/** gs.sound.say()'s promise (true once it was said), and heard(): its mouth now, or null where the phone's voice says it. */
+export type SaidLine = Promise<boolean> & { heard(): SayHeard | null };
 export interface FaceT {
   blinkEvery: number; readonly talking: boolean;
   set(name: string, amount?: number): FaceT;
-  say(text: string, o?: { pitch?: number; rate?: number; volume?: number; lang?: string }): Promise<boolean>;
+  /** Says it with the mouth following the sound (shut until it is heard). onStart: once, when its first sound is heard. */
+  say(text: string, o?: SayOptions & { onStart?: () => void }): SaidLine;
   hush(): FaceT; mouth(level: number | null): FaceT; blink(): FaceT; update(dt: number): FaceT;
 }
 /** What a gs.models.human() person's face can be set to. */
@@ -2155,16 +2212,61 @@ export interface IdleT {
    * A gesture: 'nod' | 'shake' (the head) | 'shrug' | 'wave' | 'point' (at: where) | 'hips' (hands on the hips) | 'cross' (arms crossed); null ends a held one.
    * hold: true stays at its fullest until gesture(null) or another (hips and cross always do; a wave goes on waving).
    */
-  gesture(name: 'nod' | 'shake' | 'shrug' | 'wave' | 'point' | 'hips' | 'cross' | null, o?: { hold?: boolean; at?: [number, number, number] | Loose }): IdleT;
+  gesture(name: 'nod' | 'shake' | 'shrug' | 'wave' | 'point' | 'hips' | 'cross' | 'pocket' | 'pockets' | 'phone' | 'cup' | 'watch' | null, o?: { hold?: boolean; at?: [number, number, number] | Loose; side?: 'L' | 'R' }): IdleT;
   /** The gesture playing, or null. */
   readonly doing: string | null;
   /** Back to rest: no fidget, glance or gesture. */
   stop(): IdleT;
 }
+/**
+ * A gs.models.human person acting what they say and listening (person.act), close up, with nothing to call: each line said through the
+ * face is read for how it is meant (gs.characters.readLine) and played as it is heard: the brows with the voice's pitch and on the
+ * stressed words (down in anger), a nod on each stressed word, bigger as it gets louder, a tilted head and lifted brows at a question,
+ * a shrug at a doubt, a small shake at a no, a nod at a yes, the line's feeling on the face, and the eyes away now and then as a phrase
+ * starts (up to think, down in sorrow). One whose eyes are on someone speaking nods now and then, blinks at the ends of phrases, lifts
+ * the brows at a question and shows a little of the speaker's feeling.
+ */
+export interface ActT {
+  /** false: no acting (the face and body as they were: eyes, mouth and the game's own moods only). */
+  on: boolean;
+  /** How big it all is (1): .5 a quiet, held-in person, 1.5 a big one. */
+  amount: number;
+  /** false: no nods, blinks or feeling while someone else speaks. */
+  listens: boolean;
+  /** True while this person is saying a line. */
+  readonly speaking: boolean;
+  /** The feeling on the face now (a face shape: smile, angry, sad, fear, surprise) and how much of it. */
+  readonly mood: string | null; readonly moodA: number;
+  /** Back to rest. */
+  stop(): ActT;
+}
+/** How a line is meant (gs.characters.readLine): read from its words on the device, with rules (not a learned model). */
+export interface LineReading {
+  text: string;
+  /** The feeling: a voice's mood name (happy, angry, sad, scared) or surprise; null for calm. */
+  mood: 'happy' | 'angry' | 'sad' | 'scared' | 'surprise' | null;
+  /** The face shape for it: smile, angry, sad, fear, surprise. */
+  face: string | null;
+  /** How strong, 0..1. */
+  amount: number;
+  /** Each feeling's score. */
+  score: Record<'happy' | 'angry' | 'sad' | 'scared' | 'surprise', number>;
+  /** Where in the text each is said ([places]), or false: a question (near its end), a hesitation, a doubt, a no, a yes. */
+  ask: number[] | false; think: number[] | false; doubt: number[] | false; deny: number[] | false; agree: number[] | false;
+  /** The stressed words: from at to end in the text, w 0..1. */
+  stress: { at: number; end: number; w: number }[];
+  /** Where each phrase ends in the text. */
+  phrases: number[];
+  /** How loud it is written (marks and capitals), 0..1. */
+  loud: number;
+}
 export interface LiveFaceT extends FaceT {
   set(name: LiveShape, amount?: number): LiveFaceT;
   /** The eyes onto a point in the world, or an Object3D (followed as it moves); null lets them wander again. Each eye turns by itself, as far as eyes do (about 30 degrees to either side): turn the head yourself for more. */
   look(target: [number, number, number] | { x: number; y: number; z: number } | Loose | null): LiveFaceT;
+  /** true (as made): eyes on a look() target move as real ones do: tiny jumps while they hold it, now and then a glance away and back, and
+   *  on a person's head (or a person) from one of its eyes to the other and now and then to its mouth. false: they hold the very point. */
+  scan: boolean;
   /** Eyes screwed shut and the mouth pulled back for a moment, as at a blow (gs.characters.Reactions does it by itself). amount 0..1 (1), seconds (.3). */
   wince(amount?: number, seconds?: number): LiveFaceT;
   /** true: awake whatever; false: eyes closed and still; null (as made): awake unless the head lies over, low down (a body on the ground). */
@@ -2173,6 +2275,11 @@ export interface LiveFaceT extends FaceT {
   readonly yaw: number; readonly pitch: number;
   /** The nostrils widen a little on each breath (true); false stills them. */
   breathe: boolean;
+  /** Blood in the face, 0..1 (a real face's skin draws it, on WebGPU): flushed cheeks, nose and ears, coming on over a second or two and going over a few
+   *  (shy, caught out, furious). Anger flushes by itself, and so does hard work (the breath's puff, over half a minute, with a sweat sheen). */
+  flush: number;
+  /** Pale, 0..1: the red gone from the face (fear does it by itself). */
+  pale: number;
 }
 /** Thousands of flockers: on the graphics chip (WebGPU compute) where the phone can, else the CPU. */
 export declare class Swarm {
@@ -3207,11 +3314,16 @@ export interface Fighter {
 export interface MeleeMove { button?: string; start: number; active: number; recover: number; reach: number; arc: number; height: 'high' | 'mid' | 'low'; damage: number; push: number; up?: number; stun?: number; lunge?: number; then?: Record<string, string>; knock?: boolean; trip?: boolean; unblockable?: boolean; pose?: string; armed?: boolean;
   /** How armour takes it. */ edge?: 'cut' | 'point' | 'blunt'; /** Blocked, it knocks the guard aside (a hook, a bash). */ guardBreak?: boolean; /** Only with a shield. */ shield?: boolean }
 /** A weapon's numbers for Melee (gs.fight ARMS): added to its move set's (moves: its name), quick (sooner moves), hands. */
-export interface MeleeArm { reach?: number; damage?: number; arc?: number; moves?: 'BLADES' | 'AXES' | 'SPEARS' | 'STAVES' | 'SWINGS' | 'FISTS'; edge?: 'cut' | 'point' | 'blunt'; quick?: number; hands?: 1 | 2; kind?: string }
+export interface MeleeArm { /** Blows that land (or are blocked) before it breaks; left: how many are left. */ wear?: number; left?: number; broken?: boolean; reach?: number; damage?: number; arc?: number; moves?: 'BLADES' | 'AXES' | 'SPEARS' | 'STAVES' | 'SWINGS' | 'FISTS'; edge?: 'cut' | 'point' | 'blunt'; quick?: number; hands?: 1 | 2; kind?: string }
 /** How a shield guards: the arc it covers (radians), the share of a blow that gets through, parry frames. */
 export interface MeleeShield { arc: number; chip: number; parry: number }
 export interface MeleeHit { who: Loose; by: MeleeT; move: MeleeMove; name: string; blocked: boolean; damage: number; at: P3; push: P3; knock: boolean; trip: boolean; combo: number; left?: number;
   /** Turned aside by a guard raised just in time (no damage; the one who swung is left open). */ parried: boolean; /** What armour took. */ soaked: number; /** A shield took it. */ shield: boolean; /** The guard was knocked aside. */ guardBroken: boolean }
+/** What a Brawler (or a Gang's member) wants to do this frame: walk (m/s), face (yaw), attack (a button), block, dodge (a way), counter (press counter()). */
+export interface BrawlerThought { walk: { x: number; z: number }; face: number | null; attack: string | null; block: boolean; dodge: { x: number; z: number } | null; counter: boolean }
+/** A thing a hold can be finished on: where, what (a FINISHES kind), the yaw its open side faces (walls, cars); taken while in use, holds: who was put in it (a bin). */
+export interface FinishSpot { x: number; z: number; kind: 'wall' | 'post' | 'bin' | 'car' | 'bench' | string; face?: number; y?: number; taken?: boolean; holds?: MeleeT }
+export interface FinishesT { reach: number; spots: FinishSpot[]; add(spot: FinishSpot): FinishesT; near(m: MeleeT): FinishSpot | null }
 export interface MeleeT {
   body: Loose; moves: Record<string, MeleeMove>; radius: number; height: number; hp: number; maxHp: number; react: Loose; weapon: MeleeArm | null;
   shield: MeleeShield | null; parryWindow: number; armour: number | 'auto' | { high?: number; mid?: number; low?: number };
@@ -3224,10 +3336,22 @@ export interface MeleeT {
   readonly pos: P3; readonly yaw: number; readonly phase: 'start' | 'active' | 'recover' | 'stun' | 'dodge' | 'block' | 'idle'; readonly busy: boolean; readonly untouchable: boolean;
   /** Presses a button ('light', 'heavy', 'low', 'push'): kept a moment, so a press early in a combo counts. */
   attack(button: string | null | undefined): MeleeT; block(on?: boolean): MeleeT; dodge(dir: { x: number; z: number }): boolean;
+  /** Counters (a button of its own): a blow coming at this one, still starting (or just out), is caught on the next update; the one who swung is thrown off and left open, and this one strikes back at once ('counter': unblockable). Kept COUNTER_KEEP s; one that caught nothing locks it for COUNTER_LOCK s. False while it can't. */ counter(): boolean;
+  /** How close this one's blow is to landing, 0..1 through its start-up, for the game to show (a red flash that grows); 0 with nothing coming that can be countered. */ readonly tell: number;
+  /** The one caught by a counter this frame (or null), and how many it has made. */ caught: MeleeT | null; counters: number;
+  /** A hold (attack('grab'), fists): the one this one holds, or is held by; pair says who is with whom and in which paired move ('clinch' | 'knee' | 'throw') how far through, for both their poses ('clinch', 'clinchKnee', 'throw'; 'held', 'heldHit'). While holding, 'light' knees, 'heavy' throws (throwDir, or the way it faces), 'push' shoves off; the one held presses to take the grip (0..1) and breaks free at none. */
+  holding: MeleeT | null; heldBy: MeleeT | null; pair: { with: MeleeT; as: 'holding' | 'held'; move: 'clinch' | 'knee' | 'throw'; at: number } | null; grip: number; knees: number; throwDir: { x: number; z: number } | null;
+  /** Things in the world it can finish a hold on (a Finishes), the one 'heavy' would use now (for a prompt), the finish under way, and whether this one was finished (out of the fight). */
+  finishes: FinishesT | null; finishNear: FinishSpot | null; finishing: Loose; out: boolean;
+  /** Finishes the one held on this spot now (false if none is held or the kind isn't in FINISHES). */ finish(spot: FinishSpot): boolean;
+  /** Takes up a weapon (a kind of ARMS or its numbers): its move set, its guard, its blows left (weapon.left). */ arm(weapon: string | MeleeArm): MeleeArm;
+  /** Lets go of the weapon (back to its hands): returns it, or null. */ disarm(): MeleeArm | null;
+  /** What it fights with with nothing in its hands (FISTS, or the moves it was made with). takes: a counter on an armed blow keeps the weapon it takes off them. */ hand: Record<string, MeleeMove>; takes: boolean;
+  /** Lets go (push: { x, z } m/s the one held goes off with; stun: their frames). */ release(push?: { x: number; z: number } | null, stun?: number): MeleeT;
   pick(foes: Loose[]): Loose; start(name: string): boolean; stats(m: MeleeMove): MeleeMove; reset(): MeleeT;
   /** Steps the frames, takes buffered presses, turns and steps in onto the foe locked on to, and returns what landed this frame. Hits on a Melee give it stun and take its hp; with react (Reactions) on the one hit, it staggers, trips or falls. */
   update(dt: number, foes?: Loose[]): MeleeHit[];
-  on(ev: 'start' | 'active' | 'end' | 'hit' | 'blocked' | 'parried' | 'hurt' | 'block' | 'parry' | 'dodge', fn: (...a: Loose[]) => void): MeleeT;
+  on(ev: 'start' | 'active' | 'end' | 'hit' | 'blocked' | 'parried' | 'hurt' | 'block' | 'parry' | 'dodge' | 'counter' | 'countered' | 'grab' | 'grabbed' | 'throw' | 'thrown' | 'let go' | 'free' | 'broke free' | 'finishing' | 'finish' | 'finished' | 'armed' | 'unarmed' | 'broke' | 'disarm', fn: (...a: Loose[]) => void): MeleeT;
 }
 export interface FightPart {
   /**
@@ -3237,9 +3361,30 @@ export interface FightPart {
    * shield (true or { arc, chip, parry }: a wider guard that takes low blows and lets nothing through; 'push' bashes), parry (frames before a blow
    * lands that a guard raised then parries it, 6), armour (0..1, { high, mid, low }, or 'auto': what a gs.models.human body wears).
    */
-  Melee: new (body: Loose, o?: { moves?: Record<string, MeleeMove>; radius?: number; height?: number; lock?: number; turn?: number; react?: Loose; buffer?: number; weapon?: MeleeArm | keyof FightPart['ARMS'] | null; hp?: number; shield?: boolean | Partial<MeleeShield> | null; parry?: number; armour?: number | 'auto' | { high?: number; mid?: number; low?: number } }) => MeleeT;
+  Melee: new (body: Loose, o?: { moves?: Record<string, MeleeMove>; radius?: number; height?: number; lock?: number; turn?: number; react?: Loose; buffer?: number; weapon?: MeleeArm | keyof FightPart['ARMS'] | null; hp?: number; shield?: boolean | Partial<MeleeShield> | null; parry?: number; armour?: number | 'auto' | { high?: number; mid?: number; low?: number }; finishes?: FinishesT | null }) => MeleeT;
   /** A ready-made 3D brawler: think(dt, me, foe) gives { walk, face, attack, block, dodge } for your game to do. skill 0..1 or a gs.brains Dial (result(playerWon) at the end). */
-  Brawler: new (o?: { skill?: Skill | number; speed?: number; rng?: () => number; mean?: number }) => { skill: Loose; think(dt: number, me: MeleeT, foe: MeleeT): { walk: { x: number; z: number }; face: number | null; attack: string | null; block: boolean; dodge: { x: number; z: number } | null }; result(playerWon: boolean): Loose };
+  Brawler: new (o?: { skill?: Skill | number; speed?: number; rng?: () => number; mean?: number; counters?: boolean }) => { skill: Loose; /** Your own pick of the button for a fresh attack (foe, me) => button, or null for its own. */ choose: ((foe: MeleeT, me: MeleeT) => string | null) | null; think(dt: number, me: MeleeT, foe: MeleeT): BrawlerThought; result(playerWon: boolean): Loose };
+  /**
+   * A group of foes against one, taking turns: tokens (2) may attack at once, the rest circle at ring metres (2.6), kept apart, guard up; a token goes
+   * to the one best placed (in front and near, now and then one from behind) and back when its attack ends (or after hold s, 2.5), then rest s (.6).
+   * It learns what lands on this player (works: each button's share of blows that landed, learn: how fast, .15) and throws more of it. add(melee, o)
+   * each foe; while the player holds one, the rest hold off their next blow for grace s (1.4); think(dt, player) each frame gives each Melee's { walk, face, attack, block, dodge, counter } to do.
+   */
+  Gang: new (o?: { tokens?: number; ring?: number; hold?: number; rest?: number; learn?: number; skill?: Skill | number; speed?: number; rng?: () => number; mean?: number; counters?: boolean; grace?: number }) => {
+    tokens: number; ring: number; members: { melee: MeleeT; ai: Loose; token: boolean }[];
+    /** What lands on this player, 0..1 a button: keep it for the next fight with them. */ works: Record<'light' | 'heavy' | 'low' | 'push' | 'grab', number>;
+    stats: { turns: number; most: number; landed: number; stopped: number; countered: number };
+    add(melee: MeleeT, o?: { skill?: Skill | number; speed?: number; counters?: boolean }): { melee: MeleeT; ai: Loose; token: boolean };
+    remove(melee: MeleeT): Loose; pick(foe?: MeleeT): string; think(dt: number, foe: MeleeT): Map<MeleeT, BrawlerThought>;
+  };
+  /** A counter press is kept this long (s); one that caught nothing locks counters for COUNTER_LOCK s. */ COUNTER_KEEP: number; COUNTER_LOCK: number;
+  /** Weapons lying about: add(kind, x, z), drop(weapon, x, z) (keeps its blows left), near(m, r) for a prompt, take(m, item) arms m (what it held is dropped). items for the game to draw. */
+  Weapons: new () => { items: { kind: string; x: number; z: number; y: number; turn: number; weapon: MeleeArm }[]; add(kind: string, x: number, z: number, o?: { y?: number; turn?: number }): Loose; drop(w: MeleeArm, x: number, z: number, o?: { y?: number; turn?: number }): Loose; near(m: MeleeT, r?: number): Loose; take(m: MeleeT, item?: Loose): MeleeArm | null };
+  /** The finishes by kind: off (m out from the thing), len (s), at (0..1, when it lands), damage, push (m/s into it), pose (the holder's), stays (the one held is kept there: a bin). */
+  FINISHES: Record<string, { off: number; len: number; at: number; damage: number; push: number; pose: string; stays?: boolean }>;
+  /** The things a hold can be finished on: spots, or (x, z, r) => spots near there (gs.city: city.finishSpots); reach (2.4 m). Give it to Melee's finishes. */
+  Finishes: new (spots?: FinishSpot[] | ((x: number, z: number, r: number) => FinishSpot[]), o?: { reach?: number }) => FinishesT;
+  /** Holds: gap (m in front), most (s), knee (damage), knees (a hold's most), throwV and throwUp (m/s), press (grip a press takes), regrip (a second), kneeT and throwT (s). */ HOLD: { gap: number; most: number; knee: number; knees: number; throwV: number; throwUp: number; press: number; regrip: number; kneeT: number; throwT: number };
   /** Fists and feet: jab, cross, hook, uppercut (light chain), kick, knee (heavy), sweep (low: trips), shove (push: unblockable). */
   FISTS: Record<string, MeleeMove>;
   /** Swinging something held: swing, backhand, overhead, jabWith, sweep. */
@@ -3407,6 +3552,10 @@ export interface RhythmPart {
   Beat: new (o?: { bpm?: number; offset?: number; steps?: number; /** false: count from when sounds are played, with no allowance for the phone's sound delay. */ heard?: boolean }) => Beat;
   Chart: new (text: string, o?: { bpm?: number; per?: number; lead?: number; windows?: { perfect?: number; good?: number; miss?: number } }) => Chart;
   Calibrate: new (o?: { bpm?: number; beats?: number; skip?: number }) => { beat: Beat; taps: number[]; done: boolean; lag: number; update(dt: number): Loose; tap(): Loose };
+  /** An LRC file (a song's words with the time each line starts: "[01:02.50]Words", word times "<01:02.80>") read: lines with at, end (s), text and words, or null. */
+  parseLrc(src: string): { title: string; artist: string; lines: { at: number; end: number; text: string; words: { text: string; at: number }[] | null }[] } | null;
+  /** The line being sung at t (s), how far through it (k 0..1), and the next. */
+  lineAt(song: Loose, t: number): { i: number; line: Loose | null; k: number; next: Loose | null };
 }
 
 export type Pt = [number, number];
@@ -3499,8 +3648,10 @@ export interface SkyPart {
   Sky: new (view: Loose, o?: { time?: number; speed?: number; day?: SkyPart['DAY']; stars?: number; /** Colours from light scattering in air (Preetham; on WebGPU Hillaire's, and with clouds those are marched through on high and ultra). */ physical?: boolean | { haze?: number; blue?: number; mie?: number; glow?: number; bright?: number }; fog?: boolean; light?: boolean; sun?: Loose; hemi?: Loose; tilt?: number;
     /** Cloud cover 0..1 (clouds lit by the sun; on a view with air() their shadows cross the ground). */ clouds?: number; cloudLight?: string; cloudDark?: string;
     /** 0..1: keeps the low sky round the sun clear of cloud. */ gap?: number;
-    /** Next Gen: reflections and sky light come from this sky (redone as it changes). */ env?: boolean; sunSize?: number }) => {
+    /** Next Gen: reflections and sky light come from this sky (redone as it changes). */ env?: boolean; sunSize?: number;
+    /** A city's light in the sky at night: the horizon, haze and clouds glow over it, and the fill light takes its colour (amount 0..1, fill: how much it adds to the fill light, ground: the warm bounce off lit streets). By default a gs.city City beside it gives its own on Next Gen; false: none. */ cityGlow?: false | { colour?: string; amount?: number; fill?: number; ground?: string } }) => {
     time: number; speed: number; night: number; clouds: number; gap: number; /** 0..1 lights up the sky and clouds (lightning): set it while a flash shows. */ flash: number;
+    /** The city glow as the game set it (false: none), and as a gs.city City beside it gives it (used when the game's is null). */ cityGlow: false | null | { colour?: string; amount?: number; fill?: number; ground?: string }; fromCity: Loose;
     readonly dayPart: number; update(dt: number): Loose; apply(): Loose; dispose(): void;
   };
   /**
@@ -3509,6 +3660,14 @@ export interface SkyPart {
    * melts, and floors indoors, porches and the ground under a bridge stay dry. docs/nextgen-3d.md "Weather that changes the world".
    */
   Weather: new (view: Loose, o?: WeatherOptions) => WeatherPart;
+  /** The light at the sun's height h (degrees), from keys [[height, { name: '#colour' | number }], ...]: the two either side mixed ('#' values as THREE.Color). */
+  keysAt(keys: [number, Record<string, string | number | Loose>][], h: number, into?: Record<string, Loose>): Record<string, Loose>;
+  /** The part of the day the sun's height makes it: label ('night', 'dawn', 'sunrise', 'golden hour', 'day'...), night 0..1, stars 0..1. */
+  dayPart(h: number, morning?: boolean): { label: string; night: number; stars: number };
+  /** The weather from a forecast's WMO code: cloud, rain, snow, fog 0..1, storm. */
+  wmoWeather(code: number, cloud?: number | null): { cloud: number; rain: number; snow: number; fog: number; storm: boolean };
+  /** How late it is for a cosy evening, 0..1, from the hour (0..24). */
+  lateness(hour: number): number;
 }
 export interface WeatherOptions {
   kind?: 'rain' | 'snow' | 'storm' | 'clear'; amount?: number; area?: number; /** [x, z] push, or a gs.outdoors.Wind to follow. Left out: the Wind the game made; false: none. */ wind?: number[] | { x?: number; z?: number; [k: string]: Loose } | false; max?: number; color?: string;
@@ -3528,7 +3687,7 @@ export interface WeatherOptions {
   /** Seconds of full snow until it has all settled (40), and until it has melted once the snow stops (150; rain washes it away six times as fast). */ settle?: number; melt?: number;
   /** How deep settled snow lies, in metres (.25): what snowAt() answers with. */ deep?: number;
   /** How many drops hop off the ground near the camera at once in the rain (96; 0: none). */ hops?: number;
-  /** Rain lands on the lens of a Next Gen view (v.drops) while it rains and the camera looks out under the open sky, more facing up or into the wind (true; false keeps the lens dry). */ lens?: boolean;
+  /** Rain lands on the lens of a Next Gen view (v.drops) while it rains and the camera looks out under the open sky, more facing up or into the wind (true; false keeps the lens dry). */ lens?: boolean; /** On a Next Gen view, the budget governor may draw fewer drops or flakes (to 40%) before any of the picture gives, as the frames fall behind (true). */ shed?: boolean;
 }
 export interface WeatherPart {
   kind: string; amount: number; wind: [number, number]; onFlash: ((far: number) => void) | null; readonly flashing: boolean;
@@ -3545,9 +3704,12 @@ export interface WeatherPart {
    * flung off the tread, from about 4 m/s and all of it by 25. A gs.models.vehicle (behind each wheel), a World3D.vehicle() made with its
    * wheel meshes, or any Object3D that moves (wheels: where its tyres touch, [[x, z], ...] in its own frame, nose along -z; default its
    * back corners). amount: how much (1). height: of the vehicle (metres; a roof higher than this over the road keeps the road dry). Returns the thing.
+   * A person (anything with a gs.poses rig: gs.models.human, a figure) is watched for rain instead: drops splash up off the head and shoulders
+   * under the open sky, by how hard it rains (amount: how much, 1), and off the feet of one walking on wet ground, more in puddles. The people
+   * who react the game made (gs.characters Reactions) splash by themselves, and a gs.city City watches its full people; the nearest 12 a frame.
    */
   watch<T>(thing: T, o?: { amount?: number; height?: number; wheels?: number[][] }): T;
-  /** Stops watching a vehicle. */ unwatch(thing: Loose): WeatherPart;
+  /** Stops watching a vehicle or a person. */ unwatch(thing: Loose): WeatherPart;
 }
 /** What the sky can see, as numbers on a grid round the camera (weather.cover). */
 export interface SkyCover {
@@ -3739,12 +3901,59 @@ export interface TacticsPart {
 }
 /** A 3D cover spot: x, y (the floor), z where one stands; nx, nz out of the wall; top: the cover's height over the floor; left/right: metres to an end you can lean out of (null: none near). */
 export interface Cover3DSpot { x: number; y: number; z: number; nx: number; nz: number; low: boolean; top: number; left: number | null; right: number | null; by: Loose; bad: number }
+/** Something in a runner's way: x, z its middle, w and d its size (local x and z, turned by turn as rotation.y), h its top, y0 its bottom. */
+export interface RunThing { x: number; z: number; w: number; d: number; h: number; y0?: number; turn?: number; kind?: string; [k: string]: unknown }
+export interface RunnerT {
+  /** 'run' on its feet, or the move under way: 'vault' | 'hoodSlide' | 'mantle' | 'climbUp' | 'slideUnder' | 'drop'. */
+  state: string; readonly busy: boolean;
+  /** Where the feet are (y: over a thing during a move, or on top of one it climbed onto). */
+  pos: P3; pose: string | null; at: number;
+  /** The next thing in the way and the move it would take ('blocked' when too high to cross). */
+  ahead: { kind: string; thing: RunThing; d: number } | null;
+  /** -1, 0 or 1: the way to turn round a thing too high to cross (+ towards a bigger yaw). */
+  steer: number;
+  /** The thing stood on, after climbUp (null on the ground). */
+  on: RunThing | null;
+  /** This frame: a move's name as it starts, 'over' and 'landed' as it ends. */
+  events: string[]; taken: number;
+  /** me: the body's x, z, yaw and forward speed; free: take what is ahead by itself (a run button held). */
+  update(dt: number, me: { x: number; z: number; yaw?: number; speed?: number; free?: boolean }, free?: boolean): this;
+  /** The move for what is ahead, on a press (from a stand too). False when there is nothing to take. */
+  go(me: { x: number; z: number; yaw?: number; speed?: number }): boolean;
+  cast(x: number, z: number, yaw: number, far: number, y?: number, skip?: RunThing | null): { thing: RunThing; d: number; out: number } | null;
+  moveFor(hit: { thing: RunThing; d: number; out: number }, y?: number): string | null;
+  reset(): void;
+}
+export interface FleeT {
+  state: 'run' | 'tired' | 'caught' | 'lost';
+  /** Breath left (seconds of sprinting). */
+  left: number;
+  /** This frame: 'tired', 'second wind', 'caught', 'lost'. */
+  events: string[];
+  think(dt: number, me: { x: number; z: number; yaw?: number; speed?: number }, chaser: { x: number; z: number }): { yaw: number; speed: number; free: boolean; look: boolean };
+  reset(): void;
+}
 export interface ClimbPart {
   Ledges: { new (): { list: Loose[]; add(a: P3, b: P3, normal: { x: number; z: number }, o?: Loose): Loose; closest(p: P3, filter?: (l: Loose) => boolean): Loose }; fromLevel(level: Loose, o?: { min?: number }): Loose };
   Climber: new (ledges: Loose, o?: { height?: number; reach?: number; shimmy?: number; leap?: number; upTime?: number; leapTime?: number; out?: number }) => {
     state: 'free' | 'hang' | 'shimmy' | 'up' | 'leap' | 'swing'; pos: P3; facing: number; ledge: Loose; events: string[]; launch: P3 | null; fling: P3 | null;
     grab(feet: P3, vy?: number): boolean; update(dt: number, input?: { x?: number; y?: number; jump?: boolean }): Loose; leapOrKick(x: number, y: number): Loose; letGo(up?: number, kick?: boolean): Loose; swing(rope: Loose, vel?: P3): Loose;
   };
+  /**
+   * Free running: goes over, across, up and under what is in the way at a run (a bin vaulted, a car's bonnet slid across, a
+   * wall climbed over, a barrier slid under, a drop rolled out of). things: boxes { x, z, w, d, h, y0?, turn?, kind? } near
+   * x, z ((x, z, r) => list, e.g. city.runThings), or a list. update() each frame; while busy it places the body (pos) and
+   * names the pose (gs.poses vault, hoodSlide, mantle, slideUnder, roll, land) with at 0..1.
+   */
+  Runner: new (o?: { things?: RunThing[] | ((x: number, z: number, r: number) => RunThing[]); height?: number; look?: number; min?: number; moves?: Loose }) => RunnerT;
+  /**
+   * A foot chase: someone running from the player through the streets, choosing the open way and the way over things,
+   * away from who chases (and towards goal), sprinting while it has breath, tiring, caught within catch metres or lost past
+   * lose metres for gone seconds. think() gives { yaw, speed, free, look } for its own Runner and walker.
+   */
+  Flee: new (o?: { things?: RunThing[] | ((x: number, z: number, r: number) => RunThing[]); speed?: number; sprint?: number; breath?: number; back?: number; tired?: number; catch?: number; lose?: number; gone?: number; goal?: { x: number; z: number } | null; rng?: () => number; ways?: number; far?: number; /** How much it likes putting what it can go over between it and a close chaser (.45; 0: goes round). */ bold?: number }) => FleeT;
+  /** What each free-running move takes: the highest top (most), the furthest across, how long it lasts, its pose. */
+  RUN_MOVES: Loose;
   Rope: new (anchor: P3, length?: number, o?: { gravity?: number; pump?: number; damping?: number }) => { anchor: P3; length: number; catch(feet: P3, vel: P3, height?: number): Loose; update(dt: number, push?: number): Loose; readonly hands: P3; feet(height?: number): P3; release(): P3 };
   /**
    * Swimming: wading in the shallows (slower the deeper), swimming at the surface, treading water, diving under with a breath that runs
@@ -3864,11 +4073,20 @@ export interface MissionsPart {
  * focus now), stops (the exposure it adds).
  */
 export interface Lens { fstop?: number; focal?: number; focus?: number | 'auto' | P3 | Loose; spot?: [number, number]; pull?: number; blades?: number; turn?: number; bokeh?: number; max?: number; blur?: number; sensor?: number; shutter?: number; iso?: number | 'auto'; ev?: number; key?: number; night?: number; speed?: number; readonly at?: number; readonly stops?: number }
-export interface CutsceneStep { /** A person it directs: walk to { x, z } at speed, turn (an angle or a point), look (a point or thing; null: free), play (a gesture or move), mood + amount, and say in voice with the mouth moving. */ actor?: Loose; walk?: { x: number; z: number }; speed?: number; turn?: number | P3; play?: string; mood?: string; amount?: number; voice?: SayVoice | null; pitch?: number; rate?: number; fx?: SayFx | null; size?: number; at?: number; cam?: P3[]; look?: P3 | ((t: number) => P3); time?: number; ease?: 'linear' | 'in' | 'out' | 'inOut'; say?: string; who?: string; /** The voice's mood for say (a smile on the step is said happy). */ sayMood?: SayMood; do?: (c: Loose) => void; shake?: number; bars?: number; /** a Next Gen lens from then on (the game sets v.lens = cutscene.lens), null for none */ lens?: Lens | null }
+export interface CutsceneStep { /** A person it directs: walk to { x, z } at speed, turn (an angle or a point), look (a point or thing; null: free), play (a gesture or move), mood + amount, and say in voice with the mouth moving. */ actor?: Loose; walk?: { x: number; z: number }; speed?: number; turn?: number | P3; play?: string; mood?: string; amount?: number; voice?: SayVoice | null; pitch?: number; rate?: number; fx?: SayFx | null; size?: number; at?: number; cam?: P3[]; look?: P3 | ((t: number) => P3); time?: number; ease?: 'linear' | 'in' | 'out' | 'inOut'; say?: string; who?: string; /** The voice's mood for say (a smile on the step is said happy). */ sayMood?: SayMood; do?: (c: Loose) => void; shake?: number; bars?: number; /** a Next Gen lens from then on (the game sets v.lens = cutscene.lens), null for none */ lens?: Lens | null;
+  /** The one this line is said to (with actor and say): eye to eye, each on the other's face; they listen (person.act). */ to?: Loose;
+  /** A shot for this line, of its actor speaking to `to`: 'over' (the listener's shoulder) | 'close' | 'two' | 'wide' | 'none'; side: 1 or -1, which side of the two the camera keeps to (the first shot's holds). */ shot?: 'over' | 'close' | 'two' | 'wide' | 'none'; side?: number;
+  /** true: the scene holds before the next step while this line is still being said, and moves on gap seconds (.35) before it once it ends. */ wait?: boolean; gap?: number }
 export interface CutscenePart {
   along(points: P3[], u: number): P3;
-  Cutscene: new (steps: CutsceneStep[], o?: { bars?: number; skippable?: boolean }) => On<Loose> & {
-    playing: boolean; done: boolean; bars: number; line: { text: string; who: string | null } | null; shot: { x: number; y: number; z: number; look: P3 } | null; readonly progress: number; /** the lens the last lens step set (for v.lens) */ lens: Lens | null;
+  /**
+   * Two (or more) people talking, as steps: each line said to the one it is said to (to; else the last who spoke to them, or the other of the two),
+   * eye to eye, waiting while it is said, the next following it by gap (.35 s), and a shot each ('two' first, then 'over'; a line's own shot, or
+   * shots: false) from one side of the two. pause: seconds before a line. Any step option goes on a line (voice, mood, who...).
+   */
+  talk(lines: (CutsceneStep & { actor: Loose; say: string; pause?: number })[], o?: { at?: number; gap?: number; shots?: boolean; side?: number }): CutsceneStep[];
+  Cutscene: new (steps: CutsceneStep[], o?: { bars?: number; skippable?: boolean; /** A Next Gen view: the actors lit by its key lights (v.keyLight) while the cutscene plays, faded in and out. */ light?: Loose }) => On<Loose> & {
+    playing: boolean; done: boolean; bars: number; line: { text: string; who: string | null } | null; shot: { x: number; y: number; z: number; look: P3; /** true on the frame of a cut (a step's shot): view.cut() then */ cut?: boolean } | null; readonly progress: number; /** the lens the last lens step set (for v.lens) */ lens: Lens | null;
     /** What an actor is doing, for its rig: person.rig.update(dt, cut.motion(person)). */ motion(person: Loose): { speed?: number };
     update(dt: number): Loose; skip(): Loose; reset(): Loose; drawBars(c: CanvasRenderingContext2D, w: number, h: number, colour?: string): void; drawLine(c: CanvasRenderingContext2D, w: number, h: number, o?: Loose): void;
   };
@@ -4225,11 +4443,11 @@ export interface CreatureOptions {
   /** Metres from nose to rump (a bird: beak to tail; one that stands up: its height). An insect is tiny at its real size: give it one the camera can see. */
   size?: number;
   colour?: string; color?: string; belly?: string; accent?: string;
-  /** zebra: close crisp stripes; rosettes: a leopard's; dots: a cheetah's; net: a giraffe's patches; panda: black legs, a band and ears, patches round the eyes; mask: a raccoon's band across the eyes, a ringed tail; face: a monkey's pale face. */
-  pattern?: 'plain' | 'spots' | 'stripes' | 'patches' | 'bands' | 'socks' | 'back' | 'tips' | 'hood' | 'panda' | 'zebra' | 'rosettes' | 'dots' | 'net' | 'mask' | 'face';
-  /** Colours of its parts: eyes (the iris), horn, hoof, claw, beak, legs (a bird's, an insect's), comb, mane, wing, fin, nose, shell, lure. */
-  eyes?: string; horn?: string; hoof?: string; claw?: string; beak?: string; legs?: string; comb?: string; mane?: string; wing?: string; fin?: string; nose?: string; shell?: string; lure?: string;
-  /** Any of its measures by name, as creature.look.build lists them ({ neck: .5, horns: 'antlers', wings: 1 }). */
+  /** zebra: close crisp stripes; rosettes: a leopard's; dots: a cheetah's; net: a giraffe's patches; panda: black legs, a band and ears, patches round the eyes; mask: a raccoon's band across the eyes, a ringed tail; face: a monkey's pale face; orca: a killer whale's white chin, belly and eye patches, a grey saddle. */
+  pattern?: 'plain' | 'spots' | 'stripes' | 'patches' | 'bands' | 'socks' | 'back' | 'tips' | 'hood' | 'panda' | 'zebra' | 'rosettes' | 'dots' | 'net' | 'mask' | 'face' | 'orca';
+  /** Colours of its parts: eyes (the iris), horn (and tusks), hoof, claw, beak, legs (a bird's, an insect's), comb, mane, wing, fin, nose, shell, lure, quill and quilltip (build quills), paddle (build tail 'paddle'). */
+  eyes?: string; horn?: string; hoof?: string; claw?: string; beak?: string; legs?: string; comb?: string; mane?: string; wing?: string; fin?: string; nose?: string; shell?: string; lure?: string; quill?: string; quilltip?: string; paddle?: string;
+  /** Any of its measures by name, as creature.look.build lists them ({ neck: .5, horns: 'antlers', wings: 1 }; four legs: quills, quillL, scutes, tail 'paddle'; a fish: tusks, ray, sweep, whip, lobes). */
   build?: Record<string, number | string>;
   /** .5 coarser .. 2 finer (1). */
   detail?: number; shadows?: boolean;
@@ -4300,6 +4518,8 @@ export interface RigT {
   grime?: GrimeT;
   /** A gs.models.human person standing about: fidgets, the head after the eyes, glances, gestures (the same as person.idle). */
   idle?: IdleT;
+  /** A gs.models.human person acting what they say, and listening (the same as person.act). */
+  act?: ActT;
   /**
    * Steps that are really taken (gs.models.human people; on by itself): in the poses that stand on the ground (the lifelike walks and runs, standing easy,
    * and your own added with { ground: true }) a foot stays where it was put down while the body goes on over it, footfalls follow the way the body really
@@ -4333,7 +4553,11 @@ export interface RigT {
    * 'proud' | 'sad' | 'limp' (side: the leg that hurts, 'L' or 'R'), or { tired: .5, limp: 1 }, eased in over a second; null for none. A mood
    * changes how a person walks at the speed you give: slow a tired or hurt person yourself. amount: 0 the walk as drawn, 1 a person's own.
    */
-  manner?: { mood: string | Record<string, number> | null; side: 'L' | 'R'; amount: number; readonly pace: number; readonly limp: number; reset(): void } | null;
+  manner?: { mood: string | Record<string, number> | null; side: 'L' | 'R'; amount: number; readonly pace: number; readonly limp: number; reset(): void;
+    /** The person's temper (each 0..1, .5 the middle; from the seed): how big, quick and steady they move, fidget and breathe. Set some of it to change them; the rest is kept. */
+    temper: Partial<Record<'outgoing' | 'nervy' | 'tidy' | 'warm' | 'curious', number>>;
+    /** Laban's Efforts from the temper, each -1..1: space (direct +), weight (strong +), time (sudden +), flow (bound +). */
+    readonly effort: { space: number; weight: number; time: number; flow: number } } | null;
   /**
    * Momentum between moves (gs.models.human people; on by itself): a new move begins at once and takes up what the body was doing. How far each joint was
    * from where the new move has it, and how fast it was turning, die away smoothly in about the fade asked for, so a limb in mid swing swings on a
@@ -4354,9 +4578,10 @@ export interface RigT {
    * pivot is pushed (.03 a bag on a strap, .008 a pack); bounce: metres up and down (.0016 a pack); stiff, damp: its spring (120, 10); most: the
    * furthest it swings (radians); away: the way out from the body where it hangs, in its parent's space (on the back: [0, 0, -1]), so it never swings
    * into the body. apply: false leaves the thing alone, for one you place yourself each frame: add the returned x and z (radians about the pivot,
-   * forward-and-back and side to side) and y (metres) to it. Close up only. A person's own pack, bag, canteen and holster are hung already.
+   * forward-and-back and side to side) and y (metres) to it. Close up only. A person's own pack, bag, canteen and holster are hung already, and so are their long hair (two links a side and
+   * behind), a jacket's or a loose top's hem (each front and the back) and a hoodie's hood and drawstrings.
    */
-  hang(thing: Loose, o?: { pivot?: [number, number, number]; swing?: number; bounce?: number; stiff?: number; damp?: number; most?: number; away?: [number, number, number]; apply?: boolean }): { readonly x: number; readonly z: number; readonly y: number };
+  hang(thing: Loose, o?: { pivot?: [number, number, number]; swing?: number; bounce?: number; stiff?: number; damp?: number; most?: number; away?: [number, number, number]; apply?: boolean; /** 0..1: keeps hanging toward the ground by that much as its parent tips (hair on a nodding head). */ down?: number; /** From the pivot to the middle of what hangs, in its parent's space: the push is that point's, so it also swings as its parent turns (a jacket's back in a spin, hair as the head turns). */ arm?: [number, number, number] }): { readonly x: number; readonly z: number; readonly y: number };
 }
 export interface PosesPart {
   POSES: Record<string, Loose>;
@@ -4378,6 +4603,43 @@ export interface PosesPart {
   person(o?: { body?: string; skin?: string; legs?: string; shoes?: string; hair?: string | null; eyes?: string; lips?: string; sleeves?: 'long' | 'short'; girth?: number; mat?: (colour: string) => Loose; scale?: number; shadows?: boolean }): Loose & { rig: RigT; face: FaceT; mesh: Loose; bones: Record<string, Loose> };
   Face: CharactersPart['Face']; shapes: CharactersPart['shapes']; visemes: CharactersPart['visemes']; FACE_SHAPES: string[];
   figure(o?: { body?: string; skin?: string; legs?: string; shoes?: string; hair?: string; mat?: (colour: string) => Loose; scale?: number; shadows?: boolean }): Loose;
+  /**
+   * Motion matching: starts, stops and turns that look captured, from moves made in code. A library of the lifelike walks, jogs
+   * and runs played along starts, stops, turns of 45 to 180 degrees, circles and changes of speed (each frame posed knowing the
+   * course ahead, its steps really taken) is searched ten times a second for the frame that best fits where the stick says to
+   * go over the next 0.7 s, how fast they go now and where their feet are and in their stride; a jump is carried over and dies
+   * away (nothing pops). A rig with steps of its own (gs.models.human) takes them over it; any other has its feet locked where
+   * they are put down. Make it in make() (the library takes about half a second, once):
+   *   const mm = new gs.poses.MotionMatch(person.rig);
+   *   const m = mm.step(dt, { x: stickX * 5, z: stickY * 5 });   // the velocity wanted, m/s
+   *   person.position.set(m.x, 0, m.z); person.rotation.y = m.yaw; person.rig.update(dt, { speed: m.speed });
+   * o: half (the velocity spring's half-life, .22 s), faceHalf (.14), every (seconds between searches, .1), blend (half-life of
+   * a jump dying away, .1), at { x, z, yaw } (where they stand), keep (.8: how much better a jump must be than playing on),
+   * make / key (a figure to make the library with, and the name it is kept under: people of another build).
+   */
+  MotionMatch: new (rig: RigT, o?: { half?: number; faceHalf?: number; every?: number; blend?: number; at?: { x: number; z: number; yaw?: number } | null; keep?: number; keepBy?: number; make?: (() => Loose) | null; key?: string; library?: MotionLibraryT | null }) => MotionMatchT;
+  /** The library MotionMatch searches (made once a key: frames, how long it took, its courses' names). */
+  motionLibrary(o?: { half?: number; faceHalf?: number; make?: (() => Loose) | null; key?: string }): MotionLibraryT;
+  /** The controller's two springs, for a game moving someone else the same way: velocity moves s { x, z, vx, vz, ax, az } towards the speed (gx, gz) with half-life half; heading moves s { yaw, w } towards goal, the short way round. Both return s. */
+  motionSpring: {
+    velocity(s: { x: number; z: number; vx: number; vz: number; ax: number; az: number }, gx: number, gz: number, half: number, dt: number): { x: number; z: number; vx: number; vz: number; ax: number; az: number };
+    heading(s: { yaw: number; w: number }, goal: number, half: number, dt: number): { yaw: number; w: number };
+  };
+}
+export interface MotionLibraryT { readonly frames: number; readonly ms: number; readonly courses: string[]; readonly joints: string[]; readonly feet: Uint8Array; readonly poses: Float32Array; readonly drawn: Float32Array }
+export interface MotionMatchT {
+  /** One frame: want, the velocity wanted (m/s, world x and z); face: a heading to face (radians, as rotation.y; default the way they go). Where the person is now, the way they face, and how fast they go. */
+  step(dt: number, want?: { x: number; z: number }, face?: number | null): { x: number; z: number; yaw: number; speed: number; vx: number; vz: number };
+  /** Puts them somewhere at once, standing still. */
+  place(x: number, z: number, yaw?: number): MotionMatchT;
+  /** Hands the rig back to its own moves (its sway and steps): play() another move after. */
+  stop(): MotionMatchT;
+  readonly state: { x: number; z: number; yaw: number; speed: number };
+  /** The library course the frame playing comes from (for a test or a look). */
+  readonly course: string;
+  readonly lib: MotionLibraryT;
+  /** Searches made, frames jumped to, and the time spent searching (ms in all). */
+  readonly searches: number; readonly jumps: number; readonly ms: number;
 }
 export interface DestructionPart {
   shatter(mesh: Loose, o?: { pieces?: number; at?: P3; flat?: boolean; inside?: Loose; /** Left out: the World3D the game made; false: none. */ world?: Loose | false; push?: number; seed?: number; density?: number; radius?: number }): Loose[];
@@ -4462,6 +4724,11 @@ export interface StructureT {
   remove(): void;
 }
 /** One of a gs.props.Crowd: change these as your game likes, then call crowd.update(dt). */
+/**
+ * Colours over a gs.models.human's clothes and hair: [top, legs, jacket, feet, hair], each a hex colour or null (as the figure has it); the hair also
+ * 'darker' | 'lighter' | 'grey' (from its own). Each point of a garment keeps its shade (creases, wear, the light it was sculpted in) in the new colour.
+ */
+export type CrowdWear = [top?: string | null, legs?: string | null, jacket?: string | null, feet?: string | null, hair?: string | null];
 export interface CrowdMember {
   x: number; y: number; z: number;
   /** Which way it faces, radians, as rotation.y (0 faces +z). */
@@ -4473,6 +4740,8 @@ export interface CrowdMember {
   size: number;
   /** A colour its own colours are multiplied by (a THREE.Color: member.tint.set('#c9d8ff')). */
   tint: Loose;
+  /** Other colours for its clothes and hair (set a new array to change them: it is worked out again when the array is another one). */
+  wear: CrowdWear | null;
   /** true: not drawn (and not hit by ray()). */
   hide: boolean;
   /** Where in its move it is, 0..1. */
@@ -4499,8 +4768,8 @@ export interface CrowdT {
   far: number;
   /** What the last update() drew: members, how many were sent to be drawn, how many at each level of detail (finest first), draws and triangles a frame. */
   readonly info: { members: number; drawn: number; levels: number[]; draws: number; triangles: number };
-  /** Adds a member. move: one of the crowd's moves (the first by default); phase: where in it to start (by default each starts somewhere else, so the crowd is out of step); tint: a colour its own are multiplied by; data: yours. */
-  add(o?: { x?: number; y?: number; z?: number; turn?: number; kind?: number; move?: string; size?: number; tint?: string | number; phase?: number; data?: Loose }): CrowdMember;
+  /** Adds a member. move: one of the crowd's moves (the first by default); phase: where in it to start (by default each starts somewhere else, so the crowd is out of step); tint: a colour its own are multiplied by; wear: other colours for its clothes and hair where its figure is a gs.models.human (CrowdWear: gs.models.human.streetWear(folk, seed) draws a set); data: yours. */
+  add(o?: { x?: number; y?: number; z?: number; turn?: number; kind?: number; move?: string; size?: number; tint?: string | number; wear?: CrowdWear | null; phase?: number; data?: Loose }): CrowdMember;
   remove(member: CrowdMember): CrowdT;
   /** Takes everyone out (call in reset()). */
   clear(): CrowdT;
@@ -4866,8 +5135,8 @@ export interface ClothPart {
   /** 'gpu' once the graphics chip runs it (WebGPU), else 'cpu'. */
   readonly mode: 'cpu' | 'gpu';
   wind: WindPart | { x?: number; y?: number; z?: number } | null; ground: number | ((x: number, z: number) => number) | null;
-  /** A flag: at, the top of its edge on the pole; size [across, down]; dir: the way it flies out at rest (radians about up, 0 = +x). */
-  flag(o?: ClothPieceOptions & { at?: Arr3; size?: [number, number]; dir?: number }): ClothPiece;
+  /** A flag: at, the top of its edge on the pole; size [across, down]; dir: the way it flies out at rest (radians about up, 0 = +x); taper: how much narrower its far end (0 to .95; a pennant .9). */
+  flag(o?: ClothPieceOptions & { at?: Arr3; size?: [number, number]; dir?: number; taper?: number }): ClothPiece;
   /** A banner pinned all along a rail from `from` to `to`, hanging `drop` metres. */
   banner(o?: ClothPieceOptions & { from?: Arr3; to?: Arr3; drop?: number }): ClothPiece;
   /** An awning over a door or window: at, the middle of where it meets the wall; width; depth out from the wall; fall (its front below the wall's edge); dir (radians about up, 0 = +z); valance (metres hanging from the front). */
@@ -4996,7 +5265,16 @@ export interface CityPlan {
   /** A marina's piers and the fingers off them (boxes { x0, x1, z0, z1, y }). */
   marina?: { piers: Loose[]; fingers: Loose[] };
   /** Reeds round the ponds. */ reeds?: { x: number; z: number; s: number }[];
+  /** A hillside's ground (style hill): each cross street level at its own height (rise metres a street, up away from the water: up -1 climbs towards -z), climbing steadily between them; gs.city groundAt(plan, x, z) reads it. */
+  hill?: { rise: number; zs: number[]; wz: number[]; up: 1 | -1 };
+  /** Narrow ways between the towers (style alleys). */ alleys?: { x0: number; x1: number; z0: number; z1: number }[];
+  /** The night market's streets (style market): the cross street's row, its z and its edges; stalls: how many stalls (on the buildings: CityBuilding.stalls). */
+  markets?: { row: number; z: number; edges: number[] }[]; stalls?: number;
+  /** Roofs a runner can cross: buildings a and b side by side, from a spot on a's roof to one on b's, the gap between them and how much higher b is. */
+  roofHops?: { a: number; b: number; from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number }; gap: number; rise: number }[];
 }
+/** A plan laid out by hand (layout({ hand })): block widths west to east (x) and north to south (z), the road widths between and round them (one more than the blocks), each block's kind by rows north to south ('b' buildings, 'p' a park, 'z' a plaza) and the floors of a block's buildings (0: the style's). */
+export interface CityHandPlan { x: number[]; z: number[]; streets?: { x?: number[]; z?: number[] }; kinds?: string[]; floors?: number[][] }
 /** A marina's berth: where a boat lies (x, z at the water, heading out to the open water), its length and width, and its pier. */
 export interface CitySlip { x: number; y: number; z: number; heading: number; len: number; width: number; pier: number }
 /**
@@ -5019,6 +5297,10 @@ export interface CityBuilding {
   doorway?: CityDoorway | null;
   /** The room behind the door while gs.city Interiors has it made, else null. */
   room?: CityRoom | null;
+  /** On a hillside: the ground at its front (its ground floor stands on it) and the lowest ground under it (its walls reach down to it). */
+  gy?: number; foot?: number;
+  /** Market stalls in front of it (style market): a table under an awning on the pavement, y its foot, n the way out to the street. */
+  stalls?: { x0: number; x1: number; z0: number; z1: number; y: number; n: 1 | -1; col: string; goods: number }[];
 }
 export interface CityDoorway { s: 0 | 1 | 2 | 3; t0: number; t1: number; x: number; z: number; ax: number; az: number; tx: number; tz: number; nx: number; nz: number; w: number; h: number; y: number; glass: boolean; shed: boolean; storey: number }
 /** A spot in a room: where to stand or sit, and which way to face (turn, radians, as a person's rotation.y). */
@@ -5079,6 +5361,14 @@ export interface SculptShape {
   puff?: [number, number][]; soft?: number;
   /** Half an outline [[radius, y], ...] spun round the upright axis, crisp (rigid): a vase, a bottle. seg: steps round (32). */
   lathe?: [number, number][];
+  /** A lathe's lobes: that many rounded ribs round it (a pumpkin, a paper cake case), `rib` deep as a share of the radius (.08). */
+  ribs?: number; rib?: number; ribSharp?: number;
+  /** A lathe's faces each flat, not smoothed round: a cut gem's facets. */
+  facets?: boolean;
+  /** A round section swept along a smooth path [[x, y, z], ...], crisp (rigid): a banana, a carrot, a stalk, a hose. `r` one radius or one a point
+   * (the ends close); `sides` round it (24), `faces` flat sides (a banana's five; `face` 0..1 how flat), `ribs` lobes along it, `flat` [across, up]
+   * squashes the section (a leaf: [1, .14]), `normal` which way its up starts, `twist` turns round it end to end, `smooth` points a step (6), `caps`. */
+  sweep?: [number, number, number][]; sides?: number; faces?: number; face?: number; flat?: [number, number]; normal?: [number, number, number]; twist?: number; smooth?: number; caps?: boolean;
   at?: [number, number, number]; rot?: [number, number, number]; scale?: number | [number, number, number];
   blend?: number; cut?: boolean; colour?: string; color?: string;
   material_slot_id?: string | number; materialSlot?: string | number; slot?: string | number; material?: string | number; mat?: string | number;
@@ -5123,8 +5413,14 @@ export interface AssetSpec {
   confidence?: number;
   /** generate(): true when the prompt names what was made ('a knight shield' is a shield), false when it is a guess (a word it never learnt read as one near it, 'a walrus' as a dog, or the network's best). */
   sure?: boolean;
-  /** generate(): words of the prompt it could not read at all ('a polka dot mug': ['polka', 'dot']). */
+  /** generate(): words of the prompt it could not read at all ('a zorbleflux sword': ['zorbleflux']). */
   unknown?: string[];
+  /** generate(): the pattern the words named, now its main material ('a polka dot mug': 'dots'; camo, checks, tartan, leopard, zebra, tiger, rainbow, glitter, gingham). */
+  pattern?: string;
+  /** generate(): a small place of several things ('a campsite'): its key, the name it was asked by and each part's words (the spec is its first part's). */
+  place?: { key: string; name: string; parts: string[] };
+  /** generate(): words it made as a stand-in of their family, having no near thing for them ('nachos': food, made as bread; 'a duvet' a pillow): a game can say "made a stand-in for nachos". */
+  standIn?: string[];
   /** generate(): a prompt of two things put together ('a shield with a lion on it', 'a cat on a table', 'a dog and a cat'): how, the second thing's spec (none for a symbol drawn as a crest), and the crest drawn in code for it ('lion', 'star', 'swords') when it goes on the first thing's face. */
   with?: { how: 'with' | 'on' | 'under' | 'and'; spec?: AssetSpec; crest?: string };
   [k: string]: Loose;
@@ -5190,7 +5486,11 @@ export interface ModelFits {
   drive: { kit: 'craft' | 'physics3d'; with: 'Boat' | 'Plane' | 'Hover' | 'vehicle' | 'rider'; size: number[]; chassis?: boolean; bike?: boolean; mass?: number; slides?: boolean; flying?: boolean } | null;
   ride: { kit: 'mounts'; fly: boolean; seat: number } | null;
   sit: { kit: 'poses'; height: number } | null;
+  /** Whether it keeps you warm: 'fire' (alight: a campfire, a fireplace, a candle, a flaming thing), 'heat' (warm by itself: the sun, a heater, a hot drink), 'wrap' (worn or wrapped round you: a coat, a scarf, a blanket), or null. */
+  warm: 'fire' | 'heat' | 'wrap' | null;
   parts: { part: string; names?: string[]; spin?: number; by: string }[];
+  /** Its small movement of its own when brought: an animal breathing ('breathe'), a flag flying as gs.outdoors Cloth ('wave'), a ghost or a balloon bobbing ('bob'), or null. */
+  idle: { how: 'breathe' | 'wave' | 'bob'; kit?: string; height?: number; rate?: number; by: string } | null;
 }
 /** What gs.models.bring hands back: the thing in play and what it was wired to. */
 export interface ModelBrought {
@@ -5198,12 +5498,13 @@ export interface ModelBrought {
   /** The pieces once broken (each with .body in a world), else null. */ broken: Loose[] | null;
   /** Its own moving parts (groups: userData.part 'wheel' | 'rotor' | 'blades' | 'lid' | 'door', userData.axis). */ parts: Loose[];
   /** How fast its rotors and blades turn, radians a second (0 stops them). */ spin: number;
+  /** A flag's cloth (gs.outdoors Cloth) while it flies, else null. */ cloth: Loose | null;
   /** Opens a lid or a door (its name, or 'lid', 'door', 'doors'), 0 shut to 1 wide open; it swings there. */ open(name?: string, amount?: number): this;
   /** Breaks it now (hit: where): its pieces. */ shatter(hit?: XYZ | null): Loose[];
   update(dt: number): this; remove(): this;
 }
 export interface ModelsPart {
-  /** A material from a recipe or bounded blend graph: 'wood' | 'planks' | 'bark' | 'brick' | 'stone' | 'cobbles' | 'tiles' | 'concrete' | 'metal' | 'rust' | 'paint' (worn paint on metal: chips to the undercoat, stains, rust runs) | 'hull' (welded plates, heavily worn) | 'corrugated' (sheet with ribs, rust down the valleys) | 'asphalt' | 'epoxy' (a painted floor) | 'galvanised' | 'diamond' (tread plate) | 'brushed' | 'gunmetal' | 'polymer' | 'plastic' | 'tarp' | 'cardboard' | 'rubber' | 'carbon' | 'fabric' | 'leather' | 'marble' | 'dirt' | 'sand' | 'snow' | 'thatch' | 'skin' (pores and fine lines) | 'palm' (a palm trunk: rings, leaf scars, fibres) | 'stripes' | 'emblem' | 'scales' | 'crystal' | 'runes' (glowing incised stone runes), or a BlendGraph object (`{ heightBlend }`, `{ blend }`, `{ layers }`, `{ surface }`). Options: the recipe's colours/numbers (planks: long: 1, a floor of long boards), wear, seed, repeat [u, v], size (256), depth, closeUp, solid, scatter; others go to gs.hd.pbr. */
+  /** A material from a recipe or bounded blend graph: 'wood' | 'planks' | 'bark' | 'brick' | 'stone' | 'cobbles' | 'tiles' | 'concrete' | 'metal' | 'rust' | 'paint' (worn paint on metal: chips to the undercoat, stains, rust runs) | 'hull' (welded plates, heavily worn) | 'corrugated' (sheet with ribs, rust down the valleys) | 'asphalt' | 'epoxy' (a painted floor) | 'galvanised' | 'diamond' (tread plate) | 'brushed' | 'gunmetal' | 'polymer' | 'plastic' | 'tarp' | 'cardboard' | 'rubber' | 'carbon' | 'fabric' | 'leather' | 'marble' | 'dirt' | 'sand' | 'snow' | 'thatch' | 'skin' (pores and fine lines) | 'palm' (a palm trunk: rings, leaf scars, fibres) | 'stripes' | 'emblem' | 'scales' | 'crystal' | 'runes' (glowing incised stone runes) | 'peel' (fruit and vegetable skin: streaks, specks, citrus pores, a waxy shine) | 'seeded' (a strawberry's seeds in dimples) | 'crust' (baked bread and pastry, browned in patches, flour) | 'pattern' (a printed or woven pattern, kind 0 camo, 1 dots, 2 checks, 3 tartan, 4 leopard, 5 zebra, 6 tiger, 7 rainbow, 8 glitter, 9 gingham: colour the ground, a b c its own colours, count across a tile, gloss), or a BlendGraph object (`{ heightBlend }`, `{ blend }`, `{ layers }`, `{ surface }`). Options: the recipe's colours/numbers (planks: long: 1, a floor of long boards), wear, seed, repeat [u, v], size (256), depth, closeUp, solid, scatter; others go to gs.hd.pbr. */
   material(nameOrGraph: string | BlendGraph, o?: { colour?: string; color?: string; wear?: number; seed?: number; repeat?: [number, number]; size?: number; depth?: number; closeUp?: boolean; solid?: boolean | number; scatter?: boolean; [k: string]: Loose }): Loose;
   /** Safe, bounded PBR blend graph without eval or new Function (`{ blend }`, `{ heightBlend }`, `{ layers }`, `{ recipe }`, `{ surface }`, procedural scalar/color masks), evaluated identically in workers and WebGPU shaders. `.validate(g)`, `.hash(g)`, `.meta(g)`, `.limits`. */
   materialGraph: {
@@ -5231,7 +5532,7 @@ export interface ModelsPart {
   encodeSpec(spec?: AssetSpec): Float32Array;
   /** Versioned schema describing the 320-float NPU tensor layout, supported domains, recipes, extrude profiles and mask kinds. */
   readonly ASSEMBLE_SCHEMA: AssembleSchema;
-  /** Generates a 3D asset (`THREE.Group`) live on-device from a text prompt, 2D sketch strokes (`[[{x, y}]]`), or `{ prompt, sketch, seed }`. Lazy-loads compact ~416 KB int8 weights on first call (`await generate.load()` to preload). Supports `{ mode: 'freeform' }` (or `'auto'` fallback on novel sketches) to extrude arbitrary 2D strokes directly into a beveled 3D sculpt. A builder's thing (prop, weapon, vehicle...) keeps the builder's own materials: a colour named in the prompt is its colour, a vehicle style named (police, taxi, fire, jet...) its style, a surface named in it ('rusty barrel', 'stone car') goes on its main material only; the network's materials are on the spec as `suggested`, all go on with `reskin: true`, none with `reskin: false`. Sculpts' textures repeat 4 times a metre (`uvTile`, .25). A colour named is that colour exactly; a metal named ('golden pistol') goes on a weapon's or prop's metal parts. A drawing (freeform) is cut out flat, puffed up or spun round (`shape`: 'auto' picks: half an outline is spun, a fat closed one puffed). Generated sculpts are thinned where flat (`simplify`, .001). `choices()` gives the top guesses, `known()` the words it never saw, `make()` builds without stopping the game. */
+  /** Generates a 3D asset (`THREE.Group`) live on-device from a text prompt, 2D sketch strokes (`[[{x, y}]]`), or `{ prompt, sketch, seed }`. Lazy-loads compact ~416 KB int8 weights on first call (`await generate.load()` to preload). Supports `{ mode: 'freeform' }` (or `'auto'` fallback on novel sketches) to extrude arbitrary 2D strokes directly into a beveled 3D sculpt. A builder's thing (prop, weapon, vehicle...) keeps the builder's own materials: a colour named in the prompt is its colour, a vehicle style named (police, taxi, fire, jet...) its style, a surface named in it ('rusty barrel', 'stone car') goes on its main material only; the network's materials are on the spec as `suggested`, all go on with `reskin: true`, none with `reskin: false`. Sculpts' textures repeat 4 times a metre (`uvTile`, .25). A colour named is that colour exactly; a metal named ('golden pistol') goes on a weapon's or prop's metal parts. A drawing of a thing it knows (gs.doodle's 200, from Google's Quick, Draw!) is made as that thing when the drawing model is sure (a drawn cat is a cat from the creature builder; `userData.drawn` and the spec's `drawn` say { name, sure }; `among` narrows what it may be, `doodle: false` leaves it to the network; the drawing model loads with `load({ drawings: true })` or the first drawing `make()` is given). A drawing (freeform, or a shape it doesn't know) is cut out flat, puffed up or spun round (`shape`: 'auto' picks: half an outline is spun, a fat closed one puffed). Generated sculpts are thinned where flat (`simplify`, .001). Several things in one prompt: a count ('three apples', '12 barrels', 'a pair of boots', 'a dozen eggs', 'a few', 'several') is one thing made and copied (up to three of them each a little different by seed, animals each made with their own bones), as a loose group, a pile ('a pile of apples'), a stack ('a stack of crates') or a row ('a row of trees'), at most 12 (`userData.count`: { asked, made, how }; the spec's `count`); a list of three or more ('a cat, a dog and a mouse') each made as itself and laid side by side (the spec's `list`). A thing's own name is not a count ('a pile of coins', 'a bunch of grapes'). Game words give a look of their own: broken (snapped, the piece beside it), cursed, poison, royal, pirate (a skull and crossbones), alien, robot, cartoon (outlined), low poly, voxel, pixel, 'made of lego' (toy bricks), old, ancient, haunted. `choices()` gives the top guesses, `known()` the words it never saw, `make()` builds without stopping the game. */
   /**
    * How a thing made by gs.models (a generated sword, a crate, a car) handles as a solid. shape: for a gs.physics3d World3D's shape(thing, shape, { density, sound }):
    * { hull: points } (its outline) or { box: [w, h, d], off } when a box fits it nearly as well; density: for its body, on the scale where water is 1, so it weighs
@@ -5253,10 +5554,11 @@ export interface ModelsPart {
    * Puts a thing made by gs.models into a game with the kits fits() says, wired: its body in the World3D (a vehicle on its chassis), its
    * light, its fire, breaking when hit hard enough, going up in a gs.combat Explosives, lying about as a pickup that bobs and spins, its
    * wheels rolling as it moves, rotors and blades spinning, lids and doors to open. Each part can be off (o.body, o.light, o.fire,
-   * o.breaks, o.explodes, o.drive, o.parts: false). view: a view or scene (it is added); world: a World3D (else the game's own, links.js;
-   * false: none). Call update(dt) each frame.
+   * o.breaks, o.explodes, o.drive, o.parts: false). Its small movement of its own (fits().idle: an animal breathing whenever the game has not
+   * moved it, a flag flying as cloth, a ghost bobbing) unless o.idle: false. view: a view or scene (it is added); world: a World3D (else the
+   * game's own, links.js; false: none). Call update(dt) each frame.
    */
-  bring(thing: Loose, view?: Loose, world?: Loose | false | null, o?: { as?: 'body' | 'pickup'; at?: XYZ; fx?: Loose; explosives?: Loose; pickups?: Loose; chassis?: Loose; bodyOptions?: Body3DOptions; spin?: number; body?: boolean; light?: boolean; fire?: boolean; breaks?: boolean; explodes?: boolean; drive?: boolean; pickup?: boolean; parts?: boolean }): ModelBrought;
+  bring(thing: Loose, view?: Loose, world?: Loose | false | null, o?: { as?: 'body' | 'pickup'; at?: XYZ; fx?: Loose; explosives?: Loose; pickups?: Loose; chassis?: Loose; bodyOptions?: Body3DOptions; spin?: number; body?: boolean; light?: boolean; fire?: boolean; breaks?: boolean; explodes?: boolean; drive?: boolean; pickup?: boolean; parts?: boolean; idle?: boolean }): ModelBrought;
   /**
    * A small picture of a 3D thing for a game's menus (an inventory slot, a "did you mean" list, a shop): a canvas size × size (128) to drawImage, three-quarter on and lit
    * softly on a clear background; null where nothing can be drawn. On WebGPU it is drawn in the background (canvas.ready resolves then; clear until then), on WebGL at once.
@@ -5264,7 +5566,7 @@ export interface ModelsPart {
    */
   icon(thing: Loose, o?: { size?: number; turn?: number; tilt?: number; background?: string; light?: number }): (HTMLCanvasElement & { ready: Promise<HTMLCanvasElement> }) | null;
   generate: {
-    (input: string | { x: number; y: number }[][] | { points: { x: number; y: number }[] }[] | Float32Array | { prompt?: string; text?: string; sketch?: { x: number; y: number }[][] | Float32Array; strokes?: { x: number; y: number }[][]; seed?: number }, o?: { seed?: number; temperature?: number; mode?: 'auto' | 'archetype' | 'freeform'; shape?: 'auto' | 'flat' | 'puffy' | 'round'; freeformThreshold?: number; depth?: number; bevel?: number; vary?: boolean; reskin?: boolean; uvTile?: number; simplify?: number; options?: Record<string, Loose>; targetSize?: number; anchor?: 'origin' | 'bottom' | 'center'; wear?: boolean | Record<string, Loose>; colour?: string; color?: string; res?: number; blend?: number; name?: string; /** Its main material's recipe ('crystal', 'wood', 'brushed'...): what 'made of' says. */ stuff?: string }): Loose;
+    (input: string | { x: number; y: number }[][] | { points: { x: number; y: number }[] }[] | Float32Array | { prompt?: string; text?: string; sketch?: { x: number; y: number }[][] | Float32Array; strokes?: { x: number; y: number }[][]; seed?: number }, o?: { seed?: number; temperature?: number; mode?: 'auto' | 'archetype' | 'freeform'; shape?: 'auto' | 'flat' | 'puffy' | 'round'; freeformThreshold?: number; depth?: number; bevel?: number; vary?: boolean; reskin?: boolean; uvTile?: number; simplify?: number; options?: Record<string, Loose>; targetSize?: number; anchor?: 'origin' | 'bottom' | 'center'; wear?: boolean | Record<string, Loose>; colour?: string; color?: string; res?: number; blend?: number; name?: string; /** Its main material's recipe ('crystal', 'wood', 'brushed'...): what 'made of' says. */ stuff?: string; /** The same thing every time: no seed and nothing varied (a game's own hero sword, a level's door). Without it a seed varies a thing: a creature's coat, a tree's shape, a car's paint, a house's storeys and size, a keep's height, a wooden prop's wood; no seed at all is the same thing too. */ same?: boolean; /** A drawing: false leaves it to the network (no naming by gs.doodle). */ doodle?: boolean; /** A drawing: the few things (gs.doodle names) it may be: 'cat', 'tree'... */ among?: string[]; /** A place ('a campsite', 'a market stall', 'a haunted house') as its first thing alone: false. */ place?: boolean }): Loose;
     /**
      * The same thing changed by more words: 'bigger', 'tiny', 'tall', 'make it red', 'with spikes', 'no spikes', 'glowing', 'shiny', 'old', 'made of gold'.
      * Made again from what it was asked as and the new words (the newer words win). A new thing; the old one is left as it was.
@@ -5274,20 +5576,30 @@ export interface ModelsPart {
      * How a prompt is read: each word it never saw put as one it knows (the word map: 'kayak' a boat, 'flamingo' a pink bird, guess: true; or spelt wrong: 'bananna'). swaps lists them, for saying "made a pink bird for flamingo".
      * thing: what the prompt names by its last words ('a knight shield': 'shield'; 'a rocking horse': 'rocking horse'), null when its last word is no name it knows; that thing is what generate() makes.
      * sure: it is that thing by name, not a guess, so a game can ask "did you mean" (choices()) only when it is false; unknown: the words it could not read at all.
+     * A word with no near thing is made as a stand-in of its own family, never another family's (a condor a bird, nachos bread): standIn: true on its swap.
      * later: people and monsters it cannot make yet ('a witch', 'a knight', 'a pirate'): "not known yet". generate() makes the nearest thing it can (a witch hat, a helmet, a pirate flag; swaps has it, later: true) and choices() offers the nearest few (standIn: the word).
      */
-    understood(input: Loose): { prompt: string; swaps: { word: string; as: string; colour?: string; spelt?: string; guess?: boolean; later?: boolean }[]; thing: string | null; sure: boolean; unknown: string[]; later: string[] };
+    understood(input: Loose): { prompt: string; swaps: { word: string; as: string; colour?: string; spelt?: string; guess?: boolean; standIn?: boolean; later?: boolean; /** Taught by the player (generate.learn). */ learnt?: boolean }[]; thing: string | null; sure: boolean; unknown: string[]; later: string[] };
     spec(input: Loose, o?: Loose): AssetSpec;
     /** The best guesses, best first ("did you mean..."): up to n (3) things it can make, each with how sure it is of all it knows, and its spec (build one with gs.models.assemble(c.spec)). A drawing also gets itself made solid last ({ label: 'your drawing', freeform: true }). */
-    choices(input: Loose, o?: Loose & { n?: number }): { label: string; domain: string; kind: string | null; confidence: number | null; freeform?: boolean; /** One of the everyday things (an apple, a teapot, a guitar), drawn as its code says. */ thing?: boolean; /** A stand-in for a person or monster it cannot make yet: that word ('witch'). */ standIn?: string; spec: AssetSpec }[];
+    choices(input: Loose, o?: Loose & { n?: number }): { label: string; domain: string; kind: string | null; confidence: number | null; freeform?: boolean; /** One of the everyday things (an apple, a teapot, a guitar), drawn as its code says. */ thing?: boolean; /** A stand-in for a person or monster it cannot make yet: that word ('witch'). */ standIn?: string; /** A drawing named by gs.doodle: confidence is how sure the drawing model is. */ drawn?: boolean; spec: AssetSpec }[];
     /** Which words of a prompt the network learned and which it never saw ('pumpkin'), so a game can say it doesn't know a thing. Plurals count as their word. */
     known(input: Loose): { known: string[]; unknown: string[] };
+    /** Whether to ask the player "did you mean": null when it is sure and read every word; else the words it guessed or could not read, and up to n (3) choices: its guess first, then that thing's kin (kin: true, its family or its animal kind) and the network's other guesses. */
+    didYouMean(input: Loose, o?: Loose & { n?: number }): { words: string[]; choices: { label: string; domain: string; kind: string | null; confidence: number | null; thing?: boolean; standIn?: string; /** One of the guess's kin, not the network's. */ kin?: boolean; spec: AssetSpec }[] } | null;
+    /** The player picked this for the prompt (a choice, or its label): the words that name the thing ('seal' of 'a big grey seal') are made as it from now on, on this device, in every game, and are sure. false when nothing was learnt (a drawing, a list, the thing the words already make, a pick it cannot make by name). */
+    learn(input: Loose, choice: string | { label: string; freeform?: boolean }): boolean;
+    /** Forgets what the player taught for these words, or everything taught. */
+    forget(words?: string): void;
+    /** What the player taught on this device: [words, thing], oldest first (200 at most). */
+    learnt(): [string, string][];
     /** generate() without stopping the game: the mesh and textures made in background workers, the rest a few ms a frame (share: 4). For a thing asked for during play. */
     make(input: Loose, o?: Loose & { share?: number }): Promise<Loose>;
     /** The things a game will ask for, made while its card loads (call in make() or reset()): asked for in play they come back at once, and their meshes and textures are kept on the phone for the next launch. Returns them in the list's order. */
     prepare(list: Loose[], o?: Loose): Loose[];
     tensor(input: Loose, o?: Loose): Float32Array;
-    load(): Promise<Loose>;
+    /** drawings: true also loads the drawing model (gs.doodle, about 440 KB) that names a drawing as a thing. */
+    load(o?: { drawings?: boolean }): Promise<Loose>;
     readonly ready: boolean;
   };
   /**
@@ -5300,7 +5612,7 @@ export interface ModelsPart {
    * With wind or bend left out, a plant made in make() or reset() sways in the gs.outdoors Wind the game made there and is brushed aside through its Marks (made before the plant); false: a breeze of its own, nothing brushes it.
    * A plant's leaves bounce, flutter and lean downwind from where each grows; group.userData.fronds lists them ({ id, root, dir, len }).
    */
-  tree(kind?: 'oak' | 'ash' | 'aspen' | 'pine' | 'bush' | 'palm' | 'fan' | 'banana' | 'fern' | 'taro' | 'cypress' | 'reeds' | 'flowers' | 'lily', o?: { size?: 'small' | 'medium' | 'large'; height?: number; seed?: number; leaves?: string; bark?: string; wind?: number | Loose | false; bend?: Loose | false;
+  tree(kind?: 'oak' | 'ash' | 'aspen' | 'pine' | 'bush' | 'palm' | 'fan' | 'banana' | 'fern' | 'taro' | 'cypress' | 'reeds' | 'flowers' | 'lily', o?: { size?: 'small' | 'medium' | 'large'; height?: number; seed?: number; leaves?: string; /** the leaves' colour when leaves is not given ('a golden tree') */ colour?: string; bark?: string; wind?: number | Loose | false; bend?: Loose | false;
     lean?: number; fronds?: number; dead?: number; fruit?: boolean; skirt?: boolean; trunk?: number; branches?: number; knees?: number; moss?: false | string; blades?: number; cattails?: number; stems?: number; petals?: string | string[]; pads?: number; blooms?: number; spread?: number }): Loose;
   /**
    * Ivy grown over meshes (walls, a house, a stump, a statue; their world places as they are now): vines start at the foot of steep faces (or from: points) and climb, keeping to the surface, branching out sideways,
@@ -5328,7 +5640,7 @@ export interface ModelsPart {
   /** The shapes person.looks can set. */
   readonly looks: readonly LookShape[];
   readonly CREATOR_SLIDERS: readonly CreatorSlider[]; readonly CREATOR_PICKS: readonly CreatorPick[];
-  fort(o?: { kind?: 'wall' | 'tower' | 'gate'; length?: number; height?: number; thick?: number; radius?: number; width?: number; roof?: boolean; colour?: string; color?: string; seed?: number; wear?: false | Record<string, Loose>; materials?: Record<string, Loose> }): Loose;
+  fort(o?: { kind?: 'wall' | 'tower' | 'gate'; length?: number; height?: number; thick?: number; radius?: number; width?: number; roof?: boolean; style?: 'wizard' | null; colour?: string; color?: string; seed?: number; wear?: false | Record<string, Loose>; materials?: Record<string, Loose> }): Loose;
   /** The castle pieces fort() makes. */
   readonly forts: readonly string[];
   /** The building styles (copy one and change it: { ...gs.models.buildings.brick, bay: 3 }). */
@@ -5349,7 +5661,7 @@ export interface ModelsPart {
   };
   /**
    * A person to see up close, sculpted in code (a face with eyes, hands with fingers, clothes cut and worn, hats, webbing, a pack; creases in soft shadow, no texture files), on gs.poses' skeleton in three levels of detail.
-   * Returns a Group with rig, bones, mesh, lods, shadowBody (what casts its shadow: its far level on a layer only shadows draw; null with shadows: false), lod (0 close .. 2 far), see(camera, screenHeightPx), twin() (another of the same person, nearly free), hold(thing, rightPoint, leftPoint) (both hands onto a thing: after rig.update()), touch({ handL, handR, footL, footR }, { blend, elbows, knees, palms, level, round }) (hands and feet onto points in the world, after rig.update(): a rung, a bar, a ledge; a hand's grip or palm and the ball of a foot land on the point; palms: { L: [x, y, z] } the way a palm faces; level: 0..1 the sole held flat; elbows and knees: the way they point; blend: 0..1 or one for each; round: the radius of the bar a hand closes its fingers round, metres, or { L, R }), gear (gear.hat.visible = false; gear.hat.loose(): a loose copy, a plain mesh), armour (outfit.armour: { chest: 'plate' | 'leather' | 'brigandine' | [kinds ready], shoulders, arms, hands, thighs, shins, feet, colour, leather, cloth, rivets }: armour.wear(part, kind | null) at once, armour.worn, armour.kinds(part), armour.over(bone) for what a hit there strikes; helms are hats: 'nasal' | 'kettle' | 'sallet' | 'great' | 'circlet'; tops add 'gambeson', legs 'hose'), fingers({ L: 0..1, R: [thumb, index, middle, ring, little] }) (how far each hand is closed: 0 flat, 1 a fist, null as sculpted; they stay as set until 'auto' gives a hand back: left to themselves hands lie relaxed, and close round what hold() or touch() puts them on, each finger until it meets it), face.
+   * Returns a Group with rig, bones, mesh, lods, shadowBody (what casts its shadow: its far level on a layer only shadows draw; null with shadows: false), near (the near level: shown in place of the close one on WebGPU from a few metres off, with about half its triangles and its fine surface baked into a picture; null where nothing has one), nearLevel (undefined: by how big it is on screen; true or false to choose), lod (0 close .. 2 far), see(camera, screenHeightPx), twin() (another of the same person, nearly free), dress(wear) (other colours over this one's clothes and hair, CrowdWear, or null for its own: instant, the same as a gs.props.Crowd member's wear), hold(thing, rightPoint, leftPoint) (both hands onto a thing: after rig.update()), touch({ handL, handR, footL, footR }, { blend, elbows, knees, palms, level, round }) (hands and feet onto points in the world, after rig.update(): a rung, a bar, a ledge; a hand's grip or palm and the ball of a foot land on the point; palms: { L: [x, y, z] } the way a palm faces; level: 0..1 the sole held flat; elbows and knees: the way they point; blend: 0..1 or one for each; round: the radius of the bar a hand closes its fingers round, metres, or { L, R }), gear (gear.hat.visible = false; gear.hat.loose(): a loose copy, a plain mesh), armour (outfit.armour: { chest: 'plate' | 'leather' | 'brigandine' | [kinds ready], shoulders, arms, hands, thighs, shins, feet, colour, leather, cloth, rivets }: armour.wear(part, kind | null) at once, armour.worn, armour.kinds(part), armour.over(bone) for what a hit there strikes; helms are hats: 'nasal' | 'kettle' | 'sallet' | 'great' | 'circlet'; tops add 'gambeson', legs 'hose'), fingers({ L: 0..1, R: [thumb, index, middle, ring, little] }) (how far each hand is closed: 0 flat, 1 a fist, null as sculpted; they stay as set until 'auto' gives a hand back: left to themselves hands lie relaxed, each person's a little their own, and close round what hold() or touch() puts them on, each finger until it meets it), carry('phone' | 'cup' | 'tote' | 'shopping' | Object3D | null, { hand: 'L' | 'R', colour, lid, sleeve, lit }) (something carried in a hand, drawn in code; a bag hangs straight down from its handles and a cup stays upright; the fingers close round it; carrying: { L, R } what each hand holds), face.
    * The skeleton: the joints poses turn (hips, spine (the rib cage), head, armL/R, foreL/R, handL/R, legL/R, shinL/R, footL/R) and, between them, a waist, a neck, a collar bone to each arm, the turn along each forearm, toes and three joints a finger, which the rig sets by itself (rig.fill() after turning joints yourself). Further off the small ones stand still and cost nothing.
    * A cut of clothes this phone hasn't sculpted yet takes a second or two in the background: the app shows "Loading…" and makes the game again (make people in make() or reset()); it is then saved. Several kinds: human.all([...]) first thing.
    * A painted face and combed hair, with no texture files: brows, lashes, the line of the lids and the lips are painted in a small picture the engine makes itself for each look, and the hair is a clean sculpted shape with a crisp hairline and combed strands in a second picture, laid round the head from the crown. Nothing to set, and the same on WebGL and WebGPU.
@@ -5371,7 +5683,7 @@ export interface ModelsPart {
    * Their clothes on WebGPU: each cloth woven its own way at the size of its threads (outfit.top.weave, outfit.legs.weave, outfit.hat.weave: 'plain' | 'twill' | 'denim' | 'knit' |
    * 'canvas' | 'wool' | 'fine'; from the kind of garment when not given), leather with its grain, creases at the inside of an elbow and the back of a knee as far as it bends,
    * and person.grime (a GrimeT): wet, muddy, dusty and snowy, by itself in the weather and in gs.outdoors Marks' mud, or set by the game.
-   * Options: look, seed, age, weight, muscle, sex, heritage, gnm, build, girth, scale, skin, hair, hairStyle ('short' | 'long' | 'bun' | 'ponytail' | 'curly' | 'afro' | 'bald'), hairTexture (a real face's hair: 'straight' | 'wavy' | 'curly' | 'coily' or 0..1; by heritage if not given), hairStrands (false: no single strands on a real face's hair, WebGPU), iris, lips, moustache, stubble, beard, strands, face ({ jaw, chin, brow, nose, lips, cheeks, eyes }), hands ('open' | 'grip'), outfit ({ top, legs, feet, hat, belt, webbing, gloves, pack, extras }; camo: [colour, colour] on top, legs or hat brushes blotches over its colour), gear, slots, now (sculpt on the spot: tools). The plain options (body, legs, shoes: colours) still dress a simple person.
+   * Options: look, seed, age, weight, muscle, sex, heritage, gnm, build, girth, scale, skin, hair, hairStyle ('short' | 'long' | 'bun' | 'ponytail' | 'curly' | 'afro' | 'bald'), hairTexture (a real face's hair: 'straight' | 'wavy' | 'curly' | 'coily' or 0..1; by heritage if not given), hairStrands (false: no single strands on a real face's hair, WebGPU), iris, lips, moustache, stubble, beard, strands, face ({ jaw, chin, brow, nose, lips, cheeks, eyes }), hands ('open' | 'grip'), outfit ({ top, legs, feet, hat, belt, webbing, gloves, pack, extras, jacket }; top.kind 'tee' | 'hoodie' hang loose, legs.kind 'jeans', feet.kind 'trainers', jacket: { kind: 'denim' | 'leather' | 'bomber' | 'blazer', colour } open over the top; human.street(seed) dresses a person so; camo: [colour, colour] on top, legs or hat brushes blotches over its colour), gear, slots, now (sculpt on the spot: tools). The plain options (body, legs, shoes: colours) still dress a simple person.
    */
   human: {
     (o?: { look?: 'clean' | 'real'; seed?: number | string; age?: number; weight?: number; muscle?: number; sex?: 'm' | 'f'; heritage?: 'african' | 'east-asian' | 'european' | 'middle-eastern' | Partial<Record<'african' | 'east-asian' | 'european' | 'middle-eastern', number>> | false; gnm?: boolean; build?: Record<string, number>; girth?: number; scale?: number; shadows?: boolean; skin?: string; hair?: string | null; hairStyle?: 'short' | 'long' | 'bun' | 'ponytail' | 'curly' | 'afro' | 'bald'; hairTexture?: 'straight' | 'wavy' | 'curly' | 'coily' | number; hairStrands?: boolean; eyes?: string; iris?: string; lips?: string; moustache?: boolean; stubble?: number; beard?: number | boolean; strands?: boolean | Pick<FurOptions, 'length' | 'layers' | 'lean' | 'tile' | 'rough' | 'root' | 'tip' | 'seed' | 'auto'>; cards?: boolean; jaw?: number; nose?: number; face?: Record<string, number>; hands?: 'open' | 'grip'; body?: string; legs?: string; shoes?: string; sleeves?: 'long' | 'short'; outfit?: Record<string, Loose>; gear?: Loose[]; slots?: Record<string, Loose>; now?: boolean }): Loose;
@@ -5387,6 +5699,17 @@ export interface ModelsPart {
     ready(list: Loose | Loose[]): Promise<boolean>;
     /** Forgets every saved sculpt. */
     clear(): Promise<void>;
+    /**
+     * The options for one person on a town's pavements today, from a seed (the same seed, the same person on every phone): a real face, build and hair, in a
+     * T-shirt or a hoodie worn loose, a shirt or a blouse; jeans or trousers; trainers or shoes; often a jacket open over it ('denim' | 'leather' | 'bomber' | 'blazer').
+     * human(human.street(7)). o: sex, age, jacket (0..1: how likely a jacket is, .4), smart (0..1: how likely shirt, blazer and shoes are, .2), and any of human()'s options, which win.
+     */
+    street(seed: number | string, o?: { sex?: 'm' | 'f'; age?: number; jacket?: number; smart?: number; [k: string]: Loose }): Loose;
+    /**
+     * Another set of colours for a street person's clothes and hair, from a seed (the same seed, the same colours): each garment from the colours its own
+     * kind comes in (a leather jacket stays a leather colour), the hair near its own. For a gs.props.Crowd member's wear, or person.dress(wear).
+     */
+    streetWear(folk: Loose, seed: number | string): CrowdWear;
   };
   /**
    * Fur or hair on any mesh, in layers: copies of the surface pushed out along its normals, each cut by one picture of strands made in code, so strands seem to stand in the coat. three.js's own materials (a map with an alpha cut, vertex colours, two morph targets the layers share), so WebGL and WebGPU draw it alike, skinned or not.
@@ -5446,7 +5769,7 @@ export interface ModelsPart {
    * points grip, fore (the left hand), muzzle, eject, sight, stock; userData.weapon { kind, hands, long, melee, length, upright }. A few draws each;
    * the same weapon asked for again shares its shapes. finish: the colour of its polymer parts. wield(person) holds it.
    */
-  weapon(kind?: WeaponKind, o?: { finish?: string | null; metal?: string | null; seed?: number; shadows?: boolean; style?: 'round' | 'heater' | 'kite' | null }): Loose & { points: Record<'grip' | 'fore' | 'muzzle' | 'eject' | 'sight' | 'stock', Loose | null> & { nock?: Loose }; wield(person: Loose): Wield;
+  weapon(kind?: WeaponKind, o?: { finish?: string | null; metal?: string | null; seed?: number; shadows?: boolean; style?: 'round' | 'heater' | 'kite' | 'lance' | 'javelin' | 'harpoon' | null }): Loose & { points: Record<'grip' | 'fore' | 'muzzle' | 'eject' | 'sight' | 'stock', Loose | null> & { nock?: Loose }; wield(person: Loose): Wield;
     /** A bow's: draws it (k 0..1, or the string to a point in the world: the drawing hand); load(arrow) puts an arrow on the string. */ pull?(k?: number, point?: Loose): Loose; load?(arrow?: Loose | null): Loose; draw?: number; arrow?: Loose | null };
   /** The weapons there are. */
   readonly weapons: readonly WeaponKind[];
@@ -5454,6 +5777,25 @@ export interface ModelsPart {
   Wield: new (person: Loose, weapon: Loose) => Wield;
   /** Per-vertex curvature of a geometry (convex > 0, concave < 0) and how much each vertex faces up. */
   curvature(geometry: Loose): { curve: Float32Array; up: Float32Array };
+  /** Props that move like they're alive: pop in, squash as they land, stretch as they are lifted, wobble when poked, swell and twist away, and bring()'s own small movements. A prop is its pivot (with its shape in a flexFor() group), or an object with it as `pivot`. */
+  Springy: new (o?: { view?: Loose; fx?: Loose; feel?: Partial<ModelsPart['SPRINGY']>; sound?: Loose }) => {
+    FEEL: ModelsPart['SPRINGY']; appear(p: Loose, delay?: number): void; land(p: Loose, amount?: number): void; lift(p: Loose): void; wobble(p: Loose, amount?: number): void;
+    vanish(p: Loose, then?: (p: Loose) => void, delay?: number): void; life(p: Loose, o?: { still?: boolean }): Loose; stop(p: Loose): void; going(p: Loose): boolean; apply(p: Loose): void;
+    update(dt: number, all?: Loose[]): void; readonly busy: number; sound: Loose;
+  };
+  /** How Springy's moves feel: springs (freq Hz, damp), kicks, lights at once, glow ({ i, reach } or null). */
+  readonly SPRINGY: { size: { freq: number; damp: number }; squash: { freq: number; damp: number }; tilt: { freq: number; damp: number }; pop: number; land: number; lift: number; poke: number; bump: number; vanish: { freq: number; swell: number }; lights: number; glow: { i: number; reach: number } | null };
+  /** Puts a thing (already centred on its pivot) in a group at the middle of its base, so it squashes onto what it stands on. size: its box size. */
+  flexFor(pivot: Loose, thing: Loose, size: XYZ): Loose;
+  /** The scale a squash value gives: taller and thinner above 0, flatter and wider below, about the same volume. */
+  squashScale(q: number, k?: number): { y: number; xz: number };
+  /** What the generator really made, in words: short ('a gold dragon') and text (colours and materials from its meshes, finish, parts, shape, what the maker could not make). read: generate.understood(words). */
+  describe(thing: Loose, words: string, o?: { size?: Loose; read?: Loose; asked?: string }): { short: string; text: string };
+  /** A colour's name ('gold', 'steel blue', 'light grey'), matched in OKLab. metal: name it as a metal. */
+  colourName(hex: string, o?: { metal?: boolean | null }): string;
+  /** Surface grain painted in code, for materials of your own: 'plaster', 'weave', 'brushed', 'ceramic'. { bumpMap, roughnessMap? }, shared. */
+  surface(name: 'plaster' | 'weave' | 'brushed' | 'ceramic', o?: { repeat?: number[] }): { bumpMap: Loose; roughnessMap?: Loose };
+  readonly SURFACES: readonly string[];
 }
 export interface CityPart {
   /**
@@ -5465,12 +5807,21 @@ export interface CityPart {
     /** The water side ('south' | 'north' | 'east' | 'west' | false) and its shore ('quay' | 'beach' | 'marina'): the style's by default. */ water?: 'south' | 'north' | 'east' | 'west' | false; shore?: 'quay' | 'beach' | 'marina';
     /** The water drawn as a gs.outdoors Sea (swell, surf up the beach, wet sand), or its options ({ waves, wind... }); default false: flat water. Either way city.water answers swimmers and boats. */ sea?: boolean | Loose;
     traffic?: number; people?: number; night?: number; /** A gs.sky.Sky: the city lights up as it darkens. Left out (and no night given): the Sky the game made. */ sky?: Loose; link?: boolean; lamps?: boolean; sound?: boolean; at?: { x: number; z: number } | null; detail?: number;
-    /** Rooms behind every window (default true). */ rooms?: boolean; /** Every building's own front door in its street wall, shut, that city.door() swings and gs.city Interiors opens onto a room (default true). */ doors?: boolean; /** Real cars (default: on a Next Gen view). */ fleet?: boolean; /** Sculpted people as one crowd (default: on a Next Gen view). */ crowd?: boolean; /** People seen close cost less (default false): the full people nearest the camera, officers on foot and drivers pulled from cars stay at the middle level of detail, without planted steps, breathing and idle shifts, and calm ones are posed every other frame. For a game short of frame time. */ lean?: boolean; /** Street and park trees on a Next Gen view (default 'plain'): 'plain' turns each grown tree into its plain low shape past 70 m (and an ash into a thinner one past 20 m); 'grown' keeps the grown tree at every distance, simpler copies of it far off (fewer triangles, fewer but bigger leaves), so no tree changes into another as you near it. Costs more triangles far away. */ trees?: 'plain' | 'grown';
+    /** Rooms behind every window (default true). */ rooms?: boolean; /** Every building's own front door in its street wall, shut, that city.door() swings and gs.city Interiors opens onto a room (default true). */ doors?: boolean; /** Real cars (default: on a Next Gen view). */ fleet?: boolean; /** Sculpted people as one crowd (default: on a Next Gen view). */ crowd?: boolean; /** People seen close cost less (default false): the full people nearest the camera, officers on foot and drivers pulled from cars stay at the middle level of detail, without planted steps, breathing and idle shifts, and calm ones are posed every other frame. For a game short of frame time. */ lean?: boolean; /** Street and park trees on a Next Gen view (default 'plain'): 'plain' turns each grown tree into its plain low shape past 70 m (and an ash into a thinner one past 20 m); 'grown' keeps the grown tree at every distance, simpler copies of it far off (fewer triangles, fewer but bigger leaves), so no tree changes into another as you near it. Costs more triangles far away. */ trees?: 'plain' | 'grown'; /** The budget governor may thin this city on a Next Gen view (default true): when the frames fall behind, before any of the picture gives, fewer of its people and cars (the far ones, out of sight), street lamps lit nearer round the player, and the far cars' copies without shadows; all of it back as the frames have room again. Not a big city's districts. */ shed?: boolean;
+    /** A wet night on a Next Gen view (default on): water running in the gutters once the street is wet through, steam out of the drains at night (more when wet; the budget governor may turn it off); false: neither; { gutters, steam } for one. */ wet?: boolean | { gutters?: boolean; steam?: boolean };
+    /** Neon tubes and lit shop signs light what is round them at night (default: on WebGPU, where the lights are clustered; true: on WebGL too, where they take the few lights from the street lamps; false: they only glow). */ signs?: boolean;
+    /** The weather the city is out in (default: the gs.sky Weather the game made): its gutters and steam read it, and its full people are watched for rain. */ weather?: Loose;
+    /** Umbrellas up over a little over half the people walking or waiting in the rain (Next Gen, with the crowd; default true). */ brollies?: boolean;
+    /** What each district sells, made by gs.models.generate a piece a frame and set out on its market stalls' trays and on stands in front of its shops, with its shop signs' names to go with it (default false; needs dress). Call gs.models.generate.load() in make() so the card waits for what makes them. */ wares?: boolean;
+    /** What hangs over a busy street, by the city's style (default true; needs dress): blade signs down the walls over the shopfronts, box signs on the floors above, boards over the shops and billboards on the flat roofs on iron legs (made-up words and brands, lit at night, the neon and billboards lighting the street as lamp spots), bundles of cables strung wall to wall, and strings of bulbs and paper lanterns across the narrow streets, glowing at night. A hillside packs every shopfront and narrow street; a downtown has fewer; a suburb none; fewer on a slower phone. false keeps the street as it was. */ street?: boolean;
+    /** Its light in the night sky over it: the gs.sky Sky it follows glows over the streets (the horizon, haze and clouds) and the fill light takes that colour, so the street between lamps is dark blue, not black. Default on a Next Gen view; false: none; or { colour, amount, fill, ground } (Sky cityGlow). */ glow?: boolean | { colour?: string; amount?: number; fill?: number; ground?: string };
+    /** How many of the nearest people are full people (gs.models humans with Reactions; default by the machine: 3 on a fast phone, 20 on a PC or the Ally; the budget governor's 'full people' thins them). */ full?: number;
     /** Street dressing and depth on the fronts (ledges, balconies, shop signs with made-up names, kerbs, drains, name signs, bins, wires, roof huts...; default true). */ dress?: boolean;
     /** Parked cars along the kerbs wide enough for them, solid to collide() (default: on a Next Gen view). */ parked?: boolean;
     /** The ground painted round the camera with no repeats (patches, cracks and tar lines in the asphalt, slabs in a bond, stains, oil under parked cars, skid marks), read in place of the tiled ground pictures (default: on a Next Gen view). */ paint?: boolean;
     /** What the street walls wear: posters between the ground floor's windows, made-up tags, damp streaks, grime at the foot (default true). */ walls?: boolean;
-    /** The city to the horizon: stand-ins past the streets in its colours (true: out to 6 km, or metres), lit windows and far street lights at night, land with hills to 10 km; raises the camera's far to 10.8 km; needs thin air to be seen (default false). */ far?: boolean | number;
+    /** The city to the horizon: stand-ins past the streets in its colours (true: out to 6 km, or metres), lit windows and far street lights at night, land with hills to 10 km, and its skyline: a business district off the water where the blocks climb round landmark towers (stepped, spired, crowned with light, twins; six for a downtown, none for a suburb), lit boards on the taller roofs facing the city and red lights on the tallest tops, the masts' blinking; raises the camera's far to 10.8 km; needs thin air to be seen (default false). */ far?: boolean | number;
+    /** Its buildings and far skyline given to the view's distance field (v.distanceField: far soft shadows, deep streets' shade and bounce light on a PC or the Ally, WebGPU; default true; it turns the field on unless the game set v.distanceField). */ shapes?: boolean;
     /** Metres from the player within which the blocks are built (600); past it they are let go and stand as lit boxes, so a big city's memory stays bounded (less while the phone is short of memory; Infinity keeps all). */ keep?: number;
     /** Where the city's middle is, [x, z] (a moved city is the same city, moved: districts side by side). */ centre?: [number, number] | null; [style: string]: Loose }) => CityWorld) & { readonly folk: Loose[] };
   /**
@@ -5516,6 +5867,27 @@ export interface CityPart {
    * them seen); on the water police launches come after a player in a boat or swimming. Tiny Brains choose how the helicopter and
    * the launches close in (brains), learning from escapes and busts like the cars' brain.
    */
+  /**
+   * Action hijack: a car alongside the one you drive (beside, going your way at about your speed, a moment) is ready; jump(me)
+   * leaps onto its roof, you hold on (hold() on each tap) while it swerves, and swing in: the car is taken (city.cars.take,
+   * driver in it) and said in events as { kind: 'hijacked', car, vehicle }; a grip that runs out throws you off ({ kind:
+   * 'fell', why, at, vel }). While busy, pos, yaw, pose (gs.poses carLeap, roofHold, swingIn) and at place the person.
+   * me: { x, z, heading, speed, wid?, len? } (heading as the city's: 0 drives +z).
+   */
+  Hijack: new (city: CityWorld | CityMetro, o?: { reach?: number; ahead?: number; match?: number; steady?: number; leap?: number; roof?: number; into?: number; grip?: number; by?: string }) => {
+    target: Loose | null; side: number; ready: boolean; readonly busy: boolean; state: 'drive' | 'leap' | 'roof' | 'in'; pos: P3; yaw: number; pose: string | null; at: number; grip: number;
+    events: { kind: string; car?: Loose; vehicle?: Loose; why?: string; at?: P3; vel?: P3; speed?: number }[]; stats: { jumps: number; hijacked: number; fell: number };
+    update(dt: number, me: Loose): unknown; jump(me: Loose): boolean; hold(k?: number): unknown; alongside(me: Loose): Loose | null;
+  };
+  /**
+   * Ram: hit(side) shoves the car you drive across (-1 left, 1 right; 0 a shunt from behind) for time s at push m/s (shift:
+   * that move, for your car to add); a car of the traffic met on that side is knocked off its line (city.cars.crash) and
+   * said in events as { kind: 'rammed', car, power, side }. cool s between shoves; aim(me, side) the car a shove would meet.
+   */
+  Ram: new (city: CityWorld | CityMetro, o?: { push?: number; time?: number; cool?: number; reach?: number; power?: number; by?: string }) => {
+    readonly busy: boolean; shift: { x: number; z: number }; side: number; events: { kind: string; car: Loose; power: number; side: number }[]; stats: { shoves: number; rammed: number };
+    hit(side?: number): boolean; update(dt: number, me: Loose): unknown; aim(me: Loose, side: number): Loose | null;
+  };
   Wanted: (new (city: CityWorld | CityMetro, api?: Loose | null, o?: { max?: number; cars?: number | null; officers?: boolean; brains?: boolean; sight?: number;
     /** Officers armed from two stars (true). */ armed?: boolean; /** The police helicopter at three stars and up (true). */ air?: boolean; /** Police launches on the water (true). */ water?: boolean }) => {
     stars: number; heat: number; seen: boolean; /** Seconds the police still know where you are after losing sight (a radio call). */ know: number;
@@ -5575,8 +5947,10 @@ export interface CityPart {
    */
   Town: new (view: Loose, o?: { plan?: TownPlan | TownPlanOptions; seed?: number; kind?: 'village' | 'castle'; houses?: number; name?: string; ground?: (x: number, z: number) => number; world?: Loose | false; floor?: boolean; clock?: Loose; sky?: Loose; lamps?: boolean; materials?: { road?: Loose; square?: Loose; field?: Loose; grass?: Loose }; link?: boolean }) => Town3D;
   /** The plan alone, as plain numbers (no 3D): for a map, a route or your own drawing. */
-  layout(o?: { seed?: number; blocks?: number | [number, number]; style?: string | Record<string, Loose>; side?: 'right' | 'left'; climate?: CityClimate; [style: string]: Loose }): CityPlan;
-  /** City styles (copy one and change it: { ...STYLES.oldtown, floors: [2, 4] }). beach: pastel art-deco hotels lit with neon at night, a palm promenade and a sandy beach with parasols, loungers and lifeguard huts down into the surf; marina: towers on a quay with piers and berths for boats; glades: a low wetland town round ponds with reeds and bald cypresses. */
+  layout(o?: { seed?: number; blocks?: number | [number, number]; style?: string | Record<string, Loose>; side?: 'right' | 'left'; climate?: CityClimate; /** Blocks, streets, kinds and heights laid out by hand (the rest from the style and seed). */ hand?: CityHandPlan; [style: string]: Loose }): CityPlan;
+  /** How high a plan's ground is at x, z (no kerb): 0 in a flat city, the slope of a hillside (plan.hill). */
+  groundAt(plan: CityPlan, x: number, z: number): number;
+  /** City styles (copy one and change it: { ...STYLES.oldtown, floors: [2, 4] }). hillside: a dense harbour hill of tall narrow towers, terraced streets climbing from the water, alleys, a night market under awnings and roofs close enough to cross. beach: pastel art-deco hotels lit with neon at night, a palm promenade and a sandy beach with parasols, loungers and lifeguard huts down into the surf; marina: towers on a quay with piers and berths for boats; glades: a low wetland town round ponds with reeds and bald cypresses. */
   STYLES: Record<CityStyleName, Record<string, Loose>>;
   /** The climates: what grows in the streets and parks, and the colour and hills of the land round. */
   CLIMATES: Record<CityClimate, { street: Record<string, number>; park: Record<string, number>; grass: string; hills: number }>;
@@ -5592,7 +5966,7 @@ export interface CityDistrict { name: string; style: string; plan: CityPlan; rec
  */
 export interface CityRoad { id: number | string; a: CityDistrict | Loose; b: CityDistrict | Loose; from: Loose; to: Loose; points: [number, number][]; at: number[]; len: number; width: number; lanes: number; speed: number;
   y: Float32Array; kind: Uint8Array; bridges: { s0: number; s1: number }[]; tunnels: { s0: number; s1: number }[]; ring?: boolean; loop?: boolean; median?: boolean; ramp?: boolean; ringS?: number; join?: 1 | -1 }
-export type CityStyleName = 'downtown' | 'oldtown' | 'harbour' | 'suburb' | 'beach' | 'marina' | 'glades';
+export type CityStyleName = 'downtown' | 'oldtown' | 'harbour' | 'suburb' | 'beach' | 'marina' | 'glades' | 'hillside';
 export type CityClimate = 'temperate' | 'tropical' | 'wetland';
 export interface CityMetro {
   /** The water of every district and between them (rivers, the bay, the sea), as one: what swimmers, boats and the rain find. Null with no water. */ water: CityWater | null; /** With { sea }: the gs.outdoors Sea drawn for it. */ sea: Loose | null;
@@ -5723,7 +6097,19 @@ export interface CityWorld {
     /** Has someone look at a point and phone it in (a 'call' event with about when they finish). */ report(person: CityPerson, at: { x: number; z: number }, about?: Loose): Loose;
     /** The driver gets out of a car and stands looking at it, then calls it in. */ fromCar(car: CityCar): Loose;
     /** Someone at x, z, walking off from there (the furthest person brought here). */ join(x: number, z: number): CityPerson;
-    /** A full person now (Next Gen): { body, react }. */ promote(person: CityPerson): { body: Loose; react: Loose } | null; demote(person: CityPerson): Loose };
+    /** A full person now (Next Gen): { body, react }. */ promote(person: CityPerson): { body: Loose; react: Loose } | null; demote(person: CityPerson): Loose;
+    /**
+     * A ring gathers to watch (a fight in the street): up to n people (14) from within `from` metres (45) walk over and stand r metres
+     * round it (4.5), two deep if need be, facing it for t seconds (12), a share filming it on their phones (film .35), some cheering
+     * (cheer .3). Called again on the same spot (within 3 m) it keeps them and tops it up. city.event({ kind: 'fight', at }) does it too.
+     */
+    gather(at: { x: number; z?: number; y?: number }, o?: { r?: number; n?: number; t?: number; film?: number; cheer?: number; from?: number }): CityPerson[];
+    /** The ring watching now ({ x, z, list }), or null. */ gathering?: { x: number; z: number; list: CityPerson[] } | null;
+    /** The hawkers behind the market stalls (crowd members, Next Gen). */ hawks: Loose[];
+    /** The umbrellas (Next Gen): n up this frame. */ brollies: { n: number; mesh: Loose } | null;
+    /** The full people now. */ fulls: Set<CityPerson> };
+  /** The district's wares (wares: true), else null: what it sells (plan: six trades of three things each, its sixteen shop names), done once every thing is made and set out, info: { made, copies, kinds, steps, most (its longest step, ms), ms, words }, the props kinds it made ('ware:' + word, 'ware-stand'). */
+  wares: { plan: { seed: number; style: string; trades: { key: string; words: string[]; stand: boolean }[]; names: string[]; shops: { name: string; trade: string }[] }; done: boolean; failed: unknown; info: { made: number; copies: number; kinds: number; steps: number; most: number; ms: number; words: number; parts: Record<string, number> }; kinds: string[]; spots: { spots: { word: string; x: number; y: number; z: number; w: number; d: number; rot: number }[]; stands: { x: number; y: number; z: number; rot: number; n: [number, number]; k: number }[] } } | null;
   /** What happened last frame (crashes, wrecks, knocks, calls, bangs, and anything a game or kit added with event()). */
   events: CityEvent[];
   /** Adds something that happened, for everything that reads city.events next frame. */
@@ -5738,6 +6124,18 @@ export interface CityWorld {
   /** Traffic light state for traffic along axis at a junction: 'g' | 'a' | 'r'. */
   signal(node: CityPlan['nodes'][number], axis: 'x' | 'z', t?: number): 'g' | 'a' | 'r';
   signalLeft(node: CityPlan['nodes'][number], axis: 'x' | 'z', t?: number): number;
+  /** The things near x, z (within r m, 4) a hold can be finished on (gs.fight Finishes): bins, lamp posts and poles, benches, parked cars (the side towards x, z), walls (the nearest point of each, its face out). */
+  finishSpots(x: number, z: number, r?: number): FinishSpot[];
+  /** Things lying about to fight with (gs.fight Weapons.add each): a plank, a pipe, a lid, a broom or a bat beside some of the bins (share, .35), the same for a seed. */
+  /** What is in the way of someone running near x, z (gs.climb Runner and Flee's things): bins, benches, parked cars, posts, the buildings. */
+  runThings(x: number, z: number, r?: number): RunThing[];
+  /** The neon tubes and lit shop signs within signReach (35 m) of f as lamp spots, pushed onto out (a tube light along each tube, a glowing rect on each sign; at night, on WebGPU or with signs: true). update() and lampList() do this. */
+  signLights(f: { x: number; z: number }, out: Loose[]): Loose[];
+  /** Metres from the player within which signs light (35; the budget governor's 'sign lights' steps it to 18, then 0). */
+  signReach: number;
+  /** The weather the city is out in: the one given, or the game's gs.sky Weather, or null. */
+  weather(): Loose;
+  streetWeapons(o?: { share?: number; seed?: number }): { kind: string; x: number; z: number; y: number; turn: number }[];
   buildingAt(x: number, z: number): CityBuilding | null;
   ground(x: number, z: number): number;
   /** Pushes a circle out of the buildings and parked cars (changes p); the building (or parked car) touched, or null. */
@@ -5885,9 +6283,76 @@ export interface UIPart {
   };
   /** Splits text into lines that fit width (with c's current font). */
   wrap(c: CanvasRenderingContext2D, text: string, width: number): string[];
+  /**
+   * An on-screen keyboard for typing in a game (a name, a word, a prompt for gs.models.generate), in game units, with no look
+   * unless you want draw()'s: letters, a page of numbers and marks, shift (twice: caps lock), backspace that repeats while held,
+   * up to three suggestions over the keys (suggest(text) => words), and a real keyboard's keys too. A tap types on release, on
+   * the key under the finger or the nearest in its row. Ready at once (no loading).
+   */
+  Keyboard: KeyboardClass;
+}
+export interface KeyboardKey {
+  id: string; kind: 'char' | 'shift' | 'back' | 'space' | 'enter' | 'page' | 'suggest'; label: string; x: number; y: number; w: number; h: number; row: number;
+  /** Pressed now (each()). */ down?: boolean; /** Shift that is on (each()). */ on?: boolean;
+}
+export interface KeyboardClass {
+  /** x, y, w, h: its box in game units; text: typed already; max: the most letters (80); enter: the enter key's label ('Go'); suggest: text => up to three words to offer (a strip a sixth of its height); onEnter: called with the text when enter is pressed (or read next()); gap: between keys, a share of a key's width (.12). */
+  new (o?: { x?: number; y?: number; w?: number; h?: number; text?: string; max?: number; enter?: string; suggest?: ((text: string) => string[]) | null; onEnter?: ((text: string) => void) | null; gap?: number }): Keyboard;
+  /** Its height for a width: keys a little taller than wide (and the strip, with suggest). */
+  height(w: number, suggest?: boolean): number;
+}
+export interface Keyboard {
+  /** What is typed so far. */ text: string; x: number; y: number; w: number; h: number; max: number; enter: string;
+  page: 'letters' | 'numbers'; /** 0 off, 1 the next letter, 2 caps lock. */ shift: 0 | 1 | 2; keys: KeyboardKey[]; suggestions: string[];
+  /** True for the frame after the text changed (update() clears it). */ changed: boolean;
+  /** Lays the keys out again in a new box (a turned or folded phone). */
+  layout(x?: number, y?: number, w?: number, h?: number): Keyboard;
+  /** The key at x, y: the one under it, else the nearest in its row; null outside the keyboard. */
+  hit(x: number, y: number): KeyboardKey | null;
+  /** Pass your game's touches on; each returns true when the keyboard took it. */
+  down(x: number, y: number, id?: number): boolean; move(x: number, y: number, id?: number): boolean; up(x: number, y: number, id?: number): boolean;
+  /** A real keyboard's key (from your game's key(k, isDown)): letters, Backspace, Enter, space. */
+  key(k: string, isDown?: boolean): boolean;
+  /** Each frame: backspace repeats while held. */
+  update(dt: number): Keyboard;
+  /** Puts this text in (and works the suggestions out again). */
+  set(text: string): Keyboard; clear(): Keyboard;
+  /** The text entered (enter pressed), each once, oldest first; null when there is none. */
+  next(): string | null;
+  /** Calls fn for each key, with down and on set: draw them your own way. */
+  each(fn: (k: KeyboardKey) => void): Keyboard;
+  /** Draws it plainly in these colours: back (behind the keys; null for none), key, mod (shift, back, page, enter), text, down, accent (enter, shift when on), font (a family), round (corners, a share of a key's width). */
+  draw(c: CanvasRenderingContext2D, look?: { back?: string | null; key?: string; mod?: string; text?: string; down?: string; accent?: string; font?: string; round?: number }): Keyboard;
 }
 
 /** gs.hear: everyday sounds (YAMNet) and spoken words, recognised on the phone itself. Always give a touch way to play. */
+/** A gs.hear Voice. */
+export interface HearVoice {
+  available: boolean | null; listening: boolean; heard: string[];
+  /** Which recogniser listens, once known: the phone's, the browser's on-device one, or ours. */
+  readonly by: 'phone' | 'browser' | 'model' | null;
+  /** Ours: true until its models are in (the first time, a download). */
+  readonly loading: boolean;
+  /** Call from a tap. Resolves to true if it's listening. */
+  start(): Promise<boolean>; stop(): void;
+  /** True once for each time the word was said (since the last call). */
+  said(word: string): boolean;
+  /** free: what is being said now, as it is heard ('' between). */
+  readonly text: string;
+  /** free: the next thing said, whole, once it is finished ('a red dragon with wings'), oldest first; null when none. */
+  next(): string | null;
+  /** free: next() with more: at (when its last word was heard, ms), more (the whole of a phrase whose first part came before: answer this instead). */
+  turn(): { text: string; more: boolean; at: number } | null;
+  /** free: words that have stood still for ms are taken as finished now (true when it took them). */
+  settle(ms: number, now?: number): boolean;
+  /** The words settle() took, while the recogniser may still go on. */
+  readonly early: string;
+  /** How loud a voice is in the mic now, 0..1. */ readonly level: number;
+  /** Someone is talking now (ours: within 32 ms). */ readonly speakingNow: boolean;
+  /** The game's own voice is playing: ours takes more to count as the player. */ talking(on: boolean): void;
+  /** Words to favour (ours): a name it was just told. */ hot(words: string[]): void;
+}
+
 export interface HearPart {
   /** Hears everyday sounds: 'Dog', 'Whistling', 'Clapping', 'Laughter', 'Knock', 'Bell'... Make it in make() or reset(); start() from a tap. */
   Sounds: new (o?: { want?: string[]; sure?: number; every?: number }) => {
@@ -5900,18 +6365,50 @@ export interface HearPart {
     /** What is heard now as 32 numbers for gs.brains.Examples (of: 'sound'): sounds under names of your own. Null in silence. */
     shape: number[] | null;
   };
-  /** Spoken commands. available is false on phones that can't listen on the phone itself: use touch then. */
-  Voice: new (o?: { words?: string[]; also?: Record<string, string[]>; language?: string; /** Also keep whatever is said (text, next()): for gs.models.generate. */ free?: boolean }) => {
-    available: boolean | null; listening: boolean; heard: string[];
-    /** Call from a tap. Resolves to true if it's listening. */
-    start(): Promise<boolean>; stop(): void;
-    /** True once for each time the word was said (since the last call). */
-    said(word: string): boolean;
-    /** free: what is being said now, as it is heard ('' between). */
-    readonly text: string;
-    /** free: the next thing said, whole, once it is finished ('a red dragon with wings'), oldest first; null when none. */
-    next(): string | null;
+  /**
+   * Spoken commands, on the phone itself: the phone's own recogniser, or where it has none ours (Silero VAD and a 20M
+   * Zipformer, English only, about 30 MB downloaded the first time). available is false where neither can run: use
+   * touch then.
+   */
+  Voice: new (o?: { words?: string[]; also?: Record<string, string[]>; language?: string; /** Also keep whatever is said (text, next(), turn()): for gs.models.generate, or talking with a character. */ free?: boolean;
+    /** Use our own recogniser where there is none of the phone's (default true). */ local?: boolean; /** [pattern, replacement] pairs for words ours mishears. */ fixes?: [RegExp, string][] }) => HearVoice;
+  /** Talking with a character: whose turn it is, being talked over, "mm-hm" while it talks. The kit says what happened; the game decides. */
+  Conversation: new (o: { voice: HearVoice; /** Its own names: they stop it too ("hey Pip"). */ names?: string[]; /** Short answers the game expects, taken as finished sooner. */ quick?: string[];
+    /** True: what was heard is not the player (a video's sound). */ ignore?: (text: string) => boolean; /** Scales the pause that ends their turn (a slow talker: more). */ pace?: () => number;
+    /** Play the game's sound through the echo canceller on start() (default true). */ echo?: boolean; /** ms a "yeah" said as it asked something still answers it. */ answerWait?: number; /** Words about to be said (a reply still coming in). */ ahead?: () => string; now?: () => number }) => {
+    readonly state: 'off' | 'listening' | 'hearing' | 'thinking' | 'speaking'; readonly ducking: boolean; readonly own: InstanceType<HearPart['OwnWords']>;
+    readonly echo: { live: boolean; why: string };
+    /** From a tap: the microphone, and the game's sound through the echo canceller. */ start(): Promise<boolean>; stop(): void;
+    /** A line the character starts to say. */ saying(line: string): void; /** The line is over (finished or cut off). */ said(): void;
+    yours(text: string): { words: string[]; yours: string[] };
+    /** Each frame. take: their turn is over, answer it (more: answer this instead of the last one); stop: they talked over it or hushed it (why); nod: "mm-hm" while it talks; duck: its voice should dip. */
+    update(dt: number, o?: { speaking?: boolean; thinking?: boolean }): { take: { text: string; more: boolean; at: number } | null; stop: string | null; nod: boolean; duck: boolean; hearing: boolean; heard: string; state: string; ignored?: string };
   };
+  /** The character's own words, to tell them from the player's when the mic hears both. */
+  OwnWords: new (o?: { keep?: number; lines?: number; ahead?: () => string; now?: () => number }) => { saying(line: string): Loose; said(): Loose; yours(text: string): { words: string[]; yours: string[] } };
+  /** Do these words (heard while it talks) talk over it? h: own.yours(text). */
+  isBargeIn(text: string, h?: { words: string[]; yours: string[] } | null, o?: { names?: string[] }): boolean;
+  /** "yeah", "mm-hm", "oh wow": listening, not taking the turn. */
+  isBackchannel(text: string): boolean;
+  /** Only asking it to stop talking ("stop", "shush", "Pip, quiet"). */
+  isPureHush(text: string, o?: { names?: string[] }): boolean;
+  /** How long (ms) a pause must be before their words are taken as finished: 320 after a short whole answer, 1100 after "and", "um", "the". */
+  settleDelay(text: string, o?: { quick?: string[] }): number;
+  /** The same words, near enough (a recogniser's final often differs from what it showed by a word). */
+  sameWords(a: string, b: string): boolean;
+  /** Plays the game's sound through the browser's echo canceller (a local WebRTC loop: nothing leaves the device), so the mic hears the player while a character talks. Chromium browsers; elsewhere it resolves false. Call from a tap. */
+  talkOver(): Promise<boolean>;
+  /** The game's sound straight to the speakers again (the end of a round does this). */
+  stopTalkOver(): void;
+  /** Whether talkOver() is on, and why not. */
+  talkOverState(): { live: boolean; why: string };
+  /** The beat of music in the room, heard through the mic. start() from a tap; now(dt) each frame: { beat, phase 0..1, bpm, sure } or null. steady: a beat of its own when it hears none. */
+  Groove: new (o?: { ahead?: number; steady?: number }) => {
+    readonly on: boolean; readonly bpm: number; readonly sure: number; readonly raw: boolean | null; readonly tracker: Loose;
+    start(): Promise<boolean>; stop(): void; now(dt?: number): { beat: number; phase: number; bpm: number; sure: number } | null; onBeat(fn: (b: { beat: number; phase: number; bpm: number; sure: number }) => void): Loose;
+  };
+  /** The beat finder's sums alone (no audio): push([low, high] log loudness, t) every 10 ms; bpm, confidence, where(t). */
+  BeatTracker: new (o?: { hop?: number; keep?: number }) => { bpm: number; confidence: number; push(bands: number[], t: number): Loose; where(t: number): { beat: number; phase: number } | null };
 }
 
 /** gs.doodle: what the player drew, from 200 things (a small model on the phone; most accurate when `among` lists the few a game cares about). */

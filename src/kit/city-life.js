@@ -12,7 +12,10 @@
 
 import { POSES } from './poses.js';
 import { Reactions } from './reactions.js';
-import { phoneClass } from './speed.js';
+import { temperOf } from './manner.js';
+import { phoneClass, speed } from './speed.js';
+import { ConeGeometry, CylinderGeometry, DoubleSide, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3 } from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const TAU = Math.PI * 2, S = Math.sin, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 const KERB = .15;
@@ -31,6 +34,17 @@ export function addMoves(rig) {
   const crouch = POSES.crouch.cycle(0);
   rig.add('cower', { j: { ...crouch.j, spine: [.62, 0, 0], head: [.35, 0, 0], armL: [-2.5, .2, -.45], armR: [-2.5, -.2, .45], foreL: [-1.75, 0, 0], foreR: [-1.75, 0, 0] }, drop: crouch.drop + .04 });
   rig.poses.cower.per = 0;   // (one pose: a single row in a crowd's texture)
+  // filming something with a phone held up in both hands in front of the face
+  rig.add('film', { j: { spine: [-.04, 0, 0], head: [.06, 0, 0], armR: [-1.12, -.32, .22], foreR: [-1.35, 0, 0], handR: [.2, 0, 0], armL: [-1.12, .32, -.22], foreL: [-1.35, 0, 0], handL: [.2, 0, 0] }, drop: 0 });
+  rig.poses.film.per = 0;
+  // cheering a fight on: a fist pumped in the air, the other arm swinging
+  rig.add('cheer', p => { const a = S(p * TAU), b = Math.max(0, a); return { j: { spine: [-.05 + .04 * b, .06 * a, 0], head: [-.08, .05 * a, 0], armR: [-2.5 - .35 * b, 0, .25], foreR: [-.35 - .5 * b, 0, 0], armL: [-.5 + .25 * a, 0, -.2], foreL: [-1.1, 0, 0] }, drop: .01 * b }; }, { time: .9 });
+  // calling out from behind a stall: a hand beckoning, the head turning along the street
+  rig.add('hawk', p => { const a = S(p * TAU), b = S(p * TAU * 2); return { j: { spine: [.06, .12 * a, 0], head: [.02, .35 * a, 0], armR: [-1.25 + .12 * b, .25, .35], foreR: [-.75 - .45 * Math.max(0, b), 0, 0], handR: [.4 * Math.max(0, b), 0, 0], armL: [-.35, 0, -.12], foreL: [-1.3, 0, 0] }, drop: 0 }; }, { time: 2.4 });
+  // an umbrella held up: walking, and stood still (the umbrella itself is drawn by the city: Brollies)
+  const walk = rig.poses.walk, UP = { armR: [-.3, .1, .22], foreR: [-2.05, 0, 0], handR: [0, 0, -.2] };
+  if (walk) rig.add('brolly', p => { const o = walk.cycle(p); return { ...o, j: { ...o.j, ...UP } }; }, { rate: walk.rate, ground: walk.ground, stance: walk.stance });
+  rig.add('brollyStand', p => { const o = POSES.idle.cycle(p); return { ...o, j: { ...o.j, ...UP } }; }, { time: 4 });
   return rig;
 }
 
@@ -178,6 +192,7 @@ export function react(L, events) {
     const at = e.at; if (!at) continue;
     const az = at.z ?? at.y;
     if (e.kind === 'bang' || e.kind === 'shots') { cower(L, at, e.r ?? 30); continue; }
+    if (e.kind === 'fight') { gather(L, at, e); continue; }
     if (!((e.kind === 'crash' && (e.power || 0) > 5) || e.kind === 'wreck' || e.kind === 'knock')) continue;
     if (e.kind !== 'knock') L.scare({ x: at.x, z: az }, 10, 2.5);
     let lookers = 0;
@@ -190,6 +205,72 @@ export function react(L, events) {
       p.free = { x: tx, z: tz, run: d > 18 ? 1.6 : 1, then: o => act(o, call ? 'phone' : 'idle', 7 + R() * 9, faceTo(o, at.x, az)) };
     }
   }
+}
+/**
+ * A ring gathers round something to watch (a fight: city.event({ kind: 'fight', at }) or People.gather): up to n people from
+ * within `from` metres walk over to a ring r metres round it, two deep if need be, face it and watch for t seconds, some
+ * filming it on their phones (film: the share), some cheering (cheer), the rest stood watching. Called again on the same
+ * spot (within 3 m) while they watch, it keeps them there and tops the ring up. Returns who is in it.
+ */
+export function gather(L, at, { r = 4.5, n = 14, t = 12, film = .35, cheer = .3, from = 45 } = {}) {
+  const ax = at.x, az = at.z ?? at.y, R = L.R;
+  let G = L.gathering && Math.hypot(L.gathering.x - ax, L.gathering.z - az) < 3 ? L.gathering : null;
+  if (G) { G.x = ax; G.z = az; G.list = G.list.filter(p => p.watching === G && p.down <= 0 && p.panic <= 0); for (const p of G.list) if (p.act) p.act.t = Math.max(p.act.t, t); }
+  else { if (L.gathering) for (const p of L.gathering.list) if (p.watching === L.gathering) p.watching = null; G = L.gathering = { x: ax, z: az, list: [], slot: 0 }; }
+  const free = L.list.filter(p => !p.watching && p.down <= 0 && p.panic <= 0 && !p.cop && !p.seat && Math.abs(p.x - ax) < from && Math.abs(p.z - az) < from)
+    .sort((a, b) => Math.hypot(a.x - ax, a.z - az) - Math.hypot(b.x - ax, b.z - az));
+  const per = Math.max(6, Math.round(Math.PI * 2 * r / 1.1));   // (people a row: about a metre and a bit apart)
+  for (const p of free) {
+    if (G.list.length >= n) break;
+    const k = G.slot++, row = Math.floor(k / per), a = (k % per) / per * Math.PI * 2 + row * .37 + R() * .15, rr = r + row * .95 + R() * .3;
+    const tx = ax + Math.sin(a) * rr, tz = az + Math.cos(a) * rr, d = Math.hypot(p.x - tx, p.z - tz), w = R(), move = w < film ? 'film' : w < film + cheer ? 'cheer' : 'idle';
+    p.act = null; p.wait = 0; p.waitFor = null; p.cross = null; p.watching = G; G.list.push(p);
+    p.free = { x: tx, z: tz, run: d > 14 ? 1.7 : 1.15, then: o => act(o, move, t + R() * 4, faceTo(o, G.x, G.z), o2 => { o2.watching = null; toRing(L, o2); }) };
+  }
+  return G.list;
+}
+/** The hawkers at a plan's market stalls (b.stalls): one behind each table, facing the street, as { x, z, turn, kind, size }. */
+export function hawkersOf(plan, kinds = 6) {
+  const out = [];
+  for (const b of plan.buildings) for (const s of b.stalls || []) {
+    const n = s.n, z = n > 0 ? s.z0 - .45 : s.z1 + .45, k = (b.id * 7 + out.length * 3) % kinds;
+    out.push({ x: (s.x0 + s.x1) / 2, z, y: s.y, turn: n > 0 ? 0 : Math.PI, kind: k, size: .96 + ((b.id * 13 + out.length * 5) % 9) / 100 });
+  }
+  return out;
+}
+/**
+ * The umbrellas over a city's people in the rain (on a Next Gen view): one instanced mesh, a canopy of eight panels on a
+ * shaft, held up over whoever walks or stands with the 'brolly' moves, its colour their own. A little over half the people
+ * carry one (by who they are, so the same people every time, with no draw from the city's random numbers).
+ */
+const BROLLY_COL = ['#1b1c20', '#1d2a4a', '#8a1f22', '#2d4a34', '#d8d4c8', '#c88a1e', '#4a2a5a', '#1b1c20', '#2a5a8a', '#b8324a'];
+export const carries = p => ((p.id * 2654435761) >>> 0) % 100 < 55;
+export class Brollies {
+  constructor(group, max) {
+    const canopy = new ConeGeometry(.56, .26, 8, 1, true); canopy.translate(0, .13, 0);
+    const shaft = new CylinderGeometry(.012, .012, .95, 4, 1, true); shaft.translate(0, -.34, 0);
+    const tip = new SphereGeometry(.025, 4, 3); tip.translate(0, .28, 0);
+    for (const g of [canopy, shaft, tip]) g.deleteAttribute('uv');
+    this.mesh = new InstancedMesh(mergeGeometries([canopy, shaft, tip]), new MeshStandardMaterial({ roughness: .45, side: DoubleSide }), Math.max(1, max));
+    this.mesh.name = 'city umbrellas'; this.mesh.castShadow = true; this.mesh.frustumCulled = false; this.mesh.count = 0;
+    this.mesh.instanceMatrix.setUsage(DynamicDrawUsage); this.mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(Math.max(1, max) * 3), 3);
+    group.add(this.mesh); this.n = 0; this.M = new Matrix4(); this.Q = new Quaternion(); this.Q2 = new Quaternion(); this.P = new Vector3(); this.S = new Vector3(1, 1, 1); this.Y = new Vector3(0, 1, 0); this.T = new Vector3(1, 0, 0);
+  }
+  begin() { this.n = 0; }
+  /** One umbrella over someone at x, y (their feet), z, facing turn, size their height against an ordinary person's (1). */
+  add(x, y, z, turn, size, id, still) {
+    if (this.n >= this.mesh.instanceMatrix.count) return;
+    // (its handle in the right hand, in front of the chest, 1.22 m up an ordinary person: the shaft's foot there, tipped a little into the walk)
+    const fx = Math.sin(turn), fz = Math.cos(turn), tip = still ? 0 : .08, k = (.29 + .815 * Math.sin(tip)) * size, h = (1.22 + .815 * Math.cos(tip)) * size;
+    this.P.set(x + fx * k - fz * .16 * size, y + h, z + fz * k + fx * .16 * size);
+    this.Q.setFromAxisAngle(this.T.set(fz, 0, -fx), tip).multiply(this.Q2.setFromAxisAngle(this.Y, turn + id));   // (tipped forward into the walk, each turned its own way)
+    this.M.compose(this.P, this.Q, this.S.setScalar(size)); this.mesh.setMatrixAt(this.n, this.M);
+    const c = BROLLY_COL[id % BROLLY_COL.length], col = this._c ||= this.mesh.instanceColor.array;
+    const v = parseInt(c.slice(1), 16); col[this.n * 3] = ((v >> 16) & 255) / 255 * .8; col[this.n * 3 + 1] = ((v >> 8) & 255) / 255 * .8; col[this.n * 3 + 2] = (v & 255) / 255 * .8;
+    this.n++;
+  }
+  end() { const m = this.mesh; m.count = this.n; m.visible = this.n > 0; if (this.n) { m.instanceMatrix.clearUpdateRanges(); m.instanceMatrix.addUpdateRange(0, this.n * 16); m.instanceMatrix.needsUpdate = true; m.instanceColor.clearUpdateRanges(); m.instanceColor.addUpdateRange(0, this.n * 3); m.instanceColor.needsUpdate = true; } }
+  dispose() { this.mesh.removeFromParent(); this.mesh.geometry.dispose(); this.mesh.material.dispose(); this.mesh.dispose?.(); }
 }
 /** Everyone within r of a bang ducks for a moment, then runs. */
 export function cower(L, at, r = 30) {
@@ -214,7 +295,7 @@ export function fromCar(L, car) {
 /* ---------- full people: the nearest few, out of the crowd ---------- */
 
 /** How many full people at once, by the phone's speed. */
-export const FULL = { top: 3, mid: 2, low: 1 };
+export const FULL = { top: 3, mid: 2, low: 1, big: 20 };   // (big: a PC or a handheld of the top class, where the open city runs: the nearest twenty)
 const PROMOTE = 6.5, DEMOTE = 11;   // metres from the camera
 /**
  * A full person who costs less (City option lean, for a game short of frame time): kept at the middle level of detail
@@ -228,38 +309,78 @@ export function leanBody(body) {
   if (body.rig?.follow) body.rig.follow.amount = 0;
   return body;
 }
+// What each person has in hand and how they stand about, by who they are (so the same person is the same every time they come
+// close, with no draw from the city's random numbers): a phone, a coffee, a tote or a shopping bag in about half of them; standing,
+// a hand or both in their pockets, arms folded, hands on hips, looking at the phone or holding the cup up; walking, some with their
+// hands in their pockets or reading their phone. (Promoted out of the crowd standing square, arms down and hands empty, every one
+// of them had read as a shop dummy beside photographs of a real street.)
+const own = (p, k) => { let a = (p.id * 2654435761 + k * 40503) >>> 0; a = Math.imul(a ^ (a >>> 15), a | 1); a ^= a + Math.imul(a ^ (a >>> 7), a | 61); return ((a ^ (a >>> 14)) >>> 0) / 4294967296; };
+export function habitsOf(p) {
+  const r = own(p, 1), thing = r < .2 ? 'phone' : r < .3 ? 'cup' : r < .42 ? 'tote' : r < .47 ? 'shopping' : null;
+  const hand = carries(p) || own(p, 2) < .35 ? 'L' : 'R', free = hand === 'L' ? 'R' : 'L', T = temperOf('city' + p.id);
+  const o = T.outgoing - .5, n = T.nervy - .5, d = T.tidy - .5, w = T.warm - .5;
+  // (by their temper: a nervy or shy person keeps the hands in pockets or the arms folded, an outgoing one stands hands on hips, a
+  // tidy one stands with the arms down; a shy one reads the phone)
+  const pick = (u, opts) => { let sum = 0; for (const [, v] of opts) sum += Math.max(0, v); let x = u * sum; for (const [g, v] of opts) if ((x -= Math.max(0, v)) < 0) return g; return null; };
+  const stand = pick(own(p, 3), [
+    [thing === 'phone' ? { name: 'phone', side: hand } : thing === 'cup' ? { name: 'cup', side: hand } : null, thing === 'phone' ? 1.5 - 1.2 * o : thing === 'cup' ? 2.3 : 0],
+    [thing ? null : { name: 'pockets' }, thing ? 0 : .2 + .3 * n - .2 * o],
+    [{ name: 'pocket', side: free }, .18 + .15 * n - .1 * d],
+    [thing ? null : { name: 'cross' }, thing ? 0 : .14 + .25 * n - .2 * w],
+    [thing ? null : { name: 'hips' }, thing ? 0 : .06 + .2 * o],
+    [null, .42 + .4 * d]]);
+  const walk = pick(own(p, 4), [
+    [thing === 'phone' ? { name: 'phone', side: hand } : null, thing === 'phone' ? .45 - .3 * o : 0],
+    [thing ? null : { name: 'pockets' }, thing ? 0 : .12 + .2 * n - .1 * o],
+    [{ name: 'pocket', side: free }, .12 + .1 * n],
+    [null, .76 + .3 * d + .2 * o]]);
+  return { thing, hand, stand, walk, temper: T };
+}
+const THING_COL = { phone: ['#1c1d22', '#d8d8dc', '#2a3a5a', '#8a2a3a'], cup: ['#f1eee6', '#f1eee6', '#2a2a2a'], tote: ['#d9d2c0', '#2a3040', '#7a2a2a', '#c8b48a'], shopping: ['#b48a5c', '#f0efe8'] };
+/** A full person given what they carry (habitsOf): kept on the person's full record for the stances in fullStep. */
+export function kitOut(body, p) {
+  const h = habitsOf(p);
+  if (body.rig?.manner) body.rig.manner.temper = h.temper;   // (the same temper as their habits: it sets how they walk, fidget and breathe)
+  if (h.thing && body.carry) { const cols = THING_COL[h.thing]; body.carry(h.thing, { hand: h.hand, colour: cols[Math.floor(own(p, 5) * cols.length)] }); }
+  return h;
+}
 /** One of the crowd as a full person in the same place: a twin of the crowd's figure with Reactions. */
 export function promote(L, p) {
   if (p.full || !L.crowd || !L.folk) return p.full || null;
   const src = L.folk[p.kind], m = L.members[L.list.indexOf(p)]; if (!src || !m) return null;
-  const body = src.twin(); addMoves(body.rig);
+  const body = src.twin(); addMoves(body.rig); body.dress?.(m.wear);   // (in the colours they wore in the crowd)
   if (L.city.opts?.lean) leanBody(body);
   body.scale.setScalar(L.sizes[p.kind] * p.h); body.position.set(p.x, L.yOf(p), p.z); body.rotation.y = p.heading;
   L.city.group.add(body);
   const react = new Reactions(body, { rest: 1.1 + L.R() * .8 });
-  p.full = { body, react, move: null, speed: 0, look: 0, rigTick: 0, rigDt: 0 }; m.hide = true;
+  p.full = { body, react, move: null, speed: 0, look: 0, rigTick: 0, rigDt: 0, habits: kitOut(body, p), stance: null }; m.hide = true;
+  L.city.weather?.()?.watch(body);   // (the rain splashes off them: gs.sky Weather)
   L.fulls.add(p);
   return p.full;
 }
 /** Back into the crowd. */
 export function demote(L, p) {
   const f = p.full; if (!f) return;
+  L.city.weather?.()?.unwatch(f.body);
   f.body.removeFromParent(); f.body.traverse?.(o => { if (o.isSkinnedMesh) o.skeleton?.dispose?.(); });
   const m = L.members[L.list.indexOf(p)]; if (m) { m.hide = false; m.x = p.x; m.z = p.z; m.turn = p.heading; }
   p.full = null; L.fulls.delete(p);
 }
 const WALK_BLEND = { idle: 0, walk: 1.4, run: 4 };
+/** How tall a calm full person must stand on the screen (a share of the picture's height) to be posed every frame, and every other frame. */
+export const POSE_EVERY = [1 / 8, 1 / 20];
 const _rigOpts = { speed: 0, toward: null }, _toward = { x: 0, z: 0 };
 /** Each frame: who is promoted (the nearest few to the camera), and the full people posed from what they are doing. */
 export function fullStep(L, dt) {
   if (!L.crowd || !L.folk) return;
-  const cam = L.city.view.cam?.position, cx = cam?.x ?? 0, cz = cam?.z ?? 0;
+  const C = L.city.view.cam, cam = C?.position, cx = cam?.x ?? 0, cz = cam?.z ?? 0;
+  L.fullPx = C?.fov ? (C.zoom || 1) / (2 * Math.tan(C.fov * Math.PI / 360)) : 1;   // (the share of the picture's height one metre takes, one metre off)
   if ((L.pickT -= dt) <= 0 && cam) {
     L.pickT = .3;
-    const max = L.fullMax ?? FULL[phoneClass()] ?? 2;
-    for (const p of [...L.fulls]) if (!p.full.react.busy && p.down <= 0 && Math.hypot(p.x - cx, p.z - cz) > DEMOTE) demote(L, p);
-    const near = L.list.filter(p => !p.full && p.down <= 0 && Math.abs(p.x - cx) < PROMOTE && Math.abs(p.z - cz) < PROMOTE).sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz));
-    for (const p of near) { if (L.fulls.size >= max || Math.hypot(p.x - cx, p.z - cz) > PROMOTE) break; promote(L, p); }
+    const k = phoneClass(), big = k === 'top' && (speed.desktop || speed.handheld), max = Math.round((L.fullMax ?? (big ? FULL.big : FULL[k] ?? 2)) * (L.fullK ?? 1)), reach = PROMOTE * Math.max(1, Math.sqrt(max / 3)), drop = reach + DEMOTE - PROMOTE;
+    for (const p of [...L.fulls]) if (!p.full.react.busy && p.down <= 0 && (Math.hypot(p.x - cx, p.z - cz) > drop || L.fulls.size > max)) demote(L, p);
+    const near = L.list.filter(p => !p.full && p.down <= 0 && Math.abs(p.x - cx) < reach && Math.abs(p.z - cz) < reach).sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz));
+    for (const p of near) { if (L.fulls.size >= max || Math.hypot(p.x - cx, p.z - cz) > reach) break; promote(L, p); }
   }
   for (const p of L.fulls) {
     const f = p.full, B = f.body, R = f.react;
@@ -273,13 +394,23 @@ export function fullStep(L, dt) {
     const sp = dt > 0 ? Math.hypot(p.x - ox, p.z - oz) / dt : 0; f.speed += (Math.min(sp, 7) - f.speed) * Math.min(1, dt * 8);
     B.rotation.y += wrap(p.heading - B.rotation.y) * Math.min(1, dt * 9);
     const move = p.act ? p.act.move : null;
-    // (a lean city's calm people are posed every other frame, with both frames' time)
-    const calm = !!L.city.opts?.lean && R.state === 'steady' && !R.own && !(R.guardT > 0) && !(R.ik > 0);
+    // (calm people are posed less often the smaller they are on the screen, with the frames' time between: every frame while they stand
+    // over an eighth of the picture's height, every other frame down to a twentieth, every third below that; a lean city's calm people every
+    // other frame at most. Where they are and which way they face still follow every frame, and anyone stumbling, fighting or reaching is
+    // posed every frame. On a PC, where the nearest twenty are full people, most of them are a long way down the street)
+    const calm = R.state === 'steady' && !R.own && !(R.guardT > 0) && !(R.ik > 0), lean = !!L.city.opts?.lean;
+    const tall = 1.8 * (B.scale.y || 1) * L.fullPx / Math.max(.5, Math.hypot(p.x - cx, p.z - cz));
+    const every = !calm ? 1 : tall >= POSE_EVERY[0] ? (lean ? 2 : 1) : tall >= POSE_EVERY[1] ? 2 : 3;
     f.rigDt = (f.rigDt || 0) + dt;
-    if (!calm || (f.rigTick = (f.rigTick || 0) ^ 1)) {
+    if (every === 1 || (f.rigTick = ((f.rigTick || 0) + 1) % every) === 0) {
       const rdt = f.rigDt; f.rigDt = 0;
       if (move) { if (f.move !== move) { B.rig.play(move); f.move = move; } }
       else { f.move = null; B.rig.blend(WALK_BLEND, f.speed); }
+      // (how they hold themselves: standing about or walking, each their own way; nothing over a pose of its own, a phone call, filming)
+      if (B.idle) {
+        const H = f.habits, want = move && move !== 'idle' ? null : f.speed < .35 ? H.stand : f.speed < 2.2 ? H.walk : null;
+        if (want !== f.stance) { B.idle.gesture(want ? want.name : null, want ? { side: want.side } : undefined); f.stance = want; }
+      }
       if (p.free) { _toward.x = p.free.x; _toward.z = p.free.z; _rigOpts.toward = _toward; } else _rigOpts.toward = null;
       _rigOpts.speed = f.speed;
       B.rig.update(rdt, _rigOpts);

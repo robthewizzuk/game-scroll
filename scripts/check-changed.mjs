@@ -35,7 +35,7 @@ const PARTS = {
   // the Worker and the licence list: the guards' mutation check
   guards: 'workers/hearts/|src/licences\\.js|scripts/(licence-check|mutants)\\.mjs',
   // the 3D kit's WebGPU path, SGSR 2, frame pacing, shaders made ahead and their checks
-  gpu3d: 'src/kit/(hd3d|hd3d-gpu|hd3d-gpu-motion|hd3d-gpu-trace|trace-guard|sgsr2|speed|particles-gpu|power|gpu|toon3d|bloom|props)\\.js|src/detail-(tour|scenes)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops|trees|plants)\\.js|src/kit/(pipes|texts)\\.js|scripts/(upscale-compare|close-up|look-compare|gpu-loss|shader-replay|texts-check)',
+  gpu3d: 'src/kit/(hd3d|hd3d-gpu|hd3d-gpu-motion|hd3d-gpu-trace|hd3d-gpu-cascades|trace-guard|sgsr2|speed|particles-gpu|power|gpu|toon3d|bloom|props)\\.js|src/detail-(tour|scenes)\\.js|src/kit/models/(materials|recipes|recipe-paint|ops|trees|plants)\\.js|src/kit/(pipes|texts)\\.js|scripts/(upscale-compare|close-up|look-compare|gpu-loss|shader-replay|texts-check)',
   // gs.models.generate and what it builds with: the generated things drawn on both renderers (scripts/gen3d-model/look-check.cjs)
   gen3d: 'src/kit/models/(generate|gen-features|gen-model|gen-things|gen-change|gen-detail|gen-words|assemble|sculpt|sculpt-arrays|sculpt-store|solid|icon|graph|materials|recipes|recipe-paint|ops|props|props-yard|weapons|vehicles|buildings|castle|trees|creature|creature-shapes|fur)\\.js|src/kit/(hd3d|hd3d-gpu|job-worker|props)\\.js|scripts/gen3d-model/',
   // the upscalers on WebGPU
@@ -49,11 +49,14 @@ const PARTS = {
   // the feed, the link code and the games catalogue; and the web version (src/web.js, the board kit's AR chip, Settings,
   // the QA panel from the logo and My games)
   'share-link': 'src/(main|share|remote|web|settings|style|qa|mygames)\\.(js|css)|src/kit/tabletop\\.js|scripts/(share-link|build-games|web-test)\\.mjs|index\\.html|vite\\.config\\.js',
+  // the way the store apps run a game, streamed from the games host (src/remote.js): the streamed test plays the sample
+  // of games too (the "play" jobs; the changed games are always played streamed)
+  stream: 'src/(remote|game-modules|gamescroll|gs-[a-z0-9-]+|main|starts)\\.js|src/kit/lazy\\.js|scripts/(build-games|stream-smoke)\\.|vite\\.config\\.js',
   // the desktop app's built-in voice (Phonon 31M), its file, casting and the speech path in sound.js
   talk: 'src/kit/(talk|talk-worker|talk-pack|talk-files|pocket-tts|gemm|voices|voice-fx|voice-pitch|voice-human|say-words|sound|cutscene)\\.js|src/desktop\\.js|scripts/(talk-pack\\.|talk-test\\.)|vite\\.config\\.js',
 };
 // Shared code runs inside every game, so a change there also plays a sample of games (scripts/pick-games.mjs).
-const SHARED = /^(src\/|public\/|index\.html|vite\.config\.js|package(-lock)?\.json|\.nvmrc|\.env|scripts\/(smoke|fold|sweep|stream-smoke|build-games|pick-games|ar-floor)\.|\.github\/workflows\/game-pr-check\.yml)/, NOT_SHARED = /^src\/(games\/|licences\.js)/;
+const SHARED = /^(src\/|public\/|index\.html|vite\.config\.js|package(-lock)?\.json|\.nvmrc|\.env|scripts\/(smoke|fold|sweep|stream-smoke|build-games|pick-games|ar-floor|lib\/game-reach)\.|\.github\/workflows\/game-pr-check\.yml)/, NOT_SHARED = /^src\/(games\/|licences\.js)/;
 // The AR kit, its phone bridge or its test scene changed: also play the pretend-room scenes.
 const AR = /^(src\/kit\/(ar3d|ar-floor|ar-room|native-ar)\.js|src\/games\/ar-lab\.js|scripts\/(ar-floor\.cjs|lib\/fake-native-ar\.js))$/;
 
@@ -85,8 +88,9 @@ const SLOW = [
     verify: ["node scripts/upscale-compare.cjs --webgpu --scenes '${{ matrix.scenes }}'", "scenes: 'still,camera-moves,box-moves'", "scenes: '=anti-aliasing,=anti-aliasing-still,textured-still'", "scenes: '=anti-aliasing-box,textured-camera'", "scenes: 'pane-moves,smoke-drifts,rain-falls'", "scenes: '=still,size-step,cut-,flash'"] },
   { job: 'sgsr-webgl', part: 'sgsr-webgl', github: 'about 10 min', run: ['node scripts/upscale-compare.cjs --warm 80 --modes plain,sgsr2,sgsr2-plain'] },
   { job: 'talk', part: 'talk', github: 'about 4 min', run: ['npm run talk-test -- --browser'] },
-  { job: 'app', part: 'app', github: 'about 9 min', run: ['npm run build:bundled', 'node scripts/app-test.cjs -scenes', 'node scripts/sound-test.cjs'] },
-  { job: 'app-scenes', part: 'app-scenes', github: 'about 12 min', run: ['npm run build:bundled', 'node scripts/app-test.cjs scenes'] },
+  { job: 'app', part: 'app', github: 'about 9 min', run: ['npm run build:bundled', 'node scripts/app-test.cjs -scenes -scenes-alone', 'node scripts/sound-test.cjs'] },
+  { job: 'app-scenes', part: 'app-scenes', github: '2 machines, 10 to 16 min and about 8 min', run: ['npm run build:bundled', 'node scripts/app-test.cjs scenes', 'node scripts/app-test.cjs scenes-alone'],
+    verify: ['npm run build:bundled', 'node scripts/app-test.cjs ${{ matrix.part }}', "part: ['scenes', 'scenes-alone']"] },
   { job: 'share-link', part: 'share-link', github: 'about 3 min', run: ['node scripts/share-link.mjs', 'node scripts/web-test.mjs'] },
 ];
 // Jobs of the workflow that are not in SLOW, and why (for --verify).
@@ -164,9 +168,9 @@ if (!files.length) process.exit(0);
 const slow = SLOW.filter(s => P.parts[s.part]).map(s => ({ ...s }));
 let sample = [];
 if (P.shared.length) {
-  const picked = (await sh('node scripts/pick-games.mjs 3')).out.split(/\s+/).filter(Boolean); sample = [...new Set([...picked, ...P.games])];
-  const sweep = sample.filter(sweepable);
-  slow.unshift({ job: 'play', github: '3 machines, 3 to 6 min each', why: `shared code changed, so ${sample.length} engine-heavy games are played`, run: ['npm run build:bundled', `node scripts/smoke.cjs ${sample.join(' ')}`, `node scripts/stream-smoke.mjs ${sample.join(' ')}`, `node scripts/fold.cjs ${sample.join(' ')}`, ...(sweep.length ? [`node scripts/sweep.cjs ${sweep.join(' ')}`] : [])] });
+  const picked = (await sh(`node scripts/pick-games.mjs 3 --changed ${P.shared.join(' ')}`)).out.split(/\s+/).filter(Boolean); sample = [...new Set([...picked, ...P.games])];
+  const sweep = sample.filter(sweepable), streamed = P.parts.stream ? sample : P.games;
+  if (sample.length) slow.unshift({ job: 'play', github: `${count(Math.min(3, Math.ceil(sample.length / 8)), 'machine')}, 3 to 6 min each`, why: `shared code changed, so ${count(picked.length, 'engine-heavy game')} that use it ${picked.length === 1 ? 'is' : 'are'} played`, run: ['npm run build:bundled', `node scripts/smoke.cjs ${sample.join(' ')}`, ...(streamed.length ? [`node scripts/stream-smoke.mjs ${streamed.join(' ')}`] : []), `node scripts/fold.cjs ${sample.join(' ')}`, ...(sweep.length ? [`node scripts/sweep.cjs ${sweep.join(' ')}`] : [])] });
 }
 if (P.ar) slow.push({ job: 'ar', github: 'in the play job', run: ['npm run build:bundled', 'node scripts/ar-floor.cjs'] });
 

@@ -50,3 +50,23 @@ import assert from 'node:assert/strict';
   SOUNDS.v = 'v2'; assert.notEqual(soundKey({ what: 'gun', kind: 'rifle', n: 0, seed: 3 }), a, 'new rendering code: rendered again');
   SOUNDS.v = null;
 }
+
+// the feed's late frames: a gap while the feed moves is kept with what was noted just before it; a round's, or the app's
+// first frame after being away, is not (src/hitches.js, src/kit/hitchnotes.js)
+{
+  const { hitchFrame, hitches, hitchLine } = await import('../../src/hitches.js');
+  const { hitchNote } = await import('../../src/kit/hitchnotes.js');
+  const n = hitches().length, what = () => ({ card: 'solis-bay', era: 'nextgen', rested: 'warm', asleep: true, moving: 'finger on' });
+  const t = performance.now() - 1000;   // (frames a second ago, then the note, then a late frame now)
+  hitchFrame(t, true, what);   // (the first frame: the app was away)
+  hitchFrame(t + 16, true, what);
+  hitchFrame(t + 33, true, what);
+  hitchFrame(t + 300, false, what);   // (a round's frame: not the feed's)
+  assert.equal(hitches().length, n, 'nothing kept for a quick frame, the first one or a round\'s');
+  hitchFrame(t + 316, true, what); hitchNote('graphics device made');
+  const now = performance.now() + 5; hitchFrame(now, true, what);
+  assert.equal(hitches().length, n + 1, 'a long gap while the feed moved is kept');
+  const r = hitches().at(-1), line = hitchLine(r);
+  assert.equal(r.ms, Math.round(now - t - 316)); assert.equal(r.card, 'solis-bay');
+  assert.ok(line.includes(r.ms + ' ms on solis-bay nextgen (resting: warm), a picture, finger on') && line.includes('graphics device made'), line);
+}

@@ -28,13 +28,15 @@
 // then only set how strong the sun and fill lights are.
 
 import { timed } from './prof.js';
-import { AdditiveBlending, BackSide, BufferAttribute, BufferGeometry, Color, DoubleSide, Mesh, MeshBasicMaterial, Points, PointsMaterial, Scene, ShaderMaterial, SphereGeometry, Vector3, Vector4 } from 'three';
+import { AdditiveBlending, BackSide, BufferAttribute, BufferGeometry, Color, DataTexture, DoubleSide, LinearFilter, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, PointsMaterial, Scene, ShaderMaterial, SphereGeometry, Vector3, Vector4 } from 'three';
 import { prefs } from './prefs.js';
+import { phoneClass } from './speed.js';
 import { linksFor } from './links.js';
 import { HD, noiseTex, Particles } from './hd3d.js';
 import { Cover } from './cover.js';
 import { Spray } from './water.js';
 import { airOf, luts, skyLight, transmittance, RG, SKY_K } from './atmosphere.js';
+export { keysAt, dayPart, wmoWeather, lateness } from './sky-keys.js';
 // A see-through material the upscaler takes from the new frame wherever it covers (hd3d-gpu-motion.js motionMRT's reactive mask); its own shader key, as three's leaves userData out
 const reactive = m => { if (m.userData.reactive) return m; m.userData.reactive = true; const k = m.customProgramCacheKey; m.customProgramCacheKey = function () { return k.call(this) + '|reactive'; }; return m; };
 
@@ -80,6 +82,16 @@ export const DAY = [
   [24, { top: '#05070f', horizon: '#141a30', sun: '#7088c0', sunI: .12, amb: .35 }],
 ];
 const isToon = v => 'elev' in v && v.pools instanceof Map;   // toon views ink everything on layer 0
+const GLOW = C('#000');
+// a rain streak's soft ends: clear at the top and bottom, solid along the middle (in its alpha map's green, up the streak)
+let STREAK = null;
+const streakTex = () => {
+  if (STREAK) return STREAK;
+  const n = 32, d = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) { const v = Math.round(255 * Math.pow(Math.sin(Math.PI * (i + .5) / n), .8)); d.set([v, v, v, 255], i * 4); }
+  STREAK = new DataTexture(d, 1, n); STREAK.magFilter = STREAK.minFilter = LinearFilter; STREAK.needsUpdate = true;
+  return STREAK;
+};
 const radiusOf = cam => Math.max(10, (cam?.far ?? 100) * .9);
 
 export class Sky {
@@ -90,10 +102,11 @@ export class Sky {
    * fog: recolour the scene's fog to the horizon (default true). light: false leaves your lights alone.
    */
   constructor(view, { time = 12, speed = 0, day = DAY, stars = 400, physical = false, fog = true, light = true, sun = view.sun, hemi = view.hemi, tilt = .35,
-    clouds = null, cloudLight = null, cloudDark = null, gap = 0, env = false, sunSize = 1 } = {}) {
+    clouds = null, cloudLight = null, cloudDark = null, gap = 0, env = false, sunSize = 1, cityGlow = null } = {}) {
     this.pq = {};
     linksFor(view)?.join('sky', this);   // (links.js: a city made beside it lights up as this sky darkens)
-    Object.assign(this, { view, time, speed, day, fog, light, sunLight: sun || null, hemi: hemi || null, tilt, physical, clouds: clouds ?? 0, gap, env, flash: 0 });
+    Object.assign(this, { view, time, speed, day, fog, light, sunLight: sun || null, hemi: hemi || null, tilt, physical, clouds: clouds ?? 0, gap, env, flash: 0, cityGlow });
+    this.fromCity = null; this.glowC = C('#000'); this.groundBase = hemi?.groundColor?.clone() ?? null;
     this.base = { sun: sun?.intensity ?? 1, amb: hemi?.intensity ?? 1 };
     this.sunDir = new Vector3(); this.top = C('#000'); this.horizon = C('#000'); this.sunCol = C('#fff'); this.night = 0;
     this.cloudLight = cloudLight ? C(cloudLight) : null; this.cloudDark = cloudDark ? C(cloudDark) : null;
@@ -107,10 +120,10 @@ export class Sky {
         side: BackSide, depthWrite: false, fog: false,
         uniforms: { top: { value: this.top }, horizon: { value: this.horizon }, sunCol: { value: this.sunCol }, sunDir: { value: this.sunDir }, size: { value: 1 - .0006 * sunSize * sunSize },
           disc: { value: hd ? 24 : 1.5 }, cloud: { value: new Vector4() }, cloudLit: { value: this.cLit }, cloudDark: { value: this.cDark }, noise: { value: clouds != null ? noiseTex() : null },
-          pBR: { value: new Vector3() }, pBM: { value: new Vector3() }, pSun: { value: new Vector4() } },
+          pBR: { value: new Vector3() }, pBM: { value: new Vector3() }, pSun: { value: new Vector4() }, glow: { value: this.glowC } },
         defines: clouds != null ? { CLOUDS: '' } : {},
         vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }',
-        fragmentShader: `varying vec3 vDir; uniform vec3 top, horizon, sunCol, sunDir, cloudLit, cloudDark, pBR, pBM; uniform float size, disc; uniform vec4 cloud, pSun; uniform sampler2D noise;
+        fragmentShader: `varying vec3 vDir; uniform vec3 top, horizon, sunCol, sunDir, cloudLit, cloudDark, pBR, pBM, glow; uniform float size, disc; uniform vec4 cloud, pSun; uniform sampler2D noise;
           void main(){ vec3 d = normalize(vDir), sd = normalize(sunDir); float h = clamp(d.y, -1., 1.), s = max(dot(d, sd), 0.);
             vec3 c;
             if (pSun.z > 0.) {
@@ -122,6 +135,7 @@ export class Sky {
             vec3 lin = pow(pSun.x * r * (1. - fex), vec3(1.5)); lin *= mix(vec3(1.), sqrt(pSun.x * r * fex), pSun.w);
             c = ((lin + .1 * fex) * .04 + vec3(0., .0003, .00075)) * pSun.z; c = mix(c, c * .55, clamp(-h * 3., 0., 1.));
             float l = max(c.r, max(c.g, c.b)); if (l > 1.) c *= (1. + (l - 1.) / (1. + (l - 1.) / 1.5)) / l;   // soft knee: the glow round a low sun is bright, but no brighter than a painted sky's (2.5 at most)
+            c += glow * (pow(1. - max(h, 0.), 5.) * .9 + .03) * (1. - clamp(-h * 3., 0., 1.) * .45);   // a city's light in the sky at night (glow; the painted sky takes it in its horizon)
             } else {
             c = mix(horizon, top, pow(max(h, 0.), .55)); c = mix(c, horizon * .55, clamp(-h * 3., 0., 1.));
             c += sunCol * (pow(s, 24.) * .35 + pow(s, 90.) * .4);
@@ -221,7 +235,16 @@ export class Sky {
       // drawn on WebGPU: the air as the dome draws it there (Hillaire's sums) in place of these
       if (this.view._onGpu && HD.atmosphere !== false) this.hillaire(a, b, k);
     } else if (this.mat.uniforms?.pSun) { this.mat.uniforms.pSun.value.z = 0; this.view.shaftsAt = null; }
-    if (this.stars) this.stars.material.opacity = this.night * .9;
+    // a city's light in the sky at night (cityGlow, or what a gs.city City beside it gives: links.js): the haze over the streets
+    // lit from below, the horizon glowing, the clouds lit underneath, and the fill light and reflections taking its colour
+    const G = this.cityGlow === false ? null : this.cityGlow || this.fromCity, gk = G ? this.night * (G.amount ?? 1) : 0;
+    this.glowC.setRGB(0, 0, 0);
+    if (gk > 0) {
+      const gc = GLOW.set(G.colour || '#a8754e');
+      this.horizon.lerp(gc, Math.min(.85, .7 * gk)); this.top.lerp(gc, .06 * gk);
+      if (this.phys) this.glowC.copy(gc).multiplyScalar(.85 * gk);   // (a physical dome draws the air, not these colours: it adds the glow)
+    }
+    if (this.stars) this.stars.material.opacity = this.night * .9 * (1 - .7 * Math.min(1, gk));   // (a lit city hides most of them)
     if (this.light && this.sunLight) {
       const L = this.sunLight;
       L.color.copy(this.sunCol); L.intensity = this.base.sun * sunI;
@@ -244,7 +267,13 @@ export class Sky {
       air.clouds = this.clouds;
       if (this.fog) { air.colour.copy(this.horizon).lerp(this.top, .12); (air.sunColour ||= C('#fff')).copy(this.horizon).lerp(this.sunCol, .45).multiplyScalar(1.1); }
     }
-    if (this.light && this.hemi) { this.hemi.intensity = this.base.amb * amb; this.hemi.color.copy(this.top).lerp(C('#ffffff'), .5); }
+    if (this.light && this.hemi) {
+      this.hemi.intensity = this.base.amb * (amb + (gk > 0 ? (G.fill ?? .6) * gk : 0)); this.hemi.color.copy(this.top).lerp(C('#ffffff'), .5);
+      // (and from below, the street lights' warm bounce off the ground: given back as it was when the glow goes)
+      const gr = this.hemi.groundColor;
+      if (gk > 0 && gr) { if (!this.groundSet) { (this.groundBase ||= gr.clone()).copy(gr); this.groundSet = true; } gr.copy(this.groundBase).lerp(GLOW.set(G.ground || '#7a5636'), .65 * Math.min(1, gk)); }
+      else if (this.groundSet) { gr.copy(this.groundBase); this.groundSet = false; }
+    }
     const s = this.view.scene;
     if (this.fog && s.fog) s.fog.color.copy(this.horizon);
     if (s.background?.isColor) s.background.copy(this.horizon);
@@ -295,7 +324,7 @@ export class Sky {
  * drops land on the lens while the camera looks out under the open sky (lens: false keeps it dry; view.drops).
  */
 export class Weather {
-  constructor(view, { kind = 'rain', amount = 1, area, wind = null, max = 900, color, flake, level = null, ground = null, cover = null, water = null, soak = 20, dry = 90, settle = 40, melt = 150, deep = .25, hops = 96, lens = true, link = true } = {}) {
+  constructor(view, { kind = 'rain', amount = 1, area, wind = null, max = 900, color, flake, level = null, ground = null, cover = null, water = null, soak = 20, dry = 90, settle = 40, melt = 150, deep = .25, hops = 96, lens = true, link = true, shed = true } = {}) {
     // (links.js: with no wind given the game's Wind slants the rain, and with no water given the rain falls on every Water it made; false: none.
     // The marks, the sounds and the blasts made beside it find this weather by themselves)
     this.links = linksFor(view, link); this.links?.join('weather', this); this.seeksWater = water == null && !!this.links;
@@ -308,7 +337,19 @@ export class Weather {
     const g = new BufferGeometry(), I = max * 4 > 65535 ? new Uint32Array(max * 6) : new Uint16Array(max * 6);
     for (let i = 0; i < max; i++) I.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3], i * 6);
     g.setAttribute('position', new BufferAttribute(new Float32Array(max * 12), 3)); g.setIndex(new BufferAttribute(I, 1));
-    this.rainMesh = new Mesh(g, new MeshBasicMaterial({ color: color ?? '#a8c0e0', transparent: true, opacity: .55, depthWrite: false, side: DoubleSide }));
+    // on Next Gen the streaks are lit as everything else is: faint in the dark, bright where they fall
+    // through a lamp's light or past a sign, soft at both ends (a drop's blur), and as bright as the sky makes them by day
+    // (facing up, so a lamp above lights the drops under it; the other views keep a plain colour, and so do low phones, where
+    // every streak's pixels walking the lamps would cost more than the rain is worth: HD.litRain true / false to choose)
+    const lit = !!view.placeLamps && !isToon(view) && (HD.litRain ?? phoneClass() !== 'low');
+    if (lit) {
+      const nrm = new Float32Array(max * 12), uv = new Float32Array(max * 8);
+      for (let i = 0; i < max; i++) { for (let q = 0; q < 4; q++) nrm[i * 12 + q * 3 + 1] = 1; uv.set([0, 0, 1, 0, 0, 1, 1, 1], i * 8); }
+      g.setAttribute('normal', new BufferAttribute(nrm, 3)); g.setAttribute('uv', new BufferAttribute(uv, 2));
+    }
+    this.rainMesh = new Mesh(g, lit
+      ? new MeshStandardMaterial({ color: color ?? '#c8d6ea', roughness: .45, metalness: 0, transparent: true, opacity: .85, alphaMap: streakTex(), depthWrite: false, side: DoubleSide })
+      : new MeshBasicMaterial({ color: color ?? '#a8c0e0', transparent: true, opacity: .55, depthWrite: false, side: DoubleSide }));
     const pg = new BufferGeometry(); pg.setAttribute('position', new BufferAttribute(new Float32Array(max * 3), 3));
     this.snowMesh = new Points(pg, new PointsMaterial({ color: color ?? '#ffffff', size: flake ?? (level || ground || cover ? Math.min(.07, this.area * .012) : this.area * .012), transparent: true, opacity: .9, depthWrite: false }));
     // (streaks and flakes: faint, thin and somewhere new every frame, so the upscaler takes them from the new frame, hd3d-gpu-motion.js motionMRT)
@@ -326,8 +367,12 @@ export class Weather {
     if (this.hops) { view.scene.add(this.hops.mesh); this.floor = (x, z) => this.landAt(x, z); }
     // rain on the lens of a Next Gen view (lens-drops.js): turned on now, so its shaders are built with it before the first frame
     this.lens = lens && view.drops ? view.drops : null; if (this.lens) this.lens.on = true;
-    this.watched = []; this.mist = null; this.flung = null; this.road = 0;   // (spray off tyres: watch())
+    this.watched = []; this.folk = new Map(); this.splash = null; this.mist = null; this.flung = null; this.road = 0;   // (spray off tyres: watch())
     this.set(kind, amount);
+    // (the budget governor, hd3d.js shed(): fewer drops or flakes before the picture gives, as the frames fall behind; ms: this
+    // weather's own time a frame, by which the governor picks what to thin first)
+    this.thinK = 1; this.ms = 0;
+    this.shedding = shed && view.shed ? view.shed('rain', { kind: 'both', steps: THIN_DROPS.length - 1, cost: () => (this.rainMesh.visible || this.snowMesh.visible) && this.amount > 0 ? Math.max(.01, this.ms) : 0, set: k => { this.thinK = THIN_DROPS[k]; } }) : null;
   }
   set(kind, amount = this.amount ?? 1) {
     this.kind = kind; this.amount = Math.max(0, Math.min(1, amount));
@@ -340,7 +385,7 @@ export class Weather {
     this.onFlash?.(far); return this;
   }
   update(dt) {
-    this.t += dt; const cam = this.view.cam, A = this.area, n = Math.floor(this.max * this.amount);
+    const t0 = performance.now(); this.t += dt; const cam = this.view.cam, A = this.area, n = Math.floor(this.max * this.amount * this.thinK);
     const cx = cam?.position.x ?? 0, cy = cam?.position.y ?? 0, cz = cam?.position.z ?? 0, W = this.wind || (this.wind === null && this.links?.one('wind')) || CALM, wx = W.x ?? W[0] ?? 0, wz = W.z ?? W[1] ?? 0, o = this.off;
     this.rain = this.rainMesh.visible ? this.amount : 0; this.snowing = this.snowMesh.visible ? this.amount : 0;
     if (this.world) this.soakIn(dt, cx, cy, cz);
@@ -384,6 +429,7 @@ export class Weather {
       this.lens.update(dt, rate);
     }
     if (this.mist) this.tyres(dt);
+    if (this.view.parts && (this.folk.size || this.links?.all('reactions').length || this.splash)) this.splashes(dt);
     if (this.kind === 'storm') { this.nextFlash -= dt; if (this.nextFlash <= 0) { this.flash(); this.nextFlash = 4 + Math.random() * 7 / Math.max(.3, this.amount); } }
     const h = this.view.hemi;
     if (this.flashLeft > 0) {
@@ -394,6 +440,7 @@ export class Weather {
       if (this.lit && h) { h.intensity = this.hemiBase; this.lit = false; }
       if (this.skyLit) { this.skyLit.flash = 0; this.skyLit = null; }
     }
+    this.ms += (performance.now() - t0 - this.ms) * .05;
     return this;
   }
   // The world under the weather: how wet it is, how much lies in puddles, how much snow has settled; the map of
@@ -430,12 +477,42 @@ export class Weather {
   watch(thing, o = {}) {
     if (!this.view.parts || thing.kind === 'boat' || thing.kind === 'train') return thing;   // (a boat's wake is gs.outdoors Water's; rails throw no spray)
     this.unwatch(thing);
+    if (thing.rig?.parts?.head) { this.folk.set(thing, { was: null, owed: 0, feet: 0, o }); return thing; }   // (a person: rain splashes off them: splashes())
     if (!this.mist) { this.mist = new Particles(this.view, { max: 600, additive: false }); this.flung = new Spray(160, '#dfe9f2'); this.flung.mesh.name = 'weather:tyre spray'; this.view.scene.add(this.flung.mesh); }
     const wheels = thing.wheels?.length ? thing.wheels : thing.wheelMeshes?.filter(Boolean).length ? thing.wheelMeshes.filter(Boolean) : null;
     this.watched.push({ thing, o, wheels, was: null, vx: 0, vz: 0, owed: 0, drops: 0 });
     return thing;
   }
-  unwatch(thing) { this.watched = this.watched.filter(w => w.thing !== thing); return this; }
+  unwatch(thing) { this.watched = this.watched.filter(w => w.thing !== thing); this.folk.delete(thing); return this; }
+  // Rain off the people watched (watch(person)) and the people who react the game made (gs.fight Reactions, links.js): drops
+  // splashing up off the head and shoulders under the open sky, by how hard it rains, and off the feet of one walking on wet
+  // ground, more where it lies in puddles. A few tiny soft drops each (lit by the lamps near them), at most 12 people a frame.
+  splashes(dt) {
+    const rain = this.rain, wet = this.world ? this.wet : rain; if (!(rain > 0) && !(wet > .2)) { this.splash?.update(dt); return; }
+    let P = this.splash; if (!P) P = this.splash = new Particles(this.view, { max: 420, additive: false, wind: false });
+    const col = this.splashCol ||= [.78, .82, .88], cam = this.view.cam?.position, near = [];
+    const add = b => { if (b?.parent && b.visible !== false && (!cam || Math.abs(b.position.x - cam.x) + Math.abs(b.position.z - cam.z) < 40)) near.push(b); };
+    for (const b of this.folk.keys()) add(b);
+    for (const r of this.links?.all('reactions') || []) if (!this.folk.has(r.body)) add(r.body);
+    if (cam && near.length > 12) near.sort((a, b) => Math.hypot(a.position.x - cam.x, a.position.z - cam.z) - Math.hypot(b.position.x - cam.x, b.position.z - cam.z)), near.length = 12;
+    for (const b of near) {
+      const w = this.folk.get(b) || (this.folkOwn ||= new WeakMap()).get(b) || (() => { const n = { was: null, owed: 0, feet: 0, o: {} }; this.folkOwn.set(b, n); return n; })();
+      const p = b.position, h = 1.75 * (b.scale?.y || 1), up = TP.set(p.x, p.y + h, p.z);
+      const sp = w.was && dt > 0 ? Math.hypot(p.x - w.was.x, p.z - w.was.z) / dt : 0; (w.was ||= { x: 0, z: 0 }).x = p.x; w.was.z = p.z;
+      if (rain > 0 && this.open(up)) {
+        w.owed += dt * rain * 26 * (w.o.amount ?? 1);
+        while (w.owed >= 1) { w.owed--; const a = Math.random() * 6.283, r = Math.random() < .4 ? .05 : .2, y = r < .1 ? h + .02 : h - .22;
+          P.emit({ x: p.x + Math.cos(a) * r, y: p.y + y, z: p.z + Math.sin(a) * r, vx: Math.cos(a) * (.4 + Math.random() * .6), vy: .6 + Math.random() * .9, vz: Math.sin(a) * (.4 + Math.random() * .6), life: .18 + Math.random() * .14, size: .018, col, a: .55, grav: 9.8 }); }
+      } else w.owed = 0;
+      const ground = TQ.set(p.x, p.y + .05, p.z), wg = this.world ? this.wetAt(ground) : rain;
+      if (sp > .6 && wg > .2) {   // (each footfall throws a little off the wet ground, more in a puddle and the faster they go)
+        w.feet += dt * Math.min(sp, 7) * 1.6;
+        if (w.feet >= 1) { w.feet = 0; const n = 2 + Math.round((this.pools || 0) * 4 + sp * .4);
+          for (let i = 0; i < n; i++) { const a = Math.random() * 6.283; P.emit({ x: p.x + Math.cos(a) * .12, y: p.y + .03, z: p.z + Math.sin(a) * .12, vx: Math.cos(a) * .7, vy: .5 + Math.random() * .7, vz: Math.sin(a) * .7, life: .2 + Math.random() * .1, size: .022, col, a: .5 * wg, grav: 9.8 }); } }
+      }
+    }
+    P.update(dt);
+  }
   // spray off the tyres of what is watched: mist and drops behind each wheel on a wet road, by how fast it goes
   tyres(dt) {
     const M = this.mist, F = this.flung, fog = this.view.scene.fog?.color, col = this.mistCol ||= [.75, .78, .8];
@@ -491,16 +568,17 @@ export class Weather {
   get waters() { return this.seeksWater ? this.links.all('water') : this.given; }
   dispose() {
     for (const w of this.waters) w.rain = 0;
-    this.links?.leave(this);
+    this.links?.leave(this); this.shedding?.remove(); this.shedding = null;
     for (const m of [this.rainMesh, this.snowMesh]) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); }
     for (const s of [this.hops, this.flung]) if (s) { s.mesh.removeFromParent(); s.mesh.geometry.dispose(); s.mesh.material.dispose(); }
-    this.mist?.dispose(); this.mist = null; this.watched.length = 0;
+    this.mist?.dispose(); this.mist = null; this.watched.length = 0; this.splash?.dispose(); this.splash = null; this.folk.clear();
     if (this.air?.world === this.shown) this.air.world = null;
     this.lens?.clear();
     if (this.cover && this.ownCover) this.cover.dispose();
   }
 }
 
+const THIN_DROPS = [1, .65, .4];   // (the share of the drops kept at each of the governor's steps)
 const LOOK = new Vector3(), TP = new Vector3(), TQ = new Vector3(), TS = [], CALM = [0, 0];
 // per-frame work, timed while the frame lab is open (prof.js)
 timed(Sky.prototype, 'update', 'sky and weather');

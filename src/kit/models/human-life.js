@@ -35,7 +35,8 @@ export class Breath {
     this.puff += (want - this.puff) * (1 - Math.exp(-dt * (want > this.puff ? .5 : .07)));
     if (!near) { this.chest.position.copy(this.c0); this.belly.position.copy(this.b0); return this; }
     // the breath: 15 a minute at rest to about 40, deeper the more out of breath; in over 40% of it, out over the rest
-    this.rate += ((.25 + .42 * this.puff) - this.rate) * (1 - Math.exp(-dt * 2));
+    const tm = this.manner?.temper, rest = tm ? Math.max(.2, .25 * (1 + .36 * (tm.nervy - .5) - .12 * (tm.tidy - .5))) : .25;   // (at rest 15 breaths a minute: a nervy person's quicker, to 18, a calm one's slower, to 12; manner: gs.manner)
+    this.rate += ((rest + .42 * this.puff) - this.rate) * (1 - Math.exp(-dt * 2));
     { const q = this.p + dt * this.rate * (this.sighing ? .55 : 1); if (q >= 1) this.sighing = 0; this.p = q % 1; }   // (a sigh: one breath at half the pace, and deeper)
     const p = this.p, b = this.on ? (p < .4 ? .5 - .5 * Math.cos(Math.PI * p / .4) : .5 + .5 * Math.cos(Math.PI * (p - .4) / .6)) : 0, deep = (.55 + .9 * this.puff) * (this.sk += ((this.sighing ? 2.3 : 1) - this.sk) * (1 - Math.exp(-dt * 2.5)));
     // a heavy belly lags behind the hips as they rise and fall (a spring, well damped: it settles within half a second)

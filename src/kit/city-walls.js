@@ -6,7 +6,7 @@
 // metres like the rest of the dressing. Only walls that face the street wear anything. From the city's seed, with random
 // numbers of its own, so a city's layout is the same with it or without it (City option walls: false for none).
 // Kit use only: city.js calls these.
-import { BufferGeometry, Float32BufferAttribute, CanvasTexture, Color, MeshStandardMaterial, LinearMipmapLinearFilter, SRGBColorSpace } from 'three';
+import { BufferGeometry, BufferAttribute, CanvasTexture, Color, MeshStandardMaterial, LinearMipmapLinearFilter, SRGBColorSpace } from 'three';
 import { rng } from './math.js';
 import { font } from './fontlib.js';
 import { phoneClass } from './speed.js';
@@ -167,22 +167,63 @@ export function wallMarks(b, F, win, base, kerb, seed, open, busy, out) {
   });
   return out;
 }
+/** How weathered a style's walls are above the street (wearMarks), 0..1. */
+export const WEAR = { hillside: 1, oldtown: .8, harbour: .85, downtown: .45, beach: .3, marina: .25, suburb: 0, glades: .5 };
+/**
+ * The wear on a building's walls all the way up (Rob's 11-30 pick, street detail: "grime and wear on every surface"), into out
+ * as wallMarks: dark runs down from the roof's edge where the rain comes over it, a stain under every air-con box (b.bits, from
+ * city-facade.js), streaks under the sills of the floors above, and rust down from a fire escape's landings. Every wall that
+ * faces open air, not only the street's (an alley's walls too). wear: the style's (WEAR) times the machine's busy.
+ */
+export function wearMarks(b, F, win, base, seed, open, wear, out) {
+  if (!(wear > 0)) return out;
+  const R = rng(seed * 71 + b.id * 4027 + 5), top = b.parts.at(-1), p = b.parts[0], floor = F.floor;
+  const sides = P => [[P.x0, P.z0, P.x1, P.z0], [P.x1, P.z0, P.x1, P.z1], [P.x0, P.z1, P.x1, P.z1], [P.x0, P.z0, P.x0, P.z1]];
+  const wall = (P, s) => { const [ax, az, bx, bz] = sides(P)[s], [nx, nz] = NORMAL[s], L = Math.hypot(bx - ax, bz - az); return { ax, az, bx, bz, nx, nz, L, at: t => [ax + (bx - ax) * t / L, az + (bz - az) * t / L] }; };
+  const put = (w, t, y0, wd, h, q, col, flip) => { const [x, z] = w.at(t); if (open(x + w.nx * .6, z + w.nz * .6)) out.push({ x: x + w.nx * .035, z: z + w.nz * .035, nx: w.nx, nz: w.nz, y0, w: wd, h, q, col, flip }); };
+  const punched = F.kind === 'punched' || F.kind === 'house' || F.kind === 'shed';
+  for (let s = 0; s < 4; s++) {
+    // runs down from the roof's edge (the top part's walls), the length of a storey or two
+    const w = wall(top, s), n = Math.max(1, Math.round(w.L / (F.win || 2.5))), cw = w.L / n;
+    if (w.L > 2) for (let i = 0; i < n; i++) if (R() < .45 * wear) { const h = floor * (.5 + R() * 1.4), wd = cw * (.5 + R() * .6); put(w, (i + .5) * cw + (R() - .5) * cw * .3, top.y1 - h - .1, wd, h, STREAK[0], grey(.55 + R() * .3), R() < .5); }
+    if (!punched) continue;
+    // streaks under the sills of the floors above the street (more than wallMarks' few, on every open wall)
+    const v = wall(p, s), m = Math.max(1, Math.round(v.L / F.win)), vw = v.L / m;
+    for (let f = 1; f < Math.min(14, b.floors || 1); f++) { const y = base + f * floor; if (y + floor > p.y1) break; for (let i = 0; i < m; i++) if (R() < .1 * wear) { const h = .8 + R() * 1.8, wd = (win[2] - win[0]) * vw * (.5 + R() * .5); put(v, (i + .5) * vw, y + win[1] * floor - h, wd, h, STREAK[R() < .25 ? 1 : 0], grey(.7 + R() * .3), R() < .5); } }
+  }
+  // a stain down the wall under each air-con box (the water that drips off it), and rust under a fire escape
+  for (const bit of b.bits || []) if (bit.kind === 'ac' && R() < .75 * wear) {
+    const nx = Math.round(Math.sin(bit.rot)), nz = Math.round(Math.cos(bit.rot)), h = .9 + R() * 2.2, x = bit.x, z = bit.z;
+    if (open(x + nx * .6, z + nz * .6)) out.push({ x: x + nx * .035, z: z + nz * .035, nx, nz, y0: bit.y - .32 - h, w: .55 + R() * .3, h, q: STREAK[R() < .5 ? 1 : 0], col: grey(.6 + R() * .3), flip: R() < .5 });
+  }
+  if (b.fire && R() < .8 * wear) {
+    const w = wall(p, b.face);
+    for (let f = 1; f < b.floors; f++) if (R() < .6) { const h = floor * (.4 + R() * .5); put(w, w.L / 2 + (R() - .5) * 6, base + f * floor - .25 - h, 1 + R() * 1.5, h, STREAK[1], grey(.8 + R() * .2), R() < .5); }
+  }
+  return out;
+}
 const grey = v => [v, v, v];
 const PAINTS = ['#e0402e', '#2f8fd8', '#f2c230', '#46b26a', '#e86ab8', '#f2f2f2', '#9a62e0', '#f08a2a'].map(h => new Color(h));
 const paint = R => { const c = PAINTS[Math.floor(R() * PAINTS.length)]; return [c.r, c.g, c.b]; };
 
 /** The marks as one geometry (positions, normals, picture and colour). */
 export function wallGeometry(list) {
-  const P = [], N = [], U = [], Cl = [], I = [];
-  for (const m of list) {
-    const rx = m.nz, rz = -m.nx, [u0, v0, u1, v1] = uvOf(m.q), a = m.flip ? u1 : u0, b = m.flip ? u0 : u1, hw = m.w / 2, i = P.length / 3;
-    for (const [s, y, u, v] of [[-1, m.y0, a, v0], [1, m.y0, b, v0], [1, m.y0 + m.h, b, v1], [-1, m.y0 + m.h, a, v1]]) {
-      P.push(m.x + rx * hw * s, y, m.z + rz * hw * s); N.push(m.nx, 0, m.nz); U.push(u, v); Cl.push(...m.col);
+  // (straight into typed arrays of the right size: a chunk's marks are thousands of quads, made while the game plays)
+  const n = list.length * 4, P = new Float32Array(n * 3), N = new Float32Array(n * 3), U = new Float32Array(n * 2), Cl = new Float32Array(n * 3), I = n > 65535 ? new Uint32Array(list.length * 6) : new Uint16Array(list.length * 6);
+  let k = 0;
+  for (let j = 0; j < list.length; j++) {
+    const m = list[j], rx = m.nz, rz = -m.nx, [u0, v0, u1, v1] = uvOf(m.q), a = m.flip ? u1 : u0, b = m.flip ? u0 : u1, hw = m.w / 2, c = m.col;
+    for (let q = 0; q < 4; q++, k++) {
+      const s = q === 0 || q === 3 ? -1 : 1, y = q < 2 ? m.y0 : m.y0 + m.h;
+      P[k * 3] = m.x + rx * hw * s; P[k * 3 + 1] = y; P[k * 3 + 2] = m.z + rz * hw * s;
+      N[k * 3] = m.nx; N[k * 3 + 1] = 0; N[k * 3 + 2] = m.nz;
+      U[k * 2] = s < 0 ? a : b; U[k * 2 + 1] = q < 2 ? v0 : v1;
+      Cl[k * 3] = c[0]; Cl[k * 3 + 1] = c[1]; Cl[k * 3 + 2] = c[2];
     }
-    I.push(i, i + 1, i + 2, i, i + 2, i + 3);
+    const i = j * 4, o = j * 6; I[o] = i; I[o + 1] = i + 1; I[o + 2] = i + 2; I[o + 3] = i; I[o + 4] = i + 2; I[o + 5] = i + 3;
   }
   const g = new BufferGeometry();
-  g.setAttribute('position', new Float32BufferAttribute(P, 3)); g.setAttribute('normal', new Float32BufferAttribute(N, 3));
-  g.setAttribute('uv', new Float32BufferAttribute(U, 2)); g.setAttribute('color', new Float32BufferAttribute(Cl, 3)); g.setIndex(I);
+  g.setAttribute('position', new BufferAttribute(P, 3)); g.setAttribute('normal', new BufferAttribute(N, 3));
+  g.setAttribute('uv', new BufferAttribute(U, 2)); g.setAttribute('color', new BufferAttribute(Cl, 3)); g.setIndex(new BufferAttribute(I, 1));
   return g;
 }

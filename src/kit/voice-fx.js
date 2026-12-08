@@ -160,6 +160,65 @@ export function marksFrom(text, x, rate) {
 }
 
 /**
+ * How open a mouth saying this sound would be, every 10 ms: { open: Float32Array (0 shut .. about 1), hiss: Float32Array
+ * (0..1, how much of it is a hiss: s, f, sh, said with the teeth near together), hop: .01 }. From the sound itself, so the
+ * mouth shuts in every pause and opens with every syllable, however the voice paced the words. x: samples -1..1 at `rate`.
+ * Its loudest speech is 1 whatever the level it was written at (the 90th loudest in a hundred of its spoken frames).
+ * pitched: { pitch, phop } (pitchTrack's, where it was worked out: the built-in voice's worker) to keep with it, as heard() gives it.
+ */
+export function mouthTrack(x, rate, pitched = null) {
+  const hop = Math.max(1, Math.round(rate * .01)), win = hop * 2.5 | 0, n = Math.max(0, Math.floor(x.length / hop));
+  const e = new Float32Array(n), z = new Float32Array(n);
+  for (let f = 0; f < n; f++) {
+    const a = Math.max(0, f * hop + (hop >> 1) - (win >> 1)), b = Math.min(x.length, a + win);
+    let s2 = 0, zc = 0;
+    for (let i = a; i < b; i++) { s2 += x[i] * x[i]; if (i > a && (x[i] >= 0) !== (x[i - 1] >= 0)) zc++; }
+    e[f] = Math.sqrt(s2 / Math.max(1, b - a)); z[f] = zc / Math.max(1, b - a - 1) * rate;   // (crossings a second)
+  }
+  const open = new Float32Array(n), hiss = new Float32Array(n);
+  if (!n) return { open, hiss, hop: hop / rate, pitch: null, phop: 0 };
+  const sorted = Float32Array.from(e).sort(), floor = Math.max(1e-4, sorted[Math.floor(n * .9)] * .1);
+  const voiced = sorted.filter(v => v >= floor), ref = Math.max(floor * 2, voiced.length ? voiced[Math.floor(voiced.length * .9)] : floor * 2);
+  for (let f = 0; f < n; f++) {
+    if (e[f] < floor) continue;
+    // a hiss crosses nought thousands of times a second; a vowel a few hundred (above 2.5 kHz it is mostly hiss)
+    hiss[f] = Math.max(0, Math.min(1, (z[f] - 1800) / 2200));
+    open[f] = Math.min(1.15, ((e[f] - floor) / (ref - floor)) ** .6) * (1 - .55 * hiss[f]);
+  }
+  return { open, hiss, hop: hop / rate, pitch: pitched?.pitch ?? null, phop: pitched?.phop ?? 0 };
+}
+
+/**
+ * The voice's pitch every 20 ms, roughly (Hz, 0 where it isn't voiced): for a face that acts to it (models/human-act.js lifts the
+ * brows as the voice goes up). Cheap, as it runs where the line is played: a copy at about 4 kHz, and the lag where each 30 ms best
+ * repeats (normalised autocorrelation, 60 to 400 Hz), kept where it repeats well; quiet frames are left at 0. About .7 ms a second of
+ * speech on a laptop: the built-in voice's worker works it out with each piece it writes (talk-worker.js), off the page's own thread.
+ */
+export function pitchTrack(x, rate) {
+  const k = Math.max(1, Math.round(rate / 4000)), r = rate / k, n = Math.floor(x.length / k), y = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j < k; j++) s += x[i * k + j]; y[i] = s / k; }
+  const hop = Math.round(r * .02), W = Math.round(r * .03), lo = Math.floor(r / 400), hi = Math.ceil(r / 60), F = Math.floor(n / hop), pitch = new Float32Array(F);
+  const c = new Float32Array(hi + 2);
+  let peak = 0; for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(y[i]));
+  const quiet = (peak * .03) ** 2;   // (quieter than this against the piece's loudest: a pause, a breath)
+  for (let f = 0; f < F; f++) {
+    const s0 = f * hop; if (s0 + W + hi + 1 >= n) break;
+    let e0 = 0; for (let i = 0; i < W; i++) e0 += y[s0 + i] * y[s0 + i]; if (e0 < quiet * W) continue;
+    let best = -1, bv = .6;
+    for (let tau = lo; tau <= hi + 1; tau++) {
+      let ac = 0, e1 = 0; for (let i = 0; i < W; i++) { const b = y[s0 + i + tau]; ac += y[s0 + i] * b; e1 += b * b; }
+      c[tau] = 2 * ac / (e0 + e1 || 1);
+    }
+    // the first peak that repeats well (an octave below would repeat as well: the first is the voice's own)
+    for (let tau = lo + 1; tau <= hi; tau++) if (c[tau] > bv && c[tau] >= c[tau - 1] && c[tau] >= c[tau + 1]) { best = tau; break; }
+    if (best < 0) continue;
+    const a = c[best - 1], b = c[best], d = c[best + 1], den = a - 2 * b + d, sh = den < 0 ? .5 * (a - d) / den : 0;
+    pitch[f] = r / (best + Math.max(-.5, Math.min(.5, sh)));
+  }
+  return { pitch, phop: hop / r };
+}
+
+/**
  * The engine's own word marks if they make sense for this line (in order, inside the text and the
  * sound, and most of the words), else null: then wordTimes() guesses.
  */

@@ -201,6 +201,13 @@ import * as T from 'three';
   const flaming = generate('a flaming sword', { seed: 3, res: 18 });
   assert.ok(flaming.getObjectByName('flames') && flaming.userData.fire, 'a flaming sword has flames');
   assert.ok(generate('a snowy rock', { seed: 3, res: 18 }).getObjectByName('snow'), 'a snowy rock has snow on its top');   // (a prop needs a page: its drum is drawn on the sheet)
+  // words that once changed nothing (11-29 review): magic, enchanted, legendary, paper, frozen, old
+  for (const [q, part] of [['a magic sword', 'sparkles'], ['an enchanted rock', 'sparkles'], ['a legendary sword', 'sparkles'], ['a frozen rock', 'icicles']]) assert.ok(generate(q, { seed: 3, res: 18 }).getObjectByName(part), `${q} has ${part}`);
+  const sMagic = generate('a magic sword', { seed: 3, res: 18 }), sPlain = generate('a sword', { seed: 3, res: 18 }), sz = o => new T.Box3().setFromObject(o).getSize(new T.Vector3()).y;
+  assert.ok(Math.abs(sz(sMagic) - sz(sPlain)) < .05 || sMagic.getObjectByName('sparkles'), 'a magic sword is a sword');
+  const changes = (await import('../../src/kit/models/gen-change.js')).changesOf;
+  for (const [q, st] of [['a paper boat', 'paper'], ['an origami crane', 'paper'], ['a frozen apple', 'frozen'], ['an enchanted book', 'enchanted'], ['a legendary shield', 'legendary']]) assert.equal(changes(q).style, st, q);
+  assert.ok(changes('a frozen apple').shine > 0 && changes('an old chair').wear === true, 'frozen is glazed, old is worn');
   const swGlow = Array.isArray(sSword.materials[0]) ? sSword.materials[0][1]?.glow : sSword.materials[0]?.glow;
   assert.ok(swGlow > 1.0, 'glowing rune sword predicts glow > 1');
 
@@ -380,9 +387,48 @@ import * as T from 'three';
   assert.ok(named('a washing machine').thing === 'washing machine' && named('an energy drink').thing === 'energy drink' && read('an energy drink') === 'an energy drink', 'a name of two words is left whole when one word alone would be mapped (drink is not a cup)');
   const zorb = what('a zorbleflux sword');
   assert.ok(zorb.thing === 'sword' && zorb.sure && zorb.unknown.includes('zorbleflux'), 'a word it cannot read changes nothing, and is listed as unknown');
-  const guess = named('a wombat');   // (a seal made a coat, the word map sure of it, until it was taught as an animal; a platypus, until it was drawn)
-  assert.ok(guess.sure === false && guess.confidence <= .5 && generate.choices('a wombat')[0].confidence <= .5, `a word read as a near one (wombat: ${what('a wombat').prompt}) is a guess: not sure, and under .9`);
-  assert.ok(what('an aardvark').prompt.startsWith('a ') && named('a ruby').materials[0][1].colour === '#a8122f', 'the article fits the word put in (an aardvark: a dog); a ruby is a red gem');
+  const guess = named('a dingo');   // (a seal made a coat, the word map sure of it, until it was taught as an animal; a platypus, until it was drawn; a wombat, until it had its own look)
+  assert.ok(guess.sure === false && guess.confidence <= .5 && generate.choices('a dingo')[0].confidence <= .5, `a word read as a near one (dingo: ${what('a dingo').prompt}) is a guess: not sure, and under .9`);
+  // the animals that were blobs have the parts that make them (a hedgehog no grey lump, a stingray no flat stone)
+  { const { build, planOf } = await import('../../src/kit/models/creature-shapes.js'), parts = p => { const s = named(p); return new Set(build(planOf({ like: s.kind, ...s.options })).shapes.map(x => x.slot)); };
+    assert.ok(parts('a hedgehog').has('quill') && parts('a porcupine').has('quilltip') && parts('a beaver').has('paddle') && parts('a walrus').has('hard') && named('a manta ray').options.build.ray > 0 && named('a killer whale').options.pattern === 'orca',
+      'a hedgehog has quills, a beaver its paddle, a walrus tusks, a manta ray wings, a killer whale its patches'); }
+  // each breed and kind its own look, not the family's one (a beagle is no plain brown dog, a carp no clownfish)
+  const looks = ['a beagle', 'a dalmatian', 'a poodle', 'a carp', 'a tuna', 'a cockroach', 'an emu', 'a macaw', 'a gnu', 'two beagles'].map(p => named(p));
+  assert.ok(looks.every(s => s.domain === 'creature' && s.options?.colour) && new Set(looks.slice(0, 3).map(s => s.options.colour)).size === 3 && looks[6].kind === 'heron' && looks[9].options.colour === looks[0].options.colour,
+    `a breed or kind of animal has its own colours and build (${looks.map(s => s.kind + ':' + s.options?.colour).join(' ')})`);
+  // a word with no near thing keeps to its own family, as a stand-in the game is told of (nachos made a saxophone, a condor a t rex)
+  const nachos = named('nachos'), condor = named('a condor'), duvet = named('a duvet');
+  assert.ok(nachos.standIn?.includes('nachos') && nachos.thing === 'taco' && condor.domain === 'creature' && duvet.standIn?.includes('duvet') && generate.understood('a duvet').swaps.some(s => s.standIn),
+    `a word with no near thing is a stand-in of its own family (nachos: ${nachos.thing}, a condor: ${condor.domain}:${condor.kind || condor.thing}, a duvet: ${duvet.thing})`);
+  // words the 10,000-thing review found made unrelated things ('a chinchilla' a broom, 'a curry' a glue pot, 'a pork chop' a
+  // car): taught by hand to the nearest thing of their family, a stand-in the game is told of, in a colour when it says more
+  { const kind = p => { const s = named(p); return s.thing || s.kind; };
+    const want = { 'a chinchilla': 'mouse', 'a condor': 'hawk', 'a centipede': 'serpent', 'a curry': 'bowl of soup', 'a pork chop': 'steak', 'a tray': 'chopping board',
+      'a school': 'brick', 'a hairdryer': 'drill', 'a sea urchin': 'coconut', 'a piggy bank': 'pig', 'a curry please': 'bowl of soup', 'two hairdryers': 'drill', 'a bread roll': 'bread' };
+    const got = Object.fromEntries(Object.keys(want).map(p => [p, kind(p)]));
+    assert.ok(Object.entries(want).every(([p, k]) => got[p] === k), `words taught by hand make their family's thing: ${JSON.stringify(got)}`);
+    const curry = named('a curry'), u = generate.understood('a curry');
+    assert.ok(curry.standIn?.includes('curry') && !u.sure && u.swaps.some(x => x.word === 'curry' && x.colour === 'orange') && generate.understood('a green curry').prompt === 'a green bowl of soup',
+      'a curry: a stand-in, orange unless a colour is said');
+    // said before the thing, a word taught by hand is read as before ('a mint green mug' is a green mug, not a sweet one)
+    for (const p of ['a mint green mug', 'a tap shoe', 'a coal mine cart', 'a date palm', 'a tissue box']) assert.ok(!generate.understood(p).swaps.some(x => x.standIn), p + ': the word before the thing is not swapped');
+    assert.equal(generate.understood('a stone castle').prompt, 'a stone castle', 'a stuff stays a stuff'); }
+  // the review's weak stand-ins made right: a robot (was a stone golem), a lamp (a 3.4 m street lamp), a magic lamp (a paper
+  // lantern), a sword's blade (brushed steel that mirrored the sky like glass), a wizard tower (a plain castle tower)
+  { const robot = named('a robot'), lamp = named('a lamp'), genie = named('a magic lamp'), sword = named('a sword'), wiz = named('a wizard tower'), street = named('a street lamp');
+    assert.ok(robot.thing === 'robot' && lamp.thing === 'lamp shade' && genie.thing === 'oil lamp' && street.domain === 'prop' && sword.materials[0][0] === 'metal' && wiz.options?.style === 'wizard' && !named('a tower').options?.style,
+      `stand-ins made right: robot ${robot.thing}, lamp ${lamp.thing}, magic lamp ${genie.thing}, street lamp ${street.domain}, sword blade ${sword.materials[0][0]}, wizard tower ${JSON.stringify(wiz.options)}`);
+    const { fort } = await import('../../src/kit/models/castle.js'), names = f => { const n = []; f.traverse(m => m.isMesh && n.push(m.name)); return n; };
+    const own = Object.fromEntries(['wall', 'trim', 'roof', 'wood', 'iron', 'spire', 'gold', 'glass'].map(k => [k, new T.MeshStandardMaterial()])), w = fort({ kind: 'tower', style: 'wizard', wear: false, materials: own }), plain = fort({ kind: 'tower', wear: false, materials: own }), wb = new T.Box3().setFromObject(w), pb = new T.Box3().setFromObject(plain);
+    assert.ok(['spire', 'glass', 'gold'].every(k => names(w).includes(k)) && !names(plain).includes('spire') && wb.max.y > pb.max.y * 1.5 && wb.max.x < pb.max.x * 1.3 && w.userData.solid.length === 2,
+      `a wizard tower: slender, taller, its roof, lit windows and finial (${names(w)}; ${wb.max.y.toFixed(1)} m against ${pb.max.y.toFixed(1)} m)`); }
+  // a metal, wood or stuff named reaches a builder's thing and a sculpt's painted parts ('a golden boat' did nothing to the boat)
+  { const boat = named('a golden boat'), car = named('a wooden car'), barrel = named('a blue wooden barrel'), glock = named('a glockenspiel made of wood'), stone = named('a stone barrel');
+    assert.ok(boat.materials?.main?.[0] === 'brushed' && car.materials?.main?.[0] === 'wood' && barrel.colour && stone.materials.main[1].colour === undefined
+      && glock.materials.slice(1).every(m => m[0] === 'wood') && named('a golden spike trap').materials.every(m => m[1].colour === '#d4a537'),
+      `metal and stuff words reach builders and painted parts (boat ${JSON.stringify(boat.materials)}, glockenspiel ${JSON.stringify(glock.materials)})`); }
+  assert.ok(what('an ocelot').prompt.startsWith('a ') && named('a ruby').materials[0][1].colour === '#a8122f', 'the article fits the word put in (an ocelot: a cat); a ruby is a red gem');
   // changes in words: size, spikes, glow
   const { changesOf, planOf } = await import('../../src/kit/models/gen-change.js');
   const ch = changesOf('a giant spiky glowing donut');
@@ -428,13 +474,55 @@ import * as T from 'three';
   assert.ok(lc?.cleared === 1 && boss === 2, `a shield with a lion on it: its boss cleared from under the crest (${JSON.stringify(lc)})`);
   assert.ok(car?.side === 'side' && car.setting === 'raised', `a car with a lightning bolt on it: on its side, not its roof (${JSON.stringify(car)})`);
   assert.ok(blade?.setting === 'etched', `a sword with a moon on it: etched on the blade (${JSON.stringify(blade)})`);
+  // a drum's, a cake's or a tent's crest on its front (sticks, candles and a sloping roof hid it on top), a wardrobe's across
+  // both its doors, on a painted ground as on a crate (printed straight on a crate's planks it was torn by their gaps)
+  { const [, drum] = crest('a drum with a moon on it'), [, tent] = crest('a tent with a lion on it'), [wardrobe, robe] = crest('a wardrobe with a horse on it');
+    assert.ok(drum?.side === 'front' && tent?.side === 'front' && robe?.face[0] > .8 && wardrobe.getObjectByName('emblem field'),
+      `drum ${JSON.stringify(drum)}, tent ${JSON.stringify(tent)}, wardrobe ${JSON.stringify(robe)}: crests where they can be seen`); }
+  // "did you mean" and learning the player's picks (gen-learn.js): a guessed word asks, a pick is learnt, then sure everywhere
+  { generate.forget();
+    const ask = generate.didYouMean('a kookaburra');
+    assert.ok(ask && ask.words.includes('kookaburra') && ask.choices[0].kind === 'songbird' && ask.choices.length === 3 && ask.choices.slice(1).every(c => c.domain === 'creature'), `a kookaburra: asks, its kin after: ${JSON.stringify(ask && ask.choices.map(c => c.label))}`);
+    assert.equal(generate.didYouMean('a red apple'), null, 'a red apple: nothing to ask');
+    assert.ok(generate.learn('a kookaburra', ask.choices.find(c => c.label === 'owl')), 'learns the pick');
+    const big = generate.spec('a big kookaburra', { seed: 1 }), more = generate.spec('three kookaburras', { seed: 1 });
+    assert.ok(big.domain === 'creature' && big.kind === 'owl' && big.sure && more.kind === 'owl', `a kookaburra is now an owl, sure, in other words too: ${big.kind} ${more.kind}`);
+    assert.equal(generate.didYouMean('a kookaburra'), null, 'a learnt word asks no more');
+    assert.ok(generate.learn('a zorbleflux sword', 'battle axe') && generate.learnt().some(([k, v]) => k === 'zorbleflux sword' && v === 'battle axe'), 'unknown words with a thing: the words together');
+    assert.equal(generate.learn('a red apple', 'apple'), false, 'a pick that is what the words make: nothing learnt');
+    assert.equal(generate.learn('a cat, a dog and a mouse', 'cat'), false, 'a list: nothing learnt');
+    generate.forget('kookaburra'); assert.equal(generate.spec('a kookaburra', { seed: 1 }).kind, 'songbird', 'forget: the word as it was');
+    generate.forget(); assert.equal(generate.learnt().length, 0, 'forget(): all of it'); }
+  // small places of several things (gen-places.js): each part made by its words, laid out round the first
+  { const camp = generate.spec('a campsite', { seed: 1 }), snowy = generate.spec('a snowy campsite', { seed: 1 }), red = generate.spec('a red market stall', { seed: 1 });
+    assert.ok(camp.place?.key === 'campsite' && camp.kind === 'tent' && camp.place.parts.includes('campfire'), `a campsite: a tent and its camp: ${JSON.stringify(camp.place)}`);
+    assert.ok(snowy.place.parts.every(p => p.startsWith('snowy ')), 'a snowy campsite: snow on every part');
+    assert.ok(red.place.parts[0] === 'red market stall' && red.place.parts.slice(1).every(p => !/\bred\b/.test(p)) && red.kind === 'stall', 'a red market stall: only the stall red');
+    assert.ok(generate.spec('a market stall', { place: false }).kind === 'stall' && !generate.spec('a stall').place && !generate.spec('a beach ball').place && !generate.spec('a tent and a campsite').place, 'place: false, a stall, a beach ball and two things are not places');
+    const kept = [1, 2, 3, 4, 5, 6].map(seed => generate.spec('a beach', { seed }).place.parts.length), all = generate.spec('a beach', { same: true }).place.parts.length;
+    assert.ok(new Set(kept).size > 1 && all === 8 && kept.every(n => n <= all), `a seed leaves out some of a place's optional parts, same: true none: ${kept} of ${all}`);
+    const pic = generate('a picnic', { seed: 2 }), box = new T.Box3().setFromObject(pic), sz = box.getSize(new T.Vector3());
+    assert.ok(pic.name === 'models:place' && pic.userData.place.parts.length >= 5 && pic.children.length === pic.userData.place.parts.length && box.min.y > -.01 && sz.x < 3 && sz.z < 3, `a picnic: its things laid out on the ground round the rug, ${sz.x.toFixed(2)} by ${sz.z.toFixed(2)} m`);
+    const small = new T.Box3().setFromObject(generate('a picnic', { seed: 2, targetSize: 1 })).getSize(new T.Vector3());
+    assert.ok(Math.abs(Math.max(small.x, small.y, small.z) - 1) < .02, 'targetSize: the whole place that size, not each part'); }
+  // pattern words: the thing as named, its main material the pattern (gen-patterns.js); an animal or a thing named so stays it
+  { const mug = generate.spec('a polka dot mug', { seed: 1 }), tank = generate.spec('a desert camo tank', { seed: 1 }), crate = generate.spec('a pink camo crate', { seed: 1 });
+    const shirt = generate.spec('a red gingham shirt', { seed: 1 }), two = generate.spec('a blue and white polka dot mug', { seed: 1 });
+    assert.ok(mug.kind === 'mug' && mug.pattern === 'dots' && mug.materials[0][0] === 'pattern' && !mug.unknown, `a polka dot mug: ${JSON.stringify(mug.materials?.[0])}`);
+    assert.ok(tank.kind === 'tank' && tank.materials?.main?.[0] === 'pattern' && tank.materials.main[1].colour === '#c8b08a', 'a desert camo tank: a tank in desert camo');
+    assert.ok(crate.materials?.main?.[1]?.colour === '#ec7fae', 'a pink camo crate: pink camo');
+    assert.ok(shirt.pattern === 'gingham' && shirt.materials[0][1].a === '#c82d2d', 'a red gingham shirt: red checks');
+    assert.ok(two.materials[0][1].colour !== two.materials[0][1].a && two.pattern === 'dots', 'a blue and white polka dot mug: two colours');
+    assert.equal(generate.spec('a zebra', { seed: 1 }).domain, 'creature', 'a zebra is the animal');
+    assert.ok(!generate.spec('a rainbow', { seed: 1 }).pattern, 'a rainbow is the rainbow, not a pattern');
+    assert.equal(generate.spec('a zebra print sofa', { seed: 1 }).pattern, 'zebra', 'a zebra print sofa: a sofa in zebra stripes'); }
   // every material recipe has a word that makes a thing of it (a recipe added with no word fails here)
   const { NAMES } = await import('../../src/kit/models/recipes.js');
   const WORD = { wood: 'wooden', planks: 'planked', bark: 'bark', palm: 'palm wood', brick: 'brick', stone: 'stone', cobbles: 'cobbled', tiles: 'tiled', concrete: 'concrete',
     metal: 'metal', rust: 'rusty', paint: 'painted', hull: 'riveted', corrugated: 'corrugated', asphalt: 'tarmac', epoxy: 'epoxy', galvanised: 'galvanised',
     diamond: 'diamond plate', brushed: 'steel', gunmetal: 'gunmetal', polymer: 'polymer', plastic: 'plastic', tarp: 'tarpaulin', cardboard: 'cardboard', rubber: 'rubber',
     carbon: 'carbon fibre', fabric: 'fabric', leather: 'leather', marble: 'marble', dirt: 'dirt', sand: 'sand', snow: 'snow', thatch: 'straw', skin: 'skin',
-    stripes: 'striped', emblem: 'heraldic', scales: 'scaled', crystal: 'crystal', runes: 'runic' };
+    stripes: 'striped', emblem: 'heraldic', scales: 'scaled', crystal: 'crystal', runes: 'runic', peel: 'peel', seeded: 'seeded', crust: 'crusty', pattern: 'polka dot' };
   for (const r of NAMES) {
     assert.ok(WORD[r], `the recipe ${r} has a word in this test`);
     const sp = generate.spec(`a ${WORD[r]} apple`, { seed: 1 }), box = generate.spec(`a ${WORD[r]} crate`, { seed: 1 });
@@ -478,5 +566,193 @@ import * as T from 'three';
   const lying = bring(make('a coin'), null, false, { as: 'pickup' }), y0 = lying.thing.position.y; lying.update(.3);
   assert.ok(lying.pickup && !lying.body && lying.thing.position.y > y0 && lying.thing.rotation.y > 0, 'a coin lies about as a pickup: above the ground, turning');
   lying.remove(); assert.ok(!lying.thing.parent, 'remove() takes it away');
+  // small movements of its own: a ghost bobs, a flag flies as cloth (with a view), an animal breathes unless the game moves it
+  const ghost = bring(make('a ghost'), null, false), gy = ghost.thing.position.y; ghost.update(.4);
+  assert.ok(ghost.fits.idle?.how === 'bob' && ghost.thing.position.y !== gy, 'a ghost bobs where it floats');
+  assert.equal(bring(make('a ghost'), null, false, { idle: false }).update(.4).thing.position.y, gy, 'idle: false, still');
+  assert.equal(fits(make('a flag')).idle?.how, 'wave', 'a flag flies in the wind');
+  // a thing scaled after fits() was first asked (made, then fitted to a hand, as a prop is): its light stays on it, reaching as far
+  // as a thing its size now does, and a ghost bobs as much as a ghost its size (fits' first answer was in life-size metres)
+  const lamp = make('a candle'), lf = fits(lamp); lamp.scale.multiplyScalar(.1);
+  const lb = bring(lamp, null, false), lbox = new T.Box3().setFromObject(lamp), lp = lb.light.getWorldPosition(new T.Vector3());
+  assert.ok(lp.y > lbox.min.y && lp.y < lbox.max.y + .01, `a shrunk candle's light is on it (${lp.y.toFixed(3)} in ${lbox.min.y.toFixed(3)}..${lbox.max.y.toFixed(3)})`);
+  assert.ok(Math.abs(lb.light.distance - Math.max(.5, lf.light.distance * .1)) < 1e-6, `and reaches a tenth as far (${lb.light.distance} of ${lf.light.distance})`);
+  const bobOf = g => { const y = []; for (let i = 0; i < 40; i++) { g.update(.1); y.push(g.thing.position.y); } return Math.max(...y) - Math.min(...y); };
+  const small = make('a ghost'); fits(small); small.scale.multiplyScalar(.1);
+  const full = bobOf(bring(make('a ghost'), null, false)), tiny = bobOf(bring(small, null, false));
+  assert.ok(Math.abs(tiny / full - .1) < .02, `a ghost a tenth the size bobs a tenth as much (${tiny.toFixed(4)} to ${full.toFixed(4)})`);
+  const live = async p => { for (;;) { try { return make(p); } catch (e) { if (!e.kitLoading) throw e; await e.kitLoading; } } };
+  // facts that were wrong (Forge, 11-24): big animals weighed by their own real size, solid balls and tools, an anvil of metal,
+  // a barrel of gunpowder still a barrel (and it explodes), a goat named a goat though built as a deer
+  const horse = fits(await live('a horse')), giraffe = fits(await live('a giraffe')), goat = fits(await live('a goat'));
+  assert.ok(horse.body.mass > 300 && horse.body.mass < 800 && giraffe.body.mass > 600 && giraffe.body.mass < 2000,
+    `a horse weighs about 500 kg and a giraffe about 1200 (${horse.body.mass.toFixed(0)}, ${giraffe.body.mass.toFixed(0)})`);
+  assert.ok(goat.name === 'goat' && goat.body.mass < 120, `a goat is a goat, and a goat's weight (${goat.name}, ${goat.body.mass.toFixed(0)} kg)`);
+  const ball = fits(make('a bowling ball'));
+  assert.ok(ball.body.mass > 3 && ball.body.mass < 8 && !ball.body.floats, `a bowling ball is solid: about 5 kg, sinks (${ball.body.mass.toFixed(2)} kg)`);
+  // (an anvil and a barrel are painted on a canvas, so not built in node: their stuff and the boom are seen in the browser)
+  for (const p of ['a barrel of gunpowder', 'a powder keg', 'a crate of dynamite']) assert.ok(/drum|barrel|crate/.test(generate.spec(p, { seed: 3 }).kind), `${p} is still a barrel or crate, not a ball`);
+  for (const p of ['a cup of tea', 'a sack of gold', 'a glass of water']) assert.ok(!/ball/.test(generate.spec(p, { seed: 3 }).kind), `${p} stays itself`);
+  // what keeps you warm (Forge, 11-24: a fireplace and the sun were cold), from what it is or the words as asked (a duvet is made as a cushion)
+  const warm = p => fits(make(p)).warm;
+  assert.deepEqual(['a fireplace', 'a fire', 'the sun', 'a heater', 'a cup of tea', 'a scarf', 'a duvet', 'a jumper', 'a banana', 'an ice cream'].map(warm),
+    ['fire', 'fire', 'heat', 'heat', 'heat', 'wrap', 'wrap', 'wrap', null, null], 'warm: alight, warm by itself, wrapped round you, or not');
+  assert.ok(fits(make('a cushion')).sit && fits(make('a fireplace')).light?.flicker && fits(make('a trampoline')).words.bouncy, 'a cushion is sat on, a fireplace flickers, a trampoline bounces');
+  const cat = await live('a cat'), cb = bring(cat, null, false), body = cat.getObjectByName('creature') || cat, head = body.bones?.head;
+  assert.ok(cb.fits.idle?.how === 'breathe' && head, `an animal breathes (${JSON.stringify(cb.fits.idle)})`);
+  const q0 = head.quaternion.clone(); for (let i = 0; i < 30; i++) cb.update(1 / 30);
+  assert.ok(head.quaternion.angleTo(q0) > 1e-3, 'its head moves while it stands');
+  const wrapped = body.move; cb.remove(); assert.ok(body.move !== wrapped && typeof body.move === 'function', 'remove() gives its move() back');
   console.log('gs.models: fits() and bring() ok');
+}
+
+// game words (gen-styles.js): which look a prompt asks for, and each look on a plain built thing
+{
+  const { changesOf } = await import('../../src/kit/models/gen-change.js');
+  const { styleOf, snap, blocks, lowPoly, outline, restyle, retint } = await import('../../src/kit/models/gen-styles.js');
+  const { MeshoptSimplifier } = await import('three/examples/jsm/libs/meshopt_simplifier.module.js'); await MeshoptSimplifier.ready;
+  for (const [p, want] of [['a cursed car', 'cursed'], ['a toxic barrel', 'poison'], ['a low poly rock', 'lowpoly'], ['a voxel cartoon car', 'cartoon'], ['a cartoon voxel car', 'voxel'], ['a lego house', 'bricks'], ['a red car', null]]) assert.equal(styleOf(p), want, `styleOf('${p}')`);
+  const c = changesOf('a broken ancient robot sword');
+  assert.ok(c.broken && c.ancient && c.wear === true && c.style === 'robot' && !/robot/.test(c.prompt), 'changesOf reads broken, ancient (old) and a style, and takes the style out of what the network reads');
+  const thing = () => { const g = new T.Group(); const a = new T.Mesh(new T.BoxGeometry(.2, 1, .2, 2, 12, 2), new T.MeshStandardMaterial({ color: '#c04020' })); a.position.y = .5; const b = new T.Mesh(new T.SphereGeometry(.15, 24, 16), new T.MeshStandardMaterial({ color: '#d0d0d0', metalness: 1 })); b.position.y = 1.1; g.add(a, b); return g; };
+  const tris = o => { let n = 0; o.traverse(m => { if (m.isMesh) n += (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3; }); return n; };
+  const bounds = o => new T.Box3().setFromObject(o);
+  const broken = snap(thing()), bb = bounds(broken);
+  assert.ok(broken.userData.broken && bb.max.x > .5 && bb.max.y < 1, 'broken: the top piece lies beside it, nothing stands as tall as it did');
+  for (const kind of ['voxel', 'pixel', 'bricks']) {
+    const b = blocks(thing(), kind), meshes = []; b.traverse(m => { if (m.isMesh && m.geometry.attributes.position.count) meshes.push(m); });
+    assert.ok(meshes.length === 1 && meshes[0].userData.blocks === kind && meshes[0].geometry.attributes.color, `${kind}: one mesh of coloured blocks takes the parts' place`);
+    const col = meshes[0].geometry.attributes.color; let red = 0; for (let i = 0; i < col.count; i++) if (col.getX(i) > col.getZ(i) * 2) red++;
+    assert.ok(red > col.count * .3, `${kind}: the blocks keep the parts' colours`);
+  }
+  const plain = thing(), low = lowPoly(thing());
+  assert.ok(tris(low) < tris(plain) * .5, `low poly: fewer faces (${tris(low)} of ${tris(plain)})`);
+  { // a tree's leaves (cards cut out of a picture) become a few faceted clumps, not squares or nothing
+    const tex = new T.DataTexture(new Uint8Array(4 * 4 * 4).fill(200), 4, 4), leafMat = new T.MeshStandardMaterial({ map: tex, alphaTest: .5, color: '#40a040' });
+    const cards = []; for (let i = 0; i < 300; i++) { const q = new T.PlaneGeometry(.2, .2); q.translate(Math.sin(i) * (i % 7) * .2, 2 + Math.cos(i * 1.3) * .8, Math.sin(i * 2.1) * .9); cards.push(q); }
+    const { mergeGeometries } = await import('three/examples/jsm/utils/BufferGeometryUtils.js');
+    const tree = new T.Group(); tree.add(new T.Mesh(mergeGeometries(cards), leafMat)); lowPoly(tree);
+    const left = []; tree.traverse(m => { if (m.isMesh) left.push(m); });
+    assert.ok(left.length === 1 && !left[0].material.map && !(left[0].material.alphaTest > 0) && left[0].material.flatShading && tris(tree) >= 60 && tris(tree) <= 180, `low poly leaves: a few clumps (${tris(tree)} faces)`);
+  }
+  const lined = outline(thing()); let hulls = 0; lined.traverse(m => { if (m.userData.outline) hulls++; });
+  assert.equal(hulls, 2, 'cartoon: an outline on each part');
+  const gold = restyle(new T.MeshStandardMaterial({ color: '#808080', metalness: 1 }), 'royal');
+  assert.ok(gold.color.r > gold.color.b * 2, 'royal: metal goes gold');
+  const robot = restyle(new T.MeshStandardMaterial({ color: '#ff0000' }), 'robot', true);
+  assert.ok(robot.emissiveIntensity > 1, 'robot: its smallest part is lit');
+  assert.ok(retint(new T.MeshStandardMaterial({ color: '#ff8040' }), x => x.multiplyScalar(.5)).color.r < .6, 'retint: a colour with no picture is changed itself');
+}
+
+// a colour said goes on the part that shows most: a door's panel, a sign's board, a bed's blanket, a stall's awning (prop()
+// itself paints its materials, which needs a page: the pictures check the colours; here, that each names a part it has)
+{
+  const { PROPS } = await import('../../src/kit/models/props.js');
+  for (const [name, part] of [['door', 'panel'], ['sign', 'board'], ['bed', 'blanket'], ['stall', 'awning']]) assert.ok(PROPS[name].main === part && PROPS[name].slots[part], `a ${name}'s colour goes on its ${part}`);
+  for (const [name, P] of Object.entries(PROPS)) if (P.main) assert.ok(P.slots[P.main], `${name}: its main part is one of its parts`);
+}
+
+// names that made the thing beside them (a bagel was a donut, a stop sign a wooden signpost): each its own thing now
+{
+  const { generate } = await import('../../src/kit/models/generate.js'); await generate.load();
+  const { THINGS } = await import('../../src/kit/models/gen-things.js');
+  const owner = new Map(); for (const t of THINGS) for (const n of t.names) { assert.ok(!owner.has(n), `"${n}" names one thing (${owner.get(n)}, ${t.key})`); owner.set(n, t.key); }
+  for (const [p, want] of [['a bagel', 'bagel'], ['a stop sign', 'stop sign'], ['a cello', 'cello'], ['an oboe', 'clarinet'], ['a lobster', 'lobster'], ['a prawn', 'shrimp'], ['a deck of cards', 'deck of cards'],
+    ['a motorhome', 'motorhome'], ['a hutch', 'chicken coop'], ['pebbles', 'pebbles'], ['a donut', 'donut'], ['a violin', 'violin'], ['a crab', 'crab'], ['a rock', 'rock'], ['a caravan', 'caravan']])
+    assert.equal(generate.spec(p, { seed: 1 }).thing, want, `${p} makes a ${want}`);
+}
+
+// small fixes from the 10,000-thing review: a colour, a metal or a stuff that is the thing ('an orange and a peanut', 'a ruby
+// made of paper'), two words run together ('sledgehammer'), snow without a flood of triangles, a spear that shows
+{
+  const { generate } = await import('../../src/kit/models/generate.js'); await generate.load();
+  const thingOf = o => o.userData.generatedSpec.thing || o.userData.generatedSpec.kind;
+  const pair = generate('an orange and a peanut', { seed: 1 }).userData.generatedSpec;
+  assert.ok(pair.thing === 'orange' && pair.with?.spec?.thing === 'peanut', `an orange and a peanut: both (${pair.thing} with ${pair.with?.spec?.thing})`);
+  const cane = generate('a candy cane and a ruby', { seed: 1 }).userData.generatedSpec;
+  assert.ok(cane.thing === 'candy cane' && cane.with?.spec?.thing === 'ruby', 'a candy cane and a ruby: both, the cane not melted into the ruby');
+  const crown = generate('a gold and silver crown', { seed: 1 }).userData.generatedSpec;
+  assert.ok(!crown.with, 'a gold and silver crown: one crown, its colours');
+  for (const [p, want] of [['a ruby made of paper', 'ruby'], ['an amethyst made of lego', 'amethyst'], ['an ice cream made of ice', 'ice cream']]) assert.equal(thingOf(generate(p, { seed: 1 })), want, `${p}: the thing, not the stuff`);
+  assert.equal(generate.understood('a sledgehammer').thing, 'hammer', 'a sledgehammer is a hammer, not a sledge');
+  const tris = o => { let n = 0; o.traverse(m => { if (m.isMesh) n += (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3; }); return n; };
+  const plain = tris(generate('a ramen', { seed: 1 })), snowy = tris(generate('a snowy ramen', { seed: 1 }));
+  assert.ok(snowy < plain * 4, `snow on a bowl of ramen: ${snowy} triangles, ${plain} without (it was 215,000)`);
+  const { weapon } = await import('../../src/kit/models/weapons.js'), sp = weapon('spear'), bb = new T.Box3().setFromObject(sp), sz = bb.getSize(new T.Vector3());
+  assert.ok(Math.min(sz.x, sz.z) > .04 && sz.y > 2.2, `a spear thick enough to see (${sz.x.toFixed(3)} by ${sz.y.toFixed(2)})`);
+  const len = st => new T.Box3().setFromObject(weapon('spear', { style: st })).getSize(new T.Vector3()).y;
+  assert.ok(len('lance') > 3.2 && len('javelin') > 2.2 && len('harpoon') > 2.1, 'a lance, a javelin and a harpoon each their own');
+  assert.equal(generate.spec('a jousting lance', { seed: 1 }).options?.style, 'lance', 'a lance asked for is a lance');
+  assert.equal(generate('a sledgehammer', { seed: 3 }).userData.generatedSpec.materials[0][0], generate('a hammer', { seed: 3 }).userData.generatedSpec.materials[0][0], 'a sledgehammer looks like a hammer (not a sled\'s runes)');
+}
+
+// A drawing it knows (gs.doodle's Quick, Draw! model) is made as that thing; shapes, freeform and doodle: false as before
+{
+  const { generate } = await import('../../src/kit/models/generate.js');
+  const fs = await import('node:fs');
+  await generate.load({ drawings: true });
+  const QD = JSON.parse(fs.readFileSync(new URL('../gen3d-model/drawings.json', import.meta.url), 'utf8'));
+  const draw = k => QD[k].map(([xs, ys]) => xs.map((x, i) => ({ x, y: ys[i] })));
+  let right = 0;
+  for (const k of Object.keys(QD)) { const d = generate.spec(draw(k), { seed: 3 }).drawn; if (d && d.name === k) right++; }
+  assert.ok(right >= 20, `real drawings are made as the things drawn (${right} of ${Object.keys(QD).length})`);
+  const cat = generate.spec(draw('cat'), { seed: 3 });
+  assert.equal(cat.domain, 'creature', 'a drawn cat comes from the creature builder');
+  assert.ok(generate.spec({ strokes: draw('cat') }, { seed: 3 }).drawn, 'a drawing given as { strokes } is named too');
+  assert.ok(!generate.spec(draw('cat'), { seed: 3, doodle: false }).drawn, 'doodle: false leaves it to the network');
+  assert.ok(generate.spec(draw('cat'), { seed: 3, mode: 'freeform' }).freeform, "mode: 'freeform' keeps the drawing itself");
+  assert.ok(!generate.spec({ prompt: 'a red car', sketch: draw('cat') }, { seed: 3 }).drawn, 'words with a drawing: the words say what it is');
+  const among = generate.spec(draw('guitar'), { seed: 3, among: ['guitar', 'violin'] }).drawn;
+  assert.equal(among && among.name, 'guitar', 'among narrows what it may be');
+  const circle = Array.from({ length: 25 }, (_, i) => ({ x: 50 + Math.cos(i / 24 * Math.PI * 2) * 40, y: 50 + Math.sin(i / 24 * Math.PI * 2) * 40 }));
+  assert.ok(!generate.spec([circle], { seed: 3 }).drawn, 'a circle stays a drawing');
+  const ch = generate.choices(draw('teapot'), { seed: 3 });
+  assert.ok(ch[0].drawn && ch[0].label === 'teapot' && ch.at(-1).freeform && ch.length === 4, `choices: the drawing model's guesses first, the drawing made solid last (${ch.map(c => c.label).join(', ')})`);
+  const obj = generate(draw('apple'), { seed: 3, res: 16 });
+  assert.equal(obj.userData.drawn && obj.userData.drawn.name, 'apple', 'the made thing says what was drawn');
+  console.log(`gs.models.generate: drawings named and made as things ok (${right} of ${Object.keys(QD).length})`);
+}
+
+// A seed varies a builder's thing its builder makes the same at every seed; no seed, or same: true, is the same thing every time
+{
+  const { generate } = await import('../../src/kit/models/generate.js');
+  const key = s => { const { seed, ...x } = s; return JSON.stringify(x); };
+  const houses = new Set([1, 2, 3, 4, 5, 6].map(s => key(generate.spec('a house', { seed: s })))), chests = new Set([1, 2, 3, 4, 5, 6].map(s => key(generate.spec('a treasure chest', { seed: s }))));
+  assert.ok(houses.size >= 3 && chests.size >= 3, `seeds vary a house (${houses.size} of 6) and a wooden chest (${chests.size} of 6)`);
+  for (const p of ['a house', 'a treasure chest', 'a cat', 'a red apple', 'a castle']) {
+    const one = key(generate.spec(p)), all = [1, 2, 3].map(s => key(generate.spec(p, { seed: s, same: true })));
+    assert.ok(all.every(k => k === one), `same: true is the same ${p} at every seed, and as with no seed`);
+  }
+  assert.equal(generate.spec('a log cabin', { seed: 4 }).options.floors, 1, "words win over a seed: a log cabin's one storey");
+  assert.equal(generate.spec('a red crate', { seed: 4 }).colour, '#c82d2d', 'a colour said wins over a seed');
+  const a = generate('a red apple', { seed: 3, same: true, res: 16 }), b = generate('a red apple', { same: true, res: 16 });   // (a building's materials need a page: an apple here)
+  assert.equal(key(a.userData.generatedSpec), key(b.userData.generatedSpec), 'generate() with same: true too');
+  console.log('gs.models.generate: seeds vary builder things, same: true keeps them ok');
+}
+
+// Counts and lists: 'three apples' is three, 'a pile of apples' a heap, 'a cat, a dog and a mouse' all three
+{
+  const { generate } = await import('../../src/kit/models/generate.js');
+  const { countOf, listOf } = await import('../../src/kit/models/gen-change.js');
+  assert.deepEqual(countOf('three apples'), { n: 3, asked: 3, how: 'group', rest: 'apples' });
+  assert.equal(countOf('12 barrels').n, 12); assert.equal(countOf('a hundred apples').n, 12, 'at most twelve made'); assert.equal(countOf('a hundred apples').asked, 100);
+  assert.equal(countOf('a pile of apples').how, 'pile'); assert.equal(countOf('a stack of crates').how, 'stack'); assert.equal(countOf('a pair of boots').n, 2);
+  for (const one of ['a two headed dragon', 'a three storey house', 'a red apple', 'apples']) assert.equal(countOf(one), null, one + ' is not a count');
+  assert.deepEqual(listOf('a cat, a dog and a mouse'), ['a cat', 'a dog', 'a mouse']);
+  assert.equal(listOf('a sword and a shield and a helmet').length, 3);
+  assert.equal(listOf('a dog and a cat'), null, 'two things stay a pair');
+  assert.equal(listOf('a table with a teapot, a cup and a plate on it'), null, 'a list inside another join is that join');
+  assert.equal(generate.spec('three apples', { seed: 1 }).count.n, 3);
+  assert.ok(!generate.spec('a pile of coins', { seed: 1 }).count, "a thing's own name is not a count");
+  assert.ok(!generate.spec('a bunch of grapes', { seed: 1 }).count, "a thing's own name is not a count");
+  const l = generate.spec('a cat, a dog and a mouse', { seed: 1 }).list;
+  assert.deepEqual(l.map(x => x.kind), ['cat', 'dog', 'mouse'], 'each of a list made as itself');
+  const g = generate('three red apples', { seed: 2, res: 16 }), apples = g.children;
+  assert.ok(apples.length === 3 && g.userData.count.made === 3, 'three apples are three');
+  assert.equal(g.userData.generatedSpec.colour, '#c82d2d', 'and red, as said');
+  const pile = generate('a pile of apples', { seed: 2, res: 16 }), ys = pile.children.map(c => c.position.y);
+  assert.ok(pile.children.length === 7 && Math.max(...ys) > Math.min(...ys), 'a pile has some on top of others');
+  const same = generate('four apples', { seed: 2, same: true, res: 16 });
+  assert.equal(same.children.filter(c => c.children[0]?.geometry === same.children[0].children[0]?.geometry).length, 4, 'same: true: four copies of one apple');
+  console.log('gs.models.generate: counts and lists ok');
 }

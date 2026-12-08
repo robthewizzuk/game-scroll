@@ -76,7 +76,7 @@ const { CoverMap, Squad } = gs.tactics;
       squad.call(s, 'moving');
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
 
 ```js
 const { Reputation } = gs.rpg;

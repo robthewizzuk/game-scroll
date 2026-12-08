@@ -252,9 +252,10 @@ export const RECIPES = {
       return { col: O.mixc(O.mulc(k.colour, O.add(.72, O.mul(lug, .4))), k.grime, O.mul(dirt, .45)), rough: O.add(O.mix(.5, .28, lug), O.mul(dirt, .35)), metal: O.sub(1, O.mul(dirt, .7)), h: O.add(.3, O.mul(lug, .6)) };
     },
   },
-  // brushed steel or aluminium: fine straight lines along x, a soft sheen across them
+  // brushed steel or aluminium: fine straight lines along x, a soft sheen across them, and on WebGPU the faint rainbow
+  // fans a lamp throws across the lines (hd3d.js pbr grating; grating: false on the material leaves them off)
   brushed: {
-    metal: true, P: 4, look: { colour: '#c3c7cb' },
+    metal: true, P: 4, look: { colour: '#c3c7cb' }, grating: { pattern: 'brushed', strength: .5 },
     f(O, p, k) {
       const l = O.noise(O.scale(p, 1, 128), 4, 1), l2 = O.noise(O.scale(p, 2, 64), 8, 2), sm = O.fbm(p, 4, 3, 3);
       return { col: O.mulc(k.colour, O.add(.86, O.add(O.mul(l, .1), O.mul(sm, .06)))), rough: O.add(.22, O.add(O.mul(l2, .12), O.mul(sm, .1))), metal: 1, h: O.add(.5, O.mul(l, .08)) };
@@ -507,5 +508,104 @@ export const RECIPES = {
       };
     },
   },
+  // (new recipes go last: the network picks materials by their place in this list)
+  // fruit and vegetable skin: the colour mottled, a second colour in streaks and blushes (an apple's), fine specks (a pear's,
+  // a banana's), pores (citrus peel: little dimples all over), and a waxy shine (gloss)
+  peel: {
+    P: 4, look: { colour: '#c3262d', second: '#e8b040', speck: '#f2e2a8', streaks: .5, pores: 0, specks: .3, gloss: .5 }, nums: { streaks: 1, pores: 1, specks: 1, gloss: 1 },
+    f(O, p, k) {
+      const num = (v, d) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : d)), st = num(k.streaks, .5), po = num(k.pores, 0), sp = num(k.specks, .3), g = num(k.gloss, .5);
+      const n = O.fbm(p, 4, 4, 1), blush = O.smooth(.4, .75, O.fbm(O.scale(p, .5), 2, 3, 2)), streak = O.smooth(.4, .85, O.fbm(O.scale(p, 1, 3), 4, 3, 3));
+      const c = O.cells(O.scale(p, 6), 24, 4, .9), pore = O.mul(O.smooth(.32, .12, c.d), po);
+      const e = O.cells(O.scale(p, 3), 12, 5, .85), speck = O.mul(O.mul(O.smooth(.13, .05, e.d), O.step(.5, e.id)), sp);
+      let col = O.mulc(k.colour, O.add(.88, O.mul(n, .22)));
+      col = O.mixc(col, k.second, O.mul(O.clamp(O.add(O.mul(blush, .55), O.mul(streak, .5))), st));
+      col = O.mixc(col, k.speck, O.mul(speck, .8));
+      col = O.mulc(col, O.sub(1, O.mul(pore, .12)));
+      return { col, rough: O.add(O.add(.42 - .3 * g, O.mul(pore, .18)), O.mul(n, .06)), metal: 0, h: O.clamp(O.add(O.sub(.62, O.mul(pore, .5)), O.mul(n, .06))) };
+    },
+  },
+  // a seeded skin (a strawberry): little seeds sat in dimples, set close all over, and a shine
+  seeded: {
+    P: 4, look: { colour: '#d8232f', seed: '#f0cf5a', gloss: .6 }, nums: { gloss: 1 },
+    f(O, p, k) {
+      const g = Math.max(0, Math.min(1, Number.isFinite(k.gloss) ? k.gloss : .6)), c = O.cells(O.scale(p, 2), 8, 6, .45), n = O.fbm(p, 4, 3, 2);
+      const seed = O.smooth(.1, .065, c.d), dimple = O.sub(O.smooth(.24, .1, c.d), seed);
+      let col = O.mulc(k.colour, O.add(O.sub(.9, O.mul(dimple, .22)), O.mul(n, .18)));
+      col = O.mixc(col, k.seed, seed);
+      return { col, rough: O.add(.4 - .28 * g, O.mul(seed, .3)), metal: 0, h: O.clamp(O.add(O.sub(.65, O.mul(dimple, .45)), O.mul(seed, .25))) };
+    },
+  },
+  // baked crust (bread, pastry, a cookie, a waffle): golden, browner in patches where the heat was, little holes and
+  // cracks, a dusting of flour (flour 0..1)
+  crust: {
+    P: 4, look: { colour: '#c88a42', dark: '#7a4418', flour: 0 }, nums: { flour: 1 },
+    f(O, p, k) {
+      const fl = Math.max(0, Math.min(1, Number.isFinite(k.flour) ? k.flour : 0)), n = O.fbm(O.scale(p, .5), 2, 4, 1), fine = O.fbm(O.scale(p, 8), 32, 2, 2);
+      const brown = O.smooth(.3, .9, n), c = O.cells(O.scale(p, 5), 20, 3, .95), hole = O.mul(O.smooth(.12, .05, c.d), O.step(.82, c.id));
+      const crack = O.sub(1, O.smooth(0, .05, O.cells(O.scale(p, 1.5), 6, 4, .9).e)), dust = O.mul(O.smooth(.55, .75, O.fbm(O.scale(p, 3), 12, 3, 5)), fl);
+      let col = O.mixc(O.mulc(k.colour, O.add(.94, O.mul(fine, .1))), k.dark, O.clamp(O.add(O.mul(brown, .5), O.mul(crack, .15))));
+      col = O.mulc(col, O.sub(1, O.mul(hole, .25)));
+      col = O.mixc(col, O.rgb('#f4eee2'), O.mul(dust, .8));
+      return { col, rough: O.sub(O.add(.62, O.mul(fine, .12)), O.mul(brown, .12)), metal: 0, h: O.clamp(O.sub(O.add(.6, O.mul(fine, .15)), O.add(O.mul(hole, .4), O.mul(crack, .2)))) };
+    },
+  },
+  // printed and woven patterns a prompt names (gen-patterns.js: 'a camo car', 'a polka dot mug', 'a checkered vase', 'a
+  // tartan scarf', 'a leopard print hat', 'a zebra striped sofa', 'a rainbow umbrella', 'a glittery crown'): kind 0 camo
+  // (three layers of blotches), 1 dots, 2 checks, 3 tartan (wide bands both ways, a thin line over them), 4 leopard
+  // (rosettes: a broken dark ring round a darker middle), 5 zebra (wavy stripes), 6 tiger (thinner broken stripes), 7
+  // rainbow (bands of colour), 8 glitter (flakes that catch the light), 9 gingham (a woven check: half where one band crosses);
+  // colour the ground, a b c the pattern's own, count how many across a tile, gloss 0 (cloth) .. 1 (glazed). Only words pick
+  // it (words: true): the network's list of recipes (NET_NAMES) is as it was taught, so what it makes is unchanged
+  pattern: {
+    words: true, metal: true, P: 4, look: { colour: '#5d6b3a', a: '#3a4428', b: '#8a7a52', c: '#1f2218', kind: 0, count: 4, gloss: .3 },
+    nums: { kind: 1, count: 1, gloss: 1 },
+    f(O, p, k) {
+      const kind = Math.round(Number.isFinite(k.kind) ? k.kind : 0), n0 = Math.max(1, Math.min(16, Math.round(Number.isFinite(k.count) ? k.count : 4)));
+      const n = kind === 1 || kind === 2 ? 2 * Math.ceil(n0 / 2) : n0;   // (dots and checks repeat every two: an even count, so a tile meets the next)
+      const gloss = Math.max(0, Math.min(1, Number.isFinite(k.gloss) ? k.gloss : .3)), fine = O.fbm(O.scale(p, 16), 64, 2, 31);
+      const q = O.scale(p, n / 4), fx = O.sub(O.fract(O.x(q)), .5), fy = O.sub(O.fract(O.y(q)), .5);
+      let col = k.colour, metal = O.num(0), rough = O.num(.85 - gloss * .6), h = O.num(.5);
+      if (kind === 0) {   // camo: blotches of three colours over the ground, edges a little ragged
+        const lay = (s, t) => O.smooth(t - .015, t + .015, O.add(O.fbm(O.scale(p, 1), 4, 4, s), O.mul(O.sub(fine, .5), .04)));
+        col = O.mixc(O.mixc(O.mixc(col, k.a, lay(5, .5)), k.b, lay(6, .56)), k.c, lay(7, .6));
+      } else if (kind === 1) {   // dots in rows, every other row set half across
+        const gx = O.sub(O.fract(O.add(O.x(q), O.mul(O.step(.5, O.fract(O.mul(O.y(q), .5))), .5))), .5);
+        const dot = O.sub(1, O.smooth(.2, .23, O.sqrt(O.add(O.mul(gx, gx), O.mul(fy, fy)))));
+        col = O.mixc(col, k.a, dot); h = O.add(.5, O.mul(dot, .04));
+      } else if (kind === 2) {   // checks
+        const ck = O.abs(O.sub(O.step(.5, O.fract(O.mul(O.x(q), .5))), O.step(.5, O.fract(O.mul(O.y(q), .5)))));
+        col = O.mixc(col, k.a, ck);
+      } else if (kind === 3 || kind === 9) {   // tartan and gingham: bands both ways, crossing darker; tartan a thin line too
+        const band = v => O.sub(1, O.smooth(kind === 9 ? .22 : .16, kind === 9 ? .25 : .19, O.abs(v))), bx = band(fx), by = band(fy);
+        if (kind === 9) col = O.mixc(O.mixc(col, k.a, O.mul(O.add(bx, by), .5)), k.a, O.mul(O.mul(bx, by), 1));
+        else {
+          const thin = O.max(O.sub(1, O.smooth(.02, .035, O.abs(O.sub(O.abs(fx), .38)))), O.sub(1, O.smooth(.02, .035, O.abs(O.sub(O.abs(fy), .38)))));
+          col = O.mixc(O.mixc(O.mixc(col, k.a, O.mul(O.add(bx, by), .55)), k.b, O.mul(O.mul(bx, by), .7)), k.c, thin);
+        }
+        col = O.mulc(col, O.add(.9, O.mul(O.fract(O.mul(O.add(O.x(p), O.y(p)), 48)), .14)));   // (the twill's fine diagonal)
+      } else if (kind === 4) {   // leopard: rosettes over a tan ground
+        const c1 = O.cells(O.scale(p, n / 2), n * 2, 41, .85), wob = O.mul(O.sub(O.fbm(O.scale(p, 8), 32, 2, 43), .5), .16);
+        const r = O.add(c1.d, wob), ring = O.mul(O.sub(1, O.smooth(.3, .36, r)), O.smooth(.17, .23, r)), mid = O.sub(1, O.smooth(.15, .2, r));
+        const broken = O.step(.32, O.fbm(O.scale(p, 6), 24, 2, 44));
+        col = O.mixc(O.mixc(col, k.b, mid), k.a, O.mul(ring, broken));
+      } else if (kind === 5 || kind === 6) {   // zebra and tiger: stripes across, bent by noise; tiger's thinner, broken
+        const warp = O.add(O.mul(O.fbm(O.scale(p, .5), 2, 2, 51), 1.3), O.mul(O.fbm(O.scale(p, 2), 8, 2, 53), .22)), t = O.fract(O.add(O.mul(O.y(p), n / 4), warp));
+        let m = O.sub(1, O.smooth(kind === 5 ? .26 : .14, kind === 5 ? .3 : .18, O.abs(O.sub(t, .5))));
+        if (kind === 6) m = O.mul(m, O.step(.38, O.fbm(O.scale(p, 3), 12, 2, 52)));
+        col = O.mixc(col, k.a, m);
+      } else if (kind === 7) {   // rainbow: bands of red, orange, yellow, green, blue, violet down it
+        const t = O.fract(O.mul(O.y(p), n / 4)), hue = ['#d8302e', '#ec8a24', '#f0d23a', '#3aa852', '#2a6ad8', '#7a3ab8'].map(c => O.rgb(c));
+        col = hue[0]; for (let i = 1; i < 6; i++) col = O.mixc(col, hue[i], O.step(i / 6, t));
+      } else if (kind === 8) {   // glitter: flakes that catch the light, metal and smooth, over the ground
+        const f = O.cells(O.scale(p, 24), 96, 61, .95), flake = O.mul(O.step(.55, f.id), O.sub(1, O.smooth(.18, .3, f.d)));
+        col = O.mixc(O.mulc(col, .8), O.mulc(k.colour, 1.6), O.mul(flake, O.add(.4, O.mul(f.id, .6))));
+        metal = O.mul(flake, .9); rough = O.sub(.5, O.mul(flake, .35));
+      }
+      return { col: O.mulc(col, O.add(.95, O.mul(fine, .08))), rough, metal, h };
+    },
+  },
 };
 export const NAMES = Object.keys(RECIPES);
+/** The recipes the network knows, in the order it was taught (a recipe only words pick is not one of them). */
+export const NET_NAMES = NAMES.filter(n => !RECIPES[n].words);

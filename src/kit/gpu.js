@@ -7,6 +7,7 @@
 // makes the WebGL ones, used everywhere else.
 // No three.js here (the app loads it only with the first 3D game): three's WebGPU build is a dynamic import.
 // Not for games: they get 3D through gs.toon, gs.hd and gs.ar.
+import { hitchNote } from './hitchnotes.js';
 import { installPack } from './pack.js';
 import { watchDevice } from './pipes.js';
 import { keepTexts, byKey } from './texts.js';
@@ -107,10 +108,16 @@ export function onFirstPlay(fn) { atPlay.push(fn); playDone = false; }
 /** A promise to wait for before a 3D game is made: the shared WebGPU renderer, and what onFirstPlay asked for; else null. */
 export function gpuWait() {
   const wait = [];
-  if (atPlay.length) { const fns = atPlay.splice(0), p = playRead = Promise.all([playRead, ...fns.map(f => Promise.resolve().then(f).catch(() => null))]).then(() => { if (playRead === p) playDone = true; }); }
+  if (atPlay.length) { const fns = atPlay.splice(0), noted = hitchNote('first Play reads (saved bakes, kept pictures)'), p = playRead = Promise.all([playRead, ...fns.map(f => Promise.resolve().then(f).catch(() => null))]).then(() => { noted(); if (playRead === p) playDone = true; }); }
   if (playRead && !playDone) wait.push(playRead);
   if (!(pick !== 'webgpu' || gpu || (gpuLoad && gpuSettled) || gpuMending() || LOSS.n > LOSS.most)) wait.push(prepareGPU());
   return wait.length ? Promise.all(wait) : null;
+}
+/** Whether gpuWait() would have anything to start or wait for now (the device not made yet, the first Play's reads not
+ * done), without starting it: the app's resting card leaves those to Play, as they hold the graphics chip and the
+ * phone's memory in one go and can't be paused for a swipe (src/main.js REST). */
+export function gpuPending() {
+  return atPlay.length > 0 || (!!playRead && !playDone) || !(pick !== 'webgpu' || gpu || (gpuLoad && gpuSettled) || gpuMending() || LOSS.n > LOSS.most);
 }
 const BIG_LIST = 268435456;   // the most asked of a chip for one list a shader reads, and for one buffer (256 MB)
 // The screen's own picture has no depth picture beside it: every 3D view draws its scene into pictures of its own
@@ -212,6 +219,7 @@ export function prepareGPU() {
   if (pick !== 'webgpu' || LOSS.n > LOSS.most) return Promise.resolve(null);   // (lost too often this session: WebGL)
   if (!gpuLoad) gpuSettled = false;
   return gpuLoad ||= (async () => {
+    const noted = hitchNote('graphics device made');
     try {
       // (the phone and driver steering list may keep this device on WebGL: src/steer.js, read at start; waited for at most a second)
       await Promise.race([STEER.ready, new Promise(ok => setTimeout(ok, 1200))]);
@@ -285,7 +293,7 @@ export function prepareGPU() {
       // performance report's errors), so a thing missing on a phone can be found from its report
       try { dev?.addEventListener?.('uncapturederror', e => refused(e?.error)); } catch (_) { /* no events */ }
       return gpu = { r, W, fx, dev, at: LOSS.n };
-    } catch (e) { console.warn('WebGPU did not start:', e); gpuLoad = null; return null; } finally { gpuSettled = true; }
+    } catch (e) { console.warn('WebGPU did not start:', e); gpuLoad = null; return null; } finally { gpuSettled = true; noted(); }
   })();
 }
 // A geometry freed (geometry.dispose()) has three free what each of its render objects sent to the chip, and

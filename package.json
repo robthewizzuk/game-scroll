@@ -69,7 +69,6 @@
   "devDependencies": {
     "@capacitor/cli": "^8.6.0",
     "@iconify-json/game-icons": "1.2.4",
-    "onnxruntime-web": "^1.31.1",
     "rolldown": "^1.3.0",
     "typescript": "7.0.2",
     "vite": "^8.3.6"
@@ -131,6 +130,7 @@
     "mistreevous": "4.3.1",
     "native-ar": "file:plugins/native-ar",
     "npu": "file:plugins/npu",
+    "onnxruntime-web": "^1.31.1",
     "perfect-freehand": "1.2.3",
     "phone-ai": "file:plugins/phone-ai",
     "phone-sensors": "file:plugins/phone-sensors",

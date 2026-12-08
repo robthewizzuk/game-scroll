@@ -73,6 +73,58 @@ NOT_THINGS = {'noun.quantity', 'noun.body', 'noun.act', 'noun.communication', 'n
               'noun.time', 'noun.relation', 'noun.substance', 'noun.event', 'noun.feeling', 'noun.process', 'noun.phenomenon'}
 KIND_FIRST = {'noun.animal': 0, 'noun.food': 0, 'noun.artifact': 0, 'noun.plant': 1, 'noun.object': 1}
 known = lambda n: n in KNOWN and n not in BLOCK
+# the family of a thing (fix 3 of the 10,000-thing review: nachos made a saxophone, a condor a t rex): the first of these on
+# its "is a kind of" chain. A near name from another family is not taken; when none of its own family is near, the
+# family's stand-in is, marked as one ('~'), so a game can say it made a stand-in (food stays food, a bird a bird)
+FAMILY = [('bird.n.01', 'bird'), ('fish.n.01', 'fish'), ('insect.n.01', 'beetle'), ('arachnid.n.01', 'spider'), ('reptile.n.01', 'lizard'),
+          ('amphibian.n.03', 'frog'), ('crustacean.n.01', 'crab'), ('mollusk.n.01', 'snail'), ('mammal.n.01', 'dog'), ('animal.n.01', None),
+          ('food.n.01', 'bread'), ('food.n.02', 'bread'), ('nutriment.n.01', 'bread'), ('plant_part.n.01', 'potted plant'), ('plant.n.02', 'potted plant'),
+          ('clothing.n.01', 't-shirt'), ('footwear.n.02', 'shoe'), ('headdress.n.01', 'hat'), ('jewelry.n.01', 'ring'), ('furniture.n.01', 'table'),
+          ('furnishing.n.02', 'table'), ('vehicle.n.01', 'car'), ('craft.n.02', 'boat'), ('musical_instrument.n.01', 'guitar'), ('weapon.n.01', 'sword'),
+          ('building.n.01', 'house'), ('toy.n.01', 'teddy bear'), ('natural_object.n.01', 'rock'), ('bedclothes.n.01', 'pillow'),
+          ('stairway.n.01', 'stairs'), ('movable_barrier.n.01', 'door'), ('window.n.01', 'window'), ('seat.n.03', 'stool'), ('handle.n.01', 'lever'),
+          ('floor_cover.n.01', 'rug'), ('blind.n.03', 'curtain')]
+# which families may stand for each other: an animal's are its own (a condor is no lizard); food and plants go together (a
+# carrot is both), as do clothes, vehicles and boats; 'an animal' alone fits any animal
+GROUP = {'bird': 'bird', 'fish': 'fish', 'beetle': 'bug', 'spider': 'bug', 'lizard': 'reptile', 'frog': 'frog', 'crab': 'shellfish', 'snail': 'shellfish',
+         'dog': 'mammal', 'bread': 'eat', 'potted plant': 'eat', 't-shirt': 'wear', 'shoe': 'wear', 'hat': 'wear', 'ring': 'wear', 'table': 'furniture',
+         'car': 'vehicle', 'boat': 'vehicle', 'guitar': 'music', 'sword': 'weapon', 'house': 'building', 'teddy bear': 'toy', 'rock': 'rock',
+         'pillow': 'furniture', 'stairs': 'building', 'door': 'building', 'window': 'building', 'stool': 'furniture', 'lever': 'tool', 'rug': 'furniture',
+         'curtain': 'furniture'}
+FAMILY_AT = {n: i for i, (n, _) in enumerate(FAMILY)}
+for _, n in FAMILY: assert n is None or n in KNOWN, f'family stand-in {n}: not a name the network knows'
+def family(syn):
+  """the index in FAMILY of the nearest family up a sense's chain (the finest when two are as near), or None"""
+  frontier, seen, best = [(syn, 0)], set(), None
+  while frontier:
+    s, d = frontier.pop(0)
+    if s in seen or d > 14: continue
+    seen.add(s)
+    i = FAMILY_AT.get(s.name())
+    if i is not None and (best is None or (d, i) < best): best = (d, i)
+    frontier += [(h, d + 1) for h in s.hypernyms() + s.instance_hypernyms()]
+  return None if best is None else best[1]
+ITEM_NAMES = {}
+for n, i in meta['names']: ITEM_NAMES.setdefault(i, []).append(n)
+def one_family(m):
+  syns = [x for x in wn.synsets(m.replace(' ', '_'), 'n') if x.lexname() in KIND_FIRST and physical(x)] or [x for x in wn.synsets(head(m), 'n')[:2] if x.lexname() in KIND_FIRST and physical(x)]
+  return family(syns[0]) if syns else None
+def name_family(n, fam_cache={}):
+  """the family of what a known name makes, by most of the names of the thing it makes ('raptor' makes the t rex, which is
+  also 't rex', 'tyrannosaurus' and 'dinosaur': a lizard's), or None if WordNet knows none of them"""
+  if n in fam_cache: return fam_cache[n]
+  fams = [f for f in (one_family(m) for m in ITEM_NAMES.get(KNOWN.get(n), [n])) if f is not None and group(f)]
+  out = max(fams, key=lambda f: (sum(group(g) == group(f) for g in fams), -fams.index(f))) if fams else None
+  fam_cache[n] = out
+  return out
+ANIMALS = {'bird', 'fish', 'bug', 'reptile', 'frog', 'shellfish', 'mammal'}
+def group(f): return None if f is None else 'animal' if FAMILY[f][0] == 'animal.n.01' else GROUP.get(FAMILY[f][1])
+def same(fw, fn):
+  """a name's family fits a word's: the same group, 'an animal' and any animal, or one of them not known"""
+  a, b = group(fw), group(fn)
+  if a is None or b is None: return True
+  if 'animal' in (a, b): return a in ANIMALS | {'animal'} and b in ANIMALS | {'animal'}
+  return a == b
 for a, n in ANCHOR.items(): assert n in KNOWN, f'anchor {a} -> {n}: not a name the network knows'
 sim = lambda a, b: float(kv.similarity(a, b)) if a in kv and b in kv else 0.0
 def head(n): return n.split(' ')[-1]
@@ -81,9 +133,10 @@ def physical(syn):
   return any(PHYS in path for path in syn.hypernym_paths())
 
 def target(w, senses):
-  """(name, hops, sense, likeness, by anchor) of the name nearest a word, or None"""
-  best = None
+  """(name, hops, sense, likeness, by anchor, stand-in) of the name nearest a word, or None"""
+  best, fam = None, family(senses[0])
   for si, s0 in enumerate(senses[:4]):
+    if senses[0].lexname() == 'noun.artifact' and s0.lexname() == 'noun.animal': continue   # (a nutcracker is the tool, not the bird of its rarer sense)
     frontier, seen = [(s0, 0)], set()
     while frontier:
       s, d = frontier.pop(0)
@@ -93,12 +146,18 @@ def target(w, senses):
       # (a name met as another word's synonym must be used like the word: arugula is also 'rocket', a blimp a 'sausage')
       hits = [(h, False) for h in hits if h != w and known(h) and sim(w, head(h)) >= .12] + ([(ANCHOR[s.name()], True)] if s.name() in ANCHOR else [])
       for h, anchor in hits:
+        if not anchor and not same(fam, name_family(h)): continue   # (a condor is no 'raptor': that makes the t rex; an anchor is its own family's)
         score = d + 2 * si - 3 * sim(w, head(h))   # (near it, the commoner sense, and a name used like the word)
         if best is None or score < best[0]: best = (score, h, d, si, sim(w, head(h)), anchor)
       frontier += [(h, d + 1) for h in s.hypernyms() + s.instance_hypernyms()]
-  if best: return best[1:]
-  near = max(((sim(w, n), n) for n in SINGLE), default=(0, None))
-  return (near[1], None, None, near[0], False) if near[0] >= .45 else None
+  if best: return best[1:] + (False,)
+  near = max(((sim(w, n), n) for n in SINGLE if same(fam, name_family(n))), default=(0, None))
+  if near[0] >= .45 and (fam is None or name_family(near[1]) is not None): return (near[1], None, None, near[0], False, False)   # (a word of a known family takes a name of one)
+  # nothing near enough: the nearest of its own family (said to be a stand-in), else the family's own stand-in
+  if fam is not None and FAMILY[fam][1] is not None:
+    kin = max(((sim(w, n), n) for n in SINGLE if name_family(n) is not None and group(name_family(n)) == group(fam)), default=(0, None))
+    return (kin[1], None, None, kin[0], False, True) if kin[0] >= .4 else (FAMILY[fam][1], None, None, 0.0, True, True)
+  return None
 
 def colour(w, senses):
   for s in senses[:1]:
@@ -123,13 +182,27 @@ DEBUG = open(os.environ['WORDMAP_DEBUG'], 'w') if os.environ.get('WORDMAP_DEBUG'
 FORCE = {'ruby': ('gem', 'red'), 'rubies': ('gem', 'red'), 'emerald': ('gem', 'green'), 'emeralds': ('gem', 'green'), 'sapphire': ('gem', 'blue'),
          'sapphires': ('gem', 'blue'), 'amethyst': ('gem', 'purple'), 'topaz': ('gem', 'yellow'), 'jade': ('gem', 'green'),
          'opal': ('gem', 'white'), 'garnet': ('gem', 'red'), 'locomotive': ('train', None), 'phoenix': ('bird', 'red')}
+# stand-ins said here for words no family reaches: an olive is a colour word too, an ottoman first a people
+STAND = {'olive': ('grape', 'green'), 'olives': ('grape', 'green'), 'ottoman': ('footstool', None), 'ottomans': ('footstool', None), 'knob': ('lever', None),
+         'escalator': ('stairs', None), 'duvet': ('pillow', None), 'shutter': ('window', None), 'fryer': ('frying pan', None), 'tights': ('trousers', None),
+         'nutcracker': ('statue', None)}
+for w, (t, c) in STAND.items():
+  assert t in KNOWN, f'{w} -> {t}: not a name the network knows'
+  if t not in phrases: phrases.append(t)
+  rows.append(f'{w}:{phrases.index(t)}' + ('' if c is None else f'.{COLOURS.index(c)}') + '~')
 for w, (t, c) in FORCE.items():
   assert t in KNOWN, f'{w} -> {t}: not a name the network knows'
   if w in KNOWN: continue
   if t not in phrases: phrases.append(t)
   rows.append(f'{w}:{phrases.index(t)}' + ('' if c is None else f'.{COLOURS.index(c)}') + '!')   # ('!': said here, so not a guess)
+done = set()
 for w in kv.index_to_key[:TOP]:
-  if not re.fullmatch(r'[a-z]{3,}', w) or w in KNOWN or w in HEADS or w in LOOKS or w in FORCE: continue
+  if not re.fullmatch(r'[a-z]{3,}', w): continue
+  base = wn.morphy(w, wn.NOUN)
+  if base and base != w and re.fullmatch(r'[a-z]{3,}', base): w = base   # (a word GloVe met mostly as its plural, 'nachos': mapped as its one, which generate reads both ways)
+  if w in done: continue
+  done.add(w)
+  if w in KNOWN or w in HEADS or w in LOOKS or w in FORCE or w in STAND: continue
   if w in VOCAB and not any(w in n.split(' ')[:-1] for n in KNOWN): continue   # (a word it read in prompts, not in a name: 'rusty', 'giant')
   many = next((m for m in (w + 's', w + 'es') if m in KNOWN), None)
   if many:   # (one of a name it knows in the plural: 'reed' is 'reeds', not the reed of a trumpet)
@@ -146,10 +219,10 @@ for w in kv.index_to_key[:TOP]:
   found = target(w, senses)
   if not found: continue
   t = found[0]
-  if DEBUG: DEBUG.write(json.dumps({'w': w, 't': t, 'd': found[1], 'si': found[2], 'sim': round(found[3], 3), 'anchor': found[4], 'lex': senses[0].lexname(), 'syn': senses[0].name()}) + '\n')
+  if DEBUG: DEBUG.write(json.dumps({'w': w, 't': t, 'd': found[1], 'si': found[2], 'sim': round(found[3], 3), 'anchor': found[4], 'stand': found[5], 'lex': senses[0].lexname(), 'syn': senses[0].name()}) + '\n')
   c = colour(w, senses)
   if t not in phrases: phrases.append(t)
-  rows.append(f'{w}:{phrases.index(t)}' + ('' if c is None else f'.{COLOURS.index(c)}'))
+  rows.append(f'{w}:{phrases.index(t)}' + ('' if c is None else f'.{COLOURS.index(c)}') + ('~' if found[5] else ''))   # ('~': a stand-in of its family)
 print(len(rows), 'words to', len(phrases), 'names')
 body = ','.join(rows)
 mapped = {r.split(':')[0] for r in rows}

@@ -66,7 +66,7 @@ Settings (also `rig.set({...})`): `distance`, `height`, `side`, `look`, `lag`, `
 
 1 game uses it (`node scripts/examples.mjs gs.camera` lists them). The shortest:
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
 
 ```js
 const { Cover3D, TakeCover } = gs.tactics;

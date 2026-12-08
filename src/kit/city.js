@@ -44,13 +44,14 @@ import {
   SRGBColorSpace, SphereGeometry, Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { slim } from './slim.js';
+import { slim, slimLists, slimPut } from './slim.js';
+import { run as runJob, canRun as canRunJob } from './jobs.js';
 import { rng, makeNoise } from './math.js';
 import { Props, simplify, simplifyReady } from './props.js';
 import { Path } from './paths.js';
 import { tree } from './outdoors.js';
 import { Sea } from './sea.js';
-import { phoneClass } from './speed.js';
+import { phoneClass, speed } from './speed.js';
 import { sendUsed } from './gpu.js';
 import { bed, tone, Ears } from './sound.js';
 import { pause, built } from './slices.js';
@@ -58,19 +59,26 @@ import { rooms, ROOMS } from './city-rooms.js';
 import { Doors, DOOR_DEEP } from './city-doors.js';
 import { Fleet, CITY_CARS, carKit, parkKinds, ParkedGlass, paintOf } from './city-cars.js';
 import { byEdge, laneCar, laneMove, chaseCar, looseCar, meet } from './city-drive.js';
-import { addMoves, lifeStep, ambient, dangers, dodge, react, cower, witness, report, fromCar, promote, demote, fullStep, toRing } from './city-life.js';
-import { DRESS_SHAPES, signAtlas, dressBuilding, dressBits, dressShops, dressPlan, kerbs, blades, wires, drain } from './city-dress.js';
+import { addMoves, lifeStep, ambient, dangers, dodge, react, cower, witness, report, fromCar, promote, demote, fullStep, toRing, gather, hawkersOf, Brollies, carries } from './city-life.js';
+import { DRESS_SHAPES, signAtlas, signAtlasSteps, shopLayout, dressBuilding, dressBits, dressShops, dressPlan, kerbs, blades, wires, drain } from './city-dress.js';
+import { districtWares, waresSpots, Wares, WARE_TRAY } from './city-wares.js';
+import { FACADE_SHAPES, facadeKit } from './city-facade.js';
+import { CLUTTER_SHAPES, clutterPlan } from './city-clutter.js';
+import { STREET_SHAPES, streetSigns, streetSignsSteps, hangSigns, signBits, streetHangs } from './city-street.js';
 import { Crowd } from './crowd.js';
 import { GroundPaint } from './ground-paint.js';
 import { Skyline, Standins } from './city-far.js';
 import { memory } from './memory.js';
+import { sideName } from './city-coast.js';
 import { DECO, NEON, COAST_SHAPES, SAND_COLOUR, WATER_Y, POND_Y, climateOf, treeKind, shorePlan, pondOf, planWater, buildShore, shoreSolid, shoreFrame, CityWater } from './city-coast.js';
-import { wallMarks, wallGeometry, wallMat } from './city-walls.js';
+import { wallMarks, wearMarks, WEAR, wallGeometry, wallMat } from './city-walls.js';
 import { facadeSkin } from './city-skin.js';
+import { WetStreet } from './city-wet.js';
 import { human } from './models/human.js';
 import { vehicle } from './models/vehicles.js';
 import { tree as modelTree, loadTrees, treesIn } from './models/trees.js';
 import { PLANT_KINDS } from './models/plants.js';
+import { solidify, solidFrom, solidRungs } from './models/solid-cards.js';
 
 /* ---------- looks ---------- */
 
@@ -116,6 +124,10 @@ export const STYLES = {
   // boats: towers and deco blocks round a quay with wooden piers and finger jetties out into the water
   marina: { block: [56, 84], street: 11, avenue: 15, every: 3, floors: [3, 10], tall: 22, core: .6, gap: .15, shops: .55, parks: .04, plazas: .06, trees: .6,
     facades: { deco: 3, glass: 3, silver: 1, plaster: 1 }, colours: DECO, neon: .25, setbacks: .3, tanks: 0, fire: 0, water: 'south', shore: 'marina', climate: 'tropical', ground: '#404245', pavement: '#cfc8b8' },
+  // the hillside harbour: tall narrow towers packed up a hill from the water (hill: metres the ground climbs from one cross
+  // street to the next), shops under nearly all of them, neon, alleys between them, one cross street a night market
+  hillside: { block: [34, 50], street: 9, avenue: 12, every: 4, floors: [6, 22], tall: 34, core: .8, gap: .02, shops: .95, parks: .03, plazas: .03, trees: .15,
+    facades: { concrete: 3, plaster: 3, dark: 1.5, brick: 1.5, glass: 1 }, setbacks: .15, tanks: .6, fire: .55, neon: .65, water: 'south', hill: 3.4, narrow: [6, 12], alleys: .3, market: 1, ground: '#36373a', pavement: '#9a958c' },
   // the swampy edge: low sheds and yards, cypresses, ponds with reeds
   glades: { block: [60, 92], street: 9, avenue: 13, every: 4, floors: [1, 2], tall: 3, core: .1, gap: .7, shops: .18, parks: .06, plazas: 0, ponds: .3, trees: .9,
     facades: { shed: 3, concrete: 2, plaster: 2 }, setbacks: 0, tanks: .1, fire: 0, climate: 'wetland', ground: '#3f3e3a', pavement: '#a39c8a' },
@@ -139,19 +151,26 @@ const pickWeighted = (R, w) => { let t = 0; for (const k in w) t += w[k]; let x 
  * downtown); side: 'right' (drive on the right) or 'left'; centre: [x, z] where the city's middle is (default the
  * origin: several cities side by side make districts of one big city).
  */
-export function layout({ seed = 1, blocks = 6, style = 'downtown', side = 'right', centre = null, ...over } = {}) {
+export function layout({ seed = 1, blocks = 6, style = 'downtown', side = 'right', centre = null, hand = null, ...over } = {}) {
   const S = { ...STYLES.downtown, ...(typeof style === 'string' ? STYLES[style] || {} : style), ...over };
-  const R = rng(seed), noise = makeNoise(seed * 7 + 3);
-  const [nx, nz] = Array.isArray(blocks) ? blocks : [blocks, blocks];
+  const R = rng(seed), noise = makeNoise(seed * 7 + 3), R2 = rng(seed * 31 + 9);   // (R2: what only some styles ask for, so the rest stay as they were)
+  // a plan laid out by hand (hand: { x: [block widths west to east], z: [north to south], streets: { x: [road widths], z: [...] },
+  // kinds: ['bbp', 'bzb', ...] a row of letters a row of blocks, north first: b buildings, p park, z plaza; floors: [[min, max] or
+  // null a block, as kinds] }): the seed fills in the rest
+  const [nx, nz] = hand?.x && hand?.z ? [hand.x.length, hand.z.length] : Array.isArray(blocks) ? blocks : [blocks, blocks];
   const widths = n => Array.from({ length: n + 1 }, (_, i) => i % S.every === 0 || i === n ? S.avenue : S.street);
-  const wx = widths(nx), wz = widths(nz);
+  const wx = hand?.streets?.x?.length === nx + 1 ? hand.streets.x.slice() : widths(nx), wz = hand?.streets?.z?.length === nz + 1 ? hand.streets.z.slice() : widths(nz);
   const sizes = n => Array.from({ length: n }, () => S.block[0] + R() * (S.block[1] - S.block[0]));
-  const bx = sizes(nx), bz = sizes(nz);
+  const bx = hand?.x ? hand.x.slice() : sizes(nx), bz = hand?.z ? hand.z.slice() : sizes(nz);
   const lines = (w, b) => { const o = [0]; for (let i = 0; i < b.length; i++) o.push(o[i] + w[i] / 2 + b[i] + w[i + 1] / 2); const mid = o.at(-1) / 2; return o.map(v => v - mid); };
   const [ox, oz] = centre ? [+(centre[0] ?? centre.x) || 0, +(centre[1] ?? centre.z) || 0] : [0, 0];
   const xs = lines(wx, bx).map(v => v + ox), zs = lines(wz, bz).map(v => v + oz);
   const plan = { seed, style: S, side, centre: [ox, oz], nx, nz, xs, zs, wx, wz, blocks: [], buildings: [], nodes: [], edges: [], trees: [], lamps: [], benches: [], spots: { door: [], rooftop: [], corner: [], park: [] } };
   plan.bounds = { x0: xs[0] - wx[0] / 2, x1: xs[nx] + wx[nx] / 2, z0: zs[0] - wz[0] / 2, z1: zs[nz] + wz[nz] / 2 };
+  // a hillside: the cross streets (along x) level, each hill metres above the next towards the water (or north, with none
+  // there), the streets between them climbing; groundAt(plan, x, z) says how high the ground is anywhere
+  if (S.hill > 0) plan.hill = { rise: +S.hill, zs: zs.slice(), wz: wz.slice(), up: sideName(S.water) === 'north' ? 1 : -1 };
+  const gy = (x, z) => groundAt(plan, x, z);
   const span = Math.max(plan.bounds.x1 - plan.bounds.x0, plan.bounds.z1 - plan.bounds.z0);
   // the busy middle: tall buildings gather round it (a little off-centre, so cities differ)
   const core = { x: ox + (R() - .5) * span * .25, z: oz + (R() - .5) * span * .25 };
@@ -177,13 +196,14 @@ export function layout({ seed = 1, blocks = 6, style = 'downtown', side = 'right
   const sw = S.houses ? 2.6 : 3.2;   // pavement width
   for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
     const b = { id: plan.blocks.length, i, j, x0: xs[i] + wx[i] / 2, x1: xs[i + 1] - wx[i + 1] / 2, z0: zs[j] + wz[j] / 2, z1: zs[j + 1] - wz[j + 1] / 2, sw, kind: 'build' };
-    const edge = i === 0 || j === 0 || i === nx - 1 || j === nz - 1, r = R();
-    if (!edge && r < S.parks) b.kind = 'park'; else if (r < S.parks + S.plazas && !S.houses) b.kind = 'plaza';
+    const edge = i === 0 || j === 0 || i === nx - 1 || j === nz - 1, r = R(), hk = hand?.kinds?.[j]?.[i];
+    if (hk) { b.kind = hk === 'p' ? 'park' : hk === 'z' ? 'plaza' : 'build'; const f = hand.floors?.[j]?.[i]; if (f) b.floors = f; }
+    else if (!edge && r < S.parks) b.kind = 'park'; else if (r < S.parks + S.plazas && !S.houses) b.kind = 'plaza';
     else if (S.ponds && !edge && R() < S.ponds) { b.kind = 'pond'; b.pond = pondOf(b); }   // (wetland: a pond in a ring of park)
     plan.blocks.push(b);
   }
   // a city always gets at least one park (people need somewhere to sit)
-  if (!plan.blocks.some(b => b.kind === 'park') && plan.blocks.length > 4) { const inner = plan.blocks.filter(b => b.i > 0 && b.j > 0 && b.i < nx - 1 && b.j < nz - 1); (inner.length ? R.pick(inner) : plan.blocks[0]).kind = 'park'; }
+  if (!hand?.kinds && !plan.blocks.some(b => b.kind === 'park') && plan.blocks.length > 4) { const inner = plan.blocks.filter(b => b.i > 0 && b.j > 0 && b.i < nx - 1 && b.j < nz - 1); (inner.length ? R.pick(inner) : plan.blocks[0]).kind = 'park'; }
 
   const fNames = Object.keys(S.facades);
   for (const b of plan.blocks) {
@@ -220,9 +240,14 @@ export function layout({ seed = 1, blocks = 6, style = 'downtown', side = 'right
     // lots round the edge of the block, each facing its street (corners go with the north and south sides)
     const depth = S.houses ? Math.min(24, d / 2) : Math.min(30, d / 2, w / 2), lots = [];
     const split = (len, min, max) => { const out = []; let s = 0; while (len - s > max) { const f = min + R() * (max - min); out.push([s, s + f]); s += f; } if (len - s >= min * .6 || !out.length) out.push([s, len]); else out[out.length - 1][1] = len; return out; };
-    const [fmin, fmax] = S.houses ? [15, 21] : [10, 26];
+    const [fmin, fmax] = S.houses ? [15, 21] : S.narrow || [10, 26];
     for (const [a, c] of split(w, fmin, fmax)) { lots.push({ x0: ix0 + a, x1: ix0 + c, z0: iz0, z1: iz0 + depth, face: 0 }); lots.push({ x0: ix0 + a, x1: ix0 + c, z0: iz1 - depth, z1: iz1, face: 2 }); }
     if (d - 2 * depth > fmin * .7) for (const [a, c] of split(d - 2 * depth, fmin, fmax)) { lots.push({ x0: ix1 - depth, x1: ix1, z0: iz0 + depth + a, z1: iz0 + depth + c, face: 1 }); lots.push({ x0: ix0, x1: ix0 + depth, z0: iz0 + depth + a, z1: iz0 + depth + c, face: 3 }); }
+    // (alleys: a lot now and then given up to a lane from the pavement through to the block's yard: plan.alleys)
+    if (S.alleys) for (const lot of lots) if (R2() < S.alleys) { const along = lot.face % 2 === 0, A = 2.4, a0 = along ? lot.x0 : lot.z0, a1 = along ? lot.x1 : lot.z1;
+      if (a1 - a0 < A + 5) continue; const at = R2() < .5 ? a0 : a1 - A;
+      (plan.alleys ||= []).push(along ? { x0: at, x1: at + A, z0: lot.z0, z1: lot.z1, face: lot.face, block: b.id } : { x0: lot.x0, x1: lot.x1, z0: at, z1: at + A, face: lot.face, block: b.id });
+      if (at === a0) { if (along) lot.x0 += A; else lot.z0 += A; } else if (along) lot.x1 -= A; else lot.z1 -= A; }
     for (const lot of lots) {
       const cx = (lot.x0 + lot.x1) / 2, cz = (lot.z0 + lot.z1) / 2, c = coreAt(cx, cz);
       const g = S.gap * R();
@@ -235,15 +260,17 @@ export function layout({ seed = 1, blocks = 6, style = 'downtown', side = 'right
       } else { x0 += g; x1 -= g; z0 += g; z1 -= g; }
       if (x1 - x0 < 4 || z1 - z0 < 4) continue;
       let f = S.houses ? 'house' : pickWeighted(R, S.facades);
-      let floors = Math.round(S.floors[0] + R() * (S.floors[1] - S.floors[0]));
-      floors = Math.max(floors, Math.round(floors + (S.tall - floors) * c * (.55 + R() * .45)));
+      const fl = b.floors || S.floors; let floors = Math.round(fl[0] + R() * (fl[1] - fl[0]));
+      floors = Math.max(floors, Math.round(floors + (S.tall - floors) * c * (.55 + R() * .45))); if (b.floors) floors = Math.min(floors, b.floors[1]);
       if (floors > 14 && FACADES[f].kind === 'punched' && R() < .65) f = R.pick(fNames.filter(n => FACADES[n].kind === 'curtain')) || f;
       const F = FACADES[f], shops = !S.houses && R() < S.shops, g0 = shops ? 4.6 : 0;
-      const top = KERB + g0 + floors * F.floor;
+      // (on a hill: its ground floor at the height of the street in front of it, its walls down to the lowest ground under it)
+      const nf = [[0, -1], [1, 0], [0, 1], [-1, 0]][lot.face], gh = plan.hill ? gy(nf[0] ? (nf[0] > 0 ? x1 : x0) : (x0 + x1) / 2, nf[1] ? (nf[1] > 0 ? z1 : z0) : (z0 + z1) / 2) : 0, foot = plan.hill ? Math.min(gy(x0, z0), gy(x0, z1)) : 0;
+      const top = gh + KERB + g0 + floors * F.floor;
       // tall towers step back as they rise
-      const parts = [{ x0, x1, z0, z1, y0: KERB, y1: top }];
-      if (top > 55 && R() < S.setbacks) {
-        parts[0].y1 = KERB + g0 + Math.round(floors * (.3 + R() * .15)) * F.floor;
+      const parts = [{ x0, x1, z0, z1, y0: foot + KERB, y1: top }];
+      if (top - gh > 55 && R() < S.setbacks) {
+        parts[0].y1 = gh + KERB + g0 + Math.round(floors * (.3 + R() * .15)) * F.floor;
         let p = parts[0];
         for (let k = 0; k < 3 && p.y1 < top - 8; k++) {
           const s = Math.min(p.x1 - p.x0, p.z1 - p.z0) * (.1 + R() * .08), y1 = k === 2 ? top : Math.min(top, p.y1 + (top - parts[0].y1) * (.4 + R() * .3));
@@ -254,14 +281,14 @@ export function layout({ seed = 1, blocks = 6, style = 'downtown', side = 'right
         parts[parts.length - 1].y1 = top;
       }
       const roofTop = parts.at(-1);
-      const bld = { id: plan.buildings.length, block: b.id, facade: f, floors, shops, face: lot.face, x0, x1, z0, z1, h: top, parts,
+      const bld = { id: plan.buildings.length, block: b.id, facade: f, floors, shops, face: lot.face, x0, x1, z0, z1, h: top, parts, ...(plan.hill ? { gy: gh } : {}),
         colour: S.houses ? R.pick(HOUSE_COLOURS) : FACADES[f].tint && S.colours ? R.pick(S.colours) : null, roof: S.houses ? (R() < .8 ? 'gable' : 'flat') : 'flat', u: R() * 8 | 0, v: R() * 8 | 0, bits: [] };
       // on the roof: water tanks on older blocks, boxes of machinery, a mast on the tallest
       if (!S.houses) {
         const rw = roofTop.x1 - roofTop.x0, rd = roofTop.z1 - roofTop.z0, rx = (roofTop.x0 + roofTop.x1) / 2, rz = (roofTop.z0 + roofTop.z1) / 2;
-        if (F.kind === 'punched' && top < 60 && R() < S.tanks) bld.bits.push({ kind: 'tank', x: rx + (R() - .5) * rw * .5, y: top, z: rz + (R() - .5) * rd * .5, s: .8 + R() * .4 });
+        if (F.kind === 'punched' && top - gh < 60 && R() < S.tanks) bld.bits.push({ kind: 'tank', x: rx + (R() - .5) * rw * .5, y: top, z: rz + (R() - .5) * rd * .5, s: .8 + R() * .4 });
         for (let k = R() * 3 | 0; k-- > 0;) bld.bits.push({ kind: 'hvac', x: rx + (R() - .5) * rw * .6, y: top, z: rz + (R() - .5) * rd * .6, s: .7 + R() * .8 });
-        if (top > 90 && R() < .6) bld.bits.push({ kind: 'mast', x: rx, y: top, z: rz, s: 1 + top / 150 });
+        if (top - gh > 90 && R() < .6) bld.bits.push({ kind: 'mast', x: rx, y: top, z: rz, s: 1 + top / 150 });
         if (F.kind === 'punched' && floors >= 3 && floors <= 9 && R() < S.fire) bld.fire = true;
       }
       if (S.neon && !S.houses && R() < S.neon) bld.neon = R.pick(NEON);   // (neon along its parapet at night)
@@ -269,13 +296,76 @@ export function layout({ seed = 1, blocks = 6, style = 'downtown', side = 'right
       plan.spots.rooftop.push({ x: (roofTop.x0 + roofTop.x1) / 2, y: top + (bld.roof === 'gable' ? 0 : .05), z: (roofTop.z0 + roofTop.z1) / 2, building: bld.id });
       // the front door, on the pavement in front of the building
       const n = [[0, -1], [1, 0], [0, 1], [-1, 0]][lot.face], fx = n[0] ? (n[0] > 0 ? x1 : x0) : (x0 + x1) / 2, fz = n[1] ? (n[1] > 0 ? z1 : z0) : (z0 + z1) / 2;
-      const out = S.houses ? 0 : 1.2, door = { x: fx + n[0] * out, y: KERB, z: fz + n[1] * out, nx: n[0], nz: n[1], building: bld.id };
+      const out = S.houses ? 0 : 1.2, door = { x: fx + n[0] * out, y: gh + KERB, z: fz + n[1] * out, nx: n[0], nz: n[1], building: bld.id };
       if (S.houses) { door.x = n[0] ? (n[0] > 0 ? b.x1 - sw / 2 : b.x0 + sw / 2) : fx; door.z = n[1] ? (n[1] > 0 ? b.z1 - sw / 2 : b.z0 + sw / 2) : fz; }
       bld.door = door; plan.spots.door.push(door); bld.doorway = doorwayOf(bld);
     }
   }
+  if (plan.hill) {   // the street's things at the height of the ground they stand on
+    for (const t of plan.trees) t.y = gy(t.x, t.z) + KERB;
+    for (const l of plan.lamps) l.y = gy(l.x, l.z);
+    for (const b of plan.benches) b.y = gy(b.x, b.z);
+    for (const k in plan.spots) for (const sp of plan.spots[k]) if (k !== 'rooftop' && k !== 'door') sp.y = gy(sp.x, sp.z) + KERB;
+  }
+  if (S.market) marketPlan(plan, S, R2);
+  if (S.alleys || S.market || plan.hill) roofHops(plan);
   shorePlan(plan, S, R);   // (a quay, a beach or a marina on the side S.water names: city-coast.js)
   return plan;
+}
+
+/**
+ * How high the ground is at x, z (no kerb): 0 everywhere in a flat city; on a hillside (plan.hill) the cross street's height
+ * across its width, and between two cross streets a steady climb from one to the next (what the streets, the pavements, the
+ * buildings' ground floors, the people and the cars all stand on).
+ */
+export function groundAt(plan, x, z) {
+  const H = plan.hill; if (!H) return 0;
+  const { rise, zs, wz, up } = H, n = zs.length - 1, at = j => rise * (up > 0 ? j : n - j);
+  let prev = -Infinity;
+  for (let j = 0; j <= n; j++) {
+    const lo = zs[j] - wz[j] / 2, hi = zs[j] + wz[j] / 2;
+    if (z < lo) return j === 0 ? at(0) : at(j - 1) + (at(j) - at(j - 1)) * Math.max(0, Math.min(1, (z - prev) / (lo - prev)));
+    if (z <= hi) return at(j);
+    prev = hi;
+  }
+  return at(n);
+}
+// A night market down one (or market) of the cross streets, which are level on a hill: stalls along both pavements, each a table
+// under a striped awning with a string of bulbs, put on the building behind it (b.stalls: buildBuilding makes them, with their
+// awnings in b.covers and their bulbs in b.lit), and the street's name in plan.markets (the edges along it)
+function marketPlan(plan, S, R) {
+  const rows = []; for (let j = 1; j < plan.zs.length - 1; j++) rows.push(j);
+  const pick = rows.sort((a, b) => Math.abs(a - plan.zs.length / 2) - Math.abs(b - plan.zs.length / 2)).slice(0, S.market | 0 || 1);
+  plan.markets = [];
+  const COL = ['#c8322a', '#2a6aa8', '#e8b82a', '#2e8a4e', '#d86a2a', '#8a3a9a'];
+  for (const j of pick) {
+    const z = plan.zs[j], half = plan.wz[j] / 2;
+    plan.markets.push({ row: j, z, edges: plan.edges.filter(e => e.axis === 'x' && Math.abs(plan.nodes[e.a].z - z) < .1).map(e => e.id) });
+    for (const b of plan.buildings) {
+      const k = plan.blocks[b.block], face = Math.abs(k.z1 - (z - half)) < .5 && b.face === 2 ? 2 : Math.abs(k.z0 - (z + half)) < .5 && b.face === 0 ? 0 : -1; if (face < 0) continue;
+      const kerb = face === 2 ? k.z1 : k.z0, n = face === 2 ? 1 : -1, w = b.x1 - b.x0;
+      for (let t = b.x0 + 1.2; t + 2.4 < b.x1 - .6; t += 3.2 + R() * .8) {
+        if (R() < .2) continue;
+        (b.stalls ||= []).push({ x0: t, x1: t + 2.4, z0: Math.min(kerb - n * .5, kerb - n * 2.3), z1: Math.max(kerb - n * .5, kerb - n * 2.3), y: groundAt(plan, t + 1.2, kerb - n * 1.4) + KERB, n, col: R.pick(COL), goods: R() * 4 | 0 });
+      }
+      if (w > 0 && b.stalls) plan.stalls = (plan.stalls || 0) + b.stalls.length;
+    }
+  }
+}
+// The roofs a runner can cross: two buildings side by side in a block with their roofs within 4 m of each other's height and a
+// gap of under 3.2 m between them, the spot on each side of the edge (plan.roofHops: { a, b, from, to, gap, rise })
+function roofHops(plan) {
+  const out = plan.roofHops = [], by = new Map();
+  for (const b of plan.buildings) (by.get(b.block) || by.set(b.block, []).get(b.block)).push(b);
+  for (const L of by.values()) for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
+    const a = L[i].parts.at(-1), c = L[j].parts.at(-1), A = L[i], B = L[j];
+    const gx = Math.max(a.x0, c.x0) - Math.min(a.x1, c.x1), gz = Math.max(a.z0, c.z0) - Math.min(a.z1, c.z1);
+    if (Math.abs(A.h - B.h) > 4 || Math.max(gx, gz) > 3.2) continue;
+    let from, to, gap;
+    if (gx > gz) { const z = (Math.max(a.z0, c.z0) + Math.min(a.z1, c.z1)) / 2; if (Math.min(a.z1, c.z1) - Math.max(a.z0, c.z0) < 2) continue; const left = a.x1 <= c.x0 + .01 ? [a, c] : [c, a]; gap = Math.max(0, gx); from = { x: left[0].x1 - .6, z }; to = { x: left[1].x0 + .6, z }; if (left[0] !== a) [from, to] = [to, from]; }
+    else { const x = (Math.max(a.x0, c.x0) + Math.min(a.x1, c.x1)) / 2; if (Math.min(a.x1, c.x1) - Math.max(a.x0, c.x0) < 2) continue; const lo = a.z1 <= c.z0 + .01 ? [a, c] : [c, a]; gap = Math.max(0, gz); from = { x, z: lo[0].z1 - .6 }; to = { x, z: lo[1].z0 + .6 }; if (lo[0] !== a) [from, to] = [to, from]; }
+    out.push({ a: A.id, b: B.id, from: { ...from, y: A.h + .05 }, to: { ...to, y: B.h + .05 }, gap, rise: B.h - A.h });
+  }
 }
 
 /**
@@ -292,7 +382,7 @@ export function doorwayOf(b) {
   const tm = (Math.floor(bays / 2) + .5) * bay;
   // (the wall's first corner and the way along it, as Quads.walls draws them)
   const ax = s === 0 || s === 1 ? p.x1 : p.x0, az = s === 1 || s === 2 ? p.z1 : p.z0, tx = [-1, 0, 1, 0][s], tz = [0, -1, 0, 1][s], [nx, nz] = [[0, -1], [1, 0], [0, 1], [-1, 0]][s];
-  return { s, t0: tm - w / 2, t1: tm + w / 2, x: ax + tx * tm, z: az + tz * tm, ax, az, tx, tz, nx, nz, w, h, y: KERB, glass, shed, storey };
+  return { s, t0: tm - w / 2, t1: tm + w / 2, x: ax + tx * tm, z: az + tz * tm, ax, az, tx, tz, nx, nz, w, h, y: (b.gy || 0) + KERB, glass, shed, storey };
 }
 
 /* ---------- textures, made in code once and shared by every city ---------- */
@@ -391,7 +481,7 @@ export function groundTex(kind, base) {
 let warmGeo = null;
 const WARM_GEO = () => warmGeo ||= (() => { const q = new Quads(true); q.box(0, 0, 0, .01, .01, .01, { r: 1, g: 1, b: 1 }, 1); return q.geometry(); })();
 // the material a chunk mesh of kind k uses (k: 'f:<facade>', 'shop', 'roof', 'tiles', 'plain', 'metal', 'pave', 'plaza', 'grass')
-const chunkMat = (k, S) => k.startsWith('f:') ? facadeMat(k.slice(2)) : k === 'shop' ? shopMat() : k === 'signs' ? signsMat() : k === 'roof' ? roofMat() : k === 'tiles' ? tileMat() : k === 'plain' ? plainMat() : k === 'metal' ? metalMat()
+const chunkMat = (k, S) => k.startsWith('f:') ? facadeMat(k.slice(2)) : k === 'shop' ? shopMat() : k === 'signs' ? signsMat() : k === 'streetsigns' ? streetSignsMat() : k === 'roof' ? roofMat() : k === 'tiles' ? tileMat() : k === 'plain' ? plainMat() : k === 'metal' ? metalMat()
   : k === 'pave' ? pavingMat(S.pavement) : k === 'plaza' ? pavingMat(shade(S.pavement, .85)) : k === 'neon' ? neonMat() : k === 'sand' ? sandMat() : grassMat(climateOf(S).grass);
 function mat(key, make) { if (!MATS.has(key)) MATS.set(key, make()); return MATS.get(key); }
 /**
@@ -399,11 +489,11 @@ function mat(key, make) { if (!MATS.has(key)) MATS.set(key, make()); return MATS
  * the scene with the first district, the view builds their shaders with the rest before play, so a district made later in
  * the round (a step at a time as the player comes near, or at once by Metro.switchTo) builds none.
  */
-export function cityWarmers(plans, { dress = true, walls = true } = {}) {
+export function cityWarmers(plans, { dress = true, walls = true, street = dress } = {}) {
   const g = new Group(), seen = new Set(); g.name = 'city shaders';
   const add = m => { const w = new Mesh(WARM_GEO(), m); w.castShadow = w.receiveShadow = true; w.visible = false; w.frustumCulled = false; g.add(w); };
   for (const P of plans) {
-    const kinds = new Set(['pave', 'plaza', 'grass', 'plain', 'metal', 'roof', 'tiles', 'shop', ...(dress ? ['signs'] : [])]); for (const b of P.buildings) kinds.add('f:' + b.facade);
+    const kinds = new Set(['pave', 'plaza', 'grass', 'plain', 'metal', 'roof', 'tiles', 'shop', ...(dress ? ['signs'] : []), ...(dress && street ? ['streetsigns'] : [])]); for (const b of P.buildings) kinds.add('f:' + b.facade);
     for (const k of kinds) { const m = chunkMat(k, P.style); if (!seen.has(m)) { seen.add(m); add(m); } }
   }
   if (walls) add(wallMat());
@@ -427,7 +517,11 @@ const shopMat = () => mat('shop', () => { const T = shopTex(), m = new MeshStand
   return rooms(m, { win: [.06, .02, .94, .68], cells: [4, 1], reveal: .12, depth: 5.5, kind: 'shop', see: 1, frame: .012, trim: '#26282a', glass: '#080a0c', metal: .05 }); });
 const plainMat = () => mat('plain', () => new MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: .85, metalness: 0 }));
 // shop signs and street names, all cut from one picture (city-dress.js); shop signs glow at night
-const signsMat = () => mat('signs', () => { const A = signAtlas(); return new MeshStandardMaterial({ map: A.map, emissiveMap: A.light, emissive: new Color('#ffffff'), emissiveIntensity: .15, roughness: .5, metalness: 0 }); });
+const signsMat = (names = null) => mat(names ? 'signs:' + names.join('|') : 'signs', () => { const A = signAtlas(names || undefined); return new MeshStandardMaterial({ map: A.map, emissiveMap: A.light, emissive: new Color('#ffffff'), emissiveIntensity: .15, roughness: .5, metalness: 0 }); });
+// the signs over the street (city-street.js): blade signs, box signs, boards and billboards, all cut from one picture, lit at night
+const streetSignsMat = () => mat('streetsigns', () => { const A = streetSigns(); return new MeshStandardMaterial({ map: A.map, emissiveMap: A.light, emissive: new Color('#ffffff'), emissiveIntensity: .12, roughness: .45, metalness: 0 }); });
+// what is strung over the street and glows at night (bulbs, paper lanterns: each copy its own colour), as the neon
+const hangMat = () => mat('hang', () => new MeshBasicMaterial({ color: '#ffffff', vertexColors: true, toneMapped: false }));
 const metalMat = () => mat('metal', () => new MeshStandardMaterial({ color: '#2a2c2e', roughness: .55, metalness: .7 }));
 const roofMat = () => mat('roof', () => new MeshStandardMaterial({ map: groundTex('gravel', '#66625c'), roughness: .95 }));
 const tileMat = () => mat('tiles', () => new MeshStandardMaterial({ map: groundTex('tiles', '#8a4a3a'), roughness: .8, vertexColors: true }));
@@ -436,6 +530,12 @@ const grassMat = (col = '#4f7a3a') => mat('grass' + (col === '#4f7a3a' ? '' : co
 const sandMat = () => mat('sand', () => new MeshStandardMaterial({ map: groundTex('sand', SAND_COLOUR), roughness: .95, vertexColors: true }));
 // neon tubes: their own colour, unlit, dim by day and over-bright at night (the bloom makes them glow)
 const neonMat = () => mat('neon', () => new MeshBasicMaterial({ color: '#ffffff', vertexColors: true, toneMapped: false }));
+// a lit city's light in the night sky over it (sky.js fromCity): the colour the haze and clouds glow, how strong (0..1), how much
+// it adds to the fill light, and the warm bounce off the lit streets from below
+const CITY_GLOW = { colour: '#a8754e', amount: 1, fill: .55, ground: '#7a5636' };
+/** Most of a frame's time a city spends making the chunks coming into view (they are made a piece at a time: City.chunkSteps). */
+export const BUILD_MS = 2;
+const WAIT = Symbol('waiting on a worker');
 export const asphaltMat = col => mat('asph' + col, () => new MeshStandardMaterial({ map: groundTex('asphalt', col), roughness: .85 }));
 export const paintMat = () => mat('paint', () => new MeshStandardMaterial({ vertexColors: true, roughness: .6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
 const waterMat = () => mat('water', () => new MeshStandardMaterial({ color: '#1b3a4c', roughness: .06, metalness: .2 }));
@@ -443,10 +543,24 @@ const waterMat = () => mat('water', () => new MeshStandardMaterial({ color: '#1b
 /* ---------- geometry made from many quads, one buffer per material ---------- */
 const UV4 = [0, 0, 1, 0, 1, 1, 0, 1];
 
+// A list of numbers that grows as it is pushed to, held in a typed array all along (a city chunk's mesh is tens of thousands
+// of points: made into a plain list and then copied into a Float32Array, the copy alone took 6 ms a mesh on the build machine)
+class Grow {
+  constructor(T = Float32Array, n = 768) { this.T = T; this.a = new T(n); this.length = 0; }
+  push() {
+    const k = arguments.length, l = this.length; let a = this.a;
+    if (l + k > a.length) { const b = new this.T(Math.max(a.length * 2, l + k)); b.set(a.subarray(0, l)); this.a = a = b; }
+    for (let i = 0; i < k; i++) a[l + i] = arguments[i];
+    return this.length = l + k;
+  }
+  /** Its numbers in an array of their own, exactly as long as the list (as T, or another typed array kind). */
+  out(T = this.T) { const v = this.a.subarray(0, this.length); return T === this.T ? v.slice() : new T(v); }
+}
+
 export class Quads {
   // rooms: every quad also says which rooms are behind it (gsRoom: bay width and storey height in metres, the
   // building's seed, 1 where a facade's windows open into rooms: city-rooms.js); room() sets it for the quads after
-  constructor(rooms = false) { this.p = []; this.n = []; this.u = []; this.c = []; this.i = []; this.r = rooms ? [] : null; this.rm = [0, 0, 0, 0]; }
+  constructor(rooms = false) { this.p = new Grow(); this.n = new Grow(); this.u = new Grow(); this.c = new Grow(); this.i = new Grow(Uint32Array); this.r = rooms ? new Grow() : null; this.rm = [0, 0, 0, 0]; }
   room(w = 0, h = 0, seed = 0, on = 0) { this.rm = [w, h, Math.round(seed * 8) / 8, on]; return this; }   // (the seed in eighths: the rooms' shaders round it back, city-rooms.js)
   // a, b, c, d: corners in order round the face (counter-clockwise seen from the front)
   quad(a, b, c, d, uv, col = null) { this.q12(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2], uv, col); }
@@ -495,27 +609,52 @@ export class Quads {
   slab(x0, y0, z0, x1, y1, z1, col = null, under = true) { this.box(x0, y0, z0, x1, y1, z1, col); if (under) this.under(x0, z0, x1, z1, y0, col); }
   box(x0, y0, z0, x1, y1, z1, col = null, uvScale = 0) { this.walls(x0, z0, x1, z1, y0, y1, uvScale ? (s, L, a, b) => [0, a / uvScale, L / uvScale, a / uvScale, L / uvScale, b / uvScale, 0, b / uvScale] : null, col); this.top(x0, z0, x1, z1, y1, uvScale, col); }
   get empty() { return !this.i.length; }
-  geometry() {
+  geometry(slimmed = true) {
     const g = new BufferGeometry();
-    g.setAttribute('position', new BufferAttribute(new Float32Array(this.p), 3));
-    g.setAttribute('normal', new BufferAttribute(new Float32Array(this.n), 3));
-    g.setAttribute('uv', new BufferAttribute(new Float32Array(this.u), 2));
-    if (this.c.length) g.setAttribute('color', new BufferAttribute(new Float32Array(this.c), 3));
-    if (this.r) g.setAttribute('gsRoom', new BufferAttribute(new Float32Array(this.r), 4));
-    const n = this.p.length / 3; g.setIndex(new BufferAttribute(n > 65535 ? new Uint32Array(this.i) : new Uint16Array(this.i), 1));
+    g.setAttribute('position', new BufferAttribute(this.p.out(), 3));
+    g.setAttribute('normal', new BufferAttribute(this.n.out(), 3));
+    g.setAttribute('uv', new BufferAttribute(this.u.out(), 2));
+    if (this.c.length) g.setAttribute('color', new BufferAttribute(this.c.out(), 3));
+    if (this.r) g.setAttribute('gsRoom', new BufferAttribute(this.r.out(), 4));
+    const n = this.p.length / 3; g.setIndex(new BufferAttribute(this.i.out(n > 65535 ? Uint32Array : Uint16Array), 1));
     g.computeBoundingSphere(); g.computeBoundingBox();
-    return slim(g);   // (a big one: its normals and colours in fewer bytes, slim.js)
+    return slimmed ? slim(g) : g;   // (a big one: its normals and colours in fewer bytes, slim.js)
   }
 }
 const C = hex => new Color(hex);
 // the four strips of rect o round the hole h inside it: fn(x0, z0, x1, z1) for each
 function ring(o, h, fn) { fn(o.x0, o.z0, o.x1, h.z0); fn(o.x0, h.z1, o.x1, o.z1); fn(o.x0, h.z0, h.x0, h.z1); fn(h.x1, h.z0, o.x1, h.z1); }
+// the asphalt under a hillside city: a sheet over x0..x1, z0..z1 bent along z to the ground's height (a row of points at each
+// cross street's edges, where the climb starts and stops), its uvs 0..1 over the whole as a PlaneGeometry's
+function hillGround(P, x0, z0, x1, z1) {
+  const zc = [z0, z1]; for (let j = 0; j < P.hill.zs.length; j++) for (const o of [-1, 1]) { const z = P.hill.zs[j] + o * P.hill.wz[j] / 2; if (z > z0 && z < z1) zc.push(z); }
+  zc.sort((a, b) => a - b); const n = zc.length, pos = new Float32Array(n * 2 * 3), uv = new Float32Array(n * 2 * 2), idx = [];
+  zc.forEach((z, i) => { const y = groundAt(P, 0, z), v = 1 - (z - z0) / (z1 - z0); pos.set([x0, y, z, x1, y, z], i * 6); uv.set([0, v, 1, v], i * 4); if (i) idx.push(i * 2 - 2, i * 2, i * 2 - 1, i * 2 - 1, i * 2, i * 2 + 1); });
+  const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(pos, 3)); g.setAttribute('uv', new BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+// a box whose top slopes along z (from ya at z0 to yb at z1) down to y0: a block's pavement on a hill (Quads.quad faces)
+function slopedBox(q, x0, z0, x1, z1, ya, yb, y0) {
+  const u = (x1 - x0) / 4, w = (z1 - z0) / 4;
+  q.quad([x0, ya, z0], [x0, yb, z1], [x1, yb, z1], [x1, ya, z0], [0, 0, 0, w, u, w, u, 0]);   // the top
+  q.quad([x0, y0, z0], [x0, ya, z0], [x1, ya, z0], [x1, y0, z0], [0, 0, 0, 1, u, 1, u, 0]); q.quad([x1, y0, z1], [x1, yb, z1], [x0, yb, z1], [x0, y0, z1], [0, 0, 0, 1, u, 1, u, 0]);
+  q.quad([x0, y0, z1], [x0, yb, z1], [x0, ya, z0], [x0, y0, z0], [0, 0, 0, 1, w, 1, w, 0]); q.quad([x1, y0, z0], [x1, ya, z0], [x1, yb, z1], [x1, y0, z1], [0, 0, 0, 1, w, 1, w, 0]);
+}
+
+// a flat thing on a hillside's ground (road paint, a drain): like Quads.top, y above the ground, cut where the climb bends
+function hillTop(q, P, x0, z0, x1, z1, y, col) {
+  const zc = [z0, z1]; for (let j = 0; j < P.hill.zs.length; j++) for (const o of [-1, 1]) { const z = P.hill.zs[j] + o * P.hill.wz[j] / 2; if (z > z0 && z < z1) zc.push(z); }
+  zc.sort((a, b) => a - b);
+  for (let i = 1; i < zc.length; i++) { const za = zc[i - 1], zb = zc[i], ya = groundAt(P, 0, za) + y, yb = groundAt(P, 0, zb) + y; q.quad([x0, yb, zb], [x1, yb, zb], [x1, ya, za], [x0, ya, za], undefined, col); }
+}
 
 // One building into the chunk's buffers (by material). d: the detail buffers (shops' awnings,
 // cornices, fire escapes), hidden far away.
-function buildBuilding(b, Q, D, { rooms = true, dress = false, doors = false } = {}) {
-  const F = FACADES[b.facade], fq = Q('f:' + b.facade), g0 = b.shops ? 4.6 : 0, base = KERB + g0, hole = doors ? b.doorway : null;
+export function buildBuilding(b, Q, D, { rooms = true, dress = false, doors = false, wares = false, street = false, style = 'downtown', busy = 1 } = {}) {   // (exported for the kit tests)
+  const F = FACADES[b.facade], fq = Q('f:' + b.facade), g0 = b.shops ? 4.6 : 0, gy = b.gy || 0, base = gy + KERB + g0, hole = doors ? b.doorway : null;
   const tint = b.colour ? C(b.colour) : null, seed = b.id * 1.618 % 97;
+  // what this building lights at night (b.lit: lamp spots for its neon and its signs, City.signLights) and what it keeps the rain
+  // off besides its own walls (b.covers: its awnings, as boxes, for City.ray and so the weather's cover)
+  const lit = b.lit = [], covers = b.covers = [];
   const facadeUV = (part, s, L, y0, y1) => {
     const n = Math.max(1, Math.round(L / F.win)), u0 = (b.u + s * 3) / CELLS, v0 = b.v / CELLS;
     fq.room(L / n, F.floor, seed + s * 13, rooms ? 1 : 0);   // (the rooms behind this wall: its bay width, storey height, seed)
@@ -531,10 +670,14 @@ function buildBuilding(b, Q, D, { rooms = true, dress = false, doors = false } =
     const nq = Q('neon'), col = C(b.neon), o = .07;
     nq.walls(top.x0 - o, top.z0 - o, top.x1 + o, top.z1 + o, top.y1 - .62, top.y1 - .5, null, col);
     if (b.shops) nq.walls(p0.x0 - o, p0.z0 - o, p0.x1 + o, p0.z1 + o, base + .25, base + .33, null, col);
+    // each side's tube a light along it (a tube light: a long highlight on the wet road under it), the shop band's nearer and brighter
+    const tubes = (p, y, reach, i) => { const X0 = p.x0 - o - .05, Z0 = p.z0 - o - .05, X1 = p.x1 + o + .05, Z1 = p.z1 + o + .05;
+      for (const [ax, az, bx, bz] of [[X0, Z0, X1, Z0], [X1, Z0, X1, Z1], [X1, Z1, X0, Z1], [X0, Z1, X0, Z0]]) lit.push({ x: ax, y, z: az, tube: [bx, y, bz], col: b.neon, i: 0, k: i, reach, kind: 'neon' }); };
+    tubes(top, top.y1 - .56, 9, 1); if (b.shops) tubes(p0, base + .29, 6, 1.4);
   }
   if (b.shops) {
     const sq = Q('shop'), u = (b.u % 4) / 4;
-    sq.walls(p0.x0, p0.z0, p0.x1, p0.z1, KERB, base, (s, L) => { const n = Math.max(1, Math.round(L / 5)); sq.room(L / n, g0, seed + s * 7 + 50, rooms ? 1 : 0); return [u, 0, u + n / 4, 0, u + n / 4, 1, u, 1]; }, null, hole);
+    sq.walls(p0.x0, p0.z0, p0.x1, p0.z1, gy + KERB, base, (s, L) => { const n = Math.max(1, Math.round(L / 5)); sq.room(L / n, g0, seed + s * 7 + 50, rooms ? 1 : 0); return [u, 0, u + n / 4, 0, u + n / 4, 1, u, 1]; }, null, hole);
     // awnings over some shop fronts on the street side
     const R = rng(b.id * 131 + 5), dq = D('plain'), n = [[0, -1], [1, 0], [0, 1], [-1, 0]][b.face];
     const along = b.face % 2 === 0, len = along ? p0.x1 - p0.x0 : p0.z1 - p0.z0, bays = Math.max(1, Math.round(len / 5)), bw = len / bays;
@@ -546,8 +689,26 @@ function buildBuilding(b, Q, D, { rooms = true, dress = false, doors = false } =
       const [q0, q1] = (b.face === 0 || b.face === 1) ? [c, a] : [a, c];
       dq.quad(P(q0, 0, y1), P(q1, 0, y1), P(q1, out, y0), P(q0, out, y0), undefined, col);
       dq.quad(P(q1, 0, y1), P(q0, 0, y1), P(q0, out, y0), P(q1, out, y0), undefined, col);   // and its underside
+      const [ax, , az] = P(q0, 0, y1), [bx, , bz] = P(q1, out, y0);
+      covers.push({ x0: Math.min(ax, bx), x1: Math.max(ax, bx), y0, y1, z0: Math.min(az, bz), z1: Math.max(az, bz), awning: true });
     }
-    if (dress) dressShops(b, D, base, g0);
+    if (dress) dressShops(b, D, base, g0, lit);
+  }
+  // on a hill: its walls on down to the lowest ground under it (a plinth of plain wall where the street falls away)
+  if (p0.y0 < gy + KERB - .05) Q('plain').walls(p0.x0, p0.z0, p0.x1, p0.z1, p0.y0 - .3, gy + KERB, null, tint ? tint.clone().multiplyScalar(.7) : C('#77736c'));
+  // a night market's stalls in front of it: a table of goods under a striped awning, a string of bulbs along its front
+  if (b.stalls) for (const st of b.stalls) {
+    const pq = D('plain'), col = C(st.col), y = st.y, fx = st.n > 0 ? st.z0 : st.z1, bx = st.n > 0 ? st.z1 : st.z0;   // (fx: the side towards the building)
+    pq.slab(st.x0 + .1, y, Math.min(st.z0, st.z1) + .15, st.x1 - .1, y + .85, Math.max(st.z0, st.z1) - .15, C('#5a4632'));
+    // (with wares, city-wares.js: four low crates the generator's things are set out on; else four heaps of goods)
+    if (wares) for (let g = 0; g < 4; g++) { const gx = st.x0 + .3 + g * .5; pq.slab(gx, y + .85, Math.min(st.z0, st.z1) + .3, gx + .38, y + WARE_TRAY, Math.max(st.z0, st.z1) - .3, C(['#6a5038', '#5a4430', '#73583c', '#624a34'][(st.goods + g) % 4])); }
+    else for (let g = 0; g < 4; g++) { const gx = st.x0 + .3 + g * .5; pq.slab(gx, y + .85, Math.min(st.z0, st.z1) + .3, gx + .38, y + 1.05 + ((st.goods + g) % 3) * .08, Math.max(st.z0, st.z1) - .3, C(['#d8a030', '#c84a2a', '#5a9a3a', '#e8d8b0'][(st.goods + g) % 4])); }
+    for (const x of [st.x0 + .05, st.x1 - .1]) for (const z of [st.z0, st.z1]) pq.slab(x, y, Math.min(z, z + .05), x + .05, y + 2.3, Math.max(z, z + .05), C('#3a3a3c'));
+    const y1 = y + 2.5, y0 = y + 2.15, stripe = C('#f0ece0');
+    for (let k = 0; k < 6; k++) { const a = st.x0 + (st.x1 - st.x0) * k / 6, c = st.x0 + (st.x1 - st.x0) * (k + 1) / 6, cc = k % 2 ? stripe : col;
+      pq.quad([c, y1, fx], [a, y1, fx], [a, y0, bx], [c, y0, bx], undefined, cc); pq.quad([a, y1, fx], [c, y1, fx], [c, y0, bx], [a, y0, bx], undefined, cc); }
+    covers.push({ x0: st.x0, x1: st.x1, y0, y1, z0: Math.min(st.z0, st.z1), z1: Math.max(st.z0, st.z1), awning: true, stall: true });
+    lit.push({ x: st.x0 + .1, y: y0 - .05, z: bx, tube: [st.x1 - .1, y0 - .05, bx], col: '#ffd890', i: 0, k: .55, reach: 4, kind: 'bulbs' });
   }
   // the roof: flat (gravel) or a pitched roof of tiles over the house
   if (b.roof === 'gable') {
@@ -590,6 +751,11 @@ function buildBuilding(b, Q, D, { rooms = true, dress = false, doors = false } =
     }
   }
   if (dress) dressBuilding(b, F, D, base, CELLS, null, hole);   // (ledges, fins, balconies, sills: city-dress.js)
+  if (dress && street) {
+    const fronts = b.shops ? shopLayout(b).fronts : null;
+    hangSigns(b, D, { base, F, fronts, style, busy, lit });   // (blade signs, boards, billboards: city-street.js)
+    facadeKit(b, F, D, { base, hole, fronts, style, busy });   // (cages, washing, drainpipes, shutters: city-facade.js)
+  }
   if (hole) doorFrame(hole, Q('plain'), C(F.kind === 'curtain' || b.shops ? '#2c3034' : F.trim || '#e8e4dc').multiplyScalar(F.kind === 'curtain' || b.shops ? 1 : .8));
 }
 // a doorway's sides, head and step (the wall's thickness, so the hole isn't paper thin) and a frame round it on the street side
@@ -607,8 +773,10 @@ function doorFrame(h, q, col) {
 
 // The road paint: centre lines, lane lines, kerb lines, zebra crossings and stop lines (worn here and
 // there, and the drains in the gutters, when the city is dressed).
-function buildPaint(plan, dressing = null) {
-  const q = new Quads(), W = C('#e4e2da'), Y = C('#e0b22e'), y = .012, sideK = plan.side === 'left' ? -1 : 1, R = rng(plan.seed * 17 + 5), worn = new Color();
+function buildPaint(plan, dressing = null, wear = 0) {
+  const Q0 = new Quads(), W = C('#e4e2da'), Y = C('#e0b22e'), y = .012, sideK = plan.side === 'left' ? -1 : 1, R = rng(plan.seed * 17 + 5), worn = new Color();
+  // (on a hillside the paint and the drains lie on the slope)
+  const q = plan.hill ? { top: (x0, z0, x1, z1, yy, s, col) => hillTop(Q0, plan, x0, z0, x1, z1, yy, col) } : Q0;
   const strip = (x0, z0, x1, z1, col) => q.top(Math.min(x0, x1), Math.min(z0, z1), Math.max(x0, x1), Math.max(z0, z1), y, 0, dressing ? worn.copy(col).multiplyScalar(.62 + R() * .38) : col);
   const dashed = (alongX, c, a, b, w, col, on = 3, off = 6) => { for (let s = a + 1; s < b - 1; s += on + off) { const e = Math.min(b - 1, s + on); alongX ? strip(s, c - w / 2, e, c + w / 2, col) : strip(c - w / 2, s, c + w / 2, e, col); } };
   for (const e of plan.edges) {
@@ -628,12 +796,44 @@ function buildPaint(plan, dressing = null) {
     }
   }
   if (dressing) for (const d of dressing.drains) drain(q, d, y - .004);
-  return q;
+  // (with street wear: square covers over the pipes in the lanes, and patches where the road was dug up and filled again)
+  if (wear > 0) {
+    const W = rng(plan.seed * 23 + 3), frame = C('#4a4844'), plate = C('#2e2d2b'), rib = C('#3c3a37'), patch = C('#2a2b2d'), seam = C('#1e1f20');
+    for (const e of plan.edges) {
+      const A = plan.nodes[e.a], B = plan.nodes[e.b]; if (e.dx < 0 || e.dz < 0) continue;
+      const alongX = e.axis === 'x', c = alongX ? A.z : A.x, a = alongX ? A.x + A.hx : A.z + A.hz, b = alongX ? B.x - B.hx : B.z - B.hz, half = e.width / 2;
+      if (b - a < 12) continue;
+      const rect = (s0, o0, s1, o1, yy, col) => alongX ? q.top(s0, c + o0, s1, c + o1, yy, 0, col) : q.top(c + o0, s0, c + o1, s1, yy, 0, col);
+      for (let k = 1 + (W() * 3 * wear | 0); k-- > 0;) {
+        const s = a + 5 + W() * (b - a - 10), o = (W() - .5) * (half * 2 - 2.4), r = .38;
+        rect(s - r - .06, o - r - .06, s + r + .06, o + r + .06, y - .003, frame); rect(s - r, o - r, s + r, o + r, y - .002, plate);
+        for (let j = -2; j <= 2; j++) rect(s - r + .05, o + j * .14 - .02, s + r - .05, o + j * .14 + .02, y - .001, rib);
+      }
+      if (W() < .7 * wear) {   // a patch: across a lane, or a long strip where a pipe was laid
+        const long = W() < .4, s = a + 4 + W() * (b - a - 8), o = (W() - .5) * (half * 2 - 3), ls = long ? 6 + W() * 14 : 1.2 + W() * 2.5, lo = long ? .7 + W() * .5 : 1.4 + W() * 1.6, s1 = Math.min(b - 2, s + ls);
+        rect(s - .05, o - lo / 2 - .05, s1 + .05, o + lo / 2 + .05, y - .006, seam); rect(s, o - lo / 2, s1, o + lo / 2, y - .005, patch);
+      }
+    }
+  }
+  return Q0;
 }
 
 // The marks the ground paint lays on the roads: oil under some parked cars, skid marks before some stop lines.
-function groundMarks(gp, plan, parked, seed) {
+function groundMarks(gp, plan, parked, seed, wear = 0) {
   const R = rng(seed * 13 + 41), sideK = plan.side === 'left' ? -1 : 1;
+  // (with street wear, city-street.js's pick: every lane polished where the wheels run, more oil where cars wait at the lights)
+  if (wear > 0) {
+    const W = rng(seed * 31 + 7);
+    for (const e of plan.edges) {
+      const A = plan.nodes[e.a], B = plan.nodes[e.b]; if (e.dx < 0 || e.dz < 0) continue;
+      const alongX = e.axis === 'x', c = alongX ? A.z : A.x, a = alongX ? A.x + A.hx : A.z + A.hz, b = alongX ? B.x - B.hx : B.z - B.hz;
+      if (b - a < 8) continue;
+      for (let j = 0; j < e.lanes; j++) for (const sg of [-1, 1]) {
+        const o = sg * (j + .5) * LANE; alongX ? gp.lane(a, c + o, b, c + o, { width: 2.3, strength: (.35 + W() * .4) * wear, seed: W() * 100 }) : gp.lane(c + o, a, c + o, b, { width: 2.3, strength: (.35 + W() * .4) * wear, seed: W() * 100 });
+        for (const end of [a + 5 + W() * 6, b - 5 - W() * 6]) if (W() < .6 * wear) gp.stamp(alongX ? end : c + o, alongX ? c + o : end, 'oil', { size: .7 + W() * 1.1, strength: .3 + W() * .4, seed: W() * 100 });
+      }
+    }
+  }
   for (const c of parked) if (R() < .35) {
     const nx = Math.sin(c.heading), nz = Math.cos(c.heading), f = (R() - .3) * c.len * .6;
     gp.stamp(c.x + nx * f, c.z + nz * f, 'oil', { size: .5 + R() * .7, strength: .4 + R() * .5, seed: R() * 100 });
@@ -678,7 +878,7 @@ const FURNITURE = {
   palm: [() => tree({ kind: 'palm', height: 8.5, leaves: '#5d8a34', trunk: '#8c7c64' }), [70, 160]],
   cypress: [() => tree({ kind: 'pine', height: 10, leaves: '#4f6e34', trunk: '#6a5444' }), [70, 160]],
   bush: [() => tree({ kind: 'bush', height: 2.4, leaves: '#4a7a36', trunk: '#4a7a36' }), [50]],
-  ...DRESS_SHAPES, ...COAST_SHAPES,
+  ...DRESS_SHAPES, ...COAST_SHAPES, ...STREET_SHAPES, ...FACADE_SHAPES, ...CLUTTER_SHAPES,
 };
 const TREE_PROP = { round: 'tree', pine: 'pine', palm: 'palm', cypress: 'cypress', bush: 'bush' };
 // a gs.models plant (palm, cypress, reeds) as props: a kind for each of its parts (trunk, leaves, moss...), the plain shape
@@ -695,15 +895,21 @@ function plantKind(props, name, kind, { height, far = null, pm, capacity = 128, 
   let tick = null;
   g.children.forEach((m, i) => {
     if (!m.isMesh) return;
-    const n = i === 0 ? name : name + '~' + m.name, geo = m.geometry.clone();
-    if (geo.attributes.color === undefined && m.material.vertexColors) { const c = new Float32Array(geo.attributes.position.count * 3).fill(1); geo.setAttribute('color', new BufferAttribute(c, 3)); }
+    // (solid leaves, solid-cards.js: the simpler copies are made from the cards they were cut from, then cut again, more coarsely
+    // the further off they are drawn: level 1, 2)
+    const n = i === 0 ? name : name + '~' + m.name, from = solidFrom(m.geometry), white = g => { if (g.attributes.color === undefined && m.material.vertexColors) g.setAttribute('color', new BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3)); return g; };
+    const geo = white(m.geometry.clone()), cards = from ? white(from.cards.clone()) : geo;
     // (EZ-Tree's leaves are cards in fours, thinned whole; a plant's own leaves and every trunk are simplified)
-    const fewer = (keep, leafKeep) => m.name === 'leaves' && !PLANT_KINDS.includes(kind) && geo.attributes.position.count % 8 === 0 ? thinLeaves(geo, leafKeep) : simplify(geo, m.name === 'leaves' ? leafKeep : keep, { border: false });
+    const thin = (keep, leafKeep) => m.name === 'leaves' && !PLANT_KINDS.includes(kind) && cards.attributes.position.count % 8 === 0 ? thinLeaves(cards, leafKeep) : simplify(cards, m.name === 'leaves' ? leafKeep : keep, { border: false });
+    const fewer = (keep, leafKeep, level = 1) => { const c = thin(keep, leafKeep); return from ? solidify(c, from.tex, from.pic, level) || NOTHING : c; };
     // (and past GROWN.plain, a few pixels high, the plain shape: no switch to see there)
     // (an EZ-Tree tree is 20,000 triangles whole: its first simpler copy comes at 20 m, as it does without grown, fewer but bigger leaves)
     const ez = !PLANT_KINDS.includes(kind), near = ez ? GROWN.ezNear : GROWN.near;
-    const lod = grown ? [[near, fewer(...(ez ? GROWN.ezMid : GROWN.mid))], [GROWN.far, fewer(...(ez ? GROWN.ezLow : GROWN.low))], [GROWN.plain, ...(i === 0 && far ? [shaped(far).geo.clone(), pm] : [NOTHING])]] : i === 0 && far ? [[70, shaped(far).geo.clone(), pm]] : [[70, NOTHING]];
-    if (mid && !grown) lod.unshift([20, m.name === 'leaves' ? thinLeaves(geo, .3) : simplify(geo, .12)]);
+    const lod = grown ? [[near, fewer(...(ez ? GROWN.ezMid : GROWN.mid), 1)], [GROWN.far, fewer(...(ez ? GROWN.ezLow : GROWN.low), 2)], [GROWN.plain, ...(i === 0 && far ? [shaped(far).geo.clone(), pm] : [NOTHING])]] : i === 0 && far ? [[70, shaped(far).geo.clone(), pm]] : [[70, NOTHING]];
+    if (mid && !grown) lod.unshift([20, m.name === 'leaves' ? (from ? solidify(thinLeaves(cards, .3), from.tex, from.pic, 1) || NOTHING : thinLeaves(cards, .3)) : simplify(geo, .12)]);
+    // (solid leaves drawn whole have coarser levels of their own, each where its outline is within LEAF_PX in a 720-high picture,
+    // the 3D picture a phone draws: those that come before the first simpler copy, so a tree a few metres off isn't cut finer than a pixel)
+    if (from) lod.unshift(...solidRungs(m.geometry).filter(([d]) => d < lod[0][0]).map(([d, l]) => [d, white(l)]));
     props.kind(n, geo, m.material, { capacity, lod, shadows: m.castShadow }); names.push(n);
     if (m.onBeforeRender && !tick) tick = m.onBeforeRender;
   });
@@ -789,7 +995,7 @@ export class Traffic {
   stat(k) { this.stats[k]++; }
   reset(focus) {
     for (const c of this.list) if (c.body) c.body.remove();
-    this.list.length = 0; this.R = rng(this.city.seed * 13 + 1); this.loose = 0;
+    this.list.length = 0; this.R = rng(this.city.seed * 13 + 1); this.loose = 0; if (this.parkedOut) this.parkedOut.length = 0;
     for (let i = 0; i < this.max; i++) { const c = this.spawn(focus, 0); if (c) this.list.push(c); }
     this.fleet?.assign(this.list);
     this.draw(0);
@@ -831,6 +1037,7 @@ export class Traffic {
     return { e: opts[0][0], k: 0 };
   }
   update(dt, focus, t) {
+    if ((this.share ?? 1) < 1 || this.parkedOut?.length) this.thinTick(focus);
     const by = byEdge(this), H = this.hazards, S = this.sirens; H.length = 0; S.length = 0;
     // what isn't in a lane is something in the road for those that are: the game's avoid(), wrecks, cars sliding or chasing
     for (const o of this.avoid) H.push(o);
@@ -859,6 +1066,10 @@ export class Traffic {
       if (c.v > 1) noisy += c.v;
       this.respawn(c, focus);
     }
+    if (this.city.plan?.hill) for (const c of this.list) {   // (on a hill: at the road's height, nose up the climb)
+      if (c.body || c.q) continue; const hy = this.city.hy;
+      c.y = hy(c.x, c.z); c.pitch = -Math.atan2(hy(c.x, c.z + 2) - hy(c.x, c.z - 2), 4);   // (the hill climbs along z only: a turn about the world's x, as turnOf makes it)
+    }
     meet(this, dt);
     this.seen = this.avoid; this._avIdx ^= 1; this.avoid = this._avPool[this._avIdx]; this.avoid.length = 0;   // (what the game asked them to avoid this frame: the people look at it too)
     this.noise = noisy;
@@ -876,6 +1087,24 @@ export class Traffic {
     c.plan = null;
   }
   // gone too far from the player: comes back somewhere nearer, out of sight
+  /**
+   * The share of the city's own cars that drive (the budget governor, City sheds; 1: all of them). Above it, one car a
+   * frame that is well away from the player is parked out of the traffic (THIN_FAR), and below it one comes back
+   * out of sight, as a car does that went too far: none goes or comes where you'd see it.
+   */
+  thin(k = 1) { this.share = Math.max(0, Math.min(1, +k || 0)); this.parkedOut ||= []; return this; }
+  thinTick(focus) {
+    const own = this.list.length - this.list.reduce((n, c) => n + (c.keep || c.police ? 1 : 0), 0), want = Math.round(this.max * (this.share ?? 1)), out = this.parkedOut;
+    if (own > want) {
+      let far = null, fd = THIN_FAR;
+      for (const c of this.list) { if (c.keep || c.police || c.mode !== 'lane' || c.body || c.by) continue; const d = Math.hypot(c.x - focus.x, c.z - focus.z); if (d > fd) { fd = d; far = c; } }
+      if (far) { this.remove(far); out.push(far); }
+    } else if (own < want && out.length) {
+      const c = out[out.length - 1], n = this.spawn(focus, this.radius * .45, c); if (!n) return;
+      Object.assign(c, n, { id: c.id, ahead: null }); if (this.fleet && !this.fleet.slotFor(c)) return;
+      out.pop(); this.list.push(c);
+    }
+  }
   respawn(c, focus) {
     if (c.keep || Math.hypot(c.x - focus.x, c.z - focus.z) <= this.radius + 20) return;
     const n = this.spawn(focus, this.radius * .45, c); if (!n) return;
@@ -1114,27 +1343,29 @@ const headGeo = () => coloured(at(new IcosahedronGeometry(.13, 1), 0, 1.66, 0), 
 const legGeo = () => coloured(at(new BoxGeometry(.16, .86, .18), 0, -.43, 0), '#ffffff');   // hangs from the hip, so it swings
 
 // the people of a city on a Next Gen view (a gs.props.Crowd of sculpted people; no strands: a crowd has none)
-const FOLK = [
-  { seed: 31, body: '#3d6fb6', legs: '#2a3242', strands: false },
-  { seed: 32, sex: 'f', hairStyle: 'long', body: '#c8483c', legs: '#30364a', strands: false },
-  { seed: 33, body: '#d8d2c2', legs: '#5a4a38', strands: false },
-  { seed: 34, sex: 'f', hairStyle: 'bun', body: '#2e5e48', legs: '#1d1d22', strands: false },
-  { seed: 35, body: '#2a2a30', legs: '#3a3a3a', strands: false },
-  { seed: 36, sex: 'f', hairStyle: 'short', body: '#e0b84a', legs: '#24324f', strands: false },
-];
+// (twelve people as a town's pavements have them, each from a seed: their faces, builds and hair the real look's, dressed as people are today,
+// tees and hoodies, jeans, jackets open over them, trainers; gs.models.human.street)
+// On a PC or a top handheld, where the open city runs: twelve with real faces (a real face takes about nine seconds to sculpt, a plain one one).
+// On a phone: six in the same clothes with plain faces, which sculpt in about the time the six plain people in one skin-tight top did. Which
+// is settled the first time it is asked, so a city's people stay the same people all the while it runs.
+let FOLK = null;
+const folkOf = () => FOLK ||= phoneClass() === 'top' && (speed.desktop || speed.handheld) ? Array.from({ length: 12 }, (_, i) => human.street(31 + i)) : Array.from({ length: 6 }, (_, i) => human.street(31 + i, { look: 'clean' }));
 /** One of the city's people as a full person (gs.models human), for the wheel of a car taken from the traffic. */
 // (lean: City option lean, the person kept at the middle level of detail with no fade between levels)
-export const cityDriver = (i = 0, lean = false) => { const h = human(FOLK[Math.abs(i | 0) % FOLK.length]); if (lean) { h.lod = 1; h.userData.noFade = true; } return h; };
+export const cityDriver = (i = 0, lean = false) => { const F = folkOf(), h = human(F[Math.abs(i | 0) % F.length]); if (lean) { h.lod = 1; h.userData.noFade = true; } return h; };
 /** The sculpted people a city's pavements are full of, as one gs.props Crowd (a big city's districts share one: gs.city Metro); its folk and sizes are the figures it was made from (city-life.js promote). */
 export function cityCrowd(view) {
-  const folk = FOLK.map(o => { const h = human(o); addMoves(h.rig); return h; }), sizes = folk.map(h => h.scale.y || 1);
-  const crowd = new Crowd(view, { of: folk, moves: ['idle', 'walk', 'run', 'downed', 'sit', 'talk', 'phone', 'cower', 'drive'], far: 140 });
+  const folk = folkOf().map(o => { const h = human(o); addMoves(h.rig); return h; }), sizes = folk.map(h => h.scale.y || 1);
+  const crowd = new Crowd(view, { of: folk, moves: ['idle', 'walk', 'run', 'downed', 'sit', 'talk', 'phone', 'cower', 'drive', 'film', 'cheer', 'hawk', 'brolly', 'brollyStand'], far: 140 });
   folk.forEach((h, i) => h.scale.setScalar(sizes[i])); crowd.folk = folk; crowd.sizes = sizes;
+  // each member in colours of its own over its figure's clothes and hair (the same seed, the same colours: a person looks the same each time
+  // they are seen, in the crowd, at the wheel or close up as a full person), so a dozen sculpted people read as a town of them
+  const F = folkOf(); crowd.wearOf = (kind, seed) => human.streetWear(F[kind], seed);
   return crowd;
 }
 /** What a city's people are sculpted from: await this before making a crowd of them (cityCrowd). */
-export const cityFolkReady = () => human.ready(FOLK);
-export const cityFolkNeed = () => human.need(FOLK);
+export const cityFolkReady = () => human.ready(folkOf());
+export const cityFolkNeed = () => human.need(folkOf());
 /**
  * The people of a city: they walk round the pavements, wait for the green man and cross at the corners, stop to
  * chat, phone, sit and look in windows, come to look at a crash and phone it in, jump out of the way, and (the
@@ -1149,6 +1380,8 @@ export class People {
     this.folk = this.crowd?.folk || null; this.sizes = this.crowd?.sizes || null;
     this.members = []; this.spread = 50;
     if (this.crowd) { this.radius = 75; this.spread = 32; }   // (more of them, closer round the player: busy pavements where you are)
+    // (umbrellas up in the rain, and the hawkers at the market stalls: Next Gen only, with the crowd)
+    this.brollies = this.crowd && city.opts.brollies !== false ? new Brollies(city.group, count + 32) : null; this.hawks = [];
     if (this.crowd) return;
     const skin = mat('people', () => new MeshStandardMaterial({ vertexColors: true, roughness: .8 }));
     const n = Math.max(1, count), mk = (g, k) => { const m = new InstancedMesh(g, skin, n * k); m.count = 0; m.castShadow = true; m.frustumCulled = false; m.instanceMatrix.setUsage(DynamicDrawUsage); m.instanceColor = new InstancedBufferAttribute(new Float32Array(n * k * 3), 3); city.group.add(m); return m; };
@@ -1167,22 +1400,45 @@ export class People {
   }
   reset(focus) {
     for (const p of [...this.fulls]) demote(this, p);
-    this.list.length = 0; this.R = rng(this.city.seed * 17 + 3); for (let i = 0; i < this.max; i++) { const p = this.spawn(focus, 0); if (p) this.list.push(p); }
-    if (this.crowd) { if (this.ownCrowd) this.crowd.clear(); else for (const m of this.members) this.crowd.remove(m); this.members = this.list.map(p => this.crowd.add({ x: p.x, y: KERB, z: p.z, kind: p.kind, move: 'walk', size: p.h })); }
+    this.list.length = 0; if (this.out) this.out.length = 0; this.R = rng(this.city.seed * 17 + 3); for (let i = 0; i < this.max; i++) { const p = this.spawn(focus, 0); if (p) this.list.push(p); }
+    if (this.crowd) {
+      if (this.ownCrowd) this.crowd.clear(); else for (const m of [...this.members, ...this.hawks]) this.crowd.remove(m);
+      this.members = this.list.map(p => this.crowd.add({ x: p.x, y: this.yOf(p), z: p.z, kind: p.kind, move: 'walk', size: p.h, wear: this.wearOf(p) }));
+      this.hawks = hawkersOf(this.plan, this.folk.length).map((h, i) => this.crowd.add({ ...h, move: this.crowd.kinds[0].plan.hawk ? 'hawk' : 'idle', wear: this.crowd.wearOf?.(h.kind, this.city.seed * 7919 + 50000 + i) }));   // (one behind each market stall, calling out)
+    }
     this.draw();
   }
+  // the colours someone wears over their figure's clothes, from who they are (kept while they are out of the city: thinTick)
+  wearOf(p) { return p.wear ||= this.crowd?.wearOf?.(p.kind, this.city.seed * 7919 + p.id) ?? null; }
   spawn(focus, min, keep = null) {
     const R = this.R, B = this.plan.blocks;
     for (let tries = 0; tries < 80; tries++) {
       const b = B[R() * B.length | 0], s = R() * this.perim(b), p = this.at(b, s);
       const d = Math.hypot(p.x - focus.x, p.z - focus.z); if (d > this.radius || d < min || (!min && R() > Math.exp(-d / this.spread))) continue;
-      return { id: this.nextId = (this.nextId || 0) + 1, block: b, s, dir: R() < .5 ? 1 : -1, side: (R() - .5) * 1.4, speed: 1.1 + R() * .5, x: p.x, z: p.z, heading: 0, kind: keep?.kind ?? (R() * FOLK.length | 0),
+      return { id: this.nextId = (this.nextId || 0) + 1, block: b, s, dir: R() < .5 ? 1 : -1, side: (R() - .5) * 1.4, speed: 1.1 + R() * .5, x: p.x, z: p.z, heading: 0, kind: keep?.kind ?? (R() * (this.folk?.length || folkOf().length) | 0),
         shirt: R.pick(SHIRTS), pants: R.pick(PANTS), skin: R.pick(SKIN), h: .92 + R() * .16, phase: R() * 6, wait: 0, cross: null, panic: 0, down: 0, fall: 0, fx: 0, fz: 0,
         act: null, free: null, full: keep?.full ?? null, seat: null, calling: null, think: 2 + R() * 8, look: 0, waitFor: null };
     }
     return null;
   }
+  /** The share of the city's people out walking (the budget governor, City sheds; 1: all of them): as Traffic.thin, one a frame, well away from the player. */
+  thin(k = 1) { this.share = Math.max(0, Math.min(1, +k || 0)); this.out ||= []; return this; }
+  thinTick(focus) {
+    const want = Math.round(this.max * (this.share ?? 1)), out = this.out;
+    if (this.list.length > want) {
+      let far = -1, fd = THIN_FAR * .6;
+      this.list.forEach((p, i) => { if (p.full || p.down > 0 || p.seat || p.calling) return; const d = Math.hypot(p.x - focus.x, p.z - focus.z); if (d > fd) { fd = d; far = i; } });
+      if (far < 0) return;
+      const [p] = this.list.splice(far, 1); out.push(p);
+      if (this.crowd) { const [m] = this.members.splice(far, 1); if (m) this.crowd.remove(m); }
+    } else if (this.list.length < want && out.length) {
+      const p = out.pop(), n = this.spawn(focus, this.radius * .5, p); if (!n) { out.push(p); return; }
+      Object.assign(p, n, { id: p.id }); this.list.push(p);
+      if (this.crowd) this.members.push(this.crowd.add({ x: p.x, y: this.yOf(p), z: p.z, kind: p.kind, move: 'walk', size: p.h, wear: this.wearOf(p) }));
+    }
+  }
   update(dt, focus, t) {
+    if ((this.share ?? 1) < 1 || this.out?.length) this.thinTick(focus);
     const city = this.city, P = this.plan, D = dangers(this);
     react(this, city.events);
     for (const p of this.list) {
@@ -1226,6 +1482,7 @@ export class People {
   // someone gone (too far off, or in at a door): back somewhere else round the player, out of sight
   vanish(p, focus = this.city.focus || this.city.start) {
     if (p.full) demote(this, p);
+    p.watching = null;
     const n = this.spawn(focus, this.radius * .5, p); if (n) Object.assign(p, n, { id: p.id }); else { p.act = p.free = null; }
     return p;
   }
@@ -1238,7 +1495,7 @@ export class People {
     return far;
   }
   // how high someone stands: on the kerb, the road, or a bench's seat
-  yOf(p) { if (p.act?.move === 'sit') return KERB - .02; return p.cross ? 0 : p.free || p.act ? this.city.ground(p.x, p.z) || 0 : KERB; }
+  yOf(p) { const g = this.city.hy(p.x, p.z); if (p.act?.move === 'sit') return g + KERB - .02; return p.cross ? g : p.free || p.act ? this.city.ground(p.x, p.z) || 0 : g + KERB; }
   // the zebra crossing straight on from this block's corner (0 NW, 1 NE, 2 SE, 3 SW) for someone walking
   // round it in dir (1: clockwise seen from above), to the block across the road
   crossing(b, corner, dir) {
@@ -1252,18 +1509,22 @@ export class People {
   }
   draw(dt = 0) {
     if (this.crowd) {   // (a member stands on the kerb's top, or the road when crossing; it walks, runs from a scare, waits, does what it stopped to do, or lies where it was knocked)
-      const plan = this.crowd.kinds[0].plan;
+      const plan = this.crowd.kinds[0].plan, B = this.brollies, wx = B && this.city.weather?.(), wet = !!wx && (wx.rain ?? 0) > .15 && !!plan.brolly;
+      B?.begin();
       this.list.forEach((p, i) => {
         const m = this.members[i]; if (!m) return;
         m.x = p.x; m.z = p.z; m.y = this.yOf(p); m.turn = p.heading; m.size = p.h; m.hide = !!p.full;
-        const mv = p.down > 0 ? 'downed' : p.act ? p.act.move : p.wait > 0 ? 'idle' : p.panic > 0 ? 'run' : 'walk'; m.move = plan[mv] ? mv : 'idle';
+        let mv = p.down > 0 ? 'downed' : p.act ? p.act.move : p.wait > 0 ? 'idle' : p.panic > 0 ? 'run' : 'walk';
+        if (wet && !p.full && (mv === 'walk' || mv === 'idle') && carries(p)) { mv = mv === 'walk' ? 'brolly' : 'brollyStand'; B.add(m.x, m.y, m.z, p.heading, p.h * (this.sizes?.[p.kind] || 1), p.id, mv !== 'brolly'); }   // (umbrellas up)
+        m.move = plan[mv] ? mv : 'idle';
       });
+      B?.end();
       if (this.ownCrowd) this.crowd.update(dt); return;   // (a crowd shared by a big city's districts is moved once a frame by the big city)
     }
     const T = this.torso, Hd = this.head, L = this.legs, e = this._e ||= new Object3D(), leg = this._leg ||= new Object3D();
     this.list.forEach((p, i) => {
       const still = p.down > 0 || p.wait > 0 || !!p.act, bob = still ? 0 : Math.abs(Math.sin(p.phase)) * .05, sc = p.h, sit = p.act?.move === 'sit';
-      e.position.set(p.x, bob + (p.cross ? 0 : KERB) - (sit ? .42 : 0) - (p.act?.move === 'cower' ? .4 : 0), p.z); e.rotation.set(0, p.heading, 0); e.scale.setScalar(sc);
+      e.position.set(p.x, bob + this.city.hy(p.x, p.z) + (p.cross ? 0 : KERB) - (sit ? .42 : 0) - (p.act?.move === 'cower' ? .4 : 0), p.z); e.rotation.set(0, p.heading, 0); e.scale.setScalar(sc);
       if (p.fall > 0) { e.rotateX(p.fall * Math.PI / 2 * .95); e.position.y += p.fall * .1; }
       e.updateMatrix(); T.setMatrixAt(i, e.matrix); Hd.setMatrixAt(i, e.matrix);
       T.setColorAt(i, _c.set(p.shirt)); Hd.setColorAt(i, _c.set(p.skin));
@@ -1296,6 +1557,12 @@ export class People {
     if (full) { full.react.hit([dx / l * sp * .6, .4, dz / l * sp * .6], { x: q.x, y: (this.yOf(q) + .95) * q.h, z: q.z }); q.down = .3; q.heading = Math.atan2(dx, dz); return q; }
     q.down = seconds; q.heading = Math.atan2(dx, dz); return q;
   }
+  /**
+   * A ring gathers to watch something (a fight in the street): up to n people (14) from within 45 m walk over and stand r
+   * metres round it (4.5), two deep if need be, facing it for t seconds (12), some filming on their phones, some cheering.
+   * Call it again while it goes on (the same spot, within 3 m) to keep them there. city.event({ kind: 'fight', at }) does it too.
+   */
+  gather(at, o) { return gather(this, at, o); }
   /** Who can see a point (within r metres, nothing in between, on their feet), nearest first. */
   witness(at, r = 30) { return witness(this, at, r); }
   /** Has someone look at a point and phone it in (a 'call' event with about when they finish). */
@@ -1315,6 +1582,23 @@ const CYCLE = 26, GREEN = 10, AMBER = 2.5, HALF = 13;
 export const TIER = { top: 1, mid: .65, low: .4 };
 // the far city's wall colours (city-far.js): each facade the style uses, as often as it is picked (glass towers by their glass, a
 // little lighter, as they look from afar), or the houses' paints
+// the budget governor's steps (City sheds): the share of the people and cars kept, and how far round the player street lamps are lit (m)
+const THIN = [1, .6, .35], LAMP_REACH = [70, 45, 28], SIGN_REACH = [35, 18, 0], THIN_FAR = 60;   // (THIN_FAR: m from the player a car is parked out at; people at .6 of it)
+/**
+ * The plans' buildings (every part a box) and the far stand-ins' boxes, for the view's distance field (gs.hd v.distanceField,
+ * field.js): { boxes: Float32Array of field.js BOX numbers each (world metres, then a linear colour: the wall with its windows),
+ * count }.
+ */
+export function fieldBoxesOf(plans, skylines = []) {
+  const out = [], c = new Color();
+  for (const P of plans) for (const b of P.buildings) {
+    const F = FACADES[b.facade]; c.set(b.colour || F.wall || F.glass); if (!F.wall) c.lerp(C(F.trim), .3);   // (a curtain wall: its glass and its frame)
+    c.multiplyScalar(F.kind === 'curtain' ? .9 : .8);   // (the windows, darker than the wall)
+    for (const p of b.parts) out.push(p.x0, p.y0 - .3, p.z0, p.x1, p.y1, p.z1, c.r, c.g, c.b);
+  }
+  for (const sk of skylines) if (sk?.boxes) for (let i = 0; i < sk.boxes.length; i++) out.push(sk.boxes[i]);
+  return { boxes: new Float32Array(out), count: out.length / 9 };
+}
 export function farColours(S) {
   if (S.houses) return HOUSE_COLOURS;
   const out = [];
@@ -1393,20 +1677,26 @@ export class City {
    */
   static *over(view, o = {}) { const c = new City(view, { ...o, steps: true }); yield* c.steps; c.steps = null; return c; }
   *making(view, { seed = 1, blocks = 6, style = 'downtown', side = 'right', traffic = 1, people = 1, night = null, sky = null, lamps = true, sound = true, at = null, detail = 260, occlude = true,
-    rooms = true, fleet = !!view.placeLamps, crowd = !!view.placeLamps, dress = true, parked = !!view.placeLamps, paint = !!view.placeLamps, walls = true, far = false, keep = 600, field = true, link = true, steps = false, doors = true, sea = false, shared = false, lean = false, trees = 'plain', ...over } = {}) {
+    rooms = true, fleet = !!view.placeLamps, crowd = !!view.placeLamps, dress = true, parked = !!view.placeLamps, paint = !!view.placeLamps, walls = true, far = false, keep = 600, field = true, shapes = true, link = true, steps = false, doors = true, sea = false, shared = false, lean = false, trees = 'plain', shed = true, wet = undefined, signs = undefined, weather = null, brollies = true, full = null, wares = false, street = true, glow = undefined, ...over } = {}) {
     // (links.js: with no night and no sky given, the city follows the Sky the game made, until the game sets city.night itself)
     this.links = linksFor(view, link); this.links?.join('city', this); this.seeksSky = sky == null && night == null && !!this.links; night ??= 0;
-    this.view = view; this.seed = seed; this.sky = sky || null; this.lampsOn = lamps; this.soundOn = sound; this.detail = detail; this.keep = keep == null ? Infinity : +keep;
-    this.opts = { rooms, doors: !!doors, fleet: fleet && traffic > 0, crowd: crowd && people > 0, dress, parked, paint, walls, far: far ? (far === true ? 6000 : +far) : 0, style: typeof style === 'string' ? style : 'downtown', shared, lean: !!lean, trees: trees === 'grown' ? 'grown' : 'plain' };
+    // (its light in the sky at night: the sky it follows glows over it, and the fill light takes that colour; Next Gen only by default)
+    this.glow = glow === false ? null : glow === true || (glow == null && !!view.placeLamps) ? { ...CITY_GLOW } : glow || null;
+    this.view = view; this.carMs = 0; this.folkMs = 0; this.lampReach = 70; this.seed = seed; this.sky = sky || null; this.lampsOn = lamps; this.soundOn = sound; this.detail = detail; this.keep = keep == null ? Infinity : +keep;
+    this.opts = { rooms, doors: !!doors, fleet: fleet && traffic > 0, crowd: crowd && people > 0, dress, parked, paint, walls, far: far ? (far === true ? 6000 : +far) : 0, style: typeof style === 'string' ? style : 'downtown', shared, lean: !!lean, trees: trees === 'grown' ? 'grown' : 'plain', wet, signs, weather, brollies: brollies !== false, full, wares: !!wares && !!dress, street: !!street && !!dress, busy: TIER[phoneClass()] ?? .65 };
     this.sharedCrowd = crowd instanceof Crowd ? crowd : null; this.sharedPaint = paint instanceof GroundPaint ? paint : null;   // (a big city's districts share one of each: gs.city Metro)
-    if (this.opts.crowd && !this.sharedCrowd) human.need(FOLK);   // (the city's people are sculpted first, in the background: the app makes the game again once they are)
+    if (this.opts.crowd && !this.sharedCrowd) human.need(folkOf());   // (the city's people are sculpted first, in the background: the app makes the game again once they are)
     this.plan = layout({ seed, blocks, style, side, ...over }); const P = this.plan, S = P.style;
+    this.hy = P.hill ? (x, z) => groundAt(P, x, z) : () => 0;   // (how high the ground is: 0, or the hill's: groundAt)
     // What a city keeps from one making to the next comes first: its textures and materials, and the
     // street furniture's shapes. While a card loads, a pass of make() can be stopped between these and
     // the next pass has them already (slices.js); the rest is this city's own and is made in one go.
-    const kinds = new Set(['pave', 'plaza', 'grass', 'plain', 'metal', 'roof', 'tiles', 'shop', ...(dress ? ['signs'] : [])]); for (const b of P.buildings) { kinds.add('f:' + b.facade); if (b.neon) kinds.add('neon'); }
+    const kinds = new Set(['pave', 'plaza', 'grass', 'plain', 'metal', 'roof', 'tiles', 'shop', ...(dress ? ['signs'] : []), ...(this.opts.street ? ['streetsigns'] : [])]); for (const b of P.buildings) { kinds.add('f:' + b.facade); if (b.neon) kinds.add('neon'); }
     if (P.water?.kind === 'beach') kinds.add('sand');
-    for (const k of kinds) { chunkMat(k, S); if (steps) yield; }
+    // (wares, city-wares.js: what this district sells and its shops' names, so its signs are a picture of its own, made a few at a time)
+    this.waresPlan = this.opts.wares ? districtWares(seed, this.opts.style) : null;
+    if (this.waresPlan) import('./models/generate.js').then(m => m.generate.load()).catch(() => {});   // (what makes them, loading now: a game that sells wares calls gs.models.generate.load() in make() so its card waits for it)
+    for (const k of kinds) { if (k === 'signs' && this.waresPlan) { if (steps) yield* signAtlasSteps(this.waresPlan.names); signsMat(this.waresPlan.names); } else { if (k === 'streetsigns' && steps) yield* streetSignsSteps(); chunkMat(k, S); } if (steps) yield; }
     if (walls) wallMat();
     groundTex('grass', '#4f7a3a'); asphaltMat(S.ground);
     for (const name in FURNITURE) { shaped(name); if (steps) yield; }
@@ -1432,10 +1722,11 @@ export class City {
       if (ws !== 'south') rects.push([X0 - fr, Z1, X1 + fr, Z1 + fr]);
       if (ws !== 'west') rects.push([X0 - fr, Z0 - (ws === 'north' ? fr : 0), X0, Z1 + (ws === 'south' ? fr : 0)]);
       if (ws !== 'east') rects.push([X1, Z0 - (ws === 'north' ? fr : 0), X1 + fr, Z1 + (ws === 'south' ? fr : 0)]);
-      for (const r of rects) fieldQ.top(...r, 0, 1);
+      for (const r of rects) if (P.hill) { const a = this.hy(0, r[1]), c = this.hy(0, r[3]); fieldQ.quad([r[0], a, r[1]], [r[0], c, r[3]], [r[2], c, r[3]], [r[2], a, r[1]], [0, 0, 0, (r[3] - r[1]) / 10, (r[2] - r[0]) / 10, (r[3] - r[1]) / 10, (r[2] - r[0]) / 10, 0]); } else fieldQ.top(...r, 0, 1);
     }
     const ground = field ? new Mesh(fieldQ.geometry(), new MeshStandardMaterial({ map: fieldTex, roughness: 1 })) : null; if (ground) { ground.receiveShadow = true; this.group.add(ground); } this.field = ground;   // (field: false, a big city's land is round it)
-    const road = new Mesh(new PlaneGeometry(gx1 - gx0, gz1 - gz0), asphaltMat(S.ground).clone()); road.rotation.x = -Math.PI / 2; road.position.set((gx0 + gx1) / 2, 0, (gz0 + gz1) / 2); road.receiveShadow = true;
+    const road = new Mesh(P.hill ? hillGround(P, gx0, gz0, gx1, gz1) : new PlaneGeometry(gx1 - gx0, gz1 - gz0), asphaltMat(S.ground).clone());
+    if (!P.hill) { road.rotation.x = -Math.PI / 2; road.position.set((gx0 + gx1) / 2, 0, (gz0 + gz1) / 2); } road.receiveShadow = true;
     road.material.map = road.material.map.clone(); road.material.map.repeat.set((gx1 - gx0) / 10, (gz1 - gz0) / 10); road.material.map.needsUpdate = true; this.group.add(road); this.asphalt = road;
     this.groundRect = { x0: gx0, x1: gx1, z0: gz0, z1: gz1 };
     // the shore (a quay, a beach, a marina's piers) and the ponds' banks (city-coast.js), and the water
@@ -1471,7 +1762,12 @@ export class City {
       if (this.quay) this.groundPaint.add(this.quay, 'paving', { base: S.pavement });
     }
     // past the streets, out to the horizon: a made-up city of stand-ins in this one's colours, its lights, and hills (city-far.js)
-    this.far = this.opts.far ? new Skyline(view, P, { seed, colours: farColours(S), street: S.ground, reach: this.opts.far, floors: S.floors, tall: S.tall, water: P.water?.side || false, scale }) : null;
+    this.far = this.opts.far ? new Skyline(view, P, { seed, colours: farColours(S), street: S.ground, reach: this.opts.far, floors: S.floors, tall: S.tall, water: P.water?.side || false, scale, landmarks: Math.round((S.core ?? .5) * 6) }) : null;   // (a business district's landmark towers by how much of a centre the style has: a downtown six, a suburb none)
+    // the level's distance field (gs.hd v.distanceField, field.js): the city hands over its buildings and far stand-ins as boxes, and on a
+    // Next Gen view turns the field on unless the game set it (it runs on a PC or a handheld: far soft sun shadows, the shade of deep
+    // streets, bounce light). shapes: false keeps them (a big city's districts: gs.city Metro hands over all of them as one)
+    this.shapesOn = shapes !== false && !!view.fieldShapes && !!view.placeLamps;
+    if (this.shapesOn) { view.fieldShapes(this); if (view.distanceField === undefined) view.distanceField = true; }
     // chunks of 2 x 2 blocks, built a few at a time, nearest first
     const cs = P.nx * P.nz > 9 ? 2 : 1; this.chunks = new Map();
     for (const b of P.blocks) {
@@ -1491,37 +1787,74 @@ export class City {
     for (const b of P.buildings) for (let gx = Math.floor(b.x0 / 32); gx <= Math.floor(b.x1 / 32); gx++) for (let gz = Math.floor(b.z0 / 32); gz <= Math.floor(b.z1 / 32); gz++) { const k = gx + ',' + gz; if (!this.grid.has(k)) this.grid.set(k, []); this.grid.get(k).push(b); }
     // what the streets are dressed with, and what hangs on the buildings and stands on their roofs (city-dress.js)
     this.dressing = dress ? dressPlan(P, seed, { kits: parkKits.length ? parkKits : null, buildingAt: (x, z) => this.buildingAt(x, z), style: this.opts.style, busy: TIER[phoneClass()] ?? .65 }) : null;
-    if (dress) for (const b of P.buildings) dressBits(b, FACADES[b.facade], KERB + (b.shops ? 4.6 : 0), CELLS, P.blocks[b.block]);
+    if (this.dressing && P.hill) { const D = this.dressing; for (const c of D.parked) c.y = this.hy(c.x, c.z); for (const d of D.drains) d.y = this.hy(d.x, d.z); }
+    if (dress) for (const b of P.buildings) dressBits(b, FACADES[b.facade], (b.gy || 0) + KERB + (b.shops ? 4.6 : 0), CELLS, P.blocks[b.block]);
+    // what hangs over the street (city-street.js): the billboards' lamps on the roofs, and the cables, bulbs and lanterns strung across
+    if (this.opts.street) for (const b of P.buildings) {
+      const base = (b.gy || 0) + KERB + (b.shops ? 4.6 : 0), F = FACADES[b.facade];
+      signBits(b, base, F, this.opts.style, this.opts.busy);
+      // (the facade kit's air-con boxes, aerials and tanks: city-facade.js, with what buildBuilding gives it)
+      facadeKit(b, F, null, { base, hole: this.opts.doors ? b.doorway : null, fronts: b.shops ? shopLayout(b).fronts : null, style: this.opts.style, busy: this.opts.busy, bits: b.bits });
+    }
+    // the pavements' clutter (city-clutter.js): clear of the trees, lamps, bins, posts, front doors and the shops' middles
+    if (this.opts.street) {
+      const D = this.dressing, taken = [...P.trees, ...P.lamps, ...(D ? [...D.bins, ...D.posts, ...D.psigns, ...D.poles, ...D.bollards] : [])], stands = [];
+      for (const b of P.buildings) if (b.shops) for (const f of shopLayout(b).fronts) for (const sh of f.shops) stands.push({ x: f.w.ax + f.w.dx * sh.c + f.w.nx * .62, z: f.w.az + f.w.dz * sh.c + f.w.nz * .62 });
+      this.clutter = clutterPlan(P, seed, { style: this.opts.style, busy: this.opts.busy, taken, stands });
+    } else this.clutter = null;
+    this.hangs = this.opts.street ? streetHangs(P, seed, { style: this.opts.style, buildingAt: (x, z) => this.buildingAt(x, z), hy: this.hy, busy: this.opts.busy }) : null;
     yield;
-    const lines = new Mesh(buildPaint(P, this.dressing).geometry(), paintMat()); lines.receiveShadow = true; this.group.add(lines);
-    if (this.dressing?.wires.length) { const q = new Quads(); wires(q, this.dressing.wires); const m = new Mesh(q.geometry(), plainMat()); m.name = 'city wires'; this.group.add(m); }
+    const lines = new Mesh(buildPaint(P, this.dressing, this.opts.street ? (WEAR[this.opts.style] ?? .5) * this.opts.busy : 0).geometry(), paintMat()); lines.receiveShadow = true; this.group.add(lines);
+    const cables = [...(this.dressing?.wires || []), ...(this.hangs?.cables || []), ...(this.hangs?.strings || []).map(s => s.cable)];
+    if (cables.length) { const q = new Quads(); wires(q, cables); const m = new Mesh(q.geometry(), plainMat()); m.name = 'city wires'; this.group.add(m); }
     // parked cars: solid (collide()), in a grid of their own
     this.parked = this.dressing?.parked || []; this.pgrid = new Map();
     for (const c of this.parked) { const ax = Math.abs(Math.sin(c.heading)) > .5, hx = (ax ? c.len : c.wid) / 2, hz = (ax ? c.wid : c.len) / 2; Object.assign(c, { parked: true, x0: c.x - hx, x1: c.x + hx, z0: c.z - hz, z1: c.z + hz }); const k = Math.floor(c.x / 32) + ',' + Math.floor(c.z / 32); if (!this.pgrid.has(k)) this.pgrid.set(k, []); this.pgrid.get(k).push(c); }
     this.parkStyles = parkStyles;
-    if (this.groundPaint) groundMarks(this.groundPaint, P, this.parked, seed);
+    if (this.groundPaint) groundMarks(this.groundPaint, P, this.parked, seed, this.opts.street ? (WEAR[this.opts.style] ?? .5) : 0);
     yield; this.props = yield* this.furnishing();
+    // what the district sells, made by gs.models.generate a piece a frame from now on (update) and set out on its stalls and in front of its shops
+    if (this.waresPlan) {
+      const shops = [];
+      for (const b of P.buildings) if (b.shops) for (const f of shopLayout(b).fronts) for (const s of f.shops) { const x = f.w.ax + f.w.dx * s.c + f.w.nx * .62, z = f.w.az + f.w.dz * s.c + f.w.nz * .62; shops.push({ w: f.w, c: s.c, k: s.k, y: this.hy(x, z) + KERB }); }
+      this.wares = new Wares(this, this.waresPlan, waresSpots(P, this.waresPlan, shops, seed), { material: plainMat() });
+    } else this.wares = null;
     this.doors = this.opts.doors ? new Doors(this.group, P.buildings) : null;   // (every building's front door, shut: city-doors.js)
     this.signals = this.makeSignals(); yield;
     this.cars = new Traffic(this, Math.round(70 * traffic * scale * Math.min(1.6, P.nx * P.nz / 36 + .4)));
     this.people = new People(this, Math.round((this.opts.crowd ? 360 : 110) * people * scale));   // (a crowd costs a few draws however many: busier pavements)
+    if (full != null) this.people.fullMax = Math.max(0, full | 0);   // (how many of the nearest are full people: by the machine otherwise, twenty on a PC or the Ally)
     this.start = at || this.spot('pavement', { rnd: rng(seed + 9) }) || { x: 0, z: 0 };
     yield;
-    for (const c of [...this.chunks.values()].filter(c => Math.hypot(c.x - this.start.x, c.z - this.start.z) < 200)) { this.build(c); if (steps) yield; }
+    for (const c of [...this.chunks.values()].filter(c => Math.hypot(c.x - this.start.x, c.z - this.start.z) < 200)) { if (steps) yield* this.chunkSteps(c); else this.build(c); }   // (a step at a time: a piece of a chunk a step)
     // The far chunks are built as you get near them, and their materials (a facade first seen there)
     // would compile then, mid-round: a stutter. One tiny hidden mesh per material the plan can use lets
     // the view compile them all with the rest before play (HDView.warm / prepare draw hidden things too).
     this.warmers = new Group(); this.warmers.name = 'city shaders';
-    for (const k of kinds) { const m = new Mesh(WARM_GEO(), chunkMat(k, P.style)); m.castShadow = m.receiveShadow = true; m.visible = false; m.frustumCulled = false; this.warmers.add(m); }
+    for (const k of kinds) { const m = new Mesh(WARM_GEO(), k === 'signs' && this.waresPlan ? signsMat(this.waresPlan.names) : chunkMat(k, P.style)); m.castShadow = m.receiveShadow = true; m.visible = false; m.frustumCulled = false; this.warmers.add(m); }
     if (this.opts.walls) { const m = new Mesh(WARM_GEO(), wallMat()); m.receiveShadow = true; m.visible = false; m.frustumCulled = false; this.warmers.add(m); }
     this.group.add(this.warmers);
     this.ears = null; this.hum = null;
+    // a wet night: water running in the gutters, steam out of the drains (city-wet.js; Next Gen views; wet: false keeps it out)
+    this.wetStreet = this.view.placeLamps && this.opts.wet !== false ? new WetStreet(this, this.opts.wet || {}) : null;
     this.applyNight(); this.reset();
+    // what the budget governor may thin before the picture (hd3d.js shed(), on a Next Gen view): the people and the cars (the
+    // main thread's, each by its own time a frame), the far street lamps' lights and the far cars' shadows (the chip's).
+    // (not a big city's districts: gs.city Metro moves those together)
+    this.sheds = shed && !shared && view.shed ? [
+      view.shed('people', { kind: 'cpu', steps: THIN.length - 1, cost: () => Math.max(.01, this.folkMs), set: k => this.people.thin(THIN[k]) }),
+      ...(this.people.crowd ? [view.shed('full people', { kind: 'cpu', steps: 2, cost: () => this.people.fulls.size > 3 ? Math.max(.01, this.folkMs * .5) : 0, set: k => { this.people.fullK = [1, .5, .2][k]; } })] : []),
+      view.shed('traffic', { kind: 'cpu', steps: THIN.length - 1, cost: () => Math.max(.01, this.carMs), set: k => this.cars.thin(THIN[k]) }),
+      view.shed('far lamps', { kind: 'chip', steps: LAMP_REACH.length - 1, cost: () => this.lampsOn && this.night > .05 ? .01 : 0, set: k => { this.lampReach = LAMP_REACH[k]; } }),
+      view.shed('sign lights', { kind: 'chip', steps: SIGN_REACH.length - 1, cost: () => this.lampsOn && this.night > .05 && this.view.lampPool?.gpu ? .012 : 0, set: k => { this.signReach = SIGN_REACH[k]; } }),
+      ...(this.wetStreet?.smoke ? [view.shed('steam', { kind: 'both', steps: 1, cost: () => this.wetStreet.puffs > 0 ? .01 : 0, set: k => { this.wetStreet.steamK = k ? 0 : 1; } })] : []),
+      ...(this.cars.fleet ? [view.shed('far car shadows', { kind: 'chip', steps: 1, set: k => { this.cars.fleet.farShadows(!k); view.shadowsDirty?.(); } })] : []),
+    ] : [];
   }
   /** How far the blocks are kept built now: keep, less while the phone is short of memory (memory.js). */
   keepNow() { const L = memory.level; return this.keep * (L >= 3 ? .45 : L >= 2 ? .65 : L >= 1 ? .85 : 1); }
   /** Resolves when everything a city is made from is in (the simplifier for far shapes): await City.ready() before a screenshot. */
-  static ready({ crowd = true, people = 1 } = {}) { return Promise.all([simplifyReady, crowd && people > 0 ? human.ready(FOLK) : null, loadTrees()]); }
+  static ready({ crowd = true, people = 1 } = {}) { return Promise.all([simplifyReady, crowd && people > 0 ? human.ready(folkOf()) : null, loadTrees()]); }
   /** Cars and people back to the start (call from your game's reset()). */
   reset(focus = this.start) { this.t = 0; this.cars.reset(focus); this.people.reset(focus); this.signalTick(); return this; }
 
@@ -1559,7 +1892,7 @@ export class City {
     // (a plant is a kind for each of its parts: its branches, leaves, moss, cattails... each copy goes in each)
     const partsOf = k => plants.get(k)?.names || [TREE_PROP[k] || 'tree'];
     for (const t of P.trees) for (const n of partsOf(t.kind)) props.add(n, t.x, t.y ?? KERB, t.z, { rot: t.x * 1.7, scale: t.s });
-    for (const r of P.reeds || []) for (const n of hd ? partsOf('reeds') : ['bush']) props.add(n, r.x, KERB, r.z, { rot: r.x * 2.3 + r.z, scale: hd ? r.s : r.s * .45 });
+    for (const r of P.reeds || []) for (const n of hd ? partsOf('reeds') : ['bush']) props.add(n, r.x, this.hy(r.x, r.z) + KERB, r.z, { rot: r.x * 2.3 + r.z, scale: hd ? r.s : r.s * .45 });
     if (P.beach) {
       for (const p of P.beach.parasols) props.add('parasol', p.x, p.y, p.z, { rot: { y: p.rot, x: p.tilt, z: 0 }, color: p.colour });
       for (const p of P.beach.loungers) props.add('lounger', p.x, p.y, p.z, { rot: p.rot, color: p.colour });
@@ -1567,22 +1900,33 @@ export class City {
       for (const p of P.beach.towers) props.add('tower', p.x, p.y, p.z, { rot: p.rot });
     }
     this.lampSpots = [];
-    for (const l of P.lamps) { props.add('lamp', l.x, KERB, l.z, { rot: l.face }); props.add('lamphead', l.x, KERB, l.z, { rot: l.face }); this.lampSpots.push({ x: l.x + Math.cos(l.face) * 1.35, y: KERB + 5.6, z: l.z - Math.sin(l.face) * 1.35, col: '#ffd8a8', i: 0 }); }
+    for (const l of P.lamps) { props.add('lamp', l.x, (l.y || 0) + KERB, l.z, { rot: l.face }); props.add('lamphead', l.x, (l.y || 0) + KERB, l.z, { rot: l.face }); this.lampSpots.push({ x: l.x + Math.cos(l.face) * 1.35, y: (l.y || 0) + KERB + 5.6, z: l.z - Math.sin(l.face) * 1.35, col: '#ffd8a8', i: 0 }); }
     const Dr = this.dressing, count = {};
     for (const b of P.buildings) for (const bit of b.bits) count[bit.kind] = (count[bit.kind] || 0) + 1;
     if (Dr) for (const [name, list] of [['post', Dr.posts], ['bin', Dr.bins], ['bollard', Dr.bollards], ['psign', Dr.psigns], ['upole', Dr.poles]]) count[name] = list.length;
     // the dressing's kinds, only where there are some (each kind is a draw or two)
-    for (const name of ['ac', 'hut', 'vent', 'dish', 'post', 'bin', 'bollard', 'psign', 'upole']) if (count[name]) { furniture(props, name, pm, { capacity: count[name], shadows: name !== 'post' && name !== 'psign' }); yield; }
+    for (const name of ['ac', 'hut', 'vent', 'dish', 'post', 'bin', 'bollard', 'psign', 'upole', 'flood', 'aerial', 'rtank']) if (count[name]) { furniture(props, name, pm, { capacity: count[name], shadows: name !== 'post' && name !== 'psign' && name !== 'flood' }); yield; }
     for (const b of P.buildings) for (const bit of b.bits) props.add(bit.kind, bit.x, bit.y, bit.z, { rot: bit.rot ?? bit.x, scale: bit.s });
-    for (const b of P.benches) props.add('bench', b.x, KERB, b.z, { rot: b.rot });
+    // the pavements' clutter (city-clutter.js): crates, bags, scooters, railings... (plain: on WebGPU in the street's merged draw)
+    if (this.clutter?.length) {
+      const n = {}; for (const c of this.clutter) n[c.kind] = (n[c.kind] || 0) + 1;
+      for (const kind in n) { furniture(props, kind, pm, { capacity: n[kind], shadows: kind !== 'rail' && kind !== 'cone' }); yield; }
+      for (const c of this.clutter) props.add(c.kind, c.x, this.hy(c.x, c.z) + KERB, c.z, c.colour ? { rot: c.rot, color: c.colour } : { rot: c.rot });
+    }
+    // the bulbs and lanterns strung over the street (city-street.js), each its own colour, glowing at night
+    if (this.hangs?.strings.length) {
+      for (const kind of ['bulb', 'lantern']) { const n = this.hangs.strings.reduce((a, s) => a + (s.kind === kind ? s.lights.length : 0), 0); if (n) { furniture(props, kind, hangMat(), { capacity: n, shadows: false }); yield; } }
+      for (const s of this.hangs.strings) for (const l of s.lights) props.add(s.kind, l.x, l.y, l.z, { rot: l.x * 3.1, color: l.col });
+    }
+    for (const b of P.benches) props.add('bench', b.x, (b.y || 0) + KERB, b.z, { rot: b.rot });
     const R = rng(this.seed * 3 + 11);
-    for (const b of P.blocks) if (b.kind === 'build' && R() < .5) props.add('hydrant', b.x0 + 1.2, KERB, b.z0 + 2 + R() * (b.z1 - b.z0 - 4));
+    for (const b of P.blocks) if (b.kind === 'build' && R() < .5) { const hz = b.z0 + 2 + R() * (b.z1 - b.z0 - 4); props.add('hydrant', b.x0 + 1.2, this.hy(b.x0 + 1.2, hz) + KERB, hz); }
     if (Dr) {
-      for (const p of Dr.posts) props.add('post', p.x, KERB, p.z);
-      for (const p of Dr.bins) props.add('bin', p.x, KERB, p.z, { rot: p.rot });
-      for (const p of Dr.bollards) props.add('bollard', p.x, KERB, p.z);
-      for (const p of Dr.psigns) props.add('psign', p.x, KERB, p.z, { rot: p.rot });
-      for (const p of Dr.poles) props.add('upole', p.x, KERB, p.z, { rot: p.rot });
+      for (const p of Dr.posts) props.add('post', p.x, this.hy(p.x, p.z) + KERB, p.z);
+      for (const p of Dr.bins) props.add('bin', p.x, this.hy(p.x, p.z) + KERB, p.z, { rot: p.rot });
+      for (const p of Dr.bollards) props.add('bollard', p.x, this.hy(p.x, p.z) + KERB, p.z);
+      for (const p of Dr.psigns) props.add('psign', p.x, this.hy(p.x, p.z) + KERB, p.z, { rot: p.rot });
+      for (const p of Dr.poles) props.add('upole', p.x, this.hy(p.x, p.z) + KERB, p.z, { rot: p.rot });
       // parked cars: each style a kind for its paint (coloured car by car) and one for the rest, and the glass of those close by (city-cars.js)
       if (this.parked.length) {
         const kinds = parkKinds(props, this.parkStyles, this.parked); yield;
@@ -1599,8 +1943,8 @@ export class City {
     for (const n of P.nodes) if (n.signal) for (const id of P.edges.filter(e => e.b === n.id).map(e => e.id)) {
       const e = P.edges[id], h = e.axis === 'x' ? n.hx : n.hz, rx = -e.dz * sideK, rz = e.dx * sideK, w = e.width / 2 + .7;
       const x = n.x - e.dx * (h + .6) + rx * w, z = n.z - e.dz * (h + .6) + rz * w;
-      this.props.add('signal', x, KERB, z, { rot: Math.atan2(-e.dx, -e.dz) + Math.PI / 2 });
-      list.push({ node: n, axis: e.axis, x: x - e.dx * .2, y: KERB + 4.55, z: z - e.dz * .2, state: '' });
+      this.props.add('signal', x, this.hy(x, z) + KERB, z, { rot: Math.atan2(-e.dx, -e.dz) + Math.PI / 2 });
+      list.push({ node: n, axis: e.axis, x: x - e.dx * .2, y: this.hy(x, z) + KERB + 4.55, z: z - e.dz * .2, state: '' });
     }
     const m = new InstancedMesh(new SphereGeometry(.17, 8, 6), new MeshBasicMaterial({ toneMapped: false }), Math.max(1, list.length));
     m.count = list.length; m.frustumCulled = false; m.instanceColor = new InstancedBufferAttribute(new Float32Array(Math.max(1, list.length) * 3), 3);
@@ -1634,13 +1978,20 @@ export class City {
     for (const name of Object.keys(FACADES)) { const m = MATS.get('f:' + name); if (m) m.emissiveIntensity = k * 1.0; }
     const s = MATS.get('shop'); if (s) s.emissiveIntensity = .3 + k * 1.6;
     const n = MATS.get('neon'); if (n) n.color.setScalar(.5 + k * 3.5);
-    const g = MATS.get('signs'); if (g) g.emissiveIntensity = .15 + k * 2.2;
+    for (const [key, g] of MATS) if (key === 'signs' || key.startsWith('signs:')) g.emissiveIntensity = .15 + k * 2.2;   // (a district's own signs too: city-wares.js)
     if (this.lampGlow) this.lampGlow.emissiveIntensity = k * 5;
+    const ss = MATS.get('streetsigns'); if (ss) ss.emissiveIntensity = .12 + k * 2.4;
+    const hg = MATS.get('hang'); if (hg) hg.color.setScalar(.6 + k * 2.6);
     if (this.standins) this.standins.night = k;
   }
 
   // one chunk's meshes: pavements, parks, buildings (one mesh per material) and the near-only details
-  build(c) {
+  build(c) { if (!c.group) for (const _ of this.chunkSteps(c)); }
+  // the same a piece at a time (a generator that yields after each building, each mesh and each wall's marks), so update()
+  // can make a chunk over several frames within its budget (worker: its big meshes are slimmed in a worker meanwhile, and it
+  // yields WAIT until they are back: only for a caller that comes back next frame): a chunk made whole took 8 to 50 ms in one frame on the build
+  // machine (Rob's plan, step 2: no spikes while the city builds). Nothing is shown until the whole chunk is made.
+  *chunkSteps(c, worker = false) {
     if (c.group) return;
     const P = this.plan, S = P.style, bufs = new Map(), det = new Map();
     const Q = k => { if (!bufs.has(k)) bufs.set(k, new Quads(k.startsWith('f:') || k === 'shop')); return bufs.get(k); }, D = k => { if (!det.has(k)) det.set(k, new Quads()); return det.get(k); };
@@ -1652,26 +2003,49 @@ export class City {
         if (this.dressing) { kerbs(D('plain'), b); blades(D('signs'), this.dressing.blades[b.id]); }
         continue;
       }
-      Q('pave').box(b.x0, -.2, b.z0, b.x1, KERB, b.z1, null, 4);
       const inner = b.kind === 'park' || S.houses ? 'grass' : b.kind === 'plaza' ? 'plaza' : null;
-      if (inner) Q(inner).top(b.x0 + b.sw, b.z0 + b.sw, b.x1 - b.sw, b.z1 - b.sw, KERB + .01, 4);
+      if (P.hill) {   // (on a hill the block's ground climbs with the streets beside it: its top a slope, its sides down to the road)
+        const hy = this.hy, a = hy(b.x0, b.z0), c = hy(b.x0, b.z1); slopedBox(Q('pave'), b.x0, b.z0, b.x1, b.z1, a + KERB, c + KERB, Math.min(a, c) - .4);
+        if (inner) { const i0 = hy(0, b.z0 + b.sw), i1 = hy(0, b.z1 - b.sw); Q(inner).quad([b.x0 + b.sw, i0 + KERB + .01, b.z0 + b.sw], [b.x0 + b.sw, i1 + KERB + .01, b.z1 - b.sw], [b.x1 - b.sw, i1 + KERB + .01, b.z1 - b.sw], [b.x1 - b.sw, i0 + KERB + .01, b.z0 + b.sw], [0, 0, 0, (b.z1 - b.z0) / 4, (b.x1 - b.x0) / 4, (b.z1 - b.z0) / 4, (b.x1 - b.x0) / 4, 0]); }
+      } else {
+        Q('pave').box(b.x0, -.2, b.z0, b.x1, KERB, b.z1, null, 4);
+        if (inner) Q(inner).top(b.x0 + b.sw, b.z0 + b.sw, b.x1 - b.sw, b.z1 - b.sw, KERB + .01, 4);
+      }
       if (this.dressing) { kerbs(D('plain'), b); blades(D('signs'), this.dressing.blades[b.id]); }
     }
-    for (const bl of P.buildings) if (c.blocks.some(b => b.id === bl.block)) buildBuilding(bl, Q, D, this.opts);
-    const matOf = k => chunkMat(k, S);
-    const g = new Group(), d = new Group(); g.name = 'chunk ' + c.key;
+    yield 'ground';
+    for (const bl of P.buildings) if (c.blocks.some(b => b.id === bl.block)) { buildBuilding(bl, Q, D, this.opts); yield 'building'; }
+    const matOf = k => k === 'signs' && this.waresPlan ? signsMat(this.waresPlan.names) : chunkMat(k, S);
+    const g = new Group(), d = new Group(), paint = []; g.name = 'chunk ' + c.key;
     for (const [k, q] of bufs) if (!q.empty) {
-      const m = new Mesh(q.geometry(), matOf(k)); m.castShadow = k !== 'pave' && k !== 'grass' && k !== 'plaza' && k !== 'neon'; m.receiveShadow = k !== 'neon'; m.userData.city = k; m.userData.noRelief = true; g.add(m);   // (no real surface detail made by itself: walls this big, their windows drawn as rooms)
-      if (this.groundPaint && GROUND_KIND[k]) { m.updateMatrixWorld(true); this.groundPaint.add(m, GROUND_KIND[k], { base: k === 'grass' ? climateOf(S).grass : k === 'plaza' ? shade(S.pavement, .85) : S.pavement }); }   // (pavements first: a park or plaza is painted over its block)
+      const m = new Mesh(q.geometry(false), matOf(k)); m.castShadow = k !== 'pave' && k !== 'grass' && k !== 'plaza' && k !== 'neon'; m.receiveShadow = k !== 'neon'; m.userData.city = k; m.userData.noRelief = true; g.add(m);   // (no real surface detail made by itself: walls this big, their windows drawn as rooms)
+      if (this.groundPaint && GROUND_KIND[k]) paint.push([m, k]); yield 'mesh';
     }
-    for (const [k, q] of det) if (!q.empty) { const m = new Mesh(q.geometry(), matOf(k)); m.castShadow = true; m.receiveShadow = true; d.add(m); }
+    for (const [k, q] of det) if (!q.empty) { const m = new Mesh(q.geometry(false), matOf(k)); m.castShadow = true; m.receiveShadow = true; d.add(m); yield 'detail'; }
+    let marks = null;
     if (this.opts.walls) {   // what the street walls wear: posters, tags, damp and grime (city-walls.js)
-      const marks = [], open = (x, z) => !this.buildingAt(x, z), busy = WALL_BUSY[this.opts.style] ?? .6;
-      for (const bl of P.buildings) if (c.blocks.some(b => b.id === bl.block)) { const F = FACADES[bl.facade]; wallMarks(bl, F, ROOM_KINDS[F.kind].win, KERB + (bl.shops ? 4.6 : 0), KERB, this.seed, open, busy, marks); }
-      if (marks.length) { const m = new Mesh(wallGeometry(marks), wallMat()); m.receiveShadow = true; m.name = 'city walls'; d.add(m); }
-      this.wallMarks = (this.wallMarks || 0) + marks.length; c.marks = marks.length;
+      const open = (x, z) => !this.buildingAt(x, z), busy = WALL_BUSY[this.opts.style] ?? .6; marks = [];
+      for (const bl of P.buildings) if (c.blocks.some(b => b.id === bl.block)) { const F = FACADES[bl.facade], base = (bl.gy || 0) + KERB + (bl.shops ? 4.6 : 0); wallMarks(bl, F, ROOM_KINDS[F.kind].win, base, (bl.gy || 0) + KERB, this.seed, open, busy, marks);
+        if (this.opts.street) wearMarks(bl, F, ROOM_KINDS[F.kind].win, base, this.seed, open, (WEAR[this.opts.style] ?? .5) * this.opts.busy, marks);   // (and all the way up: city-walls.js)
+        yield 'marks'; }
+      if (marks.length) { const m = new Mesh(wallGeometry(marks), wallMat()); m.receiveShadow = true; m.name = 'city walls'; d.add(m); yield 'walls'; }
     }
+    // the big meshes slimmed (slim.js) in a worker while this waits a frame at a time, else here one a step
+    const big = [], lists = []; g.add(d); g.traverse(o => { const L = o.isMesh ? slimLists(o.geometry) : null; if (L) { big.push(o.geometry); lists.push(L); } }); g.remove(d);
+    if (lists.length) {
+      let answer = null, failed = !worker || !canRunJob();   // (worker: only update() can wait on one, a frame at a time)
+      if (!failed) runJob('slim', { list: lists.map(L => ({ n: L.n, normal: L.normal?.slice() || null, color: L.color?.slice() || null })) }).then(r => { answer = r; }, () => { failed = true; });
+      while (!answer && !failed) yield WAIT;
+      if (answer) big.forEach((geo, i) => slimPut(geo, answer[i], lists[i].colorSize));
+      else for (const geo of big) { slim(geo); yield 'slim'; }
+    }
+    if (c.group || this.disposed) { g.traverse(o => o.geometry?.dispose()); return; }   // (made whole meanwhile by build(), or the city went)
+    // the ground paint takes the chunk's ground only now that it is shown (pavements first: a park or plaza is painted over its block)
+    for (const [m, k] of paint) { m.updateMatrixWorld(true); this.groundPaint.add(m, GROUND_KIND[k], { base: k === 'grass' ? climateOf(S).grass : k === 'plaza' ? shade(S.pavement, .85) : S.pavement }); }
+    if (marks) { this.wallMarks = (this.wallMarks || 0) + marks.length; c.marks = marks.length; }
     g.add(d); this.group.add(g); c.group = g; c.detail = d;
+    c.lit = []; for (const bl of P.buildings) if (bl.lit?.length && c.blocks.some(b => b.id === bl.block)) for (const l of bl.lit) c.lit.push(l);   // (its neon and signs' lights: signLights)
+    if (this.hangs) for (const s of this.hangs.strings) if (c.blocks.some(b => b.id === s.block)) c.lit.push(s.light);   // (and the strings of bulbs hung from its walls)
     if (c.stand) c.stand.visible = false;
     this.applyNight(); this.view.shadowsDirty?.(); this.view.patchAir?.(true);
   }
@@ -1679,7 +2053,7 @@ export class City {
   unbuild(c) {
     if (!c.group) return;
     c.group.traverse(o => { if (o.isMesh) { this.groundPaint?.remove(o); o.geometry?.dispose(); } });
-    c.group.removeFromParent(); c.group = c.detail = null; this.wallMarks = (this.wallMarks || 0) - (c.marks || 0); c.marks = 0;
+    c.group.removeFromParent(); c.group = c.detail = c.lit = null; this.wallMarks = (this.wallMarks || 0) - (c.marks || 0); c.marks = 0;
     if (c.stand) c.stand.visible = true;
     this.allBuilt = false; this._more = true; this.freed++; this.view.shadowsDirty?.();
   }
@@ -1693,8 +2067,9 @@ export class City {
   update(dt, focus = this.view.cam.position) {
     const f = this._f ||= { x: 0, z: 0 }; f.x = focus.x; f.z = focus.z ?? focus.y; this.t += dt; this.focus = f;
     this.events = this.next; this.next = [];   // (what happened last frame, for the game and the kits: event())
+    if (this.wares && !this.wares.done && !this.wares.failed) this.wares.step();   // (what the district sells, a piece a frame: city-wares.js)
     const sky = this.sky || (this.seeksSky ? this.links.one('sky') : null);
-    if (sky) { this.following = true; this.night = sky.night ?? 0; this.following = false; }
+    if (sky) { this.following = true; this.night = sky.night ?? 0; this.following = false; if (this.glow && sky.fromCity !== this.glow) { sky.fromCity = this.glow; this.glowSky = sky; } }
     // build what's coming into range: nearest first, within about 2.5 ms a frame; and let go of one chunk a frame that is
     // well out of range behind (a little further than it was built at, so a chunk on the line isn't built and freed in turn)
     // (the chunks are looked over again only once the player has gone a few metres, or while some are still to build)
@@ -1702,16 +2077,25 @@ export class City {
     const moved = !was || Math.abs(f.x - was.x) + Math.abs(f.z - was.z) > 3 || was.keep !== keep;
     if (moved || this._more) {
       const want = this.allBuilt && keep === Infinity ? [] : [...this.chunks.values()].filter(c => !c.group && dist(c) < keep).sort((a, b) => dist(a) - dist(b));
-      let made = 0; for (const c of want) { this.build(c); made++; if (performance.now() - t0 > 2.5) break; }
+      // a chunk is made a piece at a time (chunkSteps()), the nearest first, within BUILD_MS a frame, and may take several frames
+      let made = 0, job = this._job;
+      if (job && (job.c.group || !want.includes(job.c))) job = this._job = null;   // (made meanwhile, or no longer wanted)
+      while (performance.now() - t0 < BUILD_MS) {
+        if (!job) { const c = want.find(c => !c.group); if (!c) break; job = this._job = { c, it: this.chunkSteps(c, true) }; }
+        const step = job.it.next();
+        if (step.done) { job = this._job = null; made++; } else if (step.value === WAIT) break;   // (waiting on a worker: again next frame)
+      }
       if (!want.length) this.allBuilt = true;
-      this._more = made < want.length;
+      this._more = !!job || made < want.length;
       if (keep < Infinity) for (const c of this.chunks.values()) if (c.group && dist(c) > keep * 1.2 + 40) { this.unbuild(c); this._more = true; break; }
       for (const c of this.chunks.values()) if (c.detail) c.detail.visible = Math.hypot(c.x - f.x, c.z - f.z) < this.detail;
       if (moved) this._seenAt = { x: f.x, z: f.z, keep };
     }
-    this.cars.update(dt, f, this.t); this.people.update(dt, f, this.t);
+    // (each timed, for the budget governor: which of the two to thin first when the main thread holds the frames up)
+    const c0 = performance.now(); this.cars.update(dt, f, this.t); const c1 = performance.now(); this.people.update(dt, f, this.t); const c2 = performance.now();
     if (this.bodies) this.solidSync();   // (the bodies of the nearest cars and people, after city.solid(world))
-    this.cars.draw(this.night, dt); this.people.draw(dt); this.signalTick();
+    const c3 = performance.now(); this.cars.draw(this.night, dt); const c4 = performance.now(); this.people.draw(dt); const c5 = performance.now(); this.signalTick();
+    this.carMs += (c1 - c0 + c4 - c3 - this.carMs) * .05; this.folkMs += (c2 - c1 + c5 - c4 - this.folkMs) * .05;
     this.parkGlass?.update(this.view.cam.position); this.doors?.update(dt);
     if (this.lampsOn === 'shared') this.lampList(f);   // (a big city's districts: the big city lights the nearest of all of them)
     else if (this.lampsOn && this.view.placeLamps && (this.night > .05 || this.indoor?.length)) {
@@ -1719,25 +2103,49 @@ export class City {
       const near = this._near ||= []; near.length = 0;
       if (this.indoor?.length) for (let i = 0; i < this.indoor.length; i++) near.push(this.indoor[i]);
       if (this.night > .05) {
-        const spots = this.lampSpots, k = this.night * 9;
-        for (let i = 0; i < spots.length; i++) { const s = spots[i]; if (Math.abs(s.x - f.x) < 70 && Math.abs(s.z - f.z) < 70) { s.i = k; near.push(s); } }
+        const spots = this.lampSpots, k = this.night * 9, R = this.lampsOut();
+        for (let i = 0; i < spots.length; i++) { const s = spots[i]; if (Math.abs(s.x - f.x) < R && Math.abs(s.z - f.z) < R) { s.i = k; near.push(s); } }
         const F = this.cars.fleet;
         if (F?.close.size) { const hl = F.headlamps(this.night, this._hl ||= []); for (let i = 0; i < hl.length; i++) near.push(hl[i]); }
+        this.signLights(f, near);
       }
       this.view.placeLamps(near, f.x, 2, f.z, this.t);
     } else if (this.view.lamps?.length) for (const l of this.view.lamps) l.intensity = 0;
     if (this.soundOn) this.listen(dt, f); else if (this.hum) { this.hum.stop(); this.hum = null; }
     if (!this.sharedPaint && this.groundPaint && this.view._groundPaint !== this.groundPaint) this.groundPaint.update(this.view.cam.position);   // (a shared one is moved by whoever shares it)
-    this.far?.update(this.night);
+    this.far?.update(this.night, dt);
+    this.wetStreet?.update(dt, f);
     this.sea?.update(dt, this.view.cam.position);
     this.plantTick?.(null, this.view.scene);   // (the palms' fronds sway on the plants' clock)
     return this;
   }
   // the street lamps near the player and the headlights of the cars drawn whole, lit by the night (for a big city to place)
+  /** How far out to list lamps (or signs, with their own reach): further while every lamp lights the scene (view.lampsFar), unless the governor has thinned them. */
+  lampsOut(R = this.lampReach ?? 70, full = LAMP_REACH[0]) { const far = this.view.lampsFar || 0; return R >= full && far > R ? far : R; }
   lampList(f, out = this._lamps ||= []) {
     out.length = 0; if (this.night <= .05) return out;
-    for (const s of this.lampSpots) if (Math.abs(s.x - f.x) < 70 && Math.abs(s.z - f.z) < 70) { s.i = this.night * 9; out.push(s); }
+    const R = this.lampsOut(); for (const s of this.lampSpots) if (Math.abs(s.x - f.x) < R && Math.abs(s.z - f.z) < R) { s.i = this.night * 9; out.push(s); }
     const F = this.cars.fleet; if (F?.close.size) for (const l of F.headlamps(this.night, this._hl ||= [])) out.push(l);
+    this.signLights(f, out);
+    return out;
+  }
+  /** The weather the city is out in: the game's gs.sky Weather (links.js), or null. */
+  weather() { return this.opts.weather || this.links?.one('weather') || null; }
+  /**
+   * Every neon tube and lit shop sign within signReach (35 m) of the player as a lamp spot (out: the frame's list): a tube light
+   * along each tube, a glowing rect on each sign's face. Only on WebGPU, where the lights are clustered (8 times the lamps for
+   * about the cost) and tubes and signs light as their shapes: there the nearest lamps still come first (a sign ranks as a lamp
+   * 1.4 times as far off). On WebGL, with its few lights, the signs only glow, as before (signs: false: there too).
+   */
+  signLights(f, out) {
+    const R = this.lampsOut(this.signReach ?? 35, SIGN_REACH[0]), gpu = this.view.lampPool?.gpu; if (!(R > 0) || this.night <= .05 || (!gpu && this.opts.signs !== true) || this.opts.signs === false) return out;
+    const k = this.night, R2 = R * R;
+    for (const c of this.chunks.values()) {
+      const L = c.lit; if (!L?.length || Math.abs(c.x - f.x) > R + 70 || Math.abs(c.z - f.z) > R + 70) continue;
+      for (let i = 0; i < L.length; i++) { const s = L[i], dx = s.x - f.x, dz = s.z - f.z; if (dx * dx + dz * dz > R2 && !s.tube) continue;
+        if (s.tube) { const mx = (s.x + s.tube[0]) / 2 - f.x, mz = (s.z + s.tube[2]) / 2 - f.z; if (mx * mx + mz * mz > R2 * 1.5) continue; }
+        s.i = (s.kind === 'sign' ? 3.2 : 2.4) * (s.k ?? 1) * k; s.rank = 1.96; out.push(s); }
+    }
     return out;
   }
   /**
@@ -1786,13 +2194,65 @@ export class City {
     for (let gx = Math.floor((x - r) / c); gx <= Math.floor((x + r) / c); gx++) for (let gz = Math.floor((z - r) / c); gz <= Math.floor((z + r) / c); gz++) for (const b of this.grid.get(gx + ',' + gz) || []) out.add(b);
     return out;
   }
+  /**
+   * The things near x, z (within r metres, 4) a hold can be finished on (gs.fight Finishes: new Finishes((x, z, r) =>
+   * city.finishSpots(x, z, r)) for Melee's finishes): bins, lamp posts and the poles of the street, benches, parked cars
+   * (the side towards x, z) and the walls of buildings (the nearest point of each, its face out). Each { x, z, kind, face, y };
+   * the street's are the same objects every time, so one a finish has taken stays taken.
+   */
+  finishSpots(x, z, r = 4) {
+    const P = this.plan, Dr = this.dressing, out = [];
+    const hy = this.hy, things = this._finish ||= [
+      ...(Dr?.bins || []).map(b => ({ x: b.x, z: b.z, y: hy(b.x, b.z) + KERB, kind: 'bin' })), ...P.lamps.map(l => ({ x: l.x, z: l.z, y: hy(l.x, l.z) + KERB, kind: 'post' })),
+      ...(Dr?.poles || []).map(l => ({ x: l.x, z: l.z, y: hy(l.x, l.z) + KERB, kind: 'post' })), ...P.benches.map(b => ({ x: b.x, z: b.z, y: hy(b.x, b.z) + KERB, kind: 'bench' })),
+    ];
+    for (const t of things) if (Math.abs(t.x - x) < r && Math.abs(t.z - z) < r) out.push(t);
+    for (const c of this.parked) if (Math.abs(c.x - x) < r + 2 && Math.abs(c.z - z) < r + 2) {
+      const sx = Math.cos(c.heading), sz = -Math.sin(c.heading), side = (x - c.x) * sx + (z - c.z) * sz >= 0 ? 1 : -1;   // (the side towards x, z)
+      const s = (c.finish ||= [{ kind: 'car', y: c.y || 0 }, { kind: 'car', y: c.y || 0 }])[side > 0 ? 0 : 1];
+      s.x = c.x + sx * side * c.wid * .5; s.z = c.z + sz * side * c.wid * .5; s.face = Math.atan2(sx * side, sz * side); out.push(s);
+    }
+    for (const b of this.near(x, z, r)) {
+      const px = Math.max(b.x0, Math.min(b.x1, x)), pz = Math.max(b.z0, Math.min(b.z1, z)), dx = x - px, dz = z - pz;
+      if (!dx && !dz) continue; if (Math.hypot(dx, dz) > r) continue;
+      out.push({ x: px, z: pz, y: hy(px, pz) + KERB, kind: 'wall', face: Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? Math.PI / 2 : -Math.PI / 2) : (dz > 0 ? 0 : Math.PI) });
+    }
+    return out;
+  }
+  /**
+   * What is in the way of someone running through the streets near x, z (gs.climb Runner and Flee's things), as boxes
+   * { x, z, w, d, h, y0, turn, kind }: bins and benches to vault, parked cars to slide across or climb, lamp posts and the
+   * street's poles to go round, and the buildings (walls too high to cross). Kerbs are left to the walker's own stride.
+   */
+  runThings(x, z, r = 8) {
+    const P = this.plan, Dr = this.dressing, out = [];
+    const things = this._run ||= [   // (heights above the ground under each, as Runner takes them: on a hillside too)
+      ...(Dr?.bins || []).map(b => ({ x: b.x, z: b.z, w: .6, d: .6, h: KERB + .94, y0: 0, turn: 0, kind: 'bin' })),
+      ...P.benches.map(b => ({ x: b.x, z: b.z, w: 1.8, d: .55, h: KERB + .8, y0: 0, turn: b.rot || 0, kind: 'bench' })),
+      ...P.lamps.map(l => ({ x: l.x, z: l.z, w: .3, d: .3, h: 6, y0: 0, turn: 0, kind: 'post' })),
+      ...(Dr?.poles || []).map(l => ({ x: l.x, z: l.z, w: .25, d: .25, h: 3, y0: 0, turn: 0, kind: 'post' })),
+    ];
+    for (const t of things) if (Math.abs(t.x - x) < r && Math.abs(t.z - z) < r) out.push(t);
+    for (const c of this.parked) if (Math.abs(c.x - x) < r + 2.5 && Math.abs(c.z - z) < r + 2.5) out.push(c.run ||= { x: c.x, z: c.z, w: c.wid, d: c.len, h: (c.y || 0) - this.hy(c.x, c.z) + 1.45, y0: 0, turn: c.heading, kind: 'car', car: c });
+    for (const b of this.near(x, z, r)) out.push(b.run ||= { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2, w: b.x1 - b.x0, d: b.z1 - b.z0, h: b.h - (b.gy || 0), y0: 0, turn: 0, kind: 'building' });
+    return out;
+  }
+  /**
+   * Things lying about the streets to fight with (gs.fight Weapons: for (const w of city.streetWeapons()) weapons.add(w.kind,
+   * w.x, w.z)): a plank, a pipe, a lid or a broom beside some of the bins, the same each time for a seed. share: of the bins (.35).
+   */
+  streetWeapons({ share = .35, seed = this.seed } = {}) {
+    const R = rng(seed * 7 + 29), K = ['plank', 'pipe', 'lid', 'broom', 'plank', 'bat'], out = [];
+    for (const b of this.dressing?.bins || []) { if (R() > share) { R(); continue; } const a = R() * Math.PI * 2; out.push({ kind: K[R() * K.length | 0], x: b.x + Math.cos(a) * .55, z: b.z + Math.sin(a) * .55, y: KERB, turn: a }); }
+    return out;
+  }
   /** The building standing at x, z (or null). */
   buildingAt(x, z) { for (const b of this.near(x, z)) if (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) return b; return null; }
   /** Height of the ground at x, z: 0 on the road, the kerb height on pavements, parks and plazas, a roof's top on a building. */
   ground(x, z) {
     const b = this.buildingAt(x, z); if (b) return b.h;
-    for (const k of this.plan.blocks) if (x >= k.x0 && x <= k.x1 && z >= k.z0 && z <= k.z1) return KERB;
-    return 0;
+    for (const k of this.plan.blocks) if (x >= k.x0 && x <= k.x1 && z >= k.z0 && z <= k.z1) return this.hy(x, z) + KERB;
+    return this.hy(x, z);
   }
   /**
    * Pushes a circle (p: { x, z } or a Vector3 using x and z; radius r) out of the buildings and the parked
@@ -1837,7 +2297,8 @@ export class City {
       const x = from.x + d.x * t, z = from.z + d.z * t;
       for (const b of this.near(x, z, this.cell * .5)) {
         if (seen.has(b)) continue; seen.add(b);
-        for (const part of b.parts) {
+        for (let pi = 0, np = b.parts.length, nc = b.covers?.length || 0; pi < np + nc; pi++) {
+          const part = pi < np ? b.parts[pi] : b.covers[pi - np];   // (its walls, then its awnings: under one the pavement stays dry)
           let t0 = 0, t1 = far, n = null;
           for (const [o, v, lo, hi, nn] of [[from.x, d.x, part.x0, part.x1, 'x'], [from.y, d.y, part.y0 - .2, part.y1, 'y'], [from.z, d.z, part.z0, part.z1, 'z']]) {
             if (Math.abs(v) < 1e-9) { if (o < lo || o > hi) { t0 = Infinity; break; } continue; }
@@ -1909,6 +2370,12 @@ export class City {
    * The buildings as boxes { x0, x1, z0, z1, y0, y1 } (world metres), for occlusion culling: what
    * sits fully behind them needn't be drawn. near / r: only the boxes within r metres of a point.
    */
+  /** The city's shapes for the view's distance field (gs.hd v.fieldShapes): its buildings and its far stand-ins as boxes. */
+  fieldBoxes() { return this._fieldB ||= fieldBoxesOf([this.plan], [this.far]); }
+  get fieldRev() { return 1; }
+  /** The ground's height under the field (a hillside's climb), and its colour. */
+  fieldGround(x, z) { return this.hy(x, z); }
+  get fieldGroundColour() { return this._fieldG ||= new Color(this.plan.style.ground || '#3b3d40'); }
   occluders(near = null, r = Infinity) {
     const out = [];
     for (const b of this.plan.buildings) {
@@ -2126,17 +2593,21 @@ export class City {
   }
   /** Takes the city out of the scene and frees its meshes (the shared textures stay for the next city). */
   dispose() {
+    if (this.glowSky?.fromCity === this.glow) this.glowSky.fromCity = null;
+    if (this.shapesOn) { this.view.fieldShapes(this, false); this.shapesOn = false; }
+    this.disposed = true; this._job = null; for (const h of this.sheds || []) h.remove(); this.sheds = [];
     const hits = this.bodies?.world?.hits, h = hits ? hits.indexOf(this._onHit) : -1; if (h >= 0) hits.splice(h, 1);
     if (this.sharedPaint && this.group) this.group.traverse(o => { if (o.isMesh) this.sharedPaint.remove(o); });
     for (const t of [...(this.solids || []), ...(this.bodies?.cars || []), ...(this.bodies?.people || [])]) t?.remove?.(); this.solids = null; this.bodies = null;
-    this.hum?.stop(); this.hum = null; this.props?.clear(); if (!this.opts?.shared) this.water?.dispose(); this.sea?.dispose(); this.sea = null; this.doors?.dispose(); this.cars?.fleet?.dispose(); this.parkGlass?.dispose(); (this.sharedPaint ? null : this.groundPaint)?.dispose(); this.far?.dispose(); this.standins?.dispose(); if (this.people?.ownCrowd) this.people.crowd?.dispose(); else for (const m of this.people?.members || []) this.people.crowd?.remove(m);
+    this.wetStreet?.dispose(); this.wetStreet = null;
+    this.hum?.stop(); this.hum = null; this.props?.clear(); if (!this.opts?.shared) this.water?.dispose(); this.sea?.dispose(); this.sea = null; this.doors?.dispose(); this.cars?.fleet?.dispose(); this.parkGlass?.dispose(); (this.sharedPaint ? null : this.groundPaint)?.dispose(); this.far?.dispose(); this.standins?.dispose(); if (this.people?.ownCrowd) this.people.crowd?.dispose(); else for (const m of [...this.people?.members || [], ...this.people?.hawks || []]) this.people.crowd?.remove(m); this.people?.brollies?.dispose();
     if (!this.group) return;   // (one let go before it was made at all: gs.city Metro.switchTo)
     this.group.removeFromParent();
     this.group.traverse(o => { if (o.isMesh || o.isInstancedMesh) o.geometry?.dispose(); });
     if (this.view.lamps) for (const l of this.view.lamps) l.intensity = 0;
   }
 }
-City.folk = FOLK;
+Object.defineProperty(City, 'folk', { get: folkOf });   // (the options the city's people are made from)
 const norm = (x, z) => { const l = Math.hypot(x, z) || 1; return { x: x / l, z: z / l }; };
 
 // per-frame work, timed while the frame lab is open (prof.js)
@@ -2148,5 +2619,7 @@ export { Metro, metroPlan } from './city-metro.js';
 export { Gps } from './city-gps.js';
 // the police and the wanted level (city-police.js)
 export { Wanted, CRIMES, TACTICS } from './city-police.js';
+// stunts between cars: a leap from yours onto one alongside, and shoving one off the road (city-stunts.js)
+export { Hijack, Ram } from './city-stunts.js';
 // rooms behind the doors: shops, diners, bars, homes, lobbies and warehouses to walk into (city-inside.js)
 export { Interiors, roomPlan, roomKind, INSIDE_KINDS, ROOM_PEOPLE } from './city-inside.js';

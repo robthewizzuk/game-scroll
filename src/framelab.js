@@ -73,8 +73,8 @@ const shots = [];         // pictures for the report: { kind, title, notes, imag
 const C = { progs: -1, tex: -1, heap: 0, tier: null, res: null, rw: 0, id: '', state: '', resizeAt: -1e9, hiddenAt: -1e9, gpuProgs: -1 };
 let pend = [];            // causes collected since the last picture
 
-let HD = null, hdLoading = null;
-const loadHD = () => hdLoading ||= import('./kit/hd3d.js').then(m => { HD = m.HD; }).catch(() => {});
+let HD = null, hdLoading = null, hdKit = null;
+const loadHD = () => hdLoading ||= import('./kit/hd3d.js').then(m => { HD = m.HD; hdKit = m; }).catch(() => {});
 
 /* ---------- phone readings every 2 s ---------- */
 const PROBE = new Float64Array(2048); let probeBest = Infinity;
@@ -97,6 +97,16 @@ function sample() {
   samples.push(s); if (samples.length > 300) samples.shift();
   if (rec) rec.samples.push(s);
 }
+// How big the 3D view's triangles are on the screen as a recording ends (kit/tri-size.js): after its last frame, as
+// the first walk works out the shapes' boxes (tens of ms in a big scene)
+function smallTris(R) {
+  if (!HD || !is3D(UI.s?.def)) return;   // (the last 3D view could be a game played before this one)
+  const v = hdKit?.labView?.(); if (!v?.scene || !v.cam || !HD.info.rh) return;
+  try { const r = triKit?.triSizes(v.scene, v.cam, HD.info.rh); if (r?.tris) { R.tri = r; R.triText = triKit.triSizesText(r); } } catch (_) { /* (a view taken down mid-walk: no reading) */ }
+}
+// (loaded as the lab opens, not with the 3D kit: its code and its timing stay as they were)
+let triKit = null;
+const loadTri = () => import('./kit/tri-size.js').then(m => { triKit = m; }).catch(() => {});
 const heapMB = () => performance.memory ? r1(performance.memory.usedJSHeapSize / 1048576) : null;
 
 /* ---------- long animation frames (which script held the frame) ---------- */
@@ -278,7 +288,7 @@ function startRec(s) {
   rec.off0 = HD?.steps && is3D(s?.def) ? { ...HD.steps.off } : null;   // (3D games only: the quality steps are the 3D kit's)
 }
 function stopRec() {
-  if (!rec) return; rec.t1 = performance.now(); rec.nw1 = { ...NOWAIT_STATS }; rec.cfg.push(config(UI.s)); keepSteps(rec); lastRec = rec; rec = null;
+  if (!rec) return; rec.t1 = performance.now(); rec.nw1 = { ...NOWAIT_STATS }; rec.cfg.push(config(UI.s)); keepSteps(rec); smallTris(rec); lastRec = rec; rec = null;
   UI.render?.(); UI.flash?.('Recorded. Report shares it, Copy puts a summary on the clipboard.');
 }
 let lastRec = null;
@@ -614,6 +624,7 @@ export function summary(R = lastRec) {
     cpuLine(R),
     sysLine(R),
     chipLine(R),
+    R.triText || '',
     stepsLine(R),
     memLine(S),
     energyLine(S, m),
@@ -889,7 +900,7 @@ let api = null;
 /** Turns the lab on. ctx.active() is the card on screen; returns the hooks the feed calls. */
 export function openLab(ctx = {}) {
   if (api) return api;
-  store.set(KEY, true); PROF.on = true; take(); panel(); obs = observe(); sampler = setInterval(sample, 2000); setTimeout(sample, 300); pace('lab', 1000);
+  store.set(KEY, true); PROF.on = true; take(); loadTri(); panel(); obs = observe(); sampler = setInterval(sample, 2000); setTimeout(sample, 300); pace('lab', 1000);
   addEventListener('resize', onResize); document.addEventListener('visibilitychange', onVis);
   raf = requestAnimationFrame(loop);
   api = {

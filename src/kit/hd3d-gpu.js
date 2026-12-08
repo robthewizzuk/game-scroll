@@ -24,15 +24,17 @@ import { lut3D } from 'three/examples/jsm/tsl/display/Lut3DNode.js';
 import { tslOps } from './models/ops.js';
 import { gpuCull, gpuCullFits, fewerLists } from './props-gpu.js';
 import { FADE } from './lod-fade.js';
+import { ATLAS, atlasNode } from './models/bake-atlas.js';
 export { fadeTwin } from './lod-fade-gpu.js';
 import { OCC_LAYER, copiesPad } from './occlude.js';
 import { sendUsed } from './gpu.js';
 import { ORIGIN } from './origin.js';
 import { built } from './prof.js';
 import { FROND } from './looks.js';
+import { gratingLook } from './hd3d-gpu-grating.js';
 import { SkyGpu, SKY, skyAt, cloudShadeAt, knee, cloudKnee } from './hd3d-gpu-sky.js';
 export { SKY };
-import { eachShown, listPipeline, RIDE } from './scene-list.js';
+import { eachShown, listPipeline, RIDE, BODY_LAYER } from './scene-list.js';
 import { sendEarly } from './submit.js';
 import { fwdDepth, noDepth } from './depth-gpu.js';
 import { stillRenderer } from './still.js';
@@ -44,7 +46,7 @@ import { seeded } from './models/materials.js';
 import { compileGraph, graphMeta } from './models/graph.js';
 import { oitPass } from 'three/examples/jsm/tsl/display/OITPassNode.js';
 import { dropsNode, DROPS_N } from './lens-drops.js';
-import { BLOOM, bloomOver, flareGhosts, STREAK_TAPS } from './bloom.js';
+import { BLOOM, bloomOver, flareGhosts, STREAK_TAPS, starNode, starHot } from './bloom.js';
 import { SeaFFT } from './sea-gpu.js';
 import { ssgi } from 'three/examples/jsm/tsl/display/SSGINode.js';
 import { vxgi } from 'three/examples/jsm/lighting/vxgi/VXGINode.js';
@@ -80,6 +82,7 @@ export function bounceGrid(w, h, d, nx, ny, nz) {
   return g;
 }
 export { bakeProbe };   // v.bakeLight() on this renderer
+export { fits as mergeFits, mergedProps, MERGE } from './props-merge.js';   // many kinds of gs.props in one draw a view (HD.gpuMerge)
 export { FarWorld } from './hd3d-gpu-far.js';   // v.farWorld: the far world drawn into pictures round the camera
 export { Mirror } from './hd3d-gpu-mirror.js';   // v.mirror(): the puddle mirror
 import { mirrorLight } from './hd3d-gpu-mirror.js';
@@ -96,6 +99,9 @@ import { KitLampsNode } from './lamps-gpu.js';
 export { lampAtlas, drawSlot, dropAtlas, lampAtlasInfo } from './lamps-gpu.js';
 import { sunMaskAt, sunMask, gasSunAt, BUSY } from './sunmask-gpu.js';
 export { BUSY, sunMaskOn, sunMaskOwner, sunCaps, sunMaskInfo, farTiles, farTilesOff, farTilesInfo, sunGas, gasSunAt } from './sunmask-gpu.js';
+// a distance field of the level round the camera (v.distanceField: field.js, field-gpu.js)
+import { fieldAO } from './field-gpu.js';
+export { FieldGpu, FieldTracer, fieldOff } from './field-gpu.js';
 import { denoise } from 'three/examples/jsm/tsl/display/DenoiseNode.js';
 import { SimplexNoise } from 'three/examples/jsm/math/SimplexNoise.js';
 import { fxaa } from 'three/examples/jsm/tsl/display/FXAANode.js';
@@ -107,6 +113,7 @@ import { groundPaintLook } from './ground-paint-gpu.js';
 import { reliefLook, sinkLook } from './ground-relief-gpu.js';
 export { groundPaintRender } from './ground-paint-gpu.js';
 import { SpreadFrame, SpreadNode, ownFrames } from './hd3d-gpu-spread.js';
+import { CascadesNode } from './hd3d-gpu-cascades.js';
 import { LensNode } from './hd3d-gpu-lens.js';
 import { sdfLook, fxPlan, fxStages, fxFrame, fxDispose, reflMRT, reflStage, reflFrame, reflDispose, bakeProbe } from './hd3d-gpu-fx.js';
 // Ray traced reflections (hd3d-gpu-trace.js) load the first time a view wants them (something marked shiny on
@@ -146,6 +153,9 @@ export function envFrom(r, scene, { size = 256, blur = .03 } = {}) {
   return pm.fromScene(scene, blur, .1, ENV_FAR, { size });
 }
 
+// The light a real face's skin scatters (FleshModel.finish), for the screen's pass that carries it on under the skin (skinStage), and
+// whether that pass is on this frame (a uniform: the pre-integrated reach is cut back while it is, without building the material again)
+const SKIN_DIFF = TSL.property('vec3', 'gsSkinDiff'), SKIN_SCATTER = uniform(0);
 // Light through thin flesh (pbr's sss with `thin`: a person's skin). Two things on top of the usual light, both only where the
 // mesh says it is thin (F.thin 0..1, measured when it was sculpted): the far side lit, glowing through wherever you look from
 // (an ear with the sun behind it), and three's own term, brighter still seen straight against the light.
@@ -153,6 +163,8 @@ export function envFrom(r, scene, { size = 256, blur = .03 } = {}) {
 // the skull is behind an ear, and a shadow map is too coarse to tell an ear from the head a centimetre behind it).
 class FleshModel extends PhysicalLightingModel {
   constructor(m, F) { super(m.useClearcoat, m.useSheen, m.useIridescence, m.useAnisotropy, m.useTransmission, m.useDispersion); this.F = F; }
+  // (real skin: the light it scatters, direct and from round about, left for the screen's pass that carries it on under the skin, skinStage)
+  finish(builder) { super.finish(builder); if (this.F.skin) { const R = builder.context.reflectedLight; SKIN_DIFF.assign(R.directDiffuse.add(R.indirectDiffuse)); } }
   direct(input, builder) {
     const { lightDirection, lightColor, reflectedLight } = input, F = this.F;
     if (input.lightNode?.light?.userData.gsFill) {   // (HDView.faceLight: a film crew's fill lights skin softly, as a big source does, and puts no shine
@@ -178,7 +190,7 @@ class FleshModel extends PhysicalLightingModel {
   skin({ lightDirection: L, lightColor, reflectedLight }) {
     const F = this.F, nG = normalViewGeometry, lg = nG.dot(L), ld = normalView.dot(L), nl = vec3(lg, mix(lg, ld, .45), ld);
     const curve = length(fwidth(nG)).div(max(length(fwidth(positionView)), 1e-6));   // (1 / metres: a nose's tip is about 150, a cheek 20)
-    const w = vec3(.62, .27, .14).mul(curve.mul(.02).clamp(.35, 1)).mul(F.wrap);
+    const w = vec3(.62, .27, .14).mul(curve.mul(.02).clamp(.35, 1)).mul(F.wrap).mul(SKIN_SCATTER.mul(-.55).add(1));   // (less where skinStage carries the light on itself)
     const d = nl.add(w).div(w.add(1)).saturate(), lit = pow(d, w.add(1));   // (lit side as Lambert's; the reach past the edge in a tail, red's longest)
     const H = L.add(positionViewDirection).normalize(), fr = F_Schlick({ f0: specularColor, f90: specularF90, dotVH: positionViewDirection.dot(H).saturate() });
     reflectedLight.directDiffuse.addAssign(lit.mul(lightColor).mul(BRDF_Lambert({ diffuseColor: diffuseContribution })).mul(fr.oneMinus()));
@@ -203,10 +215,13 @@ class FleshModel extends PhysicalLightingModel {
 const HAIR_F0 = ((1 - 1.55) / (1 + 1.55)) ** 2, HAIR_ROUGH = .34, HAIR_SHIFT = .035;
 const hairF = c => float(HAIR_F0).add(float(1 - HAIR_F0).mul(pow(float(1).sub(c).max(0), 5)));
 const hairM = (b, th) => TSL.exp(th.mul(th).mul(-.5).div(b.mul(b))).div(b.mul(Math.sqrt(2 * Math.PI)));
+// (T: the way the hair runs, root to tip, in the view's space, where the mesh has no tangents of its own: the sculpted body, hairBody below.
+// spec: how strong the white glint R is: Unreal's Specular .5 times 2. It had been multiplied by the material's own reflectance of a few
+// hundredths as well, on top of the fibre's Fresnel in R itself, so there was no white glint at all and hair read as matte wool)
 class HairModel extends PhysicalLightingModel {
-  constructor(m) { super(false, false, false, false, false, false); }
+  constructor(m, T = null, spec = 1) { super(false, false, false, false, false, false); this.T = T; this.spec = spec; }
   direct({ lightDirection: L, lightColor, reflectedLight }) {
-    const t0 = TSL.tangentView, T = t0.div(max(length(t0), 1e-6)), N = normalView, V = positionViewDirection;   // (guarded: a nought-long way would be NaN, and one NaN pixel blooms over the frame)
+    const t0 = this.T || TSL.tangentView, T = t0.div(max(length(t0), 1e-6)), N = normalView, V = positionViewDirection;   // (guarded: a nought-long way would be NaN, and one NaN pixel blooms over the frame)
     const nl = dot(N, L), col = diffuseContribution.max(1e-4);
     // (the side of the head away from the light is in the shade of the head, whichever way a strand there runs)
     const side = nl.add(.35).div(1.35).saturate();
@@ -223,7 +238,7 @@ class HairModel extends PhysicalLightingModel {
     const fTRT = hairF(cD.mul(.5)), TRT = TSL.exp2(logC.mul(float(.8).div(cD))).mul(hairM(float(r2 * 2), sum.sub(HAIR_SHIFT * 4))).mul(TSL.exp(cP.mul(17).sub(16.78))).mul(float(1).sub(fTRT).pow(2).mul(fTRT));
     // (light from behind reaches through the hair at its outline, where the head does not stand in its way)
     const back = nl.negate().add(.2).saturate().mul(VoL.negate().saturate());
-    reflectedLight.directSpecular.addAssign(lightColor.mul(specularColor.mul(R).mul(side).add(TRT.mul(side).mul(1.4)).add(TT.mul(mix(side, float(1), back)).mul(2.2))));
+    reflectedLight.directSpecular.addAssign(lightColor.mul(R.mul(this.spec).mul(side).add(TRT.mul(side).mul(1.4)).add(TT.mul(mix(side, float(1), back)).mul(2.2))));
     // (scattered on through many fibres: soft, and deeper in colour where the light has gone further through the hair)
     const kk = float(1).sub(TSL.abs(sL)), wrap = dot(N, L).add(1).div(4).saturate(), lum = TSL.log2(TSL.luminance(col).max(1e-4));
     const tint = TSL.exp2(logC.sub(lum).mul(float(1).sub(side).mul(.8)));
@@ -327,7 +342,21 @@ export const gpuMaterials = {
         // (and less of it where the skin is dry, and where the pores are too small to see: a pore's hollow shines little, so as they blur into
         // the surface it is their average that shows, a duller sheen. Kept at full strength, a dark face read as plastic, one smooth sheen)
         m.specularIntensityNode = D.g.mul(.4).add(.72).mul(float(1).sub(spread.div(.18).mul(.25)));
+        // blood in the face (human-face.js gsFlush: x a blush, y hard work, z fear): redder where small vessels lie near the surface and fill
+        // first, the cheeks, the nose, the ears (the thin parts), the chin and the forehead; after hard work the whole face a little, and the
+        // forehead and nose shine with sweat; pale, less red all over. Where on the face from the paint's own coordinates (human-paint.js faceUV; faceSpan: its x1, y0, y1)
+        const fl = uniform(new Vector4()).onObjectUpdate(({ object }) => lookOf(object)?.gsFlush ?? NO_WRINKLE);
+        const SPAN = gm.userData.faceSpan || [.08, -.125, .085], fx = u1.x.mul(SPAN[0]), fy = u1.y.mul(SPAN[2] - SPAN[1]).add(SPAN[1]), blob = (cx, cy, r) => exp(fx.sub(cx).mul(fx.sub(cx)).add(fy.sub(cy).mul(fy.sub(cy))).div(-r * r));
+        const cheek = blob(.036, -.032, .02), nose = blob(0, -.036, .012), chin = blob(0, -.1, .016), ears = smoothstep(.3, .7, at.x).mul(select(u1.x.greaterThan(.99), float(1), float(0))).mul(smoothstep(-.07, -.05, fy)).mul(smoothstep(.05, .03, fy));   // (thin, at the side, as high as the face: not a thin finger)
+        const brow = smoothstep(.02, .04, fy).mul(smoothstep(.085, .07, fy)).mul(smoothstep(.06, .04, fx));
+        const red = fl.x.mul(cheek.add(nose.mul(.6)).add(ears.mul(.8)).add(chin.mul(.3)).add(brow.mul(.25)))
+          .add(fl.y.mul(cheek.mul(.9).add(nose.mul(.7)).add(ears.mul(.7)).add(brow.mul(.5)).add(chin.mul(.4)).add(.15))).min(1);
+        // (less of it the darker the skin, as the paint's own redness: melanin over the vessels hides more of them)
+        const lum = dot(materialColor.rgb.mul(vertexColor().rgb), vec3(.3, .59, .11)), seen = smoothstep(.04, .16, lum).mul(.55).add(.45), rd = red.mul(seen), pale = fl.z.mul(cheek.mul(.5).add(.5));
+        m.colorNode = vec4(materialColor.rgb.mul(vec3(rd.mul(.03).add(1).sub(pale.mul(.18)), rd.mul(-.2).add(1).sub(pale.mul(.04)), rd.mul(-.16).add(1).add(pale.mul(.02)))), materialColor.a);
+        m.specularIntensityNode = m.specularIntensityNode.mul(fl.y.mul(brow.add(nose.mul(.6)).add(.15)).mul(.4).add(1));
       }
+      if (S.skin) m.gsSkin = true;
       m.setupLightingModel = function () { return new FleshModel(this, F); };
       // what light comes through throws no shadow: an ear would shade its own far side, where the light comes out
       // (a face turned from the light is tested against itself in the shadow map, and the map's own grain shows)
@@ -375,7 +404,7 @@ export const gpuMaterials = {
     const depth = max(TSL.modelViewMatrix.mul(vec4(positionLocal, 1)).z.negate(), 1e-3), px = half.mul(p11).mul(TSL.screenSize.y).mul(.5).div(depth);
     const wide = max(float(1), float(HAIR_MIN_PX).div(max(px, 1e-6))).min(HAIR_MOST);
     m.positionNode = positionLocal.add(across.mul(half.mul(wide).mul(sign(w))));
-    m.opacityNode = materialOpacity.mul(TSL.varying(float(1).div(wide), 'gsStrandCover')).mul(float(1).sub(smoothstep(.8, 1, uv().y).mul(.6)));
+    m.opacityNode = materialOpacity.mul(TSL.varying(float(1).div(wide), 'gsStrandCover')).mul(float(1).sub(smoothstep(.85, 1, uv().y).mul(.45)));
     // (blended, from the innermost strand out, in the order they are listed: hashed see-through, which needs no order, left a dust of dots the
     // smoothing over frames turned purple at the outline)
     m.transparent = true; m.depthWrite = false;   // (the corners are laid so a ribbon always faces the camera the front way: one side drawn)
@@ -383,15 +412,33 @@ export const gpuMaterials = {
     return m;
   },
   // gs.models.human's real head of hair, its sculpted body (the strands are drawn over it, above): over its last few centimetres it is left in
-  // streaks, each half a millimetre or so across and running down the hair, fewer of them the nearer its end (how much is left: gsThin.x, human.js),
-  // so the body thins into its strands as real hair thins toward its ends. A streak is the same from frame to frame (by where it is on the
+  // streaks, each a millimetre or so across and running down the hair, fewer of them the nearer its end (how much is left: gsThin.x, human.js;
+  // half a millimetre across, they broke up into specks a little way off), so the body thins into its strands as real hair thins toward its ends. A streak is the same from frame to frame (by where it is on the
   // hair as made, not on the screen): cut out anew each frame it would crawl under the smoothing over frames
   hairBody(gm) {
     const m = new MeshPhysicalNodeMaterial();
     for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k];
     m.name = gm.name || 'hair body';
-    const left = attribute('gsThin', 'vec2').x, P = positionGeometry, cell = floor(vec2(P.x, P.z).mul(1700));
-    m.maskNode = left.greaterThanEqual(1).or(left.greaterThan(hash21(cell).mul(.94).add(.03)));
+    // (the hair's solid body, gm.userData.hairSolid: triangles whole at every corner, human.js, so no mask: nothing thrown away, and a phone
+    // chip's early depth test stays on. The band at the ends that may throw pixels away is drawn after the solid things: userData.gsCut, gpu.js isCut)
+    if (!gm.userData.hairSolid) {
+      const left = attribute('gsThin', 'vec2').x, P = positionGeometry, cell = floor(vec2(P.x, P.z).mul(800));
+      m.maskNode = left.greaterThanEqual(1).or(left.greaterThan(hash21(cell).mul(.94).add(.03)));
+    }
+    if (gm.userData.gsBaked) { m.normalNode = bakedN(TSL.materialNormal); m.colorNode = materialColor.mul(vec4(vec3(bakedShade()), 1)); }   // (the near level: its curls and locks from the close one's, baked)
+    // lit as the strands over it are (HairModel), as Unreal lights its hair cards and meshes with the same hair shading as its strands: lit as
+    // a smooth surface with a stretched shine, the body had been a different, matte stuff from the strands at its ends. The way the hair runs
+    // is down its picture's v (u runs round the head, v up it toward the crown), found from how v changes across the pixel (no tangents kept)
+    const pv = positionView, nv = normalView, dp1 = dFdx(pv), dp2 = dFdy(pv), q = uv(), dv1 = dFdx(q.y), dv2 = dFdy(q.y);
+    const up = TSL.cross(dp2, nv).mul(dv1).add(TSL.cross(nv, dp1).mul(dv2)), down = up.negate(), T = down.div(max(length(down), 1e-9));
+    if (gm.anisotropy > 0) m.setupLightingModel = function () { return new HairModel(this, T); };   // (not coily hair's: its coils turn every way)
+    return m;
+  },
+  // gs.models.human's near level, a material with no look of its own on WebGPU (the plain sculpted hair): as it is, lit by the baked fine surface
+  baked(gm) {
+    const m = new MeshPhysicalNodeMaterial();
+    for (const k in gm) if (k !== 'uuid' && k !== 'id' && k !== 'type') m[k] = gm[k];
+    m.name = gm.name || 'baked'; m.normalNode = bakedN(TSL.materialNormal); m.colorNode = materialColor.mul(vec4(vec3(bakedShade()), 1));
     return m;
   },
   // (what is drawn on WebGL alone: a real head of hair's strips, where the strands are drawn on WebGPU)
@@ -415,8 +462,11 @@ export const gpuMaterials = {
     const N = leather ? float(10) : by(WEAVE_N), per = max(dqx, dqy).mul(N), facing = abs(dot(normalView, positionViewDirection)).toVar('gsFacing');
     // (and both the weave and the creases go where the cloth is seen edge on, where bumps only sparkle along the outline)
     const near = smoothstep(.4, .15, per).mul(smoothstep(20, 40, tight)).mul(smoothstep(.12, .35, facing)).toVar('gsNear');
-    // the threads' height (0..1) and each yarn's own shade
-    const ht = leather ? vec2(mx_noise_float(vec3(q.mul(10), 3.7)).abs().min(.35).mul(1.6), 1)   // (pebbled grain: creases where the noise crosses nought)
+    // the threads' height (0..1) and each yarn's own shade, worked out only where they show (near over nought): everywhere else both are
+    // weighed by near, so they came to nothing there, but the weave's sums and the grain's or wool's noise were still worked out in every
+    // pixel of every person every frame (a branch a person's own pixels mostly take the same way, so the chip skips it as a whole)
+    const ht = Fn(() => { const t = vec2(0, 1).toVar();
+    If(near.greaterThan(0), () => { t.assign(leather ? vec2(mx_noise_float(vec3(q.mul(10), 3.7)).abs().min(.35).mul(1.6), 1)   // (pebbled grain: creases where the noise crosses nought)
       : Fn(() => {
         const h = float(0).toVar(), tone = float(1).toVar(), t = q.mul(N), c = floor(t), r = ridge;
         // over or under at each crossing: plain (canvas, shirting) alternates; a 2/2 twill (drill, wool) and a 3/1 (denim) step one along each row
@@ -433,23 +483,43 @@ export const gpuMaterials = {
           .ElseIf(wv.equal(4).or(wv.equal(6)), () => { own(woven(TSL.mod(c.x.add(c.y), 2).lessThan(1))); });
         If(wv.equal(5), () => { h.addAssign(mx_noise_float(vec3(q.mul(40), 1.3)).mul(.45)); });   // (wool's fuzz over its twill)
         return vec2(h, tone);
-      })().toVar('gsThread');
+      })()); }); return t; })().toVar('gsThread');
     const h = ht.x, tone = ht.y;
-    // the creases where an elbow or a knee bends: rings round the limb that wander a little, on the inside of the bend (the front of an elbow,
-    // the back of a knee), deeper the further it is bent. Where it was as the mesh was made (the person bound standing, arms out by ARM).
-    const n = mx_noise_float(P.mul(18)).toVar('gsFoldN');
-    let fold = float(0);
+    // the creases where an elbow or a knee bends, as far as it is bent: the cloth of the inside of the bend (the crook of an elbow, the back of
+    // a knee) is pushed together into a few folds, the deepest at the middle of the bend and smaller either side, that run slanting across
+    // the limb and break up round it, as a sleeve's and a trouser leg's do (not rings). Each fold is a broad ridge with a narrow dark valley
+    // between it and the next (the valley's own shade: little light gets into it), which is what reads as a crease from a few metres off.
+    // As a game's wrinkle maps are, they are weighted in by the pose (here by how far each joint is bent, userData.gsBends), but drawn in code.
+    // Where each joint was as the mesh was made (the person bound standing, arms out by ARM).
+    // (worked out only while a joint is bent at all: a person standing straight has none, and the fold's noise and the four joints' sums were
+    // worked out in every pixel of their clothes for nothing. How far each is bent is the same for the whole person, so the whole draw goes one way)
+    const Js = [0, 1, 2, 3].map(i => uniform(new Vector4(0, -9, 0, 0)).onObjectUpdate(({ object }) => lookOf(object)?.gsBends?.[i] ?? NO_BEND));
+    const folds = Fn(() => { const fold = float(0).toVar(), dark = float(0).toVar();
+    If(Js[0].w.add(Js[1].w).add(Js[2].w).add(Js[3].w).greaterThan(0), () => {
+    const n = mx_noise_float(P.mul(18)).toVar();
     for (let i = 0; i < 4; i++) {
-      const J = uniform(new Vector4(0, -9, 0, 0)).onObjectUpdate(({ object }) => lookOf(object)?.gsBends?.[i] ?? NO_BEND), arm = i < 2;
+      const J = Js[i], arm = i < 2;
       const ax = arm ? vec3(TSL.sign(J.x).mul(Math.sin(ARM_OUT)), -Math.cos(ARM_OUT), 0) : vec3(0, -1, 0);
-      const d = P.sub(J.xyz), along = dot(d, ax), r = length(d.sub(ax.mul(along))), inside = arm ? NG.z : NG.z.negate();
+      const d = P.sub(J.xyz), along = dot(d, ax), off = d.sub(ax.mul(along)), r = length(off), inside = arm ? NG.z : NG.z.negate();
+      // (round the limb: which way from its middle, so the folds slant, and a fold's place wanders with the noise)
+      const th = TSL.atan(off.x.mul(TSL.sign(J.x)), arm ? off.z : off.z.negate());
+      const bend = J.w.mul(2).min(1), reach = float(.05).add(bend.mul(.025));
       // (a bent joint squeezes the skin of its inside into a few pixels: the folds go before they are finer than the pixels can show)
-      const env = smoothstep(.06, .012, abs(along)).mul(smoothstep(.12, .08, r)).mul(smoothstep(-.35, .45, inside)).mul(J.w.mul(2).min(1)).mul(smoothstep(.45, .2, fwidth(along).div(.03))).mul(smoothstep(.15, .4, facing));
-      fold = fold.add(sin(along.mul(2 * Math.PI / .03).add(n.mul(2.4))).mul(env));
+      const env = smoothstep(reach, .01, abs(along)).mul(smoothstep(.13, .085, r)).mul(smoothstep(-.45, .5, inside)).mul(bend).mul(smoothstep(.45, .2, fwidth(along).div(.025))).mul(smoothstep(.12, .4, facing));
+      const ph = along.mul(2 * Math.PI / .03).add(th.mul(1.3)).add(n.mul(1.6)), v = abs(sin(ph));
+      const deep = env.mul(float(1).sub(abs(along).div(reach).min(1).mul(.55)));   // (the middle folds the deepest)
+      fold.addAssign(sqrt(v).sub(.62).mul(deep));
+      dark.addAssign(float(1).sub(sqrt(v)).mul(deep));
     }
-    m.normalNode = bumpN(h.mul(near).mul(leather ? .00018 : .00024).add(fold.mul(.0018)), 1, TSL.materialNormal);
+    });
+    return vec2(fold, dark); })().toVar('gsFolds'), fold = folds.x, dark = folds.y;
+    m.normalNode = bumpN(h.mul(near).mul(leather ? .00018 : .00024).add(fold.mul(leather ? .0034 : .0042)), 1, gm.userData.gsBaked ? bakedN(TSL.materialNormal) : TSL.materialNormal);
+    const valley = float(1).sub(dark.min(1).mul(leather ? .3 : .42)).toVar('gsFoldShade');
+    m.aoNode = valley;
+    const shade = gm.userData.gsBaked ? valley.mul(bakedShade()) : valley;
+    m.colorNode = materialColor.mul(vec4(vec3(shade), 1));
     if (!leather) {
-      m.colorNode = materialColor.mul(vec4(vec3(mix(float(1), tone, near)), 1));
+      m.colorNode = materialColor.mul(vec4(vec3(mix(float(1), tone, near).mul(shade)), 1));
       // the sheen of a cloth's fibres at a glance: most on wool and knits, least on smooth canvas and denim
       m.sheen = 1; m.sheenNode = diffuseColor.rgb.mul(.6).add(.4).mul(by(WEAVE_SHEEN, .12)); m.sheenRoughnessNode = by([.6, .6, .6, .7, .6, .8, .5], .6);
     }
@@ -480,6 +550,8 @@ export const gpuMaterials = {
         c.mulAssign(select(l.greaterThan(1), float(1).add(e.div(float(1).add(e.div(1.5)))).div(max(l, 1e-4)), float(1)));
         // on WebGPU, Hillaire's air (hd3d-gpu-sky.js) in place of Preetham's sums: below the horizon, the horizon's own, darkened as before
         if (SG) If(SG.atmOn.greaterThan(.5), () => { const a = SG.domeAir(normalize(vec3(d.x, max(d.y, 0), d.z)), sd); c.assign(knee(mix(a, a.mul(.55), clamp(h.negate().mul(3), 0, 1)))); });
+        // a city's light in the sky at night (sky.js glow; the painted sky takes it in its horizon)
+        if (u.glow) c.addAssign(L('glow').mul(pow(float(1).sub(max(h, 0)), 5).mul(.9).add(.03)).mul(float(1).sub(clamp(h.negate().mul(3), 0, 1).mul(.45))));
       }).Else(() => {
         const c1 = mix(L('horizon'), L('top'), pow(max(h, 0), .55));
         c.assign(mix(c1, L('horizon').mul(.55), clamp(h.negate().mul(3), 0, 1)).add(sunCol.mul(pow(s, 24).mul(.35).add(pow(s, 90).mul(.4)))));
@@ -628,6 +700,17 @@ function seeThroughLeaf(m, o, u) {
   afterColor(m, o, c => c.mul(float(1).add(live(u.lkGlow).mul(pow(max(dot(normalize(positionWorld.sub(cameraPosition)), live(u.lkSun)), 0), 4)))));
   if (!m.normalMap) m.normalNode = normalViewGeometry;
 }
+// looks.js GROW_GLSL: solid leaves (solid-cards.js) grow out along lkGrow when small on screen, by half of each pixel past one texel
+// they cover, to at most 10 texels (a cut-out's outline holding up in the picture's small copies). A local offset, or null: no
+// lkGrow, no grow asked, or copies (an InstancedMesh: weeds, gs.props' plants; turning lkGrow by each copy's matrix takes inputs
+// more than a phone's chip may allow, gpu.js, so they are drawn as they are)
+function leafGrow(u, builder) {
+  const o = builder.object; if (!u.lkScreen || !o?.geometry?.attributes?.lkGrow || o.isInstancedMesh) return null;
+  const g = attribute('lkGrow', 'vec3'), p11 = uniform(1).onRenderUpdate(({ camera }) => camera?.projectionMatrix?.elements[5] ?? 1), persp = uniform(1).onRenderUpdate(({ camera }) => camera?.isOrthographicCamera ? 0 : 1);
+  const gv = TSL.modelViewMatrix.mul(vec4(g, 0)).xyz, tx = max(length(gv), 1e-7), depth = max(TSL.modelViewMatrix.mul(vec4(positionLocal, 1)).z.negate(), 1e-3);
+  const px = mix(float(1), depth, persp).mul(2).div(p11.mul(screenSize.y));
+  return g.mul(min(max(px.div(tx).sub(1), 0).mul(.5), 10));
+}
 // looks.js PART_GLSL: a leaf brushed aside by what walks through a gs.outdoors.Marks grass field, more the higher it
 // is on its plant: (world point, height) => a world offset. Only for a material given the field before it was first drawn.
 function partPush(u) {
@@ -667,6 +750,8 @@ export const gpuLooks = {
   carglass: (m, s, o) => carGlassLook(m, s, o, { afterColor, live }),
   // gs.city's ground paint (ground-paint.js, ground-paint-gpu.js): the ground read from the pictures painted round the camera
   groundpaint: (m, s, o) => groundPaintLook(m, s, o, { live }),
+  // hd3d.js pbr grating: scratch glints, the spectra of grooves and scratches added to each light's sum (hd3d-gpu-grating.js)
+  grating: (m, s) => gratingLook(m, s?.grating),
   // hd3d.js pbr glass: { thin: true }: what's behind shows less edge on, to a mirror (THIN_GLASS there)
   thinglass(m) {
     const c = float(1).sub(abs(dot(normalView, positionViewDirection)));
@@ -846,7 +931,11 @@ export const gpuLooks = {
     const push = partPush(u), pushAt = push ? (sw, wp) => sw.add(modelWorldMatrixInverse.mul(vec4(push(wp, positionGeometry.y), 0)).xyz) : sw => sw;
     // the leaves where they swayed to last frame as well, for the motion three works out (SGSR 2,
     // motion blur): without it every leaf seemed to move by its whole sway each frame, and smeared
-    m.positionNode = Fn(builder => { if (builder.needsPreviousData()) positionPrevious.assign(positionPrevious.add(sway(lastFrame(u.lkTime), kWas, dWas))); return positionLocal.add(pushAt(sway(t, k, dir), wp)); })();
+    m.positionNode = Fn(builder => {
+      const gr = leafGrow(u, builder);
+      if (builder.needsPreviousData()) positionPrevious.assign(positionPrevious.add(sway(lastFrame(u.lkTime), kWas, dWas)).add(gr ?? vec3(0)));
+      return positionLocal.add(pushAt(sway(t, k, dir), wp)).add(gr ?? vec3(0));
+    })();
     seeThroughLeaf(m, o, u);
   },
   // looks.js fronds(): long leaves from one point (palms, banana, fern, reeds, ivy, moss, weeds): each a springy
@@ -876,7 +965,8 @@ export const gpuLooks = {
     // (where the leaf was last frame as well, for the motion three works out: see leaves)
     m.positionNode = Fn(builder => {
       wp = modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz.add(ORG); rw = modelWorldMatrix.mul(rootOf(builder)).xyz.add(ORG); v = wp.sub(rw);
-      if (builder.needsPreviousData()) positionPrevious.assign(positionPrevious.add(off(lastFrame(u.lkTime), lastFrame(u.lkWind), lastFrame(u.lkWindDir)))); return positionLocal.add(off(live(u.lkTime), live(u.lkWind), live(u.lkWindDir)));
+      const gr = leafGrow(u, builder) ?? vec3(0);
+      if (builder.needsPreviousData()) positionPrevious.assign(positionPrevious.add(off(lastFrame(u.lkTime), lastFrame(u.lkWind), lastFrame(u.lkWindDir))).add(gr)); return positionLocal.add(off(live(u.lkTime), live(u.lkWind), live(u.lkWindDir))).add(gr);
     })();
     seeThroughLeaf(m, o, u);
   },
@@ -949,7 +1039,9 @@ export function gpuWet(m, o, AIR, dry = false, noise = AIR.gsNoise.value, world 
   if (dry) { m.roughnessNode = rough; afterColor(m, o, c => wetTint(c, w, por).mul(rw.out.w.oneMinus())); m.normalNode = wetN; return; }
   // the puddles (AIR_WET's sums, Saltline's way): one water level against how low the ground lies, a shore that wanders at 40, 15 and
   // 5 cm, standing water, a soaked band, a damp halo; water left in the joints and cracks of painted ground (gv: ground-paint-gpu.js)
-  const gv = m.userData.gsGroove ? float(m.userData.gsGroove) : null, gvUp = gv ? max(gv, 0) : null;
+  // (only a node: a material cloned after its ground was painted carries a JSON copy of it in userData, three's Material.copy,
+  // and that wrote '[object Object]' into the shader: a second City on one view, its road a clone of the painted asphalt)
+  const gv = m.userData.gsGroove?.isNode ? float(m.userData.gsGroove) : null, gvUp = gv ? max(gv, 0) : null;
   const n1 = texture(noise, wp.xz.mul(.05)), n2 = texture(noise, wp.xz.mul(.021)).r.mul(.4), pl = mix(float(.86), float(.55), wx.z), fl = smoothstep(.97, .995, gg.y).mul(open).mul(on);
   const tm = TSL.mod(wp.xz, 512), dc = distance(cameraPosition, positionWorld), f2 = smoothstep(18, 45, dc).oneMinus(), f3 = smoothstep(6, 16, dc).oneMinus();
   const sn1 = VN(tm.mul(2.5).add(3)).toVar(), shore = sn1.mul(.5).add(mix(float(.5), VN(tm.mul(6.7).add(17)), f2).mul(.3)).add(mix(float(.5), VN(tm.mul(20).add(9)), f3).mul(.2));
@@ -1044,7 +1136,6 @@ function openSky(AIR, facing) {
 const MUD = vec3(.075, .052, .034), DUST = vec3(.42, .37, .3), SNOW = vec3(.68, .72, .78);
 export function grime(m, kind, o, AIR, air) {
   const g = uniform(new Vector4()).onObjectUpdate(({ object }) => lookOf(object)?.gsGrime ?? NO_GRIME), P = positionGeometry;
-  const n = mx_noise_float(P.mul(11)).toVar('gsGrimeN');
   let ww = float(0), ws = float(0);
   if (air) {
     const on = frameWide(AIR.gsAirOn);
@@ -1052,10 +1143,20 @@ export function grime(m, kind, o, AIR, air) {
     else ww = frameWide(AIR.gsWet).mul(on);
   }
   const skin = kind === 'skin', leather = kind === 'leather', w = max(g.x, ww);
-  const soak = smoothstep(.05, .3, w.mul(1.3).sub(float(1).sub(P.y.div(1.8)).mul(.35)).add(n.mul(.1))).toVar('gsSoak');
-  const top = g.y.mul(.55), mud = smoothstep(top, top.sub(.1), P.y.add(n.mul(.05))).mul(smoothstep(0, .2, g.y)).mul(n.mul(.2).add(.85)).min(1).toVar('gsMud');
-  const dust = g.z.mul(smoothstep(1.5, .2, P.y).mul(.6).add(.4)).mul(n.mul(.3).add(.7)).mul(skin ? .5 : 1).toVar('gsDust');
-  const snow = skin ? float(0) : smoothstep(.5, .95, normalWorld.y.add(n.mul(.35))).mul(max(g.w, ws.mul(.9)).mul(1.5).min(1)).toVar('gsSnow');
+  // worked out only on a person who is wet, muddy, dusty or snowy (or stands in the rain or snow): on everyone else all four are nought, and
+  // the noise they share had been worked out in every pixel of every person each frame. (Soaking now needs some wet: with none, the
+  // noise had left the top of a dry head up to a tenth soaked, a little darker and shinier.)
+  const sn = skin ? float(0) : max(g.w, ws.mul(.9));
+  const all = Fn(() => { const soak = float(0).toVar(), mud = float(0).toVar(), dust = float(0).toVar(), snow = float(0).toVar();
+  If(w.add(g.y).add(g.z).add(sn).greaterThan(0), () => {
+    const n = mx_noise_float(P.mul(11)).toVar('gsGrimeN');
+    soak.assign(smoothstep(.05, .3, w.mul(1.3).sub(float(1).sub(P.y.div(1.8)).mul(.35)).add(n.mul(.1))).mul(step(1e-6, w)));
+    const top = g.y.mul(.55);
+    mud.assign(smoothstep(top, top.sub(.1), P.y.add(n.mul(.05))).mul(smoothstep(0, .2, g.y)).mul(n.mul(.2).add(.85)).min(1));
+    dust.assign(g.z.mul(smoothstep(1.5, .2, P.y).mul(.6).add(.4)).mul(n.mul(.3).add(.7)).mul(skin ? .5 : 1));
+    if (!skin) snow.assign(smoothstep(.5, .95, normalWorld.y.add(n.mul(.35))).mul(sn.mul(1.5).min(1)));
+  });
+  return vec4(soak, mud, dust, snow); })().toVar('gsGrime'), soak = all.x, mud = all.y, dust = all.z, snow = all.w;
   const dark = skin ? .06 : leather ? .3 : .45, wetR = skin ? .4 : leather ? .28 : .6;   // (wet skin glistens, but rain on a face is beads and a film, not a varnish)
   let r = m.roughnessNode ? float(m.roughnessNode) : materialRoughness;
   r = mix(r, wetR, soak.mul(skin ? .55 : 1)); r = mix(r, .6, mud); r = mix(r, .95, dust); if (!skin) r = mix(r, .9, snow);
@@ -1684,6 +1785,25 @@ const bumpN = (h, k, n) => {
   const g = TSL.sign(det).mul(dFdx(h).mul(k).mul(r1).add(dFdy(h).mul(k).mul(r2)));
   return normalize(abs(det).mul(n).sub(g));
 };
+// gs.models.human's near level (bake-normals.js, bake-atlas.js): the close level's fine surface, baked into the shared array of pictures,
+// read where gsBake says (across, up, layer) and turned from the frame it was baked in, the one worked out here from how the place and the
+// picture's place change across the pixel (Schüler's cotangent frame, divided by the triangle's facing as the baker's is, so a chart laid
+// on either way round, or a mirrored piece, reads the same), about the surface's own normal. n: the material's own bent normal (a cloth's
+// weave), whose bend from the surface is added on top. Only within the normal's own build (there normalView is the surface's).
+let BAKE_BASE = null;
+const bakedTexel = () => { const b = attribute('gsBake', 'vec3'); BAKE_BASE ||= atlasNode(texture(ATLAS.tex)); return BAKE_BASE.sample(b.xy).depth(b.z.add(.5).floor()); };
+const bakedN = (n = null) => {
+  const st = attribute('gsBake', 'vec3').xy, N = normalView;
+  const rg = bakedTexel().xy.mul(2).sub(1), m = vec3(rg, sqrt(max(float(0), float(1).sub(dot(rg, rg)))));
+  const q0 = dFdx(positionView), q1 = dFdy(positionView), s0 = dFdx(st), s1 = dFdy(st), q1p = cross(q1, N), q0p = cross(N, q0);
+  const f = select(dot(cross(q0, q1), N).lessThan(0), float(-1), float(1));
+  const T = q1p.mul(s0.x).add(q0p.mul(s1.x)).mul(f), B = q1p.mul(s0.y).add(q0p.mul(s1.y)).mul(f), d = max(dot(T, T), dot(B, B));
+  const baked = normalize(T.mul(m.x).add(B.mul(m.y)).mul(select(d.greaterThan(0), d.inverseSqrt(), float(0))).add(N.mul(m.z)));
+  return n ? normalize(baked.add(n).sub(N)) : baked;
+};
+// (and the close level's shade there over the near one's, its third number (bake-normals.js SHADE): the near level's colours are its fewer
+// points' own, darkened as each is shut in, and between them they had run as long streaks down a head of hair whose close grooves are fine)
+const bakedShade = () => TSL.exp2(bakedTexel().z.mul(255).sub(128).div(48));
 const hash21 = q => fract(sin(dot(q, vec2(127.1, 311.7))).mul(43758.5453));
 // the close-up look's share of a pixel by the baked texels it covers: all of it up to half a texel, none from one texel
 const NEAR_FADE = [.5, 1];
@@ -1944,7 +2064,7 @@ export function noAO(m) { m.mrtNode = new SoftMRT({ output, normal: normalOut(tr
 /* ---------- gs.props on WebGPU ---------- */
 // Props draws each kind as an InstancedMesh2 (@three.ez/instanced-mesh), which reads its matrices from a
 // texture through a WebGL shader patch. Here each of its detail levels is a plain InstancedMesh instead,
-// filled each frame with the copies in view (a little wider, for their shadows) at that level's distance,
+// filled each frame with the copies in view (and each sun's, for its shadows: PROP_SHADOW below) at that level's distance,
 // from the same matrices, visibility and colours.
 // Each copy keeps its place (slot) in a level's list while it stays in view: three works out motion
 // (SGSR 2, motion blur) from what each slot held last frame, so a list packed afresh every frame gave
@@ -1959,8 +2079,18 @@ export function noAO(m) { m.mrtNode = new SoftMRT({ output, normal: normalOut(tr
 // a few short ranges. three keeps "last frame's" list in a copy of each list for motion, sent whole
 // whenever the list changes: it is handed the same ranges a frame later. (Every copy in view written and
 // sent every frame, twice over, was most of what a forest cost while its motion was written.)
-const PF = new Frustum(), PS = new Sphere(), PM = new Matrix4(), PV = new Vector3(), SF = [];
-const PROP_LINGER = 20;   // frames a copy that left the view keeps its slot
+// A set that casts shadows has a list for each sun too, and one for the lamps (PROP_SHADOW): each shadow map is
+// drawn with the copies in its own light's view, and the picture with those in the camera's. One list for all
+// of them (the copies in the view or in any light's) drew every map with every other map's copies and the
+// picture with copies only a light could see: in the open city by day half of what the sun maps drew of the
+// trees and parked cars, and two in three of what the picture drew, were out of the camera that drew them.
+const PF = new Frustum(), PF2 = new Frustum(), PS = new Sphere(), PM = new Matrix4(), PV = new Vector3(), SF = [];
+/** Tests: `on: false` draws a set's shadows from its one list again (the copies in the view or in any light's). */
+export const PROP_SHADOW = { on: true };
+const PROP_SUNS = 4;   // suns with lists of their own (the rest of the shadow cameras share one)
+const VIEW = 1, REST = 128, SB = [];   // inL bits: the picture's list, a sun's (2 << its number), the other lights'
+const PROP_PAD = 2;   // metres round a copy's own ball when asking whether a camera sees it (trees sway past it)
+const PROP_LINGER = 20, SHADOW_LINGER = 3;   // frames a copy that left the view keeps its slot (a shadow list's: nothing is worked out from what its slots held last frame)
 const PROP_RANGES = 48, PROP_GAP = 6;   // most ranges of changed slots sent for a list in a frame (more: one range over them all); slots apart that still share a range
 // the slots of a list that changed this frame, as ranges [start, end) in R (n of them), slots given in any order
 function touchSlot(R, s) {
@@ -1997,37 +2127,55 @@ export function gpuProps(im) {
   const dists = () => { for (const l of levels) if (l.lod) l.dist = l.lod.distance * (1 - (l.lod.hysteresis || 0)); };
   dists();
   const group = new Group(); group.name = im.name + ':webgpu';
-  let cap = 0, tw = [], want = null, sph = null;
+  let cap = 0, tw = [], want = null, inL = null, sph = null;
   // fading: fd (a list a level), shownL (the level each copy is drawn at; -1 none), fromL (the one it is leaving), ft (how far: 1 settled)
   let fd = [], shownL = null, fromL = null, ft = null, fadeAt = 0, fcap = 0; const fading = [];
   // stale: the game has moved or recoloured a copy since the lists were filled (every such write goes through the library's textures)
   let stale = true, mt = null, ct = null; const wmWas = new Float64Array(16);
   const hook = t => { if (!t) return; if (!t.gsHooked) { t.gsHooked = true; const own = t.enqueueUpdate; t.enqueueUpdate = function (i) { this.gsStale?.(); return own.call(this, i); }; } t.gsStale = () => { stale = true; }; };
   const watch = () => { if (im.matricesTexture !== mt) { mt = im.matricesTexture; hook(mt); stale = true; } if (im.colorsTexture !== ct) { ct = im.colorsTexture; hook(ct); stale = true; } };
+  // a level's list: the picture's (k null), a sun's (k its number) or the other lights' ('rest'); a shadow list is on
+  // the layer only shadow passes draw (scene-list.js BODY_LAYER), and each list is drawn only by its own cameras (drawsFor)
+  let sw = [], rw = [], split = false, mainCam = null;
+  const sunCam = [], restCams = new Set(), lit = new Set();   // lit: the cameras with lists of their own this frame
+  // A sun's map drawn in parts (hd3d.js shadowTiles: its camera looks at one part alone) draws the copies of the sun's
+  // list in that part, packed into the sun list's part list as it is drawn: the whole list drew in each part, and
+  // one part in a hundred of it was in there.
+  const other = c => !lit.has(c) && c !== mainCam;   // (any other camera, a mirror's or the contact shadows', draws them all: what it used to have)
+  const drawsFor = (k, c) => k === null ? !split || !lit.has(c) : k === 'rest' ? restCams.has(c) || other(c)
+    : k >= 0 ? (c === sunCam[k] && !c.view?.enabled) || other(c) : c === sunCam[-1 - k] && !!c.view?.enabled;
+  const twin = (L, k) => {
+    const obj = levels[L].obj, src = k === null ? obj.geometry : tw[L].geometry, g = new BufferGeometry();   // the same buffers, without the library's index attribute (a shadow list: the picture list's own, already few)
+    for (const a in src.attributes) if (a !== 'instanceIndex') g.setAttribute(a, src.attributes[a]);
+    g.setIndex(src.index); g.groups = src.groups;
+    if (!src.boundingSphere) src.computeBoundingSphere(); g.boundingSphere = src.boundingSphere;
+    const m = new InstancedMesh(g, obj.material, cap); m.count = 0; m.frustumCulled = false;
+    m.castShadow = im.castShadow; m.receiveShadow = im.receiveShadow;
+    m.userData.gsTwin = im; m.userData.linger = k === null ? PROP_LINGER : SHADOW_LINGER;   // (hd3d.js shadowLights: its shadow changes when the props do, not when this view's culling does)
+    if (k !== null) { m.layers.set(BODY_LAYER); m.castShadow = true; m.receiveShadow = false; m.visible = false; m.name = (im.name || 'props') + ':shadow' + (k === 'rest' ? 'R' : k < 0 ? 'P' + (-1 - k) : k) + '.' + L; }
+    // (a camera that isn't the list's draws none of it: the count is put back after, three.js reads it as it draws)
+    m.onBeforeRender = (r, sc, c) => { m.gsN = m.count; if (!drawsFor(k, c)) m.count = 0; else if (k < 0) m.count = inPart(m, c); };
+    m.onAfterRender = () => { m.count = m.gsN; };
+    if (im.colorsTexture) m.instanceColor = new IBA(new Float32Array(cap * 3), 3);   // (a shadow list too: the same shader as the picture's list, none made new)
+    if (k === null) fewerLists(g, 2 + (im.colorsTexture ? 1 : 0));   // (the copies' places, where they were last frame, their colours: props-gpu.js fewerLists)
+    // slotOf: copy -> slot + 1 (0: none); owner: slot -> copy + 1; idle: frames since its copy left the view;
+    // now, last: the slots changed this frame and last, as ranges; fresh: the slots taken this frame;
+    // prev: three's copy of the list for motion, once it makes one
+    m.userData.slots = { slotOf: new Int32Array(cap), owner: new Int32Array(cap), idle: new Uint16Array(cap), top: 0,
+      now: { a: new Int32Array(PROP_RANGES * 2), n: 0 }, last: { a: new Int32Array(PROP_RANGES * 2), n: 0 }, fresh: { a: new Int32Array(PROP_RANGES * 2), n: 0 }, prev: null, pv: 0 };
+    const list = m.instanceMatrix, clone = list.clone; list.clone = function () { const c = clone.call(this); m.userData.slots.prev = c; return c; };
+    group.add(m); return m;
+  };
   const make = () => {
     for (const t of tw) { t.removeFromParent(); t.dispose(); }
     for (const t of fd) { t.removeFromParent(); t.dispose(); }
     cap = Math.max(16, im._capacity || im._instancesArrayCount || 16);
-    want = new Int8Array(cap); sph = new Float32Array(cap * 4); stale = true;
+    want = new Int8Array(cap); inL = new Uint8Array(cap); sph = new Float32Array(cap * 4); stale = true;
     shownL = new Int8Array(cap).fill(-1); fromL = new Int8Array(cap); ft = new Float32Array(cap).fill(1); fcap = Math.min(cap, FADE_COPIES);
-    tw = levels.map(({ obj }) => {
-      const src = obj.geometry, g = new BufferGeometry();   // the same buffers, without the library's index attribute
-      for (const k in src.attributes) if (k !== 'instanceIndex') g.setAttribute(k, src.attributes[k]);
-      g.setIndex(src.index); g.groups = src.groups;
-      if (!src.boundingSphere) src.computeBoundingSphere(); g.boundingSphere = src.boundingSphere;
-      const m = new InstancedMesh(g, obj.material, cap); m.count = 0; m.frustumCulled = false;
-      m.castShadow = im.castShadow; m.receiveShadow = im.receiveShadow;
-      m.userData.gsTwin = im;   // (hd3d.js shadowLights: its shadow changes when the props do, not when this view's culling does)
-      if (im.colorsTexture) m.instanceColor = new IBA(new Float32Array(cap * 3), 3);
-      fewerLists(g, 2 + (im.colorsTexture ? 1 : 0));   // (the copies' places, where they were last frame, their colours: props-gpu.js fewerLists)
-      // slotOf: copy -> slot + 1 (0: none); owner: slot -> copy + 1; idle: frames since its copy left the view;
-      // now, last: the slots changed this frame and last, as ranges; fresh: the slots taken this frame;
-      // prev: three's copy of the list for motion, once it makes one
-      m.userData.slots = { slotOf: new Int32Array(cap), owner: new Int32Array(cap), idle: new Uint16Array(cap), top: 0,
-        now: { a: new Int32Array(PROP_RANGES * 2), n: 0 }, last: { a: new Int32Array(PROP_RANGES * 2), n: 0 }, fresh: { a: new Int32Array(PROP_RANGES * 2), n: 0 }, prev: null, pv: 0 };
-      const list = m.instanceMatrix, clone = list.clone; list.clone = function () { const c = clone.call(this); m.userData.slots.prev = c; return c; };
-      group.add(m); return m;
-    });
+    tw = levels.map((_, L) => twin(L, null));
+    for (const l of sw) for (const t of l) for (const x of [t, t.userData.part]) if (x) { x.removeFromParent(); x.dispose(); }
+    for (const t of rw) { t.removeFromParent(); t.dispose(); }
+    sw = []; rw = [];
     fd = levels.map(({ obj }, L) => {
       const src = tw[L].geometry, g = new BufferGeometry();
       for (const k in src.attributes) g.setAttribute(k, src.attributes[k]);
@@ -2084,9 +2232,60 @@ export function gpuProps(im) {
   };
   // GPU culling (props-gpu.js; hd3d.js says when): its own meshes, so the CPU lists keep their slots for switching back
   let gc = null, onGpu = false;
-  const useGpu = on => { if (on && !gc) gc = gpuCull(im, levels, group, copiesPad(levels.map(l => l.obj))); if (on === onGpu) return; onGpu = on; for (const t of tw) t.visible = false; for (const m of gc?.meshes || []) m.visible = on; shownL?.fill(-1); };
+  const useGpu = on => { if (on && !gc) gc = gpuCull(im, levels, group, copiesPad(levels.map(l => l.obj))); if (on === onGpu) return; onGpu = on; for (const t of tw) t.visible = false; for (const t of lists()) { t.visible = false; empty(t); } for (const m of gc?.meshes || []) m.visible = on; shownL?.fill(-1); };
   // a slot drawn as nothing: every point at the copy's own place
   const hide = (M, m0) => { const x = M[m0 + 12], y = M[m0 + 13], z = M[m0 + 14]; M.fill(0, m0, m0 + 16); M[m0 + 12] = x; M[m0 + 13] = y; M[m0 + 14] = z; M[m0 + 15] = 1; };
+  // a part list: the copies of its sun list in the part of the map the camera now looks at (k < 0), sent at once
+  const inPart = (m, c) => {
+    const S = m.userData.of, sl = S.userData.slots, M = S.instanceMatrix.array, A = S.instanceColor?.array, to = m.instanceMatrix.array, B = m.instanceColor?.array;
+    PM.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse); PF2.setFromProjectionMatrix(PM, c.coordinateSystem);
+    let n = 0;
+    for (let s = 0; s < sl.top; s++) {
+      const i = sl.owner[s] - 1; if (i < 0) continue;
+      const q = i * 4; PS.center.set(sph[q], sph[q + 1], sph[q + 2]); PS.radius = sph[q + 3];
+      if (!PF2.intersectsSphere(PS)) continue;
+      const a = s * 16, b = n * 16; for (let j = 0; j < 16; j++) to[b + j] = M[a + j];
+      if (A && B) { B[n * 3] = A[s * 3]; B[n * 3 + 1] = A[s * 3 + 1]; B[n * 3 + 2] = A[s * 3 + 2]; }
+      n++;
+    }
+    for (const a of [m.instanceMatrix, m.instanceColor]) if (a && n) { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }
+    return n;
+  };
+  // a list with nothing in it, its slots all free
+  const lists = () => { const o = [...rw]; for (const l of sw) for (const t of l) { o.push(t); if (t.userData.part) o.push(t.userData.part); } return o; };
+  const empty = t => { const S = t.userData.slots; S.top = 0; S.slotOf.fill(0); S.owner.fill(0); };
+  // a level's list: the copies wanted at that level in it (inL & bit), each in the slot it had (all: the game changed copies, all written again)
+  const fill = (t, L, bit, n, D, C, all) => {
+    const S = t.userData.slots, M = t.instanceMatrix.array, A = t.instanceColor?.array;
+    // (copied number by number: a subarray view per copy per frame was garbage for the collector)
+    const R = S.now, was = S.last; S.now = was; S.last = R;   // (last frame's ranges, for three's copy of the list; this frame's start empty)
+    sendPrev(S, R);
+    const N = S.now, F = S.fresh, P = S.prev?.array; N.n = 0; F.n = 0;
+    const put = (s, i) => { const m0 = s * 16, o = i * 16; for (let j = 0; j < 16; j++) M[m0 + j] = D[o + j]; if (C && A) { const a0 = s * 3, c0 = i * 4; A[a0] = C[c0]; A[a0 + 1] = C[c0 + 1]; A[a0 + 2] = C[c0 + 2]; } touchSlot(N, s); };
+    // the copies already here: stay put (written again only if the game has changed a copy); gone: linger a while (unless now drawn at another level), then free the slot
+    for (let s = 0; s < S.top; s++) {
+      const i = S.owner[s] - 1; if (i < 0) continue;
+      const w = i < n ? want[i] : -3;
+      if (w === L && (inL[i] & bit)) { if (all) put(s, i); S.idle[s] = 0; continue; }
+      if ((w === -1 || w === L) && im.getActiveAndVisibilityAt(i) && ++S.idle[s] <= t.userData.linger) { if (all) put(s, i); continue; }   // (one changing level, -2, leaves at once: it is in the fade lists)
+      hide(M, s * 16); S.owner[s] = 0; S.slotOf[i] = 0; touchSlot(N, s);
+    }
+    // the copies new to this list: the lowest free slots
+    let free = 0;
+    for (let i = 0; i < n; i++) {
+      if (want[i] !== L || !(inL[i] & bit) || S.slotOf[i]) continue;
+      while (free < S.top && S.owner[free]) free++;
+      const s = free < S.top ? free : S.top++;
+      S.owner[s] = i + 1; S.slotOf[i] = s + 1; S.idle[s] = 0; put(s, i);
+      // (last frame it stood where it stands now, as far as anyone knows: not where the slot's last copy did)
+      if (P) { const m0 = s * 16; for (let j = 0; j < 16; j++) P[m0 + j] = M[m0 + j]; touchSlot(F, s); }
+    }
+    while (S.top && !S.owner[S.top - 1]) S.top--;
+    t.count = S.top;
+    // (only the slots that changed go up to the chip)
+    sendRanges(t.instanceMatrix, N); sendRanges(t.instanceColor, N); sendPrev(S, F);
+    t.visible = t.count > 0;
+  };
   return {
     group,
     /** Copies this many or more draw with GPU culling where allowed (HD.gpuCull 'auto'). */
@@ -2101,16 +2300,22 @@ export function gpuProps(im) {
     fades: () => onGpu ? gc.fades : fd,
     /** How many copies are changing level now. */
     fadingNow: () => onGpu ? -1 : fading.length,
-    sync(cam, occ = null, shadowCams = null, gpuR = null, ready = null, oc = null) {   // occ: occlusion culling, a function of the copy's number (occlude.js copiesHidden; only for props without shadows: one list feeds both here); shadowCams: the lights' shadow cameras (a copy off screen that casts into view is kept); gpuR: the renderer, to cull on the GPU instead; ready(mesh): are a fade list's dithered shaders built (lod-fade.js); oc: the view's Occlusion when its culling is on (the GPU's own test, which keeps shadows)
+    sync(cam, occ = null, shadowCams = null, gpuR = null, ready = null, oc = null) {   // occ: occlusion culling, a function of the copy's number (occlude.js copiesHidden; only for props without shadows: one list feeds both here); shadowCams: the lights' shadow cameras (each sun's map draws a list of the copies in its view, the other lights one list together); gpuR: the renderer, to cull on the GPU instead; ready(mesh): are a fade list's dithered shaders built (lod-fade.js); oc: the view's Occlusion when its culling is on (the GPU's own test, which keeps shadows)
       dists();
       useGpu(!!gpuR && this.gpuFits);
       if (onGpu) { for (const t of fd) t.visible = false; gc.sync(gpuR, cam, shadowCams, ready, oc); for (const m of gc.meshes) m.visible = true; return; }
       if ((im._capacity || 0) > cap) make();
       const n = Math.min(cap, im._instancesArrayCount || 0), D = im.matricesTexture?._data, C = im.colorsTexture?._data, wm = im.matrixWorld;
-      if (!D) { for (const t of tw) { t.count = 0; t.userData.slots.top = 0; t.userData.slots.slotOf.fill(0); t.userData.slots.owner.fill(0); } for (const t of fd) { t.count = 0; t.visible = false; } shownL.fill(-1); stale = true; return; }
+      if (!D) { for (const t of [...tw, ...lists()]) { t.count = 0; t.visible = false; empty(t); } for (const t of fd) { t.count = 0; t.visible = false; } shownL.fill(-1); stale = true; return; }
       cam.updateMatrixWorld(); PM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); PF.setFromProjectionMatrix(PM, cam.coordinateSystem);
       const nsf = im.castShadow && shadowCams ? shadowCams.length : 0;
       for (let j = 0; j < nsf; j++) { const c = shadowCams[j]; (SF[j] ||= new Frustum()).setFromProjectionMatrix(PM.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse), c.coordinateSystem); }
+      // each shadow camera's list: a sun's own (SB[j]: its bit), the rest together (SB[j] = REST)
+      split = PROP_SHADOW.on && nsf > 0; mainCam = cam; lit.clear(); restCams.clear(); sunCam.length = 0;
+      if (split) for (let j = 0; j < nsf; j++) {
+        const c = shadowCams[j]; lit.add(c);
+        if (c.isOrthographicCamera && !c.gsPoint && sunCam.length < PROP_SUNS) { SB[j] = 2 << sunCam.length; sunCam.push(c); } else { SB[j] = REST; restCams.add(c); }
+      }
       const cp = cam.getWorldPosition(PV), cx = cp.x, cy = cp.y, cz = cp.z, R0 = levels[0].obj.geometry.boundingSphere?.radius ?? 1;
       // where each copy is and how far it reaches, worked out again only when a copy or the whole set has moved
       watch();
@@ -2120,54 +2325,42 @@ export function gpuProps(im) {
         for (let i = 0; i < n; i++) {
           const o = i * 16, sx = Math.sqrt(D[o] * D[o] + D[o + 1] * D[o + 1] + D[o + 2] * D[o + 2]), sy = Math.sqrt(D[o + 4] * D[o + 4] + D[o + 5] * D[o + 5] + D[o + 6] * D[o + 6]), sz = Math.sqrt(D[o + 8] * D[o + 8] + D[o + 9] * D[o + 9] + D[o + 10] * D[o + 10]);   // (Math.hypot made garbage for each copy)
           PS.center.set(D[o + 12], D[o + 13], D[o + 14]).applyMatrix4(wm);
-          const q = i * 4; sph[q] = PS.center.x; sph[q + 1] = PS.center.y; sph[q + 2] = PS.center.z; sph[q + 3] = R0 * Math.max(sx, sy, sz) + 8;   // (+8 m: things just out of view still cast their shadows in)
+          const q = i * 4; sph[q] = PS.center.x; sph[q + 1] = PS.center.y; sph[q + 2] = PS.center.z; sph[q + 3] = R0 * Math.max(sx, sy, sz) + PROP_PAD;
         }
         sph.r0 = R0; sph.n = n;
       }
-      // which level each copy is drawn at this frame (-1: not drawn)
+      // which level each copy is drawn at this frame (-1: not drawn), and in which lists (inL: VIEW, a sun's bit, REST)
       want.fill(-1, 0, n);
+      const hideOcc = occ && (split || !im.castShadow);   // (occlusion leaves out copies hidden from the camera: only from a list no shadow map draws)
       for (let i = 0; i < n; i++) {
         if (!im.getActiveAndVisibilityAt(i)) continue;
         const q = i * 4; PS.center.set(sph[q], sph[q + 1], sph[q + 2]); PS.radius = sph[q + 3];
-        if (!PF.intersectsSphere(PS)) { let j = 0; while (j < nsf && !SF[j].intersectsSphere(PS)) j++; if (j === nsf) continue; }
-        if (occ && !im.castShadow && occ(i)) continue;
+        let b = PF.intersectsSphere(PS) && !(hideOcc && occ(i)) ? VIEW : 0;
+        if (split) { for (let j = 0; j < nsf; j++) if (!(b & SB[j]) && SF[j].intersectsSphere(PS)) b |= SB[j]; }
+        else if (!b) for (let j = 0; j < nsf; j++) if (SF[j].intersectsSphere(PS)) { b = VIEW; break; }   // (one list: the copies in the view or in any light's)
+        inL[i] = b; if (!b) continue;
         const d = (PS.center.x - cx) ** 2 + (PS.center.y - cy) ** 2 + (PS.center.z - cz) ** 2;   // squared, like the levels
         let L = 0; while (L + 1 < levels.length && d >= levels[L + 1].dist) L++;
         want[i] = L;
       }
       fadeCopies(n, ready);
-      for (let L = 0; L < tw.length; L++) {
-        const t = tw[L], S = t.userData.slots, M = t.instanceMatrix.array, A = t.instanceColor?.array;
-        // (copied number by number: a subarray view per copy per frame was garbage for the collector)
-        const R = S.now, was = S.last; S.now = was; S.last = R;   // (last frame's ranges, for three's copy of the list; this frame's start empty)
-        sendPrev(S, R);
-        const N = S.now, F = S.fresh, P = S.prev?.array; N.n = 0; F.n = 0;
-        const put = (s, i) => { const m0 = s * 16, o = i * 16; for (let j = 0; j < 16; j++) M[m0 + j] = D[o + j]; if (C && A) { const a0 = s * 3, c0 = i * 4; A[a0] = C[c0]; A[a0 + 1] = C[c0 + 1]; A[a0 + 2] = C[c0 + 2]; } touchSlot(N, s); };
-        // the copies already here: stay put (written again only if the game has changed a copy); gone: linger a while (unless now drawn at another level), then free the slot
-        for (let s = 0; s < S.top; s++) {
-          const i = S.owner[s] - 1; if (i < 0) continue;
-          if (i < n && want[i] === L) { if (all) put(s, i); S.idle[s] = 0; continue; }
-          if (i < n && want[i] === -1 && im.getActiveAndVisibilityAt(i) && ++S.idle[s] <= PROP_LINGER) continue;   // (one changing level, -2, leaves at once: it is in the fade lists)
-          hide(M, s * 16); S.owner[s] = 0; S.slotOf[i] = 0; touchSlot(N, s);
+      for (let L = 0; L < tw.length; L++) fill(tw[L], L, VIEW, n, D, C, all);
+      // the shadow lists (made when first wanted; a list not filled this frame starts again empty when it is)
+      for (let k = 0; k <= PROP_SUNS; k++) {
+        const on = split && (k < PROP_SUNS ? k < sunCam.length : restCams.size > 0), bit = k < PROP_SUNS ? 2 << k : REST;
+        let ts = k < PROP_SUNS ? sw[k] : rw.length ? rw : null;
+        if (!on) { if (ts) for (const t of ts) { if (t.visible || t.userData.slots.top) { t.visible = false; t.count = 0; empty(t); } const P = t.userData.part; if (P) P.visible = false; } continue; }
+        if (!ts) {
+          ts = levels.map((_, L) => twin(L, k < PROP_SUNS ? k : 'rest')); if (k < PROP_SUNS) sw[k] = ts; else rw = ts;
+          if (k < PROP_SUNS) for (let L = 0; L < ts.length; L++) { const P = ts[L].userData.part = twin(L, -1 - k); P.userData.of = ts[L]; }
         }
-        // the copies new to this level: the lowest free slots
-        let free = 0;
-        for (let i = 0; i < n; i++) {
-          if (want[i] !== L || S.slotOf[i]) continue;
-          while (free < S.top && S.owner[free]) free++;
-          const s = free < S.top ? free : S.top++;
-          S.owner[s] = i + 1; S.slotOf[i] = s + 1; S.idle[s] = 0; put(s, i);
-          // (last frame it stood where it stands now, as far as anyone knows: not where the slot's last copy did)
-          if (P) { const m0 = s * 16; for (let j = 0; j < 16; j++) P[m0 + j] = M[m0 + j]; touchSlot(F, s); }
+        for (let L = 0; L < ts.length; L++) {
+          fill(ts[L], L, bit, n, D, C, all);
+          const P = ts[L].userData.part; if (P) { P.count = ts[L].count; P.visible = ts[L].visible; }   // (as many as its sun list at most: inPart says how many as it draws)
         }
-        while (S.top && !S.owner[S.top - 1]) S.top--;
-        t.count = S.top;
-        // (only the slots that changed go up to the chip)
-        sendRanges(t.instanceMatrix, N); sendRanges(t.instanceColor, N); sendPrev(S, F);
-        t.visible = t.count > 0;
       }
     },
-    dispose() { for (const t of tw) t.dispose(); for (const t of fd) t.dispose(); gc?.dispose(); },
+    dispose() { for (const t of [...tw, ...fd, ...lists()]) t.dispose(); gc?.dispose(); },
   };
 }
 
@@ -2291,23 +2484,35 @@ function bloomChain(src, aoF, P = HALF4) {
     if (sizes) ST.setSize(...sizes[Math.min(2, N - 1)]);
     return ST;
   };
+  // v.star's spikes (bloom.js starPlan): the hot points (what is far over the threshold, gathered from the picture itself at a
+  // quarter of the screen: bloom.js starHot says why), then read along each spike's line at that size; made the first time
+  // the final pass asks (only with a star on)
+  let SR = null, SH = null; const hotPx = uniform(new Vector2(1, 1));
+  const star = (pl, len, turn, aspect) => {
+    if (SR) return SR;
+    SH = rtt(hdrOut(vec4(starHot(src, M[Math.min(3, N - 1)], uv(), hotPx, aoF), 1), P), 1, 1, P); SH.renderTarget.gsPart = 'bloom';
+    SR = rtt(hdrOut(vec4(starNode(pl, SH, uv(), len, turn, aspect), 1), P), 1, 1, P); SR.renderTarget.gsPart = 'bloom';
+    if (sizes) { const z = sizes[Math.min(1, N - 1)]; SH.setSize(...z); SR.setSize(...z); }
+    return SR;
+  };
   return {
     out,
     // (the second level grown back up: the softer bloom, read by v.flare's ghosts; hd3d.js FinalPass tBloom1)
     wide: Us[1] || M[1],
-    streak,
+    streak, star,
     size(w, h, scale) {
       // the same sizes as FinalPass.setSize: the tier's scale, then halving
       let bw = Math.max(1, Math.round(w * scale)), bh = Math.max(1, Math.round(h * scale));
       const sz = [];
       for (let i = 0; i < N; i++) { sz.push([bw, bh]); bw = Math.max(1, bw >> 1); bh = Math.max(1, bh >> 1); }
-      if (this.key === `${w}x${h}x${scale}`) return; this.key = `${w}x${h}x${scale}`; sizes = sz; ST?.setSize(...sz[Math.min(2, N - 1)]);
+      if (this.key === `${w}x${h}x${scale}`) return; this.key = `${w}x${h}x${scale}`; sizes = sz; ST?.setSize(...sz[Math.min(2, N - 1)]); SR?.setSize(...sz[Math.min(1, N - 1)]); SH?.setSize(...sz[Math.min(1, N - 1)]);
+      { const z = sz[Math.min(1, N - 1)]; hotPx.value.set(.25 / z[0], .25 / z[1]); }
       px[0].value.set(.5 / w, .5 / h);
       for (let i = 0; i < N; i++) { nodes[i].setSize(sz[i][0], sz[i][1]); if (i) px[i].value.set(1 / sz[i - 1][0], 1 / sz[i - 1][1]); }
       for (let i = 0; i < N - 1; i++) upPx[i].value.set(.5 / sz[i + 1][0], .5 / sz[i + 1][1]);
       for (let i = 1; i < N - 1; i++) Us[i].setSize(sz[i][0], sz[i][1]);
     },
-    dispose() { for (const n of [...nodes, ...Us, ST]) n?.renderTarget?.dispose(); },
+    dispose() { for (const n of [...nodes, ...Us, ST, SR, SH]) n?.renderTarget?.dispose(); },
   };
 }
 // How bright each part of the screen is on the whole, for the OLED dimming (hd3d.js FINAL_EFFECTS oled): the picture
@@ -3032,6 +3237,52 @@ export function plainShadows(r) {
     return p;
   };
 }
+/* ---------- light carried on under real skin (screen-space subsurface scattering) ---------- */
+// Light goes into skin and comes out a little way off, red furthest: millimetres. FleshModel's pre-integrated term gives that at a
+// light's edge, where the surface turns; what it can't give is the light carried across what is small and flat: the pores and fine
+// lines lit in each pixel's own light, a shadow's edge hard where it falls across a cheek, the light under a nose or round a lip. So,
+// as the films' and the big engines' skin does (Jimenez and others, "Separable Subsurface Scattering", 2015; d'Eon and Luebke's
+// measured profile, GPU Gems 3 ch. 14, six Gaussians), each skin pixel's scattered light is spread over the skin round it on the
+// screen, as far as millimetres are on the screen at its depth, in two passes (across, then down), each colour by its own reach.
+// It follows the surface: a pixel much nearer or further (the nose's side against the cheek behind it) or not skin keeps its own.
+// The shine stays where it is: only the scattered light moves (lit - its own scattered light + the spread one).
+// d'Eon and Luebke's six (variance, mm^2; weight red, green, blue)
+const SKIN_GAUSS = [[.0064, [.233, .455, .649]], [.0484, [.1, .336, .344]], [.187, [.118, .198, 0]], [.567, [.113, .007, .007]], [1.99, [.358, .004, 0]], [7.41, [.078, 0, 0]]];
+const SKIN_TAPS = [0, .3, .7, 1.2, 1.9, 2.9, 4.2, 6];   // (mm out from the pixel, each way: closer in, where the blue and green are)
+/** The spread's taps: [mm, [r, g, b] weight each way]; each colour's weights over both sides sum to 1 (pure: tests). */
+export function skinKernel(taps = SKIN_TAPS) {
+  const prof = r => SKIN_GAUSS.reduce((a, [v, w]) => { const g = Math.exp(-r * r / (2 * v)) / Math.sqrt(2 * Math.PI * v); return a.map((x, i) => x + w[i] * g); }, [0, 0, 0]);
+  const K = taps.map((r, i) => { const lo = i ? (taps[i - 1] + r) / 2 : -taps[1] / 2, hi = i < taps.length - 1 ? (taps[i + 1] + r) / 2 : r + (r - taps[i - 1]) / 2; return [r, prof(r).map(x => x * (hi - lo))]; });
+  const sum = [0, 1, 2].map(c => K.reduce((a, [r, w]) => a + w[c] * (r ? 2 : 1), 0));
+  return K.map(([r, w]) => [r, w.map((x, c) => x / sum[c])]);
+}
+function skinStage(ch, sp, colT) {
+  const D = sp.getTextureNode('gsSkin'), dT = sp.getTextureNode('depth'), C = colT, K = skinKernel();
+  const U = ch.skinU ||= { mm: uniform(new Vector2()), nf: uniform(new Vector2(.1, 1000)), reach: uniform(1) };
+  SKIN_SCATTER.value = 1;
+  const zAt = q => perspectiveDepthToViewZ(fwdDepth(dT.sample(q).x), U.nf.x, U.nf.y).negate();
+  // one way (dir: across or down): what reached this pixel from the skin either side; non-skin and other surfaces lend it its own
+  // (worked out only where there is skin: the rest of the screen reads its own pixel and goes on)
+  const spread = (src, dir) => Fn(() => {
+    const q = uv(), c = src.sample(q).toVar(), acc = c.rgb.toVar();
+    If(c.a.greaterThan(.004), () => {
+      const z = zAt(q).toVar(), step = vec2(dir).mul(U.mm).mul(U.reach).div(max(z, 1e-3)).toVar();
+      acc.mulAssign(vec3(...K[0][1]));
+      for (const [r, w] of K.slice(1)) for (const sg of [-1, 1]) {
+        const p = q.add(step.mul(r * sg)), t = src.sample(p), off = abs(zAt(p).sub(z)), keep = t.a.oneMinus().max(off.div(r * .002 + .002).saturate());
+        acc.addAssign(mix(t.rgb, c.rgb, keep).mul(vec3(...w)));
+      }
+    });
+    return vec4(acc, c.a);
+  })();
+  const pic = { type: HalfFloatType, depthBuffer: false };
+  ch.skinA = rtt(spread(D, [1, 0]), 1, 1, pic); ch.skinA.renderTarget.gsPart = 'skin';
+  const across = ch.skinA;
+  const both = spread(across, [0, 1]);
+  ch.skinB = rtt(Fn(() => { const c = C.sample(uv()), own = D.sample(uv()), out = both; return vec4(c.rgb.sub(own.rgb).add(out.rgb).max(0), c.a); })(), 1, 1, pic);
+  ch.skinB.renderTarget.gsPart = 'skin';
+  return ch.skinB;
+}
 const VOL_MAX = 48, MB_N = 8;   // (hd3d.js VOL_MAX and MB_N)
 export class GpuChain {
   constructor(r, scene, cam, clear) {
@@ -3060,6 +3311,8 @@ export class GpuChain {
       // v.film (hd3d.js FinalPass setFilm): lens fringing, the grain's brightness, clumps and colour, flicker; halation and streaks
       fringe: uniform(.012), gLum: uniform(0), gSize: uniform(1), gCol: uniform(0), flick: uniform(0),
       hal: uniform(0), streak: uniform(0), streakLen: uniform(.2), halTint: uniform(new Vector3(1, .3, .1)), streakTint: uniform(new Vector3(.35, .55, 1)),
+      // v.star (bloom.js starPlan): the spikes' strength, length (a part of the height), turn (radians), tint
+      starK: uniform(0), starLen: uniform(.15), starTurn: uniform(0), starTint: uniform(new Vector3(1, 1, 1)),
     };
     // volumetric light and motion blur (hd3d.js VOL and MB: the same numbers, from beamsFrame and blurFrame)
     this.V = {
@@ -3077,14 +3330,14 @@ export class GpuChain {
     // touches, so a still scene can be shown again without drawing it. still: the still-picture check
     this.still = null; this.lastColor = null;
     // gs.fx3d's screen effects (hd3d-gpu-fx.js): the slots they take in the chain, and reflections (v.reflect())
-    this.fxSlots = []; this.fxR = []; this.fxN = []; this.fxK = 1; this.xKey = ''; this.reflOn = false; this.tracer = null;
+    this.fxSlots = []; this.fxR = []; this.fxN = []; this.fxK = 1; this.xKey = ''; this.reflOn = false; this.tracer = null; this.lampTr = null;
   }
-  build(aoOn, smooth, msaa, s2 = false, dofOn = false, shaftsOn = false, live = false, s1 = false, volOn = false, mbOn = false, mrtOn = false, tone = 'aces', lutOn = false, oitOn = false, flareOn = false, giOn = false, spreadOn = false, dropsOn = false, lensOn = false, filmOn = false) {
-    const key = `${aoOn}|${smooth}|${msaa}|${this.clear}|${s2}|${dofOn}|${shaftsOn}|${live}|${s1}|${volOn}|${mbOn}|${mrtOn}|${tone}|${lutOn}|${oitOn}|${flareOn}|${giOn}|${spreadOn}|${dropsOn}|${lensOn}|${filmOn}|${halfKey()}|${this.aoBack}|${SHARE.on}|${HDR_SMALL.on}`;
+  build(aoOn, smooth, msaa, s2 = false, dofOn = false, shaftsOn = false, live = false, s1 = false, volOn = false, mbOn = false, mrtOn = false, tone = 'aces', lutOn = false, oitOn = false, flareOn = false, giOn = false, spreadOn = false, dropsOn = false, lensOn = false, filmOn = false, skinOn = false, starOn = null) {
+    const key = `${aoOn}|${smooth}|${msaa}|${this.clear}|${s2}|${dofOn}|${shaftsOn}|${live}|${s1}|${volOn}|${mbOn}|${mrtOn}|${tone}|${lutOn}|${oitOn}|${flareOn}|${giOn}|${spreadOn}|${dropsOn}|${lensOn}|${filmOn}|${skinOn}|${halfKey()}|${this.aoBack}|${SHARE.on}|${HDR_SMALL.on}|${starOn ? starOn.key : ''}`;
     const TM = TONE[tone] ?? ACESFilmicToneMapping;
     if (key === this.key) return;
     // (for the frame lab: what changed since the chain was last built, when it is built again)
-    const NAMES = ['ao', 'smooth', 'msaa', 'clear', 'sgsr2', 'depth of field', 'shafts', 'live', 'sgsr1', 'volumetric light', 'motion blur', 'motion pictures', 'tone', 'lut', 'oit', 'flare', 'bounce light', 'spread', 'lens drops', 'lens', 'half', 'ao on bounce'];
+    const NAMES = ['ao', 'smooth', 'msaa', 'clear', 'sgsr2', 'depth of field', 'shafts', 'live', 'sgsr1', 'volumetric light', 'motion blur', 'motion pictures', 'tone', 'lut', 'oit', 'flare', 'bounce light', 'spread', 'lens drops', 'lens', 'film', 'skin', 'half', 'ao on bounce', 'shared pictures', 'small hdr', 'star'];
     if (this.builtKey) {
       const a = this.builtKey.split('|'), b = key.split('|'), why = NAMES.filter((n, i) => a[i] !== b[i]);
       if (this.builtX !== this.xKey) why.push('screen effects or reflections');
@@ -3094,11 +3347,12 @@ export class GpuChain {
     this.key = key; this.still?.reset();
     this.aoN?.dispose?.(); this.dnN?.dispose?.(); this.dnT?.renderTarget?.dispose(); this.bloomN?.dispose(); this.bigN?.dispose(); this.s2?.dispose(); this.s1?.dispose(); this.dofT?.renderTarget?.dispose(); this.shM?.renderTarget?.dispose(); this.shB?.renderTarget?.dispose();
     for (const t of [this.volT, this.baseT, this.mbT]) t?.renderTarget?.dispose();
-    this.giN?.dispose?.(); this.giT?.renderTarget?.dispose(); this.giN = this.giT = null;
+    this.giN?.dispose?.(); this.giT?.renderTarget?.dispose(); this.giN = this.giT = null; this.lcU = null;
     for (const k of ['spAO', 'spVol', 'spGI', 'lensN']) { this[k]?.dispose(); this[k] = null; }
-    this.spread = '';
+    for (const t of [this.skinA, this.skinB]) t?.renderTarget?.dispose(); this.skinA = this.skinB = null;
+    this.spread = ''; this.skinOn = false;
     this.aoN = this.dnN = this.dnT = this.bloomN = this.s2 = this.s1 = this.dofT = this.shM = this.shB = this.volT = this.baseT = this.mbT = null;
-    fxDispose(this); reflDispose(this); TR?.traceDispose(this);
+    fxDispose(this); reflDispose(this); TR?.traceDispose(this); TR?.lampDispose(this);
     // v.oit: three's weighted blended order-independent transparency (McGuire and Bavoil) in place of the plain
     // scene pass: see-through things blend right whatever order they're drawn in (glass behind glass, smoke in water)
     const sp = this.sp = (oitOn ? oitPass : pass)(this.scene, this.cam, { samples: msaa || 0 });
@@ -3120,11 +3374,17 @@ export class GpuChain {
     // leaf cards and anything marked noAO write 1, as WebGL's AO leaves them out: noAO() above; and what is
     // drawn over the scene without writing depth leaves these pictures as the surface behind it wrote them)
     // (live bounce light, v.liveBounce: each pixel's own surface colour too, which the bounced light tints)
-    const nrm = aoOn ? { normal: normalOut(false), ...(giOn ? { diffuse: surface(vec4(diffuseColor.rgb, 1)) } : {}) } : {};
     // reflections (v.reflect()): one more picture, of which pixels are shiny things and how rough
     // (ray traced, hd3d-gpu-trace.js: each pixel's own mirror colour and smoothness, and whether the traced level holds the thing)
     const reflOn = aoOn && this.reflOn && fit >= (giOn ? 2 : 1), tr = reflOn ? this.tracer : null;
+    // every lamp's light on what the camera sees (hd3d-gpu-lamps.js lampStage): the surface colour picture, as live bounce light reads it
+    const lampsOn = aoOn && !!this.lampTr && (!!giOn || fit >= 1 + (reflOn ? 1 : 0));
+    const nrm = aoOn ? { normal: normalOut(false), ...(giOn || lampsOn ? { diffuse: surface(vec4(diffuseColor.rgb, 1)) } : {}) } : {};
     if (reflOn) nrm.gsRefl = tr ? new PerMaterial(m => drawnOver(m) ? vec4(0) : TR.tracedMRT(m)) : new PerMaterial(m => drawnOver(m) ? vec4(0) : reflMRT(m));
+    // light carried on under real skin (skinOn: computers, high and ultra): one more picture, the light each skin pixel scatters, and
+    // where there is skin (left out first when the bytes run short)
+    this.skinOn = skinOn = !!skinOn && aoOn && fit >= 1 + (giOn || lampsOn ? 1 : 0) + (reflOn ? 1 : 0);
+    if (skinOn) nrm.gsSkin = new PerMaterial(m => drawnOver(m) ? vec4(0) : m.gsSkin ? vec4(SKIN_DIFF, 1) : vec4(0));
     // (motion blur alone: velocity for each thing's own move; see-through things leave the motion behind them, as motionMRT's do)
     const pics = mrtOn ? motionMRT(nrm) : mbOn ? ownBlend(mrt({ output, velocity: new PerMaterial(m => seeThrough(m) ? vec4(0) : vec4(velocity, 0, 1)), ...nrm }), ['velocity']) : aoOn ? mrt({ output, ...nrm }) : null;
     if (pics) { sp.setMRT(ownBlend(pics, Object.keys(nrm))); slimPictures(sp, { normals: !!nrm.normal, motion: mrtOn || mbOn, mask: mrtOn }); }
@@ -3146,13 +3406,21 @@ export class GpuChain {
     if (giOn && aoOn) {
       const dN = sp.getTextureNode('depth'), nN = this.nrmN, dif = sp.getTextureNode('diffuse'), C = colT;
       let g;
-      if (giOn === 'voxel') {
+      if (String(giOn).startsWith('cache:')) {
+        // the light cache for the whole world, past the traced grid (hd3d-gpu-cache.js; v.liveBounce 'traced' on computers)
+        g = TR.cacheStage(this, sp, C, this.giCache, U.giK);
+      } else if (giOn === 'voxel') {
         const n = this.giN = vxgi(dN, nN, this.scene, this.cam, this.giRes || 64); n.useTemporalFiltering = false; n.bounces = 1;
         if (this.giBox) n.volume.bounds.copy(this.giBox);
         n.volume.layers.enable(OCC_LAYER);   // (what the camera's occlusion culling hides this frame is still part of the level)
         n.volume.layers.enable(FAR_LAYER);   // (and so is the far world while its picture stands in for it: hd3d-gpu-far.js)
         const gi = n.getGINode(), vao = n.getAONode();
         g = Fn(() => vec4(C.sample(uv()).rgb.mul(mix(float(1), vao.sample(uv()).r, .5)).add(dif.sample(uv()).rgb.mul(gi.sample(uv()).rgb).mul(U.giK)), 1))();
+      } else if (giOn === 'cascades') {
+        // 'cascades': screen-space radiance cascades (hd3d-gpu-cascades.js): soft and with no noise, nothing random and no
+        // history, so it costs the same every frame and nothing is spread or blended over frames (phones too)
+        const n = this.giN = new CascadesNode(C, dN, nN, this.cam, { spacing: this.giSpacing, diffuse: dif });
+        g = Fn(() => vec4(C.sample(uv()).rgb.add(dif.sample(uv()).rgb.mul(n.at(uv())).mul(U.giK)), 1))();
       } else {
         const n = this.giN = ssgi(C, dN, nN, this.cam); n.useTemporalFiltering = false;
         n.sliceCount.value = 3; n.stepCount.value = 8; n.radius.value = 6; n.giIntensity.value = 4; n.aoIntensity.value = 0;
@@ -3168,8 +3436,11 @@ export class GpuChain {
     // (after the bounce light, before the ambient occlusion and everything else the chain does to the picture)
     // (Ray Regeneration, hd3d-gpu-trace.js regenStage: the rays rebuilt at the picture's size from the frames before; it
     // follows things that move by themselves where the scene draws its motion)
+    // every lamp's light (ReSTIR, hd3d-gpu-lamps.js): on the lit picture, before the reflections (so what they show of it is lit too)
+    if (lampsOn) colT = TR.lampStage(this, sp, colT, this.lampTr, sp.getTextureNode('diffuse'));
     this.trRegen = tr && this.regenOn ? { vel: mrtOn || mbOn ? sp.getTextureNode('velocity') : null } : null;
     if (reflOn) colT = tr ? TR.traceStage(this, sp, colT, tr) : reflStage(this, sp, colT);
+    if (skinOn) colT = skinStage(this, sp, colT);
     let lit = colT.rgb, aoF = float(1);
     if (aoOn) {
       this.aoN = ao(sp.getTextureNode('depth'), this.nrmN, this.cam);
@@ -3343,6 +3614,8 @@ export class GpuChain {
         col = col.add(this.bloomN.out.mul(U.halTint).mul(U.hal));
         col = col.add(this.bloomN.streak(U.streakLen).sample(uv).rgb.mul(U.streakTint).mul(U.streak));
       }
+      // lens starbursts (v.star): the iris's diffraction spikes round lamps and headlights (bloom.js starPlan; hd3d.js FINAL_EFFECTS star)
+      if (starOn) col = col.add(this.bloomN.star(starOn, U.starLen, U.starTurn, U.aspect).sample(uv).rgb.mul(U.starTint).mul(U.starK).mul(this.bloomK));
       // lens flare (v.flare): faint soft ghosts of what blooms, and the lens dirt lit by it (bloom.js; hd3d.js FINAL_EFFECTS flare)
       if (flareOn) {
         const F = this.F, bl = this.bloomN.out.mul(this.bloomK), fl = flareGhosts(this.bloomN.wide, this.bloomK, uv, F);
@@ -3428,7 +3701,8 @@ export class GpuChain {
       const rt = AOB.rt;
       // (the shared texture only grows, in steps of 64, so views of other sizes don't make it anew each frame)
       if (rt.width < w || rt.height < h) rt.setSize(Math.max(rt.width, Math.ceil(w / 64) * 64), Math.max(rt.height, Math.ceil(h / 64) * 64));
-      r.copyTextureToTexture(src, rt.texture);
+      // (with the level's distance field on: the shade of deep streets and courtyards laid in as it is copied, field-gpu.js fieldAO)
+      if (!(this.fieldK > 0 && fieldAO(r, src, rt, w, h, A.lastV, A.lastP, this.fieldK))) r.copyTextureToTexture(src, rt.texture);
       AOB.prevV.value.copy(A.lastV); AOB.prevP.value.copy(A.lastP); AOB.size.value.set(w, h);
     }
     AOB.k.value = fits ? A.k : 0;
@@ -3445,14 +3719,14 @@ export class GpuChain {
     // o.mrt: the scene's pass also writes motion and the see-through mask (SGSR 2)
     const f = !this.clear && o.s2 ? o.s2 : null, s1 = !f && !!o.s1, live = !!o.live;
     DRAWN.n++;
-    if (o.gi) { this.giRes = o.gi.res; this.giBox = o.gi.box; }
+    if (o.gi) { this.giRes = o.gi.res; this.giBox = o.gi.box; this.giSpacing = o.gi.spacing; this.giCache = o.gi.cache || null; }
     // gs.fx3d's screen effects and reflections have a key of their own: the chain is built again when it changes
     // (ray traced reflections: built again too when the traced level's lists on the chip are made anew, bigger)
-    { const tr = o.refl?.traced || null, xk = this.clear ? '' : fxPlan(this, o.fx) + (o.refl ? (tr ? '|traced' + tr.gen + (tr.show ? 's' : '') + (o.refl.regen ? 'r' : '') + (o.refl.screen ? 'f' : '') + (o.refl.lite ? 'l' + o.refl.lite : '') : '|refl') : ''); this.reflOn = !!o.refl; this.tracer = tr; this.trScreen = !!(tr && o.refl.screen); this.trLite = tr && o.refl.lite || 0; this.regenOn = !!(tr && o.refl.regen); if (xk !== this.xKey) { this.xKey = xk; this.key = ''; } }
+    { const tr = o.refl?.traced || null, lt = this.clear ? null : o.lamps || null, xk = this.clear ? '' : fxPlan(this, o.fx) + (o.refl ? (tr ? '|traced' + tr.id + '.' + tr.gen + (tr.cache ? 'c' + tr.cache.id : '') + (tr.show ? 's' : '') + (o.refl.regen ? 'r' : '') + (o.refl.screen ? 'f' : '') + (o.refl.lite ? 'l' + o.refl.lite : '') : '|refl') : '') + (lt ? '|lamps' + lt.id + '.' + lt.gen : ''); this.lampTr = lt; this.reflOn = !!o.refl; this.tracer = tr; this.trScreen = !!(tr && o.refl.screen); this.trLite = tr && o.refl.lite || 0; this.regenOn = !!(tr && o.refl.regen); if (xk !== this.xKey) { this.xKey = xk; this.key = ''; } }
     const fx = !this.clear && o.ao > 0;
-    this.aoBack = fx && o.aoBack !== false;
+    this.aoBack = fx && o.aoBack !== false; this.fieldK = fx ? o.fieldShade || 0 : 0;   // (the distance field's shade laid into it: aoScene)
     this.s2Net = o.s2Net || null;
-    this.build(fx, !!o.smooth && !f, o.msaa, f ? (o.s2Plain ? 'plain' : (o.s2Net ? 'net:' + o.s2Net.id : 'hand') + '#' + s2Shape(f.fsr)) : false, !this.clear && !!o.dofOn, !this.clear && !!o.shaftsOn, live, s1, !this.clear && !!o.volOn, !this.clear && !!o.mbOn, !!o.mrt, o.tone, !this.clear && !!o.lut, !this.clear && !!o.oit, !this.clear && !!o.flare, fx && o.gi ? o.gi.kind : false, fx && o.spread ? o.spread : false, !this.clear && !!o.drops, fx && !!o.lensOn, !this.clear && !!o.film && o.bloom > 0 && o.bloomScale > 0 && (o.film.halation > 0 || o.film.streaks > 0));
+    this.build(fx, !!o.smooth && !f, o.msaa, f ? (o.s2Plain ? 'plain' : (o.s2Net ? 'net:' + o.s2Net.id : 'hand') + '#' + s2Shape(f.fsr)) : false, !this.clear && !!o.dofOn, !this.clear && !!o.shaftsOn, live, s1, !this.clear && !!o.volOn, !this.clear && !!o.mbOn, !!o.mrt, o.tone, !this.clear && !!o.lut, !this.clear && !!o.oit, !this.clear && !!o.flare, fx && o.gi ? o.gi.kind : false, fx && o.spread ? o.spread : false, !this.clear && !!o.drops, fx && !!o.lensOn, !this.clear && !!o.film && o.bloom > 0 && o.bloomScale > 0 && (o.film.halation > 0 || o.film.streaks > 0), fx && !!o.skin && !!this.cam.isPerspectiveCamera, !this.clear && o.bloom > 0 && o.bloomScale > 0 && o.star ? o.star.plan : null);
     // (spread over frames: the camera this frame and last, before anything is drawn; stirred when a shadow map was drawn
     // again or the volumetric light's light moved, which change the picture though the camera didn't)
     if (this.spread) {
@@ -3489,13 +3763,18 @@ export class GpuChain {
       const g = o.grade; U.gradeOn.value = g ? 1 : 0;
       if (g) { U.sat.value = g.sat; U.con.value = g.con; U.lo.value.copy(g.lo); U.hi.value.copy(g.hi); }
       if (this.giT) this.giT.setSize(o.w, o.h);
-      if (o.gi) { U.giK.value = o.gi.strength; if (o.gi.rebuild && this.giN?.volume) this.giN.needsUpdate = true; }
+      SKIN_SCATTER.value = this.skinOn ? 1 : 0;
+      if (this.skinOn) { const P = this.cam.projectionMatrix.elements, S = this.skinU; this.skinA.setSize(o.w, o.h); this.skinB.setSize(o.w, o.h);
+        S.mm.value.set(P[0] * .0005, P[5] * .0005); S.nf.value.set(this.cam.near, this.cam.far); S.reach.value = o.skinReach ?? 1; }
+      if (o.gi) { U.giK.value = o.gi.strength; if (o.gi.rebuild && this.giN?.volume) this.giN.needsUpdate = true; if (this.giN?.isCascades) { this.giN.spacing = o.gi.spacing; this.giN.U.reach.value = o.gi.reach; } if (o.gi.cache && this.lcU) TR.cacheFrame(this, this.cam, o.gi.grid, o.gi.follow); }
       U.glare.value = o.glare; U.sunUV.value.set(o.sunUV.x, 1 - o.sunUV.y); U.sunCol.value.copy(o.sunCol); U.aspect.value = o.aspect;
       U.px.value.set(1 / o.w, 1 / o.h);
       // (o.fxK: the effects hd3d.js's ladder draws smaller by their cost, FXS; only picture sizes change)
       const fk = o.fxK || NO_FXK, rs = o.refl ? o.refl.scale * fk.reflections : 0;
       fxFrame(this, o.w, o.h, k); if (o.refl) { reflFrame(this, o.w, o.h, rs * k); if (this.tracer) TR.traceFrame(this, o.w, o.h, rs, { cut: !!o.cut, f, ref: o.refl.ref || 0 }); }
+      if (this.lmG) TR.lampFrame(this, o.w, o.h, { cut: !!o.cut, f, show: o.lampShow || 0 });
       if (o.drops) { const D = this.D, v = o.drops.vecs; for (let i = 0; i < DROPS_N; i++) D.drops.array[i].copy(v[i]); D.dropN.value = o.drops.count; }
+      if (o.star) { U.starK.value = o.star.strength; U.starLen.value = o.star.length; U.starTurn.value = o.star.turn; U.starTint.value.copy(o.star.tint); }
       if (o.flare) { const F = this.F, f = o.flare; F.tint.value.copy(f.tint); F.th.value = f.threshold; F.sp.value = f.spacing; F.fade.value = f.fade; F.k.value = f.strength; F.dk.value = f.dirt; F.dirt.value = f.dirtTex; }
       if (this.lutN) { this.lutN.lutNode.value = o.lut; this.lutN.size.value = o.lut.image.width; U.lutK.value = Math.min(1, o.lutK ?? 1); }
       if (this.lensN) this.lensN.set(o.lensL, o.near, o.far, o.h);
@@ -3515,7 +3794,7 @@ export class GpuChain {
         const t = Math.max(1.1, o.shaftAt ?? 1.1), lit = t > 1.1; U.shThr.value = t; U.shHi.value = lit ? t * 1.2 : t * 2.2; U.shCap.value = lit ? t * 1.2 : 1e9; U.shGain.value = 1.1 / t; }
     }
     // (ray traced reflections: the first frames with new lists on the chip are a trial; a chip that won't take them goes back to screen-space ones)
-    if (this.tracer?.trial > 0) return this.tracer.tried(() => this.present(o, f, live));
+    { const t = this.tracer || (this.lmG ? this.lampTr : null); if (t?.trial > 0) return t.tried(() => this.present(o, f, live)); }
     return this.present(o, f, live);
   }
   present(o, f, live) {
@@ -3560,8 +3839,8 @@ export class GpuChain {
   }
   dispose() {
     this.lensN?.dispose(); this.lensN = null;
-    this.aoN?.dispose?.(); this.dnN?.dispose?.(); this.dnT?.renderTarget?.dispose(); this.bloomN?.dispose?.(); this.bigN?.dispose?.(); this.s2?.dispose(); this.s1?.dispose(); this.dofT?.renderTarget?.dispose(); this.shM?.renderTarget?.dispose(); this.shB?.renderTarget?.dispose(); for (const t of [this.volT, this.baseT, this.mbT]) t?.renderTarget?.dispose(); this.pp.dispose?.();
-    fxDispose(this); reflDispose(this); TR?.traceDispose(this);
+    this.aoN?.dispose?.(); this.dnN?.dispose?.(); this.dnT?.renderTarget?.dispose(); this.bloomN?.dispose?.(); this.bigN?.dispose?.(); this.s2?.dispose(); this.s1?.dispose(); this.dofT?.renderTarget?.dispose(); this.shM?.renderTarget?.dispose(); this.shB?.renderTarget?.dispose(); for (const t of [this.volT, this.baseT, this.mbT, this.skinA, this.skinB]) t?.renderTarget?.dispose(); this.pp.dispose?.();
+    fxDispose(this); reflDispose(this); TR?.traceDispose(this); TR?.lampDispose(this);
     this.still?.dispose(); this.liveRT?.dispose(); this.showQ?.material.dispose(); this.still = this.liveRT = this.showQ = null; this.lastColor = null;
     this._bf?.rt.dispose(); this._bf = null;
     this.busyM?.dispose(); this.dsM?.dispose(); this.busyM = this.dsM = null;   // (the visual masking map and the detail meter, hd3d.js)

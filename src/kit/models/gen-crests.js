@@ -3,6 +3,9 @@
 // (circles, ellipses, polygons, thick lines, stars), traced to outlines with d3-contour: the outer edges and their holes,
 // as three Shapes to extrude. Drawn on a square from -1 to 1, y up, about filling it.
 import { contours } from 'd3-contour';
+import { pause, built, need, loading } from '../slices.js';
+import { canRun, run } from '../jobs.js';
+import { wireOf, geosOf } from '../geo-wire.js';
 
 const N = 128;   // (the grid: a crest a few centimetres across shows nothing finer)
 
@@ -24,10 +27,16 @@ const SHAPES = {
   c: (cx, cy, r) => (x, y) => (x - cx) ** 2 + (y - cy) ** 2 <= r * r,
   e: (cx, cy, rx, ry, a = 0) => (x, y) => { const [u, v] = rot(x - cx, y - cy, a); return (u / rx) ** 2 + (v / ry) ** 2 <= 1; },
   b: (cx, cy, w, h, a = 0) => (x, y) => { const [u, v] = rot(x - cx, y - cy, a); return Math.abs(u) <= w / 2 && Math.abs(v) <= h / 2; },
-  p: (...pts) => (x, y) => inPoly(pts, x, y),
-  l: (r, ...pts) => (x, y) => { for (let i = 0; i + 3 < pts.length; i += 2) if (segDist(x, y, pts[i], pts[i + 1], pts[i + 2], pts[i + 3]) <= r) return true; return false; },   // (a thick line through the points)
-  s: (cx, cy, n, ro, ri, a = 0) => { const pts = []; for (let i = 0; i < 2 * n; i++) { const t = a + Math.PI / 2 + (i * Math.PI) / n, r = i % 2 ? ri : ro; pts.push(cx + r * Math.cos(t), cy + r * Math.sin(t)); } return (x, y) => inPoly(pts, x, y); },
+  p: (...pts) => { const b = boxOf(pts, 0); return (x, y) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && inPoly(pts, x, y); },
+  l: (r, ...pts) => { const b = boxOf(pts, r); return (x, y) => { if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) return false; for (let i = 0; i + 3 < pts.length; i += 2) if (segDist(x, y, pts[i], pts[i + 1], pts[i + 2], pts[i + 3]) <= r) return true; return false; }; },   // (a thick line through the points)
+  s: (cx, cy, n, ro, ri, a = 0) => { const pts = []; for (let i = 0; i < 2 * n; i++) { const t = a + Math.PI / 2 + (i * Math.PI) / n, r = i % 2 ? ri : ro; pts.push(cx + r * Math.cos(t), cy + r * Math.sin(t)); } return SHAPES.p(...pts); },
 };
+// (a shape's box, r wider and a little more: a point outside it is outside the shape, without testing every edge)
+function boxOf(pts, r) {
+  const b = [Infinity, Infinity, -Infinity, -Infinity], m = r * 1.001 + 1e-9;
+  for (let i = 0; i + 1 < pts.length; i += 2) { b[0] = Math.min(b[0], pts[i] - m); b[1] = Math.min(b[1], pts[i + 1] - m); b[2] = Math.max(b[2], pts[i] + m); b[3] = Math.max(b[3], pts[i + 1] + m); }
+  return b;
+}
 // a list of steps: ['c', ...] adds, ['-c', ...] cuts; ['g', [steps], dx, dy, scale, angle, flip] draws steps moved
 function testOf(steps) {
   const parts = steps.map(([k, ...a]) => {
@@ -133,6 +142,24 @@ export function crestFor(text) {
 // ---- masks and outlines
 /** A crest's mask: an N x N grid (row 0 at the top), 1 inside. */
 export function crestMask(name, n = N) {
+  const key = name + '|' + n; let m = MASKS.get(key);
+  // (while a thing is being made, worked out in a worker: job-worker.js 'crestMask')
+  if (!m && loading() && CRESTS[name]) { const got = need('Models', 'crest|' + key, () => canRun() && run('crestMask', { name, n })); if (got) m = keep(MASKS, key, got); }
+  if (!m) { pause('Models'); try { m = maskOf(name, n); keep(MASKS, key, m); } finally { built(); } }   // (kept: while a thing loads, a frame may go by before it: slices.js)
+  return m.slice();
+}
+// (worked out once a crest and size: a shield with a lion on it made again draws the same lion; at most a few dozen kept)
+const MASKS = new Map(), OUTLINES = new Map(), KEEP = 48;
+function keep(map, key, v) { map.set(key, v); if (map.size > KEEP) map.delete(map.keys().next().value); return v; }
+// a mask's outlines, and those of it grown by r cells, kept by what is in the mask (the same crest or the same animal
+// seen from its side: the same outlines, bit for bit)
+const hashOf = (a, h = 2166136261) => { const u = new Uint32Array(a.buffer, a.byteOffset, a.byteLength >> 2); for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 16777619); return (h >>> 0) + ':' + u.length; };
+function outlinesKept(m, n, r) {
+  const key = hashOf(m, 2166136261 ^ n) + '|' + r; let out = OUTLINES.get(key);
+  if (!out) out = keep(OUTLINES, key, outlinesOf(r ? grow(m, n, r) : m, n));
+  return out;
+}
+export function maskOf(name, n) {
   const steps = CRESTS[name], f = testOf(steps), m = new Float32Array(n * n);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     let k = 0;   // (four samples a cell: edges a little soft, so the outline is smooth)
@@ -142,16 +169,33 @@ export function crestMask(name, n = N) {
   return m;
 }
 /** A mask grown or shrunk by r cells (a dark edge round it, a cleared field under it). */
+// (the most, or least, of the mask over a disc round each cell, outside the grid counting as 0: the disc taken as rows,
+// each row's most over a run of cells found for every cell at once (van Herk), so a wide edge costs little more)
 export function grow(m, n, r) {
-  const out = new Float32Array(n * n), rr = Math.ceil(Math.abs(r)), sign = Math.sign(r);
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    let v = sign > 0 ? 0 : 1;
-    for (let dj = -rr; dj <= rr; dj++) for (let di = -rr; di <= rr; di++) {
-      if (di * di + dj * dj > r * r) continue;
-      const x = i + di, y = j + dj, w = x < 0 || y < 0 || x >= n || y >= n ? 0 : m[y * n + x];
-      v = sign > 0 ? Math.max(v, w) : Math.min(v, w);
+  const out = new Float32Array(n * n), rr = Math.ceil(Math.abs(r)), up = Math.sign(r) > 0, rows = new Map(), half = [];
+  for (let dj = -rr; dj <= rr; dj++) { let w = -1; for (let di = 0; di <= rr; di++) if (di * di + dj * dj <= r * r) w = di; half.push(w); if (w >= 0 && !rows.has(w)) rows.set(w, runs(m, n, w, up)); }
+  out.fill(up ? 0 : 1);
+  for (let k = 0; k < half.length; k++) {
+    const w = half[k]; if (w < 0) continue;
+    const R = rows.get(w), dj = k - rr;
+    for (let j = 0; j < n; j++) {
+      const y = j + dj, o = j * n;
+      if (y < 0 || y >= n) { for (let i = 0; i < n; i++) out[o + i] = up ? Math.max(out[o + i], 0) : Math.min(out[o + i], 0); continue; }
+      const q = y * n;
+      if (up) for (let i = 0; i < n; i++) { const v = R[q + i]; if (v > out[o + i]) out[o + i] = v; }
+      else for (let i = 0; i < n; i++) { const v = R[q + i]; if (v < out[o + i]) out[o + i] = v; }
     }
-    out[j * n + i] = v;
+  }
+  return out;
+}
+// each row's most (or least) over the 2w + 1 cells round each cell, outside the grid 0
+function runs(m, n, w, up) {
+  const out = new Float32Array(n * n), L = n + 2 * w, B = 2 * w + 1, a = new Float32Array(L), g = new Float32Array(L), h = new Float32Array(L);
+  for (let j = 0; j < n; j++) {
+    for (let k = 0; k < L; k++) { const i = k - w; a[k] = i >= 0 && i < n ? m[j * n + i] : 0; }
+    for (let k = 0; k < L; k++) g[k] = k % B === 0 ? a[k] : up ? Math.max(g[k - 1], a[k]) : Math.min(g[k - 1], a[k]);
+    for (let k = L - 1; k >= 0; k--) h[k] = k % B === B - 1 || k === L - 1 ? a[k] : up ? Math.max(h[k + 1], a[k]) : Math.min(h[k + 1], a[k]);
+    for (let i = 0; i < n; i++) out[j * n + i] = up ? Math.max(h[i], g[i + 2 * w]) : Math.min(h[i], g[i + 2 * w]);
   }
   return out;
 }
@@ -201,6 +245,18 @@ export function silhouetteMask(object, n = N) {
   object.updateMatrixWorld(true);
   const tris = trianglesOf(object);
   if (!tris.length) return { mask: new Float32Array(n * n), side: 'front' };
+  const key = hashOf(tris, 2166136261 ^ n), kept = SILHOUETTES.get(key);   // (the same thing again: the same outline)
+  if (kept) return { mask: kept.mask.slice(), side: kept.side };
+  // (while a thing is being made, filled in a worker: job-worker.js 'silhouette')
+  const sent = loading() && need('Models', 'outline|' + key, () => canRun() && run('silhouette', { tris: tris.slice(), n }));
+  if (sent) { keep(SILHOUETTES, key, { mask: sent.mask.slice(), side: sent.side }); return { mask: sent.mask.slice(), side: sent.side }; }
+  let best = null;
+  pause('Models');
+  try { best = bestSide(tris, n); keep(SILHOUETTES, key, { mask: best.mask.slice(), side: best.side }); } finally { built(); }
+  return { mask: best.mask, side: best.side };
+}
+/** silhouetteMask's work on the triangles (trianglesOf): { mask, side } (also what job-worker.js 'silhouette' answers). */
+export function bestSide(tris, n) {
   let best = null;
   for (const [side, u, v, flip] of [['front', 0, 1, 1], ['side', 2, 1, -1]]) {   // (x up y from the front; z up y from the side, its front to the right)
     const mask = fill(tris, n, u, v, flip), area = mask.reduce((s, q) => s + q, 0);
@@ -208,6 +264,7 @@ export function silhouetteMask(object, n = N) {
   }
   return { mask: best.mask, side: best.side };
 }
+const SILHOUETTES = new Map();
 /**
  * How much of each side a made thing covers, in square metres: { front, side, top } (rays-free: its triangles laid flat on
  * each plane, on a coarse grid). A table covers little of its front (legs) and all of its top.
@@ -218,33 +275,42 @@ export function coverOf(object, n = 32) {
   if (!tris.length) return { front: 0, side: 0, top: 0 };
   for (const [side, u, v] of [['front', 0, 1], ['side', 2, 1], ['top', 0, 2]]) {
     let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
-    for (const p of tris) { a0 = Math.min(a0, p[u]); a1 = Math.max(a1, p[u]); b0 = Math.min(b0, p[v]); b1 = Math.max(b1, p[v]); }
+    for (let q = 0; q < tris.length; q += 3) { a0 = Math.min(a0, tris[q + u]); a1 = Math.max(a1, tris[q + u]); b0 = Math.min(b0, tris[q + v]); b1 = Math.max(b1, tris[q + v]); }
     const m = fill(tris, n, u, v, 1), span = Math.max(a1 - a0, b1 - b0, 1e-6), cell = span / (n * .92);
     out[side] = m.reduce((s, q) => s + q, 0) * cell * cell;
   }
   return out;
 }
+// (every triangle's corners in the thing's space, three numbers a corner, nine a triangle)
 function trianglesOf(object) {
-  const tris = [];
+  let n = 0; const meshes = [];
   object.traverseVisible(m => {
     if (!m.isMesh || !m.geometry?.attributes?.position || m.userData.fur !== undefined) return;
-    const pos = m.geometry.attributes.position, idx = m.geometry.index, e = m.matrixWorld.elements, cnt = idx ? idx.count : pos.count;
-    const at = k => { const i = idx ? idx.getX(k) : k, x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i); return [e[0] * x + e[4] * y + e[8] * z + e[12], e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14]]; };
-    for (let k = 0; k + 2 < cnt; k += 3) tris.push(at(k), at(k + 1), at(k + 2));
+    const idx = m.geometry.index, cnt = idx ? idx.count : m.geometry.attributes.position.count; meshes.push(m); n += Math.floor(cnt / 3) * 3;
   });
-  return tris;
+  const T = new Float64Array(n * 3); let o = 0;
+  for (const m of meshes) {
+    const pos = m.geometry.attributes.position, idx = m.geometry.index, e = m.matrixWorld.elements, cnt = idx ? idx.count : pos.count;
+    for (let t = 0; t + 2 < cnt; t += 3) for (let k = t; k < t + 3; k++) {
+      const i = idx ? idx.getX(k) : k, x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      T[o++] = e[0] * x + e[4] * y + e[8] * z + e[12]; T[o++] = e[1] * x + e[5] * y + e[9] * z + e[13]; T[o++] = e[2] * x + e[6] * y + e[10] * z + e[14];
+    }
+  }
+  return T;
 }
-function fill(tris, n, u, v, flip) {
+function fill(T, n, u, v, flip) {
+  const cnt = T.length / 3;
   let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
-  for (const p of tris) { a0 = Math.min(a0, p[u] * flip); a1 = Math.max(a1, p[u] * flip); b0 = Math.min(b0, p[v]); b1 = Math.max(b1, p[v]); }
+  for (let q = 0; q < cnt; q++) { a0 = Math.min(a0, T[q * 3 + u] * flip); a1 = Math.max(a1, T[q * 3 + u] * flip); b0 = Math.min(b0, T[q * 3 + v]); b1 = Math.max(b1, T[q * 3 + v]); }
   const span = Math.max(a1 - a0, b1 - b0, 1e-6), k = (n * .92) / span, ox = (n - (a1 - a0) * k) / 2, oy = (n - (b1 - b0) * k) / 2;
   const S = 2, W = n * S, hi = new Uint8Array(W * W);   // (twice as fine, then down: a soft edge)
-  const X = p => (ox + (p[u] * flip - a0) * k) * S, Y = p => (n - oy - (p[v] - b0) * k) * S;
-  for (let t = 0; t + 2 < tris.length; t += 3) {
-    const x1 = X(tris[t]), y1 = Y(tris[t]), x2 = X(tris[t + 1]), y2 = Y(tris[t + 1]), x3 = X(tris[t + 2]), y3 = Y(tris[t + 2]);
+  const X = q => (ox + (T[q * 3 + u] * flip - a0) * k) * S, Y = q => (n - oy - (T[q * 3 + v] - b0) * k) * S;
+  for (let t = 0; t + 2 < cnt; t += 3) {
+    const x1 = X(t), y1 = Y(t), x2 = X(t + 1), y2 = Y(t + 1), x3 = X(t + 2), y3 = Y(t + 2);
     const d = (x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1); if (Math.abs(d) < 1e-9) continue;
     const i0 = Math.max(0, Math.floor(Math.min(x1, x2, x3))), i1 = Math.min(W - 1, Math.ceil(Math.max(x1, x2, x3))), j0 = Math.max(0, Math.floor(Math.min(y1, y2, y3))), j1 = Math.min(W - 1, Math.ceil(Math.max(y1, y2, y3)));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      if (hi[j * W + i]) continue;   // (already in: most of a fine mesh's small triangles fall on cells others have filled)
       const px = i + .5, py = j + .5, w1 = ((x2 - px) * (y3 - py) - (x3 - px) * (y2 - py)) / d, w2 = ((x3 - px) * (y1 - py) - (x1 - px) * (y3 - py)) / d;
       if (w1 >= -1e-6 && w2 >= -1e-6 && w1 + w2 <= 1 + 1e-6) hi[j * W + i] = 1;
     }
@@ -270,13 +336,27 @@ function noBack(geo) {
   g.clearGroups(); if (g !== geo) geo.dispose();
   return g;
 }
-export function crestLayers(mask, n, size, depth, { Shape, Path, ExtrudeGeometry, ShapeGeometry }, o = {}) {
+export function crestLayers(mask, n, size, depth, three, o = {}) {
+  // (kept by everything they are made from, and handed out as copies: the one asking moves and bends them)
+  const key = hashOf(mask, 2166136261 ^ n) + '|' + size + '|' + depth + '|' + o.edge + '|' + o.field, copy = L => L && { crest: L.crest?.clone() ?? null, edge: L.edge?.clone() ?? null, field: L.field?.clone() ?? null, size: { ...L.size } };
+  if (LAYERS.has(key)) return copy(LAYERS.get(key));
+  // (while a thing is being made, made in a worker: job-worker.js 'crestLayers')
+  if (loading()) {
+    const sent = need('Models', 'layers|' + key, () => canRun() && run('crestLayers', { mask: mask.slice(), n, size, depth, o: { edge: o.edge, field: o.field } }).then(r => r && (([crest, edge, field]) => ({ crest, edge, field, size: r.size }))(geosOf(r.w))));
+    if (sent !== undefined) { keep(LAYERS, key, sent); return copy(sent); }
+  }
+  pause('Models');
+  let L; try { L = layersOf(mask, n, size, depth, three, o); keep(LAYERS, key, L); } finally { built(); }
+  return copy(L);
+}
+const LAYERS = new Map();
+function layersOf(mask, n, size, depth, { Shape, Path, ExtrudeGeometry, ShapeGeometry }, o) {
   const w = weightOf(mask, n); if (!w) return null;
   const k = size / Math.max(w.w, w.h), cx = w.x + .5, cy = w.y + .5;
   // (each outline tried on its own: one that does not triangulate, a ring that touches itself, loses its holes, then
   // goes, and the rest still stand)
   const at = ([x, y]) => ({ x: (x - cx) * k, y: (cy - y) * k }), ok = s => { try { const g = new ShapeGeometry(s); const fine = g.attributes.position.count > 0; g.dispose(); return fine; } catch (e) { return false; } };
-  const toShapes = m => outlinesOf(m, n).map(p => {
+  const toShapes = r => outlinesKept(mask, n, r).map(p => {
     const s = new Shape(ring(p.outer).map(at));
     s.holes = p.holes.map(ring).filter(h => h.length >= 3).map(h => new Path(h.map(at)));
     if (ok(s)) return s;
@@ -285,8 +365,15 @@ export function crestLayers(mask, n, size, depth, { Shape, Path, ExtrudeGeometry
   const bevel = Math.min(depth * .45, size * .012), solid = (shapes, d, b) => shapes.length ? noBack(new ExtrudeGeometry(shapes, { depth: Math.max(1e-4, d - 2 * b), bevelEnabled: b > 0, bevelThickness: b, bevelSize: b, bevelSegments: 1, curveSegments: 4 }).translate(0, 0, b)) : null;
   const plain = shapes => (shapes.length ? new ShapeGeometry(shapes, 4) : null);
   const edgeR = Math.max(1.5, n * (o.edge ?? .022)), fieldR = Math.max(edgeR + 2, n * (o.field ?? .07));
-  const crest = solid(toShapes(mask), depth, bevel);
-  const edge = o.edge === 0 ? null : plain(toShapes(grow(mask, n, edgeR)));
-  const field = o.field === 0 ? null : plain(toShapes(grow(mask, n, fieldR)));
+  const crest = solid(toShapes(0), depth, bevel);
+  const edge = o.edge === 0 ? null : plain(toShapes(edgeR));
+  const field = o.field === 0 ? null : plain(toShapes(fieldR));
   return { crest, edge, field, size: { w: w.w * k, h: w.h * k } };
+}
+
+/** crestLayers' work for a worker (job-worker.js 'crestLayers'): the layers as wire (geo-wire.js), or null. */
+export function crestLayersArrays({ mask, n, size, depth, o }, three) {
+  const L = layersOf(mask, n, size, depth, three, o); if (!L) return null;
+  const w = wireOf([L.crest, L.edge, L.field]);
+  return { w: { lists: w.lists, attrs: w.attrs, geos: w.geos }, size: L.size };
 }

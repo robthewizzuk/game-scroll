@@ -215,6 +215,9 @@ function mlFiles(streamed) {
   };
 }
 
+/** Vite's assetsInlineLimit: worklets stay files (Reverie and other apps on the engine can use it too). */
+export const keepWorklets = file => (/-worklet\.js$/.test(file) ? false : undefined);
+
 // Relative base so the build works inside the Capacitor webview and on any static host.
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
@@ -222,5 +225,8 @@ export default defineConfig(({ mode, command }) => {
     base: './',
     define: { __APP_BUILD__: JSON.stringify(buildLabel()), ...(command === 'build' ? { ...sculptVersions(), ...codeVersion() } : {}) },
     plugins: [ezTreeInCode(), rapierWasmFiles(), bundledGames(!!env.VITE_GAMES_URL), hotGames(), mlFiles(!!env.VITE_GAMES_URL), csp(env)],
+    // an audio worklet (src/kit/*-worklet.js) is a script: kept as its own file, never inlined as a data: URL, which the
+    // app's Content Security Policy refuses to run
+    build: { assetsInlineLimit: keepWorklets },
   };
 });

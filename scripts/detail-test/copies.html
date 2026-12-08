@@ -10,6 +10,7 @@
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
 import { clearBuilds } from '../../src/kit/detail.js';
+import { MERGE } from '../../src/kit/props-merge.js';
 const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
 setGpuPick(GPU ? 'webgpu' : 'webgl');
 await loadParts();
@@ -17,6 +18,7 @@ if (GPU && !await prepareGPU()) { window.result = { error: 'WebGPU did not start
 const T = gs.THREE, HD = window.__hd, W = +(Q.get('w') || 360), H = +(Q.get('h') || 480), { Props } = gs.props;
 const nextFrame = () => new Promise(r => requestAnimationFrame(r)), wait = ms => new Promise(r => setTimeout(r, ms));
 HD.force = +(Q.get('tier') ?? 2); HD.upscale = false; HD.grain = 0; HD.spread = false; HD.gpuCull = Q.has('cull') ? true : 'auto';
+if (Q.has('kinds')) HD.gpuMerge = false;   // (?kinds: every kind drawn by itself, not merged into pools: props-merge.js)
 if (Q.has('fresh')) await clearBuilds();
 // a knobbly rock: a ball pushed in and out (smooth normals, shared points)
 function rock() {
@@ -116,10 +118,13 @@ try {
     HD.copies = mode !== 'plain';
     const t0 = performance.now(), s = S[mode] = scene(); let build = 0;
     s.v.cam.position.set(...CAMS.near[0]); s.v.cam.lookAt(...CAMS.near[1]);
-    if (mode !== 'plain') {
-      for (let i = 0; i < 600 && !(levels(s.K.rock) && levels(s.K.post) && levels(s.K.forced)); i++) { await draw(s); await wait(30); }
-      build = performance.now() - t0;
-    }
+    if (mode !== 'plain') for (let i = 0; i < 600 && !(levels(s.K.rock) && levels(s.K.post) && levels(s.K.forced)); i++) { await draw(s); await wait(30); }
+    // (and the shaders asked for, built in the background meanwhile: merged kinds are drawn with shaders of their own, and a pool that grew
+    // when the levels came with new ones)
+    const nw = () => s.v._gpuChain?.r?.gsNoWait?.pending || 0, w0 = performance.now();
+    await draw(s); for (let i = 0; i < 600 && nw(); i++) { await draw(s); await wait(30); }
+    info[mode + '-shaderWait'] = Math.round(performance.now() - w0);
+    if (mode !== 'plain') build = performance.now() - t0;
     if (mode === 'auto') {
       check('rocks, posts and the kind that asked got levels by themselves', levels(s.K.rock) >= 3 && levels(s.K.post) >= 1 && levels(s.K.forced) >= 1, `rock ${levels(s.K.rock)}, post ${levels(s.K.post)}, asked ${levels(s.K.forced)} after ${Math.round(build)} ms`);
       check('a kind with levels of its own, a cut-out one, a small one and one told not to were left alone', own(s.K.tree) === 2 && !levels(s.K.tree) && !own(s.K.tuft) && !own(s.K.few) && !own(s.K.never));
@@ -128,9 +133,13 @@ try {
     for (const [name, [at, to]] of Object.entries(CAMS)) {
       s.v.cam.position.set(...at); s.v.cam.lookAt(...to); s.v.cam.updateMatrixWorld();
       await draw(s, 3);
+      // (past the fades of the copies that changed level with the jump: the picture compared is the one the copies settle on)
+      for (const t0 = performance.now(); performance.now() - t0 < HD.lodFadeTime * 1000 + 150;) await draw(s);
+      for (const M of s.v.merged?.values() || []) if (M.mesh?.visible) await M.recount(s.v._gpuChain.r);   // (merged kinds: their triangles as the chip last listed them)
       await draw(s, 2);
       out[mode + '-' + name] = s.c.toDataURL(); pix[mode + '-' + name] = s.x.getImageData(0, 0, W, H).data;
       info[mode + '-' + name] = { backend: HD.info.backend, tris: HD.info.tris, calls: HD.info.calls, cpu: +HD.info.cpu.toFixed(2), build: Math.round(build) };
+      if (Q.has('dbg') && mode === 'auto' && name === 'near') { const r = s.v._gpuChain?.r; info.dbg = await Promise.all([...(s.v.merged?.values() || [])].map(async M => { const se = M.sent; return { m: M.members.map(o => o.name), vis: M.mesh?.visible, k: await M.counts(r, true), sets: Array.from(se.sets.slice(0, 32)).map(x => +(+x).toPrecision(3)), ranges: Array.from(se.ranges.slice(0, 32)), mat: M.mesh.material.name }; })); }
     }
   }
   for (const name of Object.keys(CAMS)) {
@@ -175,7 +184,10 @@ try {
     check(mode + ': a hidden copy goes from the picture, its shadow with it, and comes back', gone.share > .0005 && goneKept.share < .0002 && back.share < .0002, `${pc(gone)} of pixels changed, ${pc(goneKept)} from the frame with its shadows drawn again, then ${pc(back)}`);
     check(mode + ': a moved copy is drawn where it was put, its shadow with it, and back again', moved.share > .0005 && movedKept.share < .0002 && home.share < .0002, `${pc(moved)} of pixels changed, ${pc(movedKept)} from the frame with its shadows drawn again, then ${pc(home)}`);
     if (GPU) {
-      // WebGPU: each level's list of copies keeps what it holds from frame to frame, and only what changed is sent
+      // WebGPU: each level's list of copies keeps what it holds from frame to frame, and only what changed is sent. These count the
+      // kind-by-kind lists, so the kinds are drawn kind by kind here (merged into one pool, HD.gpuMerge, a copy is sent only when it
+      // changes: the merge page counts that)
+      const mergeWas = HD.gpuMerge; HD.gpuMerge = false; await draw(s, 2);
       let sent = 0, slots = 0;
       await draw(s, 30);   // (copies that left the view keep their slots a little while: past that)
       for (const m of Object.values(s.K)) { const tw = m.userData.gpuTwin; if (!tw?.sync || tw.isGpu()) continue; const s0 = tw.sync.bind(tw);
@@ -189,6 +201,15 @@ try {
       p.move('post', id, q.x + .5, 0, q.z); await draw(s, 1); const all = sent; p.move('post', id, q.x, 0, q.z); await draw(s, 2);
       check(mode + ': the game moving a copy sends its kind\'s lists again', all >= 1, `${all} slots`);
       v.cam.position.x -= .4; v.cam.updateMatrixWorld(); await draw(s, 2);
+      // each sun's map draws the copies in the sun's view and the picture those in the camera's (hd3d-gpu.js PROP_SHADOW):
+      // the same picture as one list for all of them, with fewer copies in the picture's list
+      const kept = () => { let view = 0, sh = 0; for (const m of Object.values(s.K)) for (const o of m.userData.gpuTwin?.group.children || []) if (o.userData.slots && o.visible && !/:shadowP/.test(o.name)) { if (o.layers.mask & (1 << 24)) sh += o.count; else view += o.count; } return { view, sh }; };
+      const { PROP_SHADOW } = await import('../../src/kit/hd3d-gpu.js'), own = async on => { PROP_SHADOW.on = on; v.shadowsDirty(); await draw(s, 30); return [kept(), shot()]; };
+      await own(true); const [A, picA] = await own(true), [B, picB] = await own(false), [, picC] = await own(true), d = diff(picA, picB), d2 = diff(picA, picC);
+      info[mode + '-lists'] = { own: A, one: B, oneToOwn: diff(picB, picC).share };
+      check(mode + ': each sun\'s map draws its own copies and the picture its own: the same picture as one list for all', A.sh > 0 && B.sh === 0 && A.view < B.view && d.share < .0002 && d2.share < .0002,
+        `picture's list ${A.view} copies against ${B.view}, the sun's ${A.sh}; ${pc(d)} of pixels apart, ${pc(d2)} back again`);
+      HD.gpuMerge = mergeWas;
     }
   }
   HD.copies = true;
@@ -205,6 +226,7 @@ try {
     check('a kind made while shaders build in the background is left for the next frame to take on', late._currentMaterial === null && !late.visible && !!late.userData.gpuTwin && HD.info.backend === 'webgpu',
       `${late._currentMaterial ? 'its material was left patched' : 'its material is as it was'}, drawn on ${HD.info.backend}${HD.info.backend === 'webgl' && HD.info.webgl ? ' (' + HD.info.webgl + ')' : ''}`);
   }
+  info.merged = { ...MERGE.made, ms: Math.round(MERGE.made.ms), most: Math.round(MERGE.made.most) };
   window.result = { out, info, checks };
 } catch (e) { if (e !== 'bench done') window.result = { error: String(e && e.stack || e) }; }
 </script>

@@ -18,7 +18,7 @@ From `src/gamescroll.d.ts` (`CharactersPart`), where every option and field is d
   - `blinkEvery: number`
   - `readonly talking: boolean`
   - `set(name: string, amount?: number): FaceT`
-  - `say(text: string, o?: { pitch?: number; rate?: number; volume?: number; lang?: string }): Promise<boolean>`
+  - `say(text: string, o?: SayOptions & { onStart?: () => void }): SaidLine` Says it with the mouth following the sound (shut until it is heard).
   - `hush(): FaceT`
   - `mouth(level: number | null): FaceT`
   - `blink(): FaceT`
@@ -26,6 +26,7 @@ From `src/gamescroll.d.ts` (`CharactersPart`), where every option and field is d
 - `shapes(geo: Loose, fns: Record<string, (p: Loose, out: Loose) => void>): Loose` Adds blend shapes to a geometry: fn sets out to how far each rest point p moves.
 - `visemes(text: string, o?: { rate?: number }): { t: number; ch: string; open: number; wide: number; round: number }[] & { end: number }` Mouth shapes over time for a line of speech.
 - `FACE_SHAPES: string[]`
+- `readLine(text: string): LineReading` How a line of dialogue is meant, read from its words on the device: feeling, stress, question, doubt, no, yes, hesitation (cheap; the last 64 kept).
 - `Reactions: new (body: Loose, o?: ReactionsOptions) => ReactionsT` People who react physically: one for each character on a gs.poses rig (figure(), person(), gs.models.human()).
   - `readonly busy: boolean` true while the character is not the game's to steer (staggering, falling, down or getting up).
   - `readonly down: boolean` true while it lies on the ground.
@@ -192,7 +193,7 @@ const { Solid } = gs.characters;
   const solidOf = m => m.userData.solid ||= new Solid(m, { world: phys });
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
 
 ```js
 const { World3D, loadPhysics3D, physics3DReady } = gs.physics3d;

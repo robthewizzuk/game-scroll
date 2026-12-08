@@ -166,7 +166,33 @@ More in docs/maker-kit.md: "Worlds, craft, soft things, cards and menus", "Big w
 
 ## In real games
 
-3 games use it (`node scripts/examples.mjs gs.physics3d` lists them). The shortest:
+5 games use it (`node scripts/examples.mjs gs.physics3d` lists them). The shortest:
+
+`src/games/forge.js` (Forge, ground, 793 lines):
+
+```js
+const { Particles3D } = gs.fx3d;
+const { World3D } = gs.physics3d;
+// …
+  fx = new Particles3D(v.scene);
+  world = new World3D({ gravity: -9.81 });
+  world.floor(0, { friction: .8, tag: 'ground' });
+// …
+      c.position.set(x, y, base); boxOf(c); c.position.y += y - (_b.min.y + _b.max.y) / 2;
+      const b = world.box(c, S, S, S, { density: 60, friction: .6, bounce: .05, sound: 'wood' }); b.home = c.position.clone(); crates.push({ c, b }); 
+// …
+    }
+    crates.step = world.box(new THREE.Object3D(), 2.2, .3, 1.2, { fixed: true }); crates.step.place(JOB.x, .15, base);
+// …
+      const b = new THREE.Mesh(rbox(w, .4, .4, .04), m); b.castShadow = b.receiveShadow = true; b.position.set(x, y, JOB.z + .3); v.scene.add(b);
+      bricks.push({ m: b, b: world.box(b, w, .4, .4, { density: 900, friction: .7, sound: 'stone', fixed: true }) });
+// …
+        const s = boxOf(thing).getSize(new THREE.Vector3()), k = thing.scale.x / info.scale, kg = clamp(massOf(f) * k * k * k, .05, 5000);
+        T.body = world.shape(thing, { box: [s.x, s.y, s.z], off: { x: T.off.x, y: T.off.y, z: T.off.z } }, { density: kg / Math.max(1e-4, s.x * s.y * 
+// …
+        if (T.pass) {
+          for (const b of bricks) { b.b.remove(); b.b = world.box(b.m, .6, .4, .4, { density: 900, friction: .7, sound: 'stone' }); }
+```
 
 `src/games/totem-drop.js` (Totem Drop, floor, 837 lines):
 
@@ -192,28 +218,4 @@ const { World3D } = gs.physics3d;
 // …
     p.mesh.position.set(hx, hy, hz);
     p.body = world.box(p.mesh, p.w, p.h, p.d, {
-```
-
-`src/games/long-shadow.js` (Long Shadow, village, 4148 lines):
-
-```js
-const { Bodies } = gs.stealth;
-const { World3D } = gs.physics3d;
-// …
-  // moves in it, so it is only stepped while something falls.
-  const phys = new World3D({ gravity: -9.81, link: false }), loose = [];
-// …
-    if (physMade) return; physMade = true;
-    phys.shapes(rooted(WD.coll), { tag: 'village', friction: .8, bounce: .05 });
-    phys.shapes(rooted(WD.solids.filter(b => !b.temp && !b.deck).map(boxOf)), { tag: 'walls', friction: .8, bounce: .05 });
-// …
-    physTemp?.remove(); const t = WD.solids.filter(b => b.temp);
-    physTemp = t.length ? phys.shapes(rooted(t.map(boxOf)), { tag: 'bags' }) : null;
-// …
-    physTemps(); if (!loose.length) return;
-    phys.step(dt);
-// …
-    { const r = (shape.ball ?? Math.max(...shape.box) / 2), o = shape.off ? _gc.set(shape.off.x, shape.off.y, shape.off.z).applyQuaternion(mesh.quater
-      for (let k = 0; k < 3; k++) { const h = phys.outOf(o, Math.min(r, .12), phys.around(lo, hi).filter(q => !q.thin)); if (!h) break; mesh.position.
-    const b = phys.shape(mesh, shape, { vel, density: o.density ?? 400, friction: o.friction ?? .7, bounce: o.bounce ?? .15, spinDrag: .4, drag: .05 }
 ```

@@ -1,11 +1,12 @@
 # Checks pull requests. "check" runs the fast tests (game build, licences, types, how every game uses
-# gs (TypeScript), the starter templates, kits, Tiny Brains, feed ranking, website build). "plan" works out,
-# once, what the pull request changed: which games to play (the changed games, plus, when shared code changes
-# (kits, gamescroll.js, the app, three.js and other packages, the test scripts, this file), the 3 games from
-# each style that use the most engine parts), dealt out to up to three "play" jobs by how long each takes to
-# play, and which of the slower checks below have anything to check. "play" plays the games in a headless
-# browser (smoke, streamed, fold, and sweep for Console games and changed Next Gen games), plus the speed
-# budget and Tiny Brains check for changed games. "code-flags" flags game code that touches the network,
+# gs (TypeScript), the starter templates, the kit tests that reach what changed, Tiny Brains, feed ranking, website
+# build). "plan" works out, once, what the pull request changed: which games to play (the changed games, plus, when
+# shared code changes (kits, gamescroll.js, the app, three.js and other packages, the test scripts, this file), the
+# 3 games from each style that use the most engine parts, of the games the change reaches: a kit only city games use
+# plays city games, the app or a package plays all styles), dealt out to "play" jobs of about 6 minutes by how long
+# each takes to play, and which of the slower checks below have anything to check. "play" plays the games in a headless
+# browser (smoke, fold, sweep for Console games and changed Next Gen games, and streamed for the changed games, or all
+# when the streamed way changed), plus the speed budget and Tiny Brains check for changed games. "code-flags" flags game code that touches the network,
 # storage or native features (scripts/game-lint.mjs), and lists changed files outside src/games/ that need
 # a careful read, gives kit hints (advice) on changed games, and checks that changed games are not near-copies
 # of games already here (scripts/unique.mjs). More jobs run only when their parts change: a mutation check of
@@ -41,6 +42,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v7
         with:
@@ -90,8 +93,12 @@ jobs:
       - name: The uniqueness check still tells a reskin from a new game
         run: npm run unique -- --self-test
 
-      - name: Kit tests (physics, AI, maths)
-        run: npm run kit-test
+      # (only the parts that reach a file the pull request changed, by their imports; every part when the packages
+      # or the test runner change: scripts/kit-test.mjs. `npm run kit-test` runs them all, about a minute)
+      - name: Kit tests that reach what changed (physics, AI, maths...)
+        env:
+          BASE: ${{ github.base_ref }}
+        run: npm run kit-test -- --since "origin/$BASE"
 
       # (scripts/check-changed.mjs holds which files each slower job below is for, and lists what each runs so that
       # `npm run check-changed` can say and run the same before a push: a job or command changed here and not there fails)
@@ -126,6 +133,7 @@ jobs:
       app-scenes: ${{ steps.parts.outputs.app-scenes }}
       share-link: ${{ steps.parts.outputs.share-link }}
       talk: ${{ steps.parts.outputs.talk }}
+      stream: ${{ steps.parts.outputs.stream }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -150,27 +158,27 @@ jobs:
         run: |
           files=$(git diff --name-only "origin/$BASE...HEAD")
           changed=$(echo "$files" | grep -E '^src/games/[a-z0-9-]+\.js$' | while read -r f; do [ -f "$f" ] && basename "$f" .js; done | tr '\n' ' ')
-          # Shared code runs inside every game, so a change there also plays a sample: from each style, the
-          # 3 games that use the most engine parts (scripts/pick-games.mjs), plus the changed games.
+          # Shared code runs inside the games that use it, so a change there also plays a sample: from each style, the
+          # 3 games that use the most engine parts, of the games whose parts reach a changed file (all games when a
+          # change reaches every game: scripts/pick-games.mjs --changed, scripts/lib/game-reach.mjs), plus the changed games.
           shared=$(node scripts/check-changed.mjs --shared "origin/$BASE")
           # Sweep (fast-forwarded long play at odd sizes): Console games, and Next Gen and Board games the PR changes
           # (Next Gen draws in software here, so sweeping all of them would take too long).
           sweepable() { grep -qE "era: *'console'" "src/games/$1.js" || { grep -qE "era: *'(nextgen|board)'" "src/games/$1.js" && case " $changed " in *" $1 "*) true;; *) false;; esac; }; }
           if [ -n "$shared" ]; then
             echo "Shared code changed, so the engine-heavy games are played too:"; echo "$shared" | sed 's/^/  /'
-            all=$(echo $(node scripts/pick-games.mjs 3 --why) $changed | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' ')
-            SHARDS=3
+            all=$(echo $(node scripts/pick-games.mjs 3 --why --changed $shared) $changed | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' ')
           else
-            all=$changed; SHARDS=1
+            all=$changed
           fi
           # A PR with many games gets more jobs (about 45 games each, up to 6), so no job runs into its
           # time limit: the playtester and the speed budget take about 20 seconds a changed game.
           more=$(( ($(echo $all | wc -w) + 44) / 45 )); [ "$more" -gt 6 ] && more=6
-          [ "$more" -gt "$SHARDS" ] && SHARDS=$more
           if [ -z "$(echo $all)" ]; then echo "No games to play."; echo 'matrix={"include":[]}' >> "$GITHUB_OUTPUT"; exit 0; fi
           # Deal the games out by how long each takes to play (scripts/pick-games.mjs --deal: Long Shadow and the swept
-          # Console games count for most, and the quick ones fill in round them), so the jobs end at about the same time.
-          dealt=$(node scripts/pick-games.mjs --deal $SHARDS $all --why)
+          # Console games count for most, and the quick ones fill in round them), so the jobs end at about the same time,
+          # on as many jobs as about 6 minutes each needs.
+          dealt=$(node scripts/pick-games.mjs --deal auto $all --min $more --why)
           json='{"include":['; sep=''; k=0
           while read -r ids; do
             k=$((k+1)); [ -z "$(echo $ids)" ] && continue
@@ -195,6 +203,8 @@ jobs:
       IDS: ${{ matrix.ids }}
       SWEEP: ${{ matrix.sweep }}
       CHANGED: ${{ matrix.changed }}
+      # (the sample of games for shared code is played streamed only when the streamed way itself changed: plan's "stream")
+      STREAMED: ${{ needs.plan.outputs.stream == 'true' && matrix.ids || matrix.changed }}
     steps:
       - uses: actions/checkout@v7
 
@@ -208,9 +218,9 @@ jobs:
       - name: Smoke test
         run: node scripts/smoke.cjs $IDS
 
-      - name: Streamed test (runs the games the way the store apps do)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node scripts/stream-smoke.mjs $IDS
+      - name: Streamed test (runs changed games the way the store apps do; all of them when that way changed)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.STREAMED != '' }}
+        run: node scripts/stream-smoke.mjs $STREAMED
 
       - name: Fold test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -499,21 +509,28 @@ jobs:
         run: npm run build:bundled
 
       - name: The app around a game (awake, touch, pixels, soundtrack, phone save, tour, loading...)
-        run: node scripts/app-test.cjs -scenes
+        run: node scripts/app-test.cjs -scenes -scenes-alone
 
       - name: Sound (ready-made sounds, limiter, instruments, music clock, shaped speech)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node scripts/sound-test.cjs
 
   # The engine test scenes (src/detail-tour.js) flown by the phone test tour, each detail system off and on:
-  # 18 scenes drawn small in software, one alone on a bigger screen with frames held over half a second, ray
-  # tracing alone (scripts/app-test.cjs scenes). About 6 minutes, so a machine of its own. Runs when the app
+  # 22 scenes drawn small in software (scripts/app-test.cjs scenes); and on a second machine one alone on a bigger
+  # screen with frames held over half a second, ray tracing alone, the hair alone and GSSR's runs (scenes-alone).
+  # The tour took 10 to 16 minutes on GitHub's machines in 2026-11, so it has a machine of its own. Runs when the app
   # shell, the tour or the scenes change (not for the sound and 2D look files that only "app" needs).
   app-scenes:
     needs: plan
     if: needs.plan.outputs.app-scenes == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # (two machines: the whole tour, then the scenes one at a time; the tour alone took 10 to 16 minutes there in 2026-11)
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['scenes', 'scenes-alone']
+    name: app-scenes (${{ matrix.part }})
     steps:
       - uses: actions/checkout@v7
 
@@ -524,7 +541,7 @@ jobs:
         run: npm run build:bundled
 
       - name: The engine test scenes
-        run: node scripts/app-test.cjs scenes
+        run: node scripts/app-test.cjs ${{ matrix.part }}
 
   # Shared game links: opens the streamed web app from a link to one game (?g=<id>) on quick, slow and
   # stale connections; that game must be the first card and the one Play starts, and a link to a game

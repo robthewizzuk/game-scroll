@@ -33,6 +33,7 @@ import { Lead } from './lead.js';
 // the manner of the person whose poses are being mixed (manner.js): how their walk swings its arms and hips, read by gait() below
 let MAN = null;
 export { person, Face, shapes, visemes, FACE_SHAPES } from './skin.js';
+export { MotionMatch, library as motionLibrary, springs as motionSpring } from './motion-match.js';
 
 const JOINTS = ['hips', 'spine', 'head', 'armL', 'foreL', 'handL', 'armR', 'foreR', 'handR', 'legL', 'shinL', 'footL', 'legR', 'shinR', 'footR'];
 // a full skeleton (gs.models.human's) has joints between those: the rig works most of them out by itself (fill())
@@ -169,6 +170,65 @@ Object.assign(POSES, {
   dodgeBack: cyc(keys([[0, GUARD], [.3, { spine: [-.25, 0, 0], head: [-.15, 0, 0], legL: [.1, 0, .06], shinL: [.5, 0, 0], legR: [.5, 0, -.06], shinR: [.6, 0, 0], drop: .1 }], [1, GUARD]]), 0),
 });
 POSES.dodgeR = cyc(mirror(POSES.dodgeL.cycle), 0);
+// Grabs (gs.fight Melee, attack('grab')): the reach for them, the hold (both hands on their shoulders), a knee while
+// holding them, the throw (the hips turned through and let go), and the one held: bent over, hands up on the holder's
+// arms, rocking as they struggle, doubled up by a knee. Played by how far through each is: rig.play(m.pose, { at: m.at }).
+const CLINCH = { spine: [.28, 0, 0], head: [-.08, 0, 0], armL: [-1.25, 0, -.38], foreL: [-1.15, 0, 0], armR: [-1.25, 0, .38], foreR: [-1.15, 0, 0], legL: [-.3, 0, .07], shinL: [.32, 0, 0], legR: [.18, 0, -.07], shinR: [.22, 0, 0] };
+const HELD = { spine: [.62, 0, 0], head: [-.45, 0, 0], armL: [-1.1, 0, -.28], foreL: [-1.5, 0, 0], armR: [-1.1, 0, .28], foreR: [-1.5, 0, 0], legL: [-.18, 0, .08], shinL: [.4, 0, 0], legR: [-.12, 0, -.08], shinR: [.38, 0, 0] };
+Object.assign(POSES, {
+  grab: cyc(blow(fr(6, 3, 16), { spine: [.32, 0, 0], armL: [-1.5, 0, -.22], foreL: [-.35, 0, 0], armR: [-1.5, 0, .22], foreR: [-.35, 0, 0], legL: [-.45, 0, .06], shinL: [.4, 0, 0] }), 0),
+  clinch: cyc(p => P({ ...CLINCH, spine: [.28 + S(p * TAU) * .02, 0, 0] }), 0),
+  clinchKnee: cyc(keys([[0, CLINCH], [.35, { spine: [.42, 0, 0], legR: [-1.5, 0, -.05], shinR: [2.1, 0, 0] }], [.55, { legR: [-1.45, 0, -.05], shinR: [2.0, 0, 0] }], [1, CLINCH]]), 0),
+  throw: cyc(keys([[0, CLINCH], [.3, { spine: [.2, -.6, 0] }], [.6, { spine: [.35, 1.3, 0], head: [0, -.6, 0], armL: [-1.2, 0, .5], foreL: [-.6, 0, 0], armR: [-.8, 0, 1.1], foreR: [-.4, 0, 0], legL: [-.45, 0, .1], legR: [.3, -.4, -.08] }], [1, GUARD]]), 0),
+  held: cyc(p => { const k = S(p * TAU * 2) * .03; return P({ ...HELD, spine: [.62 + k, k * 2, 0] }, .08); }, 0),
+  // a finish (gs.fight Finishes): walked to the thing holding them, then both arms driving them down and into it; and the one held, pushed along bent over
+  slam: cyc(keys([[0, CLINCH], [.45, { spine: [.2, 0, 0], armL: [-1.5, 0, -.35], foreL: [-.9, 0, 0], armR: [-1.5, 0, .35], foreR: [-.9, 0, 0], legL: [-.35, 0, .08], shinL: [.4, 0, 0] }], [.6, { spine: [.75, 0, 0], head: [-.2, 0, 0], armL: [-1.1, 0, -.25], foreL: [-.2, 0, 0], armR: [-1.1, 0, .25], foreR: [-.2, 0, 0], legL: [-.7, 0, .08], shinL: [.8, 0, 0], legR: [.45, 0, -.08], drop: .12 }], [.8, { spine: [.6, 0, 0] }], [1, GUARD]]), 0),
+  heldFinish: cyc(keys([[0, { ...HELD, drop: .08 }], [.5, { spine: [.85, 0, 0], head: [-.55, 0, 0], armL: [-.6, 0, -.5], armR: [-.6, 0, .5], legL: [-.35, 0, .08], shinL: [.6, 0, 0], drop: .14 }], [1, { spine: [.95, 0, 0], drop: .2 }]]), 0),
+  heldHit: cyc(keys([[0, { ...HELD, drop: .08 }], [.3, { spine: [.95, 0, 0], head: [-.2, 0, 0], legL: [-.4, 0, .08], shinL: [.7, 0, 0], drop: .16 }], [1, { ...HELD, drop: .08 }]]), 0),
+});
+// Free running (gs.climb Runner), each driven through by the move's own `at` (0..1): over a low thing on one hand, the legs
+// tucked to the side; across a car's bonnet on a hip; up a wall and over it; under a barrier feet first; a roll on landing
+// from a drop. The body's height and where it is are the Runner's (its pos): these are only the limbs.
+const RUN_FROM = { spine: [.38, 0, 0], head: [-.25, 0, 0], legL: [-.7, 0, 0], shinL: [.9, 0, 0], legR: [.4, 0, 0], shinR: [.6, 0, 0], armL: [.5, 0, -.1], foreL: [-1.4, 0, 0], armR: [-.6, 0, .1], foreR: [-1.4, 0, 0] };
+Object.assign(POSES, {
+  vault: cyc(keys([[0, RUN_FROM],
+    [.3, { spine: [.45, 0, .35], head: [-.3, 0, -.2], armL: [-1.1, 0, -.35], foreL: [-.15, 0, 0], armR: [-1.6, 0, .6], foreR: [-.6, 0, 0], legL: [-1.5, 0, .55], shinL: [1.7, 0, 0], legR: [-1.3, 0, .7], shinR: [1.9, 0, 0] }],
+    [.6, { spine: [.2, 0, .3], armL: [-.7, 0, -.5], foreL: [-.1, 0, 0], legL: [-1.2, 0, .3], shinL: [1.0, 0, 0], legR: [-.9, 0, .5], shinR: [1.2, 0, 0] }],
+    [.85, { spine: [.4, 0, 0], head: [-.25, 0, 0], legL: [-.5, 0, -.05], shinL: [.9, 0, 0], legR: [.1, 0, .05], shinR: [.7, 0, 0], armL: [-.5, 0, -.4], foreL: [-1, 0, 0], armR: [-.3, 0, .4], drop: .12 }],
+    [1, RUN_FROM]]), 0),
+  hoodSlide: cyc(keys([[0, RUN_FROM],
+    [.25, { spine: [.15, -.9, .9], head: [-.1, .5, -.4], armL: [-.9, 0, -1.1], foreL: [-.2, 0, 0], armR: [-1.2, 0, .5], foreR: [-1.2, 0, 0], legL: [-1.25, 0, .15], shinL: [.25, 0, 0], legR: [-1.15, 0, .3], shinR: [.4, 0, 0] }],
+    [.7, { spine: [.1, -.7, .7], armL: [-.6, 0, -1.2], legL: [-1.1, 0, .1], legR: [-1.0, 0, .2] }],
+    [.9, { spine: [.45, 0, 0], legL: [-.6, 0, -.05], shinL: [1.1, 0, 0], legR: [-.1, 0, .05], shinR: [.9, 0, 0], armL: [-.5, 0, -.3], foreL: [-1, 0, 0], armR: [-.4, 0, .3], drop: .14 }],
+    [1, RUN_FROM]]), 0),
+  mantle: cyc(keys([[0, RUN_FROM],
+    [.2, { spine: [-.05, 0, 0], head: [-.2, 0, 0], armL: [-2.9, 0, -.2], foreL: [-.2, 0, 0], armR: [-2.9, 0, .2], foreR: [-.2, 0, 0], legL: [-.3, 0, 0], shinL: [.5, 0, 0], legR: [.1, 0, 0], shinR: [.4, 0, 0] }],
+    [.45, { spine: [.85, 0, 0], head: [-.45, 0, 0], armL: [-1.3, 0, -.25], foreL: [-1.7, 0, 0], armR: [-1.3, 0, .25], foreR: [-1.7, 0, 0], legL: [-1.6, 0, 0], shinL: [2.1, 0, 0], legR: [-.3, 0, 0], shinR: [.9, 0, 0] }],
+    [.7, { spine: [.6, 0, .25], armL: [-.5, 0, -.3], foreL: [-.2, 0, 0], armR: [-.6, 0, .3], foreR: [-.2, 0, 0], legL: [-1.4, 0, .4], shinL: [1.5, 0, 0], legR: [-1.2, 0, .5], shinR: [1.7, 0, 0] }],
+    [.9, { spine: [.45, 0, 0], legL: [-1, 0, -.1], legR: [-1, 0, .1], shinL: [1.6, 0, 0], shinR: [1.6, 0, 0], footL: [-.5, 0, 0], footR: [-.5, 0, 0], armL: [-.6, 0, -.5], armR: [-.6, 0, .5], drop: .16 }],
+    [1, RUN_FROM]]), 0),
+  slideUnder: cyc(keys([[0, RUN_FROM],
+    [.25, { hips: [-1.05, 0, 0], spine: [.55, 0, 0], head: [-.25, 0, 0], legL: [-.15, 0, 0], shinL: [.1, 0, 0], legR: [-.6, 0, .1], shinR: [1.4, 0, 0], armL: [.6, 0, -.4], foreL: [-.4, 0, 0], armR: [-.6, 0, .5], foreR: [-1, 0, 0], drop: .62 }],
+    [.7, { hips: [-1.0, 0, 0], drop: .6 }],
+    [.9, { hips: [-.2, 0, 0], spine: [.5, 0, 0], legL: [-1, 0, 0], shinL: [1.6, 0, 0], legR: [-.2, 0, 0], shinR: [1.2, 0, 0], drop: .3 }],
+    [1, { ...RUN_FROM, hips: [0, 0, 0], drop: 0 }]]), 0),
+  // between cars (gs.city Hijack): the leap across, arms out for the other car's roof; lying on its roof holding on
+  // (at goes round as it is shaken); feet first in through its window
+  carLeap: cyc(keys([[0, { spine: [.3, 0, 0], legL: [-1.2, 0, 0], shinL: [1.6, 0, 0], legR: [-1.0, 0, 0], shinR: [1.5, 0, 0], armL: [-.4, 0, -.3], armR: [-.4, 0, .3], drop: .35 }],
+    [.35, { spine: [.2, 0, 0], head: [-.3, 0, 0], armL: [-2.6, 0, -.5], foreL: [-.1, 0, 0], armR: [-2.6, 0, .5], foreR: [-.1, 0, 0], legL: [.3, 0, 0], shinL: [.5, 0, 0], legR: [.5, 0, 0], shinR: [.7, 0, 0], drop: 0 }],
+    [.8, { spine: [.7, 0, 0], armL: [-1.8, 0, -.7], armR: [-1.8, 0, .7], legL: [-.6, 0, .1], shinL: [1.2, 0, 0], legR: [-.4, 0, -.1], shinR: [1.0, 0, 0] }],
+    [1, { hips: [-1.45, 0, 0], spine: [-.1, 0, 0], head: [.3, 0, 0], armL: [-2.8, 0, -.6], foreL: [-.3, 0, 0], armR: [-2.8, 0, .6], foreR: [-.3, 0, 0], legL: [.1, 0, .1], legR: [.1, 0, -.1], shinL: [.2, 0, 0], shinR: [.2, 0, 0], drop: .55 }]]), 0),
+  roofHold: cyc(keys([[0, { hips: [-1.45, 0, 0], spine: [-.1, 0, 0], head: [.35, 0, 0], armL: [-2.8, 0, -.6], foreL: [-.3, 0, 0], armR: [-2.8, 0, .6], foreR: [-.3, 0, 0], legL: [.1, 0, .15], legR: [.1, 0, -.15], shinL: [.2, 0, 0], shinR: [.2, 0, 0], drop: .55 }],
+    [.5, { spine: [-.1, .2, .15], armL: [-2.6, 0, -.8], armR: [-2.9, 0, .4], legL: [.15, 0, .45], legR: [.05, 0, -.4] }],
+    [1, { spine: [-.1, 0, 0], armL: [-2.8, 0, -.6], armR: [-2.8, 0, .6], legL: [.1, 0, .15], legR: [.1, 0, -.15] }]], { loop: true }), 0),
+  swingIn: cyc(keys([[0, { hips: [-1.45, 0, 0], spine: [-.1, 0, 0], armL: [-2.8, 0, -.6], armR: [-2.8, 0, .6], legL: [.1, 0, .15], legR: [.1, 0, -.15], drop: .55 }],
+    [.4, { hips: [-.6, 0, .4], spine: [.2, 0, 0], armL: [-2.4, 0, -.4], foreL: [-.6, 0, 0], armR: [-2.4, 0, .4], foreR: [-.6, 0, 0], legL: [-1.4, 0, .2], shinL: [.3, 0, 0], legR: [-1.3, 0, -.2], shinR: [.4, 0, 0], drop: .4 }],
+    [1, { hips: [0, 0, 0], spine: [-.15, 0, 0], head: [0, 0, 0], armL: [-1.0, 0, -.1], foreL: [-.9, 0, 0], armR: [-1.0, 0, .1], foreR: [-.9, 0, 0], legL: [-1.5, 0, .1], shinL: [1.5, 0, 0], legR: [-1.5, 0, -.1], shinR: [1.5, 0, 0], drop: .5 }]]), 0),
+  roll: cyc(keys([[0, { spine: [.45, 0, 0], legL: [-1, 0, -.1], legR: [-1, 0, .1], shinL: [1.6, 0, 0], shinR: [1.6, 0, 0], armL: [-.6, 0, -.5], armR: [-.6, 0, .5], drop: .2 }],
+    [.25, { hips: [1.6, 0, 0], spine: [.9, 0, 0], head: [-.6, 0, 0], legL: [-2, 0, 0], shinL: [2.3, 0, 0], legR: [-2, 0, 0], shinR: [2.3, 0, 0], armL: [-1.2, 0, -.3], foreL: [-1.6, 0, 0], armR: [-1.2, 0, .3], foreR: [-1.6, 0, 0], drop: .75 }],
+    [.5, { hips: [3.14, 0, 0], drop: .9 }], [.75, { hips: [4.7, 0, 0], drop: .6 }],
+    [1, { ...RUN_FROM, hips: [6.283, 0, 0], drop: 0 }]]), 0),
+});
 // Armed (gs.fight BLADES, AXES, SPEARS, STAVES; a sword, an axe or a mace in the right hand, a shield on the left arm, or
 // nothing in it). The guard: the blade up and forward, the shield (or the empty hand) out in front, side on, the left foot forward.
 const LEGS = { legL: [-.32, 0, .08], shinL: [.32, 0, 0], footL: [0, 0, 0], legR: [.22, 0, -.08], shinR: [.34, 0, 0], footR: [-.1, 0, 0] };
@@ -395,10 +455,11 @@ for (const k of ['hips', 'spine', 'head', 'legL', 'shinL', 'footL', 'legR', 'shi
 const idleInto = p => {
   const a = p * TAU, br = S(a * 3), w = S(a), look = S(a + 1.1) * .5 + S(a * 2 + .4) * .5, J = IDLE.j;
   put(J.hips, 0, .04 * w, .035 * w); put(J.spine, .03 + .012 * br, -.03 * w, -.03 * w); put(J.head, -.02 - .008 * br, .16 * look, -.01 * w);
-  // (the toes a little out; the arms hang a little out from the shoulders, so the hands lie beside the thighs and not in them)
+  // (the toes a little out; the arms hang close, out only by what the body's Manner adds for heavy or muscled builds, and the
+  //  elbows bend a little, so the hands rest beside the thighs: held further out, people stood like shop dummies)
   put(J.legL, -.03 - .04 * Math.max(0, -w), .1, -.035 * w + .03); put(J.shinL, .06 + .16 * Math.max(0, -w), 0, 0); put(J.footL, -.03 - .12 * Math.max(0, -w), 0, 0);
   put(J.legR, -.03 - .04 * Math.max(0, w), -.1, -.035 * w - .03); put(J.shinR, .06 + .16 * Math.max(0, w), 0, 0); put(J.footR, -.03 - .12 * Math.max(0, w), 0, 0);
-  put(J.armL, .03 + .01 * br, 0, .065); put(J.armR, .03 + .01 * br, 0, -.065); put(J.foreL, -.24, -.35, 0); put(J.foreR, -.24, .35, 0); put(J.handL, -.15, -.35, 0); put(J.handR, -.15, .35, 0);
+  put(J.armL, .03 + .01 * br, 0, .025); put(J.armR, .03 + .01 * br, 0, -.025); put(J.foreL, -.3, -.35, 0); put(J.foreR, -.3, .35, 0); put(J.handL, -.15, -.35, 0); put(J.handR, -.15, .35, 0);
   IDLE.drop = .004 + .003 * Math.abs(w); put(IDLE.shift, .022 * w, 0, 0);
   return IDLE;
 };
@@ -650,6 +711,7 @@ export class Rig {
     else if (turn) (out.spine ||= [0, 0, 0])[2] -= turn * .1;
     if (this.follow?.body) { if (this.near === false) this.follow.on = false; else this.follow.pose(dt, out); }   // follow-through: what the body carries goes on a moment and settles
     if (this.idle) this.idle.pose(dt, out, speed, this.fine !== false, this.near !== false);   // a person standing about (gs.models.human's person.idle): fidgets close up, the head after the eyes, glances, gestures
+    if (this.act) this.act.pose(dt, out, this.near !== false && this.fine !== false);   // acting a line as it is said, and listening (gs.models.human's person.act), close up only
     if (this.lead) this.lead.pose(dt, out, toward);   // the eyes and the head go first into a turn
     this.phase = last.phase;
     // (forEach: a for...of over a Map's entries makes a list for each joint, each frame)
@@ -675,6 +737,7 @@ export class Rig {
     if (this.grime) this.grime.step(dt);   // how wet, muddy and dusty, and the bends its clothes crease at (gs.models.human's)
     if (this.face && this.fine !== false) this.face.step(dt, true);   // a live face (gs.models.human's): blinks, eyes, brows and mouth, close up only
     if (this.hands && this.fine !== false) this.hands.step(dt, speed);   // hands that hold (gs.models.human's): fingers round what they hold, relaxed otherwise, close up only
+    else if (this.hands?.far) this.hands.far();   // (and from further off, as they are drawn there: a hand made smaller in a pocket, its own size again)
     return this;
   }
   // Momentum between moves. A new move begins at once, and what the body was doing is carried over into it: how far each

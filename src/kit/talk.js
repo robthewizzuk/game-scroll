@@ -151,7 +151,8 @@ export function warm() { if (ownVoice() && !failed && (desktop || globalThis.Cap
  * lang: how to read dates (en-US: month first). keep: a line written ahead of time: not ended by cancel(), and
  * written after the lines wanted now unless hurry(ticket) (ticket: an object speak() puts the line's id on).
  * act: how this saying of it differs (talk-worker.js): { take (0..3: another way of saying the same words), effort (0..1:
- * speaking up over noise), stress (words to stress), pre ('sigh' | 'gasp' | 'hmm' before it), breath (0..1: how loud the breaths it adds, 0 none) }; null: as it comes.
+ * speaking up over noise), stress (words to stress), pre ('sigh' | 'gasp' | 'hmm' before it), breath (0..1: how loud the breaths it adds, 0 none),
+ * sing (a tune: singOf()) }; null: as it comes.
  */
 export async function speak({ text, voiceURI = '', rate = 1, pitch = 1, lively = 0, fresh = false, lang = 'en-GB', keep = false, ticket = null, act = null }) {
   if (!(await readyNow()) || !worker) return null;
@@ -167,7 +168,7 @@ export async function speak({ text, voiceURI = '', rate = 1, pitch = 1, lively =
   waiting.set(id, { keep, put(m, last) {
     if (!m) { cur.put(null); return; }
     const nxt = last ? null : link();
-    cur.put({ ok: true, samples: m.pcm, rate: Math.round(RATE * pitch), text: m.text || '', last: !!last, kept: m.speed === 99, more: nxt ? nxt.p : Promise.resolve(null) });
+    cur.put({ ok: true, samples: m.pcm, rate: Math.round(RATE * pitch), text: m.text || '', last: !!last, kept: m.speed === 99, more: nxt ? nxt.p : Promise.resolve(null), pitch: m.pitch || null, phop: m.pitch ? m.phopN / Math.round(RATE * pitch) : 0 });
     if (nxt) cur = nxt;
   } });
   worker.postMessage({ type: 'say', id, text: String(text), voice, lang: String(lang || 'en-GB'), tempo: rate / pitch, lively, seed, ahead: !!keep, act: actOf(act) });
@@ -181,7 +182,22 @@ function actOf(a) {
   const stress = Array.isArray(a.stress) ? a.stress.map(w => String(w).toLowerCase()).filter(Boolean).slice(0, 8) : [];
   const pre = a.pre === 'sigh' || a.pre === 'gasp' || a.pre === 'hmm' ? a.pre : null;
   const breath = a.breath == null ? 1 : Math.round(Math.max(0, Math.min(1, +a.breath || 0)) * 20) / 20;
+  const sing = singOf(a.sing);
+  if (sing) return { take, effort: 0, stress: [], pre: null, sing };
   return take || effort || stress.length || pre || breath < 1 ? { take, effort, stress, pre, ...(breath < 1 ? { breath } : {}) } : null;
+}
+/** A tune to sing the line to (sing.js): { notes: [[midi, at, len] a syllable], vibrato }, rounded to the millisecond (it is part of the line's key), or null. */
+export function singOf(s) {
+  const list = Array.isArray(s) ? s : s?.notes;
+  if (!Array.isArray(list) || !list.length) return null;
+  const r = v => Math.round(v * 1000) / 1000, notes = [];
+  for (const n of list.slice(0, 200)) {
+    const [midi, at, len] = Array.isArray(n) ? n : [n?.midi, n?.at, n?.len];
+    if (isFinite(midi) && isFinite(at) && len > 0) notes.push([r(Math.max(24, Math.min(96, +midi))), r(Math.max(0, +at)), r(Math.min(8, +len))]);
+  }
+  if (!notes.length) return null;
+  const vib = s?.vibrato;
+  return vib == null ? { notes } : { notes, vibrato: r(Math.max(0, Math.min(1.5, +vib || 0))) };
 }
 
 /** How many workers write the voice (2 or 3 where the computer has cores to spare), 0 before it is ready. */

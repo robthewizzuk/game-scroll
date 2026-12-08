@@ -79,6 +79,14 @@ voices (no sound files; iPhone and Android speech, the browser's on the web). It
 that ends when the line is said, dips the music while it talks, follows the player's mute and stops
 with the round. `stopTalking()`, `talking()`. Always show the words on screen too.
 
+**Singing**: `say('Twinkle twinkle little star', { sing: [[60, 0, .5], [60, .5, .5], [67, 1, .5], [67, 1.5, .5], [69, 2, .5], [69, 2.5, .5], [67, 3, 1]] })`
+sings the line with the built-in voice, one note (`[midi, at, len]`, seconds from the first) a syllable as
+`gs.sound.syllables(line)` counts them (more notes on the last syllable make a run). Each vowel is held for its note
+and moved to its pitch, the consonants kept as said, with a slide into each note and vibrato on long ones
+(`src/kit/sing.js`); the tune is moved whole octaves to where the voice speaks, so it stays in the band's key, and
+the music isn't dipped under it. Write a song's lines ahead with `prepare(line, { sing })`, then `say()` each when the
+tune's `pos` reaches its first note. Where there's no built-in voice the line is spoken instead.
+
 Give each character **a voice of their own**, cast from the voices the phone has:
 `say('Minuted.', { voice: 'woman' })`, `say("I'll have that back.", { voice: { kind: 'man', lang: ['en-AU', 'en-GB'], take: 1 } })`.
 `kind` is `'woman'`, `'man'` or `'any'`; `lang` lists the accents to try, in order; `take: 1` is the
@@ -128,7 +136,7 @@ More in docs/maker-kit.md: "Feel, sound, touch and 2D animation (round 9)", "Ste
 
 ## In real games
 
-255 games use it (`node scripts/examples.mjs gs.device` lists them). The shortest:
+256 games use it (`node scripts/examples.mjs gs.device` lists them). The shortest:
 
 `src/games/colour-flood.js` (Colour Flood, Pocket · Puzzle, 47 lines):
 

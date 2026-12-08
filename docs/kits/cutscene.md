@@ -4,6 +4,10 @@ Cutscenes: camera paths, lines, and actors who walk, turn, look, gesture and spe
 
 `gs.cutscene` (camera paths, lines, and actors: `{ actor, walk, turn, look, play: 'bow', mood, say, voice }`, `rig.update(dt, cut.motion(person))`)
 
+**Lit like a film.** `new Cutscene(steps, { light: v })` with a Next Gen view lights the steps' actors with `v.keyLight`
+(a warm key and a cool rim each) while it plays, faded in over half a second as it starts and out as it ends, so a night
+cutscene's faces read without lighting the whole street.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
@@ -11,7 +15,8 @@ Cutscenes: camera paths, lines, and actors who walk, turn, look, gesture and spe
 From `src/gamescroll.d.ts` (`CutscenePart`), where every option and field is described.
 
 - `along(points: P3[], u: number): P3`
-- `Cutscene: new (steps: CutsceneStep[], o?: { bars?: number; skippable?: boolean }) => On<Loose> & { playing: boolean; done: boolean; bars: number; line: { text: string;…`
+- `talk(lines: (CutsceneStep & { actor: Loose; say: string; pause?: number })[], o?: { at?: number; gap?: number; shots?: boolean; side?: number }): CutsceneStep[]` Two (or more) people talking, as steps: each line said to the one it is said to (to; else the last who spoke to them, or the other of the two), eye to eye, waiting while it is said, the next following it by gap (.35…
+- `Cutscene: new (steps: CutsceneStep[], o?: { bars?: number; skippable?: boolean; /** A Next Gen view: the actors lit by its key lights (v.keyLight) while the cutscene p…`
 
 ## From the maker kit
 
@@ -24,7 +29,10 @@ It directs people too: a step with `actor: mara` and `walk: { x, z }` (`speed`, 
 stops), `turn` (an angle or a point), `look` (a point or a thing; `null` lets the eyes go), `play: 'bow'` (a gesture
 or move), `mood: 'smile'` + `amount`, and `say` with `voice` (her own voice, the mouth moving to it). Update each
 rig once a frame with what the cutscene says it is doing: `person.rig.update(dt, cut.motion(person))`. `skip()`
-puts everyone where they were going.
+puts everyone where they were going. Two people talking: `talk([{ actor: mara, say, voice, who }, { actor: kade, say }, ...])`
+makes the steps. Each line is said to the other, eye to eye, and waits while it is said, with the next following by `gap`. Each
+has a shot ('two', then over the listener's shoulder; `shot: 'close'` on a line), kept to one side of the two, and
+`scene.shot.cut` is true on a cut's frame.
 
 ## In real games
 

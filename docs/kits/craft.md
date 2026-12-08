@@ -62,7 +62,7 @@ From [Vehicles made in code](../maker-kit.md#vehicles-made-in-code):
 
 1 game uses it (`node scripts/examples.mjs gs.craft` lists them). The shortest:
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
 
 ```js
 const { Car } = gs.vehicles;

@@ -4,17 +4,22 @@
 //   ?views=street,close,shop,corner,high,far   &times=18.3,21.5   &cell=480x360   &seed=7   &style=downtown   &blocks=6
 //   &gpu (WebGPU)   &old (the city as it was before the close-up work: rooms: false, dress: false, fleet: false, crowd: false)
 //   &off=rooms,dress,fleet,crowd,parked (switch single parts off)   views also: up, parked, beside, roofs   &frames=12
+//   &klass=top (the machine class: headless Chromium is a low phone otherwise)
 //   &horizon=6000 (City option far: the city to the horizon; views skyline, outskirts, edge)   &fog=.0022 &haze=.0012 (the air)
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
+import { speed } from '../../src/kit/speed.js';
 const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
 setGpuPick(GPU ? 'webgpu' : 'webgl');
+if (Q.get('klass')) speed.klass = Q.get('klass');   // (&klass=top: what a PC or the Ally gets; headless is a low phone otherwise)
 try {
   await loadParts();
   if (GPU && !await prepareGPU()) throw new Error('WebGPU did not start in this browser');
   const T = gs.THREE, frame = () => new Promise(r => requestAnimationFrame(r));
   const views = (Q.get('views') || 'street,close,high').split(','), times = (Q.get('times') || '18.3').split(',').map(Number), [cw, ch] = (Q.get('cell') || '480x360').split('x').map(Number);
   window.__hd.force = 2; window.__hd.upscale = false; window.__hd.hold = false;
+  // (&hd=key:value,...: any engine switch, e.g. hd=traced:true,lampPixels:false)
+  for (const kv of (Q.get('hd') || '').split(',').filter(Boolean)) { const [k, val] = kv.split(':'); window.__hd[k] = JSON.parse(val); }
   const cell = document.createElement('canvas'); cell.width = cw; cell.height = ch; const cx = cell.getContext('2d');
   const sheet = document.createElement('canvas'); sheet.width = cw * views.length; sheet.height = ch * times.length; const sx = sheet.getContext('2d'); document.body.append(sheet);
   const v = new gs.hd.HDView({ bg: '#8a98b0', fog: +(Q.get('fog') ?? .0022), env: .5, amb: .5, fov: 60 });
@@ -60,6 +65,9 @@ try {
     far: () => [[P.bounds.x0 - 20, 90, P.bounds.z0 - 20], [0, 20, 0]],
     // the city to the horizon: from the tallest roof looking out past the edge; high over the outskirts; at the edge at eye height
     skyline: () => { const B = P.bounds, o = P.buildings.slice().sort((p, q) => q.h - p.h)[0], mx = (o.x0 + o.x1) / 2, mz = (o.z0 + o.z1) / 2; return [[mx, o.h + 3, mz], [mx + (B.x0 - mx) * 3, o.h * .4, mz + (B.z0 - mz) * 3]]; },
+    // the business district's landmark towers (city-far.js), from the tallest roof and from the street at the city's edge nearest them
+    towers: () => { const L = city.far?.landmarks; if (!L?.length) return VIEWS.skyline(); const x = L.reduce((a, l) => a + l.x, 0) / L.length, z = L.reduce((a, l) => a + l.z, 0) / L.length, o = P.buildings.slice().sort((p, q) => q.h - p.h)[0], mx = (o.x0 + o.x1) / 2, mz = (o.z0 + o.z1) / 2; return [[mx, o.h + 3, mz], [x, 110, z]]; },
+    toward: () => { const L = city.far?.landmarks; if (!L?.length) return VIEWS.edge(); const B = P.bounds, x = L.reduce((a, l) => a + l.x, 0) / L.length, z = L.reduce((a, l) => a + l.z, 0) / L.length, ex = Math.min(B.x1, Math.max(B.x0, x)), ez = Math.min(B.z1, Math.max(B.z0, z)), d = Math.hypot(x - ex, z - ez) || 1; return [[ex - (x - ex) / d * 12, 1.7, ez - (z - ez) / d * 12], [x, 90, z]]; },
     outskirts: () => { const B = P.bounds; return [[B.x0 - 200, 260, B.z0 - 200], [B.x0 - 1500, 0, B.z0 - 1500]]; },
     edge: () => { const B = P.bounds; return [[(B.x0 + B.x1) / 2, 1.7, B.z0 - 30], [(B.x0 + B.x1) / 2 + 30, 6, B.z0 - 600]]; },
     // looking up a front from across the street; along a row of parked cars; over the roofs nearby
@@ -91,6 +99,7 @@ try {
     for (let c = 0; c < views.length; c++) {
       const V = VIEWS[views[c]]; if (!V) throw new Error('no view ' + views[c]);
       const [at, look] = V();
+      if (city.hy) { at[1] += city.hy(at[0], at[2]); look[1] += city.hy(look[0], look[2]); }   // (a hillside: the cameras stand on its ground)
       v.cam.aspect = cw / ch; v.cam.updateProjectionMatrix(); v.cam.position.set(...at); v.cam.lookAt(...look); v.cam.updateMatrixWorld();
       sun.follow(at[0], 0, at[2]); v.cut?.();
       const focus = { x: at[0], z: at[2] };
@@ -116,6 +125,7 @@ try {
       sx.drawImage(cell, c * cw, r * ch);
       sx.font = '12px sans-serif'; sx.fillStyle = '#fff'; sx.fillText(`${views[c]} ${times[r]}h`, c * cw + 5, r * ch + 14);
       const I = window.__hd.info; info.push(`${views[c].padEnd(7)} ${String(times[r]).padEnd(5)} draws ${I.calls ?? '?'} triangles ${I.tris ?? "?"} (+ shadows ${I.shCalls ?? 0} draws) · ${city.cars.list.length} cars, ${city.people.list.length} people${city.people.crowd ? ` (${city.people.crowd.info.drawn} drawn in ${city.people.crowd.info.draws} draws)` : ''}`);
+      if (I.trace || I.lamps) info.push(`        traced ${I.trace ? JSON.stringify(I.trace).slice(0, 160) : '-'} lamps ${I.lamps ? JSON.stringify(I.lamps) : '-'}`);
     }
   }
   window.result = { sheet: sheet.toDataURL(), info, backend: window.__hd.info.backend };

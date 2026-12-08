@@ -22,10 +22,13 @@ const LANE_HALF_Z = 1.08;
 const MAX_PIECES = 6;
 const MAX_PIECE_HITS = 6;
 const COTTAGE_POS = { x: 2.65, y: 1.45, z: 0 };
-const PIT_BOUNDS = { xMin: 3.95, xMax: 5.88, yMax: 1.08 };
+// The Quarry Pit: a stone bin on the rock shelf beside the cottage. Boulders reach it only when a drawn
+// kicker throws them up and over its front lip; a catch counts once the boulder is inside its walls.
+const PIT = { x0: 3.97, x1: 5.75, floor: 2.9, lip: 3.38 };
+const PIT_LABEL = { x: 4.86, y: 4.55 };
 const SPAWN_POS = { x: -5.0, y: 8.1, z: 0 };
 
-// Slope profile (left to right, x -> y) ending in cottage terrace + carved hillside Quarry Pit
+// Slope profile (left to right, x -> y) ending in the cottage terrace and the rock shelf that holds the Quarry Pit
 const SLOPE_PTS = [
   [-11.5, 11.8],
   [-6.2, 8.75],
@@ -34,11 +37,13 @@ const SLOPE_PTS = [
   [-1.5, 5.2],
   [0.4, 3.45],
   [1.7, 1.45],
-  [3.9, 1.45],
-  [4.02, 0.05],
-  [5.72, 0.05],
-  [5.9, 5.1],
-  [11.5, 5.1],
+  [3.75, 1.45],
+  [3.75, 3.38],
+  [3.97, 3.38],
+  [3.97, 2.9],
+  [5.75, 2.9],
+  [5.85, 5.4],
+  [11.5, 5.4],
 ];
 
 // Short hillside-appropriate whitelist for optional bonus recognition (never swaps the player's shape)
@@ -66,7 +71,7 @@ let matSnow, matBarrelFuse;
 let templates = null;
 const lamps = [
   { x: 2.1, y: 2.25, z: 0.95, col: '#ffae4c', i: 9.5, reach: 10, flick: 0.35 },
-  { x: 4.9, y: 1.35, z: 0.95, col: '#3ef0d4', i: 9.2, reach: 9.5, flick: 0.15 },
+  { x: 4.86, y: 3.75, z: 0.95, col: '#3ef0d4', i: 9.2, reach: 9.5, flick: 0.15 },
   { x: -4.95, y: 7.95, z: 0.6, col: '#ff6e38', i: 6.0, reach: 7.5, flick: 0.5 },
 ];
 const smokePos = { x: 2.98, y: 3.05, z: -0.2 };
@@ -215,11 +220,11 @@ function buildEnvironment() {
   hillColliderMesh.receiveShadow = true;
   hillGroup.add(hillColliderMesh);
 
-  // Mossy turf + dusk grass edge strip along the hillside ridge crest & cliff ledge (skip carved pit walls)
+  // Mossy turf + dusk grass edge strip along the hillside ridge crest & cliff ledge (not on the shelf and pit walls)
   const turfMat = pbr('#3e6248', { rough: 0.88, metal: 0.02 });
   const grassTuftMat = pbr('#4d7856', { rough: 0.85 });
   for (let i = 1; i < SLOPE_PTS.length - 1; i++) {
-    if (i >= 7 && i <= 9) continue;
+    if (i >= 7 && i <= 11) continue;
     const [x0, y0] = SLOPE_PTS[i];
     const [x1, y1] = SLOPE_PTS[i + 1];
     const dx = x1 - x0, dy = y1 - y0;
@@ -259,7 +264,7 @@ function buildEnvironment() {
   hillGroup.add(new THREE.Mesh(makeMountainLayer(farPeaks, 1.8, -13.5), farRidgeMat));
   v.scene.add(hillGroup);
 
-  // Carved Quarry Catch Pit — recessed into the right hillside past the cottage terrace
+  // Quarry Pit: a stone bin on the rock shelf beside the cottage, its back against the cliff
   pitGroup = new THREE.Group();
   const timberMat = pbr('#6b482e', { rough: 0.8, metal: 0.05 });
   const stoneWallMat = pbr('#485164', { rough: 0.86, metal: 0.08 });
@@ -267,43 +272,38 @@ function buildEnvironment() {
   pitRingMat = pbr('#3ef0d4', { glow: 2.3, rough: 0.25 });
   beaconMat = pbr('#ffae48', { glow: 2.5, rough: 0.2 });
 
-  // Solid rocky rear wall behind the carved pit trench so it reads as a 3-sided rock basin
-  const pitBackCliff = new THREE.Mesh(rbox(3.5, 5.4, 0.72, 0.1), cliffButtressMat);
-  pitBackCliff.position.set(4.9, 2.55, -1.72);
-  pitBackCliff.receiveShadow = true;
-  pitGroup.add(pitBackCliff);
+  // Back wall of the bin, against the cliff, so it reads as a basin and not a ledge
+  const pitBack = new THREE.Mesh(rbox(2.0, 1.05, 0.3, 0.05), stoneWallMat);
+  pitBack.position.set(4.86, 3.32, -1.2);
+  pitBack.castShadow = pitBack.receiveShadow = true;
+  pitGroup.add(pitBack);
 
-  // Glowing teal crystal catch floor recessed inside the carved pit (y = 0.05)
-  const pitGlowFloor = new THREE.Mesh(rbox(1.56, 0.09, 2.48, 0.02), pitRingMat);
-  pitGlowFloor.position.set(4.87, 0.09, 0);
+  // Glowing floor inside the bin
+  const pitGlowFloor = new THREE.Mesh(rbox(1.74, 0.08, 2.3, 0.02), pitRingMat);
+  pitGlowFloor.position.set(4.86, PIT.floor + 0.04, 0);
   pitGroup.add(pitGlowFloor);
 
-  // Low front quarry sill & glowing front lip (frames the recessed pit opening cleanly)
-  const pitFrontCurb = new THREE.Mesh(rbox(1.9, 0.34, 0.18, 0.04), stoneWallMat);
-  pitFrontCurb.position.set(4.87, 0.16, 1.38);
-  pitGroup.add(pitFrontCurb);
-
-  const glowBar = new THREE.Mesh(rbox(1.72, 0.08, 0.12, 0.02), pitRingMat);
-  glowBar.position.set(4.87, 0.35, 1.41);
+  // Low front wall (towards the camera) with a glowing rim, low enough to see a caught boulder
+  const pitFront = new THREE.Mesh(rbox(1.9, 0.42, 0.2, 0.04), stoneWallMat);
+  pitFront.position.set(4.86, PIT.floor + 0.21, 1.22);
+  pitFront.castShadow = pitFront.receiveShadow = true;
+  pitGroup.add(pitFront);
+  const glowBar = new THREE.Mesh(rbox(1.9, 0.07, 0.12, 0.02), pitRingMat);
+  glowBar.position.set(4.86, PIT.floor + 0.45, 1.26);
   pitGroup.add(glowBar);
 
-  // Left quarry pit lip glow marker + rear stone post
-  const glowLip = new THREE.Mesh(rbox(0.14, 0.12, 2.52, 0.02), pitRingMat);
-  glowLip.position.set(3.88, 1.44, 0);
+  // Glowing front lip of the bin: what a thrown boulder has to clear
+  const glowLip = new THREE.Mesh(rbox(0.26, 0.08, 2.5, 0.02), pitRingMat);
+  glowLip.position.set(3.86, PIT.lip + 0.04, 0);
   pitGroup.add(glowLip);
-
-  const rimPost = new THREE.Mesh(rbox(0.22, 0.48, 0.22, 0.03), stoneWallMat);
-  rimPost.position.set(3.86, 1.68, -1.16);
+  const rimPost = new THREE.Mesh(rbox(0.22, 0.5, 0.22, 0.03), timberMat);
+  rimPost.position.set(3.86, PIT.lip + 0.25, -1.16);
   pitGroup.add(rimPost);
 
-  // Quarry right cliff backboard beacon stripes (draws the eye straight into the carved basin)
-  const targetPlate = new THREE.Mesh(rbox(0.14, 1.9, 1.4, 0.04), stoneWallMat);
-  targetPlate.position.set(5.84, 2.6, -0.15);
-  pitGroup.add(targetPlate);
-
-  for (const cy of [2.0, 2.6, 3.2]) {
+  // Stripes on the cliff behind the bin: the backboard a long throw bounces down from
+  for (const cy of [3.75, 4.3, 4.85]) {
     const stripe = new THREE.Mesh(rbox(0.08, 0.14, 1.05, 0.02), pitRingMat);
-    stripe.position.set(5.77, cy, 0.05);
+    stripe.position.set(5.74 + (cy - 2.9) * 0.04, cy, 0.05);
     pitGroup.add(stripe);
   }
 
@@ -402,7 +402,7 @@ function buildEnvironment() {
   }
 
   const lanternTpl = templates[6];
-  for (const [lx, ly, lz] of [[2.05, 2.25, 0.92], [3.86, 2.15, -1.16]]) {
+  for (const [lx, ly, lz] of [[2.05, 2.25, 0.92], [3.86, PIT.lip + 0.62, -1.16]]) {
     const ln = lanternTpl.clone();
     ln.scale.setScalar(0.54);
     ln.position.set(lx, ly, lz);
@@ -491,7 +491,7 @@ function make(api) {
     sy = clamp(sy, sa.bottom + 26, H - 72);
 
     // Keep popups clear of the QUARRY PIT label
-    const [pitX, pitY] = v.toScreen(4.92, 3.65, 0.2);
+    const [pitX, pitY] = v.toScreen(PIT_LABEL.x, PIT_LABEL.y, 0.2);
     const labelX = clamp(pitX, 46, W - 46);
     const labelY = clamp(pitY, sa.bottom + 24, H - 64);
     if (Math.abs(sx - labelX) < 62 && Math.abs(sy - labelY) < 22) {
@@ -532,10 +532,10 @@ function make(api) {
   }
 
   function inForbiddenZone(wx, wy) {
-    // Prevent drawing inside the cottage body, deep inside the carved quarry hole, or inside the right cliff
+    // Prevent drawing inside the cottage body, inside the rock shelf under the pit, or inside the right cliff
     if (wx > 1.95 && wx < 3.45 && wy < 3.0) return true;
-    if (wx > 3.85 && wy < 1.38) return true;
-    if (wx > 5.75 && wy < 5.25) return true;
+    if (wx > 3.75 && wy < PIT.floor - 0.05) return true;
+    if (wx > 5.75 && wy < 5.35) return true;
     return false;
   }
 
@@ -1177,8 +1177,8 @@ function make(api) {
           }
         }
 
-        // 1) Carved Quarry Pit catch (strictly inside pit walls & below rim y <= 1.05)
-        if (pos.x >= PIT_BOUNDS.xMin && pos.x <= PIT_BOUNDS.xMax && pos.y >= -1.2 && pos.y <= PIT_BOUNDS.yMax) {
+        // 1) Quarry Pit catch: inside the bin's walls, no higher than just over its lip
+        if (pos.x > PIT.x0 && pos.x < PIT.x1 && pos.y > PIT.floor - 0.3 && pos.y < PIT.lip + h.radius * 0.6) {
           scoreHazardPit(h, 'QUARRY CATCH');
           hazards.splice(i, 1);
           continue;
@@ -1286,7 +1286,7 @@ function make(api) {
       // Small-font labels batched together (FONT_SM set once)
       c.font = FONT_SM;
       c.textAlign = 'center';
-      const [pitX, pitY] = v.toScreen(4.92, 3.65, 0.2);
+      const [pitX, pitY] = v.toScreen(PIT_LABEL.x, PIT_LABEL.y, 0.2);
       c.fillStyle = '#68ffe8ee';
       c.fillText('QUARRY PIT', clamp(pitX, 46, W - 46), clamp(pitY, sa.bottom + 24, H - 64));
 

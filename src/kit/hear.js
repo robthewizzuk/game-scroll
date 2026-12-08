@@ -13,14 +13,21 @@
 // Sounds uses Google's YAMNet (521 everyday sounds): in the phone apps on the phone's AI chip with the
 // mic read natively (npu.js), on the web through MediaPipe Audio (Apache-2.0). About 4 to 5 MB of model
 // and engine, downloaded from our games server the first time a listening game is played.
-// Voice uses the phone's own ON-DEVICE speech recogniser (iPhone, and Android 12+): phones without
-// one say voice.available false, and the game uses its touch controls. Always give a touch way to play.
+// Voice uses the phone's own ON-DEVICE speech recogniser (iPhone, and Android 12+, and Chrome where it can listen on the
+// device). Where there is none it uses our own (speech.js: Silero VAD and a 20M Zipformer, about 30 MB downloaded from
+// the games server the first time, English only). Where neither can run, voice.available is false, and the game uses
+// its touch controls. Always give a touch way to play.
+// Conversation (conversation.js) is for talking with a character: whose turn it is, talking over it, "mm-hm"; talkOver()
+// (own-voice.js) lets the mic hear the player while the game's own voice plays. Groove hears the beat of music in the room.
 
 import { lazy } from './lazy.js';
 import { register } from './cleanup.js';
 import { ML_VERSION } from './vision-files.js';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { npuInfo, loadModel, npuMic, npuMicDone, npuListen, yamnetLabels } from './npu.js';
+import { LocalSpeech, localSpeechHere } from './speech.js';
+import { stopTalkOver, echo } from './own-voice.js';
+import { sameWords } from './turns.js';
 
 const BASE = String((import.meta.env && import.meta.env.VITE_GAMES_URL) || '').replace(/\/+$/, '');
 const ML = BASE ? `${BASE}/ml/${ML_VERSION}/` : `ml/${ML_VERSION}/`;
@@ -36,7 +43,7 @@ const native = Capacitor.isNativePlatform();
 const plugin = native && Capacitor.isPluginAvailable('PhoneAI') ? registerPlugin('PhoneAI') : null;
 const live = new Set();
 /** Stops every listener (the app calls this when a round ends or the player leaves). */
-export function stopHearing() { paused = []; for (const l of [...live]) l.stop(); }
+export function stopHearing() { paused = []; for (const l of [...live]) l.stop(); stopTalkOver(); }
 // a paused game lets go of the mic (so the phone's mic light goes off) and picks it up again after
 let paused = [];
 register('hear', {
@@ -184,10 +191,19 @@ function close(a, b) {
  * It keeps listening until stop() (the recogniser restarts itself after pauses).
  * free: true also keeps whatever is said, not only the words: `text` is what is being said now (as it is heard), and
  * next() gives each thing said once it is finished ("a red dragon with wings"), or null (for gs.models.generate).
+ * turn() is the same with more: { text, more, at } (see settle()).
+ * local (true): where the phone or browser has no recogniser of its own that works on the device, use ours (speech.js,
+ * English only, its models downloaded the first time: `loading` is true until they are in). fixes: [RegExp,
+ * replacement] pairs for what ours mishears. by: which recogniser listens ('phone', 'browser', 'model'), once known.
+ *   level         how loud a voice is in the mic now, 0..1 (ours: also how sure it is that it's speech)
+ *   speakingNow   someone is talking now (ours hears it in 32 ms; the others only once words come)
+ *   talking(on)   the game's own voice is playing: ours takes more to count as the player (a phone with no echo
+ *                 cancelling, talkOver(), hears nothing until it stops)
  */
 export class Voice {
-  constructor({ words = [], also = {}, language = 'en-GB', free = false } = {}) {
+  constructor({ words = [], also = {}, language = 'en-GB', free = false, local = true, fixes = [] } = {}) {
     this.words = words.map(norm); this.language = language; this.free = free; this.text = ''; this.said_ = [];
+    this.local = local; this.fixes = fixes; this.by = null; this.loading = false; this.textAt = 0; this.early = ''; this.botTalking = false;
     this.alias = new Map();
     for (const w of this.words) this.alias.set(w, w);
     for (const [w, list] of Object.entries(also)) for (const a of list) this.alias.set(norm(a), norm(w));
@@ -197,10 +213,20 @@ export class Voice {
   }
   async check() {
     try {
-      if (plugin) this.available = !!(await plugin.speechAvailable({ language: this.language })).available;
-      else this.available = !!webRecognition(this.language, true);
-    } catch { this.available = false; }
-    return this.available;
+      if (plugin && (await plugin.speechAvailable({ language: this.language })).available) this.by = 'phone';
+      else if (!plugin && webRecognition(this.language, true)) this.by = 'browser';
+      else this.by = this.local && /^en(-|$)/i.test(this.language) && localSpeechHere() ? 'model' : null;
+    } catch { this.by = null; }
+    return this.available = !!this.by;
+  }
+  /** Words to favour from now on (ours only): a name it was just told, the things on screen. */
+  hot(words) { this.extra = words.map(norm); this.speech?.setWords([...this.alias.keys(), ...this.extra]); }
+  get level() { const m = this.speech; return m?.active && m.ready ? Math.min(1, Math.max(m.rms, m.vadProb * .22)) : this.text ? .1 : 0; }
+  get speakingNow() { const m = this.speech; return m?.active && m.ready ? m.speaking : !!this.text; }
+  talking(on) {
+    this.botTalking = !!on;
+    // (a phone's loudspeaker sits by its mic: without the echo canceller knowing the game's sound, it can't listen over it)
+    this.speech?.talking(this.botTalking, phoneLike() && !echo.live);
   }
   /** Starts listening (call from a tap). Resolves to true if it is. */
   async start() {
@@ -212,6 +238,7 @@ export class Voice {
   }
   async listen() {
     this.done = new Map();
+    if (this.by === 'model') return this.listenOurs();
     if (plugin) {
       if (!this.subs) this.subs = await Promise.all([
         plugin.addListener('speech', e => this.hear(e.text, e.final)),
@@ -229,10 +256,50 @@ export class Voice {
     try { rec.start(); this.rec = rec; this.listening = true; } catch { this.listening = false; }
     return this.listening;
   }
+  // ours: the microphone (echo cancelled) into the on-device recogniser
+  async listenOurs() {
+    try {
+      this.stream ||= await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    } catch (e) { this.want = false; this.problem = e?.name === 'NotAllowedError' ? 'denied' : 'no microphone'; return false; }
+    if (!this.want) { this.release(); return false; }
+    this.speech ||= new LocalSpeech({
+      base: ML, words: [...this.alias.keys(), ...(this.extra || [])], fixes: this.fixes,
+      onReady: () => { this.loading = false; },
+      onPartial: t => this.want && this.hear(t, false),
+      onFinal: t => this.want && this.hear(t, true),
+      onFailed: why => { this.loading = false; this.available = false; this.by = null; this.problem = why; this.stop(); },
+    });
+    this.loading = !this.speech.ready; this.speech.warmup();
+    const ok = await this.speech.start(this.stream);
+    if (!ok) { this.release(); this.want = false; return this.listening = false; }
+    this.speech.talking(this.botTalking, phoneLike() && !echo.live);
+    return this.listening = true;
+  }
+  release() { this.speech?.stop(); this.stream?.getTracks().forEach(t => t.stop()); this.stream = null; }
+  /**
+   * free: words that have stood still for ms are taken as finished now, before the recogniser is sure the phrase is
+   * over (Conversation uses settleDelay for ms). True when it took them. If they then go on, the whole phrase comes
+   * again from turn() as { more: true }, to be answered instead of the first part; if the recogniser's final is the
+   * same words, it is dropped.
+   */
+  settle(ms, now = nowMs()) {
+    const t = this.text;
+    if (!t || t === this.early || now - this.textAt < ms) return false;
+    this.put({ text: t, more: !!this.early, at: this.textAt }); this.early = t;
+    return true;
+  }
+  put(x) { this.said_.push(x); if (this.said_.length > 8) this.said_.shift(); }
   // a partial or final transcript of the current utterance: count each command in it, and pass on
   // the ones beyond what this utterance already gave (partials repeat the words so far)
   hear(text, final) {
-    if (this.free) { this.text = norm(text); if (final && this.text) { this.said_.push(this.text); if (this.said_.length > 8) this.said_.shift(); this.text = ''; } }
+    if (this.free) {
+      const t = norm(text);
+      if (t !== this.text) { this.text = t; this.textAt = nowMs(); }
+      if (final) {
+        const early = this.early; this.early = ''; this.text = '';
+        if (t && !(early && sameWords(t, early))) this.put({ text: t, more: !!early, at: this.textAt });
+      }
+    }
     const seen = new Map(), tokens = norm(text).split(/\s+/).filter(Boolean);
     for (let i = 0; i < tokens.length; i++) {
       for (const n of [3, 2, 1]) {
@@ -250,7 +317,10 @@ export class Voice {
     if (final) this.done = new Map();
   }
   /** free: true: the next thing said, whole, once it is finished (oldest first), or null. */
-  next() { return this.said_.length ? this.said_.shift() : null; }
+  next() { return this.said_.length ? this.said_.shift().text : null; }
+  /** free: true: the same as next() with more: { text, more (the whole of a phrase whose first part came before:
+   * answer this instead), at (about when its last word was heard, in performance.now() ms) }, or null. */
+  turn() { return this.said_.length ? this.said_.shift() : null; }
   /** True once for each time `word` was said (since the last call). */
   said(word) {
     const w = this.alias.get(norm(word)) || norm(word), n = this.fresh.get(w) || 0;
@@ -259,17 +329,25 @@ export class Voice {
     return true;
   }
   stop() {
-    this.want = false; this.listening = false; live.delete(this);
+    this.want = false; this.listening = false; live.delete(this); this.text = ''; this.early = '';
+    if (this.by === 'model') { this.release(); return; }
     if (plugin) plugin.speechStop().catch(() => {});
     if (this.rec) { try { this.rec.abort(); } catch (_) {} this.rec = null; }
   }
 }
+
+const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+// a phone or tablet: speaker and mic side by side (Conversation needs to know it can't listen over its own voice there)
+const phoneLike = () => typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)));
 
 // The browser's own recogniser (web version and dev only). It must run on the device: Chrome's
 // processLocally where it's offered; dev builds may use the cloud one for testing.
 function webRecognition(language, justAsk = false) {
   const R = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
   if (!R) return null;
+  // a browser driven by the checks (playwright) has the class, but its start() kills the whole page there (no speech
+  // service in the test browser): it can't listen, so it says so and the game shows its touch way
+  if (typeof navigator !== 'undefined' && navigator.webdriver) return null;
   const dev = !!(import.meta.env && import.meta.env.DEV);
   const local = 'processLocally' in R.prototype;
   if (!local && !dev) return null;
@@ -279,3 +357,10 @@ function webRecognition(language, justAsk = false) {
   if (local) rec.processLocally = true;
   return rec;
 }
+
+export { talkOver, stopTalkOver } from './own-voice.js';
+/** Whether talkOver() is on, and why not: { live, why } (a copy: the kit's own changes as it goes). */
+export const talkOverState = () => ({ ...echo });
+export { OwnWords, isBargeIn, isBackchannel, isPureHush, settleDelay, sameWords } from './turns.js';
+export { Conversation } from './conversation.js';
+export { BeatTracker, Groove } from './groove.js';

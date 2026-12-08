@@ -65,4 +65,24 @@ draw(c) { line.draw(c); }                 // touch: 'fine' in the definition giv
 
 ## In real games
 
-No game uses `gs.sketch` yet: the examples above are what there is.
+1 game uses it (`node scripts/examples.mjs gs.sketch` lists them). The shortest:
+
+`src/games/chalk-ridge.js` (Chalk Ridge, hill, 1487 lines):
+
+```js
+const { Ready } = gs.rounds;
+const { Ink } = gs.sketch;
+// …
+      if (liveInk) {
+        liveInk.draw(c, { color: '#fff7d6' });
+// …
+      activePointerId = id;
+      liveInk = new Ink({ size: 8, thinning: 0.4, smoothing: 0.5, streamline: 0.5, taper: 10, color: '#fff7d6' });
+      liveInk.add(x, y);
+// …
+      strokeLen += ds;
+      liveInk.add(x, y);
+// …
+      activePointerId = null;
+      liveInk.end();
+```

@@ -42,10 +42,14 @@
 //   embers   light from effects (hd3d.js flash, lamps.js lampLightAt, sunmask-gpu.js gasSunAt): a works yard at dusk with a burning drum,
 //            sparks, a turret firing, blasts and smoke: once lighting nothing, then lighting the yard, the smoke lit by the lamps, the
 //            drum's smoke shading the ground from the low sun (WebGPU)
+//   grove    leaves as solid shapes (src/kit/models/solid-cards.js, HD.solidLeaves): a walk under a mixed wood of broadleaf trees, palms,
+//            ferns and flowers, ivy over a cottage: once with the leaves as cut-out cards (alphaTest), then cut to their pictures' outlines
 //   opencity everything an open-city game asks for at once (gs.city, gs.sky Weather, gs.physics3d): a drive across a city of ten blocks
 //            a side behind a car: at midday, at night in the rain, then chased by three cars with the city solid in physics; each
 //            system's time a frame and the city's memory are told, for the budgets in docs/open-city.md
-// A scene: { v (its view), holds (what is in it, in words), modes: [{ key, name, enter(draw) }], path(t, cam),
+//   stick    motion matching (src/kit/motion-match.js, gs.poses.MotionMatch): two people on one stick (off at a jog, a run, a hard
+//            turn, a walk, a turn back, a stop) over a ground of metre squares: blended by speed with their steps taken, then matched, then one of each
+// A scene: { v (its view), holds (what is in it, in words), modes: [{ key, name, enter(draw), proof (flown by name only, not in the tour) }], path(t, cam),
 // tell() (a few words about the run just flown), dispose() }, and where it has more than one pair of runs to set
 // side by side, pairs: [[off key, on key, the comparison's own words (or the two names)]]. enter() sets the mode up and, where something has to be built
 // first, draws frames with draw() until it is: it gives { build (ms), note } or nothing. uncounted() says
@@ -188,9 +192,9 @@ function village({ gs, HD, size }) {
       { key: 'on', name: 'real surface detail', async enter(draw) {
         on = true; for (const h of houses) gs.models.relief(h, { auto: true });
         let done = false; Promise.all(houses.map(h => gs.models.relief.ready(h))).then(() => { done = true; }, () => { done = true; });
-        const build = await until(draw, () => done) + await until(draw, () => shown().length >= got().length, 20000);
+        const made = await until(draw, () => done), build = made + await until(draw, () => shown().length >= got().length, 20000);
         let tris = 0; for (const e of shown()) tris += e.relief.info?.tris || 0;
-        return { build, note: done ? `${got().length} surfaces made of ${num(tris)} triangles` : 'the surfaces did not arrive in time' };
+        return { build, made, note: done ? `${got().length} surfaces made of ${num(tris)} triangles` : 'the surfaces did not arrive in time' };
       } },
     ],
     // a walk along the pavement and back, 2.5 metres a second and two from the house fronts (where a wall's
@@ -1440,27 +1444,42 @@ function skyline({ gs, size }) {
 // streets wet and drops on the lens; 'chase' the night drive with three cars chasing, the city made solid in physics
 // (gs.physics3d: buildings, kerbs, street furniture, parked cars, the nearest traffic and people), the car a body that
 // shoves the crates left in the road, people running from it and traffic braking for it. The city is not built ahead: it builds as the
-// drive comes to it, as a game's would. tell() gives each system's own time a frame and what the city holds in memory,
-// so a phone says what a city game can spend where (the budgets in docs/open-city.md).
+// drive comes to it, as a game's would. 'brawl' (Rob's plan to take the engine past Sleeping Dogs, step 1, 2026-11-29) stops at
+// a crossing in the middle of the city at night in the rain: four street fights at once (gs.fight Melee and Brawler, the blows
+// passed to gs.characters Reactions), a ring of people watching them and the traffic braking round them, the camera walking
+// round. tell() gives each system's own time a frame and what the city holds in memory, so a phone, the Ally or a computer
+// says what a city game can spend where (the budgets in docs/open-city.md).
 function opencity({ gs, HD, size }) {
-  const T = gs.THREE, { City, Metro } = gs.city, { vehicle } = gs.models, k = Math.min(1, Math.max(.2, size));
+  const T = gs.THREE, { City, Metro } = gs.city, { vehicle, human } = gs.models, k = Math.min(1, Math.max(.2, size));
   const v = new gs.hd.HDView({ bg: '#8a98b0', fog: .0009, env: .5, amb: .5, fov: 62 });
   v.cam.near = .2; v.cam.far = 10800; v.cam.updateProjectionMatrix();
   const sun = gs.hd.sun('#fff0d8', 2.6, 70, [-.5, .8, .35]); v.scene.add(sun, sun.target); v.sun = sun; v.onTier(t => sun.setTier(t));
   v.air({ haze: .0006, colour: '#9aa6bc' });
   const sky = new gs.sky.Sky(v, { time: 13, speed: 0, stars: 200, sun, physical: true, fog: true, env: true });
+  // (what v.look('city night') changes, as the scene sets it by day: put back for the runs by day after a night run)
+  const DAY_LOOK = Object.fromEntries(['exposure', 'bloom', 'glare', 'shafts', 'envI', 'grade', 'lut', 'lutAmount', 'flare', 'star', 'film', 'autoExposure', 'beams'].map(n => [n, v[n]]));
+  const { world: _w, sun: _s, ...AIR0 } = v._air, DAY_AIR = { ...AIR0, colour: v._air.colour && '#' + v._air.colour.getHexString(), sunColour: v._air.sunColour && '#' + v._air.sunColour.getHexString() };
   const blocks = size < .15 ? 2 : size < .3 ? 3 : Math.max(4, Math.round(10 * Math.sqrt(k))), busy = 1.3 * k, SPEED = 16, BACK = [12, 21, 30];
   const car = vehicle('car', { style: 'sports', seed: 11, colour: '#c8321e' }), chasers = BACK.map((_, i) => vehicle('car', { style: 'saloon', seed: 40 + i, colour: '#e8e8ea' }));
   v.scene.add(car); for (const c of chasers) { c.visible = false; v.scene.add(c); }
   let city = null, weather = null, world = null, body = null, path = null, mode = '', ready = false, crates = [], gps = null;
   const crateGeo = new T.BoxGeometry(.8, .8, .8), crateMat = gs.hd.pbr('#8a6a44', { rough: .8 });
-  const sum = { n: 0, t: 1e9, city: 0, weather: 0, physics: 0, sky: 0, heading: 0, scare: 0, hits: 0, making: 0, made: 0 }, P = {}, Q = {}, ahead = new T.Vector3();
+  const sum = { n: 0, t: 1e9, city: 0, weather: 0, physics: 0, sky: 0, heading: 0, scare: 0, hits: 0, making: 0, made: 0, most: 0, fight: 0, people: 0, blows: 0, blocked: 0, falls: 0 }, P = {}, Q = {}, ahead = new T.Vector3();
+  // the brawl: four pairs who fight, and a ring of people who watch them (sculpted once, as the city's people are)
+  // (the city's own people, City.folk: sculpted already for its pavements, so the brawl costs no more sculpting)
+  const PAIRS = Math.max(2, Math.round(4 * Math.sqrt(k))), WATCH = Math.max(4, Math.round(12 * k)), FOLK = City.folk;
+  // the gang: one fighter (played by a simple script, as a player would) against a gang that takes turns (steps 4 to 7)
+  const GANG = Math.max(3, Math.round(5 * Math.sqrt(k)));
+  const BRAWL = Array.from({ length: Math.max(PAIRS * 2, GANG + 1) + WATCH }, (_, i) => FOLK[(i * 5 + (i >> 2)) % FOLK.length]);
+  let crowd = [], pairs = [], spot = null, rng = null, gang = null, hero = null, weapons = null, arms = new Map(), chase = null, stunt = null;
+  const armGeo = new T.BoxGeometry(1, 1, 1), armMat = gs.hd.pbr('#6a5a48', { rough: .7 }), ARM_SIZE = { plank: [.1, .03, 1.1], pipe: [.05, .05, .9], lid: [.55, .05, .55], broom: [.04, .04, 1.3], bat: [.07, .07, .85], bottle: [.07, .07, .28] };
   // the whole city: four districts side by side with land and roads between, each made as the drive comes near it (gs.city Metro)
   const DISTRICTS = [['downtown', 6], ['oldtown', 5], ['suburb', 5], ['harbour', [5, 3]]].map(([style, b]) => ({ style, blocks: size < .15 ? 2 : Array.isArray(b) ? b.map(n => Math.max(2, Math.round(n * Math.sqrt(k)))) : Math.max(2, Math.round(b * Math.sqrt(k))) }));
-  const drop = () => { gps?.dispose(); gps = null; for (const m of crates) m.removeFromParent(); crates = []; weather?.dispose(); weather = null; world?.dispose?.(); world = body = null; city?.dispose(); city = null; if (v.drops) v.drops.on = false; };
+  let keyLit = null;
+  const drop = () => { keyLit?.stop(); keyLit = null; for (const w of crowd) w.f.removeFromParent(); crowd = []; pairs = []; spot = null; gang = hero = weapons = chase = null; if (stunt) { stunt.who.removeFromParent(); for (const m of stunt.taken) m.removeFromParent(); } stunt = null; for (const m of arms.values()) m.removeFromParent(); arms.clear(); gps?.dispose(); gps = null; for (const m of crates) m.removeFromParent(); crates = []; weather?.dispose(); weather = null; world?.dispose?.(); world = body = null; city?.dispose(); city = null; if (v.drops) v.drops.on = false; };
   const enter = key => async draw => {
-    const t0 = performance.now(), night = key === 'night' || key === 'chase';
-    const opts = { seed: 23, blocks, style: 'downtown', sky, traffic: busy, people: busy, sound: false, far: true };
+    const t0 = performance.now(), night = key === 'night' || key === 'chase' || key === 'brawl' || key === 'gang' || key === 'run' || key === 'hijack' || key === 'hill';
+    const opts = { seed: 23, blocks, style: key === 'hill' ? 'hillside' : 'downtown', sky, traffic: busy, people: busy, sound: false, far: true };
     if (!ready) {   // (the people are sculpted the first time a phone meets them, and kept)
       let done = false, err = null; City.ready(opts).then(() => { done = true; }, e => { err = e; done = true; });
       await until(draw, () => done); if (err) throw err; if (!done) throw new Error('the city\'s people were not sculpted in time'); ready = true;
@@ -1479,7 +1498,10 @@ function opencity({ gs, HD, size }) {
     } else {
       const plan = gs.city.layout(opts), xs = plan.nodes.map(n => n.x), zs = plan.nodes.map(n => n.z);
       lo = { x: Math.min(...xs) + 20, z: Math.min(...zs) + 20 }; hi = { x: Math.max(...xs) - 20, z: Math.max(...zs) - 20 };
-      city = new City(v, { ...opts, at: lo });
+      if (key === 'hill') { const mx = xs.slice().sort((a, b) => a - b)[xs.length >> 1]; lo = { x: mx, z: Math.max(...zs) - 4 }; hi = { x: mx, z: Math.min(...zs) + 4 }; }   // (up the hill from the water and back)
+      // the brawl's crossing: the one nearest the middle of the city, built first
+      if (key === 'brawl' || key === 'gang' || key === 'run' || key === 'hijack') { const mx = (lo.x + hi.x) / 2, mz = (lo.z + hi.z) / 2; spot = plan.nodes.reduce((b, n) => Math.hypot(n.x - mx, n.z - mz) < Math.hypot(b.x - mx, b.z - mz) ? n : b, plan.nodes[0]); spot = { x: spot.x, z: spot.z }; }
+      city = new City(v, { ...opts, at: spot || lo });
     }
     // (the whole city: up downtown's slip road, along the highway and down to the harbour, over the river and back by the road between)
     const up = key === 'metro' && city.ramps.find(r => r.a === city.districts[0]), via = up && city.along(city.ring, up.ringS + up.join * 80);
@@ -1487,6 +1509,9 @@ function opencity({ gs, HD, size }) {
     path = new gs.paths.Path(pts.filter((p, i) => !i || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 2).map(([x, z]) => ({ x, y: 0, z })), { loop: true, kind: 'smooth', tension: .3 });
     sky.time = night ? 22.5 : 13; sky.update(0);
     if (night) { weather = new gs.sky.Weather(v, { kind: 'rain', amount: .6, level: city, area: 28, max: Math.round(900 * k), lens: true }); weather.wet = 1; weather.pools = .4; weather.watch(car); }
+    // the city at night as a game would show it: v.look('city night') (the eye opened up, the grade, the bloom, soaked
+    // streets; the sky's city glow gives the fill); by day the view's own settings, as the scene made them
+    if (night) v.look('city night', { sun: false }); else if (v._look) { v.look(null); Object.assign(v, DAY_LOOK, { grade: DAY_LOOK.grade && { ...DAY_LOOK.grade } }); v.air(DAY_AIR); }
     if (key === 'chase') {
       world = new gs.physics3d.World3D(); city.solid(world);
       body = world.box(null, 1.9, 1.3, 4.4, { moving: true, at: { x: lo.x, y: .7, z: lo.z }, tag: 'car', sound: 'metal' });
@@ -1499,18 +1524,269 @@ function opencity({ gs, HD, size }) {
       }
     }
     for (const c of chasers) c.visible = key === 'chase';
-    Object.assign(sum, { n: 0, t: 1e9, city: 0, weather: 0, physics: 0, sky: 0, scare: 0, hits: 0, making: 0, made: 0 });
+    car.visible = key !== 'brawl' && key !== 'gang' && key !== 'run';
+    if (key === 'brawl') {
+      let seed = 7; rng = () => (seed = (seed * 16807) % 2147483647) / 2147483647;   // (the same fights in every run)
+      const { Melee, Brawler } = gs.fight, { Reactions } = gs.characters, person = (i, x, z, yaw) => { const f = human(BRAWL[i]); f.position.set(spot.x + x, 0, spot.z + z); f.rotation.y = yaw; v.scene.add(f); return f; };
+      for (let i = 0; i < PAIRS; i++) {
+        const a = i / PAIRS * Math.PI * 2 + .4, cx = Math.cos(a) * 2.2, cz = Math.sin(a) * 2.2, side = [cx - .7, cz, cx + .7, cz];
+        const fa = person(i * 2, side[0], side[1], Math.PI / 2), fb = person(i * 2 + 1, side[2], side[3], -Math.PI / 2);
+        const me = f => { const r = new Reactions(f, { world: false, link: false }); return { f, react: r, m: new Melee(f, { react: r }), ai: new Brawler({ skill: .35 + .15 * (i % 4), rng, mean: .3 + .1 * i }), pose: '' }; };
+        pairs.push([me(fa), me(fb)]); crowd.push(pairs[i][0], pairs[i][1]);
+      }
+      for (let i = 0; i < WATCH; i++) {   // the ring: stood five metres or so round the fights, facing them
+        const a = (i + .5) / WATCH * Math.PI * 2, r = 5 + (i % 3) * .6, x = Math.cos(a) * r, z = Math.sin(a) * r;
+        const f = person(PAIRS * 2 + i, x, z, Math.atan2(-x, -z)); f.rig.play('idle', { fade: 0 }); crowd.push({ f, watch: true });
+      }
+    }
+    if (key === 'hijack') {
+      // the car behind one of the traffic, then beside it: every other one leapt onto and taken (gs.city Hijack), the rest
+      // shoved off the road (Ram); the one who leaps is one of the city's people
+      const who = human(BRAWL[0]); who.visible = false; v.scene.add(who);
+      stunt = { hj: new gs.city.Hijack(city), ram: new gs.city.Ram(city), who, me: { x: spot.x, z: spot.z, heading: 0, speed: 0, wid: 1.9, len: 4.4 }, target: null, n: 0, t: 0, pose: '', taken: [], tap: 0, done: { hijacked: 0, fell: 0, rammed: 0, leaps: 0 } };
+    }
+    if (key === 'run') {
+      // a foot chase from the middle crossing: one runs (gs.climb Flee), one chases; both go over what is in the way (Runner)
+      let seed = 13; rng = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      const { Runner, Flee } = gs.climb, things = (x, z, r) => city.runThings(x, z, r);
+      const body = (i, x, z) => { const f = human(BRAWL[i]); f.position.set(x, 0, z); v.scene.add(f); f.rig.play('run', { fade: 0 }); return f; };
+      // (on the pavement past the crossing's corner, the way the street's bins, benches, lamp posts and parked cars line it, and
+      // making for the far end of the street: as a game's runner makes for somewhere)
+      const a = { f: body(0, spot.x + 7, spot.z + 12), legs: new Runner({ things }), yaw: 0, speed: 0, pose: '' }, b = { f: body(1, spot.x + 7, spot.z + 5), legs: new Runner({ things }), yaw: 0, speed: 0, pose: '' };
+      chase = { a, b, flee: new Flee({ things, rng, lose: 60, goal: { x: spot.x + 7, z: spot.z + 160 } }), moves: {}, steps: 0, gap: 0, most: 0, least: 1e9 }; crowd.push(a, b);
+      for (const r of [a, b]) r.legs.who = r === a ? 'runs' : 'chases';
+    }
+    if (key === 'gang') {
+      // on the pavement at a corner of the crossing, so the street's things are in reach: its bins, lamp posts, benches and walls
+      let seed = 11; rng = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      const { Melee, Gang, Finishes, Weapons } = gs.fight, { Reactions } = gs.characters;
+      const c = { x: spot.x + 7, z: spot.z + 7 }; spot = c;
+      const person = (i, x, z, yaw) => { const f = human(BRAWL[i]); f.position.set(c.x + x, 0, c.z + z); f.rotation.y = yaw; v.scene.add(f); return f; };
+      const finishes = new Finishes((x, z, r) => city.finishSpots(x, z, r));
+      const hf = person(0, 0, 0, 0), hr = new Reactions(hf, { world: false, link: false });
+      hero = { f: hf, react: hr, m: new Melee(hf, { react: hr, finishes }), pose: '', cool: 0, n: 0, grabs: 0, hero: true }; crowd.push(hero);
+      gang = new Gang({ tokens: 2, rng, skill: .55 });
+      for (let i = 0; i < GANG; i++) {
+        const a = i / GANG * Math.PI * 2, x = Math.sin(a) * 3.2, z = Math.cos(a) * 3.2, f = person(1 + i, x, z, a + Math.PI), r = new Reactions(f, { world: false, link: false });
+        const w = { f, react: r, m: new Melee(f, { react: r, ...(i === 0 ? { weapon: 'bat' } : {}) }), pose: '', down: 0, home: { x, z } }; gang.add(w.m); crowd.push(w); pairs.push(w);   // (one of them with a bat)
+      }
+      const ev = (m, names) => { for (const e of names) m.on(e, () => { sum[e] = (sum[e] || 0) + 1; }); };
+      ev(hero.m, ['counter', 'grab', 'throw', 'finish', 'armed', 'broke', 'disarm']); for (const w of pairs) ev(w.m, ['countered']);
+      // what lies about to fight with: the street's own by its bins, and a pipe and a plank where this fight is
+      weapons = new Weapons();
+      for (const w of city.streetWeapons({ seed: 5 })) if (Math.hypot(w.x - c.x, w.z - c.z) < 14) weapons.add(w.kind, w.x, w.z, w);
+      weapons.add('plank', c.x - 1.8, c.z + 1.2, { turn: .6 }); weapons.add('pipe', c.x + 2.2, c.z - .8, { turn: 2.1 });
+      hero.m.on('disarm', e => { if (!e.taken) weapons.drop(e.weapon, e.who.pos.x, e.who.pos.z, { turn: rng() * 6 }); });   // (a bat countered off them falls where they stood)
+      for (const it of weapons.items) { const [sx, sy, sz] = ARM_SIZE[it.kind] || [.06, .06, .9], m = new T.Mesh(armGeo, armMat); m.scale.set(sx, sy, sz); m.position.set(it.x, (it.y || 0) + sy / 2, it.z); m.rotation.y = it.turn || 0; m.castShadow = true; v.scene.add(m); arms.set(it, m); }
+      for (let i = 0; i < WATCH; i++) {   // a ring further out, watching
+        const a = (i + .5) / WATCH * Math.PI * 2, r = 7 + (i % 3) * .6, x = Math.cos(a) * r, z = Math.sin(a) * r;
+        const f = person(GANG + 1 + i, x, z, Math.atan2(-x, -z)); f.rig.play('idle', { fade: 0 }); crowd.push({ f, watch: true });
+      }
+    }
+    Object.assign(sum, { n: 0, t: 1e9, city: 0, weather: 0, physics: 0, sky: 0, scare: 0, hits: 0, making: 0, made: 0, most: 0, fight: 0, people: 0, blows: 0, blocked: 0, falls: 0, counter: 0, countered: 0, grab: 0, throw: 0, finish: 0, armed: 0, broke: 0, disarm: 0, taken: 0, clock: 0 });
+    // the fighters lit as a film lights its actors at night (v.keyLight: a soft key from the camera's side, a cool rim behind)
+    if (night && (key === 'brawl' || key === 'gang')) keyLit = v.keyLight?.(crowd.filter(w => !w.watch).map(w => w.f)) || null;
     const build = performance.now() - t0;
     for (let i = 0; i < 4; i++) await draw();
+    if (key === 'hijack') return { build, note: `car to car in the traffic of a crossing of ${num(city.plan.buildings.length)} buildings, ${num(city.cars.list.length)} cars` };
+    if (key === 'run') return { build, note: `a foot chase from a crossing of ${num(city.plan.buildings.length)} buildings, ${num(city.parked.length)} parked cars, ${num(city.cars.list.length)} cars, ${num(city.people.list.length)} people` };
+    if (key === 'gang') return { build, note: `one against a gang of ${GANG} who take turns, ${weapons.items.length} things to fight with lying about and ${WATCH} people watching, by a crossing of ${num(city.plan.buildings.length)} buildings, ${num(city.cars.list.length)} cars, ${num(city.people.list.length)} people` };
+    if (key === 'brawl') return { build, note: `${PAIRS} fights and ${WATCH} people watching at a crossing of ${num(city.plan.buildings.length)} buildings, ${num(city.cars.list.length)} cars, ${num(city.people.list.length)} people` };
     if (key === 'metro') return { build, note: `${city.districts.length} districts of ${num(city.districts.reduce((n, d) => n + d.plan.buildings.length, 0))} buildings, ${city.connectors.length} roads between them, a drive of ${num(path.length)} m` };
     return { build, note: `${num(city.plan.buildings.length)} buildings, ${num(city.cars.list.length)} cars, ${num(city.parked.length)} parked, ${num(city.people.list.length)} people, a drive of ${num(path.length)} m` };
   };
   const place = (m, d, dt) => {
     path.at(d, P); path.at(d + 3, Q);
     // (on the whole city's slip roads, bridges and highway: at the road's height, nose up a climb)
-    const y = mode === 'metro' ? city.ground(P.x, P.z, (m.userData.y ?? 0) + 2) : 0, yq = mode === 'metro' ? city.ground(Q.x, Q.z, y + 2) : 0; m.userData.y = y; P.y = y;
+    const y = mode === 'metro' ? city.ground(P.x, P.z, (m.userData.y ?? 0) + 2) : city.hy(P.x, P.z), yq = mode === 'metro' ? city.ground(Q.x, Q.z, y + 2) : city.hy(Q.x, Q.z); m.userData.y = y; P.y = y;
     m.position.set(P.x, y, P.z); m.rotation.order = 'YXZ'; m.rotation.set(Math.atan2(yq - y, 3), Math.atan2(Q.x - P.x, Q.z - P.z) + Math.PI, 0); m.move(dt, SPEED, { steer: 0 }); m.updateMatrixWorld(true);
     return Math.atan2(Q.x - P.x, Q.z - P.z);
+  };
+  // the brawl, by the clock: the camera walks round the crossing at 7 m; each pair fights on (a fighter put down gets up and
+  // goes again at full health), the watchers turn their heads to the nearest fight, and the traffic brakes for them all
+  const near = (x, z) => { let b = null, d = 1e9; for (const [a] of pairs) { const p = a.f.position, e = Math.hypot(p.x - x, p.z - z); if (e < d) { d = e; b = a.f; } } return b; };
+  const brawl = (t, cam) => {
+    const back = t < sum.t, dt = back ? 1 / 60 : Math.min(.1, t - sum.t); sum.t = t;
+    const a = t * .22, cy = 1.7 + .4 * Math.sin(t * .3); cam.position.set(spot.x + Math.cos(a) * 7, cy, spot.z + Math.sin(a) * 7); ahead.set(spot.x, 1.1, spot.z); cam.lookAt(ahead); cam.updateMatrixWorld();
+    sun.follow(spot.x, 0, spot.z);
+    let t0 = performance.now(); sky.update(dt); sum.sky += performance.now() - t0;
+    t0 = performance.now();
+    for (const pair of pairs) for (let i = 0; i < 2; i++) {
+      const me = pair[i], foe = pair[1 - i], o = me.ai.think(dt, me.m, foe.m);
+      me.m.attack(o.attack); me.m.block(o.block); if (o.dodge) me.m.dodge(o.dodge);
+      for (const hit of me.m.update(dt, [foe.m])) { if (hit.blocked) sum.blocked++; else { sum.blows++; hit.who.hp -= hit.damage; if (hit.knock) sum.falls++; } }
+      if (me.m.hp <= 0 && me.react.state === 'steady') me.m.hp = me.m.maxHp;   // (up again and back in)
+      const p = me.f.position, w = o.walk || { x: 0, z: 0 }, sx = (me.m.walk.x + w.x) * dt, sz = (me.m.walk.z + w.z) * dt;
+      if (!me.react.busy) { p.x = Math.max(spot.x - 4, Math.min(spot.x + 4, p.x + sx)); p.z = Math.max(spot.z - 4, Math.min(spot.z + 4, p.z + sz)); }
+      me.f.rotation.y = me.m.facing ?? o.face ?? me.f.rotation.y;
+      city.avoid(p, 1.2);
+    }
+    sum.fight += performance.now() - t0;
+    t0 = performance.now();
+    for (const w of crowd) {
+      if (w.m) { const pose = w.m.pose || w.m.guardPose; if (w.m.pose) { w.f.rig.play(pose, { at: w.m.at, fade: .06 }); w.pose = ''; } else if (w.pose !== pose) { w.pose = pose; w.f.rig.play(pose, { fade: .15 }); } w.react.update(dt); }
+      else if (w.watch && w.f.rig.face) w.f.rig.face.look(near(w.f.position.x, w.f.position.z)?.position || ahead);
+      w.f.rig.update(dt); w.f.see?.(cam, 800);
+    }
+    sum.people += performance.now() - t0;
+    t0 = performance.now(); city.update(dt, spot); const took = performance.now() - t0; sum.city += took; sum.most = Math.max(sum.most, took);
+    if (weather) { t0 = performance.now(); weather.update(dt); sum.weather += performance.now() - t0; }
+    sum.n++;
+  };
+  // one against a gang, by the clock: the one is played by a short script as a player would play (counter what is coming,
+  // pick up what lies about, grab and take them to the nearest bin, post, bench or wall, else hit), the gang takes turns
+  // (gs.fight Gang), a foe put out gets up again after a while; the camera walks round at 7 m
+  const nearFoe = p => { let b = null, d = 1e9; for (const w of pairs) { if (w.m.out || w.react.busy || w.m.hp <= 0) continue; const q = w.f.position, e = Math.hypot(q.x - p.x, q.z - p.z); if (e < d) { d = e; b = w; } } return [b, d]; };
+  const heroThink = (dt, h) => {
+    const m = h.m, p = h.f.position, t = sum.clock; h.cool -= dt;
+    if (m.react?.busy || m.finishing) return;
+    if (m.holding) {
+      // every other hold: walked to the nearest bin, post, bench, car or wall and finished on it; the rest: two knees and a throw
+      if (m.finishNear && h.grabs % 2) { m.attack('heavy'); return; }
+      const q = m.holding.pos; let best = null, bd = 7;
+      for (const s of city.finishSpots(p.x, p.z, 7)) { if (s.taken) continue; const d = Math.hypot(s.x - q.x, s.z - q.z); if (d < bd) { bd = d; best = s; } }
+      if (best && m.holdT < 3.2 && h.grabs % 2) { const yaw = Math.atan2(best.x - p.x, best.z - p.z); h.f.rotation.y = yaw; h.walk = { x: Math.sin(yaw) * 2.2, z: Math.cos(yaw) * 2.2 }; return; }
+      if (m.knees < 2) m.attack('light'); else { m.throwDir = { x: Math.sin(h.f.rotation.y), z: Math.cos(h.f.rotation.y) }; m.attack('heavy'); }
+      return;
+    }
+    // a blow coming: countered (the button a player presses on the tell)
+    if (!m.move || m.phase === 'recover') for (const w of pairs) if (w.m.move && w.m.tell > .25 && Math.hypot(w.f.position.x - p.x, w.f.position.z - p.z) < 2.6) { if (m.counter()) return; }
+    // after a while, what lies about is picked up and used till it breaks
+    if (!m.weapon && t > 12) { const it = weapons.near(m, 1.3); if (it && weapons.take(m, it)) { sum.taken++; return; } }
+    const [foe, d] = nearFoe(p); if (!foe) return;
+    let yaw = Math.atan2(foe.f.position.x - p.x, foe.f.position.z - p.z);
+    if (!m.weapon && !m.move && t > 12) { const it = weapons.near(m, 5); if (it) { yaw = Math.atan2(it.x - p.x, it.z - p.z); h.f.rotation.y = yaw; h.walk = { x: Math.sin(yaw) * 2.4, z: Math.cos(yaw) * 2.4 }; return; } }
+    h.f.rotation.y = m.facing ?? yaw;
+    if (d > (m.weapon ? 1.6 : 1.35)) { if (!m.move) h.walk = { x: Math.sin(yaw) * 3, z: Math.cos(yaw) * 3 }; return; }
+    if (h.cool <= 0 && !m.move) {
+      // a grab when there is something to finish them on close by them (or every fourth go), else jabs and a heavy
+      const q = foe.f.position, byThing = !m.weapon && city.finishSpots(q.x, q.z, 2.6).some(s => !s.taken && Math.hypot(s.x - q.x, s.z - q.z) < 2.6);
+      h.n++; const b = m.weapon ? (h.n % 3 ? 'light' : 'heavy') : byThing || h.n % 4 === 0 ? 'grab' : h.n % 2 ? 'light' : 'heavy';
+      if (b === 'grab') h.grabs = (h.grabs || 0) + 1; m.attack(b); h.cool = .55;
+    }
+  };
+  // the foot chase, by the clock: the one who runs is told the way by Flee, the one who chases runs at them, both by their
+  // own Runner over bins, benches and parked cars and round the posts and walls; the camera follows behind the chaser
+  const runner = (r, dt, want, free) => {
+    const p = r.f.position, L = r.legs; r.speed += (want.speed - r.speed) * Math.min(1, dt * 3);
+    if (!L.busy) { const d = Math.atan2(Math.sin(want.yaw - r.yaw), Math.cos(want.yaw - r.yaw)); r.yaw += Math.max(-dt * 6, Math.min(dt * 6, d)); }
+    L.update(dt, { x: p.x, z: p.z, yaw: r.yaw, speed: r.speed }, free);
+    for (const e of L.events) if (e !== 'over' && e !== 'landed') chase.moves[e] = (chase.moves[e] || 0) + 1;
+    if (L.busy) { p.set(L.pos.x, L.pos.y, L.pos.z); if (r.pose !== L.pose) { r.pose = L.pose; r.f.rig.play(L.pose, { fade: .08, at: 0 }); } r.f.rig.play(L.pose, { at: L.at }); }
+    else {
+      if (L.steer) r.yaw += L.steer * dt * 4;
+      if (r.pose !== 'run') { r.pose = 'run'; r.f.rig.play('run', { fade: .12 }); }
+      p.x += Math.sin(r.yaw) * r.speed * dt; p.z += Math.cos(r.yaw) * r.speed * dt; p.y = L.pos.y;
+      // (the walker's own collision with what is too high to cross: slid along it, as a game's mover does)
+      for (const t of city.runThings(p.x, p.z, 2)) if (t.h > p.y + 2.4 || t.kind === 'post') { const c = Math.cos(t.turn || 0), s = Math.sin(t.turn || 0), lx = (p.x - t.x) * c - (p.z - t.z) * s, lz = (p.x - t.x) * s + (p.z - t.z) * c, hx = t.w / 2 + .3, hz = t.d / 2 + .3;
+        if (Math.abs(lx) < hx && Math.abs(lz) < hz) { const px = hx - Math.abs(lx), pz = hz - Math.abs(lz); const nx = px < pz ? Math.sign(lx) * px : 0, nz = px < pz ? 0 : Math.sign(lz) * pz; p.x += nx * c + nz * s; p.z += -nx * s + nz * c; } }
+    }
+    r.f.rotation.y = r.yaw;
+  };
+  // car to car, by the clock: the car is put behind a car of the traffic, comes up beside it one lane over, and either
+  // the leap (holding on with a tap every quarter second) or a shove off the road; then the next car
+  const stuntFrame = (t, cam) => {
+    const back = t < sum.t, dt = back ? 1 / 60 : Math.min(.1, t - sum.t); sum.t = t;
+    const S = stunt, me = S.me, cars = city.cars;
+    let t0 = performance.now(); sky.update(dt); sum.sky += performance.now() - t0;
+    t0 = performance.now();
+    if (!S.target || !cars.has(S.target) || S.target.mode === 'loose' || S.target.mode === 'wreck' || (S.t += dt) > 12) {
+      // the next: one of the traffic going along a road, near the middle (a car of our own put on the road when none is)
+      S.target = cars.list.filter(c => c.mode === 'lane' && !c.police).sort((a, b) => Math.hypot(a.x - spot.x, a.z - spot.z) - Math.hypot(b.x - spot.x, b.z - spot.z))[0] || cars.add({ x: spot.x + 30, z: spot.z });
+      S.n++; S.t = 0; S.side = S.n % 2 ? -1 : 1;
+    }
+    const c = S.target;
+    if (c && !S.hj.busy) {
+      // coming up from 12 m behind to beside it over three seconds, one lane over on side
+      const k = Math.min(1, S.t / 3), along = -12 * (1 - k), vC = c.v || 0;
+      const sx = Math.sin(c.heading), sz = Math.cos(c.heading), ax = Math.cos(c.heading), az = -Math.sin(c.heading), lat = S.side * 3.4;
+      me.x = c.x + sx * along + ax * lat; me.z = c.z + sz * along + az * lat; me.heading = c.heading; me.speed = vC + (k < 1 ? 4 : 0);
+      me.x += S.ram.shift.x * .14; me.z += S.ram.shift.z * .14;   // (the shove's swerve towards the car, as a game's car would steer it)
+    }
+    S.hj.update(dt, me); S.ram.update(dt, me);
+    if (S.n % 2) { if (S.hj.ready && !S.hj.busy) S.hj.jump(me); if (S.hj.state === 'roof' && (S.tap += dt) > .25) { S.tap = 0; S.hj.hold(); } }
+    else if (!S.ram.busy && S.ram.aim(me, -S.side)) S.ram.hit(-S.side);   // (the car is on the other side of us from side: towards it)
+    for (const e of S.hj.events) { if (e.kind === 'hijacked') { S.done.hijacked++; if (e.vehicle) S.taken.push(e.vehicle); S.target = null; } else if (e.kind === 'fell') { S.done.fell++; S.target = null; } else if (e.kind === 'leap') S.done.leaps++; }
+    for (const e of S.ram.events) if (e.kind === 'rammed') { S.done.rammed++; S.target = null; }
+    // what was taken is left where it stopped, after a while gone (a run, not a game: the car it came from drives on)
+    while (S.taken.length > 3) S.taken.shift().removeFromParent();
+    S.who.visible = S.hj.busy;
+    if (S.hj.busy) { S.who.position.set(S.hj.pos.x, S.hj.pos.y, S.hj.pos.z); S.who.rotation.y = S.hj.yaw; if (S.pose !== S.hj.pose) { S.pose = S.hj.pose; S.who.rig.play(S.pose, { fade: .08, at: 0 }); } S.who.rig.play(S.pose, { at: S.hj.at }); S.who.rig.update(dt); }
+    car.position.set(me.x, 0, me.z); car.rotation.y = me.heading + Math.PI; car.move?.(dt, me.speed, { steer: 0 }); car.updateMatrixWorld(true);
+    sum.fight += performance.now() - t0;
+    const fx = Math.sin(me.heading), fz = Math.cos(me.heading); cam.position.set(me.x - fx * 9 - Math.cos(me.heading) * S.side * 2, 3.4, me.z - fz * 9 + Math.sin(me.heading) * S.side * 2); ahead.set(me.x + fx * 6, 1.2, me.z + fz * 6); cam.lookAt(ahead); cam.updateMatrixWorld();
+    sun.follow(me.x, 0, me.z);
+    t0 = performance.now(); city.update(dt, { x: me.x, z: me.z }); const took = performance.now() - t0; sum.city += took; sum.most = Math.max(sum.most, took);
+    if (weather) { t0 = performance.now(); weather.update(dt); sum.weather += performance.now() - t0; }
+    sum.n++;
+  };
+  const runFrame = (t, cam) => {
+    const back = t < sum.t, dt = back ? 1 / 60 : Math.min(.1, t - sum.t); sum.t = t;
+    const { a, b } = chase, pa = a.f.position, pb = b.f.position;
+    let t0 = performance.now(); sky.update(dt); sum.sky += performance.now() - t0;
+    t0 = performance.now();
+    const o = chase.flee.think(dt, { x: pa.x, z: pa.z, yaw: a.yaw, speed: a.speed }, { x: pb.x, z: pb.z });
+    if (chase.flee.state === 'caught' || chase.flee.state === 'lost') { chase.ended = chase.flee.state; chase.flee.reset(); pa.set(pa.x + Math.sin(a.yaw) * 8, 0, pa.z + Math.cos(a.yaw) * 8); a.legs.reset(); }   // (it goes on: off again ahead)
+    runner(a, dt, o, o.free);
+    runner(b, dt, { yaw: Math.atan2(pa.x - pb.x, pa.z - pb.z), speed: 7.6 }, true);
+    for (const r of [a, b]) { r.f.rig.update(dt, { speed: r.legs.busy ? 0 : r.speed }); r.f.see?.(cam, 800); }
+    city.people.scare(pa, 6, 2);   // (people get out of the way of someone running at them)
+    const gap = Math.hypot(pa.x - pb.x, pa.z - pb.z); chase.gap += gap; chase.most = Math.max(chase.most, gap); chase.least = Math.min(chase.least, gap); chase.steps++;
+    sum.fight += performance.now() - t0;
+    const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw); cam.position.set(pb.x - fx * 5, 2.6 + pb.y, pb.z - fz * 5); ahead.set((pa.x + pb.x) / 2, 1.2, (pa.z + pb.z) / 2); cam.lookAt(ahead); cam.updateMatrixWorld();
+    sun.follow(pb.x, 0, pb.z);
+    t0 = performance.now(); city.update(dt, pb); const took = performance.now() - t0; sum.city += took; sum.most = Math.max(sum.most, took);
+    if (weather) { t0 = performance.now(); weather.update(dt); sum.weather += performance.now() - t0; }
+    sum.n++;
+  };
+  const gangFrame = (t, cam) => {
+    const back = t < sum.t, dt = back ? 1 / 60 : Math.min(.1, t - sum.t); sum.t = t; sum.clock = (sum.clock || 0) + dt;
+    const hp = hero.f.position, a = t * .22, cy = 1.8 + .4 * Math.sin(t * .3);
+    cam.position.set(spot.x + Math.cos(a) * 7, cy, spot.z + Math.sin(a) * 7); ahead.set((spot.x + hp.x) / 2, 1.1, (spot.z + hp.z) / 2); cam.lookAt(ahead); cam.updateMatrixWorld();
+    sun.follow(spot.x, 0, spot.z);
+    let t0 = performance.now(); sky.update(dt); sum.sky += performance.now() - t0;
+    t0 = performance.now();
+    const foes = pairs.map(w => w.m), all = [hero, ...pairs];
+    // (the fight steps at 60 a second whatever the frame took, as it would in a game held at 60: on a slow build machine a frame
+    // is a tenth of a second, and a blow's start-up, the window a counter is pressed in, would pass between two looks)
+    const steps = Math.max(1, Math.ceil(dt * 60 - .01)), sdt = dt / steps;
+    for (let st = 0; st < steps; st++) fightStep(sdt, foes, all);
+    sum.fight += performance.now() - t0;
+    t0 = performance.now();
+    gangLook(dt, cam);
+  };
+  const fightStep = (dt, foes, all) => {
+    hero.walk = null; heroThink(dt, hero);
+    if ((hero.ringT = (hero.ringT ?? 0) - dt) <= 0) { hero.ringT = 4; city.people.gather({ x: spot.x, z: spot.z }, { r: 6.5, n: 16 }); }   // (the street's own people come to watch: step 13)
+    const plan = gang.think(dt, hero.m);
+    for (const w of pairs) { const o = plan.get(w.m); w.walk = o?.walk || null; if (o) { w.m.attack(o.attack); w.m.block(o.block); if (o.dodge) w.m.dodge(o.dodge); if (!w.m.facing && o.face != null) w.f.rotation.y = o.face; } }
+    const hits = [...hero.m.update(dt, foes)]; for (const w of pairs) hits.push(...w.m.update(dt, [hero.m]));
+    for (const hit of hits) { if (hit.blocked) sum.blocked++; else { sum.blows++; if (!hit.paired) hit.who.hp -= hit.damage; if (hit.knock) sum.falls++; } }   // (a knee, a throw or a finish took its own off: hit.paired)
+    if (hero.m.hp < 30) hero.m.hp = hero.m.maxHp;   // (the one never goes down: this is a run to time, not a game)
+    for (const w of all) {
+      const p = w.f.position, m = w.m, o = w.walk || { x: 0, z: 0 };
+      if (!w.react.busy) { p.x += (m.walk.x + o.x) * dt; p.z += (m.walk.z + o.z) * dt; p.x = Math.max(spot.x - 6, Math.min(spot.x + 6, p.x)); p.z = Math.max(spot.z - 6, Math.min(spot.z + 6, p.z)); }
+      if (m.facing != null) w.f.rotation.y = m.facing;
+      // a foe who was put out, or down to nothing, gets up a few seconds later at the edge of the fight and comes back in
+      if (!w.hero && (m.out || m.hp <= 0) && w.react.state === 'steady' && (w.down += dt) > 3) { m.reset(); m.hp = m.maxHp; w.down = 0; p.set(spot.x + w.home.x * 1.6, 0, spot.z + w.home.z * 1.6); }
+      city.avoid(p, 1.2);
+    }
+  };
+  const gangLook = (dt, cam) => {
+    let t0;
+    // what lies about: shown where it lies, gone while someone holds it (the game's own look: here a plain board, pipe or lid)
+    for (const [it, mesh] of arms) mesh.visible = weapons.items.includes(it);
+    for (const it of weapons.items) if (!arms.has(it)) { const [sx, sy, sz] = ARM_SIZE[it.kind] || [.06, .06, .9], mm = new T.Mesh(armGeo, armMat); mm.scale.set(sx, sy, sz); mm.position.set(it.x, sy / 2 + (it.y || 0), it.z); v.scene.add(mm); arms.set(it, mm); }
+    t0 = performance.now();
+    for (const w of crowd) {
+      if (w.m) { const pose = w.m.pose || w.m.guardPose; if (w.m.pose) { w.f.rig.play(pose, { at: w.m.at, fade: .06 }); w.pose = ''; } else if (w.pose !== pose) { w.pose = pose; w.f.rig.play(pose, { fade: .15 }); } w.react.update(dt); }
+      else if (w.watch && w.f.rig.face) w.f.rig.face.look(hero.f.position);
+      w.f.rig.update(dt); w.f.see?.(cam, 800);
+    }
+    sum.people += performance.now() - t0;
+    t0 = performance.now(); city.update(dt, spot); const took = performance.now() - t0; sum.city += took; sum.most = Math.max(sum.most, took);
+    if (weather) { t0 = performance.now(); weather.update(dt); sum.weather += performance.now() - t0; }
+    sum.n++;
   };
   return {
     v, holds: `a drive at ${SPEED} m/s across a made-up downtown of ${blocks} blocks a side and back, behind a car, the city to the horizon, its traffic and people round it; then down from downtown to the harbour of a city of four districts`,
@@ -1519,16 +1795,26 @@ function opencity({ gs, HD, size }) {
       { key: 'night', name: 'at night in the rain: lamps, headlights, wet streets, drops on the lens', enter: enter('night') },
       { key: 'chase', name: 'a chase at night in the rain: three cars behind, the city solid in physics, people running', enter: enter('chase') },
       { key: 'metro', name: 'the whole city at midday: four districts with roads between, each made as the drive comes near', enter: enter('metro') },
+      { key: 'brawl', name: 'a street brawl at night in the rain: four fights, a ring of people watching, the traffic braking round them', enter: enter('brawl') },
+      { key: 'hijack', proof: true, name: 'car to car at night in the rain: up beside a car of the traffic, a leap onto its roof and in, or a shove off the road', enter: enter('hijack') },
+      { key: 'run', proof: true, name: 'a foot chase at night in the rain: over bins, benches and parked cars, round the posts and corners, people getting out of the way', enter: enter('run') },
+      { key: 'hill', proof: true, name: 'a hillside harbour district at night in the rain: terraced streets of tall narrow towers, a night market, alleys and roofs to cross', enter: enter('hill') },
+      { key: 'gang', proof: true, name: 'one against a gang at night in the rain: they take turns, counters, grabs and throws, finishes on the street\'s things, weapons that break', enter: enter('gang') },
     ],
-    pairs: [['day', 'night', 'night in the rain against a dry midday'], ['night', 'chase', 'a chase in physics against the drive alone'], ['day', 'metro', 'the whole city against downtown alone']],
+    pairs: [['night', 'brawl', 'a street brawl against the drive alone'], ['day', 'night', 'night in the rain against a dry midday'], ['night', 'chase', 'a chase in physics against the drive alone'], ['day', 'metro', 'the whole city against downtown alone']],
     path(t, cam) {
       if (!city) return;
+      if (mode === 'brawl') return brawl(t, cam);
+      if (mode === 'gang') return gangFrame(t, cam);
+      if (mode === 'run') return runFrame(t, cam);
+      if (mode === 'hijack') return stuntFrame(t, cam);
       const back = t < sum.t, dt = back ? 1 / 60 : Math.min(.1, t - sum.t); sum.t = t;
       const d = (t * SPEED) % path.length, h = place(car, d, dt);
       if (back) sum.heading = h; else sum.heading += Math.atan2(Math.sin(h - sum.heading), Math.cos(h - sum.heading)) * Math.min(1, dt * 3);
       chasers.forEach((c, i) => { if (c.visible) place(c, (d - BACK[i] + path.length) % path.length, dt); });
       const fx = Math.sin(sum.heading), fz = Math.cos(sum.heading);
-      const cy = P.y || 0; cam.position.set(P.x - fx * 9, cy + 3.2, P.z - fz * 9); ahead.set(P.x + fx * 8, cy + 1.4, P.z + fz * 8); cam.lookAt(ahead); cam.updateMatrixWorld();
+      const cy = P.y || 0, far = mode === 'hill' ? 2 : 1;   // (on the hill further back and up, to see the street climb ahead)
+      cam.position.set(P.x - fx * 9 * far, cy + 3.2 * far, P.z - fz * 9 * far); ahead.set(P.x + fx * 8, cy + 1.4, P.z + fz * 8); cam.lookAt(ahead); cam.updateMatrixWorld();
       sun.follow(P.x, cy, P.z);
       let t0 = performance.now(); sky.update(dt); sum.sky += performance.now() - t0;
       if (mode === 'chase') {
@@ -1536,7 +1822,7 @@ function opencity({ gs, HD, size }) {
         if ((sum.scare -= dt) <= 0) { city.people.scare(car.position, 14, 3); sum.scare = 1; }
       }
       gps?.update(dt, { x: P.x, z: P.z, heading: sum.heading });
-      const making = !!city.making; t0 = performance.now(); city.update(dt, car.position); const took = performance.now() - t0; sum.city += took;
+      const making = !!city.making; t0 = performance.now(); city.update(dt, car.position); const took = performance.now() - t0; sum.city += took; sum.most = Math.max(sum.most, took);
       if (making) sum.making = Math.max(sum.making, took);
       if (weather) { t0 = performance.now(); weather.update(dt); sum.weather += performance.now() - t0; }
       if (world) {
@@ -1550,16 +1836,131 @@ function opencity({ gs, HD, size }) {
       if (!city || !sum.n) return null;
       const n = sum.n, ms = x => (x / n).toFixed(2), B = HD.meshBytes(v.scene), heap = performance.memory?.usedJSHeapSize, all = city.districts ? city.cities : [city];
       const built = all.reduce((m, c) => m + [...c.chunks.values()].filter(c => c.group).length, 0), chunks = all.reduce((m, c) => m + c.chunks.size, 0), freed = all.reduce((m, c) => m + c.freed, 0);
-      const parts = [`the city's code ${ms(sum.city)} ms`, `sky ${ms(sum.sky)} ms`];
+      const parts = [`the city's code ${ms(sum.city)} ms, at most ${sum.most.toFixed(1)} in a frame`, `sky ${ms(sum.sky)} ms`];
       if (weather) parts.push(`rain and wet ${ms(sum.weather)} ms`);
       if (world) parts.push(`physics ${ms(sum.physics)} ms (${num(sum.hits)} hits)`);
+      if (mode === 'hijack') { const D = stunt.done; parts.push(`the stunts ${ms(sum.fight)} ms (${D.leaps} leaps, ${D.hijacked} cars taken, ${D.fell} thrown off, ${D.rammed} shoved off the road, ${stunt.n} cars come up beside)`); }
+      if (mode === 'run') { const M = chase.moves; parts.push(`the chase ${ms(sum.fight)} ms (${Object.entries(M).map(([k, n]) => `${n} ${k}`).join(', ') || 'nothing in the way'}; ${chase.a.legs.taken + chase.b.legs.taken} things gone over, the gap ${(chase.gap / chase.steps).toFixed(1)} m on average, ${chase.least.toFixed(1)} to ${chase.most.toFixed(1)}${chase.ended ? ', ' + chase.ended : ''})`); }
+      if (mode === 'gang') parts.push(`the fight ${ms(sum.fight)} ms (${num(sum.blows)} blows landed, ${num(sum.blocked)} blocked, ${num(sum.falls)} falls; ${sum.counter} counters, ${sum.grab} grabs, ${sum.throw} throws, ${sum.finish} finishes on the street's things, ${sum.taken} weapons picked up, ${sum.broke} broken, ${sum.disarm} taken off them; at most ${gang.stats.most} of the gang attacking at once in ${gang.stats.turns} turns)`, `${crowd.length} people posed in ${ms(sum.people)} ms`);
+      if (mode === 'brawl') parts.push(`the fights ${ms(sum.fight)} ms (${num(sum.blows)} blows landed, ${num(sum.blocked)} blocked, ${num(sum.falls)} falls)`, `${crowd.length} people posed in ${ms(sum.people)} ms`);
       if (gps) parts.push(`the way ${num(gps.left)} m to go, worked out ${gps.routes} times`);
       if (city.districts) parts.push(`${all.length} of ${city.districts.length} districts made` + (sum.making ? `, the city's code at most ${sum.making.toFixed(1)} ms a frame while making one` : ''));
       parts.push(`${built} of ${chunks} city chunks built, ${num(freed)} let go`, `meshes ${(B.js / 1048576).toFixed(1)} MB in JavaScript, ${(B.chip / 1048576).toFixed(1)} MB on the chip`);
+      const folk = city.people, each = city.cities ? city.cities.map(c => c.people) : [folk], tot = f => each.reduce((m, q) => m + (q ? f(q) || 0 : 0), 0);   // (after the chunks: the tour's checks read what comes before; a whole city's people: each district's own)
+      if (folk?.crowd) parts.push(`the street's people: ${num(folk.list.length)} about, ${tot(q => q.fulls?.size)} full people, ${tot(q => q.brollies?.n)} umbrellas up, ${tot(q => q.hawks?.length)} hawkers${folk.gathering ? `, ${folk.gathering.list.filter(p => p.act && p.watching).length} of ${folk.gathering.list.length} come to watch` : ''}`);
+      // (thinned by the budget governor: what is left out, scripts/detail-test/probe.html ?thin)
+      if (city.sheds?.some(h => h.at) || weather?.shedding?.at) parts.push(`thinned: ${city.cars.list.length} cars and ${city.people.list.length} people left, lamps lit within ${city.lampReach} m, rain at ${Math.round((weather?.thinK ?? 1) * 100)}%`);
       if (heap) parts.push(`heap ${(heap / 1048576).toFixed(0)} MB`);
       return parts.join(' · ');
     },
     dispose() { drop(); crateGeo.dispose(); sky.dispose(); car.removeFromParent(); for (const c of chasers) c.removeFromParent(); clear(v); },   // (the cars' shapes are the kit's own: not freed here)
+  };
+}
+
+/* ---------- stick: starts, stops and turns, blended against motion matching ---------- */
+function stick({ gs, size }) {
+  const T = gs.THREE, { human } = gs.models, { MotionMatch, motionLibrary } = gs.poses, { v, sun } = view(gs, 300, .0015);
+  // a ground of metre squares, two greys, so a foot that slides shows
+  { const P = [], C = [], c = new T.Color(), R = 70;
+    for (let i = -R; i < R; i++) for (let j = -R; j < R; j++) { c.set((i + j) & 1 ? '#8f897c' : '#7a7468'); P.push(i, 0, j, i, 0, j + 1, i + 1, 0, j, i + 1, 0, j, i, 0, j + 1, i + 1, 0, j + 1); for (let k = 0; k < 6; k++) C.push(c.r, c.g, c.b); }
+    const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(P, 3)); g.setAttribute('color', new T.Float32BufferAttribute(C, 3)); g.computeVertexNormals();
+    const ground = new T.Mesh(g, new T.MeshStandardMaterial({ color: '#ffffff', roughness: .95, vertexColors: true })); ground.receiveShadow = true; v.scene.add(ground); }
+  // one stick for everyone: stand, jog off, run, turn hard right, slow to a walk, turn back, stop, and again
+  const STICK = t => { t %= 12; return t < .5 ? [0, 0] : t < 2.5 ? [0, 3.2] : t < 4.5 ? [0, 5.4] : t < 6.5 ? [5.4, 0] : t < 8 ? [1.4, 0] : t < 9.5 ? [-1, -1] : [0, 0]; };
+  const BW = { idle: 0, walk: 1.4, jog: 3.2, run: 5.4 }, SPECS = [{ seed: 31, body: '#4a5a6a', strands: false }, { seed: 32, body: '#8a3a3a', legs: '#30364a', strands: false }];
+  let ready = false, mode = '', who = [], lib = null;
+  const spring = gs.poses.motionSpring;
+  const enter = key => async draw => {
+    let build = null;
+    if (!ready) {
+      const t0 = performance.now(); let done = false, err = null;
+      human.ready(SPECS).then(() => { done = true; }, e => { err = e; done = true; });
+      await until(draw, () => done); if (err) throw err; if (!done) throw new Error('the people were not sculpted in time');
+      lib = motionLibrary({ make: () => human(SPECS[0]), key: 'stick' }); ready = true; build = performance.now() - t0;
+    }
+    for (const w of who) { w.mm?.stop(); w.f.removeFromParent(); }
+    // today: the walks blended by the speed, steps really taken; matched: motion matching over them. side: one of each, 3 m apart
+    // (one alone is filmed from the same place each time: two films side by side show the two)
+    const kinds = key === 'side' ? ['today', 'matched'] : [key];
+    who = kinds.map((k, i) => { const f = human(SPECS[i]); v.scene.add(f); return { f, k, dx: kinds.length > 1 ? (i - .5) * 3 : 0, mm: k === 'matched' ? new MotionMatch(f.rig, { library: lib }) : null, s: { x: 0, z: 0, vx: 0, vz: 0, ax: 0, az: 0 }, h: { yaw: 0, w: 0 } }; });
+    mode = key; sum.n = sum.ms = sum.search = 0; sum.t = 0; sum.cy = null;
+    for (let i = 0; i < 4; i++) await draw();
+    return build != null ? { build, note: `two people sculpted, a library of ${lib.frames} frames made in ${lib.ms.toFixed(0)} ms` } : null;
+  };
+  const sum = { n: 0, ms: 0, search: 0, t: 0, cy: null }, mid = new T.Vector3();
+  return {
+    v, holds: 'two people on one stick: off at a jog, a run, a hard turn, a walk, a turn back and a stop',
+    modes: [
+      { key: 'today', name: 'blended by speed, steps taken', enter: enter('today') },
+      { key: 'matched', name: 'motion matching', enter: enter('matched') },
+      { key: 'side', name: 'one of each, side by side', enter: enter('side') },
+    ],
+    path(t, cam) {
+      const dt = t > sum.t ? Math.min(.05, t - sum.t) : 0; sum.t = t;
+      if (dt > 0) {
+        const t0 = performance.now(), [gx, gz] = STICK(t);
+        for (const w of who) {
+          let st;
+          if (w.mm) { const s0 = w.mm.ms; st = w.mm.step(dt, { x: gx, z: gz }); sum.search += w.mm.ms - s0; }
+          else { spring.velocity(w.s, gx, gz, .22, dt); if (gx || gz) spring.heading(w.h, Math.atan2(gx, gz), .14, dt); else w.h.w *= Math.exp(-dt * 8); st = { x: w.s.x, z: w.s.z, yaw: w.h.yaw, speed: Math.hypot(w.s.vx, w.s.vz) }; }
+          w.f.position.set(st.x + w.dx, 0, st.z); w.f.rotation.y = st.yaw; w.f.updateMatrixWorld(true);
+          if (w.mm) w.f.rig.update(dt, { speed: st.speed }); else { w.f.rig.blend(BW, st.speed); w.f.rig.update(dt, { speed: st.speed, turn: w.h.w }); }
+          w.f.see?.(cam, 800);
+        }
+        sum.ms += performance.now() - t0; sum.n++;
+      }
+      // the camera keeps ahead of them and to their left, turning slowly as they turn, a little over head height
+      mid.set(0, 0, 0); for (const w of who) mid.add(w.f.position); if (who.length) mid.multiplyScalar(1 / who.length);
+      const yaw = who[0] ? who[0].f.rotation.y : 0; sum.cy = sum.cy == null || !(dt > 0) && t === 0 ? yaw : sum.cy + Math.atan2(Math.sin(yaw - sum.cy), Math.cos(yaw - sum.cy)) * Math.min(1, dt * 1.5);
+      const ox = 3.4 * Math.cos(sum.cy) + 3.4 * Math.sin(sum.cy), oz = -3.4 * Math.sin(sum.cy) + 3.4 * Math.cos(sum.cy);   // (3.4 m to the left, 3.4 m ahead)
+      cam.position.set(mid.x + ox, 1.7, mid.z + oz); cam.lookAt(mid.x, .85, mid.z); sun.follow(mid.x, 0, mid.z); cam.updateMatrixWorld();
+    },
+    tell() { return sum.n ? `${who.length > 1 ? 'two people' : 'one person'} moved and posed in ${(sum.ms / sum.n).toFixed(3)} ms a frame${mode === 'today' ? '' : `, of it searching ${(sum.search / sum.n).toFixed(3)} ms`}` : null; },
+    dispose() { for (const w of who) { w.mm?.stop(); w.f.removeFromParent(); } who = []; clear(v); },
+  };
+}
+
+/* ---------- grove: leaves as solid shapes ---------- */
+function grove({ gs, HD, size }) {
+  const T = gs.THREE, n = Math.max(3, Math.round(8 * Math.sqrt(size))), GAP = 6, span = n * GAP, { v, sun } = view(gs, 260, .004), was = HD.solidLeaves;
+  sun.position.set(-.6, .8, .35).normalize().multiplyScalar(80);
+  const ground = new T.Mesh(new T.PlaneGeometry(span + 80, span + 80).rotateX(-Math.PI / 2), gs.hd.pbr('#6f7a4a', { rough: .95 })); ground.receiveShadow = true; v.scene.add(ground);
+  // a mixed wood: broadleaf trees, palms and the plants under them, and a cottage with ivy over its walls; two of each kind (two seeds), placed
+  // the same each time, so the two sets are the same wood: once with the leaves as cut-out cards, once as solid shapes
+  const KINDS = ['oak', 'ash', 'aspen', 'bush', 'palm', 'fan', 'fern', 'banana', 'taro', 'fern', 'bush', 'flowers'];
+  const rnd = (i, k) => { const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return x - Math.floor(x); };
+  const house = new T.Mesh(new T.BoxGeometry(6, 4.5, 5).translate(0, 2.25, 0), gs.models.material('brick', { repeat: [3, 2] })); house.castShadow = house.receiveShadow = true; v.scene.add(house); house.updateMatrixWorld();
+  const sets = {}, tris = {};
+  for (const key of ['cut', 'solid']) {
+    HD.solidLeaves = key === 'solid';
+    const g = new T.Group(); g.visible = false; v.scene.add(g); sets[key] = g;
+    for (let i = 0; i < n * n; i++) {
+      const x = (i % n + .5) * GAP - span / 2 + (rnd(i, 1) - .5) * GAP * .6, z = (Math.floor(i / n) + .5) * GAP - span / 2 + (rnd(i, 2) - .5) * GAP * .6;
+      if (Math.abs(x) < 6 && Math.abs(z) < 6) continue;   // (the cottage's clearing)
+      const p = gs.models.tree(KINDS[i % KINDS.length], { seed: i % 2 }); p.position.set(x, 0, z); p.rotation.y = rnd(i, 3) * 6.28; g.add(p);
+    }
+    g.add(gs.models.ivy(house, { seed: 1, length: 6, roots: 12 }));
+    let t = 0, leaf = 0; g.traverse(o => { if (!o.isMesh) return; const k = trisOf(o.geometry) * (o.isInstancedMesh ? o.count : 1); t += k; if (/leaves|flowers|moss/.test(o.name)) leaf += k; });
+    tris[key] = { all: t, leaf };
+  }
+  HD.solidLeaves = was;
+  let shown = null;
+  const show = key => async draw => { shown = key; for (const k in sets) sets[k].visible = k === key; v.shadowsDirty?.(); for (let i = 0; i < 4; i++) await draw(); return null; };
+  const ahead = new T.Vector3();
+  return {
+    v, holds: `${n * n} trees and plants of ${KINDS.length - 2} kinds and ivy over a cottage: leaves of ${num(tris.cut.leaf)} triangles as cards, ${num(tris.solid.leaf)} as solid shapes`,
+    modes: [
+      { key: 'cut', name: 'leaves as cut-out cards', enter: show('cut') },
+      { key: 'solid', name: 'leaves as solid shapes', enter: show('solid') },
+    ],
+    // a walk round the wood at 1.5 metres a second, under the trees, looking a little ahead and up into the leaves
+    path(t, cam) {
+      const R = span * .32, a = t * 1.5 / R;
+      cam.position.set(Math.cos(a) * R, 1.7, Math.sin(a) * R); ahead.set(Math.cos(a + .6) * R * .7, 2.2 + 1.2 * Math.sin(t * .4), Math.sin(a + .6) * R * .7);
+      cam.lookAt(ahead); cam.updateMatrixWorld(); sun.follow(cam.position.x, 0, cam.position.z);
+    },
+    tell() { return shown ? `${num(tris[shown].all)} triangles in the wood, ${num(tris[shown].leaf)} of them leaves` : null; },
+    dispose() { HD.solidLeaves = was; clear(v); },
   };
 }
 
@@ -1586,5 +1987,7 @@ export const SCENES = [
   ['skyline', 'Skyline', 'the city to the horizon: stand-ins past the streets, far lights, hills', skyline],
   ['coast', 'Coast', 'the open sea and rain that runs', coast],
   ['embers', 'Embers', 'light from fire, sparks and explosions, lamp-lit smoke, smoke\'s shadow', embers],
+  ['stick', 'Stick', 'starts, stops and turns: the walk blended by speed against motion matching', stick],
   ['opencity', 'Open city', 'everything an open-city game asks for at once: the city to the horizon, traffic, people, night, rain, a chase in physics', opencity],
+  ['grove', 'Grove', 'leaves as solid shapes against cut-out cards (a phone chip\'s early depth test kept on)', grove],
 ];

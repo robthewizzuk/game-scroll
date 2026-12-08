@@ -278,6 +278,8 @@ export class Fleet {
   /** A car taken out: its slot drawn as nothing until another car takes it. */
   freeSlot(c) { const F = this.far[c.style]; if (!F || c.slot == null) return; this.drop(c); F.paint.setMatrixAt(c.slot, ZERO); F.rest.setMatrixAt(c.slot, ZERO); (F.free ||= []).push(c.slot); F.paint.instanceMatrix.needsUpdate = F.rest.instanceMatrix.needsUpdate = true; }
   kitOf(c) { return this.kits[c.style]; }
+  /** Whether the far cars' copies cast shadows (the budget governor's 'far car shadows', City sheds): the cars drawn whole keep theirs. */
+  farShadows(on = true) { for (const F of this.far) F.paint.castShadow = F.rest.castShadow = !!on; return this; }
   draw(list, night, dt) {
     if (!list.length && !this.close.size) return;
     // which cars are drawn whole: the nearest few within reach (a car already close keeps it a little further)
@@ -345,7 +347,7 @@ export class Fleet {
     if (!crowd) { if (r.driver) { this.crowdOf()?.remove(r.driver); r.driver = null; } return; }
     if (!r.driver || !crowd.list.includes(r.driver)) {   // (a crowd that was cleared, as a new round starts, gets its drivers again)
       const kinds = crowd.kinds?.length || 1, n = Math.floor(hashOf('driver' + c.slot + ':' + c.style) * 9973);
-      r.driver = crowd.add({ x: c.x, y: 0, z: c.z, kind: n % kinds, move: 'drive', size: .94 + (n % 7) * .02, phase: (n % 13) / 13 });
+      r.driver = crowd.add({ x: c.x, y: 0, z: c.z, kind: n % kinds, move: 'drive', size: .94 + (n % 7) * .02, phase: (n % 13) / 13, wear: crowd.wearOf?.(n % kinds, 'driver' + n) ?? null });
     }
     const d = k.driver, yaw = c.heading + Math.PI, cs = Math.cos(yaw), sn = Math.sin(yaw), m = r.driver, size = m.size || 1;
     const roof = k.roof || k.size.height || 1.45, floorMin = (k.clear || .15) + .22, hipY = Math.min(d.y + .02, Math.max(floorMin, roof - .11 - .78 * size));

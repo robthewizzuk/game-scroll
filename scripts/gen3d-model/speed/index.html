@@ -1,0 +1,49 @@
+<!doctype html><meta charset="utf-8"><body>
+<script type="module">
+// gs.models.generate's speed, for scripts/gen3d-model/speed.cjs: each prompt made fresh with generate.make() (new seeds: what a
+// player waits for, and the longest frame meanwhile), then asked again with generate() (the same seed: what a game pays to
+// make one more), with nothing drawn, so a profile shows only the making; and a digest of what was made each way (every
+// mesh's points, colours and materials, bit for bit), so a change meant to be only quicker shows it made the same things
+import gs, { loadParts } from '../../../src/gamescroll.js';
+import { stats as jobStats } from '../../../src/kit/jobs.js';
+const frame = () => new Promise(r => requestAnimationFrame(r)), M = () => gs.models;
+const again = async f => { for (let k = 0; k < 40; k++) { try { return f(); } catch (e) { if (!e.kitLoading) throw e; await e.kitLoading; } } return f(); };
+window.prepare = async (cold = false) => { await loadParts(); await M().generate.load(); if (!cold) await again(() => M().generate('a cat', { seed: 1 })); else await new Promise(r => setTimeout(r, 3000)); return true; };   // (cold: nothing made before the first prompt, which comes 3 s after loading: a card, then a first tap)
+window.fresh = async (list, seed0 = 1000, gap = 0) => {
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    if (gap) await new Promise(r => setTimeout(r, gap * 1000));   // (a player's pause between things: the workers let go after a few seconds)
+    let longest = 0, last = performance.now(), on = true;
+    const tick = () => { const t = performance.now(); longest = Math.max(longest, t - last); last = t; if (on) requestAnimationFrame(tick); };
+    const w0 = jobStats.workers; await frame(); requestAnimationFrame(tick); const t0 = performance.now();
+    const obj = await M().generate.make(list[i], { seed: seed0 + i }); const ms = performance.now() - t0; on = false; await frame();
+    out.push({ p: list[i], ms, longest, digest: digest(obj), workers: w0 });
+  }
+  return out;
+};
+window.warm = async (list, reps = 5, seed0 = 1000) => {
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    await again(() => M().generate(list[i], { seed: seed0 + i }));
+    const t0 = performance.now(); let obj; for (let r = 0; r < reps; r++) obj = M().generate(list[i], { seed: seed0 + i });
+    out.push({ p: list[i], ms: (performance.now() - t0) / reps, digest: digest(obj) });
+  }
+  return out;
+};
+// FNV-1a over every mesh's name, place, points (each attribute, by name), triangles and materials' colours and settings
+function digest(obj) {
+  let h = 2166136261;
+  const num = x => { h = Math.imul(h ^ (x >>> 0), 16777619); }, str = t => { for (let i = 0; i < t.length; i++) num(t.charCodeAt(i)); };
+  const arr = a => { const u = a instanceof Float64Array || a instanceof Float32Array ? new Uint32Array(new Float32Array(a).buffer) : a; num(u.length); for (let i = 0; i < u.length; i++) num(u[i]); };
+  obj.updateMatrixWorld(true);
+  obj.traverse(m => {
+    str(m.type + ':' + m.name); arr(m.matrixWorld.elements);
+    if (!m.isMesh) return;
+    const g = m.geometry; for (const k of Object.keys(g.attributes).sort()) { str(k); arr(g.attributes[k].array); }
+    if (g.index) arr(g.index.array);
+    for (const mt of [].concat(m.material)) { str(mt.type + ':' + mt.name + ':' + (mt.color?.getHexString() || '') + ':' + mt.vertexColors + ':' + mt.roughness + ':' + mt.metalness + ':' + !!mt.map + ':' + mt.transparent + ':' + mt.opacity); }
+  });
+  return (h >>> 0).toString(16);
+}
+window.ready = true;
+</script>

@@ -92,7 +92,7 @@ function buildGroup(parts, o = {}) {
     mesh.userData.materialSlot = slot;
     mesh.castShadow = !!shadows;
     mesh.receiveShadow = !!receiveShadow;
-    if (wr) wear(mesh, { split: false, ...(typeof wr === 'object' ? wr : {}) });
+    if (wr) wear(mesh, { split: false, shared: true, ...(typeof wr === 'object' ? wr : {}) });
     if (p.part) { let pg = g.getObjectByName(p.part); if (!pg) { pg = new Group(); pg.name = p.part; g.add(pg); } pg.add(mesh); }
     else g.add(mesh);
     g.userData.slots.push(slot);
@@ -122,8 +122,9 @@ function pivotPart(pg) {
  * A mesh (BufferGeometry) or multi-material Group (when shapes specify `material_slot_id`/`slot`, `rigid`,
  * or `extrude`, or options set `materials` / `group`) built from SDF primitives and un-voxelized rigid/extruded
  * silhouettes: `{ ball: r } | { box: [w, h, d], round } | { cylinder: [r, h], round } | { torus: [R, r] } |
- * { cone: [r, h] } | { capsule: [[x,y,z], [x,y,z]], r } | { extrude: [[x,y], ...], depth, bevel, taper, holes }`
- * (add `rigid: true` on any primitive for crisp un-voxelized polygons).
+ * { cone: [r, h] } | { capsule: [[x,y,z], [x,y,z]], r } | { extrude: [[x,y], ...], depth, bevel, taper, holes } |
+ * { lathe: [[r, y], ...], ribs, rib } | { sweep: [[x,y,z], ...], r, sides, faces, flat }` (a round section along a smooth path)
+ * (add `rigid: true` on any primitive for crisp un-voxelized polygons; lathe and sweep are always crisp).
  * Options: blend (.08), res (cells along the longest side, 48; up to 128), colour, materials (array or map by slot),
  * wear (wear() options), group (force Group return), simplify (fewer triangles where the surface hardly bends: how far it
  * may move, a share of its size; .002 is under a pixel at any distance a game shows it; 0, the default: as made).

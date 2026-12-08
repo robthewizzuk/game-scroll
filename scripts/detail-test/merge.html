@@ -1,0 +1,119 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#000">
+<script type="module">
+// Many kinds of gs.props drawn as one (src/kit/props-merge.js, HD.gpuMerge), for scripts/detail-test.cjs --page merge --webgpu.
+// A street's worth of small things that share one plain material (crates, posts, bins, cones and signal boxes, each with a
+// simpler far level, some coloured copy by copy) and one kind with a picture on its material, in a low sun, so shadows of
+// things off screen reach into view.
+// 1. They draw through one mesh: the four plain kinds merge, the other draws as before.
+// 2. A walk through them: every frame the same picture merged as kind by kind (shadows, far levels and colours), and the draws
+//    a frame of each.
+// 3. A copy hidden and one moved show the frame they are changed, merged as kind by kind.
+// 4. The chip's lists: the camera's part holds fewer clusters than every view's.
+// 5. A kind made later joins the mesh without new shaders, and still draws as kind by kind.
+// 6. With shadows kept from frame to frame, as in a game, a copy hidden and one moved take their shadows with them.
+//   ?gpu  WebGPU (required)   ?tier=2   ?w=480&h=360   ?n=600 (copies a kind)
+import gs, { loadParts } from '../../src/gamescroll.js';
+import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
+import { MERGE } from '../../src/kit/props-merge.js';
+const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
+setGpuPick(GPU ? 'webgpu' : 'webgl');
+await loadParts();
+if (!GPU || !await prepareGPU()) { window.result = { error: 'this page needs WebGPU (--webgpu)' }; throw new Error(window.result.error); }
+const T = gs.THREE, HD = window.__hd, W = +(Q.get('w') || 480), H = +(Q.get('h') || 360), { Props } = gs.props, N = +(Q.get('n') || 600);
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+HD.force = +(Q.get('tier') ?? 2); HD.upscale = false; HD.grain = 0; HD.spread = false; HD.hold = false; HD.still = false; HD.occludeSleep = false;
+const out = {}, info = {}, checks = [];
+const check = (name, ok, note = '') => checks.push({ name, ok: !!ok, note: String(note) });
+const differ = (a, b, tol = 12) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) > tol || Math.abs(a[i + 1] - b[i + 1]) > tol || Math.abs(a[i + 2] - b[i + 2]) > tol) n++; return n; };
+try {
+  const v = new gs.hd.HDView({ bg: '#9ab4d0', fog: 0, amb: .4 }), c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true });
+  v.cam.fov = 60; v.cam.aspect = W / H; v.cam.near = .1; v.cam.far = 300; v.cam.updateProjectionMatrix();
+  const sun = gs.hd.sun('#fff2d8', 3, 40, [-1, .42, .25]); v.scene.add(sun, sun.target); v.sun = sun; sun.follow(0, 0, -20);
+  const ground = new T.Mesh(new T.PlaneGeometry(400, 400).rotateX(-Math.PI / 2), gs.hd.pbr('#86936c', { rough: .9 })); ground.receiveShadow = true; v.scene.add(ground);
+  // the plain material a city's street things share (vertex colours, no pictures), and their shapes with colours on their points
+  const plain = new T.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: .8, metalness: 0 });
+  const paint = (g, a, b) => { const n = g.attributes.position.count, C = new Float32Array(n * 3), A = new T.Color(a), B = new T.Color(b), P = g.attributes.position; g.computeBoundingBox(); const y0 = g.boundingBox.min.y, h = g.boundingBox.max.y - y0 || 1;
+    for (let i = 0; i < n; i++) { const k = (P.getY(i) - y0) / h, q = A.clone().lerp(B, k); C.set([q.r, q.g, q.b], i * 3); } g.setAttribute('color', new T.BufferAttribute(C, 3)); return g.toNonIndexed ? g : g; };
+  const props = new Props(v.scene);
+  const kinds = [
+    ['crate', paint(new T.BoxGeometry(.9, .9, .9, 2, 2, 2).translate(0, .45, 0), '#8a6a44', '#c8a070'), paint(new T.BoxGeometry(.9, .9, .9).translate(0, .45, 0), '#8a6a44', '#c8a070')],
+    ['post', paint(new T.CylinderGeometry(.12, .16, 3, 16, 3).translate(0, 1.5, 0), '#303438', '#707880'), paint(new T.CylinderGeometry(.12, .16, 3, 5).translate(0, 1.5, 0), '#303438', '#707880')],
+    ['bin', paint(new T.CylinderGeometry(.35, .3, 1, 20, 2).translate(0, .5, 0), '#2a5a34', '#4a8a54'), paint(new T.CylinderGeometry(.35, .3, 1, 6).translate(0, .5, 0), '#2a5a34', '#4a8a54')],
+    ['cone', paint(new T.ConeGeometry(.3, .8, 24, 2).translate(0, .4, 0), '#ffffff', '#ff7020'), paint(new T.ConeGeometry(.3, .8, 6).translate(0, .4, 0), '#ffffff', '#ff7020')],
+  ];
+  for (const [name, near, far] of kinds) props.kind(name, near, plain, { lod: [[14, far]] });
+  const rockMat = new T.MeshStandardMaterial({ color: '#8a8478', roughness: .9 }); rockMat.map = new T.DataTexture(new Uint8Array([200, 190, 170, 255, 150, 140, 120, 255, 150, 140, 120, 255, 200, 190, 170, 255]), 2, 2); rockMat.map.needsUpdate = true;   // (a picture: drawn as before)
+  props.kind('rock', new T.DodecahedronGeometry(.6, 1).translate(0, .3, 0), rockMat, { lod: false });
+  const ids = {};
+  for (const [name] of kinds) ids[name] = props.scatter(name, N, { x0: -26, z0: -60, x1: 26, z1: 6 }, { seed: name.length * 7, gap: .8 });
+  ids.rock = props.scatter('rock', 200, { x0: -26, z0: -60, x1: 26, z1: 6 }, { seed: 3, gap: .8 });
+  // some crates coloured copy by copy
+  for (let i = 0; i < ids.crate.length; i += 3) props.mesh('crate').setColorAt(ids.crate[i], new T.Color(i % 2 ? '#ff6060' : '#60a0ff'));
+  props.done();
+  const S = { v, c, x }; window.S = S;
+  const look = (from, at) => { v.cam.position.set(...from); v.cam.lookAt(...at); v.cam.updateMatrixWorld(); };
+  const pose = i => look([-6 + i * 1.1, 1.8 + (i % 3) * .6, 8 - i * 2.2], [4 - i * .5, .5, -30]);
+  const draw = async () => { v.t = 0; v.shadowsDirty(); v.render(x, W, H); await nextFrame(); return x.getImageData(0, 0, W, H).data; };
+  const settle = async () => { let last = null; for (let i = 0, same = 0; i < 60 && same < 2; i++) { const d = await draw(); same = last && differ(last, d, 0) === 0 && i > 6 ? same + 1 : 0; last = d; } return last; };
+  const both = async () => { HD.gpuMerge = true; await settle(); const a = await draw(), ca = HD.info.calls; HD.gpuMerge = false; await settle(); const b = await draw(), cb = HD.info.calls; HD.gpuMerge = true; return { a, b, ca, cb }; };
+
+  // 1. one mesh for the four plain kinds
+  pose(0); await settle();
+  const M = [...(v.merged?.values() || [])];
+  info.merged = M.map(m => ({ members: m.members.map(o => o.name), mesh: m.mesh?.name }));
+  check('the four kinds that share the plain material draw through one mesh, the rock as before', M.length === 1 && M[0].members.length === 4 && !M[0].members.some(o => o.name === 'props:rock'), JSON.stringify(info.merged));
+
+  // 2. a walk
+  const NW = +(Q.get('poses') || 6), bad = []; let worst = 0, calls = [0, 0];
+  for (let i = 0; i < NW; i++) {
+    pose(i); const { a, b, ca, cb } = await both(), d = differ(a, b); calls[0] += ca; calls[1] += cb;
+    if (d > W * H * .0005) bad.push(i + ':' + d);
+    if (d > worst || i === 0) { worst = Math.max(worst, d); x.putImageData(new ImageData(new Uint8ClampedArray(a), W, H), 0, 0); out['merged' + i] = c.toDataURL(); x.putImageData(new ImageData(new Uint8ClampedArray(b), W, H), 0, 0); out['kinds' + i] = c.toDataURL(); }
+  }
+  info.walk = { poses: NW, worstPixels: worst, drawsMerged: Math.round(calls[0] / NW), drawsKindByKind: Math.round(calls[1] / NW) };
+  check('every frame of the walk the same picture merged as kind by kind (within a twentieth of a percent of the pixels)', !bad.length, bad.length ? 'pose:pixels ' + bad.join(' ') : 'worst ' + worst + ' pixels');
+  check('fewer draws a frame merged', calls[0] < calls[1] - 4 * NW, `${info.walk.drawsMerged} against ${info.walk.drawsKindByKind} a frame`);
+
+  // 3. a copy hidden and a copy moved
+  { pose(2); await settle();
+    const before = await draw();
+    props.move('crate', ids.crate[5], v.cam.position.x + .6, 0, v.cam.position.z - 4);
+    for (let i = 0; i < ids.post.length; i += 2) props.hide('post', ids.post[i]);
+    const now = await draw();
+    check('a copy moved in front of the camera and half the posts hidden show the frame they are changed', differ(before, now) > W * H * .01, differ(before, now) + ' pixels changed');
+    const { a, b } = await both(), d = differ(a, b);
+    check('and the same picture merged as kind by kind', d <= W * H * .0005, d + ' pixels differ'); }
+
+  // 5. a kind made later (a city's chunk coming near) joins the mesh: its contents sent again, no new shaders (no hitch)
+  { const sh = MERGE.made.shaders, n0 = MERGE.made.n;
+    props.kind('barrel', paint(new T.CylinderGeometry(.3, .3, .9, 12, 2).translate(0, .45, 0), '#3a3a7a', '#7a7ac0'), plain, { lod: false });
+    props.scatter('barrel', 150, { x0: -26, z0: -60, x1: 26, z1: 6 }, { seed: 11, gap: .8 }); props.done();
+    pose(1); await settle();
+    const M2 = [...v.merged.values()]; info.later = { members: M2[0]?.members.length, pools: MERGE.made.n - n0, shaders: MERGE.made.shaders - sh, longest: +MERGE.made.most.toFixed(1) };
+    check('a kind made later joins the one mesh with no new shaders', M2.length === 1 && M2[0].members.length === 5 && MERGE.made.shaders === sh && MERGE.made.n > n0, JSON.stringify(info.later));
+    const { a, b } = await both(), d = differ(a, b);
+    check('and it draws as kind by kind', d <= W * H * .0005, d + ' pixels differ'); }
+  // 6. shadows kept from frame to frame (as in a game): a copy hidden and one moved take their shadows with them, as when every shadow map is drawn again
+  { const kept = async n => { for (let i = 0; i < n; i++) { v.t = 0; v.render(x, W, H); await nextFrame(); } return x.getImageData(0, 0, W, H).data; };
+    const fresh = async () => { v.shadowsDirty(); return kept(3); };
+    // (a bin put in the open just in front of the camera, and left there until its shadow is kept)
+    HD.gpuMerge = true; pose(4); const b = ids.bin[7], q = { x: v.cam.position.x - .8, z: v.cam.position.z - 5 }; props.move('bin', b, q.x, 0, q.z);
+    await kept(70); const was = await kept(1);
+    props.hide('bin', b); const gone = await kept(3), goneD = differ(was, gone), goneK = differ(gone, await fresh());
+    props.hide('bin', b, false); await kept(3); props.move('bin', b, q.x + 1.5, 0, q.z); const moved = await kept(3), movedD = differ(was, moved), movedK = differ(moved, await fresh());
+    props.move('bin', b, q.x, 0, q.z); await kept(3);
+    info.kept = { bin: b, gone: goneD, goneVsFresh: goneK, moved: movedD, movedVsFresh: movedK };
+    check('with shadows kept, a copy hidden and one moved take their shadows with them', b >= 0 && goneD > 50 && movedD > 50 && goneK <= W * H * .0005 && movedK <= W * H * .0005, JSON.stringify(info.kept)); }
+  // 7. what goes to the chip: nothing while the camera stays or steps (the chip picks), one set's copies when the game moves one of them
+  { const M3 = [...v.merged.values()][0], n = () => M3.sent.sends, frames = async k => { for (let i = 0; i < k; i++) { v.t = 0; v.render(x, W, H); await nextFrame(); } };
+    pose(2); await frames(4); const s0 = n(); await frames(4); const still = n() - s0;
+    v.cam.position.x += .4; v.cam.updateMatrixWorld(); await frames(1); const step = n() - s0 - still;
+    props.move('post', ids.post[1], v.cam.position.x, 0, v.cam.position.z - 6); await frames(1); const moved = n() - s0 - still - step;
+    info.sends = { still, step, moved };
+    check('with the camera still or stepping no copy is sent to the chip again, and moving one sends only its set', still === 0 && step === 0 && moved === 1, JSON.stringify(info.sends)); }
+  // 4. the chip's lists
+  { const m = M[0], r = v._gpuChain?.r, k = r ? await m.counts(r) : null; info.lists = k;
+    check('the camera\'s part of the list holds fewer clusters than every view\'s', k && k.cam > 0 && k.all > k.cam, JSON.stringify(k)); }
+  window.result = { out, info, checks };
+} catch (e) { window.result = { error: String(e?.stack || e), out, info, checks }; throw e; }
+</script>

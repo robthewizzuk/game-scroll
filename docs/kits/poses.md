@@ -4,6 +4,15 @@ Jointed 3D people: figures, skinned people with faces, blend spaces, foot IK, ke
 
 `gs.poses` (`figure`, `person` skinned with a face, `Rig` with `blend`/`blend2` blend spaces and `plant` foot IK, `LIFELIKE` strides whose feet don't slide, `keys([...])` key-pose actions; `GESTURES` every figure knows: `rig.play('nod' | 'shake' | 'bow' | 'shrug' | 'point' | 'cheer' | 'laugh' | 'think' | 'beckon')`)
 
+**Motion matching** (`new gs.poses.MotionMatch(rig)`, then `mm.step(dt, { x, z })` each frame with the velocity the stick asks for):
+starts, stops and turns played from a library of the lifelike moves made in code (half a second, once: make it in `make()`),
+picked ten times a second for where the person is going over the next 0.7 s, how fast they go and where their feet are and in
+their stride. A jump between frames is carried over and dies away. On a `gs.models.human` the person's own steps are taken over
+it (its feet slide about as little as the plain walk with its steps: 12 against 11 cm/s on the test course, 34 without steps);
+on a rig without steps the feet the frame has down are locked where they were put down. It costs about 0.2 ms a search
+here, ten a second. `mm.stop()` hands the rig back. Use it for the people the player watches up close: a crowd's far people
+keep the baked walk.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
@@ -35,10 +44,11 @@ From `src/gamescroll.d.ts` (`PosesPart`), where every option and field is descri
   - `breath?: BreathT` A gs.models.human person's breathing and soft flesh (the same as person.breath); update() steps it.
   - `grime?: GrimeT` A gs.models.human person's wet, mud, dust and snow (the same as person.grime): drawn on WebGPU.
   - `idle?: IdleT` A gs.models.human person standing about: fidgets, the head after the eyes, glances, gestures (the same as person.idle).
+  - `act?: ActT` A gs.models.human person acting what they say, and listening (the same as person.act).
   - `steps?: boolean` Steps that are really taken (gs.models.human people; on by itself): in the poses that stand on the ground (the lifelike walks and runs, standing easy, and your own added with { ground: true }) a foot stays where it…
   - `readonly stride?: { readonly feet: { readonly down: boolean; readonly landed: boolean }[]; plan: boolean } | null` The feet as they stand (people with steps): feet[0] the left, feet[1] the right; landed is true on the update a foot touches the ground (a footstep sound), down while it stands.
   - `readonly lead?: { amount: number; reset(): void } | null` The eyes and the head go first into a turn (gs.models.human people; on by itself): the eyes flick round, the head follows, then the rib cage, and the hips and feet come last.
-  - `manner?: { mood: string | Record<string, number> | null; side: 'L' | 'R'; amount: number; readonly pace: number; readonly limp: number; reset(): void } | null` A walk of one's own (gs.models.human people; on by itself): from the body (an older person takes shorter, quicker steps, swings the arms less, leans and stands wider; a heavy one walks wider and rolls more; a muscled…
+  - `manner?: { mood: string | Record<string, number> | null; side: 'L' | 'R'; amount: number; readonly pace: number; readonly limp: number; reset(): void; /** The person's…` A walk of one's own (gs.models.human people; on by itself): from the body (an older person takes shorter, quicker steps, swings the arms less, leans and stands wider; a heavy one walks wider and rolls more; a muscled…
   - `momentum?: boolean` Momentum between moves (gs.models.human people; on by itself): a new move begins at once and takes up what the body was doing.
   - `readonly follow?: { amount: number; reset(): void } | null` Follow-through (gs.models.human people; on by itself): what the body carries goes on a moment and settles when the game starts it, stops it, turns it or drops it.
   - `hang(thing: Loose, o?: { pivot?: [number, number, number]; swing?: number; bounce?: number; stiff?: number; damp?: number; most?: number; away?: [number, number, numbe…` Something that hangs from the body and swings as it moves (a slung rifle, a lantern, a satchel): thing is an Object3D on one of the joints, as it hangs at rest.
@@ -48,6 +58,18 @@ From `src/gamescroll.d.ts` (`PosesPart`), where every option and field is descri
 - `visemes: CharactersPart['visemes']`
 - `FACE_SHAPES: string[]`
 - `figure(o?: { body?: string; skin?: string; legs?: string; shoes?: string; hair?: string; mat?: (colour: string) => Loose; scale?: number; shadows?: boolean }): Loose`
+- `MotionMatch: new (rig: RigT, o?: { half?: number; faceHalf?: number; every?: number; blend?: number; at?: { x: number; z: number; yaw?: number } | null; keep?: number;…` Motion matching: starts, stops and turns that look captured, from moves made in code.
+  - `step(dt: number, want?: { x: number; z: number }, face?: number | null): { x: number; z: number; yaw: number; speed: number; vx: number; vz: number }` One frame: want, the velocity wanted (m/s, world x and z); face: a heading to face (radians, as rotation.y; default the way they go).
+  - `place(x: number, z: number, yaw?: number): MotionMatchT` Puts them somewhere at once, standing still.
+  - `stop(): MotionMatchT` Hands the rig back to its own moves (its sway and steps): play() another move after.
+  - `readonly state: { x: number; z: number; yaw: number; speed: number }`
+  - `readonly course: string` The library course the frame playing comes from (for a test or a look).
+  - `readonly lib: MotionLibraryT`
+  - `readonly searches: number` Searches made, frames jumped to, and the time spent searching (ms in all).
+  - `readonly jumps: number`
+  - `readonly ms: number`
+- `motionLibrary(o?: { half?: number; faceHalf?: number; make?: (() => Loose) | null; key?: string }): MotionLibraryT` The library MotionMatch searches (made once a key: frames, how long it took, its courses' names).
+- `motionSpring: { velocity(s: { x: number; z: number; vx: number; vz: number; ax: number; az: number }, gx: number, gz: number, half: number, dt: number): { x: number; z…` The controller's two springs, for a game moving someone else the same way: velocity moves s { x, z, vx, vz, ax, az } towards the speed (gx, gz) with half-life half; heading moves s { yaw, w } towards goal, the short…
 
 ## From the maker kit
 
@@ -121,7 +143,7 @@ gives the mouth shapes over time for a line, for mouths you draw yourself.
 From [Action and adventure kits](../maker-kit.md#action-and-adventure-kits):
 
 **Weapons you can see** (`gs.models` and `gs.fx3d`, Next Gen): `gs.models.weapon('rifle')` is one made in code, our own
-designs, a few draws each (the old world's too: `sword`, `longsword`, `dagger`, `axe`, `mace`, `spear`, `staff`,
+designs, a few draws each (the old world's too: `sword`, `longsword`, `dagger`, `axe`, `mace`, `spear` (`style` `'lance'`, `'javelin'` or `'harpoon'`), `staff`,
 `shield` in `style` `'round'`, `'heater'` or `'kite'` painted in `finish`, `bow`, `arrow`, `quiver`; held with `Carry`), with `points` for the right hand's `grip`, the left hand's `fore`, the `muzzle`, `eject`,
 `sight` and `stock`. `weapon.wield(person)` puts it in the hands of a `gs.models.human`, a `gs.poses` person or a figure:
 each frame after `rig.update()`, `held.update(dt, { how, pitch, yaw })` holds it `'aim'` (a long gun's stock in the
@@ -153,6 +175,18 @@ go to `rig.play(m.pose, { at: m.at, fade: .06 })` (gs.poses has `guard`, `jab`, 
 `moves: SWINGS` with `weapon: { reach, damage }` for a bat, a pipe or a stick. `Brawler({ skill })` is a ready-made
 foe: `think(dt, me, foe)` gives `{ walk, face, attack, block, dodge }`: it closes in, circles, throws combos when you
 are open, blocks or steps out of what it sees coming no faster than a person, and backs off when hurt.
+`counter()` is a button of its own: it catches a blow coming at you while it is still starting and strikes back at once
+(unblockable; `m.tell`, 0..1, says how close each foe's blow is, to show a flash), and a press that catches nothing locks
+it for a moment, so mashing doesn't work. For a fight against several, `new Gang({ tokens: 2 })`, `gang.add(melee)` each
+foe and `gang.think(dt, me)` each frame (a Map of each foe's `{ walk, face, attack, block, dodge, counter }`): two attack
+at once, the rest circle round you at a distance, apart, and step in by turns, and they throw more of what lands on you
+(`gang.works`). `attack('grab')` takes hold through a guard: while holding, `light` knees, `heavy` throws
+(`throwDir`, or the way you face), `push` shoves them off; held, press anything to struggle free (`grip`). Both bodies'
+poses come from `m.pair`, and the kit keeps the one held in front of the holder by their `walk`. With `finishes` (a `Finishes`:
+your spots, or `city.finishSpots` for a street), `heavy` near a wall, a bin, a post, a parked car or a bench finishes the
+hold on it instead of throwing (`m.finishNear` says which, for a prompt): a knockout, cartoon style. `new Weapons()` holds what lies
+about (`city.streetWeapons()`): `take(m)` picks one up, it breaks after its `wear`, and a counter on an armed blow takes it
+off them (`m.takes = true` keeps it).
 
 More in docs/maker-kit.md: "Action and adventure kits", "Vehicles made in code".
 

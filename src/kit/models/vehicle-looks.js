@@ -45,8 +45,11 @@ export function carPaint(m, { flakes = 0, dirt = 0, wet = 0, seed = 0, size = [4
       ['#include <lights_physical_fragment>', 'after', '\n#ifdef USE_CLEARCOAT\n  material.clearcoat *= 1. - gsCpDm; material.clearcoatRoughness = mix(material.clearcoatRoughness, .55, gsCpDm);\n#endif'],
     ],
   });
+  // (the fine wiping scratches every polished car has: a lamp seen in the paint wears a ring of glints, rainbow-edged; WebGPU)
+  lookPatch(m, 'grating', { grating: GLINTS, gpuKey: ':carglints' });
   return U;
 }
+const GLINTS = { pattern: 'scratched', by: 'position', scale: 22, strength: .45, phones: false };   // (computers and handhelds only: every car's whole body)
 
 /**
  * Gives a car's glass (or a lamp's) its look. see: its opacity face on (glass: .3 to .5; a lamp: -1, opaque),

@@ -4,6 +4,9 @@
 
 `gs.fx3d` (lazy): `text3d()`, `Particles3D` (`fire`, `smoke`, `sparks`, `boom`, `magic`, `snow`), `Impacts(view)` (`hit(rayHit)` sparks, dust, splinters, glints, splashes and a mark by what was hit (no blood), `muzzle(at, dir)`, `shell(eject)` cases that bounce), `outline`, `glitch`, `trails`, `focus`, `pixelate`.
 
+`Floaties(scene, { scale })`: hearts, a sleepy z, stars and a question mark that float up and fade, from a small pool of
+sprites drawn in code (`burst(at, { kind, n })`, `update(dt)`).
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
@@ -19,6 +22,7 @@ From `src/gamescroll.d.ts` (`Fx3dPart`), where every option and field is describ
 - `focus(view: Loose, o?: { focus?: number; aperture?: number; maxblur?: number }): { focus: number; remove(): void }` Depth of field (Next Gen views): things `focus` units away are sharp.
 - `pixelate(view: Loose, size?: number): { size: number; remove(): void; [k: string]: Loose }` Big chunky pixels (Next Gen views).
 - `loadFx3d(): Promise<Loose>`
+- `Floaties: new (scene: Loose, o?: { scale?: number; pool?: number }) => { burst(at: XYZ, o?: { kind?: 'heart' | 'z' | 'star' | 'what'; n?: number; colour?: string; size…` Little things that float up and fade: hearts, a sleepy z, stars, a question mark.
 
 ## From the maker kit
 
@@ -50,7 +54,7 @@ All of it draws on WebGL and on WebGPU, so none of it changes which one a view u
 From [Action and adventure kits](../maker-kit.md#action-and-adventure-kits):
 
 **Weapons you can see** (`gs.models` and `gs.fx3d`, Next Gen): `gs.models.weapon('rifle')` is one made in code, our own
-designs, a few draws each (the old world's too: `sword`, `longsword`, `dagger`, `axe`, `mace`, `spear`, `staff`,
+designs, a few draws each (the old world's too: `sword`, `longsword`, `dagger`, `axe`, `mace`, `spear` (`style` `'lance'`, `'javelin'` or `'harpoon'`), `staff`,
 `shield` in `style` `'round'`, `'heater'` or `'kite'` painted in `finish`, `bow`, `arrow`, `quiver`; held with `Carry`), with `points` for the right hand's `grip`, the left hand's `fore`, the `muzzle`, `eject`,
 `sight` and `stock`. `weapon.wield(person)` puts it in the hands of a `gs.models.human`, a `gs.poses` person or a figure:
 each frame after `rig.update()`, `held.update(dt, { how, pitch, yaw })` holds it `'aim'` (a long gun's stock in the
@@ -104,34 +108,56 @@ hero = magic.unit(heroMesh, { team: 'hero', stats: new Stats({ hp: { max: 100 },
 // update(dt): for (const e of magic.update(dt)) if (e.type === 'hit') feel.hit(...); looks.update(dt);
 ```
 
-More in docs/maker-kit.md: "Smoke and fire that flow", "Vehicles made in code".
+More in docs/maker-kit.md: "Smoke and fire that flow", "Vehicles made in code", "Props that feel alive, mirrors and a room's light".
 
 ## In real games
 
-1 game uses it (`node scripts/examples.mjs gs.fx3d` lists them). The shortest:
+3 games use it (`node scripts/examples.mjs gs.fx3d` lists them). The shortest:
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
+`src/games/forge.js` (Forge, ground, 793 lines):
 
 ```js
-const { Reactions } = gs.characters;
-const { Impacts, Particles3D } = gs.fx3d;
+const { HDView, pbr, rbox, sun, surface, speckle, THREE } = gs.hd;
+const { Particles3D } = gs.fx3d;
+// …
+  smokeAt = { x: -2.1, y: 3.15, z: .35 }; fireAt = { x: -1.95, y: .4, z: 1.12 };
+  fx = new Particles3D(v.scene);
+// …
+    if (!smoke) {   // (the forge's fire, the torch's flame, embers rising and smoke from the chimney: made on the round's first frame)
+      smoke = fx.smoke(smokeAt, { size: .5, color: '#b8b2ac' });
+      fx.fire(fireAt, { size: .5, color: '#ffb347', end: '#ff3d10' });
+      fx.fire(torchAt, { size: .14, color: '#ffd27a', end: '#ff5a18' });
+      fx.make({ x: fireAt.x, y: fireAt.y + .2, z: fireAt.z }, { life: [1.2, 2.4], speed: [.25, .6], size: [.012, .026], colors: ['#ffd070', '#ff4a10']
+// …
+    else { hammer.position.set(ANVIL.x + .48, 0, ANVIL.z + .18); hammer.rotation.set(0, 0, .2); }   // (resting, leant on the anvil's block)
+    if (working && hammerHit > .3) fx.sparks({ x: ANVIL.x + .05, y: ANVIL.y + .1, z: ANVIL.z }, { color: '#ffd070', count: 6, power: .4, light: false 
+// …
+    else if (job.id === 'tower') { if (!crates) towerUp(); fitShown(1.1); standAt(thing, JOB.x - .2, 1.1, JOB.z + 3); T.from = thing.position.clone();
+    else if (job.id === 'cold') { fitShown(.9); standAt(thing, JOB.x - .7, 0, JOB.z + .5); standAt(cust, JOB.x + .3, 0, JOB.z + .6); cust.rotation.y =
+```
+
+`src/games/chalk-ridge.js` (Chalk Ridge, hill, 1487 lines):
+
+```js
+const { shatter, Rubble } = gs.destruction;
+const { Particles3D } = gs.fx3d;
 // …
 
-    fx3d = new Particles3D(v.scene);
-    impacts = new Impacts(v, { particles: fx3d, marks: true, holes: 36, cases: 40, link: false });
-// …
-    const boomAt = { x: ax, y: ay, z: az };
-    fx3d.boom(boomAt, { size: 1.7 });
+  fx = new Particles3D(v.scene);
 // …
 
-    impacts.muzzle(fired[0].from, fired[0].dir, { kind: k });
+  fx.smoke(smokePos, { size: 0.48, color: '#9ca8bd' });
+  fx.boom({ x: 0, y: -4, z: -2 }, { size: 0.4 });
 // …
-    if (ARSENAL[k]?.shell) {
-      impacts.shell(ejectNode || fired[0].from, { kind: k });
+  function emitDust(x, y, z, col = '#e6dec8', count = 14) {
+    fx.make({ x, y, z }, {
 // …
-            barrelBoomHit.point.set(s.from.x + s.dir.x * tProj, s.from.y + s.dir.y * tProj, s.from.z + s.dir.z * tProj);
-            impacts.hit(barrelBoomHit, { surface: 'metal', from: s.from, mark: false });
+    emitSparks(pos.x, pos.y, pos.z, 0.6, 2.8, 2.4, 26);
+    fx.boom(pos, { size: 0.75 });
 // …
-            g.react.hit(_pushVec, barrelBoomHit.point);
-            impacts.hit(barrelBoomHit, { surface: 'cloth', from: s.from, mark: false });
+    world.blast(p, 3.8, 9.5);
+    fx.boom(p, { size: 1.15 });
+// …
+      sparks.clear();
+      fx.clear();
 ```

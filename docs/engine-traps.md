@@ -18,6 +18,25 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   mesh's instances adds two or three (its matrices, colours), and a plant with colour, uv1 and wind lists went over:
   "Vertex buffer count (9) exceeds the maximum", and the whole frame was dropped. `fewerLists` (`props-gpu.js`)
   interleaves plain float lists into one first.
+- **A new `lookPatch()` look has to go in `PORTED_LOOKS` (hd3d.js)**, or any material wearing it makes `gpuFits` say
+  the view doesn't fit WebGPU and the WHOLE view quietly draws on WebGL: no error, the pictures look right, only far
+  slower or without WebGPU's parts. Scratch glints (`grating`) on every car's paint did this to the open city
+  (2026-12-01); a look that leaves the points where they are goes in `DETAIL_LOOKS` too. Check `HD.info.webgl` is ''.
+- A lighting term that needs `dFdx`/`fwidth` (a direction across a surface's grooves) works it out in the lighting
+  model's `start()`, before three's loop over the lights: derivatives inside the loop are not uniform control flow in
+  WGSL (`hd3d-gpu-grating.js`).
+- three reads an `alphaMap`'s GREEN channel, not its alpha: a soft-edged blob painted white with the edge in alpha
+  came out as hard squares (`city-wet.js` oil patches).
+- **Two meshes that share a material must lay out lists of the same name the same way.** A person's near level (`human.js`
+  `nearLevel`) shares the close level's skin and eye materials, and had `gsThin` and `uv1` interleaved seven numbers a point
+  with its own `gsBake`, where the close level's are four a point. The pipeline built for one layout was used for the
+  other: a second person in the same clothes read `gsThin` (how much of a hair's body is left) from the wrong places, and
+  their hair dissolved into streaks. Only the second, only once the near level existed, never on WebGL. Give a list of
+  your own its own attribute rather than another stride for a shared one.
+- **A `DataArrayTexture`'s first upload sends only the layers you named with `addLayerUpdate`.** three uploads the named
+  layers, and on a new texture the others are left empty on the chip (zeros: a normal lying flat along the surface,
+  read as black clothes). Name layers only once the texture has been sent whole (`bake-atlas.js`: `whole` until
+  `onUpdate`).
 - A classic material's shader is shared by its settings, not by its nodes. Two materials with the same settings and
   different node code share one shader unless `lookPatch()` gives them a `material.gsGpuKey`.
 - The other side of that: a look whose nodes read each material's own `{ value }` objects (`live()`) makes a shader
@@ -104,6 +123,12 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
 - three makes one submit for every pass and every `renderer.compute()` call. Put a frame's compute nodes in one list
   (`renderer.compute([a, b, a, b])` is one pass and one submit), keep the list object, and change no uniform between
   two passes of a list. A storage buffer is 4 bytes bigger than you asked for: leave a margin under the device's limit.
+- A compute pass has no camera: a node that reads one (`pmremTexture`, anything using `cameraViewMatrix` or
+  `cameraWorldMatrix` underneath) fails its build with "Cannot read properties of null (reading 'isArrayCamera')". Do the
+  part that reads the sky in a pass of pixels (a `QuadMesh` into a small target) and hand its results to the compute
+  pass in pictures (`hd3d-gpu-cache.js`: the rays, then the adds).
+- `RendererUtils.resetRendererState(r, state)` makes a new state only when `state` is `undefined`: start the kept one as
+  `let RS;`, never `null` ("Cannot set properties of null (setting 'toneMapping')").
 - With shadows off (the lowest tier), `hd3d-gpu.js` patches three's `ShadowNode.setup` to answer `float(1)`. Without
   it a shadow catcher draws dark all over ("Invalid generated code, expected a float"): keep the patch.
 - **A view that has not drawn yet does not know its renderer** (`v._onGpu` is undefined until its first frame). Code
@@ -193,6 +218,12 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   `_lights`, `clusteredLights` and `_lightSortOrder` on a clustered lights node are left out of the fingerprint (only whether there are
   any). In it, a game that places its lamps by chance (Gravity Grip: 24 or 26) gave every lit shader a new
   fingerprint at each start.
+- three's render list for a (scene, camera) keeps the lights node it was made with. Clustered lighting gives a render
+  nested in another of the same scene a node of its own, but a camera first drawn outside one (a reflector's camera met
+  in a compile or bake) keeps the scene's main node for good: drawn later inside the pass, it refits the main grid and
+  reads it with its own picture's pixels, and lamps drop out in squares. The upright mirror (hd-mirror.js) draws its
+  picture before the pass for this (v.beforeScene). A picture drawn with the main node needs room in its grid too
+  (gridRoom, v.gsGridPx), or the first one makes the cells' lists anew and every lit shader is written again.
 - The Classic Console renderer shares three's `WGSLNodeBuilder` (and its prototype, which the store wraps) with
   other settings (forward depth, no `sameText`). The store only takes builders of a renderer it was given
   (`renderer.gsTexts`, which is also that renderer's own facts in the fingerprint).
@@ -222,6 +253,52 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   asks the phone (screenrate.js `nativeHdr`: HDR capable and its HDR/SDR ratio said, Android 14+).
 - A browser that has `getConfiguration()` but leaves `toneMapping` out of its answer has no HDR canvas (it clips at
   white): gpu.js `canvasMode` takes that as SDR, so the view's highlights stop at white too.
+- A material whose points are placed by a `positionNode` reading its own buffers (the merged props, `props-merge.js`)
+  still needs a `normal` attribute on its geometry, even one never read. three asks `geometry.hasAttribute('normal')`
+  in two places: `normalLocal` falls back to (0, 1, 0), and `getGeometryRoughness` returns 0, which drops the standard
+  material's specular anti-aliasing, so far things shine brighter (1% of the pixels in `detail-test --page merge`).
+  The real normal goes in by overriding the material's `setupPosition` and assigning `normalLocal` before three's own
+  runs: assigned from inside `positionNode` it is lost, because that node is built in a sub-build of its own.
+- three's indirect draws (`geometry.setIndirect`) are not in `renderer.info`: no draw call and no triangle is counted,
+  so the view's `HD.info.calls`/`tris` add the merged meshes' own counts (`drawn`: the lists' lengths read back every
+  4 frames). A `texture()` node's `.value` can be swapped for a new texture without new shaders (the merged pick's depth
+  pyramid when the picture's size changes); a new `texture()` node means every shader that read the old one is built again.
+- Anything that walks a scene's `gs.props` sets (occlusion `occlude.js`, `hd3d.js` autoCopies, the shadow cache's hash)
+  must follow a merged mesh's `userData.gsMergedSets` to the sets in it: the mesh itself has `gsMoved` and no bounds,
+  which reads as "moved, everywhere" (no culling, every shadow tile drawn each frame), and the sets' own twins are hidden.
+- Two node materials whose nodes have the same shapes share one built shader, and with it the first one's storage-buffer
+  bindings: three keys a render object's built state by the material's node shapes, not by which buffers the nodes read. Two
+  merged pools (`props-merge.js`) each with buffers of its own drew the first pool's copies twice and their own never (their
+  shadows, drawn with another material, were right). Each pool's material gets a `customProgramCacheKey` of its own; the cost
+  is that a new pool, or a pool whose buffers grow, is a new shader (hidden while it builds: nowait), so pools are made with room.
+- `material.clone()` copies `userData` through JSON: on a material the view has dressed (its looks keep their state there)
+  that was 25 ms a clone on the open city's night drive. Clone with `userData` set aside when the copy does not need it.
+- A node kept in a material's `userData` does not survive `material.clone()`: three's `Material.copy` copies userData
+  through JSON, so the clone holds a plain object where the node was, and a shader that reads it writes
+  `[object Object]` into its WGSL (the pipeline is refused and the thing is not drawn). Ground paint's `gsGroove` did
+  this to the second `City` made on a view (its road is a clone of the shared asphalt, painted by the first city):
+  read such keys only when `.isNode` (hd3d-gpu.js `gpuWet`), or set them again on the clone.
+- The effects chain is built once for its key (`hd3d-gpu.js` render's `xKey`), and its traced passes read the tracer's
+  buffers and shaders. A tracer made again (a switch that changes what its hit shader reads, like `HD.manyLamps`) starts
+  at the same `gen`, so a key of `gen` alone kept the old tracer's passes: the key carries the tracer's own `id` too.
+- A storage buffer read in a fragment shader counts against `maxStorageBuffersInFragmentStage`, which can be lower than
+  the per-stage limit (four on some chips). The traced copy already reads four; the lamp list is a fifth, so it is made
+  only where the chip allows five (`Tracer.lampsFit`), and hits fall back to the 8 nearest lamps elsewhere.
+- A march through a 3D picture that picks its level with a chain of `If`s, each holding its own `texture3D(...).sample()`,
+  inside a `Loop` (the distance field's bounce rays, `field-gpu.js`) is a shader SwiftShader (the test machine's chip) never
+  finishes compiling: memory climbed 70 MB a second until the machine's 16 GB ran out, with only 6 steps, while the WGSL was
+  only 39 KB with one 3D picture bound. Pick the level with `select`s and read once, and read what a hit needs (its colour,
+  its slope) once after the loop, not in a branch inside it. A real chip pays for the branches too.
+
+**Skinning on the CPU** (a skinned mesh's points where the chip draws them, to measure against: `human.js` `pocketSurface`)
+
+- **A rig sets its bones' turns and leaves their matrices for the draw.** Read in the rig's own step, a leg's `matrixWorld`
+  was last frame's (or the rest pose's): the jeans measured where they had been, and a hand fitted to them lay on the
+  cloth. Call `updateWorldMatrix(true, true)` on the root bone first.
+- **A packed `skinWeight` (8-bit, `normalized`) holds whole numbers.** Read straight from `.array` they are 0..255, and a
+  point's four weights must be divided by their sum (or by 255) before blending the bones' matrices: unscaled, every
+  point flew off 255 times too far. The same for packed positions and normals (`normalized` 16-bit). `human.js` `raw()`
+  gives the multiplier with the array.
 ## Real surface detail on pieces built apart
 
 `land.rocks()` makes its rock in pieces, and each piece's relief is built on its own (`relief-build.js` `lockBorder`).
@@ -280,6 +357,15 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
   `gpu.js` sends only what changed).
 - A light coming or going on WebGL rebuilds every lit program. Pool lights and rest them (`LampPool.rest()`), do
   not add and remove them.
+- "Send the whole list while a full send may still be on its way" must not put itself off again each frame. The ray
+  tracer's tree over its blocks did (`tlas()` moved its own "sent whole at" mark on every frame it ran), so in any
+  scene where something moved every frame, the whole node list (8 to 12 MB in a city) went to the chip every frame for
+  good, until 2026-12-01. Mark parts of a list (`addUpdateRange`) and count what goes: `node scripts/studio.mjs trace`
+  does it for the ray tracer the way three sends it.
+- hd3d.js `autoLod` swaps a mesh's geometry for a simpler level at the start of a frame and puts it back at its end, so a count
+  of triangles taken after `render()` (`triSizes`, `geometry.index.count`) sees level 0 and says the levels did nothing. Count
+  during the draw: `onAfterRender` on the mesh, or `scene.onAfterRender`. gs.props copies are not autoLod's: their levels go
+  by distance (`props.kind(..., { lod })`).
 - Count before and after: `node scripts/gpu-calls.cjs --q "scene=street&size=1&frames=60&seconds=1&tier=2" --uploads --uniforms`.
   Its default flies 30 s in 40 frames, which makes everything change every frame: pass `seconds=1&frames=60`.
 
@@ -379,6 +465,18 @@ The Next Gen WebGPU renderer keeps depth as a 32-bit float, 1 at the near plane 
 - Transmission (`pbr` `glass`) samples a picture of the solid things only: other glass, liquids and smoke behind it
   are missing, so a wine glass showed the wall through its own wine. Small glassware and panes take `glass: { thin: true }`.
 
+## Pictures with see-through parts, and what is drawn into the shade pass
+
+- A canvas keeps no colour where it is see-through (premultiplied: a transparent texel is black). The small copies the
+  chip makes of the picture for far off average that black into the edges, so a cut-out leaf darkened toward its rim and
+  a whole tree went darker the further off it stood. Carry the colour out past the outline before it is a texture
+  (`solidPicture()` in `src/kit/models/solid-cards.js`, ring by ring), with alpha kept or made whole.
+- The WebGL screen-space shade (AO) draws its own depth with plain materials, without the looks' vertex sway. Anything
+  that sways in its vertex shader and is not a cut-out (cut-outs are left out by `seeThrough3d`) gets dark patches that
+  crawl over it as it moves: mark it `userData.noAO` (solid leaves do).
+- `userData` is copied as JSON by `clone()` and `toJSON()`: never keep a geometry, a texture or anything big there.
+  Keep it in a `WeakMap` keyed by the object (`solidFrom()`).
+
 ## GSSR and see-through things
 
 - A floor on the new frame's weight is a floor on jaggies: the upscaler's whole gain is the frames it has gathered,
@@ -441,6 +539,16 @@ point with every shape (`npm run kit-test sculpt-arrays` compares the two, and i
   may leave out only what is skipped at every point within three cells of it (the normals measure half a cell off a point).
 - **A copy of surface nets keeps its sums.** Same order, same doubles; a different rounding moves every point a little.
 
+## Thinning a mesh (meshopt)
+
+- **A mesh split at every seam stops thinning early.** A dressed figure's garments are 40 to 70 pieces with their points split
+  wherever the colour or the normal changes, so `simplify` (even with error 1 and no `LockBorder`) stalls at 700 to 1,200
+  triangles: every split point is an edge it may only slide along. `['Permissive']` lets edges slide over seams and
+  `simplifySloppy` merges points on a grid; both go far lower, and both move the surface more, so hold them to an error
+  you mean (`crowd.js` draws each such level only for a member short enough that it moved under half a pixel).
+- **`simplify` with error 1 is unbounded.** It returns its target count whatever it costs; read the error it gives back
+  (relative to `getScale(positions)`) before trusting a level at a distance.
+
 ## Rapier physics
 
 - Ball (spherical) joints get limits and motors through the raw API (`joint.rawSet.jointSetLimits`,
@@ -465,6 +573,13 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   read the last person's numbers: the first person came out right, the second one wrong.
 - **One call into WebAssembly per point is slower than the JavaScript** (Node 22: lumps 70 ns a call against 35 in JavaScript). Hand it
   whole grids and lists of points (`grid`, `nets`, `own`, `normals`, `mfield`); a shape's own measure a point at a time stays JavaScript.
+- **Take a view of the memory after every `alloc()`, not before.** `X.alloc()` can grow the memory, and growing it detaches the old
+  `X.memory.buffer`: `new Float32Array(X.memory.buffer, X.alloc(n))` reads the buffer first and throws "Cannot perform Construct on a
+  detached ArrayBuffer" (only once the memory is big enough to grow: Node's runs passed, the browser's workers failed and sculpted on the
+  main thread instead, a 600 ms frame).
+- **A creature's grid can be measured in parts** (`field.js gridPartOf`, a run of layers of blocks each, in the job workers) and put
+  together for the rest of the sculpt (`mesh({ grid })`): the same piece to the bit, which the kit test checks for 2, 3 and 7 parts. The
+  thinning after it (meshopt) is a third to a half of a sculpt and can't be split without changing the mesh.
 - **A `field` shape is called back into JavaScript**, slowly. The hot ones (a head's hair, the neck going into a top) have a kind of their
   own in C with the same sums, given by the shape's `core`: change the JavaScript and the C together (the kit test catches one without the other).
 
@@ -506,6 +621,25 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
   (`impostor-store.js`) and everyone's shared pictures of people (`paintShared`) were made each launch. Anything
   made the same way every time from code is kept by a key of the build's version (`vite.config.js`
   `sculptVersions`) and what it was made from.
+
+- **Nothing kept is read in, or written down, in the middle of a swipe.** The shaders' notes and texts are a few
+  megabytes of JSON a game: turned into text or back on the main thread when a card was left or reached (`releasePipes`,
+  `peekTexts` in `setActive`), they held the frames the swipe was moving in. They are read and written in a still
+  moment of the feed (`PIPES.quiet`, `TEXTS.quiet`), and at once only when the app is being put away.
+- **A resting card does not make the graphics device or the first Play's reads.** Made on a still feed, they still run
+  for a moment the next swipe cannot stop (the device's first-time setup on the graphics process; the saved bakes'
+  pictures decoded into memory). They are left to Play until they are made this session (`gpuPending`, main.js `restOn`).
+  A late frame of the feed on a phone is kept with what was noted just before it (`src/hitches.js`,
+  `src/kit/hitchnotes.js`: call `hitchNote(what)` around anything big that can start while the feed is in use).
+- **"In a still moment" never comes while a round is played.** `calm()` is false while a finger is on the screen, so a
+  job left by `setActive` for the feed's next still moment (`whenCalm`) waits for the whole round. A Console card's
+  round has no loading screen (`startGame` begins it directly, not through `getReady`), so when Play came less than
+  `QUIET` plus the queued still-moment jobs after the card was reached, its shader notes were never opened
+  (`primePipes`): nothing was made ahead, and what the round made was noted for no one, nor its shader texts kept for it
+  (`openTexts`). On GitHub that was one launch in three of the `shader-replay` check ("noted 1", then "read back 0,
+  made ahead 0 of 0"). Play opens them now (`startGame`), and `__gs.pipes.stats().unwatched` counts pipelines first made
+  in a round whose notes were not open: the check fails on it and presses Play and taps at once. Anything a round needs
+  from the feed's quiet jobs is started by Play itself.
 
 ## Native AR
 
@@ -556,6 +690,11 @@ last bit: saved sculpts, the picture checks and the whole-face sheets all lean o
 
 ## Tests and checks
 
+- **Web speech kills the test browser's page.** In the checks' Chromium, `SpeechRecognition` exists (with
+  `processLocally`), but `start()` crashes the page ("Target crashed"), even on a blank page with fake media flags. The
+  sweep found it in Forge, whose random taps hit the microphone. `gs.hear.Voice` says `available: false` when
+  `navigator.webdriver` is set, so a game under the checks shows its touch way. A check that wants to hear words
+  passes them to `voice.hear(text, true)` instead.
 - **The voice file's header holds `FLOW_PHONON` as it is** (`src/kit/pocket-tts.js`, packed by `scripts/talk-pack.mjs`).
   Adding a field to it, or changing one, changes the file and so its `TALK_SHA256`. How the engine runs the flow (8-bit
   matrices, the smaller heap) goes in `RUNS` beside `makeFlow`. #526 moved those into `FLOW_PHONON` and shrank its heap to
@@ -643,7 +782,19 @@ When a check fails on a change that cannot have caused it, measure how often bef
 test's own steps. Known ones:
 
 - Sound levels of sounds made of noise vary by 1 to 2 dB between runs (`scripts/sound-test.cjs`).
+- A seeded `Math.random` is not seeded for what three makes: each mesh, geometry, material and texture draws four numbers
+  for its id as it is made. A person made of one more mesh then drew its breath's phase (and its face's first blink) from
+  further along the dice, and the studio's fit measured a hem 5 mm further out with nothing about the hem changed. The
+  fit tool (`scripts/studio/fit.mjs`, `seeded`) now gives those id draws real random numbers and keeps its dice for the rest.
+- A "no long task" check on the main thread meets the garbage collector: a 30 to 40 ms pause lands in a random piece
+  of work about one run in three (a props kind made, copies set out, boxes made: never the same piece). It is told
+  apart by the heap: `detail-test.cjs` starts the browser with `--enable-precise-memory-info`, and a pause after which
+  `performance.memory.usedJSHeapSize` is smaller is the collector's (the wares page counts those and bounds them on
+  their own). Less garbage made in play makes them rarer; it does not make a timed check of one piece safe without it.
 - A check that reads the app's waiting reports after 60 s finds none: the app drops them at its 60 s send.
+- `shader-replay` Paint Run "read back 0, made ahead 0 of 0" after run 1 "noted 1" was not chance but the app: a Console
+  round started before the feed's still moment never opened its notes ([kept between launches](#what-is-kept-between-launches)).
+  Fixed 12-01. If it comes back, read the `unwatched` line the check prints.
 - The engine test scenes' timed run takes far longer when every frame is slow: that is the machine, not the scene.
 - "Async render pipeline creation failed" lines in look runs appear at random on main too.
 - The look compare's `bloom` scene, drawn on WebGPU after a dozen other scenes in one page, can measure a step before
@@ -658,3 +809,10 @@ test's own steps. Known ones:
   of Bunker Breakout's own materials that shows only now and then can first be drawn in the 1.5 s after the effect
   step (in one run another was built 5 s before the step). "recording summary" fails there every time ("not enough
   frames in play"). Both on main as well.
+- Android builds on GitHub (Google Play, APK, CodeQL's Java) failing with "Could not GET
+  'https://repo.maven.apache.org/...'. Received status code 429 from server: Too Many Requests": Maven Central
+  turning GitHub's shared runners away. The three share one Gradle cache, saved by whichever built first, so a release
+  build's own parts (lint's classpath) or CodeQL's plain `onnxruntime-android` are often fetched again. Since 11-24
+  each `./gradlew` there runs with `--init-script maven-mirror.init.gradle` (`android/`), which points every
+  `mavenCentral()` at Google's copy of Maven Central. A new Gradle call in a workflow needs it too. The "Deprecated
+  Gradle features ... incompatible with Gradle 9.0" line under a failure is only a warning, never the cause.

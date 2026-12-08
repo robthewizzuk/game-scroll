@@ -1,0 +1,80 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#000">
+<script type="module">
+// A city the generator fills (src/kit/city-wares.js, gs.city { wares: true }), for scripts/detail-test.cjs --page wares.
+// Two hillside districts with night markets, one after the other (seeds 23 and 24):
+// 1. Each sells its own things and its shops have their own names (plain data from its seed and style).
+// 2. Its wares made while the city runs (no picture drawn meanwhile, so only the main thread's own work is timed): the longest
+//    task the page ran while they were made, against the longest while the same city ran with nothing being made, and the
+//    longest step the wares took.
+// 3. Every thing made and set out: on every stall's four trays and on the shops' stands, each copy on its tray.
+// 4. On WebGPU, drawn with the street's other plain things (props-merge.js): the wares add no draws of their own.
+// 5. Pictures from the street: a market stall and a shop's stand under its sign, each district's.
+//   ?gpu  WebGPU   ?w=480&h=360
+import gs, { loadParts } from '../../src/gamescroll.js';
+import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
+import { districtWares } from '../../src/kit/city-wares.js';
+const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
+setGpuPick(GPU ? 'webgpu' : 'webgl');
+await loadParts();
+if (GPU && !await prepareGPU()) { window.result = { error: 'no WebGPU here' }; throw new Error(window.result.error); }
+const T = gs.THREE, HD = window.__hd, W = +(Q.get('w') || 480), H = +(Q.get('h') || 360), { City } = gs.city;
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+HD.force = +(Q.get('tier') ?? 2); HD.upscale = false; HD.grain = 0; HD.spread = false; HD.hold = false; HD.still = false;
+const out = {}, info = {}, checks = [];
+const check = (name, ok, note = '') => checks.push({ name, ok: !!ok, note: String(note) });
+// the longest task the page runs: a message posted to itself over and over, timed from one to the next
+// (a pause the collector took is told from the page's own work by the heap: smaller after it. performance.memory to the byte:
+// detail-test.cjs starts the browser with --enable-precise-memory-info. Those are counted and kept under a bound of their own)
+const heap = () => performance.memory?.usedJSHeapSize ?? 0;
+const longest = () => { const ch = new MessageChannel(); let last = performance.now(), h = heap(), most = 0, gc = 0, gcs = 0, on = true; ch.port1.onmessage = () => { const t = performance.now(), h1 = heap(), d = t - last; if (h1 < h && d > 20) { gc = Math.max(gc, d); gcs++; } else most = Math.max(most, d); last = t; h = h1; if (on) ch.port2.postMessage(0); }; ch.port2.postMessage(0); return { stop() { on = false; return { most, gc, gcs }; } }; };
+try {
+  const v = new gs.hd.HDView({ bg: '#9ab4d0', fog: .002, amb: .5, env: .5 }), c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true });
+  v.cam.fov = 60; v.cam.aspect = W / H; v.cam.near = .1; v.cam.far = 600; v.cam.updateProjectionMatrix();
+  const sun = gs.hd.sun('#fff2d8', 3, 50, [-.6, .7, .35]); v.scene.add(sun, sun.target); v.sun = sun;
+  const shot = async (key, n = 4) => { for (let i = 0; i < n; i++) { v.t = 0; v.shadowsDirty(); v.render(x, W, H); await nextFrame(); } out[key] = c.toDataURL('image/png'); };
+  const look = (from, at) => { v.cam.position.set(from.x, from.y, from.z); v.cam.lookAt(at.x, at.y, at.z); v.cam.updateMatrixWorld(); sun.follow?.(at.x, at.y, at.z); };
+  const plans = [];
+  // (as a game that sells wares does in make(): what makes them loaded while its card loads)
+  await (await import('../../src/kit/models/generate.js')).generate.load();
+  for (const seed of [23, 24]) {
+    const city = new City(v, { seed, blocks: 4, style: 'hillside', traffic: 0, people: 0, crowd: false, fleet: false, parked: false, sound: false, far: false, wares: true, night: 0 });
+    const W8 = city.wares, plan = W8.plan; plans.push(plan);
+    info['sells' + seed] = plan.trades.map(t => t.key + ': ' + t.words.join(', ')).join(' · ');
+    // 2. the city running with nothing made (the wares held back), then while its wares are made
+    // (each of the wares' own steps timed, a step the collector paused in told apart the same way)
+    const own = { most: 0, gc: 0 }, step0 = W8.step.bind(W8); W8.step = () => { const h = heap(), t = performance.now(), r = step0(), d = performance.now() - t; if (heap() < h && d > 8) own.gc = Math.max(own.gc, d); else own.most = Math.max(own.most, d); return r; };
+    const run = async (frames, making) => { const L = longest(); let n = 0; for (; n < frames && (!making || !W8.done); n++) { if (!making) W8.done = true; city.update(1 / 60, v.cam.position); if (!making) W8.done = false; await nextFrame(); } const r = L.stop(); return { most: +r.most.toFixed(1), gc: +r.gc.toFixed(1), gcs: r.gcs, frames: n }; };
+    look({ x: 0, y: 30, z: 0 }, { x: 0, y: 0, z: -1 });
+    const quiet = await run(90, false), t0 = performance.now(), making = await run(20000, true);
+    info['made' + seed] = { ...W8.info, ms: +W8.info.ms.toFixed(1), most: +W8.info.most.toFixed(1), ownMost: +own.most.toFixed(1), seconds: +((performance.now() - t0) / 1000).toFixed(1), longestTask: making.most, longestQuiet: quiet.most, collector: { most: making.gc, n: making.gcs, inStep: +own.gc.toFixed(1) }, failed: W8.failed ? String(W8.failed.message || W8.failed) : null };
+    check(`district ${seed}: its wares are made a piece a frame (its longest step and the page's longest task while they were made; the collector's pauses apart, under 60 ms)`, W8.done && !W8.failed && own.most < 8 && making.most < Math.max(50, quiet.most * 1.5) && making.gc < 60 && own.gc < 60, JSON.stringify(info['made' + seed]));
+    // 3. every thing set out, on its tray
+    const sp = W8.spots, words = new Set(sp.spots.map(s => s.word)), stalls = city.plan.buildings.reduce((a, b) => a + (b.stalls?.length || 0), 0);
+    // (each copy stands on its tray or stand: its height is the tray's or the stand's top over the ground there)
+    let off = 0; for (const k of W8.kinds) for (const q of city.props.kinds.get(k).items) if (q && !sp.spots.some(s => Math.abs(q.y - s.y) < 1e-4 && Math.hypot(q.x - s.x, q.z - s.z) < .7)) off++;
+    check(`district ${seed}: every thing it sells made and set out, on every stall's trays and the shops' stands`, W8.info.made === words.size && W8.info.copies > stalls * 4 && sp.stands.length > 0 && off === 0, JSON.stringify({ words: words.size, made: W8.info.made, copies: W8.info.copies, stalls, stands: sp.stands.length, off }));
+    // 4. drawn with the street's plain things (WebGPU)
+    if (GPU) {
+      const st0 = sp.spots[0]; look({ x: st0.x, y: st0.y + 3, z: st0.z + 6 }, st0); for (let i = 0; i < 6; i++) { v.t = 0; v.render(x, W, H); await nextFrame(); }
+      const fx = v._gpuChain && (await import('../../src/kit/props-merge.js')), why = []; let merged = 0;
+      for (const k of ['ware-stand', ...W8.kinds]) { const m = city.props.mesh(k); if (!m) continue; const w = fx.whyNot(m); if (w) why.push(k + ': ' + w); else merged++; }
+      const pools = [...(v.merged?.values() || [])].map(M => M.members?.length || 0);
+      info['merged' + seed] = { merged, notMerged: why.slice(0, 4), pools };
+      check(`district ${seed}: its wares are drawn with the street's other plain things (merged, no draws of their own)`, merged > 0 && !why.length, JSON.stringify(info['merged' + seed]));
+    }
+    // 5. pictures: a market stall from across the street, a shop's stand under its sign
+    const B = city.plan.buildings.find(b => b.stalls?.length), st = B.stalls[Math.min(2, B.stalls.length - 1)], fx = st.n > 0 ? st.z0 : st.z1, bx = st.n > 0 ? st.z1 : st.z0, out1 = Math.sign(bx - fx) || 1;
+    const mid = { x: (st.x0 + st.x1) / 2, y: st.y + 1, z: (st.z0 + st.z1) / 2 };
+    look({ x: mid.x - 1.2, y: st.y + 1.7, z: bx + out1 * 2.6 }, mid); await shot('stall-' + seed, 6);
+    const s = sp.stands[Math.min(3, sp.stands.length - 1)];
+    if (s) { look({ x: s.x + s.n[0] * 4.2, y: s.y + 1.7, z: s.z + s.n[1] * 4.2 }, { x: s.x, y: s.y + 1.9, z: s.z }); await shot('shop-' + seed, 6); }
+    city.dispose();
+  }
+  // 1. two districts: their own things and their own shop names
+  { const [a, b] = plans, wa = new Set(a.trades.flatMap(t => t.words)), wb = new Set(b.trades.flatMap(t => t.words)), same = [...wa].filter(w => wb.has(w)).length, names = a.names.filter(n => b.names.includes(n)).length;
+    const again = districtWares(23, 'hillside');
+    info.districts = { a: a.names.slice(0, 4), b: b.names.slice(0, 4), sharedThings: same, sharedNames: names };
+    check('two districts of one style sell mostly other things and share no shop name; the same seed gives the same', same <= wa.size / 2 && names === 0 && again.names.join() === a.names.join(), JSON.stringify(info.districts)); }
+  window.result = { out, info, checks };
+} catch (e) { window.result = { error: String(e?.stack || e), out, info, checks }; throw e; }
+</script>

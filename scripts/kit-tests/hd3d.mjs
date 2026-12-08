@@ -20,6 +20,34 @@ import assert from 'node:assert/strict';
   console.log('gs.hd effects that step down by their own cost ok');
 }
 
+// which of three's bounce light passes v.liveBounce asks for (hd3d.js liveBounceKind): 'traced' is the traced grid's alone
+{
+  const { liveBounceKind } = await import('../../src/kit/hd3d.js');
+  assert.equal(liveBounceKind(null), null); assert.equal(liveBounceKind(''), null);
+  assert.equal(liveBounceKind('screen'), 'screen'); assert.equal(liveBounceKind({ strength: 2 }), 'screen', 'an object with no kind is the screen\'s');
+  assert.equal(liveBounceKind('voxel'), 'voxel'); assert.equal(liveBounceKind({ kind: 'voxel', res: 32 }), 'voxel');
+  assert.equal(liveBounceKind('traced'), null, 'traced: no SSGI in its place where rays aren\'t traced, nor on top where they are');
+  assert.equal(liveBounceKind({ kind: 'traced', box: {}, spacing: .65 }), null);
+  // a stand-in a game names, drawn only where the traced grid isn't lit
+  const lb = { kind: 'traced', fallback: 'screen' };
+  assert.equal(liveBounceKind(lb), 'screen'); assert.equal(liveBounceKind(lb, false), 'screen'); assert.equal(liveBounceKind(lb, true), null, 'not on top of the traced light');
+  assert.equal(liveBounceKind({ kind: 'traced', fallback: 'voxel' }), 'voxel'); assert.equal(liveBounceKind({ kind: 'traced', fallback: 'traced' }), null);
+  assert.equal(liveBounceKind('screen', true), 'screen', 'a game that asked for the screen\'s has it either way');
+  // screen-space radiance cascades: asked outright, or as the traced grid's stand-in (phones, where rays aren't traced)
+  assert.equal(liveBounceKind('cascades'), 'cascades'); assert.equal(liveBounceKind({ kind: 'cascades', spacing: 12 }), 'cascades'); assert.equal(liveBounceKind('cascades', true), 'cascades');
+  assert.equal(liveBounceKind({ kind: 'traced', fallback: 'cascades' }), 'cascades'); assert.equal(liveBounceKind({ kind: 'traced', fallback: 'cascades' }, true), null);
+  console.log('gs.hd live bounce light: traced draws the screen\'s only as a named stand-in ok');
+}
+
+// reflections are only worked out while a marked thing is still shiny (hd3d.js anyShiny)
+{
+  const { anyShiny } = await import('../../src/kit/hd3d.js');
+  const a = { userData: { gsReflect: true } }, b = { userData: { gsReflect: false } };
+  assert.equal(anyShiny([]), false); assert.equal(anyShiny([b]), false, 'one a mirror has taken over is not');
+  assert.equal(anyShiny([b, a]), true); assert.equal(anyShiny([null, { userData: {} }]), false);
+  console.log('gs.hd reflections wait for something shiny ok');
+}
+
 // the chip's own times are checked against the time its frames took (hd3d.js chipFits): Apple's chips time each pass
 // from stage boundaries, so a chain of passes overlap and add up to more than the frames take
 {
@@ -120,6 +148,24 @@ import assert from 'node:assert/strict';
     assert.deepEqual(stepsRun([far, far, far, far], { cw: 1080, ch: 2340, tier: 2 }), ['', 'lvl 2', '', 'lvl 4'], 'a scene far over its frame: two steps at a time');
     assert.deepEqual(stepsRun([{ v: 'slow' }, { v: 'slow' }], { cw: 1080, ch: 2340, tier: 2 }), ['', 'lvl 2'], 'frames late and no chip times: two steps'); }
   assert.deepEqual(stepsRun([...Array(8).fill(fast), ...Array(8).fill(fast)], { cw: 2446, ch: 1848, tier: 2, lvl: 2, out: 1 }).filter(Boolean), ['lvl 1', 'lvl 0', 'out 0'], 'climbing back: the 3D\'s own pixels first, a fine step at a time, then the final picture');
+  // the budget governor (hd3d.js shed()): the world's own parts thin before the picture, by whose time holds the frames up
+  { const { pickShed, shed, HD: H } = await import('../../src/kit/hd3d.js');
+    const P = [{ name: 'people', kind: 'cpu', steps: 2, at: 0, cost: () => 1.2 }, { name: 'traffic', kind: 'cpu', steps: 2, at: 0, cost: () => 2 }, { name: 'lamps', kind: 'chip', steps: 2, at: 0 }, { name: 'rain', kind: 'both', steps: 1, at: 1 }];
+    assert.equal(pickShed(P, 'cpu').name, 'traffic', 'held up by the CPU: the CPU part that costs most');
+    assert.equal(pickShed(P, 'chip').name, 'lamps', 'held up by the chip: never a CPU part (rain is as thin as it goes)');
+    assert.equal(pickShed(P, null).name, 'traffic', 'the chip doesn\'t say: any part, the costliest');
+    assert.equal(pickShed([{ name: 'a', kind: 'chip', steps: 1, at: 0 }], 'cpu'), null, 'nothing fits');
+    assert.equal(pickShed([{ name: 'rain', kind: 'both', steps: 2, at: 0, cost: () => 0 }, { name: 'b', kind: 'both', steps: 1, at: 0 }], null).name, 'b', 'a part that costs nothing now (rain on a dry day) is passed over');
+    const sets = [], parts = [{ name: 'people', kind: 'cpu', steps: 2, set: k => sets.push('people ' + k), cost: () => 3 }, { name: 'lamps', kind: 'chip', steps: 1, set: k => sets.push('lamps ' + k) }];
+    const cpu = { ...slow, worst: 12 }, before = H.sheds.length;
+    assert.deepEqual(stepsRun([cpu, cpu, cpu, cpu, cpu, cpu], { cw: 2446, ch: 1848, tier: 2, sheds: parts }), ['', 'shed people', '', 'shed people', '', 'tier 1'], 'held up by the CPU: the people thin twice before the tier waits (where before the tier went at once)');
+    assert.deepEqual(sets, ['people 1', 'people 2'], 'each part told its step as it is taken');
+    assert.deepEqual(stepsRun([slow, slow, slow, slow], { cw: 2446, ch: 1848, tier: 2, sheds: parts }), ['', 'shed lamps', '', 'out 1'], 'held up by the chip: the far lamps before the picture, the people left as they are');
+    const back = stepsRun([cpu, cpu, cpu, cpu, ...Array(400).fill(fast)], { cw: 2446, ch: 1848, tier: 2, sheds: parts }).filter(Boolean);
+    assert.deepEqual(back.slice(0, 4), ['shed people', 'shed people', 'back people', 'back people'], 'fast again for a while: back, the last thinned first');
+    assert.equal(H.sheds.length, before, 'the test\'s parts gone again, the game\'s own back');
+    const h = shed('test part', { steps: 1, kind: 'chip' }); assert.ok(H.sheds.some(x => x.name === 'test part' && x.at === 0)); h.remove(); assert.ok(!H.sheds.some(x => x.name === 'test part'), 'remove() lets go'); }
+  console.log('gs.hd budget governor: the world thins before the picture ok');
   // Rob's folded Fold on medium (2026-11-15): every size step taken, the chip 13.1 ms a frame in the middle and 22 at its worst.
   // Low is wanted from the next round, and saved at once: a mission left mid-round starts on low next time
   { const sp = await import('../../src/kit/speed.js'), fold = { v: 'slow', g: 13.1, worst: 22.3, parts: { scene: 7.2, upscale: 1.8, skinning: 1.6, shadows: 1.2, show: .19 } };
@@ -138,4 +184,19 @@ import assert from 'node:assert/strict';
       assert.equal(sp.settledFor('kt-low30')?.fps, 30, 'on the lowest tier with every size step taken, 30 is the step left, and that one is kept');
     } finally { sp.speed.klass = k0; } }
   console.log('gs.hd frame sizes: the final picture follows the 3D, the 3D keeps a floor ok');
+}
+
+// lens starbursts (bloom.js starPlan): the iris's blades make the star, the spikes' tips run red
+{
+  const { starPlan, starGlsl, STAR } = await import('../../src/kit/bloom.js');
+  const spikes = n => { const p = starPlan(n); return p.L * 2; };
+  assert.ok(spikes(6) === 6 && spikes(8) === 8 && spikes(5) === 10 && spikes(7) === 14 && starPlan(0).N === 6, 'an even iris gives its blade count of spikes, an odd one twice as many');
+  for (const n of [5, 6, 7, 8, 12]) {
+    const p = starPlan(n), g = p.w.map(w => w[1]), last = p.w[p.w.length - 1], mid = g[Math.floor(g.length / 2)];
+    assert.ok(g.every((x, i) => !i || x < g[i - 1]) && g[0] <= STAR.peak && g[0] > STAR.peak / 4 && mid > g[0] / 20 && last[1] < g[0] / 50, `${n} blades: brightest at the root, still there half way out (falling as 1 / r, not gone in a few pixels), fading at the tip`);
+    assert.ok(p.L * 2 * p.T <= 96 + 1e-9 && last[0] > last[1] && last[1] > last[2], `${n} blades: at most 96 reads, red reaching furthest`);
+    assert.ok(p.f.every((f, i) => f > 0 && f <= 1 && (!i || f > p.f[i - 1])) && p.w[0][1] > last[1] * 20, 'taps outwards, brightest at the core');
+    assert.ok(/gl_FragColor/.test(starGlsl(p)) && (starGlsl(p).match(/texture2D/g) || []).length === p.L * 2 * p.T, 'the WebGL pass reads each tap once');
+  }
+  console.log('lens starbursts: spikes from the blades, red tips, 96 reads at most ok');
 }

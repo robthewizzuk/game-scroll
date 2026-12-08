@@ -41,6 +41,13 @@ await (await import('../../src/kit/models/field.js')).thinReady;   // the mesh s
   assert.ok(near.c.lv === 0 && far.c.lv === L0.length - 1 && L0[0].geo.instanceCount === 1 && L0[0].mesh.visible && !L0[1].mesh.visible, 'the near one at the finest level, the far one at the coarsest');
   assert.equal(crowd.info.triangles, L0[0].tris + L0[L0.length - 1].tris + K[1].levels[puss.c.lv].tris, 'info counts the triangles it sends');
   { const a = K[1].levels[puss.c.lv].a; assert.deepEqual([a[0], a[2], a[7], a[8], a[9]].map(n => +n.toFixed(3)), [1, -6, +(1.5 * K[1].size).toFixed(3), 1, 0], 'a member is its place, its size and its colour'); }
+  { // the levels after the edge-held ones are each drawn only for a member short enough that its surface moved under half a pixel
+    const held = L0.filter(l => l.px < Infinity); assert.ok(held.length >= 2 && held.every((l, i) => !i || (l.px < held[i - 1].px && l.tris < held[i - 1].tris)), 'coarser levels held to how tall a member may stand: ' + held.map(l => l.tris + ' tris to ' + l.px.toFixed(1) + ' px'));
+    const was = [far.x, far.z], used = new Set(); let bad = '';
+    for (let d = 400; d > 5; d /= 1.02) { far.x = 0; far.z = -d; crowd.update(0); used.add(far.c.lv); if (far.c.px > L0[far.c.lv].px) bad += ` ${d.toFixed(0)} m: ${far.c.px.toFixed(1)} px at a level held to ${L0[far.c.lv].px.toFixed(1)}`; }
+    assert.ok(!bad && held.every(l => used.has(L0.indexOf(l))), 'each held level is drawn, and only for members short enough' + bad);
+    [far.x, far.z] = was; crowd.update(0);
+  }
   crowd.lod = 0; crowd.update(0); assert.equal(far.c.lv, K[0].own[0], 'lod = 0: everyone at the figure\'s finest'); crowd.lod = null; crowd.update(0);
   // nothing moved: the shadow maps are not told to draw them again; a step tells them
   const said = L0[0].mesh.userData.gsMoved; crowd.update(0); assert.equal(L0[0].mesh.userData.gsMoved, said, 'a frame in which nobody moved says so');
@@ -85,4 +92,26 @@ await (await import('../../src/kit/models/field.js')).thinReady;   // the mesh s
     assert.ok(f2.lod === 2 && !f2.bones.foreL.parent.children.includes(f2.bones.foreL) && f0.lod === 0, 'and it is handed back at the level it was given'); c0.dispose(); c2.dispose(); }
   crowd.dispose(); assert.ok(scene.children.length === 0 && scene.userData.gsPosed.size === 0, 'dispose takes it out of the scene');
   console.log(`crowds: rows that are the figures' own poses (${worst.toExponential(1)} off at most), levels made between and after a figure's own, who is sent and how finely, strides, blends, a move that plays once, rays, growing ok`);
+}
+
+// wear: other colours over a figure's garments, a member at a time. A figure that says which garment each point is of (userData.wear, wearOwn, as
+// gs.models.human's do) has those points' colours sent as their shade of the garment's colour, the garment in the bone list's spare bytes, and
+// each member's colours (its figure's own where it wears none) packed one a float as the shader reads them
+{
+  const THREE = await import('three'), { Crowd } = await import('../../src/kit/props.js'), { person } = await import('../../src/kit/poses.js');
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(40, 16 / 9, .1, 400); cam.position.set(0, 1.6, 6); cam.lookAt(0, 1, 0);
+  const man = person({ hair: null }), meshes = (man.lods || [man.mesh]).filter(Boolean);
+  const own = [[.5, .25, .1], [.04, .06, .1], null, [.8, .8, .8], null];
+  for (const m of meshes) { const g = m.geometry, n = g.attributes.position.count, W = new Uint8Array(n), C = new Float32Array(n * 3); for (let i = 0; i < n; i++) { W[i] = i % 3 === 0 ? 1 : i % 3 === 1 ? 2 : 0; const c = own[W[i] - 1] || [.3, .3, .3]; C.set(c.map(v => v * .7), i * 3); } g.setAttribute('color', new THREE.BufferAttribute(C, 3)); g.userData.wear = W; g.userData.wearOwn = own; }
+  const crowd = new Crowd({ scene, cam }, { of: [man], moves: ['idle'] }), lv = crowd.kinds[0].levels[0], G = lv.geo, sc = G.attributes.color, part = G.attributes.gsPart;
+  let bad = 0; for (let i = 0; i < sc.count; i++) { const w = part.getX(i), want = w ? .7 : .3 * .7; if (w !== [1, 2, 0][i % 3]) bad++; if (Math.abs(sc.getX(i) - want) > 1e-5) bad++; }
+  assert.equal(bad, 0, 'the crowd\'s colours of a garment are its shade of it, and each point knows its garment');
+  assert.ok(G.attributes.gsSkinI.data === part.data && part.data.stride === 12, 'the garment rides in the bone list (WebGPU takes eight lists a shape at most)');
+  const a = crowd.add({ x: 0, z: 0 }), b = crowd.add({ x: 1, z: 0, wear: ['#ffffff', null, '#ff0000', '#000000', 'grey'] });
+  crowd.update(0);
+  const A = lv.a, S = 24, hex = c => 1 + new THREE.Color().setRGB(...c).getHex(), row = i => [A[i * S + 20], A[i * S + 21], A[i * S + 22], A[i * S + 23], A[i * S + 11]];
+  assert.deepEqual(row(0), [hex(own[0]), hex(own[1]), 0, hex(own[3]), 0], 'a member who wears nothing else: its figure\'s own colours (none for what it has none of)');
+  assert.deepEqual(row(1), [1 + 0xffffff, hex(own[1]), 0, 1, 0], 'a member\'s own colours, the figure\'s where it leaves a garment, nothing for garments the figure has none of');
+  b.wear = [null, '#00ff00']; crowd.update(0); assert.equal(row(1)[1], 1 + 0x00ff00, 'a new wear is worked out again');
+  crowd.dispose();
 }

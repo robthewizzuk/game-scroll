@@ -17,10 +17,12 @@
 //     nothing at its edges, so there is no line where it ends.
 // Measured against the reflections: a ray of this costs about what one of theirs does (one ray and one shadow ray);
 // the default grid sends 6,144 a frame against up to 325,000 for reflections on a Fold at high quality.
+// Past the grid, its rays take the light that has bounced on from the light cache for the whole world (computers,
+// hd3d-gpu-cache.js), so a room's light comes in from the sunlit street outside it as well.
 // Kit use only (hd3d.js makes the grid and decides when; this file loads with the ray tracing part).
 import { RenderTarget, HalfFloatType, FloatType, RGBAFormat, NearestFilter, NodeMaterial, QuadMesh, RendererUtils, Vector3, Matrix3 } from 'three/webgpu';
 import { Fn, uniform, texture, textureStore, pmremTexture, vec3, vec4, ivec2, ivec3, int, float, If, Loop, select, screenCoordinate, instanceIndex, getShIrradianceAt, array, max, min, clamp, sqrt, cos, sin, smoothstep, abs, dot, mix } from 'three/tsl';
-import { hitShader } from './hd3d-gpu-trace.js';
+import { hitShader, skyAround } from './hd3d-gpu-trace.js';
 import { ORIGIN } from './origin.js';
 
 const ORG = uniform(ORIGIN);
@@ -34,6 +36,8 @@ const Y = d => [0.282095, d.y.mul(0.488603), d.z.mul(0.488603), d.x.mul(0.488603
   d.z.mul(d.z).mul(3).sub(1).mul(0.315392), d.x.mul(d.z).mul(1.092548), d.x.mul(d.x).sub(d.y.mul(d.y)).mul(0.546274)].map(v => typeof v === 'number' ? float(v) : v);
 let RS;
 const Q = new QuadMesh();
+/** Bounce rays sorted by their way (below); off: laid out a probe's rays side by side, as before (tests, to compare). */
+export const SORT = { on: true };
 
 export class TracedBounce {
   /** grid: the LightProbeGrid with a bounceAtlas picture; rays: a probe's rays a batch; batch: probes a frame. */
@@ -59,18 +63,37 @@ export class TracedBounce {
     const cell = p => ivec3(p.mod(nx), p.div(nx * nz), p.div(nx).mod(nz));   // (x, y, z: the order three's bake keeps)
     const index = c => c.x.add(c.z.mul(nx)).add(c.y.mul(nx * nz));
     const fib = i => { const z = float(1).sub(float(i).mul(2).add(1).div(R)), s = sqrt(max(float(1).sub(z.mul(z)), 0)), a = float(i).mul(GOLDEN); return U.rot.mul(vec3(s.mul(cos(a)), z, s.mul(sin(a)))).normalize(); };
-    // the bounce light the grid holds at a spot (the nearest probe's), for light that goes on bouncing
-    const held = (Pw, n) => {
+    // the bounce light the grid holds at a spot (the nearest probe's), for light that goes on bouncing; past the grid, the
+    // light cache's for the whole world where it runs (hd3d-gpu-cache.js: not on moving things, which don't keep it)
+    const cache = tr.cache || null;
+    const held = (Pw, n, still) => {
       const g = Pw.sub(U.min).div(U.sp).sub(.5), c = ivec3(clamp(g.add(.5).floor(), vec3(0), vec3(nx - 1, ny - 1, nz - 1))), p = index(c);
       const inGrid = g.x.greaterThan(-1).and(g.y.greaterThan(-1)).and(g.z.greaterThan(-1)).and(g.x.lessThan(nx)).and(g.y.lessThan(ny)).and(g.z.lessThan(nz));
       const sh = array(Array.from({ length: 9 }, (_, k) => prevN.load(ivec2(k, p)).rgb));
-      return select(inGrid.and(prevN.load(ivec2(1, p)).a.lessThan(INSIDE)), getShIrradianceAt(n, sh).max(vec3(0)), vec3(0));
+      const own = select(inGrid.and(prevN.load(ivec2(1, p)).a.lessThan(INSIDE)), getShIrradianceAt(n, sh).max(vec3(0)), vec3(0));
+      if (!cache) return own;
+      const out = own.toVar();
+      // (the table holds all the light round a spot, the sky's too: the grid's is what bounced off other things, the light
+      // over the sky's that every material has)
+      If(inGrid.not().and(still), () => { const e = cache.read(Pw, n); out.assign(max(e.rgb.sub(skyAround(L, envAt, n)), 0).mul(e.a)); });
+      return out;
     };
     // a ray from each probe of this frame's batch: rgb what it brings (the light leaving what it hit), a how bright that is
     // without the light the grid already held (lit straight from the sun, the sky and the lamps), -1 where it met a back
+    // Rays sorted by their way (our take on the newest chips' sorting of rays before they are traced and shaded, which WebGPU
+    // can't reach): the chip runs a picture's pixels in groups (32 or 64 together, a small square of the picture), and a group
+    // goes as slowly as its slowest pixel. A ray a pixel, laid out as a probe's rays side by side, put 8 ways out of a probe
+    // in a group, each down its own branch of the trees. So each 8 x 8 square of the picture holds rays going the SAME way
+    // from 64 probes in a row of the batch (neighbours in the grid, so they start near each other and walk the same
+    // branches): the n-th pixel of the picture, counted square by square, is ray n / B of probe n % B. Where the picture
+    // isn't in whole squares, as it was. (HD.bounceSort = false: as it was, to compare)
+    const sq = SORT.on && R % 8 === 0 && B % 8 === 0, sw = R / 8;
+    this.sorted = sq;
+    const rayOf = (x, y) => { const n = y.shiftRight(3).mul(sw).add(x.shiftRight(3)).mul(64).add(y.bitAnd(7).mul(8)).add(x.bitAnd(7)); return [n.div(B), n.mod(B)]; };
+    this.pixOf = (i, b) => { if (!sq) return ivec2(i, b); const n = i.mul(B).add(b), q = n.shiftRight(6), k = n.bitAnd(63); return ivec2(q.mod(sw).mul(8).add(k.bitAnd(7)), q.div(sw).mul(8).add(k.shiftRight(3))); };
     this.traceMat = new NodeMaterial(); this.traceMat.name = 'Bounce rays';
     this.traceMat.outputNode = Fn(() => {
-      const i = int(screenCoordinate.x), b = int(screenCoordinate.y), p = U.start.add(b).mod(N), c = cell(p);
+      const [i, b] = sq ? rayOf(int(screenCoordinate.x), int(screenCoordinate.y)) : [int(screenCoordinate.x), int(screenCoordinate.y)], p = U.start.add(b).mod(N), c = cell(p);
       const Pw = U.min.add(vec3(c).add(.5).mul(U.sp)).toVar(), rd = fib(i).toVar();
       const H = S.hit(Pw, rd, L.far).toVar(), hn = H.element(int(0)), hl = H.element(int(1)), did = H.element(int(2)).w.greaterThan(.5), back = H.element(int(3)).x.lessThan(0);
       const out = vec4(0).toVar();
@@ -78,7 +101,7 @@ export class TracedBounce {
         const Q = Pw.add(rd.mul(hn.w)).toVar();
         // (shade takes a spot where the drawing has it; held one in the world's own numbers)
         const lit = shade(Q.sub(ORG), hn.xyz, hl.xyz, hl.w, rd).toVar();
-        out.assign(vec4(lit.add(hl.xyz.mul(held(Q.add(hn.xyz.mul(.05)), hn.xyz)).mul(1 / Math.PI)), dot(lit, vec3(.2126, .7152, .0722))));
+        out.assign(vec4(lit.add(hl.xyz.mul(held(Q.add(hn.xyz.mul(.05)), hn.xyz, H.element(int(3)).y.lessThan(.5))).mul(1 / Math.PI)), dot(lit, vec3(.2126, .7152, .0722))));
       });
       return out;
     })();
@@ -93,7 +116,7 @@ export class TracedBounce {
       If(b.lessThan(B), () => {
         const sum = vec3(0).toVar(), lit = float(0).toVar(), lit2 = float(0).toVar(), backs = float(0).toVar();
         Loop(R, ({ i }) => {
-          const s = raysN.load(ivec2(i, b)), l = max(s.a, 0);
+          const s = raysN.load(this.pixOf(int(i), b)), l = max(s.a, 0);
           sum.addAssign(s.rgb.mul(array(Y(fib(i))).element(k))); lit.addAssign(l); lit2.addAssign(l.mul(l)); backs.addAssign(select(s.a.lessThan(-.5), float(1), float(0)));
         });
         // (light that has changed a lot since, a sun gone in or a lamp switched on, is taken up at once, not over many batches:
@@ -144,7 +167,7 @@ export class TracedBounce {
       k.gsPart = 'bounce light';
       return k;
     });
-    this.prevN = prevN; this.gen = tr.gen; this.trial = 6;
+    this.prevN = prevN; this.gen = tr.gen; this.cacheId = cache?.id || 0; this.trial = 6;
   }
   /**
    * Once a frame, after the tracer's frame (its lists and lights this frame's). box: where the grid stands in the
@@ -154,7 +177,7 @@ export class TracedBounce {
   frame(tr, min, sp, shift, env) {
     if (this.failed || !tr?.ready || !env) return false;
     this.envTex = env;
-    if (this.gen !== tr.gen || !this.traceMat) this.build(tr);
+    if (this.gen !== tr.gen || !this.traceMat || this.cacheId !== (tr.cache?.id || 0)) this.build(tr);
     for (const n of this.envs) if (n.value !== env) n.value = env;
     const U = this.U, r = this.r;
     U.min.value.copy(min); U.sp.value.copy(sp); U.start.value = this.start; U.fresh.value = this.fresh ? 1 : 0;

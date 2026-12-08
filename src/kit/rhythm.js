@@ -140,3 +140,5 @@ export class Calibrate {
     return this;
   }
 }
+
+export { parseLrc, lineAt } from './lrc.js';

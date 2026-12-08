@@ -709,8 +709,8 @@ async function scenes(b) {
       after: { stage: !!document.querySelector('.tour-stage'), touring: document.body.classList.contains('touring'), force: window.__hd.force, active: __gs.active?.def.id, loading: !!__gs.active?.loading, awake: __gs.awake.on, msg: !!document.querySelector('.feed-msg') } };
   });
   const sby = Object.fromEntries(sc.scenes.map(s => [s.key, s])), M = (k, m) => sby[k]?.modes.find(x => x.key === m) || {};
-  check(sc.scenes.length === 22 && sc.scenes.every(s => !s.error && s.modes.length >= 2 && s.modes.every(m => m.frames > 3 && m.tris > 0)) && !sc.stopped,
-    'the engine test scenes fly through a valley, a forest, a village, a town, a square, a field, a yard, along a cliff, down a lane, a hall, a parade, a line-up, faces close up, a street, a street at night, parked cars, the ground and walls, a café by a square under a low sun, a skyline, a coast, a works yard at dusk and an open city, each with its system off and then on', JSON.stringify(sc.scenes));
+  check(sc.scenes.length === 23 && sc.scenes.every(s => !s.error && s.modes.length >= 2 && s.modes.every(m => m.frames > 3 && m.tris > 0)) && !sc.stopped,
+    'the engine test scenes fly through a valley, a forest, a village, a town, a square, a field, a yard, along a cliff, down a lane, a hall, a parade, a line-up, faces close up, a street, a street at night, parked cars, the ground and walls, a café by a square under a low sun, a skyline, a coast, a works yard at dusk, an open city and a grove, each with its system off and then on', JSON.stringify(sc.scenes));
   // the hall: walked with no reflections and with the ones the picture has (ray traced too where it is drawn with WebGPU; WebGL at this quality has none, and says so)
   check(M('hall', 'none').frames > 3 && (M('hall', 'traced').frames ? /^traced copy [\d,]+ triangles \([\d,]+ before simplifying\) of \d+ things, 3 of them moving, /.test(M('hall', 'traced').tell) : M('hall', 'screen').backend === 'webgl' && M('hall', 'screen').tell === 'this quality draws no reflections here')
     && /\nHALL · ray traced reflections · a polished hall of 6 pillars and figures, [\d,]+ triangles, with 3 things moving · made in /.test(sc.text) && /\n  = (from the screen against no reflections|reflections from the screen against none): /.test(sc.text),
@@ -803,8 +803,12 @@ async function scenes(b) {
     'the works yard is drawn with effects that light nothing and then with fire, sparks and blasts that light it', JSON.stringify(sby.embers));
   // the open city: everything an open-city game asks for at once, each system's time a frame and the city's memory told
   const ocDay = M('opencity', 'day').tell || '', ocChase = M('opencity', 'chase').tell || '', ocMetro = M('opencity', 'metro').tell || '', ocMade = /(\d+) of 4 districts made/.exec(ocMetro);
-  check(/^the city's code [\d.]+ ms · sky [\d.]+ ms · \d+ of \d+ city chunks built, \d+ let go · meshes [\d.]+ MB/.test(ocDay) && /rain and wet [\d.]+ ms · physics [\d.]+ ms \(\d+ hits\)/.test(ocChase) && ocMade && +ocMade[1] >= 2 && !/rain/.test(ocMetro) && /the way [\d,]+ m to go, worked out \d+ times/.test(ocMetro),
+  check(/^the city's code [\d.]+ ms, at most [\d.]+ in a frame · sky [\d.]+ ms · \d+ of \d+ city chunks built, \d+ let go · meshes [\d.]+ MB/.test(ocDay) && /rain and wet [\d.]+ ms · physics [\d.]+ ms \(\d+ hits\)/.test(ocChase) && ocMade && +ocMade[1] >= 2 && !/rain/.test(ocMetro) && /the way [\d,]+ m to go, worked out \d+ times/.test(ocMetro),
     'the open city is driven through at midday, at night in the rain, in a chase and across a whole city of districts, each made as the drive comes near, with the way shown, and says what each system took and what the city holds', JSON.stringify({ ocDay, ocChase, ocMetro }));
+  // the open city's street brawl: fights at a crossing at night in the rain, a ring watching, the fights' and the people's time told
+  const ocBrawl = M('opencity', 'brawl').tell || '';
+  check(/rain and wet [\d.]+ ms · the fights [\d.]+ ms \([\d,]+ blows landed, [\d,]+ blocked, [\d,]+ falls\) · \d+ people posed in [\d.]+ ms/.test(ocBrawl) && /\n  = a street brawl against the drive alone: /.test(sc.text),
+    'the open city stops at a crossing for a street brawl at night in the rain, with a ring of people watching, and says what the fights and the people took', ocBrawl);
   const made = /^(\d+) surfaces made of ([\d,]+) triangles$/.exec(M('village', 'on').note);
   check(made && +made[1] >= 3 && +made[2].replace(/,/g, '') > 100000 && M('village', 'on').build > 0, 'the village\'s walls and roofs are made into real triangles before its second run', JSON.stringify(sby.village));
   check(sc.seen.stage && sc.seen.cards === 0 && sc.seen.awake && sc.seen.force === (/ low class/.test(sc.text) ? 1 : 2) && sc.steps.some(t => /Valley: making the scene$/.test(t)) && sc.steps.some(t => /Forest · detail levels: getting ready$/.test(t)),
@@ -840,6 +844,19 @@ async function scenes(b) {
     && gl.text.includes('\n  = of GSSR as games have it: the sharp history read 20% · the flicker hold 10% · Qualcomm\'s SGSR 2 as it was would be 50%')
     && !/the same triangles|chip time/.test(gl.text) && /\n  = GSSR's parts: not compared \(this phone does not tell the chip's time by pass/.test(gl.blind),
     'GSSR\'s runs are set against each other by their passes\' share of the passes that stay the same, and each part is told as a share of GSSR', JSON.stringify(gl));
+  if (process.env.SHOTS) require('fs').writeFileSync(process.env.SHOTS + '/scenes-report.txt', sc.text);
+  await q.done();
+}
+
+/* ---------- the engine test scenes one at a time: a scene alone, ray tracing alone, the hair alone and GSSR's runs (a job of its own on GitHub, beside the tour) ---------- */
+async function scenesAlone(b) {
+  console.log('\nEngine test scenes, one at a time');
+  const q = await open(b, { width: 240, height: 320, dpr: 1 });
+  await q.game('bunker-breakout');
+  // the village flown once alone first, on the small screen, as the full tour does before it in the same app: its surfaces are made
+  // in that run and kept for the timed one below
+  const warm = await q.evaluate(async () => { const r = await __gs.tour({ scenes: true, seconds: 1, size: .1, only: ['village'] }); const on = r.scenes[0]?.modes.find(m => m.key === 'on'); return { n: r.scenes.length, error: r.scenes[0]?.error || null, note: on?.note || '', build: on?.build == null ? null : Math.round(on.build), made: on?.made == null ? null : Math.round(on.made) }; });
+  check(warm.n === 1 && !warm.error && /^\d+ surfaces made of [\d,]+ triangles$/.test(warm.note), 'the village alone makes its walls and roofs into real triangles', JSON.stringify(warm));
   // one scene alone, on a bigger screen: in a picture that small a brick's depth is under a pixel, and a surface is then drawn as flat as before.
   // Each of its timed frames is held up for over half a second, which is what a slow build machine's are at this size. They are frames
   // all the same: they used to be taken for the phone having gone to another app, the run's clock stood still, and this step ran for
@@ -854,16 +871,20 @@ async function scenes(b) {
       onStep(s) { clearTimeout(guard); if (s.what === '0 s') { plays.push(0); guard = setTimeout(() => { signal.stop = true; }, 60000); } },
       onPlay() { hold(520); if (++plays[plays.length - 1] === 1 && plays.length === 1) setTimeout(away); } });
     clearTimeout(guard); await new Promise(r => setTimeout(r, 400));
-    return { n: res.scenes.length, stopped: res.stopped, error: res.scenes[0].error, plays, modes: res.scenes[0].modes.map(m => ({ key: m.key, tris: Math.round(m.tris), build: m.build == null ? null : Math.round(m.build), shown: m.ow + ' x ' + m.oh, frames: m.frames, longest: Math.round(m.worst) })), active: __gs.active?.def.id };
+    return { n: res.scenes.length, stopped: res.stopped, error: res.scenes[0].error, plays, modes: res.scenes[0].modes.map(m => ({ key: m.key, tris: Math.round(m.tris), build: m.build == null ? null : Math.round(m.build), made: m.made == null ? null : Math.round(m.made), shown: m.ow + ' x ' + m.oh, frames: m.frames, longest: Math.round(m.worst) })), active: __gs.active?.def.id };
   });
-  check(one.n === 1 && !one.error && one.modes[1]?.tris > one.modes[0]?.tris * 1.5 && one.modes[1].build < 8000 && one.active === 'bunker-breakout',
-    'one scene can be run alone; close to, the village draws more triangles for its surfaces, which were kept from the first run', JSON.stringify(one));
+  // (kept: made in well under the time the first run took to make them, on the same machine. A time of its own, 8 s, failed on GitHub
+  // machines three times slower than the build machine, 2026-11-29: 8.0 s kept there against 1.9 s kept and 5.5 s made here. Set against
+  // the whole wait, which ends with the frames the view takes to show the surfaces, it failed there too, 2026-12-01: those frames are
+  // drawn on the big screen, two seconds each there, and the kept run's three of them came to 6.0 s against 6.2 s made on the small one.
+  // So only the making is compared: one frame when kept, 0.9 s against 5.4 s made here)
+  check(one.n === 1 && !one.error && one.modes[1]?.tris > one.modes[0]?.tris * 1.5 && warm.made > 0 && one.modes[1].made < warm.made * .75 && one.active === 'bunker-breakout',
+    'one scene can be run alone; close to, the village draws more triangles for its surfaces, which were kept from the first run', JSON.stringify({ ...one, warm }));
   check(!one.stopped && one.modes.length === 2 && one.modes.every(m => m.frames >= 1 && m.longest > 500),
     'a frame that takes over half a second is timed as a frame, and the run still ends by the clock', JSON.stringify(one));
   // (a run times every frame after its first: one fewer where the phone was away)
   check(one.modes[0]?.frames === one.plays[0] - 2 && one.modes[1]?.frames === one.plays[1] - 1,
     'time spent in another app in the middle of a run is nobody\'s frame', JSON.stringify(one));
-  if (process.env.SHOTS) require('fs').writeFileSync(process.env.SHOTS + '/scenes-report.txt', sc.text);
   // ray tracing alone: only the hall, flown as in the engine test scenes; drawn with WebGL it has no ray traced run, and the report says so
   // (back on the small screen: at 720 x 960 the software renderer draws a frame in a quarter of a second)
   await q.setViewportSize({ width: 240, height: 320 }); await q.waitForTimeout(400);
@@ -873,7 +894,9 @@ async function scenes(b) {
     && /^Game Scroll engine test scenes, ray tracing · /.test(rt.text) && /\nHALL · ray traced reflections · a polished hall of 6 pillars and figures, /.test(rt.text) && /\n  = (from the screen against no reflections|reflections from the screen against none): /.test(rt.text) && rt.active === 'bunker-breakout',
     'ray tracing alone flies only the hall, with the engine test scenes\' report', JSON.stringify(rt));
   // the hair alone: four runs, no strands then a quarter, half and all of them, compared against none; the strand share is put back after
-  const hr = await q.evaluate(async () => { const r = await __gs.tour({ scenes: true, hair: true, seconds: 1.5, size: .1 }); const gs = (await __gs.gs()).default; return { keys: r.scenes.map(s => s.key), modes: r.scenes[0]?.modes.map(m => m.key + ':' + m.frames), error: r.scenes[0]?.error, text: r.text, share: gs.hd?.HD?.strandShare ?? null }; });
+  // (3 s a run: the hair scene draws at about 1 fps in software, and a run flies on to four times its time for its first frames: from
+  // 1.5 s that held 3 frames on a GitHub machine drawing one in 2.25 s, 2026-11-29)
+  const hr = await q.evaluate(async () => { const r = await __gs.tour({ scenes: true, hair: true, seconds: 3, size: .1 }); const gs = (await __gs.gs()).default; return { keys: r.scenes.map(s => s.key), modes: r.scenes[0]?.modes.map(m => m.key + ':' + m.frames), error: r.scenes[0]?.error, text: r.text, share: gs.hd?.HD?.strandShare ?? null }; });
   check(hr.keys.join() === 'hair' && !hr.error && hr.modes.length === 4 && hr.modes.every(m => +m.split(':')[1] > 3) && /^Game Scroll engine test scenes, hair · /.test(hr.text) && /\nHAIR · grown hair close up: /.test(hr.text)
     && /\n  = all the strands against none: /.test(hr.text) && hr.share == null,
     'the hair alone flies only the hair scene, four ways, with the engine test scenes\' report', JSON.stringify({ ...hr, text: hr.text.slice(0, 1500) }));
@@ -1424,7 +1447,7 @@ async function updates(b) {
 (async () => {
   const server = await (await import('vite')).preview({ preview: { port: 4184 } });
   const b = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), only = process.argv.slice(2);
-  const parts = { awake, touch, pixels, music, saves, fonts, looks, tour, scenes, loading, ready, asleep, oldweb, reports, qa, updates };
+  const parts = { awake, touch, pixels, music, saves, fonts, looks, tour, scenes, 'scenes-alone': scenesAlone, loading, ready, asleep, oldweb, reports, qa, updates };
   const unknown = only.map(n => n.replace(/^-/, '')).filter(n => !parts[n]);
   if (unknown.length) { console.log(`no part called ${unknown.join(', ')}: the parts are ${Object.keys(parts).join(', ')}`); process.exit(1); }
   const want = only.filter(n => !n.startsWith('-')), skip = only.filter(n => n.startsWith('-')).map(n => n.slice(1));

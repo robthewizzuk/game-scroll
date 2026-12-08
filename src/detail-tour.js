@@ -52,6 +52,8 @@ function scriptIn(t0, t1) {
 const TRACE_SCENES = ['hall'];
 // the hair alone, its strands at each share a tier draws (the tour's "Hair only"): not one of the engine test scenes
 const HAIR_SCENES = ['hair'];
+// (scenes that prove one thing, flown by name only: node scripts/scene-probe.cjs --q "scene=stick&mode=side")
+const PROOF_SCENES = ['stick'];
 // The scenes GSSR is timed in: thin leaves, and houses with shadows (Rob's Fold, 2026-11-22: the upscale 5.3 of the
 // forest's 12.6 ms and 6.4 of the town's 15.6).
 const GSSR_SCENES = ['forest', 'town'];
@@ -76,7 +78,7 @@ const GSSR_HD = ['gssrNet', 'sgsrFsr', 'sgsrTune', 'upscale'];
  */
 export async function runScenes(driver, { seconds = 20, size = 1, only = null, onStep = null, onPlay = null, signal = {}, traced = false, gssr = false, hair = false } = {}) {
   gssr = !!gssr; hair = !!hair && !gssr; traced = !!traced && !gssr && !hair;
-  const t0 = Date.now(), list = SCENES.filter(s => only ? only.includes(s[0]) : gssr ? GSSR_SCENES.includes(s[0]) : hair ? HAIR_SCENES.includes(s[0]) : traced ? TRACE_SCENES.includes(s[0]) : !HAIR_SCENES.includes(s[0])), stopped = () => !!signal.stop;
+  const t0 = Date.now(), list = SCENES.filter(s => only ? only.includes(s[0]) : gssr ? GSSR_SCENES.includes(s[0]) : hair ? HAIR_SCENES.includes(s[0]) : traced ? TRACE_SCENES.includes(s[0]) : !HAIR_SCENES.includes(s[0]) && !PROOF_SCENES.includes(s[0])), stopped = () => !!signal.stop;
   const out = { kind: 'scenes', traced, gssr, hair, at: new Date().toISOString(), seconds, size, asked: list.length, scenes: [], stopped: false };
   out.phone = await phone(); out.powerBefore = powerNow();
   await loadParts(['hd', 'props', 'models', 'poses', 'outdoors', 'sky', 'gas', 'city', 'fx3d', 'THREE']);
@@ -179,7 +181,7 @@ export async function runScenes(driver, { seconds = 20, size = 1, only = null, o
           const e = sys ? {} : (sys = S.modes[S.modes.length - 1], await sys.enter(d) || {});
           hdBack(); Object.assign(HD, g.hd);
           return { build: e.build ?? null, note: e.note };
-        } })) : S.modes;
+        } })) : S.modes.filter(m => !m.proof || only);   // (a mode that proves one thing is flown by name: scene-probe, or only)
         for (const m of modes) {
           if (stopped()) break;
           say(m.name, 'getting ready');
@@ -194,7 +196,7 @@ export async function runScenes(driver, { seconds = 20, size = 1, only = null, o
           // (a graphics chip lost in the run, and its new one still on its way: waited for and drawn on, so what the run says last is how it ended)
           if (gpuLosses().n > lost0) { for (const t1 = performance.now(); gpuLosses().mending && performance.now() - t1 < 20000 && !stopped();) await frame(); for (let i = 0; i < 8 && !stopped(); i++) { S.path(seconds, S.v.cam); await draw(); } }
           const L = gpuLosses(), lost = L.n - lost0;
-          res.modes.push({ key: m.key, name: m.name, rate: m.rate || 0, build: e.build ?? null, note: e.note || '', tell: S.tell() || '', uncounted: !!S.uncounted?.(), lost, lostLast: lost ? L.last : null, ...run });
+          res.modes.push({ key: m.key, name: m.name, rate: m.rate || 0, build: e.build ?? null, made: e.made ?? null, note: e.note || '', tell: S.tell() || '', uncounted: !!S.uncounted?.(), lost, lostLast: lost ? L.last : null, ...run });
           done++;
         }
       } catch (e) { if (e !== STOP) { res.error = String(e?.stack || e?.message || e).split('\n').slice(0, 2).join(' '); console.error('engine test scene', key, e); } }

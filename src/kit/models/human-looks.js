@@ -60,7 +60,7 @@ export class Looks {
   // the person's meshes that carry points to move: its own copies of their geometry, the sculpted points kept
   meshes() {
     if (this.parts) return this.parts;
-    const P = this.p, list = [...(P.lods || []), P.shadowBody, P.wet, P.eyeShadow, ...(P.strips || []), ...(P.hair?.shells || [])].filter(Boolean), own = new Map();
+    const P = this.p, list = [...(P.lods || []), P.near, P.shadowBody, P.wet, P.eyeShadow, ...(P.strips || []), ...(P.hair?.shells || [])].filter(Boolean), own = new Map();
     const skel = P.mesh.skeleton, names = skel.bones.map(b => b.name), at = skel.boneInverses.map(m => new Vector3().setFromMatrixPosition(new Matrix4().copy(m).invert()));
     this.names = names; this.boneAt = at;
     this.parts = [];
@@ -76,21 +76,23 @@ export class Looks {
         for (let i = 0; i < p0.count; i++) { P0[i * 3] = p0.getX(i); P0[i * 3 + 1] = p0.getY(i); P0[i * 3 + 2] = p0.getZ(i); }
         g.setAttribute('position', new BufferAttribute(P0.slice(), 3));
         const hairAll = (P.strips || []).includes(m) || (P.hair?.shells || []).includes(m);
-        own.set(src, g); this.parts.push({ g, P0, D: {}, head: m === P.wet || m === P.eyeShadow || hairAll, hair: hairAll ? 'all' : (P.lods || []).includes(m) ? (P.lods || []).indexOf(m) : null });
+        own.set(src, g); this.parts.push({ g, P0, D: {}, head: m === P.wet || m === P.eyeShadow || hairAll, hair: hairAll ? 'all' : m === P.near ? 'near' : (P.lods || []).includes(m) ? (P.lods || []).indexOf(m) : null });
       }
       m.geometry = g;
     }
-    // which points are hair (they grey and take the hair's colour): the close level's hair and hairs (its sixth and seventh materials),
+    // which points are hair (they grey and take the hair's colour): the close level's hair and hairs (its sixth and seventh materials, and the hair's solid body, its tenth),
     // and the same points on the coarser levels (found by where they are)
     const L0 = this.parts.find(q => q.hair === 0);
     if (L0) {
       const g = L0.g, I = g.index.array, n = g.attributes.position.count, mask = new Uint8Array(n), keys = new Set(), key = (A, i) => A[i * 3].toFixed(5) + ',' + A[i * 3 + 1].toFixed(5) + ',' + A[i * 3 + 2].toFixed(5);
-      for (const gr of g.groups) if (gr.materialIndex === 6 || gr.materialIndex === 7) for (let t = gr.start; t < gr.start + gr.count; t++) mask[I[t]] = 1;
+      for (const gr of g.groups) if (gr.materialIndex === 6 || gr.materialIndex === 7 || gr.materialIndex === 9) for (let t = gr.start; t < gr.start + gr.count; t++) mask[I[t]] = 1;
       for (let i = 0; i < n; i++) if (mask[i]) keys.add(key(L0.P0, i));
       L0.mask = mask;
       for (const q of this.parts) if (typeof q.hair === 'number' && q.hair > 0) { const c = q.g.attributes.position.count, M = new Uint8Array(c); for (let i = 0; i < c; i++) if (keys.has(key(q.P0, i))) M[i] = 1; q.mask = M; }
     }
     for (const q of this.parts) if (q.hair === 'all') q.mask = new Uint8Array(q.g.attributes.position.count).fill(1);
+    // (the near level, human.js nearLevel: its hair is in its own groups: the close level's hair and hairs, and its baked hair, the last two)
+    for (const q of this.parts) if (q.hair === 'near') { const I = q.g.index.array, M = q.mask = new Uint8Array(q.g.attributes.position.count); for (const gr of q.g.groups) if (gr.materialIndex === 6 || gr.materialIndex === 7 || gr.materialIndex === 9 || gr.materialIndex >= 12) for (let t = gr.start; t < gr.start + gr.count; t++) M[I[t]] = 1; }
     return this.parts;
   }
   // how far each point goes at 1 for one shape: a list of moves, worked out once per geometry
@@ -154,6 +156,7 @@ export class Looks {
       out.skin = swap(m, 0, copy) || out.skin;
       if (L === 0) out.eyes = swap(m, 1, copy);
     }
+    if (P.near) { swap(P.near, 0, copy); swap(P.near, 1, copy); }   // (the near level: the same copies as the close level's)
     out.hair = out.hair.filter(Boolean);
     for (const mt of [out.skin, out.eyes, ...out.hair]) if (mt) mt.userData.gsBase = { colour: mt.color.clone(), emissive: mt.emissive?.clone(), ei: mt.emissiveIntensity ?? 0 };
     return out;

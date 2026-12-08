@@ -36,18 +36,31 @@ import { sameList } from './slim.js';
 import { skin8 } from './slim-core.js';
 import { figureCapsule } from './sunmask.js';
 import { BODY_LAYER } from './scene-list.js';
+import { wearTargets } from './models/human-wardrobe.js';
 
-const CYCLE = 32, FPS = 24, FADE = .25, STRIDE = 20;   // rows a stride cycle, rows a second for moves by the clock, seconds a blend takes, numbers a member
+const CYCLE = 32, FPS = 24, FADE = .25, STRIDE = 24;   // rows a stride cycle, rows a second for moves by the clock, seconds a blend takes, numbers a member
 const FINE = .15, KEEP = 1.4, NOMINAL = 800;            // triangles a member wants for each pixel of its height, squared (of a screen 800 high: triangles about two pixels across); a level is kept until one 1.4 times as fine would do
-const APART = 4, LAST = 500;                            // levels are at most this many times apart in triangles (more are made between); the coarsest has about this many
+const APART = 4, LAST = 500, LEAST = 100;              // levels are at most this many times apart in triangles (more are made between); the coarsest with each piece's edges held has about LAST, and those after it (held to half a pixel instead) down to about LEAST
+const HOLD = Math.sqrt(KEEP);                           // (the same in pixels of height, for a level held to how tall its members may stand: px)
 const TIER = [.5, .75, 1, 1];                           // how tall a member counts as, by quality tier (as human().see())
 const CAP_NEAR = 15;   // (WebGPU, sun mask: members nearer than this keep a real shadow; their level's further members too)
 const M4 = new Matrix4(), INV = new Matrix4(), PS = new Matrix4(), FR = new Frustum(), BALL = new Sphere(), V = new Vector3();
 
 /* ---------- the look (WebGL): a vertex takes its pose from two rows of the kind's texture ---------- */
-const HEAD = `attribute vec4 gsAt, gsCrowd, gsTint, gsSkinI, gsSkinW;
+const HEAD = `attribute vec4 gsAt, gsCrowd, gsTint, gsSkinI, gsSkinW, gsWear, gsPart;
 uniform highp sampler2D gsBake;
 varying vec3 vGsTint;
+// a member's colour for one of its garments (packWear: 1 + its sRGB as a 24-bit number; 0: none), as linear
+vec3 gsUnpack(float v) {
+  uint u = uint(v) - 1u; vec3 c = vec3(float((u >> 16u) & 255u), float((u >> 8u) & 255u), float(u & 255u)) / 255.;
+  return mix(c / 12.92, pow((c + .055) / 1.055, vec3(2.4)), step(vec3(.04045), c));
+}
+// what this point's colour is multiplied by: its garment's colour on this member (the crowd's colours of a garment are each point's
+// shade of it, crowdGeo), or nothing
+vec3 gsWearOf() {
+  int k = int(gsPart.x + .5); float v = k == 1 ? gsWear.x : k == 2 ? gsWear.y : k == 3 ? gsWear.z : k == 4 ? gsWear.w : k == 5 ? gsTint.a : 0.;
+  return v > .5 ? gsUnpack(v) : vec3(1.);
+}
 mat4 gsBone(float i, float row) {
   int x = int(i + .5) * 3, y = int(row + .5);
   vec4 a = texelFetch(gsBake, ivec2(x, y), 0), b = texelFetch(gsBake, ivec2(x + 1, y), 0), c = texelFetch(gsBake, ivec2(x + 2, y), 0);
@@ -71,7 +84,10 @@ const AT = c => `#include <${c}>`;
 const crowdSpec = (uniforms, depth = false) => ({
   uniforms, vertexHead: HEAD, fragmentHead: depth ? '' : 'varying vec3 vGsTint;\n',
   vertex: [
-    [AT('uv_vertex'), 'after', '\n  mat4 gsM = gsCrowdM(); vGsTint = gsTint.rgb;'],
+    [AT('uv_vertex'), 'after', '\n  mat4 gsM = gsCrowdM(); vGsTint = gsTint.rgb;' + (depth ? '' : '\n#ifndef USE_COLOR\n  vGsTint *= gsWearOf();\n#endif')],
+    // (a garment's colour times each point's shade of it, a point at a time: times each other only after both were spread across a triangle,
+    // a point the garment's lighter shade beside one of another garment or none had made a pale smear between them)
+    ...(depth ? [] : [[AT('color_vertex'), 'after', '\n#ifdef USE_COLOR\n  vColor.rgb *= gsWearOf();\n#endif']]),
     [AT('beginnormal_vertex'), 'after', '\n  objectNormal = normalize(mat3(gsM) * objectNormal);\n#ifdef USE_TANGENT\n  objectTangent = normalize(mat3(gsM) * objectTangent);\n#endif'],
     [AT('begin_vertex'), 'after', '\n  transformed = (gsM * vec4(transformed, 1.)).xyz;'],
   ],
@@ -128,29 +144,50 @@ function crowdGeo(g, seen = new Map()) {
   // send those points to the chip once between them, as the figure does
   const own = a => { let b = seen.get(a); if (!b) seen.set(a, b = sameList(a, seen)); return b; };
   const o = new InstancedBufferGeometry(); if (g.index) o.setIndex(own(g.index));
-  for (const k of ['position', 'normal', 'uv', 'uv1', 'color', 'tangent']) if (g.attributes[k]) o.setAttribute(k, own(g.attributes[k]));
-  // bone numbers and weights: eight bytes a point (sixteen for a figure of more than 256 bones), the weights adding up to one
+  // (a figure that knows which garment each point is of, gs.models.human: those points' colours as their shade of the garment's own colour,
+  // so each member's wear can be laid over them; the figure's own colours are the members' who wear nothing else)
+  const W = g.userData.wear, mine = g.userData.wearOwn, C = g.attributes.color, worn = !!(W && mine && C && !C.isInterleavedBufferAttribute && W.length === C.count);
+  for (const k of ['position', 'normal', 'uv', 'uv1', 'color', 'tangent']) if (g.attributes[k]) o.setAttribute(k, worn && k === 'color' ? shaded(C, W, mine, seen) : own(g.attributes[k]));
+  // bone numbers and weights: eight bytes a point (sixteen for a figure of more than 256 bones), the weights adding up to one, then the
+  // garment it is of (four more: 0 none, 1 top, 2 legs, 3 jacket, 4 feet, 5 hair: human-wardrobe.js WEAR_PARTS)
   const si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = si.count; let skin = seen.get(si);
   if (!skin) {
     const I = new Float32Array(n * 4), Wt = new Float32Array(n * 4);
     for (let i = 0; i < n; i++) { const q = i * 4; I[q] = si.getX(i); I[q + 1] = si.getY(i); I[q + 2] = si.getZ(i); I[q + 3] = si.getW(i); Wt[q] = sw.getX(i); Wt[q + 1] = sw.getY(i); Wt[q + 2] = sw.getZ(i); Wt[q + 3] = sw.getW(i); }
-    seen.set(si, skin = new InterleavedBuffer(skin8(I, Wt, n).array, 8));   // (one list for both: WebGPU takes eight lists a shape at most)
+    const b8 = skin8(I, Wt, n).array, b = new b8.constructor(n * 12);
+    for (let i = 0; i < n; i++) { b.set(b8.subarray(i * 8, i * 8 + 8), i * 12); if (worn) b[i * 12 + 8] = W[i]; }
+    seen.set(si, skin = new InterleavedBuffer(b, 12));   // (one list for all three: WebGPU takes eight lists a shape at most)
   }
-  o.setAttribute('gsSkinI', new InterleavedBufferAttribute(skin, 4, 0, false)); o.setAttribute('gsSkinW', new InterleavedBufferAttribute(skin, 4, 4, true));
+  o.setAttribute('gsSkinI', new InterleavedBufferAttribute(skin, 4, 0, false)); o.setAttribute('gsSkinW', new InterleavedBufferAttribute(skin, 4, 4, true)); o.setAttribute('gsPart', new InterleavedBufferAttribute(skin, 4, 8, false));
   for (const gr of g.groups) o.addGroup(gr.start, gr.count, gr.materialIndex);
   o.instanceCount = 0; o.boundingSphere = new Sphere(new Vector3(), 1e-3);
   return o;
 }
+// A figure's colours with each garment's points as their shade of its colour (their colour over the garment's own): a member's wear times it is
+// that member's garment, in the light and creases and wear the figure was sculpted with
+function shaded(C, W, mine, seen) {
+  let b = seen.get(C); if (b) return b;
+  const a = C.array, sz = C.itemSize, out = new a.constructor(a.length);
+  for (let j = 0; j < C.count; j++) { const o = j * sz, c = W[j] ? mine[W[j] - 1] : null; for (let k = 0; k < sz; k++) out[o + k] = c && k < 3 ? a[o + k] / Math.max(1e-5, c[k]) : a[o + k]; }
+  b = new BufferAttribute(out, sz, C.normalized); b.gpuType = C.gpuType; b.name = C.name; seen.set(C, b);
+  return b;
+}
 const trisOf = g => (g.index ? g.index.count : g.attributes.position.count) / 3;
 // A coarser shape from a crowd's shape: the same points (the same lists on the chip), about `keep` of its triangles,
-// material by material. null if the simplifier is not in yet.
-function thinned(geo, keep) {
+// material by material. null if the simplifier is not in yet. err: 0 keeps each piece's edges where they are; otherwise
+// the most its surface may move, in metres, with `loose` its edges free to slide ('seams') or its points merged on a grid ('grid':
+// sloppy, for a shape of many small pieces that a member a few pixels tall draws as one); null if that is more than err
+function thinned(geo, keep, err = 0, loose = 'seams') {
   const P = geo.attributes.position, ix = geo.index?.array; if (!ix) return null;
   const pos = P.isInterleavedBufferAttribute || P.itemSize !== 3 || !(P.array instanceof Float32Array) ? Float32Array.from({ length: P.count * 3 }, (_, i) => P.getComponent(i / 3 | 0, i % 3)) : P.array;
   const groups = geo.groups.length ? geo.groups : [{ start: 0, count: ix.length, materialIndex: 0 }], parts = []; let n = 0;
   try {
+    var scale = err && MeshoptSimplifier.getScale(pos, 3), rel = err && err / scale, me = 0;   // (the simplifier's errors are of the shape's size)
     for (const g of groups) {
-      const sub = Uint32Array.from(ix.subarray(g.start, g.start + g.count)), [res] = MeshoptSimplifier.simplify(sub, pos, 3, Math.max(3, Math.floor(sub.length * keep / 3) * 3), 1, ['LockBorder']);
+      const sub = Uint32Array.from(ix.subarray(g.start, g.start + g.count)), to = Math.max(3, Math.floor(sub.length * keep / 3) * 3);
+      const [res, e] = !err ? MeshoptSimplifier.simplify(sub, pos, 3, to, 1, ['LockBorder']) : loose === 'grid' ? MeshoptSimplifier.simplifySloppy(sub, pos, 3, null, to, rel)
+        : MeshoptSimplifier.simplify(sub, pos, 3, to, rel, ['Permissive']);
+      if (err && e > rel) return null; me = Math.max(me, e);
       parts.push({ res, start: n, materialIndex: g.materialIndex }); n += res.length;
     }
   } catch (_) { return null; }
@@ -158,7 +195,7 @@ function thinned(geo, keep) {
   for (const p of parts) { out.set(p.res, p.start); if (geo.groups.length) o.addGroup(p.start, p.res.length, p.materialIndex); }
   o.setIndex(new BufferAttribute(out, 1));
   for (const k in geo.attributes) if (!geo.attributes[k].data?.isInstancedInterleavedBuffer) o.setAttribute(k, geo.attributes[k]);
-  o.instanceCount = 0; o.boundingSphere = new Sphere(new Vector3(), 1e-3);
+  o.instanceCount = 0; o.boundingSphere = new Sphere(new Vector3(), 1e-3); if (err) o.loose = me * scale;
   return o;
 }
 // Where a shape's points are in one row of a kind's moves, worked out here as the shader does it: [x0, y0, z0, x1, y1, z1].
@@ -218,17 +255,29 @@ export class Crowd {
     const group = this.group = new Group(); group.name = 'gs-crowd'; this.scene.add(group); (this.scene.userData.gsPosed ||= new Set()).add(this);
     this.kinds = baked.map(b => {
       // its shapes, finest first: the figure's own levels of detail, with more made between any two of them over four times apart
-      // in triangles, and after its last down to about 500 (a figure's own coarsest is made for a squad, not for hundreds a few pixels tall)
-      const seen = new Map(), own = b.meshes.map((m, i) => ({ geo: crowdGeo(m.geometry, seen), material: m.material, own: i })), shapes = [];
+      // in triangles, and after its last down to about LAST (a figure's own coarsest is made for a squad, not for hundreds a few pixels tall).
+      // It is thinned with each piece's edges held; that stops at 700 to 1,200 triangles for a dressed figure of 40 to 70 pieces split at
+      // every seam (which a member 40 pixels tall draws at under a pixel a triangle), so the coarser ones after it are held by how far
+      // they moved its surface instead
+      const tall = Math.max(.2, b.box[4] - Math.min(0, b.box[1])), seen = new Map(), own = b.meshes.map((m, i) => ({ geo: crowdGeo(m.geometry, seen), material: m.material, own: i })), shapes = [];
       own.forEach((o, i) => {
         shapes.push(o);
         const next = own[i + 1], t = trisOf(o.geo), to = next ? trisOf(next.geo) : t > LAST * 2 ? LAST : 0; let from = o, tt = t;
-        while (to && tt / to > APART) { const g = thinned(from.geo, Math.sqrt(to / tt)); if (!g || trisOf(g) > tt * .8) break; from = { geo: g, material: o.material, own: -1 }; tt = trisOf(g); shapes.push(from); }
-        if (!next && to && tt > to * 1.5) { const g = thinned(from.geo, to / tt); if (g && trisOf(g) < tt * .8) shapes.push({ geo: g, material: o.material, own: -1 }); }
+        const thin = k => { const g = thinned(from.geo, k); return g && trisOf(g) <= tt * .8 ? g : null; };
+        while (to && tt / to > APART) { const g = thin(Math.sqrt(to / tt)); if (!g) break; from = { geo: g, material: o.material, own: -1 }; tt = trisOf(g); shapes.push(from); }
+        if (!next && to && tt > to * 1.5) { const g = thin(to / tt); if (g) { from = { geo: g, material: o.material, own: -1 }; tt = trisOf(g); shapes.push(from); } }
+        // then coarser still from the figure's own last shape, its edges let slide or its points merged on a grid, whichever moves its
+        // surface less: each such level is drawn only for a member short enough on screen that its surface moved under half a pixel (px)
+        for (let px = Infinity; !next && tt > LEAST * 1.5;) {
+          const n = Math.max(LEAST, tt / 1.8), lim = tall * .1, a = thinned(o.geo, n / t, lim, 'seams'), b = thinned(o.geo, n / t, lim, 'grid');
+          const g = [a, b].filter(g => g && trisOf(g) <= tt * .8).sort((x, y) => x.loose - y.loose)[0]; if (!g) break;
+          const p = .5 * tall / Math.max(1e-4, g.loose);
+          if (p >= px) break; px = p; tt = trisOf(g); shapes.push({ geo: g, material: o.material, own: -1, px });
+        }
       });
       // h: how tall it stands; r: a ball round it whatever its move (a stride reaches further than it stands); w: how thick it is, for ray()
       const [x0, y0, z0, x1, y1, z1] = b.box, h = Math.max(.2, y1 - Math.min(0, y0)), ex = x1 - x0, ez = z1 - z0, r = Math.hypot(h / 2, Math.max(ex, ez) / 2) * 1.5;
-      const k = { plan: b.plan, size: b.size, h, r, w: (ex + ez) / 2, d: ez, cy: h / 2, levels: [], own: [] };
+      const k = { plan: b.plan, size: b.size, h, r, w: (ex + ez) / 2, d: ez, cy: h / 2, levels: [], own: [], wearOwn: b.meshes[0].geometry.userData.wearOwn || null };
       for (const s of shapes) {
         const geo = s.geo, mesh = new Mesh(geo, Array.isArray(s.material) ? s.material.map(mat) : mat(s.material));
         if (s.own >= 0) k.own[s.own] = k.levels.length;
@@ -236,21 +285,23 @@ export class Crowd {
         mesh.customDepthMaterial = depth; mesh.customDistanceMaterial = dist;
         // (its ball is kept round the members it draws, and it says when they moved: hd3d.js shadowLights; the rest is for big still meshes)
         Object.assign(mesh.userData, { gsMoved: 0, gsBall: true, noBatch: true, noLod: true, noOcclude: true, noContact: true, detail: false });
-        const lv = { mesh, geo, n: 0, cap: 0, buf: null, a: null, held: -1, tris: trisOf(geo), draws: Array.isArray(s.material) ? Math.max(1, geo.groups.length) : 1 };
+        const lv = { mesh, geo, n: 0, cap: 0, buf: null, a: null, held: -1, tris: trisOf(geo), px: s.px || Infinity, draws: Array.isArray(s.material) ? Math.max(1, geo.groups.length) : 1 };
         // WebGL: drawn with a material that is not the crowd's (a pass that draws everything with one material of its own), every
         // member would stand unposed at the middle of the world: it draws nothing then. (WebGPU hands such a pass the crowd's own nodes.)
         mesh.onBeforeRender = (r, sc, cam, g, m) => { if (r.isWebGLRenderer && !m.userData.gsCrowd) { lv.held = g.instanceCount; g.instanceCount = 0; } };
         mesh.onAfterRender = (r, sc, cam, g) => { if (lv.held >= 0) { g.instanceCount = lv.held; lv.held = -1; } };
         this.grow(lv, 64); k.levels.push(lv); group.add(mesh);
       }
+      // (the levels held to half a pixel cast as the edge-held one before them: a near member at any of them, and all of them cast)
+      { let b = 0; k.levels.forEach((l, i) => { if (l.px === Infinity) b = i; l.base = b; }); }
       // the shadow body (as each gs.models.human has, shadowBody): every member whose level casts, in the shape after the kind's
-      // coarsest own one (a person's: about 1,000 triangles), in one material, on a layer only the passes that draw shadow
+      // coarsest own one with its edges held (a person's: about 1,000 triangles), in one material, on a layer only the passes that draw shadow
       // casters see; the levels shown then cast nothing. A member close up went into every shadow map and every part of one
       // whole, to fill a few texels.
       if (this.shadows) {
-        const last = k.levels[Math.min(k.levels.length - 1, k.own[k.own.length - 1] + 1)], g0 = last.geo, geo = new InstancedBufferGeometry();
+        const o1 = k.own[k.own.length - 1], last = k.levels[o1 + 1]?.px === Infinity ? k.levels[o1 + 1] : k.levels[o1], g0 = last.geo, geo = new InstancedBufferGeometry();
         if (g0.index) geo.setIndex(g0.index);
-        for (const n in g0.attributes) if (!n.startsWith('gs') || n === 'gsSkinI' || n === 'gsSkinW') geo.setAttribute(n, g0.attributes[n]);
+        for (const n in g0.attributes) if (!n.startsWith('gs') || n === 'gsSkinI' || n === 'gsSkinW' || n === 'gsPart') geo.setAttribute(n, g0.attributes[n]);
         geo.boundingSphere = new Sphere(); geo.instanceCount = 0;
         const m0 = Array.isArray(last.mesh.material) ? last.mesh.material[0] : last.mesh.material, mesh = new Mesh(geo, m0);
         mesh.name = 'gs-crowd:shadow body'; mesh.castShadow = true; mesh.receiveShadow = false; mesh.matrixAutoUpdate = false; mesh.visible = false; mesh.raycast = () => {};
@@ -268,21 +319,23 @@ export class Crowd {
   grow(lv, cap) {
     const a = new Float32Array(cap * STRIDE); if (lv.a) a.set(lv.a.subarray(0, lv.n * STRIDE));
     const buf = new InstancedInterleavedBuffer(a, STRIDE, 1); buf.setUsage(DynamicDrawUsage);
-    ['gsAt', 'gsCrowd', 'gsTint', 'gsAtWas', 'gsCrowdWas'].forEach((name, i) => lv.geo.setAttribute(name, new InterleavedBufferAttribute(buf, 4, i * 4)));
+    ['gsAt', 'gsCrowd', 'gsTint', 'gsAtWas', 'gsCrowdWas', 'gsWear'].forEach((name, i) => lv.geo.setAttribute(name, new InterleavedBufferAttribute(buf, 4, i * 4)));
     delete lv.geo._maxInstanceCount;   // (WebGL keeps the first list's length as the most it will draw)
     lv.a = a; lv.buf = buf; lv.cap = cap;
   }
   /**
    * Adds a member: { x, y, z, turn (radians, as rotation.y: 0 faces +z), kind (which of `of`), move, size,
-   * tint (a colour its own are multiplied by), phase (0..1: where in its move it starts; by default each
-   * starts somewhere else, so a crowd is out of step), data (yours) }. Returns it: change its x, y, z,
-   * turn, move, size, tint and hide as you like, then call update(). done turns true when a move that
-   * plays once has ended.
+   * tint (a colour its own are multiplied by), wear (other colours for its clothes and hair, where its figure is a
+   * gs.models.human: [top, legs, jacket, feet, hair], hex, the hair also 'darker' | 'lighter' | 'grey', null a part
+   * as the figure has it; gs.models.human.streetWear(folk, seed) draws a set from the colours such clothes come in),
+   * phase (0..1: where in its move it starts; by default each starts somewhere else, so a crowd is out of step),
+   * data (yours) }. Returns it: change its x, y, z, turn, move, size, tint, wear and hide as you like, then call
+   * update(). done turns true when a move that plays once has ended.
    */
   add(o = {}) {
     const kind = Math.max(0, Math.min(this.kinds.length - 1, o.kind | 0)), plan = this.kinds[kind].plan;
-    const p = { x: o.x || 0, y: o.y || 0, z: o.z || 0, turn: o.turn || 0, kind, move: plan[o.move] ? o.move : Object.keys(plan)[0], size: o.size ?? 1, tint: new Color(o.tint ?? '#ffffff'), hide: false, done: false,
-      phase: o.phase ?? (this.made * .618034) % 1, data: o.data, c: { m: null, from: 0, fade: 1, x: 0, y: 0, z: 0, lv: -1, was: new Float32Array(8), now: new Float32Array(8), seen: false } };
+    const p = { x: o.x || 0, y: o.y || 0, z: o.z || 0, turn: o.turn || 0, kind, move: plan[o.move] ? o.move : Object.keys(plan)[0], size: o.size ?? 1, tint: new Color(o.tint ?? '#ffffff'), wear: o.wear ?? null, hide: false, done: false,
+      phase: o.phase ?? (this.made * .618034) % 1, data: o.data, c: { m: null, from: 0, fade: 1, x: 0, y: 0, z: 0, lv: -1, was: new Float32Array(8), now: new Float32Array(8), seen: false, wear: undefined, wk: -1, wp: new Float32Array(5) } };
     this.made++; this.list.push(p); return p;
   }
   /** Takes a member out. */
@@ -324,7 +377,8 @@ export class Crowd {
     const caps = !!this.view.gsCapsules && this.shadows, near2 = CAP_NEAR * CAP_NEAR;
     for (const k of this.kinds) for (const lv of k.levels) { lv.n = 0; lv.near = false; }
     this.capN = 0;
-    let fr = null, cx = 0, cy = 0, cz = 0, pxAt1 = 1;
+    // (a level held to half a pixel is held to the picture's own pixels: those of the final picture, an upscaled one's too)
+    let fr = null, cx = 0, cy = 0, cz = 0, pxAt1 = 1; const real = (HD.info.oh || HD.info.rh || NOMINAL) / NOMINAL;
     if (cam) {
       cam.updateMatrixWorld(); PS.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); fr = FR.setFromProjectionMatrix(PS, cam.coordinateSystem, cam.reversedDepth).planes;
       const e = cam.matrixWorld.elements; cx = e[12]; cy = e[13]; cz = e[14];
@@ -350,15 +404,16 @@ export class Crowd {
       // how finely: the coarsest level with triangles enough for how tall it stands on screen (one already in use is kept a little longer, so none flickers between two)
       const px = k.h * s * pxAt1 / Math.max(.1, Math.sqrt(d2)), L = k.levels, want = px * px * FINE; let lv = L.length - 1;
       if (this.lod != null) lv = k.own[Math.max(0, Math.min(k.own.length - 1, this.lod | 0))];
-      else { const lo = this.minLod > 0 ? (k.own[Math.min(k.own.length - 1, this.minLod | 0)] ?? 0) : 0; while (lv > lo && L[lv].tris < want) lv--; if (lv > c.lv && c.lv >= lo) { let l2 = lv; while (l2 > c.lv && L[l2].tris < want * KEEP) l2--; lv = l2; } }
+      else { const lo = this.minLod > 0 ? (k.own[Math.min(k.own.length - 1, this.minLod | 0)] ?? 0) : 0; const pr = c.px = px * real; while (lv > lo && (L[lv].tris < want || pr > L[lv].px)) lv--; if (lv > c.lv && c.lv >= lo) { let l2 = lv; while (l2 > c.lv && (L[l2].tris < want * KEEP || pr * HOLD > L[l2].px)) l2--; lv = l2; } }
       c.lv = lv;
-      const T = k.levels[lv]; if (caps && d2 < near2) T.near = true; if (T.n >= T.cap) this.grow(T, Math.max(T.cap * 2, 2 ** Math.ceil(Math.log2(this.list.length))));   // (room for them all at once: a list that grows leaves its old one on the chip)
+      const T = k.levels[lv]; if (caps && d2 < near2) k.levels[T.base].near = true; if (T.n >= T.cap) this.grow(T, Math.max(T.cap * 2, 2 ** Math.ceil(Math.log2(this.list.length))));   // (room for them all at once: a list that grows leaves its old one on the chip)
       // its numbers: where and which way, the two rows and how far between them, how big; its colour; and the same as the last frame drew them
       const a = T.a, o = T.n++ * STRIDE; let rowA, rowB, mix;
       if (c.fade < 1) { const t = c.fade; rowA = c.from; rowB = rowOf(m, p.phase, true); mix = t * t * (3 - 2 * t); }
       else { const f = m.loop ? p.phase * m.n : p.phase * (m.n - 1), i0 = Math.min(Math.floor(f), m.loop ? m.n - 1 : Math.max(0, m.n - 1)); rowA = m.base + i0; rowB = m.base + Math.min(i0 + 1, m.loop ? m.n : m.n - 1); mix = rowB === rowA ? 0 : f - i0; }
       a[o] = p.x; a[o + 1] = p.y; a[o + 2] = p.z; a[o + 3] = p.turn; a[o + 4] = rowA; a[o + 5] = rowB; a[o + 6] = mix; a[o + 7] = s;
-      a[o + 8] = p.tint.r; a[o + 9] = p.tint.g; a[o + 10] = p.tint.b; a[o + 11] = 1;
+      if (c.wear !== p.wear || c.wk !== p.kind) { packWear(p.wear, k.wearOwn, c.wp); c.wear = p.wear; c.wk = p.kind; }   // (its clothes' colours: worked out when they change)
+      const wp = c.wp; a[o + 8] = p.tint.r; a[o + 9] = p.tint.g; a[o + 10] = p.tint.b; a[o + 11] = wp[4]; a[o + 20] = wp[0]; a[o + 21] = wp[1]; a[o + 22] = wp[2]; a[o + 23] = wp[3];
       const w = c.was, nw = c.now;
       if (!c.seen) { for (let i = 0; i < 8; i++) w[i] = a[o + i]; c.seen = true; } else if (roll) w.set(nw);
       for (let i = 0; i < 8; i++) { a[o + 12 + i] = w[i]; nw[i] = a[o + i]; }
@@ -368,7 +423,7 @@ export class Crowd {
     I.draws = 0; I.triangles = 0; I.levels.length = 0;
     for (const k of this.kinds) for (let li = 0; li < k.levels.length; li++) {
       const lv = k.levels[li], n = lv.n, a = lv.a; lv.geo.instanceCount = n; lv.mesh.visible = n > 0; I.levels[li] = (I.levels[li] || 0) + n;
-      const cast = this.shadows && (!caps || lv.near), own = cast && !(k.body && HD.shadowBody !== false);   // (with the shadow body it casts for them: below)
+      const cast = this.shadows && (!caps || k.levels[lv.base].near), own = cast && !(k.body && HD.shadowBody !== false);   // (with the shadow body it casts for them: below)
       lv.casts = cast;
       if (lv.mesh.castShadow !== own) { lv.mesh.castShadow = own; lv.mesh.userData.gsMoved++; }
       if (!n) continue;
@@ -443,6 +498,15 @@ export class Crowd {
     for (const m of this.mats.values()) m.dispose(); for (const m of [this.depth, this.dist, this.normal, this.black]) m.dispose(); this.tex.dispose();
     this.kinds.length = 0; this.list.length = 0;
   }
+}
+// A member's wear as the shader reads it: each garment's colour (the figure's own where wear leaves it) as 1 + its sRGB as a 24-bit number,
+// exact in a float; 0 for a garment the figure has none of
+const _wt = [], _wc = new Color();
+function packWear(wear, own, out) {
+  out.fill(0); if (!own) return out;
+  const T = wearTargets(wear, own, _wt);
+  for (let i = 0; i < 5; i++) { const t = T[i] || own[i]; if (t) out[i] = 1 + _wc.setRGB(t[0], t[1], t[2]).getHex(); }
+  return out;
 }
 // the row of a move's texture nearest a phase
 function rowOf(m, phase, round) { const f = m.loop ? phase * m.n : phase * (m.n - 1), i = round ? Math.round(f) : Math.floor(f); return m.base + Math.max(0, Math.min(m.loop ? m.n : m.n - 1, i)); }

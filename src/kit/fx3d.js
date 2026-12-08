@@ -24,6 +24,7 @@ import { Vector2 } from 'three';
 import { Text3D } from './text3d.js';
 export { Particles3D } from './particles3d.js';
 export { Impacts } from './impacts.js';
+export { Floaties } from './floaties.js';
 const libs = lazy('3D effects', () => import('./fx3d-libs.js'));
 export const loadFx3d = () => libs.load();
 

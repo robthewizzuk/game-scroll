@@ -40,7 +40,10 @@ rolled, the neck stretched, a look down, a sigh, a swallow, a hand shaken out, a
 the eyes a moment later (`person.face.look(point)`), the body too for something far round. A glance and back:
 `person.idle.notice(point)`; at noises and at things that hurry past: `idle.listen(noises)` (`gs.senses.Noises`),
 `idle.watch(thing)`. Gestures: `person.idle.gesture('nod')`, `'shake'`, `'shrug'`, `'wave'`, `'point'` (`{ at: [x, y, z] }`),
-`'hips'` and `'cross'` (held until `gesture(null)`). `idle.on = false` stops it; `idle.turn = 0` leaves the head to you.
+`'hips'` and `'cross'` (held until `gesture(null)`), and ways of standing about with the hands busy, held too: `'pocket'` (a hand in
+the front pocket), `'pockets'`, `'phone'` (looking at one), `'cup'` (held, sipped now and then) and `'watch'` (a look at it), with
+`{ side: 'L' }` for the other hand. `person.carry('phone' | 'cup' | 'tote' | 'shopping', { hand, colour })` puts a thing drawn in code
+in a hand (the fingers close round it, a bag hangs, a cup stays upright). `idle.on = false` stops it; `idle.turn = 0` leaves the head to you.
 
 **Stealth extras** (`gs.stealth`, on top of `gs.senses`): `lightAt(p, lamps)` is a light meter (walls
 cast shadows) to feed the guards' eyes, `Takedown.check()` finds a guard you're behind, `Bodies` get

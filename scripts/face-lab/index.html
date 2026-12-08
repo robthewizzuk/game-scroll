@@ -3,11 +3,11 @@
 // The face lab for scripts/face-lab.cjs: people's faces close up, one row for each person, one column for each
 // light and view, so skin, eyes, hair and the shape of a head can be judged (and tuned) by eye under the light
 // a game might put them in. Twelve people of different ages, builds and skin unless asked otherwise.
-//   &who=0,3,7 (which of the twelve)   &kin=off (each head fitted to the one head scan, as before heritage)   &cols=sun:face,overcast:face,lamp:face,indoor:face   light:view
+//   &who=0,3,7 (which of the twelve)   &street=31,32 (people from gs.models.human.street seeds)   &kin=off (each head fitted to the one head scan, as before heritage)   &cols=sun:face,overcast:face,lamp:face,indoor:face   light:view
 //   lights: sun (a clear day), overcast (soft and even), lamp (a street lamp at night), indoor (a window to one side), back (the sun behind)
 //   views: face (three quarters, close), head (the whole head, a little further: big hair), eyes (the eyes and the lids, closest), nose (closer still: the nose and the mouth), front, side, back (from behind, three quarters), hairline (the hairline and the hair over the brow, close), bust (head and shoulders), body (the whole person)
-//   light:view:expr: that column's face set (expr: smile, or smile+squint, or browInnerUp.7+frown: shapes or face-capture movements, each at 1 or the amount after it)
-//   light:view:expr:pose: that column's pose too (crouch, sit, aim...; the person stands in it a moment first); pose~gesture plays a gesture held at its fullest (idle~shrug, ~hips, ~cross, ~wave, ~point); views arm (the left arm from the front), legs (hips to feet, from the side) and profile (the whole person from the side)
+//   light:view:expr: that column's face set (expr: smile, or smile+squint, or browInnerUp.7+frown: shapes or face-capture movements, each at 1 or the amount after it; blush.8, effort1, pale.7: blood in the face)
+//   light:view:expr:pose: that column's pose too (crouch, sit, aim...; the person stands in it a moment first); pose~gesture plays a gesture held at its fullest (idle~shrug, ~hips, ~cross, ~wave, ~point, ~pocket@L, ~pockets, ~phone, ~cup, ~watch; @L or @R the hand); pose%outgoing1+nervy0 sets the person's temper for that column (rig.manner.temper); views arm (the left arm from the front), legs (hips to feet, from the side), profile (the whole person from the side), and hips, hipside, hipback (the hips and hands close: pockets, a bag held)
 //   light:view:expr:pose:dirt: and how wet, muddy, dusty or snowy (wet.8+mud.6+dust+snow: person.grime, drawn on WebGPU); views chest (the cloth close up, to see
 //   its weave), knee (the back of the left knee, its creases) and elbow (the inside of the left elbow)
 //   &weather=rain|snow (a gs.sky.Weather over the open sky: people wet or snowed on by the weather alone)
@@ -15,12 +15,12 @@
 //   &noao &noshadow &nocontact (the person left out of the ambient occlusion, its own shadow or the contact shadows: to find where a dark patch comes from)   &nowet (a real face's wet film over the eyes left out)   &blinks (let them blink)
 //   &taa (the smoothing over frames the games have, SGSR 2: fine hairs as they look in play; with &frames=16 or so to let it settle; with each
 //   thing's motion drawn for it, as a game's view has: without it the person's breathing between frames smeared the skin into streaks)
-//   &frames=4 (frames drawn before a cell is taken: more lets the smoothing over frames settle)   &cell=300x360   &gpu (WebGPU)   &tier=3 (the phone's quality, 0..3)   &time (how long a frame takes)
+//   &frames=4 (frames drawn before a cell is taken: more lets the smoothing over frames settle)   &cell=300x360   &gpu (WebGPU)   &tier=3 (the phone's quality, 0..3)   &sss (light carried on under skin: hd3d-gpu.js skinStage, on as a computer has it; &sss=0 off)   &time (how long a frame takes)
 //   &gnmface=off (every real face the older sculpted one: human({ gnm: false }); a real face is GNM Head's by default, human-gnm.js)
 //   &gnm=f-white-0,m-black-1 (more rows: GNM Head's heads, written by gnm-heads.py into ref/gnm/, in a plain skin of their group's tone)
 //   &ref (one more row: a reference head scan, ref/LeePerrySmith.glb from three.js's examples (CC BY 3.0, Lee Perry-Smith / Infinite Realities), drawn
 //   under the same lights to judge our faces' shapes and skin against a real one: fetch it into scripts/face-lab/ref/ yourself, it is never committed)
-//   &strands (strands on the hair too; &strands=off: none, not even on a beard)   &wrap=4 (cells to a row of the sheet: people run on across rows)   &look=clean|real (every person drawn in that look)   &pose=idle   &mouth=.5 (open it)   &expr=smile:1 (a face shape set)
+//   &carry=R:cup,L:tote (something carried in a hand: phone, cup, tote, shopping)   &strands (the old fur shells on the hair too, strands: true, in place of a real face's single strands, which WebGPU draws by itself without it; &strands=off: none, not even on a beard)   &wrap=4 (cells to a row of the sheet: people run on across rows)   &look=clean|real (every person drawn in that look)   &pose=idle   &mouth=.5 (open it)   &expr=smile:1 (a face shape set)
 import gs, { loadParts } from '../../src/gamescroll.js';
 import { setGpuPick, prepareGPU } from '../../src/kit/gpu.js';
 const Q = new URLSearchParams(location.search), GPU = Q.has('gpu');
@@ -47,11 +47,17 @@ try {
   const pick = Q.has('who') ? Q.get('who').split(',').map(Number) : LAB.map((_, i) => i);
   // &vary=jaw:-1,jaw:1,weight:1+muscle:1,mark=tattoo/cheekL/spiral (a row of each person for each: person.looks.set, or a mark, human-looks.js)
   if (Q.has('vary')) { const rows = []; for (const i of pick) for (const vs of ['', ...Q.get('vary').split(',')]) { LAB.push({ ...LAB[i], name: LAB[i].name + (vs ? ' ' + vs : ''), _looks: vs }); rows.push(LAB.length - 1); } pick.splice(0, pick.length, ...rows); }
+  // &street=31,32,33 (a row for each of the people gs.models.human.street draws from these seeds, as a city's pavements have them)
+  if (Q.has('street')) pick.splice(0, pick.length, ...Q.get('street').split(',').map(n => { const o = human.street(+n); LAB.push({ name: `Street ${n}: ${o.sex}, ${o.age}`, ...o }); return LAB.length - 1; }));
+  // &near=both (a row of each person at the close level, then one at the near level: its fine surface baked, bake-normals.js; WebGPU),
+  // &near (every row at the near level), &near=0 (none)
+  if (Q.get('near') === 'both') { const rows = []; for (const i of pick) { rows.push(i); LAB.push({ ...LAB[i], name: LAB[i].name + ' (near level)', _near: true }); rows.push(LAB.length - 1); } pick.splice(0, pick.length, ...rows); }
   if (Q.has('ref')) { LAB.push({ name: 'Scan (reference)', scan: true }); pick.push(LAB.length - 1); }
   for (const g of (Q.get('gnm') || '').split(',').filter(Boolean)) { LAB.push({ name: 'GNM ' + g, gnm: g }); pick.push(LAB.length - 1); }
   const cols = (Q.get('cols') || 'sun:face,overcast:face,lamp:face,indoor:face').split(',').map(c => { const [light, view = 'face', expr = '', pose = '', dirt = ''] = c.split(':'); return { light, view, expr, pose, dirt }; });
   const [cw, ch] = (Q.get('cell') || '300x360').split('x').map(Number);
   window.__hd.force = Q.has('tier') ? +Q.get('tier') : 3; window.__hd.upscale = Q.has('taa'); if (Q.has('taa')) window.__hd.motion = true; window.__hd.hold = false;   // (a sheet wants every cell drawn, not a frame's wait for a new shader)
+  if (Q.has('sss')) window.__hd.skinScatter = Q.get('sss') !== '0';   // (&sss: light carried on under the skin, as on a computer; &sss=0 off)
   const v = new gs.hd.HDView({ bg: '#9ab4d0', fog: 0, env: .4, amb: .3, fov: 30 }), cell = document.createElement('canvas'); cell.width = cw; cell.height = ch; const cx = cell.getContext('2d');
   const sun = gs.hd.sun('#fff2d8', 2.2, 2, [.5, .9, .6]); sun.softShadows?.(1); v.scene.add(sun, sun.target); v.sun = sun;
   const lamp = gs.hd.spot('#ffc890', 0, 12, .6); v.scene.add(lamp, lamp.target);
@@ -79,13 +85,24 @@ try {
   sheet.width = cw * WRAP; sheet.height = (ch + LABEL) * Math.ceil(cells / WRAP); const sx = sheet.getContext('2d'); document.body.append(sheet);
   sx.fillStyle = '#1c1c1e'; sx.fillRect(0, 0, sheet.width, sheet.height);
   const info = [], t0 = performance.now();
-  const optsOf = i => { const o = { ...LAB[i] }; delete o.name; delete o._looks; if (Q.has('look')) o.look = Q.get('look'); if (Q.has('gnmface')) o.gnm = Q.get('gnmface') !== 'off'; if (Q.has('strands')) o.strands = Q.get('strands') !== 'off'; if (o.hairStyle === 'bald') o.hair = null; if (Q.has('sleeves')) o.sleeves = Q.get('sleeves'); if (Q.get('kin') === 'off') o.heritage = false; if (Q.has('hs')) { const l = Q.get('hs').split(','); o.hairStyle = l[pick.indexOf(i)] || l[l.length - 1]; } if (Q.has('tex')) o.hairTexture = Q.get('tex'); return o; };
+  // &dress=street: each person in street clothes, a different set each (gs.models.human outfits: T-shirts, hoodies, jeans, trainers...)
+  const DRESS = [
+    { top: { kind: 'tee', colour: '#e8e6e0' }, legs: { kind: 'jeans', colour: '#2c3e5c' }, feet: { kind: 'trainers', colour: '#f0eee8' }, jacket: { kind: 'denim', colour: '#5a7aa4' } },
+    { top: { kind: 'hoodie', colour: '#6a6e72' }, legs: { kind: 'jeans', colour: '#1e2024' }, feet: { kind: 'trainers', colour: '#26282c', sole: '#f2f0ea' } },
+    { top: { kind: 'tee', colour: '#1c1c1e' }, legs: { kind: 'slacks', colour: '#4a4a3c' }, feet: { kind: 'shoes', colour: '#3a2414' }, jacket: { kind: 'leather', colour: '#1a1614' } },
+    { top: { kind: 'hoodie', colour: '#8a2e2a' }, legs: { kind: 'jeans', colour: '#3a5274' }, feet: { kind: 'trainers', colour: '#e0ddd4' } },
+    { top: { kind: 'tee', colour: '#c8b890' }, legs: { kind: 'jeans', colour: '#22252c' }, feet: { kind: 'trainers', colour: '#1a1a1c' }, jacket: { kind: 'bomber', colour: '#3c4a34' } },
+    { top: { kind: 'hoodie', colour: '#2a2c30' }, legs: { kind: 'slacks', colour: '#3a3c40' }, feet: { kind: 'shoes', colour: '#151515' }, jacket: { kind: 'blazer', colour: '#4a4038' } },
+  ];
+  const optsOf = i => { const o = { ...LAB[i] }; delete o.name; delete o._looks; if (Q.get('dress') === 'street') o.outfit = DRESS[pick.indexOf(i) % DRESS.length]; if (Q.has('look')) o.look = Q.get('look'); if (Q.has('gnmface')) o.gnm = Q.get('gnmface') !== 'off'; if (Q.has('strands')) o.strands = Q.get('strands') !== 'off'; if (o.hairStyle === 'bald') o.hair = null; if (Q.has('sleeves')) o.sleeves = Q.get('sleeves'); if (Q.get('kin') === 'off') o.heritage = false; if (Q.has('hs')) { const l = Q.get('hs').split(','); o.hairStyle = l[pick.indexOf(i)] || l[l.length - 1]; } if (Q.has('tex')) o.hairTexture = Q.get('tex'); return o; };
   await human.ready(pick.filter(i => !LAB[i].scan && !LAB[i].gnm).map(optsOf));
   const scan = Q.has('ref') ? await refHead(T, v) : null;
   info.push('sculpted ' + pick.length + ' in ' + Math.round(performance.now() - t0) + ' ms');
-  const VIEW = { eyes: [.3, .04, 1, .17], eyesfront: [0, .02, 1, .16], brow: [.15, .01, 1, .075], mouthfront: [0, -.02, 1, .2], lips: [0, 0, 1, .11], lipside: [.7, .05, 1, .11], eye: [.15, .05, 1, .065], nose: [.5, .02, 1, .3], mouth: [.45, -.05, 1, .3], face: [.62, .1, 1, .62], head: [.62, .15, 1, .9], front: [0, .06, 1, .62], side: [1, .06, .02, .62], back: [-.5, .1, -1, .62], hairline: [.3, .12, 1, .26], bust: [.5, .12, 1, 1.05], body: [.45, .2, 1, 3.9], profile: [1, .15, .02, 3.9], arm: [.25, .05, 1, .75], legs: [1, .1, .15, 1.5], chest: [.3, .1, 1, .32], knee: [.5, .1, -1, .45], elbow: [.35, .15, 1, .4] };
+  const VIEW = { eyes: [.3, .04, 1, .17], eyesfront: [0, .02, 1, .16], brow: [.15, .01, 1, .075], mouthfront: [0, -.02, 1, .2], lips: [0, 0, 1, .11], lipside: [.7, .05, 1, .11], eye: [.15, .05, 1, .065], nose: [.5, .02, 1, .3], mouth: [.45, -.05, 1, .3], face: [.62, .1, 1, .62], head: [.62, .15, 1, .9], front: [0, .06, 1, .62], side: [1, .06, .02, .62], back: [-.5, .1, -1, .62], hairline: [.3, .12, 1, .26], bust: [.5, .12, 1, 1.05], body: [.45, .2, 1, 3.9], profile: [1, .15, .02, 3.9], arm: [.25, .05, 1, .75], hips: [.35, .1, 1, 1.25], hipside: [1, .05, .1, 1.25], hipback: [-.6, .1, -1, 1.4], legs: [1, .1, .15, 1.5], chest: [.3, .1, 1, .32], knee: [.5, .1, -1, .45], elbow: [.35, .15, 1, .4] };
   for (let r = 0; r < pick.length; r++) {
     const p = LAB[pick[r]].scan ? scan : LAB[pick[r]].gnm ? await gnmHead(T, LAB[pick[r]].gnm) : human(optsOf(pick[r])); v.scene.add(p); p.lod = 0;
+    if ('nearLevel' in p && Q.has('near')) { p.nearLevel = Q.get('near') === 'both' ? !!LAB[pick[r]]._near : Q.get('near') !== '0'; p.see(v.cam); if (p.nearLevel && !p.near?.visible) info.push(`  ${LAB[pick[r]].name}: no near level`);
+      else if (p.near) { const c = g => [g.index.count / 3, g.attributes.position.count].map(x => (x / 1000).toFixed(1) + 'k'); info.push(`  ${LAB[pick[r]].name}: near level ${c(p.near.geometry).join(' triangles, ')} points; close ${c(p.lods[0].geometry).join(' triangles, ')} points`); } }
     p.traverse(o => { if (o.isMesh) { if (Q.has('noao')) o.userData.noAO = true; if (Q.has('nocontact')) o.userData.noContact = true; if (Q.has('noshadow')) o.castShadow = false; } });   // (&noao, &nocontact: the person left out of the ambient occlusion, the contact shadows)
     for (const e of (LAB[pick[r]]._looks || '').split(/[+ ]/).filter(Boolean)) {   // (&vary: this row's looks)
       if (e.startsWith('mark=')) { const [kind, at, design] = e.slice(5).split('/'); p.looks.mark({ kind, at, design }); continue; }
@@ -94,6 +111,7 @@ try {
     if (Q.has('noocc') && p.eyeShadow) p.eyeShadow.visible = false;   // (&noocc: the lids' shadow over the eyes left out)
     if (Q.has('nowet') && p.wet) p.wet.visible = false;   // (&nowet: a real face's wet film over the eyes left out)
     if (Q.has('facelight')) v.faceLight(p, { strength: +Q.get('facelight') || .5 });   // (&facelight=.5: a soft light beside the camera on the face, HDView.faceLight)
+    if (Q.has('carry')) for (const e of Q.get('carry').split(',')) { const [hand, what] = e.split(':'); p.carry?.(what, { hand }); }   // (&carry=R:cup,L:tote: something in a hand)
     if (p.idle && !Q.has('idle')) p.idle.on = false;   // (a sheet wants a person held still: &idle lets them fidget and turn the head after the eyes)
     p.rig.play?.(Q.get('pose') || 'idle'); for (let i = 0; i < 30; i++) p.rig.update(1 / 30);
     if (Q.has('expr')) for (const e of Q.get('expr').split(';')) { const [k, a] = e.split(':'); p.face?.set?.(k, +a); }
@@ -105,12 +123,16 @@ try {
     for (let k = 0; k < cols.length; k++) {
       const { light, view, expr, pose, dirt } = cols[k], d = VIEW[view] || VIEW.face;
       if (p.grime) { Object.assign(p.grime, { wet: 0, mud: 0, dust: 0, snow: 0 }); for (const e of dirt.split(/[+ ]/).filter(Boolean)) { const m = /^([a-z]+)([\d.]*)$/.exec(e); p.grime[m[1]] = m[2] ? +m[2] : 1; } p.grime.step(0); }
-      if (cols.some(c => c.pose)) { const [pn, gn] = pose.split('~'); p.rig.play?.(pn || Q.get('pose') || 'idle'); p.idle?.stop();   // (pose~gesture: idle~shrug, ~cross, ~point (at a place ahead and to the right, up a little))
-        if (gn) p.idle?.gesture(gn, { hold: true, at: [-2.2, 2.1, 2.6] }); for (let i = 0; i < 40; i++) p.rig.update(1 / 30); }
+      if (cols.some(c => c.pose)) { const [pq, tq] = pose.split('%'), [pn, gn] = pq.split('~'), M = p.rig.manner;
+        if (M) { M._own ||= { ...M.temper }; M.temper = { ...M._own, ...Object.fromEntries((tq || '').split(/[+ ]/).filter(Boolean).map(e => [e.replace(/[\d.]+$/, ''), +(e.match(/[\d.]+$/)?.[0] ?? 1)])) }; }   // (pose%nervy1+outgoing0: that column's temper) p.rig.play?.(pn || Q.get('pose') || 'idle'); p.idle?.stop();   // (pose~gesture: idle~shrug, ~cross, ~point (at a place ahead and to the right, up a little))
+        if (gn) { const [g, side] = gn.split('@'); p.idle?.gesture(g, { hold: true, at: [-2.2, 2.1, 2.6], side }); } for (let i = 0; i < 40; i++) p.rig.update(1 / 30); }
       if (p.face && cols.some(c => c.expr)) { const one = e => { const m = /^([a-zA-Z]+)([\d.]*)$/.exec(e); return [m[1], m[2] ? +m[2] : 1]; };
-        for (const c of cols) for (const e of c.expr.split(/[+ ]/).filter(Boolean)) p.face.set(one(e)[0], 0); for (const e of expr.split(/[+ ]/).filter(Boolean)) p.face.set(...one(e)); for (let i = 0; i < 30; i++) p.rig.update(1 / 30); }
+        // (blood in the face, as the column has it, already there: blush.8 (face.flush), effort1 (out of breath: breath.puff), pale.7 (face.pale))
+        const BLOOD = { blush: 'x', effort: 'y', pale: 'z' }, blood = (k, a) => { p.face.fl[BLOOD[k]] = a; if (k === 'blush') p.face.flush = a; else if (k === 'pale') p.face.pale = a; else if (p.rig.breath) p.rig.breath.puff = a; };
+        for (const c of cols) for (const e of c.expr.split(/[+ ]/).filter(Boolean)) { const [k] = one(e); if (BLOOD[k]) blood(k, 0); else p.face.set(k, 0); }
+        for (const e of expr.split(/[+ ]/).filter(Boolean)) { const [k, a] = one(e); if (BLOOD[k]) blood(k, a); else p.face.set(k, a); } for (let i = 0; i < 30; i++) p.rig.update(1 / 30); }
       const len = Math.hypot(d[0], d[1], d[2]), dist = d[3] / +(Q.get('zoom') || 1);   // (&zoom=2: every view twice as close)
-      p.updateMatrixWorld(true); const aim = new T.Vector3(); p.bones.head.getWorldPosition(aim); if (view === 'brow' && p.bones.eyeL) { p.bones.eyeL.getWorldPosition(aim); aim.y += .02; } else if (view === 'eye' && p.bones.eyeL) { p.bones.eyeL.getWorldPosition(aim); aim.z += .012; } else if ((view === 'lips' || view === 'lipside') && p.bones.eyeL) { p.bones.eyeL.getWorldPosition(aim); aim.lerp(p.bones.eyeR.getWorldPosition(new T.Vector3()), .5); aim.y -= .068; aim.z += .02; } else if (view === 'eyesfront' && p.bones.eyeL) { p.bones.eyeL.getWorldPosition(aim); aim.lerp(p.bones.eyeR.getWorldPosition(new T.Vector3()), .5); } else if (view === 'arm' || view === 'elbow') p.bones.foreL.getWorldPosition(aim); else if (view === 'chest') p.bones.chest.getWorldPosition(aim); else if (view === 'knee') p.bones.shinL.getWorldPosition(aim); else if (view === 'legs') { p.bones.shinL.getWorldPosition(aim); aim.y += .12; } else aim.y += view === 'body' || view === 'profile' ? -.75 : view === 'bust' ? 0 : view === 'nose' ? .115 : view === 'mouth' ? .07 : view === 'eyes' ? .148 : view === 'hairline' ? .24 : .1;
+      p.updateMatrixWorld(true); const aim = new T.Vector3(); p.bones.head.getWorldPosition(aim); if (view === 'brow' && p.bones.eyeL) { p.bones.eyeL.getWorldPosition(aim); aim.y += .02; } else if (view === 'eye' && p.bones.eyeL) { p.bones.eyeL.getWorldPosition(aim); aim.z += .012; } else if ((view === 'lips' || view === 'lipside') && p.bones.eyeL) { p.bones.eyeL.getWorldPosition(aim); aim.lerp(p.bones.eyeR.getWorldPosition(new T.Vector3()), .5); aim.y -= .068; aim.z += .02; } else if (view === 'eyesfront' && p.bones.eyeL) { p.bones.eyeL.getWorldPosition(aim); aim.lerp(p.bones.eyeR.getWorldPosition(new T.Vector3()), .5); } else if (view === 'arm' || view === 'elbow') p.bones.foreL.getWorldPosition(aim); else if (view === 'chest') p.bones.chest.getWorldPosition(aim); else if (view === 'knee') p.bones.shinL.getWorldPosition(aim); else if (view === 'legs') { p.bones.shinL.getWorldPosition(aim); aim.y += .12; } else if (view === 'hips' || view === 'hipside' || view === 'hipback') { p.bones.hips.getWorldPosition(aim); aim.y -= .12; } else aim.y += view === 'body' || view === 'profile' ? -.75 : view === 'bust' ? 0 : view === 'nose' ? .115 : view === 'mouth' ? .07 : view === 'eyes' ? .148 : view === 'hairline' ? .24 : .1;
       if (Q.has('dy')) aim.y += +Q.get('dy');   // (&dy=.02: every view aimed that much higher)
       setLight(light, aim);
       v.cam.aspect = cw / ch; v.cam.near = dist * .05; v.cam.far = dist * 80; v.cam.updateProjectionMatrix();

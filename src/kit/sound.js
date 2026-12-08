@@ -17,12 +17,13 @@ import { lazy } from './lazy.js';
 import { register, own } from './cleanup.js';
 import { SETS, VOICES, KITS, voiceFor, makeVoice, makeKit } from './instruments.js';
 import { cast as castVoice, wantOf, describe as describeVoice } from './voices.js';
-import { fxOf, pcm16, shape, canShape, wordTimes, goodMarks, marksFrom } from './voice-fx.js';
+import { fxOf, pcm16, shape, canShape, wordTimes, goodMarks, marksFrom, mouthTrack } from './voice-fx.js';
 import { ownVoice, ownVoices, castOwn, speak as ownSpeak, cancel as ownCancel, hurry as ownHurry, readyNow as ownReady, warm as ownWarm, ownSpeed } from './talk.js';
 import { respell, spoken, casual as chatty } from './say-words.js';
 import { deliveries } from './voice-memory.js';
-import { caster, blocked, muffleOf, Room } from './acoustics.js';
+import { caster, bend, blocked, edgeLoss, muffleOf, Room } from './acoustics.js';
 import { linksFor } from './links.js';
+import { onScale } from './tick.js';
 
 /* ---------- notes ---------- */
 const NOTE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
@@ -48,7 +49,8 @@ export function freq(n) {
 export function tone(f, { len = .1, wave = 'square', vol = .05, slide = 0, attack = .005, hold = 0, wobble = null, at = 0, when = null, out = null, bus = null } = {}) {
   if (sound.muted || !sound.volume) return;
   const a = audio(); if (!a) return;
-  const hz = freq(f) * tune; if (!hz) return;
+  const sp = pitchFor(bus), hz = freq(f) * tune * sp; if (!hz) return;
+  if (sp !== 1) { len /= sp; attack /= sp; hold /= sp; slide *= sp; }
   try {
     const { ctx } = a, t = when == null ? ctx.currentTime + at : Math.max(when, ctx.currentTime), v = Math.max(.0002, vol * level);
     const vc = counted(bus) ? claim(ctx, t, len + .02, v * near, wave + Math.round(Math.log2(hz) * 24)) : null; if (vc === false) return;
@@ -65,6 +67,15 @@ export function tone(f, { len = .1, wave = 'square', vol = .05, slide = 0, attac
 // While a ready-made sound plays with a little variation (see vary below), its notes are tuned and
 // levelled by these.
 let tune = 1, level = 1;
+// Slow motion (gs.tick.slow): the effects started while the world is slowed play lower and longer (not the
+// music or the voices), and the whole mix is dulled with it, so the sound slows with the picture.
+let slowPitch = 1;
+const pitchFor = bus => { if (slowPitch === 1) return 1; const b = bus || playBus; return b === 'music' || b === 'voice' ? 1 : slowPitch; };
+onScale(k => {
+  slowPitch = k >= .999 ? 1 : Math.max(.5, Math.pow(Math.max(0, k), .3));
+  const m = mix; if (!m) return;
+  try { m.slow.frequency.setTargetAtTime(20000 * Math.pow(1200 / 20000, 1 - Math.max(0, Math.min(1, k))), m.ctx.currentTime, .03); } catch { /* audio unavailable */ }
+});
 
 /* ---------- the voice cap: only so many sounds at once ---------- */
 // However many sounds a game asks for at once, only so many play (32 voices, a voice being one tone or one
@@ -125,6 +136,7 @@ function noiseBuffer(ctx) {
 export function noise(len = .25, { vol = .08, from = 3000, to = 300, filter = 'lowpass', q = 1, at = 0, when = null, attack = 0, hold = 0, out = null, bus = null } = {}) {
   if (sound.muted || !sound.volume) return;
   const a = audio(); if (!a) return;
+  const sp = pitchFor(bus); if (sp !== 1) { len /= sp; attack /= sp; hold /= sp; from *= sp; to *= sp; }
   try {
     const { ctx } = a, t = when == null ? ctx.currentTime + at : Math.max(when, ctx.currentTime), v = Math.max(.0002, vol * level);
     const vc = counted(bus) ? claim(ctx, t, Math.max(len, attack + .01) + .02, v * near, filter + Math.round(Math.log2(Math.max(40, from)) * 12) + ':' + Math.round(Math.log2(Math.max(40, to)) * 12) + ':' + Math.round(len * 40)) : null; if (vc === false) return;
@@ -370,9 +382,10 @@ function playZ(params, out) {
       if (zcache.size > 64) zcache.delete(zcache.keys().next().value);
       zcache.set(key, buf);
     }
-    const vc = counted() ? claim(a.ctx, a.ctx.currentTime, buf.duration + .02, .3 * (params[0] ?? 1) * near * .2, 'z' + key) : null; if (vc === false) return;
+    const sp = out ? 1 : pitchFor(null);
+    const vc = counted() ? claim(a.ctx, a.ctx.currentTime, buf.duration / sp + .02, .3 * (params[0] ?? 1) * near * .2, 'z' + key) : null; if (vc === false) return;
     const src = a.ctx.createBufferSource(), g = a.ctx.createGain(); if (vc) vc.cut = cutter(a.ctx, g, src);
-    src.buffer = buf; g.gain.value = .3; src.connect(g); g.connect(out || busIn(playBus)); src.start();
+    src.buffer = buf; if (sp !== 1) src.playbackRate.value = sp; g.gain.value = .3; src.connect(g); g.connect(out || busIn(playBus)); src.start();
   } catch { /* audio unavailable */ }
 }
 /** Makes a reusable sound from ZzFX numbers: const zap = zsound(...numbers); zap(); zap(1.5) plays it higher. */
@@ -770,12 +783,16 @@ if (typeof document !== 'undefined') {
 // Sound that knows the level: new Ears({ level: world }) (a gs.physics3d World3D, a TileMap, a City,
 // Voxels, a function, or a list of them: see acoustics.js). Every sound is then muffled by the walls
 // between it and the ears by itself (less through a doorway or round a corner, more behind something
-// thick; a loop is checked again as it and the ears move), and the place the ears stand in is felt out
+// thick; a loop is checked again as it and the ears move). A sound round a corner bends round it, as sound
+// waves do (they are centimetres to metres long): it is heard from the doorway or the corner it comes round,
+// as far off as the way round is, its high notes dulled more than its deep ones by how far it bends
+// (acoustics.js bend, edgeLoss). And the place the ears stand in is felt out
 // with a few rays a frame: a small room, a hall, a cave, a street or open country each gets its own
 // echo, changing as the player walks from one to the next. ears.room is what it has worked out
 // ({ size, walls, roof, enclosed, tail, wet, echo, delay }), ears.blocked(p) how muffled a point is.
 const P3 = p => ({ x: p?.x || 0, y: p?.z == null ? 0 : (p.y || 0), z: p?.z == null ? (p?.y || 0) : p.z });
 const OLD_MUFFLE = { gain: 1, hz: 700 };   // muffled: true, as it has always sounded
+const NO_WAY = Object.freeze({ k: 0, edge: 0, tilt: 0, via: null, path: 0, delta: 0, wall: 0 });
 export class Ears {
   /**
    * ref: distance at full volume; max: past this it doesn't get quieter; rolloff: how fast it falls; hrtf: false for plain stereo (cheaper).
@@ -822,16 +839,32 @@ export class Ears {
   /** The place round the ears, as the level says it is so far: { size, walls, roof, enclosed, tail, wet, echo, delay } (null without a level). */
   get room() { return this.cast ? this.place0.read() : null; }
   /** How much the level keeps a sound at p from the ears: 0 nothing in the way .. 1 behind a thick wall (0 without a level). */
-  blocked(p) {
-    if (!this.cast) return 0;
+  blocked(p) { return this.way(p).k; }
+  /**
+   * The way a sound at p reaches the ears (acoustics.js bend): { k, edge, tilt, via, path, delta, wall }. Round a doorway
+   * or a corner, via is the edge it bends round and it is heard from there (see heardFrom).
+   */
+  way(p) {
+    if (!this.cast) return NO_WAY;
     // (a volley of sounds from one spot asks once: answers are kept a quarter of a second, by half-metre cells)
     const e = this.at, now = typeof performance !== 'undefined' ? performance.now() : Date.now(), M = this.memo ||= new Map();
     const ek = Math.round(e.x * 2 / this.unit) + ',' + Math.round(e.y * 2 / this.unit) + ',' + Math.round(e.z * 2 / this.unit);
     if (ek !== this.memoAt || now - this.memoT > 250 || M.size > 64) { M.clear(); this.memoAt = ek; this.memoT = now; }
     const key = Math.round((p.x || 0) / this.unit * 2) + ',' + Math.round((p.y || 0) / this.unit * 2) + ',' + Math.round((p.z || 0) / this.unit * 2);
     let k = M.get(key);
-    if (k == null) { k = blocked(this.cast, e, this.flat ? { x: p.x || 0, y: p.y || 0 } : p, { flat: this.flat, spread: .6 * this.unit, thick: 1.2 * this.unit }); M.set(key, k); }
+    if (k == null) { k = bend(this.cast, e, this.flat ? { x: p.x || 0, y: p.y || 0 } : p, { flat: this.flat, spread: .6 * this.unit, thick: 1.2 * this.unit, unit: this.unit }); M.set(key, k); }
     return k;
+  }
+  /**
+   * Where a sound at p seems to be, as the ears hear it (in the panner's space, { x, y, z }): where it is, or round a
+   * doorway or a corner, along the way to the edge it bends round and as far off as the way round is. w: way(p).
+   */
+  heardFrom(p, w = this.way(p)) {
+    const q = this.flat ? P3(p) : { x: p.x, y: p.y, z: p.z || 0 }, v = w?.via;
+    if (!v) return q;
+    const a = this.at, l1 = Math.hypot(v.x - a.x, v.y - a.y, v.z - a.z), l2 = Math.hypot((p.x || 0) - v.x, (p.y || 0) - v.y, (this.flat ? 0 : p.z || 0) - v.z), k = l1 > 1e-4 ? (l1 + l2) / l1 : 0;
+    const r = { x: a.x + (v.x - a.x) * k, y: a.y + (v.y - a.y) * k, z: a.z + (v.z - a.z) * k };
+    return this.flat ? P3(r) : r;
   }
   /**
    * A panner at p. With a level the sound is muffled by what stands between it and the ears; muffled: true
@@ -841,16 +874,20 @@ export class Ears {
     const { muffled, track = false, len = .6 } = o;
     const a = audio(); if (!a) return null;
     try {
-      const q = this.flat ? P3(p) : { x: p.x, y: p.y, z: p.z || 0 }, pn = a.ctx.createPanner();
+      const own = muffled === true || muffled === false || typeof muffled === 'number', w = own ? NO_WAY : this.way(p), q = this.heardFrom(p, w), pn = a.ctx.createPanner();
       // (HRTF costs the phone far more than a plain left and right: eight at once, the rest plain)
       pn.panningModel = this.hrtf && hrtfRoom(a.ctx, track ? Infinity : len, pn) ? 'HRTF' : 'equalpower'; pn.distanceModel = 'inverse'; pn.refDistance = this.ref; pn.maxDistance = this.max; pn.rolloffFactor = this.rolloff;
       if (pn.positionX) { pn.positionX.value = q.x; pn.positionY.value = q.y; pn.positionZ.value = q.z; } else pn.setPosition(q.x, q.y, q.z);
-      const own = muffled === true || muffled === false || typeof muffled === 'number', k = muffled === true ? 1 : own ? +muffled : this.blocked(p);
+      const k = muffled === true ? 1 : own ? +muffled : w.k;
       let end = pn;
       if (k > .02 || (track && this.cast && !own)) {
-        const f = a.ctx.createBiquadFilter(), g = a.ctx.createGain(), m = muffled === true ? OLD_MUFFLE : muffleOf(k);
-        f.type = 'lowpass'; f.frequency.value = m.hz; f.Q.value = .5; g.gain.value = m.gain; pn.connect(f); f.connect(g); end = g;
-        if (!own) pn.gsMuffle = { f, g, k };
+        // through a wall: dulled above muffleOf's hz; round an edge: high notes shadowed more than deep ones (a shelf,
+        // tilt dB down from about 1.5 kHz), and as loud as the bend alone leaves it (the panner is as far off as the way round)
+        const f = a.ctx.createBiquadFilter(), g = a.ctx.createGain(), m = muffled === true ? OLD_MUFFLE : muffleOf(w.via ? 0 : k);
+        f.type = 'lowpass'; f.frequency.value = m.hz; f.Q.value = .5; g.gain.value = w.via ? muffleOf(w.edge).gain : m.gain; pn.connect(f); end = f;
+        let sh = null;
+        if (!own) { sh = a.ctx.createBiquadFilter(); sh.type = 'highshelf'; sh.frequency.value = 1500; sh.gain.value = -w.tilt; f.connect(sh); end = sh; pn.gsMuffle = { f, sh, g, k, via: w.via, w: w.via ? w : null }; }
+        end.connect(g); end = g;
       }
       // with a space, some of each sound also goes into the place's echo (far sounds keep more of it)
       if (this.space?.tail) { const s = a.ctx.createGain(); s.gain.value = this.send; end.connect(s); s.connect(this.space.tail); }
@@ -891,11 +928,19 @@ export class Ears {
       const o = a.ctx.createOscillator(), g = a.ctx.createGain(); o.type = wave; o.frequency.value = hz; g.gain.value = vol; o.connect(g); g.connect(n); o.start();
       const self = this; let at = p;
       const h = {
-        move(q) { at = q; const r = self.flat ? P3(q) : { x: q.x, y: q.y, z: q.z || 0 }, t = a.ctx.currentTime; if (n.positionX) { n.positionX.setTargetAtTime(r.x, t, .03); n.positionY.setTargetAtTime(r.y, t, .03); n.positionZ.setTargetAtTime(r.z, t, .03); } else n.setPosition(r.x, r.y, r.z); return h; },
+        move(q) { at = q; const mf = n.gsMuffle, r = mf?.w ? self.heardFrom(q, mf.w) : self.flat ? P3(q) : { x: q.x, y: q.y, z: q.z || 0 }, t = a.ctx.currentTime; if (n.positionX) { n.positionX.setTargetAtTime(r.x, t, .03); n.positionY.setTargetAtTime(r.y, t, .03); n.positionZ.setTargetAtTime(r.z, t, .03); } else n.setPosition(r.x, r.y, r.z); return h; },
         pitch(f) { o.frequency.setTargetAtTime(f, a.ctx.currentTime, .05); return h; },
         volume(v) { g.gain.setTargetAtTime(v, a.ctx.currentTime, .05); return h; },
-        // (kit: the walls between it and the ears, looked at again; it glides to the new sound over a fifth of a second)
-        hear() { const mf = n.gsMuffle; if (!mf) return; const k = self.blocked(at); if (Math.abs(k - mf.k) < .02) return; mf.k = k; const m = muffleOf(k), t = a.ctx.currentTime; mf.f.frequency.setTargetAtTime(m.hz, t, .07); mf.g.gain.setTargetAtTime(m.gain, t, .07); },
+        // (kit: the walls between it and the ears, looked at again; it glides to the new sound, and to where it is
+        // heard from, over a fifth of a second)
+        hear() {
+          const mf = n.gsMuffle; if (!mf) return; const w = self.way(at), k = w.k;
+          if (Math.abs(k - mf.k) < .02 && !w.via === !mf.via && (!w.via || Math.hypot(w.via.x - mf.via.x, w.via.y - mf.via.y, w.via.z - mf.via.z) < .25 * self.unit)) return;
+          mf.k = k; mf.via = w.via; mf.w = w.via ? w : null;
+          const m = muffleOf(w.via ? 0 : k), t = a.ctx.currentTime, r = self.heardFrom(at, w);
+          mf.f.frequency.setTargetAtTime(m.hz, t, .07); mf.sh.gain.setTargetAtTime(-w.tilt, t, .07); mf.g.gain.setTargetAtTime(w.via ? muffleOf(w.edge).gain : m.gain, t, .07);
+          if (n.positionX) { n.positionX.setTargetAtTime(r.x, t, .07); n.positionY.setTargetAtTime(r.y, t, .07); n.positionZ.setTargetAtTime(r.z, t, .07); } else n.setPosition(r.x, r.y, r.z);
+        },
         /** 0..1: how muffled the level makes it now. */
         get muffled() { return n.gsMuffle?.k ?? 0; },
         stop() { try { g.gain.setTargetAtTime(0, a.ctx.currentTime, .05); o.stop(a.ctx.currentTime + .2); } catch { /* stopped */ } loops.delete(h); hrtfFree(n); const i = self.live.indexOf(h); if (i >= 0) self.live.splice(i, 1); },
@@ -916,6 +961,7 @@ export class Ears {
 export function kitPlay(ab, { at = null, ears = null, vol = 1, rate = 1, bus = 'sfx', when = null, offset = 0, key = null } = {}) {
   if (sound.muted || !sound.volume || !ab) return null;
   const a = audio(); if (!a) return null;
+  rate *= pitchFor(bus);
   let src = null;
   const go = out => {
     const { ctx } = a, t = when == null ? ctx.currentTime : Math.max(when, ctx.currentTime), len = (ab.duration - offset) / rate;
@@ -929,8 +975,8 @@ export function kitPlay(ab, { at = null, ears = null, vol = 1, rate = 1, bus = '
   } catch { /* audio unavailable */ }
   return src;
 }
-/** The sums behind sound that knows the level, for your own sounds: caster(level), blocked(cast, ear, source), muffleOf(amount), Room (see Ears). */
-export const acoustics = { caster, blocked, muffleOf, Room };
+/** The sums behind sound that knows the level, for your own sounds: caster(level), blocked(cast, ear, source), bend (the way round), edgeLoss, muffleOf(amount), Room (see Ears). */
+export const acoustics = { caster, blocked, bend, edgeLoss, muffleOf, Room };
 let route = null;   // while set, tone() and noise() play into this node (for Ears.play)
 const loops = new Set();
 // panners drawn with HRTF now: { end, pn } (a sound that goes on: end Infinity until it stops)
@@ -960,16 +1006,17 @@ let mix = null;
 function mixGraph() {
   const a = audio(); if (!a) return null;
   if (mix && mix.ctx === a.ctx) return mix;
-  const ctx = a.ctx, input = ctx.createGain(), muffle = ctx.createBiquadFilter(), dry = ctx.createGain(),
+  const ctx = a.ctx, input = ctx.createGain(), slow = ctx.createBiquadFilter(), muffle = ctx.createBiquadFilter(), dry = ctx.createGain(),
     verb = ctx.createConvolver(), verbGain = ctx.createGain(), delay = ctx.createDelay(1.5), fb = ctx.createGain(), echoGain = ctx.createGain();
   muffle.type = 'lowpass'; muffle.frequency.value = 20000; muffle.Q.value = .7;
   verb.normalize = false;
-  input.connect(muffle); muffle.connect(dry); dry.connect(a.out);
+  slow.type = 'lowpass'; slow.frequency.value = slowPitch === 1 ? 20000 : 2400; slow.Q.value = .7;   // (slow motion's dulling: see onScale above)
+  input.connect(slow); slow.connect(muffle); muffle.connect(dry); dry.connect(a.out);
   verbGain.gain.value = 0; muffle.connect(verb); verb.connect(verbGain); verbGain.connect(a.out);
   echoGain.gain.value = 0; fb.gain.value = 0; muffle.connect(delay); delay.connect(fb); fb.connect(delay); delay.connect(echoGain); echoGain.connect(a.out);
   // (how loud the game is, everything but the voices: a voice speaks up over it, say()'s effort)
   const meter = ctx.createAnalyser(); meter.fftSize = 32768;
-  mix = { ctx, input, muffle, verb, verbGain, delay, fb, echoGain, meter, buses: new Map(), roomKey: '' };
+  mix = { ctx, input, slow, muffle, verb, verbGain, delay, fb, echoGain, meter, buses: new Map(), roomKey: '' };
   for (const b of BUSES) channelNode(b);
   return mix;
 }
@@ -1110,6 +1157,9 @@ register('mixer', { stop: () => mixer.reset() });
 //   say('Watch out!', { pitch: 1.4, rate: 1.1 })      // returns a promise that ends when it's said
 //   say('Bonjour', { lang: 'fr-FR' });  stopTalking();  talking() -> true while speaking
 //   say(line, { onWord: at => ... })   at: where in the text each word starts, as it's spoken (where the phone says; lip sync)
+//   const p = say(line); p.heard()      the mouth for that line as it is heard now, from its sound: { level 0..1, hiss, at,
+//                                       heard, pitch (Hz; the built-in voice's) }, or null where the kit doesn't play its sound
+//                                       (the phone's voice). Face uses it, and a person's acting (models/human-act.js).
 // A cast: give each character a voice of their own, picked from the voices this phone has.
 //   say('Minuted.', { voice: 'woman' })                               // 'woman' | 'man' | 'any'
 //   say("I'll have that back.", { voice: { kind: 'man', lang: ['en-AU', 'en-GB'], take: 1 } })
@@ -1125,6 +1175,10 @@ register('mixer', { stop: () => mixer.reset() });
 // 300 characters (600 for all the parts of an array). A new line stops the one before. Music dips
 // while it talks. Speech follows the player's mute; it stops when the round ends. Always show the
 // words on screen too (some players play muted, and not every phone has every language).
+// Singing (the built-in voice): each syllable held on a note of a tune and moved to its pitch (sing.js), the band not dipped.
+//   say('Twinkle twinkle little star', { sing: [[60, 0, .5], [60, .5, .5], [67, 1, .5], ...] })   // [midi, at, len] a syllable
+//       sing.syllables(line) says how the line is counted (one note each; more notes on the last: a run). The tune is
+//       moved whole octaves to where the voice speaks. prepare() it first and say() it on the beat. Elsewhere it is said.
 // A shaped voice: the same phone voice made into a character.
 //   say('Door three is opening.', { voice: 'woman', fx: 'tannoy' })     // through a loudspeaker in a hall
 //   say('Copy that.', { voice: 'man', size: 1.15, fx: 'radio' })        // a bigger man, over a radio
@@ -1207,13 +1261,14 @@ async function clipFor(p, gen, stopped) {
     if (gen !== talkGen) return null;   // (stopped: stopTalking() has told the phone already)
     if (r === 'late') { try { Promise.resolve(RENDER.cancel()).catch(() => {}); } catch { /* gone */ } }
     if (!r || r === 'late' || !r.ok || !r.pcm || !(r.rate >= 4000)) { shapeFailed(who); return null; }
-    const made2 = await shape(pcm16(r.pcm), r.rate, { size: p.size, fx: p.fx, outRate: a.ctx.sampleRate, open: !p.joined, close: p.join == null, hold: p.join == null ? 0 : p.join + .06 });
+    const x = pcm16(r.pcm), made2 = await shape(x, r.rate, { size: p.size, fx: p.fx, outRate: a.ctx.sampleRate, open: !p.joined, close: p.join == null, hold: p.join == null ? 0 : p.join + .06 });
     // the engine's word marks are in seconds of what it wrote: less the silence cut off the front, slowed (or sped) by size
     const said = made2.seconds - made2.lead, own = Array.isArray(r.marks) ? r.marks.map((v, i) => i % 2 ? Math.max(0, (v - made2.cut) * p.size) : v) : null;
     const marks = goodMarks(own, p.said, said) || wordTimes(p.said, said);
     for (let i = 0; i < marks.length; i += 2) marks[i] = p.at(marks[i]);
     for (let i = 1; i < marks.length; i += 2) marks[i] += made2.lead;
-    return keepClip(key, { buffer: made2.buffer, gain: made2.gain, seconds: made2.seconds, total: made2.total, marks });
+    const mouth = { ...mouthTrack(x, r.rate), lead: made2.lead, cut: made2.cut, size: p.size };
+    return keepClip(key, { buffer: made2.buffer, gain: made2.gain, seconds: made2.seconds, total: made2.total, marks, mouth });
   } catch { shapeFailed(who); return null; } finally { clearTimeout(timer); rendering--; }
 }
 /**
@@ -1238,7 +1293,7 @@ function ownClip(p, gen, stopped) {
   // the pause, louder than the words; its squelch and hiss carry the pause instead. Through other fx that squeeze, the
   // breaths softer by as much as the squeeze lifts them, about 8 dB at full. A scene review, 11-23. breaths: the game's)
   const thru = p.fx, air = (p.breaths ?? 1) * (!thru ? 1 : thru.low >= 300 && thru.high <= 4000 ? 0 : thru.squeeze ? 10 ** (-8 * thru.squeeze / 20) : 1);
-  o.act = p.take || p.effort || p.stress.length || p.pre || air < 1 ? { take: p.take, effort: p.effort, stress: p.stress, pre: p.pre, breath: air } : null;
+  o.act = p.sing ? { take: p.take, sing: p.sing } : p.take || p.effort || p.stress.length || p.pre || air < 1 ? { take: p.take, effort: p.effort, stress: p.stress, pre: p.pre, breath: air } : null;
   const keyOf = () => JSON.stringify([p.said, o.uri, p.rate, o.pitch, p.size, p.fx, p.joined, p.join, o.lively, o.rate, [].concat(p.lang)[0], o.act]);
   const found = (key = o.key) => {
     if (p.fresh || !key) return null;
@@ -1329,7 +1384,10 @@ async function ownLine(p, gen, stopped, a, o) {
       const { w, at } = words(r2), marks = marksFrom(w, r2.samples, r2.rate);
       for (let i = 0; i < marks.length; i += 2) { marks[i] = p.at(at + marks[i]); marks[i + 1] = made.lead + Math.max(0, marks[i + 1] - made.cut) * o.size; }
       total += made.total;
-      return { buffer: made.buffer, gain: made.gain, seconds: made.seconds, total: made.total, marks, last, more: null };
+      // how open a mouth saying it is, from the sound before its treatment (a radio's static opens no mouth), and how
+      // its time maps to the clip's: the same as the marks
+      const mouth = { ...mouthTrack(r2.samples, r2.rate, r2.pitch ? { pitch: r2.pitch, phop: r2.phop } : null), lead: made.lead, cut: made.cut, size: o.size };
+      return { buffer: made.buffer, gain: made.gain, seconds: made.seconds, total: made.total, marks, mouth, last, more: null };
     };
     const head = await one(r, true);
     if (stale()) return null;
@@ -1373,6 +1431,7 @@ function playClip(clip, p, gen, from, onWord, stopped) {
   return new Promise(res => {
     const { ctx } = a, words = typeof onWord === 'function', marks = [];
     let i = 0, done = false, tick = null, guard = null, end = Infinity, at = ctx.currentTime + .02 + (clip.wait || 0);
+    const me = hearing = { gen, ctx, from, len: p.text.length, marks, segs: [] };   // (what heard() reads: this part, as it plays)
     const finish = ok => { if (done) return; done = true; clearInterval(tick); clearTimeout(guard); res(ok); };
     const hold = secs => { clearTimeout(guard); guard = setTimeout(() => finish(true), (secs + 1.5) * 1000); };   // (sound that isn't running, say before the first touch, must not hold the line up)
     const play = c => {
@@ -1382,6 +1441,7 @@ function playClip(clip, p, gen, from, onWord, stopped) {
       src.onended = () => { live.delete(mine); try { g.disconnect(); } catch { /* gone */ } };
       live.add(mine); src.start(t0);
       for (let k = 0; k < c.marks.length; k += 2) marks.push(c.marks[k], t0 + c.marks[k + 1]);
+      if (c.mouth) me.segs.push({ t0, t1: t0 + c.seconds, m: c.mouth });
       at = t0 + c.seconds;
       hold(at - ctx.currentTime + c.total - c.seconds);
       speakingUntil = c.more ? Infinity : at;
@@ -1398,6 +1458,38 @@ function playClip(clip, p, gen, from, onWord, stopped) {
     }, 25);
     stopped.then(() => finish(false));
   });
+}
+// The part of a line playing now through the built-in voice, for mouths (heard()): its line, where it starts in the
+// line's text, its word marks and its sound's mouth track, each in the audio clock's time
+let hearing = null;
+const HEARD_LEAD = .04;   // a mouth makes a sound's shape a moment before it is heard (and the face eases into it)
+/**
+ * The mouth of line `gen` now, as the listener hears it: { level (how open, 0..1), hiss (0..1), at (the place in the
+ * line's text being said, between word starts), heard (true once its first sound has played), pitch (the voice's, Hz, 0 where
+ * it isn't voiced or isn't known: the built-in voice's worker works it out) }, or null where its sound
+ * isn't played by the kit (the phone's own voice: onWord is all there is).
+ */
+function heardOf(gen) {
+  const h = hearing, ctx = h?.ctx;
+  if (!h || h.gen !== gen || !ctx || !h.segs.length) return null;
+  const t = ctx.currentTime - delay() + HEARD_LEAD;
+  let level = 0, hiss = 0, seg = null, pitch = 0;
+  for (const s of h.segs) if (t >= s.t0 && t < s.t1) { seg = s; break; }
+  if (seg) {
+    const m = seg.m, raw = (t - seg.t0 - m.lead) / (m.size || 1) + m.cut, f = raw / m.hop, i = Math.floor(f), k = f - i;
+    if (i >= 0 && i + 1 < m.open.length) { level = m.open[i] + (m.open[i + 1] - m.open[i]) * k; hiss = m.hiss[i] + (m.hiss[i + 1] - m.hiss[i]) * k; }
+    if (m.pitch && m.phop) { const q = Math.floor(raw / m.phop); if (q >= 0 && q < m.pitch.length) pitch = m.pitch[q]; }
+  }
+  // the place in the words: the word started last, moved on through it towards the next one's start
+  const w = h.marks; let j = -1;
+  for (let q = 0; q < w.length && w[q + 1] <= t; q += 2) j = q;
+  let at = 0;
+  if (j >= 0) {
+    const segEnd = (h.segs.find(s => w[j + 1] >= s.t0 - .001 && w[j + 1] < s.t1) || h.segs[h.segs.length - 1]).t1;
+    const nextAt = j + 2 < w.length ? w[j + 2] : h.len, nextT = j + 2 < w.length ? Math.min(w[j + 3], segEnd) : segEnd;
+    at = w[j] + (nextAt - w[j]) * Math.max(0, Math.min(1, (t - w[j + 1]) / Math.max(.02, nextT - w[j + 1])));
+  }
+  return { level: Math.max(0, level), hiss, at: h.from + at, heard: t >= h.segs[0].t0, pitch };
 }
 /** One part of a line, said in the phone's voice or a cast one. Resolves true when it was said. */
 async function sayPart(p, gen, from, onWord, stopped) {
@@ -1499,23 +1591,24 @@ function gameLoudness() {
   return Math.max(0, Math.min(1, (10 * Math.log10(s / b.length + 1e-12) + 40) / 22));
 }
 /** The parts of a line for say() and prepare(): strings (or { text, pitch, ... }) and pauses in seconds. */
-function partsOf(text, { pitch = 1, rate = 1, volume = 1, lang = 'en-GB', voice = null, size = null, fx = null, respell: names = null, lively = null, fresh = false, casual = 0, after = null, mood = null, take = null, effort = null, breaths = null, sounds: noises = false } = {}) {
+function partsOf(text, { pitch = 1, rate = 1, volume = 1, lang = 'en-GB', voice = null, size = null, fx = null, respell: names = null, lively = null, fresh = false, casual = 0, after = null, mood = null, take = null, effort = null, breaths = null, sounds: noises = false, sing = null } = {}) {
   const parts = []; let room = Array.isArray(text) ? 600 : 300, any = false, heard = null;
   for (const raw of Array.isArray(text) ? text : [text]) {
     if (typeof raw === 'number') { if (raw > 0) parts.push(Math.min(5, raw)); continue; }
     const o = raw && typeof raw === 'object' ? raw : { text: raw };
     const t0 = String(o.text ?? '').replace(/\s+/g, ' ').trim().slice(0, Math.min(300, room)), md = Object.hasOwn(MOODS, o.mood ?? mood ?? '') ? o.mood ?? mood : null;
-    const sn = soundsOf(t0, md, (o.sounds ?? noises) === true, hashOf(`${t0}|${JSON.stringify(o.voice ?? voice)}`)), st = stressOf(sn.t), t = st.t;
+    const tune = o.sing ?? sing, sn = soundsOf(t0, md, !tune && (o.sounds ?? noises) === true, hashOf(`${t0}|${JSON.stringify(o.voice ?? voice)}`)), st = stressOf(sn.t), t = st.t;
     if (!t) continue;
     const e = o.effort ?? effort ?? (heard ??= gameLoudness());
     room -= t.length; any = true;
     const vol = clampN(o.volume ?? volume, 0, 1, 1), sz = o.size ?? size, f = o.fx ?? fx, lv = o.lively ?? lively;
     // casual: a person chatting, not reading (now and then a "well," an "um," a word said twice), the same each time
-    const cs = chatty(t, clampN(o.casual ?? casual, 0, 1, 0), hashOf(`${t}|${JSON.stringify(o.voice ?? voice)}`));
+    const cs = chatty(t, tune ? 0 : clampN(o.casual ?? casual, 0, 1, 0), hashOf(`${t}|${JSON.stringify(o.voice ?? voice)}`));
     const rs0 = respell(cs.text, o.respell || names ? { ...names, ...o.respell } : null), rs = { text: rs0.text, at: i => cs.at(rs0.at(i)) };
-    const part = { text: t, said: rs.text, at: rs.at, lively: lv == null ? null : clampN(lv, 0, 1, 0), fresh: !!(o.fresh ?? fresh), after: o.after ?? after, mood: md, pitch: clampN(o.pitch ?? pitch, .5, 2, 1), rate: clampN(o.rate ?? rate, .5, 2, 1), volume: vol * sound.volume, vol, voice: o.voice ?? voice, lang: o.lang ?? lang,
-      size: sz == null ? 1 : clampN(sz, .6, 1.6, 1), fx: fxOf(f), shape: OWN || sz != null || (f != null && f !== false),
-      effort: Math.round(clampN(e, 0, 1, 0) * 2) / 2, stress: st.words, pre: sn.pre, breaths: clampN(o.breaths ?? breaths, 0, 1, 1) };
+    // (sung: the tune sets its pitch and its time, so no size, pitch or rate)
+    const part = { text: t, said: rs.text, at: rs.at, lively: lv == null ? null : clampN(lv, 0, 1, 0), fresh: !!(o.fresh ?? fresh), after: o.after ?? after, mood: md, pitch: tune ? 1 : clampN(o.pitch ?? pitch, .5, 2, 1), rate: tune ? 1 : clampN(o.rate ?? rate, .5, 2, 1), volume: vol * sound.volume, vol, voice: o.voice ?? voice, lang: o.lang ?? lang,
+      size: sz == null || tune ? 1 : clampN(sz, .6, 1.6, 1), fx: fxOf(f), shape: OWN || sz != null || (f != null && f !== false),
+      effort: Math.round(clampN(e, 0, 1, 0) * 2) / 2, stress: tune ? [] : st.words, pre: tune ? null : sn.pre, breaths: clampN(o.breaths ?? breaths, 0, 1, 1), sing: tune || null };
     // (which take: o.take where the game says, else the way this character hasn't said it lately)
     const tk = o.take ?? take; part.take = tk != null ? Math.max(0, Math.min(3, tk | 0)) : part.fresh ? 0 : bankOf(part).pick(part.said);
     parts.push(part);
@@ -1570,11 +1663,14 @@ export function say(text, { onWord = null, ...o } = {}) {
     const gap = turnGap(text, o), before = turnTail, epoch = turnEpoch;
     let started = null; turnTail = new Promise(r => { started = r; }); turnsWaiting++;
     if (OWN) prepare(text, o).catch(() => {});   // (written while the other line ends)
-    return before.then(() => epoch === turnEpoch ? turnAt(gap) : null).then(() => {
+    let inner = null;
+    const q = before.then(() => epoch === turnEpoch ? turnAt(gap) : null).then(() => {
       turnsWaiting = Math.max(0, turnsWaiting - 1);
-      const p = epoch === turnEpoch ? say(text, { onWord, ...o, turned: gap }) : Promise.resolve(false);
+      const p = inner = epoch === turnEpoch ? say(text, { onWord, ...o, turned: gap }) : Promise.resolve(false);
       started(); return p;
     });
+    q.heard = () => inner?.heard?.() ?? null;
+    return q;
   }
   const parts = partsOf(text, o) || [], any = parts.length > 0;
   hushTalk(o.turned != null);   // (taking a turn: the line before rings out, not cut)
@@ -1584,21 +1680,29 @@ export function say(text, { onWord = null, ...o } = {}) {
   const gen = ++talkGen;
   talkingNow++;
   const g = channelNode('music');
-  if (g) { const t = g.context.currentTime; g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(g.level * .35, t, .05); }
+  // (the music dips under speech; under singing, it is the band: it stays)
+  const sung = parts.some(p => typeof p !== 'number' && p.sing);
+  if (g && !sung) { const t = g.context.currentTime; g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(g.level * .35, t, .05); }
   const done = ok => { if (gen === talkGen) { talkingNow = Math.max(0, talkingNow - 1); cancelTalk = null; if (g) setLevel(g, g.level, .4); } return ok; };
   const stopped = new Promise(res => { cancelTalk = () => res(null); });
   // shaped parts are written to sound one after another from now, so each is ready (or nearly) when its turn comes
   if (shapedOk !== false) { let line = Promise.resolve(); for (const p of parts) if (p.shape) p.clip = line = line.then(() => gen === talkGen ? clipFor(p, gen, stopped) : null).catch(() => null); }
-  return (async () => {
+  let cur = null;
+  const line = (async () => {
     let ok = false, from = 0;
     for (const p of parts) {
       if (gen !== talkGen) return false;
+      cur = p;
       if (typeof p === 'number') { await Promise.race([new Promise(res => setTimeout(res, p * 1000)), stopped]); continue; }
       if (await sayPart(p, gen, from, onWord, stopped)) ok = true;
       from += p.text.length + 1;
     }
     return gen === talkGen ? done(ok) : false;
   })().catch(() => done(false));
+  // (a part the kit is still writing: the mouth waits for it, shut; one it couldn't write goes to the phone's voice)
+  for (const p of parts) if (p?.clip) p.clip.then(c => { if (!c) p.unclipped = true; }, () => { p.unclipped = true; });
+  line.heard = () => heardOf(gen) ?? (gen === talkGen && cur?.clip && !cur.unclipped && hearing?.gen !== gen ? { level: 0, hiss: 0, at: 0, heard: false, pitch: 0 } : null);
+  return line;
 }
 /** Stops speaking straight away (and drops the answers waiting their turn). */
 export function stopTalking() { turnEpoch++; turnsWaiting = 0; turnTail = Promise.resolve(); hushTalk(false); }

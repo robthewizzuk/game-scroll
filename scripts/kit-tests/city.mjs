@@ -114,6 +114,27 @@ import assert from 'node:assert/strict';
   console.log('city traffic and police: lane changes, crashes, chases across the city, sirens, the rules, escaping and being caught ok');
 }
 
+// the budget governor's thinning (Traffic.thin): fewer of the city's own cars, only ever parked well away from the
+// player (and brought back out of sight), the game's own cars kept; all of them back at 1
+{
+  const { layout, Traffic, City } = await import('../../src/kit/city.js'), { Group } = await import('three');
+  const plan = layout({ seed: 11, blocks: 6 });
+  const fake = { plan, seed: 11, opts: {}, group: new Group(), view: {}, t: 0, next: [], events: [], night: 0, signal: City.prototype.signal, signalLeft: City.prototype.signalLeft, honk() {},
+    event(e) { this.next.push(e); }, collide: () => null, ray: () => null, road: City.prototype.road, route: City.prototype.route, spot: City.prototype.spot, ground: () => 0,
+    people: { witness: () => [], report() {}, fromCar() {}, list: [] } };
+  const T = new Traffic(fake, 40), focus = { x: 0, z: 0 }; fake.cars = T; T.reset(focus);
+  const mine = T.add({ x: plan.bounds.x1 - 5, z: plan.bounds.z1 - 5, keep: true });
+  let t = 0, near = 0; const own = () => T.list.filter(c => !c.keep).length;
+  const step = n => { for (let i = 0; i < n; i++) { t += 1 / 60; fake.t = t; fake.events = fake.next; fake.next = []; const before = new Set(T.list); T.update(1 / 60, focus, t); for (const c of before) if (!T.list.includes(c) && Math.hypot(c.x - focus.x, c.z - focus.z) < 60) near++; } };
+  const all = own(); T.thin(.35); step(60 * 40);
+  assert.ok(own() <= Math.round(40 * .35) + 2 && own() >= Math.round(40 * .35), 'thinned: about a third of the city\'s own cars drive (' + own() + ' of ' + all + ')');
+  assert.equal(near, 0, 'none parked within 60 m of the player');
+  assert.ok(T.list.includes(mine), 'the game\'s own car is never parked');
+  T.thin(1); step(60 * 10);
+  assert.equal(own(), all, 'back at 1: every car again (' + own() + ')');
+  console.log('city traffic thinned for the budget governor, far from the player, and back ok');
+}
+
 // the police when it gets serious (city-force.js): armed officers hurt and going down, the player's shots, the shots fired
 // at the player (hits by chance, none through walls), a helicopter that comes at three stars and keeps the player seen,
 // police launches on the water that close in and fire at three stars, a boat blown up sinks, and the support brain's rules
@@ -190,7 +211,7 @@ import assert from 'node:assert/strict';
     assert.ok(!inner && !wet && !coarse, style + ': none on the city\'s own ground, the water, or wider than its block near by (' + [inner, wet, coarse] + ')');
     const L = s.land.geometry.attributes.position.array; let near = Infinity; for (let i = 0; i < L.length; i += 3) near = Math.min(near, Math.max(Math.abs(L[i] - cx) - (B.x1 - B.x0) / 2, Math.abs(L[i + 2] - cz) - (B.z1 - B.z0) / 2));
     assert.ok(near > (p.water ? 2900 : 3030) && near < 3050, style + ': the land starts where the city\'s ground ends (' + near.toFixed(0) + ' m out)');
-    assert.ok(v.cam.far >= 10000 && s.triangles === s.count * 10 + s.pads.geometry.index.count / 3 + s.land.geometry.index.count / 3, style + ': the camera sees it, ten triangles a stand-in');
+    assert.ok(v.cam.far >= 10000 && s.triangles === s.count * 10 + s.pads.geometry.index.count / 3 + s.land.geometry.index.count / 3 + (s.towers?.geometry.index.count || 0) / 3 + (s.glow?.geometry.index.count || 0) / 3, style + ': the camera sees it, ten triangles a stand-in');
     s.update(1); assert.ok(s.mat.emissiveIntensity > 1, 'its windows light at night'); s.update(0); assert.equal(s.mat.emissiveIntensity, 0, 'and not by day');
     s.dispose(); s2.dispose(); assert.ok(!v.scene.children.includes(s.group), 'disposed: gone from the scene');
   }
@@ -205,7 +226,32 @@ import assert from 'node:assert/strict';
     assert.ok(s.lights.list[0] === first, 'the same dots, only their brightness set again');
     s.update(0); assert.equal(s.lights.n, 0, 'none by day'); s.dispose(); t.dispose();
   }
-  console.log('city to the horizon: the same for a seed, never on the city or the water, finer near, land from the city\'s edge, lit at night ok');
+  {   // its skyline (Rob's 11-30 pick): a business district off the city and the water, landmark towers in it, the blocks round
+    // them taller, boards lit on the roofs, red lights on the tallest tops, the masts' blinking; none of it with landmarks: 0
+    for (const style of ['downtown', 'harbour']) {
+      const p = layout({ seed: 5, blocks: [4, 4], style }), B = p.bounds, cx = (B.x0 + B.x1) / 2, cz = (B.z0 + B.z1) / 2, water = p.water?.side || false;
+      const mk = o => { const v = { scene: new THREE.Scene(), cam: new THREE.PerspectiveCamera(60, 1, .2, 900), parts: [], _air: { haze: .0002 } }; return [v, new Skyline(v, p, { seed: 5, colours: ['#a45a45', '#d8cdb8'], water, ...o })]; };
+      const [, s] = mk({ landmarks: 5 }), [, s2] = mk({ landmarks: 5 }), [, none] = mk({ landmarks: 0, signs: false, beacons: false }), L = s.landmarks;
+      assert.equal(JSON.stringify(L), JSON.stringify(s2.landmarks), style + ': the same seed, the same landmarks');
+      assert.ok(L.length >= 4 && new Set(L.map(l => l.kind)).size >= 3 && L.every(l => l.h >= 140), style + ': landmark towers of different kinds (' + L.map(l => l.kind + ' ' + l.h.toFixed(0)) + ')');
+      for (const l of L) {
+        assert.ok(Math.abs(l.x - cx) > (B.x1 - B.x0) / 2 + 60 || Math.abs(l.z - cz) > (B.z1 - B.z0) / 2 + 60, style + ': a landmark off the city\'s own ground');
+        if (water === 'south') assert.ok(!(l.z > B.z1 && Math.abs(l.x - cx) < (B.x1 - B.x0) / 2 + 40), style + ': and off the water');
+        for (const m of L) if (m !== l) assert.ok(Math.hypot(m.x - l.x, m.z - l.z) >= 150, style + ': landmarks apart');
+      }
+      const hx = L.reduce((a, l) => a + l.x, 0) / L.length, hz = L.reduce((a, l) => a + l.z, 0) / L.length, tall = (S, near) => { let n = 0, h = 0; for (const m of S.meshes) { const P = m.geometry.attributes.position.array; for (let i = 0; i < P.length; i += 60) { const d = Math.hypot(P[i] - hx, P[i + 2] - hz); if (near ? d < 300 : d > 700 && d < 1000) { n++; h += P[i + 7]; } } } return h / Math.max(1, n); };
+      assert.ok(tall(s, true) > 1.6 * tall(s, false), style + ': the blocks round the landmarks taller (' + tall(s, true).toFixed(0) + ' m against ' + tall(s, false).toFixed(0) + ' m)');
+      assert.ok(s.boards > 40 && s.beacons > 10 && s.glow && s.towers, style + ': boards and red lights (' + s.boards + ', ' + s.beacons + ')');
+      assert.ok(!none.landmarks.length && !none.towers && !none.glow && !none.reds && none.draws < s.draws, style + ': none of it asked for none');
+      s.update(0, .1); assert.ok(!s.reds.n, 'no red lights by day');
+      const c0 = s.glowMat.emissiveIntensity; s.update(1, .1); assert.ok(s.glowMat.emissiveIntensity > c0 * 10, 'the boards lit at night');
+      const a = s.reds.list.map(d => d.a), first = s.reds.list[0]; s.update(1, .75); const b = s.reds.list.map(d => d.a);
+      assert.ok(a.length === b.length && a.length === s.beacons && a.some((x, i) => x !== b[i]) && a.filter((x, i) => x === b[i]).length > a.length / 3, 'the masts\' lights blink, the others steady (' + a.length + ')');
+      assert.ok(s.reds.list[0] === first, 'the same dots each frame');
+      s.dispose(); s2.dispose(); none.dispose();
+    }
+  }
+  console.log('city to the horizon: the same for a seed, never on the city or the water, finer near, land from the city\'s edge, lit at night, its landmarks and their lights ok');
 }
 
 // districts side by side (layout centre) and the stand-ins for chunks not built (city-far.js Standins): a city moved is the

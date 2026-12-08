@@ -11,7 +11,8 @@
 //                                               (speed: seconds of speech it writes a second, timed on a line of its own)
 //          { type: 'say', id, text, voice, lang, tempo, lively, seed, ahead, act }   seed null: a fresh take, not kept;
 //                                               ahead: written ahead of time, after the lines wanted now;
-//                                               act: { take, effort, stress, pre } or null (talk.js speak())
+//                                               act: { take, effort, stress, pre, sing } or null (talk.js speak());
+//                                               sing: { notes: [[midi, at, len] a syllable], vibrato }: sung (sing.js)
 //          { type: 'stop', id }                 ends that line early
 //          { type: 'soon', id }                 a line written ahead is wanted now
 //   stage: { type: 'stage', from: port, to: port | null, i }   (the i-th after the lead) then works from what comes
@@ -19,10 +20,11 @@
 //   to the page, from whichever writes the sound: { type: 'piece', id, pcm: Float32Array (24 kHz) | null, text, last, speed }
 import { unpack } from './talk-pack.js';
 import { makeFlow, makeMimi, seeded, cutsFor, MIMI_PHONON } from './pocket-tts.js';
-import { stretch, marksFrom } from './voice-fx.js';
+import { stretch, marksFrom, pitchTrack } from './voice-fx.js';
 import { humanize, endOf, clarify } from './voice-pitch.js';
 import { humanOf, moodOf } from './voice-human.js';
 import { spoken } from './say-words.js';
+import { sing, syllables } from './sing.js';
 
 let loading = null, flow = null, first = null, next = null;   // next: the port to the next stage, once it is ready
 const stops = new Set(), queue = [];
@@ -95,7 +97,8 @@ const join = parts => { let n = 0; for (const p of parts) n += p.length; const a
 let probing = null;
 const piece = (id, pcm, text, last, speed = 0) => {
   if (id === 0 && probing) { if (last || !pcm) probing(pcm ? speed : 0); return; }
-  if (pcm) postMessage({ type: 'piece', id, pcm, text, last, speed }, [pcm.buffer]);
+  // (with the voice's pitch every 20 ms, worked out here rather than where it plays: a face acts to it, models/human-act.js)
+  if (pcm) { const t = pitchTrack(pcm, 24000); postMessage({ type: 'piece', id, pcm, text, last, speed, pitch: t.pitch, phopN: t.phop * 24000 }, [pcm.buffer, t.pitch.buffer]); }
   else postMessage({ type: 'piece', id, pcm: null, text: '', last: true, speed: 0 });
 };
 
@@ -164,10 +167,19 @@ function louder(x, db) {
 }
 /** Where the sound is made: frames in, a piece out at the end of each part, the line kept at the end. */
 function writer() {
-  let id = -1, tempo = 1, key = null, t0 = 0, frames = [], text = '', done = [], secs = 0, broken = false, probe = false, lively = 0, seed = 1, part = 0, fit = humanOf(''), mood = null, act = null, used = new Set();
+  let id = -1, tempo = 1, key = null, t0 = 0, frames = [], text = '', done = [], secs = 0, broken = false, probe = false, lively = 0, seed = 1, part = 0, fit = humanOf(''), mood = null, act = null, used = new Set(), sung = 0;
   const flush = last => {
     if (!frames.length && !last) return;
-    const x = join(frames), [tw, tst] = TAKES[act?.take || 0], e = act?.effort || 0, [ust, uw, upace, ub] = urgencyOf(text) || [0, 1, 1, 0], [mst, mw, , mdb] = mood || [0, 1, 1, 0];
+    const x = join(frames);
+    if (act?.sing) {   // sung: each syllable on its note (sing.js), this part's share of the notes
+      const n = syllables(text).length, notes = last ? act.sing.notes.slice(sung) : act.sing.notes.slice(sung, sung + n), at0 = notes[0]?.[1] || 0; sung += n;
+      const pcm = notes.length ? sing(x, 24000, text, notes.map(([midi, at, len]) => ({ midi, at: at - at0, len })), { vibrato: act.sing.vibrato ?? .32 }) : x;
+      part++; secs += pcm.length / 24000;
+      if (key) done.push({ text, pcm: pcm.slice() });
+      piece(id, pcm, text, last, last && (secs >= 2 || probe) ? secs / Math.max(.001, (Date.now() - t0) / 1000) : 0);
+      frames = []; return;
+    }
+    const [tw, tst] = TAKES[act?.take || 0], e = act?.effort || 0, [ust, uw, upace, ub] = urgencyOf(text) || [0, 1, 1, 0], [mst, mw, , mdb] = mood || [0, 1, 1, 0];
     const said = humanize(x, 24000, { ...fit, wide: (fit.wide + LIVELY_WIDE * lively) * tw * uw * mw * (1 + EFFORT.wide * e), shift: 2 ** ((tst + ust + mst + EFFORT.st * e) / 12), tilt: EFFORT.tilt * e, breathy: Math.max(fit.breathy * AIR, ub), shimmer: (fit.shimmer || 0) * SHIMMER, tone: (fit.tone || 0) * ROOM,
       breath: BREATH * (act?.breath ?? 1), seed: seed + part, first: part === 0, end: endOf(text), clean: 1, deess: 1, pre: part === 0 ? act?.pre ?? null : null, stress: stressAt(text, x, act?.stress, used) });
     part++;
@@ -179,7 +191,7 @@ function writer() {
     frames = [];
   };
   return {
-    line(m) { id = m.id; tempo = m.tempo || 1; key = m.key || null; t0 = m.t0 || Date.now(); frames = []; text = ''; done = []; secs = 0; broken = false; probe = !!m.probe; lively = m.lively || 0; seed = m.seed ?? (Math.random() * 2 ** 31) | 0; part = 0; fit = humanOf(m.voice); mood = moodOf(m.voice); act = m.act || null; used = new Set(); },
+    line(m) { id = m.id; tempo = m.tempo || 1; key = m.key || null; t0 = m.t0 || Date.now(); frames = []; text = ''; done = []; secs = 0; broken = false; probe = !!m.probe; lively = m.lively || 0; seed = m.seed ?? (Math.random() * 2 ** 31) | 0; part = 0; fit = humanOf(m.voice); mood = moodOf(m.voice); act = m.act || null; used = new Set(); sung = 0; },
     frame(m, pcm, partText) {
       if (m.id !== id || broken) return;
       if (m.first && frames.length) flush(false);
@@ -208,7 +220,7 @@ async function speak(m) {
   const take = m.act?.take || 0, s0 = m.seed == null ? null : (m.seed + take * 0x9e3779b1) >>> 0;
   const [delta, rest] = paceOf(m), opts = { quick: true, rnd: s0 == null ? Math.random : seeded(s0), delta };
   const head = { id, tempo: rest, key, t0: Date.now(), probe: !!m.probe, lively: m.lively || 0, seed: s0, voice: m.voice, act: m.act || null };
-  const l = flow.line(pauses(words, humanOf(m.voice).pause, m.seed), m.voice, opts), out = next || null, w = out ? null : writer();
+  const l = flow.line(m.act?.sing ? words : pauses(words, humanOf(m.voice).pause, m.seed), m.voice, opts), out = next || null, w = out ? null : writer();
   if (out) out.postMessage({ type: 'line', ...head }); else w.line(head);
   let S = null, lat, t0 = performance.now();
   while ((lat = l.next())) {

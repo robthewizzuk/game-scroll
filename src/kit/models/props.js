@@ -4,7 +4,7 @@
 // (few draw calls), its foot at y = 0, facing +z, ready to place.
 // Kit use only: games reach it as gs.models.prop.
 import { pause, built, loading } from '../slices.js';
-import { BoxGeometry, CylinderGeometry, SphereGeometry, TorusGeometry, LatheGeometry, ExtrudeGeometry, TubeGeometry, CatmullRomCurve3, Shape, Group, Mesh, Matrix4, Euler, Quaternion, Vector3, Vector2, BufferAttribute } from 'three';
+import { BoxGeometry, CylinderGeometry, SphereGeometry, TorusGeometry, LatheGeometry, ExtrudeGeometry, TubeGeometry, CatmullRomCurve3, Shape, Group, Mesh, Matrix4, Euler, Quaternion, Vector3, Vector2 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { material } from './materials.js';
@@ -14,17 +14,8 @@ import { YARD_PROPS } from './props-yard.js';
 
 export const rngOf = s => { let a = (s * 2654435761) >>> 0 || 1; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 
-// textures laid on by box projection in metres (every part of every prop at the same scale, no stretching)
-export function boxUV(g, tile) {
-  const P = g.attributes.position, N = g.attributes.normal, uv = new Float32Array(P.count * 2);
-  for (let i = 0; i < P.count; i++) {
-    const ax = Math.abs(N.getX(i)), ay = Math.abs(N.getY(i)), az = Math.abs(N.getZ(i)), x = P.getX(i), y = P.getY(i), z = P.getZ(i);
-    const [u, v] = ay >= ax && ay >= az ? [x, z] : ax >= az ? [z, y] : [x, y];
-    uv[i * 2] = u / tile; uv[i * 2 + 1] = v / tile;
-  }
-  g.setAttribute('uv', new BufferAttribute(uv, 2));
-  return g;
-}
+import { boxUV } from './box-uv.js';
+export { boxUV };   // (textures laid on by box projection in metres: box-uv.js, plain number work a worker can do too)
 
 const M = new Matrix4(), Q = new Quaternion(), E = new Euler(), S = new Vector3(), Tv = new Vector3();
 /** A prop under construction: shapes added per material slot, merged at the end. */
@@ -138,7 +129,7 @@ const PROPS = {
     const n = Math.round(w / .16);
     for (let i = 0; i < n; i++) { const hh = .95 + (r() - .5) * .06; b.box('wood', .11, hh, .022, [-w / 2 + (i + .5) * w / n, hh / 2 + .02, .095], [0, 0, (r() - .5) * .03], .004); }
   } },
-  sign: { slots: { post: ['wood'], board: ['paint', { colour: '#c8a030', under: '#8a7a68' }] }, make(b, r, k) {
+  sign: { main: 'board', slots: { post: ['wood'], board: ['paint', { colour: '#c8a030', under: '#8a7a68' }] }, make(b, r, k) {
     b.box('post', .08, 1.5, .08, [0, .75, 0], 0, .01);
     b.box('board', k.size ?? .9, .5, .04, [0, 1.3, .06], [0, 0, (r() - .5) * .06], .01);
   } },
@@ -168,7 +159,7 @@ const PROPS = {
     b.lathe('body', [[0, .96], [.28, .9], [.28, .89], [0, .89]], [0, 0, 0], 24);
     b.ring('body', .06, .012, [0, .97, 0], [0, 0, 0], Math.PI);
   } },
-  door: { slots: { frame: ['wood', { colour: '#5a3a1f' }], panel: ['planks', { colour: '#7a5a3a' }], knob: ['metal', { colour: '#b08a3a' }] }, make(b) {
+  door: { main: 'panel', slots: { frame: ['wood', { colour: '#5a3a1f' }], panel: ['planks', { colour: '#7a5a3a' }], knob: ['metal', { colour: '#b08a3a' }] }, make(b) {
     b.box('frame', .1, 2.2, .14, [-.5, 1.1, 0], 0, .01).box('frame', .1, 2.2, .14, [.5, 1.1, 0], 0, .01).box('frame', 1.1, .1, .14, [0, 2.15, 0], 0, .01);
     b.box('panel', .9, 2.1, .05, [0, 1.05, 0], 0, .006);
     b.ball('knob', .03, [.36, 1, .05]);
@@ -179,7 +170,7 @@ const PROPS = {
     for (const x of [-1, 1]) b.cyl('iron', .14, .14, .04, [x * (l / 2 - .02), .1, 0], [0, 0, Math.PI / 2], 16);
   } },
   // a village and a castle: a market stall, a well, a smith's anvil, a torch on a wall, a lever, a bed, a bale of hay, an inn's hanging sign
-  stall: { slots: { wood: ['wood', { colour: '#8a6440' }], awning: ['fabric', { colour: '#a8342c' }], goods: ['fabric', { colour: '#c8a050' }] }, make(b, r, k) {
+  stall: { main: 'awning', slots: { wood: ['wood', { colour: '#8a6440' }], awning: ['fabric', { colour: '#a8342c' }], goods: ['fabric', { colour: '#c8a050' }] }, make(b, r, k) {
     const w = k.size ?? 2.4, d = w * .55, h = 2.3;
     b.box('wood', w, .06, d, [0, .85, 0], 0, .01).box('wood', w, .7, .03, [0, .5, d / 2 - .02], 0, .006);   // the counter and its front board
     for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) b.box('wood', .08, z > 0 ? h : h + .25, .08, [x * (w / 2 - .05), (z > 0 ? h : h + .25) / 2, z * (d / 2 - .05)], 0, .01);
@@ -218,7 +209,7 @@ const PROPS = {
     b.cyl('iron', .02 * s, .02 * s, .36 * s, [0, .14 * s, .1 * s], [.5, 0, 0], 8);
     b.ball('grip', .045 * s, [0, .3 * s, .19 * s]);
   } },
-  bed: { slots: { wood: ['wood', { colour: '#7a5434' }], cloth: ['fabric', { colour: '#7a6a5a' }], blanket: ['fabric', { colour: '#4a5a7a' }] }, make(b, r, k) {
+  bed: { main: 'blanket', slots: { wood: ['wood', { colour: '#7a5434' }], cloth: ['fabric', { colour: '#7a6a5a' }], blanket: ['fabric', { colour: '#4a5a7a' }] }, make(b, r, k) {
     const L = k.size ?? 2, w = .95;
     for (const [x, z, hh] of [[-1, -1, .9], [1, -1, .9], [-1, 1, .5], [1, 1, .5]]) b.box('wood', .07, hh, .07, [x * (w / 2 - .035), hh / 2, z * (L / 2 - .035)], 0, .01);
     b.box('wood', w, .4, .04, [0, .6, -L / 2 + .02], 0, .01).box('wood', w, .16, .04, [0, .38, L / 2 - .02], 0, .01);
@@ -242,14 +233,18 @@ const PROPS = {
 };
 Object.assign(PROPS, YARD_PROPS);   // a yard, a dock, a building site (props-yard.js)
 export const PROP_NAMES = Object.keys(PROPS);
+export { PROPS };   // (for the kit test)
 
 const shared = new Map();   // materials shared by every prop asking for the same recipe and colours
 const shade = hex => '#' + [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * .88 + 4).toString(16).padStart(2, '0')).join('');
+const GILDS = new Set(['metal', 'paint', 'wood', 'planks', 'plastic', 'rust', 'concrete', 'stone']);
 const matFor = (spec, colour, slot, first, metal, fresh) => {
   if (typeof spec === 'function') { const key = 'own:' + spec.name + (first && colour ? colour : ''); if (!shared.has(key)) shared.set(key, spec(first ? colour : null)); return shared.get(key); }   // (a material of the prop's own: props-yard.js's chain-link)
   const [name, look = {}] = spec, o = { ...look };
   if (first && colour) o.colour = colour;   // the maker's colour goes on the prop's main material
-  if (metal && name === 'metal') o.colour = metal;   // (and a metal's on its metal parts: a golden chest's bands)
+  // a metal named ('a golden barrel', 'a silver door'): the whole thing in it, cloth and glass as they were (a named colour
+  // too, 'a red and gold chest': that colour on its main material, the metal on the rest)
+  if (metal && GILDS.has(name) && !(first && colour)) return matFor(['metal', { colour: metal }], null, slot, false, null, fresh);
   if (fresh && (name === 'paint' || name === 'corrugated' || name === 'hull')) o.wear = 0;   // (new: wear false, its paint unchipped)
   if (o.under === 'shade') { o.under = shade(o.colour); o.metal ??= 0; }   // (paint worn to a duller coat of the same colour, and a coat, not metal: big painted steel reads as camouflage when its chips show bare metal; its edges are worn by wear())
   const key = name + JSON.stringify(o);
@@ -263,8 +258,8 @@ const matFor = (spec, colour, slot, first, metal, fresh) => {
  * castle 'stall' | 'well' | 'anvil' | 'torch' | 'lever' | 'bed' | 'hay' | 'signboard', and for a yard, a dock or a
  * building site 'container' | 'crane' | 'barrier' | 'waterbarrier' | 'mesh' | 'oildrum' | 'pallets' | 'reel' |
  * 'cable' | 'bollard' | 'skip' (props-yard.js). Options: seed (small differences, and a container's, drum's, skip's
- * or water barrier's colour), size (its main measure in metres), colour (its main material), metal (the colour of its
- * metal parts: '#d4a537' a golden chest's bands; a prop with none takes it as its colour), wear (options for
+ * or water barrier's colour), size (its main measure in metres), colour (its main material), metal (a metal's colour:
+ * '#d4a537' a golden chest, all of it but its cloth and glass; with a colour too, the colour on its main material), wear (options for
  * gs.models.wear, or false: new), tile (metres per texture repeat, 1), lit (lamp: how bright, 2).
  * The same prop asked for again (same options) is a copy sharing its shapes and materials: no making cost,
  * and copies that keep still merge into one draw.
@@ -274,9 +269,8 @@ export function prop(name, o = {}) {
   const P = PROPS[name];
   if (!P) throw new Error(`gs.models.prop: no prop '${name}' (try ${PROP_NAMES.join(', ')})`);
   const { seed = 0, wear: w = {}, tile = 1, lit = 2 } = o;
-  const anyMetal = Object.values(P.slots).some(v => Array.isArray(v) && v[0] === 'metal');
-  const colour = o.colour ?? o.color ?? (o.metal && !anyMetal ? o.metal : undefined) ?? (typeof P.colour === 'function' ? P.colour(rngOf(seed + 7)) : undefined);   // (a prop with colours of its own picks one by seed: a container's shipping line; a metal for one with no metal parts colours its main material)
-  const metal = anyMetal ? o.metal : undefined;
+  const colour = o.colour ?? o.color ?? (o.metal ? undefined : typeof P.colour === 'function' ? P.colour(rngOf(seed + 7)) : undefined);   // (a prop with colours of its own picks one by seed: a container's shipping line)
+  const metal = o.metal ?? undefined;
   const key = JSON.stringify([name, seed, colour, w, tile, lit, o.size, metal]);
   let parts = made.get(key);
   if (!parts) {
@@ -286,7 +280,8 @@ export function prop(name, o = {}) {
     for (const [slot, spec] of Object.entries(P.slots)) {
       const geos = b.slots.get(slot); if (!geos) continue;
       const g = boxUV(mergeGeometries(geos, false), tile); for (const x of geos) x.dispose();
-      const m = new Mesh(g, spec ? matFor(spec, colour, slot, first, metal, w === false) : pbr(P.glows?.[slot] || '#fff0c8', { glow: lit, rough: .4 }));
+      const main = P.main ? slot === P.main : first;   // (the part a colour said goes on: its first, or the one it names, a door's panel and not its frame)
+      const m = new Mesh(g, spec ? matFor(spec, colour, slot, main, metal, w === false) : pbr(P.glows?.[slot] || '#fff0c8', { glow: lit, rough: .4 }));
       if (spec) { first = false; if (w !== false) wear(m, { seed, ...w }); }
       parts.push({ slot, geo: m.geometry, mat: m.material, shadow: !!spec });
     }

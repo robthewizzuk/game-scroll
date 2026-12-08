@@ -263,6 +263,19 @@ export function visemes(text, { rate = 1 } = {}) {
   return out;
 }
 
+// the mouth's shape at a place in a line of text: the letter there, or the nearest one before it with a shape of its
+// own (a vowel, or m, b, p, f, v), within its word; lips: m, b or p, said with the lips shut
+export function shapeAt(text, at) {
+  const i0 = Math.max(0, Math.min(text.length - 1, Math.floor(at)));
+  for (let i = i0; i >= 0 && i > i0 - 3; i--) {
+    const ch = text[i]?.toLowerCase(); if (!ch || !/\p{L}/u.test(ch)) break;
+    const v = VIS[ch];
+    if (v && (VOWEL.test(ch) || 'mbpfvwqu'.includes(ch))) return { open: v[0], wide: v[1], round: v[2], lips: 'mbp'.includes(ch) && i === i0 };
+  }
+  const v = VIS[text[i0]?.toLowerCase()] || [.4, .3, 0];
+  return { open: v[0], wide: v[1], round: v[2], lips: false };
+}
+
 /**
  * Blend shapes on a mesh (anything with morph targets: person().mesh, or one made with shapes()),
  * eased so they never snap: set(name, amount), say(text) for lip sync, mouth(level) for a mouth
@@ -276,13 +289,24 @@ export class Face {
   }
   /** Eases a shape to amount (0..1; more pushes it further). */
   set(name, amount = 1) { this.want[name] = amount; return this; }
-  /** Says a line out loud (gs.sound.say options: pitch, rate, lang...) and moves the mouth to it. Returns say()'s promise. */
-  say(text, o = {}) {
-    const line = this.line = { v: visemes(text, o), t: 0, i: 0, spoken: null };
-    const p = speak(text, { ...o, onWord: at => { if (this.line !== line) return; const k = line.v.findIndex((x, j) => j >= at); if (k >= 0 && k < line.v.length) line.t = line.v[k].t; } });
-    p.then(ok => { if (this.line === line && ok) line.t = Math.max(line.t, line.v.end); });
+  /**
+   * Says a line out loud (gs.sound.say options: pitch, rate, lang...) and moves the mouth to it. Returns say()'s promise.
+   * The mouth waits, shut, until the voice is heard, then follows the sound itself where the kit plays it (the built-in
+   * voice, a shaped line: how loud it is now opens the mouth, the letters being said shape it), or the words as the
+   * phone says them. onStart: called once, when the first of it is heard.
+   */
+  say(text, { onStart = null, ...o } = {}) {
+    const line = this.line = { v: visemes(text, o), t: 0, i: 0, text: String(text), started: false, p: null, onStart };
+    const p = line.p = speak(text, { ...o, onWord: at => {
+      if (this.line !== line) return;
+      this.start(line);
+      if (line.live) return;   // (the sound leads: the word marks are in it)
+      const k = line.v.findIndex((x, j) => j >= at); if (k >= 0 && k < line.v.length) line.t = line.v[k].t;
+    } });
+    p.then(ok => { if (this.line === line) { if (ok && !line.live) line.t = Math.max(line.t, line.v.end); else this.line = null; } }, () => { if (this.line === line) this.line = null; });
     return p;
   }
+  start(line) { if (line.started) return; line.started = true; try { line.onStart?.(); } catch { /* the game's */ } }
   /** True while the mouth is still moving to a line. */
   get talking() { return !!this.line; }
   /** Stops the mouth (the speech itself: gs.sound.stopTalking()). */
@@ -298,9 +322,19 @@ export class Face {
     // the mouth: a line of speech, or a level
     const m = this.talk; let o = 0, w = 0, r = 0;
     if (this.line) {
-      const L = this.line; L.t += dt; while (L.i < L.v.length - 1 && L.v[L.i + 1].t <= L.t) L.i++;
-      const a = L.v[L.i]; o = a.open; w = a.wide; r = a.round;
-      if (L.t >= L.v.end) this.line = null;
+      const L = this.line, h = L.p?.heard?.();
+      if (h) {
+        // the sound: open as loud as it is now, shaped by the letter being said (its last vowel or lip sound nearby)
+        if (h.heard) { L.live = true; this.start(L); }
+        const lv = h.heard ? Math.min(1, h.level) : 0, sh = shapeAt(L.text, h.at);
+        o = lv * (sh.lips ? .15 : .55 + .45 * sh.open) * (1 - .3 * h.hiss); w = sh.wide * Math.min(1, lv * 1.6) + .25 * h.hiss * lv; r = sh.round * Math.min(1, lv * 1.6);
+      } else if (L.live) {
+        // (between its parts, or played out: shut until the next is heard; the line ends with say()'s promise)
+      } else if (L.started || !L.p || (L.wait = (L.wait || 0) + dt) > 1) {   // (a line set by hand plays at once; a phone voice that never says where its words are: guessed from a second in)
+        L.t += dt; while (L.i < L.v.length - 1 && L.v[L.i + 1].t <= L.t) L.i++;
+        const a = L.v[L.i]; o = a.open; w = a.wide; r = a.round;
+        if (L.t >= L.v.end) this.line = null;
+      }
     } else if (this.level != null) { o = Math.max(0, Math.min(1, this.level)); w = o * .25; }
     const k = 1 - Math.exp(-30 * dt); m.open += (o - m.open) * k; m.wide += (w - m.wide) * k; m.round += (r - m.round) * k;
     // everything eased towards where it's going

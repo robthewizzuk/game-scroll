@@ -55,18 +55,32 @@ export function fresh() { if (X && X.mark() - BASE > 48 << 20) { X.release(BASE)
  * corner, blocks, cell, skip and thr. Returns { F, nearB, P, Q, I, n } as field.js's own sums give them, and the grid kept here for
  * own() and normals() (the rest of the mesh, a list of points at a time) until done() lets it go.
  */
-export function gridNets(S, solid, ghosts, paints, lo, B, nb, cell, skip, thr) {
+// given: { parts (gridPart()'s, in order), nearB (theirs one after another) } the grid measured in parts by other workers, put together here
+// (the same numbers as measured here at once)
+export function gridNets(S, solid, ghosts, paints, lo, B, nb, cell, skip, thr, given = null) {
   for (const s of S) place(s);
   const m = X.mark(), was = busy, ptrs = l => { const p = X.alloc(4 * mx1(l.length)); new Uint32Array(X.memory.buffer, p, l.length).set(l.map(s => s._p)); return p; };
   busy = true; let ok = false;
   try {
     const sp = ptrs(solid), gp = ptrs(ghosts), pp = ptrs(paints), out = X.alloc(4 * 8), ns = solid.length;
     const [bx, by, bz] = nb, nx = bx * B + 1, ny = by * B + 1, nz = bz * B + 1, bs = B * cell;
-    X.grid(sp, ns, lo[0], lo[1], lo[2], B, bx, by, bz, cell, skip, thr, out);
-    let o = new Uint32Array(X.memory.buffer, out, 5); const Fp = o[0], np = o[1], nn = o[2], lp = o[3], dp = o[4];
-    const nearB = Array.from(new Int32Array(X.memory.buffer, np, nn * 3));
+    let Fp, np, nn, lp, dp, nearB;
+    if (given) {
+      // (put together: the points of each part in their layers; each block's list of shapes, its place in the one list
+      // moved on by the lists before it; the near blocks one after another)
+      const nxy = nx * ny, nblk = bx * by * bz; Fp = X.alloc(4 * nxy * nz); const F = new Float32Array(X.memory.buffer, Fp, nxy * nz);   // (allocated first: the memory may grow, and its old buffer go)
+      for (const q of given.parts) F.set(q.F, q.z0 * nxy);
+      const used = given.parts.reduce((a, q) => a + q.ld.length, 0); lp = X.alloc(8 * mx1(nblk)); dp = X.alloc(4 * mx1(used));
+      const Lv = new Int32Array(X.memory.buffer, lp, nblk * 2), Dv = new Int32Array(X.memory.buffer, dp, used); let at = 0;
+      for (const q of given.parts) { const L = q.lists, o = q.b0 * 2; for (let i = 0; i < L.length; i += 2) { Lv[o + i] = L[i] + at; Lv[o + i + 1] = L[i + 1]; } Dv.set(q.ld, at); at += q.ld.length; }
+      nearB = given.nearB; nn = nearB.length / 3; np = X.alloc(4 * mx1(nearB.length)); new Int32Array(X.memory.buffer, np, nearB.length).set(nearB);
+    } else {
+      X.grid(sp, ns, lo[0], lo[1], lo[2], B, bx, by, bz, cell, skip, thr, 0, bz, out);
+      const o = new Uint32Array(X.memory.buffer, out, 6); Fp = o[0]; np = o[1]; nn = o[2]; lp = o[3]; dp = o[4];
+      nearB = Array.from(new Int32Array(X.memory.buffer, np, nn * 3));
+    }
     X.nets(Fp, nx, ny, nz, np, nn, B, lo[0], lo[1], lo[2], cell, out);
-    o = new Uint32Array(X.memory.buffer, out, 5);
+    const o = new Uint32Array(X.memory.buffer, out, 5);
     const n = o[2], ni = o[4], buf = X.memory.buffer, P = new Float32Array(buf, o[0], n * 3).slice(), Q = new Float32Array(buf, o[1], n * 3).slice(), I = new Uint32Array(buf, o[3], ni).slice();
     const F = new Float32Array(buf, Fp, nx * ny * nz).slice(), g = X.alloc(8 * 14), gv = () => new Float64Array(X.memory.buffer, g, 14);
     gv().set([lo[0], lo[1], lo[2], bs, bx, by, bz]);
@@ -94,6 +108,22 @@ export function gridNets(S, solid, ghosts, paints, lo, B, nb, cell, skip, thr) {
   } finally { if (!ok) { X.release(m); busy = was; if (placedBusy && !was) { placedBusy = false; GEN++; } } }
 }
 const mx1 = n => (n > 1 ? n : 1);
+/**
+ * A part of gridNets' grid for one of several workers: the blocks of layers k0 to k1 measured. { F (the grid's points from
+ * layer z0 on, as many as these blocks fill), z0, nearB (the near blocks among them, in the order the whole grid lists them),
+ * b0 (its first block), lists (each of its blocks' [where in ld, how many]), ld (the shapes of its blocks' lists) }.
+ */
+export function gridPart(S, solid, lo, B, nb, cell, skip, thr, k0, k1) {
+  for (const s of S) place(s);
+  const m = X.mark(), was = busy, ptrs = l => { const p = X.alloc(4 * mx1(l.length)); new Uint32Array(X.memory.buffer, p, l.length).set(l.map(s => s._p)); return p; };
+  busy = true;
+  try {
+    const sp = ptrs(solid), out = X.alloc(4 * 8), [bx, by, bz] = nb, nx = bx * B + 1, ny = by * B + 1, nz = bz * B + 1, z0 = k0 * B, z1 = k1 === bz ? nz : k1 * B;
+    X.grid(sp, solid.length, lo[0], lo[1], lo[2], B, bx, by, bz, cell, skip, thr, k0, k1, out);
+    const o = new Uint32Array(X.memory.buffer, out, 6), b0 = k0 * bx * by, b1 = k1 * bx * by, buf = X.memory.buffer;
+    return { F: new Float32Array(buf, o[0], nx * ny * (z1 - z0)).slice(), z0, nearB: new Int32Array(buf, o[1], o[2] * 3).slice(), b0, lists: new Int32Array(buf, o[3] + 8 * b0, (b1 - b0) * 2).slice(), ld: new Int32Array(buf, o[4], o[5]).slice() };
+  } finally { X.release(m); busy = was; if (placedBusy && !was) { placedBusy = false; GEN++; } }
+}
 
 /**
  * human-gnm.js meshField()'s grids, worked out here: V (points), I (triangles), the normals FN, VN, TE as it makes them, and

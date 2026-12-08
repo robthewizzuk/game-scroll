@@ -20,7 +20,120 @@ Made-up cities: streets, lit buildings with rooms to walk into, traffic and peop
 - **The skin repeats, the facade picture doesn't.** The colour map carries `repeat` (8 / 4 bays), so the WebGL rooms find their bays from `vMapUv / gsRmRep`; the WebGPU rooms read `uv()` itself. Anything new that reads the facade's bays from the map's uvs has to undo the repeat the same way.
 - **Grown street trees.** On a Next Gen view (and once EZ-Tree is in: `City.ready()` waits for it) the pavement and park trees are `gs.models` trees, `ash` for round and `pine` for pines, as instanced props: whole to 20 m (about 20,000 triangles an ash), branches simplified and three leaves in ten (each bigger) to 70 m (about 4,400), the plain shape past that. Elsewhere, or before EZ-Tree is in, the plain shapes.
 - **`trees: 'grown'` keeps them grown with no switch you can see.** For a game that would rather spend triangles than see a tree change shape as it walks up to it (Solis Bay, at 30 fps): whole to 40 m, then the leaves thinned in two steps out to 200 m (`GROWN` in `city.js`), simplified without locking their edges so each step is close to the last, and the plain shape only past 200 m. About twice the triangles of the default on a tree-lined street (1.0M against 0.63M down a road).
+- **Chunks are made a piece at a time.** `update()` makes the chunks coming into view within `BUILD_MS` (2 ms) a frame, a
+  building, a mesh or a wall's marks a step (`chunkSteps`), and shows a chunk only once it is whole; its big meshes are
+  slimmed in a worker meanwhile. `warm()`, `build(c)` and a city made a step at a time (`City.over`, Metro) never wait on
+  the worker: a generator that yields its `WAIT` only works for a caller that comes back next frame, and a loop that runs
+  one to the end would spin for ever. `Quads` keeps its lists in typed arrays that grow (`q.p.length` still works; there is
+  no `q.p[i]`).
+- **The city lights its own sky.** On a Next Gen view a City gives its sky a city glow (`CITY_GLOW`: a warm horizon,
+  fill light so the dark between lamps is blue, warm light from below), joined through `sky.fromCity` as it updates;
+  `glow: false` turns it off, `glow: { colour, amount, fill, ground }` sets it. A night city wants the `'city night'` look
+  too (`v.look('city night')`: wet streets and deep puddles, rain, exposure and the eye for streets lit by lamps).
+- **A skyline to know the city by.** With `far`, the stand-ins round the city get a business district 700 to 1300 m
+  out, away from the water, where the blocks climb two to three times as high round landmark towers (city-far.js
+  `LANDMARKS`: stepped back, a spire and needle, a crown of light, twins with a bridge; by the style's `core`: six for a
+  downtown, none for a suburb). Taller roofs carry boards lit like neon facing the city's middle, and tops over 60 m a red
+  light for the aircraft, the masts' blinking. It adds about three draws (`skyline.draws`). Each part has its own random
+  numbers, so the blocks stand where they did (`Skyline` options `landmarks`, `signs`, `beacons`).
+- **Fights finish on the street.** `city.finishSpots(x, z, r)` gives gs.fight `Finishes` the bins, lamp posts and poles,
+  benches, parked cars (the side towards you) and building walls near a hold; the street's spots are the same objects each
+  call (a bin someone was put in stays `taken`), the walls' are made per call.
+- **The city thins itself when the frames fall behind** (on a Next Gen view; `shed: false` keeps it whole). It names four
+  parts to the budget governor (gs.hd's page): `people` and `traffic` (the main thread's, each by its own ms a frame,
+  `city.folkMs` / `city.carMs`), `far lamps` (street lamps lit within 70, 45, then 28 m) and `far car shadows`.
+  `cars.thin(k)` and `people.thin(k)` keep that share of the city's own (1, .6, .35): one a frame is parked out of the
+  list once it is well away from the player (60 m for cars, 36 for people), and comes back out of sight, as one that went
+  too far does. The game's own cars (`keep`, police) and the full people near the player are never parked. So a
+  `cars.list` or `people.list` can be shorter than the count the city was made with.
+- **Runs go over the street.** `city.runThings(x, z, r)` gives gs.climb `Runner` and `Flee` the boxes near a point: bins
+  and benches (vaulted), parked cars (slid across, or climbed when run along), lamp posts and poles (gone round), and the
+  buildings (too high). Kerbs are left to the walker's own stride. The street's boxes are the same objects each call.
+- **Between cars: `Hijack` and `Ram`.** `new Hijack(city)` watches for a car alongside the one you drive (beside, your
+  way, at about your speed for `steady` s: `ready`, `target`, `side`); `jump(me)` leaps onto its roof, which swerves to
+  throw you (`hold()` on each tap keeps the `grip`), then in through the window: `city.cars.take(car, { driver: true })`
+  and `{ kind: 'hijacked', vehicle }` in `events` (pull its driver out with the vehicle's own `pull`). A grip run out,
+  or the car gone from beside mid-leap, is `{ kind: 'fell', vel }` for the person's Reactions. `new Ram(city)`'s
+  `hit(side)` shoves your car across for a moment (`ram.shift`, which your own car adds) and knocks the car met there
+  off its line with `cars.crash`, harder the faster you go. Both take `me` as `{ x, z, heading, speed, wid, len }`
+  with the city's heading (0 drives +z), so the game's own car can be anything.
+- **A wet night (step 11 of Rob's plan).** On a Next Gen view each neon tube (a tube light along it) and each lit shop sign
+  (a glowing rect on its face) within `signReach` (35 m) is a lamp spot at night, on WebGPU only by default: there the
+  lights are clustered and the nearest street lamps still come first (a sign ranks as a lamp 1.4 times as far off). A
+  building's lights and awnings are only known once it is built (`b.lit`, `b.covers`, made in `buildBuilding`), so a chunk
+  carries its own list (`c.lit`). `City.ray` meets the awnings too, so the weather's cover keeps the pavement under them
+  dry, and Metro's ray meets a bridge's deck straight down. `city-wet.js` adds the gutters (one mesh, made once from the
+  plan, shown once `weather.wet` passes a third; its ripples are a normal picture made in code that runs along the kerb)
+  and steam from the drains at night. The governor names `sign lights` and `steam` as well. `wet: false` and
+  `signs: false` keep them out.
+- **A hillside (step 12).** `style: 'hillside'` is a dense harbour hill: tall narrow towers (`narrow` lot widths), streets
+  that climb from the water (`hill`: metres a block; each cross street level, a steady climb between), `alleys` between
+  the towers (`plan.alleys`), a night `market` down a level cross street (stalls with striped awnings and bulbs, in
+  `b.stalls`, `b.covers` and `b.lit`) and `plan.roofHops`, where a runner can cross from roof to roof. The ground's height
+  is `groundAt(plan, x, z)` (`city.hy(x, z)` on a City): everything that stands on the street reads it (pavements, the
+  road sheet bent at each cross street, paint, drains, gutters, lamps, trees, people, the traffic, parked cars, finish
+  spots). `runThings` keep their heights above the ground under each, as `Runner` takes them. A building on a slope
+  stands at the street in front (`b.gy`) with a plinth down to the low side. The new draws use their own random stream,
+  so every other style is laid out exactly as before. `layout({ hand })` lays a plan out by hand: block widths, road
+  widths, each block's kind (`'b'`, `'p'`, `'z'` by rows) and floors.
+- **Busy streets (step 13).** On a Next Gen view, in the rain (`weather().rain` over .15) a little over half the people
+  walk and wait under umbrellas (`'brolly'` and `'brollyStand'` moves, the umbrellas one instanced mesh placed in the
+  hand; who carries one comes from their id, not the city's random numbers). A hawker stands behind every market stall
+  (`'hawk'`). `people.gather(at)` (or `city.event({ kind: 'fight', at })`) brings a ring of the street's own people to
+  watch, some filming (`'film'`), some cheering (`'cheer'`); call it again to keep them. On a PC or the Ally the nearest
+  twenty are full people (`full`, three on a fast phone), and the governor's `full people` step thins them. The ring's
+  list is `people.gathering`: `people.ring(b)` is a block's pavement, so don't name anything of People `ring`.
+- **Habits of their own.** Each full person has habits from their id (`habitsOf(p)` in city-life.js, kept on `p.full.habits`):
+  what they carry (a phone, a coffee, a tote or a shopping bag, about half of them, `person.carry`), the hand it is in, how
+  they stand still (looking at the phone, a hand or both in pockets, arms crossed, hands on hips) and how they walk (on
+  the phone, hands in pockets), by a temper of their own (`rig.manner.temper`, which also sets how they walk, fidget and
+  breathe: the nervy fold their arms more, the outgoing stand hands on hips). A hand that holds something never goes in
+  a pocket; an umbrella takes the right hand, so whatever else they carry is in the left. A city move (`'phone'`, `'film'`...) wins over the habit while it plays.
+- **A city the generator fills (step 17).** `wares: true` (with `dress`) gives each district its own trades by its style
+  and seed (`city-wares.js` `districtWares`: six of fifteen, three things each, sixteen made-up shop names such as
+  "Venett's Noodles"); the shop signs are cut from a picture of the district's own names (`signAtlasSteps(names)`, a
+  material a district: `'signs:' + names`), and `shopLayout(b)` says where each sign is, as `dressShops` draws it. Each
+  thing is made by `gs.models.generate.make` (workers, its own few ms a frame), then baked in a worker (`city-wares-bake.js`,
+  job `'wares'`: its points placed, coloured by its material and its picture read small, welded, a near copy of 600
+  triangles and two simpler ones, none past 60 m) into a `gs.props` kind in the plain material, so on WebGPU it joins the
+  street's merged draw. Copies go on every stall's four trays (low crates) and on a stand out from each shop whose trade
+  sets one out (`waresSpots`). `Wares.step()` runs from `update()` within `WARES.share` (3 ms). Traps: a made thing's
+  materials are white with a 256 x 256 canvas picture (in node: the recipe colour, no picture), so its colour is read per
+  point from the picture at its uv, not from `material.color`; reading that canvas on the main thread took 12 ms, so it is
+  copied small with `createImageBitmap` first; the first `generate.load()` is a 50 ms task, so a game loads it in make().
+  The wares page tells a pause the collector took (the heap smaller after it) from the wares' own work.
+- **Busy streets overhead (`street`, Rob's 11-30 pick: streets packed like Sleeping Dogs').** With `dress` (`street: false`
+  for none), `city-street.js` hangs over each street what its style calls for (`STREET`: a hillside packs every shopfront
+  and narrow street, a downtown has fewer, a suburb none; `busy` by the machine, so fewer on a slow phone): blade signs
+  standing out from the walls over the shopfronts (a word down each, a light box or neon letters; a second higher up the
+  same front now and then), box signs sticking out from the floors above, boards flat over the shops, billboards on the
+  flat roofs on iron legs with a lamp on an arm at each end, all cut from one picture made in code (`streetSigns()`:
+  16 blades, 16 made-up brands), in the chunk's near-only buffers (`hangSigns`, from `buildBuilding`); and over the road
+  bundles of cables wall to wall and strings of bulbs and paper lanterns across the narrow streets (`streetHangs`: the
+  cables join the city's one wires mesh, the bulbs and lanterns are `gs.props` in their own glowing material, each copy its
+  own colour). At night the neon blades are tube lights and the boards and billboards glowing rects in the chunk's `c.lit`,
+  and each string a tube light from the block its first wall stands in, so the wet road carries their colours. A billboard's
+  lamps are `b.bits` made when the city is (`signBits`, with the board's own random numbers), as the roofs' huts are.
+  The same option brings three more layers. **The facade kit** (`city-facade.js` `facadeKit`, `FACADE_KIT` by style): many
+  more air-con boxes under the windows of the walled blocks (on every side: an alley is hung with them too), iron cages out
+  from the lower windows with pots in some, poles of washing, drainpipes on brackets, roller shutters part way down over the
+  shops (some shut, never over the door), and aerials and round tanks on the flat roofs; it runs twice with the same random
+  numbers, for the props when the city is made and for the iron, washing, pipes and shutters when the chunk is (a kit test
+  checks the two agree). **Clutter** (`city-clutter.js` `clutterPlan`, `CLUTTER`): crates, cartons, rubbish bags, stools,
+  sandwich boards, planters and vending machines against the walls, railings round the corners, rows of scooters and
+  bicycles, newspaper boxes and cones at the kerb, a bus shelter now and then; all plain, so on WebGPU they join the
+  street's merged draw; kept clear of trees, lamps, bins, posts, front doors and the shops' middles (where the wares' stands
+  go). **Wear** (`WEAR` by style): `city-walls.js` `wearMarks` puts runs down from the roofs' edges, a stain under every
+  air-con box, streaks under the sills all the way up and rust under the fire escapes on every open wall; the ground paint
+  polishes every lane where the wheels run and leaves oil where cars wait; the road paint gets square covers and patches
+  where the road was dug up. `busy` thins all of it on a slower phone.
 - **Tests run as a low phone.** Headless Chromium draws with SwiftShader, which `phoneClass()` calls low: pin `speed.klass = 'high'` in a test page to see what a good phone sees (the facade pictures, skins).
+- **The distance field (`shapes`, default true).** A City gives the view's distance field (`v.distanceField`, hd.md)
+  its buildings' parts and the far skyline's walls as boxes (`fieldBoxesOf` in city.js, the colour from each facade's wall
+  or glass) and the ground (`hy`), and turns the field on unless the game set `v.distanceField`. A `CityMetro` gives every
+  district's plan and its own skyline and ground (its districts are made with `shapes: false`). On a PC or the Ally this
+  brings far soft shadows past the sun's map, darker deep streets and the sunlit street's bounce on the walls. People,
+  cars and props are not in it.
 
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
@@ -108,6 +221,8 @@ From `src/gamescroll.d.ts` (`CityPart`), where every option and field is describ
   - `hide(): CityGps`
   - `dispose(): void`
 - `metroPlan(o?: { seed?: number; districts?: Loose; between?: [number, number]; side?: 'right' | 'left'; coast?: 'south' | 'bay'; bay?: number; climate?: CityClimate; [s…` Where a big city's districts go, as plain numbers (no view).
+- `Ram: new (city: CityWorld | CityMetro, o?: { push?: number; time?: number; cool?: number; reach?: number; power?: number; by?: string }) => { readonly busy: boolean; s…` Ram: hit(side) shoves the car you drive across (-1 left, 1 right; 0 a shunt from behind) for time s at push m/s (shift: that move, for your car to add); a car of the traffic met on that side is knocked off its line…
+- `Wanted: (new (city: CityWorld | CityMetro, api?: Loose | null, o?: { max?: number; cars?: number | null; officers?: boolean; brains?: boolean; sight?: number; /** Offi…`
 - `CRIMES: Record<string, number>` How bad each crime is, in heat (stars at 1, 4, 9, 16 and 26 heat).
 - `Interiors: new (city: CityWorld | CityMetro, o?: { /** A World3D for the rooms' bodies (the game's own, if left out; false for none). */ world?: Loose | false | null; …` The rooms behind the city's front doors (a City, or every district of a Metro): walk up to one and the room behind it is made, a few pieces a frame (a corner shop, a diner, a bar, a front room, an office lobby, a…
   - `room: CityRoom | null` The room the player is in, or null.
@@ -116,8 +231,6 @@ From `src/gamescroll.d.ts` (`CityPart`), where every option and field is describ
   - `rooms: Map<string, CityRoom>` Made rooms, by name.
   - `near(p: { x: number; z?: number; y?: number }, r?: number): { building: CityBuilding; door: CityDoorway; city: CityWorld; room: CityRoom | null; ready: boolean } | null` The nearest front door to p within r (6): its building, door, city, and room once made (ready).
   - `at(p: { x: number; z?: number; y?: number }): CityRoom | null` The made room p is in, or null.
-  - `update(dt: number, player: { x: number; z?: number; y?: number }): this` Once a frame, after the city's update: makes the room behind the nearest door, opens and shuts the doors, says where the player is.
-  - `on(name: 'enter' | 'leave' | 'made' | string, fn: (room: CityRoom) => void): this` 'enter' and 'leave' (room) as the player comes in and goes out; 'made' (room) once a room and its people are made.
 - …more: `CityPart` in src/gamescroll.d.ts
 
 ## From the maker kit
@@ -128,6 +241,41 @@ From [3D physics](../maker-kit.md#3d-physics):
   off, turn })` for a body of a size you give (not the mesh's). `shapes([{ box, at, turn, part }...], { tag, sound })`
   puts thousands of still shapes (a street's posts, a forest's trunks) in one fixed body: `add`, `drop(part)`,
   `set(part, at, turn)`, and a ray's `hit.part` says which one. `gs.props`' `solid()` and `gs.city`'s `solid()` use it.
+
+From [Action and adventure kits](../maker-kit.md#action-and-adventure-kits):
+
+**Free running and foot chases** (`gs.climb`): `new Runner({ things })` goes over, across, up and under what is in the
+way at a run. `things` are boxes `{ x, z, w, d, h, y0, turn }` (`(x, z, r) => city.runThings(x, z, r)` for a gs.city
+street). Each frame `run.update(dt, { x, z, yaw, speed }, runHeld)`: with the run held it takes what it meets, by the
+thing's top and how far across it is (`vault`, `hoodSlide` over a car's bonnet, `mantle` over a wall, `climbUp` onto
+something deep and a `drop` or `roll` off it, `slideUnder` a barrier); while `run.busy` it places the body (`run.pos`)
+and names the pose (`run.pose`, `run.at` for gs.poses), else your walker moves it and `run.steer` turns it round what is
+too high. `new Flee({ things })` is someone running from the player: `flee.think(dt, runaway, player)` gives
+`{ yaw, speed, free }` for the runaway's own Runner, the open way away from the player and over what is in it, sprinting
+while it has breath, then `tired` for a moment, `caught` within reach or `lost` far off.
+
+**People on a town's pavements** (`human.street(seed)`): the options for one person dressed as people are today, the
+same person from the same seed on every phone: a real face, build and hair, a T-shirt or a hoodie worn loose over the
+waistband (a hoodie's hood lies on the back, drawstrings down the chest, a front pocket, ribbed cuffs and hem), a shirt
+or a blouse, jeans worn pale on the thighs and knees and stacked at the hem, or trousers, trainers or shoes, and often a
+jacket open over it (`outfit.jacket: { kind: 'denim' | 'leather' | 'bomber' | 'blazer', colour }`, with its own collar,
+buttons or zip line, pockets and hem). `human(human.street(7))`, or `human.street(7, { jacket: 1, sex: 'f' })`; any of
+human()'s options win. gs.city's pavements are twelve of them on a PC or a handheld, six with plain faces on a phone, and
+each passer-by, driver and stall keeper wears colours of their own over them (`human.streetWear(folk, seed)`: each garment
+from its own kind's colours, the hair a little lighter, darker or greyer; a gs.props.Crowd member's `wear`), the same each
+time they are seen: a full person standing in for one close up is dressed the same (`person.dress(wear)`).
+
+**Each member in its own colours** (`wear`): a few sculpted people read as a whole town when each member wears other
+colours. Perception studies of crowds found that what gives clones away first is the colour of their clothes and their
+heads, not their shape or their walk, and open-world games (MetaHuman crowds' per-instance outfit data, Assassin's Creed
+Unity's palettes) hide a few dozen models this way. For a figure that is a `gs.models.human`, `add({ ..., wear })` takes
+`[top, legs, jacket, feet, hair]` (hex; `null` leaves a garment as it is; the hair also `'darker'`, `'lighter'` or `'grey'`),
+and `member.wear = [...]` changes it. Each point of a garment keeps its own shade (its creases, a pale knee on jeans, the
+light it was sculpted in) in the new colour; it costs four numbers a member and nothing a frame. `gs.models.human.streetWear(folk, seed)`
+draws a set from the colours each kind of garment comes in (a leather jacket stays a leather colour), the same for the
+same seed. For the one the player walks up to, `person.dress(wear)` puts the same colours on a full `human()`, so the
+member and the person standing in for it are the same person. gs.city dresses its pavements, its drivers and its full
+people so.
 
 From [Worlds, craft, soft things, cards and menus](../maker-kit.md#worlds-craft-soft-things-cards-and-menus):
 
@@ -160,59 +308,7 @@ and caves pick up the colour of their walls and windows (several blend as the ca
 `v.probeAt`, moves; bake once after building the level: it returns a promise and joins a frame or two later), `v.bounce(box)` adds bounce light over a level (a grid of probes: a red wall tints the floor, light from a door fills a room; WebGL and WebGPU), `v.room(box)` gives shiny things in a room box-projected reflections of that room, `v.detail(meshes)` asks for cluster detail on meshes under 8,000 triangles (big meshes get it by themselves, still or moving, copies, several materials, cut-outs, skinned and morphing: each part is drawn only as finely as shows, see docs/nextgen-3d.md; `v.detail(meshes, false)` draws them whole), what is fully hidden behind other things is left out of the frame by itself (occlusion culling, from the last frame's own depth: nothing to list; `mesh.userData.noOcclude = true` always draws a mesh, and `v.occluders(boxes)` adds big solid boxes of your own, as `gs.city` does for its buildings), and `v.shafts = 1` adds sun shafts streaming
 past whatever blocks the sky (not on the lowest tier).
 
-From [A yard, a street or a square to stand on](../maker-kit.md#a-yard-a-street-or-a-square-to-stand-on):
-
-- `ground.add(mesh, kind)` paints a kerb's top or a pavement the same way. A `gs.city` lays its own.
-
-From [Towns that live](../maker-kit.md#towns-that-live):
-
-`gs.town` is a village or a castle town as rules: a world clock, a layout from a seed, townsfolk who live their
-day by the clock, shops and monsters that come at night. It is plain data, so a 2D game can use it too;
-`gs.city.Town` builds the same plan in a Next Gen view. Reputation is the `gs.rpg` kit's: a shop given a `faction`
-finds the game's Reputation and prices by the hero's standing with it (dearer when they dislike the hero, and they
-pay less), and `rep.mood(faction)` says how a townsperson meets the hero.
-
-```js
-const { Clock, Folk, Shop, Night } = gs.town, { Town } = gs.city;
-make() {
-  sky = new gs.sky.Sky(view, { physical: true });
-  clock = new Clock({ hour: 8, speed: 1 / 30 });              // a day in 12 minutes; drives the Sky by itself
-  town = new Town(view, { seed: 7, kind: 'castle', houses: 16 });   // solid in the game's World3D by itself
-  folk = new Folk(town.plan, { crowd });                      // a gs.props.Crowd of human() kinds: moved by itself
-  night = new Night(town.plan, { kinds: ['ghoul', { kind: 'wolf', speed: 2.4 }] });
-  inn = new Shop({ stock: { stew: { price: 4, count: 6 }, room: { price: 10, count: 3 } }, keeper: folk.of('innkeeper')[0], faction: 'town' });
-}
-update(dt) { clock.update(dt); town.update(dt); folk.update(dt); night.update(dt, hero); }
-```
-
-- The clock: `hour`, `day`, `night`, `dark` (0..1 over an hour at dawn and dusk), `part`; `clock.wait(3)` passes
-  three hours over 2.5 seconds (`{ over: 0 }`: at once) and `clock.sleep('dawn')` waits till dawn; both are promises.
-  `clock.every(18, day => ...)` calls each day as the clock passes six in the evening, waiting or not.
-- The plan: `roads` (a main road and lanes that bend), `square`, `buildings` (role `inn`, `smithy`, `store`,
-  `bakery`, `hall`, `home`, `house`, `keep`, `barracks`; each with `door`, `front` (on the road outside) and its
-  `turn`: the door faces `(sin turn, cos turn)`), `props` (the well, market stalls, the anvil...), `walls` and
-  `gates` (castle), `lights` (torches by doors), `fields` (village), `edge` (where the wild begins) and the walking
-  graph; `gs.town.route(plan, from, to)` walks it.
-- Folk: each person has a job (`smith`, `keeper`, `baker`, `innkeeper`, `farmer`, `guard`, `nightwatch`, `elder`,
-  `idler`), a home and a routine (`gs.town.ROUTINES`, or yours: `routines: { smith: [{ from: 6, to: 12, at: 'work',
-  do: 'work' }, ...] }`). Read `doing`, `moving`, `inside` (a building id: indoors), `x`, `z`, `turn`.
-  `folk.hold(person, 6, hero)` stops one to talk, `folk.near(x, z, r)`, `folk.at(building)`, `folk.of(job)`.
-  After a wait everyone is where the clock says.
-- Sleep and wait: `folk.rest('dawn', hero)` gives `{ ok, done }`, or `{ ok: false, why: 'danger' }` with a monster
-  within 30 m. Fade the screen while `clock.waiting`.
-- Shops: `open` by their hours and their keeper (shut while the keeper is away or hiding), `buy(id, n, wallet,
-  inventory)` and `sell(...)` with a wallet `{ money }` and a `gs.items` Inventory, restocked each morning.
-- The night: monsters come in from the edge after dusk, prowl the roads to the square, keep out of the torches'
-  light, hunt the hero inside `sense` metres and go back at dawn; townsfolk go home while any are about. The kit
-  moves them (`steer: false`: you do); the game draws them and decides who is hurt (`night.kill(m)`).
-- Buildings in code: `gs.models.building({ style: 'cottage' | 'timberframe' | 'keep' })` (daub between oak beams
-  under thatch, a timber-framed house under slate, a stone keep with battlements; roofs `thatch` and `battlement`;
-  `logs: true` a log cabin, round logs with chinking and their ends crossing at the corners),
-  `gs.models.fort({ kind: 'wall' | 'tower' | 'gate' })` and the props `stall`, `well`, `anvil`, `torch`, `lever`,
-  `bed`, `hay` and `signboard`. All of them come apart in `gs.destruction.Structure` too.
-- Saving: `clock`, `folk`, each `Shop` and `night` have `pack()` / `unpack(d)` (for `WorldSave.keep`).
-- To look it over: `node scripts/town.cjs sheet.png [kind=castle] [views=square,street,cottage,inn,gate,keep,high,map]
-  [times=10,21.5] [seed=7] [--webgpu]` (`map` shows each townsperson where the hour has them).
+More in docs/maker-kit.md: "A yard, a street or a square to stand on", "Towns that live".
 
 ## In real games
 
@@ -244,7 +340,7 @@ const { City, Gps } = gs.city;
       gps.clear(); gps.add(drop); pickTarget(); gps.update(0, { x: car.x, z: car.y, heading: Math.PI / 2 - car.angle });
 ```
 
-`src/games/solis-bay.js` (Solis Bay, mover, 4745 lines):
+`src/games/solis-bay.js` (Solis Bay, mover, 4748 lines):
 
 ```js
 const { Sky, Weather } = gs.sky;

@@ -14,7 +14,7 @@ material swapped in later: `v.warm(material)`; a new level made mid-game: `v.pre
 A light switched on or off changes every lit shader (the lamps keep their lights on and go dark instead:
 `v.lampLights`, `v.flash`). `node scripts/budget.cjs <id>` says if a shader was still built in play.
 
-**One line for a mood.** `v.look('rainy dusk' | 'golden hour' | 'overcast' | 'night rain' | 'fog')` sets the sky colour,
+**One line for a mood.** `v.look('rainy dusk' | 'golden hour' | 'overcast' | 'night rain' | 'city night' | 'fog')` sets the sky colour,
 fill light, sun, air (wet, mist, the world's own variation), grade, film look table, glare, shafts, beams, bloom, the eye,
 lens flare and a film finish together; make a `gs.sky.Weather` first and it rains or dries to match. Put used-looking
 marks on things with `v.decal(mesh, point, normal, gs.hd.mark('rust'))` (hazard signs, stencils, stripes, logos, grime,
@@ -27,6 +27,24 @@ bare bulb seen small. A big glowing thing close to the camera needs less than a 
 all of it; `v.film`'s halation and streaks and `v.flare`'s ghosts are made from the same light, and a ghost is always
 a faint soft blob, never a copy of the lamp ([docs/look-rules.md](../look-rules.md), `src/kit/bloom.js`).
 
+**Wave optics, done where it shows and no rays.** Light is a wave, but treating it as one in the whole frame would only make
+tracing slower; it shows in three places and each is worked out on its own: `v.star` (lens starbursts: the iris's blades
+diffract a lamp into spikes, an even count that many, an odd one twice as many, red at the tips; only from points far brighter than
+what is round them, so a headlight throws one and a lit sign's face does not; two passes at a quarter of the screen, 96 reads a
+pixel there at most; 'city night' has one), `pbr`'s `film` with a `pattern` (a
+thin film's colours: oil on a wet road, a soap bubble, a beetle's shell, a coated lens; three's own iridescence, both backends;
+the city lays oil where cars wait, shown on a wet street) and `pbr`'s `grating` (scratch glints: the rainbow fans a lamp throws
+off brushed steel, a CD or scratched car paint, one more term in each light's sum on WebGPU, `src/kit/hd3d-gpu-grating.js`;
+WebGL keeps the plain shine). Sound bends round corners for the same reason: `gs.sound`'s Ears.
+
+**Skin carries light under it.** A real face's skin (`pbr`'s `sss.skin`, the one `gs.models.human` gives a real face) works out
+light under the skin twice on WebGPU: at a light's edge in its own shader (pre-integrated: soft and warm where the face turns),
+and, on a computer at high and ultra, in two screen passes after the scene (`skinStage` in `hd3d-gpu.js`: each skin pixel's
+scattered light spread over the skin round it as far as millimetres are on screen, red furthest, by d'Eon and Luebke's measured
+profile; the shine stays put). It takes one more picture from the scene pass, left out first when the chip's bytes a pixel run
+short, and the frame lab shows its time as `skin`. `__hd.skinScatter = true` turns it on on a phone, `false` off;
+`__hd.skinReach` scales how far it carries (1, as measured). `face-lab.cjs ... sss` draws it, `sss=0` without.
+
 **Light that belongs to the place.** Three things that read as stray light, each found in a game in November 2026:
 - *Indoors or underground, make the reflections from the place.* Until a game says otherwise the reflections are the
   kit's studio, which has a bright ceiling panel. In a tunnel, a cave or a bunker, anything glossy (a lacquered car, a
@@ -38,6 +56,26 @@ a faint soft blob, never a copy of the lamp ([docs/look-rules.md](../look-rules.
   by the lamp and gone before the floor, and fade it out close up (`src/games/bunker-breakout.js`).
 - *Particles from something fast keep its speed.* Exhaust or sparks left standing where they were made become a row
   of glowing balls behind the car. Give each most of its maker's velocity (`vx`, `vy`, `vz`).
+
+**People lit at night, as a film lights them.** In a dark street a fighter between two lamps is a silhouette. `v.keyLight(who, o)`
+follows each person in `who` with two of the lamps' lights: a soft warm key from the camera's side and above the head, and a
+cool rim from behind on the other side, moved every frame to where the camera sees them from (`keyFrame()` in hd3d.js). `amount`
+(0..1) fades both: up for a fight, down after it; `stop()` gives the lights back. A gs.cutscene `Cutscene` with `light: v`
+does this for its actors while it plays. Two lights a person: on WebGPU among the clustered lights, on WebGL two of a
+handful, so light the people in the fight, not the crowd (the Open city brawl lights its fighters, not its watchers).
+`v.faceLight` is the other tool: one soft light on one face for close-ups.
+
+**Every lamp lights the scene** where the level is ray traced (WebGPU on the best computers and games handhelds:
+`src/kit/hd3d-gpu-lamps.js`). The pool's real lights still light the nearest few dozen lamps of `v.placeLamps` (with
+light shapes, and an atlas shadow for the nearest that ask); every lamp spot goes into one list on the chip as well, with a
+grid over the ground of which lamps reach where. What a traced ray hits (reflections off screen, traced bounce light) is lit
+by one lamp picked from all of them by its light there, with a shadow ray; what the camera sees takes, by ReSTIR at half
+size, the light the pool leaves out (lamps further off or past its number, a lamp fading in) and the shadows of the lamps it
+lights without one. Nothing for a game to do: hand `placeLamps` all of a street's lamps, not only the nearest, and they
+all count (a list of up to 1024, the nearest past that; a point 160 m off the camera has no lamp light). Its noise is
+averaged over 10 frames and the picks carry over frames, so a lamp switched on takes a few frames to show its full shadow.
+`HD.manyLamps = false` / `HD.lampPixels = false` turn the two parts off; `HD.lampShow = 3` draws what the lamp stage adds
+alone (red where it takes light off). Check: `node scripts/detail-test.cjs --page lamps --webgpu`.
 
 **The screen reacts to play.** `v.hit(damage)` pulses the edges red and splits and drains the colours for a moment (10
 a light hit, 40 a heavy one); `v.health` (0..1) below a half drains the colour and closes the edges in with a heartbeat
@@ -60,6 +98,68 @@ of a texel of its map (`BIAS_M` in hd3d.js). It was 4.8 cm, which lit a line alo
 a gap under things on the ground. three draws a shadow map from the backs of things, so a lit face is never tested against
 itself; a game that sees speckled self-shadowing ("acne") on something double-sided can raise `sun.shadow.normalBias`.
 
+**An upright mirror.** `new Mirror(glass, { hide: [back] })` and `v.reflect(glass)`, then `mirror.update(v)` after each
+`v.draw`: traced where the view ray traces reflections, else a planar mirror for good (three's reflector, with the
+oblique clip written for reversed depth). The planar one draws the scene a second time each frame, the biggest single
+cost on a phone: one mirror, not several.
+
+**The world thins before the picture does.** When the frames fall behind, the quality steps first thin a part of the
+game's own world, one step on each slow spell, and only then draw an effect smaller, lower the resolution, wait for a
+lower tier or drop to 30 (the budget governor, `shed()` in hd3d.js). A gs.city `City` names its people, cars, far street
+lamps and far cars' shadows, a gs.sky `Weather` its drops; a game names its own with `v.shed(name, { steps, kind, set,
+cost })`. `kind` matters: when the chip's own times show room the main thread is what is late, and fewer pixels would not
+help, so only `'cpu'` or `'both'` parts give there (before, nothing could but the tier or 30); when the chip is late, only
+`'chip'` or `'both'`. Of those, the one whose `cost()` (its ms a frame) is highest goes first, and a cost of 0 means it has
+nothing to give now. Thinned parts come back last first, after the effects, once the frames have had room for a while.
+`set(step)` must change nothing a shader depends on (count, reach, a share: not a light switched on or off, not a
+material), and hide what it takes away out of sight: City parks a car or a person only well away from the player.
+`__hd.sheds` lists them; the frame lab's step log says `people thinned (1 of 2)`.
+
+**A distance field of the level (`v.distanceField`, WebGPU, PC and handheld).** The level's makers give boxes
+(`v.fieldShapes(maker)`: a gs.city `City` or `CityMetro` gives its buildings and far skyline and turns the field on), and
+the chip works out "how far to the nearest wall" round the camera from them, with no triangles (`src/kit/field.js` the
+bookkeeping, `field-gpu.js` the passes and readers). Three levels, 2 m, 8 m and 32 m cells, 128 a side, in one half-float
+3D picture; each wraps in x and z, so a move works out only the slab that came in (a move up or down redoes the level).
+A distance is kept to 6 cells and each cell reads only the boxes binned near it. Read three ways: soft sun shadows past
+the sun map's box (the sun mask's far part, in place of `farShadows`' map of heights), the shade of a deep street (six
+reads up the normal, laid into the ambient occlusion), and bounce light from rays through it into a probe grid that
+follows the camera (`FieldTracer` stands in for the ray tracer in `TracedBounce`). Off on phones: on by `computer()`,
+`__hd.distanceField = true` forces it. Traps: a read is the finest level that holds the point picked with selects, then
+one sample: a chain of `If`s with a read each inside the bounce rays' march made a shader SwiftShader ran out of 16 GB
+compiling. The bounce grid is one more picture for every lit material, so it is only made where the chip reads more than
+16 a shader (`__hd.fieldBounce = true` forces it, as the test page does). `detail-test.cjs --page field --webgpu`.
+
+**A light cache for the whole world (WebGPU, PC, Mac and handheld, wherever rays are traced).** `src/kit/hd3d-gpu-cache.js`,
+after NVIDIA's SHaRC with no learning: one table on the chip of how much light reaches each patch of surface (a quarter
+metre near, a thirty-second of the distance further off, four times wider off to the side of the view; one of six
+facings, so the two sides of a wall are two patches). 8,192 rays a frame from the camera (three in four over the screen,
+the rest all round) each meet a patch and send a second ray off it; what that meets is lit as a reflection's hit is,
+with the table's own light, so light bounces on over the frames. Read by traced reflections' unseen hits (a wall behind
+the camera, seen only in a shop window, takes the light bounced onto it), the traced bounce grid's rays where they leave
+the grid, and with `v.liveBounce = 'traced'` the screen past the grid (four reads a pixel across its patch and the
+next, weighed by how sure each is, jittered each frame for the upscaler's history to blend). Nothing to call: on by itself (`__hd.lightCache = false` off, `true` on phones that trace
+too; `lightCacheRays`, `lightCacheCells`; `__hd.info.lightCache`). What to know: it never darkens what a material
+shows: a picture reads only the light over the sky's that every material already has, but inside the table the light
+is what really arrives, so a closed room doesn't fill with light from a sky it can't see. Moving things neither write
+nor read it (no trails, no lag: they keep the light they had). A patch is found half its width out from its surface, so
+a wall on a round number doesn't split its rays between two patches (that halved how often each was met). When the sun
+or sky changes by more than 8% (or the sun turns), every patch counts only its last few rays for half a second, and the
+table's own rays treat a patch no ray has met since as unknown: the bounced light follows about two thirds of the way in
+half a second, nearly all in a second (`--q curve` on the page prints it every ten frames). Traps: `pmremTexture` can't
+be read in a compute pass (three asks for the camera there): the rays are a pass of pixels and only the adds are
+compute. `detail-test.cjs --page cache --webgpu`.
+
+**Bounce light with no noise, phones too.** `v.liveBounce = 'cascades'` (WebGPU, high and ultra) lights what is round the
+floor and the walls with the light they bounce, from screen-space radiance cascades (`hd3d-gpu-cascades.js`): nothing random
+and nothing kept from frame to frame, so a still picture holds still, the sun going in takes its bounce with it in the same
+frame and it costs the same every frame. On the Fold's picture size it took the test machine's chip about a seventh of what
+three's SSGI (`'screen'`) takes, a little under the ambient occlusion. What it draws is what is on screen: a lamp or a sunlit
+floor off screen bounces nothing, so it suits rooms and small scenes better than open ground seen from far. A white room
+gets bright, as a real one does (light bounces again each frame): bring it down with `strength`. A game that wants the
+traced kind where rays are traced and this one on phones says `{ kind: 'traced', fallback: 'cascades' }`. On a slow phone
+the effects ladder spaces its probes out (8 pixels, then 11, then 16) before the resolution drops. WebGL has none.
+Checked by `node scripts/detail-test.cjs --page cascades --webgpu`.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it
@@ -72,10 +172,15 @@ From `src/gamescroll.d.ts` (`HdPart`), where every option and field is described
 - `TIERS: Loose`
 - `hasHD(): boolean`
 - `groundLevel(): number` How finely a Land's real bumps near the camera are drawn now: 0 none (low quality, or HD.groundRelief false) to 3; a number in HD.groundRelief picks one.
+- `shed(name: string, o?: { steps?: number; kind?: 'cpu' | 'chip' | 'both'; set?: (step: number) => void; cost?: () => number }): { readonly at: number; readonly name: st…` The budget governor (as v.shed): a part of the world the quality steps may thin before the picture.
+- `pickShed(list: { name: string; steps: number; kind: string; at: number; cost?: () => number }[], by: 'cpu' | 'chip' | null): Loose` Which part the governor thins next (tests): by 'cpu' | 'chip' | null (the chip doesn't say).
 - `pbr: Loose`
 - `rbox: Loose`
 - `surface: Loose`
 - `speckle: Loose`
+- `thinFilm(m: Loose, film: number | { amount?: number; pattern?: 'even' | 'oil' | 'bubble' | 'shell'; ior?: number; thin?: number; thick?: number; rep?: number; channel?…` thinFilm(material, film): the pbr film option on a material of your own (a MeshPhysicalMaterial): a number 0..1 (an even coat) or { amount, pattern, ior, thin, thick, rep, channel }.
+- `readonly FILM_KINDS: Readonly<Record<'even' | 'oil' | 'bubble' | 'shell', { ior: number; thin: number; thick: number }>>` The film patterns thinFilm and pbr's film know, with their ior and thickness range in nanometres.
+- `scratchGlints(m: Loose, g: true | 'brushed' | 'radial' | 'scratched' | { pattern?: 'brushed' | 'radial' | 'scratched'; by?: 'uv' | 'position'; spacing?: number; streng…` scratchGlints(material, grating): the pbr grating option on a material of your own (as pbr's grating).
 - `panel(col?: string | number, i?: number, w?: number, h?: number, o?: { glow?: boolean }): Loose` panel(colour, intensity, w, h, { glow }): an area light, a glowing w x h rectangle shining out of its front (-z; aim with lookAt).
 - `neon(points: (number[] | Loose)[], o?: { colour?: string; thick?: number; glow?: number; i?: number; reach?: number; lights?: number }): Loose` neon(points, { colour, thick, glow, i, reach, lights }): a glowing neon tube along [[x, y, z], ...] (a Group); g.spots(list?) gives its longest runs as lamp spots for v.placeLamps (tube lights: a long tube makes a…
 - `sign(w: number, h: number, paint?: (c: CanvasRenderingContext2D, w: number, h: number) => void, o?: { colour?: string; glow?: number; i?: number; reach?: number; px?: …` sign(w, h, paint(ctx, pw, ph), { colour, glow, i, reach, px, picture }): a lit sign w x h metres facing +z (turn the group to aim it) whose face you paint on a canvas; g.spots(list?) gives one lamp spot that lights…
@@ -85,6 +190,7 @@ From `src/gamescroll.d.ts` (`HdPart`), where every option and field is described
 - `distress(c: CanvasRenderingContext2D, s: number, o?: { amount?: number; grime?: number; seed?: number; scale?: number }): void` distress(c, s, { amount, grime, seed, scale }): wears a picture you painted (s x s on c) the way marks are: worn through in patches, broken edges, grime low down.
 - `pulse(m: Loose, o?: { at?: { value: Loose }; radius?: { value: number }; strength?: { value: number }; color?: number[] | Loose; width?: number; fill?: number }): Loose` pulse(material, { at, radius, strength, color, width, fill }): a glowing ring sweeping out from a point (sonar, shockwave).
 - `Particles: Loose`
+- `Mirror: new (glass: Loose, o?: { hide?: Loose[]; fresh?: () => Loose; res?: number; tint?: number; lift?: number[]; around?: (drawing: boolean) => void }) => { glass: …` An upright mirror (a dressing mirror, a shop window): traced where the view ray traces its reflections, else a planar mirror (the scene drawn again from the mirrored camera: one mirror, not several).
 - `GPUParticles: new (view: Loose, o?: { max?: number; additive?: boolean; gravity?: number; drag?: number; bounce?: number; floor?: number | null; turbulence?: { strengt…` Tens of thousands of particles moved on the graphics chip with WebGPU (capped on the CPU with WebGL).
 - `sun: Loose`
 - `spot: Loose`
@@ -126,9 +232,15 @@ and caves pick up the colour of their walls and windows (several blend as the ca
 `v.probeAt`, moves; bake once after building the level: it returns a promise and joins a frame or two later), `v.bounce(box)` adds bounce light over a level (a grid of probes: a red wall tints the floor, light from a door fills a room; WebGL and WebGPU), `v.room(box)` gives shiny things in a room box-projected reflections of that room, `v.detail(meshes)` asks for cluster detail on meshes under 8,000 triangles (big meshes get it by themselves, still or moving, copies, several materials, cut-outs, skinned and morphing: each part is drawn only as finely as shows, see docs/nextgen-3d.md; `v.detail(meshes, false)` draws them whole), what is fully hidden behind other things is left out of the frame by itself (occlusion culling, from the last frame's own depth: nothing to list; `mesh.userData.noOcclude = true` always draws a mesh, and `v.occluders(boxes)` adds big solid boxes of your own, as `gs.city` does for its buildings), and `v.shafts = 1` adds sun shafts streaming
 past whatever blocks the sky (not on the lowest tier).
 
+From [Props that feel alive, mirrors and a room's light](../maker-kit.md#props-that-feel-alive-mirrors-and-a-rooms-light):
+
+**An upright mirror** (`gs.hd.Mirror(glass, { hide })`): see the page ([kits/hd.md](kits/hd.md)). Traced in the view's
+own reflections where it ray traces them; else three's planar reflector with the oblique clip written for reversed
+depth, a second drawing of the scene every frame.
+
 ## In real games
 
-39 games use it (`node scripts/examples.mjs gs.hd` lists them). The shortest:
+41 games use it (`node scripts/examples.mjs gs.hd` lists them). The shortest:
 
 `src/games/echo-drums.js` (Echo Drums, AR · Memory, 130 lines):
 

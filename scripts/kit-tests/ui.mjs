@@ -21,3 +21,30 @@ import assert from 'node:assert/strict';
   ui.free();
   console.log('ui: flex layout, tap, scroll, focus, keys, culling ok');
 }
+
+{
+  // the on-screen keyboard: typing, suggestions, shift and caps lock, the numbers page, a fat finger, held backspace, a real keyboard
+  const { Keyboard } = await import('../../src/kit/ui.js');
+  const names = ['binoculars', 'bagel', 'banjo', 'apple'];
+  const kb = new Keyboard({ x: 0, y: 400, w: 360, h: Keyboard.height(360, true), enter: 'Make', suggest: t => { const w = t.split(' ').pop(); return w ? names.filter(n => n.startsWith(w)) : []; } });
+  const key = id => kb.keys.find(k => k.id === id), tap = id => { const k = key(id); kb.down(k.x + k.w / 2, k.y + k.h / 2); kb.up(k.x + k.w / 2, k.y + k.h / 2); kb.update(.1); };
+  for (const ch of 'ba') tap(ch);
+  assert.equal(kb.text, 'ba'); assert.deepEqual(kb.suggestions, ['bagel', 'banjo'], 'suggestions');
+  tap('s1'); assert.equal(kb.text, 'banjo ', 'a suggestion takes the last word');
+  tap('back'); assert.equal(kb.text, 'banjo');
+  tap('enter'); assert.equal(kb.next(), 'banjo'); assert.equal(kb.next(), null, 'each entered once');
+  kb.clear(); tap('shift'); tap('a'); tap('b'); assert.equal(kb.text, 'Ab', 'shift for one letter');
+  kb.update(1); tap('shift'); tap('shift'); tap('c'); tap('d'); assert.equal(kb.text, 'AbCD', 'shift twice: caps lock');
+  tap('shift'); tap('page'); tap('1'); tap('2'); tap('page'); tap('e'); assert.equal(kb.text, 'AbCD12e', 'the numbers page');
+  const q = key('q'); assert.equal(kb.hit(q.x + q.w + 1, q.y + q.h / 2).id, 'q', 'between keys: the nearest in its row');
+  const b = key('back'); kb.down(b.x + 5, b.y + 5); for (let i = 0; i < 60; i++) kb.update(1 / 60); kb.up(b.x + 5, b.y + 5);
+  assert.equal(kb.text, '', 'held backspace repeats');
+  for (const k of ['h', 'i', ' ', 'x', 'Backspace', 'Enter']) kb.key(k); assert.equal(kb.next(), 'hi', "a real keyboard's keys");
+  const w = key('w'), e = key('e'); kb.clear(); kb.down(w.x + 5, w.y + 5); kb.move(e.x + 5, e.y + 5); kb.up(e.x + 5, e.y + 5); assert.equal(kb.text, 'e', 'types the key let go on');
+  assert.equal(kb.hit(10, 10), null, 'outside it: no key');
+  const small = new Keyboard({ max: 3 }); for (const c of 'abcdef') small.key(c); assert.equal(small.text, 'abc', 'max');
+  let drawn = 0; const c = new Proxy({ measureText: t => ({ width: t.length * 6 }) }, { get: (o, k) => o[k] ?? (() => { drawn++; }), set: () => true });
+  kb.draw(c); assert.ok(drawn > 40, 'draws');
+  kb.layout(0, 0, 720, 300); assert.ok(key('p').x + key('p').w <= 720 && key('enter').y + key('enter').h <= 300, 'laid out again in a new box');
+  console.log('ui: keyboard ok');
+}

@@ -15,8 +15,24 @@ export const row = (y, w, zf, zb, zc, pf = 2.2, pb = pf, xc = 0) => [y, w, zf - 
 export const over = (L, y, out, at = y) => { const s = L.sec(y); return [at, s[0] + out, s[1] + out, s[2], s[3], 2 + 2 * s[4], s[6] + out, 2 + 2 * s[7]]; };
 
 // how thick and loose each kind of top is over a shirt, and how far it bridges the hollow of the back
-export const easeOf = kind => kind === 'gambeson' ? .02 : kind === 'smock' ? .016 : kind === 'shirt' ? 0 : .007;
-const hangOf = kind => kind === 'gambeson' ? .018 : kind === 'smock' ? .016 : kind === 'shirt' ? .003 : .009;
+// (a T-shirt and a hoodie are worn loose, as street clothes are: they hang from the shoulders and the chest and fall past the waist untucked,
+// LOOSE; the plain shirt is the kit's old close-fitting one, which games already made keep)
+export const LOOSE = { tee: 1, hoodie: 1 };
+export const easeOf = kind => kind === 'gambeson' ? .02 : kind === 'smock' ? .016 : kind === 'hoodie' ? .019 : kind === 'tee' ? .009 : kind === 'shirt' ? 0 : .007;
+const hangOf = kind => kind === 'gambeson' ? .018 : kind === 'smock' ? .016 : kind === 'hoodie' ? .022 : kind === 'tee' ? .014 : kind === 'shirt' ? .003 : .009;
+/**
+ * A loose top's trunk slices (LOOSE): below the chest the cloth no longer follows the body in to the waist and the hollow of the back. It
+ * falls from the chest (or the belly, or the bust, whichever stands out further) nearly straight down, a little in towards the hips, and
+ * bridges the back from the shoulder blades; its slices are squarer, as cloth hanging from two shoulders is. rows: torsoOf's.
+ */
+function hangFrom(rows, kind) {
+  const ci = rows.findIndex(r => r[0] >= 1.299), c = rows[ci], cw = c[1], cf = c[3] + c[2], cb = c[3] - c[6], k = kind === 'hoodie' ? 1.25 : 1;
+  return rows.map((r, i) => {
+    if (i >= ci) return r;
+    const y = r[0], dn = 1.3 - y, zf = r[3] + r[2], zb = r[3] - r[6], w = Math.max(r[1], cw - .004 * k - .025 * dn), f = Math.max(zf, cf - .006 - .03 * dn), b = Math.min(zb, cb + .004 + .015 * dn);
+    const zc = r[3]; return [y, w, f - zc, zc, r[4], Math.max(r[5], 2.5), zc - b, Math.max(r[7], 2.6)];
+  });
+}
 // a padded coat's quilting (a fold function: the cloth puffed between rows of stitching that run down it and round the arms)
 export const quilt = (x, y, z, cx = 0, cz = 0, n = 9) => .0032 * (1 - Math.abs(Math.sin(Math.atan2(x - cx, z - cz) * n)) ** 10) - .0012;
 
@@ -27,9 +43,11 @@ export const quilt = (x, y, z, cx = 0, cz = 0, n = 9) => .0032 * (1 - Math.abs(M
  * shoulder blades, a little higher; the waist is the narrowest place and the back is hollow there; the top of
  * the shoulders slopes from the side of the neck down to the joint, and the arm's cap carries the line on.
  */
-export function torsoOf(b, kind) {
-  const W = b.waist, C = b.chest, SH = b.shoulders, HP = b.hips, bu = b.bust, nk = b.neck ?? 1, e = easeOf(kind), h = hangOf(kind), M = (W + C) / 2, bl = b.belly ?? 0;
-  return new Loft([
+export function torsoOf(b, kind, o = null) {
+  // (o: a jacket's own, worn over the top: { e, h }: how far out it stands and bridges the back; it hangs from the chest as a loose top does,
+  // but its shoulders are built up: they stand out with it)
+  const W = b.waist, C = b.chest, SH = b.shoulders, HP = b.hips, bu = b.bust, nk = b.neck ?? 1, e = o ? o.e : easeOf(kind), h = o ? o.h : hangOf(kind), M = (W + C) / 2, bl = b.belly ?? 0;
+  const rows = [
     row(.985, .162 * HP + e, .098 * W + e + .016 * bl, -.120 * HP - e, -.008, 2.3, 2.5),
     row(1.03, .150 * W + e + .008 * bl, .101 * W + e + .042 * bl, -.102 * W - e - h * .5, 0, 2.3, 2.4 - .25 * bl),
     row(1.075, .1425 * W + e + .009 * bl, .103 * W + e + .056 * bl, -.088 * W - e - h, .004, 2.25, 2.3 - .3 * bl),                       // the waist
@@ -39,8 +57,9 @@ export function torsoOf(b, kind) {
     row(1.30, .159 * C + e, .118 * C + e + bu * .016, -.109 * C - e, .002, 2.45, 2.6),              // the chest
     row(1.36, .163 * (C + SH) / 2 + e * .7, .113 * C + e + bu * .008, -.115 * C - e, -.004, 2.4, 2.6),   // under the arms; the shoulder blades behind
     row(1.41, .173 * SH + e * .3, .098 * C + e * .6, -.113 - e * .6, -.009, 2.3, 2.5),
-    ...shoulderRows(SH, nk, e * .45),
-  ]);
+    ...shoulderRows(SH, nk, LOOSE[kind] || kind === 'blouse' ? 0 : e * .45),   // (a loose top lies on the shoulders and round the neck as a shirt does: stood off them, its round neck came out ragged at the nape)
+  ];
+  return new Loft(LOOSE[kind] || o ? hangFrom(rows, kind) : rows);
 }
 /**
  * The top of the trunk: one even slope from the side of the neck down and out over the shoulder joint, where it
@@ -134,6 +153,18 @@ export const hoseRows = rows => rows.map(r => {
   const [y0, k0] = HOSE[i], [y1, k1] = HOSE[i + 1], k = k0 + (k1 - k0) * ss(y0, y1, y); if (k > .999) return r;
   r = r.slice(); r[1] *= k; r[2] *= k; r[6] *= k; return r;
 });
+/**
+ * Jeans and loose trousers below the knee (lowRows' place, over shoes or trainers): they fall nearly straight from the knee, as wide as the
+ * knee most of the way down and a little narrower at the hem, which rests on the shoe; the calf is inside them, not shaped by them.
+ */
+export function fallRows(b, kind) {
+  const LM = b.limbs, k = 1.07;
+  // (jeans are cut slim: they narrow from the knee to a hem round the top of the shoe; cut as wide as trousers they read as a sack)
+  if (kind === 'jeans') return [row(.058, .054 * LM, .059 * LM, -.068 * LM, -.004, 2.3, 2.3, .098), row(.13, .056 * LM, .059 * LM, -.071 * LM, -.007, 2.3, 2.25, .098),
+    row(.27, .062 * LM, .064 * LM, -.079 * LM, -.011, 2.25, 2.2, .0978), row(.4, .0685 * LM, .071 * LM, -.086 * LM, -.011, 2.2, 2.2, .0975), row(.47, .0725 * LM, .0755 * LM, -.087 * LM, -.008, 2.2, 2.2, .097)];
+  return [row(.058, .064 * LM * k, .072 * LM * k, -.079 * LM * k, -.004, 2.35, 2.3, .098), row(.13, .066 * LM * k, .071 * LM * k, -.082 * LM * k, -.007, 2.3, 2.25, .098),
+    row(.27, .068 * LM * k, .071 * LM * k, -.085 * LM * k, -.011, 2.25, 2.2, .0978), row(.4, .0705 * LM * k, .073 * LM * k, -.087 * LM * k, -.011, 2.2, 2.2, .0975), row(.47, .0725 * LM, .0755 * LM, -.087 * LM, -.008, 2.2, 2.2, .097)];
+}
 export function lowRows(b, kind) {
   const LM = b.limbs;
   if (kind === 'tall') return [row(.4, .046 * LM, .038 * LM, -.064 * LM, -.012, 2.1, 2.1, .0975), row(.452, .049 * LM, .044 * LM, -.067 * LM, -.01, 2.1, 2.1, .0975), row(.478, .0615 * LM, .063 * LM, -.08 * LM, -.007, 2.2, 2.2, .097)];   // (inside the boot below its rim)   // into a tall boot
@@ -158,4 +189,4 @@ export const FOOT = [
   { ball: [.039, .028, .045], at: [.103, .033, .152], rot: [0, .06, 0] },
 ];
 // everything above as it stands, for the number that names saved pieces
-export const BODY_STAMP = [row, over, easeOf, hangOf, quilt, torsoOf, shoulderRows, neckRows, neckOpening, EGG, torsoForms, sleeveRows, capOf, seatOf, seatRounds, legRows, hoseRows, lowRows, shaftRows, gaiterRows].map(String).join('') + JSON.stringify([FOOT, HOSE]);
+export const BODY_STAMP = [row, over, easeOf, hangOf, hangFrom, fallRows, quilt, torsoOf, shoulderRows, neckRows, neckOpening, EGG, torsoForms, sleeveRows, capOf, seatOf, seatRounds, legRows, hoseRows, lowRows, shaftRows, gaiterRows].map(String).join('') + JSON.stringify([FOOT, HOSE, LOOSE]);

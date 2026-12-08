@@ -107,10 +107,13 @@ export class Follow {
    * thing you place yourself each frame: read x, z (radians about its pivot, forward-and-back and side to side)
    * and y (metres) from what this returns. The thing's place and turn as they are now are its rest. down (0..1): it keeps hanging toward
    * the ground by that much as its parent tips (hair on a head that nods or tilts), its rest being where it hangs with the parent upright.
+   * arm: [x, y, z] from the pivot to the middle of what hangs, in its parent's space (a lock of hair a hand's width below where it falls
+   * from): the push is that point's, so it also swings as its parent turns, not only as it moves, as a jacket's back flares out in a spin
+   * and long hair at the side of the head is left behind as the head turns. Default: the pivot's own push.
    */
-  hang(thing, { pivot = null, swing = .02, bounce = 0, stiff = 120, damp = 10, most = .3, away = null, apply = true, down = 0 } = {}) {
-    const n = away ? hyp(away[0], away[2]) || 1 : 1;
-    const h = { thing, pivot: pivot ? new Vector3(...pivot) : thing.position.clone(), swing, bounce, stiff, damp, most, apply, nx: away ? away[0] / n : 0, nz: away ? away[2] / n : 0, wall: !!away,
+  hang(thing, { pivot = null, swing = .02, bounce = 0, stiff = 120, damp = 10, most = .3, away = null, apply = true, down = 0, arm = null } = {}) {
+    const n = away ? hyp(away[0], away[2]) || 1 : 1, pv = pivot ? new Vector3(...pivot) : thing.position.clone();
+    const h = { thing, pivot: pv, probe: arm ? pv.clone().add(new Vector3(...arm)) : pv, swing, bounce, stiff, damp, most, apply, nx: away ? away[0] / n : 0, nz: away ? away[2] / n : 0, wall: !!away,
       rest: thing.position.clone(), q0: thing.quaternion.clone(), down, x: 0, z: 0, y: 0, vx: 0, vz: 0, vy: 0, p: new Vector3(), v: new Vector3(), a: new Vector3(), has: false, skip: 0 };
     this.things.push(h); return h;
   }
@@ -130,7 +133,7 @@ export class Follow {
     for (const h of this.things) {
       const par = h.thing.parent; if (!par) continue;
       par.updateWorldMatrix(true, false);
-      const e = par.matrixWorld.elements; _p.copy(h.pivot).applyMatrix4(par.matrixWorld);
+      const e = par.matrixWorld.elements; _p.copy(h.probe).applyMatrix4(par.matrixWorld);
       const sc = hyp(e[4], e[5], e[6]) || 1;
       if (!h.has || !(dt > 0) || _p.distanceTo(h.p) > Math.max(.6, 14 * dt) * sc) { if (dt > 0 || !h.has) { h.p.copy(_p); h.v.set(0, 0, 0); h.a.set(0, 0, 0); h.has = true; h.skip = 2; } if (h.apply && (h.x || h.z || h.y)) this.put(h); continue; }
       const k1 = h.skip ? 1 : 1 - Math.exp(-dt * 40), k2 = 1 - Math.exp(-dt * 25);

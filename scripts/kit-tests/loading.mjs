@@ -102,6 +102,17 @@ import assert from 'node:assert/strict';
     for (let n = 0; n < 8; n++) for (const w of made) if (w.now) answer(w);
     await new Promise(r => setTimeout(r, 0));
     assert.ok(done.length === 9 && P.stats.done === 9 && began.filter(k => k.startsWith('sound')).map(k => +k.slice(5)).every((n, i) => n === i), 'every job is answered, the sounds begun in their own order: ' + began.join(' '));
+    // idle workers are let go soon after; held (gs.models.generate.make: more things to come), up to so many stay a while
+    const mine = [], Q = pool(() => { const w = { postMessage(m) { w.now = m; }, terminate() { w.gone = true; } }; mine.push(w); return w; }, () => 3, 20);
+    const wait = ms => new Promise(r => setTimeout(r, ms)), round = async () => { const p = [0, 1, 2].map(() => Q.run('surface', 0)); for (const w of mine) if (w.now && !w.gone) { const m = w.now; w.now = null; w.onmessage({ data: { id: m.id, r: 1 } }); } await Promise.all(p); };
+    await round(); await wait(60);
+    assert.ok(Q.stats.workers === 0 && mine.length === 3 && mine.every(w => w.gone), 'three workers, all let go soon after their last job');
+    Q.hold(150, 2); await round(); await wait(60);
+    assert.ok(Q.stats.workers === 2 && mine.length === 6 && mine.filter(w => !w.gone).length === 2, 'held: two of them kept past the usual wait: ' + Q.stats.workers);
+    await round();
+    assert.equal(mine.length, 7, 'and the next things use those two, starting only one more');
+    await wait(200);
+    assert.ok(Q.stats.workers === 0 && mine.every(w => w.gone), 'and once the hold is over they go too');
     globalThis.Worker = had;
   }
   // what a phone keeps of people and creatures is thrown away when their sculptor changes, and only then: a build's number for

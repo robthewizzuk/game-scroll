@@ -30,6 +30,8 @@ import { stats as jobStats } from './kit/jobs.js';
 import { tickRate, runTicks, beforeDraw, resetTicks } from './kit/tick.js';
 import { getready, waiting as kitsWaiting, Steady } from './kit/getready.js';
 import { startPart, startDone, starts as startList } from './starts.js';
+import { hitchFrame, hitches as hitchList } from './hitches.js';
+import { hitchNote } from './kit/hitchnotes.js';
 // Things a game may leave running (music, the camera for face tracking, motion moves): stopped when a round ends or the player leaves.
 const stopKits=stopAll;   // every kit registers its own stop (src/kit/cleanup.js)
 import { remote } from './remote.js';
@@ -62,7 +64,7 @@ import { desktop, consoleMode } from './desktop.js';
 import { startHandheld } from './handheld.js';
 import { WEB, appOnly, getAppHTML, webHint } from './web.js';
 import { update } from './update.js';
-import { onGpuLoss, gpuMending, glStats, webgpu as webgpuNow, gpuWait, GPU_AT_PLAY } from './kit/gpu.js';
+import { onGpuLoss, gpuMending, glStats, webgpu as webgpuNow, gpuWait, gpuPending, GPU_AT_PLAY } from './kit/gpu.js';
 import { covers } from './covers.js';
 import { PIPES, primePipes, releasePipes, playingPipes, pipeStats, pipeNotes, savePipes, forgetPipes } from './kit/pipes.js';
 import { TEXTS, textStats, saveTexts, forgetTexts, textsRead, peekTexts, _t as textsInside } from './kit/texts.js';
@@ -327,6 +329,10 @@ function backToSleep(s){
 // REST.long ms (src/starts.js), the game itself, in small slices that wait while the feed moves (passWhen). A game whose making
 // holds a frame for longer is made at Play as before: a long frame landing as the next swipe starts would be felt in the feed.
 // Swiped away, what resting made is let go once the feed is still (restOff). Off in the test build unless a test turns it on.
+// The graphics device itself, and what the first Play reads in (the saved bakes, the kept pictures: gpuWait), are left to
+// Play while they are not made yet this session (gpuPending): made while resting, the device and its first-time setup
+// held the graphics chip, and the reads the phone's memory, in one go that a swipe starting then could not stop (Rob's
+// Fold, 11-24: the 3D feed hanging now and then). Once a 3D game has been played, resting readies the rest as before.
 const REST={on:import.meta.env.MODE==='production'&&!navigator.webdriver,ms:1000,long:50};let readyT=0;
 // (and a making done while resting that held a frame too long is remembered, so that game waits for Play from then on)
 const REST_LONG=store.get('gs_rest_long',{});let restAt=0;
@@ -340,15 +346,17 @@ function restLater(s){clearTimeout(readyT);if(REST.on&&s.asleep&&sleeps(s.def))r
 function restOn(s){
   if(s!==active||s.dropped||!s.asleep||s.starting||s.failed)return;
   if(!calm()){readyT=setTimeout(()=>restOn(s),200);return}
-  s.rested=smoothMaking(s.def.id)?'made':'warm';
+  const dev=!gpuPending();
+  s.rested=dev&&smoothMaking(s.def.id)?'made':'warm';hitchNote('resting: '+s.rested+' ('+s.def.id+')');
   if(s.rested==='made'){wake(s);return}   // (wake primes its shaders and readies its soundtrack: the card on screen)
-  gpuWait();primePipes(s,s.def.id);soundtrack.ready(s.def);
+  primePipes(s,s.def.id);soundtrack.ready(s.def);   // (its shaders are made ahead only where the device is made already: pipes.js)
 }
 function restOff(s){
   const was=s.rested;s.rested='';if(was!=='made'||s.asleep||s.starting||s.state!=='ready')return;
   whenCalm(()=>{if(s===active||s.dropped||s.asleep||s.starting||s.state!=='ready')return;
-    if(s.loading){backToSleep(s);return}
-    s.turn=(s.turn||0)+1;slices.forget(s);try{s.game?.dispose?.()}catch(_){}release(s);sleep(s)});
+    const noted=hitchNote('rested game let go ('+s.def.id+')');
+    if(s.loading){backToSleep(s);noted();return}
+    s.turn=(s.turn||0)+1;slices.forget(s);try{s.game?.dispose?.()}catch(_){}release(s);sleep(s);noted()});
 }
 // what a card of these games shows: its picture, unless it is the card on screen with a round on or getting ready
 const showsPic=s=>usesHD(s.def)&&!s.failed&&(s.asleep||s!==active||s.state==='ready'&&!s.starting);
@@ -520,6 +528,9 @@ function startGame(s,now=false){
   if(now&&s.asleep)wake(s,false);   // (tests: the game is made now, in one go)
   if(now&&s.loading)return;
   if(!now&&(s.loading||usesHD(s.def))){getReady(s);return}
+  // (a Console card's round starts here, with no loading screen: what its rounds made before is made now, and what this one makes
+  // is noted. setActive left it for the feed's next still moment, and a round being played is never still: pipes.js)
+  if(!s.asleep&&(usesHD(s.def)||s.def.era==='console'))primePipes(s,s.def.id);
   const items=prepRound(s);if(!items)return;
   beginRound(s,items);
   if(now&&usesHD(s.def)){const rate=tickRate(s.def);try{runTicks(s,rate,rate?1/rate:1/60,h=>s.game.update(h))}catch(e){console.error(s.def.id,e);perf.error(e,s.def.id)}paint(s)}   // (a 3D round is one frame old before its first touch, as after its loading screen: a game that builds its world in its first update() or draw() is ready for it)
@@ -583,6 +594,7 @@ const noteWarm=(id,ms)=>{WARMS[id]=Math.round(ms);const k=Object.keys(WARMS);if(
 function getReady(s){
   const st=s.starting={at:performance.now(),phase:'load',was:false,first:!s.warmed,shown:0,cover:null,coverAt:0,items:null,t:0,last:0,frames:0,steady:new Steady(GATE.onTime),what:'',f:0};
   st.rest=s.rested?s.asleep?'warm':'made':'';s.rested='';
+  if(!s.asleep&&(usesHD(s.def)||s.def.era==='console'))primePipes(s,s.def.id);   // (Play before the feed was still: setActive left it for then)
   if(s.asleep)wake(s);   // a card in the feed is only a picture: its game is made now, under the loading screen (sleep())
   if(s.starting!==st)return;   // (the game threw as it was made: its card says so)
   st.was=!!s.loading;
@@ -929,6 +941,8 @@ speed.busy=()=>!calm();speed.playing=()=>!!active&&active.state==='playing';
 // the shaders a card's rounds made before are made again while the feed is still, or once Play is pressed (src/kit/pipes.js)
 PIPES.free=()=>calm()||!!active&&(!!active.starting||active.state==='playing');
 PIPES.rush=()=>!!active&&!!active.starting;   // (Play was pressed: the loading screen is up, nothing to keep smooth)
+// what the shaders' notes and texts have new is written down in a still moment of the feed, one piece in an idle slot (pipes.js, texts.js)
+PIPES.quiet=TEXTS.quiet=()=>new Promise(r=>whenCalm(r));
 function topUpLater(wait=QUIET){
   clearTimeout(topT);if(guest)return;
   const ahead=()=>slides.length-1-(active?slides.indexOf(active):0);
@@ -1050,10 +1064,13 @@ function setActive(s){
   if(prev)dropReady(prev);   // (it was getting ready for a round: not now)
   if(prev&&prev.state==='over')funNote(prev,'left');
   if(prev&&prev.state==='playing')resetSlide(prev,true);
-  else if(prev&&prev.state!=='ready')whenCalm(()=>{if(prev!==active&&prev.state!=='ready'&&!prev.dropped)resetSlide(prev)});
+  else if(prev&&prev.state!=='ready')whenCalm(()=>{if(prev!==active&&prev.state!=='ready'&&!prev.dropped){const noted=hitchNote('card left reset ('+prev.def.id+')');resetSlide(prev);noted()}});
   // what its rounds made in play before is made again, in the background, while it is on screen (src/kit/pipes.js)
   clearTimeout(readyT);if(prev&&prev.rested)restOff(prev);
-  if(prev)releasePipes(prev);if(!s.asleep&&(usesHD(s.def)||s.def.era==='console'))primePipes(s,s.def.id);else if(usesHD(s.def))peekTexts(s.def.id);   // (a sleeping card's are made on Play: wake; its kept shader texts are read in now, while it is looked at)
+  // (a sleeping card's are made on Play: wake; its kept shader texts are read in while it is looked at. Both once the
+  // feed is still: reading them in turns megabytes of text back into lists on the main thread, which mid-swipe held it)
+  if(prev)releasePipes(prev);
+  if(usesHD(s.def)||s.def.era==='console')whenCalm(()=>{if(s!==active||s.dropped)return;if(!s.asleep)primePipes(s,s.def.id);else if(usesHD(s.def))peekTexts(s.def.id)});
   finishCard(s);feed.classList.remove('locked');active=s;speed.game=s.def;s.dirty=true;if(STREAM)remote.touch(s.def.id);if(!guest)playstats.shown(s.def.id);perf.shown(s.def.id);showTweaks(s);
   if(!s.asleep)whenCalm(()=>{if(s===active)soundtrack.ready(s.def)});
   restLater(s);   // a soundtrack with instruments: have them in before Play (a sleeping card: on Play)
@@ -1194,6 +1211,8 @@ function frame(now){
   tickHz(now);
   const s=active;
   restWatch(s,now);
+  // a late frame of the feed (no round, no loading screen) while it is touched or moving, kept with what was going on (src/hitches.js)
+  hitchFrame(now,(!s||s.state!=='playing'&&!s.starting)&&(touches>0||now-Math.max(scrollAt,touchAt)<1500),()=>({card:s?.def.id,era:s?.def.era,rested:s?.rested||'',asleep:!!s?.asleep,moving:touches?'finger on':performance.now()-scrollAt<150?'moving':'just still',making:slides.filter(x=>x.loading).map(x=>x.def.id).join(', ')}));
   // the screen's rate for the game being played (src/kit/screenrate.js; the phone decides between rounds)
   screenWish(s&&s.state==='playing'&&!s.paused?s.def:null);
   // the pipelines a round makes in play are noted for its game, and made ahead the next time (src/kit/pipes.js)
@@ -1379,4 +1398,4 @@ if(STREAM)setInterval(()=>{if(document.visibilityState==='visible')remote.refres
 // Its prompts wait for a round to end; the catalogue can name the oldest version that may carry on.
 update.init({busy:()=>!!active&&active.state==='playing',min:()=>+remote.app()?.android?.min||0});
 
-if(TEST)window.__gs={starts:startList,rest:REST,GAMES,remote,update,progress,playstats,perf,awake,soundtrack,slices,jobs:jobStats,fresh:FRESH,passes:PASSES,kits:{fonts:fontlib,pixel:pixelKit},gs:()=>import('./gamescroll.js'),why:id=>{const g=GAMES.find(x=>x.id===id);return g&&explain(g,GAMES,live)},api:s=>s.api,get size(){return active&&[active.w,active.h]},get active(){return active},start:()=>startGame(active,true),play:()=>startGame(active),left:s=>dropReady(s),gate:GATE,waits:kitsWaiting,steer:steerState,pipes:{stats:pipeStats,notes:pipeNotes,save:savePipes,forget:forgetPipes},texts:{TEXTS,stats:textStats,save:saveTexts,forget:forgetTexts,read:textsRead,inside:textsInside},brains:()=>liveBrains(active).map(brainStats),feed:()=>feedBrain.stats(),debug:v=>DBG?DBG.toggle(v):'debug overlay is only in dev builds',lab:v=>frameLab(v),memory:l=>{if(l!==undefined)forceMemory(l);return{...memory}},heat:()=>import('./kit/heat.js'),tour:o=>import('./tour.js').then(m=>m.runTour(tourDriver,o)),tourKit:()=>import('./tour.js'),desk:()=>({desktop,gpu:speed.gpu,klass:phoneClass(),handheld:speed.handheld,pc:computer(),pad:PADS.context,hz:screenHz(),auto2d:autoFps({}),auto3d:autoFps({era:'nextgen'})}),only(id,one,asleep){filter='id:'+id;solo=!!one;wakeAll=!asleep;rebuild()},pics:covers,gpuMade:()=>!!webgpuNow(),knobs:id=>knobList(id),shaders:()=>[...(glStats.r?.info?.programs||[])].map(p=>(p.name?p.name+' ':'')+(p.type||'?')),gl3d:()=>{const d=active?.def,hd=['nextgen','ar','board'].includes(d?.era)?window.__hd?.info:null,r=glStats.r?.info,G=webgpuNow?.()?.r?.info;return{calls:(hd?hd.calls:glStats.frame?.calls??r?.render?.calls)||0,tris:(hd?hd.tris:glStats.frame?.tris??r?.render?.triangles)||0,programs:(glStats.programs||0)+(G?.memory?.programs||0),textures:(r?.memory?.textures||0)+(G?.memory?.textures||0),geometries:(r?.memory?.geometries||0)+(G?.memory?.geometries||0),backend:hd?.backend||'webgl'}},setKnobs:(id,v)=>setKnobs(id,v),shared:id=>openShared(id),playtest:(id,o)=>import('./playtest.js').then(m=>(o&&o.lazy?m.lazy:m.playtest)(GAMES.find(g=>g.id===id),active.api,o))};
+if(TEST)window.__gs={starts:startList,hitches:hitchList,rest:REST,GAMES,remote,update,progress,playstats,perf,awake,soundtrack,slices,jobs:jobStats,fresh:FRESH,passes:PASSES,kits:{fonts:fontlib,pixel:pixelKit},gs:()=>import('./gamescroll.js'),why:id=>{const g=GAMES.find(x=>x.id===id);return g&&explain(g,GAMES,live)},api:s=>s.api,get size(){return active&&[active.w,active.h]},get active(){return active},start:()=>startGame(active,true),play:()=>startGame(active),left:s=>dropReady(s),gate:GATE,waits:kitsWaiting,steer:steerState,pipes:{stats:pipeStats,notes:pipeNotes,save:savePipes,forget:forgetPipes},texts:{TEXTS,stats:textStats,save:()=>saveTexts(true),forget:forgetTexts,read:textsRead,inside:textsInside},brains:()=>liveBrains(active).map(brainStats),feed:()=>feedBrain.stats(),debug:v=>DBG?DBG.toggle(v):'debug overlay is only in dev builds',lab:v=>frameLab(v),memory:l=>{if(l!==undefined)forceMemory(l);return{...memory}},heat:()=>import('./kit/heat.js'),tour:o=>import('./tour.js').then(m=>m.runTour(tourDriver,o)),tourKit:()=>import('./tour.js'),desk:()=>({desktop,gpu:speed.gpu,klass:phoneClass(),handheld:speed.handheld,pc:computer(),pad:PADS.context,hz:screenHz(),auto2d:autoFps({}),auto3d:autoFps({era:'nextgen'})}),only(id,one,asleep){filter='id:'+id;solo=!!one;wakeAll=!asleep;rebuild()},pics:covers,gpuMade:()=>!!webgpuNow(),knobs:id=>knobList(id),shaders:()=>[...(glStats.r?.info?.programs||[])].map(p=>(p.name?p.name+' ':'')+(p.type||'?')),gl3d:()=>{const d=active?.def,hd=['nextgen','ar','board'].includes(d?.era)?window.__hd?.info:null,r=glStats.r?.info,G=webgpuNow?.()?.r?.info;return{calls:(hd?hd.calls:glStats.frame?.calls??r?.render?.calls)||0,tris:(hd?hd.tris:glStats.frame?.tris??r?.render?.triangles)||0,programs:(glStats.programs||0)+(G?.memory?.programs||0),textures:(r?.memory?.textures||0)+(G?.memory?.textures||0),geometries:(r?.memory?.geometries||0)+(G?.memory?.geometries||0),backend:hd?.backend||'webgl'}},setKnobs:(id,v)=>setKnobs(id,v),shared:id=>openShared(id),playtest:(id,o)=>import('./playtest.js').then(m=>(o&&o.lazy?m.lazy:m.playtest)(GAMES.find(g=>g.id===id),active.api,o))};

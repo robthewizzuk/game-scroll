@@ -329,6 +329,22 @@ async function inBrowser() {
       return { up, speed, said, shaped: s.shaped() };
     });
     ok(slow.up === true && slow.speed < 1 && slow.said === true && slow.shaped === true, `page: a device timed slow (${slow.speed.toFixed(1)}x, kept from before) still speaks with the built-in voice`);
+    // lip sync (say().heard(), skin.js Face): the mouth follows the sound as it is heard, shut before it starts and in
+    // the pause between sentences, open with the words
+    const lips = await p.evaluate(async () => {
+      const s = await import('/src/kit/sound.js'), t0 = performance.now(), seen = [];
+      const line = s.say('Wait for it. There we go, right on time.', { voice: { kind: 'man' }, fresh: true });
+      let first = null;
+      const tick = setInterval(() => { const h = line.heard(); if (!h) return; if (h.heard && first == null) first = performance.now() - t0; seen.push({ ms: performance.now() - t0, lv: h.level, heard: h.heard, at: h.at }); }, 10);
+      const said = await line; clearInterval(tick);
+      const on = seen.filter(x => x.heard), loud = on.filter(x => x.lv > .3).length, shut = on.filter(x => x.lv < .02).length;
+      // the pause after "it.": a run of 120 ms or more shut while the place in the words is near the full stop
+      let run = 0, pause = 0; for (const x of on) { if (x.lv < .02 && x.at >= 8 && x.at <= 18) { run += 10; pause = Math.max(pause, run); } else run = 0; }
+      return { said, first, before: seen.filter(x => !x.heard).every(x => x.lv === 0), loud: loud / Math.max(1, on.length), shut: shut / Math.max(1, on.length), pause, ats: on.length ? [on[0].at, on[on.length - 1].at] : null };
+    });
+    ok(lips.said && lips.first > 0 && lips.before, `page: the mouth is shut until the voice is heard (${(lips.first / 1000).toFixed(2)} s in)`);
+    ok(lips.loud > .3 && lips.shut > .05 && lips.pause >= 100, `page: then open with the words (${(lips.loud * 100).toFixed(0)}% of the time), shut in the pause after the first sentence (${lips.pause} ms)`);
+    ok(lips.ats && lips.ats[0] < 3 && lips.ats[1] > 25, `page: and the place in the words moves through the line (${lips.ats?.map(v => v.toFixed(1)).join(' to ')})`);
     // a browser a test drives keeps its own voices unless the test asks (so the checks don't download the file)
     const plain = await b.newPage();
     await plain.goto('http://localhost:4187/scripts/talk-test.html');

@@ -5,6 +5,11 @@
 //     arms held out from the body; a muscled one carries the arms out and a little bent; and from the seed, the rest
 //     of a person's own way of walking (how much the arms swing, one more than the other, how far the hips turn, how
 //     upright, a habit of the head), the same on every phone;
+//   - a temper of one's own (manner.temper: outgoing, nervy, tidy, warm, curious, each 0..1, from the seed): how big and how quick,
+//     as Laban's Efforts have it (the PERFORM model: a person's traits set how much space they take, how sudden, how strong, how
+//     free): an outgoing person walks more upright with the head up and the arms swinging wide, a nervy one with the shoulders up,
+//     smaller and less steady, a tidy one steadier from stride to stride; standing, it sets how often they fidget, what fidgets,
+//     how often they look about and how quick their gestures are (human-idle.js), and how fast they breathe;
 //   - a mood the game sets (rig.manner.mood = 'tired', or { tired: .5, wary: .5 }): brisk, tired, wary, proud, sad or a
 //     limp (manner.side: the leg that hurts), eased in and out over a second;
 //   - no two steps alike: how long a stride takes, how far the arms swing, how wide the feet go and how upright the
@@ -33,6 +38,15 @@ const MOODS = {
   limp: { pace: 1.05, arm: .85, limp: 1 },
 };
 const KEYS = ['pace', 'arm', 'hips', 'bob', 'lean', 'head', 'sh', 'elbow', 'out', 'crouch', 'scan', 'limp'], MUL = new Set(['pace', 'arm', 'hips', 'bob']);
+// a temper: each trait 0..1, .5 the middle of people (outgoing: extraversion; nervy: neuroticism; tidy: conscientiousness; warm:
+// agreeableness; curious: openness)
+export const TRAITS = ['outgoing', 'nervy', 'tidy', 'warm', 'curious'];
+/** A temper from a seed (the same every time), or the middle of everybody's without one. */
+export function temperOf(seed) {
+  const r = seed == null ? null : rngOf('temper' + seed), t = {};
+  for (const k of TRAITS) t[k] = r ? cl(.5 + (r() + r() + r() - 1.5) * .5, 0, 1) : .5;
+  return t;
+}
 // a seeded random number maker (0..1)
 const rngOf = seed => { let h = 2166136261 >>> 0; for (const c of String(seed)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); let a = h >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 // pink noise, a value a stride: the sum of a few random values each held for twice as many strides as the one before (Voss)
@@ -55,12 +69,14 @@ export class Manner {
     this.want = null; this.m = {}; for (const k of KEYS) this.m[k] = MUL.has(k) ? 1 : 0;
     // ---- the person's own, from the body (and the seed)
     const old = ss(42, 80, age), young = 1 - ss(16, 28, age), heavy = this.heavy = ss(.55, .95, fat), built = ss(.5, .9, muscle), r = seed == null ? null : rngOf('walk' + seed), g = (s, k = 1) => r ? (r() + r() + r() - 1.5) * 1.15 * s * k : 0;
-    this.own = {
+    this.base = {
       pace: (1 + .06 * old - .03 * heavy + (fem ? .03 : 0)) * (1 + g(.035)), arm: (1 - .35 * old + .1 * young - .15 * heavy - .1 * built) * (1 + g(.18)),
       hips: (1 - .25 * old + .25 * heavy + (fem ? .15 : 0)) * (1 + g(.18)), twist: 1 + g(.2), bob: (1 - .3 * old + .1 * young - .1 * heavy) * (1 + g(.2)),
       lean: .07 * old + g(.025), head: .06 * old + g(.035), tilt: g(.025), elbow: .1 * old + .06 * built + g(.07), out: Math.max(-.01, .02 * old + .08 * heavy + .06 * built + g(.025)),
       toe: .04 + .08 * old + .06 * heavy + g(.05), wide: .02 * old + .04 * heavy - (fem ? .012 : 0) + g(.012), crouch: .012 * old, asym: g(.1), sh: .04 * built - .04 * old + g(.025),
     };
+    /** The person's temper (outgoing, nervy, tidy, warm, curious: 0..1); set some or all of it ({ nervy: .9 }) to change how they carry themselves. */
+    this.temper = temperOf(seed);
     // ---- no two steps alike
     const rv = rngOf('stride' + (seed ?? 0)); this.pink = ['pace', 'arm', 'wide', 'lean', 'look'].map(() => new Pink(rv)); this.vary = [0, 0, 0, 0, 0]; this.from = [0, 0, 0, 0, 0]; this.to = [0, 0, 0, 0, 0];
     this.ph = -1; this.t = 0; this.j = 0; this.jv = 0; this.y = null; this.grade = 0; this.scanT = 0;
@@ -71,6 +87,19 @@ export class Manner {
     this.pace = 1;
     /** How much of the limp there is now (0..1). */
     this.limp = 0;
+  }
+  get temper() { return this.tm; }
+  set temper(t) {
+    this.tm = { ...(this.tm || temperOf(null)), ...t }; const T = this.tm, b = this.base, o = T.outgoing - .5, n = T.nervy - .5, d = T.tidy - .5, w = T.warm - .5;
+    // (Laban's Efforts from the traits, each -1..1: space (direct, + / roving, -), weight (strong / light), time (sudden / sustained), flow (bound / free))
+    this.effort = { space: cl(.8 * d - .6 * (T.curious - .5), -1, 1), weight: cl(o - .6 * n, -1, 1), time: cl(.9 * n + .6 * o, -1, 1), flow: cl(1.2 * n + .6 * d - .5 * w, -1, 1) };
+    // the walk: an outgoing person takes more room (the arms and hips swing wider, more upright, the head up), a nervy one less (and the
+    // shoulders up), a tidy one swings the arms alike; a warm one carries the head a little to one side
+    this.own = { ...b, pace: b.pace * (1 + .05 * o + .03 * n), arm: b.arm * (1 + .45 * o - .3 * n), hips: b.hips * (1 + .3 * o - .2 * n), bob: b.bob * (1 + .25 * o - .2 * n),
+      lean: b.lean - .05 * o + .03 * n, head: b.head - .06 * o + .04 * n, sh: b.sh + .06 * n - .02 * o, out: b.out + .02 * o, elbow: b.elbow + .08 * n,
+      asym: b.asym * (1 - .8 * d), tilt: b.tilt + Math.sign(b.tilt || 1) * .03 * Math.max(0, w) };
+    // (how much each stride wanders: less in a tidy person, more in a nervy one)
+    this.wander = cl(1 - .9 * d + .6 * n, .4, 1.6);
   }
   /** The mood, eased in over a second: null, a name (brisk, tired, wary, proud, sad, limp) or { name: amount }. */
   get mood() { return this.want; }
@@ -117,7 +146,7 @@ export class Manner {
       const p = this.warp(phase);
       if (this.ph >= 0) {
         const a = this.ph, b = p < a - .5 ? p + 1 : p;   // (it came round)
-        if (a < 1 && b >= 1) { for (let i = 0; i < 5; i++) { this.from[i] = V[i]; this.to[i] = this.pink[i].next(); } this.t = 0; }
+        if (a < 1 && b >= 1) { for (let i = 0; i < 5; i++) { this.from[i] = V[i]; this.to[i] = this.pink[i].next() * this.wander; } this.t = 0; }
         if ((a < 1 && b >= 1) || (a < .5 && b >= .5)) land = 1;
       }
       this.ph = p;

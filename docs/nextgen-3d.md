@@ -663,9 +663,20 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   draw it); grain and flicker go on in the last pass, as the picture is shown.
   Off by default: each game picks its own look. Pair it with `v.lut = 'film'` and `v.tone = 'aces'` for a
   whole film look.
-- `v.liveBounce = 'screen' | 'voxel' | 'traced' | { kind, strength, res, box }` (WebGPU, high and ultra): light
+- `v.liveBounce = 'cascades' | 'screen' | 'voxel' | 'traced' | { kind, strength, res, box }` (WebGPU, high and ultra): light
   bounced off walls and floors onto what's near them, worked out every frame, so it follows a moving
   sun, a lamp switched on or a door opened (`v.bounce()` instead bakes it once, on every renderer).
+  `'cascades'` (or `{ kind: 'cascades', strength, spacing, reach }`) is screen-space radiance cascades
+  (`src/kit/hd3d-gpu-cascades.js`): probes on the surfaces on screen, in four cascades, each twice as far apart
+  as the one below and looking four times as many ways four times further; each ray is marched over its own
+  stretch and what lies past it is taken from the cascade above. Nothing is random and nothing is kept from
+  frame to frame, so it has no noise, holds still on a still picture, follows the sun in the same frame and
+  costs the same every frame, small enough for phones (about a seventh of `'screen'` in the test room at the Fold's picture size). Light
+  goes on bouncing: what the last frame bounced lights what this frame's rays meet, so a wall lit only by the
+  floor tints the next with its colour. What is off screen doesn't count, as with `'screen'`. `spacing` (8) is
+  the pixels between its nearest probes (more: cheaper, small things miss out; `HD.cascadeSpacing` pins it),
+  `reach` (1) how far its rays go against the probes' spacing (a room 5 m across at 3 m from the camera is
+  covered at 1). Checked by `node scripts/detail-test.cjs --page cascades --webgpu`.
   `'screen'` is three.js's SSGI: what's on screen bounces, cheapest. `'voxel'` is three.js's VXGI: the
   level is turned into voxels once (`res` along its longest side, 64; `box` a Box3 to cover only part of
   a big world) and light is traced through them in cones, so walls off screen and behind you count
@@ -673,14 +684,20 @@ the same clouds, Long Shadow's morning and storm skies, and the switches off dra
   when the voxels were made, so keep it for levels whose shape stays put. `strength` (1) scales it.
   `'traced'` (or `{ kind: 'traced', strength, box, spacing, res, rays, batch }`) is bounce light from the
   rays ray traced reflections send, on the phones and qualities that trace them (elsewhere none, or the
-  baked `v.bounce()` where the game has one): a grid of probes, each relit every few frames by `rays`
+  baked `v.bounce()` where the game has one; `fallback: 'cascades'`, `'screen'` or `'voxel'` draws that one there in its
+  place, and never on top of the traced light): a grid of probes, each relit every few frames by `rays`
   (64) rays into the traced copy of the level, so it follows the sun, lamps and doors, counts walls off
   screen and behind you, and bounces on and on (a white room fills with light). Over `box` the grid stays
   put (`spacing` 1.5 m between probes); without one it follows the camera, a quarter of it ahead (`res`
   [12, 6, 12] probes `spacing` 2 m apart), keeping what it found as it moves and fading out at its edges.
   `batch` (96) probes are relit a frame; a sun going in takes a couple of rounds. Moving things and
   people are not in the traced copy, so they take the light but don't bounce it. `HD.info.bounce` says
-  what it holds; `HD.tracedBounce = false` turns it off.
+  what it holds; `HD.tracedBounce = false` turns it off. On a PC, a Mac or a handheld, past the grid the
+  light cache takes over (`src/kit/hd3d-gpu-cache.js`, docs/kits/hd.md): a table on the chip of how much
+  light reaches each patch of surface in the whole world, filled by its own rays from the camera; each
+  pixel past the grid takes the light bounced onto its patch, so the shaded side of a street 100 m off is
+  lit by its sunlit side, and the same table lights what traced reflections show behind the camera
+  (`HD.lightCache = false` turns it off, `HD.info.lightCache` says what it holds).
 - `v.farWorld = true | { from, every, res, slack }` (WebGPU): the far world drawn into four pictures
   round the camera, one looking each way, and shown from them instead of drawn again every frame. What
   is still and at least `from` metres off (150) goes in: plain meshes and plain sets of copies, opaque,
@@ -882,6 +899,8 @@ side). Keep the HUD anchored to the edges of `W` × `H` and it just works.
   on the high tier (at half size) and ultra; on WebGL on ultra only (tests and `HD.force = 3`:
   play stops at high). On other phones those surfaces keep their normal look, so mark the few that
   matter (a wet floor, a polished hall), not everything. A rougher material reflects less sharply.
+  A marked thing that draws its own reflection (a planar mirror) sets `userData.gsReflect = false`; while no
+  marked thing has it true, the reflection pass is left out of the frame (it comes off a few seconds after the last).
 - `v.mirror(ground)` makes flat ground's puddles mirror what stands round them: the scene drawn a second
   time, small, from the camera turned over in the ground's plane (cut at it), laid on where the weather's
   puddles, the soaked band round them and the water in painted ground's joints are, bent by ripples and

@@ -336,15 +336,18 @@ static inline f64 measure0(const f64 *const *S, const int *l, int n, f64 x, f64 
   for (int j = 0; j < n; j++) { const f64 *s = S[l[j]]; f64 e = d0(s, x, y, z); d = s[R_CUT] != 0 ? smax(d, -e, s[R_K]) : smin(d, e, s[R_K]); }
   return d;
 }
-EXPORT void grid(const f64 *const *S, int ns, f64 lx, f64 ly, f64 lz, int B, int bx, int by, int bz, f64 cell, f64 skip, f64 thr, unsigned long *out) {
+// (k0, k1: only the blocks of these layers are measured, into F from layer k0's first row on: a part of the grid for one of
+// several workers, the same numbers as the whole one's; out[5]: how many numbers the lists of shapes take)
+EXPORT void grid(const f64 *const *S, int ns, f64 lx, f64 ly, f64 lz, int B, int bx, int by, int bz, f64 cell, f64 skip, f64 thr, int k0, int k1, unsigned long *out) {
   f64 bs = B * cell; int nx = bx * B + 1, ny = by * B + 1, nz = bz * B + 1, gx1 = bx + 1, gy1 = by + 1;
+  int zo = k0 * B, zc = (k1 == bz ? nz : k1 * B) - zo;
   float *G = alloc(sizeof(float) * gx1 * gy1 * (bz + 1));   // (32-bit, as field.js keeps it)
-  float *F = alloc(sizeof(float) * (unsigned long)nx * ny * nz);
-  int nblk = bx * by * bz; int *near = alloc(sizeof(int) * 3 * nblk), nn = 0; int *lists = alloc(sizeof(int) * 2 * nblk);
+  float *F = alloc(sizeof(float) * (unsigned long)nx * ny * (zc > 0 ? zc : 1));
+  int nblk = bx * by * bz; int *near = alloc(sizeof(int) * 3 * (nblk ? nblk : 1)), nn = 0; int *lists = alloc(sizeof(int) * 2 * (nblk ? nblk : 1));
   int cap = nblk * 4 + 64, used = 0; int *ld = alloc(sizeof(int) * cap);
   int *all = alloc(sizeof(int) * (ns + 1)); for (int j = 0; j < ns; j++) all[j] = j;
-  // the coarse grid: every shape, skipping those too far to matter
-  for (int k = 0, q = 0; k <= bz; k++) for (int j = 0; j <= by; j++) for (int i = 0; i <= bx; i++, q++) {
+  // the coarse grid: every shape, skipping those too far to matter (only its layers the blocks measured here stand between)
+  for (int k = k0, q = k0 * gx1 * gy1; k <= k1 && k <= bz; k++) for (int j = 0; j <= by; j++) for (int i = 0; i <= bx; i++, q++) {
     f64 x = lx + i * bs, y = ly + j * bs, z = lz + k * bs, d = 1e9;
     for (int n = 0; n < ns; n++) {
       const f64 *s = S[n]; f64 g = boxGap(s, x, y, z), sk = s[R_K]; int cut = s[R_CUT] != 0;
@@ -353,7 +356,7 @@ EXPORT void grid(const f64 *const *S, int ns, f64 lx, f64 ly, f64 lz, int B, int
     }
     G[q] = (float)d;
   }
-  for (int k = 0, q = 0; k < bz; k++) for (int j = 0; j < by; j++) for (int i = 0; i < bx; i++, q++) {
+  for (int k = k0, q = k0 * bx * by; k < k1; k++) for (int j = 0; j < by; j++) for (int i = 0; i < bx; i++, q++) {
     f64 x0 = lx + i * bs, y0 = ly + j * bs, z0 = lz + k * bs;
     if (used + ns > cap) { int c2 = cap * 2 + ns; int *l2 = alloc(sizeof(int) * c2); for (int t = 0; t < used; t++) l2[t] = ld[t]; ld = l2; cap = c2; }
     int *l = ld + used, cnt = 0;
@@ -368,16 +371,16 @@ EXPORT void grid(const f64 *const *S, int ns, f64 lx, f64 ly, f64 lz, int B, int
     int ie = i == bx - 1 ? B : B - 1, je = j == by - 1 ? B : B - 1, ke = k == bz - 1 ? B : B - 1;
     if (!far) {
       near[nn * 3] = i; near[nn * 3 + 1] = j; near[nn * 3 + 2] = k; nn++;
-      for (int c = 0; c <= ke; c++) for (int b = 0; b <= je; b++) { long at = i * B + (long)nx * (j * B + b + (long)ny * (k * B + c)); for (int a = 0; a <= ie; a++, at++) F[at] = (float)measure0(S, l, cnt, x0 + a * cell, y0 + b * cell, z0 + c * cell); }
+      for (int c = 0; c <= ke; c++) for (int b = 0; b <= je; b++) { long at = i * B + (long)nx * (j * B + b + (long)ny * (k * B + c - zo)); for (int a = 0; a <= ie; a++, at++) F[at] = (float)measure0(S, l, cnt, x0 + a * cell, y0 + b * cell, z0 + c * cell); }
     } else {
       int g = i + gx1 * (j + gy1 * k), h = g + gx1 * gy1; f64 g0 = G[g], g1 = G[g + 1], g2 = G[g + gx1], g3 = G[g + gx1 + 1], g4 = G[h], g5 = G[h + 1], g6 = G[h + gx1], g7 = G[h + gx1 + 1];
       for (int c = 0; c <= ke; c++) { f64 w = (f64)c / B; for (int b = 0; b <= je; b++) {
         f64 v = (f64)b / B, p0 = g0 + (g2 - g0) * v + (g4 - g0 + (g6 - g4 - g2 + g0) * v) * w, p1 = g1 + (g3 - g1) * v + (g5 - g1 + (g7 - g5 - g3 + g1) * v) * w;
-        long at = i * B + (long)nx * (j * B + b + (long)ny * (k * B + c)); for (int a = 0; a <= ie; a++, at++) F[at] = (float)(p0 + (p1 - p0) * a / B);
+        long at = i * B + (long)nx * (j * B + b + (long)ny * (k * B + c - zo)); for (int a = 0; a <= ie; a++, at++) F[at] = (float)(p0 + (p1 - p0) * a / B);
       } }
     }
   }
-  out[0] = (unsigned long)F; out[1] = (unsigned long)near; out[2] = nn; out[3] = (unsigned long)lists; out[4] = (unsigned long)ld;
+  out[0] = (unsigned long)F; out[1] = (unsigned long)near; out[2] = nn; out[3] = (unsigned long)lists; out[4] = (unsigned long)ld; out[5] = used;
 }
 // ---- the measure at a point with one block's list (field.js mesh()'s measure0 and measure): for the work after the grid
 EXPORT f64 listd(const f64 *const *S, const int *l, int n, f64 x, f64 y, f64 z, int full) {

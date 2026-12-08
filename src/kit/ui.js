@@ -26,6 +26,7 @@
 // measure: w => ({ w, h }) for boxes sized by their contents (text), data: anything of yours.
 
 import { lazy } from './lazy.js';
+export { Keyboard } from './keyboard.js';   // (an on-screen keyboard: keyboard.js; needs no layout engine)
 
 const yoga = lazy('UI layout', () => import('yoga-layout/load').then(async m => ({ Y: await m.loadYoga(), E: m })));
 /** Loads the layout engine now (the app does this when a game uses gs.ui). */

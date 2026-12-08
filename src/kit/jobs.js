@@ -15,10 +15,20 @@ const MOST = () => Math.max(1, Math.min(3, (typeof navigator !== 'undefined' && 
 
 // kinds nobody waits for behind a loading screen
 const LOW = new Set(['sound']);
-// a pool of up to most() workers, each made by start() (exported for the kit test: scripts/kit-tests/loading.mjs)
-export function pool(start, most) {
+// a pool of up to most() workers, each made by start(), let go `after` ms with nothing to do (exported for the kit test:
+// scripts/kit-tests/loading.mjs)
+export function pool(start, most, after = 4000) {
   const idle = [], waiting = new Map(), queue = [], slow = [], stats = { started: 0, done: 0, failed: 0, workers: 0 };
-  let workers = 0, off = typeof Worker !== 'function', seq = 0, rest = 0, lows = 0;
+  let workers = 0, off = typeof Worker !== 'function', seq = 0, rest = 0, lows = 0, keepUntil = 0, keepMost = 0;
+  const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  // idle workers let go a few seconds after the last job; kept a while longer when asked (hold): a thing asked for in play
+  // every few seconds then finds workers with their code loaded and warm, not new ones to start (a quarter of a second)
+  const letGo = () => {
+    const keep = clock() < keepUntil ? Math.min(keepMost, idle.length) : 0;
+    for (const w of idle.splice(keep)) { w.terminate(); workers--; }
+    stats.workers = workers;
+    if (keep) rest = setTimeout(letGo, keepUntil - clock() + 10);
+  };
   const over = q => { if (q.low) lows--; };
   function pump() {
     clearTimeout(rest);
@@ -45,10 +55,12 @@ export function pool(start, most) {
       catch (e) { waiting.delete(id); over(q); idle.push(w); stats.failed++; q.rej(e); }   // (something in the job that can't be sent: the caller does it here)
     }
     if (off) for (const q of [...queue.splice(0), ...slow.splice(0)]) { stats.failed++; q.rej(new Error('worker')); }
-    if (!queue.length && !slow.length && !waiting.size) rest = setTimeout(() => { for (const w of idle.splice(0)) { w.terminate(); workers--; } stats.workers = workers; }, 4000);
+    if (!queue.length && !slow.length && !waiting.size) rest = setTimeout(letGo, after);
   }
   return {
     stats, canRun: () => !off,
+    /** Keeps up to most idle workers for ms more (from now), not the usual few seconds. */
+    hold(ms, most = Infinity) { keepUntil = Math.max(keepUntil, clock() + ms); keepMost = most; },
     run(kind, data, transfer = []) {
       if (off) return Promise.reject(new Error('worker'));
       stats.started++;
@@ -79,10 +91,25 @@ export const canRun = work.canRun, canRunNav = maps.canRun;
  * or there are no workers, and the caller then does the work itself.
  */
 export const run = work.run;
+/**
+ * Things will be asked for in play for a while (gs.models.generate.make): the workers for jobs (a thing's textures go to
+ * several at once) and one for creatures (a creature is one job; a worker's memory is not given back while it lives, and
+ * a big animal's sculpt takes a lot) stay started for ms after their last job, not a few seconds.
+ */
+export const holdWorkers = (ms = 30000) => { work.hold(ms); beasts.hold(ms, 1); };
 /** The same for a path map (nav-worker.js): data { pos, idx, cfg }, the answer the map's bytes. */
 export const runNav = (data, transfer) => maps.run('nav', data, transfer);
 /** The same for a creature (creature-worker.js): data its plan, the answer its sculpted piece. canRunCreature(): is there a worker for it? */
 export const runCreature = plan => beasts.run('creature', plan), canRunCreature = beasts.canRun;
+/**
+ * A creature sculpted on several workers at once: its grid measured in `of` parts in the job workers (data { job, part, of },
+ * the answer a part, or null: they are the ones kept started in play, holdWorkers), then sculpted from them in a creature
+ * worker (runCreatureFrom: data { job, grid }, the parts' arrays handed over). creatureWorkers(): how many parts.
+ */
+export const runCreaturePart = data => work.run('creatureGrid', data), creatureWorkers = MOST;
+export const runCreatureFrom = (data, transfer) => beasts.run('creature', data, transfer);
+/** A creature dressed (creature-dress.js) in the same workers: data { job, p, plan, o, layers, slim }, the answer { w (geo-wire.js), lo, hi }. */
+export const runCreatureDress = data => beasts.run('dress', data);
 /** The same for a look for barcodes (code-worker.js): data { pixels, w, h, opts }, the answer what it found. canRunCode(): is there a worker for it? */
 export const runCode = (data, transfer) => codes.run('code', data, transfer), canRunCode = codes.canRun;
 /** The same for a block of the traced level (trace-worker.js): data what trace-build.js's buildBlock takes, the answer the block. canRunTrace(): is there a worker for it? */

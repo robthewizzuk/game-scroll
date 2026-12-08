@@ -63,6 +63,7 @@
 import { lazy } from './lazy.js';
 import { say as sayOut } from './sound.js';
 import { linksFor, linked } from './links.js';
+import { SHOTS, shotFor } from './shots.js';
 
 const lib = lazy('The story engine', () => import('inkjs/full'));
 export const loadStory = () => lib.load();
@@ -135,7 +136,6 @@ export class Typewriter {
 // Where a thing is in the world, from its world matrix (no three.js here: this kit is for 2D games too).
 const worldOf = o => { if (!o) return null; if (o.updateWorldMatrix) o.updateWorldMatrix(true, false); const e = o.matrixWorld?.elements; return e ? { x: e[12], y: e[13], z: e[14] } : { x: o.x ?? 0, y: o.y ?? 0, z: o.z ?? 0 }; };
 const headOf = m => m?.person?.bones?.head || m?.person?.rig?.parts?.head || m?.head || null;
-const SHOTS = ['over', 'close', 'two', 'wide', 'none'];
 
 export class Talk {
   /**
@@ -267,18 +267,8 @@ export class Talk {
     kind = kind || 'over'; if (!SHOTS.includes(kind)) throw new Error(`Talk: #shot:${kind}: try ${SHOTS.join(', ')}`);
     if (kind === 'none') return;
     const S = this.headAt(who), L = other != null ? this.headAt(other) : null; if (!S) return;
-    const base = L || { x: S.x, y: S.y, z: S.z + 2 };
-    // the line runs from the hero (or the first of the pair) to the other; its side is picked once
-    const a = who === this.hero ? S : base, b = who === this.hero ? base : S;
-    let dx = b.x - a.x, dz = b.z - a.z; const len = Math.hypot(dx, dz) || 1; dx /= len; dz /= len;
     if (!this.side) this.side = 1;
-    const sx = -dz * this.side, sz = dx * this.side, mid = { x: (S.x + base.x) / 2, y: (S.y + base.y) / 2, z: (S.z + base.z) / 2 };
-    const toS = { x: (S.x - base.x) / len, z: (S.z - base.z) / len };   // from the listener towards the speaker
-    let at, look;
-    if (kind === 'over') { at = { x: base.x - toS.x * .7 + sx * .38, y: base.y + .08, z: base.z - toS.z * .7 + sz * .38 }; look = { x: S.x, y: S.y - .04, z: S.z }; }
-    else if (kind === 'close') { at = { x: S.x - toS.x * .95 + sx * .22, y: S.y + .02, z: S.z - toS.z * .95 + sz * .22 }; look = { x: S.x, y: S.y - .03, z: S.z }; }
-    else if (kind === 'two') { const d = Math.max(1.6, len * 1.35); at = { x: mid.x + sx * d, y: mid.y + .05, z: mid.z + sz * d }; look = { x: mid.x, y: mid.y - .15, z: mid.z }; }
-    else { const d = Math.max(3.5, len * 2.6); at = { x: mid.x + sx * d - toS.x * 1.2, y: mid.y + 1.1, z: mid.z + sz * d - toS.z * 1.2 }; look = { x: mid.x, y: mid.y - .5, z: mid.z }; }
+    const { look, ...at } = shotFor(kind, S, L, this.side, who === this.hero);
     const cut = this.shotKind !== kind || this.lastWho !== who;
     this.shot = { ...at, look, kind, cut }; this.shotKind = kind; this.lastWho = who;
     this.place(cut);
