@@ -10,7 +10,7 @@ const FLOWS = [['fold8-cover', 'fold8-inner', 'fold8-cover'], ['duo-cover', 'duo
 (async () => {
   const { server, url } = await require('./lib/serve.cjs').preview();   // (a free port: checks run side by side)
   const argv = process.argv.slice(2), n = jobs(argv, 'heavy'); let failed = 0;   // (fewer at once: it waits on layout timing, and 3D games share the CPUs)
-  const ids = argv.length ? argv : ['stack', 'cave', 'slice', 'gold-digger'];
+  const ids = argv.length ? argv : ['stack', 'cave', 'gold-digger'];
   await pool(ids.flatMap(id => FLOWS.map(flow => [id, flow])), n, () => chromium.launch(), async (b, [id, flow]) => {
     const ctx = await b.newContext({ viewport: SIZES[flow[0]], hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
     const p = await ctx.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));

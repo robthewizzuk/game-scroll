@@ -9,7 +9,6 @@ const { Dial } = gs.brains;
 const { Table, slab, pawn, chessman, ring, dot, sounds } = gs.tabletop;
 const { pbr } = gs.hd;
 
-let W = 300, H = 460;
 const N = 7, THRONE = 24, CORNERS = [0, 6, 42, 48], ESCAPE = 10;
 const RAIDER = 1, GUARD = 2, KING = 3;
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -73,7 +72,12 @@ function make(api) {
   // the win-rate dial (Tiny Brains): the raiders plays between a looser and a sharper game, following this
   // player's results so they win a little over half their games
   const dial = new Dial(api, { name: 'kings-table', start: .88, range: [.6, .98] });
-  let T, s, men, sel, goes, dots, selRing, state, taken, stuff;
+  let W = 300, H = 460;   // per-instance: two live cards must not share a size
+  const K = gs.tweak('Feel', {
+    thinkMs: [320, 50, 1500, 'milliseconds the raiders think for'],
+    thinkDepth: [4, 1, 8, 'how many moves ahead the raiders search'],
+  });
+  let T, s, men, sel, goes, dots, selRing, state, taken, stuff, raidersLeft;
 
   function setup() {
     T = new Table(api, { span: 8.9, room: { like: 'tavern', wall: '#5a4a3a', rug: '#6a2f2a' }, table: 'square', pitch: 57 });
@@ -98,9 +102,11 @@ function make(api) {
   function layout() {
     for (const m of men?.values() || []) m.removeFromParent();
     men = new Map();
+    raidersLeft = s.b.filter(x => x === RAIDER).length;
     s.b.forEach((v, i) => { if (!v) return; const m = piece(v), p = at(i); m.position.set(p.x, 0, p.z); T.board.add(m); men.set(i, m); });
   }
   function choose(i) {
+    if (sel != null && men?.get(sel)) men.get(sel).position.y = 0;   // a deselected piece drops back onto the board
     sel = i; goes = i == null ? [] : reach(s.b, i);
     dots.forEach((d, k) => { const j = goes[k]; d.visible = j != null; if (d.visible) { const p = at(j); d.position.set(p.x, d.position.y, p.z); } });
     selRing.visible = i != null; if (i != null) { const p = at(i); selRing.position.set(p.x, .03, p.z); }
@@ -108,6 +114,7 @@ function make(api) {
   async function act(m) {                                          // plays a move on the board, with whatever it takes
     const from = (m / 49) | 0, to = m % 49, mesh = men.get(from), p = at(to), far = Math.hypot(p.x - at(from).x, p.z - at(from).z);
     const next = play(s, m); men.delete(from); men.set(to, mesh);
+    mesh.position.y = 0;   // slide preserves y, so a bobbing selected piece must land before it moves
     await T.slide(mesh, p, { time: .16 + far * .06 }); sounds.clack(.8); haptic('light');
     for (const j of next.taken) {
       const v = men.get(j), q = at(j); men.delete(j);
@@ -115,7 +122,7 @@ function make(api) {
       if (s.t === 0) { taken++; api.score(taken); }
       await T.wait(.25);
     }
-    s = { b: next.b, t: next.t, win: next.win };
+    s = { b: next.b, t: next.t, win: next.win }; raidersLeft = s.b.filter(x => x === RAIDER).length;
   }
   async function finish() {
     state = 'done'; choose(null); dial.result(s.win === 0);
@@ -126,7 +133,7 @@ function make(api) {
     state = 'busy'; choose(null);
     await act(m);
     if (s.win >= 0) return finish();
-    const reply = await T.think(brain, s, { time: 320, depth: 4, skill: dial, wait: .6 });
+    const reply = await T.think(brain, s, { time: K.thinkMs, depth: K.thinkDepth, skill: dial, wait: .6 });
     if (reply == null) { s.win = 0; return finish(); }
     await act(reply);
     if (s.win >= 0) return finish();
@@ -137,7 +144,10 @@ function make(api) {
     reset() {
       if (!T) setup();
       T.reset();
-      const v = api.load(null), ok = v && Array.isArray(v.b) && v.b.length === 49 && v.b.filter(x => x === KING).length === 1 && v.b.includes(RAIDER);
+      const v = api.load(null), ok = v && Array.isArray(v.b) && v.b.length === 49 && v.b.every(x => x === 0 || x === RAIDER || x === GUARD || x === KING)
+        && v.b.filter(x => x === KING).length === 1 && !corner(v.b.indexOf(KING))
+        && v.b.filter(x => x === RAIDER).length >= 1 && v.b.filter(x => x === RAIDER).length <= 8 && v.b.filter(x => x === GUARD).length <= 4
+        && v.b.every((x, i) => x === KING || x === 0 || (!corner(i) && i !== THRONE));
       s = { b: ok ? v.b.slice() : START(), t: 0, win: -1 }; taken = ok ? v.n || 0 : 0; state = 'you';
       layout(); choose(null); if (taken) api.score(taken);
     },
@@ -148,8 +158,7 @@ function make(api) {
     },
     draw(c) {
       T.draw(c, W, H);
-      const left = s.b.filter(x => x === RAIDER).length;
-      const y = T.strip(c, W, [{ name: 'King', col: '#e2b23a', score: taken }, { name: 'Raiders', col: '#596070', score: left }], state === 'done' ? -1 : state === 'you' ? 0 : 1);
+      const y = T.strip(c, W, [{ name: 'King', col: '#e2b23a', score: taken }, { name: 'Raiders', col: '#596070', score: raidersLeft }], state === 'done' ? -1 : state === 'you' ? 0 : 1);
       T.status(c, W, y, state === 'done' ? (s.win === 0 ? 'The king escapes. You win!' : 'The king is taken') : state === 'you' ? (sel != null ? 'Tap where it goes' : 'Tap a piece: get the king to a corner') : s.t ? 'The raiders are thinking…' : '');
       T.hud(c, W, H);
     },

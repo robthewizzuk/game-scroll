@@ -11,7 +11,7 @@ const { Group, Mesh, Vector3, Vector2, Raycaster, Plane, OctahedronGeometry, Cyl
 // blocks are in the way, and a turn that's too sharp breaks the chain (the domino goes red to warn
 // you). Every star collected clears the level; miss one and it's over.
 let W = 300, H = 460;
-const DH = .1, DW = .05, DT = .015, SP = .062, TURN = .9;   // domino height/width/thickness, spacing, sharpest safe turn (rad)
+const DH = .1, DW = .05, DT = .015;   // domino height/width/thickness (spacing + sharpest safe turn are Feel knobs)
 const COLS = ['#ff4a5a', '#ffb02a', '#ffe23a', '#3ad07a', '#2aa8ff', '#9a5aff'];
 
 let MT = null;
@@ -25,25 +25,43 @@ function looks() {
 
 function make(api) {
   want('motion');
+  const F = gs.tweak('Feel', {
+    spacing: [.062, .03, .12, 'spacing between dominoes (metres of floor)'],
+    turn: [.9, .3, 1.6, 'sharpest safe turn before a domino runs red (radians)'],
+    budgetBase: [34, 10, 80, 1, 'dominoes allowed at level 0 pace (plus per-level)'],
+    budgetPer: [8, 0, 30, 1, 'extra dominoes allowed each level'],
+  });
   let v, board, sparks, built;
-  let state, level, base, yaw, doms, stars, blocks, budget, score, t, msg, draw0, fallI, fallen, tipBtn, undoBtn, endT;
+  let state, level, base, yaw, doms, stars, blocks, budget, score, t, msg, draw0, fallI, tipBtn, undoBtn, endT;
+  let _domGeo = null, _pipGeo = null, _starGeo = null, _ringGeo = null, _padGeo = null;
   const ray = new Raycaster(), v2 = new Vector2(), plane = new Plane(new Vector3(0, 1, 0), -FLOOR), tmp = new Vector3();
+  // does the fallen domino body (its origin swept forward one height along its direction) pass within the ring?
+  const segHit = (s, d) => { const ex = d.dir.x * DH, ez = d.dir.z * DH, L2 = ex * ex + ez * ez || 1e-6; const u = clamp(((s.p.x - d.p.x) * ex + (s.p.z - d.p.z) * ez) / L2, 0, 1); return Math.hypot(s.p.x - (d.p.x + ex * u), s.p.z - (d.p.z + ez * u)) < .07; };
+  const gotCount = () => { let n = 0; for (const s of stars || []) if (s.got) n++; return n; };
 
-  function setup() { v = new ARView(); board = new Group(); v.scene.add(board); sparks = new Particles(v, { max: 300, additive: true }); }
+  function setup() {   // shared geometries are made once here (reset), never per level or per domino
+    v = new ARView(); board = new Group(); v.scene.add(board); sparks = new Particles(v, { max: 300, additive: true });
+    _domGeo ||= rbox(DW, DH, DT, .004); _pipGeo ||= new CylinderGeometry(.005, .005, .002, 8);
+    _starGeo ||= new OctahedronGeometry(.03); _ringGeo ||= new RingGeometry(.06, .07, 24); _padGeo ||= new RingGeometry(.05, .07, 32);
+  }
   function say(txt, col = '#fff', l = 1.4, sub) { msg = { txt, col, l, sub }; }
-  function clearBoard() { for (const o of [...board.children]) board.remove(o); doms = []; stars = []; blocks = []; }
+  function clearBoard() {   // dispose per-level geometry (blocks); the shared cached geometries live on
+    const shared = new Set([_domGeo, _pipGeo, _starGeo, _ringGeo, _padGeo]);
+    for (const o of [...board.children]) { board.remove(o); o.traverse(q => { if (q.geometry && !shared.has(q.geometry)) q.geometry.dispose(); }); }
+    doms = []; stars = []; blocks = [];
+  }
   function makeLevel() {
     clearBoard(); const m = looks();
-    budget = 34 + level * 8; fallI = -1; fallen = 0; endT = 0;
+    budget = F.budgetBase + level * F.budgetPer; fallI = -1; endT = 0;
     // start pad + first domino
-    const pad = new Mesh(new RingGeometry(.05, .07, 32), m.pad); pad.rotation.x = -Math.PI / 2; pad.position.set(0, .002, 0); board.add(pad);
+    const pad = new Mesh(_padGeo, m.pad); pad.rotation.x = -Math.PI / 2; pad.position.set(0, .002, 0); board.add(pad);
     addDomino(new Vector3(0, 0, 0), new Vector3(0, 0, 1), true);
     // stars spread over the floor in front, never too close to each other
     const n = Math.min(6, 2 + level);
     for (let i = 0; i < 200 && stars.length < n; i++) {
       const p = new Vector3(rnd(-.7, .7), 0, rnd(.35, 1.5)); if (stars.some(s => s.p.distanceTo(p) < .3)) continue;
-      const g = new Mesh(new OctahedronGeometry(.03), m.star); g.position.set(p.x, .09, p.z); g.castShadow = true; board.add(g);
-      const ring = new Mesh(new RingGeometry(.06, .07, 24), m.pad); ring.rotation.x = -Math.PI / 2; ring.position.set(p.x, .002, p.z); board.add(ring);
+      const g = new Mesh(_starGeo, m.star); g.position.set(p.x, .09, p.z); g.castShadow = true; board.add(g);
+      const ring = new Mesh(_ringGeo, m.pad); ring.rotation.x = -Math.PI / 2; ring.position.set(p.x, .002, p.z); board.add(ring);
       stars.push({ p, g, got: false });
     }
     // wooden blocks in the way from level 2
@@ -58,7 +76,7 @@ function make(api) {
   function addDomino(p, dir, first) {
     const m = looks(), g = new Group(); g.position.copy(p).addScaledVector(dir, DT / 2); g.rotation.y = Math.atan2(dir.x, dir.z);
     const prev = doms[doms.length - 1]; let sharp = false;
-    if (prev) { let da = Math.abs(g.rotation.y - prev.g.rotation.y); if (da > Math.PI) da = Math.PI * 2 - da; sharp = da > TURN; }
+    if (prev) { let da = Math.abs(g.rotation.y - prev.g.rotation.y); if (da > Math.PI) da = Math.PI * 2 - da; sharp = da > F.turn; }
     const mat = sharp ? m.bad : m.dom[Math.floor(doms.length / 4) % COLS.length];
     _domGeo ||= rbox(DW, DH, DT, .004); _pipGeo ||= new CylinderGeometry(.005, .005, .002, 8);
     const mesh = new Mesh(_domGeo, mat); mesh.position.set(0, DH / 2, -DT / 2); mesh.castShadow = mesh.receiveShadow = true; g.add(mesh);
@@ -72,14 +90,13 @@ function make(api) {
     let last = doms[doms.length - 1];
     for (let k = 0; k < 6; k++) {
       if (doms.length - 1 >= budget) return;
-      const d = tmp.copy(to).sub(last.p); d.y = 0; const L = d.length(); if (L < SP) return;
+      const d = tmp.copy(to).sub(last.p); d.y = 0; const L = d.length(); if (L < F.spacing) return;
       // follow the finger, but a little smoothly so the line curves rather than kinks
-      const dir = d.normalize().lerp(last.dir, .25).normalize(), np = last.p.clone().addScaledVector(dir, SP);
+      const dir = d.normalize().lerp(last.dir, .25).normalize(), np = last.p.clone().addScaledVector(dir, F.spacing);
       if (inBlock(np)) { if (!last.blockedT) { haptic('warning'); last.blockedT = 1; } return; }
       addDomino(np, dir); last = doms[doms.length - 1];
     }
   }
-  let _domGeo = null, _pipGeo = null;
   const _fp = new Vector3(), _ptrPool = [], _ptrBuf = [];
   function floorAt(x, y) {
     ray.setFromCamera(v2.set(x / W * 2 - 1, 1 - y / H * 2), v.cam); const p = ray.ray.intersectPlane(plane, _fp);
@@ -109,8 +126,8 @@ function make(api) {
         const next = doms[i + 1], gap = next ? next.p.distanceTo(d.p) - DT : 1;
         d.w += 30 * Math.sin(d.th + .08) * dt; d.th += d.w * dt;
         const lean = next && !next.sharp ? Math.asin(clamp(gap / DH, 0, 1)) : Math.PI / 2 - .02;
-        if (d.th >= lean) { d.th = lean; d.done = true; fallen++; tone(1400 + (i % 6) * 40, { len: .02, wave: 'square', vol: .02 }); if (i % 2 === 0) haptic('tick');
-          for (const s of stars) if (!s.got && s.p.distanceTo(d.p) < .09) { s.got = true; s.g.material = looks().got; score += 25; api.score(score); haptic('success'); sounds.coin(1.3); const w = board.localToWorld(s.p.clone().setY(.09)); for (let k = 0; k < 30; k++) sparks.emit({ x: w.x, y: w.y, z: w.z, vx: rnd(-.5, .5), vy: rnd(.2, 1), vz: rnd(-.5, .5), life: .8, size: .015, col: [3, 2.4, .6], drag: 1.5, grav: 1.5 }); }
+        if (d.th >= lean) { d.th = lean; d.done = true; tone(1400 + (i % 6) * 40, { len: .02, wave: 'square', vol: .02 }); if (i % 2 === 0) haptic('tick');
+          for (const s of stars) if (!s.got && segHit(s, d)) { s.got = true; s.g.material = looks().got; score += 25; api.score(score); haptic('success'); sounds.coin(1.3); const w = board.localToWorld(s.p.clone().setY(.09)); for (let k = 0; k < 30; k++) sparks.emit({ x: w.x, y: w.y, z: w.z, vx: rnd(-.5, .5), vy: rnd(.2, 1), vz: rnd(-.5, .5), life: .8, size: .015, col: [3, 2.4, .6], drag: 1.5, grav: 1.5 }); }
           if (next && !next.sharp) { next.falling = true; next.w = d.w * .85 + 1; score += 1; } else if (next && next.sharp) { say('TOO SHARP: CHAIN BROKEN', '#ff6a5a', 1.6); }
         }
         d.g.rotation.x = d.th;
@@ -123,7 +140,7 @@ function make(api) {
     sparks.update(dt);
   }
   function draw(c) {
-    if (!v) { setup(); self.reset(); }
+    if (!v) return;   // the AR view is built in reset(), never on the render path
     v.look(1 / 60); v.draw(c, W, H);
     if (state === 'draw' || state === 'run') {
       _ptrBuf.length = 0;
@@ -140,10 +157,11 @@ function make(api) {
     const hyR = sa && sa.x + sa.w > W - 116 && sa.x < W ? Math.max(10, Math.ceil(sa.bottom) + 4) : 10;
     c.fillStyle = '#04110ecc'; c.beginPath(); c.roundRect(10, hyL, 140, 36, 10); c.fill();
     c.fillStyle = '#fff'; c.textAlign = 'left'; c.font = '800 16px Rubik, sans-serif'; c.fillText(String(score), 20, hyL + 14);
-    c.font = '600 9px Rubik, sans-serif'; c.fillStyle = '#8affdc'; c.fillText(`LEVEL ${level} · ★ ${stars ? stars.filter(s => s.got).length : 0}/${stars ? stars.length : 0}`, 20, hyL + 28);
+    c.font = '600 9px Rubik, sans-serif'; c.fillStyle = '#8affdc'; c.fillText(`LEVEL ${level} · ★ ${gotCount()}/${stars ? stars.length : 0}`, 20, hyL + 28);
     if (doms) { const left = budget - (doms.length - 1); c.textAlign = 'right'; c.fillStyle = '#04110ecc'; c.beginPath(); c.roundRect(W - 112, hyR, 102, 36, 10); c.fill(); c.fillStyle = left < 6 ? '#ff6a5a' : '#fff'; c.font = '800 16px Rubik, sans-serif'; c.fillText(String(left), W - 20, hyR + 14); c.font = '600 9px Rubik, sans-serif'; c.fillStyle = '#8affdc'; c.fillText('DOMINOES LEFT', W - 20, hyR + 28); }
-    // buttons
-    tipBtn = { x: W - 104, y: H - 104, w: 88, h: 44 }; undoBtn = { x: 16, y: H - 104, w: 80, h: 44 };
+    // buttons (rects reused, not re-allocated per frame)
+    tipBtn = tipBtn || {}; Object.assign(tipBtn, { x: W - 104, y: H - 104, w: 88, h: 44 });
+    undoBtn = undoBtn || {}; Object.assign(undoBtn, { x: 16, y: H - 104, w: 80, h: 44 });
     if (state === 'draw') {
       for (const [b, label, col] of [[tipBtn, 'TIP!', '#ffd040'], [undoBtn, 'UNDO', '#ffffffc0']]) { c.fillStyle = '#04110ee0'; c.beginPath(); c.roundRect(b.x, b.y, b.w, b.h, 22); c.fill(); c.strokeStyle = col; c.lineWidth = 2; c.stroke(); c.fillStyle = col; c.textAlign = 'center'; c.font = '800 15px Rubik, sans-serif'; c.fillText(label, b.x + b.w / 2, b.y + b.h / 2 + 1); }
       if (doms && doms.length < 3) { c.textAlign = 'center'; c.fillStyle = '#fff'; c.font = '600 12px Rubik, sans-serif'; c.fillText('Drag on the floor to lay dominoes from the start ring', W / 2, H - 132); }
@@ -180,8 +198,8 @@ export default {
   tag: 'AR · Puzzle',
   retro: true, era: 'ar', pal: 'grape',
   w: 300, h: 460, maxW: 600, maxH: 680,
-  goal: 300, reward: 20,
-  hint: 'Drag a line across your real floor and dominoes pop up along it. Lay the line past every gold star, then tap TIP! and watch the chain fall. Dominoes are limited, blocks get in the way, and a turn that is too sharp (red domino) breaks the chain. Collect every star to clear the level.',
+  goal: 300, reward: 20, music: 'happy',
+  hint: 'Drag a domino line across your real floor past every gold star, then tap TIP! — too-sharp red turns break the chain.',
   traits: ['theme:toys'],
   make,
 };

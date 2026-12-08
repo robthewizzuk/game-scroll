@@ -40,7 +40,7 @@ function make(api) {
   let streams, riverPath, river;
   let kayak, camY, score, hull, misses, gatesSpawned, gatesCleared, t;
   let boulders, whirls, gates, trees;
-  let lastSlot, genSeed, eddyGlow, nextGateY;
+  let lastSlot, genSeed, eddyGlow, nextGateY, foamT = 0;
   let holding, dragStartX, dragStartY, dragX, dragMoved, swipedUp;
 
   function spawnFoam(x, y, vx, vy, life, col, s = 1) {
@@ -213,7 +213,8 @@ function make(api) {
   }
 
   function reset() {
-    genSeed = 20261116;
+    genSeed = (Math.random() * 4294967296) >>> 0;
+    foamT = 0;
     score = 0;
     hull = K.hull;
     misses = 0;
@@ -304,7 +305,8 @@ function make(api) {
     kayak.y += Math.sin(kayak.angle) * fwdSpeed * dt;
 
     // Wake foam trail
-    if ((t * 60 | 0) % 2 === 0) {
+    foamT -= dt;
+    if (foamT <= 0) { foamT = 1 / 30;
       const sternX = kayak.x - Math.cos(kayak.angle) * 7;
       const sternY = kayak.y - Math.sin(kayak.angle) * 7;
       spawnFoam(sternX + rnd(-2, 2), sternY, rnd(-8, 8), rnd(14, 28), 0.32, inEddy ? C16[7] : C16[1], 1);

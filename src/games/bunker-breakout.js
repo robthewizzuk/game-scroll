@@ -195,7 +195,7 @@ const TYPES = {
   heavy: { hp: 240, speed: 1.2, rate: .55, dmg: 5, score: 250, scale: 1.18 },
 };
 function makeGuard(kind) {
-  const { m, G } = looks(), g = new Group(), coat = (kind === 'officer' ? m.coatO : kind === 'heavy' ? m.coatH : m.coat).clone();
+  const { m, G } = looks(), g = new Group(), coat = (kind === 'officer' ? m.coatO : kind === 'heavy' ? m.coatH : m.coat).clone(); coat.userData.own = true;
   const wide = kind === 'heavy' ? 1.3 : 1;
   const hips = new Group(); hips.position.y = .78; g.add(hips);
   const legs = [-1, 1].map(sx => { const L = new Group(); L.position.set(sx * .13, .78, 0); L.add(P(G.pill, coat, { sx: .11, sy: .26, sz: .11, y: -.3 }), B(.16, .14, .27, m.boot, { y: -.72, z: .04, r: .05 })); g.add(L); return L; });
@@ -292,7 +292,9 @@ function makeViewGun(kind) {
 // Grid cells: 0 floor, 1 wall, 2 door, 3 crate, 4 barrel. Rooms are boxes joined by corridors,
 // with doors where a corridor meets a room. The lift is in the room furthest from the start.
 function genLevel(floorN) {
-  for (;;) { const L = tryLevel(floorN); if (L.rooms.length >= 3) return L; }
+  let best = null;
+  for (let tries = 0; tries < 50; tries++) { const L = tryLevel(floorN); if (L.rooms.length >= 3) return L; if (!best || L.rooms.length > best.rooms.length) best = L; }
+  return best;
 }
 function tryLevel(floorN) {
   const S = 15 + 2 * Math.min(4, floorN), g = new Uint8Array(S * S).fill(1), room = new Int16Array(S * S).fill(-1), rooms = [];
@@ -360,6 +362,10 @@ function bfs(g, S, sx, sy) {
 
 /* ---------- the game ---------- */
 function make(api) {
+  const K = gs.tweak('Feel', {
+    walkSpeed: [3.6, 1, 8, 'how fast you walk'],
+    turnSpeed: [2.5, .5, 6, 'how fast dragging turns you'],
+  });
   const timers = new Timers(), later = (fn, ms) => timers.after(ms / 1000, fn);   // game-time delays: they pause with the game
   let v, L, lvl, world, spt, flashL, exitL, add, smoke, dust, gunG, guns = {}, holes, holeN, casings, scorchN;
   let pl, foes, pickups, barrels, doors, score, floorN, t, msg, feed, stick, look, keys, fireCD, auto, kick, shake, hurtDir, hurtT, hitT, fade, state, stT, pathT, weapon, ammo;
@@ -388,7 +394,14 @@ function make(api) {
   }
   function disposeLevel() {
     if (!world) return;
-    world.traverse(o => { if (o.isMesh && o.userData.own) { o.geometry.dispose(); if (o.material.aoMap) o.material.aoMap.dispose(); } });
+    const mats = new Set();
+    world.traverse(o => {
+      if (!o.isMesh) return;
+      if (o.userData.own) o.geometry.dispose();
+      const ms = Array.isArray(o.material) ? o.material : [o.material];
+      for (const mt of ms) if (mt && mt.userData && mt.userData.own) mats.add(mt);
+    });
+    for (const mt of mats) { for (const k of ['map', 'normalMap', 'roughnessMap', 'aoMap']) if (mt[k]) mt[k].dispose(); mt.dispose(); }
     v.scene.remove(world); world = null;
   }
   function buildFloor() {
@@ -420,7 +433,7 @@ function make(api) {
       const w = new Mesh(geo, i ? m.wallB : m.wallA); w.castShadow = w.receiveShadow = true; w.userData.own = true; world.add(w);
     });
     // floor + ceiling with baked ambient occlusion (darker where floor meets wall)
-    const ao = bakeAO(L), fm = m.floor.clone(), cm = m.ceil.clone();
+    const ao = bakeAO(L), fm = m.floor.clone(), cm = m.ceil.clone(); fm.userData.own = true; cm.userData.own = true;
     fm.map = m.floor.map.clone(); fm.map.repeat.set(S, S); fm.normalMap = m.floor.normalMap.clone(); fm.normalMap.repeat.set(S, S); fm.roughnessMap = m.floor.roughnessMap.clone(); fm.roughnessMap.repeat.set(S, S);
     cm.map = m.ceil.map.clone(); cm.map.repeat.set(S, S); cm.normalMap = m.ceil.normalMap.clone(); cm.normalMap.repeat.set(S, S);
     for (const t of [fm.map, fm.normalMap, fm.roughnessMap, cm.map, cm.normalMap]) t.needsUpdate = true;
@@ -565,11 +578,11 @@ function make(api) {
     return best;
   }
   function fire(manual) {
-    const G = weapon === 'smg';
+    const G = weapon === 'smg', gun = guns[weapon];
     fireCD = G ? .1 : .3; kick = 1;
     if (G) { ammo--; if (ammo <= 0) { weapon = 'pistol'; feedMsg('OUT OF AMMO · PISTOL'); } }
     sfx(G ? 170 : 130, .09, 'sawtooth', .07, -100); sfx(1400, .03, 'square', .025, -1100); haptic('light');
-    const fx = -Math.sin(pl.a), fz = -Math.cos(pl.a), gun = guns[weapon];
+    const fx = -Math.sin(pl.a), fz = -Math.cos(pl.a);
     gun.flash.visible = true; gun.flash.rotation.z = Math.random() * 3; gun.flash.scale.setScalar(G ? .16 : .13); flashL.intensity = 9;
     const mw = gun.flash.getWorldPosition(new THREE.Vector3()); flashL.position.copy(mw);
     for (let i = 0; i < 5; i++) add.emit({ x: mw.x + fx * .05, y: mw.y, z: mw.z + fz * .05, vx: fx * rnd(3, 7) + rnd(-1, 1), vy: rnd(-.5, 1), vz: fz * rnd(3, 7) + rnd(-1, 1), life: rnd(.06, .14), size: .006, col: [5, 3, 1.2], drag: 3 });
@@ -701,7 +714,7 @@ function make(api) {
     if (state === 'clear') { stT += dt; fade = Math.min(1, stT / .6); if (stT > .8) { floorN++; buildFloor(); state = 'in'; stT = 0; waitT = 0; } return; }
     if (state === 'in' && waiting()) { waitT += dt; return; }   // still black: the new floor's shaders aren't ready yet
     if (state === 'in') { stT += dt; fade = Math.max(0, 1 - stT / .5); if (stT > .5) state = 'play'; }
-    if (pl.dead) { pl.dead += dt; fade = Math.min(.85, pl.dead / 1.6); if (pl.dead > 1.8) { state = 'over'; api.over(); } return; }
+    if (pl.dead) { pl.dead += dt; fade = Math.min(.85, pl.dead / 1.6); if (pl.dead > 1.8 && state !== 'over') { state = 'over'; api.over(); } return; }
     // input: drag stick (tank controls) + keys
     let fwd = 0, turn = 0, strafe = 0;
     if (stick) {
@@ -710,13 +723,13 @@ function make(api) {
       fwd = -dz2(sy);
       if (look) strafe = dz2(sx); else { turn = dz2(sx); turn = Math.sign(turn) * Math.abs(turn) ** 1.4; }
     }
-    if (look) look.hold = performance.now() - look.t0 > 250 && look.moved < 10;
+    if (look) look.hold = t - look.t0 > .25 && look.moved < 10;
     if (keys.has('ArrowUp') || keys.has('w')) fwd = 1; if (keys.has('ArrowDown') || keys.has('s')) fwd = -1;
     if (keys.has('ArrowLeft') || keys.has('a')) turn = -1; if (keys.has('ArrowRight') || keys.has('d')) turn = 1;
     if (keys.has('q')) strafe = -1; if (keys.has('e')) strafe = 1;
-    pl.a -= turn * 2.5 * dt;
+    pl.a -= turn * K.turnSpeed * dt;
     pl.roll = approach(pl.roll, -turn * .03, 6, dt);
-    const sp = 3.6 * (fwd < 0 ? .7 : 1), fx = -Math.sin(pl.a), fz = -Math.cos(pl.a);
+    const sp = K.walkSpeed * (fwd < 0 ? .7 : 1), fx = -Math.sin(pl.a), fz = -Math.cos(pl.a);
     const vx = (fx * fwd + -fz * strafe) * sp, vz = (fz * fwd + fx * strafe) * sp;
     const ox = pl.x, oz = pl.z; moveBody(pl, vx * dt, vz * dt, .32);
     pl.sp = Math.hypot(pl.x - ox, pl.z - oz) / Math.max(dt, 1e-4); pl.bob += pl.sp * dt * 2.6;
@@ -945,7 +958,7 @@ function make(api) {
     // thumb. With two thumbs, the finger on the left half moves (left/right strafes) and the finger on
     // the right half turns by dragging; tap it to shoot, hold it still to keep shooting.
     down(x, y, id = 0) {
-      const f = { id, ax: x, ay: y, x, y, lx: x, t0: performance.now(), moved: 0, hold: false };
+      const f = { id, ax: x, ay: y, x, y, lx: x, t0: t, moved: 0, hold: false };
       if (!stick || (x < W / 2 && stick.ax >= W / 2 && !look)) { if (stick && !look) look = stick; stick = f; }
       else if (!look) look = f;
     },
@@ -957,7 +970,7 @@ function make(api) {
     },
     up(x, y, id = 0) {
       const f = stick && stick.id === id ? stick : look && look.id === id ? look : null; if (!f) return;
-      const quick = performance.now() - f.t0 < 260 && f.moved < 8;
+      const quick = t - f.t0 < .26 && f.moved < 8;
       if (f === stick) stick = null; else look = null;
       if (quick && state === 'play' && !pl.dead && fireCD <= .15) fire(true);
     },
@@ -972,7 +985,7 @@ export default {
   tag: 'Next Gen · Shooter',
   retro: true, era: 'nextgen', pal: 'grape',
   w: 300, h: 300, maxW: 600, maxH: 420,
-  goal: 1500, reward: 25,
+  goal: 1500, reward: 25, music: 'tense',
   hint: 'Break out of the Red Bear fortress. Drag to walk and turn; your gun fires when a guard is in your sights, tap to shoot anything else. Two thumbs: left moves, right turns, tap or hold it to shoot. Red barrels explode. Find the green lift.',
   traits: ['theme:military', 'genre:fps'],
   make,

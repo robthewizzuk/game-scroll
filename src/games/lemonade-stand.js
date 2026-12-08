@@ -6,13 +6,18 @@ const { Feel } = gs.effects;
 
 // Five days running a lemonade stand. Each morning, read the forecast, then set how many cups to make
 // and what to charge. Hot days sell more and people pay more; rain keeps them home. Make the most money.
-const W = 360, H = 640, DAYS = 5, CUP_COST = 10;
+const W = 360, H = 640, DAYS = 5;
 const WEATHER = [
   { k: 'HOT', icon: 'sun', demand: 1.4, pay: 1.3 }, { k: 'SUNNY', icon: 'sun', demand: 1, pay: 1 },
   { k: 'CLOUDY', icon: 'cloud', demand: .65, pay: .85 }, { k: 'RAINY', icon: 'rain', demand: .3, pay: .7 },
 ];
 
 function make(api) {
+  const F = gs.tweak('Feel', {
+    daySeconds: [8, 4, 15, 1, 'seconds of selling per day'],
+    spawnRate: [9, 3, 20, 1, 'walkers per second before weather demand'],
+    cupCost: [10, 5, 25, 1, 'cost in cents to make one cup'],
+  });
   let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
   const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
@@ -21,14 +26,14 @@ function make(api) {
     day++; wx = Math.random() * 4 | 0;
     // The real weather is usually the forecast, sometimes a step off.
     actual = Math.random() < .7 ? wx : clamp(wx + (Math.random() < .5 ? -1 : 1), 0, 3);
-    phase = 'plan'; cups = clamp(cups || 30, 0, Math.floor(cash / CUP_COST)); price = price || 50; sold = 0; walkers = []; result = null;
+    phase = 'plan'; cups = clamp(cups || 30, 0, Math.floor(cash / F.cupCost)); price = price || 50; sold = 0; walkers = []; result = null;
   }
   function open() {
-    made = cups; cash -= made * CUP_COST; phase = 'day'; timer = 8; haptic('medium'); sfx(600, .1, 'triangle', .04, 200);
+    made = cups; cash -= made * F.cupCost; phase = 'day'; timer = F.daySeconds; haptic('medium'); sfx(600, .1, 'triangle', .04, 200);
   }
   function close() {
     const income = sold * price; cash += income; api.score(Math.max(0, Math.round((cash - 200) / 100)));
-    result = { sold, made, income, cost: made * CUP_COST, profit: income - made * CUP_COST }; log.push(result.profit);
+    result = { sold, made, income, cost: made * F.cupCost, profit: income - made * F.cupCost }; log.push(result.profit);
     phase = 'night'; timer = 2.2; haptic(result.profit > 0 ? 'success' : 'warning');
     if (result.profit > 0) feel.juice.burst(W / 2, 262, { n: 12 + Math.min(30, result.profit / 60 | 0), speed: 220, life: .8, size: 4, color: ['#ffe14d', '#ffffff', '#7cc46a'], gravity: 300 }); else feel.juice.shake(5); sfx(result.profit > 0 ? 880 : 200, .2, 'triangle', .05, result.profit > 0 ? 200 : -50);
   }
@@ -40,7 +45,7 @@ function make(api) {
       feel.update(dt); t += dt;
       if (phase === 'day') {
         timer -= dt; const W2 = WEATHER[actual];
-        if (Math.random() < dt * 9 * W2.demand) walkers.push({ x: Math.random() < .5 ? -OFF() - 20 : W + OFF() + 20, y: rnd(370, 420), dir: 0, buy: null, stop: 0 });
+        if (Math.random() < dt * F.spawnRate * W2.demand) walkers.push({ x: Math.random() < .5 ? -OFF() - 20 : W + OFF() + 20, y: rnd(370, 420), dir: 0, buy: null, stop: 0 });
         for (const w of walkers) {
           w.dir ||= w.x < 0 ? 1 : -1; w.x += w.dir * 90 * dt;
           if (w.buy === null && Math.abs(w.x - W / 2) < 20) {
@@ -51,7 +56,7 @@ function make(api) {
         }
         walkers = walkers.filter(w => w.x > -OFF() - 40 && w.x < W + OFF() + 40);
         if (timer <= 0) close();
-      } else if (phase === 'night') { timer -= dt; if (timer <= 0) { if (day >= DAYS || cash < CUP_COST) return api.over(); morning(); } }
+      } else if (phase === 'night') { timer -= dt; if (timer <= 0) { if (day >= DAYS || cash < F.cupCost) return api.over(); morning(); } }
     },
     draw(c) {
       const sky = phase === 'night' ? '#1a1a3a' : ['#ffd27a', '#8fd3ff', '#b8c4d0', '#7a8a9a'][phase === 'day' ? actual : wx];
@@ -76,7 +81,7 @@ function make(api) {
           c.fillStyle = '#ffd34a'; c.beginPath(); c.roundRect(176, y - 16, 44, 40, 10); c.fill(); c.beginPath(); c.roundRect(296, y - 16, 44, 40, 10); c.fill();
           c.fillStyle = '#5a3a22'; c.font = '800 22px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText('−', 198, y + 11); c.fillText('+', 318, y + 11); c.font = '800 18px Rubik, sans-serif'; c.fillText(val, 258, y + 10);
         };
-        row(480, 'Cups to make', String(cups), `${CUP_COST}¢ each = $${(cups * CUP_COST / 100).toFixed(2)}`);
+        row(480, 'Cups to make', String(cups), `${F.cupCost}¢ each = $${(cups * F.cupCost / 100).toFixed(2)}`);
         row(540, 'Price per cup', `${price}¢`, 'hot days pay more');
         c.fillStyle = '#5ac85a'; c.beginPath(); c.roundRect(96, 578, 168, 40, 12); c.fill(); c.fillStyle = '#fff'; c.font = '400 11px "Press Start 2P", monospace'; c.fillText('OPEN STAND', 180, 603);
       }
@@ -89,17 +94,16 @@ function make(api) {
     },
     down(x, y) { x -= OFF();
       if (phase !== 'plan') return;
-      const maxCups = Math.floor(cash / CUP_COST);
-      if (y > 460 && y < 506) { if (x > 172 && x < 224) cups = Math.max(0, cups - 5); if (x > 292 && x < 344) cups = Math.min(maxCups, cups + 5); haptic('tick'); }
-      else if (y > 520 && y < 566) { if (x > 172 && x < 224) price = Math.max(10, price - 5); if (x > 292 && x < 344) price = Math.min(200, price + 5); haptic('tick'); }
+      const maxCups = Math.floor(cash / F.cupCost);
+      if (y > 460 && y < 506) { if (x > 172 && x < 224) { cups = Math.max(0, cups - 5); haptic('tick'); } else if (x > 292 && x < 344) { cups = Math.min(maxCups, cups + 5); haptic('tick'); } }
+      else if (y > 520 && y < 566) { if (x > 172 && x < 224) { price = Math.max(10, price - 5); haptic('tick'); } else if (x > 292 && x < 344) { price = Math.min(200, price + 5); haptic('tick'); } }
       else if (y > 576 && y < 620 && x > 96 && x < 264) open();
     },
-    key(k, d) { if (d && k === ' ' && phase === 'plan') { cups = Math.min(Math.floor(cash / CUP_COST), [45, 35, 20, 8][wx]); price = [75, 55, 45, 35][wx]; open(); } },
   };
 }
 
 export default {
-  id: 'lemonade-stand', title: 'Lemonade Stand', tag: 'Casual · Strategy', retro: false, w: W, h: H, maxW: 1400, goal: 50,
-  hint: 'Each morning read the forecast, choose how many cups to make and what to charge, then open up. Hot days sell more. Unsold cups are wasted. Score is your profit in dollars after five days.',
+  id: 'lemonade-stand', title: 'Lemonade Stand', tag: 'Casual · Strategy', retro: false, w: W, h: H, maxW: 1400, goal: 25, music: 'happy',
+  hint: 'Read the forecast, set cups and price, then open — hot days sell more and unsold cups are wasted.',
   make,
 };

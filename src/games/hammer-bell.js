@@ -13,16 +13,23 @@ let W = 160, H = 160;
 
 function make(api) {
   const feel = new Feel({ pixel: true });
-  let held, hold, power, puck, vy, phase, band, round, score, misses, t, msg, ml;
+  const K = gs.tweak('Feel', {
+    oscBase: [2.2, 1, 4, 'power oscillation speed in round 1'],
+    oscRamp: [.18, 0, .5, 'extra oscillation speed per round'],
+    bandStart: [.2, .1, .3, 'prize band size in round 1 (fraction of tower)'],
+    bandMin: [.07, .03, .15, 'smallest prize band size'],
+    bandShrink: [.01, 0, .03, 'band shrink per round'],
+  });
+  let held, hold, power, puck, vy, phase, band, round, score, misses, t, msg, ml, peak;
   const TOP = 18, BOT = () => H - 30;
   const towerH = () => BOT() - TOP;
 
   function newBand() {
     round++;
-    const size = Math.max(.07, .2 - round * .01), top = round % 5 === 0;
+    const size = Math.max(K.bandMin, K.bandStart - round * K.bandShrink), top = round % 5 === 0;
     const lo = top ? 1 - size : .2 + Math.random() * (.75 - size);
     band = { lo, hi: lo + size, top };
-    phase = 'ready'; puck = 0; vy = 0; hold = 0; power = 0;
+    phase = 'ready'; puck = 0; vy = 0; hold = 0; power = 0; peak = 0;
   }
 
   return {
@@ -33,7 +40,7 @@ function make(api) {
       t += dt; if (ml > 0) ml -= dt;
       if (phase === 'ready' && held) {
         hold += dt;
-        const sp = 2.2 + round * .18;
+        const sp = K.oscBase + round * K.oscRamp;
         power = (1 - Math.cos(hold * sp)) / 2;
         if (Math.random() < dt * 10) haptic('tick');
       }
@@ -76,23 +83,26 @@ function make(api) {
       feel.end(c, W, H);
       text(c, `${score}`, 4, 3, { color: R[0] });
       for (let i = 0; i < 3 - misses; i++) { c.fillStyle = R[0]; c.fillRect(W - 8 - i * 6, 3, 4, 4); }
-      if (ml > 0) text(c, msg, Math.round(W * .25), Math.round(H * .45), { align: 'center', color: R[0] });
-      if (round === 1 && phase === 'ready' && !held) text(c, 'HOLD, LET GO', Math.round(W * .25), H - 12, { align: 'center', color: R[0] });
+      if (ml > 0) text(c, msg, Math.round(W / 2), Math.round(H * .45), { align: 'center', color: R[0] });
+      if (round === 1 && phase === 'ready' && !held) text(c, 'HOLD, LET GO', Math.round(W / 2), H - 12, { align: 'center', color: R[0] });
     },
-    down() { if (phase === 'ready') { held = true; hold = 0; sfx(200, .1, 'triangle', .03, 120); } },
-    up() {
-      if (phase !== 'ready' || !held) return;
-      held = false;
-      if (power < .03) return;
-      // strike: the puck rises to exactly "power" of the tower
-      vy = Math.sqrt(2 * 2.2 * power * 1.02); puck = 0; phase = 'fly';
-      feel.hit(W / 2 + 20, BOT()); haptic('heavy'); sfx(90, .12, 'square', .05);
-    },
-    key(k, d) { if (k === ' ' || k === 'Enter') d ? this.down() : this.up(); },
+    down() { press(); },
+    up() { release(); },
+    key(k, d) { if (k === ' ' || k === 'Enter') d ? press() : release(); },
   };
 
+  function press() { if (phase === 'ready') { held = true; hold = 0; sfx(200, .1, 'triangle', .03, 120); } }
+  function release() {
+    if (phase !== 'ready' || !held) return;
+    held = false;
+    if (power < .03) return;
+    // strike: judged on the analytic peak this launch solves for, not the tick the puck turns
+    peak = Math.min(1, power * 1.02);
+    vy = Math.sqrt(2 * 2.2 * peak); puck = 0; phase = 'fly';
+    feel.hit(W / 2 + 20, BOT()); haptic('heavy'); sfx(90, .12, 'square', .05);
+  }
   function judge() {
-    const p = puck, inBand = p >= band.lo && p <= band.hi;
+    const p = peak, inBand = p >= band.lo && p <= band.hi;
     if (inBand) {
       const mid = (band.lo + band.hi) / 2, near = Math.abs(p - mid) < (band.hi - band.lo) * .2;
       const pts = (near ? 3 : 2) + (band.top ? 3 : 0);
@@ -113,7 +123,7 @@ export default {
   tag: 'Pocket · Timing',
   retro: true, pal: 'amber',
   w: 160, h: 160, maxW: 220, maxH: 240,
-  goal: 30,
-  hint: 'Hold to swing back; the power rises and falls. Let go so the puck stops inside the flashing band. Three misses and it is over.',
+  goal: 30, music: 'silly',
+  hint: 'Hold to swing back as the power rises and falls, then let go so the puck stops inside the flashing band.',
   make,
 };

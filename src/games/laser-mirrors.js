@@ -29,9 +29,12 @@ const BOUNCE = { '/': [3, 2, 1, 0], '\\': [1, 0, 3, 2] };
 
 function make(api) {
   want('motion');
+  const K = gs.tweak('Feel', { startTime: [50, 20, 120, 'seconds on the clock at the start'], solveBonus: [20, 0, 60, 'seconds added per solved board'], basePts: [100, 20, 300, 'points per solved board before time and mirror bonuses'] });
   let v, board, beams, sparks, mirrorMeshes, crystal, built;
-  let solution = [], state, level, grid, emitter, target, spare, time, score, t, msg, tap, solvedT, path, beamHit, lastLen, mirrorsLeft;
+  let solution = [], state, level, grid, emitter, target, spare, time, score, t, msg, tap, solvedT, path, beamHit, lastLen, mirrorsLeft, beamPts = null, frameDt = 1 / 60;
   const ray = new Raycaster(), v2 = new Vector2(), plane = new Plane(new Vector3(0, 1, 0), -FLOOR);
+  const UP = new Vector3(0, 1, 0), tmpD = new Vector3(), tmpV = new Vector3();
+  const disposeObj = o => o.traverse?.(n => n.geometry?.dispose());   // materials are shared from looks(), keep them
   const cellPos = (i, j) => new Vector3((i - (N - 1) / 2) * CELL, 0, (j - (N - 1) / 2) * CELL);
 
   function setup() {
@@ -41,7 +44,7 @@ function make(api) {
   }
   function say(txt, col = '#fff', l = 1.4, sub) { msg = { txt, col, l, sub }; }
   function newBoard() {
-    for (const o of [...board.children]) if (!beams.includes(o)) board.remove(o);
+    for (const o of [...board.children]) if (!beams.includes(o)) { board.remove(o); disposeObj(o); }
     const m = looks();
     const tiles = new Mesh(new BoxGeometry(N * CELL, .01, N * CELL), m.tile); tiles.position.y = .005; tiles.receiveShadow = true; board.add(tiles);
     for (const s of [-1, 1]) for (const ax of [0, 1]) { const f = new Mesh(rbox(ax ? .02 : N * CELL + .04, .025, ax ? N * CELL + .04 : .02, .006), m.frame); f.position.set(ax ? s * (N * CELL / 2 + .01) : 0, .012, ax ? 0 : s * (N * CELL / 2 + .01)); f.castShadow = f.receiveShadow = true; board.add(f); }
@@ -67,20 +70,30 @@ function make(api) {
       spare = turns + (level < 3 ? 1 : 0); mirrorsLeft = spare;
       break;
     }
+    if (!target) {   // all tries failed: a straight-shot board so play can continue
+      grid = Array.from({ length: N }, () => Array(N).fill(null));
+      emitter = { i: -1, j: 1, d: 0 }; target = { i: 3, j: 4 }; grid[3][4] = 'T'; solution = [{ i: 3, j: 1, kind: '\\' }]; path = new Set(); spare = 1; mirrorsLeft = spare;
+    }
     const lineMat = m.line;
     for (let a = 0; a < N; a++) for (let b = 0; b < N; b++) {
-      if (grid[a][b] === 'X') { const p = cellPos(a, b), pil = new Mesh(rbox(CELL * .7, rnd(.08, .16), CELL * .7, .015), m.stone); pil.position.set(p.x, pil.geometry.parameters?.height / 2 || .06, p.z); pil.position.y = .06; pil.castShadow = pil.receiveShadow = true; board.add(pil); }
+      if (grid[a][b] === 'X') { const p = cellPos(a, b), ph = rnd(.08, .16), pil = new Mesh(rbox(CELL * .7, ph, CELL * .7, .015), m.stone); pil.position.set(p.x, ph / 2, p.z); pil.castShadow = pil.receiveShadow = true; board.add(pil); }
     }
     const ep = cellPos(emitter.i, emitter.j), em = new Group(); em.position.copy(ep); em.rotation.y = Math.atan2(DIRS[emitter.d][0], DIRS[emitter.d][1]);
     const body = new Mesh(rbox(.08, .07, .1, .015), m.emit); body.position.y = .045; body.castShadow = true; em.add(body);
     const lens = new Mesh(new CylinderGeometry(.018, .018, .02, 14), m.lens); lens.rotation.x = Math.PI / 2; lens.position.set(0, .045, .05); em.add(lens); board.add(em);
     const tp = cellPos(target.i, target.j); crystal = new Mesh(new IcosahedronGeometry(.045, 0), m.crystal); crystal.position.set(tp.x, .07, tp.z); crystal.castShadow = true; board.add(crystal);
     const stand = new Mesh(new CylinderGeometry(.03, .04, .025, 12), m.frame); stand.position.set(tp.x, .012, tp.z); board.add(stand);
-    mirrorMeshes = {}; state = 'play'; solvedT = 0; v.warmed = false; v.shadowsDirty();
+    mirrorMeshes = {}; state = 'play'; solvedT = 0; v.warmed = false; v.shadowsDirty(); retrace(); lastLen = beamPts.length;
+  }
+  function retrace() {
+    beamPts = trace();
+    if (state === 'play' && beamPts.length !== lastLen) { lastLen = beamPts.length; tone(1800, { len: .02, wave: 'sine', vol: .02 }); }
   }
   function setMirror(i, j, kind) {
-    const key = i + ',' + j; if (mirrorMeshes[key]) { board.remove(mirrorMeshes[key]); delete mirrorMeshes[key]; }
-    grid[i][j] = kind; if (!kind) return;
+    const key = i + ',' + j;
+    if (mirrorMeshes[key] && kind) { grid[i][j] = kind; mirrorMeshes[key].rotation.y = kind === '/' ? Math.PI / 4 : -Math.PI / 4; retrace(); return; }   // turn in place
+    if (mirrorMeshes[key]) { board.remove(mirrorMeshes[key]); disposeObj(mirrorMeshes[key]); delete mirrorMeshes[key]; }
+    grid[i][j] = kind; retrace(); if (!kind) return;
     const m = looks(), g = new Group(), p = cellPos(i, j); g.position.copy(p); g.rotation.y = kind === '/' ? Math.PI / 4 : -Math.PI / 4;
     const glass = new Mesh(rbox(CELL * .9, .08, .008, .003), m.mirror); glass.position.y = .05; glass.castShadow = true; g.add(glass);
     const back = new Mesh(rbox(CELL * .92, .085, .006, .003), m.back); back.position.set(0, .05, -.007); g.add(back);
@@ -114,25 +127,28 @@ function make(api) {
     newBoard(); say('LEVEL 1', '#fff', 1.6, 'Tap squares to place mirrors');
   }
   function update(dt) {
-    if (!v) return; v.live(); if (v.calibrating) return;
+    if (!v) return; frameDt = dt; v.live(); if (v.calibrating) return;
     t += dt; if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
     if (state === 'place') { if (t > .8) place(); return; }
     for (const g of Object.values(mirrorMeshes)) { if (g.userData.pop < 1) { g.userData.pop = Math.min(1, g.userData.pop + dt * 6); g.scale.setScalar(.01 + g.userData.pop + Math.sin(g.userData.pop * Math.PI) * .2); } }
     if (state === 'solved') { solvedT -= dt; crystal.rotation.y += dt * 8; crystal.scale.setScalar(1 + (1.2 - solvedT) * .4); if (solvedT <= 0) { level++; newBoard(); say(`LEVEL ${level}`, '#fff', 1.4); } sparks.update(dt); return; }
+    if (beamHit && state === 'play') {
+      state = 'solved'; solvedT = 1.4; const pts2 = K.basePts + Math.round(Math.min(time, 40)) * 3 + mirrorsLeft * 25; score += pts2; api.score(score); time += K.solveBonus; crystal.material = looks().lit; say('CRYSTAL CHARGED!', '#ff8aff', 1.4, `+${pts2} · +${K.solveBonus}s`); haptic('success'); sounds.powerup();
+      const w = board.localToWorld(tmpV.copy(crystal.position)); for (let k = 0; k < 60; k++) sparks.emit({ x: w.x, y: w.y, z: w.z, vx: rnd(-.8, .8), vy: rnd(.2, 1.5), vz: rnd(-.8, .8), life: rnd(.5, 1), size: .015, col: [3, 1, 4], drag: 1.5, grav: 1.5 });
+      sparks.update(dt); return;
+    }
     time -= dt; crystal.rotation.y += dt;
     if (time <= 0) { time = 0; v.off(); sounds.lose(); return api.over(); }
     sparks.update(dt);
   }
   function draw(c) {
-    if (!v) { setup(); self.reset(); }
-    v.look(1 / 60);
-    // laser beam
-    if (state === 'play' || state === 'solved') {
-      const pts = trace();
-      beams.forEach((b, k) => { const a = pts[k], e = pts[k + 1]; b.visible = !!(a && e); if (!b.visible) return; const d = e.clone().sub(a), L = d.length(); b.position.copy(a).addScaledVector(d, .5); b.scale.set(1 + Math.sin(t * 40 + k) * .15, L, 1 + Math.sin(t * 40 + k) * .15); b.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), d.normalize()); });
-      const end = board.localToWorld(pts[pts.length - 1].clone()); if (Math.random() < .6) sparks.emit({ x: end.x, y: end.y, z: end.z, vx: rnd(-.3, .3), vy: rnd(.1, .5), vz: rnd(-.3, .3), life: .3, size: .012, col: [5, .8, .6], drag: 2, grav: 1 });
-      if (beamHit && state === 'play') { state = 'solved'; solvedT = 1.4; const pts2 = 100 + Math.round(Math.min(time, 40)) * 3 + mirrorsLeft * 25; score += pts2; api.score(score); time += 20; crystal.material = looks().lit; say('CRYSTAL CHARGED!', '#ff8aff', 1.4, `+${pts2} · +20s`); haptic('success'); sounds.powerup(); const w = board.localToWorld(crystal.position.clone()); for (let k = 0; k < 60; k++) sparks.emit({ x: w.x, y: w.y, z: w.z, vx: rnd(-.8, .8), vy: rnd(.2, 1.5), vz: rnd(-.8, .8), life: rnd(.5, 1), size: .015, col: [3, 1, 4], drag: 1.5, grav: 1.5 }); }
-      if (pts.length !== lastLen) { lastLen = pts.length; tone(1800, { len: .02, wave: 'sine', vol: .02 }); }
+    if (!v) return;
+    v.look(frameDt);
+    // laser beam: points cached by retrace(), only re-traced when the grid changes
+    if ((state === 'play' || state === 'solved') && beamPts) {
+      const pts = beamPts;
+      beams.forEach((b, k) => { const a = pts[k], e = pts[k + 1]; b.visible = !!(a && e); if (!b.visible) return; tmpD.subVectors(e, a); const L = tmpD.length(); b.position.copy(a).addScaledVector(tmpD, .5); b.scale.set(1 + Math.sin(t * 40 + k) * .15, L, 1 + Math.sin(t * 40 + k) * .15); b.quaternion.setFromUnitVectors(UP, tmpD.normalize()); });
+      const end = board.localToWorld(tmpV.copy(pts[pts.length - 1])); if (Math.random() < .6) sparks.emit({ x: end.x, y: end.y, z: end.z, vx: rnd(-.3, .3), vy: rnd(.1, .5), vz: rnd(-.3, .3), life: .3, size: .012, col: [5, .8, .6], drag: 2, grav: 1 });
     }
     v.draw(c, W, H);
     if (state !== 'place' && crystal) v.pointers(c, W, H, [{ p: board.localToWorld(crystal.position.clone()), col: '#ff8aff' }]);
@@ -149,7 +165,7 @@ function make(api) {
   const self = {
     reset() {
       if (!v) setup();
-      v?.off(); v?.recenter(); level = 1; score = 0; time = 50; t = 0; msg = null; tap = null; state = 'place'; lastLen = 0; mirrorsLeft = 0;
+      v?.off(); v?.recenter(); level = 1; score = 0; time = K.startTime; t = 0; msg = null; tap = null; state = 'place'; lastLen = 0; mirrorsLeft = 0; beamPts = null; beamHit = false;
       if (v) { board.visible = false; sparks.clear(); if (!v.sensor) v.pitch = -.9; }
     },
     resize(w, h) { W = w; H = h; },
@@ -169,8 +185,8 @@ export default {
   tag: 'AR · Puzzle',
   retro: true, era: 'ar', pal: 'grape',
   w: 300, h: 460, maxW: 600, maxH: 680,
-  goal: 500, reward: 20,
-  hint: 'A laser puzzle board lies on your real floor. Tap a square to stand a mirror on it, tap again to turn it, again to pick it up. Bounce the red beam round the stone pillars into the crystal before time runs out: every solved board adds 20 seconds. Walk round it or drag to look.',
+  goal: 500, reward: 20, music: 'mystery',
+  hint: 'Tap squares to place, turn and remove mirrors, bouncing the beam round the pillars into the crystal.',
   traits: ['theme:lab'],
   make,
 };

@@ -12,12 +12,15 @@ const { rng } = gs.math;
 
 let W = 176, H = 208;
 const GW = 88, GH = 96, S = 2, TOP = 16;   // the grid: 88 x 96 cells drawn 2 x 2 under a 16-pixel HUD
-const FULL = 26;                           // water cells a pot needs to bloom
-
 function make(api) {
+  const K = gs.tweak('Feel', {
+    hillTime: [40, 15, 90, 'seconds per hill'],
+    fullCells: [26, 10, 60, 'water cells a pot needs to bloom'],
+  });
+  const FULL = K.fullCells;
   const ready = new Ready({ eat: false });   // the round starts on the first touch
   const feel = new Feel({ pixel: true });
-  let sand, pots, score, t, time, level, last, ended, splash;
+  let sand, pots, score, t, time, level, last, ended;
 
   function build() {
     level++;
@@ -44,9 +47,9 @@ function make(api) {
         sand.set(x, y, wall ? M.WALL : M.EMPTY);
       }
       for (let x = px - 1; x <= px + pw; x++) for (let y = py - 3; y < py; y++) sand.set(x, y, M.DIRT);   // an earth lid, so nothing falls in until you dig
-      pots.push({ x: px, y: py, w: pw, h: ph, full: false, bloom: 0 });
+      pots.push({ x: px, y: py, w: pw, h: ph, full: false, bloom: 0, fill: 0 });
     }
-    time = 40; splash = 0;
+    time = K.hillTime;
   }
   function dig(gx, gy) {
     let n = 0;
@@ -63,9 +66,10 @@ function make(api) {
     resize(w, h) { W = w; H = h; },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
-      t += dt; sand.update(dt);
+      t += dt;
       if (!ready.playing) return;
-      time -= dt; splash = Math.max(0, splash - dt);
+      sand.update(dt);
+      time -= dt;
       let done = 0;
       for (const p of pots) {
         if (p.full) { done++; p.bloom = Math.min(1, p.bloom + dt * 2); continue; }
@@ -128,7 +132,7 @@ export default {
   tag: 'Advance · Physics',
   retro: true, era: 'advance', pal: 'lemon',
   w: 176, h: 208, maxW: 176, maxH: 208,
-  goal: 12,
-  hint: 'Drag to dig tunnels so the water in the tank flows down into the flower pots. Rock won\'t dig and sand slumps in. Fill all three for a bonus.',
+  goal: 10, music: 'happy',
+  hint: 'Drag to dig tunnels so the tank water flows down into all three flower pots.',
   make,
 };

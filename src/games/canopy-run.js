@@ -177,8 +177,14 @@ function makeChopper() {
 }
 
 function make(api) {
+  const F = gs.tweak('Feel', {
+    walkSpeed: [66, 20, 140, 'how fast the ranger walks'],
+    shotSpeed: [260, 100, 600, 'how fast zapper darts fly'],
+    boltSpeed: [110, 40, 260, 'how fast bot bolts fly'],
+  });
   const ready = new Ready({ eat: false });
-  let p, trees, foes, downs, shots, bolts, cages, pops, cam, L, stage, score, t, msg, stick, aimF, dead, cleared, fireT, hurtT, flashT;
+  const keysHeld = new Set();
+  let p, trees, foes, downs, shots, bolts, cages, pops, cam, L, stage, score, t, msg, stick, aimF, dead, cleared, fireT, hurtT, flashT, ended;
   let cd, dome, decoy, dash, beam, dr;
   let v, sunL, add, dust, smoke, ranger, drone, world, chopper, foeMeshes, trIM, boIM, muzzle, domeM, ringM, ringD, beamM, built;
   const barH = 34, UP = new Vector3(0, 1, 0), dir = new Vector3(), drawMx = new Object3D();
@@ -202,13 +208,13 @@ function make(api) {
   }
   function build() {
     setup();
-    L = 1300 + stage * 260; trees = []; foes = []; downs = []; shots = []; bolts = []; cages = []; pops = [];
+    L = 1300 + Math.min(stage, 5) * 260; trees = []; foes = []; downs = []; shots = []; bolts = []; cages = []; pops = [];
     for (let i = 0; i < L / 22; i++) { const r = rnd(9, 16), tr = { x: rnd(r + 14, W - r - 14), y: rnd(80, L - 60), r }; if (Math.abs(tr.x - W / 2) < 30 && tr.y > L - 140) continue; if (trees.some(o => Math.hypot(o.x - tr.x, o.y - tr.y) < o.r + r + 15)) continue; trees.push(tr); }
     const nc = 2 + Math.min(2, stage);
     for (let i = 0; i < nc; i++) { const cg = { x: rnd(26, W - 26), y: 110 + (L - 330) * (i + .2 + Math.random() * .6) / nc, open: false, t: 0 }; cages.push(cg); trees = trees.filter(tr => Math.hypot(tr.x - cg.x, tr.y - cg.y) > tr.r + 22); }
-    const n = 6 + stage * 3;
+    const n = 6 + Math.min(stage, 6) * 3;
     for (let i = 0; i < n; i++) {
-      const y = 80 + (L - 260) * (i + Math.random() * .6) / n, kind = stage > 0 && Math.random() < .2 + stage * .04 ? 'hauler' : Math.random() < .2 ? 'turret' : 'scout', hp = kind === 'hauler' ? 9 : kind === 'turret' ? 6 : 3;
+      const y = 80 + (L - 260) * (i + Math.random() * .6) / n, kind = stage > 0 && Math.random() < .2 + Math.min(stage, 8) * .04 ? 'hauler' : Math.random() < .2 ? 'turret' : 'scout', hp = kind === 'hauler' ? 9 : kind === 'turret' ? 6 : 3;
       foes.push({ x: rnd(20, W - 20), y, kind, hp, max: hp, alert: 0, cd: rnd(.5, 1.5), dir: Math.random() < .5 ? 1 : -1, flash: 0, walk: 0, aim: 0 });
     }
     p = { x: W / 2, y: L - 50, hp: 100, face: -Math.PI / 2, walk: 0 }; cam = p.y; cleared = 0; fireT = 0; hurtT = 9; flashT = 0;
@@ -218,7 +224,7 @@ function make(api) {
   }
   function buildWorld() {
     const { m, G, blobs } = looks(), mx = new Object3D();
-    if (world) { v.scene.remove(world); world.traverse(o => { if (o.isInstancedMesh) o.dispose(); }); }
+    if (world) { v.scene.remove(world); const shared = new Set([...Object.values(G), ...blobs]); world.traverse(o => { if (o.isInstancedMesh) o.dispose(); if (o.isMesh && o.geometry && !shared.has(o.geometry)) o.geometry.dispose(); }); }
     world = new Group(); v.scene.add(world);
     // trees in the play area + a dense wall of jungle beyond both edges
     // (where you play the trees are palms: a fan of fronds you can see through, so nothing hides the bots)
@@ -287,7 +293,7 @@ function make(api) {
     for (let i = 0; i < 12; i++) smoke.emit({ x: f.x * K, y: .5, z: f.y * K, vx: rnd(-1, 1), vy: rnd(.3, 1), vz: rnd(-1, 1), life: 1.2, size: .3, grow: 2, col: [.5, .48, .4], a: .3 });
   }
   function shoot(a) {
-    shots.push({ x: p.x, y: p.y, vx: Math.cos(a) * 260, vy: Math.sin(a) * 260, l: .6 });
+    if (shots.length < 40) shots.push({ x: p.x, y: p.y, vx: Math.cos(a) * F.shotSpeed, vy: Math.sin(a) * F.shotSpeed, l: .6 });
     fireT = .22; sfx(1100, .03, 'triangle', .03, -500); flashT = .05; p.face = a;
     const mxp = (p.x + Math.cos(a) * 9) * K, mzp = (p.y + Math.sin(a) * 9) * K;
     muzzle.position.set(mxp, 1.2, mzp); muzzle.intensity = 5;
@@ -313,8 +319,17 @@ function make(api) {
     for (let k = 0; k < 18; k++) add.emit({ x: p.x * K + rnd(-.3, .3), y: rnd(.2, 1.8), z: p.y * K + rnd(-.3, .3), vy: rnd(.3, 1.2), life: rnd(.4, .8), size: .03, col: [col.r * 4, col.g * 4, col.b * 4] });
   }
   const self = {
-    reset() { stage = 0; score = 0; t = 0; dead = 0; stick = null; aimF = null; ready.reset(); build(); },
-    resize(w, h) { if (w === W && h === H) return; W = w; H = h; if (p) build(); },
+    reset() { stage = 0; score = 0; t = 0; dead = 0; ended = false; stick = null; aimF = null; keysHeld.clear(); ready.reset(); build(); },
+    resize(w, h) {
+      if (w === W && h === H) return;
+      const sx = w / W; W = w; H = h;
+      if (!p) return;
+      // keep the run: stretch every x into the new width and rebuild only the meshes
+      const X = o => { if (o) o.x = clamp(o.x * sx, 4, W - 4); };
+      X(p); X(dr); for (const o of [...trees, ...foes, ...cages, ...shots, ...bolts, ...pops]) X(o); X(dome); X(decoy); X(beam);
+      if (stick) stick.x *= sx; if (aimF) aimF.x *= sx;
+      downs = []; buildWorld();
+    },
     update(dt) {
       t += dt; flashT = Math.max(0, flashT - dt); muzzle.intensity *= Math.pow(.001, dt);
       add.update(dt); smoke.update(dt); dust.update(dt);
@@ -323,7 +338,7 @@ function make(api) {
       for (let i = pops.length - 1; i >= 0; i--) { const o = pops[i]; o.l -= dt; if (o.l <= 0) pops.splice(i, 1); }
       if (!ready.update(dt)) return;
       if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
-      if (dead) { dead += dt; if (dead > 2) api.over(); return; }
+      if (dead) { dead += dt; if (dead > 2 && !ended) { ended = true; api.over(); } return; }
       if (cleared) { cleared += dt; p.y -= 40 * dt; p.walk += 40 * dt * .12; dr.x = approach(dr.x, p.x + 10, 5, dt); dr.y = approach(dr.y, p.y + 3, 5, dt); if (cleared > 2) { stage++; build(); } return; }
       hurtT += dt; for (let i = 0; i < 4; i++) cd[i] = Math.max(0, cd[i] - dt);
       if (dome && (dome.l -= dt) <= 0) dome = null;
@@ -333,7 +348,7 @@ function make(api) {
         p.x += Math.cos(dash.a) * 230 * dt; p.y += Math.sin(dash.a) * 230 * dt; p.walk += 230 * dt * .12; if (!aimF) p.face = dash.a;
         if (Math.random() < dt * 40) dust.emit({ x: p.x * K, y: .1, z: p.y * K, vy: .5, vx: rnd(-.5, .5), vz: rnd(-.5, .5), life: .5, size: .05, col: [1.6, 3, 1] });
         if ((dash.l -= dt) <= 0) dash = null;
-      } else if (stick && stick.m > .05) { const sp = 66 * stick.m; p.x += Math.cos(stick.a) * sp * dt; p.y += Math.sin(stick.a) * sp * dt; p.walk += sp * dt * .12; if (!aimF) p.face = stick.a; }
+      } else if (stick && stick.m > .05) { const sp = F.walkSpeed * stick.m; p.x += Math.cos(stick.a) * sp * dt; p.y += Math.sin(stick.a) * sp * dt; p.walk += sp * dt * .12; if (!aimF) p.face = stick.a; }
       push(p, 6); p.y = clamp(p.y, 20, L - 10);
       cam = approach(cam, p.y, 5, dt);
       // the drone: beside the ranger, over the dome it is holding up, or out ahead as the decoy
@@ -372,7 +387,7 @@ function make(api) {
           f.cd -= dt;
           if (f.cd <= 0) {
             const a = Math.atan2(tg.y - f.y, tg.x - f.x), n = f.kind === 'turret' ? 3 : 1, inside = !!dome && Math.hypot(f.x - dome.x, f.y - dome.y) < DOME;
-            for (let i = 0; i < n; i++) { const aa = a + (i - (n - 1) / 2) * .22; bolts.push({ x: f.x, y: f.y, vx: Math.cos(aa) * 110, vy: Math.sin(aa) * 110, l: 2.2, dmg: f.kind === 'hauler' ? 14 + stage * 2 : 7 + stage, inside }); }
+            for (let i = 0; i < n && bolts.length < 60; i++) { const aa = a + (i - (n - 1) / 2) * .22, stg = Math.min(stage, 6); bolts.push({ x: f.x, y: f.y, vx: Math.cos(aa) * F.boltSpeed, vy: Math.sin(aa) * F.boltSpeed, l: 2.2, dmg: f.kind === 'hauler' ? 14 + stg * 2 : 7 + stg, inside }); }
             f.cd = (f.kind === 'turret' ? 1.5 : f.kind === 'hauler' ? 1.4 : 1.1) * Math.max(.65, 1 - stage * .06); sfx(400, .03, 'square', .02, -200);
             add.emit({ x: (f.x + Math.cos(a) * 7) * K, y: 1.1, z: (f.y + Math.sin(a) * 7) * K, life: .08, size: .12, col: [6, 2.4, .6] });
           }
@@ -458,8 +473,14 @@ function make(api) {
     },
     up(x, y, id = 0) { if (stick && stick.id === id) stick = null; else if (aimF && aimF.id === id) aimF = null; },
     key(k, d) {
-      const dirs = { ArrowUp: -Math.PI / 2, ArrowDown: Math.PI / 2, ArrowLeft: Math.PI, ArrowRight: 0 };
-      if (k in dirs) { if (dead || cleared) return; if (d) ready.go(); stick = d ? { id: 'k', x: W / 2, y: H / 2, a: dirs[k], m: 1 } : null; }
+      const dirs = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+      if (k in dirs) {
+        if (dead || cleared) return;
+        if (d) { ready.go(); keysHeld.add(k); } else keysHeld.delete(k);
+        if (stick && stick.id !== 'k') return;   // a real thumb owns the stick
+        let vx = 0, vy = 0; for (const kk of keysHeld) { vx += dirs[kk][0]; vy += dirs[kk][1]; }
+        stick = vx || vy ? { id: 'k', x: W / 2, y: H / 2, a: Math.atan2(vy, vx), m: 1 } : null;
+      }
       else if (d && '1234'.includes(k)) self.down((+k - .5) * W / 4, H - 5, 'kb');
     },
   };
@@ -487,7 +508,7 @@ function make(api) {
     c.fillStyle = '#05070cb0'; c.beginPath(); c.roundRect(6 * u, 6 * u, pw, 26 * u, 13 * u); c.fill(); c.strokeStyle = '#ffffff22'; c.lineWidth = 1; c.stroke();
     c.fillStyle = '#f2f5fbcc'; c.font = `700 ${6.5 * u}px Rubik, sans-serif`; c.textAlign = 'left'; c.fillText('HP', 12 * u, 14 * u);
     c.fillStyle = '#ffffff1a'; c.fillRect(27 * u, 12 * u, bw0, 4 * u); c.fillStyle = p.hp < 40 ? '#ff5a4a' : '#5ae07a'; c.fillRect(27 * u, 12 * u, bw0 * clamp(p.hp, 0, 100) / 100, 4 * u);
-    c.fillStyle = '#a8f0ff'; c.fillText(`FREED ${cages.filter(cg => cg.open).length}/${cages.length}`, 12 * u, 24 * u);
+    c.fillStyle = '#a8f0ff'; c.fillText(`FREED ${cages.reduce((n2, cg) => n2 + (cg.open ? 1 : 0), 0)}/${cages.length}`, 12 * u, 24 * u);
     c.textAlign = 'right'; c.font = `800 ${8 * u}px Rubik, sans-serif`; c.fillStyle = '#f2f5fbcc'; c.fillText(`ZONE ${stage + 1}`, W - 8 * u, 13 * u);
     // the trick bar: each button fills up as its trick recharges and lights when it is ready
     const bw = W / 4, by = H - barH;
@@ -514,7 +535,7 @@ function make(api) {
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
   id: 'canopy-run', title: 'Canopy Run', tag: 'Next Gen · Action', retro: true, era: 'nextgen', pal: 'moss', w: 220, h: 300, maxW: 580, maxH: 440, goal: 300, reward: 20, music: 'tense',
-  hint: 'Drag to walk up through the jungle to the rescue chopper; your zapper fires at the rogue logger bots on its own, or drag a second thumb to aim. Walk into a cage to free its parrot, and tap a drone trick below (SHIELD, DECOY, DASH or STRIKE). Each trick recharges on its own.',
+  hint: 'Drag to walk to the rescue chopper while your zapper auto-fires at the logger bots (a second thumb aims), freeing caged parrots and tapping recharging drone tricks on the way.',
   traits: ['theme:jungle'],
   make,
 };

@@ -10,15 +10,21 @@ const { sounds, sfx } = gs.sound, { haptic } = gs.device, { clamp, rnd } = gs.ut
 // Fluid height: the wire sits a little lower on taller screens, the net and HUD stay on the bottom edge. The
 // physics never look at H, so a taller screen is no easier.
 let W = 360, CX = W / 2;   // wide screens: a longer stretch of wire, the acrobat in the middle
-const PX = 34, SPAN = 25, LIMIT = .72, POLE = 112;
+const PX = 34, SPAN = 25, POLE = 112;
 let H = 640, WY = 392, NY = 566;
 function layout(h) { H = h; WY = 392 + Math.round((h - 640) * .6); NY = h - 74; }
 
 function make(api) {
   const feel = new Feel(), ready = new Ready();
-  let th, om, uc, dist, span, v, phase, restT, fallT, gust, gustT, birds, birdT, flyers, held, lastTap, t, wob, wobT, best, fall, keys;
+  const TW = gs.tweak('Feel', {
+    limit: [.72, .3, 1.2, 'lean (radians) that drops her — lower is twitchier'],
+    polePull: [3.6, 1, 6, 'how hard dipping the pole pulls her back'],
+    stiff: [1.5, .5, 3, 'pendulum stiffness after the first span'],
+    saveBonus: [2, 0, 5, 1, 'metres awarded for recovering from a near-fall'],
+  });
+  let th, om, uc, dist, span, v, phase, restT, fallT, gust, gustT, birds, birdT, flyers, held, lastTap, t, wob, wobT, best, fall, keys, inDanger;
 
-  const K = () => span ? 1.5 + span * .22 : 1.0;          // the first span is a gentle one to learn in
+  const K = () => span ? TW.stiff + span * .22 : 1.0;          // the first span is a gentle one to learn in
   const pressed = () => { let u = 0; for (const s of held.values()) u += s; return clamp(u + keys, -1, 1); };
   function shoo(side) {
     const out = birds.filter(b => b.side === side); if (!out.length) return;
@@ -37,7 +43,7 @@ function make(api) {
     },
     reset() {
       th = 0; om = 0; uc = 0; dist = 0; span = 0; v = 1.4; phase = 'walk'; restT = 0; fallT = 0; gust = null; gustT = rnd(4.5, 6);
-      birds = []; birdT = rnd(7, 10); flyers = []; held = new Map(); lastTap = { '-1': -9, '1': -9 }; t = 0; wob = 0; wobT = 0; best = 0; fall = null; keys = 0;
+      birds = []; birdT = rnd(7, 10); flyers = []; held = new Map(); lastTap = { '-1': -9, '1': -9 }; t = 0; wob = 0; wobT = 0; best = 0; fall = null; keys = 0; inDanger = false;
       feel.clear(); ready.reset();
     },
     update(dt) {
@@ -60,7 +66,7 @@ function make(api) {
       // the pendulum: gravity tips her further, the pole pulls back, gusts and birds push
       uc += (pressed() - uc) * Math.min(1, dt * 9);
       wobT -= dt; if (wobT <= 0) { wobT = rnd(.4, 1); wob = rnd(-.25, .25) * (span ? 1 + span * .15 : .6); }
-      let a = K() * Math.sin(th) + 3.6 * uc + wob;
+      let a = K() * Math.sin(th) + TW.polePull * uc + wob;
       gustT -= dt;
       if (!gust && gustT <= 0) { gust = { dir: Math.random() < .5 ? -1 : 1, warn: 1.3, on: 1.1, f: 1 + span * .15 }; sounds.whistle(.8); }
       if (gust) {
@@ -76,11 +82,17 @@ function make(api) {
       for (const b of birds) if (b.life <= 0) flyers.push({ x: CX + b.side * POLE, y: WY - 80, vx: b.side * 90, vy: -150, f: 0 });
       birds = birds.filter(b => b.life > 0);
       om += a * dt; om *= Math.pow(.4, dt); th += om * dt;
-      if (Math.abs(th) > LIMIT) {
+      if (Math.abs(th) > TW.limit) {
         phase = 'fall'; fallT = 0; birds = []; gust = null; feel.hurt(CX, WY - 60); sounds.slip(); haptic('error');
         fall = { x: CX, y: WY - 50, vx: Math.sign(th) * 70, vy: -60, a: th, va: Math.sign(th) * 4, sag: 0 }; return;
       }
-      if (Math.abs(th) > LIMIT * .7 && Math.random() < dt * 8) haptic('tick');
+      // Reward recoveries: past 85% lean and back under 25% without falling earns bonus metres.
+      if (Math.abs(th) > TW.limit * .85) inDanger = true;
+      else if (inDanger && Math.abs(th) < TW.limit * .25) {
+        inDanger = false; dist += TW.saveBonus;
+        feel.coin(CX, WY - 140, { color: '#7be0a0', text: `SAVED! +${TW.saveBonus}m` }); sounds.fanfare(); haptic('success');
+      }
+      if (Math.abs(th) > TW.limit * .7 && Math.random() < dt * 8) haptic('tick');
       dist += v * dt;
       if (Math.floor(dist) > best) { best = Math.floor(dist); api.score(best); if (best % 10 === 0) sounds.tick(); }
       if (dist >= (span + 1) * SPAN) {
@@ -149,7 +161,7 @@ function make(api) {
         }
       }
       // HUD at the bottom: lean meter, metres, hold zones
-      const ln = clamp((phase === 'fall' ? LIMIT : th) / LIMIT, -1, 1);
+      const ln = clamp((phase === 'fall' ? TW.limit : th) / TW.limit, -1, 1);
       c.fillStyle = '#ffffff22'; c.fillRect(70, H - 98, 220, 12); c.fillStyle = Math.abs(ln) > .7 ? '#ff5a4a' : '#7be0a0';
       c.fillRect(CX + Math.min(0, ln * 110), H - 98, Math.abs(ln * 110), 12); c.fillStyle = '#fff'; c.fillRect(CX - 1, H - 101, 2, 18);
       c.textAlign = 'center'; c.fillStyle = '#fff2dc'; c.font = '800 22px Rubik, sans-serif'; c.fillText(`${Math.floor(dist)} m`, CX, H - 58);
@@ -177,7 +189,7 @@ function make(api) {
 export default {
   id: 'high-wire', title: 'High Wire', tag: 'Casual · Balance', retro: false, w: 360, h: 640, maxH: 800, maxW: 1400, tick: 60, music: 'tense',
   goal: 80,
-  hint: 'Hold the left or right half of the screen to dip that end of the pole and stop her leaning over. Double tap a side to shoo birds off it.',
+  hint: 'Hold the left or right half to dip that end of the pole and stop her leaning over — double-tap a side to shoo birds off it.',
   creator: 'Noctizzle',
   make,
 };

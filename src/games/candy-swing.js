@@ -6,7 +6,8 @@ const { Feel } = gs.effects;
 
 // A sweet hangs on one or two ropes. Swipe across a rope to cut it, timing the cut so the sweet
 // flies into the jar. Every level is checked to have a winning cut before you see it. Three drops and you're out.
-const W = 360, H = 640, G = 1400, STEP = 1 / 120, CR = 14;
+const W = 360, H = 640, STEP = 1 / 120, CR = 14;
+let G = 1400;
 
 // Fixed-step pendulum on inextensible ropes (position-based). Used for play and for the solver.
 function stepSim(s) {
@@ -21,17 +22,23 @@ const inJar = (s, j) => s.y - s.py > 0 && s.py < j.y && s.y >= j.y && Math.abs(s
 const lost = s => s.y > H + 40 || s.x < -60 || s.x > W + 60;
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    gravity: [1400, 500, 3000, 'how fast the sweet falls'],
+    lives: [3, 1, 9, 'sweets per run'],
+  });
+  G = K.gravity;
   let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the levels are built 360 wide (W) and drawn in the middle
   const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
-  let sim, jar, level, lives, t, acc, swipe, state, wait, msg, cuts;
+  let sim, jar, level, lives, t, acc, swipe, state, wait, msg, cuts, nextSim = null, bgGrad = null;
   // Can this level be won? Try cutting rope A (and then B) at every moment of the first few seconds.
-  function solvable(base) {
+  function solvable(base, budget) {
     const order = base.ropes.length === 1 ? [[0]] : [[0, 1], [1, 0]];
     for (const ord of order) {
       for (let c1 = 0; c1 < 360; c1 += 3) {
         const s = clone(base); let n = 0, cut2 = -1;
         for (let i = 0; i < 900; i++) {
+          if (--budget.n < 0) return false;
           if (i === 0 && ord.length === 2) s.ropes[ord[0]].cut = true;
           if (i === c1) { s.ropes[ord[ord.length - 1]].cut = true; cut2 = i; }
           stepSim(s); n++;
@@ -44,7 +51,8 @@ function make(api) {
   }
   const clone = b => ({ x: b.x, y: b.y, px: b.px, py: b.py, ropes: b.ropes.map(r => ({ ...r })) });
   function build() {
-    for (let tries = 0; tries < 60; tries++) {
+    const budget = { n: 600000 };   // one step budget shared by every candidate, so a build can never freeze the feed
+    for (let tries = 0; tries < 60 && budget.n > 0; tries++) {
       const two = level >= 2 && Math.random() < .55;
       let s;
       if (!two) {
@@ -59,25 +67,25 @@ function make(api) {
       const jw = Math.max(64, 96 - level * 3);
       s.jar = { x: rnd(jw / 2 + 10, W - jw / 2 - 10), y: rnd(430, 560), w: jw };
       if (Math.abs(s.jar.x - s.x) < 30 && s.ropes.length === 1) continue;   // too easy: just drop it
-      if (solvable(s)) return s;
+      if (solvable(s, budget)) return s;
     }
     const x = 180, y = 300; return { x, y, px: x - 3, py: y, ropes: [{ ax: 180, ay: 150, len: 150 }], jar: { x: 180, y: 520, w: 90 } };
   }
-  function start() { sim = build(); jar = sim.jar; state = 'play'; acc = 0; cuts = 0; }
+  function start() { sim = nextSim || build(); nextSim = null; jar = sim.jar; state = 'play'; acc = 0; cuts = 0; }
   return {
-    reset() { level = 0; lives = 3; t = 0; swipe = null; msg = null; wait = 0; feel.clear(); start(); },
+    reset() { level = 0; lives = K.lives; t = 0; swipe = null; msg = null; wait = 0; nextSim = null; feel.clear(); start(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
       feel.update(dt); t += dt; if (msg) msg.l -= dt;
-      if (state === 'wait') { wait -= dt; if (wait <= 0) { if (lives <= 0) return api.over(); start(); } return; }
-      acc += dt; while (acc >= STEP) {
+      if (state === 'wait') { if (!nextSim && lives > 0) nextSim = build(); wait -= dt; if (wait <= 0) { if (lives <= 0) return api.over(); start(); } return; }
+      acc = Math.min(acc + dt, STEP * 8); while (acc >= STEP) {
         acc -= STEP; stepSim(sim);
         if (cuts && inJar(sim, jar)) { feel.juice.burst(jar.x, jar.y + 8, { n: 26, speed: 220, life: .7, size: 4, color: ['#ff4f8b', '#ffffff', '#ffd34a'], angle: -Math.PI / 2, arc: 2, gravity: 500 }); level++; api.score(level); state = 'wait'; wait = .9; msg = { txt: 'SWEET!', l: 1, good: true }; haptic('success'); sfx(880, .2, 'triangle', .06, 300); return; }
         if (lost(sim)) { feel.juice.shake(6); lives--; state = 'wait'; wait = .7; msg = { txt: lives ? 'DROPPED' : 'OUT OF SWEETS', l: 1 }; haptic('error'); sfx(160, .3, 'triangle', .05, -60); return; }
       }
     },
     draw(c) {
-      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#ffd9ec'); g.addColorStop(1, '#ffb3d1'); c.fillStyle = g; c.fillRect(0, 0, SW, H);
+      if (!bgGrad) { bgGrad = c.createLinearGradient(0, 0, 0, H); bgGrad.addColorStop(0, '#ffd9ec'); bgGrad.addColorStop(1, '#ffb3d1'); } c.fillStyle = bgGrad; c.fillRect(0, 0, SW, H);
       c.fillStyle = '#ffffff40'; for (let i = 0; i < 10; i++) c.fillRect(0, i * 64, SW, 32);
       feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both
       // jar
@@ -105,14 +113,14 @@ function make(api) {
     down(x, y) { x -= OFF(); swipe = { pts: [{ x, y }] }; },
     move(x, y) {
       x -= OFF();
-      if (!swipe || state !== 'play') return; const a = swipe.pts[swipe.pts.length - 1]; swipe.pts.push({ x, y });
+      if (!swipe || state !== 'play') return; const a = swipe.pts[swipe.pts.length - 1]; swipe.pts.push({ x, y }); if (swipe.pts.length > 16) swipe.pts.splice(0, swipe.pts.length - 16);
       for (const r of sim.ropes) {
         if (r.cut) continue;
         if (segX(a.x, a.y, x, y, r.ax, r.ay, sim.x, sim.y)) { r.cut = true; cuts++; feel.juice.burst(x, y, { n: 7, speed: 150, life: .22, size: 2.5, color: ['#ffffff', '#8a5a3a'], shape: 'spark' }); haptic('medium'); sfx(1200, .05, 'sawtooth', .03, -800); }
       }
     },
     up() { swipe = null; },
-    key(k, d) { if (d && k === ' ') { const r = sim.ropes.find(q => !q.cut); if (r) { r.cut = true; cuts++; } } },
+    key(k, d) { if (!d) return; const idx = k === ' ' ? sim.ropes.findIndex(q => !q.cut) : k === '1' ? 0 : k === '2' ? 1 : -1; const r = idx >= 0 ? sim.ropes[idx] : null; if (r && !r.cut) { r.cut = true; cuts++; } },
   };
 }
 function segX(ax, ay, bx, by, cx, cy, dx, dy) {
@@ -122,7 +130,7 @@ function segX(ax, ay, bx, by, cx, cy, dx, dy) {
 }
 
 export default {
-  id: 'candy-swing', title: 'Candy Swing', tag: 'Casual · Physics', retro: false, w: W, h: H, maxW: 1400, goal: 6,
+  id: 'candy-swing', title: 'Candy Swing', tag: 'Casual · Physics', retro: false, w: W, h: H, maxW: 1400, goal: 6, tick: 60, music: 'happy',
   hint: 'Swipe across a rope to cut it. Time the cut so the sweet swings and flies into the jar. Every level has a winning cut.',
   make,
 };

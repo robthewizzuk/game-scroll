@@ -13,6 +13,11 @@ let W = 160, H = 192;
 const K = C16;
 
 function make(api) {
+  const F = gs.tweak('Feel', {
+    antSpeed: [9, 3, 20, 'trail points an ant crosses per second'],
+    trailLife: [14, 5, 30, 'seconds a scent trail lasts'],
+    spawnGap: [.6, .1, 2, 'seconds between ants leaving the hill'],
+  });
   const feel = new Feel({ pixel: true });
   let nest, ants, home, crumbs, puddles, spider, trails, drawing, score, t, spawn, rainT, lost, ended;
 
@@ -25,7 +30,7 @@ function make(api) {
       spider = { x: W - 20, y: 30, tx: W / 2, ty: H / 2, wait: 0 };
       addCrumb(); addCrumb(); feel.clear();
     },
-    resize(w, h) { W = w; H = h; nest.y = H - 26; },
+    resize(w, h) { const sx = w / W, sy = h / H; W = w; H = h; if (!nest) return; nest.x *= sx; nest.y = H - 26; for (const q of [...(crumbs || []), ...(puddles || [])]) { q.x *= sx; q.y *= sy; } for (const tr of trails || []) for (const p of tr.pts) { p.x *= sx; p.y *= sy; } if (spider) { spider.x *= sx; spider.y *= sy; spider.tx *= sx; spider.ty *= sy; } },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt;
@@ -33,7 +38,7 @@ function make(api) {
       // ants leave the hill onto a trail that starts there
       const live = trails.filter(tr => tr.from);
       spawn -= dt;
-      if (spawn <= 0 && home > 0 && live.length) { const tr = live[live.length - 1]; ants.push({ tr, i: 0, dir: 1, x: nest.x, y: nest.y, carry: false }); home--; spawn = .6; }
+      if (spawn <= 0 && home > 0 && live.length) { const tr = live[live.length - 1]; ants.push({ tr, i: 0, dir: 1, x: nest.x, y: nest.y, carry: false }); home--; spawn = F.spawnGap; }
       for (const a of ants) {
         if (a.dead) continue;
         const pts = a.tr.pts;
@@ -42,7 +47,7 @@ function make(api) {
           if (d < 6) { a.home = true; if (a.carry) deliver(a); }
           continue;
         }
-        a.i += a.dir * 9 * dt;
+        a.i += a.dir * F.antSpeed * dt;
         const k = clamp(Math.floor(a.i), 0, pts.length - 1); a.x = pts[k].x; a.y = pts[k].y;
         if (a.dir > 0 && a.i >= pts.length - 1) {
           const c = crumbs.find(q => q.n > 0 && Math.hypot(q.x - a.x, q.y - a.y) < 12);
@@ -55,7 +60,7 @@ function make(api) {
         if (Math.hypot(spider.x - a.x, spider.y - a.y) < 7) { a.dead = true; lost++; haptic('warning'); feel.hurt(a.x, a.y); }
       }
       ants = ants.filter(a => !a.dead && !a.home);
-      crumbs = crumbs.filter(c => c.n > 0); while (crumbs.length < 2) addCrumb();
+      crumbs = crumbs.filter(c => c.n > 0); for (let k = 0; k < 4 && crumbs.length < 2; k++) { const before = crumbs.length; addCrumb(); if (crumbs.length === before) break; }
       // rain makes puddles now and then; they dry up
       rainT -= dt; if (rainT <= 0) { rainT = rnd(10, 16); puddles.push({ x: Math.round(rnd(30, W - 20)), y: Math.round(rnd(30, H - 50)), r: Math.round(rnd(8, 16)), l: 18 }); sfx(200, .4, 'sine', .02); }
       for (const p of puddles) p.l -= dt; puddles = puddles.filter(p => p.l > 0);
@@ -89,13 +94,13 @@ function make(api) {
       const pts = resample(drawing); drawing = null;
       const from = Math.hypot(pts[0].x - nest.x, pts[0].y - nest.y) < 18;
       if (from) pts.unshift({ x: nest.x, y: nest.y });
-      trails.push({ pts, life: 14, from }); if (trails.length > 3) trails.shift();
+      trails.push({ pts, life: F.trailLife, from }); if (trails.length > 3) { const old = trails.find(tr => !ants.some(a => a.tr === tr)); if (old) trails = trails.filter(tr => tr !== old); else trails[0].life = Math.min(trails[0].life, 1); }
       sfx(from ? 700 : 300, .05, 'triangle', .03); haptic(from ? 'light' : 'warning');
     },
   };
 
   function deliver(a) {
-    score++; api.score(score); sfx(1100, .04, 'square', .03);
+    score++; home++; api.score(score); sfx(1100, .04, 'square', .03);
     if (score % 5 === 0) { home += 2; notes('C5 E5', { len: .05 }); feel.juice.pop(nest.x + 20, nest.y - 14, '+2 ANTS', { color: K[1] }); }
   }
 }
@@ -107,7 +112,7 @@ export default {
   tag: 'Color · Colony',
   retro: true, era: 'color', pal: 'lemon',
   w: 160, h: 192, maxW: 220, maxH: 260,
-  goal: 30,
-  hint: 'Draw a trail starting at the anthill and ending on a crumb; ants follow it and carry food home. Trails fade, so redraw them round puddles and the spider.',
+  goal: 30, music: 'happy',
+  hint: 'Draw a trail from the anthill to a crumb so ants carry food home, redrawing it as it fades round puddles and the spider.',
   make,
 };

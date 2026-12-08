@@ -2,7 +2,7 @@
 // screen and records how each one behaves, so weak or broken games stand out.
 //
 //   npm run qa                  -> all games, writes docs/qa/auto-report.json + .md
-//   npm run qa -- worm bricks   -> just these
+//   npm run qa -- cave bricks   -> just these
 //   SHOTS=dir npm run qa        -> also saves a mid-play screenshot per game
 //
 // Bots: "idle" starts the game and never touches it. "tapper" mashes random taps and

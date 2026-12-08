@@ -12,7 +12,8 @@ const STEPS = 8, PAL = ['#f85878', '#f8b838', '#58d878', '#38b8f8', '#b878f8'];
 
 function make(api) {
   const feel = new Feel({ pixel: true });
-  let rings, link, level, score, moves, par, t, done, grab, beam, time;
+  const K = gs.tweak('Feel', { startTime: [50, 20, 120, 'seconds on the clock at the start'], lockBonus: [12, 0, 30, 'seconds added per lock opened'], detent: [.6, .3, 1, 'fraction of a step to drag before a ring clicks round'] });
+  let rings, link, level, score, moves, par, t, done, grab, beam, time, started;
   const centre = () => [Math.round(W / 2), Math.round(18 + (H - 18) / 2)];
   const radius = i => { const R = Math.min(W / 2 - 8, (H - 18) / 2 - 6); return Math.round(R * (i + 2) / (rings.length + 1.4)); };
 
@@ -33,13 +34,13 @@ function make(api) {
   const open = () => rings.every(v => v === 0);
 
   return {
-    reset() { level = 1; score = 0; t = 0; time = 50; feel.clear(); newLock(); },
+    reset() { level = 1; score = 0; t = 0; time = K.startTime; started = false; feel.clear(); newLock(); },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt;
       if (done) { beam = Math.min(1, beam + dt * 3); done -= dt; if (done <= 0) { level++; newLock(); } return; }
-      time -= dt;
+      if (started) time -= dt;
       if (time <= 0) { feel.lose(); api.over(); }
     },
     draw(c) {
@@ -61,6 +62,13 @@ function make(api) {
         // a notch shows where its gap is, even under others
         const ga = rings[i] / STEPS * Math.PI * 2;
         c.fillStyle = col; c.fillRect(Math.round(cx + Math.cos(ga) * (r - 6)) - 1, Math.round(cy + Math.sin(ga) * (r - 6)) - 1, 2, 2);
+        // cog teeth at the top show the gear to the next ring out: green turns with it, red against it
+        if (i + 1 < rings.length) {
+          const rm = Math.round((r + radius(i + 1)) / 2);
+          c.fillStyle = link[i] > 0 ? '#58d878' : '#f85878';
+          c.fillRect(cx - 4, cy - rm - 2, 3, 4); c.fillRect(cx + 1, cy - rm - 2, 3, 4);
+          c.fillStyle = '#f8f8f0'; c.fillRect(cx - 1, cy - rm - 1, 2, 2);
+        }
       }
       // the beam: out to the first ring that blocks it
       let reach = W; for (let i = 0; i < rings.length; i++) if (rings[i] !== 0) { reach = cx + radius(i) - 3; break; }
@@ -77,6 +85,7 @@ function make(api) {
     },
     down(x, y) {
       if (done) return;
+      started = true;
       const [cx, cy] = centre(), d = Math.hypot(x - cx, y - cy);
       let best = -1, bd = 12; for (let i = 0; i < rings.length; i++) { const e = Math.abs(d - radius(i)); if (e < bd) { bd = e; best = i; } }
       if (best < 0) { best = d < radius(0) ? 0 : rings.length - 1; }
@@ -88,11 +97,11 @@ function make(api) {
       const [cx, cy] = centre(), a = Math.atan2(y - cy, x - cx);
       let d = a - grab.a; d = Math.atan2(Math.sin(d), Math.cos(d)); grab.a = a; grab.acc += d;
       const step = Math.PI * 2 / STEPS;
-      while (Math.abs(grab.acc) >= step * .6) {
+      while (Math.abs(grab.acc) >= step * K.detent) {
         const s = Math.sign(grab.acc); grab.acc -= s * step; turn(grab.i, s); moves++;
         sfx(300 + grab.i * 80, .03, 'square', .03); haptic('tick');
         if (open()) {
-          const pts = 3 + Math.max(0, par - moves); score += pts; api.score(score); time += 12; done = 1.4; grab = null;
+          const pts = 3 + Math.max(0, par - moves); score += pts; api.score(score); time += K.lockBonus; done = 1.4; grab = null;
           notes('C5 G5 C6', { len: .07 }); feel.win(W / 2, H / 2); haptic('success'); return;
         }
       }
@@ -108,7 +117,7 @@ export default {
   tag: 'Advance · Puzzle',
   retro: true, era: 'advance', pal: 'grape',
   w: 176, h: 200, maxW: 240, maxH: 260,
-  goal: 30,
-  hint: 'Drag the rings round to line every gap up with the exit on the right. Turning a ring also turns the one outside it.',
+  goal: 30, music: 'puzzle',
+  hint: 'Drag rings to line every gap with the right exit — green cogs turn the next ring with it, red against it.',
   make,
 };

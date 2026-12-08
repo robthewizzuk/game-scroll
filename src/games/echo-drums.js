@@ -17,6 +17,12 @@ const DRUMS = [
 ];
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    beatStart: [.7, .3, 1.2, .05, 'seconds between shown beats in round 1'],
+    beatMin: [.35, .15, .8, .05, 'fastest gap between shown beats'],
+    beatRamp: [.025, 0, .1, .005, 'seconds shaved off the beat gap each round'],
+    sticks: [3, 1, 9, 1, 'wrong taps allowed before the round ends'],
+  });
   const ready = new Ready();   // the first touch starts the round and does nothing else
   want('motion');
   const fx = new Juice();
@@ -36,7 +42,8 @@ function make(api) {
       const legs = new THREE.Mesh(rbox(.06, .5, .06, .02), pbr('#30303a', { metal: .6, rough: .4 })); legs.position.y = -.25;
       grp.add(body, rim, skin, legs); grp.traverse(o => { o.castShadow = true; });
       v.scene.add(grp);
-      return { ...d, grp, skin, skinMat, flash: 0, i };
+      const cc = new THREE.Color(d.col);
+      return { ...d, grp, skin, skinMat, flash: 0, i, rgb: [cc.r * 2, cc.g * 2, cc.b * 2] };
     });
     sparks = new Particles(v, { max: 300, additive: true });
   }
@@ -48,8 +55,8 @@ function make(api) {
   function hit(d, mine) {
     d.flash = .35; sfx(d.f, .35, 'triangle', .07, -d.f * .3); sfx(d.f * 2, .08, 'sine', .03);
     if (mine) haptic('medium');
-    const p = d.grp.position, c = new THREE.Color(d.col);
-    for (let i = 0; i < 14; i++) sparks.emit({ x: p.x, y: p.y + .55, z: p.z, vx: (Math.random() - .5) * 1.2, vy: Math.random() * 1.6, vz: (Math.random() - .5) * 1.2, life: .5, size: .03, col: [c.r * 2, c.g * 2, c.b * 2], drag: 2, grav: 3 });
+    const p = d.grp.position;
+    for (let i = 0; i < 14; i++) sparks.emit({ x: p.x, y: p.y + .55, z: p.z, vx: (Math.random() - .5) * 1.2, vy: Math.random() * 1.6, vz: (Math.random() - .5) * 1.2, life: .5, size: .03, col: d.rgb, drag: 2, grav: 3 });
   }
   function nextRound() { round++; seq.push(Math.random() * 5 | 0); play(.9); }
   function play(delay) { mode = 'show'; step = 0; wait = delay; msg = 'LISTEN'; ml = 99; }
@@ -60,11 +67,14 @@ function make(api) {
     if (mode !== 'you') return;
     let best = null, bd = 60;
     for (const d of drums) { const p = d.grp.position, [sx, sy, z] = v.toScreen(p.x, p.y + .25, p.z); const dist = Math.hypot(sx - x, sy - y); if (z < 1 && dist < bd) { bd = dist; best = d; } }
-    if (!best) return;
+    if (best) playDrum(best);
+  }
+  function playDrum(best) {
     hit(best, true);
     if (best.i === seq[step]) {
-      step++; score++; api.score(score);
-      if (step === seq.length) { mode = 'wait'; wait = .9; msg = 'NICE!'; ml = .8; fx.pop(W / 2, H * .3, `${seq.length} BEATS`, { size: 22, color: '#ffe680' }); sounds.coin(1.2); }
+      step++;
+      // score only finished sequences: a wrong tap replays the sequence, and its prefix must not pay out twice
+      if (step === seq.length) { score += seq.length; api.score(score); mode = 'wait'; wait = .9; msg = 'NICE!'; ml = .8; fx.pop(W / 2, H * .3, `${seq.length} BEATS`, { size: 22, color: '#ffe680' }); sounds.coin(1.2); }
     } else {
       sticks--; haptic('error'); fx.flash('#ff4060', .3).shake(4); sfx(110, .4, 'sawtooth', .05);
       if (sticks <= 0) { ended = true; v.off(); sounds.lose(); msg = 'OUT OF STICKS'; ml = 2; api.over(); return; }
@@ -76,12 +86,12 @@ function make(api) {
     reset() {
       if (!v) setup();
       v.off(); v.recenter(); layout();
-      seq = []; step = 0; mode = 'idle'; wait = 0; sticks = 3; score = 0; t = 0; ready.reset(); ended = false; round = 0; msg = ''; ml = 0;
+      seq = []; step = 0; mode = 'idle'; wait = 0; sticks = K.sticks; score = 0; t = 0; ready.reset(); ended = false; round = 0; msg = ''; ml = 0;
       sparks.clear(); fx.clear(); g.release();
     },
     resize(w, h) { W = w; H = h; },
     update(dt) {
-      v.live(); if (v.calibrating) return;   // finding or lining up the floor: the round waits
+      if (!ended) v.live(); if (v.calibrating) return;   // finding or lining up the floor: the round waits (live() would restart the camera off() just stopped)
       fx.update(dt); sparks.update(dt); t += dt; if (ml > 0 && ml < 90) ml -= dt;
       if (!!v.sensor !== wide) layout();   // the gyro woke up: spread the drums all round
       for (const d of drums) { d.flash = Math.max(0, d.flash - dt); d.skinMat.emissiveIntensity = d.flash * 8; d.skin.scale.y = 1 - d.flash * 1.5; }
@@ -89,7 +99,7 @@ function make(api) {
       if (mode === 'show') {
         wait -= dt;
         if (wait <= 0) {
-          if (step < seq.length) { hit(drums[seq[step]], false); step++; wait = Math.max(.35, .7 - round * .025); }
+          if (step < seq.length) { hit(drums[seq[step]], false); step++; wait = Math.max(K.beatMin, K.beatStart - round * K.beatRamp); }
           else { mode = 'you'; step = 0; msg = 'YOUR TURN'; ml = 1.2; }
         }
       } else if (mode === 'wait') { wait -= dt; if (wait <= 0) nextRound(); }
@@ -97,11 +107,11 @@ function make(api) {
     draw(c) {
       v.look();
       v.draw(c, W, H);
-      // while the rhythm plays, point at the drum that is sounding; on your turn, at nothing
+      // while the rhythm plays, point at the drum that is sounding; otherwise point at every drum so off-screen ones stay findable
       const showing = mode === 'show' ? drums.filter(d => d.flash > .2) : [];
       v.pointers(c, W, H, (showing.length ? showing : drums).map(d => ({ p: d.grp.position, col: d.col })));
       fx.begin(c); fx.end(c, W, H);
-      for (let i = 0; i < 3; i++) { c.save(); c.translate(18 + i * 14, 24); c.rotate(-.5); c.fillStyle = i < sticks ? '#e0b070' : '#ffffff30'; c.fillRect(-2, -10, 4, 20); c.beginPath(); c.arc(0, -10, 3.5, 0, 7); c.fill(); c.restore(); }
+      for (let i = 0; i < K.sticks; i++) { c.save(); c.translate(18 + i * 14, 24); c.rotate(-.5); c.fillStyle = i < sticks ? '#e0b070' : '#ffffff30'; c.fillRect(-2, -10, 4, 20); c.beginPath(); c.arc(0, -10, 3.5, 0, 7); c.fill(); c.restore(); }
       c.textAlign = 'center';
       if (ml > 0 && ready.playing) { c.fillStyle = '#fff'; c.font = '800 18px Rubik, sans-serif'; c.fillText(msg, W / 2, H * .8); if (mode === 'show') { c.font = '600 12px Rubik, sans-serif'; c.fillText(`${step} of ${seq.length}`, W / 2, H * .8 + 18); } }
       if (mode === 'you') { c.font = '600 12px Rubik, sans-serif'; c.fillStyle = '#fff'; c.fillText(`Beat ${step + 1} of ${seq.length}`, W / 2, H * .8 + 20); }
@@ -112,7 +122,12 @@ function make(api) {
     down: (x, y, id) => { if (!v?.input?.('down', x, y, id)) g.down(x, y, id); },
     move: (x, y, p, id) => { if (!v?.input?.('move', x, y, id, p)) g.move(x, y, p, id); },
     up: (x, y, id) => { if (!v?.input?.('up', x, y, id)) g.up(x, y, id); },
-    key(k, d) { if (!d) return; if (ready.go()) nextRound(); },
+    key(k, d) {
+      if (!d || !v || ended) return;
+      if (ready.go()) { nextRound(); return; }
+      const n = '12345'.indexOf(k);   // keys 1-5 play the drums left to right, so a desktop can play back
+      if (n >= 0 && mode === 'you') playDrum(drums[n]);
+    },
   };
 }
 
@@ -123,7 +138,7 @@ export default {
   tag: 'AR · Memory',
   retro: true, era: 'ar', pal: 'grape',
   w: 300, h: 460, maxW: 600, maxH: 680,
-  goal: 30,
-  hint: 'Five drums stand round you. Watch and listen as they play, then turn and tap them in the same order. Each round adds a beat. No camera? Drag to look around.',
+  goal: 15,
+  hint: 'Listen to the five drums around you, then turn (or drag) and tap them back in the same order as each round adds a beat.',
   make,
 };

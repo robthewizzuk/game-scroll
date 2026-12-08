@@ -55,7 +55,14 @@ function makeMine() {
 
 function make(api) {
   want('motion');
-  let v, drone, hoops, mines, fx, pos, vel, time, score, t, lastA, flash, msg, msgT, tap, buzzT;
+  const K = gs.tweak('Feel', {
+    spring: [14, 4, 30, 'how hard the drone springs toward where you point'],
+    drag: [5.2, 1, 10, 'flight drag — lower feels floatier'],
+    startTime: [12, 5, 30, 'seconds on the clock at launch'],
+    timeCap: [15, 8, 30, 'most seconds that can be banked'],
+    bonus: [3, 1, 5, 'seconds a hoop adds before the per-hoop falloff'],
+  });
+  let v, drone, hoops, mines, fx, pos, vel, time, score, t, lastA, flash, msg, msgT, tap, buzzT, frameDt = 1 / 60;
   const aim = new Vector3(), f = new Vector3(), tmp = new Vector3(), prev = new Vector3(), nrm = new Vector3(), O = new Vector3();
   const ready = new Ready({ eat: false, text: 'Tap to launch' });       // the clock waits for the first touch
   let fresh = false;   // during reset: the new round starts at the origin, whatever last round's position was
@@ -93,7 +100,7 @@ function make(api) {
       ready.reset();
       if (!v) setup();
       v?.off(); v?.recenter();
-      time = 12; score = 0; t = 0; lastA = 0; flash = 0; msg = null; msgT = 0; tap = null; buzzT = 0;
+      time = K.startTime; score = 0; t = 0; lastA = 0; flash = 0; msg = null; msgT = 0; tap = null; buzzT = 0; frameDt = 1 / 60;
       if (v) {
         pos = new Vector3(0, -.15, -.7); vel = new Vector3(); drone.position.copy(pos);
         fresh = true;
@@ -106,7 +113,9 @@ function make(api) {
     },
     resize(w, h) { W = w; H = h; },
     update(dt) {
+      frameDt = dt > 0 ? dt : frameDt;
       if (!v) return; v.live(); if (v.calibrating) return;   // floor calibration open: pause
+      for (const h of hoops) h.g.userData.ring.rotation.z += dt * .6;   // .01/frame at 60Hz, now frame-rate independent
       if (!ready.update(dt)) { for (const p of drone.userData.props) p.rotation.y += dt * 60; fx.update(dt); return; }
       t += dt; msgT -= dt; flash = Math.max(0, flash - dt * 2);
       time -= dt; if (time <= 0) { time = 0; v.off(); haptic('error'); return api.over(); }
@@ -118,7 +127,7 @@ function make(api) {
       aim.y = clamp(aim.y, FLOOR + .15, 1.6);
       prev.copy(pos);
       // spring towards it with drag: weighty, but quick to respond
-      tmp.copy(aim).sub(pos).multiplyScalar(14).addScaledVector(vel, -5.2);
+      tmp.copy(aim).sub(pos).multiplyScalar(K.spring).addScaledVector(vel, -K.drag);
       vel.addScaledVector(tmp, dt); if (vel.length() > 4) vel.setLength(4);
       pos.addScaledVector(vel, dt); if (pos.y < FLOOR + .06) { pos.y = FLOOR + .06; vel.y = Math.abs(vel.y) * .3; }
       // drone attitude: face along travel and bank into turns
@@ -135,7 +144,7 @@ function make(api) {
       const inside = radial < HOOP * .85 && Math.abs(s1) < .22;
       const crossed = s0 * s1 <= 0 && s0 !== s1 && tmp.copy(pos).sub(prev).multiplyScalar(s0 / (s0 - s1)).add(prev).distanceTo(cur.p) < HOOP * .95;
       if (inside || crossed) {
-        score++; api.score(score); const bonus = Math.max(1.2, 3 - score * .08); time += bonus;
+        score++; api.score(score); const bonus = Math.max(1.2, K.bonus - score * .08); time = Math.min(K.timeCap, time + bonus);
         for (let i = 0; i < 46; i++) { const a = i / 46 * 6.28; tmp.set(Math.cos(a) * HOOP, Math.sin(a) * HOOP, 0).applyQuaternion(cur.g.quaternion).add(cur.p); fx.emit({ x: tmp.x, y: tmp.y, z: tmp.z, vx: (tmp.x - cur.p.x) * 3, vy: (tmp.y - cur.p.y) * 3, vz: (tmp.z - cur.p.z) * 3, life: .6, size: .04, col: [.6, 3, 2.4], drag: 3 }); }
         say(`+${bonus.toFixed(1)}s`, '#8affdc'); haptic('success'); sfx(700 + Math.min(score, 20) * 25, .12, 'triangle', .05, 300);
         advance();
@@ -154,15 +163,14 @@ function make(api) {
     },
     fx(dt) { if (v) fx.update(dt); },
     draw(c) {
-      if (!v) { setup(); this.reset(); }
-      v.look(1 / 60);
-      for (const h of hoops) h.g.userData.ring.rotation.z += .01;
+      if (!v) return;   // setup() runs in reset(); never create lazy AR/3D kit from draw
+      v.look(frameDt);
       v.draw(c, W, H);
       v.pointers(c, W, H, [{ p: hoops[0].p, col: '#8affdc' }]);
       // aim dot where the drone is heading
       c.save(); c.strokeStyle = '#ffffffb0'; c.lineWidth = 1.5; c.beginPath(); c.arc(W / 2, H / 2, 6, 0, 7); c.stroke();
       // timer bar
-      const tw = W - 120, k = clamp(time / 15, 0, 1), top = Math.round(api.scoreArea().bottom + 4);   // under the app's score badge
+      const tw = W - 120, k = clamp(time / K.timeCap, 0, 1), top = Math.round(api.scoreArea().bottom + 4);   // under the app's score badge
       c.fillStyle = '#04110ecc'; c.beginPath(); c.roundRect(60, top, tw, 12, 6); c.fill();
       c.fillStyle = time < 4 ? '#ff5a6a' : '#19e3b1'; c.beginPath(); c.roundRect(60, top, Math.max(6, tw * k), 12, 6); c.fill();
       c.fillStyle = '#fff'; c.font = '700 12px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText(`${time.toFixed(1)}s`, W / 2, top + 28);
@@ -185,8 +193,8 @@ export default {
   tag: 'AR · Flying',
   retro: true, era: 'ar', pal: 'grape',
   w: 300, h: 460, maxW: 600, maxH: 680,
-  goal: 15, reward: 20,
-  hint: 'A tiny drone flies round your room through the camera, heading wherever you point your phone. Steer it through the glowing hoops before time runs out: each hoop adds time. Dodge the spiky mines. No motion sensor? Drag to steer.',
+  goal: 15, reward: 20, music: 'happy',
+  hint: 'Point your phone (or drag) to steer the drone through glowing hoops for more time, dodging spiky mines before the clock runs out.',
   traits: ['theme:scifi'],
   make,
 };

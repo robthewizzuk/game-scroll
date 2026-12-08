@@ -7,17 +7,37 @@ const shuffle = gs.math.rng().shuffle;   // a fair shuffle
 
 // Tap two matching tiles to clear them, but only if a path with at most two turns joins them through empty space.
 const H = 640, C = 6, Rn = 8, CS = 52, OY = 130;
-let W = 360, OX = (W - C * CS) / 2;   // wide screens: the board stays in the middle
 const ICONS = ['star', 'heart', 'diamonds', 'clubs', 'spades', 'moon', 'anchor', 'crown', 'sun', 'cloud', 'music', 'flower'];   // gs.icons names
 const HUES = [45, 350, 200, 130, 260, 20, 170, 300, 60, 220, 100, 330];
 
 function make(api) {
+  const F = gs.tweak('Feel', {
+    clockSeconds: [60, 20, 120, 'seconds on the clock at the start'],
+    boardBonus: [25, 5, 60, 'seconds added for clearing a board'],
+  });
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
-  let g, sel, time, score, t, line, dead, board;
+  let W = 360, OX = (W - C * CS) / 2;   // per-instance layout: wide screens keep the board in the middle
+  let g, sel, time, score, t, line, board;
   const at = (x, y) => (x < 0 || y < 0 || x >= C || y >= Rn) ? -1 : g[y * C + x];
+  function forcePair() {   // fallback: make one horizontally adjacent matching pair by swapping values
+    for (let i = 0; i + 1 < g.length; i++) {
+      if (g[i] === null || g[i + 1] === null || (i % C) === C - 1) continue;
+      if (g[i] === g[i + 1]) return;
+      const j = g.findIndex((v, k) => k !== i && k !== i + 1 && v === g[i]);
+      if (j >= 0) { [g[i + 1], g[j]] = [g[j], g[i + 1]]; return; }
+    }
+  }
+  function ensureMove() { if (!anyMove()) forcePair(); }
   function deal() {
     const n = C * Rn / 2, kinds = Math.min(ICONS.length, 6 + board), vals = []; for (let i = 0; i < n; i++) { const k = i % kinds; vals.push(k, k); }
-    g = shuffle(vals); sel = null;
+    let tries = 0; do { g = shuffle(vals); tries++; } while (tries < 50 && !anyMove());
+    ensureMove(); sel = null;
+  }
+  function reshuffle() {
+    const left = g.filter(v => v !== null);
+    let tries = 0;
+    do { const s = shuffle(left); let n = 0; g = g.map(v => v === null ? null : s[n++]); tries++; } while (tries < 50 && !anyMove());
+    ensureMove();
   }
   // BFS over cells (with a 1-cell border outside the board) counting turns.
   function path(a, b) {
@@ -36,9 +56,9 @@ function make(api) {
   function anyMove() { for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) if (g[i] !== null && g[i] === g[j] && path({ x: i % C, y: i / C | 0 }, { x: j % C, y: j / C | 0 })) return true; return false; }
   return {
     resize(w) { W = w; OX = (W - C * CS) / 2; },
-    reset() { time = 60; score = 0; t = 0; dead = 0; line = null; board = 0; feel.clear(); deal(); },
+    reset() { time = F.clockSeconds; score = 0; t = 0; line = null; board = 0; feel.clear(); deal(); },
     update(dt) { feel.update(dt); t += dt; if (line) { line.l -= dt; if (line.l <= 0) line = null; } time -= dt; if (time <= 0) { haptic('warning'); return api.over(); } },
-    fx(dt) { dead += dt; feel.update(dt); },
+    fx(dt) { feel.update(dt); },
     draw(c) {
       c.fillStyle = '#1f2a1f'; c.fillRect(0, 0, W, H);
       feel.begin(c);
@@ -59,14 +79,14 @@ function make(api) {
       if (!p) { haptic('warning'); sfx(160, .1, 'square', .03); sel = i; return; }
       for (const k of [sel, i]) feel.juice.burst(OX + (k % C + .5) * CS, OY + ((k / C | 0) + .5) * CS, { n: 9, speed: 150, life: .4, size: 3.5, color: [`hsl(${HUES[g[k]]} 65% 55%)`, '#f3ead6'] });
       line = { pts: p, l: .35 }; g[sel] = g[i] = null; sel = null; score++; api.score(score); haptic('light'); sfx(700, .08, 'triangle', .04, 200);
-      if (g.every(v => v === null)) { board++; time += 25; feel.win(W / 2, 300); feel.juice.pop(W / 2, 130, '+25s', { color: '#7dff9a', size: 22 }); haptic('success'); deal(); }
-      else if (!anyMove()) { const left = g.filter(v => v !== null); for (let k = left.length - 1; k > 0; k--) { const j = Math.random() * (k + 1) | 0; [left[k], left[j]] = [left[j], left[k]]; } let n = 0; g = g.map(v => v === null ? null : left[n++]); }
+      if (g.every(v => v === null)) { board++; time += F.boardBonus; feel.win(W / 2, 300); feel.juice.pop(W / 2, 130, `+${F.boardBonus}s`, { color: '#7dff9a', size: 22 }); haptic('success'); deal(); }
+      else if (!anyMove()) reshuffle();
     },
   };
 }
 
 export default {
-  id: 'link-pairs', title: 'Link Pairs', tag: 'Casual · Matching', retro: false, w: 360, h: H, maxW: 1400, goal: 12,
-  hint: 'Tap two matching tiles. They clear if a line with no more than two turns can join them through gaps.',
+  id: 'link-pairs', title: 'Link Pairs', tag: 'Casual · Matching', retro: false, w: 360, h: H, maxW: 1400, goal: 12, music: 'puzzle',
+  hint: 'Tap two matching tiles that a line with no more than two turns can join through the gaps.',
   make,
 };

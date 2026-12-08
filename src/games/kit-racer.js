@@ -19,11 +19,12 @@ const BODIES = [
 let W = 160, H = 192;
 
 function make(api) {
+  const K = gs.tweak('Feel', { baseSpeed: [110, 60, 200, 'base top speed before car speed bonus'], speedStep: [16, 4, 40, 'top speed per speed point'], legMargin: [1.15, 1, 1.6, 'checkpoint time margin over perfect driving'], crashSlow: [.4, .1, .9, 'speed kept after a crash'] });
   let mode, car, x, tx, dist, time, objs, nextObj, cp, studs, total, hp, t, parts, msg, dead, hitT, bodyI, speed;
   const road = () => ({ l: W * .14, r: W * .86 }), carY = () => H - 34;
   const cost = s => 20 + car[s] * 15;
   const cpAt = n => n * 1800 + n * (n - 1) * 120;
-  function startRace() { mode = 'race'; x = tx = W / 2; time = Math.max(time, 0) + (cp ? 14.5 : 20); msg = { txt: cp ? `CHECKPOINT ${cp}` : 'GO!', l: 1 }; sfx(880, .2, 'square', .05, 200); }
+  function startRace() { mode = 'race'; x = tx = W / 2; const topSpeed = K.baseSpeed + car.speed * K.speedStep + Math.min(60, cp * 6); time = Math.max(time, 0) + (cp ? (cpAt(cp + 1) - cpAt(cp)) / topSpeed * K.legMargin : 20); msg = { txt: cp ? `CHECKPOINT ${cp}` : 'GO!', l: 1 }; sfx(880, .2, 'square', .05, 200); }
   function spawn() {
     const R = road(), r = Math.random(), lvl = Math.min(1, dist / 8000), px = rnd(R.l + 10, R.r - 10);
     if (r < .38) { const size = 1 + (Math.random() * (1 + lvl * 2.5) | 0); objs.push({ k: 'pile', x: px, y: -20, size, w: 10 + size * 4 }); }
@@ -32,10 +33,10 @@ function make(api) {
     else for (let i = 0; i < 5; i++) objs.push({ k: 'stud', x: px + Math.sin(i) * 6, y: -20 - i * 12, gold: i === 2 && Math.random() < .4, w: 6 });
   }
   function burst(x0, y0, col, n = 10) { for (let i = 0; i < n; i++) parts.push({ x: x0, y: y0, vx: rnd(-70, 70), vy: rnd(-90, 20), l: .5, col }); }
-  function crash(txt) { if (hitT > 0) return; hp--; hitT = 1.2; speed *= .4; haptic('heavy'); sfx(120, .3, 'sawtooth', .05, -60); msg = { txt, l: .8 }; }
+  function crash(txt) { if (hitT > 0) return; hp--; hitT = 1.2; speed *= K.crashSlow; haptic('heavy'); sfx(120, .3, 'sawtooth', .05, -60); msg = { txt, l: .8 }; }
   const self = {
-    reset() { mode = 'garage'; bodyI = 0; dist = 0; time = 0; objs = []; nextObj = 0; cp = 0; studs = 0; total = 0; hp = 3; t = 0; parts = []; msg = null; dead = 0; hitT = 0; speed = 0; car = null; },
-    resize(w, h) { const s = w / W; W = w; H = h; if (objs) { for (const o of objs) o.x *= s; x *= s; tx *= s; } },
+    reset() { view3d(); mode = 'garage'; bodyI = 0; dist = 0; time = 0; objs = []; nextObj = 0; cp = 0; studs = 0; total = 0; hp = 3; t = 0; parts = []; msg = null; dead = 0; hitT = 0; speed = 0; car = null; },
+    resize(w, h) { const s = w / W; W = w; H = h; if (objs) { for (const o of objs) o.x *= s; if (x != null) x *= s; if (tx != null) tx *= s; } },
     update(dt) {
       t += dt; for (const p of parts) { p.l -= dt; if (p.vx != null) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 220 * dt; } else p.y -= 14 * dt; } parts = parts.filter(p => p.l > 0);
       if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
@@ -43,7 +44,7 @@ function make(api) {
       if (mode !== 'race') return;
       hitT = Math.max(0, hitT - dt);
       time -= dt; if (time <= 0) { time = 0; dead = .01; msg = { txt: 'OUT OF TIME', l: 9 }; haptic('error'); sfx(140, .5, 'square', .05, -60); return; }
-      const R = road(), top = 110 + car.speed * 16 + Math.min(60, cp * 6); speed += (top - speed) * dt * .8;
+      const R = road(), top = K.baseSpeed + car.speed * K.speedStep + Math.min(60, cp * 6); speed += (top - speed) * dt * .8;
       const offroad = x < R.l || x > R.r; if (offroad) speed = Math.min(speed, top * .5);
       const grip = 3 + car.grip * 2.2; x = approach(x, tx, grip, dt); x = clamp(x, 8, W - 8);
       const dy = speed * dt; dist += dy;
@@ -51,13 +52,13 @@ function make(api) {
       for (const o of objs) { o.y += dy * (o.k === 'car' ? 1 - o.sp : 1); if (o.k === 'car') o.x = clamp(o.x + Math.sin(t + o.drift) * 12 * dt, R.l + 8, R.r - 8); }
       const cy = carY();
       for (const o of objs) {
-        if (o.done || Math.abs(o.y - cy) > 12 || Math.abs(o.x - x) > (o.w + 12) / 2) continue;
+        if (o.done || o.bumped || Math.abs(o.y - cy) > 12 || Math.abs(o.x - x) > (o.w + 12) / 2) continue;
         if (o.k === 'stud') { o.done = true; const v = o.gold ? 10 : 1; studs += v; total += v; api.score(total); sfx(o.gold ? 1500 : 1250, .03, 'square', .02, 200); }
         else if (o.k === 'pile') { o.done = true; if (car.armour >= o.size) { const v = o.size * 3; studs += v; total += v; api.score(total); burst(o.x, o.y, '#f0c020', 12); haptic('medium'); sfx(200, .12, 'square', .05, -80); parts.push({ txt: `+${v}`, x: o.x, y: o.y - 10, l: .7, col: '#f0c020' }); speed *= .9; } else { burst(o.x, o.y, '#d83a2c', 8); crash('NEED MORE ARMOUR'); } }
-        else if (o.k === 'car') { o.done = true; if (car.armour >= 3) { burst(o.x, o.y, '#e8e8e0'); studs += 5; total += 5; api.score(total); haptic('medium'); sfx(160, .15, 'square', .05, -60); } else { o.y -= 20; crash('BUMP!'); } }
+        else if (o.k === 'car') { if (car.armour >= 3) { o.done = true; burst(o.x, o.y, '#e8e8e0'); studs += 5; total += 5; api.score(total); haptic('medium'); sfx(160, .15, 'square', .05, -60); } else { o.bumped = true; o.y -= 20; crash('BUMP!'); } }
         else if (o.k === 'oil') { o.done = true; tx = x + rnd(-40, 40); speed *= .7; haptic('light'); sfx(300, .2, 'triangle', .04, -200); }
       }
-      objs = objs.filter(o => o.y < H + 30 && !(o.done && o.k !== 'oil'));
+      objs = objs.filter(o => o.y < H + 30 && !o.done);
       if (hp <= 0) { dead = .01; msg = { txt: 'WRECKED!', l: 9 }; return; }
       if (dist >= cpAt(cp + 1)) { cp++; mode = 'pit'; haptic('success'); sfx(880, .3, 'square', .05, 400); hp = Math.min(3, hp + 1); }
     },
@@ -147,7 +148,7 @@ function make(api) {
 }
 
 export default {
-  id: 'kit-racer', title: 'Kit Racer', tag: 'Bricks · Racing', retro: true, era: 'console', pal: 'berry', w: 160, h: 192, maxW: 240, maxH: 320, goal: 300,
-  hint: 'Tap a car in the garage, then drag to steer. Smash brick piles your armour can handle (green number) for studs, dodge the red ones, bump past rivals and avoid oil. Reach each checkpoint before time runs out, then spend studs at the pit stop on speed, grip or armour.',
+  id: 'kit-racer', title: 'Kit Racer', tag: 'Bricks · Racing', retro: true, era: 'console', pal: 'berry', w: 160, h: 192, maxW: 240, maxH: 320, goal: 300, music: 'happy',
+  hint: 'Pick a car, drag to steer, smash green-numbered brick piles for studs and reach each checkpoint in time.',
   make,
 };

@@ -6,11 +6,15 @@ const { Feel } = gs.effects;
 
 // A match-three with no swapping: drag a whole row or column and it slides round like a loop.
 // Line up three or more of a kind to clear them. A slide that makes no match springs back for free. 20 slides.
-const H = 640, N = 6, CS = 56, OY = 190, KINDS = 5, MOVES = 20;
-let W = 360, OX = (W - N * CS) / 2;   // wide screens: the board stays in the middle
+const N = 6, CS = 56, KINDS = 5;
+let W = 360, H = 640, OX = (W - N * CS) / 2, OY = 190;   // wide/tall screens: the board stays in the middle
 const COLS = ['#ff5a7a', '#ffd34a', '#4ad3ff', '#7dff9a', '#c18bff'];
 
 function make(api) {
+  const KN = gs.tweak('Feel', {
+    moves: [20, 5, 40, 1, 'paid slides per game'],
+    fallSpeed: [900, 300, 2000, 50, 'how fast gems fall after a clear'],
+  });
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   let g, off, drag, moves, score, chain, busy, pops, t, msg, fall, lastAxis = null;
   const at = (x, y) => g[y * N + x];
@@ -21,7 +25,7 @@ function make(api) {
     for (let x = 0; x < N; x++) for (let y = 0; y < N - 2; y++) { const k = at(x, y); if (k >= 0 && k === at(x, y + 1) && k === at(x, y + 2)) { hit.add(y * N + x); hit.add((y + 1) * N + x); hit.add((y + 2) * N + x); } }
     return hit;
   }
-  function fresh() { do { g = [...Array(N * N)].map(rnd); } while (findMatches().size); fall = new Float32Array(N * N); }
+  function fresh() { do { g = [...Array(N * N)].map(rnd); } while (findMatches().size || !bestSlide()); fall = new Float32Array(N * N); }   // always at least one matching slide: no soft-lock
   function shift(axis, idx, k, arr = g) {
     const out = arr.slice(); k = ((k % N) + N) % N;
     for (let i = 0; i < N; i++) { const j = (i + k) % N; if (axis === 'row') out[idx * N + j] = arr[idx * N + i]; else out[j * N + idx] = arr[i * N + idx]; }
@@ -47,11 +51,11 @@ function make(api) {
     busy = .35;
   }
   return {
-    resize(w) { const dx = (w - W) / 2; W = w; OX = (W - N * CS) / 2; if (drag) drag.x += dx; for (const p of pops || []) p.x += dx; },
-    reset() { fresh(); off = 0; drag = null; moves = MOVES; score = 0; chain = 0; busy = 0; pops = []; t = 0; msg = null; lastAxis = null; feel.clear(); },
+    resize(w, h) { const dx = (w - W) / 2; W = w; OX = (W - N * CS) / 2; let dy = 0; if (h) { H = h; const ny = clamp(Math.round((H - N * CS) * .55), 80, Math.max(80, H - N * CS - 40)); dy = ny - OY; OY = ny; } if (drag) { drag.x += dx; drag.y += dy; } for (const p of pops || []) { p.x += dx; p.y += dy; } },
+    reset() { fresh(); off = 0; drag = null; moves = KN.moves; score = 0; chain = 0; busy = 0; pops = []; t = 0; msg = null; lastAxis = null; feel.clear(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
-      feel.update(dt); t += dt; for (let i = 0; i < N * N; i++) fall[i] = Math.max(0, fall[i] - dt * 900);
+      feel.update(dt); t += dt; for (let i = 0; i < N * N; i++) fall[i] = Math.max(0, fall[i] - dt * KN.fallSpeed);
       for (const p of pops) p.l -= dt; pops = pops.filter(p => p.l > 0); if (msg) msg.l -= dt;
       if (busy > 0) { busy -= dt; if (busy <= 0) resolve(); }
       if (!drag && off) { off *= Math.pow(.0001, dt); if (Math.abs(off) < .5) off = 0; }
@@ -75,24 +79,23 @@ function make(api) {
       for (const p of pops) gem(c, p.x, p.y, p.k, 1 + (.35 - p.l) * 2, p.l / .35);
       feel.end(c, W, H);
       c.font = '400 10px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillStyle = '#ffffffaa'; c.fillText('SLIDES', 14, 24); c.fillStyle = moves <= 3 ? '#ff6060' : '#fff'; c.font = '400 18px "Press Start 2P", monospace'; c.fillText(String(moves), 14, 50);
-      if (t < 4 && moves === MOVES) { c.fillStyle = '#ffffffaa'; c.font = '600 14px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText('drag a row or column to slide it', W / 2, OY + N * CS + 50); }
+      if (t < 4 && moves === KN.moves) { c.fillStyle = '#ffffffaa'; c.font = '600 14px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText('drag a row or column to slide it', W / 2, OY + N * CS + 50); }
       if (msg && msg.l > 0) { c.globalAlpha = clamp(msg.l * 2, 0, 1); c.fillStyle = '#ffd34a'; c.font = '400 16px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(msg.txt, W / 2, OY - 30); c.globalAlpha = 1; }
     },
-    down(x, y) { if (busy > 0 || moves <= 0) return; const cx = Math.floor((x - OX) / CS), cy = Math.floor((y - OY) / CS); if (cx < 0 || cy < 0 || cx >= N || cy >= N) return; drag = { x, y, cx, cy, axis: null }; off = 0; lastAxis = null; },
-    move(x, y) {
-      if (!drag) return; const dx = x - drag.x, dy = y - drag.y;
+    down(x, y, id = 0) { if (busy > 0 || moves <= 0 || drag) return; const cx = Math.floor((x - OX) / CS), cy = Math.floor((y - OY) / CS); if (cx < 0 || cy < 0 || cx >= N || cy >= N) return; drag = { x, y, cx, cy, axis: null, id }; off = 0; lastAxis = null; },
+    move(x, y, pr, id = 0) {
+      if (!drag || id !== drag.id) return; const dx = x - drag.x, dy = y - drag.y;
       if (!drag.axis && Math.hypot(dx, dy) > 10) { drag.axis = Math.abs(dx) > Math.abs(dy) ? 'row' : 'col'; drag.idx = drag.axis === 'row' ? drag.cy : drag.cx; }
       if (drag.axis) { const no = drag.axis === 'row' ? dx : dy; if (Math.round(no / CS) !== Math.round(off / CS)) haptic('tick'); off = no; }
     },
-    up() {
-      if (!drag) return; const d = drag; drag = null; if (!d.axis) return;
+    up(x, y, id = 0) {
+      if (!drag || id !== drag.id) return; const d = drag; drag = null; if (!d.axis) return;
       const k = Math.round(off / CS); lastAxis = { axis: d.axis, idx: d.idx };
       if (k % N === 0) return;   // springs back
       const ng = shift(d.axis, d.idx, k), save = g; g = ng;
       if (!findMatches().size) { g = save; sfx(200, .08, 'triangle', .04); haptic('warning'); return; }
       off -= k * CS; moves--; chain = 0; resolve();
     },
-    key(k, d) { if (d && k === ' ' && busy <= 0 && moves > 0) { const b = bestSlide(); if (b) { g = shift(b.ax, b.idx, b.k); moves--; chain = 0; resolve(); } } },
   };
 }
 function gem(c, x, y, k, s = 1, a = 1) {
@@ -106,7 +109,7 @@ function gem(c, x, y, k, s = 1, a = 1) {
 }
 
 export default {
-  id: 'gem-slide', title: 'Gem Slide', tag: 'Casual · Puzzle', retro: false, w: 360, h: H, maxW: 1400, goal: 120,
-  hint: 'Drag any row sideways or any column up and down. Gems wrap round the edge. Line up three of a kind to clear them. Slides that match nothing are free.',
+  id: 'gem-slide', title: 'Gem Slide', tag: 'Casual · Puzzle', retro: false, w: 360, h: H, maxW: 1400, goal: 80, music: 'puzzle',
+  hint: 'Drag a row or column so the wrapping gems line up three of a kind — slides that match nothing spring back free.',
   make,
 };

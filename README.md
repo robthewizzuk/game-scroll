@@ -116,7 +116,7 @@ The app supports folding and unfolding mid-game (tested at Galaxy Z Fold 8 and i
 
 ## Testing
 
-`npm run check <id>` runs every check on one game in one report (see [Adding a game](#adding-a-game)). `npm run smoke` builds the app and plays every game with random input on a phone-sized screen, failing if any game throws. Pass ids to test only some: `node scripts/smoke.cjs worm bricks`. Needs Playwright (`npm i -D playwright && npx playwright install chromium`). Which check fits which change, the engine test scenes and the phone test tour: [docs/testing.md](docs/testing.md).
+`npm run check <id>` runs every check on one game in one report (see [Adding a game](#adding-a-game)). `npm run smoke` builds the app and plays every game with random input on a phone-sized screen, failing if any game throws. Pass ids to test only some: `node scripts/smoke.cjs cave bricks`. Needs Playwright (`npm i -D playwright && npx playwright install chromium`). Which check fits which change, the engine test scenes and the phone test tour: [docs/testing.md](docs/testing.md).
 
 ## QA: finding and removing weak games
 

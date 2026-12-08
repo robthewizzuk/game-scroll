@@ -7,14 +7,14 @@ Tags: 🕹 pocket/retro · 📱 casual · 🎯 needs a phone feature (with a tou
 ## Built (16)
 
 - [x] Cave Flyer 🕹 — hold to climb through a scrolling cave
-- [x] Pixel Worm 🕹 — grow a worm by eating seeds without biting yourself
+- [ ] ~~Pixel Worm 🕹 — grow a worm by eating seeds without biting yourself~~ Removed: cut in the game-quality review (`worm`); the classic snake loop with nothing on top.
 - [x] Brick Bounce 🕹 — paddle and ball breaking a brick wall
 - [x] Rock Blaster 🕹 — fixed turret shooting rocks that split
 - [x] Road Hopper 🕹 — hop forward across endless roads before the screen catches you
 - [x] Sky Defense 🕹 — fixed shooter against a marching formation
-- [x] Street Lamps 🕹🎯 — flip-the-neighbours puzzle seeded by your area and the date (GPS)
+- [ ] ~~Street Lamps 🕹🎯 — flip-the-neighbours puzzle seeded by your area and the date (GPS)~~ Removed: cut in the game-quality review (`street-lamps`); textbook Lights Out, the GPS twist invisible in play.
 - [x] Stack Up 📱 — drop sliding blocks, overhang gets trimmed
-- [x] Slice Rush 📱 — swipe fruit, avoid bombs
+- [ ] ~~Slice Rush 📱 — swipe fruit, avoid bombs~~ Removed: cut in the game-quality review (`slice`); a verbatim swipe-fruit loop.
 - [x] Tile Tap 📱 — tap the lit tile in every row before it scrolls off
 - [x] Hoop Flick 📱 — flick a ball into a moving hoop
 - [x] Orbit Jump 📱 — launch from planet orbit to planet orbit
@@ -138,7 +138,7 @@ We use genres and mechanics only: every game has its own name, art, rules and le
 - [x] Popcorn Pan — shake or tap to pop kernels without burning them
 - [x] Ping Pong Rally — swipe to return the ball, angle by swipe direction
 - [x] Trampoline Tricks — tap in the air to flip, land upright
-- [x] Gravity Runner — flip gravity between floor and ceiling to dodge spikes on both
+- [ ] ~~Gravity Runner — flip gravity between floor and ceiling to dodge spikes on both~~ Removed: cut in the game-quality review (`spike-runner`); a thinner duplicate of Ninja Wall's surface-swap spike dodge.
 - [ ] ~~Balloon Rise — protect a rising balloon by pushing obstacles away~~ Removed: holding one finger still above the balloon won.
 - [x] Hammer Strength — time the power meter for the carnival bell
 - [ ] Fruit Stacker — stack wobbling fruit as high as possible
@@ -353,7 +353,7 @@ Ten batches toward 1000, mostly from the open ideas above (ticked where they wer
 - [x] Clock Set — drag the clock hands to the time on the card (words, digital or sums)
 - [x] Mirror Draw 🖊 — trace a dotted path while your pen moves mirrored
 - [x] Till Rush — count out a customer's change from the till, fewest coins for a tip
-- [x] Shape Turn — tap the box with the top shape only turned, not mirrored
+- [ ] ~~Shape Turn — tap the box with the top shape only turned, not mirrored~~ Removed: cut in the game-quality review (`shape-turn`); a one-question loop duplicating Shadow Turn's niche.
 - [x] Tally Count — count only the sheep the card asks for as the flock runs past
 - [x] Plate Spinner — tap wobbling plates on sticks to keep them all spinning
 - [x] Lasso Loop — circle your finger over a running calf, let go to drop the loop there

@@ -2,7 +2,7 @@ import gs from '../gamescroll.js';
 const { Timers } = gs.math;
 const { sfx } = gs.sound;
 const { haptic, want } = gs.device;
-const { clamp, rnd } = gs.util;
+const { clamp, rnd, flickTracker } = gs.util;
 const { Particles, pbr, surface, speckle, THREE } = gs.hd;
 const { ARView, arNote, FLOOR } = gs.ar;
 const { Group, Mesh, CylinderGeometry, TorusGeometry, CircleGeometry, IcosahedronGeometry, Vector3, DoubleSide } = THREE;
@@ -44,8 +44,14 @@ function crumple() {   // an icosphere with its points pushed in and out: a scru
 function make(api) {
   const timers = new Timers(), later = (fn, ms) => timers.after(ms / 1000, fn);   // game-time delays: they pause with the game
   want('motion');
+  const K = gs.tweak('Feel', {
+    throwMin: [2.4, 1, 4, 'slowest throw speed in metres per second'],
+    throwRange: [3.6, 1, 6, 'extra throw speed from a full-power flick'],
+  });
+  const track = flickTracker();   // how fast the finger was going as it let go
   let v, bin, ball, held, conf, flight, bx, bz, score, misses, wind, msg, msgT, flick, t, streak, binA;
   const vtmp = new Vector3();
+  const ptrs = [{ p: vtmp, col: '#8affdc' }];   // reused every frame for the off-screen bin pointer
   function setup() {
     v = new ARView();
     const m = looks(); bin = new Group();
@@ -70,12 +76,12 @@ function make(api) {
     wind = score < 2 ? 0 : Math.round(rnd(-1, 1) * Math.min(1.6, .3 + score * .12) * 10) / 10;
   }
   function say(s, col = '#fff') { msg = { s, col }; msgT = 1.3; }
-  function throwBall(dx, dy, ms) {
-    // power mostly from how fast you flick (a lazy flick ~0.5 px/ms, a hard one ~3), a little from how far
-    const len = Math.hypot(dx, dy), speed = len / Math.max(60, ms);   // px per ms
+  function throwBall(dx, dy, speed) {
+    // power mostly from how fast you flick (speed in px/ms: a lazy flick ~0.5, a hard one ~3), a little from how far
+    const len = Math.hypot(dx, dy);
     const power = clamp((speed - .3) / 2.6, 0, 1) * .75 + clamp(len / (H * .6), 0, 1) * .25;
     const f = v.forward(new Vector3()), yaw = Math.atan2(-f.x, -f.z) - clamp(dx / W, -.6, .6) * .55;
-    const pitch = Math.asin(clamp(f.y, -1, 1)), elev = clamp(.68 + pitch * .4, .35, 1.05), sp = 2.4 + power * 3.6;   // 2.4 to 6 m/s: about 1 to 4.5 m
+    const pitch = Math.asin(clamp(f.y, -1, 1)), elev = clamp(.68 + pitch * .4, .35, 1.05), sp = K.throwMin + power * K.throwRange;   // 2.4 to 6 m/s: about 1 to 4.5 m
     const o = held.getWorldPosition(new Vector3());
     flight = { p: o, v: new Vector3(-Math.sin(yaw) * Math.cos(elev) * sp, Math.sin(elev) * sp, -Math.cos(yaw) * Math.cos(elev) * sp), touched: false, t: 0, wr: new Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), spin: new Vector3(rnd(-9, 9), rnd(-9, 9), rnd(-9, 9)), done: 0 };
     ball.position.copy(o); ball.visible = true; held.visible = false;
@@ -139,32 +145,34 @@ function make(api) {
     },
     fx(dt) { if (v) conf.update(dt); },
     draw(c) {
-      if (!v) { setup(); this.reset(); }
+      if (!v) return;   // the AR scene is made in reset(), never on the draw path
       v.look(1 / 60);
       held.visible = !flight && !v.calibrating;
       held.rotation.y = t * .6; held.position.y = -.16 + (flick ? Math.min(.04, (flick.y0 - flick.y) / H * .1) : 0);
       v.draw(c, W, H);
-      v.pointers(c, W, H, [{ p: vtmp.set(bx, FLOOR + BH / 2, bz), col: '#8affdc' }]);
-      // HUD: misses, wind, distance
+      vtmp.set(bx, FLOOR + BH / 2, bz); v.pointers(c, W, H, ptrs);
+      // HUD: misses, wind, distance (kept clear of the app score badge)
+      const top = Math.max(12, Math.ceil(api.scoreArea().bottom) + 4);
       c.save(); c.font = '700 12px Rubik, sans-serif'; c.textAlign = 'left'; c.fillStyle = '#fff';
-      c.fillText('PAPER', 14, 40);
-      for (let i = 0; i < MISSES; i++) { c.fillStyle = i < MISSES - misses ? '#f2f0ea' : '#ffffff30'; c.beginPath(); c.arc(20 + i * 18, 22, 6, 0, 7); c.fill(); }
+      c.fillText('PAPER', 14, top + 28);
+      for (let i = 0; i < MISSES; i++) { c.fillStyle = i < MISSES - misses ? '#f2f0ea' : '#ffffff30'; c.beginPath(); c.arc(20 + i * 18, top + 10, 6, 0, 7); c.fill(); }
       const dist = Math.hypot(bx - v.cam.position.x, bz - v.cam.position.z);
-      c.textAlign = 'right'; c.fillStyle = '#04110ecc'; c.beginPath(); c.roundRect(W - 112, 12, 98, 40, 10); c.fill();
-      c.fillStyle = '#8affdc'; c.font = '600 10px Rubik, sans-serif'; c.fillText(`BIN ${dist.toFixed(1)} m`, W - 22, 28);
-      c.fillStyle = '#fff'; c.font = '700 12px Rubik, sans-serif'; c.fillText(wind ? `WIND ${wind > 0 ? '→' : '←'} ${Math.abs(wind).toFixed(1)}` : 'NO WIND', W - 22, 44);
+      c.textAlign = 'right'; c.fillStyle = '#04110ecc'; c.beginPath(); c.roundRect(W - 112, top, 98, 40, 10); c.fill();
+      c.fillStyle = '#8affdc'; c.font = '600 10px Rubik, sans-serif'; c.fillText(`BIN ${dist.toFixed(1)} m`, W - 22, top + 16);
+      c.fillStyle = '#fff'; c.font = '700 12px Rubik, sans-serif'; c.fillText(wind ? `WIND ${wind > 0 ? '→' : '←'} ${Math.abs(wind).toFixed(1)}` : 'NO WIND', W - 22, top + 32);
       if (msgT > 0 && msg) { c.textAlign = 'center'; c.font = '800 26px Rubik, sans-serif'; c.globalAlpha = Math.min(1, msgT * 2); c.lineWidth = 4; c.strokeStyle = '#000a'; c.strokeText(msg.s, W / 2, H * .3); c.fillStyle = msg.col; c.fillText(msg.s, W / 2, H * .3); c.globalAlpha = 1; }
       if (!flight && !flick && score === 0 && misses === 0) { c.textAlign = 'center'; c.font = '600 12px Rubik, sans-serif'; c.fillStyle = '#ffffffd0'; c.fillText('Flick up to throw', W / 2, H - 52); }
       c.restore();
       arNote(c, v, W, H);
     },
-    down(x, y, id) { if (!v || v.input?.('down', x, y, id)) return; if (flight || flick) return; flick = { x0: x, y0: y, x, y, id, t: performance.now() }; },
-    move(x, y, pressed, id) { if (!v || v.input?.('move', x, y, id, pressed)) return; if (flick && flick.id === id) { flick.x = x; flick.y = y; } },
+    down(x, y, id) { if (!v || v.input?.('down', x, y, id)) return; if (flight || flick) return; flick = { x0: x, y0: y, x, y, id }; track.start(x, y); },
+    move(x, y, pressed, id) { if (!v || v.input?.('move', x, y, id, pressed)) return; if (flick && flick.id === id) { flick.x = x; flick.y = y; track.add(x, y); } },
     up(x, y, id) {
       if (!v || v.input?.('up', x, y, id)) return;
       if (!flick || flick.id !== id) return;
-      const dx = x - flick.x0, dy = y - flick.y0, ms = performance.now() - flick.t; flick = null;
-      if (dy < -25 && ms < 1500 && !flight) throwBall(dx, -dy, ms);
+      track.add(x, y); const vel = track.velocity(), speed = Math.hypot(vel.vx, vel.vy) / 1000;   // px per ms at release
+      const dx = x - flick.x0, dy = y - flick.y0; flick = null;
+      if (dy < -25 && vel.vy < 0 && !flight) throwBall(dx, -dy, speed);
     },
   };
 }
@@ -175,6 +183,7 @@ export default {
   tag: 'AR · Sports',
   retro: true, era: 'ar', pal: 'grape',
   w: 300, h: 460, maxW: 600, maxH: 680,
+  music: 'happy',
   goal: 10, reward: 20,
   hint: 'A bin appears on your real floor through the camera. Flick a paper ball up the screen to throw it: longer, faster flicks go further. Mind the wind. A swish scores double, each basket moves the bin (follow the arrow), and three misses end it.',
   traits: ['theme:office'],

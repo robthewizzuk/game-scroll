@@ -235,7 +235,8 @@ function make(api) {
   });
   const stripPlayers = [{ name: WHO[0].name, col: AMBER, score: 0 }, { name: WHO[1].name, col: JADE, score: 0 }];
 
-  let T, map, cellPts, stones, amberMat, jadeMat, amberLit, jadeLit, lastRings, cursorRing;
+  let T, map, cellPts, stones, amberMat, jadeMat, amberLit, jadeLit, lastRings, cursorRing, threatRings;
+  const threatCells = [-1, -1];
   let s, state, winChain, lastMove, lastWho, pendingReply, kq, kr, showCursor;
 
   function setup() {
@@ -384,6 +385,29 @@ function make(api) {
     cursorRing = ring('#fff6d6', { r: .26, w: .02, glow: 1.3 });
     cursorRing.visible = false;
     T.board.add(cursorRing);
+    // Threat teaching rings: pulse the hex that completes/blocks a one-stone bridge.
+    threatRings = [ring(AMBER, { r: .31, w: .03, glow: 1.6 }), ring(JADE, { r: .31, w: .03, glow: 1.6 })];
+    for (const r of threatRings) { r.visible = false; T.board.add(r); }
+  }
+
+  function updateThreats() {
+    threatCells[0] = threatCells[1] = -1;
+    if (!s || s.win >= 0) { if (threatRings) for (const r of threatRings) r.visible = false; return; }
+    for (let side = 0; side < 2; side++) {
+      const who = side + 1;
+      if (bridgeDist(s.b, who) !== 1) continue;
+      for (let i = 0; i < TOTAL; i++) {
+        if (s.b[i] !== 0) continue;
+        s.b[i] = who;
+        const completes = hasBridge(s.b, who);
+        s.b[i] = 0;
+        if (completes) { threatCells[side] = i; break; }
+      }
+    }
+    for (let side = 0; side < 2; side++) {
+      const r = threatRings[side], i = threatCells[side];
+      if (i >= 0) { const p = cellPts[i]; r.position.set(p.x, .028, p.z); r.visible = true; } else r.visible = false;
+    }
   }
 
   function syncBoard() {
@@ -430,11 +454,13 @@ function make(api) {
     sounds.clink(1.1);
     haptic(who ? 'light' : 'medium');
     tellScores();
+    updateThreats();
   }
 
   async function finish() {
     state = 'done';
     for (const r of lastRings) r.visible = false;
+    for (const r of threatRings) r.visible = false;
     winChain = winningChain(s.b, s.win + 1);
     const mat = s.win === 0 ? amberLit : jadeLit;
     for (const i of winChain) stones[i].material = mat;
@@ -530,6 +556,7 @@ function make(api) {
       cursorRing.visible = false;
       syncBoard();
       tellScores();
+      updateThreats();
     },
     resize(w, h) { W = w; H = h; },
     update(dt) {
@@ -537,6 +564,7 @@ function make(api) {
       if (lastMove >= 0 && lastWho >= 0 && state !== 'done') {
         lastRings[lastWho].scale.setScalar(1 + Math.sin(T.t * 4) * .05);
       }
+      if (state !== 'done') for (let side = 0; side < 2; side++) if (threatCells[side] >= 0) threatRings[side].scale.setScalar(1 + Math.sin(T.t * 5 + side) * .09);
       if (showCursor && state === 'you' && !T.busy) {
         const p = cellPts[kr * N + kq];
         cursorRing.position.set(p.x, .03, p.z);

@@ -12,14 +12,17 @@ let W = 360, LX = (W - LW) / 2;   // wide screens: the lane stays in the middle
 function make(api) {
   const flick = flickTracker();   // how fast the swipe is going as it lets go
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
-  let ball, pins, frame, roll, score, pts, settle, msg, t, frameDown, done;
+  const K = gs.tweak('Feel', {
+    downAt: [7, 3, 14, 'pixels a pin must move to count as down'],
+    hook: [6, 0, 14, 'how much a bowed swipe hooks the ball'],
+  });
+  let ball, pins, frame, roll, score, pts, settle, msg, t, frameDown, done, laneGrad;
   function rack() {
     pins = []; for (let r = 0; r < 4; r++) for (let i = 0; i <= r; i++)
       pins.push({ x: W / 2 + (i - r / 2) * 34, y: PIN_Y - r * 30 + 90, ox: 0, oy: 0, vx: 0, vy: 0, down: false, gone: false, hit: false });
     for (const p of pins) { p.ox = p.x; p.oy = p.y; }
   }
   function newBall() { ball = { x: W / 2, y: H - 70, vx: 0, vy: 0, spin: 0, live: false, gutter: false, rot: 0 }; settle = 0; }
-  function standing() { return pins.filter(p => !p.down); }
   function endRoll() {
     const knocked = pins.filter(p => p.down && !p.gone);
     const n = knocked.length; for (const p of knocked) p.gone = true;
@@ -30,7 +33,7 @@ function make(api) {
     else msg = { txt: n + ' PINS', life: 1 };
     api.score(score);
     if (roll === 1) return nextFrame();
-    roll = 1; for (const p of pins) { p.vx = p.vy = 0; } newBall();
+    roll = 1; for (const p of pins) { p.vx = p.vy = 0; if (!p.gone && !p.down) { p.x = p.ox; p.y = p.oy; p.hit = false; } } newBall();
   }
   function nextFrame() {
     api.score(score); frame++;
@@ -40,8 +43,8 @@ function make(api) {
   let trail = [], held = false;
   return {
     resize(w) {
-      const dx = (w - W) / 2; W = w; LX = (W - LW) / 2; if (!pins) return;
-      for (const p of pins) p.x += dx; ball.x += dx; for (const p of trail || []) p.x += dx;
+      const dx = (w - W) / 2; W = w; LX = (W - LW) / 2; laneGrad = null; if (!pins) return;
+      for (const p of pins) { p.x += dx; p.ox += dx; } ball.x += dx; for (const p of trail || []) p.x += dx;
     },
     reset() { frame = 0; roll = 0; score = 0; frameDown = 0; msg = null; t = 0; done = false; feel.clear(); rack(); newBall(); },
     fx(dt) { feel.update(dt); },
@@ -75,7 +78,7 @@ function make(api) {
           }
         }
       }
-      for (const p of pins) if (!p.gone && !p.down && Math.hypot(p.x - p.ox, p.y - p.oy) > 7) p.down = true;
+      for (const p of pins) if (!p.gone && !p.down && Math.hypot(p.x - p.ox, p.y - p.oy) > K.downAt) p.down = true;
       if (ball.y < 30 || Math.hypot(ball.vx, ball.vy) < 40) {
         ball.vy = Math.min(ball.vy, 0);
         const moving = pins.some(p => !p.gone && Math.hypot(p.vx, p.vy) > 12);
@@ -85,8 +88,8 @@ function make(api) {
     draw(c) {
       c.fillStyle = '#1b1530'; c.fillRect(0, 0, W, H);
       c.fillStyle = '#2b2245'; c.fillRect(LX - 26, 0, LW + 52, H);
-      const g = c.createLinearGradient(LX, 0, LX + LW, 0); g.addColorStop(0, '#d9a066'); g.addColorStop(.5, '#f0c890'); g.addColorStop(1, '#d9a066');
-      c.fillStyle = g; c.fillRect(LX, 0, LW, H);
+      if (!laneGrad) { laneGrad = c.createLinearGradient(LX, 0, LX + LW, 0); laneGrad.addColorStop(0, '#d9a066'); laneGrad.addColorStop(.5, '#f0c890'); laneGrad.addColorStop(1, '#d9a066'); }
+      c.fillStyle = laneGrad; c.fillRect(LX, 0, LW, H);
       c.strokeStyle = '#00000018'; c.lineWidth = 1; for (let i = 1; i < 11; i++) { c.beginPath(); c.moveTo(LX + i * LW / 11, 0); c.lineTo(LX + i * LW / 11, H); c.stroke(); }
       c.fillStyle = '#7a4a22'; for (let i = 0; i < 7; i++) { const ax = LX + 30 + i * (LW - 60) / 6, ay = 420 + Math.abs(i - 3) * 12; c.beginPath(); c.moveTo(ax, ay - 8); c.lineTo(ax - 5, ay + 4); c.lineTo(ax + 5, ay + 4); c.fill(); }
       c.fillStyle = '#c0392b'; c.fillRect(LX, H - 110, LW, 3);
@@ -110,7 +113,7 @@ function make(api) {
       if (msg && msg.life > 0) { c.globalAlpha = clamp(msg.life * 2, 0, 1); c.fillStyle = '#ffd34a'; c.font = '400 18px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(msg.txt, W / 2, 300); c.globalAlpha = 1; }
     },
     down(x, y) { if (ball.live || done) return; held = true; trail = [{ x, y }]; flick.start(x, y); },
-    move(x, y) { if (held) { trail.push({ x, y }); flick.add(x, y); } },
+    move(x, y) { if (held) { trail.push({ x, y }); if (trail.length > 30) trail.shift(); flick.add(x, y); } },
     up(x, y) {
       if (!held) return; held = false; trail.push({ x, y }); flick.add(x, y);
       const a = trail[0], b = trail[trail.length - 1], dy = b.y - a.y, dx = b.x - a.x;
@@ -121,7 +124,7 @@ function make(api) {
       const bow = ((m.x - a.x) * dy - (m.y - a.y) * dx) / len;
       const speed = clamp(sp * .5, 420, 900), dir = clamp(dx / -dy, -.35, .35);
       ball.x = clamp(a.x, LX + BR, LX + LW - BR);
-      ball.vy = -speed; ball.vx = dir * speed; ball.spin = clamp(-bow * 6, -260, 260); ball.live = true;
+      ball.vy = -speed; ball.vx = dir * speed; ball.spin = clamp(-bow * K.hook, -260, 260); ball.live = true;
       haptic('medium'); sfx(90, .5, 'triangle', .05, 30); trail = [];
     },
     key(k, d) { if (d && k === ' ' && !ball.live && !done) { ball.vy = -700; ball.vx = (Math.random() - .5) * 60; ball.spin = 0; ball.live = true; } },
@@ -129,7 +132,7 @@ function make(api) {
 }
 
 export default {
-  id: 'bowling-swipe', title: 'Bowling Swipe', tag: 'Casual · Sports', retro: false, w: 360, h: H, maxW: 1400, goal: 40,
-  hint: 'Swipe up to bowl. Start your swipe where you want to release, and bend it to hook the ball. Five frames.',
+  id: 'bowling-swipe', title: 'Bowling Swipe', tag: 'Casual · Sports', retro: false, w: 360, h: H, maxW: 1400, goal: 40, music: 'groovy',
+  hint: 'Swipe up from where you want to release and bend the swipe to hook the ball, over five frames.',
   make,
 };

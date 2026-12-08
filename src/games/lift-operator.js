@@ -12,9 +12,22 @@ const P = PAL.mint, W = 160, H = 160, FLOORS = 6, FH = 22, BASE = 150, SX = 62, 
 const fy = f => BASE - f * FH;   // floor line y
 
 function make(api) {
+  const F = gs.tweak('Feel', {
+    liftSpeed: [60, 20, 120, 'lift speed in game units per second'],
+    spawnStart: [3, 1.5, 6, 'seconds between riders at the start'],
+    spawnMin: [1.1, .5, 3, 'fastest seconds between riders'],
+    patienceStart: [18, 8, 30, 'seconds a rider waits at the start'],
+    patienceMin: [9, 4, 20, 'least seconds a rider waits'],
+  });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
   const ready = new Ready({ eat: false });                             // nobody turns up until the first tap
-  let lift, waiting, riders, score, lives, t, spawn, dwell, storm, mood;
+  let lift, waiting, riders, score, lives, t, spawn, dwell, storm;
+  function exchange() {   // riders alight and waiters board at the lift's floor; safe to call every frame at rest
+    const out = riders.filter(r => r.to === lift.at); riders = riders.filter(r => r.to !== lift.at);
+    if (out.length) { score += out.length; api.score(score); haptic('success'); sfx(660, .1, 'square', .04, 200); feel.juice.pop(SX + SW + 14, lift.y - 10, `+${out.length}`, { color: P[0], size: 6 }); }
+    const here = waiting.filter(w => w.f === lift.at);
+    for (const w of here) { if (riders.length >= CAP) break; riders.push(w); waiting.splice(waiting.indexOf(w), 1); }
+  }
   return {
     reset() { lift = { y: fy(0), to: 0, at: 0 }; waiting = []; riders = []; score = 0; lives = 3; t = 0; spawn = .5; dwell = 0; storm = []; feel.clear(); ready.reset(); },
     fx(dt) { feel.update(dt); },
@@ -22,20 +35,17 @@ function make(api) {
       feel.update(dt); if (!ready.update(dt)) return;
       t += dt; spawn -= dt;
       if (spawn <= 0) {
-        spawn = Math.max(1.1, 3 - t / 40) * rnd(.7, 1.3);
+        spawn = Math.max(F.spawnMin, F.spawnStart - t / 40) * rnd(.7, 1.3);
         const from = Math.random() * FLOORS | 0; let to = Math.random() * (FLOORS - 1) | 0; if (to >= from) to++;
-        if (waiting.filter(w => w.f === from).length < 4) waiting.push({ f: from, to, wait: 0, max: Math.max(9, 18 - t / 15) });
-      }
-      const ty = fy(lift.to), d = ty - lift.y;
-      if (Math.abs(d) > .5) { lift.y += clamp(d, -60 * dt, 60 * dt); dwell = 0; }
-      else if (lift.y !== ty) {
-        lift.y = ty; lift.at = lift.to; dwell = .4; sfx(880, .05, 'square', .03); haptic('light');
-        const out = riders.filter(r => r.to === lift.at); riders = riders.filter(r => r.to !== lift.at);
-        if (out.length) { score += out.length; api.score(score); haptic('success'); sfx(660, .1, 'square', .04, 200); feel.juice.pop(SX + SW + 14, lift.y - 10, `+${out.length}`, { color: P[0], size: 6 }); }
-        const here = waiting.filter(w => w.f === lift.at);
-        for (const w of here) { if (riders.length >= CAP) break; riders.push(w); waiting.splice(waiting.indexOf(w), 1); }
+        if (waiting.filter(w => w.f === from).length < 4) waiting.push({ f: from, to, wait: 0, max: Math.max(F.patienceMin, F.patienceStart - t / 15) });
       }
       if (dwell > 0) dwell -= dt;
+      const ty = fy(lift.to), d = ty - lift.y;
+      if (Math.abs(d) > .5) { if (dwell <= 0) lift.y += clamp(d, -F.liftSpeed * dt, F.liftSpeed * dt); }
+      else if (lift.y !== ty) {
+        lift.y = ty; lift.at = lift.to; dwell = .4; sfx(880, .05, 'square', .03); haptic('light');
+        exchange();
+      } else exchange();   // at rest: a waiter who spawns at this floor can board without the lift leaving first
       for (const w of waiting) w.wait += dt;
       for (const w of waiting.filter(w => w.wait > w.max)) {
         waiting.splice(waiting.indexOf(w), 1); lives--; storm.push({ f: w.f, x: SX - 10, l: 1.2 }); haptic('error'); sfx(150, .25, 'square', .05, -40); feel.juice.shake(4);
@@ -75,7 +85,7 @@ function make(api) {
 }
 
 export default {
-  id: 'lift-operator', title: 'Lift Operator', tag: 'Pocket · Strategy', retro: true, w: W, h: H, pal: 'mint', goal: 30,
-  hint: 'Tap a floor to send the lift there. People show the floor they want above their heads. Four riders at a time. Three people storming off ends your shift.',
+  id: 'lift-operator', title: 'Lift Operator', tag: 'Pocket · Strategy', retro: true, w: W, h: H, pal: 'mint', goal: 30, music: 'calm',
+  hint: 'Tap a floor to send the lift there and carry up to four riders to the floor shown above their heads before they storm off.',
   make,
 };

@@ -5,7 +5,8 @@ import gs from '../gamescroll.js';
 const { Feel } = gs.effects, { Ready } = gs.rounds, { text, sprite } = gs.pixel, { sounds, sfx } = gs.sound;
 const { haptic } = gs.device, { TileMap } = gs.tiles, { Ghost } = gs.replay, { clamp } = gs.util, { mix } = gs.tick;
 
-const W = 176, H = 176, TS = 16, OY = 16, COLS = 11, ROWS = 9, LOOP = 8, MAXE = 3, SPEED = 52;
+const W = 176, H = 176, TS = 16, OY = 16, COLS = 11, ROWS = 9, MAXE = 3;
+const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 // '#' wall, P start, E exit, a/b/c plates, A/B/C doors (a door opens while EVERY plate of its letter is held)
 const ROOMS = [
   ['###########', '#.........#', '#.P.....a.#', '#.........#', '#####A#####', '#.........#', '#....E....#', '#.........#', '###########'],
@@ -42,9 +43,16 @@ const HERO = { o: '#201838', h: '#f8a838', f: '#f8d8b0', k: '#201838', b: '#3878
 const ECHO = { o: '#58389880', h: '#c890f8a0', f: '#e8d0f8a0', k: '#58389880', b: '#9858e8a0' };
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    loopSecs: [8, 3, 20, .5, 'seconds each loop (and each echo recording) lasts'],
+    speed: [52, 20, 120, 2, 'how fast you and your echoes walk, px/s'],
+    startTime: [70, 20, 300, 5, 'seconds on the clock at the start'],
+    roomTime: [20, 0, 60, 1, 'seconds added for each room solved'],
+  });
   const feel = new Feel({ pixel: true }), ready = new Ready({ eat: false, text: 'TAP TO WALK' });
   const hero = ART.map(a => sprite(a, HERO)), ghost = ART.map(a => sprite(a, ECHO));
   let map, room, start, exit, plates, doors, p, goal, rec, echoes, loopT, time, score, solved, rewind, t, roomN, pressed, flash;
+  let wpCache = null, wpKey = '', goalReach = true;
 
   function load(n) {
     roomN = n; const idx = n < ROOMS.length ? n : 2 + (n - ROOMS.length) % (ROOMS.length - 2);
@@ -59,7 +67,7 @@ function make(api) {
   }
   function restartLoop() {
     p = { x: start.x, y: start.y, w: 10, h: 10, was: [start.x, start.y], face: 1, step: 0, safe: [start.x, start.y] };
-    goal = null; rec = new Ghost({ every: 1 / 30 }); loopT = 0; pressed = '';
+    goal = null; rec = new Ghost({ every: 1 / 30 }); loopT = 0; pressed = ''; wpKey = ''; wpCache = null; goalReach = true;
   }
   function endLoop() {
     rec.record(0, p.x, p.y);
@@ -68,30 +76,41 @@ function make(api) {
     sfx(900, .35, 'sawtooth', .05, -700); haptic('medium');
   }
   const tileOf = (x, y) => [Math.floor(x / TS), Math.floor(y / TS)];
-  const bodies = () => { const out = [[p.x, p.y]]; for (const e of echoes) { const s = e.at(loopT); if (s) out.push([s.x, s.y]); } return out; };
+  function onTile(tx, ty) {
+    if (Math.floor(p.x / TS) === tx && Math.floor(p.y / TS) === ty) return true;
+    for (const e of echoes) { const s = e.at(loopT); if (s && Math.floor(s.x / TS) === tx && Math.floor(s.y / TS) === ty) return true; }
+    return false;
+  }
 
-  // the next spot to head for: breadth-first over open tiles, to the goal tile or the open tile nearest it
+  // the next spot to head for: breadth-first over open tiles, to the goal tile or the open tile nearest it.
+  // Cached: recomputed only when the hero or goal changes tile or a door flips, not every tick.
   function waypoint() {
     const [sx, sy] = tileOf(p.x, p.y), [gx, gy] = tileOf(goal.x, goal.y);
-    if (sx === gx && sy === gy) return [goal.x, goal.y];
+    if (sx === gx && sy === gy) { goalReach = true; return [goal.x, goal.y]; }
+    let mask = 0; for (let i = 0; i < doors.length; i++) if (doors[i].open) mask |= 1 << i;
+    const key = sx + ',' + sy + '>' + gx + ',' + gy + ':' + mask;
+    if (key === wpKey && wpCache) return wpCache;
+    wpKey = key;
     const prev = new Map([[sy * COLS + sx, -1]]), q = [sy * COLS + sx];
     let best = q[0], bd = Math.abs(sx - gx) + Math.abs(sy - gy);
     for (let i = 0; i < q.length; i++) {
       const cx = q[i] % COLS, cy = q[i] / COLS | 0;
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (const [dx, dy] of DIRS) {
         const nx = cx + dx, ny = cy + dy, k = ny * COLS + nx;
         if (!map.inside(nx, ny) || map.solid(nx, ny) || prev.has(k)) continue;
         prev.set(k, q[i]); q.push(k);
         const d = Math.abs(nx - gx) + Math.abs(ny - gy); if (d < bd) { bd = d; best = k; }
       }
     }
-    if (best === q[0]) return [(sx + .5) * TS, (sy + .5) * TS];
+    goalReach = bd === 0;
+    if (best === q[0]) { wpCache = [(sx + .5) * TS, (sy + .5) * TS]; return wpCache; }
     let k = best; while (prev.get(k) !== q[0]) k = prev.get(k);
-    return [(k % COLS + .5) * TS, ((k / COLS | 0) + .5) * TS];
+    wpCache = [(k % COLS + .5) * TS, ((k / COLS | 0) + .5) * TS];
+    return wpCache;
   }
 
   return {
-    reset() { score = 0; time = 70; t = 0; rewind = 0; flash = 0; load(0); feel.clear(); ready.reset(); },
+    reset() { score = 0; time = K.startTime; t = 0; rewind = 0; flash = 0; wpKey = ''; wpCache = null; load(0); feel.clear(); ready.reset(); },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       p.was = [p.x, p.y]; flash = Math.max(0, flash - dt * 3);
@@ -106,7 +125,7 @@ function make(api) {
       if (goal) {
         const [wx, wy] = waypoint(), dx = wx - p.x, dy = wy - p.y, d = Math.hypot(dx, dy);
         if (d > .6) {
-          const m = Math.min(d, SPEED * dt);
+          const m = Math.min(d, K.speed * dt);
           p.onGround = false; map.move(p, dx / d * m, dy / d * m, { stepUp: 0, stepDown: 0 });
           if (Math.abs(dx) > .5) p.face = Math.sign(dx);
           p.step += dt; if (p.step > .26) { p.step = 0; sounds.step(1.3); }
@@ -114,9 +133,8 @@ function make(api) {
       }
       rec.record(dt, p.x, p.y);
       // plates and doors
-      const bs = bodies();
       let now = '';
-      for (const pl of plates) { pl.on = bs.some(([x, y]) => Math.floor(x / TS) === pl.tx && Math.floor(y / TS) === pl.ty); if (pl.on) now += pl.tx + ',' + pl.ty + ';'; }
+      for (const pl of plates) { pl.on = onTile(pl.tx, pl.ty); if (pl.on) now += pl.tx + ',' + pl.ty + ';'; }
       if (now.length > pressed.length) sfx(240, .05, 'square', .04, 120);
       pressed = now;
       for (const d of doors) {
@@ -134,11 +152,11 @@ function make(api) {
       // the exit
       if (ptx === exit.tx && pty === exit.ty) {
         const pts = 10 + 5 * (MAXE - echoes.length);
-        score += pts; api.score(score); time += 20; solved = 1.1; goal = null;
+        score += pts; api.score(score); time += K.roomTime; solved = 1.1; goal = null;
         feel.win(p.x, p.y + OY); feel.score(p.x, p.y + OY - 10, pts, { color: '#f8d838' }); haptic('success');
         return;
       }
-      if (loopT >= LOOP) endLoop();
+      if (loopT >= K.loopSecs) endLoop();
     },
     draw(c) {
       c.fillStyle = '#181028'; c.fillRect(0, 0, W, H);
@@ -175,7 +193,7 @@ function make(api) {
         ghost[s.done ? 0 : (t * 8 | 0) % 2].draw(c, Math.round(s.x - 4), Math.round(s.y - 7));
         text(c, String(i + 1), Math.round(s.x), Math.round(s.y - 13), { font: 'tiny', align: 'center', color: '#c890f8' });
       });
-      if (goal && goal.show) { c.fillStyle = '#f8f8f8'; const gx = Math.round(goal.x), gy = Math.round(goal.y); c.fillRect(gx - 2, gy, 5, 1); c.fillRect(gx, gy - 2, 1, 5); }
+      if (goal && goal.show) { c.fillStyle = goalReach ? '#f8f8f8' : '#f85878'; const gx = Math.round(goal.x), gy = Math.round(goal.y); c.fillRect(gx - 2, gy, 5, 1); c.fillRect(gx, gy - 2, 1, 5); }
       const hx = Math.round(mix(p.was[0], p.x)), hy = Math.round(mix(p.was[1], p.y));
       hero[goal ? (t * 8 | 0) % 2 : 0].draw(c, hx - 4, hy - 7, { flip: p.face < 0 });
       if (room < 2 && roomN < 2 && !solved) { const tip = TIPS[room][echoes.length ? 1 : 0]; text(c, tip, W / 2, room === 0 ? 4 * TS + 20 : 6 * TS + 4, { align: 'center', color: '#f8f8f8', outline: '#181028' }); }
@@ -190,7 +208,7 @@ function make(api) {
       c.fillStyle = '#5a3888'; c.fillRect(2, by + 1, 40, 14); c.fillRect(134, by + 1, 40, 14);
       text(c, 'RESET', 22, by + 5, { align: 'center', color: '#f8f8f8' });
       text(c, 'REWIND', 154, by + 5, { align: 'center', color: '#f8f8f8' });
-      const k = solved ? 1 : clamp(loopT / LOOP, 0, 1);
+      const k = solved ? 1 : clamp(loopT / K.loopSecs, 0, 1);
       c.fillStyle = '#2a2448'; c.fillRect(48, by + 9, 80, 4); c.fillStyle = k > .8 ? '#f85878' : '#c890f8'; c.fillRect(48, by + 9, Math.round(80 * (1 - k)), 4);
       for (let i = 0; i < MAXE; i++) { c.fillStyle = i < echoes.length ? '#c890f8' : '#3a3260'; c.fillRect(74 + i * 10, by + 2, 7, 5); }
       ready.draw(c, W, H, { pixel: true, color: '#f8f8f8', y: OY + 3 * TS + 8 });
@@ -211,7 +229,7 @@ function make(api) {
     key(k, d) {
       if (!d || !map) return; ready.go();
       const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[k];
-      if (dir && !solved) { const [tx, ty] = tileOf(p.x, p.y); goal = { x: (tx + dir[0] + .5) * TS, y: (ty + dir[1] + .5) * TS, held: false, show: false }; }
+      if (dir && !solved && rewind <= 0) { const [tx, ty] = tileOf(p.x, p.y); goal = { x: (tx + dir[0] + .5) * TS, y: (ty + dir[1] + .5) * TS, held: false, show: false }; }
       if (k === ' ' && loopT > .3 && !solved && rewind <= 0) endLoop();
     },
   };
@@ -227,7 +245,7 @@ export default {
   tick: 60,
   music: 'puzzle',
   goal: 60,
-  hint: 'Hold and drag (or tap) to walk. Each loop rewinds and your last run replays as an echo that holds plates down, so doors open for you.',
+  hint: 'Hold and drag (or tap) to walk, and let each loop rewind into an echo that holds plates down so doors open for you.',
   creator: 'Noctizzle',
   make,
 };

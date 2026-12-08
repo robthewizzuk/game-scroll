@@ -1,6 +1,7 @@
-// Checks the location api's privacy rules in the real app (bundled build):
+// Checks the location api's privacy rules in the real app (bundled build), through
+// treasure-drop, the surviving location game:
 //  - before Play, a game gets the stand-in and the browser is never asked;
-//  - during a round it gets a position rounded to its declared level (coarse ≈ 1 km);
+//  - during a round it gets a position rounded to its declared level (precise ≈ 10 m);
 //  - after the round, or with location refused or switched off, it gets the stand-in again.
 // Usage: npm run build:bundled && node scripts/location-test.cjs
 const { chromium, devices } = require('playwright');
@@ -15,7 +16,7 @@ const HERE = { latitude: 51.507351, longitude: -0.127758, accuracy: 15 };   // s
     const p = await ctx.newPage(); const errs = [];
     p.on('pageerror', e => errs.push(e.message));
     await p.goto('http://localhost:4183/'); await p.waitForFunction(() => window.__gs, null, { timeout: 20000 }); await p.waitForTimeout(400);
-    await p.evaluate(() => __gs.only('street-lamps')); await p.waitForTimeout(200);
+    await p.evaluate(() => __gs.only('treasure-drop')); await p.waitForTimeout(200);
     return { ctx, p, errs };
   };
   const loc = p => p.evaluate(() => __gs.active.api.location());
@@ -28,12 +29,12 @@ const HERE = { latitude: 51.507351, longitude: -0.127758, accuracy: 15 };   // s
     check('ready screen says the game uses location', note, note);
     await p.evaluate(() => __gs.start());
     const during = await loc(p);
-    check('during a round: rounded to 0.01°', during.real === true && during.lat === 51.51 && during.lon === -0.13 && during.precision === 'coarse' && during.accuracy >= 1100, during);
+    check('during a round: rounded to 0.0001°', during.real === true && during.lat === 51.5074 && during.lon === -0.1278 && during.precision === 'precise' && during.accuracy >= 11, during);
     const seen = await p.evaluate(() => new Promise(r => { const out = []; const stop = __gs.active.api.watchLocation(x => out.push(x)); setTimeout(() => { stop(); r(out); }, 1500); }));
-    check('watchLocation: one rounded update while still', seen.length === 1 && seen[0].lat === 51.51, seen);
-    const lamps = await p.evaluate(() => new Promise(r => setTimeout(() => r(__gs.active.state), 600)));
-    check('Street Lamps plays with a real area', lamps === 'playing', lamps);
-    await p.evaluate(() => { const s = __gs.active; s.game.update(999); });   // time runs out -> api.over()
+    check('watchLocation: one rounded update while still', seen.length === 1 && seen[0].lat === 51.5074, seen);
+    const state = await p.evaluate(() => new Promise(r => setTimeout(() => r(__gs.active.state), 600)));
+    check('Treasure Drop plays with a real area', state === 'playing', state);
+    await p.evaluate(() => __gs.active.api.over());   // end the round, as the game itself would
     await p.waitForTimeout(100);
     const after = await loc(p);
     check('after the round: stand-in again', after.real === false && after.reason === 'not-playing', after);
@@ -46,7 +47,7 @@ const HERE = { latitude: 51.507351, longitude: -0.127758, accuracy: 15 };   // s
     const got = await loc(p);
     check('refused: stand-in with reason', got.real === false && got.lat === 0 && got.lon === 0 && (got.reason === 'denied' || got.reason === 'unavailable'), got);
     const st = await p.evaluate(() => new Promise(r => setTimeout(() => r(__gs.active.state), 600)));
-    check('Street Lamps still plays when refused', st === 'playing', st);
+    check('Treasure Drop still plays when refused', st === 'playing', st);
     check('no page errors', errs.length === 0, errs);
     await ctx.close(); }
 

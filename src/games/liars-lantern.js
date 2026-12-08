@@ -14,7 +14,7 @@ let W = 300, H = 460;
 const GOAL = 3, SEAT = 2.75;
 const NAMES = ['Pell', 'Odo', 'Wren', 'Tam', 'Isla', 'Bram', 'Nell', 'Jory', 'Mab', 'Cade', 'Fenn', 'Hob', 'Esme', 'Rook'];
 const CLOAKS = [{ name: 'red', col: '#c8473c' }, { name: 'blue', col: '#3f78c8' }, { name: 'green', col: '#4a9a52' }];
-const shuffle = list => { const o = [...list]; for (let i = o.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [o[i], o[j]] = [o[j], o[i]]; } return o; };
+const shuffle = gs.math.rng().shuffle;
 
 /* ----- the puzzle: statements, and whether one would be true if villager c were the Trickster ----- */
 const beside = (a, b, n) => a !== b && ((a - b + n) % n === 1 || (b - a + n) % n === 1);
@@ -32,8 +32,19 @@ function holds(st, i, c, V) {
     default: return n % 2 === 0 && c === (i + n / 2) % n;           // 'across'
   }
 }
-const words = (st, V) => ({ next: 'The Trickster sits beside me', notnext: 'The Trickster is not beside me', is: `It is ${V[st[1]]?.name}!`, not: `${V[st[1]]?.name} is honest`, cloak: `The Trickster wears ${CLOAKS[st[1]]?.name}`,
-  notcloak: `The Trickster does not wear ${CLOAKS[st[1]]?.name}`, hat: 'The Trickster wears a hat', nohat: 'The Trickster has no hat', across: 'The Trickster sits across from me' })[st[0]];
+function words(st, V) {
+  switch (st[0]) {
+    case 'next': return 'The Trickster sits beside me';
+    case 'notnext': return 'The Trickster is not beside me';
+    case 'is': return `It is ${V[st[1]]?.name}!`;
+    case 'not': return `${V[st[1]]?.name} is honest`;
+    case 'cloak': return `The Trickster wears ${CLOAKS[st[1]]?.name}`;
+    case 'notcloak': return `The Trickster does not wear ${CLOAKS[st[1]]?.name}`;
+    case 'hat': return 'The Trickster wears a hat';
+    case 'nohat': return 'The Trickster has no hat';
+    default: return 'The Trickster sits across from me';
+  }
+}
 // who could still be the Trickster, going by the statements of the villagers in `heard`
 const suspects = (V, heard) => V.map((_, c) => c).filter(c => heard.every(i => holds(V[i].st, i, c, V) === (i !== c)));
 function subsets(n, k) { const out = []; (function go(from, set) { if (set.length === k) return out.push(set); for (let i = from; i < n; i++) go(i + 1, [...set, i]); })(0, []); return out; }
@@ -58,10 +69,14 @@ function deal(n, oil) {                                             // a table w
     if (fair > bestFair) { bestFair = fair; best = { V, x }; }
     if (fair >= .4 && fair <= .85) break;
   }
-  return best;
+  return best || deal(n, oil);   // no unique table in 400 tries: retry rather than crash on null
 }
 
 function make(api) {
+  const F = gs.tweak('Feel', {
+    livesStart: [3, 1, 5, 1, 'lives at the start of a run'],
+    bubbleSeconds: [3.4, 1.5, 6, 0.1, 'seconds a heard statement stays highlighted'],
+  });
   let T, V, x, figs, oil, lives, score, round, state, accusing, notes, bubble, stuff, lamp, pick3d, sel;
 
   function setup() {
@@ -109,7 +124,7 @@ function make(api) {
       if (oil <= 0) { haptic('warning'); return T.say('The lantern is dry: tap Accuse and name someone'); }
       oil--; v.asked = true; notes.push(i); sounds.flip(); haptic('light');
     } else sounds.tick();
-    bubble = { i, t: 3.4 }; sel.visible = true; sel.position.set(f.p.x, .03, f.p.z); T.hop(f.g, { y: 0 }, { h: .2, time: .2, sound: false });
+    bubble = { i, t: F.bubbleSeconds }; sel.visible = true; sel.position.set(f.p.x, .03, f.p.z); T.hop(f.g, { y: 0 }, { h: .2, time: .2, sound: false });
   }
   async function accuse(i) {
     state = 'busy'; accusing = false; bubble = null; sel.visible = false;
@@ -120,9 +135,10 @@ function make(api) {
       T.say(`${v.name} was the Trickster!`); await T.wait(.9);
       T.puff({ x: f.p.x, y: .8, z: f.p.z }, { col: '#ff8a5a', glow: true, n: 24, speed: 2.4, up: 2, size: .22 });
       f.g.remove(f.body); f.body.position.copy(f.g.position); T.board.add(f.body); f.g.visible = false; await T.crumble(f.body, { pieces: 10, push: 3.2 });
+      if (score >= GOAL) { state = 'done'; api.win(); await T.wait(.9); api.clearSave(); T.stop(); return api.over(); }
       round++; await T.wait(.9); table(false); await T.wait(.9); state = 'you'; keep();
     } else {
-      lives--; v.cleared = true; f.mark.visible = true; sounds.thud(1.3); haptic('error'); T.shake(.4);
+      lives--; v.cleared = true; f.mark.visible = true; sounds.thud(1.3); haptic('error'); T.shake(.4); keep();
       T.say(`${v.name} is honest. The Trickster smiles`);
       if (lives <= 0) {
         state = 'done'; await T.wait(1); const t = figs[x]; t.e.material = stuff.bad; sel.visible = true; sel.position.set(t.p.x, .03, t.p.z); await T.hop(t.g, { y: 0 }, { h: .6, time: .35, sound: false }); T.say(`It was ${V[x].name} all along`, 3);
@@ -136,8 +152,8 @@ function make(api) {
     reset() {
       if (!T) setup();
       T.reset();
-      const v = api.load(null), ok = v && Number.isInteger(v.r) && v.r >= 0 && v.r < 500 && Number.isInteger(v.h) && v.h >= 1 && v.h <= 3 && Number.isInteger(v.s) && v.s >= 0;
-      round = ok ? v.r : 0; lives = ok ? v.h : 3; score = ok ? v.s : 0; state = 'you';
+      const v = api.load(null), ok = v && Number.isInteger(v.r) && v.r >= 0 && v.r < 500 && Number.isInteger(v.h) && v.h >= 1 && v.h <= 5 && Number.isInteger(v.s) && v.s >= 0;
+      round = ok ? v.r : 0; lives = ok ? v.h : F.livesStart; score = ok ? v.s : 0; state = 'you';
       table(true); if (score) api.score(score);
     },
     resize(w, h) { W = w; H = h; },
@@ -201,7 +217,7 @@ export default {
   retro: true, era: 'board', pal: 'grape', music: { mood: 'tense', vol: .45 },
   w: 300, h: 460, maxW: 600, maxH: 680,
   goal: GOAL,
-  hint: 'One villager is the Trickster, who always lies; the rest tell the truth. Tap a villager to hear them (each costs lamp oil), then tap Accuse and name the liar. Unmask 3 Tricksters to win; a wrong guess costs a life.',
+  hint: 'Tap villagers to hear them (each costs oil), then Accuse the one who always lies — unmask 3 to win.',
   creator: 'Game Scroll',
   make,
 };

@@ -7,12 +7,14 @@ const { text } = gs.pixel;
 const { haptic } = gs.device;
 const { sfx, notes } = gs.sound;
 const { clamp, rnd } = gs.util;
+const { Stroke } = gs.strokes;
 
 let W = 176, H = 224;
 
 function make(api) {
   const feel = new Feel({ pixel: true });
-  let critters, pts, spin, rope, score, misses, t, spawn, msg, ml, held;
+  const K = gs.tweak('Feel', { fullSpin: [2, .5, 5, 'turns per second of circling for the widest loop'], flight: [.4, .15, 1, 'seconds the rope flies before it lands'], loopBase: [8, 3, 16, 'loop radius with no spin'], loopGain: [16, 4, 32, 'extra loop radius at full spin'] });
+  let critters, stroke, spin, spinT0, rope, score, misses, t, spawn, msg, ml, held;
   const FIELD = 30;
 
   function addCritter() {
@@ -20,10 +22,12 @@ function make(api) {
     const sp = rnd(22, 34) + Math.min(30, t * .5);
     critters.push({ x: left ? -10 : W + 10, y: rnd(FIELD + 14, H - 60), vx: (left ? 1 : -1) * sp * (kind === 'gold' ? 1.5 : 1), kind, ph: Math.random() * 6, hop: 0 });
   }
-  const centre = () => { let x = 0, y = 0; for (const p of pts) { x += p.x; y += p.y; } return { x: x / pts.length, y: y / pts.length }; };
+  const centre = () => { const b = stroke.bounds; return { x: b.cx, y: b.cy }; };
+  // spin is a rate: turns drawn so far over the time taken, so fast circling throws wide and slow circling is precise
+  const spinNow = () => stroke ? clamp(Math.abs(stroke.turns) / Math.max(.2, t - spinT0) / K.fullSpin, 0, 1) : 0;
 
   return {
-    reset() { critters = []; pts = []; spin = 0; rope = null; score = 0; misses = 0; t = 0; spawn = .5; msg = ''; ml = 0; held = false; feel.clear(); },
+    reset() { critters = []; stroke = null; spin = 0; spinT0 = 0; rope = null; score = 0; misses = 0; t = 0; spawn = .5; msg = ''; ml = 0; held = false; feel.clear(); },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
@@ -31,9 +35,9 @@ function make(api) {
       spawn -= dt; if (spawn <= 0 && critters.length < 5) { addCritter(); spawn = rnd(.8, 1.8); }
       for (const k of critters) { k.x += k.vx * dt; k.ph += dt * 12; if (Math.random() < dt * .3) k.vx *= -1; }
       critters = critters.filter(k => k.x > -20 && k.x < W + 20 && !k.caught);
-      if (!held) spin = Math.max(0, spin - dt * .8);
+      if (held) spin = spinNow(); else spin = Math.max(0, spin - dt * .8);
       if (rope) {
-        rope.k += dt / .4;
+        rope.k += dt / K.flight;
         if (rope.k >= 1 && !rope.done) {
           rope.done = true; let got = null, bd = 1e9;
           for (const k of critters) { const d = Math.hypot(k.x - rope.x, k.y - rope.y); if (d < rope.r && d < bd) { bd = d; got = k; } }
@@ -67,8 +71,8 @@ function make(api) {
         }
       }
       // the swirl you're drawing and the loop that will drop there
-      if (held && pts.length > 4) {
-        const ce = centre(), r = Math.round(8 + spin * 16);
+      if (held && stroke && stroke.points.length > 4) {
+        const ce = centre(), r = Math.round(K.loopBase + spin * K.loopGain);
         c.fillStyle = '#f8f8f0'; for (let a = 0; a < 24; a++) if ((a + Math.floor(t * 20)) % 3) c.fillRect(Math.round(ce.x + Math.cos(a / 24 * 6.283) * r), Math.round(ce.y + Math.sin(a / 24 * 6.283) * r * .6), 1, 1);
       }
       // the rancher at the bottom
@@ -91,21 +95,19 @@ function make(api) {
       if (ml > 0) text(c, msg, W / 2, Math.max(16, Math.ceil(api.scoreArea().bottom) + 2), { align: 'center', color: '#683820' });
       else if (t < 6 && !score) text(c, 'CIRCLE YOUR FINGER, LET GO', W / 2, H - 46, { align: 'center', color: '#f8f8f0', outline: '#284028' });
     },
-    down(x, y) { held = true; pts = [{ x, y }]; spin = Math.max(spin, .05); },
+    down(x, y) { held = true; stroke = new Stroke().add(x, y); spinT0 = t; spin = 0; },
     move(x, y, pr) {
-      if (!pr || !held) return;
-      const prev = pts[pts.length - 1]; pts.push({ x, y }); if (pts.length > 24) pts.shift();
-      const ce = centre(), a0 = Math.atan2(prev.y - ce.y, prev.x - ce.x), a1 = Math.atan2(y - ce.y, x - ce.x);
-      let da = a1 - a0; if (da > Math.PI) da -= Math.PI * 2; if (da < -Math.PI) da += Math.PI * 2;
-      if (Math.hypot(x - ce.x, y - ce.y) > 5) spin = clamp(spin + Math.abs(da) * .05, 0, 1);
+      if (!pr || !held || !stroke) return;
+      stroke.add(x, y); spin = spinNow();
       if (Math.random() < .2) { sfx(300 + spin * 500, .03, 'triangle', .015); }
     },
     up() {
       if (!held) return; held = false;
-      if (rope || pts.length < 4 || spin < .1) { pts = []; return; }
+      spin = spinNow();
+      if (rope || !stroke || stroke.points.length < 4 || spin < .1) { stroke = null; return; }
       const ce = centre();
-      rope = { x: clamp(ce.x, 6, W - 6), y: clamp(ce.y, FIELD + 6, H - 40), r: 8 + spin * 16, k: 0 };
-      spin = 0; pts = []; sfx(500, .2, 'triangle', .03, -300); haptic('light');
+      rope = { x: clamp(ce.x, 6, W - 6), y: clamp(ce.y, FIELD + 6, H - 40), r: K.loopBase + spin * K.loopGain, k: 0 };
+      spin = 0; stroke = null; sfx(500, .2, 'triangle', .03, -300); haptic('light');
     },
   };
 }
@@ -117,7 +119,7 @@ export default {
   tag: 'Advance · Ranch',
   retro: true, era: 'advance', pal: 'grape',
   w: 176, h: 224, maxW: 240, maxH: 280,
-  goal: 15,
-  hint: 'Circle your finger over where the rope should land (faster makes a wider loop), then let go. Rope calves, skip skunks. Three misses and it is over.',
+  goal: 15, music: 'happy',
+  hint: 'Circle your finger where the rope should land — faster makes a wider loop — then let go to rope calves, not skunks.',
   make,
 };

@@ -10,6 +10,12 @@ const { HexMap } = gs.hex;
 let W = 360, H = 640;
 
 function make(api) {
+  const KN = gs.tweak('Feel', {
+    levelTime: [40, 15, 120, 1, 'seconds on level 1'],
+    timePerLevel: [4, 0, 20, 1, 'extra seconds per level'],
+    basePts: [3, 0, 20, 1, 'points for solving a level'],
+    sparePts: [2, 0, 10, 1, 'points per spare gear'],
+  });
   const feel = new Feel();
   let map, motor, target, need, gears, budget, level, score, time, t, banner, spin, jam, solved;
 
@@ -24,16 +30,17 @@ function make(api) {
     map.ox += dx; map.oy += dy;
     // a chord-free random walk from the motor gives a chain that works; its length sets the target's way
     const all = []; map.each(c => all.push(c));
-    for (let tries = 0; tries < 300; tries++) {
+    motor = target = null;
+    for (let want = Math.min(9, 3 + level); want >= 1 && !motor; want--)   // shorter chains until a walk succeeds: never solve() with no motor
+    for (let tries = 0; tries < 300 && !motor; tries++) {
       const start = all[Math.random() * all.length | 0], path = [start], used = new Set([key(start)]);
-      const want = Math.min(9, 3 + level);
       while (path.length < want + 2) {
         const cur = path[path.length - 1];
         const opts = map.neighbours(cur).filter(n => !used.has(key(n)) && map.neighbours(n).filter(m => used.has(key(m))).length === 1);
         if (!opts.length) break;
         const n = opts[Math.random() * opts.length | 0]; path.push(n); used.add(key(n));
       }
-      if (path.length < want + 2 || map.distance(path[0], path[path.length - 1]) < 3) continue;
+      if (path.length < want + 2 || map.distance(path[0], path[path.length - 1]) < Math.min(3, want)) continue;
       motor = path[0]; target = path[path.length - 1];
       const chain = path.length - 2; need = chain % 2 === 0 ? -1 : 1;   // motor turns +1 (clockwise)
       map.each(c => { c.data = {}; });
@@ -41,7 +48,7 @@ function make(api) {
       budget = chain + (level < 4 ? 2 : 1); break;
     }
     gears = new Set(); spin = new Map(); jam = false; solved = false;
-    time = 40 + level * 4;
+    time = KN.levelTime + level * KN.timePerLevel;
     banner = { txt: `Level ${level}`, sub: `${budget} gears`, l: 1.2 };
     solve();
   }
@@ -59,7 +66,7 @@ function make(api) {
     }
     const ts = spin.get(key(target));
     if (!jam && ts === need && !solved) {
-      solved = true; const left = budget - gears.size, pts = 3 + left * 2 + Math.floor(time / 10);
+      solved = true; const left = budget - gears.size, pts = KN.basePts + left * KN.sparePts + Math.floor(time / 10);
       score += pts; api.score(score); feel.win(target.x, target.y); notes('C5 E5 G5 C6:2', { len: .07 }); haptic('success');
       banner = { txt: 'Ticking!', sub: `+${pts}`, l: 1.6, next: true };
     } else if (jam) { haptic('error'); sfx(90, .2, 'sawtooth', .04); feel.juice.shake(5); }
@@ -78,11 +85,11 @@ function make(api) {
 
   return {
     reset() { level = 1; score = 0; t = 0; feel.clear(); build(); },
-    resize(w, h) { const dx = (w - W) / 2; W = w; H = h; if (map && dx) map.shift(dx, 0); },   // keep the board in the middle when the screen widens mid-round
+    resize(w, h) { const dx = (w - W) / 2, dy = (h - H) / 2; W = w; H = h; if (map && (dx || dy)) map.shift(dx, dy); },   // keep the board centred when the screen changes mid-round
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt;
-      if (banner) { banner.l -= dt; if (banner.l <= 0) { const b = banner; banner = null; if (b.over) return api.over(); if (b.next) { level++; build(); } } if (banner?.next || banner?.over) return; }
+      if (banner) { banner.l -= dt; if (banner.l <= 0) { const b = banner; banner = null; if (b.over) return api.over(); if (b.next) { level++; build(); } } if (banner) return; }   // clock waits behind any banner
       time -= dt;
       if (time <= 0) { feel.lose(); banner = { txt: 'Out of time', l: 1.4, over: true }; }
     },
@@ -102,8 +109,8 @@ function make(api) {
         else if (cell !== motor && cell !== target) { c.fillStyle = '#b39b74'; c.beginPath(); c.arc(cell.x, cell.y, 3, 0, 7); c.fill(); }
       });
       const rot = k => (spin.get(k) || 0) * (jam ? 0 : 1);
-      const jit = () => jam ? (Math.random() - .5) * 3 : 0;
-      for (const k of gears) { const [q, rr] = k.split(',').map(Number), cell = map.cell(q, rr); drawGear(c, cell.x + jit(), cell.y + jit(), r * .98, t * 2 * rot(k) * (k.length % 2 ? 1 : 1) + (cell.q + cell.r) * .35, spin.has(k) ? (jam ? '#c1121f' : '#8d99ae') : '#adb5bd'); }
+      const jit = () => jam ? Math.sin(t * 60) * 1.5 : 0;
+      for (const k of gears) { const [q, rr] = k.split(',').map(Number), cell = map.cell(q, rr); drawGear(c, cell.x + jit(), cell.y + jit(), r * .98, t * 2 * rot(k) + (cell.q + cell.r) * .35, spin.has(k) ? (jam ? '#c1121f' : '#8d99ae') : '#adb5bd'); }
       drawGear(c, motor.x, motor.y, r * .98, t * 2, '#e9c46a', 9);
       c.fillStyle = '#2b2d42'; c.font = '700 11px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText('MOTOR', motor.x, motor.y + r + 14);
       const ts = spin.get(key(target)) || 0;
@@ -135,7 +142,7 @@ export default {
   tag: 'Casual · Puzzle',
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
-  goal: 30,
-  hint: 'Tap pegs to lay a chain of gears from the motor to the brass wheel. Touching gears turn opposite ways; make the wheel spin the way its arrow shows.',
+  goal: 30, music: 'puzzle',
+  hint: 'Tap pegs to lay a chain of gears from the motor to the brass wheel, where touching gears turn opposite ways, and make the wheel spin the way its arrow shows.',
   make,
 };

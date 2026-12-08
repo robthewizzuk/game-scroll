@@ -5,13 +5,20 @@ import gs from '../gamescroll.js';
 const { Feel } = gs.effects;
 const { haptic } = gs.device;
 const { sfx, notes } = gs.sound;
+const { icon } = gs.icons;
 
 let W = 360, H = 640;
 const NUM = ['twelve', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven'];
 
 function make(api) {
   const feel = new Feel();
-  let mins, goal, card, kind, score, strikes, t, qt, qmax, banner, grab, round, lastStep;
+  const K = gs.tweak('Feel', {
+    qStart: [16, 8, 30, 'seconds for the first question'],
+    qMin: [7, 3, 15, 'least seconds per question late on'],
+    exactBand: [2, 0, 5, 'minutes off that still counts as on time'],
+    closeBand: [7, 3, 15, 'minutes off that still earns a point'],
+  });
+  let mins, goal, card, kind, score, strikes, t, qt, qmax, banner, grab, round, streak;
   const C = () => [W / 2, H * .5], R = () => Math.min(W * .4, H * .26);
   const fmt = m => { const h = Math.floor(m / 60) % 12 || 12, mm = m % 60; return `${h}:${String(mm).padStart(2, '0')}`; };
   function words(m) {
@@ -28,24 +35,24 @@ function make(api) {
     else if (k < .7) { kind = 'digital'; const pm = Math.random() < .5; card = `${String(Math.floor(goal / 60) + (pm ? 12 : 0)).padStart(2, '0')}:${String(goal % 60).padStart(2, '0')}`; }
     else { kind = 'sum'; const add = [10, 15, 20, 25, 35, 40, 45][Math.random() * 7 | 0]; const from = (goal - add + 720) % 720; card = `${add} minutes after ${fmt(from)}`; }
     mins = (goal + 180 + Math.random() * 300 | 0) % 720; mins -= mins % 5;
-    qmax = qt = Math.max(7, 16 - round * .4);
+    qmax = qt = Math.max(K.qMin, K.qStart - round * .4);
   }
   function set() {
     if (banner) return;
     let d = Math.abs(mins - goal) % 720; d = Math.min(d, 720 - d);
-    if (d <= 2) { const pts = 2 + Math.ceil(qt / qmax * 4) + (kind === 'words' ? 0 : 1); score += pts; api.score(score); feel.win(W / 2, H * .5); notes('E5 G5 C6', { len: .06 }); haptic('success'); banner = { txt: d === 0 ? 'Spot on!' : 'Right on time', sub: `+${pts}`, l: .9 }; }
-    else if (d <= 7) { score += 1; api.score(score); haptic('light'); sfx(600, .08, 'triangle', .04); banner = { txt: 'Close enough', sub: `it was ${fmt(goal)} · +1`, l: 1.2 }; }
-    else { strikes++; feel.hurt(W / 2, H * .5); haptic('error'); banner = { txt: 'Wrong time', sub: `it was ${fmt(goal)}`, l: 1.4, over: strikes >= 3 }; }
+    if (d <= K.exactBand) { streak = d === 0 ? streak + 1 : 0; const bonus = Math.max(0, streak - 1); const pts = 2 + Math.ceil(qt / qmax * 4) + (kind === 'words' ? 0 : 1) + bonus; score += pts; api.score(score); feel.win(W / 2, H * .5); notes('E5 G5 C6', { len: .06 }); haptic('success'); banner = { txt: d === 0 ? 'Spot on!' : 'Right on time', sub: bonus ? `+${pts} · exact streak ×${streak}` : `+${pts}`, l: .9 }; }
+    else if (d <= K.closeBand) { streak = 0; score += 1; api.score(score); haptic('light'); sfx(600, .08, 'triangle', .04); banner = { txt: 'Close enough', sub: `it was ${fmt(goal)} · +1`, l: 1.2 }; }
+    else { streak = 0; strikes++; feel.hurt(W / 2, H * .5); haptic('error'); banner = { txt: 'Wrong time', sub: `it was ${fmt(goal)}`, l: 1.4, over: strikes >= 3 }; }
   }
 
   return {
-    reset() { score = 0; strikes = 0; t = 0; round = 0; grab = false; banner = null; feel.clear(); newQ(); },
+    reset() { score = 0; strikes = 0; t = 0; round = 0; streak = 0; grab = false; banner = null; feel.clear(); newQ(); },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt;
       if (banner) { banner.l -= dt; if (banner.l <= 0) { const b = banner; banner = null; if (b.over) return api.over(); newQ(); } return; }
-      qt -= dt; if (qt <= 0) { strikes++; feel.hurt(W / 2, H * .5); haptic('error'); banner = { txt: 'Too slow', sub: `it was ${fmt(goal)}`, l: 1.4, over: strikes >= 3 }; }
+      qt -= dt; if (qt <= 0) { streak = 0; strikes++; feel.hurt(W / 2, H * .5); haptic('error'); banner = { txt: 'Too slow', sub: `it was ${fmt(goal)}`, l: 1.4, over: strikes >= 3 }; }
     },
     draw(c) {
       c.fillStyle = '#fef6e4'; c.fillRect(0, 0, W, H);
@@ -70,7 +77,7 @@ function make(api) {
       feel.end(c, W, H);
       // SET button
       const by = cy + r + 40; c.fillStyle = '#f582ae'; c.beginPath(); c.roundRect(W / 2 - 70, by, 140, 54, 27); c.fill(); c.fillStyle = '#fff'; c.textAlign = 'center'; c.font = '800 22px Rubik, sans-serif'; c.fillText('SET', W / 2, by + 35);
-      c.fillStyle = '#001858'; c.font = '700 18px Rubik, sans-serif'; c.textAlign = 'left'; c.fillText('⏰'.repeat(3 - strikes), 20, H - 24);
+      for (let i = 0; i < 3; i++) icon(c, 'alarm-clock', 32 + i * 26, H - 30, 20, { color: i < 3 - strikes ? '#001858' : '#00185822' });
       if (round === 1 && t < 5 && !banner) { c.textAlign = 'center'; c.fillStyle = '#8b8bab'; c.font = '600 14px Rubik, sans-serif'; c.fillText('Drag the long hand round, then tap SET', W / 2, cy + r + 120); }
       if (banner) { c.fillStyle = '#001858e8'; c.fillRect(0, H * .5 - 44, W, 88); c.fillStyle = '#fff'; c.textAlign = 'center'; c.font = '800 28px Rubik, sans-serif'; c.fillText(banner.txt, W / 2, H * .5 - 4); c.font = '600 16px Rubik, sans-serif'; c.fillText(banner.sub, W / 2, H * .5 + 26); }
     },
@@ -78,7 +85,7 @@ function make(api) {
       if (banner) return;
       const [cx, cy] = C(), r = R(), by = cy + r + 40;
       if (y > by - 6 && y < by + 60 && Math.abs(x - W / 2) < 80) return set();
-      if (Math.hypot(x - cx, y - cy) < r + 30) { grab = true; lastStep = null; this.move(x, y, true); }
+      if (Math.hypot(x - cx, y - cy) < r + 30) { grab = true; this.move(x, y, true); }
     },
     move(x, y, p) {
       if (!p || !grab || banner) return;
@@ -99,6 +106,7 @@ export default {
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 40,
+  music: 'puzzle',
   hint: 'Drag the long hand to set the clock to the time on the card, then tap SET. Faster is better. Three wrong sets and you are late.',
   make,
 };

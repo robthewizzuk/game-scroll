@@ -400,12 +400,17 @@ function setup() {
   matCache = { mint: new THREE.Color(MINT), red: new THREE.Color(RED), amber: new THREE.Color(AMBER), dull: new THREE.Color(DULL), gold: new THREE.Color(GOLD), sky: new THREE.Color(SKY) };
 }
 
-// word wrap for the memo panel
+// word wrap for the memo panel (cached: the same memo was re-split and re-measured every frame)
+let wrapKey = '', wrapVal = null;
 function wrap(c, text, maxW) {
+  const key = c.font + '|' + maxW + '|' + text;
+  if (key === wrapKey && wrapVal) return wrapVal;
   const out = []; let line = '';
   for (const w of text.split(' ')) { const t = line ? line + ' ' + w : w; if (c.measureText(t).width > maxW && line) { out.push(line); line = w; } else line = t; }
-  if (line) out.push(line); return out;
+  if (line) out.push(line);
+  wrapKey = key; wrapVal = out; return out;
 }
+const font = (wt, px) => `${wt} ${px}px Rubik, sans-serif`;
 // a line as written ("Bold. | Visionary. || Rectangular.") for the screen, and for speaking: parts with pauses
 const flat = s => s.replace(/\s*\|+\s*/g, ' ');
 function parts(s) {
@@ -418,11 +423,20 @@ function parts(s) {
 }
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    walkSpeed: [3.1, 1, 7, .1, 'how fast the walker walks, cells/s'],
+    startTime: [50, 10, 180, 5, 'seconds on the clock at Door 1'],
+    roomTime: [15, 0, 60, 1, 'seconds added for each door signed off'],
+    milestoneTime: [10, 0, 60, 1, 'extra seconds when a milestone plan is approved'],
+    payWait: [20, 0, 90, 1, 'seconds the paywalled door makes you wait instead of paying'],
+    doorWait: [.7, 0, 3, .1, 'seconds to give a door a moment to open before bonking into it'],
+  });
   const fx = new Juice(), keys = new Keys(), ready = new Ready({ eat: false });   // the clock waits for the first touch, which also acts
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), tmp = new THREE.Vector3();
   let room, roomKey, idx, grid, nav, doors, P, B, items, score, time, t, roomT, hasKey, gemsGot, payT, scrub, qa, wedge,
     memo, memoT, quip, quipT, quipWho, quipTag, stamp, stampT, fade, leaving, nextT, path, waitT, bonkT, humT, langPick, ended, ptr, warnT, camLook,
     prog, voice, idleT, counts, plates, slab, riddle, anim, ui, beat, exec, film, fin, endT, banner, startAt, bonks, lowSaid;
+  let showMemo = false, lastDt = 1 / 60;   // shared by update (the clock pauses on it) and draw (the memo box)
 
   const cellAt = (cx, cy) => (cx < 0 || cy < 0 || cx >= COLS || cy >= ROWS) ? '#' : grid[cy][cx];
   const doorAt = (cx, cy) => doors.find(d => d.cx === cx && d.cy === cy);
@@ -520,7 +534,7 @@ function make(api) {
   function loadRoom(key) {
     roomKey = key; room = ROOMS[key];
     grid = room.map.map(r => r.split(''));
-    doors = []; items = []; plates = []; slab = null; hasKey = false; gemsGot = 0; payT = 20; scrub = 0; humT = 0;
+    doors = []; items = []; plates = []; slab = null; hasKey = false; gemsGot = 0; payT = K.payWait; scrub = 0; humT = 0;
     qa = { side: 's', cross: 0, stood: 0, done: false, gag: 0 };
     riddle = { solved: false, q: '', right: -1 }; anim = { p: 0, take: 1 }; ui = { stage: 0, open: false };
     beat = { n: 0, last: -9, tick: -1 }; exec = { on: [true, false, true], done: false }; film = { take: 1, rolling: false, still: 0, cutT: 0 };
@@ -541,10 +555,12 @@ function make(api) {
     }
     let gi = 0, di = 0;
     langPick = null;
+    let locSpec = null;   // localisation choices for this load only: the shared room specs stay constants
     if (room.loc) {
       const pool = shuffle(LANGS.slice()).slice(0, 4);
       langPick = (Math.random() * 4) | 0;
-      'ABCD'.split('').forEach((L, i) => { room.doors[L].word = pool[i][1]; room.doors[L].lang = pool[i][0]; room.doors[L].real = i === langPick; });
+      locSpec = {};
+      'ABCD'.split('').forEach((L, i) => { locSpec[L] = { word: pool[i][1], lang: pool[i][0], real: i === langPick }; });
       langPick = pool[langPick][0];
     }
     for (let cy = 0; cy < ROWS; cy++) for (let cx = 0; cx < COLS; cx++) {
@@ -559,7 +575,8 @@ function make(api) {
       } else if (ch === 'o') { slab = { cx, cy, x: wx(cx), z: wz(cy), spin: 0 }; slabM.visible = true; grid[cy][cx] = '.'; }
       else if (/[A-Z]/.test(ch) && di < MAXD) {
         const spec = room.doors[ch] || { type: 'auto' };
-        const d = placeDoor(di++, ch, cx, cy, { ...spec, exit: ch === 'E' || spec.type === 'wing' || spec.type === 'clip' || (room.loc && spec.real) });
+        const loc = locSpec && locSpec[ch] ? locSpec[ch] : null;
+        const d = placeDoor(di++, ch, cx, cy, { ...spec, ...(loc || {}), exit: ch === 'E' || spec.type === 'wing' || spec.type === 'clip' || (room.loc && loc && loc.real) });
         if (room.dark) { d.type = 'auto'; d.hum = true; }
         doors.push(d);
       }
@@ -646,7 +663,7 @@ function make(api) {
     noise(.1 + n * .06, { vol: .07, from: 900, to: 300, filter: 'bandpass', q: 2 }); sounds.hit(.6); haptic('heavy'); fx.shake(3);
   }
   // steps the walker by (dx, dz); stops at walls and closed doors
-  function step(dx, dz) {
+  function step(dx, dz, dt = 1 / 60) {
     const l = Math.hypot(dx, dz); if (!l) return true;
     const lx = P.x + dx / l * .32, lz = P.z + dz / l * .32;
     const cx = cxOf(lx), cy = cyOf(lz);
@@ -654,7 +671,7 @@ function make(api) {
     if (blocked(cx, cy)) {
       const d = doorAt(cx, cy);
       if (d && d.type === 'merge' && d.wedged) return false;   // one is wedged: wait for the other
-      if (d && d.type !== 'paint' && (!locked(d) || d.type === 'staff') && waitT < .7) { waitT += 1 / 60; return false; }   // give it a moment to open
+      if (d && d.type !== 'paint' && (!locked(d) || d.type === 'staff') && waitT < K.doorWait) { waitT += dt; return false; }   // give it a moment to open (the caller's dt, so the grace is the same at any frame rate)
       if (d) bonk(d, d.type); else path = null;
       return false;
     }
@@ -784,7 +801,7 @@ function make(api) {
 
   // ---------- the camera ----------
   const EL = 1.02, fitPts = [[-1, 0, 1], [1, 0, 1], [-1, 1.5, -1], [1, 1.5, -1], [-1, 1.5, 1], [1, 1.5, 1]];
-  let fitD = 14, fitOff = 0, hudTop = 50;
+  let fitD = 14, fitOff = 0, hudTop = 50, fitKey = '';
   function aim(x, z, d) {
     v.cam.aspect = W / H; v.cam.updateProjectionMatrix();
     v.cam.position.set(x, Math.sin(EL) * d, z + fitOff + Math.cos(EL) * d); v.cam.lookAt(x, 0, z + fitOff); v.cam.updateMatrixWorld();
@@ -799,6 +816,10 @@ function make(api) {
     return { x0, x1, y0, y1 };
   }
   function fitCamera(x, z, hx, hz) {
+    // the fit only changes when the view target, HUD space or screen shape does: skip the ~170-projection search while they hold still
+    const key = Math.round(x * 20) + ',' + Math.round(z * 20) + ',' + Math.round(hudTop) + ',' + W + 'x' + H + ',' + Math.round(hx * 20) + ',' + Math.round(hz * 20);
+    if (key === fitKey) { aim(x, z, fitD); return; }
+    fitKey = key;
     const top = hudTop, bot = H - 6, side = 6;
     for (let pass = 0; pass < 2; pass++) {
       let lo = 3, hi = 60;
@@ -822,7 +843,7 @@ function make(api) {
     stamp = { dept: room.dept }; stampT = 1.6;
     sounds.win(); haptic('success'); fx.shake(4);
     if (roomKey === 'ship') return shipIt();
-    time = Math.min(99, time + 15);
+    time = Math.min(99, time + K.roomTime);
     const quick = roomT < 4 && ready.playing && !room.place && roomKey !== 'access' && roomKey !== 'cut';
     let done = room.done;
     if (roomKey === 'money' && gemsGot < 5) done = 'Thank you for waiting! | We noticed.';
@@ -840,7 +861,7 @@ function make(api) {
     const sec = brief(ms > 0 ? PLAN[ms - 1].done : '', 4.2);
     if (ms > 0) {   // the clock waits while the Chair minutes it
       prog.at = ms; prog.fail = ''; prog.failN = 0; saveProg();
-      time = Math.min(99, time + 10); banner = { text: PLAN[ms - 1].name.toUpperCase() + ' APPROVED', t: sec, len: sec };
+      time = Math.min(99, time + K.milestoneTime); banner = { text: PLAN[ms - 1].name.toUpperCase() + ' APPROVED', t: sec, len: sec };
       notes('C5 E5 G5 C6 E6', { len: .09, wave: 'triangle', vol: .05 });
     }
     fade = 1;
@@ -970,7 +991,7 @@ function make(api) {
       }
       if (d.type === 'loc' && d.cool && d.cupT <= 0 && Math.hypot(P.x - d.x, P.z - d.z) > 1.8) d.cool = false;
       // the server's door: what you see is where it was a second ago
-      if (d.type === 'lag') { d.hist.push([roomT, d.o]); while (d.hist.length > 1 && d.hist[1][0] <= roomT - 1) d.hist.shift(); d.vis = d.hist[0][0] <= roomT - 1 ? d.hist[0][1] : 0; }
+      if (d.type === 'lag') { const last = d.hist[d.hist.length - 1]; if (!last || roomT - last[0] >= .05) d.hist.push([roomT, d.o]); while (d.hist.length > 1 && d.hist[1][0] <= roomT - 1) d.hist.shift(); d.vis = d.hist[0][0] <= roomT - 1 ? d.hist[0][1] : 0; }
       // look
       if (d.type === 'cut' || d.type === 'paint') continue;
       if (d.type === 'hp') {   // it flinches when hit, and falls flat when beaten
@@ -1016,7 +1037,7 @@ function make(api) {
     else if (prog.runs) s = 'The committee has reconvened. | From the top.';
     else s = 'Welcome to the Hollowell Door Assurance Lab. | I am the Chair of the Door Committee. | Every department must sign off the door before it ships. || There are twenty-six departments.';
     if (prog.runs && days >= 2) s = 'You were away for ' + days + ' days. | The door did not notice. | I did. || ' + s;
-    else if (prog.failN >= 2 && ROOMS[prog.fail] && ALL.indexOf(prog.fail) === idx) s += ' ' + ROOMS[prog.fail].dept + ', again. | No judgement. || Some judgement.';
+    else if (prog.failN >= 2 && ROOMS[prog.fail]) s += ' ' + ROOMS[prog.fail].dept + ', again. | No judgement. || Some judgement.';   // every round restarts at Door 1, so the failed department is ahead of you again
     return s;
   }
 
@@ -1026,7 +1047,7 @@ function make(api) {
       const s = api.load(null) || {};
       prog = { at: Math.max(0, Math.min(PLAN.length - 1, s.at | 0)), runs: Math.max(0, s.runs | 0), shipped: Math.max(0, s.shipped | 0), fail: typeof s.fail === 'string' ? s.fail : '', failN: Math.max(0, s.failN | 0) };
       idx = 0;   // (every round from Door 1)
-      score = 0; time = 50; t = 0; ended = false; endT = 0; fin = null; ready.reset(); banner = null; lowSaid = false;
+      score = 0; time = K.startTime; t = 0; ended = false; endT = 0; fin = null; ready.reset(); banner = null; lowSaid = false; showMemo = false; fitKey = '';
       voice = { q: [], now: null, until: 0, pri: 0, hold: true }; counts = {};
       wedge = { state: idx > WEDGE_FROM ? 'hand' : 'none', issued: idx > WEDGE_FROM, t: 0, from: null, to: null, back: false };
       fade = 1; stamp = null; stampT = 0; quip = null; quipT = 0; quipWho = null; nextT = 0; warnT = 0;
@@ -1040,14 +1061,14 @@ function make(api) {
     snapshot() { return { room: roomKey, score, time, wedge: wedge.issued ? 'hand' : 'none', at: [P.x, P.z], done: !!(fin || ended) }; },
     restore(s) {
       if (!s || !ROOMS[s.room]) return;
-      score = s.score | 0; time = Number.isFinite(s.time) ? s.time : 50; idx = ALL.indexOf(s.room);
+      score = s.score | 0; time = Number.isFinite(s.time) ? s.time : K.startTime; idx = ALL.indexOf(s.room);
       const has = s.wedge === 'hand' || idx > WEDGE_FROM;
       wedge = { state: has ? 'hand' : 'none', issued: has, t: 0, from: null, to: null, back: false };
       ended = false; fin = null; voice.q.length = 0; quip = null; quipT = 0;
       loadRoom(s.room); brief(); api.score(score);
     },
     update(dt) {
-      dt = Math.min(dt, .05);
+      dt = Math.min(dt, .05); lastDt = dt;
       fx.update(dt); t += dt; roomT += dt; memoT += dt;
       // the lines waiting to be said, one at a time
       voice.hold = false;
@@ -1057,7 +1078,8 @@ function make(api) {
       fade = Math.max(0, fade - dt * 2.5);
       if (ended) { endT += dt; if (endT < 99 && ((endT > 2.4 && quiet()) || endT > 7)) { endT = 99; api.over(); } sparks.update(dt); return; }
       const started = ready.update(dt);
-      if (started && !banner) {
+      showMemo = !!memo && memoT >= 0 && memoT < memo.text.length / 60 + 3.5 && !(quipT > 0);
+      if (started && !banner && !showMemo) {   // the clock pauses while a room's memo is on screen: reading it is not playing
         time -= dt; idleT += dt;
         if (time < 10 && (warnT -= dt) <= 0) { warnT = 1; sounds.countdown && sounds.countdown(); }
         if (time < 10 && !lowSaid) { lowSaid = true; remark('low', { sec: 2 }); } else if (time > 14) lowSaid = false;
@@ -1067,18 +1089,18 @@ function make(api) {
       if (film.cutT > 0) film.cutT -= dt;
 
       // walking: path from taps, or the arrow keys
-      const k = keys.axis(), sp = 3.1 * dt;
+      const k = keys.axis(), sp = K.walkSpeed * dt;
       if (leaving) {
         P.x += leaving[0] * 2 * dt; P.z += leaving[1] * 2 * dt; P.face = Math.atan2(leaving[0], leaving[1]);
         nextT -= dt; fade = Math.min(1, fade + dt * 3.5);
         if (nextT <= -.35) { leaving = null; nextRoom(); }
       } else if (film.cutT > 0) { /* the director is talking */ }
-      else if (k.x || k.y) { path = null; step(k.x * sp, k.y * sp); }
+      else if (k.x || k.y) { path = null; step(k.x * sp, k.y * sp, dt); }
       else if (ptr && ptr.drag && (ptr.reT -= dt) <= 0) { ptr.reT = .15; const g = ground(ptr.x, ptr.y); if (g) goTo(g.x, g.z); }
       if (!leaving && path && path.length) {
         const tgt = path[0], dx = tgt.x - P.x, dz = tgt.z - P.z, l = Math.hypot(dx, dz);
-        if (l <= sp) { if (step(dx, dz)) path.shift(); }
-        else step(dx / l * sp, dz / l * sp);
+        if (l <= sp) { if (step(dx, dz, dt)) path.shift(); }
+        else step(dx / l * sp, dz / l * sp, dt);
         if (path && !path.length) path = null;
       }
       // items
@@ -1151,18 +1173,18 @@ function make(api) {
       // fitted between the HUD and the bottom edge at any shape
       const hx = Math.min(5.9, W / 2 / 30), hz = Math.min(4.9, (H - 60) / 2 / 26);
       const gx = Math.max(-(5.9 - hx), Math.min(5.9 - hx, P.x)), gz = Math.max(-(4.9 - hz), Math.min(4.9 - hz, P.z));
-      camLook.x += (gx - camLook.x) * .08; camLook.z += (gz - camLook.z) * .08;
+      const ck = 1 - Math.pow(.92, lastDt * 60);   // frame-rate independent version of the old .08-per-frame smoothing
+      camLook.x += (gx - camLook.x) * ck; camLook.z += (gz - camLook.z) * ck;
       // the memo box sits at the top: the room makes way for it, so no door hides under it
-      const memoLen = memo.text.length / 60 + 3.5, showMemo = memoT >= 0 && memoT < memoLen && !(quipT > 0);
+      const memoLen = memo.text.length / 60 + 3.5; showMemo = memoT >= 0 && memoT < memoLen && !(quipT > 0);
       c.font = '500 12px Rubik, sans-serif';
       const mw = Math.min(W - 24, 440), lines = showMemo || quipT > 0 ? wrap(c, showMemo ? memo.text : quip, mw - 20).slice(0, 7) : [];
       const tag = showMemo || quipWho;
       const bh = lines.length ? 10 + lines.length * 15 + (tag ? 12 : 0) : 0;
       // (room is kept for a short remark all the time, so the floor doesn't shift under a finger each time somebody speaks)
-      hudTop += (Math.max(H >= 380 ? 112 : 97, bh ? 34 + bh + 26 : 0) - hudTop) * .1;
+      hudTop += (Math.max(H >= 380 ? 112 : 97, bh ? 34 + bh + 26 : 0) - hudTop) * (1 - Math.pow(.9, lastDt * 60));
       fitCamera(camLook.x, camLook.z, hx, hz);
       fx.begin(c); v.render(c, W, H); fx.end(c, W, H);
-      const font = (wt, px) => `${wt} ${px}px Rubik, sans-serif`;
       const chip = (s, x, y, col, px = 10) => { c.font = font(700, px); const w = c.measureText(s).width + 12; c.fillStyle = '#0d1115cc'; c.fillRect(x - w / 2, y - px + 1, w, px + 5); c.fillStyle = col; c.fillText(s, x, y + 2); };
 
       // door labels, and what each department has bolted on
@@ -1333,7 +1355,7 @@ export default {
   retro: true, era: 'nextgen', pal: 'grape',
   w: 300, h: 300, maxW: 600, maxH: 420,
   goal: 6, scoreMax: 26, scoreRate: 1,
-  hint: 'Every department wants something different from the door: tap to walk, tap doors, and wedge the awkward ones open before the clock runs out. 26 doors to ship. Inspired by Liz England\'s essay "The Door Problem".',
+  hint: 'Tap to walk and tap doors (wedging the awkward ones open) so all 26 departments sign off the door before the clock runs out.',
   creator: 'Rob',
   make,
 };

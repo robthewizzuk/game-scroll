@@ -42,7 +42,7 @@ function make(api) {
     else r = total / 2;
     let claim = r;
     if (Math.random() < .5) {   // a near miss: off by one or two, by ten, or the digits swapped
-      const k = Math.random(), swap = r >= 10 && r % 10 !== (r / 10 | 0) % 10 ? +String(r).split('').reverse().join('') : null;
+      const k = Math.random(), s = String(r), swap = r >= 10 && s[s.length - 1] !== s[s.length - 2] ? +(s.slice(0, -2) + s[s.length - 1] + s[s.length - 2]) : null;
       claim = k < .5 ? r + [1, -1, 2, -2][Math.random() * 4 | 0] : k < .8 || swap == null ? r + (Math.random() < .5 ? 10 : -10) : swap;
       if (claim < 0 || claim === r) claim = r + 1;
     }
@@ -74,7 +74,7 @@ function make(api) {
     fly = { dir: 0, t: 0, label: card.label, claim: card.claim, ok: false };
     haptic('error'); sfx(140, .3, 'square', .05, -40); feel.juice.shake(4);
     if (lives <= 0) return api.over();
-    total = card.r; if (fog > 0) fog--; shown = fog > 0 ? null : total; deal();
+    total = card.r; sinceFog++; if (fog > 0) fog--; else if (sinceFog >= K.fogEvery) { fog = K.fogFor; sinceFog = 0; } shown = fog > 0 ? null : total; deal();
   }
 
   return {
@@ -120,7 +120,7 @@ function make(api) {
       if (msg) { c.fillStyle = P[0]; c.fillRect(40, 101, 80, 10); text(c, msg.txt, 80, 104, { color: P[3], align: 'center' }); }
       ready.draw(c, W, H, { pixel: true, color: P[0], y: 84 });
     },
-    down(x, y) { if (ready.go()) return; if (y > 64) answer(x < 80); },
+    down(x, y) { if (ready.go()) return; if (y >= 112) answer(x < 80); else feel.click(); },
     key(k, d) { if (!d || ready.go()) return; if (k === 'ArrowLeft' || k === 'y') answer(true); if (k === 'ArrowRight' || k === 'n') answer(false); },
   };
 }

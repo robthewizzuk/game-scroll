@@ -12,7 +12,8 @@ const { pbr, rbox } = gs.hd;
 const { Mesh, Group } = gs.THREE;
 
 let W = 300, H = 460;
-const N = 5, CELL = 1.34, BZ = -.55, ENT = 22, TOP = .08, MIDNIGHT = 10, GOAL = 4;
+const N = 5, CELL = 1.34, BZ = -.55, ENT = 22, TOP = .08, GOAL = 4;
+const BADRE = /blows out|dies|gutters|lose time/;
 const RELICS = ['silver bell', 'iron key', 'moon locket'];
 const PLAIN = ['Library', 'Parlour', 'Pantry', 'Gallery', 'Nursery', 'Study', 'Scullery', 'Music Room', 'Bedchamber', 'Linen Room', 'Trophy Room', 'Chapel', 'Conservatory', 'Wine Cellar'];
 const xy = i => [i % N, (i / N) | 0];
@@ -23,11 +24,11 @@ const around = i => { const [x, y] = xy(i), o = []; for (let dy = -1; dy <= 1; d
 
 function house(seed) {                                              // what's in each room, from a seed (so a kept game comes back the same)
   const R = rng(seed);
-  for (;;) {
+  for (let tries = 0; ; tries++) {
     const kinds = R.shuffle(['relic', 'relic', 'relic', 'draught', 'draught', 'draught', 'floor', 'floor', 'cup', 'cup', ...PLAIN.map(() => 'plain')]), names = R.shuffle(PLAIN);
     let k = 0, p = 0, n = 0;
     const rooms = Array.from({ length: N * N }, (_, i) => { if (i === ENT) return { kind: 'ent', name: 'Front Hall', up: true, look: 0 }; const kind = kinds[k++]; return { kind, name: kind === 'plain' ? names[p++] : kind === 'relic' ? 'Hidden Room' : kind === 'cup' ? 'Candle Cupboard' : kind === 'draught' ? 'Draughty Landing' : 'Rotten Floor', up: false, look: Math.floor(R() * 6), n: kind === 'relic' ? n++ : 0 }; });
-    if (beside(ENT).every(i => rooms[i].kind !== 'draught' && rooms[i].kind !== 'floor')) return rooms;
+    if (tries >= 200 || beside(ENT).every(i => rooms[i].kind !== 'draught' && rooms[i].kind !== 'floor')) return rooms;
   }
 }
 
@@ -60,7 +61,13 @@ function paintBack(c, S) {
 }
 
 function make(api) {
+  const TW = gs.tweak('Feel', {
+    midnight: [10, 4, 30, 1, 'steps before midnight wakes the ghost'],
+    candles: [3, 1, 4, 1, 'candles you start with'],
+    dice: [4, 2, 6, 1, 'die roll needed to survive a trap room'],
+  });
   let T, die, tiles, back, me, flame, ghost, gem, dots, here, rooms, seed, pos, ticks, candles, ghostAt, hunt, state, note, bad;
+  let tileGeo, tileBody;
 
   function setup() {
     T = new Table(api, { span: 9.6, room: 'attic', table: 'square', pitch: 60, look: [0, 0, .45], frame: [7.6, 9.5] });
@@ -76,12 +83,13 @@ function make(api) {
     here = ring('#ffe08a', { r: .42, w: .03, glow: .8 }); T.board.add(here);
   }
   function build() {                                                // a tile for every room: its picture underneath until it's turned over
-    for (const t of tiles || []) t.removeFromParent();
-    const body = pbr('#2a2632', { rough: .8 }), geo = rbox(1.22, .07, 1.22, .02);
+    for (const t of tiles || []) { t.traverse(o => { if (o.userData?.own) { o.geometry?.dispose?.(); o.material?.map?.dispose?.(); o.material?.dispose?.(); } }); t.removeFromParent(); }
+    tileGeo?.dispose?.(); tileBody?.dispose?.();
+    tileBody = pbr('#2a2632', { rough: .8 }); tileGeo = rbox(1.22, .07, 1.22, .02);
     tiles = rooms.map((r, i) => {
-      const g = new Group(), p = at(i), slabM = new Mesh(geo, body); slabM.receiveShadow = true; g.add(slabM);
+      const g = new Group(), p = at(i), slabM = new Mesh(tileGeo, tileBody); slabM.receiveShadow = true; g.add(slabM);
       const b = back.clone(); g.add(b);
-      const f = decal(1.18, 1.18, (c, S) => paintFace(c, S, r), { px: 128, lift: 0 }); f.rotation.x = Math.PI; f.position.y = -.037; g.add(f);
+      const f = decal(1.18, 1.18, (c, S) => paintFace(c, S, r), { px: 128, lift: 0 }); f.userData.own = 1; f.rotation.x = Math.PI; f.position.y = -.037; g.add(f);
       g.position.set(p.x, .04, p.z); g.rotation.x = r.up ? Math.PI : 0; T.board.add(g); return g;
     });
   }
@@ -108,21 +116,21 @@ function make(api) {
       api.score(found()); note = found() === 3 ? 'The last relic! Now back to the front door' : `You found the ${RELICS[r.n]}`;
     } else if (r.kind === 'cup') { candles = Math.min(4, candles + 1); sounds.clink(1.2); haptic('medium'); note = 'A cupboard with a spare candle'; }
     else if (r.kind === 'draught' || r.kind === 'floor') {
-      note = r.kind === 'draught' ? 'A cold draught! Roll 4 or more to shield the flame' : 'The floor gives! Roll 4 or more to keep your feet'; haptic('warning'); await T.wait(.7);
+      note = r.kind === 'draught' ? `A cold draught! Roll ${TW.dice} or more to shield the flame` : `The floor gives! Roll ${TW.dice} or more to keep your feet`; haptic('warning'); await T.wait(.7);
       const [v] = await die.roll();
-      if (v >= 4) { note = `A ${v}: safe`; sounds.chime(.6); }
+      if (v >= TW.dice) { note = `A ${v}: safe`; sounds.chime(.6); }
       else { T.shake(.5); sounds.thud(1.2); haptic('heavy'); if (r.kind === 'draught') { candles--; note = `A ${v}: a candle blows out`; } else { ticks += 3; note = `A ${v}: you lose time climbing out`; } }
       await T.wait(.7);
     } else note = `The ${r.name}`;
   }
   async function night() {                                          // the clock, and the ghost once it's up
     if (ghostAt < 0) {
-      if (ticks < MIDNIGHT) return;
+      if (ticks < TW.midnight) return;
       ghostAt = far(); hunt = 0; const p = at(ghostAt); ghost.visible = true; ghost.position.set(p.x, TOP + .2, p.z);
       sounds.gong(); T.shake(.5); haptic('heavy'); note = 'Midnight. Something wakes…'; await T.pop(ghost, { by: .5, time: .5 }); return;
     }
     hunt++;
-    for (let k = 0; k < (hunt % 2 ? 1 : 2) && ghostAt !== pos; k++) {
+    for (let k = 0, gs2 = Math.min(3, 1 + Math.floor(hunt / 5)); k < gs2 && ghostAt !== pos; k++) {
       const o = beside(ghostAt).filter(i => i !== ENT && dist(i, pos) < dist(ghostAt, pos)); if (!o.length) break;
       ghostAt = o[Math.floor(Math.random() * o.length)]; const p = at(ghostAt); await T.slide(ghost, { x: p.x, z: p.z }, { time: .24, sound: false });
     }
@@ -154,12 +162,13 @@ function make(api) {
       const v = api.load(null), ok = v && Number.isFinite(v.seed) && Number.isInteger(v.up) && v.up >= 0 && v.up < 2 ** 25 && [v.pos, v.ghost].every(n => Number.isInteger(n) && n >= -1 && n < 25) && v.pos >= 0 && Number.isInteger(v.ticks) && v.ticks >= 0 && v.ticks < 999 && Number.isInteger(v.candles) && v.candles >= 1 && v.candles <= 4;
       seed = ok ? v.seed : Math.floor(Math.random() * 1e9); rooms = house(seed);
       if (ok) rooms.forEach((r, i) => { if (Math.floor(v.up / 2 ** i) % 2) r.up = true; });
-      pos = ok && rooms[v.pos].up ? v.pos : ENT; ticks = ok ? v.ticks : 0; candles = ok ? v.candles : 3; ghostAt = ok && v.ghost !== pos && v.ghost !== ENT ? v.ghost : -1; hunt = ok ? v.hunt | 0 : 0;
-      if (ghostAt < 0 && ticks >= MIDNIGHT) ghostAt = far();
+      pos = ok && rooms[v.pos].up ? v.pos : ENT; ticks = ok ? v.ticks : 0; candles = ok ? v.candles : TW.candles; ghostAt = ok && v.ghost !== pos && v.ghost !== ENT ? v.ghost : -1; hunt = ok ? v.hunt | 0 : 0;
+      const respawned = ok && ghostAt < 0 && ticks >= TW.midnight;
+      if (respawned) ghostAt = far();
       state = 'you'; note = '';
       build(); const p = at(pos); me.position.set(p.x, TOP, p.z); flame.visible = true; gem.visible = false;
       ghost.visible = ghostAt >= 0; ghost.scale.setScalar(1); if (ghostAt >= 0) { const q = at(ghostAt); ghost.position.set(q.x, TOP + .2, q.z); }
-      die.park(0, { x: 0, z: 4.1 }); show(); if (found()) api.score(found());
+      die.park(0, { x: 0, z: 4.1 }); show(); if (respawned) keep(); if (found()) api.score(found());
     },
     resize(w, h) { W = w; H = h; },
     update(dt) {
@@ -172,9 +181,9 @@ function make(api) {
     },
     draw(c) {
       T.draw(c, W, H);
-      const left = MIDNIGHT - ticks;
+      const left = TW.midnight - ticks;
       const y = T.strip(c, W, [{ name: 'Candles', col: '#ffd88a', score: candles }, { name: 'Relics', col: '#f2c84a', score: `${found()}/3` }, ghostAt >= 0 ? { name: 'Ghost', col: '#ff5a48', score: '!' } : { name: 'Midnight', col: '#9aa6e0', score: Math.max(0, left) }], ghostAt >= 0 ? 2 : -1);
-      T.status(c, W, y, note || (state === 'you' ? (found() === 3 ? 'Get back to the front door' : 'Tap a room next to you') : ''), /blows out|dies|gutters|lose time/.test(note) ? '#ff9a8a' : '#fff');
+      T.status(c, W, y, note || (state === 'you' ? (found() === 3 ? 'Get back to the front door' : 'Tap a room next to you') : ''), BADRE.test(note) ? '#ff9a8a' : '#fff');
       if (!T.hidden) {                                              // how many relics lie round each room you've seen
         c.save(); c.font = '800 10px Rubik, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
         rooms.forEach((r, i) => {
@@ -208,7 +217,7 @@ export default {
   retro: true, era: 'board', pal: 'grape', music: { mood: 'spooky', vol: .5 },
   w: 300, h: 460, maxW: 600, maxH: 680,
   goal: GOAL,
-  hint: 'Tap a room beside you to step in and turn it over. Find the 3 relics (a number counts the relics in the rooms round it) and get back to the front door. Traps roll a die; at midnight a ghost hunts you and snuffs your candles.',
+  hint: 'Tap a room beside you to flip it: find 3 relics (numbers count relics round a room), survive trap dice and the midnight ghost, then return to the front door.',
   creator: 'Game Scroll',
   make,
 };

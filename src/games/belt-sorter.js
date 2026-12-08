@@ -15,6 +15,12 @@ const SHAPES = ['ROUND', 'BOX', 'TRI'];
 function make(api) {
   const feel = new Feel({ pixel: true });
   const ready = new Ready({ eat: false });                              // the belts start with the first touch
+  const K = gs.tweak('Feel', {
+    speed: [22, 10, 40, 'belt speed at the start of the shift'],
+    ramp: [.45, .1, 1, 'belt speed gained per second'],
+    spawn: [1.6, .8, 3, 'seconds between parcels at the start'],
+    swap: [18, 8, 30, 'seconds between bin label swaps at the start'],
+  });
   let items, bins, strikes, score, t, spawn, speed, swapT, grabbed, combo, flashBin;
   const laneX = l => Math.round(W * (l + .5) / 3), binY = () => H - 22;
 
@@ -31,15 +37,15 @@ function make(api) {
     update(dt) {
       feel.update(dt); if (!ready.update(dt) || feel.frozen) return;
       t += dt; spawn -= dt; swapT -= dt;
-      speed = 22 + t * .45;
-      if (spawn <= 0) { spawn = Math.max(.55, 1.6 - t / 50); items.push({ lane: Math.random() * 3 | 0, x: 0, y: -8, s: Math.random() * 3 | 0 }); items[items.length - 1].x = laneX(items[items.length - 1].lane); }
-      if (swapT <= 0) { swapT = Math.max(9, 18 - t / 15); const a = Math.random() * 3 | 0, b = (a + 1 + (Math.random() * 2 | 0)) % 3; [bins[a], bins[b]] = [bins[b], bins[a]]; sounds.powerup(); feel.juice.pop(W / 2, binY() - 16, 'BINS SWAPPED!', { color: R[0] }); haptic('warning'); flashBin = [1, 1, 1]; }
+      speed = K.speed + t * K.ramp;
+      if (spawn <= 0) { spawn = Math.max(.55, K.spawn - t / 50); items.push({ lane: Math.random() * 3 | 0, x: 0, y: -8, s: Math.random() * 3 | 0 }); items[items.length - 1].x = laneX(items[items.length - 1].lane); }
+      if (swapT <= 0) { swapT = Math.max(9, K.swap - t / 15); const a = Math.random() * 3 | 0, b = (a + 1 + (Math.random() * 2 | 0)) % 3; [bins[a], bins[b]] = [bins[b], bins[a]]; sounds.powerup(); feel.juice.pop(W / 2, binY() - 16, 'BINS SWAPPED!', { color: R[0] }); haptic('warning'); flashBin = [1, 1, 1]; }
       for (let i = 0; i < 3; i++) flashBin[i] = Math.max(0, flashBin[i] - dt);
       for (const it of items) {
         it.y += speed * dt;
         it.x += (laneX(it.lane) - it.x) * Math.min(1, dt * 14);
         if (it.y >= binY() - 4) {
-          it.done = true;
+          it.done = true; if (grabbed === it) grabbed = null;
           if (bins[it.lane] === it.s) { combo++; const pts = 1 + Math.floor(combo / 8); score += pts; api.score(score); feel.coin(Math.round(it.x), binY() - 6); if (combo % 8 === 0) feel.juice.pop(Math.round(it.x), binY() - 20, `x${1 + combo / 8}`, { color: R[0] }); }
           else { strikes++; combo = 0; flashBin[it.lane] = .6; feel.hurt(Math.round(it.x), binY() - 6); haptic('error'); if (strikes >= 3) { feel.lose(); api.over(); } }
         }
@@ -76,8 +82,8 @@ function make(api) {
       ready.go();
       // grab the parcel nearest the touch on that belt (forgiving)
       let best = null, bd = 30; for (const it of items) { const d = Math.hypot(it.x - x, (it.y - y) * .7); if (d < bd) { bd = d; best = it; } }
-      grabbed = best ? { it: best, x } : null;
-      if (best) { grabbed = best; best.gx = x; }
+      grabbed = best || null;
+      if (best) best.gx = x;
     },
     move(x, y, p) {
       if (!p || !grabbed) return;
@@ -95,6 +101,7 @@ export default {
   tag: 'Pocket · Sorting',
   retro: true, pal: 'teal',
   w: 160, h: 160, maxW: 220, maxH: 240,
+  music: 'happy',
   goal: 40,
   hint: 'Swipe parcels left or right onto the belt that ends in the bin with their shape. The bins swap labels sometimes. Three wrong drops ends it.',
   make,

@@ -18,14 +18,20 @@ function make(api) {
   const ready = new Ready();   // the first touch starts the round and does nothing else
   want('motion');
   const fx = new Juice();
-  let v, bubbleGeo, bubbleMat, pool, buds, sparks;
-  let bubbles, score, time, t, soap, wind, windT, holding, mic, asked, ended, puffT;
+  const K = gs.tweak('Feel', {
+    roundTime: [90, 30, 180, 1, 'seconds in a round'],
+    puffEvery: [.12, .05, .3, 'seconds between bubbles while blowing'],
+    soapDrain: [.16, .05, .4, 'how fast blowing uses up the soap'],
+    catchR: [.2, .1, .4, 'how close (metres) a bubble must drift to a bud to bloom it'],
+  });
+  let v, bubbleGeo, bubbleMat, pool, buds, sparks, _f;
+  let bubbles, score, time, t, soap, wind, windT, holding, mic, asked, ended, puffT, micGen = 0;
   const BTN = () => ({ x: W - 136, y: H - 84, w: 124, h: 50 });
   const inBtn = (x, y) => { const b = BTN(); return x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h; };
   const g = new Gestures({ drag: (x, y, dx, dy) => { if (holding == null) v?.drag(-dx, -dy); } });
 
   function setup() {
-    v = new ARView();
+    v = new ARView(); _f = new THREE.Vector3();
     bubbleGeo = new THREE.SphereGeometry(.06, 16, 12);
     bubbleMat = pbr('#e8f6ff', { rough: .05, clear: 1, transparent: true, opacity: .4, depthWrite: false, iridescence: 1 });
     pool = []; for (let i = 0; i < 40; i++) { const m = new THREE.Mesh(bubbleGeo, bubbleMat); m.visible = false; v.scene.add(m); pool.push(m); }
@@ -52,7 +58,7 @@ function make(api) {
   }
   function puff(power) {
     const m = pool.find(p => !p.visible); if (!m) return;
-    const f = v.forward(new THREE.Vector3()), e = v.eyePos;
+    const f = v.forward(_f), e = v.eyePos;
     const sp = .9 + power * 1.4;
     m.visible = true; m.position.set(e.x + f.x * .25, e.y + f.y * .25 - .05, e.z + f.z * .25);
     const s = rnd(.7, 1.5); m.scale.setScalar(s);
@@ -67,9 +73,9 @@ function make(api) {
   return {
     reset() {
       if (!v) setup();
-      v.off(); v.recenter(); stopMic(); mic = null; asked = false;
+      v.off(); v.recenter(); stopMic(); mic = null; asked = false; micGen++;
       for (const b of bubbles || []) b.m.visible = false;
-      bubbles = []; score = 0; time = 90; t = 0; soap = 1; wind = 0; windT = 4; holding = null; ready.reset(); ended = false; puffT = 0;
+      bubbles = []; score = 0; time = K.roundTime; t = 0; soap = 1; wind = 0; windT = 4; holding = null; ready.reset(); ended = false; puffT = 0;
       for (const b of buds) placeBud(b);
       sparks.clear(); fx.clear(); g.release();
     },
@@ -82,36 +88,39 @@ function make(api) {
       time -= dt;
       windT -= dt; if (windT <= 0) { windT = rnd(4, 8); wind = rnd(-.25, .25); }
       // blowing: the mic (how hard), or the button
-      const blow = holding != null ? .7 : mic ? (mic.blow() > .25 ? mic.blow() : 0) : 0;
-      if (blow > 0 && soap > 0) { puffT -= dt; soap = Math.max(0, soap - dt * .16); if (puffT <= 0) { puffT = .12; puff(blow); if (Math.random() < .4) sfx(1400 + Math.random() * 600, .03, 'sine', .015); } }
+      const mb = mic ? mic.blow() : 0, blow = holding != null ? .7 : mb > .25 ? mb : 0;
+      if (blow > 0 && soap > 0) { puffT -= dt; soap = Math.max(0, soap - dt * K.soapDrain); if (puffT <= 0) { puffT = K.puffEvery; puff(blow); if (Math.random() < .4) sfx(1400 + Math.random() * 600, .03, 'sine', .015); } }
       else soap = Math.min(1, soap + dt * .12);
-      const f = v.forward(new THREE.Vector3()), side = { x: -f.z, z: f.x };
-      for (const b of [...bubbles]) {
+      const f = v.forward(_f), side = { x: -f.z, z: f.x };
+      // the breeze made visible: faint streaks drifting the way your bubbles will
+      if (wind && Math.random() < dt * 5) { const e = v.eyePos; sparks.emit({ x: e.x + f.x * 1.4 + rnd(-.5, .5), y: e.y + rnd(-.3, .3), z: e.z + f.z * 1.4 + rnd(-.5, .5), vx: wind * side.x * 3, vy: 0, vz: wind * side.z * 3, life: .9, size: .02, col: [.9, 1.1, 1.3], drag: .5, grav: 0 }); }
+      for (let bi = bubbles.length - 1; bi >= 0; bi--) { const b = bubbles[bi];
         b.vy -= .32 * dt; b.vx += (wind * side.x) * dt; b.vz += (wind * side.z) * dt;
         const dr = Math.exp(-.4 * dt); b.vx *= dr; b.vz *= dr; b.vy = Math.max(-.45, b.vy * dr);
         const p = b.m.position; p.x += b.vx * dt + Math.sin(t * 3 + b.wob) * .002; p.y += b.vy * dt; p.z += b.vz * dt;
         // a bud catches it
-        const bud = buds.find(k => !k.bloom && Math.hypot(k.grp.position.x - p.x, k.grp.position.z - p.z) < .2 && p.y < FLOOR + .42 && p.y > FLOOR + .2);
+        const bud = buds.find(k => !k.bloom && Math.hypot(k.grp.position.x - p.x, k.grp.position.z - p.z) < K.catchR && p.y < FLOOR + .42 && p.y > FLOOR + .2);
         if (bud) {
-          bud.bloom = .01; bud.head.material.color.set('#ffe680'); score++; api.score(score); time = Math.min(90, time + 2);
+          bud.bloom = .01; bud.head.material.color.set('#ffe680'); score++; api.score(score); time = Math.min(K.roundTime, time + 2);
           notes(['C6', 'E6', 'G6', 'A6'][score % 4], { len: .08, vol: .04 }); haptic('success');
           const [sx, sy] = v.toScreen(p.x, p.y + .3, p.z); fx.pop(sx, sy, '+1', { size: 20, color: '#ffe680' });
           popAt(b, true); continue;
         }
         if (p.y < FLOOR + .03 || Math.hypot(p.x, p.z) > 8) { if (Math.random() < .5) sfx(2200, .02, 'sine', .01); popAt(b, false); }
       }
-      if (time <= 0 && !ended) { ended = true; v.off(); stopMic(); sounds.win?.(); api.over(); }
+      if (time <= 0 && !ended) { ended = true; v.off(); stopMic(); micGen++; if (score >= 15) sounds.win?.(); else sounds.lose?.(); api.over(); }
     },
-    pause() { stopMic(); mic = null; asked = false; },
+    pause() { stopMic(); mic = null; asked = false; micGen++; },
     draw(c) {
       v.look();
       v.draw(c, W, H);
-      v.pointers(c, W, H, buds.filter(b => !b.bloom).map((b, i) => ({ p: b.grp.position, col: PETAL[buds.indexOf(b) % PETAL.length] })));
+      v.pointers(c, W, H, buds.map((b, i) => b.bloom ? null : { p: b.grp.position, col: PETAL[i % PETAL.length] }).filter(Boolean));
       fx.begin(c); fx.end(c, W, H);
       // soap and time
       c.fillStyle = '#00000060'; c.fillRect(14, 36, 90, 8); c.fillStyle = soap < .2 ? '#ff8080' : '#9fe0ff'; c.fillRect(14, 36, 90 * soap, 8);
       c.textAlign = 'left'; c.font = '700 16px Rubik, sans-serif'; c.fillStyle = '#fff'; c.fillText(Math.ceil(Math.max(0, time)) + 's', 14, 28);
       c.font = '600 10px Rubik, sans-serif'; c.fillText('SOAP', 108, 44);
+      if (ready.playing) { const ar = wind > .03 ? '→' : wind < -.03 ? '←' : '·', n = Math.max(1, Math.round(Math.abs(wind) / .25 * 3)); c.textAlign = 'center'; c.font = '700 13px Rubik, sans-serif'; c.fillStyle = '#ffffffd0'; c.fillText('BREEZE ' + ar.repeat(n), W / 2, 28); c.textAlign = 'left'; }
       // the blow button
       const b = BTN(); c.fillStyle = holding != null ? '#9fe0ffd0' : '#ffffffb0'; c.beginPath(); c.roundRect(b.x, b.y, b.w, b.h, 25); c.fill();
       c.fillStyle = '#163050'; c.textAlign = 'center'; c.font = '800 15px Rubik, sans-serif'; c.fillText(ready.playing ? 'HOLD TO BLOW' : 'TAP TO START', b.x + b.w / 2, b.y + 30);
@@ -121,14 +130,14 @@ function make(api) {
     down(x, y, id) {
       if (!v || v.input?.('down', x, y, id)) return;   // the AR kit's floor panels get touches first
       if (inBtn(x, y)) {
-        if (ready.go()) { if (!asked) { asked = true; startMic().then(m => { mic = m; }).catch(() => {}); } return; }
+        if (ready.go()) { if (!asked) { asked = true; const gen = micGen; startMic().then(m => { if (gen !== micGen || !asked) { stopMic(); return; } mic = m; }).catch(() => {}); } return; }
         holding = id; return;
       }
       g.down(x, y, id);
     },
     move: (x, y, p, id) => { if (!v || v.input?.('move', x, y, id, p)) return; if (id !== holding) g.move(x, y, p, id); },
     up: (x, y, id) => { if (!v || v.input?.('up', x, y, id)) return; if (id === holding) { holding = null; return; } g.up(x, y, id); },
-    key(k, d) { if (k === ' ') { if (d) ready.go(); holding = d && ready.playing ? 'key' : null; } },
+    key(k, d) { if (k !== ' ') return; if (d) { if (ready.go()) return; holding = 'key'; } else if (holding === 'key') holding = null; },
   };
 }
 
@@ -140,6 +149,6 @@ export default {
   retro: true, era: 'ar', pal: 'grape',
   w: 300, h: 460, maxW: 600, maxH: 680,
   goal: 15,
-  hint: 'Point the phone at a flower bud on your floor and blow on the mic (or hold the button) to drift bubbles onto it. Each bud you land one on blooms. No camera? Drag to look around.',
+  hint: 'Point at a floor bud and blow on the mic (or hold the button) to drift bubbles onto it, leading them against the breeze — drag to look if you have no camera.',
   make,
 };

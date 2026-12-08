@@ -11,7 +11,14 @@ let H = 160, VIEW = 15;
 
 function make(api) {
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
-  let map, mx, my, cam, oil, gold, t, rocks, deepest, flash, started;
+  const ready = new gs.rounds.Ready({ eat: false, text: 'TAP A SIDE TO DIG' });
+  const K = gs.tweak('Feel', {
+    oilBurn: [.018, .005, .05, 'lamp oil burned per second'],
+    digCost: [.004, 0, .02, 'extra oil burned per dirt cell dug'],
+    rockGravity: [60, 20, 120, 'how fast falling boulders accelerate (cells/s^2)'],
+    digRate: [.13, .05, .3, 'seconds between digs while the finger is held'],
+  });
+  let map, mx, my, cam, oil, gold, t, rocks, deepest, flash, heldDir, digTimer;
   // 0 empty, 1 dirt, 2 gold, 3 boulder, 4 oil can
   function row(y) {
     if (y < 2) return Array(COLS).fill(0);
@@ -19,35 +26,41 @@ function make(api) {
   }
   const at = (x, y) => { while (map.length <= y) map.push(row(map.length)); return x < 0 || x >= COLS ? 9 : map[y][x]; };
   function set(x, y, v) { at(x, y); map[y][x] = v; }
+  function wakeAt(x, y) { if (y >= 0 && at(x, y) === 3 && at(x, y + 1) === 0 && !rocks.some(r => r.x === x && Math.round(r.y) === y)) rocks.push({ x, y, vy: 0, wait: .5 }); }
   function dig(dx, dy) {
     const nx = mx + dx, ny = my + dy, cell = at(nx, ny);
     if (cell === 9 || cell === 3 || ny < 0) { haptic('tick'); return; }
-    started = true;
     if (cell === 2) { gold += 1; api.score(gold); haptic('success'); sfx(1000, .08, 'square', .04, 200); flash = .2; feel.juice.burst(nx * CS + 5, (ny - cam) * CS + 15, { n: 8, speed: 45, life: .4, size: 2, color: [P[3], P[2]] }); }
     if (cell === 4) { oil = Math.min(1, oil + .35); haptic('medium'); sfx(500, .1, 'square', .04, 200); }
-    if (cell === 1) { haptic('light'); sfx(150, .03, 'square', .03); oil -= .004; }
+    if (cell === 1) { haptic('light'); sfx(150, .03, 'square', .03); oil -= K.digCost; }
     set(nx, ny, 0); mx = nx; my = ny;
     while (at(mx, my + 1) === 0) my++;   // fall down open shafts
     if (my > deepest) { deepest = my; }
     // wake any boulders that just lost their support
-    for (let y = Math.max(0, my - 6); y <= my + 1; y++) for (let x = 0; x < COLS; x++) if (at(x, y) === 3 && at(x, y + 1) === 0 && !rocks.some(r => r.x === x && Math.round(r.y) === y)) rocks.push({ x, y, vy: 0, wait: .5 });
+    for (let y = Math.max(0, my - 6); y <= my + 1; y++) for (let x = 0; x < COLS; x++) wakeAt(x, y);
   }
+  const dirFrom = (x, y) => { const px = mx * CS + 5, py = (my - cam) * CS + 15, dx = x - px, dy = y - py; return Math.abs(dx) > Math.abs(dy) ? { dx: dx > 0 ? 1 : -1, dy: 0 } : dy > 0 ? { dx: 0, dy: 1 } : null; };
   return {
-    reset() { map = []; mx = 8; my = 1; cam = 0; oil = 1; gold = 0; t = 0; rocks = []; deepest = 1; flash = 0; started = false; feel.clear(); at(0, 30); },
+    reset() { map = []; mx = 8; my = 1; cam = 0; oil = 1; gold = 0; t = 0; rocks = []; deepest = 1; flash = 0; heldDir = null; digTimer = 0; feel.clear(); ready.reset(); at(0, 30); },
     fx(dt) { feel.update(dt); },
     update(dt) {
-      feel.update(dt); t += dt; flash = Math.max(0, flash - dt);
-      if (started) oil -= dt * (.018 + Math.min(.02, my / 3000));   // the lamp only burns once you start digging
+      feel.update(dt); if (!ready.update(dt)) return;
+      t += dt; flash = Math.max(0, flash - dt);
+      if (heldDir) { digTimer -= dt; while (digTimer <= 0) { dig(heldDir.dx, heldDir.dy); digTimer += K.digRate; } }
+      oil -= dt * (K.oilBurn + Math.min(.02, my / 3000));   // the lamp only burns once you start digging (Ready gate above)
       if (oil <= 0) { haptic('error'); sfx(120, .4, 'square', .05, -40); return api.over(); }
       for (const r of rocks) {
         if (r.wait > 0) { r.wait -= dt; continue; }
         const cy = Math.round(r.y); if (map[cy]?.[r.x] === 3) map[cy][r.x] = 0;
-        r.vy += 60 * dt; r.y += r.vy * dt; const ny = Math.floor(r.y);
-        if (r.x === mx && Math.abs(r.y - my) < .8) { haptic('heavy'); sfx(70, .5, 'square', .06, -20); feel.juice.shake(6); return api.over(); }
-        if (at(r.x, ny + 1) !== 0 || (r.x === mx && ny + 1 === my && false)) { r.done = true; set(r.x, ny, 3); sfx(90, .15, 'square', .04); haptic('medium'); }
+        const prevY = r.y;
+        r.vy += K.rockGravity * dt; r.y += r.vy * dt; const ny = Math.floor(r.y);
+        wakeAt(r.x, Math.floor(prevY) - 1);   // the boulder above lost its support when this one vacated
+        if (r.x === mx && prevY <= my + .8 && r.y >= my - .8) { haptic('heavy'); sfx(70, .5, 'square', .06, -20); feel.juice.shake(6); return api.over(); }
+        if (at(r.x, ny + 1) !== 0) { r.done = true; set(r.x, ny, 3); sfx(90, .15, 'square', .04); haptic('medium'); wakeAt(r.x, ny - 1); }
       }
       rocks = rocks.filter(r => !r.done);
       cam += (Math.max(0, my - Math.floor(VIEW * .4)) - cam) * Math.min(1, dt * 6);
+      if (cam > 80) { const n = 40; map.splice(0, n); my -= n; cam -= n; deepest -= n; for (const r of rocks) r.y -= n; }   // prune dug-out rows above so map does not grow forever
     },
     draw(c) {
       c.fillStyle = flash ? P[3] : P[2]; c.fillRect(0, 0, W, H);
@@ -66,21 +79,20 @@ function make(api) {
       feel.end(c, W, H);
       // lamp glow: darken far away
       const g = c.createRadialGradient(px + 5, py + 5, 10, px + 5, py + 5, 30 + oil * 70); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, P[0]); c.fillStyle = g; c.fillRect(0, 0, W, H);
-      c.fillStyle = P[0]; c.fillRect(0, 0, W, 10); c.font = '6px "Press Start 2P", monospace'; c.fillStyle = P[3]; c.textAlign = 'left'; c.fillText(`${my}m`, 3, 8);
+      c.fillStyle = P[0]; c.fillRect(0, 0, W, 10); c.font = '6px "Press Start 2P", monospace'; c.fillStyle = P[3]; c.textAlign = 'left'; c.fillText(`${deepest}m`, 3, 8);
       c.fillStyle = P[1]; c.fillRect(110, 3, 46, 4); c.fillStyle = oil < .25 ? P[2] : P[3]; c.fillRect(110, 3, 46 * Math.max(0, oil), 4);
-      if (t < 4) { c.fillStyle = P[3]; c.textAlign = 'center'; c.fillText('TAP A SIDE TO DIG', 80, H - 6); }
+      ready.draw(c, W, H, { pixel: true, color: P[3], y: H - 6 });
     },
     resize(w, h) { H = h; VIEW = Math.ceil(h / CS); },
-    down(x, y) {
-      const px = mx * CS + 5, py = (my - cam) * CS + 15, dx = x - px, dy = y - py;
-      if (Math.abs(dx) > Math.abs(dy)) dig(dx > 0 ? 1 : -1, 0); else if (dy > 0) dig(0, 1); else { haptic('tick'); }
-    },
-    key(k, d) { if (!d) return; if (k === 'ArrowLeft') dig(-1, 0); if (k === 'ArrowRight') dig(1, 0); if (k === 'ArrowDown' || k === ' ') dig(0, 1); },
+    down(x, y) { if (ready.go()) return; heldDir = dirFrom(x, y); if (heldDir) { dig(heldDir.dx, heldDir.dy); digTimer = K.digRate; } else haptic('tick'); },
+    move(x, y) { if (heldDir) heldDir = dirFrom(x, y) || heldDir; },
+    up() { heldDir = null; },
+    key(k, d) { if (!d) return; if (ready.go()) return; if (k === 'ArrowLeft') dig(-1, 0); if (k === 'ArrowRight') dig(1, 0); if (k === 'ArrowDown' || k === ' ') dig(0, 1); },
   };
 }
 
 export default {
-  id: 'gold-digger', title: 'Gold Digger', tag: 'Pocket · Puzzle', retro: true, w: 160, h: 160, maxH: 240, pal: 'amber', goal: 20,
-  hint: 'Tap left, right or below the miner to dig. Grab gold and oil cans for your lamp. Boulders fall when you dig out what is under them, so step aside.',
+  id: 'gold-digger', title: 'Gold Digger', tag: 'Pocket · Puzzle', retro: true, w: 160, h: 160, maxH: 240, pal: 'amber', goal: 20, music: 'puzzle',
+  hint: 'Hold left, right or below the miner to dig for gold and lamp oil, stepping aside when boulders fall.',
   make,
 };

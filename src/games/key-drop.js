@@ -13,14 +13,22 @@ const cellY = h => OY + (ROWS - h) * CS;            // the top edge of the cell 
 function make(api) {
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // own sounds; particles stay in the four shades
   const ready = new Ready({ eat: false });                               // crates only start to rise after the first key
+  const K = gs.tweak('Feel', {
+    riseStart: [7.5, 3, 15, 'seconds between rising rows at level 1'],
+    riseMin: [3.2, 1, 10, 'fastest the rows ever rise'],
+    riseStep: [.6, 0, 2, 'seconds faster per level'],
+    dropSpeed: [240, 80, 600, 'how fast a dropped key falls'],
+    sameBias: [.35, 0, .9, 'chance a new crate matches the one under it'],
+    starChance: [.08, 0, .5, 'chance a new key is a star key'],
+  });
   let stacks, cur, queue, aim, drop, riseT, rows, score, lift, t, pd, done;
 
   const level = () => 1 + Math.floor(rows / 4);
-  const every = () => Math.max(3.2, 7.5 - (level() - 1) * .6);
+  const every = () => Math.max(K.riseMin, K.riseStart - (level() - 1) * K.riseStep);
   const kinds = () => level() >= 3 ? 4 : 3;
-  const newKey = () => level() >= 2 && Math.random() < .08 ? STAR : Math.random() * kinds() | 0;
+  const newKey = () => level() >= 2 && Math.random() < K.starChance ? STAR : Math.random() * kinds() | 0;
   function rise(quiet) {
-    for (const s of stacks) s.unshift({ k: s.length && Math.random() < .35 ? s[0].k : Math.random() * kinds() | 0, key: false });
+    for (const s of stacks) s.unshift({ k: s.length && Math.random() < K.sameBias ? s[0].k : Math.random() * kinds() | 0, key: false });
     if (quiet) return;
     rows++; lift = CS; sfx(110, .1, 'square', .04, -20); haptic('medium');
     if (stacks.some(s => s.length > ROWS)) return end();
@@ -30,8 +38,8 @@ function make(api) {
   function next() { drop = null; cur = queue.shift(); queue.push(newKey()); }
   function land() {                                   // the falling key has reached the top of its stack
     const s = stacks[drop.col], top = s[s.length - 1], x = OX + drop.col * CS + 7;
-    if (top && drop.k === STAR) drop.k = top.k;        // a star key becomes the shape it lands on
-    if (top && top.k === drop.k) {
+    if (top && drop.k === STAR && top.k !== STAR) drop.k = top.k;        // a star key becomes the shape it lands on
+    if (top && (top.k === drop.k || top.k === STAR)) {                  // a jammed star head is wild: any key pops it
       s.pop(); drop.chain++; score += 10 * drop.chain; api.score(score);
       const y = cellY(s.length + 1) + 7;
       feel.juice.burst(x, y, { n: 7, speed: 55, life: .3, size: 2, color: [P[0], P[3]] });
@@ -40,7 +48,7 @@ function make(api) {
       if (!s.length) { score += 50; api.score(score); feel.juice.pop(x, cellY(1) - 8, '+50', { color: P[0] }); sfx(990, .15, 'square', .04, 300); haptic('success'); next(); }
       return;                                          // the key carries on down
     }
-    if (drop.chain === 0 && drop.k !== STAR) {         // it fits nothing: the key jams on top
+    if (drop.chain === 0 && (drop.k !== STAR || !top)) {         // it fits nothing: the key jams on top (a star on an empty stack jams wild)
       s.push({ k: drop.k, key: true }); sfx(170, .07, 'square', .04, -30); haptic('warning'); feel.juice.shake(1);
       if (s.length > ROWS) return end();
     }
@@ -59,7 +67,7 @@ function make(api) {
       if (!ready.update(dt) || done) return;
       if (drop) {
         const stop = cellY(stacks[drop.col].length + 1);
-        drop.y += 240 * dt;
+        drop.y += K.dropSpeed * dt;
         if (drop.y >= stop) { drop.y = stop; land(); }
       }
       riseT -= dt;
@@ -135,6 +143,6 @@ function key(c, x, y, k) {                            // the shape is the key's 
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
   id: 'key-drop', title: 'Key Drop', tag: 'Pocket · Puzzle', retro: true, w: W, h: H, pal: 'moss', goal: 900, music: 'puzzle',
-  hint: 'Tap a column to drop the key down it. A key opens crates of its own shape and jams on any other. Do not let a stack reach the top.',
+  hint: 'Tap a column to drop the key down it. A key opens crates of its own shape; a key that opens nothing jams on top. Do not let a stack reach the top.',
   make,
 };

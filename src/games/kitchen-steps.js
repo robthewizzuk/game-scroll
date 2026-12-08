@@ -5,7 +5,7 @@ import gs from '../gamescroll.js';
 const { Feel } = gs.effects;
 const { haptic } = gs.device;
 const { sfx, notes, noise } = gs.sound;
-const { clamp, rnd } = gs.util;
+const { rnd } = gs.util;
 const { icon } = gs.icons;
 
 let W = 360, H = 640;
@@ -14,6 +14,7 @@ const DISHES = ['Garden Soup', 'Pepper Stew', 'Sunny Stack', 'Pan Bake', 'Market
 
 function make(api) {
   const feel = new Feel();
+  const K = gs.tweak('Feel', { stepPts: [1, 0, 3, 1, 'points per completed step'], pourRate: [.32, .1, .8, 'how fast the jug fills per second'], clockBase: [9, 4, 20, 'seconds on the order clock before per-step time'] });
   let order, step, score, lives, t, clock, clockMax, done, stepT, banner, dishN;
   // per-step state
   let shakeT = -1, cuts, swipeStart, food, angle, lastA, turns, pour, pouring, brown, flipped, shakes, target, msg;
@@ -24,12 +25,12 @@ function make(api) {
     const n = Math.min(5, 3 + Math.floor(dishN / 3));
     const steps = []; while (steps.length < n) { const s = pool[Math.random() * pool.length | 0]; if (steps[steps.length - 1] !== s) steps.push(s); }
     order = { name: DISHES[Math.random() * DISHES.length | 0], steps };
-    clockMax = clock = 9 + n * 4.5 - Math.min(8, dishN * .6);
+    clockMax = clock = K.clockBase + n * 4.5 - Math.min(8, dishN * .6);
     step = 0; startStep();
     banner = { txt: order.name, l: 1.2 };
   }
   function startStep() {
-    const s = order.steps[step]; stepT = 0; msg = null;
+    const s = order.steps[step]; stepT = 0; msg = null; shakeT = -999; swipeStart = null; pouring = false; lastA = null;
     if (s === 'chop') { food = FOODS[Math.random() * FOODS.length | 0]; cuts = []; target = 3 + Math.floor(Math.random() * 3); }
     if (s === 'stir') { turns = 0; lastA = null; target = 3; }
     if (s === 'pour') { pour = 0; pouring = false; target = rnd(.45, .8); }
@@ -37,7 +38,7 @@ function make(api) {
     if (s === 'season') { shakes = 0; target = 1 + (Math.random() * 4 | 0); }
   }
   function next(good = true) {
-    if (good) { feel.coin(W / 2, H * .5); haptic('success'); }
+    if (good) { feel.coin(W / 2, H * .5); haptic('success'); score += K.stepPts; api.score(score); }
     step++;
     if (step >= order.steps.length) {
       const pts = 3 + Math.ceil(clock / clockMax * 5); score += pts; api.score(score);
@@ -52,7 +53,7 @@ function make(api) {
   }
 
   return {
-    reset() { score = 0; lives = 3; t = 0; dishN = 0; done = false; feel.clear(); newOrder(); },
+    reset() { score = 0; lives = 3; t = 0; dishN = 0; done = false; shakeT = -999; swipeStart = null; pouring = false; lastA = null; feel.clear(); newOrder(); },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
@@ -61,7 +62,7 @@ function make(api) {
       clock -= dt; stepT += dt;
       if (clock <= 0) return fail('Too slow!');
       const s = order.steps[step];
-      if (s === 'pour' && pouring) { pour += dt * .32; if (Math.random() < dt * 20) sfx(200 + pour * 300, .03, 'sine', .015); if (pour > 1) { pouring = false; fail('Spilled!'); } }
+      if (s === 'pour' && pouring) { pour += dt * K.pourRate; if (Math.random() < dt * 20) sfx(200 + pour * 300, .03, 'sine', .015); if (pour > 1) { pouring = false; fail('Spilled!'); } }
       if (s === 'flip') { brown += dt * (flipped === 0 ? .32 : .4); if (brown > 1) fail('Burnt!'); }
     },
     draw(c) {
@@ -161,7 +162,7 @@ export default {
   tag: 'Casual · Cooking',
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
-  goal: 45,
-  hint: 'Cook each order step by step: slash to chop, circle to stir, hold to pour, flick to flip, tap to season. Beat the order clock.',
+  goal: 45, music: 'happy',
+  hint: 'Cook each order step by step — slash, stir, pour, flip and season before the clock runs out.',
   make,
 };

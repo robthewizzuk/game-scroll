@@ -66,8 +66,18 @@ function makeLurker() {
 function make(api) {
   const stick = new Stick({ floating: true, dead: 0, zone: [0, 0, 1e5, 1e5] });   // the drag stick: where the finger lands (the game picks which finger)
   const timers = new Timers(), later = (fn, ms) => timers.after(ms / 1000, fn);   // game-time delays: they pause with the game
+  const F = gs.tweak('Feel', {
+    speedStart: [6.5, 3, 12, 'starting forward speed down the trench'],
+    speedMax: [15, 8, 30, 'top forward speed'],
+    speedRamp: [.06, 0, .3, 'speed gained per second'],
+    pingNoise: [.28, 0, 1, 'noise one ping adds (the Lurker hears it)'],
+    noiseDecay: [.06, 0, .3, 'noise fading per second when quiet'],
+    lurkFar: [46, 20, 80, 'how far behind the Lurker cruises when all is quiet'],
+    lurkPull: [40, 0, 80, 'how much closer full noise draws the Lurker'],
+    pingWait: [.5, .1, 2, 'seconds between pings'],
+  });
   let v, sub, lurker, lamp, bubbles, snow, spark, curve, LEN, PT, TN, NN, BN, world, spikes, mines, pearls, pearlIM, built;
-  let d, ox, oy, vx, vy, speed, hull, hurtT, pingT, noiseLvl, lurkGap, lurkT, score, pearlsGot, t, msg, fingers, keys, best, beatT;
+  let d, ox, oy, vx, vy, speed, hull, hurtT, pingT, noiseLvl, lurkGap, lurkT, score, pearlsGot, t, msg, fingers, keys, best, beatT, snowAcc, bubAcc;
   const ready = new Ready({ eat: false, text: 'Tap to dive' });         // the sub holds still until the first touch
   let fdt = 1 / 60;
   const mx = new Object3D(), pos = new Vector3(), tmp = new Vector3(), camPos = new Vector3(), look = new Vector3(), camOff = { x: 0, y: 0 };
@@ -89,8 +99,9 @@ function make(api) {
     bubbles = new Particles(v, { max: 200, additive: false }); snow = new Particles(v, { max: 400, additive: false }); spark = new Particles(v, { max: 200, additive: true });
   }
   function buildWorld() {
-    setup(); const m = looks();
-    if (world) { v.scene.remove(world); world.traverse(o => o.userData.own && o.geometry.dispose()); }
+    if (!v) setup();   // the view, sub and Lurker are made once: only the trench rebuilds per retry
+    const m = looks();
+    if (world) { v.scene.remove(world); world.traverse(o => { o.geometry?.dispose(); if (o.isInstancedMesh) o.dispose(); }); }   // tube + every instanced set (shared materials stay)
     world = new Group(); v.scene.add(world);
     const pts = []; let x = 0, y = 0;
     for (let i = 0; i < 40; i++) { pts.push(new Vector3(x, y, i * 30)); x += rnd(-14, 14); y -= rnd(4, 14); }
@@ -121,8 +132,8 @@ function make(api) {
   }
   function hide(im, i) { mx.scale.setScalar(0); mx.position.set(0, -999, 0); mx.updateMatrix(); im.setMatrixAt(i, mx.matrix); im.instanceMatrix.needsUpdate = true; }
   function ping() {
-    if (pingT < .5) return;
-    pingT = 0; noiseLvl = Math.min(1.2, noiseLvl + .28);
+    if (pingT < F.pingWait) return;
+    pingT = 0; noiseLvl = Math.min(1.2, noiseLvl + F.pingNoise);
     tone(1500, { len: .5, wave: 'sine', vol: .07, slide: -200 }); haptic('light');
     // echoes: the nearest things ahead answer back, sooner when closer
     const near = [...spikes.map(s => ({ d: s.d, w: .5 })), ...mines.filter(m => m.on).map(m => ({ d: m.d, w: 1 }))].map(o => ({ ...o, gap: o.d - d })).filter(o => o.gap > 0 && o.gap < 40).sort((a, b) => a.gap - b.gap).slice(0, 4);
@@ -143,7 +154,7 @@ function make(api) {
     if (keys.has('ArrowUp') || keys.has('w')) sy = -1; if (keys.has('ArrowDown') || keys.has('s')) sy = 1;
     vx = approach(vx, sx * 7, 3, dt); vy = approach(vy, -sy * 7, 3, dt);
     ox += vx * dt; oy += vy * dt;
-    speed = Math.min(15, 6.5 + t * .06); d += speed * dt;
+    speed = Math.min(F.speedMax, F.speedStart + t * F.speedRamp); d += speed * dt;
     const rr = Math.hypot(ox, oy);
     if (rr > R - 1.1) { const k2 = (R - 1.1) / rr; ox *= k2; oy *= k2; vx *= -.4; vy *= -.4; crack('Scraped the wall'); }
     // hazards
@@ -151,24 +162,24 @@ function make(api) {
     mines.forEach((m, i) => { if (m.on && Math.abs(m.d - d) < 1.2 && Math.hypot(m.x - ox, m.y - oy) < 1.3) { m.on = false; hide(mines.im, i); hide(mines.led, i); at(m.d, m.x, m.y, tmp); for (let j = 0; j < 50; j++) spark.emit({ x: tmp.x, y: tmp.y, z: tmp.z, vx: rnd(-6, 6), vy: rnd(-6, 6), vz: rnd(-6, 6), life: rnd(.3, .7), size: rnd(.2, .4), col: [5, 2.2, .6], drag: 3 }); sounds.boom(); crack('Mine!'); } });
     pearls.forEach((p, i) => { if (p.on && Math.abs(p.d - d) < 1.2 && Math.hypot(p.x - ox, p.y - oy) < 1.1) { p.on = false; hide(pearlIM, i); pearlsGot++; sounds.coin(1.4); haptic('success'); msg = msg || { txt: '+10 PEARL', l: .7, col: '#bfeaff' }; } });
     // the Lurker: noise draws it closer; when it catches you it bites a crack out of the hull
-    noiseLvl = Math.max(0, noiseLvl - dt * .06);
-    const want = 46 - noiseLvl * 40; lurkGap += (want - lurkGap) * Math.min(1, dt * (want < lurkGap ? .8 : .3));
+    noiseLvl = Math.max(0, noiseLvl - dt * F.noiseDecay);
+    const want = F.lurkFar - noiseLvl * F.lurkPull; lurkGap += (want - lurkGap) * Math.min(1, dt * (want < lurkGap ? .8 : .3));
     if (lurkGap < 6 && hurtT <= 0) { crack('The Lurker bit you!'); noiseLvl = .2; lurkGap = 30; sounds.boom(.6); }
     beatT -= dt; if (lurkGap < 22 && beatT <= 0) { beatT = .25 + lurkGap / 30; haptic(lurkGap < 12 ? 'heavy' : 'medium'); tone(60, { len: .1, wave: 'sine', vol: .08 }); }
     score = Math.floor(d / 5) + pearlsGot * 10; api.score(score);
     if (hull <= 0) { sounds.lose(); return api.over(); }
-    if (d > LEN - 40) { msg = { txt: 'TRENCH FLOOR!', sub: '+250', l: 3, col: '#8affdc' }; pearlsGot += 25; api.score(Math.floor(d / 5) + pearlsGot * 10); haptic('success'); return api.over(); }
+    if (d > LEN - 40) { msg = { txt: 'TRENCH FLOOR!', sub: '+250', l: 3, col: '#8affdc' }; pearlsGot += 25; api.score(Math.floor(d / 5) + pearlsGot * 10); haptic('success'); return api.win(); }   // reaching the floor is the win, not a loss
     fx(dt);
   }
-  function fx(dt) {
-    if (Math.random() < .5) bubbles.emit({ x: sub.position.x + rnd(-.2, .2), y: sub.position.y, z: sub.position.z, vx: rnd(-.3, .3), vy: rnd(.2, .8), vz: rnd(-.3, .3), life: 1.6, size: rnd(.04, .09), col: [.6, .8, .9], a: .5, grav: -1 });
-    for (let i = 0; i < 3; i++) { at(d + rnd(2, 22), rnd(-R, R) * .8, rnd(-R, R) * .8, tmp); snow.emit({ x: tmp.x, y: tmp.y, z: tmp.z, vy: -.15, life: 3, size: .04, col: [.7, .75, .7], a: .5, fadeIn: 1 }); }
+  function fx(dt) {   // emission is per second (was per frame: a 120 Hz phone got double the snow)
+    bubAcc += dt * 30; while (bubAcc >= 1) { bubAcc--; bubbles.emit({ x: sub.position.x + rnd(-.2, .2), y: sub.position.y, z: sub.position.z, vx: rnd(-.3, .3), vy: rnd(.2, .8), vz: rnd(-.3, .3), life: 1.6, size: rnd(.04, .09), col: [.6, .8, .9], a: .5, grav: -1 }); }
+    snowAcc += dt * 180; while (snowAcc >= 1) { snowAcc--; at(d + rnd(2, 22), rnd(-R, R) * .8, rnd(-R, R) * .8, tmp); snow.emit({ x: tmp.x, y: tmp.y, z: tmp.z, vy: -.15, life: 3, size: .04, col: [.7, .75, .7], a: .5, fadeIn: 1 }); }
     bubbles.update(dt); snow.update(dt); spark.update(dt);
   }
   const lampPool = Array.from({ length: 16 }, () => ({ x: 0, y: 0, z: 0, col: '#ff3030', i: 4, flick: 1 }));
   const lampList = [{ x: 0, y: 0, z: 0, col: '#7affd0', i: 0 }];
   function draw(c) {
-    if (!built) self.reset();
+    if (!built) return;   // the view is built in reset(), never on the render path
     basis(d);
     at(d, ox, oy); sub.position.copy(pos);
     look.copy(pos).addScaledVector(dT, 4).addScaledVector(dB, vx * .06).addScaledVector(dN, vy * .06); sub.lookAt(look); sub.rotateZ(-vx * .05);
@@ -205,7 +216,7 @@ function make(api) {
     c.fillStyle = k2 > .6 ? '#ff5050' : k2 > .35 ? '#ffb040' : '#7affd0'; c.fillRect(mx0, 18 * u, mw * k2, 5 * u);
     c.fillStyle = '#cfe'; c.font = `700 ${7 * u}px Rubik, sans-serif`; c.textAlign = 'center'; c.fillText(lurkGap < 14 ? 'LURKER CLOSE! GO QUIET' : 'LURKER', mx0 + mw / 2, 34 * u);
     // ping ready ring
-    const pr = clamp(pingT / .5, 0, 1); c.strokeStyle = pr >= 1 ? '#7affd0' : '#ffffff40'; c.lineWidth = 2 * u; c.beginPath(); c.arc(W - 30 * u, H - 30 * u, 16 * u, -Math.PI / 2, -Math.PI / 2 + pr * Math.PI * 2); c.stroke();
+    const pr = clamp(pingT / F.pingWait, 0, 1); c.strokeStyle = pr >= 1 ? '#7affd0' : '#ffffff40'; c.lineWidth = 2 * u; c.beginPath(); c.arc(W - 30 * u, H - 30 * u, 16 * u, -Math.PI / 2, -Math.PI / 2 + pr * Math.PI * 2); c.stroke();
     c.fillStyle = pr >= 1 ? '#7affd0' : '#ffffff60'; c.font = `800 ${7 * u}px Rubik, sans-serif`; c.fillText('PING', W - 30 * u, H - 30 * u);
     if (stick.active) { c.strokeStyle = '#ffffff35'; c.lineWidth = 2 * u; c.beginPath(); c.arc(stick.cx, stick.cy, 34 * u, 0, 7); c.stroke(); c.fillStyle = '#ffffff50'; c.beginPath(); c.arc(stick.cx + stick.x * 34 * u, stick.cy + stick.y * 34 * u, 10 * u, 0, 7); c.fill(); }
     if (msg) {
@@ -234,7 +245,7 @@ function make(api) {
   const self = {
     reset() { timers.clear();
       buildWorld();
-      d = 8; ox = 0; oy = 0; vx = 0; vy = 0; speed = 6.5; hull = HULL; hurtT = 0; pingT = 1; noiseLvl = 0; lurkGap = 46; score = 0; pearlsGot = 0; t = 0; msg = null; fingers = {}; keys = new Set(); beatT = 0;
+      d = 8; ox = 0; oy = 0; vx = 0; vy = 0; speed = F.speedStart; hull = HULL; hurtT = 0; pingT = 1; noiseLvl = 0; lurkGap = F.lurkFar; score = 0; pearlsGot = 0; t = 0; msg = null; fingers = {}; keys = new Set(); beatT = 0; snowAcc = 0; bubAcc = 0;
       stick.release(); camPos.set(0, 0, 0); camOff.x = camOff.y = 0; bubbles.clear(); snow.clear(); spark.clear(); spark.emit({ x: 0, y: -999, z: 0, life: .2, size: 0, col: [0, 0, 0] }); PING.a.value = 0; ready.reset();
     },
     resize(w, h) { W = w; H = h; },
@@ -262,8 +273,8 @@ export default {
   tag: 'Next Gen · Survival',
   retro: true, era: 'nextgen', pal: 'grape',
   w: 300, h: 300, maxW: 600, maxH: 420,
-  goal: 120, reward: 25,
-  hint: 'Pilot a mini sub down a pitch-black trench. Drag to steer, tap to PING: sonar lights up the cave and the echoes buzz back through the phone (sooner = closer). Every ping is noise, and too much noise brings the Lurker. Dodge spikes and mines, grab pearls, keep the hull in one piece.',
+  goal: 120, reward: 25, music: 'mystery',
+  hint: 'Drag to steer down the black trench and tap to PING — sonar echoes warn of rocks and mines, but noise wakes the Lurker.',
   traits: ['theme:ocean'],
   make,
 };

@@ -10,11 +10,11 @@ const { HDView, Particles, pbr, rbox, sun, THREE } = gs.hd;
 const { rnd } = gs.util;
 
 let W = 300, H = 300;
-const LAMP = new THREE.Vector3(-5, 7, 2), HARBOUR = new THREE.Vector3(2.5, 0, 1);
-const SEEN = 3.5;   // seconds a rock stays lit after the beam passes
+let LAMP, HARBOUR;   // THREE vectors are made in setup() (from reset), not at import time
 
 let v, beam, beamLight, beamMat, sea, rocks, boatPool, spray, moon, ray, plane;
 function setup() {
+  LAMP = new THREE.Vector3(-5, 7, 2); HARBOUR = new THREE.Vector3(2.5, 0, 1);
   v = new HDView({ bg: '#05080f', fog: .03, env: .12, amb: .08, fov: 60 });
   moon = sun('#7088c0', .35, 30); v.scene.add(moon, moon.target); v.onTier(T => moon.setTier(T));
   sea = new THREE.Mesh(new THREE.PlaneGeometry(90, 90, 1, 1), pbr('#0a1a2c', { rough: .12, metal: .2 }));
@@ -57,6 +57,14 @@ function setup() {
 }
 
 function make(api) {
+  const F = gs.tweak('Feel', {
+    seenSeconds: [3.5, 1, 8, 'seconds a rock stays lit after the beam passes'],
+    slewRate: [3, 1, 6, 'beam swing speed in radians per second'],
+    spawnStart: [5, 2, 8, 'seconds between boats at the start'],
+    spawnMin: [2.6, 1, 5, 'fastest seconds between boats'],
+    boatSpeedMin: [3, 1, 5, 'slowest boat speed'],
+    boatSpeedMax: [3.8, 2, 6, 'fastest boat speed'],
+  });
   const ready = new Ready({ eat: false });   // the round starts on the first touch
   const fx = new Juice();
   let boats, yaw, want, score, wrecks, t, spawnT, ended, rain, storm;
@@ -74,7 +82,7 @@ function make(api) {
   function spawnBoat() {
     const g = boatPool.find(b => !b.visible); if (!g) return;
     g.visible = true; g.position.set(rnd(-14, 14), 0, -31); g.rotation.set(0, 0, 0);
-    boats.push({ g, vx: 0, vz: 1, sink: 0, speed: rnd(2.2, 2.8) + Math.min(1, t / 120) });
+    boats.push({ g, vx: 0, vz: 1, sink: 0, speed: rnd(F.boatSpeedMin, F.boatSpeedMax) + Math.min(1, t / 120) });
   }
   function aimAt(x, y) {
     ray.setFromCamera(new THREE.Vector2(x / W * 2 - 1, -(y / H) * 2 + 1), v.cam);
@@ -93,15 +101,17 @@ function make(api) {
     pause() { rain?.stop(); rain = null; },
     update(dt) {
       fx.update(dt); t += dt;
-      // the beam follows your finger, with a little lag like a heavy lamp
-      yaw += Math.max(-dt * 3, Math.min(dt * 3, want - yaw));
+      // the beam follows your finger, with a little lag like a heavy lamp (shortest way round the ±π seam)
+      const diff = ((want - yaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+      yaw += Math.max(-dt * F.slewRate, Math.min(dt * F.slewRate, diff));
       const dx = -Math.sin(yaw), dz = -Math.cos(yaw);
       beam.rotation.set(-.1, yaw, 0);
       beamLight.target.position.set(LAMP.x + dx * 30, 0, LAMP.z + dz * 30);
+      let clicked = false;
       for (const r of rocks) {
         if (!r.on) continue;
         const rx = r.x - LAMP.x, rz = r.z - LAMP.z, d = Math.hypot(rx, rz), cos = (rx * dx + rz * dz) / d;
-        if (cos > Math.cos(.16 + 1.2 / d)) { if (r.lit < .5 && ready.playing) sounds.click(); r.lit = SEEN; }
+        if (cos > Math.cos(.16 + 1.2 / d)) { if (r.lit < .5 && ready.playing && !clicked) { sounds.click(); clicked = true; } r.lit = F.seenSeconds; }
         r.lit = Math.max(0, r.lit - dt);
         r.foam.material.opacity = Math.min(1, r.lit / 1.2) * (.6 + .3 * Math.sin(t * 6 + r.x));
       }
@@ -109,7 +119,7 @@ function make(api) {
       if (!rain) rain = bed({ vol: .03, from: 2400, filter: 'bandpass' });
       // more boats, and a new rock every so often
       spawnT -= dt;
-      if (spawnT <= 0) { spawnT = Math.max(2.6, 6.5 - t / 25); spawnBoat(); }
+      if (spawnT <= 0) { spawnT = Math.max(F.spawnMin, F.spawnStart - t / 25); spawnBoat(); }
       storm += dt; if (storm > 20) { storm = 0; const r = rocks.find(k => !k.on); if (r) { r.x = rnd(-15, 15); r.z = rnd(-30, -8); addRock(r); } }
       for (const b of [...boats]) {
         const p = b.g.position;
@@ -170,7 +180,7 @@ export default {
   tag: 'Next Gen · Strategy',
   retro: true, era: 'nextgen', pal: 'grape',
   w: 300, h: 300, maxW: 600, maxH: 420,
-  goal: 12,
-  hint: 'Drag to swing the lighthouse beam across the dark sea. Rocks you light up glow with foam, and boats steer round the ones they can see. Three wrecks and it is over.',
+  goal: 12, music: 'mystery',
+  hint: 'Drag to swing the beam so boats can see and steer round the glowing rocks — three wrecks ends the watch.',
   make,
 };

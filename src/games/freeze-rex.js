@@ -57,8 +57,17 @@ function makeRex() {
 
 function make(api) {
   want('motion');
-  let v, rex, dust, flashFx, built;
-  let state, sT, target, lives, score, t, susp, freezes, msg, flash, tap, lastQ, lastP, motion, stepT, level, shots, charge, heading, snapT;
+  const K = gs.tweak('Feel', {
+    snapCooldown: [1.5, 0.5, 4, 0.1, 'seconds the camera winds on between photos'],
+    suspRate: [3.2, 1, 8, 0.1, 'how fast movement fills suspicion while it stares'],
+    freezePts: [50, 10, 200, 5, 'points for surviving a stare'],
+    walkMin: [3, 1, 6, 0.5, 'shortest walk before it sniffs (s)'],
+    walkMax: [5, 2, 10, 0.5, 'longest walk before it sniffs (s)'],
+  });
+  let v, rex, dust, flashFx;
+  let state, sT, target, score, t, susp, freezes, msg, flash, tap, lastQ, lastP, motion, stepT, level, shots, heading, snapT, walkFor;
+  const ptrs = [{ p: new Vector3(), col: '#8affdc' }];
+  let eyeMat, eyeHotMat;
   const tmp = new Vector3(), tq = new Quaternion();
   // how this player faces it, kept across rounds: how still they keep (-1 rock still .. 1 shaky), how often
   // they dare a photo while it stares; and this stare's closest call (suspicion at its highest)
@@ -80,6 +89,7 @@ function make(api) {
   }
 
   function setup() {
+    eyeMat = looks().eye; eyeHotMat = looks().eyeHot;
     v = new ARView();
     rex = makeRex(); rex.scale.setScalar(HEIGHT / 2.9); v.scene.add(rex);
     dust = new Particles(v, { max: 200, additive: false }); flashFx = new Particles(v, { max: 60, additive: true });
@@ -92,7 +102,7 @@ function make(api) {
   function say(txt, col = '#fff', l = 1.2, sub) { msg = { txt, col, l, sub }; }
   function setState(s) {
     state = s; sT = 0;
-    if (s === 'walk') { target = pickSpot(); }
+    if (s === 'walk') { target = pickSpot(); walkFor = backSoon ? .9 : rnd(K.walkMin, K.walkMax) - Math.min(1.5, level * .15); }
     if (s === 'sniff') { tone(110, { len: .5, wave: 'sawtooth', vol: .05, slide: 60 }); noise(.4, { vol: .05, from: 900, to: 200 }); haptic('warning'); }
     if (s === 'look') {
       susp = 0; sT = 0; peak = 0; daredNow = false; this_look = rnd(2, 3.2) + Math.min(2, level * .25);
@@ -100,16 +110,17 @@ function make(api) {
       // a low skill (you've been caught a lot) stares a little less
       this_look *= (stare === 'short' ? .65 : stare === 'long' ? 1.35 : 1) * (1.1 - .2 * rexMind.skill);
     }
-    if (s === 'charge') { noise(1.2, { vol: .16, from: 1500, to: 60 }); tone(90, { len: 1, wave: 'sawtooth', vol: .1, slide: -40 }); haptic('error'); say('IT SAW YOU!', '#ff3030', 2); charge = rex.position.clone(); }
+    if (s === 'charge') { noise(1.2, { vol: .16, from: 1500, to: 60 }); tone(90, { len: 1, wave: 'sawtooth', vol: .1, slide: -40 }); haptic('error'); say('IT SAW YOU!', '#ff3030', 2); }
   }
   let this_look = 3;
   function snap() {
     if (state === 'charge' || snapT > 0 || !v) return;   // the camera winds on between photos, so mashing the shutter doesn't pay
-    snapT = 1.5; flash = 1; tone(2200, { len: .03, wave: 'square', vol: .05 }); noise(.08, { vol: .06, from: 6000, to: 3000, filter: 'highpass' }); haptic('light');
+    snapT = K.snapCooldown; flash = 1; tone(2200, { len: .03, wave: 'square', vol: .05 }); noise(.08, { vol: .06, from: 6000, to: 3000, filter: 'highpass' }); haptic('light');
     // how good is the photo: rex on screen, how big, how centred
     rex.userData.head.getWorldPosition(tmp); const [hx, hy, hz] = v.toScreen(tmp.x, tmp.y, tmp.z); const [fx, fy, fz] = v.toScreen(rex.position.x, rex.position.y, rex.position.z);
-    if (hz > 1 || fz > 1 || hx < 0 || hx > W || hy < 0 || hy > H) { say('MISSED IT', '#ffffffb0', .8); return; }
-    const size = Math.abs(fy - hy) / H, cen = 1 - Math.min(1, Math.hypot((hx + fx) / 2 - W / 2, (hy + fy) / 2 - H / 2) / (Math.min(W, H) * .6));
+    const cx = (hx + fx) / 2, cy = (hy + fy) / 2;
+    if (hz > 1 || fz > 1 || cx < 0 || cx > W || cy < 0 || cy > H || hx < -W * .25 || hx > W * 1.25) { say('MISSED IT', '#ffffffb0', .8); return; }
+    const size = Math.abs(fy - hy) / H, cen = 1 - Math.min(1, Math.hypot(cx - W / 2, cy - H / 2) / (Math.min(W, H) * .6));
     let pts = Math.round(10 + size * 140 * (.4 + cen * .6)); const brave = state === 'look';
     if (brave) { pts *= 3; susp += .35; daredNow = true; }
     score += pts; shots++; api.score(score); say(brave ? `BRAVE SHOT +${pts}` : `+${pts}`, brave ? '#ffd040' : '#8affdc', 1, size > .45 ? 'FRAME FILLER!' : size > .25 ? 'NICE AND CLOSE' : 'GET CLOSER');
@@ -119,25 +130,25 @@ function make(api) {
     t += dt; sT += dt; snapT = Math.max(0, snapT - dt); flash = Math.max(0, flash - dt * 2.5); if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
     // how much is the phone moving? turn rate (rad/s), plus walking speed in world mode
     v.look(dt);
-    if (lastQ) { const ang = 2 * Math.acos(Math.min(1, Math.abs(lastQ.dot(v.cam.quaternion)))); const mv = lastP.distanceTo(v.cam.position); motion = motion * .7 + (ang / dt + mv / dt * 1.5) * .3; }
+    if (lastQ && dt > 0) { const sdt = Math.max(dt, 1 / 240); const ang = 2 * Math.acos(Math.min(1, Math.abs(lastQ.dot(v.cam.quaternion)))); const mv = lastP.distanceTo(v.cam.position); motion = clamp(motion * .7 + (ang / sdt + mv / sdt * 1.5) * .3, 0, 10); }
     lastQ = (lastQ || new Quaternion()).copy(v.cam.quaternion); lastP = (lastP || new Vector3()).copy(v.cam.position);
     if (tap?.dragging) motion = Math.max(motion, 1);   // no gyro: dragging the view is moving
     const u = rex.userData; let speed = 0;
     if (state === 'walk') {
       tmp.copy(target).sub(rex.position); tmp.y = 0; const d = tmp.length();
       if (d > .2) { const want = Math.atan2(tmp.x, tmp.z); heading += ((want - heading + Math.PI * 3) % (Math.PI * 2) - Math.PI) * Math.min(1, dt * 2.5); speed = 1.1 + level * .08; rex.position.x += Math.sin(heading) * speed * dt; rex.position.z += Math.cos(heading) * speed * dt; }
-      if (sT > (backSoon ? .9 : rnd(3, 5) - Math.min(1.5, level * .15)) || (d < .3 && sT > 2)) { backSoon = false; setState('sniff'); }
+      if (sT > walkFor || (d < .3 && sT > 2)) { backSoon = false; setState('sniff'); }
     } else if (state === 'sniff') {
       // turns to face you
       tmp.copy(eye()).sub(rex.position); const want = Math.atan2(tmp.x, tmp.z); heading += ((want - heading + Math.PI * 3) % (Math.PI * 2) - Math.PI) * Math.min(1, dt * 4);
       if (sT > Math.max(.6, 1.1 - level * .05)) setState('look');
     } else if (state === 'look') {
       const dead = .14 - Math.min(.05, level * .006);
-      if (motion > dead) susp += (motion - dead) * dt * 3.2;
+      if (motion > dead) susp += (motion - dead) * dt * K.suspRate;
       susp = Math.max(0, susp - dt * .08); peak = Math.max(peak, susp);
       nerve.shaky += (clamp(motion / .28 * 2 - 1, -1, 1) - nerve.shaky) * Math.min(1, dt * .5);
       if (susp >= 1) { stared(false); setState('charge'); }
-      else if (sT > this_look) { stared(true); freezes++; level++; score += 50; api.score(score); say('IT LOOKED AWAY', '#8affdc', 1, `+50 · ${freezes} FREEZE${freezes > 1 ? 'S' : ''}`); haptic('success'); setState('walk'); }
+      else if (sT > this_look) { stared(true); freezes++; level++; score += K.freezePts; api.score(score); say('IT LOOKED AWAY', '#8affdc', 1, `+${K.freezePts} · ${freezes} FREEZE${freezes > 1 ? 'S' : ''}`); haptic('success'); setState('walk'); }
     } else if (state === 'charge') {
       tmp.copy(eye()).sub(rex.position); tmp.y = 0; const d = tmp.length(); heading = Math.atan2(tmp.x, tmp.z); speed = 6;
       if (d > .9) { rex.position.addScaledVector(tmp.normalize(), speed * dt); } else if (sT > .2) { flash = .7; haptic('heavy'); v.off(); return api.over(); }
@@ -152,15 +163,16 @@ function make(api) {
     const watching = state === 'look' || state === 'sniff' || state === 'charge';
     // head tracks the phone when watching
     u.neck.rotation.x = watching ? -.25 : Math.sin(t * 1.3) * .1 + .1; u.jaw.rotation.x = state === 'charge' ? .7 : state === 'sniff' ? Math.abs(Math.sin(t * 9)) * .2 : .05;
-    for (const e of u.eyes) e.material = state === 'look' || state === 'charge' ? looks().eyeHot : looks().eye;
+    for (const e of u.eyes) e.material = state === 'look' || state === 'charge' ? eyeHotMat : eyeMat;
     // footsteps: felt more the closer it is
     if (walking) { stepT -= dt; if (stepT <= 0) { stepT = Math.PI / (speed > 3 ? 9 : 5.5); const d = rex.position.distanceTo(eye()); haptic(d < 3 ? 'heavy' : d < 4.5 ? 'medium' : 'light'); tone(55, { len: .12, wave: 'sine', vol: clamp(.14 - d * .015, .03, .12) }); for (let i = 0; i < 4; i++) dust.emit({ x: rex.position.x + rnd(-.3, .3), y: FLOOR + .05, z: rex.position.z + rnd(-.3, .3), vx: rnd(-.4, .4), vy: rnd(.1, .4), vz: rnd(-.4, .4), life: .9, size: .12, grow: 2, col: [.6, .55, .5], a: .4, drag: 2 }); } }
     dust.update(dt); flashFx.update(dt);
   }
   function draw(c) {
-    if (!v) { setup(); this_reset(); }
+    if (!v) return;
     v.draw(c, W, H);
-    v.pointers(c, W, H, [{ p: tmp.copy(rex.position).setY(FLOOR + 1.2), col: state === 'look' ? '#ff4040' : '#8affdc' }]);
+    ptrs[0].p.copy(rex.position).setY(FLOOR + 1.2); ptrs[0].col = state === 'look' ? '#ff4040' : '#8affdc';
+    v.pointers(c, W, H, ptrs);
     const u = Math.min(W, H) / 300; c.save(); c.textBaseline = 'middle'; c.textAlign = 'center';
     // viewfinder corners
     c.strokeStyle = '#ffffffa0'; c.lineWidth = 2; const m = 26, L = 18;
@@ -174,7 +186,7 @@ function make(api) {
     }
     if (msg) { c.textAlign = 'center'; c.globalAlpha = Math.min(1, msg.l * 2); c.lineWidth = 4; c.strokeStyle = '#000a'; c.font = '800 22px Rubik, sans-serif'; c.strokeText(msg.txt, W / 2, H * .3); c.fillStyle = msg.col; c.fillText(msg.txt, W / 2, H * .3); if (msg.sub) { c.font = '600 11px Rubik, sans-serif'; c.fillStyle = '#fff'; c.fillText(msg.sub, W / 2, H * .3 + 20); } c.globalAlpha = 1; }
     // shutter button
-    c.fillStyle = snapT > 0 ? '#ffffff50' : '#ffffffd0'; c.beginPath(); c.arc(W / 2, H - 70, 24, 0, 7); c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 3; c.beginPath(); c.arc(W / 2, H - 70, 30, -Math.PI / 2, -Math.PI / 2 + (1 - snapT / 1.5) * Math.PI * 2); c.stroke();
+    c.fillStyle = snapT > 0 ? '#ffffff50' : '#ffffffd0'; c.beginPath(); c.arc(W / 2, H - 70, 24, 0, 7); c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 3; c.beginPath(); c.arc(W / 2, H - 70, 30, -Math.PI / 2, -Math.PI / 2 + (1 - snapT / K.snapCooldown) * Math.PI * 2); c.stroke();
     if (t < 5 && shots === 0) {
       const hTxt = 'Tap to take photos · when it sniffs, FREEZE';
       c.font = '600 12px Rubik, sans-serif';
@@ -190,7 +202,7 @@ function make(api) {
   function this_reset() {
     if (!v) setup();
     v?.off(); v?.recenter();
-    lives = 1; score = 0; t = 0; susp = 0; freezes = 0; backSoon = false; peak = 0; msg = null; flash = 0; tap = null; lastQ = null; motion = 0; stepT = 0; level = 0; shots = 0; heading = 0; snapT = 0;
+    score = 0; t = 0; susp = 0; freezes = 0; backSoon = false; peak = 0; msg = null; flash = 0; tap = null; lastQ = null; lastP = null; motion = 0; stepT = 0; level = 0; shots = 0; heading = 0; snapT = 0; walkFor = rnd(K.walkMin, K.walkMax);
     if (v) { const e = { x: 0, z: 0 }; rex.position.set(e.x + rnd(-1, 1), FLOOR, e.z - 5); dust.clear(); state = 'walk'; sT = 0; target = new Vector3(rnd(-1.5, 1.5), FLOOR, -4); }
   }
   return {
@@ -211,7 +223,7 @@ export default {
   tag: 'AR · Stealth',
   retro: true, era: 'ar', pal: 'grape',
   w: 300, h: 460, maxW: 600, maxH: 680,
-  goal: 1200, reward: 20,
+  goal: 700, reward: 20, music: 'tense',
   hint: 'A dinosaur stomps round your room through the camera, and you feel every footstep. Tap to take photos: closer and centred scores more. When it stops to sniff, FREEZE and hold the phone dead still until it looks away, or it charges. No camera? Drag to look around.',
   traits: ['theme:dino'],
   make,

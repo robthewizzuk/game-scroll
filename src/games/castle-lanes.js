@@ -21,13 +21,20 @@ const KINDS = {
 const NAMES = ['sword', 'spear', 'bow'];
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    bread: [.7, .1, 2, 'your bread per second'],
+    foeBread: [.55, .1, 2, 'enemy bread per second on castle 1'],
+    foeRise: [.08, 0, .5, 'extra enemy bread per second for each castle after the first'],
+    heal: [6, 0, 20, 1, 'wall points your castle gets back when a castle falls'],
+  });
   const feel = new Feel();
   let units, bread, foe, me, them, pick, score, level, t, aiT, msg, ml, ended, read = 0, lastLane = 1;
   const habits = new Predict(api, { name: 'castle-lanes-habits', moves: NAMES });
   const dial = new Dial(api, { name: 'castle-lanes', target: .6 });
   const laneX = i => W * (i + .5) / 3, TOPY = 110, BOTY = () => H - 170;
 
-  function newLevel() { level++; me = me ?? 20; them = 12 + level * 4; units = []; foe = 5; aiT = 2; }
+  function newLevel() { level++; if (level > 1) me = Math.min(20, me + K.heal); them = 12 + level * 4; units = []; foe = 5; aiT = 2; }
+  function drawCastle(c, y, hp, max, col, flip) { c.fillStyle = col; c.fillRect(20, y - 24, W - 40, 40); for (let x = 20; x < W - 20; x += 24) c.fillRect(x, y - (flip ? -16 : 34), 14, 12); c.fillStyle = '#00000040'; c.fillRect(40, y - 6, W - 80, 8); c.fillStyle = '#ffd166'; c.fillRect(40, y - 6, (W - 80) * Math.max(0, hp / max), 8); }
   function spawn(side, kind, lane) {
     const k = KINDS[kind];
     units.push({ side, kind, lane, y: side === 1 ? BOTY() : TOPY, hp: k.hp, cd: 0 });
@@ -40,12 +47,12 @@ function make(api) {
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt; if (ml > 0) ml -= dt;
-      bread = Math.min(10, bread + dt * .7); foe = Math.min(10, foe + dt * (.55 + level * .08) * (.85 + .3 * dial)); read = Math.max(0, read - dt);
+      bread = Math.min(10, bread + dt * K.bread); foe = Math.min(10, foe + dt * (K.foeBread + level * K.foeRise) * (.85 + .3 * dial)); read = Math.max(0, read - dt);
       // the enemy commander: answers your soldiers with their counter, or pushes a lane
       aiT -= dt;
       if (aiT <= 0) {
         aiT = rnd(.8, 1.6);
-        const mine = units.filter(u => u.side === 1 && u.y < H * .65).sort((a, b) => a.y - b.y)[0];
+        let mine = null; for (const u of units) if (u.side === 1 && u.y < H * .65 && (!mine || u.y < mine.y)) mine = u;
         let kind, lane;
         const next = habits.guess();
         // it has read your next soldier: send its counter down the lane you used last
@@ -56,14 +63,19 @@ function make(api) {
       }
       for (const u of units) {
         const k = KINDS[u.kind]; u.cd -= dt;
-        const foes = units.filter(o => o.side !== u.side && o.lane === u.lane && o.hp > 0);
-        const near = foes.filter(o => Math.abs(o.y - u.y) < (k.range || 22)).sort((a, b) => Math.abs(a.y - u.y) - Math.abs(b.y - u.y))[0];
+        // nearest enemy in this lane that is still ahead (never one that has already marched past)
+        const range = k.range || 22; let near = null, nearD = range;
+        for (const o of units) {
+          if (o.side === u.side || o.lane !== u.lane || o.hp <= 0) continue;
+          const ahead = (u.y - o.y) * u.side;   // > 0 while o is in front of u
+          if (ahead > 0 && ahead < nearD) { near = o; nearD = ahead; }
+        }
         if (near) { if (u.cd <= 0) { u.cd = .8; near.hp -= k.atk * (k.beats === near.kind ? 2 : 1); if (near.hp <= 0 && u.side === 1) { score++; api.score(score); } sfx(200 + Math.random() * 100, .03, 'square', .02); } continue; }
         u.y -= u.side * k.speed * dt;
         if (u.side === 1 && u.y <= TOPY - 10) { u.hp = 0; them -= 2; score += 2; api.score(score); feel.hit(laneX(u.lane), TOPY - 20, { power: .5 }); haptic('light'); }
         if (u.side === -1 && u.y >= BOTY() + 10) { u.hp = 0; me -= 2; feel.hurt(laneX(u.lane), BOTY() + 20); haptic('error'); }
       }
-      units = units.filter(u => u.hp > 0);
+      for (let i = units.length - 1; i >= 0; i--) if (units[i].hp <= 0) units.splice(i, 1);
       if (them <= 0) { score += 10; api.score(score); notes('C5 E5 G5 C6', { len: .07 }); feel.win(W / 2, 80); haptic('success'); msg = `Castle ${level} falls!`; ml = 2; dial.result(true); newLevel(); }
       if (me <= 0 && !ended) { ended = true; dial.result(false); feel.lose(); api.over(); }
     },
@@ -71,9 +83,8 @@ function make(api) {
       c.fillStyle = '#8ab17d'; c.fillRect(0, 0, W, H);
       for (let i = 0; i < 3; i++) { c.fillStyle = '#e9c46a80'; c.fillRect(laneX(i) - 26, TOPY, 52, BOTY() - TOPY); }
       // castles
-      const castle = (y, hp, max, col, flip) => { c.fillStyle = col; c.fillRect(20, y - 24, W - 40, 40); for (let x = 20; x < W - 20; x += 24) c.fillRect(x, y - (flip ? -16 : 34), 14, 12); c.fillStyle = '#00000040'; c.fillRect(40, y - 6, W - 80, 8); c.fillStyle = '#ffd166'; c.fillRect(40, y - 6, (W - 80) * Math.max(0, hp / max), 8); };
-      castle(TOPY - 30, them, 12 + level * 4, '#6d597a', false);
-      castle(BOTY() + 34, me, 20, '#7f5539', true);
+      drawCastle(c, TOPY - 30, them, 12 + level * 4, '#6d597a', false);
+      drawCastle(c, BOTY() + 34, me, 20, '#7f5539', true);
       if (read > 0) {   // the commander read your next soldier: its counter is coming down this lane
         c.globalAlpha = Math.min(1, read * 2); c.fillStyle = '#ffd166'; c.font = '800 20px Rubik, sans-serif'; c.textAlign = 'center';
         c.fillText('?', laneX(lastLane), TOPY + 24 - Math.sin(t * 8) * 2); c.globalAlpha = 1;
@@ -103,7 +114,10 @@ function make(api) {
       else if (t < 6) { c.fillStyle = '#283618'; c.font = '600 13px Rubik, sans-serif'; c.fillText('Tap a card, then a lane. Sword > bow > spear > sword', W / 2, H * .45); }
     },
     down(x, y) {
-      if (y > H - 110) { const i = Math.floor((x - 20) / ((W - 40) / 3)); const n = NAMES[i]; if (n && bread >= KINDS[n].cost) { pick = pick === n ? null : n; sfx(700, .03, 'square', .02); haptic('tick'); } return; }
+      if (y > H - 110) {   // hit-test the drawn card rects exactly, so the 8px gaps select nothing
+        for (let i = 0; i < 3; i++) { const cx = 20 + i * ((W - 40) / 3), cw = (W - 40) / 3 - 8; if (x >= cx && x <= cx + cw && y >= H - 104 && y <= H - 34) { const n = NAMES[i]; if (bread >= KINDS[n].cost) { pick = pick === n ? null : n; sfx(700, .03, 'square', .02); haptic('tick'); } break; } }
+        return;
+      }
       if (!pick) return;
       const lane = Math.min(2, Math.max(0, Math.floor(x / (W / 3))));
       if (bread >= KINDS[pick].cost) { bread -= KINDS[pick].cost; spawn(1, pick, lane); habits.see(pick); lastLane = lane; haptic('light'); }
@@ -119,7 +133,7 @@ export default {
   tag: 'Casual · Strategy',
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
-  goal: 80,
+  goal: 35, music: 'heroic',
   hint: 'Tap a soldier card, then a lane to send it. Swords beat bows, bows beat spears, spears beat swords. Reach the enemy castle to knock it down before yours falls.',
   make,
 };

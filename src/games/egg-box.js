@@ -13,22 +13,35 @@ const BEAM = 40, TOP = BEAM + 6, RIM = 134, FLOOR = 148;   // the hens' beam, wh
 function make(api) {
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // own sounds; particles in the four shades
   const ready = new Ready({ eat: false });                               // nothing drops until the first drag
+  const K = gs.tweak('Feel', {
+    fall: [42, 20, 80, 'starting fall speed'],
+    fallMax: [95, 50, 160, 'fastest fall speed'],
+    fallRamp: [.55, 0, 2, 'fall speed gained per point'],
+    spawnStart: [1.35, .5, 3, 'seconds between eggs at the start'],
+    spawnMin: [.5, .2, 1.5, 'fastest seconds between eggs'],
+    spawnRamp: [.012, 0, .05, 'spawn gap shrink per point'],
+    goldAfter: [6, 0, 30, 'score before gold eggs appear'],
+    crowAfter: [12, 0, 40, 'score before the crow appears'],
+    crowRate: [.16, 0, 1, 'crow chance per second'],
+    slide: [260, 100, 600, 'box slide speed'],
+  });
   let hens, crow, eggs, cups, col, cx, pd, score, breaks, boxes, spawn, t, packed, splats;
 
-  const speed = () => Math.min(95, 42 + score * .55);
+  const speed = () => Math.min(K.fallMax, K.fall + score * K.fallRamp);
   function smash(x, y) {
     breaks++; haptic('error'); sfx(130, .22, 'square', .05, -50);
     feel.juice.shake(3).burst(x, y, { n: 8, speed: 50, life: .4, size: 2, color: [P[3], P[1]] });
     if (breaks >= 3) api.over();
   }
   function land(e) {
-    const x = e.col * CW + 5, i = e.col - col;
+    const x = e.col * CW + 5, i = e.col - Math.round(cx / CW);
     if (i < 0 || i >= CUPS) {                                   // missed the box
       if (e.kind === 'rock') { sfx(180, .04, 'square', .02); return; }   // a pebble on the floor does no harm
       splats.push({ x, l: 1.4 }); return smash(x, FLOOR - 2);
     }
     if (e.kind === 'rock') {                                    // a pebble in the box: it cracks what is in that cup
-      if (cups[i]) cups[i] = 0;
+      if (!cups[i]) { sfx(220, .04, 'square', .02); haptic('tick'); return; }
+      cups[i] = 0;
       return smash(x, RIM);
     }
     if (cups[i]) return smash(x, RIM - 2);                      // the cup already has an egg
@@ -45,7 +58,7 @@ function make(api) {
   }
   function lay() {
     const h = hens[Math.random() * hens.length | 0];
-    const gold = score > 6 && Math.random() < .1;
+    const gold = score > K.goldAfter && Math.random() < .1;
     h.squat = .25; eggs.push({ col: h.col, y: TOP, kind: gold ? 'gold' : 'egg' });
     sfx(gold ? 660 : 420, .03, 'square', .02);
   }
@@ -59,7 +72,7 @@ function make(api) {
     },
     update(dt) {
       feel.update(dt); t += dt;
-      cx += clamp(col * CW - cx, -260 * dt, 260 * dt);           // the box slides to its column
+      cx += clamp(col * CW - cx, -K.slide * dt, K.slide * dt);           // the box slides to its column
       if (!ready.update(dt)) return;
       for (const h of hens) {                                    // hens wander along their half of the beam
         h.squat = Math.max(0, h.squat - dt);
@@ -67,8 +80,8 @@ function make(api) {
         if (Math.abs(tx - h.x) < .5) { h.col = h.to; h.wait -= dt; if (h.wait <= 0) { h.to = h.lo + (Math.random() * (h.hi - h.lo + 1) | 0); h.wait = .4 + Math.random() * .8; } }
       }
       spawn -= dt;
-      if (spawn <= 0) { spawn = Math.max(.5, 1.35 - score * .012) * (.75 + Math.random() * .5); lay(); }
-      if (!crow && score >= 12 && Math.random() < dt * .16) { const d = Math.random() < .5 ? 1 : -1; crow = { x: d > 0 ? -10 : W + 10, d, at: LO + (Math.random() * (HI - LO + 1) | 0), done: false }; }
+      if (spawn <= 0) { spawn = Math.max(K.spawnMin, K.spawnStart - score * K.spawnRamp) * (.75 + Math.random() * .5); lay(); }
+      if (!crow && score >= K.crowAfter && Math.random() < dt * K.crowRate) { const d = Math.random() < .5 ? 1 : -1; crow = { x: d > 0 ? -10 : W + 10, d, at: LO + (Math.random() * (HI - LO + 1) | 0), done: false }; }
       if (crow) {
         crow.x += crow.d * 62 * dt;
         if (!crow.done && (crow.x - (crow.at * CW + 5)) * crow.d >= 0) { crow.done = true; eggs.push({ col: crow.at, y: 30, kind: 'rock' }); sfx(240, .05, 'square', .03, -80); }
@@ -77,7 +90,7 @@ function make(api) {
       const v = speed();
       for (const e of eggs) {
         e.y += v * (e.kind === 'rock' ? 1.25 : 1) * dt;
-        const i = e.col - col, over = i >= 0 && i < CUPS;
+        const i = e.col - Math.round(cx / CW), over = i >= 0 && i < CUPS;
         if (!e.hit && over && e.y >= RIM - 4) { e.hit = true; land(e); }
         else if (!e.hit && e.y >= FLOOR - 4) { e.hit = true; land(e); }
       }

@@ -4,6 +4,7 @@ const { haptic } = gs.device;
 const { clamp, rnd } = gs.util;
 const { Feel } = gs.effects; const { Ready } = gs.rounds;
 const { approach } = gs.juice;
+const { text } = gs.pixel;
 
 // Brick breaker, colour edition. Drag to slide the paddle and keep the ball in play. Silver bricks
 // take extra hits and gold ones never break. Catch falling capsules: W wide paddle, M multiball,
@@ -23,7 +24,12 @@ let W = 160, H = 160;
 function make(api) {
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
   const ready = new Ready({ eat: false });                              // the first serve waits for the first touch
-  let px, tx, pw, balls, bricks, caps, lasers, score, level, lives, wait, t, eff, msg;
+  const K = gs.tweak('Feel', {
+    ballSpeed: [100, 60, 200, 'starting ball speed (it rises each wall)'],
+    maxBalls: [5, 1, 9, 1, 'most balls multiball can put in play'],
+    capChance: [.13, 0, .4, 'chance a broken brick drops a capsule'],
+  });
+  let px, tx, pw, balls, bricks, caps, lasers, score, level, lives, wait, t, eff, msg, bgGrad;
   const PY = () => H - 14;
   function build() {
     const C = Math.floor((W - 4) / 16), R = Math.min(9, 5 + (level >> 1)), ox = (W - C * 16) / 2 + .5, lay = LAYOUTS[(level - 1) % LAYOUTS.length];
@@ -31,18 +37,18 @@ function make(api) {
     for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
       if (!lay(r, c, R, C)) continue;
       let hp = 1, gold = false; if (level > 1 && r === 0) hp = 2; if (level > 2 && Math.random() < .08 + level * .01) hp = 3; if (level > 3 && Math.random() < .05 && r > 1) gold = true;
-      bricks.push({ x: ox + c * 16, y: 22 + r * 8, w: 15, h: 7, hp, gold, col: ROWC[r % ROWC.length] });
+      bricks.push({ x: ox + c * 16, y: 22 + r * 8, w: 15, h: 7, hp, gold, pts: hp >= 2 ? 20 : 10, col: ROWC[r % ROWC.length] });
     }
   }
   function serve() { balls = [{ x: px, y: PY() - 3, vx: 0, vy: 0, stuck: true }]; wait = .8; }
-  const speed = () => Math.min(185, 100 + level * 7) * (eff.S > 0 ? .7 : 1);
+  const speed = () => Math.min(185, K.ballSpeed + level * 7) * (eff.S > 0 ? .7 : 1);
   function launch(b) { const a = rnd(-.45, .45), s = speed(); b.vx = Math.sin(a) * s; b.vy = -Math.cos(a) * s; b.stuck = false; }
   function hitBrick(k, i) {
     if (k.gold) { sfx(1200, .03, 'square', .03); return; }
     k.hp--; if (k.hp > 0) { sfx(900, .04, 'square', .04); k.flash = .1; return; }
-    bricks.splice(i, 1); score += 1; api.score(score); haptic('tick'); sfx(500 + (k.y - 22) * 8, .05, 'square', .04);
+    bricks.splice(i, 1); score += k.pts || 10; api.score(score); haptic('tick'); sfx(500 + (k.y - 22) * 8, .05, 'square', .04);
     feel.juice.burst(k.x + 7, k.y + 3, { n: 5, speed: 45, life: .4, size: 2, color: [k.col, '#f8f8f0'] });
-    if (Math.random() < .13) { const keys = Object.keys(CAPS); caps.push({ x: k.x + 7, y: k.y + 3, k: keys[Math.random() * keys.length | 0] }); }
+    if (Math.random() < K.capChance) { const keys = Object.keys(CAPS); caps.push({ x: k.x + 7, y: k.y + 3, k: keys[Math.random() * keys.length | 0] }); }
   }
   function collide(b) {
     for (let i = 0; i < bricks.length; i++) { const k = bricks[i];
@@ -54,7 +60,7 @@ function make(api) {
   const self = {
     reset() { W = W || 160; px = tx = W / 2; pw = 30; score = 0; level = 1; lives = 3; t = 0; eff = { W: 0, S: 0, L: 0 }; caps = []; lasers = []; msg = null; feel.clear(); ready.reset(); build(); serve(); },
     fx(dt) { feel.update(dt); },
-    resize(w, h) { const ow = W, oh = H; W = w; H = h; if (bricks) { const dx = (w - ow) / 2; if (dx) { build(); } for (const b of balls) { b.x += dx; b.y += h - oh; } px = tx = clamp(px + dx, 0, w); } },
+    resize(w, h) { const ow = W, oh = H; W = w; H = h; bgGrad = null; if (bricks) { const dx = (w - ow) / 2; for (const k of bricks) k.x += dx; for (const cp of caps) cp.x += dx; for (const l of lasers) l.x += dx; for (const b of balls) { b.x += dx; b.y += h - oh; } px = tx = clamp(px + dx, 0, w); } },
     update(dt) {
       feel.update(dt); if (!ready.update(dt)) return;
       t += dt; if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
@@ -66,7 +72,7 @@ function make(api) {
       for (const l of lasers) { l.y -= 240 * dt; for (let i = 0; i < bricks.length; i++) { const k = bricks[i]; if (l.x > k.x && l.x < k.x + k.w && l.y > k.y && l.y < k.y + k.h) { l.dead = true; hitBrick(k, i); break; } } }
       lasers = lasers.filter(l => !l.dead && l.y > 0);
       for (const c of caps) { c.y += 45 * dt; if (c.y > PY() - 3 && c.y < PY() + 5 && Math.abs(c.x - px) < pw / 2 + 4) { c.got = true; haptic('success'); sfx(800, .15, 'triangle', .05, 400);
-        if (c.k === 'M') { const src = balls.find(b => !b.stuck) || balls[0]; for (const a of [-.5, .5]) { const s = speed(); balls.push({ x: src.x, y: src.y, vx: Math.sin(a) * s, vy: -Math.cos(a) * s }); } }
+        if (c.k === 'M') { const src = balls.find(b => !b.stuck) || balls[0]; for (const a of [-.5, .5]) { if (balls.length >= K.maxBalls) break; const s = speed(); balls.push({ x: src.x, y: src.y, vx: Math.sin(a) * s, vy: -Math.cos(a) * s }); } }
         else if (c.k === '+') lives = Math.min(5, lives + 1); else eff[c.k] = 10;
         msg = { txt: { W: 'WIDE PADDLE', M: 'MULTIBALL', S: 'SLOW BALL', L: 'LASERS', '+': '1 UP' }[c.k], l: 1 }; } }
       caps = caps.filter(c => !c.got && c.y < H + 6);
@@ -84,10 +90,11 @@ function make(api) {
       }
       balls = balls.filter(b => !b.out);
       if (!balls.length) { lives--; haptic('error'); sfx(160, .4, 'square', .05, -80); feel.juice.shake(4); eff = { W: 0, S: 0, L: 0 }; caps = []; if (lives <= 0) return api.over(); msg = { txt: `${lives} LEFT`, l: 1 }; serve(); return; }
-      if (!bricks.some(k => !k.gold)) { api.win(); level++; score += 5; api.score(score); msg = { txt: `WALL ${level}`, l: 1.4 }; haptic('success'); sfx(990, .3, 'square', .05, 500); caps = []; lasers = []; feel.juice.burst(W / 2, H * .4, { n: 24, speed: 90, life: .7, size: 2, color: ROWC }).pop(W / 2, H * .5, '+5', { color: '#f8d838', size: 8 }); build(); serve(); }
+      if (!bricks.some(k => !k.gold)) { level++; score += 50; api.score(score); msg = { txt: `WALL ${level}`, l: 1.4 }; haptic('success'); sfx(990, .3, 'square', .05, 500); caps = []; lasers = []; feel.juice.burst(W / 2, H * .4, { n: 24, speed: 90, life: .7, size: 2, color: ROWC }).pop(W / 2, H * .5, '+50', { color: '#f8d838', size: 8 }); build(); serve(); }
     },
     draw(c) {
-      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#182048'); g.addColorStop(1, '#301838'); c.fillStyle = g; c.fillRect(0, 0, W, H);
+      if (!bgGrad) { bgGrad = c.createLinearGradient(0, 0, 0, H); bgGrad.addColorStop(0, '#182048'); bgGrad.addColorStop(1, '#301838'); }
+      c.fillStyle = bgGrad; c.fillRect(0, 0, W, H);
       c.fillStyle = '#ffffff10'; for (let y = 0; y < H; y += 8) for (let x = (y / 8 % 2) * 8; x < W; x += 16) c.fillRect(x, y, 8, 8);
       feel.begin(c);
       for (const k of bricks) {
@@ -96,15 +103,15 @@ function make(api) {
         const col = k.flash ? '#f8f8f0' : k.hp >= 2 ? (k.hp === 3 ? '#9898b0' : '#c8c8d8') : k.col;
         c.fillStyle = '#00000060'; c.fillRect(x + 1, y + 1, k.w, k.h); c.fillStyle = col; c.fillRect(x, y, k.w, k.h); c.fillStyle = '#ffffff70'; c.fillRect(x, y, k.w, 1); c.fillStyle = '#00000040'; c.fillRect(x, y + k.h - 1, k.w, 1);
       }
-      for (const cp of caps) { c.fillStyle = CAPS[cp.k]; c.fillRect(cp.x - 6, cp.y - 3, 12, 6); c.fillStyle = '#f8f8f0'; c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(cp.k, cp.x + .5, cp.y + 3); }
+      for (const cp of caps) { c.fillStyle = CAPS[cp.k]; c.fillRect(cp.x - 6, cp.y - 3, 12, 6); text(c, cp.k, cp.x + .5, cp.y - 2, { color: '#f8f8f0', align: 'center' }); }
       c.fillStyle = '#f86040'; for (const l of lasers) c.fillRect(l.x | 0, l.y | 0, 1, 4);
       const py = PY(), x0 = Math.round(px - pw / 2), w = Math.round(pw);
       c.fillStyle = '#e8e8f0'; c.fillRect(x0, py, w, 4); c.fillStyle = eff.L > 0 ? '#e04848' : '#38b8e8'; c.fillRect(x0 + 3, py + 1, w - 6, 2); c.fillStyle = '#9898b0'; c.fillRect(x0, py + 3, w, 1);
       for (const b of balls) { c.fillStyle = '#f8f8f0'; c.fillRect(Math.round(b.x - 1.5), Math.round(b.y - 1.5), 3, 3); }
       feel.end(c, W, H);
       for (let i = 0; i < lives - 1; i++) { c.fillStyle = '#38b8e8'; c.fillRect(3 + i * 9, H - 4, 7, 2); }
-      c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillStyle = '#a0a0d0'; c.fillText(`W${level}`, 3, 8);
-      if (msg) { c.textAlign = 'center'; c.fillStyle = '#f8d838'; c.fillText(msg.txt, W / 2, H * .62); }
+      text(c, `W${level}`, 3, 2, { color: '#a0a0d0' });
+      if (msg) text(c, msg.txt, W / 2, Math.round(H * .62) - 6, { color: '#f8d838', align: 'center' });
       ready.draw(c, W, H, { pixel: true, color: '#a0a0d0', y: Math.round(H * .7), text: 'DRAG TO MOVE' });
     },
     down(x) { ready.go(); tx = x; }, move(x, y, p) { if (p) tx = x; },
@@ -114,7 +121,7 @@ function make(api) {
 }
 
 export default {
-  id: 'bricks', title: 'Brick Bounce', tag: 'Color · Arcade', retro: true, era: 'color', pal: 'lemon', w: 160, h: 160, maxW: 240, maxH: 280, goal: 120,
-  hint: 'Drag to slide the paddle. Silver bricks take extra hits; gold never breaks. Catch capsules: W wide, M multiball, S slow, L lasers, + extra life. You have 3 balls.',
+  id: 'bricks', title: 'Brick Bounce', tag: 'Color · Arcade', retro: true, era: 'color', pal: 'lemon', w: 160, h: 160, maxW: 240, maxH: 280, goal: 400, music: 'happy',
+  hint: 'Drag to slide the paddle and smash the wall — silver takes extra hits, gold never breaks, and falling capsules (W wide, M multiball, S slow, L lasers, + life) help your 3 balls last.',
   make,
 };

@@ -74,7 +74,7 @@ function make(api) {
   }
 
   function startMatch() {
-    sc = [0, 0]; clock = 90; golden = false;
+    sc = [0, 0]; clock = 45; golden = false;   // one match is one round: first to 3 inside 45 s
     kickoff(0);
     msg = { txt: `MATCH ${match + 1}`, l: 1.4 };
   }
@@ -228,7 +228,7 @@ function make(api) {
       startMatch();
     },
     fx(dt) { feel.update(dt); },
-    resize(w, h) { if (w === W && h === H) return; W = w; H = h; if (me) kickoff(0); },
+    resize(w, h) { if (w === W && h === H) return; W = w; H = h; if (me && (phase === 'play' || phase === 'ready')) kickoff(0); },   // never re-kickoff over a goal/won pause: that skipped the outcome
     update(dt) {
       feel.update(dt);
       if (feel.frozen) return;
@@ -241,7 +241,7 @@ function make(api) {
       if (phase === 'won') { if (pt > 1.8) { match++; startMatch(); } return; }
       if (phase === 'goal') {
         if (pt > 1.25) {
-          const done = golden || sc[0] >= 5 || sc[1] >= 5;
+          const done = golden || sc[0] >= 3 || sc[1] >= 3;
           if (done) {
             const playerWon = sc[0] > sc[1];
             bot.result(playerWon);
@@ -496,8 +496,8 @@ export default {
   maxH: 240,
   tick: 60,
   music: 'heroic',
-  goal: 12,
-  hint: 'One-on-one jelly football against an adaptive Tiny Brains rival. Slide your finger to steer, tap or flick up to jump, and head the ball into the rival net. First to five wins; lose a match and it ends.',
+  goal: 6,   // a won match (3 goals + 3 bonus) reaches it inside a minute
+  hint: 'One-on-one jelly football against an adaptive Tiny Brains rival. Slide your finger to steer, tap or flick up to jump, and head the ball into the rival net. First to three wins; lose a match and it ends.',
   creator: 'Game Scroll',
   make,
 };

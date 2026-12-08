@@ -16,7 +16,11 @@ const at = s => ({ x: s.charCodeAt(0) - 97 - 3.5, z: 3.5 - (+s[1] - 1) });   // 
 const square = p => { const f = Math.round(p.x + 3.5), r = Math.round(3.5 - p.z); return f < 0 || f > 7 || r < 0 || r > 7 ? null : 'abcdefgh'[f] + (r + 1); };
 
 function make(api) {
+  const F = gs.tweak('Feel', {
+    thinkBeat: [.7, 0, 2, 'least seconds the opponent appears to think'],
+  });
   let T, game, men, sel, moves, state, level, points, theirs, gains, thinking, dots, rings, selRing, checkRing, lastA, lastB, stuff;
+  const report = () => api.score(Math.min(points, MATE - 1));   // material alone never crosses the mate-priced goal; only checkmate pays it (in ended)
 
   function setup() {
     T = new Table(api, { span: 9.8, room: 'hall', table: 'square', pitch: 54 });
@@ -113,36 +117,37 @@ function make(api) {
     const m = game.move(pick); if (!m) return;
     state = 'busy'; choose(null);
     await act(m);
-    const gain = m.captured ? VAL[m.captured] : 0; gains.push(gain);
-    if (gain) { points += gain; api.score(points); }
+    const gain = m.captured ? VAL[m.captured] : 0, pair = [gain, 0]; gains.push(pair);
+    if (gain) { points += gain; report(); }
     if (await ended()) return;
     thinking = true;
-    const [reply] = await Promise.all([T.until(game.think({ level })), T.wait(.7)]);
+    const [reply] = await Promise.all([T.until(game.think({ level })), T.wait(F.thinkBeat)]);
     thinking = false;
     const r = reply && game.move(reply); if (!r) { state = 'you'; return; }
     await act(r);
-    if (r.captured) theirs += VAL[r.captured];
+    pair[1] = r.captured ? VAL[r.captured] : 0; theirs += pair[1];
     save();
     if (await ended()) return;
     state = 'you';
   }
   function undo() {
     if (state !== 'you' || game.count < 2 || !gains.length) return;
-    game.undo(); game.undo(); points -= gains.pop(); api.score(points);
+    game.undo(); game.undo(); const [mine, opp] = gains.pop(); points -= mine; theirs -= opp; report();
     choose(null); layout(); marks(null); save(); sounds.flip();
   }
 
   return {
     reset() {
       const s = api.load(null);
-      game = new Chess(s?.fen || null);                       // (first: the rules may still be loading)
+      try { game = new Chess(typeof s?.fen === 'string' ? s.fen : null); } catch { game = new Chess(); }   // a corrupt saved fen starts a fresh game
       if (game.over || game.turn !== 'w') game = new Chess();
       if (!T) setup();
       T.reset();
-      const kept = !!s?.fen && game.fen === s.fen;
-      level = Math.max(1, Math.min(5, s?.level || 2)); points = kept ? s.pts || 0 : 0; theirs = kept ? s.opp || 0 : 0; gains = []; thinking = false; sel = null; moves = [];
+      const kept = !!s?.fen && game.fen === s.fen, okPts = v => Number.isInteger(v) && v >= 0 && v < 1000;
+      level = Number.isInteger(s?.level) ? Math.max(1, Math.min(5, s.level)) : 2;
+      points = kept && okPts(s.pts) ? s.pts : 0; theirs = kept && okPts(s.opp) ? s.opp : 0; gains = []; thinking = false; sel = null; moves = [];
       layout(); choose(null); marks(null); state = 'you';
-      if (points) api.score(points);
+      if (points) report();
     },
     resize(w, h) { W = w; H = h; },
     update(dt) {
@@ -184,7 +189,7 @@ export default {
   retro: true, era: 'board', pal: 'grape', music: { mood: 'tense', set: 'orchestra', vol: .5 },
   w: 300, h: 460, maxW: 600, maxH: 680,
   goal: MATE,
-  hint: 'Chess with living stone pieces: tap one of yours, then tap where it goes, and watch it smash what it takes. Checkmate wins; your game is kept if you leave. Drag to look round, or tap AR to play on your floor.',
+  hint: 'Tap one of your living stone pieces, then tap where it goes — checkmate wins and your game is kept if you leave.',
   creator: 'Game Scroll',
   make,
 };
