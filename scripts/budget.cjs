@@ -31,10 +31,8 @@ const BUDGET = {                 // per frame, on the slowed CPU, 95th percentil
   growMB: 40,                    // JavaScript memory still held after a minute of play (a leak)
 };
 const SECONDS = 12;
-// A 3D game is drawn in software here, eight or nine pictures in those seconds on a test machine and fewer
-// on a busy one, so how many updates get timed says how fast the machine draws, not whether the game
-// started: it is played on (LONGEST seconds at most) until there are FEW of them to judge.
-const FEW = 30, LONGEST = 40;
+const { percentile, minimum: FEW, sampleWindow } = require('./lib/speed-sample.cjs');
+const WARMUP = 5;
 const NEAR = 1.5, RUNS = 3;
 // What a game should keep under (warnings, not failures). Garbage: MB made a second on the slowed CPU's play.
 // 3D, a frame: draw calls and triangles that a phone of each class keeps at 60 fps with the kit's effects on
@@ -59,9 +57,6 @@ if (LAB > 0) {
   }
   process.exit(0);
 }
-
-const pct = (a, q) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * q))]; };
-const p95 = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * .95))]; };
 
 (async () => {
   const { server, url } = await require('./lib/serve.cjs').dev({ mode: 'bundled', server: { hmr: false } });   // (a free port: speed reports run side by side, in other worktrees too)
@@ -109,8 +104,9 @@ const p95 = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - 
     // every allocation, sampled, also the ones already collected: the garbage a game makes and where
     await cdp.send('HeapProfiler.startSampling', { samplingInterval: 32768, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true }).catch(() => {});
     const box = await p.evaluate(() => { const r = __gs.active.canvas.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; });
-    const t0 = Date.now(), end = t0 + SECONDS * 1000, last = t0 + LONGEST * 1000;
-    const short = () => p.evaluate(n => __budget.u.length < n, FEW + 5);   // (the first five updates are not counted)
+    const { target, seconds } = sampleWindow(is3d);
+    const t0 = Date.now(), end = t0 + SECONDS * 1000, last = t0 + seconds * 1000;
+    const short = () => p.evaluate(n => __budget.u.length < n, target + WARMUP);
     while (Date.now() < end || Date.now() < last && await short()) {
       if (await p.evaluate(() => __gs.active.state !== 'playing' && !__gs.active.starting)) await play().catch(() => {});
       const x = box[0] + Math.random() * box[2], y = box[1] + Math.random() * box[3];
@@ -118,19 +114,20 @@ const p95 = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - 
       await p.waitForTimeout(80 + Math.random() * 200);
     }
     const secs = (Date.now() - t0) / 1000;
+    // Freeze the sample before restoring full CPU speed.
+    const T = await p.evaluate(warmup => { clearInterval(__budget.iv); clearInterval(__budget.gv); const t = window.__budget;
+      // the shaders built after the first 1.5 s, by name (WebGL's list; three names them by material)
+      const now = __gs.shaders?.() || [], left = [...(t.names0 || now)], newer = [];
+      for (const n of now) { const i = left.indexOf(n); if (i >= 0) left.splice(i, 1); else newer.push(n); }
+      return { u: t.u.slice(warmup), d: t.d.slice(warmup), g: t.g.map(x => ({ ...x, t: x.t - t.t0 })), newer }; }, WARMUP);
     const { profile } = await cdp.send('Profiler.stop');
     const heapProf = (await cdp.send('HeapProfiler.stopSampling').catch(() => null))?.profile;
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
     await cdp.send('HeapProfiler.collectGarbage');
     const heap1 = (await cdp.send('Runtime.getHeapUsage')).usedSize;
-    const T = await p.evaluate(() => { clearInterval(__budget.iv); clearInterval(__budget.gv); const t = window.__budget;
-      // the shaders built after the first 1.5 s, by name (WebGL's list; three names them by material)
-      const now = __gs.shaders?.() || [], left = [...(t.names0 || now)], newer = [];
-      for (const n of now) { const i = left.indexOf(n); if (i >= 0) left.splice(i, 1); else newer.push(n); }
-      return { u: t.u.slice(5), d: t.d.slice(5), g: t.g.map(x => ({ ...x, t: x.t - t.t0 })), newer }; });
     const frames = T.u.map((u, i) => u + (is3d ? 0 : (T.d[i] || 0)));
     const era = await p.evaluate(() => __gs.active?.def.era || (__gs.active?.def.retro ? 'pocket' : 'phone'));
-    return { ms: p95(frames), p99: pct(frames, .99), frames, grow: (heap1 - heap0) / 1048576, n: T.u.length, secs, profile, heapProf, is3d, era, g: T.g, newShaders: T.newer, readyS };
+    return { ms: percentile(frames, .95), p99: percentile(frames, .99), frames, grow: (heap1 - heap0) / 1048576, n: T.u.length, secs, profile, heapProf, is3d, era, g: T.g, newShaders: T.newer, readyS };
   }
   for (const id of ids) {
     const runs = [await measure(id)], { is3d } = runs[0];
@@ -147,7 +144,7 @@ const p95 = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - 
     const line = `${ok ? 'PASS' : 'FAIL'} ${id.padEnd(16)} ${is3d ? 'update' : 'frame '} p95 ${ms.toFixed(1)} ms (budget ${limit.toFixed(1)})  memory +${grow.toFixed(1)} MB  frames ${n}${again}`;
     console.log(line);
     if (slow) console.log(`   over budget by ${(ms - limit).toFixed(1)} ms${runs.length > 1 ? `, runs spread ${spread.toFixed(1)} ms` : ''}`);
-    if (few) console.log('   too few frames played to measure (did the game start?)');
+    if (few) console.log(`   too few samples after ${secs.toFixed(1)} s (need ${FEW}, got ${n})`);
     if (leak) console.log(`   memory grew ${grow.toFixed(0)} MB in ${secs.toFixed(0)} s: something is kept every frame or round (arrays that only grow, listeners added in reset()...)`);
     if (slow) for (const t of hot(profile)) console.log('   ' + t);
     const rep = report(id, mid, limit, { ok, slow, leak, few });
@@ -165,9 +162,10 @@ function report(id, r, limit, verdict) {
   // each warning: what, the fact, the fix, and the line of the game to start at (when one is known)
   const W = (list, what, fact, fix, line) => list.push({ what, fact, fix, line, text: `${fact}. ${fix}` });
   const hitchMs = Math.max(2 * limit, FRAME_MS);
+  const worst = r.frames.reduce((max, ms) => Math.max(max, ms), 0);
   const hitches = r.frames.filter(f => f > hitchMs).length;
   const left = Math.max(0, 1 - r.ms / limit);
-  lines.push(`headroom: p95 ${r.ms.toFixed(1)} of ${limit.toFixed(1)} ms (${Math.round(left * 100)}% left), p99 ${r.p99.toFixed(1)} ms, ${hitches} slow frame${hitches === 1 ? '' : 's'} over ${hitchMs.toFixed(0)} ms in ${r.n}; card ready in ${r.readyS.toFixed(1)} s`);
+  lines.push(`headroom: p95 ${r.ms.toFixed(1)} of ${limit.toFixed(1)} ms (${Math.round(left * 100)}% left), p99 ${r.p99.toFixed(1)} ms, worst ${worst.toFixed(1)} ms, ${hitches} slow frame${hitches === 1 ? '' : 's'} over ${hitchMs.toFixed(0)} ms in ${r.n}; card ready in ${r.readyS.toFixed(1)} s`);
   if (hitches > Math.max(2, r.n * .02)) W(warn, 'hitches', `${hitches} frames took over ${hitchMs.toFixed(0)} ms`, ADVICE.hitches + ' The slowest lines are where to look.', hotLines(r.profile, own)[0]?.line);
   const lines_ = hotLines(r.profile, own);
   if (lines_.length) lines.push(`slowest lines in ${own}: ` + lines_.map(h => `:${h.line} ${h.pct}%${h.fn ? ' (' + h.fn + ')' : ''}`).join(', '));
@@ -195,9 +193,9 @@ function report(id, r, limit, verdict) {
   const fails = [];
   if (verdict.slow) W(fails, 'over budget', `the slow frames take ${r.ms.toFixed(1)} ms, over the ${limit.toFixed(1)} ms budget${lines_.length ? ', most at ' + lines_.slice(0, 3).map(h => `${own}:${h.line}${h.fn ? ' (' + h.fn + ')' : ''}`).join(', ') : ''}`, ADVICE.slow, lines_[0]?.line);
   if (verdict.leak) W(fails, 'memory grows', `memory grew ${r.grow.toFixed(0)} MB in ${r.secs.toFixed(0)} s`, ADVICE.leak);
-  if (verdict.few) W(fails, 'too few frames', `only ${r.n} frames were played`, 'Did the game start? Run node scripts/smoke.cjs ' + id + ' to see.');
+  if (verdict.few) W(fails, 'too few frames', `${r.n} of ${FEW} required samples after ${r.secs.toFixed(1)} s`, 'Did the game start? Run node scripts/smoke.cjs ' + id + ' to see.');
   for (const w of warn) lines.push(`WARN ${w.what}: ${w.text}`);
-  return { lines, data: { id, ok: verdict.ok, slow: verdict.slow, leak: verdict.leak, few: verdict.few, ms: +r.ms.toFixed(2), budget: +limit.toFixed(2), left: +left.toFixed(2), p99: +r.p99.toFixed(2), hitches, frames: r.n, readyS: +r.readyS.toFixed(1), growMB: +r.grow.toFixed(1), garbageMBs: g ? +g.mbs.toFixed(2) : null, garbageOwn: g ? +g.share.toFixed(2) : null, garbageGameMBs: g ? +g.game.toFixed(2) : null, garbageEngineMBs: g ? +g.engine.toFixed(2) : null, garbageRestMBs: g ? +g.rest.toFixed(2) : null, garbageAt: g?.top || [], garbageEngineAt: g?.engineTop || [], slowLines: lines_, d3, fails, warnings: warn } };
+  return { lines, data: { id, ok: verdict.ok, slow: verdict.slow, leak: verdict.leak, few: verdict.few, ms: +r.ms.toFixed(2), budget: +limit.toFixed(2), left: +left.toFixed(2), p99: +r.p99.toFixed(2), worst: +worst.toFixed(2), hitches, frames: r.n, readyS: +r.readyS.toFixed(1), growMB: +r.grow.toFixed(1), garbageMBs: g ? +g.mbs.toFixed(2) : null, garbageOwn: g ? +g.share.toFixed(2) : null, garbageGameMBs: g ? +g.game.toFixed(2) : null, garbageEngineMBs: g ? +g.engine.toFixed(2) : null, garbageRestMBs: g ? +g.rest.toFixed(2) : null, garbageAt: g?.top || [], garbageEngineAt: g?.engineTop || [], slowLines: lines_, d3, fails, warnings: warn } };
 }
 // The lines of the game's own file with the most samples (V8's line ticks), as a share of all the game file's time.
 function hotLines(profile, own) {
