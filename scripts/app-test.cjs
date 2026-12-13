@@ -829,10 +829,12 @@ async function scenes(b) {
   check(M('faces', 'clean').build > 0 && M('faces', 'real').build > 0 && /^posed in [\d.]+ ms a frame$/.test(M('faces', 'real').tell || '') && /\n  = the real look against the clean look: /.test(sc.text),
     'the faces are drawn close up in the clean look and then the real one', JSON.stringify(sby.faces));
   // the street: the city as it was (windows painted on, boxes for cars and people), then with rooms behind its windows, real cars and sculpted people
-  // (more than twice the triangles, not more draws: on a slow machine the draws of the two runs come out the same as often as not)
+  // Check what was built. Batching and level of detail can make the richer street cheaper to draw.
+  const streetCounts = key => /^(\d+) buildings, (\d+) cars, (\d+) parked, (\d+) people, (\d+) meshes with rooms$/.exec(M('street', key).note || '');
+  const plain = streetCounts('old'), dressed = streetCounts('new');
   const strt = /^the city's code [\d.]+ ms a frame · (\d+) cars drawn whole · ([\d,]+) parked · ([\d,]+) people drawn in (\d+) draws$/.exec(M('street', 'new').tell || '');
-  check(strt && +strt[2].replace(/,/g, '') >= 1 && +strt[3].replace(/,/g, '') >= 1 && +strt[4] >= 1 && M('street', 'new').tris > M('street', 'old').tris * 2 && /^the city's code [\d.]+ ms a frame$/.test(M('street', 'old').tell || '')
-    && /^\d+ buildings, \d+ cars, \d+ parked, \d+ people$/.test(M('street', 'new').note || '') && /\n  = rooms behind the windows, real and parked cars, sculpted people, the street dressed against windows painted on, boxes for cars and people: /.test(sc.text),
+  check(strt && +strt[2].replace(/,/g, '') >= 1 && +strt[3].replace(/,/g, '') >= 1 && +strt[4] >= 1 && plain && dressed && plain[1] === dressed[1] && +dressed[2] > 0 && +plain[3] === 0 && +dressed[3] > 0 && /^the city's code [\d.]+ ms a frame$/.test(M('street', 'old').tell || '')
+    && +plain[5] === 0 && +dressed[5] > 0 && /\n  = rooms behind the windows, real and parked cars, sculpted people, the street dressed against windows painted on, boxes for cars and people: /.test(sc.text),
     'the street is walked as the city was and then with rooms behind its windows, real and parked cars, sculpted people and the street dressed', JSON.stringify(sby.street));
   // the night: a wet street with every lamp a plain round light, then with the nearest lamps' shadows (from the atlas on WebGPU, where
   // slots are drawn again only when something they see moved: cars and people do here), shaped headlights and neon
@@ -1060,7 +1062,20 @@ async function ready(b) {
             const m = new THREE.Mesh(new THREE.IcosahedronGeometry(.6, 2), mats[1]); m.position.set(1.5, 1, 0); m.castShadow = true; v.scene.add(m); made.push(m);
             if (how === 'score') api.score(7); if (how === 'over') api.over(); }
         },
-        draw(c) { N.draws++; N.log.push('d:' + __gs.active?.state); v.render(c, 300, 300); },   // (the card's first picture is drawn before it is the one on screen)
+        draw(c) {
+          N.draws++; N.log.push('d:' + __gs.active?.state); v.render(c, 300, 300);
+          if (N.slowFrame === undefined && __gs.active?.starting?.phase === 'warm' && v.held) {
+            // Simulate a draw that took longer than the stale-view cutoff.
+            // Probe the gate synchronously without changing the actual round.
+            const drawnAt = v.drawnAt, key = {};
+            try {
+              v.drawnAt -= 1500;
+              const before = __gs.waits().hard;
+              v.held.set(key, {});
+              N.slowFrame = __gs.waits().hard === before + 1;
+            } finally { v.held.delete(key); v.drawnAt = drawnAt; }
+          }
+        },
       }) };
     __gs.GAMES.push(def); __gs.only(id, true);
     await new Promise(res => { const t = setInterval(() => { if (__gs.active && __gs.active.def.id === id && (!__gs.active.loading || __gs.active.failed)) { clearInterval(t); res(); } }, 50); });
@@ -1096,6 +1111,7 @@ async function ready(b) {
   const onTime = await p.evaluate(() => { const o = __gs.gate.onTime; __gs.gate.onTime = 1e5; return o; });
   let r = await watch('tap');
   check(u0 === 0 && r.atOnce.starting && r.atOnce.cover && r.atOnce.state === 'ready', 'Play on a Next Gen card puts its loading screen up at once, and the round has not started', JSON.stringify(r.atOnce));
+  check(await p.evaluate(() => __n.slowFrame), 'a slow warm-up frame still counts objects held for shaders');
   const beforeRound = r.log.split(' ').filter(x => !x.endsWith(':playing'));
   check(r.state === 'playing' && r.resets === 1 && r.seen.startsWith('load warm') && r.covered > 3 && r.readyMs > 0, 'the game is reset once, its frames are drawn under the loading screen, and then the round starts', JSON.stringify(r));
   check(beforeRound.filter(x => x[0] === 'u').length === 1 && beforeRound.filter(x => x[0] === 'd').length >= 6 && beforeRound.findIndex(x => x[0] === 'u') >= 3 && beforeRound.at(-1)[0] === 'd',
@@ -1158,10 +1174,24 @@ async function ready(b) {
   // Play pressed while a 3D game is still being made: it starts by itself once it is made
   r = await q.evaluate(async () => {
     __gs.only('tavern-dice', true); await new Promise(res => setTimeout(res, 60));
-    const s = __gs.active, early = s.loading; __gs.play();
+    const s = __gs.active, early = s.loading;
+    // A later poll can see a new detail mesh from live play. Read the
+    // handoff before that frame's update and draw, including on slow CI.
+    let state = s.state, handoff;
+    Object.defineProperty(s, 'state', {
+      configurable: true, enumerable: true, get: () => state,
+      set(next) {
+        state = next;
+        if (next === 'playing' && !handoff) handoff = {
+          loading: s.loading, held: window.__hdView?.held?.size | 0, waits: __gs.waits(),
+        };
+      },
+    });
+    __gs.play();
     const at = { early, starting: !!s.starting, cover: !!s.el.querySelector('.load-ov:not([hidden])'), state: s.state };
     await new Promise(res => { const t0 = performance.now(), t = setInterval(() => { if (s.state === 'playing' || performance.now() - t0 > 120000) { clearInterval(t); res(); } }, 50); });
-    return { ...at, end: s.state, id: s.def.id, loading: s.loading, held: window.__hdView?.held?.size | 0, waits: __gs.waits() };
+    Object.defineProperty(s, 'state', { configurable: true, enumerable: true, writable: true, value: state });
+    return { ...at, end: state, id: s.def.id, ...handoff };
   });
   check(r.early && r.starting && r.cover && r.state === 'ready', 'Play on a Board game that is still loading puts the loading screen up', JSON.stringify(r));
   check(r.end === 'playing' && !r.loading && !r.held && !r.waits.hard, 'and the round starts by itself once the game is made and ready', JSON.stringify(r));
