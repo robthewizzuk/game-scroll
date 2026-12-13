@@ -945,7 +945,17 @@ function street({ gs, size }) {
     city?.dispose(); city = new City(v, opts); city.warm(); mode = key; sum.n = sum.ms = 0; sum.t = 0; sum.hour = -1;
     const build = performance.now() - t0;
     for (let i = 0; i < 4; i++) await draw();
-    return { build, note: `${num(city.plan.buildings.length)} buildings, ${num(city.cars.list.length)} cars, ${num(city.parked.length)} parked, ${num(city.people.list.length)} people` };
+    // Count actual room-enabled facades once outside the measured frames.
+    // Triangle totals vary with the camera, culling and the device's detail level.
+    let facades = 0;
+    city.group.traverse(o => {
+      const rooms = o.geometry?.attributes.gsRoom;
+      if (!rooms) return;
+      for (let i = 0; i < rooms.count; i++) {
+        if (rooms.getW(i) > 0) { facades++; break; }
+      }
+    });
+    return { build, note: `${num(city.plan.buildings.length)} buildings, ${num(city.cars.list.length)} cars, ${num(city.parked.length)} parked, ${num(city.people.list.length)} people, ${facades} meshes with rooms` };
   };
   const ahead = new gs.THREE.Vector3();
   return {

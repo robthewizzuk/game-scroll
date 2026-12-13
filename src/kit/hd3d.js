@@ -5119,7 +5119,10 @@ function stillComing() {
   if (gpuMending()) return { hard: 1, soft: 0, what: 'Graphics' };   // (a lost graphics chip being made again: gpu.js)
   const now = performance.now(); let hard = 0, soft = 0, ahead = 0;
   for (const v of LIVE) {
-    if (now - v.drawnAt > 1000) continue;
+    // drawnAt marks the start of a draw. A software frame can itself last
+    // over a second. Keep the current warm-up view until its shader holds
+    // clear, while still ageing out older cards and auxiliary views.
+    if (now - v.drawnAt > 1000 && !(getready.warming && v === lastView)) continue;
     const here = (v.held?.size || 0) + (v.shJobs?.size || 0);
     hard += here; if (v.shadersLeft > here) ahead++;
     if (HD.detail !== false && v.detailPending()) soft++;
