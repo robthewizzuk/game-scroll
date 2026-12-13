@@ -11,6 +11,7 @@ const PUFFS = [[-.6, .15, .5], [.6, .15, .5], [-.25, -.25, .6], [.3, -.2, .55], 
 // sky grows evenly above and below it (rain falls straight down, so height doesn't change the difficulty).
 const W = 360, NF = 4, FW = W / NF, RAIN_AT = 3, STORM_AT = 6;
 const rad = s => 16 + Math.min(s, 8) * 7;
+const SOAK = .45; // seconds of steady rain before water reaches the roots
 
 function make(api) {
   const K = gs.tweak('Feel', { dryRate: [.028, .005, .1, 'how fast fields dry per second'], dryRamp: [.0007, 0, .005, 'extra drying per second played'], spawnMin: [1.1, .4, 3, 'fastest cloud spawn gap in seconds'], spawnStart: [2.6, 0.5, 5, 'starting cloud spawn gap'], rainShrink: [.3, .05, 1, 'rain cloud shrink per second'], stormShrink: [.12, .02, .5, 'storm shrink per second'], zapDmg: [.3, 0, 1, 'field water lost per zap'], zapEvery: [2.2, .5, 5, 'seconds between storm zaps'] });
@@ -38,7 +39,7 @@ function make(api) {
   return {
     reset() {
       clouds = []; nextId = 0; held = null; t = 0; spawn = 1; harvest = 0; lost = 0; bolts = []; tip = 1;
-      fields = Array.from({ length: NF }, (_, i) => ({ i, water: .62 + Math.random() * .2, lost: false, scorch: 0, got: 0, wet: 0 }));
+      fields = Array.from({ length: NF }, (_, i) => ({ i, water: .62 + Math.random() * .2, lost: false, scorch: 0, got: 0, wet: 0, soak: 0, tended: false }));
       addCloud(-1, 1); addCloud(1, 2); clouds[0].x = 70; clouds[1].x = 290; clouds[0].px = 70; clouds[1].px = 290;
       feel.clear(); ready.reset();
     },
@@ -65,7 +66,7 @@ function make(api) {
         if (cl.rain) {
           cl.size -= (cl.storm ? K.stormShrink : K.rainShrink) * dt;
           const f = fieldAt(cl.x);
-          if (!f.lost) { f.water = Math.min(1, f.water + (.15 + .03 * cl.size) * dt); f.wet = 1; }
+          if (!f.lost) f.wet += .15 + .03 * cl.size;
           if (cl.size < 1) { remove(cl); feel.coin(cl.x, cl.y, { color: '#cfe3ff', text: 'poof' }); continue; }
         }
         if (cl.storm) {
@@ -85,14 +86,21 @@ function make(api) {
       let gain = 0;
       for (const f of fields) {
         if (f.lost) continue;
-        if (!f.wet) f.water -= dry * dt;
+        f.soak = f.wet ? Math.min(SOAK, f.soak + dt) : 0;
+        if (f.soak === SOAK) {
+          f.water = Math.min(1, f.water + f.wet * dt);
+          if (!f.tended) {
+            f.tended = true;
+            feel.coin(f.i * FW + FW / 2, SOIL - 45, { color: '#7bd64f', text: 'Growing!' });
+          }
+        } else f.water -= dry * dt;
         if (f.water <= 0) {
           f.water = 0; f.lost = true; lost++;
           feel.hurt(); sounds.crumble(.8); feel.coin(f.i * FW + FW / 2, SOIL - 40, { color: '#c0703a', text: 'dried up!' });
           if (lost >= 3) { feel.lose(); api.over(); return; }
           continue;
         }
-        const rate = f.scorch > 0 ? 0 : f.water > .55 ? 1.5 : f.water > .3 ? .6 : 0;
+        const rate = !f.tended || f.scorch > 0 ? 0 : f.water > .55 ? 1.5 : f.water > .3 ? .6 : 0;
         f.got += rate * dt; gain += rate * dt;
         if (f.got >= 5) { f.got -= 5; feel.score(f.i * FW + FW / 2, SOIL - 50, 5, { color: '#7bd64f' }); }
       }
@@ -120,7 +128,11 @@ function make(api) {
           c.fillStyle = leaf;
           c.beginPath(); c.ellipse(px - 6, SOIL - hgt * .5, 6, 3, -.5 + droop, 0, 7); c.fill();
           c.beginPath(); c.ellipse(px + 6, SOIL - hgt * .6, 6, 3, .5 + droop, 0, 7); c.fill();
-          if (!f.lost && w > .55 && f.scorch <= 0) { c.fillStyle = FLOWERS[(f.i + k) % 4]; c.beginPath(); c.arc(px + droop * 12, SOIL - hgt, 5, 0, 7); c.fill(); }
+          if (f.tended && !f.lost && w > .55 && f.scorch <= 0) { c.fillStyle = FLOWERS[(f.i + k) % 4]; c.beginPath(); c.arc(px + droop * 12, SOIL - hgt, 5, 0, 7); c.fill(); }
+        }
+        if (f.soak > 0 && !f.lost) {
+          const width = (FW - 4) * f.soak / SOAK;
+          c.fillStyle = '#85edff'; c.fillRect(x + (FW - width) / 2, SOIL, width, 4);
         }
         // thirst meter
         const warn = !f.lost && w < .25 && (t * 4 | 0) % 2;
@@ -171,7 +183,7 @@ function make(api) {
         const y = Math.round(api.scoreArea().bottom + 70);
         c.globalAlpha = Math.min(1, tip * 3); c.textAlign = 'center'; c.font = '700 16px Rubik, sans-serif';
         c.fillStyle = '#ffffffcc'; c.fillRect(30, y - 20, W - 60, 46);
-        c.fillStyle = '#2b4a6f'; c.fillText('Drag clouds together: 3+ rains.', W / 2, y); c.fillText('Tap a storm (6+) to split it!', W / 2, y + 20);
+        c.fillStyle = '#2b4a6f'; c.fillText('Drag clouds together for rain (3+)', W / 2, y); c.fillText('Hold rain over each field to grow', W / 2, y + 20);
         c.globalAlpha = 1;
       }
       c.restore();

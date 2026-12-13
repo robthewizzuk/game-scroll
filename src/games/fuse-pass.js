@@ -1,5 +1,5 @@
 // Fuse Pass: five toy friends sit round a table passing a fizzing firework cake. When it lands with you,
-// tap a friend to throw it on before the fuse burns down. Each catch scores. The robots throw it back
+// tap a friend to throw it on before the fuse burns down. Each good pass scores. The robots throw it back
 // sooner and sooner, and the fuse gets shorter. Holding it when it pops costs a party hat. Lose all three.
 import gs from '../gamescroll.js';
 const { Ready } = gs.rounds;
@@ -8,7 +8,6 @@ const { haptic } = gs.device;
 const { Juice } = gs.juice;
 const { View, G, part, grp, blob } = gs.toon;
 const { rnd } = gs.util;
-const shuffle = gs.math.rng().shuffle;   // a fair shuffle (a sort with a random compare favours some orders)
 
 let W = 192, H = 176;
 const SKIN = ['#f8c890', '#d89868', '#a86840', '#f0b8a0', '#c88858'];
@@ -31,45 +30,73 @@ function make(api) {
   const KN = gs.tweak('Feel', {
     fuseStart: [6, 3, 12, 0.5, 'longest fuse at the start (s)'],
     fuseMin: [2.4, 1, 6, 0.2, 'shortest fuse later on (s)'],
+    catchTime: [.65, .35, 1, .05, 'minimum reaction time after a friend passes to you (s)'],
     nerveMax: [5, 1, 10, 1, 'most points for a last-moment throw'],
   });
   const ready = new Ready({ eat: false });
+  const flight = .45;
   const fx = new Juice();
-  let nap, holder, fuse, fuseMax, fly, score, hats, t, thinkT, ended, msg, ml, passes;
+  let nap, recent, shuffle, holder, fuse, fuseMax, fly, score, hats, t, thinkT, ended, msg, ml, passes, passed;
   const CX = () => W / 2, CY = () => H / 2 + 8;
   let SEATS = [];
   const calcSeats = () => { SEATS = [0, 1, 2, 3, 4].map(i => { const a = Math.PI / 2 + i * Math.PI * 2 / 5; return [CX() + Math.cos(a) * 58, CY() + Math.sin(a) * 44]; }); };
   const seat = i => SEATS[i];
 
-  function newCake(to) { fuseMax = Math.max(KN.fuseMin, KN.fuseStart - passes * .06); fuse = fuseMax * rnd(.6, 1); holder = to; fly = null; if (to === 0) doze(); thinkT = holder === 0 ? 0 : rnd(.35, 1.1) * Math.max(.45, 1 - passes * .015); }
-  // when the cake reaches you, one or two friends nod off: throw to them and it bounces straight back
-  function doze() { const k = shuffle([1, 2, 3, 4]); nap = k.slice(0, passes > 14 ? 2 : 1); }
+  function newCake(to) { passed = false; fuseMax = Math.max(KN.fuseMin, KN.fuseStart - passes * .06); fuse = fuseMax * rnd(.6, 1); holder = to; fly = null; if (to === 0) doze(); thinkT = holder === 0 ? 0 : rnd(.35, 1.1) * Math.max(.45, 1 - passes * .015); }
+  // Friends rest after catching your cake. Give others a turn to wake them up.
+  function doze() {
+    nap = recent.concat(shuffle([1, 2, 3, 4].filter(i => !recent.includes(i)))).slice(0, passes > 14 ? 2 : 1);
+  }
   function throwTo(from, to) {
-    if (from === 0) { const pts = Math.max(1, Math.min(KN.nerveMax, 1 + Math.floor((1 - fuse / fuseMax) * KN.nerveMax))); score += pts; api.score(score); const [sx, sy] = seat(0); fx.pop(sx, sy - 26, `+${pts}${pts >= 4 ? ' NERVE!' : ''}`); }   // pay for nerve: less fuse left, more points
-    fly = { from, to, k: 0 }; holder = -1; passes++; sounds.jump?.(); haptic('light');
+    const pts = 1 + Math.floor((1 - fuse / fuseMax) * KN.nerveMax);
+    fly = { from, to, k: 0, pts: Math.min(KN.nerveMax, pts) }; holder = -1; passes++; sounds.jump?.(); haptic('light');
+  }
+  function land() {
+    const { from, to, pts } = fly;
+    if (from === 0 && nap.includes(to)) {
+      fuse *= .6; msg = 'ASLEEP! IT BOUNCED BACK'; ml = 1.2; sounds.hit(); haptic('warning');
+      fly = { from: to, to: 0, k: 0, back: true };
+      return;
+    }
+    if (from === 0) {
+      passed = true;
+      recent = [to, ...recent.filter(i => i !== to)].slice(0, 2);
+      score += pts; api.score(score); sounds.coin(1 + passes * .01);
+      const [sx, sy] = seat(0);
+      fx.pop(sx, sy - 26, `+${pts}${pts >= 4 ? ' NERVE!' : ''}`);
+    }
+    // Always leave enough time to react and complete a pass. A bounce
+    // comes from a mistake and cannot extend the timer.
+    if (to === 0 && !fly.back) fuse = Math.max(fuse, flight + KN.catchTime);
+    holder = to; fly = null;
+    if (holder === 0) doze(); else nap = [];
+    thinkT = holder === 0 ? 0 : rnd(.25, 1.1) * Math.max(.4, 1 - passes * .015);
   }
   function pop() {
-    const eff = holder >= 0 ? holder : (fly ? fly.from : -1);   // mid-flight: the thrower threw too late, so it pops on them
+    const eff = holder >= 0 ? holder : fly?.back ? 0 : fly?.from;   // a bounced pass is still yours
     let x, y;
     if (holder >= 0) [x, y] = seat(holder);
     else if (fly) { const [ax, ay] = seat(fly.from), [bx, by] = seat(fly.to); x = ax + (bx - ax) * fly.k; y = ay + (by - ay) * fly.k; }
     else { x = CX(); y = CY(); }
     sounds.boom(); fx.shake(5).burst(x, y - 14, { n: 30, speed: 120, size: 3, color: ['#ffe060', '#f080b0', '#60d0ff', '#fff'] });
     if (eff === 0) { hats--; haptic('error'); fx.flash('#ff8040', .3); msg = hats > 0 ? 'POP! LOST A HAT' : 'PARTY OVER'; ml = 1.4; }
-    else { score += 2; api.score(score); fx.pop(x, y - 30, '+2'); haptic('medium'); msg = 'POP! NOT YOU'; ml = 1; }
+    else {
+      if (passed) { score += 2; api.score(score); fx.pop(x, y - 30, '+2'); }
+      haptic('medium'); msg = 'POP! NOT YOU'; ml = 1;
+    }
     if (hats <= 0) { if (!ended) { ended = true; api.over(); } return; }
     newCake(Math.random() * 5 | 0);
   }
 
   return {
-    reset() { view3d(); calcSeats(); nap = []; score = 0; hats = 3; t = 0; ready.reset(); ended = false; msg = ''; ml = 0; passes = 0; newCake(0); fx.clear(); },
+    reset() { view3d(); calcSeats(); shuffle = gs.math.rng().shuffle; recent = []; nap = []; score = 0; hats = 3; t = 0; ready.reset(); ended = false; msg = ''; ml = 0; passes = 0; newCake(0); fx.clear(); },
     resize(w, h) { W = w; H = h; calcSeats(); },
     update(dt) {
       fx.update(dt); t += dt; if (ml > 0) ml -= dt;
       if (!ready.playing || ended) return;
       fuse -= dt;
       if (fuse <= 0) { pop(); return; }   // before flight lands, so a catcher never pops on the landing frame
-      if (fly) { fly.k += dt / .45; if (fly.k >= 1) { if (fly.from === 0 && nap.includes(fly.to)) { fuse *= .6; msg = 'ASLEEP! IT BOUNCED BACK'; ml = 1.2; sounds.hit(); haptic('warning'); fly = { from: fly.to, to: 0, k: 0, back: true }; return; } holder = fly.to; const back = fly.back; fly = null; if (holder === 0) doze(); if (holder === 0 && !back) { score++; api.score(score); sounds.coin(1 + passes * .01); fx.pop(...seat(0).map((v, i) => v - (i ? 26 : 0)), '+1'); } thinkT = holder === 0 ? 0 : rnd(.25, 1.1) * Math.max(.4, 1 - passes * .015); } }
+      if (fly) { fly.k += dt / flight; if (fly.k >= 1) land(); }
       if (holder > 0) {
         thinkT -= dt;
         if (thinkT <= 0) {
@@ -97,7 +124,7 @@ function make(api) {
       c.fillStyle = fuse / fuseMax < .3 ? '#ff5040' : '#ffd040'; c.fillRect(W / 2 - 40, H - 14, 80 * Math.max(0, fuse / fuseMax), 6);
       for (let i = 0; i < 3; i++) { c.fillStyle = i < hats ? '#f080b0' : '#ffffff30'; c.beginPath(); c.moveTo(8 + i * 11, 15); c.lineTo(12 + i * 11, 5); c.lineTo(16 + i * 11, 15); c.fill(); }
       c.textAlign = 'center'; c.fillStyle = '#fff';
-      if (holder === 0 && !fly) { c.font = '800 11px Rubik, sans-serif'; c.fillStyle = (t * 6 | 0) % 2 ? '#ffe060' : '#fff'; c.fillText('TAP A FRIEND!', W / 2, H - 22); }
+      if (holder === 0 && !fly) { c.font = '800 11px Rubik, sans-serif'; c.fillStyle = (t * 6 | 0) % 2 ? '#ffe060' : '#fff'; c.fillText('TAP AN AWAKE FRIEND!', W / 2, H - 22); }
       for (const i of nap) { const [x, y] = seat(i); c.font = '800 10px Rubik, sans-serif'; c.fillStyle = '#c0d8ff'; c.fillText('z', x + 6, y - 26 - (t * 8 % 6)); c.fillText('Z', x + 11, y - 32 - (t * 8 % 6)); }
       if (ml > 0) { c.font = '800 14px Rubik, sans-serif'; c.fillStyle = '#fff'; c.fillText(msg, W / 2, Math.max(30, api.scoreArea().bottom + 14)); }
     },

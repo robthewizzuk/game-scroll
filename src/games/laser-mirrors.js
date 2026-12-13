@@ -74,16 +74,25 @@ function make(api) {
         if (steps > 1 && made < turns && Math.random() < .45) { const kind = Math.random() < .5 ? '/' : '\\'; sol.push({ i, j, kind }); d = BOUNCE[kind][d]; made++; steps = 0; }
       }
       if (!ok || !target || made !== turns) { target = null; continue; }
+      // The only one-mirror shortcut bends where the emitter's line meets
+      // the crystal's perpendicular. Block it without touching the solution.
+      // Aligned targets have the crystal itself at that crossing, so retry.
+      const ci = side % 2 ? emitter.i : target.i, cj = side % 2 ? target.j : emitter.j;
+      if (visited.has(ci + ',' + cj)) { target = null; continue; }
+      grid[ci][cj] = 'X';
       path = visited; solution = sol; grid[target.i][target.j] = 'T';
       // stone pillars off the solution path
-      const want = Math.min(10, 3 + level * 2); let n = 0;
+      const want = Math.min(10, 3 + level * 2); let n = 1;
       for (let q = 0; q < 200 && n < want; q++) { const a = (Math.random() * N) | 0, b = (Math.random() * N) | 0; if (!grid[a][b] && !visited.has(a + ',' + b)) { grid[a][b] = 'X'; n++; } }
       spare = turns + (level < 3 ? 1 : 0); mirrorsLeft = spare;
       break;
     }
-    if (!target) {   // all tries failed: a straight-shot board so play can continue
+    if (!target) {   // a known two-turn route if generation runs out of attempts
       grid = Array.from({ length: N }, () => Array(N).fill(null));
-      emitter = { i: -1, j: 1, d: 0 }; target = { i: 3, j: 4 }; grid[3][4] = 'T'; solution = [{ i: 3, j: 1, kind: '\\' }]; path = new Set(); spare = 1; mirrorsLeft = spare;
+      emitter = { i: -1, j: 1, d: 0 }; target = { i: 5, j: 4 };
+      grid[5][4] = 'T'; grid[5][1] = 'X';
+      solution = [{ i: 2, j: 1, kind: '\\' }, { i: 2, j: 4, kind: '\\' }];
+      path = new Set(); spare = 2; mirrorsLeft = spare;
     }
     const lineMat = m.line;
     for (let a = 0; a < N; a++) for (let b = 0; b < N; b++) {

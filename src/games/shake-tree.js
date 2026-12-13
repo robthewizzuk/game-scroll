@@ -8,9 +8,8 @@ const { haptic, onShake } = gs.device;
 const { sfx, notes, noise } = gs.sound;
 const { rnd } = gs.util;
 
-let W = 176, H = 176;
-
 function make(api) {
+  let W = 176, H = 176;
   const feel = new Feel({ pixel: true });
   const KN = gs.tweak('Feel', { applesBase: 10, calmMin: 0.45, calmMax: 0.8, angerMin: 0.03, angerMax: 0.09, goldChance: 0.08 });
   let apples, falling, basket, anger, calm, score, stings, t, wob, bees, banner, tree;
@@ -22,7 +21,7 @@ function make(api) {
     falling = []; basket = 0; anger = 0; calm = rnd(KN.calmMin, KN.calmMax) - Math.min(.2, tree * .02); bees = null;
   }
   function shake(power) {
-    if (!apples || banner || bees) return;
+    if (!apples?.length || banner || bees) return;
     wob = 1; haptic('light'); noise(.08, { vol: .04, from: 1500, to: 400 });
     // each shake knocks some apples loose and stirs the hive
     const n = Math.min(apples.length, Math.random() < .5 * power ? 2 : 1);
@@ -44,7 +43,8 @@ function make(api) {
         if (bees.t > 1.4) { stings++; feel.hurt(W / 2, H - 30); banner = { txt: 'STUNG! APPLES DROPPED', l: 1.4, over: stings >= 3 }; bees = null; basket = 0; }
       }
       if (banner) { banner.l -= dt; if (banner.l <= 0) { const b = banner; banner = null; if (b.over) return api.over(); grow(); } }
-      if (!banner && !bees && apples.length === 0 && falling.length === 0) bank(true);
+      // An empty basket can move on automatically. Fruit always needs a bank tap.
+      if (!banner && !bees && !basket && !apples.length && !falling.length) banner = { txt: 'NEW TREE', l: 1 };
     },
     draw(c) {
       c.fillStyle = '#98d8f8'; c.fillRect(0, 0, W, H);
@@ -79,16 +79,16 @@ function make(api) {
     down(x, y) {
       if (banner || bees) return;
       if (y > H - 46 && Math.abs(x - W / 2) < 30) return bank();
-      if (y < H - 40) shake(.8);
+      const dx = Math.abs(x - W / 2);
+      if ((y >= 10 && y <= 110 && dx < 64) || (y >= 80 && y < H - 40 && dx < 24)) shake(.8);
     },
     key(k, d) { if (!d) return; if (k === ' ') shake(.8); if (k === 'Enter') bank(); },
   };
 
-  function bank(force = false) {
-    if (bees || banner) return;
-    if (!basket && !force) return;   // tapping an empty basket must not end the tree
-    if (basket) { score += basket; api.score(score); notes('C5 E5 G5', { len: .05 }); feel.coin(W / 2, H - 34); haptic('success'); }
-    banner = { txt: basket ? `BANKED ${basket}` : 'NEW TREE', l: 1 }; basket = 0;
+  function bank() {
+    if (!basket || bees || banner) return;
+    score += basket; api.score(score); notes('C5 E5 G5', { len: .05 }); feel.coin(W / 2, H - 34); haptic('success');
+    banner = { txt: `BANKED ${basket}`, l: 1 }; basket = 0;
   }
 }
 
