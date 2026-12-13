@@ -723,6 +723,25 @@ function make(api) {
     yardPropsGroup.visible = false;
   };
 
+  // Metro streams districts during its own ticks. Keep a compact list for
+  // walkers, and catch a district swap even when the total stays the same.
+  const liveCities = [];
+  const syncCities = (reset = false) => {
+    let count = 0, changed = reset;
+    for (const { city } of metro.districts) {
+      if (!city) continue;
+      if (reset || liveCities[count] !== city) {
+        liveCities[count] = city;
+        changed = true;
+        if (city.cars?.fleet) { city.cars.fleet.nearMax = fleetNear; city.cars.fleet.reach = fleetReach; }
+        if (city.people) city.people.fullMax = npcFullMax;
+      }
+      count++;
+    }
+    if (count !== liveCities.length) { liveCities.length = count; changed = true; }
+    return changed;
+  };
+
   const setupWorld = () => {
     // Batch all human sculpts (leads + crew + pedestrians + police) + Rapier WASM in one pass for faster first start
     const allLooks = openingCast();
@@ -804,10 +823,7 @@ function make(api) {
     }
     v.lampLights?.(26);
     metro.solid(world, { cars: 2, people: 0, within: 34, furniture: false, parked: true });
-    for (const c of metro.cities) {
-      if (c.cars?.fleet) { c.cars.fleet.nearMax = fleetNear; c.cars.fleet.reach = fleetReach; }
-      if (c.people) c.people.fullMax = npcFullMax;
-    }
+    syncCities(true);
     if (metro.cars?.roam?.fleet) { metro.cars.roam.fleet.nearMax = fleetNear; metro.cars.roam.fleet.reach = fleetReach; }
     if (metro.ways?.traffic) {
       metro.ways.traffic.max = tierIdx === 0 ? 8 : tierIdx === 1 ? 10 : 12;
@@ -1096,7 +1112,7 @@ function make(api) {
   const crossing = { x: 0, z: 0, vx: 0, vz: 0 };
   const passWalkers = dt => {
     const walking = !inCar && !inBoat && !inHeli && !carTrip && !inside.room && !playerQuery.swim;
-    for (const city of metro.cities) for (const person of city.people.list) {
+    for (const city of liveCities) for (const person of city.people.list) {
       // A shower makes people hurry at different rates. Keep each walker's
       // own speed and discard it if the city recycles them on another block.
       let pace = rainPaces.get(person);
@@ -1152,7 +1168,7 @@ function make(api) {
       if (line.hold <= 0 && Math.abs(line.last - line.home) < .001) walkingLines.delete(person);
     }
   };
-  let lastDistrictName, skyTick, lawDt, metroDt, gpsDt, lastCityCount = 0;
+  let lastDistrictName, skyTick, lawDt, metroDt, gpsDt;
   let pendingRadioOn = 0, pendingGpsGoal = null, pendingGpsLabel = '', pendingGpsKind = 'target', pendingGpsDelay = 0, pendingPickupLaw = null;
   let gpsShown, hudSub, wasIndoor;
   const stamps = new Set();
@@ -2204,10 +2220,7 @@ function make(api) {
     const jumpDist = Math.hypot(activeLead.foot.x - otherLead.foot.x, activeLead.foot.z - otherLead.foot.z);
     if (jumpDist > 200 || !metro.districtAt(activeLead.foot.x, activeLead.foot.z, 40)) {
       metro.switchTo(activeLead.foot, { reset: true });
-      for (const c of metro.cities) {
-        if (c.cars?.fleet) { c.cars.fleet.nearMax = fleetNear; c.cars.fleet.reach = fleetReach; }
-        if (c.people) c.people.fullMax = npcFullMax;
-      }
+      syncCities(true);
     }
     activeLead.foot.y = metro.ground(activeLead.foot.x, activeLead.foot.z, activeLead.foot.y + 1.5);
     world.queries?.();
@@ -3096,14 +3109,7 @@ function make(api) {
       // Prepare ground collider BEFORE placing both characters!
       const makoSpot = placeAtDistrict('Coral Strip');
       metro.prepare(makoSpot).reset(makoSpot);
-      for (const c of metro.cities) {
-        if (c.cars?.fleet) {
-          c.cars.fleet.nearMax = fleetNear;
-          c.cars.fleet.reach = fleetReach;
-        }
-        if (c.people) c.people.fullMax = npcFullMax;
-      }
-      lastCityCount = metro.cities.length;
+      syncCities(true);
       world.queries?.();
 
       makoSpot.y = metro.ground(makoSpot.x, makoSpot.z);
@@ -3854,7 +3860,11 @@ function make(api) {
         // Drive the foreground pose by elapsed time. Eight display frames
         // between breaths made the shoulders jump on slower screens.
         poseDt += sdt;
-        const rigStep = poseDt >= (rigActive ? 1 / 36 : 1 / 20) - .001;
+        // On slower displays an idle pose falls every two frames. Start
+        // that rhythm on a non-city tick so both jobs don't stay in phase.
+        // Never hold a due pose back, especially when movement starts.
+        const idleBeat = !rigActive && (st & 1) === 1 && sdt >= .0245;
+        const rigStep = idleBeat || poseDt >= (rigActive ? 1 / 36 : 1 / 20) - .001;
         const poseStep = poseDt;
         if (rigStep) poseDt = 0;
         if (rigStep) {
@@ -4165,14 +4175,7 @@ function make(api) {
         passWalkers(Math.min(metroDt, .08));
         metro.update(Math.min(metroDt, 0.08), playerQuery);
         metroDt = 0;
-      }
-      if (metro.cities.length !== lastCityCount) {
-        lastCityCount = metro.cities.length;
-        for (const c of metro.cities) {
-          if (c.cars?.fleet) { c.cars.fleet.nearMax = fleetNear; c.cars.fleet.reach = fleetReach; }
-          if (c.people) c.people.fullMax = npcFullMax;
-        }
-        world.queries?.();
+        if (syncCities()) world.queries?.();
       }
       if (inside.room || wasIndoor || (!inCar && !inBoat && st === 3)) {
         inside.update((inside.room || wasIndoor) ? sdt : sdt * 8, playerQuery);
@@ -4193,7 +4196,7 @@ function make(api) {
 
       lawDt += sdt;
       const lawIdle = law.stars === 0 && !law.units.length && !law.officers.length && !law.calls.length && !metro.events.length && !law.search;
-      const lawDue = !firedThisFrame && (lawIdle ? st === 3 : (st & 1) === 1);
+      const lawDue = !firedThisFrame && (lawIdle ? st === 5 : (st & 1) === 1);
       if (lawDue) {
         law.update(lawDt, playerQuery);
         if (metro.events.length) metro.events.length = 0;
