@@ -2,6 +2,21 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
+// The 38th of 40 frames is the 95th percentile. The two hitches still count in p99.
+{
+  const { percentile, minimum, sampleWindow } = createRequire(import.meta.url)('../lib/speed-sample.cjs');
+  const frames = [344.6, 18, ...Array(38).fill(4)];
+  assert.equal(percentile(frames, .95), 4);
+  assert.equal(percentile(frames, .99), 344.6);
+  assert.equal(percentile(frames.slice(0, 39), .95), 18);
+  assert.equal(percentile([...frames, 10], .95), 10);
+  assert.equal(percentile([], .95), 0);
+  assert.equal(minimum, 30);
+  assert.equal(sampleWindow(false).target, minimum);
+  assert.ok(sampleWindow(true).target >= 60);
+  assert.ok(sampleWindow(true).seconds > sampleWindow(false).seconds);
+}
+
 // the speed report's garbage, split by who made it (scripts/lib/speed-garbage.cjs): the game's own lines, the engine
 // inside the game's calls, the rest. A made-up heap profile with one of every kind of stack.
 {
