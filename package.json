@@ -67,7 +67,7 @@
     "store-shots": "vite build --mode bundled && node scripts/store-shots.cjs"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.6.0",
+    "@capacitor/cli": "^8.7.1",
     "@iconify-json/game-icons": "1.2.4",
     "rolldown": "^1.3.0",
     "typescript": "7.0.2",
