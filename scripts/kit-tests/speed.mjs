@@ -182,11 +182,14 @@ globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; glob
   sp.settle('kt-v1', { tier: 0, lvl: 3 }); sp.settledFor('kt-v1').v = 1;
   assert.equal(sp.settledFor('kt-v1'), null, 'where a game settled under an older meaning of the steps is forgotten');
   // a step down in frame rate is let go a day after it was taken, though the picture changed since (each change dates the entry)
+  // The simulated screen is 120 Hz. A low phone defaults to 60 after expiry.
+  const prevClass = sp.speed.klass; sp.speed.klass = 'low';
   const stepped = { id: 'kt-step' };
   sp.settle(stepped.id, { tier: 1, fps: 30 }); assert.equal(sp.fpsFor(stepped), 30, 'a game stepped down to 30 runs at 30');
   sp.settledFor(stepped.id).fpsAt -= 25 * 3600 * 1000; sp.settle(stepped.id, { tier: 0 });
   assert.equal(sp.fpsFor(stepped), 60, 'a day after the step it is let go, though the tier changed since');
   assert.equal(sp.settledFor(stepped.id).tier, 0, 'and the rest is kept');
+  sp.speed.klass = prevClass;
   // a computer (the Mac and Windows app, src/desktop.js): its class from its graphics chip as a desktop browser names it,
   // screens up to 360 Hz, Auto at the screen's own rate, and 3D games stepping down a whole number of refreshes at a time
   const DESK = {

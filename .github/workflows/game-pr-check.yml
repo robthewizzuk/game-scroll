@@ -11,7 +11,7 @@
 # a careful read, gives kit hints (advice) on changed games, and checks that changed games are not near-copies
 # of games already here (scripts/unique.mjs). More jobs run only when their parts change: a mutation check of
 # the server and licence guards, the 3D looks on WebGPU ("looks-3d"), a lost graphics chip and shaders made
-# ahead ("gpu-recovery"), the upscalers ("sgsr", five WebGPU parts and the WebGL one side by side), the app
+# ahead ("gpu-recovery" and "gpu-cache"), the upscalers ("sgsr", five WebGPU parts and the WebGL one side by side), the app
 # and sound checks ("app") and the engine test scenes ("app-scenes"), and a shared game link check. The maths
 # probe across JavaScript engines (a warning, never red) runs after merging instead (maths-probe.yml). Runs
 # with read-only permissions and no secrets, so it is safe for pull requests from forks. See CONTRIBUTING.md
@@ -171,14 +171,11 @@ jobs:
           else
             all=$changed
           fi
-          # A PR with many games gets more jobs (about 45 games each, up to 6), so no job runs into its
-          # time limit: the playtester and the speed budget take about 20 seconds a changed game.
-          more=$(( ($(echo $all | wc -w) + 44) / 45 )); [ "$more" -gt 6 ] && more=6
           if [ -z "$(echo $all)" ]; then echo "No games to play."; echo 'matrix={"include":[]}' >> "$GITHUB_OUTPUT"; exit 0; fi
           # Deal the games out by how long each takes to play (scripts/pick-games.mjs --deal: Long Shadow and the swept
           # Console games count for most, and the quick ones fill in round them), so the jobs end at about the same time,
           # on as many jobs as about 6 minutes each needs.
-          dealt=$(node scripts/pick-games.mjs --deal auto $all --min $more --why)
+          dealt=$(node scripts/pick-games.mjs --deal auto $all --why --edited $changed)
           json='{"include":['; sep=''; k=0
           while read -r ids; do
             k=$((k+1)); [ -z "$(echo $ids)" ] && continue
@@ -225,10 +222,6 @@ jobs:
       - name: Fold test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node scripts/fold.cjs $IDS
-
-      - name: AR in pretend rooms (floor finding and the room joining in; when the AR kit changed)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 1 && needs.plan.outputs.ar == 'true' }}
-        run: node scripts/ar-floor.cjs
 
       - name: Sweep test (Console games, and changed Next Gen games)
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.sweep != '' }}
@@ -389,8 +382,19 @@ jobs:
           path: ${{ runner.temp }}/gen3d
           retention-days: 14
 
-  # A lost graphics chip and shaders made ahead, on the same changes as looks-3d (split from it so neither
-  # job takes much over 7 minutes).
+  # Room simulation used to add four minutes to the first play job.
+  ar:
+    needs: plan
+    if: needs.plan.outputs.ar == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/browser
+      - run: npm run build:bundled
+      - name: AR in pretend rooms
+        run: node scripts/ar-floor.cjs
+
   gpu-recovery:
     needs: plan
     if: needs.plan.outputs.gpu3d == 'true'
@@ -412,17 +416,30 @@ jobs:
       - name: A lost graphics chip comes back
         run: node scripts/gpu-loss.cjs gravity-grip bumper-bowl && node scripts/gpu-loss.cjs gravity-grip --when feed && node scripts/gpu-loss.cjs --when traced
 
+  # These launches have separate browser profiles and can run alongside device recovery.
+  gpu-cache:
+    needs: plan
+    if: needs.plan.outputs.gpu3d == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/browser
+      - name: Build the app with games inside
+        id: build
+        run: npm run build:bundled
+
       # (the pipelines a round made in play, noted and made ahead the next time the game comes up: src/kit/pipes.js. Two
       # launches of the browser on one profile; the second must make ahead what the first noted. scripts/shader-replay.cjs)
       - name: Shaders a round made are made ahead next time
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node scripts/shader-replay.cjs paint-run bunker-breakout --runs 2
 
       # (the shader texts three.js wrote, kept on the phone and put back at the next start: src/kit/texts.js. Four launches on
       # one profile: every kept text met again is written afresh and compared, then they are used, then one is turned away
       # and three must build it after all. The big games are run by hand before a release: docs/testing.md. scripts/texts-check.cjs)
       - name: Shader text kept between starts is the text three writes
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node scripts/texts-check.cjs bunker-breakout
 
   # The upscalers against the same scene drawn at twice the size (scripts/upscale-compare.cjs): SGSR 2 no
