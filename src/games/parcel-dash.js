@@ -32,6 +32,9 @@ function setup() {
   v.film = { halation: .18, grain: .4, fringe: .002 }; v.flare = { strength: .18, threshold: .65, dirt: .25, tint: [1, .86, .7] };
   sky = new Sky(v, { time: 17.35, speed: 0, stars: 200, sun: light, physical: true, fog: true, groundBounce: { colour: '#b4a398', strength: .45 } });
   city = new City(v, { seed: 7, at: { x: 0, z: 0 }, blocks: 5, style: 'downtown', sky, traffic: .65, people: .65, detail: 46 });
+  // The five-block map fits in memory. Finish its remaining street chunks
+  // here so a delivery never pays for building them on a driving frame.
+  city.warm();
   // the GPS: the way to the drop, worked out again when you leave it, on the minimap, as the next turn and as arrows on the road
   gps = new Gps(city, { icon }); gps.show(v, { reach: 160, width: 1.6, opacity: .8 });
   drop = { at: { x: 0, z: 0 }, kind: 'job', icon: 'cardboard-box', pinned: true };
@@ -135,6 +138,7 @@ function make(api) {
   });
   const fx = new Juice(), keys = new Keys(), pad = twoThumb(W, H, { right: ['BRAKE'] });
   const ready = new Ready({ eat: false });
+  let streetReady = false;
   // the van's radio: five made-up stations, DJs between the songs (the phone's AI freshens their lines
   // where it can), and the news picks up how your evening is going
   const radio = new Radio({ seed: 'parcel-dash', ai: new PhoneAI({ words: 40 }) });
@@ -230,12 +234,21 @@ function make(api) {
       brakeGlass.emissiveIntensity = .55; hazards.emissiveIntensity = .1;
       gps.clear(); gps.add(drop); pickTarget(); gps.update(0, { x: car.x, z: car.y, heading: Math.PI / 2 - car.angle });
       trip = gps.route?.length || 0; cueT = 0; guide(true);
-      fx.clear(); pad.release(); keys.clear(); ready.reset();
+      fx.clear(); pad.release(); keys.clear(); ready.reset(); streetReady = false;
     },
     resize(w, h) { W = w; H = h; pad.layout(w, h); },
     update(dt) {
       fx.update(dt);
-      if (!ready.update(dt)) return;
+      if (!ready.update(dt)) {
+        // Prime lights, crowd poses and the traffic mix on the covered frame.
+        // Leave the clock, radio and van stopped until the first steering input.
+        if (!streetReady) {
+          sky.update(0);
+          city.update(0, { x: car.x, z: car.y });
+          streetReady = true;
+        }
+        return;
+      }
       t += dt; time -= dt; hitT -= dt; msgT -= dt; newsT -= dt;
       engine ||= bed({ vol: .015, from: 120, filter: 'lowpass', q: 4 });
       if (!radioStarted) { radioStarted = true; radio.on(); }   // the radio comes on with the engine

@@ -1153,9 +1153,8 @@ function world() {
 }
 // ------------------------------------------------------------------ each mission's own things (WD.regions)
 // The valley, its village and everything both missions use are made with the file (world()). What only one
-// mission uses is a part of WD.regions. On a cold start, cast workers run alongside the
-// valley build and the panorama's first render. Each region waits for its own cast
-// before creating the mission. The briefing accepts deployment while this finishes.
+// mission uses is a part of WD.regions. The opening mission is built behind
+// the loading cover. Later selections can load while the briefing stays open.
 function missionParts(v) {
   const R = new Regions(v, { keep: 1 });
   // dawn: the supply train Wren rides out on
@@ -1677,17 +1676,10 @@ function make(api) {
   });
   const fx = new Juice();
   const camp = new Campaign(CHAPTERS).attach(api);
-  // Start the worker jobs before physics and geometry. The region's human.need
-  // joins those same jobs and handles failures through its normal retry path.
-  let castInFlight = false;
-  if (!WD) {
-    try { human.need(castFor((camp.next() || camp.missions[0]).id)); }
-    catch (e) {
-      if (!e?.kitLoading) throw e;
-      castInFlight = true;
-      e.kitLoading.then(() => { castInFlight = false; }, () => { castInFlight = false; });
-    }
-  }
+  // Join the card's opening cast request before constructing the valley.
+  // Otherwise a late sculpt can trigger the entire briefing build in a live
+  // update, freezing the camera and controls on the first cold launch.
+  if (!WD) human.need(castFor((camp.next() || camp.missions[0]).id));
   const gun = new Gun({ damage: 100, rate: KN.fireRate, mag: 5, reload: KN.reload, spread: 0, bloom: 0, recoil: .03, sideways: .3, recover: 3, auto: false, range: 600, head: 2 });
   const me = new Health({ max: 100, regen: 14, delay: 4 });
   const bodies = new Bodies({ range: 22 });
@@ -3570,7 +3562,7 @@ function make(api) {
     { label: 'THE MILL RACE', x: MILL.x + 5, z: MILL.z, radius: 37, height: WD.millDeck + 11, lift: 11, tilt: .62, angle: .91 },
     { label: 'RIDGE WINDMILL', x: NESTS.mill2.x, z: NESTS.mill2.z + 3.4, radius: 43, height: WD.sails.parent.position.y + 8, lift: 8, tilt: .54, angle: -1.94 },
   ];
-  let requestRegion = false, page = -1, vistaDrag = null, orbit = 0, orbitGoal = 0, pendingGo = false;
+  let page = -1, vistaDrag = null, orbit = 0, orbitGoal = 0, pendingGo = false;
   let briefRows = [], briefGo = null, failMsg = '', pathBudget = 0, thinkBudget = 0, winLit = false;
   // true only inside reset(), while the functions of a shot and of the soldiers' minds are called once so the browser
   // compiles them during loading (each returns at once): otherwise that is paid in the frame of the first shot.
@@ -3689,18 +3681,8 @@ function make(api) {
       album = saved.postcards & 63; shotTime = aligned = dolly = dollyGoal = 0; albumTab = null;
       for (let i = 0; i < 6; i++) framing[i] = clamp(saved.framing?.[i] | 0, 0, 30);
       built = false;
-      if (castInFlight) {
-        // Calling want inside reset blocks on the whole region. Draw the real
-        // valley at the selected time of day and let the next update join it.
-        mid = sel; mood(sel); nest = NESTS[missions[sel].nests[0]];
-        const wet = missions[sel].weather === 'rain';
-        rain.set(wet ? 'storm' : 'clear', wet ? .75 : 0);
-        requestRegion = true;
-      } else {
-        requestRegion = false;
-        WD.regions.want(sel);
-        prepareBriefing();
-      }
+      WD.regions.want(sel);
+      prepareBriefing();
       // what can't be rehearsed (it sounds, or it changes the mission) is at least compiled now, not in play (see
       // warming), and the two bullet hole pictures are painted now, not at the first shot
       warming = true; try { for (const f of [audioTick, think, fire, hitTest, impact, holeAt, impactSound, rifleReport, meetMarr, knockOut, nearMiss]) f(); } finally { warming = false; }
@@ -3722,7 +3704,6 @@ function make(api) {
         theme ||= music({ ...compose({ mood: 'sad', seed: 'long-shadow' }), vol: .32 }); if (!theme.playing) theme.start();
         // the grass at the mission's first nest is planted while the file is read (a few tufts a frame), not when the camera cuts to it
         if (nest) { const e = nestEye(nest); grassEye.position.set(e.x, e.y, e.z); WD.land.update(dtReal, grassEye); }
-        if (requestRegion) { WD.regions.want(sel); requestRegion = false; }
         WD.regions.update(dtReal);
         if (!built && WD.regions.has(sel)) prepareBriefing();
         if (vistas[vista].portrait && built) portraitTick(dtReal);

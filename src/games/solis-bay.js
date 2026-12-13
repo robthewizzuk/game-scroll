@@ -455,7 +455,7 @@ function make(api) {
   let wpWieldMako = {}, wpWieldNadia = {};
   let camRig, gunRig;
   let stripFronts, stripDistrict, personalCars;
-  let port, portRequested = false, yardMirrorReady = false;
+  let yardMirrorReady = false;
   let decalTargetMeshes = [];
   let fleetNear = 4, fleetReach = 28, npcFullMax = 2;
   let worldReady = false;
@@ -643,9 +643,10 @@ function make(api) {
 
     world.shapes(shapes.slice(), { tag: 'yard', sound: 'metal' });
     shapes.length = 0;
-    // This area is across the bay. Build the real geometry and its colliders
-    // together, in short groups, before the port comes into view.
-    port = new gs.regions.Regions(v, { world, budget: 2 });
+    // Build the yard while the loading workers can paint its materials.
+    // Once the round starts a single crane would bake every layer on the
+    // main thread. Keep the yard hidden and defer its mirror until approach.
+    const port = new gs.regions.Regions(v, { world, budget: 2 });
     port.part('yard', function* () {
       shapes.push({ box: [60, 0.34, 44], at: { x: YARD_X, y: -0.005, z: YARD_Z } });
       const yardPadGeo = new THREE.PlaneGeometry(60, 44).rotateX(-Math.PI / 2);
@@ -718,6 +719,7 @@ function make(api) {
       world.shapes(shapes, { tag: 'yard', sound: 'metal' });
       world.queries?.();
     });
+    port.want('yard');
     yardPropsGroup.visible = false;
   };
 
@@ -3259,11 +3261,6 @@ function make(api) {
       if (feel.frozen) return;
 
       t += sdt;
-      if (!portRequested && t > .6) {
-        port.want('yard');
-        portRequested = true;
-      }
-      if (portRequested && !port.has('yard')) port.update(sdt);
       if (overKind) {
         overT -= sdt;
         camRig.update(sdt, rigTarget);
