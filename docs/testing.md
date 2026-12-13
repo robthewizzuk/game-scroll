@@ -263,8 +263,10 @@ would make it look slower than it is.
 ## Speed report
 
 Making a game run well on phones is the maker's job, so `npm run speed <id>` (and the `speed` step of
-`npm run check`) says how a game does and what to change. It plays the game for 12 s on a CPU slowed four
-times (about a mid-range phone) and reports:
+`npm run check`) says how a game does and what to change. It plays the game for at least 12 s on a CPU slowed
+four times (about a mid-range phone). After five warm-up updates it aims for 30 samples in 2D
+(up to 40 s) and 60 in software-rendered 3D (up to 90 s). Fewer than 30 fails either check.
+For p95, at least 95% of samples must fit the budget. The report includes
 
 - **headroom**: the slow frames (95th percentile) against the budget for its style, how much is left, the
   99th percentile and frames over twice the budget (hitches). Over the budget fails, here and in the PR check.
