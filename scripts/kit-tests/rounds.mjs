@@ -23,3 +23,26 @@ import assert from 'node:assert/strict';
   assert.ok(ramp(5, 0, 10, 10) === 5, 'ramp');
   console.log('rounds + pacing ok');
 }
+
+{
+  const { Ready } = await import('../../src/kit/rounds.js');
+  const prev = globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas ??= class {
+    constructor(width, height) { Object.assign(this, { width, height }); }
+    getContext() { return { fillRect() {} }; }
+  };
+  const ready = new Ready({ eat: false, text: 'Tap to jump' });
+  const ink = [], c = { save() {}, restore() {}, fillText(t) { ink.push(t); }, drawImage() { ink.push('pixel'); } };
+  for (let i = 0; i < 60; i++) {
+    assert.equal(ready.update(1 / 60), false);
+    ink.length = 0; ready.draw(c, 160, 160, { pixel: true });
+    assert.ok(ink.length);
+    ready.draw(c, 160, 160);
+    assert.ok(c.globalAlpha >= .79 && ink.includes('Tap to jump'));
+  }
+  assert.equal(ready.go(), false);
+  assert.ok(ready.update(.3));
+  ink.length = 0; ready.draw(c, 160, 160); assert.equal(ink.length, 0);
+  ready.reset(); assert.ok(ready.waiting);
+  if (!prev) delete globalThis.OffscreenCanvas;
+}

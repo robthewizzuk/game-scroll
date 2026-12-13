@@ -276,6 +276,7 @@ export function prepareGPU() {
       fx.listWalk(r);   // (three's walk of the scene for each render, over the scene's list: scene-list.js)
       freeUnbuilt(r); sendChanged(r); oneWrite(r); sameText(r, W); ownMaps(W);
       keepTexts(r, W);   // (a shader's text written at an earlier start is put back in place of writing it again: texts.js)
+      keepAttachmentFormats(r.backend);
       noWait(r);   // (no frame of a view waits for a shader: built in the background, the thing shown once it's there, nowait.js)
       await fx.halfCheck(r);   // half precision in the kit's own passes, where the chip has it and compiles them (half.js)
       fx.sharpMips(r);   // textures read for the screen's size when SGSR 2 upscales
@@ -550,4 +551,24 @@ export function computeDevice() {
       return d;
     } catch (_) { compute = null; return null; }
   })();
+}
+
+// A camera cut can retire a render attachment between compileAsync collecting
+// a pass and writing its pipeline descriptor. Three drops the GPU record
+// on disposal. Keep just the last format while the build references it.
+export function keepAttachmentFormats(backend) {
+  const utils = backend.utils, lookup = utils?.getTextureFormatGPU;
+  const destroy = backend.destroyTexture;
+  if (!lookup || !destroy) return;
+  const retired = new WeakMap();
+  backend.destroyTexture = function (texture, ...args) {
+    if (texture.isDepthTexture || texture.isRenderTargetTexture) {
+      const format = this.get(texture).format;
+      if (format) retired.set(texture, format);
+    }
+    return destroy.call(this, texture, ...args);
+  };
+  utils.getTextureFormatGPU = function (texture) {
+    return lookup.call(this, texture) ?? retired.get(texture);
+  };
 }

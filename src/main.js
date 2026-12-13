@@ -13,6 +13,7 @@ import { isHidden, setRating, rating, logRound, toast as qaToast, openPanel } fr
 import { rankQueue as rank, explain } from './recommend.js';
 import { live, feedBrain } from './feedsignals.js';
 const rankQueue=(pool,all)=>rank(pool,all,live);
+import { dailyWin, today } from './daily.js';
 import { openMyGames } from './mygames.js';
 import { post as consolePost } from './kit/gfx.js';
 import { progress, rewardOf } from './kit/progress.js';
@@ -129,6 +130,14 @@ const passWhen=(s,fn)=>s.starting?fn():whenStill(fn);
 const WAKE_SHARE=40;
 const KEPT=new WeakMap();   // definition -> make() of the copy that finished loading
 const BUSY=new WeakMap();   // definition -> the promise of work a card of it left with the workers, while it is out
+function joinWork(def,more){
+  const also=BUSY.get(def);
+  if(!more)return also;
+  const all=also?Promise.all([more,also]):more;
+  BUSY.set(def,all);
+  all.then(()=>{if(BUSY.get(def)===all)BUSY.delete(def)});
+  return all;
+}
 let copies=0;
 // a fresh copy of the game's file: its definition, a promise of it (the test build fetches the file again), or null
 const freshCopy=def=>{try{return(STREAM?remote.fresh(def.id):FRESH[def.id]?.(++copies))||null}catch(e){return null}};
@@ -156,7 +165,7 @@ function bootGame(s,slice=true){
 function makeGame(s,make,fresh,slice){
   // (a game being played leaves a loading neighbour a smaller share of each frame)
   // (a game being made under its own loading screen takes most of each frame: nothing else is moving, and the wait is the player's)
-  if(slice)slices.begin(s,s.starting?WAKE_SHARE:active&&active!==s&&(active.state==='playing'||active.starting)?3:6,!fresh);else slices.forget(s);
+  if(slice)slices.begin(s,s.starting?(s.def.progressiveStart?100:WAKE_SHARE):active&&active!==s&&(active.state==='playing'||active.starting)?3:6,!fresh);else slices.forget(s);
   try{
     // (a game made again after "Loading…" is a new game: tell it the size its card already has, as fit() told the first.
     // Always, even the game's own w x h: most games keep their size in the file, outside make(), so a card made after
@@ -165,10 +174,15 @@ function makeGame(s,make,fresh,slice){
     let more=slices.end(s,true);
     if(fresh)KEPT.set(s.def,make);
     // (another card of this game may have left work with the workers that this one shares: wait for that too)
-    const also=BUSY.get(s.def);
-    if(more||also){const all=more&&also?Promise.all([more,also]):more||also;BUSY.set(s.def,all);all.then(()=>{if(BUSY.get(s.def)===all)BUSY.delete(s.def)});more=all}
+    more=joinWork(s.def,more);
     if(s.waking)s.justMade=!!s.starting||s.rested==='made';   // (made by resting on its card: made and reset, and no round since)
-    if(more)holdGame(s,more);else{s.loading=false;loadDone(s)}
+    // These worlds can draw under the cover while surface workers finish.
+    // bakeDone marks textures for upload. Require fresh frames after the last
+    // result so no unfinished material reaches the player.
+    if(more&&s.starting&&s.def.progressiveStart&&usesHD(s.def)){
+      waitSurfaces(s,more);
+      s.loading=false;loadDone(s);
+    }else if(more)holdGame(s,more);else{s.loading=false;loadDone(s)}
   }catch(e){
     slices.end(s,false);
     if(e&&e.kitLoading){
@@ -342,6 +356,30 @@ function restWatch(s,now){
   if(on&&restAt&&now-restAt>REST.long&&!REST_LONG[s.def.id]){REST_LONG[s.def.id]=Math.round(now-restAt);store.set('gs_rest_long',REST_LONG)}
   restAt=on?now:0;
 }
+function prepareOpening(s){
+  // Once the card settles, start reading bundled pieces before Play. Avoid
+  // speculative network work when data saving is on or a low-memory device.
+  if(s.asleep&&s.def.progressiveStart&&s.def.openingCast&&typeof __GS_CAST__==='object'&&!navigator.connection?.saveData&&!/2g|3g/.test(navigator.connection?.effectiveType||'')){
+    const here=()=>active===s&&!s.dropped&&s.asleep&&!s.starting&&!touches&&!document.hidden&&memory.level<2;
+    setTimeout(()=>{
+      if(!here()||performance.now()-Math.max(scrollAt,touchAt)<150)return;
+      import('./kit/models/human.js').then(m=>m.prepareCast(s.def.openingCast(),here,true)).catch(()=>{});
+      if(s.def.openingStyle)import('./kit/city.js').then(async({City})=>{
+        // Each slice only fills the shared material caches. Play joins any
+        // unfinished texture work even if it interrupts this preparation.
+        while(here()&&!slices.loading()){
+          slices.begin(s,4);
+          let retry;
+          try{City.prepareStreets([s.def.openingStyle])}
+          catch(e){retry=e?.kitLoading}
+          finally{joinWork(s.def,slices.end(s,true))}
+          if(!retry)return;
+          await retry;
+        }
+      }).catch(()=>{});
+    },180);
+  }
+}
 function restLater(s){clearTimeout(readyT);if(REST.on&&s.asleep&&sleeps(s.def))readyT=setTimeout(()=>restOn(s),REST.ms)}
 function restOn(s){
   if(s!==active||s.dropped||!s.asleep||s.starting||s.failed)return;
@@ -349,6 +387,12 @@ function restOn(s){
   const dev=!gpuPending();
   s.rested=dev&&smoothMaking(s.def.id)?'made':'warm';hitchNote('resting: '+s.rested+' ('+s.def.id+')');
   if(s.rested==='made'){wake(s);return}   // (wake primes its shaders and readies its soundtrack: the card on screen)
+  // Only prepare character data. No view, graphics device or game is created here.
+  // The ordinary make pass will ask for the same pieces, including any still in flight.
+  if(s.def.openingCast&&typeof Worker==='function'&&memory.level<2){
+    const here=()=>active===s&&!s.dropped&&s.asleep&&s.rested==='warm'&&!s.starting&&calm()&&!document.hidden&&memory.level<2;
+    import('./kit/models/human.js').then(m=>{if(here())return m.prepareCast(s.def.openingCast(),here)}).catch(()=>{});  // optional, Play retries
+  }
   primePipes(s,s.def.id);soundtrack.ready(s.def);   // (its shaders are made ahead only where the device is made already: pipes.js)
 }
 function restOff(s){
@@ -559,7 +603,7 @@ function prepRound(s){
 function beginRound(s,ready){
   s.waking=false;
   for(const it of ready)if(it.kind!=='unlock')progress.use(s.def.id,it);
-  if(!guest){progress.played(s.def.id);playstats.started(s.def.id)}perf.started(s.def.id);s.state='playing';s.newBest=false;s.startAt=Date.now();
+  if(!guest){progress.played(s.def.id);history.played(s.def.id);playstats.started(s.def.id)}perf.started(s.def.id);s.state='playing';s.newBest=false;s.startAt=Date.now();
   s.el.classList.add('playing');s.el.classList.remove('over');feed.classList.add('locked');s.startPerf=performance.now();renderOverlay(s);
   soundtrack.start(s.def);   // music: '<mood>' in the definition (src/soundtrack.js)
 }
@@ -591,8 +635,21 @@ const GATE={show:150,hold:320,most:15000,soft:4000,slowReset:60,onTime:34};
 // how long a game took to get ready the last time on this phone: what its loading bar goes by
 const WARMS=store.get('gs_warms',{});
 const noteWarm=(id,ms)=>{WARMS[id]=Math.round(ms);const k=Object.keys(WARMS);if(k.length>400)delete WARMS[k[0]];store.set('gs_warms',WARMS)};
+function waitSurfaces(s,more){
+  const st=s.starting;
+  st.surfaces=true;
+  more.then(()=>{if(s.starting===st){st.surfaces=false;st.steady.calm=0;st.frames=0;s.dirty=true}});
+}
 function getReady(s){
   const st=s.starting={at:performance.now(),phase:'load',was:false,first:!s.warmed,shown:0,cover:null,coverAt:0,items:null,t:0,last:0,frames:0,steady:new Steady(GATE.onTime),what:'',f:0};
+  if(!s.asleep&&s.def.progressiveStart&&BUSY.has(s.def))waitSurfaces(s,BUSY.get(s.def));
+  // Begin the cast requests alongside device creation and the game's fresh
+  // module load. Normal make() joins them, including the ordinary retry path.
+  if(s.asleep&&s.def.progressiveStart&&s.def.openingCast){
+    import('./kit/models/human.js').then(({human})=>{
+      if(s.starting===st&&!s.dropped)return human.ready(s.def.openingCast());
+    }).catch(()=>{});
+  }
   st.rest=s.rested?s.asleep?'warm':'made':'';s.rested='';
   if(!s.asleep&&(usesHD(s.def)||s.def.era==='console'))primePipes(s,s.def.id);   // (Play before the feed was still: setActive left it for then)
   if(s.asleep)wake(s);   // a card in the feed is only a picture: its game is made now, under the loading screen (sleep())
@@ -609,25 +666,42 @@ function readyStep(s,now,step){
   startPart(st,now,s.loading?'making'+(s.what?' ('+s.what+')':''):st.phase!=='hold'?(st.stepped?'first step':'first frames')+(st.hard&&st.what?' (waiting for '+st.what+')':''):'cover');
   if(!st.cover&&now-st.at>GATE.show)coverUp(s);
   if(st.phase==='load'){
+    // Frames spent loading already gave the cover time to paint.
+    if(st.cover)st.shown++;
     if(s.loading){coverBar(s);return}
     // (reset() a frame or two after the cover is on the screen: a long one would hold the very frame it was to show in)
-    if(st.cover&&++st.shown<3)return;
+    if(st.cover&&st.shown<3)return;
     startPart(st,performance.now(),'reset');
     const items=prepRound(s);if(!items)return;   // (the game threw: its card says so, and broken() gave the start up)
     st.items=items;if(s.state==='over'){s.state='ready';s.el.classList.remove('over')}
     st.phase=hd?'warm':'hold';
+    // Draw the actual opening simulation state from the first covered frame.
+    // Still require a full set of steady frames and all visible shaders.
+    if(hd&&s.def.progressiveStart)firstStep(s,step/1000);
     startPart(st,performance.now(),'first frames');   // (the reset is over: what follows in this frame is drawing)
   }
   if(st.phase==='warm'){
     if(now-scrollAt<150){st.last=0;return}   // the feed is being swiped: these frames wait, like any 3D frame
     const gap=st.last?now-st.last:0;st.last=now;
     if(gap){st.t+=Math.min(gap,250);st.steady.add(gap,step)}   // (a longer gap: the app was away)
-    const w=kitsWaiting();st.what=w.what;st.hard=w.hard>0||w.soft>0&&st.t<=GATE.soft;
+    // The opening cast games can finish invisible optimisations (packing and
+    // clustering) during play. Visible draws and lighting must still be ready.
+    const w=kitsWaiting(),soft=s.def.progressiveStart?0:GATE.soft;
+    st.what=st.surfaces?'Textures':w.what;st.hard=!!st.surfaces||w.hard>0||w.soft>0&&st.t<=soft;
+    // A covered frame has already queued every visible draw. Give the GPU
+    // time to build the batch instead of resubmitting the same city at 30 Hz.
+    // Only actual redraws can count towards the final steady frames.
+    const q=s.def.progressiveStart&&st.cover&&webgpuNow()?.r.gsNoWait;
+    if(q?.opening && q.list.length && st.frames && st.t<GATE.most && now-st.lastPaint<100){
+      st.steady.calm=0;coverBar(s);return;
+    }
+    st.lastPaint=now;
     // a card's first round: five frames drawn and three gaps in a row on time; after that, two and one
     // (and after the round's first step, below: one and one more)
-    const quick=st.stepped||!st.first;
-    let ok=st.t>GATE.most||st.frames>=(st.stepped?1:quick?2:5)&&st.steady.calm>=(quick?1:3)&&!w.hard&&(!w.soft||st.t>GATE.soft);
+    const quick=(st.stepped&&!s.def.progressiveStart)||!st.first;
+    let ok=st.t>GATE.most||st.frames>=(quick?(st.stepped?1:2):5)&&st.steady.calm>=(quick?1:3)&&!w.hard&&(!w.soft||st.t>soft);
     // what reset() made is in: now the round's first step, and the same again for what that made
+    if(st.surfaces)ok=false;
     if(ok&&!st.stepped){firstStep(s,step/1000);st.frames=0;st.steady.calm=0;ok=false}
     if(ok)st.phase='hold';
     else{st.frames++;s.dirty=true;coverBar(s);return}
@@ -700,6 +774,10 @@ function win(s){
   const r=progress.win(s.def.id,s.def.reward);
   s.won=r.first?'first':'yes';s.paid=r.paid;
   toast(s.el,`WIN +${r.paid} CREDITS`,'win');haptic('success');sfx(880,.12,'triangle',.06,440);
+  if(dailyWin(s.def.id)){
+    const name='Daily challenge complete';
+    toast(s.el,name,'trophy');(s.trophies||=[]).push({name});
+  }
   awardTrophies(s);
 }
 function awardTrophies(s){
@@ -871,17 +949,20 @@ function gridOf(o,n,lcd){
 // plain: straight from the game's canvas (the debug hitboxes, drawn after the frame, are on it)
 function present(s,plain){
   const o=s.out,n=s.n||1,w=s.off.width,h=s.off.height,lcd=s.lcd;let src=s.off;
-  if(lcd&&lcd.ghost&&!plain){
+  // Still cards and paused rounds are unblended. Present their original
+  // pixels without a GPU readback, and start fresh when play resumes.
+  if(lcd&&lcd.ghost&&(plain||s.state!=='playing'||s.paused))s.ghostAt=0;
+  else if(lcd&&lcd.ghost){
     if(!s.ghost){s.ghost=document.createElement('canvas');s.gctx=s.ghost.getContext('2d')}
     if(s.ghost.width!==w||s.ghost.height!==h){s.ghost.width=w;s.ghost.height=h;s.ghostAt=0}
     // Each pixel drifts towards its new colour, as a slow screen's did: lcd.ghost of the difference is still there
     // a 60th of a second later, whatever the phone's refresh rate. Kept in fractions (a canvas's whole numbers never
     // quite arrive, which leaves faint marks). Only a round in play ghosts: a new or resized card shows at once.
-    const now=performance.now(),gap=now-s.ghostAt;s.ghostAt=now;
-    const img=s.ctx.getImageData(0,0,w,h),d=img.data,len=d.length,keep=s.state==='playing'&&!s.paused&&gap<200&&s.gbuf&&s.gbuf.length===len?Math.pow(lcd.ghost,gap/16.67):0;
+    const now=performance.now(),gap=s.ghostAt?now-s.ghostAt:Infinity;s.ghostAt=now;
+    const img=s.ctx.getImageData(0,0,w,h),d=img.data,len=d.length,keep=gap<200&&s.gbuf&&s.gbuf.length===len?Math.pow(lcd.ghost,gap/16.67):0;
     let f=s.gbuf;if(!f||f.length!==len)f=s.gbuf=new Float32Array(len);
     if(keep>0)for(let i=0;i<len;i++){const v=d[i]+(f[i]-d[i])*keep;f[i]=v;d[i]=v}else f.set(d);
-    s.gctx.putImageData(img,0,0);src=s.ghost;
+    if(keep>0){s.gctx.putImageData(img,0,0);src=s.ghost}
   }
   o.setTransform(1,0,0,1,0,0);o.imageSmoothingEnabled=false;o.globalCompositeOperation='copy';o.drawImage(src,0,0,w*n,h*n);o.globalCompositeOperation='source-over';
   if(lcd&&lcd.grid&&n>=3){o.fillStyle=gridOf(o,n,lcd);o.fillRect(0,0,w*n,h*n)}
@@ -891,7 +972,7 @@ function paint(s){
   // a game that throws while drawing shows its problem card instead (painting new cards for the feed
   // must never stop at one broken game)
   const off=s!==active;speed.offscreen=off;try{s.game.draw(s.ctx,beforeDraw(s,tickRate(s.def)))}catch(e){speed.offscreen=false;gameFault(s,e);try{s.game.draw(s.ctx,1)}catch(_){}if(s.off)present(s);return}finally{speed.offscreen=false}
-  if(s.def.era==='console'){s.ctx.save();consolePost(s.ctx,s.w||s.def.w,s.h||s.def.h);s.ctx.restore()}
+  if(s.def.era==='console')consolePost(s.ctx,s.w||s.def.w,s.h||s.def.h);
   if(s.off)present(s);
   // (Next Gen and AR cards painted off screen draw no 3D then: hd3d.js paints their picture in once the feed is still)
 }
@@ -1002,14 +1083,20 @@ function feedMsg(kind){
 // current one here, not left to the scroll to report: the feed ignores scroll news for half a second
 // after a resize (and a page that has just loaded has just been resized), which left the chosen game
 // on screen with a Play button that did nothing. go=false only slots it in as the next card.
-function playNow(id,go=true){
+function playNow(id,go=true,start=false){
   const g=GAMES.find(x=>x.id===id);if(!g)return;
   if(appOnly(g)){getApp(g.era,g.title);return}   // (the web version: Next Gen and AR games are in the apps)
-  const def=playable(g);if(!def){remote.load(id).then(d=>{if(d)playNow(id,go)});return}
+  const def=playable(g);if(!def){remote.load(id).then(d=>{if(d)playNow(id,go,start)});return}
   const i=active?slides.indexOf(active):-1;
   if(go){if(active&&(active.state==='playing'||active.starting))resetSlide(active);feed.classList.remove('locked')}
   const s=makeSlide(def),next=slides[i+1];feedMsg(null);feed.insertBefore(s.el,next?next.el:null);slides.splice(i+1,0,s);fit(s);paint(s);io.observe(s.el);
-  if(go)requestAnimationFrame(()=>{if(s.dropped)return;s.el.scrollIntoView({behavior:'auto'});setActive(s)});
+  if(go)requestAnimationFrame(()=>{
+    if(s.dropped)return;
+    s.el.scrollIntoView({behavior:'auto'});setActive(s);
+    // A Play button in My games already expresses intent to play. Shared
+    // links still open the instructions and wait for a deliberate start.
+    if(start&&!document.hidden&&!s.failed&&s.state==='ready')startGame(s);
+  });
 }
 // A shared link (src/share.js): at launch the shared game is the first card; once the feed is in use
 // it plays next. A feed that is still empty waits for the shared game (lead) rather than showing
@@ -1073,6 +1160,7 @@ function setActive(s){
   if(usesHD(s.def)||s.def.era==='console')whenCalm(()=>{if(s!==active||s.dropped)return;if(!s.asleep)primePipes(s,s.def.id);else if(usesHD(s.def))peekTexts(s.def.id)});
   finishCard(s);feed.classList.remove('locked');active=s;speed.game=s.def;s.dirty=true;if(STREAM)remote.touch(s.def.id);if(!guest)playstats.shown(s.def.id);perf.shown(s.def.id);showTweaks(s);
   if(!s.asleep)whenCalm(()=>{if(s===active)soundtrack.ready(s.def)});
+  prepareOpening(s);
   restLater(s);   // a soundtrack with instruments: have them in before Play (a sleeping card: on Play)
   // the last card (playNow, a short feed): top up now, else when the swipe has settled
   // (only a feed with nothing below at all builds now, in the middle of the swipe)
@@ -1329,11 +1417,25 @@ hearts.onChange(ids=>slides.forEach(x=>{if(!ids||ids.includes(x.def.id))x.setLik
 // The QA panel (src/qa.js) is on the logo everywhere, the web version too: it holds this player's own numbers and nobody else's.
 const logo=document.querySelector('.logo');logo.setAttribute('role','button');logo.tabIndex=0;logo.title='QA panel';
 logo.onclick=()=>openPanel(GAMES,best);
-const mineBtn=document.createElement('button');mineBtn.className='iconbtn';mineBtn.id='mine';mineBtn.setAttribute('aria-label','My games: hearted and Meh');mineBtn.textContent='♥';
+const mineBtn=document.createElement('button');mineBtn.className='iconbtn';mineBtn.id='mine';mineBtn.setAttribute('aria-label','My games, daily challenge and favourites');mineBtn.textContent='♥';
 const muteBtn=document.getElementById('mute');muteBtn.before(mineBtn);
 const setBtn=document.createElement('button');setBtn.className='iconbtn';setBtn.id='settings';setBtn.setAttribute('aria-label','Settings');setBtn.textContent='⚙';
 muteBtn.after(setBtn);setBtn.onclick=()=>openSettings({stream:STREAM,cached:()=>remote.cacheInfo(),clear:()=>Promise.all([remote.clearCache(),covers.clear()]),arTest:WEB?null:()=>playNow('ar-lab')});
-mineBtn.onclick=()=>openMyGames({games:GAMES,best,play:playNow,changed:(id,r)=>{hearts.set(id,r>0);slides.forEach(x=>{if(x.def.id===id)x.setLike(r>0)});rerank()},qa:()=>openPanel(GAMES,best)});
+const paintHeart=()=>{mineBtn.style.color=today().heart.colour};
+paintHeart();
+mineBtn.onclick=()=>{
+  const s=active;
+  pauseGame(s,'mine');
+  const el=openMyGames({
+    games:GAMES,best,heartChanged:paintHeart,haptic:()=>haptic('light'),
+    available:g=>!appOnly(g)&&!isHidden(g.id)&&(g.ar!=='world'||nativeARSupported()===true),
+    current:s?.state==='playing'?s.def.id:null,
+    play:id=>{if(active===s&&s?.state==='playing'&&id===s.def.id)resumeGame(s);else playNow(id,true,true)},
+    changed:(id,r)=>{hearts.set(id,r>0);slides.forEach(x=>{if(x.def.id===id)x.setLike(r>0)});rerank()},
+    qa:()=>openPanel(GAMES,best),
+  });
+  el.addEventListener('close',()=>{if(active===s&&s?.pauseWhy==='mine'&&!document.hidden)resumeGame(s)});
+};
 // 🔊 opens the Sound & haptics sheet (sound on/off, volume, music, vibration on/off and strength)
 muteBtn.setAttribute('aria-label','Sound and haptics');
 const paintMute=()=>{muteBtn.textContent=feelIcon()};paintMute();

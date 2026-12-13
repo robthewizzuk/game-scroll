@@ -61,7 +61,8 @@ Parts: [WebGPU and three.js](#webgpu-and-threejs-r187) · [Depth](#depth-is-reve
   hides one thing because another has taken its place must wait for the build, not for a time limit. A loading
   gate reads `r.gsBuilding` as well as what is held.
 - A geometry disposed while its shader builds leaves a broken build (`freeUnbuilt` in `gpu.js` handles it; do not
-  dispose by hand what was just handed to a build).
+  dispose by hand what was just handed to a build). Use `retireDetail` for cluster twins so queued builds can
+  still read their vertex attributes after they leave the scene.
 - Pass nodes (`rtt`, SSR, GTAO, blur) give their inner material a new context node on every outer build, which
   rebuilds shaders mid-round. The `contextNode` accessor in `hd3d-gpu.js` ignores equal contexts: keep going through it.
 - `gs.props` sets (`InstancedMesh2`) must never reach the WebGPU renderer's build step: `compileGPU` hides them with `hideSets()`.

@@ -42,12 +42,20 @@ export function hairStrips(head, { style = 'short', fem = false, groom = null } 
       let tx = b[0] - a[0], ty = b[1] - a[1], tz = b[2] - a[2]; const tl = Math.hypot(tx, ty, tz) || 1; tx /= tl; ty /= tl; tz /= tl;
       const [nx, ny, nz] = s.n; let sx = ty * nz - tz * ny, sy = tz * nx - tx * nz, sz = tx * ny - ty * nx; const sl = Math.hypot(sx, sy, sz) || 1; sx /= sl; sy /= sl; sz /= sl;   // (across: the way along it, crossed with the normal)
       const h = c.edge ? (s.skin ? .0005 : lift) : s.tip ? mn(lift, .0008) : -.0016 + (lift + .0016) * ss(0, .014, cum[k]) * (1 - .25 * f), wd = c.wide * (1 - .3 * f) / 2, cx = s.p[0] + nx * h, cy = s.p[1] + ny * h, cz = s.p[2] + nz * h;
+      // A shiny spot should travel along a lock. The field's normals can
+      // jump where two locks meet. Smooth lighting along the strip while
+      // keeping its vertices on the surface, including at the hairline.
+      const prev = c.spine[mx(0, k - 1)].n, next = c.spine[mn(L - 1, k + 1)].n;
+      const lx = 2 * nx + prev[0] + next[0], ly = 2 * ny + prev[1] + next[1], lz = 2 * nz + prev[2] + next[2];
+      const norm = Math.hypot(lx, ly, lz), smooth = c.groom && !c.edge && norm > 2;
+      const light = smooth ? 32767 / norm : 32767;
+      const shade = dim * (c.groom && !c.edge ? .83 + .17 * ss(0, .045, cum[k]) : 1);
       for (let e = 0; e < 2; e++) {
         const sg = e ? 1 : -1, j = v + e;
         Pp[j * 3] = cx + sx * wd * sg; Pp[j * 3 + 1] = cy + sy * wd * sg; Pp[j * 3 + 2] = cz + sz * wd * sg;
-        Np[j * 3] = Math.round(nx * 32767); Np[j * 3 + 1] = Math.round(ny * 32767); Np[j * 3 + 2] = Math.round(nz * 32767);
+        Np[j * 3] = Math.round((smooth ? lx : nx) * light); Np[j * 3 + 1] = Math.round((smooth ? ly : ny) * light); Np[j * 3 + 2] = Math.round((smooth ? lz : nz) * light);
         Up[j * 2] = e ? u1 : u0; Up[j * 2 + 1] = c.edge ? -.15 + 1.15 * cum[k] / total : 1 - (total - cum[k]) / long;
-        At[j] = s.at; Dm[j] = Math.round(200 * dim);
+        At[j] = s.at; Dm[j] = Math.round(200 * shade);
       }
       if (k < L - 1) { const l0 = v, r0 = v + 1, l1 = v + 2, r1 = v + 3; Ip[t++] = l0; Ip[t++] = r0; Ip[t++] = l1; Ip[t++] = r0; Ip[t++] = r1; Ip[t++] = l1; }
       v += 2;
@@ -144,7 +152,7 @@ export function hairGuides(head, { style = 'short', fem = false, space: sp0 = 0,
       }
       if (first < 0) first = anyHair(q.p[0][0], q.p[0][1], q.p[0][2]);
       for (const sp of spine) if (sp.at < 0) sp.at = first;
-      cards.push({ spine, groom: true, edge: !!q.fine, layer: q.layer, wide: q.fine ? .007 + .003 * rnd() : mx(.009, 2.3 * Math.max(...q.r)) * (.85 + .3 * rnd()), kind: Math.floor(rnd() * CARD.n), flip: rnd() < .5, shade: .96 + .08 * rnd(), full: q.len, body: q.body, side: q.side || 0 });
+      cards.push({ spine, groom: true, edge: !!q.fine, layer: q.layer, wide: q.fine ? .007 + .003 * rnd() : mx(.009, 2.3 * Math.max(...q.r)) * (.85 + .3 * rnd()), kind: Math.floor(rnd() * CARD.n), flip: rnd() < .5, shade: .88 + .21 * rnd(), full: q.len, body: q.body, side: q.side || 0 });
     }
     if (!cards.length) return null;
     return { cards, hairAll, cls, grid, nearSkin, cellOf, key, G, P, hair, sample, rnd, field: groom.field || null };

@@ -124,18 +124,20 @@ function shared() {
 }
 let ONES = new Int32Array(256).fill(1);
 
-// the geometry a DetailMesh draws: the source's own points and the cluster index list (one for each source geometry)
+// the geometry a DetailMesh draws: the source's own points and the cluster index list (per source and cluster build)
 const GEOS = new WeakMap();
 function clusterGeometry(src, cl) {
-  let e = GEOS.get(src);
-  if (e && e.cl === cl) { e.users++; return e.g; }
+  let builds = GEOS.get(src);
+  if (!builds) GEOS.set(src, builds = new WeakMap());
+  const e = builds.get(cl);
+  if (e) { e.users++; return e.g; }
   const g = new BufferGeometry();
   for (const k in src.attributes) g.setAttribute(k, src.attributes[k]);
   g.setIndex(new BufferAttribute(cl.index, 1));
   if (!src.boundingSphere) src.computeBoundingSphere(); if (!src.boundingBox) src.computeBoundingBox();
   g.boundingSphere = src.boundingSphere.clone(); g.boundingBox = src.boundingBox.clone();
   g.name = (src.name || 'mesh') + ':detail';
-  GEOS.set(src, e = { g, cl, users: 1 });
+  builds.set(cl, { g, users: 1 });
   return g;
 }
 // (copies: the cluster index list and one triangle of nothing after it, which the padding draws draw: a draw of no
@@ -150,11 +152,20 @@ function copiesGeometry(src, cl) {
   g.name = (src.name || 'mesh') + ':detail copies'; g.userData.gsNothing = cl.index.length;
   return g;
 }
-function releaseGeometry(src) {
-  const e = GEOS.get(src); if (!e || --e.users > 0) return;
-  GEOS.delete(src);
+function releaseGeometry(src, cl) {
+  const builds = GEOS.get(src), e = builds?.get(cl); if (!e || --e.users > 0) return;
+  builds.delete(cl);
   for (const k of Object.keys(e.g.attributes)) e.g.deleteAttribute(k);   // (the points are the source's: only the index list goes)
   e.g.dispose();
+}
+
+// Detach immediately. A queued compileAsync can still read the twin's vertex layout after it leaves the
+// scene. Keep its shared attributes until those builds settle, even if another twin takes its place.
+export function retireDetail(twin, renderer) {
+  twin.removeFromParent();
+  const free = () => { if (twin.isDetailMesh) twin.dispose(); else twin.geometry.dispose(); };
+  const pending = renderer?.gsBuilding && renderer.gsCompiling;
+  if (pending) pending.then(free, free); else free();
 }
 
 const M = new Matrix4(), INV = new Matrix4(), FR = new Frustum(), CP = new Vector3(), SZ = new Vector2(), RAY = new Mesh(), HITS = [];
@@ -401,7 +412,7 @@ export class DetailMesh extends BatchedMesh {
   dispose() {
     if (!this.source) return this;
     if (this.copySrc) { for (const k of Object.keys(this.geometry.attributes)) this.geometry.deleteAttribute(k); this.geometry.dispose(); this._matricesTexture.dispose(); this._indirectTexture.dispose(); this._previousMatricesTexture?.dispose(); this._colorsTexture?.dispose(); this.copySrc = null; }
-    else releaseGeometry(this.source); this.source = null; this._views.clear(); this.clusters.users--;
+    else releaseGeometry(this.source, this.clusters); this.source = null; this._views.clear(); this.clusters.users--;
     this.dispatchEvent({ type: 'dispose' });
     return this;
   }

@@ -4,6 +4,11 @@ Ready (wait for the first tap), Scenes with fades, Levels.
 
 `gs.rounds`: `Ready` (wait for the first tap: `if (!ready.update(dt)) return;`, `if (ready.go()) return;` in `down`), `Scenes({ name: { enter, update, draw } }, start)` with `go(name, { fade })`, `cover`, `after()`; `Levels(list)`.
 
+**Make the first gesture count.** After Play, begin immediately if the player can safely watch the opening.
+When a clock or hazard should wait, use `new Ready({ eat: false, text: 'Drag to steer' })` and call
+`ready.go()` on the first valid action. Draw the prompt until that gesture. Reserve a consumed tap for a
+deliberate cue such as starting a rhythm count or requesting microphone access. Keep that instruction visible.
+
 <!-- made below: node scripts/kit-guides.mjs remakes everything under this line from src/gamescroll.d.ts, docs/maker-kit.md and src/games; edit those, or the part above -->
 
 ## What's in it

@@ -157,16 +157,19 @@ export class Metro {
     const CL = CLIMATES[climate] || CLIMATES.temperate; hills ??= CL.hills; this.waters = M.waters; this.climate = climate || 'temperate';
     // what each district is made with: the options given, and the parts they share (people, the ground painter, lamps)
     if (crowd && people > 0) cityFolkNeed();
-    // every district's cars are shaped now, with the first (a new style of car takes a tenth of a second: not in the middle of a drive)
+    // In a streamed world, let each district's normal City.over steps make
+    // its materials and parked cars when approached, ahead of its first draw.
+    const first = (at && this.districtAt(at.x, at.z ?? at.y, MARGIN)) || this.districts[0];
+    const opening = view.warmVisibleFirst ? [first] : this.districts;
     if ((over.fleet ?? !!view.placeLamps) && traffic > 0) {
-      for (const st of new Set(this.districts.map(d => d.style))) (CITY_CARS[st] || CITY_CARS.downtown).forEach((s, i) => { carKit(s); if (i < 3 && (over.parked ?? !!view.placeLamps)) parkKit(s); });   // (the three commonest park: City)
+      for (const st of new Set(opening.map(d => d.style))) (CITY_CARS[st] || CITY_CARS.downtown).forEach((s, i) => { carKit(s); if (i < 3 && (over.parked ?? !!view.placeLamps)) parkKit(s); });   // (the three commonest park: City)
       carKit('police');
     }
     this.crowd = crowd && people > 0 ? cityCrowd(view) : null;
     this.paint = paint ? new GroundPaint(view, { onRender: true }) : null;
     this.next = []; this.events = [];
     // every material the districts can be built with, built with the rest before play (a district made later builds no shaders)
-    this.warmers = cityWarmers(this.districts.map(d => d.plan), { dress: over.dress ?? true, walls: over.walls ?? true }); this.group.add(this.warmers);
+    this.warmers = cityWarmers(opening.map(d => d.plan), { dress: over.dress ?? true, walls: over.walls ?? true }); this.group.add(this.warmers);
     this.make = { side, traffic, people, keep, lamps: lamps ? 'shared' : false, sound: false, occlude: false, field: false, far: false, link: false, night: this._night, crowd: this.crowd || false, paint: this.paint || false, ...(climate ? { climate } : {}), ...over, shared: true };
     view.occluders?.(this.occluders());
     // the roads between the districts, then the land under everything that is not a district or the sea
@@ -201,7 +204,6 @@ export class Metro {
     this.cars = new MetroCars(this, { fleet: (over.fleet ?? !!view.placeLamps) && traffic > 0, cap: 12 });
     this.people = new MetroPeople(this);
     // the district the player starts in is made now (under the loading screen); the rest as the player comes near
-    const first = (at && this.districtAt(at.x, at.z ?? at.y, MARGIN)) || this.districts[0];
     this.makeNow(first, at);
     this.start = at || first.city.start;
     this.focus = { x: this.start.x, z: this.start.z ?? this.start.y };

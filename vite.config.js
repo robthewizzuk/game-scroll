@@ -1,7 +1,7 @@
 import { defineConfig, loadEnv } from 'vite';
-import { readdirSync, readFileSync, writeFileSync, existsSync, createReadStream, cpSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync, unlinkSync, existsSync, createReadStream, cpSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { execSync } from 'node:child_process';
+import { execSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { gsNeeds, sensorsOf } from './src/game-modules.js';
 
@@ -218,13 +218,33 @@ function mlFiles(streamed) {
 /** Vite's assetsInlineLimit: worklets stay files (Reverie and other apps on the engine can use it too). */
 export const keepWorklets = file => (/-worklet\.js$/.test(file) ? false : undefined);
 
+// Only the versioned meshes used by this build are shipped. Changes to the
+// sculptor invalidate them along with the existing on-device cache.
+function openingCast(sculptVersion) {
+  const version = createHash('sha256').update(sculptVersion)
+    .update(readFileSync('src/kit/models/cast-cache.js'))
+    .update(readFileSync('src/kit/models/human-paint.js')).digest('hex').slice(0, 16);
+  const dir = resolve('node_modules/.vite/gs-cast'), manifest = resolve(dir, 'pieces-' + process.pid + '.json');
+  execFileSync(process.execPath, ['scripts/opening-cast.mjs', dir, version, manifest], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const files = JSON.parse(readFileSync(manifest, 'utf8'));
+  unlinkSync(manifest);
+  return {
+    name: 'opening-cast',
+    config() { return { define: { __GS_CAST__: JSON.stringify(files) } }; },
+    buildStart() {
+      for (const file of Object.values(files)) this.emitFile({ type: 'asset', fileName: 'assets/' + file, source: readFileSync(resolve(dir, file)) });
+    },
+  };
+}
+
 // Relative base so the build works inside the Capacitor webview and on any static host.
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
+  const versions = command === 'build' ? sculptVersions() : null;
   return {
     base: './',
-    define: { __APP_BUILD__: JSON.stringify(buildLabel()), ...(command === 'build' ? { ...sculptVersions(), ...codeVersion() } : {}) },
-    plugins: [ezTreeInCode(), rapierWasmFiles(), bundledGames(!!env.VITE_GAMES_URL), hotGames(), mlFiles(!!env.VITE_GAMES_URL), csp(env)],
+    define: { __APP_BUILD__: JSON.stringify(buildLabel()), ...(command === 'build' ? { ...versions, ...codeVersion() } : {}) },
+    plugins: [versions && openingCast(JSON.parse(versions.__GS_SCULPT_HUMAN__)), ezTreeInCode(), rapierWasmFiles(), bundledGames(!!env.VITE_GAMES_URL), hotGames(), mlFiles(!!env.VITE_GAMES_URL), csp(env)],
     // an audio worklet (src/kit/*-worklet.js) is a script: kept as its own file, never inlined as a data: URL, which the
     // app's Content Security Policy refuses to run
     build: { assetsInlineLimit: keepWorklets },

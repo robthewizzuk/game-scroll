@@ -102,10 +102,14 @@ export class Sky {
    * fog: recolour the scene's fog to the horizon (default true). light: false leaves your lights alone.
    */
   constructor(view, { time = 12, speed = 0, day = DAY, stars = 400, physical = false, fog = true, light = true, sun = view.sun, hemi = view.hemi, tilt = .35,
-    clouds = null, cloudLight = null, cloudDark = null, gap = 0, env = false, sunSize = 1, cityGlow = null } = {}) {
+    clouds = null, cloudLight = null, cloudDark = null, gap = 0, env = false, sunSize = 1, groundBounce = null, cityGlow = null } = {}) {
     this.pq = {};
     linksFor(view)?.join('sky', this);   // (links.js: a city made beside it lights up as this sky darkens)
     Object.assign(this, { view, time, speed, day, fog, light, sunLight: sun || null, hemi: hemi || null, tilt, physical, clouds: clouds ?? 0, gap, env, flash: 0, cityGlow });
+    this.bounce = groundBounce && {
+      colour: C(groundBounce.colour), strength: Math.min(1, Math.max(0, groundBounce.strength ?? .4)),
+      light: C('#000')
+    };
     this.fromCity = null; this.glowC = C('#000'); this.groundBase = hemi?.groundColor?.clone() ?? null;
     this.base = { sun: sun?.intensity ?? 1, amb: hemi?.intensity ?? 1 };
     this.sunDir = new Vector3(); this.top = C('#000'); this.horizon = C('#000'); this.sunCol = C('#fff'); this.night = 0;
@@ -202,6 +206,17 @@ export class Sky {
     this.envAt = this.envKey(); this.envT = 3;
     return this;
   }
+  // Approximate the diffuse light returned by a sunlit horizontal surface.
+  // Reuse the hemisphere light, so this costs no shadow map or shader variant.
+  bounceGround(ground) {
+    const b = this.bounce;
+    if (!b || !b.strength || this.night >= 1) return;
+    const clear = 1 - .8 * Math.max(0, Math.min(1, this.clouds));
+    const sun = Math.min(1, Math.max(0, this.sunDir.y) * this.sunI * clear);
+    b.light.copy(this.horizon).lerp(this.top, .35).lerp(this.sunCol, .25 * clear + .65 * sun);
+    b.light.multiply(b.colour).multiplyScalar(.65 + sun);
+    ground.lerp(b.light, b.strength * (1 - this.night));
+  }
   /** Works out the colours and sun for the current time (update() calls it). */
   apply() {
     const t = ((this.time % 24) + 24) % 24, D = this.day;
@@ -271,8 +286,12 @@ export class Sky {
       this.hemi.intensity = this.base.amb * (amb + (gk > 0 ? (G.fill ?? .6) * gk : 0)); this.hemi.color.copy(this.top).lerp(C('#ffffff'), .5);
       // (and from below, the street lights' warm bounce off the ground: given back as it was when the glow goes)
       const gr = this.hemi.groundColor;
-      if (gk > 0 && gr) { if (!this.groundSet) { (this.groundBase ||= gr.clone()).copy(gr); this.groundSet = true; } gr.copy(this.groundBase).lerp(GLOW.set(G.ground || '#7a5636'), .65 * Math.min(1, gk)); }
-      else if (this.groundSet) { gr.copy(this.groundBase); this.groundSet = false; }
+      if (gr && (gk > 0 || this.bounce)) {
+        if (!this.groundSet) { (this.groundBase ||= gr.clone()).copy(gr); this.groundSet = true; }
+        gr.copy(this.groundBase);
+        this.bounceGround(gr);
+        if (gk > 0) gr.lerp(GLOW.set(G.ground || '#7a5636'), .65 * Math.min(1, gk));
+      } else if (this.groundSet && gr) { gr.copy(this.groundBase); this.groundSet = false; }
     }
     const s = this.view.scene;
     if (this.fog && s.fog) s.fog.color.copy(this.horizon);

@@ -6,7 +6,7 @@
 // a loading screen after Play (its first frames and its first update, before the round starts), the fill-ins for
 // old WebViews, that a test build sends no play stats or crash reports, that the QA panel and its report hold only this
 // player's own numbers, and updates from Google Play.
-// Usage: npm run build:bundled && node scripts/app-test.cjs [awake|touch|pixels|music|saves|fonts|looks|tour|scenes|loading|ready|oldweb|reports|qa|updates ...]
+// Usage: npm run build:bundled && node scripts/app-test.cjs [awake|touch|pixels|music|saves|fonts|looks|tour|scenes|loading|ready|oldweb|reports|qa|today|updates ...]
 //   (no names: every part; -scenes or any -name: every part but those; SHOTS=<dir> saves a picture of every font and look).
 //   scenes (the engine test scenes, about 6 of the 11 minutes on GitHub) runs as a job of its own there.
 const { chromium } = require('playwright');
@@ -528,6 +528,77 @@ async function looks(b) {
     });
     await p.screenshot({ path: process.env.SHOTS + '/looks.png' });
   }
+  await p.done();
+}
+
+/* ---------- My games: real round events, local days and today's picks ---------- */
+async function today(b) {
+  console.log('\nMy games');
+  const p = await open(b, { width: 320, height: 640 });
+  // Use the browser's own time zone. Cross midnight, a year boundary and a gap
+  // in play without depending on the date of the build machine.
+  const at = async (day, hour) => p.clock.setFixedTime(await p.evaluate(([d, h]) => +new Date(2026, 11, d, h), [day, hour]));
+  const win = async id => {
+    await p.game(id);
+    await p.evaluate(() => { __gs.start(); const api = __gs.api(__gs.active); api.win(); api.over(); });
+  };
+  const state = () => p.evaluate(() => JSON.parse(localStorage.getItem('gs_daily')));
+  await at(31, 23);
+  await win(CASUAL); await win(CASUAL);
+  check((await state()).wins.join() === CASUAL, 'winning twice at the same game fills one slot');
+  await at(32, 0);
+  await win(PIXEL);
+  check((await state()).wins.join() === PIXEL, 'local midnight clears the previous day’s wins');
+  const other = await p.evaluate(ids => __gs.GAMES.find(g => !ids.includes(g.id) && !g.era && !g.retro && g.goal).id, [CASUAL, PIXEL]);
+  await win(other);
+  // Scores on other devices can be present without local session history.
+  const near = await p.evaluate(skip => {
+    const candidates = __gs.GAMES.filter(g => !skip.includes(g.id) && !g.era && g.goal >= 10).slice(0, 3);
+    const [a, b, won] = candidates;
+    __gs.progress.score(a.id, Math.ceil(a.goal * .6));
+    __gs.progress.score(b.id, b.goal - 1);
+    __gs.progress.score(won.id, won.goal - 1);
+    __gs.progress.win(won.id);
+    return [b.id, a.id, won.id];
+  }, [CASUAL, PIXEL, other]);
+  await p.game(CASUAL); await p.evaluate(() => { __gs.start(); __gs.api(__gs.active).win(); });
+  await p.click('#mine');
+  check(await p.evaluate(() => __gs.active.paused && document.querySelector('.mine-resume')?.closest('li').dataset.id === __gs.active.def.id),
+    'My games pauses the current round and offers Resume');
+  check(await p.isEnabled('[data-heart=Mint]') && await p.isDisabled('[data-heart=Sky]') && (await state()).days === 1,
+    'three different wins unlock Mint and leave Sky locked');
+  await p.click('[data-heart=Mint]');
+  const picks = () => p.evaluate(() => [...document.querySelectorAll('.mine-picks li')].map(row => row.dataset.id));
+  const close = await p.evaluate(() => [...document.querySelectorAll('.mine-close li')].map(row => row.dataset.id));
+  check(close.join() === near.slice(0, 2).join(), 'First win in reach ranks by fraction of goal and excludes previous wins');
+  const first = await picks();
+  check(new Set(first).size === 3 && first.every(id => ![CASUAL, PIXEL, other, 'ar-lab'].includes(id)), 'New for you suggests three distinct games outside Recent');
+  await p.click('[data-t=liked]'); await p.click('[data-t=today]');
+  check((await picks()).join() === first.join(), 'recommendations stay in order on a tab change');
+  await p.click('.mine-more');
+  const next = await picks();
+  check(new Set([...first, ...next]).size === 6 && ![...first, ...next].some(id => near.includes(id)),
+    'More picks shows three fresh games and respects synced scores');
+  await p.focus('[data-t=today]');
+  await p.keyboard.press('ArrowRight');
+  check(await p.evaluate(() => document.activeElement.dataset.t === 'liked'), 'arrow keys move focus with the selected tab');
+  await p.keyboard.press('Home');
+  await p.keyboard.press('Enter');
+  check(await p.evaluate(() => __gs.active.paused && document.activeElement.dataset.t === 'today' &&
+    document.querySelector('.mine-content').scrollWidth <= document.querySelector('.mine-content').clientWidth) &&
+    (await picks()).join() === next.join(), 'keyboard navigation keeps picks stable and the game paused on a narrow phone');
+  await p.click('.mine-resume');
+  check(await p.evaluate(() => !__gs.active.paused && __gs.active.won), 'Resume keeps the win in this round');
+  await win(other);
+  check((await state()).days === 1, 'only one completion per day');
+  await at(35, 10); await p.reload(); await p.waitForFunction(() => window.__gs);
+  await p.click('#mine');
+  const saved = await state();
+  check(!saved.wins.length && saved.days === 1 && await p.getAttribute('[data-heart=Mint]', 'aria-pressed') === 'true',
+    'the chosen heart and completed day survive a reload and skipped days');
+  await p.click(`li[data-id="${CASUAL}"] .mine-play`);
+  await p.waitForFunction(id => __gs.active.def.id === id && __gs.active.state === 'playing', CASUAL);
+  check(await p.evaluate(() => !__gs.active.paused && __gs.active.overlay.hidden), 'one Play from My games goes straight into the round');
   await p.done();
 }
 
@@ -1447,7 +1518,7 @@ async function updates(b) {
 (async () => {
   const server = await (await import('vite')).preview({ preview: { port: 4184 } });
   const b = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), only = process.argv.slice(2);
-  const parts = { awake, touch, pixels, music, saves, fonts, looks, tour, scenes, 'scenes-alone': scenesAlone, loading, ready, asleep, oldweb, reports, qa, updates };
+  const parts = { awake, touch, pixels, music, saves, fonts, looks, tour, scenes, 'scenes-alone': scenesAlone, loading, ready, asleep, oldweb, reports, qa, today, updates };
   const unknown = only.map(n => n.replace(/^-/, '')).filter(n => !parts[n]);
   if (unknown.length) { console.log(`no part called ${unknown.join(', ')}: the parts are ${Object.keys(parts).join(', ')}`); process.exit(1); }
   const want = only.filter(n => !n.startsWith('-')), skip = only.filter(n => n.startsWith('-')).map(n => n.slice(1));

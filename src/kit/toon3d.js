@@ -29,7 +29,7 @@ import {
 import { copyFrame, consoleGPU, consoleWait, prepareConsoleGPU, gpuMending } from './gpu.js';
 import { makeRenderer } from './renderer.js';
 import { lookPatch, looksOf } from './looks.js';
-import { phoneClass } from './speed.js';
+import { phoneClass, speed } from './speed.js';
 import { Rig } from './poses.js';
 export * as THREE from 'three';
 
@@ -49,7 +49,21 @@ export const has3D = () => !!(consoleGPU() || renderer());
 
 // Max pixels rendered per frame; bigger canvases are rendered smaller and scaled up (keeps phones cool).
 const MAX_PX = 1.1e6;
-let quality = 1, avgGap = 16, tick = 0;
+// The renderer is shared, but a demanding game shouldn't soften the next
+// game's picture. Only count consecutive frames of this view on screen.
+function frameQuality(view, now) {
+  if (speed.offscreen) { view.lastT = null; return view.quality; }
+  const gap = now - (view.lastT ?? now);
+  view.lastT = now;
+  if (gap > 0 && gap < 200) {
+    view.avgGap = view.avgGap * .95 + gap * .05;
+    if (++view.samples % 30 === 0) {
+      const factor = view.avgGap > 22 ? .88 : view.avgGap < 18 ? 1.05 : 1;
+      view.quality = Math.max(.5, Math.min(1, view.quality * factor));
+    }
+  }
+  return view.quality;
+}
 
 /* ---------- materials ---------- */
 // Three-band toon ramp: shadow, mid, lit. three.js looks it up at dot(N, L) * .5 + .5, so with ten
@@ -288,6 +302,7 @@ export class View {
    * retro: 'chunky' | 'soft' | 'tube' or { lines, smooth, snap, bits, scan }.
    */
   constructor({ bg = '#88c8f0', fog = null, sun = [-.5, 1, .6], sunI = 2.2, sky = '#ffffff', ground = '#808080', amb = 1.1, shadows = true, rim = .35, floor = true, retro: look = null } = {}) {
+    this.quality = 1; this.avgGap = 16; this.samples = 0;
     // (the app gets the Console WebGPU renderer ready before a Console game runs: gamescroll.js loadParts. If it
     // isn't there yet, it is started here for the next view, and this one draws on WebGL: games make their
     // view in draw(), where nothing can wait)
@@ -479,8 +494,7 @@ export class View {
     const r = G ? G.r : renderer();
     if (!r) { c.fillStyle = '#' + this.scene.background.getHexString(); c.fillRect(0, 0, w, h); return; }
     // adaptive resolution: if frames come slower than ~45 fps, render fewer pixels (down to half size)
-    const now = performance.now(), gap = now - (this.lastT || now); this.lastT = now;
-    if (gap > 0 && gap < 200) { avgGap = avgGap * .95 + gap * .05; if (++tick % 30 === 0) quality = Math.max(.5, Math.min(1, quality * (avgGap > 22 ? .88 : avgGap < 18 ? 1.05 : 1))); }
+    const quality = frameQuality(this, performance.now());
     let pw = c.canvas.width, ph = c.canvas.height; const look = this.retro;
     // (a retro look sets its own small size: so many lines up the picture)
     const q = look && look.lines < ph ? look.lines / ph : Math.min(1, Math.sqrt(MAX_PX / (pw * ph))) * quality; pw = Math.max(1, Math.round(pw * q)); ph = Math.max(1, Math.round(ph * q));
@@ -493,6 +507,9 @@ export class View {
     inkU.dTol.value = cam.isPerspectiveCamera ? 1 : Math.max(1.5, 6 * (cam.top - cam.bottom) / ph * k);
     if (fog) inkU.fade.value.set(fog.near, fog.far); else inkU.fade.value.set(1e9, 2e9);
     // the rim: on the side that faces the sun, as the screen sees it
+    // Update before computing the screen-space rim, including unshadowed
+    // views whose camera matrix would otherwise be one render behind.
+    cam.updateWorldMatrix(true, false);
     _fwd.copy(this.sun.position).sub(this.sun.target.position).transformDirection(cam.matrixWorldInverse);
     const sl = Math.hypot(_fwd.x, _fwd.y); if (sl > .05) inkU.rim.value.set(_fwd.x / sl, _fwd.y / sl, 0); else inkU.rim.value.set(-.7, .7, 0);
     inkU.rim.value.z = Math.max(0, Math.min(1, +this.rim || 0)); inkU.rimCol.value.copy(this.sun.color).convertLinearToSRGB();

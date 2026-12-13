@@ -4,6 +4,11 @@ Time of day, and weather that changes the world: rain, puddles, snow that settle
 
 `gs.sky` (`Sky` time of day, `Weather` rain/snow/storm; `new Weather(view, { level: world, ground: land.height })` changes the world too: rain and snow stop at roofs, the open ground gets wet and puddled and dries, snow settles and melts, floors indoors stay dry, water runs down walls and glass, drops land on the lens (`view.drops`); `watch(car)` throws spray off its tyres; `wetAt(p)`, `snowAt(p)`, `open(p)`).
 
+
+Use `groundBounce: { colour: '#b39d84', strength: .4 }` on `gs.sky.Sky` for daylight reflected from the ground.
+The tint follows the sun and clouds, fading out at night. With `light: false`, reset the ground colour
+before each call to `sky.bounceGround(view.hemi.groundColor)`. The effect reuses the hemisphere light.
+
 **A city's night.** Over a city a night sky is not black: the street lights light the air and the low clouds from below. A
 `Sky` with `cityGlow: { colour, amount, fill, ground }` (or a gs.city `City` on a Next Gen view, which gives its sky one by
 itself: `CITY_GLOW` in city.js, `glow: false` turns it off) warms the horizon and a little of the zenith with the glow, lifts
@@ -171,31 +176,28 @@ More in docs/maker-kit.md: "Ground that takes marks", "A yard, a street or a squ
 
 ## In real games
 
-5 games use it (`node scripts/examples.mjs gs.sky` lists them). The shortest:
+4 games use it (`node scripts/examples.mjs gs.sky` lists them). The shortest:
 
-`src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 223 lines):
+`src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 353 lines):
 
 ```js
 const { City, Gps } = gs.city;
 const { Sky } = gs.sky;
 // …
-  v.film = { halation: .3, grain: 1.3, fringe: .015 }; v.flare = { strength: .18, threshold: .65, dirt: .25, tint: [1, .86, .7] };
-  sky = new Sky(v, { time: 17.9, speed: 0, stars: 200, sun: light, physical: true, fog: true });
+  v.film = { halation: .18, grain: .4, fringe: .002 }; v.flare = { strength: .18, threshold: .65, dirt: .25, tint: [1, .86, .7] };
+  sky = new Sky(v, { time: 17.35, speed: 0, stars: 200, sun: light, physical: true, fog: true });
 // …
-      city.avoid(_p, 1.4);
+      city.avoid(_p, 1.35);
       city.update(dt, _p); sky.update(dt);
 ```
 
-`src/games/forge.js` (Forge, ground, 793 lines):
+`src/games/chalk-ridge.js` (Chalk Ridge, hill, 1517 lines):
 
 ```js
-const { Voice } = gs.hear;
+const { Particles3D } = gs.fx3d;
 const { Sky } = gs.sky;
 // …
-  light = sun('#ffcf9a', 3, 16, sunDir.toArray()); light.softShadows(2); v.scene.add(light, light.target); v.onTier(T => light.setTier(T));
-  sky = new Sky(v, { time: SUN_TIME, tilt: SUN_TILT, speed: 0, stars: 0, physical: true, clouds: .35, gap: .55, env: true, fog: false, light: false, s
+
+  sky = new Sky(v, { time: 18.55, speed: 0, clouds: 0.3, stars: 260, light: false, sun: light });
   sky.update(0);
-// …
-      feel.update(dt); kb.update(dt);
-      land.update(dt, v.cam); sky.update(dt);
 ```

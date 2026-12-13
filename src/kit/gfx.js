@@ -59,16 +59,21 @@ export function backdrop(c, x, y, w, h, top, bottom) {
   const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, top); g.addColorStop(1, bottom); c.fillStyle = g; c.fillRect(x, y, w, h);
 }
 
+// A weak key keeps gradients local to a canvas and releases them with its card.
+const lights = new WeakMap();
 /** Final lighting pass, run by the feed after every console game draws: a soft key light from the
  *  top-left and a vignette, so every console game shares the same lit, rounded look. */
 export function post(c, w, h) {
   c.save();
-  const k = c.createRadialGradient(w * .25, h * .1, 0, w * .25, h * .1, Math.max(w, h) * .9);
-  k.addColorStop(0, 'rgba(255,244,220,.10)'); k.addColorStop(1, 'rgba(255,244,220,0)');
-  c.globalCompositeOperation = 'lighter'; c.fillStyle = k; c.fillRect(0, 0, w, h);
-  c.globalCompositeOperation = 'source-over';
-  const v = c.createRadialGradient(w / 2, h / 2, Math.min(w, h) * .45, w / 2, h / 2, Math.max(w, h) * .75);
-  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.35)');
-  c.fillStyle = v; c.fillRect(0, 0, w, h);
+  let pair = lights.get(c);
+  if (!pair || pair.w !== w || pair.h !== h) {
+    const key = c.createRadialGradient(w * .25, h * .1, 0, w * .25, h * .1, Math.max(w, h) * .9);
+    key.addColorStop(0, 'rgba(255,244,220,.10)'); key.addColorStop(1, 'rgba(255,244,220,0)');
+    const rim = c.createRadialGradient(w / 2, h / 2, Math.min(w, h) * .45, w / 2, h / 2, Math.max(w, h) * .75);
+    rim.addColorStop(0, 'rgba(0,0,0,0)'); rim.addColorStop(1, 'rgba(0,0,0,.35)');
+    lights.set(c, pair = { w, h, key, rim });
+  }
+  c.globalCompositeOperation = 'lighter'; c.fillStyle = pair.key; c.fillRect(0, 0, w, h);
+  c.globalCompositeOperation = 'source-over'; c.fillStyle = pair.rim; c.fillRect(0, 0, w, h);
   c.restore();
 }

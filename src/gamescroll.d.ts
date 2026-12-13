@@ -77,6 +77,11 @@ export interface Game {
 }
 
 export interface GameDef {
+  /** Optional human model options for the first round. A still card can prepare them in workers before Play. */
+  openingCast?(): Loose[];
+  /** Prepare the first simulation step with the visible scene. */
+  progressiveStart?: boolean;
+  openingStyle?: CityStyleName;
   /** Same as the file name. */
   id: string;
   title: string;
@@ -3649,9 +3654,11 @@ export interface SkyPart {
     /** Cloud cover 0..1 (clouds lit by the sun; on a view with air() their shadows cross the ground). */ clouds?: number; cloudLight?: string; cloudDark?: string;
     /** 0..1: keeps the low sky round the sun clear of cloud. */ gap?: number;
     /** Next Gen: reflections and sky light come from this sky (redone as it changes). */ env?: boolean; sunSize?: number;
+    /** Surface tint for daylight reflected into shadows. Strength 0..1 defaults to .4. */ groundBounce?: { colour: string; strength?: number };
     /** A city's light in the sky at night: the horizon, haze and clouds glow over it, and the fill light takes its colour (amount 0..1, fill: how much it adds to the fill light, ground: the warm bounce off lit streets). By default a gs.city City beside it gives its own on Next Gen; false: none. */ cityGlow?: false | { colour?: string; amount?: number; fill?: number; ground?: string } }) => {
     time: number; speed: number; night: number; clouds: number; gap: number; /** 0..1 lights up the sky and clouds (lightning): set it while a flash shows. */ flash: number;
     /** The city glow as the game set it (false: none), and as a gs.city City beside it gives it (used when the game's is null). */ cityGlow: false | null | { colour?: string; amount?: number; fill?: number; ground?: string }; fromCity: Loose;
+    /** With light disabled, call once on a freshly assigned ground colour. */ bounceGround(ground: Loose): void;
     readonly dayPart: number; update(dt: number): Loose; apply(): Loose; dispose(): void;
   };
   /**
@@ -4571,7 +4578,7 @@ export interface RigT {
    * or what hangs from the belt swings and bounces. Nothing is added to a steady walk or to a body moved at a stroke. amount: 0 turns it off, 2 doubles
    * it; reset() stills everything (a new round).
    */
-  readonly follow?: { amount: number; reset(): void } | null;
+  readonly follow?: { amount: number; clothAtDistance: boolean; reset(): void } | null;
   /**
    * Something that hangs from the body and swings as it moves (a slung rifle, a lantern, a satchel): thing is an Object3D on one of the joints, as it
    * hangs at rest. pivot: the point it hangs from, in its parent's space (default: its own place); swing: radians for each metre a second a second its
@@ -5823,7 +5830,7 @@ export interface CityPart {
     /** The city to the horizon: stand-ins past the streets in its colours (true: out to 6 km, or metres), lit windows and far street lights at night, land with hills to 10 km, and its skyline: a business district off the water where the blocks climb round landmark towers (stepped, spired, crowned with light, twins; six for a downtown, none for a suburb), lit boards on the taller roofs facing the city and red lights on the tallest tops, the masts' blinking; raises the camera's far to 10.8 km; needs thin air to be seen (default false). */ far?: boolean | number;
     /** Its buildings and far skyline given to the view's distance field (v.distanceField: far soft shadows, deep streets' shade and bounce light on a PC or the Ally, WebGPU; default true; it turns the field on unless the game set v.distanceField). */ shapes?: boolean;
     /** Metres from the player within which the blocks are built (600); past it they are let go and stand as lit boxes, so a big city's memory stays bounded (less while the phone is short of memory; Infinity keeps all). */ keep?: number;
-    /** Where the city's middle is, [x, z] (a moved city is the same city, moved: districts side by side). */ centre?: [number, number] | null; [style: string]: Loose }) => CityWorld) & { readonly folk: Loose[] };
+    /** Where the city's middle is, [x, z] (a moved city is the same city, moved: districts side by side). */ centre?: [number, number] | null; [style: string]: Loose }) => CityWorld) & { readonly folk: Loose[]; prepareOpening(looks: Loose[], styles: CityStyleName[]): void };
   /**
    * One big city of districts side by side (a downtown, an old town, suburbs, a harbour on the south edge with the sea past it),
    * joined by roads across open land. Only the districts near the player are made (each a City), a few milliseconds a frame as

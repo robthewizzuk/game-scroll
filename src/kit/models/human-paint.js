@@ -6,7 +6,7 @@
 // The shapes it paints are the ones the sculpting carves (human-head.js: eyeRim, browOf, mouthAt), so the colour lies where the
 // shape is, and it rides the skin as the face moves. No three.js: plain numbers in, bytes out. Kit use only.
 import { lumps } from './field.js';
-import { HC, EYE, eyeOf, noseOf, esOf, rimOf, browOf, mouthAt, lipLine, beardArea, ss, bump } from './human-head.js';
+import { HC, EYE, eyeOf, noseOf, esOf, rimOf, browOf, mouthAt, mouthHalf, mouthY, lipLine, beardArea, ss, bump } from './human-head.js';
 import { skinAt } from './human-fit.js';
 
 const abs = Math.abs, mx = Math.max, mn = Math.min;
@@ -46,7 +46,10 @@ export function browAt(x, hy, B, fem, real = false) {
   // (a real face's: a soft shadow of the brow, with no hairs of its own: its strands are laid over it, human-head.js eyeParts. Painted hairs
   // with sharp ends under them had made each brow a band of dark scratches)
   const edge = half * (1 + (real ? .06 : .32) * hair + .12 * fine), soft = real ? .0011 : .00035, k = ss(edge + soft, edge - soft, abs(dy) + (dy > 0 ? 0 : .12 * half));
-  return k * (.95 + .05 * fine) * ss(1.06, .97, t);
+  // The upright hairs start sparsely beside the nose. Let skin show
+  // through there and along the thin tail even after the strands fade.
+  const density = real ? (.53 + .47 * ss(-.04, .24, t)) * (1 - .29 * ss(.64, 1, t)) : 1;
+  return density * k * (.95 + .05 * fine) * ss(1.06, .97, t);
 }
 
 // a hash of whole numbers, 0..1 (the same on every phone)
@@ -246,6 +249,10 @@ export function paintFace(o) {
   const of = c => [0, 1, 2].map(i => mn(1 / plain, c[i] / mx(1e-4, S[i]))), BR = of(o.brow), LP = of(o.lips), LA = of(o.lash), MO = of(o.mouth);
   const B = browOf(f.soft, f), rim = rimOf(f), ES = esOf(f), EF = eyeOf(f), ex0 = rim.cx - rim.w, exw = 2 * rim.w, m3 = [0, 0, 0, 0];
   const stub = o.stubble || 0, P = enc(plain), R = !!f.real, G = R && !!f.gnm; let r, g, b;
+  const [wing, base] = G ? noseOf(f) : [.0108 * (f.nose || 1) * (f.noseW || 1), -.039];
+  const mouth = mouthY(f), half = mouthHalf(f), mature = ss(24, 72, f.age ?? 30);
+  const inner = rim.edge(-1, true, []), outer = rim.edge(1, true, []);
+  const tilt = (outer[1] - inner[1]) / (outer[0] - inner[0]);
   // (a real beard or moustache, o.beard { beard, moustache, colour }: the skin under its single hairs (human-head.js eyeParts) the colour of the
   // hairs lying close over it and their roots, in fine strokes down the face, so what shows between the hairs is more beard, not bare skin)
   const BD = R && o.beard ? { face: f, beard: o.beard.beard || 0, moustache: !!o.beard.moustache } : null, BC = BD ? of(o.beard.colour) : null, B2 = [0, 0];
@@ -330,7 +337,27 @@ export function paintFace(o) {
         // picture is one half of the face for both: the larger patches, which would show the two halves alike, are in the points' colours, human.js)
         const zr = .3 + mx(bump(hy, -.03, .03) * ss(.075, .045, x) * ss(.008, .028, x), bump(x, 0, .016) * bump(hy, -.035, .022), .8 * bump(hy, -.1, .022) * ss(.032, .005, x)), mo = lumps(x * 120 + ph, hy * 120, 7.3) * .65 + lumps(x * 330, hy * 330 + ph, 8.1) * .35;
         const km = .085 * zr * ss(.05, .6, mo) * (1 - .6 * dark); if (km > 0) { r *= 1 + km * .45; g *= 1 - km * .6; b *= 1 - km * .5; }
-        const ue = bump(hy, -.0135, .0055) * bump(x, .034, .011) * (.05 + .05 * ss(30, 70, f.age ?? 30)); if (ue > 0) { r *= 1 - ue * .8; g *= 1 - ue; b *= 1 - ue * .7; }
+        // The thin skin between lid and cheek is cooler along the tear
+        // trough. Follow this head's actual socket, including its tilt.
+        if (abs(hy - EF[1]) < .03) {
+          const u = (x - rim.cx) / rim.w, v = (hy - inner[1] - tilt * (x - inner[0])) / ES;
+          const trough = bump(v, -.012 + .003 * u * u, .006) * bump(u, -.21, 1.16);
+          const socket = bump(v, .011 + .003 * u, .014) * bump(u, -.33, 1.62);
+          const ue = trough * (.07 + .055 * mature) + socket * .11;
+          r *= 1 - ue * .85; g *= 1 - ue; b *= 1 - ue * .72;
+        }
+        // Soft contact tones around the wings of the nose, philtrum
+        // and lower lip. Match the landmarks used by the face sculpt.
+        if (x < .036 && hy < base + .014 && hy > mouth - .025) {
+          const dy = hy - base, dx = x - wing;
+          const fold = bump(dx, .007 - .9 * abs(dy), .0034) * bump(dy, .001, .008);
+          const under = bump(dy, -.004, .005) * bump(x, wing * .72, wing);
+          const groove = bump(x, 0, .004) * bump(hy, (base + mouth) * .5, .008);
+          const chin = bump(hy, mouth - .0168 + .009 * (x / .022) ** 2, .004) * ss(.023, .011, x);
+          const corner = bump(x, half, .005) * bump(hy, mouth - .001, .004);
+          const shade = (.12 * fold + .14 * under + .075 * groove + .13 * chin + .18 * corner) * (1 - lip);
+          r *= 1 - shade * .8; g *= 1 - shade; b *= 1 - shade * .96;
+        }
         if (frk > 0) {   // freckles: on the cheeks and over the nose most, a few on the forehead
           const zone = mx(bump(hy, -.022, .016) * ss(.07, .05, x), .5 * ss(.05, .025, hy) * ss(.035, .055, hy) * ss(.05, .03, x)), C = .0021, ci = Math.floor(x / C), cj = Math.floor(hy / C) + 400, h1 = hash(ci, cj, seed);
           if (h1 < frk * zone * .8) { const fx = (ci + .2 + .6 * hash(ci, cj, seed + 1)) * C, fy = (cj - 400 + .2 + .6 * hash(ci, cj, seed + 2)) * C, rr = .00028 + .00038 * hash(ci, cj, seed + 3), k = ss(rr, rr * .45, Math.hypot(x - fx, hy - fy)) * (.1 + .1 * hash(ci, cj, seed + 4));

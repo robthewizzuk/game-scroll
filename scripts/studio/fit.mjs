@@ -232,10 +232,10 @@ const RANDOM = Math.random, dice = s => { let a = s * 2654435761 >>> 0; return (
 const seeded = s => { const d = dice(s); return () => { const k = Error.stackTraceLimit; Error.stackTraceLimit = 2; const st = new Error().stack; Error.stackTraceLimit = k; return st.includes('generateUUID') ? RANDOM() : d(); }; };
 // ---- running it --------------------------------------------------------------------------------------------------------
 /** Runs the scenes for each person: [{ who, outfit, scenes: { name: measure() } }]. */
-export async function fit({ street = CAST, scenes = Object.keys(SCENES), real = false, log = () => {} } = {}) {
+export async function fit({ street = CAST, looks, scenes = Object.keys(SCENES), real = false, log = () => {} } = {}) {
   const { Idle } = await import('../../src/kit/models/human-idle.js'), out = [];
   for (const seed of street) {
-    const o = { ...human.street(seed, real ? {} : { look: 'clean' }), slotsOut: true, strands: false };
+    const o = { ...(looks?.[seed] ?? human.street(seed, real ? {} : { look: 'clean' })), slotsOut: true, strands: false };
     const t0 = Date.now(); await human.ready([o]);
     // each scene from a fresh person (the pieces are kept, so it is quick) and the same dice: a scene measured alone or after others reads the same
     const fresh = () => { Math.random = seeded(seed); const p = human(o); let m; p.traverse(c => { if (!m && c.isSkinnedMesh && c.name === 'human0') m = c; });

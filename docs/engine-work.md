@@ -78,3 +78,16 @@ A new kit, method or option is done when all of these are:
 [engine-traps.md](engine-traps.md) lists what has gone wrong before, by part: WebGPU and three.js, reversed depth,
 what is sent to the chip, Rapier, test pages and ports, checks that fail by chance. Read the part you are about
 to touch before you start, and add what you find.
+
+## First play in large 3D games
+
+The Vite build runs `scripts/opening-cast.mjs` to generate compressed copies of the same
+procedural meshes and paints the workers make. Vite emits the current set from
+`node_modules/.vite/gs-cast`. A missing or unreadable piece falls back to the regular worker.
+The three games share about 30 MiB of compressed files. Check the size before adding another cast.
+
+`progressiveStart` opts into preparing the first simulation step and visible shaders while
+texture workers finish. Use it with `warmVisibleFirst` on the view. `openingStyle` lets a
+settled card start reusable city materials in slices. Test with a bundled production build,
+a fresh browser profile and hardware acceleration. Time Play through the first draw after
+a real input, check movement, and check that Deploy takes Long Shadow into the mission.

@@ -160,9 +160,8 @@ parts of `gs` it names and what they import; a 3D game also makes `models` and `
 test script reaches every game). The sample gets smoke, fold and sweep, and the streamed test only when the streamed
 way itself changed (`src/remote.js`, `gamescroll.js`, the chunks, `build-games.mjs`...: "stream" in
 `check-changed.mjs`). The games are dealt out to jobs of about 6 minutes by how long each takes (`pick-games.mjs
---deal auto`: Long Shadow and the swept Console games count for most). A game that takes over 10 minutes there
-(`MEASURED` in `pick-games.mjs`: Forge, 15 to 35 minutes a job alone in 2026-11) is played when it changes, not in
-the sample. The slower checks run only when their parts change, each on a machine of its own:
+--deal auto`: Long Shadow and the swept Console games count for most). Games estimated above ten minutes run individually when changed.
+The slower checks run only when their parts change, each on a machine of its own:
 `app-test.cjs -scenes -scenes-alone` and `sound-test.cjs` ("app"), `app-test.cjs scenes` and `app-test.cjs scenes-alone` on two machines ("app-scenes"), `close-up.cjs`, the dust
 look and the bloom looks ("looks-3d"), `gpu-loss.cjs` and `shader-replay.cjs` ("gpu-recovery"),
 `upscale-compare.cjs` in three WebGPU parts and the WebGL one ("sgsr"), `share-link.mjs`, the guards' mutation

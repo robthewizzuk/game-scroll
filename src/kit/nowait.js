@@ -40,11 +40,19 @@ export const NOWAIT_STATS = { texts: 0, pipes: 0, built: 0, failed: 0, dropped: 
  */
 export function noWait(r) {
   if (!r || r.gsNoWait || typeof r._renderObjectDirect !== 'function' || !r._nodes || !r._pipelines) return;
-  const Q = r.gsNoWait = { on: 0, quiet: 0, list: [], has: new Set(), sink: null, sync: false, env: new WeakMap(), frame: 0, counted: new Set(), running: false, inflight: 0, done: 0,
+  const Q = r.gsNoWait = { on: 0, quiet: 0, list: [], has: new Set(), sink: null, sync: false, env: new WeakMap(), frame: 0, running: false, inflight: 0, done: 0,
     // (quiet: what is put off draws into no shadow map, so the maps needn't be drawn again once it is built: the contact
     // shadows' pass, and the shadow shaders made ahead on a stand-in, hd3d.js shadowAhead. done counts the rest: hd3d.js
     // draws the maps again when it moves, as each one built had been left out of them)
-    begin(quiet = false) { this.on++; if (quiet) this.quiet++; }, end(quiet = false) { this.on = Math.max(0, this.on - 1); if (quiet) this.quiet = Math.max(0, this.quiet - 1); },
+    begin(quiet = false, view = null) { if (!this.on++) this.view = view; if (quiet) this.quiet++; },
+    end(quiet = false) { this.on = Math.max(0, this.on - 1); if (!this.on) this.view = null; if (quiet) this.quiet = Math.max(0, this.quiet - 1); },
+    // A renderer is shared across cards. Remove just this view's queued jobs now so a reused object
+    // can be queued immediately. A job already in progress checks its generation after yielding.
+    cancel(view) {
+      let n = 0;
+      for (const it of this.list) { if (it.view === view) drop(this, it); else this.list[n++] = it; }
+      this.list.length = n;
+    },
     /** things put off and not drawable yet (their text or pipeline still on its way) */
     get pending() { return this.list.length + this.inflight + (this.running ? 1 : 0); } };
   const direct = r._renderObjectDirect, N = r._nodes, P = r._pipelines;
@@ -84,7 +92,8 @@ export function noWait(r) {
     if (ro._nodeBuilderState || N.get(ro).nodeBuilderState !== undefined || N.nodeBuilderCache.has(N.getForRenderCacheKey(ro))) {
       // (drawn: its count of times put off starts again, so a thing whose shader changes now and then, a person going in and
       // out of the GPU skinning pool, is put off each time, not drawn as three does from its thirteenth change on)
-      if (Q.counted.size && Q.counted.has(object)) { const m = PUT_OFF.get(object); m?.delete(camera); if (!m?.size) { PUT_OFF.delete(object); Q.counted.delete(object); } }
+      // Keep only weak references. A card can leave after its shaders finish but before its next draw.
+      const m = PUT_OFF.get(object); if (m && m.delete(camera) && !m.size) PUT_OFF.delete(object);
       return direct.apply(this, arguments);
     }
     const bundle = () => { if (this._currentRenderBundle !== null) this.backend.get(this._currentRenderBundle).version = -1; };   // (a still scenery bundle is recorded again once it's there)
@@ -92,12 +101,13 @@ export function noWait(r) {
     // (a thing put off again and again, its shader's key changing from frame to frame: drawn as three does, or it never shows)
     // (counted for each camera that draws it: its shadow's key changing every frame while the thing itself draws still has it drawn)
     let m = PUT_OFF.get(object); if (!m) PUT_OFF.set(object, m = new Map());
-    const k = (m.get(camera) || 0) + 1; m.set(camera, k); Q.counted.add(object);
+    const k = (m.get(camera) || 0) + 1; m.set(camera, k);
     if (k > NOWAIT.most) return asIs(this, arguments);
     // the shader's text is not written yet: queued, as three's compileAsync queues a thing, and left out of this frame
     bundle();
     Q.has.add(ro); NOWAIT_STATS.texts++; name(ro, 'text');
-    Q.list.push(watch({ ro, quiet: Q.quiet > 0, object, top: top(object), material, side: material.side, scene, camera, lightsNode, group, clippingContext, passId, renderContext: this._currentRenderContext,
+    const root = top(object), view = Q.view ?? scene?.gsView ?? root.gsView;
+    Q.list.push(watch({ ro, view, epoch: view?._shaderEpoch, quiet: Q.quiet > 0, object, top: root, material, side: material.side, scene, camera, lightsNode, group, clippingContext, passId, renderContext: this._currentRenderContext,
       state: { useFrameBufferTarget: true, renderTarget: this.getRenderTarget(), mrt: this.getMRT(), renderContext: this._currentRenderContext }, frame: take(this, lightsNode) }));
     drain(r);
   };
@@ -129,6 +139,11 @@ export function noWaitFrame(r) {
 
 const nextFrame = () => new Promise(res => { if (typeof requestAnimationFrame === 'function' && !(typeof document !== 'undefined' && document.hidden)) requestAnimationFrame(() => setTimeout(res, 0)); else setTimeout(res, 0); });
 
+function drop(Q, it) {
+  NOWAIT_STATS.dropped++; it.unwatch(); Q.has.delete(it.ro);
+  PUT_OFF.get(it.object)?.delete(it.camera);
+}
+const stale = it => it.gone || it.view?._shaderEpoch !== it.epoch;
 // The queued builds, one after another, on the renderer's one build queue (hd3d.js compileGPU keeps its place there
 // too). Each is three's compileAsync's work for one thing, with the state the frame had when it asked put back on.
 function drain(r) {
@@ -136,26 +151,30 @@ function drain(r) {
   if (Q.running) return;
   Q.running = true;
   r.gsBuilding = (r.gsBuilding || 0) + 1;
+  // The loading cover can give shader generation a larger share of each
+  // frame. Once input is live the regular short budget applies again.
+  const budget = () => Q.opening ? Math.max(36, NOWAIT.ms) : NOWAIT.ms;
+  const pause = () => Q.opening ? new Promise(resolve => setTimeout(resolve, 0)) : nextFrame();
   const run = async () => {
     let t0 = performance.now();
     const pipes = new Set();
     const yieldNow = async () => {
-      if (performance.now() - t0 < NOWAIT.ms) return;
+      if (performance.now() - t0 < budget()) return;
       const st = r._precompilationState; finish(r);
-      await nextFrame(); t0 = performance.now();
+      await pause(); t0 = performance.now();
       if (r._isDeviceLost) throw LOST;
       back(r, st); begin(r, st);
     };
     while (Q.list.length) {
       const it = Q.list.shift();
-      if (r._isDeviceLost) { Q.list.length = 0; Q.has.clear(); break; }
+      if (r._isDeviceLost) { drop(Q, it); for (const left of Q.list) drop(Q, left); Q.list.length = 0; break; }
       // (a thing taken out of what it was drawn in meanwhile: nothing to build for)
       // (or its material changed since: a kit's WebGL look swapped back in when the view left WebGPU, hd3d.js gpuSwap)
       // (or it, its look, its shape or its render object was thrown away meanwhile: a game's reset() under the loading
       // screen, three making the render object again; built, its bindings wrote to buffers already freed and the chip
       // refused the frame: Long Shadow's round never started)
-      if (it.gone || top(it.object) !== it.top || glLook(it.object.material) || glLook(it.material)) { NOWAIT_STATS.dropped++; it.unwatch(); Q.has.delete(it.ro); Q.counted.delete(it.object); continue; }
-      if (performance.now() - t0 >= NOWAIT.ms) { await nextFrame(); t0 = performance.now(); }
+      if (!stale(it) && performance.now() - t0 >= budget()) { await pause(); t0 = performance.now(); }
+      if (r._isDeviceLost || stale(it) || top(it.object) !== it.top || glLook(it.object.material) || glLook(it.material)) { drop(Q, it); continue; }
       const st = it.state;
       st.item = it; st.materialSide = null; back(r, st);
       const promises = [], p0 = r.info.memory.programs;
@@ -167,7 +186,7 @@ function drain(r) {
         const ro = it.ro;
         ro.drawRange = it.object.geometry.drawRange; ro.group = it.group;
         await r._nodes.getForRenderAsync(ro, yieldNow);
-        if (it.gone) { NOWAIT_STATS.dropped++; continue; }   // (thrown away while its text was written: nothing to make a pipeline for)
+        if (stale(it)) { drop(Q, it); continue; }   // (thrown away while its text was written: nothing to make a pipeline for)
         r._nodes.updateBefore(ro);
         r._geometries.updateForRender(ro);
         r._nodes.updateForRender(ro);
@@ -182,7 +201,7 @@ function drain(r) {
       if (!promises.length && !it.quiet) Q.done++;
       for (const p of promises) { const end = () => { pipes.delete(q); if (!it.quiet) Q.done++; }, q = p.then(end, end); pipes.add(q); }
       // (a few pipelines at once at most, as compileAsync does)
-      while (pipes.size >= 8) await Promise.race(pipes);
+      while (pipes.size >= (Q.opening ? 40 : 8)) await Promise.race(pipes);
     }
     await Promise.all(pipes);
   };

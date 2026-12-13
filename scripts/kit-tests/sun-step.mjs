@@ -79,3 +79,22 @@ import assert from 'node:assert/strict';
   }
   console.log(`sun in steps: a sun aimed a little further every frame turns a tenth of a degree at a time; under a ten-minute day its shadow tiles start again ${steps.fresh} times in 600 frames (every frame before); a still sky never moves its sun ok`);
 }
+
+// Ground illumination is recomputed from the original tint, even across a
+// city night or repeated apply calls while the clock is paused.
+{
+  const { Sky } = await import('../../src/kit/sky.js');
+  const { Scene, HemisphereLight, PerspectiveCamera } = await import('three');
+  const hemi = new HemisphereLight('#fff', '#303030'), base = hemi.groundColor.clone();
+  const sky = new Sky({ scene: new Scene(), cam: new PerspectiveCamera(), hemi },
+    { time: 12, stars: 0, groundBounce: { colour: '#deb27a' } });
+  sky.apply();
+  const noon = hemi.groundColor.clone();
+  assert.ok(noon.r > noon.b && noon.r > base.r);
+  sky.apply(); assert.ok(hemi.groundColor.equals(noon));
+  sky.clouds = 1; sky.apply(); assert.ok(hemi.groundColor.r < noon.r);
+  sky.time = 0; sky.apply(); assert.ok(hemi.groundColor.equals(base));
+  sky.cityGlow = {}; sky.apply(); assert.ok(!hemi.groundColor.equals(base));
+  sky.time = 12; sky.clouds = 0; sky.apply(); assert.ok(hemi.groundColor.equals(noon));
+  sky.dispose();
+}

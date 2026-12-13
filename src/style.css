@@ -322,10 +322,43 @@ dialog.info::backdrop{background:#000a;backdrop-filter:blur(3px)}
 
 /* My games (src/mygames.js) */
 #mine{color:var(--heart);font-size:16px}
+.mine button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mine .qa-head{padding:8px 10px 4px 16px;gap:6px}
+.mine .qa-head button,.mine-tabs button,.mine .qa-un{min-height:40px}
+.mine .qa-x{min-width:40px}
 .mine-tabs{display:flex;gap:6px;padding:4px 16px 10px}
 .mine-tabs button{flex:1;font:600 13px/1 var(--f-body);color:var(--muted);background:#ffffff0d;border:0;border-radius:999px;padding:10px 8px;cursor:pointer}
 .mine-tabs button[aria-selected="true"]{background:var(--text);color:var(--ink)}
 .mine li{padding:4px 8px}
+.mine-content{overflow-y:auto;min-height:0;overscroll-behavior:contain;padding-bottom:4px}
+.mine-home h3{font:700 12px/1 var(--f-body);color:var(--muted);letter-spacing:.1em;text-transform:uppercase;margin:12px 16px 8px}
+.mine-content ul{overflow:visible;padding-bottom:4px}
+.mine-active ul{padding-bottom:8px}
+.mine-active li{border:0}
+.mine-close progress{display:block;width:100%;height:6px;accent-color:var(--accent);margin-top:6px}
+.mine-discover{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:5px 14px 2px 16px}
+.mine-discover h3{margin:0}
+.mine-more{background:none;cursor:pointer;border:0;padding:0 4px;color:var(--accent);font:600 13px/1 var(--f-body);min-height:42px}
+.mine-more::after{content:" ↻";font-size:17px}
+.mine .qa-t{overflow-wrap:anywhere}
+.mine-home .mine-play canvas{width:42px;height:42px;border-radius:9px}
+.mine-home .qa-t{font-weight:700}
+.mine-home .qa-t small{margin-top:3px;color:#b6bfcd}
+.mine-daily{margin:4px 14px 18px;padding:14px;border-radius:14px;background:linear-gradient(130deg,#31313d,#20242e);border:1px solid #ffffff14}
+.mine-kicker{display:flex;justify-content:space-between;text-transform:uppercase;letter-spacing:.1em;font:700 11px/1 var(--f-body);color:var(--accent)}
+.mine-daily strong{display:block;font-size:18px;line-height:1.15;margin-top:9px}
+.mine-meter{display:flex;gap:4px;margin:12px 0 8px}
+.mine-meter i{flex:1;height:6px;border-radius:6px;background:#ffffff26}
+.mine-meter .filled{background:var(--accent)}
+.mine-daily p,.mine-rewards small{margin:0;color:#c4cbd6;font:400 12px/1.3 var(--f-body)}
+.mine-rewards{margin-top:12px;border-top:1px solid #ffffff1c;padding-top:12px;display:flex;align-items:center;gap:4px;font:600 13px/1.2 var(--f-body)}
+.mine-rewards span{flex:1;min-width:0}
+.mine-rewards small{display:block;font-size:11px;margin-top:2px}
+.mine-rewards button{border-radius:50%;background:#14171e;display:grid;place-items:center;border:2px solid transparent;width:40px;height:40px;font-size:18px;cursor:pointer}
+.mine-rewards button:disabled{opacity:.4;cursor:default}
+.mine-rewards button[aria-pressed=true]{border-color:currentColor}
+.mine-play .mine-resume{width:auto;padding:0 12px;border-radius:20px;font-weight:700}
+@media(max-width:410px){.mine-rewards{flex-wrap:wrap}.mine-rewards span{flex-basis:100%;margin-bottom:4px}}
 .mine-play{flex:1;min-width:0;display:flex;align-items:center;gap:10px;text-align:left;background:none;border:0;color:var(--text);cursor:pointer;padding:6px 0;font:inherit}
 .mine-go{width:34px;height:34px;flex:none;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:var(--ink);font-size:12px}
 @media (max-width:440px){.top{gap:8px}.logo{font-size:10px}}

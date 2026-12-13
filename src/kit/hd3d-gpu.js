@@ -2500,12 +2500,21 @@ function bloomChain(src, aoF, P = HALF4) {
     // (the second level grown back up: the softer bloom, read by v.flare's ghosts; hd3d.js FinalPass tBloom1)
     wide: Us[1] || M[1],
     streak, star,
-    size(w, h, scale) {
+    size(w, h, scale, light, streaks) {
+      // Keep the targets and pipelines for the next burst, but skip the
+      // pyramid when nothing uses bloom. Flare still needs its wide level.
+      if (this.light !== light) {
+        for (const n of nodes) n.autoUpdate = light;
+        for (const n of Us) if (n) n.autoUpdate = light;
+        this.light = light;
+      }
+      if (ST) ST.autoUpdate = streaks;
+      if (this.key === `${w}x${h}x${scale}`) return;
       // the same sizes as FinalPass.setSize: the tier's scale, then halving
       let bw = Math.max(1, Math.round(w * scale)), bh = Math.max(1, Math.round(h * scale));
       const sz = [];
       for (let i = 0; i < N; i++) { sz.push([bw, bh]); bw = Math.max(1, bw >> 1); bh = Math.max(1, bh >> 1); }
-      if (this.key === `${w}x${h}x${scale}`) return; this.key = `${w}x${h}x${scale}`; sizes = sz; ST?.setSize(...sz[Math.min(2, N - 1)]); SR?.setSize(...sz[Math.min(1, N - 1)]); SH?.setSize(...sz[Math.min(1, N - 1)]);
+      this.key = `${w}x${h}x${scale}`; sizes = sz; ST?.setSize(...sz[Math.min(2, N - 1)]); SR?.setSize(...sz[Math.min(1, N - 1)]); SH?.setSize(...sz[Math.min(1, N - 1)]);
       { const z = sz[Math.min(1, N - 1)]; hotPx.value.set(.25 / z[0], .25 / z[1]); }
       px[0].value.set(.5 / w, .5 / h);
       for (let i = 0; i < N; i++) { nodes[i].setSize(sz[i][0], sz[i][1]); if (i) px[i].value.set(1 / sz[i - 1][0], 1 / sz[i - 1][1]); }
@@ -2526,7 +2535,10 @@ function bigChain(src, aoF, P = HALF4) {
   A.renderTarget.gsPart = B.renderTarget.gsPart = 'effects';
   return {
     wide: B, soft: A,   // (A: also aiming's soft edges, hd3d.js FINAL_EFFECTS react)
-    size(w, h) {
+    size(w, h, visible) {
+      // RTTNode retains textureNeedsUpdate on creation and resize. Warm both
+      // passes once, then refresh them only when this frame samples the blur.
+      A.autoUpdate = B.autoUpdate = visible;
       if (this.key === `${w}x${h}`) return; this.key = `${w}x${h}`;
       const aw = Math.max(1, Math.ceil(w / 4)), ah = Math.max(1, Math.ceil(h / 4));
       A.setSize(aw, ah); B.setSize(Math.max(1, Math.ceil(aw / 4)), Math.max(1, Math.ceil(ah / 4)));
@@ -2547,11 +2559,23 @@ function touches(U, col, t, k) {
   const d = screenUV.sub(.5), r2 = dot(d, d);
   const vg = U.vig.add(U.low.mul(U.beat.mul(.22).add(.38))).add(U.aimK.mul(.2));                    // (low health: closing in with a heartbeat; aiming: a little)
   col = col.mul(max(float(1).sub(vg.mul(smoothstep(.12, .62, r2.mul(1.6)))), 0));                    // vignette
-  col = col.mul(float(1).add(grainHash(vec2(t.mul(3.1), 1.7)).sub(.5).mul(U.flick)));                  // flicker
-  const p = floor(vec2(screenCoordinate.x, screenSize.y.sub(screenCoordinate.y)).mul(k).div(U.gSize)).add(.5).add(t);   // (WebGL counts pixel rows from the bottom)
-  const gl = clamp(dot(col, vec3(.2126, .7152, .0722)), 0, 1), ga = U.grain.mul(mix(float(1), gl.mul(float(1).sub(gl)).mul(3.4).add(.45), U.gLum));
-  const g = mix(vec3(grainHash(p).sub(.5)), vec3(grainHash(p.add(17.3)), grainHash(p.add(41.7)), grainHash(p.add(71.1))).sub(.5), U.gCol);
-  col = col.add(g.mul(ga));                                                                          // grain
+  // Frame-wide uniforms, so pixels take the same branch. Ordinary grey
+  // grain needs one hash instead of the four used for coloured film stock.
+  const result = col.toVar();
+  If(U.flick.notEqual(0), () => {
+    result.mulAssign(float(1).add(grainHash(vec2(t.mul(3.1), 1.7)).sub(.5).mul(U.flick)));
+  });
+  If(U.grain.greaterThan(0), () => {
+    const p = floor(vec2(screenCoordinate.x, screenSize.y.sub(screenCoordinate.y)).mul(k).div(U.gSize)).add(.5).add(t);
+    const gl = clamp(dot(result, vec3(.2126, .7152, .0722)), 0, 1);
+    const ga = U.grain.mul(mix(float(1), gl.mul(float(1).sub(gl)).mul(3.4).add(.45), U.gLum));
+    const g = vec3(grainHash(p).sub(.5)).toVar();
+    If(U.gCol.greaterThan(0), () => {
+      g.assign(mix(g, vec3(grainHash(p.add(17.3)), grainHash(p.add(41.7)), grainHash(p.add(71.1))).sub(.5), U.gCol));
+    });
+    result.addAssign(g.mul(ga));
+  });
+  col = result;
   return mix(col, col.mul(vec3(1.25, .45, .4)).add(vec3(.12, 0, 0)), max(U.hurt, U.pain.mul(.8)).mul(smoothstep(.04, .4, r2)));   // hurt (and a hit's pulse)
 }
 // Snapdragon GSR 1 on WebGPU: sgsr.js's one pass (Qualcomm, BSD 3-Clause; the licence and what changed
@@ -3145,12 +3169,13 @@ const GRADE = halfFn('gsGrade', `(col: vec3<f32>, sat: f32, con: f32, lo: vec3<f
     let c = hf3(min(col, vec3<f32>(180.0))); let l = dot(c, hf3(${LUM_K.join(', ')}));
     var g = max(mix(hf3(l), c, hf(sat)), hf3(0.0));
     g = pow(g / hf(0.18) + hf(1e-5), hf3(hf(con))) * hf(0.18);
-    g = g * mix(hf3(lo), hf3(hi), smoothstep(hf(0.15), hf(0.85), clamp(log2(l / hf(0.18) + hf(1e-4)) * hf(0.16) + hf(0.5), hf(0.0), hf(1.0))));
+    g = g * mix(hf3(lo), hf3(hi), smoothstep(hf(0.15), hf(0.85), clamp(log2(max(l, hf(0.0)) / hf(0.18) + hf(1e-4)) * hf(0.16) + hf(0.5), hf(0.0), hf(1.0))));
     out = mix(col, vec3<f32>(g), on);
   }
+  if (glare <= 0.0 || seen <= 0.0) { return out; }
   let asp = hf2(hf(aspect), hf(1.0)); let s = hf2(su); let u = hf2(uv); let q = (u - s) * asp;
   let g1 = (u - (hf2(0.5) - (s - hf2(0.5)) * hf(0.55))) * asp; let g2 = (u - (hf2(0.5) - (s - hf2(0.5)) * hf(1.3))) * asp;
-  let gl = exp(dot(q, q) * hf(-14.0)) * hf(0.5) + exp(length(q) * hf(-6.0)) * hf(0.22) + smoothstep(hf(0.06), hf(0.045), length(g1)) * hf(0.05) + smoothstep(hf(0.1), hf(0.08), length(g2)) * hf(0.035);
+  let gl = exp(dot(q, q) * hf(-14.0)) * hf(0.5) + exp(length(q) * hf(-6.0)) * hf(0.22) + (hf(1.0) - smoothstep(hf(0.045), hf(0.06), length(g1))) * hf(0.05) + (hf(1.0) - smoothstep(hf(0.08), hf(0.1), length(g2))) * hf(0.035);
   return out + sunCol * f32(gl) * glare * seen;
 }`);
 
@@ -3751,7 +3776,8 @@ export class GpuChain {
       if (this.aoN && this.aoN.resolutionScale !== o.ao * k) { this.aoN.resolutionScale = o.ao * k; this.dnT?.setResolutionScale(o.ao * k); }
       // (three's SSGI sizes itself from the canvas, the screen's size under an upscaler: the picture's size, or half of it spread)
       if (this.giN && 'resolutionScale' in this.giN) this.giN.resolutionScale = (this.spGI ? .5 : 1) * k;
-      this.bloomK.value = Math.max(0, o.bloom) * .8; this.bloomN.size(o.w, o.h, o.bloomScale || .5); this.bigN.size(o.w, o.h);
+      this.bloomK.value = Math.max(0, o.bloom) * .8; this.bloomN.size(o.w, o.h, o.bloomScale || .5, o.bloom > 0 || !!o.flare, o.film?.streaks > 0);
+      this.bigN.size(o.w, o.h, o.oled > 0 || o.react?.aim > 0);
       U.t.value = o.t; U.hurt.value = o.hurt; U.grain.value = o.grain ?? .035;
       const rx = o.react; U.pain.value = rx ? rx.pain : 0; U.low.value = rx ? rx.low : 0; U.beat.value = rx ? rx.beat : 0; U.aimK.value = rx ? rx.aim : 0;
       const fm = o.film; U.fringe.value = fm ? fm.fringe : .012; U.gLum.value = fm ? 1 : 0; U.gSize.value = fm ? fm.grainSize : 1; U.gCol.value = fm ? fm.grainColour : 0; U.flick.value = fm ? fm.flicker : 0;

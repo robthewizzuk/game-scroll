@@ -62,7 +62,7 @@ const at = t => t.isObject3D ? t.getWorldPosition(_t) : Array.isArray(t) ? _t.se
 
 export class LiveFace extends Face {
   /** person: the human() it is the face of; B: its bones; lid: how far its upper lids turn to close (the head's own measure). */
-  constructor(person, B, { lid = .8, droop = 0 } = {}) {
+  constructor(person, B, { lid = .8, droop = 0, bias = 0 } = {}) {
     super({ morphTargetDictionary: Object.fromEntries(LIVE_SHAPES.map((s, i) => [s, i])), morphTargetInfluences: LIVE_SHAPES.map(() => 0) });
     this.mesh = person.mesh; this.person = person; this.bones = B; this.lid = lid;
     this.rest = {}; for (const k of BONES) this.rest[k] = B[k].position.clone();
@@ -85,8 +85,9 @@ export class LiveFace extends Face {
     this.breathe = true;
     /** How big the eyeballs are drawn (human.js: a real face's a hair smaller than the lids round them). */
     this.eyeSize = 1;
-    /** How far the upper lids hang at rest, a share of their whole closing (a real face's .14: over the top of the iris, as relaxed lids are; a GNM face's -.12: its head's own upper lid lies low over the iris, and lifted by its bone it keeps the lid's own edge; less lifted with age, to none at 75, as lids hang lower; eyeWide lifts them). */
+    /** How far the upper lids hang at rest, a share of their whole closing. GNM heads already cover part of the iris so need only a small lift. */
     this.droop = droop;
+    this.bias = bias;
     this.sides = SIDE.map(S => ({ S, b: S.b.map(n => B[n]), r: S.b.map(n => this.rest[n]) }));
     this.A = new Float32Array(MOVES.length); this.talk.press = this.talk.tuck = 0; this.bt = Math.random() * 9; this.wr = new Vector4(0, 0, 0, 0); this.lines = 0; this.fl = new Vector4(0, 0, 0, 0); this.flush = 0; this.pale = 0;
     /** Kit use: the line's sound as heard this frame (sound.js heard()), or null; and a share of each shape added over the game's (person.act's). */
@@ -232,10 +233,14 @@ export class LiveFace extends Face {
       const side = this.sides[si], S = side.S, sg = S.sg, mv = S.m, sb = side.b, sr = side.r;
       const smile = A[mv[0]], frown = A[mv[1]], stretch = A[mv[2]], dimple = A[mv[3]], press = A[mv[4]], upUp = A[mv[5]], lowDown = A[mv[6]];
       const sneer = A[mv[7]], chSq = A[mv[8]], eSq = A[mv[9]], eW = A[mv[10]], bD = A[mv[11]], bOU = A[mv[12]];
+      // Resting muscle tone differs on the two sides. Yield to deliberate
+      // expressions and blinks. The brow follows an upward glance.
+      const ease = this.bias && !asleep && this.breathe ? (1 - closed) * (1 - Math.max(eW, eSq, bD, bOU, inUp)) : 0;
+      const sideTone = this.bias * sg * ease;
       // (the upper lid rides on the eye's turn: nearly all the way as it looks down, most of the way up, so the same band of iris stays under its
       // edge; and a little round with it as it looks aside, the round of the cornea pushing the lid's highest point along. Lids that stayed put
       // while the eye moved under them read as a mask's)
-      const pe = e[S.eye], ye = e[S.eye - 1], c = Math.max(closed, I[S.wink], A[mv[13]]), part = cl(this.droop * (1 - eW) + .3 * eSq - .28 * eW + (pe > 0 ? .85 : .7) * pe / this.lid, -.3, .75), lid = sb[0], turn = c + (1 - c) * part;
+      const pe = e[S.eye], ye = e[S.eye - 1], c = Math.max(closed, I[S.wink], A[mv[13]]), part = cl(this.droop * (1 - eW) - .026 * sideTone + .3 * eSq - .28 * eW + (pe > 0 ? .85 : .7) * pe / this.lid, -.3, .75), lid = sb[0], turn = c + (1 - c) * part;
       lid.rotation.set(turn * this.lid, .2 * ye * (1 - c), 0, 'YXZ'); lid.scale.setScalar(1 + .03 * Math.max(0, turn));   // (closing, it lies a hair further out: over the lower lid's edge, not in it)
       // the lower lid: up (and out, along the eyeball, not into it) in a squint and as the cheek rises; down as the eye looks down and a little
       // up as it looks up, along the ball; along a little as it looks aside
@@ -257,7 +262,8 @@ export class LiveFace extends Face {
       r = sr[5]; sb[5].position.set(r.x + sg * (.004 * puff + .0006 * smile), r.y + .0026 * chSq + .001 * smile + .001 * sneer, r.z + .0028 * chSq + .0012 * smile + .0035 * puff);
       r = sr[6]; sb[6].position.set(r.x + sg * (.0006 * sneer + .0006 * flare), r.y + .0025 * sneer + .0006 * upUp, r.z - .0004 * sneer);
       // the brows: their arches up; the inner ends up in sorrow and fear, both down and together in anger and at a blow
-      r = sr[7]; sb[7].position.set(r.x, r.y + .0045 * bOU - .0013 * bD + .0005 * inUp, r.z);
+      const lift = .00075 * sideTone + .0032 * ease * Math.max(0, -pe - .045);
+      r = sr[7]; sb[7].position.set(r.x, r.y + .0045 * bOU - .0013 * bD + .0005 * inUp + lift, r.z);
       r = sr[8]; sb[8].position.set(r.x - sg * (.0022 * bD + .0005 * inUp), r.y + .004 * inUp - .0032 * bD, r.z);
     }
     // ---- the lines the skin folds into as it moves (a real face's skin, on WebGPU: hd3d-gpu.js): the forehead's as the brows rise, between the brows
