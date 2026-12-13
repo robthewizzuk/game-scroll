@@ -200,3 +200,160 @@ import assert from 'node:assert/strict';
   }
   console.log('lens starbursts: spikes from the blades, red tips, 96 reads at most ok');
 }
+
+// WebGL warm-up batches retain the scene lighting, hidden models, draw types and shadow variants.
+{
+  const { HDView, HD, TIERS } = await import('../../src/kit/hd3d.js');
+  const { Mesh, InstancedMesh, Scene, PerspectiveCamera, DirectionalLight } = await import('three');
+  const scene = new Scene(), cam = new PerspectiveCamera(), a = new Mesh(), copy = a.clone();
+  const receiver = a.clone(), instanced = new InstancedMesh(a.geometry, a.material, 2);
+  receiver.receiveShadow = true;
+  copy.visible = false;
+  copy.add(receiver);
+  const sun = new DirectionalLight();
+  sun.castShadow = true;
+  sun.visible = false;
+  scene.add(a, copy, instanced, sun);
+  const batches = [], view = { scene, cam, patchAir() {}, inPicture(r, go) { go(); }, warmFade() {} };
+  const r = { shadowMap: { enabled: false }, compile(batch, camera, target) {
+    const parts = [], lights = [];
+    batch.traverse(o => parts.push(o));
+    batch.traverseVisible(o => { if (o.isLight) lights.push(o); });
+    batches.push({ shadow: this.shadowMap.enabled, parts, lights, target, camera });
+  } };
+  HDView.prototype.warmNew.call(view, r);
+  assert.equal(batches.length, 1, 'hidden lights do not need another shadow variant');
+  assert.deepEqual(batches[0].parts, [a, receiver, instanced]);
+  assert.equal(batches[0].target, scene);
+  assert.equal(batches[0].camera, cam);
+  assert.equal(copy.visible, false);
+  assert.equal(receiver.parent, copy);
+  sun.visible = true;
+  HDView.prototype.warmNew.call(view, r);
+  const on = TIERS[HD.tier].shadow > 0;
+  assert.deepEqual(batches.slice(1).map(b => b.shadow), [!on, on]);
+  assert.ok(batches.every(b => b.lights.length === 0), 'only the target scene supplies lights');
+  assert.equal(r.shadowMap.enabled, false);
+  const { getready } = await import('../../src/kit/getready.js');
+  const force = HD.force, warming = getready.warming;
+  try {
+    getready.warming = true;
+    const fades = [];
+    view.warmFade = (_, list) => fades.push(...list);
+    for (const idx of [1, 0, 1]) {
+      HD.force = idx;
+      const before = batches.length;
+      HDView.prototype.warmNew.call(view, r);
+      assert.equal(batches.length, before + 1, 'only the active shadow setting under the loading screen');
+      assert.equal(batches.at(-1).shadow, idx > 0);
+      assert.equal(view.warmShadow, idx > 0);
+      assert.equal(r.shadowMap.enabled, false);
+    }
+    assert.deepEqual(fades, [true, false, true], 'fade shaders match the active lighting');
+    view.warmVisibleFirst = true;
+    HDView.prototype.warmNew.call(view, r);
+    assert.deepEqual(batches.at(-1).parts, [a, instanced], 'defer the hidden subtree');
+    assert.equal(copy.visible, false);
+    copy.visible = true;
+    HDView.prototype.warmNew.call(view, r);
+    assert.deepEqual(batches.at(-1).parts, [a, receiver, instanced], 'warm revealed models');
+    assert.equal(fades.length, 3, 'transition shaders wait for fadeAhead');
+    copy.visible = false;
+    getready.warming = false;
+    HDView.prototype.warmNew.call(view, r);
+    assert.deepEqual(batches.at(-1).parts, [a, receiver, instanced], 'explicit preparation stays exhaustive');
+  } finally { HD.force = force; getready.warming = warming; }
+  console.log('gs.hd WebGL warm-up batches ok');
+}
+
+// A pool with room for instances can remain empty for many opening frames.
+// Start its shader only when it has something to draw.
+{
+  const { HDView } = await import('../../src/kit/hd3d.js');
+  const { Mesh, InstancedMesh, Scene, PerspectiveCamera } = await import('three');
+  const m = new Mesh(), pool = new InstancedMesh(m.geometry, m.material, 4);
+  const view = { scene: new Scene(), cam: new PerspectiveCamera() };
+  view.scene.add(pool);
+  let builds = 0;
+  const r = { getRenderTarget() { return null; }, setRenderTarget() {}, async compileAsync() { builds++; } };
+  const warm = now => HDView.prototype.holdNew.call(view, r, false, now);
+  pool.count = 0;
+  warm(0); warm(16);
+  assert.equal(builds, 0);
+  assert.equal(view.held.size, 0);
+  pool.count = 1;
+  warm(32);
+  assert.equal(builds, 1);
+  assert.ok(view.held.has(pool));
+  await Promise.resolve();
+  warm(48);
+  assert.equal(view.held.size, 0);
+  assert.equal(builds, 1);
+}
+
+// A card can leave while its background build waits behind another view, and the same view can
+// be reused before the queue drains. Only draws from the current generation may warm its shaders.
+{
+  const { HDView } = await import('../../src/kit/hd3d.js');
+  const { Mesh, MeshStandardMaterial, BoxGeometry } = await import('three');
+  const { noWait } = await import('../../src/kit/nowait.js');
+  const makeView = () => {
+    const v = new HDView();
+    v.scene.add(new Mesh(new BoxGeometry(), new MeshStandardMaterial()));
+    return v;
+  };
+  const a = makeView(), b = makeView(), builds = [], ch = { key: 'test' };
+  let resume;
+  const r = { gsCompiling: new Promise(resolve => { resume = resolve; }), compileAsync(o, cam, scene) { builds.push(scene.gsView); } };
+  const first = a.buildAhead(r, ch, true), second = b.buildAhead(r, ch, true);
+  a.free();
+  const again = a.buildAhead(r, ch, true);
+  resume();
+  await Promise.all([first, second, again, r.gsCompiling]);
+  assert.deepEqual(builds, [b, a], 'queued work of a freed generation is skipped, other views and reuse still build');
+  assert.equal(r.gsBuilding, 0);
+  const gate = new Promise(resolve => { resume = resolve; });
+  r.compileAsync = () => gate;
+  a.free();
+  const running = a.buildAhead(r, ch, true);
+  await Promise.resolve();
+  a.free(); resume();
+  await Promise.all([running, r.gsCompiling]);
+  assert.equal(a.shSeen.size, 0, 'old completions cannot mark a reused view ready');
+  assert.equal(r.gsBuilding, 0);
+
+  // Stand-in for three's per-frame shader queue, including a build that yields inside shader generation.
+  const ro = new Map(), drawn = [], noop = () => {}, zero = () => 0;
+  let begin, finish;
+  const started = new Promise(resolve => { begin = resolve; }), pause = new Promise(resolve => { finish = resolve; });
+  const gpu = {
+    _compilationPromises: null, _currentRenderBundle: null, _renderObjectDirect: noop,
+    _nodes: { get: () => ({}), getCacheKey: zero, nodeBuilderCache: new Map(), getForRenderCacheKey: zero,
+      getForRenderAsync() { begin(); return pause; }, updateBefore: noop, updateForRender: noop, updateAfter: noop },
+    _objects: { get: o => ro.get(o) }, _geometries: { updateForRender: noop }, _bindings: { updateForRender: noop },
+    _pipelines: { getForRender(item) { drawn.push(item.object); } }, shadowMap: {}, info: { memory: { programs: 0 } },
+    getRenderTarget: noop, getMRT: noop, getActiveCubeFace: zero, getActiveMipmapLevel: zero,
+    _beginPreCompile(state) { this._precompilationState = state; }, _finishPreCompile() { this._precompilationState = null; },
+  };
+  noWait(gpu);
+  const q = gpu.gsNoWait;
+  const queue = (v, o) => {
+    v._drawR = gpu;
+    if (!ro.has(o)) ro.set(o, { object: o, geometry: o.geometry, material: o.material });
+    q.begin(true, v);
+    try { gpu._renderObjectDirect(o, o.material, {}, v.cam); } finally { q.end(true); }
+  };
+  const x = a.scene.children.at(-1), y = b.scene.children.at(-1), z = x.clone();
+  a.scene.add(z);
+  queue(a, x); queue(a, z); queue(b, y);
+  await started;
+  a.free();
+  assert.equal(q.list.length, 1, 'only the other card remains queued');
+  assert.ok(!Object.hasOwn(ro.get(z), 'dispose'), 'dropping a queued item releases its disposal listener');
+  queue(a, z);
+  finish(); await gpu.gsCompiling;
+  assert.deepEqual(drawn, [y, z], 'a freed in-flight item never reaches bindings or pipelines');
+  assert.equal(q.pending + q.has.size + gpu.gsBuilding, 0);
+  assert.equal(gpu._precompilationState, null);
+  console.log('gs.hd shader queues handle freed and reused views ok');
+}

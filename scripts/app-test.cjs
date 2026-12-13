@@ -6,7 +6,7 @@
 // a loading screen after Play (its first frames and its first update, before the round starts), the fill-ins for
 // old WebViews, that a test build sends no play stats or crash reports, that the QA panel and its report hold only this
 // player's own numbers, and updates from Google Play.
-// Usage: npm run build:bundled && node scripts/app-test.cjs [awake|touch|pixels|music|saves|fonts|looks|tour|scenes|loading|ready|oldweb|reports|qa|updates ...]
+// Usage: npm run build:bundled && node scripts/app-test.cjs [awake|touch|pixels|music|saves|fonts|looks|tour|scenes|loading|ready|oldweb|reports|qa|today|updates ...]
 //   (no names: every part; -scenes or any -name: every part but those; SHOTS=<dir> saves a picture of every font and look).
 //   scenes (the engine test scenes, about 6 of the 11 minutes on GitHub) runs as a job of its own there.
 const { chromium } = require('playwright');
@@ -531,6 +531,77 @@ async function looks(b) {
   await p.done();
 }
 
+/* ---------- My games: real round events, local days and today's picks ---------- */
+async function today(b) {
+  console.log('\nMy games');
+  const p = await open(b, { width: 320, height: 640 });
+  // Use the browser's own time zone. Cross midnight, a year boundary and a gap
+  // in play without depending on the date of the build machine.
+  const at = async (day, hour) => p.clock.setFixedTime(await p.evaluate(([d, h]) => +new Date(2026, 11, d, h), [day, hour]));
+  const win = async id => {
+    await p.game(id);
+    await p.evaluate(() => { __gs.start(); const api = __gs.api(__gs.active); api.win(); api.over(); });
+  };
+  const state = () => p.evaluate(() => JSON.parse(localStorage.getItem('gs_daily')));
+  await at(31, 23);
+  await win(CASUAL); await win(CASUAL);
+  check((await state()).wins.join() === CASUAL, 'winning twice at the same game fills one slot');
+  await at(32, 0);
+  await win(PIXEL);
+  check((await state()).wins.join() === PIXEL, 'local midnight clears the previous day’s wins');
+  const other = await p.evaluate(ids => __gs.GAMES.find(g => !ids.includes(g.id) && !g.era && !g.retro && g.goal).id, [CASUAL, PIXEL]);
+  await win(other);
+  // Scores on other devices can be present without local session history.
+  const near = await p.evaluate(skip => {
+    const candidates = __gs.GAMES.filter(g => !skip.includes(g.id) && !g.era && g.goal >= 10).slice(0, 3);
+    const [a, b, won] = candidates;
+    __gs.progress.score(a.id, Math.ceil(a.goal * .6));
+    __gs.progress.score(b.id, b.goal - 1);
+    __gs.progress.score(won.id, won.goal - 1);
+    __gs.progress.win(won.id);
+    return [b.id, a.id, won.id];
+  }, [CASUAL, PIXEL, other]);
+  await p.game(CASUAL); await p.evaluate(() => { __gs.start(); __gs.api(__gs.active).win(); });
+  await p.click('#mine');
+  check(await p.evaluate(() => __gs.active.paused && document.querySelector('.mine-resume')?.closest('li').dataset.id === __gs.active.def.id),
+    'My games pauses the current round and offers Resume');
+  check(await p.isEnabled('[data-heart=Mint]') && await p.isDisabled('[data-heart=Sky]') && (await state()).days === 1,
+    'three different wins unlock Mint and leave Sky locked');
+  await p.click('[data-heart=Mint]');
+  const picks = () => p.evaluate(() => [...document.querySelectorAll('.mine-picks li')].map(row => row.dataset.id));
+  const close = await p.evaluate(() => [...document.querySelectorAll('.mine-close li')].map(row => row.dataset.id));
+  check(close.join() === near.slice(0, 2).join(), 'First win in reach ranks by fraction of goal and excludes previous wins');
+  const first = await picks();
+  check(new Set(first).size === 3 && first.every(id => ![CASUAL, PIXEL, other, 'ar-lab'].includes(id)), 'New for you suggests three distinct games outside Recent');
+  await p.click('[data-t=liked]'); await p.click('[data-t=today]');
+  check((await picks()).join() === first.join(), 'recommendations stay in order on a tab change');
+  await p.click('.mine-more');
+  const next = await picks();
+  check(new Set([...first, ...next]).size === 6 && ![...first, ...next].some(id => near.includes(id)),
+    'More picks shows three fresh games and respects synced scores');
+  await p.focus('[data-t=today]');
+  await p.keyboard.press('ArrowRight');
+  check(await p.evaluate(() => document.activeElement.dataset.t === 'liked'), 'arrow keys move focus with the selected tab');
+  await p.keyboard.press('Home');
+  await p.keyboard.press('Enter');
+  check(await p.evaluate(() => __gs.active.paused && document.activeElement.dataset.t === 'today' &&
+    document.querySelector('.mine-content').scrollWidth <= document.querySelector('.mine-content').clientWidth) &&
+    (await picks()).join() === next.join(), 'keyboard navigation keeps picks stable and the game paused on a narrow phone');
+  await p.click('.mine-resume');
+  check(await p.evaluate(() => !__gs.active.paused && __gs.active.won), 'Resume keeps the win in this round');
+  await win(other);
+  check((await state()).days === 1, 'only one completion per day');
+  await at(35, 10); await p.reload(); await p.waitForFunction(() => window.__gs);
+  await p.click('#mine');
+  const saved = await state();
+  check(!saved.wins.length && saved.days === 1 && await p.getAttribute('[data-heart=Mint]', 'aria-pressed') === 'true',
+    'the chosen heart and completed day survive a reload and skipped days');
+  await p.click(`li[data-id="${CASUAL}"] .mine-play`);
+  await p.waitForFunction(id => __gs.active.def.id === id && __gs.active.state === 'playing', CASUAL);
+  check(await p.evaluate(() => !__gs.active.paused && __gs.active.overlay.hidden), 'one Play from My games goes straight into the round');
+  await p.done();
+}
+
 /* ---------- the phone test tour: a bot plays as a guest, every frame is timed, one report ---------- */
 async function tour(b) {
   console.log('\nPhone test tour');
@@ -758,10 +829,12 @@ async function scenes(b) {
   check(M('faces', 'clean').build > 0 && M('faces', 'real').build > 0 && /^posed in [\d.]+ ms a frame$/.test(M('faces', 'real').tell || '') && /\n  = the real look against the clean look: /.test(sc.text),
     'the faces are drawn close up in the clean look and then the real one', JSON.stringify(sby.faces));
   // the street: the city as it was (windows painted on, boxes for cars and people), then with rooms behind its windows, real cars and sculpted people
-  // (more than twice the triangles, not more draws: on a slow machine the draws of the two runs come out the same as often as not)
+  // Check what was built. Batching and level of detail can make the richer street cheaper to draw.
+  const streetCounts = key => /^(\d+) buildings, (\d+) cars, (\d+) parked, (\d+) people, (\d+) meshes with rooms$/.exec(M('street', key).note || '');
+  const plain = streetCounts('old'), dressed = streetCounts('new');
   const strt = /^the city's code [\d.]+ ms a frame · (\d+) cars drawn whole · ([\d,]+) parked · ([\d,]+) people drawn in (\d+) draws$/.exec(M('street', 'new').tell || '');
-  check(strt && +strt[2].replace(/,/g, '') >= 1 && +strt[3].replace(/,/g, '') >= 1 && +strt[4] >= 1 && M('street', 'new').tris > M('street', 'old').tris * 2 && /^the city's code [\d.]+ ms a frame$/.test(M('street', 'old').tell || '')
-    && /^\d+ buildings, \d+ cars, \d+ parked, \d+ people$/.test(M('street', 'new').note || '') && /\n  = rooms behind the windows, real and parked cars, sculpted people, the street dressed against windows painted on, boxes for cars and people: /.test(sc.text),
+  check(strt && +strt[2].replace(/,/g, '') >= 1 && +strt[3].replace(/,/g, '') >= 1 && +strt[4] >= 1 && plain && dressed && plain[1] === dressed[1] && +dressed[2] > 0 && +plain[3] === 0 && +dressed[3] > 0 && /^the city's code [\d.]+ ms a frame$/.test(M('street', 'old').tell || '')
+    && +plain[5] === 0 && +dressed[5] > 0 && /\n  = rooms behind the windows, real and parked cars, sculpted people, the street dressed against windows painted on, boxes for cars and people: /.test(sc.text),
     'the street is walked as the city was and then with rooms behind its windows, real and parked cars, sculpted people and the street dressed', JSON.stringify(sby.street));
   // the night: a wet street with every lamp a plain round light, then with the nearest lamps' shadows (from the atlas on WebGPU, where
   // slots are drawn again only when something they see moved: cars and people do here), shaped headlights and neon
@@ -989,7 +1062,20 @@ async function ready(b) {
             const m = new THREE.Mesh(new THREE.IcosahedronGeometry(.6, 2), mats[1]); m.position.set(1.5, 1, 0); m.castShadow = true; v.scene.add(m); made.push(m);
             if (how === 'score') api.score(7); if (how === 'over') api.over(); }
         },
-        draw(c) { N.draws++; N.log.push('d:' + __gs.active?.state); v.render(c, 300, 300); },   // (the card's first picture is drawn before it is the one on screen)
+        draw(c) {
+          N.draws++; N.log.push('d:' + __gs.active?.state); v.render(c, 300, 300);
+          if (N.slowFrame === undefined && __gs.active?.starting?.phase === 'warm' && v.held) {
+            // Simulate a draw that took longer than the stale-view cutoff.
+            // Probe the gate synchronously without changing the actual round.
+            const drawnAt = v.drawnAt, key = {};
+            try {
+              v.drawnAt -= 1500;
+              const before = __gs.waits().hard;
+              v.held.set(key, {});
+              N.slowFrame = __gs.waits().hard === before + 1;
+            } finally { v.held.delete(key); v.drawnAt = drawnAt; }
+          }
+        },
       }) };
     __gs.GAMES.push(def); __gs.only(id, true);
     await new Promise(res => { const t = setInterval(() => { if (__gs.active && __gs.active.def.id === id && (!__gs.active.loading || __gs.active.failed)) { clearInterval(t); res(); } }, 50); });
@@ -1025,6 +1111,7 @@ async function ready(b) {
   const onTime = await p.evaluate(() => { const o = __gs.gate.onTime; __gs.gate.onTime = 1e5; return o; });
   let r = await watch('tap');
   check(u0 === 0 && r.atOnce.starting && r.atOnce.cover && r.atOnce.state === 'ready', 'Play on a Next Gen card puts its loading screen up at once, and the round has not started', JSON.stringify(r.atOnce));
+  check(await p.evaluate(() => __n.slowFrame), 'a slow warm-up frame still counts objects held for shaders');
   const beforeRound = r.log.split(' ').filter(x => !x.endsWith(':playing'));
   check(r.state === 'playing' && r.resets === 1 && r.seen.startsWith('load warm') && r.covered > 3 && r.readyMs > 0, 'the game is reset once, its frames are drawn under the loading screen, and then the round starts', JSON.stringify(r));
   check(beforeRound.filter(x => x[0] === 'u').length === 1 && beforeRound.filter(x => x[0] === 'd').length >= 6 && beforeRound.findIndex(x => x[0] === 'u') >= 3 && beforeRound.at(-1)[0] === 'd',
@@ -1087,10 +1174,24 @@ async function ready(b) {
   // Play pressed while a 3D game is still being made: it starts by itself once it is made
   r = await q.evaluate(async () => {
     __gs.only('tavern-dice', true); await new Promise(res => setTimeout(res, 60));
-    const s = __gs.active, early = s.loading; __gs.play();
+    const s = __gs.active, early = s.loading;
+    // A later poll can see a new detail mesh from live play. Read the
+    // handoff before that frame's update and draw, including on slow CI.
+    let state = s.state, handoff;
+    Object.defineProperty(s, 'state', {
+      configurable: true, enumerable: true, get: () => state,
+      set(next) {
+        state = next;
+        if (next === 'playing' && !handoff) handoff = {
+          loading: s.loading, held: window.__hdView?.held?.size | 0, waits: __gs.waits(),
+        };
+      },
+    });
+    __gs.play();
     const at = { early, starting: !!s.starting, cover: !!s.el.querySelector('.load-ov:not([hidden])'), state: s.state };
     await new Promise(res => { const t0 = performance.now(), t = setInterval(() => { if (s.state === 'playing' || performance.now() - t0 > 120000) { clearInterval(t); res(); } }, 50); });
-    return { ...at, end: s.state, id: s.def.id, loading: s.loading, held: window.__hdView?.held?.size | 0, waits: __gs.waits() };
+    Object.defineProperty(s, 'state', { configurable: true, enumerable: true, writable: true, value: state });
+    return { ...at, end: state, id: s.def.id, ...handoff };
   });
   check(r.early && r.starting && r.cover && r.state === 'ready', 'Play on a Board game that is still loading puts the loading screen up', JSON.stringify(r));
   check(r.end === 'playing' && !r.loading && !r.held && !r.waits.hard, 'and the round starts by itself once the game is made and ready', JSON.stringify(r));
@@ -1447,7 +1548,7 @@ async function updates(b) {
 (async () => {
   const server = await (await import('vite')).preview({ preview: { port: 4184 } });
   const b = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), only = process.argv.slice(2);
-  const parts = { awake, touch, pixels, music, saves, fonts, looks, tour, scenes, 'scenes-alone': scenesAlone, loading, ready, asleep, oldweb, reports, qa, updates };
+  const parts = { awake, touch, pixels, music, saves, fonts, looks, tour, scenes, 'scenes-alone': scenesAlone, loading, ready, asleep, oldweb, reports, qa, today, updates };
   const unknown = only.map(n => n.replace(/^-/, '')).filter(n => !parts[n]);
   if (unknown.length) { console.log(`no part called ${unknown.join(', ')}: the parts are ${Object.keys(parts).join(', ')}`); process.exit(1); }
   const want = only.filter(n => !n.startsWith('-')), skip = only.filter(n => n.startsWith('-')).map(n => n.slice(1));

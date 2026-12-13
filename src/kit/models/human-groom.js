@@ -27,7 +27,9 @@ export const GROOMS = new Set(['short', 'long', 'bun', 'ponytail', 'curly', 'afr
 // lock: a lock's radius; space: how far apart the guides' roots are
 const STYLES = {
   long: { part: true, len: [.3, .42], side: 1, to: -.19, toZ: .04, ends: .03, bend: .028, lift: .3, lay: 0, thick: .0105, over: .09, feather: .03, bare: .006, thin: .0115, rag: 3, fade: .05, lock: .0078, space: .0098, rest: .012, clear: [.066, .134, .08, -.03] },
-  bob: { part: true, len: [.2, .3], side: 1, to: -.082, toZ: .2, ends: .012, bend: .034, lift: .4, lay: 0, thick: .0105, over: .07, melt: .0055, feather: .012, bare: .006, under: .5, crown: .45, uneven: .35, stray: .06, lock: .0078, space: .0098, rest: 0, clear: [.062, .1, .078, -.04] },
+  // Let the outer layers fall past the jaw. Smaller locks turn in sooner
+  // and feather away at different heights, leaving the face clear.
+  bob: { part: true, len: [.2, .3], side: 1, to: -.096, toZ: .24, ends: .013, bend: .029, lift: .32, lay: 0, thick: .009, over: .07, melt: .004, feather: .021, bare: .004, thin: .008, rag: 2.4, under: .65, crown: .32, uneven: .38, stray: .06, lock: .0072, space: .0098, rest: 0, clear: [.062, .1, .078, -.04] },
   short: { part: false, len: [.04, .058], side: .34, to: null, ends: 0, bend: .09, lift: .24, lay: .45, thick: .004, over: .03, lock: .0056, space: .0082, rest: 0, clear: null },
   bun: { part: false, len: [.2, .2], side: 1, to: null, ends: 0, bend: 1e9, lift: .06, lay: .6, thick: .003, over: .05, lock: .005, space: .0098, rest: 0, clear: null },
   // (a ponytail: drawn back over the head to a tie at the back of it, as a bun is, and from the tie a tail that hangs; tie: where, from the

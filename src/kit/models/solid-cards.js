@@ -233,6 +233,14 @@ export function solidCards(geometry, shape) {
     }
     return q;
   }
+  // A canopy repeats the same picture across many different leaf positions.
+  // Reuse only the UV clipping and interpolation weights. put() still welds
+  // vertices and interpolates each card's own attributes and growth vectors.
+  const cuts = new Map();
+  let pointsLeft = 8192;
+  const emit = ids => {
+    for (let k = 1; k < ids.length - 1; k++) if (ids[0] !== ids[k] && ids[k] !== ids[k + 1] && ids[0] !== ids[k + 1]) I.push(ids[0], ids[k], ids[k + 1]);
+  };
   for (const gr of groups) {
     const start = I.length;
     const end = Math.min(n, gr.start + gr.count);
@@ -255,6 +263,28 @@ export function solidCards(geometry, shape) {
       const edge = idx && t + 5 < end ? quadWith(t, ax, ay, bx, by, cx, cy, s, bar) : null;
       if (edge) t += 3;
       const fence = edge || [ax, ay, bx, by, cx, cy];
+      // Include the original triangle: the same quad can have a different diagonal.
+      const key = edge ? uv.join(',') + '/' + edge.join(',') : uv.join(',');
+      const cached = cuts.get(key);
+      if (cached) {
+        // The outline triangles share most corners. Transform each unique
+        // point only once per leaf. Keep the mesh-wide weld inside put() so
+        // adjacent cards still share vertices at the same position and UV.
+        const { points, indices, ids } = cached;
+        for (let i = 0; i < points.length; i++) {
+          const p = points[i];
+          ids[i] = put(p[0], p[1], p[2], p[3], p[4], p[5], p[6]);
+        }
+        for (let i = 0; i < indices.length; i += 3) {
+          const a = ids[indices[i]], b = ids[indices[i + 1]], c = ids[indices[i + 2]];
+          if (a !== b && b !== c && a !== c) I.push(a, b, c);
+        }
+        continue;
+      }
+      // Irregular plant meshes may have a different UV triangle on every face.
+      let cut = cuts.size < 32 && pointsLeft > 0 ? { points: [], indices: [], ids: [] } : null;
+      const corners = cut && new Map();
+      if (cut) cuts.set(key, cut);
       let u0 = 1, u1 = 0, v0 = 1, v1 = 0; for (let k = 0; k < fence.length; k += 2) { u0 = Math.min(u0, fence[k]); u1 = Math.max(u1, fence[k]); v0 = Math.min(v0, fence[k + 1]); v1 = Math.max(v1, fence[k + 1]); }
       if (u1 < 0 || u0 > 1 || v1 < 0 || v0 > 1) continue;
       for (let y = cellOf(v0, G); y <= cellOf(v1, G); y++) for (let x = cellOf(u0, G); x <= cellOf(u1, G); x++) for (const st of cells[y * G + x]) {
@@ -272,12 +302,27 @@ export function solidCards(geometry, shape) {
         if (poly.length < 6 || Math.abs(area(poly)) < 1e-10) continue;
         // (each point's way out, from the shape's triangle it lies in)
         const q0u = SP[p0 * 2], q0v = SP[p0 * 2 + 1], e1u = SP[p1 * 2] - q0u, e1v = SP[p1 * 2 + 1] - q0v, e2u = SP[p2 * 2] - q0u, e2v = SP[p2 * 2 + 1] - q0v, sd2 = (e1u * e2v - e1v * e2u) || 1e-12;
+        if (cut && (pointsLeft -= poly.length / 2) < 0) { cuts.delete(key); cut = null; }
+        const polygon = cut ? [] : null;
         const ids = []; for (let k = 0; k < poly.length; k += 2) {
           const l = bar(poly[k], poly[k + 1]), pu = poly[k] - q0u, pv = poly[k + 1] - q0v, m1 = (pu * e2v - pv * e2u) / sd2, m2 = (e1u * pv - e1v * pu) / sd2, m0 = 1 - m1 - m2;
           const gu = SN[p0 * 2] * m0 + SN[p1 * 2] * m1 + SN[p2 * 2] * m2, gv = SN[p0 * 2 + 1] * m0 + SN[p1 * 2 + 1] * m1 + SN[p2 * 2 + 1] * m2;
+          if (polygon) {
+            // Exact UV, never the rounded weld key. Two nearly coincident
+            // points on this card may separate on a larger copy.
+            const point = poly[k] + ',' + poly[k + 1];
+            let index = corners.get(point);
+            if (index === undefined) {
+              index = cut.points.length;
+              corners.set(point, index);
+              cut.points.push([poly[k], poly[k + 1], l[0], l[1], l[2], gu, gv]);
+            }
+            polygon.push(index);
+          }
           ids.push(put(poly[k], poly[k + 1], l[0], l[1], l[2], gu, gv));
         }
-        for (let k = 1; k < ids.length - 1; k++) if (ids[0] !== ids[k] && ids[k] !== ids[k + 1] && ids[0] !== ids[k + 1]) I.push(ids[0], ids[k], ids[k + 1]);
+        if (cut) for (let j = 2; j < polygon.length; j++) cut.indices.push(polygon[0], polygon[j - 1], polygon[j]);
+        emit(ids);
       }
     }
     outGroups.push({ start, count: I.length - start, materialIndex: gr.materialIndex });

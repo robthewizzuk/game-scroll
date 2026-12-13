@@ -7,6 +7,8 @@ shape (below).
 
 ```bash
 node scripts/studio.mjs                                   # the tools, one line each
+node scripts/studio.mjs leads                             # check the three leads for clothing intersections in five poses
+node scripts/studio.mjs leads --sheet                     # render Mako, Nadia and Wren in four views on WebGL
 node scripts/studio.mjs fit                               # people's clothes, hands and things held, measured (node, ~30 s)
 node scripts/studio.mjs people --quick                 # the people torture sheet: 3 people x 13 views (WebGPU, ~4 min here)
 node scripts/studio.mjs people --flaws                 # each flaw fit finds, drawn and ringed

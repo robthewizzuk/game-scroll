@@ -34,7 +34,7 @@ const SPRINGS = [
 
 export class Follow {
   constructor(rig, body) {
-    this.rig = rig; this.body = body; this.amount = 1; this.on = false;
+    this.rig = rig; this.body = body; this.amount = 1; this.clothAtDistance = false; this.on = false;
     this.px = this.py = this.pz = this.yaw = 0; this.v = [0, 0, 0]; this.a = [0, 0, 0]; this.w = 0; this.al = 0;   // where the body is, its speed, its change of speed, its turning and the change of that
     this.th = new Float32Array(SPRINGS.length); this.om = new Float32Array(SPRINGS.length); this.push = new Float32Array(SPRINGS.length); this.live = false; this.skip = 0;
     this.things = [];
@@ -126,11 +126,16 @@ export class Follow {
     t.position.copy(h.rest).sub(c).applyQuaternion(_q).add(c); t.position.y += h.y;
   }
   /** Everything that hangs put back as it was (people seen from too far off for it to show). */
-  still() { for (const h of this.things) { if (h.apply && (h.x || h.z || h.y)) { h.x = h.z = h.y = 0; this.put(h); } h.x = h.z = h.y = h.vx = h.vz = h.vy = 0; h.has = false; } }
+  still() { for (const h of this.things) this.settle(h); }
+  settle(h) {
+    if (h.apply && (h.x || h.z || h.y)) { h.x = h.z = h.y = 0; this.put(h); }
+    h.x = h.z = h.y = h.vx = h.vz = h.vy = 0; h.has = false;
+  }
   /** The things that hang, after the pose is set and the feet are placed. */
-  swing(dt) {
+  swing(dt, clothOnly = false) {
     const A = this.amount;
     for (const h of this.things) {
+      if (clothOnly && !h.cloth) { this.settle(h); continue; }
       const par = h.thing.parent; if (!par) continue;
       par.updateWorldMatrix(true, false);
       const e = par.matrixWorld.elements; _p.copy(h.probe).applyMatrix4(par.matrixWorld);

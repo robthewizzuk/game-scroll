@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = join(dirname(fileURLToPath(import.meta.url)), 'studio');
 export const TOOLS = {
+  leads: 'Solis Bay and Long Shadow clothing intersections in five poses, or --sheet for a visual comparison',
   fit: 'people posed in 13 scenes and measured: clothes through clothes, things off the hand, pocket hands, hem ledges (node, ~30 s)',
   people: 'the people torture sheet: a row a person, 13 views incl. seat, back hem, pockets, carried things, hair ends (--flaws: what fit found)',
   clip: 'people moving, as GIF + MP4: walk away, walk by, stop, turn, tote, pocket, sit, alive, eyes',

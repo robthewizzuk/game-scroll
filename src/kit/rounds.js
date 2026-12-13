@@ -49,23 +49,23 @@ export class Ready {
   /**
    * Draws the prompt while waiting (and fades it out just after): a gently pulsing line of text.
    * Options: text, x, y (its middle; default the centre, two thirds down), color, size, font, shadow,
-   * pixel: true draws gs.pixel text that blinks instead of fading (pixel styles keep their exact shades;
+   * pixel: true draws steady gs.pixel text (pixel styles keep their exact shades;
    * pass a palette colour, and a shadow only if you want one).
    */
   draw(c, W, H, { text = this.text, x = W / 2, y = Math.round(H * .66), color = '#ffffff', size, font = 'Rubik, sans-serif', pixel = false, shadow = pixel ? null : '#000000a0' } = {}) {
     if (!text) return this;
     if (pixel) {
-      if (!this.waiting || this.t % 1 > .7) return this;
+      if (!this.waiting) return this;
       const k = Math.max(1, Math.round(size || 1));
       pixelText(c, text, Math.round(x), Math.round(y - 2.5 * k), { color, align: 'center', size: k, shadow });
       return this;
     }
-    const a = this.waiting ? .65 + .35 * Math.sin(this.t * 4) : 1 - this.since / .25;
+    const a = this.waiting ? .9 + .1 * Math.sin(this.t * 4) : 1 - this.since / .25;
     if (a <= 0) return this;
     c.save(); c.globalAlpha = Math.min(1, a);
     c.font = `800 ${size || Math.round(W / 18)}px ${font}`; c.textAlign = 'center'; c.textBaseline = 'middle';
-    if (shadow) { c.fillStyle = shadow; c.fillText(text, x + 1, y + 2); }
-    c.fillStyle = color; c.fillText(text, x, y);
+    if (shadow) { c.fillStyle = shadow; c.fillText(text, x + 1, y + 2, Math.max(1, W - 8)); }
+    c.fillStyle = color; c.fillText(text, x, y, Math.max(1, W - 8));
     c.restore(); return this;
   }
 }

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 // coarser versions of each neighbourhood; any camera's pick of them is whole (no cracks between fine and coarse)
 {
   const { PlaneGeometry, SphereGeometry, MeshStandardMaterial, PerspectiveCamera, Raycaster, Vector3 } = await import('three');
-  const { DetailMesh, clustersFor, clustersNow, canCluster, keyOf, stats, frame, tick } = await import('../../src/kit/detail.js');
+  const { DetailMesh, retireDetail, clustersFor, clustersNow, canCluster, keyOf, stats, frame, tick } = await import('../../src/kit/detail.js');
   const n = 160, size = 100, H = (x, z) => 6 * Math.sin(x * .05) * Math.cos(z * .07) + 1.5 * Math.sin(x * .31 + z * .17) + .1 * Math.sin(x * 1.7) * Math.sin(z * 2.3);
   const g = new PlaneGeometry(size, size, n, n).rotateX(-Math.PI / 2), P = g.attributes.position;
   for (let i = 0; i < P.count; i++) P.setY(i, H(P.getX(i), P.getZ(i)));
@@ -55,6 +55,26 @@ import assert from 'node:assert/strict';
   const hits = new Raycaster(new Vector3(3, 100, 4), new Vector3(0, -1, 0)).intersectObject(mesh);
   assert.ok(hits.length === 1 && hits[0].object === mesh && Math.abs(hits[0].point.y - H(3, 4)) < .1, 'a ray hits the full mesh');
   mesh.dispose(); assert.equal(cl.users, 0, 'dispose lets go of the clusters');
+  // Chalk Ridge can retire a tree while a queued WebGPU build still needs its attributes.
+  const queued = new DetailMesh(g, mesh.material, cl); cam.add(queued);
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  retireDetail(queued, { gsBuilding: 1, gsCompiling: pending });
+  assert.equal(queued.parent, null);
+  assert.deepEqual(Object.keys(queued.geometry.attributes).sort(), ['normal', 'position', 'uv']);
+  const replacement = new DetailMesh(g, mesh.material, { ...cl, users: 0 });
+  finish(); await pending;
+  assert.equal(cl.users, 0);
+  assert.equal(queued.geometry.attributes.uv, undefined);
+  assert.ok(g.attributes.uv && replacement.geometry.attributes.uv === g.attributes.uv, 'new build still owns its vertex layout');
+  retireDetail(replacement, null);
+  assert.equal(replacement.source, null, 'idle renderer frees the twin immediately');
+  const failed = Promise.reject(new Error('compile failed'));
+  let freed = 0;
+  retireDetail({ removeFromParent() {}, geometry: { dispose() { freed++; } } }, { gsBuilding: 1, gsCompiling: failed });
+  assert.equal(freed, 0);
+  await failed.catch(() => {});
+  assert.equal(freed, 1, 'a failed build still releases a retired cut twin');
   // a faceted ball (every triangle its own points) still clusters; its picks are whole too by position
   const ball = new SphereGeometry(3, 96, 64).toNonIndexed(); ball.computeVertexNormals();
   const cb = await clustersFor(ball);

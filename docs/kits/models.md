@@ -87,6 +87,8 @@ surface grain for a material of your own colour.
 
 People on a town's pavements (`human-wardrobe.js`, `human.street(seed)`): the options for one person dressed as people are today, from a seed: a real face, build and hair, a T-shirt or a hoodie worn loose (it hangs from the chest past the waistband; a hoodie's hood lies on the back, its drawstrings down the chest, a kangaroo pocket, ribbed cuffs and hem), a shirt or a blouse, jeans (stacked at the hem, worn pale on the thighs and knees, back pockets) or trousers, trainers (rubber soles, laces) or shoes, and often a jacket open over it (`outfit.jacket: { kind: 'denim' | 'leather' | 'bomber' | 'blazer', colour }`: its own collar, buttons or a zip line, pockets, a hem band, lapels on a blazer). gs.city's pavements are twelve of these on a PC or a handheld (real faces), six with plain faces on a phone (a real face takes about nine seconds to sculpt, a plain one about one). A jacket's open front and neck are outlines of their own (`m`), not cuts: cut through the sculpting grid, its edges came out in teeth; cut by the round neck's egg-shaped opening, the nape was a sliver thinner than the grid. A loose top's shoulders stand off the body less than its hang (more made the back neckline ragged). Layers are kept apart where they would cross: a loose top's skirt has a few millimetres more room at the seat than the jeans under it, and a jacket worn over a loose top keeps its hem's width up past the top's skirt (a bomber's rib does not cinch in over a hoodie), with a little more room over a hoodie's folds; less than about 3 mm apart, one comes through the other in ragged patches. `models-wardrobe` measures these gaps on the shapes for a dozen street people in seconds, before anything is meshed.
 
+For a playable lead seen from a chase camera, set `person.rig.follow.clothAtDistance = true` to keep the coat and hem moving at the middle detail level. The far level still resets the springs.
+
 What moves on a person by itself (the springs of `follow.js` `hang`, close up only, on bones of the person's own): long hair, a bob and a ponytail hang in two links a side and behind (`hairL`, `hairL2`...), as game characters' spring-bone hair does, so the ends go on after the hair above them; a jacket's hem and a loose top's swing on three bones under the hips (`coatL`, `coatR`, `coatB`, `COAT` in human-shapes.js: each front and the back, lifting a little with each step, never into the body); a hoodie's hood lifts off the back (`hood`) and its drawstrings swing (`cordL`, `cordR`). Each is pushed by the middle of what it carries (`arm`), so it is left behind in a turn as well as a stop. `scripts/moves.cjs <out> street=35 acts=stop,spin` films one and prints how far each swung. On WebGPU the clothes crease at a bent elbow and the back of a bent knee as far as it is bent (`gsBends`): a few slanting folds with dark valleys, the deepest in the middle. A real head of hair's sculpted body is lit with the strands' own hair shading (HairModel), as Unreal lights cards and strands alike.
 - A jacket's hem melted into the rest with a wide blend (.02) webbed to the sleeves beside it: black shards at the hips once the arms hung down.
 - The face lab's `&strands` is the old fur shells over the hair, not the single strands (which a real face draws by itself on WebGPU, and only while `strands` is left out).
@@ -295,29 +297,7 @@ More in docs/maker-kit.md: "Action and adventure kits", "Worlds, craft, soft thi
 
 ## In real games
 
-4 games use it (`node scripts/examples.mjs gs.models` lists them). The shortest:
-
-`src/games/forge.js` (Forge, ground, 793 lines):
-
-```js
-const { World3D } = gs.physics3d;
-const { generate, fits, bring, material, materials, prop, tree: plant } = gs.models;
-// …
-  v.onTier(T => { land.meadow(false); const r = MEADOW[T?.name]; if (r) land.meadow({ ...r, height: .2, colours: ['#4f7a2c', '#6f9a3a', '#9aa648'], wh
-  const dirt = material('dirt', { colour: '#8a6a48', repeat: [2, 2] }), lane = material('cobbles', { colour: '#b4a898', repeat: [3, 12] });
-// …
-  // the forge: a stone furnace with a glowing mouth, a chimney, and the anvil
-  const stone = material('stone', { colour: '#8a8580', repeat: [1, 1] }), brick = material('brick', { colour: '#9a5440', repeat: [1, 3] });
-// …
-  // the shop: four posts, a thatched roof, a plank wall behind the furnace, a lit sign, and what a smith keeps about
-  const timber = material('wood', { colour: '#6a4a2c', repeat: [1, 2] }), planks = material('planks', { colour: '#7a5634', repeat: [3, 1] }), thatch =
-// …
-  const keep = (o, x, z, size, ry = 0) => { fitTo(o, size); standAt(o, x, 0, z); o.rotation.y = ry; shade(o); v.scene.add(o); return o; };
-  keep(prop('barrel', { seed: 3 }), -1.05, .2, .7, .4);          // (the quench)
-  keep(prop('crate', { seed: 5 }), -2.75, 1.7, .55, .3);
-  keep(prop('hay', { seed: 2 }), 1.9, -.9, 1.1, .9);
-  keep(prop('bucket', { seed: 4 }), -1.55, 1.6, .3);
-```
+3 games use it (`node scripts/examples.mjs gs.models` lists them). The shortest:
 
 `src/games/chalk-ridge.js` (Chalk Ridge, hill, 1487 lines):
 

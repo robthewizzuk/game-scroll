@@ -64,7 +64,12 @@ import assert from 'node:assert/strict';
   for (let i = 0; i < 12; i++) heavy.pick({});
   assert.ok(!heavy.on && heavy.why === 'too slow', 'auto switches off: ' + heavy.why);
   assert.equal(heavy.pick({}), 1); assert.equal(heavy.action, 'b');
+  // Node exposes the host's core count. Pin the device this case exercises.
+  const { speed } = await import('../../src/kit/speed.js');
+  const savedClass = speed.klass;
+  speed.klass = 'low';
   const light = new Imagine({ actions: 2, auto: true, step: s => s, score: () => 0 });
+  speed.klass = savedClass;
   assert.equal(light.why, 'low phone', 'a low phone never plans'); light.on = true;
   for (let i = 0; i < 12; i++) light.pick({});
   assert.ok(light.on, 'cheap plans stay on');

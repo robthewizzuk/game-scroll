@@ -14,6 +14,12 @@ material swapped in later: `v.warm(material)`; a new level made mid-game: `v.pre
 A light switched on or off changes every lit shader (the lamps keep their lights on and go dark instead:
 `v.lampLights`, `v.flash`). `node scripts/budget.cjs <id>` says if a shader was still built in play.
 
+Large worlds can set `v.warmVisibleFirst = true` before the first frame. On WebGL with shader holding enabled,
+the loading screen prepares visible branches first. Hidden models may wait briefly for their shader when revealed.
+Level transitions prepare in the background as the scene settles. Check the first appearance of important props
+during play. WebGPU can queue visible shaders from the first covered frame and prepare hidden branches later.
+Explicit preparation outside loading keeps its usual behaviour.
+
 **One line for a mood.** `v.look('rainy dusk' | 'golden hour' | 'overcast' | 'night rain' | 'city night' | 'fog')` sets the sky colour,
 fill light, sun, air (wet, mist, the world's own variation), grade, film look table, glare, shafts, beams, bloom, the eye,
 lens flare and a film finish together; make a `gs.sky.Weather` first and it rains or dries to match. Put used-looking

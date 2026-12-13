@@ -75,7 +75,7 @@ import { binCapsules } from './sunmask.js';
 import { Caustic } from './caustics.js';
 import { SOLID_LEAVES, solidLevels, LEAF_PX } from './models/solid-cards.js';
 import { OCC_BIT, occludeFrame, hideNow, showAll, copiesHidden, occlusionNow, depthBack, occludeDrop, DepthMeter } from './occlude.js';
-import { DetailMesh, DETAIL, clustersFor, clustersNow, canCluster, partsOf, cutTwin, cutUpdate, headsOf, drawnOf, levelsFor, levelGeometry, frame as detailFrame, tick as detailTick, stats as detailStats, drawnTris } from './detail.js';
+import { DetailMesh, retireDetail, DETAIL, clustersFor, clustersNow, canCluster, partsOf, cutTwin, cutUpdate, headsOf, drawnOf, levelsFor, levelGeometry, frame as detailFrame, tick as detailTick, stats as detailStats, drawnTris } from './detail.js';
 import { own } from './cleanup.js';
 import { linksFor } from './links.js';
 import { LOOKS as MOODS } from './look-presets.js';
@@ -914,11 +914,46 @@ function rehide(hidden) { for (let i = hidden.length - 2; i >= 0; i -= 2) hidden
 
 /* ---------- shared renderer + post chain ---------- */
 let R = null, broken = false, comp = null, P = {}, envTex = null, compKey = '', pmGen = null;
-// A warm-up compiles each material with shadows and without (a tier change flips them), and three keeps the LAST one it
+// An explicit warm-up can build both shadow variants. Three keeps the LAST one it
 // made as the material's program: it rebuilds a program when the lights change, not when the renderer's shadows are
 // switched. So the frame's own setting goes last, or a material can keep drawing with no sun shadows at all (seen with
 // bounce light or room reflections baking on WebGL: the sun shone through the walls).
 const WARM_SH = () => { const on = tier().shadow > 0; return [!on, on]; };
+// WebGLRenderer.compile(batch, camera, scene) takes lighting and fog from the real scene.
+// A flat traversal leaves parents intact and never collects a nested mesh's lights twice.
+// Only plain meshes with identical geometry, material and shadow state can share a visit.
+class WarmBatch extends Group {
+  constructor() { super(); this.parts = []; }
+  traverse(fn) { for (const part of this.parts) fn(part); }
+  traverseVisible() {} // lights are already collected from the target scene
+}
+function warmWebGL(view, r, shownOnly = false) {
+  const batch = new WarmBatch(), seen = new Set();
+  let shadows = false;
+  const visit = shownOnly ? 'traverseVisible' : 'traverse';
+  view.scene[visit](o => {
+    if (o.isLight && o.visible && o.castShadow && o.layers.test(view.cam.layers)) shadows = true;
+    if (!(o.isMesh || o.isPoints || o.isLine || o.isSprite)) return;
+    if (o.constructor === Mesh && !Array.isArray(o.material) && !o.morphTargetInfluences) {
+      const key = o.geometry.id + ':' + o.material.id + ':' + o.receiveShadow;
+      if (seen.has(key)) return;
+      seen.add(key);
+    }
+    batch.parts.push(o);
+  });
+  // With no shadow light both settings produce exactly the same program.
+  // applyTier only changes the shadow tier between rounds. For a round under
+  // cover, compile its actual program now and revisit it if the tier flips.
+  // Keep both variants for explicit warm-ups outside that path.
+  const on = tier().shadow > 0;
+  const gated = getready.warming || view.warmShadow != null;
+  const variants = shadows && !gated ? WARM_SH() : [on];
+  for (const sh of variants) { r.shadowMap.enabled = sh; r.compile(batch, view.cam, view.scene); }
+  // fadeAhead already prepares transitions for visible models one at a time
+  // once the opening frames have settled. Keep those twins off this path.
+  if (!shownOnly && HD.hold !== false && HD.lodFade !== false) view.warmFade(r, variants);
+  if (gated) view.warmShadow = on;
+}
 function renderer() {
   if (R || broken) return R;
   try {
@@ -928,7 +963,6 @@ function renderer() {
     R.toneMapping = ACESFilmicToneMapping; R.toneMappingExposure = 1;
     R.shadowMap.enabled = true; R.shadowMap.type = PCFShadowMap; R.shadowMap.autoUpdate = false;   // redrawn only when something moved
     splitShadowsGL(R);
-    const pm = new PMREMGenerator(R); envTex = pm.fromScene(new RoomEnvironment(), .04).texture; pm.dispose();
   } catch (e) { broken = true; R = null; }
   return R;
 }
@@ -1057,8 +1091,17 @@ function shadowTiles(l, ops) {
 export const hasHD = () => !!renderer();
 /** The shared WebGL renderer, for kit bakes (outdoors impostor()); null without 3D. */
 export const bakeRenderer = () => renderer();
+// A sky or a custom reflection scene can supply the entire environment. Only bake
+// the fallback when a view actually needs it. PMREM already filters each roughness.
+function studioGL() {
+  if (envTex || !renderer()) return envTex;
+  const room = new RoomEnvironment(), pm = new PMREMGenerator(R);
+  try { envTex = pm.fromScene(room).texture; }
+  finally { pm.dispose(); room.dispose(); }
+  return envTex;
+}
 /** The studio reflections for lighting a thing drawn off screen (gs.models.icon): the bake renderer's, or a WebGPU renderer's (G: gpu.js webgpu()). */
-export const bakeEnv = (G = null) => G ? gpuEnv(G) : (renderer(), envTex);
+export const bakeEnv = (G = null) => G ? gpuEnv(G) : studioGL();
 
 // The final pass: bloom, tone mapping, sRGB and the colour grade in one full-screen pass (they used
 // to be four: bloom blend, output, grade, plus bloom's own full-size copy). The grade is a vignette,
@@ -1173,7 +1216,7 @@ ${ShaderChunk.tonemapping_pars_fragment}
       float l = dot(col, vec3(.2126, .7152, .0722));
       col = max(mix(vec3(l), col, sat), 0.);
       col = pow(col / .18 + 1e-5, vec3(con)) * .18;
-      col *= mix(lo, hi, smoothstep(.15, .85, clamp(log2(l / .18 + 1e-4) * .16 + .5, 0., 1.)));
+      col *= mix(lo, hi, smoothstep(.15, .85, clamp(log2(max(l, 0.) / .18 + 1e-4) * .16 + .5, 0., 1.)));
     }
     // hurt and low on health, the colour drains (v.hit, v.health)
     col = mix(col, vec3(dot(col, vec3(.2126, .7152, .0722))), clamp(pain * .5 + low * .65, 0., .9));
@@ -1183,7 +1226,7 @@ ${ShaderChunk.tonemapping_pars_fragment}
       vec3 s0 = texture2D(tDiffuse, sunUV).rgb + texture2D(tDiffuse, sunUV + vec2(.006, 0.)).rgb + texture2D(tDiffuse, sunUV - vec2(.006, 0.)).rgb + texture2D(tDiffuse, sunUV + vec2(0., .008)).rgb + texture2D(tDiffuse, sunUV - vec2(0., .008)).rgb;
       float seen = smoothstep(1.5, 6., dot(s0, vec3(.2126, .7152, .0722)) * .2);
       vec2 q = (vUv - sunUV) * vec2(aspect, 1.), g1 = (vUv - (.5 - (sunUV - .5) * .55)) * vec2(aspect, 1.), g2 = (vUv - (.5 - (sunUV - .5) * 1.3)) * vec2(aspect, 1.);
-      float gl = exp(-dot(q, q) * 14.) * .5 + exp(-length(q) * 6.) * .22 + smoothstep(.06, .045, length(g1)) * .05 + smoothstep(.1, .08, length(g2)) * .035;
+      float gl = exp(-dot(q, q) * 14.) * .5 + exp(-length(q) * 6.) * .22 + (1. - smoothstep(.045, .06, length(g1))) * .05 + (1. - smoothstep(.08, .1, length(g2))) * .035;
       col += sunCol * gl * glare * seen;
     }
 ` },
@@ -1201,8 +1244,8 @@ ${ShaderChunk.tonemapping_pars_fragment}
 ` },
   { name: 'vignette', what: 'vignette (closing in with a heartbeat when low on health, and a little when aiming)', glsl: `    col *= max(0., 1. - (vig + low * (.38 + .22 * beat) + aimK * .2) * smoothstep(.12, .62, r2 * 1.6));
 ` },
-  { name: 'grain', what: 'film grain (v.film: following the brightness, in clumps, a touch of colour) and the film\'s flicker', glsl: `    col *= 1. + (h(vec2(t * 3.1, 1.7)) - .5) * flick;
-    { vec2 gp = gSize > 1. ? floor(vUv / px / gSize) + .5 : vUv / px;
+  { name: 'grain', what: 'film grain (v.film: following the brightness, in clumps, a touch of colour) and the film\'s flicker', glsl: `    if (flick != 0.) col *= 1. + (h(vec2(t * 3.1, 1.7)) - .5) * flick;
+    if (grain > 0.) { vec2 gp = gSize > 1. ? floor(vUv / px / gSize) + .5 : vUv / px;
       float gl = clamp(dot(col, vec3(.2126, .7152, .0722)), 0., 1.), ga = grain * mix(1., .45 + 3.4 * gl * (1. - gl), gLum);
       vec3 g = vec3(h(gp + t) - .5);
       if (gCol > 0.) g = mix(g, vec3(h(gp + t + 17.3), h(gp + t + 41.7), h(gp + t + 71.1)) - .5, gCol);
@@ -2610,7 +2653,16 @@ export class HDView {
     this.details = null; own(this);   // (cluster detail's twins hold index lists on the graphics chip: free() lets them go when the card leaves the feed)
   }
   /** Called when the card leaves the feed (cleanup.js): lets go of what this view holds on the graphics chip for cluster detail. */
-  free() { this._mirGpu?.dispose(); this._mirGpu = null; this._mirRT?.dispose(); this._mirRT = null; MIRROR.on = 0; detailDropAll(this); this.bounceGrid(null, null); this._tracer?.dispose(); this._tracer = null; this._far?.dispose(); this._far = null; this._field?.dispose(); this._field = null; this._fieldOn = this._fieldWant = false; this._fieldTr?.dispose(); this._fieldTr = null; }
+  free() {
+    // Only actual card disposal ends a generation. release() can move a board into AR, and even
+    // a freed view can be drawn again before the previous renderer queue finishes.
+    this._shaderEpoch = (this._shaderEpoch || 0) + 1;
+    LIVE.delete(this); // A freed view must not count towards the next card’s loading gate.
+    this._drawR?.gsNoWait?.cancel(this);
+    if (this.shAhead) { this.shAhead.list.length = 0; this.shAhead.all?.ok(); }
+    this.newRenderer(); this.ready = false; this.preparing = null;
+    this._mirGpu?.dispose(); this._mirGpu = null; this._mirRT?.dispose(); this._mirRT = null; MIRROR.on = 0; detailDropAll(this); this.bounceGrid(null, null); this._tracer?.dispose(); this._tracer = null; this._far?.dispose(); this._far = null; this._field?.dispose(); this._field = null; this._fieldOn = this._fieldWant = false; this._fieldTr?.dispose(); this._fieldTr = null;
+  }
   /**
    * Outdoor air for every lit material in the scene: haze (how thick the air is: .001 is about 1 km of
    * view), colour (far away fades to it) and sunColour (towards the sun), mist (thickness at mistY,
@@ -2942,6 +2994,9 @@ export class HDView {
     }
     eachShown(this.scene, o => {
       if (!(o.isMesh || o.isPoints || o.isLine || o.isSprite) || !o.material || !(o.layers.mask & 1)) return;
+      // Match the initial scan above. Empty instance pools draw nothing.
+      // A pool entering the scene later still gets its normal shader check.
+      if (o.isInstancedMesh && o.count === 0 && o.instanceMatrix?.count) return;
       const k = shaderKey(o);
       if (seen.has(k)) return;
       if (o.userData.noHold) return;
@@ -2992,18 +3047,18 @@ export class HDView {
       A.list.reverse(); A.list.sort((a, b) => far.get(b) - far.get(a));   // (taken from the end: the nearest first, and a tie in the scene's order)
     }
     if (all && !A.all) { let ok; A.all = new Promise(res => { ok = res; }); A.all.ok = ok; }
-    const fin = () => { A.busy = false; if (!A.list.length && A.all) { const p = A.all; A.all = null; p.ok(); } };
+    const fin = () => { A.busy = false; if ((this.shAhead !== A || !A.list.length) && A.all) { const p = A.all; A.all = null; p.ok(); } };
     const seen = this.shSeen ||= new Set(), key = A.key;
     const step = () => {
       for (;;) {
-        if (A.key !== key || A.r !== r || !A.list.length || (!A.all && A.spent > AHEAD_MS)) return fin();   // (the rest next frame)
+        if (this.shAhead !== A || A.key !== key || A.r !== r || !A.list.length || (!A.all && A.spent > AHEAD_MS)) return fin();   // (the rest next frame)
         const o = A.list.pop();
         if (!aheadFits(o) || !inScene(o, this.scene)) continue;
         const k = shaderKey(o);
         if (A.done.has(k)) continue;
         A.done.add(k); A.n++;
         const timed = go => { const t = performance.now(); try { return inReach(o, go); } finally { A.spent += performance.now() - t; } };
-        const next = () => { seen.add(shaderKey(o)); step(); };
+        const next = result => { if (this.shAhead === A && result !== CANCELLED) seen.add(shaderKey(o)); step(); };
         compileGPU(r, o, this.cam, this.scene, timed, this).then(next, step);
         return;
       }
@@ -3019,7 +3074,7 @@ export class HDView {
   newRenderer() {
     if (this.held) { for (const o of this.held.keys()) o.layers.mask = (o.layers.mask | 1) & ~(1 << HOLD_LAYER); this.held.clear(); }
     this.shJobs?.clear(); this._fadeFrames = 0; this.shSeen?.clear(); this.shAhead = null; this.shPre = null; this.envKeys = null;
-    this.holdBase = false; this.warmed = false; this.aheadAgain = true; this._nwSeen = false;
+    this.holdBase = false; this.warmed = false; this.warmShadow = null; this.aheadAgain = true; this._nwSeen = false;
   }
   /**
    * The shadow maps' shaders, ahead (WebGPU). A thing's shadow is drawn with a shader of its own (three's shadow
@@ -3063,7 +3118,7 @@ export class HDView {
     // are (nowait.js), not in the frame: drawn as three does, each was 2 to 31 ms on the build machine in the AR games where
     // things come in mid-round, Floor Golf's worst 31. Under the loading screen (all), at once, as before)
     const nw = !all && (HD.noWait ?? HD.hold !== false) && r.gsNoWait;
-    if (nw) nw.begin(true);
+    if (nw) nw.begin(true, this);
     try { for (const l of lights) ops.pre(l, PRE_BIT); }
     finally {
       if (nw) nw.end(true);
@@ -3333,7 +3388,7 @@ export class HDView {
       if (G) { if (this._gpuEnvN !== S.n || this._gpuEnvR !== G.r) this.gpuEnvBake(G); else this.env = S.tex = this._gpuEnvRT.texture; }   // (made again on a new renderer: a lost device's pictures are gone)
       else if (this._glEnvN !== S.n) this.glEnvBake(); else this.env = S.tex = this.envRT.texture;
     }
-    return G ? (this.envSrc ? this.env : gpuEnv(G)) : this.env || envTex;
+    return G ? (this.envSrc ? this.env : gpuEnv(G)) : this.env || studioGL();
   }
   // the kit's air goes into every material before it first draws
   patchAir(all = false) { if (!this._air) return; if (all) this.scene.traverse(airOf); else this.scene.traverseVisible(airOf); }
@@ -3688,24 +3743,30 @@ export class HDView {
     if (G) { gpuSwap(this, G); this.warmed = true; try { this.envMaker?.(); } catch (e) { /* the studio reflections stay */ } this.scene.environment = this.envFor(G); this.aheadAgain = true; compileGPU(G.r, this.scene, this.cam, null, null, this).catch(buildFailed); return; }   // (hidden things: buildAhead, from the next frame)
     if (gpuMending()) return;   // (a lost graphics chip being made again: warmed for the new one later, not on WebGL now)
     const r = renderer(); if (!r) return; this.warmed = true; gpuSwap(this, null);
+    // Large worlds can defer hidden props to holdNew. Never mark those programs
+    // as built, and keep an explicit warm() outside the loading cover exhaustive.
+    const shownOnly = this.warmVisibleFirst && getready.warming && HD.hold !== false && !extra.length;
+    if (shownOnly) this.holdBase = false;
     const hidden = [], tmp = [];
-    unhide(this.scene, hidden);
+    if (!shownOnly) unhide(this.scene, hidden);
     for (const m of extra) { const ms = new Mesh(new BoxGeometry(.01, .01, .01), m); this.scene.add(ms); tmp.push(ms); }
     this.patchAir(true); this.airUniforms();
     try { this.envMaker?.(); } catch (e) { /* the studio reflections stay */ }
     this.scene.environment = this.envFor(null);
     const was = r.shadowMap.enabled;
-    this.inPicture(r, () => { try { for (const sh of WARM_SH()) { r.shadowMap.enabled = sh; r.compile(this.scene, this.cam); } if (HD.hold !== false && HD.lodFade !== false) this.warmFade(r, WARM_SH()); } catch (e) { /* compile is only a warm-up */ } });
+    this.inPicture(r, () => { try { warmWebGL(this, r, shownOnly); } catch (e) { /* compile is only a warm-up */ } });
     r.shadowMap.enabled = was;
     rehide(hidden); for (const ms of tmp) { this.scene.remove(ms); ms.geometry.dispose(); }
   }
-  // WebGL: the shaders of what is in the scene now, hidden things too, with and without shadows (what warmOn
+  // WebGL: the shaders of what is in the scene now, hidden things too, with the same settings (what warmOn
   // does, without making the reflections again): for things made after the first warm-up
   warmNew(r) {
-    const hidden = []; unhide(this.scene, hidden);
+    const shownOnly = this.warmVisibleFirst && getready.warming && HD.hold !== false;
+    const hidden = [];
+    if (!shownOnly) unhide(this.scene, hidden);
     this.patchAir(true);
     const was = r.shadowMap.enabled;
-    this.inPicture(r, () => { try { for (const sh of WARM_SH()) { r.shadowMap.enabled = sh; r.compile(this.scene, this.cam); } if (HD.hold !== false && HD.lodFade !== false) this.warmFade(r, WARM_SH()); } catch (e) { /* only a warm-up */ } });
+    this.inPicture(r, () => { try { warmWebGL(this, r, shownOnly); } catch (e) { /* only a warm-up */ } });
     r.shadowMap.enabled = was;
     rehide(hidden);
   }
@@ -3718,11 +3779,15 @@ export class HDView {
       swaps.push(m, m.material, tw, k);
     });
     if (!swaps.length) return;
-    for (let i = 0; i < swaps.length; i += 4) swaps[i].material = swaps[i + 2];
+    const batch = new WarmBatch();
+    for (let i = 0; i < swaps.length; i += 4) {
+      swaps[i].material = swaps[i + 2];
+      batch.parts.push(swaps[i]);
+    }
     try {
       for (const sh of shList) {
         r.shadowMap.enabled = sh;
-        if (jobs) jobs.push(r.compileAsync(this.scene, this.cam)); else r.compile(this.scene, this.cam);
+        if (jobs) jobs.push(r.compileAsync(batch, this.cam, this.scene)); else r.compile(batch, this.cam, this.scene);
       }
       for (let i = 0; i < swaps.length; i += 4) seen.add(swaps[i + 3]);
     } catch (_) { /* warm-up only */ } finally {
@@ -3754,17 +3819,20 @@ export class HDView {
    * everything on the next frame, all at once).
    */
   precompile() {
-    const G = gpuFor(this);
+    const G = gpuFor(this), epoch = this._shaderEpoch;
+    const current = () => this._shaderEpoch === epoch;
     // (a lost graphics chip being made again: built for the new one once it is there. On WebGL meanwhile every shader of
     // the scene was built for a renderer the view would not draw with)
-    if (!G && gpuMending()) return gpuMending().then(() => this.precompile());
+    if (!G && gpuMending()) return gpuMending().then(() => current() ? this.precompile() : null);
     if (G) {
       gpuSwap(this, G); this.scene.environment = this.envFor(G); this.warmed = true;
       // (the hidden things too, before it says it is ready, once the view has drawn a frame of the game: before that the
       // picture its shaders are for is not known, and they are built over the first frames instead, buildAhead)
       const ch = this._gpuChain?.r === G.r && this._gpuChain.sp ? this._gpuChain : null;
       this.aheadAgain = true;
-      return compileGPU(G.r, this.scene, this.cam, null, null, this).catch(buildFailed).then(() => ch && this._gpuChain === ch ? this.buildAhead(G.r, ch, true) : null).catch(() => {}).then(() => { this.ready = true; this.holdBase = 'all'; });
+      return compileGPU(G.r, this.scene, this.cam, null, null, this).catch(buildFailed)
+        .then(() => current() && ch && this._gpuChain === ch ? this.buildAhead(G.r, ch, true) : null)
+        .catch(() => {}).then(() => { if (current()) { this.ready = true; this.holdBase = 'all'; } });
     }
     const r = renderer(); if (!r) return Promise.resolve();
     gpuSwap(this, null);
@@ -3784,8 +3852,8 @@ export class HDView {
     const texs = new Set();
     this.scene.traverse(o => { for (const m of [o.material].flat()) if (m) for (const k in m) if (m[k]?.isTexture) texs.add(m[k]); });
     return Promise.all(jobs).catch(() => {}).then(async () => {
-      for (const t of texs) { try { r.initTexture(t); } catch (_) { /* uploads on first use instead */ } await idle(); }
-      this.ready = true; this.holdBase = 'all';
+      for (const t of texs) { if (!current()) return; try { r.initTexture(t); } catch (_) { /* uploads on first use instead */ } await idle(); }
+      if (current()) { this.ready = true; this.holdBase = 'all'; }
     });
   }
   /** Called when the quality tier changes: let the game switch shadows on lights it owns. */
@@ -3988,6 +4056,11 @@ export class HDView {
     if (this.probes.length > 1) this.blendProbes();
     // (built for the screen, not the chain's own picture: a pipeline built for that picture also bound it to read, which WebGPU refuses)
     const first = !this._nwSeen; if (!baking && !off) this._nwSeen = true;   // (the view's first frame, or the first with a new renderer: what's there draws at once, below)
+    // During progressive startup the frame queue already builds every visible
+    // draw, including scenery added after frame one. Let it batch those draws
+    // instead of compiling each new material serially through holdNew too.
+    if (!baking && !off && this.warmVisibleFirst && getready.warming && HD.hold !== false &&
+        HD.noWait !== false && r.gsNoWait && !this.held?.size && !this.shJobs?.size) this.holdBase = false;
     this.holdNew(r, baking || off, now);
     // (the frame lab's CPU by part, prof.js: each piece of the frame on its own while the lab is open)
     const pm = PROF.on ? mark() : -1;
@@ -4038,7 +4111,7 @@ export class HDView {
     // in play (Domino Run, Floor Golf, Laser Mirrors, Treasure Drop). Put off as the scene pass's are (nowait.js): that
     // thing's contact shadow comes a frame or a few later)
     const nwc = !baking && !off && !first && (HD.noWait ?? HD.hold !== false) && r.gsNoWait;
-    if (nwc && this.contacts.length) nwc.begin(true);
+    if (nwc && this.contacts.length) nwc.begin(true, this);
     try { for (const cs of this.contacts) { const tw = cs.gpuTwin?.r === r ? cs.gpuTwin : (cs.gpuTwin = { r, ...G.fx.gpuContact(cs) }); tw.update(r, this.scene, T.contact); } } finally { if (nwc && this.contacts.length) nwc.end(true); }
     if (pm >= 0) leave(pm);
     // (WebGPU multisamples 4 times a pixel or not at all: three draws a tier's 2 as 1. So there 2 is none, and the finishing pass's own edge
@@ -4188,9 +4261,15 @@ export class HDView {
     // (a shader put off from a frame (nowait.js) and built since: the shadow maps it was left out of are drawn again)
     // (as holdNew: not on the view's first frame, and not with the hold off (HD.hold = false: the test pages that draw a
     // few frames and take the picture, each built in its frame), unless HD.noWait says so)
-    const nwq = r.gsNoWait, nw = !baking && !off && !first && (HD.noWait ?? HD.hold !== false) && nwq;
-    if (nwq && nwq.done !== this._nwDone) { if (this._nwDone !== undefined) this.shadowsDirty(); this._nwDone = nwq.done; }
-    if (nw) nw.begin();   // (from here to the end of the scene pass no shader is built in the frame: nowait.js)
+    // Under a cover, visible-first games can use the asynchronous queue from
+    // frame one. Its pending draws count as hard waits, including shadow maps.
+    const opening = this.warmVisibleFirst && getready.warming && HD.hold !== false;
+    const nwq = r.gsNoWait, nw = !baking && !off && (!first || opening) && (HD.noWait ?? HD.hold !== false) && nwq;
+    if (nwq) nwq.opening = !!opening;
+    // During covered loading, redraw missing casters together once the batch
+    // drains. Rebuilding the entire map after each shader stalls the queue.
+    if (nwq && (!opening || !nwq.pending || this._nwDone === undefined) && nwq.done !== this._nwDone) { if (this._nwDone !== undefined) this.shadowsDirty(); this._nwDone = nwq.done; }
+    if (nw) nw.begin(false, this);   // (from here to the end of the scene pass no shader is built in the frame: nowait.js)
     try {
     if (T.shadow > 0) {
       if (pm >= 0) enter('3D: shadows');
@@ -4209,7 +4288,7 @@ export class HDView {
       // (the shadow shaders of what these maps have not drawn yet: shadowAhead, after the scene pass below, once this frame's uniforms are set)
       // (a view first drawn once a round is under way, as a game that makes its view again for the next round does, has its
       // shadow shaders put off like the rest, a few a frame: all at once there was Floor Golf's 13 ms frame on the build machine)
-      if (!baking && !off && HD.hold !== false) shAhead = getready.warming || (!this.warmed && !speed.playing());
+      if (!opening && !baking && !off && HD.hold !== false) shAhead = getready.warming || (!this.warmed && !speed.playing());
     }
     // the lamps' slots that are due, a few a frame (lamps.js finish), and each lamp's numbers for the lights node
     if (LP?.gpu) {
@@ -4265,10 +4344,10 @@ export class HDView {
     if (pm >= 0) enter('3D: drawing');
     fadeOn(this, G, r, !!s2, baking || off);   // (things changing detail level: drawn dithered, lod-fade.js)
     sendEarly('before the scene');   // (skinning, compute, the kit's shadow maps and the sky's pictures go to the chip now, to be drawn while the scene is encoded: submit.js)
-    if (nw) nw.begin();
+    if (nw) nw.begin(false, this);
     try { ch.render(o); HD.info.spread = ch.spread ? ch.spread.trim() : ''; HD.info.shared = ch.shared || 0; HD.info.cascades = ch.giN?.isCascades ? ch.giN.info : null; } finally { showAll(this); if (farOn) this._far.back(); lodBack(this); fadeBack(this); G.fx.mipScale(1); for (const e of empty) e.visible = true; if (s2) o.s2.end(this.cam); if (nw) { nw.end(); noWaitFrame(r); } if (pm >= 0) leave(pm); }
     if (pm >= 0) enter('3D: shaders ahead');
-    if (!baking && !off && HD.hold !== false) { this.envCheck(r); this.buildAhead(r, ch); }
+    if (!baking && !off && HD.hold !== false) { this.envCheck(r); if (!opening) this.buildAhead(r, ch); }
     if (pm >= 0) leave(pm);
     // (drawn after the scene pass: a look's per-frame colours (live uniforms) have no value until the pass has run once, and three reads them as it draws a shadow)
     if (shAhead !== null) { if (pm >= 0) enter('3D: shadows ahead'); this.shadowAhead(r, G, shAhead); if (pm >= 0) leave(pm); }
@@ -4558,6 +4637,12 @@ export class HDView {
       P.final.needsSwap = up || !!s2;   // the final pass writes into the next buffer only when SGSR reads it
       for (let i = 0; i < ex.length; i++) { const p = ex[i]; if (p.cw !== pw || p.ch !== ph) { p.setSize(pw, ph); p.cw = pw; p.ch = ph; } }
     }
+    // Fade twins use the same shadow setting as their source. Forget their old
+    // keys on a switch so hidden models and their transitions are both ready.
+    if (!off && this.warmShadow != null && this.warmShadow !== (T.shadow > 0)) {
+      this.shSeen?.clear();
+      this.warmed = false;
+    }
     if (!this.warmed && !off) { this.warmOn(null); this.warmCount = countAll(this.scene); }
     // under the loading screen (getready.js) the round's first update() runs after the first frames: what it made
     // (a hidden marker, a burst's particles) is warmed too, as the WebGPU path's buildAhead does, or its shader is
@@ -4686,9 +4771,17 @@ function inReach(o, go) {
 // r.gsBuilding: builds waiting their turn or running on this renderer (a loading screen waits for none).
 // (said, not swallowed: a build that fails leaves its shaders to be made in the frames, which looks like nothing but a stutter)
 const buildFailed = e => { console.warn('3D: a background shader build failed', e); };
+const CANCELLED = Symbol('view freed');
 function compileGPU(r, o, cam, scene, around = null, view = null) {
+  const epoch = view?._shaderEpoch;
   // (a build that waited its turn on a renderer whose graphics chip has since been lost, gpu.js: nothing to build it on)
-  const go = () => { if (r._isDeviceLost) return; hideSets(o); return forPass(r, view, () => r.compileAsync(o, cam, scene)); }, p = (r.gsCompiling || Promise.resolve()).then(() => around ? around(go) : go());
+  const go = () => { hideSets(o); return forPass(r, view, () => r.compileAsync(o, cam, scene)); };
+  const p = (r.gsCompiling || Promise.resolve()).then(async () => {
+    if (r._isDeviceLost || view?._shaderEpoch !== epoch) return CANCELLED;
+    // Let three restore its own state on an in-flight build. Its result cannot mark a reused view ready.
+    await (around ? around(go) : go());
+    if (view?._shaderEpoch !== epoch) return CANCELLED;
+  });
   const done = () => { r.gsBuilding--; };
   r.gsBuilding = (r.gsBuilding || 0) + 1; p.then(done, done);
   r.gsCompiling = p.catch(() => {});
@@ -4871,14 +4964,18 @@ function swapOne(o, scene, G, cam, seen, air, view) {
       let use = tw.m;
       if (near && cam && !o.isInstancedMesh && HD.closeUp !== false && closeTo(o, CW.setFromMatrixPosition(cam.matrixWorld), tw.m.userData.gsNearDist)) {
         const k = shaderKeyAs(o, near);   // (a shader for each kind of mesh the material is on)
-        if (tw.built.has(k)) { use = near; seen?.add(k); }
+        // The opening frame queue can compile the close material directly
+        // for visible meshes. Avoid building both variants in series.
+        if (view?.warmVisibleFirst && (getready.warming || o.material === near) && G.r.gsNoWait && HD.hold !== false && HD.noWait !== false) {
+          use = near;
+        } else if (tw.built.has(k)) { use = near; seen?.add(k); }
         else if (!tw.building.has(k) && !nearBusy.has(G.r)) {
           // one close-up build at a time per renderer: many at once can stall the graphics chip (and a
           // phone's frame) while they all compile; a build that never settles frees the queue after 4 s
           tw.building.add(k); nearBusy.add(G.r);
           const done = () => { nearBusy.delete(G.r); clearTimeout(cap); }, cap = setTimeout(done, 4000);
           const withNear = go => { const keep = o.material; o.material = near; try { return inReach(o, go); } finally { o.material = keep; } };
-          compileGPU(G.r, o, cam, scene, withNear, view).then(() => { tw.built.add(k); done(); }, done);   // (a build that fails: it stays far)
+          compileGPU(G.r, o, cam, scene, withNear, view).then(result => { if (result === CANCELLED) tw.building.delete(k); else tw.built.add(k); done(); }, done);   // (a build that fails: it stays far)
         }
       }
       o.material = use;
@@ -5022,7 +5119,10 @@ function stillComing() {
   if (gpuMending()) return { hard: 1, soft: 0, what: 'Graphics' };   // (a lost graphics chip being made again: gpu.js)
   const now = performance.now(); let hard = 0, soft = 0, ahead = 0;
   for (const v of LIVE) {
-    if (now - v.drawnAt > 1000) continue;
+    // drawnAt marks the start of a draw. A software frame can itself last
+    // over a second. Keep the current warm-up view until its shader holds
+    // clear, while still ageing out older cards and auxiliary views.
+    if (now - v.drawnAt > 1000 && !(getready.warming && v === lastView)) continue;
     const here = (v.held?.size || 0) + (v.shJobs?.size || 0);
     hard += here; if (v.shadersLeft > here) ahead++;
     if (HD.detail !== false && v.detailPending()) soft++;
@@ -5212,6 +5312,9 @@ function fadeReady(v, G, r, per) {
   // one build at a time for each renderer, in the background: o as it will be drawn (with mats, its twins, if given;
   // shown, on the camera's layer, and an empty list of copies given one), into the picture the scene is drawn into
   const build = (o, k, mats) => {
+    // No transitions are visible behind the cover. The visible levels
+    // remain drawn while their dither variants wait for live frames.
+    if (G && v.warmVisibleFirst && getready.warming) return;
     if (jobs.has(k) || fadeBusy.has(r) || v.shJobs?.has(k)) return;   // (v.shJobs: holdNew is building it)
     // (the view's own shaders first: builds wait their turn on a renderer, and things new on screen are held back until
     // theirs are built, so a twin built in a view's first frames, or while the view builds, kept the whole view's copies
@@ -5224,7 +5327,7 @@ function fadeReady(v, G, r, per) {
     const forPic = go => { const rt0 = r.getRenderTarget(); try { r.setRenderTarget(v._holdRT ?? null); return go(); } finally { r.setRenderTarget(rt0); } };
     try {
       const p = G ? compileGPU(r, o, v.cam, v.scene, swap, v) : Promise.resolve(swap(() => forPic(() => r.compileAsync(o, v.cam, v.scene))));
-      p.then(() => done(true), () => done(false));
+      p.then(result => done(result !== CANCELLED), () => done(false));
     } catch (e) { done(false); }
   };
   const SK = G?.fx.skinPool(r);
@@ -5537,7 +5640,7 @@ function detailDrop(v, e, never = false) {
   const o = e.o, D = v.details;
   D.map.delete(o); e.gone = true; if (e.kind === 'cut' && e.shown) v._shAgain = 3;
   if (never && !e.relief) NO_DETAIL.add(e.g);
-  for (const p of e.parts) if (p.twin) { p.twin.removeFromParent(); if (p.twin.isDetailMesh) p.twin.dispose(); else p.twin.geometry.dispose(); p.twin = null; }
+  for (const p of e.parts) if (p.twin) { retireDetail(p.twin, webgpu()?.r ?? v._gpuChain?.r); p.twin = null; }
   e.twin = null;
   if (o.layers.mask === BATCH_BIT) o.layers.mask = 1;
   if (o.userData.gsLod === null) o.userData.gsLod = undefined;   // (automatic LOD may have it again)

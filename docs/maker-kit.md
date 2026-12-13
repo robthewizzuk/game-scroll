@@ -4204,6 +4204,11 @@ update(dt) { sea.update(dt, view.cam.position); boat.position.y = sea.height(boa
 
 ## Weather that changes the world
 
+Use `groundBounce: { colour: '#b39d84', strength: .4 }` on `gs.sky.Sky` for daylight reflected from the ground.
+The tint follows the sun and clouds, fading out at night. With `light: false`, reset the ground colour
+before each call to `sky.bounceGround(view.hemi.groundColor)`. The effect reuses the hemisphere light.
+
+
 `const { Weather } = gs.sky;` (3D; the look is Next Gen.) Tell the weather what stands in it and the rain
 and snow no longer fall through roofs, and the world answers to them:
 

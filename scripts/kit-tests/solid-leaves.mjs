@@ -29,6 +29,20 @@ import assert from 'node:assert/strict';
     g.setIndex(spot ? [0, 1, 2, 0, 2, 3, 4, 5, 6] : [0, 1, 2, 0, 2, 3]); return g;
   };
   const g = solidCards(card(null), s), Pg = g.attributes.position, Ug = g.attributes.uv, Fg = g.attributes.lkFrond, Cg = g.attributes.color, Ng = g.attributes.normal;
+  // Matching UVs, different position, width and colour. Cutting the second
+  // card in a batch must match cutting it with an empty cache.
+  const other = card(null).scale(2, 1, 1).translate(3, 0, 0);
+  other.attributes.color.array.fill(.25);
+  const pair = card(null);
+  for (const [name, attr] of Object.entries(pair.attributes)) {
+    pair.setAttribute(name, new T.Float32BufferAttribute([...attr.array, ...other.attributes[name].array], attr.itemSize));
+  }
+  pair.setIndex([...pair.index.array, ...Array.from(other.index.array, i => i + 4)]);
+  const both = solidCards(pair, s), second = solidCards(other, s);
+  for (const [name, attr] of Object.entries(second.attributes)) {
+    assert.deepEqual(both.attributes[name].array.subarray(g.attributes[name].array.length), attr.array, name);
+  }
+  assert.deepEqual(Array.from(both.index.array.subarray(g.index.count), i => i - Pg.count), Array.from(second.index.array));
   let off = 0, area = 0, facing = 0;
   for (let i = 0; i < Pg.count; i++) off = Math.max(off, Math.abs(Pg.getX(i) - Ug.getX(i) * 2), Math.abs(Pg.getY(i) - Ug.getY(i) * 2), Math.abs(Pg.getZ(i)), Math.abs(Fg.getW(i) - Ug.getY(i)), Math.abs(Cg.getX(i) - .5), Math.abs(Ng.getZ(i) - 1));
   for (let t = 0; t < g.index.count; t += 3) { const [a, b, c] = [0, 1, 2].map(k => g.index.getX(t + k)), z = (Pg.getX(b) - Pg.getX(a)) * (Pg.getY(c) - Pg.getY(a)) - (Pg.getY(b) - Pg.getY(a)) * (Pg.getX(c) - Pg.getX(a)); area += z / 2; if (z > 0) facing++; }

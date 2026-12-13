@@ -6,6 +6,10 @@ Made-up cities: streets, lit buildings with rooms to walk into, traffic and peop
 
 `gs.city.Town(view, { seed, kind })` builds a `gs.town` plan in 3D (buildings `cottage`, `timberframe`, `keep`, `gs.models.fort` walls, towers and gate, windows and torches lit by the clock); see [gs.town](town.md).
 
+For a large city, call `City.prepareOpening(looks, ['beach'])` in `make()` before creating the view.
+Pass the opening cast and the starting district style. The kit prepares reusable street materials and cars
+while workers prepare the cast. With `view.warmVisibleFirst`, Metro prepares the remaining styles on approach.
+
 ## Coasts, climates and water
 
 - **Styles on the water.** `beach`: pastel art-deco hotels (neon on their parapets and shop fronts at night), a palm promenade, then sand from the promenade down into the surf with parasols, loungers, towels and lifeguard huts (`plan.beach`, `plan.spots.beach`). `marina`: towers on a quay with piers and berths: `plan.spots.slip` (where a boat lies, its `heading` facing out) and `plan.spots.dock` (the pier beside it, where a person steps aboard). `harbour` keeps its stone quay. `water: 'east'` (or `'north'`, `'west'`, `false`) and `shore: 'quay'|'beach'|'marina'` move or change any style's water.

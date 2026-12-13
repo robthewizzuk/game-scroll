@@ -732,7 +732,13 @@ export class Rig {
         this.stride.apply(dt, speed, G.g, G.gw, G.gw ? G.st / G.gw : 1, G.ph, G.len > 0 ? Math.min(2.6, Math.abs(speed) / (G.len * this.size) * pace) : 0);
       }
     }
-    if (this.follow?.things.length) { if (this.fine === false) this.follow.still(); else this.follow.swing(dt); }   // (what hangs swings close up only)
+    if (this.follow?.things.length) {
+      // The chase camera still sees coat and hem bones at the middle level.
+      // Hair and other small attachments are only simulated at close range.
+      if (this.fine !== false) this.follow.swing(dt);
+      else if (this.near && this.follow.clothAtDistance) this.follow.swing(dt, true);
+      else this.follow.still();
+    }
     if (this.breath) this.breath.step(dt, speed, this.fine !== false);   // breathing and soft flesh (gs.models.human's chest and belly)
     if (this.grime) this.grime.step(dt);   // how wet, muddy and dusty, and the bends its clothes crease at (gs.models.human's)
     if (this.face && this.fine !== false) this.face.step(dt, true);   // a live face (gs.models.human's): blinks, eyes, brows and mouth, close up only

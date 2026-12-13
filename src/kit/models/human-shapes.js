@@ -169,6 +169,32 @@ function sleeves(a, dx) {
   return S;
 }
 
+// Shape the layers together after binding so seams, buttons, and each level
+// of detail follow the same side seam. Leave the collar and wrists fixed.
+function tailor(p, a) {
+  const rib = a.top.kind === 'hoodie' && !a.jacket;
+  const structured = (a.jacket?.kind === 'denim' && a.top.kind === 'shirt') || (a.jacket?.kind === 'bomber' && a.top.kind === 'tee');
+  if (!rib && !structured && a.jacket?.kind !== 'leather') return;
+  const dx = .176 * (a.build.shoulders - 1), local = [0, 0], P = p.P;
+  for (let i = 0; i < P.length; i += 3) {
+    const x = P[i], y = P[i + 1], ax = abs(x);
+    if (y < 1 || y > 1.54) continue;
+    const side = Math.sign(x), rise = structured ? ss(1.12, 1.28, y) : ss(1, 1.09, y);
+    // A shallow curve through the side seams, releasing over the hip.
+    const waist = rise * ss(.065, .15, ax) * ss(.218, .176, ax) * bump(y, 1.125, .119);
+    P[i] -= side * .013 * waist * (1 - (a.build.belly || 0));
+    // Roll the outer cap down into the sleeve. Ease the sleeve in on both
+    // sides of its own centre line, keeping the elbow room to bend.
+    const [u, v] = armLocal(ax, y, dx, local);
+    const outer = ss(.145, .238, u - dx) * ss(.13, .19, ax - dx);
+    const slope = structured ? .018 * ss(.09, .24, ax - dx) : .012 * outer;
+    P[i + 1] -= slope * ss(1.34, 1.44, y);
+    const sleeve = rise * ss(1, 1.07, v) * ss(1.43, 1.36, v) * ss(.17, .218, ax - dx);
+    P[i] -= side * .12 * sleeve * (u - dx - .196);
+    P[i + 2] -= .09 * sleeve * (P[i + 2] + .008);
+  }
+}
+
 /** The trunk: torso, arms, hips, legs and feet, in what they wear (the hands are pieces of their own). */
 function trunk(a) {
   const { build: b, top, legs, feet, belt, web } = a, S = [], kind = top.kind, HP = b.hips, LM = b.limbs, nk = b.neck ?? 1;
@@ -266,8 +292,10 @@ function trunk(a) {
     S.jacketLine = { m: (x, y, z) => z < 0 ? 1e3 : abs(x) - xo(y) - .012, along: (x, y, z) => y, kind: 1, slots: ['jacket'], lo: [-.2, len - .01, -.02], hi: [.2, top0 + .03, .2] };
     // buttons down the left front (a man's, and a denim jacket's whoever wears it), pockets with flaps on the chest, a zip's teeth down both edges
     if (jk.buttons) for (let i = 0; i < (len < .85 ? 2 : 5); i++) { const y = len < .85 ? 1.02 + i * .1 : 1.0 + i * .085, xb = xo(y) + .017, p = Jt.at(xb / .13, y, ej * .1); stud(X, [xb, p[1], p[2] + .004], [sin(xb / .13), 0, cos(xb / .13)], .0075, .0035, 'button', { part: 'torso' }); }
-    if (jk.pockets) for (const s of [1, -1]) S.push(on(jacketT, { field: (x, y, z) => jacketT.field(x, y, z) - .0036, m: (x, y, z) => Math.max(abs(abs(x) - .1) - .055, abs(y - 1.3) - .052) * (s * x > 0 ? 1 : 1e3), out: .0036, lo: [s > 0 ? .03 : -.17, 1.24, 0], hi: [s > 0 ? .17 : -.03, 1.36, .25], slot: 'jacket', part: 'torso', stitch: true, blend: .002 }),
-      on(jacketT, { field: (x, y, z) => jacketT.field(x, y, z) - .0068, m: (x, y, z) => Math.max(abs(abs(x) - .1) - .058, abs(y - 1.338) - .02) * (s * x > 0 ? 1 : 1e3), out: .0068, lo: [s > 0 ? .03 : -.17, 1.31, 0], hi: [s > 0 ? .17 : -.03, 1.37, .25], slot: 'jacket', part: 'torso', stitch: true, blend: .0015 }));
+    // Anchor both pocket and flap inside the front panel. The old rectangles
+    // crossed the opening and put a strip of facing on the shirt below.
+    if (jk.pockets) for (const s of [1, -1]) S.push(on(jacketT, { field: (x, y, z) => jacketT.field(x, y, z) - .0036, m: (x, y, z) => Math.max(abs(abs(x) - .1) - .055, kind === 'shirt' ? xo(y) + .017 - s * x : -1, abs(y - 1.3) - .052), out: .0036, lo: [s > 0 ? .03 : -.17, 1.24, 0], hi: [s > 0 ? .17 : -.03, 1.36, .25], slot: 'jacket', part: 'torso', stitch: true, blend: .002 }),
+      on(jacketT, { field: (x, y, z) => jacketT.field(x, y, z) - .0068, m: (x, y, z) => Math.max(abs(abs(x) - .1) - .058, kind === 'shirt' ? xo(y) + .014 - s * x : -1, abs(y - 1.338) - .02), out: .0068, lo: [s > 0 ? .03 : -.17, 1.31, 0], hi: [s > 0 ? .17 : -.03, 1.37, .25], slot: 'jacket', part: 'torso', stitch: true, blend: .0015 }));
   }
   let K = T, skirtL = null;   // what hangs at the hips lies on: the tunic's skirt, or the trunk itself
   if (skirted) {
@@ -393,7 +421,12 @@ function trunk(a) {
   if (skirtL && !coatOf(a)) hang.hem = { at: [0, 1.0, 0], swing: .014, bounce: .0004, stiff: 70, damp: 7, most: .1 };
   // (a jacket's hem and a loose top's, below the waist: its two fronts and its back each hang from a bone of their own (COAT), swinging out as
   // the body starts, stops and turns, lifting and dropping a little with each step, and the back flaring out in a quick turn. Not into the body)
-  if (coatOf(a)) for (const [name, at, th] of COAT) hang[name] = { at, away: [sin(th), 0, cos(th)], swing: .055, bounce: .0022, stiff: 52, damp: 5.2, most: .32, down: .45, arm: [0, -.1, 0] };
+  if (coatOf(a)) {
+    // A ribbed sweatshirt holds against the hips, unlike an open jacket.
+    const spring = hood && !a.jacket ? { swing: .016, bounce: .0007, stiff: 85, damp: 10, most: .09 }
+      : { swing: .055, bounce: .0022, stiff: 52, damp: 5.2, most: .32 };
+    for (const [name, at, th] of COAT) hang[name] = { at, away: [sin(th), 0, cos(th)], ...spring, down: .45, arm: [0, -.1, 0] };
+  }
   if (ex.bag) { const th = -(PI - .8), p = sk.at(th, .93, .036), b = hung('bag', th, [p[0] * .9, p[1] + .1, p[2] * .9], { swing: .03, bounce: .0008, stiff: 110, damp: 9, most: .14 }); S.push({ box: [.2, .2, .075], round: .028, at: p, rot: [0, th, 0], slot: 'kit', part: 'gear', bone: b, lumpy: [.04, .004], blend: .006 }, { box: [.205, .085, .08], round: .025, at: [p[0], p[1] + .062, p[2]], rot: [0, th, 0], slot: 'kit', part: 'gear', bone: b, blend: .003 }); }
   if (ex.canteen) { const th = PI - .75, p = sk.at(th, .95, .032), b = hung('flask', th, [p[0] * .92, p[1] + .1, p[2] * .92], { swing: .036, bounce: .0006, stiff: 120, damp: 9, most: .16 }); S.push({ ball: [.056, .078, .037], at: p, rot: [0, th, 0], slot: 'flask', part: 'gear', bone: b, blend: .004 }, { rod: [[p[0], p[1] + .07, p[2]], [p[0], p[1] + .098, p[2]]], r: .017, round: .004, slot: 'steel', part: 'gear', bone: b, blend: .002 }); }
   if (ex.holster) { const th = ex.holster === 'left' ? .95 : -.95, p = sk.at(th, .985, .022), b = hung('holster', th, [p[0] * .94, p[1] + .07, p[2] * .94], { swing: .012, stiff: 160, damp: 12, most: .06 }); S.push({ box: [.075, .14, .04], round: .014, at: p, rot: [.1, th, .1], slot: 'holster', part: 'gear', bone: b, blend: .004 }, { box: [.078, .05, .044], round: .012, at: [p[0], p[1] + .05, p[2]], rot: [.1, th, .1], slot: 'holster', part: 'gear', bone: b, blend: .002 }); }
@@ -1011,6 +1044,13 @@ export function jobsFor(sp) {
   add('hand', { limbs: sp.build.limbs, grip: bit(sp.hands === 'grip'), gloves: bit(sp.gloves) });
   const hatA = hat && HATS.has(hat.kind) ? { kind: hat.kind, ridge: bit(hat.ridge !== false), strap: bit(hat.strap !== false) } : null;
   add('head', { face: sp.face, neck: sp.build.neck, hair: sp.hair ? sp.hairStyle : 'bald', ...(sp.face.real && sp.curl ? { curl: sp.curl } : {}), moustache: bit(sp.moustache), ...(sp.face.real && sp.beard ? { beard: sp.beard } : {}), ...(sp.face.real && sp.stubble ? { stubble: Math.round(sp.stubble * 20) / 20 } : {}), ...(sp.face.real && (sp.beard || sp.moustache) && greyOf(sp) ? { grey: greyOf(sp) } : {}), hat: hatA, foot: top.collar === false ? sp.build.shoulders : 0 });
+  // The groom is keyed by the exact head parameters. Keep those unchanged,
+  // but distinguish the cached worker output when single hairs are unused.
+  if (sp.hairStrands === false && sp.face.real && sp.hair && sp.hairStyle !== 'bald' && !hatA) {
+    const head = J[J.length - 1];
+    head.skipStrands = true;
+    head.key += ':no-strands';
+  }
   if (hatA) add('hat', hatA);
   if (sp.pack && PACKS.has(sp.pack.kind)) add('pack', { kind: sp.pack.kind });
   // armour: each piece a job of its own, shared by everyone of the same build in it (human-armour.js)
@@ -1031,10 +1071,10 @@ const NEAR = {
   trunk: { texel: .0035, coarse: .006, error: .004 }, collar: { texel: .002, coarse: .003, error: .003 },
   head: { texel: .0014, coarse: .0032, error: .0012, hairs: { browhair: .5, beardhair: .25, beardgrey: .25 }, lock: (x, y, z, s, rigid) => !(s === 'hair' || (s === 'skin' && (rigid || y < HC[1] - .135))) },
 };
-export function sculpt({ kind, a }) {
+export function sculpt({ kind, a, skipStrands }) {
   // (clothes are thinned close up as far as a millimetre and a bit of error lets them: what is finer than that, seams and stitching, the
   // weave and the grain, is in pictures, so flat cloth is a few big triangles, but for the creases at the joints. Each level after it is about a quarter of the one before)
-  if (kind === 'trunk') { const S = trunk(a), p = finish(S, { cell: .006, bones: trunkBones(a), extra: S.extra, creases: trunkCreases(a), keep: CLOTH, near: NEAR.trunk }); p.hang = S.hang; return p; }
+  if (kind === 'trunk') { const S = trunk(a), p = finish(S, { cell: .006, bones: trunkBones(a), extra: S.extra, creases: trunkCreases(a), keep: CLOTH, near: NEAR.trunk }); p.hang = S.hang; tailor(p, a); return p; }
   if (kind === 'collar') { const S = collar(a), p = finish(S, { cell: .003, bones: trunkBones(a), keep: [.15, .04, .01], err: [.001, .004, .02], blend: .004, extra: S.extra, near: NEAR.collar }); if (Object.keys(S.hang).length) p.hang = S.hang; return p; }
   if (kind === 'hand') return finish(hand(a), { cell: .0032, bones: handBones(a), keep: [.2, .035, .006], err: [.0006, .004, .02], blend: .004 });
   if (kind === 'head') {
@@ -1045,6 +1085,18 @@ export function sculpt({ kind, a }) {
     let lids = null;
     const p = finish(headOf(a, (hat && hat(a.hat).ghost) || []), { cell: .002, bones: headBonesOf(f, () => lids), keep: [.16, .023, .0036], err: [.0004, .004, .02], reach: .07, blend: .01, extra: eye, flesh: [.004, .013], near: NEAR.head,
       after: m => { const r = partLips(m, f), inside = mouthInside(r, f); lids = lidPlan(r, f); r.extra = [inside, ...(f.real ? eyeParts(r, f, { moustache: a.moustache, beard: a.beard, grey: a.grey || 0 }) : [])].filter(Boolean); return r; } });
+    // Ease the lower neck under the collar edge. The head and shirt have
+    // different grids and skin weights, so leave a few millimetres of room
+    // as the shoulders rise or the head turns. Keep the throat in place.
+    if (a.foot && f.real && a.neck > .9) for (let i = 0; i < p.n; i++) {
+      const j = 3 * i, x = p.P[j], y = p.P[j + 1], z = p.P[j + 2];
+      if (y > 1.555 || p.slots[p.slot[i]] !== 'skin') continue;
+      const edge = neckOpening(x, y, z);
+      const t = ss(-.016, .002, edge) * ss(1.555, 1.527, y);
+      p.P[j] -= .05 * x * t;
+      p.P[j + 1] -= .005 * t;
+      p.P[j + 2] -= .066 * (z + .018) * t;
+    }
     p.lid = lids.turn;   // (how far the upper lids turn to close, for human-face.js)
     // (a real face's hair: the strips laid over it close up, worked out here with the head, human-hair.js)
     // (and its strands, for WebGPU close up: human-strands.js. Curly and Afro hair take the short hair's strips on WebGL)
@@ -1053,8 +1105,10 @@ export function sculpt({ kind, a }) {
       const fem = f.soft > .5, groom = groomKept(JSON.stringify(a)), st = groom?.style === 'afro' ? null : hairStrips(p, { style: a.hair === 'afro' || a.hair === 'curly' ? 'short' : a.hair, fem, groom }); if (st) p.strips = st;   // (a grown Afro: none, its round is its body; its locks laid as strips stood out of it as spikes)
       if (groom?.hem) p.hem = groom.hem;   // (where its body ends and dissolves into its strands: human.js. Left at the end of a comment, it had never been set,
       // so long hair's body ended in one hard line, with its strands hanging under it in a lighter band)
-      const more = a.stubble || a.beard || a.moustache ? stubbleStrands(p, { face: f, amount: a.stubble || 0, beard: a.beard || 0, moustache: !!a.moustache }) : null;
-      const sd = hairStrands(p, { style: a.hair, fem, curl: a.curl || 0, groom, more }); if (sd) p.strands = sd;
+      if (!skipStrands) {
+        const more = a.stubble || a.beard || a.moustache ? stubbleStrands(p, { face: f, amount: a.stubble || 0, beard: a.beard || 0, moustache: !!a.moustache }) : null;
+        const sd = hairStrands(p, { style: a.hair, fem, curl: a.curl || 0, groom, more }); if (sd) p.strands = sd;
+      }
       if (groom) p.grown = groom.style;   // (its hair is grown: human.js colours its hairline and scalp for that)
       groomKeep(null, null);
     }

@@ -82,7 +82,8 @@ const SLOW = [
   { job: 'guards', part: 'guards', github: 'about 2 min', run: ['(cd workers/hearts && npm ci && npx wrangler d1 migrations apply game-scroll-hearts --local)', 'node scripts/mutants.mjs'] },
   { job: 'looks-3d', part: 'gpu3d', github: 'about 4 min', run: ['node scripts/close-up.cjs', 'PICK=dust node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu', 'PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu && PICK=bloom node scripts/look-compare.cjs save "$RUNNER_TEMP/look-gl"', 'PICK=limits node scripts/look-compare.cjs save "$RUNNER_TEMP/look" --webgpu'] },
   { job: 'generated', part: 'gen3d', github: 'about 8 min', run: ['node scripts/gen3d-model/look-check.cjs --base "origin/${BASE:-main}" --out "$RUNNER_TEMP/gen3d"', 'node scripts/gen3d-model/play.cjs --kept'] },
-  { job: 'gpu-recovery', part: 'gpu3d', github: 'about 5 min', run: ['npm run build:bundled', 'node scripts/gpu-loss.cjs gravity-grip bumper-bowl && node scripts/gpu-loss.cjs gravity-grip --when feed && node scripts/gpu-loss.cjs --when traced', 'node scripts/shader-replay.cjs paint-run bunker-breakout --runs 2', 'node scripts/texts-check.cjs bunker-breakout'] },
+  { job: 'gpu-recovery', part: 'gpu3d', github: 'about 5 min', run: ['npm run build:bundled', 'node scripts/gpu-loss.cjs gravity-grip bumper-bowl && node scripts/gpu-loss.cjs gravity-grip --when feed && node scripts/gpu-loss.cjs --when traced'] },
+  { job: 'gpu-cache', part: 'gpu3d', github: 'about 5 min', run: ['npm run build:bundled', 'node scripts/shader-replay.cjs paint-run bunker-breakout --runs 2', 'node scripts/texts-check.cjs bunker-breakout'] },
   { job: 'sgsr', part: 'sgsr-webgpu', github: '5 machines, 2 to 6 min each',
     run: ['still,camera-moves,box-moves', '=anti-aliasing,=anti-aliasing-still,textured-still', '=anti-aliasing-box,textured-camera', 'pane-moves,smoke-drifts,rain-falls', '=still,size-step,cut-,flash'].map(s => `node scripts/upscale-compare.cjs --webgpu --scenes '${s}'`),
     verify: ["node scripts/upscale-compare.cjs --webgpu --scenes '${{ matrix.scenes }}'", "scenes: 'still,camera-moves,box-moves'", "scenes: '=anti-aliasing,=anti-aliasing-still,textured-still'", "scenes: '=anti-aliasing-box,textured-camera'", "scenes: 'pane-moves,smoke-drifts,rain-falls'", "scenes: '=still,size-step,cut-,flash'"] },
@@ -94,7 +95,7 @@ const SLOW = [
   { job: 'share-link', part: 'share-link', github: 'about 3 min', run: ['node scripts/share-link.mjs', 'node scripts/web-test.mjs'] },
 ];
 // Jobs of the workflow that are not in SLOW, and why (for --verify).
-const OTHER_JOBS = { check: 'QUICK', plan: 'this file', play: 'the games, below', 'code-flags': 'the game check' };
+const OTHER_JOBS = { check: 'QUICK', plan: 'this file', play: 'the games, below', ar: 'AR room simulation, below', 'code-flags': 'the game check' };
 
 // ---- what changed -------------------------------------------------------------------------------------------------
 const argv = process.argv.slice(2), flag = n => argv.includes(n), value = n => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : null; };
@@ -172,7 +173,7 @@ if (P.shared.length) {
   const sweep = sample.filter(sweepable), streamed = P.parts.stream ? sample : P.games;
   if (sample.length) slow.unshift({ job: 'play', github: `${count(Math.min(3, Math.ceil(sample.length / 8)), 'machine')}, 3 to 6 min each`, why: `shared code changed, so ${count(picked.length, 'engine-heavy game')} that use it ${picked.length === 1 ? 'is' : 'are'} played`, run: ['npm run build:bundled', `node scripts/smoke.cjs ${sample.join(' ')}`, ...(streamed.length ? [`node scripts/stream-smoke.mjs ${streamed.join(' ')}`] : []), `node scripts/fold.cjs ${sample.join(' ')}`, ...(sweep.length ? [`node scripts/sweep.cjs ${sweep.join(' ')}`] : [])] });
 }
-if (P.ar) slow.push({ job: 'ar', github: 'in the play job', run: ['npm run build:bundled', 'node scripts/ar-floor.cjs'] });
+if (P.ar) slow.push({ job: 'ar', github: 'about 4 min', run: ['npm run build:bundled', 'node scripts/ar-floor.cjs'] });
 
 if (PLAN) {
   console.log(P.runs ? `\nhere (npm run check-changed):\n${QUICK.map(([n, cmd, mine]) => `  ${n.padEnd(18)} ${typeof mine === 'string' ? mine : cmd.replace(/"zz-template-\$s".*/, '(each style)')}`).join('\n')}${P.games.map(g => `\n  game ${g.padEnd(13)} node scripts/check.mjs ${g}`).join('')}` : '\nhere: the kit guides check only');

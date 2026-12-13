@@ -106,20 +106,4 @@ hears none; `onBeat(fn)`.
 
 ## In real games
 
-1 game uses it (`node scripts/examples.mjs gs.hear` lists them). The shortest:
-
-`src/games/forge.js` (Forge, ground, 793 lines):
-
-```js
-const { Keyboard } = gs.ui;
-const { Voice } = gs.hear;
-// …
-  const kb = new Keyboard({ enter: 'Forge', max: 60, suggest: text => suggest(text) });
-  const voice = new Voice({ free: true });
-// …
-      const typed = kb.next(); if (typed) queued = typed;   // (entered while the forge is busy: made when it is free)
-      const spoken = voice.listening || voice.available ? voice.next() : null; if (spoken) queued = spoken;
-// …
-      if (state === 'pick' && k.id !== 'shelf') { picks = null; go('wait'); }   // (speaking or drawing instead of picking)
-      if (k.id === 'mic') { if (voice.listening) voice.stop(); else voice.start(); }
-```
+No game uses `gs.hear` yet: the examples above are what there is.

@@ -10,7 +10,7 @@
 // crowned with light, or twins with a bridge between), boards lit on the taller roofs facing the city, and red lights on the
 // tallest tops for the aircraft, the masts' blinking. Each has random numbers of its own, so the blocks are where they were.
 // Kit use only: city.js makes it (City option far).
-import { BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, Group, LinearMipmapLinearFilter, Mesh, MeshStandardMaterial, NearestFilter, RepeatWrapping, SRGBColorSpace } from 'three';
+import { BufferGeometry, CanvasTexture, Color, DataTexture, Float32BufferAttribute, Group, LinearMipmapLinearFilter, Mesh, MeshStandardMaterial, NearestFilter, RepeatWrapping, SRGBColorSpace } from 'three';
 import { rng, makeNoise } from './math.js';
 import { Particles } from './hd3d.js';
 
@@ -27,9 +27,15 @@ const WHITE = new Color('#ffffff'), tone = (k, row) => { const u = (k + .5) / NE
 let TONES = null;
 function tones() {
   if (TONES || typeof document === 'undefined') return TONES;
-  const cv = document.createElement('canvas'), g = cv.getContext('2d'), c = new Color(); cv.width = NEON.length; cv.height = 2;
-  NEON.forEach((h, k) => { c.set(h).multiplyScalar(.55); g.fillStyle = '#' + c.getHexString(); g.fillRect(k, 0, 1, 1); c.set(h).lerp(WHITE, .55); g.fillStyle = '#' + c.getHexString(); g.fillRect(k, 1, 1, 1); });
-  const t = new CanvasTexture(cv); t.magFilter = t.minFilter = NearestFilter; t.generateMipmaps = false; t.colorSpace = SRGBColorSpace;
+  // Two rows of exact sRGB texels. DataTexture starts at the bottom, so
+  // the brighter letters occupy row zero and the sign faces row one.
+  const data = new Uint8Array(NEON.length * 8), c = new Color();
+  const write = (index, hex) => data.set([hex >> 16, (hex >> 8) & 255, hex & 255, 255], index * 4);
+  NEON.forEach((h, k) => {
+    write(k, c.set(h).lerp(WHITE, .55).getHex());
+    write(k + NEON.length, c.set(h).multiplyScalar(.55).getHex());
+  });
+  const t = new DataTexture(data, NEON.length, 2); t.needsUpdate = true; t.magFilter = t.minFilter = NearestFilter; t.generateMipmaps = false; t.colorSpace = SRGBColorSpace;
   return TONES = t;
 }
 const WALLS = (x0, z0, x1, z1) => [[x0, z1, x1, z1, 0, 1], [x1, z1, x1, z0, 1, 0], [x1, z0, x0, z0, 0, -1], [x0, z0, x0, z1, -1, 0]];   // (outward, counter-clockwise)
@@ -46,9 +52,19 @@ function pictures() {
   for (let y = 0; y < 8; y++) { let on = R() < .35;
     for (let x = 0; x < 8; x++) {
       const wx = x * c + c * .2, wy = y * c + c * .22, ww = c * .6, wh = c * .56;
-      g.fillStyle = '#39414c'; g.fillRect(wx, wy, ww, wh);
+      // A shaded reveal, reflected sky and a narrow sill, all in the same
+      // atlas. Vary blinds independently of the seeded night lighting.
+      const blind = ((x * 17 + y * 29 + x * y) % 7) * .065 * wh;
+      g.fillStyle = '#c5c6c7'; g.fillRect(wx - 1, wy - 1, ww + 2, wh + 3);
+      g.fillStyle = '#323c49'; g.fillRect(wx, wy, ww, wh);
+      g.fillStyle = '#526475'; g.fillRect(wx + 1, wy + 1, ww - 2, wh * .46);
+      g.fillStyle = '#838990'; g.fillRect(wx, wy, ww, blind);
+      g.fillStyle = '#262d34'; g.fillRect(wx + ww * .5, wy, 1, wh);
       if (R() < .3) on = !on;
-      if (on) { const w = R(); e.fillStyle = w < .7 ? '#ffd9a0' : w < .9 ? '#fff1d8' : '#bfd8ff'; e.globalAlpha = .3 + R() * .7; e.fillRect(wx, wy, ww, wh); e.globalAlpha = 1; }
+      if (on) {
+        const w = R(); e.fillStyle = w < .7 ? '#ffd9a0' : w < .9 ? '#fff1d8' : '#bfd8ff'; e.globalAlpha = .3 + R() * .7; e.fillRect(wx, wy + blind, ww, wh - blind); e.globalAlpha = 1;
+        e.fillStyle = '#000000'; e.fillRect(wx + ww * .5, wy, 1, wh);
+      }
     }
   }
   const tex = (cv, srgb) => { const t = new CanvasTexture(cv); t.wrapS = t.wrapT = RepeatWrapping; t.minFilter = LinearMipmapLinearFilter; t.anisotropy = 4; if (srgb) t.colorSpace = SRGBColorSpace; return t; };

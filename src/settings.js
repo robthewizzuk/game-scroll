@@ -1,5 +1,6 @@
 // Settings sheet, opened from the ⚙ button in the top bar.
 // How many streamed games are saved on this device (with a button to clear them), the licence, and credits.
+import { history } from './history.js';
 import { fmt } from './util.js';
 import { playstats } from './playstats.js';
 import { HEARTS_URL } from './hearts.js';
@@ -89,7 +90,7 @@ export function openSettings({ stream, cached, clear, arTest }) {
         <h3>For you</h3>
         <p class="qa-help">Your feed learns which games you enjoy from what you play and what you scroll past, on this phone only: nothing about it is sent anywhere. It can bring games forward or hold them back, but never hides one.</p>
         <div class="set-stat">${feedBrain.n ? `Learned from <b>${fmt(feedBrain.n)}</b> games you played or skipped` : 'Nothing learned yet'}</div>
-        <div class="qa-actions"><button class="set-forget"${feedBrain.n ? '' : ' disabled'}>Reset recommendations</button></div>
+        <div class="qa-actions"><button class="set-forget"${feedBrain.n || history.hasRecent() ? '' : ' disabled'}>Reset recommendations</button></div>
       </section>
       ${HEARTS_URL ? `<section class="set-row">
         <h3>Play stats and crash reports</h3>

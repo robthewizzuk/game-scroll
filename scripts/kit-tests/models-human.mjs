@@ -305,3 +305,32 @@ import assert from 'node:assert/strict';
   assert.deepEqual(outOf(many), [], 'a big game\'s people and the next game\'s are all kept (it was the newest 40 pieces, less than two big games make)');
   console.log('gs.models: saved people kept by size and last use (the newest always, old records as average ones) ok');
 }
+
+// At chase distance only the larger garment bones keep following motion.
+// Moving back out to the far mesh must reset the springs, including velocity.
+{
+  const { skeleton } = await import('../../src/kit/models/human.js');
+  const { Group } = await import('three');
+  const p = skeleton({}), rig = p.rig;
+  const hang = () => {
+    const bone = new Group();
+    p.add(bone);
+    return rig.hang(bone, { swing: .03 });
+  };
+  const hem = hang(), small = hang();
+  hem.cloth = true;
+  rig.follow.clothAtDistance = true;
+  rig.fine = false;
+  rig.near = true;
+  for (let i = 0; i < 9; i++) {
+    p.position.z += i < 4 ? 0 : .05;
+    rig.update(1 / 30);
+  }
+  assert.ok(hem.has && Math.abs(hem.x) > .001);
+  assert.equal(small.has, false);
+  rig.near = false;
+  rig.update(1 / 30);
+  assert.equal(hem.x, 0);
+  assert.equal(hem.vx, 0);
+  assert.equal(hem.has, false);
+}

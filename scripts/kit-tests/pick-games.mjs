@@ -48,3 +48,16 @@ for (const u of [new URL('../../src/gamescroll.js', import.meta.url), new URL('.
   assert.ok(city.length > 0 && city.length < all.length && city.includes('solis-bay') && !city.includes('pup-school'), `a city change plays the games that reach it (${city.join(' ')})`);
   assert.deepEqual(none, [], 'a change to the types alone plays no game');
 }
+
+// Large catalogue changes spread the expensive checks without losing or duplicating any game.
+{
+  const deal = (...args) => execFileSync(process.execPath, [PICK, '--deal', 'auto', ...args],
+    { cwd: ROOT, encoding: 'utf8' }).trim().split('\n').map(line => line.split(' '));
+  const ids = gameFiles().map(f => f.slice(0, -3));
+  const jobs = deal(...ids, ids[0], '--edited', ...ids);
+  assert.equal(jobs.length, 16);
+  assert.deepEqual(jobs.flat().sort(), [...ids].sort());
+  assert.deepEqual(deal('stack', '--edited', 'stack'), [['stack']]);
+  const small = ids.filter(id => !/era:/.test(src(id))).slice(0, 14);
+  assert.ok(deal(...small, '--edited', ...small).length > deal(...small).length);
+}

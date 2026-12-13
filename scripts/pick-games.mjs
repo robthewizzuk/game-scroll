@@ -18,21 +18,29 @@ const ERA = { nextgen: 8, ar: 4, board: 4, console: 4 }, SWEPT = { console: 55 }
 // seconds for smoke, streamed and fold together. A game over SAMPLE_MAX is played when it changes, not as part of the
 // sample for shared code (Forge built its things for 3 to 8 minutes a step in software: 15 to 35 minutes a job alone).
 const MEASURED = { forge: 1100 }, SAMPLE_MAX = 600;
-const weight = id => {
+const weight = (id, edited = false) => {
   if (MEASURED[id]) return MEASURED[id];
   const f = new URL(id + '.js', dir); if (!existsSync(f)) return 6;
   const src = readFileSync(f, 'utf8'), era = (src.match(/\bera:\s*'(\w+)'/) || [])[1];
   const step = (ERA[era] || 2) + src.length / 10000 + 10 * ['city', 'models', 'regions', 'outdoors'].filter(k => new RegExp(`\\bgs\\.${k}\\b`).test(src)).length;
-  return 3 * step + (SWEPT[era] || 0);
+  // Changed games also get budget, AI and lazy-play tests. Next Gen and
+  // Board changes add a long sweep, which shared samples don't run.
+  const sweep = edited && (era === 'nextgen' || era === 'board') ? 100 : SWEPT[era] || 0;
+  return 3 * step + sweep + (edited ? 27 : 0);
 };
 if (process.argv[2] === '--deal') {
-  // (the heaviest first, each to the job with least to play so far; "auto": as many jobs as about 330 rough seconds
-  // each needs, which is about 6 minutes on GitHub, from --min jobs (default 1) up to 6)
-  const ids = [...new Set(process.argv.slice(4).filter((a, i, l) => !a.startsWith('--') && l[i - 1] !== '--min'))];
-  const min = +(process.argv[process.argv.indexOf('--min') + 1] || 1) || 1, total = ids.reduce((t, id) => t + weight(id), 0);
-  const n = Math.min(6, ids.length || 1, Math.max(1, process.argv[3] === 'auto' ? Math.max(min, Math.ceil(total / 330)) : +process.argv[3] || 1));
+  // --edited takes a trailing list of ids already in the deal. Never
+  // add to or remove from the test selection based on estimated duration.
+  const args = process.argv.slice(4), at = args.indexOf('--edited');
+  const edited = new Set(at < 0 ? [] : args.splice(at).slice(1));
+  const ids = [...new Set(args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--min'))];
+  const min = args.includes('--min') ? Number(args[args.indexOf('--min') + 1]) || 1 : 1;
+  const costs = ids.map(id => [id, weight(id, edited.has(id))]).sort((a, b) => b[1] - a[1]);
+  const total = costs.reduce((t, [, cost]) => t + cost, 0);
+  const requested = process.argv[3] === 'auto' ? Math.max(min, Math.ceil(total / 330)) : +process.argv[3] || 1;
+  const n = Math.min(16, ids.length || 1, Math.max(1, Math.floor(requested)));
   const jobs = Array.from({ length: n }, () => ({ w: 0, ids: [] }));
-  for (const [id, w] of ids.map(id => [id, weight(id)]).sort((a, b) => b[1] - a[1])) {
+  for (const [id, w] of costs) {
     const j = jobs.reduce((a, b) => b.w < a.w ? b : a);
     j.ids.push(id); j.w += w;
   }

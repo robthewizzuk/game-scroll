@@ -57,7 +57,7 @@ import { bed, tone, Ears } from './sound.js';
 import { pause, built } from './slices.js';
 import { rooms, ROOMS } from './city-rooms.js';
 import { Doors, DOOR_DEEP } from './city-doors.js';
-import { Fleet, CITY_CARS, carKit, parkKinds, ParkedGlass, paintOf } from './city-cars.js';
+import { Fleet, CITY_CARS, carKit, parkKit, parkKinds, ParkedGlass, paintOf } from './city-cars.js';
 import { byEdge, laneCar, laneMove, chaseCar, looseCar, meet } from './city-drive.js';
 import { addMoves, lifeStep, ambient, dangers, dodge, react, cower, witness, report, fromCar, promote, demote, fullStep, toRing, gather, hawkersOf, Brollies, carries } from './city-life.js';
 import { DRESS_SHAPES, signAtlas, signAtlasSteps, shopLayout, dressBuilding, dressBits, dressShops, dressPlan, kerbs, blades, wires, drain } from './city-dress.js';
@@ -1417,7 +1417,7 @@ export class People {
       const d = Math.hypot(p.x - focus.x, p.z - focus.z); if (d > this.radius || d < min || (!min && R() > Math.exp(-d / this.spread))) continue;
       return { id: this.nextId = (this.nextId || 0) + 1, block: b, s, dir: R() < .5 ? 1 : -1, side: (R() - .5) * 1.4, speed: 1.1 + R() * .5, x: p.x, z: p.z, heading: 0, kind: keep?.kind ?? (R() * (this.folk?.length || folkOf().length) | 0),
         shirt: R.pick(SHIRTS), pants: R.pick(PANTS), skin: R.pick(SKIN), h: .92 + R() * .16, phase: R() * 6, wait: 0, cross: null, panic: 0, down: 0, fall: 0, fx: 0, fz: 0,
-        act: null, free: null, full: keep?.full ?? null, seat: null, calling: null, think: 2 + R() * 8, look: 0, waitFor: null };
+        offset: 0, pace: 1, pass: 0, act: null, free: null, full: keep?.full ?? null, seat: null, calling: null, think: 2 + R() * 8, look: 0, waitFor: null };
     }
     return null;
   }
@@ -1437,10 +1437,56 @@ export class People {
       if (this.crowd) this.members.push(this.crowd.add({ x: p.x, y: this.yOf(p), z: p.z, kind: p.kind, move: 'walk', size: p.h, wear: this.wearOf(p) }));
     }
   }
+  // Snapshot pavement traffic before anyone moves. Opposing walkers pass
+  // on their own right. A faster follower eases off behind a slower walker.
+  pavement(dt) {
+    const lanes = this._lanes ||= new Map();
+    for (const lane of lanes.values()) lane.length = 0;
+    for (const p of this.list) {
+      p.pace = 1; p.pass = 0;
+      if (p.act || p.free || p.cross || p.down > 0 || p.panic > 0 || p.full?.react.busy) continue;
+      let lane = lanes.get(p.block);
+      if (!lane) lanes.set(p.block, lane = []);
+      lane.push(p);
+    }
+    for (const [block, lane] of lanes) {
+      if (lane.length < 2) continue;
+      const length = this.perim(block);
+      for (const p of lane) {
+        if (p.wait > 0) continue;
+        for (const other of lane) {
+          if (p === other) continue;
+          let gap = ((other.s - p.s) * p.dir) % length;
+          if (gap < -1) gap += length; else if (gap > length - 1) gap -= length;
+          if (gap > 3.5) continue;
+          if (p.dir !== other.dir) {
+            p.pass = Math.max(p.pass, Math.min(1, (3.5 - gap) * .55));
+          } else if (gap >= 0 && gap < 1.9 && (gap > 0 || p.id > other.id)) {
+            p.pace = Math.min(p.pace, Math.max(0, (gap - .72) / 1.18));
+          }
+        }
+      }
+    }
+    const blend = 1 - Math.exp(-5 * dt);
+    for (const p of this.list) {
+      const aim = p.side * .5 * (1 - p.pass) - p.dir * .39 * p.pass;
+      p.offset = (p.offset || 0) + (aim - (p.offset || 0)) * blend;
+    }
+  }
+  walkTo(p, x, z, dt) {
+    const dx = x - p.x, dz = z - p.z, distance = Math.hypot(dx, dz);
+    if (distance > 1e-6) {
+      const turn = Math.atan2(dx, dz) - p.heading;
+      p.heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-14 * dt));
+      p.phase += distance * 4.4;
+    }
+    p.x = x; p.z = z;
+  }
   update(dt, focus, t) {
     if ((this.share ?? 1) < 1 || this.out?.length) this.thinTick(focus);
     const city = this.city, P = this.plan, D = dangers(this);
     react(this, city.events);
+    this.pavement(dt);
     for (const p of this.list) {
       if (p.full?.react.busy) continue;   // (stumbling or down as a full person: fullStep moves them)
       if (p.down > 0) {   // knocked over: lies there a moment, then gets up and hurries off
@@ -1454,7 +1500,7 @@ export class People {
       if (lifeStep(this, p, dt)) { p.phase += (p.free ? v : 0) * dt * 4.4; }
       else if (p.cross) {   // crossing the road on the zebra
         const c = p.cross; c.u += v * dt / c.len; const u = Math.min(1, c.u);
-        const nx = c.ax + (c.bx - c.ax) * u, nz = c.az + (c.bz - c.az) * u; p.heading = Math.atan2(nx - p.x, nz - p.z) || p.heading; p.x = nx; p.z = nz;
+        const nx = c.ax + (c.bx - c.ax) * u, nz = c.az + (c.bz - c.az) * u; this.walkTo(p, nx, nz, dt);
         if (c.u >= 1) { p.block = c.to; p.s = c.s; p.cross = null; }
       } else if (p.wait > 0) {
         p.wait -= dt;
@@ -1462,7 +1508,7 @@ export class People {
         if (city.signal(n, c.axis, t) === 'g' && city.signalLeft(n, c.axis, t) > 4) { p.wait = 0; p.cross = c.go; }
         else if (p.wait <= 0) p.waitFor = null;
       } else {
-        const before = this.at(p.block, p.s, this._was ||= {}); p.s += v * dt * p.dir; const q = this.at(p.block, p.s, this._now ||= {});   // (two answers kept for this, read only here)
+        const before = this.at(p.block, p.s, this._was ||= {}); p.s += v * dt * p.dir * p.pace; const q = this.at(p.block, p.s, this._now ||= {});   // (two answers kept for this, read only here)
         // came to a corner: now and then cross to the next block, when the lights say so
         if (q.seg !== before.seg && p.panic <= 0 && this.R() < .45) {
           const corner = p.dir > 0 ? q.seg : before.seg, go = this.crossing(p.block, corner, p.dir);
@@ -1470,11 +1516,13 @@ export class People {
             if (city.signal(n, go.axis, t) === 'g' && city.signalLeft(n, go.axis, t) > 4) p.cross = go.go; else { p.wait = 18; p.waitFor = go; } continue; }
         }
         const sx = q.seg % 2 === 0 ? 0 : (q.seg === 1 ? 1 : -1), sz = q.seg % 2 === 1 ? 0 : (q.seg === 0 ? -1 : 1);   // out towards the road
-        const nx = q.x + sx * p.side * .5, nz = q.z + sz * p.side * .5;
-        p.heading = Math.atan2(nx - p.x, nz - p.z) || p.heading; p.x = nx; p.z = nz;
+        // Return gradually to the centre line at either end of a pavement.
+        const edge = Math.min(q.toCorner, ((p.s % q.L + q.L) % q.L) - q.cs[q.seg]);
+        const offset = p.offset * Math.min(1, edge / 1.35);
+        const nx = q.x + sx * offset, nz = q.z + sz * offset;
+        this.walkTo(p, nx, nz, dt);
         ambient(this, p, dt, q);
       }
-      p.phase += v * dt * 4.4;
       if (Math.hypot(p.x - focus.x, p.z - focus.z) > this.radius + 15 && !p.full) this.vanish(p, focus);
     }
     fullStep(this, dt);
@@ -1514,7 +1562,7 @@ export class People {
       this.list.forEach((p, i) => {
         const m = this.members[i]; if (!m) return;
         m.x = p.x; m.z = p.z; m.y = this.yOf(p); m.turn = p.heading; m.size = p.h; m.hide = !!p.full;
-        let mv = p.down > 0 ? 'downed' : p.act ? p.act.move : p.wait > 0 ? 'idle' : p.panic > 0 ? 'run' : 'walk';
+        let mv = p.down > 0 ? 'downed' : p.act ? p.act.move : p.wait > 0 || p.pace < .07 ? 'idle' : p.panic > 0 ? 'run' : 'walk';
         if (wet && !p.full && (mv === 'walk' || mv === 'idle') && carries(p)) { mv = mv === 'walk' ? 'brolly' : 'brollyStand'; B.add(m.x, m.y, m.z, p.heading, p.h * (this.sizes?.[p.kind] || 1), p.id, mv !== 'brolly'); }   // (umbrellas up)
         m.move = plan[mv] ? mv : 'idle';
       });
@@ -1523,7 +1571,7 @@ export class People {
     }
     const T = this.torso, Hd = this.head, L = this.legs, e = this._e ||= new Object3D(), leg = this._leg ||= new Object3D();
     this.list.forEach((p, i) => {
-      const still = p.down > 0 || p.wait > 0 || !!p.act, bob = still ? 0 : Math.abs(Math.sin(p.phase)) * .05, sc = p.h, sit = p.act?.move === 'sit';
+      const still = p.down > 0 || p.wait > 0 || p.pace < .07 || !!p.act, bob = still ? 0 : Math.abs(Math.sin(p.phase)) * .05, sc = p.h, sit = p.act?.move === 'sit';
       e.position.set(p.x, bob + this.city.hy(p.x, p.z) + (p.cross ? 0 : KERB) - (sit ? .42 : 0) - (p.act?.move === 'cower' ? .4 : 0), p.z); e.rotation.set(0, p.heading, 0); e.scale.setScalar(sc);
       if (p.fall > 0) { e.rotateX(p.fall * Math.PI / 2 * .95); e.position.y += p.fall * .1; }
       e.updateMatrix(); T.setMatrixAt(i, e.matrix); Hd.setMatrixAt(i, e.matrix);
@@ -1853,6 +1901,38 @@ export class City {
   }
   /** How far the blocks are kept built now: keep, less while the phone is short of memory (memory.js). */
   keepNow() { const L = memory.level; return this.keep * (L >= 3 ? .45 : L >= 2 ? .65 : L >= 1 ? .85 : 1); }
+  // Prepare cacheable parts on the main thread while the workers sculpt people.
+  // No scene, crowd or simulation is allocated until the cast is available.
+  static prepareOpening(looks, styles) {
+    try { human.need(looks); }
+    catch (e) {
+      if (!e?.kitLoading) throw e;
+      // A sliced material can yield before this pass gets to the cast promise.
+      // The next pass rejoins outstanding sculpts through human.need.
+      e.kitLoading.catch(() => {});
+      City.prepareStreets(styles);
+      throw e;
+    }
+  }
+  static prepareStreets(styles) {
+    for (const name of styles) {
+      const S = STYLES[name];
+      if (!S) continue;
+      for (const k of Object.keys(S.facades)) chunkMat('f:' + k, S);
+      for (const k of ['pave', 'plaza', 'grass', 'plain', 'metal', 'roof', 'tiles', 'shop', 'signs', 'streetsigns']) chunkMat(k, S);
+      asphaltMat(S.ground);
+      // Metro opens with parked copies of the three commonest cars.
+      // Share their cached geometry with the sliced street preparation.
+      const fleet = CITY_CARS[name] || CITY_CARS.downtown;
+      for (let i = 0; i < fleet.length; i++) {
+        carKit(fleet[i]);
+        if (i < 3) parkKit(fleet[i]);
+      }
+      carKit('police');
+    }
+    wallMat();
+    for (const name in FURNITURE) shaped(name);
+  }
   /** Resolves when everything a city is made from is in (the simplifier for far shapes): await City.ready() before a screenshot. */
   static ready({ crowd = true, people = 1 } = {}) { return Promise.all([simplifyReady, crowd && people > 0 ? human.ready(folkOf()) : null, loadTrees()]); }
   /** Cars and people back to the start (call from your game's reset()). */

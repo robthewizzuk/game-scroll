@@ -10,7 +10,14 @@ import { store } from './util.js';
 const KEY = 'gs_history', MAX_GAMES = 2000, SESSION_LEN = 12;
 let db = store.get(KEY, {}) || {};   // id -> { t: last seen (ms), v: views, k: quick skips, p: plays }
 let saveT = 0;
-const save = () => { clearTimeout(saveT); saveT = setTimeout(() => store.set(KEY, db), 400); };
+const flush = () => {
+  if (!saveT) return;
+  clearTimeout(saveT); saveT = 0; store.set(KEY, db);
+};
+const save = () => { clearTimeout(saveT); saveT = setTimeout(flush, 400); };
+// A reload or the OS suspending the app can cut short the coalesced write.
+globalThis.addEventListener?.('pagehide', flush);
+globalThis.document?.addEventListener?.('visibilitychange', () => { if (document.hidden) flush(); });
 const row = id => (db[id] ||= { t: 0, v: 0, k: 0, p: 0 });
 
 /** Recent games this session, newest last: { id, w } where w > 0 played, w < 0 skipped. */
@@ -20,12 +27,15 @@ const listeners = new Set();
 function trim() {
   const ids = Object.keys(db);
   if (ids.length <= MAX_GAMES) return;
-  ids.sort((a, b) => db[a].t - db[b].t).slice(0, ids.length - MAX_GAMES).forEach(id => delete db[id]);
+  ids.sort((a, b) => Math.max(db[a].t, db[a].lastPlay || 0) - Math.max(db[b].t, db[b].lastPlay || 0)).slice(0, ids.length - MAX_GAMES).forEach(id => delete db[id]);
 }
 
 export const history = {
   get: id => db[id] || null,
   session: () => session,
+  // A swipe past a previously played game must not move it up Recent.
+  played(id) { row(id).lastPlay = Date.now(); trim(); save(); },
+  hasRecent: () => Object.values(db).some(x => x.lastPlay),
   /** Called after a view ends; f(id, w). Used to re-rank the queue as you scroll. */
   onChange(f) { listeners.add(f); return () => listeners.delete(f); },
 
