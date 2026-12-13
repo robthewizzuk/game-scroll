@@ -9,7 +9,7 @@ const { sounds, sfx } = gs.sound, { clamp, rnd } = gs.util, { ease } = gs.juice,
 let W = 360;   // wide screens see further along the walk; the pup keeps to the left and the buttons stay together in the middle
 const H = 640;
 const GROUND = 392, PUP = 92, UNIT = 62;       // the path's line, where the pup runs, and how many game units "1" of height is
-const THINK = 243, ACT = 38, SC = 1.3, WALK = 44, GOAL = 50, HEARTS = 5;
+const SC = 1.3, WALK = 44, GOAL = 50, HEARTS = 5;
 const TRICKS = ['grab', 'jump', 'duck', 'sit', 'bark'];   // (in the order a pup would try them by itself: chase it first)
 const SHOWN = ['jump', 'duck', 'sit', 'grab', 'bark'];    // the buttons, left to right
 const INK = { jump: '#3aa8f0', duck: '#9a78f0', sit: '#f0a030', grab: '#f0608c', bark: '#3cb878' };
@@ -160,12 +160,14 @@ function drawThing(c, o, t, x) {
 }
 
 function make(api) {
-  const feel = new Feel(), ready = new Ready({ text: '' });
+  const feel = new Feel(), ready = new Ready({ eat: false });
+  const F = gs.tweak('Feel', { thinkDist: 243, actDist: 38, baseSpeed: 116, speedRamp: 92 });
   let coach, coat, pupName, walk, things, idx, gap, passed, score, hearts, t, scroll, hold, mode, modeT, modeLen, cur, late, lessons, bubble, press, tutor, home, rand, pats;
   use('Fredoka');
   let walked = api.load({ home: 0 }).home | 0;   // pups walked all the way home, ever (this game's own save)
+  let skyFor = -1, skyG = null, colCache = null;   // sky colours only change when a thing is passed
 
-  const speed = () => 116 + 92 * clamp(passed / WALK, 0, 1);
+  const speed = () => F.baseSpeed + F.speedRamp * clamp(passed / WALK, 0, 1);
   const does = (m, len) => { mode = m; modeT = 0; modeLen = len; };
   const say = (text, color = '#ffffff') => feel.juice.pop(PUP + 40, GROUND - 190, text, { color, size: 1.1 });
 
@@ -174,20 +176,23 @@ function make(api) {
     things.push({ fam, look, see: f.see(rand, look), x: W + 60, n: idx, plan: null, own: null, helped: false, done: false, fly: 0, gone: 0, leaving: false, was: W + 60 });
     idx++; gap = 244 + rand() * 52;
   }
-  function think(o) {
+  function think(o, preview = false) {
     o.plan = o.own = coach.pick(o.see, TRICKS);
     const rc = coach.recalled, knows = rc && rc.like > .35 && (rc.not || rc.action === o.plan) && o.plan !== (rc.not ? rc.action : null);
-    bubble = { o, pop: 0, gold: !!knows, not: knows && rc.not ? rc.action : null };
+    bubble = { o, pop: preview ? 1 : 0, gold: !!knows, not: knows && rc.not ? rc.action : null };
+    if (preview) return;
     if (knows) { sounds.twinkle(); feel.juice.burst(PUP + 58, GROUND - 142, { n: 8, speed: 70, life: .4, size: 2.5, color: ['#ffd23f', '#ffffff'] }); }
     else sounds.blip();
   }
   function act(o) {
     o.done = true; passed++; cur = null;
+    const remembered = !!(bubble && bubble.o === o && bubble.gold);   // capture before any new think() replaces the shared bubble
+    if (bubble && bubble.o === o) bubble = null;
     const f = FAM[o.fam];
     if (o.plan === f.right) {
       const pts = o.helped ? 1 : 2; score += pts; api.score(score);
       feel.coin(PUP + 10, GROUND - 84, { text: '+' + pts, color: o.helped ? '#ffffff' : '#ffd23f' });
-      if (!o.helped && bubble && bubble.gold) say(pupName + ' remembered!', '#ffd23f');
+      if (!o.helped && remembered) say(pupName + ' remembered!', '#ffd23f');
       if (o.plan === 'jump') { does('jump', .62); sounds.jump(); }
       else if (o.plan === 'duck') { does('duck', .62); sounds.swoosh(); }
       else if (o.plan === 'sit') { does('sit', .95); hold = .8; o.leaving = true; sounds.pop(); }
@@ -208,7 +213,7 @@ function make(api) {
       coach.correct(late.o.see, trick); lessons[trick]++; late = null; hold = Math.min(hold, .25); tutor = Math.max(0, tutor - 1);
       feel.click(); say('Next time!', INK[trick]);
     } else if (cur && cur.plan) {
-      if (trick === cur.plan) { coach.correct(cur.see, trick); pats++; feel.juice.pop(PUP + 6, GROUND - 100, '♥', { color: '#ff7aa8' }); sounds.pop(); return; }   // "yes, that": praise is an example too
+      if (trick === cur.plan) { coach.correct(cur.see, trick); lessons[trick]++; tutor = Math.max(0, tutor - 1); pats++; feel.juice.pop(PUP + 6, GROUND - 100, '♥', { color: '#ff7aa8' }); sounds.pop(); return; }   // "yes, that": praise is a lesson too, so the tutor outline fades
       cur.plan = trick; cur.helped = trick !== cur.own; coach.correct(cur.see, trick);
       lessons[trick]++; bubble.pop = 0; bubble.gold = false; bubble.not = null; tutor = Math.max(0, tutor - 1);
       feel.click(); say('Got it!', INK[trick]);
@@ -235,7 +240,9 @@ function make(api) {
       cur = null; late = null; bubble = null; press = null; tutor = 2; home = 0; pats = 0;
       lessons = { jump: 0, duck: 0, sit: 0, grab: 0, bark: 0 };
       feel.clear(); ready.reset();
-      },
+      // The first obstacle is always a treat. Let the player teach immediately.
+      spawn(); cur = things[0]; cur.x = cur.was = PUP + 186; think(cur, true);
+    },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt;
@@ -247,7 +254,7 @@ function make(api) {
       if (home) {                                      // the kennel at the end of the walk
         if (home < 0) return;
         home += dt; if (mode === 'run' && home > .9) does('happy', 1.2);
-        if (home > 2) { home = -1; walked++; api.save({ home: walked }); feel.win(PUP + 30, GROUND - 60); score >= GOAL ? api.win() : api.over(); }
+        if (home > 2) { home = -1; walked++; api.save({ home: walked }); feel.win(PUP + 30, GROUND - 60); api.win(); }   // getting home with hearts left is always a win; GOAL is the score chase
         if (home > 0 && home < .9) { scroll += speed() * dt; for (const o of things) { o.was = o.x; o.x -= speed() * dt; } }
         return;
       }
@@ -260,15 +267,16 @@ function make(api) {
         if (o.fly) o.fly = Math.min(1.5, o.fly + dt * 1.6);
         if (o.gone) o.gone = Math.min(1.5, o.gone + dt * 1.4);
       }
-      things = things.filter(o => o.x > -90);
+      for (let i = things.length - 1; i >= 0; i--) if (things[i].x <= -90) things.splice(i, 1);
       // the next thing ahead: thought about when it comes near, met when it arrives
-      if (!cur && !late) { cur = things.find(o => !o.done && o.x - PUP < THINK) || null; if (cur) think(cur); }
-      if (cur && cur.x - PUP <= ACT) act(cur);
+      if (!cur && !late) { cur = things.find(o => !o.done && o.x - PUP < F.thinkDist) || null; if (cur) think(cur); }
+      if (cur && cur.x - PUP <= F.actDist) act(cur);
     },
     draw(c) {
-      const area = clamp(passed / WALK * 3.4, 0, 3), a0 = Math.floor(area), a1 = Math.min(3, a0 + 1), at = area - a0, col = i => mixCol(AREAS[a0][i], AREAS[a1][i], at);
-      const sky = c.createLinearGradient(0, 0, 0, GROUND); sky.addColorStop(0, col(0)); sky.addColorStop(1, col(1));
-      c.fillStyle = sky; c.fillRect(0, 0, W, GROUND);
+      const area = clamp(passed / WALK * 3.4, 0, 3), a0 = Math.floor(area), a1 = Math.min(3, a0 + 1), at = area - a0;
+      if (passed !== skyFor) { skyFor = passed; colCache = [0, 1, 2, 3].map(i => mixCol(AREAS[a0][i], AREAS[a1][i], at)); skyG = c.createLinearGradient(0, 0, 0, GROUND); skyG.addColorStop(0, colCache[0]); skyG.addColorStop(1, colCache[1]); }
+      const col = i => colCache[i];
+      c.fillStyle = skyG; c.fillRect(0, 0, W, GROUND);
       feel.begin(c);
       // far hills and things along the way, slower the further off
       const hn = Math.max(4, Math.ceil((W + 400) / 190)), hp = hn * 190; for (let i = 0; i < hn; i++) { const hx = ((i * 190 - scroll * .15) % hp + hp) % hp - 200; blob(c, hx, GROUND + 6, 150, 70 + (i % 2) * 34, col(3) + '70'); }
@@ -324,25 +332,24 @@ function make(api) {
       c.fillStyle = '#ffffff'; rr(c, W - 150, hy - 3, 116 * clamp(passed / WALK, 0, 1), 6, 3); c.fill();
       icon(c, 'house', W - 20, hy, 18, { color: '#ffffff' });
       if (ready.waiting) {
-        c.fillStyle = '#00000050'; rr(c, W / 2 - 150, 150, 300, walked ? 142 : 120, 18); c.fill();
-        c.fillStyle = '#ffffff'; c.font = font('Fredoka', 24); c.fillText(`Walk ${pupName} home`, W / 2, 182);
-        c.font = font('Fredoka', 15); c.fillText('Its bubble shows what it means to do.', W / 2, 214); c.fillText('Tap the right trick and it remembers.', W / 2, 234);
-        c.globalAlpha = .65 + .35 * Math.sin(t * 4); c.fillText('Tap to start', W / 2, 256); c.globalAlpha = 1;
-        if (walked) { c.fillStyle = '#ffffffb0'; c.font = font('Fredoka', 13); c.fillText(`${walked} ${walked === 1 ? 'pup' : 'pups'} walked home so far`, W / 2, 278); }
+        c.fillStyle = '#00000050'; rr(c, W / 2 - 150, 92, 300, walked ? 112 : 90, 18); c.fill();
+        c.fillStyle = '#ffffff'; c.font = font('Fredoka', 24); c.fillText(`Walk ${pupName} home`, W / 2, 118);
+        c.font = font('Fredoka', 15); c.fillText('The bubble shows the plan.', W / 2, 143);
+        c.fillText('Tap GRAB to take the treat.', W / 2, 164);
+        if (walked) { c.fillStyle = '#ffffffb0'; c.font = font('Fredoka', 13); c.fillText(`${walked} ${walked === 1 ? 'pup' : 'pups'} walked home so far`, W / 2, 186); }
       }
     },
     down(x, y) {
-      if (ready.go()) return;
       if (home || hearts <= 0) return;
       const i = SHOWN.findIndex((_, k) => { const b = button(k); return x >= b.x - 1 && x <= b.x + b.w + 1 && y >= b.y - 10 && y <= b.y + b.h + 16; });
-      if (i >= 0) teach(SHOWN[i]);
+      if (i >= 0) { ready.go(); teach(SHOWN[i]); }
     },
     key(k, isDown) {
-      if (!isDown || ready.go() || home || hearts <= 0) return;
+      if (!isDown || home || hearts <= 0) return;
       const trick = { ArrowUp: 'jump', ArrowDown: 'duck', ArrowLeft: 'sit', ArrowRight: 'grab', ' ': 'bark', 1: 'jump', 2: 'duck', 3: 'sit', 4: 'grab', 5: 'bark' }[k];
-      if (trick) teach(trick);
+      if (trick) { ready.go(); teach(trick); }
     },
-    debug(c) { c.strokeStyle = '#0f8'; c.strokeRect(PUP + ACT, GROUND - 80, THINK - ACT, 80); c.fillStyle = '#0f8'; c.font = '10px monospace'; c.textAlign = 'left'; c.fillText(`lessons ${coach.corrections.length} heed ${coach.heed.toFixed(2)} pats ${pats}`, 8, GROUND + 60); },
+    debug(c) { c.strokeStyle = '#0f8'; c.strokeRect(PUP + F.actDist, GROUND - 80, F.thinkDist - F.actDist, 80); c.fillStyle = '#0f8'; c.font = '10px monospace'; c.textAlign = 'left'; c.fillText(`lessons ${coach.corrections.length} heed ${coach.heed.toFixed(2)} pats ${pats}`, 8, GROUND + 60); },
   };
 }
 

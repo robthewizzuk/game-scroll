@@ -31,7 +31,7 @@ function make(api) {
   let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
   const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
-  const ready = new Ready({ text: 'Tap the kind the lamp shows' });
+  const ready = new Ready({ eat: false });
   const K = gs.tweak('Feel', {
     fall: [170, 80, 320, 'how fast tiles fall at the start (units a second)'],
     faster: [3.2, 0, 10, 'how much faster they fall each second'],
@@ -68,7 +68,9 @@ function make(api) {
     reset() {
       tiles = []; want = Math.random() * 3 | 0; next = (want + 1) % 3; blink = 0; taps = 0; score = 0; combo = 0; hearts = K.lives;
       t = 0; spawn = .2; note = 0; dead = 0; lastLane = -1; feel.clear(); ready.reset();
-      for (let i = 0; i < 3; i++) { add(); tiles[i].y = -TH - i * 150; lastLane = -1; }
+      // Give the player an actual match before the fall clock starts.
+      add(); tiles[0].kind = KINDS[want]; tiles[0].y = 128;
+      for (let i = 1; i < 3; i++) { if (!add()) break; tiles[i].y = -TH - (i - 1) * 150; }
     },
     update(dt) {
       feel.update(dt); if (!ready.update(dt)) return;
@@ -76,7 +78,7 @@ function make(api) {
       if (spawn <= 0 && add()) { spawn = Math.max(K.tightest, K.gap - (K.gap - K.tightest) * t / K.ramp) * (.75 + Math.random() * .5); }
       if (taps >= K.turnEvery - 2 && !blink) blink = .001;   // the lamp starts blinking two taps before it turns
       if (blink) blink += dt;
-      const v = K.fall + t * K.faster;
+      const v = Math.min(680, K.fall + t * K.faster);
       for (const tl of tiles) {
         if (tl.hit) { tl.hit += dt; continue; }
         if (tl.smash) { tl.smash += dt; continue; }
@@ -121,14 +123,14 @@ function make(api) {
       for (let i = 0; i < K.turnEvery; i++) { c.fillStyle = i < taps ? lk.top : '#ffffff25'; c.beginPath(); c.arc(W / 2 - (K.turnEvery - 1) * 7 + i * 14, FLOOR + 18, 4, 0, 7); c.fill(); }
       for (let i = 0; i < K.lives; i++) { c.fillStyle = i < hearts ? '#ff6b8a' : '#ffffff25'; const hx = 22 + i * 24, hy = ly; c.beginPath(); c.arc(hx - 4, hy - 2, 5, 0, 7); c.arc(hx + 4, hy - 2, 5, 0, 7); c.fill(); c.beginPath(); c.moveTo(hx - 9, hy); c.lineTo(hx, hy + 10); c.lineTo(hx + 9, hy); c.fill(); }
       if (combo >= 10) { c.fillStyle = '#ffe066'; c.font = '600 15px Rubik, sans-serif'; c.textAlign = 'right'; c.fillText(`streak ${combo}`, W - 16, ly + 5); }
-      ready.draw(c, W, H, { y: 300 });
+      ready.draw(c, W, H, { text: 'Tap the matching tile', y: 300 });
       c.restore();
     },
     down(x, y) { x -= OFF();
-      if (ready.go()) return;
       const lane = Math.min(COLS - 1, Math.max(0, x / CW | 0));
       const tl = tiles.filter(q => !q.hit && !q.smash && q.lane === lane && y >= q.y - 14 && y <= q.y + TH + 14).sort((a, b) => b.y - a.y)[0];
-      if (!tl) return;   // empty glass: nothing happens
+      if (!tl || tl.y + TH <= 0) return;
+      ready.go();
       const cx = lane * CW + CW / 2, cy = tl.y + TH / 2;
       if (tl.kind === KINDS[want] || tl.kind === GOLD) {
         tl.hit = .001; combo++;
@@ -141,7 +143,7 @@ function make(api) {
       } else { tl.smash = .001; feel.juice.burst(cx, cy, { n: 10, speed: 160, life: .4, size: 4, color: [tl.kind.top, tl.kind.bot] }); lose(cx, cy, 'WRONG'); }
     },
     key(k, d) {
-      if (!d) return; if (ready.go()) return;
+      if (!d) return;
       const lane = { '1': 0, '2': 1, '3': 2, '4': 3, d: 0, f: 1, j: 2, k: 3 }[k]; if (lane == null) return;
       const tl = tiles.filter(q => !q.hit && !q.smash && q.lane === lane).sort((a, b) => b.y - a.y)[0];
       if (tl) this.down(OFF() + lane * CW + CW / 2, tl.y + TH / 2);
@@ -152,7 +154,8 @@ function make(api) {
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
   id: 'tile-tap', title: 'Tile Tap', tag: 'Casual · Rhythm', retro: false, w: W, h: H, maxW: 1400,
-  hint: 'Tap only the tiles the lamp at the bottom shows, and let the others fall and smash. The lamp blinks, then turns to another kind. Gold is always good. A wrong tap or a missed tile costs a heart.',
-  goal: 100,
+  music: 'groovy',
+  hint: 'Tap gold and tiles matching the lamp, watching for blinks that signal a change.',
+  goal: 60,
   make,
 };

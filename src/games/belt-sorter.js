@@ -32,8 +32,8 @@ function make(api) {
   }
 
   return {
-    reset() { items = []; bins = [0, 1, 2]; strikes = 0; score = 0; t = 0; spawn = .5; speed = 22; swapT = 20; grabbed = null; combo = 0; flashBin = [0, 0, 0]; feel.clear(); ready.reset(); },
-    resize(w, h) { W = w; H = h; },
+    reset() { items = [{ lane: 1, x: laneX(1), y: 55, s: Math.random() < .5 ? 0 : 2 }]; bins = [0, 1, 2]; strikes = 0; score = 0; t = 0; spawn = .5; speed = 22; swapT = 20; grabbed = null; combo = 0; flashBin = [0, 0, 0]; feel.clear(); ready.reset(); },
+    resize(w, h) { W = w; H = h; if (items && ready.waiting) items[0].x = laneX(1); },
     update(dt) {
       feel.update(dt); if (!ready.update(dt) || feel.frozen) return;
       t += dt; spawn -= dt; swapT -= dt;
@@ -75,15 +75,14 @@ function make(api) {
       feel.end(c, W, H);
       for (let i = 0; i < 3; i++) text(c, i < strikes ? 'X' : '-', 4 + i * 6, 4, { color: R[0] });
       if (combo >= 4) text(c, `${combo} IN A ROW`, W - 4, 4, { color: R[0], align: 'right' });
-      if (t < 4) text(c, 'SWIPE PARCELS TO THE RIGHT BIN', W / 2, Math.max(20, Math.ceil(api.scoreArea().bottom) + 2), { align: 'center', color: R[0], outline: R[3] });
-      ready.draw(c, W, H, { text: 'TAP TO START', pixel: true, color: R[0], shadow: R[3], y: Math.round(H * .5) });
+      if (ready.playing && t < 4) text(c, 'SWIPE TO THE MATCHING BIN', W / 2, Math.max(20, Math.ceil(api.scoreArea().bottom) + 2), { align: 'center', color: R[0], outline: R[3] });
+      ready.draw(c, W, H, { text: 'DRAG TO THE MATCHING BIN', pixel: true, color: R[0], shadow: R[3], y: Math.round(H * .5) });
     },
     down(x, y) {
-      ready.go();
       // grab the parcel nearest the touch on that belt (forgiving)
       let best = null, bd = 30; for (const it of items) { const d = Math.hypot(it.x - x, (it.y - y) * .7); if (d < bd) { bd = d; best = it; } }
       grabbed = best || null;
-      if (best) best.gx = x;
+      if (best) { ready.go(); best.gx = x; }
     },
     move(x, y, p) {
       if (!p || !grabbed) return;

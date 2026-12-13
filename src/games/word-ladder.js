@@ -7,10 +7,12 @@ const { Words } = gs.words;
 const { haptic } = gs.device;
 const { sfx, notes } = gs.sound;
 
-let W = 360, H = 640;
 const KEYS = ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'];
 
 function make(api) {
+  const K = gs.tweak('Feel', { hintCost: [5, 2, 10, 'seconds per hint'] });
+  let W = 360, H = 640;
+  const ready = new gs.rounds.Ready({ eat: false });
   const feel = new Feel();
   const words = new Words();
   let start, target, par, steps, slot, score, time, t, msg, ml, solved, banner, ended, graph;
@@ -36,15 +38,34 @@ function make(api) {
     start = 'COLD'; target = 'WARM'; par = 4; steps = [start]; slot = -1;
   }
   const now = () => steps[steps.length - 1];
+  function hint() {
+    if (time <= K.hintCost) { msg = 'Not enough time'; ml = 1; return; }
+    const from = now().toLowerCase(), goal = target.toLowerCase();
+    const queue = [from], first = new Map([[from, from]]);
+    for (let i = 0; i < queue.length; i++) {
+      const w = queue[i];
+      for (const n of neighbours(w)) {
+        if (first.has(n)) continue;
+        const step = i === 0 ? n : first.get(w);
+        if (n === goal) {
+          slot = [...from].findIndex((ch, j) => ch !== step[j]);
+          msg = 'Try ' + step.toUpperCase(); ml = 2.5; time -= K.hintCost;
+          haptic('tick'); return;
+        }
+        first.set(n, step); queue.push(n);
+      }
+    }
+    msg = 'Undo a step to get back on track'; ml = 2;
+  }
 
   return {
-    reset() { score = 0; time = 90; t = 0; msg = ''; ml = 0; solved = 0; banner = null; ended = false; newLadder(); feel.clear(); },
+    reset() { ready.reset(); score = 0; time = 90; t = 0; msg = ''; ml = 0; solved = 0; banner = null; ended = false; newLadder(); feel.clear(); },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt; if (ml > 0) ml -= dt;
       if (banner) { banner.l -= dt; if (banner.l <= 0) { banner = null; newLadder(); } return; }
-      if (t > 2) time -= dt;
+      if (ready.update(dt)) time -= dt;
       if (time <= 0 && !ended) { ended = true; time = 0; api.over(); }
     },
     draw(c) {
@@ -67,6 +88,8 @@ function make(api) {
       KEYS.forEach((r, ri) => { const off = (10 - r.length) * kw / 2; [...r].forEach((ch, i) => { const x = 10 + off + i * kw, y = ky + ri * 44; c.fillStyle = slot >= 0 ? '#1d3557' : '#a8b8c8'; c.beginPath(); c.roundRect(x + 2, y, kw - 4, 38, 6); c.fill(); c.fillStyle = '#fff'; c.font = '700 17px Rubik, sans-serif'; c.fillText(ch, x + kw / 2, y + 25); }); });
       // undo
       c.fillStyle = '#e63946'; c.beginPath(); c.roundRect(W - 78, ky - 48, 68, 34, 6); c.fill(); c.fillStyle = '#fff'; c.font = '700 14px Rubik, sans-serif'; c.fillText('UNDO', W - 44, ky - 26);
+      c.fillStyle = '#457b9d'; c.beginPath(); c.roundRect(W / 2 - 46, ky - 48, 92, 34, 6); c.fill();
+      c.fillStyle = '#fff'; c.fillText('HINT -' + K.hintCost + 's', W / 2, ky - 26);
       c.fillStyle = '#1d3557'; c.textAlign = 'left'; c.fillText(`steps ${steps.length - 1}`, 14, ky - 26);
       c.textAlign = 'center';
       if (ml > 0) { c.fillStyle = '#e63946'; c.font = '700 16px Rubik, sans-serif'; c.fillText(msg, W / 2, 452); }
@@ -74,10 +97,13 @@ function make(api) {
       if (banner) { c.fillStyle = '#1d3557e0'; c.fillRect(0, H * .4 - 40, W, 80); c.fillStyle = '#fff'; c.font = '800 26px Rubik, sans-serif'; c.fillText(banner.txt, W / 2, H * .4); c.font = '600 16px Rubik, sans-serif'; c.fillText(banner.sub, W / 2, H * .4 + 26); }
     },
     down(x, y) {
+      if (ended) return;
+      ready.go();
       if (banner) return;
       const tw = 52, x0 = W / 2 - tw * 2, cy = 100 + (Math.min(5, steps.length) - 1) * 50;
       if (y > cy && y < cy + 46 && x > x0 && x < x0 + tw * 4) { slot = Math.floor((x - x0) / tw); sfx(600, .03, 'square', .02); haptic('tick'); return; }
       const kw = (W - 20) / 10, ky = H - 140;
+      if (y > ky - 50 && y < ky - 10 && Math.abs(x - W / 2) < 46) return hint();
       if (y > ky - 50 && y < ky - 10 && x > W - 80) { if (steps.length > 1) { steps.pop(); sfx(300, .05, 'triangle', .03); } return; }
       const ri = Math.floor((y - ky) / 44); if (ri < 0 || ri > 2) return;
       const off = (10 - KEYS[ri].length) * kw / 2, ci = Math.floor((x - 10 - off) / kw);
@@ -85,7 +111,8 @@ function make(api) {
       type(KEYS[ri][ci]);
     },
     key(k, d) {
-      if (!d || banner) return;
+      if (!d || banner || ended) return;
+      ready.go();
       if (k === 'ArrowLeft') slot = Math.max(0, slot - 1); else if (k === 'ArrowRight') slot = Math.min(3, slot + 1);
       else if (k === 'Backspace' && steps.length > 1) steps.pop();
       else if (/^[a-z]$/i.test(k)) { if (slot < 0) slot = 0; type(k.toUpperCase()); }
@@ -97,7 +124,7 @@ function make(api) {
     const w = now(); if (w[slot] === ch) return;
     const n = w.slice(0, slot) + ch + w.slice(slot + 1);
     if (!words.has(n.toLowerCase()) || !words.safe(n.toLowerCase())) { msg = `${n} isn't a word`; ml = 1; haptic('warning'); sfx(150, .12, 'square', .03); return; }
-    steps.push(n); sfx(500 + steps.length * 40, .05, 'triangle', .03); haptic('light');
+    ml = 0; steps.push(n); sfx(500 + steps.length * 40, .05, 'triangle', .03); haptic('light');
     if (n === target) {
       solved++; const used = steps.length - 1, pts = used <= par ? 4 : used <= par + 2 ? 2 : 1;
       score += pts; api.score(score); time = Math.min(120, time + 20);
@@ -114,7 +141,8 @@ export default {
   tag: 'Casual · Words',
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
-  goal: 20,
-  hint: 'Change one letter at a time to turn your word into the target, making a real word every step. Tap a letter, then a new letter. Fewest steps scores most.',
+  goal: 8,
+  music: 'puzzle',
+  hint: 'Tap a letter and its replacement to reach the target through real words, or trade time for a hint.',
   make,
 };

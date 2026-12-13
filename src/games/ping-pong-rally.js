@@ -16,11 +16,15 @@ const { Ready } = gs.rounds;
 const { icon } = gs.icons;
 const RETURNS = ['at', 'near', 'far', 'edge', 'quick'];
 
-let W = 360, H = 640;
-
 function make(api) {
+  let W = 360, H = 640;
+  const K = gs.tweak('Feel', {
+    shotTime: [1.15, .6, 1.6, .05, 'seconds for the first shot of a rally'],
+    rallyRamp: [.03, 0, .08, .005, 'shot time cut per rally hit'],
+    dragGain: [1.15, .5, 2, .05, 'bat movement per unit of finger movement'],
+  });
   const feel = new Feel(), ready = new Ready({ eat: false });
-  let bat, bot, ball, score, balls, rally, t, vxBat, lastX, msg, ml, wait, glow = 0, usual = 0;
+  let bat, bot, ball, score, balls, rally, t, vxBat, lastX, lastMoveT, activeId, msg, ml, wait, glow = 0, usual = 0;
   // see: 0 where your bat is, 1 how fast it's moving, 2 where you usually wait, 3 where the robot hits from, 4 how long the rally is
   const see = x => [clamp((bat.x - W / 2) / (W / 2 - 44), -1, 1), clamp(vxBat / 400, -1, 1), usual, clamp((x - W / 2) / (W / 2 - 44), -1, 1), clamp(rally / 12, 0, 1) * 2 - 1];
   const robot = new Brain(api, {
@@ -29,12 +33,13 @@ function make(api) {
     teacher: s => s[4] < -.6 ? 'near' : Math.abs(s[0]) > .5 ? 'far' : 'near',
     limits: { react: .1, perSecond: 10, minNoise: .08 },
   });
-  const T = () => ({ l: 44, r: W - 44, top: 110, bot: H - 150 });
-  const youY = () => T().bot + 26, botY = () => T().top - 26;
+  let TB = { l: 44, r: W - 44, top: 110, bot: H - 150 };
+  const T = () => TB;
+  const youY = () => TB.bot + 26, botY = () => TB.top - 26;
 
   function shot(from, toward, quick = 1) {
     // a shot from (x0, y0) to (x1, y1), bouncing once on the far half
-    const sp = Math.max(.55, 1.15 - rally * .03) * quick;
+    const sp = Math.max(.55, K.shotTime - rally * K.rallyRamp) * quick;
     ball = { x0: from.x, y0: from.y, x1: toward.x, y1: toward.y, k: 0, dur: sp, by: .62, toYou: toward.y > from.y };
     sfx(toward.y > from.y ? 700 : 900, .03, 'square', .04);
   }
@@ -56,8 +61,19 @@ function make(api) {
   const bz = () => { const k = ball.k, b = ball.by; return k < b ? Math.sin(k / b * Math.PI) * 40 : Math.sin((k - b) / (1 - b) * Math.PI) * 22; };
 
   return {
-    reset() { ready.reset(); bat = { x: W / 2 }; bot = { x: W / 2 }; score = 0; balls = 3; t = 0; vxBat = 0; lastX = null; msg = ''; ml = 0; glow = 0; serve(); feel.clear(); },
-    resize(w, h) { W = w; H = h; },
+    reset() { TB = { l: 44, r: W - 44, top: 110, bot: H - 150 }; ready.reset(); bat = { x: W / 2 }; bot = { x: W / 2 }; score = 0; balls = 3; t = 0; vxBat = 0; lastX = null; lastMoveT = 0; activeId = null; msg = ''; ml = 0; glow = 0; serve(); feel.clear(); },
+    resize(w, h) {
+      // Keep an in-flight shot on the same part of the table when folding.
+      if (ball) {
+        const mapX = x => 44 + (x - 44) * (w - 88) / (W - 88);
+        bat.x = clamp(mapX(bat.x), 34, w - 34); bot.x = mapX(bot.x);
+        ball.x0 = mapX(ball.x0); ball.x1 = mapX(ball.x1);
+        ball.y0 = ball.toYou ? botY() : h - 124;
+        ball.y1 = ball.toYou ? h - 124 : botY();
+        lastX = null; vxBat = 0;
+      }
+      W = w; H = h; TB = { l: 44, r: W - 44, top: 110, bot: H - 150 };
+    },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt; if (ml > 0) ml -= dt;
@@ -128,9 +144,9 @@ function make(api) {
       if (ml > 0) { c.font = '800 26px Rubik, sans-serif'; c.fillStyle = '#ffd166'; c.fillText(msg, W / 2, H * .45); }
       if (ready.waiting || t < 4) { c.font = '600 15px Rubik, sans-serif'; c.fillStyle = '#fff'; c.fillText('Drag to move your bat', W / 2, H - 60); }
     },
-    down(x) { ready.go(); lastX = x; },
-    move(x, y, pr) { if (pr) ready.go(); if (lastX == null) lastX = x; const dx = x - lastX; vxBat = vxBat * .5 + dx * 30; bat.x = clamp(x, 34, W - 34); lastX = x; },
-    up() { lastX = null; },
+    down(x, y, id) { if (activeId != null && id != null && id !== activeId) return; ready.go(); activeId = id ?? null; lastX = x; lastMoveT = t; },
+    move(x, y, pr, id) { if (activeId != null && id != null && id !== activeId) return; if (!pr) return; ready.go(); if (lastX == null) { lastX = x; lastMoveT = t; return; } const dx = x - lastX, dtm = t - lastMoveT; bat.x = clamp(bat.x + dx * K.dragGain, 34, W - 34); if (dtm > .005) vxBat = clamp(vxBat * .5 + (dx / dtm) * .5, -800, 800); lastX = x; lastMoveT = t; },
+    up(x, y, id) { if (activeId != null && id != null && id !== activeId) return; lastX = null; activeId = null; },
     key(k, d) { if (d) ready.go(); if (d && k === 'ArrowLeft') { bat.x = clamp(bat.x - 30, 34, W - 34); vxBat = -400; } if (d && k === 'ArrowRight') { bat.x = clamp(bat.x + 30, 34, W - 34); vxBat = 400; } },
   };
 
@@ -148,7 +164,7 @@ export default {
   tag: 'Casual · Sport',
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
-  goal: 30,
+  goal: 30, music: 'chase',
   hint: 'Drag to move your bat into the ball. Where it hits the bat aims your return; beat the robot near the edges, but keep it on the table. Lose three balls and it is over.',
   make,
 };

@@ -9,7 +9,6 @@ const { Search } = gs.solve;
 const { Dial } = gs.brains;
 const { Table, slab, stone, ring, sounds } = gs.tabletop;
 
-let W = 300, H = 460;
 const GEMS = ['#3fa7e8', '#e85a4a', '#f0b429', '#49b86c', '#a66bdc', '#f08a3a'];
 const STEP = 1.28, ROW = .82, STORE = 4.5;                           // pit spacing, how far each row is from the middle, where the stores are
 const MINE = [0, 1, 2, 3, 4, 5], THEIRS = [7, 8, 9, 10, 11, 12], ME = 6, THEM = 13;
@@ -25,7 +24,7 @@ function sow(b, from) {
   const own = me ? i >= 7 && i <= 12 : i <= 5;
   let capture = null;
   if (own && nb[i] === 1 && nb[12 - i] > 0) { capture = [i, 12 - i]; nb[store] += nb[12 - i] + 1; nb[i] = nb[12 - i] = 0; }
-  const done = side(nb, MINE) === 0 || side(nb, THEIRS) === 0;
+  const done = side(nb, MINE) === 0 || side(nb, THEIRS) === 0 || nb[ME] >= 25 || nb[THEM] >= 25;   // 25 of 48 is decided — sweep now, don't play out the dead tail
   if (done) { nb[ME] += side(nb, MINE); nb[THEM] += side(nb, THEIRS); for (const k of [...MINE, ...THEIRS]) nb[k] = 0; }
   return { b: nb, path, capture, done, store, t: done ? -1 : i === store ? me : 1 - me };
 }
@@ -44,6 +43,11 @@ const brain = new Search({
 });
 
 function make(api) {
+  let W = 300, H = 460;
+  const K = gs.tweak('Feel', {
+    thinkMs: [220, 20, 1000, 1, 'milliseconds Odalys thinks per move'],
+    depth: [7, 1, 12, 1, 'how many plies Odalys searches ahead'],
+  });
   // the win-rate dial (Tiny Brains): the other side plays between a looser and a sharper game, following this
   // player's results so they win a little over half their games
   const dial = new Dial(api, { name: 'mancala', start: .82, range: [.55, .97] });
@@ -107,13 +111,15 @@ function make(api) {
     if (r.capture) { sounds.chime(.7); haptic('medium'); await T.wait(.15); await sweep(r.capture, r.store); }
     if (r.done) { await T.wait(.3); await sweep(MINE, ME); await sweep(THEIRS, THEM); }
     b = r.b; api.score(b[ME]);
+    if (!r.done) api.save({ b, turn: r.t });
     return r;
   }
   async function go(from) {
     state = 'busy';
-    let r = await play(from);
+    // When resumed mid-reply, the human move has already been sown.
+    let r = from == null ? { done: false, t: 1 } : await play(from);
     while (!r.done && r.t === 1) {                                 // the other side plays until the turn comes back
-      turn = 1; const m = await T.think(brain, { b, t: 1 }, { time: 220, depth: 7, skill: dial, wait: .7 });
+      turn = 1; const m = await T.think(brain, { b, t: 1 }, { time: K.thinkMs, depth: K.depth, skill: dial, wait: .7 });
       r = await play(m);
     }
     if (r.done) {
@@ -121,17 +127,19 @@ function make(api) {
       if (won) { sounds.gong(); api.win(); } else sounds.thud();
       await T.wait(1.6); api.clearSave(); T.stop(); return api.over();
     }
-    turn = 0; state = 'you'; api.save({ b });
-    if (from < 6 && r.t === 0 && r.path[r.path.length - 1] === ME) T.say('Last stone in your store: go again');
+    turn = 0; state = 'you';
+    if (from != null && from < 6 && r.t === 0 && r.path[r.path.length - 1] === ME) T.say('Last stone in your store: go again');
   }
 
   return {
     reset() {
       if (!T) setup();
       T.reset();
-      const s = api.load(null), ok = s && Array.isArray(s.b) && s.b.length === 14 && s.b.reduce((n, v) => n + v, 0) === 48 && side(s.b, MINE) > 0 && side(s.b, THEIRS) > 0;
-      b = ok ? s.b.slice() : [4, 4, 4, 4, 4, 4, 0, 4, 4, 4, 4, 4, 4, 0]; state = 'you'; turn = 0;
+      const s = api.load(null), ok = s && Array.isArray(s.b) && s.b.length === 14 && s.b.every(n => Number.isInteger(n) && n >= 0) && s.b.reduce((n, v) => n + v, 0) === 48 && side(s.b, MINE) > 0 && side(s.b, THEIRS) > 0;
+      b = ok ? s.b.slice() : [4, 4, 4, 4, 4, 4, 0, 4, 4, 4, 4, 4, 4, 0];
+      turn = ok && s.turn === 1 ? 1 : 0; state = turn ? 'busy' : 'you';
       deal(); layout(); if (b[ME]) api.score(b[ME]);
+      if (turn) T.run(() => go(null));
     },
     resize(w, h) { W = w; H = h; const t = W / H < .8; if (t !== tall) { tall = t; if (T) layout(); } },
     update(dt) {
@@ -175,7 +183,7 @@ export default {
   retro: true, era: 'board', pal: 'grape', music: { mood: 'calm', vol: .55 },
   w: 300, h: 460, maxW: 600, maxH: 680,
   goal: 25,
-  hint: 'Tap one of your pits to sow its stones round the board. End in your store to go again; end in an empty pit of yours to capture the stones opposite. Hold more than half (25) to win. Drag to look round, or tap AR.',
+  hint: 'Tap one of your pits to sow its stones round the board — end in your store to go again, end in an empty pit of yours to capture opposite, and first to 25 wins (drag to look round).',
   creator: 'Game Scroll',
   make,
 };

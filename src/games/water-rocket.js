@@ -9,11 +9,18 @@ const { Feel } = gs.effects;
 const W = 360, H = 640, LAUNCHES = 3;
 
 function make(api) {
+  const K = gs.tweak('Feel', { stroke: [.05, .025, .09, 'pressure per pump stroke'] });
   let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
   const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   let psi, burstAt, phase, rocket, cam, best, total, n, t, rings, pumpAnim, drag, msg, water;
   function pad() { psi = 0; burstAt = rnd(.72, 1); phase = 'pump'; rocket = { x: W / 2, y: 0, vy: 0, vx: 0 }; cam = 0; rings = []; for (let i = 1; i < 30; i++) rings.push({ x: rnd(70, W - 70), y: i * 140 + rnd(-30, 30), got: false }); pumpAnim = 0; water = []; }
+  function pump() {
+    // pump: pressure rises, getting stiffer near the limit
+    psi = Math.min(1.05, psi + K.stroke * (1 - psi * .4)); pumpAnim = 1; sfx(200 + psi * 300, .08, 'sine', .04, 80);
+    haptic(psi > burstAt - .12 ? 'heavy' : psi > burstAt - .25 ? 'medium' : 'light');
+    if (psi >= burstAt) { phase = 'burst'; n++; msg = { txt: 'BURST!', l: 1.4 }; haptic('error'); sfx(80, .5, 'sawtooth', .07, -30); feel.juice.shake(10).flash('#ffffff', .3).burst(rocket.x, H - 110, { n: 26, speed: 260, life: .6, size: 4, color: ['#9ad8ff', '#ffffff', '#5ab0ff'], gravity: 500 }); for (let i = 0; i < 20; i++) water.push({ x: rocket.x + rnd(-20, 20), y: rnd(0, 40), vy: rnd(-200, 200), l: .8 }); }
+  }
   function launch() {
     if (phase !== 'pump' || psi < .08) return; phase = 'fly'; rocket.vy = 300 + psi * 1300; haptic('heavy'); sfx(150, .6, 'sawtooth', .06, 400); feel.juice.shake(3 + psi * 5);
   }
@@ -31,13 +38,13 @@ function make(api) {
         cam = Math.max(0, rocket.y - 260);
         for (const r of rings) if (!r.got && Math.abs(r.y - rocket.y) < 14 && Math.abs(r.x - rocket.x) < 34) { r.got = true; total += 5; api.score(total); haptic('success'); sfx(990, .1, 'triangle', .05, 200); feel.juice.burst(r.x, H - 90 - (r.y - cam), { n: 12, speed: 170, life: .4, size: 3.5, color: ['#ffd34a', '#ffffff'] }).pop(r.x, H - 120 - (r.y - cam), '+5', { color: '#ffd34a', size: 16 }); }
         if (rocket.vy < 0 && rocket.y <= 0) {
-          const hgt = Math.round(Math.max(...[rocket.peak || 0])); total += hgt; api.score(total); n++; msg = { txt: `${hgt} m`, l: 1.4 }; phase = 'land'; rocket.y = 0; haptic('medium');
+          const hgt = Math.round(rocket.peak || 0); total += hgt; api.score(total); n++; msg = { txt: `${hgt} m`, l: 1.4 }; phase = 'land'; rocket.y = 0; haptic('medium');
         }
         rocket.peak = Math.max(rocket.peak || 0, rocket.y / 10);
       } else if (phase === 'land' || phase === 'burst') {
         if (msg.l <= 0) { if (n >= LAUNCHES) return api.over(); pad(); }
       }
-      for (const w of water) { w.vy += 400 * dt; w.y -= w.vy * dt; w.l -= dt; } water = water.filter(w => w.l > 0);
+      for (const w of water) { w.vy -= 400 * dt; w.y += w.vy * dt; w.l -= dt; } water = water.filter(w => w.l > 0);
     },
     draw(c) {
       const k = clamp(cam / 3000, 0, 1); c.fillStyle = `rgb(${Math.round(140 - k * 120)},${Math.round(200 - k * 170)},${Math.round(255 - k * 155)})`; c.fillRect(0, 0, SW, H);
@@ -73,19 +80,17 @@ function make(api) {
       if (phase === 'fly') { drag = { x }; return; }
       if (phase !== 'pump') return;
       if (y > 556 && y < 620 && x > 96 && x < 264) return launch();
-      // pump: pressure rises, getting stiffer near the limit
-      psi = Math.min(1.05, psi + .05 * (1 - psi * .4)); pumpAnim = 1; sfx(200 + psi * 300, .08, 'sine', .04, 80);
-      haptic(psi > burstAt - .12 ? 'heavy' : psi > burstAt - .25 ? 'medium' : 'light');
-      if (psi >= burstAt) { phase = 'burst'; n++; msg = { txt: 'BURST!', l: 1.4 }; haptic('error'); sfx(80, .5, 'sawtooth', .07, -30); feel.juice.shake(10).flash('#ffffff', .3).burst(rocket.x, H - 110, { n: 26, speed: 260, life: .6, size: 4, color: ['#9ad8ff', '#ffffff', '#5ab0ff'], gravity: 500 }); for (let i = 0; i < 20; i++) water.push({ x: rocket.x + rnd(-20, 20), y: rnd(0, 40), vy: rnd(-200, 200), l: .8 }); }
+      pump();
     },
     move(x) { x -= OFF(); if (drag) drag.x = x; },
     up() { drag = null; },
-    key(k, d) { if (!d) return; if (k === ' ') { psi = .6; launch(); } },
+    key(k, d) { if (!d) return; if (k === ' ' && phase === 'pump') pump(); else if (k === 'Enter') launch(); },
   };
 }
 
 export default {
   id: 'water-rocket', title: 'Water Rocket', tag: 'Casual · Physics', retro: false, w: W, h: H, maxW: 1400, goal: 200,
-  hint: 'Tap the pump to add pressure, then press Launch. More pressure flies higher, but push too far and it bursts: the rumble gets stronger as you get close. Drag to steer through rings.',
+  music: 'chase',
+  hint: 'Tap to pump, launch before the pressure bursts the bottle, then drag to steer through rings.',
   make,
 };

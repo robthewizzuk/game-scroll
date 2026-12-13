@@ -8,6 +8,7 @@ const { text } = gs.pixel;
 const { haptic } = gs.device;
 const { sfx, notes } = gs.sound;
 const shuffle = gs.math.rng().shuffle;   // a fair shuffle (a sort with a random compare favours some orders)
+const { clamp } = gs.util;
 
 let W = 160, H = 192;
 const HATS = [null, C16[2], C16[8], C16[5]], HAIR = [C16[0], C16[4], C16[11], C16[3]], BOOTS = [C16[12], C16[0], C16[9]];
@@ -15,27 +16,38 @@ const KINDS = ['hat', 'glasses', 'hair', 'boots'];
 
 function make(api) {
   const feel = new Feel({ pixel: true });
+  const F = gs.tweak('Feel', { caseSeconds: 50, shrinkPerCase: 3, minSeconds: 25 });
   let sus, culprit, clues, clutter, found, score, strikes, cases, time, t, banner, wrong;
   const sceneH = () => Math.round(H * .56), lineY = () => sceneH() + 18;
 
   function newCase() {
+    const skins = [C16[14], '#e8b088', '#a86838', '#683820'];
+    function scatter(pick, cu) {
+      const sh = sceneH(); const spots = [];
+      const free = (x, y) => spots.every(p => Math.abs(p.x - x) > 14 || Math.abs(p.y - y) > 12);
+      const place = () => { let x, y, guard = 0; do { x = 12 + Math.random() * (W - 24) | 0; y = 34 + Math.random() * (sh - 46) | 0; } while (!free(x, y) && ++guard < 60); const p = { x, y }; spots.push(p); return p; };
+      clues = pick.map(k => ({ k, v: cu[k], ...place(), got: false }));
+      clutter = Array.from({ length: 9 + Math.min(6, cases) }, () => ({ ...place(), kind: Math.random() * 5 | 0, col: [C16[13], C16[8], C16[2], C16[4], C16[5]][Math.random() * 5 | 0] }));
+    }
     // four suspects; the culprit matches three clues that nobody else matches all of
-    for (let tries = 0; tries < 200; tries++) {
-      sus = Array.from({ length: 4 }, () => ({ hat: Math.random() * 4 | 0, glasses: Math.random() < .5, hair: Math.random() * 4 | 0, boots: Math.random() * 3 | 0, out: false, skin: [C16[14], '#e8b088', '#a86838', '#683820'][Math.random() * 4 | 0] }));
+    let built = false;
+    for (let tries = 0; tries < 200 && !built; tries++) {
+      sus = Array.from({ length: 4 }, () => ({ hat: Math.random() * 4 | 0, glasses: Math.random() < .5, hair: Math.random() * 4 | 0, boots: Math.random() * 3 | 0, out: false, skin: skins[Math.random() * 4 | 0] }));
       culprit = Math.random() * 4 | 0; const cu = sus[culprit];
       const usable = KINDS.filter(k => (k !== 'hat' || cu.hat) && (k !== 'glasses' || cu.glasses));
       const pick = shuffle(usable).slice(0, Math.min(3, usable.length));
       const match = s => pick.every(k => s[k] === cu[k]);
-      if (pick.length >= 2 && sus.filter(match).length === 1 && sus.filter(s => pick.slice(0, -1).every(k => s[k] === cu[k])).length > 1) {
-        const sh = sceneH(); const spots = [];
-        const free = (x, y) => spots.every(p => Math.abs(p.x - x) > 14 || Math.abs(p.y - y) > 12);
-        const place = () => { let x, y; do { x = 12 + Math.random() * (W - 24) | 0; y = 34 + Math.random() * (sh - 46) | 0; } while (!free(x, y)); const p = { x, y }; spots.push(p); return p; };
-        clues = pick.map(k => ({ k, v: cu[k], ...place(), got: false }));
-        clutter = Array.from({ length: 9 + Math.min(6, cases) }, () => ({ ...place(), kind: Math.random() * 5 | 0, col: [C16[13], C16[8], C16[2], C16[4], C16[5]][Math.random() * 5 | 0] }));
-        break;
-      }
+      if (pick.length >= 2 && sus.filter(match).length === 1 && sus.filter(s => pick.slice(0, -1).every(k => s[k] === cu[k])).length > 1) { scatter(pick, cu); built = true; }
     }
-    found = 0; time = Math.max(25, 50 - cases * 3); wrong = 0;
+    if (!built) {   // guaranteed case: build suspects deterministically around a chosen culprit
+      const cu = { hat: 1 + (cases % 3), glasses: true, hair: cases % 4, boots: cases % 3, out: false, skin: skins[cases % 4] };
+      const pick = ['hat', 'glasses', 'hair'];
+      const differ = (s, k) => { if (k === 'hat') s.hat = cu.hat % 3 + 1; else if (k === 'glasses') s.glasses = false; else if (k === 'hair') s.hair = (cu.hair + 1) % 4; else s.boots = (cu.boots + 1) % 3; };
+      culprit = cases % 4; sus = [];
+      for (let i = 0, j = 0; i < 4; i++) { if (i === culprit) { sus.push(cu); continue; } const s = { ...cu, skin: skins[(cases + i + 1) % 4] }; differ(s, pick[(j + 2) % 3]); j++; sus.push(s); }
+      scatter(pick, cu);
+    }
+    found = 0; time = Math.max(F.minSeconds, F.caseSeconds - cases * F.shrinkPerCase); wrong = 0;
     banner = { txt: `CASE ${cases + 1}`, l: 1.4 };
   }
   const clueCol = c => c.k === 'hat' ? HATS[c.v] : c.k === 'hair' ? HAIR[c.v] : c.k === 'boots' ? BOOTS[c.v] : C16[7];
@@ -60,7 +72,7 @@ function make(api) {
 
   return {
     reset() { score = 0; strikes = 0; cases = 0; t = 0; feel.clear(); newCase(); },
-    resize(w, h) { W = w; H = h; },
+    resize(w, h) { W = w; H = h; const sh = sceneH(); for (const p of [...(clues || []), ...(clutter || [])]) { p.x = clamp(p.x, 8, W - 8); p.y = clamp(p.y, 8, sh - 8); } },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt;
@@ -118,7 +130,8 @@ function make(api) {
       if (y > sh + 16) {
         const i = Math.max(0, Math.min(3, Math.floor(x / (W / 4))));
         if (sus[i].out) return;
-        if (found < 2) { feel.juice.pop(Math.round(W / 8 + i * W / 4), lineY() - 6, 'FIND 2 CLUES', { color: C16[4] }); haptic('warning'); return; }
+        const needFound = clues.length > 2 ? 2 : 1;   // a 2-clue case can still earn the sharp-eye bonus
+        if (found < needFound) { feel.juice.pop(Math.round(W / 8 + i * W / 4), lineY() - 6, `FIND ${needFound} CLUE${needFound > 1 ? 'S' : ''}`, { color: C16[4] }); haptic('warning'); return; }
         if (i === culprit) {
           const pts = 2 + (found < clues.length ? 1 : 0) + (time > 20 ? 1 : 0); score += pts; api.score(score); cases++;
           feel.win(Math.round(W / 8 + i * W / 4), lineY() + 10); notes('C5 E5 G5 C6', { len: .08 });
@@ -139,7 +152,7 @@ export default {
   tag: 'Color · Mystery',
   retro: true, era: 'color', pal: 'lemon',
   w: 160, h: 192, maxW: 220, maxH: 240,
-  goal: 12,
+  goal: 12, music: 'mystery',
   hint: 'Tap the room to find the thief\'s clues, then tap the one suspect who matches them all. Three wrong calls and the case is closed.',
   make,
 };

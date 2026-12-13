@@ -10,7 +10,6 @@ const { sfx, notes } = gs.sound;
 const { clamp } = gs.util;
 
 const R = PAL.rose;
-let W = 160, H = 160;
 const TRICKS = [
   { name: 'WALK THE DOG', dir: 'right', cost: .22 },
   { name: 'AROUND WORLD', dir: 'up', cost: .3 },
@@ -19,12 +18,15 @@ const TRICKS = [
 ];
 
 function make(api) {
+  const K = gs.tweak('Feel', { power: [900, 500, 1400, 'flick speed for full spin'] });
+  let W = 160, H = 160;
   const feel = new Feel({ pixel: true });
+  const flick = gs.util.flickTracker();
   let phase, y, vy, spin, ang, card, bank, score, drops, t, swipe, msg, ml, done, wobble;
   const HAND = () => ({ x: Math.round(W / 2), y: 22 }), END = () => H - 34;
 
   function newCard() { card = TRICKS[Math.random() * TRICKS.length | 0]; }
-  function lose(why) { drops++; msg = why; ml = 1.2; bank = 0; feel.hurt(W / 2, y); haptic('error'); sfx(130, .25, 'square', .04); phase = 'hand'; y = HAND().y + 8; if (drops >= 3) { feel.lose(); api.over(); } }
+  function lose(why) { drops++; done = 0; spin = 0; msg = why; ml = 1.2; bank = 0; feel.hurt(W / 2, y); haptic('error'); sfx(130, .25, 'square', .04); phase = 'hand'; y = HAND().y + 8; if (drops >= 3) { feel.lose(); api.over(); } }
 
   return {
     reset() { phase = 'hand'; y = 30; vy = 0; spin = 0; ang = 0; bank = 0; score = 0; drops = 0; t = 0; swipe = null; msg = ''; ml = 0; done = 0; wobble = 0; newCard(); feel.clear(); },
@@ -71,11 +73,15 @@ function make(api) {
       else if (phase === 'hand') text(c, 'FLICK DOWN', W / 2, H - 14, { align: 'center', color: R[0] });
       else if (phase === 'sleep' && score === 0 && t < 20) text(c, 'SWIPE TRICK, TAP TO CATCH', W / 2, H - 14, { align: 'center', color: R[0] });
     },
-    down(x, y0) { swipe = { x, y: y0, t }; },
+    down(x, y0) { swipe = { x, y: y0 }; flick.start(x, y0); },
+    move(x, y0, pressed) { if (swipe && pressed) flick.add(x, y0); },
     up(x, y1) {
       if (!swipe) return;
-      const dx = x - swipe.x, dy = y1 - swipe.y, d = Math.hypot(dx, dy), fast = d / Math.max(.05, t - swipe.t); swipe = null;
-      if (phase === 'hand') { if (dy > 20) { phase = 'down'; spin = clamp(fast / 900, .35, 1); vy = 200 + spin * 140; sfx(500, .1, 'triangle', .03, -200); haptic('medium'); } return; }
+      const dx = x - swipe.x, dy = y1 - swipe.y, d = Math.hypot(dx, dy), keyboard = swipe.keyboard;
+      flick.add(x, y1);
+      const fast = keyboard ? 600 : flick.velocity().vy;
+      swipe = null;
+      if (phase === 'hand') { if (dy > 20) { phase = 'down'; spin = clamp(fast / K.power, .35, 1); vy = 200 + spin * 140; sfx(500, .1, 'triangle', .03, -200); haptic('medium'); } return; }
       if (phase !== 'sleep') return;
       if (d < 12) { phase = 'up'; sfx(400, .08, 'triangle', .03, 300); return; }
       const dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
@@ -84,12 +90,12 @@ function make(api) {
         feel.juice.pop(W / 2, Math.round(H * .4), card.name, { color: R[0] }); notes(['C5', 'D5', 'E5', 'G5', 'A5'][Math.min(4, done - 1)], { len: .06 }); haptic('light');
         if (spin <= 0) { spin = 0; lose('OUT OF SPIN'); return; }
         newCard();
-      } else { spin -= .12; wobble = .4; sfx(200, .1, 'square', .03); haptic('warning'); msg = 'WRONG WAY'; ml = .7; }
+      } else { spin -= .12; wobble = .4; sfx(200, .1, 'square', .03); haptic('warning'); if (spin <= 0) return lose('WRONG WAY'); msg = 'WRONG WAY'; ml = .7; }
     },
     key(k, d) {
       if (!d) return;
       const map = { ArrowRight: [30, 0], ArrowLeft: [-30, 0], ArrowUp: [0, -30], ArrowDown: [0, 30], ' ': [0, 0] };
-      const m = map[k]; if (!m) return; swipe = { x: 80, y: 80, t: t - .05 }; this.up(80 + m[0], 80 + m[1]);
+      const m = map[k]; if (!m) return; swipe = { x: 80, y: 80, keyboard: true }; this.up(80 + m[0], 80 + m[1]);
     },
   };
 }
@@ -102,6 +108,7 @@ export default {
   retro: true, pal: 'rose',
   w: 160, h: 160, maxW: 220, maxH: 240,
   goal: 30,
-  hint: 'Flick down to throw. While the yo-yo sleeps, swipe the way the card shows for tricks, then tap to catch it before it stops. Only caught tricks score.',
+  music: 'groovy',
+  hint: 'Flick down to throw, swipe the trick shown and tap to catch before the spin runs out.',
   make,
 };

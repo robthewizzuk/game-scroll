@@ -34,7 +34,7 @@ const SILVER = C16[14];   // #c8c8d0 trim
 
 function make(api) {
   const feel = new Feel({ pixel: true });
-  const ready = new Ready({ text: 'TAP TO DUEL' });
+  const ready = new Ready({ eat: false });
   const keys = new Keys();
 
   const K = gs.tweak('Feel', {
@@ -263,6 +263,7 @@ function make(api) {
       }
     },
     drag(x, y, dx) {
+      if (!pointerDown) return;   // same rule as down()/move(): only a claimed drag (started in the player's half) steers
       targetX = clamp(x, WALL_L + player.w * 0.5 + 2, WALL_R - player.w * 0.5 - 2);
       dragDist += Math.abs(dx);
     },
@@ -364,6 +365,7 @@ function make(api) {
         disc.vx = (disc.vx / cur) * disc.speed;
         disc.vy = (disc.vy / cur) * disc.speed;
         enforceVertical(disc.speed);
+        disc.banked = true;   // a bumper ricochet is a bank shot: it pays BANK +5 like walls and prisms
         b.hp = 0;
         b.cd = K.bumperRespawn;
         b.flash = 1;
@@ -633,7 +635,7 @@ function make(api) {
       const dx = clamp(targetX, minPX, maxPX) - player.x;
       const maxStep = K.paddleSpeed * dt;
       player.x += clamp(dx, -maxStep, maxStep);
-      player.vx = (player.x - player.wasX) / dt;
+      player.vx = dt > 0 ? (player.x - player.wasX) / dt : 0;
 
       // Tilt paddle based on horizontal drag velocity so player actively aims bank shots
       const desiredTilt = clamp(player.vx / 210, -1, 1) * K.maxTilt;
@@ -682,7 +684,7 @@ function make(api) {
         if (Math.abs(gDiff) > 2) voltPad.x += clamp(gDiff, -vSpd * 0.65 * dt, vSpd * 0.65 * dt);
       }
       voltPad.x = clamp(voltPad.x, WALL_L + voltPad.w * 0.5 + 2, WALL_R - voltPad.w * 0.5 - 2);
-      voltPad.vx = (voltPad.x - voltPad.wasX) / dt;
+      voltPad.vx = dt > 0 ? (voltPad.x - voltPad.wasX) / dt : 0;
       voltPad.eyeOff = clamp((disc.x - voltPad.x) / 30, -4, 4);
 
       // Disc serve countdown or 2x sub-stepped movement
@@ -907,11 +909,11 @@ function make(api) {
         text(c, 'BANK +5', W - 10, 165, { align: 'right', color: CYAN });
       }
 
-      ready.draw(c, W, H, { pixel: true, text: 'TAP TO DUEL', color: WHITE, y: 114 });
+      ready.draw(c, W, H, { pixel: true, text: 'DRAG TO AIM', color: WHITE, y: 114 });
     },
 
     down(x, y, id) {
-      if (ready.go()) return;
+      ready.go();
       if (ended) return;
       gestures.down(x, y, id);
       if (pointerId == null && y >= H * 0.42) {
@@ -945,7 +947,7 @@ function make(api) {
     },
 
     key(k, isDown) {
-      if (isDown && ready.go()) return;
+      if (isDown) ready.go();
       keys.key(k, isDown);
       if (isDown && (k === ' ' || k === 'ArrowUp' || k === 'w' || k === 'W')) {
         triggerPowerBank(false);

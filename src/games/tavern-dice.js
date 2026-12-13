@@ -6,7 +6,6 @@ import gs from '../gamescroll.js';
 const { haptic, onShake } = gs.device;
 const { Table, slab, ring, dot, sounds } = gs.tabletop;
 
-let W = 300, H = 460;
 const GOAL = 2500, SIX = [0, 1, 2, 3, 4, 5];
 const WHO = [{ name: 'You', col: '#f0b429' }, { name: 'Brannoch', col: '#7fb069', bank: 300, last: 2 }, { name: 'Skerry', col: '#e0483a', bank: 650, last: 1 }];   // bank: happy to stop at; last: stops with this few dice left
 const rack = k => ({ x: (k - 2.5) * .98, z: 3.36 });                 // where kept dice stand
@@ -30,6 +29,8 @@ function scoring(live, vals) {
 }
 
 function make(api) {
+  const K = gs.tweak('Feel', { think: [.55, .2, 1, 'rival thinking time'] });
+  let W = 300, H = 460;
   let T, dice, rings, dots, scores, turn, state, pot, held, vals, sel, decide, note, buttons = [];
 
   function setup() {
@@ -74,7 +75,7 @@ function make(api) {
         ({ take, stop } = await T.until(new Promise(res => { decide = res; })));
         state = 'busy';
       } else {
-        await T.wait(.75); take = can;
+        await T.wait(K.think); take = can;
         const got = pot + tally(take.map(i => vals[i])).score, left = mine.length - take.length || 6, me = WHO[who];
         stop = scores[who] + got >= GOAL || got >= me.bank || (left <= me.last && got >= 250);
       }
@@ -89,7 +90,8 @@ function make(api) {
       await T.wait(1.6); api.clearSave(); T.stop(); return api.over();
     }
     const next = (who + 1) % WHO.length; turn = next; pot = 0; note = '';
-    if (next === 0) { api.save({ s: scores }); state = 'ready'; return; }
+    api.save({ s: scores.slice(), turn: next });
+    if (next === 0) { state = 'ready'; return; }
     await T.wait(.4); return play(next);
   }
   const start = () => { if (state === 'ready' && T && !T.busy && !T.hidden) T.run(() => play(0)); };
@@ -104,10 +106,12 @@ function make(api) {
     reset() {
       if (!T) setup();
       T.reset();
-      const s = api.load(null), ok = s && Array.isArray(s.s) && s.s.length === WHO.length && s.s.every(n => n >= 0 && n < GOAL);
-      scores = ok ? s.s.slice() : WHO.map(() => 0); turn = 0; state = 'ready'; pot = 0; held = []; vals = SIX.map(() => 1); sel = new Set(); decide = null; note = '';
+      const s = api.load(null), ok = s && Array.isArray(s.s) && s.s.length === WHO.length && s.s.every(n => Number.isInteger(n) && n >= 0 && n < GOAL);
+      scores = ok ? s.s.slice() : WHO.map(() => 0); turn = ok && Number.isInteger(s.turn) && s.turn > 0 && s.turn < WHO.length ? s.turn : 0;
+      state = turn ? 'busy' : 'ready'; pot = 0; held = []; vals = SIX.map(() => 1); sel = new Set(); decide = null; note = '';
       SIX.forEach(i => dice.park(i, { x: (i % 3 - 1) * 1.1, z: Math.floor(i / 3) * 1.1 - 1.3 }));
       show(); if (scores[0]) api.score(scores[0]);
+      if (turn) T.run(() => play(turn));
     },
     resize(w, h) { W = w; H = h; },
     update(dt) { if (!T.update(dt)) return; if (state === 'pick') show(); },
@@ -153,7 +157,7 @@ export default {
   retro: true, era: 'board', pal: 'grape', music: { mood: 'silly', vol: .5 },
   w: 300, h: 460, maxW: 600, maxH: 680,
   goal: GOAL,
-  hint: 'Throw six dice, tap the ones to keep (1s, 5s and three of a kind score), then bank the turn or throw the rest: a throw with nothing in it loses the lot. First to 2,500 wins. Shake to throw; tap AR to play on your floor.',
+  hint: 'Keep 1s, 5s or triples and bank or risk another roll to reach 2,500 before your rivals.',
   creator: 'Game Scroll',
   make,
 };

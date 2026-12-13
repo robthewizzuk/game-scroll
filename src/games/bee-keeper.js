@@ -79,7 +79,7 @@ function make(api) {
       text(c, `HONEY ${Math.floor(honey)}/${Math.floor(comb)}`, 6, 82, { color: R[1] });
       if (ml > 0) text(c, msg, W / 2, 150, { align: 'center', color: R[0] });
       else if (t < 8) text(c, 'SHARE OUT YOUR BEES', W / 2, 150, { align: 'center', color: R[1] });
-      ready.draw(c, W, H, { text: 'TAP TO START', pixel: true, color: R[0], shadow: R[3], y: Math.round(H * .5) });
+      ready.draw(c, W, H, { text: 'TAP - TO MOVE A BEE', pixel: true, color: R[0], shadow: R[3], y: Math.round(H * .5) });
     },
     down(x, y) {
       ready.go();

@@ -10,15 +10,19 @@ const { Ready } = gs.rounds;
 const R = PAL.mint, W = 160, H = 160, S = 10, COLS = 16;
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    creep: [.25, .05, .6, 'how fast the screen creeps up behind you at the start'],
+    carCap: [40, 0, 80, 'most extra car speed added as you climb'],
+  });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
   const ready = new Ready({ eat: false, text: 'TAP TO HOP' });         // the screen doesn't creep up until the first hop
   let rows, pc, pr, cam, best, t, pd, hop, dead;
   function row(r) {
     if (rows[r]) return rows[r];
     let o;
-    if (r < 3 || Math.random() < .35) { o = { type: 'grass', trees: [] }; if (r > 2) for (let i = 0; i < 3; i++) o.trees.push(Math.random() * COLS | 0); }
+    if (r < 3 || Math.random() < .35) { o = { type: 'grass', trees: [] }; if (r > 2) while (o.trees.length < 3) { const tc = Math.random() * COLS | 0; if (!o.trees.includes(tc)) o.trees.push(tc); } }
     else {
-      const dir = Math.random() < .5 ? 1 : -1, speed = rnd(18, 34) + Math.min(40, r * .4), len = Math.random() < .3 ? 3 : 2, gap = rnd(4, 7);
+      const dir = Math.random() < .5 ? 1 : -1, speed = rnd(18, 34) + Math.min(K.carCap, r * .4), len = Math.random() < .3 ? 3 : 2, gap = rnd(4, 7);
       o = { type: 'road', dir, speed, cars: [] };
       for (let x = rnd(0, 6); x < COLS + 4; x += len + gap) o.cars.push({ x, len });
     }
@@ -35,8 +39,9 @@ function make(api) {
     reset() { rows = {}; pc = 8; pr = 1; cam = 0; best = 0; t = 0; pd = null; hop = 0; dead = 0; feel.clear(); ready.reset(); },
     update(dt) {
       feel.update(dt); t += dt; hop = Math.max(0, hop - dt);
-      if (ready.update(dt)) cam += dt * (.25 + Math.min(.6, best / 120));   // traffic always moves; the creep waits for you
+      if (ready.update(dt)) cam += dt * (K.creep + Math.min(.6, best / 120));   // traffic always moves; the creep waits for you
       cam = Math.max(cam, pr - 9);
+      for (const rk in rows) if (+rk < cam - 2) delete rows[rk];   // rows behind the camera are never seen again
       for (let r = Math.floor(cam); r < cam + 18; r++) {
         const o = row(r); if (o.type !== 'road') continue;
         for (const k of o.cars) { k.x += o.dir * o.speed * dt / S; if (o.dir > 0 && k.x > COLS + 2) k.x -= COLS + 6; if (o.dir < 0 && k.x < -4) k.x += COLS + 6; }
@@ -64,6 +69,11 @@ function make(api) {
       ready.draw(c, W, H, { pixel: true, color: R[0], y: 60 });
     },
     down(x, y) { ready.go(); pd = { x, y }; },
+    move(x, y, p) {
+      if (!p || !pd) return; const dx = x - pd.x, dy = y - pd.y;
+      if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) { pd = null; go(Math.sign(dx), 0); }
+      else if (dy > 8) { pd = null; go(0, -1); }
+    },
     up(x, y) {
       if (!pd) return; const dx = x - pd.x, dy = y - pd.y; pd = null;
       if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) go(Math.sign(dx), 0);
@@ -76,7 +86,7 @@ function make(api) {
 
 export default {
   id: 'road-hopper', title: 'Road Hopper', tag: 'Pocket · Arcade', retro: true, w: W, h: H, pal: 'mint',
-  hint: 'Tap to hop forward, swipe sideways to dodge. Keep moving or the screen leaves you behind.',
-  goal: 30,
+  hint: 'Tap to hop forward and swipe sideways to dodge before the screen leaves you behind.',
+  goal: 30, music: 'happy',
   make,
 };

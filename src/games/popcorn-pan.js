@@ -14,6 +14,7 @@ const K = C16;
 
 function make(api) {
   const feel = new Feel({ pixel: true });
+  const F = gs.tweak('Feel', { popRate: .55, heatUp: .45, charRate: .5 });
   let sy0 = null, corn, heat, held, shake, shakeX, score, burnt, round, t, pt, msg, ml, sx0, smoke, serving;
   const PX = () => Math.round(W / 2), PY = () => Math.round(H * .6), PR = () => Math.min(56, Math.round(W * .36));
 
@@ -31,24 +32,26 @@ function make(api) {
       feel.update(dt); if (feel.frozen) return;
       t += dt; pt += dt; if (ml > 0) ml -= dt;
       if (serving > 0) { serving -= dt; if (serving <= 0) { if (burnt >= 10) { feel.lose(); return api.over(); } fill(); } return; }
-      heat = clamp(heat + (held ? .45 : -.3) * dt, 0, 1);
+      heat = clamp(heat + (held ? F.heatUp : -.3) * dt, 0, 1);
       shake = Math.max(0, shake - dt); shakeX *= Math.pow(.01, dt);
       for (const k of corn) {
         k.vz -= 300 * dt; k.z = Math.max(0, k.z + k.vz * dt); if (k.z === 0) k.vz = 0;
         if (!k.popped) {
-          k.heat += heat * heat * .55 * dt * (shake > 0 ? .8 : 1);
+          k.heat += heat * heat * F.popRate * dt * (shake > 0 ? .8 : 1);
           if (k.heat >= k.need) { k.popped = true; k.vz = rnd(60, 120); k.x += rnd(-4, 4); sfx(rnd(700, 1100), .03, 'square', .03); if (Math.random() < .5) haptic('tick'); }
         } else if (k.char < 1) {
           // popped corn scorches while it sits still on a hot pan
-          if (shake <= 0 && k.z === 0) k.char += Math.max(0, heat - .35) * .5 * dt;
-          if (k.char >= 1) { burnt++; smoke.push({ x: k.x, y: k.y, l: 1.5 }); sfx(120, .2, 'sawtooth', .02); haptic('warning'); }
+          if (shake <= 0 && k.z === 0) k.char += Math.max(0, heat - .35) * F.charRate * dt;
+          if (k.char >= 1) { burnt++; feel.juice.burst(PX() + k.x, PY() + k.y, { n: 5, speed: 22, life: .8, size: 2, color: [K[0], K[13]] }); sfx(120, .2, 'sawtooth', .02); haptic('warning'); }
         }
       }
-      if (heat > .9) for (const k of corn) if (!k.popped) k.need -= dt * .02;
+      if (burnt >= 10) { feel.lose(); return api.over(); }   // ten burnt ends it at once, not after a serve
+      if (heat > .9) for (const k of corn) if (!k.popped) k.need = Math.max(.2, k.need - dt * .02);
       for (const s of smoke) s.l -= dt; smoke = smoke.filter(s => s.l > 0);
       if (heat > .6 && Math.random() < dt * heat * 6) smoke.push({ x: rnd(-PR(), PR()) * .5, y: 0, l: .8, wisp: true });
-      // done when every kernel has popped or burnt, when you swipe up to serve, or after a long time
-      if (corn.every(k => k.popped || k.char >= 1) && corn.filter(k => k.char < 1).every(k => k.z === 0) && pt > 1 || pt > 30) serve();
+      // done when every kernel has popped or burnt and settled, when you swipe up to serve, or after a long time
+      let allDone = true, settled = true; for (const k of corn) { if (!k.popped && k.char < 1) allDone = false; if (k.char < 1 && k.z !== 0) settled = false; }
+      if ((allDone && settled && pt > 1) || pt > 30) serve();
     },
     draw(c) {
       c.fillStyle = K[14]; c.fillRect(0, 0, W, H);
@@ -74,7 +77,7 @@ function make(api) {
       // heat gauge
       c.fillStyle = K[13]; c.fillRect(8, H - 22, W - 16, 8); c.fillStyle = heat > .75 ? K[2] : heat > .4 ? K[3] : K[7]; c.fillRect(9, H - 21, Math.round((W - 18) * heat), 6);
       text(c, 'HEAT', 8, H - 31, { color: K[1] });
-      const popped = corn.filter(k => k.popped && k.char < 1).length;
+      let popped = 0; for (const k of corn) if (k.popped && k.char < 1) popped++;
       text(c, `${score}`, 4, 3, { color: K[0] });
       text(c, `BURNT ${burnt}/10`, W - 4, 3, { align: 'right', color: burnt > 6 ? K[2] : K[0] });
       text(c, `POPPED ${popped}/${corn.length}`, W / 2, Math.round(H * .66) + 6, { align: 'center', color: K[4] });
@@ -110,7 +113,7 @@ export default {
   tag: 'Color · Cooking',
   retro: true, era: 'color', pal: 'lemon',
   w: 160, h: 192, maxW: 220, maxH: 260,
-  goal: 90,
+  goal: 60, music: 'silly',
   hint: 'Hold for heat so kernels pop, swipe sideways to shake so popped corn does not scorch, swipe up to serve. Ten burnt bits and it is over.',
   make,
 };

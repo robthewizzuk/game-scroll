@@ -108,7 +108,7 @@ function make(api) {
   setupView();
 
   const feel = new Feel();
-  const ready = new Ready();
+  const ready = new Ready({ eat: false });
   const keys = new Keys();
 
   const K = gs.tweak('Feel', {
@@ -704,11 +704,11 @@ function make(api) {
         c.fillRect(nx - 2, by - 2, 4, bh + 4);
       }
 
-      ready.draw(c, W, H, { text: 'Swipe L/R: Balance · Up: Leap', size: 8, y: H - 14 });
+      ready.draw(c, W, H, { text: 'Hold sides · Swipe up to leap', size: 8, y: H - 14 });
     },
 
     down(x, y, id) {
-      if (ready.go()) return;
+      ready.go();
       if (dead > 0) return;
       touch.active = true;
       touch.id = id;
@@ -744,7 +744,7 @@ function make(api) {
     },
 
     key(k, isDown) {
-      if (isDown && ready.go()) return;
+      if (isDown) ready.go();
       keys.key(k, isDown);
       if (isDown && (k === 'ArrowUp' || k === 'w' || k === 'W' || k === ' ')) {
         touch.jumpQueued = true;

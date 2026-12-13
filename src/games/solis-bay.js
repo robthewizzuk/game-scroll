@@ -150,14 +150,23 @@ const MAKO_LOOK = {
   sex: 'm',
   age: 29,
   seed: 42,
+  muscle: .51,
+  weight: .45,
+  face: { jaw: .985, noseW: .96, cheeks: 1.06, lips: 1.13, brow: .77, tilt: .015 },
+  build: { shoulders: .955, chest: .985, waist: .94, hips: .985, limbs: .99, neck: .965 },
+  iris: '#654127',
+  stubble: .54,
   skin: '#c88c68',
   hair: '#1e1918',
   hairStyle: 'short',
-  hairStrands: false,
+  hairTexture: 'wavy',
   strands: false,
-  body: '#1f6e74',
-  legs: '#28303d',
-  shoes: '#eceae4',
+  outfit: {
+    top: { kind: 'tee', colour: '#eae3d4' },
+    jacket: { kind: 'bomber', colour: '#275860' },
+    legs: { kind: 'jeans', colour: '#28303d' },
+    feet: { kind: 'trainers', colour: '#eceae4' },
+  },
 };
 
 /** @type {Parameters<typeof human>[0]} */
@@ -166,14 +175,22 @@ const NADIA_LOOK = {
   sex: 'f',
   age: 27,
   seed: 91,
+  muscle: .34,
+  weight: .44,
+  face: { eyes: .98, tilt: .027, cheeks: 1.07, chin: .94, brow: .69 },
+  build: { shoulders: .88, chest: .91, waist: .875, hips: 1.02, limbs: .895, neck: .84 },
+  iris: '#64633d',
+  hairTexture: 'wavy',
   skin: '#d9a484',
   hair: '#3b211a',
-  hairStyle: 'long',
-  hairStrands: false,
+  hairStyle: 'ponytail',
   strands: false,
-  body: '#c85a3a',
-  legs: '#232834',
-  shoes: '#22242a',
+  outfit: {
+    top: { kind: 'shirt', colour: '#ede6d7', collar: '#dededc' },
+    jacket: { kind: 'denim', colour: '#aa513a' },
+    legs: { kind: 'jeans', colour: '#232834' },
+    feet: { kind: 'trainers', colour: '#22242a' },
+  },
 };
 
 /** @type {Parameters<typeof human>[0]} */
@@ -195,7 +212,8 @@ const GANG_LOOK = {
 // Single calibrated base look — smoothly modulated per frame without calling v.look() mid-play
 const BASE_LOOK = {
   sun: false,
-  glare: 0.1,
+  grade: { saturation: 0.96, contrast: 1.09, shadows: '#d8e6f8', highlights: '#ffefd8' },
+  glare: 0.075,
   shafts: 0.06,
   bloom: 0.22,
   exposure: 0.98,
@@ -221,6 +239,8 @@ const moonClrScratch = new THREE.Color('#88a8dc');
 const hemiSkyDay = new THREE.Color('#9bc4ee');
 const hemiSkyNight = new THREE.Color('#2d3f68');
 const hemiGndDay = new THREE.Color('#5a5148');
+const hemiGndGold = new THREE.Color('#bb8962');
+const hemiSea = new THREE.Color('#668991');
 const hemiGndNight = new THREE.Color('#181f2c');
 const airColDay = new THREE.Color('#a9c4dc');
 const airColDusk = new THREE.Color('#c89c88');
@@ -408,6 +428,10 @@ function makeRiderMover(world, mesh, { radius = 0.38, height = 1.8, step = 0.35,
   return mover;
 }
 
+function openingCast() {
+  return [MAKO_LOOK, NADIA_LOOK, GANG_LOOK, ...(City.folk || []), ...(Wanted.looks || [])];
+}
+
 function make(api) {
   let v, world, light, weather, sky, metro, gps, law, radio, scoreMusic, ears, foley;
   let inside, cover, hide, swim, pickups, yardPadMesh;
@@ -424,12 +448,14 @@ function make(api) {
   let pickupMeshes = [];
   let tracerPool = [];
   let barrelPool = [];
+  const nextFoot = { x: 0, z: 0 };
   let gangPool = [];
   let pulledDrivers = [];
   let fpWeapons = {};
   let wpWieldMako = {}, wpWieldNadia = {};
   let camRig, gunRig;
-  let yardBoundsShapes = [];
+  let stripFronts, stripDistrict, personalCars;
+  let yardMirrorReady = false;
   let decalTargetMeshes = [];
   let fleetNear = 4, fleetReach = 28, npcFullMax = 2;
   let worldReady = false;
@@ -466,6 +492,80 @@ function make(api) {
     _hitPt.set(localOffset[0], localOffset[1], localOffset[2]).applyMatrix4(group.matrixWorld);
     _hitNrm.set(normal[0], normal[1], normal[2]).transformDirection(group.matrixWorld).normalize();
     v.decal(target, _hitPt, _hitNrm, markSpec);
+  };
+
+  // Two spits on the distant shore. Fixed world coordinates give the towers parallax
+  // on the causeway. One instanced batch includes the plinths, crowns and fins.
+  const buildHarbourSkyline = () => {
+    const strip = metro.districts.find(d => d.name === 'Coral Strip');
+    const island = strip.rect;
+    const shore = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), pbr('#ffffff', { rough: .58 }), 512);
+    const block = new THREE.Object3D(), tint = new THREE.Color();
+    let n = 0;
+    for (const east of [false, true]) {
+      const box = (u, y, depth, w, h, d, colour) => {
+        block.position.set(east ? island.x1 + 880 + depth : (island.x0 + island.x1) / 2 + u,
+          y, east ? (island.z0 + island.z1) / 2 + u : island.z1 + 840 + depth);
+        block.scale.set(east ? d : w, h, east ? w : d);
+        block.updateMatrix(); shore.setMatrixAt(n, block.matrix); shore.setColorAt(n++, tint.set(colour));
+      };
+      box(0, -6, 30, 924, 20, 214, '#48616a');
+      for (let i = -10; i <= 10; i++) {
+        const k = i + (east ? 21 : 10), u = i * 41, depth = k * 71 % 117 - 30;
+        const h = 20 + k * 29 % 39 + Math.max(0, 100 - Math.abs(i + (east ? 2 : -2)) * 22);
+        const w = 22 + k * 7 % 14, stone = k % 3 ? '#aec0c5' : '#d3b496';
+        box(u, h / 2, depth, w, h, 28, k % 2 ? '#406173' : '#658290');
+        box(u, 8, depth, 40, 14, 50, '#839497');
+        box(u, h + 3, depth, w * .65, 7, 19, stone);
+        box(u - w * .4, h / 2, depth, 3, h + 2, 30, stone);
+        for (let y = 20; y < h; y += 15) box(u, y, depth, w + 1, 2, 29, stone);
+        if (h > 100) box(u, h + 14, depth, 1.8, 22, 1.8, '#46555c');
+      }
+    }
+    shore.count = n;
+    v.scene.add(shore);
+
+    // The Strip's seafront hotels. A projecting brow shades each floor, with
+    // pastel fascias, stepped parapets and fins above the entrance. Share the
+    // skyline's geometry and material so this adds one batch and no shader.
+    const fronts = strip.plan.buildings.filter(b => b.shops && b.floors >= 2 && !b.fire);
+    if (!fronts.length) return;
+    const deco = new THREE.InstancedMesh(shore.geometry, shore.material, fronts.length * 16);
+    deco.name = 'Coral Strip hotels';
+    const enamel = ['#237c85', '#de7162', '#4e769b', '#e09a45', '#51ac9c'];
+    n = 0;
+    for (const b of fronts) {
+      const p = b.parts[0], along = b.face % 2 === 0;
+      const nx = b.face === 1 ? 1 : b.face === 3 ? -1 : 0;
+      const nz = b.face === 2 ? 1 : b.face === 0 ? -1 : 0;
+      const span = along ? p.x1 - p.x0 : p.z1 - p.z0;
+      const x = (p.x0 + p.x1 + nx * (p.x1 - p.x0)) / 2;
+      const z = (p.z0 + p.z1 + nz * (p.z1 - p.z0)) / 2;
+      const accent = enamel[b.id % enamel.length], plaster = '#f2e4cc';
+      const band = (u, y, out, width, height, depth, colour) => {
+        block.position.set(x + nx * out + nz * u, y, z + nz * out - nx * u);
+        block.scale.set(along ? width : depth, height, along ? depth : width);
+        block.updateMatrix();
+        deco.setMatrixAt(n, block.matrix); deco.setColorAt(n++, tint.set(colour));
+      };
+      const first = p.y0 + 4.6, floor = (b.h - first) / b.floors;
+      for (let i = 1; i <= 5 && first + i * floor < p.y1 - .1; i++) {
+        const y = first + i * floor;
+        band(0, y, .36, span - .18, .23, .78, plaster);
+        band(0, y + .04, .77, span - .26, .11, .05, accent);
+      }
+      band(0, p.y1 + .13, 0, span, .32, .46, plaster);
+      band(0, p.y1 + .51, 0, span * .64, .45, .4, accent);
+      band(0, p.y1 + .91, 0, span * .34, .42, .36, plaster);
+      for (let j = -1; j <= 1; j++) {
+        const h = p.y1 - first + (j ? 1.1 : 1.8);
+        band(span * .32 + j * .32, first + h / 2, .45, .2, h, j ? .88 : 1.1, j ? plaster : accent);
+      }
+    }
+    deco.count = n;
+    v.scene.add(deco);
+    stripFronts = deco;
+    stripDistrict = strip;
   };
 
   const buildPortAndBeachProps = () => {
@@ -516,37 +616,7 @@ function make(api) {
       }
     }
 
-    const yardPadGeo = new THREE.PlaneGeometry(60, 44).rotateX(-Math.PI / 2);
-    const yardPadMat = pbr('#a6a299', { rough: 0.85 });
-    yardPadMesh = new THREE.Mesh(yardPadGeo, yardPadMat);
-    yardPadMesh.position.set(YARD_X, YARD_Y, YARD_Z);
-    yardPadMesh.receiveShadow = true;
-    yardPadMesh.name = 'yardGround';
-    yardPropsGroup.add(yardPadMesh);
-    v.mirror?.(yardPadMesh, { y: YARD_Y });
-    if (metro.paint) {
-      metro.paint.add(yardPadMesh, 'yard');
-      metro.paint.lane(YARD_X - 27, YARD_Z, YARD_X + 27, YARD_Z, { width: 4.5, strength: 0.85 });
-      metro.paint.line(YARD_X - 26, YARD_Z - 18, YARD_X + 26, YARD_Z - 18, { colour: 'yellow', width: 0.16, strength: 0.75 });
-      metro.paint.line(YARD_X - 26, YARD_Z + 18, YARD_X + 26, YARD_Z + 18, { colour: 'yellow', width: 0.16, strength: 0.75 });
-      const drawYardBay = (x, z, w, d, opts, flip = false) => {
-        const hw = w * 0.5, hd = d * 0.5;
-        metro.paint.line(x - hw, z - hd, x - hw, z + hd, opts);
-        metro.paint.line(x + hw, z - hd, x + hw, z + hd, opts);
-        metro.paint.line(x - hw, z + (flip ? hd : -hd), x + hw, z + (flip ? hd : -hd), opts);
-      };
-      drawYardBay(YARD_X - 12, YARD_Z - 11, 3.2, 7.2, { colour: 'yellow', strength: 0.7 });
-      drawYardBay(YARD_X + 2, YARD_Z - 11, 3.2, 7.2, { colour: 'yellow', strength: 0.7 });
-      drawYardBay(YARD_X + 14, YARD_Z + 11, 3.2, 7.2, { colour: 'white', strength: 0.65 }, true);
-      metro.paint.stamp(YARD_X - 19, YARD_Z + 9, 'hatch', { size: 6.5, width: 4.2, colour: 'yellow', dash: 0.6, strength: 0.75 });
-      metro.paint.stamp(YARD_X - 6, YARD_Z + 2, 'oil', { size: 1.9, strength: 0.8 });
-      metro.paint.stamp(YARD_X + 8, YARD_Z - 1, 'skid', { size: 4.2, angle: 0.3, strength: 0.75 });
-      metro.paint.stamp(YARD_X + 14, YARD_Z + 7, 'scorch', { size: 2.1, strength: 0.7 });
-    }
-
     const shapes = [];
-    shapes.push({ box: [60, 0.34, 44], at: { x: YARD_X, y: -0.005, z: YARD_Z } });
-
     const placeProp = (kind, x, y, z, rotY = 0, opts = {}, solid = true, targetGroup = yardPropsGroup) => {
       const g = prop(kind, opts);
       g.position.set(x, y, z);
@@ -556,40 +626,7 @@ function make(api) {
       return g;
     };
 
-    placeProp('crane', YARD_X - 2, YARD_Y, YARD_Z, 0, { size: 11, seed: 3 }, false);
-    const c1 = placeProp('container', YARD_X - 12, YARD_Y, YARD_Z - 11, 0, { size: 6.06, colour: '#8b3728', seed: 11 });
-    const c2 = placeProp('container', YARD_X + 2, YARD_Y, YARD_Z - 11, 0, { size: 6.06, colour: '#2d5c84', seed: 22 });
-    const c3 = placeProp('container', YARD_X + 14, YARD_Y, YARD_Z + 11, Math.PI * 0.5, { size: 12.19, colour: '#3e6948', seed: 33 });
-
-    stampPropDecal(c1, [1.24, 1.35, 0], [1, 0, 0], mark('stencil', { text: 'SB-04', colour: '#ece6d4', size: [1.3, 0.42] }));
-    stampPropDecal(c1, [0, 1.4, 3.04], [0, 0, 1], mark('hazard', { sign: 'flame', word: true, size: 0.72 }));
-    stampPropDecal(c2, [-1.24, 1.35, 0.8], [-1, 0, 0], mark('logo', { text: 'SOLIS', colour: '#e6b43c', size: 0.9 }));
-    stampPropDecal(c2, [1.24, 1.0, -1.2], [1, 0, 0], mark('rust', { size: [1.2, 1.4] }));
-    stampPropDecal(c3, [1.24, 1.2, 1.5], [1, 0, 0], mark('graffiti', { size: [1.6, 0.9] }));
-
-    const skip = placeProp('skip', YARD_X - 20, YARD_Y, YARD_Z - 12, 0.25, { seed: 5 }, true);
-    stampPropDecal(skip, [0.95, 0.8, 0], [1, 0, 0], mark('stripes', { size: [1.3, 0.28] }));
-    placeProp('oildrum', YARD_X - 5, YARD_Y, YARD_Z - 7, 0.4, { seed: 7 }, false);
-    placeProp('oildrum', YARD_X - 4.1, YARD_Y, YARD_Z - 7.4, 1.2, { seed: 8 }, false);
-    placeProp('barrier', YARD_X - 24, YARD_Y, YARD_Z - 5, Math.PI * 0.5, { seed: 1 }, false);
-    placeProp('waterbarrier', YARD_X - 24, YARD_Y, YARD_Z + 5, Math.PI * 0.5, { seed: 3 }, false);
-
-    for (let i = 0; i < 3; i++) {
-      placeProp('bollard', DOCK_POS.x - 14, 0.15, DOCK_POS.z + i * 10, 0, { seed: i + 1 }, false);
-    }
-
-    const lockerMat = material('corrugated', { colour: '#4e6372', wear: 0.68 });
     const hullTrimMat = material('hull', { colour: '#8f3428', wear: 0.55 });
-    const locker = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.5, 2.8), lockerMat);
-    locker.position.set(YARD_X + 21, YARD_Y + 1.25, YARD_Z - 14);
-    locker.castShadow = locker.receiveShadow = true;
-    wear(locker, { edges: 0.65, dirt: 0.6, ground: 0.55, seed: 14 });
-    yardPropsGroup.add(locker);
-    addYardStaticCollider(locker, shapes);
-    v.decal(locker, [YARD_X + 19.08, YARD_Y + 1.4, YARD_Z - 14], [-1, 0, 0], mark('hazard', { sign: 'bolt', word: true, size: 0.62 }));
-    v.decal(locker, [YARD_X + 21, YARD_Y + 0.9, YARD_Z - 12.58], [0, 0, 1], mark('scorch', { size: 0.95 }));
-    decalTargetMeshes.push(locker);
-
     const shack = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.4, 3.0), hullTrimMat);
     shack.position.set(BEACH_LOT.x, BEACH_LOT.y + 1.2, BEACH_LOT.z);
     shack.castShadow = shack.receiveShadow = true;
@@ -604,15 +641,95 @@ function make(api) {
     placeProp('oildrum', BEACH_LOT.x - 3.2, BEACH_LOT.y, BEACH_LOT.z + 4.5, 0.3, { seed: 9 }, false, beachPropsGroup);
     placeProp('bollard', BEACH_LOT.x + 8, BEACH_LOT.y, BEACH_LOT.z - 6, 0, { seed: 11 }, false, beachPropsGroup);
 
-    yardBoundsShapes = world.shapes(shapes, { tag: 'yard', sound: 'metal' });
+    world.shapes(shapes.slice(), { tag: 'yard', sound: 'metal' });
+    shapes.length = 0;
+    // Build the yard while the loading workers can paint its materials.
+    // Once the round starts a single crane would bake every layer on the
+    // main thread. Keep the yard hidden and defer its mirror until approach.
+    const port = new gs.regions.Regions(v, { world, budget: 2 });
+    port.part('yard', function* () {
+      shapes.push({ box: [60, 0.34, 44], at: { x: YARD_X, y: -0.005, z: YARD_Z } });
+      const yardPadGeo = new THREE.PlaneGeometry(60, 44).rotateX(-Math.PI / 2);
+      const yardPadMat = pbr('#a6a299', { rough: 0.85 });
+      yardPadMesh = new THREE.Mesh(yardPadGeo, yardPadMat);
+      yardPadMesh.position.set(YARD_X, YARD_Y, YARD_Z);
+      yardPadMesh.receiveShadow = true;
+      yardPadMesh.name = 'yardGround';
+      yardPropsGroup.add(yardPadMesh);
+      // A mirror prepares another view. Register it on approach, before the pad
+      // itself can appear, so the opening beach never pays for the port view.
+      yardMirrorReady = false;
+      if (metro.paint) {
+        metro.paint.add(yardPadMesh, 'yard');
+        metro.paint.lane(YARD_X - 27, YARD_Z, YARD_X + 27, YARD_Z, { width: 4.5, strength: 0.85 });
+        metro.paint.line(YARD_X - 26, YARD_Z - 18, YARD_X + 26, YARD_Z - 18, { colour: 'yellow', width: 0.16, strength: 0.75 });
+        metro.paint.line(YARD_X - 26, YARD_Z + 18, YARD_X + 26, YARD_Z + 18, { colour: 'yellow', width: 0.16, strength: 0.75 });
+        const drawYardBay = (x, z, w, d, opts, flip = false) => {
+          const hw = w * 0.5, hd = d * 0.5;
+          metro.paint.line(x - hw, z - hd, x - hw, z + hd, opts);
+          metro.paint.line(x + hw, z - hd, x + hw, z + hd, opts);
+          metro.paint.line(x - hw, z + (flip ? hd : -hd), x + hw, z + (flip ? hd : -hd), opts);
+        };
+        drawYardBay(YARD_X - 12, YARD_Z - 11, 3.2, 7.2, { colour: 'yellow', strength: 0.7 });
+        drawYardBay(YARD_X + 2, YARD_Z - 11, 3.2, 7.2, { colour: 'yellow', strength: 0.7 });
+        drawYardBay(YARD_X + 14, YARD_Z + 11, 3.2, 7.2, { colour: 'white', strength: 0.65 }, true);
+        metro.paint.stamp(YARD_X - 19, YARD_Z + 9, 'hatch', { size: 6.5, width: 4.2, colour: 'yellow', dash: 0.6, strength: 0.75 });
+        metro.paint.stamp(YARD_X - 6, YARD_Z + 2, 'oil', { size: 1.9, strength: 0.8 });
+        metro.paint.stamp(YARD_X + 8, YARD_Z - 1, 'skid', { size: 4.2, angle: 0.3, strength: 0.75 });
+        metro.paint.stamp(YARD_X + 14, YARD_Z + 7, 'scorch', { size: 2.1, strength: 0.7 });
+      }
+
+      yield;
+      placeProp('crane', YARD_X - 2, YARD_Y, YARD_Z, 0, { size: 11, seed: 3 }, false);
+      yield;
+      const c1 = placeProp('container', YARD_X - 12, YARD_Y, YARD_Z - 11, 0, { size: 6.06, colour: '#8b3728', seed: 11 });
+      const c2 = placeProp('container', YARD_X + 2, YARD_Y, YARD_Z - 11, 0, { size: 6.06, colour: '#2d5c84', seed: 22 });
+      const c3 = placeProp('container', YARD_X + 14, YARD_Y, YARD_Z + 11, Math.PI * 0.5, { size: 12.19, colour: '#3e6948', seed: 33 });
+
+      stampPropDecal(c1, [1.24, 1.35, 0], [1, 0, 0], mark('stencil', { text: 'SB-04', colour: '#ece6d4', size: [1.3, 0.42] }));
+      stampPropDecal(c1, [0, 1.4, 3.04], [0, 0, 1], mark('hazard', { sign: 'flame', word: true, size: 0.72 }));
+      stampPropDecal(c2, [-1.24, 1.35, 0.8], [-1, 0, 0], mark('logo', { text: 'SOLIS', colour: '#e6b43c', size: 0.9 }));
+      stampPropDecal(c2, [1.24, 1.0, -1.2], [1, 0, 0], mark('rust', { size: [1.2, 1.4] }));
+      stampPropDecal(c3, [1.24, 1.2, 1.5], [1, 0, 0], mark('graffiti', { size: [1.6, 0.9] }));
+
+      yield;
+      const skip = placeProp('skip', YARD_X - 20, YARD_Y, YARD_Z - 12, 0.25, { seed: 5 }, true);
+      stampPropDecal(skip, [0.95, 0.8, 0], [1, 0, 0], mark('stripes', { size: [1.3, 0.28] }));
+      placeProp('oildrum', YARD_X - 5, YARD_Y, YARD_Z - 7, 0.4, { seed: 7 }, false);
+      placeProp('oildrum', YARD_X - 4.1, YARD_Y, YARD_Z - 7.4, 1.2, { seed: 8 }, false);
+      placeProp('barrier', YARD_X - 24, YARD_Y, YARD_Z - 5, Math.PI * 0.5, { seed: 1 }, false);
+      placeProp('waterbarrier', YARD_X - 24, YARD_Y, YARD_Z + 5, Math.PI * 0.5, { seed: 3 }, false);
+
+      for (let i = 0; i < 3; i++) {
+        placeProp('bollard', DOCK_POS.x - 14, 0.15, DOCK_POS.z + i * 10, 0, { seed: i + 1 }, false);
+      }
+
+      yield;
+      const lockerMat = material('corrugated', { colour: '#4e6372', wear: 0.68 });
+      const locker = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.5, 2.8), lockerMat);
+      locker.position.set(YARD_X + 21, YARD_Y + 1.25, YARD_Z - 14);
+      locker.castShadow = locker.receiveShadow = true;
+      wear(locker, { edges: 0.65, dirt: 0.6, ground: 0.55, seed: 14 });
+      yardPropsGroup.add(locker);
+      addYardStaticCollider(locker, shapes);
+      v.decal(locker, [YARD_X + 19.08, YARD_Y + 1.4, YARD_Z - 14], [-1, 0, 0], mark('hazard', { sign: 'bolt', word: true, size: 0.62 }));
+      v.decal(locker, [YARD_X + 21, YARD_Y + 0.9, YARD_Z - 12.58], [0, 0, 1], mark('scorch', { size: 0.95 }));
+      decalTargetMeshes.push(locker);
+
+      world.shapes(shapes, { tag: 'yard', sound: 'metal' });
+      world.queries?.();
+    });
+    port.want('yard');
+    yardPropsGroup.visible = false;
   };
 
   const setupWorld = () => {
     // Batch all human sculpts (leads + crew + pedestrians + police) + Rapier WASM in one pass for faster first start
-    const allLooks = [MAKO_LOOK, NADIA_LOOK, GANG_LOOK, ...(City.folk || []), ...(Wanted.looks || [])];
+    const allLooks = openingCast();
     const physP = typeof physics3DReady === 'function' && !physics3DReady() && typeof loadPhysics3D === 'function' ? loadPhysics3D() : null;
     try {
-      human.need(allLooks);
+      if (City.prepareOpening) City.prepareOpening(allLooks, ['beach']);
+      else human.need(allLooks);
     } catch (e) {
       if (e?.kitLoading && physP) e.kitLoading = Promise.all([e.kitLoading, physP]);
       throw e;
@@ -621,6 +738,7 @@ function make(api) {
 
     const tierIdx = HD?.tier ?? 1;
     v = new HDView({ bg: '#7aa8d8', fog: 0.00018, env: 0.45, amb: 0.5, fov: 60 });
+    v.warmVisibleFirst = true;
 
     light = sun('#ffd6a6', 2.2, 90, [0.55, 0.58, -0.45]);
     light.softShadows(2);
@@ -628,14 +746,15 @@ function make(api) {
     v.sun = light;
     v.onTier(T => light.setTier(T));
 
-    weather = new Weather(v, { kind: 'rain', amount: 0 });
+    weather = new Weather(v, { kind: 'rain', amount: 0, area: 28, wind: [-3.4, 1.1] });
     v.look('golden hour', BASE_LOOK);
 
     sky = new Sky(v, {
-      time: 15.6,
+      time: 16.7,
       speed: 0.04,
-      physical: { haze: 4.2, blue: 1.7, mie: 0.0022, glow: 0.65, bright: 0.42 },
-      clouds: 0.32,
+      physical: { haze: 3.1, blue: 1.95, mie: 0.0017, glow: 0.56, bright: 0.33 },
+      clouds: 0.45,
+      groundBounce: { colour: '#c9aa88', strength: .48 },
       gap: 0.5,
       env: false,
       sun: light,
@@ -714,10 +833,6 @@ function make(api) {
 
     gps = new Gps(metro, { off: 48, arrive: 14, icon, colour: '#38f8b0' });
     law = new Wanted(metro, api, { max: 5, cars: 3, officers: true, brains: true, armed: true, air: true, water: true });
-    warmupCop = law?.cops?.[0]?.twin() || null;
-    if (warmupCop) { warmupCop.lod = 1; warmupCop.userData.noFade = true; }
-    warmupFolk = metro.crowd?.folk?.[0]?.twin() || null;
-    if (warmupFolk) { warmupFolk.lod = 1; warmupFolk.userData.noFade = true; }
 
     inside = new Interiors(metro, { world, link: false, reach: 3.0, people: 1, auto: true, seed: 77 });
     // (squares of 2 m: the same places looked at as with 4 m squares, a quarter of them at a time, so no one frame does
@@ -738,16 +853,20 @@ function make(api) {
     scoreMusic = filmScore({ mood: 'tense', key: 'D', seed: 77, vol: 0.85 });
 
     buildPortAndBeachProps();
+    buildHarbourSkyline();
 
     mako = human(MAKO_LOOK);
     nadia = human(NADIA_LOOK);
     for (const hBody of [mako, nadia]) {
       hBody.lod = 1;
       hBody.userData.noFade = true;
-      if (hBody.rig) hBody.rig.steps = false;
-      if (hBody.breath) hBody.breath.on = false;
-      if (hBody.idle) hBody.idle.on = false;
-      if (hBody.rig?.follow) hBody.rig.follow.amount = 0;
+      if (hBody.rig) hBody.rig.steps = true;
+      if (hBody.breath) hBody.breath.on = true;
+      if (hBody.idle) hBody.idle.on = true;
+      if (hBody.rig?.follow) {
+        hBody.rig.follow.amount = .52;
+        hBody.rig.follow.clothAtDistance = true;
+      }
       v.scene.add(hBody);
       foley.watch(hBody);
     }
@@ -769,7 +888,7 @@ function make(api) {
 
     // Pooled rival gang NPCs + Reactions + pistol wields
     for (let i = 0; i < 3; i++) {
-      const gb = human(GANG_LOOK);
+      const gb = i ? gangPool[0].body.twin() : human(GANG_LOOK);
       gb.lod = 1;
       gb.userData.noFade = true;
       if (gb.rig) gb.rig.steps = false;
@@ -853,8 +972,12 @@ function make(api) {
       bayCrateMeshes.push(bm);
     }
 
-    barracuda = vehicle('car', { style: 'saloon', colour: '#16969a', inside: true, lit: false });
-    hotCoupe = vehicle('car', { style: 'sports', colour: '#ff6f61', inside: true, lit: false });
+    barracuda = vehicle('car', { style: 'saloon', colour: '#16969a', finish: 'gloss', flakes: .65, seat: '#b6764f', inside: true, lit: false });
+    hotCoupe = vehicle('car', { style: 'sports', colour: '#ff6f61', finish: 'gloss', flakes: .9, seat: '#3a2528', inside: true, lit: false });
+    personalCars = [barracuda, hotCoupe];
+    // Prepare one shared spray pool. Only the current ride needs wheel samples.
+    weather.watch(barracuda);
+    weather.unwatch(barracuda);
     hotCoupe.visible = false;
     bikeMesh = vehicle('bike', { style: 'sport', colour: '#ff3b7f', lit: false });
     heliMesh = vehicle('helicopter', { style: 'light', colour: '#f4b938', lit: true });
@@ -868,6 +991,10 @@ function make(api) {
 
     const arrowMat = pbr('#38f8b0', { glow: 0.4, rough: 0.35 });
     arrowMesh = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.48, 4), arrowMat);
+    // A dark collar keeps the direction marker legible against the sky.
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.137, 0.176, 0.05, 4, 1, true), pbr('#103a42', { rough: 0.45 }));
+    collar.position.y = -0.221;
+    arrowMesh.add(collar);
     v.scene.add(arrowMesh);
 
     [dropRing, dropBeacon] = makeBeacon('#38f8b0');
@@ -934,9 +1061,118 @@ function make(api) {
   const rayNotRider = c => c !== mover?.rider && c !== mover;
   let phase, jobIdx, job, targetPos, pickupPos, jobsDoneCount = 0;
   let bannerText, bannerCol, bannerT, hitT, rideCooldown, engineSound, radioStarted, savedStationIdx = 0;
+  const strideSpeeds = { idle: 0, walk: 1.5, jog: 3.25, run: 5.1, sprint: 7.2 };
+  let greeted = false, partnerDt = 0, poseDt = 0;
+  // An off-duty partner still breathes and shifts weight. Turn into a
+  // greeting once on approach, then relax instead of staring continuously.
+  const partnerTick = dt => {
+    const { foot, body } = otherLead;
+    const dx = playerQuery.x - foot.x, dz = playerQuery.z - foot.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 > 64) greeted = false;
+    if (d2 > 30 * 30 || otherLead.inVehicle) { partnerDt = 0; return; }
+    partnerDt += dt;
+    if (partnerDt < (d2 < 64 ? 1 / 24 : 1 / 10)) return;
+    const elapsed = partnerDt;
+    partnerDt = 0;
+    const nearby = d2 < 25 && Math.abs(foot.y - playerQuery.y) < 2 && !inCar && !inBoat && !inHeli && !carTrip && !inside.room && !playerQuery.swim;
+    if (nearby && !greeted) {
+      greeted = true;
+      body.idle?.notice([playerQuery.x, playerQuery.y + 1.6, playerQuery.z], { hold: 2.1 });
+      body.idle?.gesture('nod');
+      activeLead.body.idle?.notice([foot.x, foot.y + 1.6, foot.z], { hold: .85 });
+    }
+    const yaw = nearby && d2 > .25 ? Math.atan2(dx, dz) : foot.heading;
+    const turn = yaw - body.rotation.y;
+    body.rotation.y += clamp(Math.atan2(Math.sin(turn), Math.cos(turn)), -2.4 * elapsed, 2.4 * elapsed);
+    body.rig.upper(null);
+    body.rig.blend(strideSpeeds, 0);
+    body.rig.update(elapsed, { speed: 0 });
+  };
+
+  // Stay on the pavement's own path. Ease sideways for someone approaching
+  // or standing in the way, then settle back into the original walking line.
+  let walkingLines = new WeakMap(), rainPaces = new WeakMap();
+  const crossing = { x: 0, z: 0, vx: 0, vz: 0 };
+  const passWalkers = dt => {
+    const walking = !inCar && !inBoat && !inHeli && !carTrip && !inside.room && !playerQuery.swim;
+    for (const city of metro.cities) for (const person of city.people.list) {
+      // A shower makes people hurry at different rates. Keep each walker's
+      // own speed and discard it if the city recycles them on another block.
+      let pace = rainPaces.get(person);
+      if (pace && person.speed !== pace.last) { rainPaces.delete(person); pace = null; }
+      const hurry = curRain > .08 && !person.down && !person.panic && !person.free && !person.act;
+      if (hurry || pace) {
+        if (!pace) {
+          pace = { normal: person.speed, last: person.speed };
+          rainPaces.set(person, pace);
+        }
+        const extra = hurry ? curRain * (.27 + .065 * (person.id % 5)) : 0;
+        const change = pace.normal * (1 + extra) - person.speed;
+        pace.last = person.speed += clamp(change, -dt * .5, dt * .75);
+        if (!hurry && Math.abs(person.speed - pace.normal) < .001) {
+          person.speed = pace.normal;
+          rainPaces.delete(person);
+        }
+      }
+      // Signal phases can change while a walker is still on the zebra.
+      // Drivers in this district see the walker's actual crossing direction.
+      const zebra = person.cross;
+      if (zebra && zebra.len > 0 && !person.down) {
+        crossing.x = person.x; crossing.z = person.z;
+        crossing.vx = (zebra.bx - zebra.ax) * person.speed / zebra.len;
+        crossing.vz = (zebra.bz - zebra.az) * person.speed / zebra.len;
+        city.avoid(crossing, curRain > .15 ? 1.15 : .9);
+      }
+      let line = walkingLines.get(person);
+      const dx = playerQuery.x - person.x, dz = playerQuery.z - person.z;
+      if (!line && (!walking || dx * dx + dz * dz > 16)) continue;
+      // The city can reuse a person on another block with a fresh offset.
+      if (line && person.side !== line.last) { walkingLines.delete(person); line = null; }
+      const free = walking && !person.cross && !person.free && !person.act && !person.wait &&
+        !person.down && !person.panic && !person.fall && person.block;
+      if (free && dx * dx + dz * dz < 16) {
+        const sx = Math.sin(person.heading), sz = Math.cos(person.heading);
+        const ahead = dx * sx + dz * sz;
+        const lateral = (dx * sz - dz * sx) * person.dir;
+        if (ahead > -.25 && ahead < 2.8 && Math.abs(lateral) < .95) {
+          if (!line) {
+            // Positive side points towards the road on either circuit.
+            line = { home: person.side, last: person.side, side: lateral > 0 ? -1 : 1, hold: 0 };
+            walkingLines.set(person, line);
+          }
+          line.hold = .55;
+        }
+      }
+      if (!line) continue;
+      line.hold -= dt;
+      const limit = Math.max(0, Math.min(1.5, person.block.sw - .85));
+      const goal = free && line.hold > 0 ? limit * line.side : line.home;
+      line.last = person.side += clamp(goal - person.side, -dt * 2.4, dt * 2.4);
+      if (line.hold <= 0 && Math.abs(line.last - line.home) < .001) walkingLines.delete(person);
+    }
+  };
   let lastDistrictName, skyTick, lawDt, metroDt, gpsDt, lastCityCount = 0;
   let pendingRadioOn = 0, pendingGpsGoal = null, pendingGpsLabel = '', pendingGpsKind = 'target', pendingGpsDelay = 0, pendingPickupLaw = null;
-  let gpsShown, hudSub, wasIndoor, warmupCop = null, warmupFolk = null, warmedCop = false;
+  let gpsShown, hudSub, wasIndoor;
+  const stamps = new Set();
+  const customsPrice = () => {
+    const price = stamps.size >= 3 ? 150 : 250;
+    return cash < price && law.stars > 0 && jobsDoneCount === 0 ? 0 : price;
+  };
+  // A neighbourhood stamp comes from visiting a counter on foot. Only the
+  // district name is saved so unloading and rebuilding a room is harmless.
+  const visitCounter = district => {
+    const room = inside.room, spot = room?.spots.counter;
+    if (!spot || room.kind === 'home' || room.kind === 'warehouse' || stamps.has(district) ||
+        !DISTRICTS.some(d => d.name === district) || phase === 'interior' || law.stars || inCar || carTrip) return;
+    if ((playerQuery.x - spot.x) ** 2 + (playerQuery.z - spot.z) ** 2 > 1.6 ** 2) return;
+    stamps.add(district);
+    worldSave.soon(.1);
+    room.keeper?.body.idle?.gesture('nod');
+    sounds.confirm?.();
+    say(stamps.size === 3 ? 'BAY PASS · $100 off every tune' : district + ' · Stamp ' + stamps.size + '/5', '#68f8c4', 3);
+  };
   let carTrip = null, copBlinkT = 0, copRed = false;
   let lastScoreThreat = -1, lastScoreFinal = false;
   let lastCarLights = null, lastActiveCarMesh = null, lastActiveCarLit = null, lastWantedStars = 0;
@@ -946,11 +1182,13 @@ function make(api) {
   let aimMode = false, fpsAim = false, fireHeld = false, lawWired = false, expWired = false, saveWired = false, scoreStarted = false;
   let recentShotT = 0, batonCd = 0, grenadeCd = 0, shotCrimeCd = 0, driftSec = 0, driftSkidCd = 0, driftSmokeAcc = 0, newsCooldown = 0;
   let carJumpT = 0, paintIdx = 0, shakedownOpen = false, cratesLeft = 0;
+  let encounterTotal = 0, encounterShown = -1, beaconGroundY = 0, beaconCacheX = 1e9, beaconCacheZ = 1e9, heliGroundY = 0;
   let hipShoulder = false, hasLitBarrel = false, radioDirty = true;
   let lockedTarget = null;
   let weaponWheelOpen = false, radioWheelOpen = false;
   let phoneCaller = '', phoneLine = '', phoneTitleStr = '', phoneLine1 = '', phoneLine2 = '', phoneT = 0, phoneHoldLeft = 0;
   let overKind = null, overT = 0;
+  let skyDt = 0, weatherDt = 0, airDt = 0, sprayCar = null;
   let curHaze = 0.0009, curMist = 0, curWet = 0.12, curRain = 0, curPools = 0;
   let curBloom = 0.22, curExp = 0.98, curSunI = 2.0, curHemiI = 0.5;
   let lastClockStr, lastClockMin, lookDragId = null, lookLastX = 0, lookLastY = 0;
@@ -970,6 +1208,7 @@ function make(api) {
   };
 
   const awardRep = (pts, label, col = '#68f8c4') => {
+    pts = Math.round(pts);
     score = Math.min(100, score + pts);
     api.score(score);
     if (label) feel.coin(W * 0.5, H * 0.35, { color: col, text: label });
@@ -1022,30 +1261,39 @@ function make(api) {
     if (!v || !sky || !light) return;
     const hr = ((sky.time % 24) + 24) % 24;
     const nightW = sky.night;
+    const golden = Math.max(smoothWindow(hr, 15.6, 17.35, 18.6, 19.6), smoothWindow(hr, 5.3, 6.4, 7.1, 8.5)) * (1 - nightW);
     const duskW = Math.max(smoothWindow(hr, 17.5, 18.4, 19.6, 20.6), smoothWindow(hr, 4.8, 5.6, 6.4, 7.2));
     const px = playerQuery.x, pz = playerQuery.z;
     const gladesW = rectProximity(GLADES_RECT, px, pz, 160);
     const marinaW = rectProximity(MARINA_RECT, px, pz, 130);
 
-    const tgtHaze = clamp(0.0008 + gladesW * 0.0019 + marinaW * 0.0005 + duskW * 0.0005 + nightW * 0.0007, 0.0007, 0.0032);
+    // A short late-afternoon shower travels inland from the island.
+    // Cloud shadow leads the rain and the road holds water after it passes.
+    const coastalHour = hr - clamp((BEACH_LOT.x - px) * .00034, -.12, .72);
+    const cloud = smoothWindow(coastalHour, 16.95, 17.55, 17.97, 18.52);
+    const shower = smoothWindow(coastalHour, 17.31, 17.63, 17.89, 18.23);
+    sky.clouds = .45 + cloud * .43;
+    const tgtHaze = clamp(0.0008 + cloud * .0009 + gladesW * 0.0019 + marinaW * 0.0005 + duskW * 0.0005 + nightW * 0.0007, 0.0007, 0.0032);
     const tgtMist = clamp(gladesW * 0.0036 + nightW * gladesW * 0.0014, 0, 0.005);
-    const tgtRain = clamp((nightW > 0.55 ? 0.35 : 0) + duskW * 0.16 * (0.4 + 0.6 * marinaW), 0, 0.45);
-    const tgtWet = clamp(0.16 + tgtRain * 0.85 + marinaW * 0.16, 0.16, 0.80);
-    const tgtPools = clamp(tgtRain * 1.15, 0, 0.55);
-    const tgtBloom = 0.21 + duskW * 0.04 + nightW * 0.08;
-    const tgtExp = 0.98 + nightW * 0.06;
-    const tgtSunI = nightW > 0.7 ? 0.55 : 2.15 - duskW * 0.65;
+    const tgtRain = clamp(shower * .58 + nightW * .35 + duskW * .16 * (.4 + .6 * marinaW), 0, .65);
+    const tgtWet = clamp(0.29 + tgtRain * 0.85 + marinaW * 0.16, 0.16, 0.80);
+    const tgtPools = clamp(0.07 + tgtRain * 1.15, 0, 0.55);
+    const tgtBloom = 0.155 + duskW * 0.04 + nightW * 0.08;
+    const tgtExp = 0.94 + nightW * 0.06;
+    // Change direction at the dimmest point of twilight, with sky fill still on.
+    const tgtSunI = nightW < .75 ? (2.45 - duskW * .65) * clamp((.75 - nightW) / .55, 0, 1)
+      : .55 * clamp((nightW - .75) / .23, 0, 1);
     const tgtHemiI = 0.54 - nightW * 0.14;
 
     const k = snap ? 1 : 1 - Math.exp(-Math.max(0.001, dt) * 1.15);
     curHaze += (tgtHaze - curHaze) * k;
     curMist += (tgtMist - curMist) * k;
-    curWet += (tgtWet - curWet) * k;
+    curWet += (tgtWet - curWet) * (snap || tgtWet >= curWet ? k : 1 - Math.exp(-dt / 9));
     curRain += (tgtRain - curRain) * k;
-    curPools += (tgtPools - curPools) * k;
+    curPools += (tgtPools - curPools) * (snap ? 1 : 1 - Math.exp(-dt / (tgtPools > curPools ? 3 : 14)));
     curBloom += (tgtBloom - curBloom) * k;
     curExp += (tgtExp - curExp) * k;
-    curSunI += (tgtSunI - curSunI) * k;
+    curSunI += (tgtSunI * (1 - .57 * cloud) - curSunI) * k;
     curHemiI += (tgtHemiI - curHemiI) * k;
 
     // Unified sun/moon directional lighting without horizon blinding
@@ -1056,7 +1304,7 @@ function make(api) {
       sunClrScratch.copy(sky.sunCol);
       const maxC = Math.max(sunClrScratch.r, sunClrScratch.g, sunClrScratch.b, 1);
       if (maxC > 1) sunClrScratch.multiplyScalar(1 / maxC);
-      sunClrScratch.lerp(moonClrScratch, nightW * 0.5);
+      sunClrScratch.lerp(airSunDay, golden * .25).lerp(moonClrScratch, nightW * 0.5);
       light.color.copy(sunClrScratch);
     } else {
       aimX = -0.42; aimY = 0.58; aimZ = 0.68;
@@ -1085,10 +1333,11 @@ function make(api) {
     v.exposure = curExp;
     v.hemi.intensity = curHemiI;
     v.hemi.color.copy(hemiSkyDay).lerp(hemiSkyNight, nightW);
-    v.hemi.groundColor.copy(hemiGndDay).lerp(hemiGndNight, nightW);
+    v.hemi.groundColor.copy(hemiGndDay).lerp(hemiGndGold, golden * .48).lerp(hemiSea, marinaW * .38).lerp(hemiGndNight, nightW);
+    sky.bounceGround(v.hemi.groundColor);
 
     if (weather) {
-      const visRain = curRain > 0.04 ? curRain : 0;
+      const visRain = !inside.room && curRain > .04 ? curRain : 0;
       weather.set('rain', visRain);
       weather.wet = curWet;
       weather.pools = curPools;
@@ -1139,7 +1388,45 @@ function make(api) {
     return { x: center.x, y: metro.ground(center.x, center.z), z: center.z, heading: 0 };
   };
 
+  // The pinned job stays in the GPS. Let the player's route take priority
+  // until arrival, cancellation or a job change. A waypoint never changes
+  // the job target or its completion tests.
+  let mapDrag = null, stampStop = null;
+  const openMap = () => {
+    pad.release(); lookDragId = mapDrag = null;
+    gps.open();
+  };
+  const endDetour = () => {
+    stampStop = gps.waypoint = null;
+    gps.to(null); // falls back to the pinned job
+  };
+  const routeToStamp = () => {
+    if (law.stars || phase === 'interior') {
+      say('Bay Pass unavailable right now', '#ffd166', 2);
+      return;
+    }
+    // Only scan plans on request. The plans cover outlying districts even
+    // when the buildings and their occupants have yet to stream in.
+    let best = Infinity, stop = null;
+    for (const d of metro.districts) {
+      if (stamps.has(d.name)) continue;
+      for (const b of d.plan.buildings) {
+        const door = b.doorway;
+        if (!door || door.shed || !b.shops) continue;
+        const x = door.x + door.nx, z = door.z + door.nz;
+        const dist = (x - playerQuery.x) ** 2 + (z - playerQuery.z) ** 2;
+        if (dist < best) { best = dist; stop = { x, z, district: d.name, building: b.id }; }
+      }
+    }
+    if (!stop) { say('No more shops to visit', '#68f8c4', 2); return; }
+    stampStop = stop;
+    gps.waypoint = { at: stop, kind: 'waypoint', text: stop.district, pinned: true, colour: '#ffcc69' };
+    gps.to(null);
+    say('Bay Pass · ' + stop.district + ' · Walk to the counter', '#ffcc69', 3);
+  };
+
   const setGpsGoal = (goalPos, kind, text) => {
+    stampStop = null;
     gps.clear();
     gps.add({ at: RESPRAY_POS, kind: 'shop', text: 'Customs' });
     gps.add({ at: ARMS_POS, kind: 'shop', text: 'Arms' });
@@ -1226,13 +1513,15 @@ function make(api) {
       metro.collide(tmp, 0.45, 0.2);
       const gy = metro.ground(tmp.x, tmp.z);
       g.crew = crew;
+      g.patrolPhase = ang;
+      g.heading = ang;
       g.x = g.homeX = tmp.x;
       g.z = g.homeZ = tmp.z;
       g.y = gy;
       g.hp = 68 + jobIdx * 8;
       g.alive = !metro.water?.wet(tmp.x, tmp.z);
       g.fireCd = 1.4 + i * 0.5;
-      g.body.visible = g.alive;
+      g.body.visible = g.alive && Math.hypot(g.x - playerQuery.x, g.z - playerQuery.z) < 150;
       if (g.alive) {
         g.body.position.set(g.x, g.y, g.z);
         g.body.rotation.set(0, g.heading, 0);
@@ -1244,6 +1533,10 @@ function make(api) {
         g.wield.update(0, { how: 'ready', hands: true, keep: false });
       }
     }
+    let aliveCount = 0;
+    for (let i = 0; i < gangPool.length; i++) if (gangPool[i].alive) aliveCount++;
+    encounterTotal = aliveCount;
+    encounterShown = -1;
   };
 
   const assignJob = (idx) => {
@@ -1257,11 +1550,10 @@ function make(api) {
     const startRef = inCar && carCtrl ? { x: carCtrl.x, z: carCtrl.y } : inHeli && heliCtrl ? heliCtrl.pos : activeLead.foot;
 
     if (job.kind === 'vehicle') {
-      if (inCar) {
+      if (inCar && activeCarMesh === hotCoupe) {
         phase = 'deliver';
         targetPos = placeAtDistrict(job.toDistrict, startRef, 90, 260);
         pickupPos = null;
-        if (activeCarMesh !== hotCoupe) hotCoupe.visible = false;
         setGpsGoal(targetPos, 'target', job.toDistrict);
         hudSub = `Deliver ride to ${job.toDistrict}`;
         spawnEncounter(targetPos.x, targetPos.z, 14, job.toDistrict);
@@ -1419,6 +1711,20 @@ function make(api) {
 
   const enterRiderOpts = { seat: 'rider', walk: 4.5, pace: 1.85 };
 
+  const drivePose = { steer: 0, ground: true };
+  const tyrePlume = { x: 0, y: 0, z: 0 };
+  // Pause the clean driving bonus at intersections and lights. Only count
+  // forward progress in the correct lane, even while the wheels are sliding.
+  const cleanTarget = 250;
+  let cleanMetres = 0, laneTime = 0, inLane = false, gradePitch = 0;
+  let driveRack = 0, driveLead = 0, driveLift = 0, driveGear = 1;
+  const resetDriveFeel = () => {
+    driveRack = driveLead = driveLift = driftSec = driftSmokeAcc = driftSkidCd = carJumpT = 0;
+    driveGear = 1;
+    cleanMetres = laneTime = gradePitch = 0;
+    inLane = false;
+  };
+
   const finishSeatInCar = (vehMesh, cx, cz, heading, alreadySeated = false) => {
     wireVehicleWreck(vehMesh);
     setAimMode(false);
@@ -1435,7 +1741,7 @@ function make(api) {
     inCar = true;
     inBoat = false;
     inHeli = false;
-    carJumpT = 0;
+    resetDriveFeel();
     mover.mesh = null;
     mover.gravity = 0;
     mover.walk(0, 0);
@@ -1457,9 +1763,9 @@ function make(api) {
     });
     driveBy = new DriveBy(activeCarMesh, { seat: seatName, open: !!activeCarProfile.bike });
     if (activeCarProfile.bike) {
-      camRig.to('chase', 0.22, { distance: 6.4, height: 2.5, look: 1.2, walls: false });
+      camRig.to('chase', 0.22, { distance: 5.8, height: 2.25, look: 1.25, lag: 0.10, walls: world });
     } else {
-      camRig.to('chase', 0.25, { distance: 9.0, height: 4.0, look: 1.25, walls: false });
+      camRig.to('chase', 0.25, { distance: 7.25, height: 2.95, look: 1.42, lag: 0.11, walls: world });
     }
 
     if (!radioStarted) {
@@ -1468,7 +1774,7 @@ function make(api) {
     radio.listen({ inside: true });
     updateWieldModels();
 
-    if (phase === 'pickup') {
+    if (phase === 'pickup' && vehMesh === hotCoupe) {
       phase = 'deliver';
       awardRep(15, '+15 REP', '#ffcf5c');
       pendingPickupLaw = { x: cx, z: cz, heat: job.heat };
@@ -1789,6 +2095,13 @@ function make(api) {
     }
     if (!inCar || !activeCarMesh) return;
     const carHeading = Math.PI / 2 - carCtrl.angle;
+    if (carJumpT > 0) {
+      // A vehicle left mid-jump has no controller to finish its landing.
+      if (!force) return;
+      carJumpT = 0;
+      activeCarMesh.position.y = metro.ground(carCtrl.x, carCtrl.y);
+      activeCarMesh.rotation.set(0, carHeading + Math.PI, 0, 'YXZ');
+    }
     if (!force && Math.abs(carCtrl.speed) < 6 && activeCarMesh.exit) {
       carCtrl.speed = 0;
       const trip = activeCarMesh.exit(activeLead.body, exitCarOpts);
@@ -1882,6 +2195,8 @@ function make(api) {
     activeLead.foot.x = mover.feet.x;
     activeLead.foot.y = mover.feet.y;
     activeLead.foot.z = mover.feet.z;
+    greeted = false;
+    poseDt = partnerDt = 0;
     leadIdx = 1 - leadIdx;
     activeLead = leads[leadIdx];
     otherLead = leads[1 - leadIdx];
@@ -2423,6 +2738,11 @@ function make(api) {
   const nextLockedWeapon = () => WEAPON_ORDER.find(k => !activeLead.unlocked.has(k)) || null;
 
   const completeEscrowShakedown = (pressured) => {
+    if (targetPos && Math.hypot(targetPos.x - playerQuery.x, targetPos.z - playerQuery.z) > 35) {
+      shakedownOpen = false;
+      hudSub = 'Walk inside Old Naranja shop';
+      return;
+    }
     shakedownOpen = false;
     jobsDoneCount++;
     const bonus = pressured ? 150 : 0;
@@ -2459,9 +2779,9 @@ function make(api) {
       return false;
     }
     if (shop === 'respray') {
-      const cost = cash >= 250 ? 250 : law.stars > 0 && jobsDoneCount === 0 ? 0 : 250;
+      const cost = customsPrice();
       if (cash < cost) {
-        say('Need $250 for Solis Customs!', '#ff6b6b', 2.0);
+        say('Need $' + cost + ' for Solis Customs!', '#ff6b6b', 2.0);
         return true;
       }
       cash -= cost;
@@ -2474,7 +2794,7 @@ function make(api) {
       applyVehiclePaint(paintTarget, paint.hex);
       fx3d.sparks(playerQuery, { color: paint.hex, count: 24, power: 1.1 });
       sounds.confirm?.();
-      feel.coin(W * 0.5, H * 0.42, { color: '#3cd8ff', text: cost ? `${paint.name} -$250` : paint.name });
+      feel.coin(W * 0.5, H * 0.42, { color: '#3cd8ff', text: cost ? `${paint.name} -${cost}` : paint.name });
       say(`Painted ${paint.name} · +8% Tune · Heat Cleared!`, '#3cd8ff', 2.8);
       worldSave?.soon(0.4);
       return true;
@@ -2518,8 +2838,8 @@ function make(api) {
     if (!lawWired) {
       lawWired = true;
       law.on('escaped', () => {
-        say(`SBPD Shaken! +${K.escapeRep} Rep`, '#78ff98', 3.0);
-        awardRep(K.escapeRep, `+${K.escapeRep} ESCAPE`, '#78ff98');
+        say(`SBPD Shaken! +${Math.round(K.escapeRep)} Rep`, '#78ff98', 3.0);
+        awardRep(K.escapeRep, `+${Math.round(K.escapeRep)} ESCAPE`, '#78ff98');
         scoreMusic?.hit(0.75);
       });
       law.on('busted', () => {
@@ -2573,6 +2893,8 @@ function make(api) {
       score = 0;
       api.score(0);
       cash = 500;
+      stamps.clear();
+      gps.close(); mapDrag = stampStop = null;
       jobsDoneCount = 0;
       savedStationIdx = 0;
       hitT = 0;
@@ -2585,7 +2907,7 @@ function make(api) {
       driftSkidCd = 0;
       driftSmokeAcc = 0;
       newsCooldown = 0;
-      carJumpT = 0;
+      resetDriveFeel();
       paintIdx = 0;
       shakedownOpen = false;
       cratesLeft = 0;
@@ -2624,6 +2946,20 @@ function make(api) {
       try { mixer.place(null, 0.05); } catch {}
       scoreStarted = false;
       skyTick = 1;
+      walkingLines = new WeakMap();
+      rainPaces = new WeakMap();
+      skyDt = airDt = weatherDt = 0;
+      if (sprayCar) weather.unwatch(sprayCar);
+      sprayCar = null;
+      greeted = false;
+      poseDt = partnerDt = 0;
+      for (const body of [mako, nadia]) {
+        body.idle?.stop();
+        body.breath?.still();
+        body.grime?.clean();
+        body.rig.manner?.reset();
+        body.rig.follow?.reset();
+      }
       lawDt = 0;
       metroDt = 0;
       gpsDt = 0;
@@ -2649,8 +2985,7 @@ function make(api) {
       lastNextIn = -1;
       lastDistrictName = 'Coral Strip';
       hudSub = 'Board Barracuda or boost Palma GT';
-      if (yardPropsGroup) yardPropsGroup.visible = true;
-      if (yardPadMesh) yardPadMesh.visible = true;
+
       cancelCarTrip();
       for (const p of pulledDrivers) {
         p.mesh?.removeFromParent();
@@ -2727,6 +3062,7 @@ function make(api) {
           'solis',
           () => ({
             cash,
+            stamps: [...stamps],
             stationIdx: savedStationIdx,
             jobsDone: jobsDoneCount,
             paintIdx,
@@ -2739,6 +3075,9 @@ function make(api) {
             if (typeof d.stationIdx === 'number') savedStationIdx = ((d.stationIdx % STATIONS.length) + STATIONS.length) % STATIONS.length;
             if (typeof d.jobsDone === 'number') jobsDoneCount = d.jobsDone;
             if (typeof d.paintIdx === 'number') paintIdx = ((d.paintIdx % CUSTOMS_PAINTS.length) + CUSTOMS_PAINTS.length) % CUSTOMS_PAINTS.length;
+            if (Array.isArray(d.stamps)) for (const district of DISTRICTS) {
+              if (d.stamps.includes(district.name)) stamps.add(district.name);
+            }
             if (d.rep) rep?.unpack(d.rep);
             if (Array.isArray(d.unlocks)) {
               for (const u of d.unlocks) {
@@ -2816,7 +3155,11 @@ function make(api) {
         crashSpeed: 7.5,
       });
 
-      sky.time = 15.6;
+      heliMesh.position.set(heliCtrl.pos.x, heliCtrl.pos.y, heliCtrl.pos.z);
+      heliMesh.quaternion.set(heliCtrl.quat.x, heliCtrl.quat.y, heliCtrl.quat.z, heliCtrl.quat.w);
+
+      sky.clouds = .45;
+      sky.time = 16.7;
       sky.speed = K.daySpeed;
       sky.update(0);
 
@@ -2844,52 +3187,10 @@ function make(api) {
       rigUpdOpts.speed = 0;
       rigUpdOpts.aim = 0;
       mako.rig.update(0, rigUpdOpts);
-      if (!warmedCop) {
-        nadia.position.set(
-          activeLead.foot.x + Math.sin(activeLead.foot.heading) * 1.8 - Math.cos(activeLead.foot.heading) * 0.6,
-          activeLead.foot.y,
-          activeLead.foot.z + Math.cos(activeLead.foot.heading) * 1.8 + Math.sin(activeLead.foot.heading) * 0.6
-        );
-      } else {
-        nadia.position.set(otherLead.foot.x, otherLead.foot.y, otherLead.foot.z);
-      }
+      nadia.position.set(otherLead.foot.x, otherLead.foot.y, otherLead.foot.z);
       nadia.rotation.set(0, otherLead.foot.heading, 0);
       nadia.rig.blend(BLEND_OPTS, 0);
       nadia.rig.update(0, rigUpdOpts);
-
-      if (!warmedCop) {
-        // Warm particles, brass shells, impact marks, and tracer shader behind Play loading screen
-        fx3d.sparks(makoSpot, { count: 2, light: false });
-        impacts.hit({ point: { x: makoSpot.x, y: makoSpot.y + 0.05, z: makoSpot.z + 1.5 }, normal: { x: 0, y: 1, z: 0 }, mesh: yardPadMesh }, { from: makoSpot, mark: true });
-        impacts.shell(makoSpot, { kind: 'pistol' });
-        impacts.shell(makoSpot, { kind: 'rifle' });
-        impacts.shell(makoSpot, { kind: 'shotgun' });
-        impacts.update(0.001);
-        tracerPool[0].mesh.position.set(makoSpot.x, makoSpot.y + 1.2, makoSpot.z + 2);
-        tracerPool[0].mesh.visible = true;
-        if (warmupCop) {
-          warmupCop.lod = 1;
-          warmupCop.position.set(
-            activeLead.foot.x + Math.sin(activeLead.foot.heading) * 1.4,
-            activeLead.foot.y,
-            activeLead.foot.z + Math.cos(activeLead.foot.heading) * 1.4
-          );
-          warmupCop.rotation.set(0, activeLead.foot.heading + Math.PI, 0);
-          warmupCop.visible = true;
-          if (!warmupCop.parent) v.scene.add(warmupCop);
-        }
-        if (warmupFolk) {
-          warmupFolk.lod = 1;
-          warmupFolk.position.set(
-            activeLead.foot.x - Math.sin(activeLead.foot.heading) * 1.4,
-            activeLead.foot.y,
-            activeLead.foot.z - Math.cos(activeLead.foot.heading) * 1.4
-          );
-          warmupFolk.rotation.set(0, activeLead.foot.heading, 0);
-          warmupFolk.visible = true;
-          if (!warmupFolk.parent) v.scene.add(warmupFolk);
-        }
-      }
 
       playerQuery.x = activeLead.foot.x;
       playerQuery.y = activeLead.foot.y;
@@ -2933,34 +3234,11 @@ function make(api) {
       wpWieldMako.pistol.update(0, { how: 'ready', hands: true, keep: false });
       wpWieldNadia.smg.update(0, { how: 'ready', hands: true, keep: false });
 
+      beaconCacheX = beaconCacheZ = 1e9;
       assignJob(0);
-      if (!warmedCop) {
-        const hx = activeLead.foot.x + Math.sin(activeLead.foot.heading) * 3.8 - Math.cos(activeLead.foot.heading) * 2.2;
-        const hz = activeLead.foot.z + Math.cos(activeLead.foot.heading) * 3.8 + Math.sin(activeLead.foot.heading) * 2.2;
-        hotCoupe.position.set(hx, metro.ground(hx, hz), hz);
-        hotCoupe.rotation.set(0, activeLead.foot.heading + Math.PI, 0);
-        hotCoupe.visible = true;
-
-        const bkx0 = activeLead.foot.x + Math.sin(activeLead.foot.heading) * 3.0;
-        const bkz0 = activeLead.foot.z + Math.cos(activeLead.foot.heading) * 3.0;
-        bikeMesh.position.set(bkx0, metro.ground(bkx0, bkz0), bkz0);
-        bikeMesh.visible = true;
-
-        const hlx0 = activeLead.foot.x - Math.cos(activeLead.foot.heading) * 4.5;
-        const hlz0 = activeLead.foot.z + Math.sin(activeLead.foot.heading) * 4.5;
-        heliMesh.position.set(hlx0, metro.ground(hlx0, hlz0) + 0.1, hlz0);
-        heliMesh.visible = true;
-
-        grenadePool[0].mesh.position.set(activeLead.foot.x, activeLead.foot.y + 1.0, activeLead.foot.z + 1.8);
-        grenadePool[0].mesh.visible = true;
-        rocketPool[0].mesh.position.set(activeLead.foot.x, activeLead.foot.y + 1.1, activeLead.foot.z + 2.2);
-        rocketPool[0].mesh.visible = true;
-        bayCrateMeshes[0].position.set(activeLead.foot.x, activeLead.foot.y + 0.5, activeLead.foot.z + 2.5);
-        bayCrateMeshes[0].visible = true;
-      }
       gps.update(0, activeLead.foot);
       if (!gpsShown) {
-        gps.show(v);
+        gps.show(v, { width: 1.25, opacity: .65 });
         gpsShown = true;
       }
 
@@ -2990,45 +3268,6 @@ function make(api) {
         fx3d.update(sdt);
         if (overT <= 0) api.over();
         return;
-      }
-
-      if (!warmedCop && t > 0.01) {
-        warmedCop = true;
-        warmupCop?.removeFromParent();
-        warmupCop = null;
-        warmupFolk?.removeFromParent();
-        warmupFolk = null;
-        mako.lod = 1;
-        nadia.lod = 1;
-        nadia.position.set(otherLead.foot.x, otherLead.foot.y, otherLead.foot.z);
-        impacts.clear();
-        fx3d.clear();
-        tracerPool[0].mesh.visible = false;
-        grenadePool[0].mesh.visible = false;
-        rocketPool[0].mesh.visible = false;
-        if (bayCrateMeshes[0]) bayCrateMeshes[0].visible = bayCrates.length > 0 && !bayCrates[0].taken;
-        if (activeCarMesh !== bikeMesh) {
-          bikeMesh.position.set(BIKE_POS.x, metro.ground(BIKE_POS.x, BIKE_POS.z), BIKE_POS.z);
-          bikeMesh.rotation.set(0, Math.PI * 0.25, 0);
-        }
-        if (!inHeli && heliCtrl) {
-          heliMesh.position.set(heliCtrl.pos.x, heliCtrl.pos.y, heliCtrl.pos.z);
-          heliMesh.quaternion.set(heliCtrl.quat.x, heliCtrl.quat.y, heliCtrl.quat.z, heliCtrl.quat.w);
-        }
-        const nl = sky.night > 0.2;
-        if (lastCarLights !== nl) {
-          lastCarLights = nl;
-          barracuda.lights?.(nl);
-          hotCoupe.lights?.(nl);
-          bikeMesh.lights?.(nl);
-        }
-        if (pickupPos && phase === 'pickup') {
-          hotCoupe.position.set(pickupPos.x, metro.ground(pickupPos.x, pickupPos.z), pickupPos.z);
-          hotCoupe.rotation.set(0, (pickupPos.heading || 0) + Math.PI, 0);
-          hotCoupe.visible = true;
-        } else {
-          hotCoupe.visible = activeCarMesh === hotCoupe;
-        }
       }
 
       hitT = Math.max(0, hitT - sdt);
@@ -3070,23 +3309,32 @@ function make(api) {
 
       sky.speed = K.daySpeed;
       const st = skyTick++ & 7;
-      if (st === 1) sky.update(sdt * 8);
+      skyDt += sdt; airDt += sdt; weatherDt += sdt;
+      if (st === 1) { sky.update(skyDt); skyDt = 0; }
       if (st === 1 || st === 5) {
-        updateAtmosphere(sdt * 4, false);
-        if (warmedCop) {
-          const nl = sky.night > 0.2;
-          if (lastCarLights !== nl) {
-            lastCarLights = nl;
-            barracuda.lights?.(nl);
-            hotCoupe.lights?.(nl);
-            bikeMesh.lights?.(nl);
-            if (activeCarMesh && activeCarMesh !== barracuda && activeCarMesh !== hotCoupe && activeCarMesh !== bikeMesh) {
-              activeCarMesh.lights?.(nl);
-            }
+        updateAtmosphere(airDt, false); airDt = 0;
+        const nl = sky.night > .2 || curRain > .24;
+        if (lastCarLights !== nl) {
+          lastCarLights = nl;
+          barracuda.lights?.(nl);
+          hotCoupe.lights?.(nl);
+          bikeMesh.lights?.(nl);
+          if (activeCarMesh && activeCarMesh !== barracuda && activeCarMesh !== hotCoupe && activeCarMesh !== bikeMesh) {
+            activeCarMesh.lights?.(nl);
           }
         }
       }
-      if (st === 5) weather?.update(sdt * 8);
+      // Streaks and wheel spray must follow the camera between sky ticks.
+      const ride = inCar && !carTrip && carJumpT <= 0 && curRain > .04 ? activeCarMesh : null;
+      if (ride !== sprayCar) {
+        if (sprayCar) weather.unwatch(sprayCar);
+        if (ride) weather.watch(ride, { amount: activeCarProfile.bike ? .4 : .78 });
+        sprayCar = ride;
+      }
+      if (st === 5 || curRain > .04 || weather.rain > 0) {
+        weather.update(weatherDt);
+        weatherDt = 0;
+      }
 
       if (pendingPickupLaw) {
         const pl = pendingPickupLaw;
@@ -3125,7 +3373,7 @@ function make(api) {
       const modalOpen = weaponWheelOpen || radioWheelOpen || gps.opened || shakedownOpen;
       const actRide = !modalOpen && (pad.buttons.RIDE.pressed() || rideKey);
       const actAimTap = !modalOpen && (pad.buttons.AIM.pressed() || aimKey);
-      const actFire = !modalOpen && !inHeli && !(carTrip && !carTrip.seatedStarted) && (pad.buttons.FIRE.isDown || fireHeld || keys.held('f') || keys.held('Enter'));
+      const actFire = !modalOpen && !inHeli && swim.state === 'out' && !(carTrip && !carTrip.seatedStarted) && (pad.buttons.FIRE.isDown || fireHeld || keys.held('f') || keys.held('Enter'));
       const actBrake = !modalOpen && (pad.buttons.AIM.isDown || keys.held(' ') || keys.held('Shift'));
       rideKey = aimKey = false;
 
@@ -3155,12 +3403,13 @@ function make(api) {
       }
 
       if (actRide) tryBoardOrExit();
-      if (actAimTap && !inCar && !inBoat && !inHeli && !carTrip) setAimMode(!aimMode);
+      if (actAimTap && !inCar && !inBoat && !inHeli && !carTrip && swim.state === 'out') setAimMode(!aimMode);
 
       // Dynamic button labels
+      const swimming = !inCar && !inBoat && !inHeli && swim.state !== 'out';
       pad.buttons.RIDE.label = (inCar || inBoat || inHeli) ? 'EXIT' : carTrip ? '...' : 'RIDE';
-      pad.buttons.FIRE.label = inHeli ? 'UP' : (!inCar && !inBoat && activeLead.weaponKind === 'baton') ? 'HIT' : (!inCar && !inBoat && activeLead.weaponKind === 'grenade') ? 'TOSS' : 'FIRE';
-      pad.buttons.AIM.label = inHeli ? 'DOWN' : inCar ? 'DRIFT' : inBoat ? 'BRAKE' : aimMode ? 'HIP' : 'AIM';
+      pad.buttons.FIRE.label = inHeli ? 'UP' : swimming ? 'UP' : (!inCar && !inBoat && activeLead.weaponKind === 'baton') ? 'HIT' : (!inCar && !inBoat && activeLead.weaponKind === 'grenade') ? 'TOSS' : 'FIRE';
+      pad.buttons.AIM.label = inHeli ? 'DOWN' : swimming ? 'DOWN' : inCar ? 'DRIFT' : inBoat ? 'BRAKE' : aimMode ? 'HIP' : 'AIM';
 
       activeLead.health.update(sdt);
       activeGun(activeLead)?.update(sdt);
@@ -3235,20 +3484,33 @@ function make(api) {
         const makoBonus = activeLead.name === 'Mako';
         carInput.throttle = Math.abs(sy) > 0.08 ? clamp(-sy * 1.15, -1, 1) : 0;
         const rawSteer = Math.abs(sx) > 0.05 ? Math.sign(sx) * Math.pow(Math.abs(sx), 1.35) : 0;
-        carInput.steer = rawSteer * (1 - 0.32 * carCtrl.pace);
-        carInput.drift = actBrake && Math.abs(sx) > 0.22 && carCtrl.speed > 7;
-        carInput.brake = actBrake && !carInput.drift;
+        // Ease into lock, unwind quickly for a lane change or counter-steer.
+        const rackRate = driveRack * rawSteer <= 0 || Math.abs(rawSteer) < Math.abs(driveRack)
+          ? 23 : 17 - 7 * carCtrl.pace;
+        driveRack += (rawSteer - driveRack) * (1 - Math.exp(-rackRate * sdt));
+        carInput.steer = driveRack * (1 - 0.4 * carCtrl.pace);
 
         const engHealthScale = 0.45 + 0.55 * (activeCarMesh.engine ?? 1);
         carCtrl.top = K.carTop * activeCarProfile.topMult * (activeCarMesh._tuned ? 1.08 : 1) * engHealthScale;
         carCtrl.accel = K.carAccel * activeCarProfile.accelMult * (makoBonus ? 1.06 : 1);
         carCtrl.turn = K.carTurn;
-        carCtrl.grip = K.carGrip * activeCarProfile.gripMult * (makoBonus ? 1.12 : 1);
+        const wetGrip = 1 - .28 * Math.max(0, curWet - .3);
+        carCtrl.grip = K.carGrip * activeCarProfile.gripMult * (makoBonus ? 1.12 : 1) * wetGrip;
+        // Match Car's drift entry conditions. A light steering correction should still brake.
+        carInput.drift = actBrake && carJumpT <= 0 && carCtrl.speed > carCtrl.top * 0.4 &&
+          (carCtrl.drifting ? Math.abs(sx) > 0.18 : Math.abs(carInput.steer) > 0.3);
+        carInput.brake = actBrake && !carInput.drift;
+        if (carInput.brake) carInput.throttle = 0;
+        const prevX = carCtrl.x, prevZ = carCtrl.y, prevY = activeCarMesh.position.y;
         carCtrl.update(sdt, carInput);
+        if (carCtrl.boosted) camRig.kick(3, 0.42);
+        const px = carCtrl.x, pz = carCtrl.y;
+        const heading = Math.PI / 2 - carCtrl.angle;
+        const gy = metro.ground(px, pz, (activeCarMesh.position.y || 0) + 1.5);
         driveBy?.update(sdt);
 
         // Drift feedback & free-roam stunt bonus
-        if ((carInput.drift || carCtrl.drifting) && carCtrl.speed > 8) {
+        if (carCtrl.drifting && carCtrl.slide > 1.2) {
           driftSec += sdt;
           driftSmokeAcc += sdt;
           if (driftSkidCd <= 0) {
@@ -3257,7 +3519,11 @@ function make(api) {
           }
           if (driftSmokeAcc >= 0.14) {
             driftSmokeAcc = 0;
-            fx3d.make(playerQuery, driftFxOpts);
+            const axle = activeCarProfile.bike ? 0.8 : 1.45;
+            tyrePlume.x = px - Math.sin(heading) * axle;
+            tyrePlume.y = gy + 0.12;
+            tyrePlume.z = pz - Math.cos(heading) * axle;
+            fx3d.make(tyrePlume, driftFxOpts);
           }
         } else if (driftSec > 1.2) {
           const bonusCash = Math.min(100, Math.round(driftSec * 28));
@@ -3273,13 +3539,14 @@ function make(api) {
           camRig.pitch *= Math.exp(-sdt * 3.0);
         }
 
-        engOpts.from = 105 + Math.abs(carCtrl.speed) * 15;
-        engOpts.vol = 0.012 + carCtrl.pace * 0.02;
+        // Separate shift thresholds stop the engine hunting around a cruising speed.
+        const roadPace = carCtrl.pace;
+        if (driveGear < 4 && roadPace > driveGear * 0.24 + 0.07) driveGear++;
+        else if (driveGear > 1 && roadPace < (driveGear - 1) * 0.24) driveGear--;
+        const revs = roadPace / (0.31 + (driveGear - 1) * 0.24);
+        engOpts.from = (activeCarProfile.bike ? 140 : 98) + revs * 320 + Math.abs(carInput.throttle) * 24;
+        engOpts.vol = 0.012 + roadPace * 0.014 + Math.abs(carInput.throttle) * 0.006;
         engineSound?.set(engOpts, 0.1);
-
-        const px = carCtrl.x, pz = carCtrl.y;
-        const heading = Math.PI / 2 - carCtrl.angle;
-        const gy = metro.ground(px, pz, (activeCarMesh.position.y || 0) + 1.5);
 
         playerQuery.x = px;
         playerQuery.z = pz;
@@ -3296,15 +3563,22 @@ function make(api) {
           const len = Math.hypot(nx, nz) || 1;
           carCtrl.x = playerQuery.x;
           carCtrl.y = playerQuery.z;
-          if (Math.abs(carCtrl.speed) > 6 && hitT <= 0) {
+          // A scrape sheds only the velocity into the wall, preserving travel along it.
+          const impact = Math.max(0, -(nx * carCtrl.vx + nz * carCtrl.vy) / len);
+          if (impact > 6 && hitT <= 0) {
             hitT = 0.45;
             feel.hit?.(W * 0.5, H * 0.5, { power: 0.45 });
-            if (Math.abs(carCtrl.speed) > 9) {
-              activeCarMesh.harm?.(clamp((Math.abs(carCtrl.speed) - 8) * 0.014, 0.05, 0.2));
+            if (impact > 9) {
+              activeCarMesh.harm?.(clamp((impact - 8) * 0.014, 0.05, 0.2));
               activeCarMesh.hit?.(playerQuery, { power: 0.45 });
             }
           }
-          carCtrl.bump(nx / len, nz / len, BUMP_OPTS);
+          if (impact > 6) carCtrl.bump(nx / len, nz / len, BUMP_OPTS);
+          else {
+            carCtrl.vx += impact * nx / len;
+            carCtrl.vy += impact * nz / len;
+            carCtrl.speed *= 1 - Math.min(0.5, impact / carCtrl.top);
+          }
         }
 
         if (hitT <= 0) {
@@ -3324,6 +3598,23 @@ function make(api) {
               law.crime('hit', playerQuery);
               metro.people.scare(playerQuery, 10, 3);
             }
+          }
+        }
+
+        const forward = (carCtrl.x - prevX) * Math.sin(heading) + (carCtrl.y - prevZ) * Math.cos(heading);
+        if (wall || hitT > 0) cleanMetres = 0;
+        else if (forward > 0 && carJumpT <= 0) {
+          laneTime -= sdt;
+          if (laneTime <= 0) {
+            laneTime = .12;
+            const lane = metro.road(carCtrl.x, carCtrl.y, heading);
+            inLane = !!lane && lane.d < 2.1 && Math.cos(lane.heading - heading) > .8;
+          }
+          if (inLane) cleanMetres += forward;
+          if (cleanMetres >= cleanTarget) {
+            cleanMetres -= cleanTarget;
+            cash += 60;
+            if (awardRep(3, 'CLEAN 250 M · +$60 · +3 REP')) return;
           }
         }
 
@@ -3347,19 +3638,29 @@ function make(api) {
         if (carJumpT > 0) {
           carJumpT = Math.max(0, carJumpT - sdt);
           const u = carJumpT / 0.65;
-          jumpY = Math.sin(u * Math.PI) * 2.4;
-          jumpPitch = Math.sin(u * Math.PI) * 0.24;
+          jumpY = 9.6 * u * (1 - u);
+          jumpPitch = Math.sin(2 * Math.PI * (1 - u)) * 0.16 * Math.sign(carCtrl.speed);
+          if (carJumpT === 0) camRig.shake(0.12);
         }
 
         activeCarMesh.position.set(carCtrl.x, gy + jumpY, carCtrl.y);
-        activeCarMesh.rotation.set(jumpPitch, heading + Math.PI, 0);
-        if (activeCarMesh.move) activeCarMesh.move(sdt, carCtrl.speed, { steer: carInput.steer });
+        // Follow the actual rise of the road, including reverse travel.
+        // Reject kerb steps and deck changes rather than pitching into them.
+        if (carJumpT <= 0 && !wall && Math.abs(forward) > .025) {
+          const grade = (gy - prevY) / forward;
+          const pitch = Math.abs(grade) < .35 ? Math.atan(grade) : 0;
+          gradePitch += (pitch - gradePitch) * (1 - Math.exp(-10 * sdt));
+        }
+        activeCarMesh.rotation.set(jumpPitch + gradePitch, heading + Math.PI, 0, 'YXZ');
+        drivePose.steer = carInput.steer;
+        drivePose.ground = carJumpT <= 0;
+        if (activeCarMesh.move) activeCarMesh.move(sdt, carCtrl.speed, drivePose);
         else {
           activeCarMesh.roll?.(carCtrl.speed * sdt);
           activeCarMesh.steer?.(carInput.steer * 0.45);
         }
 
-        const nl = sky.night > 0.2;
+        const nl = sky.night > .2 || curRain > .24;
         if (activeCarMesh === barracuda || activeCarMesh === hotCoupe || activeCarMesh === bikeMesh) {
           if (lastCarLights !== nl) {
             lastCarLights = nl;
@@ -3383,17 +3684,13 @@ function make(api) {
           }
         }
 
-        if ((st & 1) === 0) {
-          avoidQuery.x = carCtrl.x;
-          avoidQuery.z = carCtrl.y;
-          avoidQuery.vx = Math.cos(carCtrl.angle) * carCtrl.speed;
-          avoidQuery.vz = Math.sin(carCtrl.angle) * carCtrl.speed;
-          metro.avoid(avoidQuery, 1.3);
-        }
-
-        rigTarget.position.set(carCtrl.x, gy, carCtrl.y);
-        rigTarget.yaw = heading;
-        rigTarget.grounded = true;
+        // Lift for longer sight lines at speed and look into bends unless the player is orbiting.
+        driveLift += (roadPace - driveLift) * (1 - Math.exp(-3 * sdt));
+        const lead = lookDragId === null && carCtrl.speed > 0 ? carInput.steer * roadPace * 0.22 : 0;
+        driveLead += (lead - driveLead) * (1 - Math.exp(-7 * sdt));
+        rigTarget.position.set(carCtrl.x, gy + driveLift * 0.62 + jumpY * 0.38, carCtrl.y);
+        rigTarget.yaw = heading - driveLead;
+        rigTarget.grounded = drivePose.ground;
       } else if (carTrip && !carTrip.seatedStarted) {
         const ct = carTrip;
         ct.veh.update?.(sdt);
@@ -3477,8 +3774,8 @@ function make(api) {
         }
 
         if (swim.state !== 'out' || f.y < -0.15) {
-          swimInput.up = keys.held(' ');
-          swimInput.down = keys.held('c');
+          swimInput.up = keys.held(' ') || (!modalOpen && pad.buttons.FIRE.isDown);
+          swimInput.down = keys.held('c') || (!modalOpen && pad.buttons.AIM.isDown);
           swimInput.fast = sprinting;
           swim.update(sdt, swimInput, mover);
           if (swim.hurt > 0) {
@@ -3539,15 +3836,27 @@ function make(api) {
         playerQuery.y = f.y;
         playerQuery.z = f.z;
         playerQuery.heading = f.heading;
-        playerQuery.v = f.v;
         playerQuery.car = false;
         playerQuery.boat = false;
         playerQuery.swim = swim.state !== 'out';
 
         activeLead.body.position.set(f.x, f.y, f.z);
-        activeLead.body.rotation.set(0, f.heading, 0);
+        // Measure actual travel after collision resolution. A blocked stride
+        // settles to a stand instead of running in place against a wall.
+        const striding = !hide.busy && swim.state === 'out' && !aimMode && recentShotT <= 0;
+        if (striding && sdt > 0) f.v = Math.min(f.v, Math.hypot(mover.dx, mover.dz) / sdt);
+        playerQuery.v = f.v;
+        const body = activeLead.body, delta = f.heading - body.rotation.y;
+        const yaw = striding ? body.rotation.y + clamp(Math.atan2(Math.sin(delta), Math.cos(delta)), -sdt * 12, sdt * 12) : f.heading;
+        body.rotation.set(0, yaw, 0);
+        if (playerQuery.swim && body.grime) body.grime.wet = 1;
         const rigActive = f.v > 0.01 || aimMode || recentShotT > 0 || hide.busy || swim.state !== 'out';
-        const rigStep = rigActive ? ((st & 1) === 1) : st === 7;
+        // Drive the foreground pose by elapsed time. Eight display frames
+        // between breaths made the shoulders jump on slower screens.
+        poseDt += sdt;
+        const rigStep = poseDt >= (rigActive ? 1 / 36 : 1 / 20) - .001;
+        const poseStep = poseDt;
+        if (rigStep) poseDt = 0;
         if (rigStep) {
           v.cam.getWorldDirection(camDirVec);
           const aimPitch = Math.asin(clamp(camDirVec.y, -1, 1));
@@ -3563,11 +3872,11 @@ function make(api) {
             activeLead.body.rig.upper?.(hide.upper);
           } else {
             activeLead.body.rig.upper?.((aimMode || recentShotT > 0) ? 'aim' : null);
-            activeLead.body.rig.blend(BLEND_OPTS, f.v);
+            activeLead.body.rig.blend(striding ? strideSpeeds : BLEND_OPTS, f.v);
           }
           rigUpdOpts.speed = f.v;
           rigUpdOpts.aim = aimPitch;
-          activeLead.body.rig.update(rigActive ? sdt * 2 : sdt * 8, rigUpdOpts);
+          activeLead.body.rig.update(poseStep, rigUpdOpts);
         }
 
         // Update 3rd-person weapon IK pose & hip-fire shoulder camera
@@ -3589,21 +3898,13 @@ function make(api) {
           wieldOpts.pitch = Math.asin(clamp(camDirVec.y, -1, 1));
           wieldOpts.how = nextHow;
           wieldOpts.keep = false;
-          aw.update(rigStep ? (rigActive ? sdt * 2 : sdt * 8) : sdt, wieldOpts);
+          aw.update(rigStep ? poseStep : sdt, wieldOpts);
         }
 
         if (st === 7 && otherLead && !otherLead.inVehicle) {
           const ogy = metro.ground(otherLead.foot.x, otherLead.foot.z);
           if (Number.isFinite(ogy)) otherLead.foot.y = ogy;
           otherLead.body.position.set(otherLead.foot.x, otherLead.foot.y, otherLead.foot.z);
-        }
-
-        if (f.v > 0.1 && (st & 1) === 0) {
-          avoidQuery.x = f.x;
-          avoidQuery.z = f.z;
-          avoidQuery.vx = Math.sin(f.heading) * f.v;
-          avoidQuery.vz = Math.cos(f.heading) * f.v;
-          metro.avoid(avoidQuery, 0.9);
         }
 
         rigTarget.position.set(f.x, f.y, f.z);
@@ -3760,20 +4061,44 @@ function make(api) {
         }
         const dx = playerQuery.x - g.x, dz = playerQuery.z - g.z;
         const dist = Math.hypot(dx, dz);
-        g.body.visible = t <= 0.25 || dist < 150;
+        g.body.visible = dist < 150;
         if (!g.body.visible) continue;
         g.react.update(sdt);
-        if (dist < 28) {
-          g.heading = Math.atan2(dx, dz);
-          if (!g.react.busy && dist > 9) {
-            const nx = g.x + (dx / dist) * 2.1 * sdt;
-            const nz = g.z + (dz / dist) * 2.1 * sdt;
-            if (!metro.water?.wet(nx, nz)) {
-              g.x = nx;
-              g.z = nz;
-              g.y = metro.ground(g.x, g.z, g.y + 1.2);
+        let speed = 0;
+        if (!g.react.busy && dist < 55 && sdt > 0) {
+          // A small beat around each home position, with room to pass other walkers.
+          if (dist >= 28) g.patrolPhase += sdt * 0.43;
+          let vx = dist < 28 ? (dist > 9 ? dx : 0) : g.homeX + 2.4 * Math.sin(g.patrolPhase) - g.x;
+          let vz = dist < 28 ? (dist > 9 ? dz : 0) : g.homeZ + 1.5 * Math.cos(g.patrolPhase) - g.z;
+          const scale = Math.min(1, (dist < 28 ? 2.1 : 1.35) / (Math.hypot(vx, vz) || 1));
+          vx *= scale; vz *= scale;
+          for (const peer of gangPool) {
+            if (peer === g || !peer.alive) continue;
+            const x = g.x - peer.x, z = g.z - peer.z, gap = Math.hypot(x, z);
+            if (gap > 0 && gap < 1.6) {
+              const push = (1.6 - gap) / gap;
+              vx += x * push; vz += z * push;
             }
           }
+          nextFoot.x = g.x + vx * sdt;
+          nextFoot.z = g.z + vz * sdt;
+          metro.collide(nextFoot, 0.45, g.y);
+          const mx = nextFoot.x - g.x, mz = nextFoot.z - g.z;
+          const travel = Math.hypot(mx, mz);
+          if (travel > 0 && travel <= 4 * sdt && !metro.water?.wet(nextFoot.x, nextFoot.z)) {
+            const y = metro.ground(nextFoot.x, nextFoot.z, g.y + 1.2);
+            if (Math.abs(y - g.y) < 0.55) {
+              g.x = nextFoot.x; g.z = nextFoot.z; g.y = y;
+              speed = travel / sdt;
+              if (dist >= 28 && speed > 0.1) {
+                const turn = Math.atan2(mx, mz) - g.heading;
+                g.heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, 6 * sdt);
+              }
+            }
+          }
+        }
+        if (dist < 28) {
+          g.heading = Math.atan2(dx, dz);
           g.fireCd -= sdt;
           if (g.fireCd <= 0 && !g.react.busy && !overKind) {
             g.fireCd = 1.65 + Math.random() * 0.9;
@@ -3800,9 +4125,6 @@ function make(api) {
               }
             }
           }
-        } else if (!g.react.busy) {
-          g.patrolPhase += sdt * 0.8;
-          g.heading = g.patrolPhase;
         }
         g.body.position.set(g.x, g.y, g.z);
         g.body.rotation.set(0, g.heading, 0);
@@ -3810,8 +4132,8 @@ function make(api) {
         if (gStep) {
           const gDt = dist < 35 ? sdt * 2 : sdt * 8;
           g.body.rig.upper?.(dist < 28 ? 'aim' : null);
-          g.body.rig.blend(BLEND_OPTS, dist < 28 && dist > 9 && !g.react.busy ? 2.1 : 0);
-          rigUpdOpts.speed = dist < 28 && dist > 9 ? 2.1 : 0;
+          g.body.rig.blend(BLEND_OPTS, speed);
+          rigUpdOpts.speed = speed;
           rigUpdOpts.aim = 0;
           g.body.rig.update(gDt, rigUpdOpts);
           gangWieldOpts.how = dist < 28 ? 'aim' : 'ready';
@@ -3819,9 +4141,28 @@ function make(api) {
         }
       }
 
+      partnerTick(sdt);
       metroDt += sdt;
       const metroDue = t < 0.05 || ((st & 1) === 0 && (!firedThisFrame || metroDt >= 0.10));
       if (metroDue) {
+        // Submit one obstacle per city tick, even when stopped in a crossing.
+        // A sliding car and a person sidestepping move across their facing.
+        if (!inBoat && !inHeli && !playerQuery.swim && !inside.room && (!inCar || carJumpT <= 0)) {
+          avoidQuery.x = playerQuery.x;
+          avoidQuery.z = playerQuery.z;
+          const step = sdt > 0 && !carTrip ? 1 / sdt : 0;
+          avoidQuery.vx = inCar ? carCtrl.vx : mover.dx * step;
+          avoidQuery.vz = inCar ? carCtrl.vy : mover.dz * step;
+          metro.avoid(avoidQuery, inCar ? (activeCarProfile.bike ? .85 : 1.3) : .85);
+        }
+        // Drivers leave room around the two personal cars when parked.
+        for (const parked of personalCars) {
+          const p = parked.position;
+          if (!parked.visible || (inCar && parked === activeCarMesh) ||
+            (p.x - playerQuery.x) ** 2 + (p.z - playerQuery.z) ** 2 > 55 * 55) continue;
+          metro.avoid(p, 1.55);
+        }
+        passWalkers(Math.min(metroDt, .08));
         metro.update(Math.min(metroDt, 0.08), playerQuery);
         metroDt = 0;
       }
@@ -3885,9 +4226,36 @@ function make(api) {
         say(nextDistName.toUpperCase(), '#e8f4ff', 2.2);
       }
       lastDistrictName = nextDistName;
+      if (inside.room && st === 3) visitCounter(nextDistName);
+      if (gps.waypoint && !gps.opened && st === 3) {
+        const at = gps.waypoint.at;
+        if (stampStop ? stamps.has(stampStop.district) : Math.hypot(at.x - playerQuery.x, at.z - playerQuery.z) < 7) endDetour();
+      }
       worldSave.update(sdt);
 
       // Mission progression checks
+      if (inHeli && heliCtrl && st === 0) heliGroundY = metro.ground(heliCtrl.pos.x, heliCtrl.pos.z, heliCtrl.pos.y + 1.5);
+      if (shakedownOpen && phase === 'interior') {
+        const farFromShop = targetPos && Math.hypot(targetPos.x - playerQuery.x, targetPos.z - playerQuery.z) > 35;
+        if ((!inside.room && !wasIndoor) || farFromShop) {
+          shakedownOpen = false;
+          hudSub = 'Walk inside Old Naranja shop';
+          say('Adjuster lost — head back inside!', '#ffd166', 2.4);
+        }
+      }
+      if (job?.kind === 'vehicle' && hotCoupe?.wrecked && !inCar) {
+        hotCoupe.mend?.();
+        say('Palma GT patched — boost it again!', '#7ee8ff', 3.0);
+      }
+      if ((phase === 'board_boat' || phase === 'deliver_boat') && boatMesh?.wrecked && !inBoat) {
+        boatMesh.mend?.();
+        if (boatCtrl?.rider) boatCtrl.rider.remove();
+        boatCtrl = new Boat(metro.water, { at: SLIP_POS, heading: SLIP_POS.heading, world, vehicle: boatMesh, power: 12, top: 21 });
+        phase = 'board_boat';
+        if (pickupPos) setGpsGoal(pickupPos, 'target', 'Marina Boat');
+        hudSub = 'Board boat at Pelican Marina';
+        say('Flamingo 24 towed & patched at the slip!', '#7ee8ff', 3.0);
+      }
       if (bayCrates.length > 0 && (phase === 'board_boat' || phase === 'deliver_boat')) {
         for (let i = 0; i < bayCrates.length; i++) {
           const bc = bayCrates[i];
@@ -3917,11 +4285,11 @@ function make(api) {
 
       if (phase === 'pickup' && pickupPos) {
         const dp = Math.hypot(pickupPos.x - playerQuery.x, pickupPos.z - playerQuery.z);
-        if (inCar || dp < 4.2) {
-          if (!inCar && !carTrip) startBoardVehicle(hotCoupe, pickupPos.x, pickupPos.z, pickupPos.heading || 0, false, false);
+        if (dp < 4.2 && !inCar && !inBoat && !inHeli && !carTrip && !hotCoupe.wrecked && rideCooldown <= 0) {
+          startBoardVehicle(hotCoupe, pickupPos.x, pickupPos.z, pickupPos.heading || 0, false, false);
         }
       } else if (phase === 'interior') {
-        if ((inside.entered || inside.room) && !shakedownOpen) {
+        if (inside.room && !shakedownOpen && targetPos && Math.hypot(targetPos.x - playerQuery.x, targetPos.z - playerQuery.z) <= 35) {
           shakedownOpen = true;
           hudSub = 'Confront adjuster or bolt!';
           say('Adjuster inside — pick action!', '#ffd166', 3.0);
@@ -3931,7 +4299,23 @@ function make(api) {
       } else if ((phase === 'deliver' || phase === 'deliver_boat') && targetPos) {
         const dd = Math.hypot(targetPos.x - playerQuery.x, targetPos.z - playerQuery.z);
         const reachD = phase === 'deliver_boat' ? 28 : 7.5;
-        if (dd < reachD && Math.abs(playerQuery.v) < 13) {
+        let readyToFinish = true;
+        if (job.kind === 'vehicle') {
+          readyToFinish = inCar && activeCarMesh === hotCoupe && !hotCoupe.wrecked;
+          hudSub = readyToFinish ? 'Deliver Palma GT to Old Naranja' : 'Get back in the Palma GT';
+        } else if (job.kind === 'boat') {
+          readyToFinish = inBoat && !boatMesh.wrecked;
+          if (!inBoat) hudSub = 'Board the Flamingo 24 to finish';
+        } else if (job.kind === 'shootout') {
+          let left = 0;
+          for (const g of gangPool) if (g.alive) left++;
+          if (left !== encounterShown) {
+            encounterShown = left;
+            hudSub = left ? `Clear ${job.toDistrict} · ${encounterTotal - left}/${encounterTotal}` : 'Area clear · reach the marker';
+          }
+          readyToFinish = left === 0;
+        }
+        if (readyToFinish && dd < reachD && Math.abs(playerQuery.v) < 13) {
           jobsDoneCount++;
           const pts = job?.rep ?? K.dropRep;
           const allCratesBonus = phase === 'deliver_boat' && bayCrates.length > 0 && cratesLeft === 0 ? 150 : 0;
@@ -3950,15 +4334,21 @@ function make(api) {
     },
 
     draw(c) {
+      const beaconPt = (phase === 'pickup' || phase === 'board_boat') && pickupPos ? pickupPos : targetPos;
+      if (beaconPt && (beaconPt.x !== beaconCacheX || beaconPt.z !== beaconCacheZ)) {
+        beaconCacheX = beaconPt.x;
+        beaconCacheZ = beaconPt.z;
+        beaconGroundY = metro.ground(beaconPt.x, beaconPt.z);
+      }
       if (phase === 'pickup' && pickupPos) {
-        const py = metro.ground(pickupPos.x, pickupPos.z);
+        const py = beaconGroundY;
         pickRing.visible = pickBeacon.visible = true;
         dropRing.visible = dropBeacon.visible = false;
         pickRing.position.set(pickupPos.x, py + 0.25 + Math.sin(t * 3.5) * 0.08, pickupPos.z);
         pickBeacon.position.set(pickupPos.x, py + 9, pickupPos.z);
       } else if (targetPos && (phase === 'deliver' || phase === 'interior' || phase === 'board_boat' || phase === 'deliver_boat')) {
         const tp = phase === 'board_boat' && pickupPos ? pickupPos : targetPos;
-        const ty = metro.ground(tp.x, tp.z);
+        const ty = beaconGroundY;
         pickRing.visible = pickBeacon.visible = false;
         dropRing.visible = dropBeacon.visible = true;
         dropRing.position.set(tp.x, ty + 0.25 + Math.sin(t * 3.5) * 0.08, tp.z);
@@ -3970,27 +4360,31 @@ function make(api) {
 
       if (resprayRing) {
         const dxR = v.cam.position.x - RESPRAY_POS.x, dzR = v.cam.position.z - RESPRAY_POS.z;
-        resprayRing.visible = t <= 0.25 || (dxR * dxR + dzR * dzR < 180 * 180);
+        resprayRing.visible = (dxR * dxR + dzR * dzR < 180 * 180);
         if (resprayRing.visible) resprayRing.rotation.z = t * 1.2;
       }
       if (armsRing) {
         const dxA = v.cam.position.x - ARMS_POS.x, dzA = v.cam.position.z - ARMS_POS.z;
-        armsRing.visible = t <= 0.25 || (dxA * dxA + dzA * dzA < 180 * 180);
+        armsRing.visible = (dxA * dxA + dzA * dzA < 180 * 180);
         if (armsRing.visible) armsRing.rotation.z = -t * 1.2;
       }
       if (dinerRing) {
         const dxD = v.cam.position.x - dinerPos.x, dzD = v.cam.position.z - dinerPos.z;
-        dinerRing.visible = t <= 0.25 || (dxD * dxD + dzD * dzD < 180 * 180);
+        dinerRing.visible = (dxD * dxD + dzD * dzD < 180 * 180);
         if (dinerRing.visible) dinerRing.rotation.z = t * 0.9;
       }
       if (heliRing) {
         const dxH = v.cam.position.x - HELI_POS.x, dzH = v.cam.position.z - HELI_POS.z;
-        heliRing.visible = t <= 0.25 || (dxH * dxH + dzH * dzH < 180 * 180);
+        heliRing.visible = (dxH * dxH + dzH * dzH < 180 * 180);
         if (heliRing.visible) heliRing.rotation.z = -t * 0.8;
       }
 
       const activeTarget = (phase === 'pickup' || phase === 'board_boat') && pickupPos ? pickupPos : targetPos;
-      const nxt = gps.ahead(14, aheadPt) || activeTarget;
+      // The route ends on the road. Point the last few metres at the
+      // actual door, then at the counter inside the selected building.
+      const atStop = stampStop && inside.room?.building.id === stampStop.building && lastDistrictName === stampStop.district;
+      const nxt = (atStop && inside.room.spots.counter) || (gps.waypoint && gps.arrived && gps.waypoint.at) ||
+        gps.ahead(14, aheadPt) || activeTarget;
       if (nxt && !aimMode) {
         arrowMesh.visible = true;
         arrowMesh.position.set(playerQuery.x, playerQuery.y + (inCar || inBoat || inHeli ? 2.55 : 2.35) + Math.sin(t * 4) * 0.06, playerQuery.z);
@@ -4001,22 +4395,39 @@ function make(api) {
       }
 
       const camX = v.cam.position.x, camZ = v.cam.position.z;
+      if (stripFronts) stripFronts.visible = !!stripDistrict.city;
       const dxY = camX - YARD_X, dzY = camZ - YARD_Z;
-      const nearYard = t <= 0.25 || (dxY * dxY + dzY * dzY < 160 * 160);
+      const yardDistance2 = dxY * dxY + dzY * dzY;
+      const nearYard = yardDistance2 < 160 * 160;
+      if (yardPadMesh && !yardMirrorReady && yardDistance2 < 320 * 320) {
+        v.mirror?.(yardPadMesh, { y: YARD_Y });
+        yardMirrorReady = true;
+      }
       if (yardPropsGroup) yardPropsGroup.visible = nearYard;
       if (yardPadMesh) yardPadMesh.visible = nearYard;
       const dxB = camX - BEACH_LOT.x, dzB = camZ - BEACH_LOT.z;
-      if (beachPropsGroup) beachPropsGroup.visible = t <= 0.25 || (dxB * dxB + dzB * dzB < 130 * 130);
+      if (beachPropsGroup) beachPropsGroup.visible = (dxB * dxB + dzB * dzB < 130 * 130);
       const farCut = 72 * 72;
-      if (barracuda) barracuda.visible = t <= 0.25 || (inCar && activeCarMesh === barracuda) || carTrip?.veh === barracuda || ((camX - barracuda.position.x) ** 2 + (camZ - barracuda.position.z) ** 2 < farCut);
-      if (hotCoupe && (phase === 'pickup' || activeCarMesh === hotCoupe || carTrip?.veh === hotCoupe)) {
-        hotCoupe.visible = t <= 0.25 || activeCarMesh === hotCoupe || carTrip?.veh === hotCoupe || ((camX - hotCoupe.position.x) ** 2 + (camZ - hotCoupe.position.z) ** 2 < farCut);
+      if (barracuda) barracuda.visible = (inCar && activeCarMesh === barracuda) || carTrip?.veh === barracuda || ((camX - barracuda.position.x) ** 2 + (camZ - barracuda.position.z) ** 2 < farCut);
+      if (hotCoupe && (job?.kind === 'vehicle' || activeCarMesh === hotCoupe || carTrip?.veh === hotCoupe)) {
+        hotCoupe.visible = activeCarMesh === hotCoupe || carTrip?.veh === hotCoupe || ((camX - hotCoupe.position.x) ** 2 + (camZ - hotCoupe.position.z) ** 2 < farCut);
       }
-      if (bikeMesh) bikeMesh.visible = t <= 0.25 || (inCar && activeCarMesh === bikeMesh) || carTrip?.veh === bikeMesh || ((camX - bikeMesh.position.x) ** 2 + (camZ - bikeMesh.position.z) ** 2 < farCut);
-      if (heliMesh) heliMesh.visible = t <= 0.25 || inHeli || carTrip?.veh === heliMesh || ((camX - heliMesh.position.x) ** 2 + (camZ - heliMesh.position.z) ** 2 < farCut);
-      if (boatMesh) boatMesh.visible = t <= 0.25 || inBoat || carTrip?.veh === boatMesh || ((camX - boatMesh.position.x) ** 2 + (camZ - boatMesh.position.z) ** 2 < farCut);
-      if (activeLead?.body) activeLead.body.visible = true;
-      if (otherLead?.body) otherLead.body.visible = t <= 0.25 || ((camX - otherLead.body.position.x) ** 2 + (camZ - otherLead.body.position.z) ** 2 < farCut);
+      if (bikeMesh) bikeMesh.visible = (inCar && activeCarMesh === bikeMesh) || carTrip?.veh === bikeMesh || ((camX - bikeMesh.position.x) ** 2 + (camZ - bikeMesh.position.z) ** 2 < farCut);
+      if (heliMesh) heliMesh.visible = inHeli || carTrip?.veh === heliMesh || ((camX - heliMesh.position.x) ** 2 + (camZ - heliMesh.position.z) ** 2 < farCut);
+      if (boatMesh) boatMesh.visible = inBoat || carTrip?.veh === boatMesh || ((camX - boatMesh.position.x) ** 2 + (camZ - boatMesh.position.z) ** 2 < farCut);
+      if (activeLead?.body) {
+        activeLead.body.visible = !(aimMode && fpsAim);
+        // Restore the detailed face, hair and fingers on a tight camera.
+        // The ordinary chase distance keeps its existing startup mesh.
+        const close = HD.tier === 1 && !carTrip && v.cam.position.distanceToSquared(activeLead.body.position) < (activeLead.body.lod === 0 ? 16 : 10);
+        const lod = (HD.tier >= 2 || close) && !inCar && !inHeli && !inBoat ? 0 : 1;
+        if (activeLead.body.lod !== lod) activeLead.body.lod = lod;
+      }
+      if (otherLead?.body) {
+        const close = HD.tier > 0 && v.cam.position.distanceToSquared(otherLead.body.position) < (otherLead.body.lod === 0 ? 25 : 16);
+        otherLead.body.lod = close ? 0 : 1;
+      }
+      if (otherLead?.body) otherLead.body.visible = ((camX - otherLead.body.position.x) ** 2 + (camZ - otherLead.body.position.z) ** 2 < farCut);
 
       light.fit(v, LIGHT_FIT_OPTS);
       v.fit(W, H);
@@ -4025,7 +4436,23 @@ function make(api) {
       feel.end(c, W, H);
 
       if (gps.opened) {
-        gps.map(c, 0, 0, W, H);
+        gps.map(c, 0, 0, W, H - 64);
+        c.save();
+        c.fillStyle = '#091922'; c.fillRect(0, H - 64, W, 64);
+        c.font = '700 10px Rubik, sans-serif'; c.textAlign = 'left';
+        c.fillStyle = '#68f8c4';
+        c.fillText('BAY PASS   ' + stamps.size + '/5' + (stamps.has(lastDistrictName) ? '   ·   STAMPED HERE' : ''), 10, H - 47, W - 92);
+        c.fillStyle = '#fff'; c.textAlign = 'right'; c.fillText('CLOSE   ×', W - 10, H - 47);
+        const active = !!gps.waypoint, all = stamps.size === DISTRICTS.length;
+        c.fillStyle = active ? '#ffcc69' : '#68f8c4';
+        c.beginPath(); c.roundRect(W - 116, H - 37, 106, 29, 7); c.fill();
+        c.textAlign = 'center'; c.fillStyle = '#091922';
+        c.fillText(active ? 'RESUME JOB' : all ? 'ALL VISITED' : 'FIND A SHOP', W - 63, H - 19);
+        c.textAlign = 'left'; c.fillStyle = '#fff';
+        c.fillText(stampStop?.district || (active ? 'Custom waypoint' : 'Tap to route · Drag to pan'), 10, H - 25, W - 134);
+        c.fillStyle = '#b3c9d3'; c.font = '500 10px Rubik, sans-serif';
+        c.fillText(stamps.size >= 3 ? '$150 member tunes' : '3 stamps for $100 off tunes', 10, H - 11, W - 134);
+        c.restore();
         return;
       }
 
@@ -4280,7 +4707,7 @@ function make(api) {
         let hudNum = 0;
         let unitLabel = 'KM/H';
         if (inHeli && heliCtrl) {
-          const gy = metro.ground(heliCtrl.pos.x, heliCtrl.pos.z, heliCtrl.pos.y + 1.5);
+          const gy = heliGroundY;
           hudNum = Math.max(0, Math.round(heliCtrl.pos.y - gy));
           unitLabel = 'M ALT';
         } else {
@@ -4300,6 +4727,12 @@ function make(api) {
         c.fillStyle = carInput.drift ? '#ff9f43' : '#e8f4ff';
         c.fillText(lastSpeedStr, W - 41, H - 98);
 
+        if (inCar) {
+          c.fillStyle = '#14242c';
+          c.fillRect(W - 70, H - 96, 58, 2);
+          c.fillStyle = '#68f8c4';
+          c.fillRect(W - 70, H - 96, 58 * cleanMetres / cleanTarget, 2);
+        }
         const curVeh = inHeli ? heliMesh : inBoat ? boatMesh : activeCarMesh;
         const vh = curVeh?.health ?? 1;
         if (vh < 0.72) {
@@ -4342,7 +4775,7 @@ function make(api) {
           c.fillStyle = '#7ee8ff';
           c.fillText(`SWAP TO ${otherLead.name.toUpperCase()}`, shopAltRect.x + shopAltRect.w * 0.5, shopAltRect.y + 15);
         } else if (nearShop === 'respray') {
-          const cost = cash >= 250 ? 250 : law.stars > 0 && jobsDoneCount === 0 ? 0 : 250;
+          const cost = customsPrice();
           c.fillStyle = 'rgba(16, 46, 66, 0.88)';
           c.beginPath(); c.roundRect(shopActionRect.x, shopActionRect.y, shopActionRect.w, shopActionRect.h, 6); c.fill();
           c.strokeStyle = '#3cd8ff'; c.lineWidth = 1; c.stroke();
@@ -4632,12 +5065,18 @@ function make(api) {
       }
 
       if (gps.opened) {
-        if (x >= mr.x && x <= mr.x + mr.w && y >= mr.y && y <= mr.y + mr.h) gps.close();
-        else gps.tap(x, y);
+        if (mapDrag) return;
+        if (y >= H - 64) {
+          if (x >= W - 120 && y >= H - 40) {
+            if (gps.waypoint) endDetour();
+            else if (stamps.size < DISTRICTS.length) routeToStamp();
+          }
+          gps.close();
+        } else mapDrag = { id, x, y, moved: false };
         return;
       }
 
-      if (hitBox(mr, x, y)) { gps.open(); return; }
+      if (hitBox(mr, x, y)) { openMap(); return; }
       if (hitBox(gunRect, x, y)) { weaponWheelOpen = true; radioWheelOpen = false; sounds.click(); return; }
 
       if (!inCar && !inBoat && !inHeli) {
@@ -4686,6 +5125,14 @@ function make(api) {
 
     move(x, y, pr, id) {
       if (overKind) return;
+      if (gps.opened && mapDrag && mapDrag.id === id && pr) {
+        const dx = x - mapDrag.x, dy = y - mapDrag.y;
+        if (mapDrag.moved || dx * dx + dy * dy >= 16) {
+          gps.pan(dx, dy);
+          mapDrag.moved = true; mapDrag.x = x; mapDrag.y = y;
+        }
+        return;
+      }
       if (id === lookDragId && pr) {
         camRig.yaw -= (x - lookLastX) * 0.008;
         camRig.pitch = clamp(camRig.pitch - (y - lookLastY) * 0.006, -0.75, 0.75);
@@ -4696,6 +5143,15 @@ function make(api) {
     },
 
     up(x, y, id) {
+      if (gps.opened && mapDrag && mapDrag.id === id) {
+        if (!mapDrag.moved) {
+          stampStop = null;
+          gps.tap(x, y);
+          gps.to(null);
+        }
+        mapDrag = null;
+        return;
+      }
       if (id === lookDragId) lookDragId = null;
       if (!gps.opened && !weaponWheelOpen && !radioWheelOpen) pad.up(x, y, id);
     },
@@ -4703,7 +5159,7 @@ function make(api) {
     key(k, d) {
       if (overKind) return;
       if (d) {
-        if (k === 'm' || k === 'M') { if (gps.opened) gps.close(); else gps.open(); }
+        if (k === 'm' || k === 'M') { if (gps.opened) gps.close(); else openMap(); }
         else if (k === 'e' || k === 'E') rideKey = true;
         else if (k === 'r' || k === 'R') triggerReload();
         else if (k === 'q' || k === 'Q') coverKey = true;
@@ -4729,6 +5185,9 @@ function make(api) {
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
   id: 'solis-bay',
+  progressiveStart: true,
+  openingStyle: 'beach',
+  openingCast,
   title: 'Solis Bay',
   tag: 'Next Gen · Action',
   retro: true,

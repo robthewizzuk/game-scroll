@@ -77,6 +77,7 @@ function make(api) {
       if (flyer) { const k = flyer.k, x = flyer.x0 + (flyer.x1 - flyer.x0) * k, y = flyer.y0 + (flyer.y1 - flyer.y0) * k - Math.sin(k * Math.PI) * 30; brick(c, x, y, flyer.w * C, C, flyer.col, C); }
       feel.end(c, W, H);
       c.fillStyle = '#383c48'; c.fillRect(0, 0, W, 13); text(c, `${Math.ceil(time)}S`, 4, 4, { color: time < 6 && (t * 4 | 0) % 2 ? '#f86060' : '#f8f8f0' });
+      if (ready.waiting) text(c, 'TAP THE MATCHING BRICK', W / 2, H - 7, { align: 'center', color: '#f8f8f0' });
       text(c, String(score), W - 4, 4, { align: 'right', color: '#f0c020' });
       if (msg) { c.fillStyle = '#000b'; c.fillRect(0, by + bookH / 2 - 4, W, 14); text(c, msg.txt, W / 2, by + bookH / 2, { align: 'center', color: dead ? '#f86060' : '#f0c020' }); }
     },

@@ -15,6 +15,11 @@ const W = 160, H = 160;
 const TOP = 22, SHEAR = 62, REST = 86, DRV = 14, L = 14, RR = 146;
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    tolStart: [3.2, 1.5, 5, .1, 'shear-line tolerance on the first lock'],
+    tolMin: [1.2, .5, 3, .1, 'tightest tolerance on later locks'],
+    dwell: [.14, .05, .4, .01, 'seconds in the band to set a pin'],
+  });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });
   const ready = new Ready({ eat: false });
   let pins, order, k, tol, lockN, time, maxTime, phase, openT, pickX, lift, held, keyUp, keyX, lx, ly, dwell, capped, score, msg, ml, t;
@@ -22,7 +27,7 @@ function make(api) {
   function newLock() {
     lockN++; phase = 'pick'; openT = 0; dwell = 0; lift = 0; k = 0; capped = false;
     const n = lockN < 3 ? 4 : 5;
-    tol = Math.max(1.2, 3.2 - lockN * .3);
+    tol = Math.max(K.tolMin, K.tolStart - lockN * .3);
     maxTime = time = Math.max(16, 32 - lockN * 2);
     pins = []; for (let i = 0; i < n; i++) pins.push({ x: Math.round(80 + (i - (n - 1) / 2) * 22), gap: 5 + (Math.random() * 10 | 0), lift: 0, set: false });
     order = pins.map((_, i) => i); for (let i = n - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [order[i], order[j]] = [order[j], order[i]]; }
@@ -40,6 +45,11 @@ function make(api) {
       sounds.unlock(); haptic('success');
       feel.juice.burst(80, 79, { n: 24, speed: 90, life: .6, size: 2, color: [R[0], R[3]] }).shake(2);
     }
+  }
+  function release() {
+    held = false;
+    const u = under(), b = binding();
+    if (phase === 'pick' && u >= 0 && u === b && !pins[u].set && Math.abs(lift - pins[u].gap) <= tol) setPin(u);
   }
   function overset(i) {
     for (const p of pins) p.set = false;
@@ -69,7 +79,7 @@ function make(api) {
         if (u === b && !p.set) {
           const inBand = Math.abs(lift - p.gap) <= tol;
           if (lift > p.gap + tol) overset(u);
-          else if (inBand) { dwell += dt; if (dwell >= .14) setPin(u); }
+          else if (inBand) { dwell += dt; if (dwell >= K.dwell) setPin(u); }
           else dwell = 0;
         }
       }
@@ -128,18 +138,15 @@ function make(api) {
       if (!p || !held || phase !== 'pick') { lx = x; ly = y; return; }
       const dx = x - lx, dy = y - ly; lx = x; ly = y;
       if (!(lift > 3 && under() >= 0)) pickX = clamp(pickX + dx, 20, RR - 6);   // the pick sticks while it lifts a pin
-      lift = Math.max(0, lift - dy * .45);
+      const dl = -dy * .45;
+      lift = Math.max(0, lift + (under() >= 0 ? clamp(dl, -tol, tol) : dl));   // under a pin, one event can never jump the band
     },
-    up() {
-      held = false;
-      const u = under(), b = binding();
-      if (phase === 'pick' && u >= 0 && u === b && !pins[u].set && Math.abs(lift - pins[u].gap) <= tol) setPin(u);
-    },
+    up() { release(); },
     key(kk, d) {
       if (d) ready.go();
       if (kk === 'ArrowLeft') keyX = d ? -1 : keyX < 0 ? 0 : keyX;
       if (kk === 'ArrowRight') keyX = d ? 1 : keyX > 0 ? 0 : keyX;
-      if (kk === 'ArrowUp' || kk === ' ') { keyUp = d; if (!d) this.up(); }
+      if (kk === 'ArrowUp' || kk === ' ') { keyUp = d; if (!d) release(); }
     },
   };
 }

@@ -8,10 +8,14 @@ const { haptic, steps } = gs.device;
 const { sfx, notes } = gs.sound;
 const { rnd } = gs.util;
 
-let W = 176, H = 176;
 const RACE = 100;
 
 function make(api) {
+  let W = 176, H = 176;
+  const K = gs.tweak('Feel', {
+    grace: [3, 1, 6, .5, 'seconds to finish after the last rival'],
+    stride: [1.1, .5, 2, .1, 'speed gained per step'],
+  });
   const feel = new Feel({ pixel: true });
   let you, rivals, phase, cd, t, heat, score, lastFoot, stumble, flashL, flashR, lastSteps, msg, ml;
 
@@ -22,9 +26,10 @@ function make(api) {
     phase = 'set'; cd = 2.4; lastFoot = null; stumble = 0; lastSteps = steps()?.count ?? null; you.done = 0;
   }
   function stride(foot) {
-    if (phase !== 'run' || stumble > 0) { if (phase === 'set' && cd < 2) { msg = 'FALSE START!'; ml = 1; cd = 2.4; sfx(150, .2, 'square', .04); haptic('error'); } return; }
+    if (phase !== 'run' || stumble > 0) { if (phase === 'set' && cd < 2 && !you.warned) { you.warned = true; msg = 'FALSE START!'; ml = 1; cd = 2.4; sfx(150, .2, 'square', .04); haptic('error'); } return; }
     if (foot && foot === lastFoot) { stumble = .5; you.v *= .4; sfx(140, .1, 'square', .04); haptic('warning'); msg = 'STUMBLE'; ml = .6; lastFoot = null; return; }
-    lastFoot = foot; you.v = Math.min(11.5, you.v + 1.1); you.ph += 1; sfx(foot === 'L' ? 220 : 260, .03, 'square', .03); haptic('tick');
+    if (foot) lastFoot = foot;
+    you.v = Math.min(11.5, you.v + K.stride); you.ph += 1; sfx(foot === 'L' ? 220 : 260, .03, 'square', .03); haptic('tick');
   }
 
   return {
@@ -33,13 +38,17 @@ function make(api) {
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt; if (ml > 0) ml -= dt; flashL = Math.max(0, flashL - dt * 6); flashR = Math.max(0, flashR - dt * 6); stumble = Math.max(0, stumble - dt);
-      if (phase === 'set') { const was = cd; cd -= dt; if (Math.ceil(was) !== Math.ceil(cd) && cd > 0) sfx(440, .1, 'square', .04); if (cd <= 0) { phase = 'run'; sfx(880, .25, 'square', .05); haptic('heavy'); } return; }
+      if (phase === 'set') { lastSteps = steps()?.count ?? null; const was = cd; cd -= dt; if (Math.ceil(was) !== Math.ceil(cd) && cd > 0) sfx(440, .1, 'square', .04); if (cd <= 0) { phase = 'run'; sfx(880, .25, 'square', .05); haptic('heavy'); } return; }
       if (phase === 'done') { cd -= dt; if (cd <= 0) { if (you.place > 2) return api.over(); newHeat(); } return; }
       // real steps add strides too
-      const s = steps(); if (s && lastSteps != null && s.count > lastSteps) { for (let i = lastSteps; i < s.count; i++) stride(null); lastSteps = s.count; }
+      const count = steps()?.count ?? null;
+      if (count != null && lastSteps != null) {
+        for (let i = 0; i < Math.min(10, count - lastSteps); i++) stride(null);
+      }
+      lastSteps = count;
       you.v = Math.max(0, you.v - 3.2 * dt); you.d += you.v * dt;
       for (const r of rivals) { r.v = Math.min(r.top, r.v + 4 * dt); r.d += r.v * dt; r.ph += r.v * dt * .8; if (r.d >= RACE && !r.done) r.done = t; }
-      if (you.d >= RACE && !you.done) {
+      if (you.d >= RACE || rivals.every(r => r.done && t - r.done >= K.grace)) {
         you.done = t; const place = 1 + rivals.filter(r => r.done && r.done < you.done).length; you.place = place;
         const pts = [0, 5, 3, 1, 0][place]; score += pts; api.score(score);
         msg = ['', '1ST!', '2ND', '3RD', '4TH'][place]; ml = 2; phase = 'done'; cd = 2.2;
@@ -82,6 +91,7 @@ export default {
   retro: true, era: 'advance', pal: 'grape',
   w: 176, h: 176, maxW: 240, maxH: 240,
   goal: 15,
-  hint: 'Tap LEFT and RIGHT one after the other to sprint 100 metres; the same foot twice makes you stumble. Finish in the top two to reach the next heat.',
+  music: 'chase',
+  hint: 'Alternate left and right after the start signal and finish in the top two to qualify.',
   make,
 };

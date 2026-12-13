@@ -10,21 +10,30 @@ const { Feel } = gs.effects; const { Ready } = gs.rounds;
 const P = PAL.mint, W = 160, H = 160, G = 420, PX = 40, RUN = 46;
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    chargeRate: [1.4, .9, 2, 'spring charge per second'],
+    holdTime: [1.4, 1.2, 3, 'seconds until automatic launch'],
+  });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
   const ready = new Ready({ eat: false });                              // the first hop waits for the first touch
-  let roofs, y, vy, onRoof, charge, holding, dist, t, score, squash, dead;
+  let roofs, y, vy, onRoof, charge, holding, dist, t, score, squash, dead, grounded;
   function addRoof() {
     const last = roofs[roofs.length - 1], gap = rnd(12, 20 + Math.min(36, dist / 50)), w = rnd(26, 60);
     roofs.push({ x: last.x + last.w + gap, w, y: clamp(last.y + rnd(-22, 22), 70, 135) });
   }
   return {
-    reset() { roofs = [{ x: 0, w: 90, y: 120 }]; dist = 0; for (let i = 0; i < 6; i++) addRoof(); y = 120; vy = 0; onRoof = true; charge = 0; holding = false; t = 0; score = 0; squash = 0; dead = 0; feel.clear(); ready.reset(); },
+    reset() { roofs = [{ x: 0, w: 90, y: 120 }]; dist = 0; for (let i = 0; i < 6; i++) addRoof(); y = 120; vy = 0; onRoof = true; charge = 0; holding = false; t = 0; score = 0; squash = 0; dead = false; grounded = 0; feel.clear(); ready.reset(); },
     update(dt) {
       feel.update(dt); if (!ready.update(dt)) return;
       t += dt; squash = Math.max(0, squash - dt * 4);
       if (onRoof) {
-        if (holding) { charge = Math.min(1, charge + dt * 1.4); if ((charge * 10 | 0) !== ((charge - dt * 1.4) * 10 | 0)) haptic('tick'); }
-        else { vy = -(110 + charge * 150); onRoof = false; sfx(300 + charge * 400, .08, 'square', .03, 300); charge = 0; }
+        grounded += dt;
+        if (holding && grounded < K.holdTime) {
+          const prev = charge;
+          charge = Math.min(1, charge + dt * K.chargeRate);
+          if ((charge * 10 | 0) !== (prev * 10 | 0)) haptic('tick');
+        }
+        else { grounded = 0; holding = false; vy = -(110 + charge * 150); onRoof = false; sfx(300 + charge * 400, .08, 'square', .03, 300); charge = 0; }
       }
       // the world scrolls while airborne (you always hop forward)
       if (!onRoof) {
@@ -37,11 +46,11 @@ function make(api) {
           if (!r.counted) { r.counted = true; score++; api.score(score); }
         }
         if (r && y > r.y + 2 && prevY > r.y - 1 && Math.abs(PX - r.x) < 4) { /* hit the wall */ vy = Math.max(vy, 60); }
-        if (y > H + 10) { haptic('error'); sfx(120, .4, 'square', .05, -40); feel.juice.shake(3); return api.over(); }
+        if (y > H + 10) { dead = true; haptic('error'); sfx(120, .4, 'square', .05, -40); feel.juice.shake(3); return api.over(); }
       }
       roofs = roofs.filter(q => q.x + q.w > -10); while (roofs.length < 7) addRoof();
     },
-    fx(dt) { feel.update(dt); vy += G * dt; y = Math.min(H + 20, y + vy * dt); },
+    fx(dt) { feel.update(dt); if (!dead) return; vy += G * dt; y = Math.min(H + 20, y + vy * dt); },
     draw(c) {
       c.fillStyle = P[3]; c.fillRect(0, 0, W, H);
       feel.begin(c);
@@ -54,11 +63,14 @@ function make(api) {
       c.fillRect(PX - 3, top, 6, 8); c.fillRect(PX - 2, top - 5, 4, 4); c.fillStyle = P[3]; c.fillRect(PX, top - 4, 1, 1);
       if (onRoof && holding) {   // landing preview: dotted arc of the jump you'd get if you let go now
         const sp = RUN * (1 + Math.min(1, dist / 1500)); let px = PX, py = y, pv = -(110 + charge * 150); c.fillStyle = P[1];
-        for (let k = 0; k < 40 && py < H; k++) { const h = 1 / 30; px += sp * h; pv += G * h; py += pv * h; if (k % 2) c.fillRect(Math.round(px), Math.round(py) - 6, 1, 1); }
+        for (let k = 0; k < 40 && py < H; k++) { const h = 1 / 30; px += sp * h; pv += G * h; py += pv * h; if (k % 2 && (score < 5 || k < 21)) c.fillRect(Math.round(px), Math.round(py) - 6, 1, 1); }
       }
       if (onRoof && charge > 0) { c.fillStyle = P[0]; c.fillRect(PX - 8, top - 12, 16, 3); c.fillStyle = P[2]; c.fillRect(PX - 7, top - 11, Math.round(14 * charge), 1); }
       feel.end(c, W, H);
-      c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillStyle = P[0]; if (t < 4) { c.fillStyle = P[3]; c.fillText('HOLD = BIGGER JUMP', 4, 154); }
+      if (onRoof && holding && charge >= 1) {
+        c.fillStyle = P[0]; c.fillRect(PX - 8, y + 1, Math.ceil(16 * (K.holdTime - grounded) / (K.holdTime - 1 / K.chargeRate)), 2);
+      }
+      if (t < 4) gs.pixel.text(c, 'HOLD = BIGGER JUMP', 4, 149, { color: P[3] });
       ready.draw(c, W, H, { pixel: true, color: P[0], y: 40, text: 'HOLD AND LET GO' });
     },
     down() { ready.go(); holding = true; },
@@ -69,6 +81,7 @@ function make(api) {
 
 export default {
   id: 'spring-jumper', title: 'Spring Jumper', tag: 'Pocket · Timing', retro: true, w: W, h: H, pal: 'mint', goal: 30,
-  hint: 'You hop forward by yourself. Hold to squeeze the spring for a bigger jump and let go to launch. The dotted arc shows where you will land. Read each gap and land on the next roof.',
+  music: 'happy',
+  hint: 'Hold to charge your spring and release to jump to the next roof before it launches automatically.',
   make,
 };

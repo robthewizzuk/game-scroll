@@ -28,7 +28,7 @@ function looks() {
     for (let y = 0; y < S; y += 10) for (let x = (y / 10 % 2) * 6; x < S; x += 12) { h.fillStyle = '#d0d0d0'; h.beginPath(); h.arc(x, y, 5, 0, 7); h.fill(); col.fillStyle = Math.random() < .3 ? '#3a5a2a' : '#5a8a42'; col.beginPath(); col.arc(x, y, 4.5, 0, 7); col.fill(); }
     for (let i = 0; i < 26; i++) { col.fillStyle = '#2a4420'; col.globalAlpha = .5; col.beginPath(); col.ellipse(rnd(0, S), rnd(0, S), rnd(8, 20), rnd(4, 9), rnd(0, 3), 0, 7); col.fill(); }   // stripes
     col.globalAlpha = 1; speckle(col, S, 600, '#a8c870', 1.2, .3); r.fillStyle = '#a0a0a0'; r.fillRect(0, 0, S, S);
-  }, { strength: 2.5 });
+  }, { strength: 1.35 });
   MT = { skin: pbr('#ffffff', { tex: scales.repeat(2, 2), rough: .65, sheen: .4 }), belly: pbr('#d8c890', { rough: .7 }), mouth: pbr('#8a2a2a', { rough: .6 }), tooth: pbr('#f2ead8', { rough: .3 }),
     eye: pbr('#ffd040', { glow: .6, rough: .1 }), eyeHot: pbr('#ff2020', { glow: 4 }), claw: pbr('#2a2420', { rough: .3 }) };
   return MT;
@@ -36,7 +36,7 @@ function looks() {
 function makeRex() {
   const m = looks(), g = new Group(), body = new Group(); g.add(body);
   const S = (geo, mat, x, y, z, sx = 1, sy = 1, sz = 1, par = body) => { const o = new Mesh(geo, mat); o.position.set(x, y, z); o.scale.set(sx, sy, sz); o.castShadow = true; par.add(o); return o; };
-  const sph = new SphereGeometry(1, 24, 16);
+  const sph = new SphereGeometry(1, 18, 12);
   S(sph, m.skin, 0, 1.5, 0, .75, .7, 1.25); S(sph, m.belly, 0, 1.3, .25, .6, .55, .9);
   const neck = new Group(); neck.position.set(0, 1.95, .9); body.add(neck);
   S(sph, m.skin, 0, .2, .2, .38, .45, .45, neck);
@@ -45,7 +45,18 @@ function makeRex() {
   const jaw = new Group(); jaw.position.set(0, -.2, -.1); head.add(jaw); S(rbox(.52, .16, 1, .07), m.skin, 0, -.05, .45, 1, 1, 1, jaw); S(rbox(.46, .05, .9, .02), m.mouth, 0, .04, .45, 1, 1, 1, jaw);
   const cone = new ConeGeometry(.035, .12, 5);
   for (let i = 0; i < 7; i++) for (const s of [-1, 1]) { const t = S(cone, m.tooth, s * .22, -.24, .1 + i * .12, 1, 1, 1, head); t.rotation.x = Math.PI; }
-  const eyes = [-1, 1].map(s => S(new SphereGeometry(.07, 10, 8), m.eye, s * .27, .14, .05, 1, 1, 1, head));
+  // Recessed amber eyes under a heavy brow, paired nostrils and a broken crest.
+  const eyes = [-1, 1].map(s => {
+    const eye = S(sph, m.eye, s * .297, .164, .173, .111, .102, .115, head);
+    S(sph, m.claw, s * .352, .164, .259, .037, .065, .037, head);
+    S(sph, m.skin, s * .272, .245, .12, .14, .066, .22, head).rotation.x = .18;
+    S(sph, m.claw, s * .14, .089, .817, .042, .029, .021, head);
+    return eye;
+  });
+  for (let i = 0; i < 6; i++) {
+    const z = .62 - .32 * i;
+    S(cone, m.claw, 0, 1.52 + .7 * Math.sqrt(1 - (z / 1.25) ** 2), z, 2, 1.6 - i * .09, 3).rotation.x = -.42;
+  }
   // tail: a chain of shrinking segments that sways
   const tail = []; let par = body, z = -1.1, y = 1.55;
   for (let i = 0; i < 6; i++) { const seg = new Group(); seg.position.set(0, i ? 0 : y, i ? -.42 : z); par.add(seg); S(sph, m.skin, 0, 0, -.2, .42 - i * .06, .38 - i * .055, .32, seg); tail.push(seg); par = seg; }
@@ -96,7 +107,10 @@ function make(api) {
   }
   const eye = () => v.eyePos;
   function pickSpot() {   // somewhere round you on the floor, 3 to 5.5 m away, mostly in front and to the sides
-    const a = (v.sensor ? v.heading() : 0) + rnd(-1.4, 1.4), d = rnd(3, 5.5), e = eye();
+    const e = eye();
+    // Stay near the photographer early on, then wander wider as the player masters tracking.
+    const spread = Math.min(1.4, .48 + level * .14);
+    const a = v.heading() + rnd(-spread, spread), d = rnd(3.3, 5.5);
     return new Vector3(e.x - Math.sin(a) * d, FLOOR, e.z - Math.cos(a) * d);
   }
   function say(txt, col = '#fff', l = 1.2, sub) { msg = { txt, col, l, sub }; }
@@ -161,8 +175,12 @@ function make(api) {
     u.body.position.y = walking ? Math.abs(Math.cos(cyc)) * .06 : Math.sin(t * 2) * .015;
     u.tail.forEach((s, i) => { s.rotation.y = Math.sin(t * 2 - i * .5) * (.06 + i * .02); s.rotation.x = .05; });
     const watching = state === 'look' || state === 'sniff' || state === 'charge';
-    // head tracks the phone when watching
-    u.neck.rotation.x = watching ? -.25 : Math.sin(t * 1.3) * .1 + .1; u.jaw.rotation.x = state === 'charge' ? .7 : state === 'sniff' ? Math.abs(Math.sin(t * 9)) * .2 : .05;
+    // Turn the head independently before the body catches up. Follow a moving viewer.
+    const gaze = Math.atan2(eye().x - rex.position.x, eye().z - rex.position.z) - heading;
+    const turn = watching ? clamp(Math.atan2(Math.sin(gaze), Math.cos(gaze)), -.64, .64) : Math.sin(t * 1.6) * .19;
+    u.neck.rotation.y += (turn - u.neck.rotation.y) * (1 - Math.exp(-dt * 6));
+    u.head.rotation.z = state === 'sniff' ? .24 * Math.sin(sT * 4) : 0;
+    u.neck.rotation.x = watching ? .12 + .09 * Math.sin(sT * 5) : Math.sin(t * 1.3) * .1 + .1; u.jaw.rotation.x = state === 'charge' ? .7 : state === 'sniff' ? Math.abs(Math.sin(t * 9)) * .2 : .05;
     for (const e of u.eyes) e.material = state === 'look' || state === 'charge' ? eyeHotMat : eyeMat;
     // footsteps: felt more the closer it is
     if (walking) { stepT -= dt; if (stepT <= 0) { stepT = Math.PI / (speed > 3 ? 9 : 5.5); const d = rex.position.distanceTo(eye()); haptic(d < 3 ? 'heavy' : d < 4.5 ? 'medium' : 'light'); tone(55, { len: .12, wave: 'sine', vol: clamp(.14 - d * .015, .03, .12) }); for (let i = 0; i < 4; i++) dust.emit({ x: rex.position.x + rnd(-.3, .3), y: FLOOR + .05, z: rex.position.z + rnd(-.3, .3), vx: rnd(-.4, .4), vy: rnd(.1, .4), vz: rnd(-.4, .4), life: .9, size: .12, grow: 2, col: [.6, .55, .5], a: .4, drag: 2 }); } }
@@ -193,7 +211,7 @@ function make(api) {
       const pw = Math.min(W - 24, c.measureText(hTxt).width + 22), py = H - 132;
       c.fillStyle = '#070b14cc'; c.beginPath(); c.roundRect(W / 2 - pw / 2, py, pw, 26, 13); c.fill();
       c.strokeStyle = '#ffffff26'; c.lineWidth = 1; c.stroke();
-      c.fillStyle = '#fff'; c.fillText(hTxt, W / 2, py + 13, pw - 14);
+      c.textAlign = 'center'; c.fillStyle = '#fff'; c.fillText(hTxt, W / 2, py + 13, pw - 14);
     }
     c.restore();
     if (flash > 0) { c.fillStyle = `rgba(255,255,255,${flash * .8})`; c.fillRect(0, 0, W, H); }
@@ -202,8 +220,8 @@ function make(api) {
   function this_reset() {
     if (!v) setup();
     v?.off(); v?.recenter();
-    score = 0; t = 0; susp = 0; freezes = 0; backSoon = false; peak = 0; msg = null; flash = 0; tap = null; lastQ = null; lastP = null; motion = 0; stepT = 0; level = 0; shots = 0; heading = 0; snapT = 0; walkFor = rnd(K.walkMin, K.walkMax);
-    if (v) { const e = { x: 0, z: 0 }; rex.position.set(e.x + rnd(-1, 1), FLOOR, e.z - 5); dust.clear(); state = 'walk'; sT = 0; target = new Vector3(rnd(-1.5, 1.5), FLOOR, -4); }
+    score = 0; t = 0; susp = 0; freezes = 0; backSoon = false; peak = 0; msg = null; flash = 0; tap = null; lastQ = null; lastP = null; motion = 0; stepT = 0; level = 0; shots = 0; heading = .92; snapT = 0; walkFor = rnd(K.walkMin, K.walkMax);
+    if (v) { rex.position.set(-1.55, FLOOR, -5.8); rex.rotation.y = heading; rex.userData.neck.rotation.y = 0; rex.userData.head.rotation.z = 0; dust.clear(); state = 'walk'; sT = 0; target = new Vector3(.32, FLOOR, -4.4); }
   }
   return {
     reset: this_reset,

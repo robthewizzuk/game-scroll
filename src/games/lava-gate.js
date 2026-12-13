@@ -127,7 +127,7 @@ function setup() {
     posAttr.setY(i, groundHeight(px, pz));
   }
   floorGeo.computeVertexNormals();
-  const basaltMat = pbr('#393240', { tex: basaltTex, rep: [3, 3], rough: 0.78, metal: 0.14 });
+  const basaltMat = pbr('#b9adbd', { tex: basaltTex, rep: [3, 3], rough: 0.78, metal: 0.14 });
   const terrain = new THREE.Mesh(floorGeo, basaltMat);
   terrain.receiveShadow = true;
   v.scene.add(terrain);
@@ -138,16 +138,17 @@ function setup() {
   plinth.receiveShadow = true;
   v.scene.add(plinth);
 
-  const bronzeMat = pbr('#b27f4c', { tex: bronzeTex, rep: [2, 1], rough: 0.34, metal: 0.85 });
+  const bronzeMat = pbr('#ffe5c6', { tex: bronzeTex, rep: [2, 1], rough: 0.34, metal: 0.85 });
   const darkIronMat = pbr('#2a2a34', { rough: 0.45, metal: 0.78 });
 
   // Divider wall blocks (visual + matching fluid solids).
+  const wallGeo = rbox(0.36, 1.05, 1.78, 0.06), capGeo = rbox(0.40, 0.08, 1.82, 0.02);
   for (const sx of [-1.04, 1.04]) {
-    const wall = new THREE.Mesh(rbox(0.36, 1.05, 1.78, 0.06), basaltMat);
+    const wall = new THREE.Mesh(wallGeo, basaltMat);
     wall.position.set(sx, 0.96, 1.02);
     wall.castShadow = wall.receiveShadow = true;
     v.scene.add(wall);
-    const cap = new THREE.Mesh(rbox(0.40, 0.08, 1.82, 0.02), bronzeMat);
+    const cap = new THREE.Mesh(capGeo, bronzeMat);
     cap.position.set(sx, 1.50, 1.02);
     cap.castShadow = true;
     v.scene.add(cap);
@@ -165,6 +166,22 @@ function setup() {
   magmaCore.rotation.x = 0.42;
   v.scene.add(magmaCore);
 
+  // Coolant lines climb the outside shoulders with glowing seams between the couplings.
+  const pipeGeo = new THREE.CylinderGeometry(.13, .13, 2.4, 12);
+  const bandGeo = new THREE.CylinderGeometry(.17, .17, .13, 12);
+  const heat = pbr('#ff681a', { glow: 2.1 });
+  for (const side of [-1, 1]) {
+    for (const offset of [1.65, 2.37]) {
+      const pipe = new THREE.Mesh(pipeGeo, bronzeMat); pipe.rotation.x = Math.PI / 2 + .26;
+      pipe.position.set(side * offset, 2.48, -1.66); v.scene.add(pipe);
+      for (const y of [-.99, -.1, .1, .99]) {
+        const band = new THREE.Mesh(bandGeo, y === .1 ? heat : darkIronMat);
+        band.position.set(0, y, 0); pipe.add(band);
+      }
+    }
+  }
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(.43, .065, 6, 24), heat);
+  rim.rotation.x = Math.PI / 2; rim.position.y = .425; nozzle.add(rim);
   // Crucibles (Left & Right).
   const ringGeo = new THREE.TorusGeometry(0.75, 0.11, 10, 28);
   const poolGeo = new THREE.CylinderGeometry(0.68, 0.68, 0.08, 24);
@@ -238,6 +255,12 @@ function setup() {
   gateMeshR.add(bladeR, stripR);
   v.scene.add(gateMeshR);
 
+  const braceGeo = new THREE.BoxGeometry(.11, .92, .31);
+  for (const gate of [gateMeshL, gateMeshR]) for (const x of [-.76, .76]) {
+    const brace = new THREE.Mesh(braceGeo, darkIronMat);
+    brace.position.x = x; gate.add(brace);
+  }
+
   // Fluid simulation + solids + drains (all created ONCE).
   fluid = new Fluid(v, { box: BOX, volume: 3.6, kind: 'lava', shadows: false, drops: Fluid.max() > 3000 ? undefined : 175 });
   fluid.ground(groundHeight);
@@ -274,7 +297,7 @@ const _readyOpts = { text: 'Tap Left or Right to divert lava', size: 13, y: 60 }
 
 function make(api) {
   const feel = new Feel();
-  const ready = new Ready({ eat: true });
+  const ready = new Ready({ eat: false });
   const keys = new Keys();
 
   const K = gs.tweak('Feel', {
@@ -738,7 +761,7 @@ function make(api) {
     },
 
     down(x, y) {
-      if (ready.go()) return;
+      ready.go();
       if (y < H * 0.28) {
         triggerQuench();
       } else if (x < W * 0.5) {
@@ -759,7 +782,7 @@ function make(api) {
       }
       if (heldKeys[k]) return;
       heldKeys[k] = true;
-      if (ready.go()) return;
+      ready.go();
       if (k === 'ArrowLeft' || k === 'a' || k === 'A' || k === 'q' || k === 'Q') toggleGate(0);
       else if (k === 'ArrowRight' || k === 'd' || k === 'D' || k === 'e' || k === 'E') toggleGate(1);
       else if (k === ' ' || k === 'ArrowUp' || k === 'w' || k === 'W') triggerQuench();

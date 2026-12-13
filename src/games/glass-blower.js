@@ -28,7 +28,7 @@ function make(api) {
     coolMin: [2.6, 1, 8, 0.2, 'shortest cooling time later on (s)'],
     passStart: [36, 10, 80, 1, 'first pass mark (%)'],
   });
-  const feel = new Feel(), ready = new Ready();
+  const feel = new Feel(), ready = new Ready({ eat: false });
   let r, r0, tgt, heat, coolT, vase, made, lives, score, phase, showT, hold, spin, crackAt, last, hiss, t, curY;
   let picQ = -1, vaseDirty = true, bgGrad = null, pipeGrad = null, glowGrad = null, glowQ = -1;
   // the glowing vase (shadowBlur + gradient fill) cached as a picture: redrawn only when r moves or heat crosses a 1/16 step
@@ -172,7 +172,7 @@ function make(api) {
       c.restore();
     },
     down(x, y, id = 0) { x -= OFF();
-      if (ready.go()) return;
+      ready.go();
       if (hold && id !== hold.id) return;   // a second finger can't tap DONE mid-puff
       if (x >= DONE.x && x <= DONE.x + DONE.w && y >= DONE.y - 6 && y <= DONE.y + DONE.h + 6) { sounds.click(); return finish(); }
       if (y > TOP - 30 && y < BOT + 30) hold = { y, id };
@@ -180,7 +180,7 @@ function make(api) {
     move(x, y, pr, id = 0) { x -= OFF(); if (pr && hold && id === hold.id) hold.y = clamp(y, TOP, BOT); },
     up(x, y, id = 0) { if (hold && id === hold.id) hold = null; },
     key(k, d) {
-      if (k === ' ') { if (d) { if (ready.go()) return; hold = { y: curY, id: 'key' }; } else if (hold?.id === 'key') hold = null; }
+      if (k === ' ') { if (d) { ready.go(); hold = { y: curY, id: 'key' }; } else if (hold?.id === 'key') hold = null; }
       if (d && (k === 'ArrowUp' || k === 'ArrowDown')) { curY = clamp(curY + (k === 'ArrowUp' ? -BH : BH), TOP, BOT); if (hold) hold.y = curY; }
       if (d && k === 'Enter') finish();
     },

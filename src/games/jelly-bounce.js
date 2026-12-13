@@ -20,7 +20,7 @@ function make(api) {
     matHalf: [130, 80, 170, 'half-width of the mat that catches the jelly'],
   });
   let j, cam, stars, starTop, score, t, msg, contact, tapped, peak, best, squash, drift, weakStreak;
-  const ready = new Ready({ eat: false });                              // the jelly hangs in the air until the first tap
+  const ready = new Ready({ eat: false, text: 'Tap to drop' });                              // the jelly hangs in the air until the first tap
   function seed() { stars = []; starTop = 140; for (let i = 0; i < 60; i++) { stars.push({ x: rnd(40, W - 40), h: starTop + rnd(-30, 30), got: false }); starTop += 90; } }
   return {
     resize(w) { SW = w; },
@@ -67,7 +67,8 @@ function make(api) {
       }
       const jy = sy(j.h) + (contact > 0 ? squash * 20 : 0), sx = 1 + squash * .4, syy = 1 - squash * .35, str = contact > 0 ? 1 : 1 + clamp(Math.abs(j.vh) / 6000, 0, .2);
       c.save(); c.translate(j.x, jy); c.scale(sx / str, syy * str);
-      c.fillStyle = weakStreak === 1 && (t * 8 | 0) % 2 ? '#ff9a9acc' : '#7dff9acc'; c.beginPath(); c.moveTo(-30, 0);   // flashing: one weak bounce from the end c.quadraticCurveTo(-32, -50, 0, -52); c.quadraticCurveTo(32, -50, 30, 0); c.closePath(); c.fill();
+      c.fillStyle = weakStreak === 1 && (t * 8 | 0) % 2 ? '#ff9a9acc' : '#7dff9acc'; c.beginPath(); c.moveTo(-30, 0);   // flashing: one weak bounce from the end
+      c.quadraticCurveTo(-32, -50, 0, -52); c.quadraticCurveTo(32, -50, 30, 0); c.closePath(); c.fill();
       c.fillStyle = '#ffffff70'; c.beginPath(); c.ellipse(-12, -34, 6, 10, -.4, 0, 7); c.fill();
       c.fillStyle = '#1a3a2a'; c.beginPath(); c.arc(-9, -22, 3, 0, 7); c.arc(9, -22, 3, 0, 7); c.fill();
       c.restore();

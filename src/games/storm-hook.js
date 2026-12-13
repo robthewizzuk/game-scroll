@@ -12,7 +12,6 @@ const { Group, Mesh, InstancedMesh, Object3D, Vector3, CylinderGeometry, SphereG
 // the swing to carry speed, grab spark crystals in mid-air, and never drop to the street. Lightning
 // lights up the skyline (and rumbles the phone).
 // One thumb: hold to hook, slide sideways while swinging to steer. Two thumbs: left steers, right holds the hook.
-let W = 300, H = 300;
 const G = 24, LOW = 5;
 
 let MT = null;
@@ -37,15 +36,31 @@ function makeHero() {
   const body = new Mesh(new CapsuleGeometry(.32, .7, 6, 12), m.suit); body.position.y = 0; g.add(body);
   const head = new Mesh(new SphereGeometry(.26, 18, 14), m.skin); head.position.y = .72; g.add(head);
   const visor = new Mesh(rbox(.36, .1, .1, .04), m.visor); visor.position.set(0, .76, .2); g.add(visor);
-  const cape = new Mesh(new PlaneGeometry(.75, 1.2, 1, 4), m.cape); cape.position.set(0, .05, -.36); g.add(cape);
-  const arm = new Mesh(new CapsuleGeometry(.09, .6, 4, 8), m.suit); arm.position.set(.25, .65, 0); g.add(arm);
-  for (const x of [-.14, .14]) { const leg = new Mesh(new CapsuleGeometry(.11, .55, 4, 8), m.suit); leg.position.set(x, -.75, 0); g.add(leg); }
+  // Shoulder and hip pivots let the runner tuck and reach as the line tightens.
+  const cloth = new PlaneGeometry(.84, 1.25, 3, 6); cloth.translate(0, -.625, 0);
+  const cape = new Mesh(cloth, m.cape); cape.position.set(0, .42, -.25); g.add(cape);
+  const sleeve = new CapsuleGeometry(.105, .5, 3, 8), shin = new CapsuleGeometry(.125, .49, 3, 8);
+  const arms = [], legs = [];
+  for (const side of [-1, 1]) {
+    const shoulder = new Group(), hip = new Group(); g.add(shoulder, hip);
+    shoulder.position.set(.32 * side, .38, 0); hip.position.set(side * .145, -.43, 0);
+    const arm = new Mesh(sleeve, m.suit), leg = new Mesh(shin, m.suit);
+    arm.position.y = -.25; leg.position.y = -.25; shoulder.add(arm); hip.add(leg);
+    const glove = new Mesh(shin, m.mast), boot = new Mesh(shin, m.roof);
+    glove.scale.set(1, .32, 1); glove.position.y = -.59; shoulder.add(glove);
+    boot.scale.set(1, .43, 1.3); boot.position.set(0, -.56, .04); hip.add(boot);
+    arms.push(shoulder); legs.push(hip);
+  }
+  const helmet = new Mesh(new SphereGeometry(.27, 12, 8), m.suit); helmet.position.set(0, .77, -.035); g.add(helmet);
+  const band = new Mesh(new CylinderGeometry(.278, .278, .06, 14), m.visor); band.position.y = .76; g.add(band);
   g.traverse(o => { if (o.isMesh) o.castShadow = true; });
-  g.userData = { cape, arm };
+  g.userData = { cape, arms, legs };
   return g;
 }
 
 function make(api) {
+  const K = gs.tweak('Feel', { crystal: [8, 1, 20, 1, 'bonus points'], chance: [.9, .5, 1, 'crystal chance per anchor'] });
+  let W = 300, H = 300;
   const timers = new Timers(), later = (fn, ms) => timers.after(ms / 1000, fn);   // game-time delays: they pause with the game
   let v, hero, water, rope, ropeMesh, anchors, towers, gems, gemMesh, sunL, rain, spark, built, mx = new Object3D();
   let press = false, p, vel, hook, steer, holding, fingers, keys, t, dist, bonus, msg, flashT, nextBolt, best, farZ, gemN, swingT;
@@ -62,16 +77,19 @@ function make(api) {
     water = new Mesh(new PlaneGeometry(800, 1200), looks().water); water.rotation.x = -Math.PI / 2; water.position.set(0, -14, 300); v.scene.add(water);
     hero = makeHero(); hero.scale.setScalar(1.3); v.scene.add(hero);
     ropeMesh = new Mesh(new CylinderGeometry(.035, .035, 1, 6), looks().rope); ropeMesh.scale.setScalar(0); v.scene.add(ropeMesh);
-    const nw = new Mesh(new BoxGeometry(.01, .01, .01), looks().next); nw.scale.setScalar(0); nw.frustumCulled = false; v.scene.add(nw);
     // pools reused as the city scrolls by
-    towers = new InstancedMesh(rbox(1, 1, 1, .03), looks().tower, 120); towers.castShadow = towers.receiveShadow = true; towers.frustumCulled = false; v.scene.add(towers);
+    towers = new InstancedMesh(new BoxGeometry(1, 1, 1), looks().tower, 120); towers.castShadow = towers.receiveShadow = true; towers.frustumCulled = false; v.scene.add(towers);
+    const mastGeo = new CylinderGeometry(.12, .18, 1, 8), armGeo = new BoxGeometry(.2, .2, 3);
+    const targetGeo = new OctahedronGeometry(.45), lightGeo = new SphereGeometry(.12, 8, 6);
     anchors = []; for (let i = 0; i < 14; i++) {
       const g = new Group(), m = looks();
-      const mast = new Mesh(new CylinderGeometry(.12, .18, 1, 8), m.mast); mast.castShadow = true; g.add(mast);
-      const arm = new Mesh(new BoxGeometry(.2, .2, 3), m.mast); arm.position.set(0, .5, 1.3); g.add(arm);
-      const ring = new Mesh(new OctahedronGeometry(.45), m.anchor); ring.position.set(0, .5, 2.8); g.add(ring);
-      const bea = new Mesh(new SphereGeometry(.12, 8, 6), m.beacon); g.add(bea);
-      g.userData = { mast, ring, bea }; v.scene.add(g); anchors.push({ g, p: new Vector3(), used: false });
+      const mast = new Mesh(mastGeo, m.mast); mast.castShadow = true; g.add(mast);
+      const arm = new Mesh(armGeo, m.mast); arm.position.set(0, .5, 1.3); g.add(arm);
+      const ring = new Mesh(targetGeo, m.anchor); ring.position.set(0, .5, 2.8); g.add(ring);
+      const bea = new Mesh(lightGeo, m.beacon); g.add(bea);
+      const brace = new Mesh(armGeo, m.mast); brace.rotation.x = -.68; brace.scale.set(.55, .55, 1.05); g.add(brace);
+      const roof = new Mesh(armGeo, m.roof); g.add(roof);
+      g.userData = { mast, arm, ring, bea, brace, roof }; v.scene.add(g); anchors.push({ g, p: new Vector3(), used: false });
     }
     gemMesh = new InstancedMesh(new OctahedronGeometry(.4), looks().gem, 30); gemMesh.frustumCulled = false; v.scene.add(gemMesh);
     rain = new Particles(v, { max: 500, additive: true }); spark = new Particles(v, { max: 300, additive: true });
@@ -80,22 +98,25 @@ function make(api) {
   let tI = 0, aI = 0;
   function spawnAnchor(z) {
     const a = anchors[aI++ % anchors.length], x = rnd(-7, 7), y = rnd(18, 27) + Math.min(6, z / 600);
-    a.p.set(x, y, z); a.used = false;
+    a.g.visible = true; a.p.set(x, y, z); a.used = false;
     // a tower under it; the anchor is the tip of a crane arm on its roof
     const roof = rnd(-4, 3.5), base = -14, w = rnd(9, 15), d = rnd(9, 15);
     a.g.position.set(x, roof, z - 2.8); const mh = y - .5 - roof; a.g.userData.mast.scale.y = mh; a.g.userData.mast.position.y = mh / 2;
-    a.g.userData.ring.position.set(0, mh + .5, 2.8); a.g.userData.ring.parent.children[1].position.set(0, mh + .5, 1.3); a.g.userData.bea.position.y = mh + .7;
+    a.g.userData.ring.position.set(0, mh + .5, 2.8); a.g.userData.arm.position.set(0, mh + .5, 1.3); a.g.userData.bea.position.y = mh + .7;
+    a.g.userData.brace.position.set(0, mh - .5, 1.25);
+    a.g.userData.roof.scale.set(w * 5.1, 1.4, d / 3 + .12);
     mx.position.set(x, (roof + base) / 2, z - 2.8); mx.rotation.set(0, 0, 0); mx.scale.set(w, roof - base, d); mx.updateMatrix(); towers.setMatrixAt(tI++ % 120, mx.matrix);
     // side towers for the skyline
     for (const s of [-1, 1]) { const tw = rnd(10, 20), th = rnd(20, 60); mx.position.set(s * rnd(24, 40), base + th / 2, z + rnd(-6, 6)); mx.scale.set(tw, th, rnd(10, 18)); mx.updateMatrix(); towers.setMatrixAt(tI++ % 120, mx.matrix); }
     towers.instanceMatrix.needsUpdate = true;
     // a crystal or two in the arc before it
-    if (Math.random() < .7) { const k = gemN++ % 30; gems[k] = { p: new Vector3(x + rnd(-3, 3), y - rnd(6, 11), z - rnd(6, 9)), on: true }; }
+    if (Math.random() < K.chance) { const k = gemN++ % 30; gems[k] = { p: new Vector3(x + rnd(-3, 3), y - rnd(6, 11), z - rnd(6, 9)), on: true }; }
     farZ = z;
   }
   function bestAnchor() {
     let best = null, bs = -1e9;
     for (const a of anchors) {
+      if (!a.g.visible) continue;
       const dz = a.p.z - p.z, dd = a.p.distanceTo(p);
       if (dz < 1 || dd > 34 || a.p.y < p.y - 2) continue;
       const s = -Math.abs(dz - 13) - Math.abs(a.p.x - p.x) * .6;
@@ -142,7 +163,7 @@ function make(api) {
     // distance + crystals
     const dz = Math.floor(p.z / 10); if (dz > dist) { dist = dz; api.score(dist + bonus); }
     for (const g of gems) if (g?.on && g.p.distanceTo(p) < 1.6) {
-      g.on = false; bonus += 25; api.score(dist + bonus); sounds.coin(1.2); haptic('success'); msg = { txt: '+25', l: .8, col: '#d0a0ff' };
+      g.on = false; bonus += K.crystal; api.score(dist + bonus); sounds.coin(1.2); haptic('success'); msg = { txt: '+' + K.crystal, l: .8, col: '#d0a0ff' };
       for (let i = 0; i < 30; i++) spark.emit({ x: g.p.x, y: g.p.y, z: g.p.z, vx: rnd(-5, 5), vy: rnd(-5, 5), vz: rnd(-5, 5), life: .5, size: .12, col: [2.5, 1.2, 4], drag: 2 });
     }
     while (farZ < p.z + 140) spawnAnchor(farZ + rnd(16, 23));
@@ -157,29 +178,41 @@ function make(api) {
     rain.update(dt); spark.update(dt);
   }
   function draw(c) {
-    if (!v) self.reset();
+    if (!v) return;
     hero.position.copy(p); water.position.set(p.x, -14, p.z + 250);
     const sp = vel.length();
     hero.rotation.set(clamp(-vel.y * .02, -.6, .6), Math.atan2(vel.x, Math.max(1, vel.z)) * .5, 0);
-    const cape = hero.userData.cape; cape.rotation.x = -.3 - clamp(sp * .03, 0, 1.1) + Math.sin(t * 18) * .08;
+    const { cape, arms, legs } = hero.userData;
+    cape.rotation.x = .35 + clamp(sp * .035, 0, 1.1) + Math.sin(t * 15) * .08;
+    const cloth = cape.geometry.attributes.position;
+    for (let i = 0; i < cloth.count; i++) {
+      const drop = -cloth.getY(i);
+      cloth.setZ(i, drop * .09 * Math.sin(t * 12 - drop * 5 + cloth.getX(i) * 3));
+    }
+    cloth.needsUpdate = true;
+    for (let i = 0; i < 2; i++) {
+      legs[i].rotation.x = .35 + (i ? 1 : -1) * (.24 + .19 * Math.sin(t * 6));
+      arms[i].rotation.z = (i ? 1 : -1) * (hook ? .22 : .95);
+    }
+    arms[0].rotation.x = hook ? .75 : .24;
     if (hook) {
       tmp.copy(hook.p).sub(p); const L = tmp.length();
       ropeMesh.position.copy(p).addScaledVector(tmp, .5); ropeMesh.scale.set(1, L, 1);
       ropeMesh.quaternion.setFromUnitVectors(tmp2.set(0, 1, 0), tmp.normalize());
-      hero.userData.arm.rotation.x = -2.6;
-    } else { ropeMesh.scale.setScalar(0); hero.userData.arm.rotation.x = -.4; }
+      arms[1].rotation.x = -2.6;
+    } else { ropeMesh.scale.setScalar(0); arms[1].rotation.x = -.4; }
     // anchors: the one you'd grab now glows blue
     const nxt = !hook && bestAnchor();
     for (const a of anchors) a.g.userData.ring.material = a === nxt || a === hook ? looks().next : looks().anchor;
     gems.forEach((g, i) => { if (g?.on) { mx.position.copy(g.p); mx.rotation.set(0, t * 2 + i, 0); mx.scale.setScalar(1); } else mx.scale.setScalar(0); mx.updateMatrix(); gemMesh.setMatrixAt(i, mx.matrix); });
-    gemMesh.instanceMatrix.needsUpdate = true;
+    gemMesh.count = gems.length; gemMesh.instanceMatrix.needsUpdate = true;
     // camera behind, a bit above and to the side
     tmp.set(p.x * .6 + 2, p.y + 4, p.z - 12);
     if (!camPos.lengthSq() || camPos.distanceTo(tmp) > 30) camPos.copy(tmp); camPos.lerp(tmp, 1 - Math.pow(.9, fdt * 60));
     v.cam.position.copy(camPos); v.cam.lookAt(p.x * .8, p.y + 1, p.z + 10);
     const fov = 66 + clamp((sp - 15) * .5, 0, 14); if (Math.abs(v.cam.fov - fov) > .2) { v.cam.fov += (fov - v.cam.fov) * (1 - Math.pow(.9, fdt * 60)); v.cam.updateProjectionMatrix(); }
     sunL.follow(p.x, 0, p.z + 10);
-    for (let i = 0; i < anchors.length; i++) { const a = anchors[i].p, l = lampList[i]; l.x = a.x; l.y = a.y + 1; l.z = a.z; }
+    for (let i = 0; i < anchors.length; i++) { const a = anchors[i].p, l = lampList[i]; l.x = a.x; l.y = a.y + 1; l.z = a.z; l.i = anchors[i].g.visible ? 45 : 0; }
     v.placeLamps(lampList, p.x, p.y, p.z, t);
     v.exposure = 1 + flashT * 6; v.hemi.intensity = .55 + flashT * 6;
     v.hurt = p.y < LOW + 4 ? (LOW + 4 - p.y) / 4 * .6 : 0;
@@ -207,10 +240,10 @@ function make(api) {
     if (ready.playing && t < 4) {
       const hint = 'Hold to hook · release to fly · slide to steer';
       c.font = _hudFontHint;
-      const pw = Math.min(W - 24, c.measureText(hint).width + 20 * u), ph = 20 * u, py = H * .6 - ph / 2;
+      const pw = Math.min(W - 24, c.measureText(hint).width + 20 * u), ph = 20 * u, py = H * .82 - ph / 2;
       c.fillStyle = '#05070ccc'; c.beginPath(); c.roundRect(W / 2 - pw / 2, py, pw, ph, ph / 2); c.fill();
       c.strokeStyle = '#ffffff26'; c.lineWidth = 1; c.stroke();
-      c.textAlign = 'center'; c.fillStyle = '#f2f5fb'; c.fillText(hint, W / 2, H * .6, pw - 12 * u);
+      c.textAlign = 'center'; c.fillStyle = '#f2f5fb'; c.fillText(hint, W / 2, H * .82, pw - 12 * u);
     }
     c.restore();
     ready.draw(c, W, H, { size: 13 * u, y: H * .8 });
@@ -221,6 +254,7 @@ function make(api) {
       p = new Vector3(0, 16, 0); vel = new Vector3(0, 4, 16); hook = null; steer = 0; holding = false; fingers = {}; keys = new Set();
       t = 0; dist = 0; bonus = 0; msg = null; flashT = 0; nextBolt = 2.5; farZ = 0; gemN = 0; gems = []; tI = 0; aI = 0; swingT = 0;
       for (let i = 0; i < 120; i++) { mx.scale.setScalar(0); mx.updateMatrix(); towers.setMatrixAt(i, mx.matrix); }
+      press = false; for (const a of anchors) a.g.visible = false;
       spawnAnchor(8); while (farZ < 140) spawnAnchor(farZ + rnd(16, 23));
       camPos.set(0, 0, 0); rain.clear(); spark.clear(); spark.emit({ x: 0, y: -999, z: 0, life: .2, size: 0, col: [0, 0, 0] }); v.warmed = false; ready.reset();
     },
@@ -251,7 +285,8 @@ export default {
   retro: true, era: 'nextgen', pal: 'grape',
   w: 300, h: 300, maxW: 600, maxH: 420,
   goal: 60, reward: 25,
-  hint: 'Swing across a stormy harbour city. Hold to fire your grapple at the glowing anchor, let go to fly, then hold again for the next one. Slide sideways to steer. Grab purple crystals for bonus points and never drop to the street.',
+  music: 'epic',
+  hint: 'Hold to grapple a glowing anchor, slide to steer through crystals and release to fly.',
   traits: ['theme:city'],
   make,
 };

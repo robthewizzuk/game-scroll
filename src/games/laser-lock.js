@@ -81,11 +81,11 @@ function make(api) {
       text(c, `L${level}`, 4, 4, { color: '#f8f8f0' });
       text(c, `${Math.max(0, Math.ceil(time))}S`, W - 4, 4, { color: time < 10 ? '#f85878' : '#f8d838', align: 'right' });
       if (done) text(c, 'UNLOCKED!', W / 2, H - 14, { font: 'big', align: 'center', color: '#f8f8f0' });
-      else if (level === 1 && t < 5) text(c, 'DRAG RINGS ROUND', W / 2, H - 10, { align: 'center', color: '#a8a8c8' });
+      else if (level === 1 && (!started || t < 5)) text(c, 'DRAG RINGS ROUND', W / 2, H - 10, { align: 'center', color: '#a8a8c8' });
     },
     down(x, y) {
       if (done) return;
-      started = true;
+      if (!started) { started = true; t = 0; }
       const [cx, cy] = centre(), d = Math.hypot(x - cx, y - cy);
       let best = -1, bd = 12; for (let i = 0; i < rings.length; i++) { const e = Math.abs(d - radius(i)); if (e < bd) { bd = e; best = i; } }
       if (best < 0) { best = d < radius(0) ? 0 : rings.length - 1; }

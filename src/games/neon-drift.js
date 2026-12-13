@@ -11,7 +11,6 @@ const { Group, Mesh, InstancedMesh, Object3D, Vector3, CatmullRomCurve3, BufferG
 // Hold a drift to build points and a multiplier, straighten up cleanly to bank them. Touch a wall
 // mid-drift and the combo is lost. Checkpoint gates add time; the run ends when the clock hits zero.
 // One thumb: drag left/right to steer. Two thumbs: right thumb holds the handbrake.
-let W = 300, H = 300;
 const RW = 7, N = 700;          // road half-width (m), track samples
 
 let MT = null;
@@ -22,6 +21,19 @@ function looks() {
     r.fillStyle = '#7a7a7a'; r.fillRect(0, 0, S, S);
     for (let i = 0; i < 26; i++) { const x = rnd(0, S), y = rnd(0, S), rr = rnd(20, 70); const g = r.createRadialGradient(x, y, 0, x, y, rr); g.addColorStop(0, '#080808'); g.addColorStop(1, '#7a7a7a00'); r.fillStyle = g; r.beginPath(); r.arc(x, y, rr, 0, 7); r.fill(); }   // puddles: mirror-smooth
     h.fillStyle = '#909090'; speckle(h, S, 3000, '#fff', 1, .4);
+    // Rubber builds up along the racing line. Two colour-coded kerbs frame the turns.
+    for (const side of [-1, 1]) {
+      const edge = side < 0 ? 0 : S - 10;
+      for (let y = 0; y < S; y += 32) {
+        col.fillStyle = y % 64 ? '#d4d6ec' : side < 0 ? '#d02369' : '#1da9b5';
+        col.fillRect(edge, y, 10, 32);
+      }
+      for (let i = 0; i < 10; i++) {
+        const x = S / 2 + side * (29 + i * 2);
+        col.fillStyle = '#0605134a'; col.fillRect(x, 0, 2, S);
+        r.fillStyle = '#474747'; r.fillRect(x, 0, 2, S);
+      }
+    }
     col.fillStyle = '#d8d8d0'; for (let y = 0; y < S; y += 128) col.fillRect(S / 2 - 4, y, 8, 64);   // centre dashes
     col.fillStyle = '#c8c8c0'; col.fillRect(10, 0, 6, S); col.fillRect(S - 16, 0, 6, S);            // edge lines
   }, { strength: 1.5 });
@@ -43,7 +55,7 @@ function looks() {
     barrier: pbr('#d8dce4', { rough: .35, metal: .7, clear: .5 }),
     gate: pbr('#18e4ff', { glow: 2.5 }), gateFrame: pbr('#30343c', { rough: .3, metal: .9 }),
     paint: pbr('#ff2a5a', { rough: .25, metal: .15, clear: 1 }), carbon: pbr('#15171b', { rough: .35, metal: .5, clear: .5 }),
-    glass: pbr('#0b1118', { rough: .05, metal: .8, clear: 1 }), tyre: pbr('#111', { rough: .6 }), rim: pbr('#d0d4dc', { rough: .2, metal: 1 }),
+    glass: pbr('#0b1118', { rough: .2, metal: .35, clear: .25 }), tyre: pbr('#111', { rough: .6 }), rim: pbr('#d0d4dc', { rough: .2, metal: 1 }),
     head: pbr('#ffffff', { glow: 4 }), tail: pbr('#ff1830', { glow: 3 }), under: pbr('#ff2fa0', { glow: 2.5 }),
     pole: pbr('#3a3e46', { rough: .4, metal: .8 }), lamp: pbr('#ffe2b0', { glow: 4 }),
   };
@@ -54,21 +66,38 @@ function makeCar() {
   const m = looks(), g = new Group(), body = new Group(); g.add(body);
   body.add(B(1.9, .5, 4.2, m.paint, 0, .55), B(1.5, .42, 2, m.glass, 0, .98, -.2), B(2, .1, .5, m.carbon, 0, .5, 2.15), B(1.9, .12, .5, m.carbon, 0, 1.05, -1.95));
   body.add(B(1.92, .06, 4.22, m.carbon, 0, .34));
-  for (const x of [-.6, .6]) { body.add(B(.36, .1, .06, m.head, x, .66, 2.1)); body.add(B(.42, .1, .06, m.tail, x, .68, -2.1)); }
+  for (const x of [-.6, .6]) { body.add(B(.36, .1, .06, m.head, x, .66, 2.1)); body.add(B(.42, .09, .06, m.tail, x, .66, -2.14)); }
+  // Fastback with a slanted rear screen, split wing and inset rear light panel.
+  const screen = B(1.48, .08, .83, m.glass, 0, .99, -1.37);
+  screen.rotation.x = -.46; body.add(screen);
+  body.add(B(1.32, .06, 1.32, m.paint, 0, 1.19, -.18), B(1.7, .3, .06, m.carbon, 0, .56, -2.1),
+    B(.4, .14, .04, m.rim, 0, .52, -2.15), B(.18, .035, 1.3, m.carbon, 0, 1.224, -.18));
+  for (const side of [-1, 1]) {
+    body.add(B(.07, .27, .22, m.carbon, side * .64, .9, -1.9),
+      B(.07, .23, .56, m.paint, side * .94, 1.05, -1.95),
+      B(.22, .1, .15, m.carbon, side * .98, .92, .49));
+  }
   const glow = new Mesh(new PlaneGeometry(1.6, 3.6), m.under); glow.rotation.x = -Math.PI / 2; glow.position.y = .06; body.add(glow);
+  const tyre = new CylinderGeometry(.36, .36, .32, 20), rim = new CylinderGeometry(.22, .22, .34, 14);
   g.userData.wheels = [];
   for (const x of [-1, 1]) for (const z of [-1.35, 1.35]) {
     const w = new Group(); w.position.set(x * .98, .36, z); g.add(w);
-    const ty = new Mesh(new CylinderGeometry(.36, .36, .32, 20), m.tyre); ty.rotation.z = Math.PI / 2; ty.castShadow = true;
-    const ri = new Mesh(new CylinderGeometry(.22, .22, .34, 14), m.rim); ri.rotation.z = Math.PI / 2;
+    const ty = new Mesh(tyre, m.tyre); ty.rotation.z = Math.PI / 2; ty.castShadow = true;
+    const ri = new Mesh(rim, m.rim); ri.rotation.z = Math.PI / 2;
     w.add(ty, ri); g.userData.wheels.push(w);
   }
   g.userData.body = body; return g;
 }
 
 function make(api) {
+  let W = 300, H = 300;
+  const K = gs.tweak('Feel', {
+    startTime: [30, 10, 90, 'seconds on the clock at the start'],
+    topSpeed: [44, 20, 70, 'fastest the car goes'],
+    multRate: [.5, .1, 2, 'how fast the drift multiplier grows per second'],
+  });
   let v, car, head, smoke, spark, rain, PT, RT, LEN, gates, lampSpots, built;
-  let stuckT = 0, pos, vel, hd, steer, brake, ci, lap, score, pending, mult, driftT, cleanT, time, t, msg, fingers, keys, shake, gateNext, best;
+  let frameDt = 1 / 60, stuckT = 0, pos, vel, hd, steer, brake, ci, lap, score, pending, mult, driftT, cleanT, time, t, msg, fingers, keys, shake, gateNext, best, noGate, ended;
   const tmp = new Vector3(), mx = new Object3D(), camPos = new Vector3(), camLook = new Vector3();
 
   function buildTrack() {
@@ -87,15 +116,17 @@ function make(api) {
     smoke = new Particles(v, { max: 260, additive: false }); spark = new Particles(v, { max: 300, additive: true }); rain = new Particles(v, { max: 400, additive: true });
   }
   function buildWorld() {
-    setup(); const m = looks();
-    if (built) { v.scene.remove(built); freeCopies(built); }
+    if (!v) setup();   // view/particles/headlight once; later resets only rebuild the world in the same scene
+    const m = looks();
+    if (built) { if (car) built.remove(car); v.scene.remove(built); freeCopies(built); built.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
     built = new Group(); v.scene.add(built); buildTrack();
     // road ribbon
     const pos3 = new Float32Array((N + 1) * 2 * 3), uv = new Float32Array((N + 1) * 2 * 2), idx = [];
     for (let i = 0; i <= N; i++) {
       const p = PT[i % N], r = RT[i % N], d = i / N * LEN / 14;
       pos3.set([p.x - r.x * RW, 0, p.z - r.z * RW, p.x + r.x * RW, 0, p.z + r.z * RW], i * 6); uv.set([0, d, 1, d], i * 4);
-      if (i < N) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+      // Right vector crossed with the forward tangent gives an upward normal.
+      if (i < N) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
     }
     const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(pos3, 3)); g.setAttribute('uv', new BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
     const roadM = new Mesh(g, m.road); roadM.receiveShadow = true; built.add(roadM);
@@ -110,7 +141,7 @@ function make(api) {
     }
     bar.castShadow = bar.receiveShadow = true; built.add(bar, ...neon);
     // towers: instanced, both sides, with lit windows; neon signs on some
-    const nT = 180, tw = new InstancedMesh(rbox(1, 1, 1, .02), m.tower, nT), signs = [0, 1, 2, 3].map(k => new InstancedMesh(new BoxGeometry(1, 1, 1), m.neon[k], 30));
+    const nT = 180, tw = new InstancedMesh(new BoxGeometry(1, 1, 1), m.tower, nT), signs = [0, 1, 2, 3].map(k => new InstancedMesh(new BoxGeometry(1, 1, 1), m.neon[k], 30));
     const sc = [0, 0, 0, 0];
     for (let i = 0; i < nT; i++) {
       const k = Math.floor(i / nT * N), s = i % 2 ? 1 : -1, off = RW + rnd(10, 34), p = PT[k], r = RT[k];
@@ -157,7 +188,7 @@ function make(api) {
     pending = 0; mult = 1;
   }
   function update(dt) {
-    t += dt; time -= dt; shake = Math.max(0, shake - dt * 2);
+    frameDt = dt; t += dt; time -= dt; shake = Math.max(0, shake - dt * 2);
     if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
     if (t < 2) { time += dt; return fxUpdate(dt); }        // a moment to get ready
     // input
@@ -167,7 +198,7 @@ function make(api) {
     // forward / sideways split
     const fx = Math.sin(hd), fz = Math.cos(hd), sp = Math.hypot(vel.x, vel.z);
     let vf = vel.x * fx + vel.z * fz, vs = vel.x * fz - vel.z * fx;
-    vf += (brake ? 6 : 20) * dt; vf = Math.min(vf, 44); vf *= Math.exp(-(brake ? .5 : .08) * dt);
+    vf += (brake ? 6 : 20) * dt; vf = Math.min(vf, K.topSpeed); vf *= Math.exp(-(brake ? .5 : .08) * dt);
     const hard = Math.abs(s) * clamp(sp / 32, 0, 1);
     const grip = brake ? .9 : clamp(7 - hard * 4.5, 1.6, 7);
     vs *= Math.exp(-grip * dt);
@@ -190,22 +221,29 @@ function make(api) {
     }
     // stuck against a wall: put the car back on the road facing the right way
     stuckT = sp < 5 ? stuckT + dt : 0;
-    if (stuckT > 1.2) { stuckT = 0; pos.copy(PT[ci]); const j = (ci + 1) % N; hd = Math.atan2(PT[j].x - PT[ci].x, PT[j].z - PT[ci].z); vel.set(Math.sin(hd) * 10, 0, Math.cos(hd) * 10); msg = { txt: 'RESET', l: .8, col: '#fff' }; }
+    if (stuckT > 1.2) { stuckT = 0; pos.copy(PT[ci]); noGate = true; const j = (ci + 1) % N; hd = Math.atan2(PT[j].x - PT[ci].x, PT[j].z - PT[ci].z); vel.set(Math.sin(hd) * 10, 0, Math.cos(hd) * 10); msg = { txt: 'RESET', l: .8, col: '#fff' }; }
     // drift scoring
     const ang = Math.abs(Math.atan2(vs, Math.max(1, vf)));
     if (ang > .18 && sp > 13) {
-      driftT += dt; cleanT = 0; pending += ang * sp * dt * 6; mult = Math.min(5, 1 + driftT * .5);
+      driftT += dt; cleanT = 0; pending += ang * sp * dt * 6; mult = Math.min(5, 1 + driftT * K.multRate);
       if ((t * 12 | 0) !== ((t - dt) * 12 | 0)) haptic(ang > .5 ? 'medium' : 'tick');
       if (Math.random() < .6) for (const z of [-1.35]) for (const x of [-1, 1]) { const wx = pos.x + fx * z + fz * x, wz = pos.z + fz * z - fx * x; smoke.emit({ x: wx, y: .3, z: wz, vx: rnd(-1, 1), vy: rnd(.5, 1.5), vz: rnd(-1, 1), life: rnd(.8, 1.4), size: rnd(.8, 1.4), grow: 2.5, col: [.55, .5, .6], a: .35, drag: 1, fadeIn: 1 }); }
     } else if (pending > 0) { cleanT += dt; if (cleanT > .35) { bank(); driftT = 0; } }
-    // gates
+    // gates: only on actually crossing (narrow window), never from a stuck-reset teleport
     const g = gates[gateNext];
-    if (g && ((ci - g.i + N) % N) < 30 && ((ci - g.i + N) % N) >= 0) {
-      gateNext = (gateNext + 1) % gates.length; const add = Math.max(4, 9 - lap * .8); time += add;
-      if (!msg) msg = { txt: `+${add.toFixed(1)}s`, l: 1, col: '#ffcf3a' }; sfx(880, .1, 'square', .04, 200); haptic('light');
+    if (g) {
+      const delta = (ci - g.i + N) % N;
+      if (noGate) { if (delta >= 30) noGate = false; }
+      else if (delta < 3) {
+        gateNext = (gateNext + 1) % gates.length; const add = Math.max(4, 9 - lap * .8); time += add;
+        if (!msg) msg = { txt: `+${add.toFixed(1)}s`, l: 1, col: '#ffcf3a' }; sfx(880, .1, 'square', .04, 200); haptic('light');
+      }
     }
-    if (time <= 0) { time = 0; bank(); sounds('over'); return api.over(); }
-    car.userData.lastS = s;
+    if (time <= 0 && !ended) { ended = true; time = 0; bank(); sounds('over'); return api.over(); }
+    car.userData.wheels.forEach((w, i) => {
+      w.rotation.x += sp * dt / .36;
+      if (i % 2) w.rotation.y = -s * .45;
+    });
     fxUpdate(dt);
   }
   function sounds(k) { if (k === 'over') sfx(220, .5, 'triangle', .06, -120); }
@@ -215,18 +253,17 @@ function make(api) {
     rain.update(dt);
   }
   function draw(c) {
-    if (!built) self.reset();
+    if (!built) { c.fillStyle = '#07060f'; c.fillRect(0, 0, W, H); return; }   // 3D setup belongs in reset(), never draw()
     // car
     car.position.copy(pos); car.rotation.y = hd;
     const vs = vel.x * Math.cos(hd) - vel.z * Math.sin(hd);
     car.userData.body.rotation.z = clamp(vs * .012, -.08, .08); car.userData.body.rotation.x = brake ? .02 : -.01;
     const sp = Math.hypot(vel.x, vel.z);
-    car.userData.wheels.forEach((w, i) => { w.rotation.x += sp * .03; if (i % 2) w.rotation.y = -(car.userData.lastS || 0) * .45; });
     // chase cam: behind the direction of travel, swung a bit towards where the nose points
     const tx = sp > 3 ? vel.x / sp : Math.sin(hd), tz = sp > 3 ? vel.z / sp : Math.cos(hd);
     const bx = tx * .6 + Math.sin(hd) * .4, bz = tz * .6 + Math.cos(hd) * .4, bl = Math.hypot(bx, bz) || 1, sh = shake * .3;
     tmp.set(pos.x - bx / bl * 8.5, 3.6, pos.z - bz / bl * 8.5);
-    if (!camPos.lengthSq()) camPos.copy(tmp); camPos.lerp(tmp, .12);
+    if (!camPos.lengthSq()) camPos.copy(tmp); camPos.lerp(tmp, 1 - Math.exp(-8 * frameDt));
     camLook.set(pos.x + bx / bl * 6, 1, pos.z + bz / bl * 6);
     v.cam.position.set(camPos.x + rnd(-sh, sh), camPos.y + rnd(-sh, sh), camPos.z); v.cam.lookAt(camLook);
     const fov = 64 + clamp((sp - 25) * .5, 0, 12); if (Math.abs(v.cam.fov - fov) > .2) { v.cam.fov += (fov - v.cam.fov) * .1; v.cam.updateProjectionMatrix(); }
@@ -266,7 +303,8 @@ function make(api) {
     reset() {
       buildWorld();
       ci = 0; lap = 0; pos = PT[0].clone(); const tg = PT[1].clone().sub(PT[0]); hd = Math.atan2(tg.x, tg.z); vel = new Vector3(Math.sin(hd) * 8, 0, Math.cos(hd) * 8);
-      steer = 0; brake = false; score = 0; pending = 0; mult = 1; driftT = 0; cleanT = 0; time = 30; t = 0; msg = null; fingers = {}; keys = new Set(); shake = 0; gateNext = 0;
+      steer = 0; brake = false; score = 0; pending = 0; mult = 1; driftT = 0; cleanT = 0; time = K.startTime; t = 0; msg = null; fingers = {}; keys = new Set(); shake = 0; gateNext = 0; noGate = false; ended = false;
+      stuckT = 0; frameDt = 1 / 60; for (const wheel of car.userData.wheels) wheel.rotation.set(0, 0, 0);
       camPos.set(0, 0, 0); smoke.clear(); spark.clear(); rain.clear();
     },
     resize(w, h) { W = w; H = h; },
@@ -289,6 +327,7 @@ export default {
   tag: 'Next Gen · Racing',
   retro: true, era: 'nextgen', pal: 'grape',
   w: 300, h: 300, maxW: 600, maxH: 420,
+  music: 'chase',
   goal: 2500, reward: 25,
   hint: 'Drift round a rain-soaked neon city at night. Drag left/right to steer: steer hard at speed to swing the tail out, hold a second thumb for the handbrake. Hold the drift to build points and a multiplier, straighten up to bank them. Hit a wall and the combo is lost. Gates add time.',
   traits: ['theme:city'],

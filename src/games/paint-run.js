@@ -14,8 +14,14 @@ const INK = ['#e8503c', '#3a7ae0', '#f2c230'], NAME = ['RED', 'BLUE', 'YELLOW'];
 let W = 176, H = 176;
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    startSpeed: [9, 5, 15, .5, 'running speed at the start'],
+    topSpeed: [18, 10, 26, .5, 'fastest running speed'],
+    jumpTime: [.62, .3, 1, .01, 'seconds a jump stays in the air'],
+    goldGap: [10, 5, 18, 1, 'distance from a shower to its gold wall'],
+  });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // own sounds and buzzes
-  const ready = new Ready();                                             // the first tap starts the run, and does nothing else
+  const ready = new Ready({ eat: false });
   let objs, lane, lx, jumpT, speed, dist, pts, lives, t, nextZ, inv, msg, dead, sw, col, streak;
   const proj = (x, z, y = 0) => { const [sx, sy] = view3d().toScreen(x * LANE, y * 1.1, -z); return { x: sx, y: sy }; };
   let v3;
@@ -52,14 +58,14 @@ function make(api) {
     const r = Math.random(), lvl = Math.min(1, dist / 1500), L = [-1, 0, 1][Math.random() * 3 | 0];
     if (r < .28) shuffled().forEach((c, i) => objs.push({ k: 'wall', c, lane: i - 1, z }));                // one of each: find your colour
     else if (r < .42) { const cs = shuffled(), n = 1 + (Math.random() * 2 | 0), ls = shuffled(); for (let i = 0; i < n; i++) objs.push({ k: 'wall', c: cs[i], lane: ls[i] - 1, z }); }
-    else if (r < .58) { const c = Math.random() * 3 | 0, other = [-1, 0, 1].filter(l => l !== L)[Math.random() * 2 | 0]; objs.push({ k: 'arch', c, lane: L, z }, { k: 'wall', c, gold: true, lane: other, z: z + 7 }); }
+    else if (r < .58) { const c = Math.random() * 3 | 0, other = [-1, 0, 1].filter(l => l !== L)[Math.random() * 2 | 0]; objs.push({ k: 'arch', c, lane: L, z }, { k: 'wall', c, gold: true, lane: other, z: z + K.goldGap }); }
     else if (r < .68) shuffled().forEach((c, i) => objs.push({ k: 'arch', c, lane: i - 1, z }));
     else if (r < .78 + lvl * .05) objs.push({ k: 'hurdle', lane: 0, z });
     else if (r < .86 + lvl * .05) objs.push({ k: 'spill', lane: L, z, len: 2.2 });
     else for (let i = 0; i < 5; i++) objs.push({ k: 'drop', lane: L, z: z + i * .9, y: 0 });
     if (Math.random() < .35) for (let i = 0; i < 3; i++) objs.push({ k: 'drop', lane: [-1, 0, 1][Math.random() * 3 | 0], z: z + 2.5 + i * .9, y: .4 });
   }
-  const air = () => jumpT > 0 ? Math.sin(Math.PI * (1 - jumpT / .62)) : 0;
+  const air = () => jumpT > 0 ? Math.sin(Math.PI * (1 - jumpT / K.jumpTime)) : 0;
   function hurt(txt) {
     if (inv > 0) return; lives--; inv = 1.6; streak = 0; haptic('heavy'); sfx(130, .3, 'sawtooth', .05, -60); msg = { txt, l: 1 }; feel.juice.shake(4);
     if (lives <= 0) { dead = .01; sfx(100, .7, 'square', .05, -40); }
@@ -67,8 +73,8 @@ function make(api) {
   const score = () => api.score(pts + Math.floor(dist / 10));
   const self = {
     reset() {
-      objs = []; lane = 0; lx = 0; jumpT = 0; speed = 9; dist = 0; pts = 0; lives = 3; t = 0; nextZ = 14; inv = 0; dead = 0; sw = null; msg = null;
-      col = Math.random() * 3 | 0; streak = 0; feel.clear(); ready.reset();
+      objs = []; lane = 0; lx = 0; jumpT = 0; speed = K.startSpeed; dist = 0; pts = 0; lives = 3; t = 0; nextZ = 14; inv = 0; dead = 0; sw = null; msg = null;
+      col = Math.random() * 3 | 0; streak = 0; feel.clear(); ready.reset(); view3d();
     },
     resize(w, h) { W = w; H = h; },
     update(dt) {
@@ -76,17 +82,19 @@ function make(api) {
       if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
       if (dead) { dead += dt; if (dead > 1.2) api.over(); return; }
       if (!ready.update(dt)) return;
-      speed = Math.min(18, 9 + dist / 180); const dz = speed * dt; dist += dz;
+      speed = Math.min(K.topSpeed, K.startSpeed + dist / 180); const dz = speed * dt; dist += dz;
       inv = Math.max(0, inv - dt); if (jumpT > 0) jumpT = Math.max(0, jumpT - dt);
       lx += (lane - lx) * (1 - Math.pow(1e-6, dt));
-      for (const o of objs) o.z -= dz;
+      for (const o of objs) { o.pz = o.z; o.z -= dz; }
       nextZ -= dz; if (nextZ < FAR) { spawn(nextZ); nextZ += rnd(5.5, 9) - Math.min(2.5, dist / 800); }
       const y = air(), me = Math.round(lx);
       for (const o of objs) {
         if (o.done) continue;
-        if (o.k === 'spill') { if (o.z < .2 && o.z + o.len > -.2 && o.lane === me && y < .15) { o.done = true; hurt('SLIPPED'); } continue; }
-        if (o.k === 'hurdle') { if (Math.abs(o.z) < .3 && y < .3) { o.done = true; hurt('TRIPPED'); } continue; }
-        if (o.z > .5 || o.z < -.5 || o.lane !== me) continue;
+        const pz = o.pz !== undefined ? o.pz : o.z;
+        if (o.k === 'spill') { if (o.z < .2 && pz + o.len > -.2 && o.lane === me && y < .15) { o.done = true; hurt('SLIPPED'); } continue; }
+        if (o.k === 'hurdle') { if (o.z < .3 && pz > -.3 && y < .3) { o.done = true; hurt('TRIPPED'); } continue; }
+        // swept: trigger when the segment pz -> z crosses the player plane, not only when |z| is small after the step
+        if (!(o.z <= .5 && pz >= -.5) || o.lane !== me) continue;
         const p = proj(o.lane, Math.max(o.z, 0), .8);
         if (o.k === 'drop') { if (Math.abs(y - o.y) < .55) { o.done = true; pts++; sfx(1300, .04, 'square', .03, 300); } continue; }
         if (o.k === 'arch') { o.done = true; if (col !== o.c) { col = o.c; msg = { txt: NAME[col], l: .7 }; feel.juice.burst(p.x, p.y, { n: 14, speed: 80, life: .5, size: 2, color: [INK[col], '#ffffff'] }); sfx(520, .12, 'sine', .05, 400); haptic('medium'); } continue; }
@@ -131,18 +139,18 @@ function make(api) {
       if (col === 0) c.fillRect(W - 14, 9, 8, 2); else if (col === 1) { c.fillRect(W - 12, 7, 4, 6); c.fillRect(W - 13, 8, 6, 4); } else { c.fillRect(W - 14, 8, 3, 3); c.fillRect(W - 9, 8, 3, 3); }
       if (streak >= 2) text(c, 'x' + streak, W - 20, 7, { color: '#3a3040', align: 'right' });
       if (msg) text(c, msg.txt, W / 2, Math.round(H * .4), { color: '#ffffff', align: 'center', shadow: '#3a3040' });
-      ready.draw(c, W, H, { text: 'TAP TO RUN', pixel: true, color: '#ffffff', shadow: '#3a3040', y: Math.round(H * .4) });
+      ready.draw(c, W, H, { text: 'SWIPE LANES OR TAP TO JUMP', pixel: true, color: '#ffffff', shadow: '#3a3040', y: Math.round(H * .4) });
     },
-    down(x, y) { if (ready.go() || dead) return; sw = { x, y, t, used: false }; },
+    down(x, y) { if (dead) return; ready.go(); sw = { x, y, t, used: false }; },
     move(x, y, p) {
       if (!p || !sw || sw.used || dead) return; const dx = x - sw.x, dy = y - sw.y;
       if (Math.abs(dx) > 16 && Math.abs(dx) > Math.abs(dy)) { sw.used = true; lane = clamp(lane + Math.sign(dx), -1, 1); sfx(400, .03, 'square', .03); haptic('tick'); }
       else if (dy < -16 && Math.abs(dy) > Math.abs(dx)) { sw.used = true; self.jump(); }
     },
     up() { if (sw && !sw.used && t - sw.t < .3) self.jump(); sw = null; },
-    jump() { if (jumpT <= 0 && !dead && ready.playing) { jumpT = .62; sfx(500, .08, 'square', .04, 400); haptic('light'); } },
+    jump() { if (jumpT <= 0 && !dead && ready.playing) { jumpT = K.jumpTime; sfx(500, .08, 'square', .04, 400); haptic('light'); } },
     key(k, d) {
-      if (!d) return; if (ready.go() || dead) return;
+      if (!d) return; if (dead) return; ready.go();
       if (k === 'ArrowLeft') lane = Math.max(-1, lane - 1); if (k === 'ArrowRight') lane = Math.min(1, lane + 1);
       if (k === 'ArrowUp' || k === ' ') self.jump();
     },

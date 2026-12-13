@@ -84,6 +84,7 @@ const ART = [
 const TINT = ['#e04040', '#f8f8f0', '#f8d838', '#58c040', '#8848c8'];
 
 function make(api) {
+  const K = gs.tweak('Feel', { cooldown: [1.2, .6, 2, 'seconds between flips'] });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // own sounds and buzzes
   const ready = new Ready({ eat: false });                               // the tide only starts to turn after the first tap
   const SPR = ART.map(([art, pal]) => sprite(art, pal));
@@ -117,7 +118,7 @@ function make(api) {
   }
   function turn() {                                      // the tide turns: everything drifts to the other end, and a row washes in
     if (done) return;
-    dir = -dir; turns++; timer = 0; cool = 1.2; pack();
+    dir = -dir; turns++; timer = 0; cool = K.cooldown; pack();
     if (wash()) { sfx(dir < 0 ? 300 : 500, .25, 'sine', .05, dir < 0 ? 260 : -260); haptic('medium'); }
   }
   function wash() {                                      // a new row at the open end; a column with no room ends the round
@@ -198,7 +199,7 @@ function make(api) {
 
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
-  id: 'tide-turn', title: 'Tide Turn', tag: 'Color · Puzzle', retro: true, era: 'color', pal: 'teal', w: W, h: H, goal: 200, music: 'calm',
-  hint: 'Tap three or more of the same creature to clear them: bigger groups score far more, and a tap on fewer washes in a row. Each turn of the tide floats or sinks the lot and adds a row. Tap the moon to turn it early. A full column ends it.',
+  id: 'tide-turn', title: 'Tide Turn', tag: 'Color · Puzzle', retro: true, era: 'color', pal: 'teal', w: W, h: H, goal: 120, music: 'calm',
+  hint: 'Tap groups of three or more and use the moon to flip the tide before a new row overflows a column.',
   make,
 };

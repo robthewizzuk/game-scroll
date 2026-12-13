@@ -11,9 +11,13 @@ const { Ready } = gs.rounds;
 const P = PAL.ice, W = 160, H = 160, BY = 46;
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    bonus: [3, 1, 10, 1, 'points for breaking a fence'],
+    growth: [3.5, 2, 8, 'growth per second on snow'],
+  });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
   const ready = new Ready({ eat: false });                             // the ball sits still until the first touch
-  let bx, size, things, dist, t, drag, spawn, score, smash, trail;
+  let bx, size, things, dist, t, drag, spawn, score, bonus, smash, trail;
   function add() {
     const r = Math.random(), x = rnd(12, W - 12);
     if (r < .35) things.push({ k: 'snow', x, y: H + 10, w: rnd(20, 40), h: rnd(14, 26) });
@@ -22,12 +26,12 @@ function make(api) {
     else things.push({ k: 'rock', x, y: H + 10, r: rnd(4, 7) });
   }
   return {
-    reset() { bx = 80; size = 4; things = []; dist = 0; t = 0; drag = null; spawn = 0; score = 0; smash = []; trail = []; feel.clear(); ready.reset(); },
+    reset() { bx = 80; size = 4; things = []; dist = 0; t = 0; drag = null; spawn = 0; score = 0; bonus = 0; smash = []; trail = []; feel.clear(); ready.reset(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
       feel.update(dt); if (!ready.update(dt)) return;
       t += dt; const speed = 45 + size * 4 + Math.min(40, dist / 60), dy = speed * dt; dist += dy;
-      const s = Math.floor(dist / 25); if (s !== score) { score = s; api.score(score); }
+      const s = Math.floor(dist / 25) + bonus; if (s !== score) { score = s; api.score(score); }
       if (drag) bx += clamp(drag.x - bx, -90 * dt, 90 * dt); bx = clamp(bx, size, W - size);
       spawn -= dy; if (spawn <= 0) { spawn = rnd(18, 34); add(); }
       for (const o of things) o.y -= dy;
@@ -35,10 +39,13 @@ function make(api) {
       size = Math.max(2.5, size - dt * .25);
       for (const o of things) {
         if (o.done) continue;
-        if (o.k === 'snow' || o.k === 'bare') { if (Math.abs(o.x - bx) < o.w / 2 && Math.abs(o.y - BY) < o.h / 2) { size = clamp(size + (o.k === 'snow' ? 3.5 : -4) * dt, 2.5, 16); if (o.k === 'snow' && Math.random() < dt * 8) haptic('tick'); } }
+        if (o.k === 'snow' || o.k === 'bare') { if (Math.abs(o.x - bx) < o.w / 2 && Math.abs(o.y - BY) < o.h / 2) { size = clamp(size + (o.k === 'snow' ? K.growth : -4) * dt, 2.5, 16); if (o.k === 'snow' && Math.random() < dt * 8) haptic('tick'); } }
         else if (o.k === 'fence' && Math.abs(o.y - BY) < size && Math.abs(o.x - bx) < o.w / 2 + size * .6) {
           o.done = true;
-          if (size >= o.need) { size -= 1; haptic('medium'); sfx(160, .15, 'square', .05, -60); feel.juice.shake(3); for (let i = 0; i < 6; i++) smash.push({ x: bx + rnd(-8, 8), y: BY, vx: rnd(-60, 60), vy: rnd(-80, -20), l: .6 }); }
+          if (size >= o.need) {
+            bonus += K.bonus; score += K.bonus; api.score(score);
+            feel.juice.pop(bx, BY - 10, `+${K.bonus}`, { color: P[0] });
+            size -= 1; haptic('medium'); sfx(160, .15, 'square', .05, -60); feel.juice.shake(3); for (let i = 0; i < 6; i++) smash.push({ x: bx + rnd(-8, 8), y: BY, vx: rnd(-60, 60), vy: rnd(-80, -20), l: .6 }); }
           else { haptic('error'); sfx(110, .4, 'square', .05, -40); shatter(); return api.over(); }
         }
         else if (o.k === 'rock' && Math.hypot(o.x - bx, o.y - BY) < o.r + size * .8) { haptic('error'); sfx(90, .4, 'square', .06, -30); shatter(); return api.over(); }
@@ -57,7 +64,7 @@ function make(api) {
       for (const o of things) {
         if (o.k === 'fence' && !o.done) {
           c.fillStyle = P[0]; c.fillRect(Math.round(o.x - o.w / 2), Math.round(o.y) - 1, Math.round(o.w), 2); for (let x = -o.w / 2; x <= o.w / 2; x += 6) c.fillRect(Math.round(o.x + x), Math.round(o.y) - 4, 2, 6);
-          c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(String(o.need), o.x, o.y + 11);
+          gs.pixel.text(c, String(o.need), o.x, o.y + 6, { align: 'center', color: P[0] });
         }
         if (o.k === 'rock') { c.fillStyle = P[0]; c.beginPath(); c.arc(o.x, o.y, o.r, 0, 7); c.fill(); }
       }
@@ -65,8 +72,8 @@ function make(api) {
       c.fillStyle = P[2]; const a = dist / Math.max(3, size); c.fillRect(Math.round(bx + Math.cos(a) * size * .5), Math.round(BY + Math.sin(a) * size * .5), 2, 2);
       for (const p of smash) { c.fillStyle = P[0]; c.fillRect(Math.round(p.x), Math.round(p.y), 2, 1); }
       feel.end(c, W, H);
-      c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillStyle = P[0]; c.fillText(`SIZE ${Math.floor(size)}`, 4, 10);
-      if (t < 4) { c.textAlign = 'center'; c.fillText('DRAG TO STEER', 80, 154); }
+      gs.pixel.text(c, `SIZE ${Math.floor(size)}`, 4, 5, { color: P[0] });
+      if (t < 4) gs.pixel.text(c, 'DRAG TO STEER', 80, 149, { align: 'center', color: P[0] });
     },
     down(x) { ready.go(); drag = { x }; },
     move(x) { if (drag) drag.x = x; },
@@ -77,7 +84,8 @@ function make(api) {
 }
 
 export default {
-  id: 'snowball-roll', title: 'Snowball Roll', tag: 'Pocket · Action', retro: true, w: W, h: H, pal: 'ice', goal: 40,
-  hint: 'Drag to steer. White patches grow your snowball, bare ground shrinks it. Fences show the size you need to smash through. Rocks stop you dead.',
+  id: 'snowball-roll', title: 'Snowball Roll', tag: 'Pocket · Action', retro: true, w: W, h: H, pal: 'ice', goal: 60,
+  music: 'happy',
+  hint: 'Drag through white patches to grow, smash fences for bonus points once big enough and dodge rocks.',
   make,
 };

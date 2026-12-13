@@ -2,6 +2,7 @@ import gs from '../gamescroll.js';
 const { sfx } = gs.sound;
 const { haptic } = gs.device;
 const { rnd } = gs.util;
+const { Feel } = gs.effects;
 
 // Turn-based war on a tiny map. Tap one of your blue units to see where it can go, tap a square to
 // move, then tap a red unit in range to attack (or anywhere to wait). Forests slow movement but
@@ -11,7 +12,9 @@ const KIND = { inf: { mv: 3, atk: 5.5, r: [1, 1] }, tank: { mv: 4, atk: 7, r: [1
 let W = 160, H = 160;
 
 function make(api) {
-  let C, R, map, units, sel, phase, queue, qT, battle, score, t, msg, fx, gridKey;
+  const F = gs.tweak('Feel', { infAtk: 5.5, tankAtk: 7, artAtk: 6.5, forestDef: .7 });
+  const feel = new Feel({ pixel: true });
+  let C, R, map, units, sel, phase, queue, qT, battle, score, t, msg, gridKey;
   const oy = () => H - R * T, at = (x, y) => units.find(u => u.hp > 0 && u.x === x && u.y === y);
   const inside = (x, y) => x >= 0 && y >= 0 && x < C && y < R;
   function reach(u) {
@@ -22,25 +25,29 @@ function make(api) {
   }
   const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
   function targets(u, moved) { const r = KIND[u.k].r; if (u.k === 'art' && moved) return []; return units.filter(o => o.hp > 0 && o.team !== u.team && dist(u, o) >= r[0] && dist(u, o) <= r[1]); }
-  function dmg(a, d) { const def = map[d.y][d.x] === 1 ? .7 : 1; return Math.max(1, Math.round(KIND[a.k].atk * (a.hp / 10) * def * rnd(.85, 1.1) * (a.k === 'tank' && d.k === 'inf' ? 1.2 : 1))); }
+  function dmg(a, d) { const def = map[d.y][d.x] === 1 ? F.forestDef : 1; const atk = a.k === 'inf' ? F.infAtk : a.k === 'tank' ? F.tankAtk : F.artAtk; return Math.max(1, Math.round(atk * (a.hp / 10) * def * rnd(.85, 1.1) * (a.k === 'tank' && d.k === 'inf' ? 1.2 : 1))); }
   function strike(a, d) {
-    const n = dmg(a, d); d.hp -= n; fx.push({ x: d.x, y: d.y, txt: `-${n}`, l: .8 }); haptic(a.team === 0 ? 'medium' : 'heavy'); sfx(a.k === 'inf' ? 700 : 200, .12, 'square', .05, -100);
+    const n = dmg(a, d); d.hp -= n; feel.juice.pop(d.x * T + 8, oy() + d.y * T, `-${n}`, { color: '#f8d838' }); haptic(a.team === 0 ? 'medium' : 'heavy'); sfx(a.k === 'inf' ? 700 : 200, .12, 'square', .05, -100);
     if (d.hp <= 0) { d.hp = 0; sfx(120, .3, 'sawtooth', .05, -50); if (d.team === 1) { score += 1; api.score(score); } }
-    else if (dist(a, d) === 1 && KIND[d.k].r[0] === 1) { const m = dmg(d, a); a.hp -= m; fx.push({ x: a.x, y: a.y, txt: `-${m}`, l: .8 }); if (a.hp <= 0) { a.hp = 0; if (a.team === 1) { score += 1; api.score(score); } } }
+    else if (dist(a, d) === 1 && KIND[d.k].r[0] === 1) { const m = dmg(d, a); a.hp -= m; feel.juice.pop(a.x * T + 8, oy() + a.y * T, `-${m}`, { color: '#f8d838' }); if (a.hp <= 0) { a.hp = 0; if (a.team === 1) { score += 1; api.score(score); } } }
   }
   function newBattle() {
     C = Math.floor(W / T); R = Math.max(8, Math.floor((H - 12) / T)); gridKey = C + 'x' + R;
+    const mid = C >> 1;
+    const spawns = [[mid - 1, R - 1], [mid, R - 2], [mid + 1, R - 1], [mid - 2, R - 2], [mid + 2, R - 2], [mid, R - 1], [mid, 0], [mid - 2, 1], [mid + 2, 1], [mid - 1, 0], [mid + 1, 1], [mid + 3, 0]].map(([x, y]) => [Math.min(C - 1, Math.max(0, x)), y]);
+    let joined = false;
     for (let tries = 0; tries < 30; tries++) {
       map = Array.from({ length: R }, () => Array.from({ length: C }, () => Math.random() < .2 ? 1 : 0));
       for (let l = 0; l < 2; l++) { const cx = 1 + Math.random() * (C - 2) | 0, cy = 2 + Math.random() * (R - 4) | 0; for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx; x++) if (inside(x, y) && Math.random() < .8) map[y][x] = 2; }
       for (let x = 0; x < C; x++) { map[0][x] = map[0][x] === 2 ? 0 : map[0][x]; map[R - 1][x] = map[R - 1][x] === 2 ? 0 : map[R - 1][x]; map[1][x] = map[1][x] === 2 ? 0 : map[1][x]; map[R - 2][x] = map[R - 2][x] === 2 ? 0 : map[R - 2][x]; }
-      // connected?
-      const seen = new Set(['0,' + (R - 1)]), open = [[0, R - 1]]; while (open.length) { const [x, y] = open.pop(); for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy, k = nx + ',' + ny; if (inside(nx, ny) && map[ny][nx] !== 2 && !seen.has(k)) { seen.add(k); open.push([nx, ny]); } } }
-      if (seen.has((C - 1) + ',0')) break;
+      // every actual spawn slot must reach every other, not just corner to corner
+      const seen = new Set([spawns[0][0] + ',' + spawns[0][1]]), open = [[spawns[0][0], spawns[0][1]]]; while (open.length) { const [x, y] = open.pop(); for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy, k = nx + ',' + ny; if (inside(nx, ny) && map[ny][nx] !== 2 && !seen.has(k)) { seen.add(k); open.push([nx, ny]); } } }
+      if (spawns.every(([x, y]) => seen.has(x + ',' + y))) { joined = true; break; }
     }
+    if (!joined) { for (let y = 0; y < R; y++) if (map[y][mid] === 2) map[y][mid] = 0; for (const [x, y] of spawns) if (map[y][x] === 2) map[y][x] = 0; }
     const keep = (units || []).filter(u => u.team === 0 && u.hp > 0);
     const mine = keep.length ? keep : [{ k: 'inf' }, { k: 'tank' }, { k: 'art' }, { k: 'inf' }];
-    const mid = C >> 1; const slotsP = [[mid - 1, R - 1], [mid, R - 2], [mid + 1, R - 1], [mid - 2, R - 2], [mid + 2, R - 2], [mid, R - 1]];
+    const slotsP = [[mid - 1, R - 1], [mid, R - 2], [mid + 1, R - 1], [mid - 2, R - 2], [mid + 2, R - 2], [mid, R - 1]];
     units = mine.map((u, i) => ({ team: 0, k: u.k, hp: Math.min(10, (u.hp || 10) + 4), x: slotsP[i][0], y: slotsP[i][1] }));
     if (keep.length && keep.length < 3 && battle > 1) units.push({ team: 0, k: 'inf', hp: 10, x: slotsP[units.length][0], y: slotsP[units.length][1] });
     const ne = Math.min(6, 1 + battle), ek = ['inf', 'inf', 'tank', 'art', 'inf', 'tank'];
@@ -65,17 +72,17 @@ function make(api) {
     if (pick) { u.x = pick.x; u.y = pick.y; if (pick.tg) strike(u, pick.tg); }
   }
   function checkEnd() {
-    if (!units.some(u => u.team === 1 && u.hp > 0)) { score += 3; api.score(score); battle++; haptic('success'); sfx(880, .4, 'square', .05, 500); newBattle(); return true; }
+    if (!units.some(u => u.team === 1 && u.hp > 0)) { score += 3; api.score(score); phase = 'won'; qT = 1.2; haptic('success'); sfx(880, .4, 'square', .05, 500); msg = { txt: 'FIELD CLEARED!', l: 1.2 }; return true; }
     if (!units.some(u => u.team === 0 && u.hp > 0)) { phase = 'lost'; qT = 1.2; haptic('error'); return true; }
     return false;
   }
   const endBtn = () => ({ x: W - 30, y: oy() - 11, w: 28, h: 10 });
   const self = {
-    reset() { units = null; battle = 1; score = 0; t = 0; fx = []; newBattle(); },
-    resize(w, h) { W = w; H = h; if (units && gridKey !== Math.floor(w / T) + 'x' + Math.max(8, Math.floor((h - 12) / T))) newBattle(); },
+    reset() { units = null; battle = 1; score = 0; t = 0; feel.clear(); newBattle(); },
+    resize(w, h) { W = w; H = h; },   // keep the live battle: new grid size applies at the next reset, never discards or heals mid-battle
     update(dt) {
-      t += dt; for (const f of fx) f.l -= dt; fx = fx.filter(f => f.l > 0); if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
-      if (phase === 'lost') { qT -= dt; if (qT <= 0) return api.over(); return; }
+      feel.update(dt); t += dt; if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
+      if (phase === 'lost' || phase === 'won') { qT -= dt; if (qT <= 0) return phase === 'won' ? api.win() : api.over(); return; }
       if (phase === 'enemy') {
         qT -= dt; if (qT > 0) return;
         if (queue.length) { enemyAct(queue.shift()); qT = .55; if (checkEnd()) return; }
@@ -83,6 +90,7 @@ function make(api) {
       }
     },
     draw(c) {
+      feel.begin(c);
       const o = oy(); c.fillStyle = '#101018'; c.fillRect(0, 0, W, H);
       for (let y = 0; y < R; y++) for (let x = 0; x < C; x++) {
         const v = map[y][x], X = x * T, Y = o + y * T;
@@ -104,11 +112,11 @@ function make(api) {
         if (u.hp < 10) { c.fillStyle = '#101018'; c.fillRect(X + 10, Y + 10, 6, 6); c.fillStyle = '#f8f8f0'; c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillText(Math.ceil(u.hp), X + 10, Y + 16); }
       }
       c.font = '6px "Press Start 2P", monospace';
-      for (const f of fx) { c.textAlign = 'center'; c.fillStyle = '#101018'; c.fillText(f.txt, f.x * T + 9, o + f.y * T - 1 - (1 - f.l) * 8); c.fillStyle = '#f8d838'; c.fillText(f.txt, f.x * T + 8, o + f.y * T - 2 - (1 - f.l) * 8); }
       c.fillStyle = '#101018'; c.fillRect(0, 0, W, o); c.textAlign = 'left'; c.fillStyle = phase === 'enemy' ? '#f86048' : '#88a8f8'; c.fillText(phase === 'enemy' ? 'RED TURN' : `B${battle}`, 3, o - 3);
       if (phase === 'player') { const b = endBtn(); c.fillStyle = '#f8d838'; c.fillRect(b.x, b.y, b.w, b.h); c.fillStyle = '#101018'; c.textAlign = 'center'; c.fillText('END', b.x + b.w / 2, b.y + 8); }
       if (msg) { c.textAlign = 'center'; c.fillStyle = '#101018c0'; c.fillRect(0, o + R * T / 2 - 9, W, 14); c.fillStyle = '#f8f8f0'; c.fillText(msg.txt, W / 2, o + R * T / 2 + 1); }
       if (t < 5 && battle === 1 && phase === 'player' && !sel) { c.textAlign = 'center'; c.fillStyle = '#101018'; c.fillText('TAP A BLUE UNIT', W / 2, o + R * T * .62); }
+      feel.end(c, W, H);
     },
     down(px, py) {
       if (phase !== 'player') return; const b = endBtn(); if (px >= b.x && px <= b.x + b.w && py >= b.y - 4 && py <= b.y + b.h + 4) { endTurn(); return; }
@@ -131,7 +139,7 @@ function make(api) {
 }
 
 export default {
-  id: 'pocket-tactics', title: 'Pocket Tactics', tag: 'Advance · Strategy', retro: true, era: 'advance', pal: 'berry', w: 160, h: 160, maxW: 240, maxH: 240, goal: 15, step: 16,
+  id: 'pocket-tactics', title: 'Pocket Tactics', tag: 'Advance · Strategy', retro: true, era: 'advance', pal: 'berry', w: 160, h: 160, maxW: 240, maxH: 240, goal: 5, step: 16, music: 'heroic',
   hint: 'Tap a blue unit, tap a lit square to move, then tap a red unit to attack or anywhere to wait. Forests protect. Artillery hits 2-3 squares away but only if it stays put. Tap END to finish your turn.',
   make,
 };

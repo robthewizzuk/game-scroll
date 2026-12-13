@@ -10,7 +10,7 @@ const { rnd, clamp } = gs.util;
 const { icon } = gs.icons;
 
 // fluid height: the tray, pile, funnel and controls keep their spacing anchored to the bottom; extra height is sky.
-const W = 360, CW = 3, N = W / CW, REP = 2.4, G = 3.2, RATE = 115, DROP = 366;
+const W = 360, CW = 3, N = W / CW, G = 3.2, DROP = 366;
 const SHAPES = [   // u in 0..1 → height
   { n: 'HILL', f: u => 130 * Math.exp(-(((u - .5) / .17) ** 2)) },
   { n: 'RAMP', f: u => u < .72 ? 20 + 150 * u / .72 : 0 },
@@ -25,9 +25,14 @@ const SHAPES = [   // u in 0..1 → height
 function make(api) {
   let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
   const OFF = () => (SW - W) / 2;
+  const K = gs.tweak('Feel', {
+    rate: [115, 40, 260, 'grains poured per second while holding'],
+    repose: [2.4, 1, 5, 'steepest slope sand can stand before it slumps'],
+    passBase: [52, 30, 75, 'pass mark base (it climbs 3 points a level, capped at 76)'],
+  });
   const feel = new Feel({ sound: false });
-  const ready = new Ready();
-  let hiss = null;
+  const ready = new Ready({ eat: false });
+  let hiss = null, skyG = null, skyF = -1;
   let H = 640, FLOOR = H - 124, FY = FLOOR - DROP;
   let h, tgt, grains, fx, tx, hold, bag, cap, level, score, phase, pt, name, grade, pass, total, dunes, tick;
 
@@ -36,12 +41,12 @@ function make(api) {
     name = nm; h = new Float32Array(N); grains = [];
     tgt = Array.from({ length: N }, (_, i) => Math.max(0, f((i + .5) / N) * k));
     for (let p = 0; p < 2; p++) {   // no outline steeper than sand can stand: shave it to the angle of repose
-      for (let i = 1; i < N; i++) tgt[i] = Math.min(tgt[i], tgt[i - 1] + REP * .9);
-      for (let i = N - 2; i >= 0; i--) tgt[i] = Math.min(tgt[i], tgt[i + 1] + REP * .9);
+      for (let i = 1; i < N; i++) tgt[i] = Math.min(tgt[i], tgt[i - 1] + K.repose * .9);
+      for (let i = N - 2; i >= 0; i--) tgt[i] = Math.min(tgt[i], tgt[i + 1] + K.repose * .9);
     }
     total = tgt.reduce((a, b) => a + b, 0);
     cap = bag = total * Math.max(1.03, 1.14 - level * .015);
-    pass = Math.min(76, 52 + level * 3);
+    pass = Math.min(76, K.passBase + level * 3);
     phase = 'pour'; pt = 0; grade = null;
   }
   function finish() { if (phase === 'pour') { phase = 'settle'; pt = 0; hold = false; sfx(440, .1, 'triangle', .04); } }
@@ -50,8 +55,8 @@ function make(api) {
       const fwd = (p + tick) % 2 === 0;
       for (let k = 0; k < N - 1; k++) {
         const i = fwd ? k : N - 2 - k, d = h[i] - h[i + 1];
-        if (d > REP) { const m = (d - REP) * .25; h[i] -= m; h[i + 1] += m; }
-        else if (d < -REP) { const m = (-d - REP) * .25; h[i] += m; h[i + 1] -= m; }
+        if (d > K.repose) { const m = (d - K.repose) * .25; h[i] -= m; h[i + 1] += m; }
+        else if (d < -K.repose) { const m = (-d - K.repose) * .25; h[i] += m; h[i + 1] -= m; }
       }
     }
   }
@@ -70,10 +75,9 @@ function make(api) {
 
   return {
     reset() {
-      hiss?.stop(); hiss = null;   // the app stops beds with each round, so make a fresh one per round
+      hiss?.stop(); hiss = bed({ vol: 0, from: 1800, filter: 'bandpass', q: .7 });   // the app stops beds with each round, so make a fresh one here, not mid-update
       level = 1; score = 0; fx = tx = W / 2; hold = false; tick = 0; feel.clear(); ready.reset(); startLevel();
       dunes = Array.from({ length: 3 }, (_, i) => ({ y: 330 - 516 + i * 38, a: rnd(0, 7), s: rnd(.008, .016) }));
-      hiss?.set({ vol: 0 }, .05);
     },
     resize(w, h) { SW = w;
       const dy = (h - 124) - FLOOR;
@@ -82,14 +86,13 @@ function make(api) {
     },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
-      if (!hiss) hiss = bed({ vol: 0, from: 1800, filter: 'bandpass', q: .7 });
       if (!ready.update(dt)) return;
       tick++; pt += dt;
       fx += clamp(tx - fx, -520 * dt, 520 * dt); fx = clamp(fx, 14, W - 14);
       const pouring = phase === 'pour' && hold && bag > 0;
       hiss?.set({ vol: pouring ? .05 : 0, from: 1500 + Math.random() * 600 }, .06);
       if (pouring) {
-        for (let n = Math.floor(RATE * dt + Math.random()); n > 0 && bag > 0; n--) { grains.push({ x: fx + rnd(-2.5, 2.5), y: FY + 14, vy: rnd(40, 90) }); bag -= G; }
+        for (let n = Math.floor(K.rate * dt + Math.random()); n > 0 && bag > 0; n--) { grains.push({ x: fx + rnd(-2.5, 2.5), y: FY + 14, vy: rnd(40, 90) }); bag -= G; }
         if (bag <= 0) { bag = 0; finish(); }
       }
       const keep = [];
@@ -108,8 +111,8 @@ function make(api) {
     },
     draw(c) {
       c.save(); c.translate(OFF(), 0);
-      const sky = c.createLinearGradient(0, 0, 0, FLOOR); sky.addColorStop(0, '#f6b26b'); sky.addColorStop(.55, '#fcd9a0'); sky.addColorStop(1, '#fbe7c2');
-      c.fillStyle = sky; c.fillRect(-OFF(), 0, SW, H);
+      if (!skyG || skyF !== FLOOR) { skyG = c.createLinearGradient(0, 0, 0, FLOOR); skyG.addColorStop(0, '#f6b26b'); skyG.addColorStop(.55, '#fcd9a0'); skyG.addColorStop(1, '#fbe7c2'); skyF = FLOOR; }
+      c.fillStyle = skyG; c.fillRect(-OFF(), 0, SW, H);
       c.fillStyle = '#fff3c4'; c.beginPath(); c.arc(70, FLOOR - 266, 34, 0, 7); c.fill();
       dunes.forEach((d, k) => {
         c.fillStyle = ['#e9b77a', '#dda465', '#cf9250'][k]; c.beginPath(); c.moveTo(-OFF() - 12, FLOOR);   // the dunes run the width of the screen
@@ -155,20 +158,19 @@ function make(api) {
         c.fillStyle = '#5b2e12'; c.font = '900 40px Rubik, sans-serif'; c.fillText(`${grade.pct}%`, W / 2, FY + 80);
         c.font = '800 16px Rubik, sans-serif'; if (grade.ok) for (let i = 0; i < 3; i++) icon(c, 'star', W / 2 + (i - 1) * 20, FY + 100, 18, { color: i < grade.stars ? '#5b2e12' : '#5b2e1240' }); else c.fillText('BELOW THE PASS MARK', W / 2, FY + 106);
       } else if (level === 1 && pt < 4) { c.fillStyle = '#5b2e12'; c.font = '700 14px Rubik, sans-serif'; c.fillText('HOLD TO POUR · DRAG TO SLIDE', W / 2, FY + 50); }
-      ready.draw(c, W, H);
       c.restore();
     },
     down(x, y) { x -= OFF();
-      if (ready.go()) return;
-      if (x > W - 128 && y > H - 78) return finish();
+      if (x > W - 128 && y > H - 78) { if (ready.playing) finish(); return; }
+      ready.go();
       hold = true; tx = x;
     },
     move(x, y, pressed) { x -= OFF(); if (pressed && hold) tx = x; },
     up() { hold = false; },
     key(k, d) {
-      if (k === ' ') { if (d && ready.go()) return; hold = d; }
+      if (k === ' ') { if (d) ready.go(); hold = d; }
       if (!d) return;
-      if (k === 'ArrowLeft') tx = fx - 24; if (k === 'ArrowRight') tx = fx + 24; if (k === 'Enter') finish();
+      if (k === 'ArrowLeft') tx = fx - 24; if (k === 'ArrowRight') tx = fx + 24; if (k === 'Enter' && ready.playing) finish();
     },
     pause() { hiss?.set({ vol: 0 }, .05); },
   };
@@ -183,8 +185,8 @@ export default {
   w: 360, h: 640, maxH: 800, maxW: 1400,
   tick: 60,
   music: 'puzzle',
-  goal: 250,
-  hint: 'Hold to pour sand and drag to slide the funnel. Fill the dotted outline, then press DONE.',
+  goal: 180,
+  hint: 'Hold to pour and drag to slide the funnel, fill the dotted outline, then press DONE.',
   creator: 'Noctizzle',
   make,
 };

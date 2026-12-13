@@ -15,10 +15,15 @@ const { sounds } = gs.sound;
 // out). It feels each shot: a fingertip save or a goal by a hair is the exciting one, a dive that was
 // never close is dull. Its memory keeps which shot made a close call for this keeper, and the win-rate
 // rail keeps it fair (a gold glint over the striker means it is using what it remembered).
-const W = 360, H = 640, GX = 30, GY = 400, GW = 300, GH = 150, REACH = 46, KEEPER_SPEED = 480;
+const W = 360, H = 640, GX = 30, GY = 400, GW = 300, GH = 150;
 const SHOTS = ['low', 'high', 'wide', 'near', 'fake'];
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    keeperSpeed: [480, 200, 900, 10, 'how fast the keeper dives, pixels a second'],
+    gloveReach: [26, 10, 45, 1, 'how near a glove the ball must pass to be saved'],
+    tapLift: [40, 0, 80, 1, 'tap means hands: the keeper body lands this far below the tap'],
+  });
   let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
   const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
@@ -52,11 +57,24 @@ function make(api) {
   }
   // when in the shot the keeper went: before the kick counts as early (1), at the very end as late (-1)
   function dived() { keeper.at = phase === 'runup' ? 1 : 1 - 2 * clamp(shot.k / .7, 0, 1); }
+  // the keeper's gloves exactly as drawn (translate + lean rotation, gloves at local (±38,-56)),
+  // plus the shot in keeper-local space for the body box — saves are judged on what is on screen
+  function gloveTest(k) {
+    const lean = clamp((k.x - W / 2) / 110, -1, 1), r = lean * 1.1, co = Math.cos(r), si = Math.sin(r);
+    const dx = shot.tx - k.x, wy = shot.ty - k.y;
+    const lx = dx * co + wy * si, ly = -dx * si + wy * co;   // shot target in keeper space
+    const segD = (x1, y1, x2, y2) => { const vx = x2 - x1, vy = y2 - y1, t = clamp(((lx - x1) * vx + (ly - y1) * vy) / (vx * vx + vy * vy), 0, 1); return Math.hypot(lx - (x1 + vx * t), ly - (y1 + vy * t)); };
+    const gloveD = Math.min(Math.hypot(lx + 38, ly + 56), Math.hypot(lx - 38, ly + 56));
+    const armD = Math.min(segD(-16, -24, -36, -52), segD(16, -24, 36, -52));   // the drawn arms deflect too
+    const hands = Math.min(gloveD, armD + 6);
+    const saved = gloveD < K.gloveReach || armD < 20 || (Math.abs(lx) < 30 && ly > -42 && ly < 46) || Math.hypot(lx, ly + 42) < 26;
+    return { hands, saved };
+  }
   // the shot is over: what the striker learns, and how this keeper plays
   function learn(saved, hands) {
-    if (keeper.at == null) kicker.feel(-.4);                          // no dive at all: nothing to it
-    else if (saved) kicker.feel(hands > REACH * .55 ? 1 : .15);       // fingertips is the thrill; a clean catch less so
-    else kicker.feel(hands < REACH * 1.8 ? .7 : -.4);                  // just past the gloves, or never close
+    if (keeper.at == null) kicker.feel(-.4);                              // no dive at all: nothing to it
+    else if (saved) kicker.feel(hands > K.gloveReach * .55 ? 1 : .15);    // fingertips is the thrill; a clean catch less so
+    else kicker.feel(hands < K.gloveReach * 1.8 ? .7 : -.4);               // just past the gloves, or never close
     kicker.result(saved);
     if (keeper.at != null) {
       habit.early += (keeper.at - habit.early) * .3;
@@ -72,7 +90,7 @@ function make(api) {
     update(dt) {
       feel.update(dt); if (!ready.update(dt)) return;
       t += dt; if (msg) msg.life -= dt; net = Math.max(0, net - dt * 2); glint = Math.max(0, glint - dt);
-      const k = keeper; const dx = k.tx - k.x, dy = k.ty - k.y, d = Math.hypot(dx, dy), step = KEEPER_SPEED * dt;
+      const k = keeper; const dx = k.tx - k.x, dy = k.ty - k.y, d = Math.hypot(dx, dy), step = K.keeperSpeed * dt;
       if (d > step) { k.x += dx / d * step; k.y += dy / d * step; } else { k.x = k.tx; k.y = k.ty; }
       if (phase === 'runup') {
         wait -= dt; striker.run += dt; striker.x += (W / 2 - striker.x) * dt * 1.15; striker.y += (205 - striker.y) * dt * 1.15;
@@ -80,11 +98,11 @@ function make(api) {
       } else if (phase === 'shot') {
         shot.k += dt / shot.dur;
         if (shot.k >= 1) {
-          const hands = Math.hypot(k.x - shot.tx, (k.y - 20) - shot.ty), saved = hands < REACH || Math.hypot(k.x - shot.tx, k.y + 20 - shot.ty) < REACH - 10;
+          const { hands, saved } = gloveTest(k);
           learn(saved, hands);
           if (saved) {
-            saves++; api.score(saves); msg = { txt: hands < 22 ? 'CAUGHT!' : 'SAVED', life: 1, good: true }; haptic('success'); sfx(500, .12, 'triangle', .06, 200);
-            feel.juice.burst(shot.tx, shot.ty, { n: hands < 22 ? 22 : 12, speed: 200, life: .45, size: 4, color: ['#ffd34a', '#ffffff', '#4ad3ff'] });
+            saves++; api.score(saves); msg = { txt: hands < 10 ? 'CAUGHT!' : 'SAVED', life: 1, good: true }; haptic('success'); sfx(500, .12, 'triangle', .06, 200);
+            feel.juice.burst(shot.tx, shot.ty, { n: hands < 10 ? 22 : 12, speed: 200, life: .45, size: 4, color: ['#ffd34a', '#ffffff', '#4ad3ff'] });
           } else {
             conceded++; net = 1; msg = { txt: 'GOAL', life: 1, good: false }; haptic('error'); sfx(150, .4, 'sawtooth', .04, -40);
             feel.juice.shake(7).flash('#ff5050', .2);
@@ -131,14 +149,16 @@ function make(api) {
       feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       c.font = '400 10px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillStyle = '#ffffffcc'; c.fillText('LET IN', 12, 22);
       for (let i = 0; i < 3; i++) { c.fillStyle = i < conceded ? '#ff5050' : '#ffffff40'; c.beginPath(); c.arc(20 + i * 18, 38, 6, 0, 7); c.fill(); }
-      ready.draw(c, W, H, { y: 330 });
+      ready.draw(c, W, H, { text: 'Tap for the run-up', y: 330 });
       if (t < 4 && saves === 0) { c.fillStyle = '#ffffffcc'; c.font = '600 14px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText('striker runs in from one side, shoots to the other', W / 2, H - 40); }
       if (msg && msg.life > 0) { c.globalAlpha = clamp(msg.life * 2, 0, 1); c.fillStyle = msg.good ? '#ffd34a' : '#ff6060'; c.font = '400 22px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(msg.txt, W / 2, 330); c.globalAlpha = 1; }
       c.restore();
     },
     down(x, y) { x -= OFF();
       if (ready.go() || phase === 'after' || keeper.dive) return;
-      keeper.dive = 1; keeper.tx = clamp(x, GX + 10, GX + GW - 10); keeper.ty = clamp(y + 40, GY + 50, GY + GH + 10); dived();
+      // tap = hands: the gloves sit ~56px above the body upright (less when leaning), so the body
+      // aims tapLift below the tap and the gloves land where the finger pointed
+      keeper.dive = 1; keeper.tx = clamp(x, GX + 10, GX + GW - 10); keeper.ty = clamp(y + K.tapLift, GY + 50, GY + GH + 10); dived();
       haptic('medium'); sfx(200, .08, 'triangle', .05, -60);
     },
     key(k, d) { if (!d || ready.go() || keeper.dive) return; const dir = k === 'ArrowLeft' ? -1 : k === 'ArrowRight' ? 1 : 0; if (k === 'ArrowLeft' || k === 'ArrowRight' || k === ' ') { keeper.dive = 1; keeper.tx = W / 2 + dir * 110; keeper.ty = GY + GH - 40; dived(); } },
@@ -146,7 +166,7 @@ function make(api) {
 }
 
 export default {
-  id: 'penalty-keeper', title: 'Penalty Keeper', tag: 'Casual · Sports', retro: false, w: W, h: H, maxW: 1400, goal: 8,
+  id: 'penalty-keeper', title: 'Penalty Keeper', tag: 'Casual · Sports', retro: false, w: W, h: H, maxW: 1400, goal: 8, music: 'tense',
   hint: 'You are the keeper. The striker runs in from one side and shoots to the other. Tap where the ball is going to dive. One dive per shot; three goals and you are out.',
   make,
 };

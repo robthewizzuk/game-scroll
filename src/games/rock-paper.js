@@ -32,11 +32,15 @@ function icon(c, x, y, m, s, col = P[0]) {
 }
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    reveal: [1, .4, 2, 'seconds each result stays on screen'],
+    trust: [.45, 0, .9, 'how often OWL trusts its read of you at a level win-rate'],
+  });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
   let style, me, op, res, wins, lives, score, t, show;
   const habits = new Predict(api, { name: 'rock-paper-you', moves: 3 }), dial = new Dial(api, { name: 'rock-paper-owl' });
   // OWL plays what beats your likely next move, when it trusts its read (else anything)
-  const OWL = { name: 'OWL', pick: () => { const g = habits.guess(); return g != null && habits.sure > .3 && Math.random() < .45 + .5 * dial ? beats(g) : Math.random() * 3 | 0; } };
+  const OWL = { name: 'OWL', pick: () => { const g = habits.guess(); return g != null && habits.sure > .3 && Math.random() < K.trust + .5 * dial ? beats(g) : Math.random() * 3 | 0; } };
   function nextFoe() { const pool = [...STYLES, ...(style ? [OWL] : [])].filter(s => s !== style); style = pool[Math.random() * pool.length | 0]; me = []; op = []; res = []; wins = 0; }
   function play(m) {
     if (show) return;
@@ -45,7 +49,7 @@ function make(api) {
     if (r === 'win') { wins++; score++; api.score(score); haptic('success'); sfx(880, .1, 'square', .04, 200); feel.juice.burst(110, 84, { n: 10, speed: 55, life: .45, size: 2, color: [P[0], P[1]] }); }
     else if (r === 'lose') { lives--; haptic('error'); sfx(140, .25, 'square', .05, -40); feel.juice.shake(4); }
     else { haptic('light'); sfx(400, .06, 'square', .03); }
-    show = { m, o, r, l: 1 };
+    show = { m, o, r, l: K.reveal };
   }
   return {
     reset() { style = null; lives = 3; score = 0; t = 0; show = null; feel.clear(); nextFoe(); },
@@ -69,7 +73,7 @@ function make(api) {
       if (show) {
         icon(c, 50, 84, show.o, 1.4); icon(c, 110, 84, show.m, 1.4, P[1]);
         c.fillStyle = P[0]; c.textAlign = 'center'; c.fillText(show.r === 'win' ? 'WIN' : show.r === 'lose' ? 'LOSE' : 'TIE', 80, 108);
-      } else { c.fillStyle = P[1]; c.textAlign = 'center'; c.fillText('READ THEIR HABIT', 80, 88); }
+      } else { c.fillStyle = P[1]; c.textAlign = 'center'; c.fillText(score || lives < 3 ? 'READ THEIR HABIT' : 'TAP A HAND BELOW', 80, 88); }
       for (let i = 0; i < 3; i++) {
         const x = 6 + i * 51; c.fillStyle = P[1]; c.fillRect(x, 118, 46, 36); icon(c, x + 23, 132, i, 1, P[3]);
         c.fillStyle = P[3]; c.textAlign = 'center'; c.fillText(NAMES[i], x + 23, 151);
@@ -77,12 +81,12 @@ function make(api) {
       feel.end(c, W, H);
     },
     down(x, y) { if (y > 114) play(Math.max(0, Math.min(2, Math.floor((x - 4) / 51)))); },
-    key(k, d) { if (!d) return; const m = { r: 0, p: 1, s: 2, 1: 0, 2: 1, 3: 2 }[k]; if (m != null) play(m); if (k === ' ') play(beats(style.pick(me, op, res))); },
+    key(k, d) { if (!d) return; const m = { r: 0, p: 1, s: 2, 1: 0, 2: 1, 3: 2 }[k]; if (m != null) play(m); },
   };
 }
 
 export default {
-  id: 'rock-paper', title: 'Rock Paper Duel', tag: 'Pocket · Strategy', retro: true, w: W, h: H, pal: 'moss', goal: 15,
-  hint: 'Each opponent has a habit. Watch their moves at the top, work out the rule, and beat them five times to meet the next. Three losses ends it.',
+  id: 'rock-paper', title: 'Rock Paper Duel', tag: 'Pocket · Strategy', retro: true, w: W, h: H, pal: 'moss', goal: 15, music: 'puzzle',
+  hint: 'Watch each opponent\'s moves at the top, work out their habit, and beat them five times.',
   make,
 };

@@ -22,6 +22,11 @@ const W = 240, H = 176, COLS = 6, ROWS = 4, C = 30, OX = 54, OY = 22, TRAY = H -
 const cx = c => OX + (c + .5) * C, cy = r => OY + (r + .5) * C;
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    antSpeed: [3, 1, 5, .25, 'ant speed multiplier'],
+    spawnBase: [2.6, 1, 5, .1, 'seconds between ants at wave 1'],
+    squirt1: [3, 1, 10, 1, 'level 1 squirt damage'],
+  });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // own sounds and buzzes
   const ready = new Ready({ eat: false });                               // the ants set off after your first tap
   let grid, ants, shots, tray, dealT, sel, cakes, wave, waveT, spawnQ, spawnT, kills, t, msg, dead;
@@ -77,7 +82,7 @@ function make(api) {
       const k = tray[sel.slot];
       if (!u) grid[r][c] = { k, lvl: 1, hp: KINDS[k].hp, t: 0, hit: 0 };
       else if (u.k === k && u.lvl === 1) merge(u, c, r);
-      else return nope();
+      else { if (u.k === k) msg = { txt: 'NEEDS SAME LEVEL', l: 1.2 }; return nope(); }
       tray[sel.slot] = null; sel = null; placed(c, r); return;
     }
     if (sel) {
@@ -94,6 +99,7 @@ function make(api) {
 
   return {
     reset() {
+      view3d();
       grid = Array.from({ length: ROWS }, () => Array(COLS).fill(null)); ants = []; shots = []; tray = ['squirt', 'squirt', 'wall']; dealT = 4; sel = null;
       cakes = 3; wave = 0; waveT = 0; kills = 0; t = 0; dead = 0; msg = null; feel.clear(); ready.reset(); startWave(); msg = null;
     },
@@ -103,11 +109,12 @@ function make(api) {
       if (dead) { dead += dt; if (dead > 1.5) api.over(); return; }
       if (!ready.update(dt)) return;
       if (tray.includes(null)) { dealT -= dt; if (dealT <= 0) { dealT = 4.5; tray[tray.indexOf(null)] = DEAL[Math.random() * DEAL.length | 0]; sfx(1000, .04, 'square', .03, 200); } }
+      const live = ants.filter(b => !b.dead);
       for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
-        const u = grid[r][c]; if (!u) continue; u.t += dt; u.hit = Math.max(0, u.hit - dt);
-        const ahead = ants.filter(b => !b.dead && b.x > cx(c) - 4 && b.x < W + 4);
-        if (u.k === 'squirt' && u.t > 1.5 && ahead.some(b => b.r === r)) { u.t = 0; shots.push({ k: 'drop', x: cx(c) + 6, r, d: [2, 5, 9][u.lvl - 1] }); sfx(700, .03, 'square', .02, 200); }
-        if (u.k === 'lob' && u.t > 3) { const b = ahead.filter(b => Math.abs(b.r - r) <= 1).sort((a, b2) => a.x - b2.x)[0]; if (b) { u.t = 0; shots.push({ k: 'jam', x0: cx(c), y0: cy(r), x1: b.x - 4, y1: b.y, l: 0, d: 3 * u.lvl }); sfx(260, .12, 'triangle', .04, 300); } }
+        const u = grid[r][c]; if (!u) continue; u.t += dt; u.hit = Math.max(0, u.hit - dt); if (u.gust > 0) u.gust -= dt;
+        const ahead = live.filter(b => b.x > cx(c) - 4 && b.x < W + 4);
+        if (u.k === 'squirt' && u.t > 1.5 && ahead.some(b => b.r === r)) { u.t = 0; shots.push({ k: 'drop', x: cx(c) + 6, r, d: [K.squirt1, 6, 10][u.lvl - 1] }); sfx(700, .03, 'square', .02, 200); }
+        if (u.k === 'lob' && u.t > 3) { let b = null; for (const q of ahead) if (Math.abs(q.r - r) <= 1 && (!b || q.x < b.x)) b = q; if (b) { u.t = 0; shots.push({ k: 'jam', x0: cx(c), y0: cy(r), x1: b.x - 4, y1: b.y, l: 0, d: 3 * u.lvl }); sfx(260, .12, 'triangle', .04, 300); } }
         if (u.k === 'fan' && u.t > [6, 4.5, 3][u.lvl - 1]) { const row = ahead.filter(b => b.r === r && b.x < cx(c) + C * 4); if (row.length) { u.t = 0; u.gust = .5; for (const b of row) b.x = Math.min(W + 4, b.x + C * 1.5); sfx(500, .3, 'sine', .04, -300); haptic('light'); } }
       }
       for (const s of shots) {
@@ -115,7 +122,7 @@ function make(api) {
         else { s.l += dt / .7; if (s.l >= 1) { s.done = true; for (const b of ants) if (!b.dead && Math.hypot(b.x - s.x1, b.y - s.y1) < C * .95) { hitAnt(b, s.d); b.slow = 1.5; } sparks(s.x1, s.y1, ['#d83a50', '#f8a0b0'], 10); sfx(160, .1, 'square', .04, -40); } }
       }
       shots = shots.filter(s => !s.done);
-      if (spawnQ.length) { spawnT -= dt; if (spawnT <= 0) { const k = spawnQ.shift(), r = Math.random() * ROWS | 0; ants.push({ k, ...ANTS[k], max: ANTS[k].hp, x: W + 6, y: cy(r), r, eat: 0, flash: 0, slow: 0, hopped: false }); spawnT = Math.max(1.4, 5 - wave * .5) * rnd(.6, 1.3); } }
+      if (spawnQ.length) { spawnT -= dt; if (spawnT <= 0) { const k = spawnQ.shift(), r = Math.random() * ROWS | 0; ants.push({ k, ...ANTS[k], max: ANTS[k].hp, x: W + 6, y: cy(r), r, eat: 0, flash: 0, slow: 0, hopped: false }); spawnT = Math.max(.8, K.spawnBase - wave * .3) * rnd(.6, 1.3); } }
       else if (!ants.some(b => !b.dead)) { waveT += dt; if (waveT > 2.5) { waveT = 0; startWave(); } }
       for (const b of ants) {
         if (b.dead) continue; b.flash = Math.max(0, b.flash - dt); b.slow = Math.max(0, b.slow - dt);
@@ -123,7 +130,7 @@ function make(api) {
         if (u && b.x - cx(c) < C * .5) {
           if (b.hop && !b.hopped) { b.hopped = true; b.x -= C; continue; }
           b.eat += dt; if (b.eat > 1) { b.eat = 0; u.hp -= b.dmg / 2; u.hit = .15; sfx(200, .03, 'square', .02); if (u.hp <= 0) { grid[b.r][c] = null; if (sel && sel.c === c && sel.r === b.r) sel = null; sparks(cx(c), cy(b.r), [KINDS[u.k].col, '#f8f8f0']); } }
-        } else b.x -= b.sp * 1.5 * (b.slow > 0 ? .4 : 1) * dt;
+        } else b.x -= b.sp * K.antSpeed * (b.slow > 0 ? .4 : 1) * dt;
         if (b.x < OX - 4) {
           b.dead = true; cakes--; haptic('error'); sfx(150, .5, 'sawtooth', .05, -60); feel.juice.shake(4); msg = { txt: cakes > 0 ? 'THEY GOT A SLICE' : 'THE CAKE IS GONE', l: 1.4 };
           for (const o of ants) if (o.r === b.r) o.dead = true;
@@ -145,7 +152,6 @@ function make(api) {
         const o = v.put(u.k, v.at(x, y), { s: k }); o.userData.flash.visible = u.hit > 0;
         if (o.userData.spin) o.userData.spin.rotation.x = t * (u.gust > 0 ? 30 : 5);
         if (o.userData.arm) o.userData.arm.rotation.z = u.t < .25 ? 1.1 : .15;
-        if (u.gust > 0) u.gust -= .016;
         if (u.k === 'wall') o.scale.y = k * (.4 + .6 * clamp(u.hp / (30 * u.lvl), 0, 1));
         for (let i = 1; i < u.lvl; i++) v.put('pip', v.at(x - 8 + i * 5, y + 11, 2));
       }

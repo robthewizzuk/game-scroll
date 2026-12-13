@@ -18,14 +18,19 @@ const LEVELS = [
 const COL = { gold: '#ffc300', lava: '#f94144', water: '#4cc9f0', stone: '#6c757d' };
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    gravity: [900, 300, 1500, 10, 'how fast the balls pour'],
+    passShare: [.6, .3, .9, .05, 'share of gold in the pot to pass'],
+    settleTime: [1, .3, 3, .1, 'seconds of still gold before the level is judged'],
+  });
   let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
   const OFF = () => (SW - W) / 2;
   const feel = new Feel();
-  let phys, balls, pins, cells, cup, lvl, score, hearts, t, banner, cs, ox, oy, pulls, mirror;
+  let phys, balls, pins, cells, cup, lvl, score, hearts, t, banner, cs, ox, oy, pulls, mirror, settleT = 0;
 
   function load() {
     phys?.free?.();
-    phys = new Physics({ gravity: 900 });
+    phys = new Physics({ gravity: K.gravity }); settleT = 0;
     const L = LEVELS[lvl % LEVELS.length]; mirror = Math.floor(lvl / LEVELS.length) % 2 === 1;
     const rows = L.length, cols = L[0].length;
     cs = Math.min(Math.floor((W - 20) / cols), Math.floor((H - 130) / rows)); ox = Math.round((W - cs * cols) / 2); oy = 80;
@@ -48,6 +53,16 @@ function make(api) {
     });
   }
   const inCup = b => cup && b.x > cup.x0 - 4 && b.x < cup.x1 + 4 && b.y > cup.y0 - cs * 1.4 && b.y < cup.y1;
+  function pullAt(x, y) {   // layout coordinates (no screen offset)
+    if (banner) return;
+    if (y > H - 48 && Math.abs(x - W / 2) < 54) return fail('Retry');
+    let best = null, bd = 1e9;
+    for (const p of Object.values(pins)) if (!p.gone) for (const q of p.parts) { const d = Math.hypot(x - q.x, y - q.y); if (d < bd) { bd = d; best = p; } }
+    if (!best || bd > cs * .9) return;
+    best.gone = true; pulls++; settleT = 0;
+    for (const q of best.parts) phys.remove(q.body);
+    sfx(700, .08, 'triangle', .04, -400); haptic('medium');
+  }
 
   return {
     reset() { lvl = 0; score = 0; hearts = 3; t = 0; banner = { txt: 'Level 1', l: 1 }; load(); feel.clear(); },
@@ -57,10 +72,14 @@ function make(api) {
       t += dt; phys.step(dt);
       if (banner) { banner.l -= dt; if (banner.l <= 0) { const b = banner; banner = null; if (b.over) return api.over(); if (b.next) { lvl++; load(); banner = { txt: `Level ${lvl + 1}`, l: .8 }; } if (b.retry) { load(); } } return; }
       const golds = balls.filter(b => b.orig === 'gold'), total = golds.length, home = golds.filter(b => b.m === 'gold' && inCup(b) && Math.hypot(b.vx, b.vy) < 40).length, ruined = golds.filter(b => b.m === 'stone').length;
-      if (pulls && home + ruined >= total) {
+      // settle detector: still gold that is home, stone, or below every unpulled pin is judged after a beat
+      let pinY = -1e9; for (const p of Object.values(pins)) if (!p.gone) for (const q of p.parts) pinY = Math.max(pinY, q.y);
+      const settled = pulls > 0 && golds.every(b => Math.hypot(b.vx, b.vy) < 40 && (b.m === 'stone' || inCup(b) || b.y > pinY));
+      settleT = settled ? settleT + dt : 0;
+      if (pulls && (home + ruined >= total || settleT >= K.settleTime)) {
         const share = home / total;
-        if (share >= .6) { const pts = share > .9 ? 3 : 2; score += pts; api.score(score); notes('C5 E5 G5 C6', { len: .06 }); feel.win(W / 2, cup.y0); haptic('success'); banner = { txt: share > .9 ? 'All the gold!' : 'Got the gold', sub: `+${pts}`, l: 1.3, next: true }; }
-        else fail('Gold turned to stone');
+        if (share >= K.passShare) { const pts = share > .9 ? 3 : 2; score += pts; api.score(score); notes('C5 E5 G5 C6', { len: .06 }); feel.win(W / 2, cup.y0); haptic('success'); banner = { txt: share > .9 ? 'All the gold!' : 'Got the gold', sub: `+${pts}`, l: 1.3, next: true }; }
+        else fail(ruined > total - home ? 'Gold turned to stone' : 'Gold missed the pot');
       }
     },
     draw(c) {
@@ -85,17 +104,8 @@ function make(api) {
       else if (lvl === 0 && !pulls) { c.font = '600 14px Rubik, sans-serif'; c.fillStyle = '#ffffffc0'; c.fillText('Tap a pin to pull it', W / 2, H - 58); }
       c.restore();
     },
-    down(x, y) { x -= OFF();
-      if (banner) return;
-      if (y > H - 48 && Math.abs(x - W / 2) < 54) return fail('Retry');
-      let best = null, bd = 1e9;
-      for (const p of Object.values(pins)) if (!p.gone) for (const q of p.parts) { const d = Math.hypot(x - q.x, y - q.y); if (d < bd) { bd = d; best = p; } }
-      if (!best || bd > cs * .9) return;
-      best.gone = true; pulls++;
-      for (const q of best.parts) phys.remove(q.body);
-      sfx(700, .08, 'triangle', .04, -400); haptic('medium');
-    },
-    key(k, d) { if (d && k >= '1' && k <= '9' && pins[k] && !pins[k].gone) { const q = pins[k].parts[0]; this.down(q.x, q.y); } },
+    down(x, y) { pullAt(x - OFF(), y); },
+    key(k, d) { if (d && k >= '1' && k <= '9' && pins[k] && !pins[k].gone) { const q = pins[k].parts[0]; pullAt(q.x, q.y); } },
   };
 
   function fail(why) {
@@ -111,7 +121,7 @@ export default {
   tag: 'Casual · Puzzle',
   retro: false,
   w: 360, h: 640, maxH: 800, maxW: 1400,
-  goal: 12,
+  goal: 12, music: 'puzzle',
   hint: 'Tap pins to pull them so the gold pours into the pot. Lava turns gold to stone; pour water on lava first. Stuck? RETRY costs a heart.',
   make,
 };

@@ -664,7 +664,7 @@ function make(api) {
       c.fillRect(lx - 1, BEAT_CY - 5, 2, 11);
       c.fillRect(rx, BEAT_CY - 5, 2, 11);
 
-      ready.draw(c, W, H, { pixel: true, text: 'TAP TO RAID', color: R[0], y: 130 });
+      ready.draw(c, W, H, { pixel: true, text: 'TAP FOR THE BEAT', color: R[0], y: 130 });
     },
 
     down(x, y, id) {

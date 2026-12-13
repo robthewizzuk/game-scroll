@@ -12,6 +12,7 @@ const { Group } = THREE;
 let W = 176, H = 192;
 
 function make(api) {
+  const KN = gs.tweak('Feel', { playerSpeed: 46, guardRange: 52, guardSpeed: 20 });
   let walls, guards, pl, exit, intel, room, score, lives, t, hold, tapStart, crate, noise, parts, msg, dead, caught, alertAll;
   const top = 14;
   const inWall = (x, y, pad = 0) => x < 2 + pad || x > W - 2 - pad || y < top + 2 + pad || y > H - 2 - pad || walls.some(w => x > w.x - pad && x < w.x + w.w + pad && y > w.y - pad && y < w.y + w.h + pad);
@@ -22,19 +23,29 @@ function make(api) {
     return true;
   }
   function openSpot(pad) { for (let i = 0; i < 80; i++) { const x = rnd(10, W - 10), y = rnd(top + 10, H - 10); if (!inWall(x, y, pad)) return { x, y }; } return { x: W / 2, y: H / 2 }; }
+  function reachable(tx, ty) {
+    const step = 4, seen = new Set(), q = [[pl.x, pl.y]];
+    while (q.length) { const [x, y] = q.pop(), k = (x / step | 0) + ',' + (y / step | 0); if (seen.has(k)) continue; seen.add(k); if (Math.hypot(x - tx, y - ty) < step * 1.5) return true; for (const [dx, dy] of [[step, 0], [-step, 0], [0, step], [0, -step]]) { const nx = x + dx, ny = y + dy; if (!inWall(nx, ny, 4)) q.push([nx, ny]); } }
+    return false;
+  }
   function build() {
-    walls = []; guards = []; parts = []; noise = null; crate = false; caught = 0; alertAll = 0;
+    guards = []; parts = []; noise = null; crate = false; caught = 0; alertAll = 0;
     const n = 4 + Math.min(5, room);
-    for (let i = 0; i < n; i++) { const hz = Math.random() < .5, w = hz ? rnd(30, W * .45) : 8, h = hz ? 8 : rnd(26, H * .35); walls.push({ x: rnd(10, W - w - 10), y: rnd(top + 26, H - h - 26), w, h }); }
     pl = { x: 14, y: H - 14, a: -Math.PI / 2 }; exit = { x: W - 14, y: top + 12 };
-    walls = walls.filter(w => !(pl.x > w.x - 14 && pl.x < w.x + w.w + 14 && pl.y > w.y - 14 && pl.y < w.y + w.h + 14) && !(exit.x > w.x - 14 && exit.x < w.x + w.w + 14 && exit.y > w.y - 14 && exit.y < w.y + w.h + 14));
-    intel = { ...openSpot(6), got: false };
+    for (let attempt = 0; attempt < 40; attempt++) {
+      walls = [];
+      for (let i = 0; i < n; i++) { const hz = Math.random() < .5, w = hz ? rnd(30, W * .45) : 8, h = hz ? 8 : rnd(26, H * .35); walls.push({ x: rnd(10, W - w - 10), y: rnd(top + 26, H - h - 26), w, h }); }
+      walls = walls.filter(w => !(pl.x > w.x - 14 && pl.x < w.x + w.w + 14 && pl.y > w.y - 14 && pl.y < w.y + w.h + 14) && !(exit.x > w.x - 14 && exit.x < w.x + w.w + 14 && exit.y > w.y - 14 && exit.y < w.y + w.h + 14));
+      intel = { ...openSpot(6), got: false };
+      if (reachable(exit.x, exit.y) && reachable(intel.x, intel.y)) break;
+      if (attempt === 39) { walls = []; intel = { x: W / 2, y: H / 2, got: false }; }
+    }
     const ng = 1 + Math.min(4, Math.floor((room + 1) / 2));
     for (let i = 0; i < ng; i++) {
       let a, b, tries = 0;
       do { a = openSpot(6); const hz = Math.random() < .5, len = rnd(40, 90); b = { x: clamp(a.x + (hz ? len : 0) * (Math.random() < .5 ? -1 : 1), 10, W - 10), y: clamp(a.y + (hz ? 0 : len) * (Math.random() < .5 ? -1 : 1), top + 10, H - 10) }; tries++; }
       while (tries < 60 && (Math.hypot(a.x - pl.x, a.y - pl.y) < 60 || !clearLine(a, b)));
-      guards.push({ x: a.x, y: a.y, pts: [a, b], i: 1, a: 0, range: 52 + room * 2, fov: .55, wait: 0, sp: 20 + room * 1.5, sus: 0, look: null, turn: 0 });
+      guards.push({ x: a.x, y: a.y, pts: [a, b], i: 1, a: 0, range: KN.guardRange + room * 2, fov: .55, wait: 0, sp: KN.guardSpeed + room * 1.5, sus: 0, look: null, turn: 0 });
     }
     msg = { txt: `ROOM ${room}`, l: 1.2 };
   }
@@ -68,10 +79,9 @@ function make(api) {
     }
     v3.board(W, H, 1.0, 34); return v3;
   }
-  function burst(x, y, col) { for (let i = 0; i < 8; i++) parts.push({ x, y, vx: rnd(-40, 40), vy: rnd(-40, 40), l: .4, col }); }
   const self = {
-    reset() { room = 1; score = 0; lives = 3; t = 0; hold = null; dead = 0; build(); },
-    resize(w, h) { if (w === W && h === H) return; W = w; H = h; if (walls) build(); },
+    reset() { view3d(); room = 1; score = 0; lives = 3; t = 0; hold = null; tapStart = null; dead = 0; build(); },
+    resize(w, h) { if (w === W && h === H) return; const sx = w / W, sy = h / H; W = w; H = h; if (walls) { for (const wl of walls) { wl.x *= sx; wl.y = top + (wl.y - top) * sy; wl.w *= sx; wl.h *= sy; } const sc = o => { o.x *= sx; o.y = top + (o.y - top) * sy; }; sc(pl); sc(exit); sc(intel); for (const g of guards) { sc(g); g.pts.forEach(sc); if (g.look) sc(g.look); g.coneKey = ''; } if (noise) sc(noise); } if (v3) v3.board(W, H, 1.0, 34); },
     update(dt) {
       t += dt; for (const p of parts) { p.l -= dt; if (p.vx != null) { p.x += p.vx * dt; p.y += p.vy * dt; } else p.y -= 16 * dt; } parts = parts.filter(p => p.l > 0);
       if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
@@ -81,10 +91,10 @@ function make(api) {
       let moving = false;
       if (hold && hold.walk && !crate) {
         const dx = hold.x - pl.x, dy = hold.y - pl.y, d = Math.hypot(dx, dy);
-        if (d > 3) { const sp = 46, nx = pl.x + dx / d * Math.min(d, sp * dt), ny = pl.y + dy / d * Math.min(d, sp * dt); if (!inWall(nx, pl.y, 4)) pl.x = nx; if (!inWall(pl.x, ny, 4)) pl.y = ny; pl.a = Math.atan2(dy, dx); moving = true; }
+        if (d > 3) { const sp = KN.playerSpeed, nx = pl.x + dx / d * Math.min(d, sp * dt), ny = pl.y + dy / d * Math.min(d, sp * dt); if (!inWall(nx, pl.y, 4)) pl.x = nx; if (!inWall(pl.x, ny, 4)) pl.y = ny; pl.a = Math.atan2(dy, dx); moving = true; }
       }
       if (!intel.got && Math.hypot(intel.x - pl.x, intel.y - pl.y) < 8) { intel.got = true; score += 5; api.score(score); haptic('medium'); sfx(1200, .1, 'square', .04, 300); parts.push({ txt: 'FILES +5', x: intel.x, y: intel.y - 8, l: 1, col: '#f8e070' }); }
-      if (Math.hypot(exit.x - pl.x, exit.y - pl.y) < 9) { score += 10 + (lives === 3 ? 0 : 0); room++; api.score(score); haptic('success'); sfx(880, .3, 'square', .05, 500); build(); return; }
+      if (Math.hypot(exit.x - pl.x, exit.y - pl.y) < 9) { score += 10; room++; api.score(score); haptic('success'); sfx(880, .3, 'square', .05, 500); build(); return; }
       let seen = false;
       for (const g of guards) {
         // patrol, or walk to a noise and look around
@@ -102,13 +112,14 @@ function make(api) {
       if (seen && (t * 6 | 0) % 2) haptic('tick');
     },
     draw(c) {
-      const v = view3d(), S = v.sin;
+      if (!v3) return; const v = v3, S = v.sin;
       v.frame();
       for (let x = 0; x < W; x += 16) for (let y = top; y < H; y += 16) if (((x + y) / 16) % 2) v.put('tile', v.at(x + 8, y + 8), { sx: 15.4, sz: 15.4 / S });
       // torch cones, clipped by walls
       for (const g of guards) {
-        const pts = [[g.x, g.y]], N = 18;
-        for (let i = 0; i <= N; i++) { const a = g.a - g.fov + i / N * g.fov * 2; let r = 4; while (r < g.range && !inWall(g.x + Math.cos(a) * r, g.y + Math.sin(a) * r)) r += 2; pts.push([g.x + Math.cos(a) * r, g.y + Math.sin(a) * r]); }
+        const ckey = (g.x / 2 | 0) + ',' + (g.y / 2 | 0) + ',' + (g.a / .08 | 0) + ',' + g.range;
+        if (g.coneKey !== ckey) { g.coneKey = ckey; const pts = [[g.x, g.y]], N = 18; for (let i = 0; i <= N; i++) { const a = g.a - g.fov + i / N * g.fov * 2; let r = 4; while (r < g.range && !inWall(g.x + Math.cos(a) * r, g.y + Math.sin(a) * r)) r += 3; pts.push([g.x + Math.cos(a) * r, g.y + Math.sin(a) * r]); } g.conePts = pts; }
+        const pts = g.conePts;
         v.fan(pts, g.sus > .5 ? '#f84040' : g.look ? '#f8a040' : '#f8f0a0', .3 + Math.min(.25, g.sus * .3), 1.2);
       }
       for (const w of walls) v.put('wall', v.at(w.x + w.w / 2, w.y + w.h / 2), { sx: w.w, sy: 1, sz: w.h / S });
@@ -141,10 +152,10 @@ function make(api) {
       if (msg) { c.textAlign = 'center'; c.fillStyle = '#000c'; c.fillRect(0, H / 2 - 10, W, 14); c.fillStyle = caught ? '#f86060' : '#e0e8f0'; c.fillText(msg.txt, W / 2, H / 2); }
       if (t < 7 && !msg && room === 1) { c.textAlign = 'center'; c.fillStyle = '#000a'; c.fillRect(0, H - 30, W, 28); c.fillStyle = '#e0e8f0'; c.fillText('HOLD: SNEAK TO HATCH', W / 2, H - 21); c.fillText('TAP AWAY: PEBBLE', W / 2, H - 13); c.fillText('TAP YOU: CRATE', W / 2, H - 5); }
     },
-    down(x, y) { [x, y] = view3d().pick(x, y); tapStart = { x, y, t: performance.now() }; hold = { x, y, walk: false, t0: performance.now() }; },
-    move(x, y, p) { if (!p || !hold) return; [x, y] = view3d().pick(x, y); hold.x = x; hold.y = y; if (Math.hypot(x - tapStart.x, y - tapStart.y) > 8 || performance.now() - hold.t0 > 160) hold.walk = true; },
+    down(x, y) { if (!v3) return; [x, y] = v3.pick(x, y); tapStart = { x, y, t }; hold = { x, y, walk: false, t0: t }; },
+    move(x, y, p) { if (!p || !hold || !v3) return; [x, y] = v3.pick(x, y); hold.x = x; hold.y = y; if (tapStart && (Math.hypot(x - tapStart.x, y - tapStart.y) > 8 || t - (hold.t0 ?? t) > .16)) hold.walk = true; },
     up() {
-      const quick = tapStart && performance.now() - tapStart.t < 220 && !(hold && hold.walk); hold = null;
+      const quick = tapStart && t - tapStart.t < .22 && !(hold && hold.walk); hold = null;
       if (!quick || dead || caught) return;
       if (Math.hypot(tapStart.x - pl.x, tapStart.y - pl.y) < 14) { crate = !crate; haptic('light'); sfx(crate ? 160 : 260, .08, 'square', .04); return; }
       if (crate) return;
@@ -161,7 +172,7 @@ function make(api) {
 }
 
 export default {
-  id: 'shadow-ops', title: 'Shadow Ops', tag: 'Console · Stealth', retro: true, era: 'console', pal: 'grape', w: 176, h: 192, maxW: 260, maxH: 320, goal: 60,
-  hint: 'Hold to sneak toward your finger and reach the green hatch. Guards see down their torch cones; walls block them. Stay in a cone and their meter fills until you\'re spotted. Tap away from you to throw a pebble and lure guards, or tap yourself to hide under a crate. Grab the yellow files for a bonus.',
+  id: 'shadow-ops', title: 'Shadow Ops', tag: 'Console · Stealth', retro: true, era: 'console', pal: 'grape', w: 176, h: 192, maxW: 260, maxH: 320, goal: 60, music: 'mystery',
+  hint: 'Hold to sneak to the green hatch, tap away to lure guards with a pebble and tap yourself to hide under a crate.',
   make,
 };

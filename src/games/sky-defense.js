@@ -33,7 +33,7 @@ function make(api) {
 
   function startWave() {
     wave++; toSpawn = wave % 5 === 0 ? 0 : 3 + Math.min(6, wave); spawnT = .4;
-    if (wave % 5 === 0) clouds.push({ x: -40, y: 20, w: 40, hp: 6 + wave, max: 6 + wave, vx: 9, drop: 1.5, big: true });
+    if (wave % 5 === 0) clouds.push({ x: 34, y: 20, w: 40, hp: 6 + wave, max: 6 + wave, vx: 9, drop: 1.5, big: true });
     feel.juice.pop(W / 2, 64, wave % 5 === 0 ? 'THUNDERHEAD' : `WAVE ${wave}`, { color: R[0], size: 8 });
   }
   function addCloud() {
@@ -42,10 +42,11 @@ function make(api) {
   }
   function shower(x, w, all) {
     rain.push({ x, w, t: 1.1 });
-    for (const h of houses) if (h.burn > 0 && (all || Math.abs(h.x - x) < w / 2 + 8)) {
-      h.burn = 0; score += 15; api.score(score); haptic('success'); sfx(500, .18, 'triangle', .04, 300);
-      feel.juice.pop(h.x, ROOF - 10, '+15', { color: R[0], size: 6 });
-    }
+    for (const h of houses) if (h.burn > 0 && (all || Math.abs(h.x - x) < w / 2 + 8)) extinguish(h);
+  }
+  function extinguish(h) {
+    h.burn = 0; score += 15; api.score(score); haptic('success'); sfx(500, .18, 'triangle', .04, 300);
+    feel.juice.pop(h.x, ROOF - 10, '+15', { color: R[0], size: 6 });
   }
   function hurt() {
     hearts--; hurtT = 1; haptic('error'); sfx(110, .4, 'sawtooth', .06, -50); feel.juice.shake(5).burst(px, PY, { n: 12, speed: 60, life: .5, size: 2, color: [R[0], R[1]] });
@@ -64,8 +65,8 @@ function make(api) {
       cool -= dt; if (cool <= 0) { cool = K.fire; shots.push({ x: px, y: PY - 4 }); sfx(1100, .03, 'square', .012, -500); }
       spawnT -= dt; if (toSpawn > 0 && spawnT <= 0) { addCloud(); toSpawn--; spawnT = rnd(.7, 1.5); }
       for (const cl of clouds) {
-        cl.x += cl.vx * dt; if (cl.big && (cl.x > W - 30 || cl.x < 30)) cl.vx = -cl.vx;
-        if (!cl.big && (cl.x < -30 || cl.x > W + 30)) cl.vx = -cl.vx, cl.y = Math.min(76, cl.y + 6);   // drifts back, a little lower
+        cl.x += cl.vx * dt; if (cl.big && ((cl.x > W - 30 && cl.vx > 0) || (cl.x < 30 && cl.vx < 0))) cl.vx = -cl.vx;
+        if (!cl.big && ((cl.x < -30 && cl.vx < 0) || (cl.x > W + 30 && cl.vx > 0))) cl.vx = -cl.vx, cl.y = Math.min(76, cl.y + 6);   // drifts back, a little lower
         cl.drop -= dt;
         if (cl.drop <= 0 && cl.x > 4 && cl.x < W - 4) {
           cl.drop = cl.big ? 1.2 : rnd(K.drop * .6, K.drop * 1.3) * Math.max(.5, 1 - wave * .04);
@@ -100,7 +101,7 @@ function make(api) {
       }
       // fires: put out by rain, else the house is lost
       for (const h of houses) if (h.burn > 0 && !h.lost) {
-        h.burn += dt; if (rain.some(r => Math.abs(r.x - h.x) < r.w / 2 + 8)) { h.burn = 0; continue; }
+        h.burn += dt; if (rain.some(r => Math.abs(r.x - h.x) < r.w / 2 + 8)) { extinguish(h); continue; }
         if (h.burn > K.burn) { h.lost = true; h.burn = 0; haptic('error'); sfx(90, .6, 'sawtooth', .06, -30); feel.juice.shake(4).burst(h.x, ROOF, { n: 16, speed: 40, life: .7, size: 2, color: [R[0], R[1]] }); }
       }
       if (houses.filter(h => h.lost).length >= K.lost) return api.over();
@@ -156,7 +157,7 @@ function make(api) {
 export default {
   id: 'sky-defense', title: 'Sky Defense', tag: 'Pocket · Shooter', retro: true, w: W, h: H, pal: 'amber', tick: 60,
   music: 'heroic',
-  hint: 'Drag to slide your water cannon; it fires on its own. Storm imps drop sparks that set roofs alight: pop a cloud over a burning roof and its rain puts the fire out. Lose three houses or three hearts and it is over.',
+  hint: 'Drag to dodge sparks and pop clouds above burning roofs to put out fires.',
   goal: 300,
   make,
 };

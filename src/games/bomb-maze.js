@@ -26,7 +26,19 @@ function make(api) {
     g = new Uint8Array(GW * GH);
     for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) { if (x === 0 || y === 0 || x === GW - 1 || y === GH - 1 || (x % 2 === 0 && y % 2 === 0)) g[y * GW + x] = 1; else if (!(x < 3 && y < 3) && Math.random() < K.crateChance) g[y * GW + x] = 2; }
     p = { x: 1, y: 1, fx: 1, fy: 1, mv: 0 }; bombs = []; fires = []; critters = [];
-    while (critters.length < 2 + level) { const x = 1 + (Math.random() * (GW - 2) | 0), y = 1 + (Math.random() * (GH - 2) | 0); if (!g[y * GW + x] && x + y > 8) critters.push({ x, y, fx: x, fy: y, d: [[1, 0], [-1, 0], [0, 1], [0, -1]][Math.random() * 4 | 0], mv: 0, sp: .5 - Math.min(.25, level * .03) }); }
+    // Draw distinct spawn cells without replacement. On dense boards clear
+    // just enough crates to fit the wave, even if every open cell was filled.
+    const open = [], crates = [];
+    for (let y = 1; y < GH - 1; y++) for (let x = 1; x < GW - 1; x++) {
+      if (x + y <= 8 || cellAt(x, y) === 1) continue;
+      (cellAt(x, y) ? crates : open).push({ x, y });
+    }
+    while (critters.length < 2 + level && (open.length || crates.length)) {
+      const pool = open.length ? open : crates;
+      const [{ x, y }] = pool.splice(Math.floor(Math.random() * pool.length), 1);
+      g[y * GW + x] = 0;
+      critters.push({ x, y, fx: x, fy: y, d: [[1, 0], [-1, 0], [0, 1], [0, -1]][Math.random() * 4 | 0], mv: 0, sp: .5 - Math.min(.25, level * .03) });
+    }
   }
   function explode(b) {
     bombs = bombs.filter(q => q !== b); sfx(90, .3, 'sawtooth', .06, -40); haptic('heavy'); feel.juice.shake(3);

@@ -12,14 +12,19 @@ const { Group } = THREE;
 // walls and silver crates but jumps low. The little SPARK double-jumps over wide gaps and ducks
 // through low vents but bounces off walls. Tap to jump. Pick the right hero before each obstacle
 // and grab studs on the way.
-const G = 620;
-let W = 192, H = 144;
 
 function make(api) {
+  let W = 192, H = 144;
+  const K = gs.tweak('Feel', {
+    gravity: [620, 200, 1200, 10, 'gravity (units/s^2)'],
+    bigJump: [210, 100, 400, 5, 'BRUISER jump speed'],
+    smallJump: [230, 100, 400, 5, 'SPARK jump speed'],
+    runSpeed: [58, 20, 120, 1, 'starting run speed (units/s)'],
+  });
   let who, p, obs, studsL, cam, genX, dist, studs, hp, t, parts, msg, dead, inv, sw, tagT;
   const ready = new Ready({ eat: false });                              // the run starts with the first tap
   const gy = () => H - 18;
-  const HERO = { big: { jump: 210, jumps: 1, h: 20, w: 12 }, small: { jump: 230, jumps: 2, h: 11, w: 8 } };
+  const HERO = { big: { jump: K.bigJump, jumps: 1, h: 20, w: 12 }, small: { jump: K.smallJump, jumps: 2, h: 11, w: 8 } };
   let v3;
   function hero(big) {
     const g = new Group(), legs = [-1, 1].map(sx => { const l = new Group(); l.position.set(sx * (big ? 2.4 : 1.4), big ? 6 : 4, 0); l.add(part(GEO.box, big ? '#383840' : '#2c64c8', { sx: big ? 3.6 : 2, sy: big ? 6 : 4, sz: big ? 3.6 : 2.4, y: big ? -3 : -2 })); return l; });
@@ -58,18 +63,18 @@ function make(api) {
   }
   const solidAt = x => !obs.some(o => (o.k === 'gap' || o.k === 'pit') && x > o.x + 2 && x < o.x + o.w - 2);
   function hurt(txt) { if (inv > 0) return; hp--; inv = 1.4; haptic('heavy'); sfx(140, .3, 'sawtooth', .05, -60); msg = { txt, l: 1 }; if (hp <= 0) { dead = .01; sfx(100, .7, 'square', .05, -40); } }
-  function burst(x, y, col, n = 10) { for (let i = 0; i < n; i++) parts.push({ x, y, vx: rnd(-60, 60), vy: rnd(-90, 0), l: .5, col }); }
+  function burst(x, y, col, n = 10) { const m = Math.round(n * (gs.prefs?.motion ?? 1)); for (let i = 0; i < m; i++) parts.push({ x, y, vx: rnd(-60, 60), vy: rnd(-90, 0), l: .5, col }); } // world-space parts (Feel bursts are screen-space); count scaled by Reduce Motion
   const score = () => Math.floor(dist / 10) + studs;
   const self = {
-    reset() { who = 'big'; p = { x: 30, y: gy(), vy: 0, ground: true, jumps: 0 }; obs = []; studsL = []; cam = 0; genX = 0; dist = 0; studs = 0; hp = 3; t = 0; parts = []; msg = { txt: 'SWIPE DOWN TO TAG', l: 2.2 }; dead = 0; inv = 0; sw = null; tagT = 0; gen(W + 200); ready.reset(); },
+    reset() { view3d(); who = 'big'; p = { x: 30, y: gy(), vy: 0, ground: true, jumps: 0 }; obs = []; studsL = []; cam = 0; genX = 0; dist = 0; studs = 0; hp = 3; t = 0; parts = []; msg = { txt: 'SWIPE DOWN TO TAG', l: 2.2 }; dead = 0; inv = 0; sw = null; tagT = 0; gen(W + 200); ready.reset(); },
     resize(w, h) { const dy = h - H; W = w; H = h; if (p && dy) { p.y += dy; for (const s of studsL) s.y += dy; } },
     update(dt) {
       if (!ready.update(dt)) return;
       t += dt; tagT = Math.max(0, tagT - dt); for (const q of parts) { q.l -= dt; if (q.vx != null) { q.x += q.vx * dt; q.y += q.vy * dt; q.vy += 300 * dt; } else q.y -= 14 * dt; } parts = parts.filter(q => q.l > 0);
       if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
-      if (dead) { dead += dt; p.vy += G * dt; p.y += p.vy * dt; if (dead > 1.4) api.over(); return; }
+      if (dead) { dead += dt; p.vy += K.gravity * dt; p.y += p.vy * dt; if (dead > 1.4) api.over(); return; }
       inv = Math.max(0, inv - dt);
-      const sp = 58 + Math.min(40, dist / 100), Hh = HERO[who];
+      const sp = K.runSpeed + Math.min(40, dist / 100), Hh = HERO[who];
       let nx = p.x + sp * dt;
       // walls and crates block unless the bruiser smashes them; vents block the bruiser
       for (const o of obs) {
@@ -78,12 +83,13 @@ function make(api) {
           if (who === 'big') { o.broken = true; burst(o.x + o.w / 2, gy() - Math.min(o.h, 30) / 2, o.k === 'crate' ? '#c8ccd4' : '#8c9098', 14); haptic('medium'); sfx(180, .15, 'square', .06, -80); if (o.k === 'crate') { for (let i = 0; i < 4; i++) studsL.push({ x: o.x + rnd(-6, 20), y: gy() - rnd(6, 24), gold: i === 0 }); } }
           else { nx = o.x - Hh.w / 2; if (o.k === 'wall') { hurt('BONK! TAG THE BRUISER'); p.x -= 14; nx = p.x; } }
         }
-        if (o.k === 'vent' && nx + Hh.w / 2 > o.x && p.x < o.x + o.w - 2 && p.y - Hh.h < gy() - o.h + 1) {
-          if (who === 'big' && !o.hit) { o.hit = true; hurt('TOO BIG! TAG SPARK'); }
+        if (o.k === 'vent' && who === 'big' && nx + Hh.w / 2 > o.x && p.x + Hh.w / 2 <= o.x + 1 && p.y - Hh.h < gy() - o.h + 1) {
+          nx = o.x - Hh.w / 2; // physically stopped, like a wall: tagging is mandatory, no HP-tanking through
+          if (!o.hit) { o.hit = true; hurt('TOO BIG! TAG SPARK'); }
         }
       }
       p.x = nx; dist = Math.max(dist, p.x - 30);
-      p.vy += G * dt; p.y += p.vy * dt;
+      p.vy += K.gravity * dt; p.y += p.vy * dt;
       const vent = obs.find(o => o.k === 'vent' && p.x > o.x - 2 && p.x < o.x + o.w);
       if (vent && who === 'small' && p.y - Hh.h < gy() - vent.h) { p.y = gy() - vent.h + Hh.h; p.vy = Math.max(0, p.vy); }
       if (p.y >= gy() && p.vy >= 0 && solidAt(p.x)) { if (p.y - p.vy * dt <= gy() + 2) { p.y = gy(); p.vy = 0; p.ground = true; p.jumps = 0; } }
@@ -95,7 +101,7 @@ function make(api) {
       api.score(score());
     },
     draw(c) {
-      const ox = -Math.round(cam), g = gy(), v = view3d(); v.frame();
+      if (!v3) return; const ox = -Math.round(cam), g = gy(), v = v3; v.side(W, H, 36, 0, H * .25); v.frame();
       for (let i = 0; i < 8; i++) { const x = ((i * 70 - cam * .3) % (W + 140) + W + 140) % (W + 140) - 70; v.put('tower' + (i % 3), v.sv(x, g, -60 - (i % 2) * 20)); }
       const gx = Math.floor(cam / 16) * 16;
       for (let x = gx - 32; x < cam + W + 48; x += 16) { if (!solidAt(x + 8) && !solidAt(x + 2)) continue; v.put('ground', v.sv(x + ox + 8, g, 0)); }
@@ -123,7 +129,7 @@ function make(api) {
     down(x, y) { ready.go(); sw = { x, y, used: false }; },
     move(x, y, pr) { if (!pr || !sw || sw.used) return; if (y - sw.y > 18 && Math.abs(y - sw.y) > Math.abs(x - sw.x)) { sw.used = true; self.tag(); } else if (sw.y - y > 18) { sw.used = true; self.jump(); } },
     up() { if (sw && !sw.used) self.jump(); sw = null; },
-    jump() { if (dead) return; const Hh = HERO[who]; if (p.ground || p.jumps < Hh.jumps) { if (!p.ground && p.jumps === 0) p.jumps = 1; p.vy = -Hh.jump * (p.jumps ? .85 : 1); p.jumps++; p.ground = false; sfx(who === 'big' ? 300 : 600, .07, 'square', .04, 300); haptic('light'); } },
+    jump() { if (dead) return; const Hh = HERO[who]; if (p.ground || p.jumps < Hh.jumps) { p.vy = -Hh.jump * (p.jumps ? .85 : 1); p.jumps++; p.ground = false; sfx(who === 'big' ? 300 : 600, .07, 'square', .04, 300); haptic('light'); } },
     tag() {
       if (dead) return; const n = who === 'big' ? 'small' : 'big';
       if (n === 'big' && obs.some(o => o.k === 'vent' && p.x > o.x - 4 && p.x < o.x + o.w + 4)) return; // no room to grow in a vent
@@ -135,7 +141,7 @@ function make(api) {
 }
 
 export default {
-  id: 'tag-team', title: 'Tag Team', tag: 'Bricks · Runner', retro: true, era: 'console', pal: 'grape', w: 192, h: 144, maxW: 320, maxH: 220, goal: 300,
+  id: 'tag-team', title: 'Tag Team', tag: 'Bricks · Runner', retro: true, era: 'console', pal: 'grape', w: 192, h: 144, maxW: 320, maxH: 220, goal: 300, music: 'chase',
   hint: 'Tap to jump, swipe down to tag between heroes. The big red BRUISER smashes grey walls and silver crates. The little green SPARK double-jumps wide gaps and fits through low vents. The wrong hero gets hurt, so tag before you get there.',
   make,
 };

@@ -6,23 +6,31 @@ const { PAL } = gs.palettes;
 const { Feel } = gs.effects;
 const { Ready } = gs.rounds;
 
-// Whack the critters as they pop up. Leave the ones in helmets alone. 40 seconds, three bumps allowed.
+// Whack the critters as they pop up. Leave the ones in helmets alone. 40 seconds; three helmet bumps end it (a missed critter only breaks your streak).
 const R = PAL.rose, W = 160, H = 160, HOLES = [...Array(9)].map((_, i) => ({ x: 30 + (i % 3) * 50, y: 46 + (i / 3 | 0) * 40 }));
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    roundTime: [40, 15, 90, 'seconds in a round'],
+    spawnStart: [.9, .3, 2, 'seconds between critters at the start'],
+    spawnFloor: [.28, .1, 1, 'fastest spawn gap before the late rush'],
+    lateFloor: [.24, .1, 1, 'fastest spawn gap after 25 seconds'],
+    upStart: [1.3, .5, 3, 'seconds a critter stays up at the start'],
+    upFloor: [.55, .2, 2, 'shortest time a critter stays up'],
+    helmet: [.22, 0, .6, 'chance a critter wears a helmet'],
+  });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
-  const ready = new Ready({ eat: false, text: 'TAP TO START' });       // the 40 seconds start at the first tap
-  let moles, spawn, time, score, lives, t, hits, dead, combo;
+  const ready = new Ready({ eat: false, text: 'TAP THE MOLE TO START' });       // the 40 seconds start at the first tap
+  let moles, spawn, time, score, lives, t, dead, combo;
   return {
-    reset() { moles = []; spawn = .5; time = 40; score = 0; lives = 3; t = 0; hits = []; dead = 0; combo = 0; feel.clear(); ready.reset(); },
+    reset() { moles = [{ i: 4, age: .15, up: K.upStart, helmet: false, hit: 0 }]; spawn = .5; time = K.roundTime; score = 0; lives = 3; t = 0; dead = 0; combo = 0; feel.clear(); ready.reset(); },
     update(dt) {
       feel.update(dt); if (!ready.update(dt)) return;
       t += dt; time -= dt; if (time <= 0) { haptic('success'); return api.over(); }
       spawn -= dt;
-      if (spawn <= 0) { spawn = Math.max(.28, .9 - t / 60); const free = HOLES.map((_, i) => i).filter(i => !moles.some(m => m.i === i)); if (free.length) { const up = Math.max(.55, 1.3 - t / 50); moles.push({ i: free[Math.random() * free.length | 0], age: 0, up, helmet: Math.random() < .22, hit: 0 }); } }
+      if (spawn <= 0) { spawn = Math.max(t > 25 ? K.lateFloor : K.spawnFloor, K.spawnStart - t / 60); const free = HOLES.map((_, i) => i).filter(i => !moles.some(m => m.i === i)); if (free.length) { const up = Math.max(K.upFloor, K.upStart - t / 50); moles.push({ i: free[Math.random() * free.length | 0], age: 0, up, helmet: Math.random() < K.helmet, hit: 0 }); } }
       for (const m of moles) { m.age += dt; if (m.hit) m.hit += dt; }
       moles = moles.filter(m => { if (m.hit > .25) return false; if (m.age > m.up + .3) { if (!m.helmet) combo = 0; return false; } return true; });
-      for (const h of hits) h.l -= dt; hits = hits.filter(h => h.l > 0);
     },
     fx(dt) { dead += dt; feel.update(dt); },
     draw(c) {
@@ -40,7 +48,6 @@ function make(api) {
         }
         c.fillStyle = R[1]; c.beginPath(); c.ellipse(hole.x, hole.y + 12, 18, 4, 0, 0, Math.PI); c.fill();
       }
-      for (const h of hits) { c.fillStyle = R[3]; c.globalAlpha = h.l * 3; for (let a = 0; a < 6.28; a += .9) c.fillRect(h.x + Math.cos(a) * 12, h.y + Math.sin(a) * 12, 2, 2); c.globalAlpha = 1; }
       feel.end(c, W, H);
       ready.draw(c, W, H, { pixel: true, color: R[0], y: 152 });
       c.fillStyle = R[0]; c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillText(`${Math.ceil(time)}s`, 4, 10);
@@ -48,10 +55,11 @@ function make(api) {
       if (combo > 2) { c.textAlign = 'left'; c.fillStyle = R[0]; c.fillText(`x${combo}`, 30, 10); }   // beside the clock, clear of the score in the middle
     },
     down(x, y) {
-      ready.go(); let best = null, bd = 22;
+      let best = null, bd = 22;
       for (const m of moles) { if (m.hit) continue; const h = HOLES[m.i], d = Math.hypot(x - h.x, y - (h.y - 2)); if (d < bd) { bd = d; best = m; } }
       if (!best) return;
-      best.hit = .001; hits.push({ x: HOLES[best.i].x, y: HOLES[best.i].y - 6, l: .3 });
+      ready.go();
+      best.hit = .001; feel.juice.burst(HOLES[best.i].x, HOLES[best.i].y - 6, { n: 8, speed: 45, life: .3, size: 2, color: [R[3], R[0]] });
       if (best.helmet) { lives--; combo = 0; haptic('error'); sfx(120, .2, 'square', .05, -40); feel.juice.shake(5); if (lives <= 0) return api.over(); }
       else { combo++; score += 1 + Math.floor(combo / 5); api.score(score); haptic('medium'); sfx(500 + combo * 30, .06, 'square', .04, -200); feel.juice.shake(1.5); if (combo >= 5) feel.juice.pop(HOLES[best.i].x, HOLES[best.i].y - 18, `+${1 + Math.floor(combo / 5)}`, { color: R[0], size: 6 }); }
     },
@@ -59,7 +67,7 @@ function make(api) {
 }
 
 export default {
-  id: 'mole-mallet', title: 'Mole Mallet', tag: 'Pocket · Reflex', retro: true, w: W, h: H, pal: 'rose', goal: 30,
+  id: 'mole-mallet', title: 'Mole Mallet', tag: 'Pocket · Reflex', retro: true, w: W, h: H, pal: 'rose', goal: 30, music: 'silly',
   hint: 'Tap critters as they pop up. Never hit one wearing a helmet. Keep a streak going for bonus points.',
   make,
 };
