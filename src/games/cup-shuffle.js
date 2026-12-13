@@ -7,7 +7,6 @@ const { C16 } = gs.palettes;
 const { text } = gs.pixel;
 const { haptic } = gs.device;
 const { sfx, notes } = gs.sound;
-const { Ready } = gs.rounds;
 
 let W = 160, H = 176;
 const K = C16;
@@ -21,7 +20,6 @@ function make(api) {
     swapRamp: [.03, 0, .1, 'seconds faster per swap each round'],
     swapMin: [.16, .08, .4, 'fastest swap, seconds'],
   });
-  const ready = new Ready({ eat: false, text: 'TAP TO START' });   // round 1's pea waits until the player is looking
   let cups, pea, phase, pt, swaps, cur, round, score, misses, t, picked, lift, streak, wager, decoy, pendingOffer;
   const slotX = (i, n) => Math.round(W * (i + .5) / n);
   const CY = () => Math.round(H * .58);
@@ -43,11 +41,10 @@ function make(api) {
   }
 
   return {
-    reset() { round = 0; score = 0; misses = 0; t = 0; streak = 0; wager = false; pendingOffer = false; feel.clear(); ready.reset(); newRound(); },
+    reset() { round = 0; score = 0; misses = 0; t = 0; streak = 0; wager = false; pendingOffer = false; feel.clear(); newRound(); pt += .65; },
     resize(w, h) { W = w; H = h; if (cups) cups.forEach(c => { c.x = slotX(c.slot, cups.length); c.y = CY(); }); },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
-      if (!ready.update(dt)) return;
       t += dt;
       if (phase === 'offer') { pt -= dt; if (pt <= 0) newRound(); return; }   // no answer = no wager
       const n = cups.length;
@@ -98,10 +95,8 @@ function make(api) {
         text(c, 'TAP TOP: DOUBLE OR 2 LIVES', W / 2, Math.round(H * .3) + 10, { align: 'center', color: K[1] });
         text(c, 'TAP BOTTOM: NO THANKS', W / 2, H - 16, { align: 'center', color: K[1] });
       }
-      ready.draw(c, W, H, { pixel: true });
     },
     down(x, y) {
-      ready.go();
       if (phase === 'offer') { wager = y < H / 2; if (wager) { notes('E5 G5 C6', { len: .06 }); haptic('success'); } newRound(); return; }
       if (phase !== 'pick') return;
       if (Math.abs(y - CY()) > 30) return;   // a guess must land on the table row, not the HUD or below it
@@ -113,7 +108,7 @@ function make(api) {
       else { streak = 0; misses += wager ? 2 : 1; feel.hurt(cups[best].x, CY() - 20); haptic('error'); sfx(130, .25, 'square', .04); }
       wager = false;
     },
-    key(k, d) { if (d) ready.go(); if (d && k >= '1' && k <= '5' && phase === 'pick') { const s = +k - 1, i = cups.findIndex(cp => cp.slot === s); if (i >= 0) this.down(cups[i].x, CY()); } },
+    key(k, d) { if (d && k >= '1' && k <= '5' && phase === 'pick') { const s = +k - 1, i = cups.findIndex(cp => cp.slot === s); if (i >= 0) this.down(cups[i].x, CY()); } },
   };
 }
 

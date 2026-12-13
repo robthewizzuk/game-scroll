@@ -3,6 +3,7 @@
 // slowly over a hole to drop in. No tilt? Hold and drag to tip the tray.
 import gs from '../gamescroll.js';
 const { Feel } = gs.effects;
+const { Ready } = gs.rounds;
 const { haptic, tilt, want } = gs.device;
 const { sfx, notes } = gs.sound;
 const { clamp, rnd } = gs.util;
@@ -11,23 +12,31 @@ let W = 360, H = 640;
 const COLS = ['#e63946', '#2a9d8f', '#f4a261'];
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    tiltAccel: [520, 150, 1200, 'how hard tilt/drag accelerates the marbles'],
+    dropSpeed: [170, 60, 400, 'fastest a marble can be moving to drop into a hole'],
+    firstTime: [45, 20, 90, 1, 'seconds for the first, peg-free tray'],
+    stepDown: [3, 0, 10, 'seconds less per later tray'],
+    minTime: [28, 10, 60, 1, 'fewest seconds a tray ever gets'],
+  });
   const feel = new Feel();
+  const ready = new Ready({ eat: false, text: 'Tilt or drag to start' });
   let marbles, holes, pegs, score, trays, time, tmax, t, drag, tx, ty, banner, ended;
   want('motion');
   const TR = () => ({ x: 20, y: 90, w: W - 40, h: H - 180 });
 
   function newTray() {
     trays++;
-    const tr = TR(), place = r => { for (let k = 0; k < 60; k++) { const p = { x: rnd(tr.x + r + 20, tr.x + tr.w - r - 20), y: rnd(tr.y + r + 20, tr.y + tr.h - r - 20) }; if ([...holes, ...marbles, ...pegs].every(o => Math.hypot(o.x - p.x, o.y - p.y) > 70)) return p; } return { x: tr.x + tr.w / 2, y: tr.y + tr.h / 2 }; };
+    const tr = TR(), place = r => { let best = null, bd = -1; for (let k = 0; k < 120; k++) { const p = { x: rnd(tr.x + r + 20, tr.x + tr.w - r - 20), y: rnd(tr.y + r + 20, tr.y + tr.h - r - 20) }; const md = Math.min(...[...holes, ...marbles, ...pegs].map(o => Math.hypot(o.x - p.x, o.y - p.y)), 1e9); if (md > 70) return p; if (md > bd) { bd = md; best = p; } } return best; };   // fallback: farthest spot tried, never the centre stacked on another piece
     holes = []; marbles = []; pegs = [];
     for (let i = 0; i < 3; i++) holes.push({ ...place(18), col: i, full: false });
-    for (let i = 0; i < Math.min(6, trays - 1); i++) pegs.push({ ...place(14), r: 12 });
+    for (let i = 0; i < Math.min(6, trays - 1); i++) pegs.push({ ...place(14), r: 12 });   // tray 1 is peg-free
     for (let i = 0; i < 3; i++) marbles.push({ ...place(13), vx: 0, vy: 0, col: i, in: false, fall: 0 });
-    tmax = time = 35;
+    tmax = time = Math.max(K.minTime, K.firstTime - (trays - 1) * K.stepDown);
   }
 
   return {
-    reset() { score = 0; trays = 0; t = 0; drag = null; tx = 0; ty = 0; banner = null; ended = false; holes = []; marbles = []; pegs = []; newTray(); feel.clear(); },
+    reset() { score = 0; trays = 0; t = 0; drag = null; tx = 0; ty = 0; banner = null; ended = false; holes = []; marbles = []; pegs = []; newTray(); feel.clear(); ready.reset(); },
     resize(w, h) {
       // folded or unfolded mid-round: everything on the tray keeps its place on the tray as the tray changes size
       const a = TR(); W = w; H = h; const b = TR();
@@ -35,6 +44,7 @@ function make(api) {
     },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
+      if (!ready.playing) { const tl = tilt(); if (tl && Math.hypot(tl.x, tl.y) > .18) ready.go(); if (!ready.update(dt)) return; } else ready.update(dt);
       t += dt;
       if (banner) { banner.l -= dt; if (banner.l <= 0) { const b = banner; banner = null; if (b.over) return api.over(); newTray(); } return; }
       time -= dt;
@@ -46,7 +56,7 @@ function make(api) {
       const tr = TR();
       for (const m of marbles) {
         if (m.in) { m.fall = Math.min(1, m.fall + dt * 4); continue; }
-        m.vx += gx * 520 * dt; m.vy += gy * 520 * dt; m.vx *= Math.pow(.5, dt); m.vy *= Math.pow(.5, dt);
+        m.vx += gx * K.tiltAccel * dt; m.vy += gy * K.tiltAccel * dt; m.vx *= Math.pow(.5, dt); m.vy *= Math.pow(.5, dt);
         m.x += m.vx * dt; m.y += m.vy * dt;
         if (m.x < tr.x + 13) { m.x = tr.x + 13; m.vx = Math.abs(m.vx) * .5; } if (m.x > tr.x + tr.w - 13) { m.x = tr.x + tr.w - 13; m.vx = -Math.abs(m.vx) * .5; }
         if (m.y < tr.y + 13) { m.y = tr.y + 13; m.vy = Math.abs(m.vy) * .5; } if (m.y > tr.y + tr.h - 13) { m.y = tr.y + tr.h - 13; m.vy = -Math.abs(m.vy) * .5; }
@@ -54,7 +64,7 @@ function make(api) {
         for (const h of holes) {
           if (h.full) continue;
           const d = Math.hypot(m.x - h.x, m.y - h.y), sp = Math.hypot(m.vx, m.vy);
-          if (d < 10 && sp < 170) {
+          if (d < 10 && sp < K.dropSpeed) {
             if (h.col === m.col) { m.in = true; m.x = h.x; m.y = h.y; h.full = true; notes(['C5', 'E5', 'G5'][marbles.filter(q => q.in).length - 1], { len: .08 }); haptic('medium'); feel.coin(h.x, h.y); }
             else { const a = Math.atan2(m.y - h.y, m.x - h.x) || 1; m.vx = Math.cos(a) * 260; m.vy = Math.sin(a) * 260; sfx(220, .08, 'square', .03); haptic('warning'); }
           } else if (d < 18) { m.vx += (h.x - m.x) * 3 * dt; m.vy += (h.y - m.y) * 3 * dt; }
@@ -66,6 +76,7 @@ function make(api) {
         const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
         if (d < 26 && d > 0) { const nx = dx / d, ny = dy / d, o = (26 - d) / 2; a.x -= nx * o; a.y -= ny * o; b.x += nx * o; b.y += ny * o; const rv = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny; if (rv < 0) { a.vx += rv * nx; a.vy += rv * ny; b.vx -= rv * nx; b.vy -= rv * ny; if (-rv > 60) { sfx(1400, .02, 'square', .02); haptic('tick'); } } }
       }
+      for (const m of marbles) if (!m.in) { m.x = clamp(m.x, tr.x + 13, tr.x + tr.w - 13); m.y = clamp(m.y, tr.y + 13, tr.y + tr.h - 13); }   // separation can push into a wall — re-clamp same frame
       if (marbles.every(m => m.in)) { const pts = 3 + Math.floor(time / 7); score += pts; api.score(score); feel.win(W / 2, H / 2); haptic('success'); banner = { txt: `Tray done! +${pts}`, l: 1.2 }; }
     },
     draw(c) {
@@ -73,7 +84,7 @@ function make(api) {
       const tr = TR();
       c.fillStyle = '#5d4037'; c.beginPath(); c.roundRect(tr.x - 10, tr.y - 10, tr.w + 20, tr.h + 20, 18); c.fill();
       c.fillStyle = '#d7a86e'; c.beginPath(); c.roundRect(tr.x, tr.y, tr.w, tr.h, 10); c.fill();
-      c.strokeStyle = '#c4935a'; c.lineWidth = 2; for (let y = tr.y + 20; y < tr.y + tr.h; y += 26) { c.beginPath(); c.moveTo(tr.x, y); c.bezierCurveTo(tr.x + tr.w * .3, y + 6, tr.x + tr.w * .6, y - 6, tr.x + tr.w, y + 3); c.stroke(); }
+      c.strokeStyle = '#c4935a'; c.lineWidth = 2; c.beginPath(); for (let y = tr.y + 20; y < tr.y + tr.h; y += 26) { c.moveTo(tr.x, y); c.bezierCurveTo(tr.x + tr.w * .3, y + 6, tr.x + tr.w * .6, y - 6, tr.x + tr.w, y + 3); } c.stroke();
       for (const h of holes) { c.fillStyle = '#2b1d14'; c.beginPath(); c.arc(h.x, h.y, 17, 0, 7); c.fill(); c.strokeStyle = COLS[h.col]; c.lineWidth = 4; c.beginPath(); c.arc(h.x, h.y, 20, 0, 7); c.stroke(); }
       for (const p of pegs) { c.fillStyle = '#6d4c41'; c.beginPath(); c.arc(p.x, p.y, p.r, 0, 7); c.fill(); c.fillStyle = '#8d6e63'; c.beginPath(); c.arc(p.x - 3, p.y - 3, p.r * .5, 0, 7); c.fill(); }
       feel.begin(c);
@@ -90,11 +101,12 @@ function make(api) {
       if (trays === 1 && t < 5) c.fillText('Tilt, or hold and drag, to roll', W / 2, H - 28);
       if (drag) { c.strokeStyle = '#ffffff60'; c.lineWidth = 3; c.beginPath(); c.moveTo(drag.x0, drag.y0); c.lineTo(drag.x, drag.y); c.stroke(); }
       if (banner) { c.fillStyle = '#000000b0'; c.fillRect(0, H * .45 - 34, W, 64); c.fillStyle = '#fff'; c.font = '800 24px Rubik, sans-serif'; c.fillText(banner.txt, W / 2, H * .45 + 6); }
+      ready.draw(c, W, H);
     },
-    down(x, y) { drag = { x0: x, y0: y, x, y }; },
+    down(x, y) { ready.go(); drag = { x0: x, y0: y, x, y }; },
     move(x, y, pr) { if (drag && pr) { drag.x = x; drag.y = y; } },
     up() { drag = null; },
-    key(k, d) { const v = d ? .8 : 0; if (k === 'ArrowLeft') tx = -v; if (k === 'ArrowRight') tx = v; if (k === 'ArrowUp') ty = -v; if (k === 'ArrowDown') ty = v; },
+    key(k, d) { if (d) ready.go(); const v = d ? .8 : 0; if (k === 'ArrowLeft') tx = -v; if (k === 'ArrowRight') tx = v; if (k === 'ArrowUp') ty = -v; if (k === 'ArrowDown') ty = v; },
   };
 }
 
@@ -105,7 +117,7 @@ export default {
   tag: 'Casual · Tilt',
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
-  goal: 25,
-  hint: 'Tilt the phone (or hold and drag) to roll all three marbles at once. Drop each slowly into the hole of its colour before time runs out.',
+  goal: 25, music: 'happy',
+  hint: 'Tilt the phone (or hold and drag) to roll all three marbles at once and drop each slowly into the hole of its colour before time runs out.',
   make,
 };

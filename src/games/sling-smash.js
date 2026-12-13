@@ -22,8 +22,6 @@ const { tweak } = gs;
 // blob crushes it bit by bit, by how far its weight goes over what that blob can bear.
 
 const W = 360, H = 640, GY = 560;                    // GY: the top of the ground
-let SW = W;                                          // the screen's width: a wider screen shows the same fort in the middle, sky and ground to the edges
-const OFF = () => (SW - W) / 2;
 const GW = 480, GH = 150;                            // the ground picture, wide and deep enough for the view zoomed out
 const mound = x => { const k = 1 - Math.min(1, Math.abs(x - SX) / 80); return GY - 24 * k * k * (3 - 2 * k); };   // the slingshot's mound
 const SX = 64, SY = GY - 104;                         // where the stone rests in the sling's pouch
@@ -61,6 +59,8 @@ const ORDER = ['pebble', 'boulder', 'bouncer', 'popper', 'puff'];   // a new kin
 const SHOT_R = Math.max(...ORDER.map(k => SHOT[k].r));   // the biggest shot's radius
 
 function make(api) {
+  let SW = W;                                          // the screen's width: a wider screen shows the same fort in the middle, sky and ground to the edges
+  const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false }), ready = new Ready({ eat: false, text: 'Drag back anywhere, then let go' });
   // Knobs: the numbers that set how it feels (node scripts/knobs.mjs sling-smash lists them).
   const K = tweak('Feel', {
@@ -434,7 +434,7 @@ function make(api) {
         const k = K.gust * (1 - d / R) * (.4 + .6 * ahead) * clamp(.8 / (t.mass + .2), .2, 2);
         t.push(ux * k, uy * k - k * .15); if (t.wob != null) t.wob = 1;
       }
-      f.vx *= .3; f.vy *= .3; f.used = true;
+      f.vx *= .3; f.vy *= .3;
       puffs.push({ x, y, ux, uy, t: 0 });
       sounds.gust(1); feel.juice.shake(1);
     }
@@ -889,7 +889,25 @@ function make(api) {
       if (!a || a.l < 8 || !loaded()) return;
       fire(a);
     },
-    key(k, down) { if (down && k === ' ' && loaded()) { ready.go(); fire({ dx: 62, dy: -52, l: 80 }); } },
+    key(k, down) {
+      if (!down || over) return;
+      if (k === ' ') {
+        if (flying && !flying.used) trick();
+        else if (loaded() && drag?.keyboard) {
+          const a = aim();
+          if (a && a.l >= 8) { drag = null; fire(a); }
+        }
+        return;
+      }
+      if (!loaded() || (drag && !drag.keyboard)) return;
+      const dx = k === 'ArrowRight' ? 5 : k === 'ArrowLeft' ? -5 : 0;
+      const dy = k === 'ArrowDown' ? 5 : k === 'ArrowUp' ? -5 : 0;
+      if (!dx && !dy) return;
+      ready.go();
+      drag ??= { x: SX, y: SY, cx: SX, cy: SY, keyboard: true };
+      drag.cx = clamp(drag.cx - dx, SX - K.pull, SX + K.pull);
+      drag.cy = clamp(drag.cy - dy, SY - K.pull, SY + K.pull);
+    },
     debug(c) { phys.debugDraw(c); },
   };
 }
@@ -898,6 +916,6 @@ function make(api) {
 export default {
   id: 'sling-smash', title: 'Sling Smash', tag: 'Casual · Physics', retro: false, w: W, h: H, maxW: 1400,
   tick: 60, music: 'silly', goal: 12,
-  hint: 'Drag back anywhere and let go to fling; tap mid-flight for the shot\'s trick. Bring the forts down on the grumpy blobs: anything heavy that lands on one squashes it.',
+  hint: 'Pull back and release to knock down the fort, then tap mid-flight to trigger a trick.',
   make,
 };

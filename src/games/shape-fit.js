@@ -14,7 +14,8 @@ const N = 6, COLS = [C16[2], C16[3], C16[5], C16[8], C16[9], C16[10], C16[7]];
 
 function make(api) {
   const feel = new Feel({ pixel: true });
-  let shape, pieces, drag, level, score, time, t, done, cs, bx, by;
+  const KN = gs.tweak('Feel', { clockBase: 25, clockPerPiece: 8 });
+  let shape, pieces, drag, level, score, time, t, done, cs, bx, by, ended;
 
   const norm = cells => { const mx = Math.min(...cells.map(c => c[0])), my = Math.min(...cells.map(c => c[1])); return cells.map(([x, y]) => [x - mx, y - my]); };
   const rot = cells => norm(cells.map(([x, y]) => [-y, x]));
@@ -24,6 +25,8 @@ function make(api) {
   function trayPos(i) { const n = pieces.length, col = i % 3, row = Math.floor(i / 3); const tw = (W - 8) / 3; return [Math.round(4 + col * tw + tw / 2), Math.round(by + cs * N + 14 + row * (cs * 2.2) + cs * 1.1)]; }
 
   function newShape() {
+    const prevShape = shape, prevPieces = pieces && pieces.map(q => ({ cells: q.cells.map(c => [...c]), col: q.col, at: null }));
+    let okAll = false;
     for (let tries = 0; tries < 200; tries++) {
       const grid = new Array(N * N).fill(-1), n = Math.min(5, 2 + Math.ceil(level / 2)); pieces = [];
       let ok = true;
@@ -44,11 +47,15 @@ function make(api) {
         pieces.push({ cells: shapeCells, col: COLS[p % COLS.length], at: null });
       }
       if (!ok) continue;
-      shape = grid.map(v => v >= 0);
+      shape = grid.map(v => v >= 0); okAll = true;
       break;
     }
+    if (!okAll) {   // never deal an unsolvable board: reuse the last good pair, or a fixed starter on level 1
+      if (prevShape) { shape = prevShape; pieces = prevPieces; }
+      else { shape = new Array(N * N).fill(false); for (const [fx, fy] of [[2, 2], [3, 2], [4, 2], [2, 3], [3, 4], [4, 4], [4, 3]]) shape[fy * N + fx] = true; pieces = [{ cells: [[0, 0], [1, 0], [2, 0], [0, 1]], col: COLS[0], at: null }, { cells: [[1, 0], [0, 1], [1, 1]], col: COLS[1], at: null }]; }
+    }
     pieces = shuffle(pieces);
-    time = 25 + pieces.length * 8 - Math.min(10, level); done = 0; drag = null;
+    time = KN.clockBase + pieces.length * KN.clockPerPiece - Math.min(10, level); done = 0; drag = null;
   }
   const fills = () => { const f = new Array(N * N).fill(null); for (const p of pieces) if (p.at) for (const [x, y] of p.cells) f[(p.at[1] + y) * N + p.at[0] + x] = p; return f; };
   const fits = (p, gx, gy) => { const f = fills(); return p.cells.every(([x, y]) => { const cx = gx + x, cy = gy + y; if (cx < 0 || cy < 0 || cx >= N || cy >= N) return false; const i = cy * N + cx; return shape[i] && (!f[i] || f[i] === p); }); };
@@ -56,13 +63,13 @@ function make(api) {
   function drawPiece(c, p, x, y, s) { for (const [cx, cy] of p.cells) { c.fillStyle = C16[0]; c.fillRect(x + cx * s, y + cy * s, s, s); c.fillStyle = p.col; c.fillRect(x + cx * s + 1, y + cy * s + 1, s - 2, s - 2); c.fillStyle = '#ffffff60'; c.fillRect(x + cx * s + 1, y + cy * s + 1, s - 2, 1); } }
 
   return {
-    reset() { level = 1; score = 0; t = 0; layout(); feel.clear(); newShape(); },
+    reset() { level = 1; score = 0; t = 0; ended = false; shape = null; pieces = null; layout(); feel.clear(); newShape(); },
     resize(w, h) { W = w; H = h; layout(); },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt;
       if (done) { done -= dt; if (done <= 0) { level++; newShape(); } return; }
-      time -= dt; if (time <= 0) { feel.lose(); api.over(); }
+      time -= dt; if (time <= 0 && !ended) { ended = true; feel.lose(); api.over(); }
     },
     draw(c) {
       c.fillStyle = C16[15]; c.fillRect(0, 0, W, H);
@@ -117,7 +124,7 @@ export default {
   tag: 'Color · Puzzle',
   retro: true, era: 'color', pal: 'teal',
   w: 160, h: 208, maxW: 220, maxH: 270,
-  goal: 30,
-  hint: 'Drag the pieces into the outline so it is filled exactly. Tap a piece to turn it. Fill it before the clock runs out.',
+  goal: 30, music: 'puzzle',
+  hint: 'Drag pieces to fill the outline exactly, tapping a piece to turn it, before the clock runs out.',
   make,
 };

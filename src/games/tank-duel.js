@@ -14,6 +14,7 @@ const { Dial } = gs.brains;
 const P = PAL.moss, W = 160, H = 160, G = 90, MAXP = 120;
 
 function make(api) {
+  const K = gs.tweak('Feel', { pull: [1.6, 1, 2.5, 'power per unit of drag'] });
   const dial = new Dial(api, { name: 'tank-duel', target: .75 });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
   let ground, me, foe, shell, turn, wind, score, aim, boom, wait, foeErr, t;
@@ -102,9 +103,9 @@ function make(api) {
       const myAng = aim ? Math.atan2(aim.dy, -aim.dx) : Math.PI / 4;
       tank(me.x, P[0], 1, myAng); tank(foe.x, P[1], -1, Math.PI * .75);
       if (aim && turn === 'me') {
-        const pow = clamp(Math.hypot(aim.dx, aim.dy) * 1.6, 20, MAXP);
+        const pow = clamp(Math.hypot(aim.dx, aim.dy) * K.pull, 20, MAXP);
         let x = me.x, y = gy(me.x) - 6, vx = Math.cos(myAng) * pow, vy = -Math.sin(myAng) * pow;
-        c.fillStyle = P[0]; for (let i = 0; i < 14; i++) { for (let k = 0; k < 4; k++) { vy += G * .015; x += vx * .015; y += vy * .015; } c.fillRect(Math.round(x), Math.round(y), 1, 1); }
+        c.fillStyle = P[0]; for (let i = 0; i < 14; i++) { for (let k = 0; k < 4; k++) { vx += wind * .015; vy += G * .015; x += vx * .015; y += vy * .015; } c.fillRect(Math.round(x), Math.round(y), 1, 1); }
         c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillText(`PWR ${Math.round(pow / MAXP * 100)}`, 4, 20);
       }
       if (shell) { c.fillStyle = P[0]; for (const [x, y] of shell.trail.slice(-12)) c.fillRect(Math.round(x), Math.round(y), 1, 1); c.fillRect(Math.round(shell.x) - 1, Math.round(shell.y) - 1, 3, 3); }
@@ -121,15 +122,15 @@ function make(api) {
       if (!aim) return; const a = aim; aim = null;
       if (Math.hypot(a.dx, a.dy) < 6 || turn !== 'me') return;
       // Slingshot: pull back and down-left to fire up-right.
-      const ang = Math.atan2(a.dy, -a.dx), pow = clamp(Math.hypot(a.dx, a.dy) * 1.6, 20, MAXP);
+      const ang = Math.atan2(a.dy, -a.dx), pow = clamp(Math.hypot(a.dx, a.dy) * K.pull, 20, MAXP);
       fire(me, ang, pow, 'me'); turn = 'flying';
     },
-    key(k, d) { if (d && k === ' ' && turn === 'me' && !shell) { fire(me, Math.PI / 4, rnd(70, 100), 'me'); turn = 'flying'; } },
   };
 }
 
 export default {
   id: 'tank-duel', title: 'Tank Duel', tag: 'Pocket · Strategy', retro: true, w: W, h: H, pal: 'moss', goal: 3,
-  hint: 'Drag back from your tank like a slingshot to aim, then let go to fire. Watch the wind. One hit on you ends the duel.',
+  music: 'tense',
+  hint: 'Drag back to aim with the wind and release to fire before the rival scores a hit.',
   make,
 };

@@ -15,7 +15,7 @@ const P = PAL.ice, W = 160, H = 160;   // P[0] darkest ... P[3] lightest
 
 function make(api) {
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
-  const ready = new Ready({ text: 'TAP TO START' });                   // the first card stays face down until the first tap
+  const ready = new Ready({ eat: false });
   const K = gs.tweak('Feel', {
     time: [4.4, 2, 8, 'seconds for the first cards'],
     fastest: [1.7, .8, 4, 'seconds a card gets when it is hardest'],
@@ -108,7 +108,7 @@ function make(api) {
         c.fillStyle = fly.ok ? P[2] : P[1]; c.fillRect(x, y, 100, 32);
         text(c, fly.ok ? 'RIGHT' : 'WRONG', x + 50, y + 12, { font: 'big', color: P[3], align: 'center' });
       }
-      if (!ready.waiting && (!fly || fly.t > .1)) {
+      if (!fly || fly.t > .1) {
         c.fillStyle = P[0]; c.fillRect(29, 67, 102, 34); c.fillStyle = P[3]; c.fillRect(30, 68, 100, 32);
         text(c, card.label, 80, 72, { font: 'big', color: P[0], align: 'center' });
         text(c, `= ${card.claim} ?`, 80, 86, { font: 'big', color: P[1], align: 'center' });
@@ -118,10 +118,9 @@ function make(api) {
       c.fillStyle = P[1]; c.fillRect(6, 112, 70, 40); c.fillRect(84, 112, 70, 40);
       text(c, 'YES', 41, 128, { font: 'big', color: P[3], align: 'center' }); text(c, 'NO', 119, 128, { font: 'big', color: P[3], align: 'center' });
       if (msg) { c.fillStyle = P[0]; c.fillRect(40, 101, 80, 10); text(c, msg.txt, 80, 104, { color: P[3], align: 'center' }); }
-      ready.draw(c, W, H, { pixel: true, color: P[0], y: 84 });
     },
-    down(x, y) { if (ready.go()) return; if (y >= 112) answer(x < 80); else feel.click(); },
-    key(k, d) { if (!d || ready.go()) return; if (k === 'ArrowLeft' || k === 'y') answer(true); if (k === 'ArrowRight' || k === 'n') answer(false); },
+    down(x, y) { if (y >= 112) { ready.go(); answer(x < 80); } else feel.click(); },
+    key(k, d) { if (!d) return; if (k === 'ArrowLeft' || k === 'y') { ready.go(); answer(true); } if (k === 'ArrowRight' || k === 'n') { ready.go(); answer(false); } },
   };
 }
 

@@ -9,10 +9,9 @@ const { sounds, notes, sfx } = gs.sound, { haptic } = gs.device, { clamp, rnd } 
 
 // Fluid height: the wall grows taller and the shadow scale with it, the lamp stays on the bottom edge. The match
 // test runs in shadow units (mask()), so the scale is only for reading the shape.
-const W = 360, CX = W / 2, WALL = { x: 20, y: 96, w: 320, h: 250 }, WC = { x: CX, y: 221 };
-let H = 640, WS = 35;
-const G = 28, CELL = 7 / G, NOTCH = Math.PI / 12, TH = .88;
-const SC = { x: CX, y: 482 }, SS = 30, CAM = { yaw: -.42, pitch: .32 };
+const W = 360, CX = W / 2;
+const G = 28, CELL = 7 / G, NOTCH = Math.PI / 12;
+const SS = 30, CAM = { yaw: -.42, pitch: .32 };
 const DIRS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const LIGHT = (() => { const l = [-.45, .65, .62], m = Math.hypot(...l); return l.map(v => v / m); })();
 
@@ -45,17 +44,17 @@ function mask(hs) {
   }
   return m;
 }
-function layout(h) {
-  const off = h - 640; H = h;
-  WALL.h = 250 + Math.round(off * .5); WC.y = WALL.y + WALL.h / 2; WS = 35 + off * .05; SC.y = 482 + Math.round(off * .75);
-}
 const iou = (a, b) => { let i = 0, u = 0; for (let k = 0; k < a.length; k++) { i += a[k] & b[k]; u += a[k] | b[k]; } return u ? i / u : 0; };
 const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
 
 function make(api) {
+  const KN = gs.tweak('Feel', { matchThresh: 0.88, startTime: 30, holdTime: 0.3 });
+  const WALL = { x: 20, y: 96, w: 320, h: 250 }, WC = { x: CX, y: 221 }, SC = { x: CX, y: 482 };
+  let H = 640, WS = 35;
+  function layout(h) { const off = h - 640; H = h; WALL.h = 250 + Math.round(off * .5); WC.y = WALL.y + WALL.h / 2; WS = 35 + off * .05; SC.y = 482 + Math.round(off * .75); }
   let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
   const OFF = () => (SW - W) / 2;
-  const feel = new Feel(), ready = new Ready();
+  const feel = new Feel(), ready = new Ready({ eat: false });
   let cubes, yaw, pitch, tYaw, tPitch, tHull, tMask, live, liveHull, match, hold, solved, time, phase, lockT, drag, snap, t, pop, dirty;
 
   function sculpt(n) {                                    // grow a polycube from one cube, then centre it
@@ -73,20 +72,22 @@ function make(api) {
   }
   function next() {
     const n = Math.min(7, 4 + (solved >> 1)), fine = solved >= 3, step = fine ? Math.PI / 4 : Math.PI / 2;
+    let okDeal = false;
     for (let tries = 0; tries < 40; tries++) {
       cubes = sculpt(n);
       tYaw = (Math.random() * 8 | 0) * step; tPitch = (Math.random() * 8 | 0) * step;
       tHull = shadows(cubes, tYaw, tPitch); tMask = mask(tHull);
       yaw = Math.round(rnd(0, 6.28) / NOTCH) * NOTCH; pitch = Math.round(rnd(-1.4, 1.4) / NOTCH) * NOTCH;
-      if (tMask.reduce((a, v) => a + v, 0) > 40 && iou(mask(shadows(cubes, yaw, pitch)), tMask) < .55) break;
+      if (tMask.reduce((a, v) => a + v, 0) > 40 && iou(mask(shadows(cubes, yaw, pitch)), tMask) < .55) { okDeal = true; break; }
     }
+    if (!okDeal) for (let k = 0; k < 24 && iou(mask(shadows(cubes, yaw, pitch)), tMask) >= .55; k++) yaw += NOTCH * 3;   // never deal an already-solved start
     phase = 'turn'; hold = 0; snap = null; dirty = true; pop = 0;
   }
   function refresh() { liveHull = shadows(cubes, yaw, pitch); live = mask(liveHull); match = iou(live, tMask); dirty = false; }
 
   return {
     resize(w, h) { SW = w; layout(h); },
-    reset() { solved = 0; time = 30; t = 0; drag = null; next(); refresh(); feel.clear(); ready.reset(); },
+    reset() { solved = 0; time = KN.startTime; t = 0; drag = null; next(); refresh(); feel.clear(); ready.reset(); },
     update(dt) {
       feel.update(dt); t += dt; pop = Math.min(1, pop + dt * 3);
       if (feel.frozen || !ready.update(dt)) return;
@@ -99,11 +100,11 @@ function make(api) {
         if (Math.abs(dy) + Math.abs(dp) < .002) { yaw = snap.yaw; pitch = snap.pitch; snap = null; }
       }
       if (dirty) refresh();
-      if (match >= TH) {
+      if (match >= KN.matchThresh) {
         hold += dt;
-        if (hold > .3) {
+        if (hold > KN.holdTime) {
           solved++; api.score(solved); phase = 'lock'; lockT = .9; drag = null; snap = null;
-          const add = Math.max(2, 9 - solved * .45); time = Math.min(30, time + add);
+          const add = Math.max(2, 9 - solved * .45); time = Math.min(KN.startTime, time + add);
           feel.coin(WC.x, WC.y, { color: '#ffd76a', text: `+${Math.round(add)}s` }); notes('E5 G5 C6', { len: .08 }); haptic('success');
           feel.juice.burst(WC.x, WC.y, { n: 26, speed: 180, life: .6, size: 3, color: ['#ffd76a', '#fff3c4'] });
         }
@@ -156,15 +157,15 @@ function make(api) {
       }
       feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       // HUD: time bar on the floor line, match ring under it
-      const sa = api.scoreArea(), ty = Math.max(70, sa.bottom + 12), k = clamp(time / 30, 0, 1);
+      const sa = api.scoreArea(), ty = Math.max(70, sa.bottom + 12), k = clamp(time / KN.startTime, 0, 1);
       c.fillStyle = '#ffffff22'; c.beginPath(); c.roundRect(24, ty, W - 48, 10, 5); c.fill();
       c.fillStyle = time < 5 && (t * 6 | 0) % 2 ? '#ff6a5a' : k < .3 ? '#ffb05a' : '#7fe0c0'; c.beginPath(); c.roundRect(24, ty, (W - 48) * k, 10, 5); c.fill();
-      c.textAlign = 'center'; c.font = '700 15px Rubik, sans-serif'; c.fillStyle = match >= TH ? '#ffd76a' : '#e8e2f4';
+      c.textAlign = 'center'; c.font = '700 15px Rubik, sans-serif'; c.fillStyle = match >= KN.matchThresh ? '#ffd76a' : '#e8e2f4';
       c.fillText(locked ? 'LOCKED!' : `shadow match ${Math.round(match * 100)}%`, CX, WALL.y + WALL.h + 26);
       ready.draw(c, W, H, { text: 'Drag to turn the cubes', y: H - 80, color: '#fff2c0' });
       c.restore();
     },
-    down(x, y) { x -= OFF(); if (ready.go()) return; if (phase === 'turn') { drag = { x, y }; snap = null; sounds.click(); } },
+    down(x, y) { x -= OFF(); ready.go(); if (phase === 'turn') { drag = { x, y }; snap = null; sounds.click(); } },
     move(x, y, pr) { x -= OFF();
       if (!pr || !drag || phase !== 'turn') return;
       const dx = x - drag.x, dy = y - drag.y; yaw += dx * .012; pitch += dy * .012; drag = { x, y }; dirty = true;
@@ -175,7 +176,7 @@ function make(api) {
       snap = { yaw: Math.round(yaw / NOTCH) * NOTCH, pitch: Math.round(pitch / NOTCH) * NOTCH }; haptic('light');
     },
     key(k, d) {
-      if (!d) return; if (ready.go() || phase !== 'turn') return;
+      if (!d) return; if (phase !== 'turn') return; ready.go();
       const base = snap || { yaw, pitch };
       if (k === 'ArrowLeft') snap = { yaw: base.yaw - NOTCH * 3, pitch: base.pitch }; if (k === 'ArrowRight') snap = { yaw: base.yaw + NOTCH * 3, pitch: base.pitch };
       if (k === 'ArrowUp') snap = { yaw: base.yaw, pitch: base.pitch - NOTCH * 3 }; if (k === 'ArrowDown') snap = { yaw: base.yaw, pitch: base.pitch + NOTCH * 3 };
@@ -187,7 +188,7 @@ function make(api) {
 export default {
   id: 'shadow-turn', title: 'Shadow Turn', tag: 'Casual · Spatial', retro: false, w: W, h: 640, maxH: 800, maxW: 1400, tick: 60, music: 'puzzle',
   goal: 8,
-  hint: 'Drag to turn the cubes until their shadow fills the glowing shape on the wall. Each match adds time; run out and it is over.',
+  hint: 'Drag to turn the cubes until their shadow fills the glowing shape, buying time with each match.',
   creator: 'Noctizzle',
   make,
 };

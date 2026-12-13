@@ -8,10 +8,12 @@ const { sfx, notes } = gs.sound;
 const { clamp } = gs.util;
 const { icon } = gs.icons;
 
-let W = 360, H = 640;
 const TAU = Math.PI * 2;
 
 function make(api) {
+  const K = gs.tweak('Feel', { duration: [45, 30, 90, 'round length in seconds'] });
+  let W = 360, H = 640;
+  const ready = new gs.rounds.Ready({ eat: false });
   const feel = new Feel();
   let y, vy, rot, spin, tuck, combo, score, falls, t, bounce, msg, ml, held, sag, flipsNow;
   const MATY = () => H - 150, G = 900;
@@ -20,10 +22,11 @@ function make(api) {
   function launch() { vy = Math.sqrt(2 * G * peak()); y = 0; rot = 0; flipsNow = 0; }
 
   return {
-    reset() { y = 0; vy = 0; rot = 0; spin = 0; tuck = 0; combo = 0; score = 0; falls = 0; t = 0; bounce = 0; msg = ''; ml = 0; held = false; sag = 0; flipsNow = 0; launch(); feel.clear(); },
+    reset() { ready.reset(); y = 0; vy = 0; rot = 0; spin = 0; tuck = 0; combo = 0; score = 0; falls = 0; t = 0; bounce = 0; msg = ''; ml = 0; held = false; sag = 0; flipsNow = 0; launch(); feel.clear(); },
     resize(w, h) { W = w; H = h; },
     update(dt) {
-      feel.update(dt); if (feel.frozen) return;
+      feel.update(dt); if (feel.frozen || !ready.update(dt)) return;
+      if (ready.since >= K.duration) return api.over();
       t += dt; if (ml > 0) ml -= dt; sag = Math.max(0, sag - dt * 3);
       tuck = clamp(tuck + (held ? 6 : -5) * dt, 0, 1);
       spin = tuck * 10 + (rot > 0 ? 1.4 : 0);
@@ -52,7 +55,7 @@ function make(api) {
       c.fillStyle = '#48cae4'; c.fillRect(0, H - 110, W, 110);
       feel.begin(c);
       // trampoline
-      const my = MATY(), dip = sag * 22 + (y < 0 ? 0 : 0);
+      const my = MATY(), dip = sag * 22;
       c.strokeStyle = '#023e8a'; c.lineWidth = 6; c.beginPath(); c.moveTo(W / 2 - 110, my + 40); c.lineTo(W / 2 - 100, my); c.moveTo(W / 2 + 110, my + 40); c.lineTo(W / 2 + 100, my); c.stroke();
       c.strokeStyle = '#03045e'; c.lineWidth = 5; c.beginPath(); c.moveTo(W / 2 - 100, my); c.quadraticCurveTo(W / 2, my + dip * 2, W / 2 + 100, my); c.stroke();
       // gymnast: rotates around her middle; tuck pulls arms and legs in
@@ -69,12 +72,14 @@ function make(api) {
       for (let i = 0; i < 3 - falls; i++) icon(c, 'star', 24 + i * 18, H - 30, 16, { color: '#03045e' });
       c.textAlign = 'right'; c.font = '600 14px Rubik, sans-serif'; c.fillText(combo ? `streak ${combo}` : '', W - 16, H - 24);
       c.textAlign = 'center';
+      c.fillStyle = '#03045e'; c.font = '700 16px Rubik, sans-serif';
+      c.fillText(Math.max(0, Math.ceil(K.duration - ready.since)) + 's', W / 2, H - 24);
       if (ml > 0) { c.fillStyle = '#ff006e'; c.font = '800 28px Rubik, sans-serif'; c.fillText(msg, W / 2, 110); }
       if (t < 5) { c.fillStyle = '#03045e'; c.font = '700 16px Rubik, sans-serif'; c.fillText('Hold to tuck and spin', W / 2, H - 70); c.font = '500 14px Rubik, sans-serif'; c.fillText('Let go to land on your feet', W / 2, H - 50); }
     },
-    down() { held = true; },
+    down() { ready.go(); held = true; },
     up() { held = false; },
-    key(k, d) { if (k === ' ' || k === 'ArrowDown') held = d; },
+    key(k, d) { if (k === ' ' || k === 'ArrowDown') { if (d) ready.go(); held = d; } },
   };
 }
 
@@ -86,6 +91,7 @@ export default {
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 30,
-  hint: 'Hold to tuck and spin, let go to open out. Land feet first to score your flips; clean landings bounce higher. Three bad landings and it is over.',
+  music: 'happy',
+  hint: 'Hold to spin, then release to land feet first and chain flips before time runs out.',
   make,
 };

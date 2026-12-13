@@ -4,7 +4,8 @@
 // A field that dries right out is lost; lose three and the season is over.
 import gs from '../gamescroll.js';
 const { Feel } = gs.effects, { Ready } = gs.rounds, { sounds } = gs.sound, { haptic } = gs.device;
-const { clamp, rnd } = gs.util, { mix } = gs.tick;
+const { clamp, rnd, flickTracker } = gs.util, { mix } = gs.tick;
+const PUFFS = [[-.6, .15, .5], [.6, .15, .5], [-.25, -.25, .6], [.3, -.2, .55], [0, .15, .65]], FLOWERS = ['#ff8a3d', '#ffd23f', '#ff5d73', '#c58bff'];
 
 // fluid height: the fields sit on the bottom; the clouds' band moves down by half the extra height so the
 // sky grows evenly above and below it (rain falls straight down, so height doesn't change the difficulty).
@@ -12,9 +13,10 @@ const W = 360, NF = 4, FW = W / NF, RAIN_AT = 3, STORM_AT = 6;
 const rad = s => 16 + Math.min(s, 8) * 7;
 
 function make(api) {
+  const K = gs.tweak('Feel', { dryRate: [.028, .005, .1, 'how fast fields dry per second'], dryRamp: [.0007, 0, .005, 'extra drying per second played'], spawnMin: [1.1, .4, 3, 'fastest cloud spawn gap in seconds'], spawnStart: [2.6, 0.5, 5, 'starting cloud spawn gap'], rainShrink: [.3, .05, 1, 'rain cloud shrink per second'], stormShrink: [.12, .02, .5, 'storm shrink per second'], zapDmg: [.3, 0, 1, 'field water lost per zap'], zapEvery: [2.2, .5, 5, 'seconds between storm zaps'] });
   let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
   const XO = () => (SW - W) / 2;
-  const feel = new Feel(), ready = new Ready({ text: 'Tap to start the season' });
+  const feel = new Feel(), ready = new Ready({ eat: false }), flick = flickTracker();
   let H = 640, SOIL = H - 80, OFF = 0;
   let clouds, fields, held, t, spawn, harvest, lost, bolts, nextId, tip;
 
@@ -51,8 +53,8 @@ function make(api) {
       for (const cl of clouds) { cl.px = cl.x; cl.py = cl.y; }
       if (!ready.update(dt)) return;
       t += dt; spawn -= dt; tip = Math.max(0, tip - dt / 8);
-      if (spawn <= 0) { spawn = Math.max(1.1, 2.6 - t * .012); addCloud(Math.random() < .5 ? -1 : 1, Math.random() < .22 ? 2 : 1); }
-      const dry = .028 + t * .0007;
+      if (spawn <= 0) { spawn = Math.max(K.spawnMin, K.spawnStart - t * .012); addCloud(Math.random() < .5 ? -1 : 1, Math.random() < .22 ? 2 : 1); }
+      const dry = K.dryRate + t * K.dryRamp;
       for (const f of fields) { f.wet = 0; f.scorch = Math.max(0, f.scorch - dt); }
       for (const cl of [...clouds]) {
         cl.bob += dt; cl.squash = Math.max(0, cl.squash - dt * 2.5);
@@ -61,7 +63,7 @@ function make(api) {
         if (cl.size >= STORM_AT && !cl.storm) { cl.storm = 1; cl.zap = 1.5; sounds.thunder(.8); haptic('warning'); if (held && held.cl === cl) held = null; }
         if (cl.storm && cl.size < STORM_AT) cl.storm = 0;
         if (cl.rain) {
-          cl.size -= (cl.storm ? .12 : .3) * dt;
+          cl.size -= (cl.storm ? K.stormShrink : K.rainShrink) * dt;
           const f = fieldAt(cl.x);
           if (!f.lost) { f.water = Math.min(1, f.water + (.15 + .03 * cl.size) * dt); f.wet = 1; }
           if (cl.size < 1) { remove(cl); feel.coin(cl.x, cl.y, { color: '#cfe3ff', text: 'poof' }); continue; }
@@ -69,10 +71,10 @@ function make(api) {
         if (cl.storm) {
           cl.zap -= dt;
           if (cl.zap <= 0) {
-            cl.zap = 2.2; const f = fieldAt(cl.x);
+            cl.zap = K.zapEvery; const f = fieldAt(cl.x);
             const pts = [[cl.x, cl.y + rad(cl.size) * .5]]; for (let y = cl.y + 40; y < SOIL; y += 30) pts.push([cl.x + rnd(-18, 18), y]); pts.push([f.i * FW + FW / 2, SOIL - 6]);
             bolts.push({ pts, life: .3 });
-            if (!f.lost) { f.water = Math.max(0, f.water - .3); f.scorch = 1.6; }
+            if (!f.lost) { f.water = Math.max(0, f.water - K.zapDmg); f.scorch = 1.6; }
             feel.hit(f.i * FW + FW / 2, SOIL - 10, { color: '#ffe066', power: .8 }); sounds.thunder(1.2); haptic('heavy');
           }
         }
@@ -118,7 +120,7 @@ function make(api) {
           c.fillStyle = leaf;
           c.beginPath(); c.ellipse(px - 6, SOIL - hgt * .5, 6, 3, -.5 + droop, 0, 7); c.fill();
           c.beginPath(); c.ellipse(px + 6, SOIL - hgt * .6, 6, 3, .5 + droop, 0, 7); c.fill();
-          if (!f.lost && w > .55 && f.scorch <= 0) { c.fillStyle = ['#ff8a3d', '#ffd23f', '#ff5d73', '#c58bff'][(f.i + k) % 4]; c.beginPath(); c.arc(px + droop * 12, SOIL - hgt, 5, 0, 7); c.fill(); }
+          if (!f.lost && w > .55 && f.scorch <= 0) { c.fillStyle = FLOWERS[(f.i + k) % 4]; c.beginPath(); c.arc(px + droop * 12, SOIL - hgt, 5, 0, 7); c.fill(); }
         }
         // thirst meter
         const warn = !f.lost && w < .25 && (t * 4 | 0) % 2;
@@ -142,7 +144,7 @@ function make(api) {
         c.save(); c.translate(x, y); c.scale(s, 2 - s);
         if (XO() > 0) c.globalAlpha = Math.max(0, Math.min(1, 1 - (Math.max(-x, x - W, 0) - r * .3) / (r + 30)));   // wide screens: clouds fade in and out beyond the fields
         if (held && held.cl === cl) { c.fillStyle = '#ffffff44'; c.beginPath(); c.arc(0, 0, r + 12, 0, 7); c.fill(); }
-        const puffs = [[-.6, .15, .5], [.6, .15, .5], [-.25, -.25, .6], [.3, -.2, .55], [0, .15, .65]];
+        const puffs = PUFFS;
         c.fillStyle = under; for (const [px, py, pr] of puffs) { c.beginPath(); c.arc(px * r, py * r + 4, pr * r, 0, 7); c.fill(); }
         c.fillStyle = body; for (const [px, py, pr] of puffs) { c.beginPath(); c.arc(px * r, py * r, pr * r, 0, 7); c.fill(); }
         // face
@@ -164,40 +166,39 @@ function make(api) {
       feel.end(c, SW, H); c.save(); c.translate(XO(), 0);
       // HUD: fields left, top-left, clear of the app's score badge
       c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.font = '700 15px Rubik, sans-serif';
-      for (let i = 0; i < 3; i++) { c.fillStyle = i < lost ? '#c0703a' : '#4cb04a'; c.beginPath(); c.ellipse(22 + i * 22, 28, 7, 10, .4, 0, 7); c.fill(); }
-      if (tip > 0 && ready.playing) {
+      { const sa = api.scoreArea(), ly = sa && sa.x < 90 ? Math.ceil(sa.bottom) + 14 : 28; for (let i = 0; i < 3; i++) { c.fillStyle = i < lost ? '#c0703a' : '#4cb04a'; c.beginPath(); c.ellipse(22 + i * 22, ly, 7, 10, .4, 0, 7); c.fill(); } }
+      if (tip > 0) {
         const y = Math.round(api.scoreArea().bottom + 70);
         c.globalAlpha = Math.min(1, tip * 3); c.textAlign = 'center'; c.font = '700 16px Rubik, sans-serif';
         c.fillStyle = '#ffffffcc'; c.fillRect(30, y - 20, W - 60, 46);
         c.fillStyle = '#2b4a6f'; c.fillText('Drag clouds together: 3+ rains.', W / 2, y); c.fillText('Tap a storm (6+) to split it!', W / 2, y + 20);
         c.globalAlpha = 1;
       }
-      ready.draw(c, W, H, { color: '#2b4a6f', shadow: '#ffffffa0', y: SOIL - 90 });
       c.restore();
     },
     down(x, y, id) { x -= XO();
       if (!clouds) return;
-      if (ready.go()) return;
       let best = null, bd = 1e9;
       for (const cl of clouds) { const d = Math.hypot(cl.x - x, cl.y - y); if (d < rad(cl.size) + 14 && d < bd) { bd = d; best = cl; } }
       if (!best) return;
+      ready.go();
       if (best.storm) { split(best); return; }
-      held = { cl: best, id, dx: best.x - x, dy: best.y - y }; best.squash = .5; sounds.pop(1.2); haptic('light');
+      held = { cl: best, id, dx: best.x - x, dy: best.y - y }; best.squash = .5; flick.start(x, y); sounds.pop(1.2); haptic('light');
     },
     move(x, y, pressed, id) { x -= XO();
       if (!held || held.id !== id) return;
-      const cl = held.cl;
+      const cl = held.cl; flick.add(x, y);
       cl.x = clamp(x + held.dx, 10, W - 10); cl.y = clamp(y + held.dy, 90, SOIL - 130);
-      for (const o of clouds) {
+      for (const o of [...clouds]) {
         if (o === cl || o.storm) continue;
         if (Math.hypot(o.x - cl.x, o.y - cl.y) < (rad(o.size) + rad(cl.size)) * .62) {
           cl.size += o.size; cl.squash = 1; remove(o);
           feel.coin(cl.x, cl.y - rad(cl.size), { color: '#9fd0ff', text: String(Math.ceil(cl.size - .05)), pitch: .8 + cl.size * .08 });
-          sounds.squish(1 + cl.size * .05);
+          sounds.squish(1 + cl.size * .05); break;   // one merge per move event — keeps squash/sound feedback incremental
         }
       }
     },
-    up(x, y, id) { x -= XO(); if (held && held.id === id) held = null; },
+    up(x, y, id) { x -= XO(); if (held && held.id === id) { const v = flick.velocity(); held.cl.push = clamp(v.vx * .6, -260, 260); held = null; } },
     key(k, d) { if (d && k === ' ' && clouds) ready.go(); },
   };
 }

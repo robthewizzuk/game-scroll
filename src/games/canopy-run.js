@@ -56,7 +56,18 @@ function looks() {
   // fern frond card with alpha
   const fc = document.createElement('canvas'); fc.width = 128; fc.height = 256; const fx = fc.getContext('2d');
   fx.strokeStyle = '#2a4a18'; fx.lineWidth = 3; fx.beginPath(); fx.moveTo(64, 256); fx.quadraticCurveTo(70, 120, 60, 6); fx.stroke();
-  for (let y = 20; y < 246; y += 9) { const w = 50 * Math.sin((y / 256) * Math.PI) + 6, c = y % 18 ? '#3e7a2a' : '#4a8a32'; fx.fillStyle = c; for (const sd of [-1, 1]) { fx.beginPath(); fx.moveTo(64, y); fx.quadraticCurveTo(64 + sd * w * .6, y - 10, 64 + sd * w, y - 2); fx.quadraticCurveTo(64 + sd * w * .5, y + 4, 64, y + 6); fx.fill(); } }
+  // More widely spaced leaflets keep the gaps legible at phone scale.
+  for (let y = 20; y < 244; y += 16) {
+    const w = 54 * Math.sin((y / 256) * Math.PI) + 5;
+    for (const side of [-1, 1]) {
+      const grad = fx.createLinearGradient(64, y, 64 + side * w, y - 28);
+      grad.addColorStop(0, '#245738'); grad.addColorStop(.55, side < 0 ? '#54882d' : '#689d38'); grad.addColorStop(1, '#bbd95e');
+      fx.fillStyle = grad; fx.beginPath(); fx.moveTo(64, y);
+      fx.quadraticCurveTo(64 + side * w * .6, y - 24, 64 + side * w, y - 25);
+      fx.quadraticCurveTo(64 + side * w * .5, y + 5, 64, y + 12); fx.fill();
+    }
+  }
+  fx.fillStyle = '#91b856'; fx.fillRect(62, 8, 4, 248);
   const fern = new CanvasTexture(fc); fern.colorSpace = SRGBColorSpace;
   const lc = document.createElement('canvas'); lc.width = lc.height = 64; const lx = lc.getContext('2d'), lg = lx.createLinearGradient(0, 0, 0, 64);
   lg.addColorStop(0, '#fff'); lg.addColorStop(1, '#000'); lx.fillStyle = lg; lx.fillRect(0, 0, 64, 64);
@@ -194,7 +205,7 @@ function make(api) {
     v = new HDView({ bg: '#33503e', fog: .022, env: .25, sky: '#b8d8f0', ground: '#2a3418', amb: .35, fov: 46 });
     v.exposure = .95; v.bloom = .6;
     // sun through the canopy: light beams in the humid air between the trunks (high and ultra), and a film finish
-    v.beams = { density: .03, strength: .8, glow: .6 }; v.film = { halation: .3, grain: 1.3, fringe: .015 };
+    v.beams = { density: .03, strength: .8, glow: .6 }; v.film = { halation: .3, grain: .55, fringe: .007 };
     sunL = sun('#ffe4b0', 4.6, 14, [-.55, 1, .5]); v.scene.add(sunL, sunL.target); v.onTier(T => sunL.setTier(T));
     const gr = P(G.plane, m.ground, { sx: 200, sy: 200, rx: -Math.PI / 2, cast: false }); v.scene.add(gr); v.ground = gr;
     add = new Particles(v, { max: 360, additive: true }); smoke = new Particles(v, { max: 140, additive: false }); dust = new Particles(v, { max: 120, additive: true });
@@ -233,9 +244,19 @@ function make(api) {
     for (let x = -40; x < W + 40; x += 24) all.push({ x: x + rnd(-6, 6), y: rnd(-50, -10), s: rnd(1.3, 1.8), wall: true });
     const ferns = [];
     const fernN = Math.min(1600, (L / 6 | 0) * 3);
-    for (let i = 0; i < fernN; i++) ferns.push({ x: Math.random() < .7 ? rnd(-10, W + 10) : rnd(-40, W + 40), y: rnd(-40, L + 40), s: rnd(.6, 1.4), a: Math.random() * 3 });
+    for (let i = 0; i < fernN; i++) {
+      const x = Math.random() < .7 ? rnd(-10, W + 10) : rnd(-40, W + 40), y = rnd(-40, L + 40);
+      // Leave a winding strip of forest floor clear through the understory.
+      const trail = W * .5 + Math.sin((L - y) * .017) * 24;
+      if (Math.abs(x - trail) < 18 || Math.hypot(x - p.x, y - p.y) < 22) continue;
+      ferns.push({ x, y, s: rnd(.48, 1.2), a: Math.random() * 3 });
+    }
     // Instanced in 25 m strips along the map, so strips off screen are skipped (frustum culling)
-    const fernGeo = new PlaneGeometry(1, 1); fernGeo.translate(0, .5, 0); const FR = 5, TOP = 7;   // a fern = 5 fronds fanned out, a palm top = 7 big ones
+    const fernGeo = new PlaneGeometry(1, 1, 1, 3); fernGeo.translate(0, .5, 0);
+    const fronds = fernGeo.attributes.position;
+    for (let i = 0; i < fronds.count; i++) fronds.setZ(i, .32 * fronds.getY(i) ** 2);
+    fernGeo.computeVertexNormals();
+    const FR = 5, TOP = 7;   // a fern = 5 fronds fanned out, a palm top = 7 big ones
     const CH = 250;
     for (let y0 = -100; y0 < L + 150; y0 += CH) {
       const tr = all.filter(o => o.y >= y0 && o.y < y0 + CH), fe = ferns.filter(o => o.y >= y0 && o.y < y0 + CH);
@@ -378,7 +399,19 @@ function make(api) {
         if (d < 135) f.alert = 3; else f.alert = Math.max(0, f.alert - dt);
         let mv = 0;
         if (f.kind !== 'turret') {
-          if (f.alert > 0) { const a = Math.atan2(tg.y - f.y, tg.x - f.x), want = d > 80 ? 1 : d < 50 ? -1 : 0, sp = f.kind === 'hauler' ? 18 : 30; f.x += Math.cos(a) * sp * want * dt; f.y += Math.sin(a) * sp * want * dt; mv = Math.abs(want) * sp; }
+          if (f.alert > 0) {
+            let a = Math.atan2(tg.y - f.y, tg.x - f.x);
+            const want = d > 80 ? 1 : d < 50 ? -1 : 0, sp = f.kind === 'hauler' ? 18 : 30;
+            if (want < 0) a += Math.PI;
+            if (want && blocked(f.x + Math.cos(a) * 9, f.y + Math.sin(a) * 9, 6)) {
+              // Follow the trunk around instead of walking in place against it.
+              a += f.dir * 1.35;
+              if (blocked(f.x + Math.cos(a) * 8, f.y + Math.sin(a) * 8, 5)) {
+                a -= f.dir * 2.7; f.dir *= -1;
+              }
+            }
+            mv = Math.abs(want) * sp; f.x += Math.cos(a) * mv * dt; f.y += Math.sin(a) * mv * dt;
+          }
           else { f.x += f.dir * 16 * dt; mv = 16; if (f.x < 16 || f.x > W - 16 || blocked(f.x + f.dir * 6, f.y, 5)) f.dir *= -1; }
           push(f, 6);
         }

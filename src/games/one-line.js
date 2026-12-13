@@ -7,20 +7,27 @@ const { C16 } = gs.palettes;
 const { text } = gs.pixel;
 const { haptic } = gs.device;
 const { sfx, notes } = gs.sound;
+const { Ready } = gs.rounds;
 
 let W = 160, H = 176;
 const GX = 4, GY = 4;
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    startTime: [60, 20, 120, 1, 'seconds on the clock at the start'],
+    bonusTime: [8, 0, 20, 1, 'seconds added per finished shape'],
+    maxEdges: [16, 6, 24, 1, 'most lines in a shape'],
+  });
   const feel = new Feel({ pixel: true });
-  let edges, used, path, level, score, time, t, done, finger;
-  const geo = () => { const s = Math.floor(Math.min((W - 24) / (GX - 1), (H - 50) / (GY - 1))), x = Math.round((W - s * (GX - 1)) / 2), y = Math.round(26 + (H - 40 - s * (GY - 1)) / 2); return { s, x, y }; };
-  const pos = i => { const { s, x, y } = geo(); return [x + (i % GX) * s, y + (i / GX | 0) * s]; };
+  const ready = new Ready({ eat: false, text: 'DRAG FROM A DOT' });
+  let edges, used, path, level, score, time, t, done, finger, degs = [], pts = null;
+  const calcPts = () => { const s = Math.floor(Math.min((W - 24) / (GX - 1), (H - 50) / (GY - 1))), x = Math.round((W - s * (GX - 1)) / 2), y = Math.round(26 + (H - 40 - s * (GY - 1)) / 2); pts = []; for (let i = 0; i < GX * GY; i++) pts.push([x + (i % GX) * s, y + (i / GX | 0) * s]); };
+  const pos = i => { if (!pts) calcPts(); return pts[i]; };
   const ek = (a, b) => a < b ? a + '-' + b : b + '-' + a;
 
   function newShape() {
     // a random walk over the dot grid (moves to any of the 8 neighbours) is always drawable in one go
-    const want = Math.min(16, 5 + level);
+    const want = Math.min(K.maxEdges, 5 + level);
     for (let tries = 0; tries < 200; tries++) {
       edges = new Map(); let cur = Math.random() * GX * GY | 0, stuck = 0;
       while (edges.size < want && stuck < 50) {
@@ -35,15 +42,17 @@ function make(api) {
       if (edges.size >= want) break;
     }
     used = new Set(); path = []; done = 0;
+    degs = new Array(GX * GY).fill(0); for (const [a, b] of edges.values()) { degs[a]++; degs[b]++; }
   }
-  const degree = i => [...edges.values()].filter(([a, b]) => a === i || b === i).length;
+  const degree = i => degs[i] || 0;
   const dotAt = (x, y) => { for (let i = 0; i < GX * GY; i++) { const [px, py] = pos(i); if (Math.hypot(px - x, py - y) < 11 && degree(i) > 0) return i; } return -1; };
 
   return {
-    reset() { level = 1; score = 0; time = 60; t = 0; finger = null; feel.clear(); newShape(); },
-    resize(w, h) { W = w; H = h; },
+    reset() { level = 1; score = 0; time = K.startTime; t = 0; finger = null; feel.clear(); ready.reset(); newShape(); },
+    resize(w, h) { W = w; H = h; pts = null; },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
+      if (!ready.update(dt)) return;
       t += dt;
       if (done) { done -= dt; if (done <= 0) { level++; newShape(); } return; }
       time -= dt;
@@ -68,24 +77,34 @@ function make(api) {
       text(c, `${Math.max(0, Math.ceil(time))}S`, W - 4, 4, { color: time < 10 ? C16[2] : C16[4], align: 'right' });
       if (done) text(c, 'ONE LINE!', W / 2, H - 14, { font: 'big', align: 'center', color: C16[4] });
       else if (level <= 2 && t < 6) text(c, 'PINK DOTS: START OR END', W / 2, H - 10, { align: 'center', color: C16[10] });
+      ready.draw(c, W, H, { pixel: true, y: 18 });
     },
     down(x, y) {
       if (done) return;
-      used = new Set(); path = [];
-      const i = dotAt(x, y); if (i >= 0) { path = [i]; finger = [x, y]; sfx(500, .03, 'square', .02); haptic('tick'); }
+      const i = dotAt(x, y); if (i < 0) return;
+      ready.go();
+      used = new Set(); path = [i]; finger = [x, y]; sfx(500, .03, 'square', .02); haptic('tick');
     },
     move(x, y, p) {
       if (!p || done || !path.length) return;
+      const prev = finger || [x, y];
       finger = [x, y];
-      const i = dotAt(x, y), cur = path[path.length - 1];
-      if (i < 0 || i === cur) return;
-      const k = ek(cur, i);
-      if (!edges.has(k)) return;
-      if (used.has(k)) { haptic('warning'); return; }
-      used.add(k); path.push(i); sfx(500 + used.size * 40, .04, 'square', .03); haptic('light');
-      if (used.size === edges.size) {
-        const pts = 2 + Math.floor(edges.size / 3); score += pts; api.score(score); time += 8; done = 1.2;
-        notes('C5 E5 G5 C6', { len: .06 }); feel.win(W / 2, H / 2); haptic('success'); finger = null;
+      // step along the segment so a fast drag cannot jump over a dot
+      const dist = Math.hypot(x - prev[0], y - prev[1]), steps = Math.max(1, Math.ceil(dist / 5));
+      for (let s = 1; s <= steps; s++) {
+        if (done) break;
+        const i = dotAt(prev[0] + (x - prev[0]) * s / steps, prev[1] + (y - prev[1]) * s / steps), cur = path[path.length - 1];
+        if (i < 0 || i === cur) continue;
+        // backtrack: dragging onto the previous dot undoes the last edge
+        if (path.length >= 2 && i === path[path.length - 2]) { used.delete(ek(cur, i)); path.pop(); sfx(380, .03, 'square', .02); haptic('tick'); continue; }
+        const k = ek(cur, i);
+        if (!edges.has(k)) continue;
+        if (used.has(k)) { haptic('warning'); continue; }
+        used.add(k); path.push(i); sfx(500 + used.size * 40, .04, 'square', .03); haptic('light');
+        if (used.size === edges.size) {
+          const pts2 = 2 + Math.floor(edges.size / 3); score += pts2; api.score(score); time += K.bonusTime; done = 1.2;
+          notes('C5 E5 G5 C6', { len: .06 }); feel.win(W / 2, H / 2); haptic('success'); finger = null;
+        }
       }
     },
     up() {
@@ -103,7 +122,7 @@ export default {
   tag: 'Color · Puzzle',
   retro: true, era: 'color', pal: 'berry',
   w: 160, h: 176, maxW: 220, maxH: 240,
-  goal: 30,
+  goal: 30, music: 'puzzle',
   hint: 'Drag from dot to dot to trace every line in one stroke without going over any line twice. Start on a pink dot if there is one.',
   make,
 };

@@ -4,6 +4,8 @@ const { haptic } = gs.device;
 const { clamp, rnd } = gs.util;
 const { PAL } = gs.palettes;
 const { Feel } = gs.effects;
+const { Ready } = gs.rounds;
+const { text } = gs.pixel;
 
 // Drag the dog around the field. Sheep run away from it, so circle behind them and drive the
 // flock through the gate into the pen. Clear the field for more time and a bigger flock.
@@ -11,28 +13,30 @@ const P = PAL.moss, W = 160, H = 160, PEN = { x: 112, y: 6, w: 42, h: 40 }, GATE
 
 function make(api) {
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
-  let dog, sheep, time, score, t, target, level, started;
+  const ready = new Ready({ eat: false });
+  const KN = gs.tweak('Feel', { fleeRadius: 34, dogSpeed: 90, sheepSpeed: 55, startTime: 40 });
+  let dog, sheep, time, score, t, target, level, ended;
   function field() {
     sheep = []; const n = Math.min(10, 3 + level);
     for (let i = 0; i < n; i++) sheep.push({ x: rnd(20, 100), y: rnd(70, 140), vx: 0, vy: 0, in: false, ph: rnd(0, 6), bleat: 0 });
   }
   const inPen = s => s.x > PEN.x + 2 && s.x < PEN.x + PEN.w - 2 && s.y > PEN.y + 2 && s.y < PEN.y + PEN.h - 2;
   const self = {
-    get _s() { return { sheep, dog }; },
-    reset() { dog = { x: 30, y: 40 }; target = null; time = 40; score = 0; t = 0; level = 0; started = false; feel.clear(); field(); },
+    reset() { dog = { x: 30, y: 40 }; target = null; time = KN.startTime; score = 0; t = 0; level = 0; ended = false; feel.clear(); ready.reset(); field(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
-      feel.update(dt); t += dt; if (started) time -= dt;   // the clock waits for the first drag
-      if (time <= 0) { haptic('success'); return api.over(); }
-      if (target) { const dx = target.x - dog.x, dy = target.y - dog.y, d = Math.hypot(dx, dy), sp = Math.min(d, 90 * dt); if (d > .5) { dog.x += dx / d * sp; dog.y += dy / d * sp; } }
+      feel.update(dt); if (!ready.update(dt)) return;   // the clock waits for the first drag
+      t += dt; time -= dt;
+      if (time <= 0) { if (!ended) { ended = true; haptic('error'); api.over(); } return; }
+      if (target) { const dx = target.x - dog.x, dy = target.y - dog.y, d = Math.hypot(dx, dy), sp = Math.min(d, KN.dogSpeed * dt); if (d > .5) { const nx = clamp(dog.x + dx / d * sp, 4, W - 4), ny = clamp(dog.y + dy / d * sp, 14, H - 4), inP = (x, y) => x > PEN.x && x < PEN.x + PEN.w && y > PEN.y && y < PEN.y + PEN.h; if (!inP(nx, dog.y)) dog.x = nx; if (!inP(dog.x, ny)) dog.y = ny; } }
       for (const s of sheep) {
         s.ph += dt; s.bleat -= dt;
         let ax = Math.cos(s.ph * .7) * 6, ay = Math.sin(s.ph * .9) * 6;
         const dx = s.x - dog.x, dy = s.y - dog.y, d = Math.hypot(dx, dy);
-        if (d < 34 && d > 0) { const f = (34 - d) * 9; ax += dx / d * f; ay += dy / d * f; if (s.bleat <= 0 && d < 16) { s.bleat = 1.5; sfx(rnd(500, 700), .1, 'square', .02, -100); } }
+        if (d < KN.fleeRadius && d > 0) { const f = (KN.fleeRadius - d) * 9; ax += dx / d * f; ay += dy / d * f; if (s.bleat <= 0 && d < 16) { s.bleat = 1.5; sfx(rnd(500, 700), .1, 'square', .02, -100); } }
         for (const o of sheep) { if (o === s) continue; const ox = s.x - o.x, oy = s.y - o.y, od = Math.hypot(ox, oy); if (od < 7 && od > 0) { ax += ox / od * 60; ay += oy / od * 60; } else if (od < 30) { ax -= ox * .4; ay -= oy * .4; } }
         s.vx = (s.vx + ax * dt) * Math.pow(.15, dt); s.vy = (s.vy + ay * dt) * Math.pow(.15, dt);
-        const sp = Math.hypot(s.vx, s.vy); if (sp > 55) { s.vx *= 55 / sp; s.vy *= 55 / sp; }
+        const sp = Math.hypot(s.vx, s.vy); if (sp > KN.sheepSpeed) { s.vx *= KN.sheepSpeed / sp; s.vy *= KN.sheepSpeed / sp; }
         const nx = clamp(s.x + s.vx * dt, 4, W - 4), ny = clamp(s.y + s.vy * dt, 14, H - 4);
         // pen walls: only the gate on the bottom side is open
         const wasIn = s.in, crossing = (s.y >= PEN.y + PEN.h) !== (ny >= PEN.y + PEN.h) && nx > PEN.x && nx < PEN.x + PEN.w;
@@ -58,19 +62,19 @@ function make(api) {
       }
       const dx = Math.round(dog.x), dy = Math.round(dog.y); c.fillStyle = P[0]; c.fillRect(dx - 4, dy - 2, 8, 4); c.fillRect(dx + 3, dy - 4, 3, 3); c.fillRect(dx - 5, dy - 3, 2, 2); c.fillRect(dx - 3, dy + 2, 1, 2); c.fillRect(dx + 2, dy + 2, 1, 2);
       feel.end(c, W, H);
-      c.font = '6px "Press Start 2P", monospace'; c.fillStyle = P[0]; c.textAlign = 'left'; c.fillText(`${Math.ceil(time)}s`, 4, 10);
-      if (t < 4 || !started) { c.fillStyle = P[0]; c.fillText('DRAG THE DOG', 4, 154); }
+      text(c, `${Math.max(0, Math.ceil(time))}S`, 4, 3, { color: P[0] });
+      if (t < 4 || ready.waiting) text(c, 'DRAG THE DOG', 4, 150, { color: P[0] });
     },
-    down(x, y) { started = true; target = { x, y }; },
-    move(x, y, p) { if (p) target = { x, y }; },
+    down(x, y) { if (ready.go()) return; target = { x, y: y - 24 }; },
+    move(x, y, p) { if (p) target = { x, y: y - 24 }; },
     up() { target = null; },
-    key(k, d) { const m = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] }[k]; if (d && m) { started = true; target = { x: dog.x + m[0], y: dog.y + m[1] }; } },
+    key(k, d) { const m = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] }[k]; if (d && m) { if (ready.go()) return; target = { x: dog.x + m[0], y: dog.y + m[1] }; } },
   };
   return self;
 }
 
 export default {
-  id: 'sheep-herder', title: 'Sheep Herder', tag: 'Pocket · Action', retro: true, w: W, h: H, pal: 'moss', goal: 8,
-  hint: 'Drag the dog around. Sheep run away from it, so get behind them and drive them through the gap into the pen. A full pen adds time.',
+  id: 'sheep-herder', title: 'Sheep Herder', tag: 'Pocket · Action', retro: true, w: W, h: H, pal: 'moss', goal: 8, music: 'calm',
+  hint: 'Drag to move the dog behind the sheep and drive them through the gap into the pen.',
   make,
 };

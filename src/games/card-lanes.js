@@ -55,7 +55,7 @@ const HUD_Y = 610;
 
 function make(api) {
   const feel = new Feel();
-  const ready = new Ready({ text: 'TAP TO DEAL' });
+  const ready = new Ready({ eat: false });
   const habits = new Predict(api, { name: 'card-lanes-you', moves: 3 });
   const dial = new Dial(api, { name: 'card-lanes-pip', start: 0.55, target: 0.6 });
 
@@ -872,18 +872,6 @@ function make(api) {
       feel.end(c, SW, H);
       c.save(); c.translate(OFF(), 0);
 
-      // Ready prompt overlay
-      if (ready.waiting) {
-        c.fillStyle = '#071d16cc';
-        c.beginPath();
-        c.roundRect(60, 290, W - 120, 46, 12);
-        c.fill();
-        c.strokeStyle = '#ffd16688';
-        c.lineWidth = 1.5;
-        c.stroke();
-      }
-      ready.draw(c, W, H, { y: 318, color: '#ffd166', size: 17 });
-
       // Bottom HUD bar (well clear of api.scoreArea())
       for (let i = 0; i < K.lives; i++) {
         icon(c, 'heart', 24 + i * 22, HUD_Y, 19, {
@@ -916,7 +904,6 @@ function make(api) {
 
     down(x, y) {
       x -= OFF();
-      if (ready.go()) return;
       if (ended) return;
 
       if (phase === 'showdown') {
@@ -928,7 +915,7 @@ function make(api) {
       if (y >= TRAY_Y - 16 && y <= TRAY_Y + TRAY_H + 12) {
         for (let i = 0; i < 2; i++) {
           if (x >= TRAY_X[i] - 10 && x <= TRAY_X[i] + TRAY_W + 10) {
-            selectedTray = i;
+            ready.go(); selectedTray = i;
             trayPop[i] = 1;
             sounds.select();
             haptic('light');
@@ -946,7 +933,6 @@ function make(api) {
 
     key(k, isDown) {
       if (!isDown || ended) return;
-      if (ready.go()) return;
 
       if (phase === 'showdown') {
         if (settled && (k === ' ' || k === 'Enter')) startRound();
@@ -954,9 +940,11 @@ function make(api) {
       }
 
       if (k === '1') {
+        ready.go();
         selectedTray = 0; trayPop[0] = 1; sounds.select(); return;
       }
       if (k === '2') {
+        ready.go();
         selectedTray = 1; trayPop[1] = 1; sounds.select(); return;
       }
       if (k === 'a' || k === 'A' || k === 'ArrowLeft') {

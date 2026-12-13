@@ -16,7 +16,6 @@ const {
 // on the car ahead), and steer around the barriers.
 // One thumb: drag left/right to steer, tap to fire. Two thumbs: left steers, right taps fire and
 // holds for nitro.
-let W = 300, H = 300;
 const R = 7, LAPS = 3, CARS = 6;
 const COLS = ['#ff7a1a', '#e8323a', '#2aa0f0', '#f2c020', '#38d070', '#b048f0'];
 const NAMES = ['YOU', 'VOLT', 'RIPTIDE', 'HALO', 'MANTIS', 'NOVA'];
@@ -56,7 +55,7 @@ function P(geo, mat, o = {}) {
   m.scale.set(o.sx ?? s, o.sy ?? s, o.sz ?? s); m.position.set(o.x || 0, o.y || 0, o.z || 0); m.rotation.set(o.rx || 0, o.ry || 0, o.rz || 0);
   m.castShadow = o.cast !== false; m.receiveShadow = true; return m;
 }
-const B = (w, h, d, mat, o = {}) => { const mesh = P(rbox(w, h, d, o.r ?? Math.min(w, h, d) * .25), mat, o); mesh.userData.own = true; return mesh; };   // own geometry (not shared G) so buildWorld can dispose it
+const B = (w, h, d, mat, o = {}) => P(rbox(w, h, d, o.r ?? Math.min(w, h, d) * .25), mat, o);
 /** A flip-proof racer: low wedge body, four big wheels that stand proud above and below it. */
 function makeCar(i) {
   const { m, G } = looks(), g = new Group(), paint = m.paint[i];
@@ -70,6 +69,16 @@ function makeCar(i) {
     (g.userData.wheels ||= []).push(w);
   }
   for (const x of [-.55, .55]) { g.add(B(.32, .1, .05, m.head, { x, y: .62, z: 1.82, cast: false })); g.add(B(.38, .1, .05, m.tail, { x, y: .64, z: -1.82, cast: false })); }
+  if (i === 0) {
+    // Twin turbine throats, cooling fins and body-colour end plates on the player's wing.
+    for (const side of [-1, 1]) {
+      const x = side * .35;
+      g.add(P(G.cyl, m.rim, { sx: .16, sy: .23, sz: .16, rx: Math.PI / 2, x, y: .48, z: -1.86, cast: false }),
+        P(G.cyl, m.boost, { sx: .11, sy: .05, sz: .11, rx: Math.PI / 2, x, y: .48, z: -1.96, cast: false }),
+        P(G.box, paint, { sx: .055, sy: .28, sz: .62, x: side * .89, y: 1, z: -1.7 }));
+    }
+    for (let j = 0; j < 3; j++) g.add(P(G.box, m.carbon, { sx: 1.08, sy: .055, sz: .09, y: .8 + j * .065, z: -1.23 + j * .13, cast: false }));
+  }
   const fl = new Group(); fl.position.set(0, .58, -1.95); g.add(fl);
   for (const x of [-.35, .35]) { const f = new Mesh(G.cone, m.flame); f.scale.set(.16, .9, .16); f.rotation.x = -Math.PI / 2; f.position.set(x, 0, -.4); fl.add(f); }
   g.userData.flame = fl;
@@ -78,6 +87,7 @@ function makeCar(i) {
 }
 
 function make(api) {
+  let W = 300, H = 300;
   const K = gs.tweak('Feel', {
     topSpeed: [54, 35, 80, 'car top speed (m/s)'],
     boost: [24, 10, 40, 'extra speed on a boost chevron'],
@@ -94,7 +104,7 @@ function make(api) {
     const pts = [], n = 12;
     for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2, r = rnd(95, 150); pts.push(new Vector3(Math.cos(a) * r * 1.3, rnd(-22, 22), Math.sin(a) * r)); }
     curve = new CatmullRomCurve3(pts, true, 'centripetal');
-    LEN = curve.getLength(); NF = 1200;
+    LEN = curve.getLength(); NF = Math.max(640, Math.ceil(LEN / 1.25));
     const fr = curve.computeFrenetFrames(NF, true);
     PT = []; TN = fr.tangents; NN = fr.normals; BN = fr.binormals;
     for (let i = 0; i <= NF; i++) PT.push(curve.getPointAt(i / NF));
@@ -145,7 +155,8 @@ function make(api) {
   function buildWorld() {
     setup();
     const { m, G } = looks();
-    if (world) { v.scene.remove(world); world.traverse(o => { if (o.userData.own) o.geometry.dispose(); }); freeCopies(world); }
+    const chassis = cars?.map(c => c.m);
+    if (world) { for (const mesh of chassis) world.remove(mesh); v.scene.remove(world); world.traverse(o => { if (o.userData.own) o.geometry.dispose(); }); freeCopies(world); }
     world = new Group(); v.scene.add(world); missilePool.length = 0;
     buildTrack();
     const tg = new TubeGeometry(curve, NF, R, 24, true);
@@ -175,7 +186,7 @@ function make(api) {
       else if (r < .78) pads.push({ d, a: rnd(-Math.PI, Math.PI) });
       else { const a = rnd(-Math.PI, Math.PI); for (let k = -1; k <= 1; k++) gems.push({ d, a: a + k * .35, taken: 0 }); }
     }
-    const ob = new InstancedMesh(rbox(1, 1, 1, .12), m.barrier, obs.length), obS = new InstancedMesh(G.box, m.hazard, obs.length); ob.userData.own = true;
+    const ob = new InstancedMesh(rbox(1, 1, 1, .12), m.barrier, obs.length), obS = new InstancedMesh(G.box, m.hazard, obs.length);
     obs.forEach((o, i) => { place3(mx, o.d, o.a, .6); mx.scale.set(o.w * R * 1.8, 1.2, 1); mx.updateMatrix(); ob.setMatrixAt(i, mx.matrix); place3(mx, o.d, o.a, .6); mx.translateZ(-.52); mx.scale.set(o.w * R * 1.7, .25, .05); mx.updateMatrix(); obS.setMatrixAt(i, mx.matrix); });
     ob.castShadow = true; ob.frustumCulled = obS.frustumCulled = false; world.add(ob, obS);
     const pd = new InstancedMesh(G.plane, m.boost, pads.length * 3);
@@ -187,7 +198,7 @@ function make(api) {
     cars = [];
     for (let i = 0; i < CARS; i++) {
       const slot = i === 0 ? 4 : i <= 4 ? i - 1 : 5, row = slot >> 1;
-      const c = { i, d: 20 - row * 7, a: (slot % 2 ? .3 : -.3), sp: 0, va: 0, line: (slot % 2 ? .3 : -.3), top: K.topSpeed + rnd(-3, 3), spin: 0, boost: 0, hit: 0, m: makeCar(i), lap: 0, done: 0 };
+      const c = { i, d: 20 - row * 7, a: (slot % 2 ? .3 : -.3), sp: 0, va: 0, line: (slot % 2 ? .3 : -.3), top: K.topSpeed + rnd(-3, 3), spin: 0, boost: 0, hit: 0, m: chassis?.[i] || makeCar(i), lap: 0, done: 0 };
       world.add(c.m); cars.push(c);
     }
     me = cars[0]; missiles = []; built = true; v.warmed = false;
@@ -227,9 +238,24 @@ function make(api) {
     if (ai) {
       // rubber band: the pack stays close to you
       const gap = c.d - me.d; target += clamp(-gap * .06, -8, 9);
-      // pick a line around barriers ahead
-      for (const o of obs) { const dd = o.d - (c.d % LEN); if (dd > 0 && dd < 30 && Math.abs(ang(o.a, c.line)) < o.w + .45) { c.line = o.a + (ang(c.line, o.a) > 0 ? 1 : -1) * (o.w + .7); break; } }
-      if (Math.random() < dt * .3) c.line += rnd(-.6, .6);
+      // Look through the lap seam. Bold drivers chase boost pads, cautious ones keep a wider margin.
+      const ahead = c.d % LEN, margin = .55 + .06 * c.i;
+      let nearest = 40, desired = c.line;
+      if (c.boost <= 0) for (const pad of pads) {
+        const dist = (pad.d - ahead + LEN) % LEN;
+        if (dist > 5 && dist < nearest && Math.abs(ang(pad.a, c.a)) < dist * (.028 - .002 * c.i)) {
+          desired = pad.a; nearest = dist;
+        }
+      }
+      let danger = 24 + c.sp * .3;
+      for (const o of obs) {
+        const dist = (o.d - ahead + LEN) % LEN;
+        if (dist < danger && Math.abs(ang(desired, o.a)) < o.w + .45) {
+          desired = o.a + (ang(c.a, o.a) > 0 ? 1 : -1) * (o.w + margin);
+          danger = dist;
+        }
+      }
+      c.line = ang(desired, 0);
       c.va += clamp(ang(c.line, c.a) * 3 - c.va, -4 * dt, 4 * dt);
     } else {
       c.va += ((steer * 2.3) - c.va) * Math.min(1, dt * 8);
@@ -313,7 +339,7 @@ function make(api) {
     gems.im.instanceMatrix.needsUpdate = true;
     for (const ms of missiles) place3(ms.m, ms.d, ms.a, .9);
     // chase camera: behind and above the car, rolling with it round the tube
-    at(me.d - 7.5, me.a, 2.7, pos, upv); const sh = shake * .25;
+    at(me.d - 8.8, me.a, 3.4, pos, upv); const sh = shake * .25;
     const snap = !camPos.lengthSq() || camPos.distanceToSquared(pos) > 100;   // first frame, respawn or a long gap
     camPos.lerp(pos, snap ? 1 : 1 - Math.pow(.65, frameDt * 60)); camUp.lerp(upv, snap ? 1 : 1 - Math.pow(.75, frameDt * 60)).normalize();
     at(me.d + 12, me.a, 1.1, camLook);
@@ -350,7 +376,7 @@ function make(api) {
     if (fingers.steer) { const f = fingers.steer; c.strokeStyle = '#ffffff40'; c.lineWidth = 2 * u; c.beginPath(); c.moveTo(f.ax - 40 * u, f.ay); c.lineTo(f.ax + 40 * u, f.ay); c.stroke(); c.fillStyle = '#ffffff50'; c.beginPath(); c.arc(f.ax + clamp(f.x - f.ax, -40 * u, 40 * u), f.ay, 9 * u, 0, 7); c.fill(); }
     if (fingers.right) { const f = fingers.right; c.strokeStyle = f.hold ? '#20e0ffa0' : '#ffffff40'; c.lineWidth = 2 * u; c.beginPath(); c.arc(f.x, f.y, 16 * u, 0, 7); c.stroke(); }
     // countdown / messages
-    if (state === 'count') { const n = 3 - Math.floor(stT); c.fillStyle = '#fff'; c.font = `800 ${60 * u}px Rubik, sans-serif`; c.globalAlpha = 1 - (stT % 1) * .6; c.fillText(String(n), W / 2, H * .38); c.globalAlpha = 1; c.font = `600 ${8 * u}px Rubik, sans-serif`; c.fillStyle = '#f2f5fbcc'; c.fillText('Drag left/right to steer · tap to fire · 2nd thumb: hold for nitro', W / 2, H * .55); }
+    if (state === 'count') { const n = 3 - Math.floor(stT); c.fillStyle = '#fff'; c.font = `800 ${60 * u}px Rubik, sans-serif`; c.globalAlpha = 1 - (stT % 1) * .6; c.fillText(String(n), W / 2, H * .38); c.globalAlpha = 1; c.font = `600 ${8 * u}px Rubik, sans-serif`; c.fillStyle = '#f2f5fbcc'; c.fillText('Drag left/right to steer · tap to fire · 2nd thumb: hold for nitro', W / 2, H * .79); }
     if (msg) { c.globalAlpha = clamp(msg.l * 2, 0, 1); c.fillStyle = '#fff'; c.font = `800 ${20 * u}px Rubik, sans-serif`; c.fillText(msg.txt, W / 2, H * .3); if (msg.sub) { c.fillStyle = '#ffd040'; c.font = `800 ${12 * u}px Rubik, sans-serif`; c.fillText(msg.sub, W / 2, H * .3 + 18 * u); } c.globalAlpha = 1; }
     c.restore();
   }
@@ -358,12 +384,12 @@ function make(api) {
   const self = {
     reset() {
       t = 0; score = 0; state = 'count'; stT = 0; msg = null; steer = 0; keys = new Set(); fingers = {}; nitro = { v: .3, on: false }; ammo = 1; takedowns = 0; place = 0; shake = 0;
-      buildWorld(); camPos.set(0, 0, 0);
+      buildWorld(); camPos.set(0, 0, 0); add.clear(); smoke.clear();
     },
     resize(w, h) { W = w; H = h; },
     update,
     fx(dt) { add.update(dt); smoke.update(dt); },
-    draw(c) { if (!built) self.reset(); scene3d(); v.render(c, W, H); hud(c); },
+    draw(c) { if (!built) return; scene3d(); v.render(c, W, H); hud(c); },
     // Touch: a finger on the left half (or the only finger) steers by sliding left/right. A finger on
     // the right half while steering is the action thumb: tap fires, hold uses nitro. A quick tap with
     // the steering finger also fires, so it plays with one thumb.

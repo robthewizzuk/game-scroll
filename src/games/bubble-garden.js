@@ -11,10 +11,10 @@ const { Particles, pbr, THREE } = gs.hd;
 const { ARView, arNote, FLOOR } = gs.ar;
 const { rnd } = gs.util;
 
-let W = 300, H = 460;
 const PETAL = ['#ff6fa8', '#ffd23f', '#b388ff', '#ff8a4d', '#6fd3ff'];
 
 function make(api) {
+  let W = 300, H = 460;
   const ready = new Ready();   // the first touch starts the round and does nothing else
   want('motion');
   const fx = new Juice();
@@ -30,30 +30,39 @@ function make(api) {
   const inBtn = (x, y) => { const b = BTN(); return x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h; };
   const g = new Gestures({ drag: (x, y, dx, dy) => { if (holding == null) v?.drag(-dx, -dy); } });
 
+  const pointers = [];
   function setup() {
-    v = new ARView(); _f = new THREE.Vector3();
+    v = new ARView({ light: 'real' }); _f = new THREE.Vector3();
     bubbleGeo = new THREE.SphereGeometry(.06, 16, 12);
     bubbleMat = pbr('#e8f6ff', { rough: .05, clear: 1, transparent: true, opacity: .4, depthWrite: false, iridescence: 1 });
     pool = []; for (let i = 0; i < 40; i++) { const m = new THREE.Mesh(bubbleGeo, bubbleMat); m.visible = false; v.scene.add(m); pool.push(m); }
     buds = [];
     const stemMat = pbr('#3c9a3c', { rough: .7 }), leafGeo = new THREE.SphereGeometry(.08, 10, 6), headGeo = new THREE.SphereGeometry(.07, 14, 10), petalGeo = new THREE.SphereGeometry(.06, 10, 6);
+    const stemGeo = new THREE.CylinderGeometry(.012, .016, .3, 6);
+    const clay = pbr('#ad5033', { rough: .8 }), lip = pbr('#f09660', { rough: .65 }), soil = pbr('#422b26', { rough: .98 });
+    const potGeo = new THREE.CylinderGeometry(.102, .068, .125, 14);
+    const rimGeo = new THREE.CylinderGeometry(.113, .111, .027, 14);
+    const dirtGeo = new THREE.CircleGeometry(.094, 14);
     for (let i = 0; i < 4; i++) {
       const grp = new THREE.Group();
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(.012, .016, .3, 6), stemMat); stem.position.y = .15;
-      const leaf = new THREE.Mesh(leafGeo, stemMat); leaf.scale.set(1, .25, .5); leaf.position.set(.06, .08, 0);
-      const head = new THREE.Mesh(headGeo, pbr('#7fd07f', { rough: .5 })); head.position.y = .32;
+      const pot = new THREE.Mesh(potGeo, clay), rim = new THREE.Mesh(rimGeo, lip), dirt = new THREE.Mesh(dirtGeo, soil);
+      pot.position.y = .063; rim.position.y = .12; dirt.position.y = .134; dirt.rotation.x = -Math.PI / 2;
+      const stem = new THREE.Mesh(stemGeo, stemMat); stem.position.y = .15;
+      const leaf = new THREE.Mesh(leafGeo, stemMat); leaf.scale.set(1, .25, .5); leaf.position.set(.063, .195, .01); leaf.rotation.z = .52;
+      const left = leaf.clone(); left.position.set(-.063, .22, -.01); left.rotation.z = -.47;
+      const head = new THREE.Mesh(headGeo, pbr(PETAL[i], { rough: .35, glow: .24 })); head.position.y = .32;
       const petals = new THREE.Group(); petals.position.y = .32;
       const pm = pbr(PETAL[i % PETAL.length], { rough: .45, sheen: 1 });
-      for (let k = 0; k < 6; k++) { const p = new THREE.Mesh(petalGeo, pm); const a = k / 6 * Math.PI * 2; p.position.set(Math.cos(a) * .09, 0, Math.sin(a) * .09); p.scale.set(1, .35, .7); p.rotation.y = -a; petals.add(p); }
-      petals.scale.setScalar(.01);
-      grp.add(stem, leaf, head, petals); grp.traverse(o => { o.castShadow = true; });
-      v.scene.add(grp); buds.push({ grp, head, petals, bloom: 0, a: 0, d: 0 });
+      for (let k = 0; k < 6; k++) { const p = new THREE.Mesh(petalGeo, pm); const a = k / 6 * Math.PI * 2; p.position.set(Math.cos(a) * .09, 0, Math.sin(a) * .09); p.scale.set(1.24, .45, .8); p.rotation.set(0, -a, .42, "YXZ"); petals.add(p); }
+      petals.scale.setScalar(.62);
+      grp.add(pot, rim, dirt, stem, leaf, left, head, petals); grp.traverse(o => { o.castShadow = true; });
+      v.scene.add(grp); buds.push({ grp, head, petals, pointer: { p: grp.position, col: PETAL[i] }, bloom: 0, a: 0, d: 0 });
     }
     sparks = new Particles(v, { max: 300, additive: true });
   }
-  function placeBud(b) {
+  function placeBud(b, slot) {
     const spread = v.sensor ? Math.PI : .5;
-    b.a = rnd(-spread, spread); b.d = v.sensor ? rnd(1.6, 3.2) : rnd(2.2, 3.4); b.bloom = 0; b.petals.scale.setScalar(.01); b.head.material.color.set('#7fd07f');
+    b.a = slot != null && !v.sensor ? (1.5 - slot) * .15 : rnd(-spread, spread); b.d = v.sensor ? rnd(1.6, 3.2) : rnd(2.2, 3.4); b.bloom = 0; b.petals.scale.setScalar(.62); b.head.material.color.set(PETAL[buds.indexOf(b)]);
     b.grp.position.set(-Math.sin(b.a) * b.d, FLOOR, -Math.cos(b.a) * b.d); b.grp.scale.setScalar(.01); b.grow = 0;
   }
   function puff(power) {
@@ -76,14 +85,16 @@ function make(api) {
       v.off(); v.recenter(); stopMic(); mic = null; asked = false; micGen++;
       for (const b of bubbles || []) b.m.visible = false;
       bubbles = []; score = 0; time = K.roundTime; t = 0; soap = 1; wind = 0; windT = 4; holding = null; ready.reset(); ended = false; puffT = 0;
-      for (const b of buds) placeBud(b);
+      if (!v.sensor) v.pitch = -.38;
+      buds.forEach(placeBud);
       sparks.clear(); fx.clear(); g.release();
     },
     resize(w, h) { W = w; H = h; },
     update(dt) {
-      v.live(); if (v.calibrating) return;   // finding or lining up the floor: the round waits
+      if (ended) return;
+      v.live(); v.look(dt); if (v.calibrating) return;   // finding or lining up the floor: the round waits
       fx.update(dt); sparks.update(dt); t += dt;
-      for (const b of buds) { b.grow = Math.min(1, (b.grow || 0) + dt * 2); b.grp.scale.setScalar(b.grow); if (b.bloom > 0) { b.bloom += dt; b.petals.scale.setScalar(Math.min(1, b.bloom * 2)); if (b.bloom > 1.4) placeBud(b); } }
+      for (const b of buds) { b.grow = Math.min(1, (b.grow || 0) + dt * 2); b.grp.scale.setScalar(b.grow); b.head.position.x = b.petals.position.x = Math.sin(t * 2 + b.a * 10) * .009; if (b.bloom > 0) { b.bloom += dt; b.petals.scale.setScalar(.62 + Math.min(.53, b.bloom)); if (b.bloom > 1.4) placeBud(b); } }
       if (!ready.playing || ended) return;
       time -= dt;
       windT -= dt; if (windT <= 0) { windT = rnd(4, 8); wind = rnd(-.25, .25); }
@@ -97,7 +108,7 @@ function make(api) {
       for (let bi = bubbles.length - 1; bi >= 0; bi--) { const b = bubbles[bi];
         b.vy -= .32 * dt; b.vx += (wind * side.x) * dt; b.vz += (wind * side.z) * dt;
         const dr = Math.exp(-.4 * dt); b.vx *= dr; b.vz *= dr; b.vy = Math.max(-.45, b.vy * dr);
-        const p = b.m.position; p.x += b.vx * dt + Math.sin(t * 3 + b.wob) * .002; p.y += b.vy * dt; p.z += b.vz * dt;
+        const p = b.m.position; p.x += b.vx * dt + Math.sin(t * 3 + b.wob) * .12 * dt; p.y += b.vy * dt; p.z += b.vz * dt;
         // a bud catches it
         const bud = buds.find(k => !k.bloom && Math.hypot(k.grp.position.x - p.x, k.grp.position.z - p.z) < K.catchR && p.y < FLOOR + .42 && p.y > FLOOR + .2);
         if (bud) {
@@ -112,19 +123,24 @@ function make(api) {
     },
     pause() { stopMic(); mic = null; asked = false; micGen++; },
     draw(c) {
-      v.look();
       v.draw(c, W, H);
-      v.pointers(c, W, H, buds.map((b, i) => b.bloom ? null : { p: b.grp.position, col: PETAL[i % PETAL.length] }).filter(Boolean));
+      pointers.length = 0;
+      for (const b of buds) if (!b.bloom) pointers.push(b.pointer);
+      v.pointers(c, W, H, pointers);
       fx.begin(c); fx.end(c, W, H);
+      c.fillStyle = '#0d2945cc'; c.beginPath(); c.roundRect(6, 7, 128, 44, 11); c.fill();
       // soap and time
-      c.fillStyle = '#00000060'; c.fillRect(14, 36, 90, 8); c.fillStyle = soap < .2 ? '#ff8080' : '#9fe0ff'; c.fillRect(14, 36, 90 * soap, 8);
+      c.fillStyle = '#00000060'; c.fillRect(14, 36, 78, 8); c.fillStyle = soap < .2 ? '#ff8080' : '#9fe0ff'; c.fillRect(14, 36, 78 * soap, 8);
       c.textAlign = 'left'; c.font = '700 16px Rubik, sans-serif'; c.fillStyle = '#fff'; c.fillText(Math.ceil(Math.max(0, time)) + 's', 14, 28);
-      c.font = '600 10px Rubik, sans-serif'; c.fillText('SOAP', 108, 44);
-      if (ready.playing) { const ar = wind > .03 ? '→' : wind < -.03 ? '←' : '·', n = Math.max(1, Math.round(Math.abs(wind) / .25 * 3)); c.textAlign = 'center'; c.font = '700 13px Rubik, sans-serif'; c.fillStyle = '#ffffffd0'; c.fillText('BREEZE ' + ar.repeat(n), W / 2, 28); c.textAlign = 'left'; }
+      c.font = '600 10px Rubik, sans-serif'; c.fillText('SOAP', 98, 44);
+      if (ready.playing) { const ar = wind > .03 ? '→' : wind < -.03 ? '←' : '·', n = Math.max(1, Math.round(Math.abs(wind) / .25 * 3)); c.textAlign = 'center'; c.font = '700 13px Rubik, sans-serif'; c.fillStyle = '#ffffffd0'; c.fillText('BREEZE ' + ar.repeat(n), W / 2, 70); c.textAlign = 'left'; }
       // the blow button
       const b = BTN(); c.fillStyle = holding != null ? '#9fe0ffd0' : '#ffffffb0'; c.beginPath(); c.roundRect(b.x, b.y, b.w, b.h, 25); c.fill();
-      c.fillStyle = '#163050'; c.textAlign = 'center'; c.font = '800 15px Rubik, sans-serif'; c.fillText(ready.playing ? 'HOLD TO BLOW' : 'TAP TO START', b.x + b.w / 2, b.y + 30);
-      if (!ready.playing || t < 3) { c.fillStyle = '#fff'; c.font = '600 12px Rubik, sans-serif'; c.fillText(mic ? 'Blow on the mic or hold the button' : 'Point at a bud and blow bubbles onto it', W / 2, b.y - 34); }
+      c.fillStyle = '#163050'; c.textAlign = 'center'; c.font = '800 15px Rubik, sans-serif'; c.fillText(ready.playing ? 'HOLD TO BLOW' : 'TAP FOR MIC', b.x + b.w / 2, b.y + 30);
+      if (!ready.playing || t < 3) {
+        c.fillStyle = '#0d2945d9'; c.beginPath(); c.roundRect(10, b.y - 51, W - 20, 26, 13); c.fill();
+        c.fillStyle = '#fff'; c.font = '600 12px Rubik, sans-serif'; c.fillText(mic ? 'Blow on the mic or hold the button' : 'Point at a bud and blow bubbles onto it', W / 2, b.y - 34, W - 36);
+      }
       arNote(c, v, W, H);
     },
     down(x, y, id) {

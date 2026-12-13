@@ -11,11 +11,12 @@ const { approach } = gs.juice;
 const W = 360, H = 640, JX = 180, JY = 170;
 
 function make(api) {
+  const K = gs.tweak('Feel', { grace: [.25, 0, .5, 'seconds of overflow allowed'] });
   let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
   const OFF = () => (SW - W) / 2;
   want('motion');
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
-  const ready = new Ready({ eat: false });                // the belt waits for the first touch
+  const ready = new Ready({ eat: false, text: 'Drag right to pour' });                // the belt waits for the first touch
   let glasses, belt, ang, stream, score, lost, t, drag, spawn, drops, served;
   function add() { const cap = rnd(60, 110); glasses.push({ x: -OFF() - 50, w: rnd(46, 64), h: cap + 30, line: cap * rnd(.45, .8), fill: 0, done: false, spill: 0 }); }
   return {
@@ -27,7 +28,7 @@ function make(api) {
       t += dt; belt = Math.min(110, 45 + served * 3);
       spawn -= dt; if (spawn <= 0) { spawn = rnd(150, 210) / belt; add(); }
       const tl = tilt(); let want = 0;
-      if (drag) want = clamp((drag.x - drag.x0) / 120, 0, 1); else if (tl) want = clamp(-tl.x, 0, 1) || clamp(tl.x, 0, 1);
+      if (drag) want = clamp((drag.x - drag.x0) / 120, 0, 1); else if (tl) want = clamp(Math.abs(tl.x), 0, 1);
       ang = approach(ang, want, 8, dt);
       stream = ang > .25 ? (ang - .25) / .75 : 0;
       const sx = JX + 40 + ang * 20;
@@ -40,7 +41,7 @@ function make(api) {
         if (!g.done && g.x > W + OFF() + 40) {   // off the right of the screen
           g.done = true; served++;
           const err = Math.abs(g.fill - g.line) / g.line;
-          if (g.spill > 0 || g.fill < g.line * .5) { lost++; haptic('error'); sfx(150, .3, 'triangle', .05, -40); feel.juice.shake(5).pop(W - 50, 470, g.spill > 0 ? 'SPILT' : 'TOO LITTLE', { color: '#ff6a6a', size: 15 }); if (lost >= 3) return api.over(); }
+          if (g.spill > K.grace || g.fill < g.line * .5) { lost++; haptic('error'); sfx(150, .3, 'triangle', .05, -40); feel.juice.shake(5).pop(W - 50, 470, g.spill > K.grace ? 'SPILT' : 'TOO LITTLE', { color: '#ff6a6a', size: 15 }); if (lost >= 3) return api.over(); }
           else { const pts = err < .05 ? 5 : err < .15 ? 3 : 1; score += pts; api.score(score); haptic(pts === 5 ? 'success' : 'light'); sfx(600 + pts * 80, .12, 'triangle', .05, 200); feel.juice.pop(W - 34, 470, pts === 5 ? 'PERFECT +5' : `+${pts}`, { color: pts === 5 ? '#ffd34a' : '#ffffff', size: pts === 5 ? 15 : 18 }); if (pts === 5) feel.juice.burst(W - 10, 500, { n: 12, speed: 170, life: .4, size: 3.5, color: ['#ffd34a', '#5ac8ff', '#ffffff'] }); }
         }
       }
@@ -54,7 +55,7 @@ function make(api) {
       c.fillStyle = '#3a4a56'; c.fillRect(-OFF(), 560, SW, 30); c.fillStyle = '#2a3640'; for (let x = (t * belt) % 30 - 30 - Math.ceil(OFF() / 30) * 30; x < W + OFF(); x += 30) c.fillRect(x, 566, 14, 18);
       for (const g of glasses) {
         const bx = g.x - g.w / 2, by = 560 - g.h;
-        const lv = Math.min(g.fill, g.h - 30); c.fillStyle = g.spill ? '#ff6a6a' : '#5ac8ff'; c.fillRect(bx + 4, 556 - lv, g.w - 8, lv);
+        const lv = Math.min(g.fill, g.h - 30); c.fillStyle = g.spill > K.grace ? '#ff6a6a' : g.fill > g.line ? '#ffb43c' : '#5ac8ff'; c.fillRect(bx + 4, 556 - lv, g.w - 8, lv);
         if (g.spill) { c.fillStyle = '#5ac8ffaa'; c.fillRect(bx - 6, 552, g.w + 12, 6); }
         c.strokeStyle = '#ffffffcc'; c.lineWidth = 3; c.beginPath(); c.moveTo(bx, by + 30); c.lineTo(bx + 2, 560); c.lineTo(bx + g.w - 2, 560); c.lineTo(bx + g.w, by + 30); c.stroke();
         c.strokeStyle = '#ffd34a'; c.lineWidth = 2; c.setLineDash([4, 3]); c.beginPath(); c.moveTo(bx + 2, 556 - g.line); c.lineTo(bx + g.w - 2, 556 - g.line); c.stroke(); c.setLineDash([]);
@@ -81,6 +82,7 @@ function make(api) {
 
 export default {
   id: 'tilt-pour', title: 'Tilt Pour', tag: 'Casual · Motion', retro: false, w: W, h: H, maxW: 1400, goal: 25,
-  hint: 'Tilt your phone to tip the jug and fill each passing glass to its yellow line. Spill or underfill three and you are done. No tilt? Drag right.',
+  music: 'happy',
+  hint: 'Tilt or drag right to pour to the yellow line and stop when the water turns amber.',
   make,
 };

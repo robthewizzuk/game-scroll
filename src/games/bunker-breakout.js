@@ -44,6 +44,19 @@ function looks() {
       col.fillStyle = '#5a5954'; col.beginPath(); col.arc(x, y, 6, 0, 7); col.fill();
       h.fillStyle = '#e8e8e8'; h.beginPath(); h.arc(x, y, 6, 0, 7); h.fill(); r.fillStyle = '#505050'; r.beginPath(); r.arc(x, y, 6, 0, 7); r.fill();
     }
+    // A ribbed kick plate, drainage slots and flush fixings catch the light at each bay.
+    for (const [canvas, base, edge, slot] of [[col, '#454848', '#737473', '#171c1c'], [h, '#b8b8b8', '#e8e8e8', '#404040'], [r, '#585858', '#434343', '#808080']]) {
+      canvas.fillStyle = base; canvas.fillRect(0, S - 45, S, 45);
+      canvas.fillRect(30, split + 43, 122, 68);
+      canvas.fillStyle = edge; canvas.fillRect(0, S - 45, S, 4);
+      canvas.fillRect(30, split + 43, 122, 3);
+      for (let y = split + 54; y < split + 104; y += 10) {
+        canvas.fillStyle = slot; canvas.fillRect(41, y, 100, 6);
+        canvas.fillStyle = edge; canvas.fillRect(41, y + 5, 100, 2);
+      }
+      canvas.fillStyle = slot;
+      for (let x = 16; x < S; x += 64) canvas.fillRect(x, S - 32, 6, 6);
+    }
     const gr = col.createLinearGradient(0, S * .82, 0, S); gr.addColorStop(0, '#0000'); gr.addColorStop(1, '#000a'); col.fillStyle = gr; col.fillRect(0, S * .82, S, S * .18);
     for (let i = 0; i < 22; i++) { const x = Math.random() * S, gg = col.createLinearGradient(0, 0, 0, S * rnd(.2, .5)); gg.addColorStop(0, '#2a241c55'); gg.addColorStop(1, '#0000'); col.fillStyle = gg; col.fillRect(x, 0, rnd(2, 8), S * .5); }
   });
@@ -86,6 +99,13 @@ function looks() {
     for (let x = 16; x < S; x += 32) { col.fillStyle = '#6c7478'; col.fillRect(x, 10, 10, S - 60); h.fillStyle = '#e0e0e0'; h.fillRect(x, 10, 10, S - 60); }
     for (let x = -S; x < S; x += 28) { col.fillStyle = '#d8b020'; col.beginPath(); col.moveTo(x, S); col.lineTo(x + 14, S); col.lineTo(x + 14 + 40, S - 40); col.lineTo(x + 40, S - 40); col.fill(); }
     col.fillStyle = '#141414'; col.fillRect(0, S - 44, S, 4); r.fillStyle = '#b0b0b0'; r.fillRect(0, S - 40, S, 40);
+    for (const [canvas, colour] of [[col, '#272e32'], [h, '#cecece'], [r, '#454545']]) {
+      canvas.fillStyle = colour;
+      canvas.fillRect(66, 43, 124, 110);
+      canvas.fillRect(8, 173, S - 16, 16);
+    }
+    col.fillStyle = '#c8b290'; col.fillRect(70, 47, 116, 102);
+    for (let x = 18; x < S; x += 24) { col.fillStyle = '#84898c'; col.fillRect(x, 178, 6, 6); }
     star(col, S / 2, S * .38, 44, '#9c1a14'); star(r, S / 2, S * .38, 44, '#a0a0a0');
     speckle(col, S, 900, '#2a2a2a', 1.5, .35); speckle(col, S, 300, '#8a5a3a', 2, .3);
   });
@@ -398,6 +418,7 @@ function make(api) {
     world.traverse(o => {
       if (!o.isMesh) return;
       if (o.userData.own) o.geometry.dispose();
+      if (o.isInstancedMesh) o.dispose();
       const ms = Array.isArray(o.material) ? o.material : [o.material];
       for (const mt of ms) if (mt && mt.userData && mt.userData.own) mats.add(mt);
     });
@@ -452,7 +473,7 @@ function make(api) {
       const alongX = g[y * S + x - 1] === 1, d = { x, y, alongX, open: 0, cx: (x + .5) * CS, cz: (y + .5) * CS, sound: 0 };
       const slab = P(G.box, m.door, alongX ? { sx: CS, sy: WH - .3, sz: .14 } : { sx: .14, sy: WH - .3, sz: CS }); slab.position.set(d.cx, (WH - .3) / 2, d.cz);
       const top = P(G.box, m.frame, alongX ? { sx: CS, sy: .3, sz: .5 } : { sx: .5, sy: .3, sz: CS }); top.position.set(d.cx, WH - .15, d.cz);
-      const lamp = P(G.box, m.red, { sx: .3, sy: .06, sz: .06, cast: false }); lamp.position.set(d.cx, WH - .34, d.cz); if (!alongX) lamp.rotation.y = Math.PI / 2;
+      const lamp = P(G.box, m.red, { sx: .48, sy: .08, sz: .54, cast: false }); lamp.position.set(d.cx, WH - .17, d.cz); if (!alongX) lamp.rotation.y = Math.PI / 2;
       for (const s of [-1, 1]) { const post = P(G.box, m.frame, alongX ? { sx: .12, sy: WH, sz: .4 } : { sx: .4, sy: WH, sz: .12 }); post.position.set(d.cx + (alongX ? s * (CS / 2 - .06) : 0), WH / 2, d.cz + (alongX ? 0 : s * (CS / 2 - .06))); world.add(post); }
       world.add(slab, top, lamp); d.slab = slab; d.lamp = lamp; doors.push(d);
     }
@@ -469,7 +490,7 @@ function make(api) {
     for (let k = 0; k < 6; k++) { const r = L.rooms[k % L.rooms.length]; const pp = P(G.cyl, m.pipe, { sx: .07, sy: r.w * CS, sz: .07, rz: Math.PI / 2, cast: false }); pp.position.set((r.x + r.w / 2) * CS, WH - .12, r.y * CS + .2 + (k % 2) * .2); world.add(pp); }
     // props
     barrels = [];
-    const crates = L.props.filter(p => p.k === 3), cr = new InstancedMesh(rbox(1, 1, 1, .035), m.crate, Math.max(1, crates.length * 2)); cr.count = 0; cr.castShadow = cr.receiveShadow = true;
+    const crates = L.props.filter(p => p.k === 3), cr = new InstancedMesh(rbox(1, 1, 1, .035), m.crate, Math.max(1, crates.length * 2)); cr.userData.own = true; cr.count = 0; cr.castShadow = cr.receiveShadow = true;
     for (const p of crates) {
       const s = rnd(1.1, 1.4); mx.position.set((p.i + .5) * CS, s / 2, (p.j + .5) * CS); mx.rotation.set(0, rnd(-.3, .3), 0); mx.scale.setScalar(s); mx.updateMatrix(); cr.setMatrixAt(cr.count++, mx.matrix);
       if (Math.random() < .5) { const s2 = s * .6; mx.position.y = s + s2 / 2; mx.rotation.y += rnd(-.5, .5); mx.scale.setScalar(s2); mx.updateMatrix(); cr.setMatrixAt(cr.count++, mx.matrix); }
@@ -651,7 +672,16 @@ function make(api) {
       if (f.state === 'idle' && f.canSee && (Math.abs(wrap(Math.atan2(dx, dz) - f.yaw)) < 1.2 || d < 3)) { f.state = 'alert'; f.cd = rnd(.6, 1.1) / (1 + floorN * .1); sfx(260, .12, 'square', .03, 120); }
       if (f.canSee) { f.lastX = pl.x; f.lastZ = pl.z; f.seen = 3; }
     }
-    if (f.state === 'idle') { f.yaw += Math.sin(t * .5 + f.x) * dt * .4; return 0; }
+    if (f.state === 'idle') {
+      f.yaw += Math.sin(t * .5 + f.x) * dt * .4; return 0;
+    }
+    if (!f.canSee && Math.hypot(f.lastX - f.x, f.lastZ - f.z) < .65) {
+      // At the last known location, pause and look around instead of pacing in place.
+      f.aim = 0; f.path = null; f.seen -= dt;
+      f.yaw += Math.cos(f.seen * 2.4) * dt * 2;
+      if (f.seen < -1.5) f.state = 'idle';
+      return 0;
+    }
     f.seen -= dt;
     const want = Math.atan2((f.canSee ? pl.x : f.lastX) - f.x, (f.canSee ? pl.z : f.lastZ) - f.z);
     f.yaw += clamp(wrap(want - f.yaw), -6 * dt, 6 * dt);

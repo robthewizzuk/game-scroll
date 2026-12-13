@@ -6,10 +6,14 @@ const { Feel } = gs.effects;
 const { approach } = gs.juice;
 
 function Stack(api){
+  const K = gs.tweak('Feel', {
+    speed: [170, 90, 240, 1, 'initial block speed'],
+    ramp: [7, 2, 12, 1, 'extra speed per floor'],
+  });
   const feel=new Feel({sound:false,buzz:false});   // the game has its own sounds and buzzes
   const W=360,BH=30,D=12;let H=640,VW=360,BASE=H-150,tower,cur,debris,pops,cam,camT,combo,hue0,t;
   const col=(L,l)=>gold?`hsl(${44+(L%3)*4} 88% ${l}%)`:`hsl(${(hue0+L*9)%360} 72% ${l}%)`;let gold=false;
-  function spawn(){const top=tower[tower.length-1],L=tower.length,left=L%2===0;cur={w:top.w,x:left?-top.w*.5:W-top.w*.5,dir:left?1:-1,sp:Math.min(440,170+L*7)}}
+  function spawn(){const top=tower[tower.length-1],L=tower.length,left=L%2===0;cur={w:top.w,x:left?-top.w*.5:W-top.w*.5,dir:left?1:-1,sp:Math.min(440,K.speed+L*K.ramp)}}
   function block(c,x,yTop,w,h,L,alpha=1){
     c.globalAlpha=alpha;
     c.fillStyle=col(L,58);c.fillRect(x,yTop,w,h);
@@ -52,6 +56,7 @@ function Stack(api){
       if(cur)block(c,cur.x,sy(L*BH),cur.w,BH,L);
       for(const d of debris){c.save();c.translate(d.x+d.w/2,sy(d.wy)+BH/2);c.rotate(d.rot);block(c,-d.w/2,-BH/2,d.w,BH,d.L,.9);c.restore()}
       c.textAlign='center';c.font='400 14px "Press Start 2P", monospace';
+      if(L===1 && cur){c.fillStyle='#fff';c.fillText('TAP TO DROP',W/2,BASE-130)}
       for(const p of pops){c.globalAlpha=clamp(p.life*1.5,0,1);c.fillStyle='#fff';c.fillText(p.txt,W/2,sy(p.wy));c.globalAlpha=1}
       feel.end(c,W,H);c.restore();
     },
@@ -63,8 +68,9 @@ function Stack(api){
 
 export default {
   id: 'stack', title: 'Stack Up', tag: 'Casual · Timing', retro: false, w: 360, h: 640, maxW: 1400, maxH: 860,
-  hint: 'Tap to drop each block. Three perfect drops grow it back.',
-  goal: 20,
+  music: 'groovy',
+  hint: 'Tap to drop each block and land three perfect drops in a row to grow it back.',
+  goal: 32,
   board: true,
   shop: [
     { id: 'wide', name: 'Wide Base', price: 20, kind: 'boost', desc: 'Start with a wider first block.' },

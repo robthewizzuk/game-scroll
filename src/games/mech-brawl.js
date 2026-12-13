@@ -18,7 +18,6 @@ const { Group, Mesh, InstancedMesh, Object3D, Vector3, CylinderGeometry, SphereG
 // swing: a dodge at the last moment is the thrill, a block or a hit less so. Its memory keeps which
 // swing gave this player a close call, the win-rate rail keeps the bout fair (a slower wind-up while you
 // are losing), and its visor flashes gold when it throws one it remembered.
-let W = 300, H = 300;
 const RIVALS = [
   { name: 'RUSTBUCKET', col: '#c86a2a', hp: 100, wind: .8, rest: [1.4, 2.4], guard: .25 },
   { name: 'BOLT BARON', col: '#2a8ad8', hp: 120, wind: .66, rest: [1.1, 2], guard: .35 },
@@ -47,7 +46,10 @@ function looks() {
 const paint = col => pbr(col, { tex: looks().plate, rough: .35, metal: .45, clear: .8 });
 function makeMech(col, visorCol) {
   const m = looks(), p = paint(col), g = new Group(), body = new Group(); g.add(body);
-  const B = (w, h, d, mat, x, y, z, par = body) => { const o = new Mesh(rbox(w, h, d, Math.min(w, h, d) * .22), mat); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; par.add(o); return o; };
+  const B = (w, h, d, mat, x, y, z, par = body) => {
+    const o = new Mesh(rbox(w, h, d, Math.min(w, h, d) * .22), mat);
+    o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; par.add(o); return o;
+  };
   // legs
   for (const s of [-1, 1]) { B(.55, 1.1, .6, m.joint, s * .45, .55, 0); B(.7, .6, .8, p, s * .45, 1.2, 0); B(.7, .25, 1, p, s * .45, .12, .1); }
   B(1.5, .5, .9, m.joint, 0, 1.55, 0);
@@ -57,24 +59,49 @@ function makeMech(col, visorCol) {
   B(.9, .6, .8, p, 0, 0, 0, head); const visor = B(.75, .18, .1, m.visor(visorCol), 0, .05, .42, head);
   // armour plates that can be knocked off
   const plates = [B(.9, .5, .3, p, -.55, 2.95, .72), B(.9, .5, .3, p, .55, 2.95, .72), B(.6, .5, .6, p, 0, .38, -.1, head)];
+  // A second power pack faces the audience, with armoured cooling fins and shoulder pivots.
+  B(1.35, 1.04, .27, m.joint, 0, 2.57, -.75);
+  for (const y of [2.35, 2.55, 2.75]) B(.92, .065, .06, core.material, 0, y, -.9);
+  B(.94, .13, .82, m.joint, 0, -.19, 0, head);
+  const bearing = new CylinderGeometry(.22, .22, .1, 10);
   const arms = {};
   for (const s of [-1, 1]) {
     const sh = new Group(); sh.position.set(s * 1.35, 2.9, 0); body.add(sh);
     B(.9, .7, .9, p, 0, .15, 0, sh); plates.push(B(.95, .3, .95, p, 0, .55, 0, sh));
+    const hub = new Mesh(bearing, m.chrome); hub.rotation.z = Math.PI / 2; hub.position.set(s * .46, .13, 0); sh.add(hub);
+    B(.1, .68, .1, m.chrome, s * .65, .61, .22);
+    B(.56, .09, .61, m.joint, s * .45, .96, 0);
     const arm = new Group(); sh.add(arm); B(.45, .45, 1.1, m.joint, 0, -.4, .3, arm);
     const fist = new Group(); fist.position.set(0, -.4, 1); arm.add(fist);
     const f = B(.75, .75, .75, p, 0, 0, 0, fist); B(.8, .2, .3, m.chrome, 0, .1, .3, fist);
     arms[s < 0 ? 'L' : 'R'] = { sh, arm, fist, f, ext: 0, wind: 0 };
   }
-  g.userData = { body, head, torso, arms, plates, p, visor };
+  g.userData = { body, head, torso, arms, plates, p, visor, ownMats: [p, core.material, visor.material], ownGeo: [bearing, core.geometry] };
   return g;
+}
+function disposeMech(g) {   // geometries + this mech's own paint/visor materials; shared MT materials/textures stay
+  if (!g) return;
+  // gs.hd caches the bevelled boxes across both fighters and all rounds.
+  for (const geo of g.userData.ownGeo) geo.dispose();
+  for (const m of g.userData.ownMats || []) m.dispose();
 }
 
 function make(api) {
+  let W = 300, H = 300;
+  const K = gs.tweak('Feel', {
+    jabDmg: [4, 1, 20, 'damage a left jab deals'],
+    hookDmg: [9, 2, 30, 'damage a right hook deals'],
+    foeHit: [14, 2, 40, 'damage a rival swing deals to you'],
+    smashDmg: [24, 4, 60, 'damage a rival SMASH deals to you'],
+    blockDmg: [4, 0, 20, 'damage through a block'],
+    openMult: [2, 1, 4, 'damage multiplier while the rival is OPEN'],
+    counterMult: [1.5, 1, 3, 'damage multiplier for hitting a winding-up rival'],
+    koBonus: [500, 0, 2000, 1, 'score bonus for a knockout'],
+  });
   const timers = new Timers(), later = (fn, ms) => timers.after(ms / 1000, fn);   // game-time delays: they pause with the game
   let v, me, foe, sunL, spots, sparks, smoke, debris, built;
-  let myHp, foeHp, rival, ri, foeState, foeT, foeSide, open, myGuard, dodge, dodgeT, cool, score, t, msg, fingers, keys, hitFlash, koT, shake, roundT, flying;
-  const tmp = new Vector3();
+  let myHp, foeHp, rival, ri, foeState, foeT, foeSide, open, myGuard, dodge, dodgeT, cool, score, t, msg, fingers = {}, keys = new Set(), hitFlash, koT, shake, roundT, flying;
+  const tmp = new Vector3(), tmp2 = new Vector3();
   const VISOR_RED = new Color('#ff4040'), VISOR_GOLD = new Color('#ffd040');
   // how this player boxes, kept across bouts: how often they block and dodge (-1 never .. 1 always) and how
   // late they leave a dodge (-1 early .. 1 at the last moment)
@@ -84,8 +111,14 @@ function make(api) {
   const see = () => [style.block, style.dodge, style.late, myHp / 50 - 1, foeHp / rival.hp * 2 - 1];
   const brain = new Brain(api, {
     name: 'mech-brawl-rival', inputs: 5, actions: SWINGS, memory: true,
-    // the teacher is the old pattern: a SMASH now and then (more in later rounds), else either fist
-    teacher: () => Math.random() < .22 + ri * .03 ? 'S' : Math.random() < .5 ? 'L' : 'R',
+    // Seed the rival with answers to repeated habits while its learned policy fills in.
+    teacher: () => {
+      const side = Math.random() < .5 ? 'L' : 'R';
+      if (style.dodge > .3 && style.late < -.1 && Math.random() < .3) return 'hold';
+      if (Math.random() < clamp(.22 + ri * .03 + .28 * style.block, .12, .52)) return 'S';
+      if (style.dodge > .25 && style.late > .1 && Math.random() < .45) return 'quick' + side;
+      return side;
+    },
     limits: { react: .1, perSecond: 10, minNoise: .06 },
   });
   // a swing is over: what the rival learns, and how this player boxes
@@ -108,41 +141,40 @@ function make(api) {
     const ring = new Mesh(new TorusGeometry(8.6, .08, 8, 96), m.rope); ring.rotation.x = Math.PI / 2; ring.position.y = 1.4; v.scene.add(ring);
     const ring2 = ring.clone(); ring2.position.y = 2.2; v.scene.add(ring2);
     // stands + crowd silhouettes with phone lights
-    const crowd = new InstancedMesh(rbox(1, 1, 1, .2), m.crowd, 260), lights = new InstancedMesh(new SphereGeometry(.07, 6, 4), m.flash, 120), mx = new Object3D();
+    const crowd = new InstancedMesh(new BoxGeometry(1, 1, 1), m.crowd, 260), lights = new InstancedMesh(new SphereGeometry(.07, 6, 4), m.flash, 120), mx = new Object3D();
     for (let i = 0; i < 260; i++) { const a = i / 260 * Math.PI * 2 * 3, r = 12 + (i % 3) * 2.2, y = 1 + (i % 3) * 1.4; mx.position.set(Math.cos(a) * r, y, Math.sin(a) * r); mx.scale.set(.7, 1.2 + Math.random() * .4, .6); mx.updateMatrix(); crowd.setMatrixAt(i, mx.matrix); if (i < 120) { mx.position.y += 1.1; mx.scale.setScalar(1); mx.updateMatrix(); lights.setMatrixAt(i, mx.matrix); } }
     v.scene.add(crowd, lights);
     spots = [[-8, 12, -6, '#ff4aa0'], [8, 12, -6, '#40c8ff'], [-8, 12, 10, '#ffd040'], [8, 12, 10, '#ffffff']].map(([x, y, z, c]) => ({ x, y, z, col: c, i: 120 }));
     const key = spot('#ffffff', 160, 30, .5); key.position.set(3, 14, -4); key.target.position.set(0, 2, 2); v.scene.add(key, key.target); v.onTier(T => { sunL.setTier(T); key.setTier(T); });
-    me = makeMech('#a8aeb8', '#40e8ff'); v.scene.add(me);
     sparks = new Particles(v, { max: 400, additive: true }); smoke = new Particles(v, { max: 150, additive: false });
     debris = [];
   }
   function newFoe() {
-    if (foe) v.scene.remove(foe);
+    if (foe) { v.scene.remove(foe); disposeMech(foe); }
     rival = { ...RIVALS[Math.min(ri, RIVALS.length - 1)] }; if (ri >= RIVALS.length) { rival.hp += (ri - 3) * 30; rival.wind = Math.max(.38, rival.wind - (ri - 3) * .04); rival.name += ' ' + 'I'.repeat(ri - 2); }
     foe = makeMech(rival.col, '#ff4040'); foe.position.set(0, 0, 4.4); foe.rotation.y = Math.PI; v.scene.add(foe);
     foeHp = rival.hp; foeState = 'rest'; foeT = rnd(...rival.rest) + 1; open = 0; roundT = 0; v.warmed = false;
   }
   function burst(p, n, col, sp = 7) { for (let i = 0; i < n; i++) sparks.emit({ x: p.x, y: p.y, z: p.z, vx: rnd(-sp, sp), vy: rnd(-2, sp), vz: rnd(-sp, sp), life: rnd(.2, .5), size: rnd(.08, .2), col, drag: 3, grav: 8, floor: 0 }); }
   function knockPlate(mech) {
-    const pl = mech.userData.plates.filter(x => x.parent); if (!pl.length) return;
+    const pl = mech.userData.plates.filter(x => x.parent && x.parent !== v.scene); if (!pl.length) return;
     const o = pl[(Math.random() * pl.length) | 0]; o.getWorldPosition(tmp); o.parent.remove(o); v.scene.add(o); o.position.copy(tmp);
     debris.push({ o, v: new Vector3(rnd(-3, 3), rnd(4, 7), rnd(-3, 3) + (mech === foe ? 2 : -2)), r: new Vector3(rnd(-8, 8), rnd(-8, 8), rnd(-8, 8)), life: 4 });
   }
   function punch(side) {
-    if (cool > 0 || koT > 0 || dodgeT > 0) return;
+    if (cool > 0 || koT > 0 || dodgeT > 0 || roundT < 1.5) return;   // no free hits in the round-opening lull
     const a = me.userData.arms[side]; a.ext = .01; cool = side === 'L' ? .28 : .55;
     tone(side === 'L' ? 300 : 200, { len: .08, wave: 'triangle', vol: .04, slide: -100 });
     later(() => land(side), side === 'L' ? 110 : 180);
   }
   function land(side) {
-    if (!foe || koT > 0) return;
-    const heavy = side === 'R'; let dmg = heavy ? 9 : 4;
+    if (!foe || koT > 0 || roundT < 1.5) return;
+    const heavy = side === 'R'; let dmg = heavy ? K.hookDmg : K.jabDmg;
     const guarded = foeState === 'rest' && Math.random() < rival.guard && !open;
-    const fp = foe.userData.head.getWorldPosition(new Vector3()); fp.y -= .4;
+    const fp = foe.userData.head.getWorldPosition(tmp2); fp.y -= .4;
     if (guarded) { dmg *= .25; tone(1200, { len: .05, wave: 'square', vol: .03 }); burst(fp, 8, [2, 2, 2.5], 4); haptic('light'); }
     else {
-      if (open > 0) dmg *= 2; if (foeState === 'wind') { dmg *= 1.5; if (heavy) { foeState = 'rest'; foeT = 1; msg = { txt: 'COUNTER!', l: .8, col: '#ffd040' }; } }
+      if (open > 0) dmg *= K.openMult; if (foeState === 'wind') { dmg *= K.counterMult; if (heavy) { foeState = 'rest'; foeT = 1; msg = { txt: 'COUNTER!', l: .8, col: '#ffd040' }; } }
       sounds.hit(heavy ? .7 : 1); haptic(heavy ? 'heavy' : 'medium'); burst(fp, heavy ? 30 : 14, [6, 3, 1]); shake = heavy ? .5 : .25;
       if (heavy && Math.random() < .35) knockPlate(foe);
       foe.userData.body.rotation.x = -.15; foe.userData.body.rotation.z = side === 'L' ? .08 : -.12;
@@ -151,7 +183,7 @@ function make(api) {
     if (foeHp <= 0) ko();
   }
   function ko() {
-    koT = 3; foeHp = 0; brain.result(true); const bonus = 500 + ri * 250; score += bonus; api.score(score);
+    koT = 3; foeHp = 0; brain.result(true); const bonus = K.koBonus + ri * 250; score += bonus; api.score(score);
     msg = { txt: 'K.O.!', sub: `+${bonus}`, l: 2.6, col: '#ffd040' }; haptic('success'); sounds.win(); sounds.boom(.8);
     for (let i = 0; i < 3; i++) knockPlate(foe);
   }
@@ -162,9 +194,9 @@ function make(api) {
       if (koT > 0 || !foe) return;
       const smash = foeSide === 'S';
       if (dodgeT > 0) { felt('dodged'); open = 1.3; msg = { txt: 'DODGED · OPEN!', l: 1, col: '#40e8ff' }; haptic('light'); tone(900, { len: .1, wave: 'square', vol: .04, slide: 300 }); return; }
-      let dmg = smash ? 24 : 14;
+      let dmg = smash ? K.smashDmg : K.foeHit;
       felt(myGuard && !smash ? 'blocked' : 'hit');
-      if (myGuard && !smash) { dmg = 4; tone(1500, { len: .05, wave: 'square', vol: .03 }); haptic('medium'); burst(tmp.set(0, 2.6, .9), 10, [2, 2, 2.6], 4); msg = { txt: 'BLOCKED', l: .6, col: '#cfe' }; }
+      if (myGuard && !smash) { dmg = K.blockDmg; tone(1500, { len: .05, wave: 'square', vol: .03 }); haptic('medium'); burst(tmp.set(0, 2.6, .9), 10, [2, 2, 2.6], 4); msg = { txt: 'BLOCKED', l: .6, col: '#cfe' }; }
       else { haptic('heavy'); sounds.hurt(.8); noise(.3, { vol: .12, from: 1600, to: 100 }); hitFlash = 1; shake = smash ? 1 : .7; if (Math.random() < .4) knockPlate(me); if (smash && myGuard) msg = { txt: "CAN'T BLOCK A SMASH, DODGE IT", l: 1.2, col: '#ff6a5a' }; }
       myHp -= dmg;
       if (myHp <= 0) { myHp = 0; brain.result(false); sounds.lose(); later(() => api.over(), 900); koT = 99; msg = { txt: 'DOWN!', l: 3, col: '#ff5050' }; }
@@ -182,7 +214,7 @@ function make(api) {
     if (foeState === 'rest' && foeT <= 0 && open <= 0) {
       brain.act(see(), 1); swingKind = brain.action; remembered = brain.remembered ? 1 : 0;
       // hold: it waits a beat longer before swinging (a breather, or a nerve test)
-      if (swingKind === 'hold') { foeT = rnd(.4, .8); felt('held'); anim(dt); return; }
+      if (swingKind === 'hold') { foeT = rnd(.4, .8); anim(dt); return; }   // no swing happened — nothing to feel/learn from
       foeState = 'wind'; foeSide = swingKind === 'S' ? 'S' : swingKind.endsWith('L') ? 'L' : 'R';
       // a quick one winds up in under three quarters of the time; a low skill (you are losing) winds up slower
       foeT = rival.wind * (foeSide === 'S' ? 1.25 : 1) * (swingKind.startsWith('quick') ? .72 : 1) * (1.15 - .3 * brain.skill);
@@ -194,7 +226,9 @@ function make(api) {
     for (const mech of [me, foe]) {
       const u = mech.userData;
       for (const k of ['L', 'R']) { const a = u.arms[k]; if (a.ext > 0) { a.ext += dt * 7; if (a.ext > 2) a.ext = 0; } const e = a.ext > 0 ? Math.sin(Math.min(1, a.ext / 2) * Math.PI) : 0; a.arm.position.z = e * 1.5; a.arm.rotation.x = -e * .25; }
-      u.body.rotation.x *= Math.exp(-dt * 6); u.body.rotation.z *= Math.exp(-dt * 6);
+      if (mech === me || koT <= 0 || koT > 50) u.body.rotation.x *= Math.exp(-dt * 6);
+      u.head.rotation.y = mech === foe ? -Math.atan2(me.position.x, 4.4) : 0;
+      u.body.rotation.z *= Math.exp(-dt * 6);
       u.body.position.y = Math.sin(t * 4 + (mech === me ? 0 : 2)) * .05;
     }
     // wind-up: the swinging fist pulls back and glows
@@ -207,16 +241,16 @@ function make(api) {
     const mu = me.userData, dx = dodgeT > 0 ? dodge * Math.sin(dodgeT / .45 * Math.PI) * 1.3 : 0;
     me.position.x = dx; mu.body.rotation.z = -dx * .15;
     for (const k of ['L', 'R']) { const a = mu.arms[k]; if (myGuard && !a.ext) { a.sh.rotation.x = -.9; a.sh.rotation.z = k === 'L' ? -.4 : .4; } else { a.sh.rotation.x *= .7; a.sh.rotation.z *= .7; } }
-    for (const d of debris) { d.life -= dt; d.v.y -= 14 * dt; d.o.position.addScaledVector(d.v, dt); d.o.rotation.x += d.r.x * dt; d.o.rotation.y += d.r.y * dt; if (d.o.position.y < .2) { d.o.position.y = .2; d.v.y *= -.3; d.v.x *= .6; d.v.z *= .6; d.r.multiplyScalar(.6); } if (d.life <= 0) v.scene.remove(d.o); }
+    for (const d of debris) { d.life -= dt; d.v.y -= 14 * dt; d.o.position.addScaledVector(d.v, dt); d.o.rotation.x += d.r.x * dt; d.o.rotation.y += d.r.y * dt; if (d.o.position.y < .2) { d.o.position.y = .2; d.v.y *= -.3; d.v.x *= .6; d.v.z *= .6; d.r.multiplyScalar(.6); } if (d.life <= 0) { v.scene.remove(d.o); } }
     debris = debris.filter(d => d.life > 0);
     sparks.update(dt); smoke.update(dt);
   }
   function draw(c) {
-    if (!built) self.reset();
+    if (!built) return;
     const sh = shake * .15;
     // three-quarter ringside view, so neither mech hides the other; pull back on tall (portrait) screens
     const back = Math.max(1, H / W * .9);
-    v.cam.position.set(6.4 * back + me.position.x * .3 + rnd(-sh, sh), 4.3 + rnd(-sh, sh), -3.6 * back); v.cam.lookAt(me.position.x * .3, 2.3, 2.2);
+    v.cam.position.set(7.25 * back + me.position.x * .3 + rnd(-sh, sh), 4.3 + rnd(-sh, sh), -2.4 * back); v.cam.lookAt(me.position.x * .3, 2.3, 2.2);
     v.placeLamps(spots, 0, 3, 2, t); v.hurt = hitFlash * .8;
     v.render(c, W, H); hud(c);
   }
@@ -239,8 +273,8 @@ function make(api) {
   const self = {
     reset() { timers.clear();
       if (!v) setup();
-      for (const d of debris) v.scene.remove(d.o); debris = [];
-      if (me) v.scene.remove(me); me = makeMech('#a8aeb8', '#40e8ff'); v.scene.add(me);
+      for (const d of debris) { v.scene.remove(d.o); } debris = [];
+      if (me) { v.scene.remove(me); disposeMech(me); } me = makeMech('#a8aeb8', '#40e8ff'); v.scene.add(me);
       myHp = 100; ri = 0; score = 0; t = 0; msg = { txt: 'ROUND 1', sub: 'FIGHT!', l: 1.6, col: '#fff' }; fingers = {}; keys = new Set(); cool = 0; dodgeT = 0; dodge = 0; hitFlash = 0; koT = 0; shake = 0; myGuard = false;
       newFoe(); sparks.clear(); smoke.clear(); built = true;
     },
@@ -263,8 +297,8 @@ export default {
   tag: 'Next Gen · Fighting',
   retro: true, era: 'nextgen', pal: 'grape',
   w: 300, h: 300, maxW: 600, maxH: 420,
-  goal: 1500, reward: 25,
-  hint: 'Box a giant mech in a stadium. Tap left to jab, tap right for a heavy hook. When the rival\'s fist glows, swipe to dodge or hold a thumb down to block (a red SMASH can only be dodged). Dodging leaves them open for double damage. Knock them out to face the next one.',
+  goal: 1500, reward: 25, music: 'tense',
+  hint: 'Tap left to jab and right for a heavy hook, and when the rival\'s fist glows swipe to dodge (leaving them open for double damage) or hold to block — but a red SMASH can only be dodged.',
   traits: ['theme:scifi'],
   make,
 };

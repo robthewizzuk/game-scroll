@@ -14,9 +14,10 @@ const { rnd, clamp } = gs.util;
 const { Brain } = gs.brains;
 const TRICKS = ['plain', 'yellow', 'flicker', 'cough', 'double', 'long'];
 
-let W = 360, H = 640;
 
 function make(api) {
+  const K = gs.tweak('Feel', { gap: [1.6, 1, 3, 'pause between lights'] });
+  let W = 360, H = 640;
   const feel = new Feel();
   let score, phase, wait, lamp, fakes, goT, you, them, two, botAt, t, msg, ml, last, rounds, best, ended;
   // how this player duels, kept across rounds: how quick (-1 slow .. 1 sharp) and how often they jump the gun
@@ -53,7 +54,7 @@ function make(api) {
   }
   function point(who, why) {
     if (who === 'you') you++; else them++;
-    msg = why; ml = 1.3; phase = 'gap'; wait = 1.4; rounds++;
+    lamp = 'red'; msg = why; ml = 1.3; phase = 'gap'; wait = K.gap; rounds++;
     if (who === 'you') { if (!two) { score += 3 + Math.max(0, Math.round((.4 - last) * 10)); api.score(score); } notes('C5 G5', { len: .06 }); haptic('success'); } else { haptic('error'); sfx(150, .2, 'square', .04); }
     if (you >= 5 || them >= 5) {
       phase = 'done'; wait = 2;
@@ -63,7 +64,7 @@ function make(api) {
   }
 
   return {
-    reset() { score = 0; you = 0; them = 0; two = false; t = 0; msg = ''; ml = 0; last = 0; rounds = 0; best = 9; ended = false; nextRound(); feel.clear(); },
+    reset() { score = 0; you = 0; them = 0; two = false; t = 0; msg = ''; ml = 0; last = 0; rounds = 0; best = 9; ended = false; phase = 'gap'; wait = 2; lamp = 'red'; feel.clear(); },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
@@ -85,7 +86,13 @@ function make(api) {
       // scores, the top one upside down for the friend across the table
       const pips = (n, y, col) => { for (let i = 0; i < 5; i++) { c.fillStyle = i < n ? col : '#ffffff20'; c.beginPath(); c.arc(W / 2 - 60 + i * 30, y, 9, 0, 7); c.fill(); } };
       pips(them, 90, '#fca311'); pips(you, H - 90, '#4cc9f0');
-      c.save(); c.translate(W / 2, 140); c.rotate(Math.PI); c.fillStyle = '#ffffff90'; c.font = '700 16px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText(two ? 'PLAYER 2 · tap here' : 'ROBOT (tap here to play a friend)', 0, 0); c.restore();
+      const choosing = phase === 'gap';
+      c.save(); c.translate(W / 2, 140);
+      if (choosing) {
+        c.fillStyle = '#fca311'; c.beginPath(); c.roundRect(-120, -24, 240, 48, 20); c.fill();
+      } else if (two) c.rotate(Math.PI);
+      c.fillStyle = choosing ? '#14213d' : '#ffffffba'; c.font = '700 16px Rubik, sans-serif'; c.textAlign = 'center';
+      c.fillText(choosing ? (two ? 'Switch to robot' : 'Tap to join as player 2') : (two ? 'PLAYER 2 · tap here' : 'ROBOT'), 0, 5); c.restore();
       c.fillStyle = '#ffffff90'; c.font = '700 16px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText('YOU · tap here on GREEN', W / 2, H - 130);
       feel.begin(c);
       // the lamp in the middle
@@ -100,7 +107,10 @@ function make(api) {
     },
     down(x, y) {
       const top = y < H / 2;
-      if (top && !two && phase !== 'go') { two = true; msg = 'Two players!'; ml = 1; return; }
+      if (phase === 'gap' && Math.abs(x - W / 2) <= 120 && Math.abs(y - 140) <= 24) {
+        two = !two; msg = two ? 'Two players!' : 'Robot ready!'; ml = 1; wait = K.gap; return;
+      }
+      if (top && !two) return;
       if (phase === 'wait') { if (!top) learn('them', true); return point(top ? 'you' : 'them', top ? 'TOP TAPPED EARLY' : 'TOO EARLY!'); }
       if (phase !== 'go') return;
       last = goT;
@@ -119,6 +129,6 @@ export default {
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 15,
-  hint: 'Against the robot: tap your half the moment the lamp turns green, before the robot or a friend on the top half. Tapping on a fake-out gives them the point. First to five.',
+  hint: 'Choose a friend or the robot between rounds, then tap your half first on green to win five points.',
   make,
 };

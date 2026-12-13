@@ -18,6 +18,11 @@ const KINDS = {
 let W = 176, H = 176;
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    stare: [.4, .15, .8, .05, 'seconds in the beam before a raccoon stares'],
+    stareDecay: [1.6, .5, 4, .1, 'how fast stare fades out of the beam'],
+    chargeTime: [.8, .3, 2, .05, 'seconds for the flash to recharge'],
+  });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // own sounds and buzzes
   const ready = new Ready({ eat: false });                               // the raid starts when you first point the torch
   let foes, pies, raid, score, t, light, charge, msg, dead, held, toSpawn, spawnT, stink, restT;
@@ -78,8 +83,8 @@ function make(api) {
   }
   function snap() {                                      // the camera flash: everything staring in the beam runs
     if (dead || charge < 1 || !ready.playing) return;
-    const inBeam = foes.filter(f => !f.gone && lit(f)), skunk = inBeam.find(f => f.k === 'skunk'), got = inBeam.filter(f => f.k !== 'skunk' && f.stare >= .4);
-    if (!skunk && !got.length) return;
+    const inBeam = foes.filter(f => !f.gone && lit(f)), skunk = inBeam.find(f => f.k === 'skunk'), got = inBeam.filter(f => f.k !== 'skunk' && f.stare >= K.stare);
+    if (!skunk && !got.length) { charge = 0; return; }   // a wasted flash still costs the charge
     charge = 0; feel.juice.flash('#ffffff', .6, .1); sfx(1800, .05, 'square', .05, -900); haptic('medium');
     let n = 0;
     for (const f of got) {
@@ -98,7 +103,7 @@ function make(api) {
   const self = {
     reset() {
       foes = []; pies = 5; raid = 0; score = 0; t = 0; light = { x: W / 2, y: H * .55 }; charge = 1; dead = 0; held = false; stink = 0; msg = null; toSpawn = []; spawnT = 0; restT = 0;
-      feel.clear(); ready.reset(); newRaid();
+      feel.clear(); ready.reset(); view3d(); newRaid();
     },
     resize(w, h) { W = w; H = h; if (light) light = { x: clamp(light.x, 0, W), y: clamp(light.y, 0, H) }; },
     update(dt) {
@@ -106,7 +111,7 @@ function make(api) {
       if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
       if (dead) { dead += dt; if (dead > 1.4) api.over(); return; }
       if (!ready.update(dt)) return;
-      charge = Math.min(1, charge + dt / .8);
+      charge = Math.min(1, charge + dt / K.chargeTime);
       spawnT -= dt;
       if (spawnT <= 0 && toSpawn.length) { const k = toSpawn.shift(); foes.push({ k, ...KINDS[k], x: rnd(-.7, .7), z: 1.1, ph: rnd(0, 6), hit: 0, stare: 0, gone: 0 }); spawnT = rnd(1.4, 2.6) - Math.min(.8, raid * .08); sfx(300, .04, 'square', .02, -100); }
       for (const f of foes) {
@@ -114,8 +119,8 @@ function make(api) {
         if (f.gone) { f.gone += dt; f.z += 1.6 * dt; continue; }
         const seen = lit(f);
         if (f.k === 'skunk') { f.z -= f.sp * dt; if (f.z <= .05) f.gone = .01; continue; }       // skunks just wander through
-        if (seen) { if (f.stare < .4 && f.stare + dt >= .4) { sfx(1000, .03, 'square', .02); haptic('tick'); } f.stare += dt; continue; }   // frozen in the light
-        f.stare = 0; f.z -= f.sp * (1 + raid * .03) * dt; if (f.zig) f.x = clamp(f.x + Math.sin(t * 4 + f.ph) * .6 * dt, -.8, .8);
+        if (seen) { if (f.stare < K.stare && f.stare + dt >= K.stare) { sfx(1000, .03, 'square', .02); haptic('tick'); } f.stare += dt; continue; }   // frozen in the light
+        f.stare = Math.max(0, f.stare - dt * K.stareDecay); f.z -= f.sp * (1 + raid * .03) * dt; if (f.zig) f.x = clamp(f.x + Math.sin(t * 4 + f.ph) * .6 * dt, -.8, .8);
         if (f.z <= 0) { f.gone = .01; sfx(140, .3, 'sawtooth', .05, -60); lose('A PIE IS GONE'); }
       }
       foes = foes.filter(f => f.gone < .7);
@@ -127,7 +132,7 @@ function make(api) {
       const X = x => x * k.xs, Z = z => -k.d0 * (1 + z * 3.2), u = k.d0 / k.f;   // u: world units per screen pixel at the front
       v.put('larder', [0, 0, 0], { sx: k.xs, sy: 1, sz: 1 });
       for (const f of foes) {
-        const wide = f.stare >= .4, run = f.gone > 0;
+        const wide = f.stare >= K.stare, run = f.gone > 0;
         const o = v.put(f.model, [X(f.x) + (wide ? Math.sin(t * 50) * .01 : 0), 0, Z(f.z)], { sx: f.w * 2.6 * u, sy: f.h * 2.6 * u * (wide ? 1.08 : 1 + Math.sin(t * 8 + f.ph) * .04), sz: f.w * 2.6 * u, ry: run ? Math.PI : 0 });
         o.userData.flash.visible = f.hit > 0;
         for (const e of o.userData.eyes) e.scale.setScalar(wide ? .13 : .07);
@@ -135,11 +140,11 @@ function make(api) {
       v.render(c, W, H);
       // the dark, and the torch beam
       const r = beam() * 1.1, g = c.createRadialGradient(light.x, light.y, r * .3, light.x, light.y, r * 1.3);
-      g.addColorStop(0, 'rgba(4,6,20,0)'); g.addColorStop(.6, 'rgba(4,6,20,.6)'); g.addColorStop(1, 'rgba(4,6,20,.9)'); c.fillStyle = g; c.fillRect(0, 0, W, H);
+      g.addColorStop(0, 'rgba(4,6,20,0)'); g.addColorStop(.6, 'rgba(4,6,20,.43)'); g.addColorStop(1, 'rgba(4,6,20,.71)'); c.fillStyle = g; c.fillRect(0, 0, W, H);
       glow(c, light.x, light.y, r * .9, '#f8e8c0', .12);
       if (stink > 0) { c.fillStyle = '#70c040'; c.globalAlpha = Math.min(.45, stink * .5); c.fillRect(0, 0, W, H); c.globalAlpha = 1; }
       feel.begin(c);
-      for (const f of foes) if (!f.gone && f.stare >= .4) { const p = mid(f); text(c, '!', p.x, p.y - f.h * proj(f.x, f.z).s * 1.6 - 8, { color: '#f8e070', align: 'center', shadow: '#101018' }); }
+      for (const f of foes) if (!f.gone && f.stare >= K.stare) { const p = mid(f); text(c, '!', p.x, p.y - f.h * proj(f.x, f.z).s * 1.6 - 8, { color: '#f8e070', align: 'center', shadow: '#101018' }); }
       feel.end(c, W, H);
       // HUD: pies on the left, the flash charging on the right
       c.fillStyle = '#101018'; c.fillRect(0, 0, W, 12);
@@ -162,7 +167,7 @@ function make(api) {
 
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
-  id: 'pantry-patrol', title: 'Pantry Patrol', tag: 'Console · Night watch', retro: true, era: 'console', pal: 'grape', w: 176, h: 176, maxW: 280, maxH: 300, goal: 30, music: 'spooky',
+  id: 'pantry-patrol', title: 'Pantry Patrol', tag: 'Console · Night watch', retro: true, era: 'console', pal: 'grape', w: 176, h: 176, maxW: 280, maxH: 300, goal: 18, music: 'spooky',
   hint: 'Drag to point your torch. Raccoons freeze in the light: hold it on one until it stares, then let go to flash and send it running. Never flash a skunk.',
   make,
 };

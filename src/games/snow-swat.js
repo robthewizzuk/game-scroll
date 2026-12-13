@@ -7,12 +7,23 @@ const text = gs.pixel.text;
 // a snowball knocks it away, and a late, close one sends it right back at whoever threw it. Giant
 // snowballs roll in along the ground and need a swat (big ones need three). Hold, then let go, to spin
 // and swat both sides at once, but you are dizzy for a moment afterwards.
-const W = 160, H = 176, GY = 154, KX = 80, GRAV = 230;
+const W = 160, H = 176, GY = 154, KX = 80;
 const SLOTS = [{ x: 22, y: GY - 20, side: -1 }, { x: 9, y: GY - 58, side: -1 }, { x: 138, y: GY - 20, side: 1 }, { x: 151, y: GY - 58, side: 1 }];
 const HATS = ['#e04848', '#48b060', '#a060d8', '#f0a030'];
-const lob = (x, y, tx, ty, T) => ({ vx: (tx - x) / T, vy: (ty - y) / T - .5 * GRAV * T });
+const BANDS = ['#2a2350', '#3c2c62', '#5a3a74', '#8a4a78', '#c0646a', '#e89060'];
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    grav: [230, 50, 500, 'gravity on lobbed snowballs'],
+    sweet: [12, 4, 30, 'how close a swat must be to send the ball back'],
+    dizzyTime: [.9, 0, 2, 'seconds dizzy after a spin'],
+    rampSecs: [110, 30, 300, 'seconds for difficulty to reach full ramp'],
+    spawnStart: [2.4, .5, 5, 'spawn gap at the start'],
+    spawnDrop: [1.5, 0, 4, 'how much the spawn gap shrinks over the ramp'],
+    flightStart: [1.5, .5, 3, 'snowball flight time at the start'],
+    flightDrop: [.45, 0, 1.5, 'how much flight time shrinks over the ramp'],
+  });
+  const lob = (x, y, tx, ty, T) => ({ vx: (tx - x) / T, vy: (ty - y) / T - .5 * K.grav * T });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // own sounds and buzzes
   const ready = new Ready({ eat: false });                               // nobody throws until the first swat
   let kids, rollers, balls, swing, hp, score, combo, t, spawnT, held, msg, hurtT, dizzy;
@@ -39,22 +50,22 @@ function make(api) {
       feel.update(dt); t += dt;
       if (!ready.update(dt)) return;
       hurtT = Math.max(0, hurtT - dt); dizzy = Math.max(0, dizzy - dt); if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
-      if (swing) { swing.t -= dt; if (swing.t <= 0) { if (!swing.dir) dizzy = .9; swing = null; } }
+      if (swing) { swing.t -= dt; if (swing.t <= 0) { if (!swing.dir) dizzy = K.dizzyTime; swing = null; } }
       if (held) held.t += dt;
-      const lv = Math.min(1, ready.since / 110);
+      const lv = Math.min(1, ready.since / K.rampSecs);
       spawnT -= dt;
       if (spawnT <= 0) {
         const free = SLOTS.filter(s => !kids.some(k => k.slot === s));
         if (free.length && kids.length < 3 && Math.random() < .64) kids.push({ slot: free[Math.random() * free.length | 0], up: 0, cd: rnd(.9, 1.5), hat: Math.random() * HATS.length | 0, out: 0 });
         else { const side = Math.random() < .5 ? -1 : 1, big = ready.since > 40 && Math.random() < .25; rollers.push({ x: KX + side * (W / 2 + 12), side, big, size: big ? 9 : 6, hp: big ? 3 : 1, kb: 0, roll: 0 }); }
-        spawnT = Math.max(.8, 2.4 - lv * 1.5) * rnd(.7, 1.2);
+        spawnT = Math.max(.8, K.spawnStart - lv * K.spawnDrop) * rnd(.7, 1.2);
       }
       for (const k of kids) {
         if (k.out) { k.out += dt; continue; }
         k.up = Math.min(1, k.up + dt * 4); k.cd -= dt;
         if (k.cd < .4 && k.cd + dt >= .4) sfx(1200, .04, 'square', .02);
         if (k.cd <= 0) {
-          const T = 1.5 - lv * .45 + rnd(-.1, .1), s = k.slot;
+          const T = Math.max(.35, K.flightStart - lv * K.flightDrop + rnd(-.1, .1)), s = k.slot;
           balls.push({ x: s.x - s.side * 4, y: s.y - 12, ...lob(s.x - s.side * 4, s.y - 12, KX, GY - 12, T), from: k });
           k.cd = rnd(1.8, 2.8) - lv * .6; sfx(700, .05, 'square', .02, -300);
         }
@@ -65,7 +76,7 @@ function make(api) {
         if (Math.abs(r.x - KX) < 7) { r.dead = true; snow(r.x, GY - r.size, 12); hurt(); }
       }
       for (const b of balls) {
-        b.vy += GRAV * dt; b.x += b.vx * dt; b.y += b.vy * dt;
+        b.vy += K.grav * dt; b.x += b.vx * dt; b.y += b.vy * dt;
         if (b.y >= GY) { b.dead = true; snow(b.x, GY - 1, 3); continue; }
         if (b.back) {                                    // on its way back to the kid who threw it
           const k = b.from, s = k.slot;
@@ -79,7 +90,7 @@ function make(api) {
         if (b.stray) continue;
         const dx = b.x - KX, side = Math.sign(dx) || 1, near = Math.abs(dx);
         if (swing && (!swing.dir || swing.dir === side) && near < 19 && b.y > GY - 38) {
-          const sweet = swing.dir && near < 12 && !b.from.out;                  // a late, close swat goes straight back
+          const sweet = swing.dir && near < K.sweet && !b.from.out;                  // a late, close swat goes straight back
           if (sweet) { const s = b.from.slot; Object.assign(b, lob(b.x, b.y, s.x, s.y - 8, .55)); b.back = true; }
           else { b.stray = true; b.vx = side * rnd(60, 110); b.vy = -rnd(90, 150); }
           snow(b.x, b.y, 4); haptic(sweet ? 'medium' : 'light'); sfx(sweet ? 1500 : 1000, .06, 'square', .03, 200);
@@ -166,7 +177,7 @@ function thrower(c, k, t) {
 
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
-  id: 'snow-swat', title: 'Snow Swat', tag: 'Advance · Action', retro: true, era: 'advance', pal: 'grape', w: W, h: H, goal: 30, music: 'happy',
-  hint: 'Tap the left or right side to swat that way. A late, close swat sends a snowball back at the kid who threw it. Swat the giant snowballs before they reach you. Hold and let go to spin.',
+  id: 'snow-swat', title: 'Snow Swat', tag: 'Advance · Action', retro: true, era: 'advance', pal: 'grape', w: W, h: H, goal: 20, music: 'happy',
+  hint: 'Tap a side just before impact to return snowballs, or hold and release to spin.',
   make,
 };

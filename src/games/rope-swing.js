@@ -10,10 +10,11 @@ const { haptic } = gs.device;
 const { Feel } = gs.effects;
 const { Ready } = gs.rounds;
 
-let W = 360;   // wide screens see further along the rooftops
 const H = 640, FLOOR = H - 60, TOP = 14;
 
 function make(api) {
+  let W = 360;   // wide screens see further along the rooftops (per instance: resize must not clobber another card)
+  let sky = null;
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   const ready = new Ready({ eat: false, text: 'Touch a hook to swing' });   // hangs still until the first touch
   const K = gs.tweak('Feel', {
@@ -103,7 +104,7 @@ function make(api) {
     },
     fx(dt) { dead += dt; feel.update(dt); },
     draw(c) {
-      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#2b1f4a'); g.addColorStop(.55, '#b4506a'); g.addColorStop(1, '#ff9a5a'); c.fillStyle = g; c.fillRect(0, 0, W, H);
+      if (!sky) { sky = c.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#2b1f4a'); sky.addColorStop(.55, '#b4506a'); sky.addColorStop(1, '#ff9a5a'); } c.fillStyle = sky; c.fillRect(0, 0, W, H);
       c.fillStyle = '#ffe2a0'; c.beginPath(); c.arc(270 - (camX * .02) % 40, 300, 46, 0, 7); c.fill();
       // two layers of rooftops, slower the further back
       for (const [k, col, hgt, wid] of [[.2, '#5b2e55', 260, 64], [.45, '#311c3a', 190, 52]]) {
@@ -156,10 +157,6 @@ function make(api) {
       sfx(700, .05, 'square', .03, -300); haptic('light');
     },
     up() { if (keepFirst) { keepFirst = false; return; } if (ready.playing) letGo(false); },
-    key(k, d) {
-      if (k !== ' ') return;
-      if (d) { const ahead = hooks.filter(h => !h.gone && h.x > p.x + 20).sort((a, b) => a.x - b.x)[0]; if (ahead) this.down(ahead.x - camX, ahead.y); } else this.up();
-    },
   };
 }
 
@@ -167,7 +164,7 @@ function make(api) {
 export default {
   id: 'rope-swing', title: 'Rope Swing', tag: 'Casual · Physics', retro: false, w: 360, h: H, maxW: 1400,
   music: 'chase',
-  hint: 'Touch a hook to fire your rope at it and hold to swing; let go on the way up to sling for points. Cracked hooks snap, springy ones throw you further. Grab the stars and stay out of the lava.',
-  goal: 1500,
+  hint: 'Touch a hook to swing from it and let go on the way up to sling over the lava.',
+  goal: 800,
   make,
 };

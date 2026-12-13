@@ -6,22 +6,28 @@ const { View, G, part, grp, blob } = gs.toon;
 // row marches off into the toy box, and it has to match: four of a colour is a full row (+10, and it
 // wins back a miss), three is fine (+4), anything less is a miss. Tap a lane to hop its front block
 // to the back of the queue. Stone blocks cannot hop and match nothing; white blocks match anything.
-let W = 160, H = 192;
 const COLS = 4, ROWS = 6, STONE = 8, WILD = 9;
 const COLORS = ['#e8503c', '#3a7ae0', '#f2c230', '#46b85a'];
 
 function make(api) {
+  let W = 160, H = 192;   // per instance: resize must not clobber another card
+  const K = gs.tweak('Feel', {
+    period: [4.6, 2.5, 8, 'seconds to the first bell (it rings faster as rows march off)'],
+    periodMin: [2.6, 1.2, 5, 'fastest the bell ever rings, in seconds'],
+    stone: [.07, 0, .25, 'chance a new block is a stone that cannot hop'],
+    wild: [.06, 0, .25, 'chance a new block is white and matches anything'],
+  });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });
   const ready = new Ready({ eat: false });               // the bell only starts counting after the first hop
   let lanes, gone, timer, done, misses, score, t, msg, dead, deny;
 
   const tile = () => Math.max(14, Math.min(28, Math.floor((W - 16) / COLS), Math.floor((H - 54) / ROWS)));
   const ox = () => (W - COLS * tile()) >> 1, oy = () => 26 + ((H - 50 - ROWS * tile()) >> 1);
-  const period = () => Math.max(2.6, 4.6 - done * .07);
+  const period = () => Math.max(K.periodMin, K.period - done * .07);
   function pick(c) {
     const kinds = done < 6 ? 3 : 4, r = Math.random();
-    if (done >= 8 && r < .07 && !lanes[c].some(q => q.k === STONE) && lanes.flat().filter(q => q.k === STONE).length < 2) return STONE;
-    if (done >= 5 && r > .94) return WILD;
+    if (done >= 8 && r < K.stone && !lanes[c].some(q => q.k === STONE) && lanes.flat().filter(q => q.k === STONE).length < 2) return STONE;
+    if (done >= 5 && r > 1 - K.wild) return WILD;
     return Math.random() * kinds | 0;
   }
   function hop(c) {
@@ -45,7 +51,7 @@ function make(api) {
     }
     if (misses >= 3) { dead = .01; msg = { txt: 'THREE MISSES', l: 9 }; }
   }
-  let v3;
+  let v3, boardW = 0, boardH = 0;
   function view3d() {
     if (!v3) {
       v3 = new View({ bg: '#bfe3ff', sun: [-.4, 1, .7], sunI: 2.2, amb: 1.15, sky: '#ffffff', ground: '#c8a878' });
@@ -67,7 +73,7 @@ function make(api) {
       v3.def('b' + STONE, () => grp(part(G.rock, '#8c8c98', { sx: .62, sy: .55, sz: .62, y: .5 }), blob(.75, .25)));
       v3.def('b' + WILD, () => grp(part(G.box, '#ffffff', { y: .5, glow: .35 }), ...eyes(), part(G.gem, '#ff8ad0', { s: .3, y: 1.3, glow: .6 }), blob(.75, .25)));
     }
-    v3.board(W, H, .95, 34); return v3;
+    if (boardW !== W || boardH !== H) { v3.board(W, H, .95, 34); boardW = W; boardH = H; } return v3;
   }
 
   const self = {
@@ -75,7 +81,7 @@ function make(api) {
       done = 0; lanes = Array.from({ length: COLS }, () => []);
       for (let c = 0; c < COLS; c++) for (let i = 0; i < ROWS; i++) lanes[c].push({ k: Math.random() * 3 | 0, row: ROWS - 1 - i, air: 0, from: 0 });
       gone = []; timer = 0; misses = 0; score = 0; t = 0; msg = null; dead = 0; deny = null;
-      feel.clear(); ready.reset();
+      feel.clear(); ready.reset(); view3d();   // build the lazy toon view under the loading screen, not on the first frame
     },
     resize(w, h) { W = w; H = h; },
     update(dt) {
@@ -127,12 +133,13 @@ function make(api) {
     move() {}, up() {},
     key(k, d) { if (!d) return; const i = '1234'.indexOf(k); if (i >= 0) hop(i); },
   };
+  view3d();
   return self;
 }
 
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
   id: 'row-call', title: 'Row Call', tag: 'Console · Puzzle', retro: true, era: 'console', pal: 'grape', w: 160, h: 192, maxW: 240, maxH: 320, goal: 80, music: 'puzzle',
-  hint: 'Tap a lane to hop its front block to the back. When the bell rings the front row marches off: line up three or four of one colour. Three mixed rows and it is over.',
+  hint: 'Tap a lane to hop its front block to the back so the front row matches when the bell rings.',
   make,
 };

@@ -7,21 +7,22 @@ const { Ready } = gs.rounds;
 
 // Balance a marble on a round tray while gusts of wind shove it about. Tilt to fight back and keep it
 // near the middle: the inner rings score faster. The tray slowly shrinks. Roll off and it's over.
-let W = 360, CX = W / 2;   // wide screens: the tray stays in the middle
 const H = 640, CY = 340;
 
 function make(api) {
+  const K = gs.tweak('Feel', { radius: [46, 40, 80, 1, 'smallest tray'], wind: [5, 3, 8, 'gust growth per second'] });
+  let W = 360, CX = W / 2;
   want('motion');
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
-  const ready = new Ready({ eat: false });                // no wind and no points until the first touch
+  const ready = new Ready({ eat: false, text: 'Touch to balance' });                // no wind and no points until the first touch
   let b, R, gust, gt, score, t, drag, mult, trail;
   return {
     resize(w) { const dx = (w - W) / 2; W = w; CX = W / 2; if (b) b.x += dx; for (const p of trail || []) p.x += dx; },
     reset() { calibrateTilt(); b = { x: CX, y: CY, vx: 0, vy: 0 }; R = 150; gust = { x: 0, y: 0 }; gt = 1.5; score = 0; t = 0; drag = null; mult = 1; trail = []; feel.clear(); ready.reset(); },
     update(dt) {
       feel.update(dt); if (!ready.update(dt)) return;
-      t += dt; R = Math.max(80, 150 - t * 1.2); gt -= dt;
-      if (gt <= 0) { gt = rnd(.8, 2.2); const a = rnd(0, 6.28), f = Math.min(320, 100 + t * 5); gust = { x: Math.cos(a) * f, y: Math.sin(a) * f }; haptic('tick'); sfx(160, .3, 'sine', .015, 60); }
+      t += dt; R = Math.max(K.radius, 150 - t * 1.2); gt -= dt;
+      if (gt <= 0) { gt = rnd(.8, 2.2); const a = rnd(0, 6.28), f = 100 + t * K.wind; gust = { x: Math.cos(a) * f, y: Math.sin(a) * f }; haptic('tick'); sfx(160, .3, 'sine', .015, 60); }
       const tl = tilt(); let ax = 0, ay = 0;
       if (drag && drag.cur) { ax = clamp((drag.cur.x - drag.x) / 60, -1, 1); ay = clamp((drag.cur.y - drag.y) / 60, -1, 1); }
       else if (tl) { ax = tl.x; ay = tl.y; }
@@ -33,7 +34,7 @@ function make(api) {
       trail.push({ x: b.x, y: b.y }); if (trail.length > 14) trail.shift();
       if (d > R) { haptic('error'); sfx(120, .4, 'triangle', .06, -50); feel.juice.shake(8); return api.over(); }
     },
-    fx(dt) { feel.update(dt); b.x += b.vx * dt; b.y += b.vy * dt; },
+    fx(dt) { feel.update(dt); },
     draw(c) {
       c.fillStyle = '#132a2a'; c.fillRect(0, 0, W, H);
       feel.begin(c);
@@ -59,6 +60,7 @@ function make(api) {
 
 export default {
   id: 'steady-hand', title: 'Steady Hand', tag: 'Casual · Motion', retro: false, w: 360, h: H, maxW: 1400, goal: 120,
-  hint: 'Tilt your phone to keep the marble on the tray as the wind gusts. The middle rings score 2x and 4x. The tray shrinks over time. No tilt? Drag.',
+  music: 'calm',
+  hint: 'Tilt or drag against the wind to keep the marble on the shrinking tray and score more near the centre.',
   make,
 };

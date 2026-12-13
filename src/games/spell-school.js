@@ -34,7 +34,6 @@ const KINDS = [
   { k: 'bat', n: 2, sp: 15, col: '#8858c8' },
   { k: 'gargoyle', n: 3, sp: 9, col: '#909098' },
 ];
-let W = 160, H = 176;
 
 function rune(c, r, x, y, s, col) {
   c.strokeStyle = col; c.lineWidth = Math.max(1, s / 4); c.lineJoin = 'round'; c.beginPath();
@@ -146,7 +145,8 @@ export function recognise(pts) {
 }
 
 function make(api) {
-  const feel = new Feel({ pixel: true }), ready = new Ready();
+  let W = 160, H = 176;
+  const feel = new Feel({ pixel: true }), ready = new Ready({ eat: false });
   // Knobs: the numbers that set how it feels (docs/feel-words.md); node scripts/knobs.mjs spell-school lists them.
   const K = gs.tweak('Feel', {
     fall: [1, .5, 2, 'how fast creatures drift down'],
@@ -280,6 +280,8 @@ function make(api) {
       foes = []; bolts = []; zaps = []; stroke = null; ink = null; hearts = K.lives; score = 0; t = 0; spawnT = 1; known = ['-', '|', 'V']; lesson = 1; lessonKills = 0;
       msgs = [{ txt: 'LESSON 1', col: '#f8d838', l: 1.5 }]; flash = null; last = null; prev = primed = null; jam = 0; charge = 0; combo = 0; freeze = 0; ward = 0; exam = null; exams = 0; seen = new Set(); spells = [];
       feel.clear(); ready.reset();
+      // A visible first rune makes the very first trace playable.
+      spawn(); foes[0].x = W / 2; foes[0].y = 52; spawnT = K.gap;
     },
     // keep a round across a hot reload (bolts in flight are dropped)
     snapshot() { return { foes: foes.map(f => ({ ...f, inbound: 0 })), hearts, score, t, known, lesson, lessonKills, charge, combo, ward, exam, exams, seen: [...seen], spells: spells.map(s => s.name) }; },
@@ -339,7 +341,7 @@ function make(api) {
       else if (primed) { c.fillStyle = (t * 10 | 0) % 2 ? RCOL[primed.r] : '#f8f8f0'; c.fillRect(x + 4, y - 22, 3, 3); }
       for (const f of foes) drawFoe(c, f);
       for (const b of bolts) { c.fillStyle = '#f8f8f0'; c.fillRect(Math.round(b.x) - 1, Math.round(b.y) - 1, 3, 3); }
-      for (const z of zaps) { c.strokeStyle = '#f8f8ff'; c.lineWidth = 2; c.beginPath(); let zx = z.x, zy = 0; c.moveTo(zx, zy); while (zy < z.y) { zy = Math.min(z.y, zy + 10); zx = z.x + (zy < z.y ? rnd(-6, 6) : 0); c.lineTo(Math.round(zx), Math.round(zy)); } c.stroke(); }
+      for (const z of zaps) { c.strokeStyle = '#f8f8ff'; c.lineWidth = 2; c.beginPath(); let zx = z.x, zy = 0; c.moveTo(zx, zy); while (zy < z.y) { zy = Math.min(z.y, zy + 10); zx = z.x + (zy < z.y ? 6 * Math.sin(zy * 2 + t * 48 + z.x) : 0); c.lineTo(Math.round(zx), Math.round(zy)); } c.stroke(); }
       if (freeze > 0) { c.globalAlpha = Math.min(.25, freeze); c.fillStyle = '#a0d8ff'; c.fillRect(0, 0, W, fl); c.globalAlpha = 1; }
       // the line just drawn stays a moment: in the rune's colour when it was read, grey and sagging when not
       if (ink) { const k = ink.l / .45; c.strokeStyle = ink.r ? RCOL[ink.r] : '#8080a0'; c.lineWidth = 2; c.globalAlpha = k * .9; c.beginPath(); ink.pts.forEach((q, i) => { const yy = q.y + (ink.r ? 0 : (1 - k) * 6); i ? c.lineTo(q.x, yy) : c.moveTo(q.x, yy); }); c.stroke(); c.globalAlpha = 1; }
@@ -361,14 +363,13 @@ function make(api) {
       if (ready.waiting) ready.draw(c, W, H, { pixel: true, color: '#f8f8f0', y: Math.round(H * .55), text: 'TRACE THE RUNE' });
       else if (t < 5) text(c, 'TRACE THE RUNE', W / 2, Math.round(H * .4) + 22, { font: 'small', align: 'center', color: '#c0c0e0' });
     },
-    down(x, y) { if (ready.go()) return; stroke = jam > 0 ? null : [{ x, y }]; if (jam > 0) say('WAND JAMMED', '#a0a0c0', .4); },
+    down(x, y) { ready.go(); stroke = jam > 0 ? null : [{ x, y }]; if (jam > 0) say('WAND JAMMED', '#a0a0c0', .4); },
     move(x, y, p) { if (p && stroke) stroke.push({ x, y }); },
     up() { if (stroke) { if (stroke.length > 3) { const g = recognise(stroke); cast(g); ink = { pts: stroke, r: g && g.r, l: .45 }; } stroke = null; } },
     key(k, d) {
-      if (!d) return; if (ready.go()) return;
+      if (!d) return; ready.go();
       const n = '123456789'.indexOf(k), at = { neat: .5, size: small() * .3, cx: -99, cy: -99 };
       if (n >= 0 && known[n] && !jam) cast({ ...at, r: known[n] });
-      if (k === ' ' && !jam) { const f = foes.filter(f => needAt(f)).sort((a, b) => b.y - a.y)[0]; if (f) cast({ ...at, r: needAt(f) }); }
     },
   };
   function drawFoe(c, f) {

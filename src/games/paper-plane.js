@@ -10,27 +10,31 @@ const { clamp, rnd } = gs.util;
 const { approach } = gs.juice;
 
 let W = 360, H = 640;
-const G = 260;
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    gravity: [260, 100, 500, 5, 'how strongly diving gains and climbing spends speed'],
+    drag: [.05, 0, .3, .005, 'air drag slowing the plane'],
+    ventPower: [320, 100, 600, 5, 'middle strength of a vent updraft'],
+  });
   const ready = new Ready({ eat: false });   // the round starts on the first touch
   const feel = new Feel();
-  let p, cam, blocks, vents, stars, nextX, score, dist, starsN, t, steer, drag0, dead, gust, wind, trail;
+  let p, cam, blocks, vents, stars, nextX, score, dist, starsN, t, steer, drag0, dead, gust, wind, trail, kUp, kDown, shaves;
   want('motion');
 
   function more() {
     while (nextX < cam + W * 2) {
       const w = rnd(60, 120), h = rnd(H * .15, H * .5 + Math.min(H * .12, dist / 60)), x = nextX;
       blocks.push({ x, w, h, win: Math.random() * 1000 | 0, col: ['#3d405b', '#4a4e69', '#22223b', '#5c5470'][Math.random() * 4 | 0] });
-      if (Math.random() < .5) vents.push({ x: x + w / 2, top: H - h, power: rnd(260, 380) });
+      if (Math.random() < .5) vents.push({ x: x + w / 2, top: H - h, power: rnd(K.ventPower - 60, K.ventPower + 60) });
       if (Math.random() < .7) stars.push({ x: x + w + rnd(10, 60), y: H - h - rnd(60, 220), got: false });
       nextX += w + rnd(40, 140) - Math.min(30, dist / 200);
     }
   }
 
   return {
-    reset() { ready.reset(); p = { x: 60, y: H * .3, v: 170, a: 0 }; cam = 0; blocks = []; vents = []; stars = []; nextX = 300; score = 0; dist = 0; starsN = 0; t = 0; steer = 0; drag0 = null; dead = 0; gust = 0; trail = []; wind = null; more(); feel.clear(); },
-    resize(w, h) { W = w; H = h; },
+    reset() { ready.reset(); p = { x: 60, y: H * .3, v: 170, a: 0 }; cam = 0; blocks = []; vents = []; stars = []; nextX = 300; score = 0; dist = 0; starsN = 0; t = 0; steer = 0; drag0 = null; dead = 0; gust = 0; trail = []; wind = null; kUp = kDown = false; shaves = 0; more(); feel.clear(); },
+    resize(w, h) { const scale = h / H; W = w; H = h; if (blocks && scale !== 1) { for (const b of blocks) b.h *= scale; for (const v of vents) v.top *= scale; for (const s of stars) s.y *= scale; if (p) p.y *= scale; } },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       if (!ready.playing) return;
@@ -38,25 +42,30 @@ function make(api) {
       if (!wind) wind = bed({ vol: .02, from: 500, gusts: .5 });
       if (dead) { dead += dt; p.y += 200 * dt; p.a += 3 * dt; if (dead > 1.2) api.over(); return; }
       // steering: finger drag, else tilt
-      let want = steer;
-      if (drag0 == null) { const tl = tilt(); if (tl) want = clamp(tl.y * 1.6, -1, 1); }
-      p.a = approach(p.a, want * .9, 3, dt);
+      let aim = steer;
+      if (drag0 == null && !kUp && !kDown) { const tl = tilt(); if (tl) aim = clamp(tl.y * 1.6, -1, 1); }
+      p.a = approach(p.a, aim * .9, 3, dt);
       // glide: diving speeds up, climbing slows down; slow planes sink and pitch down
-      p.v += G * Math.sin(p.a) * dt - p.v * .05 * dt;
+      p.v += K.gravity * Math.sin(p.a) * dt - p.v * K.drag * dt;
       p.v = clamp(p.v, 60, 420);
       let vy = Math.sin(p.a) * p.v + (p.v < 120 ? (120 - p.v) * 1.4 : 0) + 18;
       if (p.v < 95) { p.a = approach(p.a, .8, 2, dt); if (Math.random() < dt * 8) haptic('tick'); }
       // warm air from the vents
       for (const v of vents) if (Math.abs(p.x - v.x) < 26 && p.y < v.top && p.y > v.top - 260) { vy -= v.power * (1 - (v.top - p.y) / 280); if (Math.random() < dt * 6) haptic('light'); }
       gust = Math.sin(t * .7) * Math.sin(t * 1.9) * 40;
+      const pxPrev = p.x;
       p.x += Math.cos(p.a) * p.v * dt; p.y += (vy + gust) * dt;
       if (p.y < 20) { p.y = 20; p.a = Math.max(p.a, 0); }
       cam = p.x - W * .3;
-      for (const b of blocks) if (p.x + 10 > b.x && p.x - 10 < b.x + b.w && p.y + 4 > H - b.h) { dead = .01; feel.boom(p.x - cam, p.y, { size: .8 }); feel.lose(); haptic('error'); return; }
+      for (const b of blocks) {
+        if (p.x + 10 > b.x && p.x - 10 < b.x + b.w && p.y + 4 > H - b.h) { dead = .01; feel.boom(p.x - cam, p.y, { size: .8 }); feel.lose(); haptic('error'); return; }
+        // close shave: crossing a roofline's leading edge with <12px to spare pays +2
+        if (!b.shaved && pxPrev + 10 <= b.x && p.x + 10 > b.x) { const clear = (H - b.h) - (p.y + 4); if (clear >= 0 && clear < 12) { b.shaved = true; shaves++; feel.juice.pop(p.x - cam, p.y - 16, 'CLOSE +2', { color: '#fff' }); sfx(900, .06, 'square', .03, 300); } }
+      }
       if (p.y > H - 6) { dead = .01; feel.hurt(p.x - cam, p.y); feel.lose(); return; }
       for (const s of stars) if (!s.got && Math.hypot(s.x - p.x, s.y - p.y) < 20) { s.got = true; starsN++; feel.coin(s.x - cam, s.y); }
       const d = Math.floor(p.x / 120); if (d > dist) dist = d;
-      const sc = dist + starsN * 3; if (sc !== score) { score = sc; api.score(score); }
+      const sc = dist + starsN * 3 + shaves * 2; if (sc !== score) { score = sc; api.score(score); }
       if (Math.random() < dt * 30) trail.push({ x: p.x, y: p.y, l: .5 });
       for (const tr of trail) tr.l -= dt; trail = trail.filter(tr => tr.l > 0);
       blocks = blocks.filter(b => b.x + b.w > cam - 50); vents = vents.filter(v => v.x > cam - 50); stars = stars.filter(s => s.x > cam - 50);
@@ -92,7 +101,7 @@ function make(api) {
     down(x, y) { ready.go(); drag0 = y; steer = 0; },
     move(x, y, pr) { if (pr && drag0 != null) steer = clamp((y - drag0) / 70, -1, 1); },
     up() { drag0 = null; steer = 0; },
-    key(k, d) { if (d) ready.go(); if (k === 'ArrowUp') steer = d ? -1 : 0; if (k === 'ArrowDown') steer = d ? 1 : 0; },
+    key(k, d) { if (d) ready.go(); if (k === 'ArrowUp') kUp = d; if (k === 'ArrowDown') kDown = d; steer = (kDown ? 1 : 0) - (kUp ? 1 : 0); },
   };
 }
 
@@ -103,7 +112,7 @@ export default {
   tag: 'Casual · Glide',
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
-  goal: 60,
+  goal: 60, music: 'calm',
   hint: 'Hold and drag up or down (or tilt) to tip the paper plane. Dive for speed, ride warm air over the vents, and don\'t hit a building.',
   make,
 };

@@ -15,7 +15,6 @@ const { Group, Mesh, InstancedMesh, Object3D, Vector3, CatmullRomCurve3, TubeGeo
 // noise, and something big lives down here: make too much and the Lurker comes for you. Scrape a
 // wall or hit a mine and the hull cracks; three cracks and it's over. Grab pearls for points.
 // One thumb: drag to steer, quick tap to ping. Two thumbs: left steers, right taps ping.
-let W = 300, H = 300;
 const R = 6.5, NF = 1400, HULL = 3;
 
 const PING = { pos: { value: new Vector3() }, r: { value: 0 }, a: { value: 0 } };
@@ -25,10 +24,10 @@ const sonar = m => pulse(m, { at: PING.pos, radius: PING.r, strength: PING.a, co
 let MT = null;
 function looks() {
   if (MT) return MT;
-  const rock = surface(512, ({ col, h, r, size: S }) => {
+  const rock = surface(256, ({ col, h, r, size: S }) => {
     col.fillStyle = '#4a525c'; col.fillRect(0, 0, S, S); h.fillStyle = '#606060'; h.fillRect(0, 0, S, S);
-    for (let i = 0; i < 180; i++) { const x = rnd(0, S), y = rnd(0, S), rr = rnd(8, 50), g = h.createRadialGradient(x, y, 0, x, y, rr); g.addColorStop(0, Math.random() < .5 ? '#c0c0c0' : '#202020'); g.addColorStop(1, '#60606000'); h.fillStyle = g; h.beginPath(); h.arc(x, y, rr, 0, 7); h.fill(); }
-    speckle(col, S, 3000, '#14181c', 2, .5); speckle(col, S, 900, '#4a5560', 1.5, .4); speckle(col, S, 200, '#3a6a60', 3, .3);   // algae
+    for (let i = 0; i < 95; i++) { const x = rnd(0, S), y = rnd(0, S), rr = rnd(4, 25), g = h.createRadialGradient(x, y, 0, x, y, rr); g.addColorStop(0, Math.random() < .5 ? '#c0c0c0' : '#202020'); g.addColorStop(1, '#60606000'); h.fillStyle = g; h.beginPath(); h.arc(x, y, rr, 0, 7); h.fill(); }
+    speckle(col, S, 1300, '#14181c', 2, .5); speckle(col, S, 900, '#4a5560', 1.5, .4); speckle(col, S, 200, '#3a6a60', 3, .3);   // algae
     r.fillStyle = '#bbb'; r.fillRect(0, 0, S, S);
   }, { strength: 4 });
   MT = {
@@ -36,6 +35,8 @@ function looks() {
     mine: sonar(pbr('#2a2e36', { rough: .3, metal: .9 })), mineLed: pbr('#ff2a2a', { glow: 3 }),
     pearl: sonar(pbr('#e8f4ff', { rough: .1, metal: .2, clear: 1, glow: .6, glowCol: '#80d0ff' })),
     hull: pbr('#f2b81a', { rough: .3, metal: .3, clear: 1 }), dark: pbr('#24282e', { rough: .4, metal: .7 }), port: pbr('#9fe8ff', { glow: 1.6, rough: .05 }), lamp: pbr('#fff6d0', { glow: 5 }),
+    coral: pbr('#329599', { rough: .7, glow: .55, glowCol: '#1eaab8' }),
+    buds: pbr('#63f2d8', { glow: 1.65 }),
     lurk: pbr('#1a1418', { rough: .5, sheen: 1 }), lure: pbr('#9affd8', { glow: 6 }), eye: pbr('#ff6020', { glow: 4 }),
   };
   return MT;
@@ -46,8 +47,17 @@ function makeSub() {
   const tower = new Mesh(rbox(.35, .4, .7, .12), m.hull); tower.position.set(0, .5, -.1); g.add(tower);
   const port = new Mesh(new SphereGeometry(.28, 16, 12), m.port); port.position.set(0, .05, .9); port.scale.z = .6; g.add(port);
   for (const s of [-1, 1]) { const fin = new Mesh(rbox(.6, .06, .35, .03), m.dark); fin.position.set(s * .45, 0, -.7); g.add(fin); const lamp = new Mesh(new SphereGeometry(.08, 8, 6), m.lamp); lamp.position.set(s * .3, -.25, .85); g.add(lamp); }
+  // A guarded screw and luminous pressure gauges on the aft bulkhead.
+  const shroud = new Mesh(new THREE.TorusGeometry(.435, .048, 6, 22), m.dark);
+  shroud.position.z = -1.25; g.add(shroud);
+  const gauge = new Mesh(rbox(.22, .065, .04, .016), m.port);
+  gauge.position.set(0, .54, -.45); g.add(gauge);
+  for (const z of [-.65, .62]) {
+    const band = new Mesh(new CylinderGeometry(.46, .46, .09, 16, 1, true), m.dark);
+    band.position.z = z; band.rotation.x = Math.PI / 2; g.add(band);
+  }
   const prop = new Group(); prop.position.z = -1.25; g.add(prop);
-  for (let i = 0; i < 3; i++) { const b = new Mesh(rbox(.06, .45, .02, .02), m.dark); b.rotation.z = i / 3 * Math.PI * 2; b.position.set(Math.sin(i / 3 * Math.PI * 2) * .18, Math.cos(i / 3 * Math.PI * 2) * .18, 0); prop.add(b); }
+  for (let i = 0; i < 3; i++) { const b = new Mesh(rbox(.06, .45, .02, .02), m.dark); b.rotation.z = -i / 3 * Math.PI * 2; b.position.set(Math.sin(i / 3 * Math.PI * 2) * .18, Math.cos(i / 3 * Math.PI * 2) * .18, 0); prop.add(b); }
   g.traverse(o => { if (o.isMesh) o.castShadow = true; });
   g.userData.prop = prop; return g;
 }
@@ -64,6 +74,7 @@ function makeLurker() {
 }
 
 function make(api) {
+  let W = 300, H = 300;
   const stick = new Stick({ floating: true, dead: 0, zone: [0, 0, 1e5, 1e5] });   // the drag stick: where the finger lands (the game picks which finger)
   const timers = new Timers(), later = (fn, ms) => timers.after(ms / 1000, fn);   // game-time delays: they pause with the game
   const F = gs.tweak('Feel', {
@@ -89,11 +100,11 @@ function make(api) {
   function at(dd, x, y, out = pos) { const [i, k] = blend(dd); aN.lerpVectors(NN[i], NN[i + 1], k).normalize(); aB.lerpVectors(BN[i], BN[i + 1], k).normalize(); return out.lerpVectors(PT[i], PT[i + 1], k).addScaledVector(aN, y).addScaledVector(aB, x); }
   function basis(dd) { const [i, k] = blend(dd); dT.lerpVectors(TN[i], TN[i + 1], k).normalize(); dN.lerpVectors(NN[i], NN[i + 1], k).normalize(); dB.lerpVectors(BN[i], BN[i + 1], k).normalize(); }
   function setup() {
-    v = new HDView({ bg: '#010409', fog: .055, env: .15, sky: '#1a4058', ground: '#000000', amb: .22, fov: 70 }).lampLights(10);
+    v = new HDView({ bg: '#06243b', fog: .048, env: .32, sky: '#65c6df', ground: '#0e2842', amb: .55, fov: 70 }).lampLights(10);
     v.exposure = 1.05; v.bloom = .55;
     // a sub's camera: heavy grain in the black, halation round the lamp and the sonar glow, the beam through the murky water (high and ultra)
-    v.film = { halation: .45, grain: 1.7, grainSize: 1.4, fringe: .025, halationTint: [.3, .7, 1] };
-    lamp = spot('#fff4d8', 90, 26, .42); v.scene.add(lamp, lamp.target); v.onTier(T => lamp.setTier(T));
+    v.film = { halation: .45, grain: .85, grainSize: 1.4, fringe: .025, halationTint: [.3, .7, 1] };
+    lamp = spot('#e0fcff', 155, 32, .51); v.scene.add(lamp, lamp.target); v.onTier(T => lamp.setTier(T));
     v.beams = { light: lamp, density: .06, strength: .55, far: 26, glow: .6 };
     sub = makeSub(); v.scene.add(sub); lurker = makeLurker(); v.scene.add(lurker);
     bubbles = new Particles(v, { max: 200, additive: false }); snow = new Particles(v, { max: 400, additive: false }); spark = new Particles(v, { max: 200, additive: true });
@@ -106,12 +117,34 @@ function make(api) {
     const pts = []; let x = 0, y = 0;
     for (let i = 0; i < 40; i++) { pts.push(new Vector3(x, y, i * 30)); x += rnd(-14, 14); y -= rnd(4, 14); }
     curve = new CatmullRomCurve3(pts, false, 'centripetal'); LEN = curve.getLength();
-    const fr = curve.computeFrenetFrames(NF, false); TN = fr.tangents; NN = fr.normals; BN = fr.binormals; PT = [];
+    // We only need tangents, not a full rotating Frenet frame for every sample.
+    TN = []; NN = []; BN = []; PT = [];
+    const up = new Vector3(0, 1, 0);
     // keep "up" roughly up: rebuild normals from world up so the tunnel doesn't twist
-    for (let i = 0; i <= NF; i++) { PT.push(curve.getPointAt(i / NF)); const tg = TN[i]; BN[i] = new Vector3().crossVectors(tg, new Vector3(0, 1, 0)).normalize(); NN[i] = new Vector3().crossVectors(BN[i], tg).normalize(); }
+    for (let i = 0; i <= NF; i++) { PT.push(curve.getPointAt(i / NF)); const tg = curve.getTangentAt(i / NF); TN.push(tg); BN[i] = new Vector3().crossVectors(tg, up).normalize(); NN[i] = new Vector3().crossVectors(BN[i], tg).normalize(); }
     const tube = new Mesh(new TubeGeometry(curve, 600, R, 18, false), m.rock); tube.userData.own = true; tube.receiveShadow = true;
     for (const k of ['map', 'normalMap', 'roughnessMap']) { m.rock[k].repeat.set(Math.round(LEN / 12), 2); m.rock[k].needsUpdate = true; }
     world.add(tube);
+    // The stalks grow in small colonies against the outer wall, clear of the sub.
+    const colonies = Math.ceil(LEN / 12), stems = new InstancedMesh(new CylinderGeometry(.09, .16, 1, 5), m.coral, colonies * 5);
+    const buds = new InstancedMesh(new IcosahedronGeometry(.135, 0), m.buds, colonies * 5);
+    const inward = new Vector3();
+    for (let j = 0; j < colonies; j++) {
+      const base = 7 + j * 12, angle = -1.2 + 2.42 * j;
+      for (let k = 0; k < 5; k++) {
+        const a = angle + .062 * k, dd = base + Math.sin(k * 9 + j) * .68;
+        const len = .43 + .34 * Math.sin(k * 2 + j) ** 2;
+        const px = Math.cos(a), py = Math.sin(a);
+        basis(dd); inward.copy(dB).multiplyScalar(-px).addScaledVector(dN, -py);
+        at(dd, px * (R + .1), py * (R + .1), mx.position);
+        mx.quaternion.setFromUnitVectors(up, inward);
+        mx.scale.set(1, len, 1); mx.position.addScaledVector(inward, len / 2);
+        mx.updateMatrix(); stems.setMatrixAt(j * 5 + k, mx.matrix);
+        mx.position.addScaledVector(inward, len / 2); mx.scale.setScalar(1);
+        mx.updateMatrix(); buds.setMatrixAt(j * 5 + k, mx.matrix);
+      }
+    }
+    world.add(stems, buds);
     // rock spikes from the walls, mines floating in the middle, pearls in between
     spikes = []; mines = []; pearls = [];
     for (let dd = 60; dd < LEN - 20; dd += rnd(9, 18)) {
@@ -126,7 +159,7 @@ function make(api) {
     const mn = new InstancedMesh(new IcosahedronGeometry(.7, 0), m.mine, mines.length), led = new InstancedMesh(new SphereGeometry(.12, 6, 4), m.mineLed, mines.length);
     mines.forEach((s, i) => { at(s.d, s.x, s.y); mx.position.copy(pos); mx.quaternion.identity(); mx.scale.setScalar(1); mx.updateMatrix(); mn.setMatrixAt(i, mx.matrix); mx.position.y += .72; mx.updateMatrix(); led.setMatrixAt(i, mx.matrix); });
     mn.castShadow = true; mn.frustumCulled = led.frustumCulled = false; world.add(mn, led); mines.im = mn; mines.led = led;
-    pearlIM = new InstancedMesh(new SphereGeometry(.28, 14, 10), m.pearl, pearls.length); pearlIM.frustumCulled = false; world.add(pearlIM);
+    pearlIM = new InstancedMesh(new SphereGeometry(.28, 10, 7), m.pearl, pearls.length); pearlIM.frustumCulled = false; world.add(pearlIM);
     pearls.forEach((s, i) => { at(s.d, s.x, s.y); mx.position.copy(pos); mx.scale.setScalar(1); mx.updateMatrix(); pearlIM.setMatrixAt(i, mx.matrix); });
     built = true; v.warmed = false;
   }
@@ -163,7 +196,7 @@ function make(api) {
     pearls.forEach((p, i) => { if (p.on && Math.abs(p.d - d) < 1.2 && Math.hypot(p.x - ox, p.y - oy) < 1.1) { p.on = false; hide(pearlIM, i); pearlsGot++; sounds.coin(1.4); haptic('success'); msg = msg || { txt: '+10 PEARL', l: .7, col: '#bfeaff' }; } });
     // the Lurker: noise draws it closer; when it catches you it bites a crack out of the hull
     noiseLvl = Math.max(0, noiseLvl - dt * F.noiseDecay);
-    const want = F.lurkFar - noiseLvl * F.lurkPull; lurkGap += (want - lurkGap) * Math.min(1, dt * (want < lurkGap ? .8 : .3));
+    const want = Math.max(3.5, F.lurkFar - noiseLvl * F.lurkPull); lurkGap += (want - lurkGap) * Math.min(1, dt * (want < lurkGap ? .8 : .3));
     if (lurkGap < 6 && hurtT <= 0) { crack('The Lurker bit you!'); noiseLvl = .2; lurkGap = 30; sounds.boom(.6); }
     beatT -= dt; if (lurkGap < 22 && beatT <= 0) { beatT = .25 + lurkGap / 30; haptic(lurkGap < 12 ? 'heavy' : 'medium'); tone(60, { len: .1, wave: 'sine', vol: .08 }); }
     score = Math.floor(d / 5) + pearlsGot * 10; api.score(score);
@@ -189,7 +222,10 @@ function make(api) {
     lamp.position.copy(sub.position).addScaledVector(dT, 1); lamp.target.position.copy(sub.position).addScaledVector(dT, 20).addScaledVector(dB, vx * .3).addScaledVector(dN, vy * .3); lamp.target.updateMatrixWorld();
     // keep lurker in the scene (scaled to 0 when far) and warm spark so shaders compile before play starts
     lurker.visible = true;
-    at(d - lurkGap, Math.sin(t * .7) * 2, Math.cos(t * .5) * 1.5, tmp); lurker.position.copy(tmp); at(d, 0, 0, look); lurker.lookAt(look);
+    const pursuit = clamp((24 - lurkGap) / 18, 0, 1);
+    at(Math.max(0, d - lurkGap), Math.sin(t * .7) * (2 - pursuit) + ox * pursuit * .55,
+      Math.cos(t * .5) * (1.5 - pursuit) + oy * pursuit * .55, tmp);
+    lurker.position.copy(tmp); lurker.lookAt(sub.position);
     lurker.scale.setScalar(lurkGap < 30 ? 1 : 0);
     PING.pos.value.copy(sub.position);
     lampList.length = 1;
@@ -234,13 +270,13 @@ function make(api) {
     if (ready.playing && t < 4) {
       const hint = 'Drag to steer · tap to PING the dark · pings wake the Lurker';
       c.font = `600 ${8.5 * u}px Rubik, sans-serif`;
-      const pw = Math.min(W - 20, c.measureText(hint).width + 20 * u), ph = 20 * u, py = H * .62 - ph / 2;
+      const pw = Math.min(W - 20, c.measureText(hint).width + 20 * u), ph = 20 * u, py = H * .76 - ph / 2;
       c.fillStyle = '#01040acc'; c.beginPath(); c.roundRect(W / 2 - pw / 2, py, pw, ph, ph / 2); c.fill();
       c.strokeStyle = '#ffffff26'; c.lineWidth = 1; c.stroke();
-      c.fillStyle = '#ffffffe8'; c.fillText(hint, W / 2, H * .62, pw - 12 * u);
+      c.fillStyle = '#ffffffe8'; c.fillText(hint, W / 2, H * .76, pw - 12 * u);
     }
     c.restore();
-    ready.draw(c, W, H, { size: 13 * u, y: H * .62 });
+    ready.draw(c, W, H, { size: 13 * u, y: H * .76 });
   }
   const self = {
     reset() { timers.clear();

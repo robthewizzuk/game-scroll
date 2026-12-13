@@ -17,7 +17,7 @@ const tmpA = { x: 0, y: 0 }, tmpB = { x: 0, y: 0 }, tmpN = { x: 0, y: 0 };
 
 function make(api) {
   const feel = new Feel({ pixel: true });
-  const ready = new Ready({ eat: true });
+  const ready = new Ready({ eat: false });
   const K = gs.tweak('Feel', {
     current: [58, 30, 100, 'base river current speed'],
     steer: [3.0, 1.5, 5.0, 'how sharply the kayak carves'],
@@ -713,7 +713,7 @@ function make(api) {
     update,
     draw,
     down(x, y) {
-      if (ready.go()) return;
+      ready.go();
       holding = true;
       dragStartX = x;
       dragStartY = y;
@@ -736,7 +736,7 @@ function make(api) {
       if (!swipedUp) paddleStroke();
     },
     key(k, isDown) {
-      if (isDown && ready.go()) return;
+      if (isDown) ready.go();
       if (k === 'ArrowLeft' || k === 'a' || k === 'A') keys.left = isDown;
       if (k === 'ArrowRight' || k === 'd' || k === 'D') keys.right = isDown;
       if (isDown && (k === 'ArrowUp' || k === 'w' || k === 'W' || k === ' ')) paddleStroke();

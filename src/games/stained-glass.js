@@ -19,9 +19,10 @@ const PITCH = ['C5', 'E5', 'G5', 'B5'];
 function inArch(gx, gy) { if (gy >= 32) return true; const dx = gx - 31.5, dy = gy - 32; return dx * dx + dy * dy <= 32 * 32; }
 
 // One window: weighted Voronoi panes inside an arch, their neighbours, and a proper colouring to lock clues from.
-function cut(level, seed) {
-  const r = rng(seed), n = Math.min(22, 5 + level * 2);
-  for (let tries = 0; ; tries++) {
+function cut(level, seed, kn) {
+  const r = rng(seed); let n = Math.min(kn ? kn.maxPanes : 22, 5 + level * 2);
+  for (let tries = 0; tries < 64; tries++) {
+    if (tries === 30) n = Math.max(5, n - 4); if (tries === 50) n = 5;
     const K = level <= 3 && tries < 30 ? 3 : 4, gap = Math.sqrt(GW * GH * .85 / n) * .62, seeds = [];
     for (let a = 0; seeds.length < n && a < 2000; a++) {
       const sx = 2 + r() * (GW - 4), sy = 2 + r() * (GH - 4);
@@ -34,7 +35,7 @@ function cut(level, seed) {
       for (let i = 0; i < seeds.length; i++) { const d = Math.hypot(seeds[i].x - gx, seeds[i].y - gy) + seeds[i].w; if (d < best) { best = d; bi = i; } }
       map[gy * GW + gx] = bi; size[bi]++;
     }
-    if (size.some(s => s < 14)) continue;
+    if (size.some(s => s < (tries > 50 ? 6 : 14))) continue;
     const count = new Map(), edge = new Map();
     for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) {
       const a = map[gy * GW + gx]; if (a < 0) continue;
@@ -59,16 +60,34 @@ function cut(level, seed) {
     if (!go(0)) continue;
     return { seeds, map, pairs, sol, K };
   }
+  // Even if random cutting fails, five vertical panes always admit a solution.
+  const map = new Int16Array(GW * GH).fill(-1);
+  const seeds = Array.from({ length: 5 }, (_, i) => ({ x: (i + .5) * GW / 5, y: 36 }));
+  const pairs = Array.from({ length: 4 }, (_, a) => ({ a, b: a + 1, cells: [] }));
+  for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+    if (!inArch(x, y)) continue;
+    const k = Math.floor(5 * x / GW);
+    map[y * GW + x] = k;
+    if (x && Math.floor(5 * (x - 1) / GW) !== k && inArch(x - 1, y)) pairs[k - 1].cells.push(y * GW + x - 1);
+  }
+  return { seeds, map, pairs, sol: [0, 1, 2, 0, 1], K: 3 };
 }
 
 function make(api) {
+  const KN = gs.tweak('Feel', {
+    startTime: [45, 20, 90, 'seconds on the clock at the start'],
+    maxPanes: [22, 10, 30, 1, 'most panes in a window'],
+    timeBonus: [8, 0, 20, 'seconds added per finished window, plus per-pane'],
+    perPane: [.6, 0, 2, 'extra seconds per pane on a finish'],
+  });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });
   const ready = new Ready({ eat: false });
-  let win, col, locked, runs, leads, clash, level, score, time, phase, st, t, msg, ml;
+  let win, col, locked, runs, leads, clash, level, score, time, phase, st, t, msg, ml, holdI = -1, holdT = 0, holdId = null;
+  const fingers = new Set();
 
   function build() {
-    level++; phase = 'play'; st = 0;
-    win = cut(level, (Math.random() * 1e9) | 0);
+    level++; holdI = -1; phase = 'play'; st = 0;
+    win = cut(level, (Math.random() * 1e9) | 0, KN);
     const n = win.seeds.length, nLock = Math.max(1, Math.round(n * .22));
     col = win.sol.map(() => -1); locked = win.sol.map(() => false);
     const idx = shuffle(win.sol.map((_, i) => i));
@@ -102,11 +121,29 @@ function make(api) {
     return best;
   }
 
+  function cycle(i, dir) {
+    const before = clash.length;
+    col[i] = col[i] < 0 ? (dir < 0 ? win.K - 1 : 0) : ((col[i] + dir) % win.K + win.K) % win.K; check();
+    sounds.pluck(1); notes(PITCH[col[i]], { len: .08, wave: 'triangle', vol: .04 }); haptic('tick');
+    const s = win.seeds[i]; feel.juice.burst(OX + s.x * CS, OY + s.y * CS, { n: 5, speed: 30, life: .25, size: 1, color: [GLASS[col[i]], C16[1]] });
+    if (clash.length > before) { sounds.wobble(); haptic('warning'); }
+    if (!clash.length && col.every(v => v >= 0)) {
+      phase = 'shine'; st = 0; score++; api.score(score);
+      time = Math.min(Math.max(60, KN.startTime), time + KN.timeBonus + win.seeds.length * KN.perPane);
+      say('SUNLIGHT!', 1.4); sounds.twinkle(); notes('C5 E5 G5 C6', { len: .09 }); haptic('success');
+      feel.juice.flash(C16[1], .25);
+      win.seeds.forEach(q => feel.juice.burst(OX + q.x * CS, OY + q.y * CS, { n: 4, speed: 40, life: .7, size: 1, color: [C16[1], C16[4]], gravity: -20 }));
+    }
+  }
   return {
-    reset() { level = 0; score = 0; time = 45; t = 0; msg = ''; ml = 0; feel.clear(); ready.reset(); build(); },
+    reset() { level = 0; score = 0; time = KN.startTime; t = 0; msg = ''; ml = 0; holdI = -1; holdT = 0; holdId = null; fingers.clear(); feel.clear(); ready.reset(); build(); },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt; if (ml > 0) ml -= dt;
+      if (holdI >= 0 && phase === 'play') {
+        holdT += dt;
+        if (holdT >= .4) { cycle(holdI, -1); holdI = -1; }
+      }
       if (!ready.update(dt)) return;
       if (phase === 'shine') { st += dt; if (st > 1.6) build(); return; }
       time -= dt;
@@ -138,28 +175,25 @@ function make(api) {
       c.fillStyle = C16[0]; c.fillRect(0, 152, W, H - 152);
       text(c, `WINDOW ${level}`, 4, 156, { color: C16[1] });
       for (let k = 0; k < win.K; k++) { c.fillStyle = GLASS[k]; c.fillRect(W - 8 - (win.K - 1 - k) * 8, 156, 6, 6); }
-      const bw = Math.round((W - 8) * Math.min(1, time / 60));
+      const bw = Math.round((W - 8) * Math.min(1, time / KN.startTime));
       c.fillStyle = C16[13]; c.fillRect(4, 167, W - 8, 4); c.fillStyle = time < 8 && (t * 4 | 0) % 2 ? C16[2] : C16[4]; c.fillRect(4, 167, bw, 4);
       if (ml > 0) text(c, msg, W / 2, Math.max(12, Math.ceil(api.scoreArea().bottom) + 2), { color: C16[1], align: 'center', outline: C16[0] });
       ready.draw(c, W, H, { pixel: true, text: 'TAP A PANE: CHANGE GLASS', color: C16[1], shadow: C16[0], y: 120 });
     },
-    down(x, y) {
+    down(x, y, id) {
       ready.go();
+      const back = fingers.size > 0; fingers.add(id);
       if (phase !== 'play') return;
       const i = paneAt(x, y); if (i < 0) return;
       if (locked[i]) { sounds.deny(); haptic('light'); feel.juice.shake(1); return; }
-      const before = clash.length;
-      col[i] = (col[i] + 1) % win.K; check();
-      sounds.pluck(1); notes(PITCH[col[i]], { len: .08, wave: 'triangle', vol: .04 }); haptic('tick');
-      const s = win.seeds[i]; feel.juice.burst(OX + s.x * CS, OY + s.y * CS, { n: 5, speed: 30, life: .25, size: 1, color: [GLASS[col[i]], C16[1]] });
-      if (clash.length > before) { sounds.wobble(); haptic('warning'); }
-      if (!clash.length && col.every(v => v >= 0)) {
-        phase = 'shine'; st = 0; score++; api.score(score);
-        time = Math.min(60, time + 8 + win.seeds.length * .6);
-        say('SUNLIGHT!', 1.4); sounds.twinkle(); notes('C5 E5 G5 C6', { len: .09 }); haptic('success');
-        feel.juice.flash(C16[1], .25);
-        win.seeds.forEach(q => feel.juice.burst(OX + q.x * CS, OY + q.y * CS, { n: 4, speed: 40, life: .7, size: 1, color: [C16[1], C16[4]], gravity: -20 }));
-      }
+      if (back) { cycle(i, -1); return; } // second finger: cycle backwards
+      holdI = i; holdT = 0; holdId = id;
+    },
+    up(x, y, id) {
+      fingers.delete(id);
+      if (id !== holdId) return;
+      if (holdI >= 0 && phase === 'play') cycle(holdI, 1);
+      holdI = -1; holdId = null;
     },
     key(k, d) { if (d && k === ' ') ready.go(); },
   };
@@ -175,7 +209,7 @@ export default {
   tick: 60,
   music: 'puzzle',
   goal: 5,
-  hint: 'Tap a pane to change its glass colour. Panes that share a lead line must differ; the gold-riveted ones are fixed.',
+  hint: 'Tap a pane to change its colour (hold or second-finger tap to go back) so panes sharing a lead line differ; gold-riveted panes are fixed.',
   creator: 'Noctizzle',
   make,
 };

@@ -15,7 +15,7 @@ const C = [['RED', '#ff4d4d'], ['BLUE', '#3d8bff'], ['GREEN', '#3dd17a'], ['YELL
 
 function make(api) {
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
-  const ready = new Ready();                                            // the answer clock waits for the first tap
+  const ready = new Ready({ eat: false });                                            // the answer clock waits for the first tap
   const K = gs.tweak('Feel', {
     startTime: [3, 1.5, 5, 'seconds to answer at the start'],
     minTime: [1.1, .6, 2, 'least seconds to answer late on'],
@@ -51,12 +51,10 @@ function make(api) {
         c.fillStyle = '#00000050'; c.font = '700 16px Rubik, sans-serif'; c.fillText(C[k][0], x + BW() / 2, y + 54);
       });
       feel.end(c, W, H);
-      ready.draw(c, W, H, { y: 352 });
     },
     down(x, y) {
-      if (ready.go()) return;
       let i = -1; for (let j = 0; j < 4; j++) { const bx = BX(j), by = 380 + (j / 2 | 0) * 110; if (x >= bx && x <= bx + BW() && y >= by && y <= by + 95) i = j; }
-      if (i < 0) return; const k = btnOrder[i];
+      if (i < 0) return; ready.go(); const k = btnOrder[i];
       const want = rule === 'ink' ? ink : word;
       if (k === want) { streak++; score++; feel.juice.burst(BX(i) + BW() / 2, 380 + (i / 2 | 0) * 110 + 47, { n: 12, speed: 170, life: .4, size: 4, color: [C[k][1], '#ffffff'] }); if (streak % 5 === 0) { score += K.streakBonus; feel.juice.pop(W / 2, 340, `STREAK +${K.streakBonus}`, { color: '#ffd34a', size: 20 }); if (streak === 15) lives = Math.min(3, lives + 1); } api.score(score); haptic('light'); sfx(600 + score * 10, .05, 'square', .04, 150); next(); }
       else self.miss();

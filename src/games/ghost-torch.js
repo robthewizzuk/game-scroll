@@ -33,30 +33,48 @@ function make(api) {
   function setup() {
     v = new ARView();
     sparks = new Particles(v, { max: 400, additive: true });
-    geo = { head: new THREE.SphereGeometry(.2, 20, 14), skirt: new THREE.ConeGeometry(.2, .38, 20, 1, true), eye: new THREE.SphereGeometry(.035, 8, 6) };
+    geo = { head: new THREE.SphereGeometry(.2, 20, 14), eye: new THREE.SphereGeometry(.035, 8, 6) };
     ghostPool = []; ptrPool = []; ptrBuf = [];
-    for (let i = 0; i < 8; i++) { const m = makeGhost(); m.userData.free = true; m.scale.setScalar(0); ghostPool.push(m); }
+    // Wavy cloth hem. All ghosts share a single silhouette and only vary in opacity.
+    const cloth = new THREE.CylinderGeometry(.197, .25, .33, 24, 3, true);
+    const pos = cloth.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const fall = (.165 - pos.getY(i)) / .33;
+      const phase = 6 * Math.atan2(pos.getX(i), pos.getZ(i));
+      pos.setY(i, pos.getY(i) + .052 * fall * fall * Math.cos(phase));
+      pos.setX(i, pos.getX(i) + .045 * fall * fall);
+    }
+    cloth.computeVertexNormals(); geo.skirt = cloth;
+    for (let i = 0; i < 7; i++) {
+      const m = makeGhost(); m.userData.free = true; m.visible = false; ghostPool.push(m);
+    }
   }
   function makeGhost() {
     const m = new THREE.Group();
     const mat = pbr('#e8f0ff', { glow: .8, rough: .4, transparent: true, opacity: .1, depthWrite: false });
     const head = new THREE.Mesh(geo.head, mat); head.position.y = .1;
-    const skirt = new THREE.Mesh(geo.skirt, mat); skirt.rotation.x = Math.PI; skirt.position.y = -.1;
+    const skirt = new THREE.Mesh(geo.skirt, mat); skirt.position.y = -.065;
     const eyeMat = new THREE.MeshBasicMaterial({ color: '#101020', transparent: true, opacity: .1 });
     const e1 = new THREE.Mesh(geo.eye, eyeMat), e2 = e1.clone(); e1.position.set(-.07, .14, .18); e2.position.set(.07, .14, .18);
-    m.add(head, skirt, e1, e2); m.userData = { mat, eyeMat, free: false };
+    const mouth = e1.clone(); mouth.position.set(0, .027, .20); mouth.scale.set(.62, .8, .47);
+    const arms = [-1, 1].map(side => {
+      const arm = new THREE.Mesh(geo.eye, mat);
+      arm.scale.set(2.6, 1.1, 1.3); arm.position.set(.226 * side, -.04, .02); return arm;
+    });
+    m.add(head, skirt, e1, e2, mouth, ...arms);
+    m.userData = { mat, eyeMat, arms, mouth, free: false };
     v.scene.add(m); return m;
   }
-  function drop(gh) { gh.m.scale.setScalar(0); gh.m.userData.free = true; }
+  function drop(gh) { gh.m.visible = false; gh.m.userData.free = true; }
   function ghostMesh() {
-    for (let i = 0; i < ghostPool.length; i++) if (ghostPool[i].userData.free) { const m = ghostPool[i]; m.userData.free = false; m.scale.setScalar(1); return m; }
+    for (let i = 0; i < ghostPool.length; i++) if (ghostPool[i].userData.free) { const m = ghostPool[i]; m.userData.free = false; m.visible = true; m.scale.setScalar(1); return m; }
     const m = makeGhost(); ghostPool.push(m); return m;
   }
-  function addGhost() {
+  function addGhost(first = false) {
     // anywhere round you; with no gyro, mostly in front so dragging finds them quickly
-    const spread = v.sensor ? Math.PI : Math.PI * .5, a = rnd(-spread, spread), d = rnd(3, 4.5);
+    const spread = v.sensor ? Math.PI : Math.PI * .5, a = first ? 0 : rnd(-spread, spread), d = first ? 2.6 : rnd(3, 4.5);
     const m = ghostMesh();
-    ghosts.push({ m, a, d, y: rnd(-.4, .6), lit: 0, bob: Math.random() * 6, speed: rnd(.12, .2) + Math.min(.2, playT / 400), drift: rnd(.2, KN.driftMax) * (Math.random() < .5 ? -1 : 1) });
+    ghosts.push({ m, a, d, y: first ? 0 : rnd(-.4, .6), lit: 0, bob: Math.random() * 6, speed: rnd(.12, .2) + Math.min(.2, playT / 400), drift: rnd(.2, KN.driftMax) * (Math.random() < .5 ? -1 : 1) });
   }
   function place(gh) { gh.m.position.set(-Math.sin(gh.a) * gh.d, gh.y + Math.sin(t * 2 + gh.bob) * .08, -Math.cos(gh.a) * gh.d); gh.m.lookAt(0, gh.m.position.y, 0); }
 
@@ -66,13 +84,17 @@ function make(api) {
       v.off(); v.recenter();
       for (const gh of ghosts || []) drop(gh);
       ghosts = []; score = 0; candles = 3; t = 0; playT = 0; spawnT = 0; tickT = 0; ended = false; sparks.clear(); fx.clear(); g.release(); ready.reset();
+      addGhost(true); spawnT = KN.spawnStart;
+      ghosts[0].m.userData.mat.opacity = .78; ghosts[0].m.userData.eyeMat.opacity = 1;
+      place(ghosts[0]);
     },
     resize(w, h) { W = w; H = h; grdOn = grdOff = null; },
     update(dt) {
+      if (ended) return;
       v.live(); if (v.calibrating) return;   // finding or lining up the floor: the round waits
       fx.update(dt); sparks.update(dt);
       t += dt;   // candle flames flicker on the attract screen too
-      if (!ready.update(dt) || ended) return;
+      if (!ready.update(dt)) { place(ghosts[0]); return; }
       playT += dt; spawnT -= dt; tickT -= dt;
       if (spawnT <= 0 && ghosts.length < 7) { spawnT = Math.max(KN.spawnMin, KN.spawnStart - playT / 40); addGhost(); }
       for (let i = ghosts.length - 1; i >= 0; i--) {
@@ -80,9 +102,13 @@ function make(api) {
         place(gh);
         const [sx, sy, z] = v.toScreen(gh.m.position.x, gh.m.position.y, gh.m.position.z);
         const inLight = z < 1 && Math.hypot(sx - W / 2, sy - H / 2) < R();
-        if (inLight) { gh.lit += dt; gh.a += gh.drift * dt; if (tickT <= 0) { tickT = .15; haptic('tick'); } }   // lit ghosts slide out of the beam: track them
+        if (inLight) { if (!gh.lit && playT > 2) gh.drift = Math.abs(gh.drift) * (sx < W / 2 ? 1 : -1);
+          gh.lit += dt; gh.a += gh.drift * dt; if (tickT <= 0) { tickT = .15; haptic('tick'); } }   // lit ghosts slide out of the beam: track them
         else { gh.lit = Math.max(0, gh.lit - dt * .5); gh.d -= gh.speed * dt; }
-        const show = inLight ? .35 + Math.min(.6, gh.lit) : .1;
+        const show = inLight ? .58 + Math.min(.36, gh.lit) : .2;
+        const u = gh.m.userData;
+        u.arms[0].rotation.z = -(u.arms[1].rotation.z = inLight ? .88 : .24 * Math.sin(t * 4 + gh.bob));
+        u.mouth.scale.y = inLight ? 1.4 : .55;
         gh.m.userData.mat.opacity = show; gh.m.userData.eyeMat.opacity = show;
         gh.m.position.x += inLight ? Math.sin(t * 60) * .02 * gh.lit : 0;
         if (gh.lit >= KN.litNeed) {
@@ -94,7 +120,7 @@ function make(api) {
         } else if (gh.d < .7) {
           candles--; sfx(220, .5, 'sine', .06, -120); haptic('error'); fx.flash('#203060', .5).shake(5);
           drop(gh); ghosts.splice(i, 1);
-          if (candles <= 0) { ended = true; v.off(); sounds.lose(); api.over(); }
+          if (candles <= 0) { ended = true; v.off(); sounds.lose(); return api.over(); }
         }
       }
     },

@@ -19,6 +19,12 @@ const READS = ['line', 'bend', 'guess', 'stay'];
 let W = 360, H = 640;
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    keeperSpeed: [260, 100, 500, 1, 'keeper dive speed'],
+    keeperRamp: [8, 0, 30, 1, 'keeper speed gain per kick'],
+    saveW: [38, 10, 80, 1, 'half-width of the save box'],
+    saveH: [46, 10, 80, 1, 'half-height of the save box'],
+  });
   const feel = new Feel();
   let swipe, shot, keeper, wall, score, misses, kicks, t, msg, ml, wait, sparkle = 0;
   // how this striker shoots, kept across rounds: the bend they put on it, the side they go for and how
@@ -42,7 +48,7 @@ function make(api) {
   }
 
   return {
-    reset() { score = 0; misses = 0; kicks = 0; t = 0; msg = ''; ml = 0; swipe = null; setup(); feel.clear(); },
+    reset() { score = 0; misses = 0; kicks = 0; t = 0; msg = ''; ml = 0; swipe = null; sparkle = 0; setup(); feel.clear(); },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
@@ -52,22 +58,22 @@ function make(api) {
       if (wait > 0) { wait -= dt; if (wait <= 0) { if (misses >= 3) return api.over(); setup(); } return; }
       shot.k += dt / shot.dur;
       // keeper reacts to the straight line you swiped, a beat late
-      if (shot.k > .18) { keeper.x = approach(keeper.x, keeper.tx, (260 + kicks * 8) * (.85 + .3 * gk.skill), dt); keeper.dive = Math.min(1, keeper.dive + dt * 4); }
+      if (shot.k > .18) { keeper.x = approach(keeper.x, keeper.tx, (K.keeperSpeed + kicks * K.keeperRamp) * (.85 + .3 * gk.skill), dt); keeper.dive = Math.min(1, keeper.dive + dt * 4); }
       const k = Math.min(1, shot.k), b = BALL();
       shot.x = b.x + (shot.gx - b.x) * k + Math.sin(k * Math.PI) * shot.curl * 70 + shot.curl * 50 * k * k;
       shot.y = b.y + (shot.gy - b.y) * k;
       // the wall blocks low shots that pass through it at the right moment
       if (wall && !shot.wallDone && k > .45) {
         shot.wallDone = true;
-        const ww = wall.n * 26, hgt = (b.y - shot.gy) * .45 + (shot.gy < g.bot - 70 ? 60 : 0);
-        if (Math.abs(shot.x - wall.x) < ww / 2 && hgt < 70) return end('BLOCKED', false);
+        const ww = wall.n * 26, lift = Math.sin(k * Math.PI) * (b.y - shot.gy) * .12, visualY = shot.y - lift, wallHead = H * .52 - 38;
+        if (Math.abs(shot.x - wall.x) < ww / 2 && visualY > wallHead) return end('BLOCKED', false);
       }
       if (shot.k >= 1) {
         const x = shot.x, y = shot.gy;
         if (y < g.top) return end('OVER THE BAR', false);
         if (x < g.l || x > g.r) return end('WIDE', false);
         const kx = keeper.x, ky = keeper.y - keeper.dive * (keeper.y - y) * .6;
-        if (Math.abs(x - kx) < 38 && Math.abs(y - ky) < 46) return end('SAVED!', false);
+        if (Math.abs(x - kx) < K.saveW && Math.abs(y - ky) < K.saveH) return end('SAVED!', false);
         const corner = (x < g.l + 40 || x > g.r - 40) && y < g.top + 45;
         return end(corner ? 'TOP CORNER! +3' : 'GOAL!', true, corner ? 3 : 1);
       }
@@ -80,9 +86,10 @@ function make(api) {
       for (let i = 0; i < 8; i++) { c.fillStyle = i % 2 ? '#40916c' : '#2d6a4f'; c.fillRect(0, 270 + i * 50, W, 50); }
       const g = G();
       // net and frame
-      c.strokeStyle = '#ffffff40'; c.lineWidth = 1;
-      for (let x = g.l; x <= g.r; x += 12) { c.beginPath(); c.moveTo(x, g.top); c.lineTo(x, g.bot); c.stroke(); }
-      for (let y = g.top; y <= g.bot; y += 12) { c.beginPath(); c.moveTo(g.l, y); c.lineTo(g.r, y); c.stroke(); }
+      c.strokeStyle = '#ffffff40'; c.lineWidth = 1; c.beginPath();
+      for (let x = g.l; x <= g.r; x += 12) { c.moveTo(x, g.top); c.lineTo(x, g.bot); }
+      for (let y = g.top; y <= g.bot; y += 12) { c.moveTo(g.l, y); c.lineTo(g.r, y); }
+      c.stroke();
       c.strokeStyle = '#fff'; c.lineWidth = 6; c.beginPath(); c.moveTo(g.l, g.bot); c.lineTo(g.l, g.top); c.lineTo(g.r, g.top); c.lineTo(g.r, g.bot); c.stroke();
       c.strokeStyle = '#ffffff90'; c.lineWidth = 2; c.strokeRect(W * .2, g.bot, W * .6, 60); c.beginPath(); c.arc(W / 2, H - 130, 3, 0, 7); c.stroke();
       feel.begin(c);
@@ -115,7 +122,7 @@ function make(api) {
       if (!kicks && !shot) { c.fillStyle = '#fff'; c.font = '700 16px Rubik, sans-serif'; c.fillText('Swipe up from the ball', W / 2, H - 70); c.font = '500 14px Rubik, sans-serif'; c.fillText('Curve the swipe to bend it', W / 2, H - 50); }
     },
     down(x, y) { if (shot) return; swipe = { pts: [{ x, y, t }] }; },
-    move(x, y, pr) { if (!pr || !swipe) return; swipe.pts.push({ x, y, t }); },
+    move(x, y, pr) { if (!pr || !swipe) return; swipe.pts.push({ x, y, t }); if (swipe.pts.length > 120) swipe.pts.shift(); },
     up(x, y) {
       if (!swipe || shot) { swipe = null; return; }
       const p = swipe.pts; swipe = null;
@@ -163,7 +170,7 @@ export default {
   tag: 'Casual · Sport',
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
-  goal: 15,
+  goal: 15, music: 'heroic',
   hint: 'Swipe up from the ball to shoot: faster lifts it higher, a curved swipe bends it round the keeper. Three misses and it is over.',
   make,
 };

@@ -225,6 +225,8 @@ function buildSprites() {
   S.karts = [...DRIVERS, YOU].map(d => [-1, 0, 1].map(v => kartSprite(d, v)));
   return S;
 }
+const TRACKS = new Map();
+function trackFor(th) { if (!TRACKS.has(th.name)) { const tr = buildTrack(th); tr.solid = tr.props.filter(o => KINDS[o.kind][1]).map(o => ({ x: o.x, y: o.y, r: KINDS[o.kind][1] })); TRACKS.set(th.name, tr); } return TRACKS.get(th.name); }
 const PANO = new Map();
 function pano(th) {
   if (PANO.has(th.name)) return PANO.get(th.name);
@@ -349,13 +351,13 @@ function make(api) {
     if (k.wob > 0) { k.wob -= dt; steer += Math.sin(raceT * 13) * .9; cap *= .85; } else if (Math.random() < d.slip * dt) k.wob = .7;
     drive(k, steer, cap, dt);
   }
-  function bumps() {
+  function bumps(dt) {
     for (let i = 0; i < karts.length; i++) for (let j = i + 1; j < karts.length; j++) { const a = karts[i], b = karts[j]; if (a.sink > 0 || b.sink > 0 || a.ghost || b.ghost) continue;
       const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy); if (d >= KW || d === 0) continue;
       const push = (KW - d) / 2, nx = dx / d, ny = dy / d; a.x -= nx * push; a.y -= ny * push; b.x += nx * push; b.y += ny * push;
       const back = prog(a) < prog(b) ? a : b; back.v *= .9;
       if ((a === me || b === me) && !me.bumpT) { me.bumpT = .3; haptic('medium'); sfx(150, .08, 'square', .05); shake = .15; } }
-    me.bumpT = Math.max(0, (me.bumpT || 0) - 1 / 60);
+    me.bumpT = Math.max(0, (me.bumpT || 0) - dt);
   }
   // your kart: steering that builds while you hold, drifts with spark turbos, and a light hand on the wheel when you let go
   // particles come from a pool and go back to it: none made afresh each frame
@@ -390,7 +392,7 @@ function make(api) {
     for (const k of karts) if (k === me && !auto) {
       pilot(dt);
     } else ai(k, dt);
-    bumps();
+    bumps(dt);
     // slipstream: tuck in right behind a rival for a moment and you pull up to them faster
     if (!auto) {
       let behind = false; for (const o of karts) { if (o === me || o.sink > 0) continue; const gap = (prog(o) - prog(me)) * trk.seg; if (gap > 10 && gap < 46 && Math.abs(latOf(o) - latOf(me)) < 8) behind = true; }
@@ -413,7 +415,7 @@ function make(api) {
   const self = {
     reset() { timers.clear();
       themeI = (themeI + 1) % THEMES.length; const th = THEMES[themeI];
-      if (!trk || trk.th !== th) { trk = buildTrack(th); trk.solid = trk.props.filter(o => KINDS[o.kind][1]).map(o => ({ x: o.x, y: o.y, r: KINDS[o.kind][1] })); img = null; mini = null; }
+      if (!trk || trk.th !== th) { trk = trackFor(th); img = null; mini = null; }
       const lineup = shuffle([...DRIVERS]);
       karts = [...lineup, YOU].map((d, j) => { const g = trk.grid[j]; return { d, x: g.x, y: g.y, a: g.a, md: g.a, v: 0, st: 0, idx: g.idx, frac: 0, lap: -1, lat: (j & 1 ? 1 : -1) * 13, boost: 0, sink: 0, wob: 0, passT: 0, done: false, si: [...DRIVERS, YOU].indexOf(d),
         // every field set from the start, so a kart keeps one shape (and its numbers aren't boxed afresh each frame)
@@ -430,7 +432,7 @@ function make(api) {
       step(dt, finished);
       camA += angDiff(me.a, camA) * Math.min(1, dt * 7);
       if (finished) { endT -= dt; if (endT <= 0 && live) { live = false; api.over(); } }
-      else if (karts.every(k => k.done || k === me) && raceT - Math.max(...karts.filter(k => k !== me).map(k => k.doneT)) > 12) { me.done = true; me.doneT = raceT; finish(); }
+      else { let allDone = true, lastDone = 0; for (const k of karts) { if (k === me) continue; if (!k.done) { allDone = false; break; } if (k.doneT > lastDone) lastDone = k.doneT; } if (allDone && raceT - lastDone > 12) { me.done = true; me.doneT = raceT; finish(); } }
     },
     fx(dt) { dt = Math.min(dt, 1 / 20); t += dt; if (go > 0) return; step(dt, true); camA += angDiff(me.a, camA) * Math.min(1, dt * 7); },
     draw(c) {
@@ -520,7 +522,7 @@ function make(api) {
 }
 
 export default {
-  id: 'pocket-kart', title: 'Pocket Kart', tag: 'Advance · Racing', retro: true, era: 'advance', pal: 'grape', w: 160, h: 160, maxW: 240, maxH: 280, goal: 6,
+  id: 'pocket-kart', title: 'Pocket Kart', tag: 'Advance · Racing', retro: true, era: 'advance', pal: 'grape', w: 160, h: 160, maxW: 240, maxH: 280, goal: 6, music: 'chase',
   hint: 'Two laps against five rivals; you start at the back. Hold the left or right side to steer, sliding your thumb towards the middle to steer gently. Hold through a bend to drift, and let go for a spark turbo. Stay on the road, hit the orange boost pads, tuck in behind a rival to slipstream, and watch the chevrons for sharp bends. Finish on the podium to win.',
   make,
 };

@@ -13,20 +13,35 @@ const { Board } = gs.board;
 const { Gestures } = gs.controls;
 
 const R = PAL.berry;
-let W = 160, H = 160;
 const N = 4;
 
 function make(api) {
+  let W = 160, H = 160;
   const K = gs.tweak('Feel', {
     extra: [3, 2, 8, 1, 'moves between extra tiles at the start (lower = the board fills faster)'],
     rampAt: [20, 5, 80, 1, 'moves until an extra tile comes every second move'],
     streakMax: [5, 1, 10, 1, 'most a ten can score when it is part of a streak'],
   });
   const feel = new Feel({ pixel: true });
-  let b, score, t, dead, moves, lastTen, streak, rocks;
+  let b, score, t, dead, moves, streak, history;
   const g = new Gestures({ swipe: dir => slide(dir) });
   const geo = () => { const s = Math.floor(Math.min(W - 12, H - 30) / N), x = Math.round((W - s * N) / 2), y = Math.round(18 + (H - 24 - s * N) / 2); return { s, x, y }; };
 
+  function snapshot() {
+    const cells = Array.from({ length: N * N }, (_, i) => {
+      const p = b.get(i % N, Math.floor(i / N));
+      return p ? { v: p.v, rock: !!p.rock } : null;
+    });
+    return { cells, score, moves, streak };
+  }
+  function undo() {
+    const state = history.undo();
+    if (!state) return;
+    b = new Board(N, N, { speed: 16 });
+    state.cells.forEach((p, i) => { if (p) b.put(i % N, Math.floor(i / N), p); });
+    ({ score, moves, streak } = state);
+    dead = 0; feel.clear(); g.release(); api.score(score); haptic('tick');
+  }
   function drop() {
     const free = []; for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) if (!b.get(c, r)) free.push([c, r]);
     if (!free.length) return;
@@ -62,7 +77,7 @@ function make(api) {
       }
     }
     if (busts.length) {
-      streak = 0; rocks += busts.length;
+      streak = 0;
       for (const m of busts) feel.juice.burst(...mid(m), { n: 6, speed: 40, size: 1, color: [R[0]], gravity: 120 });
       feel.juice.shake(2); sfx(110, .12, 'square', .04, -40); haptic('heavy');
       if (!tens.length) feel.juice.pop(W / 2, popY, 'OVER 10: ROCK', { color: R[1] });
@@ -70,22 +85,23 @@ function make(api) {
     if (tens.length) {
       let pts = smashed;
       for (let i = 0; i < tens.length; i++) { streak++; pts += Math.min(K.streakMax, streak); }
-      score += pts; api.score(score); lastTen = .4;
+      score += pts; api.score(score);
       feel.juice.pop(W / 2, popY, smashed ? `ROCKS SMASHED +${pts}` : tens.length > 1 ? `DOUBLE TEN! +${pts}` : `TEN! +${pts}`, { color: R[0] });
       notes(tens.length > 1 ? 'C5 E5 G5 C6' : streak > 2 ? 'E5 A5 C6' : 'E5 A5', { len: .06 }); haptic(tens.length > 1 ? 'success' : 'medium');
     } else if (!busts.length && res.merged.length) { sfx(500 + Math.max(...res.merged.map(m => m.v)) * 60, .05, 'square', .03); haptic('light'); }
     else if (!busts.length) { sfx(220, .03, 'square', .02); }
     drop();
     if (moves % Math.max(2, K.extra - Math.floor(moves / K.rampAt)) === 0) drop();   // the board fills faster as you go
+    history.push(snapshot(), 'slide');
     if (stuck()) { dead = .01; feel.lose(); haptic('error'); }
   }
 
   return {
-    reset() { b = new Board(N, N, { speed: 16 }); score = 0; t = 0; dead = 0; moves = 0; lastTen = 0; streak = 0; rocks = 0; g.release(); feel.clear(); for (let i = 0; i < 5; i++) drop(); },
+    reset() { b = new Board(N, N, { speed: 16 }); score = 0; t = 0; dead = 0; moves = 0; streak = 0; g.release(); feel.clear(); for (let i = 0; i < 5; i++) drop(); history = new gs.history.History(snapshot(), { max: 1 }); },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       feel.update(dt); g.update(); if (feel.frozen) return;
-      t += dt; b.update(dt); if (lastTen > 0) lastTen -= dt;
+      t += dt; b.update(dt);
       b.each(p => { if (p.pop > 0) p.pop -= dt; });
       if (dead) { dead += dt; if (dead > 1.2) api.over(); }
     },
@@ -114,15 +130,21 @@ function make(api) {
         c.fillStyle = hi || mid ? R[3] : R[0]; for (let i = 0; i < 10 - p.v && i < 9; i++) c.fillRect(x + 3 + i * 3, y + w - 4, 1, 1);
       });
       feel.end(c, W, H);
-      text(c, `PTS ${score}`, 4, 4, { color: R[0] });
-      text(c, streak > 1 ? `STREAK x${Math.min(K.streakMax, streak + 1)}` : `${moves}`, W - 4, 4, { color: streak > 1 ? R[0] : R[1], align: 'right' });
-      if (t < 5 && !moves) text(c, 'MAKE 10. OVER 10 = ROCK', W / 2, H - 9, { align: 'center', color: R[0] });
+      if (history.canUndo) {
+        c.fillStyle = R[0]; c.fillRect(W / 2 - 17, 1, 34, 13);
+        text(c, 'UNDO', W / 2, 5, { color: R[3], align: 'center' });
+      }
+      text(c, streak > 1 ? `NEXT x${Math.min(K.streakMax, streak + 1)}` : `${moves}`, W - 4, 4, { color: streak > 1 ? R[0] : R[1], align: 'right' });
+      if (!moves) text(c, 'SWIPE TO 10. OVER = ROCK', W / 2, H - 9, { align: 'center', color: R[0] });
       if (dead) text(c, 'ROCKED IN', W / 2, H / 2 - 4, { font: 'big', align: 'center', color: R[3], outline: R[0] });
     },
-    down: (x, y, id) => g.down(x, y, id),
+    down(x, y, id) {
+      if (history.canUndo && Math.abs(x - W / 2) <= 22 && y < 18) return undo();
+      g.down(x, y, id);
+    },
     move: (x, y, p, id) => g.move(x, y, p, id),
     up: (x, y, id) => g.up(x, y, id),
-    key(k, d) { if (!d) return; const m = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[k]; if (m) slide(m); },
+    key(k, d) { if (!d) return; if (k === 'z') return undo(); const m = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[k]; if (m) slide(m); },
   };
 }
 
@@ -134,6 +156,6 @@ export default {
   retro: true, pal: 'berry',
   w: 160, h: 160, maxW: 220, maxH: 240,
   goal: 30, music: 'puzzle',
-  hint: 'Swipe to slide all the tiles; tiles that bump always add up. Make exactly 10 to clear them, but over 10 sets them into a rock. Tens in a row score more, and two tens in one swipe smash the rocks beside them.',
+  hint: 'Swipe to add tiles to ten without going over, and make two tens together to smash nearby rocks.',
   make,
 };
