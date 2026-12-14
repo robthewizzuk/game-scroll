@@ -10,18 +10,29 @@ const { rnd, clamp } = gs.util;
 
 // fluid height: the meadow band keeps a fixed height (so firefly density and difficulty match at every
 // screen height) and sits on the ground at the bottom; extra height becomes night sky above it.
-const W = 360, BAND = 440, FR = 7, WAIT = 10;
+const W = 360, BAND = 440, FR = 7;
 
 function make(api) {
   let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
+  const K = gs.tweak('Feel', {
+    wait: [10, 5, 20, 1, 'seconds to place a burst'],
+    speed: [28, 10, 60, 'initial drift speed'],
+  });
+  let sky = null;
+  const glow = gs.gfx.sticker(32, 32, c => {
+    const g = c.createRadialGradient(16, 16, 0, 16, 16, 16);
+    g.addColorStop(0, 'rgba(220,255,110,.55)'); g.addColorStop(1, 'rgba(160,255,80,0)');
+    c.fillStyle = g; c.fillRect(0, 0, 32, 32);
+  });
+  const opts = { alpha: 1 };
   const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false });
-  const ready = new Ready();
+  const ready = new Ready({ eat: false });
   let H = 640, BOT = H - 90, TOP = BOT - BAND;
   let flies, bursts, wave, quota, caught, total, lives, phase, pt, links, stars, grass, msg, best;
 
   function startWave() {
-    const m = Math.min(42, 12 + wave * 3), sp = Math.min(95, 28 + wave * 7);
+    const m = Math.min(42, 12 + wave * 3), sp = Math.min(95, K.speed + wave * 7);
     quota = Math.min(Math.floor(m * .82), Math.ceil(m * (.3 + wave * .05)));
     flies = Array.from({ length: m }, () => {
       const a = rnd(0, 7), s = rnd(.6, 1) * sp;
@@ -53,7 +64,7 @@ function make(api) {
       stars = Array.from({ length: 50 }, () => ({ x: rnd(0, W), f: rnd(0, 1), s: rnd(.5, 1.6), p: rnd(0, 7) }));
       grass = Array.from({ length: 70 }, (_, i) => ({ x: i * 5.3 + rnd(-2, 2), h: rnd(18, 48), b: rnd(-6, 6) }));
     },
-    resize(w, h) { SW = w;
+    resize(w, h) { SW = w; sky = null;
       const dy = (h - 90) - BOT;
       H = h; BOT = H - 90; TOP = BOT - BAND;
       for (const o of [...(flies || []), ...(bursts || [])]) o.y += dy;   // keep the field where it was on the meadow
@@ -70,7 +81,7 @@ function make(api) {
       }
       if (!ready.update(dt)) return;
       pt += dt;
-      if (phase === 'aim' && pt > WAIT) { endWave(false); if (lives > 0) msg = 'TOO SLOW'; return; }
+      if (phase === 'aim' && pt > K.wait) { endWave(false); if (lives > 0) msg = 'TOO SLOW'; return; }
       if (phase === 'chain') {
         for (const b of bursts) {
           b.age += dt;
@@ -97,8 +108,11 @@ function make(api) {
     },
     draw(c) {
       c.save(); c.translate(OFF(), 0);
-      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#060b24'); g.addColorStop(.6, '#132a45'); g.addColorStop(1, '#0f2a26');
-      c.fillStyle = g; c.fillRect(-OFF(), 0, SW, H);
+      if (!sky) {
+        sky = c.createLinearGradient(0, 0, 0, H);
+        sky.addColorStop(0, '#060b24'); sky.addColorStop(.6, '#132a45'); sky.addColorStop(1, '#0f2a26');
+      }
+      c.fillStyle = sky; c.fillRect(-OFF(), 0, SW, H);
       for (const s of stars) { c.fillStyle = `rgba(255,255,230,${.35 + .3 * Math.sin(s.p + pt * 2)})`; c.fillRect(s.x * SW / W - OFF(), s.f * (TOP + 120), s.s, s.s); }   // the stars spread over the screen
       c.fillStyle = '#f4f0d0'; c.beginPath(); c.arc(292, 70, 20, 0, 7); c.fill();
       c.fillStyle = '#060b24'; c.beginPath(); c.arc(282, 64, 18, 0, 7); c.fill();
@@ -114,9 +128,8 @@ function make(api) {
         c.strokeStyle = `rgba(230,255,160,${.6 * a})`; c.lineWidth = 2; c.beginPath(); c.arc(b.x, b.y, rr, 0, 7); c.stroke();
       }
       for (const f of flies) {
-        const gl = .55 + .45 * Math.sin(f.ph * 2.3);
-        const fg = c.createRadialGradient(f.x, f.y, 0, f.x, f.y, 16); fg.addColorStop(0, `rgba(220,255,110,${.55 * gl})`); fg.addColorStop(1, 'rgba(160,255,80,0)');
-        c.fillStyle = fg; c.beginPath(); c.arc(f.x, f.y, 16, 0, 7); c.fill();
+        opts.alpha = .55 + .45 * Math.sin(f.ph * 2.3);
+        glow.draw(c, f.x, f.y, opts);
         c.fillStyle = '#fbffcf'; c.beginPath(); c.arc(f.x, f.y, 3.2, 0, 7); c.fill();
       }
       c.globalCompositeOperation = 'source-over';
@@ -129,10 +142,10 @@ function make(api) {
       c.fillStyle = caught >= quota ? '#c9ff7a' : '#ffffff';
       c.fillText(`CATCH ${Math.min(caught, 99)} / ${quota}  of ${flies.length + caught}`, W / 2, top);
       c.font = '600 12px Rubik, sans-serif'; c.fillStyle = '#ffffff99'; c.fillText(`WAVE ${wave}`, W / 2, top + 18);
-      if (phase === 'aim' && ready.playing) {
-        const k = 1 - pt / WAIT; c.fillStyle = '#ffffff22'; c.fillRect(W / 2 - 60, top + 26, 120, 4);
+      if (phase === 'aim') {
+        const k = 1 - pt / K.wait; c.fillStyle = '#ffffff22'; c.fillRect(W / 2 - 60, top + 26, 120, 4);
         c.fillStyle = k < .3 ? '#ff8a6a' : '#c9ff7a'; c.fillRect(W / 2 - 60, top + 26, 120 * clamp(k, 0, 1), 4);
-        if (pt < 2.5) { c.font = '700 15px Rubik, sans-serif'; c.fillStyle = '#ffffffcc'; c.fillText('ONE TAP: START THE CHAIN', W / 2, BOT + 40); }
+        if (pt < 2.5) { c.font = '700 15px Rubik, sans-serif'; c.fillStyle = '#ffffffcc'; c.fillText('TAP ONCE TO SPARK A CHAIN', W / 2, BOT + 40); }
       }
       if (phase === 'result') {
         c.font = '900 30px Rubik, sans-serif'; c.fillStyle = '#fff6c0'; c.fillText(msg, W / 2, H / 2 - 10);
@@ -144,11 +157,10 @@ function make(api) {
         c.fillStyle = lit ? '#ffd35a' : '#2a2a34'; c.fillRect(x - 6, y - 11, 12, 21);
         if (lit) { c.fillStyle = '#fff6c0'; c.fillRect(x - 2, y - 6, 4, 10); }
       }
-      ready.draw(c, W, H);
       c.restore();
     },
-    down(x, y) { x -= OFF(); if (ready.go()) return; tap(x, y); },
-    key(k, d) { if (!d || k !== ' ') return; if (ready.go()) return; tap(W / 2, (TOP + BOT) / 2); },
+    down(x, y) { x -= OFF(); ready.go(); tap(x, y); },
+    key(k, d) { if (!d || k !== ' ') return; ready.go(); tap(W / 2, (TOP + BOT) / 2); },
   };
 }
 
@@ -162,7 +174,7 @@ export default {
   tick: 60,
   music: 'calm',
   goal: 35,
-  hint: 'Tap once per wave to make a glowing burst: fireflies that touch it burst too. Catch the quota or a lantern goes out.',
+  hint: 'Tap once per wave to trigger a chain of fireflies and meet the quota before you lose a lantern.',
   creator: 'Noctizzle',
   make,
 };

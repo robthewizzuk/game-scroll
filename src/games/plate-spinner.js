@@ -14,47 +14,46 @@ const COLS = ['#ef476f', '#ffd166', '#06d6a0', '#118ab2', '#9b5de5', '#f78c6b'];
 function make(api) {
   const ready = new Ready({ eat: false });   // the round starts on the first touch
   const feel = new Feel();
-  let plates, score, smashed, t, spun, nextAdd, shards;
+  const K = gs.tweak('Feel', { decay: .145, topUp: .45, addEvery: 16, maxPlates: 6 });
+  let plates, score, smashed, t, spun, nextAdd, bgG = null, bgH = 0;
   const stickX = (i, n) => W * (i + .5) / n;
   const topY = i => H * .42 + (i % 2) * 40;
 
-  function addPlate() { plates.push({ s: 1, ph: Math.random() * 6, col: COLS[plates.length % COLS.length], decay: rnd(.12, .17), warn: false, fall: 0, gone: false }); }
+  function addPlate() { plates.push({ s: 1, ph: Math.random() * 6, col: COLS[plates.length % COLS.length], decay: rnd(K.decay - .025, K.decay + .025), warn: false, fall: 0, gone: false, back: 0 }); }
 
   return {
-    reset() { plates = []; score = 0; smashed = 0; t = 0; spun = 0; nextAdd = 14; shards = []; ready.reset(); addPlate(); addPlate(); addPlate(); feel.clear(); },
+    reset() { plates = []; score = 0; smashed = 0; t = 0; spun = 0; nextAdd = 14; ready.reset(); addPlate(); addPlate(); addPlate(); feel.clear(); },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
-      for (const s of shards) { s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 900 * dt; s.r += s.vr * dt; if (s.y > H - 60) { s.y = H - 60; s.vy *= -.3; s.vx *= .6; } }
       if (!ready.playing) return;
       t += dt;
-      if (t > nextAdd && plates.length < 6) { addPlate(); nextAdd += 16; notes('C5 G5', { len: .08 }); feel.juice.pop(W / 2, H * .25, 'One more!', { color: '#fff' }); }
+      if (t > nextAdd && plates.length < K.maxPlates) { addPlate(); nextAdd += K.addEvery; notes('C5 G5', { len: .08 }); feel.juice.pop(W / 2, H * .25, 'One more!', { color: '#fff' }); }
       const speed = 1 + t / 70;
-      plates.forEach((p, i) => {
-        if (p.gone) return;
+      for (let i = 0; i < plates.length; i++) {
+        const p = plates[i];
+        if (p.gone) continue;
         if (p.fall) {
           p.fall += dt;
           if (p.fall > .5) {
             p.gone = true; smashed++; const x = stickX(i, plates.length);
-            for (let k = 0; k < 8; k++) shards.push({ x, y: H - 62, vx: rnd(-180, 180), vy: rnd(-380, -160), r: 0, vr: rnd(-9, 9), col: p.col });
+            feel.juice.burst(x, H - 62, { n: 8, color: [p.col], gravity: 900 });
             feel.boom(x, H - 62, { size: .6 }); haptic('error');
             if (smashed >= 3) { feel.lose(); api.over(); return; }
-            // a smashed plate is replaced after a moment, still slow
             rest(p);
           }
-          return;
+          continue;
         }
         p.s -= p.decay * speed * dt; p.ph += (2 + p.s * 18) * dt;
         if (p.s < .35 && !p.warn) { p.warn = true; haptic('tick'); sfx(220, .08, 'triangle', .03, -60); }
         if (p.s <= 0) { p.fall = .01; sfx(160, .3, 'sawtooth', .04, -120); }
         spun += dt * (p.s > .2 ? 1 : 0);
-      });
+      }
       for (const p of plates) if (p.gone && (p.back -= dt) <= 0) { p.gone = false; p.fall = 0; p.s = .6; p.warn = false; }
       const sc = Math.floor(spun / 4); if (sc > score) { score = sc; api.score(score); }
-      shards = shards.filter(s => (s.l = (s.l ?? 2) - dt) > 0);
     },
     draw(c) {
-      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#3a0ca3'); g.addColorStop(1, '#7209b7'); c.fillStyle = g; c.fillRect(0, 0, W, H);
+      if (!bgG || bgH !== H) { bgG = c.createLinearGradient(0, 0, 0, H); bgG.addColorStop(0, '#3a0ca3'); bgG.addColorStop(1, '#7209b7'); bgH = H; } c.fillStyle = bgG; c.fillRect(0, 0, W, H);
       // stage curtains and spotlight
       c.fillStyle = '#d00000'; for (let x = 0; x < 30; x += 10) { c.fillRect(x, 0, 8, H - 60); c.fillRect(W - x - 8, 0, 8, H - 60); }
       c.fillStyle = '#ffffff10'; c.beginPath(); c.moveTo(W * .35, 0); c.lineTo(W * .65, 0); c.lineTo(W, H - 60); c.lineTo(0, H - 60); c.fill();
@@ -76,7 +75,6 @@ function make(api) {
         // speed gauge under the stick
         c.fillStyle = '#00000050'; c.fillRect(x - 20, H - 40, 40, 6); c.fillStyle = p.s < .35 ? '#ff595e' : '#8ac926'; c.fillRect(x - 20, H - 40, 40 * clamp(p.s, 0, 1), 6);
       });
-      for (const s of shards) { c.save(); c.translate(s.x, s.y); c.rotate(s.r); c.fillStyle = s.col; c.fillRect(-6, -2, 12, 4); c.restore(); }
       feel.end(c, W, H);
       for (let i = 0; i < 3; i++) { c.fillStyle = i < 3 - smashed ? '#ffffff' : '#ffffff30'; c.beginPath(); c.ellipse(52 + i * 30, H - 20, 11, 4, 0, 0, 7); c.fill(); }
       if (!ready.playing || t < 3) { c.textAlign = 'center'; c.fillStyle = '#fff'; c.font = '700 18px Rubik, sans-serif'; c.fillText('Tap a plate to spin it', W / 2, H * .2); c.font = '500 14px Rubik, sans-serif'; c.fillText('Don\'t let any of them stop!', W / 2, H * .2 + 24); }
@@ -87,7 +85,7 @@ function make(api) {
       plates.forEach((p, i) => { if (p.gone || p.fall) return; const d = Math.abs(x - stickX(i, n)); if (d < bd && d < W / n / 2 + 4 && y > topY(i) - 60) { bd = d; best = i; } });
       if (best < 0) return;
       const p = plates[best], was = p.s;
-      p.s = Math.min(1, p.s + .45); p.warn = false;
+      p.s = Math.min(1, p.s + K.topUp); p.warn = false;
       sfx(500 + p.s * 400, .06, 'triangle', .03, 200); haptic(was < .35 ? 'medium' : 'light');
       if (was < .2) { feel.juice.pop(stickX(best, n), topY(best) - 30, 'Saved!', { color: '#ffd166' }); spun += 2; }
     },
@@ -103,7 +101,7 @@ export default {
   tag: 'Casual · Juggle',
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
-  goal: 30,
+  goal: 30, music: 'silly',
   hint: 'Tap a plate to spin it up before it wobbles to a stop. More plates join as you go. Three smashes and the show is over.',
   make,
 };

@@ -12,7 +12,6 @@ const { Group, Mesh, InstancedMesh, Object3D, Vector3, BufferGeometry, BufferAtt
 // stick): bank left and right, nose up and down. The closer you skim the walls and the floor, the
 // faster your points pile up (watch the multiplier), and gold rings give a burst of speed and a
 // bonus. Clip the rock and you lose a shield; three and the jet is done.
-let W = 300, H = 300;
 const SEG = 4, NS = 900, LEN = SEG * NS;
 const cx = z => Math.sin(z * .006) * 40 + Math.sin(z * .017 + 1) * 16 + Math.sin(z * .041) * 5;
 const half = z => 17 + Math.sin(z * .009 + 2) * 6 + Math.sin(z * .027) * 3 - Math.min(5, z / 900);
@@ -21,13 +20,23 @@ const floorY = z => Math.sin(z * .013) * 3 + Math.sin(z * .05 + 1) * 1.2;
 let MT = null;
 function looks() {
   if (MT) return MT;
-  const strata = surface(512, ({ col, h, r, size: S }) => {
-    for (let y = 0; y < S; y += 4) { const k = Math.sin(y * .09) * .5 + Math.sin(y * .23) * .3 + Math.random() * .2; col.fillStyle = `hsl(${18 + k * 10}, ${50 + k * 15}%, ${40 + k * 12}%)`; col.fillRect(0, y, S, 4); h.fillStyle = `rgb(${128 + k * 90},${128 + k * 90},${128 + k * 90})`; h.fillRect(0, y, S, 4); }
+  const strata = surface(384, ({ col, h, r, size: S }) => {
+    for (let y = 0; y < S; y += 4) { const k = Math.sin(y * .045) * .37 + Math.sin(y * .17) * .17 + Math.random() * .12; col.fillStyle = `hsl(${18 + k * 10}, ${50 + k * 15}%, ${40 + k * 12}%)`; col.fillRect(0, y, S, 4); h.fillStyle = `rgb(${128 + k * 90},${128 + k * 90},${128 + k * 90})`; h.fillRect(0, y, S, 4); }
     speckle(col, S, 3000, '#5a2a14', 2, .35); speckle(col, S, 1500, '#e8b080', 1.5, .25);
     for (let i = 0; i < 40; i++) { h.strokeStyle = '#000'; h.lineWidth = rnd(1, 3); h.beginPath(); const x = rnd(0, S); h.moveTo(x, 0); h.lineTo(x + rnd(-30, 30), S); h.stroke(); }   // cracks
     r.fillStyle = '#d0d0d0'; r.fillRect(0, 0, S, S);
   }, { strength: 3 });
-  const sand = surface(256, ({ col, h, size: S }) => { col.fillStyle = '#c8865a'; col.fillRect(0, 0, S, S); speckle(col, S, 2500, '#8a5030', 1.5, .35); for (let y = 0; y < S; y += 9) { h.fillStyle = '#ffffff40'; h.fillRect(0, y + Math.sin(y) * 3, S, 3); } });
+  const sand = surface(256, ({ col, h, size: S }) => {
+    col.fillStyle = '#bf8761'; col.fillRect(0, 0, S, S);
+    speckle(col, S, 2100, '#804932', 2, .42);
+    // Wind-carved ripples follow the dry riverbed, breaking up the regular stripes.
+    h.strokeStyle = '#ffffff32';
+    for (let y = -8; y <= S + 8; y += 8) {
+      h.beginPath(); h.moveTo(0, y);
+      h.bezierCurveTo(80, y + Math.sin(y) * 12, 176, y - Math.cos(y) * 10, S, y);
+      h.stroke();
+    }
+  });
   MT = {
     wall: pbr('#ffffff', { tex: strata, rough: .95, side: THREE.DoubleSide }), floor: pbr('#ffffff', { tex: sand, rough: 1, side: THREE.DoubleSide }),
     body: pbr('#c8ccd4', { rough: .3, metal: .7, clear: .6 }), dark: pbr('#30343c', { rough: .35, metal: .8 }), canopy: pbr('#1a2a3a', { rough: .05, metal: .9, clear: 1 }), stripe: pbr('#ff5a20', { rough: .3, clear: 1 }),
@@ -40,8 +49,17 @@ function makeJet() {
   const fus = new Mesh(new CylinderGeometry(.42, .5, 5, 16), m.body); fus.rotation.x = Math.PI / 2; g.add(fus);
   const nose = new Mesh(new ConeGeometry(.42, 2.2, 16), m.body); nose.rotation.x = Math.PI / 2; nose.position.z = 3.6; g.add(nose);
   const can = new Mesh(new SphereGeometry(.4, 16, 10), m.canopy); can.scale.set(.8, .7, 2); can.position.set(0, .4, 1.4); g.add(can);
-  const wing = new Mesh(rbox(6.5, .12, 2, .05), m.body); wing.position.set(0, -.05, -.3); g.add(wing);
-  for (const s of [-1, 1]) { const tip = new Mesh(rbox(.5, .14, 1.4, .05), m.stripe); tip.position.set(s * 3.1, -.05, -.4); g.add(tip); const fin = new Mesh(rbox(.1, 1.3, 1.1, .04), m.body); fin.position.set(s * .6, .7, -2.1); fin.rotation.z = s * -.3; g.add(fin); }
+  // Sweep and taper the wings towards the tail instead of a straight plank.
+  const wingGeo = new THREE.BoxGeometry(6.5, .14, 2.7, 2, 1, 1);
+  const verts = wingGeo.attributes.position;
+  for (let i = 0; i < verts.count; i++) {
+    const edge = Math.abs(verts.getX(i)) / 3.25;
+    verts.setZ(i, verts.getZ(i) * (1 - .68 * edge) - 1.36 * edge);
+    verts.setY(i, verts.getY(i) + edge * .22);
+  }
+  wingGeo.computeVertexNormals();
+  const wing = new Mesh(wingGeo, m.body); wing.position.y = -.05; g.add(wing);
+  for (const s of [-1, 1]) { const tip = new Mesh(rbox(.46, .16, 1, .04), m.stripe); tip.position.set(s * 3.1, .16, -1.31); g.add(tip); const fin = new Mesh(rbox(.1, 1.3, 1.1, .04), m.stripe); fin.position.set(s * .6, .7, -2.1); fin.rotation.z = s * -.3; g.add(fin); }
   const tail = new Mesh(rbox(2.6, .1, .9, .04), m.body); tail.position.set(0, 0, -2.2); g.add(tail);
   const noz = new Mesh(new CylinderGeometry(.42, .36, .5, 14), m.dark); noz.rotation.x = Math.PI / 2; noz.position.z = -2.7; g.add(noz);
   const flame = new Mesh(new ConeGeometry(.33, 2.2, 12), m.flame); flame.rotation.x = -Math.PI / 2; flame.position.z = -4; g.add(flame);
@@ -50,6 +68,7 @@ function makeJet() {
 }
 
 function make(api) {
+  let W = 300, H = 300;
   const K = gs.tweak('Feel', {
     speed: [52, 30, 80, 'starting flight speed'],
     top: [78, 50, 120, 'top flight speed before boost'],
@@ -72,16 +91,16 @@ function make(api) {
     for (let i = 0; i <= NS; i++) {
       const z = i * SEG, c = cx(z), hw = half(z);
       for (let j = 0; j < rows; j++) {
-        const y = -4 + j * 12, bulge = Math.sin(z * .07 + j * 1.3 + side) * 1.6 + Math.sin(z * .19 + j) * .7 + j * j * .5;
+        const y = -7 + j * 12 + (j === rows - 1 ? 7 * Math.sin(z * .08 + side) + 3 * Math.cos(z * .3) : 0), bulge = Math.sin(z * .07 + j * 1.3 + side) * 1.6 + Math.sin(z * .19 + j) * .7 + j * j * .5;
         const k = (i * rows + j) * 3; pos[k] = c + side * (hw + bulge); pos[k + 1] = y; pos[k + 2] = z;
-        uv[(i * rows + j) * 2] = z / 30; uv[(i * rows + j) * 2 + 1] = y / 30;
+        uv[(i * rows + j) * 2] = z / 30; uv[(i * rows + j) * 2 + 1] = (y + 1.5 * Math.sin(z * .051 + side) + .65 * Math.sin(z * .144 + j)) / 36;
         if (i < NS && j < rows - 1) { const a = i * rows + j, b = a + rows; if (side < 0) idx.push(a, b, a + 1, a + 1, b, b + 1); else idx.push(a, a + 1, b, a + 1, b + 1, b); }
       }
     }
     const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(pos, 3)); g.setAttribute('uv', new BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
   }
   function floorGeo() {
-    const cols = 9, pos = new Float32Array((NS + 1) * cols * 3), uv = new Float32Array((NS + 1) * cols * 2), idx = [];
+    const cols = 7, pos = new Float32Array((NS + 1) * cols * 3), uv = new Float32Array((NS + 1) * cols * 2), idx = [];
     for (let i = 0; i <= NS; i++) {
       const z = i * SEG, c = cx(z), hw = half(z) + 6;
       for (let j = 0; j < cols; j++) { const x = c - hw + j / (cols - 1) * hw * 2, k = (i * cols + j); pos.set([x, floorY(z) + Math.sin(x * .3 + z * .1) * .3, z], k * 3); uv.set([x / 20, z / 20], k * 2); if (i < NS && j < cols - 1) { const a = k, b = a + cols; idx.push(a, a + 1, b, a + 1, b + 1, b); } }
@@ -89,11 +108,11 @@ function make(api) {
     const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(pos, 3)); g.setAttribute('uv', new BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
   }
   function setup() {
-    v = new HDView({ bg: '#e8a878', fog: .0045, env: .4, sky: '#ffd8b0', ground: '#6a3a24', amb: .55, fov: 70 });
+    v = new HDView({ bg: '#8eb8ce', fog: .0045, env: .4, sky: '#d5eaff', ground: '#6a3a24', amb: .55, fov: 70 });
     v.exposure = 1; v.bloom = .5; v.cam.far = 400; v.cam.updateProjectionMatrix();
     sunL = sun('#ffe0b0', 3.4, 40, [.6, .55, -.3]); v.scene.add(sunL, sunL.target); v.onTier(T => sunL.setTier(T));
     // late-afternoon desert: gold on the walls, warm haze down the canyon, film grain and a flare when you fly into the sun (the game's own sun and colours kept)
-    v.look('golden hour', { sun: false, bg: '#e8a878', sky: '#ffd8b0', ground: '#6a3a24', amb: .5, exposure: .9, bloom: .32, glare: .2, eye: null, film: { halation: .15, grain: 1.1, fringe: .012 }, flare: { strength: .25, threshold: .6, dirt: .25, tint: [1, .88, .7] }, air: { haze: .0034, colour: '#d99c74', sunColour: '#ffd0a0', clouds: 0, mist: 0 } });   // (the jet's glowing wings stay readable: less glare, halation and flare than the preset)
+    v.look('golden hour', { sun: false, bg: '#8eb8ce', sky: '#d5eaff', ground: '#6a3a24', amb: .5, exposure: .9, bloom: .32, glare: .2, eye: null, film: { halation: .15, grain: .48, fringe: .006 }, flare: { strength: .25, threshold: .6, dirt: .25, tint: [1, .88, .7] }, air: { haze: .0025, colour: '#d99c74', sunColour: '#ffd0a0', clouds: 0, mist: 0 } });   // (the jet's glowing wings stay readable: less glare, halation and flare than the preset)
     const m = looks();
     for (const s of [-1, 1]) { const w = new Mesh(wallGeo(s), m.wall); w.receiveShadow = true; w.castShadow = true; w.frustumCulled = false; v.scene.add(w); }
     const f = new Mesh(floorGeo(), m.floor); f.receiveShadow = true; f.frustumCulled = false; v.scene.add(f);
@@ -138,13 +157,13 @@ function make(api) {
     fx(dt);
   }
   function fx(dt) {
-    trail.emit({ x: p.x - Math.sin(yaw) * 4, y: p.y, z: p.z - Math.cos(yaw) * 4, vx: rnd(-.5, .5), vy: rnd(-.5, .5), vz: -5, life: .25, size: boost > 0 ? .9 : .5, col: boost > 0 ? [2, 3, 6] : [5, 2.5, .8], a: .8 });
+    trail.emit({ x: p.x - Math.sin(yaw) * 4, y: p.y, z: p.z - Math.cos(yaw) * 4, vx: rnd(-.5, .5), vy: rnd(-.5, .5), vz: -5, life: .25, size: boost > 0 ? .55 : .24, col: boost > 0 ? [1, 2, 4] : [2, 1, .5], a: .42 });
     if (p.y - floorY(p.z) < 7) dust.emit({ x: p.x + rnd(-2, 2), y: floorY(p.z) + .3, z: p.z - 3, vx: rnd(-3, 3), vy: rnd(1, 3), vz: 5, life: 1, size: rnd(1, 2.4), grow: 2, col: [.75, .5, .35], a: .45, drag: 1.5, fadeIn: 1 });
     trail.update(dt); dust.update(dt); boom.update(dt);
   }
   function draw(c) {
     if (!built || !v) return;   // the scene is built in reset(); never construct state on the render path
-    jet.position.copy(p); jet.rotation.set(-climb * .025, yaw, -vyaw * .9, 'YXZ'); jet.userData.flame.scale.set(1, boost > 0 ? 1.8 + Math.random() * .4 : .8 + Math.random() * .3, 1);
+    jet.position.copy(p); jet.rotation.set(-climb * .025, yaw, -vyaw * .9, 'YXZ'); jet.userData.flame.scale.set(1, (boost > 0 ? 1.9 : .95) + .12 * Math.sin(t * 71), 1);
     jet.visible = hurtT <= 0 || (t * 12 | 0) % 2 === 0;
     tmp.set(p.x - Math.sin(yaw) * 13, p.y + 3.6, p.z - Math.cos(yaw) * 13);
     if (!camPos.lengthSq()) camPos.copy(tmp); camPos.lerp(tmp, 1 - Math.pow(.82, fdt * 60));

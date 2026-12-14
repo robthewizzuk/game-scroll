@@ -9,13 +9,14 @@ const { sfx, sounds } = gs.sound;
 const { clamp, rnd } = gs.util;
 const { angleDiff } = gs.math;
 
-let W = 176, H = 240;
 const ROAD = 34, CP = 1400;
 
 function make(api) {
+  const K = gs.tweak('Feel', { speed: [165, 100, 210, 1, 'full speed on gravel'], brake: [4, 2, 8, 'braking response'] });
+  let W = 176, H = 240;
   const feel = new Feel({ pixel: true });
   const ready = new Ready({ eat: false });                              // the car and the clock wait for the first line
-  let car, ink, drawing, cam, time, score, dist, nextCp, barrels, nextB, t, spin, dead, dust, tyre;
+  let car, ink, drawing, pointer, cam, time, score, dist, nextCp, barrels, nextB, t, spin, dead, dust, tyre;
   const cx = y => W / 2 + Math.sin(y * .0042) * (W * .2) + Math.sin(y * .011 + 1) * (W * .07);
   const onRoad = (x, y) => Math.abs(x - cx(y)) < ROAD;
 
@@ -25,7 +26,15 @@ function make(api) {
       ink = []; drawing = false; cam = -H * .75; time = 16; score = 0; dist = 0; nextCp = -CP; barrels = []; nextB = -300; t = 0; spin = 0; dead = 0; dust = []; tyre = [];
       feel.clear(); ready.reset();
     },
-    resize(w, h) { W = w; H = h; },
+    resize(w, h) {
+      if (car) {
+        const offset = y => cx(y) * (w / W - 1);
+        for (const o of [car, ...barrels, ...dust, ...tyre]) o.x += offset(o.y);
+        for (const p of ink) p[0] += offset(p[1]);
+        cam -= (h - H) * .72;
+      }
+      W = w; H = h;
+    },
     fx(dt) { feel.update(dt); },
     update(dt) {
       feel.update(dt); if (!ready.update(dt) || feel.frozen) return;
@@ -42,8 +51,8 @@ function make(api) {
       else {
         const d = angleDiff(car.a, want), turn = clamp(d, -3.2 * dt, 3.2 * dt); car.a += turn;
         // tight bends slow it: speed limit from how much it is turning
-        const top = (road ? 165 : 70) * (1 - Math.min(.55, Math.abs(d) * .5));
-        car.v += (top - car.v) * Math.min(1, dt * (car.v < top ? 1.6 : 4));
+        const top = !ink.length ? 0 : (road ? K.speed : 70) * (1 - Math.min(.55, Math.abs(d) * .5));
+        car.v += (top - car.v) * Math.min(1, dt * (car.v < top ? 1.6 : K.brake));
       }
       car.x += Math.cos(car.a) * car.v * dt; car.y += Math.sin(car.a) * car.v * dt;
       car.x = clamp(car.x, 4, W - 4);
@@ -98,13 +107,13 @@ function make(api) {
       ready.draw(c, W, H, { text: 'DRAW A LINE TO START', pixel: true, color: '#f8f8f0', shadow: '#101018', y: Math.round(H * .35) });
       if (dead) text(c, 'OUT OF TIME', W / 2, H * .4, { font: 'big', align: 'center', color: '#f84040', outline: '#101018' });
     },
-    down(x, y) { ready.go(); drawing = true; ink = [[x, y + cam]]; sfx(1200, .02, 'square', .02); },
-    move(x, y, p) {
-      if (!p || !drawing) return;
+    down(x, y, id) { if (drawing) return; pointer = id; ready.go(); drawing = true; ink = [[x, y + cam]]; sfx(1200, .02, 'square', .02); },
+    move(x, y, p, id) {
+      if (!p || !drawing || id !== pointer) return;
       const wy = y + cam, last = ink[ink.length - 1];
       if (!last || Math.hypot(x - last[0], wy - last[1]) > 4) { ink.push([x, wy]); if (ink.length > 400) ink.shift(); }
     },
-    up() { drawing = false; },
+    up(x, y, id) { if (id === pointer) drawing = false; },
   };
 }
 
@@ -116,6 +125,7 @@ export default {
   retro: true, era: 'advance', pal: 'grape',
   w: 176, h: 240, maxW: 240, maxH: 300,
   goal: 60,
-  hint: 'Draw a line up the road and the rally car follows it. Keep it on the gravel, miss the barrels, and reach each checkpoint in time.',
+  music: 'chase',
+  hint: 'Draw a route up the road, avoiding barrels and reaching checkpoints before the clock runs out.',
   make,
 };

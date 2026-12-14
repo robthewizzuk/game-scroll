@@ -76,7 +76,7 @@ function make(api) {
       c.font = '400 9px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillStyle = '#ffffffaa'; c.fillText('LIVES', 12, 22);
       for (let i = 0; i < 3; i++) { c.fillStyle = i < lives ? '#ff6b8a' : '#ffffff20'; c.beginPath(); c.arc(20 + i * 16, 36, 6, 0, 7); c.fill(); }
       c.fillStyle = '#ffffff88'; c.font = '500 13px Rubik, sans-serif'; c.textAlign = 'center'; c.fillText(mic ? 'clap it back, or tap the screen' : 'tap it back (allow the mic to clap)', W / 2, 590);
-      ready.draw(c, W, H);
+      ready.draw(c, W, H, { text: 'Tap to hear the rhythm', y: 510 });
     },
     down() { if (ready.go()) return; clap('tap'); },
     key(k, d) { if (d && k === ' ') { if (ready.go()) return; clap('tap'); } },

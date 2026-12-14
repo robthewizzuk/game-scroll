@@ -302,20 +302,28 @@ function setup() {
   v = new HDView({ bg: '#0d1115', fog: 0, env: .3, sky: '#eef6ff', ground: '#3a4148', amb: .22, fov: 40 });
   v.exposure = .9;
   // an office drama on film: soft halation round the ceiling light, fine grain
-  v.film = { halation: .25, grain: 1.1, fringe: .01 };
+  v.film = { halation: .16, grain: .45, fringe: .005 };
   v.cam.near = .3; v.cam.far = 80; v.cam.updateProjectionMatrix();
   light = spot('#fffaf2', 14, 34, .62); light.position.set(0, 13, 4); light.target.position.set(0, 0, -.3); v.scene.add(light, light.target);
   v.onTier(T => light.setTier(T));
   lamp = new THREE.PointLight('#bff8e6', 1.2, 5, 1.6); v.scene.add(lamp);
 
   const tiles = surface(256, ({ col, h, r, size: S }) => {
-    col.fillStyle = '#a9b3ba'; col.fillRect(0, 0, S, S); speckle(col, S, 400, '#929ca4', 1.2, .25);
-    col.fillStyle = '#6c7780'; col.fillRect(0, 0, S, 5); col.fillRect(0, 0, 5, S);
+    col.fillStyle = '#668097'; col.fillRect(0, 0, S, S); speckle(col, S, 400, '#929ca4', 1.2, .25);
+    col.fillStyle = '#304659'; col.fillRect(0, 0, S, 5); col.fillRect(0, 0, 5, S);
     h.fillStyle = '#000'; h.fillRect(0, 0, S, 5); h.fillRect(0, 0, 5, S);
+    // Polished raised floor with fine inset rails and corner fasteners.
+    col.strokeStyle = '#93adbc'; col.lineWidth = 3; col.strokeRect(10, 10, S - 16, S - 16);
+    col.fillStyle = '#41556b';
+    for (const x of [21, S - 17]) for (const y of [21, S - 17]) col.fillRect(x, y, 6, 6);
     r.fillStyle = '#555'; r.fillRect(8, 8, S - 16, S - 16);
   });
   const panel = surface(256, ({ col, h, size: S }) => {
     col.fillStyle = '#dde2e5'; col.fillRect(0, 0, S, S); speckle(col, S, 200, '#c5ccd1', 1, .2);
+    col.fillStyle = '#283e55'; col.fillRect(0, S * .53, S, S * .47);
+    col.fillStyle = '#4dcbbe'; col.fillRect(0, S * .46, S, 10);
+    col.fillStyle = '#26303a'; col.fillRect(8, 12, S - 16, 9);
+    for (let i = 0; i < 7; i++) col.fillRect(44 + i * 25, 181, 10, 37);
     col.fillStyle = '#c7cfd4'; col.fillRect(0, S * .55, S, 3); col.fillRect(0, 0, 3, S);
     h.fillStyle = '#000'; h.fillRect(0, S * .55, S, 3); h.fillRect(0, 0, 3, S);
     col.fillStyle = '#aab3b9'; for (const [x, y] of [[20, 20], [S - 20, 20], [20, S - 20], [S - 20, S - 20]]) { col.beginPath(); col.arc(x, y, 3, 0, 7); col.fill(); }
@@ -332,19 +340,21 @@ function setup() {
   // door, and a dark doorway behind for the door that hangs on the wall
   const frameMat = pbr('#59646d', { rough: .3, metal: .6 }), panelMat = pbr('#2e373e', { rough: .3, metal: .5, clear: .6 });
   const stripeMat = pbr(MINT, { glow: 1.2, rough: .4 }), stripe2 = pbr(AMBER, { glow: 1.2, rough: .4 }), dark = pbr('#05070a', { rough: 1 });
+  const jambGeo = new THREE.BoxGeometry(.07, 1.5, .34), lintelGeo = new THREE.BoxGeometry(1, .24, .34);
+  const slideGeo = rbox(.86, 1.25, .1, .03), stripGeo = new THREE.BoxGeometry(.87, .08, .11);
   doorPool = [];
   for (let i = 0; i < MAXD; i++) {
     const g = new THREE.Group();
-    for (const s of [-1, 1]) { const p = new THREE.Mesh(new THREE.BoxGeometry(.07, 1.5, .34), frameMat); p.position.set(s * .465, .75, 0); p.castShadow = true; g.add(p); }
-    const lintel = new THREE.Mesh(new THREE.BoxGeometry(1, .24, .34), frameMat); lintel.position.y = 1.38; g.add(lintel);
+    for (const s of [-1, 1]) { const p = new THREE.Mesh(jambGeo, frameMat); p.position.set(s * .465, .75, 0); p.castShadow = true; g.add(p); }
+    const lintel = new THREE.Mesh(lintelGeo, frameMat); lintel.position.y = 1.38; g.add(lintel);
     const lightMat = pbr('#ffffff', { glow: 2.2, glowCol: MINT });
     const strip = new THREE.Mesh(new THREE.BoxGeometry(.7, .09, .37), lightMat); strip.position.y = 1.37; g.add(strip);
     const slide = new THREE.Group(); g.add(slide);
-    const pn = new THREE.Mesh(rbox(.86, 1.25, .1, .03), panelMat); pn.position.y = .63; pn.castShadow = true; slide.add(pn);
-    const st = new THREE.Mesh(new THREE.BoxGeometry(.87, .08, .11), stripeMat); st.position.y = .7; slide.add(st);
+    const pn = new THREE.Mesh(slideGeo, panelMat); pn.position.y = .63; pn.castShadow = true; slide.add(pn);
+    const st = new THREE.Mesh(stripGeo, stripeMat); st.position.y = .7; slide.add(st);
     const slide2 = new THREE.Group(); slide2.visible = false; g.add(slide2);
-    const pn2 = new THREE.Mesh(rbox(.86, 1.25, .1, .03), panelMat); pn2.position.set(0, .63, -.11); slide2.add(pn2);
-    const st2 = new THREE.Mesh(new THREE.BoxGeometry(.87, .08, .11), stripe2); st2.position.set(0, .7, -.11); slide2.add(st2);
+    const pn2 = new THREE.Mesh(slideGeo, panelMat); pn2.position.set(0, .63, -.11); slide2.add(pn2);
+    const st2 = new THREE.Mesh(stripGeo, stripe2); st2.position.set(0, .7, -.11); slide2.add(st2);
     const back = new THREE.Mesh(new THREE.BoxGeometry(.86, 1.26, .03), dark); back.position.set(0, .63, -.13); back.visible = false; g.add(back);
     g.visible = false; v.scene.add(g);
     doorPool.push({ g, slide, slide2, back, lightMat });
@@ -367,6 +377,16 @@ function setup() {
   const belt = new THREE.Mesh(new THREE.CylinderGeometry(.215, .215, .05, 18), pbr(MINT, { glow: 1.6 })); belt.position.y = .42; player.add(belt);
   const head = new THREE.Mesh(new THREE.SphereGeometry(.17, 18, 12), suit); head.position.y = .93; head.castShadow = true; player.add(head);
   visor = new THREE.Mesh(new THREE.BoxGeometry(.24, .08, .1), pbr(MINT, { glow: 2.6 })); visor.position.set(0, .95, .12); player.add(visor);
+  const sleeve = new THREE.CapsuleGeometry(.07, .19, 3, 7), shoe = rbox(.155, .12, .23, .04);
+  const limbs = [];
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Mesh(sleeve, frameMat), foot = new THREE.Mesh(shoe, frameMat);
+    arm.position.set(.235 * side, .52, 0); foot.position.set(.11 * side, .065, .02);
+    player.add(arm, foot); limbs.push({ arm, foot, side });
+  }
+  player.userData.limbs = limbs;
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(.18, .18, .09, 14), frameMat);
+  band.position.y = .94; player.add(band);
   player.scale.setScalar(1.3); v.scene.add(player);
   // the custodial robot (staff; Facilities call him Keith)
   bot = new THREE.Group();
@@ -391,8 +411,8 @@ function setup() {
   plateM = [];
   for (let i = 0; i < 4; i++) { const m = new THREE.Mesh(new THREE.BoxGeometry(.84, .04, .84), pbr('#2a3138', { glow: 1.5, glowCol: MINT, rough: .5 })); m.position.y = .025; m.visible = false; v.scene.add(m); plateM.push(m); }
   slabM = new THREE.Group();
-  const sp = new THREE.Mesh(rbox(.86, 1.25, .1, .03), panelMat); sp.position.y = .63; sp.castShadow = true; slabM.add(sp);
-  const ss = new THREE.Mesh(new THREE.BoxGeometry(.87, .08, .11), stripeMat); ss.position.y = .7; slabM.add(ss);
+  const sp = new THREE.Mesh(slideGeo, panelMat); sp.position.y = .63; sp.castShadow = true; slabM.add(sp);
+  const ss = new THREE.Mesh(stripGeo, stripeMat); ss.position.y = .7; slabM.add(ss);
   slabM.visible = false; v.scene.add(slabM);
   glitchMats = [wallMat, pbr('#ff3df0', { glow: 1.6, rough: .8 }), pbr('#101418', { rough: .9 })];
   glitchM = new THREE.Mesh(rbox(1, 1.5, 1, .05), wallMat); glitchM.visible = false; v.scene.add(glitchM);
@@ -602,6 +622,8 @@ function make(api) {
       if (cy === ROWS - 1) lows.setMatrixAt(l++, m); else walls.setMatrixAt(n++, m);
       m.makeTranslation(wx(cx), .06, wz(cy)); bases.setMatrixAt(b++, m);
     }
+    const trim = new THREE.Color([0x87efe8, 0xfcac74, 0xc0a6ff, 0xffdd80][Math.max(0, FIRST.filter(first => idx >= first).length - 1)]);
+    bases.material.color.copy(trim);
     walls.count = n; lows.count = l; bases.count = b;
     walls.instanceMatrix.needsUpdate = lows.instanceMatrix.needsUpdate = bases.instanceMatrix.needsUpdate = true;
     walls.computeBoundingSphere(); lows.computeBoundingSphere(); bases.computeBoundingSphere();
@@ -1158,7 +1180,12 @@ function make(api) {
     draw(c) {
       // the walker
       player.position.set(P.x, path || leaving ? Math.abs(Math.sin(t * 11)) * .05 : 0, P.z);
-      player.rotation.y += Math.atan2(Math.sin(P.face - player.rotation.y), Math.cos(P.face - player.rotation.y)) * .3;
+      const stride = path || leaving ? Math.sin(t * 11) : 0;
+      for (const { arm, foot, side } of player.userData.limbs) {
+        arm.rotation.x = stride * side * .8;
+        foot.position.z = .02 + stride * side * .11;
+      }
+      player.rotation.y += Math.atan2(Math.sin(P.face - player.rotation.y), Math.cos(P.face - player.rotation.y)) * (1 - Math.pow(.7, lastDt * 60));
       lamp.position.set(P.x, 1.6, P.z + .2);
       if (slab) { slabM.position.set(slab.x, 0, slab.z); slabM.rotation.set(0, slab.spin * .5, slab.spin * .16); }
       // floor plates: what they are for says what colour they glow

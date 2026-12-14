@@ -14,12 +14,19 @@ const GX = 9, GY = 9;
 
 function make(api) {
   const feel = new Feel({ pixel: true });
+  const F = gs.tweak('Feel', { countBase: 14, trainSpeed: 1.6, speedPerLevel: .12, budgetSlack: 8 });
   let grid, start, end, route, budget, count, train, level, score, lives, t, banner, drawing, puffs, posts;
   const geo = () => { const s = Math.floor(Math.min((W - 6) / GX, (H - 30) / GY)), x = Math.round((W - s * GX) / 2), y = Math.round(16 + (H - 24 - s * GY) / 2); return { s, x, y }; };
   const ck = (x, y) => y * GX + x;
 
+  function bfs(from) {
+    const dist = new Array(GX * GY).fill(-1), q = [from]; dist[from] = 0;
+    for (let qi = 0; qi < q.length; qi++) { const c = q[qi], x = c % GX, y = c / GX | 0; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= GX || ny >= GY) continue; const n = ck(nx, ny); if (dist[n] >= 0 || grid[n] === 1 || grid[n] === 2) continue; dist[n] = dist[c] + 1; q.push(n); } }
+    return dist;
+  }
   function newMap() {
-    for (let tries = 0; tries < 100; tries++) {
+    let built = false;
+    for (let tries = 0; tries < 100 && !built; tries++) {
       grid = new Array(GX * GY).fill(0);   // 0 grass, 1 tree, 2 water, 3 post office
       start = [0, 1 + Math.random() * (GY - 2) | 0]; end = [GX - 1, 1 + Math.random() * (GY - 2) | 0];
       const blocks = 10 + level * 3;
@@ -28,17 +35,26 @@ function make(api) {
       if (level > 1) { const px = 2 + Math.random() * (GX - 5) | 0, py = Math.random() * (GY - 2) | 0; for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) grid[ck(px + a, py + b)] = 2; }
       grid[ck(...start)] = 0; grid[ck(...end)] = 0;
       // check there's a way through (BFS) and how long it is
-      const dist = new Array(GX * GY).fill(-1), q = [ck(...start)]; dist[q[0]] = 0;
-      while (q.length) { const c = q.shift(), x = c % GX, y = c / GX | 0; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy, n = ck(nx, ny); if (nx < 0 || ny < 0 || nx >= GX || ny >= GY || dist[n] >= 0 || grid[n] === 1 || grid[n] === 2) continue; dist[n] = dist[c] + 1; q.push(n); } }
+      const dist = bfs(ck(...start)), distE = bfs(ck(...end));
       const d = dist[ck(...end)]; if (d < 0) continue;
-      posts = []; for (let i = 0; i < 2 + (level > 2 ? 1 : 0); i++) { const x = 2 + Math.random() * (GX - 4) | 0, y = Math.random() * GY | 0; if (grid[ck(x, y)] === 0 && dist[ck(x, y)] >= 0) { grid[ck(x, y)] = 3; posts.push(ck(x, y)); } }
-      budget = d + 1 + 8; break;
+      posts = [];
+      for (let i = 0; i < 2 + (level > 2 ? 1 : 0); i++) for (let a = 0; a < 24; a++) { const x = 2 + Math.random() * (GX - 4) | 0, y = Math.random() * GY | 0, cell = ck(x, y); if (grid[cell] === 0 && dist[cell] >= 0 && distE[cell] >= 0 && dist[cell] + distE[cell] <= d + F.budgetSlack) { grid[cell] = 3; posts.push(cell); break; } }
+      budget = d + 1 + F.budgetSlack; built = true;
     }
-    route = [ck(...start)]; count = Math.max(6, 14 - level); train = null; puffs = [];
+    if (!built) {   // guaranteed map: carve an L-shaped clear corridor and price the budget from it
+      const corridor = [];
+      for (let x = start[0]; x <= end[0]; x++) corridor.push(ck(x, start[1]));
+      const dir = Math.sign(end[1] - start[1]);
+      for (let y = start[1] + dir; dir && y !== end[1] + dir; y += dir) corridor.push(ck(end[0], y));
+      for (const cell of corridor) grid[cell] = 0;
+      posts = []; const mid = corridor[corridor.length >> 1]; if (mid !== ck(...start) && mid !== ck(...end)) { grid[mid] = 3; posts.push(mid); }
+      budget = (corridor.length - 1) + 1 + F.budgetSlack;
+    }
+    route = [ck(...start)]; count = Math.max(6, F.countBase - level); train = null; puffs = [];
     banner = { txt: `LINE ${level}`, l: 1 };
   }
   function crash(why) {
-    lives--; feel.boom(trainXY()[0], trainXY()[1], { size: .7 }); haptic('error'); noise(.5, { vol: .15, from: 1500, to: 60 });
+    lives--; const [bx, by] = trainXY(); feel.boom(bx, by, { size: .7 }); haptic('error'); noise(.5, { vol: .15, from: 1500, to: 60 });
     banner = { txt: why, sub: lives > 0 ? `${lives} TRAINS LEFT` : '', l: 1.6, next: lives > 0 ? 'again' : 'over' };
   }
   function trainXY() { const { s, x, y } = geo(); if (!train) return [x, y]; const i = Math.min(route.length - 1, Math.floor(train.p)), j = Math.min(route.length - 1, i + 1), f = train.p - i; const a = route[i], b = route[j]; return [x + ((a % GX) + ((b % GX) - (a % GX)) * f) * s + s / 2, y + ((a / GX | 0) + ((b / GX | 0) - (a / GX | 0)) * f) * s + s / 2]; }
@@ -51,7 +67,7 @@ function make(api) {
       t += dt;
       if (banner) { banner.l -= dt; if (banner.l <= 0) { const b = banner; banner = null; if (b.next === 'over') return api.over(); if (b.next === 'win') { level++; newMap(); } if (b.next === 'again') newMap(); } return; }
       if (!train) { count -= dt; if (Math.floor(count + dt) !== Math.floor(count) && count < 4) { sfx(700, .05, 'square', .03); haptic('tick'); } if (count <= 0) { train = { p: 0, got: new Set() }; sfx(900, .3, 'square', .04, -300); } return; }
-      train.p += dt * (1.6 + level * .12);
+      train.p += dt * (F.trainSpeed + level * F.speedPerLevel);
       const [tx, ty] = trainXY(); if (Math.random() < dt * 8) puffs.push({ x: tx, y: ty - 4, l: .7 });
       for (const p of puffs) { p.l -= dt; p.y -= 10 * dt; } puffs = puffs.filter(p => p.l > 0);
       const cell = route[Math.min(route.length - 1, Math.floor(train.p + .5))];
@@ -119,7 +135,7 @@ export default {
   tag: 'Color · Trains',
   retro: true, era: 'color', pal: 'lemon',
   w: 160, h: 192, maxW: 220, maxH: 240,
-  goal: 30,
+  goal: 30, music: 'groovy',
   hint: 'Drag from the blue station to lay track to the red one before the train leaves. Pass post offices for bonus points. Run out of track and it derails.',
   make,
 };

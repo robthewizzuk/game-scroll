@@ -7,7 +7,6 @@ const shuffle = gs.math.rng().shuffle;   // a fair shuffle (a sort with a random
 
 // You're mayor of a little town. Townsfolk bring requests: swipe left or right to decide.
 // Keep Food, Gold, Mood and Safety balanced: if any runs out OR overflows, your term is over.
-let W = 360;   // wide screens: the meters and the card stay in the middle
 const H = 640, METERS = [['FOOD', '#7dd36a'], ['GOLD', '#ffd34a'], ['MOOD', '#ff8ac0'], ['SAFETY', '#6ab8ff']];
 // d = [food, gold, mood, safety]
 const CARDS = [
@@ -36,15 +35,22 @@ const CARDS = [
   { who: 'Cook', txt: 'Hold a feast for the whole town?', L: ['Save food', [1, 0, -1, 0]], R: ['Feast!', [-3, 0, 3, 0]] },
   { who: 'Watchman', txt: 'Build a tall watchtower on the hill?', L: ['No', [0, 0, 0, -1]], R: ['Build', [0, -2, 0, 3]] },
   { who: 'Gardener', txt: 'Plant an orchard on the common?', L: ['No', [0, 0, 0, 0]], R: ['Plant', [2, -1, 1, 0]] },
+  { who: 'Miller', txt: 'Repair the wheel or sell the timber?', L: ['Repair', [2, -1, 0, 0]], R: ['Sell', [-1, 2, 0, 0]] },
+  { who: 'Weaver', txt: 'New cloth for banners or winter coats?', L: ['Banners', [0, 0, 2, -1]], R: ['Coats', [0, -1, 0, 2]] },
+  { who: 'Beekeeper', txt: 'A swarm in the square! Move it to my farm?', L: ['Leave it', [0, 0, -1, -1]], R: ['Move it', [1, -1, 1, 0]] },
+  { who: 'Ferryman', txt: 'Make the river crossing free this week?', L: ['Take tolls', [0, 2, -1, 0]], R: ['Free rides', [1, -1, 1, 0]] },
+  { who: 'Herder', txt: 'Trade our spare sheep for guard dogs?', L: ['Keep them', [1, 0, 0, -1]], R: ['Trade', [-2, 0, 0, 2]] },
 ];
 
 function make(api) {
+  const K = gs.tweak('Feel', { swipe: [74, 45, 120, 'distance to decide'] });
+  let W = 360;   // wide screens: the meters and the card stay in the middle
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
   let m, card, deck, days, drag, fly, t, flash, last;
   function nextCard() { if (!deck.length) deck = shuffle(CARDS.map((_, i) => i)); let i; do i = deck.pop(); while (i === last && deck.length); last = i; card = CARDS[i]; }
   function choose(right) {
     const ch = right ? card.R : card.L;
-    ch[1].forEach((d, i) => { m[i] = clamp(m[i] + d, 0, 10); if (d) feel.juice.pop(51 + i * 80, 58, d > 0 ? `+${d}` : `${d}`, { color: d > 0 ? '#7dff9a' : '#ff8a8a', size: 15 }); });
+    ch[1].forEach((d, i) => { m[i] = clamp(m[i] + d, 0, 10); if (d) feel.juice.pop(W / 2 - 129 + i * 80, 58, d > 0 ? `+${d}` : `${d}`, { color: d > 0 ? '#7dff9a' : '#ff8a8a', size: 15 }); });
     days++; api.score(days); fly = { dir: right ? 1 : -1, l: .3, card };
     flash = ch[1].map(d => d);
     haptic('light'); sfx(right ? 600 : 450, .06, 'triangle', .04, right ? 120 : -120);
@@ -83,13 +89,14 @@ function make(api) {
       drawCard(card, dx, rot, 1);
       feel.end(c, W, H);
       c.fillStyle = '#ffffffaa'; c.font = '400 10px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(`DAY ${days + 1}`, W / 2, 590);
+      if (!days && !drag) { c.font = '600 14px Rubik, sans-serif'; c.fillText('Swipe left or right to decide', W / 2, 562); }
       c.font = '500 12px Rubik, sans-serif'; c.fillText(`← ${card.L[0]}     ${card.R[0]} →`, W / 2, 615);
     },
     resize(w) { W = w; },
     down(x) { drag = { x0: x, dx: 0 }; },
     move(x) { if (drag) { const old = Math.abs(drag.dx) > 20; drag.dx = x - drag.x0; if (!old && Math.abs(drag.dx) > 20) haptic('tick'); } },
-    up() { if (!drag) return; const d = drag.dx; drag = null; if (Math.abs(d) > 80) choose(d > 0); },
-    key(k, d) { if (!d) return; if (k === 'ArrowLeft') choose(false); if (k === 'ArrowRight') choose(true); if (k === ' ') { const score = ch => ch[1].reduce((s, v, i) => s + Math.abs(m[i] + v - 5), 0); choose(score(card.R) < score(card.L)); } },
+    up() { if (!drag) return; const d = drag.dx; drag = null; if (Math.abs(d) > K.swipe) choose(d > 0); },
+    key(k, d) { if (!d) return; if (k === 'ArrowLeft') choose(false); if (k === 'ArrowRight') choose(true); },
   };
 }
 function wrap(c, txt, x, y, maxW, lh) {
@@ -100,6 +107,7 @@ function wrap(c, txt, x, y, maxW, lh) {
 
 export default {
   id: 'town-mayor', title: 'Town Mayor', tag: 'Casual · Choices', retro: false, w: 360, h: H, maxW: 1400, goal: 30,
-  hint: 'Swipe the card left or right to decide. Dots show which meters a choice will change. If Food, Gold, Mood or Safety hits empty or full, your term ends.',
+  music: 'silly',
+  hint: 'Swipe left or right to decide each request and keep every meter away from empty or full.',
   make,
 };

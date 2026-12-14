@@ -13,14 +13,15 @@ const RANK = { 1: 'A', 11: 'J', 12: 'Q', 13: 'K' };
 
 function make(api) {
   const feel = new Feel();
-  let hands, rows, turn, wait, order, round, score, t, msg, ml, ended, names, faces, knocks;
+  const KN = gs.tweak('Feel', { robotWait: 0.55, ptsFirst: 5, ptsSecond: 3, ptsThird: 1 });
+  let hands, rows, turn, wait, order, round, score, t, msg, ml, ended, names, faces;
 
   function deal() {
     round++;
     const deck = new Deck(); deck.shuffle();
     hands = deck.deal(4, 13).map(h => sort(h, { by: 'suit' }));
     rows = {}; for (const s of SUITS) rows[s] = null;
-    order = []; knocks = [0, 0, 0, 0];
+    order = [];
     // whoever holds the 7 of diamonds starts
     turn = hands.findIndex(h => h.some(c => c.suit === 'd' && c.rank === 7)); wait = .8;
   }
@@ -30,7 +31,7 @@ function make(api) {
     hands[i] = hands[i].filter(x => x !== c);
     const r = rows[c.suit]; if (!r) rows[c.suit] = { lo: 7, hi: 7 }; else if (c.rank < r.lo) r.lo = c.rank; else r.hi = c.rank;
     sfx(500 + c.rank * 30, .05, 'triangle', .04);
-    if (!hands[i].length) { order.push(i); if (i === 0) { const pts = [5, 3, 1, 0][order.length - 1]; score += pts; api.score(score); msg = ['You went out first!', 'Second place', 'Third place'][order.length - 1]; ml = 1.6; notes('C5 E5 G5 C6', { len: .06 }); feel.win(W / 2, H * .7); haptic('success'); } }
+    if (!hands[i].length) { order.push(i); if (i === 0) { const pts = [KN.ptsFirst, KN.ptsSecond, KN.ptsThird, 0][order.length - 1]; score += pts; api.score(score); msg = ['You went out first!', 'Second place', 'Third place'][order.length - 1]; ml = 1.6; notes('C5 E5 G5 C6', { len: .06 }); feel.win(W / 2, H * .7); haptic('success'); } }
     next();
   }
   function next() {
@@ -40,7 +41,7 @@ function make(api) {
       turn = -1; wait = 2; return;
     }
     do { turn = (turn + 1) % 4; } while (!hands[turn].length);
-    wait = turn === 0 ? 0 : .55;
+    wait = turn === 0 || order.includes(0) ? 0 : KN.robotWait;
   }
 
   return {
@@ -51,10 +52,10 @@ function make(api) {
       t += dt; if (ml > 0) ml -= dt;
       if (wait > 0) { wait -= dt; if (wait > 0) return; }
       if (turn === -1) { if (round >= 3) { if (!ended) { ended = true; api.over(); } return; } deal(); return; }
-      if (turn === 0) { if (!legal(0).length) { knocks[0]++; msg = 'No card fits: knock'; ml = 1; sfx(200, .1, 'square', .03); haptic('tick'); wait = .5; next(); } return; }
+      if (turn === 0) { if (!legal(0).length) { msg = 'No card fits: knock'; ml = 1; sfx(200, .1, 'square', .03); haptic('tick'); wait = .5; next(); } return; }
       // robots: play the card that keeps the most of their own suit behind it, or knock
       const opts = legal(turn);
-      if (!opts.length) { knocks[turn]++; sfx(160, .06, 'square', .02); next(); return; }
+      if (!opts.length) { sfx(160, .06, 'square', .02); next(); return; }
       opts.sort((a, b) => hands[turn].filter(x => x.suit === b.suit).length - hands[turn].filter(x => x.suit === a.suit).length || Math.abs(b.rank - 7) - Math.abs(a.rank - 7));
       play(turn, Math.random() < .8 ? opts[0] : opts[opts.length - 1]);
     },
@@ -91,7 +92,8 @@ function make(api) {
     down(x, y) {
       if (turn !== 0 || wait > 0) return;
       const per = 7, hw = (W - 20) / per, ok = legal(0);
-      hands[0].forEach((cd, i) => { const row = Math.floor(i / per), col = i % per, cx = 10 + col * hw, cy = H - 190 + row * 78 - 10; if (x > cx && x < cx + hw && y > cy && y < cy + 80 && ok.includes(cd)) { haptic('light'); play(0, cd); } });
+      const hit = hands[0].find((cd, i) => { const row = Math.floor(i / per), col = i % per, cx = 10 + col * hw, cy = H - 190 + row * 78 - (ok.includes(cd) ? 10 : 0); return x > cx && x < cx + hw && y > cy && y < cy + 70 && ok.includes(cd); });
+      if (hit) { haptic('light'); play(0, hit); }
     },
   };
 }
@@ -103,7 +105,7 @@ export default {
   tag: 'Casual · Cards',
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
-  goal: 8,
-  hint: 'Each suit starts with its 7 and grows up to the King and down to the Ace. Tap a glowing card that fits, or knock if none do. Empty your hand first; three rounds.',
+  goal: 6, music: 'calm',
+  hint: 'Tap a glowing card to build each suit up and down from its 7 and empty your hand first.',
   make,
 };

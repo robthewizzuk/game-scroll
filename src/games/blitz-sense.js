@@ -92,7 +92,7 @@ function make(api) {
     },
     draw(c) {
       feel.begin(c); self.scene(c); feel.end(c, W, H);
-      ready.draw(c, W, H, { pixel: true, color: '#f8f8f0', y: Math.round(H / 2 + 46), text: 'TAP TO START' });
+      ready.draw(c, W, H, { pixel: true, color: '#f8f8f0', y: Math.round(H / 2 + 46), text: 'TAP FOR ROUND 1' });
     },
     scene(c) {
       const bg = ['#38c8b8', '#f89838', '#8878f8', '#f8d038', '#f86888'][wins % 5];
@@ -101,10 +101,21 @@ function make(api) {
       if (phase !== 'play') {
         c.fillStyle = '#20202880'; for (let i = 0; i < 12; i++) { const a = i / 12 * 6.283 - t; c.beginPath(); c.moveTo(W / 2, H / 2); c.arc(W / 2, H / 2, W, a, a + .26); c.fill(); }
         c.fillStyle = '#f8f8f0'; c.font = '8px "Press Start 2P", monospace';
-        if (phase === 'intro') { const sc = 1 + Math.max(0, .3 - pt) * 2; c.save(); c.translate(W / 2, H / 2); c.scale(sc, sc); c.fillStyle = '#202028'; text(c, cur.verb, 2, -6, { color: '#202028', align: 'center', font: 'big' }); c.fillStyle = '#f8f8f0'; text(c, cur.verb, 0, -8, { color: '#f8f8f0', align: 'center', font: 'big' }); c.restore(); c.fillStyle = '#202028'; c.fillRect(0, H / 2 + 24, W, 12); text(c, cur.tip, W / 2, H / 2 + 26, { color: '#f8f8f0', align: 'center' }); }
+        // Some rounds ask for silence or no input. Show the instruction
+        // only after the touch that starts the sequence.
+        if (phase === 'intro') {
+          const verb = ready.waiting ? 'BLITZ BITS 2' : cur.verb;
+          const sc = ready.waiting ? 1 : 1 + Math.max(0, .3 - Math.max(0, pt)) * 2;
+          c.save(); c.translate(W / 2, H / 2); c.scale(sc, sc);
+          text(c, verb, 2, -6, { color: '#202028', align: 'center', font: 'big' });
+          text(c, verb, 0, -8, { color: '#f8f8f0', align: 'center', font: 'big' });
+          c.restore();
+          c.fillStyle = '#202028'; c.fillRect(0, H / 2 + 24, W, 12);
+          text(c, ready.waiting ? 'USE SENSORS OR TOUCH' : cur.tip, W / 2, H / 2 + 26, { color: '#f8f8f0', align: 'center' });
+        }
         else if (phase === 'result') text(c, s.won ? 'NICE!' : 'MISS!', W / 2, H / 2 - 16, { color: '#f8f8f0', align: 'center', font: 'big' });
         else text(c, 'GAME OVER', W / 2, H / 2 - 16, { color: '#f8f8f0', align: 'center', font: 'big' });
-        text(c, `${wins}`, W / 2, H / 2 + 6, { color: '#f8f8f0', align: 'center' });
+        if (ready.playing) text(c, `${wins}`, W / 2, H / 2 + 6, { color: '#f8f8f0', align: 'center' });
         for (let i = 0; i < 4; i++) { c.fillStyle = i < lives ? '#f83858' : '#20202860'; c.beginPath(); const x = W / 2 - 21 + i * 14, y = H - 20; c.arc(x - 2, y, 3, 0, 7); c.arc(x + 2, y, 3, 0, 7); c.moveTo(x - 5, y + 1); c.lineTo(x, y + 6); c.lineTo(x + 5, y + 1); c.fill(); }
         return;
       }

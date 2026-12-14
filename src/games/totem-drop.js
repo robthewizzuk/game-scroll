@@ -13,7 +13,6 @@ const { ARView, arNote, FLOOR } = gs.ar;
 const { World3D } = gs.physics3d;
 const { Group, Mesh, BoxGeometry, CylinderGeometry, RingGeometry, CircleGeometry, Vector3, Color } = THREE;
 
-let W = 300, H = 460;
 const GOAL = 150;
 const POOL = 18;
 const PLINTH_X = 0, PLINTH_Z = -2.0;
@@ -28,9 +27,10 @@ const ARCHETYPES = [
 ];
 
 function make(api) {
+  let W = 300, H = 460;
   want('motion');
   const feel = new Feel();
-  const ready = new Ready({ text: 'Tap to start' });
+  const ready = new Ready({ eat: false });
   const keys = new Keys();
 
   const K = gs.tweak('Feel', {
@@ -60,10 +60,10 @@ function make(api) {
   const _colRed = new Color('#ff4d6d');
 
   function buildMaterials() {
-    const plinthTex = surface(256, ({ col, h, size: S }) => {
+    const plinthTex = surface(128, ({ col, h, size: S }) => {
       col.fillStyle = '#3a404a'; col.fillRect(0, 0, S, S);
       h.fillStyle = '#707070'; h.fillRect(0, 0, S, S);
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < S / 32; i++) {
         const y = i * 32;
         h.fillStyle = '#2a2a2a'; h.fillRect(0, y, S, 4);
         col.fillStyle = '#252a32'; col.fillRect(0, y, S, 4);
@@ -71,26 +71,37 @@ function make(api) {
       for (let x = 16; x < S; x += 32) {
         h.fillStyle = '#c0c0c0'; h.fillRect(x, 8, 8, 16);
       }
-      speckle(col, S, 1800, '#1c2028', 1.4, 0.35);
-      speckle(col, S, 800, '#6c7582', 1.1, 0.25);
+      speckle(col, S, 600, '#1c2028', 1.4, 0.35);
+      speckle(col, S, 266, '#6c7582', 1.1, 0.25);
     }, { strength: 2.4 });
 
-    const stoneTex = surface(256, ({ col, h, size: S }) => {
-      col.fillStyle = '#8b939c'; col.fillRect(0, 0, S, S);
+    const stoneTex = surface(128, ({ col, h, size: S }) => {
+      col.fillStyle = '#395566'; col.fillRect(0, 0, S, S);
       h.fillStyle = '#808080'; h.fillRect(0, 0, S, S);
       for (let y = 0; y < S; y += 64) {
         h.fillStyle = '#202020'; h.fillRect(0, y, S, 5);
-        col.fillStyle = '#5c646d'; col.fillRect(0, y, S, 5);
+        col.fillStyle = '#102f40'; col.fillRect(0, y, S, 5);
         for (let x = 0; x < S; x += 32) {
           h.fillStyle = '#d8d8d8'; h.fillRect(x + 6, y + 14, 20, 8);
           h.fillStyle = '#343434'; h.fillRect(x + 12, y + 26, 8, 22);
         }
       }
-      speckle(col, S, 1600, '#444b52', 1.5, 0.3);
-      speckle(col, S, 900, '#b5bcc4', 1.2, 0.25);
+      // A continuous frieze of sunken turquoise and brass diamonds.
+      for (const ctx of [col, h]) {
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = ctx === col ? '#dea942' : '#424242';
+        ctx.fillStyle = ctx === col ? '#067978' : '#656565';
+        for (let x = 16; x < S; x += 32) {
+          ctx.beginPath(); ctx.moveTo(x, 6); ctx.lineTo(x + 13, 64);
+          ctx.lineTo(x, 122); ctx.lineTo(x - 13, 64); ctx.closePath();
+          ctx.fill(); ctx.stroke();
+        }
+      }
+      speckle(col, S, 533, '#444b52', 1.5, 0.3);
+      speckle(col, S, 300, '#b5bcc4', 1.2, 0.25);
     }, { strength: 2.2 });
 
-    const woodTex = surface(256, ({ col, h, size: S }) => {
+    const woodTex = surface(128, ({ col, h, size: S }) => {
       col.fillStyle = '#b6693a'; col.fillRect(0, 0, S, S);
       h.fillStyle = '#808080'; h.fillRect(0, 0, S, S);
       for (let y = 0; y < S; y += 4) {
@@ -106,10 +117,10 @@ function make(api) {
         h.fillStyle = '#202020'; h.fillRect(0, y, S, 3);
         h.fillStyle = '#d0d0d0'; h.fillRect(0, y + 4, S, 6);
       }
-      speckle(col, S, 900, '#4e2812', 1.3, 0.25);
+      speckle(col, S, 300, '#4e2812', 1.3, 0.25);
     }, { strength: 2.0 });
 
-    const jadeTex = surface(256, ({ col, h, size: S }) => {
+    const jadeTex = surface(128, ({ col, h, size: S }) => {
       col.fillStyle = '#2a8c78'; col.fillRect(0, 0, S, S);
       h.fillStyle = '#808080'; h.fillRect(0, 0, S, S);
       for (let x = 0; x < S; x += 32) {
@@ -120,8 +131,8 @@ function make(api) {
           col.strokeRect(x + 4, y + 4, 24, 24);
         }
       }
-      speckle(col, S, 1200, '#62d4b8', 1.4, 0.28);
-      speckle(col, S, 900, '#134238', 1.3, 0.3);
+      speckle(col, S, 400, '#62d4b8', 1.4, 0.28);
+      speckle(col, S, 300, '#134238', 1.3, 0.3);
     }, { strength: 1.8 });
 
     const goldTex = surface(128, ({ col, h, size: S }) => {
@@ -140,7 +151,7 @@ function make(api) {
       totem: pbr('#ffffff', { tex: woodTex, rough: 0.68, metal: 0.04 }),
       obelisk: pbr('#ffffff', { tex: jadeTex, rough: 0.30, metal: 0.14 }),
       crown: pbr('#ffd44a', { tex: goldTex, rough: 0.25, metal: 0.88 }),
-      tealGlow: pbr('#36f2c8', { glow: 1.15, rough: 0.3 }),
+      tealGlow: pbr('#05bca7', { glow: .65, rough: 0.3 }),
       amberGlow: pbr('#ff9f2e', { glow: 0.95, rough: 0.3 }),
       goldTrim: pbr('#e8b838', { rough: 0.3, metal: 0.85 }),
     };
@@ -151,7 +162,9 @@ function make(api) {
     if (arch.kind === 'slab') {
       const body = new Mesh(geos.slab, mats.slab);
       const inlay = new Mesh(geos.slabBand, mats.tealGlow);
-      grp.add(body, inlay);
+      const jewel = new Mesh(geos.slabJewel, mats.goldTrim);
+      jewel.scale.set(1, .77, .35); jewel.position.z = .278;
+      grp.add(body, inlay, jewel);
     } else if (arch.kind === 'totem') {
       const body = new Mesh(geos.totem, mats.totem);
       const brow = new Mesh(geos.totemBrow, mats.goldTrim);
@@ -185,6 +198,7 @@ function make(api) {
       const gemL = new Mesh(geos.crownGem, mats.tealGlow);
       gemL.position.set(-0.172, -0.04, 0);
       const gemR = new Mesh(geos.crownGem, mats.tealGlow);
+      gemL.rotation.y = gemR.rotation.y = Math.PI / 2;
       gemR.position.set(0.172, -0.04, 0);
       grp.add(base, crest, gemF, gemB, gemL, gemR);
     }
@@ -237,7 +251,11 @@ function make(api) {
     pFrame.rotation.x = -Math.PI / 2;
     pFrame.rotation.z = Math.PI / 4;
     pFrame.position.y = PLINTH_H * 0.5 + 0.002;
-    plinthMesh.add(pMain, pFoot, pRing, pFrame);
+    const ledge = new Mesh(rbox(.734, .018, .734, .005), mats.goldTrim);
+    ledge.position.y = .042;
+    const compass = new Mesh(new RingGeometry(.19, .238, 4), mats.goldTrim);
+    compass.rotation.x = -Math.PI / 2; compass.position.y = PLINTH_H * .5 + .003;
+    plinthMesh.add(pMain, pFoot, pRing, pFrame, ledge, compass);
     plinthMesh.traverse(o => {
       if (o.isMesh) {
         o.castShadow = true;
@@ -257,7 +275,8 @@ function make(api) {
     // Shared geometries created ONCE in setup()
     const geos = {
       slab: rbox(0.55, 0.16, 0.55, 0.015),
-      slabBand: rbox(0.558, 0.036, 0.558, 0.006),
+      slabJewel: new THREE.OctahedronGeometry(.057),
+      slabBand: rbox(0.558, 0.018, 0.558, 0.006),
       totem: rbox(0.42, 0.24, 0.42, 0.015),
       totemBrow: rbox(0.43, 0.036, 0.43, 0.008),
       totemEye: new BoxGeometry(0.065, 0.045, 0.014),
@@ -362,7 +381,15 @@ function make(api) {
   function spawnNext() {
     if (ended || active) return;
     const p = pickPiece(desiredKindFor(spawnCount));
-    if (!p) return;
+    if (!p) {
+      // The last drop can still be in flight. Retry until a block falls or all settle.
+      if (!dropped.every(b => b.scored)) { dropCooldown = .1; return; }
+      ended = true;
+      v.off();
+      feel.win(W / 2, H * .4);
+      api.over();
+      return;
+    }
 
     p.active = true;
     p.scored = false;
@@ -565,7 +592,7 @@ function make(api) {
 
     update(dt) {
       if (!v) return;
-      v.live();
+      v.live(); v.look(dt);
       if (v.calibrating) return;
 
       feel.update(dt);
@@ -582,6 +609,7 @@ function make(api) {
       if (dropCooldown > 0) {
         dropCooldown -= dt;
         if (dropCooldown <= 0 && !active) spawnNext();
+        if (ended) return;
       }
 
       // Keyboard steering support for desktop testing
@@ -712,8 +740,7 @@ function make(api) {
     },
 
     draw(c) {
-      if (!v) { setup(); self.reset(); }
-      v.look(1 / 60);
+      if (!v) return;
       v.draw(c, W, H);
       v.pointers(c, W, H, _ptrArr);
       feel.begin(c);
@@ -787,13 +814,13 @@ function make(api) {
       }
 
       c.restore();
-      ready.draw(c, W, H);
+      ready.draw(c, W, H, { text: 'Drag to aim · tap to drop', size: 14 });
       arNote(c, v, W, H);
     },
 
     down(x, y, id) {
       if (v?.input?.('down', x, y, id)) return;
-      if (ready.go()) return;
+      ready.go();
       g.down(x, y, id);
     },
     move(x, y, p, id) {
@@ -807,7 +834,7 @@ function make(api) {
     key(k, isDown) {
       keys.key(k, isDown);
       if (!isDown) return;
-      if (ready.go()) return;
+      ready.go();
       if ((k === ' ' || k === 'Enter') && active && dropCooldown <= 0) dropActive(false);
     },
   };
@@ -830,7 +857,7 @@ export default {
   tick: 60,
   music: 'calm',
   goal: GOAL,
-  hint: 'Drag to aim each swaying carved totem over the stone plinth, then tap to drop it before the fuse runs out. Stack blocks calmly to score; three fallen blocks end the round.',
+  hint: 'Drag to aim and tap to drop each totem before the fuse runs out, keeping the stack steady to avoid three falls.',
   creator: 'Antigravity',
   make,
 };

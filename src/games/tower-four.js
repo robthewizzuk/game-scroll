@@ -10,11 +10,9 @@ const { Table, slab, ring, fuse, sounds } = gs.tabletop;
 const { pbr } = gs.hd;
 const { Mesh, SphereGeometry, CylinderGeometry, Group } = gs.THREE;
 
-let W = 300, H = 460;
 const GAP = 1.32, RISE = .74, R = .43;
 const peg = p => ({ x: (p % 4 - 1.5) * GAP, z: (((p / 4) | 0) - 1.5) * GAP });
 const WHO = [{ name: 'You', col: '#f2a01e' }, { name: 'Quill', col: '#22a79c' }];
-const _strip = [{ name: 'You', col: '#f2a01e', score: 0 }, { name: 'Quill', col: '#22a79c', score: 0 }];
 
 /* ----- the rules, as pure functions (Quill searches with them) ----- */
 const LINES = [];                                                   // every run of four cells: 76 of them
@@ -68,6 +66,9 @@ function best(c, who) {
 const brain = new Search({ moves, play, turn: s => s.t, over: s => s.win >= 0, score: worth });
 
 function make(api) {
+  const K = gs.tweak('Feel', { think: [.65, .2, 1.5, 'seconds before Quill replies'] });
+  const _strip = [{ name: 'You', col: '#f2a01e', score: 0 }, { name: 'Quill', col: '#22a79c', score: 0 }];
+  let W = 300, H = 460;
   // the win-rate dial (Tiny Brains): Quill plays between a looser and a sharper game, following this
   // player's results so they win a little over half their games
   const dial = new Dial(api, { name: 'tower-four', start: .84, range: [.6, .97] });
@@ -107,13 +108,28 @@ function make(api) {
     for (const m of beads?.values() || []) m.removeFromParent();
     beads = new Map(); s.c.forEach((v, cell) => { if (v) bead(cell, v - 1); });
   }
-  const tell = () => api.score(best(s.c, 1));
+  function refresh() {
+    _strip[0].score = best(s.c, 1); _strip[1].score = best(s.c, 2);
+    // Highlight only an immediate four that gravity allows on this move.
+    marks.forEach((r, p) => {
+      const h = height(s.c, p), cell = p + h * 16;
+      if (h === 4) return;
+      const wins = who => THROUGH[cell].some(l => l.every(i => i === cell || s.c[i] === who));
+      const threat = wins(1) ? WHO[0] : wins(2) ? WHO[1] : null;
+      r.position.y = .03 + h * RISE;
+      r.userData.threat = !!threat;
+      r.material.color.set(threat ? threat.col : '#ffe08a');
+      r.material.emissive.copy(r.material.color);
+      r.material.emissiveIntensity = threat ? 1.4 : .35;
+    });
+  }
+  const tell = () => api.score(_strip[0].score);
   async function drop(p) {
     const who = s.t, next = play(s, p), m = bead(next.cell, who), y = m.position.y, from = RISE * 4 + 1.6;
     m.position.y = from;
     await T.tween(.2 + (from - y) * .05, k => { m.position.y = from + (y - from) * k; }, { ease: 'in' });
     m.position.y = y; sounds.clink(1.2); sounds.clack(.5); haptic(who ? 'light' : 'medium');
-    s = { c: next.c, t: next.t, win: next.win }; line = next.line; tell();
+    s = { c: next.c, t: next.t, win: next.win }; line = next.line; refresh(); tell();
   }
   async function finish() {
     state = 'done';
@@ -125,7 +141,7 @@ function make(api) {
   async function turn(p) {
     state = 'busy';
     await drop(p); if (s.win >= 0) return finish();
-    const reply = await T.think(brain, s, { time: 280, depth: 4, skill: dial, wait: .65 });
+    const reply = await T.think(brain, s, { time: 280, depth: 4, skill: dial, wait: K.think });
     await drop(reply); if (s.win >= 0) return finish();
     api.save({ c: s.c.join('') }); state = 'you';
   }
@@ -135,19 +151,20 @@ function make(api) {
       if (!T) setup();
       T.reset();
       const v = api.load(null), c = v && typeof v.c === 'string' && /^[012]{64}$/.test(v.c) ? [...v.c].map(Number) : null;
-      const ok = c && c.filter(x => x === 1).length === c.filter(x => x === 2).length && c.includes(0);
+      const ok = c && c.filter(x => x === 1).length === c.filter(x => x === 2).length && c.includes(0)
+        && c.every((v, i) => !v || i < 16 || c[i - 16])
+        && !LINES.some(l => c[l[0]] && l.every(i => c[i] === c[l[0]]));
       s = { c: ok ? c : new Array(64).fill(0), t: 0, win: -1 }; state = 'you'; line = null;
-      layout(); if (ok) tell();
+      layout(); refresh(); if (ok) tell();
     },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       if (!T.update(dt)) return;
-      marks.forEach((r, p) => { r.visible = state === 'you' && !s.c[p + 48] && !T.busy; r.scale.setScalar(1 + Math.sin(T.t * 4 + p) * .04); });
+      marks.forEach((r, p) => { r.visible = state === 'you' && !s.c[p + 48] && !T.busy; r.scale.setScalar(r.userData.threat ? 1.12 + Math.sin(T.t * 7) * .12 : 1); });
       if (state === 'done' && line) for (const m of lit) m.emissiveIntensity = 1.1 + Math.sin(T.t * 7) * .6;
     },
     draw(c) {
       T.draw(c, W, H);
-      _strip[0].score = best(s.c, 1); _strip[1].score = best(s.c, 2);
       const y = T.strip(c, W, _strip, state === 'done' ? -1 : state === 'you' ? 0 : 1);
       T.status(c, W, y, state === 'done' ? (s.win === 0 ? 'Four in a row. You win!' : s.win === 1 ? 'Quill makes four' : 'The block is full: a draw') : state === 'you' ? 'Tap a peg to drop a bead' : s.t ? 'Quill is thinking…' : '');
       T.hud(c, W, H);
@@ -173,7 +190,7 @@ export default {
   retro: true, era: 'board', pal: 'grape', music: { mood: 'puzzle', vol: .5 },
   w: 300, h: 460, maxW: 600, maxH: 680,
   goal: 4,
-  hint: 'Tap a peg to drop a bead on it. Line up four of yours along a row, up a peg or on any slant through the stack before Quill does. Drag to walk round the block and spot the slants, or tap AR to stand it on your floor.',
+  hint: 'Tap a peg to line up four beads in any direction before Quill does, watching for pulsing rings where either side could win.',
   creator: 'Game Scroll',
   make,
 };

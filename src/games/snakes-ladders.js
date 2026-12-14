@@ -10,7 +10,6 @@ const { pbr, rbox } = gs.hd;
 const { Mesh, Group, TubeGeometry, CatmullRomCurve3, Vector3, SphereGeometry, BoxGeometry, PlaneGeometry } = gs.THREE;
 const { icon } = gs.icons;
 
-let W = 300, H = 460;
 const END = 64, BZ = -.95;                                           // the last square; how far back the board sits (the dice tray is in front)
 const LADDERS = { 3: 20, 9: 26, 18: 37, 28: 45, 41: 58 };            // foot -> top
 const SNAKES = { 62: 43, 55: 36, 47: 30, 33: 14, 24: 7 };            // mouth -> tail
@@ -22,7 +21,16 @@ const spot = n => { const { col, row } = cell(n); return { x: col - 3.5, z: BZ +
 const land = n => LADDERS[n] || SNAKES[n] || n;                      // where a pawn ends up after a square's ladder or snake
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    aiThink: [.3, 0, 1, 'seconds an AI player pauses before picking a die'],
+    aiWait: [.25, 0, 1, 'seconds between turns when the next player is AI'],
+    hopTime: [.14, .05, .4, 'seconds per square hopped'],
+    aiSlip: [.2, 0, 1, 'chance an AI player picks a random die instead of the better one'],
+  });
+  let W = 300, H = 460;
   let T, dice, pawns, marks, curves, at, turn, state, vals, choose, shown;
+  const strip = WHO.map(w => ({ name: w.name, col: w.col, score: 1 }));
+  const labelW = new Map();
 
   function setup() {
     T = new Table(api, { span: 11.2, room: 'sunroom', pitch: 60, look: [0, 0, .15] });
@@ -72,7 +80,7 @@ function make(api) {
 
   async function walk(who, steps) {
     const me = pawns[who];
-    for (let i = 0; i < steps && at[who] < END; i++) { at[who]++; await T.hop(me, place(who), { time: .17, h: .42 }); }
+    for (let i = 0; i < steps && at[who] < END; i++) { at[who]++; await T.hop(me, place(who), { time: K.hopTime, h: .42 }); }
     const n = at[who];
     if (LADDERS[n]) {
       sounds.chime(.8); haptic('success'); await T.wait(.15);
@@ -96,10 +104,10 @@ function make(api) {
         state = 'pick'; pick = await T.until(new Promise(res => { choose = res; })); state = 'busy';
         marks.forEach(m => { m.visible = false; }); shown = null;
       } else {
-        await T.wait(.55);
-        pick = Math.random() < .2 ? (Math.random() < .5 ? 0 : 1) : land(ends[0]) >= land(ends[1]) ? 0 : 1;   // usually the better die; now and then, a slip
+        await T.wait(K.aiThink);
+        pick = Math.random() < K.aiSlip ? (Math.random() < .5 ? 0 : 1) : land(ends[0]) >= land(ends[1]) ? 0 : 1;   // usually the better die; now and then, a slip
       }
-    } else await T.wait(.35);
+    } else await T.wait(K.aiThink);
     sounds.tick(); await T.pop(dice.meshes[pick], { by: .3, time: .2 });
     await walk(who, vals[pick]);
     if (at[who] >= END) {
@@ -108,7 +116,7 @@ function make(api) {
       await T.wait(1.4); api.clearSave(); T.stop(); return api.over();
     }
     turn = (who + 1) % WHO.length; save();
-    if (turn !== 0) { await T.wait(.45); return takeTurn(turn); }
+    if (turn !== 0) { await T.wait(K.aiWait); return takeTurn(turn); }
     state = 'roll';
   }
   const throwDice = () => { if (state === 'roll' && turn === 0 && T && !T.busy && !T.hidden) T.run(() => takeTurn(0)); };
@@ -118,22 +126,24 @@ function make(api) {
     reset() {
       if (!T) setup();
       T.reset();
-      const s = api.load(null), ok = s && Array.isArray(s.at) && s.at.length === WHO.length && s.at.every(n => n >= 1 && n < END);
-      at = ok ? s.at.slice() : WHO.map(() => 1); turn = 0; state = 'roll'; vals = null; choose = null; shown = null;
+      const s = api.load(null), ok = s && Array.isArray(s.at) && s.at.length === WHO.length && s.at.every(n => Number.isInteger(n) && n >= 1 && n < END);
+      at = ok ? s.at.slice() : WHO.map(() => 1); turn = ok && Number.isInteger(s.turn) && s.turn >= 0 && s.turn < WHO.length ? s.turn : 0; state = turn === 0 ? 'roll' : 'busy'; vals = null; choose = null; shown = null;
       pawns.forEach((p, i) => { const q = place(i); p.position.set(q.x, 0, q.z); p.scale.setScalar(1); });
       marks.forEach(m => { m.visible = false; });
       if (at[0] > 1) api.score(at[0]);
+      if (turn !== 0) T.run(() => takeTurn(turn));
     },
     resize(w, h) { W = w; H = h; },
     update(dt) { if (!T.update(dt)) return; },
     draw(c) {
       T.draw(c, W, H);
-      const y = T.strip(c, W, WHO.map((w, i) => ({ name: w.name, col: w.col, score: at[i] })), state === 'done' ? -1 : turn);
+      strip.forEach((s, i) => { s.score = at[i]; });
+      const y = T.strip(c, W, strip, state === 'done' ? -1 : turn);
       T.status(c, W, y, state === 'roll' ? 'Tap or shake to throw' : state === 'pick' ? 'Pick a die: tap it, or its square' : state === 'done' ? `${at.findIndex(n => n >= END) === 0 ? 'You win' : WHO[at.findIndex(n => n >= END)].name + ' wins'}!` : turn ? `${WHO[turn].name}'s turn` : 'Rolling…');
       if (shown && !T.hidden) {                               // what each die would do, written over its square
         c.save(); c.font = '800 12px Rubik, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
         shown.forEach((n, i) => {
-          const p = spot(n), [sx, sy] = T.toScreen({ x: p.x, y: .5, z: p.z }), to = land(n), text = `+${vals[i]}${to !== n ? (to > n ? ' ↑' : ' ↓') + to : ''}`, w = c.measureText(text).width + 14;
+          const p = spot(n), [sx, sy] = T.toScreen({ x: p.x, y: .5, z: p.z }), to = land(n), text = `+${vals[i]}${to !== n ? (to > n ? ' ↑' : ' ↓') + to : ''}`; if (!labelW.has(text)) labelW.set(text, c.measureText(text).width + 14); const w = labelW.get(text);
           c.fillStyle = i ? '#bfe6ff' : '#ffe9a8'; c.beginPath(); c.roundRect(sx - w / 2, sy - 22, w, 18, 9); c.fill(); c.fillStyle = '#1a1d24'; c.fillText(text, sx, sy - 12.5);
         });
         c.restore();
@@ -161,7 +171,7 @@ export default {
   retro: true, era: 'board', pal: 'grape', music: { mood: 'happy', vol: .55 },
   w: 300, h: 460, maxW: 600, maxH: 680,
   goal: END,
-  hint: 'Throw two dice (tap, or shake the phone) and pick which one to move by: climb ladders, dodge the snakes, and reach square 64 before Mabel and Tobias. Drag to look round, or tap AR to play on your floor.',
+  hint: 'Tap or shake to throw two dice, pick which one to move by, and reach square 64 before Mabel and Tobias.',
   creator: 'Game Scroll',
   make,
 };

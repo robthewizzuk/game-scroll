@@ -1,7 +1,7 @@
 import gs from '../gamescroll.js';
 const { sfx } = gs.sound;
 const { haptic, want } = gs.device;
-const { pbr, THREE } = gs.hd;
+const { pbr, rbox, THREE } = gs.hd;
 const { ARView, arNote, FLOOR, markerArt } = gs.ar;
 const { Group, Mesh, BoxGeometry, PlaneGeometry, SphereGeometry, ConeGeometry, EdgesGeometry, LineSegments, LineBasicMaterial, MeshBasicMaterial, DoubleSide, Vector3 } = THREE;
 
@@ -19,7 +19,6 @@ const { Group, Mesh, BoxGeometry, PlaneGeometry, SphereGeometry, ConeGeometry, E
 //   Mesh    draws what the phone makes of the room's depth as teal lines
 //   Marker  shows a picture full screen; another phone running AR Lab stands a flag on it
 // The cube is held by an anchor: the panel says whether the phone is holding it.
-let W = 300, H = 460;
 const COLS = ['#ff5a7a', '#ffc23a', '#5ad86a', '#4ab0ff', '#b06aff'];
 // where the floor height comes from (v.floorSource), in words
 const FLOOR_FROM = { plane: 'found: a mapped surface', points: 'found: a layer of points', hits: 'found: hit points', hand: 'set by hand', kept: 'kept from last round', rough: 'estimate: a few points', guess: 'estimate: usual phone height' };
@@ -29,10 +28,11 @@ const opt = { hide: true, walls: true, light: true, mesh: false };
 const CHIPS = [['hide', 'Hide'], ['walls', 'Walls'], ['light', 'Light'], ['mesh', 'Mesh'], ['marker', 'Marker']];
 
 function make(api) {
+  let W = 300, H = 460;
   want('motion');
   let v, cube, ball, flag, drops, planeG, planes, placed, tap, note, noteT, anc, ancFrom, mk, open = true, showArt = false, chips = [], panelH = 0, frameDt = 1 / 60;
   const mats = COLS.map(c => pbr(c, { rough: .35 }));
-  const box = new BoxGeometry(1, 1, 1), flat = new PlaneGeometry(1, 1);
+  const box = rbox(1, 1, 1, .035), flat = new PlaneGeometry(1, 1);
   const fill = new MeshBasicMaterial({ color: '#19e3b1', transparent: true, opacity: .12, depthWrite: false, side: DoubleSide, toneMapped: false });
   const wallFill = new MeshBasicMaterial({ color: '#ffc14a', transparent: true, opacity: .1, depthWrite: false, side: DoubleSide, toneMapped: false });
   const edge = new LineBasicMaterial({ color: '#19e3b1', transparent: true, opacity: .8, toneMapped: false });
@@ -43,7 +43,11 @@ function make(api) {
     v = new ARView({ occlude: opt.hide, walls: opt.walls, light: opt.light ? 'real' : null });
     v.showDepth = opt.mesh;
     cube = new Mesh(box, pbr('#f2f5fb', { rough: .3, metal: .1 })); cube.scale.setScalar(.2); cube.castShadow = cube.receiveShadow = true;
-    // coloured faces would need a texture; a stripe on top shows which way it faces
+    // Asymmetric coloured fiducials make rotation and tracking drift easy to see.
+    const front = new Mesh(box, mats[3]); front.scale.set(.6, .13, .024); front.position.set(0, .2, .499);
+    const notch = new Mesh(box, mats[1]); notch.scale.set(.13, .35, .024); notch.position.set(-.235, -.045, .499);
+    const side = new Mesh(box, mats[2]); side.scale.set(.024, .6, .16); side.position.set(.499, 0, .19);
+    cube.add(front, notch, side);
     const stripe = new Mesh(box, mats[0]); stripe.scale.set(1.02, .2, .3); stripe.position.set(0, .41, -.36); cube.add(stripe);
     // a mirror ball: with Light on it shows the room round it
     ball = new Mesh(new SphereGeometry(.07, 32, 20), pbr('#ffffff', { rough: .06, metal: 1 })); ball.castShadow = true;
@@ -57,6 +61,7 @@ function make(api) {
   }
   function say(s) { note = s; noteT = 1.6; }
   function showPlanes() {
+    if (v.mode !== 'world' && !planes.size) return;
     const seen = new Set();
     for (const s of v.surfaces?.() || []) {
       seen.add(s.id);
@@ -88,13 +93,14 @@ function make(api) {
     if (k === 'marker') { showArt = !showArt; return; }
     opt[k] = !opt[k];
     if (k === 'mesh') { if (v) v.showDepth = opt.mesh; return; }
-    v.off(); v = null; anc = null; mk = null;   // draw() makes a new view with what is asked for now
+    v.off(); v = null; anc = null; mk = null;   // update() makes a new view with what is asked for now
   }
   setup();
   return {
     reset() {
       if (!v) setup();
       v?.off(); v?.recenter();
+      if (!v.sensor) v.pitch = -.62;
       placed = 0; tap = null; note = null; noteT = 0; anc = null; ancFrom = null; showArt = false;
       if (v) { drops.clear(); cube.position.copy(home); cube.rotation.set(0, 0, 0); ball.position.set(.3, FLOOR + .07, -1.5); flag.visible = false; }
     },
@@ -108,7 +114,7 @@ function make(api) {
       if (mk) flag.visible = mk.found;
     },
     draw(c) {
-      if (!v) { setup(); this.reset(); }
+      if (!v) return;
       v.look(frameDt); showPlanes();
       v.draw(c, W, H);
       v.pointers(c, W, H, [{ p: cube.position, col: '#f2f5fb' }]);
@@ -154,8 +160,11 @@ function make(api) {
       c.restore();
       arNote(c, v, W, H);
     },
-    down(x, y, id) { if (showArt || v?.input?.('down', x, y, id)) return; tap = { x, y, id }; },
-    move(x, y, pressed, id) { if (!showArt) v?.input?.('move', x, y, id, pressed); },
+    down(x, y, id) { if (showArt || v?.input?.('down', x, y, id)) return; tap = { x, y, id, px: x, py: y }; },
+    move(x, y, pressed, id) {
+      if (showArt || v?.input?.('move', x, y, id, pressed) || !pressed || tap?.id !== id || !tap) return;
+      v.drag(x - tap.px, y - tap.py); tap.px = x; tap.py = y;
+    },
     up(x, y, id) {
       if (showArt) { showArt = false; return; }
       if (!v || v.input?.('up', x, y, id)) return;

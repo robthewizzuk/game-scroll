@@ -11,7 +11,6 @@ const { Table, slab, dot, fuse, sounds } = gs.tabletop;
 const { pbr } = gs.hd;
 const { Mesh, Group, CylinderGeometry, ConeGeometry, BoxGeometry } = gs.THREE;
 
-let W = 300, H = 460;
 const GOAL = 60, SIZE = .64, FOREST = 0, FIELD = 1, VILLAGE = 2, LAKE = 3;
 const KIND = [{ name: 'Forest', col: '#3f8f4c' }, { name: 'Field', col: '#dcb948' }, { name: 'Village', col: '#c9a07a' }, { name: 'Lake', col: '#3f9fdc' }];
 const PAIR = [[1, 0, 0, 1], [0, 0, 2, 1], [0, 2, 0, 1], [1, 1, 1, 0]];   // what a tile scores for each neighbour: PAIR[tile][neighbour]
@@ -29,6 +28,8 @@ function icon(c, x, y, r, t) {                                      // a tile as
 }
 
 function make(api) {
+  const K = gs.tweak('Feel', { drop: [.34, .15, .6, 'tile landing time'] });
+  let W = 300, H = 460;
   let T, map, cells, home, protos, tiles, marks, bag, seed, at, now, held, score, state, placed, pops, open;
 
   function setup() {
@@ -70,13 +71,13 @@ function make(api) {
   async function lay(c) {
     state = 'busy'; const t = now, n = worth(c, t); look();
     const m = stand(c, t); placed.push(c.data.i, t);
-    await T.drop(m, { from: 2.4, time: .34 });
+    await T.drop(m, { from: 2.4, time: K.drop });
     T.puff({ x: c.x, y: .1, z: c.y }, { n: 8, speed: 1.3, size: .3, col: '#eaf6ff' });
     score += n; api.score(score); pops.push({ x: c.x, z: c.y, text: '+' + n, t: 0 });
     if (n >= 5) { sounds.chime(.8); haptic('success'); } else if (n >= 3) sounds.clink(1.2);
     if (at < bag.length) now = bag[at++]; else { now = held; held = null; }
     if (now == null) {
-      state = 'done'; look(); if (score >= GOAL) sounds.gong(); else sounds.thud();
+      state = 'done'; look(); if (score >= GOAL) { api.win(); sounds.gong(); } else sounds.thud();
       await T.wait(1.8); api.clearSave(); T.stop(); return api.over();
     }
     state = 'you'; keep(); look();
@@ -93,7 +94,11 @@ function make(api) {
       T.reset();
       for (const m of tiles || []) m.removeFromParent();
       tiles = []; for (const c of cells) c.data.t = null;
-      const v = api.load(null), ok = v && Number.isFinite(v.seed) && Array.isArray(v.p) && v.p.length % 2 === 0 && v.p.length < 40 && v.p.every((n, k) => Number.isInteger(n) && n >= 0 && n < (k % 2 ? 4 : cells.length)) && Number.isInteger(v.now) && v.now >= 0 && v.now < 4 && v.at >= 1 && v.at <= BAG.length;
+      const v = api.load(null), ok = v && Number.isFinite(v.seed) && Array.isArray(v.p) && v.p.length % 2 === 0 && v.p.length < 40 && v.p.every((n, k) => Number.isInteger(n) && n >= 0 && n < (k % 2 ? 4 : cells.length)) && Number.isInteger(v.now) && v.now >= 0 && v.now < 4 && Number.isInteger(v.at) && v.at <= BAG.length
+        && (v.held == null || (Number.isInteger(v.held) && v.held >= 0 && v.held < 4))
+        && v.at === v.p.length / 2 + 1 + (v.held == null ? 0 : 1)
+        && new Set(v.p.filter((_, i) => i % 2 === 0)).size === v.p.length / 2
+        && !v.p.some((index, i) => i % 2 === 0 && cells[index] === home);
       seed = ok ? v.seed : Math.floor(Math.random() * 1e9); bag = rng(seed).shuffle(BAG);
       stand(home, VILLAGE); placed = ok ? v.p.slice() : [];
       for (let k = 0; k < placed.length; k += 2) if (cells[placed[k]].data.t == null) stand(cells[placed[k]], placed[k + 1]);
@@ -155,7 +160,7 @@ export default {
   retro: true, era: 'board', pal: 'grape', music: { mood: 'calm', vol: .55 },
   w: 300, h: 460, maxW: 600, maxH: 680,
   goal: GOAL,
-  hint: 'Tap an open space to lay the tile in your hand; each space shows what it would score. Forests like forests, fields like villages, lakes like anything beside them. Hold keeps a tile for later. 20 tiles: score 60 to win.',
+  hint: 'Tap a space to earn the shown points or hold your tile for later and aim for 60 points in 20 tiles.',
   creator: 'Game Scroll',
   make,
 };

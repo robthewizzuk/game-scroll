@@ -3,6 +3,7 @@ const { sfx } = gs.sound;
 const { haptic } = gs.device;
 const { PAL } = gs.palettes;
 const { Feel } = gs.effects;
+const { Ready } = gs.rounds;
 
 // Tap mirrors to flip them and bounce the laser into the receiver.
 const R = PAL.rose, W = 160, H = 160, N = 7, CS = 18, OX = (W - N * CS) / 2 + 4, OY = 20;
@@ -10,10 +11,15 @@ const DIRS = { E: [1, 0], W: [-1, 0], N: [0, -1], S: [0, 1] };
 const BOUNCE = { '/': { E: 'N', N: 'E', W: 'S', S: 'W' }, '\\': { E: 'S', S: 'E', W: 'N', N: 'W' } };
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    startTime: [60, 20, 120, 'seconds on the clock at the start'],
+    solveBonus: [12, 0, 30, 'seconds added per solve'],
+  });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
-  let m, srcRow, target, beam, hit, time, score, t, dead, win, started;
+  const ready = new Ready({ eat: false, text: 'TAP A MIRROR TO START' });
+  let m, srcRow, target, beam, hit, time, score, t, dead, win, ended;
   function build() {
-    for (;;) {
+    for (let attempt = 0; attempt < 200; attempt++) {
       m = new Map(); srcRow = Math.random() * N | 0; let x = 0, y = srcRow, d = 'E'; const seen = new Set(); let turns = 0, len = 0, ok = true;
       while (len < 30) {
         seen.add(y * N + x); len++;
@@ -28,6 +34,8 @@ function make(api) {
       for (let i = 0; i < 4; i++) { const k = Math.random() * N * N | 0; if (!m.has(k) && !seen.has(k)) m.set(k, Math.random() < .5 ? '/' : '\\'); }
       trace(); if (hit) continue; win = 0; return;
     }
+    // fallback board: one mirror to flip (correct '\' sends the beam south to the target)
+    m = new Map([[3, '/']]); srcRow = 0; target = { x: 3, y: 4 }; trace(); win = 0;
   }
   function trace() {
     beam = [[OX - 6, OY + srcRow * CS + CS / 2]]; hit = false; let x = 0, y = srcRow, d = 'E';
@@ -40,9 +48,11 @@ function make(api) {
     }
   }
   return {
-    reset() { time = 60; score = 0; t = 0; dead = 0; started = false; feel.clear(); build(); },
-    update(dt) { feel.update(dt); t += dt; if (started) time -= dt;   // the clock waits for the first flip
-      if (time <= 0) { haptic('warning'); feel.juice.shake(4); return api.over(); } if (win) { win += dt; if (win > .6) { score++; api.score(score); time += 12; build(); } } },
+    reset() { time = K.startTime; score = 0; t = 0; dead = 0; ended = false; feel.clear(); ready.reset(); build(); },
+    update(dt) { feel.update(dt); t += dt; if (ended || !ready.update(dt)) return;
+      if (win) { win += dt; if (win > .6) { score++; api.score(score); time += K.solveBonus; build(); } return; }   // bank the win (clock frozen) before any timeout
+      time -= dt;
+      if (time <= 0) { ended = true; haptic('warning'); feel.juice.shake(4); return api.over(); } },
     fx(dt) { dead += dt; feel.update(dt); },
     draw(c) {
       c.fillStyle = R[0]; c.fillRect(0, 0, W, H);
@@ -54,17 +64,18 @@ function make(api) {
       c.lineWidth = 3; c.strokeStyle = R[2]; for (const [k, v] of m) { const X = OX + (k % N) * CS, Y = OY + (k / N | 0) * CS; c.beginPath(); if (v === '/') { c.moveTo(X + 3, Y + CS - 3); c.lineTo(X + CS - 3, Y + 3); } else { c.moveTo(X + 3, Y + 3); c.lineTo(X + CS - 3, Y + CS - 3); } c.stroke(); }
       feel.end(c, W, H);
       c.fillStyle = R[3]; c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'left'; c.fillText(`${Math.ceil(time)}s`, 4, 10);
+      ready.draw(c, W, H, { pixel: true, color: R[3], y: 148 });
     },
     down(x, y) {
       if (win) return; const cx = Math.floor((x - OX) / CS), cy = Math.floor((y - OY) / CS), k = cy * N + cx; if (cx < 0 || cy < 0 || cx >= N || cy >= N || !m.has(k)) return;
-      m.set(k, m.get(k) === '/' ? '\\' : '/'); started = true; haptic('tick'); sfx(700, .03, 'square', .02); trace();
+      m.set(k, m.get(k) === '/' ? '\\' : '/'); ready.go(); haptic('tick'); sfx(700, .03, 'square', .02); trace();
       if (hit) { win = .001; haptic('success'); sfx(990, .3, 'square', .05, 300); feel.juice.burst(OX + target.x * CS + 9, OY + target.y * CS + 9, { n: 14, speed: 60, life: .5, size: 2, color: [R[3], R[2]] }); }
     },
   };
 }
 
 export default {
-  id: 'mirror-beam', title: 'Mirror Beam', tag: 'Pocket · Puzzle', retro: true, w: W, h: H, pal: 'rose', goal: 3,
+  id: 'mirror-beam', title: 'Mirror Beam', tag: 'Pocket · Puzzle', retro: true, w: W, h: H, pal: 'rose', goal: 3, music: 'puzzle',
   hint: 'Tap a mirror to flip it. Bounce the laser from the emitter on the left into the receiver.',
   make,
 };

@@ -42,7 +42,7 @@ function looks() {
   if (MT) return MT;
   MT = {
     mats: {}, lights: pbr('#ff3a6a', { glow: 3 }), belly: pbr('#40e0ff', { glow: 2.5 }), dark: pbr('#2a2e36', { rough: .4, metal: .8 }),
-    G: { disc: new SphereGeometry(1, 32, 16), dome: new SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), ring: new TorusGeometry(1, .06, 8, 40), cyl: new CylinderGeometry(1, 1, 1, 20), spike: new ConeGeometry(1, 1, 8) },
+    G: { disc: new SphereGeometry(1, 24, 12), dome: new SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), trim: new TorusGeometry(.184, .008, 5, 32), ring: new TorusGeometry(1, .06, 6, 32), cyl: new CylinderGeometry(1, 1, 1, 20), spike: new ConeGeometry(1, 1, 8) },
   };
   for (const [k, d] of Object.entries(KINDS)) MT.mats[k] = {
     body: pbr(d.body, { rough: k === 'scout' ? .14 : .22, metal: 1 }),
@@ -57,7 +57,15 @@ function makeSaucer(kind) {
   const ring = new Mesh(G.ring, m.lights); ring.rotation.x = Math.PI / 2; ring.scale.set(.2, .2, .4); ring.position.y = -.005;
   const belly = new Mesh(G.cyl, m.belly); belly.scale.set(.07, .02, .07); belly.position.y = -.055;
   const fin = new Mesh(G.cyl, m.dark); fin.scale.set(.12, .02, .12); fin.position.y = -.035;
-  const parts = [disc, dome, ring, belly, fin];
+  const trim = new Mesh(G.trim, m.dark); trim.rotation.x = Math.PI / 2; trim.position.y = .039;
+  const parts = [disc, dome, ring, belly, fin, trim];
+  const ports = new Group();
+  for (let i = 0; i < 4; i++) {
+    const port = new Mesh(G.disc, M.dome), a = i * Math.PI / 2;
+    port.position.set(.214 * Math.cos(a), .019, .214 * Math.sin(a));
+    port.scale.set(.017, .014, .035); port.rotation.y = -a; ports.add(port);
+  }
+  g.add(ports); g.userData.ports = ports;
   if (kind === 'tank') for (let i = 0; i < 6; i++) {   // armour spikes round the rim
     const sp = new Mesh(G.spike, m.dark), a = i / 6 * Math.PI * 2; sp.scale.set(.02, .07, .02);
     sp.position.set(Math.cos(a) * .24, 0, Math.sin(a) * .24); sp.rotation.z = -Math.PI / 2; sp.rotation.y = -a; parts.push(sp);
@@ -71,7 +79,9 @@ function makeSaucer(kind) {
 
 function make(api) {
   want('motion');
-  let v, fx, smoke, saucers, t, score, shields, maxShields, combo, comboT, cool, spawnT, beams, hitFlash, hurt, kills, tap, level, minLevel, powerAt, note, noteT;
+  const KN = gs.tweak('Feel', { approachMin: 0.28, approachMax: 0.4, approachRamp: 160, capMax: 8, spawnGap: 1.8, spawnMin: 0.5 });
+  let v, fx, smoke, saucers, t, score, shields, maxShields, combo, comboT, cool, spawnT, beams, hurt, kills, tap, level, minLevel, powerAt, note, noteT, frameDt = 1 / 60, hurtGrad = null, hurtGradKey = '';
+  const bpVec = new Vector3();
   const pool = {};   // spare saucer meshes by kind
   // the swarm's brain. see: 0 how close to your crosshair it is (1 right under it), 1 how far away (1 far),
   // 2 what it is (1 small and quick, -1 a tank), 3 your shields
@@ -86,7 +96,7 @@ function make(api) {
   function setup() {
     v = new ARView();
     fx = new Particles(v, { max: 500, additive: true }); smoke = new Particles(v, { max: 140, additive: false });
-    for (const k in KINDS) { const m = makeSaucer(k); m.scale.setScalar(0); m.frustumCulled = false; v.scene.add(m); }
+    for (const k in KINDS) { const m = makeSaucer(k); m.visible = false; m.frustumCulled = false; v.scene.add(m); (pool[k] ||= []).push(m); }
   }
   function meshFor(kind) {
     const free = (pool[kind] ||= []).find(m => !m.visible);
@@ -101,16 +111,19 @@ function make(api) {
   }
   function add(kind, a, r, y) {
     const K = KINDS[kind], mesh = meshFor(kind); mesh.visible = true;
-    const s = { kind, K, mesh, a, r, y, spin: (Math.random() < .5 ? -1 : 1) * rnd(.15, .4) * K.speed, in: (rnd(.28, .4) + t / 160) * K.speed, ph: rnd(0, 6), born: 0, hp: K.hp, mind: null, think: 0, flight: 'drift' };
+    const s = { kind, K, mesh, a, r, y, spin: (Math.random() < .5 ? -1 : 1) * rnd(.15, .4) * K.speed, in: (rnd(KN.approachMin, KN.approachMax) + t / KN.approachRamp) * K.speed, ph: rnd(0, 6), born: 0, hp: K.hp, mind: null, think: 0, flight: 'drift' };
     if (flies(s)) s.mind = wave.mind();
     saucers.push(s); pos(s, mesh.position); return s;
   }
   function spawn() {
     // only from in front and the sides, never behind you (0 = straight ahead when the round started); the first ones come from in front
-    const a = kills + saucers.length < 2 ? rnd(-.35, .35) : rnd(-1, 1) * Math.min(SIDE - .1, .7 + t / 25);
-    add(pick(), a, rnd(5.5, 7.5), rnd(-.5, 1.1));
+    const first = kills + saucers.length === 0;
+    const extent = first ? .12 : Math.min(SIDE - .1, .58 + t / 25);
+    let a = rnd(-extent, extent);
+    for (let i = 0; i < 5 && saucers.some(s => Math.abs(s.a - a) < .22); i++) a = rnd(-extent, extent);
+    add(pick(), a, first ? 4.9 : rnd(5.5, 7.5), first ? .43 : rnd(-.5, 1.1));
   }
-  function pos(s, out = new Vector3()) {
+  function pos(s, out) {
     const weave = s.kind === 'zip' ? Math.sin(s.ph * 3.2) * .35 : 0;
     return out.set(-Math.sin(s.a) * s.r, s.y + Math.sin(s.ph * 2) * .12 + weave, -Math.cos(s.a) * s.r);
   }
@@ -131,7 +144,7 @@ function make(api) {
     seeBuf[3] = shields / maxShields * 2 - 1;
     s.mind.act(seeBuf, .2 - s.think); s.think = .2;
     const was = s.flight; s.flight = s.mind.action;
-    if (s.flight === 'swerve' && was !== 'swerve') s.spin = -Math.sign(s.spin || 1) * Math.max(.45, Math.abs(s.spin) * 1.6);   // dart the other way
+    if (s.flight === 'swerve' && was !== 'swerve') s.spin = -Math.sign(s.spin || 1) * clamp(Math.abs(s.spin) * 1.6, .45, .95);   // dart the other way
   }
   // how a saucer's life went, for its mind: shot down just short of you is the close call
   function felt(s, shot) { if (s.mind) s.mind.feel(!shot ? .1 : s.r < 2.4 ? 1 : s.r < 4 ? .4 : s.born < 1.5 ? -.3 : 0); }
@@ -145,7 +158,7 @@ function make(api) {
     if (s.kind === 'gold') { shields = Math.min(maxShields, shields + 1); say('+1 SHIELD'); }
     if (s.kind === 'power') { setLevel(level + 1); say(`${LASER[level].name} LASER!`); sfx(520, .25, 'triangle', .06, 600); }
     if (s.kind === 'split') for (const d of [-1, 1]) { const m = add('mini', s.a + d * .12, s.r, s.y + d * .15); m.spin = d * .5; }
-    felt(s, true); boom(bp, s.kind); remove(s); hitFlash = .25;
+    felt(s, true); boom(bp, s.kind); remove(s);
     haptic(s.kind === 'gold' || s.kind === 'power' ? 'success' : s.kind === 'tank' ? 'heavy' : 'medium');
     sfx(s.kind === 'tank' ? 110 : 160, .3, 'square', .06, -100); if (combo > 1) sfx(500 + combo * 120, .1, 'triangle', .04, 200);
   }
@@ -153,7 +166,7 @@ function make(api) {
     if (cool > 0) return;
     const L = LASER[level]; cool = (api.has?.('rapid') ? .1 : .16) * (level === 3 ? .75 : 1);
     // the saucers closest to the crosshair, each within its own size on screen (plus a little help)
-    const p = new Vector3(), hits = [];
+    const p = bpVec, hits = [];
     for (const s of saucers) {
       pos(s, p); const [sx, sy, z] = v.toScreen(p.x, p.y, p.z); if (z >= 1) continue;
       const d = Math.hypot(sx - W / 2, sy - H / 2); if (d < reach(s, L.help)) hits.push({ s, d, sx, sy });
@@ -163,7 +176,7 @@ function make(api) {
     if (!hits.length) { beams = [{ x: W / 2, y: H / 2, t: .1 }]; combo = 0; haptic('tick'); return; }
     beams = hits.map(h => ({ x: h.sx, y: h.sy, t: .12 }));
     for (const h of hits) {
-      const s = h.s, bp = pos(s); s.hp -= L.dmg;
+      const s = h.s, bp = pos(s, bpVec); s.hp -= L.dmg;
       if (s.hp > 0) { haptic('light'); for (let i = 0; i < 10; i++) fx.emit({ x: bp.x, y: bp.y, z: bp.z, vx: rnd(-1, 1), vy: rnd(-1, 1), vz: rnd(-1, 1), life: .3, size: .04, col: [3, 3, 2] }); continue; }
       kill(s, bp);
     }
@@ -175,23 +188,26 @@ function make(api) {
       if (v) { fx.clear(); smoke.clear(); for (const k in pool) for (const m of pool[k]) m.visible = false; }
       maxShields = 3 + (api.has?.('shield') ? 1 : 0); minLevel = 1;
       for (const s of saucers || []) s.mind?.done();   // last round's saucers stop being experiments
-      saucers = []; t = 0; score = 0; shields = maxShields; combo = 0; comboT = 0; cool = 0; spawnT = .6; beams = null; hitFlash = 0; hurt = 0; kills = 0; tap = null;
+      saucers = []; t = 0; score = 0; shields = maxShields; combo = 0; comboT = 0; cool = 0; spawnT = .6; beams = null; hurt = 0; kills = 0; tap = null; frameDt = 1 / 60;
       level = api.has?.('twin') ? 2 : 1; powerAt = 6; note = null; noteT = 0;
     },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       if (!v) return; v.live(); if (v.calibrating) return;   // floor calibration open: pause
-      t += dt; cool -= dt; comboT -= dt; noteT -= dt; hitFlash = Math.max(0, hitFlash - dt); hurt = Math.max(0, hurt - dt * 1.5);
-      const cap = Math.min(8, 2 + Math.floor(t / 10));
-      spawnT -= dt; if (spawnT <= 0 && saucers.length < cap) { spawn(); spawnT = Math.max(.5, 1.8 - t / 40); }
-      const p = new Vector3();
-      for (const s of [...saucers]) {
+      frameDt = dt || frameDt;
+      t += dt; cool -= dt; comboT -= dt; noteT -= dt; hurt = Math.max(0, hurt - dt * 1.5);
+      const cap = Math.min(KN.capMax, 2 + Math.floor(t / 10));
+      spawnT -= dt; if (spawnT <= 0 && saucers.length < cap) { spawn(); spawnT = Math.max(KN.spawnMin, KN.spawnGap - t / 40); }
+      const p = bpVec;
+      for (let si = saucers.length - 1; si >= 0; si--) { const s = saucers[si];
         s.born += dt; s.ph += dt;
         s.a += s.spin * dt / Math.max(1, s.r / 3);
         if (Math.abs(s.a) > SIDE) { s.a = Math.sign(s.a) * SIDE; s.spin = -s.spin; }   // turn back at your side
         think(s, dt);
         s.r -= s.in * dt * (s.flight === 'rush' ? 1.7 : s.flight === 'hang' ? .35 : 1);
-        s.mesh.rotation.y += dt * (s.kind === 'zip' ? 6 : 3); s.mesh.rotation.z = Math.sin(s.ph * 1.7) * .15;
+        s.mesh.rotation.y += dt * (s.kind === 'zip' ? 6 : 3); s.mesh.rotation.z = Math.sin(s.ph * 1.7) * .15 + clamp(s.spin * .33, -.26, .26);
+        s.mesh.rotation.x = s.flight === 'rush' ? .24 : -.12;
+        s.mesh.userData.ports.rotation.y -= dt * (s.flight === 'rush' ? 9 : 1);
         pos(s, s.mesh.position);
         if (s.r < 1.3) {   // close enough to zap you
           pos(s, p); shields--; hurt = 1; haptic('error'); sfx(90, .4, 'sawtooth', .07, -40);
@@ -206,8 +222,8 @@ function make(api) {
     },
     fx(dt) { if (v) { fx.update(dt); smoke.update(dt); } },
     draw(c) {
-      if (!v) { setup(); this.reset(); }
-      v.look(1 / 60);
+      if (!v) return;
+      v.look(frameDt || 1 / 60);
       v.draw(c, W, H);
       // laser beams from both sides of the screen; colour by level
       if (beams) {
@@ -220,7 +236,7 @@ function make(api) {
         c.restore();
       }
       // crosshair: turns red when something is under it, wider with a better laser
-      const L = LASER[level || 1], p = new Vector3(); let lock = false;
+      const L = LASER[level || 1], p = bpVec; let lock = false;
       for (const s of saucers || []) { pos(s, p); const [sx, sy, z] = v.toScreen(p.x, p.y, p.z); if (z < 1 && Math.hypot(sx - W / 2, sy - H / 2) < reach(s, L.help)) lock = true; }
       const cr = 16 + L.help * .5;
       c.save(); c.translate(W / 2, H / 2); c.strokeStyle = lock ? '#ff4a6a' : '#ffffffd0'; c.lineWidth = 2;
@@ -243,13 +259,15 @@ function make(api) {
       c.fillStyle = '#fff'; c.fillRect(rx - 1.5, ry - 1.5, 3, 3); c.restore();
       // shields, laser level, combo, notes
       c.save(); c.font = '700 12px Rubik, sans-serif'; c.textAlign = 'left';
+      c.fillStyle = '#07192ada';
+      c.beginPath(); c.roundRect(7, 9, 88, 39, 9); c.roundRect(W - 93, 9, 86, 26, 9); c.fill();
       for (let i = 0; i < maxShields; i++) { c.fillStyle = i < shields ? '#19e3b1' : '#ffffff30'; c.beginPath(); c.roundRect(14 + i * 20, 18, 16, 8, 3); c.fill(); }
       c.fillStyle = '#fff'; c.fillText('SHIELD', 14, 40);
       c.textAlign = 'right'; c.fillStyle = ['', '#8affdc', '#7cc4ff', '#ff8ae6'][level]; c.fillText(`${L.name}${level > 1 ? ' ' + '▲'.repeat(level - 1) : ''}`, W - 14, 26);
       if (combo > 1 && comboT > 0) { c.font = '800 18px Rubik, sans-serif'; c.fillStyle = '#ffd24a'; c.fillText('x' + combo, W - 14, 74); }
       if (noteT > 0 && note) { c.textAlign = 'center'; c.font = '800 20px Rubik, sans-serif'; c.globalAlpha = Math.min(1, noteT * 2); c.lineWidth = 4; c.strokeStyle = '#000a'; c.strokeText(note, W / 2, H * .3); c.fillStyle = '#fff'; c.fillText(note, W / 2, H * .3); c.globalAlpha = 1; }
       c.restore();
-      if (hurt > 0) { const g = c.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .3, W / 2, H / 2, Math.max(W, H) * .7); g.addColorStop(0, '#ff000000'); g.addColorStop(1, `rgba(255,30,60,${hurt * .6})`); c.fillStyle = g; c.fillRect(0, 0, W, H); }
+      if (hurt > 0) { const key = W + 'x' + H; if (hurtGradKey !== key) { hurtGradKey = key; hurtGrad = c.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .3, W / 2, H / 2, Math.max(W, H) * .7); hurtGrad.addColorStop(0, '#ff000000'); hurtGrad.addColorStop(1, 'rgba(255,30,60,.6)'); } c.save(); c.globalAlpha = hurt; c.fillStyle = hurtGrad; c.fillRect(0, 0, W, H); c.restore(); }
       arNote(c, v, W, H);
     },
     // gyro: tap anywhere fires at once. No gyro: drag to look, a tap (no drag) fires.
@@ -265,8 +283,8 @@ export default {
   tag: 'AR · Shooter',
   retro: true, era: 'ar', pal: 'grape',
   w: 300, h: 460, maxW: 600, maxH: 680,
-  goal: 40, reward: 20,
-  hint: 'Flying saucers invade your room through the camera. Turn your phone to aim the crosshair and tap to zap them before they reach you. Watch for fast green zippers, armoured red tanks and purple splitters. Shoot a blue saucer to upgrade your laser; gold ones restore a shield. No camera? Drag to look around.',
+  goal: 40, reward: 20, music: 'tense',
+  hint: 'Turn to aim the crosshair and tap to zap saucers before they reach you (no camera? drag to look).',
   shop: [
     { id: 'rapid', name: 'Rapid Laser', price: 120, kind: 'unlock', desc: 'Your laser recharges faster, for good.' },
     { id: 'twin', name: 'Twin Start', price: 30, kind: 'boost', desc: 'Start the next run with the Twin laser.' },

@@ -8,13 +8,15 @@ const { haptic } = gs.device;
 const { sfx, notes } = gs.sound;
 const { art } = gs;
 
-let W = 176, H = 224;
 const COINS = [1, 2, 5, 10, 20, 50];
 const CC = { 1: '#c87838', 2: '#c87838', 5: '#d8d8e0', 10: '#d8d8e0', 20: '#f8d038', 50: '#f8d038' };
 
 function make(api) {
+  const K = gs.tweak('Feel', { patience: [14, 8, 22, 'first customer patience in seconds'] });
+  let W = 176, H = 224;
   const feel = new Feel({ pixel: true });
-  let price, paid, given, patience, pmax, served, score, strikes, t, banner, face, queue;
+  let price, paid, given, patience, pmax, served, score, strikes, t, banner, face;
+  const ready = new gs.rounds.Ready({ eat: false });
   const best = n => { let k = 0; for (const c of [...COINS].reverse()) while (n >= c) { n -= c; k++; } return k; };
   const sum = () => given.reduce((a, b) => a + b, 0);
   const top = () => Math.max(160, H - 80);
@@ -28,7 +30,7 @@ function make(api) {
     paid = price < 20 ? 20 : price < 50 ? 50 : 100;
     if (Math.random() < .3 && price < 90 && price % 5 !== 0) { paid += price % 10; }   // some hand over odd coins too
     if (paid === price) paid = price < 50 ? 50 : 100;
-    given = []; pmax = patience = Math.max(6, 14 - served * .35);
+    given = []; pmax = patience = Math.max(6, K.patience - served * .35);
     face = art.face(served * 7919 + 3);
   }
   function give() {
@@ -45,10 +47,10 @@ function make(api) {
   }
 
   return {
-    reset() { served = 0; score = 0; strikes = 0; t = 0; queue = 3; banner = null; feel.clear(); next(); },
+    reset() { served = 0; score = 0; strikes = 0; t = 0; ready.reset(); banner = null; feel.clear(); next(); },
     resize(w, h) { W = w; H = h; },
     update(dt) {
-      feel.update(dt); if (feel.frozen) return;
+      feel.update(dt); if (feel.frozen || !ready.update(dt)) return;
       t += dt;
       if (banner) { banner.l -= dt; if (banner.l <= 0) { const b = banner; banner = null; if (b.over) return api.over(); next(); } return; }
       patience -= dt;
@@ -86,10 +88,11 @@ function make(api) {
       else if (served === 1 && t < 5) text(c, 'TAP COINS, THEN GIVE', W / 2, 100, { align: 'center', color: '#f8f8f0', outline: '#202028' });
     },
     down(x, y) {
+      ready.go();
       if (banner) return;
       const g = giveBtn(); if (x > g.x - 3 && x < g.x + g.w + 3 && y > g.y - 3 && y < g.y + g.h + 3) return give();
       if (y > 132 && y < 160 && x > 84 && given.length) { const v = given.pop(); sfx(500 + v * 8, .03, 'square', .02); haptic('tick'); return; }
-      COINS.forEach((v, i) => { const [cx, cy] = coinXY(i); if (Math.abs(x - cx) < 22 && Math.abs(y - cy) < 14) { given.push(v); sfx(900 + v * 10, .04, 'square', .03); haptic('light'); } });
+      for (const [i, v] of COINS.entries()) { const [cx, cy] = coinXY(i); if (Math.abs(x - cx) < 22 && Math.abs(y - cy) < 14) { given.push(v); sfx(900 + v * 10, .04, 'square', .03); haptic('light'); return; } }
     },
   };
 }
@@ -102,6 +105,7 @@ export default {
   retro: true, era: 'advance', pal: 'lemon',
   w: 176, h: 224, maxW: 240, maxH: 280,
   goal: 30,
-  hint: 'Work out the change: tap coins from the till to make paid minus price, then tap GIVE. Fewest coins earns a tip.',
+  music: 'happy',
+  hint: 'Tap coins to give exact change, then tap GIVE for a tip if you used the fewest coins.',
   make,
 };

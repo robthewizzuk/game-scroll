@@ -19,12 +19,23 @@ function make(api) {
     friction: [1.8, .2, 5, 'how quickly cars slow down'],
   });
   const v3 = new View({ bg: '#283850', sun: [-.5, 1, .5] });
-  v3.def('table', () => part(G.cyl, '#e8d8b0', { y: -.5 }));
-  v3.def('rim', () => part(G.cyl, '#b08850', { y: -.5 }));
+  v3.def('table', () => grp(
+    part(G.cyl, '#197681', { y: -.5 }),
+    part(G.hoop, '#ffae49', { y: .04, line: false }),
+    part(G.disc, '#278b98', { sx: .94, sz: .94, y: .08, line: false }),
+    part(G.hoop, '#92eddc', { sx: .32, sz: .32, y: .12, line: false }),
+    part(G.plane, '#92eddc', { sx: 1.82, sz: .025, y: .15, line: false }),
+    ...Array.from({ length: 16 }, (_, i) => {
+      const a = i * Math.PI / 8;
+      return part(G.plane, '#fff3ba', { x: .96 * Math.sin(a), z: .96 * Math.cos(a), y: .16, ry: a, sx: .14, sz: .05, line: false });
+    })));
+  v3.def('rim', () => part(G.cyl, '#633755', { y: -.5 }));
   for (let i = 0; i < COLS.length; i++) v3.def('car' + i, () => grp(
     part(G.box, COLS[i], { sx: 10, sy: 4, sz: 8, y: 3 }),
     part(G.box, '#202830', { sx: 11.5, sy: 2, sz: 9.5, y: 1.2 }),
-    part(G.ball, '#f8c890', { s: 4, y: 7.5, x: -1 }),
+    part(G.ball, COLS[i], { s: 4, y: 7.5, x: -1 }),
+    part(G.box, '#182944', { sx: 3, sy: 2.6, sz: 6, y: 8, x: 1.5 }),
+    part(G.box, '#fffbc2', { sx: 1, sy: 1.5, sz: 5, x: 5, y: 4, glow: .6 }),
     part(G.pill, '#d0d8e0', { sx: 1, sy: 8, sz: 1, y: 9, x: 3 }),
     blob(6)));
   v3.board(W, H, .75);
@@ -48,7 +59,9 @@ function make(api) {
 
   return {
     reset() { v3.board(W, H, .75); score = 0; lives = 3; round = 0; t = 0; me = null; ready.reset(); ended = false; respawn = 0; newRound(); fx.clear(); stick.release(); keys.clear(); },
-    resize(w, h) { W = w; H = h; v3.board(W, H, .75); },
+    resize(w, h) {
+      if (cars) for (const k of cars) { k.x += (w - W) / 2; k.y += (h - H) / 2; }
+      W = w; H = h; v3.board(W, H, .75); },
     update(dt) {
       fx.update(dt); t += dt; if (ml > 0) ml -= dt;
       if (!ready.playing) return;
@@ -114,7 +127,7 @@ function make(api) {
       c.textAlign = 'left'; c.font = '700 10px Rubik, sans-serif'; c.fillStyle = '#fff';
       for (let i = 0; i < 3; i++) { c.fillStyle = i < lives ? COLS[0] : '#ffffff30'; c.fillRect(6 + i * 9, 6, 7, 7); }
       c.textAlign = 'center';
-      if (ml > 0) { c.font = '800 16px Rubik, sans-serif'; c.fillStyle = '#fff'; c.fillText(msg, W / 2, H * .3); }
+      if (ml > 0) { c.font = '800 16px Rubik, sans-serif'; c.lineWidth = 3; c.strokeStyle = '#102641'; c.strokeText(msg, W / 2, H * .3); c.fillStyle = '#fff'; c.fillText(msg, W / 2, H * .3); }
       if (!ready.playing) { c.fillStyle = '#000a'; c.fillRect(0, H - 22, W, 18); c.fillStyle = '#fff'; c.font = '600 9px Rubik, sans-serif'; c.fillText('Drag to drive. Ram the others off the table', W / 2, H - 10); }
     },
     down: (x, y, id) => { ready.go(); stick.down(x, y, id); },

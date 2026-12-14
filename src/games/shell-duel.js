@@ -3,6 +3,7 @@ const { sfx } = gs.sound;
 const { haptic } = gs.device;
 const { clamp, rnd } = gs.util;
 const { box } = gs.gfx;
+const { Feel } = gs.effects;
 const { View, G: GEO, part, grp, toon, THREE } = gs.toon;
 const { Group, Mesh, BufferGeometry, BufferAttribute } = THREE;
 
@@ -16,11 +17,12 @@ const WEAPONS = [
   { n: 'GRENADE', r: 14, dmg: 40, wind: 0, fuse: 3, bounce: true },
   { n: 'CLUSTER', r: 10, dmg: 22, wind: .5, fuse: 0, split: 4 },
 ];
-const G = 160, POWER = 190;
 let W = 240, H = 160;
 
 function make(api) {
-  let hgt, units, turn, phase, wind, weapon, shot, aim, timer, score, round, t, parts, msg, dead, aiPlan, walk, settleT, cam;
+  const KN = gs.tweak('Feel', { power: 190, gravity: 160, turnTime: 15 });
+  const feel = new Feel({ pixel: true });
+  let hgt, units, turn, phase, wind, weapon, shot, aim, timer, score, round, t, parts, msg, dead, aiPlan, walk, settleT, cam, hillDirty = true;
   const sea = () => H - 8;
   function genTerrain() {
     hgt = new Float32Array(W); const a = rnd(0, 6), b = rnd(0, 6), base = H * .62;
@@ -32,7 +34,7 @@ function make(api) {
   function land(v) {
     const n = Math.ceil(W / STEP) + 1, need = n * 18 * 3;
     if (!hill || hill.front.geometry.attributes.position.array.length < need) {
-      if (hill) { v.scene.remove(hill.front, hill.top); }
+      if (hill) { v.scene.remove(hill.front, hill.top); for (const m of [hill.front, hill.top]) { m.geometry.dispose(); m.material.dispose?.(); } }
       const mk = col => { const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(need), 3)); const m = new Mesh(g, toon(col)); m.frustumCulled = false; v.scene.add(m); return m; };
       hill = { front: mk('#8a6844'), top: mk('#58b048') };
     }
@@ -70,22 +72,22 @@ function make(api) {
     const xs = [W * .12, W * .3, W * .7, W * .88];
     xs.forEach((x, i) => { const tm = i < 2 ? 0 : 1; units.push({ team: tm, x: x + rnd(-8, 8), y: 0, vy: 0, hp: 100, dead: false, face: tm ? -1 : 1, name: tm ? ['RUSTY', 'MOSS'][i - 2] : ['SPUD', 'TATER'][i] }); });
     for (const u of units) u.y = ground(u.x);
-    turn = { team: 0, idx: [0, 0] }; wind = rnd(-1, 1); phase = 'aim'; timer = 25; weapon = 0; msg = { txt: `ROUND ${round}`, l: 1.2 }; cam = 0;
+    hillDirty = true; turn = { team: 0, idx: [0, 0] }; wind = rnd(-1, 1); phase = 'aim'; timer = KN.turnTime; weapon = 0; msg = { txt: `ROUND ${round}`, l: 1.2 }; cam = 0;
   }
   const active = () => { const team = units.filter(u => u.team === turn.team && !u.dead); return team[turn.idx[turn.team] % team.length]; };
   function blast(x, y, w) {
-    const r = w.r; for (let i = Math.max(0, Math.floor(x - r)); i <= Math.min(W - 1, Math.ceil(x + r)); i++) { const dy = Math.sqrt(Math.max(0, r * r - (i - x) * (i - x))); if (hgt[i] < y + dy) hgt[i] = Math.max(hgt[i], y + dy); }
-    for (let i = 0; i < 18; i++) parts.push({ x, y, vx: rnd(-80, 80), vy: rnd(-110, 10), l: .6, col: i % 2 ? '#f8a020' : '#806040' });
-    for (const u of units) { if (u.dead) continue; const d = Math.hypot(u.x - x, u.y - 5 - y); if (d < r * 1.8) { const k = 1 - d / (r * 1.8), dmg = Math.round(w.dmg * k); u.hp -= dmg; u.vy = -90 * k; u.vx = Math.sign(u.x - x || 1) * 70 * k; parts.push({ txt: `-${dmg}`, x: u.x, y: u.y - 16, l: 1, col: u.team ? '#f86060' : '#80c0ff' }); if (u.team === 1) { score += dmg; api.score(Math.floor(score / 10) + (round - 1) * 20); } } }
+    hillDirty = true; const r = w.r; for (let i = Math.max(0, Math.floor(x - r)); i <= Math.min(W - 1, Math.ceil(x + r)); i++) { const dy = Math.sqrt(Math.max(0, r * r - (i - x) * (i - x))); if (hgt[i] < y + dy) hgt[i] = Math.max(hgt[i], y + dy); }
+    feel.juice.burst(x, y, { n: 18, speed: 90, life: .6, size: 2, color: ['#f8a020', '#806040'] });
+    for (const u of units) { if (u.dead) continue; const d = Math.hypot(u.x - x, u.y - 5 - y); if (d < r * 1.8) { const k = 1 - d / (r * 1.8), dmg = Math.round(w.dmg * k); u.hp -= dmg; u.vy = -90 * k; u.vx = Math.sign(u.x - x || 1) * 70 * k; parts.push({ txt: `-${dmg}`, x: u.x, y: u.y - 16, l: 1, col: u.team ? '#f86060' : '#80c0ff' }); if (u.team === 1) { score += dmg; api.score(score); } } }
     haptic('heavy'); sfx(70, .4, 'sawtooth', .07, -30);
   }
   function fire(ang, pow) {
     const u = active(), w = WEAPONS[weapon];
-    shot = [{ x: u.x + Math.cos(ang) * 8, y: u.y - 6 + Math.sin(ang) * 8, vx: Math.cos(ang) * pow * POWER, vy: Math.sin(ang) * pow * POWER, w, fuse: w.fuse, t: 0 }];
+    shot = [{ x: u.x + Math.cos(ang) * 8, y: u.y - 6 + Math.sin(ang) * 8, vx: Math.cos(ang) * pow * KN.power, vy: Math.sin(ang) * pow * KN.power, w, fuse: w.fuse, t: 0 }];
     phase = 'fly'; u.face = Math.cos(ang) < 0 ? -1 : 1; sfx(300, .15, 'square', .05, 300); haptic('medium');
   }
   function stepShot(s, dt) {
-    s.t += dt; s.vx += wind * 40 * s.w.wind * dt; s.vy += G * dt;
+    s.t += dt; s.vx += wind * 40 * s.w.wind * dt; s.vy += KN.gravity * dt;
     const nx = s.x + s.vx * dt, ny = s.y + s.vy * dt;
     if (nx < -40 || nx > W + 40 || ny > H + 10) return 'gone';
     if (ny >= ground(nx) && nx >= 0 && nx < W) {
@@ -102,17 +104,17 @@ function make(api) {
   function nextTurn() {
     const alive = tm => units.some(u => u.team === tm && !u.dead);
     if (!alive(0)) { dead = .01; msg = { txt: 'YOUR SQUAD IS SPUD MASH', l: 9 }; haptic('error'); sfx(110, .8, 'square', .05, -40); return; }
-    if (!alive(1)) { round++; score += 200; api.score(Math.floor(score / 10) + (round - 1) * 20); haptic('success'); sfx(880, .5, 'square', .05, 500); newRound(); return; }
-    turn.idx[turn.team]++; turn.team = 1 - turn.team; wind = clamp(wind + rnd(-.5, .5), -1, 1); timer = 25; weapon = turn.team === 0 ? weapon : 0; aim = null;
+    if (!alive(1)) { round++; api.score(score); haptic('success'); sfx(880, .5, 'square', .05, 500); newRound(); return; }
+    turn.idx[turn.team]++; turn.team = 1 - turn.team; wind = clamp(wind + rnd(-.5, .5), -1, 1); timer = KN.turnTime; weapon = turn.team === 0 ? weapon : 0; aim = null;
     phase = turn.team === 0 ? 'aim' : 'ai'; aiPlan = null; msg = { txt: turn.team === 0 ? `${active().name}'S TURN` : 'ENEMY TURN', l: .9 };
   }
   function planAI() {
     const u = active(), foe = 1 - u.team, targets = units.filter(v => v.team === foe && !v.dead); let best = null;
     const err = Math.max(.05, .24 - round * .03);
-    for (let i = 0; i < 260; i++) {
+    for (let i = 0; i < 80; i++) {
       const wi = Math.random() < .7 ? 0 : Math.random() < .5 ? 1 : 2, w = WEAPONS[wi], ang = -Math.PI / 2 + rnd(-1.4, 1.4), pow = rnd(.35, 1);
-      let s = { x: u.x + Math.cos(ang) * 8, y: u.y - 6 + Math.sin(ang) * 8, vx: Math.cos(ang) * pow * POWER, vy: Math.sin(ang) * pow * POWER, w, t: 0 }, res = null;
-      for (let k = 0; k < 400 && !res; k++) { s.t += 1 / 30; s.vx += wind * 40 * w.wind / 30; s.vy += G / 30; s.x += s.vx / 30; s.y += s.vy / 30; if (s.x < -40 || s.x > W + 40 || s.y > H) res = 'gone'; else if (s.x >= 0 && s.x < W && s.y >= ground(s.x)) res = 'hit'; else if (w.fuse && s.t >= w.fuse) res = 'hit'; }
+      let s = { x: u.x + Math.cos(ang) * 8, y: u.y - 6 + Math.sin(ang) * 8, vx: Math.cos(ang) * pow * KN.power, vy: Math.sin(ang) * pow * KN.power, w, t: 0 }, res = null;
+      for (let k = 0; k < 200 && !res; k++) { s.t += 1 / 20; s.vx += wind * 40 * w.wind / 20; s.vy += KN.gravity / 20; s.x += s.vx / 20; s.y += s.vy / 20; if (s.x < -40 || s.x > W + 40 || s.y > H) res = 'gone'; else if (s.x >= 0 && s.x < W && s.y >= ground(s.x)) res = 'hit'; else if (w.fuse && s.t >= w.fuse) res = 'hit'; }
       if (res !== 'hit') continue;
       let val = 0; for (const v of units) { if (v.dead) continue; const d = Math.hypot(v.x - s.x, v.y - 5 - s.y); if (d < w.r * 1.8) val += (1 - d / (w.r * 1.8)) * w.dmg * (v.team === foe ? 1 : -1.3); }
       if (!best || val > best.val) best = { val, ang, pow, wi };
@@ -125,17 +127,17 @@ function make(api) {
     for (const u of units) {
       if (u.dead) continue; const gy = ground(u.x);
       if (u.vx) { u.x = clamp(u.x + u.vx * dt, 2, W - 2); u.vx *= Math.pow(.9, dt * 60); if (Math.abs(u.vx) < 2) u.vx = 0; else moving = true; }
-      if (u.y < gy || u.vy < 0) { u.vy += G * 1.6 * dt; u.y += u.vy * dt; moving = true; if (u.y >= ground(u.x) && u.vy > 0) { if (u.vy > 140) { const d = Math.round((u.vy - 140) / 6); u.hp -= d; parts.push({ txt: `-${d}`, x: u.x, y: u.y - 16, l: 1, col: '#f8f8f0' }); } u.y = ground(u.x); u.vy = 0; } }
+      if (u.y < gy || u.vy < 0) { u.vy += KN.gravity * 1.6 * dt; u.y += u.vy * dt; moving = true; if (u.y >= ground(u.x) && u.vy > 0) { if (u.vy > 140) { const d = Math.round((u.vy - 140) / 6); u.hp -= d; parts.push({ txt: `-${d}`, x: u.x, y: u.y - 16, l: 1, col: '#f8f8f0' }); } u.y = ground(u.x); u.vy = 0; } }
       else u.y = gy;
-      if (u.y > sea() || u.hp <= 0) { u.dead = true; u.hp = 0; for (let i = 0; i < 10; i++) parts.push({ x: u.x, y: Math.min(u.y, sea()), vx: rnd(-40, 40), vy: rnd(-80, -20), l: .6, col: u.team ? '#e05848' : '#4880e0' }); sfx(200, .3, 'square', .05, -100); }
+      if (u.y > sea() || u.hp <= 0) { u.dead = true; u.hp = 0; feel.juice.burst(u.x, Math.min(u.y, sea()), { n: 10, speed: 50, life: .6, size: 2, color: u.team ? '#e05848' : '#4880e0' }); sfx(200, .3, 'square', .05, -100); }
     }
     return moving;
   }
   const self = {
-    reset() { score = 0; round = 1; t = 0; parts = []; dead = 0; aim = null; walk = 0; newRound(); },
-    resize(w, h) { if (w === W && h === H) return; W = w; H = h; if (units) newRound(); },
+    reset() { view3d(); score = 0; round = 1; t = 0; parts = []; dead = 0; aim = null; walk = 0; feel.clear(); newRound(); },
+    resize(w, h) { if (w === W && h === H) return; const sx = w / W, sy = h / H, oh = hgt; W = w; H = h; if (oh) { const nh = new Float32Array(W); for (let x = 0; x < W; x++) nh[x] = oh[clamp(Math.round(x / sx), 0, oh.length - 1)] * sy; hgt = nh; } if (units) for (const u of units) { u.x *= sx; u.y = ground(u.x); } if (shot) for (const sh of shot) { sh.x *= sx; sh.y *= sy; } if (parts) for (const q of parts) { q.x *= sx; q.y *= sy; } hillDirty = true; if (v3) v3.side(W, H, 34, 0, H * .3); },
     update(dt) {
-      t += dt; for (const p of parts) { p.l -= dt; if (p.vx != null) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 220 * dt; } else p.y -= 14 * dt; } parts = parts.filter(p => p.l > 0);
+      t += dt; feel.update(dt); for (const p of parts) { p.l -= dt; if (p.vx != null) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 220 * dt; } else p.y -= 14 * dt; } parts = parts.filter(p => p.l > 0);
       if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
       if (dead) { dead += dt; if (dead > 1.8) api.over(); return; }
       if (phase === 'aim' || phase === 'ai') {
@@ -153,7 +155,7 @@ function make(api) {
       } else if (phase === 'settle') { settleT -= dt; const m = settle(dt); if (!m && settleT <= 0) nextTurn(); }
     },
     draw(c) {
-      const v = view3d(); v.frame(); land(v);
+      if (!v3) return; const v = v3; v.frame(); if (hillDirty) { land(v); hillDirty = false; }
       v.put('sea', v.sv(W / 2, sea() + 30, 0), { sx: W + 200 });
       for (let i = 0; i < 12; i++) v.put('wave', v.sv(((i * 29 + t * 10) % (W + 40)) - 20, sea() - .5, 10 - (i % 3) * 8));
       const cur = (phase === 'aim' || phase === 'ai') ? active() : null;
@@ -164,12 +166,14 @@ function make(api) {
       }
       if (shot) for (const sh of shot) v.put(sh.w.bounce ? 'nade' : 'shell', v.sv(sh.x, sh.y, 0), { s: sh.w.n === 'BIT' ? .6 : 1, rz: Math.atan2(-sh.vy, sh.vx) });
       v.render(c, W, H);
+      feel.begin(c);
       for (const u of units) { if (u.dead) continue; c.fillStyle = '#000a'; c.fillRect(u.x - 8, u.y - 22, 16, 4); c.fillStyle = u.team ? '#f86060' : '#80c0ff'; c.fillRect(u.x - 7, u.y - 21, 14 * Math.max(0, u.hp) / 100, 2); }
       // aim line
-      if (aim && cur) { const steps = 14; c.fillStyle = '#ffffffb0'; let x = cur.x, y = cur.y - 6, vx = Math.cos(aim.ang) * aim.pow * POWER, vy = Math.sin(aim.ang) * aim.pow * POWER; for (let i = 0; i < steps; i++) { for (let k = 0; k < 4; k++) { vx += wind * 40 * WEAPONS[weapon].wind / 60; vy += G / 60; x += vx / 60; y += vy / 60; } c.fillRect(x - 1, y - 1, 2, 2); } }
+      if (aim && cur) { const steps = 14; c.fillStyle = '#ffffffb0'; let x = cur.x, y = cur.y - 6, vx = Math.cos(aim.ang) * aim.pow * KN.power, vy = Math.sin(aim.ang) * aim.pow * KN.power; for (let i = 0; i < steps; i++) { for (let k = 0; k < 4; k++) { vx += wind * 40 * WEAPONS[weapon].wind / 60; vy += KN.gravity / 60; x += vx / 60; y += vy / 60; } c.fillRect(x - 1, y - 1, 2, 2); } }
       if (shot) for (const s of shot) { if (!s.w.bounce) { c.fillStyle = '#f8a02080'; c.fillRect(s.x - s.vx * .02 - 1, s.y - s.vy * .02 - 1, 2, 2); } else if (s.w.fuse) { c.fillStyle = '#f8f8f0'; c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(String(Math.ceil(s.w.fuse - s.t)), s.x, s.y - 5); } }
       c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'center';
       for (const p of parts) { if (p.txt) { c.fillStyle = '#000'; c.fillText(p.txt, p.x + 1, p.y + 1); c.fillStyle = p.col; c.fillText(p.txt, p.x, p.y); } else { c.fillStyle = p.col; c.fillRect(p.x, p.y, 2, 2); } }
+      feel.end(c, W, H);
       // HUD: wind, timer, weapon, walk buttons
       c.fillStyle = '#00000070'; c.fillRect(0, 0, W, 12);
       c.textAlign = 'left'; c.fillStyle = '#f8f8f0'; c.fillText(`${Math.ceil(timer)}`, 4, 9);
@@ -190,13 +194,13 @@ function make(api) {
     },
     move(x, y, p) { if (!p || !aim || !aim.drag || phase !== 'aim') return; const dx = aim.sx - x, dy = aim.sy - y, d = Math.hypot(dx, dy); aim.ang = Math.atan2(dy, dx); aim.pow = clamp(d / 70, 0, 1); },
     up() { walk = 0; if (aim && aim.drag && phase === 'aim') { if (aim.pow > .12) fire(aim.ang, aim.pow); aim = null; } },
-    key(k, d) { if (phase !== 'aim') return; if (k === 'ArrowLeft') walk = d ? -1 : 0; if (k === 'ArrowRight') walk = d ? 1 : 0; if (d && k === 'Tab') weapon = (weapon + 1) % 3; if (d && k === ' ') { const u = active(); fire(u.face > 0 ? -.8 : -Math.PI + .8, .75); } },
+    key(k, d) { if (phase !== 'aim') return; if (k === 'ArrowLeft') walk = d ? -1 : 0; if (k === 'ArrowRight') walk = d ? 1 : 0; if (d && k === 'Tab') weapon = (weapon + 1) % 3; },
   };
   return self;
 }
 
 export default {
-  id: 'shell-duel', title: 'Shell Duel', tag: 'Console · Artillery', retro: true, era: 'console', pal: 'berry', w: 240, h: 160, maxW: 360, maxH: 240, goal: 30,
-  hint: 'Your squad of battle spuds takes turns with the enemy. Hold the arrows to shuffle along, tap the weapon name to switch, then drag back like a slingshot and let go to fire. Rockets drift with the wind, grenades bounce for three seconds, clusters split. Blasts dig into the hills. Knock every enemy spud out to win the round.',
+  id: 'shell-duel', title: 'Shell Duel', tag: 'Console · Artillery', retro: true, era: 'console', pal: 'berry', w: 240, h: 160, maxW: 360, maxH: 240, goal: 30, music: 'tense',
+  hint: 'Drag back from your spud like a slingshot to fire, tapping the weapon to switch and holding arrows to shuffle.',
   make,
 };

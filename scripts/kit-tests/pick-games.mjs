@@ -43,7 +43,7 @@ for (const u of [new URL('../../src/gamescroll.js', import.meta.url), new URL('.
 // the sample
 {
   const all = pick(), app = pick('src/main.js'), city = pick('src/kit/city.js'), none = pick('src/gamescroll.d.ts');
-  assert.ok(all.length >= 20 && !all.includes('forge'), `the whole sample is 3 games a style, without Forge (${all.length})`);
+  assert.ok(all.length >= 20 && all.every(id => gameFiles().includes(id + '.js')), `the whole sample is drawn from current games (${all.length})`);
   assert.deepEqual(app, all, 'a change to the app plays the whole sample');
   assert.ok(city.length > 0 && city.length < all.length && city.includes('solis-bay') && !city.includes('pup-school'), `a city change plays the games that reach it (${city.join(' ')})`);
   assert.deepEqual(none, [], 'a change to the types alone plays no game');

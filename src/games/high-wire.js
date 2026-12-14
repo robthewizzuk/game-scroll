@@ -15,7 +15,7 @@ let H = 640, WY = 392, NY = 566;
 function layout(h) { H = h; WY = 392 + Math.round((h - 640) * .6); NY = h - 74; }
 
 function make(api) {
-  const feel = new Feel(), ready = new Ready();
+  const feel = new Feel(), ready = new Ready({ eat: false });
   const TW = gs.tweak('Feel', {
     limit: [.72, .3, 1.2, 'lean (radians) that drops her — lower is twitchier'],
     polePull: [3.6, 1, 6, 'how hard dipping the pole pulls her back'],
@@ -173,13 +173,13 @@ function make(api) {
       ready.draw(c, W, H, { text: 'Hold left or right to balance', y: WY - 222, color: '#fff2dc' });
     },
     down(x, y, id) {
-      if (ready.go()) return;
+      ready.go();
       const side = x < CX ? -1 : 1; held.set(id ?? 0, side); if (phase === 'walk') tap(side);
     },
     move(x, y, pr, id) { if (pr && held.has(id ?? 0)) held.set(id ?? 0, x < CX ? -1 : 1); },
     up(x, y, id) { held.delete(id ?? 0); },
     key(k, d) {
-      if (d && ready.go()) return;
+      if (d) ready.go();
       if (k === 'ArrowLeft' || k === 'ArrowRight') { const s = k === 'ArrowLeft' ? -1 : 1; if (d) { if (keys !== s) tap(s); keys = s; } else if (keys === s) keys = 0; }
     },
   };

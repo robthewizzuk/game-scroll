@@ -128,11 +128,21 @@ function makeHillGeometry() {
 function makeMountainLayer(pts, depth, zPos) {
   const s = new THREE.Shape();
   s.moveTo(pts[0][0], -2.2);
-  for (let i = 0; i < pts.length; i++) s.lineTo(pts[i][0], pts[i][1]);
+  // Break the straight sawtooth skyline into deterministic exposed ridgelines.
+  s.lineTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) {
+    const [x, y] = pts[i - 1], [x1, y1] = pts[i];
+    for (let j = 1; j <= 10; j++) {
+      const k = j / 10;
+      const jag = Math.sin(Math.PI * k) * (.25 * Math.sin(i * 5 + j * 1.43) + .11 * Math.cos(j * 4 + zPos));
+      s.lineTo(x + (x1 - x) * k, y + (y1 - y) * k + jag);
+    }
+  }
   s.lineTo(pts[pts.length - 1][0], -2.2);
   s.closePath();
-  const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 1 });
-  g.translate(0, 0, zPos);
+  // Only the camera-facing side is visible.
+  const g = new THREE.ShapeGeometry(s);
+  g.translate(0, 0, zPos + depth);
   return g;
 }
 
@@ -249,8 +259,8 @@ function buildEnvironment() {
   }
 
   // Two layered dusk mountain silhouettes for rich horizon depth
-  const midRidgeMat = pbr('#232542', { rough: 0.96 });
-  const farRidgeMat = pbr('#3b3256', { rough: 0.98 });
+  const midRidgeMat = pbr('#252c51', { rough: 0.96 });
+  const farRidgeMat = pbr('#755779', { rough: 0.98 });
   const midPeaks = [
     [-22, 8.2], [-16, 7.6], [-13.2, 9.5], [-10.6, 8.2], [-8.0, 10.7], [-5.6, 8.6],
     [-3.1, 11.2], [-0.8, 8.9], [1.6, 10.4], [4.2, 8.5], [6.8, 10.9],
@@ -262,6 +272,25 @@ function buildEnvironment() {
   ];
   hillGroup.add(new THREE.Mesh(makeMountainLayer(midPeaks, 1.4, -7.2), midRidgeMat));
   hillGroup.add(new THREE.Mesh(makeMountainLayer(farPeaks, 1.8, -13.5), farRidgeMat));
+  // One instanced stand of silhouetted conifers between the house and ridge.
+  const forest = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 6), pbr('#142739', { rough: 1 }), 180);
+  const pine = new THREE.Object3D();
+  for (let i = 0; i < 60; i++) {
+    const x = i * .34 - 10, h = 1.7 + Math.sin(i * 7.36) * .58;
+    const y = 3.6 + Math.cos(x * .55) * .8 - .16 * x;
+    for (let j = 0; j < 3; j++) {
+      const width = h * (.26 - j * .054);
+      pine.position.set(x, y + j * h * .22, -4.6 + Math.sin(i * 5) * .28);
+      pine.scale.set(width, h * .76, width); pine.updateMatrix();
+      forest.setMatrixAt(i * 3 + j, pine.matrix);
+    }
+  }
+  const foothills = [];
+  for (let i = 0; i <= 30; i++) {
+    const x = i * .68 - 10;
+    foothills.push([x, 3.55 + Math.cos(x * .55) * .8 - .16 * x]);
+  }
+  v.scene.add(forest, new THREE.Mesh(makeMountainLayer(foothills, .2, -4.95), forest.material));
   v.scene.add(hillGroup);
 
   // Quarry Pit: a stone bin on the rock shelf beside the cottage, its back against the cliff

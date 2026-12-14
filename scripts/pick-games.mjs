@@ -14,12 +14,8 @@ const N = +process.argv[2] || 3, dir = new URL('../src/games/', import.meta.url)
 // minute each). Measured on 2026-11-15: Long Shadow ~40 s a step, Parcel Dash ~25 s, most games 1 to 5 s, sweep
 // ~55 s a Console game.
 const ERA = { nextgen: 8, ar: 4, board: 4, console: 4 }, SWEPT = { console: 55 };
-// Games that take far longer than that, measured on GitHub's machines (2026-11-30, the last 30 play jobs): their
-// seconds for smoke, streamed and fold together. A game over SAMPLE_MAX is played when it changes, not as part of the
-// sample for shared code (Forge built its things for 3 to 8 minutes a step in software: 15 to 35 minutes a job alone).
-const MEASURED = { forge: 1100 }, SAMPLE_MAX = 600;
+const SAMPLE_MAX = 600;
 const weight = (id, edited = false) => {
-  if (MEASURED[id]) return MEASURED[id];
   const f = new URL(id + '.js', dir); if (!existsSync(f)) return 6;
   const src = readFileSync(f, 'utf8'), era = (src.match(/\bera:\s*'(\w+)'/) || [])[1];
   const step = (ERA[era] || 2) + src.length / 10000 + 10 * ['city', 'models', 'regions', 'outdoors'].filter(k => new RegExp(`\\bgs\\.${k}\\b`).test(src)).length;

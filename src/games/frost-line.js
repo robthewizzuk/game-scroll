@@ -10,7 +10,6 @@ const { Group, Mesh, InstancedMesh, Object3D, Vector3, PlaneGeometry, ConeGeomet
 // phone (or drag) to carve; straight lines are fastest, but trees and rocks are in the way. Hit a
 // kicker to launch, then swipe in the air for a trick: sideways spins, up flips. Land it for points
 // and a speed boost; land half-way round and you wipe out. Too slow and the avalanche takes you.
-let W = 300, H = 300;
 const SLOPE = .38, TILE = 160, WID = 70;
 // the mountain: one height function, so the leap-frogging tiles always line up
 const bump = (x, z) => Math.sin(x * .11 + z * .05) * 1.1 + Math.sin(x * .23 - z * .13) * .5 + Math.sin(z * .021) * 2.5 + Math.abs(x) ** 1.6 * .012;
@@ -36,21 +35,40 @@ function looks() {
 }
 function makeRider() {
   const m = looks(), g = new Group(), body = new Group(); g.add(body);
-  const board = new Mesh(rbox(.32, .05, 1.55, .025), m.board); board.position.y = .03; g.add(board);
-  const legs = new Mesh(new CapsuleGeometry(.14, .5, 4, 8), m.pants); legs.position.y = .45; body.add(legs);
-  const torso = new Mesh(new CapsuleGeometry(.22, .45, 6, 10), m.jacket); torso.position.y = 1.0; body.add(torso);
-  const head = new Mesh(new SphereGeometry(.16, 14, 10), m.helmet); head.position.y = 1.45; body.add(head);
-  const gog = new Mesh(rbox(.24, .07, .08, .03), m.goggle); gog.position.set(0, 1.45, .14); body.add(gog);
-  for (const s of [-1, 1]) { const arm = new Mesh(new CapsuleGeometry(.07, .45, 4, 6), m.jacket); arm.position.set(s * .32, 1.0, 0); arm.rotation.z = s * .9; body.add(arm); }
-  body.rotation.y = Math.PI / 2 * .8;   // stands sideways on the board
+  const board = new Mesh(rbox(.37, .064, 1.65, .032), m.board);
+  board.position.y = .04; g.add(board);
+  // Separate boots, knees and sleeves keep the crouched silhouette readable from behind.
+  const boot = rbox(.31, .16, .2, .04), limb = new CapsuleGeometry(.085, .23, 3, 7);
+  const glove = new SphereGeometry(.09, 8, 6), arms = [];
+  for (const side of [-1, 1]) {
+    const end = new Mesh(rbox(.34, .06, .2, .03), m.board);
+    end.position.set(0, .086, side * .87); end.rotation.x = -side * .46; g.add(end);
+    const foot = new Mesh(boot, m.pants); foot.position.set(.02, .145, .31 * side); foot.rotation.y = -.28 * side; g.add(foot);
+    const shin = new Mesh(limb, m.pants); shin.position.set(.09, .33, .3 * side); shin.rotation.z = -.36; g.add(shin);
+    const thigh = new Mesh(limb, m.pants); thigh.position.set(.03, .59, .21 * side);
+    thigh.rotation.set(-side * .54, 0, .73); g.add(thigh);
+    const arm = new Group(); body.add(arm); arm.position.set(side * .19, 1.14, 0);
+    const sleeve = new Mesh(limb, m.jacket); sleeve.position.y = -.14; arm.add(sleeve);
+    const hand = new Mesh(glove, m.pants); hand.position.y = -.36; arm.add(hand);
+    arms.push(arm);
+  }
+  const torso = new Mesh(rbox(.5, .61, .37, .14), m.jacket); torso.position.y = .95; body.add(torso);
+  const pack = new Mesh(rbox(.34, .43, .2, .075), m.pants); pack.position.set(0, 1, -.21); body.add(pack);
+  const strap = new Mesh(rbox(.35, .07, .22, .03), m.board); strap.position.copy(pack.position); body.add(strap);
+  const head = new Mesh(new SphereGeometry(.195, 14, 10), m.helmet); head.position.y = 1.4; body.add(head);
+  const band = new Mesh(new CylinderGeometry(.197, .19, .07, 14), m.pants); band.position.y = 1.4; body.add(band);
+  const gog = new Mesh(rbox(.31, .11, .12, .04), m.goggle); gog.rotation.y = -.88; head.add(gog);
+  gog.position.set(-.12, 0, .1);
+  body.rotation.y = 1.82;
   g.traverse(o => { if (o.isMesh) o.castShadow = true; });
-  g.userData = { body, board };
+  g.userData = { body, board, arms };
   return g;
 }
 
 function make(api) {
+  let W = 300, H = 300;
   want('motion');
-  let v, sunL, tiles, trees, rocks, ramps, flags, rider, snowFx, avFx, aval, built;
+  let peaks, v, sunL, tiles, trees, rocks, ramps, flags, rider, snowFx, avFx, aval, built;
   let x, z, y, vy, hd, speed, air, spin, flip, trick, avGap, avSpeed, stumble, score, t, msg, fingers, keys, steer, dist, lastZ, objs;
   const ready = new Ready({ eat: false, text: 'Tap to drop in' });      // the rider and the avalanche wait for the first touch
   const KN = gs.tweak('Feel', {
@@ -68,12 +86,28 @@ function make(api) {
     v = new HDView({ bg: '#8ab8e8', fog: .007, env: .4, sky: '#b8d8ff', ground: '#8090a8', amb: .45, fov: 66 });
     v.exposure = .8; v.bloom = .25;
     // bright snow through a camera: flare and dirt when the sun is in view, a little grain, the eye closing down on the white
-    v.film = { halation: .2, grain: 1.1, fringe: .012 }; v.flare = { strength: .4, threshold: .6, dirt: .3, tint: [1, .95, .88] }; v.autoExposure = { amount: .3, min: .85, max: 1.2, speed: .8 };
+    v.film = { halation: .15, grain: .45, fringe: .006 }; v.flare = { strength: .4, threshold: .6, dirt: .3, tint: [1, .95, .88] }; v.autoExposure = { amount: .3, min: .85, max: 1.2, speed: .8 };
     sunL = sun('#fff2e0', 2.2, 22, [-.5, .8, -.4]); v.scene.add(sunL, sunL.target); v.onTier(T => sunL.setTier(T));
     const m = looks();
     tiles = [0, 1].map(() => { const g = new PlaneGeometry(WID * 2, TILE, 70, 80); g.rotateX(-Math.PI / 2); const ms = new Mesh(g, m.snow); ms.receiveShadow = true; ms.frustumCulled = false; v.scene.add(ms); return ms; });
+    // Distant peaks follow the descent but stay fixed against the horizon.
+    peaks = new Group(); v.scene.add(peaks);
+    const ridge = new InstancedMesh(new ConeGeometry(1, 1, 6), m.rock, 24);
+    const snowline = new InstancedMesh(ridge.geometry, m.cap, 24);
+    for (let i = 0; i < 24; i++) {
+      const h = 52 + Math.sin(i * 5.15) * 13 + Math.cos(i * 2) * 10;
+      const radius = 25 + 10 * Math.sin(i * 3.9);
+      mx.rotation.y = i * 1.23;
+      mx.position.set((i - 11.5) * 13, h / 2 - 53, 96 + Math.cos(i * 3) * 13);
+      mx.scale.set(radius, h, radius); mx.updateMatrix(); ridge.setMatrixAt(i, mx.matrix);
+      mx.position.y += h * .32;
+      mx.scale.set(radius * .4, h * .38, radius * .4); mx.updateMatrix(); snowline.setMatrixAt(i, mx.matrix);
+    }
+    peaks.add(ridge, snowline);
     const N = 260;
-    trees = { g: new Group(), pine: new InstancedMesh(new ConeGeometry(1, 1, 8), m.pine, N), cap: new InstancedMesh(new ConeGeometry(1, 1, 8), m.cap, N), trunk: new InstancedMesh(new CylinderGeometry(.15, .2, 1, 6), m.trunk, N) };
+    trees = { g: new Group(), pine: new InstancedMesh(new THREE.LatheGeometry([
+      [0, -.5], [.95, -.5], [.48, -.21], [.81, -.27], [.36, .02], [.63, -.04], [.1, .42], [0, .5],
+    ].map(([radius, height]) => new THREE.Vector2(radius, height)), 8), m.pine, N), cap: new InstancedMesh(new ConeGeometry(1, 1, 8), m.cap, N), trunk: new InstancedMesh(new CylinderGeometry(.15, .2, 1, 6), m.trunk, N) };
     rocks = new InstancedMesh(new DodecahedronGeometry(1, 0), m.rock, 60);
     ramps = new InstancedMesh(new BoxGeometry(1, 1, 1), m.ramp, 20);
     flags = [new InstancedMesh(new BoxGeometry(.05, 1, .6), m.flag[0], 30), new InstancedMesh(new BoxGeometry(.05, 1, .6), m.flag[1], 30)];
@@ -103,7 +137,7 @@ function make(api) {
     const c = { tree: 0, rock: 0, ramp: 0, gate: 0 };
     for (const o of objs) {
       const gy = ground(o.x, o.z);
-      if (o.k === 'tree' && c.tree < 260) { const i = c.tree++; mx.rotation.set(0, 0, 0); mx.position.set(o.x, gy + o.s * .2, o.z); mx.scale.set(.25, o.s * .4, .25); mx.updateMatrix(); trees.trunk.setMatrixAt(i, mx.matrix); mx.position.y = gy + o.s * .85; mx.scale.set(o.s * .38, o.s * 1.1, o.s * .38); mx.updateMatrix(); trees.pine.setMatrixAt(i, mx.matrix); mx.position.y = gy + o.s * 1.2; mx.scale.set(o.s * .22, o.s * .45, o.s * .22); mx.updateMatrix(); trees.cap.setMatrixAt(i, mx.matrix); }
+      if (o.k === 'tree' && c.tree < 260) { const i = c.tree++; mx.rotation.set(0, 0, 0); mx.position.set(o.x, gy + o.s * .2, o.z); mx.scale.set(o.s * .3, o.s * .4, o.s * .3); mx.updateMatrix(); trees.trunk.setMatrixAt(i, mx.matrix); mx.position.y = gy + o.s * .85; mx.scale.set(o.s * .38, o.s * 1.1, o.s * .38); mx.updateMatrix(); trees.pine.setMatrixAt(i, mx.matrix); mx.position.y = gy + o.s * 1.2; mx.scale.set(o.s * .16, o.s * .46, o.s * .16); mx.updateMatrix(); trees.cap.setMatrixAt(i, mx.matrix); }
       else if (o.k === 'rock' && c.rock < 60) { mx.position.set(o.x, gy + o.s * .4, o.z); mx.rotation.set(o.x, o.z, 0); mx.scale.setScalar(o.s); mx.updateMatrix(); rocks.setMatrixAt(c.rock++, mx.matrix); }
       else if (o.k === 'ramp' && c.ramp < 20) { mx.position.set(o.x, gy + .3, o.z); mx.rotation.set(-.35 - Math.atan(SLOPE), 0, 0); mx.scale.set(4, .5, 4); mx.updateMatrix(); ramps.setMatrixAt(c.ramp++, mx.matrix); }
       else if (o.k === 'gate' && c.gate < 30) { const i = c.gate++; mx.rotation.set(0, 0, 0); for (const s of [0, 1]) { mx.position.set(o.x + (s ? 3 : -3), gy + .9, o.z); mx.scale.set(1, 1.8, 1); mx.updateMatrix(); flags[s].setMatrixAt(i, mx.matrix); } }
@@ -162,8 +196,8 @@ function make(api) {
     if (avGap < 14 && (t * (20 - avGap) | 0) !== ((t - dt) * (20 - avGap) | 0)) haptic(avGap < 7 ? 'heavy' : 'light');
     if (avGap <= 0) { haptic('error'); noise(1.4, { vol: .18, from: 600, to: 40 }); return api.over(); }
     // recycle terrain tiles + slope furniture
-    for (const tl2 of tiles) if (tl2.userData.z0 + TILE < z - 30) { const far = Math.max(...tiles.map(q => q.userData.z0)) + TILE; shapeTile(tl2, far); populate(far, far + TILE); }
-    if ((t * 4 | 0) !== ((t - dt) * 4 | 0)) writeObjs();
+    for (const tl2 of tiles) if (tl2.userData.z0 + TILE < z - 30) { const far = Math.max(...tiles.map(q => q.userData.z0)) + TILE; shapeTile(tl2, far); populate(far, far + TILE); writeObjs(); }
+
     // spray
     if (!air && speed > 8) snowFx.emit({ x: x - Math.cos(hd) * .3 * Math.sign(hd || 1), y: y + .1, z: z - .4, vx: -Math.sin(hd) * 2 + rnd(-1, 1), vy: rnd(.5, 2) + Math.abs(hd) * 3, vz: rnd(-1, 1), life: .7, size: rnd(.15, .35) + Math.abs(hd) * .3, grow: 2, col: [1, 1, 1.05], a: .6, drag: 2, grav: 3 });
     avFxStep(dt);
@@ -175,7 +209,16 @@ function make(api) {
   }
   function draw(c) {
     if (!built) return;
-    rider.position.set(x, y, z); rider.rotation.set(flip, hd + spin, -hd * .5 * (air ? 0 : 1)); rider.userData.body.rotation.x = stumble > 0 ? Math.sin(stumble * 9) * .5 : 0;
+    peaks.position.set(x * .6, -z * SLOPE, z);
+    const pitch = air ? 0 : Math.atan((ground(x, z - .6) - ground(x, z + .6)) / 1.2);
+    rider.position.set(x, y + .03, z);
+    rider.rotation.set(flip + pitch, hd + spin, air ? 0 : -hd * .35);
+    const { body, arms } = rider.userData;
+    body.rotation.x = stumble > 0 ? Math.sin(stumble * 9) * .5 : -.15 * hd;
+    body.rotation.z = (air ? -.24 : -.09) + Math.sin(t * 4) * .026;
+    const reach = air ? 1.43 : .84 + Math.abs(hd) * .42;
+    arms[0].rotation.z = -reach + hd * .27;
+    arms[1].rotation.z = reach + hd * .27;
     const az = z - avGap - 6; aval.position.set(0, ground(0, az) + 2, az);
     // camera: behind and above, looking down the slope
     const tx = x - Math.sin(hd) * 3, tz = z - 6.5; camPos.lerp(camTgt.set(tx, Math.max(y, ground(tx, tz)) + 3.3, tz), camPos.lengthSq() ? 1 - Math.pow(.85, fdt * 60) : 1);

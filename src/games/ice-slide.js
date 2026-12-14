@@ -11,7 +11,7 @@ const R = PAL.ice, W = 160, H = 160, N = 9, CS = 14, OX = (W - N * CS) / 2, OY =
 
 function make(api) {
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
-  const ready = new Ready({ eat: false });
+  const ready = new Ready({ eat: false, text: 'SWIPE TO SLIDE' });
   const K = gs.tweak('Feel', {
     startTime: [60, 20, 120, 'seconds on the clock at the start'],
     bonusTime: [12, 0, 30, 'seconds added per solve'],

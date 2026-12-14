@@ -13,7 +13,7 @@ const W = 360, H = 640;
 const RY = 190, PY = 566, LINE = 398;      // Bramble's feet, yours, and your bank's edge: tap above it to throw, drag below it to run
 const X0 = 36, X1 = 324, RX0 = 52, RX1 = 308;
 const BODY = 28, RBODY = 27;               // a pie landing nearer than this splats you (or Bramble)
-const STOCK = 3, REFILL = .8, MINE_T = .6, WIND = .4, FAKE = .5, RECOVER = .34, LIVES = 3, RUN = 300;
+const LIVES = 3;
 const THROWS = ['at', 'lead', 'left', 'right', 'lob', 'fake'];
 const sc = y => .86 + .14 * (y - RY) / (PY - RY);          // further up the field looks smaller
 const ell = (c, x, y, rx, ry, col) => { c.fillStyle = col; c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, 7); c.fill(); };
@@ -27,7 +27,17 @@ function pie(c, x, y, r) {
 function make(api) {
   let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
   const OFF = () => (SW - W) / 2;
-  const feel = new Feel(), ready = new Ready({ text: '' });
+  const K = gs.tweak('Feel', {
+    roundTime: [150, 60, 300, 'seconds before the sun sets and the duel ends'],
+    stock: [3, 1, 6, 'pies you can hold at once'],
+    refill: [.8, .2, 2, 'seconds to scoop another pie'],
+    mineT: [.6, .2, 1.5, 'seconds your pie is in the air'],
+    wind: [.4, .1, 1, 'seconds Bramble winds up'],
+    fake: [.5, 0, 1.5, 'extra wind-up on a fake throw'],
+    recover: [.34, 0, 1, 'seconds Bramble rests after a throw'],
+    run: [300, 100, 500, 'how fast you run along your bank'],
+  });
+  const feel = new Feel(), ready = new Ready({ eat: false });
   use('Bangers');
   let lastThrow = '';
   // Bramble: starts as the teacher (lead a runner, lob at someone standing still, trap someone at a wall)
@@ -40,7 +50,7 @@ function make(api) {
     rules: (s, a) => a === 'fake' && lastThrow === 'fake' ? 'at' : a,   // never two fakes running
   });
   let px, ppx, tx, vx, still, habit, rx, prx, rtx, rstate, rt, rlen, throwIn, sinceAct, pies, splats, stock, refill;
-  let score, lives, safe, t, glint, drip, hold, pending, wander, arm, keys, faceMud;
+  let score, lives, safe, t, glint, drip, hold, pending, wander, arm, keys, faceMud, clock, ended, skyGrad = null;
 
   const see = () => [clamp((px - W / 2) / 150, -1, 1), clamp(vx / 280, -1, 1), habit, clamp((rx - px) / 180, -1, 1), clamp(still / 1.5, 0, 1) * 2 - 1];
   const speedK = () => (1.12 - .2 * bramble.skill) * Math.max(.6, 1 - .022 * score);   // quicker as the duel goes on
@@ -49,7 +59,7 @@ function make(api) {
     bramble.act(see(), sinceAct); sinceAct = 0;
     pending = bramble.action; lastThrow = pending;
     glint = bramble.remembered ? 1 : 0;
-    rstate = 'wind'; rt = rlen = WIND + (pending === 'fake' ? FAKE : 0);
+    rstate = 'wind'; rt = rlen = K.wind + (pending === 'fake' ? K.fake : 0);
     if (glint) sounds.twinkle();
   }
   function launch(kind) {
@@ -66,7 +76,7 @@ function make(api) {
   function throwAt(x) {
     if (stock <= 0) { sounds.deny(); return; }
     stock--; arm = .3;
-    pies.push({ mine: true, x0: px + 22, y0: PY, x1: clamp(x, RX0 - 24, RX1 + 24), y1: RY, hand: 80, T: MINE_T, t: 0, pt: 0, h: 90 });
+    pies.push({ mine: true, x0: px + 22, y0: PY, x1: clamp(x, RX0 - 24, RX1 + 24), y1: RY, hand: 80, T: K.mineT, t: 0, pt: 0, h: 90 });
     sounds.swoosh();
   }
   function dodge(dt) {
@@ -101,16 +111,17 @@ function make(api) {
       lives--; safe = 1; drip = 1.6;
       bramble.feel(-.1); bramble.result(false);    // a splat isn't what it's after: the close call is
       feel.hurt(px, PY - 40); sounds.squish();
-      if (lives <= 0) { feel.lose(); api.over(); }
+      if (lives <= 0 && !ended) { ended = true; feel.lose(); api.over(); }
       return;
     }
+    if (m < 0) bramble.result(false);   // blocked by post-splat safety: still resolve this throw's learning
     bramble.feel(m < 0 ? 0 : m < 20 ? 1 : m < 55 ? .35 : -.4);
     if (m >= 0 && m < 20) { feel.juice.pop(px, PY - 96, 'Close!', { color: '#ffffff' }); feel.juice.shake(2); }
     sounds.plop();
   }
 
   function drawBramble(c, x, y) {
-    const s = sc(y), u = rstate === 'wind' ? 1 - rt / rlen : 0, fakeUp = pending === 'fake' && rlen - rt > WIND && rlen - rt < WIND + .14;
+    const s = sc(y), u = rstate === 'wind' ? 1 - rt / rlen : 0, fakeUp = pending === 'fake' && rlen - rt > K.wind && rlen - rt < K.wind + .14;
     c.save(); c.translate(x, y); c.scale(s, s);
     ell(c, 0, 2, 30, 8, '#00000030');
     // tail: grey and black rings, wagging
@@ -168,25 +179,27 @@ function make(api) {
     reset() {
       px = ppx = tx = W / 2; vx = 0; still = 0; habit = 0;
       rx = prx = rtx = W / 2; rstate = 'idle'; rt = 0; rlen = 1; throwIn = 1.5; sinceAct = 1;
-      pies = []; splats = []; stock = STOCK; refill = 0; score = 0; lives = LIVES; safe = 0; t = 0;
+      pies = []; splats = []; stock = K.stock; refill = 0; score = 0; lives = LIVES; safe = 0; t = 0; clock = K.roundTime; ended = false;
       lastThrow = ''; glint = 0; drip = 0; hold = null; pending = null; wander = 0; arm = 0; keys = { l: false, r: false }; faceMud = 0;
       feel.clear(); ready.reset();
     },
     update(dt) {
+      if (!(dt > 0) || ended) return;
       feel.update(dt); if (feel.frozen) return;
       ppx = px; prx = rx; for (const p of pies) p.pt = p.t;
       if (!ready.update(dt)) return;
       t += dt; sinceAct += dt; safe -= dt; arm -= dt;
+      clock -= dt; if (clock <= 0) { ended = true; api.over(); return; }   // sun set: score stands as the result
       drip = Math.max(0, drip - dt * .7); faceMud = Math.max(0, faceMud - dt * .6);
       // you
       if (keys.l !== keys.r) tx = keys.l ? X0 : X1;
-      const nx = px + clamp(tx - px, -RUN * dt, RUN * dt); vx = (nx - px) / dt; px = nx;
+      const nx = px + clamp(tx - px, -K.run * dt, K.run * dt); vx = (nx - px) / dt; px = nx;
       still = Math.abs(vx) < 20 ? still + dt : 0;
-      if (stock < STOCK) { refill += dt; if (refill >= REFILL) { stock++; refill = 0; } } else refill = 0;
+      if (stock < K.stock) { refill += dt; if (refill >= K.refill) { stock++; refill = 0; } } else refill = 0;
       // Bramble
       rt -= dt;
       if (rstate === 'idle') { throwIn -= dt; dodge(dt); if (throwIn <= 0) decide(); }
-      else if (rstate === 'wind') { if (rt <= 0) { launch(pending); rstate = 'recover'; rt = RECOVER; } }
+      else if (rstate === 'wind') { if (rt <= 0) { launch(pending); rstate = 'recover'; rt = K.recover; } }
       else if (rt <= 0) { rstate = 'idle'; throwIn = rnd(.9, 1.6) * speedK(); glint = 0; }
       // pies in the air, and the mud they leave
       for (const p of pies) { p.t += dt; if (p.t >= p.T) land(p); }
@@ -195,8 +208,9 @@ function make(api) {
       splats = splats.filter(m => m.life > 0);
     },
     draw(c) {
-      const g = c.createLinearGradient(0, 0, 0, 132); g.addColorStop(0, '#8fd0f5'); g.addColorStop(1, '#dff3ff');
-      c.fillStyle = g; c.fillRect(0, 0, SW, 132);
+      if (!skyGrad) { skyGrad = c.createLinearGradient(0, 0, 0, 132); skyGrad.addColorStop(0, '#8fd0f5'); skyGrad.addColorStop(1, '#dff3ff'); }
+      c.fillStyle = skyGrad; c.fillRect(0, 0, SW, 132);
+      ell(c, OFF() + W - 38, 24 + (1 - Math.max(0, clock) / K.roundTime) * 86, 17, 17, '#ffd23f');   // the sinking sun is the round clock
       feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       c.fillStyle = '#3f8a3a'; c.fillRect(-OFF(), 118, SW, 40);   // the banks run the width of the screen
       for (let i = -Math.ceil(OFF() / 40); i < 10 + Math.ceil(OFF() / 40); i++) ell(c, i * 40 + 10, 122, 26, 18, i % 2 ? '#3f8a3a' : '#4a9a42');   // the hedge
@@ -218,7 +232,7 @@ function make(api) {
       drawKid(c, mix(ppx, px), PY);
       feel.end(c, SW, H); c.save(); c.translate(OFF(), 0);
       // HUD at the bottom (the app's score badge is top centre): pies ready, splats left
-      for (let i = 0; i < STOCK; i++) { c.globalAlpha = i < stock ? 1 : .25; pie(c, 24 + i * 26, H - 22, 9); }
+      for (let i = 0; i < K.stock; i++) { c.globalAlpha = i < stock ? 1 : .25; pie(c, 24 + i * 26, H - 22, 9); }
       c.globalAlpha = 1;
       for (let i = 0; i < LIVES; i++) icon(c, 'hearts', W - 22 - i * 26, H - 22, 18, { color: i < lives ? '#ff5a6e' : '#00000030' });
       if (!ready.playing || ready.since < 1.5) {
@@ -231,13 +245,13 @@ function make(api) {
       c.restore();
     },
     down(x, y, id) { x -= OFF();
-      if (ready.go()) return;
-      if (y < LINE) throwAt(x); else { hold = id; tx = clamp(x, X0, X1); }
+      ready.go();
+      if (y < LINE) throwAt(x); else if (hold == null) { hold = id; tx = clamp(x, X0, X1); }
     },
     move(x, y, pressed, id) { x -= OFF(); if (pressed && id === hold) tx = clamp(x, X0, X1); },
     up(x, y, id) { if (id === hold) hold = null; },
     key(k, isDown) {
-      if (isDown && ready.go()) return;
+      if (isDown) ready.go();
       if (k === 'ArrowLeft' || k === 'a') { keys.l = isDown; if (!isDown) tx = px; }
       else if (k === 'ArrowRight' || k === 'd') { keys.r = isDown; if (!isDown) tx = px; }
       else if (isDown && (k === ' ' || k === 'ArrowUp' || k === 'w')) throwAt(rx);

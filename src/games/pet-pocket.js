@@ -7,41 +7,49 @@ const { C16 } = gs.palettes;
 const { text } = gs.pixel;
 const { haptic } = gs.device;
 const { sfx, notes } = gs.sound;
-const { clamp, rnd } = gs.util;
+const { clamp, rnd, flickTracker } = gs.util;
 
 let W = 160, H = 192;
 const TOOLS = ['FOOD', 'SOAP', 'BALL', 'LAMP'], NEEDS = ['food', 'clean', 'fun', 'rest'], NCOL = [C16[3], C16[7], C16[10], C16[9]];
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    decayFood: [2.2, .5, 6, .1, 'food decay per second'],
+    decayFun: [2.4, .5, 6, .1, 'fun decay per second'],
+    washPerPx: [.08, .01, .3, .01, 'clean gain per pixel rubbed'],
+  });
+  const tracker = flickTracker();
   const feel = new Feel({ pixel: true });
   const ready = new Ready({ eat: false });                              // needs only start dropping once the pet is touched
-  let pet, need, tool, ball, messes, dark, score, t, happy, rub, flick, bubbles, eat, gone;
+  let pet, need, tool, ball, messes, dark, score, t, happy, rub, rubDist, lastRub, flick, bubbles, eat, gone, wasLow;
   const floorY = () => H - 44;
 
-  function bump(k, v, x, y) { need[k] = clamp(need[k] + v, 0, 100); if (v > 0) feel.juice.pop(x, y, '+', { color: NCOL[NEEDS.indexOf(k)] }); }
+  function bump(k, v, x, y) { const before = need[k]; need[k] = clamp(need[k] + v, 0, 100); if (v > 0) feel.juice.pop(x, y, '+', { color: NCOL[NEEDS.indexOf(k)] }); if (wasLow && wasLow[k] && before < 60 && need[k] >= 60) { wasLow[k] = false; score++; api.score(score); feel.juice.pop(pet.x, pet.y - 26, '♥', { color: C16[10] }); sfx(1200, .06, 'sine', .03, 300); } }
 
   return {
     reset() {
       pet = { x: W / 2, y: floorY(), vx: 0, hop: 0, look: 1, blink: 2 };
       need = { food: 70, clean: 80, fun: 60, rest: 75 };
-      tool = 0; ball = null; messes = []; dark = false; score = 0; t = 0; happy = 0; rub = 0; flick = null; bubbles = []; eat = 0; gone = 0;
+      tool = 0; ball = null; messes = []; dark = false; score = 0; t = 0; happy = 0; rub = 0; rubDist = 0; lastRub = null; flick = null; bubbles = []; eat = 0; gone = 0; wasLow = { food: false, clean: false, fun: false, rest: false };
       feel.clear(); ready.reset();
     },
-    resize(w, h) { W = w; H = h; if (pet) pet.y = Math.min(pet.y, floorY()); },
+    resize(w, h) { W = w; H = h; if (pet) pet.y = floorY(); },
     fx(dt) { feel.update(dt); },
     update(dt) {
       feel.update(dt); if (!ready.update(dt) || feel.frozen) return;
       t += dt;
       if (gone) { gone += dt; pet.x += 60 * dt; if (gone > 2) api.over(); return; }
       const k = 1 + t / 70;   // needs fall faster as time goes on
-      need.food -= 2.2 * k * dt; need.fun -= (dark ? 3.4 : 2.4) * k * dt;
+      need.food -= K.decayFood * k * dt; need.fun -= (dark ? 3.4 : K.decayFun) * k * dt;
       need.rest += dark ? 9 * dt : -1.8 * k * dt; need.clean -= (.9 + messes.length * 1.6) * k * dt;
       if (dark && need.rest >= 100) need.fun -= 4 * dt;   // bored when it's wide awake in the dark
       for (const n of NEEDS) need[n] = clamp(need[n], 0, 100);
       const low = NEEDS.find(n => need[n] <= 0);
       if (low) { gone = .01; feel.lose(); feel.juice.pop(pet.x, pet.y - 30, low === 'rest' ? 'TOO TIRED' : low === 'food' ? 'HUNGRY!' : low === 'fun' ? 'BORED!' : 'TOO DIRTY', { color: C16[2] }); haptic('error'); return; }
-      // hearts while everything is above a third
-      if (NEEDS.every(n => need[n] > 33)) { happy += dt; if (happy >= 3) { happy = 0; score++; api.score(score); feel.juice.pop(pet.x, pet.y - 26, '♥', { color: C16[10] }); sfx(1200, .06, 'sine', .03, 300); } }
+      // hearts are earned by rescuing a low need (see bump), track which are low; also rest rescues
+      for (const n of NEEDS) { if (need[n] < 25) wasLow[n] = true; if (wasLow[n] && need[n] >= 60 && !dark) { /* bump handles active rescues */ } }
+      if (wasLow.rest && dark && need.rest >= 60) { wasLow.rest = false; score++; api.score(score); feel.juice.pop(pet.x, pet.y - 26, '♥', { color: C16[10] }); sfx(1200, .06, 'sine', .03, 300); }
+      if (wasLow.clean && need.clean >= 60) { wasLow.clean = false; score++; api.score(score); feel.juice.pop(pet.x, pet.y - 26, '♥', { color: C16[10] }); sfx(1200, .06, 'sine', .03, 300); }
       // full tummy makes a mess later
       if (need.food > 85 && Math.random() < dt * .25 && messes.length < 4) { messes.push({ x: clamp(pet.x + rnd(-30, 30), 10, W - 10) }); sfx(150, .15, 'square', .03, -40); }
       // pet behaviour: chase the ball, wander, sleep in the dark
@@ -97,14 +105,13 @@ function make(api) {
       // tool bar
       const by = H - 20, bw = W / 4;
       TOOLS.forEach((name, i) => { c.fillStyle = i === tool ? C16[4] : C16[14]; c.fillRect(Math.round(i * bw) + 2, by, Math.round(bw) - 4, 17); c.fillStyle = C16[0]; c.fillRect(Math.round(i * bw) + 2, by + 16, Math.round(bw) - 4, 1); text(c, name === 'LAMP' && dark ? 'WAKE' : name, Math.round(i * bw + bw / 2), by + 6, { color: C16[0], align: 'center' }); });
-      ready.draw(c, W, H, { text: 'TAP TO START', pixel: true, color: C16[0], y: 84 });
-      if (t < 4) text(c, ['TAP PET TO FEED', 'RUB PET TO WASH', 'FLICK THE BALL', 'TAP LAMP: NAP'][tool], W / 2, 70, { align: 'center', color: dark ? C16[1] : C16[0] });
+      if (t < 8) text(c, ['TAP PET TO FEED', 'RUB PET TO WASH', 'FLICK THE BALL', 'TAP LAMP: NAP'][tool], W / 2, 70, { align: 'center', color: dark ? C16[1] : C16[0] });
     },
     down(x, y) {
       ready.go();
       if (gone) return;
       if (y > H - 22) { const i = clamp(Math.floor(x / (W / 4)), 0, 3); if (i === 3) { dark = !dark; sfx(dark ? 300 : 600, .06, 'square', .03); haptic('tick'); tool = 3; } else { tool = i; sfx(800, .03, 'square', .02); } return; }
-      rub = 0;
+      rub = 0; rubDist = 0; lastRub = null;
       const onPet = Math.abs(x - pet.x) < 16 && Math.abs(y - (pet.y - 10)) < 16;
       if (dark && tool !== 3) { dark = false; }
       if (tool === 0 && onPet) {
@@ -112,17 +119,19 @@ function make(api) {
         bump('food', 18, pet.x, pet.y - 26); eat = .6; notes('C5 E5', { len: .05 }); haptic('light');
       }
       if (tool === 1) { const m = messes.find(m => Math.abs(m.x - x) < 10 && y > floorY() - 16); if (m) { messes = messes.filter(q => q !== m); bump('clean', 8, m.x, floorY() - 12); sfx(900, .05, 'sine', .03, 400); haptic('light'); } }
-      if (tool === 2) flick = { x, y, t: 0, sx: x, sy: y };
+      if (tool === 2) { flick = { x, y, t: 0, sx: x, sy: y }; tracker.start(x, y); }
     },
     move(x, y, p) {
       if (!p || gone) return;
       if (tool === 1 && Math.abs(x - pet.x) < 18 && Math.abs(y - (pet.y - 10)) < 18) {
-        rub += 1; if (rub % 3 === 0) { bubbles.push({ x: x + rnd(-4, 4), y, l: .8 }); need.clean = clamp(need.clean + 1.4, 0, 100); if (rub % 12 === 0) { haptic('tick'); sfx(1000 + Math.random() * 400, .03, 'sine', .02); } }
-      }
-      if (flick) { flick.vx = (x - flick.x) * 30; flick.vy = (y - flick.y) * 30; flick.x = x; flick.y = y; }
+        const d = lastRub ? Math.hypot(x - lastRub.x, y - lastRub.y) : 0; lastRub = { x, y }; rubDist += d; rub += d;
+        need.clean = clamp(need.clean + d * K.washPerPx, 0, 100);
+        if (rubDist > 18) { rubDist = 0; bubbles.push({ x: x + rnd(-4, 4), y, l: .8 }); haptic('tick'); sfx(1000 + Math.random() * 400, .03, 'sine', .02); }
+      } else lastRub = null;
+      if (flick) { tracker.add(x, y); flick.x = x; flick.y = y; }
     },
     up() {
-      if (flick && tool === 2) { ball = { x: flick.x, y: Math.min(flick.y, floorY() - 4), vx: clamp(flick.vx || 0, -300, 300), vy: clamp(flick.vy || -100, -400, 200), l: 5 }; sfx(500, .05, 'triangle', .03, 200); }
+      if (flick && tool === 2) { const v = tracker.velocity(); ball = { x: flick.x, y: Math.min(flick.y, floorY() - 4), vx: clamp(v.vx || 0, -300, 300), vy: clamp(v.vy || -100, -400, 200), l: 5 }; sfx(500, .05, 'triangle', .03, 200); }
       flick = null;
     },
   };
@@ -135,7 +144,7 @@ export default {
   tag: 'Color · Pet',
   retro: true, era: 'color', pal: 'lemon',
   w: 160, h: 192, maxW: 220, maxH: 240,
-  goal: 20,
-  hint: 'Feed, wash, play ball and put your pet down for naps. Keep all four needs up to earn hearts; let one run out and it leaves.',
+  goal: 20, music: 'happy',
+  hint: 'Feed, wash, play ball and nap your pet: rescue a low need back up high to earn a heart, but let one run out and it leaves.',
   make,
 };

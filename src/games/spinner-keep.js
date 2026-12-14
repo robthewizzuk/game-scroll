@@ -10,9 +10,14 @@ const { sfx, notes, bed } = gs.sound;
 const { clamp, rnd } = gs.util;
 
 const R = PAL.teal;
-let W = 160, H = 160;
 
 function make(api) {
+  let W = 160, H = 160;
+  const ready = new gs.rounds.Ready({ eat: false });
+  const K = gs.tweak('Feel', {
+    gain: [.35, .1, .6, 'spin added per unit of tangential travel'],
+    fillTime: [3, 1, 6, 'seconds inside the band to score'],
+  });
   const feel = new Feel({ pixel: true });
   let spin, ang, band, fill, out, score, lives, t, last, hum, bt;
   const MAX = 30;                        // rad/s at the top of the dial
@@ -26,10 +31,10 @@ function make(api) {
   }
 
   return {
-    reset() { spin = 0; ang = 0; score = 0; lives = 3; t = 0; out = 0; last = null; hum = null; newBand(); feel.clear(); },
+    reset() { ready.reset(); hum?.stop(); spin = 0; ang = 0; score = 0; lives = 3; t = 0; out = 0; last = null; hum = null; newBand(); feel.clear(); },
     resize(w, h) { W = w; H = h; },
     update(dt) {
-      feel.update(dt); if (feel.frozen) return;
+      feel.update(dt); if (feel.frozen || !ready.update(dt)) return;
       t += dt; bt += dt;
       if (!hum) hum = bed({ vol: 0, from: 200, filter: 'lowpass' });
       spin = Math.max(0, spin - (0.6 + spin * .06) * dt);
@@ -37,9 +42,9 @@ function make(api) {
       hum?.set({ vol: Math.min(.03, spin / 600), from: 120 + spin * 30 }, .1);
       // the band drifts once you're good at it
       band.lo += band.drift * dt; band.hi += band.drift * dt;
-      if (band.lo < .05 || band.hi > .97) band.drift *= -1;
+      if ((band.lo < .05 && band.drift < 0) || (band.hi > .97 && band.drift > 0)) band.drift *= -1;
       const v = spin / MAX, inBand = v >= band.lo && v <= band.hi;
-      if (inBand) { fill += dt / 3; out = 0; if (Math.random() < dt * 4) haptic('tick'); }
+      if (inBand) { fill += dt / K.fillTime; out = 0; if (Math.random() < dt * 4) haptic('tick'); }
       else if (bt > 1.5) { out += dt; fill = Math.max(0, fill - dt * .1); }
       if (fill >= 1) { score++; api.score(score); notes('C5 E5 G5', { len: .05 }); feel.coin(CX(), CY()); haptic('success'); newBand(); }
       if (out > 5) { lives--; out = 0; feel.hurt(CX(), CY()); haptic('error'); sfx(140, .25, 'square', .04); if (lives <= 0) { feel.lose(); return api.over(); } newBand(); }
@@ -70,19 +75,22 @@ function make(api) {
       if (out > 2 && Math.floor(t * 6) % 2) text(c, 'TOO ' + (spin / MAX < band.lo ? 'SLOW' : 'FAST'), W / 2, H - 32, { align: 'center', color: R[0] });
       text(c, `${score}`, 4, 3, { color: R[0] });
       for (let i = 0; i < lives; i++) { c.fillStyle = R[0]; c.fillRect(W - 8 - i * 6, 3, 4, 4); }
-      if (t < 5 && !score) text(c, 'FLICK ACROSS IT', W / 2, H - 32, { align: 'center', color: R[0] });
+      if (ready.waiting) ready.draw(c, W, H, { pixel: true, y: H - 32, color: R[0], text: 'FLICK TO START' });
+      else if (t < 5 && !score && out <= 2) text(c, 'FLICK ACROSS IT', W / 2, H - 32, { align: 'center', color: R[0] });
     },
-    down(x, y) { last = { x, y, t }; },
-    move(x, y, pr) {
-      if (!pr || !last) return;
+    down(x, y, id) { ready.go(); last = { x, y, id }; },
+    move(x, y, pr, id) {
+      if (!pr || !last || last.id !== id) return;
       // the push round the bearing: cross product of the finger's move with its offset from the middle
-      const dx = x - last.x, dy = y - last.y, rx = x - CX(), ry = y - CY(), d = Math.max(12, Math.hypot(rx, ry));
+      const dx = x - last.x, dy = y - last.y, rx = x - dx / 2 - CX(), ry = y - dy / 2 - CY(), d = Math.max(12, Math.hypot(rx, ry));
       const torque = (rx * dy - ry * dx) / d;
-      if (Math.abs(torque) > .5) { spin = clamp(spin + torque * .35, 0, MAX * 1.1); if (Math.random() < .3) sfx(300 + spin * 20, .02, 'triangle', .02); }
-      last = { x, y, t };
+      // Integrate signed travel, with no dead zone that discards short high-rate samples.
+      spin = clamp(spin + torque * K.gain, 0, MAX * 1.1);
+      if (Math.random() < Math.abs(torque) * .05) sfx(300 + spin * 20, .02, 'triangle', .02);
+      last.x = x; last.y = y;
     },
-    up() { last = null; },
-    key(k, d) { if (!d) return; if (k === 'ArrowRight' || k === 'ArrowUp') spin = clamp(spin + 2.5, 0, MAX * 1.1); if (k === 'ArrowLeft' || k === 'ArrowDown') spin = Math.max(0, spin - 2.5); },
+    up(x, y, id) { if (last?.id === id) last = null; },
+    key(k, d) { if (!d || !k.startsWith('Arrow')) return; ready.go(); if (k === 'ArrowRight' || k === 'ArrowUp') spin = clamp(spin + 2.5, 0, MAX * 1.1); if (k === 'ArrowLeft' || k === 'ArrowDown') spin = Math.max(0, spin - 2.5); },
   };
 }
 
@@ -94,6 +102,7 @@ export default {
   retro: true, pal: 'teal',
   w: 160, h: 160, maxW: 220, maxH: 240,
   goal: 12,
-  hint: 'Flick across the spinner to speed it up (flick the other way to brake). Keep the needle in the thick band to fill the bar. Too long outside costs a life.',
+  music: 'groovy',
+  hint: 'Flick clockwise to speed up or backwards to brake and keep the needle inside the thick band.',
   make,
 };

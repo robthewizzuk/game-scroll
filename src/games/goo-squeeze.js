@@ -25,7 +25,7 @@ function make(api) {
   const KEYS_DOWN = new Set();
   const flick = gs.util.flickTracker();
   const feel = new Feel();
-  const ready = new Ready({ text: 'TAP TO CLIMB' });
+  const ready = new Ready({ eat: false });
   const K = gs.tweak('Feel', {
     gravity: [220, 100, 450, 'jelly downward pull'],
     sludgeSpeed: [20, 10, 55, 'rising sludge speed'],
@@ -830,7 +830,7 @@ function make(api) {
       c.restore();
       feel.end(c, W, H);
 
-      ready.draw(c, W, H, { y: H * 0.42, color: '#d8ff99' });
+      ready.draw(c, W, H, { text: 'Drag the jelly up', y: H * 0.42, color: '#d8ff99' });
 
       // Bottom HUD bar (well outside api.scoreArea() at top)
       c.fillStyle = '#09111bcc';
@@ -855,7 +855,6 @@ function make(api) {
     },
 
     down(x, y, id) {
-      if (ready.go()) return;
       if (dead || activeGrab) return;
       const wx = x, wy = y + camY;
       const g = soft.grab(wx, wy, K.grabReach);
@@ -863,6 +862,7 @@ function make(api) {
         spawnMissRing(wx, wy);
         return;
       }
+      ready.go();
       activeGrab = g;
       pointerId = id;
       grabWX = wx;

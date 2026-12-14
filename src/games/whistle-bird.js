@@ -10,12 +10,13 @@ const { clamp, rnd } = gs.util;
 const { approach } = gs.juice;
 const { icon } = gs.icons;
 
-let W = 360, H = 640;
 
 function make(api) {
+  const K = gs.tweak('Feel', { speed: [120, 80, 180, 'starting flight speed'] });
+  let W = 360, H = 640;
   const ready = new Ready({ eat: false });   // the round starts on the first touch
   const feel = new Feel();
-  let mic, asked, bird, hedges, rings, cam, nextX, score, lives, t, finger, inv, lo, hi, heard, flap;
+  let mic, asked, attempt = 0, bird, hedges, rings, cam, nextX, score, lives, t, finger, inv, lo, hi, heard, flap;
   const TOP = 70, BOT = () => H - 70;
 
   function more() {
@@ -28,12 +29,11 @@ function make(api) {
   }
 
   return {
-    reset() { stopMic(); mic = null; asked = false; bird = { x: 80, y: H / 2, vy: 0 }; hedges = []; rings = []; cam = 0; nextX = 420; score = 0; lives = 3; t = 0; finger = null; inv = 0; lo = 52; hi = 76; heard = 0; flap = 0; ready.reset(); more(); feel.clear(); },
+    reset() { attempt++; stopMic(); mic = null; asked = false; bird = { x: 80, y: H / 2, vy: 0 }; hedges = []; rings = []; cam = 0; nextX = 420; score = 0; lives = 3; t = 0; finger = null; inv = 0; lo = 52; hi = 76; heard = 0; flap = 0; ready.reset(); more(); feel.clear(); },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
-      if (!asked) { asked = true; startMic().then(m => { mic = m; }); }
-      t += dt; inv = Math.max(0, inv - dt);
+      ready.update(dt); t += dt; inv = Math.max(0, inv - dt);
       // where the bird wants to be: your note, your finger, or gliding down
       let want = null;
       const p = mic && !finger ? mic.pitch() : null;
@@ -48,7 +48,7 @@ function make(api) {
       if (want != null) { bird.y = approach(bird.y, want, 380, dt); bird.vy = 0; flap += dt * 14; }
       else if (!heard) { bird.vy = Math.min(140, bird.vy + 200 * dt); bird.y += bird.vy * dt; flap += dt * 4; }
       bird.y = clamp(bird.y, TOP, BOT());
-      bird.x += (120 + Math.min(80, t * 2)) * dt; cam = bird.x - 80;
+      bird.x += (K.speed + Math.min(80, ready.since * 2)) * dt; cam = bird.x - 80;
       for (const h of hedges) {
         if (!h.passed && bird.x > h.x + h.w) { h.passed = true; score++; api.score(score); sfx(660, .05, 'triangle', .03); }
         if (!inv && bird.x + 12 > h.x && bird.x - 12 < h.x + h.w && Math.abs(bird.y - h.gy) > h.gap / 2 - 10) {
@@ -88,7 +88,13 @@ function make(api) {
       c.textAlign = 'left'; for (let i = 0; i < 3; i++) { c.fillStyle = i < lives ? '#ff006e' : '#ffffff70'; c.beginPath(); c.arc(22 + i * 22, H - 28, 7, 0, 7); c.fill(); }
       if (!ready.playing || t < 4) { c.textAlign = 'center'; c.fillStyle = '#3a0ca3'; c.font = '700 17px Rubik, sans-serif'; c.fillText(mic ? 'Hum low, whistle high!' : 'Hold and drag to fly', W / 2, H * .82); c.font = '500 14px Rubik, sans-serif'; c.fillText(mic ? 'Or hold and drag up and down' : 'Fly through the gaps', W / 2, H * .82 + 22); }
     },
-    down(x, y) { finger = clamp(y, TOP, BOT()); },
+    down(x, y) {
+      finger = clamp(y, TOP, BOT());
+      if (asked) return;
+      asked = true;
+      const round = attempt;
+      startMic().then(m => { if (round === attempt) mic = m; }).catch(() => { /* Drag still works. */ });
+    },
     move(x, y, pr) { if (pr && finger != null) finger = clamp(y, TOP, BOT()); },
     up() { finger = null; },
     key(k, d) { if (k === 'ArrowUp') finger = d ? TOP : null; if (k === 'ArrowDown') finger = d ? BOT() : null; },
@@ -103,6 +109,7 @@ export default {
   retro: false,
   w: 360, h: 640, maxW: 1400, maxH: 800,
   goal: 30,
-  hint: 'The bird flies at the height of your note: hum low, whistle high, go quiet to glide down. Or hold and drag. Fly through the hedge gaps.',
+  music: 'happy',
+  hint: 'Tap to enable sound input, then hum low, whistle high or drag to fly through the gaps.',
   make,
 };

@@ -7,7 +7,6 @@ const { Ready } = gs.rounds;
 
 // Tilt the phone to roll a marble through a fresh maze to the hole. Each maze adds time. No tilt sensor? Drag instead.
 const H = 640, C = 7, Rw = 11, CS = 46, OY = 92, BR = 11;
-let W = 360, OX = (W - C * CS) / 2;   // wide screens: the maze stays in the middle
 
 function maze() {
   const cells = Array.from({ length: C * Rw }, () => ({ n: 1, s: 1, e: 1, w: 1, v: 0 }));
@@ -22,21 +21,25 @@ function maze() {
 }
 
 function make(api) {
+  const K = gs.tweak('Feel', { acceleration: [1400, 700, 2000, 'marble acceleration'] });
+  let W = 360, OX = (W - C * CS) / 2;   // wide screens: the maze stays in the middle
   want('motion');
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
-  const ready = new Ready({ eat: false });                // the clock waits for the first touch
+  const ready = new Ready({ eat: false, text: 'Touch to start' });                // the clock waits for the first touch
+  const keys = new gs.controls.Keys();
   let m, ball, hole, time, score, t, drag, dead, lastWall;
   function next() { m = maze(); ball = { x: OX + CS / 2, y: OY + CS / 2, vx: 0, vy: 0 }; hole = { x: OX + (C - .5) * CS, y: OY + (Rw - .5) * CS }; }
   return {
     resize(w) { const dx = (w - W) / 2; W = w; OX = (W - C * CS) / 2; if (ball) { ball.x += dx; hole.x += dx; } },
-    reset() { calibrateTilt(); score = 0; time = 30; t = 0; drag = null; dead = 0; lastWall = 0; feel.clear(); ready.reset(); next(); },
+    reset() { calibrateTilt(); keys.clear(); score = 0; time = 30; t = 0; drag = null; dead = 0; lastWall = 0; feel.clear(); ready.reset(); next(); },
     update(dt) {
       feel.update(dt); if (!ready.update(dt)) return;
       t += dt; time -= dt; if (time <= 0) { time = 0; haptic('error'); sfx(140, .4, 'triangle', .05, -50); feel.juice.shake(6); return api.over(); }
-      const tl = tilt(); let ax = 0, ay = 0;
+      const tl = tilt(), axis = keys.axis(); let ax = 0, ay = 0;
       if (drag && drag.cur) { ax = clamp((drag.cur.x - drag.x) / 50, -1, 1); ay = clamp((drag.cur.y - drag.y) / 50, -1, 1); }
+      else if (axis.x || axis.y) { ax = axis.x; ay = axis.y; }
       else if (tl) { ax = tl.x; ay = tl.y; }
-      ball.vx = (ball.vx + ax * 1400 * dt) * Math.pow(.25, dt); ball.vy = (ball.vy + ay * 1400 * dt) * Math.pow(.25, dt);
+      ball.vx = (ball.vx + ax * K.acceleration * dt) * Math.pow(.25, dt); ball.vy = (ball.vy + ay * K.acceleration * dt) * Math.pow(.25, dt);
       const steps = 4;
       for (let s = 0; s < steps; s++) {
         ball.x += ball.vx * dt / steps; ball.y += ball.vy * dt / steps;
@@ -48,7 +51,11 @@ function make(api) {
         if (c.s && ball.y > T + CS - BR - 2) { ball.y = T + CS - BR - 2; hit = Math.abs(ball.vy); ball.vy = -Math.abs(ball.vy) * .3; }
         for (const px of [L, L + CS]) for (const py of [T, T + CS]) {   // corner posts
           const dx = ball.x - px, dy = ball.y - py, d = Math.hypot(dx, dy);
-          if (d < BR + 2 && d > 0) { ball.x = px + dx / d * (BR + 2); ball.y = py + dy / d * (BR + 2); }
+          if (d < BR + 2 && d > 0) {
+            const nx = dx / d, ny = dy / d, inward = Math.min(0, ball.vx * nx + ball.vy * ny);
+            ball.x = px + nx * (BR + 2); ball.y = py + ny * (BR + 2);
+            ball.vx -= 1.3 * inward * nx; ball.vy -= 1.3 * inward * ny;
+          }
         }
         if (hit > 120 && t - lastWall > .12) { lastWall = t; haptic(hit > 300 ? 'medium' : 'light'); sfx(160 + hit * .2, .03, 'triangle', .03); }
       }
@@ -76,14 +83,15 @@ function make(api) {
       if (!tilt()) { c.textAlign = 'right'; c.fillStyle = '#e9dcc099'; c.font = '500 12px Rubik, sans-serif'; c.fillText('drag to roll', W - OX, OY - 24); }
     },
     down(x, y) { ready.go(); drag = { x, y, cur: null }; },
-    key(k, d) { if (d) ready.go(); },
+    key(k, d) { keys.key(k, d); if (d) ready.go(); },
     move(x, y, p) { if (p && drag) drag.cur = { x, y }; },
     up() { drag = null; },
   };
 }
 
 export default {
-  id: 'tilt-maze', title: 'Tilt Maze', tag: 'Casual · Motion', retro: false, w: 360, h: H, maxW: 1400, goal: 3,
-  hint: 'Tilt your phone to roll the marble into the hole. No tilt sensor? Drag to roll.',
+  id: 'tilt-maze', title: 'Tilt Maze', tag: 'Casual · Motion', retro: false, w: 360, h: H, maxW: 1400, goal: 2,
+  music: 'calm',
+  hint: 'Tilt, drag or use the arrow keys to steer the marble to the hole before time runs out.',
   make,
 };

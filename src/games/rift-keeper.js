@@ -28,7 +28,7 @@ const DW = 1, DR = 1.4;
 // the box of world behind each doorway: width, height, depth
 const BW = 3, BH = 3, BD = 3.4;
 const R = 3.4;                              // doorways stand this far from where you start
-const SLOTS = [.45, -.45, 1.75, -1.75];     // their angles (0 = straight ahead at the start, + = left)
+const SLOTS = [.215, -.215, 1.75, -1.75];     // their angles (0 = straight ahead at the start, + = left)
 const GOLD_A = Math.PI;                     // the gold doorway opens behind you
 const GW = 5.4, GD = 5.2, GH = 3.4;         // the gold world is bigger: you go inside it
 const HOLD = 3, LIVES = 3, BONUS = 9;
@@ -63,7 +63,7 @@ function looks() {
     eye: pbr('#ffffff', { rough: .2 }), pupil: pbr('#141018', { rough: .2 }),
     starMat: pbr('#ffc21a', { glow: .7, glowCol: '#ffae00', metal: .5, rough: .25 }),
     G: {
-      ball: new SphereGeometry(1, 20, 14), cone: new ConeGeometry(1, 1, 10), cyl: new CylinderGeometry(1, 1, 1, 14), rock: new DodecahedronGeometry(1, 0),
+      ball: new SphereGeometry(1, 14, 10), cone: new ConeGeometry(1, 1, 10), cyl: new CylinderGeometry(1, 1, 1, 14), rock: new DodecahedronGeometry(1, 0),
       gem: new OctahedronGeometry(1, 0), cube: new BoxGeometry(1, 1, 1), cap: new SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2),
       arch: new TorusGeometry(DW / 2 + .08, .08, 8, 24, Math.PI), rune: new TorusGeometry(DW / 2, .018, 6, 32, Math.PI),
       pillar: rbox(.16, DR + .05, .2), side: new BoxGeometry(.03, DR, .03), step: rbox(1.4, .05, .36),
@@ -149,6 +149,14 @@ function buildDoor(gold) {
   for (const s of [-1, 1]) { const p = new Mesh(G.pillar, stone); p.position.set(s * (DW / 2 + .08), (DR + .05) / 2, .06); frame.add(p); const r = new Mesh(G.side, glow); r.position.set(s * DW / 2, DR / 2, .1); frame.add(r); }
   const a = new Mesh(G.arch, stone); a.position.set(0, DR, .06); const rn = new Mesh(G.rune, glow); rn.position.set(0, DR, .1);
   const step = new Mesh(G.step, stone); step.position.set(0, .025, .14);
+  // Faceted keystone, inset jewel and heavy feet make each arch readable from the side.
+  frame.add(P(G.rock, L.goldStone, .14, .17, .105, 0, DR + .56, .12),
+    P(G.gem, glow, .062, .098, .047, 0, DR + .56, .21));
+  for (const side of [-1, 1]) {
+    const x = side * (DW / 2 + .08);
+    frame.add(P(G.cube, L.goldStone, .215, .085, .245, x, DR, .066),
+      P(G.cube, stone, .23, .21, .28, x, .12, .074));
+  }
   frame.add(a, rn, step); frame.traverse(o => { o.castShadow = true; });
   const skinM = new MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: .12, blending: AdditiveBlending, depthWrite: false, side: DoubleSide });
   const skin = new Mesh(G.skin, skinM); skin.position.z = .02;
@@ -174,9 +182,10 @@ function buildCritter(w) {
 
 function make(api) {
   want('motion');                     // iPhones ask for motion access on the Play tap
+  const K = gs.tweak('Feel', { spawnGap: [4, 1, 10, 'seconds between critters at the start'], spawnFloor: [1.4, .4, 5, 'fastest spawn gap'], critterSpd: [.3, .05, 1, 'critter drift speed'], critterRamp: [.0035, 0, .02, 'extra critter speed per second played'], swapFirst: [26, 5, 120, 'seconds before worlds first swap doors'], goldFirst: [30, 5, 120, 'seconds before the first gold door'] });
   const juice = new Juice();
-  let v, fx, worlds, gw, doors, gold, pool;
-  let critters, held, sel, score, lives, t, spawnT, combo, comboT, swapT, swapping, goldT, bonus, stars, note, hurt, firstThrow;
+  let v, fx, worlds, gw, doors, gold, pool, allWorlds, hurtG, hurtGW = 0, hurtGH = 0;
+  let critters, held, sel, score, lives, t, spawnT, combo, comboT, swapT, swapping, goldT, bonus, stars, note, hurt, firstThrow, caught1;
   const g = new Gestures({ tap: (x, y) => tapAt(x, y), drag: (x, y, dx, dy) => v?.drag(-dx, -dy) });
   const tmp = new Vector3(), tmp2 = new Vector3(), tmp3 = new Vector3();
   const _open = [], _iter = [], _items = [], _itemPool = [];
@@ -188,13 +197,16 @@ function make(api) {
     // don't punch holes in its walls (with the camera the room is hidden and the boxes show the picture)
     v.room?.traverse(o => { o.renderOrder = -20; });
     worlds = WORLDS.map((w, i) => buildWorld(w, i, BW, BH, BD));
-    gw = buildWorld(GOLD, 9, GW, GH, GD);
+    gw = buildWorld(GOLD, 9, GW, GH, GD); allWorlds = [...worlds, gw];
     doors = SLOTS.map(a => { const d = buildDoor(false); d.a = a; d.home = new Vector3(-Math.sin(a) * R, FLOOR, -Math.cos(a) * R); d.g.rotation.y = a; v.scene.add(d.g); return d; });
     gold = buildDoor(true); gold.a = GOLD_A; gold.home = new Vector3(-Math.sin(GOLD_A) * R, FLOOR, -Math.cos(GOLD_A) * R); gold.g.rotation.y = GOLD_A; gold.holder.add(gw); v.scene.add(gold.g);
     gold.glow.color.set('#ffd24a'); gold.glow.emissive.set('#ffd24a');
     pool = WORLDS.map(() => []);
-    const sw = new Mesh(looks().G.star, looks().starMat); sw.scale.setScalar(0); sw.frustumCulled = false; v.scene.add(sw);
-    for (let w = 0; w < 4; w++) { const cw = buildCritter(w); cw.scale.setScalar(0); cw.frustumCulled = false; v.scene.add(cw); }
+    const sw = new Mesh(looks().G.star, looks().starMat); sw.visible = false; v.scene.add(sw);
+    // Precompile the actual first four actors instead of permanent zero-scale duplicates.
+    for (let w = 0; w < 4; w++) {
+      const cw = buildCritter(w); cw.visible = false; v.scene.add(cw); pool[w].push(cw);
+    }
   }
   const say = (text, col = '#fff') => { note = { text, col, t: 1.6 }; };
   const eye = () => v.eyePos;
@@ -217,16 +229,17 @@ function make(api) {
     return k < 20 && Math.abs(lx) < DW / 2 + .15 && ly > -.1 && ly < DR + DW / 2 + .15;   // a little help round the edge
   }
 
-  function critterMesh(w) { const free = pool[w].find(m => !m.parent); if (free) return free; const m = buildCritter(w); pool[w].push(m); return m; }
+  function critterMesh(w) { const free = pool[w].find(m => !m.parent || !m.visible); if (free) return free; const m = buildCritter(w); pool[w].push(m); return m; }
   function spawn() {
     const list = doors.filter(opened); if (!list.length) return;
     // prefer a doorway you're not looking at, so you have to turn, but not every time
-    list.sort((a, b) => v.offAim(doorCentre(b, tmp3)) - v.offAim(doorCentre(a, tmp3)) + rnd(-.8, .8));
+    for (const d of list) d.priority = v.offAim(doorCentre(d, tmp3)) + rnd(-.4, .4);
+    list.sort((a, b) => b.priority - a.priority);
     const d = list[0], m = critterMesh(d.world);
     const p = d.g.localToWorld(new Vector3(rnd(-.2, .2), 1, -1.3));
     m.position.copy(p); m.visible = true; m.scale.setScalar(1); v.scene.add(m);
     const out = new Vector3(Math.sin(d.a), 0, Math.cos(d.a));
-    critters.push({ w: d.world, m, p, vel: out.multiplyScalar(.9), st: 'out', t: 0, ph: rnd(0, 6), sp: Math.min(.75, .3 + t * .0035) * rnd(.85, 1.15), door: null });
+    critters.push({ w: d.world, m, p, vel: out.multiplyScalar(.9), st: 'out', t: 0, ph: rnd(0, 6), sp: Math.min(.75, K.critterSpd + t * K.critterRamp) * rnd(.85, 1.15), door: null });
   }
   function drop(c) { v.scene.remove(c.m); critters.splice(critters.indexOf(c), 1); }
   function burst(p, col, n = 30, sp = 1.6) { for (let i = 0; i < n; i++) fx.emit({ x: p.x, y: p.y, z: p.z, vx: rnd(-sp, sp), vy: rnd(-sp * .6, sp * 1.2), vz: rnd(-sp, sp), life: rnd(.4, .8), size: rnd(.025, .05), col, drag: 2, grav: 1.5 }); }
@@ -334,24 +347,24 @@ function make(api) {
   return {
     reset() {
       if (!v) setup();
-      v.off(); v.recenter();
+      v.off(); v.recenter(); if (!v.sensor) v.pitch = -.16;
       for (const c of critters || []) v.scene.remove(c.m);
       for (const s of stars || []) gold.g.remove(s.m);
       fx.clear(); juice.clear(); g.release();
-      critters = []; held = []; sel = 0; score = 0; lives = LIVES; t = 0; spawnT = 1.2; combo = 0; comboT = 0;
-      swapT = 26; swapping = null; goldT = 30; bonus = null; stars = []; note = null; hurt = 0; firstThrow = true;
+      critters = []; held = []; sel = 0; score = 0; lives = LIVES; t = 0; spawnT = 1.2; combo = 0; comboT = 0; caught1 = false;
+      swapT = K.swapFirst; swapping = null; goldT = K.goldFirst; bonus = null; stars = []; note = null; hurt = 0; firstThrow = true;
       // shuffle which world is behind which doorway
       const order = shuffle([0, 1, 2, 3]);
       doors.forEach((d, i) => { setWorld(d, order[i]); d.open = 0; d.opening = false; d.g.visible = false; d.g.position.copy(d.home); d.g.scale.y = .01; });
       openDoor(doors[0]); openDoor(doors[1]);
-      gold.g.visible = false; gold.state = null; gold.open = 0; gold.g.position.copy(gold.home);
+      gold.g.visible = false; gold.state = null; gold.open = 0; gold.g.position.copy(gold.home); gold.g.scale.z = SQ; gold.g.scale.y = .01;   // a mid-dive reset must not park stretched scale on the hidden door
     },
     resize(w, h) { W = w; H = h; },
     update(dt) {
       v.live(); if (v.calibrating) return;      // floor calibration open: pause
       juice.update(dt); fx.update(dt);
       t += dt; comboT -= dt; hurt = Math.max(0, hurt - dt * 1.5); if (note) { note.t -= dt; if (note.t <= 0) note = null; }
-      for (const w of [...worlds, gw]) for (const b of w.userData.bob) b.position.y = b.userData.y0 + Math.sin(t * 1.2 + b.position.x * 3) * .08;
+      for (const w of allWorlds) for (const b of w.userData.bob) b.position.y = b.userData.y0 + Math.sin(t * 1.2 + b.position.x * 3) * .08;
       goldUpdate(dt);
       if (bonus || gold.state === 'dive' || gold.state === 'out') return;   // the room waits while you're in the gold world
       // doorways open (grow up from the floor), more of them as you score
@@ -379,7 +392,7 @@ function make(api) {
       // new critters
       spawnT -= dt;
       let free = 0; for (let i = 0; i < critters.length; i++) if (critters[i].st === 'free' || critters[i].st === 'out') free++;
-      if (spawnT <= 0 && free < Math.min(7, 2 + Math.floor(score / 4))) { spawn(); spawnT = Math.max(1.4, 4 - t * .022) * rnd(.8, 1.2); }
+      if (spawnT <= 0 && free < Math.min(7, 2 + Math.floor(score / 4)) && (caught1 || (critters.length === 0 && !held.length))) { spawn(); spawnT = Math.max(K.spawnFloor, K.spawnGap - t * .022) * rnd(.8, 1.2); }   // opening: one critter until the first catch
       const E = eye();
       _iter.length = 0; for (let i = 0; i < critters.length; i++) _iter.push(critters[i]);
       for (let i = 0; i < _iter.length; i++) {
@@ -391,7 +404,16 @@ function make(api) {
         } else if (c.st === 'free') {   // drift towards you, bobbing and weaving
           const to = tmp.set(E.x - c.p.x, E.y - .3 + Math.sin(c.ph * 2) * .15 - c.p.y, E.z - c.p.z), d = to.length();
           to.normalize();
-          c.p.x += (to.x * c.sp + Math.cos(c.ph * 1.3) * .25 * -to.z) * dt; c.p.z += (to.z * c.sp + Math.cos(c.ph * 1.3) * .25 * to.x) * dt; c.p.y += to.y * Math.max(c.sp, .5) * dt;
+          // Ember darts, Frost glides, Bloom bobs and Dream circles. Give neighbours space.
+          const pace = c.sp * (c.w === 0 ? 1 + .33 * Math.sin(c.ph * 4) : 1);
+          let side = Math.cos(c.ph * 1.3) * (c.w === 1 ? .08 : c.w === 3 ? .36 : .2);
+          for (const other of critters) {
+            if (other === c || other.st !== 'free' || other.p.distanceToSquared(c.p) > .25) continue;
+            side += Math.sign((other.p.x - c.p.x) * to.z - (other.p.z - c.p.z) * to.x) * .25;
+          }
+          c.p.x += (to.x * pace - to.z * side) * dt;
+          c.p.z += (to.z * pace + to.x * side) * dt;
+          c.p.y += (to.y * Math.max(c.sp, .5) + (c.w === 2 ? .18 * Math.sin(c.ph * 4) : 0)) * dt;
           if (d < .55) {               // bump!
             lives--; hurt = 1; combo = 0; haptic('error'); sfx(90, .35, 'sawtooth', .07, -40);
             burst(c.p, rgb(WORLDS[c.w].col), 24); drop(c); say(lives > 1 ? 'BUMP!' : lives === 1 ? 'LAST CHANCE!' : 'OUCH!', '#ff8a9a');
@@ -401,7 +423,7 @@ function make(api) {
         } else if (c.st === 'catch') {  // whoosh into your hands
           c.p.lerp(tmp.copy(E).add(tmp2.set(0, -.25, 0)), Math.min(1, dt * 12));
           c.m.scale.setScalar(Math.max(.2, 1 - c.t * 3));
-          if (c.t > .25) { held.push(c.w); sel = held.length - 1; c.m.scale.setScalar(1); drop(c); continue; }
+          if (c.t > .25) { held.push(c.w); sel = held.length - 1; caught1 = true; c.m.scale.setScalar(1); drop(c); continue; }
         } else if (c.st === 'fly') {    // thrown: an arc, maybe through a doorway
           c.prev.copy(c.p); c.vel.y -= 2.2 * dt; c.p.addScaledVector(c.vel, dt); c.m.rotation.x += dt * 9;
           let done = false;
@@ -487,7 +509,7 @@ function make(api) {
       }
       if (note) { c.textAlign = 'center'; c.font = '800 17px Rubik, sans-serif'; c.globalAlpha = Math.min(1, note.t * 2); c.lineWidth = 4; c.strokeStyle = '#000b'; c.strokeText(note.text, W / 2, H * .28, W - 20); c.fillStyle = note.col; c.fillText(note.text, W / 2, H * .28, W - 20); c.globalAlpha = 1; }
       c.restore();
-      if (hurt > 0) { const gr = c.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .3, W / 2, H / 2, Math.max(W, H) * .7); gr.addColorStop(0, '#ff000000'); gr.addColorStop(1, `rgba(255,30,60,${hurt * .55})`); c.fillStyle = gr; c.fillRect(0, 0, W, H); }
+      if (hurt > 0) { if (!hurtG || hurtGW !== W || hurtGH !== H) { hurtGW = W; hurtGH = H; hurtG = c.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .3, W / 2, H / 2, Math.max(W, H) * .7); hurtG.addColorStop(0, '#ff000000'); hurtG.addColorStop(1, 'rgba(255,30,60,.55)'); } c.save(); c.globalAlpha = hurt; c.fillStyle = hurtG; c.fillRect(0, 0, W, H); c.restore(); }
       arNote(c, v, W, H);
     },
     down(x, y, id) { if (!v || v.input?.('down', x, y, id)) return; g.down(x, y, id); },
@@ -503,8 +525,8 @@ export default {
   tag: 'AR · Arcade',
   retro: true, era: 'ar', pal: 'grape',
   w: 300, h: 460, maxW: 600, maxH: 680,
-  goal: 25,
-  hint: 'Doorways to other worlds open round your room and lost critters tumble out. Tap a critter to catch it, then tap the doorway of its world to throw it home before it bumps into you. Peek through: the worlds swap doors! Gold door? Dive in for stars. No camera? Drag to look around.',
+  goal: 18, music: 'mystery',
+  hint: 'Tap a lost critter to catch it, then tap its world\'s doorway to throw it home before it bumps you.',
   creator: 'Claude',
   traits: ['theme:fantasy'],
   make,

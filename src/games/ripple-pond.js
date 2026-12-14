@@ -10,13 +10,19 @@ const { rnd, clamp } = gs.util;
 
 // fluid height: the weir stays at the bottom, and the current and the nest's spot scale with the pond's
 // length (span: spawn line to weir), so a duckling takes the same time to reach the weir at every height.
-const W = 360, BANK = 26, REACH = 230, PUSH = 240, SPAN0 = 596;
+const W = 360, BANK = 26, SPAN0 = 596;
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    push: [240, 80, 480, 'how hard a ripple shoves a duckling'],
+    reach: [230, 100, 400, 'how far a ripple ring travels'],
+    current: [18, 5, 50, 'current speed on level 1 (it rises each level)'],
+  });
+  let grad = null, gradH = 0;
   let SW = 360;   // this card's screen width (per card: a game made without resize, like the checks' bots, stays 360); the 360-wide layout (W) is drawn in the middle
   const OFF = () => (SW - W) / 2;
   const feel = new Feel({ sound: false });
-  const ready = new Ready();
+  const ready = new Ready({ eat: false });
   let H = 640, WEIR = H - 64;
   const k = () => (WEIR + 20) / SPAN0, flow = () => cur * k();
   let things, rings, nest, level, lives, score, toSpawn, spawnT, cur, t, streaks, cool, msg, msgT;
@@ -27,7 +33,7 @@ function make(api) {
     things.push(o); return o;
   }
   function startLevel() {
-    cur = Math.min(62, 18 + level * 5);
+    cur = Math.min(62, K.current + level * 5);
     toSpawn = Math.min(8, 2 + level); spawnT = .5;
     things = things.filter(o => o.kind === 'duck');
     nest = { x: rnd(80, W - 80), y: -20 + (rnd(170, 360) + 20) * k(), r: 32, pulse: 0 };
@@ -50,12 +56,15 @@ function make(api) {
       things = []; rings = []; level = 1; lives = 3; score = 0; t = 0; cool = 0; msg = ''; msgT = 0;
       streaks = Array.from({ length: 26 }, () => ({ x: rnd(BANK + 6, W - BANK - 6), y: rnd(0, H), l: rnd(10, 26) }));
       feel.clear(); ready.reset(); startLevel();
+      // The first ripple already has a duckling to guide.
+      add('duck', nest.x < W / 2 ? W - 88 : 88, 96).vy = flow();
+      toSpawn--; spawnT = 3.2;
     },
     resize(w, h) { SW = w;
       const old = WEIR + 20;
       H = h; WEIR = H - 64;
       const f = (WEIR + 20) / old, sy = y => -20 + (y + 20) * f;   // stretch the pond, keep everything where it was
-      for (const o of [...(things || []), ...(streaks || [])]) o.y = sy(o.y);
+      for (const o of [...(things || []), ...(streaks || []), ...(rings || [])]) o.y = sy(o.y);
       if (nest) nest.y = sy(nest.y);
     },
     update(dt) {
@@ -74,11 +83,11 @@ function make(api) {
           if (d > g.r) continue;
           g.hit.add(o);
           if (d < 4) continue;   // right under the tap: the water just heaves, no push
-          const k = PUSH * clamp(1 - d / REACH, 0, 1) * (d < o.r ? d / o.r : 1) * (o.kind === 'duck' ? 1 : .8);
+          const k = K.push * clamp(1 - d / K.reach, 0, 1) * (d < o.r ? d / o.r : 1) * (o.kind === 'duck' ? 1 : .8);
           o.vx += dx / d * k; o.vy += dy / d * k;
         }
       }
-      rings = rings.filter(g => g.r < REACH);
+      rings = rings.filter(g => g.r < K.reach);
       for (const o of things) {   // current, drag, a little sway
         const sway = Math.sin(t * .8 + o.y * .02) * 8;
         o.vx += (sway - o.vx) * 1.1 * dt; o.vy += (flow() - o.vy) * 1.1 * dt;
@@ -112,8 +121,8 @@ function make(api) {
     },
     draw(c) {
       c.save(); c.translate(OFF(), 0);
-      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#3fa7a0'); g.addColorStop(1, '#22707a');
-      c.fillStyle = g; c.fillRect(0, 0, W, H);
+      if (!grad || gradH !== H) { grad = c.createLinearGradient(0, 0, 0, H); grad.addColorStop(0, '#3fa7a0'); grad.addColorStop(1, '#22707a'); gradH = H; }
+      c.fillStyle = grad; c.fillRect(0, 0, W, H);
       if (OFF() > 0) { c.fillStyle = '#5c8a3a'; c.fillRect(-OFF(), 0, OFF(), H); c.fillRect(W, 0, OFF(), H); }   // grass beyond the banks
       c.strokeStyle = '#ffffff22'; c.lineWidth = 2;
       for (const s of streaks) { c.beginPath(); c.moveTo(s.x, s.y); c.lineTo(s.x, s.y + s.l); c.stroke(); }
@@ -149,7 +158,7 @@ function make(api) {
         c.restore();
       }
       for (const r of rings) {
-        const a = 1 - r.r / REACH;
+        const a = 1 - r.r / K.reach;
         c.strokeStyle = `rgba(230,255,255,${.7 * a})`; c.lineWidth = 3; c.beginPath(); c.arc(r.x, r.y, r.r, 0, 7); c.stroke();
         c.strokeStyle = `rgba(230,255,255,${.3 * a})`; c.lineWidth = 2; c.beginPath(); c.arc(r.x, r.y, Math.max(0, r.r - 14), 0, 7); c.stroke();
       }
@@ -168,16 +177,11 @@ function make(api) {
       c.fillText(`LEVEL ${level} · ${left} to bring home`, W / 2, top);
       for (let i = 0; i < 3; i++) { c.fillStyle = i < lives ? '#ffd53d' : '#ffffff33'; c.beginPath(); c.arc(W / 2 - 24 + i * 24, top + 16, 7, 0, 7); c.fill(); }
       if (msgT > 0) { c.font = '900 30px Rubik, sans-serif'; c.fillStyle = '#ffffff'; c.fillText(msg, W / 2, H / 2 + 120); }
-      if (t < 6 && score === 0) { c.font = '700 14px Rubik, sans-serif'; c.fillStyle = '#fff'; c.fillText('TAP BEHIND A DUCKLING TO PUSH IT', W / 2, WEIR - 14); }
-      ready.draw(c, W, H);
+      if (ready.waiting || (ready.since < 6 && score === 0)) { c.font = '700 14px Rubik, sans-serif'; c.fillStyle = '#fff'; c.fillText('TAP BEHIND A DUCKLING TO PUSH IT', W / 2, WEIR - 14); }
       c.restore();
     },
-    down(x, y) { x -= OFF(); if (ready.go()) return; ripple(x, y); },
-    key(k, d) {
-      if (!d || k !== ' ') return; if (ready.go()) return;
-      const duck = things.find(o => o.kind === 'duck');   // desktop: ripple just behind the lead duckling, aimed at the nest
-      if (duck) { const dx = duck.x - nest.x, dy = duck.y - nest.y, l = Math.hypot(dx, dy) || 1; ripple(duck.x + dx / l * 50, duck.y + dy / l * 50); }
-    },
+    down(x, y) { x -= OFF(); if (x < BANK || x > W - BANK || y >= WEIR) return; ready.go(); ripple(x, y); },
+    move(x, y, p) { if (!p || ready.waiting) return; x -= OFF(); if (x < BANK || x > W - BANK || y >= WEIR) return; ripple(x, y); },
   };
 }
 
@@ -191,7 +195,7 @@ export default {
   tick: 60,
   music: 'calm',
   goal: 8,
-  hint: 'Tap the water behind a duckling: the ripple pushes it away from your tap. Steer each one into the reed nest before the weir.',
+  hint: 'Tap or drag in the water behind a duckling to push it into the reed nest before the weir.',
   creator: 'Noctizzle',
   make,
 };

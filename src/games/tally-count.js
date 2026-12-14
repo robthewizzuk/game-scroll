@@ -9,7 +9,6 @@ const { haptic } = gs.device;
 const { sfx, notes } = gs.sound;
 
 const R = PAL.moss;
-let W = 160, H = 160;
 const ASKS = [
   { txt: 'DARK SHEEP', is: s => s.dark },
   { txt: 'SHEEP WITH BELLS', is: s => s.bell },
@@ -19,12 +18,14 @@ const ASKS = [
 ];
 
 function make(api) {
+  const K = gs.tweak('Feel', { speed: [30, 20, 50, 1, 'initial flock speed'] });
+  let W = 160, H = 160;
   const feel = new Feel({ pixel: true });
   let sheep, ask, answer, choices, phase, round, score, strikes, t, pt, banner;
 
   function newRound() {
     round++;
-    const n = Math.min(26, 8 + round * 2), speed = 30 + round * 3;
+    const n = Math.min(26, 8 + round * 2), speed = K.speed + round * 3;
     ask = round < 3 ? ASKS[0] : ASKS[Math.random() * Math.min(ASKS.length, 2 + round / 2) | 0];
     sheep = [];
     for (let i = 0; i < n; i++) {
@@ -40,7 +41,13 @@ function make(api) {
 
   return {
     reset() { round = 0; score = 0; strikes = 0; t = 0; banner = null; feel.clear(); newRound(); },
-    resize(w, h) { W = w; H = h; },
+    resize(w, h) {
+      for (const s of sheep || []) {
+        s.x *= w / W;
+        s.y = 40 + (s.y - 40) * (h - 70) / (H - 70);
+      }
+      W = w; H = h;
+    },
     update(dt) {
       feel.update(dt); if (feel.frozen) return;
       t += dt;
@@ -63,7 +70,11 @@ function make(api) {
         c.fillStyle = s.dark ? R[1] : R[3]; c.fillRect(x - 5, y - 3, 10, 5);
         c.fillStyle = R[0]; c.fillRect(x + f * 6 - (f < 0 ? 3 : 0), y - 5, 3, 4);
         const leg = (s.ph | 0) % 2; c.fillRect(x - 4, y + 3, 1, 2 + leg); c.fillRect(x + 3, y + 3, 1, 3 - leg);
-        if (s.bell) { c.fillStyle = R[0]; c.fillRect(x + f * 4, y + 2, 2, 2); }
+        if (s.bell) {
+          const bx = x + f * 6;
+          c.fillStyle = R[0]; c.fillRect(bx - 2, y, 5, 5);
+          c.fillStyle = leg ? R[3] : R[2]; c.fillRect(bx - 1, y + 1, 3, 3);
+        }
       }
       feel.end(c, W, H);
       if (phase === 'card') { c.fillStyle = R[0]; c.fillRect(10, H / 2 - 22, W - 20, 40); text(c, 'COUNT THE', W / 2, H / 2 - 16, { align: 'center', color: R[3] }); text(c, ask.txt, W / 2, H / 2 - 4, { font: ask.txt.length > 14 ? 'small' : 'big', align: 'center', color: R[3] }); }
@@ -80,7 +91,7 @@ function make(api) {
       for (let i = 0; i < 4; i++) {
         const [bx, by, w, h] = btn(i); if (x < bx || x > bx + w || y < by - 4 || y > by + h + 4) continue;
         const d = Math.abs(choices[i] - answer);
-        if (d === 0) { score += 3; api.score(score); notes('C5 E5 G5', { len: .06 }); feel.coin(bx + w / 2, by); haptic('success'); banner = { txt: 'SPOT ON!', l: 1 }; }
+        if (d === 0) { score += 10; api.score(score); notes('C5 E5 G5', { len: .06 }); feel.coin(bx + w / 2, by); haptic('success'); banner = { txt: 'SPOT ON +10', l: 1 }; }
         else if (d === 1) { score += 1; api.score(score); sfx(500, .08, 'square', .03); haptic('light'); banner = { txt: 'NEARLY', l: 1.2 }; }
         else { strikes++; feel.hurt(bx + w / 2, by); haptic('error'); banner = { txt: `IT WAS ${answer}`, l: 1.4, over: strikes >= 3 }; }
         return;
@@ -97,6 +108,7 @@ export default {
   retro: true, pal: 'moss',
   w: 160, h: 160, maxW: 220, maxH: 240,
   goal: 30,
-  hint: 'Read the card, then count only those sheep as the flock runs past. Tap your answer. Three bad counts and it is over.',
+  music: 'silly',
+  hint: 'Count only the sheep on the card and tap your answer for 10 points if exact or 1 if off by one.',
   make,
 };

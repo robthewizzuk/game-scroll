@@ -14,7 +14,7 @@ const R = PAL.amber, W = 160, H = 160, N = 8, CS = 16, OX = (W - N * CS) / 2, OY
 
 function make(api) {
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // the game has its own sounds and buzzes
-  const ready = new Ready({ eat: false });   // the clock waits for the first step of each room
+  const ready = new Ready({ eat: false, text: 'SWIPE TO PUSH' });   // the clock waits for the first step of each room
   const K = gs.tweak('Feel', {
     startTime: [75, 30, 150, 'seconds on the clock at the start'],
     roomBonus: [20, 0, 60, 'seconds added per finished room'],

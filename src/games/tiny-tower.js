@@ -23,10 +23,14 @@ const BUGS = {
   baby: { hp: 3, sp: 24, armor: 0, bounty: 1, col: '#78e070', r: 3 },
   boss: { hp: 90, sp: 10, armor: 2, bounty: 40, col: '#882058', r: 8, boss: true },
 };
-let W = 160, H = 176;
 
 function make(api) {
+  const K = gs.tweak('Feel', { startCoins: [90, 50, 160, 5, 'coins for the first wave'] });
+  let W = 160, H = 176;
   let C, R, grid, way, plen, towers, bugs, shots, fx, coins, lives, wave, queue, spawnT, breakT, sel, score, t, speed, shake, msg, lastLeak;
+  function label(c, str, x, y) {
+    gs.pixel.text(c, str, Math.round(x), Math.round(y) - 6, { align: c.textAlign, color: c.fillStyle });
+  }
   const oy = TOP, fieldH = () => H - TOP - PANEL;
   function buildMap() {
     C = Math.floor(W / T); R = Math.floor(fieldH() / T);
@@ -47,7 +51,7 @@ function make(api) {
   }
   function at(d) { for (let i = 1; i < way.length; i++) { const a = way[i - 1], b = way[i], l = Math.hypot(b.x - a.x, b.y - a.y); if (d <= l) return { x: a.x + (b.x - a.x) * d / l, y: a.y + (b.y - a.y) * d / l }; d -= l; } return way[way.length - 1]; }
   function planWave() {
-    wave++; queue = []; const n = 6 + wave * 2, pick = [];
+    breakT = 5; wave++; queue = []; const n = 6 + wave * 2, pick = [];
     pick.push('beetle'); if (wave >= 2) pick.push('runner'); if (wave >= 3) pick.push('slime'); if (wave >= 4) pick.push('shell'); if (wave >= 6) pick.push('moth');
     const theme = pick[Math.random() * pick.length | 0];
     for (let i = 0; i < n; i++) queue.push(Math.random() < .45 ? theme : pick[Math.random() * pick.length | 0]);
@@ -56,7 +60,7 @@ function make(api) {
   }
   function spawn(k, d = 0) {
     const b = BUGS[k], scale = Math.pow(1 + (wave - 1) * .22, 1.18) * Math.pow(1.09, Math.max(0, wave - 8));
-    bugs.push({ k, d, hp: b.hp * scale, max: b.hp * scale, sp: b.sp * (1 + Math.min(.4, wave * .015)), slowT: 0, hit: 0, wob: rnd(0, 6) });
+    bugs.push({ k, d, ...at(d), hp: b.hp * scale, max: b.hp * scale, sp: b.sp * (1 + Math.min(.4, wave * .015)), slowT: 0, hit: 0, wob: rnd(0, 6) });
   }
   const tw = tt => TOWERS[tt.type];
   const stat = tt => { const b = tw(tt), lv = tt.lv; return { range: b.range * (1 + (lv - 1) * .12), rate: b.rate * (1 - (lv - 1) * .14), dmg: b.dmg * Math.pow(1.7, lv - 1), splash: b.splash, slow: b.slow ? b.slow - (lv - 1) * .08 : 0, chain: b.chain ? b.chain + lv - 1 : 0 }; };
@@ -82,7 +86,7 @@ function make(api) {
       for (let i = 1; i < s.chain; i++) { const nx = bugs.filter(b => !b.dead && !hit.includes(b) && Math.hypot(b.x - cur.x, b.y - cur.y) < 26).sort((a, b) => Math.hypot(a.x - cur.x, a.y - cur.y) - Math.hypot(b.x - cur.x, b.y - cur.y))[0]; if (!nx) break; hit.push(nx); cur = nx; }
       fx.push({ zap: [{ x: tt.x, y: tt.y - 4 }, ...hit.map(b => ({ x: b.x, y: b.y }))], l: .15 }); for (const b of hit) damage(b, s.dmg, 'zap'); sfx(1200, .05, 'sawtooth', .025, -600); return true;
     }
-    shots.push({ x: tt.x, y: tt.y - 3, tg: target, k: b0.k, dmg: s.dmg, splash: s.splash, slow: s.slow, sp: b0.k === 'sniper' ? 400 : b0.k === 'cannon' ? 110 : 170, sx: tt.x, sy: tt.y });
+    shots.push({ x: tt.x, y: tt.y - 3, tg: target, tx: target.x, ty: target.y, k: b0.k, dmg: s.dmg, splash: s.splash, slow: s.slow, sp: b0.k === 'sniper' ? 400 : b0.k === 'cannon' ? 110 : 170, sx: tt.x, sy: tt.y });
     sfx(b0.k === 'cannon' ? 120 : b0.k === 'sniper' ? 900 : b0.k === 'frost' ? 1500 : 700, .03, 'square', .02, b0.k === 'cannon' ? -40 : -200);
     return true;
   }
@@ -94,10 +98,24 @@ function make(api) {
     if (sel && sel.tower) { const half = (W - 6) / 2; return [{ x: 2, y, w: half, h, act: 'up' }, { x: 4 + half, y, w: half, h, act: 'sell' }]; }
     return [{ x: W - 46, y, w: 44, h, act: 'go' }, { x: W - 76, y, w: 28, h, act: 'speed' }];
   }
+  // Keep the round's map and simulation intact when the screen folds.
+  let screenW = W, screenH = H, scale = 1, left = 0, top = 0;
+  const ready = new gs.rounds.Ready({ eat: false });
+  function go() {
+    if (queue.length || bugs.length) return;
+    ready.go();
+    coins += Math.max(0, Math.ceil(breakT)); planWave(); haptic('medium');
+  }
   const self = {
-    reset() { coins = 90; lives = 15; wave = 0; bugs = []; shots = []; fx = []; queue = []; sel = null; score = 0; t = 0; speed = 1; shake = 0; msg = null; breakT = 8; lastLeak = 0; buildMap(); },
-    resize(w, h) { const changed = Math.floor(w / T) !== C || Math.floor((h - TOP - PANEL) / T) !== R; W = w; H = h; if (changed && grid) { const keepCoins = coins + (towers || []).reduce((a, tt) => a + worth(tt), 0); buildMap(); coins = keepCoins; bugs = []; shots = []; sel = null; if (queue.length || wave) breakT = Math.max(breakT, 4); } },
+    reset() { ready.reset(); W = screenW; H = screenH; left = top = 0; scale = 1; coins = K.startCoins; lives = 15; wave = 0; bugs = []; shots = []; fx = []; queue = []; sel = null; score = 0; t = 0; speed = 1; shake = 0; msg = null; breakT = 8; lastLeak = 0; buildMap(); },
+    resize(w, h) {
+      screenW = w; screenH = h;
+      if (ready.waiting && grid && (w !== W || h !== H)) { W = w; H = h; buildMap(); }
+      scale = Math.min(w / W, h / H);
+      left = (w - W * scale) / 2; top = (h - H * scale) / 2;
+    },
     update(dt0) {
+      if (!ready.update(dt0)) return;
       t += dt0; shake = Math.max(0, shake - dt0); if (msg) { msg.l -= dt0; if (msg.l <= 0) msg = null; }
       for (const f of fx) { f.l -= dt0; if (f.vx != null) { f.x += f.vx * dt0; f.y += f.vy * dt0; } else if (f.txt) f.y -= 14 * dt0; } fx = fx.filter(f => f.l > 0);
       const steps = speed; const dt = dt0;
@@ -126,6 +144,8 @@ function make(api) {
       if (lives <= 0) { haptic('error'); sfx(110, .6, 'sawtooth', .06, -40); return api.over(); }
     },
     draw(c) {
+      c.fillStyle = '#101018'; c.fillRect(0, 0, screenW, screenH);
+      c.save(); c.translate(left, top); c.scale(scale, scale);
       const sx = shake > 0 ? Math.round(Math.sin(t * 90) * 2) : 0;
       c.fillStyle = '#101018'; c.fillRect(0, 0, W, H); c.save(); c.translate(sx, 0);
       for (let r = 0; r < R; r++) for (let cc = 0; cc < C; cc++) {
@@ -158,44 +178,48 @@ function make(api) {
         if (b.hp < b.max) { c.fillStyle = '#101018'; c.fillRect(x - r, yy - r - 4, r * 2, 2); c.fillStyle = b.hp / b.max > .4 ? '#58e048' : '#f84040'; c.fillRect(x - r, yy - r - 4, Math.max(1, r * 2 * b.hp / b.max), 2); }
       }
       for (const s of shots) { c.fillStyle = s.k === 'cannon' ? '#202028' : s.k === 'frost' ? '#c8f0ff' : s.k === 'sniper' ? '#f8f8f0' : '#f8e070'; const z = s.k === 'cannon' ? 3 : 2; c.fillRect(Math.round(s.x) - 1, Math.round(s.y) - 1, z, z); if (s.k === 'sniper') { c.strokeStyle = '#f8f8f060'; c.beginPath(); c.moveTo(s.sx, s.sy); c.lineTo(s.x, s.y); c.stroke(); } }
-      c.font = '6px "Press Start 2P", monospace'; c.textAlign = 'center';
+      c.textAlign = 'center';
       for (const f of fx) {
         if (f.zap) { c.strokeStyle = (t * 30 | 0) % 2 ? '#e8b8ff' : '#f8f8f0'; c.lineWidth = 1; c.beginPath(); c.moveTo(f.zap[0].x, f.zap[0].y); for (const p of f.zap.slice(1)) c.lineTo(p.x + rnd(-1, 1), p.y + rnd(-1, 1)); c.stroke(); }
         else if (f.ring) { c.strokeStyle = '#f8c070'; c.beginPath(); c.arc(f.x, f.y, f.r * (1.2 - f.l * 2), 0, 7); c.stroke(); }
-        else if (f.txt) { c.fillStyle = '#101018'; c.fillText(f.txt, f.x + 1, f.y + 1); c.fillStyle = f.col; c.fillText(f.txt, f.x, f.y); }
+        else if (f.txt) { c.fillStyle = '#101018'; label(c, f.txt, f.x + 1, f.y + 1); c.fillStyle = f.col; label(c, f.txt, f.x, f.y); }
         else { c.fillStyle = f.col; c.fillRect(f.x | 0, f.y | 0, 2, 2); }
       }
       c.restore();
       // top bar
-      c.fillStyle = '#101018'; c.fillRect(0, 0, W, TOP); c.textAlign = 'left'; c.fillStyle = '#f8d838'; c.fillText(`$${coins}`, 2, 9);
-      c.textAlign = 'right'; c.fillStyle = t - lastLeak < .5 && (t * 10 | 0) % 2 ? '#f8f8f0' : '#f84858'; c.fillText(`♥${lives}`, W - 2, 9);
+      c.fillStyle = '#101018'; c.fillRect(0, 0, W, TOP); c.textAlign = 'left'; c.fillStyle = '#f8d838'; label(c, `$${coins}`, 2, 9);
+      c.textAlign = 'right'; c.fillStyle = t - lastLeak < .5 && (t * 10 | 0) % 2 ? '#f8f8f0' : '#f84858'; label(c, `HP ${lives}`, W - 2, 9);
       // bottom panel
       const py = panelY(); c.fillStyle = '#282848'; c.fillRect(0, py, W, PANEL); c.fillStyle = '#383868'; c.fillRect(0, py, W, 1);
       const btns = panelButtons();
       if (sel && sel.build) {
         for (const b of btns) { const tp = TOWERS[b.i], ok = coins >= tp.cost; c.fillStyle = ok ? '#404070' : '#303048'; c.fillRect(b.x, b.y, b.w, b.h); c.globalAlpha = ok ? 1 : .4;
-          c.fillStyle = tp.col; c.fillRect(b.x + b.w / 2 - 4, b.y + 3, 8, 8); c.fillStyle = tp.hi; c.fillRect(b.x + b.w / 2 - 4, b.y + 3, 8, 2); c.fillStyle = '#f8f8f0'; c.textAlign = 'center'; c.fillText(tp.name.slice(0, 5), b.x + b.w / 2, b.y + 19); c.fillStyle = '#f8d838'; c.fillText(`$${tp.cost}`, b.x + b.w / 2, b.y + 27); c.globalAlpha = 1; }
+          c.fillStyle = tp.col; c.fillRect(b.x + b.w / 2 - 4, b.y + 3, 8, 8); c.fillStyle = tp.hi; c.fillRect(b.x + b.w / 2 - 4, b.y + 3, 8, 2); c.fillStyle = '#f8f8f0'; c.textAlign = 'center'; label(c, tp.name.slice(0, 5), b.x + b.w / 2, b.y + 19); c.fillStyle = '#f8d838'; label(c, `$${tp.cost}`, b.x + b.w / 2, b.y + 27); c.globalAlpha = 1; }
       } else if (sel && sel.tower) {
         const tt = sel.tower, up = tt.lv < 3, cost = upCost(tt); c.textAlign = 'center';
-        c.fillStyle = up && coins >= cost ? '#58a040' : '#404058'; c.fillRect(btns[0].x, btns[0].y, btns[0].w, btns[0].h); c.fillStyle = '#f8f8f0'; c.fillText(up ? `UPGRADE` : 'MAX LEVEL', btns[0].x + btns[0].w / 2, btns[0].y + 12); if (up) { c.fillStyle = '#f8d838'; c.fillText(`$${cost}`, btns[0].x + btns[0].w / 2, btns[0].y + 22); }
-        c.fillStyle = '#a04040'; c.fillRect(btns[1].x, btns[1].y, btns[1].w, btns[1].h); c.fillStyle = '#f8f8f0'; c.fillText(`SELL`, btns[1].x + btns[1].w / 2, btns[1].y + 12); c.fillStyle = '#f8d838'; c.fillText(`+$${Math.round(worth(tt) * .7)}`, btns[1].x + btns[1].w / 2, btns[1].y + 22);
+        c.fillStyle = up && coins >= cost ? '#58a040' : '#404058'; c.fillRect(btns[0].x, btns[0].y, btns[0].w, btns[0].h); c.fillStyle = '#f8f8f0'; label(c, up ? `UPGRADE` : 'MAX LEVEL', btns[0].x + btns[0].w / 2, btns[0].y + 12); if (up) { c.fillStyle = '#f8d838'; label(c, `$${cost}`, btns[0].x + btns[0].w / 2, btns[0].y + 22); }
+        c.fillStyle = '#a04040'; c.fillRect(btns[1].x, btns[1].y, btns[1].w, btns[1].h); c.fillStyle = '#f8f8f0'; label(c, `SELL`, btns[1].x + btns[1].w / 2, btns[1].y + 12); c.fillStyle = '#f8d838'; label(c, `+$${Math.round(worth(tt) * .7)}`, btns[1].x + btns[1].w / 2, btns[1].y + 22);
       } else {
-        c.textAlign = 'left'; c.fillStyle = '#f8f8f0'; c.fillText(`WAVE ${wave}`, 4, py + 13);
-        c.fillStyle = '#a0a0c8'; c.fillText(queue.length || bugs.length ? `${queue.length + bugs.length} BUGS` : `NEXT IN ${Math.ceil(breakT)}`, 4, py + 25);
+        c.textAlign = 'left'; c.fillStyle = '#f8f8f0'; label(c, `WAVE ${wave}`, 4, py + 13);
+        c.fillStyle = '#a0a0c8'; label(c, queue.length || bugs.length ? `${queue.length + bugs.length} BUGS` : `NEXT IN ${Math.ceil(breakT)}`, 4, py + 25);
         const [go, sp] = btns; const idle = !queue.length && !bugs.length;
-        c.fillStyle = idle ? '#58a040' : '#404058'; c.fillRect(go.x, go.y, go.w, go.h); c.fillStyle = '#f8f8f0'; c.textAlign = 'center'; c.fillText(idle ? 'GO!' : '...', go.x + go.w / 2, go.y + 17);
-        c.fillStyle = speed > 1 ? '#e08030' : '#404070'; c.fillRect(sp.x, sp.y, sp.w, sp.h); c.fillStyle = '#f8f8f0'; c.fillText(`x${speed}`, sp.x + sp.w / 2, sp.y + 17);
+        c.fillStyle = idle ? '#58a040' : '#404058'; c.fillRect(go.x, go.y, go.w, go.h); c.fillStyle = '#f8f8f0'; c.textAlign = 'center'; label(c, idle ? 'GO!' : '...', go.x + go.w / 2, go.y + 17);
+        c.fillStyle = speed > 1 ? '#e08030' : '#404070'; c.fillRect(sp.x, sp.y, sp.w, sp.h); c.fillStyle = '#f8f8f0'; label(c, `x${speed}`, sp.x + sp.w / 2, sp.y + 17);
       }
-      if (msg) { c.textAlign = 'center'; c.fillStyle = '#101018c0'; c.fillRect(0, oy + fieldH() / 2 - 9, W, 14); c.fillStyle = msg.txt.includes('BOSS') ? '#f86060' : '#f8f8f0'; c.fillText(msg.txt, W / 2, oy + fieldH() / 2 + 1); }
-      if (wave === 0 && !towers.length && !sel) { c.textAlign = 'center'; c.fillStyle = '#101018'; c.fillText('TAP GRASS TO BUILD', W / 2 + 1, oy + 31); c.fillStyle = '#f8f8f0'; c.fillText('TAP GRASS TO BUILD', W / 2, oy + 30); }
+      if (msg) { c.textAlign = 'center'; c.fillStyle = '#101018c0'; c.fillRect(0, oy + fieldH() / 2 - 9, W, 14); c.fillStyle = msg.txt.includes('BOSS') ? '#f86060' : '#f8f8f0'; label(c, msg.txt, W / 2, oy + fieldH() / 2 + 1); }
+      if (wave === 0 && !towers.length && !sel) { c.textAlign = 'center'; c.fillStyle = '#101018'; label(c, 'TAP GRASS TO BUILD', W / 2 + 1, oy + 31); c.fillStyle = '#f8f8f0'; label(c, 'TAP GRASS TO BUILD', W / 2, oy + 30); }
+      c.restore();
     },
     down(x, y) {
+      x = (x - left) / scale; y = (y - top) / scale;
+      if (x < 0 || x > W || y < 0 || y > H) return;
+      ready.go();
       if (y >= panelY()) {
         for (const b of panelButtons()) if (x >= b.x && x <= b.x + b.w && y >= b.y - 3 && y <= b.y + b.h + 3) {
           if (b.act === 'build') { const tp = TOWERS[b.i]; if (coins < tp.cost) { haptic('warning'); sfx(150, .08, 'square', .03); return; } coins -= tp.cost; grid[sel.r][sel.c] = 3; const tt = { type: b.i, lv: 1, x: sel.c * T + 8, y: oy + sel.r * T + 8, cd: 0, c: sel.c, r: sel.r }; towers.push(tt); sel = null; haptic('medium'); sfx(500, .1, 'square', .04, 300); for (let i = 0; i < 6; i++) fx.push({ x: tt.x, y: tt.y + 4, vx: rnd(-30, 30), vy: rnd(-30, -5), l: .3, col: '#c8a068' }); }
           else if (b.act === 'up') { const tt = sel.tower, cost = upCost(tt); if (tt.lv >= 3 || coins < cost) { haptic('warning'); return; } coins -= cost; tt.lv++; haptic('success'); sfx(700 + tt.lv * 150, .15, 'square', .04, 300); fx.push({ x: tt.x, y: tt.y - 10, txt: `LV${tt.lv}`, l: .8, col: '#f8d838' }); }
           else if (b.act === 'sell') { const tt = sel.tower; coins += Math.round(worth(tt) * .7); towers = towers.filter(o => o !== tt); grid[tt.r][tt.c] = 0; sel = null; haptic('light'); sfx(400, .1, 'square', .04, -200); }
-          else if (b.act === 'go') { if (!queue.length && !bugs.length) { coins += Math.max(0, Math.ceil(breakT)); planWave(); haptic('medium'); } }
+          else if (b.act === 'go') go();
           else if (b.act === 'speed') { speed = speed === 1 ? 2 : 1; haptic('tick'); }
           return;
         }
@@ -207,13 +231,14 @@ function make(api) {
       if (grid[tl.r][tl.c] === 0) { sel = sel && sel.build && sel.c === tl.c && sel.r === tl.r ? null : { build: true, c: tl.c, r: tl.r }; haptic('tick'); return; }
       sel = null;
     },
-    key(k, d) { if (!d) return; if (k === ' ' && !queue.length && !bugs.length) planWave(); },
+    key(k, d) { if (!d) return; if (k === ' ') go(); },
   };
   return self;
 }
 
 export default {
-  id: 'tiny-tower', title: 'Tiny Tower Defense', tag: 'Advance · Strategy', retro: true, era: 'advance', pal: 'teal', w: 160, h: 176, maxW: 240, maxH: 320, step: 16, goal: 80,
-  hint: 'Tap grass to build: Arrow is quick, Frost slows, Cannon splashes, Zap chains between bugs, Sniper hits hard from far. Tap a tower to upgrade or sell it. Tap GO to start the next wave early for bonus coins.',
+  id: 'tiny-tower', title: 'Tiny Tower Defense', tag: 'Advance · Strategy', retro: true, era: 'advance', pal: 'teal', w: 160, h: 176, maxW: 240, maxH: 320, step: 16, goal: 40,
+  music: 'tense',
+  hint: 'Tap grass to build towers, tap towers to upgrade or sell, and start waves early with GO for bonus coins.',
   make,
 };

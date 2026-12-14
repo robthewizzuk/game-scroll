@@ -12,11 +12,25 @@ const { pix, clamp } = gs.util;
 
 const R = PAL.ice;
 const W = 160, H = 160, GROUND = 136;
-const BANDS = [24, 46, 68, 90, 112];          // envelope-centre heights of the four wind layers; below 112 is calm
+const BANDS = [24, 46, 68, 90, 112];          // five envelope-centre heights bounding the four wind layers; below 112 is calm
+const CLOUD_OFF = [0, -W], WRAP_OFF = [0, -W, W];   // hoisted: no per-frame array literals in draw
 const BALLOON = ['...00000...', '..0212120..', '.021212120.', '02121212120', '02121212120', '02121212120', '.021212120.', '..0212120..', '...02120...', '....000....', '....0.0....', '....0.0....', '...00000...', '...01110...', '...00000...'];
 const LIFE = ['.000.', '02120', '02120', '.000.', '..0..'];
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    heatUp: [.9, .2, 3, .05, 'how fast the burner heats the envelope (higher = snappier rise)'],
+    cool: [.28, .05, 1, .02, 'how fast the envelope cools when released (higher = sinkier)'],
+    lift: [44, 10, 100, 1, 'vertical pull from heat (higher = faster climb/sink)'],
+    windBase: [15, 5, 40, 1, 'wind speed at the first landing'],
+    windCap: [30, 10, 60, 1, 'fastest wind as landings add up'],
+    shuffleBase: [16, 6, 30, 1, 'seconds between wind re-rolls at the start'],
+    targetBase: [30, 12, 40, 1, 'width of the first landing field'],
+    fieldTime: [34, 15, 60, 1, 'seconds to reach the first field'],
+    softVy: [9, 3, 20, 1, 'fastest descent that still counts as a soft landing'],
+    softPts: [3, 1, 6, 1, 'points for a soft landing'],
+    bumpyPts: [2, 0, 6, 1, 'points for a bumpy landing'],
+  });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });
   const ready = new Ready({ eat: false });
   let roar = null;
@@ -25,13 +39,13 @@ function make(api) {
   const dist = (a, b) => { const d = Math.abs(a - b) % W; return Math.min(d, W - d); };
   const layer = cy => { for (let i = 0; i < 4; i++) if (cy < BANDS[i + 1]) return i; return -1; };
   function newWinds() {
-    const sp = Math.min(30, 15 + landings * 1.4);
+    const sp = Math.min(K.windCap, K.windBase + landings * 1.4);
     winds = [0, 1, 2, 3].map(() => (Math.random() < .5 ? -1 : 1) * Math.round(sp * (.45 + Math.random() * .55)));
     if (winds.every(w => w > 0) || winds.every(w => w < 0)) { const i = Math.random() * 4 | 0; winds[i] = -winds[i]; }
-    shuffle = Math.max(8, 16 - landings * .6); warn = false;
+    shuffle = Math.max(8, K.shuffleBase - landings * .6); warn = false;
   }
   function newField() {
-    const tw = Math.max(16, 30 - landings * 2);
+    const tw = Math.max(16, K.targetBase - landings * 2);
     let tx; do tx = 6 + Math.random() * (W - 12 - tw) | 0; while (dist(tx + tw / 2, x) < 50);
     target = { x0: tx, x1: tx + tw };
     ground = [];
@@ -40,7 +54,7 @@ function make(api) {
       const w = 8 + (Math.random() * 12 | 0), a = Math.random() * (W - w) | 0, b = a + w;
       if (free(a, b) && ground.every(s => b < s.x0 - 2 || a > s.x1 + 2)) { ground.push({ x0: a, x1: b, k: n % 2 ? 'pond' : 'tree' }); n++; }
     }
-    tmax = tleft = Math.max(20, 34 - landings);
+    tmax = tleft = Math.max(20, K.fieldTime - landings);
   }
   const under = px => { for (const s of ground) if (px >= s.x0 && px < s.x1) return s.k; return px >= target.x0 && px < target.x1 ? 'field' : 'grass'; };
   const say = (m, s = 1.2) => { msg = m; ml = s; };
@@ -48,8 +62,8 @@ function make(api) {
   function touchDown(kind) {
     phase = 'landed'; pt = 0; vx = 0;
     if (kind === 'field') {
-      const soft = vy < 9, mid = Math.abs(x - (target.x0 + target.x1) / 2) < (target.x1 - target.x0) / 4;
-      const pts = (soft ? 3 : 1) + (mid ? 1 : 0);
+      const soft = vy < K.softVy, mid = Math.abs(x - (target.x0 + target.x1) / 2) < (target.x1 - target.x0) / 4;
+      const pts = (soft ? K.softPts : K.bumpyPts) + (mid ? 1 : 0);
       score += pts; landings++; api.score(score);
       say(soft ? (mid ? 'BULLSEYE' : 'SOFT') : 'BUMPY'); sounds[soft ? 'tada' : 'thud'](); haptic(soft ? 'success' : 'medium');
       feel.juice.burst(x, yb, { n: soft ? 18 : 8, speed: 60, life: .5, size: 2, color: [R[0], R[2]], angle: -Math.PI / 2, arc: 2.4, gravity: 120 }).pop(x, yb - 26, '+' + pts, { color: R[0] });
@@ -65,7 +79,7 @@ function make(api) {
 
   return {
     reset() {
-      roar?.stop(); roar = null;   // the app stops beds with each round, so make a fresh one per round
+      roar?.stop(); roar = bed({ vol: 0, from: 240, filter: 'lowpass', q: .9 });   // first-use parts are made in reset, not on the first playing frame
       x = 20; yb = 80; vx = 0; vy = 0; heat = .5; burn = false; keyBurn = false; landings = 0; score = 0; lives = 3; phase = 'fly'; pt = 0; msg = ''; ml = 0; t = 0;
       offs = [0, 0, 0, 0]; newWinds(); newField(); feel.clear(); ready.reset();
     },
@@ -76,8 +90,7 @@ function make(api) {
       if (!ready.update(dt)) return;
       // the burner roars while it fires: a low rumble with a flickering edge
       const roaring = phase === 'fly' && (burn || keyBurn);
-      if (!roar) roar = bed({ vol: 0, from: 240, filter: 'lowpass', q: .9 });
-      roar.set({ vol: roaring ? .07 : 0, from: roaring ? 200 + Math.random() * 160 : 140 }, roaring ? .06 : .18);
+      roar?.set({ vol: roaring ? .07 : 0, from: roaring ? 200 + Math.random() * 160 : 140 }, roaring ? .06 : .18);
       if (ml > 0) ml -= dt;
       shuffle -= dt;
       if (shuffle < 1.5 && !warn) { warn = true; sounds.gust(); }
@@ -94,15 +107,15 @@ function make(api) {
         newField(); return;
       }
       const on = burn || keyBurn;
-      heat = on ? Math.min(1, heat + (1 - heat) * .9 * dt + .05 * dt) : Math.max(0, heat - .28 * dt);
-      vy += ((.5 - heat) * 44 - vy * .8) * dt;
+      heat = on ? Math.min(1, heat + (1 - heat) * K.heatUp * dt + .05 * dt) : Math.max(0, heat - K.cool * dt);
+      vy += ((.5 - heat) * K.lift - vy * .8) * dt;
       yb += vy * dt;
       if (yb < 38) { yb = 38; vy = Math.max(0, vy); }
       const li = layer(yb - 14), wind = li < 0 ? 0 : winds[li];
       vx += (wind - vx) * Math.min(1, 1.5 * dt);
       x = (x + vx * dt + W) % W;
       const k = under(x);
-      if (k === 'tree' && yb > GROUND - 9) return touchDown('tree');
+      if (k === 'tree' && yb > GROUND - 9 && vy >= 0) return touchDown('tree');   // climbing away over a treetop is not a crash
       if (yb >= GROUND) { yb = GROUND; touchDown(k); }
     },
     draw(c) {
@@ -113,7 +126,7 @@ function make(api) {
         const top = BANDS[i] - 8, w = winds[i], blink = warn && (t * 6 | 0) % 2;
         c.fillStyle = R[2]; for (let xx = (i * 3) % 6; xx < W; xx += 6) c.fillRect(xx, top, 2, 1);
         const cx = Math.round(((i * 57 + offs[i] * .6) % W + W) % W);
-        for (const dx of [0, -W]) { c.fillRect(cx + dx, top + 8, 16, 4); c.fillRect(cx + dx + 4, top + 5, 8, 3); c.fillRect(cx + dx + 90, top + 13, 12, 3); }
+        for (const dx of CLOUD_OFF) { c.fillRect(cx + dx, top + 8, 16, 4); c.fillRect(cx + dx + 4, top + 5, 8, 3); c.fillRect(cx + dx + 90, top + 13, 12, 3); }
         c.fillStyle = blink ? R[2] : R[1];
         const len = 2 + Math.round(Math.abs(w) / 5);
         for (let j = 0; j < 5; j++) { const sx = Math.round(((j * 37 + i * 11 + offs[i]) % W + W) % W), sy = top + 4 + (j * 7) % 15; c.fillRect(sx, sy, len, 1); c.fillRect(w > 0 ? sx + len - 1 : sx, sy - 1, 1, 3); }
@@ -135,7 +148,7 @@ function make(api) {
       }
       // the balloon (drawn twice near an edge so it wraps cleanly)
       const bx = Math.round(x), by = Math.round(yb), fire = (burn || keyBurn) && phase === 'fly';
-      for (const dx of [0, -W, W]) {
+      for (const dx of WRAP_OFF) {
         const px = bx + dx; if (px < -8 || px > W + 8) continue;
         pix(c, BALLOON, px - 5, by - 15, { 0: R[0], 1: R[1], 2: R[2] });
         if (fire) { c.fillStyle = (t * 20 | 0) % 2 ? R[3] : R[2]; c.fillRect(px, by - 6, 1, 2); }
@@ -164,8 +177,8 @@ export default {
   w: W, h: H,
   tick: 60,
   music: 'calm',
-  goal: 10,
-  hint: 'Hold to fire the burner and rise, let go to sink. Each sky layer blows its own way: pick a height to drift to the flag, then land softly.',
+  goal: 6,
+  hint: 'Hold to rise and release to sink through the wind layers for a soft landing by the flag.',
   creator: 'Noctizzle',
   make,
 };

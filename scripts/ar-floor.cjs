@@ -253,8 +253,27 @@ const scenes = [
     await page.goto('http://localhost:4183/'); await page.waitForFunction(() => window.__gs, null, { timeout: 60000 });
     if (GPU && !await page.evaluate(async () => { while (!window.__gpu) await new Promise(r => setTimeout(r, 50)); window.__gpu.pick('webgpu'); return !!(await window.__gpu.ready()); })) { console.log('FAIL WebGPU did not start in this browser'); process.exit(1); }
     await page.evaluate(`{ const s = window.__ar; s.picture = ${!!SHOTS}; ${sc.set} }`);
-    await page.evaluate(id => __gs.only(id), sc.game || GAME); await page.waitForTimeout(300);
-    await page.evaluate(() => __gs.start());
+    // __gs.start() is an immediate test start. It returns without starting
+    // while a card is loading, even though the card's state says "ready".
+    const id = sc.game || GAME;
+    await page.evaluate(id => __gs.only(id, true), id);
+    try {
+      await page.waitForFunction(id => {
+        const s = __gs.active;
+        return s?.def.id === id && (s.failed || (!s.loading && !s.asleep && s.game && s.state === 'ready'));
+      }, id, { timeout: 30000 });
+      await page.evaluate(() => {
+        const s = __gs.active;
+        if (s.failed) throw Error(s.failed);
+        __gs.start();
+        if (s.state !== 'playing') throw Error(s.failed || `round stayed ${s.state}`);
+      });
+    } catch (e) {
+      console.log(`FAIL ${sc.name}\n   ${id} startup failed: ${[e.message, ...errs].join('\n   ')}`);
+      failed++;
+      await ctx.close();
+      continue;
+    }
     const t0 = Date.now();
     const state = () => page.evaluate(() => {
       const v = window.__hdView, n = v && v.nat, f = n && n.ff;

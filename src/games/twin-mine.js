@@ -8,12 +8,13 @@ const { haptic } = gs.device;
 const { sfx, sounds, noise } = gs.sound;
 const { clamp } = gs.util;
 
-let W = 176, H = 240;
 const COLS = 8, ROWS = 7;
 const ROCK = [null, ['#a0704c', '#7c5236'], ['#8a8a96', '#62626e'], ['#5a4a6e', '#3c3050']];
 const GEMS = ['#ff4f6d', '#4fd8ff', '#7dff6a', '#ffd84f', '#d27bff'];
 
 function make(api) {
+  const K = gs.tweak('Feel', { radar: [2.4, 1, 4, 'radar sweep speed'] });
+  let W = 176, H = 240;
   const feel = new Feel({ pixel: true });
   let cells, gems, roof, sweep, pings, score, level, t, banner, dead, found;
 
@@ -68,7 +69,7 @@ function make(api) {
       if (banner) { banner.l -= dt; if (banner.l <= 0) { if (banner.next) { level++; newCave(); } else banner = null; } }
       if (dead) { dead += dt; if (dead > 1.2) api.over(); return; }
       for (const c of cells) if (c.hit > 0) c.hit -= dt;
-      const prev = sweep; sweep = (sweep + dt * 2.4) % (Math.PI * 2);
+      const prev = sweep; sweep = (sweep + dt * K.radar) % (Math.PI * 2);
       // gems ping as the sweep passes their direction from the cave's middle
       for (const g of gems) {
         if (g.found) continue;
@@ -84,12 +85,20 @@ function make(api) {
       // top screen: radar
       c.fillStyle = '#0c2a1c'; c.fillRect(4, 4, W - 8, T - 8);
       const rx = W / 2, ry = T / 2, rr = Math.min(W / 2 - 10, T / 2 - 8), sc = rr * 2 / Math.max(COLS, ROWS) * .95;
-      c.fillStyle = '#16402a'; for (let k = 1; k <= 3; k++) for (let a = 0; a < 64; a++) { const an = a / 64 * Math.PI * 2; c.fillRect(Math.round(rx + Math.cos(an) * rr * k / 3), Math.round(ry + Math.sin(an) * rr * k / 3), 1, 1); }
-      for (let a = 0; a < 18; a++) { const k = a / 18; c.fillStyle = `rgba(80,255,140,${.5 * (1 - k)})`; for (let d = 0; d < rr; d += 2) c.fillRect(Math.round(rx + Math.cos(sweep - k * .5) * d), Math.round(ry + Math.sin(sweep - k * .5) * d), 1, 1); }
+      c.save(); c.lineWidth = 1; c.strokeStyle = '#16402a';
+      c.beginPath();
+      for (let k = 1; k <= 3; k++) { const radius = rr * k / 3; c.moveTo(rx + radius, ry); c.arc(rx, ry, radius, 0, Math.PI * 2); }
+      c.stroke();
+      c.translate(rx, ry); c.rotate(sweep); c.strokeStyle = '#50ff8c';
+      for (let a = 0; a < 18; a++) {
+        c.globalAlpha = .5 * (1 - a / 18);
+        c.beginPath(); c.moveTo(0, 0); c.lineTo(rr, 0); c.stroke(); c.rotate(-.5 / 18);
+      }
+      c.restore();
       // the cave outline and dug holes on the radar
       cells.forEach((cl, i) => { if (cl.hp <= 0) { c.fillStyle = '#2a7a4a'; c.fillRect(Math.round(rx + (i % COLS - (COLS - 1) / 2) * sc) - 1, Math.round(ry + ((i / COLS | 0) - (ROWS - 1) / 2) * sc) - 1, 3, 3); } });
       for (const p of pings) { const x = Math.round(rx + (p.c - (COLS - 1) / 2) * sc), y = Math.round(ry + (p.r - (ROWS - 1) / 2) * sc), s = p.b < .5 ? 4 : 3; c.globalAlpha = Math.min(1, p.l); c.fillStyle = p.b < .5 ? p.col : '#a8ffc8'; c.fillRect(x - s, y - s, s * 2, s * 2); c.globalAlpha = 1; }
-      text(c, 'RADAR', 8, 7, { color: '#50ff8c' });
+      text(c, level === 1 && !roof && !found ? 'TAP ROCKS' : 'RADAR', 8, 7, { color: '#50ff8c' });
       text(c, `${found}/${gems.length}`, W - 8, 7, { color: '#50ff8c', align: 'right' });
       // hinge between the screens, with the roof meter
       c.fillStyle = '#2a2e3a'; c.fillRect(0, T - 4, W, 6);
@@ -116,7 +125,7 @@ function make(api) {
       if (banner) text(c, banner.txt, W / 2, T + (H - T) / 2 - 8, { font: 'big', align: 'center', color: '#ffffff', outline: '#000000' }), text(c, banner.sub, W / 2, T + (H - T) / 2 + 6, { align: 'center', color: '#ffd84f', outline: '#000000' });
     },
     down(x, y) {
-      if (banner?.next) return;
+      if (banner || dead) return;
       const S = cs(), col = Math.floor((x - gx()) / S), row = Math.floor((y - gy()) / S);
       if (col >= 0 && col < COLS && row >= 0 && row < ROWS) dig(row * COLS + col);
     },
@@ -131,6 +140,7 @@ export default {
   retro: true, era: 'advance', pal: 'grape',
   w: 176, h: 240, maxW: 240, maxH: 300,
   goal: 8,
-  hint: 'The top radar pings buried gems, sharper as you dig close. Tap blocks to dig them out before the roof caves in.',
+  music: 'mystery',
+  hint: 'Watch the radar for gems and tap the blocks below to dig them out before the roof caves in.',
   make,
 };

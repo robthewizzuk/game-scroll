@@ -14,6 +14,11 @@ let W = 160, H = 160;
 const G = 260;
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    diveGravity: [2.6, 1, 4, .1, 'gravity multiplier while diving'],
+    maxSpeed: [320, 100, 500, 1, 'top sliding speed'],
+    minSpeed: [35, 10, 100, 1, 'slowest sliding speed'],
+  });
   const feel = new Feel({ pixel: true });
   const ready = new Ready({ eat: false });                              // the slide waits for the first touch
   let p, gaps, fish, nextGap, score, best, t, dive, dead, camY, trail, fishN;
@@ -37,18 +42,18 @@ function make(api) {
 
   return {
     reset() { gaps = []; fish = []; nextGap = 400; p = { x: 20, y: 0, vx: 70, vy: 0, air: false, a: 0 }; p.y = ground(p.x); score = 0; fishN = 0; best = 0; t = 0; dive = false; dead = 0; camY = 0; trail = []; more(); feel.clear(); ready.reset(); },
-    resize(w, h) { W = w; H = h; },
+    resize(w, h) { W = w; H = h; if (p && !p.air && !dead) p.y = ground(p.x); },
     update(dt) {
       feel.update(dt); if (!ready.update(dt) || feel.frozen) return;
       t += dt;
       if (dead) { dead += dt; p.vy += G * dt; p.y += p.vy * dt; if (dead > 1.2) api.over(); return; }
-      const g = G * (dive ? 2.6 : 1);
+      const g = G * (dive ? K.diveGravity : 1);
       if (!p.air) {
         const s = slope(p.x);
-        p.vx += s * g * .9 * dt * (dive && s > 0 ? 1.5 : 1) - (dive && s < 0 ? 0 : 0);
-        p.vx = clamp(p.vx, 35, 320);
+        p.vx += s * g * .9 * dt * (dive && s > 0 ? 1.5 : 1);
+        p.vx = clamp(p.vx, K.minSpeed, K.maxSpeed);
         const nx = p.x + p.vx * dt, gy = ground(nx);
-        const vy = (gy - p.y) / dt, fly = p.y + s * p.vx * dt;   // keep the speed it had along the slope
+        const vy = dt > 0 ? (gy - p.y) / dt : 0, fly = p.y + s * p.vx * dt;   // keep the speed it had along the slope
         // the ground drops away faster than gravity pulls: take off (unless diving)
         if (!dive && gy - fly > g * dt * dt * 2 + .4 && s < .4) { p.air = true; p.vy = s * p.vx; p.x = nx; p.y = fly; sfx(500, .1, 'triangle', .03, 300); }
         else { p.x = nx; p.y = gy; p.vy = vy; }
@@ -82,9 +87,11 @@ function make(api) {
       // far mountains
       c.fillStyle = R[2]; for (let x = 0; x < W; x++) { const h = 20 + Math.abs(((x + cx * .2) % 60) - 30) * .8; c.fillRect(x, Math.round(H * .5 - h - cy * .3), 1, Math.round(h + 40)); }
       feel.begin(c);
-      // snow ground, crevasses dark
+      // snow ground, crevasses dark (ground height cached once per column)
+      const colG = new Array(W);
+      for (let x = 0; x < W; x++) colG[x] = ground(x + cx);
       for (let x = 0; x < W; x++) {
-        const wx = x + cx, gy = ground(wx);
+        const wx = x + cx, gy = colG[x];
         if (gy > H * 2) { c.fillStyle = R[0]; c.fillRect(x, Math.round(base() + 20 - cy), 1, H); continue; }
         c.fillStyle = R[1]; c.fillRect(x, Math.round(gy - cy) + 3, 1, H);
         c.fillStyle = R[3]; c.fillRect(x, Math.round(gy - cy), 1, 3);
@@ -118,7 +125,7 @@ export default {
   tag: 'Pocket · Slide',
   retro: true, pal: 'mint',
   w: 160, h: 160, maxW: 240, maxH: 220,
-  goal: 80,
+  goal: 80, music: 'happy',
   hint: 'Hold to dive down the slopes for speed, let go over the crests to fly. Jump the crevasses and catch fish in the air.',
   make,
 };

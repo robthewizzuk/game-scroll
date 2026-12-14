@@ -11,17 +11,25 @@ const { Group, Mesh, CylinderGeometry, TorusGeometry, CircleGeometry, Icosahedro
 // a longer, faster flick throws further, and flicking a little sideways curves the aim. Mind the
 // wind from the desk fan. Each basket moves the bin somewhere new (sometimes beside or behind you,
 // follow the arrow), a clean swish with no rim scores double, and three misses end the game.
-let W = 300, H = 460;
 const BR = .17, BH = .38, PR = .045, MISSES = 3;
 
 let MT = null;
 function looks() {
   if (MT) return MT;
-  const brushed = surface(256, ({ col, h, r, size: S }) => {
+  const brushed = surface(128, ({ col, h, r, size: S }) => {
     col.fillStyle = '#9aa2ac'; col.fillRect(0, 0, S, S);
     for (let i = 0; i < 260; i++) { const y = Math.random() * S, v = 130 + Math.random() * 60 | 0; col.fillStyle = `rgba(${v},${v + 4},${v + 10},.35)`; col.fillRect(0, y, S, 1); r.fillStyle = Math.random() < .5 ? '#555' : '#888'; r.fillRect(0, y, S, 1); }
-    for (let y = 16; y < S; y += 48) { h.fillStyle = '#404040'; h.fillRect(0, y, S, 6); col.fillStyle = '#0002'; col.fillRect(0, y, S, 6); }   // pressed ribs
-    speckle(col, S, 300, '#333', 1, .2);
+    for (let y = 11; y < S; y += 26) { h.fillStyle = '#404040'; h.fillRect(0, y, S, 6); col.fillStyle = '#0002'; col.fillRect(0, y, S, 6); }   // pressed ribs
+    speckle(col, S, 180, '#333', 1, .2);
+    // Repeated enamel badges around the tapered metal shell.
+    col.fillStyle = '#0c594f'; col.beginPath(); col.arc(64, 62, 34, 0, 7); col.fill();
+    col.strokeStyle = '#e2ffe9'; col.lineWidth = 4; col.stroke();
+    col.translate(64, 62); col.fillStyle = '#e2ffe9';
+    for (let k = 0; k < 3; k++) {
+      col.beginPath(); col.moveTo(-15, -16); col.lineTo(6, -16); col.lineTo(6, -21);
+      col.lineTo(18, -12); col.lineTo(6, -3); col.lineTo(6, -8); col.lineTo(-10, -8); col.fill();
+      col.rotate(Math.PI * 2 / 3);
+    }
   }, { strength: 3 });
   const paper = surface(128, ({ col, h, size: S }) => {
     col.fillStyle = '#f2f0ea'; col.fillRect(0, 0, S, S);
@@ -42,6 +50,7 @@ function crumple() {   // an icosphere with its points pushed in and out: a scru
 }
 
 function make(api) {
+  let W = 300, H = 460;
   const timers = new Timers(), later = (fn, ms) => timers.after(ms / 1000, fn);   // game-time delays: they pause with the game
   want('motion');
   const K = gs.tweak('Feel', {
@@ -53,12 +62,16 @@ function make(api) {
   const vtmp = new Vector3();
   const ptrs = [{ p: vtmp, col: '#8affdc' }];   // reused every frame for the off-screen bin pointer
   function setup() {
-    v = new ARView();
+    v = new ARView({ light: 'real' });
     const m = looks(); bin = new Group();
     const wall = new Mesh(m.G.wall, m.bin); wall.position.y = BH / 2; wall.castShadow = wall.receiveShadow = true;
     const rim = new Mesh(m.G.rim, m.rim); rim.rotation.x = Math.PI / 2; rim.position.y = BH; rim.castShadow = true;
     const base = new Mesh(m.G.base, m.base); base.rotation.x = -Math.PI / 2; base.position.y = .004; base.receiveShadow = true;
-    bin.add(wall, rim, base); v.scene.add(bin);
+    const boot = new Mesh(new CylinderGeometry(BR * .9, BR * .92, .024, 32), m.base);
+    boot.position.y = .012;
+    const lip = new Mesh(new CylinderGeometry(BR + .002, BR, .034, 36, 1, true), pbr('#16846e', { rough: .28, metal: .38 }));
+    lip.position.y = BH - .028;
+    bin.add(wall, rim, base, boot, lip); v.scene.add(bin);
     ball = new Mesh(m.G.ball, m.paper); ball.castShadow = true; v.scene.add(ball);
     held = new Mesh(m.G.ball, m.paper); v.cam.add(held); held.position.set(.1, -.16, -.46);
     conf = new Particles(v, { max: 260, additive: false });
@@ -72,7 +85,7 @@ function make(api) {
     // from where you stand (you can walk around with native AR); a new round starts at the origin
     const e = !first && v.eyePos || { x: 0, z: 0 };
     bx = e.x - Math.sin(binA) * d; bz = e.z - Math.cos(binA) * d;
-    bin.position.set(bx, FLOOR, bz);
+    bin.position.set(bx, FLOOR, bz); bin.rotation.y = binA - Math.PI / 3;
     wind = score < 2 ? 0 : Math.round(rnd(-1, 1) * Math.min(1.6, .3 + score * .12) * 10) / 10;
   }
   function say(s, col = '#fff') { msg = { s, col }; msgT = 1.3; }
@@ -100,13 +113,13 @@ function make(api) {
   return {
     reset() { timers.clear();
       if (!v) setup();
-      v?.off(); v?.recenter();
+      v?.off(); v?.recenter(); if (!v.sensor) v.pitch = -.26;
       score = 0; misses = 0; streak = 0; flight = null; flick = null; msg = null; msgT = 0; t = 0; binA = 0; wind = 0;
       if (v) { place(true); ball.visible = false; held.visible = true; conf.clear(); }
     },
     resize(w, h) { W = w; H = h; },
     update(dt) { timers.update(dt);
-      if (!v) return; v.live(); if (v.calibrating) return;   // floor calibration open: pause
+      if (!v) return; v.live(); v.look(dt); if (v.calibrating) return;   // floor calibration open: pause
       t += dt; msgT -= dt;
       if (flight) {
         const F = flight, steps = 4, h = dt / steps;
@@ -146,7 +159,6 @@ function make(api) {
     fx(dt) { if (v) conf.update(dt); },
     draw(c) {
       if (!v) return;   // the AR scene is made in reset(), never on the draw path
-      v.look(1 / 60);
       held.visible = !flight && !v.calibrating;
       held.rotation.y = t * .6; held.position.y = -.16 + (flick ? Math.min(.04, (flick.y0 - flick.y) / H * .1) : 0);
       v.draw(c, W, H);
@@ -154,7 +166,8 @@ function make(api) {
       // HUD: misses, wind, distance (kept clear of the app score badge)
       const top = Math.max(12, Math.ceil(api.scoreArea().bottom) + 4);
       c.save(); c.font = '700 12px Rubik, sans-serif'; c.textAlign = 'left'; c.fillStyle = '#fff';
-      c.fillText('PAPER', 14, top + 28);
+      c.fillStyle = '#04110ecc'; c.beginPath(); c.roundRect(9, top, 68, 40, 10); c.fill();
+      c.fillStyle = '#fff'; c.fillText('PAPER', 15, top + 33);
       for (let i = 0; i < MISSES; i++) { c.fillStyle = i < MISSES - misses ? '#f2f0ea' : '#ffffff30'; c.beginPath(); c.arc(20 + i * 18, top + 10, 6, 0, 7); c.fill(); }
       const dist = Math.hypot(bx - v.cam.position.x, bz - v.cam.position.z);
       c.textAlign = 'right'; c.fillStyle = '#04110ecc'; c.beginPath(); c.roundRect(W - 112, top, 98, 40, 10); c.fill();
@@ -185,7 +198,7 @@ export default {
   w: 300, h: 460, maxW: 600, maxH: 680,
   music: 'happy',
   goal: 10, reward: 20,
-  hint: 'A bin appears on your real floor through the camera. Flick a paper ball up the screen to throw it: longer, faster flicks go further. Mind the wind. A swish scores double, each basket moves the bin (follow the arrow), and three misses end it.',
+  hint: 'Flick up to sink the paper, adjusting for wind and distance before you miss three times.',
   traits: ['theme:office'],
   make,
 };

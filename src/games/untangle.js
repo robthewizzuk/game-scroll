@@ -8,12 +8,13 @@ const shuffle = gs.math.rng().shuffle;   // a fair shuffle
 
 // Drag the dots around until no two lines cross. Every untangled web adds time and a dot.
 const H = 640, PAD = 40, TOP = 120, BOT = 600;
-let W = 360;   // wide screens: more room to spread the dots out
 
 function make(api) {
+  const K = gs.tweak('Feel', { seconds: [60, 30, 120, 'starting time'] });
+  let W = 360;   // wide screens: more room to spread the dots out
   const ready = new Ready({ eat: false });   // the round starts on the first touch
   const feel = new Feel({ sound: false, buzz: false });   // the game has its own sounds and buzzes
-  let pts, edges, drag, time, score, t, solvedT, n, dead;
+  let pts, edges, drag, time, score, t, solvedT, n;
   const cross = (a, b, c, d) => { const o = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)); return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0; };
   const crossings = () => { let k = 0; for (let i = 0; i < edges.length; i++) for (let j = i + 1; j < edges.length; j++) { const [a, b] = edges[i], [c, d] = edges[j]; if (a === c || a === d || b === c || b === d) continue; if (cross(pts[a], pts[b], pts[c], pts[d])) k++; } return k; };
   const bad = () => { const s = new Set(); for (let i = 0; i < edges.length; i++) for (let j = i + 1; j < edges.length; j++) { const [a, b] = edges[i], [c, d] = edges[j]; if (a === c || a === d || b === c || b === d) continue; if (cross(pts[a], pts[b], pts[c], pts[d])) { s.add(i); s.add(j); } } return s; };
@@ -27,13 +28,13 @@ function make(api) {
   }
   return {
     resize(w) { const dx = (w - W) / 2; W = w; if (pts) for (const p of pts) p.x = Math.max(14, Math.min(W - 14, p.x + dx)); },   // the web stays in the middle
-    reset() { n = 6; time = 60; score = 0; t = 0; dead = 0; drag = null; ready.reset(); feel.clear(); build(); },
+    reset() { n = 6; time = K.seconds; score = 0; t = 0; drag = null; ready.reset(); feel.clear(); build(); },
     update(dt) {
-      feel.update(dt); t += dt; if (ready.playing) time -= dt;   // the clock waits for the first drag
+      feel.update(dt); t += dt; if (ready.playing && !solvedT) time -= dt;   // the clock waits for the first drag
       if (time <= 0) { haptic('warning'); feel.juice.shake(5); return api.over(); }
       if (solvedT) { solvedT += dt; if (solvedT > .7) { score++; api.score(score); time += 20; feel.juice.pop(W / 2, 130, '+20s', { color: '#3ddc97', size: 18 }); n = Math.min(14, n + 1); build(); } }
     },
-    fx(dt) { dead += dt; feel.update(dt); },
+    fx(dt) { feel.update(dt); },
     draw(c) {
       c.fillStyle = '#10161f'; c.fillRect(0, 0, W, H);
       feel.begin(c);
@@ -42,16 +43,18 @@ function make(api) {
       for (const [k, p] of pts.entries()) { c.fillStyle = drag === k ? '#ffd34a' : '#f2f5fa'; c.beginPath(); c.arc(p.x, p.y, drag === k ? 15 : 12, 0, 7); c.fill(); c.fillStyle = '#10161f'; c.beginPath(); c.arc(p.x, p.y, 4, 0, 7); c.fill(); }
       feel.end(c, W, H);
       c.fillStyle = time < 8 ? '#ff6b6b' : '#ffffffcc'; c.font = '400 14px "Press Start 2P", monospace'; c.textAlign = 'center'; c.fillText(`${Math.ceil(time)}s`, W / 2, 96);
-      c.font = '500 12px Rubik, sans-serif'; c.fillStyle = '#ffffff88'; c.fillText(solvedT ? 'Untangled!' : `${crossings()} crossings left`, W / 2, H - 16);
+      c.font = '600 14px Rubik, sans-serif'; c.fillStyle = '#ffffffcc'; c.fillText(ready.waiting ? 'Drag the dots to uncross the lines' : solvedT ? 'Untangled!' : `${crossings()} crossings left`, W / 2, H - 16);
     },
     down(x, y) { if (solvedT) return; let best = -1, bd = 34; pts.forEach((p, k) => { const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = k; } }); if (best >= 0) { drag = best; ready.go(); haptic('tick'); } },
-    move(x, y) { if (drag === null || drag < 0) return; pts[drag].x = Math.max(14, Math.min(W - 14, x)); pts[drag].y = Math.max(TOP - 20, Math.min(H - 40, y)); },
-    up() { if (drag === null) return; drag = null; sfx(400, .03, 'triangle', .02); if (!crossings()) { solvedT = .001; haptic('success'); sfx(880, .3, 'triangle', .06, 400); for (const p of pts) feel.juice.burst(p.x, p.y, { n: 6, speed: 110, life: .4, size: 3, color: ['#3ddc97', '#ffffff'] }); } },
+    move(x, y) { if (drag === null || drag < 0) return; pts[drag].x = Math.max(14, Math.min(W - 14, x)); pts[drag].y = Math.max(TOP - 20, Math.min(H - 40, y));
+      if (!crossings() && !pts.some((p, i) => i !== drag && Math.hypot(p.x - pts[drag].x, p.y - pts[drag].y) < 24)) { drag = null; solvedT = .001; haptic('success'); sfx(880, .3, 'triangle', .06, 400); for (const p of pts) feel.juice.burst(p.x, p.y, { n: 6, speed: 110, life: .4, size: 3, color: ['#3ddc97', '#ffffff'] }); } },
+    up() { if (drag === null) return; drag = null; sfx(400, .03, 'triangle', .02); },
   };
 }
 
 export default {
   id: 'untangle', title: 'Untangle', tag: 'Casual · Puzzle', retro: false, w: 360, h: H, maxW: 1400, goal: 2,
-  hint: 'Drag the dots so no two lines cross. Red lines are the ones still crossing.',
+  music: 'calm',
+  hint: 'Drag dots apart until none of the lines cross and the web turns green.',
   make,
 };

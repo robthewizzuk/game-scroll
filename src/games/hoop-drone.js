@@ -20,7 +20,7 @@ function looks() {
   MT = {
     shell: pbr('#f2f4f8', { rough: .25, clear: 1 }), carbon: pbr('#1c1f24', { rough: .35, metal: .6, clear: .5 }), prop: pbr('#202428', { rough: .5, transparent: true, opacity: .45 }),
     led: pbr('#19e3b1', { glow: 3 }), tail: pbr('#ff3a3a', { glow: 3 }),
-    hoop: pbr('#19e3b1', { glow: 2.2, rough: .3 }), next: pbr('#2a8cff', { glow: .9, rough: .3, transparent: true, opacity: .55 }), frame: pbr('#d0d6de', { rough: .2, metal: 1 }),
+    hoop: pbr('#00b487', { glow: .72, rough: .3 }), next: pbr('#2a8cff', { glow: .9, rough: .3, transparent: true, opacity: .55 }), frame: pbr('#d0d6de', { rough: .2, metal: 1 }),
     mine: pbr('#2a2e36', { rough: .3, metal: .9 }), spike: pbr('#ff3a50', { glow: 1.6 }),
     G: { torus: new TorusGeometry(HOOP, .025, 12, 56), frame: new TorusGeometry(HOOP + .035, .01, 6, 56), cyl: new CylinderGeometry(1, 1, 1, 16), ico: new IcosahedronGeometry(1, 1), cone: new ConeGeometry(1, 1, 6) },
   };
@@ -30,10 +30,18 @@ function makeDrone() {
   const m = looks(), g = new Group(), props = [];
   const body = new Mesh(rbox(.09, .035, .12, .015), m.shell); g.add(body);
   const cam = new Mesh(rbox(.035, .03, .03, .008), m.carbon); cam.position.set(0, -.005, -.07); g.add(cam);
+  const lens = new Mesh(m.G.cyl, m.led); lens.rotation.x = Math.PI / 2;
+  lens.position.set(0, -.005, -.086); lens.scale.set(.011, .005, .011); g.add(lens);
+  const armGeo = rbox(.11, .012, .018, .005);
+  const bladeGeo = rbox(.098, .002, .012, .001);
+  const stripe = new Mesh(rbox(.052, .015, .009, .002), m.tail);
+  stripe.position.set(0, .006, .06); g.add(stripe);
   for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-    const arm = new Mesh(rbox(.11, .012, .018, .005), m.carbon); arm.position.set(x * .045, 0, z * .045); arm.rotation.y = x * z > 0 ? -Math.PI / 4 : Math.PI / 4; g.add(arm);
+    const arm = new Mesh(armGeo, m.carbon); arm.position.set(x * .045, 0, z * .045); arm.rotation.y = x * z > 0 ? -Math.PI / 4 : Math.PI / 4; g.add(arm);
     const mot = new Mesh(m.G.cyl, m.carbon); mot.scale.set(.014, .02, .014); mot.position.set(x * .08, .01, z * .08); g.add(mot);
-    const pr = new Mesh(m.G.cyl, m.prop); pr.scale.set(.05, .002, .05); pr.position.set(x * .08, .022, z * .08); g.add(pr); props.push(pr);
+    const pr = new Mesh(m.G.cyl, m.prop); pr.scale.set(.05, .002, .05); pr.position.set(x * .08, .022, z * .08); g.add(pr); const blade = new Mesh(bladeGeo, m.carbon);
+    blade.position.copy(pr.position); blade.position.y += .0015;
+    blade.userData.dir = x * z; g.add(blade); props.push(blade);
     const led = new Mesh(m.G.cyl, z < 0 ? m.led : m.tail); led.scale.set(.006, .006, .006); led.position.set(x * .08, -.006, z * .08); g.add(led);
   }
   g.traverse(o => { if (o.isMesh) o.castShadow = true; });
@@ -41,7 +49,12 @@ function makeDrone() {
 }
 function makeHoop() {
   const m = looks(), g = new Group();
-  const ring = new Mesh(m.G.torus, m.hoop), frame = new Mesh(m.G.frame, m.frame);
+  const ring = new Mesh(m.G.torus, m.hoop), frame = new Mesh(m.G.frame, m.carbon);
+  const cuff = new TorusGeometry(HOOP + .025, .026, 6, 6, .26);
+  for (let i = 0; i < 4; i++) {
+    const tab = new Mesh(cuff, i === 1 ? m.tail : m.frame);
+    tab.rotation.z = i * Math.PI / 2 - .13; g.add(tab);
+  }
   ring.castShadow = frame.castShadow = true; g.add(ring, frame); g.userData.ring = ring; return g;
 }
 function makeMine() {
@@ -102,7 +115,7 @@ function make(api) {
       v?.off(); v?.recenter();
       time = K.startTime; score = 0; t = 0; lastA = 0; flash = 0; msg = null; msgT = 0; tap = null; buzzT = 0; frameDt = 1 / 60;
       if (v) {
-        pos = new Vector3(0, -.15, -.7); vel = new Vector3(); drone.position.copy(pos);
+        pos = new Vector3(0, -.15, -.7); vel = new Vector3(); drone.position.copy(pos); drone.rotation.set(.18, 0, 0);
         fresh = true;
         placeHoop(hoops[0], tmp.set(0, -.1, -2.2)); lastA = 0;
         placeHoop(hoops[1], nextSpot(tmp)); placeHoop(hoops[2], nextSpot(tmp));
@@ -116,7 +129,7 @@ function make(api) {
       frameDt = dt > 0 ? dt : frameDt;
       if (!v) return; v.live(); if (v.calibrating) return;   // floor calibration open: pause
       for (const h of hoops) h.g.userData.ring.rotation.z += dt * .6;   // .01/frame at 60Hz, now frame-rate independent
-      if (!ready.update(dt)) { for (const p of drone.userData.props) p.rotation.y += dt * 60; fx.update(dt); return; }
+      if (!ready.update(dt)) { for (const p of drone.userData.props) p.rotation.y += dt * 46 * p.userData.dir; fx.update(dt); return; }
       t += dt; msgT -= dt; flash = Math.max(0, flash - dt * 2);
       time -= dt; if (time <= 0) { time = 0; v.off(); haptic('error'); return api.over(); }
       // target: along where the phone points, as far out as the hoop you're going for
@@ -134,8 +147,9 @@ function make(api) {
       drone.position.copy(pos);
       const hv = Math.hypot(vel.x, vel.z);
       if (hv > .05) drone.rotation.y += (((Math.atan2(-vel.x, -vel.z) - drone.rotation.y + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 8);
-      drone.rotation.x = clamp(-hv * .18, -.5, .5); drone.rotation.z = clamp(Math.sin(t * 9) * .03, -.5, .5);
-      for (const p of drone.userData.props) p.rotation.y += dt * 60;
+      drone.rotation.x = clamp(-hv * .18, -.5, .5); const lateral = tmp.x * Math.cos(drone.rotation.y) - tmp.z * Math.sin(drone.rotation.y);
+      drone.rotation.z += (clamp(-lateral * .045, -.48, .48) - drone.rotation.z) * (1 - Math.exp(-8 * dt));
+      for (const p of drone.userData.props) p.rotation.y += dt * 46 * p.userData.dir;
       if (Math.random() < .5) fx.emit({ x: pos.x, y: pos.y - .02, z: pos.z, vx: rnd(-.1, .1), vy: -.4, vz: rnd(-.1, .1), life: .35, size: .025, col: [.3, 2.2, 1.8], a: .5 });
       // through the hoop? inside the ring's opening (a short tube through it), or crossing its plane inside the ring
       nrm.set(0, 0, 1).applyQuaternion(cur.g.quaternion);

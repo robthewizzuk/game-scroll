@@ -17,11 +17,16 @@ const FOES = [
 const W = 160, H = 176, GY = H - 46, HX = 46, FX = 114;
 
 function make(api) {
+  const K = gs.tweak('Feel', {
+    parry: [.2, .08, .4, 'seconds of parry window at fight 1 (higher = more forgiving)'],
+    markWin: [.1, .04, .25, 'seconds either side of the notch that still count as a flurry hit'],
+    perfectWin: [.05, .02, .15, 'seconds either side of the notch that count as dead on'],
+  });
   const feel = new Feel({ pixel: true, sound: false, buzz: false });   // own sounds and buzzes
   let hp, maxHp, foe, state, st, score, t, fight, msg, bonus;
 
   function newFoe() {
-    fight++; const pool = fight < 2 ? [0] : fight < 4 ? [0, 1, 2] : [0, 1, 2], f = FOES[fight % 5 === 0 ? 3 : pool[Math.random() * pool.length | 0]];
+    fight++; const pool = fight < 2 ? [0] : [0, 1, 2], f = FOES[fight % 5 === 0 ? 3 : pool[Math.random() * pool.length | 0]];
     const s = 1 + (fight - 1) * .15; foe = { ...f, hp: Math.round(f.hp * s), max: Math.round(f.hp * s), atk: Math.round(f.atk * (1 + (fight - 1) * .14)), hit: 0, flip: 0 };
     state = 'menu'; st = { t: 0 }; msg = { txt: foe.name, l: 1.1 };
   }
@@ -37,7 +42,7 @@ function make(api) {
   function endPlayerTurn() {
     if (foe.hp <= 0) { state = 'win'; st = { t: 0 }; score += 1 + bonus; bonus = 0; api.score(score); haptic('success'); sfx(880, .4, 'square', .05, 500); feel.juice.burst(FX, GY - 12, { n: 16, speed: 90, life: .6, size: 2, color: [foe.coat, '#f8f8f0'] }); return; }
     const high = Math.random() < .5;
-    state = 'foe'; st = { t: 0, high, shown: foe.feint && Math.random() < .6 ? !high : high, at: rnd(1.2, 1.9) - Math.min(.4, fight * .02), w: Math.max(.08, .2 - fight * .008) };
+    state = 'foe'; st = { t: 0, high, shown: foe.feint && Math.random() < .6 ? !high : high, at: rnd(1.2, 1.9) - Math.min(.4, fight * .02), w: Math.max(.08, K.parry - fight * .008) };
   }
 
   return {
@@ -46,7 +51,7 @@ function make(api) {
       feel.update(dt); t += dt; if (msg) { msg.l -= dt; if (msg.l <= 0) msg = null; }
       foe.hit = Math.max(0, foe.hit - dt); foe.flip = Math.max(0, foe.flip - dt); st.t += dt;
       if (state === 'flurry') {
-        if (st.i < 3 && st.t > st.marks[st.i] + .12) { st.i++; pop('MISS', FX - 20, GY - 30, '#a0a0c0'); }
+        if (st.i < 3 && st.t > st.marks[st.i] + K.markWin + .02) { st.i++; pop('MISS', FX - 20, GY - 30, '#a0a0c0'); }
         if (st.i >= 3 && st.end == null) { st.end = st.t + .45; if (st.perfect === 3 && !foe.shield && foe.hp > 0) { hitFoe(2); excellent(); } }
         if (st.end != null && st.t >= st.end) { state = 'back'; st = { t: 0 }; }
       } else if (state === 'lunge') {
@@ -109,10 +114,11 @@ function make(api) {
         c.fillStyle = '#c8c8d8'; for (let i = 0; i < L; i += 2) c.fillRect(Math.round(px + Math.sin(a) * i), Math.round(py + Math.cos(a) * i), 1, 1);
         c.fillStyle = '#101018'; c.fillRect(bx - 4, by - 3, 9, 7); c.fillRect(bx - 3, by - 4, 7, 9); c.fillStyle = '#f8d838'; c.fillRect(bx - 3, by - 3, 7, 7);
       }
-      // health plates
-      const plate = (px, label, v, max, col) => { c.fillStyle = '#101018'; c.fillRect(px, 19, 60, 15); text(c, label, px + 3, 21, { color: '#f8f8f0' }); c.fillStyle = '#383848'; c.fillRect(px + 3, 29, 54, 3); c.fillStyle = col; c.fillRect(px + 3, 29, Math.round(54 * clamp(v / max, 0, 1)), 3); };
+      // health plates (kept below the app score badge)
+      const hudY = Math.max(19, Math.ceil((api.scoreArea()?.bottom || 0)) + 2);
+      const plate = (px, label, v, max, col) => { c.fillStyle = '#101018'; c.fillRect(px, hudY, 60, 15); text(c, label, px + 3, hudY + 2, { color: '#f8f8f0' }); c.fillStyle = '#383848'; c.fillRect(px + 3, hudY + 10, 54, 3); c.fillStyle = col; c.fillRect(px + 3, hudY + 10, Math.round(54 * clamp(v / max, 0, 1)), 3); };
       plate(3, 'YOU ' + Math.max(0, hp), hp, maxHp, '#88f070'); plate(W - 63, foe.name, foe.hp, foe.max, '#f86060');
-      text(c, 'DUEL ' + fight, 3, 8, { color: '#f8f8f0' });
+      text(c, 'DUEL ' + fight, 3, hudY + 17, { color: '#f8f8f0' });
       if (state === 'menu') {
         const bw = (W - 12) / 2, by = H - 30;
         [['FLURRY', '#3878e0', foe.shield], ['LUNGE', '#e08030', foe.nimble]].forEach(([l, col, weak], i) => {
@@ -136,8 +142,8 @@ function make(api) {
       if (state === 'flurry' && st.i < 3) {
         const d = st.t - st.marks[st.i]; if (d < -.3) return;                    // far too early: not counted
         st.i++; st.last = st.t;
-        if (Math.abs(d) > .1) { pop('MISS', FX - 20, GY - 30, '#a0a0c0'); sfx(200, .05, 'square', .03); return; }
-        if (Math.abs(d) < .05) st.perfect++;
+        if (Math.abs(d) > K.markWin) { pop('MISS', FX - 20, GY - 30, '#a0a0c0'); sfx(200, .05, 'square', .03); return; }
+        if (Math.abs(d) < K.perfectWin) st.perfect++;
         if (foe.shield) clang('BLOCKED'); else if (foe.hp > 0) hitFoe(1);
       } else if (state === 'lunge' && st.tap == null && st.end == null) {
         st.tap = st.t; st.end = st.t + .6; const a = Math.abs(Math.sin(st.t * st.om) * 1.15);
@@ -175,6 +181,6 @@ function fencer(c, x, y, dir, who, flash, a, len) {
 /** @type {import('../gamescroll.js').GameDef} */
 export default {
   id: 'riposte', title: 'Riposte', tag: 'Advance · Duel', retro: true, era: 'advance', pal: 'berry', w: W, h: H, goal: 10, music: 'heroic',
-  hint: 'Pick FLURRY (tap as each mark reaches the notch) or LUNGE (tap as the pendulum passes the bottom). When the foe cuts, tap the top half to parry high or the bottom half to parry low.',
+  hint: 'Pick FLURRY or LUNGE to attack, then tap the top or bottom half to parry the foe\'s cut.',
   make,
 };

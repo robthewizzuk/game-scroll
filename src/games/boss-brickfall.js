@@ -113,7 +113,7 @@ function make(api) {
       c.textAlign = 'left'; for (let i = 0; i < 3; i++) { c.fillStyle = i < hp ? '#f84858' : '#403848'; c.fillRect(4 + i * 7, 3, 5, 5); }
       if (msg) { c.textAlign = 'center'; c.fillStyle = '#000b'; c.fillRect(0, H * .45 - 9, W, 13); c.fillStyle = dead ? '#f86060' : '#f0c020'; c.fillText(msg.txt, W / 2, H * .45); }
       if (t < 8 && !msg) { c.textAlign = 'center'; c.fillStyle = '#f8f8f0'; c.fillText('DRAG · STAND ON PILES', W / 2, H * .45); c.fillText('TAP TO FIRE AT THE CORE', W / 2, H * .45 + 10); }
-      ready.draw(c, W, H, { text: 'TAP TO START', pixel: true, color: '#f8f8f0', shadow: '#101018', y: Math.round(H * .7) });
+      ready.draw(c, W, H, { text: 'DRAG TO DODGE', pixel: true, color: '#f8f8f0', shadow: '#101018', y: Math.round(H * .7) });
     },
     down(x, y) { ready.go(); tapStart = { x, y, age: 0, moved: false }; },
     move(x, y, p) { if (p) { tx = x; if (tapStart && Math.hypot(x - tapStart.x, y - tapStart.y) > 12) tapStart.moved = true; } },

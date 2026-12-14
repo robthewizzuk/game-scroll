@@ -41,6 +41,17 @@ function make(api) {
   const feel = new Feel();
   // a skyline behind the site, made once, wide enough for the widest screen
   const sky = []; for (let x = -540; x < W + 540;) { const w = rnd(26, 52); sky.push({ x, w, h: rnd(60, 190), lit: Math.random() }); x += w + rnd(0, 6); }
+  const skyline = document.createElement('canvas');
+  skyline.width = W + 1080; skyline.height = 192;
+  function paintSkyline() {
+    const c = skyline.getContext('2d');
+    c.translate(540, 192 - GROUND);
+    for (const s of sky) {
+      c.fillStyle = '#9fbccc'; c.fillRect(s.x, GROUND - s.h, s.w, s.h);
+      c.fillStyle = '#b6cfdb'; for (let y = GROUND - s.h + 8; y < GROUND - 10; y += 14) for (let x = s.x + 5; x < s.x + s.w - 6; x += 10) if (((x * 7 + y * 3) % 11) / 11 < s.lit) c.fillRect(x, y, 4, 6);
+    }
+  }
+  paintSkyline();
   let skyFill = null, settling = false, phys, ball, trolley, rope, ropeLen, bricks, score, time, t, level, finger, crane, aim, knocked, total, cleared, hitCool, thudCool, glassCool;
 
   function build() {
@@ -172,10 +183,7 @@ function make(api) {
       feel.begin(c); c.translate(OFF(), 0);   // feel.end undoes both, so its flash covers the screen
       c.fillStyle = g; c.fillRect(-OFF() - 20, -20, SW + 40, GROUND + 20);
       c.fillStyle = '#fff6d0'; c.beginPath(); c.arc(300, 130, 26, 0, 7); c.fill();
-      for (const s of sky) {
-        c.fillStyle = '#9fbccc'; c.fillRect(s.x, GROUND - s.h, s.w, s.h);
-        c.fillStyle = '#b6cfdb'; for (let y = GROUND - s.h + 8; y < GROUND - 10; y += 14) for (let x = s.x + 5; x < s.x + s.w - 6; x += 10) if (((x * 7 + y * 3) % 11) / 11 < s.lit) c.fillRect(x, y, 4, 6);
-      }
+      c.drawImage(skyline, -540, GROUND - 192);
       // ground: dirt, gravel and a site fence
       c.fillStyle = '#7a644c'; c.fillRect(-OFF() - 20, GROUND, SW + 40, H - GROUND + 20);
       c.fillStyle = '#8d765c'; c.fillRect(-OFF() - 20, GROUND, SW + 40, 5);
