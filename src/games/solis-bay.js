@@ -362,8 +362,8 @@ function carProfileFor(mesh, barracuda, hotCoupe, bikeMesh) {
   return { topMult: 0.92, accelMult: 0.92, gripMult: 0.96, label: 'Street Ride', cop: false, bike: false };
 }
 
-function makeRiderMover(world, mesh, { radius = 0.38, height = 1.8, step = 0.35, slope = 50, gravity = -20, at } = {}) {
-  const rider = world.rider({ capsule: [radius, height], step, slope, snap: 0.35, push: true, tag: 'mover', at });
+function makeRiderMover(world, mesh, { radius = 0.38, height = 1.8, step = 0.35, slope = 50, gravity = -20 } = {}) {
+  const rider = world.rider({ capsule: [radius, height], step, slope, snap: 0.35, push: true, tag: 'mover' });
   const _feet = { x: 0, y: 0, z: 0 };
   let active = true;
   const syncFeet = () => {
@@ -481,14 +481,17 @@ function prepareOpening() {
     e.kitLoading.catch(() => {});
     waiting = e;
   }
+  // Patrol vehicles are distinct from street traffic. Plan them while
+  // the port is assembled, before Wanted needs them in the finished city.
+  if ('prepareVehicles' in Wanted && typeof Wanted.prepareVehicles === 'function') Wanted.prepareVehicles();
   const props = {};
-  for (const [id, recipe] of Object.entries(PORT_PROPS)) props[id] = prop(...recipe);
+  for (const [id, [kind, options]] of Object.entries(PORT_PROPS)) props[id] = prop(kind, options);
   const hullTrimMat = material('hull', { colour: '#8f3428', wear: 0.55 });
   const lockerMat = material('corrugated', { colour: '#4e6372', wear: 0.68 });
   if (waiting) throw waiting;
   // A vehicle can yield for a worker plan or a paint. Finish all five
   // before allocating Metro, so a retry never rebuilds the world for a ride.
-  const rides = RIDES.map(recipe => vehicle(...recipe));
+  const rides = RIDES.map(([kind, options]) => vehicle(kind, options));
   return { props, hullTrimMat, lockerMat, rides };
 }
 
@@ -766,7 +769,6 @@ function make(api) {
       metro.paint.stamp(YARD_X + 14, YARD_Z + 7, 'scorch', { size: 2.1, strength: 0.7 });
     }
     world.shapes(shapes, { tag: 'yard', sound: 'metal' });
-    world.queries?.();
   };
 
   // Metro streams districts during its own ticks. Keep a compact list for
@@ -894,7 +896,6 @@ function make(api) {
     }
     v.lampLights?.(26);
     metro.solid(world, { cars: 2, people: 0, within: 34, furniture: false, parked: true });
-    syncCities(true);
     if (metro.cars?.roam?.fleet) { metro.cars.roam.fleet.nearMax = fleetNear; metro.cars.roam.fleet.reach = fleetReach; }
     if (metro.ways?.traffic) {
       metro.ways.traffic.max = tierIdx === 0 ? 8 : tierIdx === 1 ? 10 : 12;
@@ -3077,7 +3078,7 @@ function make(api) {
 
   return {
     reset() {
-      if (!worldReady) setupWorld(api);
+      if (!worldReady) setupWorld();
       R = rng(409);
       t = 0;
       score = 0;
@@ -3286,8 +3287,11 @@ function make(api) {
 
       // Prepare ground collider BEFORE placing both characters!
       const makoSpot = placeAtDistrict('Coral Strip');
-      metro.prepare(makoSpot).reset(makoSpot);
+      metro.prepare(makoSpot);
+      // Apply fleet limits before spawning traffic. Refresh the Rapier
+      // index once the yard and the opening districts are both in place.
       syncCities(true);
+      metro.reset(makoSpot);
       world.queries?.();
 
       makoSpot.y = metro.ground(makoSpot.x, makoSpot.z);

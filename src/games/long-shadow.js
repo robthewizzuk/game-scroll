@@ -95,10 +95,16 @@ const ROADS = [
   [[40, -18], [28, -60], [-12, -96], [-80, -104], [-230, -112]],    // bridge to Larkford and west
   [[-12, -96], [60, -84], [130, -72], [240, -78]],                  // east road (trucks come this way)
 ];
-function roadD(x, z) {
-  let best = 99;
-  for (const r of ROADS) for (let i = 0; i < r.length - 1; i++) {
-    const [ax, az] = r[i], [bx, bz] = r[i + 1], dx = bx - ax, dz = bz - az, L = dx * dx + dz * dz;
+const ROADSEGS = ROADS.flatMap(r => r.slice(0, -1).map((p, i) => [p[0], p[1], r[i + 1][0], r[i + 1][1]]));
+const roadBounds = ROADSEGS.map(([ax, az, bx, bz]) => {
+  const dx = bx - ax, dz = bz - az;
+  return { ax, az, dx, dz, L: dx * dx + dz * dz, x0: Math.min(ax, bx), x1: Math.max(ax, bx), z0: Math.min(az, bz), z1: Math.max(az, bz) };
+});
+// The scatter and meadow only need distances up to the edge of the verge.
+function roadD(x, z, best) {
+  for (const r of roadBounds) {
+    if (x < r.x0 - best || x > r.x1 + best || z < r.z0 - best || z > r.z1 + best) continue;
+    const { ax, az, dx, dz, L } = r;
     const t = clamp(((x - ax) * dx + (z - az) * dz) / L, 0, 1), d = Math.hypot(x - ax - dx * t, z - az - dz * t); if (d < best) best = d;
   }
   return best;
@@ -151,7 +157,7 @@ function dataTex(data, w, h = w, { srgb = false, clampEdge = false } = {}) {
 // the ground (gs.outdoors looks.ground): meadow, patchwork fields with hedges, rutted lanes, forest
 // floor, rock, mud by the river, puddles in the rain. Masks say which ground goes where: x fields,
 // y forest floor, z rock, w trodden earth
-const ROADSEGS = ROADS.flatMap(r => r.slice(0, -1).map((p, i) => [p[0], p[1], r[i + 1][0], r[i + 1][1]]));
+const nestSites = Object.values(NESTS);
 function groundMat(tex) {
   const normal = tex.normal.clone(); normal.repeat.set(170, 170); normal.needsUpdate = true;
   const m = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: .95, normalMap: normal, normalScale: new THREE.Vector2(.5, .5) });
@@ -162,7 +168,10 @@ const groundMasks = (x, z, y, sl) => {
   const town = Math.hypot(x + 15, z + 108), river = Math.abs(z - RIVER(x));
   let farm = sm(.2, .08, sl) * sm(70, 95, town) * sm(16, 26, river) * sm(8, 16, Math.abs(z - RAILZ)) * sm(30, 22, y) * sm(-170, -150, z) * sm(18, 30, Math.hypot(x - MILL.x, z - MILL.z));
   let trod = Math.max(1 - sm(30, 62, town), 1 - sm(9, 20, Math.hypot(x - MILL.x, z - MILL.z)));
-  for (const nn of Object.values(NESTS)) { const d = Math.hypot(x - nn.x, z - nn.z); farm *= sm(10, 22, d); trod = Math.max(trod, 1 - sm(1.4, 4, d)); }
+  for (const nn of nestSites) {
+    if (Math.abs(x - nn.x) >= 22 || Math.abs(z - nn.z) >= 22) continue;
+    const d = Math.hypot(x - nn.x, z - nn.z); farm *= sm(10, 22, d); trod = Math.max(trod, 1 - sm(1.4, 4, d));
+  }
   return [farm, sm(-140, -175, z) * (1 - farm), clamp(sm(.28, .5, sl) + sm(40, 60, y), 0, 1), trod];
 };
 // a weathered boulder: a squashed ball pushed in and out by noise, flat underneath, smooth shading
@@ -660,7 +669,7 @@ function world() {
   }
   // round haystacks in the fields north of the river and by the road east
   for (const [x, z] of [[-110, -56], [-102, -60], [-150, -20], [92, -110], [100, -104], [150, -112], [-160, 60], [-150, 70], [120, 60], [170, 30]]) {
-    const y = ground(x, z); if (Math.abs(z - RIVER(x)) < 20 || Math.abs(z - RAILZ) < 8 || roadD(x, z) < 6) continue;   // (not by the river, on the line or in a road)
+    const y = ground(x, z); if (Math.abs(z - RIVER(x)) < 20 || Math.abs(z - RAILZ) < 8 || roadD(x, z, 6) < 6) continue;   // (not by the river, on the line or in a road)
     K.straw.cyl(new Vector3(x, y - .1, z), UP, 1.9, 1.7, 1.6, 12, WHITE, .5).cyl(new Vector3(x, y + 1.5, z), UP, 1.7, 0, 1.5, 12, C_('#d8ccb0'), .5, false);
   }
   const millY = ground(MILL.x, MILL.z);
@@ -1009,8 +1018,8 @@ function world() {
   }
   props.kind('rock', boulder(1.6, 4), M.rock, { lod: [[60, boulder(1.6, 4, undefined, 8)]], shadowFar: 50 });
   const clear = (x, z) => {
-    if (roadD(x, z) < 7 || Math.abs(z - RIVER(x)) < 16 || Math.abs(z - RAILZ) < 10 || Math.hypot(x + 15, z + 108) < 70 || Math.hypot(x - MILL.x, z - MILL.z) < 20) return true;
-    for (const n of Object.values(NESTS)) { if (Math.hypot(x - n.x, z - n.z) < 14) return true; }
+    if (roadD(x, z, 7) < 7 || Math.abs(z - RIVER(x)) < 16 || Math.abs(z - RAILZ) < 10 || Math.hypot(x + 15, z + 108) < 70 || Math.hypot(x - MILL.x, z - MILL.z) < 20) return true;
+    for (const n of nestSites) { if (Math.hypot(x - n.x, z - n.z) < 14) return true; }
     // keep the views from the nests to the village open
     if (z > -60 && z < 150 && x > -150 && x < 110) return true;
     return false;
@@ -1121,14 +1130,14 @@ function world() {
       if (built[Math.floor(z + 320) * 640 + Math.floor(x + 320)]) return 0;
       const y = land.height(x, z); if (y < 1) return 0;
       const m = groundMasks(x, z, y, land.slope(x, z)), yard = Math.max(1 - sm(26, 52, Math.hypot(x + 15, z + 108)), 1 - sm(7, 14, Math.hypot(x - MILL.x, z - MILL.z)));   // (tufts come up through the worn earth at a yard's edge)
-      let lie = 1; for (const nn of Object.values(NESTS)) lie = Math.min(lie, sm(1.3, 3.2, Math.hypot(x - nn.x, z - nn.z)));   // pressed flat where he lies up; it grows back through the worn patch round it
-      return clamp((1 - 1.4 * m[0]) * (1 - .8 * m[1]) * (1 - 1.5 * m[2]) * (1 - 1.15 * yard) * lie * sm(2.7, 4.4, roadD(x, z)) * sm(4.5, 7.5, Math.abs(z - RAILZ)) * sm(1, 2.2, y), 0, 1);
+      let lie = 1; for (const nn of nestSites) if (Math.abs(x - nn.x) < 3.2) lie = Math.min(lie, sm(1.3, 3.2, Math.hypot(x - nn.x, z - nn.z)));   // pressed flat where he lies up; it grows back through the worn patch round it
+      return clamp((1 - 1.4 * m[0]) * (1 - .8 * m[1]) * (1 - 1.5 * m[2]) * (1 - 1.15 * yard) * lie * sm(2.7, 4.4, roadD(x, z, 4.4)) * sm(4.5, 7.5, Math.abs(z - RAILZ)) * sm(1, 2.2, y), 0, 1);
     };
     // (worked out once for each metre of ground, the first time grass is planted there: ten tufts share a metre)
     const grown = new Uint8Array(640 * 640);
     const grows = (x, z) => { const cx = Math.floor(x + 320), cz = Math.floor(z + 320); if (cx < 0 || cz < 0 || cx > 639 || cz > 639) return 0; const i = cz * 640 + cx; return ((grown[i] ||= 1 + Math.round(254 * grows0(cx - 319.5, cz - 319.5))) - 1) / 254; };
     // cropped short in front of where he lies up, so no blade crosses the sights
-    const short = (x, z) => { let k = 1; for (const nn of Object.values(NESTS)) k = Math.min(k, .5 + .5 * sm(3, 8, Math.hypot(x - nn.x, z - nn.z))); return k; };
+    const short = (x, z) => { let k = 1; for (const nn of nestSites) if (Math.abs(x - nn.x) < 8) k = Math.min(k, .5 + .5 * sm(3, 8, Math.hypot(x - nn.x, z - nn.z))); return k; };
     // fine tufts close by, coarse ones out to the distance (none on the low tier)
     const RINGS = {
       medium: [{ reach: 10, gap: .45, blades: 7, bends: 2, width: .04, spread: .26 }],
@@ -1840,6 +1849,14 @@ function make(api) {
   const HOLD = 1.25;   // seconds the camera holds on a hit
   const nestEye = n => { const y = WD.land.height(n.x, n.z) + n.up + .5; return { x: n.x + (n.ex || 0), y, z: n.z + (n.ez || 0) }; };
   const groundAt = (x, z) => (Math.abs(x - BRIDGE.x) < 3 && z > BRIDGE.z0 && z < BRIDGE.z1) ? WD.deckY(z) : WD.ground(x, z);
+  // The bridge and terrain are fixed. Reuse the exact standing height
+  // until a step or a nudge changes the actor's horizontal position.
+  function standingGround(s) {
+    if (s.floorX !== s.x || s.floorZ !== s.y) {
+      s.floorX = s.x; s.floorZ = s.y; s.floorY = groundAt(s.x, s.y);
+    }
+    return s.floorY;
+  }
   const dirOf = (yaw, pitch, out = tmpV) => out.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
   const fovNow = () => 62 / (scoped ? zoom : glass ? 3.2 : 1);
 
@@ -3160,7 +3177,7 @@ function make(api) {
     if (nest && !move && state === 'play') { const e = nestEye(nest); wrenT ||= {}; wrenT.x = e.x; wrenT.y = e.z; wrenT.hidden = false; } else wrenT = null;
     wrenLight = (mid === 'm2' ? .3 : .5) * (t - lastShotT < 2 ? 2.2 : 1) * (scoped || glass ? 1.3 : 1);
     for (const s of men) {
-      const m = s.m, poseFrame = (frame + phase++) % 3 === 0; let speed = 0, stance = 'idle';
+      const m = s.m, slot = frame + phase++; let speed = 0, stance = 'idle';
       if (s.ko) { lie(s, dt); if (s.koFx) s.koFx.t += dt; continue; }
       s.vx = s.vy = 0; s.low = false;
       if (s.kind === 'radio') {
@@ -3285,24 +3302,30 @@ function make(api) {
       s.av = (s.av || 0) + clamp(speed - (s.av || 0), -dt * 9, dt * 12);
       if (s.act && (m.rig.done || m.rig.state !== s.act)) { if (s.act === 'flinch' && !s.alert) faceOf(m, null); s.act = null; }   // (the fright leaves his face with the flinch)
       if (!s.act) { if (s.av > .15) m.rig.blend(STRIDES, s.av); else m.rig.play(stance, { fade: .22 }); }
-      s.gy = s.deck ?? groundAt(s.x, s.y) + (s.lift || 0);
+      s.gy = s.deck ?? standingGround(s) + (s.lift || 0);
       m.position.set(s.x, s.gy, s.y); m.rotation.y = s.yaw;
       // indoors (through the mill's balcony door): out of sight and out of reach
       s.inside = (s.kind === 'radio' && WD.millDoor && s.y < WD.millDoor.z - .05) || (s.kind === 'cs' && s.hideT > 0); m.visible = !s.inside || s.kind === 'cs';   // (Rook ducks behind the belfry's parapet: still there, out of reach)
       // far soldiers animate less often, and so do those the camera is not looking at (through the scope that is
       // nearly all of them: every pose every frame was most of a frame's work on a slower phone)
       const ex = s.x - eye.x, ey = s.gy + 1 - eye.y, ez = s.y - eye.z, ed = Math.hypot(ex, ey, ez);
-      const far = (ed > 160 && !scoped) || (ed > 5 && ex * cfx + ey * cfy + ez * cfz < ed * coneCos);
+      const outside = ed > 5 && ex * cfx + ey * cfy + ez * cfz < ed * coneCos;
+      const far = (ed > 160 && !scoped) || outside;
       // a rifleman shoulders his rifle to aim (the gunners and the officer keep the plain pose: hands out to what they hold)
       const armed = IN_HANDS[s.kind] && m.userData.gun; if (armed && m.rig.topOn && m.rig.top === 'aim') m.rig.top = 'shoulder';
       // (the officer carries no rifle: when he looks hard for you, it is through his field glasses)
       if (s.kind === 'officer') { s.binos = !!(m.rig.topOn && m.rig.top === 'aim'); if (!s.binos && m.userData.binos) m.userData.binos.visible = false; }
       // (a rifleman's hands are set as he carries his rifle; the others': closed on a gun's grips or the handset, else open)
       if (!armed) { const hold = s.onGun || (m.rig.topOn && m.rig.top === 'aim') ? null : EASY; hands(m, hold, s.sending ? HELD : hold); }
-      // Spread distant poses evenly even as a group crosses a grid line. Keep real elapsed
-      // animation time when an actor moves into close view between two pose updates.
+      // Only stagger skeletal animation. Movement and decisions still run
+      // every tick. Outside the padded camera cone, give ordinary loops
+      // twice as long between poses. Catch up immediately on re-entry,
+      // a one-shot animation or a camera cut, preserving elapsed time.
+      const offscreen = outside && ed > 12 && !s.act && state === 'play' && !move && !bulletCam;
+      const poseFrame = !far || (s.offscreen && !offscreen) || slot % (offscreen ? 6 : 3) === 0;
+      s.offscreen = offscreen;
       s.poseDt = (s.poseDt || 0) + dt;
-      if ((!far || poseFrame) && s.poseDt > 0) {
+      if (poseFrame && s.poseDt > 0) {
         const step = s.poseDt; s.poseDt = 0;
         const turn = clamp(angDiff(s.yaw, s.yawWas ?? s.yaw) / step, -6, 6); s.yawWas = s.yaw;   // (he leans into his turns)
         m.rig.update(step, { speed: s.av, aim: s.alert ? -.05 : 0, turn });
@@ -3314,7 +3337,7 @@ function make(api) {
       if (scoped && !s.deck && !s.lift && plantN > 0 && watched(s)) { plantN--; m.rig.plant(WD.ground, m); }
     }
     spread(men, dt); if (allies) spread(allies, dt);
-    bodies.update(dt, men.filter(s => !s.ko && !s.fixed));
+    if (bodies.list.length) bodies.update(dt, men.filter(s => !s.ko && !s.fixed));
     noises.update(dt);
   }
   // Two men never stand in one place: two sent to the same spot, or whose ways cross, ease apart to a shoulder's width (a man at a
@@ -3325,7 +3348,9 @@ function make(api) {
       const a = list[i]; if (a.ko || a.deck != null || a.kind === 'cargun') continue;
       for (let j = 0; j < list.length; j++) {
         if (j === i) continue; const b = list[j]; if (b.deck != null || b.kind === 'cargun' || (j < i && !b.ko && !b.fixed)) continue;   // (each pair once, but a post or a body pushes every time)
-        let dx = a.x - b.x, dz = a.y - b.y, d = Math.hypot(dx, dz); const r = b.ko ? .62 : R; if (d >= r) continue;
+        let dx = a.x - b.x, dz = a.y - b.y; const r = b.ko ? .62 : R;
+        if (Math.abs(dx) >= r || Math.abs(dz) >= r) continue;
+        let d = Math.hypot(dx, dz); if (d >= r) continue;
         if (d < 1e-3) { dx = Math.cos(i * 2.4); dz = Math.sin(i * 2.4); d = 1; }
         const both = !b.ko && !b.fixed && !a.fixed, k = Math.min(r - d, most) / d * (both ? .5 : 1);
         if (!a.fixed) { const x = a.x + dx * k, z = a.y + dz * k; if (!solidAt(x, z, WD.solids)) { a.x = x; a.y = z; } }
@@ -3366,7 +3391,7 @@ function make(api) {
       }
       a.m.see(WD.v.cam, 1000);
       if (a.ko) { lie(a, dt); continue; }
-      a.gy = groundAt(a.x, a.y); a.m.position.set(a.x, a.gy, a.y); a.m.rotation.y = a.yaw;
+      a.gy = standingGround(a); a.m.position.set(a.x, a.gy, a.y); a.m.rotation.y = a.yaw;
       a.av = (a.av || 0) + clamp(speed - (a.av || 0), -dt * 9, dt * 12);
       if (a.av > .15) a.m.rig.blend(STRIDES, a.av); else a.m.rig.play(a.crouch ? 'kneel' : 'idle', { fade: .22 });
       const turn = clamp(angDiff(a.yaw, a.yawWas ?? a.yaw) / Math.max(dt, 1e-3), -6, 6); a.yawWas = a.yaw;
