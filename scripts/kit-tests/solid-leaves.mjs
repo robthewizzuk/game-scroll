@@ -36,7 +36,12 @@ import assert from 'node:assert/strict';
   const stalk = new T.BufferGeometry(), triangle = [0, 0, 0, 2 ** 32 / 1e4, 0, 0, 0, 1, 0];
   stalk.setAttribute('position', new T.BufferAttribute(new Float64Array([...triangle, ...triangle]), 3));
   stalk.setAttribute('uv', new T.Float32BufferAttribute(Array(12).fill(.5), 2));
-  assert.deepEqual([...solidCards(stalk, s).index.array], [0, 1, 2, 0, 1, 2]);
+  stalk.setAttribute('leafId', new T.Uint16BufferAttribute([20, 21, 22, 23, 24, 25], 1));
+  stalk.setAttribute('tint', new T.Uint8BufferAttribute([0, 128, 255, 0, 0, 0], 1, true));
+  const joined = solidCards(stalk, s);
+  assert.deepEqual([...joined.index.array], [0, 1, 2, 0, 1, 2]);
+  assert.deepEqual(joined.attributes.leafId.array, new Uint16Array([20, 21, 22]));
+  assert.deepEqual(joined.attributes.tint.array, new Float32Array([0, 128 / 255, 1]));
   // Matching UVs, different position, width and colour. Cutting the second
   // card in a batch must match cutting it with an empty cache.
   const other = card(null).scale(2, 1, 1).translate(3, 0, 0);

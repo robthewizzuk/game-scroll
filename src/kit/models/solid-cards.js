@@ -188,7 +188,7 @@ export function solidCards(geometry, shape, maxTriangles = Infinity) {
   const idx = geometry.index, U = geometry.attributes.uv; if (!U || !shape?.tris) return null;
   const names = Object.keys(geometry.attributes), A = names.map(k => geometry.attributes[k]);
   const whole = A.map(a => !a.normalized && !(a.array instanceof Float32Array || a.array instanceof Float64Array || a.array instanceof Uint16Array && a.isFloat16BufferAttribute));
-  const vals = A.map(a => []), I = [], weld = new Map(), stamp = new Int32Array(shape.tris).fill(-1), { G, cells } = shape.grid, SP = shape.P, SI = shape.I;
+  const vals = A.map(a => []), I = [], stamp = new Int32Array(shape.tris).fill(-1), { G, cells } = shape.grid, SP = shape.P, SI = shape.I;
   const n = idx ? idx.count : geometry.attributes.position.count, groups = geometry.groups.length ? geometry.groups : [{ start: 0, count: n, materialIndex: 0 }], outGroups = [];
   const vi = [0, 0, 0], uv = [0, 0, 0, 0, 0, 0], grow = [], SN = shape.N, dPu = [0, 0, 0], dPv = [0, 0, 0];
   // Weld by position AND UV, rounded as before to four places. A canopy
@@ -197,31 +197,46 @@ export function solidCards(geometry, shape, maxTriangles = Infinity) {
   // doubles in vals before they're rounded to float attributes.
   const pos = names.indexOf('position'), tex = names.indexOf('uv'), xyz = vals[pos], st = vals[tex];
   const regular = A[pos].itemSize === 3 && !whole[pos] && U.itemSize === 2;
+  // Size for two triangles per leaf, capped at 1 MiB for large or split
+  // cards. Each bucket links all of its points, even on an underestimate.
+  const estimate = Math.min(262144, Math.max(32, n * SP.length / 12));
+  const heads = regular ? new Uint32Array(2 ** Math.ceil(Math.log2(estimate))) : null;
+  const next = [], weld = regular ? null : new Map();
   const quant = x => Math.round(x * 1e4);
   const remaining = A.map((_, i) => i).filter(i => !regular || (i !== pos && i !== tex));
+  // A clipped triangle has many output vertices but just three input
+  // corners. Read their coordinates once, including normalized attributes.
+  const corner = new Float64Array(9);
+  const samples = A.map(a => new Float64Array(a.itemSize * 3));
   const put = (u, v, l0, l1, l2, gu = 0, gv = 0) => {
-    const near = l0 >= l1 && l0 >= l2 ? 0 : l1 >= l2 ? 1 : 2, P = geometry.attributes.position;
-    const px = P.getX(vi[0]) * l0 + P.getX(vi[1]) * l1 + P.getX(vi[2]) * l2, py = P.getY(vi[0]) * l0 + P.getY(vi[1]) * l1 + P.getY(vi[2]) * l2, pz = P.getZ(vi[0]) * l0 + P.getZ(vi[1]) * l1 + P.getZ(vi[2]) * l2;
+    const near = l0 >= l1 && l0 >= l2 ? 0 : l1 >= l2 ? 1 : 2;
+    const px = corner[0] * l0 + corner[3] * l1 + corner[6] * l2;
+    const py = corner[1] * l0 + corner[4] * l1 + corner[7] * l2;
+    const pz = corner[2] * l0 + corner[5] * l1 + corner[8] * l2;
     const x = quant(px), y = quant(py), z = quant(pz), qu = quant(u), qv = quant(v);
-    let key;
+    let id;
     if (regular) {
-      key = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791) ^ Math.imul(qu, 49999) ^ qv;
-      for (let i; (i = weld.get(key)) !== undefined; key = (key + 1) | 0) {
+      const hash = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791) ^ Math.imul(qu, 49999) ^ qv;
+      const key = (hash ^ (hash >>> 16)) & (heads.length - 1);
+      // One-based links leave zero as the end of a chain.
+      for (let i = heads[key] - 1; i >= 0; i = next[i] - 1) {
         if (quant(xyz[3 * i]) === x && quant(xyz[3 * i + 1]) === y && quant(xyz[3 * i + 2]) === z &&
             quant(st[2 * i]) === qu && quant(st[2 * i + 1]) === qv) return i;
       }
+      id = next.length;
+      next.push(heads[key]); heads[key] = id + 1;
       xyz.push(px, py, pz); st.push(u, v);
     } else {
-      key = x + ',' + y + ',' + z + ',' + qu + ',' + qv;
+      const key = x + ',' + y + ',' + z + ',' + qu + ',' + qv;
       const i = weld.get(key); if (i !== undefined) return i;
+      id = weld.size; weld.set(key, id);
     }
-    const id = weld.size; weld.set(key, id);
     for (let j = 0; j < remaining.length; j++) {
       const k = remaining[j];
-      const a = A[k], out = vals[k], s = a.itemSize;
+      const a = A[k], out = vals[k], s = a.itemSize, sample = samples[k];
       for (let c = 0; c < s; c++) {
-        if (whole[k]) { out.push(a.getComponent(vi[near], c)); continue; }
-        out.push(a.getComponent(vi[0], c) * l0 + a.getComponent(vi[1], c) * l1 + a.getComponent(vi[2], c) * l2);
+        if (whole[k]) { out.push(sample[near * s + c]); continue; }
+        out.push(sample[c] * l0 + sample[s + c] * l1 + sample[2 * s + c] * l2);
       }
       if (names[k] === 'normal') { const o = out.length - 3, l = Math.hypot(out[o], out[o + 1], out[o + 2]) || 1; out[o] /= l; out[o + 1] /= l; out[o + 2] /= l; }
       if (names[k] === 'uv') { out[out.length - 2] = u; out[out.length - 1] = v; }
@@ -267,6 +282,15 @@ export function solidCards(geometry, shape, maxTriangles = Infinity) {
     for (let t = gr.start; t < end - 2; t += 3) {
       if (I.length / 3 > maxTriangles) return null;
       for (let k = 0; k < 3; k++) { vi[k] = idx ? idx.getX(t + k) : t + k; uv[k * 2] = U.getX(vi[k]); uv[k * 2 + 1] = U.getY(vi[k]); }
+      for (let k = 0; k < 3; k++) {
+        corner[3 * k] = POS.getX(vi[k]); corner[3 * k + 1] = POS.getY(vi[k]); corner[3 * k + 2] = POS.getZ(vi[k]);
+      }
+      for (let j = 0; j < remaining.length; j++) {
+        const k = remaining[j], a = A[k], s = a.itemSize, sample = samples[k];
+        for (let c = 0; c < s; c++) {
+          sample[c] = a.getComponent(vi[0], c); sample[s + c] = a.getComponent(vi[1], c); sample[2 * s + c] = a.getComponent(vi[2], c);
+        }
+      }
       const [ax, ay, bx, by, cx, cy] = uv, D = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
       // (a card whose picture is one spot or a line, as a stalk is drawn: kept whole where the picture is solid all along it, else left out)
       if (Math.abs(D) < 1e-12) {
@@ -349,7 +373,7 @@ export function solidCards(geometry, shape, maxTriangles = Infinity) {
     outGroups.push({ start, count: I.length - start, materialIndex: gr.materialIndex });
   }
   if (!I.length || I.length / 3 > maxTriangles) return null;
-  const g = new BufferGeometry(), nv = weld.size;
+  const g = new BufferGeometry(), nv = regular ? next.length : weld.size;
   for (let k = 0; k < A.length; k++) {
     const a = A[k];
     g.setAttribute(names[k], whole[k] ? new BufferAttribute(new a.array.constructor(vals[k]), a.itemSize) : new Float32BufferAttribute(vals[k], a.itemSize));
