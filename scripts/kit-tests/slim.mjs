@@ -33,6 +33,13 @@ import assert from 'node:assert/strict';
   }
   assert.ok(sk.array instanceof Uint8Array && sk.top === 255 && sums && order && kept && worstW < 1.01 / 255, `bone weights in bytes: each point's add up to 255, biggest first, ${(worstW * 255).toFixed(2)} of a 255th off at most`);
   assert.deepEqual([...sk.array.subarray(0, 8)], [7, 0, 0, 0, 255, 0, 0, 0], 'a point no bone holds follows its first');
+  // A descending permutation followed by ties catches the previous
+  // vertex's order leaking into this one after quantization.
+  for (const wide of [false, true]) {
+    const top = wide ? 65535 : 255;
+    const data = C.skin8([1, 2, 3, 4, 9, 7, 6, 5], [1, 2, 3, 4, 1, 1, 1, 1], 2, wide).array;
+    assert.deepEqual([...data.slice(8)], [9, 7, 6, 5, (top + 1) / 4, (top + 1) / 4, (top + 1) / 4, (top - 3) / 4]);
+  }
   SI[9] = 300; const wide = C.skin8(SI, SW, m); assert.ok(wide.array instanceof Uint16Array && wide.top === 65535 && wide.array[2 * 8 + 4] + wide.array[2 * 8 + 5] + wide.array[2 * 8 + 6] + wide.array[2 * 8 + 7] === 65535, 'more than 256 bones: 16 bits each'); SI[9] = 3;
   // places on a 16-bit grid: a power of two apart, through the mesh's own zero, so shared edges still meet
   const P = new Float32Array(3000); for (let i = 0; i < P.length; i++) P[i] = (R() - .3) * 7.3;

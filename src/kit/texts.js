@@ -165,7 +165,10 @@ function val(v, d, live) {
 // node's type and its class's name: the kit's own node classes share three's type names) are hashed once for each
 // such list, and found again by comparing the names themselves.
 const GRID = new Set(['_lights', 'clusteredLights', '_lightSortOrder', 'gsAny']);   // (a clustered lights node's lamps, their order this frame, and whether any is the kit's)
-const shapes = new Map();   // class -> [{ ks, h, how }]: how[i] 0 read, 1 left out, 2 filled in each frame
+// Keep the complete key list for layout and deletion checks. Never copy or
+// compare values of bookkeeping fields that both the hash and replay ignore.
+const fields = ks => ks.filter(k => !SKIP.has(k));
+const shapes = new Map();   // class -> [{ ks, read, h, how }]: how[i] 0 read, 1 left out, 2 filled in each frame
 function shape(n, ks) {
   const C = n.constructor; let all = shapes.get(C);
   if (all !== undefined) for (let j = 0; j < all.length; j++) { const sh = all[j], q = sh.ks; if (q.length !== ks.length) continue; let i = 0; while (i < q.length && q[i] === ks[i]) i++; if (i === q.length) return sh; }
@@ -174,15 +177,15 @@ function shape(n, ks) {
   // (a clustered lights node: the lamps in its grid are a picture the shader reads, not text; three keys its shaders by
   // the other lights alone (LightsNode.customCacheKey: materialLights), so a lamp more or less is the same text)
   const cl = n.isClusteredLightsNode === true;
-  const how = Uint8Array.from(ks, k => SKIP.has(k) || k === 'name' && n.isInspectorNode === true || cl && GRID.has(k) ? 1 : LIVE.has(k) ? 2 : 0);
-  const sh = { ks, h: strHash((typeof n.type === 'string' ? n.type : '') + '\n' + (C?.name || '') + '\n' + ks.filter((k, i) => how[i] !== 1).join('\n')), how, was: new Array(ks.length).fill(null), wasH: new Float64Array(ks.length) };
+  const read = fields(ks), how = Uint8Array.from(read, k => k === 'name' && n.isInspectorNode === true || cl && GRID.has(k) ? 1 : LIVE.has(k) ? 2 : 0);
+  const sh = { ks, read, h: strHash((typeof n.type === 'string' ? n.type : '') + '\n' + (C?.name || '') + '\n' + read.filter((k, i) => how[i] !== 1).join('\n')), how, was: new Array(read.length).fill(null), wasH: new Float64Array(read.length) };
   if (all === undefined) shapes.set(C, all = []);
   if (all.length < 12) all.push(sh);
   return sh;
 }
 let noted = null;   // (while a fingerprint is taken of a build that is likely to be written by three: each node's fields as they stand, for left())
 function node(n) {
-  const ks = Object.keys(n), sh = shape(n, ks), how = sh.how;
+  const sh = shape(n, Object.keys(n)), ks = sh.read, how = sh.how;
   mix(40); mixN(sh.h); if (typeof n.type === 'string' && n.type !== n.constructor?.type) mixS(n.type);
   const live = n.isInputNode === true && n.isConstNode !== true || n.isBufferAttributeNode === true;
   const vs = noted === null ? null : new Array(ks.length), was = sh.was, wasH = sh.wasH;
@@ -198,7 +201,7 @@ function node(n) {
     else val(v, 0, false);
   }
   if (n.isClusteredLightsNode === true) { mix(41); mix(n._lights?.length > 0 ? 1 : 0); mix(n.clusteredLights?.length > 0 ? 1 : 0); }
-  if (vs !== null) noted.push(ks, vs);
+  if (vs !== null) noted.push(sh, vs);
 }
 // the material being built: its switches as three's own key reads them (a number is on or off: its amount is a uniform)
 const ENUMS = new Set(['side', 'blending', 'combine', 'normalMapType', 'shadowSide', 'depthFunc', 'alphaHash', 'precision']);
@@ -354,7 +357,7 @@ const PASSING = new Set(['_currentNode']);   // (StackNode: the node being built
 const ofScene = v => v.isObject3D === true || v.isMaterial === true || v.isBufferGeometry === true || v.isSkeleton === true;
 function shot(b) {
   const t0 = performance.now(), out = [];
-  for (const n of b.nodes) { const ks = Object.keys(n), vs = new Array(ks.length); for (let i = 0; i < ks.length; i++) vs[i] = n[ks[i]]; out.push(ks, vs); }
+  for (const n of b.nodes) { const ks = Object.keys(n), read = fields(ks), vs = new Array(read.length); for (let i = 0; i < read.length; i++) vs[i] = n[read[i]]; out.push({ ks, read }, vs); }
   TEXT_STATS.keepMs += performance.now() - t0;
   return out;
 }
@@ -363,13 +366,13 @@ function left(b, snap, n) {
   const out = []; let i = 0;
   for (const nd of b.nodes) {
     if (i >= n) break;
-    const ks0 = snap[2 * i], vs0 = snap[2 * i + 1], ks = Object.keys(nd);
+    const sh = snap[2 * i], vs0 = snap[2 * i + 1], all = Object.keys(nd);
+    const fixed = same(sh.ks, all), ks = fixed ? sh.read : fields(all);
+    if (!fixed && sh.ks.some(k => !all.includes(k))) return (unfitWhy = (nd.type || 'node') + ' lost a field', null);
     const live = nd.isInputNode === true && nd.isConstNode !== true || nd.isBufferAttributeNode === true;
-    let seen = 0;
     for (let j = 0; j < ks.length; j++) {
-      const k = ks[j], v = nd[k]; let old = NONE;
-      if (j < ks0.length && ks0[j] === k) { old = vs0[j]; seen++; } else { const q = ks0.indexOf(k); if (q >= 0) { old = vs0[q]; seen++; } }
-      if (v === old || SKIP.has(k) || PASSING.has(k) || live && LIVE.has(k)) continue;
+      const k = ks[j], v = nd[k], q = fixed ? j : sh.read.indexOf(k), old = q < 0 ? NONE : vs0[q];
+      if (v === old || PASSING.has(k) || live && LIVE.has(k)) continue;
       const t = typeof v;
       if (v === null || t === 'boolean' || t === 'string' || t === 'number' && Number.isFinite(v)) { out.push([i, k, v]); continue; }
       if (t === 'number' && old !== old && v !== v) continue;   // (not a number, as before)
@@ -379,7 +382,6 @@ function left(b, snap, n) {
       }
       return (unfitWhy = (nd.type || nd.constructor?.name || 'node') + '.' + k + ' was given ' + (v?.isNode ? 'a node' : t === 'object' ? v?.constructor?.name || 'an object' : t), null);
     }
-    if (seen !== ks0.length) return (unfitWhy = (nd.type || 'node') + ' lost a field', null);
     i++;
   }
   return out;

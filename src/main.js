@@ -364,13 +364,26 @@ function prepareOpening(s){
     setTimeout(()=>{
       if(!here()||performance.now()-Math.max(scrollAt,touchAt)<150)return;
       import('./kit/models/human.js').then(m=>m.prepareCast(s.def.openingCast(),here,true)).catch(()=>{});
-      if(s.def.openingStyle)import('./kit/city.js').then(async({City})=>{
-        // Each slice only fills the shared material caches. Play joins any
-        // unfinished texture work even if it interrupts this preparation.
+      if(s.def.openingStyle||s.def.openingProps)Promise.all([
+        s.def.openingStyle&&import('./kit/city.js'),
+        s.def.openingProps&&import('./kit/models/props.js')
+      ]).then(async([city,models])=>{
+        if(!here())return;
+        // Prepare only reusable recipes. A new view, scene and colliders
+        // still wait for Play. Stop between recipes if the card moves.
+        const props=s.def.openingProps?.()||[];
+        let streets=!!city,next=0;
         while(here()&&!slices.loading()){
           slices.begin(s,4);
           let retry;
-          try{City.prepareStreets([s.def.openingStyle])}
+          try{
+            if(streets){city.City.prepareStreets([s.def.openingStyle]);streets=false}
+            while(next<props.length){
+              const [name,options]=props[next];
+              models.prop(name,options);
+              next++;
+            }
+          }
           catch(e){retry=e?.kitLoading}
           finally{joinWork(s.def,slices.end(s,true))}
           if(!retry)return;

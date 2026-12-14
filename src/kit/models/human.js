@@ -547,10 +547,13 @@ function ownPoints(g) {
   for (let i = 0; i < I.length; i++) { const v = I[i]; let k = at[v]; if (k < 0) { k = at[v] = src.length; src.push(v); } J[i] = k; }
   const out = new BufferGeometry(), L = pickLists(g, Object.keys(g.attributes), src);
   for (const k in L) out.setAttribute(k, L[k]);
-  out.setIndex(new BufferAttribute(src.length > 65535 ? J : Uint16Array.from(J), 1));
+  out.setIndex(new BufferAttribute(src.length > 65535 ? J : new Uint16Array(J), 1));
   for (const gr of g.groups) out.addGroup(gr.start, gr.count, gr.materialIndex);
   out.boundingSphere = g.boundingSphere.clone(); out.userData = { ...g.userData };
-  if (g.userData.wear) out.userData.wear = Uint8Array.from(src, v => g.userData.wear[v]);   // (which garment each point is of: the points it keeps)
+  if (g.userData.wear) {
+    const wear = out.userData.wear = new Uint8Array(src.length);
+    for (let j = 0; j < src.length; j++) wear[j] = g.userData.wear[src[j]];
+  }
   return out;
 }
 // The near level (WebGPU): each piece's own near triangles where it has them (bake-normals.js: about a quarter of the close ones, its fine
@@ -565,17 +568,26 @@ const BAKED = { 2: 10, 3: 11, 6: 12 }, BAKED_SOLID = 13;
 // (how tall on screen, in pixels, a person is drawn at the near level below, and back at the close level above)
 const NEAR_PX = [700, 820];
 function nearLevel(pieces, offs, seam, L) {
-  const src = [], tw = [], sh = [], uv = [], tris = [], spans = [];
+  // A seam can add vertices, never triangles. Remap the pieces straight into
+  // one index list and keep their order within each material.
+  const size = pieces.reduce((sum, p, pi) => sum + (p.near || seam[pi]).I.length, 0);
+  const src = [], tw = [], sh = [], uv = [], tris = new Uint32Array(size), spans = [];
+  let cursor = 0;
   for (let pi = 0; pi < pieces.length; pi++) {
     const p = pieces[pi], nr = p.near, sm = seam[pi], start = src.length, at = offs[pi];
     let I;
     if (nr) { for (let j = 0; j < nr.src.length; j++) { src.push(at + nr.src[j]); tw.push(-1); sh.push(0); uv.push(nr.uv[j * 2], nr.uv[j * 2 + 1]); } I = nr.I; }
     else { const k = p.n + sm.n; for (let j = 0; j < k; j++) { src.push(at + j); tw.push(-1); sh.push(0); uv.push(0, 0); } I = sm.I; }
-    const twins = new Map(), J = new Uint32Array(I.length);
+    const J = tris.subarray(cursor, cursor + I.length);
+    cursor += I.length;
     for (let t = 0; t < I.length; t++) J[t] = start + I[t];
     if (nr) {
+      const twins = new Map();
       const twin = (j, k, size, shift) => {
-        const key = j + ',' + k + ',' + size + ',' + shift; let w = twins.get(key);
+        // Three grain directions and the same 7-bit tile size as tw.
+        // Stitch offsets can have either sign and use separate string keys.
+        const key = k < 0 ? j + ',' + shift : j * 512 + k * 128 + size;
+        let w = twins.get(key);
         if (w === undefined) { w = src.length; twins.set(key, w); src.push(src[j]); tw.push(k < 0 ? tw[j] : k * 128 + size); sh.push(sh[j] + shift); uv.push(uv[j * 2], uv[j * 2 + 1]); }
         return w;
       };
@@ -607,13 +619,13 @@ function nearLevel(pieces, offs, seam, L) {
         }
       }
     }
-    for (let t = 0; t < J.length; t++) tris.push(J[t]);
     spans.push({ start, count: src.length - start, near: nr || null });
   }
   // the points' lists, picked from the person's
-  const n = src.length, P = new Float32Array(n * 3), N = new Float32Array(n * 3), C = new Float32Array(n * 3), U = new Float32Array(n * 2), SI = new Uint16Array(n * 4), SW = new Float32Array(n * 4), TB = new Float32Array(n * 4), GB = new Float32Array(n * 3);
+  const n = src.length, wear = L.WR && new Uint8Array(n), P = new Float32Array(n * 3), N = new Float32Array(n * 3), C = new Float32Array(n * 3), U = new Float32Array(n * 2), SI = new Uint16Array(n * 4), SW = new Float32Array(n * 4), TB = new Float32Array(n * 4), GB = new Float32Array(n * 3);
   for (let j = 0; j < n; j++) {
     const v = src[j];
+    if (wear) wear[j] = L.WR[v];
     for (let k = 0; k < 3; k++) { P[j * 3 + k] = L.P[v * 3 + k]; N[j * 3 + k] = L.N[v * 3 + k]; C[j * 3 + k] = L.C[v * 3 + k]; }
     for (let k = 0; k < 4; k++) { SI[j * 4 + k] = L.SI[v * 4 + k]; SW[j * 4 + k] = L.SW[v * 4 + k]; TB[j * 4 + k] = L.TU[v * 4 + k]; }
     TB[j * 4 + 3] += sh[j];
@@ -623,17 +635,31 @@ function nearLevel(pieces, offs, seam, L) {
   // (a face's hairs kept at the near level, each as much wider as there are fewer: its ring's reach, gsThin and uv1's first, hairRings)
   for (const sp of spans) if (sp.near?.rod) for (let j = 0; j < sp.near.src.length; j++) { const w = sp.near.rod[j]; if (w) { const k = (sp.start + j) * 4; TB[k] *= w; TB[k + 1] *= w; TB[k + 2] *= w; } }
   // the groups: by material, the baked ones for cloth, leather and hair
-  const by = Array.from({ length: BAKED_SOLID + 1 }, () => []);
-  for (let t = 0; t < tris.length; t += 3) { const a = src[tris[t]], b = src[tris[t + 1]], c = src[tris[t + 2]], k = L.cls[b] === L.cls[c] ? L.cls[b] : L.cls[a]; by[k === HAIRK && L.whole(a, b, c) ? BAKED_SOLID : BAKED[k] ?? k].push(tris[t], tris[t + 1], tris[t + 2]); }
+  const groups = new Uint8Array(size / 3), counts = new Uint32Array(BAKED_SOLID + 1);
+  for (let t = 0; t < size; t += 3) {
+    const a = src[tris[t]], b = src[tris[t + 1]], c = src[tris[t + 2]], k = L.cls[b] === L.cls[c] ? L.cls[b] : L.cls[a];
+    const group = k === HAIRK && L.whole(a, b, c) ? BAKED_SOLID : BAKED[k] ?? k;
+    groups[t / 3] = group; counts[group] += 3;
+  }
   const g = new BufferGeometry(), tb = new InterleavedBuffer(TB, 4);
   g.setAttribute('position', new BufferAttribute(P, 3)); g.setAttribute('normal', new BufferAttribute(N, 3)); g.setAttribute('color', new BufferAttribute(C, 3)); g.setAttribute('uv', new BufferAttribute(U, 2));
   g.setAttribute('skinIndex', new BufferAttribute(SI, 4)); g.setAttribute('skinWeight', new BufferAttribute(SW, 4));
   g.setAttribute('gsThin', new InterleavedBufferAttribute(tb, 2, 0)); g.setAttribute('uv1', new InterleavedBufferAttribute(tb, 2, 2)); g.setAttribute('gsBake', new BufferAttribute(GB, 3));
-  const all = new Uint32Array(tris.length); let s = 0; by.forEach((l, i) => { all.set(l, s); if (l.length) g.addGroup(s, l.length, i); s += l.length; });
-  g.setIndex(new BufferAttribute(n > 65535 ? all : new Uint16Array(all), 1));
+  const all = n > 65535 ? new Uint32Array(size) : new Uint16Array(size);
+  for (let i = 0, start = 0; i < counts.length; i++) {
+    const len = counts[i];
+    if (len) g.addGroup(start, len, i);
+    counts[i] = start; start += len;
+  }
+  for (let t = 0; t < size; t += 3) {
+    const group = groups[t / 3], j = counts[group];
+    all[j] = tris[t]; all[j + 1] = tris[t + 1]; all[j + 2] = tris[t + 2];
+    counts[group] += 3;
+  }
+  g.setIndex(new BufferAttribute(all, 1));
   g.boundingSphere = new Sphere(new Vector3(0, .95, 0), 1.3); g.name = 'human:near';
   g.userData.bake = { spans, uv: Float32Array.from(uv) };
-  if (L.WR) g.userData.wear = Uint8Array.from(src, v => L.WR[v]);   // (which garment each point is: dress)
+  if (wear) g.userData.wear = wear;   // (which garment each point is: dress)
   return g;
 }
 // what it is drawn with: one material for every person's body, so their shadows share one shader (only its depth is ever drawn)
@@ -797,9 +823,30 @@ function hairGrid(p, slots, kind = 'hair') {
   const C = .008, G = new Map(), key = (a, b, c) => a * 73856093 ^ b * 19349663 ^ c * 83492791;
   const seen = new Set();   // (one point in each 2 mm: the hair's surface is finer than the shade needs)
   for (let i = 0; i < p.n; i++) { if (slots[p.slot[i]].a !== kind) continue; const x = p.P[i * 3], y = p.P[i * 3 + 1], z = p.P[i * 3 + 2], f = key(Math.floor(x / .002), Math.floor(y / .002), Math.floor(z / .002)); if (seen.has(f)) continue; seen.add(f); const k = key(Math.floor(x / C), Math.floor(y / C), Math.floor(z / C)); (G.get(k) || G.set(k, []).get(k)).push(x, y, z); }
+  // Neighbouring vertices often land in the same cell. Reuse the lists
+  // from the 125 grid lookups, still testing distances to the actual point.
+  // Direct mapping bounds the scratch space even for very long hair.
+  const cells = new Array(512);
   return (x, y, z) => {
-    const a = Math.floor(x / C), b = Math.floor(y / C), c = Math.floor(z / C); let best = .02 * .02;
-    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) for (let k = -2; k <= 2; k++) { const L = G.get(key(a + i, b + j, c + k)); if (L) for (let q = 0; q < L.length; q += 3) { const dx = L[q] - x, dy = L[q + 1] - y, dz = L[q + 2] - z, d = dx * dx + dy * dy + dz * dz; if (d < best) best = d; } }
+    const a = Math.floor(x / C), b = Math.floor(y / C), c = Math.floor(z / C);
+    const slot = key(a, b, c) & 511;
+    let cell = cells[slot];
+    if (!cell || cell.a !== a || cell.b !== b || cell.c !== c) {
+      const lists = [];
+      for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) for (let k = -2; k <= 2; k++) {
+        const L = G.get(key(a + i, b + j, c + k));
+        if (L) lists.push(L);
+      }
+      cells[slot] = cell = { a, b, c, lists };
+    }
+    let best = .02 * .02;
+    for (let i = 0; i < cell.lists.length; i++) {
+      const L = cell.lists[i];
+      for (let q = 0; q < L.length; q += 3) {
+        const dx = L[q] - x, dy = L[q + 1] - y, dz = L[q + 2] - z, d = dx * dx + dy * dy + dz * dz;
+        if (d < best) best = d;
+      }
+    }
     return Math.sqrt(best);
   };
 }

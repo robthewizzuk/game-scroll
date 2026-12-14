@@ -138,6 +138,35 @@ const early = o => { const g = graph(o); return { ...g, salt: o?.salt, generate:
   assert.equal(lab(40), lab(118), 'a debug label: the same fingerprint');
   assert.notEqual(fpOf(g => { g.map.name = 'a'; }), fpOf(g => { g.map.name = 'b'; }), 'any other node\'s name is in it');
 }
+// A build only needs the names of skipped fields. The compact snapshots
+// still have to match the right values across a field reorder or addition.
+{
+  let reads = 0;
+  const mk = (drop = false) => {
+    const g = graph({ k: drop ? 47 : 46 });
+    Object.defineProperty(g.map, 'stackTrace', { enumerable: true, configurable: true, get() { reads++; return []; } });
+    g.map.channel = 1;
+    g.map.mode = 'default';
+    return { ...g, generate: () => {
+      delete g.map.channel;
+      g.map.channel = 2;
+      g.map.sampled = true;
+      if (drop) delete g.map.stackTrace;
+    } };
+  };
+  const a = mk(), b = mk();
+  new Builder(a).build();
+  const w = writes;
+  new Builder(b).build();
+  assert.equal(writes, w);
+  assert.equal(b.map.channel, 2);
+  assert.equal(b.map.mode, 'default');
+  assert.equal(b.map.sampled, true);
+  const u = TEXT_STATS.unfit;
+  new Builder(mk(true)).build();
+  assert.equal(TEXT_STATS.unfit, u + 1, 'even a skipped field disappearing rules out replay');
+  assert.equal(reads, 0, 'bookkeeping values are never copied into a snapshot');
+}
 // values with no name in a block many shaders share are laid out by their ids: the order of the ids is in the
 // fingerprint (two lights met the other way round: another text), the ids themselves are not
 {

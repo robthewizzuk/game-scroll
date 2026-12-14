@@ -82,6 +82,8 @@ export interface GameDef {
   /** Prepare the first simulation step with the visible scene. */
   progressiveStart?: boolean;
   openingStyle?: CityStyleName;
+  /** Reusable procedural prop recipes to prepare in slices while the card is still. */
+  openingProps?(): [string, Loose][];
   /** Same as the file name. */
   id: string;
   title: string;

@@ -75,9 +75,15 @@ export function skin8(index, weight, n = weight.length / 4 | 0, wide = false) {
     // each weight rounded down, then the 255ths left over given to the ones that lost most by it
     let used = 0; for (let j = 0; j < 4; j++) { w[j] = w[j] / sum * top; q[j] = Math.floor(w[j]); used += q[j]; }
     for (let left = top - used; left > 0; left--) { let b = 0, bd = -1; for (let j = 0; j < 4; j++) { const d = w[j] - q[j]; if (d > bd) { bd = d; b = j; } } q[b]++; w[b] = q[b] - 1; }
-    ord.sort((a, b) => q[b] - q[a] || a - b);
+    // Four influences, usually already ordered. Stable insertion keeps
+    // equal quantized weights in the original joint order.
+    for (let j = 1; j < 4; j++) {
+      let k = j;
+      while (k && q[j] > q[ord[k - 1]]) { ord[k] = ord[k - 1]; k--; }
+      ord[k] = j;
+    }
     for (let j = 0; j < 4; j++) { const k = ord[j]; out[o + j] = q[k] ? index[i * 4 + k] : 0; out[o + 4 + j] = q[k]; }
-    ord[0] = 0; ord[1] = 1; ord[2] = 2; ord[3] = 3;
+    ord[0] = 0;
   }
   return { array: out, top };
 }

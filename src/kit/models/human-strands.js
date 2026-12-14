@@ -404,10 +404,22 @@ export function strandsOn(st, { off, C, SI, SW, hair, grey = 0, white = [.78, .7
     // (along each hair: its last half lighter and warmer, as the ends are that have seen the sun longest, and each strand's own warmth a little
     // more or less, as no two hairs of a head are quite one colour. One colour from root to tip had read as a painted wig. A quarter lighter
     // at the tip had read as a pale band where the strands hang past the hair's body, which has no such change: a tenth)
-    const f = st.U ? st.U[j * 2 + 1] : 0, tip = w || fc ? 0 : .1 * ss(.4, 1, f), hue = w ? 0 : .09 * (((pg * 73) % 256) / 255 - .5), warm = [1 + 1.25 * tip + hue, 1 + tip, 1 + .55 * tip - hue];
+    const f = st.U ? st.U[j * 2 + 1] : 0, tip = w || fc ? 0 : .1 * ss(.4, 1, f), hue = w ? 0 : .09 * (((pg * 73) % 256) / 255 - .5);
     // (a face's hair, stubble, a beard, a moustache: the beard's own colour, which is the hair's lighter and warmer)
-    for (let q = 0; q < 3; q++) Cp[j * 3 + q] = (w ? white[q] : fc ? beard[q] : base ? base[q] : C[a * 3 + q]) * d * warm[q];
+    const colour = w ? white : fc ? beard : base;
+    const c = j * 3;
+    Cp[c] = (colour ? colour[0] : C[a * 3]) * d * (1 + 1.25 * tip + hue);
+    Cp[c + 1] = (colour ? colour[1] : C[a * 3 + 1]) * d * (1 + tip);
+    Cp[c + 2] = (colour ? colour[2] : C[a * 3 + 2]) * d * (1 + .55 * tip - hue);
     for (let q = 0; q < 4; q++) { Jp[j * 4 + q] = SI[a * 4 + q]; Wp[j * 4 + q] = SW[a * 4 + q]; }
+    // The two corners of a ribbon come from one sample, with the same
+    // tint and root. Keep the single-point path for unpaired inputs.
+    const b = j + 1;
+    if (b < m && st.at[b] === st.at[j] && st.pig[b] === pg && st.dim[b] === st.dim[j] && st.face?.[b] === st.face?.[j] && (!st.U || st.U[b * 2 + 1] === f)) {
+      Cp[c + 3] = Cp[c]; Cp[c + 4] = Cp[c + 1]; Cp[c + 5] = Cp[c + 2];
+      for (let q = j * 4; q < j * 4 + 4; q++) { Jp[q + 4] = Jp[q]; Wp[q + 4] = Wp[q]; }
+      j++;
+    }
   }
   return { C: Cp, SI: Jp, SW: Wp };
 }
