@@ -428,6 +428,49 @@ function makeRiderMover(world, mesh, { radius = 0.38, height = 1.8, step = 0.35,
   return mover;
 }
 
+// The feed and the level share the exact same recipes, including the seeds
+// that determine wear and paint. Only the level owns their scene objects.
+/** @satisfies {Record<string, Parameters<typeof prop>>} */
+const PORT_PROPS = {
+  beachBarrier: ['waterbarrier', { seed: 6 }],
+  beachDrum: ['oildrum', { seed: 9 }],
+  beachBollard: ['bollard', { seed: 11 }],
+  crane: ['crane', { size: 11, seed: 3 }],
+  redContainer: ['container', { size: 6.06, colour: '#8b3728', seed: 11 }],
+  blueContainer: ['container', { size: 6.06, colour: '#2d5c84', seed: 22 }],
+  greenContainer: ['container', { size: 12.19, colour: '#3e6948', seed: 33 }],
+  skip: ['skip', { seed: 5 }],
+  westDrum: ['oildrum', { seed: 7 }],
+  eastDrum: ['oildrum', { seed: 8 }],
+  barrier: ['barrier', { seed: 1 }],
+  waterBarrier: ['waterbarrier', { seed: 3 }],
+  bollard1: ['bollard', { seed: 1 }],
+  bollard2: ['bollard', { seed: 2 }],
+  bollard3: ['bollard', { seed: 3 }],
+};
+const openingProps = () => Object.values(PORT_PROPS);
+
+function prepareOpening() {
+  const looks = openingCast();
+  let waiting;
+  try {
+    if (City.prepareOpening) City.prepareOpening(looks, ['beach']);
+    else human.need(looks);
+  } catch (e) {
+    if (!e?.kitLoading || e.what !== 'gs.models.human') throw e;
+    // Use the time waiting on sculpts to start the paints. If a prop
+    // yields first, the next pass rejoins the same sculpt requests.
+    e.kitLoading.catch(() => {});
+    waiting = e;
+  }
+  const props = {};
+  for (const [id, recipe] of Object.entries(PORT_PROPS)) props[id] = prop(...recipe);
+  const hullTrimMat = material('hull', { colour: '#8f3428', wear: 0.55 });
+  const lockerMat = material('corrugated', { colour: '#4e6372', wear: 0.68 });
+  if (waiting) throw waiting;
+  return { props, hullTrimMat, lockerMat };
+}
+
 function openingCast() {
   return [MAKO_LOOK, NADIA_LOOK, GANG_LOOK, ...(City.folk || []), ...(Wanted.looks || [])];
 }
@@ -568,7 +611,7 @@ function make(api) {
     stripDistrict = strip;
   };
 
-  const buildPortAndBeachProps = () => {
+  const buildPortAndBeachProps = ({ props, hullTrimMat, lockerMat }) => {
     yardPropsGroup = new THREE.Group();
     yardPropsGroup.name = 'yardProps';
     v.scene.add(yardPropsGroup);
@@ -576,8 +619,7 @@ function make(api) {
     beachPropsGroup.name = 'beachProps';
     v.scene.add(beachPropsGroup);
     const shapes = [];
-    const placeProp = (kind, x, y, z, rotY = 0, opts = {}, solid = true, targetGroup = yardPropsGroup) => {
-      const g = prop(kind, opts);
+    const placeProp = (g, x, y, z, rotY = 0, solid = true, targetGroup = yardPropsGroup) => {
       g.position.set(x, y, z);
       g.rotation.y = rotY;
       targetGroup.add(g);
@@ -585,7 +627,6 @@ function make(api) {
       return g;
     };
 
-    const hullTrimMat = material('hull', { colour: '#8f3428', wear: 0.55 });
     const shack = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.4, 3.0), hullTrimMat);
     shack.position.set(BEACH_LOT.x, BEACH_LOT.y + 1.2, BEACH_LOT.z);
     shack.castShadow = shack.receiveShadow = true;
@@ -596,9 +637,9 @@ function make(api) {
     v.decal(shack, [BEACH_LOT.x, BEACH_LOT.y + 1.1, BEACH_LOT.z + 1.52], [0, 0, 1], mark('rust', { size: 0.85 }));
     decalTargetMeshes.push(shack);
 
-    placeProp('waterbarrier', BEACH_LOT.x - 6, BEACH_LOT.y, BEACH_LOT.z + 5, 0.1, { seed: 6 }, false, beachPropsGroup);
-    placeProp('oildrum', BEACH_LOT.x - 3.2, BEACH_LOT.y, BEACH_LOT.z + 4.5, 0.3, { seed: 9 }, false, beachPropsGroup);
-    placeProp('bollard', BEACH_LOT.x + 8, BEACH_LOT.y, BEACH_LOT.z - 6, 0, { seed: 11 }, false, beachPropsGroup);
+    placeProp(props.beachBarrier, BEACH_LOT.x - 6, BEACH_LOT.y, BEACH_LOT.z + 5, 0.1, false, beachPropsGroup);
+    placeProp(props.beachDrum, BEACH_LOT.x - 3.2, BEACH_LOT.y, BEACH_LOT.z + 4.5, 0.3, false, beachPropsGroup);
+    placeProp(props.beachBollard, BEACH_LOT.x + 8, BEACH_LOT.y, BEACH_LOT.z - 6, 0, false, beachPropsGroup);
 
     shapes.push({ box: [60, 0.34, 44], at: { x: YARD_X, y: -0.005, z: YARD_Z } });
     const yardPadGeo = new THREE.PlaneGeometry(60, 44).rotateX(-Math.PI / 2);
@@ -611,25 +652,24 @@ function make(api) {
     // A mirror prepares another view. Register it on approach, before the pad
     // itself can appear, so the opening beach never pays for the port view.
     yardMirrorReady = false;
-    placeProp('crane', YARD_X - 2, YARD_Y, YARD_Z, 0, { size: 11, seed: 3 }, false);
-    const c1 = placeProp('container', YARD_X - 12, YARD_Y, YARD_Z - 11, 0, { size: 6.06, colour: '#8b3728', seed: 11 });
-    const c2 = placeProp('container', YARD_X + 2, YARD_Y, YARD_Z - 11, 0, { size: 6.06, colour: '#2d5c84', seed: 22 });
-    const c3 = placeProp('container', YARD_X + 14, YARD_Y, YARD_Z + 11, Math.PI * 0.5, { size: 12.19, colour: '#3e6948', seed: 33 });
+    placeProp(props.crane, YARD_X - 2, YARD_Y, YARD_Z, 0, false);
+    const c1 = placeProp(props.redContainer, YARD_X - 12, YARD_Y, YARD_Z - 11, 0);
+    const c2 = placeProp(props.blueContainer, YARD_X + 2, YARD_Y, YARD_Z - 11, 0);
+    const c3 = placeProp(props.greenContainer, YARD_X + 14, YARD_Y, YARD_Z + 11, Math.PI * 0.5);
     stampPropDecal(c1, [1.24, 1.35, 0], [1, 0, 0], mark('stencil', { text: 'SB-04', colour: '#ece6d4', size: [1.3, 0.42] }));
     stampPropDecal(c1, [0, 1.4, 3.04], [0, 0, 1], mark('hazard', { sign: 'flame', word: true, size: 0.72 }));
     stampPropDecal(c2, [-1.24, 1.35, 0.8], [-1, 0, 0], mark('logo', { text: 'SOLIS', colour: '#e6b43c', size: 0.9 }));
     stampPropDecal(c2, [1.24, 1.0, -1.2], [1, 0, 0], mark('rust', { size: [1.2, 1.4] }));
     stampPropDecal(c3, [1.24, 1.2, 1.5], [1, 0, 0], mark('graffiti', { size: [1.6, 0.9] }));
-    const skip = placeProp('skip', YARD_X - 20, YARD_Y, YARD_Z - 12, 0.25, { seed: 5 }, true);
+    const skip = placeProp(props.skip, YARD_X - 20, YARD_Y, YARD_Z - 12, 0.25, true);
     stampPropDecal(skip, [0.95, 0.8, 0], [1, 0, 0], mark('stripes', { size: [1.3, 0.28] }));
-    placeProp('oildrum', YARD_X - 5, YARD_Y, YARD_Z - 7, 0.4, { seed: 7 }, false);
-    placeProp('oildrum', YARD_X - 4.1, YARD_Y, YARD_Z - 7.4, 1.2, { seed: 8 }, false);
-    placeProp('barrier', YARD_X - 24, YARD_Y, YARD_Z - 5, Math.PI * 0.5, { seed: 1 }, false);
-    placeProp('waterbarrier', YARD_X - 24, YARD_Y, YARD_Z + 5, Math.PI * 0.5, { seed: 3 }, false);
+    placeProp(props.westDrum, YARD_X - 5, YARD_Y, YARD_Z - 7, 0.4, false);
+    placeProp(props.eastDrum, YARD_X - 4.1, YARD_Y, YARD_Z - 7.4, 1.2, false);
+    placeProp(props.barrier, YARD_X - 24, YARD_Y, YARD_Z - 5, Math.PI * 0.5, false);
+    placeProp(props.waterBarrier, YARD_X - 24, YARD_Y, YARD_Z + 5, Math.PI * 0.5, false);
     for (let i = 0; i < 3; i++) {
-      placeProp('bollard', DOCK_POS.x - 14, 0.15, DOCK_POS.z + i * 10, 0, { seed: i + 1 }, false);
+      placeProp(props[`bollard${i + 1}`], DOCK_POS.x - 14, 0.15, DOCK_POS.z + i * 10, 0, false);
     }
-    const lockerMat = material('corrugated', { colour: '#4e6372', wear: 0.68 });
     const locker = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.5, 2.8), lockerMat);
     locker.position.set(YARD_X + 21, YARD_Y + 1.25, YARD_Z - 14);
     locker.castShadow = locker.receiveShadow = true;
@@ -744,17 +784,17 @@ function make(api) {
   };
 
   const setupWorld = () => {
-    // Batch all human sculpts (leads + crew + pedestrians + police) + Rapier WASM in one pass for faster first start
-    const allLooks = openingCast();
+    // A model can yield between recipes. Allocate the world and view
+    // only after the sculpts, street materials and dock props are ready.
     const physP = typeof physics3DReady === 'function' && !physics3DReady() && typeof loadPhysics3D === 'function' ? loadPhysics3D() : null;
+    let port;
     try {
-      if (City.prepareOpening) City.prepareOpening(allLooks, ['beach']);
-      else human.need(allLooks);
+      port = prepareOpening();
+      world = new World3D({ gravity: -20 });
     } catch (e) {
       if (e?.kitLoading && physP) e.kitLoading = Promise.all([e.kitLoading, physP]);
       throw e;
     }
-    world = new World3D({ gravity: -20 });
 
     const tierIdx = HD?.tier ?? 1;
     v = new HDView({ bg: '#7aa8d8', fog: 0.00018, env: 0.45, amb: 0.5, fov: 60 });
@@ -795,9 +835,8 @@ function make(api) {
     fleetNear = 1;
     fleetReach = tierIdx === 0 ? 16 : 20;
 
-    // Start the dock and beach materials on the loading workers before
-    // building the city. The street markings and collision need Metro.
-    const propShapes = buildPortAndBeachProps();
+    // The street markings and collision need Metro.
+    const propShapes = buildPortAndBeachProps(port);
     metro = new Metro(v, {
       seed: 77,
       districts: DISTRICTS,
@@ -4044,7 +4083,9 @@ function make(api) {
           aw.update(rigStep ? poseStep : sdt, wieldOpts);
         }
 
-        if (st === 7 && otherLead && !otherLead.inVehicle) {
+        // A cut already places the arriving lead on their new ground.
+        // Don't query a distant district for the hidden partner every tick.
+        if (st === 4 && otherLead?.body.visible && !otherLead.inVehicle) {
           const ogy = metro.ground(otherLead.foot.x, otherLead.foot.z);
           if (Number.isFinite(ogy)) otherLead.foot.y = ogy;
           otherLead.body.position.set(otherLead.foot.x, otherLead.foot.y, otherLead.foot.z);
@@ -4314,7 +4355,9 @@ function make(api) {
         metroDt = 0;
         if (syncCities()) world.queries?.();
       }
-      if (inside.room || wasIndoor || (!inCar && !inBoat && st === 3)) {
+      // Keep the street's door search and GPS off the two physics ticks
+      // (3 and 7). Both still run every eight frames while outdoors.
+      if (inside.room || wasIndoor || (!inCar && !inBoat && st === 4)) {
         inside.update((inside.room || wasIndoor) ? sdt : sdt * 8, playerQuery);
         if (inside.entered || inside.left) world.queries?.();
         if (inside.entered && !wasIndoor) {
@@ -4341,7 +4384,7 @@ function make(api) {
       }
 
       gpsDt += sdt;
-      if (st === 7 || (!gps.route && gps.target)) {
+      if (st === 0 || (!gps.route && gps.target)) {
         gps.update(gpsDt, playerQuery);
         gpsDt = 0;
       } else {
@@ -5352,12 +5395,14 @@ function make(api) {
   };
 }
 
-/** @type {import('../gamescroll.js').GameDef} */
+/** @typedef {import('../gamescroll.js').GameDef & { openingProps: typeof openingProps }} SolisGameDef */
+/** @type {SolisGameDef} */
 export default {
   id: 'solis-bay',
   progressiveStart: true,
   openingStyle: 'beach',
   openingCast,
+  openingProps,
   title: 'Solis Bay',
   tag: 'Next Gen · Action',
   retro: true,
