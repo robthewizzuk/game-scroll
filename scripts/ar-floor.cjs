@@ -179,7 +179,12 @@ const scenes = [
       t.ok(down && !down.wall && down.ny > .95, `a tap on the floor (${JSON.stringify(down)})`); await t.shot('walls');
     } },
   { name: 'room: walls not asked of an older phone', game: 'ar-lab', set: `s.can.walls = false; s.planes = [{ id: 'w', x: 0, y: -.3, z: -3, w: 3, d: 2, kind: 'wall', nx: 0, nz: 1 }, { id: 'f', x: 0, y: -1.3, z: -2, w: 3, d: 3 }]`,
-    async run(t) { const r = await t.settle(4); t.is(r.src, 'plane'); t.is(r.walls, 0); t.note(`found in ${r.secs} s`); } },
+    async run(t) {
+      // Depth points can locate the floor before the phone's next plane report.
+      const r = await t.settle(4); t.near(r.floor, -1.3, .04); t.is(r.walls, 0); t.note(`found in ${r.secs} s`);
+      const mapped = await t.until(s => s.src === 'plane', 3);
+      t.is(mapped.src, 'plane'); t.near(mapped.floor, -1.3); t.is(mapped.walls, 0);
+    } },
   { name: 'room: the sun turns to the real light (the phone says where it is)', game: 'ar-lab', set: `s.planes = [{ id: 'f', x: 0, y: -1.3, z: -2, w: 3, d: 3 }]; s.sun = { x: -1, y: 1, z: .2 }`,
     async run(t) {
       await t.settle(4); await t.until(s => s.light === 'real' && s.sun && s.sun[0] < -.55, 5); const s = await t.state(); t.is(s.light, 'real');
@@ -218,7 +223,13 @@ const scenes = [
       // a correction of the cube's spot alone (the phone learned that corner of the room better) moves it
       await t.page.evaluate(() => { const id = Object.keys(__ar.anchors).find(k => k !== 'world'); __ar.anchors[id].p[0] += .06; });
       await t.wait(1300); const c = await held(); t.near(Math.hypot(c.x - b.x, c.z - b.z), .06, .01, 'the anchor moved with its own correction'); t.ok(c.cube < .001, 'the cube stays on its anchor');
-      await t.page.evaluate(() => __gs.start()); await t.until(s => s.scan, 3);
+      // Pause tracking so a fast second scan can't replace the old anchors
+      // with new ones before we inspect the phone.
+      const stops = await t.page.evaluate(() => {
+        const before = __ar.stops; __ar.tracking = 'PAUSED'; __gs.start(); return before;
+      });
+      await t.page.waitForFunction(before => __ar.stops > before && __ar.running, stops, { timeout: 3000 });
+      t.ok((await t.state()).scan, 'the next round starts a new floor search');
       t.ok(await t.page.evaluate(() => Object.keys(__ar.anchors).length === 0), 'the next round lets the old anchors go');
     } },
   { name: 'room: an older app without anchors keeps the spot itself', game: 'ar-lab', set: `s.planes = [{ id: 'f', x: 0, y: -1.3, z: -2, w: 3, d: 3 }]; s.can.anchors = false; s.can.images = false`,
