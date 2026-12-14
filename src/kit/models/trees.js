@@ -67,10 +67,13 @@ function leafMat(type, colour, wind, part = null, solid = false) {
  * options are in plants.js. A Group (branches + leaves, and fruit, flowers or moss for some), its foot at
  * y = 0. The same options again give a copy sharing shapes and materials.
  */
-export function tree(kind = 'oak', o = {}) {
+export function tree(kind = 'oak', o = {}) { return makeTree(kind, o); }
+// City opening: expose the cached uncut leaves without constructing a live tree.
+export function prepareTree(kind, options, prepare) { makeTree(kind, options, prepare); }
+function makeTree(kind, o, prepare = null) {
   o = found(o);
   if (!TREE_KINDS.includes(kind)) throw new Error(`gs.models.tree: no tree '${kind}' (try ${TREE_KINDS.join(', ')})`);
-  if (PLANT_KINDS.includes(kind)) return plant(kind, { ...o, leaves: o.leaves ?? o.colour ?? o.color, height: o.height ?? (o.size === 'small' ? .6 : o.size === 'large' ? 1.4 : 1) * plantHeight(kind) }, sway, tick);
+  if (PLANT_KINDS.includes(kind)) return plant(kind, { ...o, leaves: o.leaves ?? o.colour ?? o.color, height: o.height ?? (o.size === 'small' ? .6 : o.size === 'large' ? 1.4 : 1) * plantHeight(kind) }, sway, tick, prepare);
   if (!lib) throw new Error('gs.models.tree: not loaded yet (make trees in make() or reset())');
   const { size = 'medium', seed = 0, height = HEIGHT[kind] * (size === 'small' ? .6 : size === 'large' ? 1.4 : 1), leaves = o.colour ?? o.color ?? (kind === 'pine' ? '#3f6a3a' : '#5a8a3a'), bark = kind === 'aspen' ? '#c8c2b4' : '#6a5440', wind, bend } = o, part = fieldOf(bend);
   const key = JSON.stringify([kind, size, seed, height, bark]);
@@ -92,6 +95,10 @@ export function tree(kind = 'oak', o = {}) {
     parts = { bg, lg, bm, type: t.options.leaves.type };
     if (made.size >= 48 && !loading()) made.delete(made.keys().next().value);
     made.set(key, parts); built();
+  }
+  if (prepare) {
+    if (parts.solid === undefined) prepare(parts.lg, getLeafTexture(parts.type), parts.type);
+    return;
   }
   const out = new Group(); out.name = 'tree:' + kind; out.userData.tree = kind;
   // (the leaves as solid shapes where their picture allows, solid-cards.js: made once, lg stays the cards they were cut from)

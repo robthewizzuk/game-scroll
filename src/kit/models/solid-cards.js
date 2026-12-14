@@ -12,6 +12,7 @@
 // gs.hd.HD.solidLeaves = false (SOLID_LEAVES.on, before the plants are made): the cut-out cards again, to compare.
 // Kit use only (trees.js, plants.js).
 import { BufferGeometry, BufferAttribute, Float32BufferAttribute, DataTexture, RGBAFormat, UnsignedByteType, LinearFilter, LinearMipmapLinearFilter, Vector2, ShapeUtils } from 'three';
+import { wireOf, geosOf } from '../geo-wire.js';
 
 // on: leaves drawn as solid shapes; levels: and drawn coarser where they're small (hd3d.js autoLod). Both for plants made from then on.
 export const SOLID_LEAVES = { on: true, levels: true };
@@ -394,7 +395,7 @@ export function solidCards(geometry, shape, maxTriangles = Infinity) {
  * further off it stood). A DataTexture with the picture's settings, kept per picture.
  */
 export function solidPicture(tex, keepAlpha = false) {
-  const key = keepAlpha ? 'cut' : 'solid'; let kept = solids.get(tex); if (!kept) solids.set(tex, kept = {}); let t = kept[key]; if (t) return t;
+  const t = solids.get(tex)?.[keepAlpha ? 'cut' : 'solid']; if (t) return t;
   const pic = pixels(tex); if (!pic) return tex;
   const { w, h, px, flip } = pic, n = w * h, rgb = new Float32Array(n * 3), has = new Uint8Array(n);
   let front = [];
@@ -418,7 +419,13 @@ export function solidPicture(tex, keepAlpha = false) {
     const i = y * w + x, o = ((flip ? h - 1 - y : y) * w + x) * 4;
     out[o] = rgb[i * 3]; out[o + 1] = rgb[i * 3 + 1]; out[o + 2] = rgb[i * 3 + 2]; out[o + 3] = keepAlpha ? px[i * 4 + 3] : 255;
   }
-  t = new DataTexture(out, w, h, RGBAFormat, UnsignedByteType);
+  return keepPicture(tex, keepAlpha, out);
+}
+function keepPicture(tex, keepAlpha, out) {
+  const key = keepAlpha ? 'cut' : 'solid';
+  let kept = solids.get(tex); if (!kept) solids.set(tex, kept = {});
+  if (kept[key]) return kept[key];
+  const t = new DataTexture(out, tex.image.width, tex.image.height, RGBAFormat, UnsignedByteType);
   Object.assign(t, { colorSpace: tex.colorSpace, wrapS: tex.wrapS, wrapT: tex.wrapT, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter, anisotropy: tex.anisotropy, generateMipmaps: true, name: (tex.name || 'leaf') + (keepAlpha ? ' (bled)' : ' (solid)') });
   t.userData = { ...tex.userData }; t.needsUpdate = true;
   kept[key] = t;
@@ -437,6 +444,14 @@ export const DETAIL = { oak: 5, ash: 5, aspen: 3, pine: null, frond: 1.2, fan: 1
  */
 export function solidify(geometry, tex, pic, level = 0, deferLevels = false) {
   if (!SOLID_LEAVES.on || DETAIL[pic] == null || !tex) return null;
+  if (level === 0 && ahead.has(geometry)) {
+    const entry = ahead.get(geometry);
+    ahead.delete(geometry);
+    if (entry.g && entry.tex === tex && entry.pic === pic && SOLID_LEAVES.levels) {
+      if (!deferLevels) solidLevels(entry.g);
+      return entry.g;
+    }
+  }
   const shape = pictureShape(tex, { tol: DETAIL[pic] * 3 ** level, keep: true }), g = shape && solidCards(geometry, shape);
   if (!g) return null;
   FROM.set(g, { cards: geometry, tex, pic, level });
@@ -450,6 +465,49 @@ export function solidify(geometry, tex, pic, level = 0, deferLevels = false) {
   return g;
 }
 const FROM = new WeakMap(), LEVELS = new WeakMap();
+
+// A city knows its first trees while people and cars are still being made.
+// Send the small uncut cards and the actual canvas pixels. Never transfer
+// the originals: if Play catches up, solidify can still cut them immediately.
+const ahead = new WeakMap();
+export function prepareSolid(cards, tex, pic, before, run, thinned) {
+  if (!SOLID_LEAVES.on || !SOLID_LEAVES.levels || DETAIL[pic] == null || ahead.has(cards)) return;
+  const image = pixels(tex); if (!image) return;
+  const entry = { tex, pic }, copies = thinned?.() || [];
+  ahead.set(cards, entry);
+  return run('foliage', { cards: wireOf([cards, ...copies]), image, pic, before }).then(r => {
+    if (!r || ahead.get(cards) !== entry) return;
+    const [g, ...others] = geosOf(r.meshes);
+    FROM.set(g, { cards, tex, pic, level: 0 });
+    if (r.state) {
+      r.state.out[0].g = g;
+      others.forEach((copy, i) => {
+        copy.boundingSphere = g.boundingSphere; copy.boundingBox = g.boundingBox;
+        copy.userData.gsLodOf = g;
+        FROM.set(copy, { cards, tex, pic, level: i + 1 });
+        r.state.out[i + 1].g = copy;
+      });
+      LEVELS.set(g, r.state);
+    }
+    keepPicture(tex, false, r.colour);
+    entry.g = g;
+    if (r.copies) return { g, copies: geosOf(r.copies) };
+  }).catch(() => { ahead.delete(cards); });
+}
+// Worker side. Restore shared object references on receipt rather than
+// cloning the full tree again in every level's userData.
+export function cutFoliage({ cards, image, pic, before }) {
+  const tex = { image: { data: image.px, width: image.w, height: image.h }, flipY: image.flip };
+  const [full, ...thinned] = geosOf(cards);
+  const g = solidify(full, tex, pic, 0, true);
+  if (!g) return null;
+  solidRungs(g, { before });
+  const state = LEVELS.get(g), meshes = wireOf(state ? state.out.map(v => v.g) : [g]);
+  for (const mesh of meshes.geos) mesh.ud = { solidFrom: mesh.ud.solidFrom };
+  const meta = state && { ...state, out: state.out.map(({ g, ...info }) => info) };
+  const copies = thinned.length ? wireOf(thinned.map((c, i) => solidify(c, tex, pic, i + 1))) : null;
+  return { meshes, state: meta, colour: solidPicture(tex).image.data, copies };
+}
 /** What solid leaves were cut from ({ cards, tex, pic, level }; null: not solid leaves): to make simpler copies of the cards, and cut those. */
 export const solidFrom = g => FROM.get(g) || null;
 

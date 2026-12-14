@@ -38,6 +38,15 @@ export const CITY_CARS = {
   suburb: ['estate', 'hatch', 'saloon', 'pickup', 'sports'],
 };
 
+const trafficOptions = style => ({ style, seed: 3, colour: '#ffffff', finish: 'gloss' });
+// carKit assembles whole cars inside a single slice, so it cannot pause
+// to ask for each plan. Start all of them before painting the streets.
+export function prepareTraffic(styles) {
+  const fleet = new Set(styles.flatMap(style => CITY_CARS[style] || CITY_CARS.downtown));
+  fleet.add('police');
+  vehicle.prepare(Array.from(fleet, style => ['car', trafficOptions(style)]));
+}
+
 // roughness (g) and metalness (b) of each surface that shares the 'rest' material, a texel each
 const PAL_N = 32, palData = new Uint8Array(PAL_N * 4).fill(255), PAL = [];
 let palTex = null;
@@ -115,7 +124,7 @@ let canKeep = false; simplifyReady.then(() => { canKeep = true; });   // (before
 export function carKit(style) {
   let k = KITS.get(style); if (k) return k;
   pause('Models');
-  const v = vehicle('car', { style, seed: 3, colour: '#ffffff', finish: 'gloss' }); v.updateMatrixWorld(true);
+  const v = vehicle('car', trafficOptions(style)); v.updateMatrixWorld(true);
   const paint = [], rest = [], head = [], tail = [], wheelsFar = [], lensed = [], inner = [], glass = [], shut = [];
   let pLook = null, gLook = null;
   const all = []; v.shell.traverse(m => { if (m.isMesh && !m.isInstancedMesh && m.name !== 'wheel') all.push(m); });   // (the doors and the steering wheel are parts of their own)

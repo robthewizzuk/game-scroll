@@ -84,6 +84,8 @@ export interface GameDef {
   openingStyle?: CityStyleName;
   /** Reusable procedural prop recipes to prepare in slices while the card is still. */
   openingProps?(): [string, Loose][];
+  /** Initial vehicle recipes whose geometry can be planned before Play. */
+  openingVehicles?(): Parameters<ModelsPart['vehicle']>[];
   /** Same as the file name. */
   id: string;
   title: string;
@@ -5695,7 +5697,7 @@ export interface ModelsPart {
    * Options: look, seed, age, weight, muscle, sex, heritage, gnm, build, girth, scale, skin, hair, hairStyle ('short' | 'long' | 'bun' | 'ponytail' | 'curly' | 'afro' | 'bald'), hairTexture (a real face's hair: 'straight' | 'wavy' | 'curly' | 'coily' or 0..1; by heritage if not given), hairStrands (false: no single strands on a real face's hair, WebGPU), iris, lips, moustache, stubble, beard, strands, face ({ jaw, chin, brow, nose, lips, cheeks, eyes }), hands ('open' | 'grip'), outfit ({ top, legs, feet, hat, belt, webbing, gloves, pack, extras, jacket }; top.kind 'tee' | 'hoodie' hang loose, legs.kind 'jeans', feet.kind 'trainers', jacket: { kind: 'denim' | 'leather' | 'bomber' | 'blazer', colour } open over the top; human.street(seed) dresses a person so; camo: [colour, colour] on top, legs or hat brushes blotches over its colour), gear, slots, now (sculpt on the spot: tools). The plain options (body, legs, shoes: colours) still dress a simple person.
    */
   human: {
-    (o?: { look?: 'clean' | 'real'; seed?: number | string; age?: number; weight?: number; muscle?: number; sex?: 'm' | 'f'; heritage?: 'african' | 'east-asian' | 'european' | 'middle-eastern' | Partial<Record<'african' | 'east-asian' | 'european' | 'middle-eastern', number>> | false; gnm?: boolean; build?: Record<string, number>; girth?: number; scale?: number; shadows?: boolean; skin?: string; hair?: string | null; hairStyle?: 'short' | 'long' | 'bun' | 'ponytail' | 'curly' | 'afro' | 'bald'; hairTexture?: 'straight' | 'wavy' | 'curly' | 'coily' | number; hairStrands?: boolean; eyes?: string; iris?: string; lips?: string; moustache?: boolean; stubble?: number; beard?: number | boolean; strands?: boolean | Pick<FurOptions, 'length' | 'layers' | 'lean' | 'tile' | 'rough' | 'root' | 'tip' | 'seed' | 'auto'>; cards?: boolean; jaw?: number; nose?: number; face?: Record<string, number>; hands?: 'open' | 'grip'; body?: string; legs?: string; shoes?: string; sleeves?: 'long' | 'short'; outfit?: Record<string, Loose>; gear?: Loose[]; slots?: Record<string, Loose>; now?: boolean }): Loose;
+    (o?: { bakedNear?: boolean; look?: 'clean' | 'real'; seed?: number | string; age?: number; weight?: number; muscle?: number; sex?: 'm' | 'f'; heritage?: 'african' | 'east-asian' | 'european' | 'middle-eastern' | Partial<Record<'african' | 'east-asian' | 'european' | 'middle-eastern', number>> | false; gnm?: boolean; build?: Record<string, number>; girth?: number; scale?: number; shadows?: boolean; skin?: string; hair?: string | null; hairStyle?: 'short' | 'long' | 'bun' | 'ponytail' | 'curly' | 'afro' | 'bald'; hairTexture?: 'straight' | 'wavy' | 'curly' | 'coily' | number; hairStrands?: boolean; eyes?: string; iris?: string; lips?: string; moustache?: boolean; stubble?: number; beard?: number | boolean; strands?: boolean | Pick<FurOptions, 'length' | 'layers' | 'lean' | 'tile' | 'rough' | 'root' | 'tip' | 'seed' | 'auto'>; cards?: boolean; jaw?: number; nose?: number; face?: Record<string, number>; hands?: 'open' | 'grip'; body?: string; legs?: string; shoes?: string; sleeves?: 'long' | 'short'; outfit?: Record<string, Loose>; gear?: Loose[]; slots?: Record<string, Loose>; now?: boolean }): Loose;
     /** Several people at once, in the same order: everything that still needs sculpting is started together, so the app waits once. */
     all(list: Loose[]): Loose[];
     /** Starts sculpting whatever these people still need and makes the app wait if anything does; nothing otherwise. First thing in make(), before anything costly. */
@@ -5769,6 +5771,8 @@ export interface ModelsPart {
   vehicle: {
     (kind: 'train', o?: VehicleOptions): TrainT;
     (kind?: 'car' | 'truck' | 'tank' | 'bus' | 'bike' | 'boat' | 'plane' | 'helicopter', o?: VehicleOptions): VehicleT;
+    /** Schedule vehicle geometry on workers. Call vehicle() with the same options to build each ride. */
+    prepare(recipes: Parameters<ModelsPart['vehicle']>[]): void;
     /** Every kind and its styles: { car: ['saloon', ...], truck: [...], tank, train, boat, plane }. */
     readonly kinds: Readonly<Record<string, readonly string[]>>;
   };

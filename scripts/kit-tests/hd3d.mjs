@@ -357,3 +357,37 @@ import assert from 'node:assert/strict';
   assert.equal(gpu._precompilationState, null);
   console.log('gs.hd shader queues handle freed and reused views ok');
 }
+
+// Use the pinned Three implementation to catch changes to its internal key format.
+{
+  const { noWait } = await import('../../src/kit/nowait.js');
+  const { default: RenderObject } = await import('three/src/renderers/common/RenderObject.js');
+  const { Mesh, MeshStandardMaterial, BoxGeometry, DoubleSide, Texture } = await import('three');
+  const nodes = {
+    getCacheKey: () => 11, getCustomProgramCacheKey: m => m.customProgramCacheKey(),
+    getForRenderCacheKey: ro => ro.initialCacheKey,
+  };
+  const r = { _currentSourceMaterial: null, _nodes: nodes, _renderObjectDirect() {}, _pipelines: {}, backend: { isWebGPUBackend: true }, contextNode: { id: 1, version: 0 } };
+  noWait(r);
+  const geometry = new BoxGeometry();
+  const make = (opts, context = 1) => {
+    const m = new MeshStandardMaterial(opts);
+    return new RenderObject(nodes, {}, r, new Mesh(geometry, m), m, {}, {}, geometry, { stateKey: context }, null);
+  };
+  const key = ro => nodes.getForRenderCacheKey(ro);
+  const a = make({}), b = make({ metalness: 1, roughness: 0, emissiveIntensity: 0, shadowSide: DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 });
+  assert.notEqual(a.initialCacheKey, b.initialCacheKey);
+  assert.equal(key(a), key(b));
+  assert.equal(b.material.metalness, 1);
+  assert.equal(b.material.roughness, 0);
+  assert.equal(b.getCacheKey(), b.initialCacheKey, 'real material and pipeline keys stay intact');
+  for (const c of [make({ map: new Texture() }), make({ side: DoubleSide }), make({ vertexColors: true }), make({}, 2)]) {
+    assert.notEqual(key(a), key(c), 'shader switches and render contexts stay distinct');
+  }
+  const own = make({});
+  own.material.customProgramCacheKey = () => 'pool-specific';
+  own.initialCacheKey = own.getCacheKey();
+  assert.equal(key(own), own.initialCacheKey);
+  b.material.vertexColors = true;
+  assert.equal(key(a), key(b), 'disposal keeps the original builder key');
+}

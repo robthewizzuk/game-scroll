@@ -57,7 +57,7 @@ import { bed, tone, Ears } from './sound.js';
 import { pause, built } from './slices.js';
 import { rooms, ROOMS } from './city-rooms.js';
 import { Doors, DOOR_DEEP } from './city-doors.js';
-import { Fleet, CITY_CARS, carKit, parkKit, parkKinds, ParkedGlass, paintOf } from './city-cars.js';
+import { Fleet, CITY_CARS, prepareTraffic, carKit, parkKit, parkKinds, ParkedGlass, paintOf } from './city-cars.js';
 import { byEdge, laneCar, laneMove, chaseCar, looseCar, meet } from './city-drive.js';
 import { addMoves, lifeStep, ambient, dangers, dodge, react, cower, witness, report, fromCar, promote, demote, fullStep, toRing, gather, hawkersOf, Brollies, carries } from './city-life.js';
 import { DRESS_SHAPES, signAtlas, signAtlasSteps, shopLayout, dressBuilding, dressBits, dressShops, dressPlan, kerbs, blades, wires, drain } from './city-dress.js';
@@ -76,9 +76,9 @@ import { facadeSkin } from './city-skin.js';
 import { WetStreet } from './city-wet.js';
 import { human } from './models/human.js';
 import { vehicle } from './models/vehicles.js';
-import { tree as modelTree, loadTrees, treesIn } from './models/trees.js';
+import { tree as modelTree, prepareTree, loadTrees, treesIn } from './models/trees.js';
 import { PLANT_KINDS } from './models/plants.js';
-import { solidify, solidFrom, solidRungs } from './models/solid-cards.js';
+import { solidify, solidFrom, solidRungs, prepareSolid } from './models/solid-cards.js';
 
 /* ---------- looks ---------- */
 
@@ -890,9 +890,29 @@ const NOTHING = (() => { const g = new BufferGeometry(); g.setAttribute('positio
 // where a tree is a few pixels high, so no tree turns into another one as the player drives up to it (GROWN: the distances,
 // and the share of [trunk, leaves] each copy keeps)
 export const GROWN = { near: 40, far: 100, plain: 200, mid: [.25, .2], low: [.06, .06], ezNear: 20, ezMid: [.12, .3], ezLow: [.05, .12] };
+// The same cached plants as furnishing(). On the feed, only make the
+// small palm and fern cards. Leave growing EZ-Tree branches until Play.
+function preparePlants(styles, starting) {
+  if (!styles.includes('beach') || !canRunJob() || memory.level >= 2) return;
+  const prime = (kind, height) => prepareTree(kind, { height, seed: 3 }, (cards, tex, pic) => {
+    const ez = !PLANT_KINDS.includes(kind), levels = ez ? [GROWN.ezMid, GROWN.ezLow] : [GROWN.mid, GROWN.low];
+    const keys = levels.map(([keep, leaves], i) => copyKey(true, keep, leaves, i + 1, !ez));
+    // The two distant copies use fewer cards and a coarser cut. Send the
+    // exact same reduced cards as plantKind when the simplifier is ready.
+    const thinned = () => canKeep ? levels.map(([, leaves]) => fewerLeaves(cards, leaves, ez)) : [];
+    prepareSolid(cards, tex, pic, ez ? GROWN.ezNear : GROWN.near, runJob, thinned)?.then(result => {
+      if (result) plantCopies.set(result.g, new Map(keys.map((key, i) => [key, result.copies[i]])));
+    });
+  });
+  if (starting && treesIn()) prime('ash', 8.5);
+  prime('palm', 9);
+  prime('fern', 1.6);
+}
 // City loads can restart while other models are prepared. Keep the two
 // thinned shapes with their source tree, giving each prop its own geometry.
 const plantCopies = new WeakMap();
+const copyKey = (grown, keep, leafKeep, level, colours) => [grown, keep, leafKeep, level, colours].join('|');
+const fewerLeaves = (cards, keep, ez) => ez && cards.attributes.position.count % 8 === 0 ? thinLeaves(cards, keep) : simplify(cards, keep, { border: false });
 function plantKind(props, name, kind, { height, far = null, pm, capacity = 128, seed = 3, mid = false, grown = false }) {
   const g = modelTree(kind, { height, seed, cityLod: true }), names = [];
   let tick = null;
@@ -904,10 +924,10 @@ function plantKind(props, name, kind, { height, far = null, pm, capacity = 128, 
     const geo = white(m.geometry.clone());
     let cards;
     // (EZ-Tree's leaves are cards in fours, thinned whole; a plant's own leaves and every trunk are simplified)
-    const thin = (keep, leafKeep) => m.name === 'leaves' && !PLANT_KINDS.includes(kind) && cards.attributes.position.count % 8 === 0 ? thinLeaves(cards, leafKeep) : simplify(cards, m.name === 'leaves' ? leafKeep : keep, { border: false });
+    const thin = (keep, leafKeep) => m.name === 'leaves' ? fewerLeaves(cards, leafKeep, ez) : simplify(cards, keep, { border: false });
     const fewer = (keep, leafKeep, level) => {
       let copies = plantCopies.get(m.geometry);
-      const key = [grown, keep, leafKeep, level, m.material.vertexColors].join('|');
+      const key = copyKey(grown, keep, leafKeep, level, m.material.vertexColors);
       if (copies?.has(key)) return copies.get(key)?.clone() || NOTHING;
       cards ||= from ? white(from.cards.clone()) : geo;
       const leaves = m.name === 'leaves';
@@ -1371,9 +1391,11 @@ const folkOf = () => FOLK ||= phoneClass() === 'top' && (speed.desktop || speed.
 // (lean: City option lean, the person kept at the middle level of detail with no fade between levels)
 export const cityDriver = (i = 0, lean = false) => { const F = folkOf(), h = human(F[Math.abs(i | 0) % F.length]); if (lean) { h.lod = 1; h.userData.noFade = true; } return h; };
 /** The sculpted people a city's pavements are full of, as one gs.props Crowd (a big city's districts share one: gs.city Metro); its folk and sizes are the figures it was made from (city-life.js promote). */
-export function cityCrowd(view) {
-  const folk = folkOf().map(o => { const h = human(o); addMoves(h.rig); return h; }), sizes = folk.map(h => h.scale.y || 1);
-  const crowd = new Crowd(view, { of: folk, moves: ['idle', 'walk', 'run', 'downed', 'sit', 'talk', 'phone', 'cower', 'drive', 'film', 'cheer', 'hawk', 'brolly', 'brollyStand'], far: 140 });
+export function cityCrowd(view, lean = false) {
+  // Crowd uses lods directly. In a lean city, even a promoted twin stays
+  // at level 1 (city-life.js leanBody), so none use the extra near mesh.
+  const folk = folkOf().map(o => { const h = human(lean ? { ...o, bakedNear: false } : o); addMoves(h.rig); return h; }), sizes = folk.map(h => h.scale.y || 1);
+  const crowd = new Crowd(view, { of: folk, street: true, moves: ['idle', 'walk', 'run', 'downed', 'sit', 'talk', 'phone', 'cower', 'drive', 'film', 'cheer', 'hawk', 'brolly', 'brollyStand'], far: 140 });
   folk.forEach((h, i) => h.scale.setScalar(sizes[i])); crowd.folk = folk; crowd.sizes = sizes;
   // each member in colours of its own over its figure's clothes and hair (the same seed, the same colours: a person looks the same each time
   // they are seen, in the crowd, at the wheel or close up as a full person), so a dozen sculpted people read as a town of them
@@ -1393,7 +1415,7 @@ export class People {
     this.city = city; this.plan = city.plan; this.max = count; this.list = []; this.R = rng(city.seed * 17 + 3); this.radius = 100;
     this.fulls = new Set(); this.pickT = 0; this.fullMax = null;
     // sculpted people as one crowd on a Next Gen view (City option crowd); figures of boxes elsewhere
-    this.crowd = city.opts.crowd ? city.sharedCrowd || cityCrowd(city.view) : null; this.ownCrowd = !!this.crowd && !city.sharedCrowd;
+    this.crowd = city.opts.crowd ? city.sharedCrowd || cityCrowd(city.view, city.opts.lean) : null; this.ownCrowd = !!this.crowd && !city.sharedCrowd;
     this.folk = this.crowd?.folk || null; this.sizes = this.crowd?.sizes || null;
     this.members = []; this.spread = 50;
     if (this.crowd) { this.radius = 75; this.spread = 32; }   // (more of them, closer round the player: busy pavements where you are)
@@ -1920,6 +1942,7 @@ export class City {
   keepNow() { const L = memory.level; return this.keep * (L >= 3 ? .45 : L >= 2 ? .65 : L >= 1 ? .85 : 1); }
   // Prepare cacheable parts on the main thread while the workers sculpt people.
   // No scene, crowd or simulation is allocated until the cast is available.
+  static prepareTrees(style) { preparePlants([style], true); }
   static prepareOpening(looks, styles) {
     try { human.need(looks); }
     catch (e) {
@@ -1927,11 +1950,14 @@ export class City {
       // A sliced material can yield before this pass gets to the cast promise.
       // The next pass rejoins outstanding sculpts through human.need.
       e.kitLoading.catch(() => {});
-      City.prepareStreets(styles);
+      City.prepareStreets(styles, true);
       throw e;
     }
+    preparePlants(styles, true);  // a cast already in skips the catch above
   }
-  static prepareStreets(styles) {
+  static prepareStreets(styles, starting = false) {
+    preparePlants(styles, starting);
+    if (memory.level < 2) prepareTraffic(styles);
     for (const name of styles) {
       const S = STYLES[name];
       if (!S) continue;

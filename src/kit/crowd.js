@@ -95,23 +95,53 @@ const crowdSpec = (uniforms, depth = false) => ({
 });
 
 /* ---------- a kind: one figure's moves written into a texture, and its shapes ---------- */
-// The figure stands at the origin, unturned and full size, while each move is played through.
-function bake(src, moves) {
+// Lay out all moves first. Each rig writes directly into its final rows,
+// with the stride of the widest skeleton, leaving any spare texels zero.
+function layout(src, moves, start) {
   const rig = src.rig, meshes = (src.lods || [src.mesh]).filter(Boolean), sk = meshes[0]?.skeleton;
   if (!rig?.pace || !sk) throw new Error('gs.props.Crowd: each of `of` is a figure with a rig and a skinned mesh (gs.models.human, gs.poses.person, gs.models.creature)');
-  const B = sk.bones.length, was = { par: src.parent, p: src.position.clone(), q: src.quaternion.clone(), s: src.scale.clone(), layers: rig.layers, weight: rig.weight, on: rig.blendOn, k: rig.blendK, bw: rig.bw, top: rig.top, topOn: rig.topOn, topW: rig.topW, fadeT: rig.fadeT };
-  const size = src.scale.y || 1, lod = src.lod, steps = rig.steps, momentum = rig.momentum, follow = rig.follow, face = rig.face, lead = rig.lead, manner = rig.manner;
-  if (lod) src.lod = 0;   // (a person seen from further off leaves its small bones, fingers and toes, out of the scene: every bone is wanted here)
-  src.removeFromParent(); src.position.set(0, 0, 0); src.quaternion.identity(); src.scale.setScalar(1);
   const plan = {}; let rows = 0;
   for (const name of moves) {
     const pace = rig.pace(name); if (!pace || plan[name]) continue;
     const still = !pace.rate && !(pace.per > 0), n = still ? 1 : pace.rate ? CYCLE : Math.max(8, Math.min(64, Math.ceil(FPS / pace.per)));
     const loop = !still && !pace.once;
-    plan[name] = { base: rows, n, loop, rate: pace.rate, per: pace.per, once: pace.once }; rows += n + (loop ? 1 : 0);
+    plan[name] = { base: start + rows, n, loop, rate: pace.rate, per: pace.per, once: pace.once }; rows += n + (loop ? 1 : 0);
   }
   if (!rows) throw new Error('gs.props.Crowd: none of the moves ' + moves.join(', ') + ' is a pose of this figure\'s rig');
-  const W = B * 3, data = new Float32Array(W * rows * 4), bind = meshes[0].bindMatrix;   // (three texels a bone: the rows of its 3 by 4 matrix)
+  return { src, plan, rows, meshes, size: src.scale.y || 1 };
+}
+// The figure stands at the origin, unturned and full size, while each move is played through.
+function bake({ src, meshes, plan }, data, W, street) {
+  const rig = src.rig, sk = meshes[0].skeleton, bind = meshes[0].bindMatrix;
+  const B = sk.bones.length, was = { par: src.parent, p: src.position.clone(), q: src.quaternion.clone(), s: src.scale.clone(), layers: rig.layers, weight: rig.weight, on: rig.blendOn, k: rig.blendK, bw: rig.bw, top: rig.top, topOn: rig.topOn, topW: rig.topW, fadeT: rig.fadeT };
+  const lod = src.lod, steps = rig.steps, momentum = rig.momentum, follow = rig.follow, face = rig.face, lead = rig.lead, manner = rig.manner;
+  if (lod) src.lod = 0;   // (a person seen from further off leaves its small bones, fingers and toes, out of the scene: every bone is wanted here)
+  src.removeFromParent(); src.position.set(0, 0, 0); src.quaternion.identity(); src.scale.setScalar(1);
+  // A fresh city figure stands in mesh space and has no props. Sample its
+  // bones in parent order, skipping the five skinned meshes' world inverses
+  // and the intermediate copy through Skeleton.boneMatrices. Other figures
+  // may have attachments, custom transforms or a different space.
+  let flat;
+  if (street && bind.equals(IDENTITY)) {
+    src.updateMatrixWorld(true);
+    const bones = [];
+    src.traverse(b => { if (b.isBone) bones.push(b); });
+    if (bones.length === B && meshes[0].matrixWorld.equals(IDENTITY) &&
+        bones.every(b => (b.parent === src || b.parent.isBone) && b.matrixAutoUpdate && b.matrixWorldAutoUpdate)) flat = bones;
+  }
+  const writeFlat = row => {
+    for (let i = 0; i < B; i++) {
+      const b = flat[i];
+      b.updateMatrix();   // Includes the half bends and muscle bulges (poses.js).
+      b.matrixWorld.multiplyMatrices(b.parent.matrixWorld, b.matrix);
+    }
+    for (let i = 0, o = row * W * 4; i < B; i++, o += 12) {
+      const e = M4.multiplyMatrices(sk.bones[i].matrixWorld, sk.boneInverses[i]).elements;
+      data[o] = e[0]; data[o + 1] = e[4]; data[o + 2] = e[8]; data[o + 3] = e[12];
+      data[o + 4] = e[1]; data[o + 5] = e[5]; data[o + 6] = e[9]; data[o + 7] = e[13];
+      data[o + 8] = e[2]; data[o + 9] = e[6]; data[o + 10] = e[10]; data[o + 11] = e[14];
+    }
+  };
   const write = row => {
     src.updateMatrixWorld(true); sk.update();
     // With the figure at the origin the usual human rig already has its
@@ -132,13 +162,12 @@ function bake(src, moves) {
     const m = plan[name], total = m.n + (m.loop ? 1 : 0);
     for (let f = 0; f < total; f++) {
       rig.layers = [{ name, w: 1, phase: m.loop ? (f % m.n) / m.n : m.n > 1 ? f / (m.n - 1) : 0, pin: true }];
-      rig.update(0); write(m.base + f);
+      rig.update(0); if (flat) writeFlat(m.base + f); else write(m.base + f);
     }
   }
   // the figure back as it was given
   Object.assign(rig, { layers: was.layers, weight: was.weight, blendOn: was.on, blendK: was.k, bw: was.bw, top: was.top, topOn: was.topOn, topW: was.topW, fadeT: was.fadeT, steps, momentum, follow, face, lead, manner }); if (rig.mom) rig.mom.has = rig.mom.live = false; rig.update(0);
   src.position.copy(was.p); src.quaternion.copy(was.q); src.scale.copy(was.s); was.par?.add(src); if (lod) src.lod = lod; src.updateMatrixWorld(true);
-  return { data, W, plan, bones: B, rows, size, meshes };
 }
 // A shape for the crowd: the figure's own points, with its bones and weights as plain numbers a vertex
 // (the same on both backends), no blend shapes, and room for the members' numbers.
@@ -242,7 +271,7 @@ export function posedBox(g, data, W, row, each = null) {
  * its shadow and for a camera that turns before the next update.
  */
 export class Crowd {
-  constructor(view, { of = [], moves = ['idle', 'walk', 'run'], far = 160, shadows = true, reach = 5 } = {}) {
+  constructor(view, { of = [], moves = ['idle', 'walk', 'run'], far = 160, shadows = true, reach = 5, street = false } = {}) {
     this.view = view; this.scene = view.scene || view; this.far = far; this.reach = reach; this.shadows = shadows; this.moves = moves.slice();
     this.list = []; this.made = 0; this.visible = true;
     this.age = 0; this.hooked = false;   // frames the view has drawn since the last update(); whether a view tells us (frame())
@@ -254,16 +283,18 @@ export class Crowd {
     this.info = { members: 0, drawn: 0, levels: [], draws: 0, triangles: 0 };
     const srcs = [].concat(of); if (!srcs.length) throw new Error('gs.props.Crowd: give it at least one figure, { of: [human(...)] }');
     // every kind's moves in one texture, a kind under the last (so all the kinds share their shaders)
-    const baked = srcs.map(src => bake(src, this.moves)), W = Math.max(...baked.map(b => b.W)), rows = baked.reduce((n, b) => n + b.rows, 0), data = new Float32Array(W * rows * 4);
-    let at = 0; for (const b of baked) {
+    let W = 0, rows = 0;
+    const baked = srcs.map(src => {
+      const b = layout(src, this.moves, rows);
+      W = Math.max(W, b.meshes[0].skeleton.bones.length * 3); rows += b.rows;
+      return b;
+    });
+    const data = new Float32Array(W * rows * 4);
+    for (const b of baked) {
+      bake(b, data, W, street);
       // (how big it stands in its first move, by its coarsest shape: its arms are out as it was sculpted)
       const g = b.meshes[b.meshes.length - 1].geometry; b.box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-      for (const f of [0, .25, .5, .75]) { const m = Object.values(b.plan)[0], bx = posedBox(g, b.data, b.W, m.base + Math.min(m.n - 1, Math.floor(f * m.n))); for (let i = 0; i < 3; i++) { b.box[i] = Math.min(b.box[i], bx[i]); b.box[i + 3] = Math.max(b.box[i + 3], bx[i + 3]); } }
-      // Equal skeleton widths need no padding between rows.
-      if (b.W === W) data.set(b.data, at * W * 4);
-      else for (let r = 0; r < b.rows; r++) data.set(b.data.subarray(r * b.W * 4, (r + 1) * b.W * 4), (at + r) * W * 4);
-      for (const n in b.plan) b.plan[n].base += at;
-      at += b.rows; b.data = null;
+      for (const f of [0, .25, .5, .75]) { const m = Object.values(b.plan)[0], bx = posedBox(g, data, W, m.base + Math.min(m.n - 1, Math.floor(f * m.n))); for (let i = 0; i < 3; i++) { b.box[i] = Math.min(b.box[i], bx[i]); b.box[i + 3] = Math.max(b.box[i + 3], bx[i + 3]); } }
     }
     const tex = this.tex = new DataTexture(data, W, rows, RGBAFormat, FloatType); tex.minFilter = tex.magFilter = NearestFilter; tex.generateMipmaps = false; tex.needsUpdate = true;
     const U = this.uniforms = { gsBake: { value: tex } }, mats = this.mats = new Map();

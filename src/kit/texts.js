@@ -164,7 +164,7 @@ function val(v, d, live) {
 // a node's own fields. Nodes of one class nearly always have the same fields in the same order: the names (with the
 // node's type and its class's name: the kit's own node classes share three's type names) are hashed once for each
 // such list, and found again by comparing the names themselves.
-const GRID = new Set(['_lights', 'clusteredLights', '_lightSortOrder', 'gsAny']);   // (a clustered lights node's lamps, their order this frame, and whether any is the kit's)
+const GRID = new Set(['_lights', 'clusteredLights', '_lightSortOrder']);   // (a clustered lights node's lamps and their order this frame)
 // Keep the complete key list for layout and deletion checks. Never copy or
 // compare values of bookkeeping fields that both the hash and replay ignore.
 const fields = ks => ks.filter(k => !SKIP.has(k));

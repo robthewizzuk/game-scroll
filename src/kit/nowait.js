@@ -34,12 +34,45 @@ export const NOWAIT = { on: true, ms: 6, most: 12 };
 /** Counts (tests, the frame lab): texts and pipelines put off from a frame, the queued builds done and failed, draws built in the frame for a change of lights, sky or fog (env), and the shader programs the queued builds made (programs: the frame lab leaves them out of its "shaders built" in a frame). */
 export const NOWAIT_STATS = { texts: 0, pipes: 0, built: 0, failed: 0, dropped: 0, frames: 0, env: 0, programs: 0, names: [] };
 
+// Three's standard material key distinguishes every zero from a non-zero
+// number. Metallic and dielectric surfaces can use the same shader: these
+// values come from the current material's uniforms. Depth bias belongs to
+// the pipeline, and shadowSide is applied to the separate shadow material.
+// Narrow this to the stock lit path and the kit's shared air/glass looks.
+// Keep Three's full key for render object invalidation and pipeline selection.
+function shareStandardShaders(nodes) {
+  const original = nodes.getForRenderCacheKey, saved = new WeakMap();
+  const uniforms = { metalness: 1, roughness: 1, emissiveIntensity: 1, shadowSide: null,
+    polygonOffset: false, polygonOffsetFactor: 0, polygonOffsetUnits: 0 };
+  const sharedLook = (m, key) => {
+    const base = Object.getPrototypeOf(m).onBeforeCompile.toString();
+    return key === base || key === base + '|gsair' || key === base + '|gscarglass|gsair';
+  };
+  nodes.getForRenderCacheKey = function (ro) {
+    if (saved.has(ro)) return saved.get(ro);
+    let key = original.call(this, ro);
+    const m = ro.material;
+    if (typeof key === 'number' && key === ro.initialCacheKey && m?.type === 'MeshStandardMaterial' &&
+        !m.isNodeMaterial && m !== ro.scene.overrideMaterial && !ro.object.isSkinnedMesh &&
+        sharedLook(m, this.getCustomProgramCacheKey(m, ro.scene)) &&
+        ro.getMaterialCacheKey() + ro.initialNodesCacheKey === key) {
+      const view = Object.create(ro);
+      view.material = Object.assign(Object.create(Object.getPrototypeOf(m)), m, uniforms);
+      key = 'standard:' + view.getMaterialCacheKey() + ':' + ro.initialNodesCacheKey;
+    }
+    // Disposal must find the same entry even after the material changes.
+    saved.set(ro, key);
+    return key;
+  };
+}
+
 /**
  * Installs the deferral on a WebGPU renderer (gpu.js, once it is made). It acts only between r.gsNoWait.begin() and
  * end() (hd3d.js drawGPU: around the view's own frame).
  */
 export function noWait(r) {
   if (!r || r.gsNoWait || typeof r._renderObjectDirect !== 'function' || !r._nodes || !r._pipelines) return;
+  if (r.backend?.isWebGPUBackend) shareStandardShaders(r._nodes);
   const Q = r.gsNoWait = { on: 0, quiet: 0, list: [], has: new Set(), sink: null, sync: false, env: new WeakMap(), frame: 0, running: false, inflight: 0, done: 0,
     // (quiet: what is put off draws into no shadow map, so the maps needn't be drawn again once it is built: the contact
     // shadows' pass, and the shadow shaders made ahead on a stand-in, hd3d.js shadowAhead. done counts the rest: hd3d.js

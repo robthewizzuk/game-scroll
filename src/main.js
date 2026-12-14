@@ -364,6 +364,9 @@ function prepareOpening(s){
     setTimeout(()=>{
       if(!here()||performance.now()-Math.max(scrollAt,touchAt)<150)return;
       import('./kit/models/human.js').then(m=>m.prepareCast(s.def.openingCast(),here,true)).catch(()=>{});
+      if(s.def.openingVehicles)import('./kit/models/vehicles.js').then(({vehicle})=>{
+        if(here())vehicle.prepare(s.def.openingVehicles());
+      }).catch(()=>{});
       if(s.def.openingStyle||s.def.openingProps)Promise.all([
         s.def.openingStyle&&import('./kit/city.js'),
         s.def.openingProps&&import('./kit/models/props.js')
@@ -661,6 +664,16 @@ function getReady(s){
   if(s.asleep&&s.def.progressiveStart&&s.def.openingCast){
     import('./kit/models/human.js').then(({human})=>{
       if(s.starting===st&&!s.dropped)return human.ready(s.def.openingCast());
+    }).catch(()=>{});
+    // Growing the branching trees can hold a frame. Start at Play, while
+    // the device and cast load. The ordinary city build reuses the parts.
+    if(s.def.openingStyle&&memory.level<2)Promise.all([
+      import('./kit/city.js'),import('./kit/models/trees.js').then(m=>m.loadTrees())
+    ]).then(([{City}])=>{
+      if(s.starting!==st||s.dropped||!s.loading||slices.loading())return;
+      slices.begin(st,4,true);
+      try{City.prepareTrees(s.def.openingStyle)}
+      finally{joinWork(s.def,slices.end(st,true))}
     }).catch(()=>{});
   }
   st.rest=s.rested?s.asleep?'warm':'made':'';s.rested='';

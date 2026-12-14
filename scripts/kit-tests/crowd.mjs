@@ -25,6 +25,21 @@ await (await import('../../src/kit/models/field.js')).thinReady;   // the mesh s
     posedBox(f.mesh.geometry, data, TW, m.base + row, (i, x, y, z) => { f.mesh.getVertexPosition(i, v); worst = Math.max(worst, Math.abs(v.x - x), Math.abs(v.y - y), Math.abs(v.z - z)); });
   }
   assert.ok(worst < 2e-4, `the rows are the figures' own poses (a point is ${worst.toExponential(1)} off at most)`);
+  // Street sampling must keep every joint and each person's own scale, even
+  // when two people share moves and the second starts partway down the texture.
+  {
+    const bake = street => {
+      const of = [person({ hair: null }), person({ hair: null })];
+      of[1].scale.setScalar(1.12);
+      for (const f of of) f.add(f.bones.hips);   // human() has hips and meshes side by side on the root.
+      if (street) for (const f of of) f.mesh.skeleton.update = () => assert.fail('street sampling should write the final texture directly');
+      return new Crowd({ scene, cam }, { of, street, moves: ['walk', 'run'] });
+    };
+    const ref = bake(false), street = bake(true);
+    assert.deepEqual(street.tex.image.data, ref.tex.image.data, 'street sampling reproduces every pose of both figures');
+    assert.equal(street.kinds[1].size, 1.12);
+    ref.dispose(); street.dispose();
+  }
   { const a = (P.walk.base) * TW * 4, b = (P.walk.base + P.walk.n) * TW * 4; let d = 0; for (let i = 0; i < TW * 4; i++) d = Math.max(d, Math.abs(data[a + i] - data[b + i])); assert.ok(d < 1e-5, 'the row after a stride\'s last is its first again'); }
   // shapes: the figure's own, then coarser ones made here on the same points, no two far apart
   for (const k of K) {

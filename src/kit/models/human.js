@@ -1424,8 +1424,9 @@ export function human(o = {}) {
     g.setIndex(new BufferAttribute(all, 1));
     g.boundingSphere = new Sphere(new Vector3(0, .95, 0), 1.3); Object.assign(g.userData, wearInfo); return g;
   });
-  // the near level, where the pieces have one (WebGPU: see nearLevel)
-  const nearGeo = pieces.some(p => p.near) ? slim(nearLevel(pieces, offs, seam, { P, N, C, U, SI, SW, TU, cls, whole, WR }), { force: true }) : null;
+  // The extra WebGPU mesh is only selected by see() at level zero. A
+  // fixed-level city crowd and its twins use the three regular meshes.
+  const nearGeo = o.bakedNear !== false && pieces.some(p => p.near) ? slim(nearLevel(pieces, offs, seam, { P, N, C, U, SI, SW, TU, cls, whole, WR }), { force: true }) : null;
   const nearMats = nearGeo ? matsFor[0].concat([M.clothB, M.leatherB, sp.face.real ? (sp.curl > .55 ? M.hairCoilB : M.hairRealB) : M.hairB, sp.curl > .55 ? M.hairCoilSolidB : M.hairRealSolidB]) : null;
   slimShared(geos);   // (normals, colours and bone weights in fewer bytes: slim.js; gsThin and uv1 share one list and stay as floats)
   // (the middle and far levels with only the points their own triangles use: the far level drew 2,200 triangles of a list of 35,000 to

@@ -16,8 +16,10 @@ import { gridPartOfPlan, thinReady as creatureReady } from './models/creature-sh
 import { Shape, Path, ExtrudeGeometry, ShapeGeometry } from 'three';
 import { normals8 } from './slim-core.js';
 import { bakeArrays, bakeReady } from './city-wares-bake.js';
+import { cutFoliage } from './models/solid-cards.js';
 
 const JOBS = {
+  foliage: cutFoliage,
   // a city chunk's meshes slimmed (slim.js slimLists / slimPut): each one's normals in 8 bits, its colours as half floats
   slim: ({ list }) => list.map(({ n, normal, color }) => ({ normal: normal ? normals8(normal, n) : null, color: color && typeof Float16Array !== 'undefined' ? new Float16Array(color) : null })),
   // a surface's normal map and rougher small copies, from its height and roughness layers (gs.hd.surface)

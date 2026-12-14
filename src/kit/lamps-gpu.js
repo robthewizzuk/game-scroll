@@ -89,12 +89,10 @@ export class KitLampsNode extends ClusteredLightsNode {
   _updateLightsTexture(camera) {
     super._updateLightsTexture(camera);
     const tex = this._lightsTexture, data = tex.image.data, line = tex.image.width * 4, order = this._lightSortOrder, n = order.length;
-    let any = false;
     for (let i = 0; i < n; i++) {
       const l = this.clusteredLights[order[i]], L = l.userData.gsLamp, o = i * 4;
       let r = line * ROW0 + o;
       if (!L || !(L.slot >= 0 || L.proj || L.kind)) { data[r] = -1; data[r + 1] = -1; data[r + 2] = 0; data[r + 3] = 0; continue; }
-      any = true;
       data[r] = L.slot; data[r + 1] = L.proj ? L.shape : -1; data[r + 2] = L.kind; data[r + 3] = L.reach;
       if (L.proj) {
         // the camera's view -> the slot's picture: world -> picture (lamps.js) after view -> world
@@ -107,7 +105,6 @@ export class KitLampsNode extends ClusteredLightsNode {
       }
       r = line * (ROW0 + 7) + o; data[r] = L.texel || 0; data[r + 1] = L.kind === 2 && L.cell >= 0 ? L.cell : -1;
     }
-    this.gsAny = any;
     writeDecals(this, camera, this.gsScene?.gsView?.gsGrid);
   }
   setupLights(builder, lightNodes) {

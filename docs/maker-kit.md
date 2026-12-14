@@ -4550,6 +4550,11 @@ update(dt) {
 
 ## Vehicles made in code
 
+For a fleet, `vehicle.prepare([['car', { style: 'sports' }], ['bike', { style: 'sport' }]])` starts the plans
+together on available workers. Call it early in `make()`, then use the same recipes with `vehicle()` to get
+the finished models. A progressive game with an opening cast can also return those recipes from
+`openingVehicles()` so the feed can start them while the card is still. Trains always use the regular builder.
+
 `const { vehicle } = gs.models;` (Next Gen.) Cars, lorries, buses, motorbikes, tanks, trains, boats, planes
 and helicopters with no model files. Each is worked out from a few measures into a shell, dressed in paint, glass, chrome and rubber, aged
 a little, and handed back as a three.js Group with the parts that turn on pivots of their own:

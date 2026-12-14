@@ -348,7 +348,7 @@ const plain = (c, rough = .7) => { const k = c + rough; if (!plainMats.has(k)) {
  * a colour), reeds (blades, cattails), flowers (stems, petals), lily (pads, blooms, petals, spread).
  * clock: the shared sway clock ({ lkTime, lkWind }), tick: the onBeforeRender that moves it (trees.js).
  */
-export function plant(kind, o, clock, tick) {
+export function plant(kind, o, clock, tick, prepare = null) {
   const K = KIND[kind], { seed = 0, height = K.height, leaves = K.leaves, bark = K.bark, wind, bend } = o, part = fieldOf(bend);
   const key = JSON.stringify([kind, seed, height, leaves, bark, o.lean, o.fronds, o.dead, o.fruit, o.skirt, o.trunk, o.branches, o.knees, o.moss, o.blades, o.cattails, o.stems, o.petals, o.pads, o.blooms, o.spread]);
   let parts = made.get(key);
@@ -367,6 +367,10 @@ export function plant(kind, o, clock, tick) {
     };
     if (made.size >= 48 && !loading()) made.delete(made.keys().next().value);
     made.set(key, parts); built();
+  }
+  if (prepare) {
+    if (parts.leaves[2] === undefined) prepare(parts.leaves[0], plantTexture(K.pic), K.pic);
+    return;
   }
   const out = new Group(); out.name = 'tree:' + kind; out.userData.tree = kind; out.userData.fronds = parts.list;
   for (const [name, part] of [['branches', parts.trunk], ['leaves', parts.leaves], ['fruit', parts.fruit], ['flowers', parts.flowers], ['moss', parts.moss]]) {

@@ -105,5 +105,44 @@ import assert from 'node:assert/strict';
     assert.deepEqual(g.index.array, L[i].g.index.array);
     for (const [name, attr] of Object.entries(g.attributes)) assert.deepEqual(attr.array, L[i].g.attributes[name].array);
   });
+  // Simulate both message boundaries and make sure the first level and
+  // all subsequent ones still share the right bounds and source cards.
+  const { prepareSolid, cutFoliage, solidFrom } = await import('../../src/kit/models/solid-cards.js');
+  const worker = async (kind, request) => {
+    assert.equal(kind, 'foliage');
+    const reply = cutFoliage(structuredClone(request));
+    return structuredClone(reply, { transfer: [...reply.meshes.buffers, ...(reply.copies?.buffers || []), reply.colour.buffer] });
+  };
+  const cards = card(null), map = new T.DataTexture(px.slice(), W, W);
+  const distant = [card([.5, .5]), card([.02, .02])];
+  const result = await prepareSolid(cards, map, 'heart', R2[0][0] + .001, worker, () => distant);
+  cards.index.getX = () => assert.fail('cut the same leaf on the main thread');
+  const primed = solidify(cards, map, 'heart', 0, true);
+  assert.equal(result.g, primed);
+  distant.forEach((source, i) => {
+    const direct = solidify(source, map, 'heart', i + 1), copy = result.copies[i];
+    assert.deepEqual(copy.index.array, direct.index.array);
+    for (const [name, attr] of Object.entries(copy.attributes)) assert.deepEqual(attr.array, direct.attributes[name].array);
+  });
+  assert.equal(solidRungs(primed, { before: R2[0][0] + .001 }).length, 1);
+  delete cards.index.getX;
+  assert.deepEqual(solidPicture(map).image.data, sp.image.data);
+  const restored = solidLevels(primed);
+  assert.equal(restored.length, L.length);
+  restored.forEach(({ g, err }, i) => {
+    assert.equal(err, L[i].err);
+    assert.equal(g.boundingSphere, primed.boundingSphere);
+    assert.equal(solidFrom(g).cards, cards);
+    if (i) assert.equal(g.userData.gsLodOf, primed);
+    assert.deepEqual(g.index.array, L[i].g.index.array);
+    for (const [name, attr] of Object.entries(g.attributes)) assert.deepEqual(attr.array, L[i].g.attributes[name].array);
+  });
+  const late = card(null), pending = prepareSolid(late, tex, 'heart', Infinity, worker);
+  const immediate = solidify(late, tex, 'heart');
+  await pending;
+  assert.deepEqual(immediate.index.array, whole.index.array, 'Play can overtake a pending job');
+  const failed = card(null);
+  await prepareSolid(failed, tex, 'heart', Infinity, async () => { throw new Error('worker unavailable'); });
+  assert.deepEqual(solidify(failed, tex, 'heart').index.array, whole.index.array);
   console.log('solid leaves: traced shapes, cut cards with their numbers, stalks kept or left out, the way out, the colour carried out, coarser levels and their distances ok');
 }

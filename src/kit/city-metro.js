@@ -165,7 +165,7 @@ export class Metro {
       for (const st of new Set(opening.map(d => d.style))) (CITY_CARS[st] || CITY_CARS.downtown).forEach((s, i) => { carKit(s); if (i < 3 && (over.parked ?? !!view.placeLamps)) parkKit(s); });   // (the three commonest park: City)
       carKit('police');
     }
-    this.crowd = crowd && people > 0 ? cityCrowd(view) : null;
+    this.crowd = crowd && people > 0 ? cityCrowd(view, this.lean) : null;
     this.paint = paint ? new GroundPaint(view, { onRender: true }) : null;
     this.next = []; this.events = [];
     // every material the districts can be built with, built with the rest before play (a district made later builds no shaders)

@@ -156,6 +156,9 @@ const made = new Map();   // finished vehicles by everything that shapes them: c
  * load (a single wagon's), fuse (true: a train that keeps to a straight line, drawn as one mesh a kind of surface).
  */
 export function vehicle(kind = 'car', o = {}) {
+  return makeVehicle(kind, o);
+}
+function makeVehicle(kind, o, preparing = false) {
   if (!MAKERS[kind]) throw new Error(`gs.models.vehicle: no vehicle '${kind}' (try ${Object.keys(MAKERS).join(', ')})`);
   const carOf = c => typeof c === 'string' ? { style: c } : c || {};
   const bad = [o.style, ...(kind === 'train' ? (o.cars || []).map(c => carOf(c).style || '?') : [])].find(x => x && !KINDS[kind].includes(x));
@@ -167,7 +170,7 @@ export function vehicle(kind = 'car', o = {}) {
     if (kind === 'car') { k.seat = o.seat ?? SEATS[(hash(seed + 5) * SEATS.length) | 0]; k.flakes = o.flakes ?? (finish === 'gloss' && hash(seed + 9) < .6 ? .75 : 0); }
     k.age = age0 ?? L.wear; return [k, k.age];
   };
-  if (kind !== 'train') return one(kind, opts, ...lookOf(style));
+  if (kind !== 'train') return one(kind, opts, ...lookOf(style), preparing);
   // (a wagon can be a name, or { style, load, colour, canvas }: its own planks and tank in its own colour; a wagon by itself takes the train's)
   const wagon = !['steam', 'diesel', 'tender', 'coach'].includes(style);
   const row = [wagon ? { style, load, colour: o.colour ?? o.color } : { style }, ...(style === 'steam' ? [{ style: 'tender' }] : []), ...(cars || []).map(carOf)];
@@ -175,12 +178,31 @@ export function vehicle(kind = 'car', o = {}) {
   return fused ? fuse(train, JSON.stringify([o, age0, SLIM.on])) : train;
 }
 vehicle.kinds = KINDS;
-function one(kind, opts, k, age) {
+// Plan a card's rides in parallel while the cast and street paints load.
+// A small shared queue lets street traffic and player vehicles overlap.
+// Plans contain no scene objects, materials or GPU resources.
+const plans = new Map();
+vehicle.prepare = recipes => {
+  if (!canRun()) return;
+  for (const [kind = 'car', o = {}] of recipes) if (kind !== 'train') makeVehicle(kind, o, true);
+};
+const planJob = (kind, opts) => run('vehicle', { kind, opts }).then(r => ({ ...r, geos: geosOf(r.w) }));
+function one(kind, opts, k, age, preparing) {
   const key = JSON.stringify([kind, opts, k, age]);
   let v = made.get(key);
+  if (preparing) {
+    if (v || plans.has(key)) return;
+    // A swiped-away card may never consume its plans. Prefer the new card.
+    if (plans.size >= 16) plans.delete(plans.keys().next().value);
+    const entry = {};
+    entry.job = planJob(kind, opts).then(plan => entry.plan = plan, () => null);
+    plans.set(key, entry);
+    return;
+  }
   if (!v) {
     // (its shape is worked out in a background worker while a thing is being made: vehicle-plan.js)
-    const sent = need('Models', 'vehicle|' + JSON.stringify([kind, opts]), () => canRun() && run('vehicle', { kind, opts }).then(r => ({ ...r, geos: geosOf(r.w) })));
+    const entry = plans.get(key);
+    const sent = entry?.plan || need('Models', 'vehicle|' + JSON.stringify([kind, opts]), () => entry?.job || (canRun() && planJob(kind, opts)));
     pause('Models');   // (while a card loads, a frame may go by before each new vehicle: slices.js)
     const pl = sent || planned(kind, opts), plan = pl.plan, road = ROADGOING.has(kind);
     const kk = road ? { ...k, inside: !!plan.inside, fit: [plan.size.length, plan.size.height, plan.clear].map(mm).join() } : k;
@@ -188,7 +210,7 @@ function one(kind, opts, k, age) {
     for (const name of Object.keys(plan.parts || {})) v.parts[name] = dress(pl.parts[name], pl.geos, kk, opts.seed + 7, age);
     if (road) looks(v, kk, opts.seed);
     if (made.size >= 48 && !loading()) made.delete(made.keys().next().value);
-    made.set(key, v); built();
+    made.set(key, v); plans.delete(key); built();
   }
   return stand(kind, v, v.k || k, opts);
 }
