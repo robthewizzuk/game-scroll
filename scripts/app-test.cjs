@@ -165,6 +165,9 @@ async function music(b) {
   console.log('\nOne-line soundtrack');
   const now = p => p.evaluate(() => __gs.soundtrack.now);
   let p = await open(b);
+  // Stack has a soundtrack. Exercise an omitted music field in this
+  // isolated page even when the catalogue changes its choice of tune.
+  await p.evaluate(id => { delete __gs.GAMES.find(g => g.id === id).music; }, CASUAL);
   await p.game(CASUAL); await p.evaluate(() => __gs.start()); await p.waitForTimeout(300);
   check(await now(p) === null, 'a game with no music in its definition gets none');
   await p.done();
