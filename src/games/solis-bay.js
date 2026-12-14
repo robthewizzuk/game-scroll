@@ -144,8 +144,12 @@ const JOBS = [
   },
 ];
 
-/** @type {Parameters<typeof human>[0]} */
+// fitLeads picks the normal close and middle meshes directly. None of
+// these characters call see(), which alone selects the extra baked mesh.
+/** @typedef {Parameters<typeof human>[0] & { bakedNear: false }} StreetLook */
+/** @type {StreetLook} */
 const MAKO_LOOK = {
+  bakedNear: false,
   look: 'real',
   sex: 'm',
   age: 29,
@@ -169,8 +173,9 @@ const MAKO_LOOK = {
   },
 };
 
-/** @type {Parameters<typeof human>[0]} */
+/** @type {StreetLook} */
 const NADIA_LOOK = {
+  bakedNear: false,
   look: 'real',
   sex: 'f',
   age: 27,
@@ -193,8 +198,9 @@ const NADIA_LOOK = {
   },
 };
 
-/** @type {Parameters<typeof human>[0]} */
+/** @type {StreetLook} */
 const GANG_LOOK = {
+  bakedNear: false,
   look: 'clean',
   sex: 'm',
   age: 32,
@@ -450,8 +456,20 @@ const PORT_PROPS = {
 };
 const openingProps = () => Object.values(PORT_PROPS);
 
+/** @satisfies {Parameters<typeof vehicle>[]} */
+const RIDES = [
+  ['car', { style: 'saloon', colour: '#16969a', finish: 'gloss', flakes: .65, seat: '#b6764f', inside: true, lit: false }],
+  ['car', { style: 'sports', colour: '#ff6f61', finish: 'gloss', flakes: .9, seat: '#3a2528', inside: true, lit: false }],
+  ['bike', { style: 'sport', colour: '#ff3b7f', lit: false }],
+  ['helicopter', { style: 'light', colour: '#f4b938', lit: true }],
+  ['boat', { style: 'motor', colour: '#d8473c', lit: true }],
+];
+const openingVehicles = () => RIDES;
+
 function prepareOpening() {
   const looks = openingCast();
+  // Streamed games also run on older apps without the batch planner.
+  if ('prepare' in vehicle && typeof vehicle.prepare === 'function') vehicle.prepare(RIDES);
   let waiting;
   try {
     if (City.prepareOpening) City.prepareOpening(looks, ['beach']);
@@ -468,7 +486,10 @@ function prepareOpening() {
   const hullTrimMat = material('hull', { colour: '#8f3428', wear: 0.55 });
   const lockerMat = material('corrugated', { colour: '#4e6372', wear: 0.68 });
   if (waiting) throw waiting;
-  return { props, hullTrimMat, lockerMat };
+  // A vehicle can yield for a worker plan or a paint. Finish all five
+  // before allocating Metro, so a retry never rebuilds the world for a ride.
+  const rides = RIDES.map(recipe => vehicle(...recipe));
+  return { props, hullTrimMat, lockerMat, rides };
 }
 
 function openingCast() {
@@ -1038,16 +1059,12 @@ function make(api) {
       bayCrateMeshes.push(bm);
     }
 
-    barracuda = vehicle('car', { style: 'saloon', colour: '#16969a', finish: 'gloss', flakes: .65, seat: '#b6764f', inside: true, lit: false });
-    hotCoupe = vehicle('car', { style: 'sports', colour: '#ff6f61', finish: 'gloss', flakes: .9, seat: '#3a2528', inside: true, lit: false });
+    [barracuda, hotCoupe, bikeMesh, heliMesh, boatMesh] = port.rides;
     personalCars = [barracuda, hotCoupe];
     // Prepare one shared spray pool. Only the current ride needs wheel samples.
     weather.watch(barracuda);
     weather.unwatch(barracuda);
     hotCoupe.visible = false;
-    bikeMesh = vehicle('bike', { style: 'sport', colour: '#ff3b7f', lit: false });
-    heliMesh = vehicle('helicopter', { style: 'light', colour: '#f4b938', lit: true });
-    boatMesh = vehicle('boat', { style: 'motor', colour: '#d8473c', lit: true });
     v.scene.add(barracuda, hotCoupe, bikeMesh, heliMesh, boatMesh);
     v.detail([barracuda, hotCoupe, bikeMesh, heliMesh, boatMesh], false);
 
@@ -5395,7 +5412,7 @@ function make(api) {
   };
 }
 
-/** @typedef {import('../gamescroll.js').GameDef & { openingProps: typeof openingProps }} SolisGameDef */
+/** @typedef {import('../gamescroll.js').GameDef & { openingProps: typeof openingProps, openingVehicles: typeof openingVehicles }} SolisGameDef */
 /** @type {SolisGameDef} */
 export default {
   id: 'solis-bay',
@@ -5403,6 +5420,7 @@ export default {
   openingStyle: 'beach',
   openingCast,
   openingProps,
+  openingVehicles,
   title: 'Solis Bay',
   tag: 'Next Gen · Action',
   retro: true,
