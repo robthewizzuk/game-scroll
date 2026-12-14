@@ -457,7 +457,7 @@ function make(api) {
   let stripFronts, stripDistrict, personalCars;
   let yardMirrorReady = false;
   let decalTargetMeshes = [];
-  let fleetNear = 4, fleetReach = 28, npcFullMax = 2;
+  let fleetNear = 4, fleetReach = 28;
   let worldReady = false;
 
   const makeBeacon = (col) => {
@@ -719,12 +719,28 @@ function make(api) {
         liveCities[count] = city;
         changed = true;
         if (city.cars?.fleet) { city.cars.fleet.nearMax = fleetNear; city.cars.fleet.reach = fleetReach; }
-        if (city.people) city.people.fullMax = npcFullMax;
       }
       count++;
     }
     if (count !== liveCities.length) { liveCities.length = count; changed = true; }
     return changed;
+  };
+
+  // The first render can select a different tier from the one the feed
+  // used. Select the same meshes here and in play so the covered frame
+  // only builds the detail actually needed at this camera distance.
+  const fitLeads = () => {
+    if (activeLead?.body) {
+      // Restore the detailed face, hair and fingers on a tight camera.
+      // The ordinary chase distance keeps its existing startup mesh.
+      const close = HD.tier === 1 && !carTrip && v.cam.position.distanceToSquared(activeLead.body.position) < (activeLead.body.lod === 0 ? 16 : 10);
+      const lod = (HD.tier >= 2 || close) && !inCar && !inHeli && !inBoat ? 0 : 1;
+      if (activeLead.body.lod !== lod) activeLead.body.lod = lod;
+    }
+    if (otherLead?.body) {
+      const close = HD.tier > 0 && v.cam.position.distanceToSquared(otherLead.body.position) < (otherLead.body.lod === 0 ? 25 : 16);
+      otherLead.body.lod = close ? 0 : 1;
+    }
   };
 
   const setupWorld = () => {
@@ -748,7 +764,14 @@ function make(api) {
     light.softShadows(2);
     v.scene.add(light, light.target);
     v.sun = light;
-    v.onTier(T => light.setTier(T));
+    // HDView settles the device tier inside render(), after the first
+    // camera fit. Refit there so a provisional near sun does not invalidate
+    // every lit shader a frame later on medium and low phones.
+    v.onTier(T => {
+      light.setTier(T);
+      light.fit(v, LIGHT_FIT_OPTS);
+      fitLeads();
+    });
 
     weather = new Weather(v, { kind: 'rain', amount: 0, area: 28, wind: [-3.4, 1.1] });
     v.look('golden hour', BASE_LOOK);
@@ -771,7 +794,6 @@ function make(api) {
     const peopleScale = tierIdx === 0 ? 0.12 : tierIdx === 1 ? 0.14 : 0.16;
     fleetNear = 1;
     fleetReach = tierIdx === 0 ? 16 : 20;
-    npcFullMax = tierIdx >= 3 ? 1 : 0;
 
     // Start the dock and beach materials on the loading workers before
     // building the city. The street markings and collision need Metro.
@@ -795,7 +817,8 @@ function make(api) {
       traffic: trafficScale,
       people: peopleScale,
       crowd: true,
-      lean: true,   // (people seen close at the middle level of detail: this city is a lot for a phone)
+      lean: true,   // one integrated mesh including clothes, face, hands and hair
+      full: tierIdx >= 3 ? 2 : 1,   // allow a close walker to react and gesture even on phones
       trees: 'grown',   // (grown trees all the way out, thinning by steps: no tree changing shape as you walk up to it; Rob 11-23)
       paint: true,
       fleet: true,
@@ -806,8 +829,8 @@ function make(api) {
     v.occluders(null);
     if (metro.ways?.land?.near) metro.ways.land.near.castShadow = false;
     if (metro.crowd) {
-      metro.crowd.far = tierIdx === 0 ? 40 : tierIdx === 1 ? 46 : 52;
       metro.crowd.minLod = 1;
+      metro.crowd.far = tierIdx === 0 ? 48 : tierIdx === 1 ? 60 : 75;
     }
     v.lampLights?.(26);
     metro.solid(world, { cars: 2, people: 0, within: 34, furniture: false, parked: true });
@@ -1787,6 +1810,9 @@ function make(api) {
     rigTarget.grounded = true;
     camRig.update(.016, rigTarget);
     camRig.set({ lag: .14 });
+    // Metro shares one crowd across districts. Refresh its visible
+    // instances now, before the first draw at the new camera position.
+    metro.crowd?.update(0);
     v.cut?.();
   };
 
@@ -2302,11 +2328,21 @@ function make(api) {
     swim.reset();
     activeLead = leads[leadIdx];
     otherLead = leads[1 - leadIdx];
+    // The incoming lead may have spent the whole round outside the
+    // camera. Draw their body with the first frame after the cut instead
+    // of letting the shader queue show only the props for several frames.
+    for (const mesh of activeLead.body.lods) mesh.userData.noHold = 'wait';
+    for (const mesh of otherLead.body.lods) delete mesh.userData.noHold;
 
     const jumpDist = Math.hypot(activeLead.foot.x - otherLead.foot.x, activeLead.foot.z - otherLead.foot.z);
-    if (jumpDist > 200 || !metro.districtAt(activeLead.foot.x, activeLead.foot.z, 40)) {
+    const targetCity = metro.districtAt(activeLead.foot.x, activeLead.foot.z, 40)?.city;
+    if (jumpDist > 200 || !targetCity) {
       metro.switchTo(activeLead.foot, { reset: true });
       syncCities(true);
+    } else if (jumpDist > targetCity.people.radius) {
+      // Even a switch within Coral Strip can leave the entire crowd
+      // behind. Normal recycling only adds people far from the camera.
+      targetCity.people.reset(activeLead.foot);
     }
     activeLead.foot.y = metro.ground(activeLead.foot.x, activeLead.foot.z, activeLead.foot.y + 1.5);
     world.queries?.();
@@ -3151,6 +3187,7 @@ function make(api) {
         },
       ];
       leadIdx = 0;
+      for (const lead of leads) for (const mesh of lead.body.lods) delete mesh.userData.noHold;
       activeLead = leads[0];
       otherLead = leads[1];
 
@@ -4556,18 +4593,8 @@ function make(api) {
       if (bikeMesh) bikeMesh.visible = (inCar && activeCarMesh === bikeMesh) || carTrip?.veh === bikeMesh || ((camX - bikeMesh.position.x) ** 2 + (camZ - bikeMesh.position.z) ** 2 < farCut);
       if (heliMesh) heliMesh.visible = inHeli || carTrip?.veh === heliMesh || ((camX - heliMesh.position.x) ** 2 + (camZ - heliMesh.position.z) ** 2 < farCut);
       if (boatMesh) boatMesh.visible = inBoat || carTrip?.veh === boatMesh || ((camX - boatMesh.position.x) ** 2 + (camZ - boatMesh.position.z) ** 2 < farCut);
-      if (activeLead?.body) {
-        activeLead.body.visible = !(aimMode && fpsAim);
-        // Restore the detailed face, hair and fingers on a tight camera.
-        // The ordinary chase distance keeps its existing startup mesh.
-        const close = HD.tier === 1 && !carTrip && v.cam.position.distanceToSquared(activeLead.body.position) < (activeLead.body.lod === 0 ? 16 : 10);
-        const lod = (HD.tier >= 2 || close) && !inCar && !inHeli && !inBoat ? 0 : 1;
-        if (activeLead.body.lod !== lod) activeLead.body.lod = lod;
-      }
-      if (otherLead?.body) {
-        const close = HD.tier > 0 && v.cam.position.distanceToSquared(otherLead.body.position) < (otherLead.body.lod === 0 ? 25 : 16);
-        otherLead.body.lod = close ? 0 : 1;
-      }
+      if (activeLead?.body) activeLead.body.visible = !(aimMode && fpsAim);
+      fitLeads();
       if (otherLead?.body) otherLead.body.visible = ((camX - otherLead.body.position.x) ** 2 + (camZ - otherLead.body.position.z) ** 2 < farCut);
 
       v.fit(W, H);
