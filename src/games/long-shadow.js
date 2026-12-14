@@ -492,7 +492,7 @@ function world() {
   // and the ground's own light map (the dark foot of a wall, under a boulder); the sun and its shadows stay live
   // (the probes stand over where the missions are played, from the valley floor to over the roofs; the far grid has the rest)
   let lo = 1e9, hi = -1e9; for (let x = -215; x <= 245; x += 5) for (let z = -200; z <= 190; z += 5) { const y = land.height(x, z); lo = Math.min(lo, y); hi = Math.max(hi, y); }
-  v.bakeLight({ box: { min: [-215, lo - 1, -200], max: [245, hi + 22, 190] }, spacing: [10, 5, 10], most: 14000, maps: [land.mesh] });
+  v.bakeLight({ box: { min: [-215, lo - 1, -200], max: [245, hi + 22, 190] }, spacing: [10, 5, 10], most: 14000, wait: 250, maps: [land.mesh] });
 
   // the river and the lake: dark water with ripples that catch the sky
   const waterMat = (col, rep) => {
@@ -1597,14 +1597,26 @@ function freeMen() { for (const k in POOL) for (const f of POOL[k]) { f.userData
 const CHAPTERS = [{ id: 'ashvale', name: 'Ashvale', missions: [
   { id: 'm1', name: 'The Mill Radio', stars: ['Finish', 'Stop the call inside 30 s', 'Finish under 3:00'], collect: 3 },
   { id: 'm2', name: 'Bells at Dusk', stars: ['Finish', 'Every one of Hale\'s squad home', 'Marksman with your first shot'], collect: 3 },
+  { id: 'm3', name: 'The Dam', stars: ['Finish', 'Clean relay', 'Under 45 s'], collect: 3 },
+  { id: 'm4', name: 'Night Rail', stars: ['Finish', 'First train', 'Clean relay'], collect: 3 },
+  { id: 'm5', name: 'Long Shadow', stars: ['Finish', 'Clean relay', 'Under 75 s'], collect: 3 },
 ] }];
-const SEALED = [['3', 'The Dam'], ['4', 'Night Rail'], ['5', 'Long Shadow']];
+// Two scenery sets. The railway is shared with Night Rail and the
+// chapel and cast with the two rescue missions, including on a cold resume.
+const regionFor = id => id === 'm1' || id === 'm4' ? 'm1' : 'm2';
+const albumFor = id => id === 'm1' || id === 'm3' ? 'm1' : 'm2';
 const BRIEF = {
+  m3: 'A storm threatens the dam. Open GLASS, centre each beacon, tap SEND and repeat its signal before the water rises.',
+  m4: 'A rescue train is racing into the valley. Track the van in GLASS and send the route code before it leaves.',
+  m5: 'Guide Hale home. Use GLASS and SEND to open each stretch of road, then keep them in view to speed them up.',
   m1: 'Dawn. A Grey Order radio post in the old mill. Stop the operator before he calls in their column, then get out on the supply train.',
   m2: 'Dusk and rain. Sergeant Hale\'s squad must cross the stone bridge into Larkford. Find their marksman, silence the gun nest, keep the squad alive.',
 };
 // A family separated by the valley. Each scrap can be reread from the field file.
 const LETTERS = {
+  m3: ['West gauge rising. The road will not stay dry for long.', 'East sluice clear. There is still time for one train.', 'Valve house here. The lower valley is safe. Get them out.'],
+  m4: ['Driver to Wren. Lamps out on the line. Can you see us?', 'The relief van is full. Even the guard has given up his seat.', 'The crossing is clear. We are taking everyone home.'],
+  m5: ['Hale here. The bridge still stands.', 'On the north bank now. One last hill between us and home.', 'Mara left the lamp burning. We saw the light all the way down the road.'],
   m1: [
     'Mara, the mill wheel turns again. We baked our first loaf in seven weeks. I saved you the heel. — Dad',
     'I left your blue scarf with the baker. She says the early train still stops here on Sundays. — Eli',
@@ -1654,6 +1666,9 @@ const MOODS = {
     lutAmount: .7, flare: { strength: .3, threshold: .35, dirt: .5, tint: [1, .85, .7] },
   },
 };
+MOODS.m3 = { ...MOODS.m1, time: 15, tilt: .1, clouds: .63 };
+MOODS.m4 = { ...MOODS.m2, time: 19.4, exposure: 1.3, clouds: .45, air: { ...MOODS.m2.air, haze: .0008, mist: .002, wet: 0 } };
+MOODS.m5 = { ...MOODS.m2, time: 16.5, clouds: .65, exposure: 1.21 };
 // trees swap to fewer leaves past these distances (further when you look through the scope)
 const TREE_LOD = [85, 240], FIR_LOD = [60, 130];   // (the firs are a wood seen from far off: many, and cards sooner)
 // lit windows at dusk: the strength of the light each throws, and the height the village stands at (to find where you look)
@@ -1676,10 +1691,11 @@ function make(api) {
   });
   const fx = new Juice();
   const camp = new Campaign(CHAPTERS).attach(api);
+  const chapterFor = saved => saved?.retry && camp.open(saved.retry) ? saved.retry : (camp.next() || camp.missions[0]).id;
   // Join the card's opening cast request before constructing the valley.
   // Otherwise a late sculpt can trigger the entire briefing build in a live
   // update, freezing the camera and controls on the first cold launch.
-  if (!WD) human.need(castFor((camp.next() || camp.missions[0]).id));
+  if (!WD) human.need(castFor(regionFor(chapterFor(api.load({})))));
   const gun = new Gun({ damage: 100, rate: KN.fireRate, mag: 5, reload: KN.reload, spread: 0, bloom: 0, recoil: .03, sideways: .3, recover: 3, auto: false, range: 600, head: 2 });
   const me = new Health({ max: 100, regen: 14, delay: 4 });
   const bodies = new Bodies({ range: 22 });
@@ -2364,7 +2380,13 @@ function make(api) {
 
   // ---- moving between nests
   const CLIMB_V = 1.05, GAITS = { walk: 1.5, jog: 3.2, run: 5.6 }, KNEES = { L: [.3, -.1, 1], R: [-.3, -.1, 1] }, ELBOWS = { L: [.3, -1, -.05], R: [-.3, -1, -.05] };
-  function nextNest() { const list = mission.nests; const i = list.indexOf(nestId); return list[i + 1] || (mid === 'm2' ? list[0] : null); }
+  function nextNest() {
+    // No return line from the water tower. Keep the player on the ridge
+    // until extraction, and on the chapel for the first legs of the escort.
+    if ((mid === 'm1' && !mission.flags.extract) || (mid === 'm5' && !mission.flags.relocate)) return null;
+    const list = mission.nests, i = list.indexOf(nestId);
+    return list[i + 1] || (mid === 'm2' ? list[0] : null);
+  }
   // Moving shows Wren doing it, in third person: riding the zip line, running the last stretch and
   // climbing in (a ladder or a door), or climbing the belfry at the start. Tap to skip; the fight goes on.
   function startMove(to, kind = null) {
@@ -2709,6 +2731,69 @@ function make(api) {
     temps.push(g); return { g, mg, x: 240, z: -78, stopped: false, on: false, fireT: 3 };
   }
 
+  // A relay locks only while the player keeps a beacon centred. The
+  // order marker and the lock use the same position, even on a moving van.
+  let relay = null, misses = 0, trains = 0, guiding = false;
+  const onRelay = () => !!missions[mid]?.relay;
+  function inGlass(at) {
+    if (!glass || move) return false;
+    const e = nestEye(nest), dx = at.x - e.x, dz = at.z - e.z;
+    const yaw = angDiff(Math.atan2(-dx, -dz), look.yaw);
+    const pitch = Math.atan2(at.y - e.y, Math.hypot(dx, dz)) - look.pitch;
+    return Math.hypot(yaw, pitch) < .038;
+  }
+  function tuneRelay(dt) {
+    if (!relay || relay.sent || move) return;
+    if (relay.van) relay.at.x = train.x + TRAIN.W1;
+    const rate = relay.van ? .7 : 1.3;
+    relay.lock = clamp(relay.lock + dt * (inGlass(relay.at) ? rate : -2), 0, 1);
+  }
+  function transmit() {
+    if (!relay || relay.sent) return;
+    if (relay.lock < 1 || !glass) { say(glass ? 'Hold the diamond in the centre.' : 'Open GLASS to tune the signal.', OAKE, 1.6); return; }
+    relay.sent = true; haptic('medium');
+  }
+  function* sendCode(m, index, target, at, code, van = false) {
+    relay = { at, lock: 0, sent: false, van };
+    m.objective(target, { at });
+    yield m.until(() => relay.sent || (van && train.x > 165));
+    const sent = relay.sent;
+    relay = null;
+    if (!sent) { misses++; return false; }
+    if (code) {
+      do {
+        qteKind = 'relay';
+        qte.start(code, { slow: .35 });
+        yield m.until(() => !qte.active);
+        qteKind = null;
+        if (qte.passed === code.length) break;
+        misses++; say('Signal lost. Repeat the code.', HALE, 1.1);
+        yield m.wait(1.2);
+      } while (true);
+    }
+    haptic('success'); sounds.click?.();
+    camp.collect(mid, index); score += 85; api.score(score);
+    say(LETTERS[mid][index], HALE, 2.6);
+    return true;
+  }
+  function flyBy(at, text) {
+    return [
+      { at: 0, cam: [{ x: at.x - 28, y: at.y + 16, z: at.z + 28 }, { x: at.x + 6, y: at.y + 5, z: at.z + 25 }], look: at, time: 4.3, ease: 'inOut' },
+      { at: .1, say: text, who: OAKE, time: 4 },
+    ];
+  }
+  const dam = { x: STREAMX, y: 18, z: -205 };
+  const crossing = { x: CROSSX, y: RAILH + 2, z: RAILZ };
+  const square = { x: 5, y: 8, z: -81 };
+  const shortTap = { kind: 'tap', time: 2 }, longPulse = { kind: 'hold', hold: .65, time: 2.6 };
+  const slide = dir => ({ kind: 'swipe', dir, time: 2.3 });
+  function escort() {
+    allies = ['Hale', 'Pike', 'Dunn'].map((name, i) => {
+      const a = soldier({ look: 'ally', x: BRIDGE.x - 2 + i * 2, y: 44 + i * 3, yaw: Math.PI, fixed: true, ally: true, name });
+      a.hp = 100; a.leg = 0; return a;
+    });
+  }
+
   // ---- missions
   const missions = {
     m1: {
@@ -2747,15 +2832,25 @@ function make(api) {
         m.checkpoint('radio');
         say('Radio\'s dead. Their patrol is stirring. Thin them out.', OAKE, 3);
         truckIn();
-        const o = m.objective('Knock out the patrol');
-        yield m.until(() => { const n = alive(men).length; o.text = 'Knock out the patrol: ' + n + ' left'; return n <= 1; });
-        m.checkpoint('patrol');
+        // Leave when the train is due, even if a patrol is still out of sight.
+        const due = m.time + 50, o = m.objective('Defend the ridge');
+        yield m.until(() => {
+          o.text = 'Hold the ridge for ' + Math.ceil(due - m.time) + ' s or clear the patrol';
+          return m.time >= due || alive(men).length <= 1;
+        });
+        m.checkpoint('patrol'); m.flag('extract');
         if (nestId !== 'tower') { m.objective('The supply train is due. Tap MOVE and ride the line to the water tower'); say('Supply train\'s due. Ride the line down to the water tower!', OAKE, 3); yield m.until(() => nestId === 'tower'); }
         m.objective('Jump onto the train as it passes under you');
         train.final = true; train.on = true; train.x = -235; train.speed = 14;
         yield m.until(() => train.x > -150);
-        qteKind = 'train'; qte.start([{ kind: 'tap', time: 1.6 }, { kind: 'swipe', dir: 'down', time: 1.4 }], { slow: .3 });
-        yield m.until(() => !qte.active);
+        do {
+          qteKind = 'train'; qte.start([shortTap, slide('down')], { slow: .3 });
+          yield m.until(() => !qte.active);
+          if (qte.passed === 2) break;
+          m.objective('Missed the jump. Tap, then swipe down on the next wagon');
+          yield m.wait(1.2);
+        } while (train.x < -95);
+        if (qte.passed !== 2) { m.fail('Missed the last wagon.'); return; }
         outro([{ at: 0, cam: [{ x: train.x - 5, y: RAILH + 5.4, z: RAILZ + 10 }, { x: train.x + 26, y: RAILH + 9, z: RAILZ + 28 }], look: (tt) => ({ x: train.x + TRAIN.W1 + 2, y: RAILH + 3.5, z: RAILZ }), time: 4.5, ease: 'out' },
           { at: .2, say: 'Good work, Wren. The column never got the call.', who: OAKE, time: 3.6 }]);
         yield m.until(() => outroDone);
@@ -2777,7 +2872,7 @@ function make(api) {
           soldier({ x: 30, y: -40, yaw: .1, route: [[30, -40, 3], [56, -42, 3]] }),
           soldier({ kind: 'officer', look: 'officer', x: -6, y: -98, yaw: 0, spotter: true }),
         );
-        allies = ['Hale', 'Pike', 'Dunn'].map((name, i) => { const a = soldier({ look: 'ally', x: BRIDGE.x - 2 + i * 2, y: 44 + i * 3, yaw: Math.PI, fixed: true, ally: true, name }); a.hp = 100; a.leg = 0; return a; });
+        escort();
         tower = buildTower();
         drums = [0, 1, 2].map(i => {
           const b = boom.add({ x: tower.x - 1.2 + i * 1.1, y: tower.y, z: tower.z - 3.4, size: .5 });
@@ -2805,7 +2900,7 @@ function make(api) {
         say('Moving onto the bridge. Cover us, Wren.', HALE, 2.6);
         m.objective('Cover Hale\'s squad as they cross the bridge', { at: { x: BRIDGE.x, y: 3, z: 10 } });
         allyGo = 1;
-        yield m.until(() => allies.some(a => a.y < 14) || m.time > 999);
+        yield m.until(() => allies.some(a => !a.ko && a.y < 14));
         const g = men.filter(s => s.kind === 'mg' || s.kind === 'mg2'); mgOn = true;
         say('Gun nest! We\'re pinned!', HALE, 2.2);
         m.objective('Silence the gun nest at the far end of the bridge', { at: { x: mgNest.x, y: 5, z: mgNest.z } });
@@ -2818,7 +2913,7 @@ function make(api) {
         yield m.until(() => { const n = alive(rifles).length; o.text = 'Clear the bridgehead: ' + n + ' left'; return n === 0; });
         car.on = true; car.g.visible = true;
         say('Armour on the east road! Hit the fuel drums under the watchtower!', HALE, 3.2);
-        m.objective('Shoot the red fuel drums as the armoured car passes', { at: { x: tower.x, y: tower.y + 1, z: tower.z + 3 } });
+        m.objective('Stop the car before the bridge', { at: { x: tower.x, y: tower.y + 1, z: tower.z - 3.4 } });
         yield m.until(() => car.stopped);
         allyGo = 3;
         say('That stopped it! Into the square, lads.', HALE, 2.6);
@@ -2829,6 +2924,78 @@ function make(api) {
         yield m.until(() => outroDone);
       },
       stars: () => [true, allies.every(a => !a.ko), !!cs.oneShot],
+    },
+    m3: {
+      relay: true, nests: ['chapel'], weather: 'clear', setup() {},
+      intro: () => flyBy(dam, 'The river is rising. Read the gauge lamps and send the warning.'),
+      *script(m) {
+        yield m.until(() => state === 'play');
+        m.timer(90, 'The dam overflowed.');
+        yield* sendCode(m, 0, 'West gauge · GLASS then SEND', { ...dam, x: dam.x - 29, y: 14 }, [shortTap]);
+        yield* sendCode(m, 1, 'East gauge · GLASS then SEND', { ...dam, x: dam.x + 29, y: 14 }, [longPulse, shortTap]);
+        yield* sendCode(m, 2, 'Valve house · GLASS then SEND', dam, [slide('up'), longPulse, slide('down')]);
+        m.timer(null);
+        outro(flyBy(dam, 'The sluices are open. The valley is safe, Wren.'));
+        yield m.until(() => outroDone);
+      },
+      stars: () => [true, misses === 0, mission.time < 45],
+    },
+    m4: {
+      relay: true, nests: ['ridge'], weather: 'clear', setup() {},
+      intro: () => flyBy(crossing, 'Watch the railway. The last relief train is coming through.'),
+      *script(m) {
+        yield m.until(() => state === 'play');
+        m.timer(110, 'The last train has gone.');
+        yield* sendCode(m, 0, 'Crossing · GLASS then SEND', crossing, [longPulse]);
+        let caught = false;
+        while (!caught) {
+          trains++;
+          train.x = -105; train.speed = 9; train.on = true;
+          caught = yield* sendCode(m, 1, 'Track the van · SEND', { x: train.x + TRAIN.W1, y: RAILH + 3, z: RAILZ }, null, true);
+          if (!caught) {
+            train.on = false; glass = false;
+            m.objective('Van missed. Watch for the next train'); yield m.wait(2);
+          }
+        }
+        train.speed = 4; m.flag('waitingAtMill');
+        yield* sendCode(m, 2, 'Signal the mill · SEND', { x: MILL.x, y: WD.millDeck + 4, z: MILL.z }, [shortTap, longPulse, shortTap]);
+        m.timer(null);
+        outro([{ at: 0, cam: [{ x: train.x - 30, y: 17, z: RAILZ + 25 }, { x: train.x + 8, y: 12, z: RAILZ + 16 }], look: () => ({ x: train.x + TRAIN.W1, y: RAILH + 3, z: RAILZ }), time: 4.4 },
+          { at: .2, say: 'Clear track all the way to Larkford.', who: OAKE, time: 4 }]);
+        yield m.until(() => outroDone);
+      },
+      stars: () => [true, trains === 1, misses === 0],
+    },
+    m5: {
+      relay: true, nests: ['chapel', 'mill2'], weather: 'rain', setup: escort,
+      intro: () => flyBy({ x: BRIDGE.x, y: 5, z: 0 }, 'Guide Hale over the bridge. Send a clear signal at each stop.'),
+      *script(m) {
+        yield m.until(() => state === 'play');
+        m.timer(135, 'The valley went dark.');
+        const stops = [{ x: BRIDGE.x, y: WD.deckY(0) + 2, z: 0 }, crossing, square];
+        for (let i = 0; i < stops.length; i++) {
+          if (i === 2 && nestId !== 'mill2') {
+            m.flag('relocate');
+            m.objective('Tap MOVE to reach the windmill');
+            yield m.until(() => nestId === 'mill2' && !move);
+          }
+          const code = i === 2 ? [longPulse, slide('up'), shortTap] : [slide(i ? 'down' : 'up')];
+          yield* sendCode(m, i, ['Bridge · GLASS then SEND', 'Crossing · SEND', 'Square · GLASS then SEND'][i], stops[i], code);
+          allyGo = i + 1;
+          const o = m.objective('Escort Hale');
+          yield m.until(() => {
+            const waiting = allies.filter(a => !a.done && a.atLeg !== allyGo), lead = waiting[0];
+            o.at = lead;
+            guiding = !!lead && inGlass({ x: lead.x, y: lead.gy + 2.2, z: lead.y });
+            o.text = (guiding ? 'Guiding Hale · ' : 'Track in GLASS · ') + (3 - waiting.length) + '/3 safe';
+            return !waiting.length;
+          });
+        }
+        m.timer(null);
+        outro(flyBy(square, 'All three are home. Your watch is over, Wren.'));
+        yield m.until(() => outroDone);
+      },
+      stars: () => [true, misses === 0, mission.time < 75],
     },
   };
   let allyGo = 0, mgOn = false; const temps = [];
@@ -2985,7 +3152,7 @@ function make(api) {
   }
   const STRIDES = { idle: 0, walk: 1.3, jog: 3.3, run: 5.6 };
   function updateMen(dt) {
-    const eye = WD.v.cam.position; pathBudget = 1; thinkBudget = 1; let plantN = 6;
+    const eye = WD.v.cam.position; pathBudget = 1; thinkBudget = 1; let plantN = 6, phase = 0;
     // what the camera can see: a cone round its view (a scope's is narrow), and anyone a few metres from it
     const cf = WD.v.cam.getWorldDirection(tmpV), cfx = cf.x, cfy = cf.y, cfz = cf.z, coneCos = Math.cos(Math.min(1.4, Math.atan(Math.tan(WD.v.cam.fov * Math.PI / 360) * Math.hypot(1, WD.v.cam.aspect)) + .14));
     // Wren as the soldiers' senses see him: at his nest, harder to make out at dusk, easier just after
@@ -2993,7 +3160,7 @@ function make(api) {
     if (nest && !move && state === 'play') { const e = nestEye(nest); wrenT ||= {}; wrenT.x = e.x; wrenT.y = e.z; wrenT.hidden = false; } else wrenT = null;
     wrenLight = (mid === 'm2' ? .3 : .5) * (t - lastShotT < 2 ? 2.2 : 1) * (scoped || glass ? 1.3 : 1);
     for (const s of men) {
-      const m = s.m; let speed = 0, stance = 'idle';
+      const m = s.m, poseFrame = (frame + phase++) % 3 === 0; let speed = 0, stance = 'idle';
       if (s.ko) { lie(s, dt); if (s.koFx) s.koFx.t += dt; continue; }
       s.vx = s.vy = 0; s.low = false;
       if (s.kind === 'radio') {
@@ -3132,10 +3299,14 @@ function make(api) {
       if (s.kind === 'officer') { s.binos = !!(m.rig.topOn && m.rig.top === 'aim'); if (!s.binos && m.userData.binos) m.userData.binos.visible = false; }
       // (a rifleman's hands are set as he carries his rifle; the others': closed on a gun's grips or the handset, else open)
       if (!armed) { const hold = s.onGun || (m.rig.topOn && m.rig.top === 'aim') ? null : EASY; hands(m, hold, s.sending ? HELD : hold); }
-      if (!far || (frame + (s.x | 0)) % 3 === 0) {
-        const step = far ? dt * 3 : dt, turn = clamp(angDiff(s.yaw, s.yawWas ?? s.yaw) / step, -6, 6); s.yawWas = s.yaw;   // (he leans into his turns)
+      // Spread distant poses evenly even as a group crosses a grid line. Keep real elapsed
+      // animation time when an actor moves into close view between two pose updates.
+      s.poseDt = (s.poseDt || 0) + dt;
+      if ((!far || poseFrame) && s.poseDt > 0) {
+        const step = s.poseDt; s.poseDt = 0;
+        const turn = clamp(angDiff(s.yaw, s.yawWas ?? s.yaw) / step, -6, 6); s.yawWas = s.yaw;   // (he leans into his turns)
         m.rig.update(step, { speed: s.av, aim: s.alert ? -.05 : 0, turn });
-        if (m.visible) { m.see(WD.v.cam, 1000); if (s.onGun) { const k = s.onGun === 'grips'; m.hold(s.gunG || mgNest.g, k ? MG.grip : MG.belt, k ? MG.stock : MG.feed); } else if (s.binos) binocs(s, m); if (armed) carry(m, s.kind === 'cs' || s.alert || m.rig.topOn || s.sus > .5 ? 1 : 0, far ? dt * 3 : dt, m.lod < 2, s.alert || s.kind === 'cs' ? clamp(Math.atan2(eye.y - s.gy - 1.45, Math.hypot(eye.x - s.x, eye.z - s.y)), -.35, .5) : 0, physMade ? solidOf(m) : null); }
+        if (m.visible) { m.see(WD.v.cam, 1000); if (s.onGun) { const k = s.onGun === 'grips'; m.hold(s.gunG || mgNest.g, k ? MG.grip : MG.belt, k ? MG.stock : MG.feed); } else if (s.binos) binocs(s, m); if (armed) carry(m, s.kind === 'cs' || s.alert || m.rig.topOn || s.sus > .5 ? 1 : 0, step, m.lod < 2, s.alert || s.kind === 'cs' ? clamp(Math.atan2(eye.y - s.gy - 1.45, Math.hypot(eye.x - s.x, eye.z - s.y)), -.35, .5) : 0, physMade ? solidOf(m) : null); }
       }
       // through the scope his feet meet the slope he stands on (foot IK), for the few men in view on the land (not a man
       // up on something, as Rook on the belfry floor: his feet reached for the ground 17 m below, and his hips sank the
@@ -3165,20 +3336,33 @@ function make(api) {
   let wrenT = null, wrenLight = .5;
   let frame = 0, spotting = false;
   function nearestAlly(s) { if (!allies) return null; let best = null, bd = 140; for (const a of allies) { if (a.ko || a.done) continue; const d = Math.hypot(a.x - s.x, a.y - s.y); if (d < bd) { bd = d; best = a; } } return best; }
+  // The route is the bridge deck and the authored road to Larkford.
+  // Each order unlocks the next leg. A faster order must not make a
+  // straggler cut across the river, or a waiting runner turn back.
+  const escortRoad = [
+    [40, 24, 1], [40, 10, 1], [40, -6, 1],
+    [40, -21, 2], [CROSSX, RAILZ, 2], [28, -60, 2],
+    [10, -76, 3], [4, -81, 3],
+  ];
   function updateAllies(dt) {
     if (!allies) return;
-    const legs = [null, [[BRIDGE.x, 10], [BRIDGE.x - 1, -6]], [[BRIDGE.x - 3, -30], [28, -56]], [[10, -82]]];
     for (const [i, a] of allies.entries()) {
       let speed = 0;
       if (!a.ko && !a.done) {
-        const pinned = mgOn && a.y < 16;
-        const route = legs[Math.min(allyGo, 3)];
-        if (pinned) { a.crouch = true; }
-        else if (route) {
-          a.crouch = false; const tgt = route[Math.min(a.leg, route.length - 1)], tx = tgt[0] + i * 2 - 2, tz = tgt[1] + i * 2;
-          if (Math.hypot(tx - a.x, tz - a.y) > .6) { const sp = allyGo === 3 ? 4.6 : 3.2; if (walk(a, tx, tz, sp, dt) !== 'stuck') speed = sp; } else if (a.leg < route.length - 1) a.leg++; else { a.leg = 0; if (allyGo === 3) a.done = true; a.crouch = true; if (allyGo < 3) a.atLeg = allyGo; }
+        const [x, z, leg] = escortRoad[a.leg];
+        a.crouch = (mgOn && a.y < 16) || leg > allyGo;
+        if (!a.crouch) {
+          const dx = x + (i - 1) * 1.45 - a.x, dz = z + i * 1.3 - a.y, distance = Math.hypot(dx, dz);
+          speed = guiding ? 5.6 : leg === 3 ? 4.6 : 3.2;
+          const step = Math.min(1, speed * dt / (distance || 1));
+          a.x += dx * step; a.y += dz * step;
+          a.yaw = turnTo(a.yaw, Math.atan2(dx, dz), dt * 6);
+          if (distance < .25) {
+            a.leg++;
+            a.done = a.leg === escortRoad.length;
+            if (a.done || escortRoad[a.leg][2] !== leg) { a.atLeg = leg; a.crouch = true; }
+          }
         }
-        if (allyGo !== a.lastGo) { a.lastGo = allyGo; a.leg = 0; }
       }
       a.m.see(WD.v.cam, 1000);
       if (a.ko) { lie(a, dt); continue; }
@@ -3301,6 +3485,11 @@ function make(api) {
     // a helmet that pops off on a head shot
     WD.helmets ||= Array.from({ length: 4 }, () => { const m = folk('grey')[0].gear.hat.loose(); m.visible = false; WD.v.scene.add(m); return { m, vx: 0, vy: 0, vz: 0, life: 0 }; });   // (loose copies of the riflemen's own)
     mid = id; const def = missions[id];
+    relay = null; misses = trains = 0; guiding = false;
+    later.length = 0; marrSays = []; mgNest = null;
+    arrivedT = boltT = gunLow = beat = beatT = 0;
+    WD.bell.rotation.z = 0; WD.v.hurt = 0;
+    for (const tracer of WD.tracers) tracer.visible = false;
     for (const s of men || []) endMind(s);
     freeMen(); men = []; allies = null; shots = []; timers = new Timers(); bestShot = null;
     // Wren himself, seen when he moves between nests
@@ -3319,7 +3508,11 @@ function make(api) {
     mood(id); mistT = 0; mistK = 1; lensDrops = []; WD.v.clearDecals();
     rain.set(def.weather === 'rain' ? 'storm' : 'clear', def.weather === 'rain' ? .75 : 0);
     def.setup();
-    for (const [i, l] of WD.letters.entries()) { const p = WD.letterSpots[id][i]; l.position.set(p.x, p.y, p.z); l.rotation.set(p.tilt, p.ry, 0); l.visible = !camp.picked(id, i); }
+    for (const [i, l] of WD.letters.entries()) {
+      const p = WD.letterSpots[id]?.[i];
+      l.visible = !!p && !camp.picked(id, i);
+      if (p) { l.position.set(p.x, p.y, p.z); l.rotation.set(p.tilt, p.ry, 0); }
+    }
     letterT = [0, 0, 0]; found = null;
     for (const f of WD.flocks) { f.up = false; f.rest = 0; f.b.length = 0; } WD.birds.count = 0;
     nestId = def.nests[0]; nest = NESTS[nestId];
@@ -3342,11 +3535,19 @@ function make(api) {
     v.air(md.air); v.grade = md.grade; v.glare = md.glare; v.shafts = md.shafts; v.exposure = md.exposure; v.bloom = md.bloom; v.envI = md.env;
     v.lut = md.lut; v.lutAmount = md.lutAmount; v.flare = md.flare; v.eye = null;   // the mission's film stock, lens flare and dirt; the eye adapts afresh
     GU.uWet.value = md.air.wet; WD.wins.material.emissiveIntensity = md.windows;
-    winLit = md.windows > 0; if (!winLit) for (const l of v.lamps) l.visible = false;   // (no lights at all by day: none to pay for)
-    // the sky's reflections are redone once, just after the next frame is drawn (heavy GPU work, so it
-    // stays out of update(); until then the last ones carry on)
-    // (only when the light changed: playing the same mission again keeps them, no stall as the round starts)
-    sky.apply(); const key = sky.envKey(); if (key !== envBaked) envDirty = true; sky.envAt = key; sky.envT = 3;
+    winLit = md.windows > 0;
+    // Let the lamp pool park spare lights at zero intensity on WebGL, so
+    // entering or leaving the portrait keeps the same lighting programs.
+    if (!winLit) v.placeLamps([], 0, 0, 0);
+    // The time of day is fixed for a chapter. Let Sky bake during warm-up, then
+    // keep that map even if the renderer refines the horizon colour. Replacing it
+    // mid-flight forces WebGPU to rebuild every lit material on the same frame.
+    sky.apply();
+    if (WD.reflections !== id) {
+      WD.reflections = id;
+      sky.envAt = null;
+      sky.env = true;
+    }
   }
   let wind = { x: 0, z: 0, base: 0 };
 
@@ -3458,33 +3659,22 @@ function make(api) {
   // The field file can also show the existing lead at portrait distance.
   // Reuse his live face and lighting. The opening valley never draws this shot.
   let portrait = false, portraitTime = 0, attention = 1;
-  const portraitHolds = new Map();
   const gaze = new Vector3();
   function closePortrait() {
     if (!portrait) return;
     portrait = false;
-    for (const [mesh, hold] of portraitHolds) {
-      if (hold === undefined) delete mesh.userData.noHold;
-      else mesh.userData.noHold = hold;
-    }
-    portraitHolds.clear();
     const w = WD.wren;
     w.visible = false; w.idle.stop(); w.face.look(null);
     w.face.set('squint', 0); w.face.set('frown', 0); w.face.set('smile', 0);
     w.rig.follow?.reset();
-    for (const light of WD.v.lamps) light.visible = false;
+    WD.v.placeLamps(winLit ? WD.winSpots : [], 0, 0, 0);
   }
   function portraitTick(dt) {
     const w = WD.wren;
     if (!portrait) {
       portrait = true; portraitTime = 0; attention = 1;
-      // The close head and clothing use different programs. Present the
-      // portrait together even on the first visit with a cold shader cache.
-      w.traverse(o => {
-        if (!o.isMesh) return;
-        portraitHolds.set(o, o.userData.noHold);
-        o.userData.noHold = 'wait';
-      });
+      // Let HD queue close materials while the portrait fades in. Forcing
+      // every piece to compile synchronously blocked input on the first tap.
       w.visible = true; w.lod = 0;
       w.position.set(NESTS.ridge.x, WD.ground(NESTS.ridge.x, NESTS.ridge.z), NESTS.ridge.z);
       w.rotation.set(0, .28, 0, 'YXZ'); w.rig.play('idle', { fade: 0 }); w.rig.upper(null);
@@ -3522,14 +3712,14 @@ function make(api) {
   let album = 0, aligned = 0, shotTime = 0;
   let albumTab = null, dolly = 0, dollyGoal = 0;
   const framing = new Uint8Array(6);
-  const photoIndex = (i = vista) => (sel === 'm2' ? 3 : 0) + i - 2;
+  const photoIndex = (i = vista) => (albumFor(sel) === 'm2' ? 3 : 0) + i - 2;
   const photoBit = (i = vista) => 1 << photoIndex(i);
   const photosTaken = () => {
-    const n = album >> (sel === 'm2' ? 3 : 0);
+    const n = album >> (albumFor(sel) === 'm2' ? 3 : 0);
     return (n & 1) + (n >> 1 & 1) + (n >> 2 & 1);
   };
   function framePhoto(dt) {
-    const shot = postcards[sel][vista - 2];
+    const shot = postcards[albumFor(sel)][vista - 2];
     if (!shot || (album & photoBit()) || pendingGo) return;
     const near = Math.abs(orbit - shot[0]) < .095 && Math.abs(orbitGoal - shot[0]) < .095 && Math.abs(dolly - dollyGoal) < .01;
     aligned = near ? aligned + dt : 0;
@@ -3542,7 +3732,7 @@ function make(api) {
   function selectView(i) {
     closePortrait(); vista = i; aligned = shotTime = orbit = orbitGoal = dolly = dollyGoal = 0;
     if (i >= 2 && (album & photoBit())) {
-      orbit = orbitGoal = postcards[sel][i - 2][0];
+      orbit = orbitGoal = postcards[albumFor(sel)][i - 2][0];
       dolly = dollyGoal = framing[photoIndex()] / 100;
     }
     vistaDrag = null; WD.v.cut();
@@ -3569,7 +3759,7 @@ function make(api) {
   // (What a quiet frame runs is rehearsed for real instead: see rehearse.)
   let warming = false;
   let theme = null;
-  let beatT = 0, beat = 0, tiltBtn = null, ptrZoom = false, envDirty = false, envBaked = null;
+  let beatT = 0, beat = 0, tiltBtn = null, ptrZoom = false;
   const later = [];
   function soon(sec, fn) { later.push({ in: sec, fn }); }
   function runLater(dt) { let ran = false; for (let i = 0; i < later.length; i++) { const j = later[i]; j.in -= dt; if (j.in <= 0 && !ran) { ran = true; later.splice(i--, 1); j.fn(); } } }
@@ -3625,7 +3815,7 @@ function make(api) {
     { const d = dirOf(look.yaw, look.pitch + BORE, tmpB); predict({ x: e.x, y: e.y - .05, z: e.z, vx: d.x * V0, vy: d.y * V0, vz: d.z * V0, life: 2.2, dist: 0 }); }
     { const s = men.find(s => !s.deck && !s.fixed); if (s) { s.m.rig.plant(WD.ground, s.m); floorFeet(s.m, 1, feetNow(s.m, s.m.userData.pins ||= {}), 1); } }   // (and kept on his floor, as a fall asks)
     // the first frame of the trip to the next nest (his way round the houses or down the line, his stride, his hands on the bar or a rung), Wren out of sight
-    { const to = nextNest(); if (to) { const m = tripPlan(to); if (m.kind === 'zip') zip = zipLine(); wrenShow(tripAt(m, 0).fig, m.kind, dt).visible = false; WD.trolley.visible = false; zip = null; } }
+    { const to = mission.nests[1]; if (to) { const m = tripPlan(to); if (m.kind === 'zip') zip = zipLine(); wrenShow(tripAt(m, 0).fig, m.kind, dt).visible = false; WD.trolley.visible = false; zip = null; } }
     gun.update(dt); me.update(dt); updateMortar(dt); updateShots(dt); updateTracers(dt); spotLetters(dt); updateBirds(dt);
     WD.dust.update(dt); WD.sparks.update(dt); WD.smoke.update(dt); WD.steam.update(dt); WD.trail.update(dt); WD.marks.update(dt); boom.update(dt);
     frame = 0;
@@ -3674,15 +3864,15 @@ function make(api) {
       state = 'brief'; page = -1; briefT = orbit = orbitGoal = 0; vistaDrag = null; pendingGo = false; t = 0; score = 0; heat = 0; located = false; frame = 0; markAt = -1; markV = null;
       scoped = false; glass = false; zoom = 7; breath = { v: 1, held: false }; gasp = 0; storm = 0;
       bulletCam = null; WD.bullet.visible = false; move = null; zip = null; mortar = null; mortarCool = 0; qte = new Prompts({ radius: 56, swipe: 40 }); qteKind = null;
-      ptr = new Map(); pinch = null; lastShotT = -99; opTime = null; coverMsg = null; lineFx = null; endT = 0; outroDone = false; quietT = 0;
+      ptr = new Map(); pinch = null; ptrZoom = false; lastShotT = -99; opTime = null; coverMsg = null; lineFx = null; endT = 0; outroDone = false; quietT = 0;
       keys = {}; hits = []; tagT = 0; spotting = false;
-      sel = (camp.next() || camp.missions[0]).id;
       const saved = api.load({}) || {}; favour = saved.nests || {}; tiltAim = !!saved.tilt;
+      sel = chapterFor(saved);
       album = saved.postcards & 63; shotTime = aligned = dolly = dollyGoal = 0; albumTab = null;
       for (let i = 0; i < 6; i++) framing[i] = clamp(saved.framing?.[i] | 0, 0, 30);
       built = false;
-      WD.regions.want(sel);
-      prepareBriefing();
+      WD.regions.want(regionFor(sel));
+      if (WD.regions.has(regionFor(sel))) prepareBriefing();
       // what can't be rehearsed (it sounds, or it changes the mission) is at least compiled now, not in play (see
       // warming), and the two bullet hole pictures are painted now, not at the first shot
       warming = true; try { for (const f of [audioTick, think, fire, hitTest, impact, holeAt, impactSound, rifleReport, meetMarr, knockOut, nearMiss]) f(); } finally { warming = false; }
@@ -3705,7 +3895,7 @@ function make(api) {
         // the grass at the mission's first nest is planted while the file is read (a few tufts a frame), not when the camera cuts to it
         if (nest) { const e = nestEye(nest); grassEye.position.set(e.x, e.y, e.z); WD.land.update(dtReal, grassEye); }
         WD.regions.update(dtReal);
-        if (!built && WD.regions.has(sel)) prepareBriefing();
+        if (!built && WD.regions.has(regionFor(sel))) prepareBriefing();
         if (vistas[vista].portrait && built) portraitTick(dtReal);
         if (pendingGo && built) go();
         return;
@@ -3732,7 +3922,8 @@ function make(api) {
       if (state !== 'play') return;
 
       // climbing the belfry (mission 2 start)
-      if (qteKind === 'train' && !qte.active) { qteKind = null; }
+      if (qteKind === 'train' && !qte.active) qteKind = null;
+      tuneRelay(dt);
 
       mission.update(dt);
       gun.update(dt); me.update(dt); for (const h of hits) h.life -= dtReal; hits = hits.filter(h => h.life > 0);
@@ -3741,7 +3932,7 @@ function make(api) {
       audioTick(dt);
       // keys
       const kx = (keys.ArrowRight || keys.d ? 1 : 0) - (keys.ArrowLeft || keys.a ? 1 : 0), ky = (keys.ArrowUp || keys.w ? 1 : 0) - (keys.ArrowDown || keys.s ? 1 : 0);
-      if (kx || ky) { const f = fovNow() / 62; look.yaw -= kx * dt * 1.2 * f; look.pitch += ky * dt * .8 * f; }
+      if (!qte.active && (kx || ky)) { const f = fovNow() / 62; look.yaw -= kx * dt * 1.2 * f; look.pitch += ky * dt * .8 * f; }
       clampLook();
       // masking
       trainUpdate(dt);
@@ -3758,7 +3949,7 @@ function make(api) {
       }
       // the commander decides about once a second: his brain on one frame, his look ahead a quarter of a second on
       // (the two in one frame made it the longest of a quiet minute)
-      if (frame % 30 === 0) command(0); else if (frame % 30 === 15) command(1);
+      if (!onRelay()) { if (frame % 30 === 0) command(0); else if (frame % 30 === 15) command(1); }
       if (spotting && nest && (scoped || glass) && !masked()) heat = Math.min(1.2, heat + dt * .03 * (1 + favourOf(nestId)));
       if (squad.alerted) {
         const tgt = squadTarget || (nest ? { x: nest.x + (1 - heat) * 40, y: nest.z + (1 - heat) * 30 } : { x: 0, y: 0 });
@@ -3785,7 +3976,7 @@ function make(api) {
       else if (h.life > 0) { h.life -= dt; h.vy -= 12 * dt; h.m.position.x += h.vx * dt; h.m.position.y += h.vy * dt; h.m.position.z += h.vz * dt; h.m.rotation.x += h.spin * dt; const g = WD.land.height(h.m.position.x, h.m.position.z); if (h.m.position.y < g + .07) { h.m.position.y = g + .07; h.vy = Math.abs(h.vy) * .35; h.vx *= .5; h.vz *= .5; h.spin *= .5; } if (h.life <= 0) h.m.visible = false; }
       WD.dust.update(dt); WD.sparks.update(dt); WD.smoke.update(dt); WD.steam.update(dt); WD.trail.update(dt);
       // tagging with the glasses
-      if (glass) {
+      if (glass && !onRelay()) {
         // the man nearest the middle of the view that the glasses really show (not one behind a wall or over a rise)
         const eye = WD.v.cam.position; let best = null, bd = .05; const near = [];
         for (const s of men) { if (s.ko || s.tagged || s.inside) continue; const a = Math.abs(angDiff(look.yaw, Math.atan2(-(s.x - eye.x), -(s.y - eye.z)))), p = Math.abs(look.pitch - Math.atan2(s.gy + 1 - eye.y, Math.hypot(s.x - eye.x, s.y - eye.z))); const d = Math.hypot(a, p); if (d < bd) near.push([d, s]); }
@@ -3822,7 +4013,7 @@ function make(api) {
         }
       }
       arrivedT = Math.max(0, arrivedT - dt);
-      if (nest && !move) favour[nestId] = (favour[nestId] || 0) + dt;
+      if (nest && !move && !onRelay()) favour[nestId] = (favour[nestId] || 0) + dt;
       // losing
       if (me.dead || me.hp <= 0) mission.fail('Wren is down.');
       if (mission.failed && state === 'play') finish(false);
@@ -3878,7 +4069,7 @@ function make(api) {
         cam.position.set(e.x, y, e.z);
         const d = dirOf(look.yaw + sy, look.pitch + sp + kick, tmpV);
         cam.lookAt(e.x + d.x, y + d.y, e.z + d.z);
-        gunVis = !scoped && !glass && state === 'play';
+        gunVis = !onRelay() && !scoped && !glass && state === 'play';
       }
       WD.gun.visible = gunVis;
       if (gunVis) {
@@ -3893,10 +4084,12 @@ function make(api) {
       // trees keep their leaves further out through the scope
       const lk = clamp(62 / cam.fov, 1, 12);
       if (Math.abs(lk - WD.lodK) > .05) { WD.lodK = lk; for (const k of ['oak', 'poplar', 'fir']) { const m = WD.props.mesh(k), D = k === 'fir' ? FIR_LOD : TREE_LOD; m.updateLOD(1, D[0] * lk); m.updateLOD(2, D[1] * lk); m.updateShadowLOD(1, 70 * lk); } }
-      // the sun's shadows cover what you can see (sharp round the target through the scope)
-      WD.sl.fit(v, { far: scoped ? 700 : 320, near: scoped || glass ? 0 : 40, ground: WD.ground, around: scoped || glass ? 1.3 : 0, tall: 22 });
+      // Keep the near cascade on capable devices across zoom changes. Removing
+      // and re-adding a sun invalidates the whole scene's lighting programs.
+      v.fit(W, H);
+      WD.sl.fit(v, { far: scoped ? 700 : 320, near: 40, ground: WD.ground, around: scoped || glass ? 1.3 : 0, tall: 22 });
       // through the scope, what's in front of and behind the target goes soft (high and ultra)
-      focusOn(1 / 60);
+      focusOn(lastDt);
       // the game's own shaders: time for the leaves, the sun for light through them, ripples
       GU.uTime.value = v.t; v.sunDir(GU.uSun.value);
       for (const r of WD.ripples) r.offset.set(v.t * .011, v.t * .004);
@@ -3924,7 +4117,14 @@ function make(api) {
       }
       camCut(v);
       fx.begin(c); v.render(c, W, H); fx.end(c, W, H);
-      if (envDirty && sky.makesEnv) { envDirty = false; try { sky.makeEnv(); envBaked = sky.envAt; } catch (e) { /* keeps the last reflections */ } }
+      if (sky.envAt != null) sky.env = false;
+      if (portrait && portraitTime < .55) {
+        c.save();
+        c.fillStyle = '#101e26';
+        c.globalAlpha = clamp((.55 - portraitTime) / .25, 0, 1);
+        c.fillRect(0, 0, W, H);
+        c.restore();
+      }
       hud(c);
     },
     down(x, y, id) {
@@ -3934,18 +4134,18 @@ function make(api) {
         else briefTap(x, y);
         return;
       }
-      if (state === 'intro' && cut) { cut.skip(); return; }
+      if ((state === 'intro' || state === 'outro') && cut) { cut.skip(); return; }
       if (state !== 'play') return;
       if (move) { if (move.kind === 'zip') { zip.t = 1; zip.riding = false; zip.done = true; move.t = Math.max(move.t, 1); move.land = 1.5; } else move.t = Math.max(move.t, move.dur - .35); return; }
       if (qte.active) { qte.down(x, y); ptr.set(id, { x, y, sx: x, sy: y, role: 'qte' }); return; }
       if (bulletCam) { bulletCam = null; WD.bullet.visible = false; return; }
-      if (inBtn(BTN.fire, x, y)) { fire(); ptr.set(id, { role: 'fire', x, y }); return; }
-      if (inBtn(BTN.scope, x, y)) { toggleScope(); ptr.set(id, { role: 'btn', x, y }); return; }
+      if (inBtn(BTN.fire, x, y)) { if (onRelay()) transmit(); else fire(); ptr.set(id, { role: 'fire', x, y }); return; }
+      if (!onRelay() && inBtn(BTN.scope, x, y)) { toggleScope(); ptr.set(id, { role: 'btn', x, y }); return; }
       if (inBtn(BTN.left, x, y)) { if (scoped) { breath.held = true; ptr.set(id, { role: 'breath', x, y }); } else { toggleGlass(); ptr.set(id, { role: 'btn', x, y }); } return; }
       if (!move && nextNest() && inBtn(BTN.move, x, y)) { startMove(nextNest()); ptr.set(id, { role: 'btn', x, y }); return; }
       if (scoped && onZoomArc(x, y)) { ptrZoom = true; zoomFrom(x, y); ptr.set(id, { role: 'zoom', x, y }); return; }
       const aims = [...ptr.values()].filter(p => p.role === 'aim');
-      if (aims.length === 1) { const a = aims[0]; a.role = 'pinch'; pinch = { d: Math.hypot(x - a.x, y - a.y), zoom, a, b: null }; const p = { x, y, sx: x, sy: y, role: 'pinch' }; pinch.b = p; ptr.set(id, p); return; }
+      if (!onRelay() && aims.length === 1) { const a = aims[0]; a.role = 'pinch'; pinch = { d: Math.max(.01, Math.hypot(x - a.x, y - a.y)), zoom, a, b: null }; const p = { x, y, sx: x, sy: y, role: 'pinch' }; pinch.b = p; ptr.set(id, p); return; }
       ptr.set(id, { x, y, sx: x, sy: y, role: 'aim', t: 0 });
     },
     move(x, y, pressed, id) {
@@ -3993,19 +4193,24 @@ function make(api) {
       if (p?.role === 'pinch') { pinch = null; for (const q of ptr.values()) if (q.role === 'pinch') q.role = 'aim'; }
     },
     key(k, isDown) {
-      keys[k] = isDown; if (!isDown) { if (k === 'Shift') breath.held = false; return; }
+      keys[k] = isDown; if (!isDown) { if (k === 'Shift') breath.held = false; if (k === ' ' || k === 'Enter') qte.up(0, 0); return; }
       if (state === 'brief' && (k === 'Enter' || k === ' ')) return go();
-      if (state === 'intro' && cut) return cut.skip();
-      if (qte.active) { if (k === ' ' || k === 'Enter') qte.down(); return; }
-      if (k === ' ' || k === 'f') fire();
-      if (k === 'z' || k === 'e') toggleScope();
+      if ((state === 'intro' || state === 'outro') && cut) return cut.skip();
+      if (state !== 'play') return;
+      if (qte.active) {
+        if (k === ' ' || k === 'Enter') qte.down(0, 0);
+        else if (k === 'ArrowUp' || k === 'ArrowDown') { qte.down(0, 0); qte.move(0, k === 'ArrowUp' ? -60 : 60); }
+        return;
+      }
+      if (k === ' ' || k === 'f') { if (onRelay()) transmit(); else fire(); }
+      if (!onRelay() && (k === 'z' || k === 'e')) toggleScope();
       if (k === 'b' || k === 'q') toggleGlass();
       if (k === 'Shift') breath.held = true;
       if (k === 'm' && nextNest()) startMove(nextNest());
       if (k === '=' || k === '+') zoom = clamp(zoom + 1, 3, 12);
       if (k === '-') zoom = clamp(zoom - 1, 3, 12);
     },
-    pause() { breath.held = false; ptr.clear(); ptrZoom = false; },
+    pause() { breath.held = false; ptr.clear(); keys = {}; pinch = vistaDrag = null; ptrZoom = false; qte.up(0, 0); },
   };
 
   // ---------------------------------------------------------------- helpers in make's scope
@@ -4044,10 +4249,12 @@ function make(api) {
     w.rig.play('ride', { fade: .2 }); w.rig.update(dt, { speed: 0 }); w.see(WD.v.cam, 1000); hands(w, EASY);
   }
   function trainUpdate(dt) {
-    if (!WD.train) return;   // (the train is mission 1's own: not made, or let go of, when mission 2 is played first; it used to throw here and break the game)
+    if (!WD.train) return;   // Only the two railway chapters request this part of the valley.
     if (!train.on) { train.next -= dt; if (train.next <= 0 && mid === 'm1') { train.on = true; train.x = -420; train.speed = 30; tone(520, { len: .9, wave: 'triangle', vol: .05 }); tone(620, { len: .9, wave: 'triangle', vol: .04, at: .1 }); } WD.train.visible = false; return; }
     WD.train.visible = true;
     if (train.final && qteKind !== 'train' && train.x > -150) train.speed = Math.max(4, train.speed - dt * 2);
+    // The relief train waits just beyond the viaduct for the final signal.
+    if (mission.flags.waitingAtMill && train.x > STREAMX + 32 && state === 'play') return;
     train.x += train.speed * dt;
     // she chuffs: four beats of exhaust to each turn of the driving wheels. At speed the beats run together into a plume that pours from
     // the chimney and lies back over the train, white steam with the coal's grey through it, rolling and spreading as it thins; at a crawl
@@ -4065,20 +4272,23 @@ function make(api) {
     if (train.x > 420) { train.on = false; train.next = 34; }
   }
   function finish(won) {
+    relay = null; qte.cancel(); qteKind = null;
+    ptr.clear(); keys = {}; pinch = null; scoped = glass = ptrZoom = breath.held = false;
+    move = zip = bulletCam = null; WD.trolley.visible = WD.bullet.visible = false;
+    if (!won) WD.wren.visible = false;
+    if (!onRelay()) {
+      boss.result(won); rifleman.result(won); for (const s of men) endMind(s);
+      const line = marr.result(won); if (line) say(line, MARR, 2.4, true);
+    }
     if (won) {
       const st = missions[mid].stars();
-      camp.finish(mid, { stars: st });
       score += 500 + st.filter(Boolean).length * 250; api.score(score);
-      const d = api.load({}) || {}; d.nests = favour; api.save(d);
-      boss.result(true); rifleman.result(true); for (const s of men) endMind(s);
-      { const l = marr.result(true); if (l) say(l, MARR, 2.4, true); }
+      camp.finish(mid, { stars: st, score });
       api.win(); state = 'won'; endT = 2.4; sounds.win(); haptic('success');
     } else {
-      boss.result(false); rifleman.result(false); for (const s of men) endMind(s);
-      { const l = marr.result(false); if (l) say(l, MARR, 2.2, true); }
-      const d = api.load({}) || {}; d.nests = favour; api.save(d);
       state = 'fail'; endT = 2.2; sounds.lose(); haptic('error'); failMsg = mission.failed || 'Mission failed';
     }
+    const d = api.load({}) || {}; d.nests = favour; d.retry = won ? null : mid; api.save(d);
   }
   // The Grey Order's commander: what his brain makes of the fight (part 0), then his look a few seconds ahead (part 1)
   function command(part) {
@@ -4096,7 +4306,7 @@ function make(api) {
   // (in two parts: what he remembers of you is looked up and written down on the Begin tap, his lines are timed from the first frame of play)
   function meetMarr() {
     if (warming) return;
-    if (metMarr) return; metMarr = true;
+    if (metMarr || onRelay()) return; metMarr = true;
     const hello = marr.met(); guard = marr.counter(boss.skill);
     marrSays = [];
     if (hello) marrSays.push([3.2, hello]);
@@ -4108,11 +4318,11 @@ function make(api) {
   // mission: the valley's sound beds, the colonel's memory, the ears set in place, and the four wave shapes the sound
   // card works out the first time each is asked for (one note of each, too quiet to hear).
   function go() {
-    if (!built && !WD.regions.has(sel)) { pendingGo = !pendingGo; return; }
+    if (!built && !WD.regions.has(regionFor(sel))) { pendingGo = !pendingGo; return; }
     closePortrait(); pendingGo = false; vistaDrag = null;
     if (!built) begin(sel);   // (the mission stands ready behind the file: it was set up, and rehearsed, when the file was opened; one picked since is made while the file is read)
     built = false; state = 'intro'; audioUp(); haptic('medium'); sounds.click?.();
-    meetMarr(); quietT = t - lastShotT; command(0); command(1); audioTick(1e-4);
+    meetMarr(); quietT = t - lastShotT; if (!onRelay()) { command(0); command(1); } audioTick(1e-4);
     for (const wave of /** @type {OscillatorType[]} */ (['sine', 'triangle', 'square', 'sawtooth'])) tone(440, { len: .02, wave, vol: 0 });
   }
   function briefTap(x, y) {
@@ -4121,8 +4331,8 @@ function make(api) {
       if (r.id !== sel) {
         selectView(0);
         sel = r.id; page = -1; pendingGo = false; built = false;
-        WD.regions.want(sel);
-        if (WD.regions.has(sel)) begin(sel);
+        WD.regions.want(regionFor(sel));
+        if (WD.regions.has(regionFor(sel))) begin(sel);
         state = 'brief'; haptic('tick');
       } else if (camp.collected(sel)) {
         do { page++; } while (page < 3 && !camp.picked(sel, page));
@@ -4139,7 +4349,16 @@ function make(api) {
   function hud(c) {
     const ink = '#2b2a26', paper = '#ece2c8', brass = '#c8a24a', red = '#b8412e';
     if (state === 'brief') return dossier(c);
-    if (cut && (state === 'intro' || state === 'outro')) { cut.drawBars(c, W, H, '#0b0b0a'); radioLine(c, cut.line, brass); if (state === 'intro') { c.fillStyle = '#ffffff88'; c.font = '600 10px Rubik, sans-serif'; c.textAlign = 'right'; c.fillText('TAP TO SKIP', W - 12, H - 10); } return; }
+    if (state === 'fail' || state === 'won') {
+      const won = state === 'won';
+      stamp(c, won ? 'MISSION COMPLETE' : failMsg, W / 2, H * .45, won ? brass : red, true);
+      if (won) {
+        const stars = camp.starList(mid).map(s => s ? '★' : '☆').join(' ');
+        stamp(c, stars + (camp.next() ? '   ' + camp.next().name + ' next' : '   CAMPAIGN COMPLETE'), W / 2, H * .45 + 36, brass);
+      }
+      return;
+    }
+    if (cut && (state === 'intro' || state === 'outro')) { cut.drawBars(c, W, H, '#0b0b0a'); radioLine(c, cut.line, brass); { c.fillStyle = '#ffffff88'; c.font = '600 10px Rubik, sans-serif'; c.textAlign = 'right'; c.fillText('TAP TO SKIP', W - 12, H - 10); } return; }
     if (move) {
       const bar = H * .07; c.fillStyle = '#0b0b0a'; c.fillRect(0, 0, W, bar); c.fillRect(0, H - bar, W, bar);
       c.fillStyle = brass; c.font = mono(9, 700); c.textAlign = 'left'; c.fillText((move.kind === 'zip' ? 'ON THE LINE ▸ ' : move.kind === 'climb' ? 'UP THE BELFRY ▸ ' : 'MOVING ▸ ') + NESTS[move.to].name.toUpperCase(), 12, H - bar / 2 + 3);
@@ -4167,16 +4386,18 @@ function make(api) {
     // hit direction arrows
     for (const h of hits) { const a = h.angle - Math.PI / 2; c.save(); c.translate(W / 2 + Math.cos(a) * 70, H / 2 + Math.sin(a) * 70); c.rotate(a + Math.PI / 2); c.globalAlpha = clamp(h.life, 0, 1); c.fillStyle = red; c.beginPath(); c.moveTo(0, -14); c.lineTo(9, 4); c.lineTo(-9, 4); c.fill(); c.restore(); }
     const slipB = objectiveSlip(c, ink, paper, red, sc || gl);
-    windGauge(c, brass);
-    heatBar(c, ink, paper, red);
-    buttons(c, brass, red);
+    if (onRelay()) {
+      c.save(); c.fillStyle = '#101c20ec'; roundRect(c, W - 76, 12, 66, 24, 5); c.fill();
+      c.fillStyle = mission.clock?.left < 15 ? '#ff8f76' : '#fff4d7'; c.font = mono(12, 700);
+      c.textAlign = 'center'; c.fillText(fmtT(mission.clock?.left ?? 0), W - 43, 28); c.restore();
+    } else { windGauge(c, brass); heatBar(c, ink, paper, red); }
+    if (!qte.active) buttons(c, brass, red);
     // radio lines and hints sit at the top, under the orders, clear of the view and the scope
     radioTop(c, lineFx || (coverMsg && op && !op.ko && op.sending && !masked() && mid === 'm1' ? { text: coverMsg, hint: true } : null), brass, Math.max(slipB, 58) + 5, sc || gl);
     // a lost letter: the ring fills while you hold the view on it
     { const lt = Math.max(...letterT); if (lt > .05 && (sc || gl)) { c.strokeStyle = brass; c.lineWidth = 2; c.beginPath(); c.arc(W / 2, H / 2, 15, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(lt / .8, 0, 1)); c.stroke(); } }
     if (found) stamp(c, '✉ LETTER FOUND · ' + found.n + '/3', W / 2, Math.max(slipB, 58) + 52, brass);
     if (qte.active) qteDraw(c, brass);
-    if (state === 'fail' || state === 'won') stamp(c, state === 'won' ? 'MISSION COMPLETE' : failMsg, W / 2, H * .45, state === 'won' ? brass : red, true);
   }
   function stamp(c, text, x, y, col, big) {
     c.save(); c.translate(x, y); c.rotate(-.06); c.font = `800 ${big ? 18 : 14}px Rubik, sans-serif`; c.textAlign = 'center'; const w = Math.min(W - 30, c.measureText(text).width + 24);
@@ -4233,11 +4454,28 @@ function make(api) {
     const bottom = top + h;
     // a marker towards the objective
     const at = o.at; if (!at || scoped) return bottom;
-    const ax = at.m ? at.x : at.x, ay = at.m ? at.gy + 2.2 : at.y, az = at.m ? at.y : at.z;
+    const ax = at.x, ay = at.m ? at.gy + 2.2 : at.y, az = at.m ? at.y : at.z;
     if (at.ko) return bottom;
     const [sx, sy, sz] = WD.v.toScreen(ax, ay, az);
-    if (sz < 1 && sx > 0 && sx < W && sy > 0 && sy < H) { c.strokeStyle = red; c.lineWidth = 2; c.beginPath(); c.moveTo(sx, sy - 12); c.lineTo(sx + 6, sy - 4); c.lineTo(sx, sy + 4); c.lineTo(sx - 6, sy - 4); c.closePath(); c.stroke(); }
-    else { const e = WD.v.cam.position, a = angDiff(Math.atan2(-(ax - e.x), -(az - e.z)), look.yaw), side = a > 0 ? -1 : 1; c.fillStyle = red; c.save(); c.translate(side > 0 ? W - 14 : 14, H * .42); c.scale(side, 1); c.beginPath(); c.moveTo(6, 0); c.lineTo(-4, -8); c.lineTo(-4, 8); c.fill(); c.restore(); }
+    const col = onRelay() ? '#ffe6a4' : red;
+    c.save(); c.shadowColor = '#000'; c.shadowBlur = 3;
+    if (sz < 1 && sx > 10 && sx < W - 10 && sy > bottom + 10 && sy < H - 30) {
+      if (relay && relay.lock < 1) {
+        const pulse = (t * 1.2) % 1;
+        c.globalAlpha = (1 - pulse) * .8; c.strokeStyle = col; c.lineWidth = 1.5;
+        c.beginPath(); c.arc(sx, sy, 10 + pulse * 13, 0, TAU); c.stroke(); c.globalAlpha = 1;
+      }
+      c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.moveTo(sx, sy - 8); c.lineTo(sx + 6, sy); c.lineTo(sx, sy + 8); c.lineTo(sx - 6, sy); c.closePath(); c.stroke();
+    } else {
+      const e = WD.v.cam.position, dx = ax - e.x, dz = az - e.z;
+      const x = -angDiff(Math.atan2(-dx, -dz), look.yaw);
+      const y = look.pitch - Math.atan2(ay - e.y, Math.hypot(dx, dz));
+      const a = Math.atan2(y, x);
+      c.fillStyle = col;
+      c.translate(W / 2 + Math.cos(a) * (W * .4), H / 2 + Math.sin(a) * H * .28); c.rotate(a);
+      c.beginPath(); c.moveTo(8, 0); c.lineTo(-5, -8); c.lineTo(-5, 8); c.fill();
+    }
+    c.restore();
     return bottom;
   }
   function windGauge(c, brass) {
@@ -4373,7 +4611,12 @@ function make(api) {
     c.strokeStyle = '#ffffff55'; c.lineWidth = 1; c.beginPath(); c.moveTo(W / 2 - r * 1.3, cy); c.lineTo(W / 2 + r * 1.3, cy); c.stroke();
     for (let i = -5; i <= 5; i++) { c.beginPath(); c.moveTo(W / 2 + i * r * .2, cy - (i % 5 ? 3 : 7)); c.lineTo(W / 2 + i * r * .2, cy); c.stroke(); }
     if (tagT) { c.strokeStyle = brass; c.lineWidth = 3; c.beginPath(); c.arc(W / 2, cy, 16, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(tagT.t / .45, 0, 1)); c.stroke(); }
-    c.fillStyle = brass; c.font = mono(9, 700); c.textAlign = 'center'; c.fillText('HOLD ON A SOLDIER TO TAG', W / 2, cy + r + 16);
+    if (relay || guiding) {
+      c.strokeStyle = '#80e6b1'; c.lineWidth = 3; c.beginPath(); c.arc(W / 2, cy, 17, -Math.PI / 2, -Math.PI / 2 + TAU * (guiding ? 1 : relay.lock)); c.stroke();
+    }
+    c.fillStyle = brass; c.font = mono(9, 700); c.textAlign = 'center';
+    const hint = relay ? (relay.lock >= 1 ? 'TAP SEND' : 'CENTRE THE DIAMOND') : guiding ? 'SQUAD RUNNING' : '';
+    c.fillText(onRelay() ? hint : 'HOLD ON A SOLDIER TO TAG', W / 2, cy + r + 16);
     c.restore();
   }
   function tags(c, brass, red) {
@@ -4433,12 +4676,17 @@ function make(api) {
       c.fillStyle = on ? '#2b2a26' : '#f2ead6'; c.font = `800 ${Math.round(b.r * .32)}px Rubik, sans-serif`; c.textAlign = 'center'; c.fillText(label, 0, b.r * .12);
       c.restore();
     };
-    const ready = !gun.reloading && boltT <= 0 && gun.ammo > 0;
-    disc(BTN.fire, 'FIRE', ready, gun.reloading ? gun.reloading : null);
-    if (!scoped) { c.font = mono(8, 700); c.textAlign = 'center'; c.fillStyle = brass; c.fillText('●'.repeat(gun.ammo) + '○'.repeat(gun.mag - gun.ammo), BTN.fire.x, BTN.fire.y + BTN.fire.r + 12); }
-    disc(BTN.scope, scoped ? 'BACK' : 'SCOPE', scoped);
-    if (scoped) disc(BTN.left, 'BREATH', breath.held && breath.v > 0, breath.v);
-    else disc(BTN.left, glass ? 'BACK' : 'GLASS', glass);
+    if (onRelay()) {
+      disc(BTN.left, glass ? 'BACK' : 'GLASS', glass);
+      if (relay) disc(BTN.fire, 'SEND', relay.lock >= 1, relay.lock);
+    } else {
+      const ready = !gun.reloading && boltT <= 0 && gun.ammo > 0;
+      disc(BTN.fire, 'FIRE', ready, gun.reloading ? gun.reloading : null);
+      if (!scoped) { c.font = mono(8, 700); c.textAlign = 'center'; c.fillStyle = brass; c.fillText('●'.repeat(gun.ammo) + '○'.repeat(gun.mag - gun.ammo), BTN.fire.x, BTN.fire.y + BTN.fire.r + 12); }
+      disc(BTN.scope, scoped ? 'BACK' : 'SCOPE', scoped);
+      if (scoped) disc(BTN.left, 'BREATH', breath.held && breath.v > 0, breath.v);
+      else disc(BTN.left, glass ? 'BACK' : 'GLASS', glass);
+    }
     const nn = nextNest();
     if (nn && !move) {
       const b = BTN.move, hot = located || mortar;
@@ -4457,7 +4705,7 @@ function make(api) {
     const label = p.kind === 'tap' ? 'TAP' : p.kind === 'hold' ? 'HOLD' : p.kind === 'mash' ? 'TAP!' : p.dir === 'up' ? '▲ SWIPE' : p.dir === 'down' ? '▼ SWIPE' : 'SWIPE';
     c.fillText(label, x, y + 4);
     if (p.kind === 'hold') { c.strokeStyle = '#9fd070'; c.lineWidth = 4; c.beginPath(); c.arc(x, y, 24, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(p.held / p.hold, 0, 1)); c.stroke(); }
-    c.font = mono(9, 700); c.fillStyle = brass; c.fillText('JUMP FOR THE TRAIN', x, y - 52 - 40 * k);
+    c.font = mono(9, 700); c.fillStyle = brass; c.fillText(qteKind === 'relay' ? 'REPEAT THE SIGNAL' : 'JUMP FOR THE TRAIN', x, y - 52 - 40 * k);
     c.restore();
   }
   function dossier(c) {
@@ -4470,13 +4718,13 @@ function make(api) {
     c.font = body;
     const lines = wrap(c, page < 0 ? BRIEF[sel] : LETTERS[sel][page], w);
     const lineCount = Math.max(lines.length, wrap(c, BRIEF[sel], w).length);
-    let y = base - row * camp.missions.length - lineCount * 13 - (short ? 10 : 30);
+    let y = base - row * 2 - lineCount * 13 - (short ? 10 : 30);
     const shade = c.createLinearGradient(0, 0, 0, H);
     shade.addColorStop(0, '#0e1a2188'); shade.addColorStop(.18, '#0e1a2100');
     shade.addColorStop(Math.max(.19, (y - 60) / H), '#0e1a2100');
     shade.addColorStop(Math.max(.2, y / H), '#101c20ed'); shade.addColorStop(1, '#091215');
     c.fillStyle = shade; c.fillRect(0, 0, W, H);
-    const shot = postcards[sel][vista - 2], taken = shot && (album & photoBit());
+    const shot = postcards[albumFor(sel)][vista - 2], taken = shot && (album & photoBit());
     const info = y - 49;
     albumTab = null;
     if (y > 90) {
@@ -4496,7 +4744,7 @@ function make(api) {
       }
       c.fillStyle = '#0e1a21bd'; roundRect(c, x, info - 11, w, 16, 3); c.fill();
       c.fillStyle = gold; c.font = mono(9, 700);
-      c.fillText(vistas[vista].label + (sel === 'm1' ? ' / DAWN' : ' / DUSK'), x + 5, info, w - 93);
+      c.fillText(vistas[vista].label + ' / ' + ({ m1: 'DAWN', m2: 'DUSK', m3: 'DAY', m4: 'NIGHT', m5: 'STORM' })[sel], x + 5, info, w - 93);
       albumTab = { x: W - x - 85, y: info - 21, w: 85, h: 35 };
       roundRect(c, albumTab.x, info - 13, 85, 20, 4); c.fill();
       c.textAlign = 'right'; c.fillStyle = dark;
@@ -4522,22 +4770,25 @@ function make(api) {
       c.font = mono(8, 600); c.textAlign = 'right'; c.fillText('TAP FOR VIEWS ›', W - x, y - 21, 78);
     }
     c.textAlign = 'left'; briefRows = [];
-    for (const m of camp.missions) {
-      const on = m.id === sel, open = camp.open(m.id);
-      c.fillStyle = on ? '#344448' : '#1d2b30'; c.fillRect(x, y, w, row - 3);
-      if (on) { c.fillStyle = gold; c.fillRect(x, y, 3, row - 3); }
-      c.fillStyle = open ? white : muted; c.font = '700 13px Rubik, sans-serif';
-      c.fillText('0' + (briefRows.length + 1) + '   ' + m.name, x + 10, y + row / 2 + 3, w - 102);
-      c.textAlign = 'right'; c.font = mono(9, 700); c.fillStyle = on ? gold : muted;
-      if (open) {
-        c.fillText(camp.done(m.id) ? camp.starList(m.id).map(s => s ? '★' : '☆').join('') : 'READY', W - x - 9, y + row / 2 - 3);
-        c.fillText(on && camp.collected(m.id) ? (page < 0 ? 'READ MAIL ›' : 'MAIL 0' + (page + 1) + ' ›') : camp.collected(m.id) + '/3 LETTERS', W - x - 9, y + row / 2 + 8);
-      } else c.fillText('LOCKED', W - x - 9, y + row / 2 + 2);
-      c.textAlign = 'left'; briefRows.push({ x, y, w, h: row, id: m.id }); y += row;
+    const chosen = camp.missions.find(m => m.id === sel), cols = w / camp.missions.length;
+    for (const [i, m] of camp.missions.entries()) {
+      const on = m.id === sel, open = camp.open(m.id), x0 = x + i * cols;
+      c.fillStyle = on ? gold : '#1d2b30'; c.fillRect(x0, y, cols - 2, row - 3);
+      c.textAlign = 'center'; c.fillStyle = on ? dark : open ? white : muted;
+      c.font = mono(11, 700); c.fillText('0' + (i + 1), x0 + cols / 2, y + row / 2 - 2);
+      c.font = mono(8, 700); c.fillText(camp.done(m.id) ? camp.starList(m.id).map(s => s ? '★' : '☆').join('') : open ? 'READY' : 'LOCKED', x0 + cols / 2, y + row / 2 + 8);
+      briefRows.push({ x: x0, y, w: cols - 2, h: row - 3, id: m.id });
     }
-    c.fillStyle = white; c.font = body;
+    y += row;
+    c.fillStyle = '#344448'; c.fillRect(x, y, w, row - 3);
+    c.textAlign = 'left'; c.fillStyle = white; c.font = '700 13px Rubik, sans-serif';
+    c.fillText(chosen.name, x + 10, y + row / 2 + 3, w - 102);
+    c.textAlign = 'right'; c.font = mono(9, 700); c.fillStyle = gold;
+    c.fillText(camp.collected(sel) ? (page < 0 ? 'READ MAIL ›' : 'MAIL 0' + (page + 1) + ' ›') : (missions[sel].relay ? '0/3 SIGNALS' : '0/3 LETTERS'), W - x - 9, y + row / 2 + 2);
+    briefRows.push({ x, y, w, h: row - 3, id: sel }); y += row;
+    c.textAlign = 'left'; c.fillStyle = white; c.font = body;
     for (const line of lines) { y += 13; c.fillText(line, x, y); }
-    if (!short) { c.fillStyle = muted; c.font = mono(8, 600); c.fillText('SEALED   /   ' + SEALED.map(([n, name]) => n + ' ' + name).join('   '), x, y + 17, w); }
+    if (!short) { c.fillStyle = muted; c.font = mono(8, 600); c.fillText(chosen.stars.join('   ·   '), x, y + 17, w); }
     const bw = Math.min(132, w * .49), h = short ? 37 : 43;
     tiltBtn = { x, y: base, w: bw, h }; briefGo = { x: W - x - bw, y: base, w: bw, h };
     c.textAlign = 'center'; c.textBaseline = 'middle';
@@ -4546,7 +4797,7 @@ function make(api) {
     c.fillStyle = gold; roundRect(c, briefGo.x, base, bw, h, 4); c.fill();
     c.fillStyle = dark; c.font = '800 13px Rubik, sans-serif';
     c.fillText(pendingGo ? 'CANCEL' : 'DEPLOY  ›', W - x - bw / 2, base + h / 2);
-    if (!WD.regions.has(sel)) c.fillRect(briefGo.x + (bw - 26) * (briefT * .7 % 1), base + h - 5, 26, 3);
+    if (!WD.regions.has(regionFor(sel))) c.fillRect(briefGo.x + (bw - 26) * (briefT * .7 % 1), base + h - 5, 26, 3);
     c.restore();
   }
 }
@@ -4564,7 +4815,7 @@ export default {
   // sharpness on the way down to 60 (Rob, 2026-11-13: "I want 60fps")
   fps: 60,
   goal: 400, reward: 30,
-  hint: 'Drag to look, tap GLASS to tag soldiers, SCOPE in, hold BREATH and FIRE — aim above far targets and into the wind, shoot while the train or bell covers you, and MOVE when they find you.',
+  hint: 'Tap DEPLOY to start, drag to look, then follow your orders and centre the diamond in GLASS to tag or send signals.',
   traits: ['theme:military', 'genre:shooter'],
   creator: 'Game Scroll',
   make,
