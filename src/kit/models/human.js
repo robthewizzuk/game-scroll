@@ -538,8 +538,57 @@ function frameOf(sp) {
   const kit = (name, par, at) => { if (!rest[name]) { bones.push(name); parent[name] = par; rest[name] = at; } return name; };
   return { bones, parent, own, HAND, inset, atOf, tree, kit };
 }
-// people move the lifelike way: feet that roll, hips and shoulders that turn, a back and a neck that bend along their length
-// (and breathe: the chest and belly bones rise and fall, the belly settles behind the hips; the rig steps it)
+// Sculpted pieces carry local joint indices and four byte weights per point.
+// Remap and normalise once before assigning any extra hanging hair joints.
+export function unpackJoints(p, bi, at, SI, SW) {
+  const I = p.SI, W = p.SW;
+  for (let i = 0, j = at * 4, end = p.n * 4; i < end; i += 4, j += 4) {
+    const a = W[i], b = W[i + 1], c = W[i + 2], d = W[i + 3], sum = a + b + c + d || 1;
+    SI[j] = bi[I[i]]; SI[j + 1] = bi[I[i + 1]]; SI[j + 2] = bi[I[i + 2]]; SI[j + 3] = bi[I[i + 3]];
+    SW[j] = a / sum; SW[j + 1] = b / sum; SW[j + 2] = c / sum; SW[j + 3] = d / sum;
+  }
+}
+
+// Look up the six hair joints once for the entire head, including strips
+// and strands. The first three hold the roots and the last three the ends.
+export function hairBinder(bones, hairHangs) {
+  // (how much of a hair point is the hanging hair's: none above the ears, all of it a hand's width below; on which of the three bones, and how
+  // much of that on the lower link: none above its own place, all of it by the ends)
+  const Y2 = HC[1] - .105, hairBones = ['hairL', 'hairR', 'hairB', 'hairL2', 'hairR2', 'hairB2'].map(b => bones.indexOf(b));
+  const isHair = new Uint8Array(bones.length);
+  for (const i of hairBones) isHair[i] = 1;
+  // At most four inherited influences and four hair influences. Keep the
+  // heaviest four in stable order without allocating pairs for every vertex.
+  const joints = new Uint16Array(4), weights = new Float64Array(4);
+  let influences = 0;
+  function insertJoint(bone, weight) {
+    if (influences === 4 && weight <= weights[3]) return;
+    let i = influences < 4 ? influences++ : 3;
+    while (i && weight > weights[i - 1]) {
+      weights[i] = weights[i - 1]; joints[i] = joints[i - 1]; i--;
+    }
+    weights[i] = weight; joints[i] = bone;
+  }
+  return (SIa, SWa, j, x, y, z) => {
+    const w = hairHangs * ss(HC[1] + .01, HC[1] - .1, y); if (!(w > 0)) return;
+    const side = x >= 0 ? 0 : 1, back = ss(-.01, .05, HC[2] - .02 - z), lo = ss(Y2 + .03, Y2 - .07, y);
+    const sideW = w * (1 - back), backW = w * back;
+    const base = j * 4;
+    let own = 0;
+    for (let i = base; i < base + 4; i++) if (SWa[i] > 0 && !isHair[SIa[i]]) own += SWa[i];
+    const scale = (1 - w) / (own || 1);
+    influences = 0;
+    for (let i = base; i < base + 4; i++) if (SWa[i] > 0 && !isHair[SIa[i]]) insertJoint(SIa[i], SWa[i] * scale);
+    if (sideW > 0 && lo < 1) insertJoint(hairBones[side], sideW * (1 - lo));
+    if (backW > 0 && lo < 1) insertJoint(hairBones[2], backW * (1 - lo));
+    if (sideW > 0 && lo > 0) insertJoint(hairBones[side + 3], sideW * lo);
+    if (backW > 0 && lo > 0) insertJoint(hairBones[5], backW * lo);
+    for (let q = influences; q < 4; q++) weights[q] = joints[q] = 0;
+    const t = weights[0] + weights[1] + weights[2] + weights[3] || 1;
+    for (let q = 0; q < 4; q++) { SIa[base + q] = joints[q]; SWa[base + q] = weights[q] / t; }
+  };
+}
+
 // A level's triangles over only the points they use, in lists of its own kept the way the person's are (slim.js), its
 // groups (materials) as they were. Shared by every twin of the person.
 function ownPoints(g) {
@@ -666,6 +715,8 @@ function nearLevel(pieces, offs, seam, L) {
 let BODY_MAT = null;
 const bodyMat = () => BODY_MAT ||= Object.assign(pbr('#808080', { rough: 1 }), { name: 'human shadow body' });
 
+// people move the lifelike way: feet that roll, hips and shoulders that turn, a back and a neck that bend along their length
+// (and breathe: the chest and belly bones rise and fall, the belly settles behind the hips; the rig steps it)
 const rigOf = (B, scale, body, sp, n = 0) => {
   const rig = new Rig(B, { height: 1.8, poses: LIFELIKE, weight: 1, size: scale, full: true, body, momentum: true, follow: true }); rig.feet = [B.footL, B.footR];
   if (sp && B.chest) rig.breath = new Breath(B, { fem: sp.fem, fat: sp.face.fat ?? (sp.build.waist > 1.05 ? .7 : .5), muscle: sp.build.muscle ?? .45 });
@@ -1085,7 +1136,7 @@ export function human(o = {}) {
   }
   tidy();
   // a grown head of hair that hangs (long hair, a bob): three bones of its own on the head, at the sides and the back where it falls from, that
-  // swing as the head moves and keep it hanging as the head tips (follow.js hang, down); the hair below them is weighted onto them (hairOf)
+  // swing as the head moves and keep it hanging as the head tips (follow.js hang, down); the hair below them is weighted onto them (hairBinder)
   const hairHangs = headP?.hem || headP?.grown === 'ponytail' ? 1 : headP?.grown === 'bob' || headP?.grown === 'curly' ? .5 : 0;   // (a ponytail's tail swings; curls and a bob less)
   // Each side and the back hang in two links, as the spring-bone chains of game characters' hair do (VRM's spring bones, Unreal's
   // AnimDynamics): a bone where the hair falls from, and under it a second a hand's width lower that swings on its own spring from the first's
@@ -1100,43 +1151,7 @@ export function human(o = {}) {
         : { swing: .06 * hairHangs, bounce: .0008 * hairHangs, stiff: 40, damp: 5, most: .45, down: .85 * hairHangs, arm: [0, -.08, 0] }]);
     }
   }
-  // (how much of a hair point is the hanging hair's: none above the ears, all of it a hand's width below; on which of the three bones, and how
-  // much of that on the lower link: none above its own place, all of it by the ends)
-  const Y2 = HC[1] - .105, hairOf = (x, y, z, out) => {
-    const w = hairHangs * ss(HC[1] + .01, HC[1] - .1, y); if (!(w > 0)) return 0;
-    const back = ss(-.01, .05, HC[2] - .02 - z), lo = ss(Y2 + .03, Y2 - .07, y);
-    out[0] = x >= 0 ? 'hairL' : 'hairR'; out[1] = w * (1 - back) * (1 - lo); out[2] = w * back * (1 - lo); out[3] = w * (1 - back) * lo; out[4] = w * back * lo; return w;
-  };
-  // (a point's four bones and weights, its own taken down by the hair's share and the hair's bones put in, the four heaviest kept)
-  const HB = [0, 0, 0, 0, 0], hairIx = hairHangs ? Object.fromEntries(['hairL', 'hairR', 'hairB', 'hairL2', 'hairR2', 'hairB2'].map(b => [b, bones.indexOf(b)])) : null, hairSet = new Set(hairIx ? Object.values(hairIx) : []);
-  // At most four inherited influences and four hair influences. Keep the
-  // heaviest four in stable order without allocating pairs for every vertex.
-  const joints = new Uint16Array(4), weights = new Float64Array(4);
-  let influences = 0;
-  function insertJoint(bone, weight) {
-    if (influences === 4 && weight <= weights[3]) return;
-    let i = influences < 4 ? influences++ : 3;
-    while (i && weight > weights[i - 1]) {
-      weights[i] = weights[i - 1]; joints[i] = joints[i - 1]; i--;
-    }
-    weights[i] = weight; joints[i] = bone;
-  }
-  const hangOn = (SIa, SWa, j, x, y, z) => {
-    const w = hairOf(x, y, z, HB); if (!w) return;
-    const base = j * 4;
-    let own = 0;
-    for (let i = base; i < base + 4; i++) if (SWa[i] > 0 && !hairSet.has(SIa[i])) own += SWa[i];
-    const scale = (1 - w) / (own || 1);
-    influences = 0;
-    for (let i = base; i < base + 4; i++) if (SWa[i] > 0 && !hairSet.has(SIa[i])) insertJoint(SIa[i], SWa[i] * scale);
-    if (HB[1] > 0) insertJoint(hairIx[HB[0]], HB[1]);
-    if (HB[2] > 0) insertJoint(hairIx.hairB, HB[2]);
-    if (HB[3] > 0) insertJoint(hairIx[HB[0] + '2'], HB[3]);
-    if (HB[4] > 0) insertJoint(hairIx.hairB2, HB[4]);
-    for (let q = influences; q < 4; q++) weights[q] = joints[q] = 0;
-    const t = weights[0] + weights[1] + weights[2] + weights[3] || 1;
-    for (let q = 0; q < 4; q++) { SIa[base + q] = joints[q]; SWa[base + q] = weights[q] / t; }
-  };
+  const hangOn = hairHangs ? hairBinder(bones, hairHangs) : null;
 
   // ---- one set of points for all three levels, coloured for this person (after each piece's own points, the twins its seams need)
   const col = new Color(), dirt = new Color('#6a5c48'), skinC = new Color(pal.skin), eyeC = eyeColours(sp.o.eyes ?? DEF.eyes, sp.o.iris ?? DEF.iris), uv1 = [0, 0], hairC = new Color(pal.hair), BA = [0, 0], BCs = [0, 0, 0];
@@ -1164,10 +1179,14 @@ export function human(o = {}) {
   const scalpC = hairC.clone().multiplyScalar(.42).lerp(skinC.clone().multiplyScalar(.5), .3);
   const eyeCentre = eyeOf(sp.face), eyeScale = esOf(sp.face);
   const lipHalf = mouthHalf(sp.face), lipY = lipLine(0, sp.face);
-  let at = 0; const offs = [];
-  for (let pi = 0; pi < pieces.length; pi++) {
+  const offs = [];
+  // Keep the per-point loop separate from setting up materials and rigs.
+  // A whole piece shares its joint map, colours and material slots.
+  const paintPiece = (pi, at) => {
     const p = pieces[pi], cs = slotsOf[pi], sm = seam[pi], LAY = sm.lay, bi = p.names.map(b => Math.max(0, bones.indexOf(b)));
-    offs.push(at); P.set(p.P, at * 3); if (p.thin) for (let i = 0; i < p.n; i++) { TU[(at + i) * 4] = p.thin[i * 2] / 255; TU[(at + i) * 4 + 1] = p.thin[i * 2 + 1] / 255; }   // (how thin the flesh is, and how open behind: light comes through an ear)
+    offs.push(at); P.set(p.P, at * 3);
+    unpackJoints(p, bi, at, SI, SW);
+    if (p.thin) for (let i = 0; i < p.n; i++) { TU[(at + i) * 4] = p.thin[i * 2] / 255; TU[(at + i) * 4 + 1] = p.thin[i * 2 + 1] / 255; }   // (how thin the flesh is, and how open behind: light comes through an ear)
     for (let i = 0; i < p.n; i++) {
       const j = at + i, x = p.P[i * 3], y = p.P[i * 3 + 1], z = p.P[i * 3 + 2], s = cs[p.slot[i]], ao = p.ao[i] / 255;
       const nx = p.N[i * 3] / 32767, ny = p.N[i * 3 + 1] / 32767, nz = p.N[i * 3 + 2] / 32767; N[j * 3] = nx; N[j * 3 + 1] = ny; N[j * 3 + 2] = nz;
@@ -1193,7 +1212,7 @@ export function human(o = {}) {
         const f = Math.max(0, Math.min(.62, hi * (.55 + .35 * lumps(x * 11 + 3.3, y * 7, z * 11)) + .08 * lumps(x * 23, y * 23, z * 23) - .04)) * (1 - .6 * (1 - ao));
         col.lerp(_fade.setRGB(Math.min(1, col.r * 1.7 + .07), Math.min(1, col.g * 1.65 + .08), Math.min(1, col.b * 1.5 + .1)), f);
       }
-      if (s.a === 'cloth') { col.multiplyScalar(.94 + .09 * lumps(x * 9, y * 9, z * 9)); const mud = (1 - ss(0, .55, y)) * (.35 + .3 * lumps(x * 6, y * 4, z * 6)) * sp.dirt; if (mud > 0) col.lerp(dirt, Math.min(.5, mud)); }
+      if (s.a === 'cloth') { col.multiplyScalar(.94 + .09 * lumps(x * 9, y * 9, z * 9)); const mud = y >= .55 || !sp.dirt ? 0 : (1 - ss(0, .55, y)) * (.35 + .3 * lumps(x * 6, y * 4, z * 6)) * sp.dirt; if (mud > 0) col.lerp(dirt, Math.min(.5, mud)); }
       else if (s.a === 'leather') { col.multiplyScalar(.95 + .1 * lumps(x * 14, y * 14, z * 14)); const mud = (1 - ss(0, .12, y)) * .25 * sp.dirt; if (mud > 0) col.lerp(dirt, mud); }
       else if (s.a === 'skin' && p === headP) {
         const hy = y - HC[1], hz = z - HC[2], name = p.slots[p.slot[i]], face = name === 'lips' || name === 'lash';
@@ -1284,8 +1303,6 @@ export function human(o = {}) {
           const k = R / Math.max(1e-6, rr); u *= k; v *= k; if (!(rr > 0)) u = R; }
         U[j * 2] = .5 + .5 * u; U[j * 2 + 1] = .5 + .5 * v;
       }
-      const ws = p.SW[i * 4] + p.SW[i * 4 + 1] + p.SW[i * 4 + 2] + p.SW[i * 4 + 3] || 1;
-      for (let q = 0; q < 4; q++) { SI[j * 4 + q] = bi[p.SI[i * 4 + q]]; SW[j * 4 + q] = p.SW[i * 4 + q] / ws; }
       if (hairHangs && p === headP && s.k === HAIRK) hangOn(SI, SW, j, x, y, z);   // (hanging hair: on its own bones too)
     }
     // a real face's hairs (lashes, brows, a moustache, a beard: human-head.js eyeParts, each strand rings of three points): each point's way
@@ -1299,8 +1316,9 @@ export function human(o = {}) {
       U[j * 2] = (lk === 1 ? z : x) * sc; U[j * 2 + 1] = (lk ? y : z) * sc; cls[j] = cls[v]; WR[j] = WR[v]; if (SLOT) SLOT[j] = SLOT[v]; for (let q = 0; q < 4; q++) TU[j * 4 + q] = TU[v * 4 + q];
       for (let q = 0; q < 4; q++) { SI[j * 4 + q] = SI[v * 4 + q]; SW[j * 4 + q] = SW[v * 4 + q]; }
     }
-    at += p.n + sm.n;
-  }
+    return at + p.n + sm.n;
+  };
+  for (let pi = 0, at = 0; pi < pieces.length; pi++) at = paintPiece(pi, at);
   // (grown hair moved out over what is worn round the neck: wearPush. Its body here, its strands and strips below)
   const overWear = headP?.grown ? wearPush(worn) : null;
   if (overWear) { const o0 = offs[pieces.indexOf(headP)], o1 = o0 + headP.n + seam[pieces.indexOf(headP)].n; for (let j = o0; j < o1; j++) if (cls[j] === HAIRK) overWear(P, j * 3); }

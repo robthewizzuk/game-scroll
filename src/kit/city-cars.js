@@ -21,7 +21,7 @@
 // Kit use only: city.js's Traffic draws through it (City option fleet).
 import { BoxGeometry, BufferAttribute, BufferGeometry, Color, DataTexture, DynamicDrawUsage, Euler, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial,
   NearestFilter, NoColorSpace, Object3D, Quaternion, RGBAFormat, Vector3 } from 'three';
-import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
 import { vehicle } from './models/vehicles.js';
 import { WHEEL_SURFACES } from './models/vehicle-parts.js';
@@ -39,6 +39,20 @@ export const CITY_CARS = {
 };
 
 const trafficOptions = style => ({ style, seed: 3, colour: '#ffffff', finish: 'gloss' });
+// Wanted's models have their own paint and seeds, distinct from the traffic
+// fleet. Share these exact recipes between the workers and scene builders.
+export const PATROL = {
+  car: ['car', { style: 'police', colour: '#e6e8ea' }],
+  helicopter: ['helicopter', { style: 'police', lit: true }],
+  boats: [['boat', { style: 'police', lit: true }], ['boat', { style: 'police', lit: true, seed: 1 }]],
+};
+export function preparePatrol({ air = true, water = true } = {}) {
+  const recipes = [PATROL.car];
+  if (air) recipes.push(PATROL.helicopter);
+  if (water) recipes.push(...PATROL.boats);
+  vehicle.prepare(recipes);
+}
+
 // carKit assembles whole cars inside a single slice, so it cannot pause
 // to ask for each plan. Start all of them before painting the streets.
 export function prepareTraffic(styles) {
@@ -84,7 +98,12 @@ function plain(mesh, root, { colour = null, pal = -1, keepColour = true } = {}) 
   }
   // (pal: a row for all of it, or for each corner: i => its row)
   if (typeof pal === 'function' || pal >= 0) { const U = new Float32Array(n * 2), u = (pal + .5) / PAL_N; for (let i = 0; i < n; i++) { U[i * 2] = typeof pal === 'function' ? (pal(i) + .5) / PAL_N : u; U[i * 2 + 1] = .5; } g.setAttribute('uv', new BufferAttribute(U, 2)); }
-  const idx = g0.index; g.setIndex(idx ? Array.from(idx.array) : [...Array(n).keys()]);
+  if (g0.index) g.setIndex(g0.index.clone());
+  else {
+    const idx = n > 65535 ? new Uint32Array(n) : new Uint16Array(n);
+    for (let i = 0; i < n; i++) idx[i] = i;
+    g.setIndex(new BufferAttribute(idx, 1));
+  }
   return g;
 }
 // a far copy's shape: its corners joined where they meet (a car's parts are loose triangles), cut to keep of
@@ -92,17 +111,54 @@ function plain(mesh, root, { colour = null, pal = -1, keepColour = true } = {}) 
 // (the cars grew finer close up, 11-23: curved panels, bumpers that wrap round, alloy wheels, at about 1.55 times the triangles;
 // their far copies keep the triangles they had, as the finer shape is lost at that distance)
 const FAR = .65;
+// plain() produces tightly packed float lists. Match Three's mergeVertices
+// at 1e-4, including truncation toward zero and first-seen order. Hash the
+// position only, but check *all* retained components before sharing a corner:
+// paint and palette seams can sit at precisely the same coordinates.
+const quant = x => Math.trunc(x * 10000 + .5);
 function farShape(geo, keep) {
-  let g = geo.clone(); g.deleteAttribute('normal'); g = mergeVertices(g, 1e-4);
-  if (canKeep) {
-    const pos = g.attributes.position, p = new Float32Array(pos.count * 3);
-    for (let i = 0; i < pos.count; i++) { p[i * 3] = pos.getX(i); p[i * 3 + 1] = pos.getY(i); p[i * 3 + 2] = pos.getZ(i); }
-    const idx = new Uint32Array(g.index.array), target = Math.max(3, Math.floor(idx.length * keep * FAR / 3) * 3);
-    let [out] = MeshoptSimplifier.simplify(idx, p, 3, target, .05, []);
-    if (out.length > target * 1.5) out = MeshoptSimplifier.simplifySloppy(idx, p, 3, null, target, .05)[0];
-    g.setIndex(Array.from(out));
+  const attrs = Object.entries(geo.attributes).filter(([name]) => name !== 'normal');
+  const P = geo.attributes.position.array, n = P.length / 3, input = geo.index.array;
+  let size = 1;
+  while (size < n * 2) size *= 2;
+  const table = new Uint32Array(size), source = new Uint32Array(n), idx = new Uint32Array(input.length);
+  const p = new Float32Array(P.length);
+  let count = 0;
+  const same = (a, b) => {
+    for (let i = 0; i < attrs.length; i++) {
+      const { array, itemSize: s } = attrs[i][1];
+      for (let j = 0; j < s; j++) if (quant(array[a * s + j]) !== quant(array[b * s + j])) return false;
+    }
+    return true;
+  };
+  for (let i = 0; i < input.length; i++) {
+    const v = input[i], j = 3 * v, x = P[j], y = P[j + 1], z = P[j + 2];
+    let slot = (Math.imul(quant(x), 73856093) ^ Math.imul(quant(y), 19349663) ^ Math.imul(quant(z), 83492791)) & (size - 1);
+    while (table[slot] && !same(v, source[table[slot] - 1])) slot = (slot + 1) & (size - 1);
+    if (!table[slot]) {
+      source[count] = v;
+      p[3 * count] = x; p[3 * count + 1] = y; p[3 * count + 2] = z;
+      table[slot] = ++count;
+    }
+    idx[i] = table[slot] - 1;
   }
-  g = g.toNonIndexed(); g.computeVertexNormals();
+  let out = idx;
+  if (canKeep) {
+    const pos = p.subarray(0, count * 3), target = Math.max(3, Math.floor(idx.length * keep * FAR / 3) * 3);
+    [out] = MeshoptSimplifier.simplify(idx, pos, 3, target, .05, []);
+    if (out.length > target * 1.5) out = MeshoptSimplifier.simplifySloppy(idx, pos, 3, null, target, .05)[0];
+  }
+  // Expand only the surviving triangles. The full car stays intact.
+  const g = new BufferGeometry();
+  for (const [name, { array, itemSize: s }] of attrs) {
+    const a = new Float32Array(out.length * s);
+    for (let i = 0; i < out.length; i++) {
+      const base = source[out[i]] * s;
+      for (let j = 0; j < s; j++) a[i * s + j] = array[base + j];
+    }
+    g.setAttribute(name, new BufferAttribute(a, s));
+  }
+  g.computeVertexNormals();
   return g;
 }
 const join = list => list.length ? (list.length === 1 ? list[0] : mergeGeometries(list, false)) : null;
@@ -142,12 +198,12 @@ export function carKit(style) {
   const wm = v.wheels[0].children[0], wheelMat = wm.material, wPal = wheelRows(wm.geometry);
   for (const w of v.wheels) wheelsFar.push(plain(w.children[0], v, { colour: wheelMat.color, pal: wPal }));
   const wheel = plain(wm, null, { colour: wheelMat.color, pal: wPal });   // (turned on its pivot, and round for the left side, in pose())
-  const P = join(paint), R0 = join(rest), R = join([R0, ...inner].map(g => g.clone())), G = join(glass), lampAt = v.points.lampL?.position;
-  const whole = join([R, ...wheelsFar, ...lensed].map(g => g.clone())), closed = join([R0, ...shut, ...wheelsFar, ...lensed].map(g => g.clone()));   // (whole: a parked car's close by, wheels, unlit lamps and its inside in, its glass apart; closed: with dark glass and no inside)
+  const P = join(paint), R0 = join(rest), R = join([R0, ...inner]), G = join(glass), lampAt = v.points.lampL?.position;
+  const whole = join([R, ...wheelsFar, ...lensed]), closed = join([R0, ...shut, ...wheelsFar, ...lensed]);   // (whole: a parked car's close by, wheels, unlit lamps and its inside in, its glass apart; closed: with dark glass and no inside)
   k = {
     style, rough: !canKeep, size: { ...v.size }, roof: v.roof || v.size.height, clear: v.clear ?? .15, driver: v.points.driver ? { x: v.points.driver.position.x, y: v.points.driver.position.y, z: v.points.driver.position.z } : null, length: v.size.length, width: Math.min(v.size.width, 2), wheelbase: v.wheelbase, lampY: lampAt ? lampAt.y : .6,
     paint: P, rest: R, whole, closed, glass: G, head: join(head), tail: join(tail), wheel, wheels: W, paintLook: pLook, glassLook: gLook,
-    far: { paint: farShape(P, .12), rest: farShape(join([R0, ...shut, ...wheelsFar].map(g => g.clone())), .1) },
+    far: { paint: farShape(P, .12), rest: farShape(join([R0, ...shut, ...wheelsFar]), .1) },
   };
   if (canKeep) KITS.set(style, k);
   built();

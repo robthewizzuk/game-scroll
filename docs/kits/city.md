@@ -9,6 +9,8 @@ Made-up cities: streets, lit buildings with rooms to walk into, traffic and peop
 For a large city, call `City.prepareOpening(looks, ['beach'])` in `make()` before creating the view.
 Pass the opening cast and the starting district style. The kit prepares reusable street materials and cars
 while workers prepare the cast. With `view.warmVisibleFirst`, Metro prepares the remaining styles on approach.
+For a Next Gen game with police, call `Wanted.prepareVehicles()` before building the city to plan patrol vehicles
+in parallel. Pass the same `air` and `water` options you use when constructing `Wanted`.
 
 ## Coasts, climates and water
 

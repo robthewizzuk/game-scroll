@@ -1,14 +1,18 @@
-// npm run build:bundled && CHANNEL=chrome node scripts/first-touch.cjs [--webgl] [--switch]
+// npm run build:bundled && CHANNEL=chrome node scripts/first-touch.cjs [--webgl] [--switch] [--immediate] [--cpu=2] [id ...]
 // Measure from the Play click through the first draw after an actual touch.
 // Default: fresh browser per game. --switch keeps the previous game in the feed history.
 const { chromium, devices } = require('playwright');
 const { preview } = require('./lib/serve.cjs');
 const switching = process.argv.includes('--switch'), gl = process.argv.includes('--webgl');
-const games = switching ? ['long-shadow', 'parcel-dash', 'solis-bay'] : ['solis-bay', 'long-shadow', 'parcel-dash'];
+const immediate = process.argv.includes('--immediate');
+const rate = Number(process.argv.find(arg => arg.startsWith('--cpu='))?.slice(6) ?? 1);
+if (!Number.isFinite(rate) || rate < 1) throw Error('--cpu requires a slowdown factor of 1 or greater');
+const requested = process.argv.slice(2).filter(arg => !arg.startsWith('--'));
+const games = requested.length ? requested : switching ? ['long-shadow', 'parcel-dash', 'solis-bay'] : ['solis-bay', 'long-shadow', 'parcel-dash'];
 
 async function play(page, id) {
   await page.evaluate(id => __gs.only(id, true, true), id);
-  await page.waitForTimeout(550);
+  if (!immediate) await page.waitForTimeout(550);
   const button = page.locator('#feed .slide .overlay button.play:visible');
   const point = await button.evaluate(el => {
     window.sample = {};
@@ -47,7 +51,7 @@ async function play(page, id) {
 }
 
 (async () => {
-  const { server, url } = await preview();
+  const { server, url } = await preview(process.env.OUT ? { build: { outDir: process.env.OUT } } : {});
   let browser, page;
   const errors = [];
   try {
@@ -57,6 +61,10 @@ async function play(page, id) {
           browser = await chromium.launch({ channel: process.env.CHANNEL || undefined, args: ['--enable-gpu'] });
           page = await browser.newPage({ ...devices['iPhone 13'], deviceScaleFactor: 1 });
           page.on('pageerror', e => errors.push(e.message));
+          if (rate > 1) {
+            const session = await page.context().newCDPSession(page);
+            await session.send('Emulation.setCPUThrottlingRate', { rate });
+          }
           await page.goto(url);
           await page.waitForFunction(() => window.__gs);
           if (gl) {
@@ -65,7 +73,7 @@ async function play(page, id) {
           }
         }
         const data = await play(page, id);
-        console.log(JSON.stringify({ id, ...data, errors }));
+        console.log(JSON.stringify({ id, immediate, rate, ...data, errors }));
         if (data.draw >= 5000 || errors.length || (gl && data.backend !== 'webgl')) process.exitCode = 1;
       } catch (e) {
         console.error(id, e.message, errors);

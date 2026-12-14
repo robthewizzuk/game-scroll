@@ -644,6 +644,22 @@ part is run again every pass, so a game with more than 30 ms of it is "made in o
 The numbers move 10 to 20% between runs, and first-frame costs (shader builds, texture uploads,
 drawing) are not in them: `perf-bench.cjs` and `shader-hold.cjs` measure those.
 
+## Cold launch to the first touch response
+
+```sh
+npm run build:bundled
+CHANNEL=chrome node scripts/first-touch.cjs
+CHANNEL=chrome node scripts/first-touch.cjs --immediate solis-bay
+CHANNEL=chrome node scripts/first-touch.cjs --cpu=2 solis-bay
+```
+
+The default opens a fresh browser per game and taps Play after 550 ms on the card.
+`--immediate` taps as soon as the button is available. `--cpu=2` runs Chrome with a
+twofold CPU slowdown. `OUT` selects another build directory. Times in milliseconds
+start at the Play click and end at the first draw after an actual touch in play.
+A draw at or above 5000 ms fails the check in every mode. These are browser measurements
+and exclude app startup and the initial game download.
+
 ## What a second launch makes again: second-start
 
 ```bash

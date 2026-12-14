@@ -21,3 +21,25 @@ import assert from 'node:assert/strict';
   F.dispose(); PG.dispose();
   console.log('city cars up close: seats behind see-through glass close by, dark glass further off, the paint look on cars drawn whole, the parked cars\' glass ok');
 }
+
+// Compare the numeric seam lookup to Three's original string-key weld.
+// The closed body includes both paint boundaries and palette UVs.
+{
+  const { MeshoptSimplifier } = await import('three/examples/jsm/libs/meshopt_simplifier.module.js');
+  const { mergeVertices } = await import('three/examples/jsm/utils/BufferGeometryUtils.js');
+  const { simplifyReady } = await import('../../src/kit/props.js');
+  const { carKit, parkKit } = await import('../../src/kit/city-cars.js');
+  await simplifyReady;
+  const car = carKit('estate'), parked = parkKit('estate');
+  for (const [input, keep, actual] of [[car.paint, .30, parked.paint[1]], [car.closed, .25, parked.rest[1]]]) {
+    const g = mergeVertices(input.clone().deleteAttribute('normal'), 1e-4);
+    const idx = new Uint32Array(g.index.array), p = g.attributes.position.array;
+    const target = Math.max(3, Math.floor(idx.length * keep * .65 / 3) * 3);
+    let [out] = MeshoptSimplifier.simplify(idx, p, 3, target, .05, []);
+    if (out.length > target * 1.5) out = MeshoptSimplifier.simplifySloppy(idx, p, 3, null, target, .05)[0];
+    const ref = g.setIndex(Array.from(out)).toNonIndexed();
+    ref.computeVertexNormals();
+    assert.deepEqual(Object.keys(actual.attributes), Object.keys(ref.attributes));
+    for (const [name, attr] of Object.entries(ref.attributes)) assert.deepEqual(actual.attributes[name].array, attr.array, name);
+  }
+}

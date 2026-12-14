@@ -33,6 +33,7 @@ import { Reactions } from './reactions.js';
 import { addMoves, leanBody } from './city-life.js';
 import { phoneClass } from './speed.js';
 import { Force, shootAt } from './city-force.js';
+import { preparePatrol } from './city-cars.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 /** How bad each crime is, in heat (a star at 1, 4, 9, 16 and 26). */
@@ -71,6 +72,8 @@ export class Wanted {
   }
   /** Resolves when the officers are sculpted (tools and tests; a game's make() is made again by the app once they are). */
   static ready() { return human.ready(COPS); }
+  /** Schedule patrol geometry on workers while the city is being built. */
+  static prepareVehicles(options) { preparePatrol(options); }
   /** Back to no stars, no police (call in your game's reset(), after city.reset()). */
   reset() {
     for (const u of this.units.splice(0)) this.dismiss(u, true);

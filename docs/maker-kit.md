@@ -3219,6 +3219,10 @@ road. `new Interiors(city)` opens the city's front doors onto rooms: walk up to 
 or a warehouse and its room is made, the door swings open and you walk straight in (`room.spots` for a keeper, the counter and
 seats). The full guide is [docs/city.md](city.md).
 
+Next Gen games that use `Wanted` can call `gs.city.Wanted.prepareVehicles()` before building the city.
+Workers plan the patrol car, helicopter and two launches while the streets are built. Set `air: false` or
+`water: false` to skip vehicles your game disables. Calling this again reuses matching plans.
+
 **Planes, boats and hover craft** (`gs.craft`): `Plane({ at, speed, ground })` flies like arcade games
 feel: it banks into turns, holds its height when level, stalls when slow, lands, touches down and
 crashes (`plane.events`). Feed it `update(dt, { throttle, pitch, roll, yaw, brake })` from a stick or

@@ -57,7 +57,7 @@ import { bed, tone, Ears } from './sound.js';
 import { pause, built } from './slices.js';
 import { rooms, ROOMS } from './city-rooms.js';
 import { Doors, DOOR_DEEP } from './city-doors.js';
-import { Fleet, CITY_CARS, prepareTraffic, carKit, parkKit, parkKinds, ParkedGlass, paintOf } from './city-cars.js';
+import { Fleet, CITY_CARS, PATROL, prepareTraffic, carKit, parkKit, parkKinds, ParkedGlass, paintOf } from './city-cars.js';
 import { byEdge, laneCar, laneMove, chaseCar, looseCar, meet } from './city-drive.js';
 import { addMoves, lifeStep, ambient, dangers, dodge, react, cower, witness, report, fromCar, promote, demote, fullStep, toRing, gather, hawkersOf, Brollies, carries } from './city-life.js';
 import { DRESS_SHAPES, signAtlas, signAtlasSteps, shopLayout, dressBuilding, dressBits, dressShops, dressPlan, kerbs, blades, wires, drain } from './city-dress.js';
@@ -1280,7 +1280,7 @@ export class Traffic {
     if (this.bars) return this.bars;
     const mk = (col, x) => { const m = new InstancedMesh(barGeo(x), new MeshBasicMaterial({ color: col, toneMapped: false }), EXTRA); m.count = 0; m.frustumCulled = false; m.castShadow = false; m.instanceMatrix.setUsage(DynamicDrawUsage); m.instanceColor = new InstancedBufferAttribute(new Float32Array(EXTRA * 3).fill(1), 3); m.name = 'light bar'; this.city.group.add(m); return m; };
     // (and a police car as cars.take() gives one, hidden: its shaders built with the rest, so taking one builds none)
-    if (this.fleet && !this.city.group.getObjectByName('police car shaders')) { const w = vehicle('car', { style: 'police', colour: '#e6e8ea' }); w.name = 'police car shaders'; w.visible = false; this.city.group.add(w); }
+    if (this.fleet && !this.city.group.getObjectByName('police car shaders')) { const w = vehicle(...PATROL.car); w.name = 'police car shaders'; w.visible = false; this.city.group.add(w); }
     return (this.bars = [mk('#ff2a2a', -.27), mk('#2a5cff', .27)]);
   }
   drawBars(night) {

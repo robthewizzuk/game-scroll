@@ -5929,7 +5929,9 @@ export interface CityPart {
     update(dt: number, player: { x: number; z: number; heading: number; v: number; car?: boolean; body?: Loose; /** Height (on foot, for shots and the water). */ y?: number; /** In a boat / in the water: police launches come. */ boat?: boolean; swim?: boolean }): Loose;
     /** Can a police car or officer see this point? */ policeSee(p: { x: number; z?: number; y?: number }, r?: number | null): boolean;
     /** The road out of the player's next junction they are likely to take, d metres along it (on a Metro's roads between, d metres on along the road: road, s). */ ahead(d?: number): { x: number; z: number; y?: number; heading: number; edge?: Loose; road?: CityRoad; s?: number; turn: 'left' | 'straight' | 'right'; node?: Loose } | null;
-  }) & { /** Resolves when the officers are sculpted (tools and tests). */ ready(): Promise<unknown>; readonly looks: Loose[] };
+  }) & { /** Resolves when the officers are sculpted (tools and tests). */ ready(): Promise<unknown>; readonly looks: Loose[];
+    /** Plan patrol vehicles on workers before constructing the city. */
+    prepareVehicles(o?: { air?: boolean; water?: boolean }): void };
   /** How bad each crime is, in heat (stars at 1, 4, 9, 16 and 26 heat). */
   CRIMES: Record<string, number>;
   /**
