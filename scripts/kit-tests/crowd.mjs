@@ -107,6 +107,17 @@ await (await import('../../src/kit/models/field.js')).thinReady;   // the mesh s
   let bad = 0; for (let i = 0; i < sc.count; i++) { const w = part.getX(i), want = w ? .7 : .3 * .7; if (w !== [1, 2, 0][i % 3]) bad++; if (Math.abs(sc.getX(i) - want) > 1e-5) bad++; }
   assert.equal(bad, 0, 'the crowd\'s colours of a garment are its shade of it, and each point knows its garment');
   assert.ok(G.attributes.gsSkinI.data === part.data && part.data.stride === 12, 'the garment rides in the bone list (WebGPU takes eight lists a shape at most)');
+  // Street figures arrive with their bone lists already packed by slim().
+  // Packing once or again on the crowd path must give the same bones, weights and garment slots.
+  const { slim } = await import('../../src/kit/slim.js');
+  for (const m of meshes) slim(m.geometry, { force: true, colour: false });
+  assert.ok(meshes[0].geometry.attributes.skinIndex.data?.stride === 8);
+  const packed = new Crowd({ scene, cam }, { of: [man], moves: ['idle'] });
+  for (const i of crowd.kinds[0].own) {
+    const bytes = packed.kinds[0].levels[i].geo.attributes.gsSkinI.array;
+    assert.deepEqual(bytes, crowd.kinds[0].levels[i].geo.attributes.gsSkinI.array);
+  }
+  packed.dispose();
   const a = crowd.add({ x: 0, z: 0 }), b = crowd.add({ x: 1, z: 0, wear: ['#ffffff', null, '#ff0000', '#000000', 'grey'] });
   crowd.update(0);
   const A = lv.a, S = 24, hex = c => 1 + new THREE.Color().setRGB(...c).getHex(), row = i => [A[i * S + 20], A[i * S + 21], A[i * S + 22], A[i * S + 23], A[i * S + 11]];

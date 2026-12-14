@@ -10,7 +10,7 @@ import { looks, growScreen } from '../looks.js';
 import { pause, built, loading } from '../slices.js';
 import { plant, plantHeight, ivy as growIvy, weeds as growWeeds, PLANT_KINDS } from './plants.js';
 import { linksFor } from '../links.js';
-import { solidify, solidPicture, SOLID_LEAVES } from './solid-cards.js';
+import { solidify, solidLevels, solidPicture, SOLID_LEAVES } from './solid-cards.js';
 
 // (links.js) with no wind or bend given, a plant sways in the Wind the game made and is brushed aside through the Marks it made
 // (made before the plant); false: a breeze of its own, and nothing brushes it
@@ -95,8 +95,9 @@ export function tree(kind = 'oak', o = {}) {
   }
   const out = new Group(); out.name = 'tree:' + kind; out.userData.tree = kind;
   // (the leaves as solid shapes where their picture allows, solid-cards.js: made once, lg stays the cards they were cut from)
-  if (parts.solid === undefined && SOLID_LEAVES.on) parts.solid = solidify(parts.lg, getLeafTexture(parts.type), parts.type);
+  if (parts.solid === undefined && SOLID_LEAVES.on) parts.solid = solidify(parts.lg, getLeafTexture(parts.type), parts.type, 0, true);
   const solid = SOLID_LEAVES.on ? parts.solid : null;
+  if (solid && !o.cityLod) solidLevels(solid);   // including a cached tree first made for city props
   const b = new Mesh(parts.bg, parts.bm), l = new Mesh(solid || parts.lg, leafMat(parts.type, leaves, wind, part, !!solid));
   b.castShadow = b.receiveShadow = l.castShadow = l.receiveShadow = true; b.name = 'branches'; l.name = 'leaves';
   if (solid) l.userData.noAO = true;   // (kept out of the shade worked out from the screen, as the cut-out cards are: solid-cards.js)

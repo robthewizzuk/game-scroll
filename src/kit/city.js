@@ -890,26 +890,43 @@ const NOTHING = (() => { const g = new BufferGeometry(); g.setAttribute('positio
 // where a tree is a few pixels high, so no tree turns into another one as the player drives up to it (GROWN: the distances,
 // and the share of [trunk, leaves] each copy keeps)
 export const GROWN = { near: 40, far: 100, plain: 200, mid: [.25, .2], low: [.06, .06], ezNear: 20, ezMid: [.12, .3], ezLow: [.05, .12] };
+// City loads can restart while other models are prepared. Keep the two
+// thinned shapes with their source tree, giving each prop its own geometry.
+const plantCopies = new WeakMap();
 function plantKind(props, name, kind, { height, far = null, pm, capacity = 128, seed = 3, mid = false, grown = false }) {
-  const g = modelTree(kind, { height, seed }), names = [];
+  const g = modelTree(kind, { height, seed, cityLod: true }), names = [];
   let tick = null;
   g.children.forEach((m, i) => {
     if (!m.isMesh) return;
     // (solid leaves, solid-cards.js: the simpler copies are made from the cards they were cut from, then cut again, more coarsely
     // the further off they are drawn: level 1, 2)
     const n = i === 0 ? name : name + '~' + m.name, from = solidFrom(m.geometry), white = g => { if (g.attributes.color === undefined && m.material.vertexColors) g.setAttribute('color', new BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3)); return g; };
-    const geo = white(m.geometry.clone()), cards = from ? white(from.cards.clone()) : geo;
+    const geo = white(m.geometry.clone());
+    let cards;
     // (EZ-Tree's leaves are cards in fours, thinned whole; a plant's own leaves and every trunk are simplified)
     const thin = (keep, leafKeep) => m.name === 'leaves' && !PLANT_KINDS.includes(kind) && cards.attributes.position.count % 8 === 0 ? thinLeaves(cards, leafKeep) : simplify(cards, m.name === 'leaves' ? leafKeep : keep, { border: false });
-    const fewer = (keep, leafKeep, level = 1) => { const c = thin(keep, leafKeep); return from ? solidify(c, from.tex, from.pic, level) || NOTHING : c; };
+    const fewer = (keep, leafKeep, level) => {
+      let copies = plantCopies.get(m.geometry);
+      const key = [grown, keep, leafKeep, level, m.material.vertexColors].join('|');
+      if (copies?.has(key)) return copies.get(key)?.clone() || NOTHING;
+      cards ||= from ? white(from.cards.clone()) : geo;
+      const leaves = m.name === 'leaves';
+      const c = grown ? thin(keep, leafKeep) : leaves ? thinLeaves(cards, leafKeep) : simplify(geo, keep);
+      const copy = from && (grown || leaves) ? solidify(c, from.tex, from.pic, level) : c;
+      if (canKeep) {
+        if (!copies) plantCopies.set(m.geometry, copies = new Map());
+        copies.set(key, copy?.clone());
+      }
+      return copy || NOTHING;
+    };
     // (and past GROWN.plain, a few pixels high, the plain shape: no switch to see there)
     // (an EZ-Tree tree is 20,000 triangles whole: its first simpler copy comes at 20 m, as it does without grown, fewer but bigger leaves)
     const ez = !PLANT_KINDS.includes(kind), near = ez ? GROWN.ezNear : GROWN.near;
     const lod = grown ? [[near, fewer(...(ez ? GROWN.ezMid : GROWN.mid), 1)], [GROWN.far, fewer(...(ez ? GROWN.ezLow : GROWN.low), 2)], [GROWN.plain, ...(i === 0 && far ? [shaped(far).geo.clone(), pm] : [NOTHING])]] : i === 0 && far ? [[70, shaped(far).geo.clone(), pm]] : [[70, NOTHING]];
-    if (mid && !grown) lod.unshift([20, m.name === 'leaves' ? (from ? solidify(thinLeaves(cards, .3), from.tex, from.pic, 1) || NOTHING : thinLeaves(cards, .3)) : simplify(geo, .12)]);
+    if (mid && !grown) lod.unshift([20, fewer(.12, .3, 1)]);
     // (solid leaves drawn whole have coarser levels of their own, each where its outline is within LEAF_PX in a 720-high picture,
     // the 3D picture a phone draws: those that come before the first simpler copy, so a tree a few metres off isn't cut finer than a pixel)
-    if (from) lod.unshift(...solidRungs(m.geometry).filter(([d]) => d < lod[0][0]).map(([d, l]) => [d, white(l)]));
+    if (from) lod.unshift(...solidRungs(m.geometry, { before: lod[0][0] }).map(([d, l]) => [d, white(l)]));
     props.kind(n, geo, m.material, { capacity, lod, shadows: m.castShadow }); names.push(n);
     if (m.onBeforeRender && !tick) tick = m.onBeforeRender;
   });

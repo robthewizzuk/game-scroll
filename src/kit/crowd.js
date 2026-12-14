@@ -44,7 +44,7 @@ const APART = 4, LAST = 500, LEAST = 100;              // levels are at most thi
 const HOLD = Math.sqrt(KEEP);                           // (the same in pixels of height, for a level held to how tall its members may stand: px)
 const TIER = [.5, .75, 1, 1];                           // how tall a member counts as, by quality tier (as human().see())
 const CAP_NEAR = 15;   // (WebGPU, sun mask: members nearer than this keep a real shadow; their level's further members too)
-const M4 = new Matrix4(), INV = new Matrix4(), PS = new Matrix4(), FR = new Frustum(), BALL = new Sphere(), V = new Vector3();
+const M4 = new Matrix4(), INV = new Matrix4(), IDENTITY = new Matrix4(), PS = new Matrix4(), FR = new Frustum(), BALL = new Sphere(), V = new Vector3();
 
 /* ---------- the look (WebGL): a vertex takes its pose from two rows of the kind's texture ---------- */
 const HEAD = `attribute vec4 gsAt, gsCrowd, gsTint, gsSkinI, gsSkinW, gsWear, gsPart;
@@ -113,12 +113,17 @@ function bake(src, moves) {
   if (!rows) throw new Error('gs.props.Crowd: none of the moves ' + moves.join(', ') + ' is a pose of this figure\'s rig');
   const W = B * 3, data = new Float32Array(W * rows * 4), bind = meshes[0].bindMatrix;   // (three texels a bone: the rows of its 3 by 4 matrix)
   const write = row => {
-    src.updateMatrixWorld(true); sk.update(); INV.copy(meshes[0].matrixWorld).invert();
+    src.updateMatrixWorld(true); sk.update();
+    // With the figure at the origin the usual human rig already has its
+    // matrices in mesh space. Just transpose and omit the last row.
+    const direct = meshes[0].matrixWorld.equals(IDENTITY) && bind.equals(IDENTITY);
+    if (!direct) INV.copy(meshes[0].matrixWorld).invert();
     for (let b = 0; b < B; b++) {
-      const e = M4.fromArray(sk.boneMatrices, b * 16).premultiply(INV).multiply(bind).elements, o = (row * W + b * 3) * 4;
-      data[o] = e[0]; data[o + 1] = e[4]; data[o + 2] = e[8]; data[o + 3] = e[12];
-      data[o + 4] = e[1]; data[o + 5] = e[5]; data[o + 6] = e[9]; data[o + 7] = e[13];
-      data[o + 8] = e[2]; data[o + 9] = e[6]; data[o + 10] = e[10]; data[o + 11] = e[14];
+      const e = direct ? sk.boneMatrices : M4.fromArray(sk.boneMatrices, b * 16).premultiply(INV).multiply(bind).elements;
+      const i = direct ? b * 16 : 0, o = (row * W + b * 3) * 4;
+      data[o] = e[i]; data[o + 1] = e[i + 4]; data[o + 2] = e[i + 8]; data[o + 3] = e[i + 12];
+      data[o + 4] = e[i + 1]; data[o + 5] = e[i + 5]; data[o + 6] = e[i + 9]; data[o + 7] = e[i + 13];
+      data[o + 8] = e[i + 2]; data[o + 9] = e[i + 6]; data[o + 10] = e[i + 10]; data[o + 11] = e[i + 14];
     }
   };
   rig.weight = 0; rig.blendOn = false; rig.blendK = 0; rig.bw = null; rig.top = null; rig.topOn = false; rig.topW = 0; rig.fadeT = 0; rig.steps = false;   // (the moves as they are drawn: no feet kept where they stood,
@@ -152,10 +157,22 @@ function crowdGeo(g, seen = new Map()) {
   // garment it is of (four more: 0 none, 1 top, 2 legs, 3 jacket, 4 feet, 5 hair: human-wardrobe.js WEAR_PARTS)
   const si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = si.count; let skin = seen.get(si);
   if (!skin) {
-    const I = new Float32Array(n * 4), Wt = new Float32Array(n * 4);
-    for (let i = 0; i < n; i++) { const q = i * 4; I[q] = si.getX(i); I[q + 1] = si.getY(i); I[q + 2] = si.getZ(i); I[q + 3] = si.getW(i); Wt[q] = sw.getX(i); Wt[q + 1] = sw.getY(i); Wt[q + 2] = sw.getZ(i); Wt[q + 3] = sw.getW(i); }
-    const b8 = skin8(I, Wt, n).array, b = new b8.constructor(n * 12);
-    for (let i = 0; i < n; i++) { b.set(b8.subarray(i * 8, i * 8 + 8), i * 12); if (worn) b[i * 12 + 8] = W[i]; }
+    // slim() already ran skin8 on human figures. Copy its two packed words
+    // per vertex without expanding the weights to floats and sorting again.
+    let b8;
+    if (si.data && si.data === sw.data && si.data.stride === 8 && si.offset === 0 && sw.offset === 4 &&
+        !si.normalized && sw.normalized && si.array instanceof Uint8Array && g.userData.gsSlim?.lists?.includes('skinWeight')) {
+      b8 = si.array;
+    } else {
+      const I = new Float32Array(n * 4), Wt = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) { const q = i * 4; I[q] = si.getX(i); I[q + 1] = si.getY(i); I[q + 2] = si.getZ(i); I[q + 3] = si.getW(i); Wt[q] = sw.getX(i); Wt[q + 1] = sw.getY(i); Wt[q + 2] = sw.getZ(i); Wt[q + 3] = sw.getW(i); }
+      b8 = skin8(I, Wt, n).array;
+    }
+    const b = new b8.constructor(n * 12);
+    for (let i = 0, src = 0, dst = 0; i < n; i++, src += 8, dst += 12) {
+      for (let j = 0; j < 8; j++) b[dst + j] = b8[src + j];
+      if (worn) b[dst + 8] = W[i];
+    }
     seen.set(si, skin = new InterleavedBuffer(b, 12));   // (one list for all three: WebGPU takes eight lists a shape at most)
   }
   o.setAttribute('gsSkinI', new InterleavedBufferAttribute(skin, 4, 0, false)); o.setAttribute('gsSkinW', new InterleavedBufferAttribute(skin, 4, 4, true)); o.setAttribute('gsPart', new InterleavedBufferAttribute(skin, 4, 8, false));
@@ -242,7 +259,11 @@ export class Crowd {
       // (how big it stands in its first move, by its coarsest shape: its arms are out as it was sculpted)
       const g = b.meshes[b.meshes.length - 1].geometry; b.box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
       for (const f of [0, .25, .5, .75]) { const m = Object.values(b.plan)[0], bx = posedBox(g, b.data, b.W, m.base + Math.min(m.n - 1, Math.floor(f * m.n))); for (let i = 0; i < 3; i++) { b.box[i] = Math.min(b.box[i], bx[i]); b.box[i + 3] = Math.max(b.box[i + 3], bx[i + 3]); } }
-      for (let r = 0; r < b.rows; r++) data.set(b.data.subarray(r * b.W * 4, (r + 1) * b.W * 4), (at + r) * W * 4); for (const n in b.plan) b.plan[n].base += at; at += b.rows; b.data = null;
+      // Equal skeleton widths need no padding between rows.
+      if (b.W === W) data.set(b.data, at * W * 4);
+      else for (let r = 0; r < b.rows; r++) data.set(b.data.subarray(r * b.W * 4, (r + 1) * b.W * 4), (at + r) * W * 4);
+      for (const n in b.plan) b.plan[n].base += at;
+      at += b.rows; b.data = null;
     }
     const tex = this.tex = new DataTexture(data, W, rows, RGBAFormat, FloatType); tex.minFilter = tex.magFilter = NearestFilter; tex.generateMipmaps = false; tex.needsUpdate = true;
     const U = this.uniforms = { gsBake: { value: tex } }, mats = this.mats = new Map();
