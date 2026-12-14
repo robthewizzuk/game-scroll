@@ -97,7 +97,7 @@ const JOBS = [
     caller: 'TIA CARMEN',
     fromDistrict: 'Coral Strip',
     toDistrict: 'Old Naranja',
-    call: 'Boost the Palma GT on Coral Strip and drop it in Old Naranja!',
+    call: 'Walk to the coral Palma GT and drive it to Old Naranja!',
     heat: 1,
     rep: 25,
     pay: 260,
@@ -117,7 +117,7 @@ const JOBS = [
     kind: 'boat',
     caller: 'DOCKHAND',
     toDistrict: 'Pelican Marina',
-    call: 'Take Flamingo 24 from Pelican slip and raid the Port Container Yard!',
+    call: 'Board Flamingo 24, collect 3 crates and return to the port pier!',
     heat: 2,
     rep: 30,
     pay: 400,
@@ -575,6 +575,75 @@ function make(api) {
     beachPropsGroup = new THREE.Group();
     beachPropsGroup.name = 'beachProps';
     v.scene.add(beachPropsGroup);
+    const shapes = [];
+    const placeProp = (kind, x, y, z, rotY = 0, opts = {}, solid = true, targetGroup = yardPropsGroup) => {
+      const g = prop(kind, opts);
+      g.position.set(x, y, z);
+      g.rotation.y = rotY;
+      targetGroup.add(g);
+      if (solid) addYardStaticCollider(g, shapes);
+      return g;
+    };
+
+    const hullTrimMat = material('hull', { colour: '#8f3428', wear: 0.55 });
+    const shack = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.4, 3.0), hullTrimMat);
+    shack.position.set(BEACH_LOT.x, BEACH_LOT.y + 1.2, BEACH_LOT.z);
+    shack.castShadow = shack.receiveShadow = true;
+    wear(shack, { edges: 0.6, dirt: 0.5, ground: 0.45, seed: 8 });
+    beachPropsGroup.add(shack);
+    addYardStaticCollider(shack, shapes);
+    v.decal(shack, [BEACH_LOT.x - 1.82, BEACH_LOT.y + 1.3, BEACH_LOT.z], [-1, 0, 0], mark('logo', { text: 'LIFEGUARD', colour: '#1f5fa8', size: 0.8 }));
+    v.decal(shack, [BEACH_LOT.x, BEACH_LOT.y + 1.1, BEACH_LOT.z + 1.52], [0, 0, 1], mark('rust', { size: 0.85 }));
+    decalTargetMeshes.push(shack);
+
+    placeProp('waterbarrier', BEACH_LOT.x - 6, BEACH_LOT.y, BEACH_LOT.z + 5, 0.1, { seed: 6 }, false, beachPropsGroup);
+    placeProp('oildrum', BEACH_LOT.x - 3.2, BEACH_LOT.y, BEACH_LOT.z + 4.5, 0.3, { seed: 9 }, false, beachPropsGroup);
+    placeProp('bollard', BEACH_LOT.x + 8, BEACH_LOT.y, BEACH_LOT.z - 6, 0, { seed: 11 }, false, beachPropsGroup);
+
+    shapes.push({ box: [60, 0.34, 44], at: { x: YARD_X, y: -0.005, z: YARD_Z } });
+    const yardPadGeo = new THREE.PlaneGeometry(60, 44).rotateX(-Math.PI / 2);
+    const yardPadMat = pbr('#a6a299', { rough: 0.85 });
+    yardPadMesh = new THREE.Mesh(yardPadGeo, yardPadMat);
+    yardPadMesh.position.set(YARD_X, YARD_Y, YARD_Z);
+    yardPadMesh.receiveShadow = true;
+    yardPadMesh.name = 'yardGround';
+    yardPropsGroup.add(yardPadMesh);
+    // A mirror prepares another view. Register it on approach, before the pad
+    // itself can appear, so the opening beach never pays for the port view.
+    yardMirrorReady = false;
+    placeProp('crane', YARD_X - 2, YARD_Y, YARD_Z, 0, { size: 11, seed: 3 }, false);
+    const c1 = placeProp('container', YARD_X - 12, YARD_Y, YARD_Z - 11, 0, { size: 6.06, colour: '#8b3728', seed: 11 });
+    const c2 = placeProp('container', YARD_X + 2, YARD_Y, YARD_Z - 11, 0, { size: 6.06, colour: '#2d5c84', seed: 22 });
+    const c3 = placeProp('container', YARD_X + 14, YARD_Y, YARD_Z + 11, Math.PI * 0.5, { size: 12.19, colour: '#3e6948', seed: 33 });
+    stampPropDecal(c1, [1.24, 1.35, 0], [1, 0, 0], mark('stencil', { text: 'SB-04', colour: '#ece6d4', size: [1.3, 0.42] }));
+    stampPropDecal(c1, [0, 1.4, 3.04], [0, 0, 1], mark('hazard', { sign: 'flame', word: true, size: 0.72 }));
+    stampPropDecal(c2, [-1.24, 1.35, 0.8], [-1, 0, 0], mark('logo', { text: 'SOLIS', colour: '#e6b43c', size: 0.9 }));
+    stampPropDecal(c2, [1.24, 1.0, -1.2], [1, 0, 0], mark('rust', { size: [1.2, 1.4] }));
+    stampPropDecal(c3, [1.24, 1.2, 1.5], [1, 0, 0], mark('graffiti', { size: [1.6, 0.9] }));
+    const skip = placeProp('skip', YARD_X - 20, YARD_Y, YARD_Z - 12, 0.25, { seed: 5 }, true);
+    stampPropDecal(skip, [0.95, 0.8, 0], [1, 0, 0], mark('stripes', { size: [1.3, 0.28] }));
+    placeProp('oildrum', YARD_X - 5, YARD_Y, YARD_Z - 7, 0.4, { seed: 7 }, false);
+    placeProp('oildrum', YARD_X - 4.1, YARD_Y, YARD_Z - 7.4, 1.2, { seed: 8 }, false);
+    placeProp('barrier', YARD_X - 24, YARD_Y, YARD_Z - 5, Math.PI * 0.5, { seed: 1 }, false);
+    placeProp('waterbarrier', YARD_X - 24, YARD_Y, YARD_Z + 5, Math.PI * 0.5, { seed: 3 }, false);
+    for (let i = 0; i < 3; i++) {
+      placeProp('bollard', DOCK_POS.x - 14, 0.15, DOCK_POS.z + i * 10, 0, { seed: i + 1 }, false);
+    }
+    const lockerMat = material('corrugated', { colour: '#4e6372', wear: 0.68 });
+    const locker = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.5, 2.8), lockerMat);
+    locker.position.set(YARD_X + 21, YARD_Y + 1.25, YARD_Z - 14);
+    locker.castShadow = locker.receiveShadow = true;
+    wear(locker, { edges: 0.65, dirt: 0.6, ground: 0.55, seed: 14 });
+    yardPropsGroup.add(locker);
+    addYardStaticCollider(locker, shapes);
+    v.decal(locker, [YARD_X + 19.08, YARD_Y + 1.4, YARD_Z - 14], [-1, 0, 0], mark('hazard', { sign: 'bolt', word: true, size: 0.62 }));
+    v.decal(locker, [YARD_X + 21, YARD_Y + 0.9, YARD_Z - 12.58], [0, 0, 1], mark('scorch', { size: 0.95 }));
+    decalTargetMeshes.push(locker);
+    yardPropsGroup.visible = false;
+    return shapes;
+  };
+
+  const finishStreetProps = shapes => {
     serviceGroup = new THREE.Group();
     serviceGroup.name = 'servicePads';
     v.scene.add(serviceGroup);
@@ -616,111 +685,27 @@ function make(api) {
       }
     }
 
-    const shapes = [];
-    const placeProp = (kind, x, y, z, rotY = 0, opts = {}, solid = true, targetGroup = yardPropsGroup) => {
-      const g = prop(kind, opts);
-      g.position.set(x, y, z);
-      g.rotation.y = rotY;
-      targetGroup.add(g);
-      if (solid) addYardStaticCollider(g, shapes);
-      return g;
-    };
-
-    const hullTrimMat = material('hull', { colour: '#8f3428', wear: 0.55 });
-    const shack = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.4, 3.0), hullTrimMat);
-    shack.position.set(BEACH_LOT.x, BEACH_LOT.y + 1.2, BEACH_LOT.z);
-    shack.castShadow = shack.receiveShadow = true;
-    wear(shack, { edges: 0.6, dirt: 0.5, ground: 0.45, seed: 8 });
-    beachPropsGroup.add(shack);
-    addYardStaticCollider(shack, shapes);
-    v.decal(shack, [BEACH_LOT.x - 1.82, BEACH_LOT.y + 1.3, BEACH_LOT.z], [-1, 0, 0], mark('logo', { text: 'LIFEGUARD', colour: '#1f5fa8', size: 0.8 }));
-    v.decal(shack, [BEACH_LOT.x, BEACH_LOT.y + 1.1, BEACH_LOT.z + 1.52], [0, 0, 1], mark('rust', { size: 0.85 }));
-    decalTargetMeshes.push(shack);
-
-    placeProp('waterbarrier', BEACH_LOT.x - 6, BEACH_LOT.y, BEACH_LOT.z + 5, 0.1, { seed: 6 }, false, beachPropsGroup);
-    placeProp('oildrum', BEACH_LOT.x - 3.2, BEACH_LOT.y, BEACH_LOT.z + 4.5, 0.3, { seed: 9 }, false, beachPropsGroup);
-    placeProp('bollard', BEACH_LOT.x + 8, BEACH_LOT.y, BEACH_LOT.z - 6, 0, { seed: 11 }, false, beachPropsGroup);
-
-    world.shapes(shapes.slice(), { tag: 'yard', sound: 'metal' });
-    shapes.length = 0;
-    // Build the yard while the loading workers can paint its materials.
-    // Once the round starts a single crane would bake every layer on the
-    // main thread. Keep the yard hidden and defer its mirror until approach.
-    const port = new gs.regions.Regions(v, { world, budget: 2 });
-    port.part('yard', function* () {
-      shapes.push({ box: [60, 0.34, 44], at: { x: YARD_X, y: -0.005, z: YARD_Z } });
-      const yardPadGeo = new THREE.PlaneGeometry(60, 44).rotateX(-Math.PI / 2);
-      const yardPadMat = pbr('#a6a299', { rough: 0.85 });
-      yardPadMesh = new THREE.Mesh(yardPadGeo, yardPadMat);
-      yardPadMesh.position.set(YARD_X, YARD_Y, YARD_Z);
-      yardPadMesh.receiveShadow = true;
-      yardPadMesh.name = 'yardGround';
-      yardPropsGroup.add(yardPadMesh);
-      // A mirror prepares another view. Register it on approach, before the pad
-      // itself can appear, so the opening beach never pays for the port view.
-      yardMirrorReady = false;
-      if (metro.paint) {
-        metro.paint.add(yardPadMesh, 'yard');
-        metro.paint.lane(YARD_X - 27, YARD_Z, YARD_X + 27, YARD_Z, { width: 4.5, strength: 0.85 });
-        metro.paint.line(YARD_X - 26, YARD_Z - 18, YARD_X + 26, YARD_Z - 18, { colour: 'yellow', width: 0.16, strength: 0.75 });
-        metro.paint.line(YARD_X - 26, YARD_Z + 18, YARD_X + 26, YARD_Z + 18, { colour: 'yellow', width: 0.16, strength: 0.75 });
-        const drawYardBay = (x, z, w, d, opts, flip = false) => {
-          const hw = w * 0.5, hd = d * 0.5;
-          metro.paint.line(x - hw, z - hd, x - hw, z + hd, opts);
-          metro.paint.line(x + hw, z - hd, x + hw, z + hd, opts);
-          metro.paint.line(x - hw, z + (flip ? hd : -hd), x + hw, z + (flip ? hd : -hd), opts);
-        };
-        drawYardBay(YARD_X - 12, YARD_Z - 11, 3.2, 7.2, { colour: 'yellow', strength: 0.7 });
-        drawYardBay(YARD_X + 2, YARD_Z - 11, 3.2, 7.2, { colour: 'yellow', strength: 0.7 });
-        drawYardBay(YARD_X + 14, YARD_Z + 11, 3.2, 7.2, { colour: 'white', strength: 0.65 }, true);
-        metro.paint.stamp(YARD_X - 19, YARD_Z + 9, 'hatch', { size: 6.5, width: 4.2, colour: 'yellow', dash: 0.6, strength: 0.75 });
-        metro.paint.stamp(YARD_X - 6, YARD_Z + 2, 'oil', { size: 1.9, strength: 0.8 });
-        metro.paint.stamp(YARD_X + 8, YARD_Z - 1, 'skid', { size: 4.2, angle: 0.3, strength: 0.75 });
-        metro.paint.stamp(YARD_X + 14, YARD_Z + 7, 'scorch', { size: 2.1, strength: 0.7 });
-      }
-
-      yield;
-      placeProp('crane', YARD_X - 2, YARD_Y, YARD_Z, 0, { size: 11, seed: 3 }, false);
-      yield;
-      const c1 = placeProp('container', YARD_X - 12, YARD_Y, YARD_Z - 11, 0, { size: 6.06, colour: '#8b3728', seed: 11 });
-      const c2 = placeProp('container', YARD_X + 2, YARD_Y, YARD_Z - 11, 0, { size: 6.06, colour: '#2d5c84', seed: 22 });
-      const c3 = placeProp('container', YARD_X + 14, YARD_Y, YARD_Z + 11, Math.PI * 0.5, { size: 12.19, colour: '#3e6948', seed: 33 });
-
-      stampPropDecal(c1, [1.24, 1.35, 0], [1, 0, 0], mark('stencil', { text: 'SB-04', colour: '#ece6d4', size: [1.3, 0.42] }));
-      stampPropDecal(c1, [0, 1.4, 3.04], [0, 0, 1], mark('hazard', { sign: 'flame', word: true, size: 0.72 }));
-      stampPropDecal(c2, [-1.24, 1.35, 0.8], [-1, 0, 0], mark('logo', { text: 'SOLIS', colour: '#e6b43c', size: 0.9 }));
-      stampPropDecal(c2, [1.24, 1.0, -1.2], [1, 0, 0], mark('rust', { size: [1.2, 1.4] }));
-      stampPropDecal(c3, [1.24, 1.2, 1.5], [1, 0, 0], mark('graffiti', { size: [1.6, 0.9] }));
-
-      yield;
-      const skip = placeProp('skip', YARD_X - 20, YARD_Y, YARD_Z - 12, 0.25, { seed: 5 }, true);
-      stampPropDecal(skip, [0.95, 0.8, 0], [1, 0, 0], mark('stripes', { size: [1.3, 0.28] }));
-      placeProp('oildrum', YARD_X - 5, YARD_Y, YARD_Z - 7, 0.4, { seed: 7 }, false);
-      placeProp('oildrum', YARD_X - 4.1, YARD_Y, YARD_Z - 7.4, 1.2, { seed: 8 }, false);
-      placeProp('barrier', YARD_X - 24, YARD_Y, YARD_Z - 5, Math.PI * 0.5, { seed: 1 }, false);
-      placeProp('waterbarrier', YARD_X - 24, YARD_Y, YARD_Z + 5, Math.PI * 0.5, { seed: 3 }, false);
-
-      for (let i = 0; i < 3; i++) {
-        placeProp('bollard', DOCK_POS.x - 14, 0.15, DOCK_POS.z + i * 10, 0, { seed: i + 1 }, false);
-      }
-
-      yield;
-      const lockerMat = material('corrugated', { colour: '#4e6372', wear: 0.68 });
-      const locker = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.5, 2.8), lockerMat);
-      locker.position.set(YARD_X + 21, YARD_Y + 1.25, YARD_Z - 14);
-      locker.castShadow = locker.receiveShadow = true;
-      wear(locker, { edges: 0.65, dirt: 0.6, ground: 0.55, seed: 14 });
-      yardPropsGroup.add(locker);
-      addYardStaticCollider(locker, shapes);
-      v.decal(locker, [YARD_X + 19.08, YARD_Y + 1.4, YARD_Z - 14], [-1, 0, 0], mark('hazard', { sign: 'bolt', word: true, size: 0.62 }));
-      v.decal(locker, [YARD_X + 21, YARD_Y + 0.9, YARD_Z - 12.58], [0, 0, 1], mark('scorch', { size: 0.95 }));
-      decalTargetMeshes.push(locker);
-
-      world.shapes(shapes, { tag: 'yard', sound: 'metal' });
-      world.queries?.();
-    });
-    port.want('yard');
-    yardPropsGroup.visible = false;
+    if (metro.paint) {
+      metro.paint.add(yardPadMesh, 'yard');
+      metro.paint.lane(YARD_X - 27, YARD_Z, YARD_X + 27, YARD_Z, { width: 4.5, strength: 0.85 });
+      metro.paint.line(YARD_X - 26, YARD_Z - 18, YARD_X + 26, YARD_Z - 18, { colour: 'yellow', width: 0.16, strength: 0.75 });
+      metro.paint.line(YARD_X - 26, YARD_Z + 18, YARD_X + 26, YARD_Z + 18, { colour: 'yellow', width: 0.16, strength: 0.75 });
+      const drawYardBay = (x, z, w, d, opts, flip = false) => {
+        const hw = w * 0.5, hd = d * 0.5;
+        metro.paint.line(x - hw, z - hd, x - hw, z + hd, opts);
+        metro.paint.line(x + hw, z - hd, x + hw, z + hd, opts);
+        metro.paint.line(x - hw, z + (flip ? hd : -hd), x + hw, z + (flip ? hd : -hd), opts);
+      };
+      drawYardBay(YARD_X - 12, YARD_Z - 11, 3.2, 7.2, { colour: 'yellow', strength: 0.7 });
+      drawYardBay(YARD_X + 2, YARD_Z - 11, 3.2, 7.2, { colour: 'yellow', strength: 0.7 });
+      drawYardBay(YARD_X + 14, YARD_Z + 11, 3.2, 7.2, { colour: 'white', strength: 0.65 }, true);
+      metro.paint.stamp(YARD_X - 19, YARD_Z + 9, 'hatch', { size: 6.5, width: 4.2, colour: 'yellow', dash: 0.6, strength: 0.75 });
+      metro.paint.stamp(YARD_X - 6, YARD_Z + 2, 'oil', { size: 1.9, strength: 0.8 });
+      metro.paint.stamp(YARD_X + 8, YARD_Z - 1, 'skid', { size: 4.2, angle: 0.3, strength: 0.75 });
+      metro.paint.stamp(YARD_X + 14, YARD_Z + 7, 'scorch', { size: 2.1, strength: 0.7 });
+    }
+    world.shapes(shapes, { tag: 'yard', sound: 'metal' });
+    world.queries?.();
   };
 
   // Metro streams districts during its own ticks. Keep a compact list for
@@ -788,6 +773,9 @@ function make(api) {
     fleetReach = tierIdx === 0 ? 16 : 20;
     npcFullMax = tierIdx >= 3 ? 1 : 0;
 
+    // Start the dock and beach materials on the loading workers before
+    // building the city. The street markings and collision need Metro.
+    const propShapes = buildPortAndBeachProps();
     metro = new Metro(v, {
       seed: 77,
       districts: DISTRICTS,
@@ -863,12 +851,12 @@ function make(api) {
     markers = new Markers();
     explosives = new Explosives({ fuse: 0.14, radius: 7.5, damage: 95, world: false, link: false });
     shots = new Shots({ gravity: 0, push: 12, link: false });
-    worldSave = new WorldSave(api, { every: 10, link: false });
+    worldSave = new WorldSave(api, { every: 10, link: false, slots: 0 });
 
     radio = new Radio({ stations: STATIONS, seed: 'solis-bay', sky, on: false });
     scoreMusic = filmScore({ mood: 'tense', key: 'D', seed: 77, vol: 0.85 });
 
-    buildPortAndBeachProps();
+    finishStreetProps(propShapes);
     buildHarbourSkyline();
 
     mako = human(MAKO_LOOK);
@@ -1031,7 +1019,6 @@ function make(api) {
 
   const feel = new Feel();
   const pad = twoThumb(W, H, { right: ['RIDE', 'FIRE', 'AIM'], r: 28 });
-  const padBtnList = Object.values(pad.buttons);
   const keys = new Keys();
 
   const K = gs.tweak('Feel', {
@@ -1170,7 +1157,7 @@ function make(api) {
   };
   let lastDistrictName, skyTick, lawDt, metroDt, gpsDt;
   let pendingRadioOn = 0, pendingGpsGoal = null, pendingGpsLabel = '', pendingGpsKind = 'target', pendingGpsDelay = 0, pendingPickupLaw = null;
-  let gpsShown, hudSub, wasIndoor;
+  let gpsShown, hudSub, wasIndoor, missionPin, encounterStarted;
   const stamps = new Set();
   const customsPrice = () => {
     const price = stamps.size >= 3 ? 150 : 250;
@@ -1224,6 +1211,9 @@ function make(api) {
   };
 
   const awardRep = (pts, label, col = '#68f8c4') => {
+    // The app awards the round at 100, but the city stays playable.
+    // Pay once and keep advancing the campaign after that point.
+    if (score >= 100 || overKind) return false;
     pts = Math.round(pts);
     score = Math.min(100, score + pts);
     api.score(score);
@@ -1263,8 +1253,9 @@ function make(api) {
     phoneLine = line || '';
     phoneTitleStr = `CALL · ${phoneCaller}`;
     const mid = Math.ceil(phoneLine.length * 0.5);
-    const spIdx = phoneLine.indexOf(' ', mid - 6);
-    const splitAt = spIdx > 6 && spIdx < phoneLine.length - 4 ? spIdx : mid;
+    const before = phoneLine.lastIndexOf(' ', mid), after = phoneLine.indexOf(' ', mid);
+    const splitAt = before < 0 ? (after < 0 ? phoneLine.length : after) :
+      after < 0 || mid - before <= after - mid ? before : after;
     phoneLine1 = phoneLine.slice(0, splitAt);
     phoneLine2 = phoneLine.slice(splitAt).trim();
     phoneT = dur;
@@ -1389,27 +1380,48 @@ function make(api) {
     return true;
   };
 
-  const placeAtDistrict = (name, nearPos = null, minD = 30, maxD = 120, kind = 'street') => {
+  const placeAtDistrict = (name, nearPos = null, minD = 30, maxD = 120) => {
     const d = metro.districts.find(x => x.name === name) || metro.districts[0];
     const center = { x: (d.rect.x0 + d.rect.x1) * 0.5, z: (d.rect.z0 + d.rect.z1) * 0.5 };
     if (d.city) {
-      const sp = d.city.spot(kind, { near: nearPos || center, min: nearPos ? minD : 0, max: maxD, rnd: R });
+      const sp = d.city.spot('street', { near: nearPos || center, min: nearPos ? minD : 0, max: maxD, rnd: R });
       if (sp) return { x: sp.x, y: metro.ground(sp.x, sp.z), z: sp.z, heading: sp.heading || 0 };
     }
-    if (kind === 'door' && d.plan?.spots?.door?.length) {
-      const doors = d.plan.spots.door;
-      const pick = doors[Math.floor((R ? R() : 0.3) * doors.length)];
-      return { x: pick.x + (pick.nx || 0) * 1.4, y: pick.y ?? 0.15, z: pick.z + (pick.nz || 0) * 1.4, heading: Math.atan2(-(pick.nx || 0), -(pick.nz || 1)) };
-    }
-    return { x: center.x, y: metro.ground(center.x, center.z), z: center.z, heading: 0 };
+    // A distant district has a plan but no live City yet. Its rectangle
+    // centre can be inside a solid block or a pond. Use a lane on the plan.
+    const lane = gs.city.roadOn(d.plan, center.x, center.z);
+    return { x: lane.x, y: metro.ground(lane.x, lane.z), z: lane.z, heading: lane.heading };
   };
+
+  const ledgerShop = (name, from) => {
+    const d = metro.districts.find(district => district.name === name);
+    let best = Infinity, stop;
+    for (const b of d.plan.buildings) {
+      const door = b.doorway;
+      if (!door || !b.shops || door.shed) continue;
+      const x = door.x + door.nx, z = door.z + door.nz;
+      const dist = Math.hypot(x - from.x, z - from.z);
+      const cost = Math.abs(dist - 55);
+      if (cost < best) { best = cost; stop = { x, z, building: b.id }; }
+    }
+    return stop;
+  };
+  const atLedgerShop = () => phase === 'interior' && !!inside.room &&
+    inside.room.building.id === targetPos.building &&
+    Math.hypot(targetPos.x - playerQuery.x, targetPos.z - playerQuery.z) <= 35;
 
   // The pinned job stays in the GPS. Let the player's route take priority
   // until arrival, cancellation or a job change. A waypoint never changes
   // the job target or its completion tests.
   let mapDrag = null, stampStop = null;
-  const openMap = () => {
+  const releaseControls = () => {
     pad.release(); lookDragId = mapDrag = null;
+    keys.clear();
+    rideKey = coverKey = swapKey = gunKey = aimKey = fireHeld = false;
+  };
+  const openMap = () => {
+    releaseControls();
+    weaponWheelOpen = radioWheelOpen = false;
     gps.open();
   };
   const endDetour = () => {
@@ -1441,16 +1453,29 @@ function make(api) {
     say('Bay Pass · ' + stop.district + ' · Walk to the counter', '#ffcc69', 3);
   };
 
-  const setGpsGoal = (goalPos, kind, text) => {
+  const setGpsGoal = (goalPos, kind, text, water = false) => {
+    missionPin = goalPos;
     stampStop = null;
     gps.clear();
     gps.add({ at: RESPRAY_POS, kind: 'shop', text: 'Customs' });
     gps.add({ at: ARMS_POS, kind: 'shop', text: 'Arms' });
     gps.add({ at: dinerPos, kind: 'home', text: 'Diner' });
-    if (goalPos) {
+    if (water) {
+      // A waypoint marker stays on the minimap's edge at sea. Don't have
+      // the road navigator route a boat back to the nearest driving lane.
+      gps.add({ at: goalPos, kind: 'waypoint', text, colour: '#38f8b0' });
+      if (gpsShown) { gps.hide(); gpsShown = false; }
+    } else {
       gps.add({ at: goalPos, kind, text, pinned: true });
       gps.to(goalPos);
+      if (!gpsShown) { gps.show(v, { width: 1.25, opacity: .65 }); gpsShown = true; }
     }
+  };
+
+  const plotBayRun = () => {
+    const next = bayCrates.find(c => !c.taken);
+    setGpsGoal(next || targetPos, 'target', next ? 'Crate' : 'Port pier', true);
+    hudSub = next ? `Bay crates ${bayCrates.length - cratesLeft}/${bayCrates.length} · Follow the arrow` : 'Slow down at the port pier';
   };
 
   const updateWieldModels = () => {
@@ -1555,9 +1580,23 @@ function make(api) {
     encounterShown = -1;
   };
 
+  // Put the first pickup in view, on a clear lane straight ahead. Preserve
+  // the usual district search when traffic fills that stretch or on replay.
+  const firstPickup = foot => {
+    const h = foot.heading;
+    for (const ahead of [16, 11, 21]) {
+      const lane = metro.road(foot.x + Math.sin(h) * ahead, foot.z + Math.cos(h) * ahead, h);
+      if (!lane || lane.d > 2.5 || metro.cars.near(lane, 4.5, boardNearOpts).length) continue;
+      return { x: lane.x, y: metro.ground(lane.x, lane.z), z: lane.z, heading: lane.heading };
+    }
+    return null;
+  };
+
   const assignJob = (idx) => {
     jobIdx = idx % JOBS.length;
     job = JOBS[jobIdx];
+    encounterStarted = false;
+    pendingGpsGoal = null;
     shakedownOpen = false;
     bayCrates = [];
     cratesLeft = 0;
@@ -1568,64 +1607,60 @@ function make(api) {
     if (job.kind === 'vehicle') {
       if (inCar && activeCarMesh === hotCoupe) {
         phase = 'deliver';
-        targetPos = placeAtDistrict(job.toDistrict, startRef, 90, 260);
+        targetPos = metro.road(dinerPos.x, dinerPos.z);
         pickupPos = null;
         setGpsGoal(targetPos, 'target', job.toDistrict);
         hudSub = `Deliver ride to ${job.toDistrict}`;
         spawnEncounter(targetPos.x, targetPos.z, 14, job.toDistrict);
       } else {
         phase = 'pickup';
-        pickupPos = placeAtDistrict(job.fromDistrict, startRef, 22, 85);
-        targetPos = placeAtDistrict(job.toDistrict, pickupPos, 90, 260);
+        pickupPos = (!jobsDoneCount && firstPickup(activeLead.foot)) || placeAtDistrict(job.fromDistrict, startRef, 22, 85);
+        targetPos = metro.road(dinerPos.x, dinerPos.z);
         hotCoupe.position.set(pickupPos.x, metro.ground(pickupPos.x, pickupPos.z), pickupPos.z);
         hotCoupe.rotation.set(0, (pickupPos.heading || 0) + Math.PI, 0);
         hotCoupe.visible = true;
         setGpsGoal(pickupPos, 'job', 'Hot Ride');
-        hudSub = `Board ride on ${job.fromDistrict}`;
+        hudSub = 'Find the Palma GT in the gold ring';
         spawnEncounter(targetPos.x, targetPos.z, 14, job.toDistrict);
       }
     } else if (job.kind === 'interior') {
       phase = 'interior';
       pickupPos = null;
-      targetPos = placeAtDistrict('Old Naranja', startRef, 35, 130, 'door');
+      targetPos = ledgerShop(job.toDistrict, startRef);
       setGpsGoal(targetPos, 'target', 'Shop Door');
       hudSub = 'Walk inside Old Naranja shop';
       spawnEncounter(targetPos.x + 8, targetPos.z + 8, 12, 'Old Naranja');
     } else if (job.kind === 'boat') {
       phase = inBoat ? 'deliver_boat' : 'board_boat';
-      pickupPos = { x: DOCK_POS.x, y: DOCK_POS.y, z: DOCK_POS.z, heading: 0 };
-      targetPos = { x: YARD_X, y: YARD_Y, z: YARD_Z, heading: 0 };
-      for (let i = 0; i < 3; i++) {
-        const u = 0.25 + i * 0.25;
-        let cx = SLIP_POS.x + (YARD_X - SLIP_POS.x) * u;
-        let cz = SLIP_POS.z + (YARD_Z - SLIP_POS.z) * u;
-        for (let probe = 0; probe < 8 && !metro.water?.wet(cx, cz); probe++) {
-          cx += 10;
-          cz -= 8;
-        }
-        const cy = metro.water?.height ? metro.water.height(cx, cz) : 0;
-        bayCrates.push({ x: cx, y: cy > -50 ? cy : 0, z: cz, taken: false, mesh: bayCrateMeshes[i] });
-        if (bayCrateMeshes[i]) {
-          bayCrateMeshes[i].position.set(cx, 0.25, cz);
-          bayCrateMeshes[i].visible = true;
-        }
+      // Leave the first slip bow-first, round the outer piers and finish
+      // alongside pier two. The yard itself is 125 m inland.
+      pickupPos = boatCtrl;
+      targetPos = { x: SLIP_POS.x + 34, z: SLIP_POS.z + 53 };
+      const run = [[0, -46], [67, -70], [82, 6]];
+      for (let i = 0; i < run.length; i++) {
+        const [dx, dz] = run[i], x = SLIP_POS.x + dx, z = SLIP_POS.z + dz;
+        const mesh = bayCrateMeshes[i];
+        bayCrates.push({ x, z, taken: false, mesh });
+        mesh.position.set(x, metro.water.height(x, z) + .25, z);
+        mesh.visible = true;
       }
       cratesLeft = bayCrates.length;
-      const navPt = phase === 'board_boat' ? pickupPos : targetPos;
-      setGpsGoal(navPt, 'target', phase === 'board_boat' ? 'Marina Boat' : 'Port Yard');
-      hudSub = phase === 'board_boat' ? 'Board boat at Pelican Marina' : 'Scoop 3 bay crates -> Port Yard';
+      if (inBoat) plotBayRun();
+      else {
+        setGpsGoal(pickupPos, 'target', 'Marina Boat');
+        hudSub = 'Board boat at Pelican Marina';
+      }
       spawnEncounter(YARD_X, YARD_Z, 18, 'Pelican Marina');
     } else {
       phase = 'deliver';
       pickupPos = null;
       targetPos = placeAtDistrict(job.toDistrict, startRef, 70, 200);
       setGpsGoal(targetPos, 'target', job.toDistrict);
-      if (law.stars < job.heat) law.set(job.heat);
       const crew = crewForDistrict(job.toDistrict);
       hudSub = `Clear ${crew.name} in ${job.toDistrict}`;
       spawnEncounter(targetPos.x, targetPos.z, 16, job.toDistrict);
     }
-    ringPhone(`${job.caller} · ${job.name}`, job.call, 4.4);
+    ringPhone(`${jobIdx + 1}/${JOBS.length} · ${job.caller} · ${job.name}`, job.call, 4.4);
   };
 
   const koGangMember = (g, head = false, labelTag = 'KO') => {
@@ -1741,6 +1776,20 @@ function make(api) {
     inLane = false;
   };
 
+  // A new round or switching leads can cross the whole city. Snap on
+  // that frame instead of sweeping the camera through buildings.
+  const placeCamera = () => {
+    const f = activeLead.foot;
+    camRig.yaw = camRig.pitch = 0;
+    camRig.to('chase', 0, { distance: 5.8, height: 2.3, look: 1.35, lag: 0, walls: world });
+    rigTarget.position.set(f.x, f.y, f.z);
+    rigTarget.yaw = f.heading;
+    rigTarget.grounded = true;
+    camRig.update(.016, rigTarget);
+    camRig.set({ lag: .14 });
+    v.cut?.();
+  };
+
   const finishSeatInCar = (vehMesh, cx, cz, heading, alreadySeated = false) => {
     wireVehicleWreck(vehMesh);
     setAimMode(false);
@@ -1753,6 +1802,7 @@ function make(api) {
     activeCarMesh.rotation.set(0, heading + Math.PI, 0);
     const seatName = activeCarProfile.bike ? 'rider' : 'driver';
     if (!alreadySeated) activeCarMesh.putIn?.(activeLead.body, seatName);
+    swim.reset();
     activeLead.inVehicle = true;
     inCar = true;
     inBoat = false;
@@ -1805,6 +1855,15 @@ function make(api) {
     }
   };
 
+  const placeBoat = () => {
+    boatCtrl?.rider?.remove();
+    boatCtrl = new Boat(metro.water, { at: SLIP_POS, heading: SLIP_POS.heading, world, vehicle: boatMesh, power: 12, top: 21 });
+    // The controller only moves the model once driving. Boarding needs
+    // the actual hull and its seats at the slip before the first ride.
+    boatMesh.position.set(boatCtrl.x, boatCtrl.y, boatCtrl.z);
+    boatMesh.quaternion.copy(boatCtrl.quat);
+  };
+
   const finishBoardBoat = (alreadySeated = false) => {
     wireVehicleWreck(boatMesh);
     setAimMode(false);
@@ -1821,6 +1880,7 @@ function make(api) {
     mover.setActive(false);
     mover.place(boatCtrl.x, -120, boatCtrl.z);
     if (!alreadySeated) boatMesh.putIn?.(activeLead.body, 'helm', { from: swim.state !== 'out' ? 'water' : undefined });
+    swim.reset();
     driveBy = new DriveBy(boatMesh, { seat: 'helm', open: true });
     camRig.to('chase', 0.25, { distance: 10.5, height: 4.4, look: 1.3, walls: false });
     if (!radioStarted) pendingRadioOn = 2;
@@ -1830,8 +1890,7 @@ function make(api) {
     if (phase === 'board_boat') {
       phase = 'deliver_boat';
       if (law.stars < 2) law.set(2);
-      setGpsGoal(targetPos, 'target', 'Port Yard');
-      hudSub = `Bay Crates ${3 - cratesLeft}/3 -> Port Yard`;
+      plotBayRun();
       say('Flamingo 24 underway! Scoop 3 crates to Port Yard!', '#68f8c4', 3.5);
     }
   };
@@ -1854,6 +1913,7 @@ function make(api) {
     mover.setActive(false);
     mover.place(heliCtrl.pos.x, -120, heliCtrl.pos.z);
     if (!alreadySeated) heliMesh.putIn?.(activeLead.body, 'pilot');
+    swim.reset();
     driveBy = null;
     camRig.to('chase', 0.25, { distance: 13.5, height: 5.8, look: 1.2, walls: false });
     if (!radioStarted) pendingRadioOn = 2;
@@ -1864,13 +1924,19 @@ function make(api) {
 
   const cancelCarTrip = () => {
     if (!carTrip) return;
-    const { veh, kind, trip, seatedStarted, threwVictim, isBoat, isHeli } = carTrip;
+    const { veh, kind, trip, seatName, seatedStarted, threwVictim } = carTrip;
     carTrip = null;
     if (kind === 'pull' && !threwVictim && trip?.victim) {
       veh?.takeOut?.(trip.victim);
       trip.victim.removeFromParent?.();
     }
     if (!seatedStarted || kind === 'exit') {
+      // An approach or step out can have a parent but no occupied seat.
+      // Finish the pending trip before detaching, so a later ride cannot
+      // run the old animation against the other lead or a new round.
+      if (activeLead.body.vehicle === veh && veh.who?.(seatName) !== activeLead.body) {
+        veh.putIn?.(activeLead.body, seatName);
+      }
       veh?.takeOut?.(activeLead.body);
       if (activeLead.body.parent && activeLead.body.parent !== v.scene) v.scene.add(activeLead.body);
       veh?.shut?.('all', { speed: 4 });
@@ -1879,7 +1945,7 @@ function make(api) {
         inCar = false;
         inBoat = false;
         inHeli = false;
-      } else if (!isBoat && !isHeli) {
+      } else {
         activeLead.inVehicle = false;
         mover.mesh = activeLead.body;
         mover.gravity = -20;
@@ -1890,14 +1956,25 @@ function make(api) {
     }
   };
 
+  // A car taken from traffic no longer belongs to metro.cars. Keep the
+  // last one parked, so stepping out for a moment doesn't lose the ride.
+  const forgetStreetCar = () => {
+    if (personalCars.length <= 2) return;
+    const old = personalCars.pop();
+    old.removeFromParent();
+    if (lastActiveCarMesh === old) lastActiveCarMesh = null;
+  };
+
   const startBoardVehicle = (vehMesh, cx, cz, heading, isBoat = false, isHeli = false) => {
     if (carTrip) return;
+    camRig.yaw = camRig.pitch = 0;
     setAimMode(false);
     hipShoulder = false;
     hide.leave();
     if (!isBoat && !isHeli) {
-      if (activeCarMesh && activeCarMesh !== barracuda && activeCarMesh !== hotCoupe && activeCarMesh !== bikeMesh && activeCarMesh !== vehMesh) {
-        activeCarMesh.visible = false;
+      if (vehMesh !== bikeMesh && !personalCars.includes(vehMesh)) {
+        forgetStreetCar();
+        personalCars.push(vehMesh);
       }
       wireVehicleWreck(vehMesh);
       activeCarMesh = vehMesh;
@@ -2029,6 +2106,16 @@ function make(api) {
     updateWieldModels();
   };
 
+  const canLeaveHeli = () => {
+    if (!inHeli || heliCtrl.onGround) return true;
+    // The rider stops a few centimetres above the pad. Its contact flag
+    // can clear on the first stationary frame after releasing DOWN.
+    const { x, y, z } = heliCtrl.pos;
+    if (Math.abs(y - metro.ground(x, z, y + .35)) < .3 && Math.abs(heliCtrl.vel.y) < 1) return true;
+    say('Hold DOWN to land before leaving', '#ffd166', 2);
+    return false;
+  };
+
   const stepOut = (force = false) => {
     if (carTrip) {
       if (carTrip.seatedStarted) carTrip = null;
@@ -2036,15 +2123,11 @@ function make(api) {
       else cancelCarTrip();
     }
     if (inHeli && heliCtrl) {
+      if (!force && !canLeaveHeli()) return;
       const hx = heliCtrl.pos.x, hz = heliCtrl.pos.z;
-      const gy = metro.ground(hx, hz, heliCtrl.pos.y + 1.5);
-      const alt = heliCtrl.pos.y - gy;
-      const wet = !!metro.water?.wet(hx, hz);
-      if (!force && !heliCtrl.onGround && !wet && alt > 4.0) {
-        say('Descend lower to exit chopper!', '#ffd166', 2.0);
-        return;
-      }
-      if (!force && Math.abs(heliCtrl.speed) < 5 && heliMesh.exit) {
+      const stopped = heliCtrl.speed < 5;
+      heliCtrl.vel.x = heliCtrl.vel.y = heliCtrl.vel.z = 0;
+      if (!force && stopped && heliMesh.exit) {
         const trip = heliMesh.exit(activeLead.body, exitHeliOpts);
         if (trip) {
           inHeli = false;
@@ -2079,6 +2162,7 @@ function make(api) {
     }
     if (inBoat && boatCtrl) {
       if (!force && Math.abs(boatCtrl.speed) < 5 && boatMesh.exit) {
+        boatCtrl.vx = boatCtrl.vz = boatCtrl.spin = 0;
         const trip = boatMesh.exit(activeLead.body, exitBoatOpts);
         if (trip) {
           inBoat = false;
@@ -2087,6 +2171,7 @@ function make(api) {
         }
       }
       boatMesh.takeOut?.(activeLead.body);
+      boatCtrl.vx = boatCtrl.vz = boatCtrl.spin = 0;
       const safe = findSafeExit(boatCtrl.x, boatCtrl.z, Math.PI - boatCtrl.heading, [[2.4, 0], [-2.4, 0], [0, 2.8]], true);
       const f = activeLead.foot;
       f.x = safe.x;
@@ -2101,6 +2186,8 @@ function make(api) {
       mover.setActive(true);
       world.queries?.();
       mover.place(f.x, f.y + 0.08, f.z);
+      activeLead.body.position.set(f.x, f.y, f.z);
+      activeLead.body.rotation.set(0, f.heading, 0);
       radio.listen({ inside: false, distance: 4 });
       if (!radio.now.on) scoreMusic?.resume();
       if (engineSound) engineSound.set({ vol: 0 }, 0.08);
@@ -2164,32 +2251,25 @@ function make(api) {
       stepOut();
       return;
     }
-    const p = { x: activeLead.foot.x, z: activeLead.foot.z };
-    if (heliCtrl && !heliMesh.wrecked && Math.hypot(heliCtrl.pos.x - p.x, heliCtrl.pos.z - p.z) < 6.2) {
-      startBoardVehicle(heliMesh, heliCtrl.pos.x, heliCtrl.pos.z, Math.PI - heliCtrl.heading, false, true);
+    const p = activeLead.foot;
+    let ride = null, best = Infinity;
+    const missionRide = job?.kind === 'vehicle' ? hotCoupe : job?.kind === 'boat' ? boatMesh : null;
+    for (const veh of [...personalCars, bikeMesh, boatMesh, heliMesh]) {
+      if (!veh?.visible || veh.wrecked || Math.abs(veh.position.y - p.y) > 4) continue;
+      const reach = veh === heliMesh ? 6.2 : veh === boatMesh ? 6 : veh === hotCoupe ? 5.5 : 4.8;
+      const dist = Math.hypot(veh.position.x - p.x, veh.position.z - p.z);
+      if (dist >= reach || (veh !== missionRide && dist >= best)) continue;
+      ride = veh;
+      if (ride === missionRide) break;
+      best = dist;
+    }
+    if (ride) {
+      const h = ride === heliMesh ? Math.PI - heliCtrl.heading : ride === boatMesh ? Math.PI - boatCtrl.heading :
+        Math.atan2(-Math.sin(ride.rotation.y), -Math.cos(ride.rotation.y));
+      startBoardVehicle(ride, ride.position.x, ride.position.z, h, ride === boatMesh, ride === heliMesh);
       return;
     }
-    if (bikeMesh && !bikeMesh.wrecked && Math.hypot(bikeMesh.position.x - p.x, bikeMesh.position.z - p.z) < 4.8) {
-      const h = Math.atan2(-Math.sin(bikeMesh.rotation.y), -Math.cos(bikeMesh.rotation.y));
-      startBoardVehicle(bikeMesh, bikeMesh.position.x, bikeMesh.position.z, h, false, false);
-      return;
-    }
-    if (boatCtrl && !boatMesh.wrecked && Math.hypot(boatCtrl.x - p.x, boatCtrl.z - p.z) < 6.0) {
-      startBoardVehicle(boatMesh, boatCtrl.x, boatCtrl.z, Math.PI - boatCtrl.heading, true, false);
-      return;
-    }
-    if (!barracuda.wrecked && Math.hypot(barracuda.position.x - p.x, barracuda.position.z - p.z) < 4.8) {
-      const h = Math.atan2(-Math.sin(barracuda.rotation.y), -Math.cos(barracuda.rotation.y));
-      startBoardVehicle(barracuda, barracuda.position.x, barracuda.position.z, h, false, false);
-      return;
-    }
-    if (hotCoupe.visible && !hotCoupe.wrecked && Math.hypot(hotCoupe.position.x - p.x, hotCoupe.position.z - p.z) < 5.5) {
-      const h = Math.atan2(-Math.sin(hotCoupe.rotation.y), -Math.cos(hotCoupe.rotation.y));
-      startBoardVehicle(hotCoupe, hotCoupe.position.x, hotCoupe.position.z, h, false, false);
-      return;
-    }
-    const nearParked = metro.cars.near(p, 5.5, boardNearOpts)[0];
-    const nearTraffic = nearParked || metro.cars.near(p, 5.5)[0];
+    const nearTraffic = metro.cars.near(p, 5.5, boardNearOpts)[0];
     if (nearTraffic) {
       const hasDriver = !nearTraffic.parked && !nearTraffic.police;
       const taken = metro.cars.take(nearTraffic, { driver: hasDriver, by: activeLead.body });
@@ -2204,6 +2284,11 @@ function make(api) {
   };
 
   const swapLead = () => {
+    if (carTrip && !carTrip.seatedStarted) {
+      say('Finish getting in or out before swapping', '#ffd166', 1.7);
+      return;
+    }
+    if (!canLeaveHeli()) return;
     cancelCarTrip();
     if (inCar || inBoat || inHeli) stepOut(true);
     setAimMode(false);
@@ -2214,6 +2299,7 @@ function make(api) {
     greeted = false;
     poseDt = partnerDt = 0;
     leadIdx = 1 - leadIdx;
+    swim.reset();
     activeLead = leads[leadIdx];
     otherLead = leads[1 - leadIdx];
 
@@ -2234,9 +2320,7 @@ function make(api) {
     const ow = otherLead.wields[otherLead.weaponKind];
     ow?.update(0, { how: 'low', hands: true, keep: false });
 
-    v.cut?.();
-    camRig.yaw = 0;
-    camRig.pitch = 0;
+    placeCamera();
     v.health = activeLead.health.frac;
     updateWieldModels();
     say(`Swapped to ${activeLead.name} (${activeLead.weaponKind.toUpperCase()})`, '#7ee8ff', 2.4);
@@ -2614,7 +2698,7 @@ function make(api) {
   const shopActionRect = { x: 40, y: H - 150, w: 220, h: 24 };
   const shopAltRect = { x: 40, y: H - 122, w: 220, h: 24 };
   const wheelPanelRect = { x: 20, y: 80, w: 260, h: 264 };
-  const phoneCardRect = { x: 12, y: H - 132, w: 276, h: 34 };
+  const phoneCardRect = { x: 12, y: H - 140, w: 276, h: 42 };
   const hudLayout = { mr: mrRect, leftMax: 132, topY: 8 };
 
   const layoutTopHud = () => {
@@ -2678,9 +2762,9 @@ function make(api) {
     shopAltRect.y = H - 122;
 
     phoneCardRect.w = Math.min(276, W - 16);
-    phoneCardRect.h = 34;
+    phoneCardRect.h = 42;
     phoneCardRect.x = Math.round((W - phoneCardRect.w) * 0.5);
-    phoneCardRect.y = Math.max(mrRect.y + mrRect.h + 26, drivingHud ? H - 154 : H - 132);
+    phoneCardRect.y = Math.max(mrRect.y + mrRect.h + 26, drivingHud ? H - 162 : H - 140);
 
     hudLayout.leftMax = leftMax;
     hudLayout.topY = topY;
@@ -2751,7 +2835,7 @@ function make(api) {
   const nextLockedWeapon = () => WEAPON_ORDER.find(k => !activeLead.unlocked.has(k)) || null;
 
   const completeEscrowShakedown = (pressured) => {
-    if (targetPos && Math.hypot(targetPos.x - playerQuery.x, targetPos.z - playerQuery.z) > 35) {
+    if (!shakedownOpen || !atLedgerShop() || overKind) {
       shakedownOpen = false;
       hudSub = 'Walk inside Old Naranja shop';
       return;
@@ -2765,7 +2849,8 @@ function make(api) {
     rep?.did('mission');
     if (law.stars < job.heat) law.set(job.heat);
     say(pressured ? `Adjuster squeezed! +${job.rep} Rep · +$${pay}` : `Ledger secured! +${job.rep} Rep · +$${pay}`, '#68f8c4', 3.4);
-    if (awardRep(job.rep, `+${job.rep} REP · +$${pay}`, '#68f8c4')) return;
+    awardRep(job.rep, `+${job.rep} REP · +$${pay}`, '#68f8c4');
+    worldSave.now();
     announceNews('Old Naranja shopkeepers report a ledger heist', false);
     assignJob(jobIdx + 1);
   };
@@ -3084,10 +3169,10 @@ function make(api) {
           }),
           (d) => {
             if (!d) return;
-            if (typeof d.cash === 'number') cash = Math.max(250, d.cash);
-            if (typeof d.stationIdx === 'number') savedStationIdx = ((d.stationIdx % STATIONS.length) + STATIONS.length) % STATIONS.length;
-            if (typeof d.jobsDone === 'number') jobsDoneCount = d.jobsDone;
-            if (typeof d.paintIdx === 'number') paintIdx = ((d.paintIdx % CUSTOMS_PAINTS.length) + CUSTOMS_PAINTS.length) % CUSTOMS_PAINTS.length;
+            if (Number.isFinite(d.cash)) cash = Math.max(0, Math.round(d.cash));
+            if (Number.isInteger(d.stationIdx)) savedStationIdx = ((d.stationIdx % STATIONS.length) + STATIONS.length) % STATIONS.length;
+            if (Number.isSafeInteger(d.jobsDone) && d.jobsDone >= 0) jobsDoneCount = d.jobsDone;
+            if (Number.isInteger(d.paintIdx)) paintIdx = ((d.paintIdx % CUSTOMS_PAINTS.length) + CUSTOMS_PAINTS.length) % CUSTOMS_PAINTS.length;
             if (Array.isArray(d.stamps)) for (const district of DISTRICTS) {
               if (d.stamps.includes(district.name)) stamps.add(district.name);
             }
@@ -3142,11 +3227,10 @@ function make(api) {
       mover.setActive(true);
       mover.place(activeLead.foot.x, activeLead.foot.y + 0.08, activeLead.foot.z);
 
-      if (boatCtrl?.rider) boatCtrl.rider.remove();
-      boatCtrl = new Boat(metro.water, { at: SLIP_POS, heading: SLIP_POS.heading, world, vehicle: boatMesh, power: 12, top: 21 });
+      placeBoat();
 
       if (heliCtrl?.rider) heliCtrl.rider.remove();
-      const heliGroundY = metro.ground(HELI_POS.x, HELI_POS.z);
+      heliGroundY = metro.ground(HELI_POS.x, HELI_POS.z);
       heliCtrl = new Hover({
         at: { x: HELI_POS.x, y: heliGroundY, z: HELI_POS.z },
         heading: 0,
@@ -3171,6 +3255,7 @@ function make(api) {
 
       activeCarMesh?.takeOut?.(mako);
       activeCarMesh?.takeOut?.(nadia);
+      forgetStreetCar();
       boatMesh?.takeOut?.(mako);
       boatMesh?.takeOut?.(nadia);
       heliMesh?.takeOut?.(mako);
@@ -3226,34 +3311,28 @@ function make(api) {
 
       v.health = 1;
       v.aiming = 0;
-      camRig.yaw = 0;
-      camRig.pitch = 0;
       camRig.aiming = false;
       camRig.opts.fovAim = null;
-      camRig.to('chase', 0.01, { distance: 5.8, height: 2.3, look: 1.35, walls: world });
-      rigTarget.position.set(activeLead.foot.x, activeLead.foot.y, activeLead.foot.z);
-      rigTarget.yaw = activeLead.foot.heading;
-      camRig.update(0.016, rigTarget);
-      v.cut?.();
+      placeCamera();
 
       updateWieldModels();
       wpWieldMako.pistol.update(0, { how: 'ready', hands: true, keep: false });
       wpWieldNadia.smg.update(0, { how: 'ready', hands: true, keep: false });
 
       beaconCacheX = beaconCacheZ = 1e9;
-      assignJob(0);
+      // Completed jobs are checkpoints. A retry starts the current job,
+      // with fresh round Rep and the rewards from earlier jobs intact.
+      hotCoupe.visible = false;
+      assignJob(jobsDoneCount);
       gps.update(0, activeLead.foot);
-      if (!gpsShown) {
-        gps.show(v, { width: 1.25, opacity: .65 });
-        gpsShown = true;
-      }
 
       wireEvents();
       scoreMusic?.stop();
       feel.clear();
-      pad.release();
-      keys.clear();
+      releaseControls();
     },
+
+    pause() { releaseControls(); },
 
     resize(w, h) {
       W = w;
@@ -3262,7 +3341,10 @@ function make(api) {
     },
 
     update(dt) {
-      const sdt = Math.min(0.033, dt);
+      if (!overKind && (gps.opened || radioWheelOpen || weaponWheelOpen)) return;
+      // Match the app's 30 fps frame allowance. A frame that takes 40 ms
+      // should still carry 40 ms of travel and animation.
+      const sdt = Math.min(1 / 24, dt);
       feel.update(sdt);
       if (feel.frozen) return;
 
@@ -3427,7 +3509,9 @@ function make(api) {
         heliCtrl.update(sdt, {
           x: 0,
           y: Math.abs(sy) > 0.08 ? clamp(-sy, -1, 1) : 0,
-          up: (heliUp ? 1 : 0) - (heliDown ? 1 : 0),
+          // The touch buttons are digital. Holding DOWN all the way
+          // to the pad must stay below the hard-landing speed.
+          up: heliUp === heliDown ? 0 : heliUp ? 1 : -0.7,
           yaw: Math.abs(sx) > 0.05 ? clamp(sx, -1, 1) : 0,
         });
         if (lookDragId === null && heliCtrl.speed > 2.0) {
@@ -3453,6 +3537,9 @@ function make(api) {
 
         if (heliCtrl.crashed && !overKind) {
           stepOut(true);
+          // A damaged but usable craft must not repeat the same landing
+          // impact on the next pilot as soon as they get in.
+          if (!heliMesh.wrecked) heliCtrl.crashed = false;
           if (!overKind) {
             const lost = activeLead.health.hurt(62, { from: heliCtrl.pos, at: activeLead.foot, facing: activeLead.foot.heading });
             v.hit?.(lost);
@@ -3461,8 +3548,16 @@ function make(api) {
           }
         }
       } else if (inBoat && boatCtrl) {
-        boatInput.throttle = Math.abs(sy) > 0.08 ? clamp(-sy * 1.15, -1, 1) : 0;
+        boatInput.throttle = !actBrake && Math.abs(sy) > 0.08 ? clamp(-sy * 1.15, -1, 1) : 0;
         boatInput.steer = Math.abs(sx) > 0.05 ? Math.sign(sx) * Math.pow(Math.abs(sx), 1.25) : 0;
+        if (actBrake) {
+          // Stop the actual hull, including any sideways drift, without
+          // backing up when a thumb stays down at the dock.
+          const speed = boatCtrl.speed;
+          const keep = speed > 0 ? Math.max(0, 1 - 14 * sdt / speed) : 0;
+          boatCtrl.vx *= keep;
+          boatCtrl.vz *= keep;
+        }
         boatCtrl.update(sdt, boatInput);
         driveBy?.update(sdt);
         engOpts.from = 95 + boatCtrl.speed * 14;
@@ -3506,7 +3601,8 @@ function make(api) {
         carInput.drift = actBrake && carJumpT <= 0 && carCtrl.speed > carCtrl.top * 0.4 &&
           (carCtrl.drifting ? Math.abs(sx) > 0.18 : Math.abs(carInput.steer) > 0.3);
         carInput.brake = actBrake && !carInput.drift;
-        if (carInput.brake) carInput.throttle = 0;
+        // The car kit uses forward input to brake when reversing.
+        if (carInput.brake) carInput.throttle = carCtrl.speed < 0 ? 1 : 0;
         const prevX = carCtrl.x, prevZ = carCtrl.y, prevY = activeCarMesh.position.y;
         carCtrl.update(sdt, carInput);
         if (carCtrl.boosted) camRig.kick(3, 0.42);
@@ -3918,7 +4014,10 @@ function make(api) {
         }
 
         rigTarget.position.set(f.x, f.y, f.z);
-        rigTarget.yaw = (aimMode || recentShotT > 0) ? camRig.targetYaw : f.heading;
+        // The left stick is relative to the view. Following the resulting
+        // heading feeds the turn back into every step, making strafing circle
+        // and reversing spin. Only a look drag turns the view on foot.
+        rigTarget.yaw = camRig.targetYaw;
       }
 
       // Collect world pickups (odd frames, decoupled from metro.update)
@@ -4165,15 +4264,16 @@ function make(api) {
           avoidQuery.vz = inCar ? carCtrl.vy : mover.dz * step;
           metro.avoid(avoidQuery, inCar ? (activeCarProfile.bike ? .85 : 1.3) : .85);
         }
-        // Drivers leave room around the two personal cars when parked.
+        // Drivers leave room around our parked cars.
         for (const parked of personalCars) {
           const p = parked.position;
           if (!parked.visible || (inCar && parked === activeCarMesh) ||
             (p.x - playerQuery.x) ** 2 + (p.z - playerQuery.z) ** 2 > 55 * 55) continue;
           metro.avoid(p, 1.55);
         }
-        passWalkers(Math.min(metroDt, .08));
-        metro.update(Math.min(metroDt, 0.08), playerQuery);
+        const cityStep = Math.min(metroDt, 1 / 12);
+        passWalkers(cityStep);
+        metro.update(cityStep, playerQuery);
         metroDt = 0;
         if (syncCities()) world.queries?.();
       }
@@ -4204,7 +4304,7 @@ function make(api) {
       }
 
       gpsDt += sdt;
-      if (!gps.route || st === 7) {
+      if (st === 7 || (!gps.route && gps.target)) {
         gps.update(gpsDt, playerQuery);
         gpsDt = 0;
       } else {
@@ -4237,10 +4337,10 @@ function make(api) {
       worldSave.update(sdt);
 
       // Mission progression checks
+      if (overKind) return;
       if (inHeli && heliCtrl && st === 0) heliGroundY = metro.ground(heliCtrl.pos.x, heliCtrl.pos.z, heliCtrl.pos.y + 1.5);
       if (shakedownOpen && phase === 'interior') {
-        const farFromShop = targetPos && Math.hypot(targetPos.x - playerQuery.x, targetPos.z - playerQuery.z) > 35;
-        if ((!inside.room && !wasIndoor) || farFromShop) {
+        if (!atLedgerShop()) {
           shakedownOpen = false;
           hudSub = 'Walk inside Old Naranja shop';
           say('Adjuster lost — head back inside!', '#ffd166', 2.4);
@@ -4252,10 +4352,10 @@ function make(api) {
       }
       if ((phase === 'board_boat' || phase === 'deliver_boat') && boatMesh?.wrecked && !inBoat) {
         boatMesh.mend?.();
-        if (boatCtrl?.rider) boatCtrl.rider.remove();
-        boatCtrl = new Boat(metro.water, { at: SLIP_POS, heading: SLIP_POS.heading, world, vehicle: boatMesh, power: 12, top: 21 });
+        placeBoat();
         phase = 'board_boat';
-        if (pickupPos) setGpsGoal(pickupPos, 'target', 'Marina Boat');
+        pickupPos = boatCtrl;
+        setGpsGoal(pickupPos, 'target', 'Marina Boat');
         hudSub = 'Board boat at Pelican Marina';
         say('Flamingo 24 towed & patched at the slip!', '#7ee8ff', 3.0);
       }
@@ -4275,13 +4375,11 @@ function make(api) {
           if (inBoat && Math.hypot(bc.x - playerQuery.x, bc.z - playerQuery.z) < 9.5) {
             bc.taken = true;
             if (bc.mesh) bc.mesh.visible = false;
-            let rem = 0;
-            for (let k = 0; k < bayCrates.length; k++) if (!bayCrates[k].taken) rem++;
-            cratesLeft = rem;
+            cratesLeft--;
             cash += 100;
             sounds.coin?.(1.2);
             feel.coin(W * 0.5, H * 0.38, { color: '#2ef2b8', text: 'CRATE +$100' });
-            hudSub = cratesLeft > 0 ? `Bay Crates ${bayCrates.length - cratesLeft}/${bayCrates.length} -> Port Yard` : 'All 3 Crates Secured! Dock at Port Yard';
+            plotBayRun();
           }
         }
       }
@@ -4292,24 +4390,35 @@ function make(api) {
           startBoardVehicle(hotCoupe, pickupPos.x, pickupPos.z, pickupPos.heading || 0, false, false);
         }
       } else if (phase === 'interior') {
-        if (inside.room && !shakedownOpen && targetPos && Math.hypot(targetPos.x - playerQuery.x, targetPos.z - playerQuery.z) <= 35) {
+        if (!shakedownOpen && atLedgerShop()) {
           shakedownOpen = true;
           hudSub = 'Confront adjuster or bolt!';
           say('Adjuster inside — pick action!', '#ffd166', 3.0);
         }
       } else if (phase === 'board_boat') {
-        if (inBoat) phase = 'deliver_boat';
+        if (inBoat) { phase = 'deliver_boat'; plotBayRun(); }
       } else if ((phase === 'deliver' || phase === 'deliver_boat') && targetPos) {
         const dd = Math.hypot(targetPos.x - playerQuery.x, targetPos.z - playerQuery.z);
-        const reachD = phase === 'deliver_boat' ? 28 : 7.5;
+        const reachD = phase === 'deliver_boat' ? 10 : 7.5;
         let readyToFinish = true;
         if (job.kind === 'vehicle') {
           readyToFinish = inCar && activeCarMesh === hotCoupe && !hotCoupe.wrecked;
-          hudSub = readyToFinish ? 'Deliver Palma GT to Old Naranja' : 'Get back in the Palma GT';
+          if (!pendingGpsGoal && !carTrip) {
+            const next = readyToFinish ? targetPos : hotCoupe.position;
+            if (missionPin !== next) setGpsGoal(next, 'target', readyToFinish ? job.toDistrict : 'Palma GT');
+          }
+          hudSub = readyToFinish ? (dd < 25 ? 'Slow down in the delivery ring' : 'Deliver Palma GT to Old Naranja') : 'Get back in the Palma GT';
         } else if (job.kind === 'boat') {
-          readyToFinish = inBoat && !boatMesh.wrecked;
-          if (!inBoat) hudSub = 'Board the Flamingo 24 to finish';
+          readyToFinish = inBoat && !boatMesh.wrecked && cratesLeft === 0;
+          if (!inBoat && !carTrip && missionPin !== boatCtrl) {
+            setGpsGoal(boatCtrl, 'target', 'Flamingo 24');
+            hudSub = 'Return to the Flamingo 24';
+          } else if (inBoat && missionPin === boatCtrl) plotBayRun();
         } else if (job.kind === 'shootout') {
+          if (!encounterStarted && dd < 45) {
+            encounterStarted = true;
+            if (law.stars < job.heat) law.set(job.heat);
+          }
           let left = 0;
           for (const g of gangPool) if (g.alive) left++;
           if (left !== encounterShown) {
@@ -4329,7 +4438,8 @@ function make(api) {
           for (const bm of bayCrateMeshes) bm.visible = false;
           bayCrates = [];
           say(`${job.name} complete! +${pts} Rep · +$${pay}`, '#68f8c4', 3.2);
-          if (awardRep(pts, `+${pts} REP · +$${pay}`, '#68f8c4')) return;
+          awardRep(pts, `+${pts} REP · +$${pay}`, '#68f8c4');
+          worldSave.now();
           announceNews(`Suspect spotted fleeing ${lastDistrictName}`, false);
           assignJob(jobIdx + 1);
         }
@@ -4337,11 +4447,34 @@ function make(api) {
     },
 
     draw(c) {
-      const beaconPt = (phase === 'pickup' || phase === 'board_boat') && pickupPos ? pickupPos : targetPos;
+      // The full map covers the entire view and pauses the simulation. Leave
+      // the city alone until closing it, including while dragging the map.
+      if (gps.opened) {
+        gps.map(c, 0, 0, W, H - 64);
+        c.save();
+        c.fillStyle = '#091922'; c.fillRect(0, H - 64, W, 64);
+        c.font = '700 10px Rubik, sans-serif'; c.textAlign = 'left';
+        c.fillStyle = '#68f8c4';
+        c.fillText('BAY PASS   ' + stamps.size + '/5' + (stamps.has(lastDistrictName) ? '   ·   STAMPED HERE' : ''), 10, H - 47, W - 92);
+        c.fillStyle = '#fff'; c.textAlign = 'right'; c.fillText('CLOSE   ×', W - 10, H - 47);
+        const active = !!gps.waypoint, all = stamps.size === DISTRICTS.length;
+        c.fillStyle = active ? '#ffcc69' : '#68f8c4';
+        c.beginPath(); c.roundRect(W - 116, H - 37, 106, 29, 7); c.fill();
+        c.textAlign = 'center'; c.fillStyle = '#091922';
+        c.fillText(active ? 'RESUME JOB' : all ? 'ALL VISITED' : 'FIND A SHOP', W - 63, H - 19);
+        c.textAlign = 'left'; c.fillStyle = '#fff';
+        c.fillText(stampStop?.district || (active ? 'Custom waypoint' : 'Tap to route · Drag to pan'), 10, H - 25, W - 134);
+        c.fillStyle = '#b3c9d3'; c.font = '500 10px Rubik, sans-serif';
+        c.fillText(stamps.size >= 3 ? '$150 member tunes' : '3 stamps for $100 off tunes', 10, H - 11, W - 134);
+        c.restore();
+        return;
+      }
+
+      const beaconPt = missionPin;
       if (beaconPt && (beaconPt.x !== beaconCacheX || beaconPt.z !== beaconCacheZ)) {
         beaconCacheX = beaconPt.x;
         beaconCacheZ = beaconPt.z;
-        beaconGroundY = metro.ground(beaconPt.x, beaconPt.z);
+        beaconGroundY = phase === 'deliver_boat' || phase === 'board_boat' ? metro.water.height(beaconPt.x, beaconPt.z) : metro.ground(beaconPt.x, beaconPt.z);
       }
       if (phase === 'pickup' && pickupPos) {
         const py = beaconGroundY;
@@ -4350,7 +4483,7 @@ function make(api) {
         pickRing.position.set(pickupPos.x, py + 0.25 + Math.sin(t * 3.5) * 0.08, pickupPos.z);
         pickBeacon.position.set(pickupPos.x, py + 9, pickupPos.z);
       } else if (targetPos && (phase === 'deliver' || phase === 'interior' || phase === 'board_boat' || phase === 'deliver_boat')) {
-        const tp = phase === 'board_boat' && pickupPos ? pickupPos : targetPos;
+        const tp = beaconPt;
         const ty = beaconGroundY;
         pickRing.visible = pickBeacon.visible = false;
         dropRing.visible = dropBeacon.visible = true;
@@ -4382,12 +4515,16 @@ function make(api) {
         if (heliRing.visible) heliRing.rotation.z = -t * 0.8;
       }
 
-      const activeTarget = (phase === 'pickup' || phase === 'board_boat') && pickupPos ? pickupPos : targetPos;
+      const activeTarget = gps.waypoint?.at || missionPin;
       // The route ends on the road. Point the last few metres at the
       // actual door, then at the counter inside the selected building.
       const atStop = stampStop && inside.room?.building.id === stampStop.building && lastDistrictName === stampStop.district;
-      const nxt = (atStop && inside.room.spots.counter) || (gps.waypoint && gps.arrived && gps.waypoint.at) ||
-        gps.ahead(14, aheadPt) || activeTarget;
+      const distance = activeTarget ? Math.hypot(activeTarget.x - playerQuery.x, activeTarget.z - playerQuery.z) : Infinity;
+      const direct = gps.arrived || inBoat || inHeli || distance < (phase === 'pickup' && !gps.waypoint ? 26 : 20);
+      // The driving route can loop around the block even with the car a
+      // few steps ahead. Keep the ribbon and the turn instruction in sync.
+      if (gps.line?.mesh) gps.line.mesh.visible = !!gps.route && !direct;
+      const nxt = (atStop && inside.room.spots.counter) || (direct && activeTarget) || gps.ahead(14, aheadPt) || activeTarget;
       if (nxt && !aimMode) {
         arrowMesh.visible = true;
         arrowMesh.position.set(playerQuery.x, playerQuery.y + (inCar || inBoat || inHeli ? 2.55 : 2.35) + Math.sin(t * 4) * 0.06, playerQuery.z);
@@ -4411,9 +4548,10 @@ function make(api) {
       const dxB = camX - BEACH_LOT.x, dzB = camZ - BEACH_LOT.z;
       if (beachPropsGroup) beachPropsGroup.visible = (dxB * dxB + dzB * dzB < 130 * 130);
       const farCut = 72 * 72;
-      if (barracuda) barracuda.visible = (inCar && activeCarMesh === barracuda) || carTrip?.veh === barracuda || ((camX - barracuda.position.x) ** 2 + (camZ - barracuda.position.z) ** 2 < farCut);
-      if (hotCoupe && (job?.kind === 'vehicle' || activeCarMesh === hotCoupe || carTrip?.veh === hotCoupe)) {
-        hotCoupe.visible = activeCarMesh === hotCoupe || carTrip?.veh === hotCoupe || ((camX - hotCoupe.position.x) ** 2 + (camZ - hotCoupe.position.z) ** 2 < farCut);
+      for (const car of personalCars) {
+        if (car === hotCoupe && job?.kind !== 'vehicle' && activeCarMesh !== car && carTrip?.veh !== car) continue;
+        car.visible = (inCar && activeCarMesh === car) || carTrip?.veh === car ||
+          (camX - car.position.x) ** 2 + (camZ - car.position.z) ** 2 < farCut;
       }
       if (bikeMesh) bikeMesh.visible = (inCar && activeCarMesh === bikeMesh) || carTrip?.veh === bikeMesh || ((camX - bikeMesh.position.x) ** 2 + (camZ - bikeMesh.position.z) ** 2 < farCut);
       if (heliMesh) heliMesh.visible = inHeli || carTrip?.veh === heliMesh || ((camX - heliMesh.position.x) ** 2 + (camZ - heliMesh.position.z) ** 2 < farCut);
@@ -4432,32 +4570,11 @@ function make(api) {
       }
       if (otherLead?.body) otherLead.body.visible = ((camX - otherLead.body.position.x) ** 2 + (camZ - otherLead.body.position.z) ** 2 < farCut);
 
-      light.fit(v, LIGHT_FIT_OPTS);
       v.fit(W, H);
+      light.fit(v, LIGHT_FIT_OPTS);
       feel.begin(c);
       v.render(c, W, H);
       feel.end(c, W, H);
-
-      if (gps.opened) {
-        gps.map(c, 0, 0, W, H - 64);
-        c.save();
-        c.fillStyle = '#091922'; c.fillRect(0, H - 64, W, 64);
-        c.font = '700 10px Rubik, sans-serif'; c.textAlign = 'left';
-        c.fillStyle = '#68f8c4';
-        c.fillText('BAY PASS   ' + stamps.size + '/5' + (stamps.has(lastDistrictName) ? '   ·   STAMPED HERE' : ''), 10, H - 47, W - 92);
-        c.fillStyle = '#fff'; c.textAlign = 'right'; c.fillText('CLOSE   ×', W - 10, H - 47);
-        const active = !!gps.waypoint, all = stamps.size === DISTRICTS.length;
-        c.fillStyle = active ? '#ffcc69' : '#68f8c4';
-        c.beginPath(); c.roundRect(W - 116, H - 37, 106, 29, 7); c.fill();
-        c.textAlign = 'center'; c.fillStyle = '#091922';
-        c.fillText(active ? 'RESUME JOB' : all ? 'ALL VISITED' : 'FIND A SHOP', W - 63, H - 19);
-        c.textAlign = 'left'; c.fillStyle = '#fff';
-        c.fillText(stampStop?.district || (active ? 'Custom waypoint' : 'Tap to route · Drag to pan'), 10, H - 25, W - 134);
-        c.fillStyle = '#b3c9d3'; c.font = '500 10px Rubik, sans-serif';
-        c.fillText(stamps.size >= 3 ? '$150 member tunes' : '3 stamps for $100 off tunes', 10, H - 11, W - 134);
-        c.restore();
-        return;
-      }
 
       pad.draw(c);
 
@@ -4686,7 +4803,7 @@ function make(api) {
       }
 
       const nx = gps.next;
-      if (nx && nx.turn !== 'arrive' && nx.in < 160) {
+      if (!direct && nx && nx.turn !== 'arrive' && nx.in < 160) {
         const rndIn = Math.max(5, Math.round(nx.in / 5) * 5);
         if (rndIn !== lastNextIn || nx.turn !== lastNextTurn) {
           lastNextIn = rndIn;
@@ -4702,6 +4819,14 @@ function make(api) {
         c.textAlign = 'center';
         c.fillStyle = '#68f8c4';
         c.fillText(lastNextStr, mr.x + mr.w * 0.5, ty + 11);
+      } else if (Number.isFinite(distance)) {
+        const ty = barY + (swim.under ? 14 : 10);
+        c.fillStyle = 'rgba(8, 18, 28, .84)';
+        c.beginPath(); c.roundRect(mr.x, ty, mr.w, 15, 4); c.fill();
+        c.font = '700 10px Rubik, sans-serif';
+        c.textAlign = 'center';
+        c.fillStyle = gps.waypoint ? '#ffcc69' : '#68f8c4';
+        c.fillText('◆ ' + Math.round(distance) + ' m', mr.x + mr.w * .5, ty + 11);
       }
       c.restore();
 
@@ -4837,7 +4962,7 @@ function make(api) {
       }
 
       // Burner Phone Call Banner (compact bottom subtitle zone)
-      if (phoneT > 0 && phoneLine && !weaponWheelOpen && !radioWheelOpen) {
+      if (phoneT > 0 && phoneLine && !weaponWheelOpen && !radioWheelOpen && !shakedownOpen && !nearShop) {
         c.save();
         c.globalAlpha = Math.min(1, phoneT * 2);
         c.fillStyle = 'rgba(8, 18, 28, 0.82)';
@@ -4846,16 +4971,16 @@ function make(api) {
         c.font = '700 8.5px Rubik, sans-serif';
         c.textAlign = 'left';
         c.fillStyle = '#38f8b0';
-        c.fillText(fitText(c, 'ph1', phoneTitleStr, phoneCardRect.w - 14), phoneCardRect.x + 8, phoneCardRect.y + 10);
-        c.font = '500 8.5px Rubik, sans-serif';
+        c.fillText(fitText(c, 'ph1', phoneTitleStr, phoneCardRect.w - 14), phoneCardRect.x + 8, phoneCardRect.y + 12);
+        c.font = '500 10px Rubik, sans-serif';
         c.fillStyle = '#e8f4ff';
-        c.fillText(fitText(c, 'ph2', phoneLine1, phoneCardRect.w - 14), phoneCardRect.x + 8, phoneCardRect.y + 21);
-        c.fillText(fitText(c, 'ph3', phoneLine2, phoneCardRect.w - 14), phoneCardRect.x + 8, phoneCardRect.y + 30);
+        c.fillText(fitText(c, 'ph2', phoneLine1, phoneCardRect.w - 14), phoneCardRect.x + 8, phoneCardRect.y + 25);
+        c.fillText(fitText(c, 'ph3', phoneLine2, phoneCardRect.w - 14), phoneCardRect.x + 8, phoneCardRect.y + 37);
         c.restore();
       }
 
       // Bottom Subtitle Zone: Toast Banner OR Quiet Objective Line
-      if (bannerT > 0 && bannerText && phoneT <= 0 && !weaponWheelOpen && !radioWheelOpen && !overKind) {
+      if (bannerT > 0 && bannerText && !shakedownOpen && !nearShop && phoneT <= 0 && !weaponWheelOpen && !radioWheelOpen && !overKind) {
         const banY = (inCar || inBoat || inHeli) ? H - 140 : H - 116;
         c.save();
         c.globalAlpha = Math.min(1, bannerT * 2);
@@ -4875,7 +5000,19 @@ function make(api) {
         c.save();
         c.font = '600 9.5px Rubik, sans-serif';
         c.textAlign = 'center';
-        drawShadowText(c, fitText(c, 'sub', hudSub, W - 24), W * 0.5, H - 7, 'rgba(235, 244, 255, 0.88)');
+        let sub = hudSub;
+        if (gps.waypoint) sub = stampStop ? 'Bay Pass · Find the shop counter' : 'Waypoint · Open map to resume job';
+        else if (phase === 'pickup' && distance < 12) {
+          if (carTrip?.veh === hotCoupe) sub = 'Boarding the Palma GT…';
+          else if (inCar || inBoat || inHeli) sub = 'Tap EXIT · Walk to the Palma GT';
+          else sub = distance < 5.5 ? 'Tap RIDE to board the Palma GT' : 'Walk up to the Palma GT';
+        }
+        const label = fitText(c, 'sub', sub, W - 24);
+        const width = Math.ceil(c.measureText(label).width) + 16;
+        c.fillStyle = 'rgba(8, 18, 28, .8)';
+        c.beginPath(); c.roundRect((W - width) * .5, H - 20, width, 17, 5); c.fill();
+        c.fillStyle = gps.waypoint ? '#ffcc69' : '#e8f4ff';
+        c.fillText(label, W * .5, H - 8);
         c.restore();
       }
 
@@ -5080,7 +5217,7 @@ function make(api) {
       }
 
       if (hitBox(mr, x, y)) { openMap(); return; }
-      if (hitBox(gunRect, x, y)) { weaponWheelOpen = true; radioWheelOpen = false; sounds.click(); return; }
+      if (hitBox(gunRect, x, y)) { releaseControls(); weaponWheelOpen = true; radioWheelOpen = false; sounds.click(); return; }
 
       if (!inCar && !inBoat && !inHeli) {
         if (hitBox(covRect, x, y)) { coverKey = true; return; }
@@ -5101,7 +5238,7 @@ function make(api) {
         if ((nearShopTap === 'arms' && nextLockedWeapon() || nearShopTap === 'diner') && hitBox(shopAltRect, x, y) && useServiceAction(1)) return;
       }
 
-      if (phoneT > 0 && hitBox(phoneCardRect, x, y)) {
+      if (phoneT > 0 && !shakedownOpen && !nearShopTap && hitBox(phoneCardRect, x, y)) {
         phoneT = 0;
         phoneHoldLeft = 0;
         radio.hold(false);
@@ -5111,15 +5248,10 @@ function make(api) {
       if (inCar || inBoat || inHeli) {
         if (hitBox(rdPrevRect, x, y)) { tuneRadioStation((radio.power ? radio.index : 0) - 1); return; }
         if (hitBox(rdNextRect, x, y)) { tuneRadioStation(radio.power ? radio.index + 1 : 0); return; }
-        if (hitBox(rdRect, x, y)) { radioWheelOpen = true; weaponWheelOpen = false; sounds.click(); return; }
+        if (hitBox(rdRect, x, y)) { releaseControls(); radioWheelOpen = true; weaponWheelOpen = false; sounds.click(); return; }
       }
 
-      pad.down(x, y, id);
-      let padClaimed = pad.left.id === id;
-      for (let bi = 0; !padClaimed && bi < padBtnList.length; bi++) {
-        if (padBtnList[bi].id === id) padClaimed = true;
-      }
-      if (!padClaimed && lookDragId === null) {
+      if (!pad.down(x, y, id) && lookDragId === null) {
         lookDragId = id;
         lookLastX = x;
         lookLastY = y;
@@ -5156,17 +5288,25 @@ function make(api) {
         return;
       }
       if (id === lookDragId) lookDragId = null;
-      if (!gps.opened && !weaponWheelOpen && !radioWheelOpen) pad.up(x, y, id);
+      pad.up(x, y, id);
     },
 
     key(k, d) {
       if (overKind) return;
+      if (d && (gps.opened || weaponWheelOpen || radioWheelOpen)) {
+        if (k === 'Escape' || (gps.opened && k.toLowerCase() === 'm') || (radioWheelOpen && k.toLowerCase() === 'n')) {
+          if (gps.opened) gps.close();
+          weaponWheelOpen = radioWheelOpen = false;
+          releaseControls();
+        }
+        return;
+      }
       if (d) {
         if (k === 'm' || k === 'M') { if (gps.opened) gps.close(); else openMap(); }
         else if (k === 'e' || k === 'E') rideKey = true;
         else if (k === 'r' || k === 'R') triggerReload();
         else if (k === 'q' || k === 'Q') coverKey = true;
-        else if (k === 'c' || k === 'C') swapKey = true;
+        else if ((k === 'c' || k === 'C') && swim.state === 'out') swapKey = true;
         else if (k === 'Tab') gunKey = true;
         else if (k === 'v' || k === 'V') aimKey = true;
         else if (k === 'h' || k === 'H') {
@@ -5177,7 +5317,7 @@ function make(api) {
         else if (shakedownOpen && k === '2') completeEscrowShakedown(false);
         else if (k === '[') tuneRadioStation((radio.power ? radio.index : 0) - 1);
         else if (k === ']') tuneRadioStation(radio.power ? radio.index + 1 : 0);
-        else if (k === 'n' || k === 'N') { radioWheelOpen = !radioWheelOpen; weaponWheelOpen = false; }
+        else if (k === 'n' || k === 'N') { releaseControls(); radioWheelOpen = true; return; }
       }
       if (k === 'f' || k === 'F') fireHeld = d;
       keys.key(k, d);
@@ -5203,7 +5343,7 @@ export default {
   // locked at 30 frames a second, as big open-city games are (Rob, 2026-11-23: "Solis bay is fine to be 30 fps"): it pays for the grown trees
   fps: 30,
   goal: 100,
-  hint: 'Drive cars & bikes, pilot the chopper, shoot or blast 3 crews, visit Solis Customs & Tia Carmen\'s, and shake 5★ SBPD for 100 Rep.',
+  hint: 'Use the left stick to move, swipe on the right to look, and tap RIDE near a vehicle to follow the GPS and earn 100 Rep.',
   creator: 'Rob',
   make,
 };
