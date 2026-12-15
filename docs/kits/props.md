@@ -130,7 +130,7 @@ More in docs/maker-kit.md: "Towns that live".
 
 ## In real games
 
-3 games use it (`node scripts/examples.mjs gs.props` lists them). The shortest:
+4 games use it (`node scripts/examples.mjs gs.props` lists them). The shortest:
 
 `src/games/neon-drift.js` (Neon Drift, Next Gen · Racing, 336 lines):
 

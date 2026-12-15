@@ -179,7 +179,7 @@ More in docs/maker-kit.md: "Ground that takes marks", "A yard, a street or a squ
 
 ## In real games
 
-4 games use it (`node scripts/examples.mjs gs.sky` lists them). The shortest:
+5 games use it (`node scripts/examples.mjs gs.sky` lists them). The shortest:
 
 `src/games/parcel-dash.js` (Parcel Dash, Next Gen · Driving, 411 lines):
 

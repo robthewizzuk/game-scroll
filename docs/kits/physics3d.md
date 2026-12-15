@@ -166,7 +166,7 @@ More in docs/maker-kit.md: "Worlds, craft, soft things, cards and menus", "Big w
 
 ## In real games
 
-4 games use it (`node scripts/examples.mjs gs.physics3d` lists them). The shortest:
+5 games use it (`node scripts/examples.mjs gs.physics3d` lists them). The shortest:
 
 `src/games/totem-drop.js` (Totem Drop, floor, 864 lines):
 

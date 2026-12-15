@@ -130,7 +130,7 @@ finger lands the one-finger gesture is dropped, so a pinch never ends in a stray
 
 ## In real games
 
-23 games use it (`node scripts/examples.mjs gs.controls` lists them). The shortest:
+24 games use it (`node scripts/examples.mjs gs.controls` lists them). The shortest:
 
 `src/games/laser-dodge.js` (Laser Dodge, Pocket · Dodge, 98 lines):
 

@@ -91,7 +91,7 @@ then `tl.update(dt)`; `done`, `seek()`, `pause()`, `speed`, `loop: true`. For a 
 
 ## In real games
 
-40 games use it (`node scripts/examples.mjs gs.juice` lists them). The shortest:
+41 games use it (`node scripts/examples.mjs gs.juice` lists them). The shortest:
 
 `src/games/stack.js` (Stack Up, Casual · Timing, 81 lines):
 

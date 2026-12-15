@@ -45,7 +45,7 @@ range). [Feel words](feel-words.md) says which knob each word moves, and the usu
 
 ## In real games
 
-257 games use it (`node scripts/examples.mjs gs.tweak` lists them). The shortest:
+258 games use it (`node scripts/examples.mjs gs.tweak` lists them). The shortest:
 
 `src/games/colour-flood.js` (Colour Flood, Pocket · Puzzle, 53 lines):
 

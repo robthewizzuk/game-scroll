@@ -5,9 +5,9 @@
 The original review compared `origin/main` at `309503f4` with `codex/solis-startup` at
 `b80f894e` and the two game files already in the working tree. This page records the subsequent
 implementation. The measurement tables in the original review describe the earlier code.
-The review and measurements included 259 games. This branch tracks 258. The extra game
-in the test checkout was an unchanged copy of Vesperfall from main. Each game still lives
-in one JS file with the same `gs` import.
+The review and measurements included all 259 games now on this branch. The merge from
+main brought in the same Vesperfall file used for testing. Each game still lives in one
+JS file with the same `gs` import.
 
 ## Release risks first
 

@@ -40,7 +40,14 @@ has a shot ('two', then over the listener's shoulder; `shot: 'close'` on a line)
 
 ## In real games
 
-1 game uses it (`node scripts/examples.mjs gs.cutscene` lists them). The shortest:
+2 games use it (`node scripts/examples.mjs gs.cutscene` lists them). The shortest:
+
+`src/games/vesperfall.js` (Vesperfall, Next Gen · Action RPG, 2080 lines):
+
+```js
+      const distance=foe.scale*(mode==='phase' ? 1.47 : 1.12);
+      const shot=gs.cutscene.along([{x:-2.8,y:1,z:3.8},{x:-.8,y:1.55,z:4.8},{x:1.4,y:2.2,z:5.4}],u);
+```
 
 `src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
 

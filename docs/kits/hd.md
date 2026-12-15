@@ -294,7 +294,7 @@ depth, a second drawing of the scene every frame.
 
 ## In real games
 
-40 games use it (`node scripts/examples.mjs gs.hd` lists them). The shortest:
+41 games use it (`node scripts/examples.mjs gs.hd` lists them). The shortest:
 
 `src/games/ghost-torch.js` (Ghost Torch, AR · Spooky, 169 lines):
 

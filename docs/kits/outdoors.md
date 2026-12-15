@@ -215,7 +215,20 @@ More in docs/maker-kit.md: "The open sea and its shore", "Weather that changes t
 
 ## In real games
 
-1 game uses it (`node scripts/examples.mjs gs.outdoors` lists them). The shortest:
+2 games use it (`node scripts/examples.mjs gs.outdoors` lists them). The shortest:
+
+`src/games/vesperfall.js` (Vesperfall, Next Gen · Action RPG, 2080 lines):
+
+```js
+  light.step = .8;
+  const wind = new gs.outdoors.Wind({ x: 1.6, z: .5, gust: .55, gustSize: 9 });
+// …
+  const reeds = pbr('#ffffff',{ map: reedMap, side: T.DoubleSide, rough: .92 });
+  gs.outdoors.looks.leaves(reeds,{time:clock, wind, sway:.14, above:0, sun:light.dir, atlas:[64,64]});
+// …
+    wind.x=1.1+weather*2.35+sin(t*.67)*.6;
+    wind.update(dt);
+```
 
 `src/games/long-shadow.js` (Long Shadow, village, 4851 lines):
 
