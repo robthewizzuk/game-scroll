@@ -287,6 +287,20 @@ try {
   await reload();
   assert.equal(stats.enabled, false);
   await quiet();
+
+  // A slow foreground renderer can take longer than the whole one-second
+  // memory tour. The tour sees the stall, but never a pause or background gap.
+  const observed = [];
+  perf.tap = { frame: (id, dt) => observed.push([id, dt]) };
+  frames(1000, 1250);
+  perf.gap();
+  perf.frame(game, 5000, 2);
+  document.visibilityState = 'hidden'; emit('visibilitychange');
+  document.visibilityState = 'visible'; emit('visibilitychange');
+  perf.frame(game, 9000, 3);
+  perf.frame(game, 9016, 1);
+  perf.tap = null;
+  assert.deepEqual(observed, [[game, 1250], [game, 16]]);
 } finally {
   await vite?.close();
 }

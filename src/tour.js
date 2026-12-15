@@ -289,7 +289,10 @@ async function tourGame(driver, g, o, live) {
       // graphics, that alone can outlast the time given, and the game was reported as never drawing a frame)
       if (s.starting && s.state !== 'playing') giveUp = Math.max(giveUp, Math.min(most, now) + limit * 2 + 15000);
       if (s.state === 'playing') {
-        collecting = true; overSince = 0; res.played += dt; res.score = Math.max(res.score, s.score || 0);
+        // The first playing frame ends a wait for Play, a restart or a resume.
+        // Charging that gap can exhaust a short tour before it times a frame.
+        if (collecting) res.played += dt;
+        collecting = true; overSince = 0; res.score = Math.max(res.score, s.score || 0);
         if (res.readyMs == null && s.readyMs) res.readyMs = s.readyMs; if (res.startLog == null && s.startLog) res.startLog = s.startLog;   // a 3D game's first round: Play to the round starting, behind its loading screen
         if (wantFull && !entered) { entered = true; if (driver.full(true)) res.full = true; }   // (a round's end leaves full screen, so each round goes in again)
         bot.step(res.played / 1000);

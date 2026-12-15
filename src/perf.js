@@ -259,10 +259,10 @@ export const perf = {
   frame(id, now, work, budget = 16.7) {
     const dt = lastFrame ? now - lastFrame : 0; lastFrame = now;
     if (dt <= 0 || dt > GAP_MS) return;   // first frame, or the app was away (or the phone slept with the page on screen)
-    // (the tour, the heat model's load and the phone's performance hints go by frames as before: a stall is not a frame's work)
+    // The tour reports foreground stalls just like the frame counters below.
+    // Keep long stalls out of the heat model and the phone's performance hints.
+    if (perf.tap) try { perf.tap.frame(id, dt, work, budget); } catch (_) { /* the listener's own trouble */ }
     if (dt <= 1000) {
-      if (perf.tap) try { perf.tap.frame(id, dt, work, budget); } catch (_) { /* the listener's own trouble */ }
-      // (the heat model's load, and the phone's performance hints: src/kit/heat.js, src/kit/perfhint.js)
       heatPlan.frame(dt, work); hintFrame(work, heatPlan.gpuMs, budget);
     }
     const heat = power.thermal == null ? -1 : power.heat;   // -1: this phone doesn't say (the web)
